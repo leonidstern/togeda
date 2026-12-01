@@ -8,6 +8,8 @@ mod hist;
 mod hits;
 mod host;
 mod ops_fx;
+mod library;
+mod omni;
 mod json;
 mod jsonparse;
 mod live;
@@ -247,6 +249,7 @@ pub(crate) fn run(mut argv: Vec<String>) -> Result<String> {
     if cmd == "help" { return Ok(help(&rest)); }
     if cmd == "new" { return new_project(&Args::parse(&rest), &agent); }
     if cmd == "plugins" { return Ok(ops_fx::plugins(&rest)); }
+    if cmd == "library" { return library::library(&rest, as_json, &agent); }
     if cmd == "alt" { return ops_alt::alt(&rest, as_json, &wrap); }
     if cmd == "fold" { return ops_alt::fold_cmd(&rest, as_json, &wrap); }
     if cmd == "__dump" {
@@ -262,7 +265,7 @@ pub(crate) fn run(mut argv: Vec<String>) -> Result<String> {
         return Ok(match ops_loop::loop_file(&rest, as_json, &agent, dry)? { Out::Json(j) => wrap(j, None), Out::Text(t) => t });
     }
     let Some(op) = find_op(&cmd) else {
-        if ["listen", "taste", "picture", "library", "process", "warm", "auto", "warp", "send", "kit"].contains(&cmd.as_str()) {
+        if ["listen", "taste", "picture", "process", "warm", "auto", "warp", "send", "kit"].contains(&cmd.as_str()) {
             bail!("togeda {cmd} isn't ported to the Rust CLI yet (see crates/cli/README.md)");
         }
         bail!("no command \"{cmd}\": togeda help");

@@ -22,6 +22,32 @@ pub(crate) const MACROS: i64 = 8;
 #[derive(Clone, Debug, Default)]
 pub struct FxParam { pub id: String, pub name: String, pub unit: String, pub text: String, pub steps: i64, pub v: f64 }
 
+/// A plug-in's parameter list as a slot keeps it: names and texts, at most 512 (model.ts fxInfo).
+fn fx_info(params: &[FxParam]) -> Value {
+    Value::Array(params.iter().take(512).map(|p| {
+        let mut o = serde_json::Map::new();
+        o.insert("id".into(), p.id.clone().into()); o.insert("name".into(), p.name.clone().into());
+        o.insert("unit".into(), p.unit.clone().into()); o.insert("text".into(), p.text.clone().into());
+        if p.steps > 1 { o.insert("steps".into(), p.steps.into()); }
+        Value::Object(o)
+    }).collect())
+}
+/// Kept `p:` values follow the plug-in's own (model.ts syncParams); true when any moved.
+fn sync_fx_params(m: &LoroMap, params: &[FxParam], laned: &std::collections::HashSet<String>) -> bool {
+    let mut synced = false;
+    if params.is_empty() { return false; }
+    let now: std::collections::HashMap<&str, f64> = params.iter().filter(|p| !laned.contains(&p.id)).map(|p| (p.id.as_str(), p.v)).collect();
+    for k in m.keys().map(|k| k.to_string()).collect::<Vec<_>>() {
+        let Some(id) = k.strip_prefix("p:") else { continue };
+        let Some(&v) = now.get(id) else { continue };
+        let cur = match getv(m, &k) { Some(LoroValue::Double(x)) => x, Some(LoroValue::I64(x)) => x as f64, _ => -1.0 };
+        if !v.is_finite() || (cur - v).abs() < 1e-6 { continue; }
+        m.insert(&k, lnum(v.clamp(0.0, 1.0))).unwrap();
+        synced = true;
+    }
+    synced
+}
+
 impl Editor {
     /// The track's data map, with an older project's one-value chain moved to slot maps first (model.ts fxNode).
     pub(crate) fn fx_node(&self, track: &str) -> Option<LoroMap> {
@@ -270,26 +296,9 @@ impl Editor {
         let fits = kit || state.len() <= super::kit::MAX_FX_STATE;
         let old_state = getstr(&m, "state");
         let blob: Option<String> = if kit { old_state.clone() } else if fits { Some(state.to_string()) } else { old_state.clone() };
-        let info: Vec<Value> = params.iter().take(512).map(|p| {
-            let mut o = serde_json::Map::new();
-            o.insert("id".into(), p.id.clone().into()); o.insert("name".into(), p.name.clone().into());
-            o.insert("unit".into(), p.unit.clone().into()); o.insert("text".into(), p.text.clone().into());
-            if p.steps > 1 { o.insert("steps".into(), p.steps.into()); }
-            Value::Object(o)
-        }).collect();
-        let mut synced = false;
-        if !params.is_empty() {
-            let now: std::collections::HashMap<&str, f64> = params.iter().filter(|p| !laned.contains(&p.id)).map(|p| (p.id.as_str(), p.v)).collect();
-            for k in m.keys().map(|k| k.to_string()).collect::<Vec<_>>() {
-                let Some(id) = k.strip_prefix("p:") else { continue };
-                let Some(&v) = now.get(id) else { continue };
-                let cur = match getv(&m, &k) { Some(LoroValue::Double(x)) => x, Some(LoroValue::I64(x)) => x as f64, _ => -1.0 };
-                if !v.is_finite() || (cur - v).abs() < 1e-6 { continue; }
-                m.insert(&k, lnum(v.clamp(0.0, 1.0))).unwrap();
-                synced = true;
-            }
-        }
-        let info_v = Value::Array(info);
+        let info = fx_info(params);
+        let synced = sync_fx_params(&m, params, &laned);
+        let info_v = info;
         let same_info = self.song_fx_info(track, key).as_ref() == Some(&info_v);
         if !synced && old_state == blob && same_info { return fits; }
         match &blob { Some(b) => { m.insert("state", b.as_str()).unwrap(); } None => { m.insert("state", LoroValue::Null).unwrap(); } }
@@ -298,6 +307,28 @@ impl Editor {
         m.insert("by", self.user.as_str()).unwrap();
         self.commit();
         fits
+    }
+    /// The same for settings kept in the file's plug-in parts under `hash`: only the hash goes into the project, and an
+    /// older inline blob is dropped (model.ts setFxStateHash).
+    pub fn set_fx_state_hash(&mut self, track: &str, key: &str, plugin: &str, hash: &str, params: &[FxParam]) {
+        if self.shut(track) { return; }
+        let laned = self.laned_params(track, key);
+        let Some(m) = self.fx_node(track).and_then(|d| Self::fx_map(&d, key)) else { return };
+        if getstr(&m, "plugin").as_deref() != Some(plugin) { return; }
+        let info = fx_info(params);
+        let synced = sync_fx_params(&m, params, &laned);
+        let same_info = self.song_fx_info(track, key).as_ref() == Some(&info);
+        if truthy(getv(&m, "kit")) {
+            if synced || !same_info { m.insert("info", lv(&info)).unwrap(); self.commit(); }
+            return;
+        }
+        let sh = getstr(&m, "sh");
+        if !synced && sh.as_deref() == Some(hash) && same_info { return; }
+        if sh.as_deref() != Some(hash) { m.insert("sh", hash).unwrap(); }
+        if matches!(getv(&m, "state"), Some(v) if v != LoroValue::Null) { m.insert("state", LoroValue::Null).unwrap(); }
+        m.insert("info", lv(&info)).unwrap();
+        m.insert("by", self.user.as_str()).unwrap();
+        self.commit();
     }
     /// The preset or sound a slot was last set from (model.ts setSurfed, `was` left as it is). No commit: the settings
     /// written next commit with it, as one step.

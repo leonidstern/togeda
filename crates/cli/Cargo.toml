@@ -20,6 +20,7 @@ serde = "1"
 libc = "0.2"
 getrandom = "0.2"
 sha2 = "0.10"
+flate2 = "1"
 # The allocator: a command is a short run of many small allocations (Loro decode), measured on a Mac.
 mimalloc = { version = "0.1", default-features = false }
 

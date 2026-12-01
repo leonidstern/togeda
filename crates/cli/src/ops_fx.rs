@@ -1,7 +1,7 @@
 //! `plugins` and `fx` (togeda.ts `installedPlugins`, `findPlugin`, the `fx` op, `learnParams`, `setParamShown`,
 //! `pluginPresets`). The plug-in host (daw-bridge-headless) is asked over host.rs; without one the commands that
-//! don't need it work as in Node. Omnisphere's own controls (`patch`, `fxrack`, `effect`, `omni`, `map`, `tweak`)
-//! aren't ported and say so.
+//! don't need it work as in Node. Omnisphere's own controls (`patch`, `fxrack`, `effect`, `omni`) are in omni.rs; `map` and
+//! `tweak` (they measure every control through the plug-in host) aren't ported and say so.
 use crate::args::Args;
 use crate::host::{self, Host, NO_HOST};
 use crate::json::num;
@@ -16,15 +16,15 @@ use std::path::PathBuf;
 use togeda_project::edit::{FxParam, NewFx, RackFields};
 use togeda_project::types::{FxSlot, Song, Track};
 
-fn t(x: impl Into<String>) -> Result<Out> { Ok(Out::Text(x.into())) }
-fn song(o: &Open) -> std::rc::Rc<Song> { o.ed.song() }
+pub(crate) fn t(x: impl Into<String>) -> Result<Out> { Ok(Out::Text(x.into())) }
+pub(crate) fn song(o: &Open) -> std::rc::Rc<Song> { o.ed.song() }
 
 // ---------- the plug-ins on this computer ----------
 
 #[derive(Clone, Debug)]
 pub struct PluginInfo { pub id: String, pub format: String, pub name: String, pub vendor: String, pub category: Option<String> }
 
-fn sv(v: &Value, k: &str) -> String { v.get(k).and_then(Value::as_str).unwrap_or("").to_string() }
+pub(crate) fn sv(v: &Value, k: &str) -> String { v.get(k).and_then(Value::as_str).unwrap_or("").to_string() }
 
 /// Audio Units from togeda-render, VST3 and CLAP from the app's scan caches (togeda.ts `installedPlugins`).
 pub fn installed_plugins() -> Vec<PluginInfo> {
@@ -161,7 +161,7 @@ pub fn stored_state(o: &Open, s: &FxSlot) -> Option<String> {
     s.state.clone().or_else(|| s.state_hash.as_ref().and_then(|h| o.plugins.get(h)).map(|b| String::from_utf8_lossy(b).to_string()))
 }
 /// `slotState`: what a plug-in gets here. A drum kit's `togeda-audio:` sounds need this folder's Audio Files.
-fn slot_state(o: &Open, s: &FxSlot) -> Result<Option<String>> {
+pub(crate) fn slot_state(o: &Open, s: &FxSlot) -> Result<Option<String>> {
     let st = stored_state(o, s);
     if st.is_some() && s.kit { bail!("{}: a drum kit's settings need the kit's sounds put in (not ported to the Rust CLI yet)", s.name); }
     Ok(st)
@@ -178,18 +178,18 @@ fn lines_of(o: &Open, t: &Track) -> String {
 
 // ---------- through the plug-in host ----------
 
-fn parse_params(list: &Value) -> Vec<FxParam> {
+pub(crate) fn parse_params(list: &Value) -> Vec<FxParam> {
     list.as_array().map(|a| a.iter().map(|p| FxParam {
         id: sv(p, "id"), name: sv(p, "name"), unit: sv(p, "unit"), text: sv(p, "text"), steps: p.get("steps").and_then(Value::as_i64).unwrap_or(0), v: p.get("v").and_then(Value::as_f64).unwrap_or(f64::NAN),
     }).collect()).unwrap_or_default()
 }
 
-fn slot_json(o: &Open, s: &FxSlot) -> Result<Value> {
+pub(crate) fn slot_json(o: &Open, s: &FxSlot) -> Result<Value> {
     Ok(json!({"key": s.key, "plugin": s.plugin, "bypass": true, "by": s.by, "params": s.params, "state": slot_state(o, s)?}))
 }
 
 /// One chain of one slot loaded in the host: `err` words the failures (they differ per command).
-fn load_one(h: &mut Host, o: &Open, id: &str, label: &str, s: &FxSlot, err: &dyn Fn(&str, Option<&Value>) -> String) -> Result<()> {
+pub(crate) fn load_one(h: &mut Host, o: &Open, id: &str, label: &str, s: &FxSlot, err: &dyn Fn(&str, Option<&Value>) -> String) -> Result<()> {
     host::open_chain(&mut h.ws, id, &format!("{label}"), &o.project, &o.name, vec![slot_json(o, s)?])?;
     loop {
         let c = h.ws.next(&|x| (x["t"] == "chain" && x["track"] == id) || x["t"] == "error", 120_000)?;
@@ -201,7 +201,7 @@ fn load_one(h: &mut Host, o: &Open, id: &str, label: &str, s: &FxSlot, err: &dyn
 
 /// togeda.ts `learnParams`: the plug-ins with no parameter names (or `keys`) loaded once, their settings and parameters
 /// saved into the project; `read` only collects what the plug-in shows now. Quietly nothing without a host.
-fn learn_params(o: &mut Open, tid: &str, keys: Option<&[String]>, mut read: Option<&mut BTreeMap<String, Vec<FxParam>>>) -> Result<usize> {
+pub(crate) fn learn_params(o: &mut Open, tid: &str, keys: Option<&[String]>, mut read: Option<&mut BTreeMap<String, Vec<FxParam>>>) -> Result<usize> {
     let sg = song(o);
     let Some(tr) = track_by_id(&sg, tid) else { return Ok(0) };
     let want: Vec<FxSlot> = tr.fx.iter().filter(|s| keys.map_or(s.info.as_ref().and_then(Value::as_array).is_none_or(|a| a.is_empty()), |k| k.contains(&s.key)) && !s.plugin.starts_with("Hardware:")).cloned().collect();
@@ -417,10 +417,9 @@ pub fn plugin_presets(o: &mut Open, tid: &str, tname: &str, s: &FxSlot, want: Op
         let i: i64 = if !want.is_empty() && want.bytes().all(|b| b.is_ascii_digit()) { want.parse::<i64>().unwrap_or(0) - 1 } else { list.iter().position(|p| sv(p, "name").to_lowercase() == wl || label(p).to_lowercase() == wl).map_or(-1, |x| x as i64) };
         let j = if i >= 0 { i } else { list.iter().position(|p| label(p).to_lowercase().contains(&wl)).map_or(-1, |x| x as i64) };
         if j < 0 || list.get(j as usize).is_none() {
-            // A sound from its mapped library files: only the plug-in's own browser loads those (the library is Node-only for now).
-            let lib_file = crate::host::keep_dir().join("libraries").join(format!("{}.json", s.plugin.chars().map(|c| if c.is_ascii_alphanumeric() || c == '_' || c == '.' || c == '-' { c } else { '_' }).collect::<String>().split('_').filter(|x| !x.is_empty()).collect::<Vec<_>>().join("_")));
-            if std::env::var("TOGEDA_LIBRARIES").is_ok() || lib_file.exists() { bail!("fx presets: a mapped library's sounds aren't looked up in the Rust CLI yet (use the Node togeda)"); }
+            // A sound from its mapped library files (togeda library map): only its own browser loads those.
             let nth = song(o).tracks.iter().chain(song(o).returns.iter()).chain(song(o).main.iter()).find(|t| t.id == tid).and_then(|t| t.fx.iter().position(|x| x.key == s.key)).map_or(0, |p| p + 1);
+            if let Some(m) = crate::library::preset_in_library(&s.plugin, &s.name, &s.vendor, want, nth)? { bail!("{m}"); }
             bail!("{} has no preset \"{want}\" (fx … presets {nth} lists them)", s.name);
         }
         h.ws.send(&json!({"t": "loadPreset", "track": id, "key": s.key, "i": j}))?;
@@ -515,8 +514,10 @@ fn fx_op(o: &mut Open, a: &Args) -> Result<Out> {
             o.ed.set_fx_param(&tid, &s.key, &id, num_of(&value, "value (0-1)")?.clamp(0.0, 1.0), true);
         }
         "show" => return show(o, &tid, &tr, &s, learned),
-        "fxrack" | "effect" => return Err(nope(&action)),
-        "omni" | "map" | "tweak" | "patch" => return Err(nope(&action)),
+        "fxrack" | "effect" => return t(crate::omni::omnisphere_fx(o, &tid, &tr, &s, &action, &args.iter().skip(1).cloned().collect::<Vec<_>>().join(" "), a)?),
+        "omni" => return t(crate::omni::omni_cmd(o, &tid, &tr, &s, &args[1..], a)?),
+        "patch" => return t(crate::omni::patch(o, &tid, &tr, &s, &args.iter().skip(1).cloned().collect::<Vec<_>>().join(" "), a)?),
+        "map" | "tweak" => return Err(nope(&action)),
         "presets" | "preset" => {
             let rest = args.iter().skip(1).cloned().collect::<Vec<_>>().join(" ");
             return t(if action == "preset" { plugin_presets(o, &tid, &tr.name, &s, Some(&rest), "", true)?.text } else { plugin_presets(o, &tid, &tr.name, &s, None, &rest, true)?.text });
