@@ -182,6 +182,10 @@ impl Compare {
     }
     /// The preset load gave the unit a new key: the held edits follow it.
     pub fn rekey(&mut self, unit: &str) { if let Some(h) = &mut self.held { h.1 = unit.to_string(); } }
+    /// The unit was replaced or saved: its compare ends (another unit's stays).
+    pub fn forget(&mut self, track: &str, unit: &str) {
+        if self.held.as_ref().is_some_and(|h| h.0 == track && h.1 == unit) { self.held = None; }
+    }
     /// Edits made while comparing (or a Save) end the compare.
     pub fn settle(&mut self, track: &str, unit: &str, changed: bool) {
         if changed && self.held.as_ref().is_some_and(|h| h.0 == track && h.1 == unit) { self.held = None; }

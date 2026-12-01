@@ -145,6 +145,17 @@ impl Recorder {
         let keys: Vec<_> = self.passes.keys().cloned().collect();
         for key in keys { let end = self.passes[&key].last_tick(); self.finish(&key, end, true); }
     }
+    /// A node's mode went to Off or Read: its open passes end where they got to. Returns its latched lanes.
+    pub fn end_node(&mut self, node: &str) -> Vec<(String, String)> {
+        let keys: Vec<_> = self.passes.keys().filter(|k| k.0 == node).cloned().collect();
+        let mut latched = vec![];
+        for key in keys {
+            if self.passes[&key].mode == AutoMode::Latch { latched.push(key.clone()); }
+            let end = self.passes[&key].last_tick();
+            self.finish(&key, end, true);
+        }
+        latched
+    }
     /// Esc or a lost pointer: drops what isn't written yet.
     pub fn cancel(&mut self) { self.passes.clear(); }
     /// The passes finished since the last call.

@@ -98,9 +98,9 @@ impl DevicePanel {
     /// at the end.
     fn load_preset(&mut self, id: &str, replace: Option<String>, cx: &mut Context<Self>) {
         let (Some(t), Some(e)) = (self.track(cx), self.presets.store.get(id).cloned()) else { return };
-        self.load_body(&t, &e.body, replace, Some(e.pref(&self.user(cx))), &format!("Load Preset {}", e.name), cx);
+        self.load_body(&t, &e.body, replace, Some(e.pref(&self.user(cx))), &format!("Load Preset {}", e.name), false, cx);
     }
-    fn load_body(&mut self, t: &Track, body: &PresetBody, replace: Option<String>, pref: Option<serde_json::Value>, what: &str, cx: &mut Context<Self>) {
+    fn load_body(&mut self, t: &Track, body: &PresetBody, replace: Option<String>, pref: Option<serde_json::Value>, what: &str, own: bool, cx: &mut Context<Self>) -> bool {
         // The same instrument rules as adding a plug-in (`add_at`): only on MIDI tracks, one a track.
         let plugins = self.lib.as_ref().map(|l| l.read(cx).plugins.clone()).unwrap_or_default();
         let inst = body.slots.iter().find(|s| plugins.iter().any(|p| p.id == s.plugin && super::devices::is_instrument(p)));
@@ -109,12 +109,18 @@ impl DevicePanel {
             let why = if !t.midi { Some(format!("{} is an instrument: put it on a MIDI track.", s.name)) }
                 else if t.fx.iter().any(|x| x.inst && !leaving(&x.key)) { Some(format!("{} has an instrument already: swap it, or add another MIDI track.", t.name)) }
                 else { None };
-            if let Some(why) = why { self.doc.update(cx, |d, _| d.last_step = Some(why)); return; }
+            if let Some(why) = why { self.doc.update(cx, |d, _| d.last_step = Some(why)); return false; }
         }
         let index = replace.as_deref().map_or(t.fx.len(), |u| index_of(t, u));
         let mut made = None;
         self.write(what, cx, |e, tid| made = e.place_preset(tid, body, index, replace.as_deref(), pref.as_ref()));
-        if let Some(u) = made { self.presets.compare.rekey(&u); self.sel = vec![u]; }
+        let Some(u) = made else { return false };
+        // Compare's own replacement keeps the held edits (they follow the new key); any other load that replaces the
+        // compared rack ends the compare, and a load elsewhere leaves it alone.
+        if own { self.presets.compare.rekey(&u); }
+        else if let Some(r) = replace.as_deref() { self.presets.compare.forget(&t.id, r); }
+        self.sel = vec![u];
+        true
     }
 
     /// Compare: the preset as saved, and back to the edits (web `backToPreset`).
@@ -123,10 +129,12 @@ impl DevicePanel {
         let Some(rack) = unit.strip_prefix("rack:").and_then(|r| t.racks.iter().find(|x| x.id == r)) else { return };
         let (base, now) = (pref_base(&rack.preset), preset_of(&t, unit));
         let changed = matches!((&base, &now), (Some(b), Some(n)) if !same_preset(n, b));
+        let before = self.presets.compare.clone();
         let Some(step) = self.presets.compare.press(&t.id, unit, changed, now, base.as_ref()) else { return };
         let (body, what) = match step { CompareStep::Show(b) => (b, "Compare: Preset"), CompareStep::Restore(e) => (e, "Compare: Edits") };
         let pref = rack.preset.clone();
-        self.load_body(&t, &body, Some(unit.to_string()), pref, what, cx);
+        // The step took the held edits; they stay if the load is refused, so Compare can be retried.
+        if !self.load_body(&t, &body, Some(unit.to_string()), pref, what, true, cx) { self.presets.compare = before; }
         cx.notify();
     }
     fn user(&self, cx: &gpui::App) -> String { self.doc.read(cx).edit.ed.user.clone() }
@@ -184,6 +192,8 @@ impl DevicePanel {
         let by = self.user(cx);
         let u = unit.to_string();
         self.write(&format!("Save Preset {}", e.name), cx, |ed, tid| ed.set_preset_ref(tid, &u, Some(&e.pref(&by))));
+        // A saved rack is the preset now: Compare ends (a failed save returned above and keeps the held edits).
+        self.presets.compare.forget(&t.id, &u);
         self.doc.update(cx, |d, _| d.last_step = Some(format!("Saved \"{name}\" to your presets.")));
     }
 
@@ -292,7 +302,7 @@ impl DevicePanel {
             let _ = this2.update(cx, |p, cx| {
                 p.presets.menu = None;
                 let Some(t) = p.track(cx) else { return };
-                p.load_body(&t, &base, Some(u2.clone()), Some(pref), "Back to Preset", cx);
+                p.load_body(&t, &base, Some(u2.clone()), Some(pref), "Back to Preset", false, cx);
             });
         }).disabled(!changed));
         v

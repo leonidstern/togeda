@@ -374,6 +374,7 @@ impl Lanes {
             let checked = match m { None => !read, Some(m) => read && m == mode };
             items.push(MenuItem::new(label, move |_: &mut Window, cx: &mut App| {
                 mix.update(cx, |x, cx| x.set_auto_mode(&node, m.unwrap_or_default(), cx));
+                crate::mixer::flush_auto(&mix, &doc, cx);
                 let on = m.is_some();
                 if on != ops::reads(&doc.read(cx).song, &node, &t) { commit_read(&doc, &node, &t, on, cx); }
             }).checked(checked));

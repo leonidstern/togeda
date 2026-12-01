@@ -296,6 +296,7 @@ impl Timeline {
                     let checked = match m { None => !read, Some(m) => read && m == mode };
                     items.push(MenuItem::new(label, act(&me, move |_, cx| {
                         mix.update(cx, |x, cx| x.set_auto_mode(&node, m.unwrap_or_default(), cx));
+                        crate::mixer::flush_auto(&mix, &doc, cx);
                         let on = m.is_some();
                         if on != crate::lanes::ops::reads(&doc.read(cx).song, &node, "vol") { crate::lanes::ops::commit_read(&doc, &node, "vol", on, cx); }
                     })).checked(checked));

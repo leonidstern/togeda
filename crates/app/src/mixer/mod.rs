@@ -253,6 +253,11 @@ impl Mix {
     pub fn auto_mode(&self, id: &str) -> AutoMode { self.auto_modes.get(id).copied().unwrap_or_default() }
     pub fn set_auto_mode(&mut self, id: &str, m: AutoMode, cx: &mut Context<Self>) {
         if m == AutoMode::Read { self.auto_modes.remove(id); } else { self.auto_modes.insert(id.to_string(), m); }
+        // Off or Read ends the node's open passes (the caller flushes them) and lets go of a latched live value.
+        if !m.records() {
+            let latched = self.rec.end_node(id);
+            self.clear_latched(latched, cx);
+        }
         cx.notify();
     }
     fn auto_ticks(&self, song: &Song) -> f64 { self.transport.pos / Self::frames_per_tick(song) }
@@ -308,6 +313,15 @@ impl Mix {
     pub fn auto_tick(&mut self, song: &Song) {
         if self.transport.playing && self.rec.any() { let t = self.auto_ticks(song); self.rec.tick(t); }
     }
+    /// Latched lanes let go: their live values go.
+    fn clear_latched(&mut self, latched: Vec<(String, String)>, cx: &mut Context<Self>) {
+        for (id, target) in latched {
+            if target.starts_with("fx:") { continue; } // a plug-in knob keeps its last value; no live value of ours
+            let id = if self.main_node.as_deref() == Some(id.as_str()) { MAIN_ID.to_string() } else { id };
+            let key = if target == "pan" { format!("pan:{id}") } else { id };
+            self.set_live(&key, None, cx);
+        }
+    }
     /// The root view calls this as the transport moves.
     pub fn set_transport(&mut self, t: Transport, cx: &mut Context<Self>) {
         let was = self.transport;
@@ -315,12 +329,7 @@ impl Mix {
         if was.playing && !t.playing {
             let latched = self.rec.latched();
             self.rec.stop();
-            for (id, target) in latched {
-                if target.starts_with("fx:") { continue; } // a plug-in knob keeps its last value; no live value of ours
-                let id = if self.main_node.as_deref() == Some(id.as_str()) { MAIN_ID.to_string() } else { id };
-                let key = if target == "pan" { format!("pan:{id}") } else { id };
-                self.set_live(&key, None, cx);
-            }
+            self.clear_latched(latched, cx);
         }
         if was.playing && !t.playing {
             self.launcher.stopped();
