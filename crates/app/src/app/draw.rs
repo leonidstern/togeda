@@ -116,10 +116,10 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
     let (first, last) = (shown.start, shown.end);
     let top = |i: usize| ay + rows.top(i) - v.y_px;
     // Main's row: under the last track, or at the bottom with the tracks scrolling behind it (the tracks' area ends there).
-    let main_h = rows.main_h();
+    let (main_h, main_block) = (rows.main_h(), rows.main_block_h()); // the row, and with its own automation rows
     let th = |i: usize| rows.track_h_of(i);
-    let main_y = ay + crate::rows::main_top(rows.total(), v.y_px, ah, main_h);
-    let ah_tr = if crate::rows::main_pinned(rows.total(), v.y_px, ah, main_h) { (ah - main_h).max(0.0) } else { ah };
+    let main_y = ay + crate::rows::main_top(rows.total(), v.y_px, ah, main_block);
+    let ah_tr = if crate::rows::main_pinned(rows.total(), v.y_px, ah, main_block) { (ah - main_block).max(0.0) } else { ah };
 
     let peaks = data.peaks.lock().unwrap();
     window.paint_quad(fill(bounds, hex(theme::PAGE)));
@@ -294,7 +294,7 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
             window.paint_quad(fill(rect(gx, y + 1.0, gw, th(ti) - 2.0), Hsla { a: 0.25, ..accent }));
             outline(window, gx, y + 1.0, gw, th(ti) - 2.0, accent);
         }
-        lanes::paint::paint(window, &ov.lanes, &lanes::Geo::new(v.x_beats, v.y_px, v.ppb, data.rows.clone()), (ax, ay, aw, ah)); // automation lanes over the clips
+        lanes::paint::paint(window, &ov.lanes, &lanes::Geo::new(v.x_beats, v.y_px, v.ppb, data.rows.clone()), (ax, ay, aw, ah), false); // automation lanes over the clips
         // Each section starts with a faint line down the tracks, in its color (canvas.ts drawOverlay).
         {
             let bottom = (ay + data.rows.total() - v.y_px).min(ay + ah);
@@ -318,11 +318,13 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
     });
 
     // Main's lane: no clips, the playhead through it.
-    window.with_content_mask(Some(ContentMask { bounds: rect(ax, main_y - 1.0, aw, main_h + 1.0) }), |window| {
-        window.paint_quad(fill(rect(ax, main_y, aw, main_h), hex(theme::PAGE)));
+    window.with_content_mask(Some(ContentMask { bounds: rect(ax, main_y - 1.0, aw, main_block + 1.0) }), |window| {
+        window.paint_quad(fill(rect(ax, main_y, aw, main_block), hex(theme::PAGE)));
         window.paint_quad(fill(rect(ax, main_y + main_h - 1.0, aw, 1.0), hex(theme::EDGE)));
+        for k in 0..rows.main_autos() { window.paint_quad(fill(rect(ax, main_y + rows.main_auto_top(k) + rows.auto_h() - 1.0, aw, 1.0), hex(theme::EDGE))); }
         if ah_tr < ah { window.paint_quad(fill(rect(ax, main_y - 1.0, aw, 1.0), hex(theme::EDGE))); }
-        window.paint_quad(fill(rect(x_of(v.playhead), main_y, 1.0, main_h), hex(theme::FG)));
+        lanes::paint::paint(window, &ov.lanes, &lanes::Geo::new(v.x_beats, v.y_px, v.ppb, data.rows.clone()), (ax, ay, aw, ah), true); // Main's automation lanes
+        window.paint_quad(fill(rect(x_of(v.playhead), main_y, 1.0, main_block), hex(theme::FG)));
     });
 
     // Ruler
@@ -448,7 +450,7 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
         }
     });
     // Main's header (Headers.tsx MasterRow): a white strip, its name, the volume knob.
-    window.with_content_mask(Some(ContentMask { bounds: rect(ox, main_y - 1.0, HEADER_W, main_h + 1.0) }), |window| {
+    window.with_content_mask(Some(ContentMask { bounds: rect(ox, main_y - 1.0, HEADER_W, main_block + 1.0) }), |window| {
         let y = main_y;
         window.paint_quad(fill(rect(ox, y, HEADER_W, main_h), hex(theme::FILL_1_SOLID)));
         window.paint_quad(fill(rect(ox, y, 3.0, main_h), hex(theme::FG)));
@@ -465,6 +467,14 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
         // Its inserts, one per line as a track's, and its output level (the engine's, as the Session View's strip shows it).
         if let Some(l) = ov.inserts.get(crate::mixer::MAIN_ID) { super::timeline::timeline_inserts::paint_inserts(window, cx, l, false, ox, y); }
         crate::kit::meter::paint(window, rect(ox + HEADER_W - 22.0, y + 8.0, 10.0, 48.0), ov.main_meter);
+        // Its automation: the lane's picker, and the lanes in their own rows under it (name, Read, Off, Hide).
+        if let Some(r) = ov.lanes.row(lanes::geo::MAIN) { lanes::paint::picker(window, cx, r, ox, y); }
+        for r in ov.lanes.rows.iter().filter(|r| r.ti == lanes::geo::MAIN && r.own.is_some()) {
+            let ly = y + rows.main_auto_top(r.own.unwrap_or(0));
+            lanes::paint::own_header(window, cx, r, ox, ly, HEADER_W, rows.auto_h(), hex(theme::FG));
+            window.paint_quad(fill(rect(ox, ly + rows.auto_h() - 1.0, HEADER_W, 1.0), hex(theme::EDGE)));
+            window.paint_quad(fill(rect(ox + HEADER_W - 1.0, ly, 1.0, rows.auto_h()), hex(theme::EDGE)));
+        }
     });
     // Corner above the headers
     window.paint_quad(fill(rect(ox, oy, HEADER_W, RULER_H), hex(theme::FILL_1_SOLID)));

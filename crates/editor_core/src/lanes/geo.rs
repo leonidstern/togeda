@@ -8,6 +8,8 @@ use project::types::AutoPt;
 use project::PPQ;
 use std::sync::Arc;
 
+/// The `ti` that names Main's row where a lane function takes a track index (Main is not one of `Rows`' tracks).
+pub const MAIN: usize = usize::MAX;
 /// Space above and below the lane's range inside a track row.
 pub const BOX_PAD: f32 = 6.0;
 /// A point is grabbed within this many px.
@@ -29,6 +31,9 @@ impl Geo {
     pub fn new(x_beats: f64, y_px: f32, ppb: f64, rows: Arc<Rows>) -> Geo { Geo { x_beats, y_px, ppb, rows, focus: None } }
     /// This geometry for track `ti`'s own automation row `k`.
     pub fn own(&self, ti: usize, k: usize) -> Geo { Geo { focus: Some((self.rows.auto_top(ti, k), self.rows.auto_h())), ..self.clone() } }
+    /// This geometry for a row of Main's block, `top` px under the arrangement's top (Main sits at the bottom or under
+    /// the last track, wherever the view is scrolled) and `h` tall: Main's own row, or one of its own automation rows.
+    pub fn main_row(&self, top: f32, h: f32) -> Geo { Geo { focus: Some((top + self.y_px, h)), ..self.clone() } }
     pub fn is_own(&self) -> bool { self.focus.is_some() }
     pub fn x_of(&self, tick: f64) -> f32 { ((tick / PPQ - self.x_beats) * self.ppb) as f32 }
     pub fn tick_at(&self, x: f32) -> f64 { ((x as f64 / self.ppb + self.x_beats) * PPQ).max(0.0) }
@@ -154,6 +159,20 @@ mod tests {
         // a point in the row is found there
         let pts = vec![p("a", 0.0, 0.0)];
         assert_eq!(hit(&o, 0, &pts, "pan", 0.0, 1.0, 76.0), LaneHit::Point("a".into()));
+    }
+    #[test]
+    fn main_rows_are_placed_by_their_own_top_whatever_the_scroll() {
+        let g = Geo::new(0.0, 300.0, 10.0, Arc::new(Rows::uniform(10, 64.0)));
+        let m = g.main_row(336.0, 64.0); // Main's row at the bottom of a 400 px view
+        assert_eq!(m.range(MAIN), (342.0, 394.0));
+        assert_eq!(m.y_of(MAIN, 1.0), 342.0);
+        assert_eq!(m.frac_at(MAIN, 368.0), 0.5);
+        let own = g.main_row(400.0, 44.0); // its own automation row under it
+        assert_eq!(own.range(MAIN), (406.0, 438.0));
+        let pts = vec![p("a", 0.0, 0.0)];
+        let y = m.y_of(MAIN, to_frac("vol", 0.0));
+        assert_eq!(hit(&m, MAIN, &pts, "vol", 0.0, 0.0, y), LaneHit::Point("a".into()));
+        assert!(matches!(hit(&m, MAIN, &[], "vol", 0.0, 40.0, 345.0), LaneHit::Empty { .. }));
     }
     #[test]
     fn own_header_buttons_do_not_overlap() {

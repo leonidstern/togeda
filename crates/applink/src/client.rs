@@ -16,6 +16,7 @@ use tokio_tungstenite::tungstenite::Message;
 use crate::link::{hmac_hex, nonce, AppLink};
 use crate::msg::{ClientMsg, NativeOutInfo, RenderSpec, ServerMsg};
 use crate::{Error, Result};
+use serde_json::Value;
 
 /// A stream of every message from the app (a slow reader misses the oldest ones).
 pub type Events = broadcast::Receiver<ServerMsg>;
@@ -240,6 +241,42 @@ impl Client {
             }
         };
         tokio::time::timeout(within, run).await.map_err(|_| Error::Timeout("a message from the app"))?
+    }
+
+    // ---- the app's state and the sign-in session ----
+
+    /// Everything the app keeps (AppState.h): the sign-in session, the projects on this Mac, per-person settings.
+    pub async fn app_state(&self) -> Result<HashMap<String, String>> {
+        match self.request(|req| ClientMsg::AppState { req }).await? {
+            ServerMsg::Unknown(v) => Ok(v.get("values").and_then(Value::as_object).map(|m| m.iter().filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_string()))).collect()).unwrap_or_default()),
+            other => Err(Error::Other(format!("expected appStateAll, got {other:?}"))),
+        }
+    }
+    /// Sets one key (or removes it); false when the app refused it.
+    pub async fn app_state_set(&self, key: &str, value: Option<String>) -> Result<bool> {
+        match self.request(|req| ClientMsg::AppStateSet { key: key.to_string(), value, req }).await? {
+            ServerMsg::Unknown(v) => Ok(v.get("ok").and_then(Value::as_bool).unwrap_or(false)),
+            _ => Ok(false),
+        }
+    }
+    /// Sign-in on the web (SignIn.h): the app opens the person's browser and keeps the session it gets back. Waits
+    /// up to `within` for the browser to come back; `Err(Error::App)` carries why not ("canceled").
+    pub async fn sign_in(&self, supabase: &str, key: &str, landing: &str, within: Duration) -> Result<()> {
+        let m = self.request_within(within, |req| ClientMsg::SignIn { supabase: supabase.into(), key: key.into(), landing: landing.into(), req }).await?;
+        Self::signed(m)
+    }
+    /// A new access token from the kept refresh token; the session itself is in the app's state.
+    pub async fn session_refresh(&self) -> Result<()> {
+        Self::signed(self.request(|req| ClientMsg::SessionRefresh { req }).await?)
+    }
+    fn signed(m: ServerMsg) -> Result<()> {
+        match m {
+            ServerMsg::Unknown(v) => match v.get("error").and_then(Value::as_str) {
+                Some(e) if !e.is_empty() => Err(Error::App { code: "sign-in".into(), message: e.to_string() }),
+                _ => Ok(()),
+            },
+            _ => Ok(()),
+        }
     }
 
     // ---- the project's folder and media ----

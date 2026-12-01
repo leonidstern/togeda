@@ -85,6 +85,11 @@ both readers from both files (so the Node reader reads this CLI's files and the 
 (same changes, same named commit); the Loro documents themselves through the hidden `__dump` command (ids masked, siblings sorted, empty containers dropped), so the two CLIs must write the same document, not just the same `json`; the backup count; no lock files left. It prints a table per command and exits 1
 on any failure. Steps marked as known gaps (below) are listed, not counted.
 
+Here the native tools are stand-ins (`parity/fake-render.sh`): steps reach togeda-render, togeda-picture and the
+plug-in host only through `RENDER`, `PICTURE` and `HOST` in run.mjs. The manual workflow **CLI parity on a Mac**
+(`.github/workflows/cli-parity-mac.yml`, on the Mac Studio runner) builds the real tools and runs the same steps with
+`TOGEDA_PARITY_RENDER`, `TOGEDA_PARITY_PICTURE` and `TOGEDA_PARITY_HOST` set to them.
+
 ## Not yet ported
 
 Needs the plug-in host or a render (out of scope here): `bounce`, `fx`, `process`, `warm`, `listen`, `music`,

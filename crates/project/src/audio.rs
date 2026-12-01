@@ -6,6 +6,20 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
     Sha256::digest(bytes).iter().map(|x| format!("{x:02x}")).collect()
 }
 
+/// A file's SHA-256 and length, read a megabyte at a time (an hour of audio never sits in memory whole).
+pub fn sha256_file(path: &std::path::Path) -> std::io::Result<(String, u64)> {
+    use std::io::Read;
+    let mut f = std::fs::File::open(path)?;
+    let (mut h, mut buf, mut n) = (Sha256::new(), vec![0u8; 1 << 20], 0u64);
+    loop {
+        let got = f.read(&mut buf)?;
+        if got == 0 { break; }
+        h.update(&buf[..got]);
+        n += got as u64;
+    }
+    Ok((h.finalize().iter().map(|x| format!("{x:02x}")).collect(), n))
+}
+
 /// A WAV file's (frames, sample rate) from its header: the data chunk's size over the block size.
 /// `strict` also checks the format (PCM or float, also inside WAVE_FORMAT_EXTENSIBLE) and that the block size is
 /// channels times whole bytes of a sample; otherwise any `fmt ` chunk is taken as it stands.
