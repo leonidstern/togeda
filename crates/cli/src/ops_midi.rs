@@ -639,6 +639,13 @@ fn midi_import(o: &mut Open, a: &Args) -> Result<Out> {
     t(out.iter().map(|(c, tr, k)| format!("{}: {k} notes  #{c}", crate::view::track_by_id(&sg, tr).map_or("undefined", |t| t.name.as_str()))).collect::<Vec<_>>().join("\n"))
 }
 
+/// The same file on disk: one path, a symbolic link to it, or (on Unix) a hard link.
+fn same_file(a: &std::path::Path, b: &std::path::Path) -> bool {
+    let (Ok(x), Ok(y)) = (std::fs::metadata(a), std::fs::metadata(b)) else { return false };
+    #[cfg(unix)] { use std::os::unix::fs::MetadataExt; x.dev() == y.dev() && x.ino() == y.ino() }
+    #[cfg(not(unix))] { let _ = (x, y); std::fs::canonicalize(a).ok() == std::fs::canonicalize(b).ok() }
+}
+
 fn midi_export(o: &mut Open, a: &Args) -> Result<Out> {
     let sg = song(o);
     let out_path = a.pos.first().cloned().ok_or_else(|| anyhow!("usage: togeda midi-export <project> <out.mid> [#clip…]"))?;
@@ -659,7 +666,7 @@ fn midi_export(o: &mut Open, a: &Args) -> Result<Out> {
     }
     let bytes = write_smf(&parts.into_iter().map(|p| p.1).collect::<Vec<_>>(), sg.bpm, sg.sig);
     let file = home(&out_path);
-    if std::fs::canonicalize(&file).is_ok_and(|f| std::fs::canonicalize(&o.file).is_ok_and(|g| g == f)) { bail!("{} is the open project: give another file for the MIDI", file.display()); }
+    if same_file(&file, &o.file) { bail!("{} is the open project: give another file for the MIDI", file.display()); }
     std::fs::write(&file, &bytes)?;
     t(format!("{} ({} bytes)", file.display(), bytes.len()))
 }

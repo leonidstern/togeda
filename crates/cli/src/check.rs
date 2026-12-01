@@ -270,10 +270,11 @@ pub fn check_plan(s: &Song, plan: &ScorePlan) -> Result<(Vec<String>, Vec<String
     let n = maxf([last_bar(s)].into_iter().chain(plan.chords.iter().map(|c| c.0)).chain(plan.energy.iter().map(|e| e.to.unwrap_or(e.from))));
     let bt = beat_ticks(s);
     let mut notes: Vec<PN> = vec![];
+    let muted: std::collections::HashSet<&str> = s.clips.iter().filter(|c| c.mute).map(|c| c.id.as_str()).collect();
     for t in s.tracks.iter().filter(|x| x.midi && !x.mute) {
         let drums = t.role.as_deref() == Some("drums") || (piece_of_track(&t.name).is_some() && has(&t.name, &[KIT_WORDS, &["drum"]].concat()));
         for x in read_bars(s, &t.id, &format!("1-{}", num(n)))? {
-            if x.off || s.clips.iter().find(|c| c.id == x.clip).is_some_and(|c| c.mute) { continue; }
+            if x.off || muted.contains(x.clip.as_str()) { continue; }
             let tick = m.tick_of_bar(0.0) + x.at * bt;
             notes.push(PN { track: t.name.clone(), drums, p: x.p, v: x.v, len: x.length, bar: bar_of_tick(s, tick), sec: sec_of_tick(s, tick) });
         }
@@ -388,10 +389,11 @@ fn part_notes(s: &Song) -> Result<Vec<PartNote>> {
     let bt = beat_ticks(s);
     let last = last_bar(s);
     let mut out = vec![];
+    let muted: std::collections::HashSet<&str> = s.clips.iter().filter(|c| c.mute).map(|c| c.id.as_str()).collect();
     for t in s.tracks.iter().filter(|x| x.midi && !x.mute) {
         let Some(part) = part_of_track(&t.name, t.role.as_deref()) else { continue };
         for x in read_bars(s, &t.id, &format!("1-{}", num(last)))? {
-            if x.off || s.clips.iter().find(|c| c.id == x.clip).is_some_and(|c| c.mute) { continue; }
+            if x.off || muted.contains(x.clip.as_str()) { continue; }
             let tick = m.tick_of_bar(0.0) + x.at * bt;
             let bar = bar_of_tick(s, tick);
             let p = if part == "drums" { piece_of(x.p).to_string() } else { part.clone() };
