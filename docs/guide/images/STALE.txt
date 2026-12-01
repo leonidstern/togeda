@@ -1,0 +1,7 @@
+review-mode.png: no longer referenced; delete. Picture reviews now use the light review page.
+review-song.png: re-shoot the wide review page (waveform, pins, comments beside it) with the new layout.
+review-phone.png: re-shoot the phone review page; check it matches the current stacked layout.
+(new) review-picture.png: shoot a picture review on a computer: video, Pin on a point/box, others' pins on their frame, waveform, comments. Add it to 02-working-together.md "What a reviewer sees".
+listen.png, listen-phone.png: re-shoot; Edit in Browser and its note are gone from the listen view.
+audio-menu.png, audio-menu-disk.png: re-shoot; no Low/Safe latency line, no Playback Engine switch.
+picture-pin.png and picture window shots in 04-picture.md: re-shoot if the Window menu shows Pop Out items (removed).

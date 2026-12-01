@@ -16,7 +16,7 @@
 // Events (EventTarget, CustomEvent detail): "state" {hash, ...BlobStatus},
 // "peaks" {hash}, "pcm" {hash, quality} when better audio becomes available.
 
-import type { Calibration, Meta, PcmResult, Reply, RequestBody } from "./protocol";
+import type { Calibration, Meta, PcmResult, RequestBody } from "./protocol";
 import type * as z from "zod/mini";
 import { blobCheckReply, blobFrame, blobStatusReply, blobTokensReply, checked } from "../replies";
 import { idb, uploadBlob } from "./upload";
@@ -88,6 +88,13 @@ export interface MediaOptions {
    * a FLAC of it to import instead, or null when the app can't.
    */
   convert?(file: File): Promise<File | null>;
+  /**
+   * The Togeda window (Leo 2026-11-30, no WebAssembly in the window): the app keeps, decodes and reads the audio
+   * (./app.ts, bridge core/MediaStore.h). Without it (the listen view, a browser) tokens, streamUrl, fetchBlob and
+   * blob status work and every call that decodes, reads a local file, makes peaks or imports rejects with
+   * "This needs the Togeda app".
+   */
+  backend?: { call<T>(req: RequestBody, project: string): Promise<T> };
 }
 
 /** A claimed original the Mac app sends (bridge core/Uploads.h). */
@@ -137,10 +144,6 @@ const PARALLEL = 6;
 const POLL_MS = 2000;
 
 export class MediaPipeline extends EventTarget {
-  private worker: Worker;
-  private ready: Promise<void>;
-  private nextId = 1;
-  private calls = new Map<number, { ok(v: unknown): void; err(e: Error): void; progress?(p: { phase: string; done: number }): void }>();
   private status = new Map<string, BlobStatus>();
   private memory = new Map<string, Blob>(); // originals when OPFS is missing
   private tokens = new Map<string, { token: string; expires: number }>();
@@ -163,23 +166,9 @@ export class MediaPipeline extends EventTarget {
 
   constructor(private opts: MediaOptions) {
     super();
-    this.worker = new Worker(new URL("./worker.ts", import.meta.url), { type: "module" });
-    this.ready = new Promise((ok, err) => {
-      this.calls.set(0, { ok: () => ok(), err });
-      this.worker.onerror = (e) => err(new Error(e.message || "media worker failed to start"));
-    });
-    this.worker.onmessage = (ev: MessageEvent<Reply>) => {
-      const r = ev.data;
-      const c = this.calls.get(r.id);
-      if (!c) return;
-      if ("progress" in r) return c.progress?.(r.progress);
-      this.calls.delete(r.id);
-      if ("error" in r) c.err(new Error(r.error));
-      else c.ok(r.result);
-    };
     addEventListener("online", () => void this.resumePending(), { signal: this.life.signal });
     addEventListener("togeda:online", (e) => { if ((e as CustomEvent).detail === this.opts.project) void this.resumePending(); }, { signal: this.life.signal });
-    void this.ready.then(() => this.resumePending());
+    void this.resumePending();
     opts.app?.on((items) => this.fromApp(items));
   }
 
@@ -198,13 +187,9 @@ export class MediaPipeline extends EventTarget {
     }
   }
 
-  private async call<T>(req: RequestBody, transfer: Transferable[] = [], progress?: (p: { phase: string; done: number }) => void): Promise<T> {
-    await this.ready;
-    const id = this.nextId++;
-    return new Promise<T>((ok, err) => {
-      this.calls.set(id, { ok: ok as (v: unknown) => void, err, progress });
-      this.worker.postMessage({ ...req, id }, transfer);
-    });
+  private async call<T>(req: RequestBody): Promise<T> {
+    if (!this.opts.backend) throw new Error("This needs the Togeda app: a browser only listens.");
+    return this.opts.backend.call<T>(req, this.opts.project);
   }
 
   private async api<S extends z.ZodMiniType>(path: string, body: unknown, schema?: S): Promise<z.output<S>> {
@@ -243,8 +228,6 @@ export class MediaPipeline extends EventTarget {
       try {
         const r = await this.call<{ meta: Meta; persistent: boolean }>(
           { op: "import", blob: file, name: file.name, rate: this.opts.rate },
-          [],
-          (p) => onProgress?.(file, p.phase, p.done),
         );
         if (!r.persistent) this.memory.set(r.meta.hash, file);
         out.push({ file, meta: r.meta });
@@ -286,7 +269,6 @@ export class MediaPipeline extends EventTarget {
   async importTake(pcm: Float32Array, channels: number, name: string): Promise<Meta> {
     return this.importRendered(await this.call<{ meta: Meta; persistent: boolean }>(
       { op: "take", pcm, rate: this.opts.rate, channels, name },
-      [pcm.buffer],
     ));
   }
 
@@ -295,9 +277,9 @@ export class MediaPipeline extends EventTarget {
    * frame, source frame) at the device rate, from the source file with the
    * pitch kept, then stores and uploads the result like a take.
    */
-  async importWarped(blob: Blob, map: number[], name: string, onProgress?: (done: number) => void): Promise<Meta> {
+  async importWarped(blob: Blob, map: number[], name: string): Promise<Meta> {
     return this.importRendered(await this.call<{ meta: Meta; persistent: boolean }>(
-      { op: "warp", blob, rate: this.opts.rate, map, name }, [], (p) => onProgress?.(p.done),
+      { op: "warp", blob, rate: this.opts.rate, map, name },
     ));
   }
 
@@ -535,6 +517,10 @@ export class MediaPipeline extends EventTarget {
    * (security review 2026-11-09).
    */
   private async checked(hash: string, blob: Blob): Promise<Blob | null> {
+    if (!this.opts.backend) { // a browser: its own SHA-256
+      const d = new Uint8Array(await crypto.subtle.digest("SHA-256", await blob.arrayBuffer()));
+      return [...d].map((b) => b.toString(16).padStart(2, "0")).join("") === hash ? blob : null;
+    }
     return (await this.call<string>({ op: "hash", blob }).catch(() => null)) === hash ? blob : null;
   }
 
@@ -626,8 +612,7 @@ export class MediaPipeline extends EventTarget {
 
   /**
    * Another project opens in this page: no more downloads, polls or events.
-   * The worker stops once the calls it has (an import being written, an
-   * upload) are done; an unfinished upload goes on when the project opens again.
+   * An unfinished upload goes on when the project opens again.
    */
   close(): void {
     this.closed = true;
@@ -637,9 +622,6 @@ export class MediaPipeline extends EventTarget {
     clearTimeout(this.proxyTimer);
     this.queue = [];
     this.deferred = [];
-    const t0 = Date.now();
-    const end = () => { if (!this.calls.size || Date.now() - t0 > 120_000) this.worker.terminate(); else setTimeout(end, 500); };
-    end();
   }
 
   // Polls while something is verifying or waiting, in case a BLOB frame
@@ -868,7 +850,7 @@ export class MediaPipeline extends EventTarget {
         if (!blob) throw new Error("no proxy yet");
         bytes = new Uint8Array(await blob.arrayBuffer());
       }
-      if (!await this.call<boolean>({ op: "storeProxy", hash: t.hash, bytes, rate, meta: {} }, [bytes.buffer])) throw new Error("unusable proxy"); // tried again like a proxy that isn't there yet
+      if (!await this.call<boolean>({ op: "storeProxy", hash: t.hash, bytes, rate, meta: {} })) throw new Error("unusable proxy"); // tried again like a proxy that isn't there yet
       this.dispatchEvent(new CustomEvent("pcm", { detail: { hash: t.hash, quality: "proxy" } }));
       return;
     }
@@ -879,14 +861,14 @@ export class MediaPipeline extends EventTarget {
     this.dispatchEvent(new CustomEvent("pcm", { detail: { hash: t.hash, quality: "original" } }));
   }
 
-  // ---------- Calibration maths (used by recorder.ts) ----------
+  // ---------- Calibration maths  ----------
 
   calibrationSignal(): Promise<Float32Array> {
     return this.call<Float32Array>({ op: "calSignal", rate: this.opts.rate });
   }
 
   calibrate(rec: Float32Array): Promise<Calibration> {
-    return this.call<Calibration>({ op: "calibrate", rec, rate: this.opts.rate }, [rec.buffer]);
+    return this.call<Calibration>({ op: "calibrate", rec, rate: this.opts.rate });
   }
 
   get rate(): number {

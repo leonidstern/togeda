@@ -91,7 +91,7 @@ follow, add one line here in the same PR.
   on main: the Mac and Windows app release is a manual Bridge run on main
   (start it when Leo wants a Bridge change out); Deploy staging redeploys
   only the Railway services whose code changed (a manual run deploys all);
-  the engine jobs run only when engine/ changed (smoke reads the cache);
+  the engine job runs only when engine/ changed (native tests; smoke reads daw-media from the cache);
   artifacts keep 1 day (optimize baselines 30); Clean storage (manual)
   deletes old artifacts and caches.
 - CI on the Mac Studio (Leo 2026-11-30, "move ci to mac studio", then
@@ -438,9 +438,10 @@ follow, add one line here in the same PR.
   reviewing", "do it" on B1-B5; plan page Xrk5tREP6Je1mqiYxmKVPX): making happens in the Togeda app. B2 built: a project
   link in a browser opens the listen view (arrange/listen.ts, ui/Listen.tsx: the newest review mix from
   `GET /v1/projects/{id}/mix` in an <audio>, pins, sections, the editor's Chat/Pins/Notes/Versions panel; no track
-  audio loads), Edit in Browser opens the editor (remembered per project, localStorage `togeda.editIn`; Listen in its
-  toolbar comes back), Open in Togeda is `togeda-bridge://open/p/<id>`. A dev user (local stack, tests) keeps the
-  editor first; `?listen` shows the view. B1 built (Leo "merge all dont wait for me"): the window is always Native, no
+  audio loads), Open in Togeda is `togeda-bridge://open/p/<id>`. Edit in Browser was removed (Leo 2026-11-30, "1,2" on
+  the Wasm picks): no URL parameter or stored key opens the editor in a browser, and the listen view's MediaPipeline
+  has no media worker or media.wasm (`noWorker`). A dev user on localhost keeps the editor, for the e2e tests only
+  (move them to a window harness later); `?listen` shows the view there. B1 built (Leo "merge all dont wait for me"): the window is always Native, no
   Playback Engine switch; the Wasm engine plays only when Native can't start (Audio menu: why, Try Native) and while
   a microphone take or Calibrate borrows it (`borrowBrowser` in main.tsx). B3 built on the page: a browser never
   reaches the app (`PLUGINS_HERE` in arrange/bridge/name.ts: the window, or a dev user for the e2e tests), so no
@@ -1260,6 +1261,16 @@ follow, add one line here in the same PR.
   the page uses an app-made file at once (peaks sent, played from Audio Files, its own copy read behind), prints
   decode only the files and stretch they play, Commit Track takes several selected tracks (4 at a time, one Undo
   step), Render with Plug-in keeps its chain loaded 60 s (docs/dev/bridge.md).
+- No WebAssembly in the window (Leo 2026-11-30, "so can all be native instead and remove webassembly?", "1,2"): the Mac
+  window does every Wasm job in the app and loads no engine or media Wasm (core/MediaStore.h, a second WebSocket;
+  page `appOnly`, web/src/media/app.ts; docs/dev/bridge.md "The window's media"); if Native can't start the window
+  says why, no fallback. Step 2 is done (Leo 2026-11-30, "delete it dont care now about windows"): the engine and media Wasm are
+  removed everywhere (engine/ builds natively only, no emsdk, no `web/public/engine`, `pnpm dev` is plain `vite`);
+  browsers are listen-and-comment only and the e2e tests go through the window path with daw-bridge-headless. Windows
+  keeps no engine until it gets a native window.
+  CanvasKit and loro-crdt stay Wasm (timeline drawing and the data layer; a native Loro would make every editor read
+  a round trip: Leo kept it, 2026-11-30). GPUI spike (spike/gpui, "lets try"): a native editor is only measured, not
+  decided.
 - The Plan row (Leo 2026-11-30, recs 1-5 after the critics, "show me built version", then "do recs" 1-3 on
   teaching words): one row under the ruler with the person's intent in words for Claude to write to (meta
   `scorePlan`, arrange/plan.ts, planEdit.ts): sections' vibe words, marks on phrase lines (orange "not heard"),
@@ -1352,8 +1363,8 @@ auto-numbered split names, and pencil waveform repair.
 
 ## Engineering notes
 
-- Stack: C++20 engine to Wasm (Emscripten 4.0.10, AudioWorklet + Wasm
-  Workers), CanvasKit timeline drawn from TS, React + React Aria + Tailwind 4
+- Stack: C++20 engine, native only (the Togeda app; tests and media-jobs; no Wasm build
+  since 2026-11-30), CanvasKit timeline drawn from TS, React + React Aria + Tailwind 4
   for panels (timeline and engine stay outside React), Loro CRDT docs synced
   through the Rust relay, Postgres schema `daw`, Zod 4 Mini only at trust
   boundaries (DAWproject/AAF import, Bridge messages, API replies, peer
@@ -1471,13 +1482,12 @@ auto-numbered split names, and pencil waveform repair.
 - Repo tooling (Leo 2026-11-06, the lean option, not Turborepo): one pnpm
   workspace at the root for web, edge/media and edge/pages (one lockfile);
   CI's `changes` job runs each job only when its part changed; the engine's
-  native build and Wasm come from the Actions cache while `engine/` is
+  native build comes from the Actions cache while `engine/` is
   unchanged (key = hash of engine/), shared with Deploy staging. Code that
   reads a file in another folder needs that path in the job's filter in
   ci.yml; `.github/ci-filters-check.mjs` fails CI when it's missing.
-- Local stack: docs/dev/setup.md. `pnpm dev` rebuilds the engine Wasm when
-  the engine changed (web/scripts/engine-check.mjs, needs emsdk); without
-  emsdk a stale one gives "_daw_* is not a function". Let the api
+- Local stack: docs/dev/setup.md. `pnpm dev` is plain `vite` (no engine
+  Wasm to build). Let the api
   create schema `daw` itself (it runs the migrations; hand-applied ones land
   in `public` and the api then panics).
 - Force pushes are often blocked: after a squash merge, restart the branch

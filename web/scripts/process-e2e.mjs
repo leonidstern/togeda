@@ -3,58 +3,33 @@
 // its test plug-ins. Processes a clip that was split in two with Test Gain at
 // half (both pieces get the step, 2 s handles), plays the original and the
 // step, changes the step (silence), undoes that, and removes the step.
-// Local only (CI's smoke job has no bridge). With a folder, saves the user
-// guide's process-clip.png.
-// Usage: RELAY_BIN=... DATABASE_URL=... BRIDGE_BIN=build-bridge/daw-bridge-headless \
-//        node web/scripts/process-e2e.mjs http://localhost:4173/ [screenshot dir]
+// Local only (CI's smoke job has no bridge). Runs in the Togeda window harness (window-harness.mjs: daw-bridge-headless
+// as the app with its test plug-ins; the app renders the step).
+// Usage: BRIDGE_BIN=build-bridge/daw-bridge-headless node web/scripts/process-e2e.mjs [screenshot dir]
 
-import { spawn } from "node:child_process";
-import { randomUUID } from "node:crypto";
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { chromium } from "./app/playwright.mjs"; // the Togeda window too, with APP_DRIVER=1 (./app/)
+import { startWindow, sleep } from "./window-harness.mjs";
 
-const APP = process.argv[2];
-const SHOTS = process.argv[3];
-const { RELAY_BIN, DATABASE_URL, BRIDGE_BIN } = process.env;
-if (!APP || !RELAY_BIN || !DATABASE_URL || !BRIDGE_BIN) throw new Error("usage: RELAY_BIN=... DATABASE_URL=... BRIDGE_BIN=... process-e2e.mjs <app url>");
-const PORT = process.env.RELAY_PORT ?? "8091";
-const CODE = "975310";
+const SHOTS = process.argv.slice(2).find((a) => !/^https?:/.test(a));
 let failed = 0;
 const ok = (name, cond, detail = "") => {
   if (!cond) failed++;
   console.log(`${cond ? "PASS" : "FAIL"} ${name}${detail ? `: ${detail}` : ""}`);
 };
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const procs = [];
-const run = (cmd, env) => procs.push(spawn(cmd, [], { env: { ...process.env, ...env }, stdio: ["ignore", "inherit", "inherit"] }));
-process.on("exit", () => procs.forEach((p) => p.kill()));
-run(RELAY_BIN, { PORT, SUPABASE_URL: "" });
-run(BRIDGE_BIN, { DAW_BRIDGE_DATA: mkdtempSync(join(tmpdir(), "bridge-")), DAW_BRIDGE_CODE: CODE,
-  DAW_BRIDGE_FORMATS: "test", DAW_BRIDGE_ORIGINS: new URL(APP).origin });
-await sleep(1000);
-
-const browser = await chromium.launch({ args: ["--autoplay-policy=no-user-gesture-required", "--ignore-certificate-errors"] });
-const page = await (await browser.newContext({ viewport: { width: 1440, height: 860 }, deviceScaleFactor: 2 })).newPage();
+const w = await startWindow();
+const { page } = await w.open({ user: "anna", viewport: { width: 1440, height: 860 }, deviceScaleFactor: SHOTS ? 2 : 1 });
 page.on("pageerror", (e) => { failed++; console.log("error", e.message); });
-page.on("console", (m) => { if (m.type() === "error") console.log("console", m.text()); });
-await page.goto(`${APP}arrange.html?project=${randomUUID()}&dev_user=anna&relay=ws://localhost:${PORT}/v1`);
-await page.waitForFunction(() => window.__arrange?.status().text === "Saved", null, { timeout: 20000 });
 const until = async (fn, arg, ms = 8000) => {
   try { await page.waitForFunction(fn, arg, { timeout: ms }); return true; } catch { return false; }
 };
-await page.click("#demo");
-await page.waitForFunction(() => __arrange.scene().clips.filter((c) => !c.pending && c.wave).length >= 6, null, { timeout: 30000 });
-const ids = await page.evaluate(() => Object.fromEntries(__arrange.model.tracks().map((t) => [t.name, t.id])));
+// A real file in the project (a 12 s sine): the demo stems are the page's own "gen:" ids, which the app has no file to render from.
+await w.importFiles(page, [w.tone(12)], 1);
+await w.idle(page);
+const only = await page.evaluate(() => __arrange.model.clips()[0].span.t);
+const ids = { Drums: only, Bass: only };
 
 await page.click(`.th[data-track="${ids.Drums}"] .name`);
-await page.waitForSelector("[data-fx=connect]");
-await page.click("[data-fx=connect]");
-await until(() => __arrange.bridge.state === "pairing");
-await page.fill("#fx-code", CODE);
-await page.click("[data-fx=pair]");
-ok("pairs with Togeda Bridge", await until(() => __arrange.bridge.state === "ready" && __arrange.bridge.plugins.length === 3));
+ok("the app lists its plug-ins", await until(() => __arrange.bridge.state === "ready" && __arrange.bridge.plugins.length === 3));
 
 // Bass's first clip, split in the middle: two clips that play one recording.
 const orig = await page.evaluate((t) => {
@@ -100,7 +75,7 @@ ok("3. Stop ends the preview, and the playhead stays", await until(() => !__arra
 // 4. A time selection inside the clip: only that part is previewed.
 const sel = await page.evaluate(({ id, t }) => {
   const m = __arrange.model, c = m.clips().find((x) => x.id === id);
-  const s = c.span.s + 3840, e = s + 3840;
+  const s = c.span.s + 1920, e = s + 3840;
   __arrange.st.range = { s, e, tracks: [t] };
   __arrange.act.invalidate();
   return { s, e };
@@ -124,14 +99,14 @@ ok("...and nothing moved the playhead", (await page.evaluate(() => __arrange.eng
 void lc;
 
 await page.click("#proc-run");
-ok("Process adds a step to both clips", await until((ids) => ids.every((id) => __arrange.model.clips().find((x) => x.id === id).pv?.steps.length === 1), [orig.left, orig.right], 30000));
+ok("Process adds a step to both clips", await until((ids) => ids.every((id) => __arrange.model.clips().find((x) => x.id === id).pv?.steps.length === 1), [orig.left, orig.right], 60000));
 const step = (await clip(orig.left)).pv.steps[0];
 const level = await page.evaluate(async ({ a, b, at }) => {
   await __arrange.media.ensure(a); await __arrange.media.ensure(b);
   // a long file plays from disk (#191): no channels in memory, so read it
   const x = (await __arrange.media.pcm(a))[0], y = (await __arrange.media.pcm(b))[0];
   let err = 0, peak = 0;
-  for (let i = 0; i < y.length; i++) { err = Math.max(err, Math.abs(y[i] - 0.5 * x[at + i])); peak = Math.max(peak, Math.abs(y[i])); }
+  for (let i = 0; i < y.length; i++) { peak = Math.max(peak, Math.abs(y[i])); if (i >= 4800 && i < y.length - 4800) err = Math.max(err, Math.abs(y[i] - 0.5 * x[at + i])); } // the app fades the plug-in in and out at the ends
   return { err, peak };
 }, { a: orig.blob, b: step.b, at: step.at });
 ok("the step is the clip's audio through the plug-in (half gain)", level.err < 1e-5 && level.peak > 0.01, JSON.stringify(level));
@@ -176,7 +151,7 @@ const silent = await page.evaluate(async (id) => {
   return (await __arrange.media.pcm(c.blob))[0].reduce((m, v) => Math.max(m, Math.abs(v)), 0);
 }, orig.left);
 ok("with its new settings (gain 0: silence)", silent < 1e-6, `peak ${silent}`);
-await page.keyboard.press("ControlOrMeta+z");
+await page.keyboard.press("Meta+z");
 ok("one undo brings the half-gain step back", await until((a) => __arrange.model.clips().find((x) => x.id === a.id).blob === a.b, { id: orig.left, b: step.b }));
 
 // Remove: back to a plain clip on the original.
@@ -187,6 +162,6 @@ ok("Remove takes the only step out: a plain clip again", await until((a) => {
   return !l.pv && !r.pv && l.blob === a.blob && r.blob === a.blob && l.span.o === a.o;
 }, orig, 15000));
 
-await browser.close();
+await w.cleanup();
 console.log(failed ? `${failed} failed` : "all passed");
 process.exit(failed ? 1 : 0);

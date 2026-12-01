@@ -25,9 +25,10 @@ play it. After that, Togeda opens the project you had open last. Your
 plug-ins are ready to use. See [Togeda on your
 Mac](03-togeda-app.md#togeda-on-your-mac).
 
-**In a browser, on Windows or any other computer:** open
-**https://studio.togeda.app** and sign in. See [Sign in](#sign-in). On
-Windows, [the Togeda app](03-togeda-app.md) runs your plug-ins.
+**In a browser, on any computer:** open a project's link, or
+**https://studio.togeda.app**, to listen and comment. You make music in the
+Togeda app. See [Sign in](#sign-in) and [Listen in a
+browser](#listen-in-a-browser).
 
 ## On your computer first, online when you share
 
@@ -70,9 +71,9 @@ sit beside it, the same ones the editor shows.
 - **Open in Togeda** opens the project in the Togeda app, where you make
   music with your plug-ins. On a Mac it opens in its own
   [tab](03-togeda-app.md#project-tabs), next to the projects you have open.
-- **Edit in Browser** opens the full editor in the browser. Togeda
-  remembers it for that project; **Listen** (the headphones in the
-  toolbar) comes back to the player. Plug-ins play only in the Togeda app.
+
+A browser listens and comments; tracks, plug-ins and edits are in the
+Togeda app.
 
 On a phone the comments sit under the mix.
 
@@ -104,7 +105,7 @@ the only way to sign in.
 
 While you are on the waitlist:
 
-- You can work in any project someone shares with you.
+- You can listen to and comment on any project someone shares with you.
 - An invite to a project by email lets you in too.
 - You can't put projects of your own online yet.
 - In the Togeda app, your projects keep working on your Mac.
@@ -400,8 +401,8 @@ project only for people who are in it or invited, so it's safe to send.
 or let people listen, comment or edit.
 
 - A listen link needs no account. Listeners hear the newest mix (see
-  [Listen in a browser](#listen-in-a-browser)); with **Edit in Browser**
-  they can also play the tracks, solo them and export.
+  [Listen in a browser](#listen-in-a-browser)). To work on the tracks, they
+  open the project in the Togeda app.
 - With a comment or edit link, people sign in first.
 - The link names the project, such as
   `studio.togeda.app/p/night-drive/K7mQ2xP9vR4tW8nZ`. Only the code at the

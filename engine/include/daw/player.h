@@ -1,5 +1,5 @@
 // Arrangement playback: audio clips on tracks, summed to a stereo master.
-// Pure and realtime safe. The Wasm layer (src/arrange_main.cpp) owns
+// Pure and realtime safe. The native engine (bridge/src/core/NativeEngine.cpp) owns
 // threads and publishing; native tests drive it directly.
 //
 // Units: frames at the playback rate. In the MVP the AudioContext runs at
@@ -186,7 +186,7 @@ struct Snapshot {
     float master = 1.0f;  // linear master volume, applied to the sum
     int masterLane = -1;  // master volume automation, used instead of master
     int masterLink = -1;  // bridge link (daw/bridge.h) when the master runs through plug-ins
-    uint64_t seq = 0;     // commit number (arrange_main.cpp frees sources by it)
+    uint64_t seq = 0;     // commit number (NativeEngine frees sources by it)
     const WarpStreams* streams = nullptr;  // live warp streams the clips' `stream` index (playback only)
     bool pageFades = false;  // a streamed page late: fade, don't cut (playback only; see kPageFade)
 

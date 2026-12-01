@@ -172,7 +172,7 @@ target_link_libraries(daw_bridge_core PUBLIC mbedcrypto nlohmann_json::nlohmann_
 # only what the bridge links is built. Windows plays it through WASAPI
 # (src/core/NativeOutWasapi.cpp, W2 of the Windows spec).
 add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../engine ${CMAKE_BINARY_DIR}/engine EXCLUDE_FROM_ALL)
-target_sources(daw_bridge_core PRIVATE src/core/NativeEngine.cpp src/core/NativeOut.cpp src/core/NativeExport.cpp src/core/Analyze.cpp)
+target_sources(daw_bridge_core PRIVATE src/core/NativeEngine.cpp src/core/NativeOut.cpp src/core/NativeExport.cpp src/core/Analyze.cpp src/core/MediaStore.cpp)
 target_link_libraries(daw_bridge_core PUBLIC daw_core daw_media)
 target_compile_definitions(daw_bridge_core PUBLIC DAW_BRIDGE_NATIVE=1)
 if(WIN32)

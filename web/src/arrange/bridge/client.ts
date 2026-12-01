@@ -12,7 +12,6 @@
 // until it's answered, so a probe waits too while the answer is pending.
 // Blocked, the page says where to allow it, and connects once it's allowed.
 
-import type { DawArrange } from "../engine";
 import { fxAutomation } from "../automation";
 import { fxState, loadFxState } from "../fxstates";
 import { fxOff, type FxParamInfo, type FxSlot, type Model, type Track } from "../model";
@@ -21,7 +20,7 @@ import type { BridgeMessage, HardwareStatus, NativeOutInfo } from "./messages";
 
 /** How an export the app made ended (exportRun). */
 export type ExportDone = Extract<BridgeMessage, { t: "exportDone" }>;
-import type { FromWorker, LinkStats, ToWorker } from "./worker";
+import type { FromWorker, ToWorker } from "./worker";
 import { BRIDGE, BRIDGE_START } from "./name";
 import { freshPrints, keepPrint, printKey, readPrint } from "./printCache";
 import type { AppVoice } from "../voice";
@@ -163,7 +162,6 @@ export class BridgeClient {
   params = new Map<string, Param[]>();     // "track|key"
   editors = new Set<string>();             // "track|key" with an open native window
   links = new Map<string, number>();       // track id -> engine link
-  linkStats: LinkStats[] = [];
   bridgeStats: { cpu: number; net?: number; tracks: { track: string; load: number; latency: number; backlog: number; resets?: number; late?: number;
     slots?: { key: string; load: number }[] }[] } | null = null;
   /** A plug-in's share of one core while playing, smoothed over the last few seconds; undefined before it has played. */
@@ -178,10 +176,8 @@ export class BridgeClient {
   safeAsk: LoadCrash | null = null;
   private safeProject = "";
   private retried = false;     // "Load Plug-ins" picked: no asking again for this song in this tab
-  traffic = { sentKBs: 0, recvKBs: 0 };
   /** Recent levels per "track|key" with its meters on (meter()), oldest first. Not reactive: meters read them each frame. */
   levels = new Map<string, Level[]>();
-  private seen = new Map<number, { pos: number; at: number }>(); // link -> position last read, and when it last moved
   /** Folders picked in Togeda Bridge (Places for browsers that can't open folders). */
   places: BridgePlace[] = [];
   canAddPlace = false;
@@ -242,7 +238,6 @@ export class BridgeClient {
     this.heldFx.clear();
     if (this.lastModel && this.state === "ready") this.syncAuto(this.lastModel, this.sent);
   }
-  private mod: DawArrange | null = null;
   private nextReq = 1;
   private waiting = new Map<number, { ok: (m: BridgeMessage) => void; fail: (e: Error) => void }>();
   private adding: ((id: string | null) => void) | null = null;
@@ -251,22 +246,27 @@ export class BridgeClient {
   private renders = new Map<string, { chain(m: Extract<BridgeMessage, { t: "chain" }>): void; block(d: ArrayBuffer): void; fail(e: Error): void;
     late?(count: number): void }>();
 
-  /** Call once the engine has loaded. */
-  attach(mod: DawArrange) {
-    this.mod = mod;
-  }
-
   private change(state?: BridgeState, message?: string) {
     if (state) this.state = state;
     if (message !== undefined) this.message = message;
+    if (this.state === "ready") { for (const f of this.readyWaits) f(); this.readyWaits = []; }
     this.onChange();
+  }
+  private readyWaits: (() => void)[] = [];
+  /** Settles once the app is connected and paired, or after `ms` (true when ready). */
+  untilReady(ms: number): Promise<boolean> {
+    if (this.state === "ready") return Promise.resolve(true);
+    return new Promise((ok) => {
+      const f = () => { clearTimeout(t); ok(true); };
+      const t = setTimeout(() => { this.readyWaits = this.readyWaits.filter((x) => x !== f); ok(this.state === "ready"); }, ms);
+      this.readyWaits.push(f);
+    });
   }
 
   /** Looks for the bridge; pairs if this browser is already known to it.
    *  quiet: the page's own reconnect on load, which stays off without a
    *  message when Togeda Bridge isn't running. */
   async connect(quiet = false) {
-    if (!this.mod) return this.change("unreachable", "Audio isn't ready yet. Try again in a moment.");
     const me = ++this.attempt;
     const access = await this.watchAccess();
     if (me !== this.attempt) return; // Disconnect (or a newer Connect) came while waiting
@@ -285,8 +285,6 @@ export class BridgeClient {
     if (!this.worker) {
       this.worker = new Worker(new URL("./worker.ts", import.meta.url), { type: "module" });
       this.worker.onmessage = (e: MessageEvent<FromWorker>) => this.fromWorker(e.data);
-      this.post({ type: "init", buffer: this.mod.HEAPU8.buffer as SharedArrayBuffer, links: this.mod._daw_bridge_links(),
-        linkSize: this.mod._daw_bridge_link_size() });
     }
     this.post({ type: "connect", url: BRIDGE_URL });
   }
@@ -378,11 +376,6 @@ export class BridgeClient {
     if (m.type === "rendered") {
       for (const r of this.renders.values()) r.block(m.data); // each render takes only its own stream
       return;
-    }
-    if (m.type === "stats") {
-      this.linkStats = m.links;
-      this.traffic = { sentKBs: m.sentKBs, recvKBs: m.recvKBs };
-      return this.onChange();
     }
     const msg = m.msg;
     // Render chains (render()) are the page's own business: only their chain status matters.
@@ -633,6 +626,7 @@ export class BridgeClient {
       // and fell back or failed).
       case "songNeed":
       case "songAdopted":
+      case "mediaKey":
       case "analyzed":
       case "voiceLevel":
       case "audioConverted":
@@ -887,6 +881,15 @@ export class BridgeClient {
   agentStop(thread: string): void {
     this.send({ t: "agentStop", thread });
   }
+  /**
+   * The key for the window's media connection (bridge core/MediaStore.h, ../../media/app.ts): the app keeps,
+   * decodes and reads the window's audio, so the window loads no WebAssembly. Null in a browser or an older app.
+   */
+  async mediaKey(): Promise<{ url: string; key: string } | null> {
+    if (this.state !== "ready" || !this.can.has("media")) return null;
+    const m = await this.request({ t: "mediaKey" }, 10_000).catch(() => null);
+    return m?.t === "mediaKey" ? { url: BRIDGE_URL, key: m.key } : null;
+  }
   /** One piece of a file in the song's folder; whether the file is now in place, or was there already. */
   /**
    * Imports straight from disk (rec 17): a sound the window took from the Finder, File › Import or Places goes into
@@ -1096,8 +1099,7 @@ export class BridgeClient {
     const rank = (t: Track) => (t.id === master ? 0 : t.kind === "return" ? 1 : 2);
     const fx = this.safe ? [] : model.fxTracks().filter((t) => t.fx.length).sort((a, b) => rank(a) - rank(b));
     const has = new Set(fx.slice(0, LINKS).map((t) => t.id));
-    let changed = false;
-    for (const id of [...this.links.keys()]) if (!has.has(id)) { this.links.delete(id); changed = true; }
+    for (const id of [...this.links.keys()]) if (!has.has(id)) this.links.delete(id);
     const used = new Set(this.links.values());
     const free = [...Array(LINKS).keys()].filter((i) => !used.has(i));
     for (const t of fx) {
@@ -1105,9 +1107,7 @@ export class BridgeClient {
       const k = free.shift();
       if (k === undefined) break;
       this.links.set(t.id, k);
-      changed = true;
     }
-    if (changed) this.post({ type: "links", tracks: Object.fromEntries(this.links) });
     this.unlinked = new Set(fx.filter((t) => !this.links.has(t.id)).map((t) => t.id));
     const want = new Map<string, string>();
     for (const t of fx) {
@@ -1632,18 +1632,13 @@ export class BridgeClient {
   // A link is on when the bridge runs at least one plug-in of its chain. A
   // stopped one counts: it passes its sound lined up, as bypass does.
   private syncLinks() {
-    if (!this.mod) return;
     const want = new Set<number>();
     if (this.state === "ready")
       for (const [track, k] of this.links)
         if (this.chains.get(track)?.slots.some((s) => s.status === "ok" || s.status === "stopped")) want.add(k);
     for (let k = 0; k < LINKS; k++) {
       const on = want.has(k);
-      if (on !== this.on.has(k)) {
-        const latency = [...this.chains.entries()].find(([t]) => this.links.get(t) === k)?.[1].latency ?? 0;
-        this.mod._daw_bridge_set(k, on ? 1 : 0, 14400 + latency);
-        on ? this.on.add(k) : this.on.delete(k);
-      }
+      if (on !== this.on.has(k)) on ? this.on.add(k) : this.on.delete(k);
     }
   }
 
@@ -1655,21 +1650,11 @@ export class BridgeClient {
     if (!on) this.levels.delete(k);
     this.send({ t: "meter", track, key, on, spectrum, stereo });
   }
-  /** The levels of the block playing now on a device's track, or null when nothing of it is playing. */
-  levelNow(track: string, key: string): Level | null {
-    const list = this.levels.get(`${track}|${key}`), link = this.links.get(track), mod = this.mod;
-    if (!list?.length || link === undefined || !mod || !this.on.has(link)) return null;
-    // The engine's link (daw::BridgeLink): epoch at word 1, the stream position playing now at word 8.
-    const w = new Int32Array(mod.HEAPU8.buffer, mod._daw_bridge_links() + link * mod._daw_bridge_link_size(), 9);
-    const epoch = w[1], pos = w[8], now = performance.now();
-    // Stopped: the position stands still, and the meters fall.
-    const seen = this.seen.get(link);
-    if (!seen || seen.pos !== pos) this.seen.set(link, { pos, at: now });
-    else if (now - seen.at > 150) return null;
-    for (let i = list.length - 1; i >= 0; i--) {
-      const l = list[i];
-      if (l.epoch === epoch && pos >= l.pos && pos < l.pos + l.frames) return l;
-    }
+  /**
+   * The levels of the block playing now on a device's track, or null when nothing of it is playing. The app's engine
+   * plays the song, so there is no playing position here to line the levels up with yet: null.
+   */
+  levelNow(_track: string, _key: string): Level | null {
     return null;
   }
   /** Returns the parameter's id, for the project. */
@@ -1705,17 +1690,11 @@ export class BridgeClient {
     for (const e of this.editors) touched.add(e.split("|")[0]);
     const ids = new Map<string, string[]>();
     for (const t of touched) for (const d of below(t)) if (!ids.has(d)) ids.set(d, [...below(d)].filter((x) => x !== d));
-    const native = this.nativeOnNow;
-    if (native && !this.can.has("liveTrack")) { this.focusSent = ""; return; }
-    // Browser: each track's tracks below count too (an Output changed between two touched tracks).
-    const sig = native ? "n:" + [...ids.keys()].sort().join("|")
-      : "b:" + [...ids].map(([t, b]) => `${t}>${[...b].sort().join(",")}`).sort().join("|");
+    if (!this.nativeOnNow || !this.can.has("liveTrack")) { this.focusSent = ""; return; }
+    const sig = [...ids.keys()].sort().join("|");
     if (sig === this.focusSent) return;
-    if (native && this.focusSent.startsWith("b:")) this.post({ type: "focus", tracks: [] });
-    if (!native && this.focusSent.startsWith("n:")) this.send({ t: "nativeFocus", tracks: [] });
     this.focusSent = sig;
-    if (native) this.send({ t: "nativeFocus", tracks: [...ids.keys()] });
-    else this.post({ type: "focus", tracks: [...ids].map(([track, b]) => ({ track, below: b })) });
+    this.send({ t: "nativeFocus", tracks: [...ids.keys()] });
   }
   private focusSent = "";
   midiThru(track: string | null) { if (this.state === "ready" && track !== this.thru) { this.thru = track; this.send({ t: "midiThru", track }); } }
@@ -1817,42 +1796,6 @@ export class BridgeClient {
     }
     const s = best && this.chains.get(track)?.slots.find((x) => x.key === best.key);
     return s ? (s.name ?? s.plugin) : undefined;
-  }
-
-  /** One line per measure, for the panel and for benchmarks. */
-  /** The link numbers for the Togeda Bridge menu, or null before any audio went through it. */
-  stats() {
-    const ls = this.linkStats.filter((l) => l.blocks > 0 || l.dropouts > 0);
-    if (!ls.length) return null;
-    const med = (a: number[]) => [...a].sort((x, y) => x - y)[Math.floor(a.length / 2)];
-    const ahead = ls.map((l) => l.minAheadMs).filter((x) => x >= 0);
-    const b = this.bridgeStats;
-    return {
-      rtt50: med(ls.map((l) => l.rtt50)), rtt95: Math.max(...ls.map((l) => l.rtt95)), rttMax: Math.max(...ls.map((l) => l.rttMax)),
-      dropouts: ls.reduce((a, l) => a + l.dropouts, 0), warmup: ls.reduce((a, l) => a + l.warmup, 0),
-      ahead: ahead.length ? Math.min(...ahead) : null,
-      cpu: b ? b.cpu : null, load: b ? b.tracks.reduce((a, t) => a + t.load, 0) : null, chains: b ? b.tracks.length : 0,
-      resets: b ? b.tracks.reduce((a, t) => a + (t.resets ?? 0), 0) : 0, net: b?.net ?? null,
-      late: b ? b.tracks.reduce((a, t) => a + (t.late ?? 0), 0) : 0,
-      outMBs: this.traffic.sentKBs / 1024, backMBs: this.traffic.recvKBs / 1024,
-    };
-  }
-
-  /** The same numbers as text lines (panel.ts and scripts/bridge-e2e.mjs). */
-  summary(): string[] {
-    const s = this.stats();
-    if (!s) return [];
-    const lines = [
-      `Round trip ${s.rtt50.toFixed(1)} ms median, ${s.rtt95.toFixed(1)} ms p95, ${s.rttMax.toFixed(1)} ms max`,
-      `Dropouts ${s.dropouts} (gaps since Play), start-up ${s.warmup}`,
-    ];
-    if (s.ahead !== null) lines.push(`Headroom: processed audio at least ${s.ahead.toFixed(0)} ms ahead of playback`);
-    if (s.cpu !== null) lines.push(`${BRIDGE_START} CPU ${s.cpu.toFixed(0)}% of one core, plug-ins ${(s.load! * 100).toFixed(1)}% of real time (${s.chains} chains)`);
-    if (s.cpu !== null && s.net !== null) lines.push(`Of that: streaming ${s.net.toFixed(1)}%, the app and plug-in windows ${Math.max(0, s.cpu - s.load! * 100 - s.net).toFixed(1)}%`);
-    if (s.late) lines.push(`${BRIDGE_START} fell behind: skipped ${s.late} late block${s.late === 1 ? "" : "s"} in the last second to catch up`);
-    if (s.resets) lines.push(`Plug-ins reset ${s.resets} time${s.resets === 1 ? "" : "s"} in the last second (play, seek or edit)`);
-    lines.push(`Traffic ${s.outMBs.toFixed(1)} MB/s out, ${s.backMBs.toFixed(1)} MB/s back`);
-    return lines;
   }
 }
 

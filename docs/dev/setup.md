@@ -1,7 +1,8 @@
 # Run Togeda locally
 
-Needs CMake, Ninja, Rust stable, Node 22 with pnpm, Postgres 16, and
-emsdk 4.0.10 for the browser engine.
+Needs CMake, Ninja, Rust stable, Node 22 with pnpm and Postgres 16. No
+Emscripten: the engine and media library are native only (the browser's
+WebAssembly engine was removed 2026-11-30).
 
 The JavaScript packages (web, edge/media, edge/pages) are one pnpm
 workspace with one lockfile: `pnpm install` anywhere in the repo installs
@@ -10,11 +11,6 @@ them all.
 ```sh
 # Engine tests
 cmake -S engine -B build -G Ninja && cmake --build build && ctest --test-dir build
-
-# Engine for the browser
-emcmake cmake -S engine -B build-wasm -G Ninja -DCMAKE_BUILD_TYPE=Release
-cmake --build build-wasm
-mkdir -p web/public/engine && cp build-wasm/daw_{engine,media}.{js,wasm} web/public/engine/
 
 # Services (each serves GET /healthz). The api applies db/migrations at
 # start-up; then load the dev users and project (never on staging).
@@ -25,13 +21,10 @@ psql "$DATABASE_URL" -f ../db/seeds/dev.sql
 PORT=8080 cargo run -p relay   # dev sign-in while SUPABASE_URL is unset
 cargo test                     # relay tests use DATABASE_URL when set
 
-# Web app (dev server sends COOP/COEP, so SharedArrayBuffer works). pnpm dev
-# first checks web/public/engine against the engine's sources and rebuilds the
-# Wasm when they changed (scripts/engine-check.mjs; warns without emsdk).
+# Web app (dev server sends COOP/COEP).
 cd web && cp .env.example .env.local && pnpm install && pnpm dev
 
-# Or only the frontend, against the staging servers (no Postgres, Rust or
-# Emscripten: the engine is copied from staging). Open
+# Or only the frontend, against the staging servers (no Postgres or Rust). Open
 # http://localhost:5173/arrange; staging lets this origin in.
 cd web && pnpm install && pnpm dev:staging
 
@@ -50,8 +43,7 @@ cd edge/media && pnpm install && pnpm exec wrangler dev --local --port 8787 \
   --var APP_ORIGIN:http://localhost:5173 --var MEDIA_TOKEN_SECRET:dev
 cd services && MEDIA_TOKEN_SECRET=dev MEDIA_EDGE_URL=http://localhost:8787 \
   DAW_MEDIA=../build/daw-media PORT=8082 cargo run -p media-jobs
-# (start the api with MEDIA_TOKEN_SECRET=dev too), then open
-#   http://localhost:5173/media.html?dev_user=anna
+# (start the api with MEDIA_TOKEN_SECRET=dev too), then
 # or run the end-to-end test (starts its own edge and media-jobs):
 MEDIA_JOBS_BIN=services/target/debug/media-jobs DAW_MEDIA=build/daw-media \
   DATABASE_URL=... MEDIA_TOKEN_SECRET=dev node web/scripts/media-e2e.mjs http://localhost:4173/
@@ -62,8 +54,7 @@ MEDIA_JOBS_BIN=services/target/debug/media-jobs DAW_MEDIA=build/daw-media \
 # or run the two-browser test (starts and kills its own relay on :8090)
 RELAY_BIN=services/target/debug/relay node web/scripts/sync-e2e.mjs http://localhost:4173/
 
-# Arrangement view (needs the engine build in web/public/engine:
-# cp build-wasm/daw_arrange.* web/public/engine/), then "Load Demo Song"
+# Arrangement view, then "Load Demo Song"
 #   http://localhost:5173/arrange.html?dev_user=anna
 # two-browser test: demo song, playback, clip drag, cursors, takes (relay on :8091);
 # with MEDIA_JOBS_BIN, DAW_MEDIA and MEDIA_TOKEN_SECRET also upload and scratch recording
@@ -204,7 +195,7 @@ RELAY_BIN=services/target/debug/relay BRIDGE_BIN=build-bridge/daw-bridge-headles
 cd web && node scripts/update-e2e.mjs http://localhost:4173/
 
 # DAWproject import and export: reader and writer on their own, then end to end in the app
-# (a stretched clip rendered by media.wasm, a second browser, one undo)
+# (a second browser, one undo)
 cd web && node scripts/dawproject-test.mjs
 RELAY_BIN=services/target/debug/relay node web/scripts/dawproject-e2e.mjs http://localhost:4173/
 
@@ -233,8 +224,7 @@ RELAY_BIN=services/target/debug/relay node web/scripts/bwf-e2e.mjs http://localh
 | `/p/<id>` (or `/arrange?project=<id>`) | A project. `&link=<token>` opens an older share link, `&version=<id>` an earlier version read-only |
 | `/r/<song-name>-v<n>/<code>` | A reviewer's link (older ones are `/r/<token>`) |
 | `/connect` | The Session app's "Connect with Togeda" sign-in sheet |
-| `/check.html` | Staging check: cross-origin isolation, api and database health, relay, sign-in, a test tone through the Wasm mixer |
-| `/media.html` | Audio pipeline check: drop files, watch them upload and verify, record a scratch take, calibrate latency; `?open=<hash>,<hash>` cold-opens blobs as a collaborator would |
+| `/check.html` | Staging check: cross-origin isolation, api and database health, relay, sign-in (no engine check since the Wasm engine was removed) |
 
 With the dev services, add `?dev_user=anna` (or `ben`, `carl`) to sign in
 without Supabase. `?record=1` shows the hidden recording controls.
@@ -250,7 +240,7 @@ same on every run within about 0.01%, so a 2% change is real), and unused
 TypeScript (knip, `knip.json`), Rust crates (cargo machete) and C++ functions
 that the PR adds. The C++ list comes from an -O0 Linux build of engine/ and
 bridge/ whose links print what they keep; a function whose name is written
-more than twice in engine/ or bridge/ is left out, since a Wasm, Mac or
+more than twice in engine/ or bridge/ is left out, since a Mac or
 Windows build may call it. It only advises: CI never fails
 on it. The web and services jobs in ci.yml write their parts, optimize.yml
 the native one (only when engine/, bridge/ or the headless CLI changed); main
@@ -316,7 +306,7 @@ Actions › Clean storage › Run workflow deletes old artifacts and caches. Eve
 your own Mac with one command:
 
 ```sh
-brew install postgresql@16 cmake ninja ffmpeg rustup node pnpm   # once; emsdk 4.0.10 too, to build the engine
+brew install postgresql@16 cmake ninja ffmpeg rustup node pnpm   # once
 web/scripts/local-tests.sh                  # builds, starts its own stack, about 20 to 25 min
 web/scripts/local-tests.sh --e2e            # only the browser tests
 web/scripts/local-tests.sh --scenarios LP-03 MX-08   # some scenarios
@@ -358,8 +348,7 @@ The nightly run tests a clean copy of main (in `~/Library/Caches/togeda-nightly`
 so your own branch is never touched, and shows a notification when it's done.
 
 The browser tests are the `*-e2e.mjs` scripts the smoke job used to run, plus
-newer ones such as `streaming-e2e.mjs` (long files from disk; `BIG=1` adds
-90 minutes of audio, more than the engine's memory holds).
+newer ones such as `window-nowasm-e2e.mjs` (the window path with daw-bridge-headless).
 The scenarios (`scripts/scenarios-e2e.mjs`, `scripts/scenarios/`) are the 36
 Pro Tools and Logic workflows from the perf-test personas, plus 7 for later
 features (Import Tracks, Bring Back Tracks, Save as New Project, Protect
@@ -407,15 +396,13 @@ numbers to that file. A performance PR quotes its before and after from these.
 
 ## A quick stack for screenshots
 
-No Emscripten needed: the engine comes from staging.
-
 ```sh
 service postgresql start            # Postgres 16, user postgres
 cd services && cargo build -p api -p relay
 DATABASE_URL=postgres://postgres:pg@localhost/postgres MEDIA_TOKEN_SECRET=dev PORT=8081 ./target/debug/api &
 psql postgres://postgres:pg@localhost/postgres -f ../db/seeds/dev.sql
 DATABASE_URL=postgres://postgres:pg@localhost/postgres PORT=8080 ./target/debug/relay &
-cd ../web && cp .env.example .env.local && pnpm install && node scripts/engine-from-staging.mjs
+cd ../web && cp .env.example .env.local && pnpm install
 pnpm build && pnpm preview --port 4173
 # open http://localhost:4173/p/00000000-0000-4000-8000-00000000da00?dev_user=anna
 ```

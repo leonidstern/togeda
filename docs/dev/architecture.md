@@ -2,8 +2,8 @@
 
 | Path | What | Language |
 |---|---|---|
-| `engine/` | Audio engine: native build for tests and servers, Emscripten build for the AudioWorklet | C++20, CMake |
-| `engine/src/media`, `engine/tools` | Media library (decode, SHA-256, peaks, Opus proxies, FLAC takes, latency calibration): `media.wasm` for the browser's media worker, `daw-media` for media-jobs | C++20; dr_libs (MIT-0), libopus and libFLAC (BSD) |
+| `engine/` | Audio engine: native build for the Togeda app, tests and servers (no WebAssembly build since 2026-11-30) | C++20, CMake |
+| `engine/src/media`, `engine/tools` | Media library (decode, SHA-256, peaks, Opus proxies, FLAC takes, latency calibration): in the Togeda app's media connection, `daw-media` for media-jobs | C++20; dr_libs (MIT-0), libopus and libFLAC (BSD) |
 | `services/relay` | Sync relay: WebSocket rooms (section 6 of collab-data) | Rust |
 | `services/api` | REST API, runs `db/migrations` at start-up | Rust |
 | `services/media-jobs` | Upload verification, peaks, Opus proxies (runs `daw-media`); daily storage cleanup (trash after 30 days, unused blobs, stale uploads) | Rust |
@@ -99,7 +99,7 @@ inside `model.reading()`, so the tempo map and song settings are read once,
 not once per clip. `web/scripts/snapshot-bench.mjs` times it (2,000 clips:
 about 6 ms per edit, was 24 ms).
 Warped clips are rendered ahead in a worker (`web/src/arrange/warp.ts`,
-Signalsmith Stretch); Complex warps also stream live from two Wasm Workers
+Signalsmith Stretch); Complex warps also stream live from the app's warp workers
 while that render is made. Tracks with plug-ins send their audio to Togeda
 Bridge and play its processed audio a few blocks later, aligned to the
 sample. Rendering ahead for Bridge is bounded per quantum: each lane renders
@@ -109,30 +109,7 @@ lane runs short) comes out of one shared budget of track-frames
 the whole mix in one 2.67 ms quantum. A loop change starts a lane's stream
 again only when the audio already sent can't follow it.
 
-Files of 30 s or more stream from disk instead of sitting in the engine's
-heap (`web/src/arrange/streamer.ts`, `streamer-worker.ts`): the engine keeps
-a fixed page cache (1536 pages of 16384 stereo frames, 192 MB) and a page
-table per file; a worker reads the decoded OPFS copy with async
-`File.slice` reads, 16 in flight across files and up to 4 pages of a file
-in one read (a read costs more than its bytes: 128 KB reads managed about
-100 MB/s from a cold SSD, 512 KB several times that), with no sync handle,
-so the media worker keeps its own. It writes the samples into a free slot
-and only then publishes the slot in the table, which the audio thread reads with an
-acquire load. A page that isn't in plays silent and counts as a disk
-dropout; in playback the clip fades out over the 64 frames before it (the
-audio thread looks one block ahead) and in where the audio comes back
-(`kPageFade`, fade marks kept with each page table). The page asks for the
-next 4 s while playing, shortened so the window stays within 60% of the
-cache (about 2.4 s at 128 files, 1.2 s at 256), and the first second from
-the playhead (and the loop start) while stopped; Play waits up to 400 ms for
-those pages, a locate while playing for its first 0.35 s (the old place
-plays on meanwhile), and exports wait for each chunk's pages. A slot leaves
-its table and rests 100 ms before it is filled again; pages just played give
-their slots back early to keep 96 in hand. Warped clips and Session View clips are
-kept in memory (`Media.keep`); tools that need a whole file (Strip Silence,
-Quantize, warp analysis, DAWproject and AAF export) read it with
-`Media.pcm` or hold it for the job with `Media.inMemory`. `?stream=0`
-keeps everything in memory.
+(The page's disk streamer was removed with the Wasm engine, 2026-11-30: the Togeda app plays long files from disk, see bridge.md.)
 
 ## Audio pipeline
 

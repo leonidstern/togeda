@@ -3,7 +3,7 @@
 // "Stems for mixing" is one ZIP of 24-bit (or 32-bit float) WAV stems, all
 // from bar 1 and the same length, mono kept mono, plus "00 Reference Mix.wav"
 // and "Session info.txt". "Mix for mastering" is one WAV. No limiter, no
-// normalising, no dither. The engine renders and encodes (engine/src/export.cpp);
+// normalising, no dither. The Togeda app renders and encodes (engine/src/export.cpp, ./nativeExport.ts);
 // this file names, packs and downloads the files; ./ui/ExportDialog.tsx runs the dialog.
 // "Video" is the picture with the mix, for the editor (./movwrite.ts).
 
@@ -11,13 +11,12 @@ import { dbToGain, type Engine } from "./engine";
 import { RATE, type Media } from "./media";
 import { returnLetter, type Model, type Track } from "./model";
 import { crc32, zip } from "./zipwrite";
-import { M4A_KBPS, wavToM4a } from "./m4a";
-import { chains, PRINT_CHUNK, printChains, ringOut, withExportEngine, type PrintFeed } from "./prints";
+import { M4A_KBPS } from "./m4a";
+import { chains, withExportEngine } from "./prints";
 import type { BridgeClient } from "./bridge/client";
 import { writeMov, type MovSource } from "./movwrite";
-import { bextChunk, withChunk } from "./bwf";
 import type { Rate } from "./timecode";
-import { BRIDGE, CONNECT_BRIDGE } from "./bridge/name";
+import { BRIDGE } from "./bridge/name";
 import { inAppExport, renderInApp, type AppPass } from "./nativeExport";
 
 export { crc32, zip };
@@ -25,9 +24,8 @@ export { crc32, zip };
 export type ExportKind = "stems" | "mix" | "video" | "project" | "aaf";
 export type StemMode = "mixing" | "heard";
 export type Format = "int24" | "int16" | "float32";
-/** The files' sample rate: the engine's 48 kHz, or 44.1 kHz resampled (engine Resampler). */
+/** The files' sample rate: the engine's 48 kHz, or 44.1 kHz resampled (the app's Resampler). */
 export type ExportRate = 48000 | 44100;
-const FORMAT_CODE: Record<Format, number> = { int24: 0, float32: 1, int16: 2 }; // daw_export_render, daw_wav_header
 export const formatBytes = (f: Format) => (f === "int16" ? 2 : f === "int24" ? 3 : 4);
 export type ExportRange = "song" | "loop" | "selection" | "bars";
 /** After the end: nothing, two seconds, or until the printed plug-ins fall silent (at most TAIL_MAX). */
@@ -171,105 +169,6 @@ export function withPlugins(model: Model): string[] {
   return chains(model).map((t) => (t.id === main ? "Main" : t.name));
 }
 
-const CHUNK = PRINT_CHUNK; // frames per render call
-
-// ---------- Rendered files go to disk (S8, ENG-125) ----------
-
-// Each WAV is written to the origin's private files (OPFS) as it renders,
-// so a stems export doesn't hold its hundreds of MB in memory; the ZIP is a
-// Blob made of those files. Without OPFS writers (older Safari) it stays in
-// memory as before. Each export gets a folder of its own, so two tabs
-// exporting at once don't remove each other's files (test 2026-10-28). A
-// finished export's folder is removed once the browser has had time to copy
-// the download and the Export window is closed, at the next export in this
-// tab, or (the tab closed first) when Togeda next opens. A shared Web Lock
-// marks folders an open tab still uses, so opening Togeda elsewhere doesn't
-// remove them mid-export.
-type Sink = { write(b: Uint8Array): Promise<void>; done(): Promise<Blob> };
-const EXPORT_DIR = "export", EXPORT_LOCK = "togeda-export-files";
-let cleanup: number | null = null;
-let unlock: (() => void) | null = null;
-let current: string | null = null; // this tab's export folder
-let currentDir: FileSystemDirectoryHandle | null = null;
-let locked: Promise<void> | null = null;
-/** Takes the shared lock (once for all exports of this tab) and resolves when it is held, so no folder is made before it protects it. */
-const holdFiles = (): Promise<void> => {
-  if (locked || !navigator.locks) return locked ?? Promise.resolve();
-  return locked = new Promise<void>((granted) => {
-    navigator.locks.request(EXPORT_LOCK, { mode: "shared" }, () => new Promise<void>((done) => { unlock = done; granted(); }))
-      .catch(() => { locked = null; granted(); });
-  });
-};
-const letGoOfFiles = () => { unlock?.(); unlock = null; locked = null; };
-const removeFolder = (name: string) => navigator.storage.getDirectory()
-  .then((root) => root.getDirectoryHandle(EXPORT_DIR))
-  .then((d) => d.removeEntry(name, { recursive: true })).catch(() => {});
-/** At startup: export files of tabs that are gone, if no open tab still uses any. */
-export function sweepExportFiles() {
-  try {
-    void navigator.locks?.request(EXPORT_LOCK, { ifAvailable: true }, async (lock) => {
-      if (lock) await navigator.storage.getDirectory().then((root) => root.removeEntry(EXPORT_DIR, { recursive: true })).catch(() => {});
-    }).catch(() => {});
-  } catch { /* no OPFS or locks: nothing was written */ }
-}
-async function exportDir(): Promise<FileSystemDirectoryHandle | null> {
-  try {
-    await holdFiles();
-    currentDir = null;
-    const root = await navigator.storage.getDirectory();
-    if (cleanup !== null) { clearTimeout(cleanup); cleanup = null; }
-    if (current) await removeFolder(current); // this tab's last export
-    current = crypto.randomUUID();
-    const all = await root.getDirectoryHandle(EXPORT_DIR, { create: true });
-    const dir = await all.getDirectoryHandle(current, { create: true });
-    const probe = await dir.getFileHandle(".probe", { create: true });
-    if (!("createWritable" in probe)) return null;
-    return currentDir = dir;
-  } catch {
-    return null;
-  }
-}
-/**
- * Where exportFile(name) is, as folder names from the storage root, for a
- * worker to open itself: Safari and the Mac app can't send a worker a file
- * handle ("The object can not be cloned"). Null: no export folder.
- */
-export function exportFilePath(name: string): string[] | null {
-  return current && currentDir ? [EXPORT_DIR, current, name] : null;
-}
-/** A new file in the folder of the export just rendered, or null to keep it in memory. */
-export async function exportFile(name: string): Promise<FileSystemFileHandle | null> {
-  if (!current || !currentDir) return null;
-  try { return await currentDir.getFileHandle(name, { create: true }); } catch { return null; }
-}
-/** The disk refused a write: a private window's small quota, or a full disk. */
-class DiskFull extends Error {}
-async function sink(dir: FileSystemDirectoryHandle | null, name: string, type: string): Promise<Sink> {
-  if (dir) {
-    const full = (e: unknown) => { throw new DiskFull(String(e)); };
-    const fh = await dir.getFileHandle(name, { create: true }).catch(full);
-    const w = await fh.createWritable().catch(full);
-    return { write: (b) => w.write(b).catch(full), async done() { await w.close().catch(full); return fh.getFile(); } };
-  }
-  const parts: BlobPart[] = [];
-  return { write: async (b) => void parts.push(b), done: async () => new Blob(parts, { type }) };
-}
-/**
- * Frees the export's disk files once the browser has had time to copy the
- * download: a minute, or longer for a big ZIP (at 20 MB/s, a slow disk).
- */
-export function releaseExport(bytes = 0) {
-  if (cleanup !== null) clearTimeout(cleanup);
-  const name = current;
-  cleanup = window.setTimeout(() => {
-    cleanup = null;
-    if (!name || name !== current) return; // a newer export took over
-    current = null;
-    // Only when no newer export has started meanwhile: its folder needs the lock.
-    void removeFolder(name).then(() => { if (!current) letGoOfFiles(); });
-  }, Math.max(60_000, bytes / 20_000));
-}
-
 /**
  * Why a track gets no stem in this mode, or null. As heard: a track that
  * plays into another track (Audio To) is inside that track's stem, so the
@@ -366,9 +265,7 @@ export function quickAudio(model: Model, media: Media): string[] {
 
 // ---------- Render ----------
 
-const db = (lin: number) => (lin > 0 ? 20 * Math.log10(lin) : -Infinity);
-
-/** Renders every file of an export. Throws "cancelled" when the signal aborts. */
+/** Renders every file of an export, in the Togeda app. Throws "cancelled" when the signal aborts. */
 export function render(ctx: ExportContext, opts: ExportOptions,
   progress: (done: number) => void, signal: AbortSignal): Promise<RenderResult> {
   return withExportEngine("An export", () => renderFiles(ctx, opts, progress, signal));
@@ -380,136 +277,22 @@ async function renderFiles(ctx: ExportContext, opts: ExportOptions,
   const printing = opts.plugins === "printed" && chains(ctx.model).length > 0;
   // A range's tail rings out the printed plug-ins over silence, not over the bars after it.
   const until = range && printing && opts.tail !== "none" ? ctx.model.ticksToFrames(range[1]) : undefined;
-  let m = ctx.engine.prepareExport(ctx.model, ctx.media, until);
-  // Warped clips export from the same renders that play (./warp.ts): wait for any still on the way.
-  for (let i = 0; i < 4 && m && ctx.engine.warps.working(); i++) {
-    await ctx.engine.warps.idle();
-    if (signal.aborted) throw new Error("cancelled");
-    m = ctx.engine.prepareExport(ctx.model, ctx.media, until);
-  }
-  if (!m) throw new Error("Audio isn't ready yet. Try again in a moment.");
+  const snap = ctx.engine.prepareExport(ctx.model, ctx.media, until);
   const video = opts.kind === "video";
   if (video && !opts.span) throw new Error("The picture's length isn't known yet. Try again in a moment.");
   const start = video ? opts.span![0] : range ? ctx.model.ticksToFrames(range[0]) : 0;
-  const end = video ? opts.span![1] : range ? ctx.model.ticksToFrames(range[1]) : m._daw_export_length();
+  const end = video ? opts.span![1] : range ? ctx.model.ticksToFrames(range[1]) : snap.length;
   if (end <= start) throw new Error("There is no audio to export.");
 
-  // In the Togeda window the app makes it, straight into the project's Bounced Files (./nativeExport.ts).
-  if (inAppExport(ctx, opts, printing)) {
-    const mainId = ctx.model.masterTrack()?.id;
-    const printed = new Set(printing ? chains(ctx.model).flatMap((t) => t.id === mainId ? [] : [ctx.engine.exportIndexOf(t.id) ?? -1]) : []);
-    let r: RenderResult | null;
-    try {
-      r = await renderInApp(ctx, opts, { start, end, printing, tail: printing && opts.tail === "silent" ? TAIL_MAX : printing && opts.tail === "2s" ? 2 * RATE : 0,
-        passes: exportPasses(ctx, opts, (i) => printed.has(i), (i) => m._daw_export_channels(i)),
-        master: dbToGain(ctx.model.master().volumeDb), stemsFolder: opts.kind === "stems" ? outName(ctx, opts).replace(/\.zip$/i, "") : "" }, progress, signal);
-    } catch (e) {
-      m._daw_export_end();
-      if (signal.aborted) throw new Error("cancelled");
-      throw e;
-    }
-    if (r) { m._daw_export_end(); return r; }
-  }
-
-  // Plug-ins first: every chain through Togeda Bridge, then the passes play the prints.
-  // Only printed plug-ins ring on past the end, so only they get a tail.
-  let feed: PrintFeed | null = null;
-  let tail = 0;
-  if (printing) {
-    if (!ctx.bridge || ctx.bridge.state !== "ready") throw new Error(`${CONNECT_BRIDGE} to print the plug-ins, or choose Plug-ins: Left Out.`);
-    // A video ends with the picture.
-    const most = video ? 0 : opts.tail === "silent" ? TAIL_MAX : opts.tail === "2s" ? 2 * RATE : 0;
-    try {
-      const p = await printChains({ model: ctx.model, bridge: ctx.bridge, engine: ctx.engine, m, start, end, tail: most, main: true,
-        signal, progress: (d) => progress(d / 2) });
-      feed = p.feed;
-      tail = !video && opts.tail === "silent" ? ringOut(p.set, end) : most;
-    } catch (e) {
-      m._daw_export_end();
-      if (signal.aborted) throw new Error("cancelled");
-      throw e;
-    }
-  }
-  m._daw_export_range(start, end + tail);
-  const length = m._daw_export_length(); // engine frames
-  const rate = opts.rate ?? RATE;
-  const frames = m._daw_export_out_frames(length, RATE, rate); // file frames
-  if (frames > 0xffffffff / 8) { m._daw_export_end(); feed?.free(); throw new Error("The project is too long for one WAV file (4 GB). Export stems or a shorter loop."); }
-  const share = printing ? 0.5 : 0; // of the progress bar, for the prints
-  const printed = new Set<number>(feed ? feed.indices() : []);
-
-  const master = dbToGain(ctx.model.master().volumeDb);
-  const passes = exportPasses(ctx, opts, (i) => printed.has(i), (i) => m._daw_export_channels(i));
-
-  const fmt = FORMAT_CODE[opts.format];
-  const bytes = formatBytes(opts.format);
-  const stampAt = ctx.model.startSeconds() + start / RATE; // seconds since midnight at the first sample
-  const out = m._malloc((CHUNK + 1024) * 2 * 4); // resampled, the last call also brings out the rest
-  const hdr = m._malloc(64);
-  const lou = m._malloc(32);
-  const files: Rendered[] = [];
-  let dir = await exportDir();
-  let lastYield = performance.now();
-  let loudness: Loudness = { lufs: -Infinity, truePeak: -Infinity, lra: 0, samplePeak: -Infinity };
-  try {
-    // If the disk fills up (Stems As Heard in a private window), start again in memory.
-    for (;;) {
-      try {
-        files.length = 0;
-        for (const [n, p] of passes.entries()) {
-          const gainDb = opts.gainDb.get(p.key) ?? 0;
-          const ch = m._daw_export_begin(p.track, opts.mode === "heard" ? 1 : 0, master, p.channels, p.measure ? 1 : 0, RATE, rate);
-          const hlen = m._daw_wav_header(ch, rate, fmt, frames, hdr);
-          const file = await sink(dir, `${n}.wav`, "audio/wav");
-          // A BWF time stamp at the file's first sample (bwf.ts), for Pro Tools' Spot to Original Time Stamp. Not in a video's sound.
-          const raw = m.HEAPU8.slice(hdr, hdr + hlen);
-          const head = video ? raw : withChunk(raw, bextChunk({ at: stampAt, rate, description: p.name.replace(/\.wav$/i, ""), channels: ch, bits: bytes * 8, float: opts.format === "float32" }));
-          let crc = crc32(head);
-          await file.write(head);
-          for (;;) {
-            const done = m._daw_export_position() - start; // engine frames rendered
-            feed?.window(start + done, Math.max(0, Math.min(CHUNK, length - done)));
-            await ctx.engine.cueExport(start + done, CHUNK); // long files: their pages for this chunk
-            const got = m._daw_export_render(CHUNK, fmt, dbToGain(gainDb), out);
-            if (!got) break;
-            const chunk = m.HEAPU8.slice(out, out + got * ch * bytes); // read after the call: memory may have grown
-            crc = crc32(chunk, crc);
-            await file.write(chunk);
-            // Hand the main thread back every ~80 ms so the page stays responsive.
-            if (performance.now() - lastYield > 80) {
-              progress(share + (1 - share) * (n + done / length) / passes.length);
-              await new Promise((r) => setTimeout(r, 0));
-              lastYield = performance.now();
-              if (signal.aborted) throw new Error("cancelled");
-            }
-          }
-          if ((frames * ch * bytes) % 2) { const pad = new Uint8Array(1); crc = crc32(pad, crc); await file.write(pad); }
-          if (p.measure) {
-            m._daw_export_loudness(lou);
-            const v = m.HEAPF64.subarray(lou >> 3, (lou >> 3) + 4);
-            loudness = { lufs: v[0], truePeak: v[1], lra: v[2], samplePeak: v[3] };
-          }
-          files.push({ key: p.key, name: p.name, channels: ch, frames, peakDb: db(m._daw_export_peak()),
-            overs: m._daw_export_overs(), gainDb, data: await file.done(), crc });
-        }
-        break;
-      } catch (e) {
-        if (!(e instanceof DiskFull) || !dir) throw e;
-        dir = null;
-      }
-    }
-  } finally {
-    m._daw_export_end();
-    feed?.free();
-    m._free(out); m._free(hdr); m._free(lou);
-  }
-  const mix = files.find((f) => f.key === "mix");
-  let m4a: RenderResult["m4a"];
-  if (opts.m4a && mix && !video) {
-    const data = await wavToM4a(mix.data, signal);
-    m4a = { data, crc: crc32(new Uint8Array(await data.arrayBuffer())) };
-  }
-  return { files, loudness, frames, rate, tail, m4a };
+  // The app makes it, straight into the project's Bounced Files (./nativeExport.ts).
+  if (!inAppExport(ctx, opts, printing)) throw new Error("This export isn't made in the Togeda app yet.");
+  const mainId = ctx.model.masterTrack()?.id;
+  const printed = new Set(printing ? chains(ctx.model).flatMap((t) => t.id === mainId ? [] : [ctx.engine.exportIndexOf(t.id) ?? -1]) : []);
+  const r = await renderInApp(ctx, opts, { start, end, printing, tail: printing && opts.tail === "silent" ? TAIL_MAX : printing && opts.tail === "2s" ? 2 * RATE : 0,
+    passes: exportPasses(ctx, opts, (i) => printed.has(i), () => 0), // 0: the app picks the track's channels
+    master: dbToGain(ctx.model.master().volumeDb), stemsFolder: opts.kind === "stems" ? outName(ctx, opts).replace(/\.zip$/i, "") : "" }, progress, signal);
+  if (!r) throw new Error("Audio isn't in the project's folder yet. Try again in a moment.");
+  return r;
 }
 
 /** One file each: the mix, then the stems picked (a printed track's stem is stereo). */

@@ -3,9 +3,9 @@
 // as a player first. One mix plays through the browser's own <audio> (no
 // engine, no tracks loading), with the project's comments, versions and Notes
 // beside it (./ui/Listen.tsx draws it; ./collab.ts is the same as the editor's).
-// Edit in Browser opens the full editor and is remembered per person and
-// project; Listen in the editor's toolbar comes back here. The Togeda window
-// always opens the editor: making is the app's job.
+// A browser only listens and comments; Open in Togeda is the way to edit (Edit
+// in Browser was removed 2026-11-30). The Togeda window always opens the
+// editor: making is the app's job.
 //
 // The mix is the newest one (GET /v1/projects/<id>/mix): the Togeda app makes
 // one with each named version, Put Online and Send for Review (B4). Versions'
@@ -22,39 +22,23 @@ import { signal } from "../ui/store";
 
 export type ListenMix = NonNullable<z.output<typeof newestMixReply>["mix"]>;
 
-const EDIT_KEY = "togeda.editIn";
-function editing(): string[] {
-  try {
-    const v = JSON.parse(localStorage.getItem(EDIT_KEY) ?? "[]") as unknown;
-    return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
-  } catch { return []; }
-}
-/** Edit in Browser (on) or Listen (off): which this project opens in next time, in this browser. */
-export function openInEditor(project: string, on: boolean): void {
-  const list = editing().filter((x) => x !== project);
-  if (on) list.push(project);
-  try { localStorage.setItem(EDIT_KEY, JSON.stringify(list.slice(-500))); } catch { /* this visit only */ }
+/** The local stack: the only place a dev user's editor is allowed (a production address with ?dev_user= still listens). */
+function localStack(): boolean {
+  const h = location.hostname;
+  return h === "localhost" || h === "127.0.0.1" || h === "[::1]" || h.endsWith(".localhost");
 }
 
 /**
- * Whether this page is the listen view. Never in the Togeda window, a review or a version's preview. `?edit` and
- * `?listen` pick (and remember); otherwise the last pick for this project, listen first. With a dev user (the local
- * stack and its tests) the editor stays first, so `?listen` shows this view there. `peek`: the answer only, nothing
- * remembered or taken off the address (main.tsx asks before the project is known, to load the engine early or
- * not; a share link's project, null then, is taken as listen first).
+ * Whether this page is the listen view. A browser always listens (Leo 2026-11-30, "1,2" on the Wasm picks: Edit in
+ * Browser is gone, no address parameter or stored key opens the editor). Never in the Togeda window, a review or a
+ * version's preview. TEST ONLY: a dev user (`?dev_user=`, the local stack's sign-in, on localhost only) keeps the
+ * editor, because the local e2e tests drive it; there `?listen` shows this view. The arguments after `o` are kept for
+ * main.tsx's callers (the early ask before the project is known); the answer is the same.
  */
-export function listenFirst(project: string | null, o: { review: boolean; version: string | null; dev: boolean }, peek = false): boolean {
+export function listenFirst(_project: string | null, o: { review: boolean; version: string | null; dev: boolean }, _peek = false): boolean {
   if (inApp || o.review || o.version) return false;
-  const url = new URL(location.href);
-  for (const [k, on] of [["edit", true], ["listen", false]] as const) {
-    if (!url.searchParams.has(k)) continue;
-    if (peek || !project) return !on;
-    openInEditor(project, on);
-    url.searchParams.delete(k);
-    history.replaceState(history.state, "", url);
-    return !on;
-  }
-  return !o.dev && !(project && editing().includes(project));
+  if (o.dev && localStack()) return new URL(location.href).searchParams.has("listen");
+  return true;
 }
 
 /** The mix and its <audio>: what the listen view plays, and where the comments' Listen and the keys go. */

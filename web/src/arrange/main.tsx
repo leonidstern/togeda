@@ -27,18 +27,17 @@ import { adoptAlternative, alternativesOf, familyOf as altFamily, freeAltName, m
 import { SIZE } from "../ui/sizes";
 import { ArrangeCanvas, loadCanvasKit, contentY, MARKERS_H, RULER_H, rowTop, type DrawClip, type Hit, type Pin, type Row, type Scene, type View } from "./canvas";
 import { Overview, type OverviewData } from "./overview";
-import { Engine, dbToGain, preloadEngine, type LocalPlayState } from "./engine";
-import { LOCATE_CUE_S } from "./streamer";
-import { fmtDb as fmtLoud, render as renderExport, sweepExportFiles, type ExportContext, type ExportOptions, type ExportPicture } from "./export";
+import { Engine, dbToGain, type LocalPlayState } from "./engine";
+import { fmtDb as fmtLoud, render as renderExport, type ExportContext, type ExportOptions, type ExportPicture } from "./export";
 import { loadFxState, storeFxState } from "./fxstates";
 import { importAaf } from "./aaf/apply";
 import { importDawproject, type ImportReport } from "./dawproject/apply";
 import { dragEnded, dragging, dragStarted, fileDrag, sessionDrag } from "./drags";
-import { audioLoad, Media, RATE, type Audio } from "./media";
+import { audioLoad, Media, RATE } from "./media";
 import { MediaPipeline } from "../media";
-import { ScratchRecorder } from "../media/recorder";
-import { RECORDING, STREAMING } from "./features";
-import { ENGINE_RATE, HIGH_LATENCY_MS } from "./latency";
+import { AppMedia } from "../media/app";
+import { RECORDING } from "./features";
+import { ENGINE_RATE } from "./latency";
 import { MIC, inputPair, interfacePairs, pairInput, pairName } from "./inputs";
 import { editPlaces, openAgentEdits } from "./agentEdits";
 import { exportMid, importMid, readNotes } from "./midiOps";
@@ -54,7 +53,7 @@ import { fadesOf } from "./ui/ClipEditor";
 import { INSERT_LINE } from "./ui/Inserts";
 import { units } from "./ui/TrackView";
 import { BridgeClient, type AppUpload, type AppUploadState } from "./bridge/client";
-import { DropoutLog, LinkDropWatch } from "./dropouts";
+import { DropoutLog } from "./dropouts";
 import { commitProblem, commitTrack, commitTracks } from "./commit";
 import { originalsFirst } from "./ui/QuickWait";
 import { clipPeaks, consolidate, padFiles, pieceAudio, reverseClips } from "./clipTools";
@@ -152,12 +151,10 @@ const heardClock = new SmoothClock(); // the engine's position runs on the displ
 
 const params = new URLSearchParams(location.search);
 const devUser = savedDevUser();
-// The page's WebAssembly starts loading now, beside the project's own loading (openLink, openProject): Loro's, the
-// timeline's CanvasKit and the engine (not for the listen view, which plays the mix in an <audio>). Each is still
-// awaited where it was (openProject, the canvas below).
+// The page's WebAssembly starts loading now, beside the project's own loading (openLink, openProject): Loro's and the
+// timeline's CanvasKit. Each is still awaited where it was (openProject, the canvas below).
 void loroReady().catch(() => {});
 void loadCanvasKit().catch(() => {});
-if (!listenFirst(projectFromUrl(), { review: !!REVIEW, version: params.get("version"), dev: !!devUser }, true)) preloadEngine();
 const linked = REVIEW ? "none" : await openLink();
 if (linked === "gone" || linked === "error") {
   createRoot(document.getElementById("root")!).render(<Ended text={linked === "gone"
@@ -227,11 +224,17 @@ let sessionData = new Session(model, sync.user);
 let launcher = new Launcher();
 // Native playback in the Togeda window, on a Mac and on Windows (W2, 2026-11-10); always on since B1 (2026-11-30).
 const nativeHere = inApp && (isMac || inWinApp) && !REVIEW;
+/**
+ * No WebAssembly engine (Leo 2026-11-30, "so can all be native instead and remove webassembly?"): the Togeda window's
+ * app imports, decodes, keeps and plays every file (bridge core/MediaStore.h, ../media/app.ts), makes warped clips'
+ * renders, finds beats and hits, prints and records; the page never plays itself. A browser only listens.
+ */
+const appMedia = inApp && isMac && !REVIEW ? new AppMedia(async () => {
+  await Promise.resolve(); // `bridge` is made below
+  return (await bridge.untilReady(60_000)) ? bridge.mediaKey() : null;
+}) : undefined;
 /** Why Native isn't playing in the Togeda window (it couldn't start); null while it plays or hasn't tried yet. */
 let nativeWhy: string | null = null;
-/** Native handed the output to the browser engine for a microphone take or Calibrate, and comes back after (B1). */
-let handBack = false;
-// The engine asks for 48 kHz, so that is the device rate (ENG-87 later).
 // In the Togeda window on a Mac the app makes each file's quick copy from the song's folder (cloud upload pick 5).
 const quickCopies = inApp && isMac && !REVIEW ? {
   make: (hash: string) => (bridge.state === "ready" ? bridge.songQuick(project, hash) : Promise.resolve(null)),
@@ -258,22 +261,20 @@ function downloadOriginals() {
   try { localStorage.setItem(ORIGINALS_OK, JSON.stringify([...new Set([...(JSON.parse(localStorage.getItem(ORIGINALS_OK) ?? "[]") as string[]), project])].slice(-500))); } catch { /* asked again next time */ }
   media.releaseOriginals();
 }
+// The listen view never decodes: its pipeline has no backend and only streams (./listen.ts).
+const listening = listenFirst(project, { review: !!REVIEW, version, dev: !!devUser });
 const newPipe = () => {
   const p = new MediaPipeline({ api: apiUrl, media: mediaUrl, project, rate: 48000, auth: () => sync.auth(), localOnly: () => isLocalProject(project), quick: quickCopies, app: appUploads,
-    ...(inApp && isMac && !REVIEW ? { askAbove: { bytes: 2e9, ok: () => originalsOk(project) }, convert: (f: File) => bridge.convertAudio(f) } : {}) });
+    ...(inApp && isMac && !REVIEW ? { askAbove: { bytes: 2e9, ok: () => originalsOk(project) }, convert: (f: File) => bridge.convertAudio(f) } : {}),
+    ...(appMedia ? { backend: appMedia } : {}) });
   p.addEventListener("originals", () => ui.bump());
   return p;
 };
 let pipe = newPipe();
-// Long files play from their decoded copy on disk when this browser can read it (./streamer.ts).
-function newMedia() {
-  const m = new Media(pipe);
-  if (STREAMING && !REVIEW) m.diskOk = async (hash, f, frames) => { await engine.loaded; return engine.streamer.open(hash, f, frames); };
-  return m;
-}
+const newMedia = () => new Media(pipe);
 let media = newMedia();
 // The listen view in a browser (./listen.ts, Leo 2026-11-30 B2): the newest mix plays; the tracks' audio doesn't load.
-if (listenFirst(project, { review: !!REVIEW, version, dev: !!devUser })) {
+if (listening) {
   setListen(new ListenPlayer(project, pipe));
   void LISTEN!.load();
 }
@@ -293,7 +294,6 @@ const drops = new DropoutLog();
   const add = drops.add.bind(drops);
   drops.add = (d, now) => { trace.event("dropout", { cause: d.cause, track: d.track, n: d.n }); add(d, now); };
 }
-const linkDrops = new LinkDropWatch();
 
 // ---------- Local state (PUX 1.1: never shared) ----------
 
@@ -784,34 +784,6 @@ let stripOpen = false;
 let stripV: StripSettings = (() => {
   try { return { ...STRIP_DEFAULTS, ...JSON.parse(localStorage.getItem("daw.strip") ?? "{}") }; } catch { return { ...STRIP_DEFAULTS }; }
 })();
-// Files that play from disk hold no samples here: zoomed in to the sample
-// line, the canvas gets the part on screen (and a screen either side), read
-// when the view moves past it; the loudness inside the peaks is read a slice
-// at a time (canvas.ts levelsOf).
-const diskViews = new Map<string, { v: number; from: number; to: number; pcm: Float32Array[] | null; reading: boolean }>();
-const diskReads = new Map<string, NonNullable<DrawClip["wave"]>["read"]>();
-function diskWave(blob: string, a: Audio, perPeak: number, srcPerTick: number, s: number, srcAt: (ticksAfterS: number) => number) {
-  let read = diskReads.get(`${blob}#${a.version}`);
-  if (!read) diskReads.set(`${blob}#${a.version}`, read = { frames: a.frames, channels: a.count, at: (start, n) => media.pcm(blob, start, n) });
-  if (srcPerTick / st.pxPerTick >= perPeak / 2) return { pcm: undefined, from: undefined, read };
-  const t0 = Math.max(0, st.scrollTick - s), t1 = Math.max(t0, st.scrollTick + size.w / st.pxPerTick - s);
-  const f0 = Math.max(0, Math.floor(Math.min(srcAt(t0), srcAt(t1)))), f1 = Math.min(a.frames, Math.ceil(Math.max(srcAt(t0), srcAt(t1))));
-  let v = diskViews.get(blob);
-  if (v && v.v !== a.version) v = undefined;
-  if (v?.pcm && v.from <= f0 && v.to >= f1) return { pcm: v.pcm, from: v.from, read };
-  if (!v?.reading) {
-    const from = Math.max(0, f0 - (f1 - f0)), to = Math.min(a.frames, f1 + (f1 - f0));
-    const got = { v: a.version, from, to, pcm: v?.pcm ?? null, reading: true };
-    if (v) { got.from = v.from; got.to = v.to; } // the old part shows until the new one is in
-    diskViews.set(blob, got);
-    void media.pcm(blob, from, to - from).then((pcm) => {
-      if (diskViews.get(blob) !== got) return;
-      diskViews.set(blob, { v: a.version, from, to, pcm, reading: false });
-      invalidate(false);
-    });
-  }
-  return v?.pcm ? { pcm: v.pcm, from: v.from, read } : { pcm: undefined, from: undefined, read };
-}
 /** base64 of little-endian float32s (the app's levels) as floats. */
 function b64Floats(b64: string): Float32Array {
   const bin = atob(b64), out = new Float32Array(Math.floor(bin.length / 4)), u8 = new Uint8Array(out.buffer);
@@ -1333,9 +1305,9 @@ async function makeKit(how: "transients" | "grid" | "clips") {
   const mode = how === "transients" ? "drums" : how === "clips" ? "clips" : "chops";
   let layout: ReturnType<typeof kitLayout>, hashes: string[];
   try {
-    // Warped clips: their renders at the song's tempo, made first if they aren't yet.
+    // Warped clips: their renders at the song's tempo (the app makes them).
     const warpOf = (c: Clip) => (isWarped(c) ? engine.warps.play(media, c, warpTempoOf(c)) : null);
-    if (plan.pieces.some((p) => isWarped(p.clip))) { plan.pieces.forEach((p) => warpOf(p.clip)); await engine.warps.idle(); }
+    if (plan.pieces.some((p) => isWarped(p.clip))) plan.pieces.forEach((p) => warpOf(p.clip));
     const audio = await Promise.all(plan.pieces.map((p) => pieceAudio(toolDeps, p, warpOf(p.clip))));
     layout = kitLayout(plan, mode, mode === "chops" ? undefined : audio.map((x) => hitSound(x.chs, RATE, x.before)));
     toast(`Making ${plural(layout.pads.length, "pad")}…`);
@@ -1429,13 +1401,12 @@ const ctx: Ctx = {
   parsePos: (text) => parsePos(text),
   canEdit, myColor, others, following: () => following, trackColor, personColor, fmtPos, audioState, fxTrouble, projectName, alternatives: () => { const m = mainOf(project); return { main: m && altsHere() ? mainName(m) : null, items: altItems() }; }, projectId: () => project, toast,
   warpPending: (c) => isWarped(c) && engine.warps.pending(c, warpTempoOf(c)),
-  warpFailed: (c) => isWarped(c) && engine.warps.failedFor(c, warpTempoOf(c)),
   onsets: (blob) => engine.warps.onsets(media, blob),
   playhead: () => heardTick(), // what is heard: a playing playhead runs ahead by the output latency
   snap: (tick, free) => snap(tick, free),
   toasts: { listen(f) { toastListeners.add(f); return () => toastListeners.delete(f); } },
   exporting: () => exporting,
-  audio: () => ({ ...engine.audioStatus(), started: engine.started, recording: rec.on }),
+  audio: () => ({ recording: rec.on }),
   menuTree: () => browserMenus(),
   drops,
   loudness: (reset) => engine.loudness(reset),
@@ -1629,7 +1600,6 @@ const ctx: Ctx = {
     autoMenu(track, target, x, y) { openMenu(x, y, laneMenu(track, target, null)); },
     clipGain(db) { const id = st.selection[0]?.split("@")[0]; if (id && canEdit()) model.setClip(id, { gainDb: db }); },
     closeExport() { exporting = null; ui.bump(); },
-    setLatency(mode) { if (!rec.on) void engine.setMode(mode); },
     calibrate: () => void calibrateLatency(),
     inputMonitoring: () => monitorOn,
     setInputMonitoring(on) {
@@ -1638,13 +1608,8 @@ const ctx: Ctx = {
       syncMonitor();
       ui.bump();
     },
-    calibration: () => {
-      const l = recorder?.hasInput ? recorder.latency() : null;
-      return { ...calibration, takeMs: l ? (l.frames * 1000) / ENGINE_RATE : null, source: l?.source ?? null };
-    },
-    startNative: () => void startNative(),
-    playbackEngine: () => (nativeHere ? (engine.nativeOn ? "native" : "browser") : null),
-    nativeWhy: () => (nativeHere && !engine.nativeOn && !handBack ? nativeWhy : null),
+    calibration: () => ({ ...calibration, takeMs: null, source: null }),
+    nativeWhy: () => (nativeHere && !engine.nativeOn ? nativeWhy : null),
     nativeOut: () => (engine.nativeOn ? bridge.nativeOutInfo : null),
     setNativeBuffer: (frames) => setNativeBuffer(frames),
     nativeExclusive: () => nativeExclusive(),
@@ -1862,9 +1827,7 @@ function playheadTick(): number {
 /** How long after the engine plays a sample it is heard: the output latency (Bluetooth 150-250 ms). */
 function heardLagMs(): number {
   const o = engine.nativeOn ? bridge.nativeOutInfo : null;  // Native: the Mac output's buffer and its own latency
-  if (o && o.rate > 0) return (o.buffer / o.rate) * 1000 + o.deviceMs;
-  const a = engine.audioStatus();
-  return (a.baseMs ?? 0) + (a.outputMs ?? 0);
+  return o && o.rate > 0 ? (o.buffer / o.rate) * 1000 + o.deviceMs : 0;
 }
 /**
  * Where the playhead is heard: the engine's position less the output latency.
@@ -2021,12 +1984,10 @@ function sceneNow(): Scene {
     if (!w) return null;
     const frameAtS = c.span.o + model.ticksToSrc(c, s - c.span.s), map = c.wm.length ? model.warpMap(c) : null;
     const a = media.get(c.blob!);
-    const disk = a?.disk ? diskWave(c.blob!, a, w.perPeak, model.srcPerTick(c), s,
-      map ? (t) => map.frame(map.beat(frameAtS) + t / PPQ) : (t) => c.span.o + model.ticksToSrc(c, s - c.span.s + t)) : null;
     return { peaks: w.peaks, perPeak: w.perPeak, frameAtS, framesPerTick: model.srcPerTick(c), gain: dbToGain(c.gainDb) * waveZoom,
       line: c.gp.length ? { at: (f: number) => dbToGain(gainLineDb(c, f) - c.gainDb), sig: JSON.stringify(c.gp),
         pts: c.gp.map(([f]): [number, number] => [c.span.s + model.srcToTicks(c, f - c.span.o), gainLineDb(c, f)]) } : undefined,
-      pcm: disk ? disk.pcm : a?.channels ?? undefined, pcmFrom: disk?.from, read: disk?.read,
+      pcm: a?.channels ?? undefined,
       warped: map ? { at: (t: number) => map.frame(map.beat(frameAtS) + t / PPQ), sig: map.sig() }
         // Unwarped audio across a tempo change: a tick isn't the same length all along the clip.
         : !isWarped(c) && !model.tempoMap().steadyOver(s, c.span.s + model.lengthTicks(c))
@@ -2081,7 +2042,7 @@ function sceneNow(): Scene {
     const ld = loadingOf(c.blob), over = launcher.overridden(t.id), quick = !ld && !!c.blob && media.quick(c.blob);
     const ldKey = ld ? `${ld.done}|${ld.text}` : quick ? "quick" : "";
     const old = drawMemo.get(c.id);
-    const keepIt = c === c0 && !c.lane && fadeDraft?.clip !== c.id && !a?.disk;
+    const keepIt = c === c0 && !c.lane && fadeDraft?.clip !== c.id;
     const handles = editing && (hoverClip === c.id || mine.has(c.id) || fadeDraft?.clip === c.id);
     if (keepIt && old && old.c === c && old.t === t && old.row === row && old.a === a && old.pcm === a?.channels && old.wv === wv
       && old.map === map && old.zoom === waveZoom && old.edit === editing && old.over === over && old.ld === ldKey && old.no === st.notesOver) {
@@ -2415,7 +2376,6 @@ function frame() {
   if (playing !== tracedPlay) { tracedPlay = playing; trace.event("play", { to: playing ? "start" : "stop" }); }
   const ph = playheadTick(), heard = playing ? heardTick() : ph;
   frameLaunches(playing);
-  if (!playing) engine.parked(model.ticksToFrames(st.stopTick));
   if (playing) autoRec.tick(heard);
   scene.playhead = heard;
   scene.loop = st.loop; // a loop drag or the toolbar's loop fields move it without rebuilding the scene
@@ -2508,8 +2468,7 @@ function placeMark() {
 /** The picture follows what is heard: the engine's position less the output latency. */
 function syncPicture(playing: boolean, ph: number) {
   if (!model.video()) return;
-  const a = playing ? engine.audioStatus() : null;
-  const t = playing ? engine.position() / model.rate() - ((a?.baseMs ?? 0) + (a?.outputMs ?? 0)) / 1000 : model.ticksToFrames(ph) / model.rate();
+  const t = playing ? engine.position() / model.rate() - heardLagMs() / 1000 : model.ticksToFrames(ph) / model.rate();
   pic.sync(playing, t);
   const tc = pic.tc(Math.max(0, t)), off = pic.framesOff();
   const els = pictureElements();
@@ -2758,7 +2717,7 @@ trace.state(() => {
     tracks: model.tracks().length, clips: model.clips().length, hiddenTracks: st.hidden.size,
     bpm: model.bpm(), tempoMap: model.tempoMap().points.length > 0 || model.tempoMap().sigs.length > 0, picture: !!model.video(),
     bridge: { state: bridge.state, version: bridge.version || null, safe: bridge.safe, plugins: [...bridge.chains.values()].reduce((n, c) => n + c.slots.length, 0) },
-    engine: { ready: engine.ready, started: engine.started }, dropouts: drops.total(),
+    engine: { ready: engine.ready }, dropouts: drops.total(),
     people: others().length, keySet, snap: st.snap, nudge: st.nudge, clock: st.clock, zoom: Math.round(st.pxPerTick * 1e4) / 1e4,
   };
 });
@@ -2894,27 +2853,16 @@ function toggleStopReturn() {
  * position, which runs ahead of what's heard by the output latency (more with Bluetooth), so the playhead jumped.
  */
 const stopPlace = () => (stopReturns() && playStart !== null ? playStart : heardTick());
-/** A Play waiting for the start of long files to be read from disk (Engine.cue); a Stop or a second Play drops it. */
-let cueing: object | null = null;
 function play() {
   if (LISTEN) { LISTEN.play(); return; }
   stopClipPreview(); // the transport takes over from a Clip FX preview
-  if (!engine.ready || cueing) return;
-  if (!engine.started) engine.start();
+  if (!engine.ready) return;
   if (model.clips().some((c) => c.notes?.some((n) => n.c !== undefined || n.r))) engine.reroll(); // a new roll of chance and velocity range each play
   engine.sync(model, media, localPlay(model.ticksToFrames(st.stopTick)), st.liveVol, st.livePan, linkFor);
-  const go = () => {
-    engine.play(model.ticksToFrames(st.stopTick));
-    playStart = st.stopTick;
-    followPaused = false;
-    invalidate(false);
-  };
-  const wait = engine.cue(model.ticksToFrames(st.stopTick));
-  if (!wait) go();
-  else {
-    const me = (cueing = {});
-    void wait.then(() => { if (cueing === me) { cueing = null; go(); } });
-  }
+  engine.play(model.ticksToFrames(st.stopTick));
+  playStart = st.stopTick;
+  followPaused = false;
+  invalidate(false);
   // Play in a project with no audio yet says why it's quiet (I6).
   if (!model.clips().some((c) => c.blob || c.notes?.length) && !sessionData.clips().length) toast("Nothing to play yet: drag audio files onto a track, use Import…, or Load Demo Song.");
 }
@@ -2951,8 +2899,6 @@ function localPlay(pos = engine.playing() ? engine.position() : model.ticksToFra
 function stop() {
   if (LISTEN) { LISTEN.pause(); return; }
   ownTransport();
-  cueing = null;
-  locating = null;
   autoStop();
   launcher.stopped();
   dirtyEngine = true;
@@ -2971,13 +2917,11 @@ let playheadWins: { mark: { tick: number; row: string } | null; range: typeof st
 function playFromCursor() {
   const from = st.range ? Math.min(st.range.s, st.range.e) : mark?.tick;
   const moved = playheadWins && playheadWins.mark === mark && playheadWins.range === st.range;
-  if (from !== undefined && !moved && !cueing) { locate(from); playheadWins = null; }
+  if (from !== undefined && !moved) { locate(from); playheadWins = null; }
   play();
 }
 function togglePlay() {
   if (LISTEN) { LISTEN.toggle(); return; }
-  if (cueing) { cueing = null; return; }
-  locating = null;
   if (!engine.playing()) { playFromCursor(); return; }
   autoStop(); st.stopTick = stopPlace(); endStopAt(); launcher.stopped(); dirtyEngine = true; engine.stop(); sync.setPresence({ play: null });
   showTick(st.stopTick);
@@ -3005,30 +2949,19 @@ function showTick(t: number) {
  * 2026-10-29, option 11: each track was silent about 330 ms after a jump).
  * A newer locate, a Stop or Play/Stop drops it.
  */
-let locating: object | null = null;
 function locate(tick: number) {
   if (LISTEN) { LISTEN.seek(model.ticksToFrames(Math.max(0, tick)) / model.rate()); return; }
   st.stopTick = Math.max(0, tick);
   endStopAt();
-  locating = null;
   if (!engine.playing()) { showTick(st.stopTick); playheadWins = { mark, range: st.range }; }
   else playStart = st.stopTick;
   if (engine.playing()) {
     autoStop();
     const to = model.ticksToFrames(st.stopTick);
-    const jump = () => {
-      // Launched clips play on through the jump, at the same place in their loops.
-      launcher.jump(engine.position(), to);
-      engine.sync(model, media, localPlay(to), st.liveVol, st.livePan, linkFor);
-      engine.play(to);
-      invalidate(false);
-    };
-    const wait = engine.cue(to, LOCATE_CUE_S);
-    if (!wait) jump();
-    else {
-      const me = (locating = {});
-      void wait.then(() => { if (locating === me && engine.playing()) { locating = null; jump(); } });
-    }
+    // Launched clips play on through the jump, at the same place in their loops.
+    launcher.jump(engine.position(), to);
+    engine.sync(model, media, localPlay(to), st.liveVol, st.livePan, linkFor);
+    engine.play(to);
   }
   invalidate(false);
 }
@@ -3041,7 +2974,6 @@ function applyLoop() {
 
 // ---------- Scratch recording (MVP: one mono take over playback, PUX takes) ----------
 
-let recorder: ScratchRecorder | null = null;
 /** Copy Link for Agent (Leo 2026-11-28): the project's link and what an agent on this computer runs (../agentLink.ts). */
 function copyAgentLink(id: string, name: string) {
   const here = songFolderShown(id);
@@ -3051,17 +2983,7 @@ function copyAgentLink(id: string, name: string) {
 }
 function toast(text: string) { trace.event("toast", { text }); toastListeners.forEach((f) => f(text)); }
 catalog.notify = toast;
-// A latency change replaces the AudioContext: the microphone opens again on the next take.
-// The engine heap (2 GB, ENG-69) holds every decoded source whole, except long files, which stream from disk (./streamer.ts).
-engine.onMemoryFull(() => drops.add({ tick: playheadTick(), cause: "memory" }));
-engine.onMemoryFull(() => toast("Out of audio memory: some clips won't play. Togeda holds about 2 GB of audio at a time for now; remove long files you don't need."));
-engine.onChange(() => { if (recorder && !rec.on) { recorder.closeInput(); recorder = null; } ui.bump(); });
 setInterval(() => {
-  if (engine.checkDropouts(rec.on)) toast("Audio dropped out at low latency, so it switched to Safe. Change it in the Audio menu.");
-  const heard = engine.takeDropouts();
-  if (heard) drops.add({ tick: heardTick(), cause: "output", n: heard });
-  const slow = engine.takeDiskMisses();
-  if (slow) drops.add({ tick: heardTick(), cause: "disk" }); // frames played silent this second: one dropout
   // Native: what the app heard (the Mac's overloads, plug-ins back late, long files not read in time).
   const nd = bridge.takeNativeDrops();
   if (engine.nativeOn) {
@@ -3069,19 +2991,8 @@ setInterval(() => {
     if (nd.plugins) drops.add({ tick: heardTick(), cause: "plugins", n: nd.plugins });
     if (nd.disk) drops.add({ tick: heardTick(), cause: "disk" });
   }
-  for (const l of linkDrops.take(bridge.linkStats)) drops.add({ tick: heardTick(), cause: "plugins", track: l.track, n: l.n, plugin: bridge.heaviest(l.track) });
   if (engine.prune(media, neededAudio)) invalidate();
 }, 1000);
-// Once per opened input: slow outputs (ENG-120) and separate input and output clocks.
-async function warnAboutDevices(r: ScratchRecorder) {
-  const a = engine.audioStatus();
-  const total = (a.baseMs ?? 0) + (a.outputMs ?? 0);
-  if (total > HIGH_LATENCY_MS) {
-    toast(`Your output adds ${Math.round(total)} ms, likely Bluetooth. Record with wired headphones or your audio interface.`);
-  } else if ((await r.sameDevice()) === false) {
-    toast("Your microphone and speakers are different devices, so long takes can drift. An audio interface for both avoids it.");
-  }
-}
 /** The track a take on `trackId` records from (its Input), or null: the microphone, an interface pair or None. */
 function recordSource(trackId: string): string | null {
   const t = model.tracks().find((x) => x.id === trackId);
@@ -3199,24 +3110,6 @@ function restoreView() {
   } catch { /* private window or an old value */ }
 }
 restoreView();
-/** The recorder on the page's engine, with the input open when `input`; false (and a toast) when the input won't open. */
-async function openRecorder(input: boolean): Promise<boolean> {
-  if (!engine.started) engine.start(); // inside the click: browsers start audio only on a gesture
-  try {
-    const h = engine.handle()!;
-    for (let i = 0; i < 60 && !h._daw_node(); i++) await new Promise((r) => setTimeout(r, 50));
-    if (!recorder) recorder = new ScratchRecorder(h, pipe);
-    if (input && !recorder.hasInput) {
-      await recorder.openInput();
-      void warnAboutDevices(recorder);
-    }
-    return true;
-  } catch (e) {
-    recorder = null;
-    toast(`Can't open the microphone: ${e instanceof Error ? e.message : e}`);
-    return false;
-  }
-}
 /**
  * Calibrate Latency (Audio menu, ENG-77; Ardour and Pro Tools measure it the
  * same way): a test sound goes out and comes back in through a cable, and the
@@ -3229,7 +3122,7 @@ async function calibrateLatency() {
   if (engine.playing()) stop();
   calibration = { state: "running" };
   ui.bump();
-  // Native (rec 18): the app beeps out of the Mac's output into its microphone and keeps the round trip.
+  // The app beeps out of the Mac's output into its microphone and keeps the round trip (rec 18).
   if (engine.nativeOn && bridge.can.has("nativeMic")) {
     try {
       calibration = { state: "done", ms: (await bridge.nativeMicCalibrate()) / ENGINE_RATE * 1000 };
@@ -3239,18 +3132,8 @@ async function calibrateLatency() {
     ui.bump();
     return;
   }
-  borrowBrowser(); // the microphone's round trip, through the web view's engine (B1)
+  calibration = { state: "error", text: "the Togeda app's engine isn't playing" };
   ui.bump();
-  try {
-    if (!(await openRecorder(true))) { calibration = { state: "idle" }; return; }
-    const r = await recorder!.calibrate();
-    calibration = r.status === "ok" ? { state: "done", ms: r.latencyMs } : { state: r.status };
-  } catch (e) {
-    calibration = { state: "error", text: e instanceof Error ? e.message : String(e) };
-  } finally {
-    giveBackNative();
-    ui.bump();
-  }
 }
 /** A Record press waits for the input to open: a second press, or a switch to another project, can't start a take meanwhile. */
 let recStarting = false;
@@ -3258,10 +3141,7 @@ async function startRecording() {
   if (!canEdit() || rec.on || rec.saving || recStarting || !engine.ready) return;
   recStarting = true;
   const origin = project;
-  try { await beginRecording(origin); } finally {
-    recStarting = false;
-    if (!rec.on) giveBackNative(); // the take didn't start
-  }
+  try { await beginRecording(origin); } finally { recStarting = false; }
 }
 async function beginRecording(origin: string) {
   const mt = midiTarget();
@@ -3281,20 +3161,14 @@ async function beginRecording(origin: string) {
   }
   setArmed(track);
   reveal(track, null);
-  // The microphone: recorded by the app in Native (rec 18); else it is the web view's input, and the browser engine
-  // plays while it records (B1), Native again after.
-  const micInApp = input === MIC && from === null && engine.nativeOn && bridge.can.has("nativeMic");
-  if (input === MIC && from === null && !micInApp) borrowBrowser();
-  // Native (recording recs 1 and 2): the app records, from the interface or a track's output, on the interface's clock.
-  if (engine.nativeOn) {
-    const src = from === null ? undefined : engine.trackIndexOf(from);
-    if (!micInApp && pair === null && src === undefined) { toast(`${model.track(from ?? "")?.name ?? "That track"} isn't playing yet: try again in a moment.`); return; }
-    try { await bridge.nativeRecord(micInApp ? { mic: true } : pair !== null ? { pair } : { track: src! }); } catch (e) { toast(`Can't record: ${e instanceof Error ? e.message : e}`); return; }
-    if (project !== origin) { void bridge.nativeRecordStop().catch(() => {}); return; } // another project opened while the input started
-  } else if (pair !== null) {
-    toast(nativeHere ? `${pairName(pair)} records through Native, which isn't playing: Audio menu › Try Native.` : `${pairName(pair)} records only in the Togeda app.`);
-    return;
-  } else if (!(await openRecorder(!from))) return;
+  // The app records (recording recs 1, 2 and 18): the microphone, an interface's inputs or a track's output, on the interface's clock.
+  if (!engine.nativeOn) { toast(nativeHere ? `Can't record: ${nativeWhy ?? "the Togeda app's engine isn't playing yet"}.` : "Recording needs the Togeda app."); return; }
+  const micInApp = input === MIC && from === null && bridge.can.has("nativeMic");
+  if (input === MIC && from === null && !micInApp) { toast("This Togeda app can't record the microphone yet: update it."); return; }
+  const src = from === null ? undefined : engine.trackIndexOf(from);
+  if (!micInApp && pair === null && src === undefined) { toast(`${model.track(from ?? "")?.name ?? "That track"} isn't playing yet: try again in a moment.`); return; }
+  try { await bridge.nativeRecord(micInApp ? { mic: true } : pair !== null ? { pair } : { track: src! }); } catch (e) { toast(`Can't record: ${e instanceof Error ? e.message : e}`); return; }
+  if (project !== origin) { void bridge.nativeRecordStop().catch(() => {}); return; } // another project opened while the input started
   if (project !== origin || !engine.ready) return; // another project opened while the input opened
   rec.on = true;
   rec.native = engine.nativeOn;
@@ -3309,9 +3183,6 @@ async function beginRecording(origin: string) {
   play();
   rec.tick0 = playheadTick();
   rec.loop = looping && rec.tick0 < st.loop.e ? { s: model.ticksToFrames(st.loop.s), e: model.ticksToFrames(st.loop.e) } : null;
-  // After play: the take's first frame is where playback starts.
-  const src = from === null ? undefined : engine.trackIndexOf(from);
-  if (!rec.native) { if (src !== undefined) recorder!.startTrack(src); else recorder!.start(); }
   ui.bump();
   invalidate();
 }
@@ -3424,7 +3295,7 @@ async function stopRecording() {
     ui.bump();
     return;
   }
-  if (!rec.on || (!recorder && !rec.native)) return;
+  if (!rec.on || !rec.native) return;
   rec.on = false;
   rec.saving = true;
   engine.stop();
@@ -3434,7 +3305,7 @@ async function stopRecording() {
   try {
     const t = model.tracks().find((x) => x.id === rec.track);
     const n = (t?.lanes.length ?? 0) + 1;
-    const take = rec.native ? await nativeTake(`${t?.name ?? "Audio"} take ${n}`) : await recorder!.stop(`${t?.name ?? "Audio"} take ${n}`);
+    const take = await nativeTake(`${t?.name ?? "Audio"} take ${n}`);
     const info = await media.added(take.meta);
     if (!t) return;
     const src = rec.from ? model.track(rec.from) : undefined;
@@ -3459,7 +3330,6 @@ async function stopRecording() {
     toast(`Recording not saved: ${e instanceof Error ? e.message : e}`);
   } finally {
     rec.saving = false;
-    giveBackNative();
     ui.bump();
     invalidate();
   }
@@ -4947,7 +4817,7 @@ function followStep() {
   if (!p) { toast(`${following.user} left, so you're no longer following.`); following = null; ui.bump(); return; }
   followDriving = true;
   try {
-    const here = engine.playing() || !!cueing;
+    const here = engine.playing();
     if (typeof p.play === "number") {
       if (!here) { locate(p.play); play(); }
       // Presence comes about every 200 ms: a gap past that is a jump on their side.
@@ -7026,7 +6896,7 @@ let cueSent: { from: number; tick: number } | null = null;
 function appKeyState() {
   const play = commands.find((c) => c.id === "play");
   const t = (document.activeElement as HTMLElement | null) ?? document.body;
-  const take = !!play && engine.ready && engine.nativeOn && !LISTEN && !rec.on && !cueing && !dragging() && clipPreviewAt() === null && canRun(play);
+  const take = !!play && engine.ready && engine.nativeOn && !LISTEN && !rec.on && !dragging() && clipPreviewAt() === null && canRun(play);
   const free = !take || !play ? [] : play.keys.filter((k) => {
     const ev = fakeKey(k) as KeyboardEvent;
     if (keysTaken(t, ev) || (ev.key === "Enter" && t.closest("button, a, [role=button]"))) return false;
@@ -7060,8 +6930,6 @@ function appTransport(did: "play" | "stop", at: number) {
   ownTransport();
   cmdFrom = "key";
   trace.event("cmd", { id: "play", from: "app" });
-  cueing = null;
-  locating = null;
   if (did === "stop") {
     autoStop();
     st.stopTick = stopReturns() && playStart !== null ? playStart : heardAt(at); // where it was heard (Leo 2026-11-30, "exact moment")
@@ -7071,7 +6939,6 @@ function appTransport(did: "play" | "stop", at: number) {
     showTick(st.stopTick);
   } else {
     stopClipPreview();
-    if (!engine.started) engine.start();
     st.stopTick = cueSent?.from === at ? cueSent.tick : model.framesToTicks(at);
     playheadWins = null;
     endStopAt();
@@ -8287,9 +8154,12 @@ function previewDelay(): number {
   const next = bs + Math.ceil((t - bs) / bt - 1e-9) * bt;
   return Math.max(0, map.frameAt(next) - pos) / RATE;
 }
+/** The browser panel's preview plays on its own context, outside the mix (the app plays the song). */
+let previewCtx: AudioContext | null = null;
 function audioContext(): AudioContext | null {
-  if (!engine.started) engine.start(); // inside the click
-  return engine.context();
+  try { previewCtx ??= new AudioContext({ sampleRate: RATE }); } catch { return null; }
+  void previewCtx.resume(); // inside the click
+  return previewCtx;
 }
 function startPreview(key: string, hash: string, title = media.name(hash) ?? "Audio") {
   const a = media.get(hash), ctx = audioContext();
@@ -8764,14 +8634,10 @@ function showBootProgress(boot: HTMLElement, p: OpenProgress | null) {
 
 // ---------- Canvas, engine, layout ----------
 
-// The listen view has no engine (it plays the mix in an <audio>): nothing loads, and no plug-in host attaches.
-if (LISTEN) engine.noLoad();
-[canvas] = await Promise.all([
-  ArrangeCanvas.create(canvasEl),
-  LISTEN ? null : engine.load().catch((e) => console.warn("engine", e)),
-]);
-if (engine.module()) bridge.attach(engine.module()!);
-// The service worker keeps the app and its engine for offline use: registered once the project shows and the page is idle.
+// The listen view has no engine (it plays the mix in an <audio>).
+if (LISTEN) engine.ready = false;
+canvas = await ArrangeCanvas.create(canvasEl);
+// The service worker keeps the app for offline use: registered once the project shows and the page is idle.
 registerServiceWorkerLater();
 // A browser paired before reconnects by itself on every load (it needs the
 // engine, so after attach); the first time is the user's click.
@@ -8911,7 +8777,7 @@ const menuBar = (() => {
     const hasVideo = !!model.video();
     const picItems = picEdit.setupItems();
     const sections = model.sections().filter((s) => s.key !== "all" && s.key !== "start");
-    const pe = ctx.act.playbackEngine(), audio = ctx.audio(), nout = ctx.act.nativeOut();
+    const nout = ctx.act.nativeOut();
     const missing = missingPlugins(model, bridge) ?? [];
     return [
       { title: "File", items: [
@@ -9028,14 +8894,10 @@ const menuBar = (() => {
         cmdItem("loop"), cmdItem("loop-start"), cmdItem("loop-end"), cmdItem("stop-return"),
       ] },
       { title: "Audio", items: [
-        ...(pe === "browser" && nativeWhy !== null && !handBack ? [act("audio:native", "Try Native", () => void startNative()), "-" as const] : []),
         ...(nout ? [sub("audio:buffer", "Buffer Size", BUFFER_SIZES.map((n) =>
           act(`audio:buffer:${n}`, `${n} Samples`, () => setNativeBuffer(n), { checked: nout.buffer === n, enabled: n >= nout.min && n <= nout.max }))),
           ...(nout.canExclusive ? [act("audio:exclusive", "Low Latency (Exclusive)", () => setNativeExclusive(!nativeExclusive()), { checked: nativeExclusive() })] : [])]
-        : [sub("audio:latency", "Latency", [
-          act("audio:latency:low", "Low", () => ctx.act.setLatency("low"), { checked: audio.mode === "low", enabled: !audio.recording }),
-          act("audio:latency:safe", "Safe", () => ctx.act.setLatency("safe"), { checked: audio.mode === "safe", enabled: !audio.recording }),
-        ])]),
+        : []),
         act("audio:settings", "Audio Settings…", () => audioAt("audio-status")), "-",
         cmdItem("mono"), cmdItem("bypass-all"), "-",
         act("audio:rescan", "Rescan Plug-ins", () => bridge.rescan(), { enabled: bridge.state === "ready" }),
@@ -9100,14 +8962,9 @@ if (inTabs) {
       preview.stop();
       nativeBack = engine.nativeOn;
       if (nativeBack) { engine.setNative(null); bridge.nativeOff(); }
-      // Without Native the page's own engine answers, and it may still be playing (it ran under Native, or Native
-      // was off): stop it too before its clock is suspended, or it plays on when the tab is in front again.
-      if (engine.playing()) stop();
-      engine.pause(true);
       saveView();
     } else {
       tabChanged = "";
-      engine.pause(false);
       if (nativeBack) { nativeBack = false; void startNative(); }
       bridge.midiFocus();
       bridge.songFront();
@@ -9235,7 +9092,7 @@ function browserMenus(inWin = false): MenuEntry[] {
   },
 
   outbox: { waiting, flushOutbox, sendOrKeep },
-  status: () => ({ text: sync.statusText(), unacked: sync.unacked(), joined: sync.joined(), engine: engine.ready, quanta: engine.quanta() }),
+  status: () => ({ text: sync.statusText(), unacked: sync.unacked(), joined: sync.joined(), engine: engine.ready }),
   play, stop, locate,
   /** Tests: scrolls a track's row into view, out from behind a pinned Main. */
   revealTrack: (id: string) => reveal(id, null),
@@ -9340,15 +9197,13 @@ collab = await mountCollab(collabHooks());
 if (LISTEN) collab?.showChat(); // the listen view opens on the project's Chat
 if (albumMix()?.project === project) collab?.openShare("review");
 invalidate();
-sweepExportFiles();
 // ---------- Native, always (./native.ts) ----------
 // The Togeda window plays the project through the app's own engine (Leo
 // 2026-11-08 "do 6" on a Mac, Windows since W2 through WASAPI). Since B1 (Leo
 // 2026-11-30, "browser will be now just for listening mostly or reviewing",
-// "merge all dont wait for me") it is always Native: no Playback Engine choice.
-// The browser engine plays only when Native can't start (the Audio menu says
-// why and offers Try Native) and for a microphone take or Calibrate, which use
-// the web view's input: Native hands over for them and comes back after.
+// "merge all dont wait for me") it is always Native: no Playback Engine choice,
+// and no browser engine at all since 2026-11-30 (the Audio menu says why Native
+// couldn't start; the page tries again by itself).
 async function startNative() {
   if (!nativeHere || engine.nativeOn) return;
   exclusiveAsked = inWinApp && nativeExclusive();
@@ -9362,23 +9217,8 @@ async function startNative() {
   engine.setNative(new BridgePlayback(bridge));
   ui.bump();
 }
-/** A microphone take or Calibrate: the browser engine plays meanwhile (it has the web view's input). */
-function borrowBrowser() {
-  if (!engine.nativeOn) return;
-  if (engine.playing()) stop();
-  engine.setNative(null);
-  bridge.nativeOff();
-  handBack = true;
-  ui.bump();
-}
-/** Native again after a borrow, once the app has let the output go. */
-function giveBackNative() {
-  if (!handBack) return;
-  handBack = false;
-  setTimeout(() => void startNative(), 1500);
-}
 // Buffer Size in Native (Leo 2026-11-09, picks 1-3; Pro Tools' H/W Buffer Size): frames per cycle at the Mac's
-// output, 256 to start (5.3 ms), remembered on this Mac. The browser engine can't pick one (Web Audio): Low and Safe there.
+// output, 256 to start (5.3 ms), remembered on this Mac.
 const BUFFER_KEY = "togeda.nativeBuffer";
 function nativeBuffer(): number {
   try { const n = Number(localStorage.getItem(BUFFER_KEY)); if (BUFFER_SIZES.includes(n)) return n; } catch { /* storage blocked */ }

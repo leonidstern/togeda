@@ -232,8 +232,7 @@ of its own, with its clips where the editor cut them.
 - **Linked audio.** In the Togeda app, an AAF that only points to its audio
   files brings them in from where it says they are on your Mac (the editor's
   media drive, say), or from the project's Audio Files by name. The report
-  lists any it couldn't find: put them there and import again. In a browser,
-  ask for the AAF again with the audio embedded.
+  lists any it couldn't find: put them there and import again.
 
 One **Cmd+Z** removes the whole import.
 
@@ -255,8 +254,7 @@ use **Export > AAF** (see [AAF](09-export.md#aaf)).
   no timecode track (it reads 00:00:00:00) or the wrong one, as Pro Tools'
   **Current Timecode Position** does. Put the playhead on a frame, read its
   timecode off the burn-in and type it. Every frame is labeled from it.
-  Nothing moves, and the ruler, the toolbar and exports follow. In a
-  browser, it's in the toolbar's **More** › **File** › **Picture**.
+  Nothing moves, and the ruler, the toolbar and exports follow.
 - **Shift+,** and **Shift+.** (the **<** and **>** keys, next to the
   **,** and **.** that step by a bar) move the playhead one frame. With clips
   selected they move the clips one frame instead.
@@ -352,11 +350,6 @@ title bar:
     **Overlay Style** sets how it looks (below).
   - **Dock in Detail View** or **Float Picture Window**, and **Hide Picture
     Window**.
-  - In a browser only: **Pop Out to Its Own Window** opens the picture in a
-    browser window of its own, with the timecode. Double-click it, or press
-    **F**, for full screen. **Pop Out to Another Display** fills your second
-    screen with it (Chrome and Edge; the browser asks once). **Keep on Top
-    of Other Apps** keeps the picture over every app (Chrome and Edge).
 - **Pin** comments on a spot of the frame (below).
 - Drag the title bar to move the window. Drag any edge or corner to size it: the picture keeps its
   shape and the opposite edge stays put. It stays under the toolbar and left of the Comments or
@@ -378,7 +371,7 @@ your comment as usual. It goes on that frame and that spot.
 - Click a pin, or its marker in the ruler, to open its comment: the playhead goes to the pinned frame
   (while playing it stays). Drag your own pin or its edges to move or size it.
 - The comment card shows the frame with the pin on it, and the ruler pin has a small box.
-- Reviewers pin too, on the review page. Agents read the spot with `togeda comments`, and
+- Reviewers pin too, on the review page: **Pin** above the picture, then a click or a drag over a box. Agents read the spot with `togeda comments`, and
   `togeda comments --frames` saves each pinned frame with its box drawn on it.
 - **Export Comments** adds the box to the .csv (**Picture X**, **Y**, **Width**, **Height**, in parts of
   the picture).
@@ -439,8 +432,7 @@ picture](#cuts-of-the-picture)), **Compare with Earlier Cut and
 Conform…**, **Spot Video…**, **Lock Picture**, **Share Picture Copy…** and
 **Delete Picture Track**.
 
-The setup you do once is in **File** › **Picture** in the menu bar. In a
-browser, it's in the toolbar's **More** › **File** › **Picture**: **Set Picture Timecode…**, **Offset for You…**, **Frame
+The setup you do once is in **File** › **Picture** in the menu bar: **Set Picture Timecode…**, **Offset for You…**, **Frame
 Rate**, **Sections from Cut Marks**, **Add Head and Tail Pops…**, **Check
 2-Pop Sync**, **Add Guide Audio from Video**, **Replace with New Cut…** (**Update from File…**
 for an animation), **New Cut from Link…**, **Make Playable Copy…** (the Togeda app for Mac) and

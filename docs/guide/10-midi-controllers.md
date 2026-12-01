@@ -112,8 +112,7 @@ project's tempo.
 **Play anytime.** In the Togeda app the instrument also plays while the
 project is stopped, at your interface's buffer size. While the project
 plays, it sounds a moment behind your keys, because plug-ins work a little
-ahead of what you hear: about 0.1 s for the track you play. In a browser it
-plays only while the project plays. The take is still placed where you
+ahead of what you hear: about 0.1 s for the track you play. The take is still placed where you
 played it.
 
 ## Coming next

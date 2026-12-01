@@ -20,7 +20,7 @@
 # installed apps keep updating.
 #
 # The Mac app carries the Togeda window (src/mac/Studio.h): the web job builds
-# Togeda's web app (engine from ci.yml's cache, the public staging addresses of
+# Togeda's web app (the public staging addresses of
 # web/.env.staging) on Linux and the macOS job puts it in Resources/web. Later
 # web builds reach the window without a release (it downloads each one).
 #
@@ -183,35 +183,8 @@ jobs:
   web:
     if: github.event_name != 'pull_request'
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
-    env:
-      EMSDK_VERSION: 4.0.10
     steps:
       - uses: actions/checkout@v4
-      # The engine CI built from these sources (ci.yml's engine-wasm, same key and paths).
-      - id: cache
-        uses: actions/cache@v4
-        with:
-          path: |
-            build-wasm/daw_*.js
-            build-wasm/daw_*.wasm
-          key: engine-wasm-${{ env.EMSDK_VERSION }}-${{ hashFiles('engine/**', '!engine/tests/**', '!engine/tools/**', '!engine/**/*.md') }}
-      - if: steps.cache.outputs.cache-hit != 'true'
-        uses: mymindstorm/setup-emsdk@v14
-        with:
-          version: ${{ env.EMSDK_VERSION }}
-          actions-cache-folder: emsdk-cache
-      - if: steps.cache.outputs.cache-hit != 'true'
-        run: command -v ninja >/dev/null || sudo apt-get install -y ninja-build
-      - if: steps.cache.outputs.cache-hit != 'true'
-        name: Build engine
-        run: |
-          emcmake cmake -S engine -B build-wasm -G Ninja -DCMAKE_BUILD_TYPE=Release
-          cmake --build build-wasm
-      - name: Engine into the web app
-        run: |
-          mkdir -p web/public/engine
-          cp build-wasm/daw_engine.js build-wasm/daw_engine.wasm build-wasm/daw_media.js build-wasm/daw_media.wasm \
-            build-wasm/daw_arrange.js build-wasm/daw_arrange.wasm web/public/engine/
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:

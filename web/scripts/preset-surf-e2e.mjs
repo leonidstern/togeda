@@ -1,45 +1,22 @@
-// Preset surfing on a plug-in card end to end (Leo 2026-11-30; arrange/surf.ts, ui/Surf.tsx): arrange.html in
-// headless Chromium, the relay, and daw-bridge-headless with its test plug-ins (Test Gain lists two presets of its
+// Preset surfing on a plug-in card end to end (Leo 2026-11-30; arrange/surf.ts, ui/Surf.tsx): the Togeda window harness
+// (window-harness.mjs: daw-bridge-headless as the app with its test plug-ins; Test Gain lists two presets of its
 // own, Unity and Half). A step plays in the plug-in only: the project keeps its settings until Keep. Esc goes back
 // to the settings from before; Keep writes the sound as one Undo step and keeps Before surfing, which the list
 // then offers on top. Takes the card with its list open for the guide (docs/guide/images/surf-list.png).
-// Usage: RELAY_BIN=... DATABASE_URL=... BRIDGE_BIN=build-bridge/daw-bridge-headless \
-//        node web/scripts/preset-surf-e2e.mjs http://localhost:4173/ [guide images dir]
+// Usage: BRIDGE_BIN=build-bridge/daw-bridge-headless node web/scripts/preset-surf-e2e.mjs [guide images dir]
 
-import { spawn } from "node:child_process";
-import { randomUUID } from "node:crypto";
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { chromium } from "./app/playwright.mjs";
+import { startWindow, sleep } from "./window-harness.mjs";
 
-const APP = process.argv[2];
-const SHOTS = process.argv[3] ?? null;
-const { RELAY_BIN, BRIDGE_BIN } = process.env;
-if (!APP || !RELAY_BIN || !BRIDGE_BIN) throw new Error("usage: RELAY_BIN=... DATABASE_URL=... BRIDGE_BIN=... preset-surf-e2e.mjs <app url> [shots dir]");
-const PORT = process.env.RELAY_PORT ?? "8095";
-const CODE = "246802";
+const SHOTS = process.argv.slice(2).find((a) => !/^https?:/.test(a)) ?? null;
 let failed = 0;
 const ok = (name, cond, detail = "") => {
   if (!cond) failed++;
   console.log(`${cond ? "PASS" : "FAIL"} ${name}${detail ? `: ${detail}` : ""}`);
 };
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const procs = [];
-const run = (cmd, env) => procs.push(spawn(cmd, [], { env: { ...process.env, ...env }, stdio: ["ignore", "inherit", "inherit"] }));
-process.on("exit", () => procs.forEach((p) => p.kill()));
-run(RELAY_BIN, { PORT, SUPABASE_URL: "" });
-run(BRIDGE_BIN, { DAW_BRIDGE_DATA: mkdtempSync(join(tmpdir(), "bridge-")), DAW_BRIDGE_CODE: CODE,
-  DAW_BRIDGE_FORMATS: "test", DAW_BRIDGE_ORIGINS: new URL(APP).origin });
-await sleep(1000);
-
-const browser = await chromium.launch({ args: ["--ignore-certificate-errors"] });
-const page = await (await browser.newContext({ viewport: { width: 1440, height: 860 }, deviceScaleFactor: SHOTS ? 2 : 1 })).newPage();
-await page.addInitScript(() => Object.defineProperty(Navigator.prototype, "platform", { get: () => "MacIntel" }));
+const w = await startWindow();
+const { page } = await w.open({ user: "anna", viewport: { width: 1440, height: 860 }, deviceScaleFactor: SHOTS ? 2 : 1 });
 page.on("pageerror", (e) => { failed++; console.log("error", e.message); });
-page.on("console", (m) => { if (m.type() === "error") console.log("console", m.text()); });
-await page.goto(`${APP}arrange.html?project=${randomUUID()}&dev_user=anna&relay=ws://localhost:${PORT}/v1`);
-await page.waitForFunction(() => window.__arrange?.status().text === "Saved", null, { timeout: 20000 });
 const until = async (fn, arg, ms = 8000) => {
   try { await page.waitForFunction(fn, arg, { timeout: ms }); return true; } catch { return false; }
 };
@@ -47,12 +24,8 @@ const until = async (fn, arg, ms = 8000) => {
 // The track the project starts with, renamed, its Track View open; pair; Test Gain on it.
 const track = await page.evaluate(() => { const id = __arrange.model.tracks()[0].id; __arrange.model.renameTrack?.(id, "Keys"); return id; });
 await page.click(`.th[data-track="${track}"] .name`);
-await page.waitForSelector("[data-fx=connect]");
-await page.click("[data-fx=connect]");
-await until(() => __arrange.bridge.state === "pairing");
-await page.fill("#fx-code", CODE);
-await page.click("[data-fx=pair]");
-ok("pairs", await until(() => __arrange.bridge.state === "ready" && __arrange.bridge.plugins.some((p) => p.id === "Test:Bridge:Gain:1")));
+ok("the app lists Test Gain", await until(() => __arrange.bridge.state === "ready" && __arrange.bridge.plugins.some((p) => p.id === "Test:Bridge:Gain:1")));
+await page.waitForSelector("[data-fx=add]");
 await page.click("[data-fx=add]");
 await page.fill("#fx-search", "Test Gain");
 await page.press("#fx-search", "Enter");
@@ -132,6 +105,6 @@ ok("Undo's next step is the kept sound", /Load Preset “Half”/.test(nextUndo 
 await page.evaluate(() => __arrange.undo.undo());
 ok("Undo takes it back", await until((id) => !__arrange.model.track(id).fx[0].preset, track));
 
-await browser.close();
+await w.cleanup();
 console.log(failed ? `${failed} failed` : "all passed");
 process.exit(failed ? 1 : 0);

@@ -1,67 +1,31 @@
-// Plug-in tracks end to end: arrange.html in headless Chromium, the relay,
-// and daw-bridge-headless with its built-in test plug-ins on port 47800.
-// Pairs, inserts plug-ins from the panel, plays, and checks that
+// Plug-in tracks end to end: the Togeda window harness (window-harness.mjs: daw-bridge-headless as the app with its
+// built-in test plug-ins; Native plays them in the app). Inserts plug-ins from the panel, plays, and checks that
 // the processed audio is what plays (Test Gain at 0 silences a soloed track)
 // with no dropouts. Saves screenshots when a folder is given.
-// Usage: RELAY_BIN=... DATABASE_URL=... BRIDGE_BIN=build-bridge/daw-bridge-headless \
-//        node web/scripts/bridge-e2e.mjs http://localhost:4173/ [screenshot dir]
+// Usage: BRIDGE_BIN=build-bridge/daw-bridge-headless node web/scripts/bridge-e2e.mjs [screenshot dir]
 
-import { spawn } from "node:child_process";
-import { randomUUID } from "node:crypto";
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { chromium } from "./app/playwright.mjs"; // the Togeda window too, with APP_DRIVER=1 (./app/)
+import { startWindow, sleep } from "./window-harness.mjs";
 
-const APP = process.argv[2];
-const SHOTS = process.argv[3];
-const { RELAY_BIN, DATABASE_URL, BRIDGE_BIN } = process.env;
-if (!APP || !RELAY_BIN || !DATABASE_URL || !BRIDGE_BIN) throw new Error("usage: RELAY_BIN=... DATABASE_URL=... BRIDGE_BIN=... bridge-e2e.mjs <app url>");
-const PORT = process.env.RELAY_PORT ?? "8092";
-const project = randomUUID();
-const CODE = "135790";
+const SHOTS = process.argv.slice(2).find((a) => !/^https?:/.test(a));
 let failed = 0;
 const ok = (name, cond, detail = "") => {
   if (!cond) failed++;
   console.log(`${cond ? "PASS" : "FAIL"} ${name}${detail ? `: ${detail}` : ""}`);
 };
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const procs = [];
-const run = (cmd, env) => {
-  const p = spawn(cmd, [], { env: { ...process.env, ...env }, stdio: ["ignore", "inherit", "inherit"] });
-  procs.push(p);
-};
-process.on("exit", () => procs.forEach((p) => p.kill()));
-run(RELAY_BIN, { PORT, SUPABASE_URL: "" });
-run(BRIDGE_BIN, { DAW_BRIDGE_DATA: mkdtempSync(join(tmpdir(), "bridge-")), DAW_BRIDGE_CODE: CODE,
-  DAW_BRIDGE_FORMATS: "test", DAW_BRIDGE_ORIGINS: new URL(APP).origin });
-await sleep(1000);
-
-// The bridge's certificate is trusted on a Mac by "Set up Safari"; here Chromium just accepts it.
-const browser = await chromium.launch({ args: ["--autoplay-policy=no-user-gesture-required", "--ignore-certificate-errors"] });
-const ctx = await browser.newContext({ viewport: { width: 1440, height: 860 }, deviceScaleFactor: 2 });
-const page = await ctx.newPage();
+const w = await startWindow();
+const { page } = await w.open({ user: "anna", viewport: { width: 1440, height: 860 }, deviceScaleFactor: SHOTS ? 2 : 1 });
 page.on("pageerror", (e) => { failed++; console.log("error", e.message); });
-page.on("console", (m) => { if (m.type() === "error") console.log("console", m.text()); });
-await page.goto(`${APP}arrange.html?project=${project}&dev_user=anna&relay=ws://localhost:${PORT}/v1`);
-await page.waitForFunction(() => window.__arrange?.status().text === "Saved", null, { timeout: 20000 });
 const until = async (fn, arg, ms = 8000) => {
   try { await page.waitForFunction(fn, arg, { timeout: ms }); return true; } catch { return false; }
 };
 
-await page.click("#demo");
-await until(() => __arrange.model.tracks().length >= 5);
+await w.demo(page);
 const drums = await page.evaluate(() => __arrange.model.tracks().find((t) => t.name === "Drums").id);
 await page.click(`.th[data-track="${drums}"] .name`);
-// Selecting a track opens its Track View (as in Live). Wait for it: clicking
-// the toolbar's Plug-ins button before it draws would toggle it shut again.
-await page.waitForSelector("[data-fx=connect]");
-await page.click("[data-fx=connect]");
-ok("asks for the pairing code", await until(() => __arrange.bridge.state === "pairing"));
-await page.fill("#fx-code", CODE);
-await page.click("[data-fx=pair]");
-ok("pairs", await until(() => __arrange.bridge.state === "ready"),
-  await page.evaluate(() => `${__arrange.bridge.state} ${__arrange.bridge.url} ${__arrange.bridge.message}`));
+// Selecting a track opens its Track View (as in Live). The window is paired with the app already.
+await page.waitForSelector("[data-fx=add]");
+ok("the app is ready", await until(() => __arrange.bridge.state === "ready"));
 ok("lists the bridge's plug-ins", await until(() => __arrange.bridge.plugins.length === 3));
 
 // Insert from the search box.
@@ -100,11 +64,9 @@ ok("the live chain carries on after a render", await until((id) => __arrange.bri
 // Play: processed audio, no dropouts.
 await page.click("#play");
 await sleep(3500);
-const stats = await page.evaluate(() => ({ links: __arrange.bridge.linkStats, lines: __arrange.bridge.summary() }));
-const link = stats.links[0];
-ok("plays through the bridge without dropouts", link && link.blocks > 20 && link.dropouts === 0,
-  JSON.stringify(link));
-console.log(stats.lines.map((l) => `  ${l}`).join("\n"));
+// (the page's per-link block counts came from the Wasm engine: Native reports plug-in overloads as dropouts)
+const drops = await page.evaluate(() => __arrange.drops.list.filter((d) => d.cause === "plugins"));
+ok("plays through the app's chain without plug-in dropouts", await page.evaluate(() => __arrange.engine.playing()) && drops.length === 0, JSON.stringify(drops));
 if (SHOTS) await page.screenshot({ path: join(SHOTS, "plugins-playing.png") });
 
 // Solo the track, then Test Gain to 0: the processed (silent) audio is what plays.
@@ -116,7 +78,8 @@ const peak = () => page.evaluate(async () => {
 });
 await page.click(`.th[data-track="${drums}"] [data-solo]`);
 await sleep(400);
-const loud = await peak();
+let loud = await peak();
+for (let i = 0; i < 10 && loud < 0.05; i++) loud = await peak(); // a loaded machine: Native may need a moment after Solo
 const gainKey = await page.evaluate((id) => __arrange.model.tracks().find((t) => t.id === id).fx[1].key, drums);
 await page.click(`[data-fx-slot="${gainKey}"] .nm`);
 ok("parameters load", await until(() => document.querySelectorAll(".fx-k [role=slider]").length > 0));
@@ -155,11 +118,11 @@ if (SHOTS) { // the user guide's picture (docs/guide/images/device-meters.png), 
   const delayKey = await page.evaluate((id) => __arrange.model.tracks().find((t) => t.id === id).fx[0].key, drums);
   await page.click(`[data-fx-slot="${delayKey}"] .nm`);
   await page.click(`[data-fx-slot="${gainKey}"] .nm`, { modifiers: ["Shift"] });
-  await page.keyboard.press("ControlOrMeta+g");
+  await page.keyboard.press("Meta+g");
   await sleep(1200);
   const g = await page.locator(`[data-fx-slot="${delayKey}"]`).boundingBox();
   await page.screenshot({ path: join(SHOTS, "rack.png"), clip: { x: 0, y: g.y - 72, width: 1440, height: g.height + 80 } });
-  await page.keyboard.press("ControlOrMeta+Shift+g");
+  await page.keyboard.press("Meta+Shift+g");
   await sleep(300);
   await page.evaluate((args) => __arrange.fxPanel.setParam(args.id, args.key, 0, 0), { id: drums, key: gainKey });
 }
@@ -231,17 +194,20 @@ await sleep(1500);
 const back = await peak();
 ok("Bypass takes Main's plug-ins out and puts them back", bypassed > 0.05 && back < 0.001,
   `peak ${bypassed.toFixed(3)} bypassed -> ${back.toFixed(4)}`);
-const ms =await page.evaluate((id) => __arrange.bridge.linkStats.find((l) => l.track === id), master);
-ok("the Master's chain plays without dropouts", ms && ms.blocks > 20 && ms.dropouts === 0, JSON.stringify(ms));
+// Steady state only: the edits above (a plug-in added, Bypass) may drop a block while the chain changes under playback.
+const d0 = await page.evaluate(() => __arrange.drops.list.filter((d) => d.cause === "plugins").length);
+await sleep(2500);
+const d1 = await page.evaluate(() => __arrange.drops.list.filter((d) => d.cause === "plugins"));
+ok("the Master's chain plays on without new plug-in dropouts", d1.length === d0, JSON.stringify(d1.slice(d0)));
 if (SHOTS) await page.screenshot({ path: join(SHOTS, "plugins-master.png") });
 
 await page.click("#stop");
 
 // A reload reconnects to the paired bridge by itself: no Connect click, no code.
 await page.reload();
-await page.waitForFunction(() => window.__arrange?.status().text === "Saved", null, { timeout: 20000 });
+await page.waitForFunction(() => window.__arrange?.model?.masterId?.(), null, { timeout: 30000 });
 ok("reconnects after a reload without asking", await until(() => __arrange.bridge.state === "ready", null, 10000),
   await page.evaluate(() => `${__arrange.bridge.state} ${__arrange.bridge.message}`));
-await browser.close();
+await w.cleanup();
 console.log(failed ? `${failed} failed` : "all passed");
 process.exit(failed ? 1 : 0);

@@ -1,58 +1,42 @@
 // Clip gain line end to end: points on a clip's gain line play and export
-// through the Wasm engine, and Clip View adds, drags and removes them.
-// Usage: RELAY_BIN=services/target/debug/relay \
-//        node web/scripts/clip-gain-e2e.mjs http://localhost:4173/ [screenshot dir]
+// in the app's export, and Clip View adds, drags and removes them.
+// Usage: node web/scripts/clip-gain-e2e.mjs [screenshot dir]   (web built with `npx vite build`)
 
-import { spawn } from "node:child_process";
-import { randomUUID } from "node:crypto";
-import { chromium } from "./app/playwright.mjs"; // the Togeda window too, with APP_DRIVER=1 (./app/)
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { startWindow } from "./window-harness.mjs"; // the Togeda window on daw-bridge-headless (the Wasm engine is gone)
 
-const APP = process.argv[2];
-const SHOTS = process.argv[3];
-if (!APP || !process.env.RELAY_BIN) throw new Error("usage: RELAY_BIN=... clip-gain-e2e.mjs <app url> [shots dir]");
-const PORT = process.env.RELAY_PORT ?? "8095";
-const RELAY_URL = `ws://localhost:${PORT}/v1`;
+// Window mode (Leo 2026-11-30): a local project in the window, no server; argv[2] = screenshots folder (an app url is ignored).
+const SHOTS = process.argv.slice(2).find((a) => !/^https?:/.test(a));
 let failed = 0;
 const ok = (name, cond, detail = "") => {
   if (!cond) failed++;
   console.log(`${cond ? "PASS" : "FAIL"} ${name}${detail ? `: ${detail}` : ""}`);
 };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const relay = spawn(process.env.RELAY_BIN, [], { env: { ...process.env, PORT, SUPABASE_URL: "" }, stdio: "ignore" });
-process.on("exit", () => relay.kill());
-await sleep(1000);
-
-const browser = await chromium.launch({ args: ["--autoplay-policy=no-user-gesture-required"] });
-const ctx = await browser.newContext({ viewport: { width: 1440, height: 860 }, deviceScaleFactor: 2 });
-const page = await ctx.newPage();
+const w = await startWindow();
+const { page } = await w.open({ user: "anna", viewport: { width: 1440, height: 860 }, deviceScaleFactor: 2 });
 page.on("pageerror", (e) => { failed++; console.log("error", e.message); });
-await page.goto(`${APP}arrange.html?project=${randomUUID()}&dev_user=anna&relay=${RELAY_URL}`);
-await page.waitForFunction(() => window.__arrange?.status().text === "Saved", null, { timeout: 20000 });
-await page.click("#demo");
-await page.waitForFunction(() => __arrange.scene().clips.filter((c) => !c.pending && c.wave).length >= 6, null, { timeout: 30000 });
+await w.demo(page);
 
-// The Bass stem (for mixing: its clips only, pre-fader), as RMS per window.
-const bassRms = (windows) => page.evaluate(async (windows) => {
-  const { model, media, engine } = __arrange;
-  await engine.warps.idle();
-  const m = engine.prepareExport(model, media);
-  const t = model.tracks().find((x) => x.name === "Bass");
-  const ch = m._daw_export_begin(engine.trackIndexOf(t.id), 0, 1, 1, 0, 48000);
-  const out = m._malloc(4096 * 2 * 4);
-  const all = [];
-  for (;;) {
-    const got = m._daw_export_render(4096, 1, 1, out);
-    if (!got) break;
-    all.push(...m.HEAPF32.slice(out >> 2, (out >> 2) + got * ch).filter((_, i) => i % ch === 0));
-  }
-  m._daw_export_end();
-  m._free(out);
-  return windows.map(([a, b]) => {
-    let s = 0;
-    for (let i = a; i < b; i++) s += all[i] * all[i];
-    return 20 * Math.log10(Math.sqrt(s / (b - a)) || 1e-9);
+// The Bass stem (for mixing: its clips only, pre-fader), as RMS per window: the app renders it into Bounced Files.
+const bassRms = async (windows) => {
+  const made = await page.evaluate(async () => {
+    const t = __arrange.model.tracks().find((x) => x.name === "Bass");
+    const r = await __arrange.exportRender({ kind: "stems", mode: "mixing", format: "float32", range: "song", plugins: "printed", tracks: [t.id], notes: "", gainDb: new Map() });
+    const f = r.files.find((x) => x.key === t.id);
+    return { dir: r.inApp?.dir ?? "", name: f?.name ?? "", ch: f?.channels ?? 2 };
   });
-}, windows);
+  const b = readFileSync(join(made.dir, made.name));
+  let o = 12;
+  while (b.toString("latin1", o, o + 4) !== "data") o += 8 + b.readUInt32LE(o + 4);
+  const frames = b.readUInt32LE(o + 4) / 4 / made.ch;
+  return windows.map(([a, z]) => {
+    let s = 0;
+    for (let i = a; i < Math.min(z, frames); i++) { const v = b.readFloatLE(o + 8 + i * made.ch * 4); s += v * v; }
+    return 20 * Math.log10(Math.sqrt(s / (z - a)) || 1e-9);
+  });
+};
 
 const clip = await page.evaluate(() => {
   const m = __arrange.model;
@@ -89,7 +73,7 @@ await page.evaluate(({ id, o, n }) => {
 await sleep(300);
 const split = await bassRms(win);
 ok("a split clip keeps its gain line", Math.abs(split[1] - before[1] + 24) < 0.3, split.map((v) => v.toFixed(2)).join(", "));
-await page.keyboard.press(process.platform === "darwin" ? "Meta+z" : "Control+z");
+await page.keyboard.press("Meta+z");
 await page.evaluate(({ id }) => __arrange.model.setClip(id, { gp: [] }), clip);
 
 // Clip View: select the clip, click the line to add a point, drag it, double-click to remove it.
@@ -154,9 +138,9 @@ if (eb) {
   const span = async () => { const [a, b] = (await editor.getAttribute("data-view")).split(":").map(Number); return { a, b, len: b - a }; };
   const whole = await span();
   await page.mouse.move(eb.x + eb.width * 0.3, eb.y + eb.height / 2);
-  await page.keyboard.down(process.platform === "darwin" ? "Meta" : "Control");
+  await page.keyboard.down("Meta");
   for (let i = 0; i < 3; i++) await page.mouse.wheel(0, -100);
-  await page.keyboard.up(process.platform === "darwin" ? "Meta" : "Control");
+  await page.keyboard.up("Meta");
   await sleep(200);
   const z = await span();
   ok("Cmd+scroll zooms Clip View in at the pointer", z.len < whole.len / 1.8 && z.a > whole.a, JSON.stringify({ whole, z }));
@@ -182,6 +166,6 @@ if (eb) {
   if (SHOTS) await editor.screenshot({ path: `${SHOTS}/clip-zoom.png` });
 }
 
-await browser.close();
+await w.cleanup();
 console.log(failed ? `${failed} failed` : "all passed");
 process.exit(failed ? 1 : 0);

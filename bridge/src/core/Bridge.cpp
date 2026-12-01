@@ -330,6 +330,7 @@ struct Bridge::Session {
     bool midi = false;             // the page takes MIDI controllers ("midiOn")
     std::string thru;              // the track whose instrument plays what the controllers play ("midiThru")
     bool hardware = false;         // the page asked about outboard gear ("hwStatus"): changes go to it
+    bool media = false;            // a window page's media connection (MediaStore.h): only "media" requests
 };
 
 Bridge::Bridge(BridgeOptions options, Platform platform)
@@ -337,6 +338,15 @@ Bridge::Bridge(BridgeOptions options, Platform platform)
     if (!options_.songsDir.empty() && !options_.appOrigin.empty()) {
         songs_ = std::make_unique<SongFolders>(options_.songsDir, options_.dataDir / "song-folders.json");
         if (platform_.trash) songs_->trash = platform_.trash;  // the system's Trash (else <root>/.Trash)
+        media_ = std::make_unique<MediaStore>(options_.dataDir / "Media");
+        // A project's sound in its Audio Files: asked on the main thread (SongFolders is the main thread's).
+        media_->locate = [this](const std::string& project, const std::string& hash) {
+            auto done = std::make_shared<std::promise<fs::path>>();
+            auto f = done->get_future();
+            onMain_([this, done, project, hash] { done->set_value(songs_ ? songs_->audioFile(project, hash) : fs::path()); });
+            if (f.wait_for(std::chrono::seconds(5)) != std::future_status::ready) return fs::path();
+            return f.get();
+        };
     }
     loadState();
     newCode();
@@ -371,6 +381,14 @@ bool Bridge::start() {
     };
     h.onClose = [this, onMain](Connection::Ptr c) { onMain([this, c] { onClose(c); }); };
     h.onBinary = [this](Connection::Ptr c, std::vector<uint8_t>&& data) {
+        {
+            std::unique_lock<std::mutex> lock(ioMutex_);
+            if (mediaConns_.count(c->id)) {
+                lock.unlock();
+                media_->body(c->id, data);  // a request's bytes, in order before its text
+                return;
+            }
+        }
         if (data.size() < sizeof(BlockHeader)) return;
         BlockHeader hd;
         std::memcpy(&hd, data.data(), sizeof hd);
@@ -560,6 +578,11 @@ bool isMovie(const fs::path& f) {
     return e == ".mp4" || e == ".mov" || e == ".m4v" || e == ".mkv" || e == ".webm" || e == ".mxf";
 }
 }  // namespace
+
+fs::path Bridge::soundFile(const std::string& project, const std::string& hash) const {
+    fs::path f = songs_ ? songs_->audioFile(project, hash) : fs::path();
+    return f.empty() && media_ ? media_->original(hash) : f;  // not in Audio Files yet: the window's media store
+}
 
 void Bridge::seenLocal(const fs::path& file) {
     std::error_code ec;
@@ -794,6 +817,7 @@ void Bridge::onOpen(Connection::Ptr c) {
                    if (songs_ && platform_.decodeAudio) can.push_back("audioConvert");  // Apple's decoders (rec 9)
                    if (songs_ && platform_.voiceStart) can.push_back("voiceRecord");    // voice notes by the app (rec 16)
                    if (songs_) can.push_back("songAdopt");    // imports copied into Audio Files from the disk (rec 17)
+                   if (media_) can.push_back("media");        // the window's media made here, no WebAssembly (MediaStore.h)
                    if (songs_) can.push_back("songAssemble"); // the .togeda written here from its parts (rec 21)
                    if (mic_ && native_) can.push_back("nativeMic");  // the microphone recorded in Native (rec 18)
                    return can;
@@ -805,6 +829,7 @@ void Bridge::onClose(Connection::Ptr c) {
     {
         std::lock_guard<std::mutex> lock(ioMutex_);
         streams_.erase(c->id);
+        if (mediaConns_.erase(c->id) && media_) media_->closed(c->id);
     }
     sessions_.erase(c->id);  // chains and plug-ins go with it, on this thread
     if (voiceConn_ == c->id && !voiceFile_.empty()) {  // its voice note never stopped: thrown away (rec 16)
@@ -925,7 +950,29 @@ void Bridge::handle(const SessionPtr& sp, const json& msg) {
         return fail("unpaired", "Pair this browser again: " + kApp + " doesn't know it.");
     }
     if (t == "ping") return send(s, {{"t", "pong"}, {"at", num(msg, "at", 0)}});
+    // The window page's media connection (MediaStore.h): it says the key its window got, then only asks for media.
+    if (t == "mediaAuth") {
+        if (!media_ || mediaKey_.empty() || s.conn->origin != options_.appOrigin || !sameText(str(msg, "key", 64), mediaKey_))
+            return fail("unauthenticated");
+        s.media = true;
+        {
+            std::lock_guard<std::mutex> lock(ioMutex_);
+            mediaConns_.insert(s.conn->id);
+        }
+        return send(s, {{"t", "mediaReady"}});
+    }
+    if (s.media) {
+        if (t == "media") media_->request(s.conn, msg);
+        return;
+    }
     if (!s.authed) return fail("unauthenticated");
+    if (t == "mediaKey") {
+        if (!media_ || s.conn->origin != options_.appOrigin) return fail("unsupported", "Only the Togeda window keeps media in the app.");
+        if (mediaKey_.empty()) mediaKey_ = randomHex(32);
+        json r = {{"t", "mediaKey"}, {"key", mediaKey_}};
+        if (msg.contains("req") && msg["req"].is_number_integer()) r["req"] = msg["req"];
+        return send(s, r);
+    }
     // The page's Audio menu: whether plug-ins with silence in and out skip processing (Chain::sleepSilent).
     if (t == "sleep") {
         Chain::sleepSilent.store(!(msg.contains("on") && msg["on"].is_boolean()) || msg["on"].get<bool>());
@@ -1486,7 +1533,10 @@ bool Bridge::handleNative(const SessionPtr& sp, const std::string& t, const json
         nativeOff();
         nativeProject_ = project;
         native_ = std::make_unique<NativeEngine>([this](const std::string& hash) {
-            return songs_ ? songs_->audioFile(nativeProject_, hash) : fs::path();
+            fs::path f = songs_ ? songs_->audioFile(nativeProject_, hash) : fs::path();
+            if (!f.empty() || !media_) return f;
+            f = media_->original(hash);  // not in Audio Files yet: the window's own copy
+            return f.empty() ? media_->quickCopy(hash) : f;  // only its quick copy here: that plays meanwhile
         }, options_.dataDir / "Native Cache");  // long files play from their decoded copy there
         nativeOut_ = NativeOut::make(options_.nativeNullOut);
         nativeOut_->setBuffer(int(std::clamp(num(msg, "buffer", NativeOut::kDefaultBuffer), 16.0, 8192.0)));
@@ -2455,7 +2505,7 @@ bool Bridge::handleQuick(const SessionPtr& sp, const std::string& t, const json&
     const std::string project = str(msg, "project", 100), hash = str(msg, "hash", 64);
     if (!isHash(hash)) return fail("bad-request", "That isn't a file of the song.");
     if (songs_->locked(project)) return fail("locked", "The project is locked to this Mac.");
-    const fs::path file = songs_->audioFile(project, hash);
+    const fs::path file = soundFile(project, hash);
     if (file.empty() || !inAudioFiles(file.parent_path(), file)) return fail("missing", "That audio file isn't in the song's folder.");
     const fs::path out = options_.dataDir / "quick" / (hash + ".opx");
     const double offset = num(msg, "offset", 0);
@@ -2982,7 +3032,7 @@ bool Bridge::handleExport(const SessionPtr& sp, const std::string& t, const json
     // as it came in (nothing replaced), then shown in the Finder by the page (exportReveal).
     //   exportCopy {project, hash, name?} -> exportCopied {token, name}, or error "missing" (not in the folder yet)
     if (t == "exportCopy") {
-        fs::path from = songs_->audioFile(project, str(msg, "hash", 64));
+        fs::path from = soundFile(project, str(msg, "hash", 64));
         if (!from.empty() && !inAudioFiles(from.parent_path(), from)) from.clear();
         if (from.empty()) return fail("missing", "That audio file isn't in the project's folder yet.");
         std::string name = str(msg, "name", 250);
@@ -3028,7 +3078,7 @@ bool Bridge::handleExport(const SessionPtr& sp, const std::string& t, const json
     if (t == "analyze") {
         const std::string what = str(msg, "what", 10), hash = str(msg, "hash", 64);
         if (what != "beats" && what != "hits" && what != "levels") return fail("bad-request", "Unknown analysis.");
-        fs::path file = hash.size() == 64 ? songs_->audioFile(project, hash) : fs::path();
+        fs::path file = hash.size() == 64 ? soundFile(project, hash) : fs::path();
         if (!file.empty() && !inAudioFiles(file.parent_path(), file)) file.clear();  // a link out: as if missing
         if (file.empty()) return fail("missing", "That audio file isn't in the project's folder yet.");
         const int ch = int(whole(msg, "ch", -1, -1, 64));
@@ -3097,7 +3147,7 @@ bool Bridge::handleExport(const SessionPtr& sp, const std::string& t, const json
             } else {
                 continue;
             }
-            src.file = songs_->audioFile(project, src.hash);
+            src.file = soundFile(project, src.hash);
             if (!src.file.empty() && !inAudioFiles(src.file.parent_path(), src.file)) src.file.clear();  // a link out: as if missing
             if (src.file.empty() && std::find(missing.begin(), missing.end(), src.hash) == missing.end()) missing.push_back(src.hash);
             job->sources.push_back(std::move(src));
@@ -3143,7 +3193,7 @@ bool Bridge::handleExport(const SessionPtr& sp, const std::string& t, const json
             pass.key = str(p, "key", 100);
             pass.name = str(p, "name", 250);
             pass.track = int(whole(p, "track", -1, -1, daw::kMaxTracks - 1));
-            pass.channels = int(whole(p, "channels", 2, 1, 2));
+            pass.channels = int(whole(p, "channels", 2, 0, 2));
             pass.measure = flag(p, "measure");
             pass.gain = float(std::clamp(finite(num(p, "gain", 1), 1), 0.0, 16.0));
             pass.description = str(p, "description", 256);
@@ -3350,7 +3400,7 @@ bool Bridge::processRun(const SessionPtr& sp, const json& msg, const json& req, 
     };
     auto job = std::make_shared<ProcessJob>();
     const std::string hash = str(msg, "hash", 64);
-    job->file = songs_->audioFile(project, hash);
+    job->file = soundFile(project, hash);
     if (!job->file.empty() && !inAudioFiles(job->file.parent_path(), job->file)) job->file.clear();
     if (job->file.empty())
         return send(s, {{"t", "exportDone"}, {"req", req}, {"job", 0}, {"error", "missing"}, {"missing", json::array({hash})}, {"files", json::array()}}), true;
@@ -3587,7 +3637,7 @@ void Bridge::startUploads() {
         auto promise = std::make_shared<std::promise<fs::path>>();
         auto file = promise->get_future();
         onMain([this, promise, project, hash] {
-            fs::path f = songs_ && !songs_->locked(project) ? songs_->audioFile(project, hash) : fs::path();
+            fs::path f = songs_ && !songs_->locked(project) ? soundFile(project, hash) : fs::path();
             if (!f.empty() && !inAudioFiles(f.parent_path(), f)) f.clear();
             promise->set_value(f);
         });
@@ -3664,7 +3714,7 @@ bool Bridge::handleUploads(const SessionPtr& sp, const std::string& t, const jso
     };
     if (!ours(j.edge) || !ours(j.api)) return fail("bad-request", "Togeda only uploads to its own servers.");
     if (songs_->locked(j.project)) return fail("locked", "The project is locked to this Mac.");
-    const fs::path file = songs_->audioFile(j.project, j.hash);
+    const fs::path file = soundFile(j.project, j.hash);
     std::error_code ec;
     if (file.empty() || !inAudioFiles(file.parent_path(), file) || fs::file_size(file, ec) != j.size)
         return fail("missing", "That audio file isn't in the project's folder.");
@@ -3830,7 +3880,7 @@ int Bridge::localKit(const std::string& project, const std::string& plugin, std:
         const size_t h = i + ref.size(), end = xml.find("</string>", h);
         if (end == std::string::npos) break;
         const std::string hash = xml.substr(h, end - h);
-        fs::path file = hash.size() == 64 && songs_ ? songs_->audioFile(project, hash) : fs::path();
+        fs::path file = hash.size() == 64 && songs_ ? soundFile(project, hash) : fs::path();
         out.append(xml, at, i - at);
         if (file.empty()) {
             ++missing;
