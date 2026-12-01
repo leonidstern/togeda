@@ -35,7 +35,7 @@ Writes behave as in `togeda.ts`:
 ## Parity
 
 `parity/run.mjs` makes a fixture with the Node CLI (tracks, audio clips, a tempo map with ramps and a 3/4 bar,
-sections, a MIDI clip, comments with replies and choices, a version), copies it twice, runs one script of about 330 steps
+sections, a MIDI clip, comments with replies and choices, a version), copies it twice, runs one script of about 375 steps
 through the Node CLI on one copy and this CLI on the other, and checks per step: exit code, stdout, stderr (or the
 `--json` envelope) with ids, paths and times normalized; after each write the project as `json` gives it, read by
 both readers from both files (so the Node reader reads this CLI's files and the other way round); `diff --runs 1`
@@ -49,8 +49,11 @@ Needs the plug-in host or a render (out of scope here): `bounce`, `fx`, `process
 `kit`, `consolidate`, `commit`, `export`, `heal`, `cut`, `normalize`, `reverse`, `hits`, `picture`, `similar`,
 `sounds`, `taste`, `library`, `patterns`, `plugins`, `conform`.
 
-Model work only, next in line: `cc`, `scale`, `transform`, `bars`,
-`grid`, `harmony`, `copy-bars`, `midi-import`, `midi-export`, `groove`, `match-groove`, `role`, `alias`,
+MIDI tools ported: `cc`, `scale`, `transform` (all tools but `feel`, which reads drummers' takes), `bars`, `grid`,
+`harmony`, `copy-bars`, `midi-import`, `midi-export`, `role`, `alias` (notes are written through
+`Editor::edit_notes_full`, model.ts editNotes: note ids, locks, chance, range and operators kept, every alias written).
+
+Model work only, next in line: `groove`, `match-groove`, `transform … feel`,
 `score`, `plan`, `words`, `check`, `vary`, `pattern`, `tidy`, `time`, `offer`, `selection`, `show`, `watch`, `tui`, `serve`, `guide`,
 `agent-brief`, `schema`, `alt`, `fold`.
 
