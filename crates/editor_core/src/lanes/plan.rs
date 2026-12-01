@@ -66,6 +66,23 @@ pub fn set_point(node: &str, target: &str, p: &AutoPt, tick: Option<f64>, v: Opt
     e
 }
 
+/// The picked points moved together by `dt` ticks (typed Time: the first one lands on the typed tick, the others keep
+/// their spacing; nothing goes before tick 0).
+pub fn shift_points(node: &str, target: &str, picked: &[AutoPt], dt: f64) -> LaneEdit {
+    let first = picked.iter().map(|p| p.tick).fold(f64::INFINITY, f64::min);
+    let dt = dt.round().max(-first);
+    let mut e = LaneEdit::new(if picked.len() > 1 { "Move Automation Points" } else { "Move Automation Point" }, node, target);
+    if dt != 0.0 { for p in picked { e.put.push(put_of(p, p.tick + dt, p.v)); } }
+    e
+}
+/// Typed Value: every picked point takes it.
+pub fn set_values(node: &str, target: &str, picked: &[AutoPt], v: f64) -> LaneEdit {
+    let mut e = LaneEdit::new(if picked.len() > 1 { "Set Automation Points" } else { "Set Automation Point" }, node, target);
+    let v = clamp(target, v);
+    for p in picked { if (p.v - v).abs() > 1e-9 { e.put.push(put_of(p, p.tick, v)); } }
+    e
+}
+
 /// The points around `tick` for a stretch drag: the last at or before it and the first after.
 pub fn ends_at(pts: &[AutoPt], tick: f64) -> Vec<AutoPt> {
     let i = pts.partition_point(|p| p.tick <= tick);
@@ -266,6 +283,17 @@ mod tests {
         assert_eq!((off.put[0].id.as_deref(), off.put[0].sub), (Some("b"), Some(0.0)));
     }
 
+    #[test]
+    fn typed_time_moves_all_and_typed_value_sets_all() {
+        let pts = vec![p("a", 960.0, 0.0, 0), p("b", 1920.0, -6.0, 0)];
+        let e = shift_points("t", "vol", &pts, 480.4);
+        assert_eq!((at(&e, "a"), at(&e, "b")), ((1440.0, 0.0), (2400.0, -6.0)));
+        assert_eq!(shift_points("t", "vol", &pts, -5000.0).put.iter().map(|x| x.tick).collect::<Vec<_>>(), vec![0.0, 960.0]);
+        assert!(shift_points("t", "vol", &pts, 0.0).is_empty());
+        let e = set_values("t", "vol", &pts, -3.0);
+        assert_eq!((at(&e, "a").1, at(&e, "b").1), (-3.0, -3.0));
+        assert_eq!(set_values("t", "vol", &pts[..1], 0.0).is_empty(), true);
+    }
     #[test]
     fn a_range_delete_and_write() {
         let pts = vec![p("a", 0.0, 0.0, 0), p("b", 960.0, -6.0, 0), p("c", 1920.0, -12.0, 0), p("d", 2880.0, 0.0, 0)];

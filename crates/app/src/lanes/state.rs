@@ -130,6 +130,10 @@ impl Lanes {
         self.sel = Sel::default();
     }
     pub fn selected(&self) -> &BTreeSet<String> { &self.sel.ids }
+    /// The picked points as (lane node, target, ids): what the Clip View's point fields edit. None when none are picked.
+    pub fn picked(&self) -> Option<(String, String, Vec<String>)> {
+        (self.show && !self.sel.ids.is_empty()).then(|| (self.sel.node.clone(), self.sel.target.clone(), self.sel.ids.iter().cloned().collect()))
+    }
     pub fn dragging(&self) -> bool { self.drag.is_some() }
     pub fn cancel(&mut self) { self.drag = None; }
     pub fn menu_open(&self) -> bool { self.menu.is_some() }

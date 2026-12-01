@@ -8,6 +8,7 @@ pub mod app_settings;
 pub mod audio;
 pub mod browser;
 pub mod clip;
+pub mod point_props;
 pub mod clip_wave;
 pub mod detail;
 pub mod devices;
