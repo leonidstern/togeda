@@ -11,6 +11,9 @@ mod timeline_menu;
 // Comping on take lanes: a take's selection, Copy to Main, Delete on a take.
 #[path = "timeline_takes.rs"]
 mod timeline_takes;
+// Recording a take on the armed track.
+#[path = "timeline_record.rs"]
+mod timeline_record;
 // Consolidate and Commit Track: sounds the app renders into Audio Files, placed as new clips.
 #[path = "timeline_render.rs"]
 mod timeline_render;
@@ -75,6 +78,9 @@ pub(super) struct Timeline {
     /// Selected time on one take lane, and the press that makes it (timeline_takes.rs).
     pub(super) lane_sel: Option<timeline_takes::LaneSel>,
     pub(super) lane_drag: Option<timeline_takes::LaneDrag>,
+    /// The take being recorded (timeline_record.rs), and whether the app is starting or saving one.
+    pub(super) rec: Option<timeline_record::Rec>,
+    pub(super) rec_busy: bool,
 }
 
 impl Timeline {
@@ -413,7 +419,11 @@ impl Timeline {
             doc.update(cx, |d, cx| d.select_clips(sel, cx));
         }
     }
-    /// Space: play from where the playhead stands, or stop where it is.
+    /// Space: play or stop; while recording, stop keeps the take.
+    pub(super) fn play_stop(&mut self, cx: &mut Context<Self>) {
+        if self.rec.is_some() { self.stop_record(cx) } else { self.toggle_play() }
+    }
+    /// Play from where the playhead stands, or stop where it is.
     pub(super) fn toggle_play(&mut self) {
         let Some(l) = self.live() else { return };
         if self.want_playing {
@@ -818,6 +828,7 @@ impl Timeline {
             let k = self.data.project.tracks[ti].lanes.iter().position(|l| l.id == r.lane)?;
             Some((ti, k, r.s / project::PPQ, r.e / project::PPQ))
         });
+        ov.recording = self.recording_ov();
         if let Some(doc) = &self.doc {
             let song = doc.read(cx).song.clone();
             let m = self.mix.read(cx);
@@ -972,7 +983,7 @@ impl Render for Timeline {
         let est = |s: &str| s.chars().count() as f32 * 6.3 + 16.0; // + the toolbar's gap
         let room = self.area.get().2;
         let fixed = est(&name).min(theme::W_HEADER) + est(&pos) + if self.in_shell { 0.0 } else { CHROME_W }
-            + if self.launcher_on { 260.0 } else { 120.0 } + if self.doc.as_ref().is_some_and(|d| d.read(cx).song.picture.video.is_some()) { 80.0 } else { 0.0 };
+            + if self.launcher_on { 260.0 } else { 120.0 } + if live.is_some() { est("Stop Recording") } else { 0.0 } + if self.doc.as_ref().is_some_and(|d| d.read(cx).song.picture.video.is_some()) { 80.0 } else { 0.0 };
         let show_status = room >= fixed + est(&status);
         let fixed = fixed + if show_status { est(&status) } else { 0.0 };
         let show_meter = room >= fixed + est(&meter);
@@ -989,7 +1000,8 @@ impl Render for Timeline {
             .track_focus(&self.focus)
             // Commands come from the table (commands.rs); a key no command took still reaches the lanes here.
             .key_context("Editor Timeline")
-            .on_action(cx.listener(|this, _: &commands::PlayStop, _, cx| { this.toggle_play(); cx.notify() }))
+            .on_action(cx.listener(|this, _: &commands::PlayStop, _, cx| { this.play_stop(cx); cx.notify() }))
+            .on_action(cx.listener(|this, _: &commands::Record, _, cx| { this.record(cx); cx.notify() }))
             .on_action(cx.listener(|this, _: &commands::GoToStart, _, cx| { this.relocate(0.0); cx.notify() }))
             .on_action(cx.listener(|this, _: &commands::Undo, _, cx| { this.undo(false, cx); cx.notify() }))
             .on_action(cx.listener(|this, _: &commands::Redo, _, cx| { this.undo(true, cx); cx.notify() }))
@@ -1067,6 +1079,14 @@ impl Render for Timeline {
                     .child(div().flex_none().whitespace_nowrap().font_weight(FontWeight::MEDIUM).child(pos))
                     .when(show_meter, |d| d.child(div().flex_none().whitespace_nowrap().text_color(theme::c(theme::FG_2)).child(meter)))
                     .child(div().flex_1().when(show_status, |d| d.whitespace_nowrap().text_color(theme::c(theme::FG_2)).child(status)))
+                    .when(self.doc.is_some() && live.is_some(), |d| d.child(
+                        // Record (R): red while a take records; the app records, so it shows only with the app.
+                        div().id("record").flex_none().px(theme::sp(2.)).py(theme::sp(0.5)).rounded(px(theme::R2)).cursor_pointer()
+                            .bg(theme::c(if self.rec.is_some() { theme::DANGER } else { theme::FILL_3 }))
+                            .text_color(theme::c(if self.rec.is_some() { theme::WHITE } else if self.rec_busy { theme::FG_3 } else { theme::FG }))
+                            .child(if self.rec.is_some() { "Stop Recording" } else { "Record" })
+                            .on_click(cx.listener(|this, _, _, cx| { this.record(cx); cx.notify() })),
+                    ))
                     .when(self.doc.as_ref().is_some_and(|d| d.read(cx).song.picture.video.is_some()), |d| d.child(
                         div().id("picture").flex_none().px(theme::sp(2.)).py(theme::sp(0.5)).rounded(px(theme::R2)).cursor_pointer()
                             .bg(theme::c(if self.picture_on { theme::FILL_4 } else { theme::FILL_3 })) // a lit toggle is gray: blue is for the main action

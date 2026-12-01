@@ -290,6 +290,16 @@ pub enum ServerMsg {
         #[serde(default)]
         req: Option<i64>,
     },
+    /// A piece of the recorded take (`nativeTakeRead`'s answer): float32 little-endian stereo, interleaved, base64.
+    NativeTakeData {
+        #[serde(deserialize_with = "num0")]
+        offset: f64,
+        #[serde(deserialize_with = "num0")]
+        size: f64,
+        data: String,
+        #[serde(default)]
+        req: Option<i64>,
+    },
     /// 20 times a second while it plays (and once when it stops): the playhead in frames at 48 kHz, peaks
     /// (tracks, then Main), files not found (said once each), Main's loudness, dropouts since the last.
     NativeState {
@@ -388,6 +398,7 @@ impl ServerMsg {
             | ServerMsg::PresetLoaded { req, .. }
             | ServerMsg::NativeRec { req, .. }
             | ServerMsg::NativeTake { req, .. }
+            | ServerMsg::NativeTakeData { req, .. }
             | ServerMsg::Error { req, .. }
             | ServerMsg::MediaKey { req, .. } => *req,
             ServerMsg::Song { req, .. } => Some(*req),
@@ -540,6 +551,23 @@ pub enum ClientMsg {
     MidiOn,
     /// A controller used (`dir` "in") or given feedback (`dir` "out"), or not.
     MidiSet { port: String, dir: String, on: bool },
+    /// Recording starts (NativeEngine::recordStart): from a track's output (`track`, its engine index), an
+    /// interface input pair (`pair`, 0 is In 1-2) or the Mac's microphone (`mic`). Answers `nativeRec`.
+    NativeRec {
+        req: i64,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        track: Option<i32>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pair: Option<u32>,
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        mic: bool,
+    },
+    /// Recording stops; answers `nativeTake` (where it started, its frames, whether audio was lost).
+    NativeRecStop { req: i64 },
+    /// A piece of the take from byte `offset` (at most 1 MB); answers `nativeTakeData`.
+    NativeTakeRead { req: i64, offset: f64 },
+    /// The take is kept: the app lets it go.
+    NativeTakeDone,
 
     // ---- Settings (Togeda › Settings…) ----
     /// Asks for [`ServerMsg::Settings`].
@@ -596,5 +624,14 @@ mod hw_tests {
         let mut m = serde_json::Map::new();
         m.insert("req".into(), 4.into());
         assert_eq!(ClientMsg::ExportRun(m).to_text(), r#"{"t":"exportRun","req":4}"#);
+    }
+    #[test]
+    fn recording_messages() {
+        assert_eq!(ClientMsg::NativeRec { req: 3, track: None, pair: Some(1), mic: false }.to_text(), r#"{"t":"nativeRec","req":3,"pair":1}"#);
+        assert_eq!(ClientMsg::NativeRec { req: 4, track: None, pair: None, mic: true }.to_text(), r#"{"t":"nativeRec","req":4,"mic":true}"#);
+        assert_eq!(ClientMsg::NativeTakeRead { req: 5, offset: 0.0 }.to_text(), r#"{"t":"nativeTakeRead","req":5,"offset":0.0}"#);
+        let m = ServerMsg::parse(r#"{"t":"nativeTakeData","offset":0,"size":8,"data":"AACAPwAAgL8=","req":5}"#).unwrap();
+        assert_eq!(m.req(), Some(5));
+        assert!(matches!(m, ServerMsg::NativeTakeData { size, .. } if size == 8.0));
     }
 }
