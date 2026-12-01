@@ -3,6 +3,7 @@
 //! main action of a sheet), Danger (red text: Delete, Stop Sharing). Hover is a subtle brightness step only.
 use super::{OnClick, theme};
 use gpui::{App, ElementId, FontWeight, SharedString, Window, div, prelude::*, px};
+use gpui::{Role, Toggled};
 use std::rc::Rc;
 
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
@@ -51,7 +52,7 @@ impl RenderOnce for Push {
         let (bg, fg) = tone_colors(self.tone);
         let h = if self.small { theme::H_CTL_SM } else { theme::H_CTL };
         if self.text {
-            let el = div().id(self.id).flex().flex_none().items_center().px(px(4.)).rounded(px(theme::R2))
+            let el = div().id(self.id).role(Role::Button).aria_label(self.label.clone()).flex().flex_none().items_center().px(px(4.)).rounded(px(theme::R2))
                 .text_size(px(theme::T_XS)).text_color(theme::c(if self.disabled { theme::FG_3 } else { theme::FG }))
                 .child(self.label);
             if self.disabled { return el; }
@@ -59,6 +60,10 @@ impl RenderOnce for Push {
         }
         let el = div()
             .id(self.id)
+            // VoiceOver: a button by its word; a lit one (a toggle that is on) says it is pressed.
+            .role(Role::Button)
+            .aria_label(self.label.clone())
+            .when(self.tone == Tone::Lit, |d| d.aria_toggled(Toggled::True))
             .flex()
             .flex_none()
             .items_center()
@@ -105,6 +110,10 @@ impl RenderOnce for Tool {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
         div()
             .id(self.id)
+            // VoiceOver reads the tool's full name when it has one, else its glyph.
+            .role(Role::Button)
+            .aria_label(self.name.clone().unwrap_or_else(|| self.glyph.clone()))
+            .aria_toggled(if self.on { Toggled::True } else { Toggled::False })
             .flex()
             .flex_none()
             .items_center()

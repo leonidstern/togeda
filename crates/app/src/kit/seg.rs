@@ -3,6 +3,7 @@
 //! · Undo). `fill()` spreads the items over the column, as the Export sheet's rows.
 use super::theme;
 use gpui::{App, ElementId, SharedString, Window, div, prelude::*, px};
+use gpui::{Role, Toggled};
 use std::rc::Rc;
 
 #[derive(IntoElement)]
@@ -38,6 +39,7 @@ impl RenderOnce for Seg {
         let item_h = if self.small { theme::H_CTL_XS } else { SEG_ITEM };
         div()
             .id(self.id)
+            .role(Role::RadioGroup) // one of N: VoiceOver reads each item as a radio button, the chosen one on
             .flex()
             .when(self.fill, |d| d.w_full())
             .when(!self.fill, |d| d.flex_none())
@@ -50,6 +52,9 @@ impl RenderOnce for Seg {
                 let cb = self.on_change.clone();
                 div()
                     .id(i)
+                    .role(Role::RadioButton)
+                    .aria_label(label.clone())
+                    .aria_toggled(if on { Toggled::True } else { Toggled::False })
                     .flex()
                     .items_center()
                     .justify_center()
