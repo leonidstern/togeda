@@ -118,28 +118,42 @@ std::vector<float> repitch(const float* src, size_t srcFrames, uint32_t channels
     std::map<int64_t, std::unique_ptr<SincTable>> tables;
     std::vector<float> out(length * channels, 0.0f);
     std::vector<float> taps;
-    size_t seg = 0;
+    // The table and speed only change where the map's segment does, so they
+    // are looked up once per segment, not once per output frame.
+    const SincTable* k = nullptr;
+    double speed = 0;
+    int w = 0;
+    size_t seg = 0, tableSeg = size_t(-1);
     for (size_t o = 0; o < length; ++o) {
         const double at = map.front().out + double(o);
         while (seg + 2 < map.size() && at >= map[seg + 1].out) ++seg;
         const WarpPoint& a = map[seg];
-        const WarpPoint& b = map[seg + 1];
-        const double speed = (b.src - a.src) / (b.out - a.out);
-        auto& k = tables[std::llround(speed * 1e6)];
-        if (!k) k = std::make_unique<SincTable>(std::min(1.0, 1.0 / speed) * 0.95);
-        const int w = k->width();
+        if (seg != tableSeg) {
+            const WarpPoint& b = map[seg + 1];
+            speed = (b.src - a.src) / (b.out - a.out);
+            auto& slot = tables[std::llround(speed * 1e6)];
+            if (!slot) slot = std::make_unique<SincTable>(std::min(1.0, 1.0 / speed) * 0.95);
+            k = slot.get();
+            w = k->width();
+            taps.resize(size_t(2 * w));
+            tableSeg = seg;
+        }
         const double t = a.src + (at - a.out) * speed;
         const int64_t first = int64_t(std::floor(t)) - w + 1;
-        taps.resize(size_t(2 * w));
         double sum = 0;
         for (int j = 0; j < 2 * w; ++j) sum += taps[size_t(j)] = k->at(t - double(first + j));
         const float norm = sum > 0 ? float(1 / sum) : 0.0f;  // flat gain at every phase
-        for (int j = 0; j < 2 * w; ++j) {
-            const int64_t i = first + j;
-            if (i < 0 || i >= int64_t(srcFrames)) continue;  // silence outside the file
-            const float g = taps[size_t(j)] * norm;
-            const float* x = src + size_t(i) * channels;
-            for (uint32_t c = 0; c < channels; ++c) out[o * channels + c] += g * x[c];
+        // Taps outside the file are silence, so only the range inside it is
+        // summed, in the same order and with the same expression as before;
+        // an interior frame simply has the whole range.
+        const int j0 = int(std::clamp<int64_t>(-first, 0, 2 * w));
+        const int j1 = int(std::clamp<int64_t>(int64_t(srcFrames) - first, j0, 2 * w));
+        float* y = &out[o * channels];
+        const float* tp = taps.data();
+        const float* x = src + size_t(first + j0) * channels;
+        for (int j = j0; j < j1; ++j, x += channels) {
+            const float g = tp[j] * norm;
+            for (uint32_t c = 0; c < channels; ++c) y[c] += g * x[c];
         }
     }
     return out;
