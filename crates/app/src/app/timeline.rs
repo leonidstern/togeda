@@ -14,6 +14,9 @@ mod timeline_takes;
 // Separate Clip at Transients and on Grid.
 #[path = "timeline_cut.rs"]
 mod timeline_cut;
+// Strip Silence's panel and preview.
+#[path = "timeline_strip.rs"]
+mod timeline_strip;
 // Recording a take on the armed track.
 #[path = "timeline_record.rs"]
 mod timeline_record;
@@ -90,6 +93,8 @@ pub(super) struct Timeline {
     /// The take being recorded (timeline_record.rs), and whether the app is starting or saving one.
     pub(super) rec: Option<timeline_record::Rec>,
     pub(super) rec_busy: bool,
+    /// Strip Silence's open panel (timeline_strip.rs).
+    pub(super) strip: Option<timeline_strip::Strip>,
 }
 
 impl Timeline {
@@ -982,7 +987,9 @@ impl Render for Timeline {
         if self.launcher_on && live.is_none() { self.feed_mix(false, cx); } // the playhead for launches without the app
         if self.launcher_on && self.mix.read(cx).launcher.active() { window.request_animation_frame(); }
         let data = self.data.clone();
-        let ov = self.overlay(cx);
+        let mut ov = self.overlay(cx);
+        ov.strip = self.strip_ov(cx);
+        let strip_panel = self.strip_panel((vw, vh), cx);
         let view = self.view;
         let name = data.project.name.clone();
         let info = format!(
@@ -1023,6 +1030,7 @@ impl Render for Timeline {
             .on_action(cx.listener(|this, _: &commands::Record, _, cx| { this.record(cx); cx.notify() }))
             .on_action(cx.listener(|this, _: &commands::SeparateAtTransients, _, cx| { this.separate(timeline_cut::At::Transients, cx); cx.notify() }))
             .on_action(cx.listener(|this, _: &commands::SeparateOnGrid, _, cx| { this.separate(timeline_cut::At::Grid, cx); cx.notify() }))
+            .on_action(cx.listener(|this, _: &commands::StripSilence, _, cx| this.strip_silence(cx)))
             .on_action(cx.listener(|this, _: &commands::GoToStart, _, cx| { this.relocate(0.0); cx.notify() }))
             .on_action(cx.listener(|this, _: &commands::Undo, _, cx| { this.undo(false, cx); cx.notify() }))
             .on_action(cx.listener(|this, _: &commands::Redo, _, cx| { this.undo(true, cx); cx.notify() }))
@@ -1056,7 +1064,7 @@ impl Render for Timeline {
             .on_action(cx.listener(|this, _: &commands::ClipGainUp, _, cx| { this.gain_step(1.0, cx); cx.notify() }))
             .on_action(cx.listener(|this, _: &commands::ClipGainDown, _, cx| { this.gain_step(-1.0, cx); cx.notify() }))
             .on_action(cx.listener(|this, _: &commands::SelectAll, _, cx| { this.select_all(cx); cx.notify() }))
-            .on_action(cx.listener(|this, _: &commands::Deselect, _, cx| { this.deselect(cx); cx.notify() }))
+            .on_action(cx.listener(|this, _: &commands::Deselect, _, cx| { if this.strip.is_some() { this.strip_close(cx) } else { this.deselect(cx) } cx.notify() }))
             .on_action(cx.listener(|this, _: &commands::Delete, _, cx| {
                 // Selected automation points go first, then the selected clips.
                 if !this.clear_take(cx)
@@ -1305,6 +1313,7 @@ impl Render for Timeline {
                         .size_full(),
                     ),
             )
+            .children(strip_panel)
             .children(lane_menu)
             .children(ctx_menu)
     }

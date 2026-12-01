@@ -120,6 +120,8 @@ pub struct Overlay {
     pub audition: Option<(usize, usize)>,
     /// The take being recorded: its track row and where it started (beats); it reaches the playhead.
     pub recording: Option<(usize, f64)>,
+    /// Strip Silence's preview: track row, start and end in beats, whether that stretch stays.
+    pub strip: Vec<(usize, f64, f64, bool)>,
 }
 
 /// A volume or pan knob held on a track header: the track, which knob, its value (0..1) and the pointer's y at the start.

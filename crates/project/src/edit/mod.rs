@@ -23,6 +23,7 @@ mod session;
 mod view;
 mod cut;
 pub mod cutting;
+pub mod strip;
 mod scene2;
 mod range;
 mod template;

@@ -237,6 +237,14 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
                 window.paint_quad(fill(rect(x0, y, x1 - x0, 2.0), hex(theme::DANGER)));
             }
         }
+        // Strip Silence's preview: dark where audio goes, an outline round each stretch that stays (web canvas.ts).
+        for &(i, s0, e0, keep) in ov.strip.iter().filter(|(i, ..)| (first..last).contains(i)) {
+            let (x0, x1) = (x_of(s0).round(), x_of(e0).round().max(x_of(s0).round() + 1.0));
+            if x1 < ax - 1.0 || x0 > ax + aw + 1.0 { continue; }
+            let y = top(i) + 3.0;
+            if keep { outline(window, x0, y, x1 - x0, TRACK_H - 7.0, Hsla { a: 0.9, ..hex(theme::WHITE) }); }
+            else { window.paint_quad(fill(rect(x0, y, x1 - x0, TRACK_H - 7.0), Hsla { a: 0.6, ..hex(theme::EDGE) })); }
+        }
         if let Some((b, i)) = ov.insert.filter(|(_, i)| (first..last).contains(i)) {
             let y = top(i);
             window.paint_quad(fill(rect(x_of(b), y, 1.0, TRACK_H - 1.0), hex(theme::INSERT)));
