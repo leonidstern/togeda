@@ -26,10 +26,19 @@ pub struct Hardware {
     pub open: bool,
     pub device: Option<HwDevice>,
     pub error: Option<String>,
+    /// Frames a take from the interface's inputs moves back by, the app's own number per interface and buffer.
+    pub round_trip: Option<f64>,
+    /// Calibrate measured it (else the app estimates it).
+    pub measured: bool,
 }
+
+/// Calibrate (the Audio menu's Recording section) while it runs and how the last one ended.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub enum Calibration { #[default] Idle, Running, Failed(String) }
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct AudioStatus {
+    pub calibration: Calibration,
     pub out: Option<NativeOutInfo>,
     /// Dropouts heard while playing since the project opened (or Clear): the Mac's overloads, plug-ins late, disk.
     pub drops: [u64; 3],
@@ -84,8 +93,9 @@ impl AudioStatus {
                 self.midi_outs = outs.clone();
                 c
             }
-            ServerMsg::HwStatus { devices, picked, open, device, error } => {
-                let hw = Hardware { devices: devices.clone(), picked: picked.clone(), open: *open, device: device.clone(), error: error.clone() };
+            ServerMsg::HwStatus { devices, picked, open, device, error, round_trip, measured } => {
+                let hw = Hardware { devices: devices.clone(), picked: picked.clone(), open: *open, device: device.clone(), error: error.clone(),
+                    round_trip: *round_trip, measured: *measured };
                 let c = self.hardware.as_ref() != Some(&hw);
                 self.hardware = Some(hw);
                 c
@@ -107,6 +117,23 @@ impl AudioStatus {
         };
         if changed { self.stamp += 1; }
         changed
+    }
+    /// Calibrate starts (false when one already runs).
+    pub fn calibrate_begin(&mut self) -> bool {
+        if self.calibration == Calibration::Running { return false; }
+        self.calibration = Calibration::Running;
+        self.stamp += 1;
+        true
+    }
+    /// Calibrate ended: `Err` is the words to show.
+    pub fn calibrate_end(&mut self, r: Result<(), String>) {
+        self.calibration = match r { Ok(()) => Calibration::Idle, Err(e) => Calibration::Failed(e) };
+        self.stamp += 1;
+    }
+    /// Calibrate through the interface (its round trip goes to the interface and buffer) when the open one has
+    /// inputs, else through the Mac's microphone.
+    pub fn calibrates_interface(&self) -> bool {
+        self.hardware.as_ref().and_then(|h| h.device.as_ref()).is_some_and(|d| d.ins > 0 && d.outs > 0)
     }
     pub fn drop_total(&self) -> u64 { self.drops.iter().sum() }
     pub fn clear_drops(&mut self) {
@@ -152,6 +179,18 @@ pub fn hardware_options(hw: &Hardware) -> Vec<(String, String)> {
     if !hw.picked.is_empty() && !hw.devices.iter().any(|d| d.id == hw.picked) { o.push((hw.picked.clone(), "Not connected".into())); }
     o
 }
+/// Frames at the engine's rate as milliseconds.
+pub fn frames_ms(frames: f64, rate: f64) -> f64 { if rate > 0.0 { frames * 1000.0 / rate } else { 0.0 } }
+/// "Takes move back 5.2 ms, measured." (the Recording section; None until the app told a round trip).
+pub fn takes_line(hw: &Hardware, rate: f64) -> Option<String> {
+    let f = hw.round_trip?;
+    Some(format!("Takes move back {:.1} ms, {}.", frames_ms(f, rate), if hw.measured { "measured" } else { "estimated" }))
+}
+/// What Calibrate needs, one line under its button.
+pub fn calibrate_hint(interface: bool) -> &'static str {
+    if interface { "To calibrate, cable Out 1-2 to In 1-2 and turn your speakers down." }
+    else { "To calibrate, turn your speakers up or cable the output to the input." }
+}
 /// The line under the Hardware Interface.
 pub fn hardware_line(hw: &Hardware) -> String {
     if let Some(e) = &hw.error { return e.clone(); }
@@ -187,6 +226,28 @@ mod tests {
         let c = s.controllers();
         assert_eq!(c.len(), 2);
         assert!(c[0].2.is_some() && c[1].2.is_none());
+    }
+
+    #[test]
+    fn calibrate_words_and_state() {
+        let mut s = AudioStatus::default();
+        assert!(!s.calibrates_interface(), "no interface open: the microphone");
+        let dev = HwDevice { id: "u".into(), name: "UAD".into(), ins: 8, outs: 8, buffer: Some(128) };
+        let msg = ServerMsg::parse(r#"{"t":"hwStatus","devices":[],"picked":"","open":true,"device":{"id":"u","name":"UAD","ins":8,"outs":8,"buffer":128},"roundTrip":312,"measured":true}"#).unwrap();
+        assert!(s.take(&msg));
+        assert!(s.calibrates_interface());
+        let hw = s.hardware.clone().unwrap();
+        assert_eq!(hw.device, Some(dev));
+        assert_eq!(takes_line(&hw, 48000.0).unwrap(), "Takes move back 6.5 ms, measured.");
+        assert_eq!(takes_line(&Hardware { round_trip: Some(96.0), ..Default::default() }, 48000.0).unwrap(), "Takes move back 2.0 ms, estimated.");
+        assert!(takes_line(&Hardware::default(), 48000.0).is_none());
+        assert!(s.calibrate_begin());
+        assert!(!s.calibrate_begin(), "one at a time");
+        s.calibrate_end(Err("no sound came back".into()));
+        assert_eq!(s.calibration, Calibration::Failed("no sound came back".into()));
+        assert!(s.calibrate_begin());
+        s.calibrate_end(Ok(()));
+        assert_eq!(s.calibration, Calibration::Idle);
     }
 
     #[test]
