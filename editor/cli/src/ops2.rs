@@ -231,7 +231,7 @@ const SHOWN: [&str; 12] = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A",
 fn pitch_name(p: i64) -> String { format!("{}{}", SHOWN[p.rem_euclid(12) as usize], p.div_euclid(12) - 2) }
 
 /// midiOps.ts pitchOf: a name ("C3", "F#2", "Bb1"), a drum's name, or 0-127.
-fn pitch_of(v: &Value) -> Option<i64> {
+pub(crate) fn pitch_of(v: &Value) -> Option<i64> {
     match v {
         Value::Number(n) => n.as_f64().filter(|f| f.fract() == 0.0 && (0.0..=127.0).contains(f)).map(|f| f as i64),
         Value::String(s) => {
@@ -253,20 +253,15 @@ fn pitch_of(v: &Value) -> Option<i64> {
         _ => None,
     }
 }
-fn js_str(v: &Value) -> String { match v { Value::Null => "null".into(), Value::String(s) => s.clone(), Value::Number(n) => num(n.as_f64().unwrap_or(0.0)), x => x.to_string() } }
+pub(crate) fn js_str(v: &Value) -> String { match v { Value::Null => "null".into(), Value::String(s) => s.clone(), Value::Number(n) => num(n.as_f64().unwrap_or(0.0)), x => x.to_string() } }
 fn jnum(v: &Value, k: &str) -> Option<f64> { v.get(k).and_then(Value::as_f64) }
 
 const PLAYS: &[(&str, Option<&str>, Option<(f64, f64)>)] = &[("all", None, None), ("first", Some("first"), None), ("later", Some("later"), None), ("1of2", None, Some((2.0, 1.0))), ("2of2", None, Some((2.0, 2.0))),
     ("1of4", None, Some((4.0, 1.0))), ("4of4", None, Some((4.0, 8.0))), ("3of4", None, Some((4.0, 7.0)))];
 
-/// midiOps.ts toNote: a note from the agent's words, in the clip's source ticks.
-fn to_note(n: &Value, i: usize, o_ticks: f64) -> Result<NotePut> {
+/// midiOps.ts noteExtras: a note's chance, range, repeats and plays, checked.
+pub(crate) fn note_extras(n: &Value, i: usize) -> Result<(Option<f64>, Option<f64>, Option<Value>)> {
     let k = i + 1;
-    let p = pitch_of(n.get("pitch").unwrap_or(&Value::Null)).ok_or_else(|| anyhow!("note {k}: \"{}\" isn't a pitch (C3 is middle C, or 0-127)", n.get("pitch").map_or("undefined".into(), js_str)))?;
-    let at = jnum(n, "at").filter(|x| x.is_finite() && *x >= 0.0).ok_or_else(|| anyhow!("note {k}: at {} (beats from the clip's start, 0 or more)", n.get("at").map_or("undefined".into(), js_str)))?;
-    let len = jnum(n, "length").filter(|x| x.is_finite() && *x > 0.0).ok_or_else(|| anyhow!("note {k}: length {} (beats, more than 0)", n.get("length").map_or("undefined".into(), js_str)))?;
-    let v = match n.get("velocity") { None | Some(Value::Null) => 100.0, Some(x) => x.as_f64().unwrap_or(f64::NAN) };
-    if !v.is_finite() || v < 1.0 || v > 127.0 { bail!("note {k}: velocity {} (1-127)", n.get("velocity").map_or("100".into(), js_str)); }
     let chance = jnum(n, "chance");
     if n.get("chance").is_some() && !chance.is_some_and(|c| (0.0..=1.0).contains(&c)) { bail!("note {k}: chance {} (0-1)", js_str(&n["chance"])); }
     let range = jnum(n, "range");
@@ -282,20 +277,32 @@ fn to_note(n: &Value, i: usize, o_ticks: f64) -> Result<NotePut> {
     let mut op = serde_json::Map::new();
     if let Some(r) = repeats.filter(|r| *r > 1.0) { op.insert("rp".into(), json!(r)); if let Some(c) = curve.filter(|c| *c != 0.0) { op.insert("rc".into(), json!(c)); } }
     if let Some(p) = plays { if let Some(oc) = p.1 { op.insert("oc".into(), json!(oc)); } if let Some((a, b)) = p.2 { op.insert("rec".into(), json!([a, b])); } }
+    Ok((chance.filter(|c| *c < 1.0), range.filter(|r| *r != 0.0).map(js_round), (!op.is_empty()).then(|| Value::Object(op))))
+}
+
+/// midiOps.ts toNote: a note from the agent's words, in the clip's source ticks.
+fn to_note(n: &Value, i: usize, o_ticks: f64) -> Result<NotePut> {
+    let k = i + 1;
+    let p = pitch_of(n.get("pitch").unwrap_or(&Value::Null)).ok_or_else(|| anyhow!("note {k}: \"{}\" isn't a pitch (C3 is middle C, or 0-127)", n.get("pitch").map_or("undefined".into(), js_str)))?;
+    let at = jnum(n, "at").filter(|x| x.is_finite() && *x >= 0.0).ok_or_else(|| anyhow!("note {k}: at {} (beats from the clip's start, 0 or more)", n.get("at").map_or("undefined".into(), js_str)))?;
+    let len = jnum(n, "length").filter(|x| x.is_finite() && *x > 0.0).ok_or_else(|| anyhow!("note {k}: length {} (beats, more than 0)", n.get("length").map_or("undefined".into(), js_str)))?;
+    let v = match n.get("velocity") { None | Some(Value::Null) => 100.0, Some(x) => x.as_f64().unwrap_or(f64::NAN) };
+    if !v.is_finite() || v < 1.0 || v > 127.0 { bail!("note {k}: velocity {} (1-127)", n.get("velocity").map_or("100".into(), js_str)); }
+    let (c, r, op) = note_extras(n, i)?;
     Ok(NotePut {
         p: p as f64, t: js_round(o_ticks + at * PPQ), d: js_round(len * PPQ).max(1.0), v: js_round(v),
-        c: chance.filter(|c| *c < 1.0), r: range.filter(|r| *r != 0.0).map(js_round), op: (!op.is_empty()).then(|| Value::Object(op)),
+        c, r, op,
     })
 }
 
-fn notes_arg(a: &Args, key: &str) -> Result<Vec<Value>> {
+pub(crate) fn notes_arg(a: &Args, key: &str) -> Result<Vec<Value>> {
     let raw = match a.str("file") { Some(f) => Some(std::fs::read_to_string(resolve(&f)).map_err(|e| anyhow!("ENOENT: {e}"))?), None => a.flags.get(key).and_then(|v| v.clone()) };
     let Some(raw) = raw else { return Ok(vec![]) };
     let v: Value = serde_json::from_str(&raw).map_err(|_| anyhow!("--{}: JSON, like [{{\"pitch\":\"A1\",\"at\":0,\"length\":1}}]", if a.has("file") { "file" } else { key }))?;
     match v { Value::Array(l) => Ok(l), _ => bail!("--{key}: a list of notes") }
 }
 
-fn guess_role(name: &str) -> Option<&'static str> {
+pub(crate) fn guess_role(name: &str) -> Option<&'static str> {
     let n = name.to_lowercase();
     let any = |w: &[&str]| w.iter().any(|x| n.contains(x));
     if any(&["drum", "beat", "perc", "kit"]) { Some("drums") } else if any(&["bass", "sub"]) { Some("bass") } else if any(&["chord", "keys", "piano", "rhodes", "organ", "comp"]) { Some("chords") }
@@ -354,9 +361,10 @@ fn put_notes(o: &mut Open, id: &str, add: &[Value], remove: &[String], clear: bo
     let put: Vec<NotePut> = add.iter().enumerate().map(|(i, n)| to_note(n, i, o_ticks)).collect::<Result<_>>()?;
     let rm: Vec<String> = if clear { have.iter().map(|n| n.id.clone()).collect() } else { remove.to_vec() };
     let (cname, tname, nl) = (c.name.clone(), tr.map(|t| t.name.clone()), c.nl);
-    if c.alias.is_some() { bail!("{cname} is an alias of another clip: notes on aliases aren't ported to the Rust CLI yet"); }
     drop(sg);
-    match o.ed.edit_notes(id, &put, &rm, false, true) {
+    let put: Vec<togeda_project::edit::notes2::NoteEdit> = put.into_iter().map(|n| togeda_project::edit::notes2::NoteEdit { id: None, p: n.p, t: n.t, d: n.d, v: n.v, lk: None, c: Some(n.c), r: Some(n.r), off: None, op: Some(n.op) }).collect();
+    let done = o.ed.edit_notes_full(id, &put, &rm, false, true);
+    match done.ids.map(|ids| (ids, done.locked)) {
         Some((ids, locked)) => { if locked > 0 { eprintln!("{locked} locked note{} left as {} (locked for agents)", if locked == 1 { "" } else { "s" }, if locked == 1 { "it is" } else { "they are" }); } Ok(ids) }
         None => bail!("{}", if nl { format!("{cname} on {} is locked for agents: its notes stay as they are", tname.as_deref().unwrap_or("its track")) } else { format!("{} is protected", tname.as_deref().unwrap_or("the track")) }),
     }
