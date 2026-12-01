@@ -21,6 +21,7 @@ mod draw;
 mod rss;
 mod timeline;
 mod shell;
+mod loader;
 mod open;
 mod run;
 

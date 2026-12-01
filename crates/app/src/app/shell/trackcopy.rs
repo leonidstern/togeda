@@ -8,7 +8,7 @@ use editor_core::trackcopy as tc;
 use gpui::Focusable;
 
 impl Shell {
-    fn say(&self, cx: &App, line: impl Into<String>) {
+    pub(super) fn say(&self, cx: &App, line: impl Into<String>) {
         *self.timeline.read(cx).shared.status.lock().unwrap() = line.into();
     }
 
@@ -23,7 +23,7 @@ impl Shell {
         }).detach();
     }
 
-    fn show_pick(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn show_pick(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
         let src = match tc::Source::open(&path) {
             Ok(s) => Rc::new(s),
             Err(e) => return self.say(cx, format!("Couldn't open {}: {e}", path.display())),
