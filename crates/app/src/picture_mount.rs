@@ -72,7 +72,7 @@ pub fn spot_json(s: Spot) -> serde_json::Value {
 
 /// A new pin's anchor (collab.ts commentOnPicture): a time comment at the playhead's tick on the frame's spot.
 pub fn pin_anchor(tick: f64, s: Spot) -> serde_json::Value {
-    serde_json::json!({ "k": "time", "s": tick.max(0.0).round(), "e": null, "piece": spot_json(s) })
+    serde_json::json!({ "k": "time", "s": tick.max(0.0).round(), "e": null, "track": null, "piece": spot_json(s) })
 }
 
 /// Where the picture's cuts play, in seconds of the project (meta `videoCuts` are seconds of the video).

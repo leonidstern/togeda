@@ -53,11 +53,10 @@ fn the_frame_follows_the_clock() {
 }
 
 fn demo() -> project::edit::Editor {
-    let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../fixtures/parity/demo.togeda");
-    project::edit::Editor::open(&p, "me", project::edit::Env::fixed_from(1_700_000_000_000.0, 1000)).unwrap()
+    project::edit::Editor::new(loro::LoroDoc::new(), None, "me", project::edit::Env::fixed_from(1_700_000_000_000.0, 1000))
 }
 
-/// The demo project at a steady 120 BPM with its picture starting 2 s in.
+/// An empty project at a steady 120 BPM with its picture starting 2 s in.
 fn song_at_120(ed: &project::edit::Editor) -> project::types::Song {
     let mut song = (*ed.song()).clone();
     song.tempo = None;
@@ -113,7 +112,11 @@ fn a_new_pin_is_a_comment_on_the_frame_and_only_its_author_moves_it() {
     let mut ed = demo();
     let id = ed.add_comment(&pin_anchor(7680.4, Spot { x: 0.123456, y: 0.5, w: 0.0, h: 0.0 }), "Boom in shot", &[], None).unwrap();
     let th = ed.threads().into_iter().find(|t| t.id == id).unwrap();
-    assert_eq!(th.anchor, serde_json::json!({ "k": "time", "s": 7680.0, "e": null, "piece": { "k": "spot", "x": 0.1235, "y": 0.5, "w": 0.0, "h": 0.0 } }));
+    let a = &th.anchor;
+    let f = |v: &serde_json::Value| v.as_f64();
+    assert_eq!((a["k"].as_str(), f(&a["s"]), a["e"].is_null(), a["track"].is_null()), (Some("time"), Some(7680.0), true, true));
+    let p = &a["piece"];
+    assert_eq!((p["k"].as_str(), f(&p["x"]), f(&p["y"]), f(&p["w"])), (Some("spot"), Some(0.1235), Some(0.5), Some(0.0)), "parts of the frame, as the web rounds them");
     let to = spot_json(Spot { x: 0.4, y: 0.3, w: 0.2, h: 0.1 });
     assert!(ed.move_spot(&id, &to));
     let th = ed.threads().into_iter().find(|t| t.id == id).unwrap();

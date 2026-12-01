@@ -28,10 +28,10 @@ file ──FrameSource──▶ decoder thread ──▶ ring of N decoded frame
 - App side (`crates/app/src/picture.rs`): `mount(cx, source, offset_secs) -> Entity<PictureView>`; the app calls
   `set_position(pos_secs, playing, cx)` with the engine position (`nativeState` pos / rate, about 20 Hz). The view asks for
   a new frame next paint while the decoder is behind. `offset_secs` is where the picture's first frame sits on the
-  project timeline. Layout: frame at the picture's aspect, timecode chip bottom left, pins as dots in a layer over the
-  frame (positions are fractions of the frame, so they survive resizing), decoder errors in orange at the top.
-  Nothing in `main.rs` or `draw.rs` changed; wiring the entity into the layout is the one line left for whoever owns
-  the window (`examples/` is the place to try it).
+  project timeline. Layout: a bar with Pin and the 2-pop line, the frame at the picture's aspect, timecode chip bottom
+  left, numbered pins in a layer over the frame (positions are fractions of the frame, so they survive resizing),
+  decoder errors at the top. The timeline mounts it under the toolbar (Picture in the info bar); docs/dev/native.md
+  "Picture" lists what it does.
 
 ### Why an Objective-C shim and not objc2
 
