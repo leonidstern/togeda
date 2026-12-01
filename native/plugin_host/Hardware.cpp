@@ -162,6 +162,10 @@ void HardwareHub::keeper() {
             // Its first cycle may come before start() returns.
             generation_.fetch_add(1, std::memory_order_acq_rel);
             running_.store(true, std::memory_order_release);
+            {
+                std::lock_guard<std::mutex> g(midiMutex_);  // under its lock, so the wake can't fall between its check and its wait
+                midiWake_.notify_all();                     // the MIDI thread polls at 2 ms while the interface is open
+            }
             if (!duplex_->start(id, [this](const float* const* in, int ins, float* const* out, int outs, int frames,
                                            uint64_t host) { cycle(in, ins, out, outs, frames, host); },
                                 err)) {
@@ -460,8 +464,15 @@ void HardwareHub::midi(const std::string& port, const uint8_t* data, size_t n, u
 void HardwareHub::midiWorker() {
     std::unique_lock<std::mutex> l(midiMutex_);
     while (!midiQuit_) {
-        midiWake_.wait_for(l, std::chrono::milliseconds(2),
-                           [this] { return midiQuit_.load() || midiR_.load() != midiW_.load(std::memory_order_acquire); });
+        // The ring is filled only from the interface's I/O thread, which exists while the interface is open. The
+        // I/O thread's notify takes no lock, so one can be missed: that is what the 2 ms poll is for. With the
+        // interface closed nothing is queued, so it waits long (500 wakeups a second at idle before) and is
+        // woken when the interface opens (keeper) or by the notify itself.
+        const bool open = running_.load(std::memory_order_acquire);
+        midiWake_.wait_for(l, std::chrono::milliseconds(open ? 2 : 500), [this, open] {
+            return midiQuit_.load() || midiR_.load() != midiW_.load(std::memory_order_acquire) ||
+                   running_.load(std::memory_order_acquire) != open;
+        });
         while (midiR_.load(std::memory_order_relaxed) != midiW_.load(std::memory_order_acquire)) {
             const uint32_t r = midiR_.load(std::memory_order_relaxed);
             const MidiOut e = midiRing_[r % kMidiRing];
