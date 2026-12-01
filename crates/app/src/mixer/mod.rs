@@ -501,6 +501,24 @@ mod tests {
         assert!(!can_route(&song, &b, &a)); // a already plays into b
         assert!(!can_route(&song, &a, &a));
     }
+    #[test]
+    fn a_vca_is_no_input_source_but_still_listed_as_an_output_row() {
+        let doc = loro::LoroDoc::new();
+        doc.get_map("meta").insert("bpm", 120).unwrap();
+        doc.commit();
+        let mut e = project::edit::Editor::new(doc, None, "t", project::edit::Env::real());
+        let (a, b) = (e.add_track("A", None, None), e.add_track("B", None, None));
+        let song = e.song();
+        let mut song = (*song).clone();
+        song.tracks.iter_mut().find(|t| t.id == b).unwrap().vca = true;
+        assert!(io_tracks(&song, &a, true).iter().all(|t| t.0 != b), "not an Input");
+        assert!(io_tracks(&song, &a, false).iter().any(|t| t.0 == b), "listed (greyed by can_route) as an Output");
+    }
+}
+
+/// The tracks a track's Input or Output menu lists: every other track, but a VCA is no audio source, so it is not an Input.
+pub fn io_tracks(song: &Song, id: &str, input: bool) -> Vec<(String, String)> {
+    song.tracks.iter().chain(song.returns.iter()).filter(|t| t.id != id && !(input && t.vca)).map(|t| (t.id.clone(), t.name.clone())).collect()
 }
 
 /// A track's Input or Output as menu rows (web Routing.tsx; the track header's right-click Input and Output, in Pro Tools'
@@ -508,7 +526,7 @@ mod tests {
 /// then every other track a loop doesn't forbid (greyed out). Each pick is one named Undo step.
 pub fn io_menu(song: &Song, id: &str, input: bool, pairs: u32, doc: &Entity<Doc>) -> Vec<crate::kit::menu::MenuItem> {
     use crate::kit::menu::MenuItem;
-    let others: Vec<(String, String)> = song.tracks.iter().chain(song.returns.iter()).filter(|t| t.id != id).map(|t| (t.id.clone(), t.name.clone())).collect();
+    let others = io_tracks(song, id, input);
     let mut items = vec![];
     if input {
         let now = track(song, id).and_then(|t| t.input.clone());
@@ -531,7 +549,11 @@ pub fn io_menu(song: &Song, id: &str, input: bool, pairs: u32, doc: &Entity<Doc>
         }
     } else {
         let now = route_to(song, id);
-        let pick = |to: Option<String>| { let (doc, id) = (doc.clone(), id.to_string()); move |_: &mut gpui::Window, cx: &mut gpui::App| write_output(&doc, &id, to.as_deref(), cx) };
+        // The row was drawn from an earlier read of the project: it asks again before it writes, so a route that became a loop is refused.
+        let pick = |to: Option<String>| { let (doc, id) = (doc.clone(), id.to_string()); move |_: &mut gpui::Window, cx: &mut gpui::App| {
+            if to.as_deref().is_some_and(|t| !can_route(&doc.read(cx).song, &id, t)) { return; }
+            write_output(&doc, &id, to.as_deref(), cx)
+        } };
         items.push(MenuItem::new("Main", pick(None)).checked(now.is_none()));
         items.push(MenuItem::Divider);
         for (t, name) in others {

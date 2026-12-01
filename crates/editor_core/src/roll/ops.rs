@@ -250,12 +250,24 @@ pub fn quantize_groove(notes: &[Note], g: &Groove, strength: f64, feel: f64, end
             let slot = (i as i64).rem_euclid(16) as usize;
             let target = origin + (i + g.offsets[slot]) * g16;
             let t = (n.t + (target - n.t) * k).round().max(0.0);
+            // Move Ends: the end goes to its own place in the groove (the 16th it lands on), not just along with the start.
+            let end = || {
+                let e = n.t + n.d;
+                let j = ((e - origin) / g16).round();
+                let to = origin + (j + g.offsets[(j as i64).rem_euclid(16) as usize]) * g16;
+                (e + (to - e) * k).round()
+            };
             let a = g.accents[slot];
             let v = if a > 0.0 { (n.v as f64 + (30.0 + 97.0 * a - n.v as f64) * feel).round().clamp(1.0, 127.0) as i64 } else { n.v };
-            Note { t, d: if ends { (n.t + n.d - t).max(1.0) } else { n.d }, v, ..n.clone() }
+            Note { t, d: if ends { (end() - t).max(1.0) } else { n.d }, v, ..n.clone() }
         })
         .collect()
 }
+
+/// The Quantize panel's Groove menu: option values tagged so the grid ("grid") can't be mistaken for a groove named "none".
+pub fn groove_option(groove: &Option<String>) -> String { groove.as_ref().map_or("grid".into(), |n| format!("g:{n}")) }
+/// The groove a Groove option value picks (None for the grid).
+pub fn groove_pick(v: &str) -> Option<String> { v.strip_prefix("g:").map(str::to_string) }
 
 /// The Quantize panel's settings (midiTools.ts toolDefaults, kept per person with the roll's other settings): how far
 /// to the grid, swing, whether note ends move, and a groove (by name) with how much of its accents to take.
@@ -451,7 +463,20 @@ mod tests {
         let half = quantize_groove(&ns, &g, 0.5, 0.0, false, 0.0);
         assert_eq!((half[0].t, half[0].v), (275.0, 100));
         let ends = quantize_groove(&ns, &g, 1.0, 0.0, true, 0.0);
-        assert_eq!(ends[0].t + ends[0].d, 350.0, "the end stays put");
+        assert_eq!(ends[0].t + ends[0].d, 301.0, "the end lands on the same line as the start: one tick long");
+        let long = quantize_groove(&[note("b", 60, 250.0, 500.0)], &g, 1.0, 0.0, true, 0.0);
+        assert_eq!((long[0].t, long[0].t + long[0].d), (300.0, 720.0), "the end (750) goes to its own 16th (720), not stays put");
+        let half_end = quantize_groove(&[note("b", 60, 250.0, 500.0)], &g, 0.5, 0.0, true, 0.0);
+        assert_eq!(half_end[0].t + half_end[0].d, 735.0, "half way from 750 to 720");
+    }
+
+    #[test]
+    fn a_groove_named_none_is_not_the_grid() {
+        assert_eq!(groove_option(&None), "grid");
+        assert_eq!(groove_option(&Some("none".into())), "g:none");
+        assert_eq!(groove_pick("grid"), None);
+        assert_eq!(groove_pick("g:none"), Some("none".to_string()));
+        assert_eq!(groove_pick(&groove_option(&Some("Push".into()))), Some("Push".to_string()));
     }
 
     #[test]

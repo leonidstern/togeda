@@ -197,7 +197,7 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
                     let mut shapes = f.1.clone();
                     if let Some((_, fade_in, shape)) = ov.bend.as_ref().filter(|d| d.0 == c.id) { shapes[if *fade_in { 0 } else { 1 }] = shape.clone(); }
                     let handles = handles || ov.bend.as_ref().is_some_and(|d| d.0 == c.id);
-                    paint_fades(window, (cx0, cx1), (x0, x1), y + 1.0 + head, y + th(i) - 3.0, len.map(|b| (b * v.ppb) as f32), &shapes, handles, c.color.unwrap_or(t.color), head);
+                    paint_fades(window, (cx0, cx1), (x0, x1), y + 1.0 + head, y + th(i) - 3.0, len.map(|b| (b * v.ppb) as f32), &shapes, handles, handles, c.color.unwrap_or(t.color), head);
                 }
             }
             // Its take lanes when they show: each take dim, the parts the track plays from it lit (canvas.ts highlights).
@@ -218,7 +218,7 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
                         let shapes = c.fades.as_ref().map_or([project::Shape::Lin, project::Shape::Lin], |f| f.1.clone());
                         let head = NAME_H;
                         let (cx0, cx1) = (ex(c.start_beats) as f32, ex(c.start_beats + c.len_beats) as f32);
-                        paint_fades(window, (cx0, cx1), (x0, x1), ly + 1.0 + head, ly + rows.lane_h() - 3.0, len.map(|b| (b * v.ppb) as f32), &shapes, true, color, head);
+                        paint_fades(window, (cx0, cx1), (x0, x1), ly + 1.0 + head, ly + rows.lane_h() - 3.0, len.map(|b| (b * v.ppb) as f32), &shapes, true, false, color, head); // a take's fades bend by their corners only: a diamond there couldn't be grabbed
                     }
                     // The parts the track plays, with one "Used" tag per stretch however many pieces it is made of.
                     let mut used: Vec<(f64, f64)> = vec![];
@@ -1006,7 +1006,7 @@ fn paint_gain(window: &mut Window, seen: (f32, f32), top: f32, bottom: f32, pts:
 /// with `handles` the small squares on the waveform's top corners (Live's, in the clip's color inside a dark edge).
 /// `edge` is the clip's real left and right in px (its fades are measured from them), `seen` what is drawn of it.
 #[allow(clippy::too_many_arguments)]
-fn paint_fades(window: &mut Window, edge: (f32, f32), seen: (f32, f32), top: f32, bottom: f32, len: [f32; 2], shapes: &[project::Shape; 2], handles: bool, color: u32, head: f32) {
+fn paint_fades(window: &mut Window, edge: (f32, f32), seen: (f32, f32), top: f32, bottom: f32, len: [f32; 2], shapes: &[project::Shape; 2], handles: bool, diamonds: bool, color: u32, head: f32) {
     let (x0, x1) = edge;
     let w = x1 - x0;
     let fin = len[0].min(w).max(0.0);
@@ -1038,6 +1038,7 @@ fn paint_fades(window: &mut Window, edge: (f32, f32), seen: (f32, f32), top: f32
         window.paint_quad(fill(rect(hx - 2.0, hy - 2.0, 4.0, 4.0), hex(color)));
     }
     // The curve's diamonds: drag up or down to bend a fade (a double-click straightens it).
+    if !diamonds { return; }
     for (a, b, shape) in [(x0, x0 + fin, &shapes[0]), (x1 - fout, x1, &shapes[1])] {
         if b - a < 16.0 { continue; }
         let (dx, dy) = crate::edit::diamond_at(a, b, shape, top, bottom);
