@@ -161,6 +161,8 @@ actions!(
         GoToPosition,
         /// View › Show Clip Launcher (the web's menu item; not a toolbar button).
         ShowClipLauncher,
+        /// Option+D: the Detail View under the tracks, hidden or shown.
+        ShowDetailView,
         /// Cmd+Shift+C (Live's): the last phrase played on a controller, kept as a MIDI clip without Record.
         CaptureMidi,
     ]
@@ -283,6 +285,7 @@ pub static COMMANDS: &[Command] = &[
     Command { name: "Fit Project in Window", menu: "View", place: Place::Timeline, keys: [&["ctrl-cmd-[", "w"], &["w"], &["w"]], action: || Box::new(FitProject), line: false },
     Command { name: "Follow Playback", menu: "View", place: Place::Timeline, keys: same(&["cmd-shift-f"]), action: || Box::new(FollowPlayback), line: false },
     Command { name: "Show Clip Launcher", menu: "View", place: Place::Editor, keys: same(&[]), action: || Box::new(ShowClipLauncher), line: false },
+    Command { name: "Show or Hide Detail View", menu: "View", place: Place::Editor, keys: [&["alt-d"], &["alt-d"], &["e", "alt-d"]], action: || Box::new(ShowDetailView), line: false },
     Command { name: "Expand Clip View", menu: "View", place: Place::Editor, keys: same(&["alt-shift-e"]), action: || Box::new(ExpandClipView), line: false },
     // The info bar's Audio button as a menu item: Buffer Size, dropouts, plug-ins, Hardware Interface, MIDI.
     Command { name: "Audio Settings", menu: "Audio", place: Place::Editor, keys: same(&[]), action: || Box::new(ShowAudio), line: false },
