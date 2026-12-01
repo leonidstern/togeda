@@ -42,7 +42,7 @@ if [ $DEV = 1 ]; then ED_KEY=""; fi # no updates for a dev build: Sparkle stays 
 echo "== GPUI app with the engine (release)"
 cargo build --release --features native
 EXE=$APP_DIR/target/release/gpui-timeline
-ENGINE=$(ls -t "$APP_DIR"/target/release/build/togeda-engine-*/out/build/libtogeda_engine.dylib 2>/dev/null | head -1 || true)
+ENGINE=$(ls -t "$APP_DIR"/target/release/build/togeda-engine-*/out/build/libtogeda_engine.dylib "$APP_DIR"/target/release/build/togeda-engine/*/out/build/libtogeda_engine.dylib 2>/dev/null | head -1 || true)
 if [ -n "${TOGEDA_ENGINE_LIB:-}" ]; then ENGINE=$TOGEDA_ENGINE_LIB/libtogeda_engine.dylib; fi
 [ -f "$ENGINE" ] || { echo "libtogeda_engine.dylib not found" >&2; exit 1; }
 CMAKE_BUILD=$(cd "$(dirname "$ENGINE")" && pwd)
