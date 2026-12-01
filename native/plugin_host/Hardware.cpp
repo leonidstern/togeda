@@ -150,6 +150,10 @@ void HardwareHub::keeper() {
         if (running_ && (!want || reopen_)) {
             running_.store(false, std::memory_order_release);
             duplex_->stop();
+            {
+                std::lock_guard<std::mutex> g(midiMutex_);  // a tick queued by a cycle still in flight is sent now
+                midiWake_.notify_all();
+            }
             told = true;
         }
         if (want && !running_ && (reopen_ || error_.empty())) {
