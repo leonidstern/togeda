@@ -74,9 +74,11 @@ NativeEngine::NativeEngine(Locate locate, fs::path cacheDir) : locate_(std::move
                 AudioHelper rt(0.5);  // makes sound for the output: its priority and workgroup
                 while (!linkQuit_.load(std::memory_order_relaxed)) {
                     rt.refresh();
+                    const uint32_t bell = warpBell_.load(std::memory_order_acquire);
                     const int did = warp_.work(i, kStreamWorkers);
                     if (did == 2) continue;
-                    std::this_thread::sleep_for(std::chrono::milliseconds(did == 1 ? 2 : 10));
+                    // A new stream (an edit) or a Play rings them: its first blocks start at once, not at the next look.
+                    if (!linkQuit_.load(std::memory_order_relaxed)) shm::waitHere(&warpBell_, bell, did == 1 ? 2000 : 10000);
                 }
             });
     } catch (...) {
@@ -89,6 +91,9 @@ void NativeEngine::joinWorkers() {
     linkQuit_ = true;
     linkBell_.fetch_add(1, std::memory_order_seq_cst);
     shm::wakeHere(&linkBell_);
+    pagerBell_.fetch_add(1, std::memory_order_seq_cst);
+    shm::wakeHere(&pagerBell_);
+    ringWarp();
     if (linkThread_.joinable()) linkThread_.join();
     if (pagerThread_.joinable()) pagerThread_.join();  // ends with linkQuit_ too
     for (auto& t : streamThreads_)
@@ -340,6 +345,7 @@ void NativeEngine::planStreams(Song& song) {
             use.src = src;
             use.sig = sig;
             warp_.set(slot, std::move(plan));
+            ringWarp();
         }
         keepSlots.insert(slot);
         for (daw::ClipPlay* c : w.clips) {
@@ -584,10 +590,16 @@ bool NativeEngine::cued(const std::vector<Use>& uses, int64_t from) {
     return true;
 }
 
+// The pager rests up to `ms`, or until a Play waiting for pages has rung since `seen` (read before it looked).
+void NativeEngine::restPager(uint32_t seen, int ms) {
+    if (!linkQuit_.load(std::memory_order_relaxed)) shm::waitHere(&pagerBell_, seen, uint32_t(ms) * 1000);
+}
+
 void NativeEngine::pager() {
     audio_priority::userInitiated();  // keeps 8 s ahead, never before sound
     std::set<std::pair<Decoded*, int64_t>> want;
     while (!linkQuit_.load(std::memory_order_relaxed)) {
+        const uint32_t bell = pagerBell_.load(std::memory_order_acquire);
         std::vector<Use> uses;
         bool ready = false;  // the pool exists
         {
@@ -601,7 +613,7 @@ void NativeEngine::pager() {
             uint64_t pc = playCmd_.load(std::memory_order_acquire);
             if (cmdOf(pc) == 3) playCmd_.compare_exchange_strong(pc, cmdMake(1, genOf(pc)), std::memory_order_acq_rel);
             reclaimSlots(ready);
-            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+            restPager(bell, 20);
             continue;
         }
         const int64_t pos = position_.load(std::memory_order_relaxed);
@@ -708,7 +720,7 @@ void NativeEngine::pager() {
         // Slots of files no song uses any more go back.
         reclaimSlots(ready);
         if (readFailed) std::this_thread::sleep_for(std::chrono::milliseconds(250));  // not a spin on a failing disk
-        else if (!did) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        else if (!did) restPager(bell, 10);
     }
 }
 
@@ -842,6 +854,11 @@ void NativeEngine::loader() {
     }
 }
 
+void NativeEngine::ringWarp() {
+    warpBell_.fetch_add(1, std::memory_order_release);
+    shm::wakeHere(&warpBell_);
+}
+
 void NativeEngine::play(int64_t from) {
     // A new request: its place and cue time are written while the word says "being set up", so neither the
     // pager nor the audio thread pairs this place with an older request's pages.
@@ -855,6 +872,10 @@ void NativeEngine::play(int64_t from) {
         const bool wait = !pool_.empty() && !cued(uses_, from);
         cueSince_.store(steadyMs(), std::memory_order_relaxed);
         playCmd_.store(cmdMake(wait ? 3 : 1, gen), std::memory_order_release);
+        if (wait) {
+            pagerBell_.fetch_add(1, std::memory_order_release);  // its reads start now, not at its next look
+            shm::wakeHere(&pagerBell_);
+        }
         // Files only: a render that failed isn't made again on every Play.
         for (auto it = failed_.begin(); it != failed_.end();) {
             if (renders_.count(*it)) {
@@ -866,6 +887,7 @@ void NativeEngine::play(int64_t from) {
         }
     }
     wake_.notify_all();
+    ringWarp();  // live warp streams fill from the new place
 }
 void NativeEngine::stop() {
     playCmd_.store(cmdMake(2, playGen_.fetch_add(1, std::memory_order_relaxed) + 1), std::memory_order_release);

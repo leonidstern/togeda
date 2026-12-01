@@ -231,6 +231,11 @@ private:
     // playing), rather than looking every millisecond: blocks reach the chains at once, and it rests while stopped.
     std::atomic<uint32_t> linkBell_{0};
     std::atomic<bool> linkSleeping_{false};
+    // The pager's rest between looks; a Play waiting for its first pages rings it, so its reads start at once.
+    std::atomic<uint32_t> pagerBell_{0};
+    // The live warp workers' rest: a new stream or a Play rings them.
+    std::atomic<uint32_t> warpBell_{0};
+    void ringWarp();
     std::atomic<double> bpm_{120};
     std::atomic<int> sigNum_{4}, sigDen_{4};
     // Native epochs on a chain are offset, so they never equal one the page's
@@ -266,6 +271,7 @@ private:
         int64_t start = 0, length = 0, offset = 0;
     };
     void pager();
+    void restPager(uint32_t seen, int ms);
     // Play waits (in silence, or with the old place playing) until the pages of
     // the first kCueFrames are in, kCueMs at most, as the page's engine.cue().
     static constexpr int64_t kCueFrames = daw::kPageFrames;
