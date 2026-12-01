@@ -412,9 +412,9 @@ mod tests {
     fn clip(id: &str, s: f64, l: f64) -> Clip { Clip { id: id.into(), name: id.into(), start_beats: s, len_beats: l, hash: None, notes: vec![], color: None, mute: false } }
     fn tl() -> Project {
         Project { name: "t".into(), bpm: 120.0, tracks: vec![
-            Track { id: "a".into(), name: "A".into(), color: 0, midi: false, clips: vec![clip("a1", 0.0, 8.0), clip("a2", 8.0, 4.0)] },
-            Track { id: "b".into(), name: "B".into(), color: 0, midi: false, clips: vec![clip("b1", 2.0, 4.0)] },
-            Track { id: "m".into(), name: "M".into(), color: 0, midi: true, clips: vec![clip("m1", 0.0, 4.0)] },
+            Track { id: "a".into(), name: "A".into(), color: 0, midi: false, lanes: vec![], comp: vec![], clips: vec![clip("a1", 0.0, 8.0), clip("a2", 8.0, 4.0)] },
+            Track { id: "b".into(), name: "B".into(), color: 0, midi: false, lanes: vec![], comp: vec![], clips: vec![clip("b1", 2.0, 4.0)] },
+            Track { id: "m".into(), name: "M".into(), color: 0, midi: true, lanes: vec![], comp: vec![], clips: vec![clip("m1", 0.0, 4.0)] },
         ] }
     }
 
