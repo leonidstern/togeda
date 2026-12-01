@@ -16,6 +16,12 @@ if [ "$1" = beats ]; then echo '{"bpm":123.96,"confidence":3.5}'; exit 0; fi
 case "$1" in
   *.esn1) exec node "$(dirname "$0")/fake-render-bounce.mjs" "$@" ;;
 esac
+if [ "$1" = onsets ]; then
+  # `onsets <file>`: fixed hit places (frames) inside the file's 16-bit mono WAV, and its frame count.
+  size=$(wc -c < "$2" | tr -d ' ')
+  awk -v n=$(( (size - 44) / 2 )) 'BEGIN { split("0 5800 12100 24300 30050 47900 61000 72200 96000 130000 150500 190000", h, " "); printf "{\"onsets\":["; k = 0; for (i = 1; i <= 12; i++) if (h[i] + 0 < n) { printf "%s%d", (k++ ? "," : ""), h[i] }; printf "],\"frames\":%d}\n", n }'
+  exit 0
+fi
 [ "$1" = music ] || { echo '{"error":"not here"}'; exit 2; }
 cat <<'JSON'
 {"seconds":16,"bpm":120.04,"beatConfidence":5,"bars":8,"barsAreBeats":false,"firstBarAt":0.12,

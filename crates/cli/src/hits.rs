@@ -116,10 +116,15 @@ pub fn pcm_of(path: &Path) -> Result<Vec<Vec<f32>>> {
 
 /// The hits in tracks' audio between ticks s and e: each unmuted audio clip on these tracks (takes left out), its
 /// file's onsets inside the clip, at its place on the timeline, with each attack's level.
-pub fn hits_in(o: &Open, sg: &Song, tracks: &[String], s: f64, e: f64) -> Result<Vec<Hit>> {
+pub fn hits_in(o: &Open, sg: &Song, tracks: &[String], s: f64, e: f64) -> Result<Vec<Hit>> { Ok(hits_in_frames(o, sg, tracks, s, e)?.0) }
+
+/// `hits_in`, and each file's frame count as `onsets` says it (togeda.ts hitsIn's `frames`).
+pub fn hits_in_frames(o: &Open, sg: &Song, tracks: &[String], s: f64, e: f64) -> Result<(Vec<Hit>, HashMap<String, f64>)> {
     let files = audio_paths(o);
     let mut hits = vec![];
+    let mut frames: HashMap<String, f64> = HashMap::new();
     let mut read: HashMap<String, (Vec<f64>, Vec<Vec<f32>>)> = HashMap::new();
+    let mut frames_of: HashMap<String, f64> = HashMap::new();
     for c in &sg.clips {
         if c.lane.as_deref().is_some_and(|l| !l.is_empty()) || c.mute || c.notes.is_some() || !tracks.contains(&c.span.t) { continue; }
         let Some(blob) = c.blob.as_ref() else { continue };
@@ -129,14 +134,16 @@ pub fn hits_in(o: &Open, sg: &Song, tracks: &[String], s: f64, e: f64) -> Result
         if !read.contains_key(blob) {
             let on = render_json(&["onsets", &path.to_string_lossy()])?;
             let onsets: Vec<f64> = on["onsets"].as_array().map(|a| a.iter().filter_map(|x| x.as_f64()).collect()).unwrap_or_default();
+            frames_of.insert(blob.clone(), on["frames"].as_f64().unwrap_or(f64::NAN));
             read.insert(blob.clone(), (onsets, pcm_of(path)?));
         }
         let (onsets, pcm) = &read[blob];
+        if let Some(n) = frames_of.get(blob) { frames.insert(blob.clone(), *n); }
         for &f in onsets {
             if f >= c.span.o && f < c.span.o + c.span.n { hits.push(hit_at(sg, c, f, pcm)); }
         }
     }
-    Ok(hits)
+    Ok((hits, frames))
 }
 
 fn hit_at(sg: &Song, c: &Clip, f: f64, pcm: &[Vec<f32>]) -> Hit { togeda_project::edit::cutting::hit_at(sg, c, f, pcm, RATE) }

@@ -22,6 +22,7 @@ import { fileURLToPath } from "node:url";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(HERE, "../../..");
+const RENDER = process.env.TOGEDA_PARITY_RENDER ?? join(HERE, "fake-render.sh"); const PICTURE = process.env.TOGEDA_PARITY_PICTURE ?? null; const HOST = process.env.TOGEDA_PARITY_HOST ?? null;
 const NODE_CLI = process.env.TOGEDA_NODE ?? join(ROOT, "web/scripts/headless/togeda.mjs");
 const RS = process.env.TOGEDA_RS ?? [join(HERE, "../../../target/release/togeda"), join(process.env.CARGO_TARGET_DIR ?? "", "release/togeda")].find((p) => existsSync(p));
 // The native tools both CLIs call. Stand-ins by default (this container can't build them); the Mac job
@@ -100,6 +101,14 @@ function wav(path, hz, secs, amp = 8000) {
 const work = mkdtempSync(join(tmpdir(), "togeda-parity-"));
 const audio = join(work, "audio");
 mkdirSync(audio);
+// gap.wav: a second of tone, a second of silence, a second of tone (Strip Silence has something to strip).
+{
+  const n = 48000 * 3, b = Buffer.alloc(44 + n * 2);
+  b.write("RIFF", 0); b.writeUInt32LE(36 + n * 2, 4); b.write("WAVEfmt ", 8); b.writeUInt32LE(16, 16); b.writeUInt16LE(1, 20); b.writeUInt16LE(1, 22);
+  b.writeUInt32LE(48000, 24); b.writeUInt32LE(96000, 28); b.writeUInt16LE(2, 32); b.writeUInt16LE(16, 34); b.write("data", 36); b.writeUInt32LE(n * 2, 40);
+  for (let i = 0; i < n; i++) if (i < 48000 || i >= 96000) b.writeInt16LE(Math.round(Math.sin((2 * Math.PI * 440 * i) / 48000) * 8000), 44 + i * 2);
+  writeFileSync(join(audio, "gap.wav"), b);
+}
 wav(join(audio, "kick.wav"), 60, 1.5); wav(join(audio, "snare.wav"), 220, 0.9); wav(join(audio, "bass.wav"), 55, 6); wav(join(audio, "pad.wav"), 330, 3.25);
 
 // Score files and a made-up lean set (one loop, one fill) for pattern, score --file and transform … feel.
@@ -118,7 +127,7 @@ const setup = [
   ["import", fixDir, join(audio, "kick.wav"), "--track", "kick", "--at", "3"], ["import", fixDir, join(audio, "kick.wav"), "--track", "kick", "--at", "3.3"],
   ["rename", fixDir, "bass", "Sub Bass"], ["mix", fixDir, "kick", "--volume", "-6", "--pan", "-0.3"], ["mix", fixDir, "main", "--volume", "-1.5"],
   ["tempo", fixDir, "17=128", "33=~90", "--sig", "9=3/4"], ["section", fixDir, "1", "Intro"], ["section", fixDir, "5", "Verse"], ["section", fixDir, "9", "Chorus"],
-  ["return", fixDir], ["return", fixDir], ["midi-track", fixDir, "Keys"], ["midi", fixDir, "Keys", "--at", "2", "--bars", "2", "--notes", '[{"pitch":"C3","at":0,"length":1},{"pitch":"E3","at":1,"length":1}]'],
+  ["import", fixDir, join(audio, "gap.wav"), "--at", "20"], ["return", fixDir], ["return", fixDir], ["midi-track", fixDir, "Keys"], ["midi", fixDir, "Keys", "--at", "2", "--bars", "2", "--notes", '[{"pitch":"C3","at":0,"length":1},{"pitch":"E3","at":1,"length":1}]'],
   ["comment", fixDir, "busier here", "--track", "kick", "--at", "2", "--to", "3"], ["comment", fixDir, "whole project note"],
   ["comment", fixDir, "keys feel stiff", "--notes", "#KEYS"],
 ];
@@ -144,7 +153,7 @@ const FIX = { kick1: clipOf("kick", 0), kick2: clipOf("kick", 1), kick3: clipOf(
 const S = (cmd, args, o = {}) => ({ cmd, args, ...o });
 const script = [
   S("help", ["help"], { subset: true }),
-  ...["info", "version", "versions", "json", "import", "track", "comments", "rename", "delete", "mix", "move", "copy", "split", "trim", "diff", "history", "tempo", "section", "new", "return", "comment", "reply", "gain", "send", "route", "group", "vca", "mix-group", "midi-track", "midi", "notes", "auto", "warp", "fade", "batch", "scene"].map((c) => S("help", ["help", c])),
+  ...["info", "version", "versions", "json", "import", "track", "comments", "rename", "delete", "mix", "move", "copy", "split", "hits", "strip", "quantize-audio", "trim", "diff", "history", "tempo", "section", "new", "return", "comment", "reply", "gain", "send", "route", "group", "vca", "mix-group", "midi-track", "midi", "notes", "auto", "warp", "fade", "batch", "scene"].map((c) => S("help", ["help", c])),
   S("help", ["help", "nosuchcommand"]),
   S("info", ["info", "{P}"]), S("info", ["info", "--json", "{P}"]), S("info", ["info", "{P}/Fixture.togeda"]),
   S("json", ["json", "{P}"]), S("json", ["json", "--json", "{P}"]),
@@ -187,6 +196,31 @@ const script = [
   S("copy", ["copy", "{P}", "#{kick1}", "--at", "12"], { write: true, cap: { copyNew: /#([A-Za-z0-9_-]{16})/ } }),
   S("copy", ["copy", "{P}", "#{kick1}", "--at", "13", "--track", "snare"], { write: true }),
   S("copy", ["copy", "{P}", "#{kick1}", "--at", "0"], { write: true }),
+  // hits, strip and quantize-audio (crates/cli/src/ops_audio.rs): the hits come from togeda-render `onsets` (RENDER: the
+  // stand-in, or a real one), the levels from the files; both CLIs get the same tool.
+  ...(() => {
+    const R = { TOGEDA_RENDER: RENDER };
+    return [
+      S("hits", ["hits", "{P}", "kick"], { env: R }), S("hits", ["hits", "{P}", "kick", "snare", "--sensitivity", "90"], { env: R }),
+      S("hits", ["hits", "{P}", "#{kick1}", "--from", "1", "--to", "1.3"], { env: R }), S("hits", ["hits", "{P}", "kick", "snare", "--lead", "kick", "--sensitivity", "0"], { env: R }),
+      S("hits", ["hits", "{P}", "kick", "snare", "--lead", "bass"], { env: R }),
+      S("hits", ["hits", "{P}"], { env: R }), S("hits", ["hits", "{P}", "#{keys}"], { env: R }), S("hits", ["hits", "{P}", "nosuch"], { env: R }),
+      S("hits", ["hits", "{P}", "kick", "--sensitivity", "x"], { env: R }), S("hits", ["hits", "{P}", "kick", "--json"], { env: R }),
+      S("strip", ["strip", "{P}", "gap", "--dry-run"], { write: true }),
+      S("strip", ["strip", "{P}", "gap"], { write: true }), S("strip", ["strip", "{P}", "pad", "--db", "-20"], { write: true }),
+      S("strip", ["strip", "{P}", "pad", "--db", "-12", "--separate"], { write: true }),
+      S("strip", ["strip", "{P}", "#{snare}", "--db", "-12", "--pre", "0", "--post", "0", "--min", "10", "--from", "2.2", "--to", "2.3"], { write: true }),
+      S("strip", ["strip", "{P}"], { write: true }), S("strip", ["strip", "{P}", "#{keys}"], { write: true }), S("strip", ["strip", "{P}", "kick", "--db", "x"], { write: true }),
+      S("strip", ["strip", "{P}", "nosuch"], { write: true }),
+      S("quantize-audio", ["quantize-audio", "{P}", "kick"], { env: R, write: true }),
+      S("quantize-audio", ["quantize-audio", "{P}", "bass", "--warp", "--grid", "1/8"], { env: R, write: true }),
+      S("quantize-audio", ["quantize-audio", "{P}", "kick", "snare", "--lead", "kick", "--grid", "1/16t", "--strength", "60", "--swing", "30", "--sensitivity", "80", "--no-fill", "--xfade", "2"], { env: R, write: true }),
+      S("quantize-audio", ["quantize-audio", "{P}", "pad", "--add", "4.3,4.4", "--remove", "4.2", "--from", "4.2", "--to", "6"], { env: R, write: true }),
+      S("quantize-audio", ["quantize-audio", "{P}"], { env: R, write: true }), S("quantize-audio", ["quantize-audio", "{P}", "Keys"], { env: R, write: true }),
+      S("quantize-audio", ["quantize-audio", "{P}", "kick", "--grid", "nope"], { env: R, write: true }), S("quantize-audio", ["quantize-audio", "{P}", "kick", "--from", "5", "--to", "2"], { env: R, write: true }),
+      S("quantize-audio", ["quantize-audio", "{P}", "kick", "--lead", "snare"], { env: R, write: true }), S("quantize-audio", ["quantize-audio", "{P}", "nosuch"], { env: R, write: true }),
+    ];
+  })(),
   S("split", ["split", "{P}", "#{bass}", "--at", "2.3"], { write: true, cap: { bassR: /#([A-Za-z0-9_-]{16})/ } }),
   S("split", ["split", "{P}", "#{bass}", "--at", "20"], { write: true }),
   S("split", ["split", "{P}", "#{kick3}"], { write: true }),

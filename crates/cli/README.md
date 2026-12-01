@@ -92,6 +92,10 @@ Writes behave as in `togeda.ts`:
   The list is sorted with an ICU-like name order (punctuation, digits, letters), close to but not the same as
   JavaScript's `localeCompare`. Not ported: `--import` (it runs `import` and `warp`).
 
+## Audio cutting (src/ops_audio.rs)
+
+`hits`, `strip` and `quantize-audio` read each clip's samples here (48 kHz WAVs; anything else through `togeda-render decode`) and the hits from `togeda-render onsets` (same lookup as `split --hits`), then cut with the project crate's `cutting`, `strip` and `quantize` (slices, or warp markers with `--warp`). Parity steps use `TOGEDA_PARITY_RENDER` (default `parity/fake-render.sh`, which now also answers `onsets` with fixed hits) and a `gap.wav` the fixture imports for Strip Silence.
+
 ## Parity
 
 `parity/run.mjs` makes a fixture with the Node CLI (tracks, audio clips, a tempo map with ramps and a 3/4 bar,
@@ -109,10 +113,7 @@ plug-in host only through `RENDER`, `PICTURE` and `HOST` in run.mjs. The manual 
 
 ## Not yet ported
 
-Needs the plug-in host or a render (out of scope here): `process`, `warm`, `listen`, `music`,
-`compare`, `match`, `ab`, `analyze`, `spectrum`, `masking`, `level`, `brief`, `strip`, `quantize-audio`, `loop`,
-`kit`, `hits`, `picture`, `similar`,
-`sounds`, `taste`, `library`, `patterns`, `conform`.
+Needs the plug-in host or a render (out of scope here): `ab`, `analyze`, `brief`, `compare`, `conform`, `kit`, `level`, `library`, `listen`, `loop`, `masking`, `match`, `music`, `patterns`, `picture`, `process`, `similar`, `sounds`, `spectrum`, `taste`, `warm`.
 
 Render commands ported (they run `togeda-render` as a subprocess, `TOGEDA_RENDER` names it): `bounce`, `heal`, `cut`,
 `normalize`, `reverse`, `consolidate`, `export --m4a`. The snapshot handed to the tool is built by `togeda-snapshot` from the
