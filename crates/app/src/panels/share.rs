@@ -127,17 +127,18 @@ impl ShareSheet {
         d.edit.project_id().map(String::from).or_else(|| (self.live)(cx).map(|l| l.project.clone())).unwrap_or_default()
     }
 
-    /// Where the project stands: signed out, only here, or online. `note`: a line for the online sheet (it just went up).
+    /// Where the project stands: signed out, only here, or online. `note`: what just happened (it went up, or its copy
+    /// couldn't open), kept whatever the answer.
     fn load(&mut self, note: Option<String>, cx: &mut Context<Self>) {
         let project = self.project(cx);
         self.run(cx, move |client, site| async move { share::standing(&client, &site, &project).await }, move |this, got, cx| match got {
-            Err(e) => this.stage = Stage::Problem(e),
-            Ok(Standing::SignedOut) => this.stage = Stage::SignedOut { waiting: false, error: None },
+            Err(e) => this.stage = Stage::Problem(note.map_or(e.clone(), |n| format!("{n} {e}"))),
+            Ok(Standing::SignedOut) => this.stage = Stage::SignedOut { waiting: false, error: note },
             Ok(Standing::Online { id, info }) => this.stage = Stage::Online { id, info, note },
             Ok(Standing::Local { locked }) => {
                 let alt = editor_core::alternatives::is_alternative(this.doc.read(cx).path());
                 let blocked = if alt { Some(share::ALT_TEXT) } else if locked { Some(share::LOCKED_TEXT) } else { None };
-                this.stage = Stage::Local(Local { blocked, ..Default::default() });
+                this.stage = Stage::Local(Local { blocked, error: note, ..Default::default() });
                 if blocked.is_none() { this.plan(cx); }
             }
         });
