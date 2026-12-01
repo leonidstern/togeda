@@ -231,6 +231,8 @@ pub fn run() -> anyhow::Result<()> {
                         }
                     })
                     .detach();
+                    // Closing the editor mid-play must not keep the Mac awake.
+                    cx.observe_release(&timeline, |_, _| macshell::mac::set_busy(false)).detach();
                 }
                 let focus = timeline.read(cx).focus.clone();
                 window.focus(&focus, cx);
