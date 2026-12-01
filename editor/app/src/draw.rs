@@ -6,6 +6,7 @@ use gpui::{
     point, px, quad, size, transparent_black, BorderStyle,
 };
 use gpui_timeline::kit::theme::{self, T_BASE, T_SM, T_XS};
+use gpui_timeline::lanes;
 use std::sync::Mutex;
 use std::time::Instant;
 
@@ -186,6 +187,7 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
             window.paint_quad(fill(rect(gx, y + 1.0, gw, TRACK_H - 2.0), Hsla { a: 0.25, ..accent }));
             outline(window, gx, y + 1.0, gw, TRACK_H - 2.0, accent);
         }
+        lanes::paint::paint(window, &ov.lanes, &lanes::Geo::new(v.x_beats, v.y_px, v.ppb, TRACK_H), (ax, ay, aw, ah)); // automation lanes over the clips
         // Playhead
         let px_ = x_of(v.playhead);
         window.paint_quad(fill(rect(px_, ay, 1.0, ah), hex(theme::FG)));
@@ -233,6 +235,7 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
                 gpui_timeline::kit::knob::paint(window, b(kp), ((pan + 1.0) / 2.0) as f32, 0.5, false);
                 text(window, cx, &gpui_timeline::mixer::values::fmt_pan(pan), kp.0 + kp.2 + 4.0, kp.1 + 4.0, T_XS, hex(theme::FG_2));
             }
+            if let Some(r) = ov.lanes.row(i) { lanes::paint::picker(window, cx, r, ox, y); } // which automation lane the track shows
             for (k, label) in ["M", "S"].iter().enumerate() {
                 let bx = ox + HEADER_W - 52.0 + 24.0 * k as f32;
                 window.paint_quad(quad(

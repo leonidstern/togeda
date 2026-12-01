@@ -29,6 +29,7 @@ anyhow = "1"
 serde_json = "1"
 unicode-segmentation = "1"
 project = { path = "../project", package = "togeda-project" }
+sync = { path = "../sync", package = "togeda-sync" }
 applink = { path = "../applink", package = "togeda-applink" }
 snapshot = { path = "../snapshot", package = "togeda-snapshot" }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"] }

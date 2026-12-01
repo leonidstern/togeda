@@ -1,0 +1,101 @@
+//! The roll's scroll and zoom (web PianoRoll: the clip with a beat on either side at first; Cmd+scroll zooms around the
+//! pointer, scroll moves through the pitches, Shift+scroll along the clip, Option+scroll changes the row height; a drag
+//! down or up on the ruler zooms, sideways scrolls). Pure, so the rules are tested.
+use super::layout::{clamp_row, KEYS};
+use project::PPQ;
+
+/// 1.28x a wheel notch, as the timeline.
+pub const ZOOM_NOTCH: f64 = 1.28;
+/// Zoom limits, px per tick: a quarter note across 3 px .. a sixteenth across 600.
+pub const MIN_PPT: f64 = 3.0 / 960.0;
+pub const MAX_PPT: f64 = 600.0 / 240.0;
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct View {
+    /// Timeline tick at the grid's left edge, px per tick; None until the first frame fits the clip.
+    pub x: Option<(f64, f64)>,
+    /// The pitch at the top row (kept as a pitch so a fold change doesn't jump).
+    pub top_p: Option<i64>,
+    /// The clip the view was fitted to.
+    pub fitted: Option<String>,
+}
+
+/// The clip with a beat on either side across a grid `w` px wide: (v0, ppt).
+pub fn fit(start: f64, end: f64, w: f32) -> (f64, f64) {
+    let v0 = (start - PPQ).max(0.0);
+    let v1 = end + PPQ;
+    (v0, (w.max(1.0) as f64 / (v1 - v0).max(PPQ)).clamp(MIN_PPT, MAX_PPT))
+}
+
+/// The pitch at the top that centers the notes (or C3 up an octave for an empty clip) with `rows` rows showing.
+pub fn top_pitch(pitches: &[i64], rows: usize) -> i64 {
+    let (lo, hi) = match (pitches.iter().min(), pitches.iter().max()) { (Some(a), Some(b)) => (*a, *b), _ => (60, 72) };
+    (((lo + hi) as f64 / 2.0 + rows as f64 / 2.0).round() as i64).clamp(rows as i64 - 1, 127)
+}
+
+/// Index of the first row at or under `top_p`, kept so the view stays full.
+pub fn top_index(list: &[u8], top_p: i64, rows: usize) -> usize {
+    let i = list.iter().position(|p| (*p as i64) <= top_p).unwrap_or(list.len().saturating_sub(1));
+    i.min(list.len().saturating_sub(rows))
+}
+
+/// Zooms the time axis by `factor` keeping the tick under px `x` where it is.
+pub fn zoom_at(v0: f64, ppt: f64, x: f32, factor: f64) -> (f64, f64) {
+    let at = v0 + (x - KEYS) as f64 / ppt;
+    let ppt2 = (ppt * factor).clamp(MIN_PPT, MAX_PPT);
+    ((at - (x - KEYS) as f64 / ppt2).max(0.0), ppt2)
+}
+
+/// The wheel with Option held: a row height one px a notch-ish step taller or shorter.
+pub fn row_after(row: f32, dy: f32) -> f32 { clamp_row(row - dy / 20.0) }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fits_the_clip_with_a_beat_each_side() {
+        let (v0, ppt) = fit(3840.0, 7680.0, 480.0);
+        assert_eq!(v0, 3840.0 - 960.0);
+        assert!((ppt - 480.0 / (3840.0 + 1920.0)).abs() < 1e-9);
+        assert_eq!(fit(0.0, 960.0, 100.0).0, 0.0, "never before 0");
+    }
+
+    #[test]
+    fn centers_the_notes() {
+        assert_eq!(top_pitch(&[60, 72], 20), 76);
+        assert_eq!(top_pitch(&[], 20), 76, "an empty clip: C3 up an octave");
+        assert_eq!(top_pitch(&[127], 20), 127);
+        assert_eq!(top_pitch(&[0], 20), 19, "the lowest rows keep the view full");
+    }
+
+    #[test]
+    fn the_top_row_keeps_the_view_full() {
+        let all: Vec<u8> = (0..=127u8).rev().collect();
+        assert_eq!(top_index(&all, 127, 20), 0);
+        assert_eq!(top_index(&all, 100, 20), 27);
+        assert_eq!(top_index(&all, 5, 20), 108, "at most len - rows");
+        let folded = vec![72u8, 67, 64, 60];
+        assert_eq!(top_index(&folded, 66, 3), 1);
+        assert_eq!(top_index(&folded, 10, 3), 1);
+    }
+
+    #[test]
+    fn zoom_keeps_the_pointer_tick() {
+        let (v0, ppt) = (1000.0, 0.1);
+        let x = KEYS + 100.0;
+        let at = v0 + 100.0 / ppt;
+        let (n0, np) = zoom_at(v0, ppt, x, ZOOM_NOTCH);
+        assert!((n0 + 100.0 / np - at).abs() < 1e-6);
+        assert!(np > ppt);
+        assert_eq!(zoom_at(v0, MAX_PPT, x, 10.0).1, MAX_PPT);
+        assert_eq!(zoom_at(0.0, MIN_PPT, x, 0.1).1, MIN_PPT);
+    }
+
+    #[test]
+    fn option_scroll_changes_rows() {
+        assert_eq!(row_after(10.0, -40.0), 12.0);
+        assert_eq!(row_after(10.0, 400.0), 6.0);
+        assert_eq!(row_after(23.0, -400.0), 24.0);
+    }
+}
