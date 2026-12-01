@@ -121,7 +121,9 @@ fn heartbeat(dir: &Path) -> Option<serde_json::Value> { serde_json::from_str(&fs
 pub enum Ask { Flush, Ask(String), Song(Vec<u8>) }
 /// `askWindow`: puts the ask in the inbox and waits up to `wait_ms` for `<id>.done`; None when nothing answered
 /// (or the window closed meanwhile).
-pub fn ask_window(dir: &Path, ask: &Ask, wait_ms: u64) -> Result<Option<String>> {
+pub fn ask_window(dir: &Path, ask: &Ask, wait_ms: u64) -> Result<Option<String>> { Ok(ask_window_full(dir, ask, wait_ms)?.text()) }
+/// The same, telling an ask nobody answered from one the window picked up and didn't answer.
+pub fn ask_window_full(dir: &Path, ask: &Ask, wait_ms: u64) -> Result<togeda_project::inbox::Answer> {
     let id = uuid().replace('-', "");
     let (ext, bytes): (&str, &[u8]) = match ask { Ask::Flush => ("flush", b""), Ask::Ask(t) => ("ask", t.as_bytes()), Ask::Song(b) => ("togeda", b) };
     togeda_project::inbox::ask(dir, &id, ext, bytes, wait_ms, || window_has(dir))
@@ -252,9 +254,14 @@ pub fn save(o: &mut Open) -> Result<()> {
     if !in_backups && window_has(&o.own) {
         let bytes = fs::read(&tmp);
         let _ = fs::remove_file(&tmp);
-        let answer = ask_window(&o.own, &Ask::Song(bytes?), 60_000)?;
-        if answer.as_deref() == Some("ok") { o.read = Some(stamp(&o.file)); return Ok(()); }
-        bail!(match answer { None => "Togeda has this project open and didn't take the edit (waited 60 s): nothing was saved".to_string(), Some(a) => format!("Togeda has this project open and didn't take the edit: {a}") });
+        use togeda_project::inbox::Answer;
+        match ask_window_full(&o.own, &Ask::Song(bytes?), 60_000)? {
+            Answer::Said(a) if a == "ok" => { o.read = Some(stamp(&o.file)); return Ok(()); }
+            Answer::Said(a) => bail!("Togeda has this project open and didn't take the edit: {a}"),
+            Answer::None { taken: false } => bail!("Togeda has this project open and didn't take the edit (waited 60 s): nothing was saved"),
+            // The window picked the edit up and never answered: it may still bring it in, so don't say either way.
+            Answer::None { taken: true } => bail!("Togeda has this project open and took the edit but didn't answer (waited 60 s): check the project before running this again"),
+        }
     }
     fs::rename(&tmp, &o.file)?;
     o.read = Some(stamp(&o.file));

@@ -5,23 +5,32 @@ use anyhow::Result;
 use std::{fs, path::Path, time::Duration};
 
 /// Puts `bytes` in the inbox as `<id>.<ext>` and waits up to `wait_ms` for `<id>.done`: its text, or None when nothing
-/// answered in time or `alive` said the window is gone (the ask is taken back).
-pub fn ask(dir: &Path, id: &str, ext: &str, bytes: &[u8], wait_ms: u64, alive: impl Fn() -> bool) -> Result<Option<String>> {
+/// answered in time or `alive` said the window is gone; then the ask is taken back, and `taken` says whether the
+/// window had already picked it up (so its outcome is unknown).
+pub fn ask(dir: &Path, id: &str, ext: &str, bytes: &[u8], wait_ms: u64, alive: impl Fn() -> bool) -> Result<Answer> {
     let b = dir.join(".togeda-inbox");
     fs::create_dir_all(&b)?;
     let (file, done, tmp) = (b.join(format!("{id}.{ext}")), b.join(format!("{id}.done")), b.join(format!("{id}.part")));
     fs::write(&tmp, bytes)?;
     fs::rename(&tmp, &file)?;
+    let read = || -> Result<Option<String>> {
+        if !done.exists() { return Ok(None); }
+        let a = String::from_utf8_lossy(&fs::read(&done)?).into_owned();
+        let _ = fs::remove_file(&done);
+        Ok(Some(a))
+    };
     let until = std::time::Instant::now() + Duration::from_millis(wait_ms);
     while std::time::Instant::now() < until {
-        if done.exists() {
-            let a = String::from_utf8_lossy(&fs::read(&done)?).into_owned();
-            let _ = fs::remove_file(&done);
-            return Ok(Some(a));
-        }
+        if let Some(a) = read()? { return Ok(Answer::Said(a)); }
         if !alive() { break; } // the window closed meanwhile
         std::thread::sleep(Duration::from_millis(40));
     }
-    let _ = fs::remove_file(&file);
-    Ok(None)
+    if let Some(a) = read()? { return Ok(Answer::Said(a)); } // answered during the last wait
+    Ok(Answer::None { taken: fs::remove_file(&file).is_err() })
+}
+
+/// What the window said, or that it said nothing (`taken`: it had picked the ask up, so it may still act on it).
+pub enum Answer { Said(String), None { taken: bool } }
+impl Answer {
+    pub fn text(self) -> Option<String> { match self { Answer::Said(a) => Some(a), Answer::None { .. } => None } }
 }

@@ -28,24 +28,26 @@ const answer = (ask) => {
   if (ask.op === "show") return JSON.stringify({ shown: { from: ask.from, to: ask.to ?? ask.from, track: JSON.stringify(ask) }, playing: ask.play });
   return "unknown ask";
 };
+// An answer appears whole: written beside, then moved in (a reader never sees half of it).
+const done = (id, text) => { const t = join(box, `${id}.done.tmp`); writeFileSync(t, text); renameSync(t, join(box, `${id}.done`)); };
 setInterval(() => {
   if (mode === "quiet") return;
   for (const n of readdirSync(box)) {
     const f = join(box, n), id = n.replace(/\.[^.]+$/, "");
-    if (n.endsWith(".flush")) { rmSync(f, { force: true }); writeFileSync(join(box, `${id}.done`), "ok"); }
+    if (n.endsWith(".flush")) { rmSync(f, { force: true }); done(id, "ok"); }
     else if (n.endsWith(".togeda") && existsSync(f)) {
       const bytes = readFileSync(f);
       rmSync(f, { force: true });
-      if (mode === "text") { writeFileSync(join(box, `${id}.done`), "no such bars here"); continue; }
+      if (mode === "text") { done(id, "no such bars here"); continue; }
       const own = `${basename(dir)}.togeda`, all = readdirSync(dir).filter((x) => x.endsWith(".togeda") && !x.startsWith(".")).sort();
       const target = join(dir, all.includes(own) ? own : all[0]);
       writeFileSync(`${target}.win`, bytes); renameSync(`${target}.win`, target);
-      writeFileSync(join(box, `${id}.done`), "ok");
+      done(id, "ok");
     }
     else if (n.endsWith(".ask") && existsSync(f)) {
       const ask = JSON.parse(readFileSync(f, "utf8"));
       rmSync(f, { force: true });
-      writeFileSync(join(box, `${id}.done`), answer(ask));
+      done(id, answer(ask));
     }
   }
 }, 15);
