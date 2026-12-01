@@ -99,9 +99,18 @@ actions!(
         SaveAsNewProject,
         /// File › Show in Finder: the project's folder in Music › Togeda.
         ShowInFinder,
-        /// File › Close Window (Cmd+W; the old app's tabs took Cmd+W and Cmd+Shift+W): the save question, then the window
+        /// File › Close Window (Cmd+Shift+W; Cmd+W closes a tab): the save question, then the window
         /// closes and Togeda keeps running; Window › Togeda (Cmd+0) opens it again.
         CloseWindow,
+        /// File › Close Tab (Cmd+W): the project's tab closes; the last tab closes the window.
+        CloseTab,
+        /// File › Reopen Closed Tab (Cmd+Shift+T): the project closed last, in a tab again.
+        ReopenClosedTab,
+        /// Control+Tab and Control+Shift+Tab: the next and the previous project tab.
+        NextTab,
+        PreviousTab,
+        /// Cmd+1 to Cmd+8: that project tab (bound beside the table, not in the menus).
+        ShowTab1, ShowTab2, ShowTab3, ShowTab4, ShowTab5, ShowTab6, ShowTab7, ShowTab8,
         /// File › Alternatives…: Main and the project's alternatives; one picked opens, at the same spot.
         Alternatives,
         /// File › New Alternative…: the project as it is now, as an alternative inside its folder (Logic's Project Alternatives).
@@ -262,7 +271,11 @@ pub static COMMANDS: &[Command] = &[
     Command { name: "Import Tracks…", menu: "File", place: Place::Editor, keys: same(&["alt-shift-i"]), action: || Box::new(ImportTracks), line: false },
     Command { name: "Save as New Project…", menu: "File", place: Place::Editor, keys: same(&[]), action: || Box::new(SaveAsNewProject), line: false },
     Command { name: "Show in Finder", menu: "File", place: Place::Editor, keys: same(&[]), action: || Box::new(ShowInFinder), line: false },
-    Command { name: "Close Window", menu: "File", place: Place::Editor, keys: same(&["cmd-w"]), action: || Box::new(CloseWindow), line: true },
+    Command { name: "Close Tab", menu: "File", place: Place::Editor, keys: same(&["cmd-w"]), action: || Box::new(CloseTab), line: true },
+    Command { name: "Close Window", menu: "File", place: Place::Editor, keys: same(&["cmd-shift-w"]), action: || Box::new(CloseWindow), line: false },
+    Command { name: "Reopen Closed Tab", menu: "File", place: Place::Editor, keys: same(&["cmd-shift-t"]), action: || Box::new(ReopenClosedTab), line: false },
+    Command { name: "Next Tab", menu: "View", place: Place::Editor, keys: same(&["ctrl-tab"]), action: || Box::new(NextTab), line: true },
+    Command { name: "Previous Tab", menu: "View", place: Place::Editor, keys: same(&["ctrl-shift-tab"]), action: || Box::new(PreviousTab), line: false },
     // Alternatives (no key in any set, as the web's File › Alternatives).
     Command { name: "Alternatives…", menu: "File", place: Place::Editor, keys: same(&[]), action: || Box::new(Alternatives), line: true },
     Command { name: "New Alternative…", menu: "File", place: Place::Editor, keys: same(&[]), action: || Box::new(NewAlternative), line: false },
@@ -432,6 +445,9 @@ pub fn bindings(set: KeySet, cx: &App) -> Vec<KeyBinding> {
 /// Once at start (after `kit::init`): binds this person's key set.
 pub fn init(cx: &mut App) {
     let mut keys = bindings(KeySet::saved(), cx);
+    // Cmd+1 to Cmd+8 pick a project tab, in every key set.
+    macro_rules! tab_keys { ($($k:literal => $a:ident),*) => {$( keys.push(KeyBinding::new(concat!("cmd-", $k), $a, None)); )*}; }
+    tab_keys!("1" => ShowTab1, "2" => ShowTab2, "3" => ShowTab3, "4" => ShowTab4, "5" => ShowTab5, "6" => ShowTab6, "7" => ShowTab7, "8" => ShowTab8);
     keys.push(KeyBinding::new("cmd-,", AppSettings, None)); // the Mac's own key in every key set, not in the table
     cx.bind_keys(keys);
 }

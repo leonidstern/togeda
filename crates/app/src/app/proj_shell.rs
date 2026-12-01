@@ -1,0 +1,134 @@
+//! One project's window content: its document, timeline and shell. The first project and every tab make theirs here.
+use super::*;
+
+/// What a project is made from: the made-up or opened data, the document of a real project and the link to the engine.
+pub(super) struct ProjectIn {
+    pub spec: String,
+    pub data: Arc<Data>,
+    pub doc: Option<Doc>,
+    pub shared: Arc<Shared>,
+    pub bench: bool,
+    pub seconds: Option<f64>,
+    pub autoplay: bool,
+}
+
+/// The shell of one project (its panels, timeline and document), focused on the timeline.
+pub(super) fn make_project(p: ProjectIn, window: &mut Window, cx: &mut App) -> Entity<Shell> {
+    let ProjectIn { spec, data, doc, shared, bench, seconds, autoplay } = p;
+    let doc = doc.map(|d| cx.new(|_| d));
+    if let Some(d) = &doc {
+        crate::agents::attach(d, cx, |m| eprintln!("agents: {m}"));
+    }
+    let mix = cx.new(|_| Mix::new());
+    let side = doc.clone().map(|d| cx.new(|cx| SidePanel::new(d, SideKind::Comments, cx)));
+    let timeline = cx.new(|cx| {
+        let lanes = cx.new(|_| Lanes::default());
+        let mut subs: Vec<Subscription> = doc
+            .iter()
+            .map(|d| {
+                cx.subscribe(d, |this: &mut Timeline, _, ev: &DocEvent, cx| match ev {
+                    DocEvent::Changed => this.refresh(cx),
+                    DocEvent::Show { tick } => {
+                        this.show(tick / project::PPQ);
+                        cx.notify();
+                    }
+                    DocEvent::OpenPin(id) => this.open_pin(id, cx),
+                    DocEvent::Selected(_) | DocEvent::ClipsSelected => this.sync_menus(cx),
+                    DocEvent::Compose => {}
+                })
+            })
+            .collect();
+        subs.push(cx.observe(&lanes, |_, _, cx| cx.notify()));
+        Timeline {
+            view: View { x_beats: 0.0, y_px: 0.0, ppb: 12.0, playhead: 0.0, launch_w: 0.0, band_h: 0.0 },
+            bench: bench.then(|| bench::Bench::new(spec.clone())),
+            quit_at: seconds.map(|s| Instant::now() + Duration::from_secs_f64(s)),
+            shared,
+            focus: cx.focus_handle(),
+            stopped_at: 0.0,
+            want_playing: false,
+            autoplay,
+            doc: doc.clone(),
+            sel: Default::default(),
+            behind: Default::default(),
+            drag: None,
+            data,
+            area: Rc::new(Cell::new((0.0, TOOLBAR_H, 0.0, 0.0))),
+            chrome_move: Rc::default(),
+            in_shell: false,
+            _subs: subs,
+            mix: {
+                cx.subscribe(&mix, Timeline::on_mix).detach();
+                mix.clone()
+            },
+            patch: Default::default(),
+            knob: None,
+            launcher_on: crate::prefs::get_bool("launcher").unwrap_or(false),
+            tb: Default::default(),
+            picture: None,
+            picture_on: false,
+            picture_path: None,
+            picture_sub: None,
+            picture_song: (0, 0),
+            pop_check: 0,
+            pop_at: None,
+            launch_first: 0,
+            launch_drag: None,
+            range_drag: None,
+            takes_shown: HashSet::new(),
+            lane_sel: None,
+            lane_drag: None,
+            rec: None,
+            rec_busy: false,
+            midi_rec: None,
+            midi_thru: None,
+            strip: None,
+            quant: None,
+            process: None,
+            ask: None,
+            float: Default::default(),
+            pins: vec![],
+            pin_open: None,
+            pointer: None,
+            clipboard: Default::default(),
+            play_from: None,
+            ctx_menu: None,
+            hover_clip: None,
+            looped: Default::default(),
+            loop_drag: None,
+            sec_drag: None,
+            naming: None,
+            head_naming: None,
+            pills: Default::default(),
+            overview_on: crate::prefs::get_bool("overview").unwrap_or(true),
+            ov_drag: None,
+            ov_held: None,
+            ov_strip: Default::default(), tempo_choice: crate::prefs::get_bool("tempoTrack"), tempo_sel: None, tempo_drag: None, tempo_hover: None, plan: Default::default(),
+            lanes,
+        }
+    });
+    timeline.update(cx, |t, cx| { t.load_loop(cx); t.refresh_pins(cx); t.watch_plugin_windows(cx); });
+    // Opened from another alternative of the project: the same spot (editor_core::alternatives::Spot).
+    let spot = doc.as_ref().and_then(|d| editor_core::alternatives::Spot::take(&d.read(cx).edit.path));
+    if let Some(s) = &spot { timeline.update(cx, |t, cx| t.apply_spot(s, cx)); }
+    // Playing or recording keeps the Mac awake; idle Togeda lets it sleep (exports join when the editor has them).
+    #[cfg(feature = "native")]
+    {
+        let was = std::cell::Cell::new(false);
+        cx.observe(&timeline, move |t, cx| {
+            let t = t.read(cx);
+            let busy = t.want_playing || t.rec.is_some();
+            if was.replace(busy) != busy {
+                macshell::mac::set_busy(busy);
+            }
+        })
+        .detach();
+        // Closing the editor mid-play must not keep the Mac awake.
+        cx.observe_release(&timeline, |_, _| macshell::mac::set_busy(false)).detach();
+    }
+    let focus = timeline.read(cx).focus.clone();
+    window.focus(&focus, cx);
+    let shell = cx.new(|cx| Shell::new(timeline, doc, side, mix, cx));
+    if let Some(from) = spot.and_then(|s| s.bring_from) { shell.update(cx, |s, cx| s.resume_alt(Some(from), window, cx)); }
+    shell
+}
