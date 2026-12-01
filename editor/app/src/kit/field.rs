@@ -40,6 +40,8 @@ pub struct TextField {
     focus_handle: FocusHandle,
     pub content: SharedString,
     pub placeholder: SharedString,
+    /// A glyph before the text (the search field's magnifier).
+    pub lead: Option<SharedString>,
     selected_range: Range<usize>,
     selection_reversed: bool,
     marked_range: Option<Range<usize>>,
@@ -643,6 +645,7 @@ impl TextField {
             focus_handle: cx.focus_handle(),
             content: "".into(),
             placeholder: placeholder.into(),
+            lead: None,
             selected_range: 0..0,
             selection_reversed: false,
             marked_range: None,
@@ -732,6 +735,7 @@ impl Render for TextField {
             .text_color(theme::c(theme::TEXT))
             .text_size(px(theme::T_BASE))
             .line_height(px(18.))
+            .when_some(self.lead.clone(), |d, g| d.gap(px(6.)).child(div().flex_none().text_color(theme::c(theme::TEXT3)).child(g)))
             .child(TextElement { input: cx.entity() })
     }
 }

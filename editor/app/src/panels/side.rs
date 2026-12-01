@@ -105,7 +105,7 @@ pub struct SidePanel {
 
 impl SidePanel {
     pub fn new(doc: Entity<Doc>, kind: Kind, cx: &mut Context<Self>) -> Self {
-        let field = cx.new(|cx| TextField::new("Comment on the whole project", cx));
+        let field = cx.new(|cx| TextField::new("Message the project…", cx));
         let subs = vec![
             cx.observe(&doc, |_, _, cx| cx.notify()),
             cx.subscribe(&field, |this: &mut Self, _, ev: &FieldEvent, cx| {

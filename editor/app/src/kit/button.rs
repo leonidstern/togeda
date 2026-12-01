@@ -16,17 +16,20 @@ pub struct Push {
     small: bool,
     disabled: bool,
     full: bool,
+    text: bool,
     on_click: Option<OnClick>,
 }
 
 impl Push {
     pub fn new(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Self {
-        Push { id: id.into(), label: label.into(), tone: Tone::Plain, small: false, disabled: false, full: false, on_click: None }
+        Push { id: id.into(), label: label.into(), tone: Tone::Plain, small: false, disabled: false, full: false, text: false, on_click: None }
     }
     pub fn tone(mut self, t: Tone) -> Self { self.tone = t; self }
     /// h-ctl-sm (22 px) instead of h-ctl.
     pub fn small(mut self) -> Self { self.small = true; self }
     pub fn disabled(mut self, d: bool) -> Self { self.disabled = d; self }
+    /// Just its word, no fill (the web's text buttons: All, None, Selected Tracks over a list).
+    pub fn text(mut self) -> Self { self.text = true; self }
     /// Takes the row's width.
     pub fn full(mut self) -> Self { self.full = true; self }
     pub fn on_click(mut self, f: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static) -> Self {
@@ -47,6 +50,13 @@ impl RenderOnce for Push {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
         let (bg, fg) = tone_colors(self.tone);
         let h = if self.small { theme::H_CTL_SM } else { theme::H_CTL };
+        if self.text {
+            let el = div().id(self.id).flex().flex_none().items_center().px(px(4.)).rounded(px(theme::R2))
+                .text_size(px(theme::T_XS)).text_color(theme::c(if self.disabled { theme::TEXT3 } else { theme::TEXT }))
+                .child(self.label);
+            if self.disabled { return el; }
+            return el.hover(|s| s.bg(theme::ca(theme::WHITE, 0.06))).when_some(self.on_click, |d, f| d.on_click(move |e, w, cx| f(e, w, cx)));
+        }
         let el = div()
             .id(self.id)
             .flex()
