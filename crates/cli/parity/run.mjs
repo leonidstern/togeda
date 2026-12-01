@@ -516,6 +516,17 @@ const script = [
       S("icon", ["mix", "{P}", "snare", "--volume", "-8", "--icon", "{A}/icon.svg", "--alt", D, "--agent", "AltIcon"], { write: true, after: alt(D), dump: [["{P}", "--alt", D]] }),
     ];
   })(),
+  // a write while the window has the project open is handed to it (.togeda-inbox/<id>.togeda), which writes the file
+  S("handoff", ["mix", "{P}", "snare", "--volume", "-1.5"], { write: true, window: "ok" }),
+  S("handoff", ["mix", "{P}", "snare", "--volume", "-2.5", "--json"], { write: true, window: "ok" }),
+  S("handoff", ["batch", "{P}", "--lines", "mix snare --pan 0.3\\ntrack Handoff"], { write: true, window: "ok" }),
+  S("handoff", ["mix", "{P}", "snare", "--volume", "-3.5", "--dry-run"], { write: true, dry: true, window: "ok" }),
+  S("handoff", ["mix", "{P}", "snare", "--volume", "-4.5"], { write: true, window: "dirty" }),
+  S("handoff", ["mix", "{P}", "snare", "--volume", "-5.5"], { write: true, window: "text" }),
+  S("handoff", ["mix", "{P}", "snare", "--volume", "-5.5", "--json"], { write: true, window: "text" }),
+  S("handoff", ["mix", "{P}", "snare", "--volume", "-6.5"], { write: true, window: "old" }),
+  S("handoff", ["info", "{P}"], { window: "ok" }),
+  S("handoff", ["mix", "{P}", "snare", "--volume", "-7.5"], { write: true, window: "quiet" }),
   // errors
   S("errors", ["info", "{P}/nosuch"]), S("errors", ["info", "{P}/nosuch", "--json"]), S("errors", ["frobnicate", "{P}"]), S("errors", ["info"]), S("errors", ["move", "{P}"]),
 ];

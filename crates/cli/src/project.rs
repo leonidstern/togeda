@@ -110,33 +110,21 @@ pub fn window_state(dir: &Path) -> Option<WinState> {
     Some(match v["inbox"].as_bool() { Some(false) => WinState::Old, Some(true) => WinState::Inbox, None => PROBED.lock().ok().and_then(|p| p.iter().find(|x| x.0 == dir).map(|x| x.1)).unwrap_or(WinState::Inbox) })
 }
 /// The Togeda window has the project open and takes asks (`TOGEDA_NO_WINDOW=1` says it doesn't).
-/// TODO(window sync): togeda.ts also hands its edits to the window (`.togeda-inbox/<id>.togeda`) and lets the window
-/// write the file; `save` refuses rather than write under it until that is ported.
 pub fn window_has(own: &Path) -> bool {
     if std::env::var("TOGEDA_NO_WINDOW").is_ok_and(|v| !v.is_empty()) { return false; }
     window_state(own) == Some(WinState::Inbox)
 }
 fn heartbeat(dir: &Path) -> Option<serde_json::Value> { serde_json::from_str(&fs::read_to_string(dir.join(".togeda-window")).ok()?).ok() }
 
-/// What a run hands the window through `.togeda-inbox/`: a flush (write the song now) or a question.
-pub enum Ask { Flush, Ask(String) }
+/// What a run hands the window through `.togeda-inbox/`: a flush (write the song now), a question, or the project's
+/// new file (the window brings the edits in and writes it).
+pub enum Ask { Flush, Ask(String), Song(Vec<u8>) }
 /// `askWindow`: puts the ask in the inbox and waits up to `wait_ms` for `<id>.done`; None when nothing answered
 /// (or the window closed meanwhile).
 pub fn ask_window(dir: &Path, ask: &Ask, wait_ms: u64) -> Result<Option<String>> {
-    let b = dir.join(".togeda-inbox");
-    fs::create_dir_all(&b)?;
     let id = uuid().replace('-', "");
-    let (file, done, tmp) = (b.join(format!("{id}.{}", if matches!(ask, Ask::Flush) { "flush" } else { "ask" })), b.join(format!("{id}.done")), b.join(format!("{id}.part")));
-    fs::write(&tmp, match ask { Ask::Flush => "", Ask::Ask(t) => t })?;
-    fs::rename(&tmp, &file)?;
-    let until = now_ms() + wait_ms as f64;
-    while now_ms() < until {
-        if done.exists() { let a = fs::read_to_string(&done)?; let _ = fs::remove_file(&done); return Ok(Some(a)); }
-        if !window_has(dir) { break; } // the window closed meanwhile
-        std::thread::sleep(Duration::from_millis(40));
-    }
-    let _ = fs::remove_file(&file);
-    Ok(None)
+    let (ext, bytes): (&str, &[u8]) = match ask { Ask::Flush => ("flush", b""), Ask::Ask(t) => ("ask", t.as_bytes()), Ask::Song(b) => ("togeda", b) };
+    togeda_project::inbox::ask(dir, &id, ext, bytes, wait_ms, || window_has(dir))
 }
 /// `freshen`: the window writes the song now when it has it open, so this run reads the person's latest; and says
 /// once, loudly, when its page is too old to.
@@ -258,11 +246,16 @@ pub fn save(o: &mut Open) -> Result<()> {
         }
     }
     let in_backups = o.file.parent().is_some_and(|p| matches!(basename(p).as_str(), "Backups" | "Agents"));
-    if !in_backups && window_has(&o.own) {
-        bail!("Togeda has this project open, and handing it the edit through its inbox isn't ported to the Rust CLI yet: close the project in Togeda, or set TOGEDA_NO_WINDOW=1 to write the file anyway; nothing was saved");
-    }
     let tmp = PathBuf::from(format!("{}.{}.part", o.file.display(), std::process::id()));
     o.ed.save(&tmp, Some(&o.project), &o.name, now_ms(), o.plugins.clone(), o.versions.clone())?;
+    // The window has the project open: it brings the edits in and writes the file (one writer).
+    if !in_backups && window_has(&o.own) {
+        let bytes = fs::read(&tmp);
+        let _ = fs::remove_file(&tmp);
+        let answer = ask_window(&o.own, &Ask::Song(bytes?), 60_000)?;
+        if answer.as_deref() == Some("ok") { o.read = Some(stamp(&o.file)); return Ok(()); }
+        bail!(match answer { None => "Togeda has this project open and didn't take the edit (waited 60 s): nothing was saved".to_string(), Some(a) => format!("Togeda has this project open and didn't take the edit: {a}") });
+    }
     fs::rename(&tmp, &o.file)?;
     o.read = Some(stamp(&o.file));
     Ok(())
