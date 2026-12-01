@@ -450,44 +450,79 @@ std::string earOf(const std::vector<float>& mono, const float* chL, const float*
     // high band's flatness (noise over 4 kHz: hiss and grit).
     std::vector<float> cen(nF), harsh(nF), dens(nF), hiFlat(nF), voice(nF), mud(nF);
     {
-        std::vector<double> w(M), re(M), im(M), prev(M / 2, -10.0);
+        std::vector<double> w(M);
         for (size_t i = 0; i < M; ++i) w[i] = 0.5 - 0.5 * std::cos(2 * M_PI * double(i) / double(M - 1));
         // A floor 50 dB under the song's average bin (Parseval: about 0.75 M times the mean square): the log rises of
         // near-silent bins aren't hits, or a quiet break would be as busy as a drop.
         double ms = 0;
         for (long long i = 0; i < frames; ++i) ms += double(mono[size_t(i)]) * mono[size_t(i)] / double(frames);
         const double floor = std::max(1e-10, 1e-5 * 0.75 * double(M) * ms);
-        std::fill(prev.begin(), prev.end(), std::log10(floor));
-        for (size_t f = 0; f < nF; ++f) {
-            for (size_t i = 0; i < M; ++i) re[i] = mono[f * HM + i] * w[i], im[i] = 0;
-            fft(re, im);
-            std::array<double, 3> p{}, d{};
-            double lsum = 0, asum = 0, n = 0, cw = 0, cs = 0, h25 = 0, m25 = 0, qmax = 0, hl = 0, ha = 0, hn = 0, vw = 0, vs = 0;
-            for (size_t k = 1; k < M / 2; ++k) { const double hz = double(k) * kRate / double(M); if (hz >= 100 && hz < 8000) qmax = std::max(qmax, re[k] * re[k] + im[k] * im[k]); }
-            size_t dn = 0, dall = 0;
-            for (size_t k = 1; k < M / 2; ++k) {
-                const double hz = double(k) * kRate / double(M), q = re[k] * re[k] + im[k] * im[k], lg = std::log10(q + floor);
-                if (hz >= 100 && hz < 16000) cw += hz * q, cs += q;
-                if (hz >= 2000 && hz < 5000) h25 += q;
-                if (hz >= 200 && hz < 500) m25 += q;
-                if (hz >= 100 && hz < 8000) { dall++; if (q > qmax * 1e-4) dn++; }
-                if (hz >= 4000 && hz < 16000) hl += std::log(q + 1e-12), ha += q, hn += 1;
-                if (hz >= 150 && hz < 4000) vw += hz * q, vs += q;
-                if (hz >= 30 && hz < 16000) {
-                    const int b = hz < 150 ? 0 : hz < 4000 ? 1 : 2;
-                    p[size_t(b)] += q;
-                    if (lg - prev[k] > 0) d[size_t(b)] += lg - prev[k];
-                }
-                if (hz >= 100 && hz < 10000) lsum += std::log(q + 1e-12), asum += q, n += 1;
-                prev[k] = lg;
-            }
-            for (int b = 0; b < 3; ++b) pw[f][size_t(b)] = float(p[size_t(b)]), fx[f][size_t(b)] = float(d[size_t(b)]);
-            total[f] = float(d[0] + d[1] + d[2]);
-            flat[f] = asum > 1e-9 && n ? float(std::exp(lsum / n) / (asum / n)) : 0.f;
-            mud[f] = cs > 0 ? float(m25 / cs) : 0.f;
-            cen[f] = cs > 0 ? float(cw / cs) : 0.f, harsh[f] = cs > 0 ? float(h25 / cs) : 0.f, dens[f] = dall ? float(double(dn) / double(dall)) : 0.f;
-            hiFlat[f] = ha > 1e-12 && hn ? float(std::exp(hl / hn) / (ha / hn)) : 0.f, voice[f] = vs > 0 ? float(vw / vs) : 0.f;
+        // Which bins fall in which band, worked out once with the same comparisons on each bin's Hz.
+        enum : unsigned { kCen = 1, kHarsh = 2, kMud = 4, kDens = 8, kHi = 16, kVoice = 32, kFlux = 64, kFlat = 128 };
+        struct Bin { double hz; unsigned in; int band; };
+        std::vector<Bin> bin(M / 2);
+        for (size_t k = 1; k < M / 2; ++k) {
+            const double hz = double(k) * kRate / double(M);
+            unsigned in = 0;
+            if (hz >= 100 && hz < 16000) in |= kCen;
+            if (hz >= 2000 && hz < 5000) in |= kHarsh;
+            if (hz >= 200 && hz < 500) in |= kMud;
+            if (hz >= 100 && hz < 8000) in |= kDens;
+            if (hz >= 4000 && hz < 16000) in |= kHi;
+            if (hz >= 150 && hz < 4000) in |= kVoice;
+            if (hz >= 30 && hz < 16000) in |= kFlux;
+            if (hz >= 100 && hz < 10000) in |= kFlat;
+            bin[k] = {hz, in, hz < 150 ? 0 : hz < 4000 ? 1 : 2};
         }
+        // The only thing a frame takes from the one before is each bin's log (prev), so frames go in chunks on all
+        // cores: a chunk first works out the frame before it, to seed prev, and stores nothing for it.
+        constexpr size_t kChunk = 128;
+        const size_t nChunks = (nF + kChunk - 1) / kChunk;
+        parallelFor(nChunks, [&](size_t ci) {
+            std::vector<double> re(M), im(M), prev(M / 2, std::log10(floor));
+            const auto spectrum = [&](size_t f) {
+                for (size_t i = 0; i < M; ++i) re[i] = mono[f * HM + i] * w[i], im[i] = 0;
+                fft(re, im);
+            };
+            const size_t f0 = ci * kChunk, f1 = std::min(nF, f0 + kChunk);
+            if (f0 > 0) {
+                spectrum(f0 - 1);
+                for (size_t k = 1; k < M / 2; ++k) if (bin[k].in & kFlux) prev[k] = std::log10(re[k] * re[k] + im[k] * im[k] + floor);
+            }
+            for (size_t f = f0; f < f1; ++f) {
+                spectrum(f);
+                std::array<double, 3> p{}, d{};
+                double lsum = 0, asum = 0, n = 0, cw = 0, cs = 0, h25 = 0, m25 = 0, qmax = 0, hl = 0, ha = 0, hn = 0, vw = 0, vs = 0;
+                for (size_t k = 1; k < M / 2; ++k) if (bin[k].in & kDens) qmax = std::max(qmax, re[k] * re[k] + im[k] * im[k]);
+                size_t dn = 0, dall = 0;
+                for (size_t k = 1; k < M / 2; ++k) {
+                    const unsigned in = bin[k].in;
+                    const double hz = bin[k].hz, q = re[k] * re[k] + im[k] * im[k];
+                    if (in & kCen) cw += hz * q, cs += q;
+                    if (in & kHarsh) h25 += q;
+                    if (in & kMud) m25 += q;
+                    if (in & kDens) { dall++; if (q > qmax * 1e-4) dn++; }
+                    if (in & kVoice) vw += hz * q, vs += q;
+                    if (in & kFlux) {
+                        const double lg = std::log10(q + floor);
+                        p[size_t(bin[k].band)] += q;
+                        if (lg - prev[k] > 0) d[size_t(bin[k].band)] += lg - prev[k];
+                        prev[k] = lg;
+                    }
+                    if (in & (kHi | kFlat)) {
+                        const double lq = std::log(q + 1e-12);
+                        if (in & kHi) hl += lq, ha += q, hn += 1;
+                        if (in & kFlat) lsum += lq, asum += q, n += 1;
+                    }
+                }
+                for (int b = 0; b < 3; ++b) pw[f][size_t(b)] = float(p[size_t(b)]), fx[f][size_t(b)] = float(d[size_t(b)]);
+                total[f] = float(d[0] + d[1] + d[2]);
+                flat[f] = asum > 1e-9 && n ? float(std::exp(lsum / n) / (asum / n)) : 0.f;
+                mud[f] = cs > 0 ? float(m25 / cs) : 0.f;
+                cen[f] = cs > 0 ? float(cw / cs) : 0.f, harsh[f] = cs > 0 ? float(h25 / cs) : 0.f, dens[f] = dall ? float(double(dn) / double(dall)) : 0.f;
+                hiFlat[f] = ha > 1e-12 && hn ? float(std::exp(hl / hn) / (ha / hn)) : 0.f, voice[f] = vs > 0 ? float(vw / vs) : 0.f;
+            }
+        }, 1);
     }
     // Onsets per band: its flux a bin, smoothed over 6 frames (32 ms: a saw bass's period ripple isn't a hit), a peak
     // over its neighbours (±8 frames) and 0.6 of its spread over the local mean (±40 frames), 80 ms apart.

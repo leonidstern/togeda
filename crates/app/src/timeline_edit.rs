@@ -1,0 +1,219 @@
+//! The timeline's selection of time and insert line (M4 of the native parity audit; web main.tsx `st.range`, `mark`):
+//! a drag on an empty lane or below a clip's name bar selects time on the tracks it crosses (the clips it touches are
+//! selected with it), a click there leaves the insert line, Shift extends either. Cut, Copy, Paste, Duplicate, Nudge,
+//! Delete Time and Insert Silence act on them (gpui_timeline::ranges does the edits). Play starts at the selected
+//! time, else the insert line, else the playhead, until the playhead is moved by hand (Leo 2026-11-03, picks 1 and 2).
+use crate::{Timeline, RULER_H, TRACK_H};
+use gpui::{Context, Entity};
+use gpui_timeline::edit;
+use gpui_timeline::panels::Doc;
+use gpui_timeline::ranges::{self, Clipboard, Insert, TimeRange};
+use project::PPQ;
+
+/// A press that may become selected time: where it began (beats, track row, pointer) and whether it moved yet.
+#[derive(Clone)]
+pub struct RangeDrag { pub beat0: f64, pub row0: usize, pub x0: f32, pub y0: f32, pub moved: bool, pub free: bool }
+
+impl Timeline {
+    pub(crate) fn rows(&self) -> Vec<String> { self.data.project.tracks.iter().map(|t| t.id.clone()).collect() }
+    fn beat_at(&self, x: f32) -> f64 { self.view.x_beats + (x - self.view.lanes_x()) as f64 / self.view.ppb }
+    fn row_at(&self, y: f32) -> usize {
+        let r = ((y - RULER_H + self.view.y_px) / TRACK_H).floor().max(0.0) as usize;
+        r.min(self.data.project.tracks.len().saturating_sub(1))
+    }
+    fn snap_beat(&self, b: f64, free: bool) -> f64 { if free { b.max(0.0) } else { edit::snap(b.max(0.0), edit::grid_step(self.view.ppb)) } }
+    pub(crate) fn range(&self, cx: &gpui::App) -> Option<TimeRange> { self.doc.as_ref()?.read(cx).range.clone() }
+    pub(crate) fn insert(&self, cx: &gpui::App) -> Option<Insert> { self.doc.as_ref()?.read(cx).insert.clone() }
+    fn set_marks(&mut self, r: Option<TimeRange>, i: Option<Insert>, cx: &mut Context<Self>) {
+        if let Some(doc) = self.doc.clone() { doc.update(cx, |d, cx| { d.set_range(r, cx); d.set_insert(i, cx); }); }
+    }
+
+    /// A press on an empty lane or a clip's body (canvas x, y): selected time starts here. Shift grows the selected
+    /// time (or the insert line) to the press instead, keeping its far edge.
+    pub(crate) fn range_down(&mut self, x: f32, y: f32, shift: bool, free: bool, cx: &mut Context<Self>) {
+        if self.data.project.tracks.is_empty() { return; }
+        let row = self.row_at(y);
+        let beat = self.snap_beat(self.beat_at(x), free);
+        if shift {
+            let rows = self.rows();
+            let anchor = match (self.range(cx), self.insert(cx)) {
+                (Some(r), _) => {
+                    let (s, e) = (r.s / PPQ, r.e / PPQ);
+                    let far = if (beat - s).abs() > (beat - e).abs() { s } else { e };
+                    let r0 = r.tracks.iter().filter_map(|t| rows.iter().position(|x| x == t)).min().unwrap_or(row);
+                    let r1 = r.tracks.iter().filter_map(|t| rows.iter().position(|x| x == t)).max().unwrap_or(row);
+                    Some((far, if row < r0 { r1 } else { r0 }))
+                }
+                (None, Some(i)) => rows.iter().position(|t| *t == i.track).map(|r| (i.tick / PPQ, r)),
+                _ => None,
+            };
+            if let Some((b, r)) = anchor {
+                self.range_drag = Some(RangeDrag { beat0: b, row0: r, x0: x, y0: y, moved: true, free });
+                self.range_move(x, y, cx);
+                return;
+            }
+        }
+        self.range_drag = Some(RangeDrag { beat0: beat, row0: row, x0: x, y0: y, moved: false, free });
+    }
+
+    /// The pointer moved with a press held: the selected time follows it, and selects the clips it touches.
+    pub(crate) fn range_move(&mut self, x: f32, y: f32, cx: &mut Context<Self>) {
+        let Some(d) = self.range_drag.as_mut() else { return };
+        if !d.moved && (x - d.x0).abs() < 4.0 && (y - d.y0).abs() < 4.0 { return; }
+        d.moved = true;
+        let d = d.clone();
+        let rows = self.rows();
+        let b = self.snap_beat(self.beat_at(x), d.free);
+        let r = TimeRange { s: d.beat0.min(b) * PPQ, e: d.beat0.max(b) * PPQ, tracks: ranges::tracks_between(&rows, d.row0, self.row_at(y)) };
+        let Some(doc) = self.doc.clone() else { return };
+        let picked = ranges::clips_in(&doc.read(cx).song, &r);
+        self.sel.replace(picked);
+        self.share_sel(cx);
+        self.play_from = Some(r.s / PPQ);
+        self.set_marks(Some(r), None, cx);
+    }
+
+    /// Release: a press that didn't move leaves the insert line there (and Play starts there).
+    pub(crate) fn range_up(&mut self, cx: &mut Context<Self>) {
+        let Some(d) = self.range_drag.take() else { return };
+        if d.moved { return; }
+        let Some(track) = self.data.project.tracks.get(d.row0).map(|t| t.id.clone()) else { return };
+        self.play_from = Some(d.beat0);
+        self.set_marks(None, Some(Insert { tick: d.beat0 * PPQ, track: track.clone() }), cx);
+        if let Some(doc) = self.doc.clone() { doc.update(cx, |d, cx| d.select_track(Some(track), cx)); }
+    }
+
+    /// Esc: no clips, no selected time, no insert line.
+    pub(crate) fn deselect(&mut self, cx: &mut Context<Self>) {
+        self.sel.clear();
+        self.share_sel(cx);
+        self.play_from = None;
+        self.set_marks(None, None, cx);
+    }
+    pub(crate) fn select_all(&mut self, cx: &mut Context<Self>) {
+        let all: Vec<String> = self.data.project.tracks.iter().flat_map(|t| t.clips.iter().map(|c| c.id.clone())).collect();
+        self.sel.replace(all);
+        self.share_sel(cx);
+        self.set_marks(None, None, cx);
+    }
+
+    fn status(&self, s: impl Into<String>) { *self.shared.status.lock().unwrap() = s.into(); }
+    fn write<R>(&self, name: &str, cx: &mut Context<Self>, f: impl FnOnce(&mut project::edit::Editor) -> R) -> Option<R> {
+        let doc: Entity<Doc> = self.doc.clone()?;
+        Some(doc.update(cx, |d, cx| d.write(name, cx, f)))
+    }
+
+    pub(crate) fn copy(&mut self, cx: &mut Context<Self>) {
+        let Some(doc) = self.doc.clone() else { return };
+        let rows = self.rows();
+        let d = doc.read(cx);
+        self.clipboard = match &d.range {
+            Some(r) => Clipboard::of_range(d.editor(), &rows, r),
+            None => Clipboard::of_clips(&d.song, &rows, self.sel.ids()),
+        };
+        let n = self.clipboard.items.len();
+        self.status(if n == 0 { "Copy: select clips or time first".to_string() } else { format!("Copied {n} clip{}", if n == 1 { "" } else { "s" }) });
+    }
+    pub(crate) fn cut(&mut self, cx: &mut Context<Self>) {
+        let range = self.range(cx);
+        let ids = self.sel.ids().to_vec();
+        if range.is_none() && ids.is_empty() { return self.status("Cut: select clips or time first"); }
+        let rows = self.rows();
+        if let Some(cb) = self.write("Cut", cx, |e| ranges::cut(e, &rows, range.as_ref(), &ids)) { self.clipboard = cb; }
+        if range.is_none() { self.sel.clear(); self.share_sel(cx); }
+    }
+    /// Where Paste goes: a range's start on its first track, else the insert line, else the playhead on the
+    /// selected track (the page's Cmd+V rule).
+    fn paste_at(&self, cx: &gpui::App) -> (f64, usize) {
+        let rows = self.rows();
+        if let Some(r) = self.range(cx) {
+            let row = r.tracks.first().and_then(|t| rows.iter().position(|x| x == t)).unwrap_or(0);
+            return (r.s, row);
+        }
+        if let Some(i) = self.insert(cx) {
+            if let Some(r) = rows.iter().position(|t| *t == i.track) { return (i.tick, r); }
+        }
+        let sel = self.doc.as_ref().and_then(|d| d.read(cx).selected_track.clone());
+        let row = sel.and_then(|s| rows.iter().position(|t| *t == s)).unwrap_or(0);
+        (self.position() * PPQ, row)
+    }
+    pub(crate) fn paste(&mut self, cx: &mut Context<Self>) {
+        if self.clipboard.is_empty() { return self.status("Paste: copy clips or time first"); }
+        let (tick, row) = self.paste_at(cx);
+        let (cb, rows) = (self.clipboard.clone(), self.rows());
+        if let Some(made) = self.write("Paste", cx, |e| cb.paste(e, &rows, tick, row)) {
+            self.sel.replace(made);
+            self.share_sel(cx);
+        }
+    }
+    pub(crate) fn duplicate(&mut self, cx: &mut Context<Self>) {
+        let rows = self.rows();
+        if let Some(r) = self.range(cx) {
+            if let Some(next) = self.write("Duplicate", cx, |e| ranges::duplicate_range(e, &rows, &r)).flatten() {
+                self.play_from = Some(next.s / PPQ);
+                self.set_marks(Some(next), None, cx);
+            }
+            return;
+        }
+        let ids = self.sel.ids().to_vec();
+        if ids.is_empty() { return self.status("Duplicate: select clips or time first"); }
+        if let Some(made) = self.write("Duplicate", cx, |e| e.duplicate(&ids)) {
+            self.sel.replace(made);
+            self.share_sel(cx);
+        }
+    }
+    /// The arrows: the selected clips one grid step, or the playhead when none are selected.
+    pub(crate) fn nudge(&mut self, dir: f64, cx: &mut Context<Self>) {
+        let step = edit::grid_step(self.view.ppb);
+        let ids = self.sel.ids().to_vec();
+        if ids.is_empty() {
+            let at = edit::snap(self.position(), step) + dir * step;
+            self.relocate(at.max(0.0));
+            return;
+        }
+        self.edit(if dir < 0.0 { "Nudge Left" } else { "Nudge Right" }, cx, |e| e.move_clips(&ids, dir * step, 0, false));
+    }
+    pub(crate) fn delete_time(&mut self, cx: &mut Context<Self>) {
+        let Some(r) = self.range(cx) else { return self.status("Delete Time: select time first") };
+        self.write("Delete Time", cx, |e| e.delete_time(r.s, r.e));
+        self.set_marks(None, Some(Insert { tick: r.s, track: r.tracks[0].clone() }), cx);
+    }
+    pub(crate) fn insert_silence(&mut self, cx: &mut Context<Self>) {
+        let Some(r) = self.range(cx) else { return self.status("Insert Silence: select time first, as long as the silence") };
+        self.write("Insert Silence", cx, |e| e.insert_time(r.s, r.e - r.s));
+    }
+    /// Delete inside selected time takes the time's audio out of its tracks (the gap stays).
+    pub(crate) fn clear_range(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(r) = self.range(cx) else { return false };
+        self.write("Delete", cx, |e| e.clear_range(&r.tracks, r.s, r.e));
+        self.sel.clear();
+        self.share_sel(cx);
+        true
+    }
+    /// Split: at the selected time's edges, else at the insert line (its track's clips), else the playhead.
+    pub(crate) fn split(&mut self, cx: &mut Context<Self>) -> bool {
+        if let Some(r) = self.range(cx) {
+            let ids = self.doc.as_ref().map(|d| ranges::clips_in(&d.read(cx).song, &r)).unwrap_or_default();
+            self.write("Split", cx, |e| { let mut out = e.split(&ids, r.s); let all: Vec<String> = ids.iter().cloned().chain(out.iter().cloned()).collect(); out.extend(e.split(&all, r.e)); out });
+            return true;
+        }
+        let Some(i) = self.insert(cx) else { return false };
+        let ids: Vec<String> = if self.sel.is_empty() {
+            self.data.project.tracks.iter().filter(|t| t.id == i.track).flat_map(|t| t.clips.iter().map(|c| c.id.clone())).collect()
+        } else { self.sel.ids().to_vec() };
+        let made = self.write("Split", cx, |e| e.split(&ids, i.tick)).unwrap_or_default();
+        if made.is_empty() { self.status("Split: no clip under the insert line"); }
+        true
+    }
+    /// Where the playhead is now (heard while playing).
+    pub(crate) fn position(&self) -> f64 { if self.want_playing { self.view.playhead } else { self.stopped_at } }
+
+    /// The overlay's selected time (start and end in beats, rows) and insert line (beat, row).
+    pub(crate) fn marks_ov(&self, cx: &gpui::App) -> (Option<(f64, f64, Vec<usize>)>, Option<(f64, usize)>) {
+        let rows = self.rows();
+        let r = self.range(cx).map(|r| (r.s / PPQ, r.e / PPQ, r.tracks.iter().filter_map(|t| rows.iter().position(|x| x == t)).collect()));
+        let i = self.insert(cx).and_then(|i| rows.iter().position(|t| *t == i.track).map(|row| (i.tick / PPQ, row)));
+        (r, i)
+    }
+}
+

@@ -37,6 +37,21 @@ impl Editor {
         doc.commit();
         Some(id)
     }
+    /// Moves or sizes a picture pin (collab.ts moveSpot): the thread's anchor keeps its time and takes the new `spot`
+    /// piece. Only its author moves it, as the relay allows; an agent's pin stays. True when it moved.
+    pub fn move_spot(&mut self, id: &str, spot: &Value) -> bool {
+        let Some(m) = self.thread(id) else { return false };
+        if getstr(&m, "author").as_deref() != Some(self.user.as_str()) { return false; }
+        let Some(LoroValue::Map(a)) = getv(&m, "anchor") else { return false };
+        let is = |k: &str, v: &str| matches!(a.get(k), Some(LoroValue::String(s)) if s.as_str() == v);
+        let piece_is_spot = matches!(a.get("piece"), Some(LoroValue::Map(p)) if matches!(p.get("k"), Some(LoroValue::String(s)) if s.as_str() == "spot"));
+        if !is("k", "time") || !piece_is_spot { return false; }
+        let mut pairs: Vec<(String, LoroValue)> = a.iter().filter(|(k, _)| k.as_str() != "piece").map(|(k, v)| (k.clone(), v.clone())).collect();
+        pairs.push(("piece".into(), lv(spot)));
+        m.insert("anchor", LoroValue::Map(pairs.into())).unwrap();
+        self.comments.as_ref().unwrap().commit();
+        true
+    }
     /// Resolve, or open again: anyone's.
     pub fn resolve_comment(&mut self, id: &str) {
         let Some(m) = self.thread(id) else { return };

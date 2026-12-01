@@ -157,7 +157,7 @@ impl SidePanel {
         let msgs = chat(&d.song, &d.editor().threads(), &d.user);
         let edits = d.open_agent_edits();
         if msgs.is_empty() && edits.is_empty() {
-            return hint("No comments yet. Write one below, or right-click a clip or bars and pick Add Comment.").into_any_element();
+            return hint("No comments yet. Write one below.").into_any_element();
         }
         let doc = self.doc.clone();
         div()

@@ -49,6 +49,7 @@ std::string macPictureCells(const std::string& movie, double from, double to, co
         uint8_t rgb[kCellsW * kCellsH * 3];
         bool any = false;
         while (!cancel.load()) {
+            @autoreleasepool {  // per frame: a film's temporary objects go as it is read, not at its end
             CMSampleBufferRef sb = [out copyNextSampleBuffer];
             if (!sb) break;
             const double t = CMTimeGetSeconds(CMSampleBufferGetPresentationTimeStamp(sb));
@@ -80,6 +81,7 @@ std::string macPictureCells(const std::string& movie, double from, double to, co
                 if (end > from) progress(std::clamp((t - from) / (end - from), 0.0, 0.99));
             }
             CFRelease(sb);
+            }
         }
         if (cancel.load()) {
             [r cancelReading];
@@ -110,6 +112,7 @@ std::string macPictureSound(const std::string& movie, const std::function<void(i
         } mutableCopy];
         if (int(asbd->mChannelsPerFrame) != ch) settings[AVNumberOfChannelsKey] = @(ch);  // more than 8: the first 8's mix
         AVAssetReaderTrackOutput* out = [AVAssetReaderTrackOutput assetReaderTrackOutputWithTrack:track outputSettings:settings];
+        out.alwaysCopiesSampleData = NO;  // only read (copied into buf below)
         if (![r canAddOutput:out]) return "the Mac can't read the picture's sound";
         [r addOutput:out];
         if (![r startReading]) return "the Mac can't read the picture's sound";
@@ -117,6 +120,7 @@ std::string macPictureSound(const std::string& movie, const std::function<void(i
         const double dur = CMTimeGetSeconds(asset.duration);
         std::vector<float> buf;
         while (!cancel.load()) {
+            @autoreleasepool {
             CMSampleBufferRef sb = [out copyNextSampleBuffer];
             if (!sb) break;
             const double t = CMTimeGetSeconds(CMSampleBufferGetPresentationTimeStamp(sb));
@@ -131,6 +135,7 @@ std::string macPictureSound(const std::string& movie, const std::function<void(i
                 }
             }
             CFRelease(sb);
+            }
         }
         if (cancel.load()) {
             [r cancelReading];
