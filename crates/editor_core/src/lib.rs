@@ -17,6 +17,7 @@ pub mod midi;
 pub mod overview;
 pub mod pins;
 pub mod plan_row;
+pub mod projects;
 pub mod process;
 pub mod plugparams;
 pub mod sections;

@@ -96,6 +96,7 @@ pub fn run() -> anyhow::Result<()> {
     #[cfg(feature = "native")]
     if let Some(n) = &native {
         app.on_open_urls(native::open_urls(n));
+        app.on_reopen(|cx| native_menus::show_togeda(cx));
     }
     app.run(move |cx: &mut App| {
         #[cfg(feature = "native")]

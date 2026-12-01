@@ -97,6 +97,11 @@ actions!(
         ImportAudio,
         /// File › Save as New Project… (and a track header's menu): the selected tracks as a project of their own.
         SaveAsNewProject,
+        /// File › Show in Finder: the project's folder in Music › Togeda.
+        ShowInFinder,
+        /// File › Close Window (Cmd+W; the old app's tabs took Cmd+W and Cmd+Shift+W): the save question, then the window
+        /// closes and Togeda keeps running; Window › Togeda (Cmd+0) opens it again.
+        CloseWindow,
         /// File › Alternatives…: Main and the project's alternatives; one picked opens, at the same spot.
         Alternatives,
         /// File › New Alternative…: the project as it is now, as an alternative inside its folder (Logic's Project Alternatives).
@@ -256,6 +261,8 @@ pub static COMMANDS: &[Command] = &[
     Command { name: "Import Audio…", menu: "File", place: Place::Editor, keys: same(&["cmd-shift-i"]), action: || Box::new(ImportAudio), line: true },
     Command { name: "Import Tracks…", menu: "File", place: Place::Editor, keys: same(&["alt-shift-i"]), action: || Box::new(ImportTracks), line: false },
     Command { name: "Save as New Project…", menu: "File", place: Place::Editor, keys: same(&[]), action: || Box::new(SaveAsNewProject), line: false },
+    Command { name: "Show in Finder", menu: "File", place: Place::Editor, keys: same(&[]), action: || Box::new(ShowInFinder), line: false },
+    Command { name: "Close Window", menu: "File", place: Place::Editor, keys: same(&["cmd-w"]), action: || Box::new(CloseWindow), line: true },
     // Alternatives (no key in any set, as the web's File › Alternatives).
     Command { name: "Alternatives…", menu: "File", place: Place::Editor, keys: same(&[]), action: || Box::new(Alternatives), line: true },
     Command { name: "New Alternative…", menu: "File", place: Place::Editor, keys: same(&[]), action: || Box::new(NewAlternative), line: false },

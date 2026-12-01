@@ -3,6 +3,7 @@ use super::*;
 
 mod alternatives;
 mod lock;
+mod projects;
 mod trackcopy;
 
 /// The Mac's window buttons in the toolbar: their left edge, and the toolbar's left padding that keeps them clear
@@ -59,7 +60,7 @@ pub(super) struct Shell {
 impl Shell {
     pub(super) fn new(timeline: Entity<Timeline>, doc: Option<Entity<Doc>>, side: Option<Entity<SidePanel>>, mix: Entity<Mix>, cx: &mut Context<Self>) -> Self {
         let panels = doc.clone().zip(side).map(|(doc, side)| {
-            let lib = cx.new(|_| Library { projects: Library::scan_projects(&Library::projects_root()), ..Default::default() });
+            let lib = cx.new(|_| Library::with_projects());
             let browser = cx.new(|cx| BrowserPanel::new(doc.clone(), lib.clone(), cx));
             let tl = timeline.clone();
             let live: crate::panels::audio::LiveOf = Rc::new(move |cx: &App| tl.read(cx).live());
@@ -67,6 +68,7 @@ impl Shell {
             // Plug-ins in the browser: a double-click puts one on the selected track, as Add Plug-in does.
             let dv = devices.clone();
             let tl2 = timeline.clone();
+            let this = cx.entity();
             cx.subscribe(&browser, move |_, _, ev: &crate::panels::browser::BrowserEvent, cx| {
                 use crate::panels::browser::BrowserEvent as B;
                 match ev {
@@ -77,7 +79,15 @@ impl Shell {
                     // A file of Project Audio: on the selected track at the playhead, else a new track.
                     B::AddFile(hash) => tl2.update(cx, |t, cx| t.add_project_file(hash, cx)),
                     B::OpenPlace(_) => tl2.update(cx, |t, _| t.status("Browsing a Place's files isn't built yet: drag audio from the Finder onto a track.")),
-                    B::OpenProject(_) => {}
+                    // Projects: the sheets and the window need `window`, which the active window has.
+                    B::OpenProject(_) | B::NewProject | B::RenameProject(_) | B::RevealProject(_) | B::TrashProjects(_) | B::DeleteProjects(_) => {
+                        let (ev, this) = (ev.clone(), this.clone());
+                        cx.defer(move |cx| {
+                            if let Some(w) = cx.windows().into_iter().next() {
+                                let _ = w.update(cx, move |_, window, cx| this.update(cx, |s, cx| s.projects_event(ev, window, cx)));
+                            }
+                        });
+                    }
                 }
             }).detach();
             (browser, devices, side)
@@ -460,6 +470,8 @@ impl Render for Shell {
             .on_action(cx.listener(|this, _: &commands::ImportTracks, window, cx| this.open_import_tracks(window, cx)))
             .on_action(cx.listener(|this, _: &commands::SaveAsNewProject, window, cx| this.open_save_as_new(window, cx)))
             .on_action(cx.listener(|this, _: &commands::Alternatives, window, cx| this.open_alternatives(window, cx)))
+            .on_action(cx.listener(|this, _: &commands::ShowInFinder, _, cx| this.show_in_finder(cx)))
+            .on_action(cx.listener(|this, _: &commands::CloseWindow, window, cx| this.close_window(window, cx)))
             .on_action(cx.listener(|this, _: &commands::LockToThisMac, _, cx| this.lock_to_this_mac(true, cx)))
             .on_action(cx.listener(|this, _: &commands::UnlockFromThisMac, _, cx| this.lock_to_this_mac(false, cx)))
             .on_action(cx.listener(|this, _: &commands::CopyLinkForAgent, _, cx| this.copy_link_for_agent(cx)))

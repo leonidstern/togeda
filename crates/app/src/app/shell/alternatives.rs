@@ -18,7 +18,7 @@ fn open_project(file: &Path, cx: &App) -> bool {
 impl Shell {
     fn alt_file(&self, cx: &App) -> Option<PathBuf> { self.doc.as_ref().map(|d| d.read(cx).edit.path.clone()) }
 
-    fn show_alt(&mut self, shape: Shape, window: &mut Window, cx: &mut Context<Self>, on: impl Fn(&mut Self, Entity<AltSheet>, &AltEvent, &mut Window, &mut Context<Self>) + 'static) {
+    pub(super) fn show_alt(&mut self, shape: Shape, window: &mut Window, cx: &mut Context<Self>, on: impl Fn(&mut Self, Entity<AltSheet>, &AltEvent, &mut Window, &mut Context<Self>) + 'static) {
         let v = cx.new(|cx| AltSheet::new(shape, cx));
         cx.subscribe_in(&v, window, move |this, v, ev: &AltEvent, window, cx| match ev {
             AltEvent::Cancel => this.close_sheet(window, cx),
@@ -115,7 +115,7 @@ impl Shell {
                     #[cfg(feature = "native")]
                     { let path = doc.read(cx).edit.path.clone(); super::super::native::set_open(Some(path), Some(doc.clone()), cx); }
                     if let Some((browser, _, _)) = &this.panels {
-                        browser.read(cx).library().update(cx, |l, cx| { l.projects = Library::scan_projects(&Library::projects_root()); cx.notify(); });
+                        browser.read(cx).library().update(cx, |l, cx| { l.reload_projects(); cx.notify(); });
                     }
                     this.say(cx, format!("Renamed to “{now}”."));
                     this.close_sheet(window, cx);
