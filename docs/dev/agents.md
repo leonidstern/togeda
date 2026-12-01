@@ -134,7 +134,7 @@ and the score plan's cues (a key snaps only between its neighbours).
 Played natively (Leo 2026-12-01, "do it now web leaves app soon"): `bridge::CutLive` (CutRender.h) plays a cut list
 for a native window without the web view: the shots as one AVPlayer over the same composition as the export (muted,
 hardware decode, proxies' paths for playing), the layers drawn by the same `drawLayers` over each frame at the
-window's size, out as an IOSurface-backed CVPixelBuffer (BGRA, or 4:2:0 full range for GPUI's `surface`). The
+window's size (at most 1080p, a bigger window scales it), out as an IOSurface-backed CVPixelBuffer (BGRA, or 4:2:0 full range for GPUI's `surface`). The
 caller's clock leads: `frame(t, playing, w, h)` every display frame with the engine's position; playing, the player
 runs alongside and is moved when it drifts over two frames (not again within 0.25 s); stopped, it seeks to t exactly
 and the last frame stays until the new one is decoded. A new plan keeps the place and rebuilds only when the shots
