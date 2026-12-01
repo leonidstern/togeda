@@ -106,3 +106,35 @@ fn scenes_from_sections_and_back_to_the_timeline() {
     ed.undo().unwrap();
     assert_eq!(ed.song().clips.len(), 2);
 }
+
+/// Files dropped on a slot fill it and the slots below (adding scenes), replace what's there, join Project Audio;
+/// a MIDI track takes none. Duplicate to Slot Below copies into the next scene, adding one after the last.
+#[test]
+fn dropped_files_and_duplicate_down() {
+    let mut ed = fresh();
+    let t = ed.add_track("Drums", None, None);
+    let m = ed.add_midi_track("Keys", None, None);
+    let s1 = ed.add_scene("A", None, true);
+    let s2 = ed.add_scene("B", None, true);
+    let old = ed.add_slot_clip(NewSlotClip::audio(&t, &s2, "old", 1000.0, "Old"), true).unwrap();
+    let items = vec![("h1".to_string(), 48000.0, "One".to_string()), ("h2".into(), 24000.0, "Two".into()), ("h3".into(), 12000.0, "Three".into())];
+    let made = ed.place_files(&t, Some(&s1), &items);
+    assert_eq!(made.len(), 3);
+    let song = ed.song();
+    assert_eq!(song.session.scenes.len(), 3, "a scene was added for the third file");
+    let at = |sc: &str| song.session.slots.get(&format!("{t}/{sc}")).and_then(|id| song.session.clips.iter().find(|c| &c.id == id)).map(|c| c.name.clone());
+    assert_eq!(at(&s1).as_deref(), Some("One"));
+    assert_eq!(at(&s2).as_deref(), Some("Two"), "the old clip was replaced");
+    assert!(!song.session.clips.iter().any(|c| c.id == old));
+    assert_eq!(song.files.iter().filter(|f| !f.deleted).count(), 3);
+    assert!(ed.place_files(&m, Some(&s1), &items).is_empty(), "a MIDI track's slots hold MIDI clips");
+    let one = made[0].clone();
+    let copy = ed.duplicate_slot_down(&made[2]).unwrap();
+    let song = ed.song();
+    assert_eq!(song.session.scenes.len(), 4, "duplicating from the last scene adds one");
+    assert_ne!(copy, made[2]);
+    let dup = ed.duplicate_slot_down(&one).unwrap();
+    let song = ed.song();
+    let c = song.session.clips.iter().find(|c| c.id == dup).unwrap();
+    assert_eq!((c.scene.as_str(), c.name.as_str()), (s2.as_str(), "One"), "the copy replaces the slot below");
+}

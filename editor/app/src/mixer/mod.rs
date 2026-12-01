@@ -25,6 +25,8 @@ pub enum MixEvent {
     Launch,
     /// A fader, pan or send moves under a held drag (not written yet): playback can follow it live.
     Live { id: String },
+    /// A clip or scene was launched while stopped: the transport starts (Live), after the launch is sent.
+    Start,
 }
 
 /// The transport as the root view last saw it.
@@ -149,18 +151,21 @@ impl Mix {
             None => { let at = self.start_frame(song, Self::quant(song, "global")); self.launcher.stop_track(track, at); }
         }
         cx.emit(MixEvent::Launch);
+        if clip.is_some() && !self.transport.playing { cx.emit(MixEvent::Start); }
         cx.notify();
     }
     /// Launches a scene: every track's clip in that row; tracks with an empty slot there stop (Live).
     pub fn launch_scene(&mut self, song: &Song, scene: &str, cx: &mut Context<Self>) {
         let at = self.start_frame(song, Self::quant(song, "global"));
+        let mut any = false;
         for t in song.tracks.iter().filter(|t| !t.group && !t.vca) {
             match song.session.slots.get(&format!("{}/{scene}", t.id)).and_then(|id| song.session.clips.iter().find(|c| &c.id == id)) {
-                Some(c) => self.launcher.launch(&t.id, Self::launch_clip(song, c), at),
+                Some(c) => { self.launcher.launch(&t.id, Self::launch_clip(song, c), at); any = true; }
                 None => self.launcher.stop_track(&t.id, at),
             }
         }
         cx.emit(MixEvent::Launch);
+        if any && !self.transport.playing { cx.emit(MixEvent::Start); }
         cx.notify();
     }
     pub fn stop_track(&mut self, song: &Song, track: &str, cx: &mut Context<Self>) {

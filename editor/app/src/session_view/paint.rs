@@ -143,7 +143,7 @@ fn paint_item(f: &Frame, l: &Layout, it: &Item, ox: f32, oy: f32, window: &mut W
             let col = &f.cols[*c];
             toggle::boxed(window, bnd, theme::c(if col.selected { theme::FILL_2_TWICE_SOLID } else { theme::FILL_2_SOLID }), None);
             window.paint_quad(fill(rb(R::new(r.x, r.y, 3.0, r.h), ox, oy), theme::c(col.color)));
-            label(window, cx, &col.name, r.inset(4.0, 0.0, 0.0, 0.0), ox, oy, theme::T_SM, theme::FG, TextAlign::Left, true);
+            label(window, cx, &col.name, r.inset(4.0, 0.0, 0.0, 0.0), ox, oy, theme::T_BASE, theme::FG, TextAlign::Left, false);
         }
         Hit::AddReturn => {
             toggle::boxed(window, bnd, theme::c(theme::PAGE), Some(theme::c(theme::FILL_2_SOLID)));
@@ -154,10 +154,12 @@ fn paint_item(f: &Frame, l: &Layout, it: &Item, ox: f32, oy: f32, window: &mut W
                 toggle::boxed(window, bnd, theme::c(theme::FILL_3_SOLID), None);
                 let d = R::new(r.x + 8.0, r.y + r.h / 2.0 - 4.0, 8.0, 8.0);
                 window.paint_quad(gpui::quad(rb(d, ox, oy), gpui::Corners::all(theme::round(8.0)), theme::c(theme::WARNING), gpui::Edges::default(), gpui::transparent_black(), gpui::BorderStyle::Solid));
-                label(window, cx, "Back to Arrangement", r.inset(16.0, 0.0, 0.0, 0.0), ox, oy, theme::T_SM, theme::FG, TextAlign::Left, true);
+                label(window, cx, "Back to Arrangement", r.inset(16.0, 0.0, 0.0, 0.0), ox, oy, theme::T_BASE, theme::FG, TextAlign::Left, false);
             } else {
                 toggle::boxed(window, bnd, theme::c(theme::FILL_2_SOLID), None);
-                label(window, cx, "Main", r.inset(4.0, 0.0, 0.0, 0.0), ox, oy, theme::T_SM, theme::FG, TextAlign::Left, true);
+                label(window, cx, "Main", r.inset(4.0, 0.0, 0.0, 0.0), ox, oy, theme::T_BASE, theme::FG, TextAlign::Left, false);
+                let q = R::new(r.x + LAUNCH_Q_X, r.y + 2.0, r.w - LAUNCH_Q_X - 2.0, r.h - 4.0);
+                menu_box(window, cx, q, ox, oy, project::edit::launch_q_label(&f.launch_q), "Launch");
             }
         }
         Hit::Blank(_) => {}
@@ -271,6 +273,25 @@ fn value_box(window: &mut Window, cx: &mut App, b: R, ox: f32, oy: f32, text: &s
     label(window, cx, text, vb, ox, oy, theme::T_XS, color, TextAlign::Center, false);
 }
 
+/// Where Launch Quantize's menu button starts in Main's head.
+pub const LAUNCH_Q_X: f32 = 44.0;
+
+/// In and Out: a menu button as the web kit's Select (the prefix, the pick, a chevron at the right).
+fn menu_box(window: &mut Window, cx: &mut App, b: R, ox: f32, oy: f32, text: &str, prefix: &str) {
+    toggle::boxed(window, rb(b, ox, oy), theme::c(theme::FILL_3_SOLID), None);
+    toggle::text(window, cx, prefix, b.x + ox + 5.0, b.y + oy + (b.h - theme::T_MICRO - 4.0) / 2.0, theme::T_MICRO, theme::c(theme::FG_2), TextAlign::Left, false);
+    let lead = toggle::text_w(window, prefix, theme::T_MICRO, false) + 9.0;
+    let vb = R { x: b.x + lead, w: (b.w - lead - 14.0).max(1.0), ..b };
+    label(window, cx, text, vb, ox, oy, theme::T_XS, theme::FG, TextAlign::Left, false);
+    // The chevron: two 1 px lines, 7 x 4, centered in the last 14 px.
+    let (cx0, cy0) = (b.x + b.w - 10.5 + ox, b.y + b.h / 2.0 - 1.5 + oy);
+    let mut pb = PathBuilder::stroke(px(theme::LINE_W));
+    pb.move_to(point(px(cx0), px(cy0)));
+    pb.line_to(point(px(cx0 + 3.5), px(cy0 + 3.5)));
+    pb.line_to(point(px(cx0 + 7.0), px(cy0)));
+    if let Ok(p) = pb.build() { window.paint_path(p, theme::c(theme::FG_2)); }
+}
+
 const MARKS: [f64; 9] = [6.0, 0.0, -6.0, -12.0, -18.0, -24.0, -36.0, -48.0, -60.0];
 
 fn paint_strip(f: &Frame, _l: &Layout, c: Option<usize>, compact: bool, r: R, ox: f32, oy: f32, window: &mut Window, cx: &mut App) {
@@ -286,8 +307,8 @@ fn paint_strip(f: &Frame, _l: &Layout, c: Option<usize>, compact: bool, r: R, ox
     let meter = f.meters.get(id).copied().unwrap_or((0.0, 0.0));
     for (b, part) in strip_parts(r, compact, col.is_some(), io, sends, pan) {
         match part {
-            Part::Input => value_box(window, cx, b, ox, oy, &col.unwrap().input, Some("In"), theme::FG),
-            Part::Output => value_box(window, cx, b, ox, oy, &col.unwrap().output, Some("Out"), theme::FG),
+            Part::Input => menu_box(window, cx, b, ox, oy, &col.unwrap().input, "In"),
+            Part::Output => menu_box(window, cx, b, ox, oy, &col.unwrap().output, "Out"),
             Part::Send(i) => {
                 let (db, _) = col.unwrap().sends[i];
                 if compact {

@@ -7,6 +7,8 @@ pub mod kit;
 pub mod panels;
 pub mod mixer;
 pub mod session_view;
+pub mod prefs;
+pub mod import;
 pub mod lanes;
 pub mod picture;
 pub mod roll;

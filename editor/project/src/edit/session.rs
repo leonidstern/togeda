@@ -192,6 +192,34 @@ impl Editor {
         self.commit();
         Some(out)
     }
+    /// Files dropped on a slot (sessionActions.ts placeItems): each goes into the slot, then the slots below on the
+    /// same track (Live), adding scenes as needed; a clip already there is replaced. `items`: (hash, frames, name).
+    /// The files join Project Audio. Returns the new clips (none on a MIDI or protected track).
+    pub fn place_files(&mut self, track: &str, scene: Option<&str>, items: &[(String, f64, String)]) -> Vec<String> {
+        let mut out = vec![];
+        if items.is_empty() || self.shut(track) || !self.slot_fits(false, track) { return out; }
+        let mut order: Vec<String> = self.song().session.scenes.iter().map(|s| s.id.clone()).collect();
+        let mut at = scene.and_then(|s| order.iter().position(|x| x == s)).unwrap_or(order.len());
+        for (hash, frames, name) in items {
+            if *frames <= 0.0 { continue; }
+            self.add_file(hash, name, *frames, None, false);
+            let sc = match order.get(at) { Some(s) => s.clone(), None => { let id = self.add_scene("", Some(order.len()), false); order.push(id.clone()); id } };
+            if let Some(t) = self.slot_at(track, &sc) { self.delete_slot_clips(&[t.id], false); }
+            if let Some(id) = self.add_slot_clip(NewSlotClip::audio(track, &sc, hash, *frames, name), false) { out.push(id); }
+            at += 1;
+        }
+        self.commit();
+        out
+    }
+    /// Duplicate to Slot Below (sessionActions.ts duplicateDown): a copy in the next scene's slot, adding a scene at
+    /// the end when the clip is in the last one. Returns the copy.
+    pub fn duplicate_slot_down(&mut self, id: &str) -> Option<String> {
+        let c = self.slot_clip(id)?;
+        let order: Vec<String> = self.song().session.scenes.iter().map(|s| s.id.clone()).collect();
+        let i = order.iter().position(|s| *s == c.scene)?;
+        let next = match order.get(i + 1) { Some(s) => s.clone(), None => self.add_scene("", Some(order.len()), false) };
+        self.place_slot(id, &c.track, &next, true)
+    }
     /// Soft deletes (CD-24); clips on protected tracks stay.
     pub fn delete_slot_clips(&mut self, ids: &[String], commit: bool) {
         let clips = self.song().session.clips.clone();
