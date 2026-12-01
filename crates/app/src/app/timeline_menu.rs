@@ -201,6 +201,9 @@ impl Timeline {
                     keyed(MenuItem::new("Clip Gain Up 1 dB", act(&me, |t, cx| t.gain_step(1.0, cx))), "Clip Gain Up 1 dB"),
                     keyed(MenuItem::new("Clip Gain Down 1 dB", act(&me, |t, cx| t.gain_step(-1.0, cx))), "Clip Gain Down 1 dB"),
                     MenuItem::Divider,
+                    { let i2 = id.clone(); MenuItem::new("Add Gain Point Here", act(&me, move |t, cx| t.add_gain_point(&i2, at, cx))).disabled(midi) },
+                    { let g2 = ids.clone(); MenuItem::new("Clear Gain Points", act(&me, move |t, cx| t.clear_gain_points(&g2, cx))).disabled(song.clips.iter().filter(|c| ids.contains(&c.id)).all(|c| c.gp.is_empty())) },
+                    MenuItem::Divider,
                     MenuItem::new("Reset Clip Gain", act(&me, move |t, cx| {
                         t.write("Reset Clip Gain", cx, |e| for id in &g { e.set_clip(id, project::edit::ClipFields { gain_db: Some(0.0), ..Default::default() }); });
                     })).disabled(song.clips.iter().filter(|c| ids.contains(&c.id)).all(|c| c.gain_db == 0.0)),
