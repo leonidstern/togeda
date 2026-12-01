@@ -20,7 +20,7 @@ const MACROS: i64 = 8;
 
 impl Editor {
     /// The track's data map, with an older project's one-value chain moved to slot maps first (model.ts fxNode).
-    fn fx_node(&self, track: &str) -> Option<LoroMap> {
+    pub(super) fn fx_node(&self, track: &str) -> Option<LoroMap> {
         let d = self.data(self.node(track)?);
         if let Some(LoroValue::List(legacy)) = getv(&d, "fx") {
             for (i, s) in legacy.iter().enumerate() {
@@ -36,7 +36,7 @@ impl Editor {
         }
         Some(d)
     }
-    fn fx_map(d: &LoroMap, key: &str) -> Option<LoroMap> {
+    pub(super) fn fx_map(d: &LoroMap, key: &str) -> Option<LoroMap> {
         match d.get(&format!("fx:{key}")) {
             Some(ValueOrContainer::Container(Container::Map(m))) if !truthy(getv(&m, "deleted")) => Some(m),
             _ => None,
