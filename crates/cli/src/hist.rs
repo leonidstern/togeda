@@ -7,7 +7,7 @@ use loro::{Frontiers, LoroDoc, VersionVector, ID};
 pub struct Ch { pub peer: u64, pub counter: i32, pub len: i32, pub ts: i64, pub lamport: u32, pub msg: Option<String> }
 
 /// Every change in the doc (what `doc.getAllChanges()` lists), read from the change store by id: no op is exported.
-/// Each peer's changes in counter order, peers in ascending id.
+/// In Lamport order, as the JSON export lists them (a tie, two people editing at once, goes by peer id).
 pub fn all_changes(doc: &LoroDoc) -> Vec<Ch> {
     doc.commit();
     let mut ends: Vec<(u64, i32)> = doc.oplog_vv().iter().map(|(p, c)| (*p, *c)).collect();
@@ -22,6 +22,7 @@ pub fn all_changes(doc: &LoroDoc) -> Vec<Ch> {
             counter = start + len;
         }
     }
+    out.sort_by_key(|c| (c.lamport, c.peer));
     out
 }
 
@@ -102,8 +103,9 @@ mod tests {
     #[test]
     fn all_changes_matches_json_export() {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../fixtures");
-        let mut files: Vec<std::path::PathBuf> = std::fs::read_dir(dir.join("parity")).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "togeda")).collect();
+        let mut files: Vec<std::path::PathBuf> = std::fs::read_dir(dir.join("parity")).expect("crates/fixtures/parity").flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "togeda")).collect();
         files.sort();
+        assert!(!files.is_empty(), "no parity fixtures found");
         if dir.join("big.togeda").exists() { files.push(dir.join("big.togeda")); }
         for (n, f) in files.iter().enumerate() {
             let parts = togeda_project::file::read_parts(f).unwrap();
@@ -120,8 +122,24 @@ mod tests {
                 doc.set_next_commit_message("");
                 doc.commit();
             }
+            if n == 0 {
+                // two more peers editing in turns, so their Lamport times interleave
+                let (p1, p2) = (doc.fork(), doc.fork());
+                p1.set_peer_id(7).unwrap();
+                p2.set_peer_id(3).unwrap();
+                for i in 0..6i64 {
+                    let (w, r) = if i % 2 == 0 { (&p1, &p2) } else { (&p2, &p1) };
+                    w.get_map("zz").insert(&format!("p{i}"), i).unwrap();
+                    w.commit();
+                    r.import(&w.export(loro::ExportMode::updates(&r.oplog_vv())).unwrap()).unwrap();
+                }
+                doc.import(&p1.export(loro::ExportMode::updates(&doc.oplog_vv())).unwrap()).unwrap();
+                doc.import(&p2.export(loro::ExportMode::updates(&doc.oplog_vv())).unwrap()).unwrap();
+            }
             let (mut a, mut b) = (all_changes(&doc), all_changes_json(&doc));
-            // the same order too (peers ascending, then counter), so callers see no difference
+            // the same order too (Lamport; the export leaves a tie's order open, here it goes by peer)
+            assert!(b.windows(2).all(|w| w[0].lamport <= w[1].lamport), "export order {}", f.display());
+            b.sort_by_key(|c| (c.lamport, c.peer));
             assert_eq!(a.iter().map(key).collect::<Vec<_>>(), b.iter().map(key).collect::<Vec<_>>(), "order {}", f.display());
             a.sort_by_key(|c| (c.peer, c.counter));
             b.sort_by_key(|c| (c.peer, c.counter));
