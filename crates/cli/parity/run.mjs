@@ -467,6 +467,24 @@ const script = [
       S("music", ["music", "{A}/kick.wav", "--build", "{P}"], { env: taste, write: true }),
       S("music", ["music", "{A}/kick.wav", "--build", "{P}", "--dry-run", "--json"], { env: taste, write: true, dry: true }),
       S("music", ["music", "{A}/kick.wav", "--sections-to", "{A}/nosuchproject"], { env: taste, write: true }),
+      // sounds: names that say a tempo and a key, found with words, filters, --like and --tempo
+      ...(() => {
+        const names = ["Kick_124bpm", "Pad Amin 90 BPM", "loop_C#m_130", "Bass Gmaj 140 bpm", "TM_100_Seq_B_134", "Snare-A", "HiHat 2.5", "Perc F# minor 98bpm"];
+        const prep = (s) => { for (const [i, nm] of names.entries()) { mkdirSync(join(s.root, "sounds", i % 2 ? "b" : "a"), { recursive: true }); copyFileSync(join(audio, "kick.wav"), join(s.root, "sounds", i % 2 ? "b" : "a", `${nm}.wav`)); } writeFileSync(join(s.root, "sounds", "a", "notes.txt"), "x"); };
+        const sim = { TOGEDA_RENDER: render, HOME: "{R}/home" };
+        const o = (more = {}) => ({ env: { ...sim, ...more } });
+        return [
+          S("sounds", ["sounds", "--in", "{R}/sounds"], { ...o(), prep }),
+          S("sounds", ["sounds", "bpm", "--in", "{R}/sounds"], o()), S("sounds", ["sounds", "--in", "{R}/sounds", "--limit", "3", "--json"], o()),
+          S("sounds", ["sounds", "--in", "{R}/sounds", "--bpm", "130"], o()), S("sounds", ["sounds", "--in", "{R}/sounds", "--key", "am"], o()),
+          S("sounds", ["sounds", "--in", "{R}/sounds", "--min", "0.1", "--max", "99", "--limit", "x"], o()),
+          S("sounds", ["sounds", "--in", "{R}/sounds", "--tempo"], o()), S("sounds", ["sounds", "--in", "{R}/sounds", "--tempo", "--json"], o()),
+          S("sounds", ["sounds", "--in", "{R}/sounds", "--like", "{A}/snare.wav"], o()), S("sounds", ["sounds", "--in", "{R}/sounds", "--like", "{A}/nosuch.wav"], o()),
+          S("sounds", ["sounds", "--in", "{R}/sounds", "--like", "{A}/snare.wav", "--by", "rhythm", "--json"], o()),
+          S("sounds", ["sounds", "nosuchword", "--in", "{R}/sounds"], o()), S("sounds", ["sounds", "kick", "--in", "{R}/sounds", "--dry-run"], o()),
+          S("sounds", ["sounds", "nosuchword", "--in", "{R}/sounds", "--import", "{P}"], o()),
+        ];
+      })(),
       // similar: a made-up fingerprint per file name (fake-render.sh features), a cache folder of its own for each side
       ...(() => {
         const sim = { TOGEDA_RENDER: render, HOME: "{R}/home" };

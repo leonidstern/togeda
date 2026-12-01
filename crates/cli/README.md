@@ -87,6 +87,10 @@ Writes behave as in `togeda.ts`:
 - `similar <audio file> [--in <folder>]… [--by timbre|rhythm|harmony] [--max n] [--json]`: fingerprints from
   `togeda-render features` (cached in ~/.togeda/similar/features-5.json, shared with the Node CLI), ranked as
   similar.ts does. Not ported: a project as the reference (Node bounces it first; needs `bounce`).
+- `sounds <words…> [--in dir] [--bpm n] [--key Am] [--min s] [--max s] [--limit n] [--tempo] [--like <file> [--by …]]`:
+  names read for tempo and key, lengths from the WAV header or `togeda-render probe`, `--tempo` by `music` and `beats`.
+  The list is sorted with an ICU-like name order (punctuation, digits, letters), close to but not the same as
+  JavaScript's `localeCompare`. Not ported: `--import` (it runs `import` and `warp`).
 
 ## Parity
 

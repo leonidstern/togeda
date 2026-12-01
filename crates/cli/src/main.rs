@@ -246,7 +246,7 @@ pub(crate) fn run(mut argv: Vec<String>) -> Result<String> {
     if cmd == "batch" { return batch(&rest, &agent, as_json, dry, &icon, &wrap); }
     if let Some(r) = ops_project::global(&cmd, &rest) { return r; } // (their text is printed as it is, --json and --dry-run or not, as in togeda.ts)
     let Some(op) = find_op(&cmd) else {
-        if ["sounds", "listen", "taste", "picture", "library", "process", "warm", "auto", "warp", "send", "kit", "loop"].contains(&cmd.as_str()) {
+        if ["listen", "taste", "picture", "library", "process", "warm", "auto", "warp", "send", "kit", "loop"].contains(&cmd.as_str()) {
             bail!("togeda {cmd} isn't ported to the Rust CLI yet (see crates/cli/README.md)");
         }
         bail!("no command \"{cmd}\": togeda help");

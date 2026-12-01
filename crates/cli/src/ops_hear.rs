@@ -19,6 +19,7 @@ pub fn global(cmd: &str, rest: &[String], agent: &str, dry: bool, as_json: bool,
         "music" => Some(music(rest, agent, dry, as_json, wrap)),
         "patterns" => Some(patterns(rest, agent, dry, as_json, wrap)),
         "similar" => Some(similar(rest, as_json)),
+        "sounds" => Some(sounds(rest, as_json, wrap)),
         _ => None,
     }
 }
@@ -693,4 +694,239 @@ fn similar(rest: &[String], as_json: bool) -> Result<String> {
         lines.push(format!("{:>3}  {}  {}{}", i + 1, fixed(*d, 2), if by == "all" { format!("({})  ", ps.iter().map(|(k, v)| format!("{k} {}", num(*v))).collect::<Vec<_>>().join(", ")) } else { String::new() }, shown));
     }
     Ok(lines.join("\n"))
+}
+
+// ---------- sounds ----------
+
+struct Sound { path: String, name: String, seconds: Option<f64>, bpm: Option<f64>, key: Option<String> }
+
+fn is_ws(c: char) -> bool { c.is_whitespace() }
+/// `(\d{2,3}(?:\.\d+)?)` at `p`, each way the regular expression may try it (longest first), then `tail` decides.
+fn number_at(c: &[char], p: usize, tail: &dyn Fn(usize) -> bool) -> Option<f64> {
+    let run = c[p..].iter().take_while(|x| x.is_ascii_digit()).count().min(3);
+    for k in (2..=run).rev() {
+        let q = p + k;
+        if c.get(q) == Some(&'.') {
+            let frac = c[q + 1..].iter().take_while(|x| x.is_ascii_digit()).count();
+            for d in (1..=frac).rev() { if tail(q + 1 + d) { return c[p..q + 1 + d].iter().collect::<String>().parse().ok(); } }
+        }
+        if tail(q) { return c[p..q].iter().collect::<String>().parse().ok(); }
+    }
+    None
+}
+/// togeda.ts fromName: the tempo and key a sound's name says.
+fn from_name(name: &str) -> (Option<f64>, Option<String>) {
+    let c: Vec<char> = name.chars().collect();
+    // "124bpm", "124 - bpm": /(?:^|[^\d.])(\d{2,3}(?:\.\d+)?)\s*-?\s*bpm/i
+    let bpm_tail = |q: usize| { let mut i = q; while c.get(i).is_some_and(|x| is_ws(*x)) { i += 1; } if c.get(i) == Some(&'-') { i += 1; } while c.get(i).is_some_and(|x| is_ws(*x)) { i += 1; } c.get(i..i + 3).is_some_and(|w| w.iter().collect::<String>().to_lowercase() == "bpm") };
+    let mut said = None;
+    for p in 0..=c.len() {
+        if p == 0 { if let Some(v) = number_at(&c, 0, &bpm_tail) { said = Some(v); break; } }
+        if p < c.len() && !c[p].is_ascii_digit() && c[p] != '.' { if let Some(v) = number_at(&c, p + 1, &bpm_tail) { said = Some(v); break; } }
+    }
+    // the first separate number of 50-220: matchAll(/[_\s-](\d{2,3})(?=[_\s-])/g) over " name "
+    let padded: Vec<char> = std::iter::once(' ').chain(c.iter().copied()).chain(std::iter::once(' ')).collect();
+    let sep = |x: char| x == '_' || x == '-' || is_ws(x);
+    let mut loose = None;
+    let mut i = 0;
+    while i < padded.len() {
+        if sep(padded[i]) {
+            let run = padded[i + 1..].iter().take_while(|x| x.is_ascii_digit()).count().min(3);
+            let found = (2..=run).rev().find(|k| padded.get(i + 1 + k).is_some_and(|x| sep(*x)));
+            if let Some(k) = found {
+                let v: f64 = padded[i + 1..i + 1 + k].iter().collect::<String>().parse().unwrap_or(f64::NAN);
+                if (50.0..=220.0).contains(&v) && loose.is_none() { loose = Some(v); }
+                i += 1 + k;
+                continue;
+            }
+        }
+        i += 1;
+    }
+    let b = said.or(loose);
+    let bpm = b.filter(|b| (50.0..=220.0).contains(b));
+    // /(?:^|[\s_-])([A-G](?:#|b)?)\s*(maj|major|min|minor|m)?(?=[\s_.-]|$)/
+    let look = |r: usize| r >= c.len() || is_ws(c[r]) || c[r] == '_' || c[r] == '.' || c[r] == '-';
+    let mut key = None;
+    'scan: for p in 0..c.len() {
+        for start in [if p == 0 { Some(0) } else { None }, if sep(c[p]) { Some(p + 1) } else { None }].into_iter().flatten() {
+            if !c.get(start).is_some_and(|x| ('A'..='G').contains(x)) { continue; }
+            let note = c[start];
+            for acc in [true, false] {
+                let after = start + 1 + usize::from(acc);
+                if acc && !matches!(c.get(start + 1), Some('#' | 'b')) { continue; }
+                let ws = c[after.min(c.len())..].iter().take_while(|x| is_ws(**x)).count();
+                for w in (0..=ws).rev() {
+                    let q = after + w;
+                    for g in ["maj", "major", "min", "minor", "m"] {
+                        if c.get(q..q + g.len()).is_some_and(|s| s.iter().collect::<String>() == g) && look(q + g.len()) {
+                            let a = if acc { c[start + 1].to_string() } else { String::new() };
+                            key = Some(format!("{note}{a}{}", if matches!(g, "min" | "minor" | "m") { "m" } else { "" }));
+                            break 'scan;
+                        }
+                    }
+                    if look(q) { key = Some(format!("{note}{}", if acc { c[start + 1].to_string() } else { String::new() })); break 'scan; }
+                }
+            }
+        }
+    }
+    (bpm, key)
+}
+
+/// ICU-like order for names: punctuation, digits, letters (case-insensitive first, lowercase before uppercase).
+fn locale_cmp(a: &str, b: &str) -> std::cmp::Ordering {
+    fn class(c: char) -> (u8, u32) {
+        const PUNCT: &str = " _-,;:!?.'\"()[]{}@*/\\&#%`^+<=>|~$";
+        if let Some(i) = PUNCT.find(c) { return (0, i as u32); }
+        if c.is_ascii_digit() { return (1, c as u32); }
+        (2, c.to_lowercase().next().unwrap_or(c) as u32)
+    }
+    let (x, y): (Vec<char>, Vec<char>) = (a.chars().collect(), b.chars().collect());
+    for (p, q) in x.iter().zip(&y) { let o = class(*p).cmp(&class(*q)); if o != std::cmp::Ordering::Equal { return o; } }
+    let o = x.len().cmp(&y.len());
+    if o != std::cmp::Ordering::Equal { return o; }
+    for (p, q) in x.iter().zip(&y) { if p != q { return if p.is_lowercase() { std::cmp::Ordering::Less } else { std::cmp::Ordering::Greater }; } }
+    std::cmp::Ordering::Equal
+}
+
+/// A WAV's frames and rate from its first 64 KB (wav.ts wavHead), `total` being the file's size.
+fn wav_len(b: &[u8], total: u64) -> Option<f64> {
+    if b.len() < 12 || &b[0..4] != b"RIFF" || &b[8..12] != b"WAVE" { return None; }
+    let u32at = |o: usize| u32::from_le_bytes([b[o], b[o + 1], b[o + 2], b[o + 3]]);
+    let u16at = |o: usize| u16::from_le_bytes([b[o], b[o + 1]]);
+    let mut fmt: Option<(u16, u16, u32, u16)> = None;
+    let mut o = 12usize;
+    while o + 8 <= b.len() {
+        let id = &b[o..o + 4];
+        let size = u32at(o + 4) as usize;
+        if id == b"fmt " {
+            if size < 16 || o + 8 + size > b.len() { return None; }
+            let mut format = u16at(o + 8);
+            if format == 0xfffe { if size < 40 { return None; } format = u16at(o + 32); }
+            let (ch, rate, align, bits) = (u16at(o + 10), u32at(o + 12), u16at(o + 20), u16at(o + 22));
+            if (format != 1 && format != 3) || ch == 0 || rate == 0 || bits == 0 || align as u32 != ch as u32 * (bits as u32).div_ceil(8) { return None; }
+            fmt = Some((format, ch, rate, bits));
+        }
+        if id == b"data" {
+            let (_, ch, rate, bits) = fmt?;
+            let have = (size as u64).min(total.saturating_sub(o as u64 + 8));
+            return Some((have / (ch as u64 * (bits as u64).div_ceil(8))) as f64 / rate as f64);
+        }
+        o += 8 + size + (size & 1);
+    }
+    None
+}
+
+fn sound_tempo(x: &Sound) -> Option<f64> {
+    let rate = crate::hits::RATE;
+    let mut secs = x.seconds;
+    // probe: togeda-render's (frames at 48 kHz); a failure keeps the list's seconds
+    if let Ok(j) = crate::hits::render_json(&["probe", &x.path]) {
+        let (fr, rt) = (j.get("frames").and_then(Value::as_f64).unwrap_or(0.0), j.get("rate").and_then(Value::as_f64).unwrap_or(0.0));
+        if fr > 0.0 { secs = Some(js_round(fr * rate / rt) / rate); }
+    }
+    let loop_ = secs.is_some_and(|s| s != 0.0 && (1.0..=40.0).contains(&s));
+    let whole = |b: f64| -> Option<f64> { if !loop_ { return None; } let s = secs.unwrap(); [1.0, 2.0, 3.0, 4.0, 6.0, 8.0, 12.0, 16.0].iter().map(|bars| bars * 4.0 * 60.0 / s).find(|w| (w - b).abs() <= b * 0.02) };
+    let mu = crate::hits::render_json(&["music", &x.path]).ok().and_then(|j| { let (b, c) = (j.get("bpm")?.as_f64()?, j.get("beatConfidence")?.as_f64()?); (b > 0.0 && c > 2.0).then(|| r1(b)) });
+    let beats = crate::hits::render_json(&["beats", &x.path]).ok().and_then(|j| { let (b, c) = (j.get("bpm")?.as_f64()?, j.get("confidence")?.as_f64()?); (b > 0.0 && c > 2.0).then(|| r1(b)) });
+    let ears: Vec<f64> = [mu, beats].into_iter().flatten().collect();
+    let heard = ears.iter().copied().find(|b| whole(*b).is_some()).or(ears.first().copied());
+    let named = x.bpm;
+    let mut bpm = heard.or(named);
+    if let (Some(h), Some(nm)) = (heard, named) { for k in [1.0, 0.5, 2.0] { if (h * k - nm).abs() <= f64::max(1.5, nm * 0.02) { bpm = Some(nm); break; } } }
+    let bpm = bpm?;
+    if let Some(w) = whole(bpm) { return Some(js_round(w * 100.0) / 100.0); }
+    if heard.is_none() && loop_ {
+        let s = secs.unwrap();
+        let mut all: Vec<f64> = [1.0, 2.0, 4.0, 8.0, 16.0].iter().map(|bars| bars * 4.0 * 60.0 / s).filter(|b| (60.0..=200.0).contains(b)).collect();
+        if !all.is_empty() { all.sort_by(|p, q| (p - bpm).abs().partial_cmp(&(q - bpm).abs()).unwrap_or(std::cmp::Ordering::Equal)); return Some(js_round(all[0] * 100.0) / 100.0); }
+    }
+    Some(r1(bpm))
+}
+
+fn find_sounds(words: &[String], inn: Option<&str>, limit: f64, min: Option<f64>, max: Option<f64>, bpm: Option<f64>, key: Option<&str>) -> Vec<Sound> {
+    let want: Vec<String> = words.iter().map(|w| w.to_lowercase()).collect();
+    let mut hits: Vec<Sound> = vec![];
+    fn walk(dir: &std::path::Path, depth: usize, want: &[String], bpm: Option<f64>, key: Option<&str>, hits: &mut Vec<Sound>) {
+        if depth > 12 { return; }
+        let Ok(rd) = std::fs::read_dir(dir) else { return };
+        let mut names: Vec<String> = rd.flatten().map(|e| e.file_name().to_string_lossy().to_string()).collect();
+        names.sort();
+        for n in names {
+            if n.starts_with('.') || n == "Backups" || n == "Bounced Files" || n.ends_with(".app") || n.ends_with(".photoslibrary") || n.ends_with(".musiclibrary") { continue; }
+            let p = dir.join(&n);
+            let Ok(st) = std::fs::metadata(&p) else { continue };
+            if st.is_dir() {
+                if n == "Audio Files" && std::fs::read_dir(dir).is_ok_and(|r| r.flatten().any(|e| e.file_name().to_string_lossy().ends_with(".togeda"))) { continue; }
+                walk(&p, depth + 1, want, bpm, key, hits);
+                continue;
+            }
+            if !audio_name(&n) { continue; }
+            let ps = p.to_string_lossy().to_string();
+            let hay = ps.to_lowercase();
+            if !want.iter().all(|w| hay.contains(w.as_str())) { continue; }
+            let stem = match n.rfind('.') { Some(i) if i > 0 => n[..i].to_string(), _ => n.clone() };
+            let (mb, mk) = from_name(&stem);
+            if let (Some(o), Some(m)) = (bpm.filter(|b| *b != 0.0), mb) { if (m - o).abs() > 1.0 { continue; } }
+            if let Some(k) = key.filter(|k| !k.is_empty()) { if mk.clone().unwrap_or_default().to_lowercase() != k.to_lowercase() { continue; } }
+            hits.push(Sound { path: ps, name: stem, seconds: None, bpm: mb, key: mk });
+        }
+    }
+    for r in sound_roots(inn) { walk(&r, 0, &want, bpm, key, &mut hits); }
+    hits.sort_by(|x, y| x.name.encode_utf16().count().cmp(&y.name.encode_utf16().count()).then_with(|| locale_cmp(&x.name, &y.name)).then_with(|| locale_cmp(&x.path, &y.path)));
+    let mut out = vec![];
+    for mut h in hits {
+        if out.len() as f64 >= limit { break; }
+        let len = (|| -> Option<f64> {
+            use std::io::Read;
+            let mut head = vec![0u8; 1 << 16];
+            let mut f = std::fs::File::open(&h.path).ok()?;
+            let got = f.read(&mut head).ok()?;
+            let total = std::fs::metadata(&h.path).ok()?.len();
+            if let Some(l) = wav_len(&head[..got], total) { return Some(l); }
+            let j = crate::hits::render_json(&["probe", &h.path]).ok()?;
+            Some(j.get("frames")?.as_f64()? / j.get("rate")?.as_f64()?)
+        })();
+        let Some(len) = len else { continue };
+        let secs = js_round(len * 100.0) / 100.0;
+        h.seconds = Some(secs);
+        if min.is_some_and(|m| secs < m) || max.is_some_and(|m| secs > m) { continue; }
+        out.push(h);
+    }
+    out
+}
+
+fn sounds(rest: &[String], as_json: bool, wrap: Wrap) -> Result<String> {
+    let a = Args::parse(rest);
+    let flag_num = |k: &str| -> Result<Option<f64>> { match a.flags.get(k) { None => Ok(None), Some(v) => Ok(Some(crate::util::num_of(v.as_deref().unwrap_or("true"), k)?)) } };
+    let truthy_flag = |k: &str| a.flags.get(k).is_some_and(|v| v.as_deref() != Some(""));
+    let limit = if truthy_flag("limit") { flag_num("limit")?.unwrap_or(30.0) } else { 30.0 };
+    let min = flag_num("min")?;
+    let max = flag_num("max")?;
+    let bpm = if truthy_flag("bpm") { flag_num("bpm")? } else { None };
+    let mut list = find_sounds(&a.pos, a.flags.get("in").map(|v| v.clone().unwrap_or_else(|| "true".into())).as_deref(), limit, min, max, bpm, if truthy_flag("key") { a.str("key") } else { None }.as_deref());
+    if let Some(Some(like)) = a.flags.get("like") {
+        let r = home(like);
+        let rs = r.to_string_lossy().to_string();
+        let all: Vec<String> = std::iter::once(rs.clone()).chain(list.iter().map(|x| x.path.clone())).collect();
+        let mut feats = features_for(&all)?;
+        let Some(rf) = feats.iter().find(|x| x.0 == rs).map(|x| x.1.clone()) else { bail!("--like: can't read {like}") };
+        feats.retain(|x| x.0 != rs);
+        let by = a.str("by").unwrap_or_else(|| "all".into());
+        let order: std::collections::HashMap<String, usize> = rank(&rf, &feats, &by).into_iter().enumerate().map(|(i, r)| (r.0, i)).collect();
+        list.sort_by_key(|x| order.get(&x.path).copied().unwrap_or(1_000_000_000));
+    }
+    if truthy_flag("tempo") { for x in list.iter_mut() { x.bpm = sound_tempo(x); } }
+    if let Some(project) = a.flags.get("import") {
+        let _ = project;
+        let pick: Vec<f64> = match a.str("pick").filter(|_| truthy_flag("pick")) { Some(p) => p.split(',').map(|x| crate::util::num_of(x, "pick").map(|v| v - 1.0)).collect::<Result<_>>()?, None => vec![0.0] };
+        let files: Vec<&Sound> = pick.iter().filter_map(|i| if *i >= 0.0 && i.fract() == 0.0 { list.get(*i as usize) } else { None }).collect();
+        if files.is_empty() { bail!("no sound to import: nothing matched"); }
+        bail!("togeda sounds --import isn't ported to the Rust CLI yet (it runs import and warp; see crates/cli/README.md)");
+    }
+    if as_json {
+        return Ok(wrap(arr(list.iter().map(|x| obj(vec![("path", s(x.path.clone())), ("name", s(x.name.clone())), ("seconds", x.seconds.map_or(J::Null, n)), ("bpm", x.bpm.map_or(J::Null, n)), ("key", x.key.clone().map_or(J::Null, s))])).collect()), None));
+    }
+    let rows: Vec<String> = list.iter().enumerate().map(|(i, x)| format!("{} {}  {} s{}{}  {}", i + 1, x.name, x.seconds.map_or("?".to_string(), num), x.bpm.filter(|b| *b != 0.0).map_or(String::new(), |b| format!("  {} BPM", num(b))), x.key.as_ref().filter(|k| !k.is_empty()).map_or(String::new(), |k| format!("  {k}")), x.path)).collect();
+    if rows.is_empty() { return Ok(format!("no sounds with {} in {}", a.pos.join(" "), sound_roots(a.flags.get("in").map(|v| v.clone().unwrap_or_else(|| "true".into())).as_deref()).iter().map(|p| p.to_string_lossy().to_string()).collect::<Vec<_>>().join(", "))); }
+    Ok(rows.join("\n"))
 }

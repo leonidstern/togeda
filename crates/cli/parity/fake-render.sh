@@ -12,6 +12,7 @@ if [ "$1" = features ]; then
     printf "{\"mfccMean\":[%s],\"mfccStd\":[%s],\"chroma\":[%s],\"bands\":[%s],\"tonic\":%d,\"minor\":%s,\"bpm\":%.2f,\"beatStrength\":%.3f,\"onsetsPerSecond\":%.3f,\"onsetLow\":%.3f,\"onsetMid\":%.3f,\"onsetHigh\":%.3f,\"rmsDb\":-14.5,\"crestDb\":9.1,\"flatness\":%.4f,\"lowSidePercent\":3,\"duckDb\":0,\"seconds\":%.2f}\n", m, sd, ch, bd, int(rnd() * 12), (rnd() > 0.5 ? "true" : "false"), 70 + rnd() * 90, rnd() * 30, rnd() * 8, rnd(), rnd(), rnd(), rnd() * 0.6, 1 + rnd() * 5 }'
   exit 0
 fi
+if [ "$1" = beats ]; then echo '{"bpm":123.96,"confidence":3.5}'; exit 0; fi
 case "$1" in
   *.esn1) exec node "$(dirname "$0")/fake-render-bounce.mjs" "$@" ;;
 esac
