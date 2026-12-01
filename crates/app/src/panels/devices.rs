@@ -182,7 +182,7 @@ impl Render for DragGhost {
 
 pub struct DevicePanel {
     pub(super) doc: Entity<Doc>,
-    lib: Option<Entity<Library>>,
+    pub(super) lib: Option<Entity<Library>>,
     focus: FocusHandle,
     /// Picked cards (units), on the selected track.
     pub(super) sel: Vec<String>,

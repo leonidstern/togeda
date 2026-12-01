@@ -31,7 +31,7 @@ enum Ask { Save(String), Rename(String), Delete(String) }
 
 /// A macro's knob being dragged; the value is held until release, then written as one step.
 #[derive(Clone, Debug)]
-struct MacroDrag { rack: String, n: i64, y0: f32, v0: f32, moved: bool }
+struct MacroDrag { track: String, rack: String, n: i64, y0: f32, v0: f32, moved: bool }
 
 pub struct PresetUi {
     store: Store,
@@ -100,6 +100,16 @@ impl DevicePanel {
         self.load_body(&t, &e.body, replace, Some(e.pref(&self.user(cx))), &format!("Load Preset {}", e.name), cx);
     }
     fn load_body(&mut self, t: &Track, body: &PresetBody, replace: Option<String>, pref: Option<serde_json::Value>, what: &str, cx: &mut Context<Self>) {
+        // The same instrument rules as adding a plug-in (`add_at`): only on MIDI tracks, one a track.
+        let plugins = self.lib.as_ref().map(|l| l.read(cx).plugins.clone()).unwrap_or_default();
+        let inst = body.slots.iter().find(|s| plugins.iter().any(|p| p.id == s.plugin && super::devices::is_instrument(p)));
+        if let Some(s) = inst {
+            let leaving = |k: &str| match replace.as_deref() { Some(r) => r == k || r.strip_prefix("rack:").is_some_and(|rid| t.fx.iter().any(|x| x.key == k && x.rack.as_deref() == Some(rid))), None => false };
+            let why = if !t.midi { Some(format!("{} is an instrument: put it on a MIDI track.", s.name)) }
+                else if t.fx.iter().any(|x| x.inst && !leaving(&x.key)) { Some(format!("{} has an instrument already: swap it, or add another MIDI track.", t.name)) }
+                else { None };
+            if let Some(why) = why { self.doc.update(cx, |d, _| d.last_step = Some(why)); return; }
+        }
         let index = replace.as_deref().map_or(t.fx.len(), |u| index_of(t, u));
         let mut made = None;
         self.write(what, cx, |e, tid| made = e.place_preset(tid, body, index, replace.as_deref(), pref.as_ref()));
@@ -139,12 +149,12 @@ impl DevicePanel {
                     // The rack or slot that came from it says the new name.
                     let Some(t) = self.track(cx) else { return };
                     // Only the name changes: the reference keeps the settings it was loaded with (`base`).
-                    let mut unit = None;
-                    for r in &t.racks { if pref_id(&r.preset).as_deref() == Some(id.as_str()) { unit = Some((format!("rack:{}", r.id), r.preset.clone())); } }
-                    for s in &t.fx { if pref_id(&s.preset).as_deref() == Some(id.as_str()) { unit = Some((s.key.clone(), s.preset.clone())); } }
-                    if let Some((u, Some(mut pref))) = unit {
-                        pref["name"] = serde_json::Value::String(name.clone());
-                        self.write(&format!("Rename Preset {name}"), cx, |ed, tid| ed.set_preset_ref(tid, &u, Some(&pref)));
+                    let mut units: Vec<(String, serde_json::Value)> = vec![];
+                    for r in &t.racks { if let (true, Some(p)) = (pref_id(&r.preset).as_deref() == Some(id.as_str()), r.preset.clone()) { units.push((format!("rack:{}", r.id), p)); } }
+                    for s in &t.fx { if let (true, Some(p)) = (pref_id(&s.preset).as_deref() == Some(id.as_str()), s.preset.clone()) { units.push((s.key.clone(), p)); } }
+                    if !units.is_empty() {
+                        for u in &mut units { u.1["name"] = serde_json::Value::String(name.clone()); }
+                        self.write(&format!("Rename Preset {name}"), cx, |ed, tid| for (u, pref) in &units { ed.set_preset_ref(tid, u, Some(pref)); });
                     }
                 }
             }
@@ -283,7 +293,7 @@ impl DevicePanel {
             let m = &rack.macros[n];
             let v = live.as_ref().filter(|l| l.0 == rid && l.1 == n as i64).map_or(m.v as f32, |l| l.2);
             let name = macro_name(rack, n);
-            let (this1, this2, r1, r2) = (this.clone(), this.clone(), rid.clone(), rid.clone());
+            let (this1, this2, r1, r2, tid2) = (this.clone(), this.clone(), rid.clone(), rid.clone(), t.id.clone());
             div().flex().flex_col().items_center().gap(theme::sp(0.5)).w(px(MACRO_W))
                 .child(div().id(SharedString::from(format!("fx-macro-name-{rid}-{n}"))).role(gpui::Role::Button)
                     .aria_label(SharedString::from(format!("Macro {}: {name}, what it turns", n + 1)))
@@ -304,7 +314,7 @@ impl DevicePanel {
                         let y = f32::from(ev.position.y);
                         let _ = this2.update(cx, |p, cx| {
                             let v0 = p.track(cx).and_then(|t| t.racks.iter().find(|x| x.id == r2).map(|x| x.macros[n].v as f32)).unwrap_or(0.0);
-                            p.presets.drag = Some(MacroDrag { rack: r2.clone(), n: n as i64, y0: y, v0, moved: false });
+                            p.presets.drag = Some(MacroDrag { track: tid2.clone(), rack: r2.clone(), n: n as i64, y0: y, v0, moved: false });
                         });
                     })
                     .child(canvas(|_, _, _| (), move |b, _, window, _| knob::paint(window, b, v, 0.0, false)).size_full()))
@@ -383,8 +393,9 @@ impl DevicePanel {
         let (d, live) = (self.presets.drag.take(), self.presets.live.take());
         let (Some(d), Some((_, _, v))) = (d, live) else { return };
         if !d.moved { return; }
-        let name = self.track(cx).and_then(|t| t.racks.iter().find(|r| r.id == d.rack).map(|r| macro_name(r, d.n as usize))).unwrap_or_default();
-        self.write(&format!("Turn {name}"), cx, |e, tid| e.set_macro_value(tid, &d.rack, d.n, v as f64));
+        // On the track the drag started on, even if the selection moved meanwhile.
+        let name = self.track(cx).filter(|t| t.id == d.track).and_then(|t| t.racks.iter().find(|r| r.id == d.rack).map(|r| macro_name(r, d.n as usize))).unwrap_or_else(|| format!("Macro {}", d.n + 1));
+        self.doc.update(cx, |doc, cx| doc.write(&format!("Turn {name}"), cx, |e| e.set_macro_value(&d.track, &d.rack, d.n, v as f64)));
     }
 
     // ---------- the menus and the sheet ----------
