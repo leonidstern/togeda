@@ -32,6 +32,8 @@ mod timeline_kit;
 #[path = "timeline_record.rs"]
 mod timeline_record;
 
+#[path = "timeline_window_settings.rs"]
+mod timeline_window_settings;
 #[path = "timeline_midi_rec.rs"]
 mod timeline_midi_rec;
 // Consolidate and Commit Track: sounds the app renders into Audio Files, placed as new clips.
