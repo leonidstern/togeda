@@ -24,7 +24,7 @@ impl Timeline {
     fn snap_beat(&self, b: f64, free: bool) -> f64 { if free { b.max(0.0) } else { edit::snap(b.max(0.0), edit::grid_step(self.view.ppb)) } }
     pub(crate) fn range(&self, cx: &gpui::App) -> Option<TimeRange> { self.doc.as_ref()?.read(cx).range.clone() }
     pub(crate) fn insert(&self, cx: &gpui::App) -> Option<Insert> { self.doc.as_ref()?.read(cx).insert.clone() }
-    fn set_marks(&mut self, r: Option<TimeRange>, i: Option<Insert>, cx: &mut Context<Self>) {
+    pub(crate) fn set_marks(&mut self, r: Option<TimeRange>, i: Option<Insert>, cx: &mut Context<Self>) {
         if let Some(doc) = self.doc.clone() { doc.update(cx, |d, cx| { d.set_range(r, cx); d.set_insert(i, cx); }); }
     }
 
@@ -86,6 +86,7 @@ impl Timeline {
 
     /// Esc: no clips, no selected time, no insert line.
     pub(crate) fn deselect(&mut self, cx: &mut Context<Self>) {
+        if self.ctx_menu.take().is_some() { cx.notify(); return; } // Esc closes an open menu first
         self.range_drag = None; // a drag held through Esc doesn't bring the range back
         self.sel.clear();
         self.share_sel(cx);

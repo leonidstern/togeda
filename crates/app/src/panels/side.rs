@@ -119,7 +119,11 @@ impl SidePanel {
                     let ask = doc.read(cx).draft.as_ref().is_some_and(|d| d.ask);
                     this.kind = Kind::Comments;
                     this.tab = Tab::Chat;
-                    this.field.update(cx, |f, cx| f.set_text(if ask { ASK } else { "" }, cx));
+                    // What was typed stays; an ask gets "@Claude " in front, a comment loses it.
+                    this.field.update(cx, |f, cx| {
+                        let typed = f.text().strip_prefix(ASK).unwrap_or(f.text()).to_string();
+                        f.set_text(if ask { format!("{ASK}{typed}") } else { typed }, cx);
+                    });
                     this.want_focus = true;
                     cx.notify();
                 }

@@ -60,6 +60,7 @@ impl Timeline {
                 // Inside selected time the range's menu, and the range stays.
                 Some(h) if !in_range => {
                     if !self.sel.contains(&h.id) { self.sel.replace(vec![h.id.clone()]); self.share_sel(cx); }
+                    self.set_marks(None, None, cx); // the clip's Cut, Copy and Duplicate act on clips, not time left elsewhere
                     Ctx::Clip { id: h.id, tick }
                 }
                 _ if in_range => Ctx::Range { tick },
@@ -121,7 +122,7 @@ impl Timeline {
                 let g = ids.clone();
                 items.push(MenuItem::new("Reset Clip Gain", act(&me, move |t, cx| {
                     t.write("Reset Clip Gain", cx, |e| for id in &g { e.set_clip(id, project::edit::ClipFields { gain_db: Some(0.0), ..Default::default() }); });
-                })).disabled(c.gain_db == 0.0));
+                })).disabled(song.clips.iter().filter(|c| ids.contains(&c.id)).all(|c| c.gain_db == 0.0)));
                 items.push(MenuItem::Divider);
                 let mut colors = vec![{
                     let g = ids.clone();
@@ -209,8 +210,11 @@ impl Timeline {
     /// Paste Here: at the menu's place on its track (else the selected one).
     fn paste_here(&mut self, tick: f64, track: Option<String>, cx: &mut Context<Self>) {
         let rows = self.rows();
-        let row = track.or_else(|| self.doc.as_ref().and_then(|d| d.read(cx).selected_track.clone()))
-            .and_then(|t| rows.iter().position(|x| *x == t)).unwrap_or(0);
+        let row = match track {
+            // The menu's own track, gone since it opened (another person's or an agent's edit): nothing is pasted.
+            Some(t) => match rows.iter().position(|x| *x == t) { Some(r) => r, None => { self.status("Paste: that track was removed"); return; } },
+            None => self.doc.as_ref().and_then(|d| d.read(cx).selected_track.clone()).and_then(|t| rows.iter().position(|x| *x == t)).unwrap_or(0),
+        };
         let cb = self.clipboard.clone();
         if let Some(made) = self.write("Paste", cx, |e| cb.paste(e, &rows, tick, row)) {
             self.sel.replace(made);
@@ -231,5 +235,6 @@ impl Timeline {
         let ids: Vec<String> = self.data.project.tracks.iter().filter(|t| t.id == id).flat_map(|t| t.clips.iter().map(|c| c.id.clone())).collect();
         self.sel.replace(ids);
         self.share_sel(cx);
+        self.set_marks(None, None, cx);
     }
 }
