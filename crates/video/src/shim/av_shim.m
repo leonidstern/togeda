@@ -203,3 +203,115 @@ int tv_write_jpeg(const char *path, const uint8_t *rgba, uint32_t w, uint32_t h,
         return rc;
     }
 }
+
+// ---------------------------------------------------------------------------------------------------------------
+// Make Playable Copy… and the guide audio (Mac app, no web view: services/PlayableCopy.mm and PictureRead's sound did
+// these through the bridge). Both block the calling thread, so the app runs them on a thread of its own.
+
+// The export leaves the source's timecode track out: copy it into the new file and tie it to the picture, so the copy
+// starts at the same timecode. Nothing when the source has none.
+static void tv_keep_timecode(NSURL *from, NSURL *to) {
+    AVMovie *src = [AVMovie movieWithURL:from options:nil];
+    AVMovieTrack *tc = [src tracksWithMediaType:AVMediaTypeTimecode].firstObject;
+    if (!tc) return;
+    NSError *e = nil;
+    AVMutableMovie *out = [AVMutableMovie movieWithURL:to options:nil error:&e];
+    AVMutableMovieTrack *video = [out tracksWithMediaType:AVMediaTypeVideo].firstObject;
+    if (!out || !video) return;
+    out.defaultMediaDataStorage = [[AVMediaDataStorage alloc] initWithURL:to options:nil];
+    AVMutableMovieTrack *t = [out addMutableTrackWithMediaType:AVMediaTypeTimecode copySettingsFromTrack:tc options:nil];
+    if (!t || ![t insertTimeRange:tc.timeRange ofTrack:tc atTime:tc.timeRange.start copySampleData:YES error:&e]) return;
+    [video addTrackAssociationToTrack:t type:AVTrackAssociationTypeTimecode];
+    [out writeMovieHeaderToURL:to fileType:AVFileTypeQuickTimeMovie options:AVMovieWritingAddMovieHeaderToDestination error:&e];
+}
+
+// An H.264 copy of `src` as "<dir>/<name> (H.264).mov" (never over an earlier copy), same frames and timecode.
+// `progress` (0..1) is written about every 100 ms while it runs. The written path goes to `out`. Returns 0 or non-zero
+// with a message in err.
+int tv_playable_copy(const char *src, const char *dir, char *out, size_t outcap, volatile double *progress, char *err, size_t errcap) {
+    @autoreleasepool {
+        NSURL *from = [NSURL fileURLWithPath:[NSString stringWithUTF8String:src]];
+        NSString *into = [NSString stringWithUTF8String:dir];
+        AVURLAsset *asset = [AVURLAsset URLAssetWithURL:from options:@{AVURLAssetPreferPreciseDurationAndTimingKey : @YES}];
+        AVAssetExportSession *ex = [AVAssetExportSession exportSessionWithAsset:asset presetName:AVAssetExportPresetHighestQuality];
+        if (!ex) { put_err(err, errcap, @"macOS can't read this video"); return 1; }
+        [NSFileManager.defaultManager createDirectoryAtPath:into withIntermediateDirectories:YES attributes:nil error:nil];
+        NSString *base = from.lastPathComponent.stringByDeletingPathExtension;
+        NSString *to = [into stringByAppendingPathComponent:[base stringByAppendingString:@" (H.264).mov"]];
+        for (int n = 2; [NSFileManager.defaultManager fileExistsAtPath:to]; ++n)
+            to = [into stringByAppendingPathComponent:[base stringByAppendingFormat:@" (H.264 %d).mov", n]];
+        ex.outputURL = [NSURL fileURLWithPath:to];
+        ex.outputFileType = AVFileTypeQuickTimeMovie;
+        ex.shouldOptimizeForNetworkUse = YES;
+        dispatch_semaphore_t done = dispatch_semaphore_create(0);
+        [ex exportAsynchronouslyWithCompletionHandler:^{ dispatch_semaphore_signal(done); }];
+        while (dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 10)) != 0) {
+            if (progress) *progress = ex.progress;
+        }
+        if (ex.status != AVAssetExportSessionStatusCompleted) {
+            [NSFileManager.defaultManager removeItemAtPath:to error:nil];
+            NSString *why = ex.error.localizedDescription ?: @"the copy didn't finish";
+            put_err(err, errcap, why);
+            return 2;
+        }
+        tv_keep_timecode(from, ex.outputURL);
+        if (progress) *progress = 1.0;
+        strlcpy(out, to.UTF8String, outcap);
+        return 0;
+    }
+}
+
+// The video's own sound as a 24-bit WAV at `dst`, at the file's own rate and channels (every audio track mixed).
+// Returns 0, or non-zero with a message in err (3: the file has no sound).
+int tv_export_sound(const char *src, const char *dst, char *err, size_t errcap) {
+    @autoreleasepool {
+        NSURL *from = [NSURL fileURLWithPath:[NSString stringWithUTF8String:src]];
+        NSURL *to = [NSURL fileURLWithPath:[NSString stringWithUTF8String:dst]];
+        AVURLAsset *asset = [AVURLAsset URLAssetWithURL:from options:nil];
+        NSArray<AVAssetTrack *> *tracks = [asset tracksWithMediaType:AVMediaTypeAudio];
+        if (tracks.count == 0) { put_err(err, errcap, @"the video has no sound"); return 3; }
+        double rate = 48000;
+        int channels = 2;
+        id fd = tracks.firstObject.formatDescriptions.firstObject;
+        if (fd) {
+            const AudioStreamBasicDescription *a = CMAudioFormatDescriptionGetStreamBasicDescription((__bridge CMAudioFormatDescriptionRef)fd);
+            if (a && a->mSampleRate > 0) rate = a->mSampleRate;
+            if (a && a->mChannelsPerFrame > 0) channels = (int)MIN(a->mChannelsPerFrame, 8);
+        }
+        NSDictionary *pcm = @{
+            AVFormatIDKey : @(kAudioFormatLinearPCM), AVSampleRateKey : @(rate), AVNumberOfChannelsKey : @(channels),
+            AVLinearPCMBitDepthKey : @24, AVLinearPCMIsFloatKey : @NO, AVLinearPCMIsBigEndianKey : @NO, AVLinearPCMIsNonInterleaved : @NO,
+        };
+        NSError *e = nil;
+        AVAssetReader *reader = [AVAssetReader assetReaderWithAsset:asset error:&e];
+        AVAssetReaderAudioMixOutput *rout = [AVAssetReaderAudioMixOutput assetReaderAudioMixOutputWithAudioTracks:tracks audioSettings:pcm];
+        if (!reader || ![reader canAddOutput:rout]) { put_err(err, errcap, e.localizedDescription ?: @"can't read the sound"); return 1; }
+        [reader addOutput:rout];
+        [NSFileManager.defaultManager removeItemAtURL:to error:nil];
+        AVAssetWriter *writer = [AVAssetWriter assetWriterWithURL:to fileType:AVFileTypeWAVE error:&e];
+        AVAssetWriterInput *win = [AVAssetWriterInput assetWriterInputWithMediaType:AVMediaTypeAudio outputSettings:pcm];
+        if (!writer || ![writer canAddInput:win]) { put_err(err, errcap, e.localizedDescription ?: @"can't write the sound"); return 1; }
+        [writer addInput:win];
+        if (![reader startReading] || ![writer startWriting]) { put_err(err, errcap, (reader.error ?: writer.error).localizedDescription ?: @"can't start"); return 1; }
+        [writer startSessionAtSourceTime:kCMTimeZero];
+        BOOL ok = YES;
+        while (reader.status == AVAssetReaderStatusReading) {
+            while (!win.isReadyForMoreMediaData) [NSThread sleepForTimeInterval:0.002];
+            CMSampleBufferRef b = [rout copyNextSampleBuffer];
+            if (!b) break;
+            ok = [win appendSampleBuffer:b];
+            CFRelease(b);
+            if (!ok) break;
+        }
+        [win markAsFinished];
+        dispatch_semaphore_t done = dispatch_semaphore_create(0);
+        [writer finishWritingWithCompletionHandler:^{ dispatch_semaphore_signal(done); }];
+        dispatch_semaphore_wait(done, DISPATCH_TIME_FOREVER);
+        if (!ok || reader.status == AVAssetReaderStatusFailed || writer.status != AVAssetWriterStatusCompleted) {
+            put_err(err, errcap, (reader.error ?: writer.error).localizedDescription ?: @"the sound didn't finish");
+            [NSFileManager.defaultManager removeItemAtURL:to error:nil];
+            return 2;
+        }
+        return 0;
+    }
+}

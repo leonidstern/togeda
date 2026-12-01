@@ -4,6 +4,7 @@ use super::*;
 mod alternatives;
 mod bringin;
 mod lock;
+mod picture;
 mod projects;
 mod trackcopy;
 
@@ -601,6 +602,25 @@ impl Render for Shell {
             .on_action(cx.listener(|this, _: &commands::ExportCommentsMidi, _, cx| this.timeline.update(cx, |t, cx| t.export_comments(true, cx))))
             .on_action(cx.listener(|this, _: &commands::ProjectSettings, window, cx| this.open_settings(window, cx)))
             .on_action(cx.listener(|this, _: &commands::ImportAudio, window, cx| this.open_import_audio(window, cx)))
+            .on_action(cx.listener(|this, _: &commands::AddVideo, window, cx| this.open_import_video(window, cx)))
+            .on_action(cx.listener(|this, _: &commands::NewCut, window, cx| this.open_import_video(window, cx)))
+            .on_action(cx.listener(|this, _: &commands::PlayableCopy, window, cx| this.open_playable_copy(window, cx)))
+            .on_action(cx.listener(|this, _: &commands::SpotVideo, window, cx| this.ask_spot_video(window, cx)))
+            .on_action(cx.listener(|this, _: &commands::PictureOffset, window, cx| this.ask_picture_offset(window, cx)))
+            .on_action(cx.listener(|this, _: &commands::PictureTimecode, window, cx| this.ask_picture_timecode(window, cx)))
+            .on_action(cx.listener(|this, _: &commands::AddPops, window, cx| this.ask_pops(window, cx)))
+            .on_action(cx.listener(|this, _: &commands::DeletePicture, window, cx| this.ask_delete_picture(window, cx)))
+            .on_action(cx.listener(|this, _: &commands::LockPicture, _, cx| this.timeline.update(cx, |t, cx| t.toggle_picture_lock(cx))))
+            .on_action(cx.listener(|this, _: &commands::CheckPops, _, cx| this.timeline.update(cx, |t, cx| t.check_pops_now(cx))))
+            .on_action(cx.listener(|this, _: &commands::CutSections, _, cx| this.timeline.update(cx, |t, cx| t.sections_from_cuts(cx))))
+            .on_action(cx.listener(|this, _: &commands::GuideAudio, _, cx| this.timeline.update(cx, |t, cx| t.add_guide(cx))))
+            .on_action(cx.listener(|this, _: &commands::ShowPictureWindow, _, cx| this.timeline.update(cx, |t, cx| t.show_picture_window(cx))))
+            .on_action(cx.listener(|this, _: &commands::PictureFullScreen, _, cx| this.timeline.update(cx, |t, cx| t.picture_full_screen(cx))))
+            .on_action(cx.listener(|this, _: &commands::PictureOverlay, _, cx| this.timeline.update(cx, |t, cx| t.change_person(|p| p.overlay.on = !p.overlay.on, cx))))
+            .on_action(cx.listener(|this, _: &commands::PictureQuarter, _, cx| this.timeline.update(cx, |t, cx| t.picture_size(0.25, cx))))
+            .on_action(cx.listener(|this, _: &commands::PictureHalf, _, cx| this.timeline.update(cx, |t, cx| t.picture_size(0.5, cx))))
+            .on_action(cx.listener(|this, _: &commands::PictureActual, _, cx| this.timeline.update(cx, |t, cx| t.picture_size(1.0, cx))))
+            .on_action(cx.listener(|this, _: &commands::PictureDouble, _, cx| this.timeline.update(cx, |t, cx| t.picture_size(2.0, cx))))
             .on_action(cx.listener(|this, _: &commands::ImportTracks, window, cx| this.open_import_tracks(window, cx)))
             .on_action(cx.listener(|this, _: &commands::SaveAsNewProject, window, cx| this.open_save_as_new(window, cx)))
             .on_action(cx.listener(|this, _: &commands::Alternatives, window, cx| this.open_alternatives(window, cx)))

@@ -6,6 +6,7 @@
 pub mod alternatives;
 pub mod autosave;
 pub mod bringin;
+pub mod aaf;
 pub mod dawproject;
 pub mod audio;
 pub mod chains;
@@ -24,6 +25,8 @@ pub mod midimap_targets;
 pub mod overview;
 pub mod chat;
 pub mod comment_export;
+pub mod picture_cuts;
+pub mod picture_edit;
 pub mod pins;
 pub mod presence;
 pub mod plan_row;

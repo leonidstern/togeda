@@ -201,14 +201,14 @@ public func togeda_shell_clear_recent() { NSDocumentController.shared.clearRecen
 
 // MARK: - Files
 
-/// File › Open…: a .togeda or .dawproject. `done(ctx, path)`, or NULL when canceled.
+/// File › Open…: a .togeda, .dawproject or .aaf. `done(ctx, path)`, or NULL when canceled.
 @_cdecl("togeda_shell_open_panel")
 public func togeda_shell_open_panel(_ ctx: TGCtx, _ done: TGString?) {
     let panel = NSOpenPanel()
     panel.allowsMultipleSelection = false
-    panel.message = "Open a Togeda project (.togeda) or a DAWproject (.dawproject)."
+    panel.message = "Open a Togeda project (.togeda), a DAWproject (.dawproject) or an AAF (.aaf)."
     if #available(macOS 11.0, *) {
-        let types = ["togeda", "dawproject"].compactMap { UTType(filenameExtension: $0) }
+        let types = ["togeda", "dawproject", "aaf"].compactMap { UTType(filenameExtension: $0) }
         if !types.isEmpty { panel.allowedContentTypes = types }
     }
     panel.begin { r in
