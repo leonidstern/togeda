@@ -1,6 +1,6 @@
 //! The arrangement painter: headers, ruler, clips, waveforms, MIDI notes, playhead.
 //! Everything is painted from one canvas; only what is in view is touched.
-use crate::{BEATS_PER_BAR, Data, HEADER_W, LAUNCH, RULER_H, TRACK_H, View};
+use crate::{BEATS_PER_BAR, Data, HEADER_W, LAUNCH, Overlay, RULER_H, TRACK_H, View};
 use gpui::{
     App, Bounds, ContentMask, Corners, Edges, Font, Hsla, Pixels, TextAlign, TextRun, Window, fill,
     font, point, px, quad, size, transparent_black, BorderStyle,
@@ -21,6 +21,15 @@ fn mix(a: u32, b: u32, t: f32) -> Hsla {
     let ch = |s: u32| ((a >> s) & 255) as f32 * (1.0 - t) + ((b >> s) & 255) as f32 * t;
     let (r, g, bl) = (ch(16) as u32, ch(8) as u32, ch(0) as u32);
     hex((r << 16) | (g << 8) | bl)
+}
+
+/// A 1.5 px frame.
+fn outline(window: &mut Window, x: f32, y: f32, w: f32, h: f32, c: Hsla) {
+    let t = 1.5;
+    window.paint_quad(fill(rect(x, y, w, t), c));
+    window.paint_quad(fill(rect(x, y + h - t, w, t), c));
+    window.paint_quad(fill(rect(x, y, t, h), c));
+    window.paint_quad(fill(rect(x + w - t, y, t, h), c));
 }
 
 fn rect(x: f32, y: f32, w: f32, h: f32) -> Bounds<Pixels> {
@@ -69,7 +78,7 @@ fn fnv(s: &str) -> u32 {
     s.bytes().fold(0x811C_9DC5u32, |h, b| (h ^ b as u32).wrapping_mul(0x0100_0193))
 }
 
-pub fn paint_all(data: &Data, v: View, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
+pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
     let t_start = Instant::now();
     let (ox, oy) = (f32::from(bounds.origin.x), f32::from(bounds.origin.y));
     let (w, h) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
@@ -134,6 +143,25 @@ pub fn paint_all(data: &Data, v: View, bounds: Bounds<Pixels>, window: &mut Wind
                 }
                 paint_clip(data, &peaks, t.color, t.midi, c, x0, y + 1.0, cw, TRACK_H - 2.0, ax, aw, ppb, v.ppb, left, window, cx);
             }
+        }
+        // Selection outlines and the drag's ghosts
+        let accent = hex(0x0a84ff);
+        for i in first..last {
+            let y = ay + i as f32 * TRACK_H - v.y_px;
+            for c in &tracks[i].clips {
+                if ov.sel.contains(&c.id) && c.start_beats < right && c.start_beats + c.len_beats > left {
+                    outline(window, x_of(c.start_beats) + 1.0, y + 1.0, (c.len_beats * v.ppb) as f32 - 1.0, TRACK_H - 2.0, accent);
+                }
+            }
+        }
+        for &(ti, start, len) in &ov.ghosts {
+            if ti >= tracks.len() {
+                continue;
+            }
+            let y = ay + ti as f32 * TRACK_H - v.y_px;
+            let (gx, gw) = (x_of(start) + 1.0, (len * v.ppb) as f32 - 1.0);
+            window.paint_quad(fill(rect(gx, y + 1.0, gw, TRACK_H - 2.0), Hsla { a: 0.25, ..accent }));
+            outline(window, gx, y + 1.0, gw, TRACK_H - 2.0, accent);
         }
         // Playhead
         let px_ = x_of(v.playhead);
