@@ -27,6 +27,8 @@ enum Req {
     Key(String),
     /// A project from the Finder, File › Open…, Open Recent or the Dock.
     Open(PathBuf),
+    /// The sign-in page came back (togeda-bridge://auth?code…): the engine trades the code for the session.
+    SignInBack(String),
     /// Quit was chosen: the save question, then what's still running.
     Quit,
     /// The save question's answer, and what was waiting on it.
@@ -189,6 +191,13 @@ fn handle(r: Req, tx: &Tx, engine: &Arc<Mutex<Option<togeda_engine::Engine>>>, c
             }
             close_then(Then::Open(path), tx, engine, cx);
         }
+        // Only the engine holds the verifier the code needs (SignIn.h); the window's connection hands the link on.
+        Req::SignInBack(url) => {
+            match cx.try_global::<crate::panels::share::SignInLink>() {
+                Some(f) => (f.0)(url),
+                None => eprintln!("sign-in link received before the window was ready"),
+            }
+        }
         Req::Quit => {
             if ANSWERED.load(Ordering::Relaxed) {
                 finish(Then::Quit, engine, cx);
@@ -313,10 +322,12 @@ pub fn open_urls(native: &Native) -> impl FnMut(Vec<String>) + 'static {
                     mac::note_recent(&path);
                     let _ = tx.send(Req::Open(path));
                 }
-                // Opening another project and sign-in go to the editor's session once it has them (applink
-                // `signInBack`, the Projects list); until then they're noted.
+                // Opening another project goes to the editor's session once it has the Projects list; until then
+                // it's noted.
                 Link::Project(id) => println!("open project {id}"),
-                Link::SignIn(_) => println!("sign-in link received"),
+                Link::SignIn(url) => {
+                    let _ = tx.send(Req::SignInBack(url));
+                }
                 Link::Wake | Link::Other(_) => {}
             }
         }

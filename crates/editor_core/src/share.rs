@@ -892,6 +892,62 @@ pub async fn put_online(net: &Net, song: &LoroDoc, comments: Option<&LoroDoc>, p
     Ok(out)
 }
 
+// ---------- the sheet's two asks: where the project stands, and Put Online with what this computer notes ----------
+
+pub fn is_uuid(s: &str) -> bool {
+    s.len() == 36 && s.bytes().enumerate().all(|(i, b)| if matches!(i, 8 | 13 | 18 | 23) { b == b'-' } else { b.is_ascii_hexdigit() })
+}
+
+/// A new project id (a random UUID, version 4).
+pub fn new_id() -> String {
+    let h = applink::link::nonce();
+    let variant = ["8", "9", "a", "b"][usize::from_str_radix(&h[16..17], 16).unwrap_or(0) & 3];
+    format!("{}-{}-4{}-{variant}{}-{}", &h[..8], &h[8..12], &h[13..16], &h[17..20], &h[20..32])
+}
+
+/// Where the open project stands, for the Share sheet.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Standing {
+    SignedOut,
+    /// Only on this computer. `locked`: Lock to This Mac is on.
+    Local { locked: bool },
+    /// Online as `id` (the project itself, or the clean copy shared from it), with its people and link.
+    Online { id: String, info: sync::api::ProjectInfo },
+}
+
+/// Reads the app's session and asks the api about the project. `Err` is the sentence for the sheet.
+pub async fn standing(client: &applink::Client, site: &Site, project: &str) -> Result<Standing, String> {
+    let state = client.app_state().await.map_err(|_| "Sharing needs the Togeda app, which isn't answering. Try again in a moment.".to_string())?;
+    let signed = site.dev_user.is_some() || site.session_key().and_then(|k| state.get(&k)).and_then(|v| Session::parse(v)).is_some();
+    if !signed { return Ok(Standing::SignedOut); }
+    let local = Standing::Local { locked: is_locked(state.get(LOCAL_KEY).map(String::as_str), project) };
+    let id = shared_as(state.get(SHARED_KEY).map(String::as_str), project).unwrap_or_else(|| project.to_string());
+    if !is_uuid(&id) { return Ok(local); }
+    match Api::new(site.api.clone(), credentials(client, site)).project(&id).await {
+        Ok(info) => Ok(Standing::Online { id, info }),
+        Err(sync::Error::Http { status: 401, .. }) => Ok(Standing::SignedOut),
+        Err(sync::Error::Http { status: 403 | 404, .. }) => Ok(local),
+        Err(sync::Error::Network(_)) => Err("Can't open sharing while offline. Check your connection and try again.".into()),
+        Err(_) => Err("Couldn't open sharing. Try again in a moment.".into()),
+    }
+}
+
+/// Put Online and Share from the app: `put_online`, then what this computer notes about it in the app's state (a
+/// project that went up with its history is off the projects-on-this-Mac list; a clean copy is noted as this
+/// project's online copy, so Share opens its people and link from now on).
+pub async fn put_online_from_app(client: &applink::Client, site: &Site, song: &LoroDoc, comments: Option<&LoroDoc>, plan: &SharePlan, o: &PutOpts, say: impl Fn(String)) -> Result<Online, PutError> {
+    if o.history && !is_uuid(&o.project) { return Err(PutError::Failed("This project's file has no id of its own. Untick Include history to share a copy.".into())); }
+    let online = put_online(&Net::of(site, credentials(client, site)), song, comments, plan, o, say).await?;
+    let state = client.app_state().await.unwrap_or_default();
+    let get = |k: &str| state.get(k).map(String::as_str);
+    if o.history {
+        if let Some(list) = without_local(get(LOCAL_KEY), &o.project) { let _ = client.app_state_set(LOCAL_KEY, Some(list)).await; }
+    } else {
+        let _ = client.app_state_set(SHARED_KEY, Some(with_shared(get(SHARED_KEY), &o.project, &online.id))).await;
+    }
+    Ok(online)
+}
+
 #[cfg(test)]
 #[path = "share_tests.rs"]
 mod tests;

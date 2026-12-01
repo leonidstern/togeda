@@ -110,6 +110,14 @@ fn the_session_is_read_from_the_apps_state_and_never_printed() {
 }
 
 #[test]
+fn new_ids_are_uuids() {
+    let (a, b) = (new_id(), new_id());
+    assert!(is_uuid(&a) && is_uuid(&b) && a != b, "{a} {b}");
+    assert_eq!(&a[14..15], "4");
+    assert!(is_uuid(P) && !is_uuid("Night Drive") && !is_uuid(&P.replace('-', "x")));
+}
+
+#[test]
 fn what_this_computer_knows() {
     let list = json!([{ "id": P, "name": "Night Drive", "at": 1, "locked": true }, { "id": NEW, "name": "Other", "at": 2 }]).to_string();
     assert!(is_locked(Some(&list), P) && !is_locked(Some(&list), NEW) && !is_locked(None, P));
