@@ -306,7 +306,7 @@ if [ "$MODE" = all ] || [ "$MODE" = e2e ]; then
   # Reviews and albums: each starts its own media edge on $EDGE; the api writes covers through it.
   api_up "MEDIA_EDGE_URL=http://localhost:$EDGE" || true
   run_e2e review-e2e "$M" "$D" "MEDIA_PORT=$EDGE"
-  run_e2e album-e2e "$R" "$M" "$D" "MEDIA_PORT=$EDGE"
+  run_e2e album-e2e "$M" "$D" "MEDIA_PORT=$EDGE"
   api_up || true
   # The api's and relay's rules as the native app meets them (people and roles, voice notes, versions, presets,
   # Stop Sharing): crates/sync/tests/stack.rs, against this stack.

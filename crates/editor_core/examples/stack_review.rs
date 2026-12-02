@@ -51,7 +51,8 @@ fn main() {
     let label = arg("--label").unwrap_or_default();
     let m4a = std::path::PathBuf::from(arg("--m4a").expect("--m4a <file>"));
     let seconds: f64 = arg("--seconds").map_or(8.0, |s| s.parse().expect("--seconds"));
-    let people: Vec<Person> = review::people(&arg("--people").unwrap_or_default(), false).expect("--people");
+    // No --people: a mix with no links of its own (an album's song).
+    let people: Vec<Person> = arg("--people").map_or_else(Vec::new, |p| review::people(&p, false).expect("--people"));
     let site = Site::from_env();
     let user = site.dev_user.clone().expect("TOGEDA_DEV_USER");
     let net = Net::of(&site, sync::Credentials::dev(user));

@@ -11,12 +11,12 @@
 // Usage: MEDIA_JOBS_BIN=services/target/debug/media-jobs DAW_MEDIA=build/daw-media \
 //        DATABASE_URL=... MEDIA_TOKEN_SECRET=... node web/scripts/review-e2e.mjs http://localhost:4173/ [screenshot dir]
 
-import { execFileSync, spawn } from "node:child_process";
+import { spawn } from "node:child_process";
 import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { join } from "node:path";
 import { chromium } from "playwright";
+import { COVER, ROOT, sendReview } from "./stack-review.mjs";
 const MEDIA_PORT = process.env.MEDIA_PORT ?? "8787"; // the media edge (local-tests.sh may move it)
 
 const APP = process.argv[2];
@@ -28,8 +28,6 @@ if (!APP || !MEDIA_JOBS_BIN || !DATABASE_URL || !MEDIA_TOKEN_SECRET) {
 // The page's protocol (src/protocol.ts): an older X-Daw gets 426 from the api.
 const PROTOCOL = readFileSync(new URL("../src/protocol.ts", import.meta.url), "utf8").match(/PROTOCOL = (\d+)/)[1];
 const EDGE = `http://localhost:${MEDIA_PORT}`, API = process.env.API_URL ?? "http://localhost:8081";
-const ROOT = resolve(fileURLToPath(new URL("../..", import.meta.url)));
-const MIX = join(ROOT, "web/scripts/fixtures/mix.m4a"), COVER = join(ROOT, "web/scripts/fixtures/cover.jpg");
 const dir = mkdtempSync(join(tmpdir(), "review-"));
 let failed = 0;
 const ok = (name, cond, detail = "") => {
@@ -64,14 +62,7 @@ const raw = (user, path, method = "GET", body) => fetch(`${API}${path}`, {
 });
 const api = (user, path, method, body) => raw(user, path, method, body).then((r) => r.json());
 
-/** A review sent the app's way (stack_review.rs); its JSON line. */
-function sendReview(user, args) {
-  const out = execFileSync("cargo", ["run", "-q", "-p", "togeda-editor-core", "--example", "stack_review", "--", "--m4a", MIX, ...args], {
-    cwd: ROOT, encoding: "utf8", stdio: ["ignore", "pipe", "inherit"],
-    env: { ...process.env, TOGEDA_API_URL: API, TOGEDA_MEDIA_URL: EDGE, TOGEDA_WEB_ORIGIN: new URL(APP).origin, TOGEDA_DEV_USER: user },
-  });
-  return JSON.parse(out.trim().split("\n").pop());
-}
+const send = (user, args) => sendReview(user, { api: API, edge: EDGE, app: APP }, args);
 
 const browser = await chromium.launch({
   // Chromium's fake microphone plays a beep each second, for the voice notes.
@@ -87,7 +78,7 @@ async function page(url, size = { width: 1440, height: 860 }, who = "") {
 
 // ---------- Anna sends a song for review (the app's way) ----------
 const sections = [{ s: 0, name: "Intro" }, { s: 2, name: "Verse" }, { s: 4, name: "Chorus" }, { s: 6, name: "Outro" }];
-const sent = sendReview("anna", ["--name", "Night Drive", "--label", "Final Mix", "--people", "Priya <priya@example.com>",
+const sent = send("anna", ["--name", "Night Drive", "--label", "Final Mix", "--people", "Priya <priya@example.com>",
   "--sections", sections.map((x) => `${x.s}:${x.name}`).join(","), "--cover", COVER]);
 const project = sent.project;
 const rv = (await api("anna", `/v1/projects/${project}/reviews`)).reviews[0];
@@ -186,7 +177,7 @@ ok("a link that's off says who to ask", await until(ended, () => /This review li
 
 // ---------- A project only on this computer: a review-only entry ----------
 const local = crypto.randomUUID();
-const only = sendReview("anna", ["--only-here", local, "--name", "Only Here", "--people", "Priya <priya@example.com>"]);
+const only = send("anna", ["--only-here", local, "--name", "Only Here", "--people", "Priya <priya@example.com>"]);
 ok("a project only here sends its review under its own id", only.project === local && only.n === 1);
 ok("the review-only entry isn't a project anyone lists", !(await api("anna", "/v1/projects")).projects.some((p) => p.id === local));
 const lp = await page(only.links[0].url, undefined, "priya-local");
