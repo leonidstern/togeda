@@ -44,7 +44,7 @@ pub use shots::shots;
 #[cfg(feature = "shots")]
 mod guide_shots;
 #[cfg(feature = "shots")]
-pub use guide_shots::guide_shots;
+pub use guide_shots::{PartPage, guide_shots, lab_parts};
 use timeline::*;
 use shell::*;
 use open::*;

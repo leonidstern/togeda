@@ -13,6 +13,10 @@ use anyhow::Result;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
+
+#[path = "lab_parts.rs"]
+mod lab_parts;
+pub use lab_parts::{PartPage, lab_parts};
 use editor_core::demo;
 use image::{codecs::png, ImageEncoder, RgbaImage};
 use project::edit::NewFx;
@@ -173,6 +177,61 @@ fn png_size(path: &Path) -> Option<(u32, u32)> {
     Some((u32::from_be_bytes(b[16..20].try_into().ok()?), u32::from_be_bytes(b[20..24].try_into().ok()?)))
 }
 
+/// A home of its own (no person's settings, panels or recent projects in the pictures) and Night Drive made once:
+/// each picture opens a fresh copy of it. The folder goes when this is dropped.
+pub(crate) struct Work {
+    work: PathBuf,
+    base: PathBuf,
+    peaks: HashMap<String, Peaks>,
+}
+impl Work {
+    pub(crate) fn new(tag: &str) -> Result<Work> {
+        let work = std::env::temp_dir().join(format!("togeda-{tag}-shots-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&work);
+        std::fs::create_dir_all(work.join("home"))?;
+        // SAFETY: before any other thread starts (the editor and its readers start later).
+        unsafe {
+            std::env::set_var("HOME", work.join("home"));
+            // The picture shots' frames (no AVFoundation here): 40 s of 1080p at 23.976.
+            if std::env::var_os("TOGEDA_FAKE_PICTURE").is_none() { std::env::set_var("TOGEDA_FAKE_PICTURE", "1920x1080@23.976x959"); }
+            std::env::set_var("XDG_DATA_HOME", work.join("home/.local/share"));
+            std::env::set_var("XDG_CONFIG_HOME", work.join("home/.config"));
+        }
+        let (base, peaks) = night_drive(&work.join("base"))?;
+        Ok(Work { work, base, peaks })
+    }
+
+    /// One picture's whole window, and what the window says (`Shooter::state`).
+    fn take(&self, s: &Shot) -> Result<(RgbaImage, Vec<(&'static str, String)>)> {
+        let work = &self.work;
+        // What the last picture's window kept (the browser hidden, a panel open) doesn't carry over.
+        let _ = std::fs::remove_dir_all(work.join("home"));
+        std::fs::create_dir_all(work.join("home"))?;
+        let dir = work.join("shots").join(s.name).join("Night Drive");
+        let _ = std::fs::remove_dir_all(&dir);
+        copy_dir(self.base.parent().unwrap(), &dir)?;
+        let file = dir.join(self.base.file_name().unwrap());
+        (s.setup)(&mut Prep { file: file.clone() })?;
+        let mut sh = Shooter::open_as(&file.to_string_lossy(), s.size.0, s.size.1, "anna")?;
+        let got: Vec<(String, Option<Peaks>)> = self.peaks.iter().map(|(h, p)| (h.clone(), Some(p.clone()))).collect();
+        sh.with_timeline(move |t, cx| t.took_files(got, cx))?;
+        sh.settle(50);
+        let ids = Ids::of(&EditDoc::open_with(&file, "anna", project::edit::Env::real())?);
+        (s.live)(&mut sh, &ids)?;
+        for st in s.steps { sh.step(st, work)?; }
+        (s.after)(&mut sh, &ids)?;
+        sh.settle(50);
+        // A message at the bottom (the saves' "Edit") isn't part of what a picture shows unless it asks for one.
+        if !s.toast { sh.with_timeline(|t, cx| { t.tb.toast = None; t.tb.toast_next.clear(); cx.notify(); })?; }
+        let img = sh.shot()?;
+        let said = sh.state()?;
+        Ok((img, said))
+    }
+}
+impl Drop for Work {
+    fn drop(&mut self) { let _ = std::fs::remove_dir_all(&self.work); }
+}
+
 fn none(_: &mut Prep) -> Result<()> { Ok(()) }
 
 /// The `guide-shots` binary.
@@ -198,43 +257,12 @@ pub fn guide_shots() -> Result<()> {
         println!("togeda-settings.png  Togeda Settings on its Plug-ins tab (its own window)");
         return Ok(());
     }
-    // A home of its own: no person's settings, panels or recent projects in the pictures.
-    let work = std::env::temp_dir().join(format!("togeda-guide-shots-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&work);
-    std::fs::create_dir_all(work.join("home"))?;
-    // SAFETY: before any other thread starts (the editor and its readers start below).
-    unsafe {
-        std::env::set_var("HOME", work.join("home"));
-        // The picture shots' frames (no AVFoundation here): 40 s of 1080p at 23.976.
-        if std::env::var_os("TOGEDA_FAKE_PICTURE").is_none() { std::env::set_var("TOGEDA_FAKE_PICTURE", "1920x1080@23.976x959"); }
-        std::env::set_var("XDG_DATA_HOME", work.join("home/.local/share"));
-        std::env::set_var("XDG_CONFIG_HOME", work.join("home/.config"));
-    }
-    let (base, peaks) = night_drive(&work.join("base"))?;
-    let base_dir = base.parent().unwrap().to_path_buf();
+    let w = Work::new("guide")?;
     std::fs::create_dir_all(&out)?;
     let mut done = 0;
     for s in shots.iter().filter(|s| only.as_ref().is_none_or(|o| o.iter().any(|n| n == s.name))) {
         let t0 = Instant::now();
-        // What the last picture's window kept (the browser hidden, a panel open) doesn't carry over.
-        let _ = std::fs::remove_dir_all(work.join("home"));
-        std::fs::create_dir_all(work.join("home"))?;
-        let dir = work.join("shots").join(s.name).join("Night Drive");
-        copy_dir(&base_dir, &dir)?;
-        let file = dir.join(base.file_name().unwrap());
-        (s.setup)(&mut Prep { file: file.clone() })?;
-        let mut sh = Shooter::open_as(&file.to_string_lossy(), s.size.0, s.size.1, "anna")?;
-        let got: Vec<(String, Option<Peaks>)> = peaks.iter().map(|(h, p)| (h.clone(), Some(p.clone()))).collect();
-        sh.with_timeline(move |t, cx| t.took_files(got, cx))?;
-        sh.settle(50);
-        let ids = Ids::of(&EditDoc::open_with(&file, "anna", project::edit::Env::real())?);
-        (s.live)(&mut sh, &ids)?;
-        for st in s.steps { sh.step(st, &work)?; }
-        (s.after)(&mut sh, &ids)?;
-        sh.settle(50);
-        // A message at the bottom (the saves' "Edit") isn't part of what a picture shows unless it asks for one.
-        if !s.toast { sh.with_timeline(|t, cx| { t.tb.toast = None; t.tb.toast_next.clear(); cx.notify(); })?; }
-        let img = sh.shot()?;
+        let (img, _) = w.take(s)?;
         let path = out.join(format!("{}.png", s.name));
         let img = match (s.at, full) {
             (Some((x, y)), false) => {
@@ -253,7 +281,7 @@ pub fn guide_shots() -> Result<()> {
         settings_picture(&out)?;
         done += 1;
     }
-    let _ = std::fs::remove_dir_all(&work);
+    drop(w);
     println!("{done} pictures in {}", out.display());
     Ok(())
 }

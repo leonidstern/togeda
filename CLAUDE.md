@@ -1536,6 +1536,7 @@ auto-numbered split names, and pencil waveform repair.
   `lab` (src/lab) shows every design-system token and kit control on its own page in all its states, as a window, as
   pictures (`lab --shots`) and as words (`--words`); every file in `src/kit/` needs a page (a test fails without one).
   Steps B (timeline parts) and C (panels and sheets) follow; docs/dev/native.md "Component lab".
+- Icons (Leo 2026-12-02, "ok keep ours" on the o11 icon pack page Eo1KyxbnVEsCvk9c9wMPJj): Togeda keeps its own kit icons; the o11 app's pack (o11hq/o11) is not adopted, renamed to or mixed in. Don't raise it again.
 - Kit behaviors (Leo 2026-12-02, Vercel UI recs 1-22): kit controls take the keyboard only from Tab (with the Mac's
   Keyboard Navigation on; fields always), the 1 px accent ring shows only then, Space/Return press them; a sheet keeps
   Tab inside and Return presses its Main button; renames are fields in the words' own place and size
