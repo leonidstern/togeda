@@ -465,6 +465,31 @@ Steps run in order: `key:cmd-e` (GPUI keystrokes), `do:<Command>` (a name from `
 `app::Shooter` (src/app/shots.rs) the same way. The editor runs with no Togeda app connected and draws GPUI's own menus,
 not the Mac's NSMenus.
 
+### Checks without pixels
+
+Most checks don't need a picture (Leo 2026-12-02, after LoopUI's agent CLI). `state` prints what the window shows as
+words (`Shell::glance` in shell.rs): `view`, `sheet`, `menu`, `audio_menu`, `plugin_picker`, `detail`, `side`,
+`browser`, `playing`, `playhead`, `zoom`, `info` (the info bar's words), `tracks`, `clips`, `selected_track`,
+`selected_clips`, `selected_clip_names`, `range`, `insert`, `last_step`. `frame` draws one frame the way the app does
+(views that didn't change are replayed) and keeps its cost: `frame.ms`, `frame.quads`, `frame.paths`, `frame.glyphs`,
+`frame.images`, `frame.shadows`. `expect:` checks one of them: `=` equal, `~` contains, `<` and `>` numbers. A failed
+expect stops with the step and what the window showed. Something new a step can change goes into `glance`.
+
+Saved scripts run with `shots --test a.test [b.test …]`: one step a line, `#` comments, `open:` (a project, found from
+the script's folder first) and `size:` lines first, shots in `<script>.shots/`; a line per script and exit 1 when one
+failed:
+
+```text
+# Select All selects every clip, and a frame stays cheap.
+open: Viewer Demo
+size: 1440x900
+do:SelectAll
+expect:selected_clips=7
+expect:detail=piano roll
+frame
+expect:frame.quads<4000
+```
+
 ## Flows against the old app
 
 User-flow tests show the native editor gives the old app's results before the old app is deleted. `node

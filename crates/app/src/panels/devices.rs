@@ -916,6 +916,9 @@ impl DevicePanel {
 impl DevicePanel {
     /// The picker as a pop-up under a header's line (Inserts.tsx: 240 by 260 px, 4 px under it, kept on screen), drawn
     /// by the window over everything, whether Track View shows or not.
+    /// The picker's pop-up is open (a header's + or Swap…).
+    pub fn pop_open(&self) -> bool { self.pop_at.is_some() && self.pick.is_some() }
+
     pub fn pop(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
         let (x, y) = self.pop_at.filter(|_| self.pick.is_some())?;
         if std::mem::take(&mut self.focus_search) {
