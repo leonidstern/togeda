@@ -169,7 +169,7 @@ it out, so the engineer gets the raw tracks. A DAWproject import
 keeps volume, pan, Main and plug-in parameter lanes, and imported plug-in
 lanes play.
 
-![Automation on the tracks, with Pan in its own lane under Bass](images/automation.png)
+![Automation on the tracks](images/automation.png)
 
 ## Sends and returns
 
