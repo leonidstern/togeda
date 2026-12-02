@@ -161,7 +161,6 @@ pub fn stored_state(o: &Open, s: &FxSlot) -> Option<String> {
     s.state.clone().or_else(|| s.state_hash.as_ref().and_then(|h| o.plugins.get(h)).map(|b| String::from_utf8_lossy(b).to_string()))
 }
 /// `slotState`: what a plug-in gets here. A drum kit's `togeda-audio:` sounds need this folder's Audio Files.
-pub(crate) fn slot_state(o: &Open, s: &FxSlot) -> Result<Option<String>> {
 pub fn slot_state(o: &Open, s: &FxSlot) -> Result<Option<String>> {
     let st = stored_state(o, s);
     if st.is_some() && s.kit { bail!("{}: a drum kit's settings need the kit's sounds put in (not ported to the Rust CLI yet)", s.name); }
