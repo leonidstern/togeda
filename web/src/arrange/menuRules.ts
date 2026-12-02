@@ -1,5 +1,5 @@
-// The rules every right-click and ··· menu keeps (plain data, no DOM, so a
-// node test checks them in CI: scripts/menu-rules-test.mjs). The renderer
+// The rules every right-click and ··· menu keeps (plain data, no DOM; the native app's
+// own copy is tested in crates/app/src/kit/menu.rs). The renderer
 // draws menus through tidy(); a dev build checks each menu as it opens
 // (main.tsx openMenu), and the local menus walker (__arrange.menus) checks
 // every builder with the app running.

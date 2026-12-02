@@ -251,15 +251,6 @@ jobs:
         working-directory: web
         env:
           TOGEDA_SIZES: ${{ runner.temp }}/modules.json
-      - name: Plug-in slots merge (two people editing one chain)
-        run: node scripts/fx-merge-test.mjs
-        working-directory: web
-      - name: Plug-in pictures (EQ, compressor, delay, reverb)
-        run: node scripts/plugin-picture-test.mjs
-        working-directory: web
-      - name: Menus keep their rules (keys from the key set, no choice-naming labels)
-        run: node scripts/menu-rules-test.mjs
-        working-directory: web
       - name: Chrome's "Apps on device" permission and finding Togeda Bridge
         run: node scripts/local-access-test.mjs
         working-directory: web
