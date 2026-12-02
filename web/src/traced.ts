@@ -12,7 +12,6 @@ export { pathTemplate } from "./apiPath";
 
 const BUILD = typeof document !== "undefined" ? document.querySelector<HTMLMetaElement>('meta[name="togeda-build"]')?.content ?? "dev" : "dev";
 
-
 export const trace = createTrace(() => ({ ...browserEnv(), protocol: PROTOCOL, page: location.pathname.split("/")[1] || "home" }), BUILD);
 
 if (typeof window !== "undefined") {
@@ -41,5 +40,3 @@ export function traceProject(project: string) {
   unsink = trace.sink((e) => s.add(e));
   trace.event("open", { project });
 }
-/** The session store of the project open now, if any. */
-export const sessionStore = () => store;

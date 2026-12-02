@@ -8,23 +8,16 @@
 // Each step plays only for you (main.tsx heardModel: the project with that option in, unsaved); Keep writes it as
 // one Undo step, Back plays what was there. Clip and pad options carry a level (`db`) against the original that
 // `togeda offer` measured, so they play equally loud (rec 4); Keep keeps that level.
-// Agents write them with `togeda offer` (web/scripts/headless/togeda.ts).
+// Agents write them with `togeda offer`.
 
-import { Model, type Clip, type FxParamInfo, type FxSlot, type PresetRef, type SoundOffer, type Track } from "./model";
-import { kitState, kitZones } from "./sampler";
+import { Model, type FxSlot, type SoundOffer, type Track } from "./model";
 import { kitPads } from "./kitTracks";
 
-/** At most this many options a place, besides the original. */
-export const MAX_OFFERS = 8;
-/** Plug-in settings an agent offered show as this folder on the card's line (surf.ts). */
-export const OFFER_FOLDER = "Claude";
 
 export type OfferPlace =
   | { kind: "clip"; clip: string }
   | { kind: "pad"; track: string; key: string; pad: number }
   | { kind: "fx"; track: string; key: string };
-
-export const placeKey = (p: OfferPlace) => p.kind === "clip" ? `clip:${p.clip}` : p.kind === "pad" ? `pad:${p.track}/${p.key}/${p.pad}` : `fx:${p.track}/${p.key}`;
 
 const slotOf = (m: Model, track: string, key: string): { t: Track; s: FxSlot } | null => {
   const t = m.track(track) ?? (m.masterTrack()?.id === track ? m.masterTrack() : null);
@@ -38,86 +31,6 @@ export function offersAt(m: Model, p: OfferPlace): SoundOffer[] {
   const at = slotOf(m, p.track, p.key);
   const all = at?.s.offers ?? [];
   return p.kind === "pad" ? all.filter((x) => x.pad === p.pad) : all.filter((x) => x.pad === undefined);
-}
-
-/** The option that plays now: a clip's `offerOn`, a pad's `padOn`; for a plug-in, the one its preset names. */
-export function onAt(m: Model, p: OfferPlace): string | null {
-  const list = offersAt(m, p);
-  if (!list.length) return null;
-  if (p.kind === "clip") return m.clipById(p.clip)?.offerOn ?? list[0].id;
-  const at = slotOf(m, p.track, p.key);
-  if (p.kind === "pad") {
-    const id = at?.s.padOn?.[String(p.pad)];
-    return id && list.some((x) => x.id === id) ? id : list[0].id;
-  }
-  const ref = at?.s.preset;
-  return ref?.factory && ref.folder === OFFER_FOLDER ? list.find((x) => x.name === ref.name)?.id ?? null : null;
-}
-
-/** The fields a clip gets for option `x`, from what it plays now (`on`): trims since carry over, in x's own frames. */
-export function clipAudioFor(c: Clip, on: SoundOffer | undefined, x: SoundOffer) {
-  // Warped: a beat of `on` is wb_on frames-per-beat apart from x's, so trims and length scale by the tempos.
-  const warped = !!c.warp?.on;
-  const wbOn = on?.wb ?? c.wb, wbX = x.wb ?? c.wb;
-  const r = warped && wbOn && wbX ? wbOn / wbX : 1;
-  const d = on ? c.span.o - (on.o ?? 0) : 0; // trimmed since it was offered, in on's frames
-  return {
-    id: x.id, blob: x.b!, o: Math.max(0, (x.o ?? 0) + d * r), n: c.span.n * r,
-    wb: x.wb ?? c.wb, ch: x.ch ?? null, wm: x.wm ?? [],
-    gainDb: Math.round((c.gainDb - (on?.db ?? 0) + (x.db ?? 0)) * 10) / 10,
-  };
-}
-
-/**
- * Puts option `id` in at a place, for a person's own hearing (a fork) or for good (Keep, `togeda offer --keep`).
- * A plug-in's settings come from `state` (its option's inline or stored settings, read by the caller). No commit
- * for clips and pads; plug-in settings commit as setFxState does. Returns what changed, or null.
- */
-export function useOffer(m: Model, p: OfferPlace, id: string, state?: string | null): string | null {
-  const list = offersAt(m, p), x = list.find((o) => o.id === id);
-  if (!x) return null;
-  const onId = onAt(m, p), on = list.find((o) => o.id === onId);
-  if (p.kind === "clip") {
-    const c = m.clipById(p.clip);
-    if (!c || !x.b) return null;
-    m.setOfferAudio(c.id, clipAudioFor(c, on, x));
-    return `${c.name}: ${x.name}`;
-  }
-  const at = slotOf(m, p.track, p.key);
-  if (!at) return null;
-  if (p.kind === "pad") {
-    const zones = kitZones(at.s.state), z = zones.find((q) => q.key === p.pad);
-    if (!z || !x.b) return null;
-    z.hash = x.b;
-    z.gainDb = Math.max(-60, Math.min(12, Math.round(((z.gainDb ?? 0) - (on?.db ?? 0) + (x.db ?? 0)) * 10) / 10));
-    m.setPadOn(p.track, p.key, p.pad, x.id);
-    m.setKit(p.track, p.key, kitState(zones), false);
-    return `${at.t.name} pad ${p.pad}: ${x.name}`;
-  }
-  const data = state ?? x.st ?? null;
-  const params: (FxParamInfo & { v: number })[] = (at.s.info ?? []).map((i) => ({ ...i, v: x.p?.[i.id] ?? at.s.params[i.id] ?? 0 }));
-  const ref: PresetRef = { id: null, name: x.name, by: m.user, factory: true, base: null, folder: OFFER_FOLDER };
-  m.setSurfed(p.track, p.key, ref, undefined);
-  if (x.sh && !data) m.setFxStateHash(p.track, p.key, at.s.plugin, x.sh, params);
-  else if (data) m.setFxState(p.track, p.key, at.s.plugin, data, params);
-  else return null;
-  return `${at.s.name}: ${x.name}`;
-}
-
-/** What a place is called in words ("Hat Loop", "Drums Kit pad 38", "Keys Omnisphere"). */
-export function placeName(m: Model, p: OfferPlace): string {
-  if (p.kind === "clip") return m.clipById(p.clip)?.name || "a clip";
-  const at = slotOf(m, p.track, p.key);
-  return p.kind === "pad" ? `${at?.t.name ?? "a kit"} pad ${p.pad}` : `${at?.t.name ?? "a track"} ${at?.s.name ?? "plug-in"}`;
-}
-
-/** The project as one person hears it while stepping through a clip's or pad's options: `id` in, never saved. */
-export function withOffer(base: Model, p: OfferPlace, id: string): Model {
-  const fork = base.doc.fork();
-  const m = new Model(fork as never, base.user);
-  useOffer(m, p, id);
-  fork.commit();
-  return m;
 }
 
 /**

@@ -34,17 +34,6 @@ function show(q: Question) {
 export function askText(o: { title: string; label?: string; value?: string; ok?: string; max?: number }): Promise<string | null> {
   return new Promise((done) => show({ kind: "text", value: "", ok: "OK", ...o, done }));
 }
-/** Asks for a few typed values at once (and a choice); null when cancelled. */
-export function askForm(o: { title: string; message?: string; fields: FormField[]; choice?: FormChoice; ok?: string }): Promise<FormAnswer | null> {
-  return new Promise((done) => show({ kind: "form", ok: "OK", ...o, done }));
-}
-/**
- * Quick words to send at a tap, or a line to type (the Plan row's Ask Claude, Leo 2026-11-30): the word or the
- * line, null when cancelled.
- */
-export function askWords(o: { title: string; words: string[]; label: string; ok?: string; context?: string[] }): Promise<string | null> {
-  return new Promise((done) => show({ kind: "words", ok: "Ask", ...o, done }));
-}
 /** Asks a yes/no question. With cancel: null it is a notice with one button. */
 export function askConfirm(o: { title: string; message?: string; ok?: string; cancel?: string | null; danger?: boolean }): Promise<boolean> {
   return new Promise((done) => show({ kind: "confirm", ok: "OK", cancel: "Cancel", ...o, done: (v) => done(v === true) }));

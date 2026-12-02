@@ -30,15 +30,6 @@ export type Span = { t: string; s: number; o: number; n: number }; // ticks, fra
 /** "lin", "eqp", or a bend from -1 (slow start) to 1 (fast start), 0 straight: Live's fade diamond. */
 export type FadeShape = "lin" | "eqp" | number;
 export type Fades = [number, number, FadeShape, FadeShape];
-/** A fade's gain at x (0..1 of the way from silence to full), as the engine plays it. */
-export function fadeGain(shape: FadeShape, x: number): number {
-  if (shape === "eqp") return Math.sin((x * Math.PI) / 2);
-  return typeof shape === "number" && shape !== 0 ? Math.pow(x, Math.pow(2, -2 * shape)) : x;
-}
-/** A shape as a bend: equal power is about 0.37 (x^0.6). */
-export const bendOf = (shape: FadeShape) => (shape === "eqp" ? 0.37 : typeof shape === "number" ? shape : 0);
-/** The engine's code for a shape: 2 for equal power, otherwise the bend. */
-export const shapeCode = (shape: FadeShape) => (shape === "eqp" ? 2 : bendOf(shape));
 
 export type Lane = { id: string; name: string; by: string; src: string; n: number };
 /** A range of a take copied to the main track: ticks, the lane, when (a later one wins where they overlap). */
@@ -131,8 +122,6 @@ export type FxRack = {
 export type Macro = { v: number; name: string | null; maps: MacroMap[] };
 export type MacroMap = { slot: string; param: string; min: number; max: number };
 export const MACROS = 8;
-/** What a mapped parameter is at a macro value. */
-export const macroValue = (m: MacroMap, v: number) => m.min + (m.max - m.min) * v;
 /**
  * A rack or plug-in preset (Leo 2026-10-29, presets.ts): the plug-ins in
  * chain order with their settings by hash, parameter values, on/off and
@@ -156,55 +145,7 @@ export type PresetBody = { v: 1; slots: PresetSlot[]; rack: PresetRack | null };
 export type PresetRef = { id: string | null; name: string; by: string; factory?: boolean; base: PresetBody | null;
   /** A plug-in's own or library sound's folder (preset surfing opens its list there). */
   folder?: string };
-/** Parameter values as Changed compares them: to three places. */
-const print = (b: PresetBody) => JSON.stringify([
-  b.slots.map((s) => [s.plugin, s.bypass, s.look.kind, s.look.knobs,
-    Object.keys(s.params).sort().map((k) => [k, Math.round(s.params[k] * 1000)])]),
-  b.rack && [b.rack.bypass, b.rack.macros.map((m) => [Math.round(m.v * 1000), m.name, m.maps.map((x) => [x.slot, x.param, Math.round(x.min * 1000), Math.round(x.max * 1000)])])],
-]);
-/**
- * Whether a rack or plug-in as it is now (`now`) sounds and turns the same as
- * its preset (names, settings blobs and looks of parameter lists aside). A
- * value the preset has but the project doesn't was never touched since: a
- * preset saved from a running plug-in holds every value.
- */
-export const samePreset = (now: PresetBody, preset: PresetBody) => print(now) === print({
-  ...preset, slots: preset.slots.map((s, i) => ({ ...s, params: Object.fromEntries(Object.keys(now.slots[i]?.params ?? {}).map((k) => [k, s.params[k] ?? NaN])) })),
-});
 
-/**
- * A rack (`rack:<id>`) or slot of a track as a preset, settings by the
- * project's hashes, and its slots (for settings that are still inline);
- * null when it isn't there.
- */
-export function presetOf(t: Track, unit: string): { body: PresetBody; slots: FxSlot[] } | null {
-  const rackId = unit.startsWith("rack:") ? unit.slice(5) : null;
-  const slots = t.fx.filter((s) => (rackId ? s.rack === rackId : s.key === unit));
-  if (!slots.length) return null;
-  const rack = rackId ? t.racks.find((r) => r.id === rackId) : undefined;
-  return {
-    slots,
-    body: {
-      v: 1,
-      slots: slots.map((s) => ({ plugin: s.plugin, name: s.name, vendor: s.vendor, format: s.format, bypass: s.bypass, sh: s.stateHash,
-        params: { ...s.params }, info: s.info, look: { ...s.look } })),
-      rack: rack ? {
-        name: rack.name, bypass: rack.bypass, showMacros: rack.showMacros,
-        macros: rack.macros.map((m) => ({ v: m.v, name: m.name, maps: m.maps.flatMap((x) => {
-          const i = slots.findIndex((s) => s.key === x.slot);
-          return i < 0 ? [] : [{ slot: i, param: x.param, min: x.min, max: x.max }];
-        }) })),
-      } : null,
-    },
-  };
-}
-
-/** Whether a slot is off: its own switch, or its rack's. */
-/** A plug-in that doesn't run: bypassed, in a bypassed rack, or on an inactive track. */
-/** The instrument that plays a MIDI track's notes: its first plug-in, when that is one and is on. */
-export const instrumentOf = (t: Pick<Track, "racks" | "off" | "fx" | "midi">): FxSlot | null =>
-  t.midi && t.fx[0]?.inst && !fxOff(t, t.fx[0]) ? t.fx[0] : null;
-export const fxOff = (t: Pick<Track, "racks" | "off">, s: FxSlot) => !!t.off || s.bypass || (!!s.rack && !!t.racks.find((r) => r.id === s.rack)?.bypass);
 /** A saved parameter: `steps` is how many values it has when it steps (2: on/off), absent when smooth. */
 export type FxParamInfo = { id: string; name: string; unit: string; text: string; steps?: number };
 // base64 chars, 180 KB of settings: one doc update has to fit the relay's
@@ -330,8 +271,6 @@ export const SEND_OFF_DB = -200;  // -inf (CD-4)
 /** A grouped track's Output when Main was picked on purpose (an unset Output plays into its group). */
 export const MAIN_OUT = "master";
 export const returnLetter = (i: number) => String.fromCharCode(65 + i);
-/** Key for a send drag's live value in LocalState.liveVol. */
-export const sendKey = (track: string, ret: string) => `send:${track}:${ret}`;
 export type Clip = {
   id: string; span: Span; name: string; blob: string | null; ch: number | null;
   gainDb: number; fades: Fades | null; ct: number; lane: string | null;
@@ -473,38 +412,6 @@ export function readNote(id: string, v: unknown): Note | null {
     ...(typeof ch === "number" && ch >= 0 && ch < 1 ? { c: Math.round(ch * 100) / 100 } : {}),
     ...(typeof rg === "number" && rg > 0 ? { r: Math.min(126, Math.round(rg)) } : {}), ...(off === 1 ? { off: true } : {}), ...(op ? { op } : {}) };
 }
-/** The notes a clip plays in source ticks [a, b): its own, or its loop's repeated across. Each keeps its id (repeats share it). */
-export function notesIn(c: Pick<Clip, "notes" | "ml">, a: number, b: number): (Note & { pass?: number })[] {
-  const notes = c.notes ?? [];
-  if (!c.ml) return notes.filter((n) => n.t < b && n.t + n.d > a);
-  const [ls, ll] = c.ml;
-  const out: (Note & { pass?: number })[] = [];
-  if (ll <= 0) return out;
-  const inLoop = notes.filter((n) => n.t >= ls && n.t < ls + ll);
-  for (let k = Math.floor((a - ls) / ll) - 1; ls + k * ll < b; k++) {
-    for (const n of inLoop) {
-      const t = n.t + k * ll, d = Math.min(n.d, ls + ll - n.t);
-      if (t < b && t + d > a && t >= 0) out.push({ ...n, t, d, pass: Math.max(0, k) });
-    }
-  }
-  return out;
-}
-/**
- * The notes a clip plays in source ticks [a, b) with Bitwig's Operators applied (picks 63, 64): a note that
- * isn't on this loop pass (occurrence, recurrence) is left out, and one with repeats becomes its hits.
- */
-export function playedIn(c: Pick<Clip, "notes" | "ml">, a: number, b: number): Note[] {
-  return notesIn(c, a, b).flatMap((n) => {
-    const op = n.op, pass = n.pass ?? 0;
-    if (op?.oc === "first" && pass > 0) return [];
-    if (op?.oc === "later" && pass === 0) return [];
-    if (op?.rec && !((op.rec[1] >> (pass % op.rec[0])) & 1)) return [];
-    if (!op?.rp || op.rp < 2) return [n];
-    const k = op.rp, e = Math.pow(2, -(op.rc ?? 0)), at = (i: number) => n.t + Math.round(n.d * Math.pow(i / k, e));
-    // Only the hits inside [a, b): a long note's other hits belong to other windows.
-    return Array.from({ length: k }, (_, i) => ({ ...n, id: `${n.id}~${i}`, t: at(i), d: Math.max(1, at(i + 1) - at(i)) })).filter((h) => h.t < b && h.t + h.d > a);
-  });
-}
 /**
  * Process Clip (Pro Tools' AudioSuite, Leo 2026-10-28): plug-ins rendered
  * onto a clip's audio, one step at a time, the original kept. Each step is a
@@ -518,8 +425,6 @@ export type ProcStep = { b: string; at: number; n: number; p: { id: string; name
   sh: string | null; st: string | null; v: Record<string, number>; by: string; t: number };
 /** `ch`: the original's channel the clip played (steps are that channel alone). */
 export type ClipProc = { ob: string; ch?: number | null; on: number; steps: ProcStep[] };
-/** Where the clip's playing file starts in the original's frames. */
-export const procAt = (pv: ClipProc | null) => (pv && pv.on > 0 ? pv.steps[pv.on - 1].at : 0);
 /**
  * A point on a clip's gain line, one atomic value `gp` per clip: the source
  * frame it sits on (so trimming, splitting and copying keep it on the same
@@ -530,8 +435,6 @@ export const procAt = (pv: ClipProc | null) => (pv && pv.on > 0 ? pv.steps[pv.on
 export type GainPt = [f: number, db: number];
 export const GAIN_PTS_MAX = 1000;
 
-/** Automation (automation.md AUT-10 to AUT-14): volume in dB (-60 and below is off), pan -1..1. */
-export type AutoTarget = "vol" | "pan";
 export type AutoPt = { id: string; tick: number; v: number; sub: number };
 /** One lane: `node` is the track id, or Main's id (model.masterId()). Points sort by tick, then sub. */
 export type AutoLane = { node: string; target: string; read: boolean; pts: AutoPt[] };
@@ -552,16 +455,6 @@ export function autoValueAt(pts: readonly AutoPt[], target: string, tick: number
   if (target !== "vol") return a.v + (b.v - a.v) * u;
   const pa = dbToPos(a.v), pb = dbToPos(b.v);
   return posToDb(pa + (pb - pa) * u);
-}
-/** A clip's gain line in dB at source frame f: its gain plus the line. */
-export function gainLineDb(c: Pick<Clip, "gainDb" | "gp">, f: number): number {
-  const p = c.gp;
-  if (!p.length) return c.gainDb;
-  if (f <= p[0][0]) return c.gainDb + p[0][1];
-  for (let i = 1; i < p.length; i++) {
-    if (f < p[i][0]) return c.gainDb + p[i - 1][1] + ((p[i][1] - p[i - 1][1]) * (f - p[i - 1][0])) / (p[i][0] - p[i - 1][0]);
-  }
-  return c.gainDb + p[p.length - 1][1];
 }
 /** Points sorted by frame, one per frame, rounded (frames whole, dB to 0.1). */
 export function tidyGainPts(pts: readonly GainPt[]): GainPt[] {
@@ -690,11 +583,6 @@ export type VideoCopy = { id: string; hash: string; size: number; w: number; h: 
  * order they came in, the playing one as it was when it was last left.
  */
 export type VideoVersion = { v: Video; cuts: number[] | null; copy: VideoCopy | null };
-/** "v12" from "Ep3_v12.mp4" or "Reel 2 V3 final.mov", else "Cut 2" by its place in the list. */
-export function versionLabel(v: Video, i: number): string {
-  const m = /(?:^|[^a-z0-9])v(?:er(?:sion)?)?[ _.-]?(\d{1,4})(?![0-9])/i.exec(v.name.replace(/\.[^.]+$/, ""));
-  return m ? `v${Number(m[1])}` : `Cut ${i + 1}`;
-}
 export const MAX_CUTS = 5000;
 /** Repeats one loop drag makes at most. */
 export const MAX_REPEATS = 256;
@@ -779,29 +667,6 @@ export class Sorted<T> {
     let lo = 0, hi = s.length;
     while (lo < hi) { const m = (lo + hi) >> 1; if (s[m] < t) lo = m + 1; else hi = m; }
     return lo ? this.reach[lo - 1] : -Infinity;
-  }
-}
-
-/**
- * Points on the timeline sorted once (a drag's snap targets, gathered when it
- * starts): the nearest within reach of a tick by binary search.
- */
-export class Points {
-  private t: Float64Array;
-  private ids: Int32Array;
-  constructor(ticks: number[]) {
-    const by = Array.from({ length: ticks.length }, (_, i) => i).sort((a, b) => ticks[a] - ticks[b] || a - b);
-    this.ids = Int32Array.from(by);
-    this.t = Float64Array.from(by, (i) => ticks[i]);
-  }
-  /** Indexes (as given) of the points within [a, b], earliest first. */
-  between(a: number, b: number): number[] {
-    const t = this.t;
-    let lo = 0, hi = t.length;
-    while (lo < hi) { const m = (lo + hi) >> 1; if (t[m] < a) lo = m + 1; else hi = m; }
-    const out: number[] = [];
-    for (let k = lo; k < t.length && t[k] <= b; k++) out.push(this.ids[k]);
-    return out;
   }
 }
 

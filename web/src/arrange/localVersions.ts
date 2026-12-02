@@ -69,10 +69,6 @@ export async function loadLocalVersions(project: string): Promise<LocalVersion[]
   lists.set(project, list);
   return list;
 }
-/** As last loaded or saved (the folder copy writes these into the .togeda). */
-export function localVersionsNow(project: string): LocalVersion[] {
-  return lists.get(project) ?? [];
-}
 /** The list with these versions in it (from a file brought in, or saved here). */
 export async function keepLocalVersions(project: string, add: LocalVersion[]): Promise<LocalVersion[]> {
   const list = mergeVersions(await loadLocalVersions(project), add);

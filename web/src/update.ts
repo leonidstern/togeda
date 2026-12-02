@@ -67,13 +67,6 @@ export function watchForUpdates(): void {
 const holds = new Map<symbol, string>();
 const flushes: (() => Promise<void>)[] = [];
 
-/** Something a reload would stop, such as "An export"; Reload asks first. Returns the release. */
-export function holdReload(what: string): () => void {
-  const k = Symbol(what);
-  holds.set(k, what);
-  return () => { holds.delete(k); };
-}
-
 /** Run before reloading, e.g. writing pending edits to disk. */
 export function onBeforeReload(f: () => Promise<void>): void {
   flushes.push(f);

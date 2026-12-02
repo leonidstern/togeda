@@ -43,10 +43,6 @@ const WAIT_409_MS = 7 * 86_400_000;
 /** Bumped whenever the outbox changes: lists that show waiting items re-render. */
 export const outboxChanged = signal();
 let toast: ((text: string) => void) | null = null;
-/** Where "couldn't …" goes when the server turns something away. */
-export function onOutboxRefused(f: (text: string) => void): void {
-  toast = f;
-}
 
 let items: OutItem[] = [];
 // Each item is kept under "outbox:<id>" (./kept.ts: in the Mac window the app keeps them, so the native editor

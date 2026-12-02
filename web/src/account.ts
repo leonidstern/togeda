@@ -41,11 +41,6 @@ function store(kind: "session" | "local"): Pick<Storage, "getItem" | "setItem" |
 export function sessionKey(): string | null {
   return SUPABASE_URL ? `sb-${new URL(SUPABASE_URL).hostname.split(".")[0]}-auth-token` : null;
 }
-/** A session is kept here (signed in once, maybe expired). */
-export function keptSession(): boolean {
-  const k = sessionKey();
-  try { return !!k && store("local")?.getItem(k) != null; } catch { return false; }
-}
 
 /** Dev sign-in name, from ?dev_user= or earlier in this tab. */
 export function devUser(): string | null {
@@ -140,7 +135,6 @@ export async function signInWithGoogle(): Promise<string | null> {
   const { error } = await sb.auth.signInWithOAuth({ provider: "google", options: { redirectTo: location.href } });
   return error?.message ?? null;
 }
-
 
 export async function signOut(): Promise<void> {
   store("session")?.removeItem("dev_user");
@@ -267,10 +261,6 @@ export function cameByLink(): boolean {
 
 const LAST_PROJECT = "togeda.lastProject";
 
-/** The project this browser had open last: studio.togeda.app opens it again. */
-export function rememberProject(id: string) {
-  try { store("local")?.setItem(LAST_PROJECT, id); } catch { /* full or blocked: start from the newest project */ }
-}
 export function lastProject(): string | null {
   return store("local")?.getItem(LAST_PROJECT) ?? null;
 }

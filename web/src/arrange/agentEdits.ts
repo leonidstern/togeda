@@ -210,29 +210,6 @@ export function editPlaces(doc: LoroDoc, model: Model, e: AgentEdit): EditPlace[
   return joined;
 }
 
-/** Tracks and plug-ins an edit added ("<track>|<slot key>"), from its commits. */
-const addsMemo = new Map<string, { tracks: string[]; slots: string[] }>();
-export function editAdds(doc: LoroDoc, model: Model, e: AgentEdit): { tracks: string[]; slots: string[] } {
-  const got = addsMemo.get(e.id);
-  if (got) return got;
-  const tracks = new Set<string>(), slots = new Set<string>();
-  const trackOf = (node: string) => { const id = model.node(node)?.data.get("id"); return typeof id === "string" ? id : node; };
-  for (const ch of e.changes) {
-    const to: OpId[] = [{ peer: ch.peer, counter: ch.counter + ch.length - 1 }];
-    for (const [cid, d] of doc.diff(ch.deps, to, false) as [ContainerID, Diff][]) {
-      if (d.type === "tree") { for (const x of d.diff) if (x.action === "create") tracks.add(trackOf(x.target)); continue; }
-      if (d.type !== "map") continue;
-      const path = doc.getPathToContainer(cid);
-      // A plug-in is a map at the track node's "fx:<key>" (Model.fxNode); a new one comes as a container there.
-      if (path?.length !== 2 || path[0] !== "structure" || typeof path[1] !== "string") continue;
-      for (const [k, v] of Object.entries(d.updated)) if (k.startsWith("fx:") && isContainer(v)) slots.add(`${trackOf(path[1])}|${k.slice(3)}`);
-    }
-  }
-  const out = { tracks: [...tracks], slots: [...slots].filter((x) => !tracks.has(x.split("|")[0])) };
-  addsMemo.set(e.id, out);
-  return out;
-}
-
 // ---------- What's still open: not kept, not reverted ----------
 
 const DAY = 24 * 3600 * 1000;
@@ -249,7 +226,6 @@ export const agentStamp = () => stamp;
  */
 export type AgentDecision = { kind: "keep" | "revert" | "take"; edit?: string; by: string; what: string; at: number; before?: OpId[]; comment?: string; reply?: string; kept?: string };
 export function noteDecision(doc: LoroDoc, d: AgentDecision) { doc.getList("agentDecisions").push(d); }
-export function decisionsOf(doc: LoroDoc): AgentDecision[] { return doc.getList("agentDecisions").toJSON() as AgentDecision[]; }
 const keptKey = (project: string) => `togeda.agentKept.${project}`;
 const kept = new Map<string, string[]>();
 /** Edits kept with Keep (by id), this browser's own memory. */

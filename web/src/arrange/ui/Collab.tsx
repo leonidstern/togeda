@@ -3,14 +3,13 @@
 
 import { useLayoutEffect, useRef, useState } from "react";
 import { Button } from "react-aria-components";
-import { ago, homeUrl, signInWithGoogle } from "../../account";
+import { homeUrl, signInWithGoogle } from "../../account";
 import { personColor } from "../../palette";
 import { ShareDialog } from "../../ShareDialog";
 import { useSignal } from "../../ui/store";
 import { Icon } from "../../ui/Icon";
-import { Avatar, Checkbox, cx, fieldClass, menuItem, menuPop, Push, pushClass, Seg, segItemSm, segOn, Select, Sheet, sheetBody, sheetH2, Tip, Tool } from "../../ui/kit";
-import { SIZE } from "../../ui/sizes";
-import { pinShift, type ChatEntry, type Collab, type Reply, type Spot, type Thread } from "../collab";
+import { Avatar, Checkbox, cx, fieldClass, menuItem, menuPop, Push, pushClass, Seg, segItemSm, segOn, Select, Sheet, sheetBody, sheetH2, Tool } from "../../ui/kit";
+import { type ChatEntry, type Collab, type Reply, type Spot, type Thread } from "../collab";
 import { whenAt } from "../when";
 import { COMMENT_NEXT, COMMENT_PREV, keyLabel } from "../keys";
 import { commentKey } from "../keySet";
@@ -21,7 +20,7 @@ import { sayEdit } from "../agentSay";
 import { barsOf, findPlace, offersAt, type OfferPlace } from "../offers";
 import { albumMix, albumMixChanged, setAlbumMix } from "../../albumMix";
 import { ButtonMenu } from "./ContextMenu";
-import { leaveVoice, RecordButton, TakeBar, useRecorder, VoiceNote } from "./VoiceNote";
+import { RecordButton, TakeBar, useRecorder, VoiceNote } from "./VoiceNote";
 import { spoken } from "../voice";
 import { newerUrl } from "../../review/data";
 import { LISTEN } from "../../listen/player";
@@ -40,7 +39,6 @@ const grow = (el: HTMLTextAreaElement) => {
   el.style.overflowY = el.scrollHeight + 2 > 180 ? "auto" : "hidden";
 };
 
-const RULER_H = SIZE.ruler; // canvas.ts's own RULER_H, without loading the timeline
 
 export function CollabBanner() {
   const { ui, collab } = useApp();
@@ -463,8 +461,6 @@ function Draft({ c }: { c: Collab }) {
   );
 }
 
-const tag = "h-4 px-1 rounded-2 text-micro font-medium leading-4 whitespace-nowrap";
-
 /** "agent:claude" as people read it: Claude. */
 const agentName = (author: string) => { const n = author.replace(/^agent:/, ""); return n.charAt(0).toUpperCase() + n.slice(1); };
 
@@ -472,87 +468,6 @@ const agentName = (author: string) => { const n = author.replace(/^agent:/, "");
 function placeOf(c: Collab, t: Thread): string {
   if (t.review && !c.reviewer) return `${c.whereOf(t.anchor)} · Review v${t.review.n}${c.sectionOf(t.anchor) ? ` · ${c.sectionOf(t.anchor)}` : ""}${c.albumOf(t.review) ? ` · ${c.albumOf(t.review)}` : ""}`;
   return `${c.whereOf(t.anchor)}${c.trackName(c.trackOf(t.anchor))}`;
-}
-
-/** A comment's card beside its pin on the track (rec 2: always open, with Close); the Chat lists its messages. */
-function ThreadCard({ c, t, n }: { c: Collab; t: Thread; n: number }) {
-  const app = useApp();
-  const canResolve = c.canResolve(t);
-  const [reply, setReply] = useState("");
-  const rec = useRecorder(`t:${t.id}`, `on comment ${n}`, true);
-  const ready = (!!reply.trim() || rec.state === "done") && rec.state !== "recording" && !c.sending;
-  const send = async () => {
-    if (ready && (await c.reply(t.id, reply, rec.take))) { setReply(""); rec.discard(); }
-  };
-  const fresh = c.newIn(t);
-  // Shown for 10 minutes after its last line (labit: then the line lapses).
-  const liveProgress = t.progress && !t.resolved && Date.now() - t.progress.at < 10 * 60_000 ? t.progress : null;
-  const last = t.replies[t.replies.length - 1];
-  const pick = !t.resolved && last?.choices?.length && last.author.startsWith("agent:") ? last : null;
-  return (
-    <div data-open-thread={t.id}
-      className={cx(card, "thread in-place open gap-1.5 !bg-float shadow-pop shadow-[inset_0_0_0_1px_rgba(255,255,255,0.22)]", t.resolved && "resolved opacity-70", fresh.length > 0 && "unread")}>
-      <div className={cx("where flex items-center gap-1.5", small)}>
-        <span className="flex-1 min-w-0 [overflow-wrap:normal]">{placeOf(c, t)}{c.clipGone(t.anchor) && <> · <i>Clip deleted</i></>}</span>
-        {/* Previous and Next (Leo 2026-10-29), as small arrows in this line (2026-11-28: a row of their own took room); only with more than one. */}
-        {t.anchor.k !== "song" && (() => {
-          const [at, of] = c.threadPlace();
-          if (of <= 1) return null;
-          return <span className="steps flex-none inline-flex items-center">
-            <Tool dim small data-thread-prev isDisabled={at <= 1} onPress={() => c.stepThread(-1)} aria-label="Previous Comment" className="!h-5 !min-w-5 !px-0.5"
-              data-info={`Go to Previous Comment (${keyLabel(COMMENT_PREV)}): goes there and selects its bars`}><Icon name="chevron" className="rotate-90" /></Tool>
-            <span className="tabular-nums">{at}/{of}</span>
-            <Tool dim small data-thread-next isDisabled={at >= of} onPress={() => c.stepThread(1)} aria-label="Next Comment" className="!h-5 !min-w-5 !px-0.5"
-              data-info={`Go to Next Comment (${keyLabel(COMMENT_NEXT)}): goes there and selects its bars`}><Icon name="chevron" className="-rotate-90" /></Tool>
-          </span>;
-        })()}
-        {canResolve && !t.agent && <Button className={linkBtn} data-resolve={t.id} onPress={() => c.resolve(t.id)}>{t.resolved ? "Reopen" : "Resolve"}</Button>}
-        {c.inDoc(t) && (
-          <ButtonMenu label="More for this thread" placement="bottom end" items={[
-            { id: "link", label: "Copy Link", data: { "copy-link": t.id }, run: () => void c.copyLink(t.id) },
-          ]}>
-            <Tool dim small data-thread-more={t.id} aria-label="More for this thread" data-info="Copy a link to this comment" className="!h-5 !min-w-5 !px-1 -my-0.5"><Icon name="dots" /></Tool>
-          </ButtonMenu>
-        )}
-        {!canResolve && t.resolved && <small>Resolved</small>}
-        <Tool dim small data-close-pin aria-label="Close" className="!h-5 !min-w-5 !px-0.5 -my-0.5" onPress={() => c.closePin()}><Icon name="close" /></Tool>
-      </div>
-      {/* Tags on a line of their own under the place (Leo 2026-11-28, "cluttered ui"); an agent at work shows
-          only in its line below, with Stop. */}
-      {(fresh.length > 0 || c.mentionsMe(t)) && <div className="tags flex flex-wrap gap-1 pl-5.5 -mt-0.5">
-        {fresh.length > 0 && <span className={cx(tag, "new-tag bg-accent text-white")}>New</span>}
-        {c.mentionsMe(t) && <span className={cx(tag, "mention-tag bg-fill-3 text-fg")}>Mentions You</span>}
-      </div>}
-      <Message c={c} t={t} m={t} kind="c" open />
-      {t.replies.map((r) => <Message key={r.id} c={c} t={t} m={r} kind="r" open />)}
-      {/* Part of an ask in the Chat (rec 3): the entry there lists the whole ask. */}
-      {t.askedIn && <Button className={cx(linkBtn, "self-start ml-6.5")} data-pin-chat={t.askedIn} onPress={() => c.showThread(t.askedIn!)}>Part of an ask in the Chat ›</Button>}
-      {t.agent && !t.askedIn && <Button className={cx(linkBtn, "self-start ml-6.5")} data-pin-chat="" onPress={() => c.showChat()}>{agentName(t.author)}'s edits in the Chat ›</Button>}
-      {/* Its choices (labit's --choice), answered in the Togeda app. */}
-      {pick && <Choices pick={pick} className="pl-6.5" />}
-      {/* What it's on now (labit's --progress). */}
-      {liveProgress && (
-        <div className={cx("agent-run pl-7", small)} data-agent-progress={t.id}><b className="font-medium">{agentName(liveProgress.by)}</b> · {liveProgress.text}</div>
-      )}
-      {/* An agent's edit (Leo 2026-11-28): Revert or Keep instead of replies. */}
-      {/* What the agent changed when asked here (rec 4 of the comment menu page): Revert and Keep in this thread. */}
-      {t.edits?.length ? <EditGroup c={c} edits={t.edits} pins={c.threads().filter((x) => x.askedIn === t.id)} comment={t.id} /> : null}
-      {t.agent ? <AgentActions edits={[t.agent]} {...(() => { const x = sayEdit(t.agent.what, app.model); return { steps: x.steps, n: x.n }; })()} comment={t.askedIn} /> :
-      /* Resolve sits at the foot of the card (Leo 2026-10-28); open, beside Reply under the reply field. */
-      (c.canComment() || canResolve) && <>
-        {c.canVoice(t) && <TakeBar rec={rec} />}
-        {/* The field, the mic and Reply in one row (Leo 2026-11-28); Resolve is in the top line. */}
-        {c.canComment() && (
-          <div className="acts flex items-end gap-1">
-            <MentionBox c={c} className={cx(textarea, "flex-1 w-0")} id="reply-body" rows={1} placeholder={rec.state === "idle" ? "Reply…" : "Add a line (optional)…"} value={reply} onChange={setReply}
-              onSend={() => void send()} onCancel={() => void leaveVoice(() => { setReply(""); rec.discard(); (document.activeElement as HTMLElement | null)?.blur(); }, (o) => o === `t:${t.id}`)} />
-            {c.canVoice(t) && <span className="h-ctl flex items-center"><RecordButton rec={rec} disabled={!!c.sending} icon /></span>}
-            <span className="h-ctl flex items-center"><Push small primary data-reply={t.id} isDisabled={!ready} onPress={() => void send()}>{c.sending === t.id ? "Sending…" : "Reply"}</Push></span>
-          </div>
-        )}
-      </>}
-    </div>
-  );
 }
 
 /** An agent's question as its choices (labit's --choice): read here, answered in the Togeda app. */
@@ -566,44 +481,6 @@ function Choices({ pick, className }: { pick: Reply; className: string }) {
         </li>
       ))}
     </ol>
-  );
-}
-
-function Message({ c, t, m, kind, open }: { c: Collab; t: Thread; m: Thread | Reply; kind: "c" | "r"; open: boolean }) {
-  const key = `${kind}:${t.id}:${m.id}`;
-  const own = m.author === c.myId() && c.canComment() && c.canEditOwn(t);
-  const isEditing = c.editing === key;
-  const [text, setText] = useState(m.body);
-  const name = c.nameOf(m.author);
-  const edited = kind === "c" && Boolean((m as Thread).editedAt);
-  return (
-    <div className="msg flex gap-1.5">
-      <Avatar name={name} color={personColor(name)} size={20} />
-      <div className="mb flex-1 min-w-0">
-        <div className="mh flex items-center gap-1.5 min-h-5">
-          <b className="font-medium">{name}</b><small className={cx(small, "min-w-0 truncate")}>{ago(m.at)}{edited ? " · edited" : ""}{m.orig ? ` · Originally by ${m.orig.name ?? "someone else"}` : ""}</small>
-          <span className="flex-1" />
-          {own && open && !isEditing && (
-            <ButtonMenu label="More for this comment" placement="bottom end" items={[
-              { id: "edit", label: "Edit", data: { edit: key }, run: () => { setText(m.body); c.setEditing(key); } },
-              "-",
-              { id: "delete", label: "Delete", danger: true, data: { delete: key }, run: () => c.edit(key, null) },
-            ]}>
-              <Tool dim small data-comment-more={key} aria-label="More for this comment" data-info="Edit or delete your comment" className="!h-5 !min-w-5 !px-1 -my-0.5"><Icon name="dots" /></Tool>
-            </ButtonMenu>
-          )}
-        </div>
-        {isEditing ? <>
-          <MentionBox c={c} className={cx(textarea, "min-h-[4.5em]")} id="edit-body" rows={3} autoFocus value={text}
-            onChange={setText} onSend={() => c.edit(key, text)} onCancel={() => c.setEditing(null)} />
-          <div className="acts flex gap-1.5 justify-end">
-            <Push small data-edit-cancel onPress={() => c.setEditing(null)}>Cancel</Push>
-            <Push small primary data-edit-save={key} onPress={() => c.edit(key, text)}>Save</Push>
-          </div>
-        </> : m.body && <p className="mt-0.5 mb-0 whitespace-pre-wrap [overflow-wrap:anywhere]">{withMentions(m.body, m.mentions.map((id) => c.nameOf(id)))}</p>}
-        {m.voice && !isEditing && <VoiceNote c={c} v={m.voice} k={key} />}
-      </div>
-    </div>
   );
 }
 
@@ -723,93 +600,6 @@ function Versions({ c }: { c: Collab }) {
   );
 }
 
-/**
- * Comment pins (PUX-131). On a track (Leo 2026-11-30, rec 2 of the chat page): the author's dot at its start on that
- * track, a line to its end, and a click opens its card right there. With no track shown for it: on the ruler.
- */
-export function Pins() {
-  const { ui, collab, layout } = useApp();
-  useSignal(ui);
-  useSignal(layout); // a track height being dragged moves the dots
-  const c = collab();
-  useSignal(c?.view ?? ui);
-  const v = c?.lastView();
-  if (!c || c.preview) return null;
-  const rows = c.rows();
-  // Numbered as in the panel, whole-song comments included (they have no pin).
-  const all = v ? c.threads() : [];
-  const list = all.filter((t) => !t.resolved && t.anchor.k !== "song");
-  // A track's pin line, under the ruler (null: no track, or it isn't shown).
-  const rowY = (track: string | null | undefined) => {
-    const row = track ? rows.find((r) => r.kind === "track" && r.trackId === track) : undefined;
-    return row ? row.y + 3 : null;
-  };
-  const lane = list.filter((t) => rowY(c.trackOf(t.anchor)) !== null), ruler = list.filter((t) => rowY(c.trackOf(t.anchor)) === null);
-  // Where the comment being written will sit (C6).
-  const draft = v && c.draft && c.draft.k !== "song" ? (() => {
-    const x = c.tickOf(c.draft!) * v.pxPerTick, end = c.endOf(c.draft!);
-    return { x, w: end === null ? 0 : Math.max(1, end * v.pxPerTick - x), y: rowY(c.trackOf(c.draft!)) };
-  })() : null;
-  // The card open beside its pin (PinCard keeps it in view).
-  const open = v && c.openIn === "pin" ? all.find((t) => t.id === c.openThread) : undefined;
-  const card = open && v ? { x: c.tickOf(open.anchor) * v.pxPerTick, y: rowY(c.trackOf(open.anchor)) ?? 2 } : null;
-  return (
-    <>
-      {/* In song pixels, moved by --sx and --sy as the view scrolls (collab.ts frame); the pins on the tracks are clipped under the ruler. */}
-      <div id="pins" className="absolute inset-0 pointer-events-none overflow-hidden" style={v ? pinShift(v) as React.CSSProperties : undefined}>
-        <div className="absolute inset-0" style={{ transform: "translateX(var(--sx))" }}>
-          {v && ruler.map((t) => {
-            const n = all.indexOf(t) + 1;
-            const x = c.tickOf(t.anchor) * v.pxPerTick, end = c.endOf(t.anchor);
-            const color = personColor(c.nameOf(t.author));
-            return [
-              // A range: a band on the ruler.
-              end !== null && <span key={`${t.id}.span`} className="pin-span absolute top-[23px] h-3 opacity-35 rounded-1" style={{ left: x, width: Math.max(1, end * v.pxPerTick - x), background: color }} />,
-              <Tip key={t.id} text={`${c.nameOf(t.author)}: ${spoken(t.body, t.voice).slice(0, 80)}`}><Button data-thread={t.id} aria-label={`Comment ${n} by ${c.nameOf(t.author)}`} onPress={() => c.openPin(t.id)}
-                className={cx("pin absolute top-5 -translate-x-1/2 pointer-events-auto min-w-[18px] h-ctl-xs px-1 border-0 rounded-[9px_9px_9px_2px] text-page text-micro font-medium shadow-[0_1px_3px_rgba(0,0,0,0.5)]",
-                  c.openThread === t.id && "on outline-2 outline-solid outline-white")}
-                style={{ left: x, background: color }}>{n}{t.anchor.piece?.k === "spot" && <span aria-hidden data-pin-spot className="inline-block ml-0.5 w-[7px] h-[5px] border border-current rounded-[1px] align-[0px]" />}</Button></Tip>,
-            ];
-          })}
-          {v && draft && draft.y === null && <>
-            {draft.w > 0 && <span id="draft-span" className="pin-span absolute top-[23px] h-3 bg-accent opacity-40 rounded-1" style={{ left: draft.x, width: draft.w }} />}
-            <span id="draft-pin" className="pin absolute top-5 -translate-x-1/2 min-w-[18px] h-ctl-xs px-1 rounded-[9px_9px_9px_2px] bg-accent text-white text-xs font-medium leading-[18px] text-center outline-2 outline-dashed outline-white/70" style={{ left: draft.x }}>+</span>
-          </>}
-        </div>
-        <div className="absolute inset-x-0 bottom-0 overflow-hidden" style={{ top: RULER_H }}>
-          <div className="absolute inset-0" style={{ transform: "translate(var(--sx), var(--sy))" }}>
-            {v && lane.map((t) => {
-              const y = rowY(c.trackOf(t.anchor))!;
-              const n = all.indexOf(t) + 1, who = c.nameOf(t.author);
-              const x = c.tickOf(t.anchor) * v.pxPerTick, end = c.endOf(t.anchor);
-              const color = personColor(who);
-              return [
-                end !== null && <span key={`${t.id}.line`} className="pin-line absolute h-0.5 opacity-80" style={{ left: x, top: y + 8, width: Math.max(1, end * v.pxPerTick - x), background: color }} />,
-                <Tip key={t.id} text={`${who}: ${spoken(t.body, t.voice).slice(0, 80)}`}><Button data-thread={t.id} data-lane-pin aria-label={`Comment ${n} by ${who}`} onPress={() => c.openPin(t.id)}
-                  data-info={`${who}'s ${t.agent ? "edit" : "comment"}: click to open it here`}
-                  className={cx("pin absolute -translate-x-1/2 pointer-events-auto size-[18px] p-0 border-0 rounded-full text-page text-micro font-medium leading-[18px] text-center shadow-[0_1px_3px_rgba(0,0,0,0.6)]",
-                    c.openThread === t.id && c.openIn === "pin" && "on outline-2 outline-solid outline-white")}
-                  style={{ left: x, top: y, background: color }}>{who.charAt(0).toUpperCase()}</Button></Tip>,
-              ];
-            })}
-            {v && draft && draft.y !== null && <>
-              {draft.w > 0 && <span className="pin-line absolute h-0.5 bg-accent" style={{ left: draft.x, top: draft.y + 8, width: draft.w }} />}
-              <span id="draft-pin" className="pin absolute -translate-x-1/2 size-[18px] rounded-full bg-accent text-white text-xs font-medium leading-[18px] text-center outline-2 outline-dashed outline-white/70" style={{ left: draft.x, top: draft.y }}>+</span>
-            </>}
-            {open && card && <PinCard c={c} t={open} n={all.indexOf(open) + 1} at={card} />}
-          </div>
-        </div>
-      </div>
-      {c.commentMode && (
-        <div id="comment-hint" className="absolute left-1/2 top-12 -translate-x-1/2 flex items-center gap-2.5 bg-float/95 text-fg pl-3 pr-1.5 py-1.5 rounded-2 text-sm shadow-pop pointer-events-none whitespace-nowrap">
-          <span>Click a clip or a spot on the timeline, or drag across a range. Esc cancels.</span>
-          <Push small data-song-comment className="pointer-events-auto" onPress={() => c.startSongComment()}>Comment on Whole Project</Push>
-        </div>
-      )}
-    </>
-  );
-}
-
 /** "Tick, bars 1–4" for a place on a track. */
 function barsText(model: ReturnType<typeof useApp>["model"], track: string | null, s: number, e: number | null): string {
   const map = model.tempoMap(), a = Math.round(map.barAt(s)) + 1, b = e === null ? a : Math.round(map.barAt(e));
@@ -857,40 +647,6 @@ function EditGroup({ c, edits, pins, comment }: { c: Collab; edits: AgentEdit[];
       </div>}
       </div>
       <AgentActions edits={edits} steps={said.flatMap((x) => x.steps)} n={said.reduce((k, x) => k + x.n, 0)} comment={comment} />
-    </div>
-  );
-}
-
-/**
- * A pin's card in place (rec 2): level with the pin, moved up as far as it takes to stay above the timeline's foot,
- * never over the ruler; taller than the room, it scrolls.
- */
-function PinCard({ c, t, n, at }: { c: Collab; t: Thread; n: number; at: { x: number; y: number } }) {
-  const ref = useRef<HTMLDivElement>(null);
-  const [h, setH] = useState(0);
-  // The view scrolls without a render (Collab.frame moves the layer): follow it here, a frame at a time while open.
-  const [view, setView] = useState(() => c.lastView());
-  useLayoutEffect(() => {
-    let raf = 0;
-    const tick = () => {
-      const v = c.lastView();
-      setView((o) => (o && v && o.scrollTick === v.scrollTick && o.scrollY === v.scrollY && o.width === v.width && o.height === v.height ? o : v));
-      raf = requestAnimationFrame(tick);
-    };
-    raf = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(raf);
-  }, [c]);
-  useLayoutEffect(() => { const el = ref.current; if (el && el.offsetHeight !== h) setH(el.offsetHeight); });
-  if (!view) return null;
-  // Right of the pin, or left of it near the window's right edge; level with it, moved up to stay above the foot.
-  const W = 300, left0 = view.scrollTick * view.pxPerTick, room = (ref.current?.parentElement?.parentElement?.clientWidth ?? view.width);
-  const left = at.x - left0 + 14 + W < room ? Math.max(at.x + 14, left0 + 4) : Math.max(at.x - 14 - W, left0 + 4);
-  const H = (ref.current?.parentElement?.parentElement?.clientHeight ?? view.height - RULER_H), max = Math.max(120, H - 8);
-  const top = Math.max(view.scrollY + 4, Math.min(at.y, view.scrollY + H - 4 - Math.min(h, max)));
-  return (
-    <div ref={ref} id="pin-card" className="absolute w-[300px] overflow-auto pointer-events-auto rounded-2 bg-float shadow-pop" style={{ left, top, maxHeight: max, visibility: h ? undefined : "hidden" }}
-      onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); c.closePin(); } }}>
-      <ThreadCard c={c} t={t} n={n} />
     </div>
   );
 }

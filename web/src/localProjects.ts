@@ -59,59 +59,6 @@ export function isLocalProject(id: string): boolean {
   return localProjects().some((p) => p.id === id);
 }
 
-/** `seeded`: it started from a file's history (../arrange/openFile.ts), so it never starts empty (localSync). */
-export function addLocalProject(name: string, id: string = crypto.randomUUID(), o: { seeded?: boolean } = {}): LocalProject {
-  const p: LocalProject = { id, name, at: Date.now(), ...(o.seeded ? { seeded: true } : {}) };
-  save([...localProjects(), p]);
-  return p;
-}
-
-/** Takes a project off this computer's list (Stop Sharing that didn't finish). */
-export function forgetLocalProject(id: string): void {
-  save(localProjects().filter((p) => p.id !== id));
-}
-
-/** Moves it to Trash or back (Projects); nothing is deleted. */
-export function trashLocalProject(id: string, on: boolean): void {
-  save(localProjects().map((p) => (p.id === id ? { ...p, trashed: on ? Date.now() : undefined } : p)));
-}
-
-/**
- * Empty Trash: off the list, and its doc and comments out of this
- * computer's storage (sync/client.ts `daw-<id>`). Its folder in
- * ~/Music/Togeda stays: opening its .togeda again brings it back.
- */
-export function deleteLocalProject(id: string): void {
-  forgetLocalProject(id);
-  for (const db of [`daw-${id}`, `daw-${id}-comments`]) try { indexedDB.deleteDatabase(db); } catch { /* none here */ }
-}
-
-export function renameLocalProject(id: string, name: string): void {
-  save(localProjects().map((p) => (p.id === id ? { ...p, name } : p)));
-  // Its review links and albums show the new name (reviewOnly keeps it).
-  if (localProjects().find((p) => p.id === id)?.reviews) void reviewOnly(id).catch(() => {});
-}
-
-export function setLocalProject(id: string, fields: Partial<Omit<LocalProject, "id">>): void {
-  save(localProjects().map((p) => (p.id === id ? { ...p, ...fields } : p)));
-}
-
-/**
- * Send for Review and Albums from a song that stays here (Leo 2026-11-09,
- * cloud upload pick 2): the server gets a review-only project with the
- * song's id and name, for the mix, its cover and the section names. It has
- * no song: the relay never opens it and Projects doesn't list it; Put
- * Online with history later makes it a full project in place
- * (services/api/src/projects.rs `only: "reviews"`). Throws with the
- * server's reason (the waitlist applies as for Put Online).
- */
-export async function reviewOnly(id: string): Promise<void> {
-  const p = localProjects().find((x) => x.id === id);
-  if (!p) return;
-  await api("/v1/projects", { method: "POST", body: { name: p.name, id: p.id, genesis: "client", only: "reviews" }, schema: createdReply });
-  if (!p.reviews) setLocalProject(id, { reviews: true });
-}
-
 const pending = new Map<string, Promise<boolean>>();
 /**
  * Makes the project on the server with this computer's id. True once it's

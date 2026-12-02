@@ -734,7 +734,8 @@ follow, add one line here in the same PR.
   and `/r/<song-name>-v<n>/<code>` (16-letter code, only the code counts; old
   links keep working). Chat previews show a card the sharer's page draws
   (arrangement or mix waveform, never a picture frame), served by the Pages
-  Functions in `edge/pages`.
+  Functions in `edge/pages`. The web editor drew those cards; since it went (2026-12-02) no new
+  ones are made until the Togeda app draws them (cards made before still show).
 - Picture tools (Leo 2026-10-29, "go with recs" on the Pro Tools picture
   comparison): Add New Cut compares the cuts frame by frame and offers
   Conform (moves clips, automation, sections, comments per shot, one undo; no
@@ -1006,8 +1007,8 @@ follow, add one line here in the same PR.
   times in a row" is !again), visibility from computed styles (faint, faded, squeezed,
   covered), timing (`lag` per key or click with wait/run/paint and the script, `stutter`
   in drags, `slow` with its script; !lag) and the draw sense (what each canvas drew in a
-  sampled frame: shapes by kind, color and box, words by row; Canvas 2D by itself, the
-  timeline's CanvasKit through `traceCanvasKit`; words other than numbers hidden unless
+  sampled frame: shapes by kind, color and box, words by row; Canvas 2D (the CanvasKit hook went
+  with the web editor); words other than numbers hidden unless
   names are ticked). Still no pixels. Fable's recs (Leo 2026-11-13, "lets try and test recs", options 1, 3, 4, 7 of the
   Fable 5.2 review): `faint-drawn` / `hidden-drawn` layout problems for canvas words and
   one to three thin shapes in their background's color, and for words or shapes covered by

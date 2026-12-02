@@ -3,7 +3,6 @@
 // Saved to the account (user_metadata.togedaKeys) so it follows the user to
 // another browser, and in this browser for the first paint and when signed out.
 
-import { devUser, supabase } from "../account";
 import { appState } from "../appState";
 
 export const KEY_SETS = ["pt", "live", "logic"] as const;
@@ -20,17 +19,3 @@ export function localKeySet(): KeySet {
   return "pt";
 }
 
-/** The account's choice, or null when it has none (or no account). */
-export async function accountKeySet(): Promise<KeySet | null> {
-  const sb = devUser() ? null : supabase();
-  if (!sb) return null;
-  const { data } = await sb.auth.getUser();
-  const v = (data.user?.user_metadata as { togedaKeys?: string } | undefined)?.togedaKeys;
-  return valid(v) ? v : null;
-}
-
-export function saveKeySet(set: KeySet) {
-  try { appState.setItem(STORE, set); } catch { /* private window */ }
-  const sb = devUser() ? null : supabase();
-  if (sb) void sb.auth.updateUser({ data: { togedaKeys: set } });
-}
