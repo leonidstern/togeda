@@ -10,7 +10,6 @@
 #import "Http.h"
 #include "AppAudio.h"
 #include "M4a.h"
-#include "PlayableCopy.h"
 #include "ReadPictureMac.h"
 #include "ShareVideoMac.h"
 #include "CutRender.h"
@@ -56,11 +55,6 @@ void fillMacPlatform(Platform& p) {
     p.reveal = [](const std::string& path) {
         [NSWorkspace.sharedWorkspace activateFileViewerSelectingURLs:@[ [NSURL fileURLWithPath:ns(path)] ]];
     };
-    // An alternative deleted for good, what Combine into One Project leaves of a folder: the Mac's Trash (Put Back works).
-    p.trash = [](const fs::path& path) {
-        NSError* error = nil;
-        return bool([NSFileManager.defaultManager trashItemAtURL:[NSURL fileURLWithPath:ns(path.string())] resultingItemURL:nil error:&error]);
-    };
     // Sign-in on the web (services/SignIn.h) opens in the person's browser. The session goes in the Keychain, where
     // the web-view app kept it, so an update stays signed in. Togeda Dev shares the data folder and so the same
     // items (macOS asks once for it); with no bundle (tests, tools) the session stays in the 0600 file.
@@ -71,10 +65,6 @@ void fillMacPlatform(Platform& p) {
     if (NSBundle.mainBundle.bundleIdentifier) p.secrets = macKeychain();
     p.http = macHttp;          // uploads through the Mac's own networking (services/Uploads.h)
     p.download = macDownload;
-    p.playableCopy = [](const std::string& dir, std::function<void(double)> progress,
-                        std::function<void(std::string, std::string)> done) {
-        macPlayableCopy(dir, std::move(progress), std::move(done));
-    };
     p.m4a = macM4a;                    // an export's AAC copy of the mix (services/NativeExport.h)
     p.shareVideo = macShareVideo;      // Export Video, To Share (services/ShareVideo.h)
     // Export Video of a cut list: placed from its own text (cutListPlan), drawn as togeda-picture --cut draws it, in the
@@ -100,7 +90,6 @@ void fillMacPlatform(Platform& p) {
         return why;
     };
     p.pictureCells = macPictureCells;  // cut marks and fingerprints (services/PictureRead.h)
-    p.pictureSound = macPictureSound;  // ... and the guide track
     p.decodeAudio = macDecodeAudio;    // files only Apple's decoders read
     p.voiceStart = macVoiceStart;      // voice notes for comments
     p.voiceLevel = macVoiceLevel;

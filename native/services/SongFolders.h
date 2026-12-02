@@ -8,8 +8,7 @@
 //   Picture/             the song's video, as an agent's `togeda picture --attach`
 //                        puts it; the window links it from there (songPicture)
 //   Bounced Files/       where the window's exports offer to save
-//   Backups/             <Song name> <date time>.togeda, at most one per 5
-//                        minutes, the newest 10
+//   Backups/             the project's backups (the app writes them)
 //   Alternatives/<Alt>/  each alternative of the song (Leo 2026-11-30, "need
 //                        better version control to avoid this spam", recs 1-6):
 //                        <Alt>.togeda, its own Backups/ and a .togeda-alt.json
@@ -44,8 +43,6 @@ namespace bridge {
 
 constexpr size_t kSongChunk = 4u << 20;               // bytes per write message (base64 grows it by a third)
 constexpr uint64_t kMaxSongFile = 16ull << 30;        // larger files aren't written
-constexpr double kBackupEverySec = 5 * 60;
-constexpr size_t kBackupsKept = 10;
 
 // A file or folder name from a song's or a file's name: no / \ : or control
 // characters, no leading dots or spaces, no trailing dots or spaces, at most
@@ -83,36 +80,13 @@ public:
     fs::path open(const std::string& project, const std::string& name, std::string& error, const std::string& altOf = "");
     // The song this project is an alternative of, "" for none.
     std::string altOf(const std::string& project) const;
-    // The folder its song file, Backups and agents' files (.togeda-window,
-    // .togeda-inbox) are in: the song's folder, or an alternative's own.
+    // The folder its song file and Backups are in: the song's folder, or an alternative's own.
     fs::path songDir(const std::string& project) const;
-    // A song's alternatives: those this index keeps and those an agent made
-    // there (found by their .togeda-alt.json), with their song files.
-    struct Alt { std::string project, name; fs::path file; };
-    std::vector<Alt> alternatives(const std::string& project) const;
-    // Combine into One Project (rec 5): `project` (a song of its own here)
-    // becomes the alternative `name` of `into`. Its song file and Backups go to
-    // into's Alternatives/<name>/, its sounds into into's Audio Files (the same
-    // sound once), Bounced Files into Bounced Files/<name>/, Picture into
-    // Picture, its own alternatives go along; what's left of its folder goes to
-    // the Trash (`trash`). False, with `error`, when it can't.
-    bool fold(const std::string& project, const std::string& into, const std::string& name, std::string& error);
-    // An alternative deleted for good (Empty Trash): its folder goes to the
-    // Trash and the index forgets it. False, with `error`, for a song with a
-    // folder of its own (those keep it, as before).
-    bool forget(const std::string& project, std::string& error);
-    // Moves a file or folder to the system's Trash: the app sets it (the Mac's
-    // and Windows' own); unset, it goes to <root>/.Trash/ (headless, tests).
-    std::function<bool(const fs::path&)> trash;
     // Hashes of the song's audio already in Audio Files (and still there).
     std::vector<std::string> have(const std::string& project) const;
     fs::path folder(const std::string& project) const;
     // A sound of the song in Audio Files, by its SHA-256; empty when it isn't there.
     fs::path audioFile(const std::string& project, const std::string& hash) const;
-    // Stop Sharing (cloud upload pick 7): the song made from `from` on this
-    // Mac takes over its folder, its Audio Files and its lock. False when
-    // `from` has no folder or `to` already has one.
-    bool move(const std::string& from, const std::string& to);
     // Lock to This Mac (cloud upload pick 8): the app never uploads anything
     // of a locked song (Bridge::handleUploads, handleQuick).
     void setLocked(const std::string& project, bool on);
@@ -133,104 +107,23 @@ public:
     std::string projectAt(const fs::path& dir) const;
     const fs::path& root() const { return root_; }
 
-    // One piece of a file, in order: the song file ("song": <Song name>.togeda,
-    // the song with its comments and plug-in settings) or a sound ("audio",
-    // with its hash and file name). The last piece puts the file in place;
-    // `done` then. A sound already there is `skipped` (and done).
-    struct Chunk {
-        std::string project, kind, hash, name;
-        uint64_t offset = 0, size = 0;
-        std::vector<uint8_t> data;
-    };
-    // Kind "part" (rec 21, the .togeda written by the app): a piece of what the next song file holds, by its name in
-    // it ("song.loro", "comments.loro", "plugins/<sha256>"), kept aside until assemble().
-    // `verify` (main thread callers that hash elsewhere): a sound's last piece isn't hashed here; it's filled in
-    // and the call returns true with `done` false, and placeWritten puts it in place once hashed (SongWorker).
-    struct Written { std::string project, hash, name; fs::path part; };
-    bool write(const Chunk& c, bool& done, bool& skipped, std::string& error, Written* verify = nullptr);
-    // A sound write() left to verify: `matched` (its bytes are its hash) puts it in Audio Files, else drops it.
-    bool placeWritten(const Written& w, bool matched, std::string& error);
-
-    // The .togeda written by the app (Leo 2026-11-30, rec 21): the window sends only the song and its comments, and
-    // the plug-in settings the song file here doesn't hold yet, instead of the whole file each time.
-    // partsNeed: which of `plugins` (sha256s) the window must send (the rest are in the song file now, checked);
-    // it starts a new set of parts. assemble: the new song file from the parts and the old file's settings, put in
-    // place as a written song file is (seen, a backup). False with `error` when a part or a setting is missing.
-    std::vector<std::string> partsNeed(const std::string& project, const std::vector<std::string>& plugins);
-    bool assemble(const std::string& project, const std::string& name, bool comments, const std::vector<std::string>& plugins,
-                  std::string& error);
-    // assemble() in three steps, so the zip is written off the main thread: start (main thread: what goes in),
-    // build (any thread: the new file beside the old one, nothing of this index read), finish (main thread: put in
-    // place, seen, a backup).
-    struct Assembly {
-        std::string project, head;
-        fs::path parts, old, part;
-        bool comments = false;
-        std::vector<std::string> plugins;
-        std::set<std::string> kept;
-    };
-    bool startAssemble(const std::string& project, const std::string& name, bool comments, const std::vector<std::string>& plugins,
-                       Assembly& a, std::string& error);
-    static bool buildAssembly(const Assembly& a, std::string& error);
-    bool finishAssemble(const Assembly& a, std::string& error);
     // A sound the app made itself (Commit Track, Consolidate, Render with Plug-in in the app, NativeExport.h):
     // the whole file `from` (with its sha256) moved into Audio Files under a free name like `name`, and kept as the
     // song's, so the window's own copy of it is skipped. Its place, or empty with `error`.
     fs::path placeAudio(const std::string& project, const fs::path& from, const std::string& hash, const std::string& name, std::string& error);
-
-    // Edits from outside the window (headless agents, web/scripts/headless/togeda.ts,
-    // Leo 2026-11-28): the song file as this app last wrote or saw it is
-    // remembered (its size and time); another writer changed it when it differs.
-    // The window brings those edits in before it writes again (Bridge songCheck).
-    bool changedOutside(const std::string& project) const;
-    // The song file as it is now counts as seen.
-    void seen(const std::string& project);
-    // The song file's path, empty when there's none.
-    fs::path songPath(const std::string& project) const;
-    // Sounds another writer put in Audio Files: hashed and listed as the song's
-    // (as if the window had written them), by file name.
+    // Sounds another writer put in Audio Files (an agent's import, a project `togeda new` made): hashed and listed as
+    // the song's, by file name.
     std::vector<std::string> adoptAudio(const std::string& project);
-
-    // Agents and the open window (Leo 2026-11-28, "do recs" on syncing headless with the app): while the window
-    // has the project open, `togeda` sees a heartbeat file in its folder (.togeda-window: this app's process and
-    // the time, written at most once a second while the window looks), and asks through .togeda-inbox/ instead of
-    // writing the song file: "<id>.flush" (write the song now, so I read your latest) or "<id>.togeda" (my edits:
-    // bring them in and write). The window answers each with "<id>.done" ("ok" or why not).
-    // kind "flush", "edit" or "ask" (a question for the window as JSON, its body: selection, show; agent comms)
-    struct InboxItem { std::string id, kind; fs::path file; std::string body; };
-    // inbox: the page answers the inbox; dirty: the window has edits not in the song file yet (agents skip asking
-    // for a save when it hasn't, headless speed rec 2).
-    void heartbeat(const std::string& project, bool inbox = true, bool dirty = true, const fs::path& at = {});  // `at`: a copy's own folder
-    // How many asks wait in the project's inbox now (the app tells the window at once, rec 1).
-    size_t inboxWaiting(const std::string& project) const;
-    void heartbeatEnd(const std::string& project, const fs::path& at = {});  // the window closed it
-    std::vector<InboxItem> inbox(const std::string& project) const;
-    // The window took (or couldn't take) an inbox item: it goes, and "<id>.done" says how it went.
-    void inboxDone(const std::string& project, const std::string& id, const std::string& answer);
-    // The window's live events for agents (`togeda watch --window`): one JSON line each in .togeda-events.jsonl,
-    // the newest 1 MB kept.
-    void event(const std::string& project, const std::string& line);
-
-    // Seconds since 1970; tests set their own clock.
-    std::function<double()> now;
 
 private:
     struct Song {
         std::string folder;                        // its folder's name under the root, or a whole path (adopt anywhere)
         std::string name;                          // the song's name (cleaned) when the folder was named
         std::map<std::string, std::string> audio;  // hash -> file name in Audio Files
-        double lastBackup = 0;
         bool locked = false;
-        int64_t seenTime = 0;   // the song file's modification time (file clock ticks) when last written or seen
-        uint64_t seenSize = 0;
         // An alternative (Alternatives/<alt>/ in the song's folder): `folder` is then the song's folder as it was
         // last seen, the song's own entry wins while there is one; its sounds are kept in the song's `audio`.
         std::string alt, altOf;
-        // Plug-in settings known to be in the song file as it was at keptTime and keptSize (in memory: checked once
-        // after a launch or another writer's change, then trusted while the file stays as this app wrote it).
-        std::set<std::string> kept;
-        int64_t keptTime = 0;
-        uint64_t keptSize = 0;
     };
     void load();
     void save() const;
@@ -243,11 +136,6 @@ private:
     void writeAltNote(const Song& s, const std::string& project) const;
     // A .togeda-alt.json in some song's Alternatives/ naming this project: becomes its entry. False when none.
     bool findAlt(const std::string& project);
-    bool toTrash(const fs::path& p);
-    fs::path songFile(const Song& s) const;
-    std::string stem(const Song& s) const;  // its song file's name without .togeda
-    void backup(Song& s);
-    void markSeen(Song& s) const;
     std::string freeFolderName(const std::string& want, const std::string& project) const;
 
     fs::path root_, index_;

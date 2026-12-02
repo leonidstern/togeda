@@ -4,7 +4,7 @@
 #   daw_core         rt/           the real-time core: mixer, player, export, plug-in lanes, warp streams
 #   daw_media        media/        decode, peaks, proxies, FLAC, stretch, beats
 #   daw_realtime     rt/           thread priorities, audio workgroups, the bell threads wait on
-#   daw_base         base/         files, JSON helpers, processes, zip
+#   daw_base         base/         files, JSON helpers, processes
 #   daw_wire         wire/         the local WebSocket server and the block protocol
 #   daw_io           io/           MIDI and the sound output
 #   daw_plugin_host  plugin_host/  AU, VST3 and CLAP hosting, chains, helpers' shared memory, scans, outboard gear
@@ -281,8 +281,8 @@ endfunction()
 
 # rt/: priorities for threads that make sound (audio workgroups on a Mac) and the bell they wait on.
 daw_native_library(daw_realtime rt/Realtime.cpp rt/AudioPriority.cpp rt/ShmWait.cpp)
-# base/: files, processes, hashes, zip.
-daw_native_library(daw_base base/Util.cpp base/Random.cpp base/Zip.cpp)
+# base/: files, processes, hashes.
+daw_native_library(daw_base base/Util.cpp base/Random.cpp)
 target_link_libraries(daw_base PUBLIC mbedcrypto daw_media)
 # wire/: the local WebSocket server (Protocol.h is the block layout plug-in helpers share).
 daw_native_library(daw_wire wire/Server.cpp)
@@ -301,8 +301,8 @@ target_link_libraries(daw_plugin_host PUBLIC daw_base daw_realtime daw_io)
 # engine and media code played through io/.
 daw_native_library(daw_bridge_core
   services/Bridge.cpp services/Places.cpp services/Library.cpp services/SongFolders.cpp services/AppState.cpp
-  services/SignIn.cpp services/DocStore.cpp services/KeptStore.cpp services/PictureRead.cpp services/Uploads.cpp
-  services/Panel.cpp services/NativeEngine.cpp services/TakeFile.cpp services/NativeExport.cpp services/Analyze.cpp
+  services/SignIn.cpp services/PictureRead.cpp services/Uploads.cpp
+  services/NativeEngine.cpp services/TakeFile.cpp services/NativeExport.cpp services/Analyze.cpp
   services/MediaStore.cpp)
 target_link_libraries(daw_bridge_core PUBLIC daw_plugin_host daw_wire daw_io daw_base daw_realtime daw_core daw_media)
 # Updates (Sparkle) are checked only by builds with the public key; CI derives it from the SPARKLE_PRIVATE_KEY
@@ -344,7 +344,7 @@ if(DAW_BRIDGE_EMBED)
   target_link_libraries(togeda_engine PRIVATE daw_bridge_core)
   target_include_directories(togeda_engine PUBLIC include)
   if(APPLE)
-    target_sources(togeda_engine PRIVATE capi/EngineMac.mm services/Keychain.mm services/Http.mm services/PlayableCopy.mm services/ShareVideo.mm
+    target_sources(togeda_engine PRIVATE capi/EngineMac.mm services/Keychain.mm services/Http.mm services/ShareVideo.mm
       services/ReadPicture.mm services/CutRender.mm io/AppAudio.mm io/MidiMac.mm ${MAC_PLUGIN_SOURCES})
     target_compile_definitions(togeda_engine PRIVATE DAW_BRIDGE_AU=1)
     target_compile_options(togeda_engine PRIVATE $<$<COMPILE_LANGUAGE:OBJCXX>:-fobjc-arc>)
@@ -409,7 +409,7 @@ endif()
 
 # ---------- tests/ ----------
 if(TOGEDA_TESTS)
-  foreach(t panel-test uploads-test app-state-test sign-in-test doc-store-test kept-store-test library-test
+  foreach(t uploads-test app-state-test sign-in-test library-test
       native-engine-test native-export-test take-file-test native-click-test wav-test
       native-out-test  # the real sound output; passes with none (CI)
       device-pick-test)  # the microphone skips Bluetooth inputs (rec 20)
@@ -422,9 +422,9 @@ if(TOGEDA_TESTS)
   add_executable(chain-safety-test tests/chain-safety-test.cpp)
   target_link_libraries(chain-safety-test PRIVATE daw_plugin_host)
   # Not in CI. native-load-bench: Native playback under load, old priorities vs real time and workgroups (takes
-  # the whole machine). chain-handoff-bench: a block into a plug-in chain and back, time and heap allocations.
+  # the whole machine).
   # native-edit-bench: the engine while the person edits, a snapshot every 30 ms on a 5,000-clip project.
-  foreach(t native-load-bench chain-handoff-bench native-edit-bench)
+  foreach(t native-load-bench native-edit-bench)
     add_executable(${t} tests/${t}.cpp)
     target_link_libraries(${t} PRIVATE daw_bridge_core)
   endforeach()
