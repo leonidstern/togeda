@@ -106,7 +106,7 @@ impl Timeline {
     /// note for agents ("Verse @dark, sparse"); the name stays "Verse".
     pub(super) fn rename_section(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Some(m) = self.doc.as_ref().and_then(|d| d.read(cx).song.markers.iter().find(|m| m.id == id).cloned()) else { return };
-        let f = cx.new(|cx| { let mut f = TextField::new("Name @note for agents", cx); f.inline(crate::kit::theme::T_MICRO, 14.0, false); f.set_text(m.name.clone(), cx); f.select_whole(cx); f });
+        let f = cx.new(|cx| { let mut f = TextField::new("Name @Togeda note", cx); f.inline(crate::kit::theme::T_MICRO, 14.0, false); f.set_text(m.name.clone(), cx); f.select_whole(cx); f });
         let key = id.to_string();
         self._subs.push(cx.subscribe(&f, move |this: &mut Self, _, ev: &FieldEvent, cx| {
             match ev {
@@ -225,7 +225,7 @@ impl Timeline {
             MenuItem::new(format!("Loop “{}”", m.name), act(Box::new(move |t, _, cx| t.set_loop(crate::looping::Loop { on: true, s, e }, true, cx)))),
             MenuItem::Divider,
             MenuItem::new("Rename Section…", act(Box::new(move |t, w, cx| t.rename_section(&i1, w, cx)))),
-            MenuItem::new(if m.about.is_some() { "Edit Note for Agents…" } else { "Add Note for Agents…" }, act(Box::new(move |t, w, cx| t.edit_note(&i8, w, cx)))),
+            MenuItem::new(if m.about.is_some() { "Edit Togeda Note…" } else { "Add Togeda Note…" }, act(Box::new(move |t, w, cx| t.edit_note(&i8, w, cx)))),
             MenuItem::colors("Section Color", colors),
             // Logic's Lock SMPTE Position: the section keeps its time when the tempo changes.
             MenuItem::new("Lock to Time", act(Box::new(move |t, _, cx| { t.write(if lock { "Unlock Section" } else { "Lock Section to Time" }, cx, |e| e.set_marker_lock(&[i2.clone()], !lock)); }))).checked(lock),

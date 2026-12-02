@@ -231,14 +231,14 @@ chooses (View › Show or Hide Tempo Track, prefs `tempoTrack`). Rows that stay 
 
 ## Section notes
 
-Notes for agents on sections (Leo 2026-12-02, in place of the Plan row): what the person types after "@" in a
+Togeda Notes, notes for agents on sections (Leo 2026-12-02, in place of the Plan row; named Togeda Notes in the app): what the person types after "@" in a
 section's name ("Verse @dark, sparse") is kept apart as the marker's `about` (`project::edit::split_note`,
 `Editor::rename_marker_typed`; the name stays "Verse" in exports, scenes and AAF markers), and Lock from Claude is the
 marker's `noAgent` (`set_marker_no_agent`; `project::locks::song_locks` turns locked sections into bars for the CLI's
 guard). `app/timeline_notes.rs` is the band under the ruler (below the tempo track) that shows each note in full, wrapped
 to the section's width (up to 3 lines; the band grows by lines), with "Locked from Claude" first on a locked section;
 `draw_notes.rs` paints it and shades locked sections down every track. A double-click there edits the note; its
-right-click menu is the section's (Add/Edit Note for Agents…, Lock from Claude). The band shows while any section has a
+right-click menu is the section's (Add/Edit Togeda Note…, Lock from Claude). The band shows while any section has a
 note or a lock. The Sections list shows the same text under each name (`sections::note_text`). An older project's Plan
 row is folded in once on open (`Editor::fold_plan`: vibe words become notes, marks comments at their bar, locked bars
 lock the sections they touch; the score plan keeps chords, energy, cues, examples and what a check heard).

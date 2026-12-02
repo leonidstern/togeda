@@ -1382,7 +1382,7 @@ follow, add one line here in the same PR.
 - Section notes for agents (Leo 2026-12-02, "maybe instead of plan put @descriptions for agents", then "do recs" 1-6):
   no Plan row. What the person types after "@" in a section's name ("Verse @dark, sparse") is its note for agents
   (marker key `about`; the name stays "Verse"), shown in full in a band under the ruler and in the Sections list, edited
-  there or with Edit Note for Agents…; Lock from Claude is in the section's menu (marker `noAgent`, `locks::song_locks`).
+  there or with Edit Togeda Note… (the band and menu call them Togeda Notes, Leo 2026-12-02); Lock from Claude is in the section's menu (marker `noAgent`, `locks::song_locks`).
   `togeda plan`, `section list`, the briefs and every Ask Agent run read the notes; agents write notes only when asked.
   An older project's vibe words, marks and bar locks fold into notes, comments and section locks on open
   (`Editor::fold_plan`). Tension, phrase lines, marks and Ask Claude about Bars are gone: don't re-add.

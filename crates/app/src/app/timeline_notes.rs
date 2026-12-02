@@ -2,7 +2,7 @@
 //! with each section's note, the words typed after "@" in its name ("Verse @dark, sparse"; marker key `about`), in
 //! full and wrapping onto more lines where a section is narrow, and "Locked from Claude" on a section agents may not
 //! change (marker key `noAgent`; the lock also shades down every track). It shows while any section has a note or a
-//! lock. A double-click edits a note there; the right-click menu is the section's (Edit Note for Agents…, Lock from
+//! lock. A double-click edits a note there; the right-click menu is the section's (Edit Togeda Note…, Lock from
 //! Claude). Agents read the notes through `togeda plan` and `togeda section list`.
 use super::{Timeline, RULER_H};
 use crate::kit::field::{FieldEvent, TextField};
@@ -66,13 +66,13 @@ impl Timeline {
     /// The section's note in a field over the band: Return keeps it (empty takes it away), Esc leaves it.
     pub(super) fn edit_note(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Some(m) = self.doc.as_ref().and_then(|d| d.read(cx).song.markers.iter().find(|m| m.id == id).cloned()) else { return };
-        let f = cx.new(|cx| { let mut f = TextField::new("Note for agents", cx); f.inline(crate::kit::theme::T_XS, crate::kit::theme::H_CTL_XS, false); f.set_text(m.about.clone().unwrap_or_default(), cx); f.select_whole(cx); f });
+        let f = cx.new(|cx| { let mut f = TextField::new("Togeda note", cx); f.inline(crate::kit::theme::T_XS, crate::kit::theme::H_CTL_XS, false); f.set_text(m.about.clone().unwrap_or_default(), cx); f.select_whole(cx); f });
         let key = id.to_string();
         self._subs.push(cx.subscribe(&f, move |this: &mut Self, _, ev: &FieldEvent, cx| {
             match ev {
                 FieldEvent::Submit(s) => {
                     let (k, s) = (key.clone(), s.trim().to_string());
-                    this.write(if s.is_empty() { "Remove Note for Agents" } else { "Edit Note for Agents" }, cx, |e| e.set_marker_about(&k, Some(&s)));
+                    this.write(if s.is_empty() { "Remove Togeda Note" } else { "Edit Togeda Note" }, cx, |e| e.set_marker_about(&k, Some(&s)));
                     this.naming = None;
                 }
                 FieldEvent::Cancel => this.naming = None,
@@ -93,10 +93,10 @@ impl Timeline {
         let tick = self.tick_at_x(x);
         let Some(song) = self.doc.as_ref().map(|d| &d.read(cx).song) else { return String::new() };
         let Some(m) = song.sections.iter().find(|s| tick >= s.start && s.end.is_none_or(|e| tick < e) && s.key != "all" && s.key != "start")
-            .and_then(|s| song.markers.iter().find(|m| m.id == s.key)) else { return "Section notes for agents: type “Verse @dark, sparse” in a section's name".into() };
+            .and_then(|s| song.markers.iter().find(|m| m.id == s.key)) else { return "Togeda Notes: notes for agents on sections, type “Verse @dark, sparse” in a section's name".into() };
         let lock = if m.no_agent { " · locked from Claude: agents leave its bars as they are" } else { "" };
         match &m.about {
-            Some(_) => format!("{}: its note for agents, which Claude reads before working here{lock} · double-click to edit", m.name),
+            Some(_) => format!("{}: its Togeda note, which Claude reads before working here{lock} · double-click to edit", m.name),
             None => format!("{}: no note{lock} · double-click to write one, or type “{} @…” in its name", m.name, m.name),
         }
     }

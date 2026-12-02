@@ -278,15 +278,15 @@ open comments:
 
 Every stems export also lists the open comments in `Session info.txt`.
 
-## Notes for agents
+## Togeda Notes
 
 **Tell Claude what each section is for.** Type a note right in a section's
 name, after **@**: "Verse @dark, sparse, hats from bar 9". The section stays
 "Verse" everywhere, in exports and Pro Tools markers too, and the note sits
-under the ruler in full. Claude reads every note before every ask and keeps to
+under the ruler in full, in the **Togeda Notes** band. Claude reads every note before every ask and keeps to
 it.
 
-![Notes for agents on the sections](images/section-notes.png)
+![Togeda Notes on the sections](images/section-notes.png)
 
 To write a note:
 
@@ -296,8 +296,8 @@ To write a note:
 
 Typing the name again without **@** keeps the note. "@" alone changes only the
 note, and "Verse @" with nothing after it takes the note away. To change a
-longer note, double-click it under the ruler, or choose **Edit Note for
-Agents…** from the section's menu. The **Sections** list shows each note under
+longer note, double-click it under the ruler, or choose **Edit Togeda
+Note…** from the section's menu. The **Sections** list shows each note under
 its section's name.
 
 **Keep Claude out of a section.** Choose **Lock from Claude** in the section's

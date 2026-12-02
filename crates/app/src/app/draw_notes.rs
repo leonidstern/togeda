@@ -1,4 +1,4 @@
-//! The section notes band's painting (timeline_notes.rs): a "Notes for Agents" header, then in the lanes each section's
+//! The section notes band's painting (timeline_notes.rs): a "Togeda Notes" header, then in the lanes each section's
 //! note wrapped in its width, and sections locked from Claude shaded down every track. A child of draw.rs, so it uses
 //! the painter's helpers.
 use super::*;
@@ -11,7 +11,7 @@ pub(super) fn paint_notes(window: &mut Window, cx: &mut App, p: &NotesOv, v: Vie
     let x_of = |tick: f64| lx + ((tick / project::PPQ - v.x_beats) * v.ppb) as f32;
     window.paint_quad(fill(rect(ox, y, v.lanes_x(), h), hex(theme::FILL_1_SOLID)));
     window.paint_quad(fill(rect(ox, y, 4.0, h), hex(person_color("Claude"))));
-    text(window, cx, "Notes for Agents", ox + 12.0, y + PAD, T_XS, hex(theme::FG_2));
+    text(window, cx, "Togeda Notes", ox + 12.0, y + PAD, T_XS, hex(theme::FG_2));
     window.paint_quad(fill(rect(ox + v.lanes_x() - 1.0, y, 1.0, h), hex(theme::EDGE)));
     window.paint_quad(fill(rect(ox, y + h - 1.0, w, 1.0), hex(theme::EDGE)));
     window.with_content_mask(Some(ContentMask { bounds: rect(lx, y, lw, h - 1.0) }), |window| {
