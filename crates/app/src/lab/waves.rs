@@ -298,7 +298,9 @@ pub fn waveform_options(lab: &mut Lab, _: &mut Window, _: &mut Context<Lab>) -> 
     let mut widths = div().flex().flex_col();
     for (label, zoom, ink) in styles { widths = widths.child(zoom_row(lab, label, zoom, ink)); }
     let drawing = waveform_drawing(lab);
+    let names = clip_names(lab);
     div().flex().flex_col()
+        .child(section("Clip names: where and how the name sits (today's filled waveform)", names))
         .child(section("How the waveform is drawn: whole project · default zoom · one beat close up (Drums, then Vocal)", drawing))
         .child(section("Zoom: how tall a sound is drawn (same colors as now)", zooms))
         .child(section("Contrast and colors (real height)", inks))
@@ -488,4 +490,61 @@ pub(super) fn waveform_drawing(lab: &mut Lab) -> AnyElement {
         .child(algo_row(lab, "W6 · RMS only: the body of the sound, no spikes", Algo::Rms))
         .child(algo_row(lab, "W7 · thin columns on a center line (Pro Tools)", Algo::CenterLine))
         .into_any_element()
+}
+
+// ---------- Clip names (Leo 2026-12-02, on the Vocals' take: "propose different name positions maybe opacity or
+// size, it looks weird to me like this"), over today's filled waveform (W3). N1 is today's.
+
+#[derive(Clone, Copy)]
+enum NameLook { Now, Small, Faint, Bar, Inside, Bottom, Fade(f32, bool) }
+
+fn paint_named(s: Sound, color: u32, name: &'static str, look: NameLook, b: gpui::Bounds<gpui::Pixels>, window: &mut Window, cx: &mut gpui::App) {
+    use gpui::{fill, point, size};
+    paint_algo(s, color, Algo::Envelope, (0.0, 1.0), b, window);
+    let (x0, y0, w, h) = (f32::from(b.origin.x) + 1.0, f32::from(b.origin.y), f32::from(b.size.width) - 1.0, f32::from(b.size.height));
+    let r = |x: f32, y: f32, w: f32, h: f32| gpui::Bounds::new(point(px(x), px(y)), size(px(w), px(h)));
+    let ink = theme::PAGE;
+    let head = editor_core::edit::NAME_H;
+    match look {
+        NameLook::Now => crate::app::lab_text(window, cx, name, x0 + 4.0, y0 + 1.0, theme::T_XS, theme::c(ink)),
+        NameLook::Small => crate::app::lab_text(window, cx, name, x0 + 4.0, y0 + 2.0, theme::T_MICRO, theme::c(ink)),
+        NameLook::Faint => crate::app::lab_text(window, cx, name, x0 + 4.0, y0 + 1.0, theme::T_XS, theme::ca(ink, 0.6)),
+        NameLook::Bar => {
+            window.paint_quad(fill(r(x0, y0, w, head), mix_col(color, theme::EDGE.rgb, 0.18)));
+            crate::app::lab_text(window, cx, name, x0 + 4.0, y0 + 1.0, theme::T_XS, theme::c(ink));
+        }
+        NameLook::Inside => crate::app::lab_text(window, cx, name, x0 + 6.0, y0 + head + (h - head) / 2.0 - 8.0, theme::T_XS, theme::ca(ink, 0.75)),
+        NameLook::Fade(a, small) => crate::app::lab_text(window, cx, name, x0 + 4.0, y0 + if small { 2.0 } else { 1.0 }, if small { theme::T_MICRO } else { theme::T_XS }, theme::ca(ink, a)),
+        NameLook::Bottom => crate::app::lab_text(window, cx, name, x0 + 4.0, y0 + h - 15.0, theme::T_XS, theme::ca(ink, 0.8)),
+    }
+}
+
+pub(super) fn clip_names(lab: &mut Lab) -> AnyElement {
+    let track = |k: usize| theme::TRACK[project::KEPT[k % project::KEPT.len()] as usize];
+    let looks = [
+        (NameLook::Now, "N1 · now: top left, 11 px, the dark ink"),
+        (NameLook::Small, "N2 · smaller, 10 px"),
+        (NameLook::Faint, "N3 · the same, at 60 %"),
+        (NameLook::Fade(0.4, false), "N3a · at 40 %"),
+        (NameLook::Fade(0.5, false), "N3b · at 50 %"),
+        (NameLook::Fade(0.75, false), "N3c · at 75 %"),
+        (NameLook::Fade(0.6, true), "N3d · 60 % and 10 px"),
+        (NameLook::Fade(0.45, true), "N3e · 45 % and 10 px"),
+        (NameLook::Bar, "N4 · on a slightly darker name bar (Logic)"),
+        (NameLook::Inside, "N5 · inside the clip, left, over the wave"),
+        (NameLook::Bottom, "N6 · at the bottom left"),
+    ];
+    let mut col = div().flex().flex_col();
+    for (look, label) in looks {
+        say(lab, format!("Waveform options · Clip names · {label}"));
+        let h = theme::H_TRACK * 1.25;
+        let mut r = div().flex().items_center().gap(theme::sp(2.)).border_b_1().border_color(theme::c(theme::FILL_2)).py(theme::sp(0.5))
+            .child(div().w(px(theme::H_TRACK * 2.5)).flex_none().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).child(label));
+        for (s, k, name) in [(Sound::Vocal, 1usize, "Take 2 · Anna"), (Sound::Drums, 0, "Drums"), (Sound::Bass, 4, "Bass")] {
+            let color = track(k);
+            r = r.child(canvas(|_, _, _| (), move |b, _, window, cx| paint_named(s, color, name, look, b, window, cx)).w(px(theme::H_TRACK * 3.5)).h(px(h)).flex_none());
+        }
+        col = col.child(r);
+    }
+    col.into_any_element()
 }

@@ -145,24 +145,22 @@ pub(super) struct HeadIn<'a> {
     pub chat: (usize, bool),
 }
 
-/// The chat button (rec 3 of the agent chat page): the toolbar's chat glyph drawn small and the count of messages on
-/// the track, in the accent while one is new to you; no messages, the glyph alone. Always drawn, in the same place.
-pub(super) fn chat_button(window: &mut Window, cx: &mut App, r: (f32, f32, f32, f32), count: usize, new: bool) {
+/// The chat button (rec 3 of the agent chat page): the chat glyph alone (Leo 2026-12-02, "i dont like number here, just
+/// maybe icon change"): an outline while the track has no messages, filled once it has some, filled in the accent
+/// while one is new to you. Always drawn, in the same place.
+pub(super) fn chat_button(window: &mut Window, _cx: &mut App, r: (f32, f32, f32, f32), count: usize, new: bool) {
     boxed(window, r, hex(theme::FILL_3_SOLID));
-    let ink = hex(if count > 0 { theme::FG } else { theme::FG_2 });
-    // The bubble: a 1 px rounded box with a tail, 10 x 7.
-    let (gx, gy) = (r.0 + if count > 0 { 4.0 } else { (r.2 - 10.0) / 2.0 }, r.1 + (r.3 - 9.0) / 2.0);
-    window.paint_quad(quad(rect(gx, gy, 10.0, 7.0), Corners::all(px(theme::R2)), transparent_black(), Edges::all(px(theme::LINE_W)), ink, BorderStyle::default()));
+    let ink = hex(if new { theme::ACCENT } else if count > 0 { theme::FG } else { theme::FG_2 });
+    // The bubble: a rounded box with a tail, 10 x 7, centred.
+    let (gx, gy) = (r.0 + (r.2 - 10.0) / 2.0, r.1 + (r.3 - 9.0) / 2.0);
+    let fill_in = if count > 0 { ink } else { transparent_black() };
+    window.paint_quad(quad(rect(gx, gy, 10.0, 7.0), Corners::all(px(theme::R2)), fill_in, Edges::all(px(theme::LINE_W)), ink, BorderStyle::default()));
     let mut tail = gpui::PathBuilder::fill();
     tail.move_to(point(px(gx + 2.0), px(gy + 6.5)));
     tail.line_to(point(px(gx + 5.0), px(gy + 6.5)));
     tail.line_to(point(px(gx + 2.0), px(gy + 9.0)));
     tail.close();
     if let Ok(p) = tail.build() { window.paint_path(p, ink); }
-    if count > 0 {
-        let n = if count > 99 { "99+".to_string() } else { count.to_string() };
-        text_m(window, cx, &n, gx + 12.0, r.1 + (r.3 - T_MICRO - 4.0) / 2.0, T_MICRO, hex(if new { theme::ACCENT } else { theme::FG_2 }));
-    }
 }
 
 /// A track's header whose top-left is (ox, y), `h` tall; returns what it laid out.

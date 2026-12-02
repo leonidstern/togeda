@@ -339,8 +339,9 @@ impl Render for InfoBar {
             .when_some(self.doc.as_ref().map(|d| d.read(cx).unread()), |d, unread| d.child(
                 tip(div().id("info-chat").flex_none().flex().items_center().gap(theme::sp(1.)).px(theme::sp(1.5)).h(px(theme::H_CTL_XS)).rounded(px(theme::R2)).whitespace_nowrap()
                     .hover(|s| s.bg(theme::ca(theme::WHITE, 0.06)))
-                    .child(div().text_color(theme::c(theme::FG)).child("Chat"))
-                    .when(unread > 0, |d| d.child(div().text_color(theme::c(theme::ACCENT)).child(format!("· {unread} new")))),
+                    // The agents' sparkle in place of the word (Leo 2026-12-02); the info bar names it on hover.
+                    .child(crate::kit::icon::glyph(crate::kit::icon::Icon::Sparkle, 16).text_color(theme::c(if unread > 0 { theme::ACCENT } else { theme::FG_2 })))
+                    .when(unread > 0, |d| d.child(div().text_color(theme::c(theme::ACCENT)).child(format!("{unread} new")))),
                     if unread > 0 { format!("Chat: {unread} new · the project's messages, pins and asks (Show Comments)") } else { "Chat: the project's messages, pins and asks (Show Comments)".to_string() })
                     .on_click(|_, w, cx| w.dispatch_action(Box::new(crate::commands::ShowComments), cx))))
             // The app's state and Saved with their dots (web BridgeState and SyncStatus): green when ready and saved.

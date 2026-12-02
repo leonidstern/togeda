@@ -1207,9 +1207,8 @@ fn paint_fades(window: &mut Window, edge: (f32, f32), seen: (f32, f32), top: f32
             shade.line_to(point(px(if rising { a } else { b }), px(top)));
             shade.close();
             if let Ok(p) = shade.build() { window.paint_path(p, Hsla { a: 0.45, ..hex(theme::PAGE) }); }
-            let mut line = gpui::PathBuilder::stroke(px(theme::LINE_W));
-            for (i, p) in pts.iter().enumerate() { if i == 0 { line.move_to(*p) } else { line.line_to(*p) } }
-            if let Ok(p) = line.build() { window.paint_path(p, Hsla { a: 0.85, ..hex(theme::WHITE) }); }
+            // No curve line over it (Leo 2026-12-02, "white line, maybe without it?", then "show f3 b"): the shading is
+            // the fade's shape.
         }
     });
     if !handles { return; }

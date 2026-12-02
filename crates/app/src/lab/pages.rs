@@ -157,7 +157,7 @@ const ICONS: &[Icon] = &[
     Icon::Play, Icon::Stop, Icon::Record, Icon::Loop, Icon::Comment, Icon::History, Icon::Share, Icon::Export, Icon::Import, Icon::Bug,
     Icon::Sidebar, Icon::Gauge, Icon::Midi, Icon::Keyboard, Icon::ViewArrange, Icon::ViewSession, Icon::UpDown, Icon::Chevron, Icon::Headphones,
     Icon::Projects, Icon::Wave, Icon::Mic, Icon::Plug, Icon::Section, Icon::Library, Icon::Folder, Icon::Close, Icon::Dots, Icon::Pin,
-    Icon::Search, Icon::PlaySm, Icon::StopSm,
+    Icon::Search, Icon::PlaySm, Icon::StopSm, Icon::Sparkle,
 ];
 
 fn icons(lab: &mut Lab, _: &mut Window, _: &mut Context<Lab>) -> AnyElement {
