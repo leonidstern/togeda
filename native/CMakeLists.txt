@@ -48,7 +48,7 @@ endif()
 
 
 # ---------- rt/: the real-time core (mixer, player, export, plug-in lanes, live warp streams, the snapshot) ----------
-add_library(daw_core STATIC rt/mixer.cpp rt/player.cpp rt/export.cpp rt/bridge.cpp rt/stream.cpp rt/snapshot_io.cpp)
+add_library(daw_core STATIC rt/mixer.cpp rt/player.cpp rt/export.cpp rt/bridge.cpp rt/stream.cpp rt/snapshot_io.cpp rt/metronome.cpp)
 target_include_directories(daw_core PUBLIC include)
 # Live warp streams (rt/stream.cpp) run Signalsmith Stretch: as in daw_media,
 # optimised even in Debug, and the vendored header's warnings left out.
@@ -410,7 +410,7 @@ endif()
 # ---------- tests/ ----------
 if(TOGEDA_TESTS)
   foreach(t panel-test uploads-test app-state-test sign-in-test doc-store-test kept-store-test library-test
-      native-engine-test native-export-test take-file-test
+      native-engine-test native-export-test take-file-test native-click-test
       native-out-test)  # the real sound output; passes with none (CI)
     add_executable(${t} tests/${t}.cpp)
     target_link_libraries(${t} PRIVATE daw_bridge_core)

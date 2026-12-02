@@ -64,6 +64,7 @@ jobs:
       - run: build/remote-host-test
       - run: build/native-engine-test
       - run: build/native-export-test
+      - run: build/native-click-test
       - run: build/take-file-test
       - run: build/chain-safety-test
       - run: native/tests/build-vst3-sample.sh "$RUNNER_TEMP/vst3"

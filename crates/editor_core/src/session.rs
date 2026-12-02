@@ -907,6 +907,18 @@ impl Live {
     /// Input Monitoring (main.tsx `syncMonitor`): the armed track's interface pair into Main at its fader (track -1: off).
     pub fn set_sleep(&self, on: bool) { set_sleep_silent(on); let _ = self.client.send(&applink::msg::ClientMsg::Sleep { on }); }
     pub fn set_monitor(&self, track: i64, pair: i64) -> Result<()> { self.client.send(&applink::msg::ClientMsg::NativeMonitor { track, pair })?; Ok(()) }
+    /// Click (recs 1, bridge `nativeClick`): the metronome on the output, as this Mac's settings say.
+    pub fn set_click(&self, c: &crate::record::ClickPrefs) -> Result<()> {
+        self.client.send(&applink::msg::ClientMsg::NativeClick { on: c.on, only_rec: c.only_rec, gain: c.gain(), sound: c.sound })?;
+        Ok(())
+    }
+    /// Low Latency Monitoring (recs 4, bridge `nativeLowLatency`): while a take records with it on, the armed track's
+    /// and Main's plug-ins over the limit go off (`tracks` empty: all back on).
+    pub fn set_low_latency(&self, c: &crate::record::ClickPrefs, tracks: Vec<String>) -> Result<()> {
+        let on = c.low_latency && !tracks.is_empty();
+        self.client.send(&applink::msg::ClientMsg::NativeLowLatency { on, max: c.low_frames(self.rate as f64), tracks })?;
+        Ok(())
+    }
     pub fn set_mono(&self, on: bool) -> Result<()> { self.client.send(&applink::msg::ClientMsg::NativeMono { on })?; Ok(()) }
     /// Bypass All Plug-ins (main.tsx `linkFor`): the snapshot goes out again with no plug-in links, or with them.
     pub fn set_bypass(&self, on: bool) -> Result<()> {
@@ -948,11 +960,13 @@ impl Live {
         if e > s && base >= s && base < e && f >= e { s + (f - e) % (e - s) } else { f }
     }
     /// Starts playing at `beat`; plug-ins hear the project's tempo and signature there (engine.ts `tempoHere`).
-    pub fn play_from(&self, beat: f64) -> Result<()> {
+    pub fn play_from(&self, beat: f64) -> Result<()> { self.play_counted(beat, 0) }
+    /// Play from `beat` after `count` bars of Countoff (recs 2), counted at the tempo and signature there.
+    pub fn play_counted(&self, beat: f64, count: u32) -> Result<()> {
         self.reroll_notes()?;
         let (bpm, (n, d)) = host_tempo(&self.map.lock().unwrap(), beat);
         crate::crash::set_playing(&self.project, true); // a crash from here opens it with plug-ins off (safe.rs)
-        Ok(self.client.play(self.frame_of_beat(beat), bpm, n, d)?)
+        Ok(self.client.play_counted(self.frame_of_beat(beat), bpm, n, d, count)?)
     }
     /// Chance and velocity range roll again on each play (Engine.reroll): a new seed goes out with the snapshot, but
     /// only when a note has either (else nothing would sound different).

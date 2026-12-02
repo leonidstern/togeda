@@ -198,6 +198,14 @@ actions!(
         NewReturnTrack,
         /// Cmd+Shift+. (Pro Tools' All MIDI Notes Off): every instrument lets go of every note, plug-in tails cut.
         Panic,
+        /// Keypad 7 (Pro Tools), K (Logic): the click on every beat, heard only here (recs 1).
+        ClickToggle,
+        /// Keypad 8 (Pro Tools), Shift+K (Logic): Record counts in first (recs 2).
+        CountoffToggle,
+        /// Cmd+Shift+P (Pro Tools' QuickPunch): Record keeps only the punch range, set from the selected time (recs 3).
+        PunchInOut,
+        /// The Audio menu's Low Latency Monitoring (Logic's): plug-ins with latency go off while recording (recs 4).
+        LowLatencyMonitoring,
         /// Main heard in mono, to check the mix: only I hear it.
         MonoCheck,
         /// Every plug-in bypassed, for a before and after: only I hear it.
@@ -602,10 +610,14 @@ pub static COMMANDS: &[Command] = &[
     Command { name: "48 kHz", menu: "Audio", place: Place::Editor, keys: same(&[]), action: || Box::new(Rate48), line: false },
     Command { name: "88.2 kHz", menu: "Audio", place: Place::Editor, keys: same(&[]), action: || Box::new(Rate88), line: false },
     Command { name: "96 kHz", menu: "Audio", place: Place::Editor, keys: same(&[]), action: || Box::new(Rate96), line: false },
+    Command { name: "Low Latency Monitoring", menu: "Audio", place: Place::Editor, keys: same(&[]), action: || Box::new(LowLatencyMonitoring), line: true },
     Command { name: "Rescan Plug-ins", menu: "Audio", place: Place::Editor, keys: same(&[]), action: || Box::new(RescanPlugins), line: true },
     // The keypad is Pro Tools' Transport keypad (Logic: Keypad Enter plays too); `keypad` tells its keys apart.
     Command { name: "Play or Stop", menu: "Transport", place: Place::Editor, keys: [&["space", "num0"], &["space", "num0"], &["space", "numenter", "num0"]], action: || Box::new(PlayStop), line: false },
     Command { name: "Record", menu: "Transport", place: Place::Timeline, keys: same(&["r", "f9"]), action: || Box::new(Record), line: false },
+    Command { name: "Click", menu: "Transport", place: Place::Editor, keys: [&["num7"], &["num7"], &["k"]], action: || Box::new(ClickToggle), line: true },
+    Command { name: "Countoff", menu: "Transport", place: Place::Editor, keys: [&["num8"], &["num8"], &["shift-k"]], action: || Box::new(CountoffToggle), line: false },
+    Command { name: "Punch In/Out", menu: "Transport", place: Place::Timeline, keys: same(&["cmd-shift-p"]), action: || Box::new(PunchInOut), line: false },
     Command { name: "Panic (All Notes Off)", menu: "Transport", place: Place::Editor, keys: same(&["cmd-shift-."]), action: || Box::new(Panic), line: true },
     Command { name: "Mono (only you hear it)", menu: "Transport", place: Place::Editor, keys: same(&[]), action: || Box::new(MonoCheck), line: false },
     Command { name: "Bypass All Plug-ins (only you hear it)", menu: "Transport", place: Place::Editor, keys: same(&[]), action: || Box::new(BypassAll), line: false },

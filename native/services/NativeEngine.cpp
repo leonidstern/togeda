@@ -930,7 +930,8 @@ void NativeEngine::ringWarp() {
     shm::wakeHere(&warpBell_);
 }
 
-void NativeEngine::play(int64_t from) {
+void NativeEngine::play(int64_t from, int countBars) {
+    countReq_.store(std::clamp(countBars, 0, 8), std::memory_order_relaxed);  // published by the command word below
     // A new request: its place and cue time are written while the word says "being set up", so neither the
     // pager nor the audio thread pairs this place with an older request's pages.
     const uint64_t gen = playGen_.fetch_add(1, std::memory_order_relaxed) + 1;
@@ -1333,6 +1334,34 @@ void NativeEngine::render(float* l, float* r, int frames, uint64_t host) DAW_NON
                     cmd = c;
             }
         }
+        // Countoff: a Play that asks for it counts first, the transport stopped at its place; the song starts on
+        // the block after the count (the count is padded at its start to whole blocks, so its beats keep their time).
+        if (cmd == 2) counting_ = false;
+        if (cmd == 1 && countReq_.load(std::memory_order_relaxed) > 0) {
+            const int bars = countReq_.load(std::memory_order_relaxed);
+            int perBar = 4;
+            countBeat_ = daw::beatFrames(playAt, tempoCur ? &tempoCur->map : nullptr, bpm_.load(std::memory_order_relaxed),
+                                         sigNum_.load(std::memory_order_relaxed), sigDen_.load(std::memory_order_relaxed),
+                                         double(rate_), perBar);
+            countPerBar_ = perBar;
+            countBeats_ = bars * perBar;
+            const int64_t len = int64_t(std::llround(countBeat_ * countBeats_));
+            countPad_ = (B - len % B) % B;
+            countTotal_ = len + countPad_;
+            countDone_ = 0;
+            countFrom_ = playAt;
+            counting_ = true;
+            cmd = 0;
+            transport_.playing = false;
+            transport_.position = playAt;
+        } else if (cmd == 0 && counting_ && countDone_ >= countTotal_) {
+            counting_ = false;
+            cmd = 1;
+            playAt = countFrom_;
+        } else if (cmd == 1) {
+            counting_ = false;
+        }
+        countingNow_.store(counting_ ? 1 : 0, std::memory_order_relaxed);
         switch (cmd) {
             case 1:
                 restart = true;
@@ -1380,7 +1409,10 @@ void NativeEngine::render(float* l, float* r, int frames, uint64_t host) DAW_NON
         const float* ext[daw::kMaxTracks];
         const daw::BridgeTempo tempo{bpm_.load(std::memory_order_relaxed), sigNum_.load(std::memory_order_relaxed),
                                      sigDen_.load(std::memory_order_relaxed), tempoCur ? &tempoCur->map : nullptr};
+        const int64_t blockStart = transport_.position;
+        bool played = false;
         if (streams_->prepare(s, transport_, restart, B, tempo, ext, daw::kMaxTracks)) {
+            played = transport_.playing;
             // Recording: the take starts with the first block that plays,
             // where it is in the song and when it is heard.
             const int64_t at = transport_.position;
@@ -1487,6 +1519,38 @@ void NativeEngine::render(float* l, float* r, int frames, uint64_t host) DAW_NON
         }
         if (mono_.load(std::memory_order_relaxed))
             for (int i = 0; i < B; ++i) outL[i] = outR[i] = 0.5f * (outL[i] + outR[i]);
+        // Click and Countoff, after everything Main measures and records: the output only.
+        {
+            daw::ClickHit hits[16];
+            int nh = 0;
+            if (counting_) {
+                for (int k = 0; k < countBeats_ && nh < 16; ++k) {
+                    const int64_t at = countPad_ + int64_t(std::llround(countBeat_ * k)) - countDone_;
+                    if (at >= 0 && at < B) hits[nh++] = {int(at), k % countPerBar_ == 0};
+                }
+                countDone_ += B;
+            } else if (played && clickOn_.load(std::memory_order_relaxed) &&
+                       (!clickOnlyRec_.load(std::memory_order_relaxed) || rec != 0)) {
+                // The block's own stretch of the timeline (Player::process moved the transport past it), in two
+                // pieces when the loop went back inside it.
+                const daw::TempoMap* map = tempoCur ? &tempoCur->map : nullptr;
+                const double bpm = bpm_.load(std::memory_order_relaxed);
+                const int num = sigNum_.load(std::memory_order_relaxed), den = sigDen_.load(std::memory_order_relaxed);
+                const int64_t end = transport_.position;
+                if (end == blockStart + B || !transport_.loop || transport_.loopEnd <= blockStart) {
+                    nh = daw::clickHits(blockStart, B, map, bpm, num, den, double(rate_), hits, 16);
+                } else {  // went back to the loop's start inside the block
+                    const int first = int(std::clamp<int64_t>(transport_.loopEnd - blockStart, 0, B));
+                    nh = daw::clickHits(blockStart, first, map, bpm, num, den, double(rate_), hits, 16);
+                    daw::ClickHit more[16];
+                    const int m = daw::clickHits(transport_.loopStart, B - first, map, bpm, num, den, double(rate_), more, 16);
+                    for (int i = 0; i < m && nh < 16; ++i) hits[nh++] = {more[i].offset + first, more[i].accent};
+                }
+            }
+            if (nh > 0 || clickVoice_.ringing())
+                clickVoice_.add(outL, outR, B, hits, nh, clickGain_.load(std::memory_order_relaxed),
+                                clickSound_.load(std::memory_order_relaxed), double(rate_));
+        }
         if (want >= B) {
             done += B;
         } else {
@@ -1504,7 +1568,7 @@ void NativeEngine::render(float* l, float* r, int frames, uint64_t host) DAW_NON
             if (peaks[t] > peaks_[t].load(std::memory_order_relaxed)) peaks_[t].store(peaks[t], std::memory_order_relaxed);
         if (master > peaks_[daw::kMaxTracks].load(std::memory_order_relaxed))
             peaks_[daw::kMaxTracks].store(master, std::memory_order_relaxed);
-        playing_.store(transport_.playing ? 1 : 0, std::memory_order_relaxed);
+        playing_.store(transport_.playing || counting_ ? 1 : 0, std::memory_order_relaxed);
         position_.store(transport_.position, std::memory_order_relaxed);
         recAck_.store(recWord, std::memory_order_release);  // this block is done with the take it began under
         monAck_.store(mon->gen, std::memory_order_release);

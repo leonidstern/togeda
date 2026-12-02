@@ -1392,6 +1392,14 @@ follow, add one line here in the same PR.
   recovery copy (written whenever a save fails) offers Recover (Bring In) / Open Last Saved, and the project that was
   loading plug-ins or playing opens in safe mode for the session (File › Reopen with Plug-ins Off by hand). Anything
   that deletes from Audio Files goes through `project::inuse::unused_audio` (Main, alternatives, backups, whole history).
+- Click, Countoff, Punch, Low Latency (Leo 2026-12-02, "do recs" 1-4 on the deeper release-notes list): the native
+  app's Click is synthesized in the engine (`daw/metronome.h`, Beep or Wood, no samples) on every beat of the tempo
+  map, output only (never takes, exports or meters); Countoff counts 1/2/4 bars in silence before Record (`nativePlay`
+  `count`, state says playing at `from` while counting); Punch In/Out (Cmd+Shift+P) is per person like the loop, set
+  from the selected time, plays from a bar before and keeps only the range (`record::punch_passes`); Low Latency
+  Monitoring (Logic's) turns off plug-ins over 5 ms on the armed track and Main while recording (`Chain::setLowLatency`,
+  instruments stay). Click, Countoff and Low Latency are this Mac's settings (prefs `click`, Audio menu); keys Keypad 7
+  and 8 (Pro Tools), K and Shift+K (Logic).
 - Opus proxies only for shared projects (Leo 2026-10-29, solo server use
   option 4): uploads always get peaks; the proxy is made once a project with
   the file has another member or a share link on (reviews don't count),
