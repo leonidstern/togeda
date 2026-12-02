@@ -381,8 +381,9 @@ impl DevicePanel {
             div().flex().flex_col().flex_none().gap(theme::sp(0.5)).w_full()
                 .child(match field { Some(f) => div().w_full().child(f).into_any_element(), None => label.into_any_element() })
                 .child(div().flex().items_center().gap(theme::sp(1.5)).w_full()
-                    .child(div().id(SharedString::from(format!("fx-macro-knob-{rid}-{n}"))).role(gpui::Role::Slider)
-                        .aria_label(SharedString::from(format!("Macro {}: {name} {text}", n + 1)))
+                    .child(macro_keys(div().id(SharedString::from(format!("fx-macro-knob-{rid}-{n}"))).role(gpui::Role::Slider)
+                        .aria_label(SharedString::from(format!("Macro {}: {name}", n + 1))).aria_value(SharedString::from(text.clone()))
+                        .aria_numeric_value(v as f64).aria_min_numeric_value(0.0).aria_max_numeric_value(1.0), this.clone(), &tid2, &r2, n as i64)
                         .size(px(KNOB_BOX)).flex().flex_none().items_center().justify_center()
                         .on_mouse_down(MouseButton::Left, move |ev: &MouseDownEvent, _, cx| {
                             cx.stop_propagation();
@@ -588,6 +589,18 @@ impl DevicePanel {
         self.doc.update(cx, |doc, cx| doc.write(&format!("Reset {name}"), cx, |e| e.set_macro_value(&tr, &rk, n, 0.0)));
         cx.notify();
     }
+    /// A key on a focused macro knob, or VoiceOver's up and down: a step, written with what it turns, one Undo step.
+    pub(super) fn macro_key(&mut self, track: &str, rack: &str, n: i64, step: crate::kit::access::Nudge, fine: bool, cx: &mut Context<Self>) {
+        let Some(t) = self.track(cx).filter(|t| t.id == track) else { return };
+        let Some(r) = t.racks.iter().find(|r| r.id == rack) else { return };
+        let Some(m) = r.macros.get(n as usize) else { return };
+        let v = knob::key_step(m.v as f32, step, fine, 0) as f64;
+        if v == m.v { return; }
+        let name = macro_name(&t, r, n as usize);
+        let (tr, rk) = (track.to_string(), rack.to_string());
+        self.doc.update(cx, |doc, cx| doc.write(&format!("Turn {name}"), cx, |e| e.set_macro_value(&tr, &rk, n, v)));
+        cx.notify();
+    }
     /// Release: the value is written with what it turns, one Undo step.
     pub(super) fn macro_drag_end(&mut self, cx: &mut Context<Self>) {
         let (d, live) = (self.presets.drag.take(), self.presets.live.take());
@@ -650,4 +663,16 @@ impl DevicePanel {
 
 fn on_toggle(this: &WeakEntity<DevicePanel>, i: usize) -> impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static {
     on(this, move |p, _, cx| { p.presets.colors ^= 1 << i; cx.notify() })
+}
+
+/// A macro knob takes the arrow keys (Shift finer, Home and End) and VoiceOver's Increment and Decrement, as the old
+/// React Aria slider did.
+fn macro_keys(el: gpui::Stateful<gpui::Div>, me: gpui::WeakEntity<DevicePanel>, track: &str, rack: &str, n: i64) -> gpui::Stateful<gpui::Div> {
+    use crate::kit::access::{self, Nudge};
+    let (m1, t1, r1) = (me.clone(), track.to_string(), rack.to_string());
+    let (t2, r2) = (track.to_string(), rack.to_string());
+    let el = el.focusable().on_key_down(move |ev: &gpui::KeyDownEvent, _, cx| {
+        if let Some((step, fine)) = access::nudge(ev) { cx.stop_propagation(); m1.update(cx, |p, cx| p.macro_key(&t1, &r1, n, step, fine, cx)).ok(); }
+    });
+    access::on_step(el, move |step: Nudge, _, cx| { me.update(cx, |p, cx| p.macro_key(&t2, &r2, n, step, false, cx)).ok(); })
 }
