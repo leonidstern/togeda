@@ -129,6 +129,8 @@ impl Editor {
     /// changed.
     pub fn fold_plan(&mut self) -> bool {
         const OLD: [&str; 4] = ["vibes", "marks", "locks", "phrase"];
+        // Most projects have no plan: say so without reading the song (opening stays as cheap as before).
+        if self.doc.get_map("meta").get("scorePlan").is_none() { return false; }
         let song = self.song();
         let Some(Value::Object(plan)) = song.score_plan.clone() else { return false };
         let Some(map) = song.tempo.clone() else { return false };
