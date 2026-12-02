@@ -62,7 +62,7 @@ fn number_and_solo(window: &mut Window, cx: &mut App, ox: f32, y: f32, label: &s
 /// dragged insert would go.
 pub(super) fn paint_lines(window: &mut Window, cx: &mut App, lines: &[Line], ox: f32, y: f32, y0: f32, indent: f32, track_off: bool, drop: Option<usize>) {
     for (i, l) in lines.iter().enumerate() {
-        let r = inserts::rect(ox, y, y0, i, indent);
+        let r = inserts::rect(ox, y, y0, lines, i, indent);
         let ty = r.1 + (r.3 - T_XS - 4.0) / 2.0;
         match l.kind {
             Kind::Insert => {
@@ -82,11 +82,17 @@ pub(super) fn paint_lines(window: &mut Window, cx: &mut App, lines: &[Line], ox:
                     }
                     None => 0.0,
                 };
-                // The full name; only one wider than the line is cut at its end (the web's line hides the rest too).
+                // The full name: one too wide for the line wraps to a second row (`wrap_inserts`), never cut.
                 let room = r.2 - inserts::NAME_X - 6.0 - tag_w;
-                let mut name = l.name.clone();
-                while name.chars().count() > 1 && text_width(window, &name, T_XS) > room { name.pop(); }
-                text(window, cx, &name, r.0 + inserts::NAME_X, ty, T_XS, hex(if dim { theme::FG_3 } else { theme::FG }));
+                let color = hex(if dim { theme::FG_3 } else { theme::FG });
+                if l.rows >= 2 {
+                    let (a, b) = inserts::split_name(&l.name, |s| text_width(window, s, T_XS) <= room);
+                    let ty0 = r.1 + (inserts::H - T_XS - 4.0) / 2.0;
+                    text(window, cx, &a, r.0 + inserts::NAME_X, ty0, T_XS, color);
+                    text(window, cx, &b, r.0 + inserts::NAME_X, ty0 + inserts::STEP, T_XS, color);
+                } else {
+                    text(window, cx, &l.name, r.0 + inserts::NAME_X, ty, T_XS, color);
+                }
             }
             Kind::More => text(window, cx, &l.name, r.0 + 18.0, r.1 + (r.3 - T_MICRO - 4.0) / 2.0, T_MICRO, hex(theme::FG_2)),
             Kind::Plus => {
@@ -102,9 +108,20 @@ pub(super) fn paint_lines(window: &mut Window, cx: &mut App, lines: &[Line], ox:
     }
     if let Some(p) = drop {
         // Above the first line it sits a little higher, clear of the name line.
-        let ly = if p == 0 { y0 - 2.0 } else { inserts::place_line_y(y0, p) };
+        let ly = if p == 0 { y0 - 2.0 } else { inserts::place_line_y(y0, lines, p) };
         window.paint_quad(fill(rect(ox + inserts::X + indent, y + ly, inserts::W - indent, 1.0), hex(theme::ACCENT)));
     }
+}
+
+/// The inserts with `rows` 2 where a name is wider than its line (with its tag), so it wraps instead of being cut.
+fn wrap_inserts(window: &mut Window, lines: &[Line], indent: f32) -> Vec<Line> {
+    lines.iter().map(|l| {
+        let mut l = l.clone();
+        let tag = l.tag.as_ref().map_or(0.0, |t| text_width(window, t, T_MICRO) + 6.0);
+        let room = inserts::W - indent - inserts::NAME_X - 6.0 - tag;
+        if l.kind == Kind::Insert && text_width(window, &l.name, T_XS) > room { l.rows = 2; }
+        l
+    }).collect()
 }
 
 /// What a header needs from the overlay beyond the track.
@@ -168,7 +185,7 @@ pub(super) fn paint_track(window: &mut Window, cx: &mut App, t: &project::Track,
     let extra = name_h - hd::NAME_DY.1;
     if let Some((r, mode)) = i.auto { lanes::paint::picker(window, cx, r, mode, ox + indent, y + extra); }
     let y0 = inserts::Y0 + extra + if i.auto.is_some() { inserts::AUTO_EXTRA } else { 0.0 };
-    let lines = inserts::fit(i.inserts, i.tail, inserts::room(h, y0), true, head.vca);
+    let lines = inserts::fit(&wrap_inserts(window, i.inserts, indent), i.tail, inserts::room(h, y0), true, head.vca);
     paint_lines(window, cx, &lines, ox, y, y0, indent, head.off, i.drop);
     // Right: the number, S, and the volume and pan boxes under them.
     number_and_solo(window, cx, ox, y, &head.label, !head.mute, head.solo, head.safe);
@@ -208,7 +225,7 @@ pub(super) fn paint_main(window: &mut Window, cx: &mut App, i: &HeadIn, checks: 
     }
     if let Some((r, mode)) = i.auto { lanes::paint::picker(window, cx, r, mode, ox, y + inserts::MAIN_EXTRA); }
     let y0 = inserts::Y0 + inserts::MAIN_EXTRA + if i.auto.is_some() { inserts::AUTO_EXTRA } else { 0.0 };
-    let lines = inserts::fit(i.inserts, &[], inserts::room(h, y0), true, false);
+    let lines = inserts::fit(&wrap_inserts(window, i.inserts, 0.0), &[], inserts::room(h, y0), true, false);
     paint_lines(window, cx, &lines, ox, y, y0, 0.0, false, i.drop);
     for (r, on, word) in [(hd::MONO, checks.0, "Mono"), (hd::BYPASS, checks.1, "Bypass")] {
         let b = at(ox, y, r);
