@@ -859,7 +859,7 @@ and from 14 pixels up every white key shows its name. For more of the roll,
 **drag the Detail View's top edge** (the line above its Clip | Track bar) up,
 as in Live; drag it down for more tracks. Double-click the edge and the
 Detail View takes all the room there is, leaving the ruler and a track above
-it; double-click again to go back. Its height stays as you left it in each
+it; double-click again for its starting height. Its height stays as you left it in each
 project, and the row height everywhere, for you only.
 
 ![The piano roll made taller by dragging the Detail View's top edge up](images/piano-roll-tall.png)

@@ -306,7 +306,9 @@ impl Shell {
         let Some((y0, h0)) = self.detail_grab else { return };
         if done { self.detail_grab = None; }
         let h = editor_core::detail::clamp_height(h0 + y0 - f32::from(y), f32::from(window.viewport_size().height));
-        self.set_detail_h(h, done, cx);
+        // A press that never moved keeps nothing: the height a short window squeezed it to isn't the person's choice.
+        let keep = done && (f32::from(y) - y0).abs() >= 1.0;
+        self.set_detail_h(h, keep, cx);
     }
     fn set_detail_h(&mut self, h: f32, keep: bool, cx: &mut Context<Self>) {
         if let Some(b) = &self.detail { b.update(cx, |b, cx| b.set_height(h, keep, cx)); }
