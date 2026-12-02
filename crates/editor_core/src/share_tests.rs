@@ -581,4 +581,67 @@ async fn put_online_sends_the_settings_its_inserts_use() {
     let puts = calls(&srv, "PUT", &format!("/v1/projects/{P}/fx-states/"));
     assert_eq!(puts.iter().map(|(p, _)| p.rsplit('/').next().unwrap().to_string()).collect::<Vec<_>>(), vec![h.clone()]);
     assert_eq!(srv.fx.lock().unwrap().get(&(P.to_string(), h)).map(Vec::as_slice), Some(&b"omni state"[..]));
+
+#[test]
+fn kv_peers_reads_the_old_windows_peer_lists() {
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path().join("Docs/proj-1");
+    std::fs::create_dir_all(&d).unwrap();
+    std::fs::write(d.join("kv.json"), r#"{"peers":["7","9"],"retired":["3"],"adopted":["9","12"],"meta:7":{"ackedOwn":4}}"#).unwrap();
+    assert_eq!(kv_peers(dir.path(), "proj-1"), vec![7, 9, 3, 12]);
+    assert!(kv_peers(dir.path(), "proj-2").is_empty());
+    assert!(kv_peers(dir.path(), "../x").is_empty());
+}
+
+/// CD-55: a collaborator's ops in the doc are not adopted as the person's. Ben's peer owns its edits on the relay;
+/// Anna's doc holds them (a file merge), and her client sends only her own peers (the recorded ones).
+#[tokio::test]
+async fn a_window_adopts_only_its_own_recorded_peers_not_a_collaborators() {
+    let relay = FakeRelay::new();
+    let site = Site { api: String::new(), relay: "ws://fake/v1".into(), media: String::new(), web: "https://studio.togeda.app".into(), supabase: String::new(), supabase_key: String::new(), dev_user: None };
+    let ben_doc = LoroDoc::new();
+    ben_doc.set_peer_id(50).unwrap();
+    ben_doc.get_map("meta").insert("name", "Night Drive").unwrap();
+    ben_doc.commit();
+    let ben = RelayClient::spawn(ben_doc.clone(), RelayOptions::new(P, "ws://fake/v1", Credentials::dev("ben")), Arc::new(relay.clone()));
+    ben.flush(Duration::from_secs(5)).await.unwrap();
+
+    let doc = LoroDoc::new();
+    doc.set_peer_id(7).unwrap(); // an earlier session of Anna's, recorded
+    doc.get_map("meta").insert("bpm", 98).unwrap();
+    doc.commit();
+    doc.import(&ben_doc.export(loro::ExportMode::all_updates()).unwrap()).unwrap(); // Ben's edits, from a file
+    doc.set_peer_id(8).unwrap(); // this session
+    doc.get_map("meta").insert("swing", 10).unwrap();
+    doc.commit();
+    let data = tempfile::tempdir().unwrap();
+    record_own_peer(data.path(), P, 7).unwrap();
+    record_own_peer(data.path(), P, 8).unwrap();
+    assert_eq!(own_peers(&doc).len(), 2, "every peer but this one: Ben's too");
+    let mut o = room(&site, P, DocKind::Project, Credentials::dev("anna"), "Anna");
+    o.adopted_peers = own_peers_in(&doc, data.path(), P);
+    assert_eq!(o.adopted_peers, vec![7]);
+    let anna = RelayClient::spawn(doc.clone(), o, Arc::new(relay.clone()));
+    anna.flush(Duration::from_secs(5)).await.unwrap();
+    assert_eq!(anna.status().problem, None);
+    assert_eq!(deep(&relay.doc())["meta"]["bpm"], json!(98));
+}
+
+#[test]
+fn recording_a_peer_keeps_the_other_keys_and_adds_it_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path().join("Docs/proj-1");
+    std::fs::create_dir_all(&d).unwrap();
+    std::fs::write(d.join("kv.json"), r#"{"peers":["7"],"meta:7":{"ackedOwn":4}}"#).unwrap();
+    record_own_peer(dir.path(), "proj-1", 9).unwrap();
+    record_own_peer(dir.path(), "proj-1", 9).unwrap();
+    record_own_peer(dir.path(), "proj-1", 7).unwrap();
+    let v: Value = serde_json::from_slice(&std::fs::read(d.join("kv.json")).unwrap()).unwrap();
+    assert_eq!(v["peers"], json!(["7", "9"]));
+    assert_eq!(v["meta:7"], json!({ "ackedOwn": 4 }));
+    // A project with no file yet gets one; an unsafe name writes nothing.
+    record_own_peer(dir.path(), "proj-2", 5).unwrap();
+    assert_eq!(own_peer_set(dir.path(), "proj-2"), HashSet::from([5]));
+    record_own_peer(dir.path(), "../x", 5).unwrap();
+    assert!(!dir.path().join("x").exists());
 }

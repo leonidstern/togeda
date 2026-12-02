@@ -8,7 +8,7 @@ use editor_core::alternatives as alt;
 use gpui::Focusable;
 
 /// Asks Togeda to open `file` (the save question first, if the project has unsaved edits). False without the app shell.
-fn open_project(file: &Path, cx: &App) -> bool {
+pub(super) fn open_project(file: &Path, cx: &App) -> bool {
     #[cfg(feature = "native")]
     { super::super::native_menus::open_project(cx, file.to_path_buf()) }
     #[cfg(not(feature = "native"))]

@@ -126,11 +126,12 @@ fn join(doc: &Entity<Doc>, rooms: Rooms, live: &Live, cx: &App) -> Joined {
     let d = doc.read(cx);
     let (song_doc, notes_doc) = (d.edit.ed.doc.clone(), d.edit.ed.comments.clone());
     let Rooms { mut song, mut comments } = rooms;
-    song.adopted_peers = share::own_peers(&song_doc);
+    let (dir, id) = (editor_core::session::default_data_dir(), d.edit.project_id().unwrap_or_default().to_string());
+    song.adopted_peers = share::own_peers_in(&song_doc, &dir, &id);
     let _in = live.handle.enter();
     let song = RelayClient::spawn(song_doc, song, Arc::new(sync::WsTransport));
     let comments = notes_doc.map(|n| {
-        comments.adopted_peers = share::own_peers(&n);
+        comments.adopted_peers = share::own_peers_in(&n, &dir, &format!("{id}-comments"));
         RelayClient::spawn(n, comments, Arc::new(sync::WsTransport))
     });
     let (tx, events) = mpsc::channel();
