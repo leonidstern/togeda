@@ -349,3 +349,67 @@ async fn reviews_come_back_with_their_comments_and_a_reply_goes_to_the_reviewer(
     assert_eq!((post.2["body"]["parent"].as_str(), post.2["body"]["body"].as_str()), (Some("c1"), Some("Lowered it")));
     assert_eq!(post.2["h"]["x-daw"], "6");
 }
+
+#[tokio::test]
+async fn calls_the_old_page_kept_move_into_the_outbox_in_order_and_keep_their_account() {
+    let dir = std::env::temp_dir().join(format!("togeda-sync-kept-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let kept = dir.join("Kept");
+    std::fs::create_dir_all(&kept).unwrap();
+    let put = |id: &str, at: u64, user: Option<&str>, extra: serde_json::Value| {
+        let mut v = json!({ "id": id, "at": at, "kind": "version", "method": "POST", "path": format!("/v1/projects/{P}/versions"), "project": P, "body": { "name": id }, "what": format!("Save Version “{id}”"), "waitingSince": 9 });
+        if let Some(u) = user {
+            v["user"] = json!(u);
+        }
+        if let Some(o) = extra.as_object() {
+            for (k, x) in o {
+                v[k] = x.clone();
+            }
+        }
+        std::fs::write(
+            kept.join(format!("outbox%3A{id}.json")),
+            serde_json::to_vec(&v).unwrap(),
+        )
+        .unwrap();
+    };
+    put("late", 30, Some("u1"), json!({}));
+    put("early", 10, None, json!({}));
+    put(
+        "preset",
+        20,
+        Some("u1"),
+        json!({ "kind": "preset", "bytes": { "$bytes": "AA==" } }),
+    );
+    std::fs::write(kept.join("something-else.json"), b"{}").unwrap();
+
+    let mut ob = Outbox::open(dir.join("outbox.json")).unwrap();
+    assert_eq!(ob.import_kept(&kept).unwrap(), 2);
+    let w = ob.waiting(None, None);
+    assert_eq!(
+        w.iter().map(|i| i.id.as_str()).collect::<Vec<_>>(),
+        vec!["early", "late"]
+    );
+    assert_eq!(
+        (
+            w[0].user.as_deref(),
+            w[1].user.as_deref(),
+            w[1].waiting_since
+        ),
+        (None, Some("u1"), Some(9))
+    );
+    // The files went (but a call with bytes and other files stay), and a second import finds nothing.
+    assert!(
+        !kept.join("outbox%3Alate.json").exists()
+            && kept.join("outbox%3Apreset.json").exists()
+            && kept.join("something-else.json").exists()
+    );
+    assert_eq!(ob.import_kept(&kept).unwrap(), 0);
+    // It survives a restart.
+    assert_eq!(
+        Outbox::open(dir.join("outbox.json"))
+            .unwrap()
+            .waiting(None, None)
+            .len(),
+        2
+    );
+}

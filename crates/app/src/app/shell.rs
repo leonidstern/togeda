@@ -177,10 +177,12 @@ impl Shell {
         // An online project's window joins its rooms once the app is connected (and again after Put Online).
         if let Some(d) = &doc {
             let (tl, sh) = (timeline.clone(), timeline.read(cx).shared.clone());
-            let (mine, crowd) = (tl.downgrade(), tl.downgrade());
+            let (mine, crowd, front) = (tl.downgrade(), tl.downgrade(), tl.downgrade());
             let presence = crate::collab::Presence {
                 mine: Box::new(move |cx| mine.read_with(cx, |t, _| t.mine()).ok()),
                 crowd: Box::new(move |cx, people| { crowd.update(cx, |t, cx| t.set_people(people, cx)).ok(); }),
+                // In front: the app is the active one and this tab is linked to the engine (only the front tab is).
+                visible: Box::new(move |cx| cx.active_window().is_some() && front.read_with(cx, |t, _| t.live().is_some()).unwrap_or(false)),
             };
             crate::collab::follow(d, move |cx| tl.read(cx).live(), cx, move |_, line| *sh.status.lock().unwrap() = line, presence);
             // Reviewers' comments, versions' mixes and Download Originals (online.rs).
