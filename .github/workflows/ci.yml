@@ -271,14 +271,8 @@ jobs:
         working-directory: web
       - run: node scripts/dawproject-test.mjs
         working-directory: web
-      - name: AAF import (editor sequences with embedded audio)
-        run: node scripts/aaf-test.mjs
-        working-directory: web
       - name: M4A copy (AudioSpecificConfig, priming edit list)
         run: node scripts/m4a-test.mjs
-        working-directory: web
-      - name: Keyboard shortcuts (no clashes, Mac Control, keypad, labels)
-        run: node scripts/keys-test.mjs
         working-directory: web
       - run: pnpm typecheck
         working-directory: edge/media

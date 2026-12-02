@@ -151,9 +151,8 @@ follow, add one line here in the same PR.
   PR, or by hand from Actions), never on every push.
 - **Don't re-raise parked or dropped ideas** (list below) unless he does.
 - Shortcuts: Pro Tools first, Live where Pro Tools has none or the browser
-  keeps the key. Three key sets: Pro Tools, Live, Logic. Every new key goes through `web/scripts/keys-test.mjs`
-  (checks all key sets) and is added to `web/src/arrange/ui/Shortcuts.tsx` and
-  `docs/guide/11-shortcuts.md` together.
+  keeps the key. Three key sets: Pro Tools, Live, Logic. Every new key goes into the native command table (`crates/app/src/commands.rs`, whose tests check every key set)
+  and `docs/guide/11-shortcuts.md` together.
 - Pro Tools key set clashes go the Pro Tools way (Leo 2026-10-29): Option+R
   is Repeat (Render with Plug-in on Option+Shift+P; other sets keep Option+R
   for Render) and Cmd+Option+F is Find Track (Crossfade on F). Stop leaves

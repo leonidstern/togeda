@@ -6471,7 +6471,7 @@ for (const c of commands) {
 // The Live key set (Leo 2026-10-28, chosen in the shortcut sheet): Live's
 // keys where they differ from Pro Tools'; every other command keeps its keys.
 // Live's Export (Cmd+Shift+R) is the browser's reload, so Live users keep
-// the key Togeda had before. Checked for clashes by scripts/keys-test.mjs.
+// the key Togeda had before. The native app's table (crates/app/src/commands.rs) is checked for clashes.
 const LIVE_KEYS: Record<string, string[]> = {
   "process": ["Alt+R"], // Option+R stays Render with Plug-in outside the Pro Tools set
   "repeat": [],

@@ -86,10 +86,8 @@ cd web && node scripts/update-e2e.mjs http://localhost:4173/
 
 # DAWproject import and export: reader and writer on their own
 cd web && node scripts/dawproject-test.mjs
-# AAF import and export: the reader and the import on built files (aaf-fixtures.mjs),
-# the writer read back and a project out and back in.
+# AAF import and export: `cargo test -p togeda-editor-core --lib aaf` (fixtures from aaf-fixtures-write.mjs);
 # aaf-dump.mjs prints a real file's objects when one doesn't come in right.
-cd web && node scripts/aaf-test.mjs
 # BWF time stamps and Tail Until Silent: native-export-test (the bext chunk written, ringOut)
 # and `cargo test -p togeda-editor-core --lib import` (the time stamp read back)
 ```
