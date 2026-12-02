@@ -217,6 +217,12 @@ actions!(
         FitProject,
         /// Cmd+Shift+F: the view follows the playhead (turns the page), or stays where it is.
         FollowPlayback,
+        /// Control+N (Pro Tools): Stop puts the playhead back where play started (per person, off to start).
+        StopReturns,
+        /// Cmd+Option+] and [: the waveforms draw taller or shorter (only the picture, not the sound); Reset puts them back.
+        WaveformZoomIn,
+        WaveformZoomOut,
+        ResetWaveformZoom,
         /// Option+Return, End.
         GoToEnd,
         /// , and .: the bar before or after the playhead.
@@ -505,6 +511,10 @@ pub static COMMANDS: &[Command] = &[
     Command { name: "Zoom Toggle", menu: "View", place: Place::Timeline, keys: [&["ctrl-e"], &[], &["z"]], action: || Box::new(ZoomToggle), line: false },
     Command { name: "Fit Project in Window", menu: "View", place: Place::Timeline, keys: [&["ctrl-cmd-[", "w"], &["w"], &["w"]], action: || Box::new(FitProject), line: false },
     Command { name: "Follow Playback", menu: "View", place: Place::Timeline, keys: same(&["cmd-shift-f"]), action: || Box::new(FollowPlayback), line: false },
+    Command { name: "Waveform Zoom In", menu: "View", place: Place::Timeline, keys: same(&["cmd-alt-]"]), action: || Box::new(WaveformZoomIn), line: false },
+    Command { name: "Waveform Zoom Out", menu: "View", place: Place::Timeline, keys: same(&["cmd-alt-["]), action: || Box::new(WaveformZoomOut), line: false },
+    Command { name: "Reset Waveform Zoom", menu: "View", place: Place::Timeline, keys: same(&[]), action: || Box::new(ResetWaveformZoom), line: false },
+    Command { name: "Stop Returns to Play Start", menu: "Transport", place: Place::Timeline, keys: same(&["ctrl-n"]), action: || Box::new(StopReturns), line: false },
     Command { name: "Show Clip Launcher", menu: "View", place: Place::Editor, keys: same(&[]), action: || Box::new(ShowClipLauncher), line: false },
     Command { name: "Show or Hide Detail View", menu: "View", place: Place::Editor, keys: [&["alt-d"], &["alt-d"], &["e", "alt-d"]], action: || Box::new(ShowDetailView), line: false },
     Command { name: "Show Comments", menu: "View", place: Place::Editor, keys: same(&[]), action: || Box::new(ShowComments), line: true },

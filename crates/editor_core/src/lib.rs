@@ -49,6 +49,7 @@ pub mod grid;
 pub mod selhist;
 pub mod track_layout;
 pub mod nav;
+pub mod navgrab;
 pub mod header;
 pub mod export;
 pub mod fixture;
