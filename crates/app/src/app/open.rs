@@ -108,7 +108,9 @@ pub(super) fn start_app(opened: Opened, data: Arc<Data>, shared: Arc<Shared>, ap
     std::thread::spawn(move || {
         let rt = tokio::runtime::Builder::new_multi_thread().enable_all().worker_threads(2).build().unwrap();
         rt.block_on(async move {
-            let connecting = session::connect(&opened, &app_data, crate::audio::saved_buffer());
+            let counts = shared.clone();
+            let counting = move |here: usize, total: usize| *counts.loading.lock().unwrap() = (here, total);
+            let connecting = session::connect_counting(&opened, &app_data, crate::audio::saved_buffer(), &counting);
             tokio::select! {
                 _ = &mut end_rx => return,
                 got = connecting => match got {

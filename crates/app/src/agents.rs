@@ -36,7 +36,11 @@ fn stamp(file: &Path) -> Option<(SystemTime, u64)> {
 }
 
 /// Starts the heartbeat and the watcher for the open project. `on_brought_in` gets a line for the status bar.
-pub fn attach(doc: &Entity<Doc>, cx: &mut App, on_brought_in: impl Fn(String) + 'static) {
+/// `playing` says where playback is (None when stopped): while it plays, an agent's edit waits for the next bar line
+/// (a structural one for the next section), and the info bar names it and where it lands (web main.tsx `onNextBar`).
+pub fn attach(doc: &Entity<Doc>, cx: &mut App, playing: impl Fn(&App) -> Option<editor_core::folder_edits::Playing> + 'static,
+    on_brought_in: impl Fn(&mut App, String) + 'static) {
+    use editor_core::folder_edits as fe;
     let file = doc.read(cx).path().to_path_buf();
     let doc = doc.downgrade();
     // The edits already in the file are not news.
@@ -60,11 +64,29 @@ pub fn attach(doc: &Entity<Doc>, cx: &mut App, on_brought_in: impl Fn(String) + 
             seen = now;
             // The window's own save: nothing to bring in (and no file read on the window's thread after every edit).
             if doc.read_with(cx, |d, _| d.edit.wrote_it()).unwrap_or(false) { continue; }
+            let news = match doc.read_with(cx, |d, _| fe::news_in_file(&d.edit)) { Ok(n) => n.ok().flatten(), Err(_) => break };
+            if let (Some(n), Some(p)) = (&news, cx.update(|cx| playing(cx))) {
+                let (target, bar, wraps) = fe::landing(&p.map, p.now, n.structural, &p.sections, p.looped);
+                let text = fe::waiting_line(&n.label, bar);
+                cx.update(|cx| crate::info::drag(cx, &text));
+                let mut last = p.now;
+                while let Some(q) = cx.update(|cx| playing(cx)) {
+                    if fe::landed(target, wraps, last, q.now) { break; }
+                    last = q.now;
+                    cx.background_executor().timer(Duration::from_millis(4)).await;
+                }
+                // The line stays a moment after it landed.
+                let t2 = text.clone();
+                cx.spawn(async move |cx| {
+                    cx.background_executor().timer(Duration::from_secs(3)).await;
+                    cx.update(|cx| if cx.try_global::<crate::info::Info>().is_some_and(|i| i.text() == t2) { crate::info::drag(cx, "") });
+                }).detach();
+            }
             let r = doc.update(cx, |d, cx| d.bring_in(cx));
             match r {
-                Ok(Ok(true)) => on_brought_in("Brought in an agent's edits".into()),
+                Ok(Ok(true)) => cx.update(|cx| on_brought_in(cx, format!("Brought in {} from the project's folder.", news.map_or_else(|| "an agent's edits".to_string(), |n| n.label)))),
                 Ok(Ok(false)) => {}
-                Ok(Err(e)) => on_brought_in(format!("Couldn't read the file: {e}")),
+                Ok(Err(e)) => cx.update(|cx| on_brought_in(cx, format!("Couldn't read the file: {e}"))),
                 Err(_) => break,
             }
         }

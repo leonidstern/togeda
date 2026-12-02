@@ -301,7 +301,11 @@ fn is_sound(p: &Path) -> bool {
 }
 
 /// Connects as the window, keeps the sounds, builds and sends the snapshot (the app is left stopped at the start).
-pub async fn connect(op: &Opened, data_dir: &Path, buffer: u32) -> Result<Live> {
+pub async fn connect(op: &Opened, data_dir: &Path, buffer: u32) -> Result<Live> { connect_counting(op, data_dir, buffer, &|_, _| {}).await }
+
+/// `connect`, telling `loading` how many of the project's sound files the app has read so far, of how many (the info
+/// bar's "Loading audio: 3 of 12 files").
+pub async fn connect_counting(op: &Opened, data_dir: &Path, buffer: u32, loading: &(dyn Fn(usize, usize) + Send + Sync)) -> Result<Live> {
     let link = AppLink::wait(data_dir, Duration::from_secs(15))
         .await
         .map_err(|e| anyhow!("no app-link.json in {} ({e}); is the Togeda app running?", data_dir.display()))?;
@@ -324,7 +328,9 @@ pub async fn connect(op: &Opened, data_dir: &Path, buffer: u32) -> Result<Live> 
     if let Ok(dir) = std::fs::read_dir(op.folder.join("Audio Files")) {
         let mut files: Vec<PathBuf> = dir.filter_map(|e| e.ok().map(|e| e.path())).filter(|p| is_sound(p)).collect();
         files.sort();
-        for f in files {
+        let total = files.len();
+        for (i, f) in files.into_iter().enumerate() {
+            loading(i, total);
             let bytes = std::fs::read(&f)?;
             let name = f.file_name().unwrap().to_string_lossy().to_string();
             let got = media.import(&name, 48000, &bytes, None, false).await.with_context(|| format!("keep {name}"))?;
@@ -343,6 +349,7 @@ pub async fn connect(op: &Opened, data_dir: &Path, buffer: u32) -> Result<Live> 
             }
         }
     }
+    loading(1, 1);
     let _ = std::fs::remove_dir_all(&cache);
     let unknown_files: Vec<String> = wanted.iter().filter(|h| !frames.contains_key(**h)).map(|h| h.to_string()).collect();
 
@@ -451,6 +458,8 @@ pub async fn connect(op: &Opened, data_dir: &Path, buffer: u32) -> Result<Live> 
     let _ = client.send(&applink::msg::ClientMsg::MidiFocus); // this window plays and records them
     let _ = client.send(&applink::msg::ClientMsg::Settings); // an older app doesn't answer: Settings shows less
     let _ = client.send(&applink::msg::ClientMsg::Places);
+    // The upload queue (the info bar's "Uploading 2 files, 40%"); the app sends it again whenever an upload moves.
+    let _ = client.send(&applink::msg::ClientMsg::SongUploads { req: client.req_id() });
     Ok(Live {
         client,
         rate,

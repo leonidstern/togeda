@@ -12,6 +12,8 @@ pub mod audio;
 pub mod chains;
 pub mod clipprops;
 pub mod clip_edit;
+pub mod project_import;
+pub mod folder_edits;
 pub mod clipverbs;
 pub mod collections;
 pub mod commit;

@@ -304,6 +304,10 @@ actions!(
         ExtendSelectionDown,
         /// Option+P: the selected clips move to a start you type (a position, a time or the picture's timecode).
         SpotClip,
+        /// Pro Tools' Spot to Original Time Stamp: the selected clips back at the time they were recorded (their WAV's BWF stamp).
+        SpotToTimeStamp,
+        /// View › Keep Picture on Top: the picture in its own window above the other windows (other apps' too).
+        PictureOnTop,
         /// Cmd+Shift+M: an empty MIDI clip over the selected time on a MIDI track, else one bar at the insert line.
         InsertMidiClip,
         MoveClipEndToPlayhead,
@@ -515,6 +519,8 @@ pub static COMMANDS: &[Command] = &[
     Command { name: "Extend Selection to Track Above", menu: "Edit", place: Place::Timeline, keys: same(&["ctrl-shift-p"]), action: || Box::new(ExtendSelectionUp), line: false },
     Command { name: "Extend Selection to Track Below", menu: "Edit", place: Place::Timeline, keys: same(&["ctrl-shift-;"]), action: || Box::new(ExtendSelectionDown), line: false },
     Command { name: "Spot Clip…", menu: "Clip", place: Place::Timeline, keys: same(&["alt-p"]), action: || Box::new(SpotClip), line: false },
+    // No key in any set (web main.tsx "spot-stamp", keys []).
+    Command { name: "Spot to Original Time Stamp", menu: "Clip", place: Place::Timeline, keys: same(&[]), action: || Box::new(SpotToTimeStamp), line: false },
     Command { name: "Insert MIDI Clip", menu: "Clip", place: Place::Timeline, keys: same(&["cmd-shift-m"]), action: || Box::new(InsertMidiClip), line: false },
     Command { name: "Select All After Insert Line", menu: "Edit", place: Place::Timeline, keys: same(&[]), action: || Box::new(SelectAfterInsertLine), line: false },
     Command { name: "Session View", menu: "View", place: Place::Editor, keys: same(&["tab"]), action: || Box::new(ToggleSessionView), line: false },
@@ -601,6 +607,8 @@ pub static COMMANDS: &[Command] = &[
     Command { name: "Double Size", menu: "View", place: Place::Editor, keys: same(&[]), action: || Box::new(PictureDouble), line: false },
     Command { name: "Full Screen Picture", menu: "View", place: Place::Editor, keys: same(&[]), action: || Box::new(PictureFullScreen), line: false },
     Command { name: "Timecode Overlay", menu: "View", place: Place::Editor, keys: same(&[]), action: || Box::new(PictureOverlay), line: false },
+    // No key (web pictureEdit.ts "pic-top", in the picture's menu).
+    Command { name: "Keep Picture on Top", menu: "View", place: Place::Editor, keys: same(&[]), action: || Box::new(PictureOnTop), line: false },
     // Pro Tools' memory-location recall (Leo 2026-10-29): Control+Option on a Mac, the same in every key set.
     Command { name: "Go to Next Comment", menu: "Transport", place: Place::Editor, keys: same(&["ctrl-alt-."]), action: || Box::new(NextComment), line: true },
     Command { name: "Add Comment", menu: "Transport", place: Place::Editor, keys: [&["c"], &["c"], &["shift-c"]], action: || Box::new(AddComment), line: false },

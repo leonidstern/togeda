@@ -21,6 +21,17 @@ public func togeda_shell_menus_set() {
 @_cdecl("togeda_shell_bring_all_to_front")
 public func togeda_shell_bring_all_to_front() { NSApp.arrangeInFront(nil) }
 
+/// Keep Picture on Top: the window with this title floats above other apps' windows and stays while Togeda is behind.
+@_cdecl("togeda_shell_keep_on_top")
+public func togeda_shell_keep_on_top(_ title: UnsafePointer<CChar>) {
+    let want = String(cString: title)
+    for w in NSApp.windows where w.title == want {
+        w.level = .floating
+        w.hidesOnDeactivate = false
+        w.collectionBehavior.insert(.fullScreenAuxiliary)
+    }
+}
+
 /// Open at Login (System Settings > General > Login Items). -1: not available (before macOS 13).
 @_cdecl("togeda_shell_open_at_login")
 public func togeda_shell_open_at_login() -> Int32 {

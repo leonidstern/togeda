@@ -17,7 +17,6 @@ pub(super) fn make_project(p: ProjectIn, window: &mut Window, cx: &mut App) -> E
     let ProjectIn { spec, data, doc, shared, bench, seconds, autoplay } = p;
     let doc = doc.map(|d| cx.new(|_| d));
     if let Some(d) = &doc {
-        crate::agents::attach(d, cx, |m| eprintln!("agents: {m}"));
         crate::housekeeping::attach(d, cx);
     }
     let mix = cx.new(|_| Mix::new());
@@ -74,6 +73,7 @@ pub(super) fn make_project(p: ProjectIn, window: &mut Window, cx: &mut App) -> E
             tb: Default::default(),
             picture: None,
             picture_on: false,
+            picture_top: None,
             picture_path: None,
             picture_sub: None,
             picture_song: (0, 0),
@@ -129,6 +129,12 @@ pub(super) fn make_project(p: ProjectIn, window: &mut Window, cx: &mut App) -> E
         }
     });
     timeline.update(cx, |t, cx| { t.load_loop(cx); t.refresh_pins(cx); t.watch_plugin_windows(cx); });
+    // Agents' edits from the project's folder: in at the next bar while playing, named in the info bar.
+    if let Some(d) = &doc {
+        let (a, b) = (timeline.downgrade(), timeline.downgrade());
+        crate::agents::attach(d, cx, move |cx| a.upgrade().and_then(|t| t.read(cx).playing_now(cx)),
+            move |cx, m| { let _ = b.update(cx, |t, cx| { t.status(m); cx.notify() }); });
+    }
     // Opened from another alternative of the project: the same spot (editor_core::alternatives::Spot).
     let spot = doc.as_ref().and_then(|d| editor_core::alternatives::Spot::take(&d.read(cx).edit.path));
     if let Some(s) = &spot { timeline.update(cx, |t, cx| t.apply_spot(s, cx)); }

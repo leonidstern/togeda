@@ -580,11 +580,18 @@ impl DevicePanel {
             }
         }
     }
-    /// A card dropped in the chain: it moves there; Option copies it there, settings and all (onto another track: the
-    /// track headers take the drop, timeline_inserts.rs).
+    /// A card dropped in the chain: it moves there; Option copies it there, settings and all. A card from another
+    /// track's chain moves to this one (Option: a copy), as a drop on a track header's inserts does (timeline_inserts.rs).
     fn dropped(&mut self, d: &FxDrag, target: Option<String>, alt: bool, cx: &mut Context<Self>) {
         let Some(t) = self.track(cx) else { return };
-        if t.id != d.track { return; }
+        if t.id != d.track {
+            let at = target.as_deref().and_then(|u| first_index(&t, u)).unwrap_or(t.fx.len());
+            let (from, unit, mut made) = (d.track.clone(), d.unit.clone(), None);
+            let what = format!("{} {}", if alt { "Copy" } else { "Move" }, d.name);
+            self.write(&what, cx, |e, t| made = e.copy_unit_to(&from, &unit, t, at, !alt));
+            if let Some(u) = made { self.sel = vec![u]; }
+            return;
+        }
         if alt {
             let at = target.as_deref().and_then(|u| first_index(&t, u)).unwrap_or(t.fx.len());
             let (unit, mut made) = (d.unit.clone(), None);

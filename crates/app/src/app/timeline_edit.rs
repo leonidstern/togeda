@@ -235,6 +235,21 @@ impl Timeline {
         true
     }
     /// Where the playhead is now (heard while playing).
+    /// Where playback is, for an agent's edit that waits for its bar (None when stopped or without the app).
+    pub(in crate::app) fn playing_now(&self, cx: &gpui::App) -> Option<editor_core::folder_edits::Playing> {
+        if !self.want_playing { return None; }
+        let l = self.live()?;
+        let song = self.song_now(cx)?;
+        let map = song.tempo.clone()?;
+        let t = l.transport();
+        if !t.playing { return None; }
+        let lp = *self.shared.looped.lock().unwrap();
+        Some(editor_core::folder_edits::Playing {
+            now: l.beat_of_frame(t.pos) * PPQ, map,
+            sections: song.markers.iter().map(|m| m.tick).collect(),
+            looped: (lp.on && lp.has()).then_some((lp.s * PPQ, lp.e * PPQ)),
+        })
+    }
     pub(crate) fn position(&self) -> f64 { if self.want_playing { self.view.playhead } else { self.stopped_at } }
 
     /// The overlay's selected time (start and end in beats, rows) and insert line (beat, row).

@@ -5,6 +5,7 @@
 //! (editor_core::import::place_audio).
 use super::*;
 use crate::import as imp;
+use editor_core::project_import as pi;
 use project::PPQ;
 use std::path::PathBuf;
 
@@ -38,12 +39,15 @@ impl Timeline {
     pub(in crate::app) fn drop_on_arrangement(&mut self, paths: Vec<PathBuf>, at: gpui::Point<gpui::Pixels>, cx: &mut Context<Self>) {
         let (ox, oy, _, _) = self.area.get();
         let (x, y) = (f32::from(at.x) - ox, f32::from(at.y) - oy);
+        let (projects, paths): (Vec<PathBuf>, Vec<PathBuf>) = paths.into_iter().partition(|p| pi::Kind::of(p).is_some());
+        let had_projects = !projects.is_empty();
+        if let Some(p) = projects.into_iter().next() { self.import_project_file(p, cx); }
         let (mids, paths): (Vec<PathBuf>, Vec<PathBuf>) = paths.into_iter().partition(|p| editor_core::clip_edit::is_midi_file(p));
-        let had_mids = !mids.is_empty();
-        if had_mids { let (onto, tick) = (self.track_at_xy(x, y), self.drop_tick(x, cx)); self.import_mids(mids, onto, tick, cx); }
+        let had_mids = !mids.is_empty() || had_projects;
+        if !mids.is_empty() { let (onto, tick) = (self.track_at_xy(x, y), self.drop_tick(x, cx)); self.import_mids(mids, onto, tick, cx); }
         let files: Vec<PathBuf> = paths.into_iter().filter(|p| imp::is_sound(p)).collect();
         if files.is_empty() {
-            if !had_mids { self.status("Only audio and MIDI files go on the timeline."); }
+            if !had_mids { self.status("Only audio, MIDI, AAF and DAWproject files go on the timeline."); }
             return;
         }
         let onto = self.track_at_xy(x, y);
@@ -69,9 +73,13 @@ impl Timeline {
 
     /// File › Import Audio…: new tracks under the selected one (else at the end) at the insert line, else the playhead.
     pub(in crate::app) fn import_picked(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
+        // An AAF or DAWproject: its tracks join this project (web "Audio, DAWproject or AAF…").
+        let (projects, paths): (Vec<PathBuf>, Vec<PathBuf>) = paths.into_iter().partition(|p| pi::Kind::of(p).is_some());
+        let had_projects = !projects.is_empty();
+        if let Some(p) = projects.into_iter().next() { self.import_project_file(p, cx); }
         let (mids, paths): (Vec<PathBuf>, Vec<PathBuf>) = paths.into_iter().partition(|p| editor_core::clip_edit::is_midi_file(p));
-        let had_mids = !mids.is_empty();
-        if had_mids {
+        let had_mids = !mids.is_empty() || had_projects;
+        if !mids.is_empty() {
             let onto = self.doc.as_ref().and_then(|d| d.read(cx).selected_track.clone());
             let tick = self.default_tick(cx);
             self.import_mids(mids, onto, tick, cx);
@@ -79,11 +87,55 @@ impl Timeline {
         let files: Vec<PathBuf> = paths.into_iter().filter(|p| imp::is_sound(p)).collect();
         if files.is_empty() {
             if had_mids { return; }
-            return self.status("Import Audio: pick audio or MIDI files (WAV, FLAC, AIFF, MP3, M4A, CAF, Ogg, Opus or .mid).");
+            return self.status("Import Audio: pick audio, MIDI, AAF or DAWproject files (WAV, FLAC, AIFF, MP3, M4A, CAF, Ogg, Opus, .mid, .aaf or .dawproject).");
         }
         let after = self.doc.as_ref().and_then(|d| d.read(cx).selected_track.clone()).filter(|t| self.rows().contains(t)).or_else(|| self.rows().last().cloned());
         let w = Where { onto: None, after, tick: self.default_tick(cx), paste: false };
         self.import_audio(files, w, cx);
+    }
+
+    /// An .aaf or a .dawproject (web main.tsx `importProjectFile`): its tracks join this project as one Undo step
+    /// ("Import AAF", "Import DAWproject"), its audio in Audio Files, and the status line says what came and what was
+    /// left out. The file is read here (as opening it does); the app learns the new sounds before they go in.
+    pub(in crate::app) fn import_project_file(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        static IMPORTING: AtomicBool = AtomicBool::new(false);
+        let Some(doc) = self.doc.clone() else { return };
+        if IMPORTING.swap(true, Ordering::SeqCst) { return self.status("Another import is still running. Try again when it finishes."); }
+        let (folder, rate, after) = { let d = doc.read(cx); (d.folder(), if d.song.rate > 0.0 { d.song.rate } else { 48000.0 }, d.selected_track.clone()) };
+        let read = pi::read(&path).and_then(|inc| {
+            let plan = inc.plan();
+            let (kept, missing) = editor_core::trackcopy::copy_files(&inc.dirs(), &plan.need.blobs, &folder)?;
+            Ok((inc, plan, kept, missing))
+        });
+        let (mut inc, plan, kept, missing) = match read {
+            Ok(r) => r,
+            Err(e) => { IMPORTING.store(false, Ordering::SeqCst); return self.status(pi::fail_line(&path, &e)); }
+        };
+        self.status(format!("Adding the tracks of {}…", inc.file));
+        let (live, peaks) = (self.live(), self.data.peaks.clone());
+        cx.spawn(async move |this, cx| {
+            // The engine learns each new file, as for a dropped one.
+            if let Some(l) = &live {
+                for p in &kept {
+                    let Ok(bytes) = std::fs::read(p) else { continue };
+                    if let Ok((hash, _, Some(pk))) = l.clone().import(imp::name_of(p), bytes, rate).await { peaks.lock().unwrap().insert(hash, pk); }
+                }
+            }
+            let _ = this.update(cx, |this, cx| {
+                let step = inc.kind.step();
+                let after = after.filter(|t| this.rows().contains(t));
+                let done = doc.update(cx, |d, cx| d.with_edit(cx, |ed| pi::place(ed, &mut inc, &plan, after.as_deref(), kept, missing)));
+                if let Some(first) = done.got.tracks.first().cloned() {
+                    let all = done.got.tracks.clone();
+                    doc.update(cx, |d, cx| { d.last_step = Some(step.into()); d.select_tracks(all, cx) });
+                    this.show_track(&first);
+                }
+                this.status(pi::done_line(&inc, &done));
+                cx.notify();
+            });
+            IMPORTING.store(false, Ordering::SeqCst);
+        }).detach();
     }
 
     /// A file of Project Audio put on the selected audio track at the playhead, else on a new track (double-click).
@@ -94,7 +146,7 @@ impl Timeline {
         let tick = edit::snap(self.position(), self.grid_step()) * PPQ;
         let items = vec![(f.hash.clone(), f.frames, f.name.clone())];
         let w = Where { onto: sel.clone(), after: sel, tick, paste: false };
-        self.place_sounds(items, vec![tick; 1], w, HashMap::new(), cx);
+        self.place_sounds(items, vec![tick; 1], w, HashMap::new(), vec![], cx);
     }
 
     /// Where a file dragged from Project Audio would land: the track row under the pointer and the grid line, drawn
@@ -123,7 +175,7 @@ impl Timeline {
         let after = if onto.is_none() { self.rows().last().cloned() } else { None };
         let tick = self.drop_tick(x, cx);
         let items = vec![(f.hash.clone(), f.frames, f.name.clone())];
-        self.place_sounds(items, vec![tick], Where { onto, after, tick, paste: false }, HashMap::new(), cx);
+        self.place_sounds(items, vec![tick], Where { onto, after, tick, paste: false }, HashMap::new(), vec![], cx);
     }
     pub(in crate::app) fn file_drop_element(&self) -> Option<gpui::AnyElement> {
         let (x, y, h) = self.file_drop?;
@@ -171,7 +223,8 @@ impl Timeline {
                 let map = project::edit::map_of(&song);
                 let tick_of = |sec: f64| map.tick_at(sec * song.rate);
                 let (ticks, note) = imp::stamped_places(&stamps, editor_core::export::start_seconds(&song), w.tick, &tick_of);
-                if !items.is_empty() { this.place_sounds(items, ticks, w, acid, cx); }
+                let stamped: Vec<(String, f64)> = sounds.iter().filter_map(|s| s.stamp.map(|x| (s.hash.clone(), x))).collect();
+                if !items.is_empty() { this.place_sounds(items, ticks, w, acid, stamped, cx); }
                 if !note.is_empty() { *shared.status.lock().unwrap() = note; }
             });
         }).detach();
@@ -179,10 +232,16 @@ impl Timeline {
 
     /// Puts kept sounds on the timeline as one Undo step, selects what came in and brings it into view.
     /// Loops among them warp to the project's tempo right after, as a step of their own (`warp_new_loops`).
-    fn place_sounds(&mut self, items: Vec<(String, f64, String)>, ticks: Vec<f64>, w: Where, acid: HashMap<String, f64>, cx: &mut Context<Self>) {
+    /// Each stamped WAV's file keeps its time stamp, for Spot to Original Time Stamp later (web main.tsx setFileStamp).
+    fn place_sounds(&mut self, items: Vec<(String, f64, String)>, ticks: Vec<f64>, w: Where, acid: HashMap<String, f64>, stamped: Vec<(String, f64)>, cx: &mut Context<Self>) {
         let n = items.len();
         let name = if n == 1 { if w.paste { "Paste Audio".to_string() } else { "Import Audio".to_string() } } else { format!("{} {n} Files", if w.paste { "Paste" } else { "Import" }) };
-        let Some(got) = self.write(&name, cx, |e| imp::place_audio_at(e, &items, w.onto.as_deref(), w.after.as_deref(), &ticks, w.paste)) else { return };
+        let Some(got) = self.write(&name, cx, |e| {
+            let got = imp::place_audio_at(e, &items, w.onto.as_deref(), w.after.as_deref(), &ticks, w.paste);
+            for (h, s) in &stamped { e.set_file_stamp(h, *s, false); }
+            if !stamped.is_empty() { e.commit(); }
+            got
+        }) else { return };
         if got.clips.is_empty() { return self.status("Nothing added: a protected track keeps its clips"); }
         self.sel.replace(got.clips.clone());
         self.share_sel(cx);

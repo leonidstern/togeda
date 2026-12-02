@@ -661,6 +661,8 @@ pub enum ClientMsg {
     SongClose,
     /// Lock to This Mac on or off for a project that has a folder; answers `songLocked`.
     SongLock { req: i64, project: String, on: bool },
+    /// The app's upload queue -> `uploads {req, items}`; the app also sends it whenever an upload moves.
+    SongUploads { req: i64 },
 
     // ---- the native engine (services/NativeEngine.h; web/src/arrange/native.ts) ----
     NativeOn {

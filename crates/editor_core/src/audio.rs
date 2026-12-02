@@ -77,9 +77,38 @@ pub struct AudioStatus {
     /// Settings › Places: the folders listed under Places, and whether this app can show a folder dialog.
     pub places: Vec<applink::msg::Place>,
     pub can_add_place: bool,
+    /// The app's upload queue (`uploads`): every project's files still going up and those done.
+    pub uploads: Vec<Upload>,
     /// Counts every change, so a view redraws only when something it shows moved.
     pub stamp: u64,
 }
+
+/// One file of the app's upload queue (native/services/Uploads.h `UploadJob`).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Upload { pub project: String, pub hash: String, pub state: String, pub sent: f64, pub size: f64 }
+impl Upload {
+    fn of(v: &serde_json::Value) -> Upload {
+        let s = |k: &str| v.get(k).and_then(serde_json::Value::as_str).unwrap_or("").to_string();
+        let n = |k: &str| v.get(k).and_then(serde_json::Value::as_f64).unwrap_or(0.0).max(0.0);
+        Upload { project: s("project"), hash: s("hash"), state: s("state"), sent: n("sent"), size: n("size") }
+    }
+}
+
+/// The info bar's upload line for a project (web InfoBar.tsx `AudioLoadInfo`): "Uploading 2 files, 40%" while any of
+/// its files waits or goes up, the share being the bytes sent of theirs.
+pub fn upload_line(items: &[Upload], project: &str) -> Option<String> {
+    let going: Vec<&Upload> = items.iter().filter(|u| u.project == project && matches!(u.state.as_str(), "waiting" | "sending")).collect();
+    if going.is_empty() { return None; }
+    let (sent, size) = going.iter().fold((0.0, 0.0), |(a, b), u| (a + u.sent.min(u.size), b + u.size));
+    let pct = if size > 0.0 { (sent / size * 100.0).round() } else { 0.0 };
+    Some(format!("Uploading {}, {pct}%", files(going.len())))
+}
+
+/// The info bar's line while the project's audio comes in (web "Loading audio: 3 of 12 files"): None once all is here.
+pub fn loading_line(here: usize, total: usize) -> Option<String> {
+    (here < total).then(|| format!("Loading audio: {here} of {}", files(total)))
+}
+fn files(n: usize) -> String { if n == 1 { "1 file".into() } else { format!("{n} files") } }
 
 /// The formats this computer hosts, those the picker leaves out, and plug-in windows kept in front.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -137,6 +166,12 @@ impl AudioStatus {
                 let c = &self.places != list || self.can_add_place != add;
                 self.places = list.clone();
                 self.can_add_place = add;
+                c
+            }
+            ServerMsg::Unknown(v) if v.get("t").and_then(serde_json::Value::as_str) == Some("uploads") => {
+                let items: Vec<Upload> = v.get("items").and_then(serde_json::Value::as_array).map(|a| a.iter().map(Upload::of).collect()).unwrap_or_default();
+                let c = items != self.uploads;
+                self.uploads = items;
                 c
             }
             _ => false,
@@ -249,6 +284,24 @@ pub fn hardware_line(hw: &Hardware) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_info_bar_counts_uploads_and_audio_still_loading() {
+        let mut st = AudioStatus::default();
+        let msg = ServerMsg::Unknown(serde_json::json!({ "t": "uploads", "items": [
+            { "project": "p", "hash": "a", "state": "sending", "sent": 300, "size": 1000 },
+            { "project": "p", "hash": "b", "state": "waiting", "sent": 0, "size": 0 },
+            { "project": "p", "hash": "c", "state": "done", "sent": 50, "size": 50 },
+            { "project": "q", "hash": "d", "state": "sending", "sent": 0, "size": 9000 } ] }));
+        assert!(st.take(&msg));
+        assert!(!st.take(&msg), "the same list again changes nothing");
+        assert_eq!(upload_line(&st.uploads, "p").as_deref(), Some("Uploading 2 files, 30%"));
+        assert_eq!(upload_line(&st.uploads, "q").as_deref(), Some("Uploading 1 file, 0%"));
+        assert_eq!(upload_line(&st.uploads, "z"), None);
+        assert_eq!(loading_line(3, 12).as_deref(), Some("Loading audio: 3 of 12 files"));
+        assert_eq!(loading_line(0, 1).as_deref(), Some("Loading audio: 0 of 1 file"));
+        assert_eq!(loading_line(12, 12), None);
+    }
 
     fn out(buffer: i64) -> NativeOutInfo {
         NativeOutInfo { buffer, min: 64, max: 2048, rate: 48000.0, device_ms: 4.5, device: "MacBook Pro Speakers".into(), can_exclusive: None, exclusive: None, note: None }
