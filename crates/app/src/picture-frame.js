@@ -1,5 +1,5 @@
-// A copy of web/public/picture-frame.js for the native app (picture_mount.rs open_code), which keeps it once the web
-// view is gone. Change both together.
+// The code picture's runtime for the native app (picture_mount.rs open_code); it was web/public/picture-frame.js until
+// the web editor went (2026-12-02).
 // The picture track's code frame (Leo 2026-11-29, "what about svg animation
 // and code", recs 14-17 of the picture pins page; web/src/arrange/codePicture.ts
 // makes the frame). An animated SVG or an HTML page with CSS and JavaScript

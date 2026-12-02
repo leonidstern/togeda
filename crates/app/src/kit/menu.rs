@@ -38,6 +38,13 @@ impl MenuItem {
         if let MenuItem::Item { key, .. } = &mut self { *key = Some(k.into()) }
         self
     }
+    /// The key of the command `name` in this person's key set (`commands::key_label`), as the menu bar shows it: a row
+    /// that runs a command never types its key by hand (another key set has another one).
+    pub fn command_key(self, name: &str) -> Self {
+        match crate::commands::key_label(name) { Some(k) => self.key(k), None => self }
+    }
+    /// A key the panel under the menu handles itself (the piano roll's Cmd+U, a lane's A), in the Mac's words.
+    pub fn local_key(self, k: &'static str) -> Self { self.key(k) }
     pub fn checked(mut self, on: bool) -> Self {
         if let MenuItem::Item { checked, .. } = &mut self { *checked = on }
         self
@@ -69,6 +76,66 @@ pub fn labels(items: &[MenuItem]) -> Vec<String> {
     }).collect()
 }
 
+/// The rules every menu keeps (web menuRules.ts `tidy`): no divider first, last or next to another, in submenus too.
+/// `Menu` and `pop` tidy what they're given, so a builder can add a divider before each optional group.
+pub fn tidy(items: Vec<MenuItem>) -> Vec<MenuItem> {
+    let mut out: Vec<MenuItem> = Vec::with_capacity(items.len());
+    for it in items {
+        match it {
+            MenuItem::Divider => if !matches!(out.last(), None | Some(MenuItem::Divider)) { out.push(MenuItem::Divider) },
+            MenuItem::Sub { label, items } => out.push(MenuItem::Sub { label, items: tidy(items) }),
+            other => out.push(other),
+        }
+    }
+    while matches!(out.last(), Some(MenuItem::Divider)) { out.pop(); }
+    out
+}
+
+/// What's wrong with a menu, as sentences (none: it keeps the rules; web menuRules.ts `menuProblems`): a label that
+/// names a choice ("Loop On or Off", "A / B": a menu writes the state with a check mark or a label that flips), three
+/// dots for an ellipsis, a click written in words in the key column (use the glyphs: "⌘-click"), a label twice in one
+/// menu, a heading with nothing under it. Words in quotes may say anything.
+pub fn problems(items: &[MenuItem]) -> Vec<String> {
+    fn walk(items: &[MenuItem], at: &str, out: &mut Vec<String>) {
+        let mut seen = std::collections::HashSet::new();
+        for (i, it) in items.iter().enumerate() {
+            let (label, key) = match it {
+                MenuItem::Item { label, key, .. } => (label.to_string(), key.as_ref().map(|k| k.to_string())),
+                MenuItem::Sub { label, .. } | MenuItem::Colors { label, .. } => (label.to_string(), None),
+                MenuItem::Heading(h) => {
+                    if matches!(items.get(i + 1), None | Some(MenuItem::Divider) | Some(MenuItem::Heading(_))) { out.push(format!("{at}{h}: a heading with nothing under it")); }
+                    continue;
+                }
+                MenuItem::Divider => continue,
+            };
+            let place = format!("{at}{label}");
+            if !seen.insert(label.clone()) { out.push(format!("{place}: twice in one menu")); }
+            let mut bare = String::new();
+            let mut quoted = None::<char>;
+            for c in label.chars() {
+                match (quoted, c) {
+                    (None, '“') => quoted = Some('”'),
+                    (None, '"') => quoted = Some('"'),
+                    (Some(q), c) if c == q => quoted = None,
+                    (None, c) => bare.push(c),
+                    _ => {}
+                }
+            }
+            if bare.contains("On or Off") || bare.contains("Show or Hide") || bare.contains(" / ") {
+                out.push(format!("{place}: a label that names a choice; give it a check mark or a label that flips"));
+            }
+            if label.ends_with("...") { out.push(format!("{place}: three dots instead of an ellipsis (…)")); }
+            if key.as_deref().is_some_and(|k| ["Cmd-click", "Ctrl-click", "Control-click", "Option-click", "Alt-click", "Shift-click"].iter().any(|w| k.contains(w))) {
+                out.push(format!("{place}: a click written in words; use the key glyphs"));
+            }
+            if let MenuItem::Sub { items, .. } = it { walk(items, &format!("{place} › "), out); }
+        }
+    }
+    let mut out = vec![];
+    walk(items, "", &mut out);
+    out
+}
+
 /// Greys each row whose words `off` names (a command that can't run now), in submenus too; a row grey already stays.
 pub fn grey(items: Vec<MenuItem>, off: &dyn Fn(&str) -> bool) -> Vec<MenuItem> {
     items.into_iter().map(|it| match it {
@@ -91,11 +158,26 @@ pub struct Menu {
 }
 
 /// The open submenu (by row) and where it was drawn, so a click in it isn't a click outside its parent.
-struct SubState { open: Option<usize>, area: Rc<Cell<Option<Bounds<Pixels>>>> }
+struct SubState { open: Option<usize>, want: Option<usize>, ask: u32, area: Rc<Cell<Option<Bounds<Pixels>>>> }
+
+/// A submenu opens 100 ms after the pointer rests on its row, and an open one waits 250 ms before another row closes
+/// or replaces it, so a pointer crossing a row on its way into the submenu (the diagonal) doesn't lose it (the Mac's
+/// NSMenu does the same; this is the drawn menu of Linux and the tests). Only the newest wish counts: an older timer
+/// finds its ask number gone and does nothing.
+fn want_sub(o: &gpui::Entity<SubState>, want: Option<usize>, cx: &mut App) {
+    if o.read(cx).want == want { return; } // already wished for: its timer is running, or it is open
+    let ask = o.update(cx, |s, _| { s.want = want; s.ask = s.ask.wrapping_add(1); s.ask });
+    let wait = if want.is_some() && o.read(cx).open.is_none() { 100 } else { 250 };
+    let o = o.downgrade();
+    cx.spawn(async move |cx| {
+        cx.background_executor().timer(std::time::Duration::from_millis(wait)).await;
+        let _ = o.update(cx, |s, cx| if s.ask == ask && s.open != want { s.open = want; cx.notify(); });
+    }).detach();
+}
 
 impl Menu {
     pub fn new(id: impl Into<ElementId>, items: Vec<MenuItem>) -> Self {
-        Menu { id: id.into(), items, min_w: 160., on_close: None, nested: false, size: theme::T_BASE }
+        Menu { id: id.into(), items: tidy(items), min_w: 160., on_close: None, nested: false, size: theme::T_BASE }
     }
     /// At least as wide as the button that opened it.
     pub fn min_w(mut self, w: f32) -> Self { self.min_w = w; self }
@@ -108,7 +190,7 @@ impl RenderOnce for Menu {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let close = self.on_close.clone();
         // Which submenu is open: the one whose row the pointer last went over.
-        let open = window.use_keyed_state(ElementId::NamedChild(std::sync::Arc::new(self.id.clone()), "open".into()), cx, |_, _| SubState { open: None, area: Rc::new(Cell::new(None)) });
+        let open = window.use_keyed_state(ElementId::NamedChild(std::sync::Arc::new(self.id.clone()), "open".into()), cx, |_, _| SubState { open: None, want: None, ask: 0, area: Rc::new(Cell::new(None)) });
         let (shown, area) = { let s = open.read(cx); (s.open, s.area.clone()) };
         if shown.is_none() { area.set(None); }
         let id = self.id.clone();
@@ -195,12 +277,13 @@ impl RenderOnce for Menu {
                         .px(px(8.))
                         .rounded(px(theme::R1))
                         .when(shown == Some(i), |d| d.bg(theme::c(theme::ACCENT)).text_color(theme::c(theme::WHITE)))
-                        .on_hover(move |over, _, cx| if *over { o.update(cx, |s, cx| { if s.open != Some(i) { s.open = Some(i); cx.notify(); } }) })
+                        .on_hover({ let o = o.clone(); move |over, _, cx| if *over { want_sub(&o, Some(i), cx) } })
                         .child(div().w(px(12.)))
                         .child(div().flex_1().child(label))
                         .child(div().child("›"))
                         .when(shown == Some(i), |d| d.child(
-                            div().absolute().left_full().top(px(-4.)).pl(px(2.))
+                            div().id("sub-area").absolute().left_full().top(px(-4.)).pl(px(2.))
+                                .on_hover(move |over, _, cx| if *over { want_sub(&o, Some(i), cx) })
                                 .child(canvas(move |b, _, _| area.set(Some(b)), |_, _, _, _| {}).absolute().size_full())
                                 .child(sub),
                         ))
@@ -211,11 +294,11 @@ impl RenderOnce for Menu {
                     let o = open.clone();
                     div()
                         .id(i)
-                        .on_hover(move |over, _, cx| if *over { o.update(cx, |s, cx| { if s.open.is_some() { s.open = None; cx.notify(); } }) })
+                        .on_hover(move |over, _, cx| if *over { want_sub(&o, None, cx) })
                         .role(if checked { gpui::Role::MenuItemCheckBox } else { gpui::Role::MenuItem })
                         .aria_label(label.clone())
                         .when(checked, |d| d.aria_toggled(gpui::Toggled::True))
-                        .when_some(key.clone(), |d, k| d.aria_keyshortcuts(k))
+                        .when_some(key.clone(), |d, k| d.aria_keyshortcuts(crate::commands::aria_keys(&k)))
                         .flex()
                         .items_center()
                         .gap(px(8.))
@@ -277,6 +360,7 @@ pub fn pop(items: Vec<MenuItem>, at: Point<Pixels>, window: &mut Window, cx: &mu
 /// `pop` for a drop-down: the menu is at least `min_w` points wide (its button's width).
 pub fn pop_wide(items: Vec<MenuItem>, at: Point<Pixels>, min_w: f32, window: &mut Window, cx: &mut App, after: impl FnOnce(&mut Window, &mut App) + 'static) {
     let Some(hook) = cx.try_global::<NativePopup>().map(|h| h.0.clone()) else { return };
+    let items = tidy(items);
     let mut spec = if min_w > 0. { format!("W\t{}\n", min_w.round()) } else { String::new() };
     let mut acts = Vec::new();
     let rows: Vec<String> = items.iter().filter_map(|it| match it {
@@ -396,6 +480,69 @@ mod tests {
         assert!(find(&items, "Set All Tracks to Bars").is_none(), "a submenu's row needs its path");
         assert!(find(&items, "Timebase").is_none(), "a submenu is not a row to run");
         assert_eq!(labels(&items), ["Rename Track…", "Timebase › Set All Tracks to Bars (grey)", "Ask Agent…"]);
+    }
+
+    fn ids(items: &[MenuItem]) -> Vec<String> {
+        items.iter().map(|it| match it {
+            MenuItem::Divider => "-".into(),
+            MenuItem::Item { label, .. } | MenuItem::Sub { label, .. } => label.to_string(),
+            _ => "?".into(),
+        }).collect()
+    }
+
+    #[test]
+    fn tidy_leaves_no_divider_first_last_or_next_to_another_in_submenus_too() {
+        let n = |l: &str| MenuItem::new(l.to_string(), |_, _| {});
+        let out = tidy(vec![MenuItem::Divider, n("A"), MenuItem::Divider, MenuItem::Divider,
+            MenuItem::sub("S", vec![MenuItem::Divider, n("B"), MenuItem::Divider]), MenuItem::Divider]);
+        assert_eq!(ids(&out), ["A", "-", "S"]);
+        let MenuItem::Sub { items, .. } = &out[2] else { panic!("a submenu") };
+        assert_eq!(ids(items), ["B"]);
+        assert!(tidy(vec![MenuItem::Divider, MenuItem::Divider]).is_empty());
+    }
+
+    #[test]
+    fn labels_name_no_choice_use_an_ellipsis_and_write_clicks_as_glyphs() {
+        let n = |l: &str| MenuItem::new(l.to_string(), |_, _| {});
+        let one = |it: MenuItem| problems(&[it]).len();
+        assert_eq!(one(n("Loop Selection / Loop On or Off")), 1);
+        assert_eq!(one(n("Show or Hide Clip View")), 1);
+        assert_eq!(one(n("As Markers for Pro Tools, Cubase or Logic (.mid)")), 0, "an or that isn't a choice");
+        assert_eq!(one(n("Play from “Verse / Chorus”")), 0, "a quoted name may say anything");
+        assert_eq!(one(n("Rename...")), 1);
+        assert_eq!(one(n("Rename…")), 0);
+        assert_eq!(one(n("Solo Safe").key("Cmd-click S")), 1);
+        assert_eq!(problems(&[n("X"), n("X")]).len(), 1, "a label twice in one menu");
+        assert_eq!(problems(&[n("A"), MenuItem::Divider, MenuItem::Heading("Heading".into())]).len(), 1, "a heading with nothing under it");
+        assert_eq!(problems(&[MenuItem::sub("S", vec![n("Rename...")])]), ["S › Rename...: three dots instead of an ellipsis (…)"]);
+    }
+
+    /// Menu rows take a command's key from the key set (`command_key`), never typed by hand: a typed key shows the wrong
+    /// one in another key set (Show Picture Window is Cmd+9 in Logic, not ⌥V). A key the panel handles itself is a
+    /// `local_key`, in the Mac's words as `key_label` writes them ("Option+Shift+.", not "⌥⇧.").
+    #[test]
+    fn menu_keys_come_from_the_key_set_in_the_macs_words() {
+        fn walk(d: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+            for e in std::fs::read_dir(d).unwrap().flatten() {
+                let p = e.path();
+                if p.is_dir() { walk(&p, out) } else if p.extension().is_some_and(|x| x == "rs") { out.push(p) }
+            }
+        }
+        let mut files = vec![];
+        walk(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut files);
+        let mut bad = vec![];
+        for f in files.iter().filter(|f| !f.ends_with("kit/menu.rs")) {
+            let s = std::fs::read_to_string(f).unwrap();
+            for (i, line) in s.lines().enumerate() {
+                for (local, part) in line.split(").key(\"").skip(1).map(|p| (false, p)).chain(line.split(").local_key(\"").skip(1).map(|p| (true, p))) {
+                    let k = part.split('"').next().unwrap_or("");
+                    let at = format!("{}:{} {k}", f.strip_prefix(env!("CARGO_MANIFEST_DIR")).unwrap_or(f).display(), i + 1);
+                    if k.chars().any(|c| "⌘⌥⇧⌃⌫".contains(c)) { bad.push(format!("{at}: glyphs, not the Mac's words")); }
+                    else if !local { bad.push(format!("{at}: typed by hand: a command's key comes from `command_key`, the panel's own from `local_key`")); }
+                }
+            }
+        }
+        assert!(bad.is_empty(), "{}", bad.join("\n"));
     }
 
     /// Every menu drawn with our `Menu` has the Mac's own in the Mac app too (Leo 2026-12-02, "why not native"): a file

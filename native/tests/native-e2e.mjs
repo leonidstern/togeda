@@ -105,9 +105,10 @@ try {
   ok(refused.code === "unsupported", "a browser can't turn Native on");
 
   const sine = wav(2, 0.5), sum = crypto.createHash("sha256").update(sine).digest("hex");
-  await ask(app, { t: "songOpen", project: "p1", name: "Native Song" });
-  const w = await ask(app, { t: "songWrite", project: "p1", kind: "audio", hash: sum, name: "Sine.wav", offset: 0, size: sine.length, data: sine.toString("base64") });
-  ok(w.done, "the sine is in the song's Audio Files");
+  const opened = await ask(app, { t: "songOpen", project: "p1", name: "Native Song" });
+  fs.writeFileSync(path.join(opened.folder, "Audio Files", "Sine.wav"), sine);  // as the app's own import does
+  const w = await ask(app, { t: "songOpen", project: "p1", name: "Native Song" });  // takes the file in by its hash
+  ok(w.have.includes(sum), "the sine is in the song's Audio Files");
 
   app.send({ t: "nativeOn", project: "p1" });
   const on = await app.msg("native");

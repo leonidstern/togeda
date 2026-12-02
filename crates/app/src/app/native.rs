@@ -1,5 +1,5 @@
 //! The one-process Togeda app (Mac shell plan, Leo 2026-12-01): with the `native` feature this binary is also the
-//! engine (crates/engine: the C++ bridge in this process, reached through app-link.json as before) and, on a Mac,
+//! engine (crates/engine: the C++ bridge in this process, reached through direct calls) and, on a Mac,
 //! has the Swift shell (crates/macshell: the Quit question, recent projects, login launch, links and files).
 //! Without the feature nothing here is built and the editor connects to a running Togeda.app as before.
 use std::path::Path;
@@ -35,6 +35,8 @@ enum Req {
     Quit,
     /// The Mac's memory is short (true: critical): tabs behind go to sleep.
     Memory(bool),
+    /// Reduce Motion and Keyboard Navigation, as the Mac's settings say now.
+    Access(bool, bool),
     /// File › Close Window: the save question, then the window closes and Togeda keeps running.
     CloseWindow,
     /// The save question's answer, and what was waiting on it.
@@ -170,11 +172,12 @@ pub fn start_engine(app_data: &Path, no_window: bool) -> Native {
     n
 }
 
-/// The engine in this process, on the editor's data folder (so app-link.json is where the editor looks). An engine
-/// that can't start (another Togeda already holds the port) leaves the editor to connect to that one.
+/// The engine in this process, on the editor's data folder, reached directly (`opener`). An engine that can't start
+/// (another Togeda already holds the port) leaves the editor to connect to that one through its app-link.json.
 /// `no_window`: `--check`, where nothing runs the Mac's main queue, so the engine keeps a thread of its own.
 /// Main thread: the engine posts back to it.
 pub fn boot(Booter(slot, tx): &Booter, app_data: &Path, no_window: bool) {
+    applink::conn::expect_local();
     let mut cfg = togeda_engine::Config::app();
     cfg.data_dir = app_data.to_path_buf();
     cfg.own_thread = no_window;
@@ -203,7 +206,31 @@ pub fn boot(Booter(slot, tx): &Booter, app_data: &Path, no_window: bool) {
         }
     };
     mac::mark("engine ready");
+    let started = engine.is_some();
     *slot.lock().unwrap() = engine;
+    // The editor reaches its own engine directly (step 9c); one that couldn't start leaves it the running Togeda's socket.
+    applink::conn::set_local(started.then(|| opener(slot.clone())));
+}
+
+/// Direct connections to the engine in `slot` (togeda_engine.h `togeda_engine_connect`): what it sends goes to the
+/// connection's channel; none once the engine is gone.
+fn opener(slot: Arc<Mutex<Option<togeda_engine::Engine>>>) -> applink::Opener {
+    struct Pipe(togeda_engine::Conn);
+    impl applink::Pipe for Pipe {
+        fn send_text(&self, t: &str) { self.0.send_text(t) }
+        fn send_bytes(&self, b: &[u8]) { self.0.send_bytes(b) }
+    }
+    Arc::new(move |window, tx| {
+        let engine = slot.lock().unwrap();
+        let conn = engine.as_ref()?.connect(window, move |f| {
+            let _ = tx.send(match f {
+                togeda_engine::Frame::Text(t) => applink::Frame::Text(t),
+                togeda_engine::Frame::Bytes(b) => applink::Frame::Bytes(b),
+                togeda_engine::Frame::Closed => applink::Frame::Closed,
+            });
+        });
+        Some(Box::new(Pipe(conn)) as Box<dyn applink::Pipe>)
+    })
 }
 
 /// Inside `application().run`, before any window: the Mac shell and where files and links go.
@@ -238,6 +265,8 @@ pub fn in_app(native: &Native, cx: &mut App) {
     }
     let tx = native.tx.clone();
     mac::on_memory_pressure(move |critical| { let _ = tx.send(Req::Memory(critical)); });
+    let tx = native.tx.clone();
+    mac::on_access_options(move |reduce, keys| { let _ = tx.send(Req::Access(reduce, keys)); });
     // Quit: unsaved changes first (Apple's save question), then what's still running and files still uploading.
     let tx = native.tx.clone();
     // An update Sparkle downloaded waits for the update bar's Restart (Swift Updates.swift).
@@ -306,6 +335,11 @@ fn handle(r: Req, tx: &Tx, engine: &Arc<Mutex<Option<togeda_engine::Engine>>>, c
             }
         }
         Req::Memory(critical) => super::tabs::memory_pressure(cx, critical),
+        Req::Access(reduce, keys) => {
+            cx.set_reduce_motion(reduce || crate::kit::focus::reduce_motion_env());
+            crate::kit::focus::set_full_keyboard(cx, keys);
+            cx.refresh_windows();
+        }
         Req::UpdateReady => {
             cx.set_global(super::shell::UpdateReady);
             cx.refresh_windows();

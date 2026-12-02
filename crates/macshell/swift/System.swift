@@ -64,3 +64,19 @@ public func togeda_shell_on_memory_pressure(_ ctx: TGCtx, _ fn: TGBool?) {
     src.resume()
     memorySource = src
 }
+
+/// Accessibility › Display › Reduce Motion, now and on every change, and whether Keyboard › Keyboard Navigation is
+/// on (Tab then reaches every control, not only fields and lists). `fn(ctx, reduce, fullKeyboard)` runs on the main
+/// queue: once at once, then on each change of either.
+private var displayWatch: NSObjectProtocol?
+@_cdecl("togeda_shell_on_access_options")
+public func togeda_shell_on_access_options(_ ctx: TGCtx, _ fn: TGBool2?) {
+    guard let fn = fn else { return }
+    let tell = { fn(ctx, NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 1 : 0, NSApp.isFullKeyboardAccessEnabled ? 1 : 0) }
+    tell()
+    if let w = displayWatch { NSWorkspace.shared.notificationCenter.removeObserver(w) }
+    displayWatch = NSWorkspace.shared.notificationCenter.addObserver(
+        forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil, queue: .main) { _ in tell() }
+    // Keyboard Navigation has no notification: it is read again whenever Togeda comes to the front.
+    NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { _ in tell() }
+}

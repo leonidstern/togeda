@@ -1,15 +1,15 @@
 // The waitlist end to end (services/api/src/waitlist.rs): the signed-out home
 // page (Continue with Google only), the gate on new projects, "You're on the
-// waitlist", invites letting people in, the admins' Waitlist page, and Send
-// Feedback in the info bar with what's sent with it (the feedback trace,
-// issue #218: a session kept over a reload, the stored context, Show What
-// They Did) (needs the relay on :8080 for the arranger). Starts and kills its own api on
+// waitlist", invites letting people in, the admins' Waitlist page, and
+// feedback as the Togeda app sends it, with its trace (issue #218: the stored
+// context, Show What They Did) and an older voice note, read there. Starts and kills its own api on
 // :8091 with the waitlist on and anna as admin; the page's own api (the CI
 // one, waitlist off) is swapped for it where a test needs the gate.
 // Usage: API_BIN=../services/target/debug/api DATABASE_URL=... \
 //   node web/scripts/waitlist-e2e.mjs http://localhost:4173/ [screenshot dir]
 
 import { spawn } from "node:child_process";
+import { readFile } from "node:fs/promises";
 import { chromium } from "playwright";
 
 const APP = process.argv[2];
@@ -65,7 +65,7 @@ try {
   ok("a guest's invite doesn't let people in", !(await listed(`guest-${run}@example.com`))?.letInAt);
 
   // 3. The pages.
-  const browser = await chromium.launch({ args: ["--use-fake-ui-for-media-stream", "--use-fake-device-for-media-stream"] }); // a test tone for the voice note
+  const browser = await chromium.launch();
   const page = async (user, gated) => {
     // The guide's size (docs/guide/images: waitlist.png, review.png), with Mac key names.
     const ctx = await browser.newContext({ viewport: { width: 1440, height: 860 }, deviceScaleFactor: 2 });
@@ -112,65 +112,26 @@ try {
   await W.waitForSelector(`[data-email="typed-${run}@example.com"]`, { state: "detached" });
   ok("Remove after confirming", !(await listed(`typed-${run}@example.com`)));
 
-  // 4. Send Feedback (the bug in the info bar), read on the Waitlist page; the keyboard opens Keyboard Shortcuts.
-  const R = await page("anna", true);
-  await R.goto(`${APP}p/${made.body.id}?dev_user=anna`);
-  await R.waitForFunction(() => window.__arrange?.status().joined, null, { timeout: 30000 });
-  await R.hover("#send-feedback");
-  ok("the bug names itself in the info bar", /^Send Feedback/.test(await R.locator("#info-text").textContent()));
-  await R.click("#open-shortcuts");
-  ok("the keyboard opens Keyboard Shortcuts", await R.locator("#shortcuts").isVisible());
-  await R.keyboard.press("Escape");
-  await R.locator("#shortcuts").waitFor({ state: "detached" });
-  if (SHOTS) await R.screenshot({ path: `${SHOTS}/infobar.png`, clip: { x: 760, y: 820, width: 680, height: 40 } });
-  // The feedback trace (issue #218): a command from a key, then a reload; the
-  // session before the reload stays in this browser's store.
-  await R.keyboard.press("Meta+Slash");
-  await R.locator("#shortcuts").waitFor();
-  await R.keyboard.press("Escape");
-  await R.locator("#shortcuts").waitFor({ state: "detached" });
-  await R.waitForTimeout(4000); // the store writes every 2 s and holds the last 1.5 s back (what each did is added meanwhile)
-  await R.reload();
-  await R.waitForFunction(() => window.__arrange?.status().joined, null, { timeout: 30000 });
-  await R.click("#send-feedback");
-  ok("Send stays off until there are words", await R.locator("#feedback [data-send]").isDisabled());
-  ok("What's sent: where you are ticked, session and names not",
-    await R.locator("#feedback-where").isChecked() && !(await R.locator("#feedback-session").isChecked()) && !(await R.locator("#feedback-names").isChecked()));
-  await R.fill("#feedback-body", "I'd like MIDI tracks, and a way to export only the selected section.");
-  if (SHOTS) await R.locator("#feedback").screenshot({ path: `${SHOTS}/feedback.png` });
-  await R.fill("#feedback-body", `I'd like MIDI tracks. ${run}`);
-  await R.click("#feedback-show");
-  const now = await R.locator("#feedback-preview").textContent();
-  ok("this session goes with Where you are, from its start", /"\d\d:\d\d:\d\d open /.test(now), now.slice(0, 200));
-  await R.click("#feedback-show");
-  await R.getByText("Include an earlier session").click();
-  if (await R.locator("#feedback-session-pick").count()) { // more than one earlier session in this browser: the newest
-    await R.locator("#feedback-session-pick").click();
-    await R.locator("[role=option]").nth(0).click();
-  }
-  await R.click("#feedback-show");
-  const shown = await R.locator("#feedback-preview").textContent();
-  ok("the session before the reload has the key command", /cmd shortcuts key \d+w view/.test(shown), shown.slice(0, 200));
-  ok("no names unless ticked", !shown.includes("Waitlist test") && !shown.includes("anna"));
-  // A voice note (Leo 2026-10-31, "record voice"): the comments' recorder, about 2 s of Chrome's test tone.
-  await R.context().grantPermissions(["microphone"]);
-  await R.click("#feedback [data-voice-record]");
-  await R.waitForSelector("#feedback [data-voice-recording]");
-  ok("Send waits while a note records", await R.locator("#feedback [data-send]").isDisabled());
-  await R.waitForTimeout(2000);
-  await R.click("#feedback [data-voice-stop]");
-  await R.waitForSelector("#feedback [data-voice-take]");
-  if (SHOTS) await R.locator("#feedback").screenshot({ path: `${SHOTS}/feedback-voice.png` });
-  await R.click("#feedback [data-send]");
-  await R.waitForSelector("#feedback [data-done]");
-  ok("feedback sent", /Thank you/.test(await R.locator("#feedback-msg").textContent()));
-  const withVoice = (await call("anna", "/v1/feedback")).body.feedback.find((f) => f.body.includes(run));
-  ok("the voice note is stored with its length and wave", withVoice?.voice?.secs > 1 && /^[0-9]{40}$/.test(withVoice.voice.wave), JSON.stringify(withVoice?.voice));
+  // 4. Feedback as the Togeda app sends it (Send Feedback in its info bar, crates/app/src/panels/feedback.rs: the
+  // words, the project, and the trace's context from editor_core::trace::bundle), read on the Waitlist page.
+  const context = {
+    v: 1, at: Date.now(), tz: 0, build: "0.0.0", env: { app: "native", os: "macos", arch: "aarch64" },
+    state: { view: "arrange", tracks: 5, selected: 1 }, flags: [],
+    events: ["12:00:01 open project", "12:00:04 cmd shortcuts key Cmd+/ → shortcuts open"],
+    fingerprint: "arrange|cmd",
+    session: { from: Date.now() - 60000, to: Date.now() - 30000, events: 2, lines: ["11:59:01 open project", "11:59:05 cmd shortcuts key Cmd+/ → shortcuts open"] },
+  };
+  ok("feedback is sent", (await call("anna", "/v1/feedback", "POST", { body: `I'd like MIDI tracks. ${run}`, project: made.body.id, context })).status < 300);
+  // Voice notes came from the web editor's feedback; old ones still play on the Waitlist page.
+  const voice = (await readFile(new URL("./fixtures/mix.m4a", import.meta.url))).toString("base64");
+  ok("a voice note goes with feedback", (await call("anna", "/v1/feedback", "POST", { body: `With a voice note. ${run}`, voice: { data: voice, type: "audio/mp4", secs: 8, wave: "1234567890" } })).status < 300);
+  const withVoice = (await call("anna", "/v1/feedback")).body.feedback.find((f) => f.body.includes(`voice note. ${run}`));
+  ok("the voice note is stored with its length and wave", withVoice?.voice?.secs === 8 && withVoice.voice.wave === "1234567890", JSON.stringify(withVoice?.voice));
   const audio = await fetch(`${GATED}/v1/feedback/${withVoice.id}/voice`, { headers: { "X-Dev-User": "anna" } });
   ok("admins get the audio", audio.ok && /^audio\//.test(audio.headers.get("content-type")) && (await audio.arrayBuffer()).byteLength > 1000);
   ok("...and only admins", (await fetch(`${GATED}/v1/feedback/${withVoice.id}/voice`, { headers: { "X-Dev-User": dora } })).status === 403);
   ok("a voice note of an unknown type is refused", (await call("anna", "/v1/feedback", "POST", { body: "x", voice: { data: "AAAA", type: "video/mp4", secs: 1, wave: "" } })).status === 400);
-  const stored = (await call("anna", "/v1/feedback")).body.feedback.find((f) => f.body.includes(run));
+  const stored = (await call("anna", "/v1/feedback")).body.feedback.find((f) => f.body.includes(`MIDI tracks. ${run}`));
   ok("the stored context has where they were and their last actions",
     stored?.context?.state?.view === "arrange" && stored.context.events.some((l) => / open /.test(l)) && stored.context.build !== undefined,
     JSON.stringify(stored?.context?.events ?? []).slice(0, 200));
@@ -181,9 +142,10 @@ try {
   ok("feedback: admins only", (await call(dora, "/v1/feedback")).status === 403);
   await W.reload();
   await W.waitForSelector("#feedback li");
-  const note = W.locator("#feedback li", { hasText: run });
+  const note = W.locator("#feedback li", { hasText: `MIDI tracks. ${run}` });
   ok("Waitlist page shows the feedback, who and where", /anna.*Waitlist test[\s\S]*MIDI tracks/.test(await note.textContent()));
-  ok("the Waitlist page plays the voice note", await note.locator("[data-voice-note]").count() === 1 || (await note.locator("[data-voice-note]").waitFor({ timeout: 5000 }).then(() => true, () => false)));
+  const spoken = W.locator("#feedback li", { hasText: `voice note. ${run}` });
+  ok("the Waitlist page plays the voice note", await spoken.locator("[data-voice-note]").count() === 1 || (await spoken.locator("[data-voice-note]").waitFor({ timeout: 5000 }).then(() => true, () => false)));
   await note.getByText("Show What They Did").click();
   ok("Show What They Did unfolds their last actions", /cmd|open/.test(await note.locator("[data-events]").textContent()));
   // Feedback as tasks: Done moves an item to Done, and unticking brings it back.

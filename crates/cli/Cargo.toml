@@ -24,3 +24,6 @@ flate2 = "1"
 # The allocator: a command is a short run of many small allocations (Loro decode), measured on a Mac.
 mimalloc = { version = "0.1", default-features = false }
 
+[dev-dependencies]
+# Tests read an exported .dawproject back through the app's own import.
+togeda-editor-core = { path = "../editor_core" }

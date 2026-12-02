@@ -7,11 +7,6 @@
 #include <cstring>
 #include <vector>
 
-#ifdef _WIN32
-#include <io.h>
-#define ftruncateFile(f, n) _chsize_s(_fileno(f), (long long)(n))
-#define fileBytes(f) uint64_t(std::max<long long>(0, _filelengthi64(_fileno(f))))
-#else
 #include <sys/stat.h>
 #include <unistd.h>
 #define ftruncateFile(f, n) ftruncate(fileno(f), off_t(n))
@@ -19,7 +14,6 @@ static uint64_t fileBytes(std::FILE* f) {
     struct stat st {};
     return fstat(fileno(f), &st) == 0 && st.st_size > 0 ? uint64_t(st.st_size) : 0;
 }
-#endif
 
 namespace bridge {
 
@@ -40,11 +34,7 @@ bool TakeFile::open(const fs::path& path, int rate, int channels) {
     error_ = 0;
     std::error_code ec;
     fs::create_directories(path.parent_path(), ec);
-#ifdef _WIN32
-    f_ = _wfopen(path.c_str(), L"w+b");
-#else
     f_ = std::fopen(path.c_str(), "w+b");
-#endif
     if (!f_) {
         failed_ = true;
         error_ = errno;

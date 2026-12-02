@@ -28,7 +28,7 @@ pub const CLIP_KEYS: &[&str] = &["kind", "span", "name", "blob", "ch", "gainDb",
 pub const CLIP_PREFIXES: &[&str] = &["wm:", "n:", "cc:"];
 pub const SESSION_CLIP_KEYS: &[&str] = &["kind", "span", "name", "blob", "ch", "gainDb", "ct", "by", "loop", "lq", "warp", "wb", "len", "midi", "ml", "deleted"];
 pub const SESSION_CLIP_PREFIXES: &[&str] = &["wm:", "n:"];
-pub const MARKER_KEYS: &[&str] = &["tick", "name", "lock", "color"];
+pub const MARKER_KEYS: &[&str] = &["tick", "name", "lock", "color", "about", "noAgent"];
 pub const THREAD_KEYS: &[&str] = &["author", "at", "body", "anchor", "mentions", "voice", "orig", "reactions", "resolved", "editedAt", "deleted", "replies", "progress", "suggest", "heard"];
 pub const META_KEYS: &[&str] = &["bpm", "rate", "sig", "masterId", "grooves", "scale", "scorePlan", "launchQ", "startTc", "tempoProtect", "video", "videoAt", "videoCopy", "videoCuts", "videoGuide", "videoPops", "videoRate", "videoVersions", "videoLock", "name"];
 pub const KNOWN_ROOTS: &[&str] = &["meta", "clips", "structure", "markers", "files", "folders", "tempo", "sigs", "autoPts", "autoWr", "mixGroups", "scenes", "sceneData", "notes", "pictureCode", "agentDecisions"];
@@ -534,7 +534,9 @@ fn read_markers_root(roots: &Roots, ctx: &Ctx) -> Vec<Marker> {
             let lock = p.get("lock").and_then(Value::as_bool);
             out.push(Marker {
                 id: id.clone(), tick: (p["tick"].as_f64().unwrap() + ctx.shift(id)).max(0.0), name: p["name"].as_str().unwrap().to_string(),
-                time: lock.unwrap_or(ctx.video.is_some()), color: p.get("color").and_then(Value::as_f64), extra: extra_of(v, MARKER_KEYS, &[]),
+                time: lock.unwrap_or(ctx.video.is_some()), color: p.get("color").and_then(Value::as_f64),
+                about: p.get("about").and_then(Value::as_str).map(str::trim).filter(|x| !x.is_empty()).map(String::from),
+                no_agent: p.get("noAgent").and_then(Value::as_bool).unwrap_or(false), extra: extra_of(v, MARKER_KEYS, &[]),
             });
         }
     }

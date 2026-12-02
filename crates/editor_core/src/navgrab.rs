@@ -84,9 +84,6 @@ pub fn wave_draw(v: f32, z: f32) -> f32 { (v * z).clamp(-1.0, 1.0) }
 
 // ---------- Snap targets beyond the grid ----------
 
-/// How near (pixels) an edge comes to a target before it goes there.
-pub const MAGNET_PX: f32 = 8.0;
-
 /// What an edge snaps to besides the grid and the picture's cut marks (Ardour's snap targets, web `magnetFor`):
 /// other clips' starts and ends, sections, the loop's ends and the playhead, inside `lo..=hi` (the view, with a
 /// little room). `clips` are (id, start, end) in beats and `skip` the ids being dragged.

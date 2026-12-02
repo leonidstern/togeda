@@ -1,6 +1,7 @@
-//! `togeda tui` in a pseudo-terminal (100 x 30): the Rust one and, where it runs here, the Node one (TOGEDA_NODE names
-//! its togeda.mjs) are fed the same keys over the same project, and the last frame each drew is compared byte for byte.
-//! The five views, play (togeda-render is the parity run's stand-in and afplay a script that sleeps), Keep/Revert and the
+//! `togeda tui` in a pseudo-terminal (100 x 30): the Rust one and, when TOGEDA_NODE names an old checkout's
+//! togeda.mjs (the Node CLI is deleted, 2026-12-02), the Node one are fed the same keys over the same project, and the
+//! last frame each drew is compared byte for byte.
+//! The five views, play (togeda-render is tests/fake-render's stand-in and afplay a script that sleeps), Keep/Revert and the
 //! tint of an open agent edit are each compared; `b` (bounce and measure) needs `analyze`, which is not in this tree.
 use std::io::Read;
 use std::os::fd::FromRawFd;
@@ -19,7 +20,7 @@ fn scratch(name: &str) -> PathBuf {
     d
 }
 fn node_cli() -> Option<PathBuf> {
-    let p = std::env::var("TOGEDA_NODE").map(PathBuf::from).unwrap_or_else(|_| Path::new(env!("CARGO_MANIFEST_DIR")).join("../../web/scripts/headless/togeda.mjs"));
+    let p = PathBuf::from(std::env::var("TOGEDA_NODE").ok()?);
     if !p.exists() { return None; }
     let h = scratch("probe");
     let ok = Command::new("node").arg(&p).arg("help").env("HOME", &h).env("TOGEDA_AUTOSERVE", "0").env("TOGEDA_NO_SERVE", "1").output().is_ok_and(|o| o.status.success());
@@ -61,7 +62,7 @@ fn frame(cmd: &str, pre: &[String], dir: &Path, keys: &[&str]) -> String {
     std::fs::create_dir_all(&bin).unwrap();
     std::fs::write(bin.join("afplay"), "#!/bin/sh\nexec sleep 30\n").unwrap();
     std::fs::set_permissions(bin.join("afplay"), std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
-    let render = Path::new(env!("CARGO_MANIFEST_DIR")).join("parity/fake-render.sh");
+    let render = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fake-render/fake-render.sh");
     c.env("PATH", format!("{}:{}", bin.display(), std::env::var("PATH").unwrap_or_default())).env("TOGEDA_RENDER", render);
     c.args(pre).arg("tui").arg(dir).env("HOME", &home).env("TERM", "xterm-256color").env("COLORTERM", "truecolor").env("TOGEDA_NO_WINDOW", "1").env("TOGEDA_AUTOSERVE", "0").env("TOGEDA_NO_SERVE", "1").env_remove("NO_COLOR").env_remove("TOGEDA_GUARD");
     unsafe {

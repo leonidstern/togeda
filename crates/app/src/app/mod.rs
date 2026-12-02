@@ -161,6 +161,8 @@ pub struct Overlay {
     pub loud: Option<[f64; 4]>,
     /// The picture's cut marks, in beats (yellow lines in the ruler).
     pub cuts: Vec<f64>,
+    /// The song, for the ruler's and grid's bars (its signature changes) and the times at the deepest zoom.
+    pub song: Option<std::rc::Rc<project::Song>>,
     /// Dropouts heard while playing, in beats (yellow marks in the play strip; the Audio panel lists them).
     pub drops: Vec<f64>,
     /// Selected time: start and end in beats, the rows it covers.
@@ -201,8 +203,10 @@ pub struct Overlay {
     pub agents: Vec<(f64, Option<usize>, String)>,
     /// Render with Plug-in's Preview: the clip's track row and where it plays (beats), a line over the clip.
     pub proc_at: Option<(usize, f64)>,
-    /// The Plan row under the tempo track while it shows.
-    pub plan: Option<PlanOv>,
+    /// The section notes band under the tempo track while any section has a note or a lock (timeline_notes.rs).
+    pub notes: Option<NotesOv>,
+    /// The picture track's row at the top of the band under the ruler (timeline_picture_row.rs).
+    pub picture: Option<PictureOv>,
 }
 
 /// Others on the timeline, for the painter (draw.rs): each in their color.

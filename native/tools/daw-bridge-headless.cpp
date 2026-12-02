@@ -39,10 +39,6 @@
 #include "ClapHost.h"
 #endif
 
-#ifdef _WIN32
-#include <windows.h>
-#include <objbase.h>
-#endif
 
 #ifdef DAW_BRIDGE_AU
 #include <dispatch/dispatch.h>
@@ -138,7 +134,6 @@ void runHelperMain(const std::function<void(std::function<void()>)>& setQuit) {
 #endif
 }
 
-#ifndef _WIN32
 // Picture reading's stand-in for tests (DAW_BRIDGE_TEST_PICTURE, tests/native-export-e2e.mjs and the window's
 // app-export-e2e): ffmpeg on the test computer decodes what the Mac's AVFoundation would (services/ReadPicture.mm).
 // Tests only: nothing that ships runs ffmpeg.
@@ -170,29 +165,6 @@ std::string testCells(const std::string& movie, double from, double to, const st
     pclose(p);
     return cancel.load() ? "cancelled" : "";
 }
-std::string testSound(const std::string& movie, const std::function<void(int, int)>& format, const std::function<void(double, const float*, int64_t)>& sound,
-                      const std::function<void(double)>& progress, const std::atomic<bool>& cancel) {
-    int rate = 0, ch = 0;
-    if (FILE* p = popen(("ffprobe -v error -select_streams a:0 -show_entries stream=sample_rate,channels -of csv=p=0 " + quoted(movie)).c_str(), "r")) {
-        if (std::fscanf(p, "%d,%d", &rate, &ch) != 2) rate = ch = 0;
-        pclose(p);
-    }
-    if (rate <= 0 || ch <= 0) return "none";
-    format(rate, ch);
-    FILE* p = popen(("ffmpeg -v error -i " + quoted(movie) + " -map 0:a:0 -f f32le pipe:1").c_str(), "r");
-    if (!p) return "can't run ffmpeg";
-    std::vector<float> buf(size_t(4096 * ch));
-    int64_t at = 0;
-    size_t n;
-    while (!cancel.load() && (n = std::fread(buf.data(), sizeof(float) * size_t(ch), 4096, p)) > 0) {
-        sound(double(at) / rate, buf.data(), int64_t(n));
-        at += int64_t(n);
-    }
-    pclose(p);
-    progress(1);
-    return cancel.load() ? "cancelled" : "";
-}
-#endif
 
 }  // namespace
 
@@ -201,14 +173,11 @@ int main(int argc, char** argv) {
     if (int rc = 0; runScanHelper(argc, argv, rc)) return rc;  // a scan helper (Scan.h)
     // A plug-in helper (RemoteHost.h): plug-ins in their own process.
     if (int rc = 0; runPluginHelper(argc, argv, rc, {makeHostFor, post, runHelperMain, {}})) return rc;
-#ifdef _WIN32
-    CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);  // plug-ins are made on this thread
-#endif
     BridgeOptions o;
     o.dataDir = env("DAW_BRIDGE_DATA", "bridge-data");
     o.port = std::stoi(env("DAW_BRIDGE_PORT", "47800"));
     o.fixedCode = env("DAW_BRIDGE_CODE");
-    // The Togeda window's origin and songs folder (tests: tests/song-folders-e2e.mjs).
+    // The Togeda window's origin and songs folder (tests: tests/native-e2e.mjs).
     o.appOrigin = env("DAW_BRIDGE_APP_ORIGIN");
     o.songsDir = env("DAW_BRIDGE_SONGS");
     // The native engine has no sound card here: a real-time clock pulls it (tests, CI).
@@ -238,23 +207,18 @@ int main(int argc, char** argv) {
             progress(1);
             return std::string();
         };
-#ifndef _WIN32
-    if (!env("DAW_BRIDGE_TEST_PICTURE").empty()) p.pictureCells = testCells, p.pictureSound = testSound;
-#endif
+    if (!env("DAW_BRIDGE_TEST_PICTURE").empty()) p.pictureCells = testCells;
     if (const std::string pick = env("DAW_BRIDGE_PICK"); !pick.empty())
         p.pickFolder = [pick](std::function<void(std::string)> done) { post([done, pick] { done(pick); }); };
 
     static std::unique_ptr<Bridge> b;  // lives until exit (dispatch_main never returns)
     b = std::make_unique<Bridge>(o, p);
-    // Tests: files as if picked in the window's open panel (Bridge::picked).
-    if (const std::string picked = env("DAW_BRIDGE_TEST_PICKED"); !picked.empty()) b->picked({std::filesystem::u8path(picked)});
     // Only the test plug-ins unless asked (Leo 2026-11-28): a test that left
     // it out opened every real plug-in, and iLok's licence windows with them.
     const std::string formats = env("DAW_BRIDGE_FORMATS", "test");
     // Each format's plug-ins run in helper processes unless
-    // DAW_BRIDGE_PLUGIN_PROCESS=off (RemoteHost.h); this program is the helper,
-    // or DAW_BRIDGE_PLUGIN_HELPER (tests: the Mac app's Togeda Plug-ins).
-    const std::string pluginHelper = env("DAW_BRIDGE_PLUGIN_HELPER", helperPath().c_str());
+    // DAW_BRIDGE_PLUGIN_PROCESS=off (RemoteHost.h); this program is the helper.
+    const std::string pluginHelper = helperPath();
     const auto add = [&](const std::string& format) {
         if (auto h = makeHostFor(format, o.dataDir)) b->addHost(makeRemoteHost(std::move(h), pluginHelper, o.dataDir));
     };
@@ -285,10 +249,6 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "%s\n", b->status().error.c_str());
         return 1;
     }
-    // Song files "opened from the Finder" at start (tests: tests/open-file-e2e.mjs).
-    std::stringstream offer(env("DAW_BRIDGE_OFFER"));
-    for (std::string f; std::getline(offer, f, ',');)
-        if (!f.empty()) b->offerFile(f);
     const auto st = b->status();
     std::printf("listening on 127.0.0.1:%d\n", st.port);
     if (!st.error.empty()) std::printf("%s\n", st.error.c_str());

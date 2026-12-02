@@ -1,6 +1,9 @@
 //! Export Comments (web comment-export.ts, the CLI's `comments --csv|--mid`): the open comments as a spreadsheet, or
 //! as markers in a Standard MIDI File that Pro Tools (memory locations), Cubase and Logic import. Both start at bar 1
-//! with the project's tempo and signature. No window; the app writes the bytes into Bounced Files.
+//! with the project's tempo and signature. With a picture, the CSV has the timecode too (and where a pin on the
+//! picture is), and the MIDI file the timecode of the project's start as an SMPTE offset (Logic and Cubase read it; Pro
+//! Tools spots the file there). No window; the app writes the bytes into Bounced Files.
+use crate::panels::timecode::{frames_to_tc, nominal, tc_at, Rate};
 use crate::timefmt;
 use project::types::{Song, Thread};
 use project::PPQ;
@@ -53,6 +56,26 @@ fn posted(at: f64) -> String {
     unsafe { libc::localtime_r(&secs, &mut tm); }
     format!("{:04}-{:02}-{:02} {:02}:{:02}", tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, tm.tm_hour, tm.tm_min)
 }
+/// The project's picture as everyone reads its timecode (no one's own offset): rate, first frame's timecode, where it
+/// plays in seconds. None without a picture.
+fn picture(s: &Song) -> Option<(Rate, f64, f64)> {
+    let v = s.picture.video.as_ref().filter(|v| v.is_object())?;
+    Some((crate::picture_edit::picture_rate(&s.picture), v["tc"].as_f64().unwrap_or(0.0), s.picture.at.max(0.0)))
+}
+fn tc_of(s: &Song, map: &project::tempo::TempoMap, p: (Rate, f64, f64), t: f64) -> String { tc_at(p.1, p.2, p.0, map.frame_at(t) / s.rate.max(1.0)) }
+
+/// The timecode at the project's start (00:59:58:00 with the picture's first frame 01:00:01:00 3 s in) as its text
+/// and h, m, s, f and hundredths of a frame, with the rate. None without a picture.
+pub fn start_tc(s: &Song) -> Option<(String, [i64; 5], Rate)> {
+    let (r, tc, at) = picture(s)?;
+    let from = tc - at * r.fps;
+    let whole = (from + 1e-6).floor();
+    let sub = ((from - whole) * 100.0).round().min(99.0) as i64;
+    let text = frames_to_tc(whole, r);
+    let p: Vec<i64> = text.split([':', ';']).map(|x| x.parse().unwrap_or(0)).collect();
+    Some((text, [p[0], p[1], p[2], p[3], sub], r))
+}
+
 fn cell(v: &str) -> String { if v.contains(['"', ',', '\n', '\r']) { format!("\"{}\"", v.replace('"', "\"\"")) } else { v.to_string() } }
 
 /// The open comments in timeline order (whole-project ones first), with their anchors shifted.
@@ -68,18 +91,34 @@ pub fn count(threads: &[Thread], all: bool) -> usize { threads.iter().filter(|t|
 /// The spreadsheet: one row per comment with its place, author, words and replies.
 pub fn csv(s: &Song, threads: &[Thread], all: bool) -> Vec<u8> {
     let Some(map) = s.tempo.as_ref() else { return vec![] };
-    let mut rows: Vec<Vec<String>> = vec![["Number", "Status", "Start (Bars)", "Start (Time)", "End (Bars)", "End (Time)", "Track", "From", "Comment", "Voice Note", "Replies", "Posted"].iter().map(|x| x.to_string()).collect()];
+    let pic = picture(s);
+    let tc = |t: Option<f64>| -> Vec<String> { match pic { None => vec![], Some(p) => vec![t.map_or(String::new(), |t| tc_of(s, map, p, t))] } };
+    let mut head: Vec<&str> = vec!["Number", "Status", "Start (Bars)", "Start (Time)"];
+    if pic.is_some() { head.push("Start (Timecode)"); }
+    head.extend(["End (Bars)", "End (Time)"]);
+    if pic.is_some() { head.push("End (Timecode)"); }
+    head.extend(["Track", "From", "Comment", "Voice Note", "Replies", "Posted"]);
+    // A pin on the picture: where, as parts of the frame from the top left (0 to 1).
+    if pic.is_some() { head.extend(["Picture X", "Picture Y", "Picture Width", "Picture Height"]); }
+    let mut rows: Vec<Vec<String>> = vec![head.iter().map(|x| x.to_string()).collect()];
     for (i, (t, a)) in list(s, threads, all).iter().enumerate() {
         let whole = a["k"] == "song";
         let (st, e) = (tick_of(s, a), end_of(s, a));
         let vs = |v: &Option<Value>| v.as_ref().and_then(|v| f(v, "s"));
         let replies = t.replies.iter().map(|r| format!("{}: {}", name_of(&r.author), one_line(&spoken(&r.body, vs(&r.voice))))).collect::<Vec<_>>().join("\n");
-        rows.push(vec![
+        let mut row = vec![
             (i + 1).to_string(), if open(t) { "Open" } else { "Resolved" }.into(),
             if whole { "Whole project".into() } else { timefmt::pos(map, st) }, if whole { String::new() } else { clock(s, map, st) },
-            e.map_or(String::new(), |e| timefmt::pos(map, e)), e.map_or(String::new(), |e| clock(s, map, e)),
-            track_of(s, a).unwrap_or_default(), name_of(&t.author), t.body.clone(), vs(&t.voice).map_or(String::new(), vclock), replies, posted(t.at),
-        ]);
+        ];
+        row.extend(tc(if whole { None } else { Some(st) }));
+        row.extend([e.map_or(String::new(), |e| timefmt::pos(map, e)), e.map_or(String::new(), |e| clock(s, map, e))]);
+        row.extend(tc(e));
+        row.extend([track_of(s, a).unwrap_or_default(), name_of(&t.author), t.body.clone(), vs(&t.voice).map_or(String::new(), vclock), replies, posted(t.at)]);
+        if pic.is_some() {
+            let spot = t.anchor.get("piece").filter(|p| p["k"] == "spot");
+            row.extend(["x", "y", "w", "h"].map(|k| spot.and_then(|p| p.get(k)).map_or(String::new(), |v| v.to_string())));
+        }
+        rows.push(row);
     }
     let text = rows.iter().map(|r| r.iter().map(|c| cell(c)).collect::<Vec<_>>().join(",")).collect::<Vec<_>>().join("\r\n");
     format!("\u{feff}{text}\r\n").into_bytes()
@@ -98,6 +137,14 @@ pub fn midi(s: &Song, threads: &[Thread], all: bool) -> Vec<u8> {
     let Some(map) = s.tempo.as_ref() else { return vec![] };
     let tempo = |bpm: f64| { let us = (60_000_000.0 / bpm).round() as i64; meta(0x51, &[((us >> 16) & 0xff) as u8, ((us >> 8) & 0xff) as u8, (us & 0xff) as u8]) };
     let mut events: Vec<(f64, Vec<u8>)> = vec![(0.0, meta(0x03, b"Comments")), (0.0, tempo(map.bpm0))];
+    if let Some((_, [h, m, sec, f, sub], r)) = start_tc(s) {
+        // SMPTE offset: the rate in the hour byte (24, 25, 30 drop, 30); 23.976 counts as 24 and 29.97 as 30, as DAWs
+        // write it; 50 and 60 count frames in pairs.
+        let n = nominal(r.fps);
+        let half = if n > 30 { 2 } else { 1 };
+        let code = match n / half { 24 => 0, 25 => 1, _ if r.df => 2, _ => 3 };
+        events.push((0.0, meta(0x54, &[((code << 5) | h) as u8, m as u8, sec as u8, (f / half) as u8, sub as u8])));
+    }
     let mut from = 0.0;
     for p in &map.points {
         if p.ramp { let mut t = from + PPQ / 4.0; while t < p.tick { events.push((t.round(), tempo(map.bpm_at(t)))); t += PPQ / 4.0; } }
@@ -191,6 +238,40 @@ mod tests {
         assert!(s.contains("1 Anna: All (whole project)") && s.contains("2 Anna: Here"), "{s:?}");
         assert!(s.contains("Comments"));
         assert_eq!(u32::from_be_bytes(b[18..22].try_into().unwrap()) as usize, b.len() - 22);
+    }
+
+    /// With a picture (its first frame 01:00:01:00 at 24 fps, 3 s into the project), the CSV has timecode columns and
+    /// pins' places, and the .mid starts at 00:59:58:00; without one, neither.
+    #[test]
+    fn with_a_picture_both_carry_its_timecode() {
+        let doc = loro::LoroDoc::new();
+        let meta = doc.get_map("meta");
+        meta.insert("bpm", 120).unwrap();
+        meta.insert("rate", 48000).unwrap();
+        doc.commit();
+        let mut ed = project::edit::Editor::new(doc, None, "ben", project::edit::Env::fixed(0.0));
+        ed.add_comment(&json!({"k":"time","s":0.0,"e":null,"track":null}), "Door slam late", &[], None);
+        // 10 s to 12 s at 120 BPM, a box on the frame.
+        ed.add_comment(&json!({"k":"time","s":19200.0,"e":23040.0,"track":null,"piece":{"k":"spot","x":0.25,"y":0.5,"w":0.1,"h":0.2}}), "Logo", &[], None);
+        let plain = (ed.song(), ed.threads());
+        let text = String::from_utf8(csv(&plain.0, &plain.1, false)).unwrap();
+        assert!(!text.contains("Timecode") && !text.contains("Picture X"));
+        let mid = midi(&plain.0, &plain.1, false);
+        assert!(!mid.windows(2).any(|w| w == [0xff, 0x54]), "no SMPTE offset");
+        ed.add_video_version(&json!({ "id": "v1", "name": "film.mp4", "size": 1, "dur": 120, "w": 1920, "h": 1080, "tc": 86424, "by": "ben" }), Some((24.0, false)));
+        ed.set_video_at(3.0);
+        let (song, threads) = (ed.song(), ed.threads());
+        assert_eq!(start_tc(&song).map(|x| x.0).as_deref(), Some("00:59:58:00"));
+        let text = String::from_utf8(csv(&song, &threads, false)).unwrap();
+        let rows: Vec<Vec<&str>> = text.trim_start_matches('\u{feff}').trim_end().split("\r\n").map(|r| r.split(',').collect()).collect();
+        let col = |n: &str| rows[0].iter().position(|c| *c == n).unwrap();
+        assert_eq!((rows[1][col("Start (Timecode)")], rows[1][col("End (Timecode)")]), ("00:59:58:00", ""));
+        assert_eq!((rows[2][col("Start (Timecode)")], rows[2][col("End (Timecode)")]), ("01:00:08:00", "01:00:10:00"));
+        assert_eq!((rows[2][col("Picture X")], rows[2][col("Picture Height")]), ("0.25", "0.2"));
+        assert_eq!(rows[1][col("Picture X")], "");
+        let mid = midi(&song, &threads, false);
+        let at = mid.windows(3).position(|w| w == [0xff, 0x54, 5]).expect("an SMPTE offset");
+        assert_eq!(&mid[at + 3..at + 8], &[0, 59, 58, 0, 0], "00:59:58:00 at 24 fps");
     }
 
     #[test]

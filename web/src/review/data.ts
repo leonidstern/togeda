@@ -1,7 +1,6 @@
 // A reviewer's link (/r/<token>, video design v9 section G): the review the
 // api sends (services/api/src/reviews.rs) and what the page does with it.
-// The page is the project page in review mode (../arrange/main.tsx with
-// REVIEW set) on a computer, and ./Phone.tsx below 700 px. Reviewers have no
+// The page is ./Phone.tsx (laid out wide on a computer). Reviewers have no
 // account: the token in the address is who they are.
 
 import type * as z from "zod/mini";
@@ -16,7 +15,7 @@ type Reply = z.output<typeof reviewViewReply>;
 export type ReviewView = Exclude<Reply, { expired: true }>;
 export type ReviewComment = ReviewView["comments"][number];
 
-/** The review this page shows, set by ./main.tsx before the project page loads; null on a project page. */
+/** The review this page shows, set by ./main.tsx once it has loaded; null on a project page. */
 export let REVIEW: { token: string; data: ReviewView } | null = null;
 export function setReview(r: typeof REVIEW) { REVIEW = r; }
 

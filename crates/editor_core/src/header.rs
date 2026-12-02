@@ -123,11 +123,15 @@ pub enum Hit { Name, Arm, Mute, Solo, Vol, Pan, Tag(Tag) }
 /// What is at (x, dy) of a header; `name` is the name's box (x, width, height) and `chips` the chips as last painted.
 /// `h` is the header's height (the boxes show from `BOXES_MIN_H`).
 pub fn hit(head: &Head, x: f32, dy: f32, h: f32, name: (f32, f32, f32), chips: &[(Tag, f32, f32, f32)]) -> Option<Hit> {
-    if on(MUTE, x, dy) { return Some(Hit::Mute); }
-    if on(SOLO, x, dy) { return Some(Hit::Solo); }
-    if h >= BOXES_MIN_H && on(VOL, x, dy) { return Some(Hit::Vol); }
-    if h >= BOXES_MIN_H && !head.vca && on(PAN, x, dy) { return Some(Hit::Pan); }
-    if head.can_arm && on(ARM, x, dy) { return Some(Hit::Arm); }
+    // The buttons take the gaps around them (half each way: 2 px across, 1 px between the rows, 2 px above and
+    // below), so a click a hair off a small button still lands on it (Vercel's hit areas, Fitts).
+    let top = |r: (f32, f32, f32, f32)| (r.0 - 2.0, r.1 - 2.0, r.2 + 4.0, r.3 + 3.0);
+    let low = |r: (f32, f32, f32, f32)| (r.0 - 2.0, r.1 - 1.0, r.2 + 4.0, r.3 + 3.0);
+    if on(top(MUTE), x, dy) { return Some(Hit::Mute); }
+    if on(top(SOLO), x, dy) { return Some(Hit::Solo); }
+    if h >= BOXES_MIN_H && on(low(VOL), x, dy) { return Some(Hit::Vol); }
+    if h >= BOXES_MIN_H && !head.vca && on(low(PAN), x, dy) { return Some(Hit::Pan); }
+    if head.can_arm && on(top(ARM), x, dy) { return Some(Hit::Arm); }
     if let Some((t, ..)) = chips.iter().find(|(_, cx, cy, w)| x >= *cx && x < cx + w && dy >= *cy && dy < cy + CHIP_H) { return Some(Hit::Tag(*t)); }
     (x >= name.0 && x < name.0 + name.1.max(24.0) && dy >= NAME_DY.0 && dy < NAME_DY.0 + name.2).then_some(Hit::Name)
 }
@@ -195,7 +199,18 @@ mod tests {
         assert_eq!(hit(&h, PAN.0 + 4.0, 30.0, 64.0, name, &chips), Some(Hit::Pan));
         assert_eq!(hit(&h, PAN.0 + 4.0, 30.0, 40.0, name, &chips), None, "a short header has no boxes");
         assert_eq!(hit(&Head { vca: true, ..h.clone() }, PAN.0 + 4.0, 30.0, 64.0, name, &chips), None, "a VCA has no pan");
-        assert_eq!(hit(&Head { can_arm: false, ..h }, ARM.0 + 4.0, 10.0, 64.0, name, &[]), None, "no button on a group");
+        assert_eq!(hit(&Head { can_arm: false, ..h.clone() }, ARM.0 + 4.0, 10.0, 64.0, name, &[]), None, "no button on a group");
+    }
+    #[test]
+    fn the_gaps_between_buttons_belong_to_them() {
+        let h = head();
+        let name = (BODY_X, 34.0, 18.0);
+        assert_eq!(hit(&h, MUTE.0 + MUTE.2 + 1.0, 10.0, 64.0, name, &[]), Some(Hit::Mute), "1 px right of the number");
+        assert_eq!(hit(&h, SOLO.0 - 1.0, 10.0, 64.0, name, &[]), Some(Hit::Solo), "1 px left of S");
+        assert_eq!(hit(&h, MUTE.0 + 4.0, MUTE.1 + MUTE.3 + 0.5, 64.0, name, &[]), Some(Hit::Mute), "just under the number");
+        assert_eq!(hit(&h, VOL.0 + 4.0, VOL.1 - 0.5, 64.0, name, &[]), Some(Hit::Vol), "just over the volume box");
+        assert_eq!(hit(&h, ARM.0 + ARM.2 + 1.5, 10.0, 64.0, name, &[]), Some(Hit::Arm), "between Record Enable and the number");
+        assert_eq!(hit(&h, MUTE.0 + 4.0, 0.5, 64.0, name, &[]), None, "the header's top edge stays the header's");
     }
     #[test]
     fn chips_wrap_under_the_name_when_they_do_not_fit() {

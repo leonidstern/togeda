@@ -1,9 +1,5 @@
 #include "RemoteHost.h"
 
-#ifdef _WIN32
-#include <windows.h>
-#include <objbase.h>
-#else
 #include <fcntl.h>
 #include <signal.h>
 #include <spawn.h>
@@ -12,7 +8,6 @@
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
-#endif
 
 #include <algorithm>
 #include <chrono>
@@ -32,9 +27,7 @@
 #include "ShmWait.h"
 #include "Workgroup.h"
 
-#ifndef _WIN32
 extern char** environ;
-#endif
 
 namespace bridge {
 
@@ -88,60 +81,9 @@ size_t shmSize(int maxFrames) { return sizeof(ShmBlock) + sizeof(float) * 2 * si
 struct ShmMap {
     ShmBlock* block = nullptr;
     size_t size = 0;
-#ifdef _WIN32
-    HANDLE mapping = nullptr, inBell = nullptr, outBell = nullptr;
-#endif
     ShmMap() = default;
     ShmMap(const ShmMap&) = delete;
     ShmMap& operator=(const ShmMap&) = delete;
-#ifdef _WIN32
-    ShmMap(ShmMap&& o) noexcept : block(o.block), size(o.size), mapping(o.mapping), inBell(o.inBell), outBell(o.outBell) {
-        o.block = nullptr;
-        o.mapping = o.inBell = o.outBell = nullptr;
-    }
-    ~ShmMap() {
-        if (block) UnmapViewOfFile(block);
-        for (HANDLE h : {mapping, inBell, outBell})
-            if (h) CloseHandle(h);
-    }
-    static void unlink(const std::string&) {}  // a mapping goes with its last handle
-    bool open(const std::string& name, int maxFrames, bool create) {
-        size = shmSize(maxFrames);
-        const std::wstring n = toWide(name);
-        if (create) {
-            mapping = CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, DWORD(uint64_t(size) >> 32),
-                                         DWORD(size & 0xffffffffu), n.c_str());
-            if (mapping && GetLastError() == ERROR_ALREADY_EXISTS) {
-                CloseHandle(mapping);
-                mapping = nullptr;
-            }
-        } else {
-            mapping = OpenFileMappingW(FILE_MAP_ALL_ACCESS, FALSE, n.c_str());
-        }
-        if (!mapping) return false;
-        void* p = MapViewOfFile(mapping, FILE_MAP_ALL_ACCESS, 0, 0, size);
-        inBell = CreateEventW(nullptr, FALSE, FALSE, (n + L"-in").c_str());
-        outBell = CreateEventW(nullptr, FALSE, FALSE, (n + L"-out").c_str());
-        if (!p || !inBell || !outBell) {
-            if (p) UnmapViewOfFile(p);
-            return false;
-        }
-        block = static_cast<ShmBlock*>(p);
-        if (create) {
-            std::memset(p, 0, sizeof(ShmBlock));
-            block->maxFrames = maxFrames;
-        }
-        return true;
-    }
-    static void wait(HANDLE bell, std::atomic<uint32_t>& at, uint32_t seen, uint32_t timeoutUs) {
-        if (at.load(std::memory_order_acquire) != seen) return;
-        WaitForSingleObject(bell, timeoutUs ? std::max<DWORD>(1, DWORD((timeoutUs + 999) / 1000)) : INFINITE);
-    }
-    void ringIn() { SetEvent(inBell); }
-    void ringOut() { SetEvent(outBell); }
-    void waitIn(uint32_t seen, uint32_t timeoutUs) { wait(inBell, block->in, seen, timeoutUs); }
-    void waitOut(uint32_t seen, uint32_t timeoutUs) { wait(outBell, block->out, seen, timeoutUs); }
-#else
     ShmMap(ShmMap&& o) noexcept : block(o.block), size(o.size) { o.block = nullptr; }
     ~ShmMap() {
         if (block) munmap(block, size);
@@ -171,38 +113,11 @@ struct ShmMap {
         }
         return true;
     }
-#endif
 };
 
 // ---------- The socket: JSON messages, a length first ----------
 // (Windows: two anonymous pipes, one each way.)
 
-#ifdef _WIN32
-struct Conn {
-    HANDLE rd = nullptr, wr = nullptr;
-};
-bool writeAll(Conn& c, const void* data, size_t n) {
-    const char* p = static_cast<const char*>(data);
-    while (n) {
-        DWORD w = 0;
-        if (!c.wr || !WriteFile(c.wr, p, DWORD(std::min<size_t>(n, 1u << 20)), &w, nullptr) || !w) return false;
-        p += w;
-        n -= w;
-    }
-    return true;
-}
-bool readAll(Conn& c, void* data, size_t n) {
-    char* p = static_cast<char*>(data);
-    while (n) {
-        DWORD r = 0;
-        if (!ReadFile(c.rd, p, DWORD(std::min<size_t>(n, 1u << 20)), &r, nullptr) || !r) return false;
-        p += r;
-        n -= r;
-    }
-    return true;
-}
-void noSigPipe(Conn&) {}
-#else
 struct Conn {
     int fd = -1;
 };
@@ -245,7 +160,6 @@ void noSigPipe(Conn& c) {
     (void)c;
 #endif
 }
-#endif
 
 constexpr uint32_t kMaxMessage = 64u << 20;  // plug-in states can be big; nothing else is
 bool sendMessage(Conn& c, std::mutex& m, const json& j) {
@@ -294,45 +208,11 @@ PluginProcess startGrouping() {
     if (s == "off") return PluginProcess::Off;
     if (s == "instance") return PluginProcess::PerInstance;
     if (s == "together") return PluginProcess::Together;
-#ifdef _WIN32
-    return PluginProcess::PerPlugin;  // events beside each block (ShmMap)
-#else
     return shm::available() ? PluginProcess::PerPlugin : PluginProcess::Off;
-#endif
 }
 
 // ---------- The bridge's side ----------
 
-#ifdef _WIN32
-// Every helper in one job: they end with Togeda, however Togeda ends.
-HANDLE helperJob() {
-    static HANDLE job = [] {
-        HANDLE j = CreateJobObjectW(nullptr, nullptr);
-        JOBOBJECT_EXTENDED_LIMIT_INFORMATION l{};
-        l.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-        if (j) SetInformationJobObject(j, JobObjectExtendedLimitInformation, &l, sizeof l);
-        return j;
-    }();
-    return job;
-}
-// One argument as CommandLineToArgvW reads it back.
-std::wstring quoteArg(const std::wstring& a) {
-    if (!a.empty() && a.find_first_of(L" \t\"") == std::wstring::npos) return a;
-    std::wstring q = L"\"";
-    size_t slashes = 0;
-    for (wchar_t c : a) {
-        if (c == L'\\') {
-            ++slashes;
-            continue;
-        }
-        q.append(c == L'"' ? slashes * 2 + 1 : slashes, L'\\');
-        slashes = 0;
-        q += c;
-    }
-    q.append(slashes * 2, L'\\');
-    return q + L"\"";
-}
-#endif
 
 class RemotePlugin;
 
@@ -391,47 +271,6 @@ class HelperProcess {
 public:
     static std::shared_ptr<HelperProcess> start(const std::string& program, const std::string& format,
                                                 const fs::path& dataDir, std::string& error, bool print = false) {
-#ifdef _WIN32
-        SECURITY_ATTRIBUTES sa{sizeof sa, nullptr, TRUE};
-        HANDLE toR = nullptr, toW = nullptr, fromR = nullptr, fromW = nullptr;
-        if (!CreatePipe(&toR, &toW, &sa, 1 << 16) || !CreatePipe(&fromR, &fromW, &sa, 1 << 16)) {
-            for (HANDLE h : {toR, toW, fromR, fromW})
-                if (h) CloseHandle(h);
-            error = "could not start the plug-in's process (pipe)";
-            return nullptr;
-        }
-        SetHandleInformation(toW, HANDLE_FLAG_INHERIT, 0);  // only the helper's ends go to it
-        SetHandleInformation(fromR, HANDLE_FLAG_INHERIT, 0);
-        HANDLE inherit[2] = {toR, fromW};
-        SIZE_T bytes = 0;
-        InitializeProcThreadAttributeList(nullptr, 1, 0, &bytes);
-        std::vector<char> attrs(bytes);
-        auto* list = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(attrs.data());
-        InitializeProcThreadAttributeList(list, 1, 0, &bytes);
-        UpdateProcThreadAttribute(list, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, inherit, sizeof inherit, nullptr, nullptr);
-        STARTUPINFOEXW si{};
-        si.StartupInfo.cb = sizeof si;
-        si.lpAttributeList = list;
-        const std::wstring exe = toWide(program);
-        std::wstring cmd = quoteArg(exe) + L" --plugins " + quoteArg(toWide(format)) + L" " + quoteArg(dataDir.wstring()) +
-                           L" --pipe " + std::to_wstring(uintptr_t(toR)) + L" " + std::to_wstring(uintptr_t(fromW));
-        PROCESS_INFORMATION pi{};
-        const BOOL made = CreateProcessW(exe.c_str(), cmd.data(), nullptr, nullptr, TRUE,
-                                         EXTENDED_STARTUPINFO_PRESENT | CREATE_SUSPENDED, nullptr, nullptr, &si.StartupInfo, &pi);
-        DeleteProcThreadAttributeList(list);
-        CloseHandle(toR);
-        CloseHandle(fromW);
-        if (!made) {
-            CloseHandle(toW);
-            CloseHandle(fromR);
-            error = "could not start the plug-in's process";
-            return nullptr;
-        }
-        if (HANDLE job = helperJob()) AssignProcessToJobObject(job, pi.hProcess);
-        ResumeThread(pi.hThread);
-        CloseHandle(pi.hThread);
-        auto h = std::shared_ptr<HelperProcess>(new HelperProcess(Conn{fromR, toW}, pi.hProcess));
-#else
         int sv[2];
         if (socketpair(AF_UNIX, SOCK_STREAM, 0, sv) != 0) {
             error = "could not start the plug-in's process (socket)";
@@ -476,7 +315,6 @@ public:
             return nullptr;
         }
         auto h = std::shared_ptr<HelperProcess>(new HelperProcess(Conn{sv[0]}, pid));
-#endif
         h->self_ = h;
         h->print_ = print;
         // The reader keeps the process object until the helper has ended and is reaped.
@@ -492,37 +330,12 @@ public:
         return h;
     }
 
-#ifdef _WIN32
-    ~HelperProcess() {
-        for (HANDLE h : {conn_.rd, conn_.wr, proc_})
-            if (h) CloseHandle(h);
-    }
-    // The last instance is gone (HelperLease): the helper ends when its pipe in does
-    // (and is ended if it hasn't in 3 s).
-    void close() {
-        {
-            std::lock_guard<std::mutex> lock(sendMutex_);
-            if (conn_.wr) CloseHandle(conn_.wr);
-            conn_.wr = nullptr;
-        }
-        HANDLE p = nullptr;
-        if (DuplicateHandle(GetCurrentProcess(), proc_, GetCurrentProcess(), &p, 0, FALSE, DUPLICATE_SAME_ACCESS))
-            std::thread([p] {
-                if (WaitForSingleObject(p, 3000) == WAIT_TIMEOUT) TerminateProcess(p, 1);
-                CloseHandle(p);
-            }).detach();
-    }
-    void kill() {
-        if (!dead()) TerminateProcess(proc_, 1);
-    }
-#else
     ~HelperProcess() { ::close(conn_.fd); }
     // The last instance is gone (HelperLease): the helper ends when its socket does.
     void close() { ::shutdown(conn_.fd, SHUT_RDWR); }
     void kill() {
         if (!dead()) ::kill(pid_, SIGKILL);
     }
-#endif
 
     bool dead() const { return dead_.load(std::memory_order_acquire); }
     bool print() const { return print_; }
@@ -635,15 +448,9 @@ public:
     }
 
 private:
-#ifdef _WIN32
-    HelperProcess(Conn c, HANDLE proc) : conn_(c), proc_(proc) {}
-    Conn conn_;
-    HANDLE proc_;
-#else
     HelperProcess(Conn c, pid_t pid) : conn_(c), pid_(pid) {}
     Conn conn_;
     pid_t pid_;
-#endif
     void read();
     void ended();
 
@@ -947,12 +754,6 @@ void HelperProcess::ended() {
     }
     for (auto& [id, done] : waiting) done(json{{"ok", false}, {"error", "the plug-in's process ended"}});
     // Reaped here: it ends once its socket does; a stuck one is killed.
-#ifdef _WIN32
-    if (WaitForSingleObject(proc_, 2000) == WAIT_TIMEOUT) {
-        TerminateProcess(proc_, 1);
-        WaitForSingleObject(proc_, 2000);
-    }
-#else
     for (int i = 0; i < 40; ++i) {
         int status = 0;
         if (waitpid(pid_, &status, WNOHANG) != 0) return;
@@ -960,7 +761,6 @@ void HelperProcess::ended() {
     }
     ::kill(pid_, SIGKILL);
     waitpid(pid_, nullptr, 0);
-#endif
 }
 
 std::atomic<int> gNextInst{1};
@@ -1040,11 +840,7 @@ private:
         }
         const std::shared_ptr<HelperProcess> helper = lease->p;
         const int inst = gNextInst++;
-#ifdef _WIN32
-        const std::string name = "Local\\tgd" + std::to_string(GetCurrentProcessId()) + "-" + std::to_string(gNextShm++);
-#else
         const std::string name = "/tgd" + std::to_string(getpid()) + "-" + std::to_string(gNextShm++);
-#endif
         ShmMap shm;
         if (!shm.open(name, maxFrames, true)) return done(nullptr, "could not share audio with the plug-in's process", json());
         auto box = std::make_shared<ShmMap>(std::move(shm));
@@ -1135,16 +931,7 @@ bool runPluginHelper(int argc, const char* const* argv, int& rc, const HelperHoo
     const std::string format = argv[2];
     const fs::path dataDir = fs::u8path(argv[3]);
     Conn fd;
-#ifdef _WIN32
-    // The pipes' ends the bridge handed over; a plug-in that crashes ends this quietly, without Windows' dialog.
-    if (argc < 7 || std::strcmp(argv[4], "--pipe") != 0) return rc = 2, true;
-    fd.rd = reinterpret_cast<HANDLE>(uintptr_t(std::strtoull(argv[5], nullptr, 10)));
-    fd.wr = reinterpret_cast<HANDLE>(uintptr_t(std::strtoull(argv[6], nullptr, 10)));
-    SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX | SEM_NOOPENFILEERRORBOX);
-    CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);  // plug-ins are made on this thread, as in the app
-#else
     fd.fd = 3;
-#endif
     noSigPipe(fd);
     std::unique_ptr<Host> host = hooks.makeHost(format, dataDir);
     if (!host) {

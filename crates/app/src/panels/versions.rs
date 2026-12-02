@@ -17,8 +17,7 @@ use gpui::{
     anchored, deferred, div, point, prelude::*, px, App, Context, Entity, FontWeight, MouseButton, MouseDownEvent, SharedString,
     Subscription, Window,
 };
-use project::types::{LocalVersion, Song};
-use std::rc::Rc;
+use project::types::LocalVersion;
 
 /// What the strip over the list is asking.
 #[derive(Clone, Debug, PartialEq)]
@@ -55,10 +54,6 @@ pub fn when_at(ms: f64) -> String {
     let t = super::side::chat_clock(ms);
     if t.contains(',') { t } else { format!("Today, {t}") }
 }
-
-/// Hook for Bring Back Tracks… (built by another thread): the version's whole song, read as Preview reads it.
-/// Its menu row goes in `menu_items`, next to Restore, and calls this with the version's id.
-pub fn version_song(doc: &Doc, id: &str) -> Result<Rc<Song>, String> { logic::song_of(&doc.edit, id) }
 
 impl VersionsPanel {
     pub fn new(doc: Entity<Doc>, cx: &mut Context<Self>) -> Self {

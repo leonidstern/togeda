@@ -11,13 +11,11 @@
 #include <cstring>
 #include <fstream>
 
-#ifndef _WIN32
 #include <cerrno>
 #include <netdb.h>
 #include <sys/socket.h>
 #include <sys/time.h>
 #include <unistd.h>
-#endif
 
 #ifdef MSG_NOSIGNAL
 #define MSG_NOSIGNAL_ MSG_NOSIGNAL
@@ -81,10 +79,6 @@ bool uploadBaseOk(const std::string& url) {
 
 HttpResult plainHttp(const HttpRequest& r) {
     HttpResult res;
-#ifdef _WIN32
-    res.error = "plain HTTP isn't built on Windows";
-    return res;
-#else
     if (r.url.rfind("http://", 0) != 0) return res.error = "only http:// here", res;
     const std::string rest = r.url.substr(7);
     const size_t slash = rest.find('/');
@@ -194,7 +188,6 @@ HttpResult plainHttp(const HttpRequest& r) {
         if (cl != std::string::npos && res.body.size() < std::strtoull(lower.c_str() + cl + 17, nullptr, 10)) return cut();
     }
     return res;
-#endif
 }
 
 // ---------- the queue ----------

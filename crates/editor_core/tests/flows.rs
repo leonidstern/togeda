@@ -1,7 +1,6 @@
 //! User flows of the native editor with no window and no sound, on any machine (Linux too): what a person does
-//! through `EditDoc` and the snapshot the app hands the engine. The comparison with the old app (the TypeScript model and
-//! the same engine) is crates/project/parity/flows.mjs; these tests hold what needs no Node: the flows run, the file
-//! round-trips, and the snapshot carries what the person set.
+//! through `EditDoc` and the snapshot the app hands the engine: the flows run, the file round-trips, and the snapshot
+//! carries what the person set. (The comparison with the old app, flows.mjs, passed and was deleted with the Node CLI.)
 use editor_core::edit::EditDoc;
 use editor_core::{fixture, session};
 use project::edit::{ClipFields, Env};

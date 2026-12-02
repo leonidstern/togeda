@@ -43,6 +43,7 @@ fn at(t: &Entity<Timeline>, ti: usize, beat: f64, cx: &mut VisualTestContext) ->
 #[gpui::test]
 fn my_pointer_and_selected_time_go_out_on_the_track_under_it(cx: &mut TestAppContext) {
     let (_shell, t, cx, _dir) = open(cx);
+    t.update(cx, |t, _| t.view.x_beats = 0.0); // a view saved by another test may start further on
     let (x, y) = at(&t, 1, 2.0, cx);
     cx.simulate_event(MouseMoveEvent { position: point(px(x), px(y)), modifiers: Modifiers::default(), pressed_button: None });
     cx.run_until_parked();

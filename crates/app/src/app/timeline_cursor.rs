@@ -15,7 +15,8 @@ impl Timeline {
         let alt = m.alt;
         if self.launch_at(x, y, cx).is_some() { return C::PointingHand; }
         if self.height_words(y).is_some() { return C::ResizeUpDown; }
-        if self.in_tempo(y) || self.in_plan(y) { return C::Arrow; }
+        if self.in_picture(y) { return if x >= self.view.lanes_x() { C::PointingHand } else { C::Arrow }; }
+        if self.in_tempo(y) || self.in_notes(y) { return C::Arrow; }
         if y < RULER_H {
             if x < self.view.lanes_x() { return C::Arrow; }
             if self.in_section_strip(x, y) { return if self.pill_at(x).is_some() { C::PointingHand } else { C::Arrow }; }

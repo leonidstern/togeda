@@ -46,10 +46,8 @@ int main() {
         const auto j = nlohmann::json::parse(s.json(), nullptr, false);
         check(j.is_object() && j.size() == 3 && j["togeda.roll"] == "{}", "json() is the whole object");
     }
-#ifndef _WIN32
     check((fs::status(file).permissions() & (fs::perms::group_all | fs::perms::others_all)) == fs::perms::none,
           "only this user can read the file");
-#endif
     check(!fs::exists(dir / "app-state.json.tmp"), "no temporary file left");
     {
         std::FILE* f = std::fopen(file.string().c_str(), "wb");

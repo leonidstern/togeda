@@ -35,7 +35,7 @@ pub struct BounceOpts {
     pub dry: bool,
 }
 
-/// What `Engine.fill` reads off the Model, from the full reader (crates/snapshot/parity/gen.ts `extract`).
+/// What `Engine.fill` reads off the Model, from the full reader (as the deleted crates/snapshot/parity/gen.ts `extract` did).
 pub fn snapshot_input(s: &Song) -> SnapshotInput {
     let rate = s.rate;
     let map = s.tempo.as_ref().expect("tempo map");
@@ -167,16 +167,16 @@ pub fn bounce_song(o: &Open, s: &Song, b: &BounceOpts) -> Result<J> {
         let range = if b.from.as_deref().is_some_and(|x| !x.is_empty()) || b.to.as_deref().is_some_and(|x| !x.is_empty()) { format!(" {}-{}", bar(s, map.tick_at(from)), bar(s, map.tick_at(to))) } else { String::new() };
         let all: Vec<&Track> = s.tracks.iter().chain(s.returns.iter()).collect();
         let picked: Vec<&Track> = if b.stems { all.clone() } else if let Some(ts) = &b.tracks { ts.iter().map(|x| find_track(s, x)).collect::<Result<_>>()? } else if let Some(t) = &b.track { vec![find_track(s, t)?] } else { vec![] };
-        let stem_dir = match &b.out { Some(out) if picked.len() > 1 => resolve(out), _ => o.dir.join("Bounced Files").join(format!("{}{range} stems", o.name)) };
+        let stem_dir = match &b.out { Some(out) if picked.len() > 1 => resolve(out), _ => o.dir.join("Bounced Files").join(format!("{}{range} stems", o.out_name())) };
         let mut stem_args: Vec<String> = vec![];
         for t in &picked {
-            let file = match &b.out { Some(out) if picked.len() == 1 => resolve(out), _ => stem_dir.join(format!("{} - {}.wav", o.name, safe_name(&t.name))) };
+            let file = match &b.out { Some(out) if picked.len() == 1 => resolve(out), _ => stem_dir.join(format!("{} - {}.wav", o.out_name(), safe_name(&t.name))) };
             if let Some(d) = file.parent() { std::fs::create_dir_all(d)?; }
             stem_args.push("--stem".into());
             stem_args.push(format!("{}={}", all.iter().position(|x| x.id == t.id).unwrap(), file.display()));
         }
         let mix = if !picked.is_empty() { "-".to_string() } else {
-            resolve(&b.out.clone().unwrap_or_else(|| o.dir.join("Bounced Files").join(format!("{}{range} - mix.wav", o.name)).to_string_lossy().into())).to_string_lossy().into()
+            resolve(&b.out.clone().unwrap_or_else(|| o.dir.join("Bounced Files").join(format!("{}{range} - mix.wav", o.out_name())).to_string_lossy().into())).to_string_lossy().into()
         };
         if mix != "-" { if let Some(d) = std::path::Path::new(&mix).parent() { std::fs::create_dir_all(d)?; } }
         // Plug-ins printed, with Export's default Tail, Until Silent (ringOut, up to 10 s), unless --tail says.
@@ -216,6 +216,7 @@ pub fn bounce_song(o: &Open, s: &Song, b: &BounceOpts) -> Result<J> {
         }
         let mut notes: Vec<J> = vec![];
         if b.dry && !playing_plugins(s, None).is_empty() { notes.push(s_("plug-ins left out (--dry)")); }
+        if !picked.is_empty() && !b.heard { notes.push(s_(STEMS_FOR_MIXING)); }
         let how: Vec<(String, J)> = if pr.is_some() { vec![("plugins".into(), s_("printed (plug-in host)")), ("printed".into(), J::Arr(playing_plugins(s, None).iter().map(|x| s_(x)).collect()))] } else { vec![] };
         let tail = |mut v: Vec<(String, J)>| { v.extend(how.clone()); if !notes.is_empty() { v.push(("notes".into(), J::Arr(notes.clone()))); } J::Obj(v) };
         if named.len() == 1 {
@@ -229,4 +230,6 @@ pub fn bounce_song(o: &Open, s: &Song, b: &BounceOpts) -> Result<J> {
     if let Some(p) = &pr { let _ = std::fs::remove_dir_all(&p.scratch); }
     r
 }
+/// Stems are Export's For Mixing unless --heard: the note every such bounce carries, so nobody takes them for the mix's faders.
+pub const STEMS_FOR_MIXING: &str = "stems For Mixing: pre-fader and centered, as Export's default; --heard gives them with their faders, pan and Main's fader";
 fn s_(t: &str) -> J { J::Str(t.into()) }

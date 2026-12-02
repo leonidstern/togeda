@@ -11,8 +11,7 @@
 // - The draw sense: what each canvas drew in a sampled frame, by kind of
 //   shape, fill or line, color and where, and the words it wrote (numbers as
 //   they are, other words hidden until a bundle is made). Canvas 2D is
-//   watched by itself; a CanvasKit app hands its CanvasKit over once
-//   (watchCanvasKit). drawLines() writes it as text for the layout.
+//   watched by itself. drawLines() writes it as text for the layout.
 
 import { contrast, drawnWord, hexOf, over, parseColor, type Trace } from "./trace";
 import { behind, nameOf, ownId, pressName, regionOf } from "./browser";
@@ -149,7 +148,7 @@ type Group = { n: number; box: Box | null; ys: [number, number][] };
  */
 type Thin = { key: string; b: Box; c: Rgba | null; under?: Rgba; hid?: boolean; thin: boolean };
 type Drawn = { at: number; n: number; groups: Map<string, Group>; words: { x: number; y: number; w: string }[]; fills: { b: Box; c: Rgba }[]; thin: Thin[] };
-const drawn = new WeakMap<object, Drawn>(); // per canvas element (or a CanvasKit surface's element)
+const drawn = new WeakMap<object, Drawn>(); // per canvas element
 const canvases = new Set<WeakRef<HTMLCanvasElement>>();
 const remember = (el: HTMLCanvasElement, d: Drawn) => {
   if (!drawn.has(el)) canvases.add(new WeakRef(el));
@@ -206,7 +205,6 @@ const word = (d: Drawn, text: string, x: number, y: number) => { if (d.words.len
 
 /** Words written on a canvas that isn't on screen (a label made once, then drawn as an image), so the image's words are known where it's drawn. */
 const textOf = new WeakMap<object, { w: string; color: string }[]>();
-const imageText = new WeakMap<object, { w: string; color: string }>();
 
 // A pointer held down (a drag): no frame is sampled then, so a drag's frames stay as quick as they can.
 let held = 0;
@@ -340,126 +338,6 @@ const hexToRgb = (s: string): [number, number, number, number] | null => {
   const h = m[1].length <= 4 ? [...m[1]].map((x) => x + x).join("") : m[1];
   return [parseInt(h.slice(0, 2), 16), parseInt(h.slice(2, 4), 16), parseInt(h.slice(4, 6), 16), h.length === 8 ? parseInt(h.slice(6, 8), 16) / 255 : 1];
 };
-
-/**
- * A CanvasKit app (Skia in WebAssembly, drawing with WebGL) hands its
- * CanvasKit over once. A frame is a surface's getCanvas() to its flush();
- * about every 3 s, once the page is idle and not `busy()` (playing) or
- * dragged, the next frame drawn is sampled: each shape's kind, fill or line
- * (from the paint's setStyle), color (the paint's) and box (through the
- * canvas's matrix, in window px), and the words of images made from Canvas
- * 2D labels, or of drawText.
- */
-export function watchCanvasKit(ck: any, every = 3000, busy: () => boolean = () => false): () => void {
-  if (!ck?.Canvas?.prototype || ck.__traced) return () => {};
-  ck.__traced = true;
-  // set when the page was last idle and free; the next frame drawn after it is sampled
-  let want = false;
-  const C = ck.Canvas.prototype, S = ck.Surface?.prototype, Pt = ck.Paint?.prototype;
-  const undo: (() => void)[] = [sampler(every, busy, () => { want = true; })];
-  const patch = (proto: any, name: string, make: (orig: (...a: any[]) => any) => (...a: any[]) => any) => {
-    const orig = proto?.[name];
-    if (typeof orig !== "function") return;
-    proto[name] = make(orig);
-    undo.push(() => { proto[name] = orig; });
-  };
-  const patchK = (name: string, make: (orig: (...a: any[]) => any) => (...a: any[]) => any) => {
-    const orig = ck[name];
-    if (typeof orig !== "function") return;
-    ck[name] = make(orig);
-    undo.push(() => { ck[name] = orig; });
-  };
-  // Which element each surface draws into.
-  const elOf = new WeakMap<object, HTMLCanvasElement>(), glEl = new Map<number, HTMLCanvasElement>();
-  const asEl = (x: unknown) => (typeof x === "string" ? document.getElementById(x) : x) as HTMLCanvasElement | null;
-  patchK("GetWebGLContext", (o) => function (this: any, el: unknown, ...a: any[]) { const h = o.call(this, el, ...a); const e = asEl(el); if (e && typeof h === "number") glEl.set(h, e); return h; });
-  patchK("MakeWebGLContext", (o) => function (this: any, h: number, ...a: any[]) { const gr = o.call(this, h, ...a); const e = glEl.get(h); if (gr && e) elOf.set(gr, e); return gr; });
-  patchK("MakeOnScreenGLSurface", (o) => function (this: any, gr: object, ...a: any[]) { const s = o.call(this, gr, ...a); const e = gr && elOf.get(gr); if (s && e) elOf.set(s, e); return s; });
-  for (const name of ["MakeWebGLCanvasSurface", "MakeSWCanvasSurface", "MakeCanvasSurface"])
-    patchK(name, (o) => function (this: any, el: unknown, ...a: any[]) { const s = o.call(this, el, ...a); const e = asEl(el); if (s && e) elOf.set(s, e); return s; });
-  // Words of an image made from a Canvas 2D label.
-  patchK("MakeImageFromCanvasImageSource", (o) => function (this: any, src: object, ...a: any[]) {
-    const img = o.call(this, src, ...a);
-    const w = textOf.get(src);
-    if (img && w?.length) { imageText.set(img, w[w.length - 1]); textOf.delete(src); }
-    return img;
-  });
-  // Fill or line, kept on the paint.
-  const stroke = ck.PaintStyle?.Stroke;
-  patch(Pt, "setStyle", (o) => function (this: any, s: any) { this.__line = s === stroke || s?.value === stroke?.value; return o.call(this, s); });
-
-  let cur: { d: Drawn; el: HTMLCanvasElement | null; canvas: any } | null = null;
-  patch(S, "getCanvas", (o) => function (this: any) {
-    const c = o.call(this);
-    // a play or drag started since the idle moment: wait for the next one
-    if (!cur && want) { want = false; if (free(busy)) cur = { d: fresh(), el: elOf.get(this) ?? null, canvas: c }; }
-    return c;
-  });
-  patch(S, "flush", (o) => function (this: any, ...a: any[]) {
-    if (cur && (!cur.el || elOf.get(this) === cur.el)) { if (cur.el && cur.d.n) remember(cur.el, cur.d); cur = null; }
-    return o.call(this, ...a);
-  });
-  // clear(color): the whole canvas, the fill everything else sits on
-  patch(C, "clear", (o) => function (this: any, ...a: any[]) {
-    if (cur?.el) try { const c = a[0], r = cur.el.getBoundingClientRect(); if (c && c[3] > 0.95) seen(cur.d, "clear", [r.left, r.top, r.right, r.bottom], [c[0] * 255, c[1] * 255, c[2] * 255, c[3]], "solid"); } catch { /* never break drawing */ }
-    return o.apply(this, a);
-  });
-  /** A box in the canvas's own units, through its matrix, in window px. */
-  const place = (canvas: any, l: number, t: number, r: number, b: number): [number, number, number, number] | null => {
-    const el = cur?.el;
-    if (!el) return null;
-    const m = canvas.getTotalMatrix?.() as number[] | undefined;
-    const er = el.getBoundingClientRect(), sx = er.width / (el.width || 1), sy = er.height / (el.height || 1);
-    const tx = (x: number, y: number) => (m ? [m[0] * x + m[1] * y + m[2], m[3] * x + m[4] * y + m[5]] : [x, y]);
-    const pts = [tx(l, t), tx(r, t), tx(l, b), tx(r, b)];
-    return [er.left + Math.min(...pts.map((p) => p[0])) * sx, er.top + Math.min(...pts.map((p) => p[1])) * sy, er.left + Math.max(...pts.map((p) => p[0])) * sx, er.top + Math.max(...pts.map((p) => p[1])) * sy];
-  };
-  const color = (paint: any) => { try { const c = paint?.getColor?.(); if (!c) return "?"; return paint.getShader?.() ? "shader" : hexOf(c, 1); } catch { return "?"; } };
-  const rgba = (paint: any): Rgba | null => { try { const c = paint?.getColor?.(); return !c || paint.getShader?.() ? null : [c[0] * 255, c[1] * 255, c[2] * 255, c[3]]; } catch { return null; } };
-  const kind = (paint: any) => (paint?.__line ? "line" : "fill");
-  const shape = (name: string, what: string, boxOf: (a: any[]) => [number, number, number, number] | null, paintAt: (a: any[]) => any, solid = false) =>
-    patch(C, name, (o) => function (this: any, ...a: any[]) {
-      // a busy frame: past 2000 shapes only counted, so a sampled frame stays cheap
-      if (cur && cur.d.n >= 2000) cur.d.n++;
-      else if (cur) try {
-        const p = paintAt(a), b = boxOf(a), k = `${kind(p)} ${what} ${color(p)}`, at = b ? place(this, ...b) : null;
-        grow(cur.d, k, at);
-        if (what !== "points") seen(cur.d, k, at, rgba(p), kind(p) === "line" || what === "line" ? "line" : solid ? "solid" : what === "mesh" || what === "path" ? "shape" : "line");
-      } catch { /* never break drawing */ }
-      return o.apply(this, a);
-    });
-  const r4 = (r: ArrayLike<number>): [number, number, number, number] => [r[0], r[1], r[2], r[3]];
-  shape("drawRect", "rect", (a) => r4(a[0]), (a) => a[1], true);
-  shape("drawRRect", "rounded rect", (a) => r4(a[0]), (a) => a[1], true);
-  shape("drawDRRect", "ring", (a) => r4(a[0]), (a) => a[2]);
-  shape("drawOval", "oval", (a) => r4(a[0]), (a) => a[1]);
-  shape("drawCircle", "circle", (a) => [a[0] - a[2], a[1] - a[2], a[0] + a[2], a[1] + a[2]], (a) => a[3]);
-  shape("drawLine", "line", (a) => [Math.min(a[0], a[2]), Math.min(a[1], a[3]), Math.max(a[0], a[2]), Math.max(a[1], a[3])], (a) => a[4]);
-  shape("drawPath", "path", (a) => { const b = a[0]?.getBounds?.(); return b ? r4(b) : null; }, (a) => a[1]);
-  shape("drawVertices", "mesh", (a) => { const b = a[0]?.bounds?.(); return b ? r4(b) : null; }, (a) => a[2]);
-  shape("drawArc", "arc", (a) => r4(a[0]), (a) => a[4]);
-  shape("drawPoints", "points", () => null, (a) => a[2]);
-  // Images, and the words of the ones made from labels.
-  const image = (name: string, dst: (a: any[]) => [number, number, number, number] | null) =>
-    patch(C, name, (o) => function (this: any, ...a: any[]) {
-      if (cur) try {
-        const b = dst(a), w = imageText.get(a[0]), p = b ? place(this, ...b) : null;
-        if (w !== undefined) { grow(cur.d, `text ${w.color}`, p); if (p) word(cur.d, w.w, p[0], p[3]); seen(cur.d, `text ${w.color}`, p, hexToRgb(w.color), "text"); }
-        else grow(cur.d, "image", p);
-      } catch { /* never break drawing */ }
-      return o.apply(this, a);
-    });
-  image("drawImage", (a) => { const i = a[0]; return [a[1], a[2], a[1] + (i?.width?.() ?? 0), a[2] + (i?.height?.() ?? 0)]; });
-  image("drawImageRect", (a) => r4(a[2]));
-  image("drawImageRectOptions", (a) => r4(a[2]));
-  image("drawImageRectCubic", (a) => r4(a[2]));
-  patch(C, "drawText", (o) => function (this: any, ...a: any[]) {
-    if (cur) try { const p = place(this, a[1], a[2], a[1], a[2]); grow(cur.d, `fill text ${color(a[3])}`, null); if (p) word(cur.d, String(a[0]), p[0], p[1]); } catch { /* never break drawing */ }
-    return o.apply(this, a);
-  });
-  patch(C, "drawParagraph", (o) => function (this: any, ...a: any[]) { if (cur) grow(cur.d, "paragraph", null); return o.apply(this, a); });
-  return () => { for (const u of undo.reverse()) u(); ck.__traced = false; };
-}
 
 const px = (n: number) => Math.round(n);
 const FAINT_DRAWN = 1.5;

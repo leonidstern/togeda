@@ -706,7 +706,7 @@ impl DevicePanel {
     fn rename(&mut self, rack: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Some(t) = self.track(cx) else { return };
         let now = t.racks.iter().find(|r| r.id == rack).map(|r| r.name.clone()).unwrap_or_default();
-        let f = cx.new(|cx| { let mut f = TextField::new("Rack name", cx); f.set_text(now, cx); f });
+        let f = cx.new(|cx| { let mut f = TextField::new("Rack name", cx); f.inline(theme::T_XS, 20.0, true); f.set_text(now, cx); f.select_whole(cx); f });
         let id = rack.to_string();
         self._subs.push(cx.subscribe(&f, move |this: &mut Self, _, ev: &FieldEvent, cx| {
             match ev {
@@ -772,11 +772,11 @@ impl DevicePanel {
             let (this, u) = (this.clone(), units.clone());
             v.push(MenuItem::new(if several { "Group Selected Plug-ins" } else { "Group Plug-ins" }, move |_, cx| {
                 let _ = this.update(cx, |p, cx| { p.menu = None; p.group(u.clone(), cx) });
-            }).key("Cmd+G"));
+            }).command_key("Group Tracks"));
         }
         if in_rack {
             let (this, u) = (this.clone(), vec![unit.to_string()]);
-            v.push(MenuItem::new("Ungroup Plug-ins", move |_, cx| { let _ = this.update(cx, |p, cx| { p.menu = None; p.ungroup(u.clone(), cx) }); }).key("Cmd+Shift+G"));
+            v.push(MenuItem::new("Ungroup Plug-ins", move |_, cx| { let _ = this.update(cx, |p, cx| { p.menu = None; p.ungroup(u.clone(), cx) }); }).command_key("Ungroup Tracks"));
         }
         if let Card::Slot { key, .. } = &card {
             let (this, k) = (this.clone(), key.clone());
@@ -786,7 +786,7 @@ impl DevicePanel {
         v.push(MenuItem::Divider);
         let label = match &card { Card::Rack { name, .. } => format!("Delete {name} and Its Plug-ins"), _ if several => format!("Delete {} Plug-ins", units.len()), c => format!("Delete {}", c.name()) };
         let (this2, u) = (this.clone(), units);
-        v.push(MenuItem::new(label, move |_, cx| { let _ = this2.update(cx, |p, cx| { p.menu = None; p.delete(u.clone(), cx) }); }).key("⌫"));
+        v.push(MenuItem::new(label, move |_, cx| { let _ = this2.update(cx, |p, cx| { p.menu = None; p.delete(u.clone(), cx) }); }).command_key("Delete"));
         // Add Comment… and Ask Agent… on this plug-in (anchor piece `fx`; a rack is a plug-in group, named as is).
         {
             let doc = self.doc.clone();

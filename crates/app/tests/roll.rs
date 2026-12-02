@@ -6,7 +6,7 @@ use gpui_timeline::roll::{clip_data, ops};
 use gpui_timeline::{fixture, session};
 use project::edit::Env;
 use project::types::Note;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 fn open(root: &Path, name: &str) -> (EditDoc, fixture::Fixture) {
     let f = fixture::make_project(root, name).unwrap();
@@ -145,42 +145,3 @@ fn saves_and_reloads_the_notes() {
     assert_eq!(op.tl.tracks.iter().flat_map(|t| &t.clips).find(|c| c.id == clip).unwrap().notes.len(), 8);
 }
 
-fn dump_bin() -> Option<PathBuf> {
-    let p = std::env::var_os("TOGEDA_DUMP").map(PathBuf::from).unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/release/dump"));
-    p.exists().then_some(p)
-}
-
-#[test]
-fn the_typescript_reader_agrees_with_the_saved_notes() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let ready = std::process::Command::new("node").arg("--version").output().is_ok() && root.join("web/node_modules/loro-crdt").exists();
-    let Some(dump) = dump_bin().filter(|_| ready) else {
-        eprintln!("SKIPPED: needs node, `pnpm install` at the repo root and crates/project's `dump` (TOGEDA_DUMP)");
-        return;
-    };
-    let tmp = tempfile::tempdir().unwrap();
-    let (mut d, f) = open(tmp.path(), "Roll Parity");
-    let clip = clip_id(&d, "Riff 1");
-    write(&mut d, "Add Note", &clip, vec![new_note(61, 3840.0, 240.0)], vec![]).unwrap();
-    let mut n = notes(&d, &clip)[2].clone();
-    (n.t, n.d, n.v, n.c) = (n.t + 240.0, 1200.0, 40, Some(0.5));
-    write(&mut d, "Edit Note", &clip, vec![n], vec![]).unwrap();
-    let gone = notes(&d, &clip)[5].id.clone();
-    write(&mut d, "Delete Note", &clip, vec![], vec![gone]).unwrap();
-    write(&mut d, "Add Note", &clip, vec![new_note(70, 100.0, 50.0)], vec![]).unwrap();
-    d.undo(); // the last add goes
-    d.save().unwrap();
-
-    let out = std::process::Command::new("node")
-        .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/roll_parity.mjs"))
-        .arg(&f.togeda)
-        .arg("Riff 1")
-        .env("TOGEDA_DUMP", dump)
-        .output()
-        .unwrap();
-    let text = String::from_utf8_lossy(&out.stdout).to_string();
-    assert!(out.status.success(), "TS reader and Rust reader differ:\n{text}\n{}", String::from_utf8_lossy(&out.stderr));
-    let ts: Vec<(String, i64, f64, f64, i64, Option<f64>)> = serde_json::from_str(text.lines().last().unwrap()).unwrap();
-    assert_eq!(ts, brief(&notes(&d, &clip)), "the TS model reads the notes the roll wrote");
-    assert_eq!(ts.len(), 8, "8 + added - deleted");
-}

@@ -2,8 +2,7 @@
 # Togeda's heavy tests on your own computer instead of GitHub Actions (Leo
 # 2026-10-29): the native app's workflow scripts, the browser end-to-end tests
 # of what still runs in a browser or on the services (sharing, reviews, albums,
-# sync, the waitlist; with the Togeda app closed, presets through the headless
-# plug-in host), the agents' command line and the native engine's tests. The
+# sync, the waitlist) and the native engine's tests. The
 # web editor's own tests and the 43 browser scenarios were removed with the
 # move to the native app (2026-12-02): the editor is tested in crates/app.
 # Builds what it needs, starts its own services, stops them at
@@ -13,7 +12,7 @@
 #
 #   web/scripts/local-tests.sh                 everything, about 20 to 25 min
 #   web/scripts/local-tests.sh --e2e           only the browser tests
-#   E2E_ONLY="review-e2e presets-e2e" web/scripts/local-tests.sh --e2e   only those
+#   E2E_ONLY="review-e2e album-e2e" web/scripts/local-tests.sh --e2e   only those
 #   web/scripts/local-tests.sh --native        only the native app's workflow scripts (crates/app/scenarios, about 1 min
 #                                              after the build; part of every full run, before the browser tests)
 #   web/scripts/local-tests.sh --perf          only the performance numbers, about 10 min
@@ -35,9 +34,6 @@ if ! command -v node >/dev/null && [ -s "${NVM_DIR:-$HOME/.nvm}/nvm.sh" ]; then 
 export PATH
 
 set -eo pipefail
-# The tests' togeda commands don't start a serve of their own settings that would outlive them (and take the
-# person's commands for 30 minutes): headless-speed-test checks that in a HOME of its own.
-export TOGEDA_AUTOSERVE=0
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 WEB="$ROOT/web"
 MODE=all
@@ -204,11 +200,6 @@ done
 EDGE=8787
 while up "$EDGE"; do EDGE=$((EDGE + 1)); done
 export MEDIA_PORT="$EDGE"
-# Pages look for Togeda Bridge on 47800 only: with the Togeda Bridge app open
-# there, the Bridge's browser tests are
-# skipped (they never use your app).
-BRIDGE_FREE=1
-up 47800 && BRIDGE_FREE=0
 
 # Postgres, and a database of its own.
 if ! pg_isready -q -h localhost 2>/dev/null; then
@@ -233,17 +224,6 @@ cd "$ROOT"
 say "engine tools (daw-media)"
 cmake -S native -DTOGEDA_ENGINE_ONLY=ON -B build -G Ninja -DCMAKE_BUILD_TYPE=Release >>"$LOG" 2>&1
 cmake --build build --target daw-media >>"$LOG" 2>&1
-BRIDGE_BIN=""
-if [ "$BRIDGE_FREE" = 0 ]; then
-  say "headless Togeda Bridge: skipped, port 47800 is in use (the Togeda Bridge app?): quit it to run the Bridge tests"
-elif say "headless Togeda Bridge (its test plug-ins)" && cmake -S native -B build-bridge -G Ninja -DCMAKE_BUILD_TYPE=Release >>"$LOG" 2>&1 && cmake --build build-bridge --target daw-bridge-headless >>"$LOG" 2>&1; then
-  BRIDGE_BIN="$ROOT/build-bridge/daw-bridge-headless"
-else say "  the Bridge didn't build: its tests are skipped (see run.log)"; fi
-# togeda-render: the headless command line's bounce and analysis (scripts/headless-e2e.mjs).
-HEADLESS_OK=0
-if say "togeda-render (agents' headless bounce)" && cmake -S native -B build-bridge -G Ninja -DCMAKE_BUILD_TYPE=Release >>"$LOG" 2>&1 && cmake --build build-bridge --target togeda-render daw-bridge-headless >>"$LOG" 2>&1; then
-  HEADLESS_OK=1
-else say "  togeda-render didn't build: the headless test is skipped (see run.log)"; fi
 say "services (api, relay, media-jobs)"
 (cd services && cargo build --locked -p relay -p api -p media-jobs >>"$LOG" 2>&1)
 say "web app"
@@ -287,7 +267,7 @@ E2E_RESULTS=()
 E2E_SKIPPED=""
 run_e2e() { # name, then env assignments
   local name="$1"; shift
-  # E2E_ONLY="review-e2e presets-e2e": only the browser tests named (a change that touches a few).
+  # E2E_ONLY="review-e2e album-e2e": only the browser tests named (a change that touches a few).
   if [ -n "${E2E_ONLY:-}" ] && [[ " $E2E_ONLY " != *" $name "* ]]; then return 0; fi
   local t=$(date +%s)
   # In a process group of its own: what a test leaves behind (wrangler's
@@ -296,7 +276,7 @@ run_e2e() { # name, then env assignments
   TEST_PID=$pid
   if wait "$pid"; then r=Pass; else r=Fail; fi
   kill -- "-$pid" 2>/dev/null || true
-  # Until they're gone: a Bridge still closing holds 47800, which the next test's needs.
+  # Until they're gone: the next test's ports are free.
   for _ in $(seq 50); do kill -0 -- "-$pid" 2>/dev/null || break; sleep 0.2; done
   kill -9 -- "-$pid" 2>/dev/null || true
   TEST_PID=""
@@ -307,89 +287,23 @@ run_e2e() { # name, then env assignments
 if [ "$MODE" = all ] || [ "$MODE" = e2e ]; then
   step "Browser tests"
   R="RELAY_BIN=$S/relay"; M="MEDIA_JOBS_BIN=$S/media-jobs"; D="DAW_MEDIA=$ROOT/build/daw-media"
+  run_e2e update-e2e # the update bar on the listen view; the relay and api are stood in for
   run_e2e waitlist-e2e "API_BIN=$S/api"
-  run_e2e share-picture-e2e "$R" "$M" "$D"
-  run_e2e voice-e2e "$R" "$M"
   run_e2e jam-e2e "$M" "$D"
-  run_e2e collab-e2e
-  run_e2e qol-together-e2e
-  run_e2e tracks-copy-e2e
   run_e2e share-links-e2e "API_BIN=$S/api" "EDGE_PORT=$EDGE"
   # Reviews and albums: each starts its own media edge on $EDGE; the api writes covers through it.
   api_up "MEDIA_EDGE_URL=http://localhost:$EDGE" || true
-  run_e2e review-e2e "$R" "$M" "$D" "MEDIA_PORT=$EDGE"
-  run_e2e album-e2e "$R" "$M" "$D" "MEDIA_PORT=$EDGE"
-  run_e2e local-review-e2e "$M" "$D" "MEDIA_PORT=$EDGE"
+  run_e2e review-e2e "$M" "$D" "MEDIA_PORT=$EDGE"
+  run_e2e album-e2e "$M" "$D" "MEDIA_PORT=$EDGE"
   api_up || true
-  run_e2e solo-sync-e2e
-  run_e2e offline-history-e2e
-  run_e2e share-copy-e2e
-  # Presets through the headless plug-in host (built above unless the app holds 47800).
-  if [ -n "$BRIDGE_BIN" ]; then
-    B="BRIDGE_BIN=$BRIDGE_BIN"
-    # The project keeps each plug-in's settings in storage: the api with the media edge for
-    # this one, then as before. Last, since share-links starts its own edge on $EDGE.
-    edge_up
-    api_up "MEDIA_EDGE_URL=http://localhost:$EDGE" || true
-    run_e2e presets-e2e "$R" "$B"
-    api_up || true
-  else
-    E2E_SKIPPED="the presets test (port 47800 is in use or the Bridge didn't build)"
-  fi
-fi
-
-# ---------- Agents' headless command line (scripts/headless/, docs/dev/agents.md) ----------
-
-if [ "$MODE" = all ] || [ "$MODE" = e2e ]; then
-  if [ "$HEADLESS_OK" = 1 ]; then
-    step "Headless (agents)"
-    run_e2e headless-e2e
-    run_e2e groove-bench  # togeda music's drum groove on songs with a known answer
-    run_e2e tempo-bench   # the tempo finder on made-up takes (slips, swing, a change, drift) and ~/.togeda/tempo-takes.json
-    run_e2e hits-bench    # hits and drum names on made-up drums (ghosts, a chord, soft hats, toms) and ~/.togeda/hits-takes.json
-    run_e2e melody-bench  # togeda music's top line and motifs on tunes with a known answer
-    run_e2e hearing-bench # the measures that follow the ear (roughness in asper, tilt and bumps, loudness heard, consonance from notes) on sounds with a known answer
-    run_e2e techno-bench  # repetitive electronic music: changes on the phrase lines, breakdown, build and drop, the low end's timing, club level and very low bass
-    run_e2e vibe-bench    # the vibe read (space, character, tempo, layers, texture, harmony, words) on songs with a known answer
-    run_e2e ear-bench     # togeda listen's transitions, monotony and onsets on a song with a known form
-    run_e2e section-bench # section cuts found from the sound alone, on songs with known sections
-  else
-    E2E_SKIPPED="${E2E_SKIPPED:+$E2E_SKIPPED; }the headless test (togeda-render didn't build)"
-  fi
-  # MIDI torture (Leo 2026-11-28): random edits by the thousand, merges, aliases, big clips, .mid fuzz, 16 agents
-  # writing one project at once; no browser or server (about 40 s).
-  run_e2e midi-torture-test
-  # CLI gaps (Leo 2026-11-29): route, group, VCA, mix groups, tempo map, Insert/Delete Time, conform; commit where
-  # togeda-render and the plug-in host are built (about 10 s).
-  run_e2e cli-gaps-test
-  # Headless speed recs 1-4 (Leo 2026-11-29): serve starting by itself, the warm-up, the Omnisphere host queue,
-  # music --bars, in a HOME of its own (about 20 s).
-  run_e2e headless-speed-test
-  # Agent guardrails (Leo 2026-11-30, recs 1-6): serve's key, a run asked from a comment kept to its project,
-  # links and lasting steps on the person's word, comments as data (about 60 s).
-  run_e2e agent-guard-test
-  # Comments on pieces for agents (Leo 2026-11-29, comment menu recs 1-4): notes, plug-ins, the version heard,
-  # an asked agent's thread on its commits (about 5 s).
-  run_e2e comment-pieces-test
-  # Loops from recordings (Leo 2026-11-29): a made-up jam's bars and seams, a picked loop bounced and its seams
-  # checked (never played), copy keeping warp, sounds hearing a loop's tempo over its name (about 6 s).
-  [ "$HEADLESS_OK" = 1 ] && run_e2e loop-test
-  # Sample cutting for agents (Leo 2026-11-30): split --hits/--every/--at, hits, trim and slip, heal, cut, normalize,
-  # reverse, consolidate where togeda-render is built (about 8 s, silent).
-  run_e2e cutting-test
-  run_e2e sampler-test
-  run_e2e drum-sort-test
-  # Sound groups (Leo 2026-11-30, "do recs" 1, 2, 4): score groups, tidy, kit --tracks/--pad/--update (kit parts
-  # where togeda-render is built; about 15 s, silent).
-  run_e2e sound-groups-test
-  # Sound options (Leo 2026-11-30, "do recs" 1-6): `offer` on a clip and a kit's pad, matched levels, keep, replace,
-  # clear, refusals (about 10 s, silent).
-  run_e2e sound-offers-test
-  # Render torture: extreme MIDI projects bounced through togeda-render, each WAV checked (about 20 s).
-  [ "$HEADLESS_OK" = 1 ] && run_e2e render-torture-test
-  [ "$HEADLESS_OK" = 1 ] && run_e2e sound-map-test   # kept Omnisphere chains read as new copies do (Mac with Omnisphere, about 1 min)
-  # Plug-in torture: real AUs (Apple's, plus free ones if installed) through the headless host (about 1 min).
-  [ "$HEADLESS_OK" = 1 ] && run_e2e plugin-torture-test
+  # The api's and relay's rules as the native app meets them (people and roles, voice notes, versions, presets,
+  # Stop Sharing): crates/sync/tests/stack.rs, against this stack.
+  t=$(date +%s); r=Pass
+  (cd "$ROOT" && TOGEDA_STACK_API=http://localhost:8081 TOGEDA_STACK_RELAY="ws://localhost:$RELAY/v1" DATABASE_URL="$DATABASE_URL" \
+    cargo test -q -p togeda-sync --test stack) >"$OUT/e2e/stack.log" 2>&1 || r=Fail
+  line="$r    stack ($(( $(date +%s) - t )) s)"
+  [ "$r" = Fail ] && line="$line: $(grep -m1 -E 'panicked|error' "$OUT/e2e/stack.log" | cut -c1-140)"
+  E2E_RESULTS+=("$line"); say "  $line"
 fi
 
 # ---------- The native engine's local tests (native/tests, docs/dev/bridge.md "Local engine tests") ----------

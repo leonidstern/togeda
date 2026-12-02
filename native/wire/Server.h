@@ -19,13 +19,8 @@
 namespace bridge {
 
 // A socket: Winsock's SOCKET or a POSIX descriptor.
-#ifdef _WIN32
-using Sock = std::uintptr_t;
-constexpr Sock kNoSocket = ~Sock(0);
-#else
 using Sock = int;
 constexpr Sock kNoSocket = -1;
-#endif
 
 class Connection {
 public:
@@ -38,6 +33,9 @@ public:
     virtual size_t queued() const = 0;
     int id = 0;
     std::string origin;
+    // The editor in the engine's own process (togeda_engine.h's connections), not a socket: let in as the window
+    // without the pairing's handshake.
+    bool local = false;
 };
 
 struct ServerHandlers {

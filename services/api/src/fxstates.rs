@@ -15,25 +15,13 @@ use sha2::{Digest, Sha256};
 
 use common::store::fx_path;
 
-use crate::blobs::ApiError;
+use crate::blobs::{check_hash, ApiError};
 use crate::AppState;
 
 /// Settings larger than this stay out of the project (the page says so).
 pub const MAX_BYTES: usize = 4 << 20;
 
 type Result<T> = std::result::Result<T, ApiError>;
-
-fn check_hash(hash: &str) -> Result<()> {
-    let ok = hash.len() == 64
-        && hash
-            .bytes()
-            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b));
-    if ok {
-        Ok(())
-    } else {
-        Err(ApiError(StatusCode::BAD_REQUEST, "bad hash"))
-    }
-}
 
 pub async fn put(
     State(state): State<AppState>,

@@ -112,6 +112,7 @@ pub(super) fn make_project(p: ProjectIn, window: &mut Window, cx: &mut App) -> E
             lane_drag: None,
             curve_click: None,
             reorder: None,
+            track_anchor: None,
             ins_drag: None,
             ins_over: None,
             take_edit: None,
@@ -161,7 +162,7 @@ pub(super) fn make_project(p: ProjectIn, window: &mut Window, cx: &mut App) -> E
             overview_on: crate::prefs::get_bool("overview").unwrap_or(true),
             ov_drag: None,
             ov_held: None,
-            ov_strip: Default::default(), tempo_choice: crate::prefs::get_bool("tempoTrack"), tempo_sel: None, tempo_drag: None, tempo_hover: None, plan: Default::default(),
+            ov_strip: Default::default(), tempo_choice: crate::prefs::get_bool("tempoTrack"), tempo_sel: None, tempo_drag: None, tempo_hover: None, notes: Default::default(), film: Default::default(), dpr: 2.0, pic_win: Default::default(),
             lanes,
             open_in_session: false,
         }

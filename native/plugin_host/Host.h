@@ -277,10 +277,23 @@ inline std::shared_ptr<Host::Started> startPlugin(Plugin& p, const Host::Start& 
     auto out = std::make_shared<Host::Started>();
     if (!s.state.empty() && !p.setState(s.state)) out->stateOk = false;  // default settings; the page is told
     out->params = p.params();
+    // Some plug-ins (AUPitch) move a value when another one is set after it, so a value that didn't land
+    // is set again once all are in, up to two more rounds.
+    std::vector<std::pair<int, float>> wanted;
     for (const auto& [id, v] : s.values) {
         if (id.empty()) continue;
         for (const auto& pi : out->params)
-            if (pi.id == id) { p.setParam(pi.index, v < 0 ? 0.0f : v > 1 ? 1.0f : v); break; }
+            if (pi.id == id) { wanted.push_back({pi.index, v < 0 ? 0.0f : v > 1 ? 1.0f : v}); break; }
+    }
+    for (const auto& [index, v] : wanted) p.setParam(index, v);
+    for (int round = 0; round < 2; ++round) {
+        bool again = false;
+        for (const auto& [index, v] : wanted) {
+            float now = 0;
+            std::string text;
+            if (p.paramValue(index, now, text) && std::fabs(now - v) > 1e-4f) { p.setParam(index, v); again = true; }
+        }
+        if (!again) break;
     }
     return out;
 }

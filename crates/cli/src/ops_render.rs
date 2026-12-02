@@ -272,7 +272,7 @@ fn export(o: &mut Open, a: &Args) -> Result<Out> {
         let wav = o.dir.join("Bounced Files").join(".render").join("for-m4a.wav");
         let (from, to) = range_of(a);
         let r = bounce(o, &BounceOpts { out: Some(wav.to_string_lossy().into()), tail: 0.0, tail_given: false, from: from.filter(|x| !x.is_empty()), to: to.filter(|x| !x.is_empty()), ..Default::default() })?;
-        let out = match a.pos.first() { Some(p) => resolve(p), None => o.dir.join("Bounced Files").join(format!("{} - mix.m4a", o.name)) };
+        let out = match a.pos.first() { Some(p) => resolve(p), None => o.dir.join("Bounced Files").join(format!("{} - mix.m4a", o.out_name())) };
         let st = std::process::Command::new("/usr/bin/afconvert").args(["-f", "m4af", "-d", "aac", "-b", "256000"]).arg(&wav).arg(&out).status()?;
         if !st.success() { bail!("Command failed: /usr/bin/afconvert"); }
         let _ = std::fs::remove_file(&wav);
@@ -302,7 +302,7 @@ pub const OPS_RENDER: &[Op] = &[
     Op { name: "export", usage: "export <project> --m4a | --dawproject [<out>] [--from <bar>] [--to <bar>]",
         help: "the mix as M4A (AAC 256 kbps, for listening; the Mac's own encoder) or the project as a .dawproject (its audio inside, 24-bit), as the app's Export", write: false, run: export },
     Op { name: "bounce", usage: "bounce <project> [<out>] [--from <bar>] [--to <bar>] [--track <track> | --stems] [--heard] [--tail s] [--dry]",
-        help: "the mix (or a track's stem, or every track's) as 24-bit WAV in Bounced Files/, with LUFS and true peak; a range with --from/--to", write: false, run: bounce_op },
+        help: "the mix (or a track's stem, or every track's) as 24-bit WAV in Bounced Files/, with LUFS and true peak; a range with --from/--to. Stems are For Mixing (pre-fader, centered) unless --heard (faders, pan, Main's fader), as Export; an alternative's files are named \"<project> (<alternative>)\"", write: false, run: bounce_op },
 ];
 
 /// togeda.ts `warmUp`: the chains printed into the print cache over a plain bounce's range, so the next bounce is quick.

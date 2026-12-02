@@ -27,6 +27,11 @@ pub enum Breaks {
     Lines,
 }
 
+/// Tab or Shift+Tab in a field that hands Tab to its owner (`tab_out`): what was typed, and whether it was back.
+/// Renaming a track, Tab keeps the name and opens the next track's (Logic).
+#[derive(Clone, Debug, PartialEq)]
+pub struct TabOut { pub text: String, pub back: bool }
+
 /// Emitted instead of inserting when a `Breaks::Lines` field gets text with line breaks (already `\n` only).
 #[derive(Clone, Debug, PartialEq)]
 pub struct PastedLines(pub String);
@@ -51,8 +56,22 @@ actions!(
         Cancel,
         Undo,
         Redo,
+        WordLeft,
+        WordRight,
+        SelectWordLeft,
+        SelectWordRight,
+        SelectHome,
+        SelectEnd,
+        DeleteWordLeft,
+        DeleteWordRight,
+        DeleteToStart,
     ]
 );
+
+/// How a field typed in place of words looks: their size and weight, the box just around them (a track's name in its
+/// header, a section's in its pill), not the 28 px well of a form.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Inline { pub text: f32, pub h: f32, pub medium: bool }
 
 pub struct TextField {
     focus_handle: FocusHandle,
@@ -65,6 +84,17 @@ pub struct TextField {
     pub bare: bool,
     /// What a paste does with line breaks.
     pub breaks: Breaks,
+    /// Typed in place of the words it renames (None: the form's well).
+    pub inline: Option<Inline>,
+    /// A number: tabular digits, so typed digits don't shift the ones beside them.
+    pub digits: bool,
+    /// Where its words are kept when the sheet closes unsent (Esc, Cancel): the next one starts with them.
+    draft: Option<&'static str>,
+    /// Tab and Shift+Tab go to the owner as `TabOut` instead of moving the focus.
+    pub tab_out: bool,
+    /// Why what is typed was refused (the line under the field says it): a red edge, and VoiceOver reads it.
+    /// The next edit clears it.
+    pub error: Option<SharedString>,
     /// Read-only: the text can be selected and copied, never changed (a commenter's Notes).
     pub locked: bool,
     /// Earlier texts (and where the selection was) for Undo, and the ones Undo stepped back from for Redo.
@@ -108,6 +138,39 @@ impl TextField {
         self.select_to(self.content.len(), window, cx)
     }
 
+    // The Mac's text keys: Option moves by words, Cmd to the ends, Shift with either selects, and the deletes take
+    // the same steps.
+    fn word_left(&mut self, _: &WordLeft, window: &mut Window, cx: &mut Context<Self>) {
+        let to = if self.selected_range.is_empty() { word_before(&self.content, self.cursor_offset()) } else { self.selected_range.start };
+        self.move_to(to, window, cx);
+    }
+    fn word_right(&mut self, _: &WordRight, window: &mut Window, cx: &mut Context<Self>) {
+        let to = if self.selected_range.is_empty() { word_after(&self.content, self.cursor_offset()) } else { self.selected_range.end };
+        self.move_to(to, window, cx);
+    }
+    fn select_word_left(&mut self, _: &SelectWordLeft, window: &mut Window, cx: &mut Context<Self>) {
+        self.select_to(word_before(&self.content, self.cursor_offset()), window, cx);
+    }
+    fn select_word_right(&mut self, _: &SelectWordRight, window: &mut Window, cx: &mut Context<Self>) {
+        self.select_to(word_after(&self.content, self.cursor_offset()), window, cx);
+    }
+    fn select_home(&mut self, _: &SelectHome, window: &mut Window, cx: &mut Context<Self>) { self.select_to(0, window, cx) }
+    fn select_end(&mut self, _: &SelectEnd, window: &mut Window, cx: &mut Context<Self>) { self.select_to(self.content.len(), window, cx) }
+    fn delete_to(&mut self, to: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if self.selected_range.is_empty() {
+            if to == self.cursor_offset() { return window.play_system_bell(); }
+            self.select_to(to, window, cx);
+        }
+        self.replace_text_in_range(None, "", window, cx)
+    }
+    fn delete_word_left(&mut self, _: &DeleteWordLeft, window: &mut Window, cx: &mut Context<Self>) {
+        self.delete_to(word_before(&self.content, self.cursor_offset()), window, cx)
+    }
+    fn delete_word_right(&mut self, _: &DeleteWordRight, window: &mut Window, cx: &mut Context<Self>) {
+        self.delete_to(word_after(&self.content, self.cursor_offset()), window, cx)
+    }
+    fn delete_to_start(&mut self, _: &DeleteToStart, window: &mut Window, cx: &mut Context<Self>) { self.delete_to(0, window, cx) }
+
     fn home(&mut self, _: &Home, window: &mut Window, cx: &mut Context<Self>) {
         self.move_to(0, window, cx);
     }
@@ -149,8 +212,20 @@ impl TextField {
         self.is_selecting = true;
         window.request_virtual_keyboard();
 
-        if event.modifiers.shift {
-            self.select_to(self.index_for_mouse_position(event.position), window, cx);
+        let at = self.index_for_mouse_position(event.position);
+        if event.click_count >= 3 {
+            // Triple-click: the whole text (one line), as on a Mac.
+            self.is_selecting = false;
+            self.move_to(0, window, cx);
+            self.select_to(self.content.len(), window, cx);
+        } else if event.click_count == 2 {
+            // Double-click: the word under the pointer.
+            self.is_selecting = false;
+            let w = word_at(&self.content, at);
+            self.move_to(w.start, window, cx);
+            self.select_to(w.end, window, cx);
+        } else if event.modifiers.shift {
+            self.select_to(at, window, cx);
         } else {
             self.move_to(self.index_for_mouse_position(event.position), window, cx)
         }
@@ -202,6 +277,8 @@ impl TextField {
         self.selection_reversed = false;
         self.marked_range = None;
         window.notify_text_input_changed(&self.focus_handle);
+        self.keep();
+        self.error = None;
         cx.emit(FieldEvent::Changed(self.content.to_string()));
         cx.notify();
     }
@@ -422,6 +499,8 @@ impl EntityInputHandler for TextField {
         self.selection_reversed = false;
         self.marked_range.take();
         window.notify_text_input_changed(&self.focus_handle);
+        self.keep();
+        self.error = None;
         cx.emit(FieldEvent::Changed(self.content.to_string()));
         cx.notify();
     }
@@ -707,6 +786,11 @@ impl TextField {
             lead_icon: None,
             bare: false,
             breaks: Breaks::Flatten,
+            inline: None,
+            digits: false,
+            draft: None,
+            error: None,
+            tab_out: false,
             locked: false,
             undo: vec![],
             redo: vec![],
@@ -718,7 +802,24 @@ impl TextField {
             is_selecting: false,
         }
     }
+    /// Keeps what is typed under `key` while it isn't sent, and starts with what was kept there (Feedback's words,
+    /// Share's address): Esc or Cancel never throws typing away. The owner calls `forget_draft` once it is sent.
+    pub fn keep_draft(&mut self, key: &'static str, cx: &mut Context<Self>) -> String {
+        let kept = DRAFTS.with(|d| d.borrow().get(key).cloned()).unwrap_or_default();
+        if !kept.is_empty() { self.set_text(kept.clone(), cx); self.select_whole(cx); }
+        self.draft = Some(key);
+        kept
+    }
+    /// Marks the field refused (the owner shows `line` under it), or clears the mark.
+    pub fn set_error(&mut self, line: Option<String>, cx: &mut Context<Self>) { self.error = line.map(Into::into); cx.notify(); }
+    fn keep(&self) {
+        if let Some(k) = self.draft { DRAFTS.with(|d| { d.borrow_mut().insert(k, self.content.to_string()); }); }
+    }
+    /// A field for a number (a time, dB, BPM): tabular digits and no placeholder.
+    pub fn number(cx: &mut Context<Self>) -> Self { let mut t = Self::new("", cx); t.digits = true; t }
     pub fn text(&self) -> &str { &self.content }
+    /// Names an empty-placeholder field for VoiceOver by its row's label (`sheet::field_row_to`).
+    pub fn placeholder_or(&mut self, label: &str) { if self.placeholder.is_empty() { self.placeholder = label.to_string().into(); } }
     /// The caret's byte offset, and where it goes (a line of the Notes taking the caret after Return or Backspace).
     pub fn caret(&self) -> usize { self.cursor_offset() }
     pub fn set_caret(&mut self, at: usize, cx: &mut Context<Self>) {
@@ -735,28 +836,64 @@ impl TextField {
     pub fn selection(&self) -> Range<usize> { self.selected_range.clone() }
     pub fn set_text(&mut self, s: impl Into<SharedString>, cx: &mut Context<Self>) {
         self.content = s.into();
+        self.keep();
         self.undo.clear();
         self.redo.clear();
         let n = self.content.len();
         self.selected_range = n..n;
         cx.notify();
     }
+    /// Typed in place of words `text` px big on a line `h` px tall (Medium like a track's name, or Regular).
+    pub fn inline(&mut self, text: f32, h: f32, medium: bool) { self.inline = Some(Inline { text, h, medium }); }
     /// The whole text selected, so the first key typed replaces it (a name opened for renaming).
     pub fn select_whole(&mut self, cx: &mut Context<Self>) {
         self.selected_range = 0..self.content.len();
         self.selection_reversed = false;
         cx.notify();
     }
+    // While an input method composes (Japanese, Chinese, accents held), Return and Esc are its own: they never reach
+    // the field's keys then, and if one does it does nothing.
+    fn tab(&mut self, back: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if self.marked_range.is_some() { return; }
+        if self.tab_out { cx.emit(TabOut { text: self.content.to_string(), back }) } else { super::focus::go(back, window, cx) }
+    }
     fn submit(&mut self, _: &Submit, _: &mut Window, cx: &mut Context<Self>) {
+        if self.marked_range.is_some() { return; }
         cx.emit(FieldEvent::Submit(self.content.to_string()));
     }
     fn cancel(&mut self, _: &Cancel, _: &mut Window, cx: &mut Context<Self>) {
+        if self.marked_range.is_some() { return; }
         cx.emit(FieldEvent::Cancel);
     }
 }
 
+thread_local! {
+    static DRAFTS: std::cell::RefCell<std::collections::HashMap<&'static str, String>> = Default::default();
+}
+/// The kept words under `key` were sent: the next field starts empty.
+pub fn forget_draft(key: &'static str) { DRAFTS.with(|d| { d.borrow_mut().remove(key); }); }
+
+/// Where Option+← lands: the start of the word before `at` (or of the word `at` is inside).
+pub fn word_before(s: &str, at: usize) -> usize {
+    s.split_word_bound_indices().filter(|(i, w)| *i < at && w.chars().any(char::is_alphanumeric)).map(|(i, _)| i).last().unwrap_or(0)
+}
+/// Where Option+→ lands: the end of the word after `at` (or of the word `at` is inside).
+pub fn word_after(s: &str, at: usize) -> usize {
+    s.split_word_bound_indices().find(|(i, w)| i + w.len() > at && w.chars().any(char::is_alphanumeric)).map_or(s.len(), |(i, w)| i + w.len())
+}
+/// What a double-click at `at` selects: the word there (or the run of spaces or the mark).
+pub fn word_at(s: &str, at: usize) -> Range<usize> {
+    let mut last = 0..0;
+    for (i, w) in s.split_word_bound_indices() {
+        last = i..i + w.len();
+        if at < i + w.len() { break; }
+    }
+    last
+}
+
 impl EventEmitter<FieldEvent> for TextField {}
 impl EventEmitter<PastedLines> for TextField {}
+impl EventEmitter<TabOut> for TextField {}
 
 /// The field's keys; call once when the app starts.
 pub fn bind_keys(cx: &mut App) {
@@ -782,6 +919,25 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("ctrl-shift-z", Redo, k),
         KeyBinding::new("home", Home, k),
         KeyBinding::new("end", End, k),
+        KeyBinding::new("cmd-left", Home, k),
+        KeyBinding::new("cmd-right", End, k),
+        KeyBinding::new("shift-home", SelectHome, k),
+        KeyBinding::new("shift-end", SelectEnd, k),
+        KeyBinding::new("cmd-shift-left", SelectHome, k),
+        KeyBinding::new("cmd-shift-right", SelectEnd, k),
+        KeyBinding::new("alt-left", WordLeft, k),
+        KeyBinding::new("alt-right", WordRight, k),
+        KeyBinding::new("alt-shift-left", SelectWordLeft, k),
+        KeyBinding::new("alt-shift-right", SelectWordRight, k),
+        KeyBinding::new("ctrl-left", WordLeft, k),
+        KeyBinding::new("ctrl-right", WordRight, k),
+        KeyBinding::new("ctrl-shift-left", SelectWordLeft, k),
+        KeyBinding::new("ctrl-shift-right", SelectWordRight, k),
+        KeyBinding::new("alt-backspace", DeleteWordLeft, k),
+        KeyBinding::new("ctrl-backspace", DeleteWordLeft, k),
+        KeyBinding::new("alt-delete", DeleteWordRight, k),
+        KeyBinding::new("cmd-backspace", DeleteToStart, k),
+        KeyBinding::new("shift-backspace", Backspace, k),
         KeyBinding::new("enter", Submit, k),
         KeyBinding::new("escape", Cancel, k),
         KeyBinding::new("ctrl-cmd-space", ShowCharacterPalette, k),
@@ -797,10 +953,14 @@ impl Render for TextField {
             .role(gpui::Role::TextInput)
             .aria_label(self.placeholder.clone())
             .aria_value(self.content.clone())
+            .when_some(self.error.clone(), |d, e| d.aria_description(e))
             .flex()
             .items_center()
             .key_context("TextField")
-            .track_focus(&self.focus_handle(cx))
+            // Fields are always Tab stops (as on every Mac app); Tab and Shift+Tab go to the next and the one before.
+            .track_focus(&self.focus_handle(cx).tab_stop(true))
+            .on_action(cx.listener(|f, _: &super::focus::FocusNext, w, cx| f.tab(false, w, cx)))
+            .on_action(cx.listener(|f, _: &super::focus::FocusPrev, w, cx| f.tab(true, w, cx)))
             .cursor(CursorStyle::IBeam)
             .on_action(cx.listener(Self::backspace))
             .on_action(cx.listener(Self::delete))
@@ -810,6 +970,15 @@ impl Render for TextField {
             .on_action(cx.listener(Self::select_right))
             .on_action(cx.listener(Self::select_all))
             .on_action(cx.listener(Self::home))
+            .on_action(cx.listener(Self::word_left))
+            .on_action(cx.listener(Self::word_right))
+            .on_action(cx.listener(Self::select_word_left))
+            .on_action(cx.listener(Self::select_word_right))
+            .on_action(cx.listener(Self::select_home))
+            .on_action(cx.listener(Self::select_end))
+            .on_action(cx.listener(Self::delete_word_left))
+            .on_action(cx.listener(Self::delete_word_right))
+            .on_action(cx.listener(Self::delete_to_start))
             .on_action(cx.listener(Self::end))
             .on_action(cx.listener(Self::show_character_palette))
             .on_action(cx.listener(Self::paste))
@@ -830,16 +999,19 @@ impl Render for TextField {
             .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_mouse_move(cx.listener(Self::on_mouse_move))
-            .h(px(theme::H_CTL))
             .w_full()
-            .px(px(8.))
             .rounded(px(theme::R2))
             .when(!self.bare, |d| d.bg(theme::c(theme::PAGE)))
             .border_1()
-            .border_color(if self.bare { gpui::transparent_black() } else { theme::c(if focused { theme::ACCENT } else { theme::FILL_2 }) })
+            .border_color(if self.bare { gpui::transparent_black() } else { theme::c(if self.error.is_some() { theme::DANGER } else if focused { theme::ACCENT } else { theme::FILL_2 }) })
             .text_color(theme::c(theme::FG))
-            .text_size(px(theme::T_BASE))
-            .line_height(px(18.))
+            .when(self.digits, |d| d.font_features(theme::tnum()))
+            .map(|d| match self.inline {
+                // In place: the words keep their size and place (1 px edge + 2 px in), the box hugs their line.
+                Some(i) => d.h(px(i.h)).px(px(2.)).text_size(px(i.text)).line_height(px((i.text + 2.).min(i.h - 2.)))
+                    .when(i.medium, |d| d.font_weight(gpui::FontWeight::MEDIUM)),
+                None => d.h(px(theme::H_CTL)).px(px(8.)).text_size(px(theme::T_BASE)).line_height(px(18.)),
+            })
             .when_some(self.lead.clone(), |d, g| d.gap(px(6.)).child(div().flex_none().text_color(theme::c(theme::FG_3)).child(g)))
             .when_some(self.lead_icon, |d, i| d.gap(px(6.)).child(super::icon::glyph(i, 16).text_color(theme::c(theme::FG_2))))
             .child(TextElement { input: cx.entity() })
@@ -849,5 +1021,27 @@ impl Render for TextField {
 impl Focusable for TextField {
     fn focus_handle(&self, _: &App) -> FocusHandle {
         self.focus_handle.clone()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn option_arrows_step_by_words() {
+        let s = "Lead Vox (dbl)";
+        assert_eq!(word_before(s, s.len()), 10, "back over the bracket to dbl");
+        assert_eq!(word_before(s, 10), 5);
+        assert_eq!(word_before(s, 3), 0);
+        assert_eq!(word_after(s, 0), 4);
+        assert_eq!(word_after(s, 4), 8, "over the space to Vox's end");
+        assert_eq!(word_after(s, 13), s.len());
+    }
+    #[test]
+    fn double_click_takes_the_word() {
+        let s = "Bass DI 2";
+        assert_eq!(word_at(s, 1), 0..4);
+        assert_eq!(word_at(s, 6), 5..7);
+        assert_eq!(word_at(s, s.len()), 8..9, "past the end: the last word");
     }
 }

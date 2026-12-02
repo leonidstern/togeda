@@ -1,6 +1,6 @@
-//! Byte parity with the TypeScript: parity/out/<name>.bin is what Engine.fill wrote for a project built with the
-//! page's Model, parity/out/<name>.json the same project as a SnapshotInput. Regenerate with
-//! `node crates/snapshot/parity/run.mjs` (needs web/node_modules).
+//! Byte parity with the TypeScript for the warp scenario (the others are in editor_core/tests/snapshot_parity.rs): parity/out/<name>.bin is what Engine.fill wrote for a project built with the
+//! page's Model, parity/out/<name>.json the same project as a SnapshotInput. Frozen: the TypeScript that
+//! wrote them is deleted.
 use std::path::PathBuf;
 use togeda_snapshot::{build, SnapshotInput};
 
@@ -33,14 +33,6 @@ fn compare(name: &str) -> (Vec<String>, bool) {
     }
     panic!("{msg}");
 }
-
-macro_rules! same {
-    ($($n:ident = $f:literal),*) => { $(
-        #[test] fn $n() { let (gaps, ok) = compare($f); assert!(ok); assert!(gaps.is_empty(), "{gaps:?}"); }
-    )* };
-}
-same!(audio_fades_gain = "audio-fades-gain", sends_returns = "sends-returns", midi_notes = "midi-notes",
-    tempo_map = "tempo-map", main_minus_6 = "main-minus-6", automation = "automation", groups_vca_solo = "groups-vca-solo", takes_comp = "takes-comp");
 
 /// Warped clips: the bytes match (warp.rs places each render as the page does), and the renders the snapshot
 /// names have the page's keys and recipes (`<name>.renders.json`, from `Warps.renderSpec`).

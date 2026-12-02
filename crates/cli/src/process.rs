@@ -35,7 +35,7 @@ fn bext_chunk(at: f64, description: &str, channels: usize) -> Vec<u8> {
         while n > 0 && n < b.len() && (b[n] & 0xc0) == 0x80 { n -= 1; }
         out[at..at + n].copy_from_slice(&b[..n]);
     };
-    // (TOGEDA_PARITY_NOW: epoch seconds, set by parity/run.mjs so both CLIs write the same time stamp)
+    // (TOGEDA_PARITY_NOW: epoch seconds, a fixed time stamp for tests)
     let secs = std::env::var("TOGEDA_PARITY_NOW").ok().and_then(|v| v.parse::<f64>().ok()).unwrap_or_else(|| (now_ms() / 1000.0).floor()) as libc::time_t;
     let mut tm: libc::tm = unsafe { std::mem::zeroed() };
     unsafe { libc::localtime_r(&secs, &mut tm); }

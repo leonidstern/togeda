@@ -12,7 +12,7 @@ use gpui::{prelude::*, px, App, Context, Entity, WeakEntity, Window};
 use project::edit::Editor;
 
 /// A track's name being typed in place, over its header.
-pub struct HeadNaming { pub track: String, pub x: f32, pub field: Entity<TextField> }
+pub struct HeadNaming { pub track: String, pub x: f32, pub field: Entity<TextField>, /** a clip's name bar instead: its id and the field's width */ pub clip: Option<(String, f32)> }
 
 /// A volume or pan box being typed in place (web ScrubField): Return keeps a value it understands, Esc leaves it.
 pub struct BoxTyping { pub track: String, pub pan: bool, pub field: Entity<TextField> }
@@ -123,6 +123,7 @@ impl Timeline {
         spots.into_iter().map(|(s, act)| {
             let el = s.element();
             let me = cx.entity().downgrade();
+            let held_doc = self.doc.as_ref().map(|d| d.downgrade());
             let el = match act {
                 Act::Select(id) => access::on_click(el, move |_, cx| { me.update(cx, |t, cx| if let Some(d) = t.doc.clone() { d.update(cx, |d, cx| d.select_track(Some(id.clone()), cx)) }).ok(); }),
                 Act::Mute(id) => access::on_click(el, move |_, cx| { me.update(cx, |t, cx| { t.mute_track(&id, false, cx); cx.notify(); }).ok(); }),
@@ -130,7 +131,7 @@ impl Timeline {
                 Act::Arm(id) => access::on_click(el, move |_, cx| { me.update(cx, |t, cx| { t.arm_track(&id, cx); cx.notify(); }).ok(); }),
                 Act::Box { id, pan } => {
                     let (m2, id2) = (me.clone(), id.clone());
-                    access::on_step(el, move |n, _, cx| { m2.update(cx, |t, cx| t.box_step(&id2, pan, n, false, cx)).ok(); })
+                    crate::panels::state::held_steps(access::on_step(el, move |n, _, cx| { m2.update(cx, |t, cx| t.box_step(&id2, pan, n, false, cx)).ok(); }), held_doc)
                         .on_key_down(move |ev, _, cx| {
                             if let Some((n, fine)) = access::nudge(ev) { cx.stop_propagation(); me.update(cx, |t, cx| t.box_step(&id, pan, n, fine, cx)).ok(); }
                         })
@@ -145,7 +146,9 @@ impl Timeline {
         let song = doc.read(cx).song.clone();
         let m = self.mix.read(cx);
         let v0 = if pan { m.pan(&song, id) } else { m.volume(&song, id) };
-        let v = match n { Nudge::Up => mixer::values::notch(pan, v0, true, fine), Nudge::Down => mixer::values::notch(pan, v0, false, fine), Nudge::Home => 0.0, Nudge::End => return };
+        let ten = |up: bool| (0..10).fold(v0, |v, _| mixer::values::notch(pan, v, up, fine));
+        let v = match n { Nudge::Up => mixer::values::notch(pan, v0, true, fine), Nudge::Down => mixer::values::notch(pan, v0, false, fine),
+            Nudge::PageUp => ten(true), Nudge::PageDown => ten(false), Nudge::Home => 0.0, Nudge::End => return };
         if pan { mixer::write_pan(&doc, id, v, cx) } else { mixer::write_volume(&doc, id, v, cx) }
         cx.notify();
     }
@@ -204,18 +207,25 @@ impl Timeline {
 
     /// Rename Track…: the name in a field over the header. Return keeps it, Esc leaves it.
     pub(super) fn rename_track(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.data.project.tracks.iter().any(|t| t.id == id) { return; }
+        let Some(row) = self.data.project.tracks.iter().position(|t| t.id == id) else { return };
+        // Tab from the last row in view goes to one below it: that row comes into view, so its field shows.
+        self.reveal_row(row);
         let name = self.track_name(id, cx);
-        let f = cx.new(|cx| { let mut f = TextField::new("Track name", cx); f.set_text(name, cx); f.select_whole(cx); f });
+        let f = cx.new(|cx| { let mut f = TextField::new("Track name", cx); f.inline(crate::kit::theme::T_SM, header::NAME_DY.1, true); f.tab_out = true; f.set_text(name, cx); f.select_whole(cx); f });
+        // Tab keeps the name and renames the next track, Shift+Tab the one before (Logic); none there: it just keeps it.
+        let from = id.to_string();
+        self._subs.push(cx.subscribe_in(&f, window, move |this: &mut Self, _, ev: &crate::kit::field::TabOut, window, cx| {
+            this.keep_track_name(&from, &ev.text, cx);
+            this.head_naming = None;
+            let rows = &this.data.project.tracks;
+            let next = rows.iter().position(|t| t.id == from).and_then(|i| if ev.back { i.checked_sub(1) } else { Some(i + 1) }).and_then(|i| rows.get(i)).map(|t| t.id.clone());
+            match next { Some(n) => this.rename_track(&n, window, cx), None => cx.notify() }
+        }));
         let key = id.to_string();
         self._subs.push(cx.subscribe(&f, move |this: &mut Self, _, ev: &FieldEvent, cx| {
             match ev {
                 FieldEvent::Submit(s) => {
-                    let s = s.trim().to_string();
-                    if !s.is_empty() {
-                        let k = key.clone();
-                        this.write_say("Rename Track", cx, |e| e.set_track(&k, project::edit::TrackFields { name: Some(s), ..Default::default() }));
-                    }
+                    this.keep_track_name(&key, s, cx);
                     this.head_naming = None;
                 }
                 FieldEvent::Cancel => this.head_naming = None,
@@ -223,21 +233,39 @@ impl Timeline {
             }
             cx.notify();
         }));
-        let x = self.data.painted.lock().unwrap().get(id).map_or(header::BODY_X, |p| p.name.0) - 4.0;
+        let x = self.data.painted.lock().unwrap().get(id).map_or(header::BODY_X, |p| p.name.0) - 3.0;
         let h = gpui::Focusable::focus_handle(f.read(cx), cx);
         window.focus(&h, cx);
-        self.head_naming = Some(HeadNaming { track: id.to_string(), x, field: f });
+        self.head_naming = Some(HeadNaming { track: id.to_string(), x, field: f, clip: None });
         cx.notify();
     }
-    /// The name field over its header (None when the track scrolled out of view).
+    /// A typed track name, trimmed; empty or unchanged writes nothing.
+    fn keep_track_name(&mut self, id: &str, typed: &str, cx: &mut Context<Self>) {
+        let s = typed.trim().to_string();
+        if s.is_empty() || s == self.track_name(id, cx) { return; }
+        let k = id.to_string();
+        self.write_say("Rename Track", cx, |e| e.set_track(&k, project::edit::TrackFields { name: Some(s), ..Default::default() }));
+    }
+    /// The name field in the name's own place (None when the track scrolled out of view): the same words in the same
+    /// size, a box just round them up to Record Enable, as Finder and Logic rename in place.
     pub(super) fn head_naming_element(&self) -> Option<gpui::AnyElement> {
         let n = self.head_naming.as_ref()?;
         let row = self.data.project.tracks.iter().position(|t| t.id == n.track)?;
         let top = self.row_top(row);
         if top < self.view.top() || top > self.area.get().3 { return None; }
         let (ox, oy, _, _) = self.area.get();
-        Some(gpui::deferred(gpui::anchored().position(gpui::point(px(ox + n.x), px(oy + top + 3.0))).child(
-            gpui::div().occlude().w(px(HEADER_W * 0.5)).child(n.field.clone()),
+        // A clip's name bar (Rename Clip…): the field on the bar, over the name's own words, following the bar when the
+        // view scrolls sideways.
+        let (x, dy, w) = match &n.clip {
+            Some((id, w)) => {
+                let c = self.data.project.tracks[row].clips.iter().find(|c| &c.id == id)?;
+                let ax = self.view.lanes_x();
+                ((ax + ((c.start_beats - self.view.x_beats) * self.view.ppb) as f32 + 1.0).max(ax) + 1.0, 1.0, *w)
+            }
+            None => (n.x, header::NAME_DY.0, (header::ARM.0 - 2.0 - n.x).max(HEADER_W * 0.4)),
+        };
+        Some(gpui::deferred(gpui::anchored().position(gpui::point(px(ox + x), px(oy + top + dy))).child(
+            gpui::div().occlude().w(px(w)).child(n.field.clone()),
         )).with_priority(1).into_any_element())
     }
 
@@ -340,7 +368,7 @@ impl Timeline {
         let song = doc.read(cx).song.clone();
         let m = self.mix.read(cx);
         let now = if pan { mixer::values::fmt_pan(m.pan(&song, id)) } else { mixer::values::fmt_vol(m.volume(&song, id)) };
-        let f = cx.new(|cx| { let mut f = TextField::new(if pan { "Pan" } else { "Volume" }, cx); f.set_text(now, cx); f.select_whole(cx); f });
+        let f = cx.new(|cx| { let mut f = TextField::new(if pan { "Pan" } else { "Volume" }, cx); f.digits = true; f.set_text(now, cx); f.select_whole(cx); f });
         let key = id.to_string();
         self._subs.push(cx.subscribe(&f, move |this: &mut Self, _, ev: &FieldEvent, cx| {
             match ev {

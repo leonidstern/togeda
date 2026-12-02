@@ -31,11 +31,7 @@ int main() {
         "<FILE name=\"Wurli &amp; Tape.prt_omn\" offset=\"" + std::to_string(a.size()) + "\" size=\"" + std::to_string(b.size()) + "\"/>"
         "</DIR></DIR><FILE name=\"Read Me.txt\" offset=\"0\" size=\"1\"/></FileSystem>";
     std::ofstream(dir / "Core Library.db", std::ios::binary) << table << "\n" << a << b;
-#ifdef _WIN32
-    _putenv_s("TOGEDA_STEAM", root.string().c_str());
-#else
     setenv("TOGEDA_STEAM", root.string().c_str(), 1);
-#endif
 
     const auto all = library::patches("Omnisphere");
     check(all->size() == 2, "two patches listed (not the .txt)");

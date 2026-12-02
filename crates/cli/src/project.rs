@@ -39,6 +39,17 @@ pub struct Open {
     pub parts_changed: bool,
 }
 
+impl Open {
+    /// The name its bounces and exports take: an alternative's adds its own name, so it never writes over Main's files
+    /// in the shared Bounced Files ("Song (Dark)  - mix.wav").
+    pub fn out_name(&self) -> String { out_name_of(&self.name, &self.own, &self.dir) }
+}
+pub fn out_name_of(name: &str, own: &Path, dir: &Path) -> String {
+    if own == dir { return name.to_string(); }
+    let alt = basename(own);
+    if alt.is_empty() || alt == name { name.to_string() } else { format!("{name} ({alt})") }
+}
+
 pub fn stamp(file: &Path) -> (f64, i64) {
     match fs::metadata(file) {
         Ok(m) => (m.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0.0, |d| d.as_secs_f64() * 1000.0), m.len() as i64),
@@ -286,4 +297,15 @@ pub fn save(o: &mut Open) -> Result<()> {
     fs::rename(&tmp, &o.file)?;
     o.read = Some(stamp(&o.file));
     Ok(())
+}
+
+#[cfg(test)]
+mod out_name_tests {
+    use super::*;
+    #[test]
+    fn an_alternatives_bounces_never_take_mains_name() {
+        let main = Path::new("/m/Song");
+        assert_eq!(out_name_of("Song", main, main), "Song");
+        assert_eq!(out_name_of("Song", &main.join("Alternatives").join("Dark"), main), "Song (Dark)");
+    }
 }

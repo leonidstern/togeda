@@ -68,6 +68,35 @@ pub fn not_in(wants: Vec<Want>, dirs: &[PathBuf]) -> Vec<Want> {
     wants.into_iter().filter(|w| !here.contains(&w.hash)).collect()
 }
 
+/// File hashes kept by path, size and change time, so asking `not_in_kept` again reads only files that changed
+/// (the window's menu bar asks it again and again: File › Find Missing Audio… shows only while audio is missing).
+#[derive(Default)]
+pub struct KeptHashes(HashMap<PathBuf, (u64, Option<std::time::SystemTime>, String)>);
+
+/// `not_in`, hashing only the files in `dirs` that are new or changed since `kept` last saw them.
+pub fn not_in_kept(wants: Vec<Want>, dirs: &[PathBuf], kept: &mut KeptHashes) -> Vec<Want> {
+    let mut here = HashSet::new();
+    let mut seen = HashMap::new();
+    for dir in dirs {
+        let Ok(rd) = std::fs::read_dir(dir) else { continue };
+        for e in rd.flatten() {
+            let p = e.path();
+            if e.file_name().to_string_lossy().starts_with('.') { continue; }
+            let Ok(md) = std::fs::metadata(&p) else { continue };
+            if !md.is_file() { continue; }
+            let (len, at) = (md.len(), md.modified().ok());
+            let hash = match kept.0.get(&p) {
+                Some((l, a, h)) if *l == len && *a == at => h.clone(),
+                _ => match crate::audio::sha256_file(&p) { Ok((h, _)) => h, Err(_) => continue },
+            };
+            here.insert(hash.clone());
+            seen.insert(p, (len, at, hash));
+        }
+    }
+    kept.0 = seen;
+    wants.into_iter().filter(|w| !here.contains(&w.hash)).collect()
+}
+
 /// The project's files that aren't in `dirs`.
 pub fn missing(song: &Song, dirs: &[PathBuf]) -> Vec<Want> { not_in(wanted(song), dirs) }
 
@@ -200,6 +229,23 @@ mod tests {
         b.extend(4u16.to_le_bytes()); b.extend(16u16.to_le_bytes()); b.extend(b"data"); b.extend(data.to_le_bytes());
         b.extend((0..data).map(|i| (i as u8).wrapping_mul(tone)));
         b
+    }
+
+    #[test]
+    fn a_file_that_leaves_audio_files_counts_as_missing_on_the_next_look() {
+        let dir = std::env::temp_dir().join(format!("togeda-kept-hashes-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let a = wav(1000, 3);
+        std::fs::write(dir.join("Kick.wav"), &a).unwrap();
+        let wants = vec![Want { hash: crate::audio::sha256_hex(&a), name: "Kick.wav".into(), frames: 1000.0 }];
+        let mut kept = KeptHashes::default();
+        assert!(not_in_kept(wants.clone(), &[dir.clone()], &mut kept).is_empty());
+        std::fs::remove_file(dir.join("Kick.wav")).unwrap();
+        assert_eq!(not_in_kept(wants.clone(), &[dir.clone()], &mut kept).len(), 1, "the kept hash doesn't hide it");
+        std::fs::write(dir.join("Renamed.wav"), &a).unwrap();
+        assert!(not_in_kept(wants, &[dir.clone()], &mut kept).is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
