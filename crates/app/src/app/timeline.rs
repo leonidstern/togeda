@@ -1829,6 +1829,8 @@ impl Render for Timeline {
                             // A click on the ruler moves the playhead (the app plays on from there while playing).
                             let (ox, oy, _, _) = this.area.get();
                             let (x, y) = (f32::from(ev.position.x) - ox, f32::from(ev.position.y) - oy);
+                            // Space readies the hand only with the keyboard here: one held while it went elsewhere let go there.
+                            if !this.focus.is_focused(window) { this.tb.nav.space = None; }
                             if this.hand_ready(&ev.modifiers) {
                                 // The hand: Space held (or Cmd+Option) and a drag grabs the view.
                                 this.grab_down(x, y);
