@@ -326,6 +326,10 @@ pub struct EditDoc {
     plugins: Arc<BTreeMap<String, Vec<u8>>>,
     /// Named and auto versions kept in the .togeda (versions.json), newest last; deleted ones are kept with `deleted`.
     pub versions: Vec<project::types::LocalVersion>,
+    /// The app's data folder, when this window records its peers there (`set_peer_record`).
+    peer_dir: Option<PathBuf>,
+    /// (doc, peer) pairs already written to the record.
+    peers_done: std::cell::RefCell<HashSet<(String, loro::PeerID)>>,
     pub dirty: bool,
     /// A save was handed to another thread (`save_job`) and the file may not hold it yet.
     pub behind: bool,
@@ -400,9 +404,43 @@ impl EditDoc {
         let parts = project::read_parts(path)?;
         let ed = Editor::open(path, user, env)?;
         let stem = path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
-        Ok(EditDoc { ed, path: path.to_path_buf(), name: parts.name.clone().unwrap_or(stem), project: parts.project, plugins: Arc::new(parts.plugins), versions: parts.versions, dirty: false, behind: false, wrote: Arc::new(Mutex::new(stamp(path))), saves: Arc::default() })
+        Ok(EditDoc { ed, path: path.to_path_buf(), name: parts.name.clone().unwrap_or(stem), project: parts.project, plugins: Arc::new(parts.plugins), versions: parts.versions, peer_dir: None, peers_done: Default::default(), dirty: false, behind: false, wrote: Arc::new(Mutex::new(stamp(path))), saves: Arc::default() })
     }
     pub fn song(&self) -> Rc<Song> { self.ed.song() }
+    /// Records this session's peers (the song's and the comments') as this computer's in `data_dir`'s doc store, now
+    /// and with every save (`share::record_own_peer`): later sessions and the relay count their edits as the person's.
+    /// A project with no record yet (opened before this existed) takes the peers its file holds as this computer's:
+    /// they were written here, before any collaborator's edits came in.
+    pub fn set_peer_record(&mut self, data_dir: PathBuf) {
+        if let Some(id) = &self.project && !data_dir.join("Docs").join(id).join("kv.json").exists() {
+            // Agents' runs (their commits carry "<agent>: <what>") aren't this computer's.
+            let agents: HashSet<u64> = project::edit::agent_edits::agent_edits(&self.ed.doc).iter().flat_map(|e| e.pieces.iter().map(|p| p.peer)).collect();
+            for p in sync::relay::peers_of(&self.ed.doc).into_iter().filter(|p| !agents.contains(p)) { let _ = crate::share::record_own_peer(&data_dir, id, p); }
+            if let Some(c) = &self.ed.comments { for p in sync::relay::peers_of(c) { let _ = crate::share::record_own_peer(&data_dir, &format!("{id}-comments"), p); } }
+        }
+        self.peer_dir = Some(data_dir);
+        self.record_peers();
+        self.ed.undo.own_peers = self.own_peer_set();
+    }
+    fn record_peers(&self) {
+        let (Some(dir), Some(id)) = (&self.peer_dir, &self.project) else { return };
+        let mut pairs = vec![(id.clone(), self.ed.doc.peer_id())];
+        if let Some(c) = &self.ed.comments { pairs.push((format!("{id}-comments"), c.peer_id())); }
+        for (doc, peer) in pairs {
+            if self.peers_done.borrow().contains(&(doc.clone(), peer)) { continue; }
+            if crate::share::record_own_peer(dir, &doc, peer).is_ok() { self.peers_done.borrow_mut().insert((doc, peer)); }
+        }
+    }
+    /// The agents' runs in the project (not this person's, earlier sessions on this computer included).
+    pub fn agent_edits(&self) -> Vec<project::edit::agent_edits::AgentEdit> {
+        project::edit::agent_edits::agent_edits_for(&self.ed.doc, &self.own_peer_set())
+    }
+    /// The peers that are this person's in the song: this computer's recorded ones and the current session's.
+    pub fn own_peer_set(&self) -> HashSet<loro::PeerID> {
+        let mut set = match (&self.peer_dir, &self.project) { (Some(d), Some(id)) => crate::share::own_peer_set(d, id), _ => HashSet::new() };
+        set.insert(self.ed.doc.peer_id());
+        set
+    }
     /// The project's id, when the file has one.
     pub fn project_id(&self) -> Option<&str> { self.project.as_deref() }
     /// Gives the file another project id (Stop Sharing: the project is local again under a new id). Saved with the next save.
@@ -550,6 +588,7 @@ impl EditDoc {
         self.ed.save(&tmp, self.project.as_deref(), &self.name, at, (*self.plugins).clone(), self.versions.clone())?;
         std::fs::rename(&tmp, &self.path)?;
         *self.wrote.lock().unwrap() = stamp(&self.path);
+        self.record_peers();
         self.dirty = false;
         self.behind = false;
         Ok(())
@@ -557,6 +596,7 @@ impl EditDoc {
     /// The same save for another thread to finish (`SaveJob::run`), so an edit never waits for the disk. None when
     /// it can't be made beside the doc: save here then.
     pub fn save_job(&mut self) -> Option<SaveJob> {
+        self.record_peers();
         let save = self.ed.save_behind()?;
         self.dirty = false;
         self.behind = true;
@@ -827,5 +867,39 @@ mod tests {
         let saved = project::read_parts(&file).unwrap();
         assert!(saved.comments.is_some_and(|b| { let d = loro::LoroDoc::new(); d.import(&b).unwrap(); format!("{:?}", d.get_deep_value()).contains("Louder bass") }));
         assert!(saved.versions.iter().any(|v| v.name.as_deref() == Some("Agent mix")));
+    }
+
+    #[test]
+    fn a_window_records_its_peers_and_counts_earlier_sessions_as_the_persons() {
+        let root = tempfile::tempdir().unwrap();
+        let data = tempfile::tempdir().unwrap();
+        let file = crate::projects::create(root.path(), Some("Night Drive")).unwrap();
+        let id = EditDoc::open(&file, "me").unwrap().project_id().unwrap().to_string();
+        let mut first = EditDoc::open(&file, "me").unwrap();
+        first.set_peer_record(data.path().to_path_buf());
+        first.ed.tx("Add Track", |e| { e.add_track("Bass", None, None); });
+        first.save().unwrap();
+        let p1 = first.ed.doc.peer_id();
+        // An agent's run in the file (not recorded: it never opens through the window).
+        let mut agent = EditDoc::open(&file, "agent").unwrap();
+        agent.ed.doc.set_next_commit_message("Claude: mix Bass --volume -6");
+        let t = agent.song().tracks[0].id.clone();
+        agent.ed.doc.set_next_commit_message("Claude: mix Bass --volume -6");
+        agent.ed.set_track(&t, project::edit::TrackFields { volume_db: Some(-6.0), ..Default::default() });
+        agent.save().unwrap();
+        let ap = agent.ed.doc.peer_id();
+        // The next session of the window.
+        let mut second = EditDoc::open(&file, "me").unwrap();
+        second.set_peer_record(data.path().to_path_buf());
+        let own = second.own_peer_set();
+        assert!(own.contains(&p1) && own.contains(&second.ed.doc.peer_id()) && !own.contains(&ap), "{own:?}");
+        assert!(crate::share::own_peer_set(data.path(), &id).contains(&p1), "kv.json holds it");
+        // A computer with no record yet (opened before it existed) takes the file's peers, but not an agent's.
+        let fresh = tempfile::tempdir().unwrap();
+        let mut third = EditDoc::open(&file, "me").unwrap();
+        third.set_peer_record(fresh.path().to_path_buf());
+        let own = third.own_peer_set();
+        assert!(own.contains(&p1) && !own.contains(&ap), "{own:?}");
+        assert!(third.agent_edits().iter().any(|e| e.by == "Claude"), "the agent's run still shows as an agent's");
     }
 }

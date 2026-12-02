@@ -7,7 +7,7 @@ use editor_core::agent_ask::{self, Ask, Done, Sessions};
 use editor_core::agent_hold::{self, Busy, Cand, Held};
 use editor_core::agent_places::{edit_adds, edit_places, EditPlace};
 use gpui::Context;
-use project::edit::agent_edits::{agent_edits, AgentEdit};
+use project::edit::agent_edits::AgentEdit;
 use project::Song;
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
@@ -114,7 +114,7 @@ impl Doc {
     }
     /// Listen on a card: the bars its edits changed loop and play (all of its tracks' clips when only settings changed).
     pub fn listen_edits(&mut self, ids: &[String], cx: &mut Context<Self>) {
-        let edits: Vec<AgentEdit> = agent_edits(&self.edit.ed.doc).into_iter().filter(|e| ids.contains(&e.id)).collect();
+        let edits: Vec<AgentEdit> = self.edit.agent_edits().into_iter().filter(|e| ids.contains(&e.id)).collect();
         let places: Vec<EditPlace> = edits.iter().flat_map(|e| self.edit_places(e)).collect();
         let Some(s) = places.iter().map(|p| p.s).reduce(f64::min) else { self.last_step = Some("Nothing of it to listen to".into()); cx.notify(); return };
         let e = places.iter().map(|p| p.e).fold(s, f64::max);
@@ -125,7 +125,7 @@ impl Doc {
 
     /// Revert All: every run of an ask comes back out as one undo step; values changed since stay.
     pub fn revert_edits(&mut self, ids: &[String], cx: &mut Context<Self>) -> Option<String> {
-        let mut es: Vec<AgentEdit> = agent_edits(&self.edit.ed.doc).into_iter().filter(|e| ids.contains(&e.id)).collect();
+        let mut es: Vec<AgentEdit> = self.edit.agent_edits().into_iter().filter(|e| ids.contains(&e.id)).collect();
         if es.is_empty() { return None; }
         if es.len() == 1 { return self.revert_edit(&es[0].id.clone(), cx); }
         es.sort_by_key(|e| std::cmp::Reverse(e.order)); // newest first
@@ -162,7 +162,7 @@ impl Doc {
     /// After edits came in from the file: notes the agents at work, and the info bar line ("Claude: Bass −6 dB, from
     /// bar 17") for the newest new run.
     pub fn note_agent_edits(&mut self, cx: &mut Context<Self>) {
-        let all = agent_edits(&self.edit.ed.doc);
+        let all = self.edit.agent_edits();
         // A project opened with agents' edits already in it: they aren't news.
         let news = std::mem::replace(&mut self.agent.primed, true);
         let now = now_ms();

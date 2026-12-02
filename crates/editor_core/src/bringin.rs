@@ -113,6 +113,28 @@ pub fn bring_in_as(dest: &mut EditDoc, theirs: &Path, online_mine: Option<&HashS
     Ok(if changed { format!("Brought in the new edits from “{name}”{}. The project as it was is a version.", if sounds > 0 { format!(" and {sounds} sound{}", if sounds == 1 { "" } else { "s" }) } else { String::new() }) } else { format!("“{name}” had nothing new.") })
 }
 
+/// "Open as New Project" for a copy an online project refused: the copy's folder (the file and its Audio Files) goes
+/// into `root` as a project of its own, under a free name and a new project id, and is saved there. Returns its .togeda.
+pub fn open_as_new(theirs: &Path, root: &Path) -> Result<PathBuf> {
+    let file = crate::session::find_togeda(theirs)?;
+    let name = project::read_parts(&file).ok().and_then(|p| p.name)
+        .or_else(|| file.file_stem().map(|s| s.to_string_lossy().to_string())).unwrap_or_else(|| "Project".into());
+    let folder = crate::projects::free_name(root, &name);
+    let dir = root.join(&folder);
+    for sub in ["Audio Files", "Bounced Files", "Backups"] { std::fs::create_dir_all(dir.join(sub))?; }
+    let dest = dir.join(format!("{folder}.togeda"));
+    std::fs::copy(&file, &dest)?;
+    if let Some(from) = file.parent().map(|d| d.join("Audio Files")) {
+        for e in std::fs::read_dir(from).into_iter().flatten().filter_map(|e| e.ok()).filter(|e| e.path().is_file()) {
+            let _ = std::fs::copy(e.path(), dir.join("Audio Files").join(e.file_name()));
+        }
+    }
+    let mut doc = EditDoc::open(&dest, "gpui")?;
+    doc.set_project_id(project::util::uuid_v4());
+    doc.save()?;
+    Ok(dest)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -182,5 +204,21 @@ mod tests {
         assert!(kept, "the sound came");
         assert!(mine.versions.iter().any(|v| v.name.as_deref() == Some("Their mix")));
         assert!(mine.versions.iter().any(|v| v.name.as_deref() == Some("Before bringing in “Night Drive”")));
+    }
+
+    #[test]
+    fn open_as_new_makes_a_separate_project_with_its_sounds() {
+        let root = tempfile::tempdir().unwrap();
+        let other = tempfile::tempdir().unwrap();
+        let ours = crate::projects::create(root.path(), Some("Night Drive")).unwrap();
+        let dir = other.path().join("Night Drive");
+        std::fs::create_dir_all(dir.join("Audio Files")).unwrap();
+        std::fs::copy(&ours, dir.join("Night Drive.togeda")).unwrap();
+        std::fs::write(dir.join("Audio Files/Kick.wav"), b"abc").unwrap();
+        let made = open_as_new(&dir, root.path()).unwrap();
+        assert_eq!(made, root.path().join("Night Drive 2/Night Drive 2.togeda"));
+        assert!(root.path().join("Night Drive 2/Audio Files/Kick.wav").exists());
+        let (a, b) = (project::read_parts(&ours).unwrap().project, project::read_parts(&made).unwrap().project);
+        assert!(a.is_some() && b.is_some() && a != b, "its own id");
     }
 }

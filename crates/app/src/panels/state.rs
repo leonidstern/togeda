@@ -5,7 +5,7 @@
 use applink::msg::{Place, PluginDesc};
 use gpui::{Context, EventEmitter};
 use crate::edit::EditDoc;
-use project::edit::agent_edits::{agent_edits, AgentEdit};
+use project::edit::agent_edits::AgentEdit;
 use project::edit::Editor;
 use project::types::LocalVersion;
 use project::Song;
@@ -195,14 +195,14 @@ impl Doc {
     }
     /// Agents' edits still open (not kept, not reverted), newest first.
     pub fn open_agent_edits(&self) -> Vec<AgentEdit> {
-        agent_edits(&self.edit.ed.doc).into_iter().filter(|e| !self.kept_edits.contains(&e.id)).collect()
+        self.edit.agent_edits().into_iter().filter(|e| !self.kept_edits.contains(&e.id)).collect()
     }
     /// The project without the agent's run named by `hear_before`: a fork of the doc with that run taken back.
     /// None when nothing is being compared (or the run is gone).
     pub fn heard_without(&self) -> Option<(Rc<Song>, project::Project)> {
         let id = self.hear_before.as_ref()?;
         // A card of several runs (one ask) lists their ids with commas: the project without all of them.
-        let mut es: Vec<AgentEdit> = agent_edits(&self.edit.ed.doc).into_iter().filter(|e| id.split(',').any(|i| i == e.id)).collect();
+        let mut es: Vec<AgentEdit> = self.edit.agent_edits().into_iter().filter(|e| id.split(',').any(|i| i == e.id)).collect();
         if es.is_empty() { return None; }
         es.sort_by(|a, b| b.order.cmp(&a.order));
         let mut ed = Editor::new(self.edit.ed.doc.fork(), None, "before", project::edit::Env::real());
@@ -251,7 +251,7 @@ impl Doc {
     }
     /// Revert: takes the agent's run back as one undo step; a value changed since stays.
     pub fn revert_edit(&mut self, id: &str, cx: &mut Context<Self>) -> Option<String> {
-        let e = agent_edits(&self.edit.ed.doc).into_iter().find(|e| e.id == id)?;
+        let e = self.edit.agent_edits().into_iter().find(|e| e.id == id)?;
         let r = self.edit.ed.tx(&format!("Revert {}: {}", e.by, e.what), |ed| ed.revert_agent_edit(&e));
         self.edit.dirty = true;
         self.kept_edits.insert(e.id.clone());
@@ -305,7 +305,7 @@ impl Doc {
     pub fn plan_asks_working(&self, now_ms: f64) -> Vec<editor_core::plan_row::PlanAsk> {
         if self.plan_asks.is_empty() { return vec![]; }
         let threads = self.edit.ed.threads();
-        let edits = agent_edits(&self.edit.ed.doc);
+        let edits = self.edit.agent_edits();
         self.plan_asks.iter().filter(|a| {
             let answered = threads.iter().find(|t| t.id == a.thread).is_some_and(|t| t.replies.iter().any(|r| r.author.starts_with("agent:")));
             let edited = edits.iter().any(|e| e.thread.as_deref() == Some(a.thread.as_str()));

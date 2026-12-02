@@ -61,7 +61,11 @@ pub fn run() -> anyhow::Result<()> {
     macshell::mac::mark("project open");
     // A real project edits: the editor opens the same file (per-user undo, saves back to it).
     let doc = match (&opened, bench) {
-        (Some(o), false) => Some(Doc::new(EditDoc::open(&o.path, "gpui")?, "gpui".into())),
+        (Some(o), false) => {
+            let mut edit = EditDoc::open(&o.path, "gpui")?;
+            edit.set_peer_record(editor_core::session::default_data_dir());
+            Some(Doc::new(edit, "gpui".into()))
+        }
         _ => None,
     };
     println!(

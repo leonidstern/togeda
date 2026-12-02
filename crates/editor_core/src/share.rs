@@ -1003,6 +1003,35 @@ pub fn kv_peers(data_dir: &Path, doc: &str) -> Vec<loro::PeerID> {
     out
 }
 
+/// The peers this computer writes `doc` with (`<id>` or `<id>-comments`): the old window's kv.json lists plus the
+/// ones the native editor recorded (`record_own_peer`).
+pub fn own_peer_set(data_dir: &Path, doc: &str) -> HashSet<loro::PeerID> { kv_peers(data_dir, doc).into_iter().collect() }
+
+/// Adds `peer` to `peers` in `<data>/Docs/<doc>/kv.json` (the file keeps every other key as it was; the old window
+/// and the doc store read the same list). Nothing is written when it is there already.
+pub fn record_own_peer(data_dir: &Path, doc: &str, peer: loro::PeerID) -> std::io::Result<()> {
+    if doc.is_empty() || !doc.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_') { return Ok(()); }
+    let dir = data_dir.join("Docs").join(doc);
+    let file = dir.join("kv.json");
+    let mut v: Value = std::fs::read(&file).ok().and_then(|b| serde_json::from_slice(&b).ok()).filter(Value::is_object).unwrap_or_else(|| json!({}));
+    let id = peer.to_string();
+    let list = v.as_object_mut().unwrap().entry("peers").or_insert_with(|| json!([]));
+    let Some(arr) = list.as_array_mut() else { return Ok(()) };
+    if arr.iter().any(|p| p.as_str() == Some(id.as_str()) || p.as_u64() == Some(peer)) { return Ok(()); }
+    arr.push(json!(id));
+    std::fs::create_dir_all(&dir)?;
+    let tmp = dir.join("kv.json.tmp");
+    std::fs::write(&tmp, v.to_string())?;
+    std::fs::rename(&tmp, &file)
+}
+
+/// The peers of `doc` (named `name` in the doc store) that are this computer's, except the one writing now: what the
+/// relay client sends as this person's. A collaborator's ops in the doc are never adopted (CD-55).
+pub fn own_peers_in(doc: &LoroDoc, data_dir: &Path, name: &str) -> Vec<loro::PeerID> {
+    let mine = own_peer_set(data_dir, name);
+    sync::relay::peers_of(doc).into_iter().filter(|p| *p != doc.peer_id() && mine.contains(p)).collect()
+}
+
 /// When `project` is online under its own id and this person can open it: its rooms. None when signed out, only on
 /// this computer, shared as a clean copy (the copy is another project), offline or refused.
 pub async fn rooms(client: &applink::Client, site: &Site, project: &str) -> Option<Rooms> {
