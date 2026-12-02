@@ -1,11 +1,14 @@
-//! MIDI Map mode (web ui/MidiMap.tsx, main.tsx midiTarget; Leo 2026-10-28, as Live's): Audio › MIDI Map (Option+M, or
-//! MIDI Map in the info bar) opens the panel. Click a control (a fader, pan, Mute or Solo in Session View, a plug-in's
+//! The MIDI menu (Leo 2026-12-02, "midi and audio menu do same style"): MIDI in the info bar opens it over the bar's
+//! right end, framed and tabbed as the Audio menu. Controllers: each controller with Use and Feedback. Map: MIDI Map
+//! mode (web ui/MidiMap.tsx, main.tsx midiTarget; Leo 2026-10-28, as Live's), also Audio › MIDI Map (Option+M); the
+//! menu stays open while you click the controls behind it, and closing it ends the mode. Click a control (a fader, pan, Mute or Solo in Session View, a plug-in's
 //! knob, or a button in the panel's own list), then move a knob, fader or button on the controller, and it's mapped.
 //! The panel lists the mappings in full words with their MIDI, Min and Max, takeover and knob type, and deletes them.
 //! The controllers come in through the app (`midi`); the logic is editor_core's midimap.rs and midimap_targets.rs.
 //! Mappings are the person's own, kept in their config folder, never in the project.
 use super::timeline_float::small;
 use super::Timeline;
+use crate::panels::audio::{controllers, pop, tab_row, LiveOf};
 use crate::kit::{theme, Push, Select, Tone};
 use crate::mixer;
 use editor_core::midimap::{self as mm, Handled, Host, KnobMode, Mapping, MidiMap, Store, TKind, Takeover};
@@ -14,8 +17,16 @@ use editor_core::mixer::values::{fmt_pan, fmt_vol, knob_to_send, pos_to_db};
 use gpui::{AnyElement, Context, Window, div, prelude::*, px};
 use std::collections::{BTreeSet, HashMap};
 
-const PANEL_W: f32 = 440.0;
-const PANEL_H: f32 = 560.0;
+/// The MIDI menu's width: a mapping's row needs Min, Max, Takeover and Knob side by side.
+pub const MENU_W: f32 = 420.0;
+
+/// The MIDI menu's tabs.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum MidiTab { #[default] Controllers, Map }
+impl MidiTab {
+    pub const ALL: [(MidiTab, &'static str); 2] = [(MidiTab::Controllers, "Controllers"), (MidiTab::Map, "Map")];
+    pub fn name(self) -> &'static str { if self == MidiTab::Map { "Map" } else { "Controllers" } }
+}
 
 /// The map's state in the window.
 #[derive(Default)]
@@ -33,6 +44,18 @@ pub struct MapUi {
     shadowed: Vec<Mapping>,
     /// The track the panel's Volume, Pan, Mute and Solo buttons are for.
     pick: Option<String>,
+    /// The MIDI menu while it is open, on this tab; `tab` is the one it opens on next.
+    pub(super) menu: Option<MidiTab>,
+    tab: MidiTab,
+    /// The app's status the menu last drew (it redraws when the status moved).
+    menu_stamp: u64,
+    /// The ports whose activity dot is lit (sent something just now).
+    pub(crate) lit: Vec<String>,
+    /// Counts openings: a status poller from an earlier one stops (one poller per open menu).
+    menu_gen: u64,
+    /// A status set by shots (pictures have no Togeda app).
+    #[cfg(feature = "shots")]
+    pub(crate) shown_status: Option<crate::audio::AudioStatus>,
 }
 
 /// What a controller's move did, to be applied to the window.
@@ -68,12 +91,52 @@ impl Timeline {
         View { song, live, solo, selected: sel, playing: self.want_playing, looping: self.looped.on, param }
     }
 
-    /// Audio › MIDI Map: Map mode on or off.
-    pub(super) fn midi_map_toggle(&mut self, cx: &mut Context<Self>) {
-        let on = !self.midimap.map.on;
+    /// MIDI in the info bar (no tab: the one last used) and Option+M (the Map tab): the MIDI menu, or closes it when it
+    /// is open on that tab.
+    pub fn midi_menu_toggle(&mut self, tab: Option<MidiTab>, cx: &mut Context<Self>) {
+        let open = self.midimap.menu;
+        if open.is_some() && (tab.is_none() || tab == open) { return self.midi_menu_close(cx); }
+        self.midi_menu_show(tab.unwrap_or(self.midimap.tab), cx);
+    }
+    /// The MIDI menu on `tab`: Map mode is on exactly while the Map tab shows.
+    pub fn midi_menu_show(&mut self, tab: MidiTab, cx: &mut Context<Self>) {
+        let was = self.midimap.menu.is_some();
+        self.midimap.menu = Some(tab);
+        self.midimap.tab = tab;
+        if self.midimap.map.on != (tab == MidiTab::Map) { self.midi_map_set(tab == MidiTab::Map, cx); }
+        if !was {
+            // The app's answers land in the connection's status: look at it a few times a second while the menu is open.
+            self.midimap.menu_gen += 1;
+            let opening = self.midimap.menu_gen;
+            cx.spawn(async move |this, cx| loop {
+                cx.background_executor().timer(std::time::Duration::from_millis(250)).await;
+                let open = this.update(cx, |t, cx| {
+                    if t.midimap.menu.is_none() || t.midimap.menu_gen != opening { return false; }
+                    let stamp = t.live().map(|l| l.audio().stamp).unwrap_or(0);
+                    if stamp != t.midimap.menu_stamp { t.midimap.menu_stamp = stamp; cx.notify(); }
+                    let lit = t.live().map(|l| l.midi.lock().unwrap().lit()).unwrap_or_default();
+                    if lit != t.midimap.lit { t.midimap.lit = lit; cx.notify(); }
+                    true
+                });
+                if !matches!(open, Ok(true)) { break; }
+            }).detach();
+        }
+        cx.notify();
+    }
+    pub fn midi_menu_close(&mut self, cx: &mut Context<Self>) {
+        if self.midimap.menu.take().is_none() { return; }
+        if self.midimap.map.on { self.midi_map_set(false, cx); }
+        cx.notify();
+    }
+    pub fn midi_menu_tab(&self) -> Option<MidiTab> { self.midimap.menu }
+
+    /// Map mode on or off.
+    fn midi_map_set(&mut self, on: bool, cx: &mut Context<Self>) {
         if !on { self.midi_map_flush(cx); }
         self.midimap.map.set_on(on);
         self.midimap.filter_dirty = true;
+        // The app's filter follows at once: Session View shows no timeline frame to send it.
+        if let Some(l) = self.live() { l.midi.lock().unwrap().set_mapped(self.midimap.map.sources(), on); self.midimap.filter_dirty = false; }
         crate::midimap_link::set_on(on);
         crate::info::midi_map(cx, on);
         cx.notify();
@@ -242,20 +305,53 @@ impl Timeline {
 
     // ---------- the panel ----------
 
-    pub(super) fn midi_map_panel(&mut self, room: (f32, f32), cx: &mut Context<Self>) -> Option<AnyElement> {
-        if !self.midimap.map.on { return None; }
+    /// The MIDI menu (Shell floats it over the info bar's right end, where the Audio menu opens).
+    pub fn midi_menu(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let tab = self.midimap.menu?;
+        let me = cx.entity().downgrade();
+        // Map maps what the arrangement shows (and controllers are read there): from Session View it goes back first.
+        let in_session = self.in_session;
+        let tabs = tab_row("midi-tab", &MidiTab::ALL, tab, move |t, w, cx| {
+            if t == MidiTab::Map && in_session { w.dispatch_action(Box::new(crate::commands::ToggleSessionView), cx); }
+            me.update(cx, |tl, cx| tl.midi_menu_show(t, cx)).ok();
+        });
+        let page = match tab { MidiTab::Controllers => self.midi_controllers(cx).into_any_element(), MidiTab::Map => self.midi_map_page(cx)? };
+        Some(pop("midi-menu", "MIDI", MENU_W).occlude().child(tabs).child(div().id("midi-page").flex_1().min_h_0().overflow_y_scroll().child(page)).into_any_element())
+    }
+
+    /// Controllers: each with Use (its knobs, keys and buttons come in) and Feedback (its lights and motor faders follow).
+    fn midi_controllers(&mut self, cx: &mut Context<Self>) -> gpui::Div {
+        let me = cx.entity().downgrade();
+        let of: LiveOf = std::rc::Rc::new(move |cx: &gpui::App| me.upgrade().and_then(|t| t.read(cx).live()));
+        let (st, has) = self.midi_status();
+        div().flex().flex_col().gap(theme::sp(3.))
+            .child(controllers(&st, has, &of, &self.midimap.lit))
+            .child(small("Use: notes play the armed MIDI track and mapped controls move. Feedback: lights and motor faders follow.", theme::FG_3))
+    }
+
+    /// The app's status (ports) and whether the app is there.
+    fn midi_status(&self) -> (crate::audio::AudioStatus, bool) {
+        #[cfg(feature = "shots")]
+        if let Some(s) = &self.midimap.shown_status { return (s.clone(), true); }
+        let live = self.live();
+        (live.as_ref().map(|l| l.audio()).unwrap_or_default(), live.is_some())
+    }
+
+    /// Map: what a click maps, then the mappings.
+    fn midi_map_page(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let doc = self.doc.clone()?;
         let (song, sel) = { let d = doc.read(cx); (d.song.clone(), d.selected_track.clone()) };
         let (live, solo) = (HashMap::new(), BTreeSet::new());
         let none = |_: &str, _: &str, _: &str| None;
         let view = self.midi_view(&song, &live, &solo, sel.as_deref(), &none);
-        let ins: Vec<String> = self.live().map(|l| l.audio.lock().unwrap().midi_ins.iter().filter(|p| p.open).map(|p| p.name.clone()).collect()).unwrap_or_default();
+        let (st, has) = self.midi_status();
+        let ins: Vec<String> = st.midi_ins.iter().filter(|p| p.open).map(|p| p.name.clone()).collect();
         let learning = self.midimap.map.learning.clone();
         let status = match &learning {
             Some(k) => format!("Now move a knob, fader or button on your controller for {}.", view.label(k).unwrap_or_else(|| k.clone())),
-            None if self.live().is_none() => "MIDI controllers come in through the Togeda app. It isn't running.".to_string(),
+            None if !has => "MIDI controllers come in through the Togeda app. It isn't running.".to_string(),
             None if ins.is_empty() => "No MIDI controller found. Plug one in and it shows up here by itself.".to_string(),
-            None => "Click a control, then move a knob, fader or button on your controller. Esc leaves MIDI Map mode.".to_string(),
+            None => "Click a control, then move a knob, fader or button on your controller. Esc or closing this menu ends Map mode.".to_string(),
         };
         let me = cx.entity().downgrade();
         let learn_btn = |id: String, label: String, key: String| {
@@ -290,25 +386,25 @@ impl Timeline {
             for (w, k) in [("Volume", "vol"), ("Pan", "pan"), ("Mute", "mute"), ("Solo", "solo")] { own = own.child(learn_btn(format!("mm-t-{k}"), w.into(), format!("{k}:{p}"))); }
             for (i, r) in song.returns.iter().enumerate().take(4) { if &r.id != p { own = own.child(learn_btn(format!("mm-t-send{i}"), format!("Send {}", editor_core::mixer::values::return_letter(i)), format!("send:{p}:{}", r.id))); } }
         }
-        let section = |t: &'static str| small(t, theme::FG_2);
+        let section = |t: &'static str| div().font_weight(gpui::FontWeight::MEDIUM).child(t);
         let list = self.midimap.map.mappings.clone();
         let mut rows = div().flex().flex_col().gap(theme::sp(0.5));
         let last = self.midimap.map.last_hit.clone();
         for m in &list {
             rows = rows.child(self.midi_row(m, &view, last.as_deref() == Some(m.id.as_str()), cx));
         }
-        let body = div().id("midi-body").flex().flex_col().gap(theme::sp(2.5)).max_h(px(PANEL_H - 56.)).overflow_y_scroll()
+        let body = div().flex().flex_col().gap(theme::sp(3.))
             .child(div().text_color(theme::c(if learning.is_some() { theme::FG } else { theme::FG_2 })).child(status))
             .children((!ins.is_empty()).then(|| small(format!("Controllers: {}", ins.join(", ")), theme::FG_3)))
             .child(div().flex().flex_col().gap(theme::sp(1.)).child(section("Transport and Main")).child(transport))
-            .child(div().flex().flex_col().gap(theme::sp(1.)).child(section("Selected track")).child(selected))
-            .child(div().flex().flex_col().gap(theme::sp(1.)).child(section("A track")).child(sel_track).child(own))
+            .child(div().flex().flex_col().gap(theme::sp(1.)).child(section("Selected Track")).child(selected))
+            .child(div().flex().flex_col().gap(theme::sp(1.)).child(section("One Track")).child(sel_track).child(own))
             .child(small("Also: click a fader, pan, Mute or Solo in Session View, or a knob on a plug-in card.", theme::FG_3))
             .child(div().flex().flex_col().gap(theme::sp(1.))
                 .child(section("Mappings"))
                 .child(if list.is_empty() { small("None yet.", theme::FG_3) } else { small(format!("{} mapped", list.len()), theme::FG_3) })
                 .child(rows));
-        Some(self.float_panel("midi-map-panel", "MIDI Map", (PANEL_W, PANEL_H), room, |t, cx| t.midi_map_toggle(cx), body, cx))
+        Some(body.into_any_element())
     }
 
     /// One mapping of the list: what it moves, from which control, over which part of its travel.
@@ -359,10 +455,10 @@ impl Timeline {
             .bg(theme::c(if hit { theme::FILL_3 } else { theme::FILL_2 })).child(r1).child(r2)
     }
 
-    /// Esc leaves Map mode (or first stops learning).
+    /// Esc closes the MIDI menu, ending Map mode (first it stops learning).
     pub(super) fn midi_map_escape(&mut self, cx: &mut Context<Self>) -> bool {
-        if !self.midimap.map.on { return false; }
-        if self.midimap.map.learning.take().is_some() { cx.notify(); } else { self.midi_map_toggle(cx); }
+        if self.midimap.menu.is_none() { return false; }
+        if self.midimap.map.learning.take().is_some() { cx.notify(); } else { self.midi_menu_close(cx); }
         true
     }
 }

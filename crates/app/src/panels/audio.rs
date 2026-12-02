@@ -1,12 +1,16 @@
-//! The Audio menu (web ui/Audio.tsx, Native's NativeBody; Leo 2026-11-09 picks 1-3): opened from Audio in the info
-//! bar. Buffer Size at the Mac's output (64 to 2048, kept per Mac), the output latency it makes, the dropouts heard
-//! while playing and why, the output device, a warning for a slow (Bluetooth) output; then Plug-ins (how many found,
-//! Rescan), the Hardware Interface outboard gear plays through, and the MIDI controllers (Use, Feedback). Short
-//! settings text (Leo 2026-11-10): numbers and settings, a line only where something needs doing.
+//! The Audio menu (web ui/Audio.tsx, Native's NativeBody; Leo 2026-11-09 picks 1-3), opened from Audio in the info
+//! bar, in three tabs (Leo 2026-12-02, "split to the tabs"), as Live's, Logic's and Bitwig's audio settings:
+//! Output (the device, Engine Rate, Buffer Size, the latency they make, the dropouts heard while playing and why, a
+//! warning for a slow Bluetooth output), Input (the Hardware Interface, Calibrate, Input Monitoring) and Plug-ins (how
+//! many found with Rescan, Safe mode, sleeping, the project's missing ones, the heaviest). MIDI has its own menu of the
+//! same look (MIDI in the info bar, `pop` and `tab_row` here). Short settings text (Leo 2026-11-10): numbers and
+//! settings, a line only where something needs doing.
 use crate::audio::{self, AudioStatus, BUFFER_SIZES, ENGINE_RATES, HIGH_LATENCY_MS};
 use crate::kit::{theme, Checkbox, Push, Seg, Select};
 use crate::session::Live;
+use crate::kit::Tone;
 use gpui::{App, Context, EventEmitter, FocusHandle, FontWeight, KeyDownEvent, SharedString, Window, div, prelude::*, px};
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
@@ -38,6 +42,48 @@ pub type RetryFn = Rc<dyn Fn(&App)>;
 
 pub const WIDTH: f32 = 340.0;
 
+/// The Audio menu's tabs; the one last shown opens again (this run of the app).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tab { Output, Input, Plugins }
+impl Tab {
+    pub const ALL: [(Tab, &'static str); 3] = [(Tab::Output, "Output"), (Tab::Input, "Input"), (Tab::Plugins, "Plug-ins")];
+    pub fn name(self) -> &'static str { Self::ALL.iter().find(|t| t.0 == self).map_or("Output", |t| t.1) }
+}
+static LAST_TAB: AtomicU8 = AtomicU8::new(0);
+fn last_tab() -> Tab { Tab::ALL.get(LAST_TAB.load(Ordering::Relaxed) as usize).map_or(Tab::Output, |t| t.0) }
+
+/// The frame of the info bar's menus (Audio, MIDI): a float over the bar's right end.
+pub fn pop(id: &'static str, label: &'static str, width: f32) -> gpui::Stateful<gpui::Div> {
+    div()
+        .id(id)
+        .role(gpui::Role::Dialog)
+        .aria_label(label)
+        .w(px(width))
+        .max_h(theme::sp(140.))
+        .flex()
+        .flex_col()
+        .gap(theme::sp(3.))
+        .p(theme::sp(3.5))
+        .rounded(px(theme::R2))
+        .bg(theme::c(theme::FLOAT))
+        .border_1()
+        .border_color(theme::ca(theme::WHITE, 0.08))
+        .shadow(theme::shadow_pop())
+        .text_size(px(theme::T_SM))
+        .text_color(theme::c(theme::FG))
+}
+
+/// The menus' tabs as Settings' (a row of buttons, the chosen one blue); `pick` gets the tab clicked.
+pub fn tab_row<T: Copy + PartialEq + 'static>(prefix: &'static str, tabs: &[(T, &'static str)], now: T,
+    pick: impl Fn(T, &mut Window, &mut App) + Clone + 'static) -> gpui::Div {
+    div().flex().gap(theme::sp(0.5)).children(tabs.iter().map(|&(t, label)| {
+        let pick = pick.clone();
+        Push::new(SharedString::from(format!("{prefix}-{}", label.to_lowercase())), label).small()
+            .tone(if t == now { Tone::Main } else { Tone::Plain })
+            .on_click(move |_, w, cx| pick(t, w, cx))
+    }))
+}
+
 pub struct AudioMenu {
     live: LiveOf,
     heavy: Option<HeavyOf>,
@@ -47,6 +93,7 @@ pub struct AudioMenu {
     status: AudioStatus,
     /// A status set by `show_status` (pictures): the app's answers don't replace it.
     held: bool,
+    tab: Tab,
     focus: FocusHandle,
 }
 
@@ -71,9 +118,15 @@ impl AudioMenu {
             });
             if alive.is_err() { break; }
         }).detach();
-        AudioMenu { live, heavy: None, missing: None, start: None, start_why: None, status, held: false, focus: cx.focus_handle() }
+        AudioMenu { live, heavy: None, missing: None, start: None, start_why: None, status, held: false, tab: last_tab(), focus: cx.focus_handle() }
     }
     pub fn focus_handle(&self) -> &FocusHandle { &self.focus }
+    pub fn tab(&self) -> Tab { self.tab }
+    pub fn set_tab(&mut self, t: Tab, cx: &mut Context<Self>) {
+        self.tab = t;
+        LAST_TAB.store(Tab::ALL.iter().position(|x| x.0 == t).unwrap_or(0) as u8, Ordering::Relaxed);
+        cx.notify();
+    }
     /// The menu as an app with this status would show it (guide pictures, which have no Togeda app).
     #[cfg(feature = "shots")]
     pub fn show_status(&mut self, st: AudioStatus, cx: &mut Context<Self>) { self.status = st; self.held = true; cx.notify(); }
@@ -82,9 +135,15 @@ impl AudioMenu {
     }
 }
 
+/// A group of a tab: its name, then its settings.
 fn section(title: &'static str) -> gpui::Div {
-    div().flex().flex_col().gap(theme::sp(1.5)).pt(theme::sp(2.5)).border_t_1().border_color(theme::ca(theme::WHITE, 0.1))
-        .child(div().font_weight(FontWeight::MEDIUM).text_size(px(theme::T_BASE)).child(title))
+    div().flex().flex_col().gap(theme::sp(1.5)).child(div().font_weight(FontWeight::MEDIUM).child(title))
+}
+/// A group's name with its value at the right ("Buffer Size  256 samples · 5.3 ms").
+fn head(title: &'static str, value: impl Into<SharedString>) -> gpui::Div {
+    div().flex().items_center().gap(theme::sp(2.))
+        .child(div().flex_1().font_weight(FontWeight::MEDIUM).child(title))
+        .child(div().text_color(theme::c(theme::FG_2)).child(value.into()))
 }
 fn line(s: impl Into<SharedString>) -> gpui::Div { div().text_color(theme::c(theme::FG_2)).child(s.into()) }
 fn warn(s: impl Into<SharedString>) -> gpui::Div { div().text_color(theme::c(theme::WARNING)).child(s.into()) }
@@ -93,16 +152,21 @@ fn pair(k: &'static str, v: impl IntoElement) -> gpui::Div {
     div().flex().gap(theme::sp(3.)).child(div().w(theme::sp(24.)).flex_none().text_color(theme::c(theme::FG_2)).child(k)).child(div().flex_1().min_w_0().child(v))
 }
 
-/// The MIDI controllers with Use and Feedback (the Audio menu and Settings › MIDI).
-pub fn controllers(st: &AudioStatus, live: bool, of: &LiveOf) -> gpui::Div {
+/// The MIDI controllers with Use and Feedback (the MIDI menu's Controllers tab): a dot lights while one sends
+/// (`lit`, the ports heard just now), so you can tell which is which.
+pub fn controllers(st: &AudioStatus, live: bool, of: &LiveOf, lit: &[String]) -> gpui::Div {
     let ctl = st.controllers();
     let mut list = div().flex().flex_col().gap(theme::sp(1.5));
     if !live { return list.child(line("They work once the Togeda app is running.")); }
     if ctl.is_empty() { return list.child(line("None connected.")); }
     for (i, (name, inp, out)) in ctl.into_iter().enumerate() {
         let err = inp.and_then(|p| p.error.clone()).or_else(|| out.and_then(|p| p.error.clone()));
+        let on = lit.iter().any(|p| *p == name);
+        let dot = div().flex_none().size(theme::sp(1.5)).rounded_full()
+            .bg(if on { theme::c(theme::LEVEL) } else { theme::ca(theme::WHITE, 0.12) });
         let mut row = div().flex().items_center().gap(theme::sp(3.))
-            .child(div().flex_1().min_w_0().child(name.clone()).when_some(err, |d, e| d.child(warn(e))));
+            .child(div().flex().items_center().gap(theme::sp(2.)).flex_1().min_w_0().child(dot)
+                .child(div().min_w_0().child(name.clone()).when_some(err, |d, e| d.child(warn(e)))));
         for (input, p) in [(true, inp), (false, out)] {
             let Some(p) = p else { continue };
             let (of, n) = (of.clone(), name.clone());
@@ -134,155 +198,85 @@ impl AudioMenu {
     }
 }
 
-impl Render for AudioMenu {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+impl AudioMenu {
+    /// Output: the device first, then what it runs at (Engine Rate, Buffer Size), what that costs (latency) and what
+    /// went wrong (dropouts).
+    fn output(&mut self, cx: &mut Context<Self>) -> gpui::Div {
+        let st = &self.status;
+        let view = cx.entity().downgrade();
+        let mut body = div().flex().flex_col().gap(theme::sp(3.));
+        let Some(out) = &st.out else { return body }; // the line above the tabs says why
+        let device = if out.device.is_empty() { "This output".to_string() } else { out.device.clone() };
+        let sizes: Vec<u32> = BUFFER_SIZES.iter().copied().filter(|&n| n as i64 >= out.min && n as i64 <= out.max).collect();
+        let mut seg = Seg::new("audio-buffer", out.buffer.to_string()).fill();
+        for n in &sizes { seg = seg.item(n.to_string(), n.to_string()); }
+        let v = view.clone();
+        let seg = seg.on_change(move |s: &SharedString, _, cx| {
+            let Ok(n) = s.parse::<u32>() else { return };
+            v.update(cx, |m, cx| m.with_live(cx, |l| l.set_buffer(n))).ok();
+        });
+        let total = audio::output_ms(out);
+        // Engine Rate (Leo 2026-12-02, Ableton's way): this Mac's, not the project's. The engine starts again.
+        let running = (self.live)(cx).map(|l| l.rate).unwrap_or(audio::saved_rate());
+        let mut rates = Seg::new("audio-rate", running.to_string()).fill();
+        for r in ENGINE_RATES { rates = rates.item(r.to_string(), audio::khz(r as f64)); }
+        let rates = rates.on_change(cx.listener(|_, s: &SharedString, _, cx| {
+            let Ok(r) = s.parse::<u32>() else { return };
+            cx.emit(AudioEvent::Rate(r));
+        }));
+        // Output Device (Leo 2026-12-02, rec 1): System Output follows System Settings › Sound, or one device picked
+        // here for this Mac (Logic's and Live's Output Device).
+        let pick = if out.devices.is_empty() { None } else {
+            let mut sel = Select::new("audio-device", out.picked.clone()).width(WIDTH - 28.);
+            let options = audio::device_options(out);
+            for (id, label) in &options { sel = sel.option(id.clone(), label.clone()); }
+            let v = view.clone();
+            Some(sel.on_change(move |id: &SharedString, _, cx| {
+                let uid = id.to_string();
+                let name = options.iter().find(|(u, _)| *u == uid).map(|(_, n)| n.clone()).unwrap_or_default();
+                v.update(cx, |m, cx| m.with_live(cx, |l| l.set_device(&uid, &name))).ok();
+            }))
+        };
+        let has_pick = pick.is_some();
+        body = body
+            .child(section("Output Device")
+                .children(pick)
+                .child(div().text_color(theme::c(theme::FG_2)).child(if has_pick { format!("Runs at {}", audio::khz(out.rate)) } else { format!("{device} · {}", audio::khz(out.rate)) }))
+                .children(audio::device_line(out).map(warn))
+                .when(total > HIGH_LATENCY_MS, |d| d.child(warn("Slow output, likely Bluetooth: use wired headphones or your interface."))))
+            .child(section("Engine Rate").child(rates)
+                .when(out.rate > 0.0 && (out.rate - running as f64).abs() > 0.5, |d| d.child(line(format!("{device} runs at {}: macOS converts.", audio::khz(out.rate))))))
+            .child(div().flex().flex_col().gap(theme::sp(1.5))
+                .child(head("Buffer Size", format!("{} samples · {:.1} ms", out.buffer, audio::buffer_ms(out))))
+                .child(seg)
+                .when(out.min > BUFFER_SIZES[0] as i64, |d| d.child(line(format!("{device} can't go below {}.", out.min)))))
+            .child(div().flex().flex_col().gap(theme::sp(1.))
+                .child(pair("Latency", div().flex().flex_wrap().gap(theme::sp(1.)).child(format!("{total:.1} ms"))
+                    .child(div().text_color(theme::c(theme::FG_3)).child(format!("({:.1} buffer + {:.1} device)", audio::buffer_ms(out), out.device_ms)))))
+                .child(pair("Dropouts", div().flex().gap(theme::sp(2.)).child(audio::drops_line(st))
+                    .when(st.drop_total() > 0, |d| d.child(Push::new("audio-drops-clear", "Clear").text().small()
+                        .on_click(cx.listener(|m, _, _, cx| {
+                            m.with_live(cx, |l| l.audio.lock().unwrap().clear_drops());
+                            m.status.clear_drops();
+                            cx.notify();
+                        })))))))
+            .children(audio::drop_kinds(st).into_iter().map(line))
+            .when(!st.drop_log.is_empty(), |d| d.child(self.drop_list(cx)));
+        body
+    }
+
+    /// Input: the interface outboard gear and inputs use, how far back takes move (Calibrate), Input Monitoring.
+    fn input(&mut self, cx: &mut Context<Self>) -> gpui::Div {
         let st = &self.status;
         let live = (self.live)(cx).is_some();
         let view = cx.entity().downgrade();
-        let mut body = div().flex().flex_col().gap(theme::sp(2.5));
-        match &st.out {
-            None => {
-                let connected = (self.live)(cx).is_some();
-                let why = if connected { st.why.clone() } else { self.start.as_ref().and_then(|(w, _)| w(cx)) };
-                body = body.child(match &why {
-                    Some(w) => warn(format!("Native can't start: {w}")),
-                    None => line(if connected { "Starting the output…" } else { "Audio starts with the Togeda app." }),
-                });
-                if why.is_some() || !connected {
-                    body = body.child(Push::new("audio-try-native", "Try Native").small().on_click(cx.listener(move |m, _, _, cx| {
-                        if connected { m.with_live(cx, |l| l.try_native()); }
-                        else if let Some((_, r)) = &m.start { r(cx); }
-                    })));
-                }
-            }
-            Some(out) => {
-                let sizes: Vec<u32> = BUFFER_SIZES.iter().copied().filter(|&n| n as i64 >= out.min && n as i64 <= out.max).collect();
-                let mut seg = Seg::new("audio-buffer", out.buffer.to_string()).fill();
-                for n in &sizes { seg = seg.item(n.to_string(), n.to_string()); }
-                let v = view.clone();
-                let seg = seg.on_change(move |s: &SharedString, _, cx| {
-                    let Ok(n) = s.parse::<u32>() else { return };
-                    v.update(cx, |m, cx| m.with_live(cx, |l| l.set_buffer(n))).ok();
-                });
-                let total = audio::output_ms(out);
-                // Engine Rate (Leo 2026-12-02, Ableton's way): this Mac's, not the project's. The engine starts again.
-                let running = (self.live)(cx).map(|l| l.rate).unwrap_or(audio::saved_rate());
-                let mut rates = Seg::new("audio-rate", running.to_string()).fill();
-                for r in ENGINE_RATES { rates = rates.item(r.to_string(), audio::khz(r as f64)); }
-                let rates = rates.on_change(cx.listener(|_, s: &SharedString, _, cx| {
-                    let Ok(r) = s.parse::<u32>() else { return };
-                    cx.emit(AudioEvent::Rate(r));
-                }));
-                body = body
-                    .child(div().flex().flex_col().gap(theme::sp(1.5))
-                        .child(div().flex().items_center().gap(theme::sp(2.))
-                            .child(div().flex_1().font_weight(FontWeight::MEDIUM).child("Engine Rate"))
-                            .child(div().text_color(theme::c(theme::FG_2)).child(audio::khz(running as f64))))
-                        .child(rates)
-                        .when(out.rate > 0.0 && (out.rate - running as f64).abs() > 0.5, |d| d.child(line(format!("{} runs at {}: macOS converts.",
-                            if out.device.is_empty() { "This output" } else { out.device.as_str() }, audio::khz(out.rate))))))
-                    .child(div().flex().flex_col().gap(theme::sp(1.5))
-                        .child(div().flex().items_center().gap(theme::sp(2.))
-                            .child(div().flex_1().font_weight(FontWeight::MEDIUM).child("Buffer Size"))
-                            .child(div().text_color(theme::c(theme::FG_2)).child(format!("{} samples · {:.1} ms", out.buffer, audio::buffer_ms(out)))))
-                        .child(seg)
-                        .when(out.min > BUFFER_SIZES[0] as i64, |d| d.child(line(format!("{} can't go below {}.",
-                            if out.device.is_empty() { "This output" } else { out.device.as_str() }, out.min)))))
-                    .child(div().flex().flex_col().gap(theme::sp(1.))
-                        .child(pair("Output latency", div().flex().flex_wrap().gap(theme::sp(1.)).child(format!("{total:.1} ms"))
-                            .child(div().text_color(theme::c(theme::FG_3)).child(format!("({:.1} buffer + {:.1} device)", audio::buffer_ms(out), out.device_ms)))))
-                        .child(pair("Dropouts", div().flex().gap(theme::sp(2.)).child(audio::drops_line(st))
-                            .when(st.drop_total() > 0, |d| d.child(Push::new("audio-drops-clear", "Clear").text().small()
-                                .on_click(cx.listener(|m, _, _, cx| {
-                                    m.with_live(cx, |l| l.audio.lock().unwrap().clear_drops());
-                                    m.status.clear_drops();
-                                    cx.notify();
-                                }))))))
-                        .child(pair("Output device", format!("{}{}", if out.device.is_empty() { String::new() } else { format!("{} · ", out.device) }, audio::khz(out.rate)))))
-                    .children(audio::drop_kinds(st).into_iter().map(line))
-                    .when(!st.drop_log.is_empty(), |d| d.child(self.drop_list(cx)))
-                    .when(total > HIGH_LATENCY_MS, |d| d.child(warn("Slow output, likely Bluetooth: use wired headphones or your interface.")));
-            }
-        }
-        // Recording: takes move back by the round trip Calibrate measured (the app keeps it per interface and buffer).
+        let mut body = div().flex().flex_col().gap(theme::sp(3.));
+        if st.out.is_none() { return body; }
         // The interface runs at the engine's rate, so its round trip is in the engine's frames.
         let engine_rate = (self.live)(cx).map(|l| l.rate).unwrap_or(audio::saved_rate()) as f64;
-        if st.out.is_some() {
-            let running = st.calibration == audio::Calibration::Running;
-            let blocked = (self.live)(cx).is_some_and(|l| l.calibrate_blocked());
-            let interface = st.calibrates_interface();
-            let mut rec = section("Recording").child(div().flex().items_center().gap(theme::sp(2.))
-                .child(div().flex_1().text_color(theme::c(theme::FG_2))
-                    .child(st.hardware.as_ref().and_then(|h| audio::takes_line(h, engine_rate)).unwrap_or_default()))
-                .child(Push::new("audio-calibrate", if running { "Calibrating…" } else { "Calibrate" }).small().disabled(running || !live || blocked)
-                    .on_click(cx.listener(|m, _, _, cx| {
-                        m.with_live(cx, |l| l.calibrate());
-                        m.status = (m.live)(cx).map(|l| l.audio()).unwrap_or_default();
-                        cx.notify();
-                    }))))
-                .child(line(if blocked { "Stop playing or recording to calibrate." } else { audio::calibrate_hint(interface) }));
-            {
-                let view = cx.entity().downgrade();
-                rec = rec.child(Checkbox::new("audio-monitor", "Input Monitoring", editor_core::record::monitoring()).on_toggle(move |on, _, cx| {
-                    editor_core::record::set_monitoring(on);
-                    view.update(cx, |_, cx| { cx.emit(AudioEvent::Monitor); cx.notify(); }).ok();
-                }));
-            }
-            if let audio::Calibration::Failed(e) = &st.calibration { rec = rec.child(warn(format!("Couldn't calibrate: {e}"))); }
-            body = body.child(rec);
-        }
-        // Plug-ins: how many the app found, Rescan.
-        body = body.child(section("Plug-ins").child(div().flex().items_center().gap(theme::sp(2.))
-            .child(div().flex_1().text_color(theme::c(theme::FG_2)).child(if !live { "The plug-in host isn't running.".to_string() }
-                else if st.scanning { format!("{} found, looking for more", st.plugins) } else { format!("{} found", st.plugins) }))
-            .when(live, |d| d.child(Push::new("audio-rescan", "Rescan").small().on_click(cx.listener(|m, _, _, cx| m.with_live(cx, |l| l.rescan())))))));
-        // Safe mode (plug-ins off for this project) and sleeping on silence.
-        if live {
-            let safe = (self.live)(cx).is_some_and(|l| l.safe());
-            let (v, v2) = (view.clone(), view.clone());
-            body = body.child(div().flex().flex_col().gap(theme::sp(1.5))
-                .child(Checkbox::new("audio-safe", "Safe mode: plug-ins off for this project", safe)
-                    .on_toggle(move |on, _, cx| { v.update(cx, |_, cx| { cx.emit(AudioEvent::Safe(on)); cx.notify(); }).ok(); }))
-                .child(Checkbox::new("audio-sleep", "Sleep silent plug-ins", crate::session::sleep_silent())
-                    .on_toggle(move |on, _, cx| { v2.update(cx, |m, cx| { m.with_live(cx, |l| l.set_sleep(on)); cx.notify(); }).ok(); })));
-        }
-        // The project's plug-ins this Mac doesn't have (information only): a click opens that track in Track View.
-        let missing = self.missing.as_ref().and_then(|m| m(cx)).unwrap_or_default();
-        if !missing.is_empty() {
-            let mut list = div().id("audio-missing").flex().flex_col();
-            let mut n = 0usize;
-            for m in &missing {
-                for (id, track) in &m.tracks {
-                    let id = id.clone();
-                    let by = if m.by.is_empty() { String::new() } else { format!(" · added by {}", m.by.join(", ")) };
-                    list = list.child(div().id(("audio-missing", n)).flex().flex_wrap().gap(theme::sp(1.)).px(theme::sp(1.)).rounded(px(theme::R1)).cursor_pointer()
-                        .hover(|s| s.bg(theme::ca(theme::WHITE, 0.06)))
-                        .on_click(cx.listener(move |_, _, _, cx| cx.emit(AudioEvent::Track(id.clone()))))
-                        .child(div().text_color(theme::c(theme::WARNING)).child("Missing"))
-                        .child(div().child(m.name.clone()))
-                        .child(div().text_color(theme::c(theme::FG_3)).child(format!("· {track}{by}"))));
-                    n += 1;
-                }
-            }
-            body = body.child(list);
-        }
-        // Heaviest: the plug-ins taking the most of one core while playing; a click goes to the track.
-        let top = self.heavy.as_ref().map(|h| h(cx)).unwrap_or_default();
-        if !top.is_empty() {
-            let mut list = section("Heaviest plug-ins").child(line("Share of one core"));
-            for (i, h) in top.into_iter().enumerate() {
-                let track = h.track.clone();
-                list = list.child(div().id(("audio-heavy", i)).flex().gap(theme::sp(2.)).px(theme::sp(1.)).rounded(px(theme::R1)).cursor_pointer()
-                    .hover(|s| s.bg(theme::ca(theme::WHITE, 0.06)))
-                    .on_click(cx.listener(move |_, _, _, cx| cx.emit(AudioEvent::Track(track.clone()))))
-                    .child(div().flex_1().min_w_0().child(format!("{} · {}", h.name, h.track_name)))
-                    .child(div().flex_none().text_color(theme::c(theme::FG_2)).child(if h.asleep { "Asleep".to_string() } else { format!("{:.*}%", if h.load < 0.1 { 1 } else { 0 }, h.load * 100.0) })));
-            }
-            body = body.child(list);
-        }
         // The Hardware Interface (only an app with outboard gear answers).
         if let Some(hw) = &st.hardware {
-            let mut sel = Select::new("audio-hardware", hw.picked.clone()).width(WIDTH - 32.);
+            let mut sel = Select::new("audio-hardware", hw.picked.clone()).width(WIDTH - 28.);
             for (id, label) in audio::hardware_options(hw) { sel = sel.option(id, label); }
             let v = view.clone();
             let sel = sel.on_change(move |id: &SharedString, _, cx| {
@@ -293,27 +287,113 @@ impl Render for AudioMenu {
             body = body.child(section("Hardware Interface").child(sel)
                 .child(if hw.error.is_some() { warn(words) } else { line(words) }));
         }
-        // MIDI controllers: Use takes its knobs and buttons, Feedback lights its LEDs and moves its motor faders.
-        let midi = section("MIDI Controllers").child(controllers(st, live, &self.live));
-        body = body.child(midi);
+        // Recording: takes move back by the round trip Calibrate measured (the app keeps it per interface, buffer and rate).
+        let running = st.calibration == audio::Calibration::Running;
+        let blocked = (self.live)(cx).is_some_and(|l| l.calibrate_blocked());
+        let interface = st.calibrates_interface();
+        let takes = st.hardware.as_ref().and_then(|h| audio::takes_line(h, engine_rate));
+        let mut rec = section("Recording Latency").child(div().flex().items_center().gap(theme::sp(2.))
+            .child(div().flex_1().text_color(theme::c(theme::FG_2)).child(takes.unwrap_or_default()))
+            .child(Push::new("audio-calibrate", if running { "Calibrating…" } else { "Calibrate" }).small().disabled(running || !live || blocked)
+                .on_click(cx.listener(|m, _, _, cx| {
+                    m.with_live(cx, |l| l.calibrate());
+                    m.status = (m.live)(cx).map(|l| l.audio()).unwrap_or_default();
+                    cx.notify();
+                }))))
+            .child(line(if blocked { "Stop playing or recording to calibrate." } else { audio::calibrate_hint(interface) }));
+        if let audio::Calibration::Failed(e) = &st.calibration { rec = rec.child(warn(format!("Couldn't calibrate: {e}"))); }
+        let v = view.clone();
+        body.child(rec)
+            .child(section("Monitoring").child(Checkbox::new("audio-monitor", "Input Monitoring", editor_core::record::monitoring()).on_toggle(move |on, _, cx| {
+                editor_core::record::set_monitoring(on);
+                v.update(cx, |_, cx| { cx.emit(AudioEvent::Monitor); cx.notify(); }).ok();
+            })).child(line("The armed track plays its input.")))
+    }
 
-        div()
-            .id("audio-menu")
-            .role(gpui::Role::Dialog)
-            .aria_label("Audio")
+    /// Plug-ins: how many this Mac has, this project's switches, the ones it misses, the heaviest.
+    fn plugins(&mut self, cx: &mut Context<Self>) -> gpui::Div {
+        let st = &self.status;
+        let live = (self.live)(cx).is_some();
+        let view = cx.entity().downgrade();
+        let mut body = div().flex().flex_col().gap(theme::sp(3.));
+        body = body.child(div().flex().items_center().gap(theme::sp(2.))
+            .child(div().flex_1().text_color(theme::c(theme::FG_2)).child(if !live { "The plug-in host isn't running.".to_string() }
+                else if st.scanning { format!("{} found, looking for more", st.plugins) } else { format!("{} found on this Mac", st.plugins) }))
+            .when(live, |d| d.child(Push::new("audio-rescan", "Rescan").small().on_click(cx.listener(|m, _, _, cx| m.with_live(cx, |l| l.rescan()))))));
+        // Safe mode (plug-ins off for this project) and sleeping on silence.
+        if live {
+            let safe = (self.live)(cx).is_some_and(|l| l.safe());
+            let (v, v2) = (view.clone(), view.clone());
+            body = body.child(section("This Project")
+                .child(Checkbox::new("audio-safe", "Safe mode: plug-ins off", safe)
+                    .on_toggle(move |on, _, cx| { v.update(cx, |_, cx| { cx.emit(AudioEvent::Safe(on)); cx.notify(); }).ok(); }))
+                .child(Checkbox::new("audio-sleep", "Sleep silent plug-ins", crate::session::sleep_silent())
+                    .on_toggle(move |on, _, cx| { v2.update(cx, |m, cx| { m.with_live(cx, |l| l.set_sleep(on)); cx.notify(); }).ok(); })));
+        }
+        // The project's plug-ins this Mac doesn't have (information only): a click opens that track in Track View.
+        let missing = self.missing.as_ref().and_then(|m| m(cx)).unwrap_or_default();
+        if !missing.is_empty() {
+            let mut list = section("Missing on This Mac").id("audio-missing");
+            let mut n = 0usize;
+            for m in &missing {
+                for (id, track) in &m.tracks {
+                    let id = id.clone();
+                    let by = if m.by.is_empty() { String::new() } else { format!(" · added by {}", m.by.join(", ")) };
+                    list = list.child(div().id(("audio-missing", n)).flex().flex_wrap().gap(theme::sp(1.)).px(theme::sp(1.)).rounded(px(theme::R1)).cursor_pointer()
+                        .hover(|s| s.bg(theme::ca(theme::WHITE, 0.06)))
+                        .on_click(cx.listener(move |_, _, _, cx| cx.emit(AudioEvent::Track(id.clone()))))
+                        .child(div().text_color(theme::c(theme::WARNING)).child(m.name.clone()))
+                        .child(div().text_color(theme::c(theme::FG_3)).child(format!("· {track}{by}"))));
+                    n += 1;
+                }
+            }
+            body = body.child(list);
+        }
+        // Heaviest: the plug-ins taking the most of one core while playing; a click goes to the track.
+        let top = self.heavy.as_ref().map(|h| h(cx)).unwrap_or_default();
+        if !top.is_empty() {
+            let mut list = div().flex().flex_col().gap(theme::sp(1.5)).child(head("Heaviest", "Share of one core"));
+            for (i, h) in top.into_iter().enumerate() {
+                let track = h.track.clone();
+                list = list.child(div().id(("audio-heavy", i)).flex().gap(theme::sp(2.)).px(theme::sp(1.)).rounded(px(theme::R1)).cursor_pointer()
+                    .hover(|s| s.bg(theme::ca(theme::WHITE, 0.06)))
+                    .on_click(cx.listener(move |_, _, _, cx| cx.emit(AudioEvent::Track(track.clone()))))
+                    .child(div().flex_1().min_w_0().child(format!("{} · {}", h.name, h.track_name)))
+                    .child(div().flex_none().text_color(theme::c(theme::FG_2)).child(if h.asleep { "Asleep".to_string() } else { format!("{:.*}%", if h.load < 0.1 { 1 } else { 0 }, h.load * 100.0) })));
+            }
+            body = body.child(list);
+        }
+        body
+    }
+}
+
+impl Render for AudioMenu {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let connected = (self.live)(cx).is_some();
+        // Native not playing: said above the tabs, so every tab shows it.
+        let mut top = None;
+        if self.status.out.is_none() {
+            let why = if connected { self.status.why.clone() } else { self.start.as_ref().and_then(|(w, _)| w(cx)) };
+            let mut d = div().flex().flex_col().items_start().gap(theme::sp(1.5)).child(match &why {
+                Some(w) => warn(format!("Native can't start: {w}")),
+                None => line(if connected { "Starting the output…" } else { "Audio starts with the Togeda app." }),
+            });
+            if why.is_some() || !connected {
+                d = d.child(Push::new("audio-try-native", "Try Native").small().on_click(cx.listener(move |m, _, _, cx| {
+                    if connected { m.with_live(cx, |l| l.try_native()); }
+                    else if let Some((_, r)) = &m.start { r(cx); }
+                })));
+            }
+            top = Some(d);
+        }
+        let view = cx.entity().downgrade();
+        let tabs = tab_row("audio-tab", &Tab::ALL, self.tab, move |t, _, cx| { view.update(cx, |m, cx| m.set_tab(t, cx)).ok(); });
+        let page = match self.tab { Tab::Output => self.output(cx), Tab::Input => self.input(cx), Tab::Plugins => self.plugins(cx) };
+        pop("audio-menu", "Audio", WIDTH)
             .track_focus(&self.focus)
             .on_key_down(cx.listener(|_, ev: &KeyDownEvent, _, cx| if ev.keystroke.key == "escape" { cx.emit(AudioEvent::Close) }))
-            .w(px(WIDTH))
-            .max_h(theme::sp(140.))
-            .overflow_y_scroll()
-            .p(theme::sp(3.5))
-            .rounded(px(theme::R2))
-            .bg(theme::c(theme::FLOAT))
-            .border_1()
-            .border_color(theme::ca(theme::WHITE, 0.08))
-            .shadow(theme::shadow_pop())
-            .text_size(px(theme::T_SM))
-            .text_color(theme::c(theme::FG))
-            .child(body)
+            .child(tabs)
+            .children(top)
+            .child(div().id("audio-page").flex_1().min_h_0().overflow_y_scroll().child(page))
     }
 }

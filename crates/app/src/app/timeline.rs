@@ -61,7 +61,8 @@ mod timeline_window_settings;
 mod timeline_midi_rec;
 // MIDI Map mode: controllers mapped to faders, buttons and plug-in knobs.
 #[path = "timeline_midimap.rs"]
-mod timeline_midimap;
+pub(crate) mod timeline_midimap;
+pub(crate) use timeline_midimap::MidiTab;
 // Controller surfaces: a controller's own layout from its file (the o11's built in).
 #[path = "timeline_surface.rs"]
 mod timeline_surface;
@@ -865,11 +866,15 @@ impl Timeline {
         data.tags = crate::offers::tags(&song);
         self.data = Arc::new(data);
         self.refresh_pins(cx);
-        *self.shared.status.lock().unwrap() = match saved_here {
-            Some(Err(e)) => format!("{what}: {}", edit::save_problem(&e)),
-            Some(Ok(false)) => format!("{what}: waiting for an agent to finish writing the file"),
-            _ => what,
-        };
+        // Only a save problem, Undo or Redo is a message: an edit's own name stays in Edit › Undo and History, never a toast on each
+        // change (Leo 2026-12-02, "no need to show it each change").
+        match saved_here {
+            Some(Err(e)) => *self.shared.status.lock().unwrap() = format!("{what}: {}", edit::save_problem(&e)),
+            Some(Ok(false)) => *self.shared.status.lock().unwrap() = format!("{what}: waiting for an agent to finish writing the file"),
+            // Undo and Redo still say what they took back, as the old app's toast did ("Undo Duplicate", "Kept a newer change by Ben").
+            _ if what.starts_with("Undo") || what.starts_with("Redo") => *self.shared.status.lock().unwrap() = what,
+            _ => {}
+        }
         self.run_behind(cx);
         self.sync_menus(cx);
         cx.notify();
@@ -1584,7 +1589,7 @@ impl Render for Timeline {
         ov.picture = self.picture_ov(cx);
         self.picture_row_after(window);
         let pin_card = self.pin_card_element(cx);
-        let strip_panel = self.midi_map_panel((vw, vh), cx).or_else(|| self.strip_panel((vw, vh), cx)).or_else(|| self.quant_panel((vw, vh), cx)).or_else(|| self.process_panel((vw, vh), cx)).or_else(|| self.fades_panel((vw, vh), cx)).or_else(|| self.ask_panel((vw, vh), cx));
+        let strip_panel = self.strip_panel((vw, vh), cx).or_else(|| self.quant_panel((vw, vh), cx)).or_else(|| self.process_panel((vw, vh), cx)).or_else(|| self.fades_panel((vw, vh), cx)).or_else(|| self.ask_panel((vw, vh), cx));
         let view = self.view;
         // Alone in the window (a made-up project) the timeline draws its own toolbar; in the shell the shell puts it
         // over the whole window (ToolbarView).
@@ -1679,7 +1684,6 @@ impl Render for Timeline {
             .on_action(cx.listener(|this, _: &commands::SeparateOnGrid, _, cx| { this.separate(timeline_cut::At::Grid, cx); cx.notify() }))
             .on_action(cx.listener(|this, _: &commands::StripSilence, _, cx| this.strip_silence(cx)))
             .on_action(cx.listener(|this, _: &commands::QuantizeAudio, _, cx| this.quantize_audio(cx)))
-            .on_action(cx.listener(|this, _: &commands::MidiMapMode, _, cx| this.midi_map_toggle(cx)))
             .on_action(cx.listener(|this, _: &commands::FadesDialog, _, cx| this.fades_dialog(cx)))
             .on_action(cx.listener(|this, _: &commands::AutomationFollowsEdit, _, cx| this.follows_toggle(cx)))
             .on_action(cx.listener(|this, _: &commands::SliceAtTransients, _, cx| this.make_kit(timeline_kit::KitFrom::Transients, cx)))

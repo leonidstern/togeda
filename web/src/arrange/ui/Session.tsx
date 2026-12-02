@@ -300,7 +300,7 @@ function whoIsOn(others: [string, Presence][], track: string, scene: string, cli
   for (const [, p] of others) {
     if (p.area !== "session") continue;
     const on = (p.slot && p.slot[0] === track && p.slot[1] === scene) || (clip && p.sel?.includes(clip));
-    if (on) return { name: p.user, color: PEOPLE[p.colorIdx % 12] };
+    if (on) return { name: p.user, color: PEOPLE[p.colorIdx % PEOPLE.length] };
   }
   return null;
 }
@@ -316,7 +316,7 @@ function Slot({ c, scene }: { c: Col; scene: string | null }) {
   if (!holdsClips(c.t)) return <div className="flex-none bg-page" style={{ width: COL, height: SLOT_H }} aria-hidden="true" />;
   const clip = scene ? session.data.at(c.id, scene) : undefined;
   const who = scene ? whoIsOn(others(), c.id, scene, clip?.id) : null;
-  const players = clip ? others().filter(([, p]) => p.launch?.[c.id] === clip.id).map(([, p]) => `${p.user}\t${PEOPLE[p.colorIdx % 12]}`).join("\n") : "";
+  const players = clip ? others().filter(([, p]) => p.launch?.[c.id] === clip.id).map(([, p]) => `${p.user}\t${PEOPLE[p.colorIdx % PEOPLE.length]}`).join("\n") : "";
   return <SlotCell track={c.id} name={c.name} color={c.color} scene={scene} clip={clip}
     focused={!!scene && st.slot?.track === c.id && st.slot.scene === scene} selected={!!clip && st.sessionSel.includes(clip.id)}
     who={who ? `${who.name}\t${who.color}` : ""} players={players} editable={canEdit()}

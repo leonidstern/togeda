@@ -75,7 +75,7 @@ fn nearest_color(hex: Option<&str>, fallback: i64) -> i64 {
     let rgb = |c: u32| [(c >> 16 & 255) as i64, (c >> 8 & 255) as i64, (c & 255) as i64];
     let want = rgb(n);
     let d = |c: u32| rgb(c).iter().zip(want).map(|(a, b)| (a - b).pow(2)).sum::<i64>();
-    project::PALETTE.iter().enumerate().min_by_key(|(_, c)| d(**c)).map_or(fallback, |(i, _)| i as i64)
+    project::KEPT.iter().min_by_key(|&&i| d(project::PALETTE[i as usize])).copied().unwrap_or(fallback) // only the kept colors (tokens.json)
 }
 
 /// A FLAC file's frames and rate from its STREAMINFO block.
@@ -217,7 +217,7 @@ pub fn import_new(file: &Path, root: &Path) -> Result<Report> {
         let starter: Vec<String> = song.tracks.iter().map(|t| t.id.clone()).collect();
         for (i, t) in plan.tracks.iter().enumerate() {
             if t.group { continue; }
-            let color = nearest_color(t.color.as_deref(), (i % 12) as i64);
+            let color = nearest_color(t.color.as_deref(), project::next_color(i));
             let id = if t.is_return { match e.add_return(&t.name) { Some(id) => id, None => continue } } else { e.add_track(&t.name, Some(color), None) };
             e.set_track(&id, TrackFields { name: None, volume_db: Some(t.volume_db), pan: Some(t.pan), mute: Some(t.mute), color: Some(color) });
             ids.insert(t.key.clone(), id);

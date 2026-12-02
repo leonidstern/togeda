@@ -1549,12 +1549,15 @@ bool Bridge::handlePlaces(const SessionPtr& sp, const std::string& t, const json
 // The Togeda window's Playback Engine switch (Mac, phase 1): the page sends the
 // engine snapshot and transport here instead of to its own Wasm engine, and
 // gets the playhead, meters and missing files back 20 times a second.
-//   nativeOn {project, buffer, exclusive}  starts the output (buffer: frames per cycle, 256 when not said;
-//                                 exclusive: Windows' Low Latency); answers native {on, rate, out}
+//   nativeOn {project, buffer, exclusive, device}  starts the output (buffer: frames per cycle, 256 when not said;
+//                                 exclusive: Windows' Low Latency; device: an output's UID, "" the system's);
+//                                 answers native {on, rate, out}
 //   nativeOff                     stops it
 //   nativeBuffer {frames}         Buffer Size (Leo 2026-11-09): answers nativeOut {out}
 //   nativeMode {exclusive}        Low Latency (Exclusive) on Windows (Leo 2026-11-10): answers nativeOut {out}
-//   out: {buffer, min, max, rate, deviceMs, device, canExclusive, exclusive, note}, sent again as
+//   nativeDevice {uid}            Output Device (Leo 2026-12-02): "" follows System Settings; answers nativeOut {out}
+//   out: {buffer, min, max, rate, deviceMs, device, canExclusive, exclusive, note, devices: [{uid, name}], uid,
+//   picked}, sent again as
 //   nativeOut when another output is picked (note: why Low Latency was asked for but plays shared)
 //   nativeSong {snap (base64 ESN1), sources: [[engine source id, sha256], ...]}
 //   nativePlay {from}, nativeStop, nativeLoop {on, start, end}
@@ -1624,6 +1627,7 @@ bool Bridge::handleNative(const SessionPtr& sp, const std::string& t, const json
         if (mic_) mic_->setRate(rate);
         nativeOut_->setBuffer(int(std::clamp(num(msg, "buffer", NativeOut::kDefaultBuffer), 16.0, 8192.0)));
         nativeOut_->setExclusive(flag(msg, "exclusive"));
+        nativeOut_->setDevice(str(msg, "device", 256));
         std::string error;
         NativeEngine* engine = native_.get();
         // Tests: the loop gear's interface is also the output (its Out 1-2), so a take from its inputs comes back in time.
@@ -1670,6 +1674,13 @@ bool Bridge::handleNative(const SessionPtr& sp, const std::string& t, const json
     if (!native_ || nativeConn_ != s.conn->id) return fail("native", "Native playback isn't on.");
     if (t == "nativeBuffer") {
         nativeOut_->setBuffer(int(std::clamp(num(msg, "frames", NativeOut::kDefaultBuffer), 16.0, 8192.0)));
+        nativeOutVersion_ = nativeOut_->infoVersion();
+        latencyNative();
+        return send(s, {{"t", "nativeOut"}, {"out", nativeOutJson()}}), true;
+    }
+    if (t == "nativeDevice") {
+        if (!nativeOut_->setDevice(str(msg, "uid", 256)))
+            return fail("output", "Neither that output nor the system's output would start.");
         nativeOutVersion_ = nativeOut_->infoVersion();
         latencyNative();
         return send(s, {{"t", "nativeOut"}, {"out", nativeOutJson()}}), true;
@@ -1944,8 +1955,11 @@ void Bridge::focusNative() {
 // latency past the buffer and its name.
 json Bridge::nativeOutJson() const {
     const NativeOut::Info i = nativeOut_ ? nativeOut_->info() : NativeOut::Info{};
+    json devices = json::array();
+    for (const auto& d : i.devices) devices.push_back({{"uid", d.uid}, {"name", d.name}});
     return {{"buffer", i.buffer}, {"min", i.min}, {"max", i.max}, {"rate", i.rate}, {"deviceMs", i.deviceMs}, {"device", i.device},
-            {"canExclusive", i.canExclusive}, {"exclusive", i.exclusive}, {"note", i.note}};
+            {"canExclusive", i.canExclusive}, {"exclusive", i.exclusive}, {"note", i.note}, {"devices", devices},
+            {"uid", i.uid}, {"picked", i.picked}};
 }
 
 void Bridge::nativeOff() {
