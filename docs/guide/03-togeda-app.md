@@ -187,13 +187,13 @@ in Projects, opens the folder. Renaming the project renames its folder.
 darker mix is an **alternative** inside the project, as in Logic, never
 another project beside it.
 
-![The toolbar's Alternatives menu with Main and Claude cut](images/app-alternatives.png)
+![The Alternatives window with Main and Claude cut](images/app-alternatives.png)
 
-- **New Alternative…:** click the arrow by the project's name in the toolbar
-  (or **File › Alternatives**) and name it. It starts as the project is now.
+- **New Alternative…:** choose **File › New Alternative…** and name it. It starts as the project is now.
   Edits there leave the Main as it was. The toolbar names the Main above the
   alternative's name.
-- **Switch:** pick Main or another alternative from the same menu. The
+- **Switch:** choose **File › Alternatives…** and open Main or another
+  alternative. The
   playhead, the view and the loop stay where they are, and playback goes on,
   so you hear the difference at the same spot.
 - **Use as Main:** the alternative becomes the project. Togeda saves a

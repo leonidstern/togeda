@@ -461,7 +461,9 @@ target/release/shots "<project>.togeda" --size 1440x900 --out shots \
 ```
 
 Steps run in order: `key:cmd-e` (GPUI keystrokes), `do:<Command>` (a name from `commands.rs`), `click:x,y`,
-`right:x,y`, `move:x,y` (points), `wait:ms` (the app's clock), `update:ready` (the update bar shows), `shot:name`; `--bench N` times N more shots. Tests use
+`right:x,y`, `shift:x,y` / `cmd:x,y` / `alt:x,y` (a click with that key held), `dbl:x,y`, `move:x,y` (points),
+`drag:x1,y1,x2,y2` (released) and `hold:x1,y1,x2,y2` (still held), `type:text` (keystrokes), `wait:ms` (the app's
+clock), `settle:ms` (real time, for work off the window's thread), `update:ready` (the update bar shows), `shot:name`; `--bench N` times N more shots. Tests use
 `app::Shooter` (src/app/shots.rs) the same way. The editor runs with no Togeda app connected and draws GPUI's own menus,
 not the Mac's NSMenus.
 
@@ -489,6 +491,25 @@ expect:detail=piano roll
 frame
 expect:frame.quads<4000
 ```
+
+## Guide pictures
+
+`guide-shots` retakes the user guide's pictures (docs/guide/images) from the native editor with the Shooter, offscreen:
+
+```sh
+cargo build --release -p gpui-timeline --bin guide-shots --features shots
+target/release/guide-shots                    # all, into docs/guide/images
+target/release/guide-shots --only comments,mixer --out /tmp/shots   # some, elsewhere
+target/release/guide-shots --list             # names and what each shows
+```
+
+It builds the Night Drive demo (the Demo Song builder's stems, its inserts, peaks made from the stems) in a temp
+folder, and for each picture copies it, runs the picture's setup (comments, notes, versions, a tempo map, MIDI
+tracks…) as Anna or Ben through `EditDoc`, opens the 1440x860 window, runs its steps and crops the 2x image to the
+size of the picture already in `--out` (`--full` keeps the whole window). Each picture gets a fresh HOME, so per-person
+settings don't leak between them. The list is in src/app/guide_shots.rs: a new picture is one `shot(...)` line there.
+Pictures that need the Togeda app (sharing, plug-in hosting, the Audio menu, picture files) or a browser (listen and
+review pages) stay as the old tools made them.
 
 ## Flows against the old app
 
