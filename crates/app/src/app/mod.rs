@@ -28,6 +28,8 @@ mod open;
 mod run;
 mod proj_shell;
 mod tabs;
+#[cfg(test)]
+mod click_tests;
 
 pub use run::run;
 #[cfg(feature = "shots")]

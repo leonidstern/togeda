@@ -20,7 +20,7 @@ use project::Song;
 /// DAWproject export is the agents' only (`togeda export --dawproject`, Leo 2026-12-01); import stays.
 pub enum Kind { Stems, Mix, Aaf, Video }
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Range { Song, Loop, Selection }
+pub enum Range { Song, Loop, Selection, Bars }
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Tail { None, Two, Silent }
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -30,6 +30,8 @@ pub enum Format { Int24, Int16, Float32 }
 pub struct ExportOpts {
     pub kind: Kind,
     pub range: Range,
+    /// The loop's or the typed bars' ticks when `range` is Loop or Bars (the selection is read when it runs).
+    pub span: Option<(f64, f64)>,
     pub tail: Tail,
     /// Stems pre-fader at unity (For Mixing) or post-fader and pan (As Heard).
     pub for_mixing: bool,
@@ -78,7 +80,7 @@ impl ExportOpts {
     }
     pub fn new(song: &Song) -> Self {
         ExportOpts {
-            kind: Kind::Stems, range: Range::Song, tail: Tail::Silent, for_mixing: true, printed: true, format: Format::Int24,
+            kind: Kind::Stems, range: Range::Song, span: None, tail: Tail::Silent, for_mixing: true, printed: true, format: Format::Int24,
             rate: 48000, m4a: false, name: String::new(), tracks: stem_tracks(song).into_iter().map(|(id, _)| id).collect(),
             add_mix: editor_core::prefs::get_bool(ADD_MIX).unwrap_or(false), gain_db: vec![], lines: 1080, burn_in: true,
             for_editor: !editor_core::prefs::get_bool(TO_SHARE).unwrap_or(false) && editor_core::to_share::cut_of(song).is_none(),
@@ -167,9 +169,12 @@ pub struct ExportSheet {
     doc: Entity<Doc>,
     pub opts: ExportOpts,
     name: Entity<TextField>,
-    /// This person's loop, in ticks, when one is set.
+    /// The loop's ticks, when there is a loop.
     looped: Option<(f64, f64)>,
     has_selection: bool,
+    /// Bars' first and last bar (1-based), typed.
+    bar_fields: (Entity<TextField>, Entity<TextField>),
+    bars: (i64, i64),
     /// The Togeda app can write To Share (the Mac's AVFoundation); else the sheet says where it is made.
     can_video: bool,
     _subs: Vec<Subscription>,
@@ -182,7 +187,11 @@ impl ExportSheet {
         let opts = ExportOpts::new(&doc.read(cx).song);
         let auto = auto_name(doc.read(cx).name(), &doc.read(cx).song, &opts, None);
         let name = cx.new(|cx| TextField::new(auto, cx));
-        let subs = vec![cx.subscribe(&name, |this: &mut Self, _, ev: &FieldEvent, cx| {
+        // Bars starts as the whole project's bars.
+        let last = ((editor_core::export::bar_at(&doc.read(cx).song, editor_core::export::song_end_tick(&doc.read(cx).song)) - 1e-9).ceil() as i64).max(1);
+        let bar_field = |n: i64, cx: &mut Context<Self>| cx.new(|cx| { let mut f = TextField::new("", cx); f.set_text(n.to_string(), cx); f });
+        let bar_fields = (bar_field(1, cx), bar_field(last, cx));
+        let mut subs = vec![cx.subscribe(&name, |this: &mut Self, _, ev: &FieldEvent, cx| {
             match ev {
                 FieldEvent::Changed(s) => this.opts.name = s.clone(),
                 FieldEvent::Submit(_) => this.run(cx),
@@ -190,7 +199,19 @@ impl ExportSheet {
             }
             cx.notify();
         })];
-        ExportSheet { doc, opts, name, looped, has_selection, can_video, _subs: subs }
+        for (i, f) in [bar_fields.0.clone(), bar_fields.1.clone()].into_iter().enumerate() {
+            subs.push(cx.subscribe(&f, move |this: &mut Self, _, ev: &FieldEvent, cx| match ev {
+                FieldEvent::Changed(t) => if let Ok(n) = t.trim().parse::<i64>() && n >= 1 {
+                    if i == 0 { this.bars.0 = n } else { this.bars.1 = n }
+                    let (s, e) = this.bars;
+                    let span = editor_core::export::bars_span(&this.doc.read(cx).song, s, e);
+                    this.set(|o| { o.range = Range::Bars; o.span = Some(span) }, cx);
+                },
+                FieldEvent::Submit(_) => this.run(cx),
+                FieldEvent::Cancel => cx.emit(ExportEvent::Cancel),
+            }));
+        }
+        ExportSheet { doc, opts, name, looped, has_selection, bar_fields, bars: (1, last), can_video, _subs: subs }
     }
     /// The loop's or the selection's ticks when the range is Loop or Selection; None for the whole project.
     fn range_ticks(&self, cx: &Context<Self>) -> Option<(f64, f64)> {
@@ -198,11 +219,13 @@ impl ExportSheet {
             Range::Song => None,
             Range::Loop => self.looped,
             Range::Selection => self.doc.read(cx).range.as_ref().map(|r| (r.s, r.e)),
+            Range::Bars => self.opts.span,
         }
     }
     /// To Share's range: the loop or selection; a cut list and For the Editor are always the whole picture.
     fn video_range(&self, cx: &Context<Self>) -> Option<(f64, f64)> {
-        if self.opts.for_editor || editor_core::to_share::cut_of(&self.doc.read(cx).song).is_some() { None } else { self.range_ticks(cx) }
+        // Bars isn't offered for a video: its Range row says Whole Picture then.
+        if self.opts.for_editor || self.opts.range == Range::Bars || editor_core::to_share::cut_of(&self.doc.read(cx).song).is_some() { None } else { self.range_ticks(cx) }
     }
     /// Why Video can't run now: no encoder here, no picture, or a range outside it.
     fn video_blocked(&self, cx: &Context<Self>) -> Option<String> {
@@ -260,17 +283,18 @@ impl ExportSheet {
             };
             left = left.child(sheet::field_row("Range", lw, self.seg("vrange", "picture", &[("picture", "Whole Picture")], cx, |_, _| {}), Some(line.into())));
         } else {
-            let range_v = match o.range { Range::Song => "song", Range::Loop => "loop", Range::Selection => "selection" };
+            let range_v = match o.range { Range::Song | Range::Bars => "song", Range::Loop => "loop", Range::Selection => "selection" };
             let mut items: Vec<(&'static str, &'static str)> = vec![("song", "Whole Picture")];
             if self.looped.is_some() { items.push(("loop", "Loop")); }
             if self.has_selection { items.push(("selection", "Selection")); }
             let line = pic.as_ref().map(|p| match ts::frames(song, p, self.video_range(cx)) {
                 Some(f) => format!("{} to {} ({}){}, whole frames of the picture.", tc_at(p, f.first), tc_at(p, f.first + f.count), clock(f.count as f64 / p.fps),
-                    match o.range { Range::Loop => ": the loop", Range::Selection => ": the selection", Range::Song => "" }),
+                    match o.range { Range::Loop => ": the loop", Range::Selection => ": the selection", Range::Song | Range::Bars => "" }),
                 None => "Nothing of the picture is in it.".into(),
             });
             left = left.child(sheet::field_row("Range", lw, self.seg("range", range_v, &items, cx, |o, v| {
                 o.range = match v { "loop" => Range::Loop, "selection" => Range::Selection, _ => Range::Song };
+                o.span = None;
             }), line.map(Into::into)));
         }
         left = if editor {
@@ -405,13 +429,32 @@ impl Render for ExportSheet {
             left = left.child(div().text_size(px(theme::T_XS)).text_color(theme::c(theme::WARNING)).child(why));
         }
         if !as_file && !video {
-            let range_v = match o.range { Range::Song => "song", Range::Loop => "loop", Range::Selection => "selection" };
-            let mut items: Vec<(&'static str, &'static str)> = vec![("song", "Whole Project")];
-            if self.looped.is_some() { items.push(("loop", "Loop")); }
-            if self.has_selection { items.push(("selection", "Selection")); }
-            left = left.child(sheet::field_row("Range", lw, self.seg("range", range_v, &items, cx, |o, v| {
-                o.range = match v { "loop" => Range::Loop, "selection" => Range::Selection, _ => Range::Song };
-            }), None));
+            // Whole Project, Loop, Selection, Bars as the web's: the ones that can't be picked now grey, and a line
+            // that says what goes out, how long, and why one is grey.
+            let range_v = match o.range { Range::Song => "song", Range::Loop => "loop", Range::Selection => "selection", Range::Bars => "bars" };
+            let (looped, bars) = (self.looped, editor_core::export::bars_span(&song, self.bars.0, self.bars.1));
+            let view = cx.entity().downgrade();
+            let seg = Seg::new("range", range_v).fill().small()
+                .item("song", "Whole Project")
+                .item_off("loop", "Loop", looped.is_none())
+                .item_off("selection", "Selection", !self.has_selection)
+                .item("bars", "Bars")
+                .on_change(move |v: &SharedString, _, cx: &mut App| {
+                    let v = v.to_string();
+                    view.update(cx, |this, cx| this.set(|o| {
+                        o.range = match v.as_str() { "loop" => Range::Loop, "selection" => Range::Selection, "bars" => Range::Bars, _ => Range::Song };
+                        o.span = match o.range { Range::Loop => looped, Range::Bars => Some(bars), _ => None };
+                    }, cx)).ok();
+                });
+            let span = match o.range { Range::Selection => self.doc.read(cx).range.as_ref().map(|r| (r.s, r.e)), Range::Loop => looped, _ => o.span };
+            let line = editor_core::export::range_line(&song, range_v, span, looped.is_some(), self.has_selection);
+            left = left.child(sheet::field_row("Range", lw, seg, (o.range != Range::Bars).then_some(line.clone())));
+            if o.range == Range::Bars {
+                left = left.child(div().pl(px(lw + 10.)).flex().items_center().gap(theme::sp(1.5)).text_size(px(theme::T_SM)).text_color(theme::c(theme::FG_2))
+                    .child("Bars").child(div().w(theme::sp(14.)).child(self.bar_fields.0.clone()))
+                    .child("to").child(div().w(theme::sp(14.)).child(self.bar_fields.1.clone()))
+                    .child(line));
+            }
             if fx && !video {
                 let tail_v = match o.tail { Tail::None => "none", Tail::Two => "2s", Tail::Silent => "silent" };
                 left = left.child(sheet::field_row("Tail", lw, self.seg("tail", tail_v, &[("none", "None"), ("2s", "2 s"), ("silent", "Until Silent")], cx, |o, v| {

@@ -40,9 +40,10 @@ pub struct TextField {
     focus_handle: FocusHandle,
     pub content: SharedString,
     pub placeholder: SharedString,
-    /// A glyph before the text (the search field's magnifier).
+    /// A glyph before the text, or a 1 px line icon (the search field's magnifier).
     pub lead: Option<SharedString>,
-    /// No well and no edge until focused (a line of the Notes, which reads as one text).
+    pub lead_icon: Option<super::icon::Icon>,
+    /// No well and no edge: the box around it draws them (a line of the Notes, the Chat's box).
     pub bare: bool,
     selected_range: Range<usize>,
     selection_reversed: bool,
@@ -648,6 +649,7 @@ impl TextField {
             content: "".into(),
             placeholder: placeholder.into(),
             lead: None,
+            lead_icon: None,
             bare: false,
             selected_range: 0..0,
             selection_reversed: false,
@@ -757,11 +759,12 @@ impl Render for TextField {
             .rounded(px(theme::R2))
             .when(!self.bare, |d| d.bg(theme::c(theme::PAGE)))
             .border_1()
-            .border_color(if self.bare && !focused { gpui::transparent_black() } else { theme::c(if focused { theme::ACCENT } else { theme::FILL_2 }) })
+            .border_color(if self.bare { gpui::transparent_black() } else { theme::c(if focused { theme::ACCENT } else { theme::FILL_2 }) })
             .text_color(theme::c(theme::FG))
             .text_size(px(theme::T_BASE))
             .line_height(px(18.))
             .when_some(self.lead.clone(), |d, g| d.gap(px(6.)).child(div().flex_none().text_color(theme::c(theme::FG_3)).child(g)))
+            .when_some(self.lead_icon, |d, i| d.gap(px(6.)).child(super::icon::glyph(i, 16).text_color(theme::c(theme::FG_2))))
             .child(TextElement { input: cx.entity() })
     }
 }
