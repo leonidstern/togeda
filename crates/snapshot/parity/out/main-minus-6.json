@@ -1,0 +1,148 @@
+{
+ "rate": 48000,
+ "bpm": 120,
+ "tempo": [],
+ "tracks": [
+  {
+   "id": "9@610278789452285043",
+   "ret": false,
+   "vca": false,
+   "off": false,
+   "mute": false,
+   "safe": false,
+   "vca_of": null,
+   "pan": 0,
+   "volume_db": 0,
+   "sends": [],
+   "instrument": false,
+   "quiet_pitches": []
+  },
+  {
+   "id": "17@610278789452285043",
+   "ret": false,
+   "vca": false,
+   "off": false,
+   "mute": false,
+   "safe": false,
+   "vca_of": null,
+   "pan": 0,
+   "volume_db": -2,
+   "sends": [
+    [
+     "25@610278789452285043",
+     -9,
+     true
+    ]
+   ],
+   "instrument": false,
+   "quiet_pitches": []
+  }
+ ],
+ "returns": [
+  {
+   "id": "25@610278789452285043",
+   "ret": true,
+   "vca": false,
+   "off": false,
+   "mute": false,
+   "safe": false,
+   "vca_of": null,
+   "pan": 0,
+   "volume_db": 0,
+   "sends": [],
+   "instrument": false,
+   "quiet_pitches": []
+  }
+ ],
+ "main_id": "5@610278789452285043",
+ "routes": [
+  [
+   "9@610278789452285043",
+   null
+  ],
+  [
+   "17@610278789452285043",
+   null
+  ]
+ ],
+ "autos": [
+  {
+   "node": "5@610278789452285043",
+   "target": "vol",
+   "pts": [
+    [
+     0,
+     -6
+    ],
+    [
+     7680,
+     -9
+    ]
+   ]
+  }
+ ],
+ "clips": [
+  {
+   "id": "RL4XuH2cdjiREIPP",
+   "span": {
+    "t": "9@610278789452285043",
+    "s": 0,
+    "o": 0,
+    "n": 288000
+   },
+   "lane": null,
+   "mute": false,
+   "midi": false,
+   "blob": "aaa",
+   "ch": null,
+   "gain_db": -3,
+   "fades": [
+    1200,
+    2400,
+    "eqp",
+    "lin"
+   ],
+   "ct": 1796200403123,
+   "gp": [],
+   "xf": null,
+   "xs": null,
+   "frame": 0,
+   "warp": null,
+   "wb": null,
+   "wm": []
+  },
+  {
+   "id": "vmhpJINJ9Zst5Q7q",
+   "span": {
+    "t": "17@610278789452285043",
+    "s": 1920,
+    "o": 0,
+    "n": 144000
+   },
+   "lane": null,
+   "mute": false,
+   "midi": false,
+   "blob": "bbb",
+   "ch": null,
+   "gain_db": 0,
+   "fades": null,
+   "ct": 1796200403124,
+   "gp": [],
+   "xf": null,
+   "xs": null,
+   "frame": 48000,
+   "warp": null,
+   "wb": null,
+   "wm": []
+  }
+ ],
+ "files": {
+  "aaa": 288000,
+  "bbb": 144000
+ },
+ "solo": [],
+ "master_db": -6,
+ "until": null,
+ "note_seed": 1,
+ "comps": []
+}

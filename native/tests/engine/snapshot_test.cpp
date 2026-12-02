@@ -1,6 +1,6 @@
 // The engine snapshot bytes (daw/snapshot_io.h): reads snapshot_v1.bin, which
-// the page's writer makes (web/scripts/snapshot-test.mjs checks that it still
-// does), back field by field; refuses what isn't a snapshot or is cut short,
+// the Rust writer makes (crates/snapshot/tests/fixture.rs checks that it still
+// does; TOGEDA_WRITE_FIXTURE=1 rewrites it), back field by field; refuses what isn't a snapshot or is cut short,
 // and skips records it doesn't know.
 #include "daw/snapshot_io.h"
 
@@ -70,6 +70,20 @@ int main(int argc, char** argv) {
         check(d.length == int64_t(1) << 33, "clip 1: a length past 32 bits");
         check(d.channel == 1 && d.inCurve == 0.25f && d.env == -1 && !d.xfadeIn && d.stream == -1,
               "clip 1: defaults");
+    }
+
+    check(s.notes.size() == 1, "1 note");
+    if (s.notes.size() == 1) {
+        const auto& n = s.notes[0];
+        check(n.track == 1 && n.start == 24000 && n.length == 4800 && n.inc == 0.0125 && n.gain == 0.5f,
+              "note: track, place, pitch increment, gain");
+        check(n.pitch == 60 && n.velocity == 100 && n.out, "note: MIDI pitch, velocity, played by the instrument");
+    }
+    check(s.ctrls.size() == 1, "1 controller change");
+    if (s.ctrls.size() == 1) {
+        const auto& c = s.ctrls[0];
+        check(c.track == 0 && c.frame == 12000 && c.status == 0xB0 && c.data1 == 1 && c.data2 == 64,
+              "controller: track, frame, status, data");
     }
 
     // Not a snapshot, or cut short: refused.

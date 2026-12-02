@@ -381,4 +381,79 @@ mod tests {
         assert!(c.release(AUTO_A, slot, param));
         assert!(auto_of(&plan(&mut c, &s))["cutoff"].is_array());
     }
+    fn st(key: &str, status: &str, name: &str, error: Option<&str>) -> SlotStatus {
+        SlotStatus { key: key.into(), plugin: format!("AU:{key}"), name: Some(name.into()), status: status.into(), error: error.map(Into::into), warning: None, latency: None, editor: None }
+    }
+
+    /// An export's print copy of a track's chain (client.ts loadPrint): its own id, 48 kHz, the track's slots; the
+    /// app's answers fill `prints` and never move the playing links.
+    #[test]
+    fn a_print_copy_is_its_own_chain_and_leaves_the_live_links_alone() {
+        let s = song();
+        let mut c = Chains::default();
+        plan(&mut c, &s);
+        assert!(c.on_status(KICK, vec![ok("9@eq")]));
+        let live = c.live_links();
+        assert!(c.print(&s, &BTreeMap::new(), "nope", "p", "P").is_none(), "a track with no plug-ins has nothing to print");
+        let (id, msg) = c.print(&s, &BTreeMap::new(), KICK, "p", "P").unwrap();
+        assert_eq!(id, format!("render:0:{KICK}"));
+        let ClientMsg::Chain { track, rate, slots, track_name, .. } = msg else { panic!("a Chain") };
+        assert_eq!((track.as_str(), rate, slots.len()), (id.as_str(), 48000.0, 3));
+        assert!(track_name.ends_with("(render)"));
+        assert_eq!(c.print(&s, &BTreeMap::new(), KICK, "p", "P").unwrap().0, format!("render:1:{KICK}"), "each print has its own number");
+        assert_eq!(c.print_ready(&id), None, "no answer yet");
+        assert!(!c.on_status(&id, vec![st("9@eq", "loading", "EQ", None)]), "a print answer changes no live link");
+        assert_eq!(c.live_links(), live);
+        assert!(!c.status.contains_key(&id), "and is not a playing chain's status");
+        assert_eq!(c.print_ready(&id), None, "still loading");
+        c.on_status(&id, vec![st("9@eq", "ok", "EQ", None), st("9@comp", "ok", "Comp", None)]);
+        assert_eq!(c.print_ready(&id), Some(Ok(())));
+    }
+
+    #[test]
+    fn a_print_that_cannot_play_names_the_plug_in() {
+        let mut c = Chains::default();
+        let (id, msg) = c.print_plugin("Test Delay", "AU:delay", Some("AAAA".into()), BTreeMap::from([("mix".to_string(), 0.5)]), "p", "P");
+        assert_eq!(id, "render:0:process");
+        let ClientMsg::Chain { slots, rate, track_name, .. } = msg else { panic!("a Chain") };
+        assert_eq!((rate, slots.len(), slots[0].key.as_str(), slots[0].state.as_deref(), track_name.as_str()), (48000.0, 1, "p", Some("AAAA"), "Test Delay (render)"));
+        assert_eq!(slots[0].params["mix"], 0.5);
+        for (status, error, want) in [
+            ("stopped", Some("crashed"), "Test Delay: stopped working (crashed)"),
+            ("failed", Some("no license"), "Test Delay: didn't load (no license)"),
+            ("missing", None, "Test Delay: not installed"),
+            ("limit", None, "Test Delay: too many plug-ins open"),
+            ("away", None, "Test Delay: its gear is on another Mac"),
+        ] {
+            c.on_status(&id, vec![st("p", status, "Test Delay", error)]);
+            assert_eq!(c.print_ready(&id), Some(Err(want.to_string())), "{status}");
+        }
+        // Two bad ones are both named; a plug-in still loading beside a bad one does not hide it.
+        c.on_status(&id, vec![st("p", "missing", "A", None), st("q", "loading", "B", None), st("r", "stopped", "C", Some("x"))]);
+        assert_eq!(c.print_ready(&id), Some(Err("A: not installed; C: stopped working (x)".into())));
+        assert_eq!(c.print_ready("render:9:none"), None, "an id that was never loaded");
+        // A plug-in without a name is named by its id.
+        c.on_status(&id, vec![SlotStatus { name: None, ..st("p", "missing", "", None) }]);
+        assert_eq!(c.print_ready(&id), Some(Err("AU:p: not installed".into())));
+    }
+
+    /// A slot that ran and stopped working still passes sound through its link (lined up), so the track keeps
+    /// playing; Reload brings it back to "ok" (plugin-stopped-e2e).
+    #[test]
+    fn a_stopped_slot_keeps_its_link_and_says_so() {
+        let s = song();
+        let mut c = Chains::default();
+        plan(&mut c, &s);
+        c.on_status(KICK, vec![ok("9@eq")]);
+        assert_eq!(c.live_links().len(), 1);
+        assert!(!c.on_status(KICK, vec![st("9@eq", "stopped", "EQ", Some("crashed"))]), "ok to stopped: the link stays");
+        assert_eq!(c.live_links().len(), 1);
+        let slot = c.slot(KICK, "9@eq").unwrap();
+        assert_eq!(badge(true, false, Some(slot)), ("Stopped working · Plays without it".to_string(), true));
+        // One that never loaded does not take the link.
+        assert!(c.on_status(KICK, vec![st("9@eq", "failed", "EQ", Some("x"))]));
+        assert!(c.live_links().is_empty());
+        c.on_status(KICK, vec![ok("9@eq")]);
+        assert_eq!(c.live_links().len(), 1);
+    }
 }

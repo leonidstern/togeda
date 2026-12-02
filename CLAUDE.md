@@ -1482,7 +1482,7 @@ auto-numbered split names, and pencil waveform repair.
 - The engine gets the song as one ESN1 snapshot (ENG-123): a new field goes
   in `web/src/arrange/snapshot.ts` and `native/rt/snapshot_io.cpp` together
   (layout in `native/include/daw/snapshot_io.h`), then
-  `node web/scripts/snapshot-test.mjs --write` refreshes the shared fixture.
+  `TOGEDA_WRITE_FIXTURE=1 cargo test -p togeda-snapshot --test fixture` refreshes the shared fixture (the old `web/scripts/snapshot-test.mjs` no longer matches it).
   Engine.fill only reads (it runs in `model.reading()`).
 - Comments are read through `collab.threads()`, which keeps its list until
   the comments doc, the song or the reviews change (`pinTicks()` for the
