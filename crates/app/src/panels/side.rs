@@ -252,10 +252,12 @@ impl SidePanel {
     fn send(&mut self, ask: bool, cx: &mut Context<Self>) {
         let body = self.field.read(cx).text().trim().to_string();
         if body.is_empty() { return; }
+        // A reviewer's newer comment means the agent's answer isn't the newest: Ask Agent starts a new message.
+        let reviewer_newest = self.review_answering(cx).is_some();
         let sent = self.doc.update(cx, |d, cx| {
             let draft = d.draft.take();
             let ask = ask || draft.as_ref().is_some_and(|x| x.ask);
-            let answering = if ask && draft.is_none() { d.answering() } else { None };
+            let answering = if ask && draft.is_none() && !reviewer_newest { d.answering() } else { None };
             let plan = draft.as_ref().is_some_and(|x| x.plan && x.ask);
             let anchor = draft.map_or_else(|| serde_json::json!({ "k": "song" }), |x| x.anchor);
             let people = editor_core::chat::people(&d.edit.ed.threads(), &d.user);
@@ -473,17 +475,18 @@ impl Render for SidePanel {
         }
         self.doc.update(cx, |d, _| d.fill_places());
         let draft = self.doc.read(cx).draft.as_ref().map(|d| d.place.clone());
+        // A reviewer's comment is the newest message of the whole Chat (reviews included): the box can answer them
+        // through the api (Answer Ben), beside Ask Agent.
+        let review_ask = if draft.is_none() { self.review_answering(cx).map(|(_, who, _)| format!("Answer {who}")) } else { None };
         // Ask Agent, or Answer Claude while the agent's answer is the newest message (it goes on where it was).
         let ask_label = {
             let d = self.doc.read(cx);
             d.can_ask_agent().then(|| match d.answering() {
-                Some(t) if d.draft.is_none() => format!("Answer {}", d.editor().threads().iter().find(|x| x.id == t).and_then(|x| x.replies.last()).map(|r| author_name(&r.author)).unwrap_or_else(|| "Claude".into())),
+                Some(t) if d.draft.is_none() && review_ask.is_none() => format!("Answer {}", d.editor().threads().iter().find(|x| x.id == t).and_then(|x| x.replies.last()).map(|r| author_name(&r.author)).unwrap_or_else(|| "Claude".into())),
                 _ => "Ask Agent".to_string(),
             })
         };
-        // A reviewer's comment is the newest message: the box can answer them through the api (Answer Ben).
-        // Beside Ask Agent, unless the agent's answer is the newest message (then that one is answered).
-        let review_ask = (draft.is_none() && self.doc.read(cx).answering().is_none()).then(|| self.review_answering(cx).map(|(_, who, _)| format!("Answer {who}"))).flatten();
+
         let review_note = self.back.note.clone();
         // All four tabs in one row (the window has room; nothing hides behind a switch). Kind only picks the start tab.
         let cur = match self.tab { Tab::Chat => "chat", Tab::Notes => "notes", Tab::Versions => "versions", Tab::Undo => "undo" };

@@ -219,6 +219,8 @@ pub struct Done {
     pub m4a_error: Option<String>,
     /// To Share's .mp4 (`exportDone` `video`): its name and token (to Show in Finder).
     pub video: Option<(String, String)>,
+    /// Samples over 0 dB in the mix the .mp4 carries (its WAV is gone, so `files` is empty).
+    pub video_overs: f64,
 }
 
 /// Reads `exportDone` (an error comes back as Err with the app's sentence; "cancelled" for a Cancel).
@@ -255,6 +257,7 @@ pub fn read_done(v: &Value) -> Result<Done, String> {
         m4a_error: v.get("m4aError").and_then(Value::as_str).map(Into::into),
         video: v.get("video").filter(|m| m.is_object()).map(|m| (
             m.get("name").and_then(Value::as_str).unwrap_or("").to_string(), m.get("token").and_then(Value::as_str).unwrap_or("").to_string())),
+        video_overs: v.get("video").and_then(|m| m.get("overs")).and_then(Value::as_f64).unwrap_or(0.0),
     })
 }
 
@@ -276,7 +279,7 @@ pub fn done_line(d: &Done, stems: bool) -> String {
     let what = if let Some((name, _)) = &d.video { format!("{name} in Bounced Files") } else if stems { format!("{} files in Bounced Files › {folder}", d.files.len()) } else {
         format!("{} in Bounced Files", d.files.first().map_or("The mix", |f| f.name.as_str()))
     };
-    let clipped = d.files.iter().filter(|f| f.overs > 0.0).count();
+    let clipped = d.files.iter().filter(|f| f.overs > 0.0).count() + usize::from(d.video_overs > 0.0);
     match clipped {
         0 => format!("{what}."),
         1 => format!("{what}. 1 file clips above 0 dB."),
@@ -436,6 +439,9 @@ mod tests {
         assert_eq!(read_done(&json!({"error":"cancelled"})), Err("cancelled".into()));
         let v = read_done(&json!({"files": [], "video": {"name": "Ep 3 - Cut.mp4", "token": "t9", "size": 5}})).unwrap();
         assert_eq!(v.video, Some(("Ep 3 - Cut.mp4".into(), "t9".into())));
+        assert_eq!(done_line(&v, false), "Ep 3 - Cut.mp4 in Bounced Files.");
+        let hot = read_done(&json!({"files": [], "video": {"name": "Ep 3 - Cut.mp4", "token": "t9", "overs": 12}})).unwrap();
+        assert_eq!(done_line(&hot, false), "Ep 3 - Cut.mp4 in Bounced Files. 1 file clips above 0 dB.");
         assert_eq!(done_line(&v, false), "Ep 3 - Cut.mp4 in Bounced Files.");
     }
 }
