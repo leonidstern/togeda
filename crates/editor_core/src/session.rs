@@ -421,6 +421,8 @@ pub async fn connect_counting(op: &Opened, data_dir: &Path, buffer: u32, loading
         if let Some(out) = &out { a.take(&ServerMsg::NativeOut { out: out.clone() }); }
         // Clips whose files the app doesn't have play silent: said once after connecting.
         a.note_missing(&unknown_files);
+        // What opening repaired in the file, or found missing (repair.rs).
+        a.notes.extend(crate::repair::take_notes(&op.path));
         if !unreadable.is_empty() { a.notes.push(format!("Togeda couldn't read {} in Audio Files, so {} clips play silent: {}.", if unreadable.len() == 1 { "1 file".to_string() } else { format!("{} files", unreadable.len()) }, if unreadable.len() == 1 { "its" } else { "their" }, unreadable.join("; "))); }
     }
     let plugins = Arc::new(Mutex::new(PluginList::default()));
@@ -936,6 +938,7 @@ impl Live {
     pub fn play_from(&self, beat: f64) -> Result<()> {
         self.reroll_notes()?;
         let (bpm, (n, d)) = host_tempo(&self.map.lock().unwrap(), beat);
+        crate::crash::set_playing(&self.project, true); // a crash from here opens it with plug-ins off (safe.rs)
         Ok(self.client.play(self.frame_of_beat(beat), bpm, n, d)?)
     }
     /// Chance and velocity range roll again on each play (Engine.reroll): a new seed goes out with the snapshot, but
@@ -952,6 +955,7 @@ impl Live {
         Ok(())
     }
     pub fn stop(&self) -> Result<()> {
+        crate::crash::set_playing(&self.project, false);
         Ok(self.client.stop()?)
     }
     /// Buffer Size in Native (64 to 2048): the app reopens the output; its answer (or a refusal) lands in `audio`.

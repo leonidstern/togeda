@@ -247,6 +247,7 @@ pub fn in_app(native: &Native, cx: &mut App) {
     });
     mac::on_should_quit(move || {
         if tx.send(Req::Quit).is_err() {
+            editor_core::crash::clean_quit();
             mac::reply_quit(true);
         }
     });
@@ -307,7 +308,7 @@ fn handle(r: Req, tx: &Tx, engine: &Arc<Mutex<Option<togeda_engine::Engine>>>, c
         }
         Req::Restart => close_then(Then::Restart, tx, engine, cx),
         // Sparkle quits Togeda to install the update the person chose to restart for: already asked.
-        Req::Quit if INSTALLING.load(Ordering::Relaxed) => mac::reply_quit(true),
+        Req::Quit if INSTALLING.load(Ordering::Relaxed) => { editor_core::crash::clean_quit(); mac::reply_quit(true) }
         Req::Quit => {
             if ANSWERED.load(Ordering::Relaxed) {
                 finish(Then::Quit, engine, cx);
@@ -406,6 +407,8 @@ fn finish(then: Then, engine: &Arc<Mutex<Option<togeda_engine::Engine>>>, cx: &m
             mac::confirm_stopping(&busy, uploads, "Quit Togeda?", "Quit", |go| {
                 if !go {
                     ANSWERED.store(false, Ordering::Relaxed);
+                } else {
+                    editor_core::crash::clean_quit(); // a clean quit: the next launch offers no recovery
                 }
                 mac::reply_quit(go)
             });
@@ -415,6 +418,7 @@ fn finish(then: Then, engine: &Arc<Mutex<Option<togeda_engine::Engine>>>, cx: &m
             let busy = super::tabs::running(cx);
             mac::confirm_stopping(&busy, uploads, "Restart to update Togeda?", "Restart", |go| {
                 if go {
+                    editor_core::crash::clean_quit();
                     INSTALLING.store(true, Ordering::Relaxed);
                     if !mac::install_update() { INSTALLING.store(false, Ordering::Relaxed); }
                 }
@@ -432,6 +436,7 @@ fn finish(then: Then, engine: &Arc<Mutex<Option<togeda_engine::Engine>>>, cx: &m
         Then::Open(path) => {
             ANSWERED.store(true, Ordering::Relaxed);
             reopen_on(&path);
+            editor_core::crash::clean_quit();
             cx.quit();
         }
     }
