@@ -27,6 +27,8 @@ pub mod midi;
 pub mod movwrite;
 pub mod code_picture;
 pub mod midimap;
+pub mod open_online;
+pub mod migrate;
 pub mod midimap_targets;
 pub mod overview;
 pub mod chat;

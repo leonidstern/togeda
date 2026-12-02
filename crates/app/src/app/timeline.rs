@@ -1389,6 +1389,7 @@ impl Render for Timeline {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.sync_autos(cx);
         self.check_follow_scroll();
+        self.keep_view(cx); // per project, for the next open
         self.watch_selection(cx);
         let vs = window.viewport_size();
         let (vw, vh) = (f32::from(vs.width), f32::from(vs.height));
