@@ -78,9 +78,9 @@ pub fn toolbar_options(lab: &mut Lab, _: &mut Window, _: &mut Context<Lab>) -> A
             .child(seg("ds").child(item("120 BPM", 72.0)).child(item("4 / 4", 44.0)).child(item("1.1.1", 56.0)))));
     // The transport in color (Leo, "maybe add color to these"): Play, Stop and Record's glyphs.
     let colored = |play: theme::Col, stop: theme::Col, rec: theme::Col| seg("tc")
-        .child(div().text_color(theme::c(play)).child(item("▶", 36.0)))
-        .child(div().text_color(theme::c(stop)).child(item("■", 36.0)))
-        .child(div().text_color(theme::c(rec)).child(item("●", 36.0)));
+        .child(item("▶", 36.0).text_color(theme::c(play)))
+        .child(item("■", 36.0).text_color(theme::c(stop)))
+        .child(item("●", 36.0).text_color(theme::c(rec)));
     let mut t = div().flex().flex_col();
     t = t.child(row(lab, "Transport", "C1 · now: white, Record red", div().flex().items_center().gap(theme::sp(2.)).child(colored(theme::FG, theme::FG, theme::DANGER))));
     t = t.child(row(lab, "Transport", "C2 · Play green, Stop white, Record red (Logic, Pro Tools)", div().flex().items_center().gap(theme::sp(2.)).child(colored(theme::LEVEL, theme::FG, theme::DANGER))));

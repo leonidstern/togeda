@@ -528,10 +528,8 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
             }
         }
         paint_sections(window, cx, &ov.sections, &ov.pills, |b| x_of(b), ax, aw, oy);
-        // The picture's cut marks (canvas.ts "Cut marks"): yellow lines down the ruler.
-        for &c in ov.cuts.iter().filter(|c| **c >= left && **c <= right) {
-            window.paint_quad(fill(rect(x_of(c).round() - 1.0, oy, 2.0, RULER_H - 1.0), hex(theme::WARNING)));
-        }
+        // The picture's cut marks show only on the picture's row as short ticks (Leo 2026-12-02, K5 on the lab's ruler
+        // options: "dont like this yellow lines"), not down the ruler.
         if let Some(p) = &ov.picture { draw_picture::paint_ruler_tc(window, cx, p, ox, ax, ax + aw, oy); }
         // Dropouts (canvas.ts): a yellow line down the play strip with a small peak at its foot, to play the spot again.
         for &d in ov.drops.iter().filter(|d| **d >= left && **d <= right) {
@@ -1033,7 +1031,7 @@ fn paint_clip(
         let by = y0 + head;
         let bh = ch - head;
         let mid = by + bh * 0.5;
-        let dark = if dim { Hsla { a: 0.8, ..hex(color) } } else { mix(color, theme::EDGE.rgb, 0.55) };
+        let dark = if dim { Hsla { a: 0.8, ..hex(color) } } else { mix(color, theme::EDGE.rgb, f32::from_bits(LAB_INK.load(std::sync::atomic::Ordering::Relaxed))) };
         if midi {
             // canvas.ts: a dotted line with a notch at the top and bottom where the loop starts over (also over a
             // stretch with no notes), then the clip's own pitch range filling the body, rows up to 8 px with a pixel
@@ -1357,4 +1355,19 @@ fn beat_at_secs(t: Option<&super::TempoOv>, bpm: f64, secs: f64) -> f64 {
     let (mut lo, mut hi) = (0.0f64, secs * 400.0 / 60.0 + 1.0);
     for _ in 0..40 { let mid = (lo + hi) / 2.0; if secs_at(t, bpm, mid) < secs { lo = mid } else { hi = mid } }
     (lo + hi) / 2.0
+}
+
+/// How far a clip's waveform goes from its color toward black (0.55); only the component lab's render variants change
+/// it, around one paint (`with_lab_look`).
+static LAB_INK: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0.55f32.to_bits());
+
+/// Paints with another waveform ink and Waveform Zoom for the lab's variants, then puts both back.
+pub fn with_lab_look(ink: f32, zoom: f32, f: impl FnOnce()) {
+    use std::sync::atomic::Ordering::Relaxed;
+    let (ink0, zoom0) = (LAB_INK.load(Relaxed), crate::navgrab::wave_zoom());
+    LAB_INK.store(ink.to_bits(), Relaxed);
+    crate::navgrab::set_wave_zoom(zoom);
+    f();
+    LAB_INK.store(ink0, Relaxed);
+    crate::navgrab::set_wave_zoom(zoom0);
 }

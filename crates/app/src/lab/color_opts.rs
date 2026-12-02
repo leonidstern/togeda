@@ -58,7 +58,31 @@ pub fn color_options(lab: &mut Lab, _: &mut Window, _: &mut Context<Lab>) -> Any
         let cols = match label.as_bytes()[1] { b'2' => now.map(|c| mix(c, theme::RULER_TICK.rgb, 0.3)), b'3' => now.map(|c| mix(c, theme::WHITE.rgb, 0.3)), _ => cols };
         col = col.child(palette(lab, label, cols));
     }
+    // P6 in the arrangement's own painter at the timeline's zooms, in a few render variants (Leo: "show real options how
+    // it could look with different zooms, different variants of real render").
+    let p6 = PALETTES[4].1;
+    let variants: [(&str, f32, f32); 5] = [("now: ink 55 % to black, real height", 0.55, 1.0), ("darker ink, 75 %", 0.75, 1.0), ("softer ink, 35 %", 0.35, 1.0),
+        ("Waveform Zoom ×2", 0.55, 2.0), ("darker ink and Waveform Zoom ×2", 0.75, 2.0)];
+    let mut real = div().flex().flex_col().gap(theme::sp(2.));
+    for (k, (label, ink, zoom)) in variants.into_iter().enumerate() {
+        say(lab, format!("Track colors · P6 real render · {label}"));
+        let mut r = div().flex().items_center().gap(theme::sp(2.))
+            .child(div().w(px(theme::H_TRACK * 2.5)).flex_none().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).child(format!("V{} · {label}", k + 1)));
+        for (j, (s, name)) in [(Sound::Drums, "Drums"), (Sound::Vocal, "Vocal")].into_iter().enumerate() {
+            let c = p6[[0, 3][j]];
+            // Whole project, default zoom, and one beat close up (the clip drawn 8x wider, its second beat shown).
+            for (w, scale, off) in [(48.0f32, 1.0f32, 0.0f32), (150.0, 1.0, 0.0), (150.0, 8.0, 150.0)] {
+                let id = format!("r{k}{j}{w}{scale}");
+                let full = w * scale;
+                let el = super::waves::draw_look(super::waves::shown(super::waves::clip(&id, name, Some(s)), c, Some(s)), full, theme::H_TRACK - 2.0, ink, zoom);
+                r = r.child(div().relative().overflow_hidden().w(px(w)).h(px(theme::H_TRACK - 2.0)).flex_none()
+                    .child(div().absolute().top_0().left(px(-off)).child(el)));
+            }
+        }
+        real = real.child(r);
+    }
     div().flex().flex_col()
+        .child(section("P6 in the timeline's own render: whole project, default zoom, one beat close up (Drums, Vocal)", real))
         .child(section("Each palette: its ten swatches (the number is the dark label's contrast; ds-check wants 4.5), then clips in those colors", col))
         .into_any_element()
 }

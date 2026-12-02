@@ -107,7 +107,10 @@ pub(super) fn paint_picture(window: &mut Window, cx: &mut App, p: &PictureOv, v:
             }
         });
         for c in p.cuts_x.iter().map(|c| ox + c).filter(|c| *c >= lx - 2.0 && *c <= lx + lw + 2.0) {
-            window.paint_quad(fill(rect(c.round() - 1.0, y + pr::PAD, 2.0, p.h - 2.0 * pr::PAD - 1.0), hex(theme::WARNING)));
+            // K5: short yellow ticks at the row's top and bottom, the frames between them untouched.
+            let (x, top, bottom) = (c.round() - 1.0, y + pr::PAD, y + p.h - pr::PAD - 1.0);
+            window.paint_quad(fill(rect(x, top, 2.0, 6.0), hex(theme::WARNING)));
+            window.paint_quad(fill(rect(x, bottom - 6.0, 2.0, 6.0), hex(theme::WARNING)));
         }
         if let Some(t) = &p.text {
             let lines = wrap_lines(window, t, T_SM, (x1 - x0 - 24.0).max(80.0), 2);

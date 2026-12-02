@@ -132,7 +132,7 @@ Under the header:
 
 - **Filmstrip**: frames from the video along the timeline. Click the row to
   move the playhead there.
-- **Cut marks**: yellow lines where the picture cuts. Togeda finds them once,
+- **Cut marks**: short yellow ticks at the top and bottom of the picture track where the picture cuts. Togeda finds them once,
   on the computer of the first editor who links the file, and shares them.
   With Snap on, clips you drag snap to a cut when they come within a few
   pixels of it. While you drag a clip, the picture window shows the frame

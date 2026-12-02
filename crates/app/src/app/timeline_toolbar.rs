@@ -393,7 +393,7 @@ impl Timeline {
             let rec_on = self.rec.is_some() || self.midi_rec.is_some();
             centre = centre.child(
                 icon::seg("transport")
-                    .child(commands::keys_said(icon::seg_button_said("play", Icon::Play, "Play", self.want_playing.then_some(theme::FILL_4), theme::FG, "Play (Space)"), "Play or Stop")
+                    .child(commands::keys_said(icon::seg_button_said("play", Icon::Play, "Play", self.want_playing.then_some(theme::FILL_4), theme::LEVEL, "Play (Space)"), "Play or Stop") // Play green (Leo 2026-12-02, C2 on the lab)
                         .on_click(cx.listener(|this, _, _, cx| { if !this.want_playing { this.play_stop(cx); } cx.notify() })))
                     .child(icon::seg_button_said("stop", Icon::Stop, "Stop", None, theme::FG, "Stop. Click again (or double-click) to go back to the start.")
                         .on_click(cx.listener(|this, _, _, cx| this.stop_button(cx))))
