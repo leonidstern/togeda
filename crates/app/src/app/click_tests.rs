@@ -12,6 +12,12 @@ impl Render for Host {
 pub(super) fn open(cx: &mut TestAppContext) -> (Entity<Timeline>, Entity<Doc>, &mut VisualTestContext, tempfile::TempDir) {
     let dir = tempfile::tempdir().unwrap();
     let file = crate::fixture::make_project(dir.path(), "Night Drive").unwrap().togeda;
+    // Each test's project gets its own id: this person's view of a project (selected time, scroll) is kept in the
+    // editor's prefs by id, so one fixed id let a test see the selected time another test kept.
+    let mut e = EditDoc::open(&file, "gpui").unwrap();
+    e.set_project_id(editor_core::share::new_id());
+    e.save().unwrap();
+    drop(e);
     let spec = file.to_string_lossy().into_owned();
     let (data, opened, _, _) = load(&spec, None).unwrap();
     let doc = Doc::new(EditDoc::open(&opened.unwrap().path, "gpui").unwrap(), "gpui".into());
