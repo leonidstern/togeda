@@ -215,28 +215,19 @@ tempo or signature, hides the row and clears the changes. It shows when the proj
 chooses (View › Show or Hide Tempo Track, prefs `tempoTrack`). Rows that stay put under the ruler add to
 `View::band_h`; `View::top()` is where the tracks start.
 
-## Plan row
+## Section notes
 
-A row under the ruler, below the tempo track (`crates/editor_core/src/plan_row.rs` its reading, writing and geometry,
-`app/timeline_plan.rs` the pointer and edits, `draw_plan.rs` the painting): the person's intent for the song in words,
-kept in meta `scorePlan` beside what agents write there (anything it doesn't know stays as it was). The header is "Plan"
-in Claude's color and the project's key. Along the top the sections (the markers) with their vibe words, under them the
-marks written on phrase lines ("hats in"), then one tension line. Drag a point up or down (Shift: fine) or sideways
-onto another phrase line (Shift: any bar); double-click adds a point, or removes the one under it, Option-click removes
-it; double-click a section for its vibe words, the marks strip for a mark. A drag across the row selects bars on phrase
-lines; the right-click menu asks Claude about them (a comment on those bars sent to the agent) or locks them from
-Claude (shaded down every track, a padlock in the ruler). It shows when the project has a plan until the person chooses
-(View › Show or Hide Plan, prefs `planRow`). Tension only, no Line or Phrase picker (the web's simpler row B).
-The heard line: meta `scorePlan.heard` (`plan_row::Heard`: tension per bar, marks heard or not, `at`) draws as a dashed
-faint line under the plan and a mark the mix missed in the warning color with "· not heard"; it shows only until the
-next edit of the project (`heard_fresh`: the doc's frontiers when the reading first showed, kept in `PlanState`), and
-there is no miss shading. Claude working: Ask Claude about Bars… composes an ask with `Draft.plan`; sending it records a
-`PlanAsk` (thread, bars as ticks, time) in `Doc::plan_asks`. The row glows in Claude's color over those bars, with the
-landing line (the next phrase line after the 25 s estimate, only while playing) and "Claude working · lands at bar N ·
-about S s" (else seconds so far) while `plan_asks_working` says so: no reply from an `agent:` author in the thread, no
-agent edit named for it (`AgentEdit.thread`), and under 10 minutes. The native editor starts no agent itself (an ask is a
-comment starting @Claude, as in a browser): a terminal agent's or a run from `togeda serve` is what answers it, and its
-reply or edit ends the glow. The timeline repaints once a second while one is working (`plan_keep_ticking`).
+Notes for agents on sections (Leo 2026-12-02, in place of the Plan row): what the person types after "@" in a
+section's name ("Verse @dark, sparse") is kept apart as the marker's `about` (`project::edit::split_note`,
+`Editor::rename_marker_typed`; the name stays "Verse" in exports, scenes and AAF markers), and Lock from Claude is the
+marker's `noAgent` (`set_marker_no_agent`; `project::locks::song_locks` turns locked sections into bars for the CLI's
+guard). `app/timeline_notes.rs` is the band under the ruler (below the tempo track) that shows each note in full, wrapped
+to the section's width (up to 3 lines; the band grows by lines), with "Locked from Claude" first on a locked section;
+`draw_notes.rs` paints it and shades locked sections down every track. A double-click there edits the note; its
+right-click menu is the section's (Add/Edit Note for Agents…, Lock from Claude). The band shows while any section has a
+note or a lock. The Sections list shows the same text under each name (`sections::note_text`). An older project's Plan
+row is folded in once on open (`Editor::fold_plan`: vibe words become notes, marks comments at their bar, locked bars
+lock the sections they touch; the score plan keeps chords, energy, cues, examples and what a check heard).
 
 ## Main's row
 

@@ -28,7 +28,9 @@ tracks share a line, so every track still shows.
 **Find your way around.** The ruler has three rows:
 
 - **Sections** (top): named parts of the project such as Intro or Chorus.
-  Double-click the strip to add or rename one. Right-click a section to play
+  Double-click the strip to add or rename one. Type **@** after the name for
+  a note to Claude, such as "Verse @dark, sparse" ([Notes for
+  agents](02-working-together.md#notes-for-agents)). Right-click a section to play
   or loop from it. The first nine are numbered: press **1** to **9** to jump
   to one. **Keypad Enter** adds one at the playhead and opens its name. While
   the project plays, it adds one without the name, so you can keep marking.

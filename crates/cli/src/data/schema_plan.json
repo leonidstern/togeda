@@ -33,7 +33,7 @@
         16,
         32
       ],
-      "description": "bars a phrase; sections, marks and edits start on phrase lines"
+      "description": "bars a phrase (older projects; always 16 now)"
     },
     "line": {
       "type": "object",
@@ -66,7 +66,8 @@
         "required": [
           "name",
           "bars",
-          "vibe",
+          "note",
+          "locked",
           "tension",
           "phase"
         ],
@@ -79,12 +80,16 @@
             "pattern": "^\\d+-\\d+$",
             "description": "first-last bar, 1-based"
           },
-          "vibe": {
+          "note": {
             "type": [
               "string",
               "null"
             ],
-            "description": "the person's words for it"
+            "description": "the person's note for agents: what they typed after @ in the section's name; keep to it"
+          },
+          "locked": {
+            "type": "boolean",
+            "description": "locked from Claude: a run that changes its bars fails with code locked"
           },
           "tension": {
             "type": [
@@ -145,10 +150,10 @@
       "type": "array",
       "items": {
         "type": "string",
-        "pattern": "^\\d+-\\d+$",
-        "description": "first-last bar, 1-based"
+        "pattern": "^\\d+-(\\d+|end)$",
+        "description": "first-last bar, 1-based (end: to the project's end)"
       },
-      "description": "bars locked from Claude: a run that changes them fails with code locked"
+      "description": "bars locked from Claude (sections locked from Claude): a run that changes them fails with code locked"
     },
     "words": {
       "type": "array",

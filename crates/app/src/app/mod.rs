@@ -200,7 +200,7 @@ pub struct Overlay {
     /// Render with Plug-in's Preview: the clip's track row and where it plays (beats), a line over the clip.
     pub proc_at: Option<(usize, f64)>,
     /// The Plan row under the tempo track while it shows.
-    pub plan: Option<PlanOv>,
+    pub notes: Option<NotesOv>,
 }
 
 /// Others on the timeline, for the painter (draw.rs): each in their color.

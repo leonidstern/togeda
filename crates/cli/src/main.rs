@@ -306,7 +306,7 @@ pub(crate) fn run(mut argv: Vec<String>) -> Result<String> {
     o.ed.doc.commit();
     let before = o.ed.doc.oplog_vv();
     let look = if op.write && (dry || as_json) { let sg = o.ed.song(); Some(data(&o, &sg)) } else { None };
-    // Bars locked from Claude in the Plan row: a write run that changes them is refused, nothing saved.
+    // Sections locked from Claude: a write run that changes them is refused, nothing saved.
     let guard = if op.write { ops_project::lock_guard(&o) } else { None };
     if op.write { ops_alt::set_icon(&mut o, &agent, &icon); }
     let r = (op.run)(&mut o, &a)?;

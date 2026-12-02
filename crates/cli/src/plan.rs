@@ -153,7 +153,7 @@ fn read_extra_counts(p: &Map<String, Value>) -> (bool, bool, bool, bool) {
 
 // ---------- The view (togeda plan) ----------
 
-pub struct Section { pub name: String, pub bars: String, pub vibe: Option<String>, pub tension: Option<f64>, pub phase: Option<&'static str> }
+pub struct Section { pub name: String, pub bars: String, pub note: Option<String>, pub locked: bool, pub tension: Option<f64>, pub phase: Option<&'static str> }
 pub struct PlanView {
     pub key: Option<String>, pub bpm: f64, pub phrase: f64, pub sections: Vec<Section>, pub tension: String,
     pub marks: Vec<(f64, String, Option<bool>)>, pub locked: Vec<String>, pub words: Vec<(String, String)>, pub examples: Vec<(String, String)>,
@@ -204,7 +204,7 @@ pub fn plan_view(s: &Song, bars: usize) -> PlanView {
     let (lo, hi) = (ts.iter().copied().fold(f64::INFINITY, f64::min), ts.iter().copied().fold(f64::NEG_INFINITY, f64::max));
     let sections = spans.iter().map(|&(i, a, z, t)| {
         let building = eb.as_ref().is_some_and(|(_, b)| b[(a as usize - 1).min(b.len())..(z as usize).min(b.len())].iter().any(|x| *x));
-        Section { name: ms[i].name.clone(), bars: format!("{}-{}", num(a), num(z)), vibe: p.vibes.iter().find(|v| v.0 == ms[i].id).map(|v| v.1.clone()), tension: t, phase: phase_of(t, if i > 0 { spans[i - 1].3 } else { None }, building, lo, hi) }
+        Section { name: ms[i].name.clone(), bars: format!("{}-{}", num(a), num(z)), note: ms[i].about.clone().or_else(|| p.vibes.iter().find(|v| v.0 == ms[i].id).map(|v| v.1.clone())), locked: ms[i].no_agent, tension: t, phase: phase_of(t, if i > 0 { spans[i - 1].3 } else { None }, building, lo, hi) }
     }).collect();
     let lvl_s = |m: &EnergyMark| match m.level { Level::Build => "build".to_string(), Level::N(x) => num(x) };
     let tension = p.energy.iter().map(|e| format!("{}={}", match e.to { Some(t) if t != e.from => format!("{}-{}", num(e.from), num(t)), _ => num(e.from) }, lvl_s(e))).collect::<Vec<_>>().join(" ");
@@ -223,7 +223,7 @@ pub fn plan_view(s: &Song, bars: usize) -> PlanView {
     PlanView {
         key: song_scale(s).map(|x| scale_name(&x)), bpm: crate::util::js_round(s.bpm), phrase: p.phrase, sections, tension,
         marks: p.marks.iter().map(|x| (x.bar, x.text.clone(), p.heard.as_ref().and_then(|h| h.marks.get(&num(x.bar)).and_then(Value::as_bool)))).collect(),
-        locked: p.locks.iter().map(|l| format!("{}-{}", num(l.from), num(l.to))).collect(),
+        locked: togeda_project::locks::song_locks(s).iter().map(|&(f, t)| if t >= togeda_project::locks::LAST_BAR { format!("{f}-end") } else { format!("{f}-{t}") }).collect(),
         words: notes_words(&s.notes),
         examples: p.examples.iter().map(|x| (x.word.clone(), format!("{}-{}", num(x.from), num(x.to)))).collect(),
         heard: p.heard.as_ref().map(|h| (iso(h.at).chars().take(16).collect::<String>().replace('T', " "), misses)),
@@ -234,7 +234,7 @@ pub fn plan_json(v: &PlanView) -> J {
     obj(vec![
         ("key", on(&v.key)), ("bpm", n(v.bpm)), ("phrase", n(v.phrase)),
         ("line", obj(vec![("kind", s("tension")), ("low", s("calm")), ("high", s("intense"))])),
-        ("sections", arr(v.sections.iter().map(|x| obj(vec![("name", s(x.name.clone())), ("bars", s(x.bars.clone())), ("vibe", on(&x.vibe)), ("tension", x.tension.map_or(J::Null, n)), ("phase", x.phase.map_or(J::Null, s))])).collect())),
+        ("sections", arr(v.sections.iter().map(|x| obj(vec![("name", s(x.name.clone())), ("bars", s(x.bars.clone())), ("note", on(&x.note)), ("locked", J::Bool(x.locked)), ("tension", x.tension.map_or(J::Null, n)), ("phase", x.phase.map_or(J::Null, s))])).collect())),
         ("tension", s(v.tension.clone())),
         ("marks", arr(v.marks.iter().map(|(b, t, h)| obj(vec![("bar", n(*b)), ("text", s(t.clone())), ("heard", h.map_or(J::Null, J::Bool))])).collect())),
         ("locked", arr(v.locked.iter().map(|x| s(x.clone())).collect())),
@@ -244,13 +244,13 @@ pub fn plan_json(v: &PlanView) -> J {
     ])
 }
 pub fn plan_lines(v: &PlanView) -> Vec<String> {
-    let empty = !v.sections.iter().any(|x| x.vibe.is_some()) && v.tension.is_empty() && v.marks.is_empty() && v.locked.is_empty() && v.words.is_empty() && v.examples.is_empty();
+    let empty = !v.sections.iter().any(|x| x.note.is_some()) && v.tension.is_empty() && v.marks.is_empty() && v.locked.is_empty() && v.words.is_empty() && v.examples.is_empty();
     let key = v.key.as_ref().map_or(String::new(), |k| format!("{k} · "));
-    if empty { return vec![format!("no plan yet ({key}{} BPM). The person writes it in the window's Plan row (View › Show Plan); togeda plan --vibe/--mark/--tension write it too.", num(v.bpm))]; }
-    let mut out = vec![format!("plan: {key}{} BPM · phrases of {} bars (sections, marks and edits start on phrase lines)", num(v.bpm), num(v.phrase))];
+    if empty { return vec![format!("no plan yet ({key}{} BPM). The person writes notes for agents on sections: a section named \"Verse @dark, sparse\" (togeda section list shows them).", num(v.bpm))]; }
+    let mut out = vec![format!("plan: {key}{} BPM", num(v.bpm))];
     if !v.sections.is_empty() {
-        out.push("sections:".into());
-        for x in &v.sections { out.push(format!("  {} (bars {}){}{}{}", x.name, x.bars, x.vibe.as_ref().map_or(String::new(), |w| format!(": {w}")), x.tension.map_or(String::new(), |t| format!(" · tension {}", num(t))), x.phase.map_or(String::new(), |p| format!(" · {p}")))); }
+        out.push("sections (the person's notes for you after the colon: keep to them):".into());
+        for x in &v.sections { out.push(format!("  {} (bars {}){}{}{}{}", x.name, x.bars, x.note.as_ref().map_or(String::new(), |w| format!(": {w}")), if x.locked { " · LOCKED from Claude" } else { "" }, x.tension.map_or(String::new(), |t| format!(" · tension {}", num(t))), x.phase.map_or(String::new(), |p| format!(" · {p}")))); }
     }
     if !v.tension.is_empty() { out.push(format!("tension by bar (0 calm, 10 intense): {}", v.tension)); }
     if !v.marks.is_empty() {

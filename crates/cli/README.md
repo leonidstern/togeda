@@ -21,8 +21,8 @@ Project commands (`src/ops_project.rs`): `selection` and `show` ask the open Tog
 (`.togeda-inbox/`, the `.togeda-window` heartbeat; every command first asks the window to write the song when it has
 unsaved edits, as `togeda.ts` `freshen` does); `schema plan|error|video`, `guide [<section> | --sections]` (the repo's
 togeda skill, built in) and `agent-brief [--full]`. Every write command and every line of `batch` is refused with the
-`locked` error (exit 4, nothing saved) when its changes reach bars locked from Claude in the Plan row (meta
-`scorePlan`.locks; `crates/project/src/locks.rs`). `schema` and `agent-brief` read the Node CLI's own text from
+`locked` error (exit 4, nothing saved) when its changes reach a section locked from Claude (marker key `noAgent`, or an
+older project's `scorePlan`.locks; `crates/project/src/locks.rs`). `schema` and `agent-brief` read the Node CLI's own text from
 `src/data/` (its `schema`, `help` and brief heads); `cargo test` checks that every line of this CLI's help is one of
 the Node help's. Refresh those files when the Node CLI's help or a schema changes.
 

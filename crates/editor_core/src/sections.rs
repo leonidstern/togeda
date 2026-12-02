@@ -23,6 +23,17 @@ pub fn pill(i: usize, name: &str, lock: bool, x: f32, mut width: impl FnMut(&str
     Pill { x, w: lock_w + num_w + width(&name) + 12.0, num, name, lock, lock_w, num_w }
 }
 
+/// What the notes band and the Sections list show for a section: "Locked from Claude" first when it is, then its note
+/// for agents (what was typed after "@" in its name).
+pub fn note_text(note: Option<&str>, locked: bool) -> String {
+    match (locked, note) {
+        (true, Some(n)) => format!("Locked from Claude · {n}"),
+        (true, None) => "Locked from Claude".into(),
+        (false, Some(n)) => n.to_string(),
+        (false, None) => String::new(),
+    }
+}
+
 /// The pill under `x` (the one drawn on top, so the later one), if any.
 pub fn at(pills: &[Pill], x: f32) -> Option<usize> {
     pills.iter().rposition(|p| x >= p.x - 2.0 && x <= p.x + 1.0 + p.w)
@@ -70,6 +81,14 @@ mod tests {
         let p = pill(11, "Marker 12", true, 0.0, w);
         assert_eq!((p.num.as_str(), p.name.as_str(), p.w), ("12", "", 9.0 + 12.0 + 12.0));
         assert_eq!(pill(11, "Bridge", false, 0.0, w).num, "", "past the ninth only the name");
+    }
+
+    #[test]
+    fn a_note_says_locked_first() {
+        assert_eq!(note_text(Some("dark"), true), "Locked from Claude · dark");
+        assert_eq!(note_text(None, true), "Locked from Claude");
+        assert_eq!(note_text(Some("dark"), false), "dark");
+        assert_eq!(note_text(None, false), "");
     }
 
     #[test]

@@ -1,4 +1,4 @@
-//! Project-level commands of `togeda.ts`: the Plan row's locked bars check (`lockGuard`), `selection` and `show`
+//! Project-level commands of `togeda.ts`: the locked-from-Claude bars check (`lockGuard`), `selection` and `show`
 //! (what the Togeda window answers through its inbox), and the global `schema`, `guide` and `agent-brief`.
 use crate::args::Args;
 use crate::json::*;
@@ -15,7 +15,7 @@ impl CliError {
     pub fn exit(&self) -> i32 { match self.0 { "usage" => 2, "not_found" => 3, "locked" => 4, "busy" => 5, _ => 1 } }
 }
 
-// ---------- the Plan row's locked bars ----------
+// ---------- sections locked from Claude ----------
 
 /// A write run's check against the bars the person locked from Claude (togeda.ts `lockGuard`): the print of those
 /// bars before the command must be the print after it.
@@ -23,7 +23,7 @@ pub struct LockGuard { locks: Vec<(i64, i64)>, before: String }
 /// None when nothing is locked.
 pub fn lock_guard(o: &Open) -> Option<LockGuard> {
     let s = o.ed.song();
-    let locks = togeda_project::locks::read_locks(s.score_plan.as_ref());
+    let locks = togeda_project::locks::song_locks(&s);
     if locks.is_empty() { return None; }
     let before = togeda_project::locks::locked_print(&s, &locks);
     Some(LockGuard { locks, before })
@@ -31,8 +31,8 @@ pub fn lock_guard(o: &Open) -> Option<LockGuard> {
 impl LockGuard {
     pub fn check(&self, o: &Open) -> Result<()> {
         if togeda_project::locks::locked_print(&o.ed.song(), &self.locks) == self.before { return Ok(()); }
-        let bars = self.locks.iter().map(|l| format!("{}-{}", l.0, l.1)).collect::<Vec<_>>().join(", ");
-        Err(CliError("locked", format!("bars {bars} are locked from Claude in the Plan row: leave them as they are (edit around them, or ask the person to unlock them); nothing saved")).into())
+        let bars = self.locks.iter().map(|l| if l.1 >= togeda_project::locks::LAST_BAR { format!("{} to the end", l.0) } else { format!("{}-{}", l.0, l.1) }).collect::<Vec<_>>().join(", ");
+        Err(CliError("locked", format!("bars {bars} are locked from Claude (Lock from Claude on their sections): leave them as they are (edit around them, or ask the person to unlock them); nothing saved")).into())
     }
 }
 

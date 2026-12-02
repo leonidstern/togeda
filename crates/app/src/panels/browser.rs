@@ -284,6 +284,10 @@ pub fn items_of(section: Section, song: &Song, open_name: &str, lib: &Library, h
                     let bar = (x.start / project::PPQ / num.max(1) as f64).floor() as i64 + 1;
                     let mut it = item(format!("s:{}", x.key), if x.name.is_empty() { "Section" } else { &x.name }, What::Section(x.start));
                     it.right = Some(format!("Bar {bar}"));
+                    // Its note for agents ("Verse @…") and a lock from Claude, in full under the name.
+                    let m = song.markers.iter().find(|m| m.id == x.key);
+                    let note = crate::sections::note_text(m.and_then(|m| m.about.as_deref()), m.is_some_and(|m| m.no_agent));
+                    if !note.is_empty() { it.sub = Some(note); }
                     it
                 })
                 .collect()

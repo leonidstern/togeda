@@ -26,8 +26,8 @@ pub enum Ctx {
     Header { track: String },
     /// The tempo track (timeline_tempo.rs): the tick, and where in the canvas.
     Tempo { tick: f64, x: f32, y: f32 },
-    /// The Plan row (timeline_plan.rs): the tick, and where in the canvas.
-    Plan { tick: f64, x: f32, y: f32 },
+    /// The section notes band (timeline_notes.rs): the tick.
+    Notes { tick: f64 },
     /// Main's row header: its automation mode (volume lane).
     Main,
     /// An insert line on a header (timeline_inserts.rs): its track and unit.
@@ -99,8 +99,8 @@ impl Timeline {
             // A right press on a change picks it, so Delete then removes it.
             self.tempo_sel = (x >= lanes_x).then(|| self.tempo_map(cx).and_then(|m| self.tempo_point_at(&m, x, y))).flatten().map(|p| p.id);
             Ctx::Tempo { tick: (self.view.x_beats + (x - lanes_x) as f64 / self.view.ppb).max(0.0) * PPQ, x, y }
-        } else if self.in_plan(y) {
-            Ctx::Plan { tick: (self.view.x_beats + (x.max(lanes_x) - lanes_x) as f64 / self.view.ppb).max(0.0) * PPQ, x, y }
+        } else if self.in_notes(y) {
+            Ctx::Notes { tick: (self.view.x_beats + (x.max(lanes_x) - lanes_x) as f64 / self.view.ppb).max(0.0) * PPQ }
         } else if y < RULER_H && x >= lanes_x {
             Ctx::Ruler { tick: beat(self) * PPQ }
         } else if x < HEADER_W && y >= self.view.top() {
@@ -166,7 +166,7 @@ impl Timeline {
         let Some(doc) = self.doc.clone() else { return vec![] };
         let song = doc.read(cx).song.clone();
         let comment = |label: &str, anchor: serde_json::Value, place: String| -> Vec<MenuItem> {
-            let ask = |a: bool| { let (doc, anchor, place) = (doc.clone(), anchor.clone(), place.clone()); move |_: &mut Window, cx: &mut App| doc.update(cx, |d, cx| d.compose(Draft { anchor: anchor.clone(), place: place.clone(), ask: a, plan: false }, cx)) };
+            let ask = |a: bool| { let (doc, anchor, place) = (doc.clone(), anchor.clone(), place.clone()); move |_: &mut Window, cx: &mut App| doc.update(cx, |d, cx| d.compose(Draft { anchor: anchor.clone(), place: place.clone(), ask: a }, cx)) };
             vec![MenuItem::new(label.to_string(), ask(false)), MenuItem::new("Ask Agent…", ask(true))]
         };
         let at = |t: f64| song.tempo.as_ref().map_or_else(|| format!("{:.0}", t / PPQ), |m| timefmt::pos(m, t));
@@ -317,7 +317,7 @@ impl Timeline {
                 items
             }
             Ctx::Tempo { tick, x, y } => self.tempo_items(*tick, *x, *y, cx),
-            Ctx::Plan { tick, x, y } => self.plan_items(*tick, *x, *y, cx),
+            Ctx::Notes { tick } => self.section_items(*tick, cx).into_iter().skip_while(|i| matches!(i, MenuItem::Divider)).collect(),
             Ctx::Insert { track, unit } => self.insert_menu(track, unit, cx),
             Ctx::Main => {
                 // Main's volume lane: Off and Read are shared, Touch and Latch are mine (Pro Tools' modes).

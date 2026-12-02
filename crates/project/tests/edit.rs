@@ -227,3 +227,62 @@ fn lock_for_agents_sets_and_clears_a_midi_clips_lock() {
     ed.undo().unwrap();
     assert!(nl(&ed));
 }
+
+#[test]
+fn a_section_name_typed_with_at_keeps_a_note_for_agents() {
+    let mut ed = open(1);
+    let id = ed.add_marker(0.0, "Intro");
+    ed.rename_marker_typed(&id, "Verse @dark,  sparse, hats from bar 9");
+    let m = ed.song().markers.iter().find(|m| m.id == id).cloned().unwrap();
+    assert_eq!((m.name.as_str(), m.about.as_deref()), ("Verse", Some("dark, sparse, hats from bar 9")));
+    ed.rename_marker_typed(&id, "Verse 1");
+    let m = ed.song().markers.iter().find(|m| m.id == id).cloned().unwrap();
+    assert_eq!((m.name.as_str(), m.about.as_deref()), ("Verse 1", Some("dark, sparse, hats from bar 9")), "no @ keeps the note");
+    ed.rename_marker_typed(&id, "@wider now");
+    let m = ed.song().markers.iter().find(|m| m.id == id).cloned().unwrap();
+    assert_eq!((m.name.as_str(), m.about.as_deref()), ("Verse 1", Some("wider now")), "only @ keeps the name");
+    ed.rename_marker_typed(&id, "Verse @");
+    assert_eq!(ed.song().markers.iter().find(|m| m.id == id).cloned().unwrap().about, None, "an empty @ clears it");
+}
+
+#[test]
+fn a_section_locked_from_claude_locks_its_bars() {
+    let mut ed = open(1);
+    let bar = 4.0 * 960.0;
+    for m in ed.song().markers.clone() { ed.delete_marker(&m.id); }
+    let a = ed.add_marker(0.0, "Intro");
+    let b = ed.add_marker(8.0 * bar, "Verse");
+    ed.add_marker(16.0 * bar, "Chorus");
+    ed.set_marker_no_agent(&[b.clone()], true);
+    assert_eq!(togeda_project::locks::song_locks(&ed.song()), vec![(9, 16)]);
+    ed.set_marker_no_agent(&[a], true);
+    assert_eq!(togeda_project::locks::song_locks(&ed.song()), vec![(1, 16)], "touching locks join");
+    ed.set_marker_no_agent(&[b], false);
+    assert_eq!(togeda_project::locks::song_locks(&ed.song()), vec![(1, 8)]);
+}
+
+#[test]
+fn an_old_plan_folds_into_section_notes_comments_and_locks() {
+    let mut ed = open(1);
+    let bar = 4.0 * 960.0;
+    for m in ed.song().markers.clone() { ed.delete_marker(&m.id); }
+    let a = ed.add_marker(0.0, "Intro");
+    let b = ed.add_marker(8.0 * bar, "Verse");
+    let before = ed.threads().len();
+    ed.set_meta("scorePlan", Some(&serde_json::json!({
+        "vibes": { a.clone(): "dark, dry", b.clone(): "lifts" },
+        "marks": [{ "bar": 5, "text": "hats in" }],
+        "locks": [{ "from": 10, "to": 12 }],
+        "phrase": 8,
+        "energy": [{ "from": 1, "level": 3 }],
+    })));
+    ed.commit();
+    assert!(ed.fold_plan());
+    let s = ed.song();
+    assert_eq!(s.markers.iter().map(|m| m.about.clone()).collect::<Vec<_>>(), vec![Some("dark, dry".into()), Some("lifts".into())]);
+    assert!(s.markers.iter().find(|m| m.id == b).unwrap().no_agent && !s.markers.iter().find(|m| m.id == a).unwrap().no_agent);
+    assert_eq!(s.score_plan, Some(serde_json::json!({ "energy": [{ "from": 1, "level": 3 }] })), "agents' energy stays");
+    let th = ed.threads();
+    assert_eq!(th.len(), before + 1);
+    assert!(!ed.fold_plan(), "only once");
+}

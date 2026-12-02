@@ -21,7 +21,7 @@ pub const OPS_EAR: &[Op] = &[
     Op { name: "match-groove", usage: "match-groove <project> <reference audio> [--at <bar>] | match-groove <project> --like <profile> [--keep]", write: true,
         help: "the project's drums and bass against the groove and bassline `music` hears in a reference (% alike, the bars most different); --like: against a profile's kept numbers as statistics (each step's chance, timing against its groove template), --keep saves its template for Quantize › Groove", run: match_groove },
     Op { name: "words", usage: "words <project>", write: false,
-        help: "what the person's words mean, by ear (words rec 1): bars marked This Is What <word> Means in the Plan row are bounced dry and measured into the taste folder (words.json, every project's examples together), then each section is held to the words in its vibe that have examples (\"Verse, dark: brighter (+2.4) than your dark\"); the Notes' Words list and what Keep and Revert taught (taste words) are in togeda plan and taste words", run: words },
+        help: "what the person's words mean, by ear (words rec 1): bars kept as what a word means (plan --means) are bounced dry and measured into the taste folder (words.json, every project's examples together), then each section is held to the words in its vibe that have examples (\"Verse, dark: brighter (+2.4) than your dark\"); the Notes' Words list and what Keep and Revert taught (taste words) are in togeda plan and taste words", run: words },
 ];
 
 // ---------- the taste folder ----------
