@@ -461,7 +461,7 @@ bool HardwareHub::setRoundTrip(int frames, int measuredAt) {
     {
         std::lock_guard<std::mutex> l(mutex_);
         if (rate() != measuredAt) return false;  // setRate takes mutex_ too: the rate can't change under the save
-        roundTrips_[tripKey(info.id, running() ? buffer() : info.buffer)] = std::clamp(frames, 0, kMaxDelay);
+        roundTrips_[tripKey(info.id, running() ? buffer() : info.buffer)] = std::clamp(frames, 0, int(int64_t(kMaxDelay) * rate() / 48000));  // 250 ms at any rate
         save();
         tripChanged();
         if (!tellTrip_) return true;
