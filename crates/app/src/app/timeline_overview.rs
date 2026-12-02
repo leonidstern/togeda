@@ -151,12 +151,12 @@ fn paint(p: &Picture, strip: &Rc<Cell<(f32, f32)>>, b: Bounds<Pixels>, window: &
         let c: Hsla = theme::c(if p.looped.on { theme::SEL_TIME } else { theme::FILL_4_SOLID });
         window.paint_quad(fill(rect(x(p.looped.s), oy + 2.0, x(p.looped.e) - x(p.looped.s), 2.0), c));
     }
-    // What the timeline shows: a blue box.
+    // What the timeline shows: everything outside it darkened, no frame (Leo 2026-12-02, O5 on the lab, as Logic).
     let (a, e) = (x(p.view.0), x(p.view.1)); // already on device pixels
     let bw = (e - a).max(2.0);
-    window.paint_quad(fill(rect(a, oy, bw, h), theme::c(theme::FILL_2)));
-    window.paint_quad(gpui::outline(rect(a + 1.0, oy + 1.0, (bw - 2.0).max(2.0), h - 2.0), theme::c(theme::ACCENT), gpui::BorderStyle::default()));
-    window.paint_quad(gpui::outline(rect(a, oy, bw, h), theme::c(theme::ACCENT), gpui::BorderStyle::default()));
+    let dim = theme::ca(theme::EDGE, 0.5);
+    if a > ox { window.paint_quad(fill(rect(ox, oy, a - ox, h), dim)); }
+    if a + bw < ox + w { window.paint_quad(fill(rect(a + bw, oy, ox + w - a - bw, h), dim)); }
     // The playhead over the box, with a small cap as the ruler's (Leo 2026-12-02, "need cursor when zooming", picked
     // "Playhead in the overview"): kept a pixel inside the strip so the box's edge never hides it at the project's start.
     let ph = x(p.playhead).clamp(ox + 1.0, ox + w - 2.0);

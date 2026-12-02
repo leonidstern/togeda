@@ -19,7 +19,7 @@ mod native;
 pub(crate) mod native_menus;
 mod draw;
 pub use draw::{paint_lab_clip, with_lab_look};
-pub(crate) use draw::{hgroove, paint_loop_corner, text as lab_text, vgroove};
+pub(crate) use draw::{paint_loop_corner, text as lab_text, vgroove};
 mod rss;
 pub(crate) mod timeline;
 pub(crate) mod trace_hooks;
