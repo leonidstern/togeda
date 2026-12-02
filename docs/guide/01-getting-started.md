@@ -177,9 +177,10 @@ shared with you show once you sign in.
   - In a narrow window, the icons on the right move into a **More** menu. In
     a browser, **More** also holds the menus that the Mac app has in its
     menu bar.
-- **Browser** (left): Projects, Sections, My Library and Plug-ins, with
-  your plug-in Collections always open under them. Drag a file or a
-  plug-in from here onto a track.
+- **Browser** (left): a row of icons on top for Projects, Sections, My
+  Library and Plug-ins, with your five plug-in Collections as colored squares
+  at its end, then the search. Drag a file or a plug-in from here onto a
+  track. See [Find plug-ins and sounds](03-togeda-app.md#find-plug-ins-and-sounds).
 - **Arrangement** (middle): tracks and clips on a timeline. Press **Tab**
   to switch to [Session View](06-session-view.md), which is also the mixer,
   and Tab again to come back. **Cmd+=**, Pro Tools' Mix window key, works too.

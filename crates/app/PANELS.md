@@ -8,7 +8,7 @@ work. This folder's parts:
 | --- | --- | --- |
 | `src/kit/` | Togeda's own controls: `theme` (theme.css tokens), `Push`, `Tool`, `Seg`, `Select`, `Checkbox`, `ListRow`, `GroupRow`, `Menu`, `TextField` (IME, selection, copy and paste), `sheet` | `web/src/ui/kit.tsx`, `theme.css` |
 | `src/panels/state.rs` | `Doc` (the open project: its `EditDoc`, `Song`, selected track, hidden tracks, last step's name) and `Library` (Mac projects, the app's plug-ins) | `arrange/ui/ctx.ts` |
-| `src/panels/browser.rs` | Browser: search, sections (Projects, Sections, My Library, Plug-ins; Collections always open), list | `Browser.tsx` |
+| `src/panels/browser.rs` | Browser: source icon row (Projects, Sections, My Library, Plug-ins, Collections), search, plug-in filters, a plug-in's sounds, list | `Browser.tsx` |
 | `src/panels/side.rs` | Comments (Chat · Notes) and History (Versions · Undo) | `Collab.tsx`, History |
 | `src/panels/devices.rs` | The selected track's device chain (read only for now) | `TrackView.tsx` |
 | `src/panels/tabs.rs` | Project tab row | `web/src/tabBar.ts` |

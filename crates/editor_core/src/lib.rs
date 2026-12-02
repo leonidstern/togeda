@@ -86,6 +86,7 @@ pub mod agent_places;
 pub mod agent_ask;
 pub mod prefs;
 pub mod tab_policy;
+pub mod plugin_filters;
 pub mod presets;
 pub mod safe;
 pub mod repair;

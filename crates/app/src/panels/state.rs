@@ -49,8 +49,9 @@ pub enum DocEvent {
     /// selected track, to add at the end or to swap that slot (`swap`), as a pop-up under that line (`at`, in the
     /// window, as Inserts.tsx's Popover), or in Track View when there is no line to open it at.
     PickPlugin { swap: Option<String>, at: Option<(f32, f32)> },
-    /// A plug-in from the browser dropped on a track header: the selected track gets it at `index` of its chain.
-    AddPlugin { id: String, index: usize },
+    /// A plug-in from the browser dropped on a track header: the selected track gets it at `index` of its chain, with
+    /// `sound` loaded once it plays when it came from inside a plug-in's row (Library, Its Presets).
+    AddPlugin { id: String, index: usize, sound: Option<editor_core::surf::Item> },
     /// Show in Track View (an insert's menu): the detail view shows the selected track's devices.
     TrackView,
     /// The Clip View's Warp turned on for a clip with no tempo of its own (`auto` false), or its Auto-Warp (true):

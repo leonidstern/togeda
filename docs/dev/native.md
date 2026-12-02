@@ -181,7 +181,11 @@ engine (`snapshot::warp`). The waveform zooms (Cmd or Option+scroll, a drag on t
 whole clip), scrolls, and a drag across it selects time on the clip (`warp_view::View`, `zoom_at`, `ruler_drag`).
 The browser has no Project Audio list (Leo 2026-12-02, removed with its Unused filter, double-click add, Load Demo
 Song and Export's Add the mix to Project Audio), and no Tracks, Recordings or Places sections; the five plug-in
-Collections are always open. A My Library file (`GET /v1/library`, downloaded from the project it came in and checked by its
+Collections are always open. The browser is Bitwig's: a source icon row (sections, then the Collections as color
+squares), search, plug-in filters (`editor_core::plugin_filters`: Kind, Vendor, Category from scan tags, Format), and a
+plug-in row's › opens its sounds in the list (`BrowserPanel::inside`: Library through `client.library`, Its Presets from
+`.aupreset`/`.vstpreset` files in ~/Library/Audio/Presets, Mine); a sound row drags or double-clicks in as a `PluginDrag`
+with `sound`, and `DevicePanel::add_with_sound` adds the plug-in, waits for it to load and keeps that sound. A My Library file (`GET /v1/library`, downloaded from the project it came in and checked by its
 SHA-256) drag from the browser onto a track at the drop's grid line once fetched (`browser::FileDrag`,
 `Timeline::drop_browser_file`, `Timeline::fetch_then_import`, a 1 px accent drop mark). A click on a My Library file
 previews it to this person only: `nativePreview` decodes it in the engine, which adds it

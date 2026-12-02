@@ -1446,6 +1446,11 @@ follow, add one line here in the same PR.
   Then (Leo 2026-12-02, "remove tracks, recodings, places, show collections right away"): no Tracks, Recordings or
   Places sections (nor Settings' Places tab); the browser is Projects, Sections, My Library, Plug-ins, with the five
   Collections always open.
+  Bitwig-style browser (Leo 2026-12-02, pins "like this" on option 1 and "go" on option 5 of the browser variants page):
+  a source icon row on top (Projects, Sections, My Library, Plug-ins, then the five Collections as color squares), search
+  under it, Kind/Vendor/Category/Format filters on the plug-in list (editor_core plugin_filters.rs), one line a result;
+  a plug-in's › lists its sounds in the list (Library, Its Presets: preset files on disk, Mine), ‹ goes back, and a drag
+  or double-click adds the plug-in with that sound (`AddPlugin.sound`, surf.rs `add_with_sound`).
 - Opus proxies only for shared projects (Leo 2026-10-29, solo server use
   option 4): uploads always get peaks; the proxy is made once a project with
   the file has another member or a share link on (reviews don't count),

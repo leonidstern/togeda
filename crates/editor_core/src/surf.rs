@@ -123,10 +123,12 @@ impl Surfs {
 }
 
 /// Which Spectrasonics product a slot is, when the app can read its library (Audio Units on a Mac only).
-pub fn product_of(slot: &FxSlot, library: bool) -> Option<&'static str> {
-    if !library || !slot.format.eq_ignore_ascii_case("AU") { return None; }
-    let n = slot.name.to_lowercase();
-    if !slot.vendor.to_lowercase().contains("spectrasonics") && !["omnisphere", "keyscape", "trilian"].iter().any(|p| n.contains(p)) { return None; }
+pub fn product_of(slot: &FxSlot, library: bool) -> Option<&'static str> { product_for(&slot.vendor, &slot.name, &slot.format, library) }
+/// `product_of` for a plug-in by its maker, name and format (the browser's plug-in rows).
+pub fn product_for(vendor: &str, name: &str, format: &str, library: bool) -> Option<&'static str> {
+    if !library || !format.eq_ignore_ascii_case("AU") { return None; }
+    let n = name.to_lowercase();
+    if !vendor.to_lowercase().contains("spectrasonics") && !["omnisphere", "keyscape", "trilian"].iter().any(|p| n.contains(p)) { return None; }
     if n.contains("keyscape") { Some("Keyscape") } else if n.contains("trilian") { Some("Trilian") } else if n.contains("omnisphere") { Some("Omnisphere") } else { None }
 }
 

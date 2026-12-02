@@ -72,6 +72,59 @@ const PANEL_W: f32 = 260.0; // ds-ok: the popup, as the presets list
 fn values(params: &[applink::msg::ParamInfo]) -> BTreeMap<String, f64> { params.iter().map(|p| (p.id.clone(), p.v.clamp(0.0, 1.0))).collect() }
 
 impl DevicePanel {
+    /// Adds `p` as `add_at` does and, given a sound from inside its row in the browser (Library, Its Presets), puts
+    /// that sound in once the app plays the new plug-in: the card's sound line's step, then its Keep (one Undo step
+    /// after the Add; Leo 2026-12-02, option 5 of the browser variants).
+    pub fn add_with_sound(&mut self, p: &applink::msg::PluginDesc, index: Option<usize>, sound: Option<Item>, cx: &mut Context<Self>) -> Result<(), String> {
+        let track = self.track(cx).map(|t| t.id.clone());
+        if let Err(why) = self.add_at(p, index, cx) {
+            self.doc.update(cx, |d, cx| { d.last_step = Some(why.clone()); cx.notify() });
+            return Err(why);
+        }
+        if let (Some(item), Some(track), Some(key)) = (sound, track, self.sel.first().cloned()) { self.sound_when_ready(track, key, item, cx); }
+        Ok(())
+    }
+    fn sound_when_ready(&mut self, track: String, key: String, item: Item, cx: &mut Context<Self>) {
+        let wait = std::time::Duration::from_millis(200);
+        cx.spawn(async move |this, cx| {
+            let say = |this: &gpui::WeakEntity<Self>, cx: &mut gpui::AsyncApp, why: String| {
+                let _ = this.update(cx, |p, cx| { p.doc.update(cx, |d, cx| { d.last_step = Some(why); cx.notify() }); });
+            };
+            // The app makes the plug-in first (its helper, its settings): up to 30 s.
+            let mut live = None;
+            for _ in 0..150 {
+                match this.update(cx, |p, cx| if p.runs(&track, &key, cx) { p.live.as_ref().and_then(|f| f(cx)) } else { None }) {
+                    Err(_) => return,
+                    Ok(Some(l)) => { live = Some(l); break; }
+                    Ok(None) => cx.background_executor().timer(wait).await,
+                }
+            }
+            let Some(live) = live else { return say(&this, cx, format!("The plug-in didn't start in time for “{}”: pick it on its card.", item.name())) };
+            // A preset file is a number in the app's list of the plug-in's presets.
+            let item = match item {
+                Item::Own { name, folder, .. } => {
+                    let (c, t2, k2) = (live.client.clone(), track.clone(), key.clone());
+                    let list = live.on_runtime(async move { c.plugin_presets(&t2, &k2).await }).await;
+                    let at = match list { Ok(Ok(l)) => l.iter().position(|e| e.file && e.name == name && e.folder == folder), _ => None };
+                    match at {
+                        Some(at) => Item::Own { name, folder, at },
+                        None => return say(&this, cx, format!("“{name}” isn't among the plug-in's presets.")),
+                    }
+                }
+                other => other,
+            };
+            if !this.update(cx, |p, cx| match p.slot_of(&track, &key, cx) { Some((t, s)) => { p.surf_play(&t, &s, item, cx); true } None => false }).unwrap_or(false) { return; }
+            // Kept as soon as it plays; a sound that fails says why on the card's line.
+            for _ in 0..150 {
+                match this.update(cx, |p, _| p.surf.surfs.get(&track, &key).map(|f| (f.busy, f.playing.is_some()))) {
+                    Ok(Some((true, _))) => cx.background_executor().timer(wait).await,
+                    Ok(Some((false, true))) => { let _ = this.update(cx, |p, cx| p.surf_keep(&track, &key, cx)); return; }
+                    _ => return,
+                }
+            }
+        }).detach();
+    }
+
     pub(super) fn slot_of(&self, track: &str, key: &str, cx: &gpui::App) -> Option<(Track, FxSlot)> {
         let d = self.doc.read(cx);
         let t = d.song.tracks.iter().chain(d.song.returns.iter()).chain(d.song.main.iter()).find(|t| t.id == track)?;

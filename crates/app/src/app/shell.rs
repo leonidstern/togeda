@@ -115,6 +115,11 @@ impl Shell {
                         let p = lib.read(cx).plugins.iter().find(|p| &p.id == id).cloned();
                         if let Some(p) = p { dv.update(cx, |d, cx| { let _ = d.add(&p, cx); }); }
                     }
+                    // A plug-in with a sound from inside its row: the sound goes in once the plug-in plays.
+                    B::AddPluginSound { id, sound } => {
+                        let p = lib.read(cx).plugins.iter().find(|p| &p.id == id).cloned();
+                        if let Some(p) = p { dv.update(cx, |d, cx| { let _ = d.add_with_sound(&p, None, Some(sound.clone()), cx); }); }
+                    }
                     // A saved rack or plug-in preset: at the end of the selected track's chain.
                     B::AddPreset(id) => dv.update(cx, |d, cx| d.load_preset(id, None, cx)),
                     // A section dragged in the Sections list: its time moves (or is copied) there.
