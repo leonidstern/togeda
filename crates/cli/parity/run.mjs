@@ -443,7 +443,7 @@ const script = [
   // match-groove and words (crates/cli/src/ops_ear.rs): a stand-in togeda-render (fake-render.sh) answers `music`
   ...(() => {
     const render = RENDER;
-    const music = readFileSync(join(HERE, "fake-render.sh"), "utf8").split("<<'JSON'\n")[1].split("\nJSON")[0];
+    const music = readFileSync(join(HERE, "fake-render.sh"), "utf8").split("<<'JSON'\n").at(-1).split("\nJSON")[0];
     const taste = { TOGEDA_RENDER: render, TOGEDA_TASTE_DIR: "{R}/taste" };
     const link = "https://www.youtube.com/watch?v=abc123&t=5", linkKey = "played:www.youtube.com/watch?v=abc123";
     const profile = (name, songs) => (s) => {
@@ -942,7 +942,7 @@ const script = [
   })(),
   // loop (crates/cli/src/ops_loop.rs, loops.rs): music and onsets from RENDER, the loops found and made here
   ...(() => {
-    const R = { TOGEDA_RENDER: RENDER };
+    const R = { TOGEDA_RENDER: RENDER, FAKE_MUSIC: "loop" };
     return [
       S("loop", ["loop", "{P}", "#{bass}"], { env: R, write: true }), S("loop", ["loop", "{P}", "#{bass}", "--json"], { env: R, write: true }),
       S("loop", ["loop", "{P}", "#{bass}", "--bars", "1,2", "--max", "3"], { env: R, write: true }),
@@ -962,7 +962,7 @@ const script = [
   })(),
   // spectrum (crates/cli/src/ops_spectrum.rs, spectrum.rs): the DSP of spectrum.ts and hearing.ts on a file
   ...(() => {
-    const T = { TOGEDA_RENDER: RENDER, TOGEDA_TASTE_DIR: "{R}/taste" };
+    const T = { TOGEDA_RENDER: RENDER, FAKE_MUSIC: "loop", TOGEDA_TASTE_DIR: "{R}/taste" };
     const prof = (name, songs) => (s) => { mkdirSync(join(s.root, "taste"), { recursive: true }); writeFileSync(join(s.root, "taste", `${name}.json`), JSON.stringify({ name, made: "x", songs: songs.map((f) => ({ file: join(audio, f), title: f, measures: {}, added: "x", via: "file" })) })); };
     const prep = (s) => { prof("Mine", ["kick.wav"])(s); prof("Gone", ["nosuch.wav"])(s); };
     return [

@@ -23,6 +23,18 @@ if [ "$1" = onsets ]; then
   exit 0
 fi
 [ "$1" = music ] || { echo '{"error":"not here"}'; exit 2; }
+if [ "$FAKE_MUSIC" = loop ]; then
+  # the loop and spectrum steps' read (bar and beat starts for the made-up takes)
+  cat <<'JSON'
+{"bpm":120,"barsAreBeats":true,"barStarts":[0,96000,192000],"beatStarts":[0,24000,48000,72000,96000,120000,144000,168000,192000,216000,240000,264000],"downbeat":0,"stretches":[{"at":0,"bpm":120,"sure":0.9,"rival":60}],"sections":[{"fromBar":2,"label":"A"}],"key":[{"fromBar":1,"key":"A minor"}],"swingPercent":14,"ear":{"third":{"db":[-38.2,-33.5,-29.1,-25.3,-22.4,-20.1,-18.6,-17.2,-16.5,-16.1,-16.4,-17.0,-17.9,-18.8,-20.0,-21.3,-22.6,-24.1,-25.8,-27.5,-29.2,-31.0,-33.1,-35.4,-37.9,-40.6,-43.9,-47.5,-52.1]}},"groove":[
+ {"bar":1,"kick":"x...x...x...x...","snare":"....x.......x...","hats":"x.x.x.x.x.x.x.x."},
+ {"bar":2,"kick":"x.......x.x.....","snare":"....x.......x...","hats":"xxxxxxxxxxxxxxxx"},
+ {"bar":3,"kick":"x...x...x...x...","snare":"................","hats":"..x...x...x...x."}],
+ "bass":[{"pitch":36,"at":0,"length":2},{"pitch":43,"at":2,"length":1},{"pitch":38,"at":4,"length":4},{"pitch":40,"at":9,"length":2}],
+ "grooveTemplate":{"offsets":[0,0.1,0.05,-0.05,0,0.12,0,-0.1,0,0.1,0,-0.05,0,0.2,0,0],"accents":[1,0.2,0.5,0.2,0.9,0.2,0.5,0.3,1,0.2,0.5,0.2,0.9,0.2,0.5,0.7]}}
+JSON
+  exit 0
+fi
 cat <<'JSON'
 {"seconds":16,"bpm":120.04,"beatConfidence":5,"bars":8,"barsAreBeats":false,"firstBarAt":0.12,
  "key":[{"fromBar":1,"key":"Am"},{"fromBar":5,"key":"Am"},{"fromBar":7,"key":"C"}],
@@ -34,9 +46,6 @@ cat <<'JSON'
  "swingPercent":14,
  "groove":[
  {"bar":1,"kick":"x...x...x...x...","snare":"....x.......x...","hats":"x.x.x.x.x.x.x.x.","kickVel":"7...8...7...6...","snareVel":"....9.......9..."},
-{"bpm":120,"barsAreBeats":true,"barStarts":[0,96000,192000],"beatStarts":[0,24000,48000,72000,96000,120000,144000,168000,192000,216000,240000,264000],"downbeat":0,"stretches":[{"at":0,"bpm":120,"sure":0.9,"rival":60}],"sections":[{"fromBar":2,"label":"A"}],"key":[{"fromBar":1,"key":"A minor"}],"swingPercent":14,"groove":[
-{"bpm":120,"barsAreBeats":true,"barStarts":[0,96000,192000],"beatStarts":[0,24000,48000,72000,96000,120000,144000,168000,192000,216000,240000,264000],"downbeat":0,"stretches":[{"at":0,"bpm":120,"sure":0.9,"rival":60}],"sections":[{"fromBar":2,"label":"A"}],"key":[{"fromBar":1,"key":"A minor"}],"swingPercent":14,"ear":{"third":{"db":[-38.2,-33.5,-29.1,-25.3,-22.4,-20.1,-18.6,-17.2,-16.5,-16.1,-16.4,-17.0,-17.9,-18.8,-20.0,-21.3,-22.6,-24.1,-25.8,-27.5,-29.2,-31.0,-33.1,-35.4,-37.9,-40.6,-43.9,-47.5,-52.1]}},"groove":[
- {"bar":1,"kick":"x...x...x...x...","snare":"....x.......x...","hats":"x.x.x.x.x.x.x.x."},
  {"bar":2,"kick":"x.......x.x.....","snare":"....x.......x...","hats":"xxxxxxxxxxxxxxxx"},
  {"bar":3,"kick":"x...x...x...x...","snare":"................","hats":"..x...x...x...x."},
  {"bar":4,"kick":"x...x...x...x...","snare":"....x.......x...","hats":"x.x.x.x.x.x.x.x."},
