@@ -1,0 +1,39 @@
+# LP-05, MX-01 and DE-03: clip gain, mute, nudge, a fade to the insert line, and Split at the playhead.
+open: Demo Song
+click:900,219
+expect:selected_clip_names=Bass
+do:ClipGainUp
+do:ClipGainUp
+do:ClipGainUp
+expect:selected_clip_gains=3
+do:ClipGainDown
+expect:selected_clip_gains=2
+do:ResetClipGain
+expect:selected_clip_gains=0
+do:MuteClip
+expect:selected_clip_muted=1
+do:Undo
+expect:selected_clip_muted=0
+do:NudgeRight
+expect:selected_clip_starts=16.25
+do:NudgeLeft
+expect:selected_clip_starts=16.00
+click:780,250  # Bass's body at bar 6: the insert line
+expect:insert=20.00 on Bass
+do:FadeIn
+expect:last_step=Fade In
+click:900,219
+expect:selected_clip_fades=1
+do:GoToStart
+do:ForwardOneBar
+do:ForwardOneBar
+do:ForwardOneBar
+do:ForwardOneBar
+do:ForwardOneBar
+do:ForwardOneBar
+expect:playhead=24.00
+do:Split
+expect:clips=8
+expect:selected_clip_starts=16.00
+do:Undo
+expect:clips=7

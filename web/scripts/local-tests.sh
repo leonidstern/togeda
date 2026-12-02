@@ -15,6 +15,8 @@
 #   E2E_ONLY="menus-e2e presets-e2e" web/scripts/local-tests.sh --e2e   only those
 #   E2E_SHOTS=/tmp/shots ...                   their screenshots there (guide images)
 #   web/scripts/local-tests.sh --scenarios     only the scenarios (or some: --scenarios LP-03 MX-08)
+#   web/scripts/local-tests.sh --native        only the native app's workflow scripts (crates/app/scenarios, about 1 min
+#                                              after the build; part of every full run, before the browser tests)
 #   web/scripts/local-tests.sh --perf          only the performance numbers, about 10 min
 #   PERF=1 web/scripts/local-tests.sh          everything, then the performance numbers
 #   web/scripts/local-tests.sh --nightly-on    every night at 04:00, when main changed (launchd on a Mac), with PERF=1
@@ -46,10 +48,11 @@ case "${1:-}" in
   --e2e) MODE=e2e; shift ;;
   --scenarios) MODE=scenarios; shift; IDS=("$@") ;;
   --perf) MODE=perf; shift ;;
+  --native) MODE=native; shift ;;
   --nightly) MODE=nightly; shift ;;
   --nightly-on|--nightly-off) MODE="${1#--}"; shift ;;
   "") ;;
-  *) echo "usage: $0 [--e2e | --scenarios [ids...] | --perf | --nightly-on | --nightly-off]"; exit 2 ;;
+  *) echo "usage: $0 [--e2e | --scenarios [ids...] | --native | --perf | --nightly-on | --nightly-off]"; exit 2 ;;
 esac
 
 # ---------- Nightly: launchd runs --nightly at 04:00; it tests a clean copy of main ----------
@@ -127,6 +130,25 @@ LOG="$OUT/run.log"
 say() { echo "$*" | tee -a "$LOG"; }
 step() { say ""; say "== $* =="; }
 T0=$(date +%s)
+
+# ---------- The native app's workflow scripts: offscreen, no services ----------
+
+if [ "$MODE" = all ] || [ "$MODE" = native ]; then
+  step "Native app"
+  "$ROOT/crates/app/scenarios/run.sh" > "$OUT/native.txt" 2>&1 || true
+  tee -a "$LOG" < "$OUT/native.txt"
+fi
+native_summary() {
+  [ -f "$OUT/native.txt" ] || return 0
+  echo "Native app: $(grep -c '^ok' "$OUT/native.txt") of $(grep -cE '^(ok|FAIL)' "$OUT/native.txt") scripts pass"
+  grep -E '^FAIL|^error' "$OUT/native.txt" | sed 's/^/  Fail /' || true
+}
+if [ "$MODE" = native ]; then
+  native_summary > "$OUT/summary.txt"; cat "$OUT/summary.txt"
+  rm -rf "$LOCK" # nothing else was started: the services' cleanup below never runs
+  if grep -q 'Fail' "$OUT/summary.txt"; then exit 1; fi
+  exit 0
+fi
 
 # ---------- Services: free ports first, everything we start is stopped at the end (by PID) ----------
 
@@ -500,6 +522,7 @@ fi
     for l in "${E2E_RESULTS[@]}"; do echo "  $l"; done
   fi
   if [ -n "$E2E_SKIPPED" ]; then echo "  Skipped: $E2E_SKIPPED"; fi
+  if [ -f "$OUT/native.txt" ]; then echo; native_summary; fi
   if [ -f "$OUT/scenarios/summary.txt" ]; then echo; cat "$OUT/scenarios/summary.txt"; echo "Report: $OUT/scenarios/report.html"; fi
   if [ -f "$OUT/perf.txt" ]; then echo; cat "$OUT/perf.txt"; echo "Numbers: $OUT/perf.json"; fi
 } > "$OUT/summary.txt"

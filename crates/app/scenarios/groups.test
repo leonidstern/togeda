@@ -1,0 +1,13 @@
+# LP-06 and MX-08: tracks into a summing group (Cmd+G) and back out.
+open: Demo Song
+do:SelectTrackBelow
+do:ExtendSelectionDown
+do:GroupTracks
+expect:tracks=6
+expect:group_tracks=Group 1
+expect:track_names=Group 1, Drums, Bass, Keys, Vocals, Guitar
+do:UngroupTracks
+expect:tracks=5
+expect:group_tracks=
+do:Undo
+expect:group_tracks=Group 1
