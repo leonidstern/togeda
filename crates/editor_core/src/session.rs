@@ -97,6 +97,7 @@ pub fn build_snapshot_with(song: &Song, tl: &Project, rate: u32, frames: &HashMa
 /// What the snapshot is built from (`build_snapshot_with` without the last step).
 pub fn snapshot_input(song: &Song, tl: &Project, rate: u32, frames: &HashMap<String, f64>, patch: impl FnOnce(&mut snapshot::SnapshotInput)) -> snapshot::SnapshotInput {
     let mut input = snapshot::adapter::from_project(tl, rate as f64, &|h| frames.get(h).copied());
+    input.note_seed = 1; // Engine.noteSeed starts at 1; the live session rerolls it on each play
     let by_id: HashMap<&str, &project::types::Track> = song.tracks.iter().map(|t| (t.id.as_str(), t)).collect();
     for t in &mut input.tracks {
         if let Some(s) = by_id.get(t.id.as_str()) {
@@ -121,6 +122,7 @@ pub fn snapshot_input(song: &Song, tl: &Project, rate: u32, frames: &HashMap<Str
     snapshot::autos::apply(song, &mut input); // volume and pan lanes in Read (lanes/)
     let scale = rate as f64 / song.rate.max(1.0);
     let fpt = (60.0 / 120.0 / project::PPQ) * rate as f64;
+    let fpt_song = (60.0 / 120.0 / project::PPQ) * song.rate;
     let by_clip: HashMap<&str, &project::types::Clip> = song.clips.iter().map(|c| (c.id.as_str(), &**c)).collect();
     for c in &mut input.clips {
         let Some(sc) = by_clip.get(c.id.as_str()) else { continue };
@@ -148,11 +150,16 @@ pub fn snapshot_input(song: &Song, tl: &Project, rate: u32, frames: &HashMap<Str
         }
         if c.midi {
             c.length_ticks = Some(c.span.n / fpt);
-            // Controller lanes over the clip's whole range, at most one change a lane every 2 ms.
-            if let Some(cc) = &sc.cc {
-                let o = c.span.o / fpt;
-                c.cc = snapshot::cc::cc_events(cc, sc.ml, o, o + c.span.n / fpt, 0.002 * rate as f64 / fpt);
-            }
+            // What plays in the clip's whole range: its loop repeated, note ops applied, each note's own velocity,
+            // chance, velocity range and deactivation (model.ts playedIn; engine.ts midiNotes rolls them).
+            let (a, b) = (sc.span.o / fpt_song, (sc.span.o + sc.span.n) / fpt_song);
+            c.notes = project::edit::played_in(sc.notes.as_deref().unwrap_or(&[]), sc.ml, a, b).into_iter().map(|n| snapshot::input::NoteIn {
+                id: n.id, p: n.p as f64, t: n.t, d: n.d, v: n.v as f64, c: n.c, r: n.r, off: n.off,
+            }).collect();
+            // Controller lanes stay raw: the writer reads each piece's own window (`ccEvents(c, a, b)`).
+            c.cc = vec![];
+            c.cc_lanes = sc.cc.clone();
+            c.ml = sc.ml;
         }
     }
     // Takes play through the comp, at the model's own ticks (the timeline's beats are rounded).
@@ -290,6 +297,8 @@ fn map_at(song: &Song, rate: u32) -> project::tempo::TempoMap {
 }
 
 /// The input with the links that play now (Main's as its own record), built and handed to the app.
+/// engine.ts reroll: the next seed (a 32-bit linear congruence).
+pub fn reroll(seed: i64) -> i64 { ((seed as u32 as u64 * 1664525 + 1013904223) & 0xffff_ffff) as i64 }
 fn send_linked(client: &Client, chains: &Chains, mut input: snapshot::SnapshotInput) -> Result<usize> {
     let live = if chains.bypass { Default::default() } else { chains.live_links() };
     input.links = live.iter().filter(|(t, _)| Some(*t) != chains.main.as_ref()).map(|(t, k)| (t.clone(), *k as i32)).collect();
@@ -680,7 +689,9 @@ impl Live {
         Ok(())
     }
     pub fn resend_with(&self, song: &Song, tl: &Project, patch: impl FnOnce(&mut snapshot::SnapshotInput)) -> Result<usize> {
-        let input = snapshot_input(song, tl, self.rate, &self.frames.lock().unwrap(), patch);
+        let seed = self.last.lock().unwrap().as_ref().map_or(1, |i| i.note_seed); // the roll of this play stays across edits
+        let mut input = snapshot_input(song, tl, self.rate, &self.frames.lock().unwrap(), patch);
+        input.note_seed = seed;
         let states = self.states.lock().unwrap().clone();
         let mut chains = self.chains.lock().unwrap();
         for m in chains.plan(song, &states, &self.chain_project.0, &self.chain_project.1, self.rate as f64) { self.client.send(&m)?; }
@@ -742,8 +753,22 @@ impl Live {
     }
     /// Starts playing at `beat`; plug-ins hear the project's tempo and signature there (engine.ts `tempoHere`).
     pub fn play_from(&self, beat: f64) -> Result<()> {
+        self.reroll_notes()?;
         let (bpm, (n, d)) = host_tempo(&self.map.lock().unwrap(), beat);
         Ok(self.client.play(self.frame_of_beat(beat), bpm, n, d)?)
+    }
+    /// Chance and velocity range roll again on each play (Engine.reroll): a new seed goes out with the snapshot, but
+    /// only when a note has either (else nothing would sound different).
+    fn reroll_notes(&self) -> Result<()> {
+        let mut last = self.last.lock().unwrap();
+        let Some(input) = last.as_mut() else { return Ok(()) };
+        if !input.clips.iter().any(|c| c.notes.iter().any(|n| n.c.is_some() || n.r.is_some())) { return Ok(()); }
+        input.note_seed = reroll(input.note_seed);
+        let input = input.clone();
+        drop(last);
+        let chains = self.chains.lock().unwrap();
+        send_linked(&self.client, &chains, input)?;
+        Ok(())
     }
     pub fn stop(&self) -> Result<()> {
         Ok(self.client.stop()?)
