@@ -290,6 +290,9 @@ target_link_libraries(daw_wire PUBLIC daw_base)
 # io/: MIDI and the sound output (Core Audio on a Mac, none elsewhere).
 daw_native_library(daw_io io/Midi.cpp io/NativeOut.cpp)
 target_link_libraries(daw_io PUBLIC daw_realtime)
+if(APPLE)
+  target_link_libraries(daw_io PUBLIC "-framework IOKit" "-framework CoreFoundation")  # sleep and wake (NativeOut, recs 24)
+endif()
 # plug_host/: plug-ins, their chains, helpers' shared memory, scans and outboard gear.
 daw_native_library(daw_plugin_host plugin_host/Chain.cpp plugin_host/Spectrum.cpp plugin_host/Hardware.cpp
   plugin_host/RemoteHost.cpp plugin_host/TestHost.cpp plugin_host/Scan.cpp plugin_host/Workgroup.cpp)

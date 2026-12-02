@@ -1589,6 +1589,7 @@ bool Bridge::handleNative(const SessionPtr& sp, const std::string& t, const json
 }
 void Bridge::nativeOff() {}
 void Bridge::flushNative() {}
+void Bridge::nativeOutEvent(int, int) {}
 #else
 bool Bridge::handleNative(const SessionPtr& sp, const std::string& t, const json& msg) {
     if (t.rfind("native", 0) != 0) return false;
@@ -1640,6 +1641,11 @@ bool Bridge::handleNative(const SessionPtr& sp, const std::string& t, const json
                 });
         }
         native_->setHostRate(nativeOut_->hostRate());
+        {  // recs 24: an output unplugged, another plugged in, sleep and wake; said once each, on the main thread
+            const int gen = ++nativeOutGen_;
+            auto onMain = onMain_;
+            nativeOut_->setEvents([this, onMain, gen](NativeOut::Event e) { onMain([this, e, gen] { nativeOutEvent(int(e), gen); }); });
+        }
         if (!nativeOut_->start([engine](float* l, float* r, int n, uint64_t host) { engine->render(l, r, n, host); }, error)) {
             nativeOff();
             return fail("native", "The Togeda app couldn't open the sound output: " + error + ".");
@@ -1957,6 +1963,30 @@ void Bridge::nativeOff() {
     nativeConn_ = 0;
     nativeProject_.clear();
     nativeMissing_.clear();
+}
+
+// The engine just waits while its output is gone or the Mac sleeps (the output stops pulling it): the playhead, the song
+// and a take recording stay where they were, and exports never touch the output. The page is told in one line, and
+// what it plays through once an output is back.
+void Bridge::nativeOutEvent(int event, int generation) {
+    if (!native_ || !nativeOut_ || generation != nativeOutGen_) return;  // a stopped output's late word
+    const auto it = sessions_.find(nativeConn_);
+    if (it == sessions_.end()) return;
+    switch (NativeOut::Event(event)) {
+        case NativeOut::Event::Lost:
+            send(*it->second, {{"t", "error"}, {"code", "native"}, {"for", "nativeOut"},
+                               {"message", std::string("The sound output went away. Togeda waits where it was") +
+                                               (native_->recording() ? ", the take still recording" : "") + "."}});
+            break;
+        case NativeOut::Event::Back:
+        case NativeOut::Event::Wake:
+            nativeOutVersion_ = nativeOut_->infoVersion();
+            latencyNative();
+            send(*it->second, {{"t", "nativeOut"}, {"out", nativeOutJson()}});
+            break;
+        case NativeOut::Event::Sleep:
+            break;  // nothing to say: everything waits, and Wake says where it plays
+    }
 }
 
 void Bridge::flushNative() {

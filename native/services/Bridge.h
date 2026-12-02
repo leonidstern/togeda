@@ -419,6 +419,9 @@ private:
     void nativeOff();
     nlohmann::json nativeOutJson() const;
     void flushNative();
+    // The output went away or came back, or the Mac slept or woke (NativeOut::Event, recs 24): main thread.
+    void nativeOutEvent(int event, int generation);
+    int nativeOutGen_ = 0;
 
     // MIDI (Midi.h). Ports are open while a paired page wants them; input
     // goes to one page only, the one last clicked in (midiFocus).

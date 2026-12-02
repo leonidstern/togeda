@@ -613,6 +613,13 @@ The Audio menu shows the latency it makes, the output device, and the
 dropouts the app heard while playing: the computer running out of time,
 plug-ins coming back late, and long files not read in time.
 
+**Unplug without losing your place.** If your interface or headphones go
+away while Togeda plays, playback waits right where it was, and the project
+and any take you're recording are kept. Togeda moves on to the Mac's output
+as soon as there is one and says what it plays through ("Now playing
+through MacBook Pro Speakers"). After the Mac sleeps, playback picks up where
+it stopped. Exports don't use the output, so they finish either way.
+
 **Low Latency on Windows.** Windows shares your output with every other app
 by default, and so does Togeda. Turn on **Low Latency (Exclusive)** in the
 Audio menu to give the output to Togeda alone, as a DAW's exclusive mode

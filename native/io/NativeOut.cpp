@@ -11,7 +11,11 @@
 #ifdef __APPLE__
 #include <AudioToolbox/AudioToolbox.h>
 #include <AudioToolbox/AudioWorkInterval.h>
+#include <IOKit/IOMessage.h>
+#include <IOKit/pwr_mgt/IOPMLib.h>
 #include <mach/mach_time.h>
+
+#include <condition_variable>
 #include <os/workgroup.h>
 #endif
 
@@ -139,10 +143,24 @@ public:
         running_ = true;
         publishWorkgroup();
         AudioUnitAddPropertyListener(unit_, kAudioOutputUnitProperty_CurrentDevice, &MacOut::deviceChanged, this);
+        AudioObjectAddPropertyListener(kAudioObjectSystemObject, &kDefaultOut, &MacOut::defaultChanged, this);
+        lost_ = false, asleep_ = false;
+        lastCycle_ = mach_absolute_time();
+        keeping_ = true;
+        keeper_ = std::thread([this] { keep(); });
+        power_ = std::thread([this] { watchPower(); });
         return true;
     }
     void stop() override {
         if (!unit_) return;
+        {
+            std::lock_guard<std::mutex> l(keepMutex_);
+            keeping_ = false;
+        }
+        keepCv_.notify_all();
+        if (keeper_.joinable()) keeper_.join();
+        if (power_.joinable()) power_.join();  // its run loop looks at keeping_ four times a second
+        AudioObjectRemovePropertyListener(kAudioObjectSystemObject, &kDefaultOut, &MacOut::defaultChanged, this);
         AudioUnitRemovePropertyListenerWithUserData(unit_, kAudioOutputUnitProperty_CurrentDevice, &MacOut::deviceChanged, this);
         {
             std::lock_guard<std::recursive_mutex> l(mutex_);
@@ -174,6 +192,10 @@ public:
     }
     long overloads() const override { return overloads_.load(std::memory_order_relaxed); }
     int infoVersion() const override { return version_.load(std::memory_order_relaxed); }
+    void setEvents(Events events) override {
+        std::lock_guard<std::mutex> l(eventsMutex_);
+        events_ = std::move(events);
+    }
     double hostRate() const override {
         mach_timebase_info_data_t tb{};
         mach_timebase_info(&tb);
@@ -205,6 +227,7 @@ private:
         if (dev) {
             const AudioObjectPropertyAddress over{kAudioDeviceProcessorOverload, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain};
             AudioObjectAddPropertyListener(dev, &over, &MacOut::overloaded, this);
+            AudioObjectAddPropertyListener(dev, &kAlive, &MacOut::aliveChanged, this);
         }
         applyBuffer();
     }
@@ -212,7 +235,113 @@ private:
         if (!device_) return;
         const AudioObjectPropertyAddress over{kAudioDeviceProcessorOverload, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain};
         AudioObjectRemovePropertyListener(device_, &over, &MacOut::overloaded, this);
+        AudioObjectRemovePropertyListener(device_, &kAlive, &MacOut::aliveChanged, this);
         device_ = 0;
+    }
+
+    // ---- The device going away, another coming, sleep and wake (recs 24) ----
+    // The unit follows the system's default output by itself; when its device dies (unplugged) it stops calling, and
+    // after sleep a device may not come back on its own. The engine just waits while nothing pulls it; here the
+    // output says what happened (setEvents) and gets itself going again: on the new default output, or the same one
+    // after wake, restarted when no cycle came for a while.
+    static constexpr AudioObjectPropertyAddress kAlive{kAudioDevicePropertyDeviceIsAlive, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain};
+    static constexpr AudioObjectPropertyAddress kDefaultOut{kAudioHardwarePropertyDefaultOutputDevice, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain};
+    void tell(Event e) {
+        Events f;
+        {
+            std::lock_guard<std::mutex> l(eventsMutex_);
+            f = events_;
+        }
+        if (f) f(e);
+    }
+    void poke() {
+        {
+            std::lock_guard<std::mutex> l(keepMutex_);
+            poked_ = true;
+        }
+        keepCv_.notify_all();
+    }
+    static OSStatus aliveChanged(AudioObjectID dev, UInt32, const AudioObjectPropertyAddress*, void* self) {
+        auto* me = static_cast<MacOut*>(self);
+        UInt32 alive = 1;
+        if (get(dev, kAudioDevicePropertyDeviceIsAlive, kAudioObjectPropertyScopeGlobal, alive) && alive == 0 && !me->lost_.exchange(true)) {
+            me->tell(Event::Lost);
+            me->poke();
+        }
+        return noErr;
+    }
+    static OSStatus defaultChanged(AudioObjectID, UInt32, const AudioObjectPropertyAddress*, void* self) {
+        static_cast<MacOut*>(self)->poke();  // the keeper looks: a new output to play through
+        return noErr;
+    }
+    // The keeper's thread: restarts the unit on the default output when its device went away and another is there,
+    // and when no cycle came for 2 s while it should be running (a device that didn't come back after wake).
+    void keep() {
+        audio_priority::utility();
+        std::unique_lock<std::mutex> l(keepMutex_);
+        while (keeping_) {
+            keepCv_.wait_for(l, std::chrono::milliseconds(250), [&] { return !keeping_ || poked_; });
+            if (!keeping_) break;
+            poked_ = false;
+            if (asleep_.load()) continue;
+            l.unlock();
+            const double quiet = double(mach_absolute_time() - lastCycle_.load(std::memory_order_relaxed)) / hostRate();
+            AudioDeviceID def = 0;
+            UInt32 alive = 0;
+            const bool there = get(kAudioObjectSystemObject, kAudioHardwarePropertyDefaultOutputDevice, kAudioObjectPropertyScopeGlobal, def) &&
+                               def != 0 && get(def, kAudioDevicePropertyDeviceIsAlive, kAudioObjectPropertyScopeGlobal, alive) && alive;
+            if (there && (lost_.load() || quiet > 2.0) && quiet > 0.2) {
+                restart();
+                if (lost_.exchange(false)) tell(Event::Back);
+            }
+            l.lock();
+        }
+    }
+    void restart() {
+        std::lock_guard<std::recursive_mutex> l(mutex_);
+        if (!unit_ || !running_) return;
+        unwatch();
+        AudioOutputUnitStop(unit_);
+        AudioUnitUninitialize(unit_);
+        if (AudioUnitInitialize(unit_) != noErr) return;
+        follow();
+        lastCycle_ = mach_absolute_time();  // a restart has 2 s to bring cycles before the next one
+        if (AudioOutputUnitStart(unit_) == noErr) publishWorkgroup();
+    }
+    // Sleep and wake (IOKit's system power notices) on a thread with a run loop of its own.
+    void watchPower() {
+        IONotificationPortRef port = nullptr;
+        io_object_t notifier = 0;
+        powerRoot_ = IORegisterForSystemPower(this, &port, &MacOut::powerChanged, &notifier);
+        if (!powerRoot_) return;
+        CFRunLoopAddSource(CFRunLoopGetCurrent(), IONotificationPortGetRunLoopSource(port), kCFRunLoopCommonModes);
+        while (keeping_.load()) CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.25, false);
+        CFRunLoopRemoveSource(CFRunLoopGetCurrent(), IONotificationPortGetRunLoopSource(port), kCFRunLoopCommonModes);
+        IODeregisterForSystemPower(&notifier);
+        IOServiceClose(powerRoot_);
+        IONotificationPortDestroy(port);
+        powerRoot_ = 0;
+    }
+    static void powerChanged(void* self, io_service_t, natural_t message, void* arg) {
+        auto* me = static_cast<MacOut*>(self);
+        switch (message) {
+            case kIOMessageCanSystemSleep:
+                IOAllowPowerChange(me->powerRoot_, long(arg));
+                break;
+            case kIOMessageSystemWillSleep:
+                if (!me->asleep_.exchange(true)) me->tell(Event::Sleep);
+                IOAllowPowerChange(me->powerRoot_, long(arg));
+                break;
+            case kIOMessageSystemHasPoweredOn:
+                if (me->asleep_.exchange(false)) {
+                    me->lastCycle_ = mach_absolute_time();  // the device gets 2 s to come back before a restart
+                    me->tell(Event::Wake);
+                    me->poke();
+                }
+                break;
+            default:
+                break;
+        }
     }
     // Under mutex_: asks for want_ frames (within the device's range) and reads back what the device does.
     void applyBuffer() {
@@ -259,10 +388,13 @@ private:
     // size asked for and the overload count follow it.
     static void deviceChanged(void* self, AudioUnit, AudioUnitPropertyID, AudioUnitScope, AudioUnitElement) {
         auto* me = static_cast<MacOut*>(self);
-        std::lock_guard<std::recursive_mutex> l(me->mutex_);
-        if (!me->unit_ || !me->running_) return;
-        me->follow();
-        me->publishWorkgroup();
+        {
+            std::lock_guard<std::recursive_mutex> l(me->mutex_);
+            if (!me->unit_ || !me->running_) return;
+            me->follow();
+            me->publishWorkgroup();
+        }
+        if (me->device_ && me->lost_.exchange(false)) me->tell(Event::Back);  // it moved to another output by itself
     }
     // The device's I/O workgroup and buffer period, for the engine's helper
     // threads to join (AudioPriority.h). macOS 11+; without it they keep their
@@ -293,6 +425,7 @@ private:
     static OSStatus callback(void* self, AudioUnitRenderActionFlags*, const AudioTimeStamp* ts, UInt32, UInt32 frames,
                              AudioBufferList* io) DAW_NONBLOCKING {
         auto* me = static_cast<MacOut*>(self);
+        me->lastCycle_.store(mach_absolute_time(), std::memory_order_relaxed);  // the keeper's watch (recs 24)
         if (io->mNumberBuffers < 2) return noErr;
         auto* l = static_cast<float*>(io->mBuffers[0].mData);
         auto* r = static_cast<float*>(io->mBuffers[1].mData);
@@ -324,6 +457,16 @@ private:
     std::atomic<long> overloads_{0};
     std::atomic<float> gain_{1.0f}, target_{1.0f};
     std::atomic<bool> running_{false};
+    // recs 24
+    std::mutex eventsMutex_;
+    Events events_;
+    std::atomic<bool> lost_{false}, asleep_{false}, keeping_{false};
+    std::atomic<uint64_t> lastCycle_{0};
+    std::mutex keepMutex_;
+    std::condition_variable keepCv_;
+    bool poked_ = false;
+    std::thread keeper_, power_;
+    io_connect_t powerRoot_ = 0;
 };
 #endif
 

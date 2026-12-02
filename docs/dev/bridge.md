@@ -521,10 +521,16 @@ cmake --build build-bridge --target native-dropout-test`, then `build-bridge/nat
 edits) and `NATIVE_OUT_DEVICE=1 build-bridge/native-dropout-test 60` (through the real output: its overloads are
 Core Audio's).
 
-The device test drives `NativeOut::setEvents` (Lost, Back, Sleep, Wake): a real output reports through it (Core
-Audio's device-alive and current-device listeners, the Mac's sleep and wake notices), and the engine's own
-handling hooks in where the test's handler says so. Until then the engine just waits for the output, which keeps
-the playhead, the song and the take. The editor's readers have a corpus of their own in
+The device test drives `NativeOut::setEvents` (Lost, Back, Sleep, Wake). The Mac's output (`MacOut`, recs 24) says
+them from Core Audio's device-alive listener on its device (Lost), its current-device listener and the system's
+default-output listener (Back, once it plays through the new default output), and IOKit's system power notices
+(Sleep, Wake: `IORegisterForSystemPower` on a thread with its own run loop). A keeper thread restarts the output
+unit on the default output when its device died and another is there, and whenever no cycle came for 2 s while
+it should be running (a device that didn't come back after wake). The engine just waits while nothing pulls it,
+which keeps the playhead, the song and a take recording; Bridge (`nativeOutEvent`) tells the page "The sound
+output went away. Togeda waits where it was" on Lost and sends `nativeOut` on Back and Wake, and the editor says
+"Now playing through <device>". Exports never touch the output. Mac only and not run on a Mac yet: the Linux
+build checks the engine's side with the fake output. The editor's readers have a corpus of their own in
 `crates/editor_core/tests/corpus.rs` (MIDI fuzz, damaged .dawproject, .aaf, .togeda and WAV headers; `cargo test`).
 
 ### Mac app basics and reliability (Leo 2026-11-08, best practices)

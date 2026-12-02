@@ -149,6 +149,10 @@ impl AudioStatus {
         let changed = match msg {
             ServerMsg::Native { out: Some(out), .. } | ServerMsg::NativeOut { out } => {
                 let c = self.out.as_ref() != Some(out) || self.why.is_some();
+                // Back after the output went away (recs 24): where it plays now, once.
+                if self.why.as_deref().is_some_and(|w| w.starts_with("The sound output went away")) && !out.device.is_empty() {
+                    self.notes.push(format!("Now playing through {}", out.device));
+                }
                 self.out = Some(out.clone());
                 self.why = None;
                 c
@@ -371,6 +375,20 @@ mod tests {
         let mut other = AudioStatus::default();
         other.take(&ServerMsg::Error { code: None, message: Some("x".into()), for_: Some("scan".into()), req: None, track: None, key: None });
         assert!(other.why.is_none());
+    }
+
+    #[test]
+    fn an_output_that_went_away_and_came_back_says_where_it_plays() {
+        let mut st = AudioStatus::default();
+        st.take(&ServerMsg::Error { code: Some("native".into()), message: Some("The sound output went away. Togeda waits where it was.".into()),
+            for_: Some("nativeOut".into()), req: None, track: None, key: None });
+        assert_eq!(st.take_notes(), vec!["The sound output went away. Togeda waits where it was.".to_string()]);
+        let out = NativeOutInfo { device: "USB Interface".into(), ..out(64) };
+        assert!(st.take(&ServerMsg::NativeOut { out: out.clone() }));
+        assert_eq!(st.take_notes(), vec!["Now playing through USB Interface".to_string()]);
+        assert!(st.why.is_none());
+        st.take(&ServerMsg::NativeOut { out });
+        assert!(st.take_notes().is_empty(), "said once");
     }
 
     #[test]

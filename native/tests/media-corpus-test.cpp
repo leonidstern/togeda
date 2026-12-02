@@ -453,6 +453,13 @@ int main(int argc, char** argv) {
     expect(problems == 0, std::to_string(cases.size() - size_t(whole)) + " broken and odd files: " + std::to_string(imported - wholeOk) +
                               " import, " + std::to_string(failedWithReason) + " fail with a reason, none crash or hang" + problemList);
     std::printf("     slowest: %s, %.2f s\n", slowestName.c_str(), slowest);
+    {  // a file that can't be played leaves no copy in originals/ (each kept original has its decoded sound)
+        int orphans = 0;
+        std::error_code ec;
+        for (fs::directory_iterator it(root / "store" / "originals", ec), end; !ec && it != end; it.increment(ec))
+            if (!fs::exists(root / "store" / "cache" / (it->path().filename().string() + "@48000.f32"), ec)) ++orphans;
+        expect(orphans == 0, "no copy is kept of a file that failed to import (" + std::to_string(orphans) + " left)");
+    }
 
     // ---- All of them in one import, in a row ----
     {
