@@ -73,6 +73,7 @@ fn help_lines() -> Vec<String> {
     let mut l = vec![NEW_LINE.to_string()];
     l.push(ops_alt::ALT_LINE.into());
     l.push(ops_alt::FOLD_LINE.into());
+    l.push(ops_alt::FIND_AUDIO_LINE.into());
     l.extend(OPS.iter().chain(ops_mix::OPS2.iter()).chain(ops_edit::OPS3.iter()).chain(ops_project::OPS_PROJECT.iter()).chain(ops_midi::OPS4.iter()).chain(ops_music::OPS5.iter()).chain(ops_ear::OPS_EAR.iter()).filter(|o| o.name != "color").map(|o| format!("togeda {:<62} {}", o.usage, o.help)));
     l.push("togeda batch <project> [<file> | - | --lines '<line>\\n<line>…']   many commands in one open and save: lines of \"<command> <args…>\" without the project".into());
     l.push("togeda guide [<section> | --sections]   how to work as an agent: notation, commands, checking a bounce (the repo's togeda skill); one section by a word of its heading".into());
@@ -215,6 +216,7 @@ fn run(mut argv: Vec<String>) -> Result<String> {
     if cmd == "new" { return new_project(&Args::parse(&rest), &agent); }
     if cmd == "alt" { return ops_alt::alt(&rest, as_json, &wrap); }
     if cmd == "fold" { return ops_alt::fold_cmd(&rest, as_json, &wrap); }
+    if cmd == "find-audio" { return ops_alt::find_audio_cmd(&rest, as_json, &wrap); }
     if cmd == "__dump" {
         // Hidden, for parity/run.mjs: the project's documents as Loro holds them (song and comments), as JSON.
         let o = open(rest.first().map_or("", |x| x))?;

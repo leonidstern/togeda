@@ -83,6 +83,11 @@ struct ExportJob {
     int engineRate = 48000;  // the rate the snapshot's frames and the chains run at (the engine's, Audio menu)
     bool bext = true;        // a BWF time stamp (not in a video's sound)
     double stampAt = 0;      // seconds since midnight at the first sample
+    // The tempo in each file (deeper recs 12): an acid chunk at acidBpm (0: none, the tempo changes in the range) with
+    // the file's beats and acidNum/acidDen, and tempoNote as an iXML NOTE (empty: none).
+    double acidBpm = 0;
+    int acidNum = 4, acidDen = 4;
+    std::string tempoNote;
     fs::path dir;            // where the files go (made if needed); empty: measured only, no files (Measure Loudness)
 };
 

@@ -1,5 +1,7 @@
 #include "PictureRead.h"
 
+#include "daw/wav.h"
+
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -66,18 +68,12 @@ bool writePrints(const PictureScan& scan, const fs::path& file) {
     return std::fclose(f) == 0 && ok;
 }
 
-namespace {
-void put32(uint8_t* p, uint32_t v) {
-    for (int i = 0; i < 4; ++i) p[i] = uint8_t(v >> (8 * i));
-}
-}  // namespace
-
 GuideOut readGuide(const PictureSound& sound, const std::string& movie, const fs::path& wav, const std::function<void(double)>& progress,
                    const std::atomic<bool>& cancel) {
     GuideOut out;
     FILE* f = openFile(wav, "wb");
     if (!f) return out.error = "can't write the guide track", out;
-    uint8_t head[44] = {};
+    uint8_t head[daw::wav::kStreamHeader] = {};
     std::fwrite(head, 1, sizeof head, f);  // filled in at the end
     bool failed = false;
     std::vector<uint8_t> buf;
@@ -109,12 +105,9 @@ GuideOut readGuide(const PictureSound& sound, const std::string& movie, const fs
     if (out.error.empty() && failed) out.error = "couldn't write the guide track: is the disk full?";
     if (out.error.empty() && (out.rate <= 0 || out.frames == 0)) out.error = "none";
     const uint64_t bytes = uint64_t(out.frames) * uint64_t(std::max(1, out.channels)) * 3;
-    if (out.error.empty() && bytes > 0xffffffffull - 36) out.error = "the guide track is too long for one WAV file (4 GB)";
-    const uint32_t data = uint32_t(std::min<uint64_t>(bytes, 0xffffffffu - 36));
-    std::memcpy(head, "RIFF", 4), put32(head + 4, 36 + data), std::memcpy(head + 8, "WAVEfmt ", 8);
-    put32(head + 16, 16), head[20] = 1, head[22] = uint8_t(out.channels), put32(head + 24, uint32_t(out.rate));
-    put32(head + 28, uint32_t(out.rate * out.channels * 3)), head[32] = uint8_t(out.channels * 3), head[34] = 24;
-    std::memcpy(head + 36, "data", 4), put32(head + 40, data);
+    // Past a WAV's 4 GB the header is RF64 (deeper recs 11): the JUNK chunk written first keeps the ds64's place.
+    if (out.error.empty() && (bytes & 1) && std::fputc(0, f) == EOF) out.error = "couldn't write the guide track: is the disk full?";
+    daw::wav::streamHeader(head, false, std::max(1, out.channels), std::max(0, out.rate), 24, bytes);
     std::fseek(f, 0, SEEK_SET);
     std::fwrite(head, 1, sizeof head, f);
     if (std::fclose(f) != 0 && out.error.empty()) out.error = "couldn't write the guide track";

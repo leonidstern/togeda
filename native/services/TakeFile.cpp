@@ -1,5 +1,7 @@
 #include "TakeFile.h"
 
+#include "daw/wav.h"
+
 #include <algorithm>
 #include <cerrno>
 #include <cstring>
@@ -28,30 +30,6 @@ bool TakeFile::full() const {
     return error_ == ENOSPC;
 }
 
-namespace {
-void put32(uint8_t* p, uint32_t v) {
-    for (int i = 0; i < 4; ++i) p[i] = uint8_t(v >> (8 * i));
-}
-void put16(uint8_t* p, uint16_t v) { p[0] = uint8_t(v), p[1] = uint8_t(v >> 8); }
-
-// A plain 44-byte header: format 3 (IEEE float), 32 bits.
-void header(uint8_t* h, int channels, int rate, uint64_t frames) {
-    const uint64_t data = frames * uint64_t(channels) * 4;
-    const uint32_t d = data > TakeFile::kMaxData ? uint32_t(TakeFile::kMaxData) : uint32_t(data);  // append stops before
-    std::memcpy(h, "RIFF", 4);
-    put32(h + 4, 36 + d);
-    std::memcpy(h + 8, "WAVEfmt ", 8);
-    put32(h + 16, 16);
-    put16(h + 20, 3);
-    put16(h + 22, uint16_t(channels));
-    put32(h + 24, uint32_t(rate));
-    put32(h + 28, uint32_t(rate * channels * 4));
-    put16(h + 32, uint16_t(channels * 4));
-    put16(h + 34, 32);
-    std::memcpy(h + 36, "data", 4);
-    put32(h + 40, d);
-}
-}  // namespace
 
 bool TakeFile::open(const fs::path& path, int rate, int channels) {
     close();
@@ -73,7 +51,7 @@ bool TakeFile::open(const fs::path& path, int rate, int channels) {
         return false;
     }
     uint8_t h[kHeader];
-    header(h, channels_, rate_, 0);
+    daw::wav::streamHeader(h, true, channels_, rate_, 32, 0, rf64Above);
     if (std::fwrite(h, 1, kHeader, f_) != size_t(kHeader) || std::fflush(f_) != 0) {
         error_ = errno;
         failed_ = true;
@@ -130,7 +108,7 @@ bool TakeFile::patch() {
     if (!f_) return false;
     sincePatch_ = 0;
     uint8_t h[kHeader];
-    header(h, channels_, rate_, frames_);
+    daw::wav::streamHeader(h, true, channels_, rate_, 32, frames_ * uint64_t(channels_) * 4, rf64Above);
     std::fflush(f_);
     bool ok = std::fseek(f_, 0, SEEK_SET) == 0 && std::fwrite(h, 1, kHeader, f_) == size_t(kHeader) && std::fflush(f_) == 0;  // overwrites bytes already there: needs no room
     const int err = errno;

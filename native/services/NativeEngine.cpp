@@ -9,6 +9,7 @@
 #include <cstring>
 
 #include "AudioPriority.h"
+#include "KeepAwake.h"
 #include "Protocol.h"
 #include "ShmWait.h"
 #include "daw/media.h"
@@ -114,6 +115,7 @@ void NativeEngine::joinWorkers() {
 
 NativeEngine::~NativeEngine() {
     if (recording()) recordStop();
+    KeepAwake::set("play", false);
     monitor(-1, -1, nullptr);
     joinWorkers();
     // The output is stopped before this (NativeOut), so nothing renders any more.
@@ -907,6 +909,7 @@ void NativeEngine::ringWarp() {
 }
 
 void NativeEngine::play(int64_t from) {
+    KeepAwake::set("play", true);  // no idle sleep while it plays (deeper recs 13)
     // A new request: its place and cue time are written while the word says "being set up", so neither the
     // pager nor the audio thread pairs this place with an older request's pages.
     const uint64_t gen = playGen_.fetch_add(1, std::memory_order_relaxed) + 1;
@@ -936,6 +939,7 @@ void NativeEngine::play(int64_t from) {
     ringWarp();  // live warp streams fill from the new place
 }
 void NativeEngine::stop() {
+    KeepAwake::set("play", false);
     playCmd_.store(cmdMake(2, playGen_.fetch_add(1, std::memory_order_relaxed) + 1), std::memory_order_release);
 }
 bool NativeEngine::playingOrAsked() const {
@@ -1615,6 +1619,7 @@ bool NativeEngine::recordStart(int track, int pair, std::shared_ptr<HardwareHub>
     recQuit_ = false;
     recState_.store((++recGen_ << 2) | 1, std::memory_order_release);  // a new take: a word no older block can match
     recThread_ = std::thread([this] { recorder(); });
+    KeepAwake::set("record", true);  // no idle sleep while a take records (deeper recs 13)
     return true;
 }
 
@@ -1642,6 +1647,7 @@ NativeEngine::Take NativeEngine::recordStop() {
         std::error_code ec;
         if (takeFile_.frames() == 0) fs::remove(takeFile_.path(), ec), t.file.clear();  // nothing played
     }
+    KeepAwake::set("record", false);
     return t;
 }
 

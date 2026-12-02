@@ -276,6 +276,42 @@ impl Timeline {
         )).with_priority(1).into_any_element())
     }
 
+    /// File › Find Missing Audio… (deeper recs 10): the project's files missing from Audio Files are looked for under
+    /// `folder` by their bytes, off the window's thread, copied in, and the engine learns them as it does an import.
+    pub(in crate::app) fn find_missing(&mut self, folder: PathBuf, cx: &mut Context<Self>) {
+        let Some(doc) = self.doc.clone() else { return };
+        let (wants, dirs, rate) = {
+            let d = doc.read(cx);
+            (editor_core::find_audio::wanted(&d.song), editor_core::trackcopy::audio_dirs(&d.edit.path), if d.song.rate > 0.0 { d.song.rate } else { 48000.0 })
+        };
+        // An alternative's sounds live in its Main's Audio Files (the last of `dirs`).
+        let Some(target) = dirs.last().and_then(|d| d.parent()).map(PathBuf::from) else { return };
+        let (live, peaks, shared) = (self.live(), self.data.peaks.clone(), self.shared.clone());
+        let job = shared.job("Find Missing Audio");
+        self.status("Looking for the missing audio…");
+        cx.spawn(async move |this, cx| {
+            let _job = job;
+            let (at, to) = (folder.clone(), target.clone());
+            let found = cx.background_executor().spawn(async move {
+                let wants = editor_core::find_audio::not_in(wants, &dirs);
+                let stop = std::sync::atomic::AtomicBool::new(false);
+                editor_core::find_audio::find(&wants, &at, &to, &stop, &|_, _| {})
+            }).await;
+            let line = match found {
+                Ok(f) => {
+                    let copied: Vec<PathBuf> = f.copied.iter().map(|(_, _, to)| to.clone()).collect();
+                    let (_, fails) = { let bg = cx.background_executor().clone(); ingest(&copied, &target, rate, live, peaks, &bg).await };
+                    let name = folder.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| folder.display().to_string());
+                    let mut line = editor_core::find_audio::found_line(&f, &name);
+                    if !fails.is_empty() { line = format!("{line} Playback couldn't read {}.", fails.join(", ")); }
+                    line
+                }
+                Err(e) => format!("Couldn't copy the audio into Audio Files: {e}"),
+            };
+            let _ = this.update(cx, |this, cx| { this.status(line); cx.notify(); });
+        }).detach();
+    }
+
     /// Export's Add the mix to Project Audio: the mix just written into Bounced Files is kept in Audio Files and listed
     /// in Project Audio as one Undo step, on no track (ExportDialog.tsx addToProject).
     pub(in crate::app) fn add_mix_to_project(&mut self, path: PathBuf, cx: &mut Context<Self>) {

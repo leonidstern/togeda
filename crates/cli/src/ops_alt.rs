@@ -12,6 +12,8 @@ use togeda_project::alt::*;
 pub const ALT_LINE: &str = "togeda alt <project> [list | new \"<name>\" | rename \"<name>\" \"<new name>\"]   the project's alternatives: variants inside its folder (Alternatives/<name>/) sharing its audio; --alt \"<name>\" on any command works in one";
 pub const FOLD_LINE: &str = "togeda fold <main project> <other project>… [--dry]   copies of a project folded in as its alternatives (sounds moved in once, old folders to the Trash); --dry says what it would do and moves nothing";
 
+pub const FIND_AUDIO_LINE: &str = "togeda find-audio <project> <folder> [--dry]   the project's files missing from Audio Files, found under the folder by their bytes (SHA-256) whatever they're called now, and copied in; --dry lists what is missing and copies nothing";
+
 type Wrap<'a> = &'a dyn Fn(J, Option<&Vec<Change>>) -> String;
 /// A flag's truthiness in JavaScript: given with no value or a non-empty one.
 fn truthy(a: &Args, k: &str) -> bool { a.flags.get(k).is_some_and(|v| v.as_ref().is_none_or(|s| !s.is_empty())) }
@@ -80,6 +82,39 @@ pub fn fold_cmd(rest: &[String], as_json: bool, wrap: Wrap) -> Result<String> {
     let mut lines = vec![format!("{} into {}:", if dry { "Would fold" } else { "Folded" }, basename(&main_dir_of(&into)))];
     lines.extend(steps.iter().map(|x| format!("  {}", fold_line(x, dry))));
     if dry { lines.push("Nothing moved. Run again without --dry to fold.".into()); }
+    Ok(lines.join("\n"))
+}
+
+// ---------- find-audio ----------
+
+/// togeda find-audio <project> <folder> [--dry] (deeper recs 10, the window's File › Find Missing Audio…).
+pub fn find_audio_cmd(rest: &[String], as_json: bool, wrap: Wrap) -> Result<String> {
+    use togeda_project::find_audio::{find, found_line, missing};
+    let a = Args::parse(rest);
+    let dry = truthy(&a, "dry");
+    if a.pos.is_empty() || (a.pos.len() < 2 && !dry) { bail!("usage: togeda find-audio <project> <folder> [--dry]"); }
+    let o = crate::project::open(&a.pos[0])?;
+    let mut dirs = vec![o.own.join("Audio Files")];
+    if o.dir != o.own { dirs.push(o.dir.join("Audio Files")); }
+    let wants = missing(&o.ed.song(), &dirs);
+    let names = |w: &[togeda_project::find_audio::Want]| arr(w.iter().map(|w| obj(vec![("hash", s(w.hash.clone())), ("name", s(w.name.clone()))])).collect());
+    if dry || wants.is_empty() {
+        if as_json { return Ok(wrap(obj(vec![("missing", names(&wants)), ("copied", arr(vec![]))]), None)); }
+        if wants.is_empty() { return Ok("Nothing is missing: every file is in Audio Files.".into()); }
+        let mut lines = vec![format!("{} missing from Audio Files:", if wants.len() == 1 { "1 file".to_string() } else { format!("{} files", wants.len()) })];
+        lines.extend(wants.iter().map(|w| format!("  {} ({})", if w.name.is_empty() { "(no name)" } else { &w.name }, &w.hash[..12])));
+        return Ok(lines.join("\n"));
+    }
+    let folder = resolve(&a.pos[1]);
+    if !folder.is_dir() { return Err(crate::ops_project::CliError("not_found", format!("no folder at {}", a.pos[1])).into()); }
+    let stop = std::sync::atomic::AtomicBool::new(false);
+    let f = find(&wants, &folder, &o.dir, &stop, &|_, _| {})?;
+    if as_json {
+        return Ok(wrap(obj(vec![("copied", arr(f.copied.iter().map(|(h, from, to)| obj(vec![("hash", s(h.clone())), ("from", s(from.display().to_string())), ("to", s(to.display().to_string()))])).collect())),
+            ("missing", names(&f.left)), ("looked", n(f.looked as f64)), ("hashed", n(f.hashed as f64))]), None));
+    }
+    let mut lines = vec![found_line(&f, &basename(&folder))];
+    lines.extend(f.copied.iter().map(|(_, from, to)| format!("  {} → Audio Files/{}", from.display(), basename(to))));
     Ok(lines.join("\n"))
 }
 

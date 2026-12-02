@@ -673,6 +673,8 @@ room for less than about ten minutes of recording, the info bar says so as
 the take starts. If the disk fills up mid-take, recording stops there and
 the take up to that moment is kept. If it can't go into Audio Files, the
 info bar says where it is safe, so you can make room and import it.
+A take has no length limit: past 4 GB it turns into an RF64 file by itself,
+and your Mac doesn't go to sleep while you record.
 
 **Loop it, pass after pass.** With Loop Playback on, recording keeps
 looping, as in Pro Tools and Logic. Each pass lands as a take of its own,

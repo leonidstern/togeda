@@ -208,6 +208,26 @@ alternative, any backup or any saved version still uses.
   Plug-ins**. To open a project that way yourself, choose **File › Reopen
   with Plug-ins Off**. Nothing about it is saved in the project.
 
+### Locked projects and moved files
+
+**Open anything, lose nothing.**
+
+- **Read-only projects.** A project that's locked in the Finder, on a disk
+  you can only read, or in a folder you can't write to opens as usual, with
+  **Read-only** next to its name. You can play it, look around and try
+  edits; Togeda doesn't write over the file. To keep your edits, choose
+  **File › Save a Copy…**: Togeda saves the project with its whole history
+  and its audio in **Music › Togeda** and opens the copy.
+- **Find moved audio by its sound.** When sounds are missing because a folder
+  was moved or renamed, choose **File › Find Missing Audio…** and pick the
+  folder to look in. Togeda checks every audio file there by its bytes, not
+  its name, so a renamed file is found too, copies each match into the
+  project's **Audio Files** and says how many it found. Agents do the same
+  with `togeda find-audio <project> <folder>`.
+- **The Mac stays awake.** While Togeda plays, records or exports, your Mac
+  doesn't go to sleep. The display can still dim; when it all stops, the Mac
+  sleeps as you set it.
+
 ### Alternatives and versions
 
 **Try ideas without copies.** One project, one folder: a different cut or a

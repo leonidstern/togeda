@@ -1,8 +1,8 @@
 // A take written to disk as it records (Leo 2026-12-02, recs 17): a 32-bit float stereo WAV whose header is patched
 // every second, so the file is a whole take up to the last second even if the app ends. A write that fails (a full
 // disk, ENOSPC) cuts the file back to whole frames, patches the header to them and stops: what was recorded up to
-// there stays a valid file, and full() says why the take ended. A take past a WAV's 4 GB stops its file the same way
-// (EFBIG); the take goes on in memory.
+// there stays a valid file, and full() says why the take ended. Past a WAV's 4 GB the header turns RF64 (deeper recs
+// 11, daw/wav.h streamHeader: its JUNK chunk keeps the ds64's place), so a long take goes on in its file.
 //
 // Not real time: the recorder thread writes it (NativeEngine::recorder), never the audio thread.
 #pragma once
@@ -38,13 +38,15 @@ public:
     uint64_t frames() const { return frames_; }
     const fs::path& path() const { return path_; }
 
-    static constexpr int kHeader = 44;  // RIFF, a 16-byte fmt (format 3, IEEE float), data
-    // The most a plain WAV's 32-bit sizes can say: the file stops (EFBIG, not full()) at the last whole frame under it.
-    static constexpr uint64_t kMaxData = 0xFFFFFFFFull - 36;
+    static constexpr int kHeader = 80;  // RIFF/RF64, JUNK/ds64, a 16-byte fmt (format 3, IEEE float), data
+    // The most a file holds: the file stops (EFBIG, not full()) at the last whole frame under it.
+    static constexpr uint64_t kMaxData = 1ull << 62;
 
-    // Tests: a disk with room for this many bytes of the file (0: the real disk), and a smaller WAV size limit.
+    // Tests: a disk with room for this many bytes of the file (0: the real disk), a smaller size limit, and the RIFF
+    // size past which the header turns RF64 (a WAV's 4 GB).
     uint64_t limitBytes = 0;
     uint64_t maxData = kMaxData;
+    uint64_t rf64Above = 0xFFFFFFFFull;
 
 private:
     bool patch();  // false (and failed()) when the header couldn't be written

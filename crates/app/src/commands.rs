@@ -155,6 +155,12 @@ actions!(
         ImportAudio,
         /// File › Save as New Project… (and a track header's menu): the selected tracks as a project of their own.
         SaveAsNewProject,
+        /// File › Save a Copy…: the whole project (history, versions, audio) into a new folder in Music › Togeda, opened
+        /// there; for a read-only project (deeper recs 9).
+        SaveACopy,
+        /// File › Find Missing Audio…: the Finder picks a folder; files missing from Audio Files are found in it by
+        /// their bytes and copied in (deeper recs 10).
+        FindMissingAudio,
         /// File › Show in Finder: the project's folder in Music › Togeda.
         ShowInFinder,
         /// File › Reopen with Plug-ins Off: the project plays without its plug-ins for this session (safe mode; nothing
@@ -430,6 +436,8 @@ pub static COMMANDS: &[Command] = &[
     Command { name: "Import Audio…", menu: "File", place: Place::Editor, keys: same(&["cmd-shift-i"]), action: || Box::new(ImportAudio), line: true },
     Command { name: "Import Tracks…", menu: "File", place: Place::Editor, keys: same(&["alt-shift-i"]), action: || Box::new(ImportTracks), line: false },
     Command { name: "Save as New Project…", menu: "File", place: Place::Editor, keys: same(&[]), action: || Box::new(SaveAsNewProject), line: false },
+    Command { name: "Save a Copy…", menu: "File", place: Place::Editor, keys: same(&[]), action: || Box::new(SaveACopy), line: false },
+    Command { name: "Find Missing Audio…", menu: "File", place: Place::Editor, keys: same(&[]), action: || Box::new(FindMissingAudio), line: false },
     Command { name: "Show in Finder", menu: "File", place: Place::Editor, keys: same(&[]), action: || Box::new(ShowInFinder), line: false },
     Command { name: "Reopen with Plug-ins Off", menu: "File", place: Place::Editor, keys: same(&[]), action: || Box::new(ReopenPluginsOff), line: false },
     Command { name: "Close Tab", menu: "File", place: Place::Editor, keys: same(&["cmd-w"]), action: || Box::new(CloseTab), line: true },
