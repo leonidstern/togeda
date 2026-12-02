@@ -214,6 +214,11 @@ the Togeda app print them instead (slower).
 
 ## Many commands, fast
 
+- **A piece is a few calls, not dozens.** Notes and sounds are just MIDI and presets: write the
+  whole thing first (one `score.json` with every part, plus one `batch` file for the tracks, patches,
+  levels and automation), apply it with `score <p> --file` and one `batch`, then bounce the mix once.
+  Don't build it command by command with thinking in between: a short spot should take about a
+  minute, a few versions a few minutes (Leo 2026-12-02, "should be lighting fast").
 - `togeda batch <p> -` reads lines of commands and saves once: use it for any
   run of more than a few edits.
 - `togeda serve` keeps projects open; send each command as a JSON array:
