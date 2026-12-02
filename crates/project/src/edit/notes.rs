@@ -2,7 +2,7 @@
 use super::*;
 
 /// A note to put: ticks from the clip's source start.
-#[derive(Clone, Default)]
+#[derive(Clone, Default, Debug, PartialEq)]
 pub struct NotePut { pub p: f64, pub t: f64, pub d: f64, pub v: f64, pub c: Option<f64>, pub r: Option<f64>, pub op: Option<Value> }
 
 pub const NOTES_PER_CLIP_MAX: usize = 20_000;

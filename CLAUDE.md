@@ -450,6 +450,14 @@ follow, add one line here in the same PR.
   for now", "delete"): drum clips open in the piano roll.
   MIDI *controllers* work through Togeda Bridge (not Web MIDI);
   mappings are private per user.
+- Controller surfaces (Leo 2026-12-02, "ok do 1-5" on the controller scripts page 3axrLyJmBpQ5MpRHEGmGow): a
+  controller gets its own layout from a TOML controller file, not a script (editor_core surface/, the o11's built in,
+  others in ~/Music/Togeda/Controllers, read again on change): the selected plug-in on the knobs by the o11's AutoMap
+  rule (its cases kept as they are in o11hq/o11) or the person's map per plug-in (`controller-maps.json`, never in the
+  project), and steps of the selected MIDI clip on 16 keys (Push and o11 clip steps); a surface's ports never play or
+  record (bridge `midiSurface`). The o11 app links Togeda as a third DAW over its 47012 link (surface/link.rs), and the
+  messages are in the public guide so other apps can do the same. Not picked: Mackie/HUI (6), the o11's Identity reply
+  (7), JavaScript scripts (8).
 - **The browser is for listening and reviewing** (Leo 2026-11-30, "browser will be now just for listening mostly or
   reviewing", "do it" on B1-B5; plan page Xrk5tREP6Je1mqiYxmKVPX): making happens in the Togeda app. B2 built: a project
   link in a browser opens the listen view (listen/main.tsx, listen/player.ts, listen/Listen.tsx: the newest review mix from

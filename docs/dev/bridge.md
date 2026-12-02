@@ -477,6 +477,9 @@ unit at 48 kHz float (Core Audio converts to the device's rate):
   one-block pre-roll (gear keeps its own), and without a plug-in on Main a
   jump doesn't hold the output (plug-in tracks play dry until back). New
   slots fade in and removed ones fade out (`leaving`, `Chain::sweep`).
+  A port the window lists in `midiSurface` (`{ports}`: a controller file
+  drives it, editor_core surface/) never plays on the `midiThru` track; the
+  window still gets its messages, and lights it back with `midiOut`.
   Stopped in Native, the `midiThru` track's chain plays live through
   `Chain::playLive` each output block (epoch `kLiveEpoch`); live MIDI older
   than 250 ms without blocks is dropped. Only while it's of use (speed fix,

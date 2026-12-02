@@ -75,6 +75,8 @@ pub struct Doc {
     /// The account or local name writes go out as.
     pub user: String,
     pub selected_track: Option<String>,
+    /// The plug-in picked in the Device View (track, slot key): the one a controller's knobs show.
+    pub device_pick: Option<(String, String)>,
     /// The clips this person selected on the timeline: one selection for the timeline and every panel.
     pub selected_clips: crate::edit::Selection,
     /// More than one selected track (Cmd- or Shift-click on headers or column heads; the page's `st.trackSel`): empty
@@ -136,7 +138,7 @@ impl Doc {
         let threads: Vec<String> = edit.ed.threads().into_iter().map(|t| t.id).collect();
         editor_core::migrate::run_after_open(&edit.path, &edit.ed.doc, &threads);
         let hidden = editor_core::track_layout::hidden_of(edit.project_id(), &edit.path);
-        Doc { edit, song, reads, review_data: vec![], pick_spot: false, user, selected_track: None, selected_clips: Default::default(), track_sel: vec![], hidden, remote_edits: 0, kept_edits: BTreeSet::new(), hear_before: None, preview: None, proc_preview: None, last_step: None, range: None, insert: None, draft: None, plan_asks: vec![], agent: Default::default(), peers, online: Default::default(), read_only: false }
+        Doc { edit, song, reads, review_data: vec![], pick_spot: false, user, selected_track: None, device_pick: None, selected_clips: Default::default(), track_sel: vec![], hidden, remote_edits: 0, kept_edits: BTreeSet::new(), hear_before: None, preview: None, proc_preview: None, last_step: None, range: None, insert: None, draft: None, plan_asks: vec![], agent: Default::default(), peers, online: Default::default(), read_only: false }
     }
     /// Opens a project folder or a .togeda.
     pub fn open(path: &Path, user: &str) -> anyhow::Result<Doc> {
