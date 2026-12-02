@@ -362,16 +362,20 @@ fn level_op(o: &mut Open, a: &Args) -> Result<Out> {
     let an = analyze(o, None, None)?;
     let sg = songr(o);
     let mut out: Vec<String> = vec![];
+    // Faders set in this run (Node reads the live model, so a second track of the same name sees the first one's new fader).
+    let mut set: std::collections::HashMap<String, f64> = std::collections::HashMap::new();
     for t in list(&an, &["tracks"]) {
         let name = sf(t, &["name"]);
         let Some(tr) = sg.tracks.iter().chain(sg.returns.iter()).find(|x| x.name == name) else { continue };
         if only.as_ref().is_some_and(|ns| !ns.iter().any(|n| n.to_lowercase() == tr.name.to_lowercase())) { continue; }
         let Some(lufs) = nf(t, &["lufs"]) else { out.push(format!("{}: silent, left", tr.name)); continue };
         if sg.auto_lanes.iter().any(|l| l.node == tr.id && l.target == "vol" && !l.pts.is_empty()) { out.push(format!("{}: has volume automation, left", tr.name)); continue; }
-        let next = (-60f64).max(6f64.min(r1(tr.volume_db + (target - lufs))));
-        if (next - tr.volume_db).abs() < 0.1 { out.push(format!("{}: {} dB (already there)", tr.name, txt(tr.volume_db))); continue; }
+        let vol = set.get(&tr.id).copied().unwrap_or(tr.volume_db);
+        let next = (-60f64).max(6f64.min(r1(vol + (target - lufs))));
+        if (next - vol).abs() < 0.1 { out.push(format!("{}: {} dB (already there)", tr.name, txt(vol))); continue; }
         o.ed.set_track(&tr.id, TrackFields { volume_db: Some(next), ..Default::default() });
-        out.push(format!("{}: {} → {} dB (was {} LUFS)", tr.name, txt(tr.volume_db), txt(next), txt(lufs)));
+        set.insert(tr.id.clone(), next);
+        out.push(format!("{}: {} → {} dB (was {} LUFS)", tr.name, txt(vol), txt(next), txt(lufs)));
     }
     Ok(Out::Text(out.join("\n")))
 }

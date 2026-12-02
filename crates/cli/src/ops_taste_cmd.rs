@@ -352,7 +352,7 @@ fn listen_to_link(url: &str, max_seconds: f64, slot: usize, of: usize, early: &d
         if code != 0 || jerr.is_some() || !out.exists() { return Err(format!("{url}: {}", jerr.unwrap_or_else(|| "nothing heard".into()))); }
         let bin = crate::hits::render_bin().map_err(|e| e.to_string())?;
         let o = std::process::Command::new(&bin).args(["music", &out.to_string_lossy()]).output().map_err(|e| format!("spawnSync {} ENOENT: {e}", bin.display()))?;
-        if !o.status.success() { return Err(format!("Command failed: {} music {}\n{}", bin.display(), out.display(), String::from_utf8_lossy(&o.stderr))); }
+        if !o.status.success() { { let err = String::from_utf8_lossy(&o.stderr); return Err(format!("Command failed: {} music {}{}", bin.display(), out.display(), if err.trim().is_empty() { String::new() } else { format!("\n{}", err.trim_end()) })); } }
         let text = String::from_utf8_lossy(&o.stdout).to_string();
         let raw = crate::jsonparse::parse_ordered(&text).ok_or_else(|| "Unexpected end of JSON input".to_string())?;
         let v: Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;

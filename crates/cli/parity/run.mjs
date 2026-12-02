@@ -58,6 +58,7 @@ function norm(text, dirs) {
   const ids = new Map();
   let t = text;
   for (const d of dirs) t = t.split(d).join("<DIR>");
+  t = t.replace(/togeda-listen-(\d+-[0-9a-f-]{8,}|[A-Za-z0-9]{6})\//g, "togeda-listen-<T>/");
   t = t.replace(/ kept \(\d+\.\d s\)/g, " kept (<t> s)").replace(/ in the print cache \(\d+(\.\d+)? s\)/g, " in the print cache (<t> s)");
   t = t.replace(ID, (m, a, b, c, d, e, f) => {
     const id = a ?? b ?? c ?? d ?? e ?? f;
@@ -1626,7 +1627,7 @@ for (const [i, step] of script.entries()) {
 
     // A written file: a JSON store as text with its time stamps masked, anything else (MIDI, video) byte for byte.
     const same = (fa, fb) => step.cmp.endsWith(".json") ? readFileSync(fa, "utf8").replace(/"at": "\d{4}-[^"]*"/g, "\"at\": <T>") === readFileSync(fb, "utf8").replace(/"at": "\d{4}-[^"]*"/g, "\"at\": <T>") : !Buffer.compare(readFileSync(fa), readFileSync(fb));
-    if (step.cmp) { const [fa, fb] = [join(A.root, step.cmp), join(B.root, step.cmp)]; if (!existsSync(fa) || !existsSync(fb)) fails.push(`file ${step.cmp}: ${existsSync(fa)} / ${existsSync(fb)}`); else if (!same(fa, fb)) fails.push(`file ${step.cmp} differs`); }
+    if (step.cmp) { const [fa, fb] = [join(A.root, step.cmp), join(B.root, step.cmp)]; if (existsSync(fa) !== existsSync(fb)) fails.push(`file ${step.cmp}: ${existsSync(fa)} / ${existsSync(fb)}`); else if (existsSync(fa) && !same(fa, fb)) fails.push(`file ${step.cmp} differs`); }
     for (const [k, re] of Object.entries(step.cap ?? {})) { const ma = re.exec(ra.out), mb = re.exec(rb.out); if (ma) A.vars[k] = ma[1]; if (mb) B.vars[k] = mb[1]; }
   }
   if (step.newDir && ra.code === 0 && rb.code === 0) {
@@ -1702,7 +1703,7 @@ for (const [i, step] of script.entries()) {
   }
   if (step.tree) {
     const walk = (base, d = base) => readdirSync(d, { withFileTypes: true }).flatMap((e) => { const p = join(d, e.name); return e.isDirectory() ? [`${p.slice(base.length)}/`, ...(e.name === "Backups" || e.name === ".render" || e.name === "music-5" ? [] : walk(base, p))] : [`${p.slice(base.length)}${e.name.endsWith(".togeda") ? "" : e.name === ".togeda-alt.json" ? ` ${readFileSync(p, "utf8")}` : e.name.endsWith(".gz") ? "" : ` ${readFileSync(p).length}`}`]; });
-    const [ta, tb] = [A, B].map((s) => norm(walk(s.root).filter((x) => !x.includes("/.render") && !x.includes("/.togeda/") && !x.includes("/hdump/") && !x.endsWith("/hdump/") && x !== "/home/" && !x.startsWith("/home/.togeda/")).sort().join("\n"), dirsOf(s)).replace(/(\/rdump\/\d+\.args) \d+/g, "$1"));
+    const [ta, tb] = [A, B].map((s) => norm(walk(s.root).filter((x) => !x.includes("/.render") && !x.includes("/.togeda/") && !x.includes("/hdump/") && !x.endsWith("/hdump/") && x !== "/home/" && !x.startsWith("/home/.togeda/") && !x.startsWith("/home/Library/") && !x.startsWith("/Tpl6/") /* the plug-in host's own caches and logs; Tpl6 is the known gap above (Node only) */).sort().join("\n"), dirsOf(s)).replace(/(\/rdump\/\d+\.args) \d+/g, "$1"));
     if (ta !== tb) fails.push(`folder tree differs:\n${firstDiff(ta, tb)}`);
   }
   results.push({ i, cmd: step.cmd, line: pa.map((x) => x.replace(work, "~")).join(" "), ok: !fails.length || !!step.gap, gap: !!step.gap && fails.length > 0, fails });

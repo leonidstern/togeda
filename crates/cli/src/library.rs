@@ -641,7 +641,9 @@ fn map(words: &[String], as_json: bool) -> Result<String> {
     let mut entries: Vec<Entry> = vec![];
     if let (Some(info), Some(_)) = (&info, host::host_bin()) {
         // What it lists to the host: loaded once, its presets asked for.
-        let mut h = Host::open(host::takes_turns(&info.id, &name, &vendor))?;
+        let turn = host::takes_turns(&info.id, &name, &vendor);
+        let ask = |entries: &mut Vec<Entry>| -> Result<()> {
+        let mut h = Host::open(turn)?;
         let r = (|| -> Result<()> {
             host::open_chain(&mut h.ws, "map", "map", "library", "library", vec![json!({"key": "m", "plugin": info.id, "bypass": true})])?;
             let ok;
@@ -660,7 +662,16 @@ fn map(words: &[String], as_json: bool) -> Result<String> {
             Ok(())
         })();
         h.close();
-        r?;
+        r
+        };
+        // A host that went away or never answered ("timeout waiting", "closed"): a new one, once, as Node's sound map does.
+        if let Err(e) = ask(&mut entries) {
+            let m = e.to_string().to_lowercase();
+            if !(m.contains("unreachable") || m.contains("timeout waiting") || m.contains("closed")) { return Err(e); }
+            entries.clear();
+            std::thread::sleep(std::time::Duration::from_secs(5));
+            ask(&mut entries)?;
+        }
     }
     // A host list that is one name over and over ("ProgramChan", "Default") is a placeholder, not presets.
     // So is a list of numbers ("0" to "127", "Program 12"): empty program slots.
