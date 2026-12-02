@@ -117,14 +117,11 @@ impl Shell {
                     }
                     // A saved rack or plug-in preset: at the end of the selected track's chain.
                     B::AddPreset(id) => dv.update(cx, |d, cx| d.load_preset(id, None, cx)),
-                    // A file of Project Audio: on the selected track at the playhead, else a new track.
-                    B::AddFile(hash) => tl2.update(cx, |t, cx| t.add_project_file(hash, cx)),
                     // A section dragged in the Sections list: its time moves (or is copied) there.
                     B::MoveSection { key, onto, after, copy } => tl2.update(cx, |t, cx| t.drop_section(key, onto, *after, *copy, cx)),
-                    // A Place's or My Library's file: fetched, then as a Project Audio file is added.
+                    // A Place's or My Library's file: fetched, then on the selected track at the playhead, else a new track.
                     B::AddFetched { name, from } => tl2.update(cx, |t, cx| t.add_fetched_file(name, from, cx)),
                     B::Say(line) => tl2.update(cx, |t, cx| { t.status(line.clone()); cx.notify() }),
-                    B::LoadDemo => tl2.update(cx, |t, cx| t.load_demo(cx)),
                     // Projects: the sheets and the window need `window`, which the active window has.
                     B::OpenProject(_) | B::NewProject | B::RenameProject(_) | B::RevealProject(_) | B::TrashProjects(_) | B::DeleteProjects(_)
                     | B::CopyAgentLink(_) | B::LockProject(..) | B::ImportTracksFrom(_) | B::Combine(_) => {
@@ -767,10 +764,6 @@ impl Shell {
                         });
                     }
                 }).detach();
-            }
-            if let Some(path) = crate::export_job::mix_path(d).filter(|_| o.add_mix && d.video.is_none()) {
-                self.timeline.update(cx, |t, cx| t.add_mix_to_project(path, cx));
-                line.push_str(" Adding the mix to Project Audio.");
             }
         }
         let token = d.video.as_ref().map(|v| v.1.clone()).or_else(|| d.files.first().map(|f| f.token.clone()));

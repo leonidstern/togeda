@@ -172,7 +172,7 @@ fn the_plan_sends_what_plays_and_lists_the_rest() {
     assert!(!plan.all().iter().any(|f| f.hash == gone));
     assert!(plan.missing().is_empty());
     assert_eq!(plan.sends_line(&[]), "Sends 2 audio files, 1 MB.");
-    assert_eq!(plan.not_sent_line(&[]).as_deref(), Some("Not sent: 1 unused file in Project Audio, 1 MB."));
+    assert_eq!(plan.not_sent_line(&[]).as_deref(), Some("Not sent: 1 file no clip plays, 1 MB."));
     assert_eq!(plan.sends_line(&[spare.clone()]), "Sends 3 audio files, 1 MB.");
     assert_eq!(plan.not_sent_line(&[spare]), None);
     assert_eq!(plan.history_label(), "Include history (2 versions)");

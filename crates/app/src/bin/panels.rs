@@ -71,7 +71,7 @@ impl Render for Root {
 fn demo_doc(folder: PathBuf) -> anyhow::Result<Doc> {
     let mut d = Doc::open(&folder, "leo")?;
     let tracks: Vec<String> = d.song.tracks.iter().map(|t| t.id.clone()).collect();
-    // The fixture's two sounds are on the timeline; two more are only in the project (Unused).
+    // The fixture's two sounds are on the timeline; two more are only in the project.
     let mut used: Vec<String> = d.song.clips.iter().filter_map(|c| c.blob.clone()).collect();
     used.sort();
     used.dedup();
@@ -178,7 +178,7 @@ fn main() -> anyhow::Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let mut seconds = None;
     let mut side = "chat".to_string();
-    let mut section = "Project Audio".to_string();
+    let mut section = "Projects".to_string();
     let mut sheet = String::new();
     let mut spec = None;
     let mut it = args.iter();

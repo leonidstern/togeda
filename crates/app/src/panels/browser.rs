@@ -1,16 +1,15 @@
 //! The browser panel left of the arrangement (web arrange/ui/Browser.tsx, Live's browser): search on top, the
 //! sections as a list (icon, name, count), a head bar naming what the list shows with that section's buttons, then
-//! the list. Sections here: Projects (this Mac's, alternatives folded under their Main), Project Audio (the project's
-//! files by folder, Unused filter), Tracks (show or hide each for me), Sections, Plug-ins (the app's scan) and Places
-//! (the app's pinned folders). Typing in search shows every section's matches with counts.
+//! the list. Sections here: Projects (this Mac's, alternatives folded under their Main), Tracks (show or hide each for
+//! me), Sections, Plug-ins (the app's scan) and Places (the app's pinned folders). No Project Audio list (Leo
+//! 2026-12-02: removed with its Unused filter and double-click add). Typing in search shows every section's matches with counts.
 //! Recordings (jams from the Session app and takes recorded here) and the five plug-in Collections sit with them.
-//! A Project Audio file drags onto the timeline (a track at the drop time, timeline_import.rs); a section drags above
+//! A section drags above
 //! or below another in the Sections list to move its time there, Option-drag to copy it (timeline_sections.rs).
 //! My Library lists the account's files (`GET /v1/library`, signed in); Places open folder by folder through the app
-//! (Bridge.cpp `list`). A click on a file of Project Audio, a Place or My Library previews it to this person only
+//! (Bridge.cpp `list`). A click on a file of a Place or My Library previews it to this person only
 //! (the preview bar at the foot: Preview on Click, play or stop, what plays); a double-click adds it to the selected
-//! track at the playhead, and it drags onto the timeline (timeline_import.rs fetches a Place's or the library's file
-//! first). The rows' logic is editor_core::browse.
+//! track at the playhead, and it drags onto the timeline (timeline_import.rs fetches it first). The rows' logic is editor_core::browse.
 use super::state::{Doc, Library, ProjectEntry};
 use crate::kit::{theme, FieldEvent, GroupRow, ListRow, Push, Seg, TextField};
 use gpui::{
@@ -20,16 +19,15 @@ use project::Song;
 use std::collections::BTreeSet;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Section { Projects, Project, Tracks, Sections, Recordings, Library, Plugins, Places }
+pub enum Section { Projects, Tracks, Sections, Recordings, Library, Plugins, Places }
 
-pub const SECTIONS: [Section; 8] =
-    [Section::Projects, Section::Project, Section::Tracks, Section::Sections, Section::Recordings, Section::Library, Section::Plugins, Section::Places];
+pub const SECTIONS: [Section; 7] =
+    [Section::Projects, Section::Tracks, Section::Sections, Section::Recordings, Section::Library, Section::Plugins, Section::Places];
 
 impl Section {
     pub fn name(self) -> &'static str {
         match self {
             Section::Projects => "Projects",
-            Section::Project => "Project Audio",
             Section::Tracks => "Tracks",
             Section::Sections => "Sections",
             Section::Recordings => "Recordings",
@@ -43,7 +41,6 @@ impl Section {
         use crate::kit::icon::Icon;
         match self {
             Section::Projects => Icon::Projects,
-            Section::Project => Icon::Wave,
             Section::Tracks => Icon::ViewArrange,
             Section::Sections => Icon::Section,
             Section::Recordings => Icon::Mic,
@@ -80,7 +77,7 @@ impl Item {
             What::Project(_) => ". Click to open this project.",
             What::Section(_) => ". Click to go there; drag it above or below another section to move it in the project, Option-drag to copy it.",
             What::Folder { .. } | What::Header => ". Click the arrow to open or close it.",
-            What::File(_) | What::PlaceFile { .. } | What::LibFile(_) => ". Drag it onto a track, or double-click to add it to the selected track.",
+            What::PlaceFile { .. } | What::LibFile(_) => ". Drag it onto a track, or double-click to add it to the selected track.",
             What::Plugin(_) | What::Preset(_) => ". Drag it onto a track, or double-click to add it to the selected track.",
             What::Track(_) => ". Click to select the track.",
             What::Clips(_) => ". Click to select its clips.",
@@ -95,7 +92,6 @@ impl Item {
 pub enum What {
     Header,
     Project(std::path::PathBuf),
-    File(String),
     Track(String),
     Section(f64),
     /// A jam or take: its clips, picked on a click.
@@ -192,12 +188,12 @@ pub fn matches(text: &str, q: &str) -> bool {
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum Rec { #[default] All, Jams, Takes }
 
-pub fn items(section: Section, song: &Song, open_name: &str, lib: &Library, hidden: &BTreeSet<String>, unused_only: bool, now: f64) -> Vec<Item> {
-    items_of(section, song, open_name, lib, hidden, unused_only, Rec::All, now)
+pub fn items(section: Section, song: &Song, open_name: &str, lib: &Library, hidden: &BTreeSet<String>, now: f64) -> Vec<Item> {
+    items_of(section, song, open_name, lib, hidden, Rec::All, now)
 }
 
 #[allow(clippy::too_many_arguments)]
-pub fn items_of(section: Section, song: &Song, open_name: &str, lib: &Library, hidden: &BTreeSet<String>, unused_only: bool, rec: Rec, now: f64) -> Vec<Item> {
+pub fn items_of(section: Section, song: &Song, open_name: &str, lib: &Library, hidden: &BTreeSet<String>, rec: Rec, now: f64) -> Vec<Item> {
     match section {
         Section::Projects => {
             let mut v = vec![];
@@ -233,34 +229,6 @@ pub fn items_of(section: Section, song: &Song, open_name: &str, lib: &Library, h
                 it.dim = true;
                 v.push(it);
             }
-            v
-        }
-        Section::Project => {
-            let used: BTreeSet<&str> = song.clips.iter().filter_map(|c| c.blob.as_deref()).collect();
-            let files: Vec<_> = song.files.iter().filter(|f| !f.deleted && (!unused_only || !used.contains(f.hash.as_str()))).collect();
-            let mut v = vec![];
-            let mut folders = song.folders.clone();
-            folders.sort_by(|a, b| a.pos.partial_cmp(&b.pos).unwrap_or(std::cmp::Ordering::Equal));
-            let file_item = |f: &project::types::ProjectFile, indent: u8| {
-                let mut it = item(format!("f:{}", f.hash), &f.name, What::File(f.hash.clone()));
-                it.right = Some(fmt_length(f.frames, song.rate));
-                // The web's second line (how many clips play it) and its first track's color on the glyph.
-                let mut on = song.clips.iter().filter(|c| c.blob.as_deref() == Some(f.hash.as_str()));
-                let first = on.clone().next().and_then(|c| song.tracks.iter().find(|t| t.id == c.span.t));
-                let n = on.by_ref().count();
-                it.sub = Some(if n == 1 { "1 clip".into() } else { format!("{n} clips") });
-                it.color = first.map(|t| project::PALETTE[t.color.rem_euclid(12) as usize]);
-                it.indent = indent;
-                it.dim = !used.contains(f.hash.as_str());
-                it
-            };
-            for fo in &folders {
-                let inside: Vec<_> = files.iter().filter(|f| f.folder.as_deref() == Some(fo.id.as_str())).collect();
-                v.push(header(format!("fo:{}", fo.id), &fo.name, inside.len()));
-                v.extend(inside.into_iter().map(|f| file_item(f, 1)));
-            }
-            let known: BTreeSet<&str> = folders.iter().map(|f| f.id.as_str()).collect();
-            v.extend(files.iter().filter(|f| f.folder.as_deref().is_none_or(|x| !known.contains(x))).map(|f| file_item(f, 0)));
             v
         }
         Section::Tracks => song
@@ -350,11 +318,10 @@ pub fn items_of(section: Section, song: &Song, open_name: &str, lib: &Library, h
 /// The collections' colors, as the Save sheet shows them.
 pub(crate) const COLLECTION_COLORS: [u32; 5] = [theme::DANGER.rgb, theme::TRACK[0], theme::WARNING.rgb, theme::LEVEL.rgb, theme::ACCENT.rgb];
 
-/// The number beside a section (web Browser.tsx sectionCount): Project Audio always, Tracks with the returns (or
+/// The number beside a section (web Browser.tsx sectionCount): Tracks with the returns (or
 /// how many are hidden), Plug-ins once the app has listed them, the others only when there are some.
 pub fn count_text(section: Section, n: usize, hidden: usize, returns: usize, app: bool) -> String {
     match section {
-        Section::Project => n.to_string(),
         Section::Tracks if hidden > 0 => format!("{hidden} hidden"),
         Section::Tracks => (n + returns).to_string(),
         Section::Plugins if !app => String::new(),
@@ -367,7 +334,6 @@ pub fn count_text(section: Section, n: usize, hidden: usize, returns: usize, app
 fn count(section: Section, song: &Song, lib: &Library) -> usize {
     match section {
         Section::Projects => lib.projects.iter().filter(|p| !lib.marks.in_trash(&p.file)).count(),
-        Section::Project => song.files.iter().filter(|f| !f.deleted).count(),
         Section::Tracks => song.tracks.len(),
         Section::Sections => song.sections.len(),
         Section::Recordings => { let (j, t) = editor_core::recordings::recordings(song); j.iter().map(|j| j.players.len()).sum::<usize>() + t.len() }
@@ -377,13 +343,12 @@ fn count(section: Section, song: &Song, lib: &Library) -> usize {
     }
 }
 
-/// A file being dragged onto the timeline: one of Project Audio (`hash`), or one fetched first (`from`).
+/// A file being dragged onto the timeline, fetched first (`from`); `hash` is My Library's.
 #[derive(Clone, Debug)]
 pub struct FileDrag { pub hash: String, pub name: String, pub from: FileFrom }
 /// Where a dragged or added file comes from.
 #[derive(Clone, Debug, PartialEq)]
 pub enum FileFrom {
-    Project,
     /// A file in Places, read through the app.
     Place { place: String, path: String },
     /// A file of My Library, downloaded from its project.
@@ -400,7 +365,6 @@ type Act = Box<dyn Fn(&mut BrowserPanel, &mut Context<BrowserPanel>)>;
 #[derive(Clone, Debug, PartialEq)]
 pub enum BrowserEvent {
     OpenProject(std::path::PathBuf),
-    AddFile(String),
     /// A Place's or My Library's file: on the selected track at the playhead, else a new track (fetched first).
     AddFetched { name: String, from: FileFrom },
     AddPlugin(String),
@@ -410,9 +374,6 @@ pub enum BrowserEvent {
     Say(String),
     /// Projects' New Project button.
     NewProject,
-    /// Project Audio's Load Demo Song (an empty project only, web Browser.tsx): the Demo Song's tracks, sections and
-    /// stems into this project, one Undo step.
-    LoadDemo,
     /// Rename Project…, Show in Finder (one project's .togeda).
     RenameProject(std::path::PathBuf),
     RevealProject(std::path::PathBuf),
@@ -438,7 +399,6 @@ pub struct BrowserPanel {
     query: String,
     section: Section,
     selected: Option<String>,
-    unused_only: bool,
     rec: Rec,
     /// A collection on show instead of the section (Live's Collections under the sections).
     coll: Option<usize>,
@@ -479,7 +439,7 @@ impl BrowserPanel {
                 cx.notify();
             }),
         ];
-        BrowserPanel { doc, lib, search, query: String::new(), section: Section::Project, selected: None, unused_only: false, rec: Rec::All, coll: None, colls: editor_core::collections::Collections::load(), picked: vec![], menu: None, sec_over: None,
+        BrowserPanel { doc, lib, search, query: String::new(), section: Section::Projects, selected: None, rec: Rec::All, coll: None, colls: editor_core::collections::Collections::load(), picked: vec![], menu: None, sec_over: None,
             live: None, playing: None, preview_on: editor_core::browse::preview_on(), colls_folded: crate::prefs::get_bool("browserCollectionsFolded"), signed_in: false, _subs: subs }
     }
     /// The app link, for previews, Places' folders and My Library.
@@ -586,7 +546,6 @@ impl BrowserPanel {
     fn sound_of(what: &What) -> Option<editor_core::browse::Sound> {
         use editor_core::browse::Sound;
         match what {
-            What::File(h) => Some(Sound::Hash(h.clone())),
             What::PlaceFile { place, path, .. } => Some(Sound::Place { place: place.clone(), path: path.clone() }),
             What::LibFile(f) => Some(Sound::Hash(f.hash.clone())),
             _ => None,
@@ -663,11 +622,11 @@ impl BrowserPanel {
         let now = super::now_ms();
         if self.query.trim().is_empty() {
             if let Some(i) = self.coll { return self.collection_rows(i, lib); }
-            return items_of(self.section, &doc.song, doc.name(), lib, &doc.hidden, self.unused_only, self.rec, now);
+            return items_of(self.section, &doc.song, doc.name(), lib, &doc.hidden, self.rec, now);
         }
         let mut v = vec![];
         for s in SECTIONS {
-            let found: Vec<Item> = items(s, &doc.song, doc.name(), lib, &doc.hidden, false, now)
+            let found: Vec<Item> = items(s, &doc.song, doc.name(), lib, &doc.hidden, now)
                 .into_iter()
                 .filter(|i| i.what != What::Header && matches(&i.title, &self.query))
                 .map(|mut i| { i.indent = 0; i })
@@ -721,7 +680,6 @@ impl BrowserPanel {
     fn activate(&mut self, it: &Item, cx: &mut Context<Self>) {
         match &it.what {
             What::Project(p) => cx.emit(BrowserEvent::OpenProject(p.clone())),
-            What::File(h) => cx.emit(BrowserEvent::AddFile(h.clone())),
             What::Plugin(id) => cx.emit(BrowserEvent::AddPlugin(id.clone())),
             What::Preset(id) => cx.emit(BrowserEvent::AddPreset(id.clone())),
             What::Folder { place, path } => { let (p, q) = (place.clone(), path.clone()); self.toggle_folder(&p, &q, cx) }
@@ -872,26 +830,6 @@ impl BrowserPanel {
     fn head_buttons(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
         let row = div().flex().gap(theme::sp(1.));
         match self.section {
-            Section::Project => {
-                let (unused, no_clips, no_files) = {
-                    let s = &self.doc.read(cx).song;
-                    let used: BTreeSet<&str> = s.clips.iter().filter_map(|c| c.blob.as_deref()).collect();
-                    (s.files.iter().filter(|f| !f.deleted && !used.contains(f.hash.as_str())).count(), s.clips.is_empty(), s.files.iter().all(|f| f.deleted))
-                };
-                // With files but no clips yet; an empty list has its own wide button.
-                row.when(no_clips && !no_files, |r| r.child(Push::new("demo-head", "Load Demo Song").small().on_click(cx.listener(|_, _, _, cx| cx.emit(BrowserEvent::LoadDemo)))))
-                .child(
-                    Seg::new("unused", if self.unused_only { "unused" } else { "all" })
-                        .small()
-                        .item("all", "All")
-                        .item("unused", format!("Unused {unused}"))
-                        .on_change(cx.listener_fn(|this: &mut Self, v: &SharedString, cx| {
-                            this.unused_only = v.as_ref() == "unused";
-                            cx.notify();
-                        })),
-                )
-                .into_any_element()
-            }
             Section::Library => {
                 let loading = self.lib.read(cx).my_library == super::state::MyLibrary::Loading;
                 row.child(Push::new("library-reload", "Reload Library").small().disabled(loading).on_click(cx.listener(|this, _, _, cx| this.load_library(cx)))).into_any_element()
@@ -975,7 +913,6 @@ impl Render for BrowserPanel {
         let view = cx.entity().downgrade();
         let empty = rows.is_empty();
         let empty_line = self.empty_line(cx);
-        let demo_here = self.section == Section::Project && self.coll.is_none() && self.doc.read(cx).song.clips.is_empty();
         let bar = self.preview_bar(&rows, cx);
         let menu = self.menu_layer(cx);
         // uniform_list draws every row at one height: with second lines, headers take that height too.
@@ -997,7 +934,7 @@ impl Render for BrowserPanel {
             .child(div().flex().items_center().h(px(theme::H_RULER)).px(theme::sp(2.)).flex_none().child(self.search.clone()))
             // Sections.
             .child(
-                // Two columns, as the web's: Projects and Project Audio, Tracks and Sections, Plug-ins and Places.
+                // Two columns, as the web's.
                 div().flex().flex_wrap().gap_y(theme::sp(0.25)).px(theme::sp(2.)).py(theme::sp(1.5)).flex_none().children(song_counts.into_iter().map(|(s, n, shown)| {
                     let on = !searching && self.coll.is_none() && s == self.section;
                     // Searching, a section with nothing found greys its icon.
@@ -1084,7 +1021,6 @@ impl Render for BrowserPanel {
                     .text_size(px(theme::T_XS))
                     .text_color(theme::c(theme::FG_3))
                     .child(if searching { "Nothing found.".to_string() } else if self.coll.is_some() { "Nothing in this collection yet. Right-click a plug-in to add it.".to_string() } else { empty_line })
-                    .when(demo_here && !searching, |d| d.child(div().pt(theme::sp(2.)).child(Push::new("demo", "Load Demo Song").on_click(cx.listener(|_, _, _, cx| cx.emit(BrowserEvent::LoadDemo))))))
                     .into_any_element()
             } else {
                 uniform_list("browser-list", rows.len(), move |range, _, _| {
@@ -1121,9 +1057,8 @@ impl Render for BrowserPanel {
                             let (v1, v2, v3, a, b, c) = (view.clone(), view.clone(), view.clone(), it.clone(), it.clone(), it.clone());
                             // A plug-in drags onto the device chain (Add Plug-in at the drop).
                             let drag = match &it.what { What::Plugin(id) => Some(super::devices::PluginDrag { id: id.clone(), name: it.title.to_string() }), _ => None };
-                            // A Project Audio file drags onto the timeline.
+                            // A Place's or My Library's file drags onto the timeline.
                             let file = match &it.what {
-                                What::File(h) => Some(FileDrag { hash: h.clone(), name: it.title.to_string(), from: FileFrom::Project }),
                                 What::PlaceFile { place, path, name } => Some(FileDrag { hash: String::new(), name: name.clone(), from: FileFrom::Place { place: place.clone(), path: path.clone() } }),
                                 What::LibFile(f) => Some(FileDrag { hash: f.hash.clone(), name: f.name.clone(), from: FileFrom::Library(f.clone()) }),
                                 _ => None,
@@ -1280,7 +1215,6 @@ fn hint(s: Section) -> Option<&'static str> {
     match s {
         Section::Library => Some(editor_core::browse::LIBRARY_HINT),
         Section::Places => Some("Folders on this computer. Only you see them. Files you drag into the project are uploaded and shared with everyone in it."),
-        Section::Project => Some("Click a file to hear it. Drag it onto a track, or onto empty space for a new track."),
         _ => None,
     }
 }
@@ -1299,7 +1233,6 @@ pub fn scratch_dir() -> std::path::PathBuf {
 fn empty_text(s: Section) -> &'static str {
     match s {
         Section::Projects => "No projects in Music › Togeda yet.",
-        Section::Project => "No audio in this project yet. Drop files on the timeline to add them.",
         Section::Tracks => "No tracks.",
         Section::Sections => "No sections. Add one from the ruler's menu.",
         Section::Recordings => "No recordings yet. Jams from the Session app and takes you record land here.",
@@ -1352,7 +1285,7 @@ mod tests {
         lib.marks.pin(&lib.projects[1].file.clone(), true);
         lib.marks.trash(&lib.projects[2].file.clone(), true, 5.0);
         let song = project::edit::Editor::new(loro::LoroDoc::new(), None, "t", project::edit::Env::real()).song();
-        let v = items(Section::Projects, &song, "New", &lib, &BTreeSet::new(), false, 10.0);
+        let v = items(Section::Projects, &song, "New", &lib, &BTreeSet::new(), 10.0);
         let titles: Vec<&str> = v.iter().map(|i| i.title.as_str()).collect();
         assert_eq!(titles, vec!["", "Old", "", "New", "", "Gone", "Empty Trash…"]);
         let groups: Vec<&str> = v.iter().filter_map(|i| i.group.as_deref()).collect();

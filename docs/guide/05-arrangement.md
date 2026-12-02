@@ -232,7 +232,7 @@ signature changes along.
   **Track Color** goes back to the track's.
 - **Reverse**: **Option+Shift+R**, or **Reverse** in Clip View, plays the
   selected clips backwards. The clip stays where it was, just as long. Togeda
-  writes the reversed audio as a new file in Project Audio, with two seconds
+  writes the reversed audio as a new file in the project's Audio Files, with two seconds
   extra on each side so you can still trim it. **Cmd+Z** goes back.
 - **Consolidate**: **Option+Shift+3** turns the clips in a range, or the
   selected clips, into one new clip per track, as they sound there, with clip

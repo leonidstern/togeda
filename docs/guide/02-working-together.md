@@ -25,7 +25,7 @@ project link. Set them in **Share**. See [Share](01-getting-started.md#share).
 |---|---|
 | **Can listen** (link only) | Play the project, solo tracks, export, and map the **In every project** list to a MIDI controller |
 | **Can comment** | All of the above, plus comment, reply and resolve |
-| **Can edit** | Edit the project, invite people, and add an exported mix to Project Audio |
+| **Can edit** | Edit the project and invite people |
 | **Owner** | All of the above, plus change roles, remove people, set the project link and **Make New Link** |
 
 With **Can comment**, the edit commands are greyed and the info bar says **View only: you can comment on this project**.
@@ -596,16 +596,9 @@ project's folder. **Save as New Project…** takes the selected tracks (every
 track when none is selected) and makes a new project folder in your Togeda
 folder, with its own copy of the audio. Open it with **File › Open…**.
 
-## Project Audio and folders
+## Uploading audio
 
-**Every file, in one list.** The **Project Audio** section of the browser
-lists every file in the project, for everyone.
-
-- **New Folder…** makes a folder. Drag files into it.
-- **Show Unused Only** finds files no clip uses.
-- **Delete from Project** removes a file for everyone. Undo brings it back.
-
-While audio you added is uploading, the info bar says so, such as
+**Everyone hears what you add.** While audio you added is uploading, the info bar says so, such as
 **Uploading 2 files, 40%**. The others can't hear those files yet, and
 closing the tab asks first. While the project's audio is still coming in,
 the info bar says how much has arrived and who the rest waits for, such as

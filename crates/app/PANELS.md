@@ -8,7 +8,7 @@ work. This folder's parts:
 | --- | --- | --- |
 | `src/kit/` | Togeda's own controls: `theme` (theme.css tokens), `Push`, `Tool`, `Seg`, `Select`, `Checkbox`, `ListRow`, `GroupRow`, `Menu`, `TextField` (IME, selection, copy and paste), `sheet` | `web/src/ui/kit.tsx`, `theme.css` |
 | `src/panels/state.rs` | `Doc` (the open project: its `EditDoc`, `Song`, selected track, hidden tracks, last step's name) and `Library` (Mac projects, the app's plug-ins and Places) | `arrange/ui/ctx.ts` |
-| `src/panels/browser.rs` | Browser: search, sections (Projects, Project Audio, Tracks, Sections, Plug-ins, Places), list | `Browser.tsx` |
+| `src/panels/browser.rs` | Browser: search, sections (Projects, Tracks, Sections, Plug-ins, Places), list | `Browser.tsx` |
 | `src/panels/side.rs` | Comments (Chat · Notes) and History (Versions · Undo) | `Collab.tsx`, History |
 | `src/panels/devices.rs` | The selected track's device chain (read only for now) | `TrackView.tsx` |
 | `src/panels/tabs.rs` | Project tab row | `web/src/tabBar.ts` |
@@ -65,7 +65,7 @@ close, new), `ExportEvent::Run(opts)` (ask the app to render) and `SettingsEvent
 `cargo run --bin gpui-timeline -- <project folder> [--no-app]` opens the real window with the panels.
 `cargo run --bin panels` opens every panel around a stand-in for the timeline on a made-up project (the plug-ins,
 Places, versions and the device chain's plug-ins are made up there; comments, files, sections and undo are real
-writes). `--section Projects|"Project Audio"|Tracks|Sections|Plug-ins|Places`, `--side chat|notes|versions|undo`,
+writes). `--section Projects|Tracks|Sections|Plug-ins|Places`, `--side chat|notes|versions|undo`,
 `--sheet export|settings`, `--seconds N` to quit. On Linux it needs `libxkbcommon-dev`; screenshots in `shots/` were
 taken under Xvfb with `import -window root`.
 

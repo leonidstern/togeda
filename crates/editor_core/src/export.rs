@@ -491,7 +491,7 @@ pub fn tokens(d: &Done) -> Vec<String> {
     d.files.iter().map(|f| f.token.clone()).chain(d.m4a.clone()).filter(|t| !t.is_empty()).collect()
 }
 
-/// The mix's file on disk (a mix export's one file, a stems export's reference mix), for Add the Mix to Project Audio.
+/// The mix's file on disk (a mix export's one file, a stems export's reference mix), for the editor's .mov.
 pub fn mix_path(d: &Done) -> Option<std::path::PathBuf> {
     let f = d.files.iter().find(|f| f.key == "mix").or_else(|| (d.files.len() == 1).then(|| &d.files[0]))?;
     (!d.dir.is_empty()).then(|| std::path::Path::new(&d.dir).join(&f.name))

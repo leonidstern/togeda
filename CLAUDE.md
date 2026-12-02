@@ -1440,6 +1440,9 @@ follow, add one line here in the same PR.
   (native io/DevicePick.h); templates (editor_core/templates.rs, `Editor::make_template_from`): File › Save as Template… into
   ~/Music/Togeda/Templates with plug-ins and settings, no clips unless Include Audio, New from Template ▸ with Default for
   New Projects (pref `defaultTemplate`), a fresh history and id per project; `togeda new --from` the same.
+- No Project Audio list (Leo 2026-12-02, "remove this section and its features", after double-click kept stacking
+  clips): the Mac app's browser has no Project Audio section, Unused filter, double-click add, Load Demo Song or Export's
+  Add the mix to Project Audio. The files stay in the project (Share's Choose Files… still lists the ones no clip plays).
 - Opus proxies only for shared projects (Leo 2026-10-29, solo server use
   option 4): uploads always get peaks; the proxy is made once a project with
   the file has another member or a share link on (reviews don't count),

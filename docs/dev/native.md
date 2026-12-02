@@ -174,16 +174,17 @@ Warping by the audio's own tempo is `crates/editor_core/src/warp_plan.rs` (web t
 8 bars at 87.5 warp at 88 with a marker at each end), and Auto-Warp's marker on every bar from the app's beats
 (`Live::beats`, Analyze.cpp findBeats, octave-settled toward the project's tempo). `app/timeline_warp.rs` reads the
 audio or beats and writes each plan as one Undo step: loops up to 30 s warp right after an import or a drop from
-Project Audio (their own "Warp" step), Clip View's Warp on a clip with no tempo yet guesses (a song: Auto-Warp), and
+the browser (their own "Warp" step), Clip View's Warp on a clip with no tempo yet guesses (a song: Auto-Warp), and
 Auto-Warp is in Clip View's Beats row and the waveform's menu. Clip View shows Speed, Transpose (not in Re-Pitch),
 Formants (Complex) and the markers with Remove All while warped; the render job carries transpose and formants to the
 engine (`snapshot::warp`). The waveform zooms (Cmd or Option+scroll, a drag on the bar numbers, double-click for the
 whole clip), scrolls, and a drag across it selects time on the clip (`warp_view::View`, `zoom_at`, `ruler_drag`).
-A Project Audio file drags from the browser onto a track at the drop's grid line (`browser::FileDrag`,
-`Timeline::drop_project_file`, a 1 px accent drop mark). A Place's file (listed folder by folder through the engine's
-`list` and read with `read`) and a My Library file (`GET /v1/library`, downloaded from the project it came in and checked
-by its SHA-256) drag and add the same way once fetched (`Timeline::fetch_then_import`). A click on a file of Project
-Audio, a Place or My Library previews it to this person only: `nativePreview` decodes it in the engine, which adds it
+The browser has no Project Audio list (Leo 2026-12-02, removed with its Unused filter, double-click add, Load Demo
+Song and Export's Add the mix to Project Audio). A Place's file (listed folder by folder through the engine's `list` and
+read with `read`) and a My Library file (`GET /v1/library`, downloaded from the project it came in and checked by its
+SHA-256) drag from the browser onto a track at the drop's grid line once fetched (`browser::FileDrag`,
+`Timeline::drop_browser_file`, `Timeline::fetch_then_import`, a 1 px accent drop mark). A click on a file of a Place
+or My Library previews it to this person only: `nativePreview` decodes it in the engine, which adds it
 after Main at about -3 dB on the next beat while playing (`NativeEngine::preview`); the panel's foot is the preview bar
 with Preview on Click (`editor_core::browse`).
 

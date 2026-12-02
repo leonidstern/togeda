@@ -177,7 +177,7 @@ shared with you show once you sign in.
   - In a narrow window, the icons on the right move into a **More** menu. In
     a browser, **More** also holds the menus that the Mac app has in its
     menu bar.
-- **Browser** (left): Projects, Project Audio, Recordings, My Library,
+- **Browser** (left): Projects, Tracks, Sections, Recordings, My Library,
   Plug-ins and Places. Drag anything from here onto a track.
 - **Arrangement** (middle): tracks and clips on a timeline. Press **Tab**
   to switch to [Session View](06-session-view.md), which is also the mixer,
@@ -269,16 +269,13 @@ Togeda › Check for Updates… to get the new version.
 - Choose **Import** in the toolbar.
 - Copy files in Finder or Explorer and press **Cmd+V** in Togeda. See
   [Paste audio files](#paste-audio-files).
-- Drag from the browser on the left: the project's own files, **My
-  Library** (audio from all your projects), or **Places** (folders on your
-  computer).
+- Drag from the browser on the left: **My Library** (audio from all your
+  projects) or **Places** (folders on your computer).
 
 Several files come in one at a time, each on its own track. The message at
 the bottom counts them ("Importing 2 of 5"). Files play at once. In an
 online project, they also upload in the background. Short loops are warped
 to the project tempo. See [Warping](07-warping.md).
-
-An empty project offers **Load Demo Song** to bring back the demo.
 
 ### Paste audio files
 
