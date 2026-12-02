@@ -109,11 +109,5 @@ export const frameAt = (p: Picture, t: number) => Math.floor((t - p.at) * p.rate
 export const timeOfFrame = (p: Picture, f: number) => p.at + (f + p.offset) / p.rate.fps;
 /** The timecode at song time `t`. */
 export const tcAt = (p: Picture, t: number) => framesToTc(p.tc + frameAt(p, t), p.rate);
-/** Frames in 24 hours of timecode at `r`: where labels start again at 00:00:00:00 (a drop frame day has fewer labels' worth of frames). */
-export function dayFrames(r: Rate): number {
-  const n = nominal(r.fps);
-  if (r.df && dropable(r.fps)) return (n * 600 - (n / 30) * 2 * 9) * 144;
-  return n * 86400;
-}
 /** Where the video file should be when the song is at `t`, in its own seconds (offset applied). */
 export const videoTime = (p: Picture, t: number) => t - p.at - p.offset / p.rate.fps;
