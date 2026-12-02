@@ -1296,12 +1296,13 @@ impl Render for SessionView {
             .text_color(theme::c(theme::FG))
             .on_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| this.key(ev, window, cx)))
             .cursor(self.cursor)
-            .on_mouse_down(MouseButton::Left, cx.listener(Self::mouse_down))
+            // GPUI runs later listeners first: this one runs after the press, so a drag's cursor shows at once.
             .on_mouse_down(MouseButton::Left, cx.listener(|this, ev: &MouseDownEvent, _, cx| {
                 let (x, y) = this.local(ev.position);
                 let c = this.cursor_at(x, y, ev.modifiers.alt, cx);
                 if c != this.cursor { this.cursor = c; cx.notify(); }
             }))
+            .on_mouse_down(MouseButton::Left, cx.listener(Self::mouse_down))
             .on_mouse_down(MouseButton::Right, cx.listener(Self::right_down))
             .on_mouse_move(cx.listener(Self::mouse_move))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::mouse_up))

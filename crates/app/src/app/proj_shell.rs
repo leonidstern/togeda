@@ -35,7 +35,11 @@ pub(super) fn make_project(p: ProjectIn, window: &mut Window, cx: &mut App) -> E
                     }
                     DocEvent::Go { tick } => this.go_to(tick / project::PPQ, cx),
                     DocEvent::RevealTrack(id) => { this.show_track(id); cx.notify(); }
-                    DocEvent::Hidden => { this.relayout(cx); cx.notify(); }
+                    DocEvent::Hidden { open } => {
+                        for id in open { this.closed_groups.remove(id); }
+                        this.relayout(cx);
+                        cx.notify();
+                    }
                     DocEvent::OpenPin(id) => this.open_pin(id, cx),
                     DocEvent::Selected(_) | DocEvent::ClipsSelected => this.sync_menus(cx),
                     DocEvent::Compose | DocEvent::BringBack(_) | DocEvent::PickPlugin { .. } | DocEvent::AddPlugin { .. } | DocEvent::TrackView => {}

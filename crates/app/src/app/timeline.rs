@@ -1762,7 +1762,7 @@ impl Render for Timeline {
                 if ev.keystroke.key == "space" && this.tb.nav.space.take() == Some(false) {
                     window.dispatch_action(Box::new(commands::PlayStop), cx);
                 }
-                if let Some((x, y)) = this.pointer { this.update_cursor(x, y, ev.keystroke.modifiers.alt, cx); } // the hand goes
+                if let Some((x, y)) = this.pointer { this.update_cursor(x, y, &ev.keystroke.modifiers, cx); } // the hand goes
             }))
             .on_key_down(cx.listener(|this, ev: &KeyDownEvent, _, cx| {
                 let k = &ev.keystroke;
@@ -1808,6 +1808,12 @@ impl Render for Timeline {
                         this.drop_on_arrangement(paths.paths().to_vec(), at, cx);
                         window.focus(&this.focus, cx);
                         cx.notify();
+                    }))
+                    // GPUI runs an element's later listeners first, so this one, set before the press below, runs after
+                    // it: a drag that started there shows its own cursor at once.
+                    .on_mouse_down(MouseButton::Left, cx.listener(|this, ev: &MouseDownEvent, _, cx| {
+                        let (ox, oy, _, _) = this.area.get();
+                        this.update_cursor(f32::from(ev.position.x) - ox, f32::from(ev.position.y) - oy, &ev.modifiers, cx);
                     }))
                     .on_mouse_down(
                         MouseButton::Left,
@@ -1937,14 +1943,10 @@ impl Render for Timeline {
                             cx.notify();
                         }),
                     )
-                    // After the press above: a drag that started there shows its own cursor at once.
-                    .on_mouse_down(MouseButton::Left, cx.listener(|this, ev: &MouseDownEvent, _, cx| {
-                        let (ox, oy, _, _) = this.area.get();
-                        this.update_cursor(f32::from(ev.position.x) - ox, f32::from(ev.position.y) - oy, ev.modifiers.alt, cx);
-                    }))
                     // Option (copy) and Space (the hand) change the cursor without a move.
                     .on_modifiers_changed(cx.listener(|this, ev: &gpui::ModifiersChangedEvent, _, cx| {
-                        if let Some((x, y)) = this.pointer { this.update_cursor(x, y, ev.modifiers.alt, cx); }
+                        if let Some(d) = this.drag.as_mut() { d.copy = ev.modifiers.alt; } // Option copies or not, as a move would say
+                        if let Some((x, y)) = this.pointer { this.update_cursor(x, y, &ev.modifiers, cx); }
                     }))
                     .on_mouse_down(
                         MouseButton::Right,
@@ -1960,9 +1962,14 @@ impl Render for Timeline {
                         // The middle button grabs the view, as Space-drag does.
                         let (ox, oy, _, _) = this.area.get();
                         this.grab_down(f32::from(ev.position.x) - ox, f32::from(ev.position.y) - oy);
+                        this.update_cursor(f32::from(ev.position.x) - ox, f32::from(ev.position.y) - oy, &ev.modifiers, cx);
                         window.focus(&this.focus, cx);
                     }))
-                    .on_mouse_up(MouseButton::Middle, cx.listener(|this, _: &MouseUpEvent, _, _| this.grab_up()))
+                    .on_mouse_up(MouseButton::Middle, cx.listener(|this, ev: &MouseUpEvent, _, cx| {
+                        this.grab_up();
+                        let (ox, oy, _, _) = this.area.get();
+                        this.update_cursor(f32::from(ev.position.x) - ox, f32::from(ev.position.y) - oy, &ev.modifiers, cx);
+                    }))
                     .on_mouse_up_out(MouseButton::Middle, cx.listener(|this, _: &MouseUpEvent, _, _| this.grab_up()))
                     .on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, _, cx| {
                         if this.launch_drag.is_some() && ev.pressed_button == Some(MouseButton::Left) {
@@ -2010,7 +2017,7 @@ impl Render for Timeline {
                         this.tempo_hover_at(lx, ly, cx);
                         this.plan_hover_at(lx, ly, cx);
                         this.hover(lx, ly, cx);
-                        this.update_cursor(lx, ly, ev.modifiers.alt, cx);
+                        this.update_cursor(lx, ly, &ev.modifiers, cx);
                     }))
                     .on_mouse_up(MouseButton::Left, cx.listener(|this, ev: &MouseUpEvent, window, cx| {
                         this.ruler_up(cx);
@@ -2030,7 +2037,7 @@ impl Render for Timeline {
                         this.knob_up(window, cx);
                         this.mouse_up(cx);
                         let (ox, oy, _, _) = this.area.get();
-                        this.update_cursor(f32::from(ev.position.x) - ox, f32::from(ev.position.y) - oy, ev.modifiers.alt, cx);
+                        this.update_cursor(f32::from(ev.position.x) - ox, f32::from(ev.position.y) - oy, &ev.modifiers, cx);
                         cx.notify();
                     }))
                     .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _: &MouseUpEvent, window, cx| {

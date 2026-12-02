@@ -1164,8 +1164,9 @@ impl Render for RollView {
                     .h_full()
                     .relative()
                     .cursor(self.cursor)
-                    .on_mouse_down(MouseButton::Left, cx.listener(Self::mouse_down))
+                    // GPUI runs later listeners first: this one runs after the press, so a drag's cursor shows at once.
                     .on_mouse_down(MouseButton::Left, cx.listener(|this, _: &MouseDownEvent, _, cx| if let Some(c) = this.drag_cursor() { this.set_cursor(c, cx) }))
+                    .on_mouse_down(MouseButton::Left, cx.listener(Self::mouse_down))
                     .on_mouse_down(MouseButton::Right, cx.listener(Self::right_down))
                     .on_scroll(cx.listener(|this, ev: &ScrollEvent, _, cx| this.scroll(ev, cx)))
                     .on_pinch(cx.listener(|this, ev: &gpui::PinchEvent, _, cx| this.pinch(ev, cx)))
@@ -1205,11 +1206,11 @@ impl RollView {
         let Some(d) = self.data(cx) else { return C::Arrow };
         let g = self.geom_now();
         match g.region(x, y) {
+            Region::Grid if self.draw => C::Crosshair, // Draw mode adds a note, or removes the one clicked
             Region::Grid => match g.hit_note(&self.shown(&d), x, y) {
                 Some((_, Part::Len | Part::Start)) => C::ResizeLeftRight,
                 Some(_) if alt => C::DragCopy,
                 Some(_) => C::OpenHand,
-                None if self.draw => C::Crosshair,
                 None => C::Arrow,
             },
             Region::Keys => C::PointingHand,

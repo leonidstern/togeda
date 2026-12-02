@@ -8,10 +8,11 @@ use editor_core::drag_modes::Mode;
 use gpui::CursorStyle as C;
 
 impl Timeline {
-    /// The cursor for the pointer at (x, y) in the canvas, with Option (`alt`) held or not.
-    pub(super) fn cursor_at(&self, x: f32, y: f32, alt: bool, cx: &mut Context<Self>) -> C {
+    /// The cursor for the pointer at (x, y) in the canvas with the keys `m` held.
+    pub(super) fn cursor_at(&self, x: f32, y: f32, m: &gpui::Modifiers, cx: &mut Context<Self>) -> C {
         if let Some(c) = self.drag_cursor() { return c; }
-        if self.tb.nav.space.is_some() { return C::OpenHand; } // Space held: a drag grabs the view
+        if self.hand_ready(m) { return C::OpenHand; } // Space, Cmd+Option or Control+Option: a press grabs the view
+        let alt = m.alt;
         if self.launch_at(x, y, cx).is_some() { return C::PointingHand; }
         if self.height_words(y).is_some() { return C::ResizeUpDown; }
         if self.in_tempo(y) || self.in_plan(y) { return C::Arrow; }
@@ -75,8 +76,8 @@ impl Timeline {
     }
 
     /// Works the cursor out again after the pointer moved, a press or a release; redraws only when it changed.
-    pub(super) fn update_cursor(&mut self, x: f32, y: f32, alt: bool, cx: &mut Context<Self>) {
-        let c = self.cursor_at(x, y, alt, cx);
+    pub(super) fn update_cursor(&mut self, x: f32, y: f32, m: &gpui::Modifiers, cx: &mut Context<Self>) {
+        let c = self.cursor_at(x, y, m, cx);
         if c != self.cursor { self.cursor = c; cx.notify(); }
     }
 }

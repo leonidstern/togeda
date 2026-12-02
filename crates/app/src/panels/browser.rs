@@ -1111,6 +1111,7 @@ impl Render for BrowserPanel {
                                 let (v7, id, on) = (view.clone(), id.clone(), !it.dim);
                                 r = r.leading(div().flex_none().on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
                                     .child(crate::kit::Checkbox::new(SharedString::from(format!("show-{id}")), "", on)
+                                        .name(format!("Show {}", it.title))
                                         .info(format!("{}: untick to hide it, for you only", it.title))
                                         .on_toggle(move |on, _, cx| { let id = id.clone(); v7.update(cx, |this, cx| this.doc.update(cx, |d, cx| d.hide_tracks(&[id], !on, cx))).ok(); })));
                             }
