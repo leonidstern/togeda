@@ -299,7 +299,9 @@ pub fn waveform_options(lab: &mut Lab, _: &mut Window, _: &mut Context<Lab>) -> 
     for (label, zoom, ink) in styles { widths = widths.child(zoom_row(lab, label, zoom, ink)); }
     let drawing = waveform_drawing(lab);
     let names = clip_names(lab);
+    let midi = midi_looks(lab);
     div().flex().flex_col()
+        .child(section("MIDI clips on the timeline", midi))
         .child(section("Clip names: where and how the name sits (today's filled waveform)", names))
         .child(section("How the waveform is drawn: whole project · default zoom · one beat close up (Drums, then Vocal)", drawing))
         .child(section("Zoom: how tall a sound is drawn (same colors as now)", zooms))
@@ -543,6 +545,72 @@ pub(super) fn clip_names(lab: &mut Lab) -> AnyElement {
         for (s, k, name) in [(Sound::Vocal, 1usize, "Take 2 · Anna"), (Sound::Drums, 0, "Drums"), (Sound::Bass, 4, "Bass")] {
             let color = track(k);
             r = r.child(canvas(|_, _, _| (), move |b, _, window, cx| paint_named(s, color, name, look, b, window, cx)).w(px(theme::H_TRACK * 3.5)).h(px(h)).flex_none());
+        }
+        col = col.child(r);
+    }
+    col.into_any_element()
+}
+
+// ---------- MIDI clips on the timeline (Leo 2026-12-02, a pin on the MIDI clips part: "show options pls"). M1 is
+// today's: a dark shade of the track color, the notes in the color as strong as their velocity.
+
+#[derive(Clone, Copy)]
+enum MidiLook { Now, Light, Outline, Thin, Solid, Lines }
+
+fn paint_midi_try(color: u32, look: MidiLook, b: gpui::Bounds<gpui::Pixels>, window: &mut Window, cx: &mut gpui::App) {
+    use gpui::{Corners, Edges, BorderStyle, fill, quad, transparent_black, point, size};
+    let (x0, y0, w, h) = (f32::from(b.origin.x) + 1.0, f32::from(b.origin.y), f32::from(b.size.width) - 1.0, f32::from(b.size.height));
+    let r = |x: f32, y: f32, w: f32, h: f32| gpui::Bounds::new(point(px(x), px(y)), size(px(w), px(h)));
+    let head = editor_core::edit::NAME_H;
+    let body = match look { MidiLook::Light | MidiLook::Solid => theme::c(color), _ => mix_col(color, theme::PAGE.rgb, 0.7) };
+    window.paint_quad(quad(r(x0, y0, w, h), Corners::all(px(theme::R2)), body, Edges::default(), transparent_black(), BorderStyle::default()));
+    window.paint_quad(fill(r(x0, y0, w, head), theme::c(color)));
+    crate::app::lab_text(window, cx, "Bass line", x0 + 4.0, y0 + 1.0, theme::T_XS, theme::c(theme::PAGE));
+    // The bass line: (beat, pitch row from the top, length, velocity 0..1).
+    let notes = [(0.0, 5, 1.4, 1.0), (1.5, 5, 0.4, 0.6), (2.0, 2, 0.9, 0.8), (3.0, 3, 0.9, 0.5), (4.0, 7, 1.4, 1.0), (5.5, 7, 0.4, 0.6),
+        (6.0, 6, 0.9, 0.7), (7.0, 5, 0.9, 0.9), (8.0, 2, 1.4, 1.0), (9.5, 2, 0.4, 0.5), (10.0, 1, 0.9, 0.8), (11.0, 0, 0.9, 0.7),
+        (12.0, 6, 1.4, 1.0), (13.5, 6, 0.4, 0.6), (14.0, 4, 0.9, 0.8), (15.0, 1, 0.9, 0.9)];
+    let (top, bot) = (y0 + head + 3.0, y0 + h - 3.0);
+    let rows = 8.0;
+    let rh = ((bot - top) / rows).min(8.0);
+    let first = top + (bot - top - rows * rh) / 2.0;
+    let bw = w / 16.0;
+    let note_ink = |v: f32| match look {
+        MidiLook::Now => gpui::Hsla { a: 0.2 + 0.8 * v * v, ..mix_col(color, theme::WHITE.rgb, 0.15) },
+        MidiLook::Light | MidiLook::Solid => gpui::Hsla { a: 0.35 + 0.65 * v, ..mix_col(color, theme::EDGE.rgb, 0.6) },
+        _ => mix_col(color, theme::WHITE.rgb, 0.15),
+    };
+    if matches!(look, MidiLook::Lines) {
+        for k in 0..=rows as i32 { window.paint_quad(fill(r(x0, first + k as f32 * rh, w, 1.0), theme::ca(theme::WHITE, 0.05))); }
+    }
+    for (beat, row, len, v) in notes {
+        let (nx, ny, nw) = (x0 + beat as f32 * bw, first + row as f32 * rh, len as f32 * bw - 1.0);
+        match look {
+            MidiLook::Outline => window.paint_quad(quad(r(nx, ny, nw, rh - 1.0), Corners::all(px(theme::R1)), transparent_black(), Edges::all(px(theme::LINE_W)), note_ink(v), BorderStyle::default())),
+            MidiLook::Thin => window.paint_quad(fill(r(nx, ny + rh / 2.0 - 1.0, nw, 2.0), note_ink(v))),
+            _ => window.paint_quad(fill(r(nx, ny, nw, rh - 1.0), note_ink(v))),
+        }
+    }
+}
+
+pub(super) fn midi_looks(lab: &mut Lab) -> AnyElement {
+    let track = |k: usize| theme::TRACK[project::KEPT[k % project::KEPT.len()] as usize];
+    let looks = [
+        (MidiLook::Now, "M1 · now: dark shade, notes in the color, strength by velocity"),
+        (MidiLook::Light, "M2 · the track color, dark notes (as audio clips)"),
+        (MidiLook::Outline, "M4 · dark shade, notes as outlines"),
+        (MidiLook::Thin, "M5 · dark shade, notes as thin lines"),
+        (MidiLook::Lines, "M6 · M1 with faint pitch rows"),
+    ];
+    let mut col = div().flex().flex_col();
+    for (look, label) in looks {
+        say(lab, format!("Waveform options · MIDI clips · {label}"));
+        let h = theme::H_TRACK * 1.25;
+        let mut r = div().flex().items_center().gap(theme::sp(2.)).border_b_1().border_color(theme::c(theme::FILL_2)).py(theme::sp(0.5))
+            .child(div().w(px(theme::H_TRACK * 2.5)).flex_none().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).child(label));
+        for k in [1usize, 0, 4] {
+            let color = track(k);
+            r = r.child(canvas(|_, _, _| (), move |b, _, window, cx| paint_midi_try(color, look, b, window, cx)).w(px(theme::H_TRACK * 3.5)).h(px(h)).flex_none());
         }
         col = col.child(r);
     }

@@ -52,6 +52,10 @@ pub static PAGES: &[Page] = &[
         about: "Proposals to pick from: the toolbar's displays (D) and an icon for Automation (A). D1 and A1 are today's.", draw: super::bar_opts::toolbar_options },
     Page { name: "Track color options", group: Group::Timeline, covers: &[], keys: "",
         about: "Track palettes to pick from, as swatches and as clips with their waveforms. P1 is today's.", draw: super::color_opts::color_options },
+    Page { name: "Piano roll options", group: Group::Timeline, covers: &[], keys: "",
+        about: "The piano roll's parts to pick from: left panel (L), keys (K), grid (G), notes (N), velocity lane (V). The first of each is today's.", draw: super::roll_opts::roll_options },
+    Page { name: "Session View options", group: Group::Timeline, covers: &[], keys: "",
+        about: "The Session View smaller and with thin lines, to pick from. S1 is today's.", draw: super::sess_opts::session_options },
 ];
 
 fn ink() -> gpui::Hsla { theme::c(theme::FG_2) }

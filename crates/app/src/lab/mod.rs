@@ -13,6 +13,8 @@ mod ruler_opts;
 mod line_opts;
 mod bar_opts;
 mod color_opts;
+mod roll_opts;
+mod sess_opts;
 
 use crate::kit::{self, theme};
 use gpui::{AnyElement, Context, Entity, FontWeight, IntoElement, Render, SharedString, Window, div, prelude::*, px};
