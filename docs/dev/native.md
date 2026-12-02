@@ -539,6 +539,8 @@ a frame's work, a frame to pixels).
 `lab` (src/lab, src/bin/lab.rs; Leo 2026-12-02, "lets build our storybook like for ds") is the design system's
 Storybook: every control of `src/kit/` and the tokens on a page of its own, in every state its API has (tones, sizes,
 off, working, long words), drawn by the real kit, never copies.
+Timeline parts draw with the arrangement's own painter: Waveforms is `app::paint_lab_clip` (app/draw.rs `paint_clip`,
+its fades and gain line) on peaks of sounds made up in src/lab/waves.rs.
 
 ```sh
 cargo build -p gpui-timeline --bin lab --features shots

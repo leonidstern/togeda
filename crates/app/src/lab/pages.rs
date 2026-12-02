@@ -40,6 +40,8 @@ pub static PAGES: &[Page] = &[
         about: "Work in progress: nothing for the first 150 ms, then a line runs along the bottom edge and stays at least 400 ms.", draw: wait },
     Page { name: "Focus ring", group: Group::Kit, covers: &["focus"], keys: "Tab and Shift+Tab move, Space or Return press",
         about: "With the Mac's Keyboard Navigation on, Tab reaches every control and a 1 px accent ring shows on it; a mouse press never takes the keyboard.", draw: focus },
+    Page { name: "Waveforms", group: Group::Timeline, covers: &[], keys: "",
+        about: "Clips as the arrangement paints them (app/draw.rs), from made-up sounds at 120 BPM: the track colors, a clip's states and track heights.", draw: super::waves::waveforms },
 ];
 
 fn ink() -> gpui::Hsla { theme::c(theme::FG_2) }

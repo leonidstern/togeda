@@ -1263,3 +1263,29 @@ fn paint_loop_corner(window: &mut Window, x1: f32, y0: f32, ink: theme::Col) {
 fn clip_label(c: &project::Clip) -> String {
     format!("{}{}{}", if c.lock { "Locked · " } else { "" }, if c.mute { "Muted · " } else { "" }, c.name)
 }
+
+/// One clip as the arrangement paints it, for the component lab (src/lab "Waveforms"): the same painter, the clip from
+/// its start across `bounds`, `peaks` under the clip's own hash (none: the flat line of audio not here yet). `take`: on
+/// a take lane; `folded`: on a closed group's row; `handles`: the fade handles of a selected clip.
+#[allow(clippy::too_many_arguments)]
+pub fn paint_lab_clip(c: &project::Clip, color: u32, midi: bool, peaks: Option<project::Peaks>, take: bool, folded: bool, handles: bool, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
+    use std::collections::{BTreeSet, HashMap, HashSet};
+    let mut have = HashMap::new();
+    if let (Some(h), Some(p)) = (&c.hash, peaks) { have.insert(h.clone(), p); }
+    let project = project::Project { name: String::new(), bpm: 120.0, tracks: vec![] };
+    let data = super::open::data_of(project, HashMap::new(), false, std::sync::Arc::new(Mutex::new(have)), &HashSet::new(), &HashSet::new(), &BTreeSet::new(), &[], &HashMap::new());
+    let (ax, y, aw, h) = (f32::from(bounds.origin.x), f32::from(bounds.origin.y), f32::from(bounds.size.width), f32::from(bounds.size.height));
+    let ppb = aw as f64 / c.len_beats.max(1e-6);
+    // As draw_all: a pixel's gap at the clip's start, so touching clips read apart.
+    let (x0, x1) = (ax + 1.0, ax + aw);
+    let peaks = data.peaks.lock().unwrap().clone();
+    paint_clip(&data, &peaks, color, midi, c, x0, y, x1 - x0, h, ax, aw, ppb, c.start_beats, take, folded, window, cx);
+    let head = data.heads.lock().unwrap().get(&c.id).copied().unwrap_or(NAME_H);
+    if !c.gain.is_empty() {
+        let pts: Vec<(f32, f64)> = c.gain.iter().map(|(b, db)| (ax + (*b * ppb) as f32, *db)).collect();
+        paint_gain(window, (x0, x1), y + head, y + h - 1.0, &pts);
+    }
+    if let Some(f) = &c.fades {
+        paint_fades(window, (ax, x1), (x0, x1), y + head, y + h - 1.0, f.0.map(|b| (b * ppb) as f32), &f.1, handles, handles, c.color.unwrap_or(color), head);
+    }
+}

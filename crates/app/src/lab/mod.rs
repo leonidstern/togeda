@@ -8,6 +8,7 @@
 //! one line on what it is, the keys it takes, and `draw`. `draw` lays its states out with `Grid`, which also writes
 //! each cell's words ("Push · Main · Off") for `--words` and for agents that check without pixels.
 mod pages;
+mod waves;
 
 use crate::kit::{self, theme};
 use gpui::{AnyElement, Context, Entity, FontWeight, IntoElement, Render, SharedString, Window, div, prelude::*, px};
@@ -15,9 +16,9 @@ use gpui::{AnyElement, Context, Entity, FontWeight, IntoElement, Render, SharedS
 pub use pages::PAGES;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Group { Foundations, Kit }
+pub enum Group { Foundations, Kit, Timeline }
 impl Group {
-    pub fn name(self) -> &'static str { match self { Group::Foundations => "Foundations", Group::Kit => "Kit" } }
+    pub fn name(self) -> &'static str { match self { Group::Foundations => "Foundations", Group::Kit => "Kit", Group::Timeline => "Timeline parts" } }
 }
 
 /// One page of the lab.
