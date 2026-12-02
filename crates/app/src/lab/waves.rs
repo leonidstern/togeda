@@ -78,7 +78,7 @@ fn peaks_of(x: &[f32]) -> Peaks {
     Peaks { rate: RATE, channels: 1, frames: x.len() as u64, levels }
 }
 
-fn peaks(s: Sound) -> Peaks {
+pub(super) fn peaks(s: Sound) -> Peaks {
     static ALL: OnceLock<Vec<(Sound, Peaks)>> = OnceLock::new();
     ALL.get_or_init(|| SOUNDS.iter().map(|(s, _)| (*s, peaks_of(&signal(*s)))).collect())
         .iter().find(|(k, _)| *k == s).map(|(_, p)| p.clone()).unwrap()
