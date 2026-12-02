@@ -422,11 +422,8 @@ pub async fn connect(op: &Opened, data_dir: &Path, buffer: u32) -> Result<Live> 
                         if c.all_loaded() { crate::safe::loaded(&pid); }
                         else if let Some((t, p)) = c.loading() { crate::safe::mark_loading(&pid, Some(t), Some(p)); }
                     }
-                    if changed {
-                        if let Some(input) = l2.lock().unwrap().clone() {
-                            if let Err(e) = send_linked(&cl2, &c, input) { e2.lock().unwrap().push(format!("snapshot: {e}")); }
-                        }
-                    }
+                    if changed && let Some(input) = l2.lock().unwrap().clone()
+                        && let Err(e) = send_linked(&cl2, &c, input) { e2.lock().unwrap().push(format!("snapshot: {e}")); }
                 }
                 _ => {}
             }

@@ -50,7 +50,7 @@ impl Timeline {
         self.process_open(Some((clip.to_string(), k)), cx);
     }
     fn process_open(&mut self, edit: Option<(String, usize)>, cx: &mut Context<Self>) {
-        if edit.is_none() { if let Err(e) = self.process_plan(cx) { *self.shared.status.lock().unwrap() = e; return; } }
+        if edit.is_none() && let Err(e) = self.process_plan(cx) { *self.shared.status.lock().unwrap() = e; return; }
         if self.strip.is_some() { self.strip_close(cx); }
         if self.quant.is_some() { self.quant_close(cx); }
         let query = cx.new(|cx| TextField::new("Search plug-ins", cx));
@@ -202,12 +202,10 @@ impl Timeline {
         let job = process::Job { clips: vec![c.id.clone()], name: c.name.clone(), track: c.span.t.clone(), ob: String::new(), ch: None, kept: vec![],
             src: process::Src { hash: String::new(), ch: None, from: 0.0, to: 0.0 }, at: 0.0, before_at: 0.0, tail: false, stamp: 0.0, left_out: 0 };
         let mut out = vec![];
-        if let Some((_, k)) = self.process.as_ref().and_then(|p| p.edit.clone()) {
-            if let Ok(settings) = process::version_settings(c, k) {
-                let q = query.trim().to_lowercase();
-                if q.is_empty() || settings.plug.name.to_lowercase().contains(&q) {
-                    out.push(Choice { key: "ver".into(), title: settings.plug.name.clone(), sub: format!("Version {k}'s settings"), settings });
-                }
+        if let Some((_, k)) = self.process.as_ref().and_then(|p| p.edit.clone()) && let Ok(settings) = process::version_settings(c, k) {
+            let q = query.trim().to_lowercase();
+            if q.is_empty() || settings.plug.name.to_lowercase().contains(&q) {
+                out.push(Choice { key: "ver".into(), title: settings.plug.name.clone(), sub: format!("Version {k}'s settings"), settings });
             }
         }
         out.extend(self.process_choices(&job, query, cx));

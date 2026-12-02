@@ -337,9 +337,7 @@ impl DevicePanel {
     }
     fn knob_down(&mut self, track: &str, s: &FxSlot, k: &KnobView, y: f32, alt: bool, cx: &mut Context<Self>) {
         // A rack's Map mode: a click maps the knob to the chosen macro (or unmaps it) instead of turning it.
-        if let Some(t) = self.track(cx).filter(|t| t.id == track) {
-            if self.map_click(&t, &s.key, &k.id, k.v as f64, cx) { return; }
-        }
+        if let Some(t) = self.track(cx).filter(|t| t.id == track) && self.map_click(&t, &s.key, &k.id, k.v as f64, cx) { return; }
         // MIDI Map mode: a click arms the knob for a controller instead of turning it.
         if crate::midimap_link::on() {
             if !k.id.is_empty() { crate::midimap_link::arm(editor_core::midimap_targets::param_key(track, &s.key, &k.id)); }

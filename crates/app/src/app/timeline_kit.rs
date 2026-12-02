@@ -148,7 +148,7 @@ impl Timeline {
         let mut wake: Vec<String> = plan.ids.clone();
         let mut i = 0;
         while i < wake.len() {
-            if let Some(p) = on.tracks.iter().find(|t| t.id == wake[i]).and_then(|t| t.parent.clone()) { if !wake.contains(&p) { wake.push(p); } }
+            if let Some(p) = on.tracks.iter().find(|t| t.id == wake[i]).and_then(|t| t.parent.clone()) && !wake.contains(&p) { wake.push(p); }
             i += 1;
         }
         for t in on.tracks.iter_mut().filter(|t| wake.contains(&t.id)) { t.off = false; }
