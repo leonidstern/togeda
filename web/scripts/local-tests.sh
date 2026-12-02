@@ -2,8 +2,7 @@
 # Togeda's heavy tests on your own computer instead of GitHub Actions (Leo
 # 2026-10-29): the native app's workflow scripts, the browser end-to-end tests
 # of what still runs in a browser or on the services (sharing, reviews, albums,
-# sync, the waitlist; with the Togeda app closed, presets through the headless
-# plug-in host) and the native engine's tests. The
+# sync, the waitlist) and the native engine's tests. The
 # web editor's own tests and the 43 browser scenarios were removed with the
 # move to the native app (2026-12-02): the editor is tested in crates/app.
 # Builds what it needs, starts its own services, stops them at
@@ -201,11 +200,6 @@ done
 EDGE=8787
 while up "$EDGE"; do EDGE=$((EDGE + 1)); done
 export MEDIA_PORT="$EDGE"
-# Pages look for Togeda Bridge on 47800 only: with the Togeda Bridge app open
-# there, the Bridge's browser tests are
-# skipped (they never use your app).
-BRIDGE_FREE=1
-up 47800 && BRIDGE_FREE=0
 
 # Postgres, and a database of its own.
 if ! pg_isready -q -h localhost 2>/dev/null; then
@@ -230,12 +224,6 @@ cd "$ROOT"
 say "engine tools (daw-media)"
 cmake -S native -DTOGEDA_ENGINE_ONLY=ON -B build -G Ninja -DCMAKE_BUILD_TYPE=Release >>"$LOG" 2>&1
 cmake --build build --target daw-media >>"$LOG" 2>&1
-BRIDGE_BIN=""
-if [ "$BRIDGE_FREE" = 0 ]; then
-  say "headless Togeda Bridge: skipped, port 47800 is in use (the Togeda Bridge app?): quit it to run the Bridge tests"
-elif say "headless Togeda Bridge (its test plug-ins)" && cmake -S native -B build-bridge -G Ninja -DCMAKE_BUILD_TYPE=Release >>"$LOG" 2>&1 && cmake --build build-bridge --target daw-bridge-headless >>"$LOG" 2>&1; then
-  BRIDGE_BIN="$ROOT/build-bridge/daw-bridge-headless"
-else say "  the Bridge didn't build: its tests are skipped (see run.log)"; fi
 say "services (api, relay, media-jobs)"
 (cd services && cargo build --locked -p relay -p api -p media-jobs >>"$LOG" 2>&1)
 say "web app"
@@ -288,7 +276,7 @@ run_e2e() { # name, then env assignments
   TEST_PID=$pid
   if wait "$pid"; then r=Pass; else r=Fail; fi
   kill -- "-$pid" 2>/dev/null || true
-  # Until they're gone: a Bridge still closing holds 47800, which the next test's needs.
+  # Until they're gone: the next test's ports are free.
   for _ in $(seq 50); do kill -0 -- "-$pid" 2>/dev/null || break; sleep 0.2; done
   kill -9 -- "-$pid" 2>/dev/null || true
   TEST_PID=""
@@ -316,15 +304,6 @@ if [ "$MODE" = all ] || [ "$MODE" = e2e ]; then
   line="$r    stack ($(( $(date +%s) - t )) s)"
   [ "$r" = Fail ] && line="$line: $(grep -m1 -E 'panicked|error' "$OUT/e2e/stack.log" | cut -c1-140)"
   E2E_RESULTS+=("$line"); say "  $line"
-fi
-
-# ---------- Model tests with no browser or server ----------
-# The agents' command line is the Rust `togeda` (crates/cli): its tests are `cargo test -p togeda-cli`.
-
-if [ "$MODE" = all ] || [ "$MODE" = e2e ]; then
-  # MIDI torture is Rust now: crates/project/tests/midi_torture.rs, the note tools in crates/cli/src/midi.rs and
-  # .mid fuzz in editor_core menu_verbs (cargo test).
-  run_e2e sampler-test
 fi
 
 # ---------- The native engine's local tests (native/tests, docs/dev/bridge.md "Local engine tests") ----------

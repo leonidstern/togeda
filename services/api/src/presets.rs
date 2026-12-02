@@ -26,7 +26,7 @@ use sha2::{Digest, Sha256};
 use common::auth::is_uuid;
 use common::store::preset_path;
 
-use crate::blobs::ApiError;
+use crate::blobs::{check_hash, ApiError};
 use crate::projects::user;
 use crate::AppState;
 
@@ -298,18 +298,6 @@ pub async fn delete(
         return Err(missing());
     }
     Ok(StatusCode::NO_CONTENT)
-}
-
-fn check_hash(hash: &str) -> Result<()> {
-    let ok = hash.len() == 64
-        && hash
-            .bytes()
-            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b));
-    if ok {
-        Ok(())
-    } else {
-        Err(bad("bad hash"))
-    }
 }
 
 pub async fn put_state(

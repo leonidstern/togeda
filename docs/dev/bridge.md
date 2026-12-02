@@ -216,7 +216,7 @@ window's page did, so what follows still holds for the services it calls.
   this browser's other tabs'). A song still only here takes any file's edits
   (they go up at Share and the relay binds the unknown peers then). An online
   song takes only edits whose peers the server already binds to this person
-  (`GET /v1/projects/{id}/peers`) or that are this browser's own peers: CD-55
+  (the removed `GET /v1/projects/{id}/peers`) or that are this browser's own peers: CD-55
   refuses another account's peers (`bad_peer`, and the song could never sync
   past them) and would bind a never-sent peer to this account for good, so
   its real author is refused later; such a file opens as a new song instead. Any other `.togeda`

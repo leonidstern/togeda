@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { defineConfig, type Connect, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
@@ -28,23 +28,20 @@ const cleanUrlsPlugin: Plugin = {
   configurePreviewServer: (server) => { server.middlewares.use(cleanUrls); },
 };
 
-// A build writes the service worker (sw/sw.js) with the list of files to
-// keep for offline use. The same hash of that list is the build's id: written
-// into the pages' togeda-build meta and into /version.json, which open pages
-// check for a newer deploy (src/update.ts). /version.json also names the api,
-// for the Pages Functions that fill in a link's preview tags
-// (edge/pages/cards.ts).
+// A build writes the build's id: a hash of the page and asset files, written into the pages' togeda-build meta and
+// into /version.json, which open pages check for a newer deploy (src/update.ts). /version.json also names the api,
+// for the Pages Functions that fill in a link's preview tags (edge/pages/cards.ts). It also writes sw.js, the worker
+// that removes the offline worker older installs still have (sw/sw.js).
 let buildEnv: Record<string, string | undefined> = {}; // the env of the mode being built (vite build --mode staging reads .env.staging)
-const offlinePlugin: Plugin = {
-  name: "offline",
+const buildIdPlugin: Plugin = {
+  name: "build-id",
   apply: "build",
   configResolved(c) { buildEnv = c.env as Record<string, string | undefined>; },
   writeBundle(opts, bundle) {
     const out = opts.dir!;
     const files = ["/", "/arrange.html", ...Object.keys(bundle).filter((f) => f.startsWith("assets/")).map((f) => `/${f}`)];
-    if (existsSync(`${out}/fonts`)) files.push(...readdirSync(`${out}/fonts`).map((f) => `/fonts/${f}`));
-    // The build's id covers the cached files' names and contents, and every page's: a deploy that changes only a
-    // page or a font under an unchanged name is a new build. Taken before the id is written into the pages.
+    // The build's id covers the files' names and contents, and every page's: a deploy that changes only a page under
+    // an unchanged name is a new build. Taken before the id is written into the pages.
     const idHash = createHash("sha256").update(files.join("\n"));
     const pages = readdirSync(out).filter((f) => f.endsWith(".html")).sort();
     const listed = new Set(files.map((f) => (f === "/" ? "/index.html" : f)));
@@ -52,10 +49,7 @@ const offlinePlugin: Plugin = {
       if (existsSync(`${out}${f}`)) idHash.update("\0").update(f).update("\0").update(readFileSync(`${out}${f}`));
     }
     const version = idHash.digest("hex").slice(0, 12);
-    const sw = readFileSync(new URL("sw/sw.js", import.meta.url), "utf8")
-      .replace("__VERSION__", version)
-      .replace("__FILES__", JSON.stringify(files));
-    writeFileSync(`${out}/sw.js`, sw);
+    copyFileSync(new URL("sw/sw.js", import.meta.url), `${out}/sw.js`);
     const api = buildEnv.VITE_API_URL ?? process.env.VITE_API_URL ?? null;
     writeFileSync(`${out}/version.json`, JSON.stringify({ build: version, protocol: PROTOCOL, api }));
     for (const f of readdirSync(out).filter((f) => f.endsWith(".html"))) {
@@ -90,7 +84,7 @@ const sizesPlugin: Plugin = {
 };
 
 export default defineConfig({
-  plugins: [react(), tailwindcss(), cleanUrlsPlugin, offlinePlugin, sizesPlugin],
+  plugins: [react(), tailwindcss(), cleanUrlsPlugin, buildIdPlugin, sizesPlugin],
   server: { headers: pageHeaders },
   preview: { headers: pageHeaders },
   build: {
