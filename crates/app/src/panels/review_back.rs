@@ -87,6 +87,7 @@ impl SidePanel {
         if body.is_empty() || self.back.sending { return; }
         if self.doc.read(cx).edit.project_id() != self.back.target_of.as_deref() { return; }
         self.back.sending = true;
+        cx.notify();
         let (client, site, sent_body) = (live.client.clone(), Site::from_env(), body.clone());
         let job = live.handle.spawn(async move {
             Api::new(site.api.clone(), share::credentials(&client, &site)).reply_to_review(&target, &review, &comment, &body).await.map(|_| ()).map_err(|e| e.to_string())
