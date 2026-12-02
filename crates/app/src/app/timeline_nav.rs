@@ -146,3 +146,68 @@ impl Timeline {
         navgrab::targets(clips, skip, &sections, looped, self.view.playhead, lo, hi)
     }
 }
+
+// ---------- Keys that move around (K1, K5, K6: web main.tsx selectTrackBy, fitTracks, centerPlayhead) ----------
+
+impl Timeline {
+    /// ↑ and ↓: the track above or below the selected one is selected and shown (none selected: the first).
+    pub(super) fn select_track_by(&mut self, dir: i32, cx: &mut Context<Self>) {
+        let Some(doc) = self.doc.clone() else { return };
+        let cur = doc.read(cx).selected_track.clone();
+        let Some(to) = editor_core::keynav::track_step(&self.rows(), cur.as_deref(), dir) else { return };
+        doc.update(cx, |d, cx| d.select_track(Some(to.clone()), cx));
+        let ti = self.data.project.tracks.iter().position(|t| t.id == to);
+        // Shown only when it is out of view: the list doesn't jump for a track already on screen.
+        let (_, _, _, ch) = self.area.get();
+        let room = (ch - self.view.top()).max(0.0);
+        if let Some(ti) = ti {
+            let (top, h) = (self.data.rows.top(ti), self.data.rows.track_h_of(ti));
+            if top < self.view.y_px { self.view.y_px = top; } else if top + h > self.view.y_px + room { self.view.y_px = (top + h - room).max(0.0); }
+        }
+        cx.notify();
+    }
+
+    /// Fit Tracks in Window (H): every track's height so they all fit in the window, from the top.
+    pub(super) fn fit_tracks(&mut self, cx: &mut Context<Self>) {
+        let n = self.data.project.tracks.len();
+        let used: f32 = (0..n).map(|i| self.data.rows.track_h_of(i)).sum();
+        let (_, _, _, ch) = self.area.get();
+        let Some(f) = editor_core::keynav::fit_tracks_factor(ch - self.view.top(), self.total_h(), used) else { return };
+        for (i, t) in self.data.project.tracks.clone().iter().enumerate() {
+            crate::track_layout::set_heights(std::slice::from_ref(&t.id), Some(self.data.rows.track_h_of(i) * f), false);
+        }
+        crate::track_layout::set_heights(&[], None, true);
+        self.relayout(cx);
+        self.view.y_px = 0.0;
+        cx.notify();
+    }
+
+    /// Center Playhead (Option+C): the playhead to the middle of the view.
+    pub(super) fn center_playhead(&mut self, cx: &mut Context<Self>) {
+        self.stop_following();
+        let span = (self.area.get().2 - self.view.lanes_x()).max(1.0) as f64 / self.view.ppb;
+        self.view.x_beats = crate::nav::centered(span, self.position());
+        cx.notify();
+    }
+
+    /// Shift+, and Shift+.: with a picture, the selected clips a frame back or on (one step), else the playhead.
+    pub(super) fn frame_step(&mut self, dir: f64, cx: &mut Context<Self>) {
+        let Some(f) = self.facts(cx) else { return self.status("Move One Frame needs a picture: Import Video… adds one") };
+        let song = f.song.clone();
+        let step = |beat: f64| crate::picture_mount::beat_of_secs(&song, editor_core::keynav::frame_step(crate::picture_mount::secs_of_beat(&song, beat), f.at, f.rate.fps, dir));
+        let ids = self.sel.ids().to_vec();
+        if ids.is_empty() {
+            let to = step(self.position());
+            self.relocate(to);
+            return cx.notify();
+        }
+        let (ids, locked) = editor_core::clipverbs::movable(&song, &ids);
+        if locked > 0 { self.status(editor_core::clipverbs::locked_words(locked)); }
+        let first = song.clips.iter().filter(|c| ids.contains(&c.id)).map(|c| c.span.s / PPQ).fold(f64::INFINITY, f64::min);
+        if ids.is_empty() || !first.is_finite() { return; }
+        let d = step(first) - first;
+        if d.abs() < 1e-9 { return; } // the first clip is at the project's start
+        self.edit(if dir < 0.0 { "Move Left One Frame" } else { "Move Right One Frame" }, cx, |e| e.move_clips(&ids, d, 0, false));
+        cx.notify();
+    }
+}
