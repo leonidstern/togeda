@@ -20,8 +20,9 @@ impl Shell {
         cx.spawn_in(window, async move |this, cx| {
             let client = live.client.clone();
             let online = live.handle.spawn(async move {
-                client.app_state().await.ok().and_then(|s| share::shared_as(s.get(SHARED_KEY).map(String::as_str), &project)).is_some()
-            }).await.unwrap_or(false);
+                // State not read: treated as online, so only this computer's own edits come in.
+                client.app_state().await.map_or(true, |s| share::shared_as(s.get(SHARED_KEY).map(String::as_str), &project).is_some())
+            }).await.unwrap_or(true);
             let _ = this.update_in(cx, |this, window, cx| this.ask_bring_in(theirs, name, online, window, cx));
         }).detach();
     }

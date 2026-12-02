@@ -175,12 +175,12 @@ fn take(l: &Path) -> Result<Option<FileLock>> {
             Ok(mut f) => {
                 let ns = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
                 let token = format!("{}:{ns}", std::process::id());
-                f.write_all(token.as_bytes())?;
+                if let Err(e) = f.write_all(token.as_bytes()) { let _ = std::fs::remove_file(l); return Err(e.into()); }
                 return Ok(Some(FileLock { path: l.to_path_buf(), token }));
             }
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
                 // A dead holder's lock goes.
-                if stale(l) { let _ = std::fs::remove_file(l); continue; }
+                if stale(l) && std::fs::remove_file(l).is_ok() { continue; }
                 return Ok(None);
             }
             Err(e) => return Err(e.into()),

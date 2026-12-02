@@ -260,7 +260,7 @@ pub fn import_new(file: &Path, root: &Path) -> Result<Report> {
 }
 
 /// The folder of a project the import has begun and not finished: removed when this goes out of scope.
-struct HalfMade(Option<PathBuf>);
+pub(crate) struct HalfMade(pub(crate) Option<PathBuf>);
 impl Drop for HalfMade { fn drop(&mut self) { if let Some(f) = self.0.take() { let _ = std::fs::remove_dir_all(f); } } }
 
 fn import_into(made: &Path, folder: &Path, plan: Plan, wants: BTreeMap<String, Vec<Part>>, rep: &mut Report) -> Result<()> {

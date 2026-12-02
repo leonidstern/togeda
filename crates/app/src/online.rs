@@ -86,7 +86,8 @@ async fn flush_outbox(client: &applink::Client, net: &Net, project: &str, queue:
     let Ok(mut ob) = sync::Outbox::open(dir.join("outbox.json")) else { return vec![] };
     let _ = ob.import_kept(&dir.join("Kept"));
     let Ok(me) = net.api.me().await else { return vec![] };
-    let state = client.app_state().await.unwrap_or_default();
+    // Without the app's state the local projects are unknown: the outbox waits for the next round.
+    let Ok(state) = client.app_state().await else { return vec![] };
     let local = share::local_ids(state.get(share::LOCAL_KEY).map(String::as_str), state.get(share::REVIEW_KEY).map(String::as_str));
     if let Some((versions, server)) = queue { vm::queue_unsent(&mut ob, project, &me.id, versions, server); }
     match ob.flush(&net.api, &me.id, &|p| local.contains(p)).await {

@@ -173,7 +173,10 @@ pub fn import_new(file: &Path, root: &Path) -> Result<Report> {
         Ok(f) => f,
         Err(_) => { let f = projects::create(root, None)?; projects::rename(&f, &want)? }
     };
+    rep.name = want.clone();
     let folder = made.parent().map(Path::to_path_buf).unwrap_or_default();
+    // Whatever ends the import early takes the unfinished project with it.
+    let mut half = crate::aaf::HalfMade(Some(folder.clone()));
     let mut ed = EditDoc::open(&made, "dawproject")?;
     let rate = ed.song().rate.max(1.0);
 
@@ -337,6 +340,7 @@ pub fn import_new(file: &Path, root: &Path) -> Result<Report> {
     if note_unplayable > 0 { rep.changed.push(format!("{} with warping past what Warp can play (8 times faster or slower) play without it.", if note_unplayable == 1 { "One clip".to_string() } else { format!("{note_unplayable} clips") })); }
     ed.dirty = true;
     ed.save()?;
+    half.0 = None;
     rep.tracks = plan.tracks.iter().filter(|t| !t.is_return && !t.group && ids.contains_key(&t.key)).count();
     rep.returns = plan.tracks.iter().filter(|t| t.is_return && ids.contains_key(&t.key)).count();
     rep.plugins = fx_count;
