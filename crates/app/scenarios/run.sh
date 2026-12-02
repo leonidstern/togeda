@@ -12,9 +12,6 @@ BIN="$ROOT/target/release"
 [ "${NO_BUILD:-0}" = 1 ] || cargo build --release -q --manifest-path "$ROOT/Cargo.toml" -p gpui-timeline --features shots --bin shots --bin mkproject
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
-# A fresh home: per-person settings (the side panel left open, a loop) don't leak in from earlier runs or the Mac's.
-export HOME="$TMP/home"
-mkdir -p "$HOME"
 "$BIN/mkproject" "$TMP/made" --demo >/dev/null
 if [ $# -gt 0 ]; then FILES=("$@"); else FILES=("$HERE"/*.test); fi
 fails=0
@@ -24,7 +21,10 @@ for f in "${FILES[@]}"; do
   mkdir -p "$d"
   cp -R "$TMP/made/Demo Song" "$d/"
   cp "$f" "$d/"
-  line="$("$BIN/shots" --test "$d/$(basename "$f")" 2>/dev/null | grep -E '^(ok|FAIL)' | sed "s#$d/##")" || true
+  # A fresh home per script: per-person settings and the kept view (side panel, selection, loop) don't leak in
+  # from another script, an earlier run or the Mac's.
+  mkdir -p "$d/home"
+  line="$(HOME="$d/home" "$BIN/shots" --test "$d/$(basename "$f")" 2>/dev/null | grep -E '^(ok|FAIL)' | sed "s#$d/##")" || true
   echo "${line:-FAIL $(basename "$f")  (no answer from shots)}"
   case "$line" in ok*) ;; *) fails=$((fails + 1)) ;; esac
 done
