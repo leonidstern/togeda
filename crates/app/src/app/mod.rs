@@ -16,7 +16,7 @@ mod bench;
 #[cfg(feature = "native")]
 mod native;
 #[cfg(feature = "native")]
-mod native_menus;
+pub(crate) mod native_menus;
 mod draw;
 mod rss;
 pub(crate) mod timeline;
