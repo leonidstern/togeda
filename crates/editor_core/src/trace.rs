@@ -6,6 +6,13 @@
 //!
 //! Ids, not names: the app logs ids and its own words; any name a status line or step carries is swapped for its id
 //! at bundle time unless "Include names" is ticked (then a `names` table comes along). Nothing leaves before Send.
+//!
+//! The senses (web trace/browser.ts watchEffects, senses.ts watchTiming, watchPopups, watchPresses, watchLayout):
+//! what a key, press or command did as the last word of its own line ("→ clips c1→c2", "→ nothing changed, 3
+//! times in a row" is `!again`) from the window's glance before and after (`begin`, `finish`); `lag`, `stutter` and
+//! `slow` lines (`!lag`); `popup` and `scroll` lines; layout problems as they first show (`looks`, `!layout`). The
+//! line shapes are the web's (trace.ts KINDS), so the same reader reads both. The window's side is
+//! app/trace_hooks.rs.
 use serde_json::{json, Map, Value};
 use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
@@ -88,14 +95,57 @@ pub struct Trace {
     last_status: String,
     layout: Option<(i64, Vec<String>)>,
     wrote: i64,
+    /// The number of the next event, and of `cur.events[0]` (older ones were dropped): a probe names its line by it.
+    seq: u64,
+    base: u64,
+    probe: Option<Probe>,
+    probes: u64,
+    /// The last line that did nothing: its name, when, and how many times in a row.
+    dead: (String, i64, u32),
+    looks: Looks,
 }
+
+/// A few short values a key, press or command can change (the selection, the view, the playhead, each track's
+/// mix), in ids, never names: `(key, value)` in order. The window reads it at a key or press and again after.
+pub type Glance = Vec<(String, String)>;
+
+/// A key or press being watched: the glance before it, the line it caused (its number) and other lines that came.
+#[derive(Clone, Debug)]
+struct Probe {
+    id: u64,
+    at: i64,
+    /// Begun by a press (a drag's edit can come a minute later), not a key.
+    press: bool,
+    state: Glance,
+    ev: Option<(u64, i64)>,
+    also: Vec<String>,
+}
+
+/// What the window should do with a probe now (`Trace::probe_wants`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Want { Wait, Finish, Gone }
+
+/// Wait this long after the line a key or press caused before reading the glance again (browser.ts settleMs).
+pub const SETTLE_MS: i64 = 300;
+/// A line comes this long after its key or press at most; a drag's undo step a minute.
+const PROBE_MS: i64 = 3000;
+const DRAG_MS: i64 = 60_000;
+/// "nothing changed, N times in a row": the same thing again within this long.
+const AGAIN_MS: i64 = 3000;
+
+/// Layout problems as they first show (browser.ts watchLayout): a check at most this often, never while playing,
+/// each problem once a session, 3 a check and 40 in all.
+#[derive(Clone, Debug, Default)]
+struct Looks { seen: std::collections::HashSet<String>, total: usize, last: i64 }
+pub const LOOKS_GAP_MS: i64 = 4000;
 
 fn hex_id(now: i64) -> String { format!("{:x}", now) }
 
 impl Trace {
     /// A trace kept only in memory (tests, no data folder).
     pub fn memory(now: i64) -> Trace {
-        Trace { path: None, cur: Session { id: hex_id(now), from: now, to: now, events: vec![] }, past: vec![], last_status: String::new(), layout: None, wrote: 0 }
+        Trace { path: None, cur: Session { id: hex_id(now), from: now, to: now, events: vec![] }, past: vec![], last_status: String::new(), layout: None, wrote: 0,
+            seq: 0, base: 0, probe: None, probes: 0, dead: (String::new(), 0, 0), looks: Looks::default() }
     }
 
     /// The last sessions from `path` (older than 7 days dropped), and a new one that begins now.
@@ -107,10 +157,128 @@ impl Trace {
     }
 
     pub fn event(&mut self, now: i64, kind: &str, d: impl Into<String>) {
-        self.cur.events.push(Ev { t: now, k: kind.into(), d: d.into() });
-        if self.cur.events.len() > MAX_EVENTS { let n = self.cur.events.len() - MAX_EVENTS; self.cur.events.drain(..n); }
-        self.cur.to = now;
+        let d: String = d.into();
+        let seq = self.seq;
+        self.seq += 1;
+        self.watch(seq, now, kind, &d);
+        self.cur.events.push(Ev { t: now, k: kind.into(), d });
+        if self.cur.events.len() > MAX_EVENTS {
+            let n = self.cur.events.len() - MAX_EVENTS;
+            self.cur.events.drain(..n);
+            self.base += n as u64;
+        }
+        self.cur.to = self.cur.to.max(now);
         if now - self.wrote > WRITE_EVERY_MS { self.flush(now); }
+    }
+
+    // ---------- what a key or press did ----------
+
+    /// A key or press begins (before anything handles it): the glance now. A probe still open ends with this glance
+    /// as its after (the next key closes the one before it early). `press`: a pointer press, whose drag may end in an
+    /// edit up to a minute later. Returns the probe's number.
+    pub fn begin(&mut self, now: i64, glance: Glance, press: bool) -> u64 {
+        if self.probe.is_some() { self.finish(now, glance.clone()); }
+        self.probes += 1;
+        self.probe = Some(Probe { id: self.probes, at: now, press, state: glance, ev: None, also: vec![] });
+        self.probes
+    }
+
+    /// Whether probe `id` should be finished now (its line came `SETTLE_MS` ago), waited on, or is gone (another
+    /// began, it finished, or nothing came of it in time: then it is dropped).
+    pub fn probe_wants(&mut self, id: u64, now: i64) -> Want {
+        let Some(p) = self.probe.as_ref().filter(|p| p.id == id) else { return Want::Gone };
+        match p.ev {
+            Some((_, at)) if now - at >= SETTLE_MS => Want::Finish,
+            Some(_) => Want::Wait,
+            None if now - p.at <= if p.press { DRAG_MS } else { PROBE_MS } => Want::Wait,
+            None => { self.probe = None; Want::Gone }
+        }
+    }
+
+    /// A probe is open (a key or press began and nothing ended it yet).
+    pub fn probe_open(&self) -> bool { self.probe.is_some() }
+
+    /// What a key or click since `t` ran: the newest command, press or edit's first word ("" for none).
+    pub fn cause_since(&self, t: i64) -> String {
+        self.cur.events.iter().rev().take_while(|e| e.t >= t)
+            .find(|e| matches!(e.k.as_str(), "cmd" | "press" | "edit"))
+            .and_then(|e| e.d.split(' ').next()).unwrap_or("").to_string()
+    }
+
+    /// The probe open now has had its key or press take a line (a bare press is logged only when nothing else was).
+    pub fn probe_took(&self) -> bool { self.probe.as_ref().is_some_and(|p| p.ev.is_some()) }
+
+    /// Ends the open probe: its line gets "→ " and what changed between the glances (and the lines it caused), or
+    /// "→ nothing changed" (", N times in a row" when the same thing did nothing again).
+    pub fn finish(&mut self, _now: i64, after: Glance) {
+        let Some(p) = self.probe.take() else { return };
+        let Some((seq, _)) = p.ev else { return };
+        let Some(i) = seq.checked_sub(self.base).map(|i| i as usize).filter(|&i| i < self.cur.events.len()) else { return };
+        let e = &self.cur.events[i];
+        if e.d.contains(" → ") { return; }
+        let mut parts = changes(&p.state, &after, 6);
+        // An edit says it wrote by itself (its edit line), so its own count of edits isn't news.
+        let wrote = e.k == "edit" || p.also.iter().any(|a| a == "then edit") || parts.iter().any(|x| x.starts_with("edits "));
+        if wrote { parts.retain(|x| !x.starts_with("edits ")); }
+        let told: Vec<String> = parts.iter().filter_map(|x| x.split(' ').next().map(String::from)).collect();
+        for a in &p.also {
+            if wrote && a == "then edit" { continue; }
+            // What the glance said already ("sheet none→Share" says the sheet opened).
+            if a.starts_with("view ") && a.split(' ').nth(1).is_some_and(|w| told.iter().any(|t| t == w)) { continue; }
+            if a.starts_with("sheet ") && told.iter().any(|t| t == "sheet") { continue; }
+            if !parts.contains(a) { parts.push(a.clone()); }
+        }
+        if parts.is_empty() && wrote { self.dead = (String::new(), 0, 0); return; }
+        let did = if parts.is_empty() {
+            let name = format!("{} {}", e.k, e.d.split(' ').next().unwrap_or(""));
+            self.dead = if self.dead.0 == name && p.at - self.dead.1 < AGAIN_MS { (name, p.at, self.dead.2 + 1) } else { (name, p.at, 1) };
+            if self.dead.2 > 1 { format!("nothing changed, {} times in a row", self.dead.2) } else { "nothing changed".into() }
+        } else {
+            self.dead = (String::new(), 0, 0);
+            cut(&parts.iter().take(6).cloned().collect::<Vec<_>>().join("; "), 240)
+        };
+        self.cur.events[i].d.push_str(&format!(" → {did}"));
+    }
+
+    /// The open probe takes the first key, press, command or edit line after it began as its own; other lines it
+    /// caused are said on that line ("sheet Share opened", "menu opened", "then play").
+    fn watch(&mut self, seq: u64, now: i64, kind: &str, d: &str) {
+        let Some(p) = self.probe.as_mut() else { return };
+        let until = if kind == "edit" && p.ev.is_none() && p.press { DRAG_MS } else { PROBE_MS };
+        if now < p.at - 50 || now > p.at + until { return; }
+        if p.ev.is_none() && matches!(kind, "key" | "press" | "cmd" | "edit") {
+            p.ev = Some((seq, now));
+            return;
+        }
+        if p.also.len() >= 6 { return; }
+        let say = match kind {
+            "sheet" => match d.strip_suffix(" closed") { Some(n) => format!("sheet {n} closed"), None => format!("sheet {d} opened") },
+            "popup" => format!("{} opened", d.split(' ').next().unwrap_or("pop-up")),
+            "view" => format!("view {d}"),
+            "play" | "edit" | "error" | "status" | "cmd" | "press" | "key" => format!("then {kind}"),
+            _ => return,
+        };
+        if !p.also.contains(&say) { p.also.push(say); }
+    }
+
+    // ---------- layout problems as they show ----------
+
+    /// Whether a layout check may run now: not while playing, at most every 4 s.
+    pub fn looks_due(&self, now: i64, playing: bool) -> bool { !playing && now - self.looks.last >= LOOKS_GAP_MS }
+
+    /// The window's problems now: each one not seen before this session becomes a `looks` line (3 a check, 40 in all).
+    pub fn looks(&mut self, now: i64, problems: &[String]) {
+        self.looks.last = now;
+        let mut fresh = 0;
+        for l in problems {
+            if self.looks.seen.contains(l) { continue; }
+            self.looks.seen.insert(l.clone());
+            if fresh < 3 && self.looks.total < 40 {
+                fresh += 1;
+                self.looks.total += 1;
+                self.event(now, "looks", cut(l, 240));
+            }
+        }
     }
 
     /// The status line as the window shows it: logged when it changes, as an error when it says something failed.
@@ -222,12 +390,19 @@ fn line(e: &Ev, flags: &[&'static str], tz: i32, redact: &dyn Fn(&str) -> String
     s
 }
 
-/// Flags per event: `!error` (an error or a status that says something failed), `!retry` (the same command 3 times
-/// in 10 s), `!quick-undo` (an Undo within 5 s of the edit it takes back).
+/// Flags per event: `!error` (an error or a status that says something failed), `!off` (a command pressed while it
+/// couldn't run), `!retry` (the same command 3 times in 10 s), `!again` (the same key or press did nothing 3 or more
+/// times in a row), `!quick-undo` (an Undo within 5 s of the edit it takes back), `!lag` (a key or click took 0.5 s
+/// or more to show, a drag stuttered, the window froze 1 s), `!layout` (a layout problem showed).
 pub fn flags_of(evs: &[Ev]) -> Vec<Vec<&'static str>> {
     let mut out: Vec<Vec<&'static str>> = vec![vec![]; evs.len()];
     for (i, e) in evs.iter().enumerate() {
         if e.k == "error" { out[i].push("error"); }
+        if e.k == "cmd-off" { out[i].push("off"); }
+        if e.k == "looks" { out[i].push("layout"); }
+        let ms = first_ms(&e.d);
+        if (e.k == "lag" && ms >= 500) || e.k == "stutter" || (e.k == "slow" && ms >= 1000) { out[i].push("lag"); }
+        if again_count(&e.d) >= 3 { out[i].push("again"); }
         if e.k == "cmd" {
             let same = evs[..i].iter().rev().take_while(|p| e.t - p.t <= 10_000).filter(|p| p.k == "cmd" && p.d == e.d).count();
             if same >= 2 { out[i].push("retry"); }
@@ -273,7 +448,7 @@ pub fn hash(s: &str) -> String {
 /// The same problem, the same hash: the newest flagged event's kind, what and flag, and the view. "" when nothing
 /// is flagged (a wish, not a problem).
 pub fn fingerprint(evs: &[Ev], flags: &[Vec<&'static str>], view: &str) -> String {
-    for want in ["error", "retry", "quick-undo"] {
+    for want in ["error", "off", "retry", "again", "quick-undo", "lag", "layout"] {
         if let Some(i) = (0..evs.len()).rev().find(|&i| flags[i].contains(&want)) {
             // The first two words only: a status line's numbers and names change from one report to the next.
             let what: String = evs[i].d.split_whitespace().take(2).collect::<Vec<_>>().join(" ");
@@ -281,6 +456,146 @@ pub fn fingerprint(evs: &[Ev], flags: &[Vec<&'static str>], view: &str) -> Strin
         }
     }
     String::new()
+}
+
+/// The first "NNNms" word of a line (a lag's or a freeze's length), 0 when none.
+fn first_ms(d: &str) -> i64 {
+    d.split_whitespace().find_map(|w| w.strip_suffix("ms").and_then(|n| n.parse::<i64>().ok())).unwrap_or(0)
+}
+
+/// N of "nothing changed, N times in a row" (0 when the line doesn't say it).
+fn again_count(d: &str) -> u32 {
+    let Some(i) = d.find("nothing changed, ") else { return 0 };
+    d[i + 17..].split(' ').next().and_then(|n| n.parse().ok()).filter(|_| d[i..].contains(" times in a row")).unwrap_or(0)
+}
+
+fn cut(s: &str, n: usize) -> String { s.chars().take(n).collect() }
+
+// ---------- the glance and the senses' lines ----------
+
+/// What differs between two glances, as "track t2→t3" (a value that came or went shows as "none"); at most `max`,
+/// then "+N more" (trace.ts `changes`).
+pub fn changes(before: &Glance, after: &Glance, max: usize) -> Vec<String> {
+    let show = |v: Option<&String>| match v { Some(v) if !v.is_empty() => cut(v, 48), _ => "none".to_string() };
+    let get = |g: &Glance, k: &str| g.iter().find(|(x, _)| x == k).map(|(_, v)| v.clone());
+    let mut keys: Vec<&String> = before.iter().map(|(k, _)| k).collect();
+    for (k, _) in after { if !keys.contains(&k) { keys.push(k); } }
+    let mut out = vec![];
+    for k in keys {
+        let (a, b) = (show(get(before, k).as_ref()), show(get(after, k).as_ref()));
+        if a != b { out.push(format!("{k} {a}→{b}")); }
+    }
+    if out.len() > max { let n = out.len() - max; out.truncate(max); out.push(format!("+{n} more")); }
+    out
+}
+
+/// Ids as a glance value: "c1,c2,c3 +4", or "" for none.
+pub fn some_ids(ids: &[String]) -> String {
+    if ids.len() > 3 { format!("{} +{}", ids[..3].join(","), ids.len() - 3) } else { ids.join(",") }
+}
+
+/// A track's fader, pan and mute as a glance value: "-3.5dB L20 M" (main.tsx `mixGlance`).
+pub fn mix_word(volume_db: f64, pan: f64, mute: bool) -> String {
+    let p = (pan * 100.0).round() as i64;
+    let side = if p == 0 { "C".to_string() } else if p < 0 { format!("L{}", -p) } else { format!("R{p}") };
+    format!("{}dB {side}{}", (volume_db * 10.0).round() / 10.0, if mute { " M" } else { "" })
+}
+
+/// The tracks' names as one short hash, so a rename shows without the name (main.tsx `trackNames`).
+pub fn names_hash<'a>(names: impl IntoIterator<Item = &'a str>) -> String {
+    let mut h: u32 = 0x811c9dc5;
+    for n in names { for u in n.encode_utf16() { h = (h ^ u as u32).wrapping_mul(0x01000193); } }
+    format!("{h:08x}")
+}
+
+/// A value as the web's lines write it: quoted when empty or with spaces or quotes in it.
+pub fn word(v: &str) -> String {
+    if v.is_empty() || v.chars().any(|c| c.is_whitespace() || c == '"') { serde_json::to_string(v).unwrap_or_default() } else { v.to_string() }
+}
+
+/// A key or click that took `ms` (200 or more) to show anything: "\"keydown cmd-e\" 640ms 580ms-run 60ms-paint Split"
+/// (trace.ts `lag`: on, ms, run, paint, in; GPUI can't tell the wait before the handler, so there is no wait).
+pub fn lag_text(on: &str, ms: i64, run: i64, paint: i64, cause: &str) -> String {
+    let mut s = format!("{} {ms}ms {run}ms-run {paint}ms-paint", word(on));
+    if !cause.is_empty() { s.push(' '); s.push_str(&word(cause)); }
+    s
+}
+
+/// A drag where `n` frames took over 50 ms: "#timeline 8frames 2.1s 120ms-worst".
+pub fn stutter_text(on: &str, n: u32, secs: f64, worst: i64, cause: &str) -> String {
+    let mut s = format!("{} {n}frames {}s {worst}ms-worst", word(on), (secs * 10.0).round() / 10.0);
+    if !cause.is_empty() { s.push(' '); s.push_str(&word(cause)); }
+    s
+}
+
+/// A pop-up as it opened (trace.ts `popup`: role, label, y-press, y-top, h, win, rows, cut, on, items).
+#[derive(Clone, Debug, Default)]
+pub struct Popup {
+    pub role: String,
+    pub label: String,
+    pub at: Option<i64>,
+    pub top: Option<i64>,
+    pub h: Option<i64>,
+    pub win: Option<i64>,
+    pub rows: usize,
+    pub cut: bool,
+    pub on: String,
+    pub items: Vec<String>,
+}
+
+pub fn popup_text(p: &Popup) -> String {
+    let mut out = vec![word(&p.role)];
+    if !p.label.is_empty() { out.push(word(&p.label)); }
+    if let Some(v) = p.at { out.push(format!("{v}y-press")); }
+    if let Some(v) = p.top { out.push(format!("{v}y-top")); }
+    if let Some(v) = p.h { out.push(format!("{v}h")); }
+    if let Some(v) = p.win { out.push(format!("{v}win")); }
+    if p.rows > 0 { out.push(format!("{}rows", p.rows)); }
+    if p.cut { out.push("cut".into()); }
+    if !p.on.is_empty() { out.push(word(&p.on)); }
+    if !p.items.is_empty() {
+        let items: Vec<String> = p.items.iter().take(30).map(|i| cut(i, 32)).collect();
+        out.push(word(&cut(&items.join(" | "), 500)));
+    }
+    out.join(" ")
+}
+
+/// A wheel or swipe over a part of the window: "#browser 240px-wheel with Shift" (trace.ts `scroll`: on, dy, with;
+/// how far the list moved isn't known here).
+pub fn scroll_text(on: &str, dy: i64, with: &str) -> String {
+    let mut s = format!("{} {dy}px-wheel", word(on));
+    if !with.is_empty() { s.push_str(&format!(" with {with}")); }
+    s
+}
+
+/// A part of the window as drawn: its name ("#timeline") and box in window px.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Region { pub name: String, pub x: f32, pub y: f32, pub w: f32, pub h: f32, pub min_w: f32, pub min_h: f32 }
+
+impl Region {
+    pub fn text(&self) -> String { format!("{} {:.0},{:.0} {:.0}x{:.0}", self.name, self.x, self.y, self.w, self.h) }
+    pub fn contains(&self, x: f32, y: f32) -> bool { x >= self.x && x < self.x + self.w && y >= self.y && y < self.y + self.h }
+}
+
+/// The innermost part of the window at a point (the last one drawn there).
+pub fn region_at(regions: &[Region], x: f32, y: f32) -> Option<&Region> { regions.iter().rev().find(|r| r.contains(x, y)) }
+
+/// What looks wrong in the window's parts (browser.ts layoutLines' words): "outside" (past the window's edge),
+/// "squeezed" (given less room than it needs to show anything).
+pub fn layout_problems(win_w: f32, win_h: f32, regions: &[Region]) -> Vec<String> {
+    let mut out = vec![];
+    for r in regions {
+        if r.w <= 0.0 || r.h <= 0.0 { continue; }
+        let over = [(r.x + r.w - win_w, "right"), (r.y + r.h - win_h, "bottom"), (-r.x, "left"), (-r.y, "top")];
+        if let Some((by, edge)) = over.iter().copied().filter(|(by, _)| *by > 1.0).max_by(|a, b| a.0.total_cmp(&b.0)) {
+            out.push(format!("outside {}: past the {edge} edge by {by:.0}px", r.text()));
+        }
+        if r.h < r.min_h || r.w < r.min_w {
+            let (got, want, side) = if r.h < r.min_h { (r.h, r.min_h, "high") } else { (r.w, r.min_w, "wide") };
+            out.push(format!("squeezed {}: {got:.0}px {side} of the {want:.0}px it needs", r.text()));
+        }
+    }
+    out
 }
 
 // ---------- the app's trace ----------
@@ -317,9 +632,32 @@ pub fn log(kind: &str, d: impl Into<String>) {
     if let Ok(mut t) = global().lock() { t.event(now_ms(), kind, d); }
 }
 
+/// Something that happened at `t` (a wheel gesture said when it ended, from when it began).
+pub fn log_at(t: i64, kind: &str, d: impl Into<String>) {
+    if let Ok(mut tr) = global().lock() { tr.event(t, kind, d); }
+}
+
 pub fn status(text: &str) {
     if let Ok(mut t) = global().lock() { t.status(now_ms(), text); }
 }
+
+/// Where the last press went down: when, the window's y, and the part of the window ("#browser"). Kit controls name
+/// their part with it, and a pop-up says where the press that opened it was.
+#[derive(Clone, Debug, Default)]
+pub struct Pointer { pub at: i64, pub x: f32, pub y: f32, pub on: String }
+static POINTER: Mutex<Option<Pointer>> = Mutex::new(None);
+
+pub fn set_pointer(p: Pointer) { if let Ok(mut g) = POINTER.lock() { *g = Some(p); } }
+pub fn pointer() -> Option<Pointer> { POINTER.lock().ok().and_then(|g| g.clone()) }
+
+/// A press on a named control (a kit button, toggle or checkbox): its id, then the part of the window it is in.
+pub fn press(what: &str) {
+    let on = pointer().filter(|p| now_ms() - p.at < 3000).map(|p| p.on).unwrap_or_default();
+    log("press", if on.is_empty() { what.to_string() } else { format!("{what} {on}") });
+}
+
+/// A pop-up opened.
+pub fn popup(p: &Popup) { log("popup", popup_text(p)); }
 
 pub fn flush() {
     if let Ok(mut t) = global().lock() { t.flush(now_ms()); }
@@ -474,5 +812,147 @@ mod tests {
         let v = t.bundle(&Opts { now: T0, build: "0.1.0".into(), state, ..Default::default() });
         for k in ["v", "at", "tz", "build", "env", "state", "flags", "events", "fingerprint"] { assert!(v.get(k).is_some(), "{k}"); }
         assert_eq!(v["env"]["app"], "native");
+    }
+
+    fn g(pairs: &[(&str, &str)]) -> Glance { pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect() }
+
+    #[test]
+    fn changes_say_what_moved() {
+        let a = g(&[("clips", "c1"), ("view", "arrangement"), ("insert", "")]);
+        let b = g(&[("clips", "c2"), ("view", "arrangement"), ("insert", "3.1.1 on t2"), ("slot", "t1/s1")]);
+        assert_eq!(changes(&a, &b, 6), ["clips c1→c2", "insert none→3.1.1 on t2", "slot none→t1/s1"]);
+        assert_eq!(changes(&a, &b, 1), ["clips c1→c2", "+2 more"]);
+        assert!(changes(&a, &a, 6).is_empty());
+    }
+
+    #[test]
+    fn glance_values() {
+        assert_eq!(some_ids(&["a".into(), "b".into()]), "a,b");
+        assert_eq!(some_ids(&["a".into(), "b".into(), "c".into(), "d".into(), "e".into()]), "a,b,c +2");
+        assert_eq!(mix_word(-3.54, -0.2, true), "-3.5dB L20 M");
+        assert_eq!(mix_word(0.0, 0.0, false), "0dB C");
+        assert_eq!(mix_word(1.0, 0.35, false), "1dB R35");
+        assert_ne!(names_hash(["Bass", "Drums"]), names_hash(["Bass", "Drum"]));
+        assert_eq!(names_hash(["Bass"]).len(), 8);
+    }
+
+    #[test]
+    fn a_key_line_says_what_it_did() {
+        let mut t = Trace::memory(T0);
+        let id = t.begin(T0, g(&[("clips", "c1"), ("edits", "4")]), false);
+        t.event(T0 + 5, "cmd", "SelectNextClip");
+        assert_eq!(t.probe_wants(id, T0 + 100), Want::Wait);
+        assert_eq!(t.probe_wants(id, T0 + 400), Want::Finish);
+        t.finish(T0 + 400, g(&[("clips", "c2"), ("edits", "4")]));
+        assert_eq!(t.events()[0].d, "SelectNextClip → clips c1→c2");
+        assert_eq!(t.probe_wants(id, T0 + 500), Want::Gone);
+    }
+
+    #[test]
+    fn what_opened_is_said_and_an_edit_alone_is_not_news() {
+        let mut t = Trace::memory(T0);
+        t.begin(T0, g(&[("edits", "1")]), false);
+        t.event(T0 + 1, "cmd", "Export");
+        t.event(T0 + 2, "sheet", "Export");
+        t.finish(T0 + 400, g(&[("edits", "1")]));
+        assert_eq!(t.events()[0].d, "Export → sheet Export opened");
+        // Said once when the glance says it too.
+        t.begin(T0 + 500, g(&[("sheet", "")]), false);
+        t.event(T0 + 501, "cmd", "Share");
+        t.event(T0 + 502, "sheet", "Share");
+        t.finish(T0 + 900, g(&[("sheet", "Share")]));
+        assert_eq!(t.events()[2].d, "Share → sheet none→Share");
+        // A command that wrote and changed nothing else: no arrow (its edit line says it).
+        t.begin(T0 + 1000, g(&[("edits", "1")]), false);
+        t.event(T0 + 1001, "cmd", "Split");
+        t.event(T0 + 1002, "edit", "Split");
+        t.finish(T0 + 1400, g(&[("edits", "2")]));
+        assert_eq!(t.events()[4].d, "Split");
+    }
+
+    #[test]
+    fn nothing_changed_three_times_is_again() {
+        let mut t = Trace::memory(T0);
+        for i in 0..3 {
+            let at = T0 + i * 1000;
+            t.begin(at, g(&[("clips", "c1")]), false);
+            t.event(at + 1, "key", "cmd-right");
+            t.finish(at + 400, g(&[("clips", "c1")]));
+        }
+        let d: Vec<&str> = t.events().iter().map(|e| e.d.as_str()).collect();
+        assert_eq!(d, ["cmd-right → nothing changed", "cmd-right → nothing changed, 2 times in a row", "cmd-right → nothing changed, 3 times in a row"]);
+        let f = flags_of(t.events());
+        assert!(f[2].contains(&"again") && !f[1].contains(&"again"));
+        let b = t.bundle(&Opts { now: T0 + 5000, ..Default::default() });
+        assert!(b["flags"][0].as_str().unwrap().ends_with("!again"));
+        assert_ne!(b["fingerprint"], "");
+    }
+
+    #[test]
+    fn a_probe_with_no_line_is_dropped_and_typing_leaves_nothing() {
+        let mut t = Trace::memory(T0);
+        let id = t.begin(T0, g(&[]), false);
+        assert_eq!(t.probe_wants(id, T0 + 500), Want::Wait);
+        assert_eq!(t.probe_wants(id, T0 + 4000), Want::Gone, "a key that logged nothing (typing) is let go");
+        let id = t.begin(T0, g(&[]), true);
+        assert!(!t.probe_took());
+        assert_eq!(t.probe_wants(id, T0 + 61_000), Want::Gone);
+        assert!(t.events().is_empty());
+        // A drag's edit a while after its press is still its line.
+        let id = t.begin(T0, g(&[("at", "t1 1.1.1")]), true);
+        t.event(T0 + 20_000, "edit", "Move Clips");
+        assert!(t.probe_took());
+        assert_eq!(t.probe_wants(id, T0 + 20_400), Want::Finish);
+        t.finish(T0 + 20_400, g(&[("at", "t2 3.1.1")]));
+        assert_eq!(t.events()[0].d, "Move Clips → at t1 1.1.1→t2 3.1.1");
+    }
+
+    #[test]
+    fn the_next_key_ends_the_one_before() {
+        let mut t = Trace::memory(T0);
+        t.begin(T0, g(&[("view", "arrangement")]), false);
+        t.event(T0 + 1, "cmd", "ToggleSessionView");
+        t.begin(T0 + 100, g(&[("view", "session")]), false);
+        assert_eq!(t.events()[0].d, "ToggleSessionView → view arrangement→session");
+    }
+
+    #[test]
+    fn senses_lines_have_the_webs_shapes_and_flags() {
+        assert_eq!(lag_text("keydown cmd-e", 640, 580, 60, "Split"), "\"keydown cmd-e\" 640ms 580ms-run 60ms-paint Split");
+        assert_eq!(stutter_text("#timeline", 8, 2.14, 120, ""), "#timeline 8frames 2.1s 120ms-worst");
+        assert_eq!(scroll_text("#browser", 240, "Shift"), "#browser 240px-wheel with Shift");
+        let p = Popup { role: "menu".into(), at: Some(140), top: Some(160), h: Some(220), win: Some(945), rows: 2, cut: true, on: "#toolbar".into(), items: vec!["1/4".into(), "1/8 Triplet".into()], ..Default::default() };
+        assert_eq!(popup_text(&p), "menu 140y-press 160y-top 220h 945win 2rows cut #toolbar \"1/4 | 1/8 Triplet\"");
+        let mut t = Trace::memory(T0);
+        t.event(T0, "lag", lag_text("click #timeline", 300, 280, 20, ""));
+        t.event(T0, "lag", lag_text("click #timeline", 700, 680, 20, ""));
+        t.event(T0, "slow", "1200ms");
+        t.event(T0, "stutter", stutter_text("#timeline", 4, 1.0, 90, ""));
+        t.event(T0, "cmd-off", "Split");
+        let f = flags_of(t.events());
+        assert!(f[0].is_empty());
+        assert_eq!(f[1], ["lag"]);
+        assert_eq!(f[2], ["lag"]);
+        assert_eq!(f[3], ["lag"]);
+        assert_eq!(f[4], ["off"]);
+    }
+
+    #[test]
+    fn layout_problems_show_once_when_due() {
+        let r = |n: &str, x: f32, y: f32, w: f32, h: f32| Region { name: n.into(), x, y, w, h, min_w: 0.0, min_h: 0.0 };
+        let mut tl = r("#timeline", 280.0, 52.0, 600.0, 30.0);
+        tl.min_h = 96.0;
+        let regions = vec![r("#toolbar", 0.0, 0.0, 1200.0, 52.0), tl, r("#sheet", 360.0, 64.0, 480.0, 900.0)];
+        let p = layout_problems(1200.0, 800.0, &regions);
+        assert_eq!(p, ["squeezed #timeline 280,52 600x30: 30px high of the 96px it needs", "outside #sheet 360,64 480x900: past the bottom edge by 164px"]);
+        assert_eq!(region_at(&regions, 400.0, 100.0).map(|r| r.name.as_str()), Some("#sheet"));
+        assert_eq!(region_at(&regions, 10.0, 10.0).map(|r| r.name.as_str()), Some("#toolbar"));
+        let mut t = Trace::memory(T0);
+        assert!(t.looks_due(T0, false) && !t.looks_due(T0, true));
+        t.looks(T0, &p);
+        assert!(!t.looks_due(T0 + 1000, false));
+        t.looks(T0 + 5000, &p);
+        assert_eq!(t.events().len(), 2, "each problem once");
+        assert_eq!(flags_of(t.events())[0], ["layout"]);
     }
 }

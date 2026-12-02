@@ -93,6 +93,15 @@ impl RenderOnce for Menu {
         let id = self.id.clone();
         let min_w = self.min_w;
         let size = self.size;
+        // The feedback trace's pop-up line, once each time it opens (where it went, whether it fits, its rows).
+        let traced = (!self.nested).then(|| {
+            let once = window.use_keyed_state(ElementId::NamedChild(std::sync::Arc::new(self.id.clone()), "traced".into()), cx, |_, _| Rc::new(Cell::new(false))).read(cx).clone();
+            let items: Vec<String> = self.items.iter().filter_map(|it| match it {
+                MenuItem::Item { label, .. } | MenuItem::Sub { label, .. } => Some(label.to_string()),
+                _ => None,
+            }).collect();
+            canvas(move |b, window, _| if !once.replace(true) { trace_popup(b, items, window) }, |_, _, _, _| {}).absolute().top_0().left_0().size_full()
+        });
         div()
             .id(self.id)
             .role(gpui::Role::Menu)
@@ -107,6 +116,7 @@ impl RenderOnce for Menu {
             .shadow(theme::shadow_pop())
             .text_size(px(self.size))
             .text_color(theme::c(theme::FG))
+            .children(traced)
             .when_some(close.clone().filter(|_| !self.nested), |d, f| {
                 let area = area.clone();
                 d.on_mouse_down_out(move |ev, w, cx| if !area.get().is_some_and(|b| b.contains(&ev.position)) { f(w, cx) })
@@ -208,6 +218,27 @@ impl RenderOnce for Menu {
     }
 }
 
+/// A menu that opened, for the feedback trace: where the press that opened it was, its top and height, the window's
+/// height, its rows and whether it reaches past the window's edge.
+fn trace_popup(b: Bounds<Pixels>, items: Vec<String>, window: &Window) {
+    use editor_core::trace;
+    let vp = window.viewport_size();
+    let (top, h, left, w) = (f32::from(b.origin.y), f32::from(b.size.height), f32::from(b.origin.x), f32::from(b.size.width));
+    let press = trace::pointer().filter(|p| trace::now_ms() - p.at < 1500);
+    trace::popup(&trace::Popup {
+        role: "menu".into(),
+        at: press.as_ref().map(|p| p.y.round() as i64),
+        top: Some(top.round() as i64),
+        h: Some(h.round() as i64),
+        win: Some(f32::from(vp.height).round() as i64),
+        rows: items.len(),
+        cut: top < -1.0 || left < -1.0 || top + h > f32::from(vp.height) + 1.0 || left + w > f32::from(vp.width) + 1.0,
+        on: press.map(|p| p.on).unwrap_or_default(),
+        items,
+        ..Default::default()
+    });
+}
+
 /// The Mac shell's context menu (macshell `mac::popup`): the menu as `spec` lines, where to show it in the window
 /// (points from its top left), and `done` with the picked item's number. False when it couldn't show.
 pub struct NativePopup(pub Rc<dyn Fn(&str, f64, f64, Box<dyn FnOnce(Option<usize>)>) -> bool>);
@@ -222,7 +253,14 @@ pub fn pop(items: Vec<MenuItem>, at: Point<Pixels>, window: &mut Window, cx: &mu
     let Some(hook) = cx.try_global::<NativePopup>().map(|h| h.0.clone()) else { return };
     let mut spec = String::new();
     let mut acts = Vec::new();
+    let rows: Vec<String> = items.iter().filter_map(|it| match it {
+        MenuItem::Item { label, .. } | MenuItem::Sub { label, .. } => Some(label.to_string()),
+        _ => None,
+    }).collect();
     flatten(items, &mut spec, &mut acts);
+    // The system's menu fits itself: the trace says only where it was asked for and its rows.
+    let on = editor_core::trace::pointer().filter(|p| editor_core::trace::now_ms() - p.at < 1500).map(|p| p.on).unwrap_or_default();
+    editor_core::trace::popup(&editor_core::trace::Popup { role: "menu".into(), at: Some(f32::from(at.y).round() as i64), rows: rows.len(), on, items: rows, ..Default::default() });
     let (tx, rx) = tokio::sync::oneshot::channel();
     if !hook(&spec, f32::from(at.x) as f64, f32::from(at.y) as f64, Box::new(move |p| { let _ = tx.send(p); })) { return; }
     let handle = window.window_handle();

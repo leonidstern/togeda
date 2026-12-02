@@ -21,7 +21,7 @@ impl Checkbox {
     pub fn info(mut self, w: impl Into<SharedString>) -> Self { self.info = Some(w.into()); self }
     pub fn on_toggle(mut self, f: impl Fn(bool, &mut Window, &mut App) + 'static) -> Self {
         let id = self.id.to_string();
-        self.on_toggle = Some(Rc::new(move |on, w, cx| { editor_core::trace::log("press", format!("{id} {}", if on { "on" } else { "off" })); f(on, w, cx) })); self
+        self.on_toggle = Some(Rc::new(move |on, w, cx| { editor_core::trace::press(&format!("{id} {}", if on { "on" } else { "off" })); f(on, w, cx) })); self
     }
 }
 
