@@ -26,6 +26,8 @@ jobs:
       - name: Machine
         run: |
           { sysctl -n machdep.cpu.brand_string; sysctl -n hw.memsize; sw_vers; } | tee machine.txt
+      - name: Metal toolchain (GPUI's shaders)
+        run: xcrun -sdk macosx metal --version >/dev/null 2>&1 || xcodebuild -downloadComponent MetalToolchain
       - name: Fixture
         run: cargo run --release -p gpui-timeline --bin mkproject -- "$RUNNER_TEMP/big" --big 100x50 | tail -1 | tee big-path.txt
       - name: Open
@@ -33,8 +35,6 @@ jobs:
         run: |
           cargo build --release --bin bench
           ../../target/release/bench "$(cat ../../big-path.txt)" 10 2>&1 | tee ../../open-native.txt
-      - name: Metal toolchain (GPUI's shaders)
-        run: xcrun -sdk macosx metal --version >/dev/null 2>&1 || xcodebuild -downloadComponent MetalToolchain
       - name: GPUI timeline
         # Needs a window and a GPU: under the hidden CI user there may be no window server, so each run gets 90 s
         # and the step never fails the job (the open numbers above still upload). "no frames" in timeline.txt says so.

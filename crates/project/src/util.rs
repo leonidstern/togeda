@@ -100,8 +100,9 @@ pub fn b64_encode(b: &[u8]) -> String {
 pub fn b64_decode(s: &str) -> Option<Vec<u8>> {
     let mut out = vec![];
     let (mut acc, mut bits) = (0u32, 0);
-    for c in s.bytes().filter(|c| !c.is_ascii_whitespace() && *c != b'=') {
-        let v = match c { b'A'..=b'Z' => c - b'A', b'a'..=b'z' => c - b'a' + 26, b'0'..=b'9' => c - b'0' + 52, b'+' => 62, b'/' => 63, _ => return None } as u32;
+    // Stops at the first '=' (padding ends the data), as the CLI's own decoder did.
+    for c in s.bytes().filter(|c| !c.is_ascii_whitespace()) {
+        let v = match c { b'A'..=b'Z' => c - b'A', b'a'..=b'z' => c - b'a' + 26, b'0'..=b'9' => c - b'0' + 52, b'+' => 62, b'/' => 63, b'=' => break, _ => return None } as u32;
         acc = acc << 6 | v; bits += 6;
         if bits >= 8 { bits -= 8; out.push((acc >> bits) as u8); acc &= (1 << bits) - 1; }
     }
