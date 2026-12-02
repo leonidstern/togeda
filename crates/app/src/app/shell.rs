@@ -703,7 +703,7 @@ impl Shell {
                         let file = out.file_name().map_or(name.clone(), |n| n.to_string_lossy().to_string());
                         shown(file, size, Some(format!("file:{}", out.display())), cx);
                     }
-                    Err(e) => status.update(cx, |s, cx| s.set(Status::Failed(if e == "cancelled" { "Export canceled. Nothing was kept.".into() } else { format!("Couldn't make the video: {e}") }), cx)),
+                    Err(e) => status.update(cx, |s, cx| s.set(Status::Failed(if e.starts_with("cancel") { "Export canceled. Nothing was kept.".into() } else { format!("Couldn't make the video: {e}") }), cx)),
                 }
             });
         }).detach();
