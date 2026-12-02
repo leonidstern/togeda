@@ -330,3 +330,104 @@ fn a_rack_copies_with_its_plug_ins_and_a_new_id() {
     assert_eq!(keys(&ed, KICK), ["9@lim"]);
     assert_eq!(track(&ed, VOX).fx.len(), 7);
 }
+
+// ---------- merges (web/scripts/fx-merge-test.mjs) ----------
+
+fn sync(a: &mut Editor, b: &mut Editor) {
+    a.import(&b.export_snapshot()).unwrap();
+    b.import(&a.export_snapshot()).unwrap();
+}
+fn slot(ed: &Editor, key: &str) -> Option<togeda_project::types::FxSlot> { track(ed, VOX).fx.into_iter().find(|s| s.key == key) }
+
+#[test]
+fn two_people_turning_different_knobs_keep_both() {
+    let (mut a, mut b) = (open(1), open(2));
+    a.set_fx_param(VOX, "51lim", "gain", 0.25, true);
+    b.set_fx_param(VOX, "51lim", "freq", 0.75, true);
+    sync(&mut a, &mut b);
+    for e in [&a, &b] {
+        let s = slot(e, "51lim").unwrap();
+        assert_eq!((s.params.get("gain"), s.params.get("freq")), (Some(&0.25), Some(&0.75)));
+    }
+}
+
+#[test]
+fn two_settings_blobs_leave_one_hash_on_both_sides() {
+    let (mut a, mut b) = (open(1), open(2));
+    let (h1, h2) = ("a".repeat(64), "b".repeat(64));
+    let plugin = slot(&a, "51lim").unwrap().plugin;
+    // An inline state first: the first hash replaces it (no blob left beside a hash).
+    assert!(a.set_fx_state(VOX, "51lim", &plugin, Some(&h1), &serde_json::Value::Null, &Default::default()));
+    assert!(b.set_fx_state(VOX, "51lim", &plugin, Some(&h2), &serde_json::Value::Null, &Default::default()));
+    sync(&mut a, &mut b);
+    let (sa, sb) = (slot(&a, "51lim").unwrap(), slot(&b, "51lim").unwrap());
+    assert_eq!(sa.state_hash, sb.state_hash, "both sides agree");
+    assert!(sa.state_hash == Some(h1.clone()) || sa.state_hash == Some(h2.clone()), "one of the two wins: {:?}", sa.state_hash);
+    assert!(sa.state.is_none() && sb.state.is_none());
+}
+
+#[test]
+fn a_hash_that_is_not_one_is_ignored_and_a_hash_replaces_an_inline_state() {
+    let mut ed = open(1);
+    let plugin = slot(&ed, "51lim").unwrap().plugin;
+    ed.set_fx_state(VOX, "51lim", &plugin, Some(&"c".repeat(64)), &serde_json::Value::Null, &Default::default());
+    // Garbage written under `sh` (a collaborator's malformed update) reads as no hash.
+    let d = ed.doc.get_tree("structure").get_meta(loro::TreeID::try_from(VOX).unwrap()).unwrap();
+    let m = match d.get("fx:51lim") { Some(loro::ValueOrContainer::Container(loro::Container::Map(m))) => m, _ => panic!("slot map") };
+    m.insert("sh", "not-a-hash").unwrap();
+    ed.doc.commit();
+    assert_eq!(slot(&ed, "51lim").unwrap().state_hash, None);
+    // An inline save (a kit's state) is kept next to no hash: set_kit clears `sh`.
+    assert!(ed.set_kit(VOX, "51lim", "{\"zones\":[]}", true));
+    let s = slot(&ed, "51lim").unwrap();
+    assert_eq!((s.state.as_deref(), s.state_hash), (Some("{\"zones\":[]}"), None));
+}
+
+#[test]
+fn a_slot_one_person_removed_stays_removed_when_the_other_edits_it() {
+    let (mut a, mut b) = (open(1), open(2));
+    a.remove_units(VOX, &["51comp".to_string()]);
+    b.set_fx_bypass(VOX, "51comp", true);
+    b.set_fx_param(VOX, "51comp", "ratio", 0.5, true);
+    sync(&mut a, &mut b);
+    for e in [&a, &b] {
+        assert!(slot(e, "51comp").is_none(), "gone on both");
+        assert_eq!(keys(e, VOX), ["51eq", "51lim"]);
+    }
+}
+
+#[test]
+fn an_older_one_value_chain_moves_to_slot_maps_on_the_first_edit() {
+    let mut ed = open(1);
+    let tree = ed.doc.get_tree("structure");
+    let id = tree.create(None).unwrap();
+    let d = tree.get_meta(id).unwrap();
+    for (k, v) in [("kind", "audio"), ("name", "Old")] { d.insert(k, v).unwrap(); }
+    let legacy = serde_json::json!([
+        { "key": "o1", "plugin": "AU:a", "name": "A", "vendor": "V", "format": "AU", "bypass": true, "state": "AAAA", "by": "u0" },
+        { "key": "o2", "plugin": "AU:b", "name": "B", "vendor": "V", "format": "AU", "bypass": false, "state": null, "by": "u0" },
+    ]);
+    d.insert("fx", togeda_project::edit::lv(&legacy)).unwrap();
+    ed.doc.commit();
+    let t = id.to_string();
+    // Read as it is: names and bypass.
+    let s = track(&ed, &t);
+    assert_eq!(s.fx.iter().map(|x| (x.key.as_str(), x.bypass)).collect::<Vec<_>>(), [("o1", true), ("o2", false)]);
+    // The first edit moves them to slot maps, keeping bypass and state, and adds the new one after them.
+    assert!(ed.add_fx(&t, &plug("n", false), true));
+    let s = track(&ed, &t);
+    assert_eq!(s.fx.iter().map(|x| x.key.as_str()).collect::<Vec<_>>(), ["o1", "o2", "n"]);
+    assert!(s.fx[0].bypass && s.fx[0].state.as_deref() == Some("AAAA") && !s.fx[1].bypass);
+    let d = ed.doc.get_tree("structure").get_meta(id).unwrap();
+    assert!(d.get("fx").is_none() || matches!(togeda_project::edit::getv(&d, "fx"), Some(loro::LoroValue::Null)), "no `fx` list is left");
+    for k in ["fx:o1", "fx:o2", "fx:n"] { assert!(d.get(k).is_some(), "{k} is a slot map now"); }
+}
+
+#[test]
+fn settings_too_big_for_one_message_are_refused_and_the_old_ones_stay() {
+    let mut ed = open(1);
+    assert!(ed.set_kit(VOX, "51lim", "small", true));
+    let big = "x".repeat(togeda_project::edit::kit::MAX_FX_STATE + 1);
+    assert!(!ed.set_kit(VOX, "51lim", &big, true));
+    assert_eq!(slot(&ed, "51lim").unwrap().state.as_deref(), Some("small"));
+}

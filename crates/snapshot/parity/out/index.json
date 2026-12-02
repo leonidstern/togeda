@@ -8,7 +8,7 @@
   "gaps": []
  },
  "midi-notes": {
-  "bytes": 476,
+  "bytes": 436,
   "gaps": []
  },
  "tempo-map": {
@@ -21,6 +21,10 @@
  },
  "groups-vca-solo": {
   "bytes": 672,
+  "gaps": []
+ },
+ "main-minus-6": {
+  "bytes": 340,
   "gaps": []
  },
  "takes-comp": {

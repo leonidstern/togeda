@@ -1,5 +1,10 @@
-//! The writer makes exactly native/tests/engine/snapshot_v1.bin (the song web/scripts/snapshot-test.mjs writes).
+//! The writer makes exactly native/tests/engine/snapshot_v1.bin, which the C++ reader's snapshot_test.cpp reads back
+//! field by field. To change the layout (a new field or record): change the song below, run
+//! `TOGEDA_WRITE_FIXTURE=1 cargo test -p togeda-snapshot --test fixture` to rewrite the file, and extend
+//! snapshot_test.cpp (and native/rt/snapshot_io.cpp) to match. (This replaces web/scripts/snapshot-test.mjs --write.)
 use togeda_snapshot::SnapshotWriter;
+
+const FILE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../native/tests/engine/snapshot_v1.bin");
 
 #[test]
 fn writer_matches_the_engine_fixture() {
@@ -20,6 +25,12 @@ fn writer_matches_the_engine_fixture() {
     assert_eq!(e, 0);
     w.clip(0, 48000.0, 96000.0, 4, 120.0, -1, 0.5, 480, 960, 2.0, -0.5, 7.0, e, 3, 5, 77.0);
     w.clip(1, 0.0, 2f64.powi(33), 0, 0.0, 1, 1.0, 0, 0, 0.25, 0.0, 1.0, -1, 0, -1, 0.0);
-    let want = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/../../native/tests/engine/snapshot_v1.bin")).unwrap();
+    // A note an instrument plays (track 1) and a controller change for it (a CC 1 on track 0).
+    w.note(1, 24000.0, 4800.0, 0.0125, 0.5, 60, 100, true);
+    w.ctrl(0, 12000.0, 0xB0, 1, 64);
+    if std::env::var_os("TOGEDA_WRITE_FIXTURE").is_some() {
+        std::fs::write(FILE, w.bytes()).unwrap();
+    }
+    let want = std::fs::read(FILE).unwrap();
     assert_eq!(w.bytes(), &want[..]);
 }

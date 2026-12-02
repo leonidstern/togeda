@@ -139,7 +139,7 @@ pub fn follow(doc: &Entity<Doc>, live: impl Fn(&App) -> Option<Arc<Live>> + 'sta
             let Some(entity) = doc.upgrade() else { return };
             // The window may have moved to another project (a clean copy) while it asked: ask again for that one.
             if cx.update(|cx| entity.read(cx).edit.project_id() != Some(project.as_str())) { due = Some(Instant::now()); continue; }
-            let joined = cx.update(|cx| join(&entity, rooms, &live, cx));
+            let joined = cx.update(|cx| join(&entity, rooms, &live.handle, Arc::new(sync::WsTransport), cx));
             drop(entity);
             let end = run(doc.clone(), project, joined, cx, &say, &presence).await;
             // A later Put Online (or Stop Sharing and Put Online again) is another stay: look again.
@@ -160,26 +160,27 @@ struct Joined {
     handle: tokio::runtime::Handle,
 }
 
-/// Starts the clients on the app connection's runtime with the docs the window holds.
-fn join(doc: &Entity<Doc>, rooms: Rooms, live: &Live, cx: &App) -> Joined {
+/// Starts the clients on the app connection's runtime (`handle`) with the docs the window holds, over `transport`
+/// (the sockets; tests give a fake relay).
+fn join(doc: &Entity<Doc>, rooms: Rooms, handle: &tokio::runtime::Handle, transport: Arc<dyn sync::Transport>, cx: &App) -> Joined {
     let d = doc.read(cx);
     let (song_doc, notes_doc) = (d.edit.ed.doc.clone(), d.edit.ed.comments.clone());
     let Rooms { mut song, mut comments } = rooms;
     let (dir, id) = (editor_core::session::default_data_dir(), d.edit.project_id().unwrap_or_default().to_string());
     song.adopted_peers = share::own_peers_in(&song_doc, &dir, &id);
-    let _in = live.handle.enter();
-    let song = RelayClient::spawn(song_doc, song, Arc::new(sync::WsTransport));
+    let _in = handle.enter();
+    let song = RelayClient::spawn(song_doc, song, transport.clone());
     let comments = notes_doc.map(|n| {
         comments.adopted_peers = share::own_peers_in(&n, &dir, &format!("{id}-comments"));
         // The comments room has no presence: it goes by who is in the project's room (web `alone: () => sync.alone()`).
         let project = song.clone();
         comments.alone = Some(Arc::new(move || project.alone()));
-        RelayClient::spawn(n, comments, Arc::new(sync::WsTransport))
+        RelayClient::spawn(n, comments, transport.clone())
     });
     let (tx, events) = mpsc::channel();
     for (is_song, c) in std::iter::once((true, &song)).chain(comments.iter().map(|c| (false, c))) {
         let (tx, mut ev) = (tx.clone(), c.subscribe());
-        live.handle.spawn(async move {
+        handle.spawn(async move {
             loop {
                 let e = match ev.recv().await {
                     Ok(e) => e,
@@ -191,7 +192,7 @@ fn join(doc: &Entity<Doc>, rooms: Rooms, live: &Live, cx: &App) -> Joined {
             }
         });
     }
-    Joined { song, comments, events, handle: live.handle.clone() }
+    Joined { song, comments, events, handle: handle.clone() }
 }
 
 /// Keeps the doc in step with the rooms until the window's doc is gone, then leaves them.
@@ -294,5 +295,122 @@ mod tests {
         assert_eq!(after(&End::Moved), Some(false), "Stop Sharing then Put Online again: look at once");
         assert_eq!(after(&End::Slept), Some(true), "behind for long: wait for the front");
         assert_eq!(after(&End::Gone), None);
+    }
+}
+
+#[cfg(test)]
+mod room_tests {
+    use super::*;
+    use gpui::{AppContext as _, TestAppContext};
+    use sync::fake::FakeRelay;
+    use sync::{Credentials, DocKind, RelayOptions, Transport};
+
+    const PROJECT: &str = "11111111-1111-4111-8111-111111111111";
+
+    fn rooms(user: &str) -> Rooms {
+        let opts = |kind: DocKind| {
+            let mut o = RelayOptions::new(PROJECT, "ws://fake/v1", Credentials::dev(user));
+            o.doc = kind;
+            o.jitter = false;
+            if kind == DocKind::Project { o.presence = serde_json::json!({ "user": user }); }
+            o
+        };
+        Rooms { song: opts(DocKind::Project), comments: opts(DocKind::Comments) }
+    }
+
+    /// Two windows of one online project on one fake relay (a room each for the project and its comments):
+    /// what Anna does shows in Ben's `Doc` (the song re-read, the chat with her name), Ben's status line names
+    /// her, and the window leaves its rooms when its project gets another id (Stop Sharing).
+    #[gpui::test]
+    async fn two_windows_see_each_others_edits_comments_and_presence(cx: &mut TestAppContext) {
+        two_windows(cx, false).await;
+    }
+
+    /// The same, and with Ben in the room Anna's comment is not held for a lone writer's 2 s batch (SYNC-8).
+    #[gpui::test]
+    async fn a_comment_reaches_a_present_collaborator_at_once(cx: &mut TestAppContext) {
+        two_windows(cx, true).await;
+    }
+
+    async fn two_windows(cx: &mut TestAppContext, prompt: bool) {
+        cx.executor().allow_parking();
+        let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let file = editor_core::fixture::make_project(dir.path(), "Room").unwrap().togeda;
+        let copy = dir.path().join("ben.togeda");
+        std::fs::copy(&file, &copy).unwrap();
+        let (song_room, notes_room) = (FakeRelay::new(), FakeRelay::new());
+        // Both start from one history, as two Macs that downloaded the same project; each has its own peers.
+        let open = |cx: &mut TestAppContext, path: &std::path::Path, user: &str, peers: (u64, u64)| {
+            let mut d = crate::panels::Doc::open(path, user).unwrap();
+            d.edit.set_project_id(PROJECT.into());
+            d.edit.ed.doc.set_peer_id(peers.0).unwrap();
+            let notes = loro::LoroDoc::new();
+            notes.set_peer_id(peers.1).unwrap();
+            d.edit.ed.comments = Some(notes);
+            cx.new(|_| d)
+        };
+        let anna = open(cx, &file, "u-anna", (101, 102));
+        let ben = open(cx, &copy, "u-ben", (201, 202));
+        let said: Arc<Mutex<Vec<String>>> = Arc::default();
+        let handle = rt.handle().clone();
+        for (who, user) in [(&anna, "u-anna"), (&ben, "u-ben")] {
+            let transport = Arc::new(Split { song: song_room.clone(), notes: notes_room.clone() });
+            let joined = cx.update(|cx| join(who, rooms(user), &handle, transport, cx));
+            let (weak, log) = (who.downgrade(), if user == "u-ben" { Some(said.clone()) } else { None });
+            cx.spawn(async move |mut cx| {
+                let say = move |_: &App, line: String| { if let Some(l) = &log { l.lock().unwrap().push(line); } };
+                let presence = Presence { mine: Box::new(|_| None), crowd: Box::new(|_, _| ()) };
+                run(weak, PROJECT.into(), joined, &mut cx, &say, &presence).await;
+            }).detach();
+        }
+        // Drives the fake clock for the windows' 40 ms rounds and gives the relay's real threads time.
+        let settle = |cx: &mut TestAppContext, what: &str, done: &dyn Fn(&mut TestAppContext) -> bool| {
+            for _ in 0..1500 {
+                if done(cx) { return; }
+                cx.executor().advance_clock(Duration::from_millis(50));
+                cx.run_until_parked();
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            panic!("timed out waiting for {what}");
+        };
+
+        // Both are in both rooms (alone, a window batches its edits for 2 s).
+        settle(cx, "both windows in both rooms", &|_| song_room.joins() == 2 && notes_room.joins() == 2);
+        settle(cx, "Ben's status line to name Anna", &|_| said.lock().unwrap().iter().any(|l| l.contains("with u-anna")));
+
+        // Anna cuts a clip in two and writes a comment.
+        let before = ben.read_with(cx, |d, _| d.song.clips.len());
+        let first = anna.read_with(cx, |d, _| d.song.clips[0].id.clone());
+        anna.update(cx, |d, cx| { d.with_edit(cx, |e| e.split(std::slice::from_ref(&first), 8.0)); });
+        let anna_clips = anna.read_with(cx, |d, _| d.song.clips.len());
+        assert_eq!(anna_clips, before + 1, "the split made a clip");
+        anna.update(cx, |d, _| { d.edit.ed.add_comment(&serde_json::json!({ "k": "song" }), "Louder bass?", &[], None); });
+        let started = Instant::now();
+        settle(cx, "Ben's song to show Anna's clip", &|cx| ben.read_with(cx, |d, _| d.song.clips.len()) == anna_clips);
+        settle(cx, "Ben's chat to show Anna's comment", &|cx| ben.read_with(cx, |d, _| d.chat_threads().iter().any(|t| t.author == "u-anna" && t.body == "Louder bass?")));
+        if prompt { assert!(started.elapsed() < Duration::from_secs(2), "the comment took {:?}", started.elapsed()); }
+
+        // The other direction, and Ben's status line named Anna.
+        let ben_first = ben.read_with(cx, |d, _| d.song.clips.iter().find(|c| !c.name.is_empty()).unwrap().id.clone());
+        ben.update(cx, |d, cx| { d.with_edit(cx, |e| e.split(std::slice::from_ref(&ben_first), 4.0)); });
+        let want = anna_clips + 1;
+        settle(cx, "Anna's song to show Ben's clip", &|cx| anna.read_with(cx, |d, _| d.song.clips.len()) >= want);
+
+        // Stop Sharing gives the project another id: the window leaves its rooms.
+        let joins = (song_room.joins(), notes_room.joins());
+        anna.update(cx, |d, _| d.edit.set_project_id("22222222-2222-4222-8222-222222222222".into()));
+        for _ in 0..10 { cx.executor().advance_clock(Duration::from_millis(50)); cx.run_until_parked(); std::thread::sleep(Duration::from_millis(5)); }
+        assert_eq!((song_room.joins(), notes_room.joins()), joins, "leaving joins nothing again");
+        rt.shutdown_background();
+    }
+
+    /// The project's room and its comments' room are two relays; the client picks by the room's kind.
+    struct Split { song: FakeRelay, notes: FakeRelay }
+    #[async_trait::async_trait]
+    impl Transport for Split {
+        async fn connect(&self, req: &sync::ConnectRequest) -> sync::Result<Box<dyn sync::Connection>> {
+            if req.url.contains("doc=comments") { self.notes.connect(req).await } else { self.song.connect(req).await }
+        }
     }
 }
