@@ -194,6 +194,8 @@ pub(super) struct Timeline {
     pub(super) clipboard: crate::ranges::Clipboard,
     /// Where Play starts while stopped: the selected time or the insert line, until the playhead is moved by hand.
     pub(super) play_from: Option<f64>,
+    /// Lets go of a held Space when the keyboard leaves the timeline (its key-up goes elsewhere).
+    pub(super) blur_sub: Option<gpui::Subscription>,
     /// The open right-click menu (timeline_menu.rs).
     pub(super) ctx_menu: Option<timeline_menu::CtxMenu>,
     /// The clip under the pointer (its fade handles show).
@@ -1465,6 +1467,10 @@ impl Render for Timeline {
         if self.doc.as_ref().is_some_and(|d| d.read(cx).hidden != self.hidden_mine) { self.relayout(cx); }
         self.check_follow_scroll();
         self.keep_view(cx); // per project, for the next open
+        if self.blur_sub.is_none() {
+            let focus = self.focus.clone();
+            self.blur_sub = Some(cx.on_blur(&focus, window, |t, _, cx| { if t.tb.nav.space.take().is_some() { cx.notify(); } }));
+        }
         self.watch_selection(cx);
         // A name field over the timeline (section, track, Plan, tempo) took the keyboard and is gone: the keys come
         // back here, so Cmd+Z right after naming a section undoes, as in the old page.
@@ -1829,8 +1835,6 @@ impl Render for Timeline {
                             // A click on the ruler moves the playhead (the app plays on from there while playing).
                             let (ox, oy, _, _) = this.area.get();
                             let (x, y) = (f32::from(ev.position.x) - ox, f32::from(ev.position.y) - oy);
-                            // Space readies the hand only with the keyboard here: one held while it went elsewhere let go there.
-                            if !this.focus.is_focused(window) { this.tb.nav.space = None; }
                             if this.hand_ready(&ev.modifiers) {
                                 // The hand: Space held (or Cmd+Option) and a drag grabs the view.
                                 this.grab_down(x, y);
