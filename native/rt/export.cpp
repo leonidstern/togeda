@@ -1,4 +1,5 @@
 #include "daw/export.h"
+#include "daw/simd.h"
 #if defined(__aarch64__)
 #include <arm_neon.h>
 #elif defined(__SSE__)
@@ -580,44 +581,55 @@ int wavHeader(uint8_t* out, int channels, int rate, SampleFormat fmt, int64_t fr
     return int(p - out);
 }
 
+// In runs of up to 256 frames: the samples after gain (a NaN as 0), the peak, then each format in a pass of its own,
+// so the compiler or NEON (simd.h) does several samples a step. The same bytes and counts as one sample at a time.
 std::size_t encode(const float* l, const float* r, int channels, int frames, SampleFormat fmt,
                    float gain, uint8_t* out, EncodeStats& stats) {
+    constexpr int kRun = 256;
+    float v[2 * kRun];
+    int32_t q[2 * kRun];
     uint8_t* p = out;
-    for (int i = 0; i < frames; ++i) {
-        for (int ch = 0; ch < channels; ++ch) {
-            float v = (ch == 0 ? l[i] : r[i]) * gain;
-            if (std::isnan(v)) v = 0.0f;
-            stats.peak = std::max(stats.peak, std::fabs(v));
-            if (fmt == SampleFormat::Float32) {
-                if (std::fabs(v) > 1.0f) ++stats.overs;
-                std::memcpy(p, &v, 4);
-                p += 4;
-                continue;
+    for (int at = 0; at < frames; at += kRun) {
+        const int n = std::min(kRun, frames - at), m = n * channels;
+        if (channels == 1) {
+            for (int i = 0; i < n; ++i) v[i] = l[at + i] * gain;
+        } else {
+            for (int i = 0; i < n; ++i) {
+                v[2 * i] = l[at + i] * gain;
+                v[2 * i + 1] = r[at + i] * gain;
             }
-            if (fmt == SampleFormat::Int16) {
-                // TPDF: the sum of two uniform values in [-0.5, 0.5) LSB.
-                auto uni = [&] {
-                    uint32_t& x = stats.noise;
-                    x ^= x << 13, x ^= x >> 17, x ^= x << 5;
-                    return double(x) / 4294967296.0 - 0.5;
-                };
-                double s = std::nearbyint(double(v) * 32768.0 + uni() + uni());
+        }
+        for (int k = 0; k < m; ++k) v[k] = std::isnan(v[k]) ? 0.0f : v[k];
+        stats.peak = simd::maxAbs(stats.peak, v, std::size_t(m));
+        if (fmt == SampleFormat::Float32) {
+            for (int k = 0; k < m; ++k) stats.overs += std::fabs(v[k]) > 1.0f;
+            std::memcpy(p, v, std::size_t(m) * 4);
+            p += m * 4;
+        } else if (fmt == SampleFormat::Int16) {
+            // TPDF: the sum of two uniform values in [-0.5, 0.5) LSB, one sample after another (the generator runs
+            // in order, so this pass stays plain).
+            auto uni = [&] {
+                uint32_t& x = stats.noise;
+                x ^= x << 13, x ^= x >> 17, x ^= x << 5;
+                return double(x) / 4294967296.0 - 0.5;
+            };
+            for (int k = 0; k < m; ++k) {
+                double s = std::nearbyint(double(v[k]) * 32768.0 + uni() + uni());
                 if (s > 32767.0) s = 32767.0, ++stats.overs;
                 if (s < -32768.0) s = -32768.0, ++stats.overs;
-                const int32_t q = int32_t(s);
-                p[0] = uint8_t(q);
-                p[1] = uint8_t(q >> 8);
+                const int32_t x = int32_t(s);
+                p[0] = uint8_t(x);
+                p[1] = uint8_t(x >> 8);
                 p += 2;
-                continue;
             }
-            double s = std::nearbyint(double(v) * 8388608.0);
-            if (s > 8388607.0) s = 8388607.0, ++stats.overs;
-            if (s < -8388608.0) s = -8388608.0, ++stats.overs;
-            const int32_t q = int32_t(s);
-            p[0] = uint8_t(q);
-            p[1] = uint8_t(q >> 8);
-            p[2] = uint8_t(q >> 16);
-            p += 3;
+        } else {
+            stats.overs += simd::toInt24(v, std::size_t(m), q);
+            for (int k = 0; k < m; ++k) {
+                p[0] = uint8_t(q[k]);
+                p[1] = uint8_t(q[k] >> 8);
+                p[2] = uint8_t(q[k] >> 16);
+                p += 3;
+            }
         }
     }
     return std::size_t(p - out);

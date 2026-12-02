@@ -379,18 +379,60 @@ fn slot_ticks_to_src(s: &Song, c: &SessionClip, ticks: f64) -> f64 {
 fn midi_fpt(rate: f64) -> f64 { 60.0 / 120.0 / PPQ * rate }
 
 /// A clip's notes in source ticks [a, b), its loop (`ml`) repeated (model.ts notesIn, without the pass).
-pub fn notes_in(notes: &[Note], ml: Option<(f64, f64)>, a: f64, b: f64) -> Vec<Note> {
-    let Some((ls, ll)) = ml else { return notes.iter().filter(|n| n.t < b && n.t + n.d > a).cloned().collect() };
+pub fn notes_in(notes: &[Note], ml: Option<(f64, f64)>, a: f64, b: f64) -> Vec<Note> { notes_in_max(notes, ml, a, b, usize::MAX) }
+
+/// `notes_in`, stopping at `max` notes (drawing keeps a budget; playback takes them all).
+pub fn notes_in_max(notes: &[Note], ml: Option<(f64, f64)>, a: f64, b: f64, max: usize) -> Vec<Note> {
+    notes_in_pass_max(notes, ml, a, b, max).into_iter().map(|x| x.0).collect()
+}
+
+/// model.ts notesIn: the same, each note with the loop pass it belongs to (0 without a loop).
+pub fn notes_in_pass(notes: &[Note], ml: Option<(f64, f64)>, a: f64, b: f64) -> Vec<(Note, usize)> { notes_in_pass_max(notes, ml, a, b, usize::MAX) }
+
+fn notes_in_pass_max(notes: &[Note], ml: Option<(f64, f64)>, a: f64, b: f64, max: usize) -> Vec<(Note, usize)> {
+    let Some((ls, ll)) = ml else { return notes.iter().filter(|n| n.t < b && n.t + n.d > a).take(max).map(|n| (n.clone(), 0)).collect() };
     let mut out = vec![];
     if ll <= 0.0 { return out; }
     let inside: Vec<&Note> = notes.iter().filter(|n| n.t >= ls && n.t < ls + ll).collect();
+    if inside.is_empty() { return out; }
     let mut k = ((a - ls) / ll).floor() - 1.0;
-    while ls + k * ll < b {
+    // A project file can hold a tiny loop over a long clip: at most 65,536 passes (a 16th over 1,024 bars is 16,384).
+    // Counted apart from k: past 2^53 a float k stops moving.
+    let mut passes = 0;
+    while ls + k * ll < b && passes < 65_536 && out.len() < max {
         for n in &inside {
             let (t, d) = (n.t + k * ll, n.d.min(ls + ll - n.t));
-            if t < b && t + d > a && t >= 0.0 { out.push(Note { t, d, ..(*n).clone() }); }
+            if t < b && t + d > a && t >= 0.0 && out.len() < max { out.push((Note { t, d, ..(*n).clone() }, k.max(0.0) as usize)); }
         }
         k += 1.0;
+        passes += 1;
+    }
+    out
+}
+
+/// model.ts playedIn: the notes heard in [a, b), loop repeated and note ops applied (repeats, first/later,
+/// recurrence). One copy for the engine's snapshot and the CLI.
+pub fn played_in(notes: &[Note], ml: Option<(f64, f64)>, a: f64, b: f64) -> Vec<Note> {
+    use serde_json::Value;
+    let mut out = vec![];
+    for (n, pass) in notes_in_pass(notes, ml, a, b) {
+        let op = n.op.as_ref();
+        let oc = op.and_then(|o| o.get("oc")).and_then(Value::as_str);
+        if oc == Some("first") && pass > 0 { continue; }
+        if oc == Some("later") && pass == 0 { continue; }
+        if let Some(rec) = op.and_then(|o| o.get("rec")).and_then(Value::as_array) {
+            let (k, bits) = (rec.first().and_then(Value::as_i64).unwrap_or(1).max(1), rec.get(1).and_then(Value::as_i64).unwrap_or(0));
+            if (bits >> (pass as i64 % k)) & 1 == 0 { continue; }
+        }
+        let rp = op.and_then(|o| o.get("rp")).and_then(Value::as_f64).unwrap_or(0.0);
+        if rp < 2.0 { out.push(n); continue; }
+        let k = rp as i64;
+        let e = 2f64.powf(-op.and_then(|o| o.get("rc")).and_then(Value::as_f64).unwrap_or(0.0));
+        let at = |i: i64| n.t + js_round(n.d * (i as f64 / k as f64).powf(e));
+        for i in 0..k {
+            let (t, d) = (at(i), (at(i + 1) - at(i)).max(1.0));
+            if t < b && t + d > a { out.push(Note { id: format!("{}~{i}", n.id), t, d, ..n.clone() }); }
+        }
     }
     out
 }

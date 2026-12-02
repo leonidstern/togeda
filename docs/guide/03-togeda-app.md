@@ -266,7 +266,7 @@ them:
   **Position**.
 - **Transport:** play, go to, sections (Go to Section lists them by name),
   comments, cut marks and Loop Playback.
-- **Audio:** Buffer Size, Mono, Bypass
+- **Audio:** Buffer Size, Engine Rate, Mono, Bypass
   All Plug-ins, Rescan Plug-ins, Missing Plug-ins…, MIDI Controllers… and MIDI Map Mode.
 - **Window:** Show Next Tab and Show Previous Tab, Togeda (**Cmd+0**),
   Picture Window and Keep Plug-in Windows in Front.
@@ -337,7 +337,11 @@ plug-ins loaded, so going back to them is instant. Older tabs fall asleep:
 their plug-ins close and their memory is free, and the tab says **Asleep**.
 Click it and it opens again, with the usual "Loading plug-ins" count. When
 your Mac runs short of memory, tabs behind fall asleep sooner. A tab that is
-exporting, recording or has an agent working never falls asleep.
+exporting, committing, rendering, building a kit, importing, recording or
+has an agent working never falls asleep, and switching away from it doesn't
+stop the job. Closing it or quitting asks first. Togeda opens the tabs you
+had open the next time you launch it; they come back asleep, and the one
+in front loads.
 
 **See what changed.** When a collaborator or an agent edits a project
 while its tab is behind, the tab gets a dot in their color until you look.

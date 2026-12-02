@@ -13,6 +13,8 @@
 #include "PlayableCopy.h"
 #include "ReadPictureMac.h"
 #include "ShareVideoMac.h"
+#include "CutRender.h"
+#include <nlohmann/json.hpp>
 #include "Front.h"
 #include "Keychain.h"
 
@@ -21,6 +23,13 @@ using namespace bridge;
 namespace togeda_embed {
 
 static NSString* ns(const std::string& s) { return [NSString stringWithUTF8String:s.c_str()] ?: @""; }
+
+// The folder with the bundle's Inter (Resources/fonts, bundle.sh), or TOGEDA_FONTS for a cargo run; "" for the system's.
+static std::string macFonts() {
+    if (const char* env = getenv("TOGEDA_FONTS")) return env;
+    NSString* dir = [NSBundle.mainBundle.resourcePath stringByAppendingPathComponent:@"fonts"];
+    return dir && [NSFileManager.defaultManager fileExistsAtPath:dir] ? std::string(dir.UTF8String) : std::string();
+}
 
 std::string macComputerName() {
     // The computer's name from Sharing settings ("Leo's MacBook Pro"), shown to collaborators.
@@ -68,6 +77,28 @@ void fillMacPlatform(Platform& p) {
     };
     p.m4a = macM4a;                    // an export's AAC copy of the mix (services/NativeExport.h)
     p.shareVideo = macShareVideo;      // Export Video, To Share (services/ShareVideo.h)
+    // Export Video of a cut list: placed from its own text (cutListPlan), drawn as togeda-picture --cut draws it, in the
+    // bundle's Inter, each stretch kept in the project's Picture/Render Cache.
+    p.cutListPlan = [](const std::string& list, const std::string& picture, std::string& out) {
+        return bridge::cutListPlan(list, picture, macFonts(), false, out);
+    };
+    p.cutVideo = [](const bridge::ShareVideoJob& j, const std::function<void(double)>& progress, const std::atomic<bool>& cancel) -> std::string {
+        bridge::CutPlan plan;
+        if (std::string why = bridge::readCutPlan(j.cutPlan, plan); !why.empty()) return why;
+        const nlohmann::json js = nlohmann::json::parse(j.cutSegments, nullptr, false);
+        std::vector<bridge::CutSegment> segs;
+        if (js.is_array())
+            for (const auto& g : js) segs.push_back({g.value("from", 0.0), g.value("to", 0.0), g.value("key", std::string())});
+        if (segs.empty()) return "the cut list is empty";
+        if (cancel.load()) return "cancelled";
+        [NSFileManager.defaultManager createDirectoryAtPath:ns(j.cutCache) withIntermediateDirectories:YES attributes:nil error:nil];
+        int rendered = 0;
+        progress(0.05);
+        std::string why = bridge::cutRender(plan, segs, j.cutCache, j.out, "h264", j.wav, rendered);
+        if (why.empty() && cancel.load()) { [NSFileManager.defaultManager removeItemAtPath:ns(j.out) error:nil]; return "cancelled"; }
+        progress(1);
+        return why;
+    };
     p.pictureCells = macPictureCells;  // cut marks and fingerprints (services/PictureRead.h)
     p.pictureSound = macPictureSound;  // ... and the guide track
     p.decodeAudio = macDecodeAudio;    // files only Apple's decoders read

@@ -15,28 +15,12 @@
 
 #include "daw/fft.h"
 #include "daw/media.h"
+#include "daw/median.h"
+#include "daw/vecmath.h"
 
 namespace daw::media {
 namespace {
 constexpr double kPi = 3.14159265358979323846;  // MSVC has no M_PI without _USE_MATH_DEFINES
-
-// A sorted window of at most 17 values: one value out and one in per step, the middle read at v[n / 2] (the
-// same value nth_element picks from the window).
-struct Sorted {
-    float v[17];
-    int n = 0;
-    void add(float x) {
-        int i = n++;
-        for (; i > 0 && v[i - 1] > x; --i) v[i] = v[i - 1];
-        v[i] = x;
-    }
-    void drop(float x) {
-        int i = 0;
-        while (i < n - 1 && !(v[i] == x || (x != x && v[i] != v[i]))) ++i;
-        for (--n; i < n; ++i) v[i] = v[i + 1];
-    }
-    float middle() const { return v[n / 2]; }
-};
 
 }  // namespace
 
@@ -66,7 +50,7 @@ void splitLayers(const float* src, size_t frames, uint32_t channels, uint32_t ra
     std::vector<std::vector<std::complex<float>>> spec(ring, std::vector<std::complex<float>>(n));
     std::vector<std::vector<float>> mag(ring, std::vector<float>(bins, 0.f));
     std::vector<float> norm(frames, 0.f), padded(bins + 2 * span, 0.f);
-    std::vector<Sorted> over(bins);  // per bin, the 17 frames around t (zeros outside the file), kept sorted
+    std::vector<float> zeros(bins, 0.f), harm(bins), hit(bins);
     std::vector<std::complex<float>> p(n), h(tonal ? n : 0);
     auto analyse = [&](size_t t) {
         auto& s = spec[t % ring];
@@ -76,31 +60,24 @@ void splitLayers(const float* src, size_t frames, uint32_t channels, uint32_t ra
             s[i] = {(f < 0 || f >= int64_t(frames) ? 0.f : mono[size_t(f)]) * win[i], 0.f};
         }
         fft(s);
-        for (size_t k = 0; k < bins; ++k) mag[t % ring][k] = std::abs(s[k]);
+        daw::vec::magnitudes(s.data(), bins, mag[t % ring].data());
     };
     auto out = [&](size_t t) {
         const auto& m = mag[t % ring];
         const auto& s = spec[t % ring];
-        auto inFrame = [&](int64_t u, size_t k) { return u < 0 || u >= int64_t(count) ? 0.f : mag[size_t(u) % ring][k]; };
-        if (t == 0) {
-            for (size_t k = 0; k < bins; ++k) {
-                over[k].n = 0;
-                for (size_t d = 0; d < 2 * span + 1; ++d) over[k].add(inFrame(int64_t(d) - int64_t(span), k));
-            }
-        } else {
-            for (size_t k = 0; k < bins; ++k) {
-                over[k].drop(inFrame(int64_t(t) - int64_t(span) - 1, k));
-                over[k].add(inFrame(int64_t(t) + int64_t(span), k));
-            }
+        // Across time per bin, the 17 frames around t (zeros outside the file), and across frequency the same
+        // window along the magnitudes with zeros span bins either side: medians of 17, all bins at once.
+        const float* rows[17];  // 2 * span + 1
+        for (size_t d = 0; d < 2 * span + 1; ++d) {
+            const int64_t u = int64_t(t + d) - int64_t(span);
+            rows[d] = u < 0 || u >= int64_t(count) ? zeros.data() : mag[size_t(u) % ring].data();
         }
-        // Across frequency: the same sliding window along the magnitudes with zeros span bins either side.
+        daw::vec::median17(rows, bins, harm.data());
         std::copy(m.begin(), m.end(), padded.begin() + std::ptrdiff_t(span));
-        Sorted along;
-        for (size_t j = 0; j < 2 * span; ++j) along.add(padded[j]);
+        for (size_t d = 0; d < 2 * span + 1; ++d) rows[d] = padded.data() + d;
+        daw::vec::median17(rows, bins, hit.data());
         for (size_t k = 0; k < bins; ++k) {
-            along.add(padded[k + 2 * span]);
-            const float H = over[k].middle(), P = along.middle(), hh = H * H, pp = P * P, sum = hh + pp;
-            along.drop(padded[k]);
+            const float H = harm[k], P = hit[k], hh = H * H, pp = P * P, sum = hh + pp;
             const float mp = sum > 1e-20f ? pp / sum : 0.5f;
             p[k] = s[k] * mp;
             if (tonal) h[k] = s[k] * (1.f - mp);

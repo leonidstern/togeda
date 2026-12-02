@@ -5,7 +5,7 @@
 use applink::msg::{Place, PluginDesc};
 use gpui::{Context, EventEmitter};
 use crate::edit::EditDoc;
-use project::edit::agent_edits::{agent_edits, AgentEdit};
+use project::edit::agent_edits::AgentEdit;
 use project::edit::Editor;
 use project::types::LocalVersion;
 use project::Song;
@@ -23,6 +23,10 @@ pub enum DocEvent {
     ClipsSelected,
     /// A panel asks the timeline to show a place (a section, a comment's bars), in ticks.
     Show { tick: f64 },
+    /// A section clicked in the browser's Sections: the playhead goes there and the view shows it (Browser.tsx "go").
+    Go { tick: f64 },
+    /// A track clicked in the browser's Tracks: the timeline scrolls to it (Browser.tsx showTrack).
+    RevealTrack(String),
     /// A pinned message in the Chat (or Next Comment) asks the timeline to open that comment's card on its pin.
     OpenPin(String),
     /// A menu's Add Comment… or Ask Agent…: the Chat's box takes the keyboard for `Doc::draft`.
@@ -38,9 +42,10 @@ pub enum DocEvent {
     Version { clip: String, k: usize, edit: bool },
     /// Update Kit on a kit card: the timeline prints the kit's source tracks again through the app.
     UpdateKit(String),
-    /// A header's "+" under its inserts (or Swap… in an insert's menu): the device chain opens its plug-in picker on
-    /// the selected track, to add at the end or to swap that slot (`Some(key)`); the detail view shows Track View.
-    PickPlugin(Option<String>),
+    /// A header's "+" under its inserts (or Swap… in an insert's menu): the device chain's plug-in picker opens on the
+    /// selected track, to add at the end or to swap that slot (`swap`), as a pop-up under that line (`at`, in the
+    /// window, as Inserts.tsx's Popover), or in Track View when there is no line to open it at.
+    PickPlugin { swap: Option<String>, at: Option<(f32, f32)> },
     /// A plug-in from the browser dropped on a track header: the selected track gets it at `index` of its chain.
     AddPlugin { id: String, index: usize },
     /// Show in Track View (an insert's menu): the detail view shows the selected track's devices.
@@ -74,6 +79,8 @@ pub struct Doc {
     pub track_sel: Vec<String>,
     /// Tracks this person hid (the Tracks list), never shared.
     pub hidden: BTreeSet<String>,
+    /// Collaborators' edits read in so far (a tab behind shows a dot once this grows: web tabBar `changed`).
+    pub remote_edits: u64,
     /// Agent edits this person kept (their cards go away); per session.
     pub kept_edits: BTreeSet<String>,
     /// The agent edit this person hears the project without (Before), for them only: the engine gets that
@@ -106,7 +113,12 @@ pub struct Doc {
     pub peers: editor_core::presence::PeerNames,
     /// Versions' mixes and Download Originals (online.rs).
     pub online: crate::online::OnlineState,
+    /// The room says this person may only comment (a commenter or viewer on an online project): edits are refused.
+    pub read_only: bool,
 }
+
+/// What a refused edit says (the old page's "View only", with what the person can do).
+pub const VIEW_ONLY: &str = "View only: you can comment on this project";
 
 impl EventEmitter<DocEvent> for Doc {}
 
@@ -117,7 +129,11 @@ impl Doc {
         let names = peers.clone();
         edit.ed.undo.peer_name = Box::new(move |p| names.name(p));
         let reads = editor_core::chat::Reads::load(&Self::reads_key(&edit));
-        Doc { edit, song, reads, review_data: vec![], pick_spot: false, user, selected_track: None, selected_clips: Default::default(), track_sel: vec![], hidden: BTreeSet::new(), kept_edits: BTreeSet::new(), hear_before: None, preview: None, proc_preview: None, last_step: None, range: None, insert: None, draft: None, plan_asks: vec![], agent: Default::default(), peers, online: Default::default() }
+        // What the old window kept for this project in it (MIDI mappings, Ask Agent sessions) comes over once.
+        let threads: Vec<String> = edit.ed.threads().into_iter().map(|t| t.id).collect();
+        editor_core::migrate::run_after_open(&edit.path, &edit.ed.doc, &threads);
+        let hidden = editor_core::track_layout::hidden_of(&edit.path);
+        Doc { edit, song, reads, review_data: vec![], pick_spot: false, user, selected_track: None, selected_clips: Default::default(), track_sel: vec![], hidden, remote_edits: 0, kept_edits: BTreeSet::new(), hear_before: None, preview: None, proc_preview: None, last_step: None, range: None, insert: None, draft: None, plan_asks: vec![], agent: Default::default(), peers, online: Default::default(), read_only: false }
     }
     /// Opens a project folder or a .togeda.
     pub fn open(path: &Path, user: &str) -> anyhow::Result<Doc> {
@@ -148,7 +164,7 @@ impl Doc {
     /// Runs one named undo step and tells everyone the song changed.
     pub fn write<R>(&mut self, name: &str, cx: &mut Context<Self>, f: impl FnOnce(&mut Editor) -> R) -> R {
         // A version is shown read-only: a key's edit lands on a throwaway copy of it, never on the project.
-        if self.preview.is_some() {
+        if self.preview.is_some() || self.read_only {
             let mut scratch = Editor::new(self.edit.ed.doc.fork(), None, "preview", project::edit::Env::real());
             return f(&mut scratch);
         }
@@ -167,6 +183,7 @@ impl Doc {
     }
     /// Cmd+Z: undoes your last step; returns its name. The status line says when a collaborator's newer change stayed.
     pub fn undo(&mut self, cx: &mut Context<Self>) -> Option<String> {
+        if self.read_only { return None; }
         let u = self.edit.undo_done()?;
         self.last_step = Some(editor_core::edit::undo_line(false, &u));
         editor_core::trace::log("undo", u.name.as_str());
@@ -174,6 +191,7 @@ impl Doc {
         Some(u.name)
     }
     pub fn redo(&mut self, cx: &mut Context<Self>) -> Option<String> {
+        if self.read_only { return None; }
         let u = self.edit.redo_done()?;
         self.last_step = Some(editor_core::edit::undo_line(true, &u));
         editor_core::trace::log("redo", u.name.as_str());
@@ -182,7 +200,7 @@ impl Doc {
     }
     /// Notes typed: the project's shared text takes the change as one splice (Undo skips it); everyone's panels follow.
     pub fn write_notes(&mut self, next: &str, cx: &mut Context<Self>) {
-        if self.preview.is_some() { return; }
+        if self.preview.is_some() || self.read_only { return; }
         if editor_core::notes::write(&mut self.edit.ed, next) {
             self.edit.dirty = true;
             self.changed(cx);
@@ -190,19 +208,20 @@ impl Doc {
     }
     /// The relay brought in edits: re-read and save them to the file too.
     pub fn edit_remote_changed(&mut self) {
+        self.remote_edits += 1;
         self.edit.ed.remote_changed();
         self.edit.dirty = true;
     }
     /// Agents' edits still open (not kept, not reverted), newest first.
     pub fn open_agent_edits(&self) -> Vec<AgentEdit> {
-        agent_edits(&self.edit.ed.doc).into_iter().filter(|e| !self.kept_edits.contains(&e.id)).collect()
+        self.edit.agent_edits().into_iter().filter(|e| !self.kept_edits.contains(&e.id)).collect()
     }
     /// The project without the agent's run named by `hear_before`: a fork of the doc with that run taken back.
     /// None when nothing is being compared (or the run is gone).
     pub fn heard_without(&self) -> Option<(Rc<Song>, project::Project)> {
         let id = self.hear_before.as_ref()?;
         // A card of several runs (one ask) lists their ids with commas: the project without all of them.
-        let mut es: Vec<AgentEdit> = agent_edits(&self.edit.ed.doc).into_iter().filter(|e| id.split(',').any(|i| i == e.id)).collect();
+        let mut es: Vec<AgentEdit> = self.edit.agent_edits().into_iter().filter(|e| id.split(',').any(|i| i == e.id)).collect();
         if es.is_empty() { return None; }
         es.sort_by(|a, b| b.order.cmp(&a.order));
         let mut ed = Editor::new(self.edit.ed.doc.fork(), None, "before", project::edit::Env::real());
@@ -251,7 +270,7 @@ impl Doc {
     }
     /// Revert: takes the agent's run back as one undo step; a value changed since stays.
     pub fn revert_edit(&mut self, id: &str, cx: &mut Context<Self>) -> Option<String> {
-        let e = agent_edits(&self.edit.ed.doc).into_iter().find(|e| e.id == id)?;
+        let e = self.edit.agent_edits().into_iter().find(|e| e.id == id)?;
         let r = self.edit.ed.tx(&format!("Revert {}: {}", e.by, e.what), |ed| ed.revert_agent_edit(&e));
         self.edit.dirty = true;
         self.kept_edits.insert(e.id.clone());
@@ -305,7 +324,7 @@ impl Doc {
     pub fn plan_asks_working(&self, now_ms: f64) -> Vec<editor_core::plan_row::PlanAsk> {
         if self.plan_asks.is_empty() { return vec![]; }
         let threads = self.edit.ed.threads();
-        let edits = agent_edits(&self.edit.ed.doc);
+        let edits = self.edit.agent_edits();
         self.plan_asks.iter().filter(|a| {
             let answered = threads.iter().find(|t| t.id == a.thread).is_some_and(|t| t.replies.iter().any(|r| r.author.starts_with("agent:")));
             let edited = edits.iter().any(|e| e.thread.as_deref() == Some(a.thread.as_str()));
@@ -389,17 +408,26 @@ pub enum MyLibrary { #[default] NotLoaded, Loading, Got(Vec<editor_core::browse:
 impl Library {
     /// A fresh library of this Mac's projects (the Projects list and its marks).
     pub fn with_projects() -> Library {
-        Library { projects: Library::scan_projects(&Library::projects_root()), marks: editor_core::projects::Marks::load(), ..Default::default() }
+        Library { projects: Library::scan_all(), marks: editor_core::projects::Marks::load(), ..Default::default() }
     }
     /// Reads the projects folder and this person's marks again (after New Project, Rename, Trash...).
     pub fn reload_projects(&mut self) {
-        self.projects = Library::scan_projects(&Library::projects_root());
+        self.projects = Library::scan_all();
         self.marks = editor_core::projects::Marks::load();
     }
     /// ~/Music/Togeda on a Mac (Music\Togeda on Windows later).
     pub fn projects_root() -> PathBuf {
         let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
         home.join("Music").join("Togeda")
+    }
+    /// Every place projects are kept on this Mac: ~/Music/Togeda, and the others the old window kept them in
+    /// (project::link::song_roots: TOGEDA_SONGS, ~/Togeda when OneDrive synced Music), newest first.
+    pub fn scan_all() -> Vec<ProjectEntry> {
+        let mut roots = vec![Library::projects_root()];
+        for r in project::link::song_roots() { if !roots.contains(&r) { roots.push(r); } }
+        let mut out: Vec<ProjectEntry> = roots.iter().flat_map(|r| Library::scan_projects(r)).collect();
+        out.sort_by(|a, b| b.at.partial_cmp(&a.at).unwrap_or(std::cmp::Ordering::Equal));
+        out
     }
     /// Reads the projects folder: each folder with a .togeda is a project, `<Main>/Alternatives/<name>/` its
     /// alternatives. Newest first.

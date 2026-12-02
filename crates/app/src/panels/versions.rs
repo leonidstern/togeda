@@ -11,7 +11,7 @@
 //! over the list says how far it is, and a version with a mix has Listen, which plays the mix to this person in the
 //! place of Preview (the banner then has Back only).
 use super::state::Doc;
-use crate::kit::{theme, FieldEvent, ListRow, Menu, MenuItem, Push, TextField, Tone};
+use crate::kit::{theme, Checkbox, FieldEvent, Menu, MenuItem, Push, TextField, Tone};
 use editor_core::versions as logic;
 use gpui::{
     anchored, deferred, div, point, prelude::*, px, App, Context, Entity, FontWeight, MouseButton, MouseDownEvent, SharedString,
@@ -32,6 +32,8 @@ pub struct VersionsPanel {
     menu: Option<(String, (f32, f32))>,
     /// Focus the name field on the next draw (Save Version…, Rename…), so typing never reaches the timeline's keys.
     want_focus: bool,
+    /// Named versions only (the checkbox over the list), kept per person.
+    named_only: bool,
     _subs: Vec<Subscription>,
 }
 
@@ -46,6 +48,12 @@ pub fn when(ms: f64) -> String {
     }
     #[allow(unreachable_code)]
     super::ago(ms, super::now_ms())
+}
+
+/// A version's time as the web's `whenAt`: "Today, 9:25 AM", else "Dec 1, 9:25 AM".
+pub fn when_at(ms: f64) -> String {
+    let t = super::side::chat_clock(ms);
+    if t.contains(',') { t } else { format!("Today, {t}") }
 }
 
 /// Hook for Bring Back Tracks… (built by another thread): the version's whole song, read as Preview reads it.
@@ -63,7 +71,7 @@ impl VersionsPanel {
                 FieldEvent::Changed(_) => {}
             }),
         ];
-        VersionsPanel { doc, ask: None, field, menu: None, want_focus: false, _subs: subs }
+        VersionsPanel { doc, ask: None, field, menu: None, want_focus: false, named_only: crate::prefs::get_bool("namedVersionsOnly").unwrap_or(false), _subs: subs }
     }
 
     fn version(&self, id: &str, cx: &App) -> Option<LocalVersion> { self.doc.read(cx).versions().find(|v| v.id == id).cloned() }
@@ -137,10 +145,8 @@ impl VersionsPanel {
             move |_: &mut Window, cx: &mut App| { let _ = this.update(cx, |p, cx| { p.menu = None; f(p, &id, cx); cx.notify(); }); }
         };
         vec![
-            MenuItem::new("Preview", run(|p, id, cx| p.preview(id, cx))),
-            MenuItem::new("Restore", run(|p, id, _| p.ask = Some(Ask::Restore(id.to_string())))),
             MenuItem::new("Bring Back Tracks…", run(|p, id, cx| { let id = id.to_string(); p.doc.update(cx, |_, cx| cx.emit(super::DocEvent::BringBack(id))); })),
-            MenuItem::new("Rename…", run(|p, id, cx| p.begin_rename(id, cx))),
+            MenuItem::new("Rename Version…", run(|p, id, cx| p.begin_rename(id, cx))),
             MenuItem::Divider,
             MenuItem::new("Delete Version…", run(|p, id, _| p.ask = Some(Ask::Delete(id.to_string())))),
         ]
@@ -236,38 +242,47 @@ impl Render for VersionsPanel {
             let o = &self.doc.read(cx).online;
             (o.mixes.clone(), o.listen.clone(), o.making.as_ref().map(|m| m.lock().unwrap().clone()))
         };
-        let now = super::now_ms();
         let ask = self.ask.clone().map(|a| self.asking(&a, cx));
-        let rows = list.into_iter().enumerate().map(|(i, v)| {
-            let name = match v.name.clone().filter(|n| !n.is_empty()) { Some(n) => n, None if v.kind == "restore" => "Restored".into(), None => "Auto version".into() };
-            let (pid, mid) = (v.id.clone(), v.id.clone());
+        let named_only = self.named_only;
+        // A card per version (web Collab.tsx Versions): its name (an auto version its time), when and who, then
+        // Listen (a mix to hear), Preview, Restore and ··· (Bring Back Tracks…, Rename Version…, Delete Version…).
+        let rows = list.into_iter().filter(|v| !named_only || v.kind == "named").enumerate().map(|(i, v)| {
+            let title = match v.name.clone().filter(|n| !n.is_empty()) { Some(n) => n, None if v.kind == "restore" => "Restored".into(), None => when_at(v.at) };
+            let named = v.kind != "auto" || v.name.is_some();
+            let line = match (named, v.by.trim()) {
+                (true, "") => when_at(v.at),
+                (true, by) => format!("{} · {by}", when_at(v.at)),
+                (false, by) => by.to_string(),
+            };
+            let (pid, rid, mid) = (v.id.clone(), v.id.clone(), v.id.clone());
+            let on = previewing.as_deref() == Some(v.id.as_str());
             // A version with a mix on the server: Listen plays it to this person (online.rs).
             let listen = mixes.contains_key(&v.id).then(|| {
                 let (lid, doc) = (v.id.clone(), self.doc.clone());
-                let on = previewing.as_deref() == Some(format!("{}{}", crate::online::LISTEN, v.id).as_str());
+                let playing = previewing.as_deref() == Some(format!("{}{}", crate::online::LISTEN, v.id).as_str());
                 let waiting = listening.as_deref() == Some(v.id.as_str());
-                Push::new(SharedString::from(format!("ver-listen-{}", v.id)), if waiting { "Loading…" } else { "Listen" }).small().disabled(waiting || on)
+                Push::new(SharedString::from(format!("ver-listen-{}", v.id)), if waiting { "Loading…" } else { "Listen" }).small().info("Listen to the mix of this version").disabled(waiting || playing)
                     .on_click(move |_, _, cx| {
-                        cx.stop_propagation(); // not the row's Preview
                         let id = lid.clone();
                         doc.update(cx, |d, cx| { d.online.listen = Some(id); cx.notify(); });
                     })
             });
-            ListRow::new(i, name)
-                .right(super::ago(v.at, now))
-                .dim(v.kind == "auto" && v.name.is_none())
-                .selected(previewing.as_deref() == Some(v.id.as_str()))
-                .on_click(cx.listener(move |p, _, _, cx| p.preview(&pid, cx)))
-                .trailing(div().flex().flex_none().items_center().gap(theme::sp(1.)).children(listen).child(
-                    div().id(SharedString::from(format!("ver-more-{}", v.id))).role(gpui::Role::Button).aria_label("More for this version")
+            div().id(("version", i)).flex().flex_col().gap(theme::sp(1.)).px(theme::sp(2.)).py(theme::sp(2.)).rounded(px(theme::R2)).bg(theme::c(theme::FILL_2))
+                .when(on, |d| d.border_1().border_color(theme::c(theme::FILL_4)))
+                .child(div().when(named, |d| d.font_weight(FontWeight::MEDIUM)).child(title))
+                .when(!line.is_empty(), |d| d.child(div().text_size(px(theme::T_SM)).text_color(theme::c(theme::FG_2)).child(line)))
+                .child(div().flex().flex_wrap().items_center().justify_end().gap(theme::sp(1.5))
+                    .children(listen)
+                    .child(Push::new(SharedString::from(format!("ver-preview-{}", v.id)), "Preview").small().info("Preview: hear and see this version without changing the project").disabled(on).on_click(cx.listener(move |p, _, _, cx| p.preview(&pid, cx))))
+                    .child(Push::new(SharedString::from(format!("ver-restore-{}", v.id)), "Restore").small().on_click(cx.listener(move |p, _, _, cx| { p.ask = Some(Ask::Restore(rid.clone())); cx.notify(); })))
+                    .child(crate::info::tip(div().id(SharedString::from(format!("ver-more-{}", v.id))), "Bring back tracks from this version, rename it or delete it").role(gpui::Role::Button).aria_label("More for this version")
                         .flex().flex_none().items_center().justify_center().h(px(theme::H_CTL_SM)).min_w(px(theme::H_CTL_SM)).rounded(px(theme::R1))
-                        .text_color(theme::c(theme::FG_2)).hover(|s| s.bg(theme::ca(theme::WHITE, 0.06))).child("···")
+                        .text_color(theme::c(theme::FG_2)).hover(|s| s.bg(theme::ca(theme::WHITE, 0.06))).child(crate::kit::icon::glyph(crate::kit::icon::Icon::Dots, 16).text_color(theme::c(theme::FG_2)))
                         .on_mouse_down(MouseButton::Left, cx.listener(move |p, ev: &MouseDownEvent, _, cx| {
                             cx.stop_propagation();
                             p.menu = Some((mid.clone(), (f32::from(ev.position.x), f32::from(ev.position.y))));
                             cx.notify();
-                        })),
-                ))
+                        }))))
         }).collect::<Vec<_>>();
         let menu = self.menu.clone().map(|(id, at)| {
             let items = self.menu_items(&id, cx);
@@ -275,24 +290,25 @@ impl Render for VersionsPanel {
             let close = move |_: &mut Window, cx: &mut App| { let _ = this.update(cx, |p, cx| { p.menu = None; cx.notify(); }); };
             deferred(anchored().position(point(px(at.0), px(at.1))).child(div().occlude().child(Menu::new("ver-menu", items).min_w(160.).on_close(close))))
         });
-        let empty = self.doc.read(cx).versions().next().is_none();
+        let empty = rows.is_empty();
+        let view = cx.entity().downgrade();
         div()
             .id("versions")
             .flex()
             .flex_col()
             .flex_1()
             .min_h_0()
-            .child(
-                div().flex().items_center().justify_end().flex_none().px(theme::sp(2.)).pt(theme::sp(2.))
-                    .child(Push::new("ver-save", "Save Version…").small().on_click(cx.listener(|p, _, _, cx| p.begin_save(cx)))),
-            )
+            .child(div().flex_none().px(theme::sp(3.)).pb(theme::sp(1.5)).child(Checkbox::new("named-only", "Named versions only", named_only).on_toggle(move |on, _, cx| {
+                crate::prefs::set("namedVersionsOnly", on.into());
+                view.update(cx, |p, cx| { p.named_only = on; cx.notify(); }).ok();
+            })))
             .children(ask)
             .children(making.map(|m| div().flex_none().px(theme::sp(2.)).pt(theme::sp(2.)).text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).child(m)))
             .child(if empty {
-                div().flex_1().px(theme::sp(4.)).py(theme::sp(3.)).text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_3))
-                    .child("No versions yet. Togeda saves one by itself as you work; Save Version… names one.").into_any_element()
+                div().flex_1().px(theme::sp(3.)).py(theme::sp(3.)).text_size(px(theme::T_SM)).text_color(theme::c(theme::FG_2))
+                    .child(if named_only { "No named versions yet. Save Version… names one." } else { "No versions yet. Togeda saves one by itself as you work; Save Version… names one." }).into_any_element()
             } else {
-                div().id("versions-list").flex().flex_col().gap(theme::sp(0.25)).p(theme::sp(2.)).overflow_y_scroll().flex_1().children(rows).into_any_element()
+                div().id("versions-list").flex().flex_col().gap(theme::sp(2.)).px(theme::sp(2.5)).pt(theme::sp(1.5)).pb(theme::sp(4.)).overflow_y_scroll().flex_1().children(rows).into_any_element()
             })
             .children(menu)
     }

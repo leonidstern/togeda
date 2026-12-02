@@ -5,7 +5,7 @@
 //! sound in the project as one Undo step and Back plays what was there. In the list ↑ ↓ play the next sound, Return
 //! keeps it, Esc goes back, and a click outside keeps it. What needs no app is in editor_core::surf.
 use super::devices::DevicePanel;
-use crate::kit::{theme, FieldEvent, Push, Seg, TextField, Tone, Tool};
+use crate::kit::{theme, FieldEvent, Seg, TextField};
 use editor_core::surf::{self, Item, Played, Src, Surfs};
 use editor_core::{offers, window_settings as ws};
 use gpui::{
@@ -65,6 +65,7 @@ fn list_key(src: Src, s: &FxSlot, library: bool) -> Option<String> {
 fn folder_words(f: &str) -> String { f.split('/').filter(|x| !x.is_empty()).collect::<Vec<_>>().join(" › ") }
 const MAX_ROWS: usize = 400;
 const LIST_H: f32 = 260.0; // ds-ok: the list shows about ten sounds
+const NAME_BASIS: f32 = 120.0; // ds-ok: ‹ name › before Keep and Back wrap (basis-[120px])
 const PANEL_W: f32 = 260.0; // ds-ok: the popup, as the presets list
 
 /// The parameters as the kept values the plug-in reports (0..1).
@@ -141,7 +142,7 @@ impl DevicePanel {
         let Some(live) = self.live.as_ref().and_then(|f| f(cx)) else { return };
         let me = (t.id.clone(), s.key.clone());
         if !self.runs(&t.id, &s.key, cx) { self.surf.says.insert(me, "Surfing sounds needs the Togeda app: it plays the plug-ins.".into()); cx.notify(); return; }
-        if self.surf.surfs.begin(&t.id, s) { live.windows.lock().unwrap().set_surfing(&t.id, &s.key, true); }
+        if self.surf.surfs.begin(&t.id, s) { live.windows.lock().unwrap().set_surfing(&t.id, &s.key, true); live.chains.lock().unwrap().set_surfing(&t.id, &s.key, true); }
         self.surf.says.remove(&me);
         let Some(n) = self.surf.surfs.step(&t.id, &s.key) else { return };
         let (user, states) = { let d = self.doc.read(cx); (d.edit.ed.user.clone(), d.edit.plugin_states().clone()) };
@@ -246,7 +247,7 @@ impl DevicePanel {
     }
     fn surf_end(&mut self, track: &str, key: &str, cx: &mut Context<Self>) {
         self.surf.surfs.remove(track, key);
-        if let Some(live) = self.live.as_ref().and_then(|f| f(cx)) { live.windows.lock().unwrap().set_surfing(track, key, false); }
+        if let Some(live) = self.live.as_ref().and_then(|f| f(cx)) { live.windows.lock().unwrap().set_surfing(track, key, false); live.chains.lock().unwrap().set_surfing(track, key, false); }
         cx.notify();
     }
     /// The list closes: what plays is kept (Return, a click outside) or the sound from before plays again (Esc).
@@ -295,6 +296,7 @@ impl DevicePanel {
         let sf = self.surf.surfs.get(&t.id, &s.key).cloned();
         let name = surf::shown_name(&self.surf.surfs, &t.id, s);
         let ready = self.runs(&t.id, &s.key, cx);
+        let keep = sf.as_ref().is_some_and(|f| f.playing.is_some());
         let word = match &sf { Some(f) if f.busy && f.playing.is_none() => "Loading…".to_string(), _ => name.clone().unwrap_or_else(|| "No preset".into()) };
         let said = self.surf.says.get(&(t.id.clone(), s.key.clone())).cloned().or_else(|| sf.as_ref().filter(|f| !f.error.is_empty()).map(|f| f.error.clone()));
         let step = |dir: i32| {
@@ -304,29 +306,34 @@ impl DevicePanel {
         let (this2, t2, k2) = (this.clone(), track.clone(), key.clone());
         let (this3, t3, k3) = (this.clone(), track.clone(), key.clone());
         let (this4, t4, k4) = (this.clone(), track.clone(), key.clone());
+        use crate::kit::glyph::{self, Glyph};
+        use super::devices::{arrow, tiny_said};
+        let _ = ready;
         div().flex().flex_col().flex_none().border_b_1().border_color(theme::c(theme::EDGE)).bg(theme::ca(theme::WHITE, 0.04))
-            .child(div().flex().flex_wrap().items_center().gap_x(theme::sp(0.5)).px(theme::sp(1.)).min_h(px(theme::H_CTL_XS + 2.0))
-                .child(Tool::new(format!("surf-prev-{key}"), "‹").on_click(step(-1)))
-                .child(div().id(SharedString::from(format!("surf-name-{key}")))
-                    .role(gpui::Role::Button).aria_label(SharedString::from(format!("Sounds for {}: {}", s.name, name.clone().unwrap_or_else(|| "no preset".into()))))
-                    .flex().flex_1().min_w(theme::sp(19.)).min_h(px(theme::H_CTL_XS)).items_center().gap(theme::sp(1.)).px(theme::sp(1.)).py(theme::sp(0.5)).rounded(px(theme::R1))
-                    .text_size(px(theme::T_XS)).when(sf.is_some(), |d| d.bg(theme::ca(theme::WHITE, 0.08)))
-                    .hover(|st| st.bg(theme::ca(theme::WHITE, 0.06)))
-                    .on_mouse_down(MouseButton::Left, move |ev: &MouseDownEvent, w, cx| {
-                        cx.stop_propagation();
-                        let at = (f32::from(ev.position.x), f32::from(ev.position.y));
-                        let (t2, k2) = (t2.clone(), k2.clone());
-                        let _ = this2.update(cx, |p, cx| p.open_list(&t2, &k2, at, w, cx));
-                    })
-                    .child(div().flex_1().min_w_0().text_color(theme::c(if name.is_some() { theme::FG } else { theme::FG_3 })).child(word))
-                    .child(div().flex_none().text_color(theme::c(theme::FG_2)).child("▾")))
-                .child(Tool::new(format!("surf-next-{key}"), "›").on_click(step(1)))
-                .when(sf.is_some(), |d| d
-                    .child(Push::new(format!("surf-keep-{key}"), "Keep").small().tone(Tone::Main).disabled(sf.as_ref().is_none_or(|f| f.playing.is_none()))
-                        .on_click(move |_, _, cx| { let (t, k) = (t3.clone(), k3.clone()); let _ = this3.update(cx, |p, cx| p.surf_keep(&t, &k, cx)); }))
-                    .child(Push::new(format!("surf-back-{key}"), "Back").small()
-                        .on_click(move |_, _, cx| { let (t, k) = (t4.clone(), k4.clone()); let _ = this4.update(cx, |p, cx| p.surf_back(&t, &k, cx)); }))))
-            .when(!ready && sf.is_none(), |d| d.child(div().px(theme::sp(2.)).pb(theme::sp(0.5)).text_size(px(theme::T_MICRO)).text_color(theme::c(theme::FG_3)).child("Sounds play once the plug-in runs.")))
+            .child(div().flex().flex_wrap().items_center().gap_x(theme::sp(0.5)).pr(theme::sp(0.5)).min_h(theme::sp(5.))
+                .child(div().flex().flex_1().flex_basis(px(NAME_BASIS)).min_w_0().min_h(theme::sp(5.)).items_center().gap(theme::sp(0.5))
+                    .child(arrow(format!("surf-prev-{key}"), Glyph::Chevron, 90.0, &format!("Previous sound for {}", s.name), !ready).when(ready, |d| d.on_click(step(-1))))
+                    .child(div().id(SharedString::from(format!("surf-name-{key}")))
+                        .role(gpui::Role::Button).aria_label(SharedString::from(format!("Sounds for {}: {}", s.name, name.clone().unwrap_or_else(|| "no preset".into()))))
+                        .flex().flex_1().min_w_0().min_h(theme::sp(5.)).items_center().gap(theme::sp(1.)).px(theme::sp(1.)).py(px(theme::LINE_W))
+                        .text_size(px(theme::T_XS)).line_height(px(crate::panels::devices::LEAD_XS)).when(sf.is_some(), |d| d.bg(theme::ca(theme::WHITE, 0.08)))
+                        .hover(|st| st.bg(theme::ca(theme::WHITE, 0.06)))
+                        .on_hover(crate::info::hover(if sf.is_some() { "Surfing: only you hear these sounds. Keep puts the one playing in the project as one Undo step; Back plays the sound from before.".to_string() }
+                            else { format!("Sounds for {}: click to list them (Library, its presets, yours); ‹ and › step through them", s.name) }))
+                        .on_mouse_down(MouseButton::Left, move |ev: &MouseDownEvent, w, cx| {
+                            cx.stop_propagation();
+                            let at = (f32::from(ev.position.x), f32::from(ev.position.y));
+                            let (t2, k2) = (t2.clone(), k2.clone());
+                            let _ = this2.update(cx, |p, cx| p.open_list(&t2, &k2, at, w, cx));
+                        })
+                        .child(div().flex_1().min_w_0().text_color(theme::c(if name.is_some() { theme::FG } else { theme::FG_3 })).child(word))
+                        .child(glyph::icon(Glyph::Chevron, 0.0, theme::c(theme::FG_2))))
+                    .child(arrow(format!("surf-next-{key}"), Glyph::Chevron, -90.0, &format!("Next sound for {}", s.name), !ready).when(ready, |d| d.on_click(step(1)))))
+                .when(sf.is_some(), |d| d.child(div().ml_auto().flex().flex_none().min_h(theme::sp(5.)).items_center().gap(theme::sp(0.5))
+                    .child(tiny_said(format!("surf-keep-{key}"), "Keep", false, !keep, "Keep: the sound playing goes into the project, for everyone, as one Undo step")
+                        .when(keep, |d| d.on_click(move |_, _, cx| { let (t, k) = (t3.clone(), k3.clone()); let _ = this3.update(cx, |p, cx| p.surf_keep(&t, &k, cx)); })))
+                    .child(tiny_said(format!("surf-back-{key}"), "Back", false, false, format!("Back: {} plays again; the project didn't change", sf.as_ref().and_then(|f| f.start.name.clone()).unwrap_or_else(|| "the sound from before".into())))
+                        .on_click(move |_, _, cx| { let (t, k) = (t4.clone(), k4.clone()); let _ = this4.update(cx, |p, cx| p.surf_back(&t, &k, cx)); })))))
             .children(said.map(|w| div().px(theme::sp(2.)).pb(theme::sp(0.5)).text_size(px(theme::T_XS)).text_color(theme::c(theme::WARNING)).child(w)))
             .into_any_element()
     }

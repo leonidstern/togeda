@@ -149,7 +149,13 @@ impl Timeline {
         Some(deferred(anchored().position(m.at).child(div().occlude().child(Menu::new("timeline-menu", items).min_w(200.).on_close(close)))).with_priority(1).into_any_element())
     }
 
+    /// The menu's rows, each named like a command greyed when that command can't run now (editor_core::canrun).
     fn menu_items(&self, what: &Ctx, cx: &mut Context<Self>) -> Vec<MenuItem> {
+        let now = self.can_now(cx);
+        crate::kit::menu::grey(self.menu_rows(what, cx), &|label| !editor_core::canrun::can_run(label, &now))
+    }
+
+    fn menu_rows(&self, what: &Ctx, cx: &mut Context<Self>) -> Vec<MenuItem> {
         let me = cx.entity().downgrade();
         let Some(doc) = self.doc.clone() else { return vec![] };
         let song = doc.read(cx).song.clone();
@@ -361,6 +367,12 @@ impl Timeline {
                         let to = (!on).then(|| id.clone());
                         tl.mix.update(cx, |m, cx| m.set_armed(to, cx));
                     })).checked(on).disabled(self.rec.is_some()));
+                }
+                // A group's fold (main.tsx track menu "fold-group"), for this person.
+                if t.group {
+                    let id = t.id.clone();
+                    let word = if self.closed_groups.contains(&t.id) { "Open Group" } else { "Close Group" };
+                    items.push(MenuItem::new(word, act(&me, move |tl, cx| tl.fold_group(&id, cx))));
                 }
                 if !t.lanes.is_empty() {
                     let id = t.id.clone();

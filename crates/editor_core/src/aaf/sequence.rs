@@ -42,7 +42,7 @@ fn clip_in(c: &Clip) -> ClipIn {
         id: c.id.clone(), span: SpanIn { t: c.span.t.clone(), s: c.span.s, o: c.span.o, n: c.span.n }, lane: c.lane.clone(), mute: c.mute, midi: false,
         warp: c.warp.as_ref().map(|w| WarpIn { on: w.on, mode: w.mode.clone(), transpose: w.transpose, formants: w.formants }),
         wb: c.wb, wm: c.wm.iter().map(|m| (m.f, m.b)).collect(), frame: None, blob: c.blob.clone(), ch: None, gain_db: 0.0, fades: None, ct: c.ct,
-        gp: vec![], xf: None, xs: None, length_ticks: None, notes: vec![], cc: vec![],
+        gp: vec![], xf: None, xs: None, length_ticks: None, notes: vec![], cc: vec![], cc_lanes: None, ml: None,
     }
 }
 /// The render a warped clip wants at the project's tempo, or None when it plays its source as it is.

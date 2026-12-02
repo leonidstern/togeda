@@ -15,6 +15,7 @@ pub(super) struct ProjectIn {
 /// The shell of one project (its panels, timeline and document), focused on the timeline.
 pub(super) fn make_project(p: ProjectIn, window: &mut Window, cx: &mut App) -> Entity<Shell> {
     let ProjectIn { spec, data, doc, shared, bench, seconds, autoplay } = p;
+    let made_closed = super::open::made_closed(&data.project);
     let doc = doc.map(|d| cx.new(|_| d));
     if let Some(d) = &doc {
         crate::housekeeping::attach(d, cx);
@@ -32,9 +33,11 @@ pub(super) fn make_project(p: ProjectIn, window: &mut Window, cx: &mut App) -> E
                         this.show(tick / project::PPQ);
                         cx.notify();
                     }
+                    DocEvent::Go { tick } => this.go_to(tick / project::PPQ, cx),
+                    DocEvent::RevealTrack(id) => { this.show_track(id); cx.notify(); }
                     DocEvent::OpenPin(id) => this.open_pin(id, cx),
                     DocEvent::Selected(_) | DocEvent::ClipsSelected => this.sync_menus(cx),
-                    DocEvent::Compose | DocEvent::BringBack(_) | DocEvent::PickPlugin(_) | DocEvent::AddPlugin { .. } | DocEvent::TrackView => {}
+                    DocEvent::Compose | DocEvent::BringBack(_) | DocEvent::PickPlugin { .. } | DocEvent::AddPlugin { .. } | DocEvent::TrackView => {}
                     DocEvent::NewComment(w) => this.new_comment(*w, cx),
                     DocEvent::Listen { s, e } => this.listen_bars(*s, *e, cx),
                     DocEvent::UpdateKit(track) => this.update_kit(track, cx),
@@ -45,6 +48,7 @@ pub(super) fn make_project(p: ProjectIn, window: &mut Window, cx: &mut App) -> E
             .collect();
         subs.push(cx.observe(&lanes, |_, _, cx| cx.notify()));
         subs.push(Timeline::space_hand(cx)); // Space-drag grabs the view (timeline_nav.rs)
+        crate::drags::watch(cx, Timeline::dragging, Timeline::cancel_drags); // no command in a drag's middle; Esc cancels it
         Timeline {
             view: View { x_beats: 0.0, y_px: 0.0, ppb: 12.0, playhead: 0.0, launch_w: 0.0, band_h: 0.0 },
             bench: bench.then(|| bench::Bench::new(spec.clone())),
@@ -62,6 +66,9 @@ pub(super) fn make_project(p: ProjectIn, window: &mut Window, cx: &mut App) -> E
             area: Rc::new(Cell::new((0.0, TOOLBAR_H, 0.0, 0.0))),
             chrome_move: Rc::default(),
             in_shell: false,
+            browser_open: true,
+            side_open: None,
+            in_session: false,
             _subs: subs,
             mix: {
                 cx.subscribe(&mix, Timeline::on_mix).detach();
@@ -73,6 +80,9 @@ pub(super) fn make_project(p: ProjectIn, window: &mut Window, cx: &mut App) -> E
             tb: Default::default(),
             picture: None,
             picture_on: false,
+            fetched_links: Default::default(),
+            sharing_picture: false,
+            picture_code: 0,
             picture_top: None,
             picture_path: None,
             picture_sub: None,
@@ -85,6 +95,8 @@ pub(super) fn make_project(p: ProjectIn, window: &mut Window, cx: &mut App) -> E
             launch_drag: None,
             range_drag: None,
             takes_shown: HashSet::new(),
+            closed_groups: made_closed.clone(),
+            seen_closed: made_closed,
             lane_sel: None,
             lane_drag: None,
             curve_click: None,
@@ -129,7 +141,7 @@ pub(super) fn make_project(p: ProjectIn, window: &mut Window, cx: &mut App) -> E
             lanes,
         }
     });
-    timeline.update(cx, |t, cx| { t.load_loop(cx); t.refresh_pins(cx); t.watch_plugin_windows(cx); });
+    timeline.update(cx, |t, cx| { t.load_loop(cx); t.load_view(cx); t.refresh_pins(cx); t.watch_plugin_windows(cx); });
     // Agents' edits from the project's folder (in at the next bar while playing, named in the info bar), and their asks
     // through its inbox: selection, show, watch --window.
     if let Some(d) = &doc {

@@ -12,6 +12,7 @@
 use crate::kit::{theme, Push, Tone};
 use crate::panels::audio::LiveOf;
 use crate::panels::Doc;
+use editor_core::media_sync as media;
 use editor_core::originals::{self as orig, Weighed};
 use editor_core::session::Live;
 use editor_core::share::{self, Net, Site, Standing};
@@ -30,7 +31,8 @@ const EVERY: Duration = Duration::from_secs(30);
 /// The window's state of all three (`Doc::online`).
 #[derive(Default)]
 pub struct OnlineState {
-    /// The project is online under its own id and this person edits it: versions get their mix.
+    /// The project is online under its own id and this person edits it: versions get their mix. It stays as it was
+    /// while the look can't tell (offline), so a version saved then still waits for its mix.
     pub edits: bool,
     /// Versions here with a mix on the server: this Mac's id to the server's.
     pub mixes: HashMap<String, String>,
@@ -48,11 +50,50 @@ pub struct OnlineState {
     /// Download Originals was pressed; `bringing` how many came of how many.
     pub go: bool,
     pub bringing: Option<(usize, usize)>,
+    /// The missing set weighed with every file ready (`orig::remember`): not weighed again until it changes. A set
+    /// with a file not ready yet, or a download that failed, leaves this None so the next look asks again.
+    pub seen: Option<Vec<String>>,
+    /// Look now: a BLOB notice (the server finished a file) or a remote edit came in (collab.rs).
+    pub look_now: bool,
+    /// Plug-in settings this window already put on the server.
+    pub sent_states: HashSet<String>,
 }
 
 impl OnlineState {
     /// A named version was saved here: it goes to the server with its mix when the project is online and edited here.
     pub fn saved(&mut self, id: String) { if self.edits { self.want_mix.push(id); } }
+}
+
+/// What a look's answer about the project's standing does to `edits`: an answer of "no connection" or an api error
+/// changes nothing; a standing says whether this person edits the project online under its own id.
+fn edits_after(prev: bool, standing: &Result<Standing, String>, project: &str) -> bool {
+    match standing {
+        Ok(Standing::Online { id, info }) if id == project => matches!(info.role.as_str(), "owner" | "editor"),
+        Ok(_) => false,
+        Err(_) => prev,
+    }
+}
+
+/// The outbox is opened by one round at a time in this process (a window per tab runs `look`).
+static OUTBOX: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// One round of the outbox (`sync::Outbox`): the old page's kept calls come in once, this project's unsent named
+/// versions join (`server` is the server's list, only when this person edits it online), and what waits goes, as the
+/// signed-in account. Returns the sentences for calls the server turned away.
+async fn flush_outbox(client: &applink::Client, net: &Net, project: &str, queue: Option<(&[project::types::LocalVersion], &[sync::api::Version])>) -> Vec<String> {
+    let _one = OUTBOX.lock().await;
+    let dir = editor_core::session::default_data_dir();
+    let Ok(mut ob) = sync::Outbox::open(dir.join("outbox.json")) else { return vec![] };
+    let _ = ob.import_kept(&dir.join("Kept"));
+    let Ok(me) = net.api.me().await else { return vec![] };
+    // Without the app's state the local projects are unknown: the outbox waits for the next round.
+    let Ok(state) = client.app_state().await else { return vec![] };
+    let local = share::local_ids(state.get(share::LOCAL_KEY).map(String::as_str), state.get(share::REVIEW_KEY).map(String::as_str));
+    if let Some((versions, server)) = queue { vm::queue_unsent(&mut ob, project, &me.id, versions, server); }
+    match ob.flush(&net.api, &me.id, &|p| local.contains(p)).await {
+        Ok(sent) => sent.into_iter().filter_map(|s| match s { sync::outbox::Sent::Dropped { message, .. } => Some(message), _ => None }).collect(),
+        Err(_) => vec![],
+    }
 }
 
 /// Projects whose Put Online just ended (their id online): the window that holds one saves a "Put Online" version.
@@ -87,7 +128,7 @@ pub fn follow(doc: &Entity<Doc>, hooks: Hooks, cx: &mut App) {
         let mut due = Instant::now();
         // The project these were read for (the window may move to a clean copy, or Stop Sharing gives it a new id).
         let mut was: Option<String> = None;
-        let mut missing_seen: Option<Vec<String>> = None;
+        let mut last_look = Instant::now();
         loop {
             cx.background_executor().timer(Duration::from_millis(500)).await;
             let Some(entity) = doc.upgrade() else { return };
@@ -96,14 +137,16 @@ pub fn follow(doc: &Entity<Doc>, hooks: Hooks, cx: &mut App) {
             let Some(project) = project else { continue };
             if was.as_deref() != Some(project.as_str()) {
                 was = Some(project.clone());
-                missing_seen = None;
                 entity.update(cx, |d, _| d.online = OnlineState::default());
                 due = Instant::now();
             }
             if again.swap(false, Ordering::SeqCst) { due = Instant::now(); }
+            // A BLOB notice or a remote edit asks for a look now, at most every 5 s.
+            if entity.update(cx, |d, _| std::mem::take(&mut d.online.look_now)) { due = due.min(last_look + Duration::from_secs(5)); }
             if Instant::now() >= due {
                 due = Instant::now() + EVERY;
-                look(&entity, &live, &project, &mut missing_seen, &hooks, cx).await;
+                last_look = Instant::now();
+                look(&entity, &live, &project, &hooks, cx).await;
             }
             // Asks from the window: a version's mix, Listen, Download Originals.
             let (want, listen, go) = cx.update(|cx| {
@@ -119,20 +162,26 @@ pub fn follow(doc: &Entity<Doc>, hooks: Hooks, cx: &mut App) {
 }
 
 /// One look: where the project stands, the server's versions with a mix, and the originals not here.
-async fn look(entity: &Entity<Doc>, live: &Arc<Live>, project: &str, missing_seen: &mut Option<Vec<String>>, hooks: &Hooks, cx: &mut AsyncApp) {
+async fn look(entity: &Entity<Doc>, live: &Arc<Live>, project: &str, hooks: &Hooks, cx: &mut AsyncApp) {
     let (client, site, p) = (live.client.clone(), Site::from_env(), project.to_string());
     let local: Vec<project::types::LocalVersion> = cx.update(|cx| entity.read(cx).versions().cloned().collect());
+    let local2 = local.clone();
+    let prev = cx.update(|cx| entity.read(cx).online.edits);
     let got = live.handle.spawn(async move {
         let standing = share::standing(&client, &site, &p).await;
         let net = Net::of(&site, share::credentials(&client, &site));
+        let edits = edits_after(prev, &standing, &p);
         let (role, versions) = match &standing {
             Ok(Standing::Online { id, info }) if id == &p => (Some(info.role.clone()), net.api.versions(&p).await.ok()),
             _ => (None, None),
         };
-        (role, versions)
+        // Versions saved here that the server lacks go up through the outbox, whatever happens to their mix.
+        let queue = versions.as_deref().filter(|_| standing.is_ok() && edits).map(|v| (local2.as_slice(), v));
+        let dropped = flush_outbox(&client, &net, &p, queue).await;
+        (role, versions, edits, dropped)
     }).await;
-    let Ok((role, versions)) = got else { return };
-    let edits = matches!(role.as_deref(), Some("owner" | "editor"));
+    let Ok((role, versions, edits, dropped)) = got else { return };
+    if let Some(line) = dropped.into_iter().next() { cx.update(|cx| (hooks.say)(cx, line)); }
     let put_online = edits && cx.update(|cx| cx.default_global::<PutOnline>().0.lock().unwrap().remove(project));
     entity.update(cx, |d, cx| {
         d.online.edits = edits;
@@ -146,25 +195,29 @@ async fn look(entity: &Entity<Doc>, live: &Arc<Live>, project: &str, missing_see
         }
         cx.notify();
     });
-    if role.is_some() { originals(entity, live, project, missing_seen, hooks, cx).await; }
+    if role.is_some() {
+        originals(entity, live, project, hooks, cx).await;
+        media_pass(entity, live, project, edits, hooks, cx).await;
+    }
 }
 
 /// The files the project plays that the app doesn't have, weighed by the api's status: small enough, or said yes to
 /// before, they come down now; else the bar asks.
-async fn originals(entity: &Entity<Doc>, live: &Arc<Live>, project: &str, missing_seen: &mut Option<Vec<String>>, hooks: &Hooks, cx: &mut AsyncApp) {
+async fn originals(entity: &Entity<Doc>, live: &Arc<Live>, project: &str, hooks: &Hooks, cx: &mut AsyncApp) {
     let (song, folder) = cx.update(|cx| { let d = entity.read(cx); (d.song.clone(), d.folder()) });
     let have: HashSet<String> = live.frames.lock().unwrap().keys().cloned().collect();
     let mut missing: Vec<String> = song.clips.iter().filter_map(|c| c.blob.clone()).chain(song.session.clips.iter().filter_map(|c| c.blob.clone()))
         .filter(|h| h.len() == 64 && !have.contains(h)).collect();
     missing.sort();
     missing.dedup();
-    if missing.is_empty() || missing_seen.as_ref() == Some(&missing) { return; }
-    *missing_seen = Some(missing.clone());
+    let seen = cx.update(|cx| entity.read(cx).online.seen.clone());
+    if missing.is_empty() || seen.as_ref() == Some(&missing) { return; }
+    let all = missing.clone();
     // Files in Audio Files the app wasn't told about (they came after the window opened) aren't fetched again.
     let dirs = vec![folder.join("Audio Files")];
     let here = cx.background_executor().spawn(async move { share::audio_index(&dirs) }).await;
     let missing: Vec<String> = missing.into_iter().filter(|h| !here.contains_key(h)).collect();
-    let wanted = missing_seen.clone().unwrap_or_default();
+    let wanted = all.clone();
     let already: Vec<std::path::PathBuf> = here.iter().filter(|(h, _)| wanted.contains(*h)).map(|(_, (p, _))| p.clone()).collect();
     if !already.is_empty() { take_in(live, already, song.rate, hooks, cx).await; }
     if missing.is_empty() { return; }
@@ -175,12 +228,56 @@ async fn originals(entity: &Entity<Doc>, live: &Arc<Live>, project: &str, missin
         let yes = client.app_state().await.ok().map(|s| orig::ok_has(s.get(orig::OK_KEY).map(String::as_str), &p)).unwrap_or(false);
         status.map(|s| (s, yes))
     }).await;
-    let Ok(Ok((status, yes))) = got else { *missing_seen = None; return }; // asked again next look
+    let Ok(Ok((status, yes))) = got else { return }; // asked again next look (`seen` stays as it was)
+    // Only a set whose files are all ready is settled; a file still uploading or verifying is asked about again.
+    entity.update(cx, |d, _| d.online.seen = orig::remember(&all, &status));
     match orig::weigh(&missing, &status, yes) {
         Weighed::Nothing => {}
         Weighed::Go(hashes) => entity.update(cx, |d, cx| { d.online.held = Some((hashes, 0)); d.online.go = true; cx.notify(); }),
         Weighed::Ask { hashes, bytes } => entity.update(cx, |d, cx| { d.online.held = Some((hashes, bytes)); cx.notify(); }),
     }
+}
+
+/// Audio and plug-in settings in step with the server: files the project plays that it has no record of go up from
+/// Audio Files (an editor's; also the page's pending "upload:" items), settings the inserts use go up, and settings a
+/// remote edit pointed at that this Mac lacks come down (then the chains are read again through `changed`).
+async fn media_pass(entity: &Entity<Doc>, live: &Arc<Live>, project: &str, edits: bool, _hooks: &Hooks, cx: &mut AsyncApp) {
+    let (song, folder, states, sent) = cx.update(|cx| {
+        let d = entity.read(cx);
+        (d.song.clone(), d.folder(), d.edit.plugin_states().clone(), d.online.sent_states.clone())
+    });
+    let fetch = media::missing_states(&song, &states);
+    let put: Vec<(String, Vec<u8>)> = if edits { media::unsent_states(&song, &states, &sent).into_iter().filter_map(|h| states.get(&h).map(|b| (h, b.clone()))).collect() } else { vec![] };
+    let used = if edits { media::used_blobs(&song) } else { vec![] };
+    let kept = if edits { media::kept_uploads(&editor_core::session::default_data_dir().join("Kept"), project) } else { vec![] };
+    if fetch.is_empty() && put.is_empty() && used.is_empty() && kept.is_empty() { return; }
+    let (client, site, p, dirs) = (live.client.clone(), Site::from_env(), project.to_string(), vec![folder.join("Audio Files")]);
+    let job = live.handle.spawn(async move {
+        let net = Net::of(&site, share::credentials(&client, &site));
+        let fetched = media::fetch_states(&net, &p, &fetch).await;
+        let put_ok = media::put_states(&net, &p, put).await;
+        let mut done = vec![];
+        let mut candidates = used;
+        candidates.extend(kept.iter().map(|(h, _)| h.clone()));
+        candidates.sort();
+        candidates.dedup();
+        if !candidates.is_empty() {
+            if let Ok(status) = net.api.blob_status(&p, &candidates).await {
+                let need = media::to_upload(&candidates, &status);
+                let index = tokio::task::spawn_blocking(move || share::audio_index(&dirs)).await.unwrap_or_default();
+                // On the server already, or just sent: the page's pending item for it is done.
+                done.extend(candidates.iter().filter(|h| status.contains_key(*h)).cloned());
+                done.extend(media::upload_files(&net, &p, &need, &index).await.done);
+            }
+        }
+        for (h, file) in &kept { if done.contains(h) { let _ = std::fs::remove_file(file); } }
+        (fetched, put_ok, done.len())
+    }).await;
+    let Ok((fetched, put_ok, _)) = job else { return };
+    entity.update(cx, |d, cx| {
+        d.online.sent_states.extend(put_ok);
+        if !fetched.is_empty() { d.edit.add_plugin_states(fetched); d.changed(cx); }
+    });
 }
 
 /// Files now in Audio Files go into the app (as an import does), then the timeline plays and draws them.
@@ -227,7 +324,12 @@ fn bring(entity: &Entity<Doc>, live: &Arc<Live>, project: &str, hooks: &Hooks, c
         let failed = job.await.unwrap_or_default();
         let line = if failed.is_empty() { format!("Downloaded the originals: {}.", files(done)) }
             else { format!("Downloaded {} of the originals. Couldn't download {}.", files(done), failed.join(", ")) };
-        let _ = weak.update(cx, |d, cx| { d.online.bringing = None; d.online.go = false; d.online.held = None; cx.notify(); });
+        let retry = !failed.is_empty();
+        let _ = weak.update(cx, |d, cx| {
+            d.online.bringing = None; d.online.go = false; d.online.held = None;
+            if retry { d.online.seen = None; } // a failed download is looked at again
+            cx.notify();
+        });
         cx.update(|cx| (hooks.say)(cx, line));
     }).detach();
 }
@@ -416,6 +518,27 @@ mod tests {
         cx.update(|cx| assert!(originals_bar(&d, none.clone(), cx).is_some(), "coming down: the bar counts"));
         d.update(cx, |d, _| { d.online.bringing = None; d.online.go = false; d.online.not_now = true; });
         cx.update(|cx| assert!(originals_bar(&d, none, cx).is_none(), "Not Now hides it"));
+    }
+
+    #[test]
+    fn a_look_that_cannot_tell_leaves_edits_as_they_were() {
+        let info = |role: &str| sync::api::ProjectInfo { id: "p".into(), name: "x".into(), owner: "o".into(), role: role.into(), me: None, people: vec![], invites: None, link: None };
+        let on = |id: &str, role: &str| Ok(Standing::Online { id: id.into(), info: info(role) });
+        assert!(edits_after(true, &Err("offline".into()), "p"), "offline: still an editor's");
+        assert!(!edits_after(false, &Err("offline".into()), "p"));
+        assert!(edits_after(false, &on("p", "owner"), "p"));
+        assert!(!edits_after(true, &on("p", "commenter"), "p"));
+        assert!(!edits_after(true, &on("copy", "owner"), "p"), "a clean copy is another project");
+        assert!(!edits_after(true, &Ok(Standing::Local { locked: false }), "p"));
+    }
+
+    #[gpui::test]
+    fn a_version_saved_offline_in_an_online_project_still_waits_for_its_mix(cx: &mut TestAppContext) {
+        let (d, _dir) = doc(cx);
+        // The project was seen online (edits true); a look then fails offline and leaves it so.
+        d.update(cx, |d, _| d.online.edits = true);
+        d.update(cx, |d, _| { d.online.edits = edits_after(d.online.edits, &Err("offline".into()), "p"); d.online.saved("v3".into()); });
+        assert_eq!(d.read_with(cx, |d, _| d.online.want_mix.clone()), vec!["v3".to_string()]);
     }
 
     #[gpui::test]

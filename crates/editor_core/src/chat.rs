@@ -184,7 +184,7 @@ pub fn fresh<'a>(t: &'a Thread, reads: &Reads, me: &str) -> Vec<(f64, &'a [Strin
     let seen = reads.seen(&t.id);
     std::iter::once((t.at, t.author.as_str(), t.mentions.as_slice()))
         .chain(t.replies.iter().map(|r| (r.at, r.author.as_str(), r.mentions.as_slice())))
-        .filter(|(at, a, _)| *a != me && *at > seen)
+        .filter(|(at, a, _)| !project::comments::is_me(a, me) && *at > seen)
         .map(|(at, _, m)| (at, m))
         .collect()
 }
@@ -198,7 +198,7 @@ pub fn unread_count(threads: &[Thread], reads: &Reads, me: &str) -> usize { thre
 /// Whether one of my messages (at `at`) got an answer: someone else wrote after it, or the thread was resolved with
 /// nothing after it (ui/Collab.tsx ChatMsg).
 pub fn answered(t: &Thread, at: f64, me: &str) -> bool {
-    let later = |a: &str, x: f64| a != me && x > at;
+    let later = |a: &str, x: f64| !project::comments::is_me(a, me) && x > at;
     std::iter::once((t.author.as_str(), t.at)).chain(t.replies.iter().map(|r| (r.author.as_str(), r.at))).any(|(a, x)| later(a, x))
         || (t.resolved.is_some() && !std::iter::once(t.at).chain(t.replies.iter().map(|r| r.at)).any(|x| x > at))
 }
@@ -206,11 +206,37 @@ pub fn answered(t: &Thread, at: f64, me: &str) -> bool {
 /// Which message the New line goes over: the first (oldest) of `msgs` = (thread, author, at) that is someone else's
 /// and newer than its thread's read time.
 pub fn new_line(msgs: &[(&str, &str, f64)], reads: &Reads, me: &str) -> Option<usize> {
-    msgs.iter().position(|(t, a, at)| *a != me && *at > reads.seen(t))
+    msgs.iter().position(|(t, a, at)| !project::comments::is_me(a, me) && *at > reads.seen(t))
+}
+
+/// The message a reply answers (web Collab.tsx `answers`): the newest one before it in its thread written by someone
+/// else, else the thread's first. `at` and `author` are the reply's. Returns (author, body).
+pub fn answers<'a>(t: &'a Thread, at: f64, author: &str, id: &str) -> (&'a str, &'a str) {
+    let before = t.replies.iter().filter(|r| r.at <= at && r.id != id).map(|r| (r.author.as_str(), r.body.as_str(), r.at));
+    let mut all: Vec<(&str, &str, f64)> = std::iter::once((t.author.as_str(), t.body.as_str(), t.at)).chain(before).collect();
+    all.sort_by(|a, b| a.2.total_cmp(&b.2));
+    all.iter().rev().find(|x| x.0 != author).map_or((t.author.as_str(), t.body.as_str()), |x| (x.0, x.1))
+}
+
+const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+/// A message's time as the web's `chatTime` (en-US): "9:25 AM" today, else "Dec 1, 9:25 AM". `hour` 0-23,
+/// `month` 0-11.
+pub fn chat_time(hour: u32, minute: u32, today: bool, month: u32, day: u32) -> String {
+    let h12 = match hour % 12 { 0 => 12, h => h };
+    let time = format!("{h12}:{minute:02} {}", if hour < 12 { "AM" } else { "PM" });
+    if today { time } else { format!("{} {day}, {time}", MONTHS[(month % 12) as usize]) }
 }
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn chat_times_read_as_the_web() {
+        assert_eq!(chat_time(9, 25, true, 0, 1), "9:25 AM");
+        assert_eq!(chat_time(0, 5, true, 0, 1), "12:05 AM");
+        assert_eq!(chat_time(13, 0, false, 11, 1), "Dec 1, 1:00 PM");
+    }
+
     use super::*;
     use crate::pins::Pin;
 

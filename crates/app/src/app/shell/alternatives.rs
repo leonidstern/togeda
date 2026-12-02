@@ -8,7 +8,7 @@ use editor_core::alternatives as alt;
 use gpui::Focusable;
 
 /// Asks Togeda to open `file` (the save question first, if the project has unsaved edits). False without the app shell.
-fn open_project(file: &Path, cx: &App) -> bool {
+pub(super) fn open_project(file: &Path, cx: &App) -> bool {
     #[cfg(feature = "native")]
     { super::super::native_menus::open_project(cx, file.to_path_buf()) }
     #[cfg(not(feature = "native"))]
@@ -45,7 +45,7 @@ impl Shell {
         #[cfg(feature = "native")]
         if let Some(doc) = self.doc.clone() { let path = doc.read(cx).edit.path.clone(); super::super::native::set_open(Some(path), Some(doc), cx); }
         if let Some((browser, _, _)) = &self.panels {
-            browser.read(cx).library().update(cx, |l, cx| { l.projects = Library::scan_projects(&Library::projects_root()); cx.notify(); });
+            browser.read(cx).library().update(cx, |l, cx| { l.projects = Library::scan_all(); cx.notify(); });
         }
         let spot = self.timeline.read(cx).spot(placed.file.clone(), None);
         spot.hand_over();
@@ -91,7 +91,7 @@ impl Shell {
         self.show_alt(Shape::Ask { title: format!("Use “{name}” as Main?"), message, ok: "Use as Main".into(), danger: false }, window, cx, |this, sheet, ev, window, cx| {
             if !matches!(ev, AltEvent::Yes) { return; }
             let Some(doc) = this.doc.clone() else { return };
-            match doc.update(cx, |d, _| alt::use_as_main(&mut d.edit, "gpui")) {
+            match doc.update(cx, |d, _| { let me = d.user.clone(); alt::use_as_main(&mut d.edit, &me) }) {
                 Ok(used) => {
                     this.say(cx, alt::used_line(&used));
                     this.close_sheet(window, cx);

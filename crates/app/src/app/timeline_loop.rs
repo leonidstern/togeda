@@ -21,6 +21,48 @@ impl Timeline {
         let l = self.loop_key(cx).and_then(|k| crate::prefs::get(&k)).and_then(|v| Loop::from_json(&v)).unwrap_or_default();
         self.set_loop(l, false, cx);
     }
+    /// This person's view of this project last time (prefs `view:<file>`: scroll, zoom, scroll down, the playhead;
+    /// the old window's `daw.view.<project>` comes over as that, editor_core::migrate).
+    pub(crate) fn load_view(&mut self, cx: &mut Context<Self>) {
+        let Some(v) = self.doc.as_ref().and_then(|d| crate::prefs::get(&format!("view:{}", d.read(cx).edit.path.display()))) else { return };
+        let f = |k: &str| v.get(k).and_then(|x| x.as_f64()).filter(|x| x.is_finite() && *x >= 0.0);
+        if let Some(x) = f("x") { self.view.x_beats = x; }
+        if let Some(y) = f("y") { self.view.y_px = y as f32; }
+        if let Some(p) = f("ppb").filter(|p| *p > 0.0) { self.view.ppb = p; }
+        if let Some(p) = f("playhead") { self.view.playhead = p; self.stopped_at = p; }
+    }
+    /// Keeps the view for the next open: at most every 1.5 s while it moves, and once more after it stops.
+    pub(super) fn keep_view(&mut self, cx: &mut Context<Self>) {
+        // Per file: the view last written, when, and whether a look-again is on its way.
+        type Kept = std::collections::HashMap<String, ([u64; 4], Instant, bool)>;
+        thread_local! { static KEPT: std::cell::RefCell<Kept> = Default::default(); }
+        // While playing the view follows the playhead: kept once it stops.
+        if self.want_playing { return; }
+        let Some(d) = self.doc.as_ref() else { return };
+        let key = format!("view:{}", d.read(cx).edit.path.display());
+        let v = &self.view;
+        let at = v.playhead;
+        let now = [v.x_beats.to_bits(), (v.y_px as f64).to_bits(), v.ppb.to_bits(), at.to_bits()];
+        // 0: nothing to do, 1: write now, 2: too soon, look again once the 1.5 s are up (so the last move is kept too).
+        let due = KEPT.with(|k| {
+            let mut k = k.borrow_mut();
+            let e = k.entry(key.clone()).or_insert((now, Instant::now(), false));
+            if e.0 == now { return 0; }
+            if e.1.elapsed().as_secs_f64() >= 1.5 { *e = (now, Instant::now(), false); return 1; }
+            if e.2 { return 0; }
+            e.2 = true;
+            2
+        });
+        if due == 1 {
+            crate::prefs::set(&key, serde_json::json!({ "x": v.x_beats, "y": v.y_px, "ppb": v.ppb, "playhead": at }));
+        } else if due == 2 {
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(std::time::Duration::from_millis(1600)).await;
+                KEPT.with(|k| if let Some(e) = k.borrow_mut().get_mut(&key) { e.2 = false; });
+                let _ = this.update(cx, |_, cx| cx.notify());
+            }).detach();
+        }
+    }
     /// The loop changed: drawn, heard, and (when `keep`) remembered.
     pub(super) fn set_loop(&mut self, l: Loop, keep: bool, cx: &mut Context<Self>) {
         self.looped = l;
@@ -40,7 +82,7 @@ impl Timeline {
         self.stopped_at = s;
         self.view.playhead = s;
         if self.want_playing {
-            if let Some(l) = self.live() { let sig = *self.shared.sig.lock().unwrap(); let _ = l.play_from(s, sig); }
+            if let Some(l) = self.live() { let _ = l.play_from(s); }
         } else {
             self.toggle_play();
         }

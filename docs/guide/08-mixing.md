@@ -548,7 +548,8 @@ plays your project in the app itself, straight to your computer's sound
 output: Core Audio on a Mac. There's nothing to set up.
 
 - If Native can't start (no sound output, say), the Audio menu says why, with
-  **Try Native**.
+  **Try Native**, and the info bar says it too. Togeda keeps trying on its own
+  until the app answers.
 - The microphone records in Native too: the app takes it straight from your
   Mac's input, and **Calibrate** beeps out of your speakers into it.
 
@@ -593,6 +594,20 @@ It's in the Audio menu, and in
 - Sizes your output can't use aren't offered. Bluetooth headphones often
   start at 1024.
 - Togeda remembers your size on this computer.
+
+**Play at the rate you work in.** **Engine Rate** sets the rate Togeda,
+your plug-ins and your interface run at: 44.1, 48 (to start), 88.2 or
+96 kHz. It's in the Audio menu, and in **Audio › Engine Rate** on the menu
+bar. It belongs to this computer, as in Ableton Live, not to the project:
+
+- Your projects don't change. Files at any rate play at the engine's rate.
+- The engine starts again at the new rate, where you were.
+- When the output runs at another rate, the Audio menu says so and macOS
+  converts.
+- Exports and Commit Track take the engine's rate; pick the file's rate in
+  Export.
+- Recording from your interface, the microphone and outboard gear need
+  48 kHz for now.
 
 The Audio menu shows the latency it makes, the output device, and the
 dropouts the app heard while playing: the computer running out of time,

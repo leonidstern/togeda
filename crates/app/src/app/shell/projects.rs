@@ -46,7 +46,7 @@ impl Shell {
             BrowserEvent::LockProject(f, want) => self.lock_project(&f, want, cx),
             BrowserEvent::ImportTracksFrom(f) => self.show_pick(f, window, cx),
             BrowserEvent::Combine(list) => self.combine_projects(list, window, cx),
-            BrowserEvent::AddFile(_) | BrowserEvent::AddPlugin(_) | BrowserEvent::AddPreset(_) | BrowserEvent::AddFetched { .. } | BrowserEvent::Say(_) | BrowserEvent::MoveSection { .. } => {}
+            BrowserEvent::AddFile(_) | BrowserEvent::AddPlugin(_) | BrowserEvent::AddPreset(_) | BrowserEvent::AddFetched { .. } | BrowserEvent::Say(_) | BrowserEvent::MoveSection { .. } | BrowserEvent::LoadDemo => {}
         }
     }
 
@@ -164,6 +164,14 @@ impl Shell {
             None => self.say(cx, "This project has no folder yet."),
         }
     }
+}
+
+/// Shows a file in the Finder, selected (a Mac only).
+pub(super) fn reveal_file(file: &Path) {
+    #[cfg(feature = "native")]
+    macshell::mac::reveal(file);
+    #[cfg(not(feature = "native"))]
+    let _ = file;
 }
 
 /// Shows the project's folder in the Finder (a Mac only).

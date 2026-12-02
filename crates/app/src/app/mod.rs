@@ -16,26 +16,37 @@ mod bench;
 #[cfg(feature = "native")]
 mod native;
 #[cfg(feature = "native")]
-mod native_menus;
+pub(crate) mod native_menus;
 mod draw;
 mod rss;
-mod timeline;
+pub(crate) mod timeline;
 pub(crate) mod trace_hooks;
 mod shell;
+mod toolbar_view;
 mod loader;
 mod open;
 mod run;
 mod proj_shell;
 mod tabs;
+#[cfg(test)]
+mod click_tests;
+#[cfg(test)]
+mod presence_tests;
+#[cfg(test)]
+mod canrun_tests;
 
 pub use run::run;
+#[cfg(feature = "shots")]
+mod shots;
+#[cfg(feature = "shots")]
+pub use shots::shots;
 use timeline::*;
 use shell::*;
 use open::*;
 
 
 use gpui::{
-    App, Bounds, Context, Entity, FocusHandle, FontWeight, KeyDownEvent, Subscription, MouseButton, MouseDownEvent, MouseMoveEvent,
+    App, Bounds, Context, Entity, FocusHandle, KeyDownEvent, Subscription, MouseButton, MouseDownEvent, MouseMoveEvent,
     MouseUpEvent, ScrollDelta, ScrollEvent, Window, WindowBounds, WindowOptions, canvas, div, point, prelude::*, px, size,
 };
 use gpui_platform::application;
@@ -174,12 +185,27 @@ pub struct Overlay {
     pub pins: Vec<PinOv>,
     /// Others' playheads while they play: beat and color (thin lines in their color).
     pub people: Vec<(f64, u32)>,
+    /// Others' pointers, selections and drags (timeline_people.rs).
+    pub others: PeopleOv,
     /// Agents' cursors (where an agent's last run changed things): beat, track row (None: off the tracks shown) and name.
     pub agents: Vec<(f64, Option<usize>, String)>,
     /// Render with Plug-in's Preview: the clip's track row and where it plays (beats), a line over the clip.
     pub proc_at: Option<(usize, f64)>,
     /// The Plan row under the tempo track while it shows.
     pub plan: Option<PlanOv>,
+}
+
+/// Others on the timeline, for the painter (draw.rs): each in their color.
+#[derive(Clone, Default)]
+pub struct PeopleOv {
+    /// Pointers: beat, the y of the row's middle (in the rows), color, name.
+    pub cursors: Vec<(f64, f32, u32, String)>,
+    /// Clips being dragged: track row, start and length in beats, color.
+    pub ghosts: Vec<(usize, f64, f64, u32)>,
+    /// Selected clips (not mine): clip id to color and name.
+    pub sel: HashMap<String, (u32, String)>,
+    /// Selected time: start and end beats, its rows, color.
+    pub ranges: Vec<(f64, f64, Vec<usize>, u32)>,
 }
 
 /// A comment's dot on the timeline: its thread, track row (None: the ruler), start (beats), a shift sideways when
@@ -261,20 +287,57 @@ struct Shared {
     live: Mutex<Option<Arc<Live>>>,
     sends: Arc<Sends>,
     status: Mutex<String>,
-    sig: Mutex<(u32, u32)>,
     /// This person's loop: sent once the app connects (timeline_loop.rs).
     looped: Mutex<crate::looping::Loop>,
     /// Ends the app thread's link (`start_app`) when dropped.
     link: Mutex<Option<tokio::sync::oneshot::Sender<()>>>,
     /// While connecting: the project's sound files the app has read, of how many (the info bar's loading line).
     loading: Mutex<(usize, usize)>,
+    /// Why the app couldn't be reached or couldn't start its engine, for the Audio menu; cleared once connected.
+    why: Mutex<Option<String>>,
+    /// The Audio menu's Try Again: the app thread's wait before the next try ends now.
+    retry: tokio::sync::Notify,
+    /// What the last `start_app` connected (the project file and the app's data folder), for `relink`.
+    linked: Mutex<Option<(PathBuf, PathBuf)>>,
+    /// Long jobs running for this tab (Commit Track, Render with Plug-in, kits, imports): the Quit question lists them,
+    /// and a tab sent behind keeps its link to the engine while one runs, so the job finishes.
+    jobs: Mutex<Vec<&'static str>>,
+}
+
+/// A running job (`Shared::job`): it is listed until this drops, wherever the job's task ends.
+struct JobGuard { shared: Arc<Shared>, name: &'static str }
+impl Drop for JobGuard {
+    fn drop(&mut self) {
+        let mut j = self.shared.jobs.lock().unwrap();
+        if let Some(i) = j.iter().position(|n| *n == self.name) { j.remove(i); }
+    }
 }
 
 impl Shared {
+    /// Starts listing a job named `name` (the Quit question's words); move the guard into the job's task.
+    fn job(self: &Arc<Self>, name: &'static str) -> JobGuard {
+        self.jobs.lock().unwrap().push(name);
+        JobGuard { shared: self.clone(), name }
+    }
+
+    /// The names of the jobs running now.
+    fn running_jobs(&self) -> Vec<&'static str> { self.jobs.lock().unwrap().clone() }
+
     /// A tab sent behind lets go of the engine: its connection ends, the engine plays the front tab's project.
     fn unlink(&self) {
         drop(self.link.lock().unwrap().take());
         *self.live.lock().unwrap() = None;
+    }
+
+    /// Connects again to what it last connected (Engine Rate: the engine starts again at the new rate, and the
+    /// project's snapshot, sounds and plug-ins follow it). Only a tab that is linked now.
+    fn relink(self: &Arc<Self>, data: Arc<Data>) -> bool {
+        let Some((file, app_data)) = self.linked.lock().unwrap().clone() else { return false };
+        if self.link.lock().unwrap().is_none() { return false; }
+        let Ok(o) = editor_core::session::open(&file) else { return false };
+        self.unlink();
+        open::start_app(o, data, self.clone(), app_data);
+        true
     }
 }
 

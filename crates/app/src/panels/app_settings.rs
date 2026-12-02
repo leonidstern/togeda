@@ -1,12 +1,13 @@
-//! Togeda › Settings… (Cmd+,): the app's one Settings window (web guide 03-togeda-app.md "Settings"), as a sheet
-//! over the editor with four tabs. General: Open at Login, the version and Check for Updates…. Plug-ins: the
+//! Togeda › Settings… (Cmd+,): the app's one "Togeda Settings" window (web guide 03-togeda-app.md "Settings", the old
+//! app's App.mm showSettings), its own window beside the projects with four tabs as a row of buttons, the chosen one
+//! blue. General: Open at Login, the version and Check for Updates…. Plug-ins: the
 //! formats the picker lists, Keep plug-in windows in front, how many were found with Rescan. MIDI: the
 //! controllers (Use, Feedback). Places: the folders listed under Places, Add Folder… and Remove. Short settings
 //! text (Leo 2026-11-10): settings and numbers, a line only where something needs doing.
 use super::audio::{controllers, LiveOf};
 use crate::audio::AudioStatus;
-use crate::kit::{sheet, theme, Checkbox, Push, Seg, Tone};
-use gpui::{App, Context, EventEmitter, FocusHandle, KeyDownEvent, SharedString, Window, div, prelude::*};
+use crate::kit::{theme, Checkbox, Push, Tone};
+use gpui::{Context, EventEmitter, FocusHandle, KeyDownEvent, SharedString, Window, div, prelude::*, px};
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -19,7 +20,9 @@ pub enum Tab { #[default] General, Plugins, Midi, Places }
 impl Tab {
     const ALL: [(Tab, &'static str, &'static str); 4] =
         [(Tab::General, "general", "General"), (Tab::Plugins, "plugins", "Plug-ins"), (Tab::Midi, "midi", "MIDI"), (Tab::Places, "places", "Places")];
+    #[cfg(test)]
     fn code(self) -> &'static str { Self::ALL.iter().find(|t| t.0 == self).map_or("general", |t| t.1) }
+    #[cfg(test)]
     fn from_code(c: &str) -> Tab { Self::ALL.iter().find(|t| t.1 == c).map_or(Tab::General, |t| t.0) }
 }
 
@@ -61,15 +64,15 @@ impl AppSettings {
     fn general(&self, version: Option<String>, cx: &mut Context<Self>) -> gpui::Div {
         let mut body = div().flex().flex_col().gap(theme::sp(3.));
         if let Some((on, set)) = self.system.login.clone() {
-            body = body.child(Checkbox::new("open-at-login", "Open at Login", on).on_toggle({
+            body = body.child(div().flex().flex_col().gap(theme::sp(1.)).child(Checkbox::new("open-at-login", "Open at login", on).on_toggle({
                 let view = cx.entity().downgrade();
                 move |on, _, cx| {
                     if set(on) { view.update(cx, |m, cx| { if let Some(l) = &mut m.system.login { l.0 = on; } cx.notify(); }).ok(); }
                 }
-            }));
+            })).child(grey("Togeda starts in the background. Its window doesn't open.")));
         }
         let mut row = div().flex().items_center().gap(theme::sp(3.))
-            .child(div().flex_1().child(match version { Some(v) if !v.is_empty() => format!("Togeda {v}"), _ => "Togeda".into() }));
+            .child(match version { Some(v) if !v.is_empty() => format!("Version {v}"), _ => "Version: the Togeda app isn't connected".into() });
         if let Some(check) = self.system.check_updates.clone() {
             row = row.child(Push::new("check-updates", "Check for Updates…").small().on_click(move |_, _, _| check()));
         }
@@ -89,13 +92,16 @@ impl AppSettings {
             }
             let of = self.live.clone();
             body = body
-                .child(div().flex().flex_col().gap(theme::sp(1.5)).child(grey("Formats")).child(formats))
-                .child(Checkbox::new("in-front", "Keep plug-in windows in front", set.in_front)
-                    .on_toggle(move |on, _, cx| if let Some(l) = of(cx) { l.set_in_front(on) }));
+                .child(div().flex().flex_col().gap(theme::sp(1.))
+                    .child(div().flex().flex_wrap().items_center().gap(theme::sp(3.)).child("List in Togeda:").child(formats))
+                    .child(grey("Projects that already use a format you turn off still load its plug-ins.")))
+                .child(div().flex().flex_col().gap(theme::sp(1.)).child(Checkbox::new("in-front", "Keep plug-in windows in front", set.in_front)
+                    .on_toggle(move |on, _, cx| if let Some(l) = of(cx) { l.set_in_front(on) }))
+                    .child(grey("Plug-in windows stay above Togeda, and open where you left them.")));
         }
         let of = self.live.clone();
         body.child(div().flex().items_center().gap(theme::sp(2.))
-            .child(div().flex_1().child(if st.scanning { format!("{} found, looking for more", st.plugins) } else { format!("{} found", st.plugins) }))
+            .child(if st.scanning { format!("Looking for plug-ins… {} found", st.plugins) } else { format!("{} plug-ins found", st.plugins) })
             .child(Push::new("rescan", "Rescan").small().on_click(move |_, _, cx| if let Some(l) = of(cx) { l.rescan() })))
     }
 
@@ -103,7 +109,7 @@ impl AppSettings {
         let st = &self.status;
         let mut body = div().flex().flex_col().gap(theme::sp(2.));
         if !live { return body.child(grey("Places work once the Togeda app is running.")); }
-        if st.places.is_empty() { body = body.child(grey("No folders yet.")); }
+        if st.places.is_empty() { body = body.child(grey("No folders. Add them here or from Places in the browser.")); }
         for p in &st.places {
             let (of, id) = (self.live.clone(), p.id.clone());
             body = body.child(div().flex().items_center().gap(theme::sp(3.))
@@ -116,7 +122,7 @@ impl AppSettings {
             body = body.child(div().flex().child(Push::new("add-place", "Add Folder…").small()
                 .on_click(move |_, _, cx| if let Some(l) = of(cx) { l.add_place() })));
         }
-        body
+        body.child(grey("Folders of samples and stems Togeda lists under Places."))
     }
 }
 
@@ -127,29 +133,36 @@ impl Render for AppSettings {
         let live = (self.live)(cx);
         let version = live.as_ref().map(|l| l.version());
         let has_live = live.is_some();
-        let view = cx.entity().downgrade();
-        let mut tabs = Seg::new("settings-tab", self.tab.code()).fill();
-        for (_, code, label) in Tab::ALL { tabs = tabs.item(code, label); }
-        let tabs = tabs.on_change(move |v: &SharedString, _, cx: &mut App| {
-            let t = Tab::from_code(v);
-            view.update(cx, |m, cx| { m.tab = t; cx.notify(); }).ok();
-        });
+        // The tabs: a row of buttons, the chosen one blue (on or selected, nothing else).
+        let tabs = div().flex().gap(theme::sp(0.5)).children(Tab::ALL.iter().map(|&(t, code, label)| {
+            Push::new(SharedString::from(format!("settings-{code}")), label).small().tone(if t == self.tab { Tone::Main } else { Tone::Plain })
+                .on_click(cx.listener(move |m, _, _, cx| { m.tab = t; cx.notify(); }))
+        }));
         let page = match self.tab {
             Tab::General => self.general(version, cx),
             Tab::Plugins => self.plugins(has_live),
-            Tab::Midi => controllers(&self.status, has_live, &self.live),
+            Tab::Midi => controllers(&self.status, has_live, &self.live)
+                .child(grey("Turn controllers on or off here or in Togeda's Audio menu, and map them in MIDI Map mode.")),
             Tab::Places => self.places(has_live),
         };
-        let body = div().flex().flex_col().gap(theme::sp(4.))
-            .child(tabs)
-            .child(div().min_h(theme::sp(40.)).child(page))
-            .child(div().flex().justify_end().child(Push::new("settings-done", "Done").tone(Tone::Main)
-                .on_click(cx.listener(|_, _, _, cx| cx.emit(AppSettingsEvent::Close)))));
         div()
+            .id("app-settings")
             .size_full()
+            .flex()
+            .flex_col()
+            .gap(theme::sp(4.))
+            .pt(theme::sp(3.))
+            .px(theme::sp(4.))
+            .pb(theme::sp(4.))
+            .bg(theme::c(theme::FILL_1_SOLID))
+            .text_color(theme::c(theme::FG))
+            .text_size(px(theme::T_SM))
+            .font_family(theme::font_family())
             .track_focus(&self.focus)
+            // Esc closes the window, as Cmd+W.
             .on_key_down(cx.listener(|_, ev: &KeyDownEvent, _, cx| if ev.keystroke.key == "escape" { cx.emit(AppSettingsEvent::Close) }))
-            .child(sheet::sheet("Settings", 440.0, body))
+            .child(tabs)
+            .child(div().flex_1().min_h_0().child(page))
     }
 }
 

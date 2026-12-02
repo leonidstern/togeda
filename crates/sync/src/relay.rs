@@ -186,6 +186,7 @@ enum Cmd {
     SetPresence(serde_json::Value),
     PresenceOut(Vec<u8>),
     SendSlowly(Duration),
+    Nudge,
     Visible(bool),
     Online(bool),
     AdoptPeers(Vec<PeerID>),
@@ -203,6 +204,7 @@ pub struct RelayClient {
     status: watch::Receiver<Status>,
     events: broadcast::Sender<Event>,
     done: Arc<tokio::sync::Mutex<Option<tokio::task::JoinHandle<()>>>>,
+    alone_fn: Option<Arc<dyn Fn() -> bool + Send + Sync>>,
 }
 
 impl RelayClient {
@@ -286,8 +288,10 @@ impl RelayClient {
             flush_waiters: vec![],
             opts,
         };
+        let alone_fn = task.opts.alone.clone();
         let handle = tokio::spawn(task.run());
         RelayClient {
+            alone_fn,
             doc,
             presence,
             me,
@@ -326,6 +330,24 @@ impl RelayClient {
     /// For the next `ms`, own edits go out together at most every `ms`.
     pub fn send_slowly(&self, ms: Duration) {
         let _ = self.cmd.send(Cmd::SendSlowly(ms));
+    }
+    /// Whether nobody else has the project open (this client's answer, or the `alone` option's).
+    pub fn alone(&self) -> bool {
+        if let Some(f) = &self.alone_fn {
+            return f();
+        }
+        let me = self.me.to_string();
+        self.presence.remove_outdated();
+        !self
+            .presence
+            .get_all_states()
+            .into_iter()
+            .any(|(k, _)| k != me)
+    }
+    /// Sends edits that wait for a batch now if someone is here (the comments client's cue when a person comes
+    /// into the project's room).
+    pub fn nudge(&self) {
+        let _ = self.cmd.send(Cmd::Nudge);
     }
     /// The editor window is hidden: batched edits go out now, and stay unbatched.
     pub fn set_visible(&self, visible: bool) {
@@ -582,6 +604,16 @@ impl Task {
             Cmd::SendSlowly(ms) => {
                 self.slow = ms;
                 self.slow_until = Some(Instant::now() + ms);
+            }
+            Cmd::Nudge => {
+                if self.push_deadline.is_some() && !self.alone() {
+                    self.push_deadline = None;
+                    if let Some(c) = conn.as_mut() {
+                        if self.push_own(c.as_mut()).await.is_err() {
+                            return Some(true);
+                        }
+                    }
+                }
             }
             Cmd::Visible(v) => {
                 self.visible = v;

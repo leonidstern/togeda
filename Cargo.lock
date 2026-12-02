@@ -2199,6 +2199,7 @@ dependencies = [
  "bench_metrics",
  "bitflags 2.13.1",
  "chrono",
+ "criterion",
  "derive_more",
  "embed-resource",
  "etagere",
@@ -2262,6 +2263,7 @@ name = "gpui-timeline"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "async-trait",
  "gpui",
  "gpui_platform",
  "image",
@@ -2446,6 +2448,7 @@ dependencies = [
  "gpui_linux",
  "gpui_macos",
  "gpui_web",
+ "gpui_wgpu",
  "gpui_windows",
 ]
 
@@ -2511,6 +2514,7 @@ dependencies = [
  "etagere",
  "gpui",
  "gpui_util",
+ "image",
  "itertools 0.14.0",
  "js-sys",
  "log",
@@ -6273,6 +6277,7 @@ dependencies = [
  "image",
  "libc",
  "loro",
+ "regex",
  "roxmltree 0.21.2",
  "serde_json",
  "sha2",

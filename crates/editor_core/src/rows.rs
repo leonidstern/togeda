@@ -67,6 +67,25 @@ impl Rows {
         tops.push(y);
         Rows { track_h, heights, main_h: track_h, main_autos: 0, lane_h, auto_h, tops, lanes, autos }
     }
+    /// The same rows with the tracks marked in `hidden` (members of a closed group) taking no room: no row, lanes or
+    /// automation rows. They keep their index, so a row number still names the same track.
+    pub fn with_hidden(mut self, hidden: &[bool]) -> Rows {
+        let n = self.lanes.len();
+        for i in (0..n).filter(|&i| hidden.get(i).copied().unwrap_or(false)) {
+            self.heights[i] = 0.0;
+            self.lanes[i] = 0;
+            self.autos[i] = 0;
+        }
+        let mut y = 0.0;
+        for i in 0..self.lanes.len() {
+            self.tops[i] = y;
+            y += self.heights[i] + self.lanes[i] as f32 * self.lane_h + self.autos[i] as f32 * self.auto_h;
+        }
+        if let Some(last) = self.tops.last_mut() { *last = y; }
+        self
+    }
+    /// Whether track `ti` takes no room (inside a closed group).
+    pub fn hidden(&self, ti: usize) -> bool { self.heights.get(ti).is_some_and(|&h| h <= 0.0) }
     /// The same rows with Main's row `h` tall (never under the default track height).
     pub fn with_main(mut self, h: f32) -> Rows { self.main_h = h.max(self.track_h); self }
     /// The same rows with `n` automation lanes in their own rows under Main.
@@ -179,6 +198,14 @@ mod tests {
         assert!(!main_pinned(640.0, 304.0, 400.0, 64.0), "at the end the last track ends where Main starts");
         assert_eq!(main_scroll_max(128.0, 400.0, 64.0), 0.0);
         assert!(!over_main(10.0, 128.0, 0.0, 0.0, 64.0), "nothing before the first paint");
+    }
+    #[test]
+    fn a_closed_groups_members_take_no_room_and_keep_their_index() {
+        let r = Rows::new(64.0, 22.0, [0, 2, 0, 0]).with_hidden(&[false, true, true, false]);
+        assert_eq!((r.top(0), r.top(1), r.top(2), r.top(3), r.total()), (0.0, 64.0, 64.0, 64.0, 128.0));
+        assert!(r.hidden(1) && r.hidden(2) && !r.hidden(3));
+        assert_eq!(r.lanes_of(1), 0, "a hidden track's take lanes go too");
+        assert_eq!(r.at(70.0), Some(Slot::Track(3)), "the row under the group is the next shown one");
     }
     #[test]
     fn main_takes_its_own_automation_rows_with_it() {

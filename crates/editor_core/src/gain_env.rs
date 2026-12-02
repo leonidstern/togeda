@@ -95,9 +95,40 @@ pub fn shifted(gain0: f64, y0: f32, y: f32, top: f32, bottom: f32) -> f64 {
 /// A shape's value for `bend_of` (straight is 0; equal power is matched at its middle).
 pub fn bend_value(s: &project::Shape) -> f64 { match s { project::Shape::Bend(b) => *b, project::Shape::Eqp => 0.5, _ => 0.0 } } // a bend of 0.5 is as loud at the middle (0.5^0.5) as equal power
 
+fn db(v: f64) -> String { crate::session_info::fmt_db(v, "dB") }
+
+/// What the pointer is over in the Clip View's waveform, for the info bar (web ClipEditor gainWords).
+pub enum Over { Point(f64), Line { gain: f64, points: bool }, Ruler { zoomed: bool }, Wave { zoomed: bool } }
+
+/// The hover words (Mac key names).
+pub fn hover_words(o: &Over) -> String {
+    match o {
+        Over::Point(d) => format!("Gain point {}: drag to move it · double-click or Option-click: remove it", db(*d)),
+        Over::Line { gain, points } => format!("Clip gain {}: click to add a point · drag up or down to move the whole line{}", db(*gain), if *points { "" } else { " · double-click: 0 dB" }),
+        Over::Ruler { zoomed } => format!("Bar numbers: click to move the playhead · drag down to zoom in, up to zoom out{}", if *zoomed { " · double-click: the whole clip" } else { "" }),
+        Over::Wave { zoomed } => format!("Drag to select time on the clip · Cmd+scroll or pinch to zoom{}", if *zoomed { " · scroll to move along" } else { "" }),
+    }
+}
+
+/// The readout while a gain point or the whole line is dragged.
+pub fn drag_words(point: Option<f64>, line: Option<(f64, bool)>) -> String {
+    match (point, line) {
+        (Some(d), _) => format!("Gain point {}", db(d)),
+        (_, Some((g, pts))) => format!("Clip gain {}{}", db(g), if pts { " · the whole line moves" } else { "" }),
+        _ => String::new(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn words_say_the_gain() {
+        assert_eq!(drag_words(Some(-3.0), None), "Gain point −3.0 dB");
+        assert_eq!(drag_words(None, Some((2.0, true))), "Clip gain +2.0 dB · the whole line moves");
+        assert!(hover_words(&Over::Line { gain: 0.0, points: false }).ends_with("double-click: 0 dB"));
+    }
     #[test]
     fn line_is_flat_then_straight_then_flat() {
         let gp = [(100.0, 0.0), (200.0, 6.0)];

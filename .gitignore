@@ -12,3 +12,7 @@ web/scenario-results/
 /optimize/
 /.opt-linux/
 *.tsbuildinfo
+
+# What the editor writes next to a project it opens (fixtures opened by hand)
+crates/fixtures/**/.togeda-window
+crates/fixtures/**/Backups/

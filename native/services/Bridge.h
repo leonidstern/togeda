@@ -92,6 +92,10 @@ struct Platform {
     // into job.out (.mov); on the calling thread, "" when written, else why not. The Mac app (services/CutRender.mm).
     std::function<std::string(const ShareVideoJob& job, const std::function<void(double)>& progress, const std::atomic<bool>& cancel)>
         cutVideo;
+    // A cut list's own text (the project's .cut) made into the plan cutVideo draws (CutRender.h cutListPlan): shots
+    // placed, every file a full path in `picture`, shapes as polylines. "" and the plan in `out`, else why not. The Mac
+    // app (services/CutRender.mm); unset: the editor must send the plan itself.
+    std::function<std::string(const std::string& list, const std::string& picture, std::string& out)> cutListPlan;
     // The picture's cut marks, fingerprints and guide track read in the app (PictureRead.h, rec 6), on the calling
     // thread. The Mac app's AVFoundation (services/ReadPicture.mm); unset: the page reads them with WebCodecs.
     PictureCells pictureCells;

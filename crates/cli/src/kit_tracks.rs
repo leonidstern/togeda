@@ -1,36 +1,13 @@
 //! arrange/kitTracks.ts, the part that draws nothing and prints nothing: track families, the tidy plan (one-shots
 //! for a kit, the rest into closed groups by family) and making the groups. Printing a kit needs togeda-render and
 //! isn't here.
-use crate::midi::{fpt, notes_in};
+use crate::midi::fpt;
 use crate::project::Open;
 use togeda_project::types::{Clip, Note, Song, Track};
 use togeda_project::PPQ;
-use serde_json::Value;
 
 /// model.ts playedIn: the notes heard in [a, b), note ops applied (repeats, first/later, recurrence).
-pub fn played_in(c: &Clip, a: f64, b: f64) -> Vec<Note> {
-    let mut out = vec![];
-    for (n, pass) in notes_in(c, a, b) {
-        let op = n.op.as_ref();
-        let oc = op.and_then(|o| o.get("oc")).and_then(Value::as_str);
-        if oc == Some("first") && pass > 0 { continue; }
-        if oc == Some("later") && pass == 0 { continue; }
-        if let Some(rec) = op.and_then(|o| o.get("rec")).and_then(Value::as_array) {
-            let (k, bits) = (rec.first().and_then(Value::as_i64).unwrap_or(1).max(1), rec.get(1).and_then(Value::as_i64).unwrap_or(0));
-            if (bits >> (pass as i64 % k)) & 1 == 0 { continue; }
-        }
-        let rp = op.and_then(|o| o.get("rp")).and_then(Value::as_f64).unwrap_or(0.0);
-        if rp < 2.0 { out.push(n); continue; }
-        let k = rp as i64;
-        let e = 2f64.powf(-op.and_then(|o| o.get("rc")).and_then(Value::as_f64).unwrap_or(0.0));
-        let at = |i: i64| n.t + crate::util::js_round(n.d * (i as f64 / k as f64).powf(e));
-        for i in 0..k {
-            let (t, d) = (at(i), (at(i + 1) - at(i)).max(1.0));
-            if t < b && t + d > a { out.push(Note { id: format!("{}~{i}", n.id), t, d, ..n.clone() }); }
-        }
-    }
-    out
-}
+pub fn played_in(c: &Clip, a: f64, b: f64) -> Vec<Note> { togeda_project::edit::played_in(c.notes.as_deref().unwrap_or(&[]), c.ml, a, b) }
 /// kitTracks.ts trackHits: a track's notes in song ticks as the engine plays them: (tick, end).
 fn track_hits(s: &Song, id: &str) -> Vec<(f64, f64)> {
     let f = fpt(s);

@@ -19,6 +19,18 @@ pub fn save_buffer(frames: u32) {
     crate::prefs::set("buffer", frames.into());
 }
 
+/// The Engine Rate choices (Leo 2026-12-02, Ableton's way: a setting of this Mac, not of the project). The engine,
+/// plug-ins and interface run at it; files and the project's own frames are converted to it.
+pub const ENGINE_RATES: [u32; 4] = [44100, 48000, 88200, 96000];
+pub const DEFAULT_RATE: u32 = 48000;
+/// The Engine Rate this Mac keeps (prefs "engineRate"), one of `ENGINE_RATES`.
+pub fn saved_rate() -> u32 {
+    crate::prefs::get_f64("engineRate").map(|v| v as u32).filter(|v| ENGINE_RATES.contains(v)).unwrap_or(DEFAULT_RATE)
+}
+pub fn save_rate(rate: u32) {
+    if ENGINE_RATES.contains(&rate) { crate::prefs::set("engineRate", rate.into()); }
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Hardware {
     pub devices: Vec<HwDevice>,
@@ -79,6 +91,13 @@ pub struct AudioStatus {
     pub can_add_place: bool,
     /// The app's upload queue (`uploads`): every project's files still going up and those done.
     pub uploads: Vec<Upload>,
+    /// Why Native isn't playing, from the app's last engine error (output gone, device refused); cleared when an
+    /// output answers (web `nativeWhy`).
+    pub why: Option<String>,
+    /// Lines for the info bar not said yet (an engine error, files the app doesn't have); `take_notes` drains them.
+    pub notes: Vec<String>,
+    /// Files the app said it doesn't have, so each is said once.
+    pub said_missing: Vec<String>,
     /// Counts every change, so a view redraws only when something it shows moved.
     pub stamp: u64,
 }
@@ -121,11 +140,17 @@ impl PluginSettings {
 impl AudioStatus {
     /// Folds one message from the app in; true when something the menu shows changed.
     pub fn take(&mut self, msg: &ServerMsg) -> bool {
+        if let ServerMsg::NativeState { missing, .. } = msg { self.note_missing(missing); }
         let changed = match msg {
             ServerMsg::Native { out: Some(out), .. } | ServerMsg::NativeOut { out } => {
-                let c = self.out.as_ref() != Some(out);
+                let c = self.out.as_ref() != Some(out) || self.why.is_some();
                 self.out = Some(out.clone());
+                self.why = None;
                 c
+            }
+            ServerMsg::Error { code, message, for_, .. } if for_.as_deref().is_some_and(|f| f.starts_with("native")) => {
+                let text = message.clone().filter(|m| !m.is_empty()).or_else(|| code.clone()).unwrap_or_else(|| "the engine stopped".into());
+                self.note_error(&text)
             }
             ServerMsg::NativeState { pos, drops: Some(d), .. } => {
                 let add = [d.over, d.plugins, d.disk].map(|v| v.max(0.0).round() as u64);
@@ -179,6 +204,23 @@ impl AudioStatus {
         if changed { self.stamp += 1; }
         changed
     }
+    /// The engine failed: the reason for the Audio menu and one line for the info bar (the same text twice says nothing new).
+    pub fn note_error(&mut self, text: &str) -> bool {
+        if self.why.as_deref() == Some(text) { return false; }
+        self.why = Some(text.to_string());
+        self.notes.push(text.to_string());
+        self.stamp += 1;
+        true
+    }
+    /// Files of the project the app doesn't have (it plays them silent): one line the first time each shows.
+    pub fn note_missing(&mut self, hashes: &[String]) {
+        let fresh: Vec<&String> = hashes.iter().filter(|h| !self.said_missing.contains(h)).collect();
+        if fresh.is_empty() { return; }
+        self.notes.push(missing_line(fresh.len()));
+        self.said_missing.extend(fresh.into_iter().cloned());
+    }
+    /// The lines waiting for the info bar, oldest first.
+    pub fn take_notes(&mut self) -> Vec<String> { std::mem::take(&mut self.notes) }
     /// Calibrate starts (false when one already runs).
     pub fn calibrate_begin(&mut self) -> bool {
         if self.calibration == Calibration::Running { return false; }
@@ -221,6 +263,12 @@ impl AudioStatus {
     }
 }
 
+/// Clips whose files the app doesn't have yet play silent (the web's words).
+pub fn missing_line(n: usize) -> String {
+    format!("{} in its folder yet, so {} silent in Native. Togeda copies them there within a minute.",
+        if n == 1 { "A file of this project isn't".to_string() } else { format!("{n} files of this project aren't") },
+        if n == 1 { "it plays" } else { "they play" })
+}
 /// The buffer's own time in ms.
 pub fn buffer_ms(out: &NativeOutInfo) -> f64 { out.buffer as f64 * 1000.0 / out.rate.max(1.0) }
 /// What you hear late: the buffer plus the device's own.
@@ -283,7 +331,34 @@ pub fn hardware_line(hw: &Hardware) -> String {
 
 #[cfg(test)]
 mod tests {
+
     use super::*;
+
+    #[test]
+    fn an_engine_error_gives_the_why_and_one_line_until_an_output_answers() {
+        let err = |m: &str| ServerMsg::Error { code: None, message: Some(m.into()), for_: Some("nativeOn".into()), req: None, track: None, key: None };
+        let mut st = AudioStatus::default();
+        assert!(st.take(&err("The output device is gone")));
+        assert_eq!(st.why.as_deref(), Some("The output device is gone"));
+        assert!(!st.take(&err("The output device is gone")), "the same words again change nothing");
+        assert_eq!(st.take_notes(), vec!["The output device is gone".to_string()]);
+        assert!(st.take_notes().is_empty());
+        // An error not about the engine says nothing here.
+        let mut other = AudioStatus::default();
+        other.take(&ServerMsg::Error { code: None, message: Some("x".into()), for_: Some("scan".into()), req: None, track: None, key: None });
+        assert!(other.why.is_none());
+    }
+
+    #[test]
+    fn files_the_app_lacks_are_said_once_each_in_the_webs_words() {
+        let state = |m: &[&str]| ServerMsg::NativeState { playing: false, pos: 0.0, peaks: vec![], missing: m.iter().map(|s| s.to_string()).collect(), loud: None, drops: None };
+        let mut st = AudioStatus::default();
+        st.take(&state(&["h1"]));
+        st.take(&state(&["h1"]));
+        assert_eq!(st.take_notes(), vec!["A file of this project isn't in its folder yet, so it plays silent in Native. Togeda copies them there within a minute.".to_string()]);
+        st.take(&state(&["h1", "h2", "h3"]));
+        assert_eq!(st.take_notes(), vec!["2 files of this project aren't in its folder yet, so they play silent in Native. Togeda copies them there within a minute.".to_string()]);
+    }
 
     #[test]
     fn the_info_bar_counts_uploads_and_audio_still_loading() {

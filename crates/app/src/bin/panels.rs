@@ -105,19 +105,19 @@ fn demo_doc(folder: PathBuf) -> anyhow::Result<Doc> {
         use project::edit::NewFx;
         let ed = &mut d.edit.ed;
         let fx = |key: &str, name: &str, vendor: &str, fmt: &str| NewFx { key: key.into(), plugin: format!("{fmt}:{name}"), name: name.into(), vendor: vendor.into(), format: fmt.into(), inst: false };
-        for f in [fx("a", "AUNBandEQ", "Apple", "au"), fx("b", "Pro-C 2", "FabFilter", "vst3"), fx("c", "Echo", "Togeda", "clap"), fx("d", "Limiter", "Apple", "au"), fx("e", "AUDelay", "Apple", "au"), fx("f", "Pro-Q 3", "FabFilter", "vst3")] {
+        for f in [fx("a", "AUNBandEQ", "Apple", "au"), fx("b", "Pro-C 2", "FabFilter", "vst3"), fx("c", "Echo", "Togeda", "clap"), fx("d", "Limiter", "Apple", "au"), fx("e", "AUDelay", "Apple", "au"), fx("f", "ValhallaRoom", "Valhalla DSP", "vst3")] {
             ed.add_fx(t, &f, true);
         }
         ed.set_fx_bypass(t, "c", true);
         ed.set_fx_folded(t, "d", true);
         if let Some(r) = ed.group_fx(t, &["e".into(), "f".into()]) {
             ed.set_rack(t, &r, project::edit::RackFields { name: Some("Space".into()), ..Default::default() });
-            // Two macros in use: Wet turns the delay's mix, Tone the EQ's gain.
+            // Two macros in use: Wet turns the delay's mix, Size the reverb's decay.
             ed.set_fx_param(t, "e", "wet", 0.35, true);
-            ed.set_fx_param(t, "f", "gain", 0.5, true);
+            ed.set_fx_param(t, "f", "decay", 0.5, true);
             ed.map_macro(t, &r, 0, "e", "wet", 0.35, true);
-            ed.map_macro(t, &r, 1, "f", "gain", 0.5, true);
-            ed.set_macro_name(t, &r, 1, Some("Tone"));
+            ed.map_macro(t, &r, 1, "f", "decay", 0.5, true);
+            ed.set_macro_name(t, &r, 1, Some("Size"));
         }
         // A drum kit Togeda made: five pads, the snare muted, an offered sound on the kick.
         ed.add_fx(t, &NewFx { key: "kit".into(), plugin: "au:AUSampler".into(), name: "Drums Kit".into(), vendor: "Apple".into(), format: "au".into(), inst: true }, true);
@@ -131,10 +131,17 @@ fn demo_doc(folder: PathBuf) -> anyhow::Result<Doc> {
     let mut song = (*d.song).clone();
     // Saved parameter names and values on two plug-ins (what a card shows without the app).
     if let Some(t) = song.tracks.first_mut() {
-        for s in t.fx.iter_mut().filter(|s| s.key == "a" || s.key == "b") {
-            let names = [("freq", "Frequency", "Hz", "1.2k"), ("gain", "Gain", "dB", "-3.0"), ("q", "Q", "", "0.7"), ("thr", "Threshold", "dB", "-18"), ("ratio", "Ratio", "", "4:1"), ("att", "Attack", "ms", "10"), ("rel", "Release", "ms", "120"), ("mix", "Mix", "%", "100"), ("out", "Output", "dB", "0.0")];
+        // An EQ's bands, a compressor's, a delay's and a reverb's controls, so their pictures draw.
+        let eq = [("b1f", "Band 1 Frequency", "Hz", "120"), ("b1g", "Band 1 Gain", "dB", "3.0"), ("b1q", "Band 1 Q", "", "0.7"), ("b1t", "Band 1 Type", "", "Low Shelf"),
+            ("b2f", "Band 2 Frequency", "Hz", "1200"), ("b2g", "Band 2 Gain", "dB", "-4.5"), ("b2q", "Band 2 Q", "", "1.4"), ("b2t", "Band 2 Type", "", "Bell"),
+            ("b3f", "Band 3 Frequency", "Hz", "8000"), ("b3g", "Band 3 Gain", "dB", "2.0"), ("b3q", "Band 3 Q", "", "0.7"), ("b3t", "Band 3 Type", "", "High Shelf"), ("out", "Output", "dB", "0.0")];
+        let comp = [("thr", "Threshold", "dB", "-18"), ("ratio", "Ratio", "", "4:1"), ("att", "Attack", "ms", "10"), ("rel", "Release", "ms", "120"), ("knee", "Knee", "dB", "6"), ("mix", "Mix", "%", "100"), ("out", "Output", "dB", "0.0")];
+        let delay = [("time", "Delay Time", "ms", "375"), ("feedback", "Feedback", "%", "40"), ("wet", "Dry/Wet Mix", "%", "35"), ("lp", "Lowpass Cutoff", "Hz", "6000")];
+        let verb = [("decay", "Decay Time", "s", "2.4"), ("pre", "Pre-delay", "ms", "20"), ("damp", "Damping", "%", "45"), ("mix", "Mix", "%", "25")];
+        for s in t.fx.iter_mut() {
+            let names: &[(&str, &str, &str, &str)] = match s.key.as_str() { "a" => &eq, "b" => &comp, "c" | "e" => &delay, "f" => &verb, _ => continue };
             s.info = Some(serde_json::json!(names.iter().map(|(id, n, u, t)| serde_json::json!({"id": id, "name": n, "unit": u, "text": t})).collect::<Vec<_>>()));
-            for (n, (id, ..)) in names.iter().enumerate() { s.params.insert(id.to_string(), 0.15 + 0.09 * n as f64); }
+            for (n, (id, ..)) in names.iter().enumerate() { s.params.entry(id.to_string()).or_insert(0.15 + 0.09 * n as f64); }
         }
     }
     song.notes = "Anna's call, Monday\n- Chords 10 ms later in the verse\n- Bass a touch louder in the chorus\n- Print stems at 48 kHz".into();
@@ -157,8 +164,8 @@ fn demo_library(root: &std::path::Path) -> Library {
         projects: Library::scan_projects(root),
         marks: Default::default(),
         plugins: vec![
-            pl("1", "AUNBandEQ", "Apple", "au"), PluginDesc { category: "Instrument".into(), ..pl("7", "DLSMusicDevice", "Apple", "au") }, pl("2", "AUDelay", "Apple", "au"), pl("3", "Limiter", "Apple", "au"),
-            pl("4", "Pro-Q 3", "FabFilter", "vst3"), pl("5", "Pro-C 2", "FabFilter", "vst3"), pl("6", "Omnisphere", "Spectrasonics", "au"),
+            PluginDesc { tags: Some("EQ".into()), ..pl("au:AUNBandEQ", "AUNBandEQ", "Apple", "au") }, PluginDesc { category: "Instrument".into(), ..pl("7", "DLSMusicDevice", "Apple", "au") }, pl("2", "AUDelay", "Apple", "au"), pl("3", "Limiter", "Apple", "au"),
+            PluginDesc { tags: Some("EQ".into()), ..pl("4", "Pro-Q 3", "FabFilter", "vst3") }, pl("vst3:ValhallaRoom", "ValhallaRoom", "Valhalla DSP", "vst3"), pl("5", "Pro-C 2", "FabFilter", "vst3"), pl("6", "Omnisphere", "Spectrasonics", "au"),
         ],
         scanning: false,
         places: vec![Place { id: "p1".into(), name: "Samples".into() }, Place { id: "p2".into(), name: "Field recordings".into() }],
@@ -199,9 +206,11 @@ fn main() -> anyhow::Result<()> {
     let lib = demo_library(&tmp);
     let name = doc.name().to_string();
 
-    application().run(move |cx: &mut App| {
+    application().with_assets(gpui_timeline::kit::icon::Assets).run(move |cx: &mut App| {
         kit::init(cx);
-        let bounds = Bounds::centered(None, size(px(1440.0), px(900.0)), cx); // ds-ok: window size
+        // A wider window for screenshots of a long chain: TOGEDA_PANELS_W=2400.
+        let w = std::env::var("TOGEDA_PANELS_W").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(1440.0);
+        let bounds = Bounds::centered(None, size(px(w), px(900.0)), cx); // ds-ok: window size
         cx.open_window(WindowOptions { window_bounds: Some(WindowBounds::Windowed(bounds)), ..Default::default() }, move |_, cx| {
             let doc = cx.new(|_| doc);
             let lib = cx.new(|_| lib);
@@ -218,13 +227,13 @@ fn main() -> anyhow::Result<()> {
             });
             let devices = cx.new(|cx| DevicePanel::new(doc.clone(), cx).with_library(lib.clone(), cx));
             let tabs = cx.new(|_| TabRow::new(vec![
-                TabInfo { name, asleep: false },
-                TabInfo { name: "07 Heart Coherence (Claude cut)".into(), asleep: false },
-                TabInfo { name: "Field recordings".into(), asleep: true },
+                TabInfo { name, asleep: false, playing: true, changed: false },
+                TabInfo { name: "07 Heart Coherence (Claude cut)".into(), asleep: false, playing: false, changed: true },
+                TabInfo { name: "Field recordings".into(), asleep: true, playing: false, changed: false },
             ]));
             let _ = (Section::Projects, devices::HEIGHT);
             let sheet: Option<gpui::AnyView> = match sheet.as_str() {
-                "export" => Some(cx.new(|cx| ExportSheet::new(doc.clone(), true, false, false, cx)).into()),
+                "export" => Some(cx.new(|cx| ExportSheet::new(doc.clone(), Some((0.0, 16.0 * project::PPQ)), false, false, cx)).into()),
                 "settings" => Some(cx.new(|cx| SettingsSheet::new(doc.clone(), true, cx)).into()),
                 _ => None,
             };

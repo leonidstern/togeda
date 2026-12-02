@@ -51,7 +51,7 @@ fn main() {
     println!("cargo:rustc-link-search=native={}", toolchain_lib.display());
     println!("cargo:rustc-link-search=native=/usr/lib/swift");
     println!("cargo:rustc-link-lib=static=TogedaShell");
-    for f in ["AppKit", "Foundation", "UniformTypeIdentifiers", "ServiceManagement"] {
+    for f in ["AppKit", "Foundation", "UniformTypeIdentifiers", "ServiceManagement", "WebKit"] {
         println!("cargo:rustc-link-lib=framework={f}");
     }
     println!("cargo:rustc-link-arg=-Wl,-rpath,/usr/lib/swift");

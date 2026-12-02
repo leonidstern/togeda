@@ -28,6 +28,8 @@ project link. Set them in **Share**. See [Share](01-getting-started.md#share).
 | **Can edit** | Edit the project, invite people, and add an exported mix to Project Audio |
 | **Owner** | All of the above, plus change roles, remove people, set the project link and **Make New Link** |
 
+With **Can comment**, the edit commands are greyed and the info bar says **View only: you can comment on this project**.
+
 **Can listen** is only for the project link. People you invite can comment
 or edit. People outside the project review a version instead. See [Sending
 for review](#sending-for-review).
@@ -57,8 +59,8 @@ message says so: "Undo Move Clip. Kept a newer change by Ben."
 
 - Undo brings back what was selected before the step. A clip you deleted
   comes back selected. Redo brings back what was selected when you undid it.
-- Each browser tab keeps its own undo history of the last 200 steps. A
-  reload or another project starts a new one.
+- Each open project keeps its own undo history of the last 200 steps, in
+  its own tab. Closing the project or quitting Togeda starts a new one.
 - To go back further, or to undo everyone's edits, restore a version. See
   [Version history](#version-history).
 
@@ -184,7 +186,8 @@ the pins in timeline order, skipping resolved ones.
 list, delivery specs, to-dos.
 
 - Everyone sees it as it's typed, and two people can write at once.
-- People who can edit write in it. Everyone else reads it.
+- People who can edit write in it. Everyone else reads it, and can select and copy it.
+- Paste keeps the text's lines. **Select All** and **Copy** take every line.
 - A Stems export puts it in `Session info.txt`.
 - Typing here isn't a step of the project's Undo.
 

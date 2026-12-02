@@ -144,6 +144,8 @@ impl Lanes {
         (self.show && !self.sel.ids.is_empty()).then(|| (self.sel.node.clone(), self.sel.target.clone(), self.sel.ids.iter().cloned().collect()))
     }
     pub fn dragging(&self) -> bool { self.drag.is_some() }
+    /// Points or time picked on a lane (Delete takes them).
+    pub fn any_sel(&self) -> bool { self.show && (!self.sel.ids.is_empty() || self.sel.range.is_some()) }
     pub fn cancel(&mut self) { self.drag = None; }
     pub fn menu_open(&self) -> bool { self.menu.is_some() }
     /// The track whose picker menu is open.
@@ -343,6 +345,22 @@ impl Lanes {
         }
     }
 
+    /// The readout while a point or a stretch of line is dragged (web autoEdit.move's text): the value and where.
+    pub fn drag_words(&self, env: &Env) -> Option<String> {
+        let d = self.drag.as_ref().filter(|d| d.moved)?;
+        let e = Self::plan_of(d, env.song);
+        let p = e.put.first()?;
+        let v = super::values::fmt(&d.target, p.v);
+        match d.kind {
+            Kind::Points { .. } => {
+                let at = env.song.tempo.as_ref().map(|m| crate::timefmt::pos(m, p.tick)).unwrap_or_default();
+                Some(format!("{} {v} at {at} · Shift: fine · Cmd: off the grid", name(&d.target)))
+            }
+            Kind::Line { .. } => Some(format!("{} line: {v} · Shift: fine", name(&d.target))),
+            _ => None,
+        }
+    }
+
     /// The edit a held drag would write at the pointer's place now: what `up` writes and what the frame shows.
     fn plan_of(d: &Drag, song: &Song) -> LaneEdit {
         let pts = ops::points(song, &d.node, &d.target);
@@ -508,7 +526,7 @@ impl Lanes {
         // Main's lanes last (its block sits under the tracks), then the tracks in view.
         let main_node = env.main.and(ops::main_node(env.song)).map(str::to_string);
         let nodes = rows.start..rows.end.min(env.tl.tracks.len());
-        let todo = nodes.map(|ti| (ti, self.lane_of(env, ti))).chain(main_node.map(|n| { let t = self.shown(env.song, &n); (MAIN, Some((n, t))) }));
+        let todo = nodes.filter(|&ti| !env.geo.rows.hidden(ti)).map(|ti| (ti, self.lane_of(env, ti))).chain(main_node.map(|n| { let t = self.shown(env.song, &n); (MAIN, Some((n, t))) }));
         for (ti, lane) in todo {
             let Some((node, first)) = lane else { continue };
             let own = self.own_of(&node);

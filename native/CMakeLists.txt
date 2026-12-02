@@ -78,6 +78,14 @@ set(OPUS_BUILD_PROGRAMS OFF CACHE BOOL "" FORCE)
 set(OPUS_BUILD_TESTING OFF CACHE BOOL "" FORCE)
 set(OPUS_INSTALL_PKG_CONFIG_MODULE OFF CACHE BOOL "" FORCE)
 set(OPUS_INSTALL_CMAKE_CONFIG_MODULE OFF CACHE BOOL "" FORCE)
+# Every arm64 has NEON: Opus's own NEON code then, not its plain C (it can't detect it at run time on a Mac, so
+# without this the quick copies' encode ran all scalar: 563 ms for 2 minutes on an M5). The bytes of a quick copy
+# change with it (still a valid Opus stream, checked by daw-media check-proxy).
+if(CMAKE_OSX_ARCHITECTURES STREQUAL "arm64" OR (NOT CMAKE_OSX_ARCHITECTURES AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(arm64|aarch64|ARM64)$"))
+  # OPUS_MAY_HAVE_NEON stays on: Opus declares its NEON functions only with it (its "run-time detection needed"
+  # message is harmless, the presumed calls need none).
+  set(OPUS_PRESUME_NEON ON CACHE BOOL "" FORCE)
+endif()
 set(BUILD_CXXLIBS OFF CACHE BOOL "" FORCE)
 set(BUILD_PROGRAMS OFF CACHE BOOL "" FORCE)
 set(BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)

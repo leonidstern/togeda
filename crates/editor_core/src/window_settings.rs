@@ -54,11 +54,15 @@ impl Windows {
         }
         vec![]
     }
+    /// Whether a slot surfs presets (what its window moves is a sound being tried, not the project's).
+    pub fn is_surfing(&self, track: &str, key: &str) -> bool { self.surfing.contains(&(track.to_string(), key.to_string())) }
     /// A slot starts or ends surfing: its window's reads are left alone meanwhile (and those waiting are dropped).
     pub fn set_surfing(&mut self, track: &str, key: &str, on: bool) {
         let k = (track.to_string(), key.to_string());
         if on { self.reads.retain(|r| (&r.track, &r.key) != (&k.0, &k.1)); self.surfing.insert(k); } else { self.surfing.remove(&k); }
     }
+    /// The project's settings for a slot went to its plug-in (`setState`): reads taken before are of what it held then.
+    pub fn forget(&mut self, track: &str, key: &str) { self.reads.retain(|r| (r.track.as_str(), r.key.as_str()) != (track, key)); }
     /// Every 3 s: the settings of each open window, and of each slot the app said changed since (not while surfing).
     pub fn poll(&mut self) -> Vec<ClientMsg> {
         let dirty = std::mem::take(&mut self.dirty);

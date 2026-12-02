@@ -1,0 +1,379 @@
+//! Shots with no screen (Leo 2026-12-02, "any ways to capture screens of the app much faster?", "yes", "can u use it
+//! now for tests etc?"): the editor is drawn by GPUI's headless app with the platform's offscreen renderer (Metal on
+//! a Mac, wgpu on Linux, software Vulkan in a container) and read back as an image. No window, no Screen Recording
+//! permission, no screen grab; runs where no window can open (the Mac runner, the cloud). About 9 ms a 2880x1800
+//! shot on an M5 Max, 51 ms with software drawing.
+//!
+//! `Shooter` is the API for tests and tools: open a project, run steps (keys, commands, clicks), save shots.
+//! The `shots` binary is the same for agents and scripts:
+//!   shots <project folder | file.togeda | synthetic:TxC> [--size 1440x900] [--out DIR] [--bench N] [step ...]
+//! Steps, run in order: `key:cmd-e` (keystrokes, space-separated inside one step: `key:"cmd-a delete"`),
+//! `do:ShowDetailView` (a command from commands.rs, by its name), `click:600,200` and `right:600,200` (points in the
+//! window), `move:600,200`, `wait:300` (ms of the app's clock: timers, animations), `shot:name` (saves name.png).
+//! With no `shot:` step one `shot.png` is saved at the end. `--bench N` times N more shots of the last state.
+//!
+//! Checks without pixels (Leo 2026-12-02, after LoopUI's agent CLI: "ok" on the UI tree as text, saved scripts and
+//! work per frame): `state` prints what the window shows as words (`Shell::glance`: the view, what is open, the
+//! selection, the playhead, the info bar), `frame` draws one frame as the app would and keeps its cost (`frame.ms`,
+//! `frame.quads`, `frame.paths`, `frame.glyphs`, `frame.images`, `frame.shadows`), and `expect:key=value` checks one
+//! of them (`=` equal, `~` contains, `<` and `>` numbers; `expect:selected_clips=2`, `expect:info~Split`,
+//! `expect:frame.quads<4000`). A failed expect stops the run with its step and what the window showed.
+//! `shots --test a.test [b.test …]` runs saved scripts: one step a line, `#` comments, `open: <project>` and
+//! `size: WxH` lines first; every script opens its own window, the run fails (exit 1) when any expect fails.
+use super::*;
+use gpui::{AnyWindowHandle, HeadlessAppContext, Keystroke, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PlatformInput};
+use image::RgbaImage;
+
+/// The editor on a project, drawn offscreen.
+pub struct Shooter {
+    cx: HeadlessAppContext,
+    win: AnyWindowHandle,
+    shell: gpui::WindowHandle<super::shell::Shell>,
+    /// The last `frame` step's cost, read by `expect:frame.*`.
+    frame: Vec<(&'static str, String)>,
+    /// `--test`: `state` and `frame` steps print nothing, so each script is one line.
+    pub quiet: bool,
+}
+
+impl Shooter {
+    /// Opens `spec` (a project folder, a .togeda or `synthetic:TxC`) in a window of `w`x`h` points (shots are 2x).
+    pub fn open(spec: &str, w: f32, h: f32) -> anyhow::Result<Self> {
+        let (data, opened, _, _) = load(spec, None)?;
+        let doc = match &opened {
+            Some(o) => Some(Doc::new(EditDoc::open(&o.path, "gpui")?, "gpui".into())),
+            None => None,
+        };
+        let shared = Arc::new(Shared::default());
+        *shared.status.lock().unwrap() = "No app: not connected".into();
+        let data = Arc::new(data);
+        let spec = spec.to_string();
+        let text = gpui_platform::current_platform(true).text_system();
+        let mut cx = HeadlessAppContext::with_platform(text, Arc::new(kit::icon::Assets), gpui_platform::current_headless_renderer);
+        let win = cx.open_window(size(px(w), px(h)), move |window, cx| {
+            kit::init(cx);
+            crate::info::Info::init(cx);
+            commands::init(cx);
+            proj_shell::make_project(proj_shell::ProjectIn { spec, data, doc, shared, bench: false, seconds: None, autoplay: false }, window, cx)
+        })?;
+        cx.run_until_parked();
+        Ok(Self { cx, win: win.into(), shell: win, frame: Vec::new(), quiet: false })
+    }
+
+    /// Keystrokes as GPUI writes them, space-separated: "cmd-e", "tab", "cmd-shift-z".
+    pub fn keys(&mut self, keys: &str) -> anyhow::Result<()> {
+        let os = self.cx.update(|cx| cx.platform_info().os);
+        for k in keys.split(' ').filter(|k| !k.is_empty()) {
+            let ks = Keystroke::parse_with_os(k, os).map_err(|e| anyhow::anyhow!("key {k}: {e}"))?;
+            self.cx.update_window(self.win, |_, window, cx| { window.dispatch_keystroke(ks, cx); })?;
+            self.cx.run_until_parked();
+        }
+        Ok(())
+    }
+
+    /// A command by its name in commands.rs (`ShowDetailView`, or `togeda::ShowDetailView`).
+    pub fn command(&mut self, name: &str) -> anyhow::Result<()> {
+        let full = if name.contains("::") { name.to_string() } else { format!("togeda::{name}") };
+        let action = self.cx.update(|cx| cx.build_action(&full, None)).map_err(|e| anyhow::anyhow!("command {name}: {e}"))?;
+        self.cx.update_window(self.win, |_, window, cx| window.dispatch_action(action, cx))?;
+        self.cx.run_until_parked();
+        Ok(())
+    }
+
+    fn input(&mut self, e: PlatformInput) -> anyhow::Result<()> {
+        self.cx.update_window(self.win, |_, window, cx| { window.dispatch_event(e, cx); })?;
+        self.cx.run_until_parked();
+        Ok(())
+    }
+
+    /// A click at a point of the window (points, not pixels); `right` for a right-click.
+    pub fn click(&mut self, x: f32, y: f32, right: bool) -> anyhow::Result<()> {
+        let (position, modifiers) = (point(px(x), px(y)), Modifiers::default());
+        let button = if right { MouseButton::Right } else { MouseButton::Left };
+        self.input(PlatformInput::MouseMove(MouseMoveEvent { position, modifiers, pressed_button: None }))?;
+        self.input(PlatformInput::MouseDown(MouseDownEvent { position, modifiers, button, click_count: 1, first_mouse: false }))?;
+        self.input(PlatformInput::MouseUp(MouseUpEvent { position, modifiers, button, click_count: 1 }))
+    }
+
+    /// The pointer over a point (what the info bar names).
+    pub fn hover(&mut self, x: f32, y: f32) -> anyhow::Result<()> {
+        self.input(PlatformInput::MouseMove(MouseMoveEvent { position: point(px(x), px(y)), modifiers: Modifiers::default(), pressed_button: None }))
+    }
+
+    /// Others in the room as the relay would hand them over (a fake peer for tests and shots).
+    pub fn people(&mut self, people: Vec<crate::presence::Person>) -> anyhow::Result<()> {
+        self.cx.update_window(self.win, |root, _, cx| {
+            if let Ok(shell) = root.downcast::<Shell>() {
+                let t = shell.read(cx).timeline();
+                t.update(cx, |t, cx| t.set_people(people, cx));
+            }
+        })?;
+        self.cx.run_until_parked();
+        Ok(())
+    }
+
+    /// Moves the app's clock on (timers, delayed work, animations).
+    pub fn wait(&mut self, ms: u64) {
+        self.cx.advance_clock(Duration::from_millis(ms));
+        self.cx.run_until_parked();
+    }
+
+    /// Draws the window as it is now and reads it back.
+    pub fn shot(&mut self) -> anyhow::Result<RgbaImage> {
+        self.cx.update_window(self.win, |_, window, cx| {
+            window.refresh();
+            window.draw(cx).clear(cx);
+        })?;
+        self.cx.capture_screenshot(self.win)
+    }
+
+    /// What the window shows, as words (`Shell::glance`), plus the last `frame` step's cost.
+    pub fn state(&mut self) -> anyhow::Result<Vec<(&'static str, String)>> {
+        let shell = self.shell;
+        let mut g = self.cx.update(|cx| shell.read(cx).map(|s| s.glance(cx)))?;
+        g.extend(self.frame.iter().cloned());
+        Ok(g)
+    }
+
+    /// Draws one frame the way the app does (no forced redraw: views that didn't change are replayed) and keeps
+    /// what it cost: the time and what went to the GPU.
+    pub fn frame(&mut self) -> anyhow::Result<Vec<(&'static str, String)>> {
+        let f = self.cx.update_window(self.win, |_, window, cx| {
+            let t = Instant::now();
+            window.draw(cx).clear(cx);
+            let ms = t.elapsed().as_secs_f64() * 1e3;
+            let sc = window.rendered_scene();
+            vec![
+                ("frame.ms", format!("{ms:.2}")),
+                ("frame.quads", sc.quads.len().to_string()),
+                ("frame.paths", sc.paths.len().to_string()),
+                ("frame.glyphs", (sc.monochrome_sprites.len() + sc.subpixel_sprites.len()).to_string()),
+                ("frame.images", sc.polychrome_sprites.len().to_string()),
+                ("frame.shadows", sc.shadows.len().to_string()),
+            ]
+        })?;
+        self.frame = f.clone();
+        Ok(f)
+    }
+
+    /// One check of `state` (`key=value`, `key~part`, `key<n`, `key>n`); the error says what the window showed.
+    pub fn expect(&mut self, check: &str) -> anyhow::Result<()> {
+        let at = check.find(['=', '~', '<', '>']).ok_or_else(|| anyhow::anyhow!("expect:{check}: write key=value, key~part, key<n or key>n"))?;
+        let (key, op, want) = (check[..at].trim(), &check[at..at + 1], check[at + 1..].trim());
+        let state = self.state()?;
+        let got = state.iter().find(|(k, _)| *k == key).map(|(_, v)| v.clone())
+            .ok_or_else(|| anyhow::anyhow!("expect:{check}: no {key} (keys: {})", state.iter().map(|(k, _)| *k).collect::<Vec<_>>().join(", ")))?;
+        let num = |s: &str| s.parse::<f64>().map_err(|_| anyhow::anyhow!("expect:{check}: {s:?} is not a number"));
+        let ok = match op {
+            "=" => got == want,
+            "~" => got.contains(want),
+            "<" => num(&got)? < num(want)?,
+            _ => num(&got)? > num(want)?,
+        };
+        if ok { Ok(()) } else { anyhow::bail!("expect:{check} failed: {key} is {got:?}") }
+    }
+
+    /// `shot` saved as a PNG.
+    pub fn save(&mut self, path: &std::path::Path) -> anyhow::Result<()> {
+        let img = self.shot()?;
+        if let Some(d) = path.parent() { std::fs::create_dir_all(d)?; }
+        img.save(path)?;
+        Ok(())
+    }
+
+    /// Runs one step of the command line's form (`key:…`, `do:…`, `click:x,y`, `right:x,y`, `move:x,y`, `wait:ms`, `update:ready`,
+    /// `shot:name`); a shot is saved under `out`. Returns whether it was a shot.
+    pub fn step(&mut self, step: &str, out: &std::path::Path) -> anyhow::Result<bool> {
+        match step {
+            "state" => { let g = self.state()?; if !self.quiet { for (k, v) in g { println!("{k}: {v}"); } } return Ok(false); }
+            "frame" => { let f = self.frame()?; if !self.quiet { println!("{}", f.iter().map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>().join(" ")); } return Ok(false); }
+            _ => {}
+        }
+        let (k, v) = step.split_once(':').ok_or_else(|| anyhow::anyhow!("step {step}: write kind:value"))?;
+        let xy = || -> anyhow::Result<(f32, f32)> {
+            let (x, y) = v.split_once(',').ok_or_else(|| anyhow::anyhow!("step {step}: write x,y"))?;
+            Ok((x.trim().parse()?, y.trim().parse()?))
+        };
+        match k {
+            "key" => self.keys(v)?,
+            "do" => self.command(v)?,
+            "click" => { let (x, y) = xy()?; self.click(x, y, false)? }
+            "right" => { let (x, y) = xy()?; self.click(x, y, true)? }
+            "move" => { let (x, y) = xy()?; self.hover(x, y)? }
+            "wait" => self.wait(v.parse()?),
+            // A downloaded update waiting for Restart (`update:ready`): the update bar shows.
+            "update" => { self.cx.update(|cx| { cx.set_global(super::shell::UpdateReady); cx.refresh_windows(); }); self.cx.run_until_parked(); }
+            "shot" => {
+                // A plain name: a saved script's shot stays in its own folder.
+                anyhow::ensure!(!v.is_empty() && !v.contains(['/', '\\']) && v != "." && v != "..", "shot:{v}: use a plain name");
+                self.save(&out.join(format!("{v}.png")))?; return Ok(true);
+            }
+            "expect" => self.expect(v)?,
+            _ => anyhow::bail!("step {step}: kinds are key, do, click, right, move, wait, update, shot, expect (and state, frame)"),
+        }
+        Ok(false)
+    }
+}
+
+/// The `shots` binary.
+pub fn shots() -> anyhow::Result<()> {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let (mut spec, mut out, mut bench, mut w, mut h) = (None::<String>, PathBuf::from("shots"), 0usize, 1440.0f32, 900.0f32);
+    let mut steps = Vec::new();
+    if args.first().map(String::as_str) == Some("--test") {
+        return run_tests(&args[1..]);
+    }
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--out" => out = it.next().map(PathBuf::from).unwrap_or(out),
+            "--bench" => bench = it.next().and_then(|s| s.parse().ok()).unwrap_or(10),
+            "--size" => {
+                if let Some((a, b)) = it.next().and_then(|s| s.split_once('x')) { w = a.parse()?; h = b.parse()?; }
+            }
+            "-h" | "--help" => {
+                println!("shots <project | file.togeda | synthetic:TxC> [--size 1440x900] [--out DIR] [--bench N] [key:cmd-e] [do:Command] [click:x,y] [right:x,y] [move:x,y] [wait:ms] [shot:name] [state] [frame] [expect:key=value]");
+                println!("shots --test a.test [b.test …]   (one step a line, # comments, or two spaces and # after a step, open: and size: lines first)");
+                return Ok(());
+            }
+            "state" | "frame" => steps.push(a.clone()),
+            s if spec.is_none() && !s.contains(':') || s.starts_with("synthetic:") && spec.is_none() => spec = Some(s.to_string()),
+            s => steps.push(s.to_string()),
+        }
+    }
+    let spec = spec.unwrap_or_else(|| "synthetic:20x10".into());
+    let t0 = Instant::now();
+    let mut s = Shooter::open(&spec, w, h)?;
+    let t_open = t0.elapsed();
+    let mut shots = 0;
+    for st in &steps {
+        if s.step(st, &out)? { shots += 1; }
+    }
+    if shots == 0 { s.save(&out.join("shot.png"))?; }
+    let mut ms = Vec::new();
+    for _ in 0..bench {
+        let t = Instant::now();
+        s.shot()?;
+        ms.push(t.elapsed().as_secs_f64() * 1e3);
+    }
+    ms.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    println!(
+        "{{\"openMs\":{:.0},\"steps\":{},\"totalMs\":{:.0}{},\"out\":\"{}\"}}",
+        t_open.as_secs_f64() * 1e3, steps.len(), t0.elapsed().as_secs_f64() * 1e3,
+        if ms.is_empty() { String::new() } else { format!(",\"benchShots\":{},\"medianShotMs\":{:.1}", ms.len(), ms[ms.len() / 2]) },
+        out.display()
+    );
+    Ok(())
+}
+
+/// A saved script: its project, window size and steps.
+struct Script { spec: String, w: f32, h: f32, steps: Vec<(usize, String)> }
+
+/// Reads a `.test` file: `open:` and `size:` lines, then one step a line. A line starting `#` is a comment, and so is
+/// the rest of a line after two spaces and `#` (one space keeps it: `open: Demo #1`).
+fn read_script(text: &str) -> anyhow::Result<Script> {
+    let mut sc = Script { spec: "synthetic:20x10".into(), w: 1440.0, h: 900.0, steps: Vec::new() };
+    for (i, line) in text.lines().enumerate() {
+        let line = line.split("  #").next().unwrap_or("").trim();
+        if line.is_empty() || line.starts_with('#') { continue; }
+        if let Some(v) = line.strip_prefix("open:") { sc.spec = v.trim().to_string(); continue; }
+        if let Some(v) = line.strip_prefix("size:") {
+            let (a, b) = v.trim().split_once('x').ok_or_else(|| anyhow::anyhow!("line {}: size: WxH", i + 1))?;
+            (sc.w, sc.h) = (a.parse()?, b.parse()?);
+            continue;
+        }
+        sc.steps.push((i + 1, line.to_string()));
+    }
+    Ok(sc)
+}
+
+/// `shots --test`: each script in its own window; a line per script, and exit 1 when one failed.
+fn run_tests(files: &[String]) -> anyhow::Result<()> {
+    let mut failed = 0;
+    for f in files {
+        let path = PathBuf::from(f);
+        let t = Instant::now();
+        let res = (|| -> anyhow::Result<usize> {
+            let sc = read_script(&std::fs::read_to_string(&path)?)?;
+            // A project named relative to the script is found from the script's folder.
+            let spec = match path.parent().map(|d| d.join(&sc.spec)) { Some(p) if p.exists() => p.to_string_lossy().into_owned(), _ => sc.spec.clone() };
+            let out = path.with_extension("shots");
+            let mut s = Shooter::open(&spec, sc.w, sc.h)?;
+            s.quiet = true;
+            for (line, st) in &sc.steps {
+                s.step(st, &out).map_err(|e| anyhow::anyhow!("line {line}: {e}"))?;
+            }
+            Ok(sc.steps.iter().filter(|(_, st)| st.starts_with("expect:")).count())
+        })();
+        match res {
+            Ok(n) => println!("ok   {f}  ({n} checks, {:.0} ms)", t.elapsed().as_secs_f64() * 1e3),
+            Err(e) => { failed += 1; println!("FAIL {f}  {e}"); }
+        }
+    }
+    if failed > 0 { anyhow::bail!("{failed} of {} scripts failed", files.len()); }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    /// The editor opens, takes a click, a command and a key, and draws at 2x. Needs a renderer: a GPU, or software
+    /// Vulkan in a container (mesa-vulkan-drivers); `cargo test -p gpui-timeline --features shots shots`.
+    #[test]
+    fn a_project_is_shot_after_steps_with_no_screen() {
+        let dir = std::env::temp_dir().join("togeda-shots-test");
+        let _ = std::fs::remove_dir_all(&dir);
+        let file = crate::fixture::make_project(&dir, "Shots").unwrap().togeda;
+        let mut s = super::Shooter::open(&file.to_string_lossy(), 1200.0, 800.0).unwrap();
+        let before = s.shot().unwrap();
+        assert_eq!((before.width(), before.height()), (2400, 1600));
+        s.step("do:ToggleSessionView", &dir).unwrap();
+        let after = s.shot().unwrap();
+        assert_ne!(before.as_raw(), after.as_raw(), "Session View draws something else");
+        assert!(s.step("shot:session", &dir).unwrap());
+        assert!(dir.join("session.png").exists());
+        // Checks without pixels: the view and the selection as words, and what a frame drew.
+        s.step("expect:view=session", &dir).unwrap();
+        s.step("do:ToggleSessionView", &dir).unwrap();
+        s.step("do:SelectAll", &dir).unwrap();
+        s.step("expect:view=arrangement", &dir).unwrap();
+        let n = s.state().unwrap().into_iter().find(|(k, _)| *k == "clips").unwrap().1;
+        s.step(&format!("expect:selected_clips={n}"), &dir).unwrap();
+        s.step("frame", &dir).unwrap();
+        s.step("expect:frame.quads>0", &dir).unwrap();
+        let err = s.step("expect:view=session", &dir).unwrap_err().to_string();
+        assert!(err.contains("view is \"arrangement\""), "{err}");
+    }
+
+    /// A saved script: its header lines, steps with their line numbers, comments left out.
+    #[test]
+    fn a_test_script_reads_its_project_size_and_steps() {
+        let sc = super::read_script("# a check\nopen: Demo #1\nsize: 800x600\n\ndo:SelectAll  # every clip\nexpect:selected_clips=7\n").unwrap();
+        assert_eq!((sc.spec.as_str(), sc.w, sc.h), ("Demo #1", 800.0, 600.0));
+        assert_eq!(sc.steps, vec![(5, "do:SelectAll".to_string()), (6, "expect:selected_clips=7".to_string())]);
+    }
+
+    /// A fake peer's pointer, selected clip, selected time and drag, drawn in their color (`TOGEDA_SHOTS_OUT` keeps
+    /// the picture).
+    #[test]
+    fn a_peer_shows_on_the_timeline() {
+        use crate::presence::{Drag, Person};
+        let dir = std::env::temp_dir().join("togeda-shots-people");
+        let _ = std::fs::remove_dir_all(&dir);
+        let file = crate::fixture::make_project(&dir, "People").unwrap().togeda;
+        let song = crate::edit::EditDoc::open(&file, "t").unwrap().song();
+        let tracks: Vec<String> = song.tracks.iter().filter(|t| !t.group && !t.vca).map(|t| t.id.clone()).collect();
+        let clip = song.clips.iter().find(|c| c.lane.is_none() && c.span.t == tracks[0]).unwrap();
+        let mut s = super::Shooter::open(&file.to_string_lossy(), 1440.0, 900.0).unwrap();
+        let before = s.shot().unwrap();
+        let ben = Person {
+            key: "2".into(), user: "Ben".into(), color: 1, play: None, view: None, sel: vec![clip.id.clone()], session: false,
+            cursor: Some((6.0, tracks[1].clone())), range: Some((8.0, 12.0, vec![tracks[1].clone(), tracks[2].clone()])),
+            drag: Some(Drag { target: clip.id.clone(), track: tracks[2].clone(), s: 2.0, o: 0.0, n: 0.0, end: Some(5.0) }),
+            track: None, slot: None,
+        };
+        let anna = Person { key: "3".into(), user: "Anna".into(), color: 4, cursor: Some((14.0, tracks[0].clone())), sel: vec![], range: None, drag: None, ..ben.clone() };
+        s.people(vec![ben, anna]).unwrap();
+        let after = s.shot().unwrap();
+        assert_ne!(before.as_raw(), after.as_raw(), "the peers draw");
+        if let Ok(out) = std::env::var("TOGEDA_SHOTS_OUT") { after.save(std::path::Path::new(&out).join("presence-timeline.png")).unwrap(); }
+    }
+}

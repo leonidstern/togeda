@@ -3,7 +3,7 @@
 //! while playing and why, the output device, a warning for a slow (Bluetooth) output; then Plug-ins (how many found,
 //! Rescan), the Hardware Interface outboard gear plays through, and the MIDI controllers (Use, Feedback). Short
 //! settings text (Leo 2026-11-10): numbers and settings, a line only where something needs doing.
-use crate::audio::{self, AudioStatus, BUFFER_SIZES, HIGH_LATENCY_MS};
+use crate::audio::{self, AudioStatus, BUFFER_SIZES, ENGINE_RATES, HIGH_LATENCY_MS};
 use crate::kit::{theme, Checkbox, Push, Seg, Select};
 use crate::session::Live;
 use gpui::{App, Context, EventEmitter, FocusHandle, FontWeight, KeyDownEvent, SharedString, Window, div, prelude::*, px};
@@ -19,7 +19,9 @@ pub enum AudioEvent { Close, /// A dropout in the list was clicked: the playhead
     /// A line of the Heaviest list: go to that track.
     Track(String),
     /// Safe mode was switched in the menu: the window sends the chains and the snapshot again.
-    Safe(bool) }
+    Safe(bool),
+    /// Engine Rate picked (Hz): the pref is written, the window starts the engine again at it.
+    Rate(u32) }
 
 /// How the menu reaches the app's connection (the window's; None until it connected, or with --no-app).
 pub type LiveOf = Rc<dyn Fn(&App) -> Option<Arc<Live>>>;
@@ -30,12 +32,18 @@ pub type HeavyOf = Rc<dyn Fn(&App) -> Vec<editor_core::plugparams::Heavy>>;
 /// The project's plug-ins this Mac doesn't have (editor_core::missing; None while the app can't say).
 pub type MissingOf = Rc<dyn Fn(&App) -> Option<Vec<editor_core::missing::Missing>>>;
 
+/// Why the app couldn't be reached (the window's connect failed), and a way to try now.
+pub type WhyOf = Rc<dyn Fn(&App) -> Option<String>>;
+pub type RetryFn = Rc<dyn Fn(&App)>;
+
 pub const WIDTH: f32 = 340.0;
 
 pub struct AudioMenu {
     live: LiveOf,
     heavy: Option<HeavyOf>,
     missing: Option<MissingOf>,
+    start: Option<(WhyOf, RetryFn)>,
+    start_why: Option<String>,
     status: AudioStatus,
     focus: FocusHandle,
 }
@@ -45,6 +53,8 @@ impl EventEmitter<AudioEvent> for AudioMenu {}
 impl AudioMenu {
     pub fn with_heavy(mut self, h: HeavyOf) -> Self { self.heavy = Some(h); self }
     pub fn with_missing(mut self, m: MissingOf) -> Self { self.missing = Some(m); self }
+    /// Why Native can't start while the app isn't connected, and Try Again's action.
+    pub fn with_start(mut self, why: WhyOf, retry: RetryFn) -> Self { self.start = Some((why, retry)); self }
 
     pub fn new(live: LiveOf, cx: &mut Context<Self>) -> Self {
         let status = live(cx).map(|l| l.audio()).unwrap_or_default();
@@ -53,11 +63,12 @@ impl AudioMenu {
             cx.background_executor().timer(Duration::from_millis(250)).await;
             let alive = this.update(cx, |m, cx| {
                 let now = (m.live)(cx).map(|l| l.audio()).unwrap_or_default();
-                if now.stamp != m.status.stamp || now.out != m.status.out { m.status = now; cx.notify(); }
+                let why = m.start.as_ref().and_then(|(w, _)| w(cx));
+                if now.stamp != m.status.stamp || now.out != m.status.out || why != m.start_why { m.status = now; m.start_why = why; cx.notify(); }
             });
             if alive.is_err() { break; }
         }).detach();
-        AudioMenu { live, heavy: None, missing: None, status, focus: cx.focus_handle() }
+        AudioMenu { live, heavy: None, missing: None, start: None, start_why: None, status, focus: cx.focus_handle() }
     }
     pub fn focus_handle(&self) -> &FocusHandle { &self.focus }
     fn with_live(&self, cx: &App, f: impl FnOnce(&Arc<Live>)) {
@@ -125,7 +136,18 @@ impl Render for AudioMenu {
         let mut body = div().flex().flex_col().gap(theme::sp(2.5));
         match &st.out {
             None => {
-                body = body.child(line(if (self.live)(cx).is_some() { "Starting the output…" } else { "Audio starts with the Togeda app." }));
+                let connected = (self.live)(cx).is_some();
+                let why = if connected { st.why.clone() } else { self.start.as_ref().and_then(|(w, _)| w(cx)) };
+                body = body.child(match &why {
+                    Some(w) => warn(format!("Native can't start: {w}")),
+                    None => line(if connected { "Starting the output…" } else { "Audio starts with the Togeda app." }),
+                });
+                if why.is_some() || !connected {
+                    body = body.child(Push::new("audio-try-native", "Try Native").small().on_click(cx.listener(move |m, _, _, cx| {
+                        if connected { m.with_live(cx, |l| l.try_native()); }
+                        else if let Some((_, r)) = &m.start { r(cx); }
+                    })));
+                }
             }
             Some(out) => {
                 let sizes: Vec<u32> = BUFFER_SIZES.iter().copied().filter(|&n| n as i64 >= out.min && n as i64 <= out.max).collect();
@@ -137,7 +159,22 @@ impl Render for AudioMenu {
                     v.update(cx, |m, cx| m.with_live(cx, |l| l.set_buffer(n))).ok();
                 });
                 let total = audio::output_ms(out);
+                // Engine Rate (Leo 2026-12-02, Ableton's way): this Mac's, not the project's. The engine starts again.
+                let running = (self.live)(cx).map(|l| l.rate).unwrap_or(audio::saved_rate());
+                let mut rates = Seg::new("audio-rate", running.to_string()).fill();
+                for r in ENGINE_RATES { rates = rates.item(r.to_string(), audio::khz(r as f64)); }
+                let rates = rates.on_change(cx.listener(|_, s: &SharedString, _, cx| {
+                    let Ok(r) = s.parse::<u32>() else { return };
+                    cx.emit(AudioEvent::Rate(r));
+                }));
                 body = body
+                    .child(div().flex().flex_col().gap(theme::sp(1.5))
+                        .child(div().flex().items_center().gap(theme::sp(2.))
+                            .child(div().flex_1().font_weight(FontWeight::MEDIUM).child("Engine Rate"))
+                            .child(div().text_color(theme::c(theme::FG_2)).child(audio::khz(running as f64))))
+                        .child(rates)
+                        .when(out.rate > 0.0 && (out.rate - running as f64).abs() > 0.5, |d| d.child(line(format!("{} runs at {}: macOS converts.",
+                            if out.device.is_empty() { "This output" } else { out.device.as_str() }, audio::khz(out.rate))))))
                     .child(div().flex().flex_col().gap(theme::sp(1.5))
                         .child(div().flex().items_center().gap(theme::sp(2.))
                             .child(div().flex_1().font_weight(FontWeight::MEDIUM).child("Buffer Size"))

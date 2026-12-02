@@ -15,6 +15,7 @@ pub mod clipprops;
 pub mod clip_edit;
 pub mod project_import;
 pub mod folder_edits;
+pub mod canrun;
 pub mod clipverbs;
 pub mod collections;
 pub mod commit;
@@ -24,7 +25,11 @@ pub mod offers;
 pub mod looping;
 pub mod menu_verbs;
 pub mod midi;
+pub mod movwrite;
+pub mod code_picture;
 pub mod midimap;
+pub mod open_online;
+pub mod migrate;
 pub mod midimap_targets;
 pub mod overview;
 pub mod chat;
@@ -53,6 +58,7 @@ pub mod grid;
 pub mod selhist;
 pub mod track_layout;
 pub mod nav;
+pub mod keynav;
 pub mod navgrab;
 pub mod notes;
 pub mod session_info;
@@ -61,6 +67,7 @@ pub mod header;
 pub mod export;
 pub mod quick;
 pub mod fixture;
+pub mod demo;
 pub mod import;
 pub mod inserts;
 pub mod missing;
@@ -73,6 +80,7 @@ pub mod agent_hold;
 pub mod agent_places;
 pub mod agent_ask;
 pub mod prefs;
+pub mod tab_policy;
 pub mod presets;
 pub mod safe;
 pub mod rack_view;
@@ -88,8 +96,10 @@ pub mod window_inbox;
 pub mod review;
 pub mod reviewback;
 pub mod version_mix;
+pub mod media_sync;
 pub mod originals;
 pub mod share;
+pub mod account;
 pub mod to_share;
 pub mod share_copy;
 pub mod stop_sharing;
@@ -111,6 +121,7 @@ pub mod roll {
     pub mod layout;
     pub mod ops;
     pub mod prefs;
+    pub mod settings;
     pub mod view;
 }
 pub mod mixer {
@@ -119,6 +130,7 @@ pub mod mixer {
 pub mod session_view {
     pub mod launcher;
     pub mod layout;
+    pub mod words;
 }
 pub mod panels {
     pub mod timecode;

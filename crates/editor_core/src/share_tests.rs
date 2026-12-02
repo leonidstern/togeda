@@ -90,8 +90,14 @@ fn links_are_named_after_the_project() {
     assert_eq!(invite_url(web, P), format!("{web}/p/{P}"));
     assert_eq!(invite_email("  ben@example.com "), Ok("ben@example.com".into()));
     assert_eq!(invite_email("ben"), Err("Enter an email address.".into()));
-    assert_eq!(invited_line("ben@example.com", "added"), "ben@example.com can open the project now. Send them this link:");
-    assert_eq!(invited_line("ben@example.com", "invited"), "Invited ben@example.com. They join when they sign in with that address. Send them this link:");
+    assert_eq!(
+        invited_line("ben@example.com", "added"),
+        "ben@example.com can open the project now. Send them this link:"
+    );
+    assert_eq!(
+        invited_line("ben@example.com", "invited"),
+        "Invited ben@example.com. They join when they sign in with that address. Send them this link:"
+    );
 }
 
 #[test]
@@ -128,6 +134,30 @@ fn what_this_computer_knows() {
     assert_eq!(shared_as(Some(&shared), P).as_deref(), Some(NEW));
     assert_eq!(shared_as(Some(&with_shared(Some(&shared), "x", "y")), P).as_deref(), Some(NEW));
     assert_eq!(shared_as(None, P), None);
+}
+
+#[test]
+fn a_review_only_mark_is_kept_and_cleared() {
+    let marked = with_review_only(None, P);
+    assert!(
+        is_review_only(Some(&marked), P)
+            && !is_review_only(Some(&marked), NEW)
+            && !is_review_only(None, P)
+    );
+    let both = with_review_only(Some(&marked), NEW);
+    assert!(is_review_only(Some(&both), P) && is_review_only(Some(&both), NEW));
+    let left = without_review_only(Some(&both), P).unwrap();
+    assert!(!is_review_only(Some(&left), P) && is_review_only(Some(&left), NEW));
+    assert_eq!(without_review_only(Some(&left), P), None);
+}
+
+#[test]
+fn projects_only_here_are_the_list_and_the_review_only_ones() {
+    let list = json!([{ "id": P, "name": "Night Drive", "at": 1 }]).to_string();
+    let review = with_review_only(None, NEW);
+    let ids = local_ids(Some(&list), Some(&review));
+    assert!(ids.contains(P) && ids.contains(NEW) && ids.len() == 2);
+    assert!(local_ids(None, None).is_empty());
 }
 
 #[test]
@@ -227,6 +257,20 @@ fn the_copys_comments_are_the_sharers() {
         "resolved": { "by": "anna", "at": 5 }, "replies": { "r1": { "author": "anna", "body": "ok", "deleted": null } } } } }));
 }
 
+#[test]
+fn the_sharers_own_offline_comments_have_no_orig() {
+    let c = LoroDoc::new();
+    for (id, who) in [("k1", ""), ("k2", "gpui"), ("k3", "anna"), ("k4", "ben")] {
+        let m = c.get_map("comments").insert_container(id, LoroMap::new()).unwrap();
+        m.insert("author", who).unwrap();
+        m.insert("body", "x").unwrap();
+    }
+    c.commit();
+    let out = deep(&clean_comments(&c, &HashMap::new(), "anna", |_| None).unwrap());
+    for id in ["k1", "k2", "k3"] { assert!(out["comments"][id].get("orig").is_none(), "{id}"); assert_eq!(out["comments"][id]["author"], "anna"); }
+    assert_eq!(out["comments"]["k4"]["orig"]["id"], "ben");
+}
+
 // ---------- Put Online against a fake api, media edge and relay ----------
 
 #[derive(Default)]
@@ -241,6 +285,10 @@ struct Srv {
     have: Mutex<Option<String>>,
     /// A hash sent as a multipart upload.
     multipart: Mutex<Option<String>>,
+    /// Plug-in settings kept per project: (project, hash) -> bytes.
+    fx: Mutex<HashMap<(String, String), Vec<u8>>>,
+    /// Hashes the server lists in `POST /v1/blobs/status`, with their state.
+    status: Mutex<HashMap<String, String>>,
 }
 
 async fn handle(State(s): State<Arc<Srv>>, req: Request) -> Response {
@@ -268,7 +316,7 @@ async fn handle(State(s): State<Arc<Srv>>, req: Request) -> Response {
         (Method::POST, ["upload", _, "mpu", "m%2F1", "complete"]) => ok(json!({})),
         // The api takes the dev user (or a bearer token).
         _ if headers.get("x-dev-user").is_none() && headers.get("authorization").is_none() && !token_ok => err(401, "sign in"),
-        (Method::GET, ["v1", "me"]) => ok(json!({ "id": "u-anna", "email": "anna@dev.local", "name": "Anna", "allowed": true, "admin": false })),
+        (Method::GET, ["v1", "me"]) => ok(json!({ "id": "anna", "email": "anna@dev.local", "name": "Anna", "allowed": true, "admin": false })),
         (Method::POST, ["v1", "projects"]) => match s.refuse.lock().unwrap().clone() {
             Some(why) => err(403, &why),
             None => ok(json!({ "id": body["id"], "name": body["name"] })),
@@ -285,6 +333,20 @@ async fn handle(State(s): State<Arc<Srv>>, req: Request) -> Response {
             ok(json!({ "files": files }))
         }
         (Method::POST, ["v1", "blobs", _, "complete"]) => if token_ok { (StatusCode::ACCEPTED, axum::Json(json!({ "state": "verifying" }))).into_response() } else { err(403, "that upload token isn't good") },
+        (Method::POST, ["v1", "blobs", "status"]) => {
+            let st = s.status.lock().unwrap();
+            let blobs: serde_json::Map<String, Value> = body["hashes"].as_array().unwrap().iter().filter_map(|h| { let h = h.as_str()?; st.get(h).map(|state| (h.to_string(), json!({ "state": state, "size": 4 }))) }).collect();
+            ok(json!({ "blobs": blobs }))
+        }
+        (Method::PUT, ["v1", "projects", p, "fx-states", h]) => {
+            if project::audio::sha256_hex(&bytes) != *h { return err(400, "hash mismatch"); }
+            s.fx.lock().unwrap().insert((p.to_string(), h.to_string()), bytes);
+            StatusCode::NO_CONTENT.into_response()
+        }
+        (Method::GET, ["v1", "projects", p, "fx-states", h]) => match s.fx.lock().unwrap().get(&(p.to_string(), h.to_string())) {
+            Some(b) => b.clone().into_response(),
+            None => err(404, "no such settings"),
+        },
         (Method::POST, ["v1", "projects", _, "versions"]) => ok(json!({ "id": body["id"] })),
         (Method::POST, ["v1", "projects", _, "members"]) => ok(json!({ "status": if body["email"] == "ben@dev.local" { "added" } else { "invited" } })),
         (Method::PUT, ["v1", "projects", _, "link"]) => StatusCode::NO_CONTENT.into_response(),
@@ -315,7 +377,7 @@ async fn stack() -> (Net, Arc<Srv>, Arc<Rooms>) {
 
 fn opts(history: bool, keep: Vec<String>) -> PutOpts {
     let version = |id: &str, kind: &str, deleted| project::types::LocalVersion { id: id.into(), kind: kind.into(), name: Some("Mix 1".into()), at: 5.0, by: "anna".into(), vv: "00".into(), deleted, ed: None };
-    PutOpts { project: P.into(), name: "Night Drive".into(), history, keep, versions: vec![version("v1", "named", false), version("v2", "auto", false), version("v3", "named", true)], new_id: NEW.into() }
+    PutOpts { project: P.into(), name: "Night Drive".into(), history, keep, versions: vec![version("v1", "named", false), version("v2", "auto", false), version("v3", "named", true)], new_id: NEW.into(), states: Default::default() }
 }
 
 fn calls(s: &Srv, method: &str, starts: &str) -> Vec<(String, Value)> {
@@ -346,9 +408,15 @@ async fn put_online_sends_a_clean_copy_with_the_audio_it_plays() {
     assert_eq!(up["clips"].as_object().unwrap().len(), 2);
     assert_eq!(up["meta"]["name"], json!("Night Drive"));
     assert!(rooms.song.doc().oplog_vv().get(&7).is_none());
-    assert!(rooms.song.requests().iter().all(|u| u.contains("project=22222222")));
+    assert!(
+        rooms
+            .song
+            .requests()
+            .iter()
+            .all(|u| u.contains("project=22222222"))
+    );
     // Its comments went up as the sharer's.
-    assert_eq!(deep(&rooms.comments.doc())["comments"]["k1"]["author"], json!("u-anna"));
+    assert_eq!(deep(&rooms.comments.doc())["comments"]["k1"]["author"], json!("anna"));
     assert_eq!(deep(&rooms.comments.doc())["comments"]["k1"]["orig"]["id"], json!("ben"));
     // Only the audio it plays was claimed for the new project, staged whole and completed with the upload's token.
     let claimed = &calls(&srv, "POST", "/v1/blobs/check")[0].1;
@@ -362,8 +430,16 @@ async fn put_online_sends_a_clean_copy_with_the_audio_it_plays() {
     assert!(calls(&srv, "POST", &format!("/v1/projects/{NEW}/versions")).is_empty());
     // Nothing of the project on this computer changed.
     assert_eq!(doc.oplog_vv(), before);
-    assert_eq!(said.lock().unwrap().first().map(String::as_str), Some("Putting online…"));
-    assert!(said.lock().unwrap().iter().any(|s| s.starts_with("Sending audio: 1 of 2")));
+    assert_eq!(
+        said.lock().unwrap().first().map(String::as_str),
+        Some("Putting online…")
+    );
+    assert!(
+        said.lock()
+            .unwrap()
+            .iter()
+            .any(|s| s.starts_with("Sending audio: 1 of 2"))
+    );
 }
 
 #[tokio::test]
@@ -405,7 +481,13 @@ async fn include_history_puts_the_project_itself_online() {
     assert_eq!(rooms.song.doc().oplog_vv(), doc.oplog_vv());
     assert_eq!(deep(&rooms.song.doc()), deep(&doc));
     let claimed = &calls(&srv, "POST", "/v1/blobs/check")[0].1;
-    assert!(!claimed["files"].as_array().unwrap().iter().any(|f| f["hash"] == json!(bass)));
+    assert!(
+        !claimed["files"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|f| f["hash"] == json!(bass))
+    );
     // The multipart one went up in parts and was completed.
     assert_eq!(srv.staged.lock().unwrap().get(&format!("up-{}", &spare[..8])).map(Vec::as_slice), Some(&b"spare take"[..]));
     assert_eq!(calls(&srv, "POST", &format!("/upload/up-{}/mpu/m%2F1/complete", &spare[..8]))[0].1, json!({ "parts": [{ "part": 1, "etag": "e1" }] }));
@@ -422,15 +504,24 @@ async fn the_waitlist_and_no_connection_say_so_and_send_nothing() {
     *srv.refuse.lock().unwrap() = Some("waitlist".into());
     let e = put_online(&net, &doc, None, &plan, &opts(false, vec![]), |_| {}).await.unwrap_err();
     assert_eq!(e, PutError::Refused("waitlist".into()));
-    assert_eq!(e.text(), "You're on the waitlist, so projects can't go online yet. This one stays on this computer, and you can keep working on it.");
+    assert_eq!(
+        e.text(),
+        "You're on the waitlist, so projects can't go online yet. This one stays on this computer, and you can keep working on it."
+    );
     assert_eq!(rooms.song.joins(), 0);
     assert!(srv.staged.lock().unwrap().is_empty());
     // Nobody listening: offline.
     net.api = Api::new("http://127.0.0.1:9", Credentials::dev("anna")).without_backoff();
     let e = put_online(&net, &doc, None, &plan, &opts(true, vec![]), |_| {}).await.unwrap_err();
     assert_eq!(e, PutError::Offline);
-    assert_eq!(e.text(), "There's no connection now. The project stays on this computer; try Share again when there is.");
-    assert_eq!(PutError::Refused("id taken".into()).text(), "Togeda didn't take the project: id taken.");
+    assert_eq!(
+        e.text(),
+        "There's no connection now. The project stays on this computer; try Share again when there is."
+    );
+    assert_eq!(
+        PutError::Refused("id taken".into()).text(),
+        "Togeda didn't take the project: id taken."
+    );
 }
 
 #[tokio::test]
@@ -481,4 +572,182 @@ async fn a_window_in_its_room_sends_earlier_sessions_and_takes_others_edits() {
     ben_doc.commit();
     ben.flush(Duration::from_secs(5)).await.unwrap();
     tokio::time::timeout(Duration::from_secs(5), async { while deep(&doc)["meta"]["name"] != json!("Night Drive II") { tokio::time::sleep(Duration::from_millis(20)).await; } }).await.unwrap();
+}
+
+// ---------- an online project's audio and plug-in settings (media_sync) ----------
+
+/// A project with Drums holding one insert whose settings are `bytes` (kept by hash, as the page does).
+fn song_with_insert(bytes: &[u8]) -> (project::Song, String) {
+    let dir = tempfile::tempdir().unwrap();
+    let (doc, _, _) = song(dir.path());
+    let hash = project::audio::sha256_hex(bytes);
+    let drums = doc.get_tree("structure").roots().into_iter().find(|t| doc.get_tree("structure").get_meta(*t).ok().and_then(|m| m.get("name")).is_some_and(|n| n.into_value().ok().and_then(|v| v.into_string().ok()).is_some_and(|n| *n == *"Drums"))).unwrap();
+    let fx = doc.get_tree("structure").get_meta(drums).unwrap().insert_container("fx:k1", LoroMap::new()).unwrap();
+    fx.insert("plugin", "AU:omni").unwrap();
+    fx.insert("sh", hash.as_str()).unwrap();
+    doc.commit();
+    let mut ed = project::edit::Editor::new(doc, None, "anna", project::edit::Env::real());
+    (ed.song().as_ref().clone(), hash)
+}
+
+#[test]
+fn settings_the_inserts_use_are_listed_by_what_this_mac_holds_and_the_window_sent() {
+    let (song, hash) = song_with_insert(b"omni state");
+    let mut have = std::collections::BTreeMap::new();
+    assert_eq!(crate::media_sync::used_states(&song), vec![hash.clone()]);
+    assert_eq!(crate::media_sync::missing_states(&song, &have), vec![hash.clone()], "a remote edit's settings come down");
+    assert!(crate::media_sync::unsent_states(&song, &have, &Default::default()).is_empty());
+    have.insert(hash.clone(), b"omni state".to_vec());
+    assert!(crate::media_sync::missing_states(&song, &have).is_empty());
+    assert_eq!(crate::media_sync::unsent_states(&song, &have, &Default::default()), vec![hash.clone()]);
+    assert!(crate::media_sync::unsent_states(&song, &have, &HashSet::from([hash])).is_empty());
+}
+
+#[tokio::test]
+async fn audio_added_after_going_online_is_claimed_and_sent_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_, index, [kick, bass, _, _]) = song(dir.path());
+    let (net, srv, _rooms) = stack().await;
+    // The server knows kick (ready); bass is new.
+    srv.status.lock().unwrap().insert(kick.clone(), "ready".into());
+    let used = vec![kick.clone(), bass.clone()];
+    let status = net.api.blob_status(P, &used).await.unwrap();
+    let need = crate::media_sync::to_upload(&used, &status);
+    assert_eq!(need, vec![bass.clone()]);
+    let up = crate::media_sync::upload_files(&net, P, &need, &index).await;
+    assert_eq!(up.done, vec![bass.clone()]);
+    assert!(up.left.is_empty());
+    let claimed = &calls(&srv, "POST", "/v1/blobs/check")[0].1;
+    assert_eq!((claimed["project"].clone(), claimed["files"].as_array().unwrap().len()), (json!(P), 1));
+    assert_eq!(srv.staged.lock().unwrap().get(&format!("up-{}", &bass[..8])).map(Vec::as_slice), Some(&b"bass"[..]));
+    assert_eq!(calls(&srv, "POST", &format!("/v1/blobs/{bass}/complete")).len(), 1);
+    // A file that isn't in Audio Files is left, nothing is claimed for it.
+    let gone = hash('e');
+    let up = crate::media_sync::upload_files(&net, P, std::slice::from_ref(&gone), &index).await;
+    assert_eq!((up.done.len(), up.left), (0, vec![gone]));
+    assert_eq!(calls(&srv, "POST", "/v1/blobs/check").len(), 1);
+}
+
+#[tokio::test]
+async fn settings_go_up_and_come_down_by_their_hash() {
+    let (net, srv, _rooms) = stack().await;
+    let h = project::audio::sha256_hex(b"omni state");
+    let sent = crate::media_sync::put_states(&net, P, vec![(h.clone(), b"omni state".to_vec()), (hash('f'), b"not that hash".to_vec())]).await;
+    assert_eq!(sent, vec![h.clone()], "bytes that don't match their hash are refused by the server");
+    assert_eq!(calls(&srv, "PUT", &format!("/v1/projects/{P}/fx-states/")).len(), 2);
+    let got = crate::media_sync::fetch_states(&net, P, &[h.clone(), hash('9')]).await;
+    assert_eq!(got, vec![(h, b"omni state".to_vec())]);
+}
+
+#[tokio::test]
+async fn put_online_sends_the_settings_its_inserts_use() {
+    let dir = tempfile::tempdir().unwrap();
+    let (doc, index, _) = song(dir.path());
+    let (h, h2) = (project::audio::sha256_hex(b"omni state"), project::audio::sha256_hex(b"unused"));
+    doc.get_map("meta").insert("insertSettings", h.as_str()).unwrap(); // the doc names it
+    doc.commit();
+    let (net, srv, _rooms) = stack().await;
+    let plan = plan(&doc, 0, &index).unwrap();
+    let mut o = opts(true, vec![]);
+    o.states = [(h.clone(), b"omni state".to_vec()), (h2, b"unused".to_vec())].into();
+    put_online(&net, &doc, None, &plan, &o, |_| {}).await.unwrap();
+    let puts = calls(&srv, "PUT", &format!("/v1/projects/{P}/fx-states/"));
+    assert_eq!(puts.iter().map(|(p, _)| p.rsplit('/').next().unwrap().to_string()).collect::<Vec<_>>(), vec![h.clone()]);
+    assert_eq!(srv.fx.lock().unwrap().get(&(P.to_string(), h)).map(Vec::as_slice), Some(&b"omni state"[..]));
+}
+
+#[test]
+fn kv_peers_reads_the_old_windows_peer_lists() {
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path().join("Docs/proj-1");
+    std::fs::create_dir_all(&d).unwrap();
+    std::fs::write(d.join("kv.json"), r#"{"peers":["7","9"],"retired":["3"],"adopted":["9","12"],"meta:7":{"ackedOwn":4}}"#).unwrap();
+    assert_eq!(kv_peers(dir.path(), "proj-1"), vec![7, 9, 3, 12]);
+    assert!(kv_peers(dir.path(), "proj-2").is_empty());
+    assert!(kv_peers(dir.path(), "../x").is_empty());
+}
+
+/// CD-55: a collaborator's ops in the doc are not adopted as the person's. Ben's peer owns its edits on the relay;
+/// Anna's doc holds them (a file merge), and her client sends only her own peers (the recorded ones).
+#[tokio::test]
+async fn a_window_adopts_only_its_own_recorded_peers_not_a_collaborators() {
+    let relay = FakeRelay::new();
+    let site = Site { api: String::new(), relay: "ws://fake/v1".into(), media: String::new(), web: "https://studio.togeda.app".into(), supabase: String::new(), supabase_key: String::new(), dev_user: None };
+    let ben_doc = LoroDoc::new();
+    ben_doc.set_peer_id(50).unwrap();
+    ben_doc.get_map("meta").insert("name", "Night Drive").unwrap();
+    ben_doc.commit();
+    let ben = RelayClient::spawn(ben_doc.clone(), RelayOptions::new(P, "ws://fake/v1", Credentials::dev("ben")), Arc::new(relay.clone()));
+    ben.flush(Duration::from_secs(5)).await.unwrap();
+
+    let doc = LoroDoc::new();
+    doc.set_peer_id(7).unwrap(); // an earlier session of Anna's, recorded
+    doc.get_map("meta").insert("bpm", 98).unwrap();
+    doc.commit();
+    doc.import(&ben_doc.export(loro::ExportMode::all_updates()).unwrap()).unwrap(); // Ben's edits, from a file
+    doc.set_peer_id(8).unwrap(); // this session
+    doc.get_map("meta").insert("swing", 10).unwrap();
+    doc.commit();
+    let data = tempfile::tempdir().unwrap();
+    record_own_peer(data.path(), P, 7).unwrap();
+    record_own_peer(data.path(), P, 8).unwrap();
+    assert_eq!(own_peers(&doc).len(), 2, "every peer but this one: Ben's too");
+    let mut o = room(&site, P, DocKind::Project, Credentials::dev("anna"), "Anna");
+    o.adopted_peers = own_peers_in(&doc, data.path(), P);
+    assert_eq!(o.adopted_peers, vec![7]);
+    let anna = RelayClient::spawn(doc.clone(), o, Arc::new(relay.clone()));
+    anna.flush(Duration::from_secs(5)).await.unwrap();
+    assert_eq!(anna.status().problem, None);
+    assert_eq!(deep(&relay.doc())["meta"]["bpm"], json!(98));
+}
+
+#[test]
+fn recording_a_peer_keeps_the_other_keys_and_adds_it_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path().join("Docs/proj-1");
+    std::fs::create_dir_all(&d).unwrap();
+    std::fs::write(d.join("kv.json"), r#"{"peers":["7"],"meta:7":{"ackedOwn":4}}"#).unwrap();
+    record_own_peer(dir.path(), "proj-1", 9).unwrap();
+    record_own_peer(dir.path(), "proj-1", 9).unwrap();
+    record_own_peer(dir.path(), "proj-1", 7).unwrap();
+    let v: Value = serde_json::from_slice(&std::fs::read(d.join("kv.json")).unwrap()).unwrap();
+    assert_eq!(v["peers"], json!(["7", "9"]));
+    assert_eq!(v["meta:7"], json!({ "ackedOwn": 4 }));
+    // A project with no file yet gets one; an unsafe name writes nothing.
+    record_own_peer(dir.path(), "proj-2", 5).unwrap();
+    assert_eq!(own_peer_set(dir.path(), "proj-2"), HashSet::from([5]));
+    record_own_peer(dir.path(), "../x", 5).unwrap();
+    assert!(!dir.path().join("x").exists());
+}
+
+#[tokio::test]
+async fn history_put_online_claims_the_comments_for_the_sharer() {
+    let dir = tempfile::tempdir().unwrap();
+    let (doc, index, _) = song(dir.path());
+    let comments = LoroDoc::new();
+    for (id, who) in [("k1", ""), ("k2", "gpui")] {
+        let m = comments.get_map("comments").insert_container(id, LoroMap::new()).unwrap();
+        m.insert("author", who).unwrap();
+        m.insert("body", "x").unwrap();
+    }
+    comments.commit();
+    let (net, _srv, rooms) = stack().await;
+    let plan = plan(&doc, 1, &index).unwrap();
+    put_online(&net, &doc, Some(&comments), &plan, &opts(true, vec![]), |_| {}).await.unwrap();
+    let up = deep(&rooms.comments.doc());
+    assert_eq!((up["comments"]["k1"]["author"].as_str(), up["comments"]["k2"]["author"].as_str()), (Some("anna"), Some("anna")));
+}
+
+#[tokio::test]
+async fn history_put_online_says_when_the_relay_turns_comments_down() {
+    let dir = tempfile::tempdir().unwrap();
+    let (doc, index, _) = song(dir.path());
+    let comments = LoroDoc::new();
+    let m = comments.get_map("comments").insert_container("k1", LoroMap::new()).unwrap();
+    m.insert("author", "ben").unwrap(); // someone else's: the relay takes it only from Ben
+    comments.commit();
+    let (net, _srv, _rooms) = stack().await;
+    let plan = plan(&doc, 1, &index).unwrap();
+    let e = put_online(&net, &doc, Some(&comments), &plan, &opts(true, vec![]), |_| {}).await.unwrap_err();
+    assert!(matches!(e, PutError::Refused(_)), "{e:?}");
 }

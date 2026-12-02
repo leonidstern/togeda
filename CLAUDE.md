@@ -686,7 +686,9 @@ follow, add one line here in the same PR.
   any https file link, a browser only with CORS; YouTube/Vimeo refused, no
   players). An animated .svg or .html page is the picture (text in the project,
   sandboxed iframe, Togeda drives its clock, cuts from the code, live reload);
-  no pop-out or filmstrip for it. The window sizes from any edge or corner and
+  no pop-out or filmstrip for it. The native app keeps them (Leo 2026-12-02, "Draw them in a hidden web view"): an
+  off-screen WKWebView runs the page with the same runtime (crates/app/src/picture-frame.js, a copy of
+  web/public/picture-frame.js) and hands each frame back as a snapshot (macshell swift/CodePicture.swift). The window sizes from any edge or corner and
   a title-bar double-click fills the screen. Not taken: tracking (7), stills
   (10), YouTube/Vimeo players (13), rendering code to video (18), Lottie (19).
 - Song and album reviews (Leo 2026-11-08, "lgtm" on recs 1, 2, 3, 7, 8, 10,
@@ -1451,7 +1453,17 @@ auto-numbered split names, and pencil waveform repair.
   permissive licenses only, `cargo xtask licenses`). The TypeScript model's answers are frozen as files in `crates/fixtures`, so
   `cargo test` needs no Node (Leo 2026-12-01, "do recs" 9 and 11 of the native map); `cargo xtask` lists the chores.
   docs/dev/native.md.
+- Screenshots of the native editor (Leo 2026-12-02, "can u use it now for tests etc?"): `shots` (feature `shots`, src/app/shots.rs) draws it offscreen through GPUI's headless renderer with steps (keys, commands, clicks), ~9 ms a shot on a Mac, no window or permission; prefer it over Xvfb + `import` or `screencapture` (docs/dev/native.md "Shots with no screen"). Check words before pixels (Leo 2026-12-02, "ok" on LoopUI's test ideas): `state`, `expect:`, `frame` (work per frame) and `shots --test` scripts; a new thing a step changes goes into `Shell::glance`.
 - Never stretch or scan plug-ins on a real-time or main thread.
+- Engine Rate (Leo 2026-12-02, "do it this way" after "live not per project and logic?"): Ableton's way, a setting of
+  this Mac (Audio menu and Audio › Engine Rate: 44.1/48/88.2/96 kHz, pref `engineRate`), not of the project; the native
+  engine, plug-ins and output run at it, files are decoded and resampled to it, the editor scales song frames to it
+  (build_snapshot), exports' bodies stay in 48 kHz frames and Bridge scales them; interface inputs, mic and gear
+  need 48 kHz for now (HardwareHub).
+- Vector code (Leo 2026-12-02, "5,7,9", "and 8", "do recs" on the NEON and Accelerate pages): playback and export stay
+  bit-identical, so their NEON kernels (`native/include/daw/simd.h`: min/max, peaks, 24-bit conversion) give the plain
+  loops' values exactly and tests compare them; analysis may round differently (`daw/vecmath.h`: vForce logs and
+  magnitudes on a Mac), and its medians of 17 are a min/max network (`daw/median.h`), the same values as sorting.
 - Real-time code is marked `DAW_NONBLOCKING` (native/include/daw/rt.h, Leo 2026-12-01, "do recs" 1-4 on the
   C++ features page): Clang 20+ builds with `-Wfunction-effects` flag a lock, allocation or wait inside it; a new
   function the audio thread calls gets the mark too, and a call that is safe on purpose sits between
@@ -1482,7 +1494,7 @@ auto-numbered split names, and pencil waveform repair.
 - The engine gets the song as one ESN1 snapshot (ENG-123): a new field goes
   in `web/src/arrange/snapshot.ts` and `native/rt/snapshot_io.cpp` together
   (layout in `native/include/daw/snapshot_io.h`), then
-  `node web/scripts/snapshot-test.mjs --write` refreshes the shared fixture.
+  `TOGEDA_WRITE_FIXTURE=1 cargo test -p togeda-snapshot --test fixture` refreshes the shared fixture (the old `web/scripts/snapshot-test.mjs` no longer matches it).
   Engine.fill only reads (it runs in `model.reading()`).
 - Comments are read through `collab.threads()`, which keeps its list until
   the comments doc, the song or the reviews change (`pinTicks()` for the

@@ -74,8 +74,13 @@ pub fn toggle_help(cx: &mut App) {
 
 /// Gives an element words for the bar while the pointer is over it (the web's `data-info`).
 pub fn tip(d: gpui::Stateful<gpui::Div>, words: impl Into<String>) -> gpui::Stateful<gpui::Div> {
+    d.on_hover(hover(words))
+}
+
+/// The hover listener behind `tip`, for an element that sets its own `on_hover` chain.
+pub fn hover(words: impl Into<String>) -> impl Fn(&bool, &mut Window, &mut App) + 'static {
     let words: String = words.into();
-    d.on_hover(move |over, _, cx| if *over { dom(cx, &words) } else if cx.global::<Info>().dom == words { dom(cx, "") })
+    move |over, _, cx| if *over { dom(cx, &words) } else if cx.try_global::<Info>().is_some_and(|i| i.dom == words) { dom(cx, "") }
 }
 
 // ---------- the timeline's words ----------
@@ -278,17 +283,18 @@ impl Render for InfoBar {
         let typing = self.doc.as_ref().is_some_and(|d| d.read(cx).range.is_some());
         let (editing, err) = (self.edit.clone(), self.err.clone());
         let info = cx.global::<Info>();
+        use crate::kit::icon::Icon;
         let (pointer, audio, in_session, help, midi_map) = (info.pointer.clone(), info.audio.clone(), info.session, info.help(), info.midi_map);
         let (loading, uploading) = (info.loading.clone(), info.uploading.clone());
         let text = if help {
             let t = info.text().to_string();
-            if !t.is_empty() { t } else { "Point at anything to see what it does. Click ? to hide this help.".into() }
+            if !t.is_empty() { t } else { "Point at anything to see what it does. Press ? to hide this help.".into() }
         } else { String::new() };
         let (sel, saved) = match &self.doc {
             Some(d) => {
                 let d = d.read(cx);
                 let sel = match &d.range { Some(r) => time_selection(&d.song, r.s, r.e), None => selection(&d.song, d.selected_clips.ids()) };
-                (sel, Some(if d.dirty() { "Saving…" } else { "Saved" }))
+                (sel, Some(if d.edit.held().is_some() { "Not saved: another project’s file is in the way" } else if d.dirty() { "Saving…" } else { "Saved" }))
             }
             None => (None, None),
         };
@@ -298,14 +304,6 @@ impl Render for InfoBar {
                 vec![self.typed_part(Start, "Start", s, typing, &editing, cx), self.typed_part(End, "End", e, typing, &editing, cx), self.typed_part(Length, "Length", len, typing, &editing, cx)]
             }
             None => vec![],
-        };
-        let sw = |id: &'static str, label: &'static str, on: bool, words: &'static str| {
-            let b = div().id(id).flex_none().px(theme::sp(1.5)).rounded(px(theme::R1)).cursor_pointer().whitespace_nowrap()
-                .bg(theme::c(if on { theme::FILL_4 } else { theme::FILL_3 }))
-                .text_color(theme::c(if on { theme::WHITE } else { theme::FG_2 }))
-                .child(label)
-                .on_click(move |_, w, cx| if !on { w.dispatch_action(Box::new(crate::commands::ToggleSessionView), cx) });
-            tip(b, words)
         };
         div()
             .id("info-bar")
@@ -317,7 +315,7 @@ impl Render for InfoBar {
             .px(theme::sp(3.))
             .bg(theme::c(theme::FILL_2))
             .border_t_1()
-            .border_color(theme::c(theme::EDGE))
+            .border_color(theme::c(theme::FILL_2)) // web: inset 0 1px 0 fill-2
             .text_size(px(theme::T_XS))
             .text_color(theme::c(theme::FG_2))
             .min_w_0()
@@ -336,37 +334,43 @@ impl Render for InfoBar {
                 "Your audio is still uploading: collaborators can't hear it until it's up. Keep Togeda open until it's done.")))
             .when(!loading.is_empty(), |d| d.child(tip(div().id("info-loading").flex_none().whitespace_nowrap().child(loading),
                 "The project's audio still coming in: Togeda reads each sound in Audio Files before it plays.")))
-            .when(!audio.is_empty(), |d| d.child(part(audio)))
-            .when_some(saved, |d, s| d.child(part(s)))
-            .child(tip(
-                crate::kit::icon::button("info-feedback", crate::kit::icon::Icon::Bug, "Send Feedback", false, false)
-                    .on_click(|_, w, cx| w.dispatch_action(Box::new(crate::commands::SendFeedback), cx)),
-                "Send Feedback: tell the Togeda team which features you'd like and what should work better",
-            ))
-            .child(tip(
-                div().id("info-midimap").flex_none().px(theme::sp(1.5)).rounded(px(theme::R1)).cursor_pointer().whitespace_nowrap()
-                    .bg(theme::c(if midi_map { theme::FILL_4 } else { theme::FILL_3 })).text_color(theme::c(theme::FG)).child("MIDI Map")
-                    .on_click(|_, w, cx| w.dispatch_action(Box::new(crate::commands::MidiMapMode), cx)),
-                "MIDI Map: click a control, then move a knob, fader or button on your controller to map it (Option+M)",
-            ))
-            .child(tip(
-                div().id("info-audio").flex_none().px(theme::sp(1.5)).rounded(px(theme::R1)).cursor_pointer().whitespace_nowrap()
-                    .bg(theme::c(theme::FILL_3)).text_color(theme::c(theme::FG)).child("Audio")
-                    .on_click(|_, w, cx| w.dispatch_action(Box::new(crate::commands::ShowAudio), cx)),
-                "Audio: Buffer Size, latency, dropouts, plug-ins, Hardware Interface and MIDI controllers",
-            ))
-            .child(tip(
-                div().id("info-help").flex_none().px(theme::sp(1.5)).rounded(px(theme::R1)).cursor_pointer()
-                    .bg(theme::c(if help { theme::FILL_4 } else { theme::FILL_3 })).text_color(theme::c(theme::FG)).child("?")
-                    .on_click(|_, _, cx| toggle_help(cx)),
-                "Help words in this bar: on or off",
-            ))
+            // The app's state and Saved with their dots (web BridgeState and SyncStatus): green when ready and saved.
+            .when(!audio.is_empty(), |d| { let ready = audio == "Audio ready"; d.child(dotted("info-bridge", ready.then_some(theme::LEVEL), audio)) })
+            .child(icon_button("audio-toggle", Icon::Gauge, false, "Audio: latency, output device, plug-ins, Hardware Interface and MIDI controllers")
+                .on_click(|_, w, cx| w.dispatch_action(Box::new(crate::commands::ShowAudio), cx)))
+            .when_some(saved, |d, s| d.child(dotted("sync", (s == "Saved").then_some(theme::LEVEL), s)))
+            .child(div().flex_none().flex().items_center().gap(theme::sp(1.))
+                .child(icon_button("midi-toggle", Icon::Midi, midi_map, "MIDI Map Mode (Option+M): map your controller's knobs, faders and buttons.")
+                    .on_click(|_, w, cx| w.dispatch_action(Box::new(crate::commands::MidiMapMode), cx)))
+                .child(icon_button("info-feedback", Icon::Bug, false, "Send Feedback: tell the Togeda team which features you'd like and what should work better")
+                    .on_click(|_, w, cx| w.dispatch_action(Box::new(crate::commands::SendFeedback), cx)))
+                .child(icon_button("open-shortcuts", Icon::Keyboard, false, "Keyboard Shortcuts (Cmd+/): every key in Togeda.")
+                    .on_click(|_, w, cx| w.dispatch_action(Box::new(crate::commands::KeyboardShortcuts), cx))))
+            // Arrangement | Session as one icon at the bottom right (web ViewSwitch, Bitwig's view switch).
             .when(self.doc.is_some(), |d| d.child(
-                div().flex_none().flex().gap(theme::sp(0.5))
-                    .child(sw("view-arrange", "Arrangement", !in_session, "Arrangement View (Tab switches)"))
-                    .child(sw("view-session", "Session", in_session, "Session View: the clip launcher and the mixer (Tab switches)")),
+                icon_button(if in_session { "view-arrange" } else { "view-session" }, if in_session { Icon::ViewSession } else { Icon::ViewArrange }, false,
+                    if in_session { "Session View: clips to launch and the mixer. Click (or Tab) for the Arrangement." } else { "Arrangement View: the song on a timeline. Click (or Tab) for Session View." })
+                    .on_click(|_, w, cx| w.dispatch_action(Box::new(crate::commands::ToggleSessionView), cx)),
             ))
     }
+}
+
+/// A word with a status dot before it (web `Dot`): green, or the tertiary grey.
+fn dotted(id: &'static str, color: Option<theme::Col>, words: impl Into<gpui::SharedString>) -> gpui::Stateful<gpui::Div> {
+    div().id(id).flex_none().flex().items_center().gap(theme::sp(1.)).whitespace_nowrap()
+        .child(div().flex_none().size(theme::sp(1.5)).rounded_full().bg(theme::c(color.unwrap_or(theme::FG_3))))
+        .child(words.into())
+}
+
+/// An icon button of the info bar (web `iconButton`: 18 px square, 2 px corners, fg-2, lit blue while on).
+fn icon_button(id: &'static str, icon: crate::kit::icon::Icon, on: bool, words: &'static str) -> gpui::Stateful<gpui::Div> {
+    tip(
+        div().id(id).flex_none().flex().items_center().justify_center().size(px(theme::H_CTL_XS)).rounded(px(theme::R2))
+            .when(on, |d| d.bg(theme::c(theme::ACCENT)))
+            .when(!on, |d| d.hover(|s| s.bg(theme::ca(theme::WHITE, 0.06))))
+            .child(crate::kit::icon::glyph(icon, 16).text_color(theme::c(if on { theme::WHITE } else { theme::FG_2 }))),
+        words,
+    )
 }
 
 #[cfg(test)]

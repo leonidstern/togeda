@@ -108,7 +108,9 @@ impl Timeline {
         let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
         self.status(format!("Adding the tracks of {name}…"));
         let (live, peaks) = (self.live(), self.data.peaks.clone());
+        let job = self.shared.job("An import");
         cx.spawn(async move |this, cx| {
+            let _job = job;
             // Reading the file (its audio too) and copying the audio into Audio Files: off the window's thread.
             let at = path.clone();
             let read = cx.background_executor().spawn(async move {
@@ -189,7 +191,9 @@ impl Timeline {
         let Some(live) = self.live() else { return self.status("Adding files from Places and My Library needs the Togeda app, which isn't connected.") };
         self.status(format!("Getting {name}…"));
         let dir = crate::panels::browser::scratch_dir();
+        let job = self.shared.job("An import");
         cx.spawn(async move |this, cx| {
+            let _job = job;
             let got: anyhow::Result<PathBuf> = match from {
                 FileFrom::Place { place, path } => match live.clone().read_place(place, path).await {
                     Ok(bytes) => (|| { std::fs::create_dir_all(&dir)?; let p = dir.join(&name); std::fs::write(&p, bytes)?; anyhow::Ok(p) })(),
@@ -263,7 +267,9 @@ impl Timeline {
         let Some(doc) = self.doc.clone() else { return };
         let (folder, rate) = { let d = doc.read(cx); (d.folder(), if d.song.rate > 0.0 { d.song.rate } else { 48000.0 }) };
         let (live, peaks, shared) = (self.live(), self.data.peaks.clone(), self.shared.clone());
+        let job = shared.job("An import");
         cx.spawn(async move |this, cx| {
+            let _job = job;
             let (sounds, fails) = ingest(&[path], &folder, rate, live, peaks).await;
             let _ = this.update(cx, |this, cx| {
                 let Some(s) = sounds.first() else {
@@ -273,6 +279,40 @@ impl Timeline {
                 let (hash, name, frames) = (s.hash.clone(), s.name.clone(), s.frames);
                 this.write("Add Mix to Project Audio", cx, |e| e.add_file(&hash, &name, frames, None, false));
                 this.status("Added the mix to Project Audio.");
+                cx.notify();
+            });
+        }).detach();
+    }
+
+    /// Load Demo Song (Project Audio, an empty project; old main.tsx loadDemo): the demo's stems are made, kept in
+    /// Audio Files and read by the app like dropped files, then its tracks, sections, clips and comped vocal takes go
+    /// in as one Undo step.
+    pub(in crate::app) fn load_demo(&mut self, cx: &mut Context<Self>) {
+        let Some(doc) = self.doc.clone() else { return };
+        let (folder, rate, bpm, empty) = { let d = doc.read(cx); (d.folder(), if d.song.rate > 0.0 { d.song.rate } else { 48000.0 }, if d.song.bpm > 0.0 { d.song.bpm } else { 120.0 }, d.song.clips.is_empty()) };
+        if !empty { return self.status("Load Demo Song works in an empty project: make a New Project first"); }
+        let (live, peaks, shared) = (self.live(), self.data.peaks.clone(), self.shared.clone());
+        self.status("Making the Demo Song...");
+        cx.spawn(async move |this, cx| {
+            let scratch = crate::panels::browser::scratch_dir();
+            let made = cx.background_executor().spawn({
+                let scratch = scratch.clone();
+                async move {
+                    editor_core::demo::write_stems(&scratch, bpm)?;
+                    Ok::<_, anyhow::Error>(editor_core::demo::stems().iter().map(|s| scratch.join(editor_core::demo::file_name(s))).collect::<Vec<_>>())
+                }
+            }).await;
+            let paths = match made { Ok(p) => p, Err(e) => { *shared.status.lock().unwrap() = format!("Couldn't make the Demo Song: {e}"); return; } };
+            let (sounds, fails) = ingest(&paths, &folder, rate, live, peaks).await;
+            let _ = std::fs::remove_dir_all(&scratch);
+            let _ = this.update(cx, |this, cx| {
+                if let Some(f) = fails.first() { return this.status(format!("Couldn't make the Demo Song: {f}")); }
+                let got: Vec<(String, f64)> = sounds.iter().map(|s| (s.hash.clone(), s.frames)).collect();
+                let by = doc.read(cx).user.clone();
+                match this.write("Load Demo Song", cx, |e| editor_core::demo::write(e, &got, &by)) {
+                    Some(true) => this.status("Loaded the Demo Song"),
+                    _ => this.status("Load Demo Song works in an empty project: make a New Project first"),
+                }
                 cx.notify();
             });
         }).detach();
@@ -294,7 +334,9 @@ impl Timeline {
         let (folder, rate, song) = { let d = doc.read(cx); (d.folder(), if d.song.rate > 0.0 { d.song.rate } else { 48000.0 }, d.song.clone()) };
         let (live, peaks, shared) = (self.live(), self.data.peaks.clone(), self.shared.clone());
         self.status(format!("Adding {} file{}...", paths.len(), if paths.len() == 1 { "" } else { "s" }));
+        let job = shared.job("An import");
         cx.spawn(async move |this, cx| {
+            let _job = job;
             let (sounds, fails) = ingest(&paths, &folder, rate, live, peaks).await;
             let _ = this.update(cx, |this, cx| {
                 if let Some(f) = fails.first() { *shared.status.lock().unwrap() = format!("Couldn't add {} file{}: {f}", fails.len(), if fails.len() == 1 { "" } else { "s" }); }

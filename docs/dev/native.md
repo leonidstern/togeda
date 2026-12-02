@@ -297,8 +297,10 @@ lanes or automation rows needs no song). Everything that was uniform asks `track
 hit tests (`edit::hit`, `Geo::range`), the launcher's strips, scrolling and pins. Rows past the last still count in the
 default `track_h`. A click selects the track (the device chain follows it), the square turns a plug-in on or off
 (`set_fx_bypass`, one Undo step). Only a name wider than the line (about 35 letters) is cut with "…" (the web wraps it;
-a native measure for the height is not built). Not yet: each insert's latency in ms, drag to reorder, the insert menu,
-the "+" line that adds one.
+a native measure for the height is not built). Not yet: each insert's latency in ms, drag to reorder, the insert menu.
+The "+" line and an insert's Swap… open the device chain's picker as a pop-up under that line, 240 by 260 px, as the
+web's Inserts.tsx Popover (`DocEvent::PickPlugin { at }` from `Timeline::pick_plugin`, drawn by `devices::PluginPop`
+over the window whether Track View shows or not); Track View's own Add Plug-in keeps it in the chain.
 
 Main's header takes the same inserts (Main's own chain, `song.main`, the same lines, bypass square and height) and a
 level meter at its right edge: the engine's output level (`Mix::meters` under `MAIN_ID`, the Session View strip's source;
@@ -356,7 +358,7 @@ two rooms, the project's and the comments' (`share::rooms`), on the app connecti
 (a remote one re-reads the song, tells every panel and saves the file), edits from earlier sessions of the window on
 this Mac go up as the person's (`share::own_peers`, web adoptPeers), the status line says "Saved", "Saving 2
 changes…" or "Offline" with who else is here, and Put Online and Share asks the window to check again
-(`collab::recheck`). Not yet: others' playheads and selections, Follow.
+(`collab::recheck`). Others' playheads, pointers, selections and drags, and Follow: "Presence and Follow" below.
 Not here yet: voice notes and plug-in settings don't go up, and uploads run in the editor
 (not the app's upload queue). Role changes, Remove and Make New Link are the web's still.
 
@@ -412,9 +414,14 @@ here: Resolve on a reviewer's comment, pins on the timeline for them, voice note
 ## Presence and Follow
 
 `editor_core::presence` holds the rules; `collab.rs` runs them and `timeline_people.rs` shows them. The window sends the
-web's own presence fields (`area`, `play`, `view`, `sel`; `user` and `colorIdx` come from the join), in ticks. `play` goes
-about every 200 ms while playing and `null` at once on stop, `view` once it has stood 200 ms, `sel` on change; the relay
-client throttles again to 30 frames a second. Others show as avatars in their palette color in the toolbar (menu: Follow
+web's own presence fields (`area`, `play`, `view`, `sel`, `cursor` [tick, row key], `drag` {target, value: span},
+`slot`; `user` and `colorIdx` come from the join), in ticks, plus `range`, `track` and `drag.end` that old pages ignore.
+`play` goes about every 200 ms while playing and `null` at once on stop, `view` once it has stood 200 ms, the rest on
+change (asked every 40 ms); the relay client throttles again to 30 frames a second and sends nothing while alone. On the
+lanes each other person in the arrangement shows in their color: a pointer arrow with their name, a ring and name tag
+on the clips they selected (none on a clip I selected too), their selected time faint, a frame where a clip they drag
+would land; in Session View a ring and name on the slot they focused or the clip they selected. `Shooter::people` hands
+a fake peer to a shot. Others show as avatars in their palette color in the toolbar (menu: Follow
 or Stop Following, Go to Playhead) and as thin lines in their color on the lanes while they play. Follow moves the
 playhead with their play, stops and jumps and shows their view while they are stopped; the person's own Space or Stop, a
 scroll or zoom of the view, or the other person leaving ends it. The tests use `crates/sync`'s fake relay.
@@ -438,6 +445,50 @@ projects, golden dumps, edit, merge and undo results; [crates/fixtures/README.md
 CI runs the `editor` job when `crates/**`, `tooling/**`, `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml` or
 `design/tokens.json` change. It tests every default member but the app, and the app's library on a Mac only (GPUI
 needs system libraries on Linux).
+
+## Shots with no screen
+
+`shots` draws the editor offscreen through GPUI's headless app and the platform's own renderer (Metal on a Mac, wgpu
+on Linux; in a container with no GPU, software Vulkan from `mesa-vulkan-drivers`) and saves PNGs at 2x. No window, no
+Screen Recording permission, no screen grab, so it runs on the Mac runner and in the cloud: about 9 ms a 2880x1800
+shot on an M5 Max, 51 ms with software drawing. Use it for the guide's and pages' screenshots, for tests that look at
+pixels, and for agents that need to see a state:
+
+```sh
+cargo build --release -p gpui-timeline --bin shots --features shots
+target/release/shots "<project>.togeda" --size 1440x900 --out shots \
+  shot:start click:640,175 shot:clip do:ToggleSessionView shot:session key:tab right:640,175 shot:menu
+```
+
+Steps run in order: `key:cmd-e` (GPUI keystrokes), `do:<Command>` (a name from `commands.rs`), `click:x,y`,
+`right:x,y`, `move:x,y` (points), `wait:ms` (the app's clock), `update:ready` (the update bar shows), `shot:name`; `--bench N` times N more shots. Tests use
+`app::Shooter` (src/app/shots.rs) the same way. The editor runs with no Togeda app connected and draws GPUI's own menus,
+not the Mac's NSMenus.
+
+### Checks without pixels
+
+Most checks don't need a picture (Leo 2026-12-02, after LoopUI's agent CLI). `state` prints what the window shows as
+words (`Shell::glance` in shell.rs): `view`, `sheet`, `menu`, `audio_menu`, `plugin_picker`, `detail`, `side`,
+`browser`, `playing`, `playhead`, `zoom`, `info` (the info bar's words), `tracks`, `clips`, `selected_track`,
+`selected_clips`, `selected_clip_names`, `range`, `insert`, `last_step`. `frame` draws one frame the way the app does
+(views that didn't change are replayed) and keeps its cost: `frame.ms`, `frame.quads`, `frame.paths`, `frame.glyphs`,
+`frame.images`, `frame.shadows`. `expect:` checks one of them: `=` equal, `~` contains, `<` and `>` numbers. A failed
+expect stops with the step and what the window showed. Something new a step can change goes into `glance`.
+
+Saved scripts run with `shots --test a.test [b.test …]`: one step a line, `#` comments, `open:` (a project, found from
+the script's folder first) and `size:` lines first, shots in `<script>.shots/`; a line per script and exit 1 when one
+failed:
+
+```text
+# Select All selects every clip, and a frame stays cheap.
+open: Viewer Demo
+size: 1440x900
+do:SelectAll
+expect:selected_clips=7
+expect:detail=piano roll
+frame
+expect:frame.quads<4000
+```
 
 ## Flows against the old app
 

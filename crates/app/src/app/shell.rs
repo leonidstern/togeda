@@ -2,6 +2,7 @@
 use super::*;
 
 mod alternatives;
+mod glance;
 mod bringin;
 mod export_aaf;
 mod lock;
@@ -31,12 +32,16 @@ pub(super) fn kept() -> gpui::StyleRefinement {
     gpui::StyleRefinement::default().size_full()
 }
 
+/// The one Togeda Settings window, while it is open (every project window's Cmd+, brings it to the front).
+struct SettingsWindow(Option<gpui::AnyWindowHandle>);
+impl gpui::Global for SettingsWindow {}
+
 /// The window: the timeline alone for a made-up project, else the panels around it.
 pub(super) struct Shell {
-    /// A press on the sidebar's top strip (title_bar).
-    chrome_move: Rc<Cell<bool>>,
     timeline: Entity<Timeline>,
     panels: Option<(Entity<BrowserPanel>, Entity<DevicePanel>, Entity<SidePanel>)>,
+    /// The plug-in picker a header's "+" or Swap… opens, over everything.
+    plugin_pop: Option<Entity<crate::panels::devices::PluginPop>>,
     /// The Session View (made the first time Tab shows it) and whether it shows in the timeline's place.
     doc: Option<Entity<Doc>>,
     mix: Entity<Mix>,
@@ -58,6 +63,9 @@ pub(super) struct Shell {
     sheet: Option<gpui::AnyView>,
     /// The export the app is rendering: set to stop it.
     export_cancel: Option<Arc<std::sync::atomic::AtomicBool>>,
+    /// For the Editor's picture as it was when its export started: the .mov pairs the mix with that one, whatever
+    /// undo or a collaborator changes meanwhile (None for every other export).
+    editor_pic: Option<editor_core::to_share::Pic>,
     /// A Share sheet closed while Put Online runs: kept so its end still lands (the window moves to a clean copy),
     /// and shown again, as it is then, by File › Share….
     share_behind: Option<Entity<crate::panels::share::ShareSheet>>,
@@ -68,11 +76,20 @@ pub(super) struct Shell {
     loader_done: bool,
     /// The window, once it has drawn (a Timeline job asks for a sheet through it).
     win: Option<gpui::AnyWindowHandle>,
+    /// The layer a sheet sits on takes the keyboard when the sheet opens, so Esc closes it (web Sheet).
+    sheet_focus: gpui::FocusHandle,
+    sheet_new: bool,
     /// The missing plug-ins bar: closed for this visit, and its list shown.
     missing_closed: bool,
     missing_list: bool,
     /// A comparison of two cuts waiting for the Conform sheet (the timeline can't open it: no window there).
     conform_ask: Rc<std::cell::RefCell<Option<editor_core::picture_conform::Report>>>,
+    /// The toolbar across the window's top (old app: over the browser, the timeline and the side panel).
+    toolbar: Entity<super::toolbar_view::ToolbarView>,
+    /// The browser on the left (the toolbar's sidebar toggle) and the side panel on the right: closed, or open on
+    /// Comments ("chat") or History ("versions"), as the old app's toolbar toggles. Both kept per person.
+    browser_open: bool,
+    side_open: Option<&'static str>,
 }
 
 impl Shell {
@@ -104,6 +121,7 @@ impl Shell {
                     // A Place's or My Library's file: fetched, then as a Project Audio file is added.
                     B::AddFetched { name, from } => tl2.update(cx, |t, cx| t.add_fetched_file(name, from, cx)),
                     B::Say(line) => tl2.update(cx, |t, cx| { t.status(line.clone()); cx.notify() }),
+                    B::LoadDemo => tl2.update(cx, |t, cx| t.load_demo(cx)),
                     // Projects: the sheets and the window need `window`, which the active window has.
                     B::OpenProject(_) | B::NewProject | B::RenameProject(_) | B::RevealProject(_) | B::TrashProjects(_) | B::DeleteProjects(_)
                     | B::CopyAgentLink(_) | B::LockProject(..) | B::ImportTracksFrom(_) | B::Combine(_) => {
@@ -118,10 +136,24 @@ impl Shell {
             }).detach();
             (browser, devices, side)
         });
-        let roll = doc.clone().map(|doc| cx.new(|cx| RollView::new(doc, cx).with_saved_prefs()));
+        let roll = doc.clone().map(|doc| { let mix = mix.clone(); cx.new(|cx| RollView::new(doc, cx).with_saved_prefs().with_mix(mix)) });
         let clip_view = doc.clone().map(|doc| { let mix = mix.clone(); cx.new(|cx| crate::panels::clip::ClipPanel::new(doc, mix, cx)) });
         if let Some(v) = &clip_view { let peaks = timeline.read(cx).data.peaks.clone(); v.update(cx, |v, cx| v.set_peaks(peaks, cx)); }
         if let Some(v) = &clip_view { let tl = timeline.clone(); let live: crate::panels::audio::LiveOf = Rc::new(move |cx: &App| tl.read(cx).live()); v.update(cx, |v, cx| v.set_live(live, cx)); }
+        // Clip FX: the timeline's Render with Plug-in seen from the clip; the column redraws when what it shows changes.
+        if let Some(v) = &clip_view {
+            let (t1, t2) = (timeline.downgrade(), timeline.downgrade());
+            let fx = crate::panels::clip::FxLink {
+                view: Rc::new(move |cx: &App| t1.upgrade().map(|t| t.read(cx).clip_fx_view(cx)).unwrap_or_default()),
+                act: Rc::new(move |a, cx: &mut App| { let _ = t2.update(cx, |t, cx| t.clip_fx(a, cx)); }),
+            };
+            v.update(cx, |v, _| v.set_fx(fx));
+            let (v, mut was) = (v.clone(), crate::panels::clip::FxView::default());
+            cx.observe(&timeline, move |_, t, cx| {
+                let now = t.read(cx).clip_fx_view(cx);
+                if now != was { was = now; v.update(cx, |_, cx| cx.notify()); }
+            }).detach();
+        }
         // Expand changes the shell's split: redraw it only when that flips, not on every roll redraw.
         if let Some(r) = &roll {
             let mut was = r.read(cx).expanded();
@@ -155,10 +187,10 @@ impl Shell {
                 });
             }).detach();
         }
-        // A track header's "+", Swap… or Show in Track View: the detail view shows that track's devices.
+        // Show in Track View (or a picker with no header line to open under): the detail view shows that track's devices.
         if let Some(d) = &doc {
             cx.subscribe(d, |s: &mut Shell, _, ev: &crate::panels::DocEvent, cx| {
-                if !matches!(ev, crate::panels::DocEvent::PickPlugin(_) | crate::panels::DocEvent::TrackView) { return; }
+                if !matches!(ev, crate::panels::DocEvent::PickPlugin { at: None, .. } | crate::panels::DocEvent::TrackView) { return; }
                 if let Some(b) = &s.detail { b.update(cx, |b, cx| b.show_track(cx)); }
             }).detach();
         }
@@ -167,20 +199,29 @@ impl Shell {
         let conform_ask: Rc<std::cell::RefCell<Option<editor_core::picture_conform::Report>>> = Rc::default();
         {
             let (side, ask) = (panels.as_ref().map(|p| p.2.clone()), conform_ask.clone());
-            cx.subscribe(&timeline, move |_, _, ev: &super::timeline::ToolbarEvent, cx| match ev {
-                super::timeline::ToolbarEvent::Side(tab) => { if let Some(side) = &side { side.update(cx, |s, cx| s.show(tab, cx)) } }
+            cx.subscribe(&timeline, move |this: &mut Shell, _, ev: &super::timeline::ToolbarEvent, cx| match ev {
+                super::timeline::ToolbarEvent::Side(tab) => {
+                    if this.side_open == Some(*tab) { this.set_side(None, cx); } else if let Some(side) = &side { side.update(cx, |s, cx| s.show(tab, cx)); this.set_side(Some(tab), cx); }
+                }
+                super::timeline::ToolbarEvent::Browser => { let on = !this.browser_open; this.set_browser(on, cx); }
                 super::timeline::ToolbarEvent::Conform(r) => { *ask.borrow_mut() = Some((**r).clone()); cx.notify(); }
             }).detach();
+        }
+        // The side panel's Close (its head's ✕).
+        if let Some((_, _, side)) = &panels {
+            cx.subscribe(side, |this: &mut Shell, _, _: &crate::panels::side::SideClose, cx| this.set_side(None, cx)).detach();
         }
         // Consolidate, Commit Track and Render with Plug-in check for quick copies through the window.
         cx.subscribe(&timeline, |this, _, ask: &super::timeline::OriginalsAsk, cx| this.timeline_originals(ask, cx)).detach();
         // An online project's window joins its rooms once the app is connected (and again after Put Online).
         if let Some(d) = &doc {
             let (tl, sh) = (timeline.clone(), timeline.read(cx).shared.clone());
-            let (mine, crowd) = (tl.downgrade(), tl.downgrade());
+            let (mine, crowd, front) = (tl.downgrade(), tl.downgrade(), tl.downgrade());
             let presence = crate::collab::Presence {
-                mine: Box::new(move |cx| mine.read_with(cx, |t, _| t.mine()).ok()),
+                mine: Box::new(move |cx| mine.read_with(cx, |t, cx| t.mine(cx)).ok()),
                 crowd: Box::new(move |cx, people| { crowd.update(cx, |t, cx| t.set_people(people, cx)).ok(); }),
+                // In front: the app is the active one and this tab is linked to the engine (only the front tab is).
+                visible: Box::new(move |cx| cx.active_window().is_some() && front.read_with(cx, |t, _| t.live().is_some()).unwrap_or(false)),
             };
             crate::collab::follow(d, move |cx| tl.read(cx).live(), cx, move |_, line| *sh.status.lock().unwrap() = line, presence);
             // Reviewers' comments, versions' mixes and Download Originals (online.rs).
@@ -193,7 +234,14 @@ impl Shell {
         }
         let info = cx.new(|cx| crate::info::InfoBar::new(doc.clone(), cx));
         if let Some((browser, _, _)) = &panels { Self::feed_plugins(timeline.clone(), browser.read(cx).library(), cx); }
-        let shell = Shell { chrome_move: Rc::default(), timeline, panels, doc, mix, session: None, in_session: false, roll, clip_view, point_view, detail, info, audio: None, sheet: None, export_cancel: None, share_behind: None, review_behind: None, opened: std::time::Instant::now(), loader_done: false, missing_closed: false, missing_list: false, conform_ask, win: None };
+        let toolbar = { let tl = timeline.clone(); cx.new(|cx| super::toolbar_view::ToolbarView::new(tl, cx)) };
+        let browser_open = crate::prefs::get_bool("browser").unwrap_or(true);
+        let side_open = crate::prefs::get("side").and_then(|v| match v.as_str() { Some("chat") => Some("chat"), Some("versions") => Some("versions"), _ => None });
+        timeline.update(cx, |t, _| { t.browser_open = browser_open; t.side_open = side_open; });
+        // The side panel opens on the tab it was closed on.
+        if let (Some(tab), Some((_, _, side))) = (side_open, &panels) { side.update(cx, |s, cx| s.show(tab, cx)); }
+        let plugin_pop = panels.as_ref().map(|p| { let d = p.1.clone(); cx.new(|cx| crate::panels::devices::PluginPop::new(d, cx)) });
+        let shell = Shell { plugin_pop, toolbar, browser_open, side_open, timeline, panels, doc, mix, session: None, in_session: false, roll, clip_view, point_view, detail, info, audio: None, sheet: None, export_cancel: None, editor_pic: None, share_behind: None, review_behind: None, opened: std::time::Instant::now(), loader_done: false, missing_closed: false, missing_list: false, conform_ask, win: None, sheet_focus: cx.focus_handle(), sheet_new: false };
         shell.claim_sign_in(cx);
         shell
     }
@@ -254,7 +302,10 @@ impl Shell {
             let song = doc.as_ref()?.read(cx).song.clone();
             { let l = tl3.read(cx).live()?; editor_core::missing::of_live(&song, &l) }
         });
-        let menu = cx.new(|cx| crate::panels::audio::AudioMenu::new(live, cx).with_heavy(heavy).with_missing(missing));
+        let (sh1, sh2) = (self.timeline.read(cx).shared.clone(), self.timeline.read(cx).shared.clone());
+        let why: crate::panels::audio::WhyOf = Rc::new(move |_: &App| sh1.why.lock().unwrap().clone());
+        let retry: crate::panels::audio::RetryFn = Rc::new(move |_: &App| sh2.retry.notify_one());
+        let menu = cx.new(|cx| crate::panels::audio::AudioMenu::new(live, cx).with_heavy(heavy).with_missing(missing).with_start(why, retry));
         cx.subscribe_in(&menu, window, |this, _, ev: &crate::panels::audio::AudioEvent, window, cx| match ev {
             crate::panels::audio::AudioEvent::Close => this.toggle_audio(window, cx),
             crate::panels::audio::AudioEvent::Track(id) => {
@@ -265,6 +316,7 @@ impl Shell {
             crate::panels::audio::AudioEvent::Monitor => this.timeline.update(cx, |t, cx| t.sync_monitor(cx)),
             crate::panels::audio::AudioEvent::Jump(frame) => this.timeline.update(cx, |t, cx| t.jump_to_frame(*frame, cx)),
             crate::panels::audio::AudioEvent::Safe(on) => { this.timeline.update(cx, |t, cx| t.set_safe(*on, cx)); cx.notify(); }
+            crate::panels::audio::AudioEvent::Rate(r) => { this.timeline.update(cx, |t, cx| t.set_engine_rate(*r, cx)); cx.notify(); }
         }).detach();
         window.focus(&menu.read(cx).focus_handle().clone(), cx);
         self.audio = Some(menu);
@@ -300,6 +352,23 @@ impl Shell {
         editor_core::trace::log("sheet", super::trace_hooks::sheet_name(&v));
         self.put_away_sheet(cx);
         self.sheet = Some(v);
+        self.sheet_new = true;
+    }
+    /// The dimmed layer under a sheet: it holds the keyboard unless the sheet focused something of its own, and Esc
+    /// closes the sheet (a field or a pop-up in it answers Esc first). An export's status keeps its own Esc.
+    fn sheet_layer(&mut self, v: gpui::AnyView, window: &mut Window, cx: &mut Context<Self>) -> gpui::Div {
+        // Checked once this frame is drawn: before that the sheet's own field (focused by whoever opened it) isn't in
+        // the layer yet, and taking the keyboard here left typing to the window's keys (Space in Send Feedback played).
+        if std::mem::take(&mut self.sheet_new) {
+            cx.defer_in(window, |this, window, cx| {
+                if this.sheet.is_some() && !this.sheet_focus.contains_focused(window, cx) { window.focus(&this.sheet_focus, cx); }
+            });
+        }
+        div().absolute().inset_0().occlude().track_focus(&self.sheet_focus)
+            .on_key_down(cx.listener(|this, ev: &gpui::KeyDownEvent, window, cx| {
+                if ev.keystroke.key == "escape" && this.export_cancel.is_none() && this.sheet.is_some() { cx.stop_propagation(); this.close_sheet(window, cx); }
+            }))
+            .child(v)
     }
     fn close_sheet(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(v) = &self.sheet { editor_core::trace::log("sheet", format!("{} closed", super::trace_hooks::sheet_name(v))); }
@@ -307,10 +376,12 @@ impl Shell {
         window.focus(&self.timeline.read(cx).focus.clone(), cx);
         cx.notify();
     }
-    /// Togeda › Settings… (Cmd+,): the app's Settings as a sheet, or closes it.
-    fn open_app_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// Togeda › Settings… (Cmd+,): the app's one "Togeda Settings" window (General, Plug-ins, MIDI, Places), brought to
+    /// the front when it is already open (old app App.mm showSettings).
+    fn open_app_settings(&mut self, _: &mut Window, cx: &mut Context<Self>) {
         use crate::panels::app_settings::{AppSettings, AppSettingsEvent, System};
-        if self.export_cancel.is_some() { return; } // an export's status keeps the sheet
+        if let Some(h) = cx.try_global::<SettingsWindow>().and_then(|g| g.0)
+            && h.update(cx, |_, w, _| w.activate_window()).is_ok() { return; }
         let tl = self.timeline.clone();
         let live: crate::panels::audio::LiveOf = Rc::new(move |cx: &App| tl.read(cx).live());
         #[allow(unused_mut)]
@@ -321,16 +392,29 @@ impl Shell {
             system.login = mac::open_at_login().map(|on| (on, Rc::new(mac::set_open_at_login) as Rc<dyn Fn(bool) -> bool>));
             system.check_updates = Some(Rc::new(|| { mac::check_for_updates(); }));
         }
-        let v = cx.new(|cx| AppSettings::new(live, system, cx));
-        cx.subscribe_in(&v, window, |this, _, _: &AppSettingsEvent, window, cx| this.close_sheet(window, cx)).detach();
-        window.focus(&v.read(cx).focus_handle().clone(), cx);
-        self.set_sheet(v.into(), cx);
-        cx.notify();
+        let size = gpui::size(px(460.), px(400.)); // ds-ok: the old app's Settings window width
+        let opts = gpui::WindowOptions {
+            titlebar: Some(gpui::TitlebarOptions { title: Some("Togeda Settings".into()), ..Default::default() }),
+            window_bounds: Some(gpui::WindowBounds::Windowed(gpui::Bounds::centered(None, size, cx))),
+            is_resizable: false,
+            ..Default::default()
+        };
+        let opened = cx.open_window(opts, move |window, cx| {
+            let v = cx.new(|cx| AppSettings::new(live, system, cx));
+            window.focus(&v.read(cx).focus_handle().clone(), cx);
+            let me = window.window_handle();
+            cx.subscribe(&v, move |_, _: &AppSettingsEvent, cx| { let _ = me.update(cx, |_, w, _| w.remove_window()); }).detach();
+            v
+        });
+        match opened {
+            Ok(h) => cx.set_global(SettingsWindow(Some(h.into()))),
+            Err(e) => self.timeline.update(cx, |t, _| t.status(format!("Couldn't open Togeda Settings: {e}"))),
+        }
     }
     /// File › Project Settings…
     fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(doc) = self.doc.clone() else { return };
-        let v = cx.new(|cx| crate::panels::settings::SettingsSheet::new(doc, true, cx));
+        let v = cx.new(|cx| crate::panels::settings::SettingsSheet::new(doc.clone(), !doc.read(cx).read_only, cx));
         cx.subscribe_in(&v, window, |this, _, _: &crate::panels::settings::SettingsEvent, window, cx| this.close_sheet(window, cx)).detach();
         self.set_sheet(v.into(), cx);
         cx.notify();
@@ -393,7 +477,10 @@ impl Shell {
         if self.sheet.clone().is_some_and(|s| s.downcast::<ShortcutsSheet>().is_ok()) { return self.close_sheet(window, cx); }
         if self.export_cancel.is_some() { return; } // an export's status keeps the sheet
         let v = cx.new(ShortcutsSheet::new);
-        cx.subscribe_in(&v, window, |this, _, _: &ShortcutsEvent, window, cx| this.close_sheet(window, cx)).detach();
+        cx.subscribe_in(&v, window, |this, _, ev: &ShortcutsEvent, window, cx| match ev {
+            ShortcutsEvent::Close => this.close_sheet(window, cx),
+            ShortcutsEvent::Keys(k) => this.timeline.read(cx).keep_keys_with_account(*k),
+        }).detach();
         let f = v.read(cx).focus_handle().clone();
         window.focus(&f, cx);
         self.set_sheet(v.into(), cx);
@@ -416,6 +503,9 @@ impl Shell {
         }
         if let Some(s) = &self.sheet { w.layout.push(format!("sheet open: {}", super::trace_hooks::sheet_name(s))); }
         if self.audio.is_some() { w.layout.push("Audio menu open".into()); }
+        // What looks wrong, then each part of the window as "#id x,y wxh" (browser.ts layoutLines).
+        w.layout.extend(super::trace_hooks::problems(window));
+        w.layout.extend(super::trace_hooks::regions_text());
         w.state.insert("view".into(), view.into());
         if let Some(d) = &self.doc {
             let d = d.read(cx);
@@ -468,7 +558,12 @@ impl Shell {
         let has_sel = doc.read(cx).range.is_some();
         // To Share needs the app to have an encoder for it (the Mac's AVFoundation).
         let can_video = self.timeline.read(cx).live().is_some_and(|l| l.can_share_video());
-        let v = cx.new(|cx| crate::panels::export::ExportSheet::new(doc, false, has_sel, can_video, cx));
+        // A cut list's video needs the app to draw it from its own text.
+        let can_video = can_video && (editor_core::to_share::cut_of(&doc.read(cx).song).is_none()
+            || self.timeline.read(cx).live().is_some_and(|l| l.can("exportCutList")));
+        // The loop, while Loop Playback is on (the sheet's Loop range).
+        let looped = { let l = self.timeline.read(cx).looped; l.heard().then_some((l.s * project::PPQ, l.e * project::PPQ)) };
+        let v = cx.new(|cx| crate::panels::export::ExportSheet::new(doc, looped, has_sel, can_video, cx));
         cx.subscribe_in(&v, window, |this, _, ev: &crate::panels::export::ExportEvent, window, cx| match ev {
             crate::panels::export::ExportEvent::Cancel => this.close_sheet(window, cx),
             crate::panels::export::ExportEvent::Run(o) => this.export_originals(o.clone(), window, cx),
@@ -509,11 +604,17 @@ impl Shell {
                 if let (Some((_, _, d, _)), Some(l)) = (st.update(cx, |s, _| s.held.take()), this.timeline.read(cx).live()) { l.discard(crate::export_job::tokens(&d)); }
                 this.close_sheet(window, cx)
             }
-            StatusEvent::Reveal(t) => if let Some(l) = this.timeline.read(cx).live() { l.reveal(t, false) },
+            // A file the editor wrote itself (For the Editor's .mov) is named by its path; the rest by the app's token.
+            StatusEvent::Reveal(t) => match t.strip_prefix("file:") {
+                Some(path) => projects::reveal_file(std::path::Path::new(path)),
+                None => if let Some(l) = this.timeline.read(cx).live() { l.reveal(t, false) },
+            },
             StatusEvent::KeepClipped => if let Some((o, job, d, quick)) = st.update(cx, |s, _| s.held.take()) { this.export_finished(&o, &job, &d, quick, st.clone(), cx) },
             StatusEvent::TurnDown | StatusEvent::Float => if let Some((mut o, _, d, quick)) = st.update(cx, |s, _| s.held.take()) {
                 if let Some(l) = this.timeline.read(cx).live() { l.discard(crate::export_job::tokens(&d)); }
-                if *ev == StatusEvent::Float { o.format = crate::panels::export::Format::Float32; } else { o.gain_db = crate::export_job::turned_down(&o.gain_db, &d); }
+                // A video's turn-down was set when it was held (its loudness against the target).
+                if *ev == StatusEvent::Float { o.format = crate::panels::export::Format::Float32; }
+                else if o.kind != crate::panels::export::Kind::Video || d.files.iter().any(|f| f.overs > 0.0) { o.gain_db = crate::export_job::turned_down(&o.gain_db, &d); }
                 this.run_export(o, false, quick, window, cx);
             },
         }).detach();
@@ -527,15 +628,27 @@ impl Shell {
         if o.kind == crate::panels::export::Kind::Aaf && !measure { return self.run_aaf(o, status, live, cx); }
         let d = doc.read(cx);
         let song = d.song.clone();
-        let range = match o.range { Range::Selection => d.range.as_ref().map(|r| (r.s, r.e)), _ => None };
+        let looped = { let l = self.timeline.read(cx).looped; l.heard().then_some((l.s * project::PPQ, l.e * project::PPQ)) };
+        let range = match o.range {
+            Range::Selection => d.range.as_ref().map(|r| (r.s, r.e)),
+            Range::Loop => looped,
+            Range::Bars => o.span,
+            Range::Song => None,
+        };
         let job = o.job(d.name(), range);
-        // Export Video › To Share: the picture and options (the frames follow the same range).
+        // Export Video: To Share of the picture file (its frames follow the same range) or of a cut list, or the mix
+        // For the Editor (the .mov is written when it's kept, export_finished).
         let share = if o.kind == crate::panels::export::Kind::Video {
-            match editor_core::to_share::picture_of(&song) {
-                Ok(p) => Some((p, o.share(range))),
-                Err(e) => return status.update(cx, |s, cx| s.set(Status::Failed(e), cx)),
+            use crate::mix_render::Video;
+            match (editor_core::to_share::cut_of(&song), editor_core::to_share::picture_of(&song)) {
+                (Some(c), _) => Some(Video::Cut(c)),
+                (None, Ok(p)) if o.for_editor => Some(Video::Editor(p)),
+                (None, Ok(p)) => Some(Video::Share(p, o.share(range))),
+                (None, Err(e)) => return status.update(cx, |s, cx| s.set(Status::Failed(e), cx)),
             }
         } else { None };
+        self.editor_pic = match &share { Some(crate::mix_render::Video::Editor(p)) => Some(p.clone()), _ => None };
+        let editor = self.editor_pic.is_some();
         let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
         self.export_cancel = Some(cancel.clone());
         let printed = o.printed;
@@ -546,19 +659,20 @@ impl Shell {
             let progress = Rc::new(move |p| { let _ = st.update(&mut *tell.borrow_mut(), |s, cx| s.set(Status::Running(p), cx)); });
             let is_video = share.is_some();
             let done = match share {
-                Some(video) => crate::mix_render::render_share_in_app(live, song, job, printed, video, cancel, progress, cx).await,
+                Some(video) => crate::mix_render::render_video_in_app(live, song, job, printed, video, cancel, progress, cx).await,
                 None => crate::mix_render::render_in_app(live, song, job, printed, measure, cancel, progress, cx).await,
             };
             let _ = this.update(cx, |this, cx| {
                 this.export_cancel = None;
                 match done {
                     Ok(d) if measure => status.update(cx, |s, cx| s.set(Status::Measured(crate::export_job::loudness_rows(&d)), cx)),
-                    // A 16 or 24-bit file would clip: ask before keeping it (the files wait in Bounced Files). A video's
-                    // sound is AAC, so it has no such question.
-                    Ok(d) => match crate::export_job::clip_question(&d, kept_job.format).filter(|_| !is_video) {
+                    // A 16 or 24-bit file would clip: ask before keeping it (the files wait in Bounced Files). To Share's
+                    // sound is AAC, so it has no such question; For the Editor's PCM has, without 32-bit Float.
+                    // For the Editor's mix is 24-bit PCM even when 32-bit Float is picked (to_share::editor_body).
+                    Ok(d) => match crate::export_job::clip_question(&d, if editor && kept_job.format == editor_core::export::Format::Float32 { editor_core::export::Format::Int24 } else { kept_job.format }).filter(|_| !is_video || editor) {
                         Some((title, lines, note)) => status.update(cx, |s, cx| {
                             s.held = Some((o, kept_job, d, quick.clone()));
-                            s.set(Status::Clipped { title, lines, note: note.into(), float: true }, cx);
+                            s.set(Status::Clipped { title, lines, note: note.into(), float: !editor }, cx);
                         }),
                         None => this.export_finished(&o, &kept_job, &d, quick.clone(), status.clone(), cx),
                     },
@@ -575,6 +689,7 @@ impl Shell {
     fn export_finished(&mut self, o: &crate::panels::export::ExportOpts, job: &crate::export_job::Job, d: &crate::export_job::Done, quick: Vec<String>,
         status: Entity<crate::panels::export::ExportStatus>, cx: &mut Context<Self>) {
         use crate::panels::export::Status;
+        if o.kind == crate::panels::export::Kind::Video { return self.video_finished(o, job, d, quick, status, cx); }
         let mut line = crate::export_job::done_line(d, job.stems);
         if let (Some(doc), Some(live)) = (self.doc.clone(), self.timeline.read(cx).live()) {
             if let Some(folder) = crate::export_job::stems_folder(d).filter(|_| job.stems) {
@@ -611,6 +726,89 @@ impl Shell {
         let token = d.video.as_ref().map(|v| v.1.clone()).or_else(|| d.files.first().map(|f| f.token.clone()));
         status.update(cx, |s, cx| s.set(Status::Done { line, token }, cx));
     }
+    /// A video made: For the Editor's .mov written here (the picture copied as it is beside the mix the app made, which
+    /// goes after), then its loudness against the target, with Turn Down and Export Again when it's louder.
+    fn video_finished(&mut self, o: &crate::panels::export::ExportOpts, job: &crate::export_job::Job, d: &crate::export_job::Done, quick: Vec<String>,
+        status: Entity<crate::panels::export::ExportStatus>, cx: &mut Context<Self>) {
+        use crate::panels::export::Status;
+        let (Some(doc), Some(live)) = (self.doc.clone(), self.timeline.read(cx).live()) else { return };
+        let song = doc.read(cx).song.clone();
+        let editor = self.editor_pic.is_some();
+        // What the sheet says once the file is there.
+        let shown = {
+            let (o, job, d, quick, status) = (o.clone(), job.clone(), d.clone(), quick.clone(), status.clone());
+            move |name: String, size: f64, token: Option<String>, cx: &mut App| {
+                let mut rows: Vec<(&'static str, String)> = crate::export_job::loudness_rows(&d).into_iter().take(3).collect();
+                let mb = if size >= 1e9 { format!("{:.1} GB", size / 1e9) } else { format!("{} MB", (size / 1e6).round().max(1.0)) };
+                let secs = (d.frames / 48000.0).round() as i64;
+                rows.push(("Length", format!("{}:{:02}, {mb}", secs / 60, secs % 60)));
+                let (verdict, over) = match (o.target, d.lufs) {
+                    (Some(t), Some(l)) => { let (v, x) = crate::panels::export::loudness_verdict(l, t); (Some(v), x) }
+                    _ => (None, None),
+                };
+                status.update(cx, |s, cx| {
+                    if let Some(x) = over {
+                        // Turn Down and Export Again: the same video with the mix lowered by exactly that.
+                        let mut o = o.clone();
+                        let was = o.gain_db.iter().find(|g| g.0 == "mix").map_or(0.0, |g| g.1);
+                        o.gain_db.retain(|g| g.0 != "mix");
+                        o.gain_db.push(("mix".into(), ((was - x) * 10.0).round() / 10.0));
+                        s.held = Some((o, job.clone(), crate::export_job::Done { files: vec![], m4a: None, ..d.clone() }, quick.clone()));
+                    }
+                    s.set(Status::Video { line: format!("Saved {name} in Bounced Files."), rows, verdict, over, token }, cx);
+                });
+            }
+        };
+        if !editor {
+            let (name, token) = d.video.clone().map_or((String::new(), None), |(n, t)| (n, Some(t)));
+            return shown(name, d.video_size, token, cx);
+        }
+        // For the Editor: the original in the project folder's Picture, copied as it is, with the mix as PCM.
+        let Some(pic) = self.editor_pic.clone() else { return };
+        let src = doc.read(cx).edit.path.parent().map(|f| f.join("Picture").join(&pic.name));
+        let wav = crate::export_job::mix_path(d);
+        let tokens = crate::export_job::tokens(d);
+        let (Some(src), Some(wav)) = (src, wav) else { return status.update(cx, |s, cx| s.set(Status::Failed("The mix wasn't written.".into()), cx)) };
+        let name = editor_core::to_share::editor_name(&song, &job.project, &pic, &o.name);
+        let out = free_path(std::path::Path::new(&d.dir), &name);
+        let bits = if o.format == crate::panels::export::Format::Int16 { 16 } else { 24 };
+        let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        self.export_cancel = Some(cancel.clone());
+        status.update(cx, |s, cx| s.set(Status::Running(0.0), cx));
+        let prog = Arc::new(std::sync::Mutex::new(0.0f64));
+        let result: Arc<std::sync::Mutex<Option<Result<(), String>>>> = Arc::default();
+        {
+            let (prog, result, out, cancel) = (prog.clone(), result.clone(), out.clone(), cancel.clone());
+            std::thread::spawn(move || {
+                let r = editor_core::movwrite::probe(&src).map_err(|e| format!("Couldn't read {}: {e}", pic.name)).and_then(|m| match &m.problem {
+                    Some(p) => Err(p.clone()),
+                    None => editor_core::movwrite::write_mov(&src, &m, &wav, bits, &out, &mut |p| *prog.lock().unwrap() = p, &cancel),
+                });
+                *result.lock().unwrap() = Some(r);
+            });
+        }
+        cx.spawn(async move |this, cx| {
+            let r = loop {
+                cx.background_executor().timer(Duration::from_millis(150)).await;
+                if let Some(r) = result.lock().unwrap().take() { break r; }
+                let p = *prog.lock().unwrap();
+                let _ = status.update(cx, |s, cx| s.set(Status::Running(p), cx));
+            };
+            // The mix was only for the .mov: it goes either way.
+            live.discard(tokens);
+            let _ = this.update(cx, |this, cx| {
+                this.export_cancel = None;
+                match r {
+                    Ok(()) => {
+                        let size = out.metadata().map_or(0.0, |m| m.len() as f64);
+                        let file = out.file_name().map_or(name.clone(), |n| n.to_string_lossy().to_string());
+                        shown(file, size, Some(format!("file:{}", out.display())), cx);
+                    }
+                    Err(e) => status.update(cx, |s, cx| s.set(Status::Failed(if e.starts_with("cancel") { "Export canceled. Nothing was kept.".into() } else { format!("Couldn't make the video: {e}") }), cx)),
+                }
+            });
+        }).detach();
+    }
     /// The app's plug-in list into the Library (the browser's Plug-ins, the chain's picker), whenever it sends one.
     fn feed_plugins(timeline: Entity<Timeline>, lib: Entity<Library>, cx: &mut Context<Self>) {
         let (timeline, lib) = (timeline.downgrade(), lib.downgrade());
@@ -643,12 +841,19 @@ impl Shell {
             cx.subscribe(&v, move |_, _, ev: &crate::session_view::SessionEvent, cx| match ev {
                 crate::session_view::SessionEvent::Files { paths, track, scene } =>
                     tl.update(cx, |t, cx| t.drop_files(paths.clone(), track.clone(), scene.clone(), cx)),
+                // Its status words show in the window's status line, as the timeline's do.
+                crate::session_view::SessionEvent::Said(m) => tl.update(cx, |t, cx| { t.status(m.clone()); cx.notify(); }),
             }).detach();
+            let (weak, people) = (v.downgrade(), self.timeline.read(cx).crowd.people.clone());
+            v.update(cx, |v, cx| v.set_people(people, cx)); // others' slots and selections
+            self.timeline.update(cx, |t, _| t.crowd.session = Some(weak));
             self.session = Some(v);
         }
         let view = self.session.clone().unwrap();
         self.in_session = !self.in_session;
         crate::info::session(cx, self.in_session);
+        let on = self.in_session;
+        self.timeline.update(cx, |t, cx| { t.in_session = on; cx.notify(); }); // the toolbar hides Snap, Nudge and the loop
         let f = if self.in_session { view.read(cx).focus_handle().clone() } else { self.timeline.read(cx).focus.clone() };
         window.focus(&f, cx);
         cx.notify();
@@ -714,11 +919,28 @@ impl Shell {
     /// View › Show Comments, Notes, Version History, Undo History: the side panel on that tab.
     fn show_side(&mut self, tab: &str, cx: &mut Context<Self>) {
         if let Some((_, _, side)) = self.panels.clone() { side.update(cx, |s, cx| s.show(tab, cx)); }
+        self.set_side(Some(if matches!(tab, "versions" | "undo") { "versions" } else { "chat" }), cx);
+    }
+    /// The side panel open on Comments or History, or closed; the toolbar's buttons light to match.
+    fn set_side(&mut self, open: Option<&'static str>, cx: &mut Context<Self>) {
+        self.side_open = open;
+        crate::prefs::set("side", open.map_or(serde_json::Value::Null, |t| t.into()));
+        self.timeline.update(cx, |t, cx| { t.side_open = open; cx.notify(); });
+        cx.notify();
+    }
+    /// The toolbar's sidebar toggle.
+    fn set_browser(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.browser_open = on;
+        crate::prefs::set("browser", on.into());
+        self.timeline.update(cx, |t, cx| { t.browser_open = on; cx.notify(); });
+        cx.notify();
     }
 }
 
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // The feedback trace: this project is in front, and its parts are named where they are drawn.
+        super::trace_hooks::front(cx.entity().downgrade(), self.timeline.read(cx).want_playing);
         // A comparison that finishes while an export's status (its progress, Cancel or result) is up waits until it closes.
         let export_up = self.export_cancel.is_some() || self.sheet.clone().is_some_and(|s| s.downcast::<crate::panels::export::ExportStatus>().is_ok());
         let asked = if export_up { None } else { self.conform_ask.borrow_mut().take() };
@@ -734,7 +956,7 @@ impl Render for Shell {
             }
         };
         let Some((browser, devices, side)) = self.panels.clone() else {
-            return super::trace_hooks::capture(div().size_full().relative().flex().flex_col()
+            return super::trace_hooks::capture(super::trace_hooks::gate(div(), self.timeline.downgrade()).size_full().relative().flex().flex_col()
                 .key_context("Editor"))
                 .on_action(cx.listener(|this, _: &commands::ShowAudio, window, cx| this.toggle_audio(window, cx)))
                 .on_action(cx.listener(|this, _: &commands::SaveVersion, window, cx| {
@@ -743,9 +965,15 @@ impl Render for Shell {
             .on_action(cx.listener(|this, _: &commands::AppSettings, window, cx| this.open_app_settings(window, cx)))
             .on_action(cx.listener(|this, _: &commands::SendFeedback, window, cx| this.open_feedback(window, cx)))
             .on_action(cx.listener(|this, _: &commands::KeyboardShortcuts, window, cx| this.open_shortcuts(window, cx)))
-                .child(div().flex_1().min_h_0().child(self.timeline.clone())).child(self.info.clone())
+                .child(self.toolbar.clone())
+                .child(div().flex_1().min_h_0().relative()
+                    .child(super::trace_hooks::region("#timeline", theme::W_HEADER + 120.0, theme::H_RULER + 40.0)).child(self.timeline.clone()))
+                .child(self.info.clone())
                 .children(floating)
-                .children(self.sheet.clone().map(|v| div().absolute().inset_0().occlude().child(v)));
+                .children(self.sheet.clone().map(|v| self.sheet_layer(v, window, cx)))
+                .child(div().absolute().top_0().left_0().w_full().h(px(super::TOOLBAR_H)).child(super::trace_hooks::region("#toolbar", 0.0, 0.0)))
+                .child(div().absolute().bottom_0().left_0().w_full().h(theme::sp(6.)).child(super::trace_hooks::region("#info", 0.0, 0.0)))
+                .child(super::trace_hooks::senses());
         };
         // The timeline isn't drawn while the Session View shows: feed the mix its transport and meters from here.
         let main: gpui::AnyView = match (&self.session, self.in_session) {
@@ -773,7 +1001,7 @@ impl Render for Shell {
         let clip_view = self.clip_view.clone().filter(|v| { v.update(cx, |v, cx| v.set_clip(audio.clone(), cx)); audio.is_some() && show_clip });
         let detail_hidden = self.detail.as_ref().is_some_and(|b| b.read(cx).hidden());
         let detail_h = if expanded && show_clip && open.is_some() { (f32::from(window.viewport_size().height) - 280.).max(crate::panels::devices::HEIGHT) } else { crate::panels::devices::HEIGHT };
-        super::trace_hooks::capture(div()
+        super::trace_hooks::capture(super::trace_hooks::gate(div(), self.timeline.downgrade())
             .size_full()
             // The window's commands; the timeline answers Play, Undo and Redo itself while it has the keyboard.
             .key_context("Editor"))
@@ -801,6 +1029,9 @@ impl Render for Shell {
             .on_action(cx.listener(|this, _: &commands::NewCut, window, cx| this.open_import_video(window, cx)))
             .on_action(cx.listener(|this, _: &commands::CompareCuts, _, cx| this.timeline.update(cx, |t, cx| t.compare_cuts(None, cx))))
             .on_action(cx.listener(|this, _: &commands::PlayableCopy, window, cx| this.open_playable_copy(window, cx)))
+            .on_action(cx.listener(|this, _: &commands::VideoFromLink, window, cx| this.ask_video_link(window, cx)))
+            .on_action(cx.listener(|this, _: &commands::SharePicture, window, cx| this.ask_share_picture(window, cx)))
+            .on_action(cx.listener(|this, _: &commands::StopSharingPicture, window, cx| this.ask_stop_sharing_picture(window, cx)))
             .on_action(cx.listener(|this, _: &commands::SpotVideo, window, cx| this.ask_spot_video(window, cx)))
             .on_action(cx.listener(|this, _: &commands::PictureOffset, window, cx| this.ask_picture_offset(window, cx)))
             .on_action(cx.listener(|this, _: &commands::PictureTimecode, window, cx| this.ask_picture_timecode(window, cx)))
@@ -837,36 +1068,27 @@ impl Render for Shell {
             .on_action(cx.listener(|this, _: &commands::ShowNotes, _, cx| this.show_side("notes", cx)))
             .on_action(cx.listener(|this, _: &commands::ShowVersionHistory, _, cx| this.show_side("versions", cx)))
             .on_action(cx.listener(|this, _: &commands::ShowUndoHistory, _, cx| this.show_side("undo", cx)))
+            // File › Save Version…: History opens on Versions with its name field.
+            .on_action(cx.listener(|this, _: &commands::SaveVersion, window, cx| {
+                this.set_side(Some("versions"), cx);
+                if let Some((_, _, side)) = this.panels.clone() { side.update(cx, |s, cx| s.save_version(window, cx)); }
+            }))
             .on_action(cx.listener(|this, _: &commands::MeasureLoudness, window, cx| this.measure_loudness(window, cx)))
             .on_action(cx.listener(|this, _: &commands::ExpandClipView, _, cx| this.expand_clip_view(cx)))
             .on_action(cx.listener(|this, _: &commands::ShowDetailView, _, cx| this.toggle_detail(cx)))
+            .on_action(cx.listener(|this, _: &commands::ClipOrTrackView, _, cx| { if let Some(d) = &this.detail { d.update(cx, |d, cx| d.toggle_view(cx)); } cx.notify() }))
             .on_action(cx.listener(|this, _: &commands::ZoomToSelection, _, cx| this.zoom_to_clips(cx)))
             .relative()
             .flex()
             .flex_col()
             .bg(theme::c(theme::PAGE))
-            .child(div().flex_1().min_h_0().flex().child(
-                // The sidebar runs the window's height, as Finder's and Mail's: its top strip, level with the toolbar,
-                // holds the window buttons and moves the window.
-                div()
-                    .w(px(theme::W_BROWSER))
-                    .flex_none()
-                    .h_full()
-                    .flex()
-                    .flex_col()
-                    .child(
-                        div()
-                            .id("sidebar-top")
-                            .h(px(TOOLBAR_H))
-                            .flex_none()
-                            .bg(theme::c(theme::FILL_2))
-                            .border_b_1()
-                            .border_r_1()
-                            .border_color(theme::c(theme::EDGE))
-                            .map(|d| title_bar(d, &self.chrome_move)),
-                    )
-                    .child(div().flex_1().min_h_0().child(browser.cached(kept()))),
-            )
+            // The toolbar spans the window, as the old app's; under it the browser, the timeline and the side panel.
+            .child(self.toolbar.clone())
+            .child(div().flex_1().min_h_0().flex()
+            .when(self.browser_open, |d| d.child(
+                div().w(px(theme::W_BROWSER)).flex_none().h_full().border_r_1().border_color(theme::c(theme::EDGE))
+                    .child(super::trace_hooks::region("#browser", 0.0, 0.0)).child(browser.cached(kept())),
+            ))
             .child(
                 div()
                     .flex_1()
@@ -879,11 +1101,16 @@ impl Render for Shell {
                         let tl = self.timeline.clone();
                         crate::online::originals_bar(d, Rc::new(move |cx| tl.read(cx).live()), cx)
                     }))
+                    .children(update_bar(cx))
                     .children(self.safe_bar(cx))
                     .children(self.missing_bar(cx))
-                    .child(self.preview_guard(div().flex_1().min_h_0().relative().child(main), cx))
+                    .child(self.preview_guard(div().flex_1().min_h_0().relative()
+                        // At least the ruler and one track, and room for a clip beside the headers.
+                        .child(super::trace_hooks::region(if self.in_session { "#session" } else { "#timeline" }, theme::W_HEADER + 120.0, theme::H_RULER + 40.0))
+                        .child(main), cx))
                     .when(!detail_hidden, |d| d.child(
                         div().flex_none().h(px(detail_h)).flex().flex_col()
+                            .child(super::trace_hooks::region("#detail", 0.0, 0.0))
                             .children(self.detail.clone())
                             .child(div().flex_1().min_h_0().child(match (roll, clip_view) {
                                 _ if points_open && show_clip => div().size_full().children(self.point_view.clone()).into_any_element(),
@@ -895,11 +1122,17 @@ impl Render for Shell {
                             })),
                     )),
             )
-            .child(div().w(px(theme::W_SIDE)).flex_none().h_full().child(side.cached(kept()))))
+            .when(self.side_open.is_some(), |d| d.child(div().w(px(theme::W_SIDE)).flex_none().h_full().border_l_1().border_color(theme::c(theme::EDGE))
+                .child(super::trace_hooks::region("#side", 0.0, 0.0)).child(side.cached(kept())))))
             .child(self.info.clone())
             .children(floating)
-            .children(self.sheet.clone().map(|v| div().absolute().inset_0().occlude().child(v)))
+            .children(self.plugin_pop.clone().filter(|_| self.sheet.is_none())) // a sheet (Project Settings…) sits over it
+            .children(self.sheet.clone().map(|v| self.sheet_layer(v, window, cx)))
             .children(loading)
+            // The toolbar and the info bar, named where they are (a tab row may sit above the window's top).
+            .child(div().absolute().top_0().left_0().w_full().h(px(super::TOOLBAR_H)).child(super::trace_hooks::region("#toolbar", 0.0, 0.0)))
+            .child(div().absolute().bottom_0().left_0().w_full().h(theme::sp(6.)).child(super::trace_hooks::region("#info", 0.0, 0.0)))
+            .child(super::trace_hooks::senses())
     }
 }
 
@@ -921,5 +1154,85 @@ impl Shell {
                 cx.refresh_windows();
             }))
             .into_any_element())
+    }
+}
+
+/// A downloaded update waiting for Restart (native.rs sets it from Sparkle): the update bar shows while it's set.
+pub(crate) struct UpdateReady;
+impl gpui::Global for UpdateReady {}
+
+/// The update bar (old ui/UpdateBar.tsx, Leo 2026-10-27 "just new version is ready and reload"): one line and
+/// Restart once Sparkle has downloaded a new Togeda; nothing installs or restarts until Restart.
+fn update_bar(cx: &App) -> Option<gpui::AnyElement> {
+    cx.try_global::<UpdateReady>()?;
+    Some(div().id("update-bar").role(gpui::Role::Status).flex().flex_none().items_center().gap(theme::sp(2.5)).min_h(px(theme::H_BAR)).px(theme::sp(3.)).py(theme::sp(1.))
+        .bg(theme::c(theme::FILL_2)).border_b_1().border_color(theme::c(theme::EDGE))
+        .text_size(px(theme::T_SM)).text_color(theme::c(theme::FG))
+        .child(div().flex_1().min_w_0().child("New version is ready"))
+        .child(crate::kit::Push::new("update-restart", "Restart").small().tone(crate::kit::Tone::Main)
+            .on_click(|_, _, _cx| {
+                #[cfg(feature = "native")]
+                super::native::restart_for_update(_cx);
+            }))
+        .into_any_element())
+}
+
+/// `name` in `dir`, or "name 2.ext", "name 3.ext"... when it's taken (nothing in Bounced Files is replaced).
+fn free_path(dir: &std::path::Path, name: &str) -> std::path::PathBuf {
+    let (stem, ext) = name.rsplit_once('.').map_or((name, ""), |(s, e)| (s, e));
+    (1..).map(|n| dir.join(if n == 1 { name.to_string() } else if ext.is_empty() { format!("{stem} {n}") } else { format!("{stem} {n}.{ext}") }))
+        .find(|p| !p.exists()).unwrap()
+}
+
+#[cfg(feature = "shots")]
+impl Shell {
+    /// What the window shows now, as words a test or an agent can check without pixels (shots.rs `state`,
+    /// `expect:`): the view, what is open over it, the selection, the playhead and the info bar's words. Each key is
+    /// one thing a person would read off the screen; a new thing a step can change goes here.
+    /// What the detail area under the tracks shows, as `render` picks it.
+    fn detail_glance(&self, cx: &App) -> &'static str {
+        let Some(bar) = &self.detail else { return "" };
+        if bar.read(cx).hidden() { return "hidden"; }
+        if bar.read(cx).view() != editor_core::detail::View::Clip { return "track"; }
+        if self.point_view.as_ref().is_some_and(|p| p.read(cx).active(cx)) { return "points"; }
+        let Some(d) = &self.doc else { return "no clip" };
+        let (song, ids) = (&d.read(cx).song, d.read(cx).selected_clips.ids());
+        if roll::first_midi_clip(song, ids).is_some() { "piano roll" }
+        else if crate::panels::clip::first_audio_clip(song, ids).is_some() { "clip" }
+        else { "no clip" } // "Select a clip to see its details."
+    }
+
+    pub(super) fn glance(&self, cx: &App) -> Vec<(&'static str, String)> {
+        let tl = self.timeline.read(cx);
+        let yes = |b: bool| if b { "yes" } else { "no" }.to_string();
+        let mut g = vec![
+            ("view", if self.in_session { "session" } else { "arrangement" }.to_string()),
+            ("sheet", self.sheet.as_ref().map_or("", super::trace_hooks::sheet_name).to_string()),
+            ("menu", yes(tl.ctx_menu.is_some())),
+            ("audio_menu", yes(self.audio.is_some())),
+            ("plugin_picker", yes(self.panels.as_ref().is_some_and(|p| p.1.read(cx).pop_open()) && self.sheet.is_none())), // a sheet hides it
+            ("detail", self.detail_glance(cx).to_string()),
+            ("side", tl.side_open.unwrap_or("").to_string()),
+            ("browser", yes(tl.browser_open)),
+            ("playing", yes(tl.want_playing)),
+            ("playhead", format!("{:.2}", tl.view.playhead)),
+            ("zoom", format!("{:.1}", tl.view.ppb)),
+            ("info", cx.try_global::<crate::info::Info>().map_or(String::new(), |i| i.text().to_string())),
+        ];
+        if let Some(doc) = &self.doc {
+            let d = doc.read(cx);
+            let s = &d.song;
+            let track = |id: &str| project::edit::find_track(s, id).map_or(id.to_string(), |t| t.name.clone());
+            let clip = |id: &str| s.clips.iter().find(|c| c.id == id).map_or(id.to_string(), |c| c.name.clone());
+            g.push(("tracks", s.tracks.len().to_string()));
+            g.push(("clips", s.clips.len().to_string()));
+            g.push(("selected_track", d.selected_track.as_deref().map_or(String::new(), track)));
+            g.push(("selected_clips", d.selected_clips.len().to_string()));
+            g.push(("selected_clip_names", d.selected_clips.ids().iter().map(|i| clip(i)).collect::<Vec<_>>().join(", ")));
+            g.push(("range", d.range.as_ref().map_or(String::new(), |r| format!("{:.2}-{:.2} on {}", r.s / project::PPQ, r.e / project::PPQ, r.tracks.len()))));
+            g.push(("insert", d.insert.as_ref().map_or(String::new(), |i| format!("{:.2} on {}", i.tick / project::PPQ, track(&i.track)))));
+            g.push(("last_step", d.last_step.clone().unwrap_or_default()));
+        }
+        g
     }
 }

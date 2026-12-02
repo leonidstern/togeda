@@ -2,7 +2,7 @@
 //! Playhead, aliases and Save as MIDI File…, Track's Mute / Solo / Solo Safe / Find Track… / Move Up and Down, View's
 //! Standard Track Height, Transport's sections, Audio's Buffer Size ▸ and Rescan): each is one named Undo step and says
 //! what it did in the status line. The plans are in editor_core (menu_verbs, clipverbs, ranges); this file writes them.
-//! `menu_disabled` is what the bar greys now.
+//! What the bar greys now is timeline_canrun.rs's `menu_disabled`.
 use super::timeline_verbs::AskKind;
 use super::Timeline;
 use editor_core::{clipverbs as cv, menu_verbs as mv, ranges::Insert};
@@ -222,6 +222,18 @@ impl Timeline {
         }
         cx.notify();
     }
+    /// Engine Rate (Audio menu, Audio › Engine Rate; Leo 2026-12-02, Ableton's way): kept per Mac; the engine starts
+    /// again at it, and the project's snapshot, sounds and plug-ins follow.
+    pub(in crate::app) fn set_engine_rate(&mut self, rate: u32, cx: &mut Context<Self>) {
+        if !crate::audio::ENGINE_RATES.contains(&rate) { return; }
+        if self.live().is_some_and(|l| l.rate == rate) { return; }
+        crate::audio::save_rate(rate);
+        if let Some(d) = &self.doc { let _ = d.update(cx, |d, _| d.edit.flush()); }
+        let k = crate::audio::khz(rate as f64);
+        if self.shared.relink(self.data.clone()) { self.tell(format!("Engine rate {k}: starting the engine again")); }
+        else { self.tell(format!("Engine rate {k}: the engine starts at it")); }
+        cx.notify();
+    }
     /// Audio › Rescan Plug-ins.
     pub(super) fn rescan_menu(&mut self, cx: &mut Context<Self>) {
         match self.live() {
@@ -235,24 +247,6 @@ impl Timeline {
     pub(crate) fn jump_to_frame(&mut self, frame: f64, cx: &mut Context<Self>) {
         if let Some(l) = self.live() { let beat = l.beat_of_frame(frame); self.relocate(beat.max(0.0)); self.show(beat); }
         cx.notify();
-    }
-
-    // ---------- What the bar greys ----------
-
-    /// The commands that can't run now, for the bar (Edit's time verbs need a selected time, Clip's need clips...).
-    pub(crate) fn menu_disabled(&self, cx: &gpui::App) -> Vec<&'static str> {
-        let mut off = vec![];
-        let (range, clips, midi) = (self.range(cx).filter(|r| r.e > r.s), self.verb_clips(cx), self.midi_picks(cx));
-        let has_track = self.menu_track_id(cx).is_some();
-        if range.is_none() || self.clipboard.is_empty() { off.push("Paste and Fill"); }
-        if range.is_none() { off.extend(["Delete and Close Gap", "Insert Silence on These Tracks"]); }
-        if clips.len() < 2 { off.push("Close Gaps"); }
-        if clips.iter().all(|c| c.lane.is_some()) { off.extend(["Move Clip Start to Playhead", "Move Clip End to Playhead"]); }
-        if midi.is_empty() { off.extend(["Save as MIDI File…", "Duplicate as Alias"]); }
-        if midi.len() < 2 { off.push("Link as Aliases"); }
-        if !midi.iter().any(|c| c.alias.is_some()) { off.push("Unlink Alias"); }
-        if !has_track { off.extend(["Mute", "Solo", "Solo Safe", "Move Selected Tracks Up", "Move Selected Tracks Down"]); }
-        off
     }
 }
 

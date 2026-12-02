@@ -124,7 +124,8 @@ pub fn plan_move(tl: &Project, sel: &[String], grab: f64, raw_beats: f64, raw_tr
     let lo = rows.iter().map(|r| r.0 as isize).min().unwrap();
     let hi = rows.iter().map(|r| r.0 as isize).max().unwrap();
     let mut dt = raw_tracks.clamp(-lo, n - 1 - hi);
-    let fits = |dt: isize| rows.iter().all(|&(ti, midi)| tl.tracks[(ti as isize + dt) as usize].midi == midi);
+    // A group's or VCA's row holds no clips: a move passes over it only.
+    let fits = |dt: isize| rows.iter().all(|&(ti, midi)| { let t = &tl.tracks[(ti as isize + dt) as usize]; t.midi == midi && !t.group && !t.vca });
     while dt != 0 && !fits(dt) { dt -= dt.signum(); }
     (d, dt)
 }
@@ -283,6 +284,20 @@ pub fn ghosts(tl: &Project, d: &DragSpec, p: &Plan) -> Vec<(usize, f64, f64)> {
     out
 }
 
+/// Where the grabbed clip itself would land, for others to see (web main.tsx `setPresence({ drag })`): its track row,
+/// start and length in beats, and whether it only moves (its source stays as it is) rather than trims or stretches.
+/// None for drags that don't place the clip (fades, slips, repeats).
+pub fn grabbed(tl: &Project, d: &DragSpec, p: &Plan) -> Option<(usize, f64, f64, bool)> {
+    let (ti, c) = tl.tracks.iter().enumerate().find_map(|(ti, t)| t.clips.iter().find(|c| c.id == d.grab_id).map(|c| (ti, c)))?;
+    let (s, e) = (c.start_beats, c.start_beats + c.len_beats);
+    Some(match *p {
+        Plan::Move { dbeats, dtracks } => ((ti as isize + dtracks).max(0) as usize, s + dbeats, c.len_beats, true),
+        Plan::Roll { left: true, edge } | Plan::Trim { left: true, edge } | Plan::Stretch { left: true, edge } => (ti, edge, e - edge, false),
+        Plan::Roll { left: false, edge } | Plan::Trim { left: false, edge } | Plan::Stretch { left: false, edge } => (ti, s, edge - s, false),
+        _ => return None,
+    })
+}
+
 /// The selected clips: in the order they were picked (the first is the lead), with a set beside the list so asking
 /// "is this clip selected" never walks it (a drag asks for every clip on every pointer move). Views share `set()`.
 #[derive(Debug, Clone, Default)]
@@ -326,6 +341,10 @@ pub struct EditDoc {
     plugins: Arc<BTreeMap<String, Vec<u8>>>,
     /// Named and auto versions kept in the .togeda (versions.json), newest last; deleted ones are kept with `deleted`.
     pub versions: Vec<project::types::LocalVersion>,
+    /// The app's data folder, when this window records its peers there (`set_peer_record`).
+    peer_dir: Option<PathBuf>,
+    /// (doc, peer) pairs already written to the record.
+    peers_done: std::cell::RefCell<HashSet<(String, loro::PeerID)>>,
     pub dirty: bool,
     /// A save was handed to another thread (`save_job`) and the file may not hold it yet.
     pub behind: bool,
@@ -333,6 +352,48 @@ pub struct EditDoc {
     wrote: Arc<Mutex<Stamp>>,
     /// Counts this window's saves from the doc: a job made before one of them would write an older song over it.
     saves: Arc<AtomicU64>,
+    /// The project's first changes (those with nothing before them): a file that doesn't hold one is another project's.
+    roots: Vec<loro::ID>,
+    /// Set when the file at the path isn't this project's (or can't be read): nothing is written over it until it is.
+    held: Option<String>,
+    /// Ids this project had before `set_project_id` (Put Online, Open as New): the file may still carry one.
+    was: Vec<String>,
+}
+
+/// The file at a project's path holds another project (or nothing readable). Togeda leaves it as it is and stops
+/// saving there (web songMerge.ts `sameProject`, songFolder.ts `held`).
+#[derive(Debug)]
+pub struct NotThisProject(pub String);
+impl std::fmt::Display for NotThisProject { fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { f.write_str(&self.0) } }
+impl std::error::Error for NotThisProject {}
+
+/// The changes of `doc` with nothing before them.
+fn roots_of(doc: &loro::LoroDoc) -> Vec<loro::ID> {
+    let tips: Vec<loro::ID> = doc.oplog_frontiers().iter().collect();
+    let mut roots = vec![];
+    let _ = doc.travel_change_ancestors(&tips, &mut |c| { if c.deps.is_empty() { roots.push(c.id); } std::ops::ControlFlow::Continue(()) });
+    roots
+}
+
+/// The song file is this project: its history has the project's start. A doc with no history takes any file.
+pub fn same_project(roots: &[loro::ID], song: &[u8]) -> bool {
+    if roots.is_empty() { return true; }
+    let Ok(meta) = loro::LoroDoc::decode_import_blob_meta(song, false) else { return false };
+    roots.iter().any(|r| meta.partial_end_vv.get(&r.peer).is_some_and(|&n| n > r.counter))
+}
+
+/// The plug-in settings the project uses: those its tracks', returns' and Main's inserts point at. The file keeps
+/// only these (songFolder.ts writes `trackCopyNeeds(all).states`): older settings a plug-in window or surfing passed
+/// through stay in memory, so Undo still reaches them, and never grow the file.
+pub fn used_plugins(doc: &loro::LoroDoc, song: &project::Song, all: &BTreeMap<String, Vec<u8>>) -> BTreeMap<String, Vec<u8>> {
+    let used: HashSet<&str> = song.tracks.iter().chain(song.returns.iter()).chain(song.main.iter())
+        .flat_map(|t| t.fx.iter()).filter_map(|s| s.state_hash.as_deref()).collect();
+    // Everything the inserts name is kept; when some setting isn't among them, the whole song is read for the
+    // places the inserts don't cover (racks, Session View, project settings) before it is dropped.
+    if all.keys().all(|h| used.contains(h.as_str())) { return all.clone(); }
+    let mut elsewhere = std::collections::BTreeSet::new();
+    { use loro::ToJson; crate::share::hashes_under(&doc.get_deep_value().to_json_value(), &["sh"], &mut elsewhere); }
+    all.iter().filter(|(h, _)| used.contains(h.as_str()) || elsewhere.contains(h.as_str())).map(|(h, b)| (h.clone(), b.clone())).collect()
 }
 
 /// A file's modified time and size.
@@ -361,6 +422,26 @@ pub fn undo_line(redo: bool, u: &Undone) -> String {
     format!("{head}. Kept {what} by {who}.")
 }
 
+/// Why a save failed and what to do, in the person's words (the old window named the cause and the fix, never the raw
+/// error): a full disk, a folder that can't be written or has gone, an agent holding the file. Anything else keeps the
+/// error's own words.
+pub fn save_problem(e: &anyhow::Error) -> String {
+    use std::io::ErrorKind;
+    let io = e.chain().find_map(|c| c.downcast_ref::<std::io::Error>());
+    let text = format!("{e:#}");
+    let full = io.is_some_and(|io| io.kind() == ErrorKind::StorageFull || io.raw_os_error() == Some(28))
+        || text.contains("No space left") || text.to_lowercase().contains("quota");
+    if full { return "Not saved: the disk is full. Delete unused files in Project Audio, or free disk space".into(); }
+    if io.is_some_and(|io| io.kind() == ErrorKind::PermissionDenied || io.kind() == ErrorKind::ReadOnlyFilesystem || io.raw_os_error() == Some(30)) {
+        return "Not saved: Togeda can't write in the project's folder. Check its permissions in the Finder".into();
+    }
+    if io.is_some_and(|io| io.kind() == ErrorKind::NotFound) {
+        return "Not saved: the project's folder was moved or deleted. Open the project again from where it is now".into();
+    }
+    if text.contains("being written by an agent") { return "Not saved yet: an agent is writing this project. Togeda saves again with your next edit".into(); }
+    format!("Not saved: {text}")
+}
+
 /// A save to finish off the window's thread: `EditDoc::save_job` takes it (the small update since the last save),
 /// `run` builds the file and writes it. A newer job holds everything an older one did.
 pub struct SaveJob {
@@ -379,11 +460,12 @@ pub struct SaveJob {
 impl SaveJob {
     /// The song's version this save holds.
     pub fn version(&self) -> &loro::VersionVector { self.save.version() }
-    /// Writes the file. False when another writer (an agent) changed it since this window's last write, or this
+    /// Writes the file; a busy lock is the error `project::file::LockBusy` (nothing waits). False when another writer (an agent) changed it since this window's last write, or this
     /// window saved from the doc after the job was made (the file may hold newer edits than the job): the window
     /// then saves from the doc, which brings those edits in first.
     pub fn run(&self) -> Result<bool> {
-        let _lock = crate::lock::lock(&self.path)?;
+        // Never waits: this runs for the window, and an agent's run can hold the lock while it waits for the window.
+        let _lock = crate::lock::try_lock(&self.path)?;
         let mut wrote = self.wrote.lock().unwrap();
         if self.saves.load(Ordering::SeqCst) != self.seen || stamp(&self.path) != *wrote { return Ok(false); }
         let tmp = self.path.with_extension("togeda.tmp");
@@ -395,18 +477,61 @@ impl SaveJob {
 }
 
 impl EditDoc {
-    pub fn open(path: &Path, user: &str) -> Result<EditDoc> { Self::open_with(path, user, Env::real()) }
+    /// Opens a project for editing; the old window's working copy of it comes in first (`migrate::on_open`).
+    pub fn open(path: &Path, user: &str) -> Result<EditDoc> {
+        if let Some(line) = crate::migrate::on_open(path) { eprintln!("{line}"); }
+        Self::open_with(path, user, Env::real())
+    }
     pub fn open_with(path: &Path, user: &str, env: Env) -> Result<EditDoc> {
         let parts = project::read_parts(path)?;
         let ed = Editor::open(path, user, env)?;
+        let roots = roots_of(&ed.doc);
         let stem = path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
-        Ok(EditDoc { ed, path: path.to_path_buf(), name: parts.name.clone().unwrap_or(stem), project: parts.project, plugins: Arc::new(parts.plugins), versions: parts.versions, dirty: false, behind: false, wrote: Arc::new(Mutex::new(stamp(path))), saves: Arc::default() })
+        Ok(EditDoc { ed, path: path.to_path_buf(), name: parts.name.clone().unwrap_or(stem), project: parts.project, plugins: Arc::new(parts.plugins), versions: parts.versions, peer_dir: None, peers_done: Default::default(), dirty: false, behind: false, wrote: Arc::new(Mutex::new(stamp(path))), saves: Arc::default(), roots, held: None, was: vec![] })
     }
     pub fn song(&self) -> Rc<Song> { self.ed.song() }
+    /// Records this session's peers (the song's and the comments') as this computer's in `data_dir`'s doc store, now
+    /// and with every save (`share::record_own_peer`): later sessions and the relay count their edits as the person's.
+    /// A project with no record yet (opened before this existed) takes the peers its file holds as this computer's:
+    /// they were written here, before any collaborator's edits came in.
+    pub fn set_peer_record(&mut self, data_dir: PathBuf) {
+        if let Some(id) = &self.project && !data_dir.join("Docs").join(id).join("kv.json").exists() {
+            // Agents' runs (their commits carry "<agent>: <what>") aren't this computer's.
+            let agents: HashSet<u64> = project::edit::agent_edits::agent_edits(&self.ed.doc).iter().flat_map(|e| e.pieces.iter().map(|p| p.peer)).collect();
+            for p in sync::relay::peers_of(&self.ed.doc).into_iter().filter(|p| !agents.contains(p)) { let _ = crate::share::record_own_peer(&data_dir, id, p); }
+            if let Some(c) = &self.ed.comments { for p in sync::relay::peers_of(c) { let _ = crate::share::record_own_peer(&data_dir, &format!("{id}-comments"), p); } }
+        }
+        self.peer_dir = Some(data_dir);
+        self.record_peers();
+        self.ed.undo.own_peers = self.own_peer_set();
+    }
+    fn record_peers(&self) {
+        let (Some(dir), Some(id)) = (&self.peer_dir, &self.project) else { return };
+        let mut pairs = vec![(id.clone(), self.ed.doc.peer_id())];
+        if let Some(c) = &self.ed.comments { pairs.push((format!("{id}-comments"), c.peer_id())); }
+        for (doc, peer) in pairs {
+            if self.peers_done.borrow().contains(&(doc.clone(), peer)) { continue; }
+            if crate::share::record_own_peer(dir, &doc, peer).is_ok() { self.peers_done.borrow_mut().insert((doc, peer)); }
+        }
+    }
+    /// The agents' runs in the project (not this person's, earlier sessions on this computer included).
+    pub fn agent_edits(&self) -> Vec<project::edit::agent_edits::AgentEdit> {
+        project::edit::agent_edits::agent_edits_for(&self.ed.doc, &self.own_peer_set())
+    }
+    /// The peers that are this person's in the song: this computer's recorded ones and the current session's.
+    pub fn own_peer_set(&self) -> HashSet<loro::PeerID> {
+        let mut set = match (&self.peer_dir, &self.project) { (Some(d), Some(id)) => crate::share::own_peer_set(d, id), _ => HashSet::new() };
+        set.insert(self.ed.doc.peer_id());
+        set
+    }
     /// The project's id, when the file has one.
     pub fn project_id(&self) -> Option<&str> { self.project.as_deref() }
     /// Gives the file another project id (Stop Sharing: the project is local again under a new id). Saved with the next save.
-    pub fn set_project_id(&mut self, id: String) { self.project = Some(id); self.dirty = true; }
+    pub fn set_project_id(&mut self, id: String) {
+        if let Some(old) = self.project.take() && old != id { self.was.push(old); }
+        self.project = Some(id);
+        self.dirty = true;
+    }
     /// The plug-in settings the file keeps, by SHA-256.
     pub fn plugin_states(&self) -> &BTreeMap<String, Vec<u8>> { &self.plugins }
     /// Keeps more plug-in settings (Import Tracks brings the ones its plug-ins point at); those already here stay.
@@ -500,33 +625,88 @@ impl EditDoc {
     /// Imports what another writer (an agent's `togeda` run) saved into the file since: merges, never replaces.
     /// True when the song or the comments gained edits.
     pub fn bring_in(&mut self) -> Result<bool> {
-        let parts = project::read_parts(&self.path)?;
+        let parts = match project::read_parts(&self.path) {
+            Ok(p) => p,
+            Err(e) if self.path.exists() => {
+                let m = format!("{} can't be read ({e}), so Togeda left it as it is and stopped saving there", self.file_name());
+                self.held = Some(m.clone());
+                return Err(NotThisProject(m).into());
+            }
+            Err(e) => return Err(e),
+        };
         self.bring_in_parts(&parts)
     }
+    fn file_name(&self) -> String { self.path.file_name().map_or_else(String::new, |n| n.to_string_lossy().to_string()) }
+    /// Why nothing is written to the file: it is another project's (or unreadable). None when saving is fine.
+    pub fn held(&self) -> Option<&str> { self.held.as_deref() }
     /// The same for a file already read (the revision a waiting agent edit was judged by).
     pub fn bring_in_parts(&mut self, parts: &project::Parts) -> Result<bool> {
+        let other = match (&self.project, &parts.project) { (Some(a), Some(b)) => a != b && !self.was.contains(b), _ => false };
+        if other || !same_project(&self.roots, &parts.song) {
+            let name = parts.name.clone().unwrap_or_else(|| self.file_name());
+            let m = format!("{} is a different project (“{name}”), so Togeda left it as it is and stopped saving there", self.file_name());
+            self.held = Some(m.clone());
+            return Err(NotThisProject(m).into());
+        }
+        self.held = None;
         let before = (self.ed.doc.oplog_vv(), self.ed.comments.as_ref().map(|c| c.oplog_vv()));
         self.ed.doc.import(&parts.song).map_err(|e| anyhow::anyhow!("song.loro: {e}"))?;
-        if let (Some(c), Some(b)) = (&self.ed.comments, &parts.comments) { c.import(b).map_err(|e| anyhow::anyhow!("comments.loro: {e}"))?; }
+        let mut changed = self.take_comments(parts)?;
         let after = (self.ed.doc.oplog_vv(), self.ed.comments.as_ref().map(|c| c.oplog_vv()));
-        let changed = before != after;
+        changed |= before != after;
+        changed |= self.take_versions(parts);
         // The plug-in settings its new slots point at come along, so the next save keeps them.
         if parts.plugins.keys().any(|h| !self.plugins.contains_key(h)) { self.add_plugin_states(parts.plugins.clone()); }
         if changed { self.ed.remote_changed(); self.dirty = true; }
         Ok(changed)
     }
+    /// The file's comments into ours. A project with no comments doc yet (every new one) makes it from the file's,
+    /// so an agent's first comment isn't lost. True when a comments doc was made here.
+    pub(crate) fn take_comments(&mut self, parts: &project::Parts) -> Result<bool> {
+        let Some(b) = &parts.comments else { return Ok(false) };
+        match &self.ed.comments {
+            Some(c) => { c.import(b).map_err(|e| anyhow::anyhow!("comments.loro: {e}"))?; Ok(false) }
+            None => {
+                let c = loro::LoroDoc::new();
+                c.import(b).map_err(|e| anyhow::anyhow!("comments.loro: {e}"))?;
+                self.ed.comments = Some(c);
+                Ok(true)
+            }
+        }
+    }
+    /// The file's versions into ours (an agent's `togeda version`); the newer mark of a version wins. True when the list changed.
+    pub(crate) fn take_versions(&mut self, parts: &project::Parts) -> bool {
+        if parts.versions.is_empty() { return false; }
+        let key = |l: &[project::types::LocalVersion]| serde_json::to_string(l).unwrap_or_default();
+        let was = key(&self.versions);
+        self.versions = crate::versions::merge(std::mem::take(&mut self.versions), parts.versions.clone());
+        key(&self.versions) != was
+    }
 
     /// Writes the `.togeda` (the file next to it is replaced only once the new one is whole).
     pub fn save(&mut self) -> Result<()> {
         // One writer at a time (agents' `togeda` takes the same lock), and what an agent saved meanwhile comes in first.
-        let _lock = crate::lock::lock(&self.path)?;
+        let lock = crate::lock::lock(&self.path)?;
+        self.save_locked(lock)
+    }
+    /// The same save for the window's thread: never waits for the lock. Ok(false) when an agent holds it (nothing
+    /// was written, `dirty` stays: try again soon).
+    pub fn try_save(&mut self) -> Result<bool> {
+        match crate::lock::try_lock(&self.path) {
+            Ok(lock) => self.save_locked(lock).map(|()| true),
+            Err(e) if e.downcast_ref::<project::file::LockBusy>().is_some() => { self.dirty = true; Ok(false) }
+            Err(e) => Err(e),
+        }
+    }
+    fn save_locked(&mut self, _lock: project::file::FileLock) -> Result<()> {
         self.saves.fetch_add(1, Ordering::SeqCst); // under the lock: a job checks it there
         self.bring_in()?;
         let tmp = self.path.with_extension("togeda.tmp");
         let at = self.ed.now();
-        self.ed.save(&tmp, self.project.as_deref(), &self.name, at, (*self.plugins).clone(), self.versions.clone())?;
+        self.ed.save(&tmp, self.project.as_deref(), &self.name, at, used_plugins(&self.ed.doc, &self.song(), &self.plugins), self.versions.clone())?;
         std::fs::rename(&tmp, &self.path)?;
         *self.wrote.lock().unwrap() = stamp(&self.path);
+        self.record_peers();
         self.dirty = false;
         self.behind = false;
         Ok(())
@@ -534,10 +714,12 @@ impl EditDoc {
     /// The same save for another thread to finish (`SaveJob::run`), so an edit never waits for the disk. None when
     /// it can't be made beside the doc: save here then.
     pub fn save_job(&mut self) -> Option<SaveJob> {
+        if self.held.is_some() { return None; }
+        self.record_peers();
         let save = self.ed.save_behind()?;
         self.dirty = false;
         self.behind = true;
-        Some(SaveJob { save, path: self.path.clone(), project: self.project.clone(), name: self.name.clone(), at: self.ed.now(), plugins: self.plugins.clone(), versions: self.versions.clone(), wrote: self.wrote.clone(), saves: self.saves.clone(), seen: self.saves.load(Ordering::SeqCst) })
+        Some(SaveJob { save, path: self.path.clone(), project: self.project.clone(), name: self.name.clone(), at: self.ed.now(), plugins: Arc::new(used_plugins(&self.ed.doc, &self.song(), &self.plugins)), versions: self.versions.clone(), wrote: self.wrote.clone(), saves: self.saves.clone(), seen: self.saves.load(Ordering::SeqCst) })
     }
     /// A job ran: the file holds the doc when nothing was written since the job was taken.
     pub fn saved_behind(&mut self, job: &SaveJob) {
@@ -556,15 +738,26 @@ mod tests {
     use super::*;
     use project::{Clip, Track};
 
-    fn clip(id: &str, s: f64, l: f64) -> Clip { Clip { id: id.into(), name: id.into(), start_beats: s, len_beats: l, hash: None, notes: vec![], color: None, mute: false, lock: false, fades: None, gain: vec![] } }
+    fn clip(id: &str, s: f64, l: f64) -> Clip { Clip { id: id.into(), name: id.into(), start_beats: s, len_beats: l, hash: None, notes: vec![], vel: vec![], repeats: vec![], color: None, mute: false, lock: false, fades: None, gain: vec![] } }
     fn tl() -> Project {
         Project { name: "t".into(), bpm: 120.0, tracks: vec![
-            Track { id: "a".into(), name: "A".into(), color: 0, midi: false, lanes: vec![], comp: vec![], clips: vec![clip("a1", 0.0, 8.0), clip("a2", 8.0, 4.0)] },
-            Track { id: "b".into(), name: "B".into(), color: 0, midi: false, lanes: vec![], comp: vec![], clips: vec![clip("b1", 2.0, 4.0)] },
-            Track { id: "m".into(), name: "M".into(), color: 0, midi: true, lanes: vec![], comp: vec![], clips: vec![clip("m1", 0.0, 4.0)] },
+            Track { id: "a".into(), name: "A".into(), color: 0, midi: false, lanes: vec![], comp: vec![], clips: vec![clip("a1", 0.0, 8.0), clip("a2", 8.0, 4.0)], ..Default::default() },
+            Track { id: "b".into(), name: "B".into(), color: 0, midi: false, lanes: vec![], comp: vec![], clips: vec![clip("b1", 2.0, 4.0)], ..Default::default() },
+            Track { id: "m".into(), name: "M".into(), color: 0, midi: true, lanes: vec![], comp: vec![], clips: vec![clip("m1", 0.0, 4.0)], ..Default::default() },
         ] }
     }
 
+    #[test]
+    fn a_failed_save_names_the_cause_and_the_fix() {
+        let full = anyhow::Error::from(std::io::Error::from_raw_os_error(28)).context("writing");
+        assert!(save_problem(&full).contains("disk is full"));
+        let ro = anyhow::Error::from(std::io::Error::from(std::io::ErrorKind::PermissionDenied));
+        assert!(save_problem(&ro).contains("can't write in the project's folder"));
+        let gone = anyhow::Error::from(std::io::Error::from(std::io::ErrorKind::NotFound));
+        assert!(save_problem(&gone).contains("moved or deleted"));
+        assert!(save_problem(&anyhow::anyhow!("x.lock is being written by an agent; try again")).contains("an agent is writing"));
+        assert_eq!(save_problem(&anyhow::anyhow!("odd")), "Not saved: odd");
+    }
     #[test]
     fn hits_zones_and_tracks() {
         let t = tl();
@@ -715,6 +908,66 @@ mod tests {
     }
 
     #[test]
+    fn the_file_keeps_only_the_plug_in_settings_the_project_uses() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = crate::projects::create(dir.path(), Some("Settings")).unwrap();
+        let mut doc = EditDoc::open(&file, "u").unwrap();
+        let t = doc.song().tracks[0].id.clone();
+        let (a, b) = ("a".repeat(64), "b".repeat(64));
+        doc.ed.tx("Add Plug-in", |e| { e.add_fx(&t, &project::edit::fx::NewFx { key: "k".into(), plugin: "p".into(), name: "P".into(), vendor: "v".into(), format: "AU".into(), inst: false }, false) });
+        for h in [&a, &b] {
+            doc.add_plugin_states([(h.clone(), vec![1, 2, 3])]);
+            doc.ed.tx("Settings", |e| { e.set_fx_state(&t, "k", "p", Some(h), &serde_json::Value::Null, &Default::default()) });
+        }
+        doc.dirty = true;
+        doc.save().unwrap();
+        let kept: Vec<String> = project::read_parts(&file).unwrap().plugins.into_keys().collect();
+        assert_eq!(kept, vec![b.clone()], "only the setting in use is written");
+        assert_eq!(doc.plugin_states().len(), 2, "the older one stays in memory for Undo");
+    }
+
+    #[test]
+    fn another_projects_file_is_never_written_over() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = crate::projects::create(dir.path(), Some("Mine")).unwrap();
+        let other = crate::projects::create(dir.path(), Some("Other")).unwrap();
+        let mut doc = EditDoc::open(&file, "u").unwrap();
+        let tracks = doc.song().tracks.len();
+        std::fs::copy(&other, &file).unwrap(); // a different project's file lands on the path
+        let theirs = std::fs::read(&file).unwrap();
+        assert!(doc.bring_in().unwrap_err().downcast_ref::<NotThisProject>().is_some());
+        doc.dirty = true;
+        let e = doc.save().unwrap_err();
+        assert!(e.to_string().contains("a different project") && e.to_string().contains("stopped saving"), "{e}");
+        assert_eq!(std::fs::read(&file).unwrap(), theirs, "the file is left as it is");
+        assert!(doc.held().is_some() && doc.save_job().is_none());
+        assert_eq!(doc.song().tracks.len(), tracks, "nothing of it merged in");
+        // An unreadable file is held too.
+        std::fs::write(&file, b"not a zip").unwrap();
+        assert!(doc.save().is_err() && doc.held().is_some());
+        assert_eq!(std::fs::read(&file).unwrap(), b"not a zip");
+    }
+
+    #[test]
+    fn the_windows_save_never_waits_for_the_agents_lock() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = crate::projects::create(dir.path(), Some("Busy")).unwrap();
+        let mut doc = EditDoc::open(&file, "u").unwrap();
+        doc.ed.tx("Add Track", |e| { e.add_track("Bass", None, None); });
+        doc.dirty = true;
+        let job = doc.save_job().unwrap();
+        let agents = project::file::lock(&file, |_, _| "busy".into()).unwrap();
+        let t = std::time::Instant::now();
+        assert!(job.run().unwrap_err().downcast_ref::<project::file::LockBusy>().is_some());
+        doc.dirty = true;
+        assert!(!doc.try_save().unwrap(), "busy, nothing written");
+        assert!(doc.dirty && t.elapsed() < std::time::Duration::from_secs(2), "took {:?}", t.elapsed());
+        drop(agents);
+        assert!(doc.try_save().unwrap() && !doc.dirty);
+        assert_eq!(EditDoc::open(&file, "u2").unwrap().song().tracks.len(), doc.song().tracks.len());
+    }
+
+    #[test]
     fn grid_follows_zoom() {
         assert_eq!(grid_step(12.0), 1.0);
         assert_eq!(grid_step(200.0), 1.0 / 16.0);
@@ -762,15 +1015,19 @@ mod tests {
         let p = plan(&t, &d);
         assert_eq!(p, Plan::Move { dbeats: 2.0, dtracks: 0 });
         assert_eq!(ghosts(&t, &d, &p), vec![(0, 2.0, 8.0), (1, 4.0, 4.0)]);
+        assert_eq!(grabbed(&t, &d, &p), Some((0, 2.0, 8.0, true)), "others see the grabbed clip only");
         d.zone = Zone::EdgeL;
         d.raw_beats = 3.1;
         let p = plan(&t, &d);
         assert_eq!(p, Plan::Trim { left: true, edge: 3.0 });
         assert_eq!(ghosts(&t, &d, &p), vec![(0, 3.0, 5.0)]);
+        assert_eq!(grabbed(&t, &d, &p), Some((0, 3.0, 5.0, false)));
         d.zone = Zone::EdgeR;
         d.raw_beats = -3.0;
         let p = plan(&t, &d);
         assert_eq!(ghosts(&t, &d, &p), vec![(0, 0.0, 5.0)]);
+        assert_eq!(grabbed(&t, &d, &p), Some((0, 0.0, 5.0, false)));
+        assert_eq!(grabbed(&t, &d, &Plan::Slip { dbeats: 1.0 }), None);
     }
 
     #[test]
@@ -780,5 +1037,87 @@ mod tests {
         assert_eq!(plan_trim(4.0, 8.0, Zone::EdgeL, -50.0, Some(1.0)), 0.0);
         assert_eq!(plan_trim(4.0, 8.0, Zone::EdgeR, -2.2, Some(1.0)), 10.0);
         assert_eq!(plan_trim(4.0, 8.0, Zone::EdgeR, -50.0, None), 4.0 + MIN_LEN);
+    }
+
+    #[test]
+    fn an_agents_first_comment_and_version_come_in_and_survive_the_next_save() {
+        let root = tempfile::tempdir().unwrap();
+        let file = crate::projects::create(root.path(), Some("Night Drive")).unwrap();
+        let mut win = EditDoc::open(&file, "me").unwrap();
+        assert!(win.ed.comments.is_none(), "a new project has no comments doc");
+        // The agent's run: the same file, a comment and a version, saved.
+        let mut agent = EditDoc::open(&file, "agent").unwrap();
+        agent.ed.add_comment(&serde_json::json!({}), "Louder bass", &[], None).unwrap();
+        let v = crate::versions::new_version(&mut agent.ed, "named", Some("Agent mix".into()));
+        crate::versions::put_version(&mut agent, v);
+        agent.save().unwrap();
+        let parts = project::read_parts(&file).unwrap();
+        assert!(win.bring_in_parts(&parts).unwrap());
+        assert!(win.ed.comments.is_some());
+        assert!(win.versions.iter().any(|v| v.name.as_deref() == Some("Agent mix")));
+        // The window's next save keeps both.
+        win.dirty = true;
+        win.save().unwrap();
+        let saved = project::read_parts(&file).unwrap();
+        assert!(saved.comments.is_some_and(|b| { let d = loro::LoroDoc::new(); d.import(&b).unwrap(); format!("{:?}", d.get_deep_value()).contains("Louder bass") }));
+        assert!(saved.versions.iter().any(|v| v.name.as_deref() == Some("Agent mix")));
+    }
+
+    #[test]
+    fn a_window_records_its_peers_and_counts_earlier_sessions_as_the_persons() {
+        let root = tempfile::tempdir().unwrap();
+        let data = tempfile::tempdir().unwrap();
+        let file = crate::projects::create(root.path(), Some("Night Drive")).unwrap();
+        let id = EditDoc::open(&file, "me").unwrap().project_id().unwrap().to_string();
+        let mut first = EditDoc::open(&file, "me").unwrap();
+        first.set_peer_record(data.path().to_path_buf());
+        first.ed.tx("Add Track", |e| { e.add_track("Bass", None, None); });
+        first.save().unwrap();
+        let p1 = first.ed.doc.peer_id();
+        // An agent's run in the file (not recorded: it never opens through the window).
+        let mut agent = EditDoc::open(&file, "agent").unwrap();
+        agent.ed.doc.set_next_commit_message("Claude: mix Bass --volume -6");
+        let t = agent.song().tracks[0].id.clone();
+        agent.ed.doc.set_next_commit_message("Claude: mix Bass --volume -6");
+        agent.ed.set_track(&t, project::edit::TrackFields { volume_db: Some(-6.0), ..Default::default() });
+        agent.save().unwrap();
+        let ap = agent.ed.doc.peer_id();
+        // The next session of the window.
+        let mut second = EditDoc::open(&file, "me").unwrap();
+        second.set_peer_record(data.path().to_path_buf());
+        let own = second.own_peer_set();
+        assert!(own.contains(&p1) && own.contains(&second.ed.doc.peer_id()) && !own.contains(&ap), "{own:?}");
+        assert!(crate::share::own_peer_set(data.path(), &id).contains(&p1), "kv.json holds it");
+        // A computer with no record yet (opened before it existed) takes the file's peers, but not an agent's.
+        let fresh = tempfile::tempdir().unwrap();
+        let mut third = EditDoc::open(&file, "me").unwrap();
+        third.set_peer_record(fresh.path().to_path_buf());
+        let own = third.own_peer_set();
+        assert!(own.contains(&p1) && !own.contains(&ap), "{own:?}");
+        assert!(third.agent_edits().iter().any(|e| e.by == "Claude"), "the agent's run still shows as an agent's");
+    }
+
+    /// Groups and VCAs are rows of the timeline (no clips), each track names the groups it sits in, a move passes
+    /// over a group's row, and the engine's tracks stay the clip tracks then the groups and VCAs.
+    #[test]
+    fn groups_and_vcas_are_rows_with_their_members_under_them() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = crate::fixture::make_project(dir.path(), "Groups").unwrap().togeda;
+        let mut doc = EditDoc::open(&file, "u1").unwrap();
+        let ids: Vec<String> = doc.timeline().tracks.iter().map(|t| t.id.clone()).collect();
+        assert!(ids.len() >= 2);
+        let g = doc.ed.group_tracks(&ids[..2], "Band", true).unwrap();
+        let tl = doc.timeline();
+        assert_eq!(tl.tracks[0].id, g, "the group's row comes first, where its first member was");
+        assert!(tl.tracks[0].group && tl.tracks[0].closed && tl.tracks[0].clips.is_empty());
+        assert_eq!((tl.tracks[1].parents.clone(), tl.tracks[2].parents.clone()), (vec![g.clone()], vec![g.clone()]));
+        let song = doc.ed.song();
+        let engine = crate::session::snapshot_track_ids(&song, &tl);
+        assert_eq!(engine.iter().filter(|x| **x == g).count(), 1, "a group is one engine track");
+        assert_eq!(engine.last(), Some(&g), "after the tracks with clips");
+        // A clip of the second member dragged up two rows lands nowhere: the group's row takes no clips.
+        let c = tl.tracks[2].clips[0].id.clone();
+        assert_eq!(plan_move(&tl, &[c.clone()], 0.0, 0.0, -2, None).1, -1);
+        if let Ok(keep) = std::env::var("TOGEDA_KEEP_GROUPS") { doc.save().unwrap(); std::fs::copy(&file, keep).unwrap(); }
     }
 }

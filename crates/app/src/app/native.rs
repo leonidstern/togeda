@@ -27,18 +27,27 @@ enum Req {
     Key(String),
     /// A project from the Finder, File › Open…, Open Recent or the Dock.
     Open(PathBuf),
+    /// Open in Togeda from the listen view (togeda-bridge://open/p/<id>): the project here, else fetched first.
+    OpenOnline(String),
     /// The sign-in page came back (togeda-bridge://auth?code…): the engine trades the code for the session.
     SignInBack(String),
     /// Quit was chosen: the save question, then what's still running.
     Quit,
+    /// The Mac's memory is short (true: critical): tabs behind go to sleep.
+    Memory(bool),
     /// File › Close Window: the save question, then the window closes and Togeda keeps running.
     CloseWindow,
     /// The save question's answer, and what was waiting on it.
     Saved(mac::SaveAnswer, Then),
+    /// Sparkle downloaded an update: the editor's bar says so, with Restart.
+    UpdateReady,
+    /// The update bar's Restart: the save question, what's still running, then Sparkle installs and reopens Togeda.
+    Restart,
 }
 
 enum Then {
     Quit,
+    Restart,
     Open(PathBuf),
     CloseWindow,
 }
@@ -85,6 +94,14 @@ pub fn set_all_docs(docs: Vec<Entity<Doc>>, cx: &mut App) {
 
 /// Set once the person answered the save question for a project that's closing, so Quit doesn't ask again.
 static ANSWERED: AtomicBool = AtomicBool::new(false);
+/// Set once Restart handed the update to Sparkle: the quit it asks for goes ahead without another question.
+static INSTALLING: AtomicBool = AtomicBool::new(false);
+
+/// The update bar's Restart (old ui/UpdateBar.tsx): unsaved changes and what's running are asked about first, as Quit
+/// does; Togeda never restarts by itself.
+pub fn restart_for_update(cx: &mut App) {
+    if let Some(s) = cx.try_global::<Sender>() { let _ = s.0.send(Req::Restart); }
+}
 
 /// The editor's keys a plug-in's window gives back (native/plugin_host/Keys.h's words), as Logic and Live do: transport,
 /// Undo, Save, Split (Cmd+E, and B in the Pro Tools set: commands.rs) and the app's own commands. Arrows, Tab, Esc, Delete and Cut/Copy/Paste/Select All stay the
@@ -219,8 +236,15 @@ pub fn in_app(native: &Native, cx: &mut App) {
     if let Some(dir) = std::env::var_os("HOME").map(|h| Path::new(&h).join("Library/Application Support/DAW Bridge")) {
         mac::start_watchdog(&dir, 4.0);
     }
+    let tx = native.tx.clone();
+    mac::on_memory_pressure(move |critical| { let _ = tx.send(Req::Memory(critical)); });
     // Quit: unsaved changes first (Apple's save question), then what's still running and files still uploading.
     let tx = native.tx.clone();
+    // An update Sparkle downloaded waits for the update bar's Restart (Swift Updates.swift).
+    let up = native.tx.clone();
+    mac::on_update_ready(move |_version| {
+        let _ = up.send(Req::UpdateReady);
+    });
     mac::on_should_quit(move || {
         if tx.send(Req::Quit).is_err() {
             mac::reply_quit(true);
@@ -269,12 +293,21 @@ fn handle(r: Req, tx: &Tx, engine: &Arc<Mutex<Option<togeda_engine::Engine>>>, c
             if !cx.windows().is_empty() { close_then(Then::CloseWindow, tx, engine, cx); }
         }
         // Only the engine holds the verifier the code needs (SignIn.h); the window's connection hands the link on.
+        Req::OpenOnline(id) => super::tabs::open_online(cx, id),
         Req::SignInBack(url) => {
             match cx.try_global::<crate::panels::share::SignInLink>() {
                 Some(f) => (f.0)(url),
                 None => eprintln!("sign-in link received before the window was ready"),
             }
         }
+        Req::Memory(critical) => super::tabs::memory_pressure(cx, critical),
+        Req::UpdateReady => {
+            cx.set_global(super::shell::UpdateReady);
+            cx.refresh_windows();
+        }
+        Req::Restart => close_then(Then::Restart, tx, engine, cx),
+        // Sparkle quits Togeda to install the update the person chose to restart for: already asked.
+        Req::Quit if INSTALLING.load(Ordering::Relaxed) => mac::reply_quit(true),
         Req::Quit => {
             if ANSWERED.load(Ordering::Relaxed) {
                 finish(Then::Quit, engine, cx);
@@ -290,7 +323,7 @@ fn handle(r: Req, tx: &Tx, engine: &Arc<Mutex<Option<togeda_engine::Engine>>>, c
                     Ok(()) => finish(then, engine, cx),
                     Err(e) => {
                         let name = project_name(cx);
-                        mac::confirm(&format!("“{name}” couldn’t be saved."), &e.to_string(), "OK", "Cancel", |_| {});
+                        mac::confirm(&format!("“{name}” couldn’t be saved."), &editor_core::edit::save_problem(&e), "OK", "Cancel", |_| {});
                         if matches!(then, Then::Quit) {
                             mac::reply_quit(false);
                         }
@@ -351,6 +384,16 @@ fn finish(then: Then, engine: &Arc<Mutex<Option<togeda_engine::Engine>>>, cx: &m
                 mac::reply_quit(go)
             });
         }
+        Then::Restart => {
+            let uploads = engine.lock().unwrap().as_ref().map_or(0, |e| e.uploads_pending());
+            let busy = super::tabs::running(cx);
+            mac::confirm_stopping(&busy, uploads, "Restart to update Togeda?", "Restart", |go| {
+                if go {
+                    INSTALLING.store(true, Ordering::Relaxed);
+                    if !mac::install_update() { INSTALLING.store(false, Ordering::Relaxed); }
+                }
+            });
+        }
         // The window goes; the project stays the one Window › Togeda opens again.
         Then::CloseWindow => {
             let path = cx.try_global::<OpenProject>().and_then(|o| o.path.clone());
@@ -406,9 +449,10 @@ pub fn open_urls(native: &Native) -> impl FnMut(Vec<String>) + 'static {
                     mac::note_recent(&path);
                     let _ = tx.send(Req::Open(path));
                 }
-                // Opening another project goes to the editor's session once it has the Projects list; until then
-                // it's noted.
-                Link::Project(id) => println!("open project {id}"),
+                // A project by id: its folder here, else the online project fetched into a new one (tabs.rs).
+                Link::Project(id) => {
+                    let _ = tx.send(Req::OpenOnline(id));
+                }
                 Link::SignIn(url) => {
                     let _ = tx.send(Req::SignInBack(url));
                 }
@@ -437,6 +481,19 @@ pub fn opened(path: &Path, cx: &mut App) {
 /// last project the person had open, when it's still there.
 pub fn last_project() -> Option<String> {
     mac::recent().into_iter().find(|p| p.exists()).map(|p| p.to_string_lossy().into_owned())
+}
+
+/// Nothing open last (a first launch, or Open Recent cleared): the newest project this Mac keeps (not in Trash), as the
+/// old window did, else a new local Demo Song in ~/Music/Togeda (editor_core::demo).
+pub fn first_project() -> Option<String> {
+    let marks = editor_core::projects::Marks::load();
+    if let Some(p) = crate::panels::state::Library::scan_all().into_iter().find(|p| !marks.in_trash(&p.file)) {
+        return Some(p.file.to_string_lossy().into_owned());
+    }
+    match editor_core::demo::create(&crate::panels::state::Library::projects_root()) {
+        Ok(f) => Some(f.to_string_lossy().into_owned()),
+        Err(e) => { eprintln!("Couldn't make the Demo Song: {e}"); None }
+    }
 }
 
 /// Where the window was, per screen setup (`mac::window_place_name`), kept in the editor's data folder.

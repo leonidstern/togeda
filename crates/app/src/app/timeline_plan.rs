@@ -42,6 +42,13 @@ impl PlanState {
     /// A point or a bar selection is being dragged.
     pub(super) fn drag_or_sel(&self) -> bool { self.drag.is_some() || self.selecting.is_some() }
 }
+impl super::Timeline {
+    /// Esc while dragging a point or selecting bars: the point stays, the bars being selected go.
+    pub(super) fn plan_cancel(&mut self) {
+        if self.plan.selecting.take().is_some() { self.plan.sel = None; }
+        self.plan.drag = None;
+    }
+}
 impl Default for PlanState {
     fn default() -> Self { PlanState { choice: crate::prefs::get_bool("planRow"), on: false, tempo_h: 0.0, drag: None, selecting: None, sel: None, hover: None, heard_base: Default::default(), ticking: false } }
 }
