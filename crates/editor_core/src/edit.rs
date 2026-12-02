@@ -342,6 +342,8 @@ pub struct EditDoc {
     roots: Vec<loro::ID>,
     /// Set when the file at the path isn't this project's (or can't be read): nothing is written over it until it is.
     held: Option<String>,
+    /// Ids this project had before `set_project_id` (Put Online, Open as New): the file may still carry one.
+    was: Vec<String>,
 }
 
 /// The file at a project's path holds another project (or nothing readable). Togeda leaves it as it is and stops
@@ -442,7 +444,7 @@ impl EditDoc {
         let ed = Editor::open(path, user, env)?;
         let roots = roots_of(&ed.doc);
         let stem = path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
-        Ok(EditDoc { ed, path: path.to_path_buf(), name: parts.name.clone().unwrap_or(stem), project: parts.project, plugins: Arc::new(parts.plugins), versions: parts.versions, peer_dir: None, peers_done: Default::default(), dirty: false, behind: false, wrote: Arc::new(Mutex::new(stamp(path))), saves: Arc::default(), roots, held: None })
+        Ok(EditDoc { ed, path: path.to_path_buf(), name: parts.name.clone().unwrap_or(stem), project: parts.project, plugins: Arc::new(parts.plugins), versions: parts.versions, peer_dir: None, peers_done: Default::default(), dirty: false, behind: false, wrote: Arc::new(Mutex::new(stamp(path))), saves: Arc::default(), roots, held: None, was: vec![] })
     }
     pub fn song(&self) -> Rc<Song> { self.ed.song() }
     /// Records this session's peers (the song's and the comments') as this computer's in `data_dir`'s doc store, now
@@ -482,7 +484,11 @@ impl EditDoc {
     /// The project's id, when the file has one.
     pub fn project_id(&self) -> Option<&str> { self.project.as_deref() }
     /// Gives the file another project id (Stop Sharing: the project is local again under a new id). Saved with the next save.
-    pub fn set_project_id(&mut self, id: String) { self.project = Some(id); self.dirty = true; }
+    pub fn set_project_id(&mut self, id: String) {
+        if let Some(old) = self.project.take() && old != id { self.was.push(old); }
+        self.project = Some(id);
+        self.dirty = true;
+    }
     /// The plug-in settings the file keeps, by SHA-256.
     pub fn plugin_states(&self) -> &BTreeMap<String, Vec<u8>> { &self.plugins }
     /// Keeps more plug-in settings (Import Tracks brings the ones its plug-ins point at); those already here stay.
@@ -592,7 +598,7 @@ impl EditDoc {
     pub fn held(&self) -> Option<&str> { self.held.as_deref() }
     /// The same for a file already read (the revision a waiting agent edit was judged by).
     pub fn bring_in_parts(&mut self, parts: &project::Parts) -> Result<bool> {
-        let other = match (&self.project, &parts.project) { (Some(a), Some(b)) => a != b, _ => false };
+        let other = match (&self.project, &parts.project) { (Some(a), Some(b)) => a != b && !self.was.contains(b), _ => false };
         if other || !same_project(&self.roots, &parts.song) {
             let name = parts.name.clone().unwrap_or_else(|| self.file_name());
             let m = format!("{} is a different project (“{name}”), so Togeda left it as it is and stopped saving there", self.file_name());
