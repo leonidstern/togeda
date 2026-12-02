@@ -154,6 +154,16 @@ pub fn plugin_rows(plugins: &[applink::msg::PluginDesc], presets: &[editor_core:
     v
 }
 
+/// The person's saved presets of single plug-ins that `q` finds: the search lists them, the plug-in list keeps them
+/// inside each plug-in's row (Mine).
+fn single_presets(q: &str) -> Vec<Item> {
+    editor_core::presets::Store::load().entries.iter().filter(|e| !e.is_rack() && matches(&e.name, q)).map(|e| {
+        let mut it = item(format!("pr:{}", e.id), &e.name, What::Preset(e.id.clone()));
+        it.right = Some("Preset".into());
+        it
+    }).collect()
+}
+
 fn item(key: impl Into<String>, title: impl Into<String>, what: What) -> Item {
     Item { key: key.into(), group: None, title: title.into(), sub: None, right: None, color: None, indent: 0, dim: false, what }
 }
@@ -541,6 +551,7 @@ impl BrowserPanel {
                 .into_iter()
                 .filter(|i| i.what != What::Header && matches(&i.title, &self.query))
                 .map(|mut i| { i.indent = 0; i })
+                .chain(if s == Section::Plugins { single_presets(&self.query) } else { vec![] })
                 .collect();
             if !found.is_empty() {
                 v.push(header(format!("r:{}", s.name()), s.name(), found.len()));
@@ -683,9 +694,17 @@ impl BrowserPanel {
     // ---------- Filters ----------
 
     /// A filter's menu: Any, then each choice with how many plug-ins it would show; the pick is checked.
+    /// The plug-ins the filters choose among: the open collection's, else every one the app found.
+    fn filterable(&self, cx: &App) -> Vec<applink::msg::PluginDesc> {
+        let all = &self.lib.read(cx).plugins;
+        match self.coll {
+            Some(i) => all.iter().filter(|p| self.colls.has(&p.vendor, &p.name, i)).cloned().collect(),
+            None => all.clone(),
+        }
+    }
     fn filter_menu_items(&self, w: Which, cx: &mut Context<Self>) -> Vec<crate::kit::menu::MenuItem> {
         use crate::kit::menu::MenuItem;
-        let plugins = self.lib.read(cx).plugins.clone();
+        let plugins = self.filterable(cx);
         let now = self.filters.shown(w);
         let me = cx.entity().downgrade();
         let pick = move |v: Option<String>| { let me = me.clone(); move |_: &mut Window, cx: &mut App| { me.update(cx, |b, cx| { b.filters.set(w, v.as_deref()); b.menu = None; b.selected = None; cx.notify(); }).ok(); } };
@@ -707,7 +726,7 @@ impl BrowserPanel {
     }
     /// The filter rows under the search: one per filter with choices (Category only when the plug-ins have some).
     fn filter_rows(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
-        let plugins = self.lib.read(cx).plugins.clone();
+        let plugins = self.filterable(cx);
         let rows: Vec<(Which, Option<String>)> = pf::WHICH.iter().copied()
             .filter(|&w| self.filters.shown(w).is_some() || !self.filters.options(&plugins, w).is_empty())
             .map(|w| (w, self.filters.shown(w))).collect();
@@ -1266,6 +1285,15 @@ mod tests {
         view.update(cx, |b, _| b.filters.set(Which::Category, Some("EQ")));
         assert_eq!(plugins(cx), vec!["Pro-Q 4"]);
         view.update(cx, |b, _| b.filters = Filters::default());
+        let kinds = view.update(cx, |b, cx| {
+            b.colls = Default::default();
+            b.colls.toggle("Maker", "Pro-Q 4", Some(0));
+            b.coll = Some(0);
+            let kinds = b.filters.options(&b.filterable(cx), Which::Kind);
+            b.coll = None;
+            kinds
+        });
+        assert_eq!(kinds, vec![("Audio Effects".to_string(), 1)], "in a collection the filters count only its plug-ins");
         view.update(cx, |b, cx| {
             b.files.insert("q".into(), std::rc::Rc::new(vec![pf::PresetFile { name: "Vocal Air".into(), folder: "Mix".into(), path: "/x".into() }]));
             b.open_inside("q", cx);
