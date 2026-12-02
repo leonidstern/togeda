@@ -1012,7 +1012,7 @@ Click a pad to pick it. It shows beside the grid with its own **M** and **S**,
 its **Level** knob (−30 to +12 dB, double-click for 0 dB) and **Listen**.
 Mute and Solo work like a track's: they're saved in the project, so everyone
 hears them, and a muted pad's notes don't play in exports either. Each change
-is one Undo step. A kit made from tracks has **Update Kit** under the grid, and
+is one Undo step. A kit made from tracks has **Update Kit** under the picked pad, and
 **Plug-in Window** still opens AUSampler itself.
 
 ### Sounds to try

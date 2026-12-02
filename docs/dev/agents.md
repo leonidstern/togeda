@@ -389,8 +389,10 @@ app: an edit 1.3-2.1 s → 0.2-0.4 s, a read 1.0-1.3 s → 0.07 s (0.3 s with
 unsaved edits). `fx show` keeps each plug-in's value texts by its plug-in,
 settings and values (~/.togeda/cache/fx-texts): Omnisphere 1.9 s → 0.2 s the
 second time. Under `serve`, printed chains stay loaded between bounces: one
-chain id per track, each plug-in's key carries a hash of its settings and
-values (an unchanged plug-in stays loaded, a changed one loads afresh), a new
+chain id per track, each plug-in's key names only the plug-in, and one whose
+settings or values changed takes them in place (`setState`, so a new Omnisphere
+patch or knob doesn't make Omnisphere again; one with no saved state loads
+afresh), a new
 epoch per print so plug-ins start clean. Kept plug-ins may hold a quarter of
 the Mac's memory, at most 16 GB (`TOGEDA_KEEP_PLUGINS_MB`, 0 keeps none);
 after each bounce the least recently used chains go until the host fits (11
@@ -801,7 +803,8 @@ then "test it after if we should keep it all"):
 **More of the app headless** (Leo 2026-11-28, "do recs, 9, 10"): `send`
 (returns' sends, Model.setSend), `section … duplicate|move|copy|delete`
 (Model.copySongRange / deleteSongRange, as the Sections list; a section ends
-at the next one, the last at the project's end on a whole bar), `fx …
+at the next one, the last at the project's end on a whole bar; `section … rename|remove|at` change only the
+marker, Model.setMarker / deleteMarker, the music stays), `fx …
 presets|preset` (the headless plug-in host's `presets` and `loadPreset`; the
 settings and every parameter value saved as Load Preset does), `export
 --m4a` (afconvert, the Mac's AAC encoder, 256 kbps) and `--dawproject`

@@ -5,7 +5,7 @@ import { block, parseOut } from "../../../native/tests/ws.mjs";
 
 const RATE = 48000, RENDER_BLOCK = 4096;
 
-/** job: { id, name, trackName, project, projectName, slots, input, output, frames, at, bpm, sigNum, sigDen, keep?, epoch? }
+/** job: { id, name, trackName, project, projectName, slots, input, output, frames, at, bpm, sigNum, sigDen, keep?, epoch?, restate? }
  *  keep: the chain stays loaded for the next print (serve, headless speed rec 4); each print is a new epoch, so the
  *  plug-ins start clean (Chain flushes them on a new epoch). */
 export async function printChain(ws, j) {
@@ -13,16 +13,18 @@ export async function printChain(ws, j) {
   // plug-ins' new settings ("setState"), so Omnisphere isn't made again for every print; it stays open after.
   let chain = j.swap?.get(j.id);
   if (chain) {
-    for (const sl of j.slots) {
-      if (!sl.state) continue;
-      ws.send({ t: "setState", track: j.id, key: sl.key, data: sl.state });
-      const r = await ws.next((x) => (x.t === "stateSet" && x.track === j.id && x.key === sl.key) || (x.t === "error" && x.track === j.id), false, 60_000);
-      if (r.t === "error" || !r.ok) throw new Error(`${j.name}: ${sl.plugin} didn't take its settings${r.message ? ` (${r.message})` : ""}`);
-      chain = { ...chain, latency: r.latency ?? chain.latency };
-    }
+    for (const sl of j.slots) if (sl.state) chain = { ...chain, latency: (await setState(ws, j, sl.key, sl.state)) ?? chain.latency };
   } else chain = await openChain(ws, j);
+  // A kept chain (serve): plug-ins whose settings changed since its last print take them in place, no new copy.
+  for (const sl of j.restate ?? []) chain = { ...chain, latency: (await setState(ws, j, sl.key, sl.state, sl.params)) ?? chain.latency };
   if (j.swap) j.swap.set(j.id, chain);
   return streamThrough(ws, j, chain);
+}
+async function setState(ws, j, key, data, params) {
+  ws.send({ t: "setState", track: j.id, key, data, ...(params ? { params } : {}) });
+  const r = await ws.next((x) => (x.t === "stateSet" && x.track === j.id && x.key === key) || (x.t === "error" && x.track === j.id), false, 60_000);
+  if (r.t === "error" || !r.ok) throw new Error(`${j.name}: ${j.slots.find((x) => x.key === key)?.plugin ?? key} didn't take its settings${r.message ? ` (${r.message})` : ""}`);
+  return r.latency;
 }
 async function openChain(ws, j) {
   ws.send({ t: "chain", track: j.id, trackName: j.trackName, project: j.project, projectName: j.projectName, rate: RATE, slots: j.slots });

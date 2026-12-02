@@ -213,7 +213,10 @@ impl DevicePanel {
                 .flex_none().underline().text_color(theme::c(theme::WARNING)).child("Reload")
                 .on_click(cx.listener(move |p, _, _, cx| { cx.stop_propagation(); p.reload(&t2, &k2, cx) })))));
         // The body: gear's controls, a kit's pads, Configure, or the picture and the knobs.
-        let mut body = div().id(SharedString::from(format!("fx-body-{}", s.key))).flex().flex_col().flex_1().min_w_0().px(theme::sp(1.5)).py(theme::sp(1.5)).overflow_y_scroll()
+        let mut body = div().id(SharedString::from(format!("fx-body-{}", s.key))).flex().flex_col().flex_1().min_w_0().px(theme::sp(1.5)).py(theme::sp(1.5))
+            // No card scrolls (Leo 2026-12-02): knobs, picture and pads are sized to fit; only Configure's list of every
+            // parameter can be longer than the card.
+            .map(|d| if configuring { d.overflow_y_scroll() } else { d.overflow_hidden() })
             .when(s.bypass, |d| d.opacity(0.55));
         if configuring {
             body = body.child(self.configure_body(t, s, &look, cx));
