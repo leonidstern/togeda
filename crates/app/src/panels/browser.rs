@@ -68,9 +68,63 @@ pub enum What {
     /// A jam or take: its clips, picked on a click.
     Clips(Vec<String>),
     Plugin(String),
+    /// A saved rack or plug-in preset (editor_core::presets), by id.
+    Preset(String),
+    /// A line that only says something (no rack presets yet).
+    Note,
     Place(String),
     /// Projects' "Empty Trash…" line.
     EmptyTrash,
+}
+
+/// The Plug-ins section (web Browser.tsx pluginItems, rackItems): the saved racks on top (Live's browser keeps racks
+/// with their devices), then the plug-ins by maker, each with the person's presets for it under it. A preset whose
+/// plug-ins aren't all here is dimmed and says so.
+pub fn plugin_rows(plugins: &[applink::msg::PluginDesc], presets: &[editor_core::presets::Entry]) -> Vec<Item> {
+    use editor_core::presets::plugin_key;
+    let here = |n: &str, vendor: &str, format: &str| plugins.iter().any(|p| p.format.eq_ignore_ascii_case(format) && plugin_key(&p.vendor, &p.name) == plugin_key(vendor, n));
+    let preset = |e: &editor_core::presets::Entry, indent: u8| {
+        let missing = e.plugins.iter().filter(|(n, v, f)| !here(n, v, f)).count();
+        let mut it = item(format!("pr:{}", e.id), &e.name, What::Preset(e.id.clone()));
+        it.indent = indent;
+        it.dim = missing > 0;
+        let names = e.plugins.iter().map(|p| p.0.as_str()).collect::<Vec<_>>().join(" · ");
+        it.sub = match (e.is_rack(), missing) {
+            (true, 0) => Some(names),
+            (true, n) => Some(format!("{names} · {n} not installed")),
+            (false, 0) => None,
+            (false, _) => Some("Not installed".into()),
+        };
+        it
+    };
+    let racks: Vec<&editor_core::presets::Entry> = presets.iter().filter(|e| e.is_rack()).collect();
+    let mut v = vec![header("rk", "Racks", racks.len())];
+    if racks.is_empty() {
+        let mut it = item("rk:none", "No rack presets yet. Group plug-ins into a rack (Cmd+G), then save it from its preset line.", What::Note);
+        it.indent = 1;
+        it.dim = true;
+        v.push(it);
+    }
+    v.extend(racks.iter().map(|e| preset(e, 1)));
+    let mut by_vendor: std::collections::BTreeMap<String, Vec<&applink::msg::PluginDesc>> = Default::default();
+    for p in plugins {
+        by_vendor.entry(if p.vendor.is_empty() { "Other".into() } else { p.vendor.clone() }).or_default().push(p);
+    }
+    for (vendor, list) in by_vendor {
+        v.push(header(format!("v:{vendor}"), &vendor, list.len()));
+        for p in list {
+            let mut it = item(format!("pl:{}", p.id), &p.name, What::Plugin(p.id.clone()));
+            it.right = Some(p.format.to_uppercase());
+            it.indent = 1;
+            v.push(it);
+            // Plug-in presets load only in their own format.
+            let k = plugin_key(&p.vendor, &p.name);
+            v.extend(presets.iter()
+                .filter(|e| !e.is_rack() && e.plugin.as_deref() == Some(k.as_str()) && e.plugins.first().is_some_and(|x| x.2.eq_ignore_ascii_case(&p.format)))
+                .map(|e| preset(e, 2)));
+        }
+    }
+    v
 }
 
 fn item(key: impl Into<String>, title: impl Into<String>, what: What) -> Item {
@@ -221,23 +275,7 @@ pub fn items_of(section: Section, song: &Song, open_name: &str, lib: &Library, h
             }
             v
         }
-        Section::Plugins => {
-            let mut v = vec![];
-            let mut by_vendor: std::collections::BTreeMap<String, Vec<&applink::msg::PluginDesc>> = Default::default();
-            for p in &lib.plugins {
-                by_vendor.entry(if p.vendor.is_empty() { "Other".into() } else { p.vendor.clone() }).or_default().push(p);
-            }
-            for (vendor, list) in by_vendor {
-                v.push(header(format!("v:{vendor}"), &vendor, list.len()));
-                for p in list {
-                    let mut it = item(format!("pl:{}", p.id), &p.name, What::Plugin(p.id.clone()));
-                    it.right = Some(p.format.to_uppercase());
-                    it.indent = 1;
-                    v.push(it);
-                }
-            }
-            v
-        }
+        Section::Plugins => plugin_rows(&lib.plugins, &editor_core::presets::Store::load().entries),
         Section::Places => lib.places.iter().map(|p| item(format!("pc:{}", p.id), &p.name, What::Place(p.id.clone()))).collect(),
     }
 }
@@ -266,6 +304,8 @@ pub enum BrowserEvent {
     OpenProject(std::path::PathBuf),
     AddFile(String),
     AddPlugin(String),
+    /// A saved rack or plug-in preset: onto the selected track's chain, at the end.
+    AddPreset(String),
     OpenPlace(String),
     /// Projects' New Project button.
     NewProject,
@@ -366,7 +406,7 @@ impl BrowserPanel {
             v.push(it);
         }
         for e in editor_core::presets::Store::load().entries.iter().filter(|e| e.colors & (1 << i) != 0) {
-            let mut it = item(format!("pr:{}", e.id), &e.name, What::Clips(vec![]));
+            let mut it = item(format!("pr:{}", e.id), &e.name, What::Preset(e.id.clone()));
             it.sub = Some(if e.is_rack() { "Rack preset".to_string() } else { "Preset".to_string() });
             v.push(it);
         }
@@ -399,6 +439,7 @@ impl BrowserPanel {
             What::Project(p) => cx.emit(BrowserEvent::OpenProject(p.clone())),
             What::File(h) => cx.emit(BrowserEvent::AddFile(h.clone())),
             What::Plugin(id) => cx.emit(BrowserEvent::AddPlugin(id.clone())),
+            What::Preset(id) => cx.emit(BrowserEvent::AddPreset(id.clone())),
             What::Place(id) => cx.emit(BrowserEvent::OpenPlace(id.clone())),
             What::Section(tick) => self.doc.update(cx, |_, cx| cx.emit(super::DocEvent::Show { tick: *tick })),
             What::Track(id) => {
@@ -410,7 +451,7 @@ impl BrowserPanel {
                 self.doc.update(cx, |d, cx| { let mut sel = d.selected_clips.clone(); sel.replace(ids); d.select_clips(sel, cx); });
             }
             What::EmptyTrash => self.empty_trash(cx),
-            What::Header => {}
+            What::Header | What::Note => {}
         }
     }
 
@@ -771,5 +812,32 @@ mod tests {
         assert_eq!(v[0].sub.as_deref().map(|s| s.starts_with("Pinned")), Some(true));
         assert_eq!(v[1].sub.as_deref(), Some("Open now"));
         assert_eq!(count(Section::Projects, &song, &lib), 2);
+    }
+
+    #[test]
+    fn plug_ins_list_racks_first_and_presets_under_their_plug_in() {
+        use editor_core::presets::{plugin_key, Entry};
+        let pd = |id: &str, name: &str, format: &str| applink::msg::PluginDesc { id: id.into(), format: format.into(), name: name.into(), vendor: "Apple".into(), version: "1".into(), category: "Effect".into(), tags: None };
+        let entry = |id: &str, kind: &str, name: &str, plugins: Vec<(&str, &str)>| Entry {
+            id: id.into(), kind: kind.into(), name: name.into(),
+            plugin: (kind == "plugin").then(|| plugin_key("Apple", plugins[0].0)),
+            plugins: plugins.iter().map(|(n, f)| (n.to_string(), "Apple".to_string(), f.to_string())).collect(),
+            colors: 0, updated_at: 0.0, body: project::edit::presets::PresetBody { v: 1, slots: vec![], rack: None },
+        };
+        let plugins = vec![pd("a", "AUDelay", "au"), pd("b", "AUReverb", "au")];
+        let none = plugin_rows(&plugins, &[]);
+        assert_eq!(none[1].what, What::Note, "no racks yet: a line says how to make one");
+        let presets = vec![
+            entry("r1", "rack", "Space", vec![("AUDelay", "au"), ("AUReverb", "au")]),
+            entry("r2", "rack", "Gone", vec![("Pro-Q 4", "au")]),
+            entry("p1", "plugin", "Slap", vec![("AUDelay", "au")]),
+            entry("p2", "plugin", "Slap VST", vec![("AUDelay", "vst3")]),
+        ];
+        let v = plugin_rows(&plugins, &presets);
+        let titles: Vec<&str> = v.iter().map(|i| i.title.as_str()).collect();
+        assert_eq!(titles, ["", "Space", "Gone", "", "AUDelay", "Slap", "AUReverb"]);
+        assert_eq!(v[1].sub.as_deref(), Some("AUDelay · AUReverb"));
+        assert!(v[2].dim && v[2].sub.as_deref() == Some("Pro-Q 4 · 1 not installed"));
+        assert_eq!((v[5].indent, &v[5].what), (2, &What::Preset("p1".into())), "a preset sits under its plug-in, in its format only");
     }
 }

@@ -68,6 +68,9 @@ pub(super) struct Shell {
     loader_done: bool,
     /// The window, once it has drawn (a Timeline job asks for a sheet through it).
     win: Option<gpui::AnyWindowHandle>,
+    /// The missing plug-ins bar: closed for this visit, and its list shown.
+    missing_closed: bool,
+    missing_list: bool,
     /// A comparison of two cuts waiting for the Conform sheet (the timeline can't open it: no window there).
     conform_ask: Rc<std::cell::RefCell<Option<editor_core::picture_conform::Report>>>,
 }
@@ -91,6 +94,8 @@ impl Shell {
                         let p = lib.read(cx).plugins.iter().find(|p| &p.id == id).cloned();
                         if let Some(p) = p { dv.update(cx, |d, cx| { let _ = d.add(&p, cx); }); }
                     }
+                    // A saved rack or plug-in preset: at the end of the selected track's chain.
+                    B::AddPreset(id) => dv.update(cx, |d, cx| d.load_preset(id, None, cx)),
                     // A file of Project Audio: on the selected track at the playhead, else a new track.
                     B::AddFile(hash) => tl2.update(cx, |t, cx| t.add_project_file(hash, cx)),
                     B::OpenPlace(_) => tl2.update(cx, |t, _| t.status("Browsing a Place's files isn't built yet: drag audio from the Finder onto a track.")),
@@ -145,6 +150,13 @@ impl Shell {
                 });
             }).detach();
         }
+        // A track header's "+", Swap… or Show in Track View: the detail view shows that track's devices.
+        if let Some(d) = &doc {
+            cx.subscribe(d, |s: &mut Shell, _, ev: &crate::panels::DocEvent, cx| {
+                if !matches!(ev, crate::panels::DocEvent::PickPlugin(_) | crate::panels::DocEvent::TrackView) { return; }
+                if let Some(b) = &s.detail { b.update(cx, |b, cx| b.show_track(cx)); }
+            }).detach();
+        }
         timeline.update(cx, |t, _| t.in_shell = true);
         // The toolbar's Comments and History pick the side panel's tab; a comparison of cuts asks for the Conform sheet.
         let conform_ask: Rc<std::cell::RefCell<Option<editor_core::picture_conform::Report>>> = Rc::default();
@@ -169,7 +181,7 @@ impl Shell {
         }
         let info = cx.new(|cx| crate::info::InfoBar::new(doc.clone(), cx));
         if let Some((browser, _, _)) = &panels { Self::feed_plugins(timeline.clone(), browser.read(cx).library(), cx); }
-        let shell = Shell { chrome_move: Rc::default(), timeline, panels, doc, mix, session: None, in_session: false, roll, clip_view, point_view, detail, info, audio: None, sheet: None, export_cancel: None, share_behind: None, review_behind: None, opened: std::time::Instant::now(), loader_done: false, conform_ask, win: None };
+        let shell = Shell { chrome_move: Rc::default(), timeline, panels, doc, mix, session: None, in_session: false, roll, clip_view, point_view, detail, info, audio: None, sheet: None, export_cancel: None, share_behind: None, review_behind: None, opened: std::time::Instant::now(), loader_done: false, missing_closed: false, missing_list: false, conform_ask, win: None };
         shell.claim_sign_in(cx);
         shell
     }
@@ -225,10 +237,19 @@ impl Shell {
         let live: crate::panels::audio::LiveOf = Rc::new(move |cx: &App| tl.read(cx).live());
         let tl2 = self.timeline.clone();
         let heavy: crate::panels::audio::HeavyOf = Rc::new(move |cx: &App| tl2.read(cx).heaviest(cx));
-        let menu = cx.new(|cx| crate::panels::audio::AudioMenu::new(live, cx).with_heavy(heavy));
+        let (tl3, doc) = (self.timeline.clone(), self.doc.clone());
+        let missing: crate::panels::audio::MissingOf = Rc::new(move |cx: &App| {
+            let song = doc.as_ref()?.read(cx).song.clone();
+            { let l = tl3.read(cx).live()?; editor_core::missing::of_live(&song, &l) }
+        });
+        let menu = cx.new(|cx| crate::panels::audio::AudioMenu::new(live, cx).with_heavy(heavy).with_missing(missing));
         cx.subscribe_in(&menu, window, |this, _, ev: &crate::panels::audio::AudioEvent, window, cx| match ev {
             crate::panels::audio::AudioEvent::Close => this.toggle_audio(window, cx),
-            crate::panels::audio::AudioEvent::Track(id) => this.timeline.update(cx, |t, cx| { t.show_track(id); cx.notify(); }),
+            crate::panels::audio::AudioEvent::Track(id) => {
+                this.timeline.update(cx, |t, cx| { t.show_track(id); cx.notify(); });
+                // A missing plug-in's line: that track in Track View (a heavy one's too, as the web's).
+                if let Some(d) = &this.doc { let id = id.clone(); d.update(cx, |d, cx| { d.select_track(Some(id), cx); cx.emit(crate::panels::DocEvent::TrackView); }); }
+            }
             crate::panels::audio::AudioEvent::Monitor => this.timeline.update(cx, |t, cx| t.sync_monitor(cx)),
             crate::panels::audio::AudioEvent::Jump(frame) => this.timeline.update(cx, |t, cx| t.jump_to_frame(*frame, cx)),
             crate::panels::audio::AudioEvent::Safe(on) => { this.timeline.update(cx, |t, cx| t.set_safe(*on, cx)); cx.notify(); }
@@ -558,7 +579,7 @@ impl Shell {
     /// The app's plug-in list into the Library (the browser's Plug-ins, the chain's picker), whenever it sends one.
     fn feed_plugins(timeline: Entity<Timeline>, lib: Entity<Library>, cx: &mut Context<Self>) {
         let (timeline, lib) = (timeline.downgrade(), lib.downgrade());
-        cx.spawn(async move |_, cx| {
+        cx.spawn(async move |this, cx| {
             let mut seen = 0;
             loop {
                 cx.background_executor().timer(Duration::from_millis(500)).await;
@@ -566,6 +587,7 @@ impl Shell {
                 let Some(list) = list.filter(|l| l.count != seen) else { continue };
                 seen = list.count;
                 if lib.update(cx, |l, cx| { l.plugins = list.list; l.scanning = list.scanning; l.app = true; cx.notify() }).is_err() { return; }
+                let _ = this.update(cx, |_, cx| cx.notify()); // the missing plug-ins bar reads the new list
             }
         }).detach();
     }
@@ -609,6 +631,45 @@ fn loader_state(&self, cx: &App) -> Option<(Option<editor_core::loader::Progress
 }
 
 impl Shell {
+    /// Plug-ins this Mac doesn't have, said once when the project opens (web MissingBar.tsx, Pro Tools' Opening a
+    /// Session with Missing Plugins): which and where, that those tracks play without them. Close hides it for this
+    /// visit; the Audio menu keeps the list. Information only, never a gate.
+    fn missing_bar(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+        if self.missing_closed { return None; }
+        let song = self.doc.as_ref()?.read(cx).song.clone();
+        let live = self.timeline.read(cx).live()?;
+        let list = editor_core::missing::of_live(&song, &live)?;
+        if list.is_empty() { return None; }
+        let mut rows = div().flex().flex_col();
+        if self.missing_list {
+            let mut n = 0usize;
+            for m in &list {
+                for (id, track) in &m.tracks {
+                    let (id, doc) = (id.clone(), self.doc.clone());
+                    let by = if m.by.is_empty() { String::new() } else { format!(" · added by {}", m.by.join(", ")) };
+                    rows = rows.child(div().id(("missing", n)).flex().flex_wrap().gap(theme::sp(1.)).px(theme::sp(1.)).rounded(px(theme::R1)).cursor_pointer()
+                        .hover(|s| s.bg(theme::ca(theme::WHITE, 0.06)))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.timeline.update(cx, |t, cx| { t.show_track(&id); cx.notify(); });
+                            if let Some(d) = &doc { let id = id.clone(); d.update(cx, |d, cx| { d.select_track(Some(id), cx); cx.emit(crate::panels::DocEvent::TrackView); }); }
+                        }))
+                        .child(div().child(m.name.clone()))
+                        .child(div().text_color(theme::c(theme::FG_2)).child(format!("· {track}{by}"))));
+                    n += 1;
+                }
+            }
+        }
+        Some(div().id("missing-bar").role(gpui::Role::Status).flex_none().flex().flex_col().gap(theme::sp(1.5)).px(theme::sp(3.)).py(theme::sp(1.5))
+            .bg(theme::c(theme::FILL_2)).border_b_1().border_color(theme::c(theme::EDGE)).text_size(px(theme::T_SM)).text_color(theme::c(theme::FG))
+            .child(div().flex().flex_wrap().items_center().gap(theme::sp(2.5))
+                .child(div().flex_1().min_w_0().child(editor_core::missing::bar_words(&list)))
+                .child(crate::kit::Push::new("missing-list", if self.missing_list { "Hide List" } else { "Show List" }).small()
+                    .on_click(cx.listener(|this, _, _, cx| { this.missing_list = !this.missing_list; cx.notify(); })))
+                .child(crate::kit::Push::new("missing-close", "Close").small()
+                    .on_click(cx.listener(|this, _, _, cx| { this.missing_closed = true; cx.notify(); }))))
+            .child(rows)
+            .into_any_element())
+    }
     /// View › Show Comments, Notes, Version History, Undo History: the side panel on that tab.
     fn show_side(&mut self, tab: &str, cx: &mut Context<Self>) {
         if let Some((_, _, side)) = self.panels.clone() { side.update(cx, |s, cx| s.show(tab, cx)); }
@@ -773,6 +834,7 @@ impl Render for Shell {
                     .flex_col()
                     .children(self.doc.as_ref().and_then(|d| crate::panels::versions::banner(d, cx)))
                     .children(self.safe_bar(cx))
+                    .children(self.missing_bar(cx))
                     .child(self.preview_guard(div().flex_1().min_h_0().relative().child(main), cx))
                     .when(!detail_hidden, |d| d.child(
                         div().flex_none().h(px(detail_h)).flex().flex_col()

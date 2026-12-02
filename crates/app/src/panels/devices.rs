@@ -53,7 +53,7 @@ pub fn pick_knobs(all: Vec<KnobView>, picked: Option<&[String]>) -> Vec<KnobView
 }
 
 /// A plug-in's latency as the card says it: `samples` at the engine's 48 kHz (latency.ts fmtLatency).
-pub fn fmt_latency(samples: f64) -> String { format!("{:.1} ms", samples / 48000.0 * 1000.0) }
+pub fn fmt_latency(samples: f64) -> String { editor_core::inserts::fmt_latency(samples) }
 
 /// A card's foot: latency and CPU while it plays, else its parameter count (TrackView.tsx).
 pub fn foot_text(asleep: bool, latency: f64, cpu: Option<f64>, count: usize) -> String {
@@ -221,6 +221,8 @@ pub struct DevicePanel {
     pub(super) surf: super::surf::SurfUi,
     /// A kit's pad grid (panels/kit.rs).
     pub(super) kit: super::kit::KitUi,
+    /// The picker was opened from a track header: its search takes the keyboard when the panel next draws.
+    focus_search: bool,
     pub(super) _subs: Vec<Subscription>,
 }
 
@@ -247,11 +249,12 @@ impl DevicePanel {
                 cx.notify();
             }),
         ];
+        subs.push(cx.subscribe(&doc, |this: &mut Self, _, ev: &super::DocEvent, cx| this.doc_event(ev, cx)));
         subs.push(presets.subscribe(cx));
         let surf = super::surf::SurfUi::new(cx);
         subs.push(surf.subscribe(cx));
         let sel_track = doc.read(cx).selected_track.clone();
-        DevicePanel { configuring: None, doc, lib: None, focus: cx.focus_handle(), sel: vec![], sel_track, menu: None, pick: None, search, query: String::new(), naming: None, scroll: gpui::ScrollHandle::new(), reveal: false, live: None, asked: Default::default(), asked_on: None, knob: None, mix: None, presets, surf, kit: Default::default(), _subs: subs }
+        DevicePanel { configuring: None, doc, lib: None, focus: cx.focus_handle(), sel: vec![], sel_track, menu: None, pick: None, search, query: String::new(), naming: None, scroll: gpui::ScrollHandle::new(), reveal: false, live: None, asked: Default::default(), asked_on: None, knob: None, mix: None, presets, surf, kit: Default::default(), focus_search: false, _subs: subs }
     }
     /// The app's plug-ins, for the picker (without one, Add Plug-in says none are listed).
     pub fn with_library(mut self, lib: Entity<Library>, cx: &mut Context<Self>) -> Self {
@@ -480,6 +483,28 @@ impl DevicePanel {
         }
         cx.notify();
     }
+    /// A track header asks (its "+" line, an insert's Swap…, a plug-in dropped on it): the selected track is that one.
+    fn doc_event(&mut self, ev: &super::DocEvent, cx: &mut Context<Self>) {
+        match ev {
+            super::DocEvent::PickPlugin(swap) => {
+                self.sel_track = self.doc.read(cx).selected_track.clone();
+                self.sel = swap.iter().cloned().collect();
+                self.reveal = true;
+                self.pick = Some(match swap { Some(k) => Pick::Swap(k.clone()), None => Pick::Add });
+                self.query.clear();
+                self.search.update(cx, |f, cx| f.set_text("", cx));
+                self.focus_search = true;
+                cx.notify();
+            }
+            super::DocEvent::AddPlugin { id, index } => {
+                self.sel_track = self.doc.read(cx).selected_track.clone();
+                let Some(p) = self.lib.as_ref().and_then(|l| l.read(cx).plugins.iter().find(|p| &p.id == id).cloned()) else { return };
+                if let Err(why) = self.add_at(&p, Some(*index), cx) { self.doc.update(cx, |d, _| d.last_step = Some(why)); }
+                cx.notify();
+            }
+            _ => {}
+        }
+    }
     fn open_picker(&mut self, pick: Pick, window: &mut Window, cx: &mut Context<Self>) {
         self.reveal = true;
         self.pick = Some(pick);
@@ -555,9 +580,19 @@ impl DevicePanel {
             }
         }
     }
-    fn dropped(&mut self, d: &FxDrag, target: Option<String>, cx: &mut Context<Self>) {
+    /// A card dropped in the chain: it moves there; Option copies it there, settings and all (onto another track: the
+    /// track headers take the drop, timeline_inserts.rs).
+    fn dropped(&mut self, d: &FxDrag, target: Option<String>, alt: bool, cx: &mut Context<Self>) {
         let Some(t) = self.track(cx) else { return };
-        if t.id != d.track || target.as_deref() == Some(d.unit.as_str()) { return; }
+        if t.id != d.track { return; }
+        if alt {
+            let at = target.as_deref().and_then(|u| first_index(&t, u)).unwrap_or(t.fx.len());
+            let (unit, mut made) = (d.unit.clone(), None);
+            self.write(&format!("Copy {}", d.name), cx, |e, t| made = e.copy_unit_to(t, &unit, t, at, false));
+            if let Some(u) = made { self.sel = vec![u]; }
+            return;
+        }
+        if target.as_deref() == Some(d.unit.as_str()) { return; }
         let i = drop_index(&t, &d.unit, target.as_deref());
         let unit = d.unit.clone();
         self.write(&format!("Move {}", d.name), cx, |e, t| e.place_unit(t, &unit, i));
@@ -845,6 +880,10 @@ fn line(label: &str, value: String) -> impl IntoElement {
 
 impl Render for DevicePanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if std::mem::take(&mut self.focus_search) && self.pick.is_some() {
+            let h = gpui::Focusable::focus_handle(self.search.read(cx), cx);
+            window.focus(&h, cx);
+        }
         let track = self.track(cx);
         let base = div()
             .id("devices")
@@ -878,7 +917,7 @@ impl Render for DevicePanel {
             let picked = self.sel.contains(&unit);
             let (u1, u2, u3) = (unit.clone(), unit.clone(), unit.clone());
             let shell = |d: gpui::Stateful<gpui::Div>| mark(d)
-                .on_drop(cx.listener(move |p, d: &FxDrag, _, cx| p.dropped(d, Some(u1.clone()), cx)))
+                .on_drop(cx.listener(move |p, d: &FxDrag, w, cx| p.dropped(d, Some(u1.clone()), w.modifiers().alt, cx)))
                 .on_drop(cx.listener(move |p, d: &PluginDrag, _, cx| p.dropped_plugin(d, Some(u3.clone()), cx)))
                 .on_mouse_down(MouseButton::Left, cx.listener(move |p, ev: &MouseDownEvent, w, cx| p.select(&u2, ev.modifiers.shift, w, cx)));
             let el = match c {
@@ -964,7 +1003,7 @@ impl Render for DevicePanel {
         let midi = t.midi;
         let picker = self.pick.is_some().then(|| self.picker(midi, cx).into_any_element());
         let add = mark(div().id("fx-add"))
-            .on_drop(cx.listener(|p, d: &FxDrag, _, cx| p.dropped(d, None, cx)))
+            .on_drop(cx.listener(|p, d: &FxDrag, w, cx| p.dropped(d, None, w.modifiers().alt, cx)))
             .on_drop(cx.listener(|p, d: &PluginDrag, _, cx| p.dropped_plugin(d, None, cx)))
             .role(gpui::Role::Button)
             .aria_label("Add Plug-in")

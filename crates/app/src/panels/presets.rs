@@ -101,7 +101,7 @@ impl DevicePanel {
 
     /// Loads a preset into the chain as one Undo step: it replaces `replace` (a slot key or `rack:<id>`), else lands
     /// at the end.
-    fn load_preset(&mut self, id: &str, replace: Option<String>, cx: &mut Context<Self>) {
+    pub(crate) fn load_preset(&mut self, id: &str, replace: Option<String>, cx: &mut Context<Self>) {
         let (Some(t), Some(e)) = (self.track(cx), self.presets.store.get(id).cloned()) else { return };
         self.load_body(&t, &e.body, replace, Some(e.pref(&self.user(cx))), &format!("Load Preset {}", e.name), false, cx);
     }

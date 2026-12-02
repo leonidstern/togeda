@@ -293,3 +293,40 @@ fn a_window_read_writes_the_hash_and_moved_values_once() {
     assert!(!ed.tx("again", |e| e.set_fx_state(VOX, "51lim", &plugin, Some(&hash), &info, &BTreeMap::new())));
     assert!(!ed.set_fx_state(VOX, "51lim", "AU:other", Some(&"b".repeat(64)), &info, &moved));
 }
+
+#[test]
+fn a_slot_copies_and_moves_to_another_track() {
+    let mut ed = open(1);
+    // Option-drag: VOX's comp lands first on KICK; VOX keeps it.
+    let k = ed.tx("Copy", |e| e.copy_unit_to(VOX, "51comp", KICK, 0, false)).unwrap();
+    assert_eq!(keys(&ed, VOX), ["51eq", "51comp", "51lim"]);
+    assert_eq!(keys(&ed, KICK)[0], k);
+    let c = track(&ed, KICK).fx.into_iter().find(|s| s.key == k).unwrap();
+    assert!(c.rack.is_none() && c.by == "u1");
+    // A plain drag moves it: gone from VOX, one undo puts both back.
+    let m = ed.tx("Move", |e| e.copy_unit_to(VOX, "51eq", KICK, 1, true)).unwrap();
+    assert_eq!(keys(&ed, VOX), ["51comp", "51lim"]);
+    assert_eq!(keys(&ed, KICK)[1], m);
+    ed.undo();
+    assert_eq!(keys(&ed, VOX), ["51eq", "51comp", "51lim"]);
+    assert_eq!(keys(&ed, KICK).len(), 4);
+    // Option-drag within one chain: a copy beside it.
+    let c = ed.tx("Copy", |e| e.copy_unit_to(VOX, "51eq", VOX, 1, false)).unwrap();
+    assert_eq!(keys(&ed, VOX), ["51eq", c.as_str(), "51comp", "51lim"]);
+}
+
+#[test]
+fn a_rack_copies_with_its_plug_ins_and_a_new_id() {
+    let mut ed = open(1);
+    let n = ed.tx("Copy Rack", |e| e.copy_unit_to(KICK, "rack:68ITZswU-DBlgqaw", VOX, 3, false)).unwrap();
+    assert!(n.starts_with("rack:") && n != "rack:68ITZswU-DBlgqaw");
+    let t = track(&ed, VOX);
+    assert_eq!(t.fx.len(), 5);
+    assert_eq!(t.fx.iter().filter(|s| s.rack.as_deref() == Some(&n[5..])).count(), 2);
+    assert_eq!(t.racks.iter().filter(|r| r.id == n[5..]).count(), 1);
+    assert_eq!(track(&ed, KICK).fx.len(), 3, "the original stays");
+    // Moving it takes the rack off KICK.
+    ed.tx("Move Rack", |e| e.copy_unit_to(KICK, "rack:68ITZswU-DBlgqaw", VOX, 0, true));
+    assert_eq!(keys(&ed, KICK), ["9@lim"]);
+    assert_eq!(track(&ed, VOX).fx.len(), 7);
+}
