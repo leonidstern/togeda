@@ -14,7 +14,8 @@
 # public key and checks https://bridge.togeda.app/appcast.xml (Sparkle). On
 # main the publish job signs the build with the key (Ed25519, as Sparkle's
 # sign_update does) and puts it there with the feed. The site also keeps
-# the latest build at /Togeda-macos.zip,
+# the latest build at /Togeda-macos.zip (in parts behind the site's worker, native/site/worker.js: the
+# universal zip is over Pages' 25 MiB a file),
 # with a download page (native/site/index.html) at its root; the old
 # /Togeda-Bridge-macos.zip and /Togeda-Bridge-windows.zip links redirect there
 # (Leo 2026-11-09: the app is just Togeda). The feeds keep their addresses, so
@@ -299,8 +300,9 @@ jobs:
             base64 < sig.bin | tr -d '\n'
           }
           mkdir -p site
-          cp dl/Togeda-macos.zip "site/Togeda-$VERSION.zip"
-          cp dl/Togeda-macos.zip site/Togeda-macos.zip
+          # The zip is over Pages' 25 MiB a file: it goes up in parts and the site's worker serves it whole
+          # at both addresses (native/site/parts.sh, worker.js).
+          bash native/site/parts.sh site dl/Togeda-macos.zip "Togeda-$VERSION.zip" Togeda-macos.zip
           # The parked Windows app: its last published build and feed stay on the site (a deploy replaces the
           # whole site), so its download link and installed copies keep working.
           curl -fsS "$SITE/windows.json" -o site/windows.json
@@ -308,7 +310,7 @@ jobs:
           WIN_EXE="$(sed -E 's/.*"url":"[^"]*\/([^"\/]+)".*/\1/' site/windows.json)"
           curl -fsS "$SITE/$WIN_EXE" -o "site/$WIN_EXE"
           sed "s/__VERSION__/$VERSION/" native/site/index.html > site/index.html
-          MAC_SIG="$(sign "site/Togeda-$VERSION.zip")"
+          MAC_SIG="$(sign dl/Togeda-macos.zip)"
           rm -f "$KEY" sig.bin
           cat > site/appcast.xml <<XML
           <?xml version="1.0" encoding="utf-8"?>
@@ -322,18 +324,29 @@ jobs:
                 <sparkle:shortVersionString>$VERSION</sparkle:shortVersionString>
                 <sparkle:minimumSystemVersion>12.0</sparkle:minimumSystemVersion>
                 <enclosure url="$SITE/Togeda-$VERSION.zip" type="application/octet-stream"
-                  sparkle:edSignature="$MAC_SIG" length="$(wc -c < "site/Togeda-$VERSION.zip" | tr -d ' ')" />
+                  sparkle:edSignature="$MAC_SIG" length="$(wc -c < dl/Togeda-macos.zip | tr -d ' ')" />
               </item>
             </channel>
           </rss>
           XML
-          printf '/appcast.xml\n  Cache-Control: no-cache\n/windows.json\n  Cache-Control: no-cache\n/Togeda-macos.zip\n  Cache-Control: no-cache\n/Togeda-windows.zip\n  Cache-Control: no-cache\n' > site/_headers
+          printf '/appcast.xml\n  Cache-Control: no-cache\n/windows.json\n  Cache-Control: no-cache\n/Togeda-windows.zip\n  Cache-Control: no-cache\n' > site/_headers
           printf '/Togeda-Bridge-macos.zip /Togeda-macos.zip 301\n/Togeda-Bridge-windows.zip /Togeda-windows.zip 301\n' > site/_redirects
           cat site/appcast.xml site/windows.json
           npx --yes wrangler@4.153.0 pages project create togeda-bridge --production-branch main || true
+          # First as a preview: the download through the worker must be the built zip to the byte before
+          # the feed that installed copies read points at it.
+          npx --yes wrangler@4.153.0 pages deploy site --project-name togeda-bridge --branch check --commit-dirty=true
+          same=""
+          for i in 1 2 3 4 5 6; do
+            if curl -fsS "https://check.togeda-bridge.pages.dev/Togeda-$VERSION.zip" -o back.zip && cmp -s back.zip dl/Togeda-macos.zip; then same=1; break; fi
+            sleep 10
+          done
+          rm -f back.zip
+          [ -n "$same" ] || { echo "the preview's Togeda-$VERSION.zip isn't the built zip"; exit 1; }
           npx --yes wrangler@4.153.0 pages deploy site --project-name togeda-bridge --branch main --commit-dirty=true
           for i in 1 2 3 4 5 6; do
-            if curl -fsS "$SITE/appcast.xml" | grep -q "<sparkle:version>$BUILD</sparkle:version>"; then exit 0; fi
+            if curl -fsS "$SITE/appcast.xml" | grep -q "<sparkle:version>$BUILD</sparkle:version>" \
+              && curl -fsS "$SITE/Togeda-macos.zip" | cmp -s - dl/Togeda-macos.zip; then exit 0; fi
             sleep 10
           done
           echo "$SITE doesn't list build $BUILD"; exit 1
