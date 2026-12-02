@@ -61,7 +61,8 @@ mod timeline_window_settings;
 mod timeline_midi_rec;
 // MIDI Map mode: controllers mapped to faders, buttons and plug-in knobs.
 #[path = "timeline_midimap.rs"]
-mod timeline_midimap;
+pub(crate) mod timeline_midimap;
+pub(crate) use timeline_midimap::MidiTab;
 // Controller surfaces: a controller's own layout from its file (the o11's built in).
 #[path = "timeline_surface.rs"]
 mod timeline_surface;
@@ -208,6 +209,11 @@ pub(super) struct Timeline {
     pub(super) hidden_mine: std::collections::BTreeSet<String>,
     /// This person's loop (beats) and a press in the play strip (timeline_loop.rs).
     pub(super) looped: crate::looping::Loop,
+    /// Click, Countoff and Low Latency Monitoring as this Mac keeps them (recs 1, 2, 4; record.rs ClickPrefs).
+    pub(super) click: crate::record::ClickPrefs,
+    /// This person's punch range (beats) and whether Punch In/Out is on (recs 3): Record keeps only that range.
+    pub(super) punch: Option<(f64, f64)>,
+    pub(super) punch_on: bool,
     /// The loop as the app last got it: off while a launched clip plays (loop_wait).
     pub(super) loop_sent: Option<crate::looping::Loop>,
     /// A jump while playing (beats from, to) the launched clips still have to follow (relocate, then the frame).
@@ -749,14 +755,22 @@ impl Timeline {
             editor_core::trace::log("play", format!("stop at beat {:.2}", self.stopped_at));
         } else {
             let from = self.play_from.unwrap_or(self.stopped_at);
-            if l.play_from(from).is_ok() {
-                self.stopped_at = from;
-                self.tb.nav.play_start = Some(from);
-                self.want_playing = true;
-                editor_core::trace::log("play", format!("start at beat {from:.2}"));
-            } else {
-                editor_core::trace::log("error", "Play didn't start");
-            }
+            self.start_play(from, 0);
+        }
+    }
+    /// Play from `from` (beats) after `count` bars of Countoff (0: at once), with this Mac's Click.
+    pub(super) fn start_play(&mut self, from: f64, count: u32) -> bool {
+        let Some(l) = self.live() else { return false };
+        let _ = l.set_click(&self.click);
+        if l.play_counted(from, count).is_ok() {
+            self.stopped_at = from;
+            self.tb.nav.play_start = Some(from);
+            self.want_playing = true;
+            editor_core::trace::log("play", format!("start at beat {from:.2}{}", if count > 0 { format!(" after {count} bars of Countoff") } else { String::new() }));
+            true
+        } else {
+            editor_core::trace::log("error", "Play didn't start");
+            false
         }
     }
     fn relocate(&mut self, beat: f64) {
@@ -841,11 +855,15 @@ impl Timeline {
         data.tags = crate::offers::tags(&song);
         self.data = Arc::new(data);
         self.refresh_pins(cx);
-        *self.shared.status.lock().unwrap() = match saved_here {
-            Some(Err(e)) => format!("{what}: {}", edit::save_problem(&e)),
-            Some(Ok(false)) => format!("{what}: waiting for an agent to finish writing the file"),
-            _ => what,
-        };
+        // Only a save problem, Undo or Redo is a message: an edit's own name stays in Edit › Undo and History, never a toast on each
+        // change (Leo 2026-12-02, "no need to show it each change").
+        match saved_here {
+            Some(Err(e)) => *self.shared.status.lock().unwrap() = format!("{what}: {}", edit::save_problem(&e)),
+            Some(Ok(false)) => *self.shared.status.lock().unwrap() = format!("{what}: waiting for an agent to finish writing the file"),
+            // Undo and Redo still say what they took back, as the old app's toast did ("Undo Duplicate", "Kept a newer change by Ben").
+            _ if what.starts_with("Undo") || what.starts_with("Redo") => *self.shared.status.lock().unwrap() = what,
+            _ => {}
+        }
         self.run_behind(cx);
         self.sync_menus(cx);
         cx.notify();
@@ -1317,7 +1335,7 @@ impl Timeline {
     /// A fade diamond double-clicked: straight again.
     fn straighten_fade(&mut self, id: &str, fade_in: bool, cx: &mut Context<Self>) { self.set_fade_shape(id, fade_in, project::Shape::Lin, cx) }
     fn overlay(&self, cx: &App) -> Overlay {
-        let mut ov = Overlay { sel: self.sel.set(), looped: self.looped, sections: self.sections_ov(cx), pills: self.pills.clone(), tempo: self.tempo_ov(cx), plan: self.plan_ov(cx), ..Default::default() };
+        let mut ov = Overlay { sel: self.sel.set(), looped: self.looped, punch: self.punch_ov(), sections: self.sections_ov(cx), pills: self.pills.clone(), tempo: self.tempo_ov(cx), plan: self.plan_ov(cx), ..Default::default() };
         (ov.range, ov.insert) = self.marks_ov(cx);
         ov.insert_alpha = self.insert_alpha();
         ov.take_sel = self.lane_sel.as_ref().and_then(|r| {
@@ -1505,7 +1523,9 @@ impl Render for Timeline {
         self.plan_keep_ticking(cx);
         self.insert_keep_pulsing(cx);
         let band = self.plan.tempo_h + if self.plan.on { crate::plan_row::H } else { 0.0 };
-        if band != self.view.band_h { self.view.band_h = band; self.clamp(ch); } // the tracks' room changed: keep the scroll in range
+        // The tracks' room changed: keep the scroll in range, once the canvas's size is known (a guess from the window's
+        // would scroll a tab that just opened, or came back, away from where it was kept).
+        if band != self.view.band_h { self.view.band_h = band; if aw > 0.0 { self.clamp(ch); } }
         let live = self.live();
         let status = self.shared.status.lock().unwrap().clone();
         editor_core::trace::status(&status); // the feedback trace keeps the status line when it changes
@@ -1554,7 +1574,7 @@ impl Render for Timeline {
         ov.quant = self.quant_ov(cx);
         ov.pins = self.pin_dots(cx);
         let pin_card = self.pin_card_element(cx);
-        let strip_panel = self.midi_map_panel((vw, vh), cx).or_else(|| self.strip_panel((vw, vh), cx)).or_else(|| self.quant_panel((vw, vh), cx)).or_else(|| self.process_panel((vw, vh), cx)).or_else(|| self.fades_panel((vw, vh), cx)).or_else(|| self.ask_panel((vw, vh), cx));
+        let strip_panel = self.strip_panel((vw, vh), cx).or_else(|| self.quant_panel((vw, vh), cx)).or_else(|| self.process_panel((vw, vh), cx)).or_else(|| self.fades_panel((vw, vh), cx)).or_else(|| self.ask_panel((vw, vh), cx));
         let view = self.view;
         // Alone in the window (a made-up project) the timeline draws its own toolbar; in the shell the shell puts it
         // over the whole window (ToolbarView).
@@ -1648,7 +1668,6 @@ impl Render for Timeline {
             .on_action(cx.listener(|this, _: &commands::SeparateOnGrid, _, cx| { this.separate(timeline_cut::At::Grid, cx); cx.notify() }))
             .on_action(cx.listener(|this, _: &commands::StripSilence, _, cx| this.strip_silence(cx)))
             .on_action(cx.listener(|this, _: &commands::QuantizeAudio, _, cx| this.quantize_audio(cx)))
-            .on_action(cx.listener(|this, _: &commands::MidiMapMode, _, cx| this.midi_map_toggle(cx)))
             .on_action(cx.listener(|this, _: &commands::FadesDialog, _, cx| this.fades_dialog(cx)))
             .on_action(cx.listener(|this, _: &commands::AutomationFollowsEdit, _, cx| this.follows_toggle(cx)))
             .on_action(cx.listener(|this, _: &commands::SliceAtTransients, _, cx| this.make_kit(timeline_kit::KitFrom::Transients, cx)))
@@ -1757,6 +1776,7 @@ impl Render for Timeline {
             .on_action(cx.listener(|this, _: &commands::InsertSilence, _, cx| { this.insert_silence(cx); cx.notify() }))
             .on_action(cx.listener(|this, _: &commands::FadeIn, _, cx| { this.fade_to(true, cx); cx.notify() }))
             .on_action(cx.listener(|this, _: &commands::LoopPlayback, _, cx| this.loop_selection(cx)))
+            .on_action(cx.listener(|this, _: &commands::PunchInOut, _, cx| this.punch_selection(cx)))
             .on_action(cx.listener(|this, _: &commands::ShowOverview, _, cx| this.toggle_overview(cx)))
             .on_action(cx.listener(|this, _: &commands::ShowTempoTrack, _, cx| this.toggle_tempo(cx)))
             .on_action(cx.listener(|this, _: &commands::ShowPlanRow, _, cx| this.toggle_plan(cx)))

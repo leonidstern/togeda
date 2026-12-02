@@ -32,15 +32,6 @@ fn mix(a: u32, b: u32, t: f32) -> Hsla {
     hex((r << 16) | (g << 8) | bl)
 }
 
-/// A dark track color (web/src/arrange/canvas.ts `dark`): relative luminance under 0.18.
-fn is_dark(c: u32) -> bool {
-    let lin = |v: u32| {
-        let v = v as f32 / 255.0;
-        if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
-    };
-    0.2126 * lin((c >> 16) & 255) + 0.7152 * lin((c >> 8) & 255) + 0.0722 * lin(c & 255) < 0.18
-}
-
 /// A 1.5 px frame.
 fn outline(window: &mut Window, x: f32, y: f32, w: f32, h: f32, c: Hsla) {
     let t = 1.5;
@@ -187,7 +178,7 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
                         let (e0, e1) = (ex(c.start_beats) + 1.0, ex(c.start_beats + c.len_beats));
                         if e1 - e0 < 0.5 { continue; }
                         let (x0, x1) = (e0.max(ax as f64 - 8.0) as f32, e1.min((ax + aw) as f64 + 8.0) as f32);
-                        paint_clip(data, &peaks, m.color, m.midi, c, x0, y + 1.0, x1 - x0, th(i) - 2.0, ax, aw, v.ppb, left, true, window, cx);
+                        paint_clip(data, &peaks, m.color, m.midi, c, x0, y + 1.0, x1 - x0, th(i) - 2.0, ax, aw, v.ppb, left, true, true, window, cx);
                     }
                 }
             }
@@ -204,7 +195,7 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
                     continue;
                 }
                 let (x0, x1) = (e0.max(ax as f64 - 8.0) as f32, e1.min((ax + aw) as f64 + 8.0) as f32);
-                paint_clip(data, &peaks, t.color, t.midi, c, x0, y + 1.0, x1 - x0, th(i) - 2.0, ax, aw, v.ppb, left, false, window, cx);
+                paint_clip(data, &peaks, t.color, t.midi, c, x0, y + 1.0, x1 - x0, th(i) - 2.0, ax, aw, v.ppb, left, false, false, window, cx);
                 if !c.gain.is_empty() {
                     let head = data.heads.lock().unwrap().get(&c.id).copied().unwrap_or(NAME_H);
                     let cx0 = ex(c.start_beats) as f32;
@@ -241,7 +232,7 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
                     // A take the track plays from shows its "Used" tags instead of its name (canvas.ts).
                     let unnamed;
                     let shown = if used.is_empty() { c } else { unnamed = project::Clip { name: String::new(), ..c.clone() }; &unnamed };
-                    paint_clip(data, &peaks, t.color, t.midi, shown, x0, cy, x1 - x0, ch, ax, aw, v.ppb, left, true, window, cx);
+                    paint_clip(data, &peaks, t.color, t.midi, shown, x0, cy, x1 - x0, ch, ax, aw, v.ppb, left, true, false, window, cx);
                     let color = c.color.unwrap_or(t.color);
                     // The take's fades and their corner handles (a take edits like a clip: a corner drag fades it).
                     {
@@ -275,7 +266,7 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
                 if e1 - e0 < 0.5 { continue; }
                 let (x0, x1) = (e0.max(ax as f64 - 8.0) as f32, e1.min((ax + aw) as f64 + 8.0) as f32);
                 let c = project::Clip { id: k.key.clone(), name: k.name.clone(), start_beats: k.start_beats, len_beats: k.len_beats, hash: take.hash.clone(), notes: vec![], vel: vec![], repeats: vec![], color: take.color, mute: take.mute, lock: false, fades: None, gain: vec![] };
-                paint_clip(data, &peaks, t.color, t.midi, &c, x0, y + 1.0, x1 - x0, th(i) - 2.0, ax, aw, v.ppb, left, false, window, cx);
+                paint_clip(data, &peaks, t.color, t.midi, &c, x0, y + 1.0, x1 - x0, th(i) - 2.0, ax, aw, v.ppb, left, false, false, window, cx);
             }
         }
         // Tracks a launched clip plays over: their arrangement clips grey out until Back to Arrangement.
@@ -412,6 +403,13 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
                 window.paint_quad(fill(rect(x, ay, 1.0, (bottom - ay).max(0.0)), Hsla { a: 0.9, ..hex(theme::EDGE) }));
             }
         }
+        // Punch In/Out while on: a red line down the tracks at each end (Pro Tools' red punch markers).
+        if let Some((s0, e0)) = ov.punch {
+            let bottom = (ay + data.rows.total() - v.y_px).min(ay + ah);
+            for x in [x_of(s0).round(), x_of(e0).round() - 1.0] {
+                window.paint_quad(fill(rect(x, ay, 1.0, (bottom - ay).max(0.0)), Hsla { a: 0.7, ..hex(theme::DANGER) }));
+            }
+        }
         // Others' playheads: thin lines in their color.
         for &(beat, rgb) in &ov.people {
             let x = on_px(x_of(beat));
@@ -480,6 +478,11 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
         }
         if ov.looped.has() {
             paint_brace(window, cx, &ov.looped, x_of(ov.looped.s), x_of(ov.looped.e), oy);
+        }
+        // The punch range: a red bar along the ruler's bottom edge.
+        if let Some((s0, e0)) = ov.punch {
+            let (a, b) = (x_of(s0).round(), x_of(e0).round());
+            window.paint_quad(fill(rect(a, oy + RULER_H - 3.0, (b - a).max(1.0), 2.0), hex(theme::DANGER)));
         }
         // Bar numbers as Live draws them (canvas.ts): a numbered place gets a short hooked tick, the other bars a notch
         // at the bottom; beats and sixteenths get numbers only when the zoom has room for them.
@@ -766,7 +769,7 @@ fn paint_launcher(l: &LauncherOv, tracks: &[project::Track], rows: &crate::rows:
                     Some((_, state, phase)) => {
                         let color = hex(tracks[i].color);
                         window.paint_quad(quad(cell, Corners::all(px(theme::R2)), color, Edges::default(), transparent_black(), BorderStyle::default()));
-                        let ink = if (tracks[i].color >> 16 & 255) * 3 + (tracks[i].color >> 8 & 255) * 6 + (tracks[i].color & 255) > 1400 { hex(theme::PAGE) } else { hex(theme::WHITE) };
+                        let ink = hex(theme::PAGE); // every track color takes the page's dark text (design/tokens.json)
                         let blink = LAUNCH.get().is_some_and(|t| t.elapsed().as_millis() / 250 % 2 == 0);
                         let lit = *state == 1 || ((*state == 2 || *state == 3) && blink);
                         tri(window, x + 6.0, y + 2.0 + CELL_H / 2.0 - 4.0, 8.0, if lit { hex(theme::LEVEL) } else { ink });
@@ -795,7 +798,7 @@ const AGENT_TAG: f32 = theme::H_CTL_XS - 4.0;
 fn person_tag(window: &mut Window, cx: &mut App, name: &str, rgb: u32, x: f32, y: f32) {
     let w = person_tag_w(window, name);
     window.paint_quad(quad(rect(x, y, w, theme::T_MICRO + 6.0), Corners::all(px(theme::R2)), hex(rgb), Edges::default(), transparent_black(), BorderStyle::default()));
-    text(window, cx, name, x + 6.0, y + 1.0, theme::T_MICRO, hex(if is_dark(rgb) { theme::WHITE } else { theme::PAGE }));
+    text(window, cx, name, x + 6.0, y + 1.0, theme::T_MICRO, hex(theme::PAGE));
 }
 fn person_tag_w(window: &mut Window, name: &str) -> f32 { text_width(window, name, theme::T_MICRO) + 12.0 }
 
@@ -926,6 +929,9 @@ fn paint_clip(
     left: f64,
     // A take on its lane: faint in the track color, its waveform in the color (canvas.ts `dim`).
     dim: bool,
+    // A member's clip on its closed group's row (main.tsx `foldedInto`): dim, but with its solid name bar, so clips
+    // that overlap there cover each other's names instead of stacking the words (canvas.ts drew a head for them).
+    folded: bool,
     window: &mut Window,
     cx: &mut App,
 ) {
@@ -953,33 +959,30 @@ fn paint_clip(
         clip,
         Corners::all(px(theme::R2)),
         // As the web (canvas.ts): audio solid in the track color (look D), MIDI a dark shade of it (midiBody).
-        if dim { Hsla { a: 0.1, ..hex(color) } } else if midi { mix(color, theme::PAGE.rgb, if is_dark(color) { 0.45 } else { 0.7 }) } else { hex(color) },
+        if dim { Hsla { a: 0.1, ..hex(color) } } else if midi { mix(color, theme::PAGE.rgb, 0.7) } else { hex(color) },
         Edges::default(),
         transparent_black(),
         BorderStyle::default(),
     ));
-    if !dim { window.paint_quad(fill(rect(x0, y0, cw, head), hex(color))); }
+    if !dim || folded { window.paint_quad(fill(rect(x0, y0, cw, head), hex(color))); }
     if vx1 <= vx0 {
         return;
     }
     window.with_content_mask(Some(ContentMask { bounds: clip }), |window| {
-        // inkOn (web/src/palette.ts): white on dark track colors, ink on light ones.
-        let lum = ((color >> 16) & 255) as f32 * 0.299 + ((color >> 8) & 255) as f32 * 0.587 + (color & 255) as f32 * 0.114;
+        // One label color on every track color (Leo 2026-12-01: the colors that needed white text are retired).
+        let ink = if dim && !folded { theme::FG } else { theme::PAGE };
         for (k, line) in names.iter().enumerate() {
-            let ink = if dim { theme::FG } else if lum < 120.0 { theme::WHITE } else { theme::PAGE };
             text(window, cx, line, vx0 + 4.0, y0 + 1.0 + k as f32 * NAME_LINE, T_XS, hex(ink));
         }
         // "2 of 4" at the name bar's right end while other sounds are offered for the clip (sound options).
         if let Some(tag) = data.tags.get(&c.id).filter(|_| !names.is_empty()) {
             let w = text_width(window, tag, T_XS);
             let name_w = names.iter().map(|l| text_width(window, l, T_XS)).fold(0.0, f32::max);
-            let ink = if dim { theme::FG } else if lum < 120.0 { theme::WHITE } else { theme::PAGE };
             if vx1 - vx0 > name_w + w + 16.0 { text(window, cx, tag, vx1 - w - 4.0, y0 + 1.0, T_XS, Hsla { a: 0.7, ..hex(ink) }); }
         }
         // The loop corner (Logic's loop pointer): always drawn, so it can be found without hovering.
         let x1 = x0 + cw;
         if !dim && !midi && c.hash.is_some() && cw >= editor_core::edit::LOOP_MIN && x1 <= ax + aw && !names.is_empty() {
-            let ink = if lum < 120.0 { theme::WHITE } else { theme::PAGE };
             paint_loop_corner(window, x1, y0, ink);
         }
         let by = y0 + head;
@@ -1018,7 +1021,7 @@ fn paint_clip(
             let rh = ((bottom - top) / rows).min(8.0);
             let first = top + (bottom - top - rows * rh) / 2.0;
             let nh = if rows > 1.0 && rh >= 3.0 { rh - 1.0 } else { rh.max(0.5) };
-            let bright = if dim { Hsla { a: 0.4, ..hex(if is_dark(color) { theme::WHITE } else { theme::PAGE }) } } else { mix(color, theme::WHITE.rgb, if is_dark(color) { 0.45 } else { 0.15 }) }; // midiNote
+            let bright = if dim { Hsla { a: 0.4, ..hex(theme::PAGE) } } else { mix(color, theme::WHITE.rgb, 0.15) }; // midiNote
             for (k, &(p, s, l)) in c.notes.iter().enumerate() {
                 // Both ends in f64, kept near the screen before they become f32 (deep in, a note can be huge).
                 let n0 = x_at(s);

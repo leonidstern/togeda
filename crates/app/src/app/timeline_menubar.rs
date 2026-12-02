@@ -280,4 +280,17 @@ impl Timeline {
         if let Err(e) = l.set_safe(on, &song, &tl) { *self.shared.status.lock().unwrap() = format!("Safe mode not sent: {e}"); }
         cx.notify();
     }
+
+    /// Safe mode, one at a time (the safe bar's Load Next, a track's Load Plug-ins): that track's plug-ins load, the
+    /// rest stay off. `track` None: the next one still off.
+    pub(in crate::app) fn safe_load(&mut self, track: Option<String>, cx: &mut Context<Self>) {
+        let (Some(l), Some(doc)) = (self.live(), self.doc.clone()) else { return };
+        let (song, tl) = doc.read(cx).heard();
+        let r = match track {
+            Some(id) => l.safe_load_track(&id, &song, &tl),
+            None => l.safe_load_next(&song, &tl).map(|_| ()),
+        };
+        if let Err(e) = r { *self.shared.status.lock().unwrap() = format!("Plug-ins not sent: {e}"); }
+        cx.notify();
+    }
 }

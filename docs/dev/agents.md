@@ -362,6 +362,9 @@ SHA-256), Bounced Files into `Bounced Files/<name>/`, Picture moved, the rest
 to the Trash (web/scripts/headless/alternatives.ts); the app's Combine into
 One Project is the same through Bridge's `songFold`. Always show `--dry` to
 the person before folding their folders.
+`togeda find-audio <project> <folder> [--dry] [--json]` finds a project's missing sounds in a folder by their bytes
+(length from the header first, then SHA-256), copies matches into Audio Files and copies nothing with `--dry`; the
+app's File › Find Missing Audio… is the same code (crates/project/src/find_audio.rs).
 
 **The open window** (Leo 2026-11-28, "do recs" on syncing headless with the
 app): while the Togeda window has a project open, the app writes a heartbeat in

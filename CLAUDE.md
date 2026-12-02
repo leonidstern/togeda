@@ -215,8 +215,13 @@ follow, add one line here in the same PR.
 - Icons are 1 px line drawings (`svg.icon.stroke`).
 - **Colors**: dark theme, Apple-style greys and accent (#0a84ff = selected/on;
   blue means on or selected, nothing else). Track colors are Leo's palette
-  (#f18701 #7678ed #f7b801 #3d348b #f35b04 + 7 matching, in theme.css).
+  (#f18701 #7678ed #f7b801 #f35b04 + 6 matching, in design/tokens.json).
   Leo rejected Apple system colors for tracks: don't propose them again.
+  One label color (Leo 2026-12-01, "remove colors that needed diff font
+  color"): every track color takes the page's dark text; indigo velvet
+  (#3d348b) and amethyst (#9d4edd) are retired slots 3 and 9 that show as
+  medium slate blue, offered by no menu (palette.ts / project `KEPT`), and
+  ds-check fails a track color under 4.5:1 with dark text.
   All colors are tokens in theme.css (palette.ts reads the same CSS vars).
   Buttons on track headers and strips are the button fill (`fill-3`, was `ctl`),
   never `fill-2`: a selected header is `fill-2` and hid the S box (Leo 2026-10-29).
@@ -829,7 +834,7 @@ follow, add one line here in the same PR.
   recs 1-6 and 8): Togeda is a normal
   Mac app (Dock icon always, closing the window keeps it running, Window ›
   Togeda Cmd+0); no Bridge menu; the menu bar icon only when Settings ›
-  General asks; one Togeda Settings window (General, Plug-ins, MIDI, Places);
+  General asks; one Togeda Settings window (General, Plug-ins, Places; MIDI controllers are the MIDI menu's since 2026-12-02);
   no pairing in the app's UI since B3 (no Browsers tab or notice; its panel
   says "Plug-ins ready" and shows a code only while a dev user's page waits);
   inside the window the page says "Plug-ins" (info bar "Plug-ins ·
@@ -1346,6 +1351,12 @@ follow, add one line here in the same PR.
   (window buttons inside it). Plug-in windows float above the editor, hide behind other apps and hand Togeda's keys
   back (app/native.rs PLUGIN_KEYS). GPUI needs gpui_platform's `font-kit` feature on a Mac, else no text draws. A Mac
   output with inputs (an interface) makes macOS ask for the microphone once: expected.
+- Audio and MIDI menus (Leo 2026-12-02, "midi and audio menu do same style"): the info bar's Audio and MIDI icons open
+  menus in one frame at the same spot (panels/audio.rs `pop`, `tab_row`): Audio has Output, Input and Plug-ins tabs (the
+  last one comes back), MIDI has Controllers and Map; Map mode is on exactly while the Map tab shows (Option+M opens it),
+  no floating MIDI Map panel. Recs 1-3 ("recs"): Output Device picked in Togeda (System Output follows System Settings;
+  a Core Audio UID kept per Mac, prefs `outputDevice`, NativeOut::setDevice on the HAL unit, the system's output while
+  it's gone), an activity dot per controller, no MIDI tab in Settings.
 - Right-click menus in the native Mac app are the Mac's own NSMenus (Leo 2026-12-01, "yes"): items built as
   `kit::menu::MenuItem`, shown by `kit::menu::pop` through the Swift shell; Linux and tests draw the kit's Menu.
   Colors in those menus (Leo 2026-12-01, "put track colors compact inside first menu just colors no names"): Clip,
@@ -1403,6 +1414,26 @@ follow, add one line here in the same PR.
   recovery copy (written whenever a save fails) offers Recover (Bring In) / Open Last Saved, and the project that was
   loading plug-ins or playing opens in safe mode for the session (File › Reopen with Plug-ins Off by hand). Anything
   that deletes from Audio Files goes through `project::inuse::unused_audio` (Main, alternatives, backups, whole history).
+- Click, Countoff, Punch, Low Latency (Leo 2026-12-02, "do recs" 1-4 on the deeper release-notes list): the native
+  app's Click is synthesized in the engine (`daw/metronome.h`, Beep or Wood, no samples) on every beat of the tempo
+  map, output only (never takes, exports or meters); Countoff counts 1/2/4 bars in silence before Record (`nativePlay`
+  `count`, state says playing at `from` while counting); Punch In/Out (Cmd+Shift+P) is per person like the loop, set
+  from the selected time, plays from a bar before and keeps only the range (`record::punch_passes`); Low Latency
+  Monitoring (Logic's) turns off plug-ins over 5 ms on the armed track and Main while recording (`Chain::setLowLatency`,
+  instruments stay). Click, Countoff and Low Latency are this Mac's settings (prefs `click`, Audio menu); keys Keypad 7
+  and 8 (Pro Tools), K and Shift+K (Logic).
+  File safety (Leo 2026-12-02, "do recs" 9-13 of the deeper list): a project locked, on a read-only disk or in an
+  unwritable folder opens Read-only (`project::file::read_only`, EditDoc `read_only`: edits stay in memory, saves
+  refused) with File › Save a Copy… into Music/Togeda; File › Find Missing Audio… and `togeda find-audio` match by
+  bytes (`project::find_audio`); every WAV writer turns RF64 past 4 GB (`daw/wav.h`; dr_wav needs decode.cpp's Guard
+  to read one); exports and commits carry an ACID chunk and iXML note only when the tempo holds over the range
+  (editor_core export.rs `fixed_tempo`); the Mac stays awake while playing, recording or exporting (io/KeepAwake).
+- Deeper options 15, 20, 23 (Leo 2026-12-02, "do recs"): safe mode brings plug-ins back a track at a time (Load Next on
+  the bar and in the Audio menu: Main, returns, then tracks; a track's Load Plug-ins on This Track; chains.rs `safe_on`);
+  the output pick is the Audio menu's Output Device (PR #597), and the microphone never opens a Bluetooth input on its own
+  (native io/DevicePick.h); templates (editor_core/templates.rs, `Editor::make_template_from`): File › Save as Template… into
+  ~/Music/Togeda/Templates with plug-ins and settings, no clips unless Include Audio, New from Template ▸ with Default for
+  New Projects (pref `defaultTemplate`), a fresh history and id per project; `togeda new --from` the same.
 - Opus proxies only for shared projects (Leo 2026-10-29, solo server use
   option 4): uploads always get peaks; the proxy is made once a project with
   the file has another member or a share link on (reviews don't count),

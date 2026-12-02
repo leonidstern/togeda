@@ -78,7 +78,8 @@ Everything works as on studio.togeda.app, and more:
   is put together by the app, which only reads what changed, so saving a big
   project with many plug-ins stays quick.
 - **Record the microphone in Native.** The Mac's own input records in the
-  app.
+  app. Togeda never opens a Bluetooth microphone by itself, because that
+  would drop your headphones to call quality. It takes the first wired input.
 - **Voice notes without the browser.** The app records your voice notes,
   with Apple's AAC encoder. The first time, macOS asks to use the
   microphone.
@@ -208,6 +209,26 @@ alternative, any backup or any saved version still uses.
   Plug-ins**. To open a project that way yourself, choose **File › Reopen
   with Plug-ins Off**. Nothing about it is saved in the project.
 
+### Locked projects and moved files
+
+**Open anything, lose nothing.**
+
+- **Read-only projects.** A project that's locked in the Finder, on a disk
+  you can only read, or in a folder you can't write to opens as usual, with
+  **Read-only** next to its name. You can play it, look around and try
+  edits; Togeda doesn't write over the file. To keep your edits, choose
+  **File › Save a Copy…**: Togeda saves the project with its whole history
+  and its audio in **Music › Togeda** and opens the copy.
+- **Find moved audio by its sound.** When sounds are missing because a folder
+  was moved or renamed, choose **File › Find Missing Audio…** and pick the
+  folder to look in. Togeda checks every audio file there by its bytes, not
+  its name, so a renamed file is found too, copies each match into the
+  project's **Audio Files** and says how many it found. Agents do the same
+  with `togeda find-audio <project> <folder>`.
+- **The Mac stays awake.** While Togeda plays, records or exports, your Mac
+  doesn't go to sleep. The display can still dim; when it all stops, the Mac
+  sleeps as you set it.
+
 ### Alternatives and versions
 
 **Try ideas without copies.** One project, one folder: a different cut or a
@@ -276,11 +297,11 @@ left. Drag its empty space to move the window, and double-click it to zoom.
 The Mac's menu bar has Togeda's menus, with things where Pro Tools keeps
 them:
 
-- **File:** New Project, Open…, Open Recent, Close Tab, Close Window,
+- **File:** New Project, New from Template, Open…, Open Recent, Close Tab, Close Window,
   Reopen Closed Tab, Save Version…, **Import**
   (audio, DAWproject or AAF, tracks from another project, video),
   **Picture** (the picture track's tools), Export…, Share…, Send for
-  Review…, New Album…, Project Settings… and Show in Finder.
+  Review…, New Album…, Save as Template…, Project Settings… and Show in Finder.
 - **Edit:** Undo and Redo, named for the step (**Undo Split**), cut, copy,
   paste, split, **Separate Clip**, heal, consolidate, **Trim Clip**, **Fades**, Insert Silence,
   Delete Time, **Select** and **Automation**.
@@ -352,7 +373,8 @@ plug-ins, comments and history, exactly as it was when you left it.
 - **+** at the end of the row, or **Cmd+N**, makes a new project in a new
   tab.
 - **Switch** with a click, **Control+Tab** and **Control+Shift+Tab**, or
-  **Cmd+1** to **Cmd+8** for the tab at that place.
+  **Cmd+1** to **Cmd+8** for the tab at that place. Each tab keeps its own
+  scroll, zoom, selected clips, selected time and insert line, asleep too.
 - **Close** with the tab's **×**, **Cmd+W** or a middle click. **Cmd+Shift+T**
   brings back the last tab you closed. Right-click a tab for Close Other
   Tabs, Close Tabs to the Right, Show in Finder and Copy Link for Agent.
@@ -497,20 +519,19 @@ Togeda** (Mac) or **Exit** (Windows).
 ## Settings
 
 **Set it up your way.** On a Mac, choose **Togeda › Settings…** (**Cmd+,**).
-One window, four tabs:
+One window, three tabs:
 
 - **General:** **Open at Login**, the version and **Check for Updates…**.
 - **Plug-ins:** which formats the plug-in picker lists (AU, VST3, CLAP),
   **Keep plug-in windows in front** (on by default), and how many were found,
   with **Rescan**. A project still plays a plug-in in a format you hide.
-- **MIDI:** your controllers, with **Use** and **Feedback**.
 - **Places:** the folders Togeda lists under Places, with **Add Folder…** and
   **Remove**.
 
 ![Togeda Settings on a Mac, the Plug-ins tab](images/togeda-settings.png)
 
 On Windows, choose **Settings…** in the window or the icon's panel. It has
-the same plug-in formats, plug-in windows, Places, MIDI, and
+the same plug-in formats, plug-in windows, Places, and
 **Open at sign-in**.
 
 Plug-in windows open where you last left them, or on the screen with your

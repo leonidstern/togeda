@@ -166,8 +166,8 @@ export function Toolbar() {
       <span className="contents max-[699px]:hidden"><ToolbarFrameRate /></span>
       <span id="people" className="flex items-center max-[699px]:hidden">
         {people.slice(0, shown).map(([k, p], i) => k === sync.me
-          ? <Avatar key={k} name={p.user} title={`${p.user} (you)`} color={PEOPLE[p.colorIdx % 12]} ring="var(--color-fill-2)" className={i ? "-ml-1.5" : ""} />
-          : <PersonMenu key={k} id={k} user={p.user} color={PEOPLE[p.colorIdx % 12]} className={i ? "-ml-1.5" : ""} />)}
+          ? <Avatar key={k} name={p.user} title={`${p.user} (you)`} color={PEOPLE[p.colorIdx % PEOPLE.length]} ring="var(--color-fill-2)" className={i ? "-ml-1.5" : ""} />
+          : <PersonMenu key={k} id={k} user={p.user} color={PEOPLE[p.colorIdx % PEOPLE.length]} className={i ? "-ml-1.5" : ""} />)}
         {people.length > shown && <span className="avatar -ml-1.5 h-6 min-w-6 px-1 rounded-full grid place-items-center text-xs font-medium bg-fill-3 text-white border-2 border-fill-2">+{people.length - shown}</span>}
         <AgentsAtWork first={!people.length} />
       </span>
@@ -224,7 +224,7 @@ function AgentsAtWork({ first }: { first: boolean }) {
         ? <span data-info={info} className={cx("avatar size-6 rounded-full overflow-hidden flex-none bg-fill-3 border-2 border-fill-2", first && i === 0 ? "" : "-ml-1.5")}>
             <img src={a.icon} alt={a.name} className="size-full object-cover" draggable={false} />
           </span>
-        : <Avatar name={a.name} title={info} color={PEOPLE[Math.abs(h) % 12]} ring="var(--color-fill-2)" className={first && i === 0 ? "" : "-ml-1.5"} />}
+        : <Avatar name={a.name} title={info} color={PEOPLE[Math.abs(h) % PEOPLE.length]} ring="var(--color-fill-2)" className={first && i === 0 ? "" : "-ml-1.5"} />}
     </span>;
   });
 }

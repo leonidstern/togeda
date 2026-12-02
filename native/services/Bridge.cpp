@@ -1549,12 +1549,15 @@ bool Bridge::handlePlaces(const SessionPtr& sp, const std::string& t, const json
 // The Togeda window's Playback Engine switch (Mac, phase 1): the page sends the
 // engine snapshot and transport here instead of to its own Wasm engine, and
 // gets the playhead, meters and missing files back 20 times a second.
-//   nativeOn {project, buffer, exclusive}  starts the output (buffer: frames per cycle, 256 when not said;
-//                                 exclusive: Windows' Low Latency); answers native {on, rate, out}
+//   nativeOn {project, buffer, exclusive, device}  starts the output (buffer: frames per cycle, 256 when not said;
+//                                 exclusive: Windows' Low Latency; device: an output's UID, "" the system's);
+//                                 answers native {on, rate, out}
 //   nativeOff                     stops it
 //   nativeBuffer {frames}         Buffer Size (Leo 2026-11-09): answers nativeOut {out}
 //   nativeMode {exclusive}        Low Latency (Exclusive) on Windows (Leo 2026-11-10): answers nativeOut {out}
-//   out: {buffer, min, max, rate, deviceMs, device, canExclusive, exclusive, note}, sent again as
+//   nativeDevice {uid}            Output Device (Leo 2026-12-02): "" follows System Settings; answers nativeOut {out}
+//   out: {buffer, min, max, rate, deviceMs, device, canExclusive, exclusive, note, devices: [{uid, name}], uid,
+//   picked}, sent again as
 //   nativeOut when another output is picked (note: why Low Latency was asked for but plays shared)
 //   nativeSong {snap (base64 ESN1), sources: [[engine source id, sha256], ...]}
 //   nativePlay {from}, nativeStop, nativeLoop {on, start, end}
@@ -1624,6 +1627,7 @@ bool Bridge::handleNative(const SessionPtr& sp, const std::string& t, const json
         if (mic_) mic_->setRate(rate);
         nativeOut_->setBuffer(int(std::clamp(num(msg, "buffer", NativeOut::kDefaultBuffer), 16.0, 8192.0)));
         nativeOut_->setExclusive(flag(msg, "exclusive"));
+        nativeOut_->setDevice(str(msg, "device", 256));
         std::string error;
         NativeEngine* engine = native_.get();
         // Tests: the loop gear's interface is also the output (its Out 1-2), so a take from its inputs comes back in time.
@@ -1674,6 +1678,13 @@ bool Bridge::handleNative(const SessionPtr& sp, const std::string& t, const json
         latencyNative();
         return send(s, {{"t", "nativeOut"}, {"out", nativeOutJson()}}), true;
     }
+    if (t == "nativeDevice") {
+        if (!nativeOut_->setDevice(str(msg, "uid", 256)))
+            return fail("output", "Neither that output nor the system's output would start.");
+        nativeOutVersion_ = nativeOut_->infoVersion();
+        latencyNative();
+        return send(s, {{"t", "nativeOut"}, {"out", nativeOutJson()}}), true;
+    }
     if (t == "nativeMode") {
         nativeOut_->setExclusive(flag(msg, "exclusive"));
         nativeOutVersion_ = nativeOut_->infoVersion();
@@ -1706,7 +1717,7 @@ bool Bridge::handleNative(const SessionPtr& sp, const std::string& t, const json
     }
     if (t == "nativePlay") {
         native_->setTempo(num(msg, "bpm", 120), int(whole(msg, "num", 4, 1, 64)), int(whole(msg, "den", 4, 1, 64)));
-        return native_->play(whole(msg, "from", 0, 0, kMaxFrames53)), true;
+        return native_->play(whole(msg, "from", 0, 0, kMaxFrames53), int(whole(msg, "count", 0, 0, 8))), true;
     }
     if (t == "nativeStop") return native_->stop(), true;
     if (t == "nativeLoop") {
@@ -1752,6 +1763,22 @@ bool Bridge::handleNative(const SessionPtr& sp, const std::string& t, const json
         return true;
     }
     if (t == "nativeMono") return native_->setMono(flag(msg, "on")), true;
+    // Click and Countoff (recs 1, 2): the click's settings; `nativePlay` takes `count` (bars).
+    if (t == "nativeClick") {
+        native_->setClick(flag(msg, "on"), flag(msg, "onlyRec"), float(std::clamp(num(msg, "gain", 0.5), 0.0, 2.0)),
+                          int(whole(msg, "sound", 0, 0, 1)));
+        return true;
+    }
+    // Low Latency Monitoring (rec 4): {on, max (frames), tracks: [ids]} -> {off: [plug-in names switched off]}.
+    if (t == "nativeLowLatency") {
+        lowOn_ = flag(msg, "on");
+        lowMax_ = int(whole(msg, "max", 240, 0, 1 << 20));
+        lowTracks_.clear();
+        if (msg.contains("tracks") && msg["tracks"].is_array())
+            for (const auto& id : msg["tracks"])
+                if (id.is_string() && lowTracks_.size() < 64) lowTracks_.insert(id.get<std::string>().substr(0, 100));
+        return send(s, {{"t", "nativeLowLatency"}, {"off", lowLatencyNative(s)}}), true;
+    }
     // Recording (recs 1 and 2): from a track's output (its engine index) or an interface input pair.
     const json req = msg.contains("req") && msg["req"].is_number_integer() ? msg["req"] : json(0);
     if (t == "nativeRec") {
@@ -1914,6 +1941,15 @@ void Bridge::wireNative(const Session& s) {
     native_->setLinks(links);
     focusNative();
     thruNative(s);
+    lowLatencyNative(s);
+}
+
+std::vector<std::string> Bridge::lowLatencyNative(const Session& s) {
+    std::vector<std::string> off;
+    for (const auto& [track, ts] : s.tracks)
+        if (ts.chain)
+            for (auto& name : ts.chain->setLowLatency(lowOn_ && lowTracks_.count(track) > 0, lowMax_)) off.push_back(std::move(name));
+    return off;
 }
 
 // The track the controllers play, for Native's live instrument while stopped (live edits 5).
@@ -1944,8 +1980,11 @@ void Bridge::focusNative() {
 // latency past the buffer and its name.
 json Bridge::nativeOutJson() const {
     const NativeOut::Info i = nativeOut_ ? nativeOut_->info() : NativeOut::Info{};
+    json devices = json::array();
+    for (const auto& d : i.devices) devices.push_back({{"uid", d.uid}, {"name", d.name}});
     return {{"buffer", i.buffer}, {"min", i.min}, {"max", i.max}, {"rate", i.rate}, {"deviceMs", i.deviceMs}, {"device", i.device},
-            {"canExclusive", i.canExclusive}, {"exclusive", i.exclusive}, {"note", i.note}};
+            {"canExclusive", i.canExclusive}, {"exclusive", i.exclusive}, {"note", i.note}, {"devices", devices},
+            {"uid", i.uid}, {"picked", i.picked}};
 }
 
 void Bridge::nativeOff() {
@@ -2123,7 +2162,7 @@ bool Bridge::handleSongs(const SessionPtr& sp, const std::string& t, const json&
     if (t == "songFront") {
         songFront_ = s.conn->id;
         const auto it = openSongs_.find(s.conn->id);
-        if (platform_.songFolder) platform_.songFolder(it == openSongs_.end() ? "" : songs_->folder(it->second.project).string());
+        if (platform_.songFolder) platform_.songFolder(it == openSongs_.end() ? "" : songFolderOf(it->first, it->second.project).string());
         if (req.is_number_integer() && req.get<int64_t>() != 0) send(s, {{"t", "songFronted"}, {"req", req}});
         return true;
     }
@@ -2155,7 +2194,7 @@ bool Bridge::handleSongs(const SessionPtr& sp, const std::string& t, const json&
         if (const auto o = openSongs_.find(s.conn->id); o != openSongs_.end() && o->second.project == project && msg.contains("inbox") &&
             msg["inbox"].is_boolean() && msg["inbox"].get<bool>()) {
             o->second.inbox = true;
-            songs_->heartbeat(project, true, o->second.dirty);
+            songs_->heartbeat(project, true, o->second.dirty, o->second.dir);
         }
         json inbox = json::array();
         for (const auto& it : songs_->inbox(project)) {
@@ -2190,7 +2229,7 @@ bool Bridge::handleSongs(const SessionPtr& sp, const std::string& t, const json&
     if (t == "songDirty") {
         if (const auto o = openSongs_.find(s.conn->id); o != openSongs_.end() && o->second.project == project) {
             o->second.dirty = msg.contains("dirty") && msg["dirty"].is_boolean() && msg["dirty"].get<bool>();
-            songs_->heartbeat(project, o->second.inbox, o->second.dirty);
+            songs_->heartbeat(project, o->second.inbox, o->second.dirty, o->second.dir);
         }
         return true;
     }
@@ -2221,7 +2260,7 @@ bool Bridge::handleSongs(const SessionPtr& sp, const std::string& t, const json&
     //   songPicture {project, name}  ->  songPictured {token?, size?}  (none when it isn't there)
     if (t == "songPicture") {
         const std::string name = str(msg, "name", 500);
-        const fs::path folder = songs_->folder(project);
+        const fs::path folder = songFolderOf(s.conn->id, project);
         json r = {{"t", "songPictured"}, {"req", req}};
         if (folder.empty() || !plainName(name)) return send(s, r), true;
         // {proxy: true}: the small copy `togeda cut` made in Picture/Proxies/<name's stem>.mp4 (agent video rec 3),
@@ -2257,7 +2296,7 @@ bool Bridge::handleSongs(const SessionPtr& sp, const std::string& t, const json&
     //   songDownload {project, url, name}  ->  songDownloaded {token?, size?, error?}
     if (t == "songDownload") {
         const std::string url = str(msg, "url", 2000), name = str(msg, "name", 500);
-        const fs::path folder = songs_->folder(project);
+        const fs::path folder = songFolderOf(s.conn->id, project);
         json r = {{"t", "songDownloaded"}, {"req", req}};
         if (!platform_.download) return r["error"] = "this version of the app can't download", send(s, r), true;
         if (folder.empty()) return r["error"] = "the project has no folder on this Mac yet", send(s, r), true;
@@ -2309,7 +2348,7 @@ bool Bridge::handleSongs(const SessionPtr& sp, const std::string& t, const json&
     // Picture; the window then reads it as songPicture's file. songCopying {p} while it runs.
     //   songPlayableCopy {project}  ->  songCopied {token?, name?, size?, error?}  (none of them: canceled)
     if (t == "songPlayableCopy") {
-        const fs::path folder = songs_->folder(project);
+        const fs::path folder = songFolderOf(s.conn->id, project);
         json r = {{"t", "songCopied"}, {"req", req}};
         if (!platform_.playableCopy) return r["error"] = "this version of the app can't make copies", send(s, r), true;
         if (folder.empty()) return r["error"] = "the project has no folder on this Mac yet", send(s, r), true;
@@ -2347,7 +2386,7 @@ bool Bridge::handleSongs(const SessionPtr& sp, const std::string& t, const json&
     if (t == "songAdopt") {
         const std::string hash = str(msg, "hash", 64), name = str(msg, "name", 500);
         const double size = num(msg, "size", -1);
-        const fs::path folder = songs_->folder(project);
+        const fs::path folder = songFolderOf(s.conn->id, project);
         json r = {{"t", "songAdopted"}, {"req", req}, {"done", false}};
         const bool sha = hash.size() == 64 && std::all_of(hash.begin(), hash.end(), [](char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'); });
         if (folder.empty() || !sha || size <= 0) return send(s, r), true;
@@ -2388,7 +2427,7 @@ bool Bridge::handleSongs(const SessionPtr& sp, const std::string& t, const json&
         return true;
     }
     if (t == "songReveal") {
-        const fs::path dir = songs_->folder(project);
+        const fs::path dir = songFolderOf(s.conn->id, project);
         if (!dir.empty() && platform_.reveal) platform_.reveal(dir.string());
         return true;
     }
@@ -2401,6 +2440,18 @@ bool Bridge::handleSongs(const SessionPtr& sp, const std::string& t, const json&
             openedDir_.clear();
         // The native app opens a .togeda in place (`dir`, its folder): that folder is the project's, wherever it is,
         // so exports, commits and sounds land beside the file it reads (Leo 2026-12-02, "fix and look for more").
+        fs::path inPlace;
+        if (const std::string in = str(msg, "dir", 4096); !in.empty()) {
+            const fs::path dir(in);
+            std::error_code ec;
+            if (dir.is_absolute() && fs::is_directory(dir, ec) && !fs::is_symlink(fs::symlink_status(dir, ec)))
+                for (const auto& e : fs::directory_iterator(dir, ec))
+                    if (e.path().extension() == ".togeda" && e.path().filename().string()[0] != '.' && e.is_regular_file(ec)) {
+                        inPlace = fs::weakly_canonical(dir, ec);
+                        if (ec) inPlace = dir.lexically_normal();
+                        break;
+                    }
+        }
         if (const std::string in = str(msg, "dir", 4096); !in.empty()) {
             const fs::path dir(in);
             std::error_code ec;
@@ -2416,12 +2467,20 @@ bool Bridge::handleSongs(const SessionPtr& sp, const std::string& t, const json&
         // An alternative (Leo 2026-11-30, version control recs): kept in its song's folder, Alternatives/<name>/.
         const fs::path dir = songs_->open(project, str(msg, "name", 500), error, str(msg, "altOf", 100));
         if (dir.empty()) return fail("song-folder", error);
+        // Sounds put in Audio Files by someone else (a project `togeda new` made, an agent's import): known by their
+        // hash before the engine looks for them, else they play silent as "not in its folder yet". The native window
+        // sends no songCheck, which did this for the web page.
+        songs_->adoptAudio(project);
         if (const auto o = openSongs_.find(s.conn->id); o != openSongs_.end() && o->second.project != project) songEnd(s.conn->id);
         openSongs_[s.conn->id] = OpenSong{project};  // inbox said again by its next songCheck; dirty until the page says it wrote
+        // Opened in place: this page writes beside its file (exports, prints, the heartbeat), even when another tab
+        // opens a copy of the project from another folder later and the folder kept by id moves there.
+        if (!inPlace.empty() && songs_->altOf(project).empty()) openSongs_[s.conn->id].dir = inPlace;
         // A page opening a project is the one in front (the window shows the tab it opens in).
         songFront_ = s.conn->id;
-        if (platform_.songFolder) platform_.songFolder(dir.string());
-        return send(s, {{"t", "song"}, {"req", req}, {"project", project}, {"folder", dir.string()}, {"have", songs_->have(project)},
+        const fs::path mine = openSongs_[s.conn->id].dir.empty() ? dir : openSongs_[s.conn->id].dir;
+        if (platform_.songFolder) platform_.songFolder(mine.string());
+        return send(s, {{"t", "song"}, {"req", req}, {"project", project}, {"folder", mine.string()}, {"have", songs_->have(project)},
                         {"locked", songs_->locked(project)}, {"altOf", songs_->altOf(project)}}),
                true;
     }
@@ -3178,7 +3237,7 @@ bool Bridge::handleExport(const SessionPtr& sp, const std::string& t, const json
         return send(s, m), true;
     }
     const std::string project = str(msg, "project", 100), folder = str(msg, "folder", 200);
-    const fs::path song = songs_->folder(project);
+    const fs::path song = songFolderOf(s.conn->id, project);
     if (song.empty()) return fail("song-folder", "The project has no folder on this Mac yet.");
     if (!folder.empty() && !plainName(folder)) return fail("bad-request", "That folder name can't be used.");
     const fs::path bounced = song / "Bounced Files";
@@ -3503,6 +3562,13 @@ bool Bridge::handleExport(const SessionPtr& sp, const std::string& t, const json
     }
     job->bext = flag(msg, "bext");
     job->stampAt = std::max(0.0, finite(num(msg, "stampAt", 0), 0));
+    if (msg.contains("acid") && msg["acid"].is_object()) {  // the one tempo over the range (deeper recs 12)
+        const auto& a = msg["acid"];
+        job->acidBpm = std::clamp(finite(num(a, "bpm", 0), 0), 0.0, 999.0);
+        job->acidNum = int(whole(a, "num", 4, 1, 64));
+        job->acidDen = int(whole(a, "den", 4, 1, 64));
+    }
+    job->tempoNote = str(msg, "tempoNote", 200);
     if (msg.contains("prints") && msg["prints"].is_array())
         for (const auto& e : msg["prints"]) {
             // [index, chain, key?]: the key keeps the print in the project's Print Cache (rec 12).
@@ -3830,7 +3896,7 @@ bool Bridge::processRun(const SessionPtr& sp, const json& msg, const json& req, 
     job->stampAt = std::max(0.0, finite(num(msg, "stampAt", 0), 0));
     // Kept in the project's Print Cache (rec 12), by the editor's key or else the chain's own.
     if (const std::string key = str(msg, "key", 64).size() == 64 ? str(msg, "key", 64) : chainPrintKey(it->second.spec); key.size() == 64) {
-        const fs::path song = songs_->folder(project);
+        const fs::path song = songFolderOf(s.conn->id, project);
         if (!song.empty() && unlinked(song, song / "Print Cache")) job->key = key, job->cache = song / "Print Cache";
     }
     const std::string name = str(msg, "name", 250);
@@ -4757,12 +4823,21 @@ void Bridge::songEnd(int conn) {
     const auto it = openSongs_.find(conn);
     if (it == openSongs_.end()) return;
     const std::string project = it->second.project;
+    const fs::path own = it->second.dir;
     openSongs_.erase(it);
-    if (songs_ && !project.empty() && !songConnOf(project)) songs_->heartbeatEnd(project);
+    if (songs_ && !own.empty()) songs_->heartbeatEnd(project, own);  // its own folder
+    else if (songs_ && !project.empty() &&
+             std::none_of(openSongs_.begin(), openSongs_.end(), [&](const auto& o) { return o.second.project == project && o.second.dir.empty(); }))
+        songs_->heartbeatEnd(project);
     if (songFront_ == conn) {
         songFront_ = 0;
         if (platform_.songFolder) platform_.songFolder("");
     }
+}
+
+fs::path Bridge::songFolderOf(int conn, const std::string& project) const {
+    if (const auto o = openSongs_.find(conn); o != openSongs_.end() && o->second.project == project && !o->second.dir.empty()) return o->second.dir;
+    return songs_ ? songs_->folder(project) : fs::path();
 }
 
 int Bridge::songConnOf(const std::string& project) const {
@@ -4778,7 +4853,7 @@ void Bridge::tick() {
     // as before and warn that the window's unsaved edits aren't in it.
     if (songs_)
         for (const auto& [conn, o] : openSongs_)
-            if (!o.project.empty()) songs_->heartbeat(o.project, o.inbox, o.dirty);
+            if (!o.project.empty()) songs_->heartbeat(o.project, o.inbox, o.dirty, o.dir);
     // Codes don't last: the window shows the next one. The last one is kept for a while (kLastCodeGraceMs).
     if (!pairingPaused_ && options_.fixedCode.empty() && nowMs() - codeMadeMs_ > kCodeLifetimeMs) {
         lastCode_ = code_;

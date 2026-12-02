@@ -31,7 +31,7 @@ fn big(root: &std::path::Path, tracks: usize, clips: usize) -> anyhow::Result<st
     ed.tx("Big project", |e| {
         let first: Vec<String> = e.song().tracks.iter().map(|t| t.id.clone()).collect();
         for i in 0..tracks {
-            let id = match first.get(i) { Some(id) if i == 0 => id.clone(), _ => e.add_track(&format!("Track {}", i + 1), Some((i % 12) as i64), None) };
+            let id = match first.get(i) { Some(id) if i == 0 => id.clone(), _ => e.add_track(&format!("Track {}", i + 1), Some(project::next_color(i)), None) };
             for k in 0..clips {
                 e.add_clip(NewClip::audio(&id, (k as f64 * 3.0 * tick_per_s).round(), &blob, 2.0 * rate, &format!("Clip {}.{}", i + 1, k + 1)), false);
             }

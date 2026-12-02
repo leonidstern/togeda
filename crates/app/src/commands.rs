@@ -155,6 +155,15 @@ actions!(
         ImportAudio,
         /// File › Save as New Project… (and a track header's menu): the selected tracks as a project of their own.
         SaveAsNewProject,
+        /// File › Save a Copy…: the whole project (history, versions, audio) into a new folder in Music › Togeda, opened
+        /// there; for a read-only project (deeper recs 9).
+        SaveACopy,
+        /// File › Find Missing Audio…: the Finder picks a folder; files missing from Audio Files are found in it by
+        /// their bytes and copied in (deeper recs 10).
+        FindMissingAudio,
+        /// File › Save as Template…: the project's tracks, returns, plug-ins and their settings, without clips unless
+        /// asked, in Music › Togeda › Templates (editor_core::templates).
+        SaveAsTemplate,
         /// File › Show in Finder: the project's folder in Music › Togeda.
         ShowInFinder,
         /// File › Reopen with Plug-ins Off: the project plays without its plug-ins for this session (safe mode; nothing
@@ -198,6 +207,14 @@ actions!(
         NewReturnTrack,
         /// Cmd+Shift+. (Pro Tools' All MIDI Notes Off): every instrument lets go of every note, plug-in tails cut.
         Panic,
+        /// Keypad 7 (Pro Tools), K (Logic): the click on every beat, heard only here (recs 1).
+        ClickToggle,
+        /// Keypad 8 (Pro Tools), Shift+K (Logic): Record counts in first (recs 2).
+        CountoffToggle,
+        /// Cmd+Shift+P (Pro Tools' QuickPunch): Record keeps only the punch range, set from the selected time (recs 3).
+        PunchInOut,
+        /// The Audio menu's Low Latency Monitoring (Logic's): plug-ins with latency go off while recording (recs 4).
+        LowLatencyMonitoring,
         /// Main heard in mono, to check the mix: only I hear it.
         MonoCheck,
         /// Every plug-in bypassed, for a before and after: only I hear it.
@@ -206,8 +223,10 @@ actions!(
         MeasureLoudness,
         /// Togeda › Settings… (Cmd+,): the app's Settings (General, Plug-ins, MIDI, Places).
         AppSettings,
-        /// The info bar's Audio: the Audio menu (Buffer Size, dropouts, plug-ins, Hardware Interface, MIDI), or closes it.
+        /// The info bar's Audio: the Audio menu (Output, Input, Plug-ins), or closes it.
         ShowAudio,
+        /// The info bar's MIDI: the MIDI menu (Controllers, Map), or closes it.
+        ShowMidi,
         /// Option+Shift+E: the Clip View takes the tracks' room, and back (Bitwig's Edit view, pick 72).
         ExpandClipView,
         /// Option+4: Snap on and off. Option+1 and 2: a narrower or wider grid. Option+3: triplets on and off.
@@ -430,6 +449,9 @@ pub static COMMANDS: &[Command] = &[
     Command { name: "Import Audio…", menu: "File", place: Place::Editor, keys: same(&["cmd-shift-i"]), action: || Box::new(ImportAudio), line: true },
     Command { name: "Import Tracks…", menu: "File", place: Place::Editor, keys: same(&["alt-shift-i"]), action: || Box::new(ImportTracks), line: false },
     Command { name: "Save as New Project…", menu: "File", place: Place::Editor, keys: same(&[]), action: || Box::new(SaveAsNewProject), line: false },
+    Command { name: "Save a Copy…", menu: "File", place: Place::Editor, keys: same(&[]), action: || Box::new(SaveACopy), line: false },
+    Command { name: "Find Missing Audio…", menu: "File", place: Place::Editor, keys: same(&[]), action: || Box::new(FindMissingAudio), line: false },
+    Command { name: "Save as Template…", menu: "File", place: Place::Editor, keys: same(&[]), action: || Box::new(SaveAsTemplate), line: false },
     Command { name: "Show in Finder", menu: "File", place: Place::Editor, keys: same(&[]), action: || Box::new(ShowInFinder), line: false },
     Command { name: "Reopen with Plug-ins Off", menu: "File", place: Place::Editor, keys: same(&[]), action: || Box::new(ReopenPluginsOff), line: false },
     Command { name: "Close Tab", menu: "File", place: Place::Editor, keys: same(&["cmd-w"]), action: || Box::new(CloseTab), line: true },
@@ -589,9 +611,10 @@ pub static COMMANDS: &[Command] = &[
     Command { name: "Show Version History", menu: "View", place: Place::Editor, keys: same(&[]), action: || Box::new(ShowVersionHistory), line: false },
     Command { name: "Show Undo History", menu: "View", place: Place::Editor, keys: same(&["alt-h"]), action: || Box::new(ShowUndoHistory), line: false },
     Command { name: "Expand Clip View", menu: "View", place: Place::Editor, keys: same(&["alt-shift-e"]), action: || Box::new(ExpandClipView), line: false },
-    // The info bar's Audio button as a menu item: Buffer Size, dropouts, plug-ins, Hardware Interface, MIDI.
-    Command { name: "MIDI Map", menu: "Audio", place: Place::Timeline, keys: same(&["alt-m"]), action: || Box::new(MidiMapMode), line: false },
+    // The info bar's Audio and MIDI buttons as menu items.
     Command { name: "Audio Settings", menu: "Audio", place: Place::Editor, keys: same(&[]), action: || Box::new(ShowAudio), line: false },
+    Command { name: "MIDI Settings", menu: "Audio", place: Place::Editor, keys: same(&[]), action: || Box::new(ShowMidi), line: false },
+    Command { name: "MIDI Map", menu: "Audio", place: Place::Timeline, keys: same(&["alt-m"]), action: || Box::new(MidiMapMode), line: false },
     Command { name: "64 Samples", menu: "Audio", place: Place::Editor, keys: same(&[]), action: || Box::new(Buffer64), line: true },
     Command { name: "128 Samples", menu: "Audio", place: Place::Editor, keys: same(&[]), action: || Box::new(Buffer128), line: false },
     Command { name: "256 Samples", menu: "Audio", place: Place::Editor, keys: same(&[]), action: || Box::new(Buffer256), line: false },
@@ -602,10 +625,14 @@ pub static COMMANDS: &[Command] = &[
     Command { name: "48 kHz", menu: "Audio", place: Place::Editor, keys: same(&[]), action: || Box::new(Rate48), line: false },
     Command { name: "88.2 kHz", menu: "Audio", place: Place::Editor, keys: same(&[]), action: || Box::new(Rate88), line: false },
     Command { name: "96 kHz", menu: "Audio", place: Place::Editor, keys: same(&[]), action: || Box::new(Rate96), line: false },
+    Command { name: "Low Latency Monitoring", menu: "Audio", place: Place::Editor, keys: same(&[]), action: || Box::new(LowLatencyMonitoring), line: true },
     Command { name: "Rescan Plug-ins", menu: "Audio", place: Place::Editor, keys: same(&[]), action: || Box::new(RescanPlugins), line: true },
     // The keypad is Pro Tools' Transport keypad (Logic: Keypad Enter plays too); `keypad` tells its keys apart.
     Command { name: "Play or Stop", menu: "Transport", place: Place::Editor, keys: [&["space", "num0"], &["space", "num0"], &["space", "numenter", "num0"]], action: || Box::new(PlayStop), line: false },
     Command { name: "Record", menu: "Transport", place: Place::Timeline, keys: same(&["r", "f9"]), action: || Box::new(Record), line: false },
+    Command { name: "Click", menu: "Transport", place: Place::Editor, keys: [&["num7"], &["num7"], &["k"]], action: || Box::new(ClickToggle), line: true },
+    Command { name: "Countoff", menu: "Transport", place: Place::Editor, keys: [&["num8"], &["num8"], &["shift-k"]], action: || Box::new(CountoffToggle), line: false },
+    Command { name: "Punch In/Out", menu: "Transport", place: Place::Timeline, keys: same(&["cmd-shift-p"]), action: || Box::new(PunchInOut), line: false },
     Command { name: "Panic (All Notes Off)", menu: "Transport", place: Place::Editor, keys: same(&["cmd-shift-."]), action: || Box::new(Panic), line: true },
     Command { name: "Mono (only you hear it)", menu: "Transport", place: Place::Editor, keys: same(&[]), action: || Box::new(MonoCheck), line: false },
     Command { name: "Bypass All Plug-ins (only you hear it)", menu: "Transport", place: Place::Editor, keys: same(&[]), action: || Box::new(BypassAll), line: false },

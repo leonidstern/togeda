@@ -48,7 +48,7 @@ endif()
 
 
 # ---------- rt/: the real-time core (mixer, player, export, plug-in lanes, live warp streams, the snapshot) ----------
-add_library(daw_core STATIC rt/mixer.cpp rt/player.cpp rt/export.cpp rt/bridge.cpp rt/stream.cpp rt/snapshot_io.cpp)
+add_library(daw_core STATIC rt/mixer.cpp rt/player.cpp rt/export.cpp rt/bridge.cpp rt/stream.cpp rt/snapshot_io.cpp rt/metronome.cpp)
 target_include_directories(daw_core PUBLIC include)
 # Live warp streams (rt/stream.cpp) run Signalsmith Stretch: as in daw_media,
 # optimised even in Debug, and the vendored header's warnings left out.
@@ -288,7 +288,7 @@ target_link_libraries(daw_base PUBLIC mbedcrypto daw_media)
 daw_native_library(daw_wire wire/Server.cpp)
 target_link_libraries(daw_wire PUBLIC daw_base)
 # io/: MIDI and the sound output (Core Audio on a Mac, none elsewhere).
-daw_native_library(daw_io io/Midi.cpp io/NativeOut.cpp)
+daw_native_library(daw_io io/Midi.cpp io/NativeOut.cpp io/KeepAwake.cpp)
 target_link_libraries(daw_io PUBLIC daw_realtime)
 if(APPLE)
   target_link_libraries(daw_io PUBLIC "-framework IOKit" "-framework CoreFoundation")  # sleep and wake (NativeOut, recs 24)
@@ -410,8 +410,9 @@ endif()
 # ---------- tests/ ----------
 if(TOGEDA_TESTS)
   foreach(t panel-test uploads-test app-state-test sign-in-test doc-store-test kept-store-test library-test
-      native-engine-test native-export-test take-file-test
-      native-out-test)  # the real sound output; passes with none (CI)
+      native-engine-test native-export-test take-file-test native-click-test wav-test
+      native-out-test  # the real sound output; passes with none (CI)
+      device-pick-test)  # the microphone skips Bluetooth inputs (rec 20)
     add_executable(${t} tests/${t}.cpp)
     target_link_libraries(${t} PRIVATE daw_bridge_core)
   endforeach()
@@ -429,7 +430,7 @@ if(TOGEDA_TESTS)
   endforeach()
   # Local tests (web/scripts/local-tests.sh, docs/dev/bridge.md "Local engine tests"), not in CI: stuck notes under
   # random edits while playing, edits at a 64-frame buffer, the Engine Rates, export edges, device loss and sleep.
-  foreach(t native-stuck-notes-test native-dropout-test native-rates-test native-export-edge-test native-device-test
+  foreach(t native-stuck-notes-test native-dropout-test native-loop-pages-test native-rates-test native-export-edge-test native-device-test
       media-corpus-test)
     add_executable(${t} tests/${t}.cpp)
     target_link_libraries(${t} PRIVATE daw_bridge_core)
