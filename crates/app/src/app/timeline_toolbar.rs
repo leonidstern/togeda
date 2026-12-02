@@ -522,7 +522,7 @@ impl Timeline {
             let quiet = status.is_empty() || ["Connecting", "Connected", "No app"].iter().any(|p| status.starts_with(p));
             if !quiet {
                 // An error stays until OK: a newer message waits behind it.
-                if self.tb.toast.as_ref().is_some_and(|t| is_error(&t.0)) {
+                if self.tb.toast.as_ref().is_some_and(|t| is_error(&t.0)) || !self.tb.toast_next.is_empty() {
                     // Errors queue up, each to its own OK; a newer ordinary message replaces only an ordinary one.
                     let q = &mut self.tb.toast_next;
                     if !is_error(status) && q.back().is_some_and(|m| !is_error(m)) { q.pop_back(); }
@@ -561,7 +561,14 @@ impl Timeline {
         if !err {
             cx.spawn(async move |this, cx| {
                 cx.background_executor().timer(std::time::Duration::from_secs(6)).await;
-                let _ = this.update(cx, |t, cx| { if t.tb.toast.as_ref().is_some_and(|x| x.1 == n) { t.tb.toast = None; cx.notify(); } });
+                let _ = this.update(cx, |t, cx| {
+                    if t.tb.toast.as_ref().is_some_and(|x| x.1 == n) {
+                        t.tb.toast = None;
+                        // What waited behind it (an error after OK) shows next.
+                        if let Some(next) = t.tb.toast_next.pop_front() { t.show_toast(next, cx); }
+                        cx.notify();
+                    }
+                });
             }).detach();
         }
     }
