@@ -951,7 +951,8 @@ impl Render for Shell {
         let floating = self.floating(cx);
         self.win = Some(window.window_handle());
         // The loader waits for the project's plug-ins (60 s at most), then the whole editor shows.
-        let loading = if self.loader_done { None } else {
+        let shot = cx.try_global::<super::loader::LoaderShot>().map(|s| (s.0.clone(), s.1));
+        let loading = if let Some((p, t)) = shot { Some(super::loader::view(p.as_ref(), t)) } else if self.loader_done { None } else {
             match self.loader_state(cx) {
                 Some((p, false)) => { window.request_animation_frame(); Some(super::loader::view(p.as_ref(), self.opened.elapsed().as_millis() as u64)) }
                 Some((_, true)) => { self.loader_done = true; None }
