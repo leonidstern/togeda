@@ -290,7 +290,7 @@ macro_rules! every_action {
     PlayStop, Record, GoToStart, Undo, Redo, Save, Split, SeparateAtTransients, SeparateOnGrid, StripSilence,
     QuantizeAudio, MidiMapMode, FadesDialog, AutomationFollowsEdit, SliceAtTransients, SliceOnGrid, DrumKitFromClips, Delete, Cut, Copy, Paste, Duplicate,
     NudgeLeft, NudgeRight, DeleteTime, InsertSilence, SelectAll, Deselect, ToggleSessionView, FadeIn, FadeOut,
-    DeleteFades, ClipGainUp, ClipGainDown, ShowTakes, ShowOverview, ShowTempoTrack, ShowPlanRow, CopyToMain,
+    DeleteFades, ClipGainUp, ClipGainDown, ShowTakes, ShowOverview, ShowTempoTrack, CopyToMain,
     LoopPlayback, SetLoopStart, SetLoopEnd, NextCut, PreviousCut, NextComment, PreviousComment, AddComment, ExportCommentsCsv, ExportCommentsMidi, Export, Share,
     AddVideo, NewCut, CompareCuts, SpotVideo, PictureOffset, PictureTimecode, LockPicture, AddPops, CheckPops, CutSections, GuideAudio,
     PlayableCopy, VideoFromLink, SharePicture, StopSharingPicture, DeletePicture, ShowPictureWindow, PictureFullScreen, PictureOverlay, PictureOnTop, PictureQuarter, PictureHalf, PictureActual,

@@ -21,7 +21,7 @@ pub const OPS_EAR: &[Op] = &[
     Op { name: "match-groove", usage: "match-groove <project> <reference audio> [--at <bar>] | match-groove <project> --like <profile> [--keep]", write: true,
         help: "the project's drums and bass against the groove and bassline `music` hears in a reference (% alike, the bars most different); --like: against a profile's kept numbers as statistics (each step's chance, timing against its groove template), --keep saves its template for Quantize › Groove", run: match_groove },
     Op { name: "words", usage: "words <project>", write: false,
-        help: "what the person's words mean, by ear (words rec 1): bars marked This Is What <word> Means in the Plan row are bounced dry and measured into the taste folder (words.json, every project's examples together), then each section is held to the words in its vibe that have examples (\"Verse, dark: brighter (+2.4) than your dark\"); the Notes' Words list and what Keep and Revert taught (taste words) are in togeda plan and taste words", run: words },
+        help: "what the person's words mean, by ear (words rec 1): bars kept as what a word means (plan --means) are bounced dry and measured into the taste folder (words.json, every project's examples together), then each section is held to the words in its vibe that have examples (\"Verse, dark: brighter (+2.4) than your dark\"); the Notes' Words list and what Keep and Revert taught (taste words) are in togeda plan and taste words", run: words },
 ];
 
 // ---------- the taste folder ----------
@@ -298,7 +298,8 @@ fn words(o: &mut Open, _a: &Args) -> Result<Out> {
     let secs: Vec<Sec> = sg.markers.iter().enumerate().map(|(i, x)| Sec {
         name: x.name.clone(), a: bar_of(x.tick),
         z: bar_of(x.tick).max(sg.markers.get(i + 1).map_or(end, |n| bar_of(n.tick) - 1.0)),
-        words: p.vibes.iter().find(|(id, _)| *id == x.id).map_or("", |v| v.1.as_str()).split([',', '·']).map(word_of).filter(|w| !w.is_empty()).collect(),
+        // the section's note (folded vibe words land there), else an older project's vibe words
+        words: x.about.as_deref().or_else(|| p.vibes.iter().find(|(id, _)| *id == x.id).map(|v| v.1.as_str())).unwrap_or("").split([',', '·']).map(word_of).filter(|w| !w.is_empty()).collect(),
     }).collect();
     let mut known: Vec<String> = keep.iter().map(|e| e.word.clone()).collect();
     known.extend(fresh.iter().map(|f| f.word.clone()));

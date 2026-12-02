@@ -60,13 +60,13 @@ pub struct StripState {
 
 impl Timeline {
     /// Whether (x, y) of the canvas is on the picture track's row.
-    pub(super) fn in_picture(&self, y: f32) -> bool { self.plan.pic_h > 0.0 && (RULER_H..RULER_H + self.plan.pic_h).contains(&y) }
+    pub(super) fn in_picture(&self, y: f32) -> bool { self.notes.pic_h > 0.0 && (RULER_H..RULER_H + self.notes.pic_h).contains(&y) }
 
     /// Each frame: the row's height, the filmstrip's reader for the project's video (opened again for a new cut, a
     /// file linked later), pictures let go dropped from the GPU, and another frame while pictures are being made.
     pub(super) fn picture_row_frame(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let facts = self.facts(cx);
-        self.plan.pic_h = facts.as_ref().map_or(0.0, |_| pr::height(self.picture_lines(cx).len()));
+        self.notes.pic_h = facts.as_ref().map_or(0.0, |_| pr::height(self.picture_lines(cx).len()));
         let key = facts.as_ref().map_or_else(String::new, |f| format!("{}|{}|{}", f.video["id"], f.video["name"], self.picture_path.as_ref().map_or(String::new(), |p| p.display().to_string())));
         if key != self.film.key {
             if let Some(s) = self.film.strip.take() { self.film.gone.extend(s.take_all()); }

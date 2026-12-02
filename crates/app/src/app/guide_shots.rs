@@ -109,7 +109,7 @@ fn night_drive(root: &Path) -> Result<(PathBuf, HashMap<String, Peaks>)> {
     let mut d = EditDoc::open_with(&file, "anna", project::edit::Env::real())?;
     let bpm = if d.song().bpm > 0.0 { d.song().bpm } else { 120.0 };
     let sounds = demo::write_stems(&dir.join("Audio Files"), bpm)?;
-    demo::write(&mut d.ed, &sounds, "");
+    demo::write(&mut d.ed, &sounds, "Anna"); // the takes say who recorded them ("Take 2 · Anna")
     let ids = Ids::of(&d);
     let add = |d: &mut EditDoc, t: &str, list: &[(&str, &str)]| {
         let id = if t == "Main" { ids.main.clone().unwrap_or_default() } else { ids.track(t) };
@@ -401,22 +401,15 @@ fn timebase_setup(p: &mut Prep) -> Result<()> {
     })
 }
 
-/// A plan: vibe words on the sections, marks, a lock, the heard tension line (plan-shots.mjs).
-fn plan_setup(p: &mut Prep) -> Result<()> {
+/// Notes for agents on the sections, written as "Verse @…" in their names; the Chorus locked from Claude.
+fn section_notes_setup(p: &mut Prep) -> Result<()> {
     p.edit("anna", |d, _| {
         let song = d.ed.song();
-        let words = ["dark, dry, close", "lifts, wider", "bright, full", "drops away, sparse", "big, everything"];
-        let vibes: serde_json::Map<String, serde_json::Value> = song.markers.iter().enumerate().map(|(i, m)| (m.id.clone(), json!(words[i % words.len()]))).collect();
-        let tension: Vec<u32> = (0..64).map(|i| if i < 8 { 2 } else if i < 16 { 4 } else if i < 24 { 5 } else if i < 32 { 8 } else if i < 40 { 3 } else { 7 }).collect();
-        let at = d.ed.now();
-        d.ed.set_meta("scorePlan", Some(&json!({
-            "chords": [], "cues": [],
-            "energy": [{"from": 1, "level": 2}, {"from": 9, "level": 4}, {"from": 17, "level": "build"}, {"from": 25, "level": 8}, {"from": 33, "level": 3}, {"from": 41, "level": 7}],
-            "vibes": vibes, "phrase": 8,
-            "marks": [{"bar": 9, "text": "hats in"}, {"bar": 17, "text": "bass doubles"}, {"bar": 25, "text": "everything in"}, {"bar": 33, "text": "kick out"}],
-            "locks": [{"from": 25, "to": 28}],
-            "heard": {"tension": tension, "marks": {"9": true, "17": false, "25": true}, "at": at},
-        })));
+        let notes = ["dark, dry, close: just the kick and a filtered pad", "lifts and gets wider, hats from the second half", "bright and full, the bass doubles an octave up", "drops away, sparse", "big, everything in, then a long tail"];
+        for (i, m) in song.markers.iter().enumerate() {
+            d.ed.set_marker_about(&m.id, Some(notes[i % notes.len()]));
+            if i == 2 { d.ed.set_marker_no_agent(&[m.id.clone()], true); }
+        }
     })
 }
 
@@ -545,7 +538,8 @@ fn shots() -> Vec<Shot> {
         shot("commit-track", "Commit Track in the track menu", Some((318.0, 236.0)), &["right:310,240"]),
         shot("tempo-track", "The tempo track with a ramp, a step and a 7/8 bar", Some((0.0, 0.0)), &[]).setup(tempo_setup),
         shot("timebase", "The track menu's Timebase, the Vocals on Time, the Verse locked", Some((0.0, 0.0)), &["right:335,387", "move:398,456", "wait:400"]).setup(timebase_setup),
-        shot("plan-row", "The Plan row", Some((0.0, 0.0)), &["do:FitProject"]).setup(plan_setup),
+        shot("section-notes", "Togeda Notes on the sections, the Chorus locked from Claude", Some((0.0, 0.0)), &["do:FitProject", "move:700,820"]).crop(2880, 760).setup(section_notes_setup),
+        shot("section-menu", "A section's menu: Edit Togeda Note…, Lock from Claude", Some((540.0, 95.0)), &["do:FitProject", "right:700,166"]).crop(1000, 800).setup(section_notes_setup),
         shot("automation", "Automation on the tracks", None, &["do:FitProject", "key:a", "move:700,820"]).setup(auto_setup),
         shot("piano-roll", "A bass line in the piano roll", None, &["do:FitProject", "click:685,380", "move:700,880"]).setup(midi_setup).size(1440.0, 900.0),
         shot("piano-roll-tall", "The piano roll made taller by dragging the Detail View's top edge up", None, &["do:FitProject", "click:685,380", "drag:1000,572,1000,330", "move:700,880"]).setup(midi_setup).size(1440.0, 900.0),

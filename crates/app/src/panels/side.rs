@@ -163,7 +163,6 @@ pub fn message(id: impl Into<gpui::ElementId>, m: &Msg, me: &str) -> gpui::State
         .when(m.mine, |d| d.self_end())
         .when(!m.mine, |d| d.self_start())
         .when(m.resolved, |d| d.opacity(0.8))
-        .when(m.tick.is_some(), |d| d.cursor_pointer())
         // A pin's messages say where it is; a click opens its card on the track.
         .when_some(m.place.clone().filter(|_| m.tick.is_some()), |d, p| d.child(
             div().flex().items_start().gap(theme::sp(1.)).text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2))
@@ -186,7 +185,13 @@ pub fn message(id: impl Into<gpui::ElementId>, m: &Msg, me: &str) -> gpui::State
                     .child(div().font_weight(FontWeight::MEDIUM).text_color(theme::c(theme::FG)).child(who))
                     .child(q)))
         })
-        .child(div().text_size(px(theme::T_BASE)).child(m.body.clone()))
+        .child(div().text_size(px(theme::T_BASE)).child(with_mentions(&m.body, &m.mentions)))
+}
+
+/// A message's words with its "@Name"s in the accent color (Collab.tsx withMentions).
+fn with_mentions(body: &str, names: &[String]) -> gpui::StyledText {
+    let accent = gpui::HighlightStyle { color: Some(theme::c(theme::ACCENT)), ..Default::default() };
+    gpui::StyledText::new(body.to_string()).with_highlights(editor_core::chat::mention_spans(body, names).into_iter().map(|r| (r, accent)))
 }
 
 /// Add Comment… and Ask Agent… for a right-click menu on one piece (a plug-in, a slot, a scene): the Chat's box opens
@@ -194,7 +199,7 @@ pub fn message(id: impl Into<gpui::ElementId>, m: &Msg, me: &str) -> gpui::State
 pub fn comment_items(doc: &Entity<Doc>, label: &str, anchor: Value, place: String) -> Vec<crate::kit::MenuItem> {
     let go = |ask: bool| {
         let (doc, anchor, place) = (doc.clone(), anchor.clone(), place.clone());
-        move |_: &mut Window, cx: &mut App| doc.update(cx, |d, cx| d.compose(super::state::Draft { anchor: anchor.clone(), place: place.clone(), ask, plan: false }, cx))
+        move |_: &mut Window, cx: &mut App| doc.update(cx, |d, cx| d.compose(super::state::Draft { anchor: anchor.clone(), place: place.clone(), ask }, cx))
     };
     vec![crate::kit::MenuItem::new(label.to_string(), go(false)), crate::kit::MenuItem::new("Ask Agent…", go(true))]
 }
@@ -302,7 +307,6 @@ impl SidePanel {
             let draft = d.draft.take();
             let ask = ask || draft.as_ref().is_some_and(|x| x.ask);
             let answering = if ask && draft.is_none() && !reviewer_newest { d.answering() } else { None };
-            let plan = draft.as_ref().is_some_and(|x| x.plan && x.ask);
             let anchor = draft.map_or_else(|| serde_json::json!({ "k": "song" }), |x| x.anchor);
             let people = editor_core::chat::people(&d.edit.ed.threads(), &d.user);
             let mentions = editor_core::chat::mentions_in(&body, &people);
@@ -310,11 +314,6 @@ impl SidePanel {
                 Some(t) => d.edit.ed.reply(t, &body, &mentions).then(|| t.clone()),
                 None => d.edit.ed.add_comment(&anchor, &body, &mentions, None),
             };
-            if let (true, Some(id), Some(s)) = (plan, &id, anchor.get("s").and_then(|v| v.as_f64())) {
-                let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |t| t.as_millis() as f64);
-                d.plan_asks.retain(|a| editor_core::plan_row::working(a, at, false, false));
-                d.plan_asks.push(editor_core::plan_row::PlanAsk { thread: id.clone(), s, e: anchor.get("e").and_then(|v| v.as_f64()).unwrap_or(s), at });
-            }
             d.edit.dirty = true;
             d.last_step = Some(if answering.is_some() { "Reply".into() } else { "Add Comment".into() });
             // Your own message never counts as new: the chat reads up to it.
@@ -474,7 +473,7 @@ impl SidePanel {
                 K::Back => format!("Click to go back to just after “{name}”: undoes {steps}"),
             };
             crate::info::tip(div().id(("undo-step", i)), words).flex().items_start().gap(theme::sp(2.)).px(theme::sp(2.)).py(theme::sp(1.)).rounded(px(theme::R2))
-                .cursor_pointer()
+                
                 .text_size(px(if kind == K::Start { theme::T_SM } else { theme::T_BASE }))
                 .text_color(theme::c(match kind { K::Redo => theme::FG_3, K::Start => theme::FG_2, _ => theme::FG }))
                 .when(matches!(kind, K::Now | K::Back), |d| d.bg(theme::c(theme::FILL_2)))
@@ -667,7 +666,7 @@ impl Render for SidePanel {
                     div().flex().items_center().gap(theme::sp(1.5)).px(theme::sp(2.5)).pt(theme::sp(2.)).flex_none()
                         .text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2))
                         .child(div().flex_1().child(place))
-                        .child(div().id("draft-off").px(theme::sp(1.)).rounded(px(theme::R1)).cursor_pointer()
+                        .child(div().id("draft-off").px(theme::sp(1.)).rounded(px(theme::R1))
                             .hover(|s| s.bg(theme::c(theme::FILL_2)))
                             .child("×")
                             .on_click(cx.listener(|this, _, _, cx| this.doc.update(cx, |d, cx| { d.draft = None; cx.notify(); })))),

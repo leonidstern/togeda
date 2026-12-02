@@ -45,10 +45,9 @@ when either block was edited by hand, and still compares every color, size, corn
    controls, menus, sheets, cards and clips; round only avatars, dots and radios (`theme::round(d)` in GPUI). Control
    heights from the tokens: 18, 22, 28, 32; segments 24; bars 40; toolbar 52; ruler and the bars level with it 56;
    timeline rows 64.
-5. **Type.** One font: SF Pro Display at every size (Leo 2026-12-01, "i like display more"), where it is installed
-   (Apple's SF Pro download); otherwise the Mac's system font (SF Pro, which macOS draws as SF Pro Text below 20 px),
-   and Inter off Apple devices and on the web's timeline canvas (bundled on both). The web's `--font-sans` and the
-   native `theme::font_family()` pick the same; never name another font. Six sizes: 10, 11, 12, 13 (body), 15
+5. **Type.** One font: Inter on every system (Leo 2026-12-02, "i like chromium inter best", replacing SF Pro
+   Display), bundled with the app and the web. The web's `--font-sans` and the native `theme::font_family()` pick the
+   same; never name another font. Six sizes: 10, 11, 12, 13 (body), 15
    (titles), 22. Line height 1.35 (GPUI's own default, 1.618, is too loose: the root sets `theme::LEADING`). Regular
    (400) and Medium (500) only, never Semibold or Bold.
 6. **Lines.** Edges, icons (`svg.icon.stroke`) and drop marks are 1 px; the accent outline round a selected Session

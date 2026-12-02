@@ -63,8 +63,6 @@ pub enum DocEvent {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Draft {
     pub anchor: serde_json::Value, pub place: String, pub ask: bool,
-    /// Asked from the Plan row's menu (Ask Claude about Bars…): its thread glows on the row while Claude works.
-    pub plan: bool,
 }
 
 pub struct Doc {
@@ -104,8 +102,6 @@ pub struct Doc {
     pub insert: Option<crate::ranges::Insert>,
     /// The comment being written on a place, if any (sent from the Chat's box).
     pub draft: Option<Draft>,
-    /// Asks sent from the Plan row that Claude may still be working on (the row glows over their bars).
-    pub plan_asks: Vec<editor_core::plan_row::PlanAsk>,
     /// When this person last read each comment (the New line, the unread count, Mark All Read); kept per project.
     pub reads: editor_core::chat::Reads,
     /// The project's reviews as the api last gave them (reviewers' comments come back into the Chat; side.rs).
@@ -157,7 +153,7 @@ impl Doc {
         let threads: Vec<String> = edit.ed.threads().into_iter().map(|t| t.id).collect();
         editor_core::migrate::run_after_open(&edit.path, &edit.ed.doc, &threads);
         let hidden = editor_core::track_layout::hidden_of(edit.project_id(), &edit.path);
-        Doc { edit, song, reads, review_data: vec![], pick_spot: false, user, selected_track: None, device_pick: None, selected_clips: Default::default(), track_sel: vec![], hidden, remote_edits: 0, kept_edits: BTreeSet::new(), hear_before: None, preview: None, proc_preview: None, last_step: None, range: None, insert: None, draft: None, plan_asks: vec![], agent: Default::default(), peers, online: Default::default(), read_only: false }
+        Doc { edit, song, reads, review_data: vec![], pick_spot: false, user, selected_track: None, device_pick: None, selected_clips: Default::default(), track_sel: vec![], hidden, remote_edits: 0, kept_edits: BTreeSet::new(), hear_before: None, preview: None, proc_preview: None, last_step: None, range: None, insert: None, draft: None, agent: Default::default(), peers, online: Default::default(), read_only: false }
     }
     /// Opens a project folder or a .togeda.
     pub fn open(path: &Path, user: &str) -> anyhow::Result<Doc> {
@@ -364,17 +360,6 @@ impl Doc {
     pub fn set_range(&mut self, r: Option<crate::ranges::TimeRange>, cx: &mut Context<Self>) {
         let r = r.filter(|r| r.e > r.s && !r.tracks.is_empty());
         if self.range != r { self.range = r; cx.notify(); }
-    }
-    /// The Plan row's asks Claude is still on: no reply from an agent in the thread and no edit made for it yet.
-    pub fn plan_asks_working(&self, now_ms: f64) -> Vec<editor_core::plan_row::PlanAsk> {
-        if self.plan_asks.is_empty() { return vec![]; }
-        let threads = self.edit.ed.threads();
-        let edits = self.edit.agent_edits();
-        self.plan_asks.iter().filter(|a| {
-            let answered = threads.iter().find(|t| t.id == a.thread).is_some_and(|t| t.replies.iter().any(|r| r.author.starts_with("agent:")));
-            let edited = edits.iter().any(|e| e.thread.as_deref() == Some(a.thread.as_str()));
-            editor_core::plan_row::working(a, now_ms, answered, edited)
-        }).cloned().collect()
     }
     /// Starts a comment on a place: the Chat's box takes it from here.
     pub fn compose(&mut self, d: Draft, cx: &mut Context<Self>) {

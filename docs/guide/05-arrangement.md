@@ -28,7 +28,9 @@ tracks share a line, so every track still shows.
 **Find your way around.** The ruler has three rows:
 
 - **Sections** (top): named parts of the project such as Intro or Chorus.
-  Double-click the strip to add or rename one. Right-click a section to play
+  Double-click the strip to add or rename one. Type **@** after the name for
+  a note to Claude, such as "Verse @dark, sparse" ([Togeda
+  Notes](02-working-together.md#togeda-notes)). Right-click a section to play
   or loop from it. The first nine are numbered: press **1** to **9** to jump
   to one. **Keypad Enter** adds one at the playhead and opens its name. While
   the project plays, it adds one without the name, so you can keep marking.
@@ -531,6 +533,8 @@ track. A MIDI track's header says **MIDI**.
   name and press **Return**, or just press **Return** to keep "Audio N". A
   line in the track's color runs down the left of each header. Drag a header
   to reorder. Right-click a header to rename, color or delete the track.
+  Click a header to select its track, **Shift**-click another to select every
+  track between them, and **Cmd**-click to add or remove one.
   Dropping files on an empty "Audio N" track names it after the first file,
   and the whole drop is one **Cmd+Z**. Audio dropped or pasted onto a MIDI
   track gets a new audio track of its own, as in Live.

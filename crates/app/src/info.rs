@@ -248,7 +248,7 @@ impl InfoBar {
             crate::navgrab::RangeEdit::End => "Where the time selection ends: click to type a new end",
             crate::navgrab::RangeEdit::Length => "How long the time selection is, in bars.beats.sixteenths: click to type a new length",
         };
-        tip(div().id(id).cursor_pointer().child(text).on_click(cx.listener(move |this, _, window, cx| this.open_edit(which, window, cx))), words).into_any_element()
+        tip(div().id(id).child(text).on_click(cx.listener(move |this, _, window, cx| this.open_edit(which, window, cx))), words).into_any_element()
     }
     /// Typed words become the selected time's new ends. False (with the reason shown) when they don't read.
     fn apply_edit(&mut self, which: crate::navgrab::RangeEdit, s: &str, cx: &mut Context<Self>) -> bool {

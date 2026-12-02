@@ -156,7 +156,7 @@ impl Timeline {
             anchor_for(w, &d.song, &here)
         };
         match found {
-            Some((anchor, place)) => doc.update(cx, |d, cx| d.compose(crate::panels::state::Draft { anchor, place, ask: false, plan: false }, cx)),
+            Some((anchor, place)) => doc.update(cx, |d, cx| d.compose(crate::panels::state::Draft { anchor, place, ask: false }, cx)),
             None => self.status(match w { Where::Selection => "Select some time first.", _ => "Select a clip first." }),
         }
         cx.notify();
@@ -183,7 +183,7 @@ impl Timeline {
                 _ => editor_core::chat::spot(&d.song, at, at, None),
             }
         };
-        doc.update(cx, |d, cx| { d.pick_spot = false; d.compose(crate::panels::state::Draft { anchor, place, ask: false, plan: false }, cx); });
+        doc.update(cx, |d, cx| { d.pick_spot = false; d.compose(crate::panels::state::Draft { anchor, place, ask: false }, cx); });
         cx.notify();
     }
 
