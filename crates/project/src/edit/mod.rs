@@ -36,6 +36,7 @@ mod auto2;
 pub mod notes2;
 mod clipboard;
 pub mod fx;
+pub mod import_dp;
 pub mod restore;
 pub mod presets;
 mod offers;
