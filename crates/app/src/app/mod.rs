@@ -40,6 +40,10 @@ pub use run::run;
 mod shots;
 #[cfg(feature = "shots")]
 pub use shots::shots;
+#[cfg(feature = "shots")]
+mod guide_shots;
+#[cfg(feature = "shots")]
+pub use guide_shots::guide_shots;
 use timeline::*;
 use shell::*;
 use open::*;

@@ -57,5 +57,10 @@ path = "src/bin/shots.rs"
 required-features = ["shots"]
 
 [[bin]]
+name = "guide-shots"
+path = "src/bin/guide_shots.rs"
+required-features = ["shots"]
+
+[[bin]]
 name = "panels"
 path = "src/bin/panels.rs"

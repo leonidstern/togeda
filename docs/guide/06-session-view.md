@@ -60,7 +60,7 @@ top of its row. It stays hidden until you ask for it.
 When an agent posts several versions of a part as scenes, you play each one
 against the song and keep the one you like.
 
-![The clip launcher beside the timeline, a scene playing](images/clip-launcher.png)
+![The clip launcher beside the timeline](images/clip-launcher.png)
 
 - Click a scene's **Launch** to play its clips on their tracks. Click a
   cell's triangle, or double-click the cell, to play just that one. Those
