@@ -139,15 +139,41 @@ pub fn bring_in(old: &Old, prefs: &mut dyn Prefs, file: &Path) -> Result<Merge> 
 
 fn now_ms() -> f64 { std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| d.as_millis() as f64) }
 
-/// The plug-in settings the project's slots point at, from the old window's kept ones where the file has none.
-fn add_states(old: &Old, doc: &LoroDoc, parts: &mut Parts) {
+/// The plug-in settings a project's slots point at.
+pub fn state_hashes(doc: &LoroDoc) -> Vec<String> {
     let song = project::read::read_song(project::read::Inputs { doc, project_id: None, name_hint: String::new(), comments: None, versions: vec![], plugins: Default::default() });
-    let hashes: Vec<String> = song.tracks.iter().chain(song.returns.iter()).chain(song.main.iter())
+    let mut v: Vec<String> = song.tracks.iter().chain(song.returns.iter()).chain(song.main.iter())
         .flat_map(|t| t.fx.iter().filter_map(|s| s.state_hash.clone())).collect();
-    for h in hashes {
-        if parts.plugins.contains_key(&h) { continue; }
-        if let Some(b) = old.plugin_state(&h) { parts.plugins.insert(h, b); }
+    v.sort();
+    v.dedup();
+    v
+}
+/// Those settings from the old window's kept ones where the file has none.
+fn add_states(old: &Old, doc: &LoroDoc, parts: &mut Parts) { add_states_to(old, doc, &mut parts.plugins); }
+fn add_states_to(old: &Old, doc: &LoroDoc, plugins: &mut std::collections::BTreeMap<String, Vec<u8>>) {
+    for h in state_hashes(doc) {
+        if plugins.contains_key(&h) { continue; }
+        if let Some(b) = old.plugin_state(&h) { plugins.insert(h, b); }
     }
+}
+
+/// A new project folder in `root` for project `id` named `name` (a free folder name), with its .togeda made from the
+/// docs: Audio Files, Bounced Files and Backups beside it. Returns the .togeda.
+pub fn write_project(root: &Path, id: &str, name: &str, doc: &LoroDoc, comments: Option<&LoroDoc>, plugins: std::collections::BTreeMap<String, Vec<u8>>) -> Result<PathBuf> {
+    let base = project::alt::safe_name(name, "Project");
+    let folder = (1..100).map(|i| if i == 1 { root.join(&base) } else { root.join(format!("{base} {i}")) }).find(|p| !p.exists())
+        .ok_or_else(|| anyhow!("no free folder name for {name}"))?;
+    let stem = folder.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or(base);
+    let parts = Parts {
+        project: Some(id.to_string()), name: Some(name.to_string()),
+        song: doc.export(ExportMode::Snapshot).map_err(|e| anyhow!("export: {e}"))?,
+        comments: comments.map(|c| c.export(ExportMode::Snapshot)).transpose().map_err(|e| anyhow!("export: {e}"))?,
+        plugins, versions: vec![],
+    };
+    for s in ["Audio Files", "Bounced Files", "Backups"] { std::fs::create_dir_all(folder.join(s))?; }
+    let file = folder.join(format!("{stem}.togeda"));
+    write_parts(&file, &parts, now_ms())?;
+    Ok(file)
 }
 
 /// Projects only the working copies hold (the old window never wrote their folder, or it went): each gets a folder
@@ -174,19 +200,11 @@ pub fn make_missing(old: &Old, t: &super::Targets) -> Vec<PathBuf> {
             .or_else(|| folders.get(&id).and_then(|f| f.get("name")).and_then(Value::as_str).map(str::to_string))
             .filter(|n| !n.trim().is_empty())
             .unwrap_or_else(|| if song.name.trim().is_empty() { "Project".into() } else { song.name.clone() });
-        let base = project::alt::safe_name(&name, "Project");
-        let folder = (1..100).map(|i| if i == 1 { root.join(&base) } else { root.join(format!("{base} {i}")) }).find(|p| !p.exists());
-        let Some(folder) = folder else { continue };
-        let stem = folder.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or(base);
-        let mut parts = Parts { project: Some(id.clone()), name: Some(name.clone()), ..Default::default() };
-        let Ok(snap) = doc.export(ExportMode::Snapshot) else { continue };
-        parts.song = snap;
-        parts.comments = comments.and_then(|c| c.export(ExportMode::Snapshot).ok());
-        add_states(old, &doc, &mut parts);
-        if ["Audio Files", "Bounced Files", "Backups"].iter().any(|s| std::fs::create_dir_all(folder.join(s)).is_err()) { continue; }
-        copy_audio(old, &id, &doc, &folder);
-        let file = folder.join(format!("{stem}.togeda"));
-        if write_parts(&file, &parts, now_ms()).is_ok() { made.push(file); }
+        let mut plugins = Default::default();
+        add_states_to(old, &doc, &mut plugins);
+        let Ok(file) = write_project(root, &id, &name, &doc, comments.as_ref(), plugins) else { continue };
+        if let Some(folder) = file.parent() { copy_audio(old, &id, &doc, folder); }
+        made.push(file);
     }
     made
 }

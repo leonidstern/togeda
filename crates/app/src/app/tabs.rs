@@ -67,6 +67,13 @@ pub(super) fn say_front(cx: &mut App, line: String) {
     run(cx, move |t, _, cx| t.say(cx, line));
 }
 
+/// Open in Togeda by project id (the listen view): its tab or folder here, else the online project is fetched into a
+/// new folder first (editor_core::open_online), then opens in a tab.
+#[cfg(feature = "native")]
+pub(super) fn open_online(cx: &mut App, id: String) {
+    run(cx, move |t, window, cx| t.open_online(id, window, cx));
+}
+
 /// A new project in a new tab.
 pub(super) fn new_project(cx: &mut App) {
     run(cx, |t, window, cx| t.new_project(window, cx));
@@ -152,6 +159,29 @@ impl Tabs {
 
     fn say(&self, cx: &App, line: impl Into<String>) {
         if let Some(b) = self.tabs.get(self.front).and_then(|t| t.body.as_ref()) { b.shell.read(cx).note(cx, line); }
+    }
+
+    #[cfg(feature = "native")]
+    fn open_online(&mut self, id: String, window: &mut Window, cx: &mut Context<Self>) {
+        let root = crate::panels::state::Library::projects_root();
+        let mut roots = vec![root.clone()];
+        for r in project::link::song_roots() { if !roots.contains(&r) { roots.push(r); } }
+        if let Some(f) = editor_core::open_online::here(&id, &roots) { return self.open(f, window, cx); }
+        let live = self.tabs.get(self.front).and_then(|t| t.body.as_ref()).and_then(|b| b.shared.live.lock().unwrap().clone());
+        let Some(live) = live else { return self.say(cx, "Opening an online project needs the Togeda app's connection: try again in a moment.") };
+        self.say(cx, "Opening the online project…");
+        let (client, site) = (live.client.clone(), editor_core::share::Site::from_env());
+        let job = live.handle.spawn(async move {
+            let api = sync::Api::new(site.api.clone(), editor_core::share::credentials(&client, &site));
+            editor_core::open_online::fetch(&api, &id, &root).await
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let got = job.await.unwrap_or_else(|e| Err(e.to_string()));
+            let _ = this.update_in(cx, |t, window, cx| match got {
+                Ok(file) => { macshell::mac::note_recent(&file); t.open(file, window, cx) }
+                Err(e) => t.say(cx, e),
+            });
+        }).detach();
     }
 
     /// A project into a tab: its tab if it has one, else a new tab.
