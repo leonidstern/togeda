@@ -1008,6 +1008,7 @@ impl Render for Shell {
             .on_action(cx.listener(|this, _: &commands::ToggleSessionView, window, cx| this.toggle_session(window, cx)))
             .on_action(cx.listener(|this, _: &commands::PlayStop, _, cx| this.timeline.update(cx, |t, cx| { t.play_stop(cx); cx.notify() })))
             .on_action(cx.listener(|this, _: &commands::NewReturnTrack, _, cx| this.timeline.update(cx, |t, cx| { t.new_return(cx); cx.notify() })))
+            .on_action(cx.listener(|this, _: &commands::Panic, _, cx| this.timeline.update(cx, |t, cx| { t.panic(cx); cx.notify() })))
             .on_action(cx.listener(|this, _: &commands::MonoCheck, _, cx| this.mix.update(cx, |m, cx| m.toggle_mono(cx))))
             .on_action(cx.listener(|this, _: &commands::BypassAll, _, cx| this.mix.update(cx, |m, cx| m.toggle_bypass(cx))))
             .on_action(cx.listener(|this, _: &commands::ReopenPluginsOff, _, cx| {

@@ -1,0 +1,249 @@
+// What a plug-in hands back is made safe (Leo 2026-12-02, recs 22), and a dropout can name the slowest plug-in
+// (recs 19), with no window or page:
+//
+// - daw::sanitize: NaN, infinity, denormals and unwritten samples (daw::kUnwritten) become 0, counted apart.
+// - A chain with a plug-in that writes NaN plays 0 there, counts it, and stops it after Slot::kNanBlocksToStop
+//   blocks in a row ("Stopped working"); one that leaves its output unwritten plays silence.
+// - Chain::slowest names the slot that took longest over one block, then starts again.
+//
+//   chain-safety-test
+#include <atomic>
+#include <chrono>
+#include <cmath>
+#include <condition_variable>
+#include <cstdio>
+#include <cstring>
+#include <limits>
+#include <mutex>
+#include <thread>
+#include <vector>
+
+#include "Chain.h"
+#include "Host.h"
+#include "Protocol.h"
+#include "Util.h"
+#include "daw/sanitize.h"
+#include "../services/DropBlame.h"
+
+using namespace bridge;
+
+namespace {
+
+int bad = 0;
+void expect(bool ok, const std::string& what) {
+    std::printf("%s %s\n", ok ? "ok  " : "FAIL", what.c_str());
+    if (!ok) bad++;
+}
+
+// A plug-in that does one thing to every sample it gets.
+class Odd final : public Plugin {
+public:
+    enum Kind { Nan, Unwritten, Slow, Pass };
+    explicit Odd(Kind k) : kind_(k) {}
+    int latency() override { return 0; }
+    double tailSeconds() override { return 0; }
+    void reset() override {}
+    bool process(float* left, float* right, int frames, const BlockTime&) override {
+        for (int i = 0; i < frames; ++i) {
+            if (kind_ == Nan) left[i] = right[i] = std::numeric_limits<float>::quiet_NaN();
+            if (kind_ == Unwritten) std::memcpy(left + i, &daw::kUnwritten, 4), std::memcpy(right + i, &daw::kUnwritten, 4);
+        }
+        if (kind_ == Slow) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        return true;
+    }
+    std::vector<ParamInfo> params() override { return {}; }
+    void setParam(int, float) override {}
+    bool paramValue(int, float&, std::string&) override { return false; }
+    std::vector<uint8_t> state() override { return {}; }
+    bool setState(const std::vector<uint8_t>&) override { return true; }
+    bool hasEditor() override { return false; }
+    void openEditor(const std::string&) override {}
+    void closeEditor() override {}
+
+private:
+    Kind kind_;
+};
+
+std::shared_ptr<Slot> slotOf(Odd::Kind k, const std::string& name) {
+    auto s = std::make_shared<Slot>();
+    s->key = s->pluginId = s->name = name;
+    s->plugin = std::make_shared<Odd>(k);
+    return s;
+}
+
+// An instrument that counts the controller messages it gets and its resets (Panic, recs 28).
+class Synth final : public Plugin {
+public:
+    std::atomic<int> cc120{0}, cc123{0}, sustainOff{0}, resets{0}, notes{0};
+    bool instrument() const override { return true; }
+    void midi(const MidiEvent* e, int n) override {
+        for (int i = 0; i < n; ++i) {
+            if ((e[i].status & 0xF0) == 0x90 && e[i].data2) notes++;
+            if ((e[i].status & 0xF0) != 0xB0) continue;
+            if (e[i].data1 == 120) cc120++;
+            if (e[i].data1 == 123) cc123++;
+            if (e[i].data1 == 64 && e[i].data2 == 0) sustainOff++;
+        }
+    }
+    int latency() override { return 0; }
+    double tailSeconds() override { return 0; }
+    void reset() override { resets++; }
+    bool process(float*, float*, int, const BlockTime&) override { return true; }
+    std::vector<ParamInfo> params() override { return {}; }
+    void setParam(int, float) override {}
+    bool paramValue(int, float&, std::string&) override { return false; }
+    std::vector<uint8_t> state() override { return {}; }
+    bool setState(const std::vector<uint8_t>&) override { return true; }
+    bool hasEditor() override { return false; }
+    void openEditor(const std::string&) override {}
+    void closeEditor() override {}
+};
+
+// Pushes `blocks` blocks of 0.5 through a live chain and gathers what comes out.
+struct Run {
+    std::vector<float> out;
+    int blocks = 0;
+};
+Run through(Chain& c, int blocks) {
+    auto got = std::make_shared<Run>();
+    auto m = std::make_shared<std::mutex>();
+    c.setTap(std::make_shared<const Chain::Tap>([got, m](std::vector<uint8_t>& b) {
+        BlockHeader h;
+        std::memcpy(&h, b.data(), sizeof h);
+        const float* l = reinterpret_cast<const float*>(b.data() + sizeof h);
+        std::lock_guard<std::mutex> lock(*m);
+        got->out.insert(got->out.end(), l, l + h.frames);
+        got->blocks++;
+    }));
+    constexpr int kFrames = 128;
+    std::vector<float> l(kFrames, 0.5f), r(kFrames, 0.5f);
+    for (int i = 0; i < blocks; ++i) {
+        BlockHeader h{};
+        h.type = kAudioIn;
+        h.channels = 2;
+        h.stream = uint16_t(c.stream());
+        h.epoch = 1;
+        h.pos = i * kFrames;
+        h.frames = kFrames;
+        h.flags = kPlaying;
+        h.sigNum = h.sigDen = 4;
+        h.bpm = 120;
+        h.sendTime = nowMs();
+        c.pushBlock(h, l.data(), r.data(), nullptr);
+    }
+    for (int t = 0; t < 400; ++t) {
+        {
+            std::lock_guard<std::mutex> lock(*m);
+            if (got->blocks >= blocks) break;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    c.setTap(nullptr);
+    std::lock_guard<std::mutex> lock(*m);
+    return *got;
+}
+
+bool allZero(const std::vector<float>& v) {
+    for (float x : v)
+        if (x != 0.0f) return false;
+    return !v.empty();
+}
+
+}  // namespace
+
+int main() {
+    // ---- sanitize ----
+    {
+        float b[8] = {1.0f, std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity(), -std::numeric_limits<float>::infinity(),
+                      1e-40f, -0.25f, 0, 0};
+        std::memcpy(b + 6, &daw::kUnwritten, 4);
+        b[7] = -0.0f;
+        const daw::Sanitized s = daw::sanitize(b, 8);
+        expect(s.bad == 3, "NaN and both infinities counted as bad");
+        expect(s.unwritten == 1, "an unwritten sample counted apart");
+        expect(b[0] == 1.0f && b[5] == -0.25f, "numbers stay as they were");
+        expect(b[1] == 0 && b[2] == 0 && b[3] == 0 && b[4] == 0 && b[6] == 0, "NaN, infinity, a denormal and unwritten are 0");
+        float m[300];
+        daw::markUnwritten(m, 300);
+        const daw::Sanitized u = daw::sanitize(m, 300);
+        expect(u.unwritten == 300 && u.bad == 0, "a block marked unwritten is all unwritten, none bad");
+    }
+    // ---- a chain with a plug-in that writes NaN ----
+    {
+        Chain c(1, 48000, [](std::vector<uint8_t>) {});
+        auto s = slotOf(Odd::Nan, "Bad Filter");
+        c.setSlots({s});
+        c.refreshLatency();
+        const Run r = through(c, Slot::kNanBlocksToStop - 1);
+        expect(allZero(r.out), "NaN out of a plug-in plays as 0");
+        expect(s->nanBlocks.load() == uint32_t(Slot::kNanBlocksToStop - 1), "each block with NaN counted");
+        expect(!s->stopped.load(), "not stopped before kNanBlocksToStop blocks in a row");
+        const Run r2 = through(c, 2);
+        expect(s->stopped.load(), "stopped after kNanBlocksToStop blocks in a row");
+        expect(std::string(s->why).find("NaN") != std::string::npos, std::string("why says so: ") + s->why);
+        expect(c.takeStops(), "the chain tells Bridge a slot stopped");
+        // Stopped: its dry signal again (0.5 in, 0.5 out).
+        bool dry = !r2.out.empty() && r2.out.back() == 0.5f;
+        expect(dry, "once stopped the track plays dry");
+    }
+    // ---- a plug-in that leaves its output unwritten ----
+    {
+        Chain c(2, 48000, [](std::vector<uint8_t>) {});
+        auto s = slotOf(Odd::Unwritten, "Lazy Synth");
+        c.setSlots({s});
+        c.refreshLatency();
+        const Run r = through(c, 12);
+        expect(allZero(r.out), "unwritten output plays silence");
+        expect(s->unwrittenBlocks.load() == 12 && s->nanBlocks.load() == 0, "counted as unwritten, not NaN");
+        expect(!s->stopped.load(), "an unwritten block doesn't stop it");
+    }
+    // ---- the slowest plug-in, for naming a dropout ----
+    {
+        Chain c(3, 48000, [](std::vector<uint8_t>) {});
+        c.setSlots({slotOf(Odd::Pass, "Quick EQ"), slotOf(Odd::Slow, "Heavy Reverb")});
+        c.refreshLatency();
+        (void)through(c, 3);
+        const auto [name, ms] = c.slowest();
+        expect(name == "Heavy Reverb" && ms >= 4.0, "the slowest is named: " + name + " " + std::to_string(ms) + " ms");
+        expect(c.slowest().first.empty(), "and the count starts again");
+    }
+    // ---- Panic: every note let go of, every tail cut (recs 28) ----
+    {
+        Chain c(4, 48000, [](std::vector<uint8_t>) {});
+        auto synth = std::make_shared<Synth>();
+        auto s = std::make_shared<Slot>();
+        s->key = s->pluginId = s->name = "Synth";
+        s->plugin = synth;
+        c.setSlots({s});
+        c.refreshLatency();
+        const uint8_t on[3] = {0x90, 60, 100};
+        (void)through(c, 1);
+        c.liveMidi(on, 3);  // played with the next block (blocks came a moment ago)
+        const int before = synth->resets.load();
+        (void)through(c, 1);  // a block from the start again: one reset of its own
+        const int plain = synth->resets.load() - before;
+        c.liveMidi(on, 3);  // queued, then let go of by Panic
+        c.panic();
+        (void)through(c, 1);
+        expect(synth->notes.load() == 1, "a note queued before Panic never plays (" + std::to_string(synth->notes.load()) + " played, the one before it)");
+        expect(synth->cc120.load() == 16 && synth->cc123.load() == 16 && synth->sustainOff.load() == 16,
+               "the instrument gets All Sound Off, All Notes Off and Sustain off on all 16 channels");
+        expect(synth->resets.load() - before - plain == plain + 1 && c.panics() == 1, "and every plug-in is reset once more (tails cut)");
+    }
+    // ---- which plug-in a dropout names ----
+    {
+        DropBlame b;
+        b.look("bass", "Omnisphere", 9.0);
+        b.look("bass", "", 0);
+        b.look("keys", "Pianoteq", 2.0);
+        expect(b.of("bass").plugin == "Omnisphere", "a late track names its slowest plug-in of the last looks");
+        expect(b.overload(5.3).plugin == "Omnisphere", "an overload names the slowest plug-in when it took half a cycle");
+        expect(b.overload(40).plugin.empty(), "and nobody when none took half a cycle");
+        for (std::size_t i = 0; i < DropBlame::kKeep; ++i) b.look("bass", "Omnisphere", 0.5);
+        expect(b.of("bass").ms < 1, "looks older than kKeep are forgotten");
+        b.keepOnly({"keys"});
+        expect(b.of("bass").plugin.empty(), "a track no longer played is forgotten");
+    }
+    std::printf("%s\n", bad ? "FAILED" : "all passed");
+    return bad ? 1 : 0;
+}

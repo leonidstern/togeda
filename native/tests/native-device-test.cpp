@@ -13,8 +13,8 @@
 //              as the track's stem
 //   export     an export made while the output sleeps is the same to the bit as one made before
 //
-// The engine's own handling of these events (another worktree) hooks in at onEvent below; until then the
-// engine simply waits, being pulled by the output, and the checks hold as they are.
+// The engine waits while nothing pulls it; Bridge (nativeOutEvent) only tells the page, and MacOut restarts
+// itself on the new output or after wake (recs 24), so the checks hold with no handler here.
 //
 //   native-device-test      about 8 s
 #include <cstdlib>
@@ -89,7 +89,6 @@ int main() {
     out.setEvents([&](NativeOut::Event e) {
         std::lock_guard<std::mutex> l(em);
         events.push_back(e);
-        // The engine's handling of a lost or sleeping output goes here (another worktree adds it).
     });
     // What was heard, by timeline frame: each frame's sample on the left and how often it was heard.
     std::vector<float> heardL(size_t(kEnd), 0), heardR(size_t(kEnd), 0);

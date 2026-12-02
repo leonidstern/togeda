@@ -134,6 +134,17 @@ struct ProcessOut {
 };
 ProcessOut runProcess(const ProcessJob& job, const std::function<void(double)>& progress, const std::atomic<bool>& cancel);
 
+// Before an export, Commit Track or Render with Plug-in starts (Leo 2026-12-02, recs 14): what would make it fail,
+// as one phrase ("" when nothing): a print's plug-in stopped working or not loaded, a folder that takes no files, or
+// less room on its disk than the files are estimated to take. runExport and runProcess check it first too.
+// DAW_EXPORT_TEST_FREE (bytes) stands in for the disk's free space in tests.
+std::string exportPreflight(const ExportJob& job);
+std::string processPreflight(const ProcessJob& job);
+// The bytes an export's files are estimated to take (headers and a margin in).
+uint64_t exportBytes(const ExportJob& job);
+// "340 MB", "1.2 GB".
+std::string sizeWords(uint64_t bytes);
+
 // The newest 2 GB of a Print Cache folder kept, the rest removed (after a print is kept there).
 void trimPrintCache(const fs::path& dir);
 

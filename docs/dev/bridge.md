@@ -521,10 +521,16 @@ cmake --build build-bridge --target native-dropout-test`, then `build-bridge/nat
 edits) and `NATIVE_OUT_DEVICE=1 build-bridge/native-dropout-test 60` (through the real output: its overloads are
 Core Audio's).
 
-The device test drives `NativeOut::setEvents` (Lost, Back, Sleep, Wake): a real output reports through it (Core
-Audio's device-alive and current-device listeners, the Mac's sleep and wake notices), and the engine's own
-handling hooks in where the test's handler says so. Until then the engine just waits for the output, which keeps
-the playhead, the song and the take. The editor's readers have a corpus of their own in
+The device test drives `NativeOut::setEvents` (Lost, Back, Sleep, Wake). The Mac's output (`MacOut`, recs 24) says
+them from Core Audio's device-alive listener on its device (Lost), its current-device listener and the system's
+default-output listener (Back, once it plays through the new default output), and IOKit's system power notices
+(Sleep, Wake: `IORegisterForSystemPower` on a thread with its own run loop). A keeper thread restarts the output
+unit on the default output when its device died and another is there, and whenever no cycle came for 2 s while
+it should be running (a device that didn't come back after wake). The engine just waits while nothing pulls it,
+which keeps the playhead, the song and a take recording; Bridge (`nativeOutEvent`) tells the page "The sound
+output went away. Togeda waits where it was" on Lost and sends `nativeOut` on Back and Wake, and the editor says
+"Now playing through <device>". Exports never touch the output. Mac only and not run on a Mac yet: the Linux
+build checks the engine's side with the fake output. The editor's readers have a corpus of their own in
 `crates/editor_core/tests/corpus.rs` (MIDI fuzz, damaged .dawproject, .aaf, .togeda and WAV headers; `cargo test`).
 
 ### Mac app basics and reliability (Leo 2026-11-08, best practices)
@@ -676,6 +682,19 @@ wraps each format's Host: listing and scanning stay as they were, but
   blocks and plays it dry with its latency ("its process ended (the plug-in
   crashed)"). One that doesn't answer a block for 2 s is killed the same
   way. Reload makes a new instance in a new helper; the other helpers go on.
+- Time limits (Leo 2026-12-02, recs 23): making a plug-in with its settings
+  (`create`, a minute: a licence check or a big library can take a while,
+  as long as the project's loader waits) and letting go of it (`destroy`,
+  10 s) are asks with a deadline (`HelperProcess::askWithin`, one watch
+  thread for all). Past it the helper is taken as hung on its main thread,
+  where every instance in it waits, and is ended: a create fails with
+  `kStartTimedOut` ("it didn't start in time"), which Bridge shows as
+  `stopped` (the card's "Stopped working" with Reload), and the other
+  instances there stop working ("its process was ended: a plug-in in it
+  stopped answering"). `DAW_BRIDGE_PLUGIN_START_MS` / `_STOP_MS` set them;
+  `DAW_BRIDGE_TEST_HANG=create|destroy` hangs a helper for remote-host-test.
+  In-process plug-ins (`DAW_BRIDGE_PLUGIN_PROCESS=off`, Windows) can't be
+  ended and have no limit.
 - Cost (`tests/remote-host-test.cpp`, M3 Pro, two plug-ins, blocks of 128):
   a round trip of 0.017 ms median, 0.072 ms worst, against 0.001 ms in
   process; the same samples out as in. Windows' events under Wine (no real
@@ -687,8 +706,19 @@ wraps each format's Host: listing and scanning stay as they were, but
   (`DAW_BRIDGE_TEST_CRASH=n[:file]` makes a Test Delay abort its process
   after n blocks: the slot stops, the bridge and the track go on in time,
   Reload works).
-- Not yet: the helper's threads don't join the output device's workgroup
-  (they run in their own real-time interval); a plug-in window asking to
+- The device's workgroup (Leo 2026-12-02, recs 18): a live helper's instance
+  threads join the output device's audio workgroup, as the app's chain threads
+  do. The app offers it as a Mach send right through its own rendezvous
+  service (`com.togeda.workgroup.<pid>`, `plugin_host/Workgroup.cpp`, as
+  Chromium's MachPortRendezvousServer); a helper is told
+  `{"t":"workgroup","service":…}` when it starts and at every device change
+  (`audio_priority::setDeviceListener`), makes its own workgroup from the port
+  (`os_workgroup_create_with_port`) and publishes it locally, so
+  `RealtimeThread::begin` follows it each block. An export's, Commit's or
+  Render's own helpers (Start `group`) start with `DAW_BRIDGE_RT=background`
+  and are never told. Mac only, macOS 11+; elsewhere helpers keep their own
+  interval.
+- Not yet: a plug-in window asking to
   come in front over Togeda may be refused by macOS 14's cooperative
   activation (it's still ordered front).
 

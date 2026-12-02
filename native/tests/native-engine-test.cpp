@@ -689,6 +689,8 @@ int main() {
             }
         });
         std::string error;
+        const fs::path takes = fs::temp_directory_path() / ("native-engine-takes-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+        rec.setTakeFolder(takes);
         expect(rec.recordStart(0, -1, nullptr, 0, error), "a take starts");
         rec.play(0);
         std::this_thread::sleep_for(std::chrono::milliseconds(400));
@@ -697,6 +699,13 @@ int main() {
         for (float v : take.pcm) peak = std::max(peak, std::fabs(v));
         expect(take.start >= 0 && take.pcm.size() >= 2 * 4800 && peak > 0.1f && !rec.recording(),
                "the take holds what played (" + std::to_string(take.pcm.size() / 2) + " frames from " + std::to_string(take.start) + ")");
+        {  // recs 17: written to disk as it recorded, the same frames
+            std::error_code ec;
+            const auto size = take.file.empty() ? 0 : fs::file_size(take.file, ec);
+            expect(!take.file.empty() && !take.full && size == 44 + take.pcm.size() * 4,
+                   "the take is on disk as it recorded, every frame (" + take.file.filename().string() + ", " + std::to_string(size) + " bytes)");
+            fs::remove_all(takes, ec);
+        }
         // Stopped: a new take with nothing playing stays empty (no block of the old one writes into it).
         rec.stop();
         std::this_thread::sleep_for(std::chrono::milliseconds(100));

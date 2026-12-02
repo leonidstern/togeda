@@ -290,16 +290,19 @@ target_link_libraries(daw_wire PUBLIC daw_base)
 # io/: MIDI and the sound output (Core Audio on a Mac, none elsewhere).
 daw_native_library(daw_io io/Midi.cpp io/NativeOut.cpp)
 target_link_libraries(daw_io PUBLIC daw_realtime)
+if(APPLE)
+  target_link_libraries(daw_io PUBLIC "-framework IOKit" "-framework CoreFoundation")  # sleep and wake (NativeOut, recs 24)
+endif()
 # plug_host/: plug-ins, their chains, helpers' shared memory, scans and outboard gear.
 daw_native_library(daw_plugin_host plugin_host/Chain.cpp plugin_host/Spectrum.cpp plugin_host/Hardware.cpp
-  plugin_host/RemoteHost.cpp plugin_host/TestHost.cpp plugin_host/Scan.cpp)
+  plugin_host/RemoteHost.cpp plugin_host/TestHost.cpp plugin_host/Scan.cpp plugin_host/Workgroup.cpp)
 target_link_libraries(daw_plugin_host PUBLIC daw_base daw_realtime daw_io)
 # services/: what the socket and the C interface offer. The native engine (NativeEngine.h) is Togeda's own C++
 # engine and media code played through io/.
 daw_native_library(daw_bridge_core
   services/Bridge.cpp services/Places.cpp services/Library.cpp services/SongFolders.cpp services/AppState.cpp
   services/SignIn.cpp services/DocStore.cpp services/KeptStore.cpp services/PictureRead.cpp services/Uploads.cpp
-  services/Panel.cpp services/NativeEngine.cpp services/NativeExport.cpp services/Analyze.cpp
+  services/Panel.cpp services/NativeEngine.cpp services/TakeFile.cpp services/NativeExport.cpp services/Analyze.cpp
   services/MediaStore.cpp)
 target_link_libraries(daw_bridge_core PUBLIC daw_plugin_host daw_wire daw_io daw_base daw_realtime daw_core daw_media)
 # Updates (Sparkle) are checked only by builds with the public key; CI derives it from the SPARKLE_PRIVATE_KEY
@@ -407,13 +410,16 @@ endif()
 # ---------- tests/ ----------
 if(TOGEDA_TESTS)
   foreach(t panel-test uploads-test app-state-test sign-in-test doc-store-test kept-store-test library-test
-      native-engine-test native-export-test
+      native-engine-test native-export-test take-file-test
       native-out-test)  # the real sound output; passes with none (CI)
     add_executable(${t} tests/${t}.cpp)
     target_link_libraries(${t} PRIVATE daw_bridge_core)
   endforeach()
   add_executable(remote-host-test tests/remote-host-test.cpp)
   target_link_libraries(remote-host-test PRIVATE daw_plugin_host)
+  # A plug-in's output made safe (NaN, unwritten) and the slowest plug-in named (recs 19 and 22).
+  add_executable(chain-safety-test tests/chain-safety-test.cpp)
+  target_link_libraries(chain-safety-test PRIVATE daw_plugin_host)
   # Not in CI. native-load-bench: Native playback under load, old priorities vs real time and workgroups (takes
   # the whole machine). chain-handoff-bench: a block into a plug-in chain and back, time and heap allocations.
   # native-edit-bench: the engine while the person edits, a snapshot every 30 ms on a 5,000-clip project.
