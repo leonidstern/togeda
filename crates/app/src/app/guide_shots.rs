@@ -204,6 +204,8 @@ pub fn guide_shots() -> Result<()> {
     // SAFETY: before any other thread starts (the editor and its readers start below).
     unsafe {
         std::env::set_var("HOME", work.join("home"));
+        // The picture shots' frames (no AVFoundation here): 40 s of 1080p at 23.976.
+        if std::env::var_os("TOGEDA_FAKE_PICTURE").is_none() { std::env::set_var("TOGEDA_FAKE_PICTURE", "1920x1080@23.976x959"); }
         std::env::set_var("XDG_DATA_HOME", work.join("home/.local/share"));
         std::env::set_var("XDG_CONFIG_HOME", work.join("home/.config"));
     }
@@ -313,6 +315,19 @@ fn projects_setup(_: &mut Prep) -> Result<()> {
     for n in ["Late Show Cue 3", "Ambient Sketch", "Bass Ideas", "Wedding Edit"] { editor_core::projects::create(&root, Some(n))?; }
     demo::create(&root)?;
     Ok(())
+}
+
+/// Ep3_v12.mp4 as the picture: 1920x1080 at 23.976 starting 01:00:00:00, four cut marks, the guide audio on the
+/// Keys (the pictures have no AVFoundation: `TOGEDA_FAKE_PICTURE` draws the frames, set in `guide_shots`).
+fn picture_setup(p: &mut Prep) -> Result<()> {
+    let dir = p.file.parent().unwrap().join("Picture");
+    std::fs::create_dir_all(&dir)?;
+    std::fs::write(dir.join("Ep3_v12.mp4"), b"guide picture")?;
+    p.edit("anna", |d, _| {
+        let v = json!({"id": "v12", "name": "Ep3_v12.mp4", "size": 13, "dur": 40.0, "w": 1920, "h": 1080, "tc": 86400, "by": "anna"});
+        d.ed.set_video(Some(&v), Some((24000.0 / 1001.0, false)));
+        d.ed.set_video_cuts("v12", &[3.2, 7.9, 12.4, 19.0, 27.5]);
+    })
 }
 
 /// A ramp up into the Chorus, a step down after it, two bars of 7/8 (tempo-shots.mjs).
@@ -485,6 +500,8 @@ fn shots() -> Vec<Shot> {
         shot("vca-strip", "A VCA's strip in Session View", Some((560.0, 60.0)), &["do:ToggleSessionView", "move:700,820"]).setup(mix_setup),
         shot("group-closed", "A group track, closed", Some((0.0, 72.0)), &["move:700,820"]).setup(group_closed_setup),
         shot("audio-menu", "The Audio menu: Engine Rate at 48 kHz, Buffer Size, latency, the output", Some((1092.0, 332.0)), &[]).live(audio_out).crop(680, 428),
+        shot("picture-track", "The picture track at the top with its window", None, &["do:ShowPictureWindow", "settle:1500", "move:700,820"]).setup(picture_setup),
+        shot("picture-header", "The picture track's header and filmstrip", Some((280.0, 120.0)), &["settle:1500", "move:700,820"]).crop(1240, 336).setup(picture_setup),
         shot("crossfade", "A crossfade across an edit on Bass", Some((280.0, 135.0)), &["click:929,121", "do:ZoomIn", "do:ZoomIn", "do:ZoomIn", "move:700,820"]).setup(crossfade_setup),
     ]
 }

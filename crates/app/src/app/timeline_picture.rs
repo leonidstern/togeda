@@ -54,7 +54,9 @@ impl Timeline {
         if self.picture.is_none() { self.toggle_picture_open(cx); }
         if self.picture.is_none() { return; }
         if let Some(pv) = self.picture.clone() { pv.update(cx, |v, cx| v.set_full(false, cx)); }
-        self.change_person(|p| p.scale = Some(scale), cx);
+        // The floating window that wide (the picture's own width times the scale), where it was; Dock floats it again.
+        let wide = self.picture.as_ref().map_or(0, |p| p.read(cx).model().info().width) as f64 * scale;
+        self.change_person(|p| { p.scale = Some(scale); p.dock = false; let (x, y, _) = p.win.unwrap_or((-1.0, -1.0, 560.0)); p.win = Some((x, y, wide as f32)); }, cx);
     }
     fn toggle_picture_open(&mut self, cx: &mut Context<Self>) {
         if !self.picture_on { self.toggle_picture(cx); }
@@ -122,20 +124,6 @@ impl Timeline {
     }
     pub(in crate::app) fn close_picture_top(&mut self, cx: &mut Context<Self>) {
         if let Some(h) = self.picture_top.take() { let _ = h.update(cx, |_, window, _| window.remove_window()); }
-    }
-
-    /// The docked picture's height in pixels: the window's size setting (a share of the picture's own height), or
-    /// nearly the whole window while it is full screen.
-    pub(in crate::app) fn picture_px(&self, window_h: f32, cx: &App) -> f32 {
-        let default: f32 = theme::sp(70.).into();
-        let Some(pv) = &self.picture else { return default };
-        let v = pv.read(cx);
-        // Full screen keeps the toolbar and a strip of the timeline: the window less the detail area and the chrome.
-        if v.full() { return (window_h - crate::panels::devices::HEIGHT - 150.0).max(200.0); }
-        match v.person().scale {
-            Some(k) => pe::dock_height(v.model().info().height, k, window_h * 0.6) + theme::H_CTL,
-            None => default,
-        }
     }
 
     /// The playhead to a place of the project, seconds (the picture's late frames, a timecode).

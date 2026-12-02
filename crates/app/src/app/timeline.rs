@@ -107,6 +107,12 @@ pub(super) mod timeline_inserts;
 // The picture window's state: opening it again after an edit, this person's offset and overlay, its size.
 #[path = "timeline_picture.rs"]
 mod timeline_picture;
+// The picture track's row under the ruler: header, filmstrip, cut marks, the ruler's timecode.
+#[path = "timeline_picture_win.rs"]
+mod timeline_picture_win;
+#[path = "timeline_picture_row.rs"]
+mod timeline_picture_row;
+pub(super) use timeline_picture_row::{PictureOv, Look as PicLook, Sync as PicSync};
 // Compare with Earlier Cut… and Conform.
 #[path = "timeline_conform.rs"]
 mod timeline_conform;
@@ -233,6 +239,11 @@ pub(super) struct Timeline {
     pub(super) tempo_hover: Option<String>,
     /// The Plan row (timeline_plan.rs).
     pub(super) plan: timeline_plan::PlanState,
+    /// The picture track's filmstrip reader (timeline_picture_row.rs) and the screen's device pixels per point.
+    pub(super) film: timeline_picture_row::StripState,
+    pub(super) dpr: f32,
+    /// The floating picture window being moved or sized (timeline_picture_win.rs).
+    pub(super) pic_win: timeline_picture_win::WinState,
     /// Tracks whose take lanes show, for this person (main.tsx `takesShown`): hidden until asked for.
     pub(super) takes_shown: HashSet<String>,
     /// Groups folded on this screen (main.tsx `closedGroups`), and the made-closed ones already seen: a group made
@@ -407,7 +418,9 @@ impl Timeline {
         let playing = self.want_playing;
         let (secs, pins, at) = {
             let d = doc.read(cx);
-            let secs = pm::secs_of_beat(&d.song, self.view.playhead);
+            // Moving or trimming a clip, the frame at the dragged edge (Ardour; main.tsx syncPicture); the playhead after.
+            let shown = if playing { None } else { self.drag_edge_beat(cx) };
+            let secs = pm::secs_of_beat(&d.song, shown.unwrap_or(self.view.playhead));
             // The song (pins' frames) or the comments doc (pins themselves) changed.
             let at = (Rc::as_ptr(&d.song) as usize, d.editor().comments.as_ref().map_or(0, |c| c.len_ops()));
             let pins = (at != self.picture_song).then(|| {
@@ -431,6 +444,7 @@ impl Timeline {
     }
     /// A pin placed, moved, or the 2-pop line clicked in the picture.
     fn on_picture(&mut self, ev: &PictureEvent, cx: &mut Context<Self>) {
+        if self.picture_window_event(ev, cx) { return; }
         let Some(doc) = self.doc.clone() else { return };
         match ev {
             PictureEvent::AddPin { spot, body, secs } => {
@@ -455,6 +469,7 @@ impl Timeline {
             }
             PictureEvent::CheckPop => self.check_pop(cx),
             PictureEvent::GoTo(secs) => self.go_to_secs(*secs, cx),
+            _ => {}
         }
         self.refresh(cx);
     }
@@ -765,6 +780,15 @@ impl Timeline {
             // Launched clips play on through the jump (the next frame tells the launcher: it needs a context).
             let from = self.launch_jump.map_or(was, |(f, _)| f);
             self.launch_jump = Some((from, beat));
+        }
+    }
+    /// While clips are moved or an edge trimmed: where the grabbed clip's moving edge is now, in beats.
+    fn drag_edge_beat(&self, cx: &App) -> Option<f64> {
+        let d = self.drag.as_ref().filter(|d| d.moved && !d.ids.is_empty())?;
+        match edit::plan(&self.data.project, &self.spec(d, cx)) {
+            Plan::Move { dbeats, .. } => Some(d.grab_start + dbeats),
+            Plan::Trim { edge, .. } | Plan::Stretch { edge, .. } | Plan::Roll { edge, .. } => Some(edge),
+            _ => None,
         }
     }
     fn spec(&self, d: &Drag, cx: &App) -> DragSpec {
@@ -1160,6 +1184,7 @@ impl Timeline {
             });
         }
         if let Some(w) = self.height_words(y) { return Over::Said(w); }
+        if self.in_picture(y) { return Over::Said(self.picture_words(x, y, cx)); }
         if self.in_tempo(y) { return Over::Said(self.tempo_words(x, y, cx)); }
         if self.in_plan(y) { return Over::Said(self.plan_words(x, y, cx)); }
         if y < RULER_H {
@@ -1494,7 +1519,10 @@ impl Render for Timeline {
         self.plan.on = self.plan_shown(cx);
         self.plan.tempo_h = if self.tempo_shown(cx) { crate::tempo_track::H } else { 0.0 };
         self.plan_keep_ticking(cx);
-        let band = self.plan.tempo_h + if self.plan.on { crate::plan_row::H } else { 0.0 };
+        self.dpr = window.scale_factor();
+        self.picture_row_frame(window, cx);
+        self.picture_window_frame(window, cx);
+        let band = self.plan.pic_h + self.plan.tempo_h + if self.plan.on { crate::plan_row::H } else { 0.0 };
         if band != self.view.band_h { self.view.band_h = band; self.clamp(ch); } // the tracks' room changed: keep the scroll in range
         let live = self.live();
         let status = self.shared.status.lock().unwrap().clone();
@@ -1543,6 +1571,8 @@ impl Render for Timeline {
         ov.strip = self.strip_ov(cx);
         ov.quant = self.quant_ov(cx);
         ov.pins = self.pin_dots(cx);
+        ov.picture = self.picture_ov(cx);
+        self.picture_row_after(window);
         let pin_card = self.pin_card_element(cx);
         let strip_panel = self.midi_map_panel((vw, vh), cx).or_else(|| self.strip_panel((vw, vh), cx)).or_else(|| self.quant_panel((vw, vh), cx)).or_else(|| self.process_panel((vw, vh), cx)).or_else(|| self.fades_panel((vw, vh), cx)).or_else(|| self.ask_panel((vw, vh), cx));
         let view = self.view;
@@ -1554,6 +1584,7 @@ impl Render for Timeline {
         let (deep_live, me) = (live.clone(), cx.entity().downgrade());
         let lane_menu = self.doc.as_ref().and_then(|doc| { let song = doc.read(cx).song.clone(); let mode = self.lanes.read(cx).menu_track().map_or_else(Default::default, |t| self.mix.read(cx).auto_mode(t)); { let fx = self.lanes.read(cx).menu_track().map(|t| self.fx_lanes(&song, t)).unwrap_or_default(); self.lanes.read(cx).menu_element(&self.lanes, doc, &self.mix, mode, &song, &fx) } });
         let ctx_menu = self.context_menu(cx);
+        let picture_win = self.picture_window((vw, vh), cx);
         let head_a11y = self.head_a11y_elements(cx);
 
         div()
@@ -1787,9 +1818,6 @@ impl Render for Timeline {
             .line_height(gpui::relative(theme::LEADING))
             .text_size(px(theme::T_BASE))
             .children(toolbar)
-            .when_some(self.picture.clone().filter(|_| self.picture_on && self.picture_top.is_none()), |d, pv| {
-                d.child(div().h(px(self.picture_px(vh, cx))).flex_none().border_b_1().border_color(theme::c(theme::EDGE)).child(pv))
-            })
             .children(self.overview_element(cx))
             .child(
                 div()
@@ -1865,6 +1893,12 @@ impl Render for Timeline {
                                 // A name field just opened keeps the keys: the timeline's own focus-on-press stays out.
                                 if this.naming.is_some() || this.head_naming.is_some() { window.prevent_default(); } else { window.focus(&this.focus, cx); }
                                 cx.notify();
+                                return;
+                            }
+                            if this.in_picture(y) {
+                                // The picture track: its header's parts, and the filmstrip (timeline_picture_row.rs).
+                                this.picture_down(x, y, ev.position, window, cx);
+                                window.focus(&this.focus, cx);
                                 return;
                             }
                             if this.in_tempo(y) {
@@ -2134,6 +2168,7 @@ impl Render for Timeline {
             .children(toast)
             .children(pin_card)
             .children(lane_menu)
+            .children(picture_win)
             .children(ctx_menu)
             .children(self.people_menu(cx))
             .children(self.naming_element())

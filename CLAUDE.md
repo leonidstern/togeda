@@ -686,6 +686,12 @@ follow, add one line here in the same PR.
   live; `TOGEDA_CUT_CPU=1` keeps the Core Graphics path to compare. Then (Leo "go" on recs 1-3): To Share and agents'
   stills and sheets on the GPU too, and plain picture files play through the same player (`togeda_engine_cut_video`)
   for the native app's picture.
+- Picture mode in the native app (Leo 2026-12-02, "check picture mode from protools doc and what we built in web
+  version ... why u dont migrate it right"): the native editor follows the web's picture mode one for one, not a
+  picture docked above the timeline: the picture track's row at the top of the band under the ruler (header, filmstrip
+  from the first frame, cut marks; click shows the frame), the picture's timecode on the ruler's play strip, a floating
+  window over the timeline (title drags, edges size, double-click fills; Dock in the Detail View, Float), and the frame
+  at a dragged clip edge (docs/dev/native.md "Picture").
 - Picture pins and formats (Leo 2026-11-29, "do recs" 1-6, 8, 9, 11, 12,
   14-17, 20 on the picture pins page): Pin in the picture window comments on a
   point or box of a frame (anchor piece `spot`, parts of the picture; only its

@@ -197,6 +197,8 @@ pub struct Overlay {
     pub proc_at: Option<(usize, f64)>,
     /// The Plan row under the tempo track while it shows.
     pub plan: Option<PlanOv>,
+    /// The picture track's row at the top of the band under the ruler (timeline_picture_row.rs).
+    pub picture: Option<PictureOv>,
 }
 
 /// Others on the timeline, for the painter (draw.rs): each in their color.

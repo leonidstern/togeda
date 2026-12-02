@@ -28,6 +28,8 @@ pub struct PlanState {
     /// Whether the row shows now, and the tempo track's height above it (set at each render).
     pub on: bool,
     pub tempo_h: f32,
+    /// The picture track's height above the tempo track (0 without a picture).
+    pub pic_h: f32,
     drag: Option<PlanDrag>,
     selecting: Option<PlanSelecting>,
     /// The selected bars (1-based, inclusive).
@@ -50,7 +52,7 @@ impl super::Timeline {
     }
 }
 impl Default for PlanState {
-    fn default() -> Self { PlanState { choice: crate::prefs::get_bool("planRow"), on: false, tempo_h: 0.0, drag: None, selecting: None, sel: None, hover: None, heard_base: Default::default(), ticking: false } }
+    fn default() -> Self { PlanState { choice: crate::prefs::get_bool("planRow"), on: false, tempo_h: 0.0, pic_h: 0.0, drag: None, selecting: None, sel: None, hover: None, heard_base: Default::default(), ticking: false } }
 }
 
 /// The row as the painter draws it (ticks; `y` is how far under the ruler it starts).
@@ -102,7 +104,7 @@ impl Timeline {
         if !on { self.plan.sel = None; self.plan.drag = None; }
         cx.notify();
     }
-    fn plan_top(&self) -> f32 { RULER_H + self.plan.tempo_h }
+    fn plan_top(&self) -> f32 { RULER_H + self.plan.pic_h + self.plan.tempo_h }
     /// The row: under the ruler and the tempo track.
     pub(super) fn in_plan(&self, y: f32) -> bool { self.plan.on && (self.plan_top()..self.plan_top() + pr::H).contains(&y) }
 
@@ -166,7 +168,7 @@ impl Timeline {
         if p.heard.is_none() { *self.plan.heard_base.borrow_mut() = None; }
         let heard = p.heard.as_ref().filter(|_| fresh);
         Some(PlanOv {
-            y: self.plan.tempo_h,
+            y: self.plan.pic_h + self.plan.tempo_h,
             key: song.scale.as_ref().map(|s| pr::scale_name(s.root, &s.mode)),
             phrase_ticks: (1..=last).filter(|&b| pr::phrase_floor(b, &starts, p.phrase) == b).map(|b| tick_of(m, b)).collect(),
             locks: p.locks.iter().map(|&(f, t)| (tick_of(m, f), tick_of(m, t + 1))).collect(),
