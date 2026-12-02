@@ -338,8 +338,8 @@ impl Timeline {
         };
         let Some(t) = doc.read(cx).song.tracks.iter().chain(&doc.read(cx).song.main).find(|t| t.id == to.track).cloned() else { return };
         let index = inserts::chain_index(&t, to.place);
-        let id = d.id.clone();
-        doc.update(cx, |d, cx| { d.select_track(Some(to.track.clone()), cx); cx.emit(crate::panels::DocEvent::AddPlugin { id, index }); });
+        let (id, sound) = (d.id.clone(), d.sound.clone());
+        doc.update(cx, |d, cx| { d.select_track(Some(to.track.clone()), cx); cx.emit(crate::panels::DocEvent::AddPlugin { id, index, sound }); });
         cx.notify();
     }
 

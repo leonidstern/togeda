@@ -418,8 +418,8 @@ impl SessionView {
     fn plugin_dropped(&mut self, d: &crate::panels::devices::PluginDrag, window: &mut Window, cx: &mut Context<Self>) {
         let (x, y) = self.local(window.mouse_position());
         let Some(t) = self.column_track(x, y, cx) else { return };
-        let (id, index) = (d.id.clone(), t.fx.len());
-        self.doc.update(cx, |doc, cx| { doc.select_track(Some(t.id.clone()), cx); cx.emit(crate::panels::DocEvent::AddPlugin { id, index }); });
+        let (id, index, sound) = (d.id.clone(), t.fx.len(), d.sound.clone());
+        self.doc.update(cx, |doc, cx| { doc.select_track(Some(t.id.clone()), cx); cx.emit(crate::panels::DocEvent::AddPlugin { id, index, sound }); });
         cx.notify();
     }
     /// A card from the device chain dropped on another column: it moves there (Option copies), at the end of the chain.

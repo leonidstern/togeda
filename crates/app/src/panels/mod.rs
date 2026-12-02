@@ -1,7 +1,7 @@
 //! The panels around the timeline in GPUI (the web editor's arrange/ui panels): the browser on the left, Chat/Notes
 //! and History on the right, the device chain under the tracks, the project tab row. Each is a GPUI view reading
 //! `state::Doc` (the open project through `project::edit::Editor`) and `state::Library` (what the Togeda app and the
-//! computer offer: plug-ins, Places, projects). The root view mounts them; nothing here draws the timeline.
+//! computer offer: plug-ins, projects). The root view mounts them; nothing here draws the timeline.
 
 pub mod agent_cards;
 pub mod agent_state;

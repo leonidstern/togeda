@@ -236,7 +236,7 @@ signature changes along.
   **Track Color** goes back to the track's.
 - **Reverse**: **Option+Shift+R**, or **Reverse** in Clip View, plays the
   selected clips backwards. The clip stays where it was, just as long. Togeda
-  writes the reversed audio as a new file in Project Audio, with two seconds
+  writes the reversed audio as a new file in the project's Audio Files, with two seconds
   extra on each side so you can still trim it. **Cmd+Z** goes back.
 - **Consolidate**: **Option+Shift+3** turns the clips in a range, or the
   selected clips, into one new clip per track, as they sound there, with clip
@@ -619,10 +619,8 @@ track. A MIDI track's header says **MIDI**.
   selected tracks, in one undo step.
 - **Cmd+Option+F** (**Find Track…**) finds a track by name and scrolls to it.
 - **Hide Track** in the header's menu hides it for you only. Other people
-  still see it. The **Tracks** list in the browser panel has a checkbox per
-  track to hide or show it, **Show All** and **Only Selected**. **N Hidden ·
-  Show All** above the headers shows them all again. Hidden tracks still
-  play.
+  still see it. **N Hidden · Show All** above the headers shows them all
+  again. Hidden tracks still play.
 - **Main** is the last row. When there are more tracks than fit, Main stays
   at the bottom of the view, and the tracks scroll behind it. Scrolled all
   the way down, it sits under the last track again.

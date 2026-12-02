@@ -131,13 +131,6 @@ plug-ins. To carry the plug-ins themselves and their settings to Bitwig
 Studio, Cubase or Studio One, ask Claude for a DAWproject file (**Ask Agent…**):
 tracks, clips, sends, plug-in settings, automation and sections.
 
-**Add the mix to Project Audio** (bottom left): the exported mix (or the
-stems' reference mix) is also added to Project Audio, so everyone in the
-project can play it or drag it onto a track. It's off until you turn it on,
-and only editors can use it. When an export is done, **Add Mix to Project
-Audio** does the same for that export, for as long as the Export window
-stays open.
-
 **Checked before it starts.** Before an export, Commit Track or Render with
 Plug-in begins, Togeda checks what would stop it and tells you in one line:
 a plug-in that stopped working or didn't load ("Big Verb stopped working.
