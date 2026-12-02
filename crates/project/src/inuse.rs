@@ -13,16 +13,19 @@ use std::path::{Path, PathBuf};
 /// Folders that hold no project files.
 const SKIP: &[&str] = &["Audio Files", "Bounced Files", "Picture", "Print Cache"];
 
-/// Every `.togeda` under the project folder (the Main's, alternatives', backups').
-fn project_files(dir: &Path, out: &mut Vec<PathBuf>) {
-    let Ok(rd) = std::fs::read_dir(dir) else { return };
-    for e in rd.filter_map(|e| e.ok()) {
+/// Every `.togeda` under the project folder (the Main's, alternatives', backups'). A folder or entry that can't be read
+/// is an error: a project missed there would make its sounds look unused.
+fn project_files(dir: &Path, out: &mut Vec<PathBuf>) -> Result<()> {
+    let rd = std::fs::read_dir(dir).map_err(|e| anyhow!("{}: {e}", dir.display()))?;
+    for e in rd {
+        let e = e.map_err(|e| anyhow!("{}: {e}", dir.display()))?;
         let p = e.path();
-        let Ok(m) = std::fs::symlink_metadata(&p) else { continue };
+        let m = std::fs::symlink_metadata(&p).map_err(|e| anyhow!("{}: {e}", p.display()))?;
         let name = e.file_name().to_string_lossy().to_string();
-        if m.is_dir() { if !SKIP.contains(&name.as_str()) { project_files(&p, out); } }
+        if m.is_dir() { if !SKIP.contains(&name.as_str()) { project_files(&p, out)?; } }
         else if m.is_file() && name.ends_with(".togeda") { out.push(p); }
     }
+    Ok(())
 }
 
 /// The 64-hex runs in `text` (sound hashes), lower-cased.
@@ -50,7 +53,7 @@ pub fn audio_of(file: &Path) -> Result<HashSet<String>> {
 /// Every sound the project folder `main` (the Main's folder) uses, as above.
 pub fn audio_in_use(main: &Path) -> Result<HashSet<String>> {
     let mut files = vec![];
-    project_files(main, &mut files);
+    project_files(main, &mut files)?;
     if files.is_empty() { return Err(anyhow!("no project in {}", main.display())); }
     let mut out = HashSet::new();
     for f in files { out.extend(audio_of(&f)?); }

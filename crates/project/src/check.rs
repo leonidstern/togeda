@@ -170,6 +170,33 @@ pub fn missing_settings(parts: &Parts) -> BTreeSet<String> {
         .filter_map(|s| s.state_hash.clone()).filter(|h| !parts.plugins.contains_key(h)).collect()
 }
 
+/// The settings the project's saved versions name that `parts` doesn't hold (each version read at its mark), so a
+/// repair keeps what Preview, Restore and Bring Back Tracks of a version need.
+pub fn missing_version_settings(parts: &Parts) -> BTreeSet<String> {
+    use loro::ToJson;
+    fn under_sh(v: &Value, out: &mut BTreeSet<String>) {
+        match v {
+            Value::Array(a) => a.iter().for_each(|x| under_sh(x, out)),
+            Value::Object(o) => o.iter().for_each(|(k, x)| match x.as_str() {
+                Some(h) if k == "sh" && crate::schema::is_sha(h) => { out.insert(h.to_string()); }
+                _ => under_sh(x, out),
+            }),
+            _ => {}
+        }
+    }
+    let mut out = BTreeSet::new();
+    let doc = loro::LoroDoc::new();
+    if doc.import(&parts.song).is_err() { return out; }
+    for v in parts.versions.iter().filter(|v| !v.deleted && !v.vv.is_empty()) {
+        let Some(vv) = crate::edit::restore::from_hex(&v.vv).and_then(|b| loro::VersionVector::decode(&b).ok()) else { continue };
+        if !doc.oplog_vv().includes_vv(&vv) { continue; }
+        let Ok(fork) = doc.fork_at(&doc.vv_to_frontiers(&vv)) else { continue };
+        under_sh(&fork.get_deep_value().to_json_value(), &mut out);
+    }
+    out.retain(|h| !parts.plugins.contains_key(h));
+    out
+}
+
 /// The backups of a project, newest first: `.togeda` files in its `Backups` folder (and `Backups/Agents`).
 pub fn backups_of(file: &Path) -> Vec<PathBuf> {
     let dir = file.parent().unwrap_or(Path::new(".")).join("Backups");
@@ -184,8 +211,11 @@ pub fn backups_of(file: &Path) -> Vec<PathBuf> {
 /// What a damaged file lacks, from its backups (newest first): its history when that couldn't be read (only a
 /// backup of the same project: its id, when the file still names one), and plug-in settings its slots point at.
 pub fn fill_from_backups(s: &mut Salvaged, backups: &[PathBuf]) {
+    // Settings left out as damaged may be ones only a saved version names: those come back too, said with the rest.
+    let mut versions = if s.found.plugins_bad > 0 && !s.found.song_bad { missing_version_settings(&s.parts) } else { BTreeSet::new() };
+    versions.retain(|h| !s.found.plugins_missing.contains(h));
     for b in backups {
-        if !s.found.song_bad && s.found.plugins_missing.is_empty() { break; }
+        if !s.found.song_bad && s.found.plugins_missing.is_empty() && versions.is_empty() { break; }
         let Ok(other) = salvage(b) else { continue };
         if other.found.song_bad { continue; }
         if s.parts.project.is_some() && other.parts.project.is_some() && other.parts.project != s.parts.project { continue; }
@@ -200,10 +230,11 @@ pub fn fill_from_backups(s: &mut Salvaged, backups: &[PathBuf]) {
             s.found.plugins_missing = missing_settings(&s.parts);
             continue;
         }
-        let back: Vec<String> = s.found.plugins_missing.iter().filter(|h| other.parts.plugins.contains_key(*h)).cloned().collect();
+        let back: Vec<String> = s.found.plugins_missing.iter().chain(versions.iter()).filter(|h| other.parts.plugins.contains_key(*h)).cloned().collect();
         for h in back {
             s.parts.plugins.insert(h.clone(), other.parts.plugins[&h].clone());
             s.found.plugins_missing.remove(&h);
+            versions.remove(&h);
             s.found.plugins_back += 1;
         }
     }
@@ -336,6 +367,37 @@ mod tests {
     }
 
     #[test]
+    fn a_bad_setting_only_a_version_names_comes_back_too() {
+        let d = dir("ver");
+        let f = d.join("a.togeda");
+        let (old, new) = (crate::audio::sha256_hex(b"old"), crate::audio::sha256_hex(b"new"));
+        // A version saved while the insert played `old`; the insert plays `new` now.
+        let doc = loro::LoroDoc::new();
+        doc.import(&song(&old)).unwrap();
+        let vv = crate::edit::restore::vv_hex(&doc);
+        let tree = doc.get_tree("structure");
+        let n = tree.roots()[0];
+        let slot = tree.get_meta(n).unwrap().insert_container("fx:s1", loro::LoroMap::new()).unwrap();
+        slot.insert("plugin", "AU:Test").unwrap();
+        slot.insert("sh", new.as_str()).unwrap();
+        doc.commit();
+        let version = crate::types::LocalVersion { id: "v1".into(), kind: "named".into(), vv, ..Default::default() };
+        let mut p = parts(&new, false);
+        p.song = doc.export(loro::ExportMode::Snapshot).unwrap();
+        p.versions = vec![version];
+        p.plugins = BTreeMap::from([(new.clone(), b"new".to_vec()), (old.clone(), b"old".to_vec())]);
+        write_parts(&d.join("Backups/Night Drive 2026-12-01 10.00.00.togeda"), &p, 0.0).unwrap();
+        p.plugins.insert(old.clone(), b"damaged".to_vec());
+        write_parts(&f, &p, 0.0).unwrap();
+        let mut s = salvage(&f).unwrap();
+        assert_eq!((s.found.plugins_bad, s.found.plugins_missing.len()), (1, 0), "the arrangement has what it plays");
+        assert_eq!(missing_version_settings(&s.parts), BTreeSet::from([old.clone()]));
+        fill_from_backups(&mut s, &backups_of(&f));
+        assert_eq!((s.found.plugins_back, s.parts.plugins.get(&old).map(Vec::as_slice)), (1, Some(&b"old"[..])));
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
     fn a_missing_setting_with_no_backup_opens_with_defaults() {
         let d = dir("miss");
         let f = d.join("a.togeda");
@@ -351,6 +413,7 @@ mod tests {
     #[test]
     fn kept_copies_are_named_and_a_newer_format_is_refused() {
         assert!(is_kept_copy("A (recovered).togeda") && is_kept_copy("A (damaged 2026-12-02 10.00.00).togeda") && is_kept_copy("A (before format 1).togeda"));
+        assert!(is_kept_copy("A (not recovered 2026-12-02 10.00.00).togeda"));
         assert!(!is_kept_copy("A 2026-12-02 10.00.00.togeda"));
         let d = dir("newer");
         let f = d.join("n.togeda");

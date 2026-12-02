@@ -311,7 +311,10 @@ fn project_files_import_or_say_why_and_a_bad_one_leaves_the_rest() {
             let what = format!("{name} ({how})");
             match guarded(Duration::from_secs(30), move || import_into(f, dest)) {
                 Err(why) => problems.push(format!("{what}: {why}")),
-                Ok(Ok(_)) => imported += 1,
+                Ok(Ok(n)) => {
+                    imported += 1;
+                    if how == "whole" && n == 0 { problems.push(format!("{what}: a whole file placed no tracks")); }
+                }
                 Ok(Err(e)) => {
                     refused += 1;
                     if how == "whole" { problems.push(format!("{what}: a whole file was refused: {e}")); }
@@ -328,7 +331,7 @@ fn project_files_import_or_say_why_and_a_bad_one_leaves_the_rest() {
         let mut ok = 0;
         for (i, f) in order.iter().enumerate() {
             let r = import_into(f.clone(), dest.clone());
-            if i >= order.len() - goods_n && r.is_ok() { ok += 1; }
+            if i >= order.len() - goods_n && r.is_ok_and(|n| n > 0) { ok += 1; }
         }
         ok
     }) {

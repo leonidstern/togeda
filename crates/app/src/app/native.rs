@@ -418,7 +418,8 @@ fn finish(then: Then, engine: &Arc<Mutex<Option<togeda_engine::Engine>>>, cx: &m
             let busy = super::tabs::running(cx);
             mac::confirm_stopping(&busy, uploads, "Restart to update Togeda?", "Restart", |go| {
                 if go {
-                    editor_core::crash::clean_quit();
+                    // Marked clean only by the quit the update asks for (Req::Quit while INSTALLING): one that fails
+                    // to start keeps crash tracking on.
                     INSTALLING.store(true, Ordering::Relaxed);
                     if !mac::install_update() { INSTALLING.store(false, Ordering::Relaxed); }
                 }

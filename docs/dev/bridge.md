@@ -512,7 +512,7 @@ summary); each also runs alone (`build-bridge/<name>`). They live in `native/tes
 | `native-export-edge-test` | zero-length, past-the-end and one-sample ranges, every Engine Rate into every file rate, Tail Until Silent with an endless and a decaying echo, muted/inactive/soloed tracks, a missing file on a muted track, an empty project, 1000 clips, As Heard stems of groups, a VCA and a return summing to the mix, the same export twice | 2 s |
 | `native-device-test` | the output unplugged, another plugged in (64, then 512 frames) and asleep (`tests/fake-out.h`), while playing, recording and exporting: playhead, song and take kept, every frame heard once as the export has it, the export during sleep the same to the bit | 6 s |
 | `media-corpus-test [--keep]` | 246 made-up audio files (8 to 64-bit, float, 1 to 6 channels, 8 to 192 kHz, extensible, odd chunk orders, BWF, RF64, AIFF/AIFC, FLAC, cut and flipped copies, MP3 and M4A junk) through MediaStore's import, a process each: good ones import right, the rest import or fail with words, no crash or hang, all in a row still take every good one | 8 s |
-| `plugin-reopen-test [--all] [--only text]` | every plug-in the host finds: parameters moved, 2 s played, saved, made again in a new process from its settings (and as the app does, settings then values) and compared: parameters within 1e-4, sound to the bit or within its own run-to-run difference. Linux: the test plug-ins and CLAP/VST3 from `DAW_BRIDGE_CLAP_PATH`/`DAW_BRIDGE_VST3_PATH`; Mac: Apple's AUs, `--all` every scanned AU, VST3 and CLAP (licence windows can show) | 1 s a plug-in |
+| `plugin-reopen-test [--all] [--only text]` | every plug-in the host finds: parameters moved, 2 s played, saved, made again in a new process from its settings (and as the app does, settings then values) and compared: parameters within 1e-4, sound to the bit or within its own run-to-run difference. Linux: the test plug-ins and CLAP/VST3 from `DAW_BRIDGE_CLAP_PATH`/`DAW_BRIDGE_VST3_PATH`; Mac: Apple's AUs, `--all` every scanned AU, VST3 and CLAP (license windows can show) | 1 s a plug-in |
 
 The dropout test's number that counts is on the Mac Studio (a shared Linux container's scheduler makes a 1.33 ms
 cycle late by itself; the test says so and fails only when the render's own CPU time is over): log in as yourself
@@ -683,7 +683,7 @@ wraps each format's Host: listing and scanning stay as they were, but
   crashed)"). One that doesn't answer a block for 2 s is killed the same
   way. Reload makes a new instance in a new helper; the other helpers go on.
 - Time limits (Leo 2026-12-02, recs 23): making a plug-in with its settings
-  (`create`, a minute: a licence check or a big library can take a while,
+  (`create`, a minute: a license check or a big library can take a while,
   as long as the project's loader waits) and letting go of it (`destroy`,
   10 s) are asks with a deadline (`HelperProcess::askWithin`, one watch
   thread for all). Past it the helper is taken as hung on its main thread,

@@ -45,8 +45,19 @@ fn copy_synced(from: &Path, to: &Path) -> std::io::Result<()> {
 /// a file that can't be read at all is left for the open to say why.
 pub fn check(file: &Path, now: f64) -> Checked {
     let mut out = Checked::default();
-    let Ok(mut s) = salvage(file) else { return out };
-    if s.found.song_bad || !s.found.plugins_missing.is_empty() { fill_from_backups(&mut s, &backups_of(file)); }
+    let read = || -> Option<project::check::Salvaged> {
+        let mut s = salvage(file).ok()?;
+        if s.found.song_bad || s.found.plugins_bad > 0 || !s.found.plugins_missing.is_empty() { fill_from_backups(&mut s, &backups_of(file)); }
+        Some(s)
+    };
+    let Some(mut s) = read() else { return out };
+    // A damaged file is read again under the writers' lock, so a save that landed meanwhile isn't written over.
+    let _lock = if s.found.damaged() {
+        let Ok(l) = crate::lock::lock(file) else { return out };
+        let Some(again) = read() else { return out };
+        s = again;
+        Some(l)
+    } else { None };
     let stem = file.file_stem().map(|x| x.to_string_lossy().to_string()).unwrap_or_default();
     let name = s.parts.name.clone().unwrap_or(stem);
     let base = crate::trackcopy::folder_name(&name);
@@ -56,8 +67,7 @@ pub fn check(file: &Path, now: f64) -> Checked {
         out.line = Some(format!("“{name}” is damaged and none of its backups could be read, so Togeda left it as it is."));
         return out;
     }
-    if s.found.damaged() {
-        let Ok(_lock) = crate::lock::lock(file) else { return out };
+    if s.found.damaged() && _lock.is_some() {
         // The original first, untouched; nothing is written over it unless the copy is on the disk.
         let to = backups.join(format!("{base} (damaged {}).togeda", crate::autosave::stamp_text(now)));
         if let Err(e) = copy_synced(file, &to) {
@@ -75,7 +85,12 @@ pub fn check(file: &Path, now: f64) -> Checked {
     if !words.is_empty() { out.line = Some(format!("“{name}”: {words}.")); }
     if older_format(s.format) {
         let to = backups.join(format!("{base} (before format {FORMAT}).togeda"));
-        if !to.exists() && copy_synced(file, &to).is_ok() { out.before_copy = Some(to); }
+        if !to.exists() {
+            match copy_synced(file, &to) {
+                Ok(()) => out.before_copy = Some(to),
+                Err(e) => out.line = Some(format!("Togeda couldn't keep a copy of “{name}” in its older format ({e}); the next save writes the new format.")),
+            }
+        }
     }
     out
 }
