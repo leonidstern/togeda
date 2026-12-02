@@ -179,7 +179,6 @@ pub fn items_of(section: Section, song: &Song, open_name: &str, lib: &Library, h
         Section::Projects => {
             let mut v = vec![];
             let (trash, live): (Vec<&ProjectEntry>, Vec<&ProjectEntry>) = lib.projects.iter().partition(|p| lib.marks.in_trash(&p.file));
-            // Pinned projects first, in the order they were pinned (Pin to Top).
             // In groups as the web's: Pinned (in the order they were pinned), then My Projects.
             let pinned: Vec<&ProjectEntry> = lib.marks.pins.iter().filter_map(|f| live.iter().copied().find(|p| &p.file == f)).collect();
             let mine: Vec<&ProjectEntry> = live.iter().copied().filter(|p| !lib.marks.pinned(&p.file)).collect();
@@ -1151,45 +1150,53 @@ impl BrowserPanel {
     /// The preview bar at the panel's foot (web Browser.tsx PreviewBar): play or stop, what plays (or what a click
     /// would play), how far it is, and Preview on Click.
     fn preview_bar(&self, rows: &[Item], cx: &mut Context<Self>) -> gpui::AnyElement {
-        use crate::kit::{icon, Checkbox};
+        use crate::kit::icon;
         let target = self.selected.as_ref().and_then(|k| rows.iter().find(|r| &r.key == k)).filter(|r| Self::sound_of(&r.what).is_some()).cloned();
         let now = super::now_ms();
         let line = editor_core::browse::bar_line(self.playing.as_ref(), target.as_ref().map(|t| t.title.as_str()), self.preview_on);
         let progress = self.playing.as_ref().map_or(0.0, |p| p.progress(now)) as f32;
         let playing = self.playing.is_some();
         let has_target = target.is_some();
-        let play = icon::button("preview-play", if playing { icon::Icon::Stop } else { icon::Icon::Play }, if playing { "Stop Preview" } else { "Play Preview" }, false, false)
-            .when(playing || has_target, |b| b.on_click(cx.listener(move |this, _, _, cx| {
-                if this.playing.is_some() { this.stop_preview(cx); } else if let Some(t) = target.clone() { this.preview(&t, cx); }
-            })))
-            .when(!playing && !has_target, |b| b.opacity(0.4));
         let on = self.preview_on;
-        let view = cx.entity().downgrade();
+        let (v1, v2) = (cx.entity().downgrade(), cx.entity().downgrade());
+        let square = |id: &'static str, name: &'static str| div().id(id).role(gpui::Role::Button).aria_label(name).size(px(theme::H_CTL)).flex_none().flex().items_center().justify_center().rounded(px(theme::R2)).cursor_pointer();
+        // Preview on Click: the headphones, lit blue while on (web PreviewBar).
+        let phones = square("preview-on-click", "Preview on Click")
+            .aria_toggled(if on { gpui::Toggled::True } else { gpui::Toggled::False })
+            .when(on, |d| d.bg(theme::ca(theme::ACCENT, 0.15)))
+            .when(!on, |d| d.hover(|s| s.bg(theme::ca(theme::WHITE, 0.06))))
+            .child(icon::glyph(icon::Icon::Headphones, 16).text_color(theme::c(if on { theme::ACCENT } else { theme::FG_2 })))
+            .on_click(move |_, _, cx| {
+                v1.update(cx, |this, cx| {
+                    this.preview_on = !this.preview_on;
+                    editor_core::browse::set_preview_on(this.preview_on);
+                    if !this.preview_on { this.stop_preview(cx); }
+                    cx.notify();
+                }).ok();
+            });
+        let play = square("preview-play", if playing { "Stop Preview" } else { "Play Preview" }).bg(theme::c(theme::FILL_2))
+            .child(icon::glyph(if playing { icon::Icon::StopSm } else { icon::Icon::PlaySm }, 16).text_color(theme::c(theme::FG)))
+            .when(!playing && !has_target, |b| b.opacity(0.4))
+            .when(playing || has_target, |b| b.on_click(move |_, _, cx| {
+                v2.update(cx, |this, cx| { if this.playing.is_some() { this.stop_preview(cx); } else if let Some(t) = target.clone() { this.preview(&t, cx); } }).ok();
+            }));
         div()
             .id("preview-bar")
             .flex_none()
             .flex()
-            .flex_col()
-            .gap(theme::sp(1.5))
+            .items_center()
+            .gap(theme::sp(2.))
             .px(theme::sp(2.5))
             .py(theme::sp(2.))
             .bg(theme::c(theme::FILL_2))
             .border_t_1()
             .border_color(theme::c(theme::EDGE))
-            .child(div().flex().items_center().gap(theme::sp(2.))
-                .child(play)
-                .child(div().flex_1().min_w_0().flex().flex_col().gap(theme::sp(1.))
-                    .child(div().text_size(px(theme::T_XS)).text_color(theme::c(if playing || has_target { theme::FG } else { theme::FG_3 })).child(line))
-                    .child(div().h(theme::sp(0.5)).w_full().rounded(px(theme::R1)).bg(theme::c(theme::FILL_3))
-                        .child(div().h_full().w(gpui::relative(progress)).bg(theme::c(theme::FG))))))
-            .child(Checkbox::new("preview-on-click", "Preview on Click", on).on_toggle(move |on, _, cx| {
-                view.update(cx, |this, cx| {
-                    this.preview_on = on;
-                    editor_core::browse::set_preview_on(on);
-                    if !on { this.stop_preview(cx); }
-                    cx.notify();
-                }).ok();
-            }))
+            .child(phones)
+            .child(play)
+            .child(div().flex_1().min_w_0().flex().flex_col().gap(theme::sp(1.))
+                .child(div().text_size(px(theme::T_XS)).text_color(theme::c(if playing || has_target { theme::FG } else { theme::FG_2 })).child(line))
+                .child(div().h(theme::sp(0.5)).w_full().rounded(px(theme::R1)).bg(theme::c(theme::FILL_2))
+                    .child(div().h_full().w(gpui::relative(progress)).bg(theme::c(theme::FG)))))
             .into_any_element()
     }
 }
@@ -1249,9 +1256,10 @@ mod tests {
         let song = project::edit::Editor::new(loro::LoroDoc::new(), None, "t", project::edit::Env::real()).song();
         let v = items(Section::Projects, &song, "New", &lib, &BTreeSet::new(), false, 10.0);
         let titles: Vec<&str> = v.iter().map(|i| i.title.as_str()).collect();
-        assert_eq!(titles, vec!["Old", "New", "", "Gone", "Empty Trash…"]);
-        assert_eq!(v[0].sub.as_deref().map(|s| s.starts_with("Pinned")), Some(true));
-        assert_eq!(v[1].sub.as_deref(), Some("Open now"));
+        assert_eq!(titles, vec!["", "Old", "", "New", "", "Gone", "Empty Trash…"]);
+        let groups: Vec<&str> = v.iter().filter_map(|i| i.group.as_deref()).collect();
+        assert_eq!(groups, vec!["Pinned", "My Projects", "Trash"]);
+        assert_eq!(v[3].sub.as_deref(), Some("Open now"));
         assert_eq!(count(Section::Projects, &song, &lib), 2);
     }
 

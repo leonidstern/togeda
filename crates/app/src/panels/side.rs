@@ -651,7 +651,7 @@ mod tests {
         let song = doc.ed.song();
         let v = chat(&song, &threads, "Anna", &Reads::default());
         assert!(v[0].answered && !v[0].new && v[0].quote.is_none());
-        assert!(v[1].new && !v[1].mine && v[1].quote.as_deref() == Some("mine"));
+        assert!(v[1].new && !v[1].mine && v[1].quote.as_ref().map(|q| q.1.as_str()) == Some("mine"));
         let mut r = Reads::default();
         r.mark_all(f64::MAX);
         assert!(!chat(&song, &threads, "Anna", &r)[1].new);

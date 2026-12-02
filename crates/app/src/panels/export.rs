@@ -239,7 +239,7 @@ impl Render for ExportSheet {
             let range_v = match o.range { Range::Song => "song", Range::Loop => "loop", Range::Selection => "selection", Range::Bars => "bars" };
             let (looped, bars) = (self.looped, editor_core::export::bars_span(&song, self.bars.0, self.bars.1));
             let view = cx.entity().downgrade();
-            let seg = Seg::new("range", range_v).fill()
+            let seg = Seg::new("range", range_v).fill().small()
                 .item("song", "Whole Project")
                 .item_off("loop", "Loop", looped.is_none())
                 .item_off("selection", "Selection", !self.has_selection)

@@ -31,6 +31,10 @@ pub(super) fn kept() -> gpui::StyleRefinement {
     gpui::StyleRefinement::default().size_full()
 }
 
+/// The one Togeda Settings window, while it is open (every project window's Cmd+, brings it to the front).
+struct SettingsWindow(Option<gpui::AnyWindowHandle>);
+impl gpui::Global for SettingsWindow {}
+
 /// The window: the timeline alone for a made-up project, else the panels around it.
 pub(super) struct Shell {
     timeline: Entity<Timeline>,
@@ -338,10 +342,12 @@ impl Shell {
         window.focus(&self.timeline.read(cx).focus.clone(), cx);
         cx.notify();
     }
-    /// Togeda › Settings… (Cmd+,): the app's Settings as a sheet, or closes it.
-    fn open_app_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// Togeda › Settings… (Cmd+,): the app's one "Togeda Settings" window (General, Plug-ins, MIDI, Places), brought to
+    /// the front when it is already open (old app App.mm showSettings).
+    fn open_app_settings(&mut self, _: &mut Window, cx: &mut Context<Self>) {
         use crate::panels::app_settings::{AppSettings, AppSettingsEvent, System};
-        if self.export_cancel.is_some() { return; } // an export's status keeps the sheet
+        if let Some(h) = cx.try_global::<SettingsWindow>().and_then(|g| g.0)
+            && h.update(cx, |_, w, _| w.activate_window()).is_ok() { return; }
         let tl = self.timeline.clone();
         let live: crate::panels::audio::LiveOf = Rc::new(move |cx: &App| tl.read(cx).live());
         #[allow(unused_mut)]
@@ -352,11 +358,24 @@ impl Shell {
             system.login = mac::open_at_login().map(|on| (on, Rc::new(mac::set_open_at_login) as Rc<dyn Fn(bool) -> bool>));
             system.check_updates = Some(Rc::new(|| { mac::check_for_updates(); }));
         }
-        let v = cx.new(|cx| AppSettings::new(live, system, cx));
-        cx.subscribe_in(&v, window, |this, _, _: &AppSettingsEvent, window, cx| this.close_sheet(window, cx)).detach();
-        window.focus(&v.read(cx).focus_handle().clone(), cx);
-        self.set_sheet(v.into(), cx);
-        cx.notify();
+        let size = gpui::size(px(460.), px(400.)); // ds-ok: the old app's Settings window width
+        let opts = gpui::WindowOptions {
+            titlebar: Some(gpui::TitlebarOptions { title: Some("Togeda Settings".into()), ..Default::default() }),
+            window_bounds: Some(gpui::WindowBounds::Windowed(gpui::Bounds::centered(None, size, cx))),
+            is_resizable: false,
+            ..Default::default()
+        };
+        let opened = cx.open_window(opts, move |window, cx| {
+            let v = cx.new(|cx| AppSettings::new(live, system, cx));
+            window.focus(&v.read(cx).focus_handle().clone(), cx);
+            let me = window.window_handle();
+            cx.subscribe(&v, move |_, _: &AppSettingsEvent, cx| { let _ = me.update(cx, |_, w, _| w.remove_window()); }).detach();
+            v
+        });
+        match opened {
+            Ok(h) => cx.set_global(SettingsWindow(Some(h.into()))),
+            Err(e) => self.timeline.update(cx, |t, _| t.status(format!("Couldn't open Togeda Settings: {e}"))),
+        }
     }
     /// File › Project Settings…
     fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -500,7 +519,7 @@ impl Shell {
         // To Share needs the app to have an encoder for it (the Mac's AVFoundation).
         let can_video = self.timeline.read(cx).live().is_some_and(|l| l.can_share_video());
         // The loop, while Loop Playback is on (the sheet's Loop range).
-        let looped = { let l = self.timeline.read(cx).looped; l.heard().then(|| (l.s * project::PPQ, l.e * project::PPQ)) };
+        let looped = { let l = self.timeline.read(cx).looped; l.heard().then_some((l.s * project::PPQ, l.e * project::PPQ)) };
         let v = cx.new(|cx| crate::panels::export::ExportSheet::new(doc, looped, has_sel, can_video, cx));
         cx.subscribe_in(&v, window, |this, _, ev: &crate::panels::export::ExportEvent, window, cx| match ev {
             crate::panels::export::ExportEvent::Cancel => this.close_sheet(window, cx),
