@@ -87,6 +87,9 @@ mod timeline_header;
 // The corner's "+ Audio" / "+ MIDI" buttons and the inserts in the track headers.
 #[path = "timeline_inserts.rs"]
 pub(super) mod timeline_inserts;
+// The picture window's state: opening it again after an edit, this person's offset and overlay, its size.
+#[path = "timeline_picture.rs"]
+mod timeline_picture;
 
 // Collaborators' avatars and playheads, and Follow.
 #[path = "timeline_people.rs"]
@@ -275,7 +278,7 @@ impl Timeline {
             let status = |m: String| *self.shared.status.lock().unwrap() = m;
             match crate::picture_mount::find_picture(&folder, name.as_deref()) {
                 None => { self.picture_on = false; status("No picture in this project's Picture folder".into()); }
-                Some(path) => match togeda_video::open_native(&path) {
+                Some(path) => match crate::picture_mount::open_source(&path) {
                     Ok(src) => {
                         let pv = crate::picture::mount(cx, src, at);
                         self.picture_sub = Some(cx.subscribe(&pv, |this, _, ev: &PictureEvent, cx| this.on_picture(ev, cx)));
@@ -295,7 +298,7 @@ impl Timeline {
     fn feed_picture(&mut self, cx: &mut Context<Self>) {
         let (Some(pv), Some(doc)) = (self.picture.clone(), self.doc.clone()) else { return };
         let playing = self.want_playing;
-        let (secs, pins) = {
+        let (secs, pins, at) = {
             let d = doc.read(cx);
             let secs = pm::secs_of_beat(&d.song, self.view.playhead);
             // The song (pins' frames) or the comments doc (pins themselves) changed.
@@ -305,11 +308,12 @@ impl Timeline {
                 let p = pv.read(cx);
                 (pm::pins_of(&d.song, &d.editor().threads(), p.model().info(), p.model().offset, &d.user), pm::head_pop_secs(&d.song))
             });
-            (secs, pins)
+            (secs, pins, d.song.picture.at)
         };
         let pop_moved = pins.as_ref().is_some_and(|(_, pop)| pop.is_some() && *pop != self.pop_at);
         if pins.as_ref().is_some_and(|(_, pop)| pop.is_none()) { self.pop_at = None; self.pop_check += 1; } // no pop, no line (a check in flight is dropped); a pop put back checks again
         pv.update(cx, |p, cx| {
+            p.set_at(at, cx); // Spot Video moved it
             p.set_position(secs, playing, cx);
             if let Some((pins, pop)) = pins { p.set_pins(pins, cx); p.set_has_pops(pop.is_some(), cx); }
         });
@@ -340,6 +344,7 @@ impl Timeline {
                 });
             }
             PictureEvent::CheckPop => self.check_pop(cx),
+            PictureEvent::GoTo(secs) => self.go_to_secs(*secs, cx),
         }
         self.refresh(cx);
     }
@@ -354,7 +359,7 @@ impl Timeline {
         let check = self.pop_check;
         pv.update(cx, |p, cx| p.set_pop(None, cx)); // no old line while the new pop is read
         let job = cx.background_spawn(async move {
-            match togeda_video::open_native(&path) {
+            match pm::open_source(&path) {
                 Ok(mut src) => pm::check_pop(src.as_mut(), into),
                 Err(e) => pm::PopCheck { ok: false, text: format!("2-pop not checked: {e}") },
             }
@@ -1558,7 +1563,7 @@ impl Render for Timeline {
                     )
             )
             .when_some(self.picture.clone().filter(|_| self.picture_on), |d, pv| {
-                d.child(div().h(theme::sp(70.)).flex_none().border_b_1().border_color(theme::c(theme::EDGE)).child(pv))
+                d.child(div().h(px(self.picture_px(vh, cx))).flex_none().border_b_1().border_color(theme::c(theme::EDGE)).child(pv))
             })
             .children(self.overview_element(cx))
             .child(
@@ -1592,6 +1597,8 @@ impl Render for Timeline {
                                 return;
                             }
                             if this.corner_down(x, y, cx) {
+                                // "+ Video" asks the Finder (the shell's Import Video…); the others made their track.
+                                if crate::inserts::add_at(x, y) == Some(crate::inserts::Add::Video) { window.dispatch_action(Box::new(commands::AddVideo), cx); }
                                 window.focus(&this.focus, cx);
                                 cx.notify();
                                 return;

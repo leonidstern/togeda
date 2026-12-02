@@ -19,6 +19,7 @@ pub mod export;
 pub mod quickwait;
 pub mod feedback;
 pub mod kit;
+pub mod picture_ask;
 pub mod presets;
 pub mod review;
 pub mod surf;

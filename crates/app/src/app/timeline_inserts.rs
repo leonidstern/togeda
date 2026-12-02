@@ -64,7 +64,7 @@ impl Timeline {
     pub(super) fn corner_down(&mut self, x: f32, y: f32, cx: &mut Context<Self>) -> bool {
         if self.doc.is_none() || y >= RULER_H || x >= HEADER_W { return false; }
         let Some(a) = inserts::add_at(x, y) else { return false };
-        self.new_track(a == Add::Midi, cx);
+        if a != Add::Video { self.new_track(a == Add::Midi, cx); }
         true
     }
 
