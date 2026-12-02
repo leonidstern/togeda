@@ -130,7 +130,7 @@ pub fn toolbar_options(lab: &mut Lab, _: &mut Window, _: &mut Context<Lab>) -> A
         .child(colored(theme::FG_2, theme::FG_2, theme::FG_2)).child(small("stopped")).child(colored(theme::LEVEL, theme::FG_2, theme::FG_2)).child(small("playing"))));
     // The loop button's icon, off and on (lit in the accent as the app lights it).
     let lp = |g: &dyn Fn(theme::Col) -> AnyElement| {
-        let one = |on: bool| seg("lpi").child(item("1.1.1", 56.0)).child(div().flex().items_center().justify_center().w(px(36.0)).h(theme::sp(6.)).rounded(px(theme::R1)).when(on, |d| d.bg(theme::c(theme::ACCENT))).child(g(if on { theme::WHITE } else { theme::FG }))).child(item("4.0.0", 56.0));
+        let one = |on: bool| seg("lpi").child(item("1.1.1", 56.0)).child(div().flex().items_center().justify_center().w(theme::sp(9.)).h(theme::sp(6.)).rounded(px(theme::R1)).when(on, |d| d.bg(theme::c(theme::ACCENT))).child(g(if on { theme::WHITE } else { theme::FG }))).child(item("4.0.0", 56.0));
         div().flex().items_center().gap(theme::sp(4.)).child(one(false)).child(small("off")).child(one(true)).child(small("on"))
     };
     let app = |size: u8| move |c: theme::Col| icon::glyph(Icon::Loop, size).text_color(theme::c(c)).into_any_element();
