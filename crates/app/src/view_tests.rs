@@ -238,9 +238,10 @@ fn the_trace_names_presses_and_says_what_they_did(cx: &mut TestAppContext) {
     cx.simulate_click(point(px(20.), px(10.)), Modifiers::default()); // on the button // ds-ok: a test's own layout
     cx.run_until_parked();
     assert!(lines().iter().any(|l| l == "press trace-push #panel"), "{:?}", lines());
-    // The trace is the process's own, so another test running beside this one can end the probe early: try a few times.
+    // The trace is the process's own, so another test running beside this one can end the probe early: try again until
+    // the others are done (the whole library runs in a few seconds; on the Mac runner 5 tries weren't enough).
     let mut did = false;
-    for _ in 0..5 {
+    for _ in 0..40 {
         cx.simulate_click(point(px(300.), px(200.)), Modifiers::default()); // nothing there // ds-ok: a test's own layout
         cx.run_until_parked();
         assert!(lines().iter().any(|l| l.starts_with("press #panel at 300,200")), "{:?}", lines());
