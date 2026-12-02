@@ -66,7 +66,7 @@ fn match_groove_reads_music_and_keeps_a_profile_groove() {
     let (ok, out) = togeda(&["section", &p, "1", "Verse @dark"], &env);
     assert!(ok, "{out}");
     let (ok, out) = togeda(&["words", &p], &env);
-    assert!(ok && !out.starts_with("no new examples here"), "{out}");
+    assert!(ok && out.contains("Verse (bars 1-2), \"dark\": sounds like your \"dark\""), "{out}");
     // A bar range marked as a word's example is heard (a dry bounce, then the ear).
     assert!(togeda(&["plan", &p, "--means", "dark=1-2"], &env).0);
     let (ok, out) = togeda(&["words", &p], &env);
