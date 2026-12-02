@@ -104,15 +104,15 @@ fn a_key_runs_its_command_but_never_while_a_text_field_is_typed_in(cx: &mut Test
     let (view, cx) = cx.add_window_view(|_, cx| Keys { focus: cx.focus_handle(), field: cx.new(|cx| crate::kit::field::TextField::new("Name", cx)), ran: vec![], loose: vec![] });
     view.update_in(cx, |v, window, cx| window.focus(&v.focus, cx));
     cx.run_until_parked();
-    cx.simulate_keystrokes("space cmd-e b backspace cmd-shift-z a");
-    assert_eq!(view.read_with(cx, |v, _| v.ran.clone()), ["play", "split", "split", "delete", "redo"]);
+    cx.simulate_keystrokes("space cmd-e backspace cmd-shift-z a"); // Live's keys, the default
+    assert_eq!(view.read_with(cx, |v, _| v.ran.clone()), ["play", "split", "delete", "redo"]);
     assert_eq!(view.read_with(cx, |v, _| v.loose.clone()), ["a"], "a key with no command reaches the view");
 
     view.update_in(cx, |v, window, cx| { let f = gpui::Focusable::focus_handle(v.field.read(cx), cx); window.focus(&f, cx) });
     cx.run_until_parked();
     cx.simulate_keystrokes("b space");
     cx.simulate_input("ass");
-    assert_eq!(view.read_with(cx, |v, _| v.ran.len()), 5, "no command ran from the field");
+    assert_eq!(view.read_with(cx, |v, _| v.ran.len()), 4, "no command ran from the field");
 }
 
 /// Picking a key set puts the keyboard on it at once: Pro Tools' B splits, Live's doesn't.
@@ -125,6 +125,7 @@ fn picking_a_key_set_rebinds_the_keyboard(cx: &mut TestAppContext) {
     cx.update(|cx| { crate::kit::init(cx); crate::commands::init(cx); });
     let (view, cx) = cx.add_window_view(|_, cx| Keys { focus: cx.focus_handle(), field: cx.new(|cx| crate::kit::field::TextField::new("Name", cx)), ran: vec![], loose: vec![] });
     view.update_in(cx, |v, window, cx| window.focus(&v.focus, cx));
+    cx.update(|_, cx| crate::commands::use_keys(crate::commands::KeySet::ProTools, cx));
     cx.run_until_parked();
     cx.simulate_keystrokes("b");
     assert_eq!(view.read_with(cx, |v, _| v.ran.clone()), ["split"], "Pro Tools' B");
