@@ -468,7 +468,8 @@ target/release/shots "<project>.togeda" --size 1440x900 --out shots \
 Steps run in order: `key:cmd-e` (GPUI keystrokes), `do:<Command>` (a name from `commands.rs`), `click:x,y`,
 `right:x,y`, `shift:x,y` / `cmd:x,y` / `alt:x,y` (a click with that key held), `dbl:x,y`, `move:x,y` (points), `scroll:x,y,dx,dy` (a trackpad scroll, fractions too),
 `drag:x1,y1,x2,y2` (released) and `hold:x1,y1,x2,y2` (still held), `type:text` (keystrokes), `wait:ms` (the app's
-clock), `settle:ms` (real time, for work off the window's thread), `update:ready` (the update bar shows), `loader:<ms>` (the project loader at that moment of its motions, 2 of 12 plug-ins; `loader:off`), `shot:name`; `--bench N` times N more shots. Tests use
+clock), `settle:ms` (real time, for work off the window's thread), `reopen:project` (the view kept and read back, as the next
+launch opens it), `update:ready` (the update bar shows), `loader:<ms>` (the project loader at that moment of its motions, 2 of 12 plug-ins; `loader:off`), `pick:Ask Agent…` (runs a row of the open right-click menu as a click on it does, ours or the Mac's NSMenu: they run the same items; `pick:Timebase › Set All Tracks to Bars` for a submenu's), `shot:name`; `--bench N` times N more shots. Tests use
 `app::Shooter` (src/app/shots.rs) the same way. The editor runs with no Togeda app connected and draws GPUI's own menus,
 not the Mac's NSMenus.
 
@@ -476,10 +477,11 @@ not the Mac's NSMenus.
 
 Most checks don't need a picture (Leo 2026-12-02, after LoopUI's agent CLI). `state` prints what the window shows as
 words (`Shell::glance` in shell.rs): `view`, `sheet`, `menu`, `audio_menu`, `plugin_picker`, `detail`, `side`,
-`browser`, `playing`, `playhead`, `zoom`, `cursor` (the pointer's look), `info` (the info bar's words), `tracks`, `clips`, `selected_track`,
-`selected_clips`, `selected_clip_names`, `range`, `insert`, `last_step`, and the song as words: `track_names`,
+`browser`, `panel` (Render with Plug-in, Quantize Audio or Strip Silence open), `menu_items` (the open right-click menu's rows, greyed ones marked), `status` (the message at the bottom), `playing`, `playhead`, `zoom`, `cursor` (the pointer's look), `info` (the info bar's words), `tracks`, `clips`, `selected_track`,
+`selected_clips`, `selected_clip_names`, `range`, `insert`, `insert_pulses` (the insert line pulses: there is one and nothing plays), `plays_from` (where Play starts
+while stopped), `last_step`, and the song as words: `track_names`,
 `muted_tracks`, `hidden_tracks`, `protected_tracks`, `group_tracks`, `vca_tracks`, `mix_groups`, `sections` ("Verse@16.00", in beats), `bpm`,
-`selected_clip_starts`, `selected_clip_tracks`, `selected_clip_gains`, `selected_clip_fades`, `selected_clip_muted`, `comments`, `comps` (the
+`selected_clip_starts`, `selected_clip_tracks`, `selected_clip_gains`, `selected_clip_fades`, `selected_clip_muted`, `comments`, `draft` (where a menu's Add Comment… or Ask Agent… comments, "(ask)" for the agent), `chat_box` (the Chat box's words), `armed_track`, `comps` (the
 selected track's comp: "16.00-32.00 Take 3"). `frame` draws one frame the way the app does
 (views that didn't change are replayed) and keeps its cost: `frame.ms`, `frame.quads`, `frame.paths`, `frame.glyphs`,
 `frame.images`, `frame.shadows`. `expect:` checks one of them: `=` equal, `~` contains, `<` and `>` numbers. A failed
@@ -504,7 +506,7 @@ expect:frame.quads<4000
 
 `crates/app/scenarios/*.test` are the web scenarios' editing steps moved to the native app (clip gain, nudge, fades,
 Split, copy and paste, sections, Delete Time and Insert Silence, takes and comps, groups, Protect Track, track moves,
-Tab and the Detail View). `crates/app/scenarios/run.sh` runs each on a fresh Demo Song (a script's edits are saved);
+Tab and the Detail View, every right-click menu row in menus.test). `crates/app/scenarios/run.sh` runs each on a fresh Demo Song and a fresh home (a script's edits are saved);
 `web/scripts/local-tests.sh --native` runs them, and every full run does too. Sound stays with the Rust flow tests in
 `crates/app/tests`. A new workflow test is a script here; points are the 1440x900 window's (the Demo Song's bar 1 is at
 x 541, 12 points a beat; track rows 64 points from y 146).

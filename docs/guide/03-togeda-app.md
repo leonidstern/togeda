@@ -365,6 +365,10 @@ plug-ins, comments and history, exactly as it was when you left it.
 - **Open a project** from Projects, **File › Open…**, Open Recent, the
   Finder or the Dock: it opens in a new tab right of the one you're in. A
   project that already has a tab goes to that tab.
+- **An alternative** opened on its own gets a tab named after the project
+  and the alternative ("o11 Spot · Garage"), so two tabs of one project read
+  apart. To switch alternatives in one tab, use the project's name in the
+  toolbar or **File › Alternatives**.
 - **+** at the end of the row, or **Cmd+N**, makes a new project in a new
   tab.
 - **Switch** with a click, **Control+Tab** and **Control+Shift+Tab**, or
@@ -514,20 +518,19 @@ Togeda** (Mac) or **Exit** (Windows).
 ## Settings
 
 **Set it up your way.** On a Mac, choose **Togeda › Settings…** (**Cmd+,**).
-One window, four tabs:
+One window, three tabs:
 
 - **General:** **Open at Login**, the version and **Check for Updates…**.
 - **Plug-ins:** which formats the plug-in picker lists (AU, VST3, CLAP),
   **Keep plug-in windows in front** (on by default), and how many were found,
   with **Rescan**. A project still plays a plug-in in a format you hide.
-- **MIDI:** your controllers, with **Use** and **Feedback**.
 - **Places:** the folders Togeda lists under Places, with **Add Folder…** and
   **Remove**.
 
 ![Togeda Settings on a Mac, the Plug-ins tab](images/togeda-settings.png)
 
 On Windows, choose **Settings…** in the window or the icon's panel. It has
-the same plug-in formats, plug-in windows, Places, MIDI, and
+the same plug-in formats, plug-in windows, Places, and
 **Open at sign-in**.
 
 Plug-in windows open where you last left them, or on the screen with your

@@ -166,11 +166,17 @@ jobs:
           test -f "$ENGINE"
           test -f "$APP/Contents/Resources/AppIcon.icns"
           test ! -e "$APP/Contents/Resources/web"
+          # The togeda command for agents and its tools (editor_core::cli_shim points ~/.togeda/bin/togeda at them).
+          CLI="$APP/Contents/Helpers/cli"
+          for T in togeda togeda-render daw-bridge-headless togeda-picture; do test -x "$CLI/$T"; done
+          "$CLI/togeda" help >/dev/null
           # With an update key the app must carry Sparkle, or installed copies stop updating at this build.
           if [ -n "${{ needs.key.outputs.ed }}" ]; then test -d "$APP/Contents/Frameworks/Sparkle.framework"; fi
           test "$(plutil -extract CFBundleIdentifier raw "$APP/Contents/Info.plist")" = com.leonidstern.dawbridge
           test "$(plutil -extract CFBundleVersion raw "$APP/Contents/Info.plist")" = "${{ github.run_number }}"
           strip -x "$APP/Contents/MacOS/Togeda" "$ENGINE" "$HELPER/Contents/MacOS/Togeda Helper" "$PLUGINS/Contents/MacOS/Togeda Plug-ins"
+          strip "$CLI/togeda" "$CLI/togeda-render" "$CLI/daw-bridge-headless" "$CLI/togeda-picture"
+          for T in togeda togeda-render daw-bridge-headless togeda-picture; do codesign --force --sign - "$CLI/$T"; done
           codesign --force --sign - "$ENGINE"
           codesign --force --sign - "$HELPER"
           codesign --force --sign - "$PLUGINS"
@@ -226,6 +232,12 @@ jobs:
             codesign --force --options runtime --timestamp --keychain "$KEYCHAIN" \
               --entitlements crates/app/macos/DawBridge.entitlements --sign "$IDENTITY" "$APP/Contents/Helpers/$H.app"
           done
+          # The togeda command and its tools; the headless plug-in host loads plug-ins as the helpers do.
+          for T in togeda togeda-render togeda-picture; do
+            codesign --force --options runtime --timestamp --keychain "$KEYCHAIN" --sign "$IDENTITY" "$APP/Contents/Helpers/cli/$T"
+          done
+          codesign --force --options runtime --timestamp --keychain "$KEYCHAIN" \
+            --entitlements crates/app/macos/DawBridge.entitlements --sign "$IDENTITY" "$APP/Contents/Helpers/cli/daw-bridge-headless"
           # Sparkle's helpers each signed on their own, then the app without
           # --deep, so the app's entitlements don't spread to them (Sparkle's docs).
           SPARKLE="$APP/Contents/Frameworks/Sparkle.framework"

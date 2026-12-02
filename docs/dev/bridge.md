@@ -108,7 +108,7 @@ compressors are already going.
   closing the window keeps it running; Window › Togeda (Cmd+0).
 - No Bridge menu. The menu bar icon (`_item.visible`) shows only with
   Settings › General › Show in the menu bar (`ShowInMenuBar` default).
-- One Togeda Settings window (Cmd+,) with tabs General, Plug-ins, MIDI,
+- One Togeda Settings window (Cmd+,) with tabs General, Plug-ins,
   Places (`fillSettings`, rebuilt only when what the tab lists changes; the
   CPU line updates in place).
 - No pairing in the app's UI (Leo 2026-11-30, B3: browsers never reach the

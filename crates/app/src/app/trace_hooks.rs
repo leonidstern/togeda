@@ -298,7 +298,7 @@ macro_rules! every_action {
     ProjectSettings, SaveVersion, ImportTracks, ImportAudio, SaveAsNewProject, SaveAsTemplate, SaveACopy, FindMissingAudio, ShowInFinder, ReopenPluginsOff, CloseWindow,
     Alternatives, NewAlternative, UseAsMain, BringTracksToMain, LockToThisMac, UnlockFromThisMac,
     CopyLinkForAgent, RenameAlternative, DeleteAlternative, Consolidate, RenderWithPlugin, NewMidiTrack,
-    NewReturnTrack, Panic, ClickToggle, CountoffToggle, PunchInOut, LowLatencyMonitoring, MonoCheck, BypassAll, MeasureLoudness, AppSettings, ShowAudio, ExpandClipView, SnapToggle,
+    NewReturnTrack, Panic, ClickToggle, CountoffToggle, PunchInOut, LowLatencyMonitoring, MonoCheck, BypassAll, MeasureLoudness, AppSettings, ShowAudio, ShowMidi, ExpandClipView, SnapToggle,
     NarrowGrid, WidenGrid, TripletGrid, ZoomIn, ZoomOut, ZoomToSelection, ZoomBack, ZoomToggle, FitProject,
     FollowPlayback, StopReturns, WaveformZoomIn, WaveformZoomOut, ResetWaveformZoom, GoToEnd, BackOneBar, ForwardOneBar, PlaySelection, GoToPosition, ShowClipLauncher,
     ShowDetailView, CaptureMidi, Repeat, Heal, Crossfade, RemoveCrossfade, TrimToSelection,

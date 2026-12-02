@@ -56,6 +56,8 @@ impl Timeline {
             (s.is_finite() && e > s && !tracks.is_empty()).then_some(TimeRange { s, e, tracks })
         });
         let insert = v.get("insert").and_then(|i| Some(Insert { tick: i.get("tick")?.as_f64().filter(|t| t.is_finite() && *t >= 0.0)?, track: on_track(i.get("track")?)? }));
+        // Play's start comes back only with the insert line that explains it (its track may be gone).
+        self.play_from = if insert.is_some() { f("from") } else { None };
         if range.is_some() || insert.is_some() { self.set_marks(range, insert, cx); }
     }
     /// The view as it is kept (`load_view` reads it back).
@@ -66,7 +68,7 @@ impl Timeline {
         let range = self.range(cx).map(|r| serde_json::json!({ "s": r.s, "e": r.e, "tracks": r.tracks }));
         let insert = self.insert(cx).map(|i| serde_json::json!({ "tick": i.tick, "track": i.track }));
         serde_json::json!({ "x": v.x_beats, "y": v.y_px, "ppb": v.ppb, "playhead": v.playhead, "session": self.in_session,
-            "clips": self.sel.ids(), "track": track, "armed": armed, "range": range, "insert": insert })
+            "clips": self.sel.ids(), "track": track, "armed": armed, "range": range, "insert": insert, "from": self.play_from })
     }
     /// Keeps the view now (the tab goes behind or closes, Togeda quits; the old page saved it on pagehide).
     pub(in crate::app) fn keep_view_now(&self, cx: &gpui::App) {
@@ -89,6 +91,7 @@ impl Timeline {
             // The selected time and the insert line are kept too.
             let marks = (self.range(cx).map(|r| (r.s.to_bits(), r.e.to_bits(), r.tracks)), self.insert(cx).map(|i| (i.tick.to_bits(), i.track)));
             marks.hash(&mut h);
+            self.play_from.map(f64::to_bits).hash(&mut h);
             h.finish()
         };
         let now = [v.x_beats.to_bits(), (v.y_px as f64).to_bits(), v.ppb.to_bits(), at.to_bits(), picks];
@@ -172,6 +175,9 @@ impl Timeline {
         self.view.ppb = s.ppb;
         self.view.playhead = s.playhead;
         self.stopped_at = s.playhead;
+        // The other window's place wins over this alternative's saved insert line and Play start.
+        self.set_marks(None, None, cx);
+        self.play_from = None;
         if let Some(l) = Loop::from_json(&s.looped) { self.set_loop(l, true, cx); }
         self.autoplay = s.playing;
     }

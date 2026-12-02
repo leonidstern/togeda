@@ -165,6 +165,8 @@ pub struct Overlay {
     pub range: Option<(f64, f64, Vec<usize>)>,
     /// The insert line: beat and row.
     pub insert: Option<(f64, usize)>,
+    /// The insert line's soft pulse while stopped (web micro-pulse: 1 to 0.55 and back every 1.2 s): its opacity.
+    pub insert_alpha: f32,
     /// A fade handle being dragged: the clip, which fade, its length in beats.
     pub fade: Option<(String, bool, f64)>,
     /// A fade's curve diamond being dragged: the clip, which fade, the shape it would get.

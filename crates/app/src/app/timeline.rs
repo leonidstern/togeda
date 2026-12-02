@@ -61,7 +61,8 @@ mod timeline_window_settings;
 mod timeline_midi_rec;
 // MIDI Map mode: controllers mapped to faders, buttons and plug-in knobs.
 #[path = "timeline_midimap.rs"]
-mod timeline_midimap;
+pub(crate) mod timeline_midimap;
+pub(crate) use timeline_midimap::MidiTab;
 // Controller surfaces: a controller's own layout from its file (the o11's built in).
 #[path = "timeline_surface.rs"]
 mod timeline_surface;
@@ -196,6 +197,8 @@ pub(super) struct Timeline {
     pub(super) play_from: Option<f64>,
     /// Lets go of a held Space when the keyboard leaves the timeline (its key-up goes elsewhere).
     pub(super) blur_sub: Option<gpui::Subscription>,
+    /// The insert line's pulse has a redraw on its way (insert_keep_pulsing).
+    pub(super) pulsing: bool,
     /// The open right-click menu (timeline_menu.rs).
     pub(super) ctx_menu: Option<timeline_menu::CtxMenu>,
     /// The clip under the pointer (its fade handles show).
@@ -1330,6 +1333,7 @@ impl Timeline {
     fn overlay(&self, cx: &App) -> Overlay {
         let mut ov = Overlay { sel: self.sel.set(), looped: self.looped, punch: self.punch_ov(), sections: self.sections_ov(cx), pills: self.pills.clone(), tempo: self.tempo_ov(cx), plan: self.plan_ov(cx), ..Default::default() };
         (ov.range, ov.insert) = self.marks_ov(cx);
+        ov.insert_alpha = self.insert_alpha();
         ov.take_sel = self.lane_sel.as_ref().and_then(|r| {
             let ti = self.data.project.tracks.iter().position(|t| t.id == r.track)?;
             let k = self.data.project.tracks[ti].lanes.iter().position(|l| l.id == r.lane)?;
@@ -1513,6 +1517,7 @@ impl Render for Timeline {
         self.plan.on = self.plan_shown(cx);
         self.plan.tempo_h = if self.tempo_shown(cx) { crate::tempo_track::H } else { 0.0 };
         self.plan_keep_ticking(cx);
+        self.insert_keep_pulsing(cx);
         let band = self.plan.tempo_h + if self.plan.on { crate::plan_row::H } else { 0.0 };
         // The tracks' room changed: keep the scroll in range, once the canvas's size is known (a guess from the window's
         // would scroll a tab that just opened, or came back, away from where it was kept).
@@ -1565,7 +1570,7 @@ impl Render for Timeline {
         ov.quant = self.quant_ov(cx);
         ov.pins = self.pin_dots(cx);
         let pin_card = self.pin_card_element(cx);
-        let strip_panel = self.midi_map_panel((vw, vh), cx).or_else(|| self.strip_panel((vw, vh), cx)).or_else(|| self.quant_panel((vw, vh), cx)).or_else(|| self.process_panel((vw, vh), cx)).or_else(|| self.fades_panel((vw, vh), cx)).or_else(|| self.ask_panel((vw, vh), cx));
+        let strip_panel = self.strip_panel((vw, vh), cx).or_else(|| self.quant_panel((vw, vh), cx)).or_else(|| self.process_panel((vw, vh), cx)).or_else(|| self.fades_panel((vw, vh), cx)).or_else(|| self.ask_panel((vw, vh), cx));
         let view = self.view;
         // Alone in the window (a made-up project) the timeline draws its own toolbar; in the shell the shell puts it
         // over the whole window (ToolbarView).
@@ -1573,7 +1578,21 @@ impl Render for Timeline {
         let toast = self.toast_element(&status, cx);
         let area = self.area.clone();
         let (deep_live, me) = (live.clone(), cx.entity().downgrade());
-        let lane_menu = self.doc.as_ref().and_then(|doc| { let song = doc.read(cx).song.clone(); let mode = self.lanes.read(cx).menu_track().map_or_else(Default::default, |t| self.mix.read(cx).auto_mode(t)); { let fx = self.lanes.read(cx).menu_track().map(|t| self.fx_lanes(&song, t)).unwrap_or_default(); self.lanes.read(cx).menu_element(&self.lanes, doc, &self.mix, mode, &song, &fx) } });
+        let lane_menu = self.doc.clone().and_then(|doc| {
+            let song = doc.read(cx).song.clone();
+            let mode = self.lanes.read(cx).menu_track().map_or_else(Default::default, |t| self.mix.read(cx).auto_mode(t));
+            let fx = self.lanes.read(cx).menu_track().map(|t| self.fx_lanes(&song, t)).unwrap_or_default();
+            if crate::kit::menu::native(cx) {
+                // The Mac's own menu: shown after this frame, and the picker closes here.
+                let rows = self.lanes.read(cx).menu_rows(&self.lanes, &doc, &self.mix, mode, &song, &fx);
+                if let Some((items, at, w)) = rows {
+                    self.lanes.update(cx, |l, cx| l.close_menu(cx));
+                    crate::kit::menu::pop_after(items, at, w, window, cx);
+                }
+                return None;
+            }
+            self.lanes.read(cx).menu_element(&self.lanes, &doc, &self.mix, mode, &song, &fx)
+        });
         let ctx_menu = self.context_menu(cx);
         let head_a11y = self.head_a11y_elements(cx);
 
@@ -1645,7 +1664,6 @@ impl Render for Timeline {
             .on_action(cx.listener(|this, _: &commands::SeparateOnGrid, _, cx| { this.separate(timeline_cut::At::Grid, cx); cx.notify() }))
             .on_action(cx.listener(|this, _: &commands::StripSilence, _, cx| this.strip_silence(cx)))
             .on_action(cx.listener(|this, _: &commands::QuantizeAudio, _, cx| this.quantize_audio(cx)))
-            .on_action(cx.listener(|this, _: &commands::MidiMapMode, _, cx| this.midi_map_toggle(cx)))
             .on_action(cx.listener(|this, _: &commands::FadesDialog, _, cx| this.fades_dialog(cx)))
             .on_action(cx.listener(|this, _: &commands::AutomationFollowsEdit, _, cx| this.follows_toggle(cx)))
             .on_action(cx.listener(|this, _: &commands::SliceAtTransients, _, cx| this.make_kit(timeline_kit::KitFrom::Transients, cx)))

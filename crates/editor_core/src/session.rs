@@ -61,6 +61,15 @@ pub fn find_togeda(p: &Path) -> Result<PathBuf> {
     found.into_iter().next().ok_or_else(|| anyhow!("no .togeda in {}", p.display()))
 }
 
+/// The Audio Files folders a project reads its sounds from: its own, and for an alternative its Main's.
+pub fn sound_dirs(folder: &Path) -> Vec<PathBuf> {
+    let mut v: Vec<PathBuf> = vec![folder.join("Audio Files")];
+    let main = project::alt::main_dir_of(folder).join("Audio Files");
+    if main != v[0] { v.push(main); }
+    v.retain(|d| d.is_dir());
+    v
+}
+
 pub fn open(p: &Path) -> Result<Opened> {
     let path = find_togeda(p)?;
     let song = project::open_song(&path)?;
@@ -271,6 +280,9 @@ pub struct Live {
     chain_project: (String, String),
     /// Sounds (by sha256) the app has from this project's folder: a drum kit is sent again once its are all here.
     kit_files: Mutex<std::collections::HashSet<String>>,
+    /// Output Device picks go to the app one at a time, and only the newest: what plays is what's saved.
+    device_want: Mutex<String>,
+    device_turn: tokio::sync::Mutex<()>,
     /// Safe mode's question: set when the project opened with its plug-ins off after two crashes in a row; Keep Off
     /// or Load Plug-ins takes it away (ui/SafeBar.tsx).
     pub safe_ask: Mutex<Option<crate::safe::LoadCrash>>,
@@ -352,8 +364,12 @@ pub async fn connect_counting(op: &Opened, data_dir: &Path, buffer: u32, loading
     let wanted: std::collections::HashSet<&str> = op.tl.tracks.iter().flat_map(|t| t.clips.iter().filter_map(|c| c.hash.as_deref()))
         .chain(op.song.session.clips.iter().filter_map(|c| c.blob.as_deref()))
         .chain(offered.iter().map(String::as_str)).collect();
-    if let Ok(dir) = std::fs::read_dir(op.folder.join("Audio Files")) {
-        let mut files: Vec<PathBuf> = dir.filter_map(|e| e.ok().map(|e| e.path())).filter(|p| is_sound(p)).collect();
+    // An alternative's sounds are in its Main's Audio Files (alternatives share them; agents and Combine into Kit
+    // write there), its own folder's too when it has one.
+    let dirs = sound_dirs(&op.folder);
+    if !dirs.is_empty() {
+        let mut files: Vec<PathBuf> = dirs.iter().filter_map(|d| std::fs::read_dir(d).ok()).flatten()
+            .filter_map(|e| e.ok().map(|e| e.path())).filter(|p| is_sound(p)).collect();
         files.sort();
         let total = files.len();
         for (i, f) in files.into_iter().enumerate() {
@@ -392,7 +408,7 @@ pub async fn connect_counting(op: &Opened, data_dir: &Path, buffer: u32, loading
     // The folder the file was opened from is the project's (exports, commits and sounds go there, not a copy in
     // ~/Music/Togeda).
     client.song_open_in(&op.id, &op.song.name, &op.folder).await?;
-    let (rate, out) = client.native_on_at(&op.id, Some(buffer), false, Some(crate::audio::saved_rate())).await?;
+    let (rate, out) = client.native_on_with(&op.id, Some(buffer), false, Some(crate::audio::saved_rate()), crate::audio::saved_device()).await?;
     let rate = rate as u32;
     for f in frames.values_mut() { *f *= rate as f64; }  // seconds until now: the engine's frames
 
@@ -551,6 +567,8 @@ pub async fn connect_counting(op: &Opened, data_dir: &Path, buffer: u32, loading
         states: Mutex::new(states),
         chain_project: (op.id.clone(), op.song.name.clone()),
         kit_files: Mutex::new(here),
+        device_want: Mutex::new(String::new()),
+        device_turn: tokio::sync::Mutex::new(()),
         safe_ask: Mutex::new(safe_ask),
         last,
         found: Mutex::new(HashMap::new()),
@@ -1032,11 +1050,26 @@ impl Live {
             }
         });
     }
+    /// Output Device: an output's UID, "" to follow System Settings; kept for this Mac, the app moves the output.
+    pub fn set_device(self: &Arc<Self>, uid: &str, name: &str) {
+        crate::audio::save_device(uid, name);
+        *self.device_want.lock().unwrap() = uid.to_string();
+        let me = self.clone();
+        let uid = uid.to_string();
+        self.handle.spawn(async move {
+            let _turn = me.device_turn.lock().await;
+            if *me.device_want.lock().unwrap() != uid { return; } // a newer pick follows
+            match me.client.native_device(&uid).await {
+                Ok(out) => { me.audio.lock().unwrap().take(&ServerMsg::NativeOut { out }); }
+                Err(e) => { me.audio.lock().unwrap().note_error(&format!("Output Device: {e}")); }
+            }
+        });
+    }
     /// Try Native again after an error (the Audio menu's Try Again): the output starts, or the why says what's wrong.
     pub fn try_native(self: &Arc<Self>) {
         let me = self.clone();
         self.handle.spawn(async move {
-            match me.client.native_on_at(&me.project, Some(crate::audio::saved_buffer()), false, Some(me.rate)).await {
+            match me.client.native_on_with(&me.project, Some(crate::audio::saved_buffer()), false, Some(me.rate), crate::audio::saved_device()).await {
                 Ok((_, Some(out))) => { me.audio.lock().unwrap().take(&ServerMsg::NativeOut { out }); }
                 Ok(_) => {}
                 Err(e) => { me.audio.lock().unwrap().note_error(&e.to_string()); }
@@ -1244,5 +1277,22 @@ mod host_tempo_tests {
         assert_eq!(super::host_tempo(&m, 20.0), (140.0, (7, 8)));
         let m2 = TempoMap::new(100.0, &[], 48000.0, (4, 4), &[]);
         assert_eq!(super::host_tempo(&m2, 20.0).0, 100.0);
+    }
+}
+
+#[cfg(test)]
+mod sound_dir_tests {
+    /// An alternative reads its Main's Audio Files (a kit Combine into Kit made there was "not on this computer").
+    #[test]
+    fn an_alternative_reads_its_mains_sounds() {
+        let d = tempfile::tempdir().unwrap();
+        let main = d.path().join("Spot");
+        let alt = main.join("Alternatives").join("Jungle");
+        std::fs::create_dir_all(main.join("Audio Files")).unwrap();
+        std::fs::create_dir_all(&alt).unwrap();
+        assert_eq!(super::sound_dirs(&alt), vec![main.join("Audio Files")]);
+        assert_eq!(super::sound_dirs(&main), vec![main.join("Audio Files")]);
+        std::fs::create_dir_all(alt.join("Audio Files")).unwrap();
+        assert_eq!(super::sound_dirs(&alt), vec![alt.join("Audio Files"), main.join("Audio Files")]);
     }
 }

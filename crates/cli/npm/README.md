@@ -14,7 +14,8 @@ togeda bounce ~/Music/Togeda/Night\ Drive
 ```
 
 Mac (Apple Silicon) and Linux (x64 and arm64, glibc 2.35 or newer,
-for CI machines and cloud agents), Node 20 or newer. On Linux, plug-ins are
+for CI machines and cloud agents). npm needs Node 18 or newer; `togeda`
+itself is a native program. On Linux, plug-ins are
 VST3 and CLAP, and `picture` is Mac only.
 
 ## Built for agents

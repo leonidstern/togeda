@@ -91,7 +91,8 @@ jumps to the insert line and plays on. The line stays, so the next **Space**
 starts at it again. With time selected, play starts where the selection
 starts. If you move the playhead after the click, with the bar numbers, a
 section, a typed position or a second **Stop**, play starts at the playhead
-until you click the tracks again. **Esc** clears the line.
+until you click the tracks again. **Esc** clears the line. Togeda keeps the line
+with the project: open the project again and **Space** still starts there.
 
 The right end of the info bar shows where the pointer is on the timeline, as
 Pro Tools' Cursor display does, snapped as a click there would be. Over the
@@ -732,7 +733,7 @@ or on its strip in Session View, is one of:
   [Record from your interface](08-mixing.md#record-from-your-interface)).
   They show once the Audio menu's Hardware Interface has an interface.
 
-**Land every take on time.** Under **Recording** in the Audio menu,
+**Land every take on time.** On the Audio menu's **Input** tab,
 **Calibrate** measures how late a take arrives:
 
 1. Connect an output of your interface to an input with a cable, and turn
@@ -1044,7 +1045,7 @@ Click a pad to pick it. It shows beside the grid with its own **M** and **S**,
 its **Level** knob (−30 to +12 dB, double-click for 0 dB) and **Listen**.
 Mute and Solo work like a track's: they're saved in the project, so everyone
 hears them, and a muted pad's notes don't play in exports either. Each change
-is one Undo step. A kit made from tracks has **Update Kit** under the grid, and
+is one Undo step. A kit made from tracks has **Update Kit** under the picked pad, and
 **Plug-in Window** still opens AUSampler itself.
 
 ### Sounds to try

@@ -200,8 +200,8 @@ impl Tabs {
     }
 
     fn infos(&self, cx: &App) -> Vec<TabInfo> {
-        self.tabs.iter().map(|t| TabInfo {
-            name: t.body.as_ref().and_then(|b| b.doc.as_ref()).map_or_else(|| t.name.clone(), |d| d.read(cx).edit.name.clone()),
+        self.tabs.iter().enumerate().map(|(i, t)| TabInfo {
+            name: crate::alternatives::tab_name(&t.body.as_ref().and_then(|b| b.doc.as_ref()).map_or_else(|| t.name.clone(), |d| d.read(cx).edit.name.clone()), &self.file_of(i, cx)),
             asleep: t.body.is_none(),
             playing: t.body.as_ref().is_some_and(|b| b.shell.read(cx).timeline().read(cx).want_playing),
             changed: t.changed,

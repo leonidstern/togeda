@@ -35,6 +35,22 @@ pub struct NativeOutInfo {
     pub exclusive: Option<bool>,
     #[serde(default)]
     pub note: Option<String>,
+    /// The outputs this Mac has now (Output Device, Leo 2026-12-02).
+    #[serde(default)]
+    pub devices: Vec<OutDevice>,
+    /// The device playing (its Core Audio UID).
+    #[serde(default)]
+    pub uid: String,
+    /// The device picked in Togeda; "" follows System Settings.
+    #[serde(default)]
+    pub picked: String,
+}
+
+/// One output device: its Core Audio UID and name.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+pub struct OutDevice {
+    pub uid: String,
+    pub name: String,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
@@ -728,9 +744,14 @@ pub enum ClientMsg {
         /// The engine's rate (Audio menu Engine Rate: 44100, 48000, 88200 or 96000); the app's 48 kHz when `None`.
         #[serde(skip_serializing_if = "Option::is_none")]
         rate: Option<u32>,
+        /// The output's Core Audio UID (Output Device); the system's output when `None`.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        device: Option<String>,
     },
     NativeOff,
     NativeBuffer { frames: u32 },
+    /// Output Device: an output's UID, "" to follow System Settings; the app answers `nativeOut`.
+    NativeDevice { uid: String },
     NativeMode { exclusive: bool },
     /// `snap`: the ESN1 snapshot, base64. `sources`: (engine source id, sha256 or render key). `links`: track id
     /// to engine link (the tracks the window runs plug-ins for).

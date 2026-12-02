@@ -392,8 +392,10 @@ app: an edit 1.3-2.1 s → 0.2-0.4 s, a read 1.0-1.3 s → 0.07 s (0.3 s with
 unsaved edits). `fx show` keeps each plug-in's value texts by its plug-in,
 settings and values (~/.togeda/cache/fx-texts): Omnisphere 1.9 s → 0.2 s the
 second time. Under `serve`, printed chains stay loaded between bounces: one
-chain id per track, each plug-in's key carries a hash of its settings and
-values (an unchanged plug-in stays loaded, a changed one loads afresh), a new
+chain id per track, each plug-in's key names only the plug-in, and one whose
+settings or values changed takes them in place (`setState`, so a new Omnisphere
+patch or knob doesn't make Omnisphere again; one with no saved state loads
+afresh), a new
 epoch per print so plug-ins start clean. Kept plug-ins may hold a quarter of
 the Mac's memory, at most 16 GB (`TOGEDA_KEEP_PLUGINS_MB`, 0 keeps none);
 after each bounce the least recently used chains go until the host fits (11
@@ -804,7 +806,8 @@ then "test it after if we should keep it all"):
 **More of the app headless** (Leo 2026-11-28, "do recs, 9, 10"): `send`
 (returns' sends, Model.setSend), `section … duplicate|move|copy|delete`
 (Model.copySongRange / deleteSongRange, as the Sections list; a section ends
-at the next one, the last at the project's end on a whole bar), `fx …
+at the next one, the last at the project's end on a whole bar; `section … rename|remove|at` change only the
+marker, Model.setMarker / deleteMarker, the music stays), `fx …
 presets|preset` (the headless plug-in host's `presets` and `loadPreset`; the
 settings and every parameter value saved as Load Preset does), `export
 --m4a` (afconvert, the Mac's AAC encoder, 256 kbps) and `--dawproject`
@@ -1278,8 +1281,11 @@ folder, `TOGEDA_AGENT=claude`, sealed (below), 15 minutes at most, and answers `
 session, message}`; the page keeps the thread's session (localStorage
 `togeda.agentSessions`) and the next ask resumes it. The task tells it to
 answer with `togeda reply . <thread>`, which comes into the window as any
-agent's edit. `togeda` on its PATH is `~/.togeda/bin/togeda`, a shim every
-run of togeda.mjs keeps pointing at this checkout and Node. Output in
+agent's edit. `togeda` on its PATH is `~/.togeda/bin/togeda`, a shim the
+Togeda app points at its own copy of the Rust command each time it starts
+(`Togeda.app/Contents/Helpers/cli/togeda`, with togeda-render, the headless
+plug-in host and togeda-picture beside it; `editor_core::cli_shim`; Togeda
+Dev writes it only when none works). No Node or checkout is needed. Output in
 `<app data>/agent-runs/<thread>.json`. Test:
 `native/tests/agent-ask-e2e.mjs` (a stand-in claude). Projects only on the
 Mac now take comments without signing in (sync client role 0 until they go
@@ -1424,17 +1430,18 @@ bars, s stops. In Plug-ins `a` finds plug-ins as you type and `/` filters
 parameters.
 
 **On npm** (Leo 2026-11-28, "github and npm for headless togeda", picks 2a
-and labit's licence): `web/scripts/headless/pack.mjs <version>` writes the
-package `@leonidstern/togeda`, command `togeda` (as labit; the bundle built with `TOGEDA_PACKAGED=1`, so its paths
-are the package's: bin/ for togeda-render, the plug-in host and
-togeda-picture, SKILL.md for `guide`),
-loro-crdt's Node build in vendor/ (no npm dependencies; Leo "ok": 26 → 8.4 MB installed), PolyForm Small Business 1.0.0 (as labit),
-Mac (Apple Silicon only, Leo "no need intel") and Linux x64 and arm64 (Leo, "linux build for ci machines
-or claude cloud"), each platform's tools in their own package @leonidstern/togeda-<platform> (darwin-arm64, linux-x64, linux-arm64; Leo "go"), optionalDependencies with os and cpu so npm installs only this computer's. About 2 MB a
-platform to download, 8.4 MB installed.
+and labit's licence): `crates/cli/npm/pack.mjs <version> --bin <platform>=<dir>` writes the
+package `@leonidstern/togeda`, command `togeda`. Since 2026-12-02 (Leo, "Both") it is the Rust build (crates/cli),
+for Linux and for Macs without the Togeda app (the app carries its own copy, see the shim above): the main package
+is only a launcher (`togeda.js`, a few lines of Node, no dependencies) that runs this computer's package
+@leonidstern/togeda-<platform> (darwin-arm64, linux-x64, linux-arm64; Leo "go"), which holds `togeda`,
+togeda-render, the plug-in host and togeda-picture on the Mac in bin/ (the command finds its tools beside
+itself); optionalDependencies with os and cpu, so npm installs only this computer's. `guide`'s text is built into
+the command. PolyForm Small Business 1.0.0 (as labit), THIRD-PARTY.md lists the Rust libraries inside. Mac (Apple
+Silicon only, Leo "no need intel") and Linux x64 and arm64 (Leo, "linux build for ci machines or claude cloud").
 `.github/workflows/cli-package.yml` (a tag `cli-vX.Y.Z`, picks 4a and 5a;
-"Run workflow" builds and tries without publishing) builds the Mac tools
-universal, signs and notarizes them, builds Linux on x64 and arm64 runners,
+"Run workflow" builds and tries without publishing) builds the command and the Mac tools
+for Apple Silicon, signs and notarizes them, builds Linux on x64 and arm64 runners,
 packs, tries the install on the Mac and three Linux runners, pushes the package to the public repo
 leonidstern/togeda-cli with a release vX.Y.Z, and publishes to npm with the
 `NPM_TOKEN` secret. This repo stays private.

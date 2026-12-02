@@ -829,7 +829,7 @@ follow, add one line here in the same PR.
   recs 1-6 and 8): Togeda is a normal
   Mac app (Dock icon always, closing the window keeps it running, Window ›
   Togeda Cmd+0); no Bridge menu; the menu bar icon only when Settings ›
-  General asks; one Togeda Settings window (General, Plug-ins, MIDI, Places);
+  General asks; one Togeda Settings window (General, Plug-ins, Places; MIDI controllers are the MIDI menu's since 2026-12-02);
   no pairing in the app's UI since B3 (no Browsers tab or notice; its panel
   says "Plug-ins ready" and shows a code only while a dev user's page waits);
   inside the window the page says "Plug-ins" (info bar "Plug-ins ·
@@ -1231,8 +1231,12 @@ follow, add one line here in the same PR.
   (`--auto --idle 30`, only for the same settings; `TOGEDA_AUTOSERVE=0`), serve warms a project's plug-ins when it
   first opens it (`togeda warm`), one Omnisphere host at a time through `hostQueue.ts` (the sound map's
   host-wanted files, `host.busy`), and `music --bars` (docs/dev/agents.md).
+- Where `togeda` comes from (Leo 2026-12-02, "Both" on the card, web removal step 4): the Togeda app carries the Rust
+  command and its tools (`Contents/Helpers/cli/`) and points `~/.togeda/bin/togeda` at them when it starts
+  (`editor_core::cli_shim`), and the npm package ships the Rust build for Linux and Macs without the app; the Node
+  CLI is deleted once both are out.
 - togeda on npm (Leo 2026-11-28, "2 a, 3 same as on labit"): the package
-  `@leonidstern/togeda` (command `togeda`) holds only the built CLI and the Mac and Linux tools, in the public repo
+  `@leonidstern/togeda` (command `togeda`) holds only the built CLI (the Rust build since 2026-12-02, `crates/cli/npm/pack.mjs`) and the Mac and Linux tools, in the public repo
   leonidstern/togeda-cli under labit's licence (PolyForm Small Business);
   this repo stays private (docs/dev/agents.md). Publishing waits for Leo.
 - Agent guardrails (Leo 2026-11-30, "do recs" 1-6; MCP not taken, the CLI stays): serve needs the key in its 0600
@@ -1338,12 +1342,21 @@ follow, add one line here in the same PR.
   (window buttons inside it). Plug-in windows float above the editor, hide behind other apps and hand Togeda's keys
   back (app/native.rs PLUGIN_KEYS). GPUI needs gpui_platform's `font-kit` feature on a Mac, else no text draws. A Mac
   output with inputs (an interface) makes macOS ask for the microphone once: expected.
+- Audio and MIDI menus (Leo 2026-12-02, "midi and audio menu do same style"): the info bar's Audio and MIDI icons open
+  menus in one frame at the same spot (panels/audio.rs `pop`, `tab_row`): Audio has Output, Input and Plug-ins tabs (the
+  last one comes back), MIDI has Controllers and Map; Map mode is on exactly while the Map tab shows (Option+M opens it),
+  no floating MIDI Map panel. Recs 1-3 ("recs"): Output Device picked in Togeda (System Output follows System Settings;
+  a Core Audio UID kept per Mac, prefs `outputDevice`, NativeOut::setDevice on the HAL unit, the system's output while
+  it's gone), an activity dot per controller, no MIDI tab in Settings.
 - Right-click menus in the native Mac app are the Mac's own NSMenus (Leo 2026-12-01, "yes"): items built as
   `kit::menu::MenuItem`, shown by `kit::menu::pop` through the Swift shell; Linux and tests draw the kit's Menu.
   Colors in those menus (Leo 2026-12-01, "put track colors compact inside first menu just colors no names"): Clip,
   Track and Section Color are one row of color squares in the menu itself, no submenu and no names (`MenuItem::colors`).
   Drop-downs (kit Select: Snap, Nudge, Export's pickers and the rest) are NSMenus too (Leo 2026-12-02, "1"): under the
   button, at least its width, a check on the pick (`menu::pop_wide`).
+  Every other menu too (Leo 2026-12-02, "why not native"): one kept in a field and drawn on render goes through
+  `menu::pop_after` in the Mac app (a test fails a drawn `Menu` without it); the plug-in picker and a card's sound list
+  stay drawn panels (search field, arrows audition). A menu's Add Comment… / Ask Agent… opens the Chat even when closed.
 - Qt ideas for the native editor (Leo 2026-12-01, "do recs" on the Qt page = 1-6, then "check 8 and 9 too"): an edit's
   save and engine snapshot run off the window's thread, newest only (`Timeline::run_behind`, `EditDoc::save_job`;
   2, the incremental read, is `ReadCache`); one clip selection shared through the Doc; the browser, Chat and device

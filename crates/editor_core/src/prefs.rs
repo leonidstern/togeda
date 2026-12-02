@@ -24,6 +24,7 @@ fn read() -> Map<String, Value> {
 pub fn get(key: &str) -> Option<Value> { read().remove(key) }
 pub fn get_bool(key: &str) -> Option<bool> { get(key).and_then(|v| v.as_bool()) }
 pub fn get_f64(key: &str) -> Option<f64> { get(key).and_then(|v| v.as_f64()) }
+pub fn get_str(key: &str) -> Option<String> { get(key).and_then(|v| v.as_str().map(str::to_string)) }
 
 /// Writes one value; a failure (a read-only folder) only means it isn't remembered.
 pub fn set(key: &str, v: Value) {

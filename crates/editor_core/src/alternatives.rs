@@ -34,6 +34,15 @@ pub fn is_alternative(file: &Path) -> bool { place(file).2.is_some() }
 /// The open project's name in the Alternatives list: "Main" or the alternative's name.
 pub fn current_name(file: &Path) -> String { place(file).2.unwrap_or_else(|| "Main".into()) }
 
+/// A tab's name: the project's name, then the alternative's when the tab holds one ("o11 Spot · V6 120 garage"), so
+/// two tabs of one project read apart.
+pub fn tab_name(project: &str, file: &Path) -> String {
+    match place(file).2 {
+        Some(alt) if !alt.is_empty() && alt != project => format!("{project} · {alt}"),
+        _ => project.to_string(),
+    }
+}
+
 /// Main and the project's alternatives, the open one marked.
 pub fn list(file: &Path) -> Vec<Entry> {
     let (_, main, alt) = place(file);
@@ -193,6 +202,8 @@ mod tests {
         assert_eq!(alt.song().tracks.len(), tracks);
         assert!(is_alternative(&file) && !is_alternative(&doc.path));
         assert_eq!(current_name(&file), "Claude cut");
+        assert_eq!(tab_name("Demo", &file), "Demo · Claude cut", "two tabs of one project read apart");
+        assert_eq!(tab_name("Demo", &doc.path), "Demo");
         assert!(list(&file).iter().any(|e| e.name == "Claude cut" && e.current));
         // A taken name gets a number; an empty one is refused.
         assert_eq!(create(&mut doc, "claude cut").unwrap().0, "claude cut 2");
