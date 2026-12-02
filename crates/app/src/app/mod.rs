@@ -30,6 +30,8 @@ mod proj_shell;
 mod tabs;
 #[cfg(test)]
 mod click_tests;
+#[cfg(test)]
+mod presence_tests;
 
 pub use run::run;
 #[cfg(feature = "shots")]
@@ -181,12 +183,27 @@ pub struct Overlay {
     pub pins: Vec<PinOv>,
     /// Others' playheads while they play: beat and color (thin lines in their color).
     pub people: Vec<(f64, u32)>,
+    /// Others' pointers, selections and drags (timeline_people.rs).
+    pub others: PeopleOv,
     /// Agents' cursors (where an agent's last run changed things): beat, track row (None: off the tracks shown) and name.
     pub agents: Vec<(f64, Option<usize>, String)>,
     /// Render with Plug-in's Preview: the clip's track row and where it plays (beats), a line over the clip.
     pub proc_at: Option<(usize, f64)>,
     /// The Plan row under the tempo track while it shows.
     pub plan: Option<PlanOv>,
+}
+
+/// Others on the timeline, for the painter (draw.rs): each in their color.
+#[derive(Clone, Default)]
+pub struct PeopleOv {
+    /// Pointers: beat, the y of the row's middle (in the rows), color, name.
+    pub cursors: Vec<(f64, f32, u32, String)>,
+    /// Clips being dragged: track row, start and length in beats, color.
+    pub ghosts: Vec<(usize, f64, f64, u32)>,
+    /// Selected clips (not mine): clip id to color and name.
+    pub sel: HashMap<String, (u32, String)>,
+    /// Selected time: start and end beats, its rows, color.
+    pub ranges: Vec<(f64, f64, Vec<usize>, u32)>,
 }
 
 /// A comment's dot on the timeline: its thread, track row (None: the ruler), start (beats), a shift sideways when
