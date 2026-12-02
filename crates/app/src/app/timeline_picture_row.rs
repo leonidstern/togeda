@@ -54,6 +54,8 @@ pub struct StripState {
     strip: Option<Rc<Filmstrip>>,
     /// Pictures to drop from the GPU's atlas next frame (a closed strip's).
     gone: Vec<Arc<RenderImage>>,
+    /// The strip's count of made pictures when the overlay last read it: one made since needs another frame.
+    seen: std::cell::Cell<u64>,
 }
 
 impl Timeline {
@@ -76,7 +78,7 @@ impl Timeline {
     }
     /// After the overlay asked for the tiles in view: draw again while any is being made.
     pub(super) fn picture_row_after(&self, window: &mut Window) {
-        if self.film.strip.as_ref().is_some_and(|s| s.busy()) { window.request_animation_frame(); }
+        if self.film.strip.as_ref().is_some_and(|s| s.busy() || s.made_count() != self.film.seen.get()) { window.request_animation_frame(); }
     }
 
     /// The filmstrip's own reader on the picture's file (not the window's), or None when it isn't here.
@@ -153,6 +155,8 @@ impl Timeline {
         let fps = f.rate.fps.max(1.0);
         let tiles = match &self.film.strip {
             Some(s) => {
+                // Read before asking, so a picture made meanwhile shows as new to `picture_row_after`.
+                self.film.seen.set(s.made_count());
                 let dpr = self.dpr.max(1.0);
                 let (dw, dh) = (((tile_w - 1.0) * dpr).round().max(1.0) as u32, (strip_h * dpr).round().max(1.0) as u32);
                 pr::tiles(s_x, e_x, lx, right, tile_w, |x| ((pm::secs_of_beat(song, beat_at_x(x)) - f.at) * fps + 1e-3).floor() as i64)
@@ -184,7 +188,7 @@ impl Timeline {
             h, cut, name: f.video["name"].as_str().unwrap_or("").to_string(),
             info: format!("{} · {}×{}", editor_core::panels::timecode::rate_label(f.rate), w as i64, hgt as i64),
             lines, show, lock: f.locked, offset, sync, s_x, e_x,
-            cuts_x: pm::cut_secs(song).into_iter().map(|c| x_of_secs(f.at + c)).collect(),
+            cuts_x: pm::cut_secs(song).into_iter().map(x_of_secs).collect(),
             text, tiles, tile_w, tc,
         })
     }

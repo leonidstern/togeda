@@ -503,7 +503,7 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
         for &c in ov.cuts.iter().filter(|c| **c >= left && **c <= right) {
             window.paint_quad(fill(rect(x_of(c).round() - 1.0, oy, 2.0, RULER_H - 1.0), hex(theme::WARNING)));
         }
-        if let Some(p) = &ov.picture { draw_picture::paint_ruler_tc(window, cx, p, ax, ax + aw, oy); }
+        if let Some(p) = &ov.picture { draw_picture::paint_ruler_tc(window, cx, p, ox, ax, ax + aw, oy); }
         // Dropouts (canvas.ts): a yellow line down the play strip with a small peak at its foot, to play the spot again.
         for &d in ov.drops.iter().filter(|d| **d >= left && **d <= right) {
             let x = x_of(d).round();

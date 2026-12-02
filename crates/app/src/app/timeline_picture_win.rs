@@ -19,6 +19,8 @@ pub struct WinState {
     /// Set Offset… and the window's menu, asked by the picture: done on the next frame, which has the window.
     offset: bool,
     menu: Option<Point<Pixels>>,
+    /// The window's size at the last frame: the room the picture fills when full screen.
+    view: (f32, f32),
 }
 
 /// The edges and corners that size it: name, then left, top, width, height as parts of the window plus pixels.
@@ -60,6 +62,7 @@ impl Timeline {
         let pv = self.picture.clone().filter(|_| self.picture_on && self.picture_top.is_none())?;
         let (docked, full) = { let v = pv.read(cx); (v.docked(), v.full()) };
         if docked && !full { return None; }
+        self.pic_win.view = view;
         let room = self.picture_room(full, view);
         let (x, y, w, h) = self.picture_box(full, (room.2, room.3), cx);
         let me = cx.entity().downgrade();
@@ -143,7 +146,7 @@ impl Timeline {
                     self.pic_win.grab = None;
                     if let Some(pv) = self.picture.clone() { pv.update(cx, |v, cx| v.set_full(!full, cx)); }
                 } else if self.picture.as_ref().is_some_and(|p| !p.read(cx).docked()) || full {
-                    let room = self.picture_room(full, (self.area.get().2, self.area.get().3));
+                    let room = self.picture_room(full, self.pic_win.view);
                     let (x, y, w, h) = self.picture_box(full, (room.2, room.3), cx);
                     // Filling the screen, a move lands it in the timeline again where the pointer is.
                     let start = if full { (x - self.area.get().0, y - self.area.get().1, w, h) } else { (x, y, w, h) };

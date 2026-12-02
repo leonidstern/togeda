@@ -17,8 +17,10 @@ struct State {
     wanted: BTreeSet<Key>,
     tick: u64,
     stop: bool,
-    /// A picture is being made now (taken from `wanted`, not yet in `made`).
-    making: bool,
+    /// The picture being made now (taken from `wanted`, not yet in `made`): not asked for again meanwhile.
+    making: Option<Key>,
+    /// How many pictures have been made: a reader that saw fewer draws again.
+    count: u64,
     /// A frame the reader can't make (past the end, a decode error): asked again only after a while.
     failed: HashMap<Key, u64>,
     /// Pictures let go: the window drops them from the GPU's atlas (`take_gone`).
@@ -47,18 +49,20 @@ impl Filmstrip {
                 let mut s = m.lock().unwrap();
                 while s.wanted.is_empty() && !s.stop { s = cv.wait(s).unwrap(); }
                 if s.stop { return; }
-                s.making = true;
-                s.wanted.pop_first().unwrap()
+                let key = s.wanted.pop_first().unwrap();
+                s.making = Some(key);
+                key
             };
             let (frame, w, h) = key;
             let made = source.frame_at((frame as f64 + 0.5) / fps).ok().map(|f| scaled(f, w, h));
             let (m, _) = &*st;
             let mut s = m.lock().unwrap();
             s.tick += 1;
-            s.making = false;
+            s.making = None;
             let tick = s.tick;
             match made {
                 Some(img) => {
+                    s.count += 1;
                     s.pixels += w as u64 * h as u64;
                     s.made.insert(key, (img, tick));
                     while s.pixels > KEEP_PIXELS && s.made.len() > 1 {
@@ -85,6 +89,7 @@ impl Filmstrip {
         let tick = s.tick;
         if let Some(v) = s.made.get_mut(&key) { v.1 = tick; return Some(v.0.clone()); }
         if s.failed.get(&key).is_some_and(|t| tick - t < 2000) { return None; }
+        if s.making == Some(key) { return None; }
         s.wanted.insert(key);
         while s.wanted.len() > QUEUE { let k = *s.wanted.iter().next_back().unwrap(); s.wanted.remove(&k); }
         cv.notify_one();
@@ -100,7 +105,9 @@ impl Filmstrip {
         all
     }
     /// Pictures still being made: the timeline draws again until there are none.
-    pub fn busy(&self) -> bool { let s = self.state.0.lock().unwrap(); !s.wanted.is_empty() || s.making }
+    /// How many pictures have been made so far.
+    pub fn made_count(&self) -> u64 { self.state.0.lock().unwrap().count }
+    pub fn busy(&self) -> bool { let s = self.state.0.lock().unwrap(); !s.wanted.is_empty() || s.making.is_some() }
 }
 
 impl Drop for Filmstrip {

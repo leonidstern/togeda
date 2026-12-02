@@ -1044,7 +1044,8 @@ impl Render for Shell {
         if let Some(b) = &self.detail { b.update(cx, |b, cx| b.set_context(open.clone(), expanded, cx)); }
         let which = self.detail.as_ref().map_or(editor_core::detail::View::Track, |b| b.read(cx).view());
         let show_clip = which == editor_core::detail::View::Clip;
-        let docked_pic = self.timeline.read(cx).docked_picture(cx).map(|pv| { let a = { let i = pv.read(cx).model().info(); i.width.max(1) as f32 / i.height.max(1) as f32 }; (pv, a) });
+        // Session View draws no timeline, which is what feeds the docked picture its frames: it shows only in Arrangement.
+        let docked_pic = (!self.in_session).then(|| self.timeline.read(cx).docked_picture(cx)).flatten().map(|pv| { let a = { let i = pv.read(cx).model().info(); i.width.max(1) as f32 / i.height.max(1) as f32 }; (pv, a) });
         let roll = self.roll.clone().filter(|r| { r.update(cx, |r, cx| r.set_clip(clip.clone(), cx)); clip.is_some() && show_clip });
         let points_open = self.point_view.as_ref().is_some_and(|p| p.read(cx).active(cx));
         let audio = if points_open { None } else { audio };

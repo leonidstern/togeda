@@ -39,7 +39,10 @@ pub(super) fn paint_picture(window: &mut Window, cx: &mut App, p: &PictureOv, v:
     if let Some(b) = at(pr::Part::Name) {
         window.paint_quad(quad(b, Corners::all(px(theme::R1)), hex(theme::PAGE), Edges::default(), transparent_black(), BorderStyle::default()));
         let words = wrap_lines(window, &p.name, T_XS, f32::from(b.size.width) - 12.0, 1);
-        text(window, cx, words.first().map_or("", |s| s.as_str()), f32::from(b.origin.x) + 6.0, f32::from(b.origin.y) + 2.0, T_XS, hex(theme::FG));
+        // A name too long for the button is cut at its edge (one line, as Picture.tsx's button).
+        window.with_content_mask(Some(ContentMask { bounds: b }), |window| {
+            text(window, cx, words.first().map_or("", |s| s.as_str()), f32::from(b.origin.x) + 6.0, f32::from(b.origin.y) + 2.0, T_XS, hex(theme::FG));
+        });
     }
     text(window, cx, &p.info, ox + pr::TEXT_X, y + pr::line_y(2) + 3.0, T_XS, hex(theme::FG_2));
     for (k, (s, look, part)) in p.lines.iter().enumerate() {
@@ -54,7 +57,9 @@ pub(super) fn paint_picture(window: &mut Window, cx: &mut App, p: &PictureOv, v:
                 window.paint_quad(quad(b, Corners::all(px(theme::R1)), hex(theme::PAGE), Edges::default(), transparent_black(), BorderStyle::default()));
             }
             let words = wrap_lines(window, s, T_XS, bw - 12.0, 1);
-            text(window, cx, words.first().map_or("", |s| s.as_str()), ox + pr::TEXT_X + 6.0, ly + 2.0, T_XS, hex(col));
+            window.with_content_mask(Some(ContentMask { bounds: b }), |window| {
+                text(window, cx, words.first().map_or("", |s| s.as_str()), ox + pr::TEXT_X + 6.0, ly + 2.0, T_XS, hex(col));
+            });
         } else {
             text(window, cx, s, ox + pr::TEXT_X, ly + 3.0, T_XS, hex(col));
         }
@@ -84,22 +89,24 @@ pub(super) fn paint_picture(window: &mut Window, cx: &mut App, p: &PictureOv, v:
     // The lane: the filmstrip from the picture's first frame to its last, a bar over it, the cut marks.
     window.with_content_mask(Some(ContentMask { bounds: rect(lx, y, lw, p.h - 1.0) }), |window| {
         window.paint_quad(fill(rect(lx, y, lw, p.h - 1.0), hex(theme::FILL_1_SOLID)));
-        let (x0, x1) = (p.s_x.max(lx - 2.0), p.e_x.min(lx + lw + 2.0));
+        // The overlay's x values are the canvas's own (no origin); the canvas sits at `ox` in the window.
+        let (s_x, e_x) = (ox + p.s_x, ox + p.e_x);
+        let (x0, x1) = (s_x.max(lx - 2.0), e_x.min(lx + lw + 2.0));
         if x1 <= x0 { return; }
         let sy = y + pr::PAD + pr::HEAD;
         let sh = p.h - 2.0 * pr::PAD - pr::HEAD - 1.0;
         window.paint_quad(fill(rect(x0, y + pr::PAD, x1 - x0, pr::HEAD), hex(theme::FG_2)));
         window.paint_quad(fill(rect(x0, sy, x1 - x0, sh), hex(theme::EDGE)));
-        window.with_content_mask(Some(ContentMask { bounds: rect(p.s_x, sy, (p.e_x - p.s_x).max(0.0), sh) }), |window| {
+        window.with_content_mask(Some(ContentMask { bounds: rect(s_x, sy, (e_x - s_x).max(0.0), sh) }), |window| {
             for (x, img) in &p.tiles {
-                let b = rect(*x, sy, p.tile_w - 1.0, sh);
+                let b = rect(ox + *x, sy, p.tile_w - 1.0, sh);
                 match img {
                     Some(img) => { let _ = window.paint_image(b, b, Corners::default(), img.clone(), 0, false); }
                     None => window.paint_quad(fill(b, hex(theme::FILL_2_SOLID))),
                 }
             }
         });
-        for &c in p.cuts_x.iter().filter(|c| **c >= lx - 2.0 && **c <= lx + lw + 2.0) {
+        for c in p.cuts_x.iter().map(|c| ox + c).filter(|c| *c >= lx - 2.0 && *c <= lx + lw + 2.0) {
             window.paint_quad(fill(rect(c.round() - 1.0, y + pr::PAD, 2.0, p.h - 2.0 * pr::PAD - 1.0), hex(theme::WARNING)));
         }
         if let Some(t) = &p.text {
@@ -112,9 +119,10 @@ pub(super) fn paint_picture(window: &mut Window, cx: &mut App, p: &PictureOv, v:
 }
 
 /// The picture's timecode on the ruler's play strip (pictureEdit.ts rulerTc): a faint yellow tick and its label.
-pub(super) fn paint_ruler_tc(window: &mut Window, cx: &mut App, p: &PictureOv, lx: f32, rx: f32, oy: f32) {
+pub(super) fn paint_ruler_tc(window: &mut Window, cx: &mut App, p: &PictureOv, ox: f32, lx: f32, rx: f32, oy: f32) {
     let y0 = oy + crate::looping::BARS_END;
     for (x, label) in &p.tc {
+        let x = &(ox + *x);
         if *x < lx || *x > rx { continue; }
         window.paint_quad(fill(rect(x.round(), y0, 1.0, RULER_H - 1.0 - crate::looping::BARS_END), theme::ca(theme::WARNING, 0.35)));
         text(window, cx, label, x.round() + 4.0, y0 + 1.0, T_XS, theme::ca(theme::WARNING, 0.85));

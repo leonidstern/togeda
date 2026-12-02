@@ -68,6 +68,8 @@ pub fn fit_w(w: f32, max_w: f32) -> f32 { max_w.min(200.0).max(w.min(max_w)) }
 /// (x, y, w, h), the height with the title bar.
 pub fn place(b: (f32, f32, f32), room_w: f32, room_h: f32, aspect: f32) -> (f32, f32, f32, f32) {
     let w = fit_w(b.2, max_in(room_w, room_h, aspect));
+    // Under 560 the title bar takes two lines: the picture gets that much less height.
+    let w = if w < 560.0 { w.min(((room_h - 52.0) * aspect).max(1.0)) } else { w };
     let h = w / aspect + bar_h(w);
     let x = if b.0 < 0.0 { (room_w - w - 24.0).max(0.0) } else { b.0.min(room_w - w).max(0.0) };
     let y = if b.1 < 0.0 { 168.0f32.min((room_h - h).max(0.0)) } else { b.1.min(room_h - h).max(0.0) };
@@ -182,6 +184,9 @@ mod tests {
 
     #[test]
     fn the_window_fits_its_room_and_keeps_its_shape() {
+        // A width under 560 has the two-line bar: it still fits a short room.
+        let (_, _, w, h) = place((0.0, 0.0, 550.0), 900.0, 350.0, 16.0 / 9.0);
+        assert!(h <= 350.0 + 0.01 && w < 560.0, "{w} {h}");
         let a = 16.0 / 9.0;
         // At first at the right edge, 560 wide with the one-line bar.
         let (x, _, w, h) = place((-1.0, -1.0, 560.0), 1400.0, 800.0, a);
