@@ -855,10 +855,18 @@ impl Live {
         let mut chains = self.chains.lock().unwrap();
         self.send_plan(&mut chains, song, &states)?;
         let map = map_at(song, self.rate);
-        if map.engine_map() != self.map.lock().unwrap().engine_map() { send_tempo(&self.client, &map); }
+        let changed = map.engine_map() != self.map.lock().unwrap().engine_map();
+        // While playing, a tempo change keeps the playhead on its beat (Logic, Live; main.tsx setTempo's locate):
+        // the tick heard now under the old map, at its frame under the new one.
+        let relocate = (changed && self.client.transport().playing).then(|| self.map.lock().unwrap().tick_at(self.heard_frame()));
+        if changed { send_tempo(&self.client, &map); }
         *self.map.lock().unwrap() = map;
         *self.last.lock().unwrap() = Some(input.clone());
         let n = send_linked(&self.client, &chains, input)?;
+        if let Some(tick) = relocate {
+            let (frame, (bpm, (num, den))) = { let m = self.map.lock().unwrap(); (m.frame_at(tick).round() as i64, host_tempo(&m, tick / project::PPQ)) };
+            self.client.play(frame.max(0), bpm, num, den)?;
+        }
         let l = *self.looped.lock().unwrap();
         if l.has() { self.send_loop(l)?; } // its frames follow a tempo change
         Ok(n)
