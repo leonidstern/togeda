@@ -275,3 +275,99 @@ fn session_view_controls_are_named_and_a_slider_takes_arrow_keys(cx: &mut TestAp
     let v1 = doc.read_with(cx, |d, _| d.song.tracks[0].volume_db);
     assert!((v1 - (v0 + 1.0 - 0.1)).abs() < 1e-6, "a step is a dB, a fine step a tenth: {v0} -> {v1}");
 }
+
+/// A stand-in for the window: the timeline's Edit commands (counting what reaches it) over a focused text field.
+struct EditHost { focus: gpui::FocusHandle, field: Entity<crate::kit::field::TextField>, project: Vec<&'static str> }
+impl Render for EditHost {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        use crate::commands as c;
+        div().size_full().track_focus(&self.focus).key_context("Editor Timeline")
+            .on_action(cx.listener(|v, _: &c::Undo, _, _| v.project.push("undo")))
+            .on_action(cx.listener(|v, _: &c::Paste, _, _| v.project.push("paste")))
+            .on_action(cx.listener(|v, _: &c::SelectAll, _, _| v.project.push("select all")))
+            .on_action(cx.listener(|v, _: &c::Copy, _, _| v.project.push("copy")))
+            .on_action(cx.listener(|v, _: &c::Cut, _, _| v.project.push("cut")))
+            .child(self.field.clone())
+    }
+}
+
+/// Edit › Undo, Cut, Copy, Paste and Select All (and Cmd+Z) with a text field typed in act on the field, never on the
+/// project behind it; with nothing typed in they reach the project.
+#[gpui::test]
+fn edit_menu_items_go_to_a_field_that_has_the_keyboard(cx: &mut TestAppContext) {
+    use crate::commands as c;
+    cx.update(|cx| { crate::kit::init(cx); crate::commands::init(cx); });
+    let (view, cx) = cx.add_window_view(|_, cx| EditHost { focus: cx.focus_handle(), field: cx.new(|cx| crate::kit::field::TextField::new("Name", cx)), project: vec![] });
+    view.update_in(cx, |v, window, cx| window.focus(&v.focus, cx));
+    cx.run_until_parked();
+    cx.dispatch_action(c::Paste);
+    assert_eq!(view.read_with(cx, |v, _| v.project.clone()), ["paste"], "no field typed in: the project gets it");
+
+    view.update_in(cx, |v, window, cx| { let f = gpui::Focusable::focus_handle(v.field.read(cx), cx); window.focus(&f, cx) });
+    cx.run_until_parked();
+    cx.write_to_clipboard(gpui::ClipboardItem::new_string("one\r\ntwo".into()));
+    cx.dispatch_action(c::Paste);
+    assert_eq!(view.read_with(cx, |v, cx| v.field.read(cx).text().to_string()), "one two", "a one-line field flattens the break");
+    cx.dispatch_action(c::SelectAll);
+    cx.dispatch_action(c::Copy);
+    cx.dispatch_action(c::Cut);
+    assert_eq!(view.read_with(cx, |v, cx| v.field.read(cx).text().to_string()), "");
+    cx.dispatch_action(c::Undo); // the field's own Undo brings the text back
+    assert_eq!(view.read_with(cx, |v, cx| v.field.read(cx).text().to_string()), "one two");
+    cx.simulate_keystrokes("cmd-z"); // typed Cmd+Z too: back to the empty field before the paste
+    assert_eq!(view.read_with(cx, |v, cx| v.field.read(cx).text().to_string()), "");
+    assert_eq!(view.read_with(cx, |v, _| v.project.clone()), ["paste"], "the project saw none of it");
+}
+
+/// The Notes keep a pasted text's lines; Select All and Copy take every line; a commenter's Notes don't change.
+#[gpui::test]
+fn notes_keep_pasted_lines_and_select_all_takes_every_line(cx: &mut TestAppContext) {
+    use crate::commands as c;
+    cx.update(|cx| { crate::kit::init(cx); crate::commands::init(cx); });
+    let dir = tempfile::tempdir().unwrap();
+    let file = crate::fixture::make_project(dir.path(), "Notes").unwrap().togeda;
+    let doc = cx.new(|_| crate::panels::Doc::open(&file, "anna").unwrap());
+    let d2 = doc.clone();
+    let (view, cx) = cx.add_window_view(move |_, cx| crate::panels::notes::NotesEditor::new(d2, cx));
+    view.update_in(cx, |_, _, cx| doc.update(cx, |d, cx| d.write_notes("a", cx)));
+    cx.run_until_parked();
+    // Focus the one line, caret at its end, and paste three lines.
+    view.update_in(cx, |v, window, cx| { v.focus_line(0, 1, window, cx) });
+    cx.run_until_parked();
+    cx.write_to_clipboard(gpui::ClipboardItem::new_string("x\r\ny\nz".into()));
+    cx.dispatch_action(c::Paste);
+    cx.run_until_parked();
+    assert_eq!(doc.read_with(cx, |d, _| d.song.notes.clone()), "ax\ny\nz");
+    assert_eq!(view.read_with(cx, |v, cx| v.line_texts(cx)), ["ax", "y", "z"]);
+
+    cx.dispatch_action(c::SelectAll);
+    cx.dispatch_action(c::Copy);
+    assert_eq!(cx.read_from_clipboard().and_then(|c| c.text()).as_deref(), Some("ax\ny\nz"), "Copy takes every line");
+
+    // A commenter reads and copies, but typing and pasting change nothing.
+    doc.update(cx, |d, _| d.read_only = true);
+    cx.run_until_parked();
+    cx.simulate_keystrokes("backspace");
+    cx.write_to_clipboard(gpui::ClipboardItem::new_string("nope".into()));
+    cx.dispatch_action(c::Paste);
+    cx.run_until_parked();
+    assert_eq!(doc.read_with(cx, |d, _| d.song.notes.clone()), "ax\ny\nz");
+}
+
+/// A commenter or viewer's edits are refused: nothing is written and the edit commands are greyed.
+#[gpui::test]
+fn a_view_only_project_refuses_edits(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let file = crate::fixture::make_project(dir.path(), "Viewer").unwrap().togeda;
+    let doc = cx.new(|_| crate::panels::Doc::open(&file, "ben").unwrap());
+    doc.update(cx, |d, cx| { d.read_only = true; d.write("Add Track", cx, |e| e.add_track("Zed Track", None, None)); });
+    assert!(doc.read_with(cx, |d, _| d.editor().song().tracks.iter().all(|t| t.name != "Zed Track")), "the write landed on a throwaway copy");
+    assert_eq!(doc.update(cx, |d, cx| d.undo(cx)), None);
+    doc.update(cx, |d, cx| d.write_notes("hello", cx));
+    assert_eq!(doc.read_with(cx, |d, _| d.song.notes.clone()), "");
+    doc.update(cx, |d, cx| { d.read_only = false; d.write("Add Track", cx, |e| e.add_track("Zed Track", None, None)); });
+    assert!(doc.read_with(cx, |d, _| d.editor().song().tracks.iter().any(|t| t.name == "Zed Track")));
+    let off = crate::commands::edit_commands();
+    assert!(["Cut", "Paste", "Delete", "Split", "Undo"].iter().all(|n| off.contains(n)));
+    assert!(!off.contains(&"Copy") && !off.contains(&"Select All"));
+}

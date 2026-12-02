@@ -242,6 +242,7 @@ impl Timeline {
     /// The commands that can't run now, for the bar (Edit's time verbs need a selected time, Clip's need clips...).
     pub(crate) fn menu_disabled(&self, cx: &gpui::App) -> Vec<&'static str> {
         let mut off = vec![];
+        if self.doc.as_ref().is_some_and(|d| d.read(cx).read_only) { off.extend(crate::commands::edit_commands()); }
         let (range, clips, midi) = (self.range(cx).filter(|r| r.e > r.s), self.verb_clips(cx), self.midi_picks(cx));
         let has_track = self.menu_track_id(cx).is_some();
         if range.is_none() || self.clipboard.is_empty() { off.push("Paste and Fill"); }

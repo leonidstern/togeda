@@ -228,7 +228,7 @@ pub struct SidePanel {
 impl SidePanel {
     pub fn new(doc: Entity<Doc>, kind: Kind, cx: &mut Context<Self>) -> Self {
         // The box's words show wrapped under it (`composer`), so the field's own placeholder stays empty.
-        let field = cx.new(|cx| { let mut f = TextField::new("", cx); f.bare = true; f });
+        let field = cx.new(|cx| { let mut f = TextField::new("", cx); f.bare = true; f.breaks = crate::kit::Breaks::Keep; f });
         let subs = vec![
             cx.observe(&doc, |_, _, cx| cx.notify()),
             cx.subscribe(&doc, |this: &mut Self, _, ev: &DocEvent, cx| {

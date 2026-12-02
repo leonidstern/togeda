@@ -402,7 +402,7 @@ impl Shell {
     /// File › Project Settings…
     fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(doc) = self.doc.clone() else { return };
-        let v = cx.new(|cx| crate::panels::settings::SettingsSheet::new(doc, true, cx));
+        let v = cx.new(|cx| crate::panels::settings::SettingsSheet::new(doc.clone(), !doc.read(cx).read_only, cx));
         cx.subscribe_in(&v, window, |this, _, _: &crate::panels::settings::SettingsEvent, window, cx| this.close_sheet(window, cx)).detach();
         self.set_sheet(v.into(), cx);
         cx.notify();

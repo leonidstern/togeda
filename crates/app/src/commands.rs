@@ -4,7 +4,7 @@
 //! A view takes a command with `.on_action(cx.listener(...))` inside its `.key_context(...)`; a key nobody bound
 //! still reaches `on_key_down`. A new command: one `actions!` name, one row here, one `on_action` in its view.
 //! Text fields keep every key: no command runs while one is typed in.
-use gpui::{actions, Action, App, KeyBinding, KeyBindingContextPredicate, Menu, MenuItem};
+use gpui::{actions, Action, App, KeyBinding, KeyBindingContextPredicate, Menu, MenuItem, OsAction};
 use std::rc::Rc;
 
 actions!(
@@ -739,6 +739,20 @@ pub fn init(cx: &mut App) {
 
 /// What the bar shows besides the table: the Undo and Redo steps' names ("Undo Split"), the check marks of property
 /// items (Mute Clip, Lock Clip, Protect Track, the track's Timebase) and the verb pairs' words (Make Inactive/Active).
+/// Commands of the Edit, Clip and Track menus that only look or select and so still run for a person who may only
+/// comment (the old `viewer` flag on a command).
+const VIEW_SAFE: &[&str] = &[
+    "Copy", "Select All", "Deselect", "Restore Last Selection", "Restore Next Selection", "Select Previous Clip", "Select Next Clip",
+    "Go to Next Hit", "Go to Previous Hit", "Select to Next Hit", "Select to Previous Hit", "Move Selection to Track Above",
+    "Move Selection to Track Below", "Extend Selection to Track Above", "Extend Selection to Track Below", "Select All After Insert Line",
+    "Show or Hide Takes", "Find Track…", "Measure Loudness…", "Save as MIDI File…", "Automation Follows Edit",
+];
+
+/// The commands that change the project: greyed (and refused) for a commenter or viewer ("View only").
+pub fn edit_commands() -> Vec<&'static str> {
+    COMMANDS.iter().filter(|c| matches!(c.menu, "Edit" | "Clip" | "Track") && !VIEW_SAFE.contains(&c.name)).map(|c| c.name).collect()
+}
+
 /// The timeline keeps it current (`set_menu_state`) and rebuilds the bar when it changes.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct MenuState {
@@ -808,7 +822,14 @@ pub fn menus_for(st: &MenuState) -> Vec<Menu> {
                 "Make Inactive" if st.inactive => label = "Make Active".into(),
                 _ => {}
             }
-            let item = MenuItem::Action { name: label.into(), action: (c.action)(), os_action: None, checked: st.checked.contains(&c.name), disabled };
+            // Edit's text commands go to a text field that has the keyboard (the field takes the action first); the
+            // Mac also needs to know them as the standard ones, so its own key equivalents reach the field.
+            let os_action = match c.name {
+                "Undo" => Some(OsAction::Undo), "Redo" => Some(OsAction::Redo), "Cut" => Some(OsAction::Cut),
+                "Copy" => Some(OsAction::Copy), "Paste" => Some(OsAction::Paste), "Select All" => Some(OsAction::SelectAll),
+                _ => None,
+            };
+            let item = MenuItem::Action { name: label.into(), action: (c.action)(), os_action, checked: st.checked.contains(&c.name), disabled };
             match group {
                 Some((_, sub, _)) => {
                     if first { groups.push((items.len(), sub, vec![])); items.push(MenuItem::separator()); } // placeholder
