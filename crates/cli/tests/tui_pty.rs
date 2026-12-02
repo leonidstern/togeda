@@ -77,8 +77,19 @@ fn frame(cmd: &str, pre: &[String], dir: &Path, keys: &[&str]) -> String {
     let write = |s: &str| { unsafe { libc::write(master, s.as_ptr() as *const libc::c_void, s.len()); } };
     let t = Instant::now();
     while !String::from_utf8_lossy(&out.lock().unwrap()).contains("Arrangement") { assert!(t.elapsed() < Duration::from_secs(30), "no first frame"); std::thread::sleep(Duration::from_millis(50)); }
-    std::thread::sleep(Duration::from_millis(400));
-    for k in keys { write(k); std::thread::sleep(Duration::from_millis(700)); }
+    // After the first frame and each key: at least `min`, then until nothing new is drawn for 500 ms (a busy machine, as
+    // the Mac Studio running five jobs, can take longer than a fixed pause to draw a key's frame; at most a second more, so playing stays inside bar 1).
+    let settle = |min: u64| {
+        std::thread::sleep(Duration::from_millis(min));
+        let (t, mut n, mut quiet) = (Instant::now(), out.lock().unwrap().len(), Instant::now());
+        while quiet.elapsed() < Duration::from_millis(500) && t.elapsed() < Duration::from_millis(1000) {
+            std::thread::sleep(Duration::from_millis(50));
+            let m = out.lock().unwrap().len();
+            if m != n { n = m; quiet = Instant::now(); }
+        }
+    };
+    settle(400);
+    for k in keys { write(k); settle(700); }
     let all = out.lock().unwrap().clone();
     write("q");
     let t = Instant::now();
