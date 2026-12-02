@@ -29,6 +29,8 @@ export type SyncOptions = {
   doc?: "project" | "comments";
   /** Whether nobody else has the project open, for a client without presence: the project's own client knows. */
   alone?: () => boolean;
+  /** Runs before each connection, before anything goes up (comments made signed out get their author here). */
+  prepare?: (doc: LoroDoc) => Promise<void> | void;
 };
 
 export type NetState = "connecting" | "online" | "offline";
@@ -350,6 +352,7 @@ export async function openProject<P extends { colorIdx: number }>(
   const sentTo = new Map<string, number>(); // peer → counter the relay has or was sent
   let attempt = 0;
   let retryTimer: number | null = null;
+  let preparing = false, prepared = false;
   let syncProblem = "";
   let stale = false; // the relay turned this page away: no more tries until a reload
   let canEdit = true;
@@ -441,6 +444,13 @@ export async function openProject<P extends { colorIdx: number }>(
     asleep = false;
     if (retryTimer !== null) { clearTimeout(retryTimer); retryTimer = null; }
     if (ws || !navigator.onLine) { if (!navigator.onLine) netState = "offline"; changed(); return; }
+    if (opts.prepare && !prepared) {
+      if (preparing) return;
+      preparing = true;
+      void Promise.resolve(opts.prepare(doc)).catch(() => {}).then(() => { preparing = false; prepared = true; connect(); });
+      return;
+    }
+    prepared = false; // again before the next connection
     netState = "connecting";
     const dev = opts.devUser ? `&dev_user=${encodeURIComponent(opts.devUser)}` : "";
     const link = linkToken(opts.project);

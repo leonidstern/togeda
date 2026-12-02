@@ -7,7 +7,11 @@ self.addEventListener("install", () => { void self.skipWaiting(); });
 
 self.addEventListener("activate", (event) => {
   event.waitUntil((async () => {
-    for (const key of await caches.keys()) if (key.startsWith("daw-")) await caches.delete(key);
-    await self.registration.unregister();
+    try {
+      const keys = (await caches.keys()).filter((k) => k.startsWith("daw-"));
+      await Promise.allSettled(keys.map((k) => caches.delete(k)));
+    } finally {
+      await self.registration.unregister();
+    }
   })());
 });

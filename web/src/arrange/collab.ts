@@ -19,6 +19,8 @@
 //   Reviewers only comment (no approvals, Leo 2026-10-28).
 
 import { LoroMap } from "loro-crdt/web";
+import { claimComments } from "./claimComments";
+import { meReply } from "../replies";
 import { api, ApiError, cameByLink, devUser, signedIn, type ProjectInfo } from "../account";
 import { commentReadsReply, projectInfoReply, reviewsReply, versionsReply } from "../replies";
 import type * as z from "zod/mini";
@@ -329,7 +331,7 @@ export async function mountCollab(h: CollabHooks) {
 
     /** The Chat is open and in view: what's in it is read (labit: opening the chat marks its messages seen). */
     markChatRead() {
-      const ts = c.chat().flatMap((x) => (x.kind === "thread" ? [x.t] : []));
+      const ts = c.threads(); // standalone agent runs are threads too (unreadCount counts them)
       if (ts.some((t) => c.newIn(t).length)) markRead(ts.map((t) => t.id), ts);
     },
 
@@ -458,6 +460,7 @@ export async function mountCollab(h: CollabHooks) {
       c.commentsTab = "chat";
       c.openThread = t.id;
       c.openIn = "pin";
+      c.chatShow = { id: t.id, n: (c.chatShow?.n ?? 0) + 1 };
       h.reveal(c.tickOf(t.anchor));
       markRead([t.id], [t]);
       h.changed();
@@ -802,7 +805,9 @@ export async function mountCollab(h: CollabHooks) {
   // ---------- Comments doc (CD-18) ----------
 
   // It has no presence: whether anyone else is here comes from the project's socket.
-  comments = await openProject<{ colorIdx: number }>({ project, relayUrl: h.relayUrl, devUser: devUser(), doc: "comments", alone: () => sync.alone() }, {});
+  comments = await openProject<{ colorIdx: number }>({ project, relayUrl: h.relayUrl, devUser: devUser(), doc: "comments", alone: () => sync.alone(),
+    // Comments made here while signed out carry no author: the signed-in person's, before they go up.
+    prepare: async (doc) => { const me = await api("/v1/me", { schema: meReply }).then((r) => r.id).catch(() => null); if (me) claimComments(doc, me); } }, {});
   cmap = comments.doc.getMap("comments");
   model.timeComments = () => {
     const out: { id: string; s: number; track: string | null }[] = [];
