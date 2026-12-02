@@ -376,6 +376,26 @@ pub fn undo_line(redo: bool, u: &Undone) -> String {
     format!("{head}. Kept {what} by {who}.")
 }
 
+/// Why a save failed and what to do, in the person's words (the old window named the cause and the fix, never the raw
+/// error): a full disk, a folder that can't be written or has gone, an agent holding the file. Anything else keeps the
+/// error's own words.
+pub fn save_problem(e: &anyhow::Error) -> String {
+    use std::io::ErrorKind;
+    let io = e.chain().find_map(|c| c.downcast_ref::<std::io::Error>());
+    let text = format!("{e:#}");
+    let full = io.is_some_and(|io| io.kind() == ErrorKind::StorageFull || io.raw_os_error() == Some(28))
+        || text.contains("No space left") || text.to_lowercase().contains("quota");
+    if full { return "Not saved: the disk is full. Delete unused files in Project Audio, or free disk space".into(); }
+    if io.is_some_and(|io| io.kind() == ErrorKind::PermissionDenied || io.kind() == ErrorKind::ReadOnlyFilesystem || io.raw_os_error() == Some(30)) {
+        return "Not saved: Togeda can't write in the project's folder. Check its permissions in the Finder".into();
+    }
+    if io.is_some_and(|io| io.kind() == ErrorKind::NotFound) {
+        return "Not saved: the project's folder was moved or deleted. Open the project again from where it is now".into();
+    }
+    if text.contains("being written by an agent") { return "Not saved yet: an agent is writing this project. Togeda saves again with your next edit".into(); }
+    format!("Not saved: {text}")
+}
+
 /// A save to finish off the window's thread: `EditDoc::save_job` takes it (the small update since the last save),
 /// `run` builds the file and writes it. A newer job holds everything an older one did.
 pub struct SaveJob {
@@ -584,6 +604,17 @@ mod tests {
         ] }
     }
 
+    #[test]
+    fn a_failed_save_names_the_cause_and_the_fix() {
+        let full = anyhow::Error::from(std::io::Error::from_raw_os_error(28)).context("writing");
+        assert!(save_problem(&full).contains("disk is full"));
+        let ro = anyhow::Error::from(std::io::Error::from(std::io::ErrorKind::PermissionDenied));
+        assert!(save_problem(&ro).contains("can't write in the project's folder"));
+        let gone = anyhow::Error::from(std::io::Error::from(std::io::ErrorKind::NotFound));
+        assert!(save_problem(&gone).contains("moved or deleted"));
+        assert!(save_problem(&anyhow::anyhow!("x.lock is being written by an agent; try again")).contains("an agent is writing"));
+        assert_eq!(save_problem(&anyhow::anyhow!("odd")), "Not saved: odd");
+    }
     #[test]
     fn hits_zones_and_tracks() {
         let t = tl();

@@ -178,7 +178,7 @@ impl Shooter {
         Ok(())
     }
 
-    /// Runs one step of the command line's form (`key:…`, `do:…`, `click:x,y`, `right:x,y`, `move:x,y`, `wait:ms`,
+    /// Runs one step of the command line's form (`key:…`, `do:…`, `click:x,y`, `right:x,y`, `move:x,y`, `wait:ms`, `update:ready`,
     /// `shot:name`); a shot is saved under `out`. Returns whether it was a shot.
     pub fn step(&mut self, step: &str, out: &std::path::Path) -> anyhow::Result<bool> {
         match step {
@@ -198,13 +198,15 @@ impl Shooter {
             "right" => { let (x, y) = xy()?; self.click(x, y, true)? }
             "move" => { let (x, y) = xy()?; self.hover(x, y)? }
             "wait" => self.wait(v.parse()?),
+            // A downloaded update waiting for Restart (`update:ready`): the update bar shows.
+            "update" => { self.cx.update(|cx| { cx.set_global(super::shell::UpdateReady); cx.refresh_windows(); }); self.cx.run_until_parked(); }
             "shot" => {
                 // A plain name: a saved script's shot stays in its own folder.
                 anyhow::ensure!(!v.is_empty() && !v.contains(['/', '\\']) && v != "." && v != "..", "shot:{v}: use a plain name");
                 self.save(&out.join(format!("{v}.png")))?; return Ok(true);
             }
             "expect" => self.expect(v)?,
-            _ => anyhow::bail!("step {step}: kinds are key, do, click, right, move, wait, shot, expect (and state, frame)"),
+            _ => anyhow::bail!("step {step}: kinds are key, do, click, right, move, wait, update, shot, expect (and state, frame)"),
         }
         Ok(false)
     }

@@ -120,6 +120,7 @@ impl Shell {
                     // A Place's or My Library's file: fetched, then as a Project Audio file is added.
                     B::AddFetched { name, from } => tl2.update(cx, |t, cx| t.add_fetched_file(name, from, cx)),
                     B::Say(line) => tl2.update(cx, |t, cx| { t.status(line.clone()); cx.notify() }),
+                    B::LoadDemo => tl2.update(cx, |t, cx| t.load_demo(cx)),
                     // Projects: the sheets and the window need `window`, which the active window has.
                     B::OpenProject(_) | B::NewProject | B::RenameProject(_) | B::RevealProject(_) | B::TrashProjects(_) | B::DeleteProjects(_)
                     | B::CopyAgentLink(_) | B::LockProject(..) | B::ImportTracksFrom(_) | B::Combine(_) => {
@@ -1073,6 +1074,7 @@ impl Render for Shell {
                         let tl = self.timeline.clone();
                         crate::online::originals_bar(d, Rc::new(move |cx| tl.read(cx).live()), cx)
                     }))
+                    .children(update_bar(cx))
                     .children(self.safe_bar(cx))
                     .children(self.missing_bar(cx))
                     .child(self.preview_guard(div().flex_1().min_h_0().relative().child(main), cx))
@@ -1117,6 +1119,26 @@ impl Shell {
             }))
             .into_any_element())
     }
+}
+
+/// A downloaded update waiting for Restart (native.rs sets it from Sparkle): the update bar shows while it's set.
+pub(crate) struct UpdateReady;
+impl gpui::Global for UpdateReady {}
+
+/// The update bar (old ui/UpdateBar.tsx, Leo 2026-10-27 "just new version is ready and reload"): one line and
+/// Restart once Sparkle has downloaded a new Togeda; nothing installs or restarts until Restart.
+fn update_bar(cx: &App) -> Option<gpui::AnyElement> {
+    cx.try_global::<UpdateReady>()?;
+    Some(div().id("update-bar").role(gpui::Role::Status).flex().flex_none().items_center().gap(theme::sp(2.5)).min_h(px(theme::H_BAR)).px(theme::sp(3.)).py(theme::sp(1.))
+        .bg(theme::c(theme::FILL_2)).border_b_1().border_color(theme::c(theme::EDGE))
+        .text_size(px(theme::T_SM)).text_color(theme::c(theme::FG))
+        .child(div().flex_1().min_w_0().child("New version is ready"))
+        .child(crate::kit::Push::new("update-restart", "Restart").small().tone(crate::kit::Tone::Main)
+            .on_click(|_, _, _cx| {
+                #[cfg(feature = "native")]
+                super::native::restart_for_update(_cx);
+            }))
+        .into_any_element())
 }
 
 /// `name` in `dir`, or "name 2.ext", "name 3.ext"... when it's taken (nothing in Bounced Files is replaced).
