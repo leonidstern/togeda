@@ -83,6 +83,7 @@ pub mod record;
 pub mod rows;
 pub mod samples;
 pub mod session;
+pub mod window_inbox;
 pub mod review;
 pub mod reviewback;
 pub mod share;

@@ -592,6 +592,23 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
             let ring = if d.open { Edges::all(theme::sp(0.5)) } else { Edges::default() };
             window.paint_quad(quad(rect(x, y, PIN_R * 2.0, PIN_R * 2.0), Corners::all(theme::round(PIN_R * 2.0)), col, ring, hex(theme::WHITE), BorderStyle::default()));
         }
+        // Render with Plug-in's Preview: a line over the clip where it plays.
+        if let Some((r, beat)) = ov.proc_at && (first..last).contains(&r) {
+            let x = x_of(beat).round();
+            if x >= ax && x <= ax + aw { window.paint_quad(fill(rect(x, top(r), theme::LINE_W, th(r)), hex(theme::WARNING))); }
+        }
+        // Agents' cursors: a line in the agent's color down its track's row, its initial on a tag at the top.
+        for (beat, row, name) in &ov.agents {
+            let x = x_of(*beat).round();
+            if x + AGENT_TAG < ax || x > ax + aw { continue; }
+            let col = hex(person_color(name));
+            let (y, hgt) = match row { Some(r) if (first..last).contains(r) => (top(*r), th(*r)), Some(_) => continue, None => (ay, ah_tr) };
+            window.paint_quad(fill(rect(x, y, theme::LINE_W, hgt), col));
+            window.paint_quad(quad(rect(x, y, AGENT_TAG, AGENT_TAG), Corners::all(theme::round(2.0)), col, Edges::default(), transparent_black(), BorderStyle::default()));
+            let initial = editor_core::pins::initial(name);
+            let tw = text_width(window, &initial, theme::T_MICRO);
+            text(window, cx, &initial, x + (AGENT_TAG - tw) * 0.5, y + (AGENT_TAG - theme::T_MICRO - 4.0) * 0.5, theme::T_MICRO, hex(theme::WHITE));
+        }
     });
 
     let dt = t_start.elapsed().as_secs_f64() * 1e3;
@@ -749,6 +766,8 @@ fn paint_launcher(l: &LauncherOv, tracks: &[project::Track], rows: &crate::rows:
     });
     window.paint_quad(fill(rect(lx + lw - 1.0, oy, 1.0, v.top() + ah), hex(theme::EDGE)));
 }
+/// An agent cursor's tag: a square with the agent's initial.
+const AGENT_TAG: f32 = theme::H_CTL_XS - 4.0;
 /// A person's color by name (palette.ts personColor: a hash of the name into the colors people take).
 fn person_color(name: &str) -> u32 {
     let h = name.encode_utf16().fold(0u32, |h, u| h.wrapping_mul(31).wrapping_add(u as u32));

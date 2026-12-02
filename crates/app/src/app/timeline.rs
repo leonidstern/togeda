@@ -57,6 +57,8 @@ mod timeline_midimap;
 // Consolidate and Commit Track: sounds the app renders into Audio Files, placed as new clips.
 #[path = "timeline_render.rs"]
 mod timeline_render;
+#[path = "timeline_agents.rs"]
+mod timeline_agents;
 // Render with Plug-in…: a plug-in rendered onto the selected clips by the app.
 #[path = "timeline_process.rs"]
 mod timeline_process;
@@ -613,11 +615,19 @@ impl Timeline {
     /// Space: play or stop; while recording, stop keeps the take.
     pub(super) fn play_stop(&mut self, cx: &mut Context<Self>) {
         self.stop_following(); // the person's own Space or Stop ends Follow
+        if self.process_preview_off(cx) { return; } // Render with Plug-in's Preview: Space ends it (AudioSuite)
         if self.midi_rec.is_some() { self.stop_midi_record(cx) } else if self.rec.is_some() { self.stop_record(cx) } else { self.toggle_play() }
     }
     /// Play from where the playhead stands, or stop where it is.
     pub(super) fn toggle_play(&mut self) {
         let Some(l) = self.live() else { return };
+        // Render with Plug-in's Preview: Play and Stop end it (AudioSuite); the panel's copy goes quiet on the next frame.
+        if let Some(p) = self.process.as_mut() && p.preview.take().is_some() {
+            p.resync = true;
+            let _ = l.stop();
+            let _ = l.set_loop(self.looped);
+            return;
+        }
         if self.want_playing {
             let _ = l.stop();
             self.stopped_at = self.stop_spot(l.beat_of_frame(l.transport().pos)); // Control+N: back to where play started
@@ -1211,6 +1221,8 @@ impl Timeline {
         if let Some(f) = self.take_fade() { ov.fade = Some(f); }
         ov.hover = self.hover_clip.clone();
         ov.people = self.people_playheads();
+        ov.agents = self.agent_cursors(cx);
+        ov.proc_at = self.process_preview_at(cx);
         ov.reorder = self.reorder_line();
         ov.take_ghost = self.take_ghost();
         ov
@@ -1324,6 +1336,8 @@ impl Render for Timeline {
                 self.autoplay = false;
                 self.toggle_play();
             }
+            if self.process.as_ref().is_some_and(|p| p.preview.is_some()) { window.request_animation_frame(); } // Preview's line
+            if self.process.as_mut().is_some_and(|p| std::mem::take(&mut p.resync)) { self.process_sync_preview(cx); }
             if self.want_playing {
                 self.view.playhead = l.beat_of_frame(l.transport().pos);
                 self.follow_playhead(); // Follow Playback: when it leaves the window, the page turns
