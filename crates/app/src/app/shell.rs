@@ -501,7 +501,9 @@ impl Shell {
             let done = match done {
                 Ok(d) if stems_kind && !measure => {
                     let site = editor_core::share::Site::from_env();
-                    let user = match editor_core::share::session(&live.client, &site).await { Some(s) => s.who(), None => "Togeda".to_string() };
+                    // The lookup's timeout needs the link's Tokio runtime, not this GPUI task.
+                    let sl = live.clone();
+                    let user = match live.handle.spawn(async move { editor_core::share::session(&sl.client, &site).await }).await { Ok(Some(s)) => s.who(), _ => "Togeda".to_string() };
                     let text = editor_core::session_info::session_info(&editor_core::session_info::Context {
                         song: &info_song, project: &project_name, version: version.as_ref().map(|(n, a)| (n.as_str(), *a)), user: &user,
                         now_ms: crate::panels::now_ms(), printed: &printed, quick: &quick,
