@@ -468,7 +468,8 @@ target/release/shots "<project>.togeda" --size 1440x900 --out shots \
 Steps run in order: `key:cmd-e` (GPUI keystrokes), `do:<Command>` (a name from `commands.rs`), `click:x,y`,
 `right:x,y`, `shift:x,y` / `cmd:x,y` / `alt:x,y` (a click with that key held), `dbl:x,y`, `move:x,y` (points),
 `drag:x1,y1,x2,y2` (released) and `hold:x1,y1,x2,y2` (still held), `type:text` (keystrokes), `wait:ms` (the app's
-clock), `settle:ms` (real time, for work off the window's thread), `update:ready` (the update bar shows), `loader:<ms>` (the project loader at that moment of its motions, 2 of 12 plug-ins; `loader:off`), `shot:name`; `--bench N` times N more shots. Tests use
+clock), `settle:ms` (real time, for work off the window's thread), `reopen:project` (the view kept and read back, as the next
+launch opens it), `update:ready` (the update bar shows), `loader:<ms>` (the project loader at that moment of its motions, 2 of 12 plug-ins; `loader:off`), `shot:name`; `--bench N` times N more shots. Tests use
 `app::Shooter` (src/app/shots.rs) the same way. The editor runs with no Togeda app connected and draws GPUI's own menus,
 not the Mac's NSMenus.
 
@@ -477,7 +478,8 @@ not the Mac's NSMenus.
 Most checks don't need a picture (Leo 2026-12-02, after LoopUI's agent CLI). `state` prints what the window shows as
 words (`Shell::glance` in shell.rs): `view`, `sheet`, `menu`, `audio_menu`, `plugin_picker`, `detail`, `side`,
 `browser`, `playing`, `playhead`, `zoom`, `cursor` (the pointer's look), `info` (the info bar's words), `tracks`, `clips`, `selected_track`,
-`selected_clips`, `selected_clip_names`, `range`, `insert`, `last_step`, and the song as words: `track_names`,
+`selected_clips`, `selected_clip_names`, `range`, `insert`, `insert_pulses` (the insert line pulses: there is one and nothing plays), `plays_from` (where Play starts
+while stopped), `last_step`, and the song as words: `track_names`,
 `muted_tracks`, `hidden_tracks`, `protected_tracks`, `group_tracks`, `vca_tracks`, `mix_groups`, `sections` ("Verse@16.00", in beats), `bpm`,
 `selected_clip_starts`, `selected_clip_tracks`, `selected_clip_gains`, `selected_clip_fades`, `selected_clip_muted`, `comments`, `comps` (the
 selected track's comp: "16.00-32.00 Take 3"). `frame` draws one frame the way the app does

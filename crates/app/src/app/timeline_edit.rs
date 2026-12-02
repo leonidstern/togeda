@@ -261,6 +261,26 @@ impl Timeline {
         (r, i)
     }
 
+    /// The insert line's opacity now: a soft pulse while stopped, 1 to 0.55 and back every 1.2 s (the old page's
+    /// micro-pulse on #insert-mark), steady while playing and for scripts' shots.
+    pub(crate) fn insert_alpha(&self) -> f32 {
+        if self.want_playing || cfg!(feature = "shots") { return 1.0; }
+        let t = pulse_clock().elapsed().as_secs_f32() % PULSE_S / PULSE_S;
+        1.0 - 0.45 * (0.5 - 0.5 * (t * std::f32::consts::TAU).cos())
+    }
+    /// Whether the insert line pulses now: there is one and nothing plays.
+    pub(crate) fn insert_pulses(&self, cx: &gpui::App) -> bool { !self.want_playing && self.insert(cx).is_some() }
+    /// While an insert line shows and nothing plays, the timeline redraws about 20 times a second for its pulse
+    /// (playing redraws every frame anyway).
+    pub(crate) fn insert_keep_pulsing(&mut self, cx: &mut Context<Self>) {
+        if self.pulsing || cfg!(feature = "shots") || !self.insert_pulses(cx) { return; }
+        self.pulsing = true;
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(std::time::Duration::from_millis(50)).await;
+            let _ = this.update(cx, |t, cx| { t.pulsing = false; cx.notify(); });
+        }).detach();
+    }
+
     /// The clips an edit on "the selection" takes: the selected time's clips, else the selected clips.
     pub(crate) fn picked_clips(&self, cx: &gpui::App) -> Vec<String> {
         let Some(doc) = self.doc.as_ref() else { return vec![] };
@@ -332,4 +352,11 @@ impl Timeline {
         let ids = ids.to_vec();
         self.write("Clear Gain Points", cx, |e| for id in &ids { e.set_clip(id, project::edit::ClipFields { gp: Some(vec![]), ..Default::default() }); });
     }
+}
+
+/// The pulse's period in seconds, and its clock (one for every window, so tabs pulse together).
+const PULSE_S: f32 = 1.2;
+fn pulse_clock() -> std::time::Instant {
+    static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    *START.get_or_init(std::time::Instant::now)
 }

@@ -196,6 +196,8 @@ pub(super) struct Timeline {
     pub(super) play_from: Option<f64>,
     /// Lets go of a held Space when the keyboard leaves the timeline (its key-up goes elsewhere).
     pub(super) blur_sub: Option<gpui::Subscription>,
+    /// The insert line's pulse has a redraw on its way (insert_keep_pulsing).
+    pub(super) pulsing: bool,
     /// The open right-click menu (timeline_menu.rs).
     pub(super) ctx_menu: Option<timeline_menu::CtxMenu>,
     /// The clip under the pointer (its fade handles show).
@@ -1317,6 +1319,7 @@ impl Timeline {
     fn overlay(&self, cx: &App) -> Overlay {
         let mut ov = Overlay { sel: self.sel.set(), looped: self.looped, sections: self.sections_ov(cx), pills: self.pills.clone(), tempo: self.tempo_ov(cx), plan: self.plan_ov(cx), ..Default::default() };
         (ov.range, ov.insert) = self.marks_ov(cx);
+        ov.insert_alpha = self.insert_alpha();
         ov.take_sel = self.lane_sel.as_ref().and_then(|r| {
             let ti = self.data.project.tracks.iter().position(|t| t.id == r.track)?;
             let k = self.data.project.tracks[ti].lanes.iter().position(|l| l.id == r.lane)?;
@@ -1500,6 +1503,7 @@ impl Render for Timeline {
         self.plan.on = self.plan_shown(cx);
         self.plan.tempo_h = if self.tempo_shown(cx) { crate::tempo_track::H } else { 0.0 };
         self.plan_keep_ticking(cx);
+        self.insert_keep_pulsing(cx);
         let band = self.plan.tempo_h + if self.plan.on { crate::plan_row::H } else { 0.0 };
         if band != self.view.band_h { self.view.band_h = band; self.clamp(ch); } // the tracks' room changed: keep the scroll in range
         let live = self.live();

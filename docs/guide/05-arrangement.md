@@ -91,7 +91,8 @@ jumps to the insert line and plays on. The line stays, so the next **Space**
 starts at it again. With time selected, play starts where the selection
 starts. If you move the playhead after the click, with the bar numbers, a
 section, a typed position or a second **Stop**, play starts at the playhead
-until you click the tracks again. **Esc** clears the line.
+until you click the tracks again. **Esc** clears the line. Togeda keeps the line
+with the project: open the project again and **Space** still starts there.
 
 The right end of the info bar shows where the pointer is on the timeline, as
 Pro Tools' Cursor display does, snapped as a click there would be. Over the

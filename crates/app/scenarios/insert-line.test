@@ -1,0 +1,12 @@
+# A click in a clip leaves the insert line there: it pulses while stopped, Play starts from it, and after a restart
+# Play still starts from it (the view kept per project).
+open: Demo Song
+size: 1440x900
+frame
+click:900,185
+expect:insert=30.00 on Drums
+expect:insert_pulses=yes
+expect:plays_from=30.00
+reopen:project
+expect:insert=30.00 on Drums
+expect:plays_from=30.00

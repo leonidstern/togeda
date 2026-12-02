@@ -325,7 +325,9 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
         }
         if let Some((b, i)) = ov.insert.filter(|(_, i)| (first..last).contains(i)) {
             let y = top(i);
-            window.paint_quad(fill(rect(x_of(b), y, 1.0, th(i) - 1.0), hex(theme::INSERT)));
+            // Over a selected clip (light blue) the line is dark, as the grid lines there are (web placeMark `lit`).
+            let lit = tracks[i].clips.iter().any(|c| ov.sel.contains(&c.id) && b >= c.start_beats && b < c.start_beats + c.len_beats);
+            window.paint_quad(fill(rect(x_of(b), y, 1.0, th(i) - 1.0), Hsla { a: ov.insert_alpha, ..if lit { hex(theme::PAGE) } else { hex(theme::INSERT) } }));
         }
         // Selection outlines and the drag's ghosts
         let accent = hex(theme::ACCENT);

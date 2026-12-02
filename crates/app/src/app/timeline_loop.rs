@@ -7,6 +7,7 @@ use super::{Timeline, RULER_H};
 use crate::looping::{self, Grab, Loop};
 use gpui::Context;
 use project::PPQ;
+use crate::ranges::Insert;
 use std::time::Instant;
 
 /// A press in the play strip: what it took hold of, the loop then, when and where it began, and whether it moved.
@@ -47,14 +48,20 @@ impl Timeline {
         if !clips.is_empty() { self.sel.replace(clips); self.share_sel(cx); }
         if track.is_some() { doc.update(cx, |d, cx| d.select_track(track, cx)); }
         if armed.is_some() { self.mix.update(cx, |m, cx| m.set_armed(armed, cx)); }
+        let insert = v.get("insert").and_then(|i| Some(Insert { tick: i.get("tick")?.as_f64().filter(|t| t.is_finite() && *t >= 0.0)?, track: i.get("track")?.as_str()?.to_string() }))
+            .filter(|i| song.tracks.iter().any(|t| t.id == i.track));
+        if insert.is_some() { self.set_marks(None, insert, cx); }
+        self.play_from = f("from");
     }
     /// The view as it is kept (`load_view` reads it back).
     fn view_json(&self, cx: &gpui::App) -> serde_json::Value {
         let v = &self.view;
         let track = self.doc.as_ref().and_then(|d| d.read(cx).selected_track.clone());
         let armed = self.mix.read(cx).armed.clone();
+        // The insert line and where Play starts from, so Play after a restart starts there again (Leo 2026-12-02).
+        let insert = self.insert(cx).map(|i| serde_json::json!({ "tick": i.tick, "track": i.track }));
         serde_json::json!({ "x": v.x_beats, "y": v.y_px, "ppb": v.ppb, "playhead": v.playhead, "session": self.in_session,
-            "clips": self.sel.ids(), "track": track, "armed": armed })
+            "clips": self.sel.ids(), "track": track, "armed": armed, "insert": insert, "from": self.play_from })
     }
     /// Keeps the view now (the tab goes behind or closes, Togeda quits; the old page saved it on pagehide).
     pub(in crate::app) fn keep_view_now(&self, cx: &gpui::App) {
@@ -74,6 +81,8 @@ impl Timeline {
             use std::hash::{Hash, Hasher};
             let mut h = std::collections::hash_map::DefaultHasher::new();
             (self.in_session, self.sel.ids(), self.doc.as_ref().map(|d| d.read(cx).selected_track.clone()), self.mix.read(cx).armed.clone()).hash(&mut h);
+            self.insert(cx).map(|i| (i.tick.to_bits(), i.track)).hash(&mut h);
+            self.play_from.map(f64::to_bits).hash(&mut h);
             h.finish()
         };
         let now = [v.x_beats.to_bits(), (v.y_px as f64).to_bits(), v.ppb.to_bits(), at.to_bits(), picks];
