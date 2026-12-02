@@ -223,7 +223,7 @@ fn start_tc_text(song: &Song, start: f64) -> String {
 /// ticks) and the line the info bar shows: how many went, and why the others didn't (recorded before the project's
 /// start, or no time stamp).
 /// Whether Spot to Original Time Stamp can move any of `clips` (the menu item's state for the whole selection).
-pub fn any_stamped(song: &Song, clips: &[&Clip]) -> bool { clips.iter().any(|c| c.lane.is_none() && !c.lock && stamp_of(song, c).is_some()) }
+pub fn any_stamped(song: &Song, clips: &[&Clip]) -> bool { clips.iter().any(|c| c.lane.is_none() && stamp_of(song, c).is_some()) }
 
 pub fn spot_to_stamp(song: &Song, clips: &[Clip], start: f64) -> (Vec<project::edit::Move>, String) {
     let Some(map) = song.tempo.as_ref() else { return (vec![], String::new()) };
@@ -464,7 +464,7 @@ mod tests {
         // A locked clip stays where it is, and the line says so.
         let mut locked = clips.clone();
         locked[0].lock = true;
-        assert!(!any_stamped(&song, &[&locked[0]]));
+        assert!(any_stamped(&song, &[&locked[0]]), "a locked stamped clip keeps the item, so the line can say why it stayed");
         let (moves, line) = spot_to_stamp(&song, &locked, 35998.0);
         assert_eq!(moves.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), [b.as_str()]);
         assert_eq!(line, "Spotted 1 clip to the time it was recorded. 1 locked clip stayed: Lock Clip in the Clip menu unlocks it.");
