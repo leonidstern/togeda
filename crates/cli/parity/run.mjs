@@ -58,7 +58,7 @@ function norm(text, dirs) {
   const ids = new Map();
   let t = text;
   for (const d of dirs) t = t.split(d).join("<DIR>");
-  t = t.replace(/(togeda-render) (?:music|onsets) (\S*bad\.mp3)/g, "$1 <music|onsets> $2"); /* Node reads music and onsets side by side: whichever fails first */
+  t = t.replace(/(togeda-render) (?:music|onsets) (\S*\.mp3)/g, "$1 <music|onsets> $2"); /* Node reads music and onsets side by side: whichever fails first */
   t = t.replace(/togeda-listen-(\d+-[0-9a-f-]{8,}|[A-Za-z0-9]{6})\//g, "togeda-listen-<T>/");
   t = t.replace(/ kept \(\d+\.\d s\)/g, " kept (<t> s)").replace(/ in the print cache \(\d+(\.\d+)? s\)/g, " in the print cache (<t> s)");
   t = t.replace(ID, (m, a, b, c, d, e, f) => {

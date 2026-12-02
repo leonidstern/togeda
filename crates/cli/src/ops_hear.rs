@@ -655,7 +655,7 @@ pub(crate) fn features_for(files: &[String], temp: Option<&str>) -> Result<Vec<(
     // (nothing new kept, as when only `temp` was read: the cache file stays as it is)
     if changed { save(&cache); }
     let got: std::collections::HashMap<String, Option<Value>> = got.into_iter().collect();
-    // (the Node CLI lists cached files first, then the new ones as they finish)
+    // (cached files first, then the new ones in the files' order, as the Node CLI does)
     for f in &todo { if let Some(Some(x)) = got.get(f) { out.push((f.clone(), x.clone())); } }
     Ok(out)
 }
