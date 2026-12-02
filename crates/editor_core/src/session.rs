@@ -18,7 +18,7 @@ use crate::chains::Chains;
 
 /// The plug-ins the app lists, and whether it is still looking for more. `count` counts the lists that came.
 #[derive(Clone, Debug, Default)]
-pub struct PluginList { pub list: Vec<applink::msg::PluginDesc>, pub scanning: bool, pub count: u64 }
+pub struct PluginList { pub list: Vec<applink::msg::PluginDesc>, pub hidden: Vec<String>, pub scanning: bool, pub count: u64 }
 
 /// A take the app recorded and kept (`Live::record_stop`).
 pub struct Recorded {
@@ -446,6 +446,7 @@ pub async fn connect_counting(op: &Opened, data_dir: &Path, buffer: u32, loading
                 ServerMsg::Plugins { list, hidden, scanning } => {
                     let mut p = pl2.lock().unwrap();
                     p.list = list.into_iter().filter(|x| !hidden.contains(&x.id)).collect();
+                    p.hidden = hidden;
                     p.scanning = scanning.unwrap_or(false);
                     p.count += 1;
                 }
@@ -699,6 +700,22 @@ impl Live {
         }
     }
     pub fn print_ready(&self, id: &str) -> Option<std::result::Result<(), String>> { self.chains.lock().unwrap().print_ready(id) }
+    /// How many blocks of a print chain missed their moment (outboard gear prints in real time); 0 when the app
+    /// doesn't answer in 2 s (client.ts renderOnce).
+    pub async fn print_late(self: Arc<Self>, id: String) -> i64 {
+        let mut rx = self.client.events();
+        if self.client.send(&applink::msg::ClientMsg::RenderLate { track: id.clone() }).is_err() { return 0; }
+        let wait = async {
+            loop {
+                match rx.recv().await {
+                    Ok(ServerMsg::RenderLate { track, count }) if track == id => return count,
+                    Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                    Err(_) => return 0,
+                }
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(2), wait).await.unwrap_or(0)
+    }
     pub fn unload_print(&self, id: &str) {
         self.chains.lock().unwrap().prints.remove(id);
         let _ = self.client.send(&applink::msg::ClientMsg::Unchain { track: id.to_string() });

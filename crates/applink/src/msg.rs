@@ -590,6 +590,8 @@ pub enum ClientMsg {
         slots: Vec<ChainSlot>,
     },
     Unchain { track: String },
+    /// Asks how many blocks of a print chain missed their moment (outboard gear); answered by `RenderLate`.
+    RenderLate { track: String },
     Reload { track: String, key: String },
     Meter {
         track: String,

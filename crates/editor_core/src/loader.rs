@@ -18,6 +18,8 @@ pub struct Progress { pub done: usize, pub total: usize, pub name: String }
 /// A slot the app hasn't answered for yet counts as loading.
 pub fn progress(song: &Song, chains: &Chains) -> Progress {
     let mut p = Progress::default();
+    // Safe mode loads nothing: nothing to wait for (web openWait.ts).
+    if chains.safe { return p; }
     for t in song.main.iter().chain(song.returns.iter()).chain(song.tracks.iter()) {
         if t.fx.is_empty() || chains.unlinked.contains(&t.id) { continue; }
         for s in &t.fx {
@@ -117,6 +119,17 @@ mod tests {
             Track { id: "c".into(), ..Default::default() },
         ];
         s
+    }
+
+    #[test]
+    fn safe_mode_waits_for_nothing() {
+        let s = song();
+        let mut c = Chains::default();
+        c.safe = true;
+        let _ = c.plan(&s, &Default::default(), "p", "P", 48000.0);
+        let p = progress(&s, &c);
+        assert_eq!((p.done, p.total, p.name.as_str()), (0, 0, ""));
+        assert!(finished(Some(&p), true, false, 10));
     }
 
     #[test]

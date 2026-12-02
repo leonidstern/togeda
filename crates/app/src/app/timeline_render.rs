@@ -121,16 +121,26 @@ impl Timeline {
                     *shared.status.lock().unwrap() = "That track isn't in the project's sound yet. Try again in a moment.".into();
                     return;
                 };
-                let print = match print_copy(&live, &song, &j.id, cx).await { Ok(id) => id, Err(e) => { *shared.status.lock().unwrap() = e; return; } };
+                let gear = song.tracks.iter().chain(song.returns.iter()).chain(song.main.iter()).any(|t| t.id == j.id && editor_core::hardware::track_prints_gear(t));
                 let start = crate::export_job::frames_at(&song, j.s).round();
-                let body = crate::export_job::sound_body(&song, &live.project, &built.bytes, &built.sources, &editor_core::session::renders_of(&built), &|id| order.iter().position(|t| t == id),
-                    &[(j.id.clone(), format!("{}.wav", j.name))], j.s, j.e, &[(index as i64, print.clone())], editor_core::commit::TAIL);
-                let done = match body {
-                    Err(e) => Err(e),
-                    Ok(body) => { let l2 = live.clone(); live.handle.spawn(async move { l2.export(body, |_| {}, Default::default()).await }).await
-                        .unwrap_or_else(|e| Err(format!("Commit Track stopped: {e}"))) }
+                let mut attempt = 0;
+                let done = loop {
+                    let print = match print_copy(&live, &song, &j.id, cx).await { Ok(id) => id, Err(e) => { *shared.status.lock().unwrap() = e; return; } };
+                    let body = crate::export_job::sound_body(&song, &live.project, &built.bytes, &built.sources, &editor_core::session::renders_of(&built), &|id| order.iter().position(|t| t == id),
+                        &[(j.id.clone(), format!("{}.wav", j.name))], j.s, j.e, &[(index as i64, print.clone())], editor_core::commit::TAIL);
+                    let done = match body {
+                        Err(e) => Err(e),
+                        Ok(body) => { let l2 = live.clone(); live.handle.spawn(async move { l2.export(body, |_| {}, Default::default()).await }).await
+                            .unwrap_or_else(|e| Err(format!("Commit Track stopped: {e}"))) }
+                    };
+                    let late = if gear && done.is_ok() { live.clone().print_late(print.clone()).await } else { 0 };
+                    live.unload_print(&print);
+                    match editor_core::hardware::gear_print_outcome(late, attempt > 0) {
+                        Ok(true) => attempt += 1,
+                        Ok(false) => break done,
+                        Err(e) => break Err(e),
+                    }
                 };
-                live.unload_print(&print);
                 let done = match done { Ok(d) => d, Err(e) => { *shared.status.lock().unwrap() = e; return; } };
                 let Some(f) = done.files.iter().find(|f| f.hash.is_some()) else {
                     *shared.status.lock().unwrap() = format!("{} isn't in the project's folder yet. Try again in a moment.", j.name);
