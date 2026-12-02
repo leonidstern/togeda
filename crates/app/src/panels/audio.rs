@@ -45,6 +45,8 @@ pub struct AudioMenu {
     start: Option<(WhyOf, RetryFn)>,
     start_why: Option<String>,
     status: AudioStatus,
+    /// A status set by `show_status` (pictures): the app's answers don't replace it.
+    held: bool,
     focus: FocusHandle,
 }
 
@@ -62,15 +64,19 @@ impl AudioMenu {
         cx.spawn(async move |this, cx| loop {
             cx.background_executor().timer(Duration::from_millis(250)).await;
             let alive = this.update(cx, |m, cx| {
+                if m.held { return; }
                 let now = (m.live)(cx).map(|l| l.audio()).unwrap_or_default();
                 let why = m.start.as_ref().and_then(|(w, _)| w(cx));
                 if now.stamp != m.status.stamp || now.out != m.status.out || why != m.start_why { m.status = now; m.start_why = why; cx.notify(); }
             });
             if alive.is_err() { break; }
         }).detach();
-        AudioMenu { live, heavy: None, missing: None, start: None, start_why: None, status, focus: cx.focus_handle() }
+        AudioMenu { live, heavy: None, missing: None, start: None, start_why: None, status, held: false, focus: cx.focus_handle() }
     }
     pub fn focus_handle(&self) -> &FocusHandle { &self.focus }
+    /// The menu as an app with this status would show it (guide pictures, which have no Togeda app).
+    #[cfg(feature = "shots")]
+    pub fn show_status(&mut self, st: AudioStatus, cx: &mut Context<Self>) { self.status = st; self.held = true; cx.notify(); }
     fn with_live(&self, cx: &App, f: impl FnOnce(&Arc<Live>)) {
         if let Some(l) = (self.live)(cx) { f(&l); }
     }
@@ -122,7 +128,7 @@ impl AudioMenu {
                 .hover(|s| s.bg(theme::ca(theme::WHITE, 0.06)))
                 .on_click(cx.listener(move |_, _, _, cx| cx.emit(AudioEvent::Jump(frame))))
                 .child(div().flex_none().text_color(theme::c(theme::FG_2)).child(format!("{bar}.{}", in_bar.floor() as i64)))
-                .child(div().min_w_0().child(format!("{}{}", audio::drop_words(l.cause), if l.n > 1 { format!(" · {} times", l.n) } else { String::new() }))));
+                .child(div().min_w_0().child(audio::drop_text(l))));
         }
         list
     }
@@ -199,13 +205,15 @@ impl Render for AudioMenu {
             }
         }
         // Recording: takes move back by the round trip Calibrate measured (the app keeps it per interface and buffer).
-        if let Some(out) = &st.out {
+        // The interface runs at the engine's rate, so its round trip is in the engine's frames.
+        let engine_rate = (self.live)(cx).map(|l| l.rate).unwrap_or(audio::saved_rate()) as f64;
+        if st.out.is_some() {
             let running = st.calibration == audio::Calibration::Running;
             let blocked = (self.live)(cx).is_some_and(|l| l.calibrate_blocked());
             let interface = st.calibrates_interface();
             let mut rec = section("Recording").child(div().flex().items_center().gap(theme::sp(2.))
                 .child(div().flex_1().text_color(theme::c(theme::FG_2))
-                    .child(st.hardware.as_ref().and_then(|h| audio::takes_line(h, out.rate)).unwrap_or_default()))
+                    .child(st.hardware.as_ref().and_then(|h| audio::takes_line(h, engine_rate)).unwrap_or_default()))
                 .child(Push::new("audio-calibrate", if running { "Calibrating…" } else { "Calibrate" }).small().disabled(running || !live || blocked)
                     .on_click(cx.listener(|m, _, _, cx| {
                         m.with_live(cx, |l| l.calibrate());
@@ -281,7 +289,7 @@ impl Render for AudioMenu {
                 let id = id.to_string();
                 v.update(cx, |m, cx| m.with_live(cx, |l| l.hw_pick(&id))).ok();
             });
-            let words = audio::hardware_line(hw);
+            let words = audio::hardware_line(hw, engine_rate);
             body = body.child(section("Hardware Interface").child(sel)
                 .child(if hw.error.is_some() { warn(words) } else { line(words) }));
         }

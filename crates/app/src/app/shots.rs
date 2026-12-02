@@ -146,6 +146,17 @@ impl Shooter {
         Ok(r)
     }
 
+    /// Work on the open Audio menu (a status the steps can't reach: there is no Togeda app); an error when it's closed.
+    pub(crate) fn with_audio_menu<R>(&mut self, f: impl FnOnce(&mut crate::panels::audio::AudioMenu, &mut gpui::Context<crate::panels::audio::AudioMenu>) -> R) -> anyhow::Result<R> {
+        let r = self.cx.update_window(self.win, |root, _, cx| {
+            let shell = root.downcast::<Shell>().map_err(|_| anyhow::anyhow!("no editor in the window"))?;
+            let m = shell.read(cx).audio_menu().ok_or_else(|| anyhow::anyhow!("the Audio menu isn't open"))?;
+            Ok::<R, anyhow::Error>(m.update(cx, f))
+        })??;
+        self.cx.run_until_parked();
+        Ok(r)
+    }
+
     /// Real time for work on other threads (files read, panels loading), then whatever it handed back.
     pub fn settle(&mut self, ms: u64) {
         std::thread::sleep(Duration::from_millis(ms));

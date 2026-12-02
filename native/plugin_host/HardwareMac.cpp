@@ -1,13 +1,14 @@
 // The audio interface for hardware plug-ins (plugin_host/Hardware.h) on a Mac: one
 // Core Audio IOProc on the device, which hands over what the inputs recorded
 // and takes what the outputs play in the same cycle. The device runs at
-// 48 kHz (set here when it allows it), the rate Togeda's engine runs at.
+// the engine's rate (set here when it allows it; AudioDuplex::setRate).
 #include <CoreAudio/CoreAudio.h>
 #include <mach/mach_time.h>
 #include <unistd.h>
 
 #include <algorithm>
 #include <atomic>
+#include <cstdio>
 #include <mutex>
 #include <vector>
 
@@ -18,6 +19,12 @@ namespace bridge {
 namespace {
 
 constexpr AudioObjectPropertyElement kElement = 0;  // the main element (ElementMain from macOS 12)
+
+std::string khz(Float64 rate) {  // "48 kHz", "44.1 kHz"
+    char buf[16];
+    std::snprintf(buf, sizeof buf, "%g kHz", rate / 1000.0);
+    return buf;
+}
 
 std::string cfString(CFStringRef s) {
     if (!s) return {};
@@ -100,22 +107,23 @@ public:
                                  : "The audio interface picked isn't connected.";
             return false;
         }
-        // 48 kHz, the engine's rate.
+        // The engine's rate.
         AudioObjectPropertyAddress rateAddr{kAudioDevicePropertyNominalSampleRate, kAudioObjectPropertyScopeGlobal,
                                             kElement};
         Float64 rate = 0;
         UInt32 size = sizeof rate;
         AudioObjectGetPropertyData(dev, &rateAddr, 0, nullptr, &size, &rate);
-        if (rate != 48000.0) {
-            Float64 r48 = 48000.0;
-            AudioObjectSetPropertyData(dev, &rateAddr, 0, nullptr, sizeof r48, &r48);
-            for (int i = 0; i < 50 && rate != 48000.0; ++i) {
+        const Float64 target = Float64(rate_.load(std::memory_order_relaxed));
+        if (rate != target) {
+            Float64 to = target;
+            AudioObjectSetPropertyData(dev, &rateAddr, 0, nullptr, sizeof to, &to);
+            for (int i = 0; i < 50 && rate != target; ++i) {
                 usleep(10000);
                 size = sizeof rate;
                 AudioObjectGetPropertyData(dev, &rateAddr, 0, nullptr, &size, &rate);
             }
-            if (rate != 48000.0) {
-                error = info.name + " doesn't run at 48 kHz. Set it to 48 kHz in Audio MIDI Setup.";
+            if (rate != target) {
+                error = info.name + " doesn't run at " + khz(target) + ". Set it to " + khz(target) + " in Audio MIDI Setup.";
                 return false;
             }
         }
@@ -253,16 +261,17 @@ public:
         Float64 rate = 0;
         UInt32 size = sizeof rate;
         AudioObjectGetPropertyData(dev, &rateAddr, 0, nullptr, &size, &rate);
-        if (rate != 48000.0) {
-            Float64 r48 = 48000.0;
-            AudioObjectSetPropertyData(dev, &rateAddr, 0, nullptr, sizeof r48, &r48);
-            for (int i = 0; i < 50 && rate != 48000.0; ++i) {
+        const Float64 target = Float64(rate_.load(std::memory_order_relaxed));
+        if (rate != target) {
+            Float64 to = target;
+            AudioObjectSetPropertyData(dev, &rateAddr, 0, nullptr, sizeof to, &to);
+            for (int i = 0; i < 50 && rate != target; ++i) {
                 usleep(10000);
                 size = sizeof rate;
                 AudioObjectGetPropertyData(dev, &rateAddr, 0, nullptr, &size, &rate);
             }
-            if (rate != 48000.0) {
-                error = info.name + " doesn't run at 48 kHz. Set it to 48 kHz in Audio MIDI Setup.";
+            if (rate != target) {
+                error = info.name + " doesn't run at " + khz(target) + ". Set it to " + khz(target) + " in Audio MIDI Setup.";
                 return false;
             }
         }

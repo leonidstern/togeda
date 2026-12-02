@@ -345,6 +345,15 @@ pub struct Done {
     pub video_size: f64,
 }
 
+/// The app's refusal to start an export, Commit or Render, in one line: its own sentence when it gave one (the
+/// pre-check's "Not enough room on the disk: …", "Omnisphere stopped working …", recs 14).
+pub fn refusal(e: &applink::Error) -> String {
+    match e {
+        applink::Error::App { message, .. } if !message.is_empty() => message.clone(),
+        e => format!("Togeda couldn't export: {e}."),
+    }
+}
+
 /// Reads `exportDone` (an error comes back as Err with the app's sentence; "cancelled" for a Cancel).
 pub fn read_done(v: &Value) -> Result<Done, String> {
     if let Some(e) = v.get("error").and_then(Value::as_str) {
@@ -731,6 +740,13 @@ mod tests {
         assert_eq!(busy_words(true, false, true, &[]), ["Playback", "An export"]);
         assert_eq!(busy_words(true, true, true, &[]), ["Playback", "Recording", "An export"]);
         assert_eq!(busy_words(false, false, false, &["Commit Track", "Commit Track", "Update Kit"]), ["Commit Track", "Update Kit"]);
+    }
+
+    #[test]
+    fn a_refused_export_says_the_apps_own_line() {
+        let e = applink::Error::App { code: "preflight".into(), message: "Not enough room on the disk: it needs about 1.2 GB, 340 MB is free.".into() };
+        assert_eq!(refusal(&e), "Not enough room on the disk: it needs about 1.2 GB, 340 MB is free.");
+        assert_eq!(refusal(&applink::Error::Closed), "Togeda couldn't export: the app closed the connection.");
     }
 
     #[test]

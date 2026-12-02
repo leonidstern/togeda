@@ -85,6 +85,8 @@ pub mod prefs;
 pub mod tab_policy;
 pub mod presets;
 pub mod safe;
+pub mod repair;
+pub mod crash;
 pub mod rack_view;
 pub mod kit_update;
 pub mod ranges;

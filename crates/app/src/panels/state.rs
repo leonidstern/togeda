@@ -27,6 +27,9 @@ pub enum DocEvent {
     Go { tick: f64 },
     /// A track clicked in the browser's Tracks: the timeline scrolls to it (Browser.tsx showTrack).
     RevealTrack(String),
+    /// Tracks were hidden or shown for this person (the Tracks list's tickboxes, `Doc::hide_tracks`): rows again;
+    /// `open` names closed groups to open so the tracks kept in them show (Show Only).
+    Hidden { open: Vec<String> },
     /// A pinned message in the Chat (or Next Comment) asks the timeline to open that comment's card on its pin.
     OpenPin(String),
     /// A menu's Add Comment… or Ask Agent…: the Chat's box takes the keyboard for `Doc::draft`.
@@ -390,6 +393,27 @@ impl Doc {
         cx.notify();
     }
     /// Every selected track, in the order they were picked.
+    /// Hides or shows tracks for this person only (Browser.tsx `hideTracks`): kept per project for the next open.
+    pub fn hide_tracks(&mut self, ids: &[String], hide: bool, cx: &mut Context<Self>) {
+        for id in ids { if hide { self.hidden.insert(id.clone()); } else { self.hidden.remove(id); } }
+        self.hidden_changed(Vec::new(), cx);
+    }
+    fn hidden_changed(&mut self, open: Vec<String>, cx: &mut Context<Self>) {
+        editor_core::track_layout::keep_hidden(self.edit.project_id(), &self.edit.path, &self.hidden);
+        cx.emit(DocEvent::Hidden { open });
+        cx.notify();
+    }
+    /// Every track but `keep` and the groups they sit in hides, for this person (Show Only This Track, Only Selected).
+    pub fn show_only(&mut self, keep: &[String], cx: &mut Context<Self>) {
+        let mut kept: BTreeSet<String> = keep.iter().cloned().collect();
+        for t in self.song.tracks.iter().filter(|t| keep.contains(&t.id)) {
+            let mut up = t.parent.clone();
+            while let Some(p) = up.take() { if !kept.insert(p.clone()) { break; } up = self.song.tracks.iter().find(|x| x.id == p).and_then(|x| x.parent.clone()); }
+        }
+        let open: Vec<String> = self.song.tracks.iter().filter(|t| t.group && kept.contains(&t.id)).map(|t| t.id.clone()).collect();
+        self.hidden = self.song.tracks.iter().map(|t| t.id.clone()).filter(|id| !kept.contains(id)).collect();
+        self.hidden_changed(open, cx); // the groups kept open, so what they hold shows
+    }
     pub fn selected_tracks(&self) -> Vec<String> {
         if !self.track_sel.is_empty() { self.track_sel.clone() } else { self.selected_track.iter().cloned().collect() }
     }

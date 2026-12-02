@@ -41,6 +41,7 @@
 #include "daw/rt.h"
 #include "Chain.h"
 #include "Hardware.h"
+#include "TakeFile.h"
 #include "Util.h"
 #include "daw/bridge.h"
 #include "daw/export.h"
@@ -124,6 +125,10 @@ public:
     // Plug-in returns that weren't back in time since play started, summed over
     // the chains (gaps played dry).
     int dropouts() const;
+    // The same for one engine link (recs 19: which track's plug-ins were late).
+    int linkDropouts(int k) const {
+        return k >= 0 && k < daw::kBridgeLinks ? links_[k].dropouts.load(std::memory_order_relaxed) : 0;
+    }
     // The Native Cache's size cap (part 3): past it, the least recently used
     // decoded copies go, never one a song here uses. 4 GB by default.
     void setCacheLimit(uint64_t bytes) {
@@ -153,7 +158,16 @@ public:
         int64_t start = -1;      // the timeline frame of its first frame; -1: nothing played
         std::vector<float> pcm;  // stereo, interleaved
         bool lost = false;       // the recorder fell behind and audio is missing
+        // Written to disk as it recorded (recs 17; setTakeFolder): the file, whole up to where the take ends. Empty
+        // when there is no folder or it couldn't be made.
+        fs::path file;
+        bool full = false;  // the disk filled up: the take ended there (pcm and file stop at the same frame)
     };
+    // Where takes are written as they record (recs 17): <folder>/Take <date> <time>.wav, kept 7 days. Main thread,
+    // before recordStart.
+    void setTakeFolder(fs::path folder) { takeFolder_ = std::move(folder); }
+    // True once after a take ended because the disk was full (the recorder stopped it): Bridge says so.
+    bool takeFull() { return recFull_.exchange(false, std::memory_order_acq_rel); }
     // Main thread: stops and hands over the take.
     Take recordStop();
     bool recording() const { return recThread_.joinable(); }
@@ -222,6 +236,10 @@ private:
     std::atomic<uint64_t> recW_{0}, recR_{0};
     std::atomic<bool> recLost_{false};
     Take take_;  // the recorder thread's until it ends
+    TakeFile takeFile_;          // the recorder thread's while it records
+    fs::path takeFolder_;
+    std::atomic<bool> recFull_{false};
+    void keepTake(size_t from);  // the recorder thread: pcm from `from` on goes to takeFile_
     // Monitoring: the hub, track and pair in one object the audio thread reads for a whole block. A new one is
     // published; the old one is freed only after the audio thread has finished a block with the new one.
     struct MonCfg {

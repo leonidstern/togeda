@@ -14,6 +14,9 @@ mod timeline_takes;
 // Tracks: reorder by header drag, heights, Group Tracks, Restore Last Selection, Select Next Clip.
 #[path = "timeline_tracks.rs"]
 mod timeline_tracks;
+// The pointer's look: what a press would do there, and what a drag is doing.
+#[path = "timeline_cursor.rs"]
+mod timeline_cursor;
 // Main's row at the bottom of the arrangement.
 #[path = "timeline_main.rs"]
 mod timeline_main;
@@ -122,6 +125,8 @@ pub(super) struct Timeline {
     pub(super) chrome_move: Rc<Cell<bool>>,
     /// Inside the window's columns (the sidebar's top holds the window buttons), not alone in the window.
     pub(super) in_shell: bool,
+    /// The window buttons sit in the toolbar's own row (a window with no tab bar, such as `--bench`): keep their room.
+    pub(super) buttons_here: bool,
     /// What the shell shows around the timeline, for the toolbar's lit buttons: the browser, the side panel's tab
     /// ("chat" or "versions", None while it is closed) and the Session View.
     pub(in crate::app) browser_open: bool,
@@ -193,6 +198,10 @@ pub(super) struct Timeline {
     pub(super) ctx_menu: Option<timeline_menu::CtxMenu>,
     /// The clip under the pointer (its fade handles show).
     pub(super) hover_clip: Option<String>,
+    /// The pointer's look over the canvas (timeline_cursor.rs).
+    pub(super) cursor: gpui::CursorStyle,
+    /// The tracks this person hid in the Tracks list, as the rows were last laid out with (the Doc keeps them).
+    pub(super) hidden_mine: std::collections::BTreeSet<String>,
     /// This person's loop (beats) and a press in the play strip (timeline_loop.rs).
     pub(super) looped: crate::looping::Loop,
     /// The loop as the app last got it: off while a launched clip plays (loop_wait).
@@ -821,7 +830,9 @@ impl Timeline {
         if self.take_edit.as_ref().is_some_and(|d| !tl.tracks.get(d.track).is_some_and(|t| t.lanes.iter().any(|l| l.clips.iter().any(|c| c.id == d.id)))) { self.take_edit = None; }
         if self.lane_sel.as_ref().is_some_and(|r| !tl.tracks.iter().any(|t| t.id == r.track && t.lanes.iter().any(|l| l.id == r.lane))) { self.lane_sel = None; }
         let autos = self.lanes.read(cx).own_counts(&tl, lanes::ops::main_node(&song));
-        let mut data = data_of(tl, session::offsets_of(&song), false, self.data.peaks.clone(), &self.takes_shown, &self.closed_groups, &autos, &crate::inserts::counts(&song));
+        if let Some(d) = &self.doc { self.hidden_mine = d.read(cx).hidden.clone(); }
+        let mine = self.hidden_mine.clone();
+        let mut data = data_of(tl, session::offsets_of(&song), false, self.data.peaks.clone(), &self.takes_shown, &self.closed_groups, &mine, &autos, &crate::inserts::counts(&song));
         data.samples = self.data.samples.clone(); // the files' samples stay: an edit doesn't change them
         data.tags = crate::offers::tags(&song);
         self.data = Arc::new(data);
@@ -1403,10 +1414,13 @@ impl Timeline {
         }
     }
     /// The same project with its rows laid out again (take lanes, own automation lanes).
-    fn relayout(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn relayout(&mut self, cx: &mut Context<Self>) {
+        if let Some(d) = &self.doc { self.hidden_mine = d.read(cx).hidden.clone(); }
         let d = &self.data;
         let autos = self.lanes.read(cx).own_counts(&d.project, self.main_node(cx).as_deref());
-        let mut data = data_of(d.project.clone(), d.offsets.clone(), d.synth, d.peaks.clone(), &self.takes_shown, &self.closed_groups, &autos, &d.fx);
+        let mine = self.hidden_mine.clone();
+        let d = &self.data;
+        let mut data = data_of(d.project.clone(), d.offsets.clone(), d.synth, d.peaks.clone(), &self.takes_shown, &self.closed_groups, &mine, &autos, &d.fx);
         data.samples = d.samples.clone();
         data.tags = d.tags.clone();
         data.heads = Mutex::new(d.heads.lock().unwrap().clone());
@@ -1447,6 +1461,8 @@ impl Timeline {
 impl Render for Timeline {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.sync_autos(cx);
+        // Tracks this person hid last time (kept per project) take no room from the first frame.
+        if self.doc.as_ref().is_some_and(|d| d.read(cx).hidden != self.hidden_mine) { self.relayout(cx); }
         self.check_follow_scroll();
         self.keep_view(cx); // per project, for the next open
         self.watch_selection(cx);
@@ -1753,6 +1769,7 @@ impl Render for Timeline {
                 if ev.keystroke.key == "space" && this.tb.nav.space.take() == Some(false) {
                     window.dispatch_action(Box::new(commands::PlayStop), cx);
                 }
+                if let Some((x, y)) = this.pointer { this.update_cursor(x, y, &ev.keystroke.modifiers, cx); } // the hand goes
             }))
             .on_key_down(cx.listener(|this, ev: &KeyDownEvent, _, cx| {
                 let k = &ev.keystroke;
@@ -1779,6 +1796,7 @@ impl Render for Timeline {
                     .id("timeline-area")
                     .flex_1()
                     .relative()
+                    .cursor(self.cursor)
                     .on_hover(cx.listener(|this, over: &bool, _, cx| if !*over { this.pointer = None; crate::info::canvas(cx, ""); crate::info::pointer(cx, ""); }))
                     // Audio files from the Finder: onto the track under the drop, or new tracks (timeline_import.rs).
                     // A card from the device chain or a plug-in from the browser onto a track header (timeline_inserts.rs).
@@ -1797,6 +1815,12 @@ impl Render for Timeline {
                         this.drop_on_arrangement(paths.paths().to_vec(), at, cx);
                         window.focus(&this.focus, cx);
                         cx.notify();
+                    }))
+                    // GPUI runs an element's later listeners first, so this one, set before the press below, runs after
+                    // it: a drag that started there shows its own cursor at once.
+                    .on_mouse_down(MouseButton::Left, cx.listener(|this, ev: &MouseDownEvent, _, cx| {
+                        let (ox, oy, _, _) = this.area.get();
+                        this.update_cursor(f32::from(ev.position.x) - ox, f32::from(ev.position.y) - oy, &ev.modifiers, cx);
                     }))
                     .on_mouse_down(
                         MouseButton::Left,
@@ -1926,6 +1950,11 @@ impl Render for Timeline {
                             cx.notify();
                         }),
                     )
+                    // Option (copy) and Space (the hand) change the cursor without a move.
+                    .on_modifiers_changed(cx.listener(|this, ev: &gpui::ModifiersChangedEvent, _, cx| {
+                        if let Some(d) = this.drag.as_mut() { d.copy = ev.modifiers.alt; } // Option copies or not, as a move would say
+                        if let Some((x, y)) = this.pointer { this.update_cursor(x, y, &ev.modifiers, cx); }
+                    }))
                     .on_mouse_down(
                         MouseButton::Right,
                         cx.listener(|this, ev: &MouseDownEvent, window, cx| {
@@ -1940,9 +1969,14 @@ impl Render for Timeline {
                         // The middle button grabs the view, as Space-drag does.
                         let (ox, oy, _, _) = this.area.get();
                         this.grab_down(f32::from(ev.position.x) - ox, f32::from(ev.position.y) - oy);
+                        this.update_cursor(f32::from(ev.position.x) - ox, f32::from(ev.position.y) - oy, &ev.modifiers, cx);
                         window.focus(&this.focus, cx);
                     }))
-                    .on_mouse_up(MouseButton::Middle, cx.listener(|this, _: &MouseUpEvent, _, _| this.grab_up()))
+                    .on_mouse_up(MouseButton::Middle, cx.listener(|this, ev: &MouseUpEvent, _, cx| {
+                        this.grab_up();
+                        let (ox, oy, _, _) = this.area.get();
+                        this.update_cursor(f32::from(ev.position.x) - ox, f32::from(ev.position.y) - oy, &ev.modifiers, cx);
+                    }))
                     .on_mouse_up_out(MouseButton::Middle, cx.listener(|this, _: &MouseUpEvent, _, _| this.grab_up()))
                     .on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, _, cx| {
                         if this.launch_drag.is_some() && ev.pressed_button == Some(MouseButton::Left) {
@@ -1990,6 +2024,7 @@ impl Render for Timeline {
                         this.tempo_hover_at(lx, ly, cx);
                         this.plan_hover_at(lx, ly, cx);
                         this.hover(lx, ly, cx);
+                        this.update_cursor(lx, ly, &ev.modifiers, cx);
                     }))
                     .on_mouse_up(MouseButton::Left, cx.listener(|this, ev: &MouseUpEvent, window, cx| {
                         this.ruler_up(cx);
@@ -2008,6 +2043,8 @@ impl Render for Timeline {
                         this.lane_call(cx, |l, e, d, lc| l.up(e, d, lc));
                         this.knob_up(window, cx);
                         this.mouse_up(cx);
+                        let (ox, oy, _, _) = this.area.get();
+                        this.update_cursor(f32::from(ev.position.x) - ox, f32::from(ev.position.y) - oy, &ev.modifiers, cx);
                         cx.notify();
                     }))
                     .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _: &MouseUpEvent, window, cx| {

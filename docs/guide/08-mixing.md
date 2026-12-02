@@ -539,7 +539,7 @@ the Audio menu: **Buffer Size** and the latency it makes, dropouts and your
 device's sample rate. Dropouts while nothing
 plays don't count.
 
-![Audio menu with dropouts and plug-ins](images/audio-menu.png)
+![The Audio menu: Engine Rate, Buffer Size and the output](images/audio-menu.png)
 
 ### Native playback (Togeda app)
 
@@ -606,12 +606,19 @@ bar. It belongs to this computer, as in Ableton Live, not to the project:
   converts.
 - Exports and Commit Track take the engine's rate; pick the file's rate in
   Export.
-- Recording from your interface, the microphone and outboard gear need
-  48 kHz for now.
+- Your interface, the microphone and outboard gear run at it too. Calibrate
+  once for each rate you use: Togeda keeps the round trip per rate.
 
 The Audio menu shows the latency it makes, the output device, and the
 dropouts the app heard while playing: the computer running out of time,
 plug-ins coming back late, and long files not read in time.
+
+**Unplug without losing your place.** If your interface or headphones go
+away while Togeda plays, playback waits right where it was, and the project
+and any take you're recording are kept. Togeda moves on to the Mac's output
+as soon as there is one and says what it plays through ("Now playing
+through MacBook Pro Speakers"). After the Mac sleeps, playback picks up where
+it stopped. Exports don't use the output, so they finish either way.
 
 **Low Latency on Windows.** Windows shares your output with every other app
 by default, and so does Togeda. Turn on **Low Latency (Exclusive)** in the
@@ -669,12 +676,16 @@ interface's direct monitoring.
 play strip and a line in the Audio menu that says where and why, as Ardour
 marks xruns:
 
-- **The computer was too busy to keep up**: the browser's audio output ran
-  late. Close other apps or raise **Buffer Size**.
-- **Bass: plug-ins came back late (heaviest: …)**: the Togeda app returned
-  that track's plug-ins too late, so it played without them for a moment. The
-  heaviest plug-in on the track is named.
-- **Audio memory full**: some clips stayed silent.
+- **Dropout · Bass: Omnisphere**: the plug-in behind it, named with its
+  track. Togeda notes which plug-in took longest on each track, so when a
+  track's plug-ins come back late, or the Mac runs out of time while one
+  plug-in takes half a cycle or more, you see who. Freeze it with **Commit
+  Track**, or raise **Buffer Size**.
+- **The computer was too busy to keep up**: the output ran late and no
+  plug-in was to blame. Close other apps or raise **Buffer Size**.
+- **Plug-ins came back late**: a track played without its plug-ins for a
+  moment.
+- **Audio wasn't read from disk in time**: a long file came in late.
 
 Click a line to move the playhead there and play the spot again. Dropouts
 close together count as one line. **Clear** empties the list and the marks.
@@ -692,5 +703,7 @@ like Ableton's Performance Impact. Click one to open its track in Track View.
   it off if a plug-in makes sound on its own, like noise or tape hiss.
 - **Safe mode: plug-ins off for this project** opens the project without
   loading its plug-ins. If the Togeda app closes twice in a row while loading a
-  project's plug-ins, Togeda turns this on by itself, and a bar names the
-  plug-in that was loading. Choose **Keep Off** or **Load Plug-ins**.
+  project's plug-ins, or quits unexpectedly once while loading them or
+  playing, Togeda turns this on by itself for this session, and a bar names
+  the plug-in that was loading. Choose **Keep Off** or **Load Plug-ins**.
+  **File › Reopen with Plug-ins Off** turns it on by hand.

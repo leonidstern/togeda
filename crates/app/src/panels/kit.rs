@@ -255,7 +255,7 @@ impl DevicePanel {
             .on_key_down(move |ev: &gpui::KeyDownEvent, _, cx| {
                 if let Some((n, fine)) = crate::kit::access::nudge(ev) { cx.stop_propagation(); th7.update(cx, |p, cx| p.kit_level_key(&t7, &k7, k, n, fine, cx)).ok(); }
             })
-            .size(px(KNOB_SIZE)).flex_none()
+            .size(px(KNOB_SIZE)).flex_none().cursor(gpui::CursorStyle::ResizeUpDown)
             .child(gpui::canvas(|_, _, _| (), move |b, _, window, _| knob::paint(window, b, v, kp::level_to_v(0.0) as f32, false)).size_full())
             .on_mouse_down(MouseButton::Left, move |ev: &MouseDownEvent, _, cx| {
                 cx.stop_propagation();

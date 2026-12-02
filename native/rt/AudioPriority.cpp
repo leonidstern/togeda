@@ -42,15 +42,22 @@ void qos(qos_class_t c) { pthread_set_qos_class_self_np(c, 0); }
 
 namespace audio_priority {
 
+std::atomic<void (*)()> deviceListener{nullptr};
+
+void setDeviceListener(void (*listener)()) { deviceListener.store(listener, std::memory_order_release); }
+
 void setDevice(void* workgroup, double periodSeconds) {
-    std::lock_guard<std::mutex> l(deviceMutex);
+    {
+        std::lock_guard<std::mutex> l(deviceMutex);
 #if defined(__APPLE__)
-    if (deviceWorkgroup) os_release(static_cast<os_workgroup_t>(deviceWorkgroup));
-    if (workgroup) os_retain(static_cast<os_workgroup_t>(workgroup));
+        if (deviceWorkgroup) os_release(static_cast<os_workgroup_t>(deviceWorkgroup));
+        if (workgroup) os_retain(static_cast<os_workgroup_t>(workgroup));
 #endif
-    deviceWorkgroup = workgroup;
-    devicePeriodSeconds.store(periodSeconds > 0 ? periodSeconds : 0.0, std::memory_order_relaxed);
-    deviceGen.fetch_add(1, std::memory_order_release);
+        deviceWorkgroup = workgroup;
+        devicePeriodSeconds.store(periodSeconds > 0 ? periodSeconds : 0.0, std::memory_order_relaxed);
+        deviceGen.fetch_add(1, std::memory_order_release);
+    }
+    if (auto f = deviceListener.load(std::memory_order_acquire)) f();
 }
 
 void clearDevice() { setDevice(nullptr, 0); }

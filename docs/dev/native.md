@@ -440,6 +440,11 @@ cargo build --release -p gpui-timeline --features native   # the app with the en
 crates/app/macos/bundle.sh                          # Togeda.app, with helpers and Sparkle
 ```
 
+`crates/editor_core/tests/corpus.rs` (3 s, in `cargo test`) fuzzes the editor's readers: random and damaged .mid
+files, cut and flipped .dawproject, .aaf, .togeda and WAV headers, each read within a time limit and without a panic
+(`TOGEDA_CORPUS_ROUNDS`, `TOGEDA_CORPUS_SEED` for longer runs). The engine's local tests are in
+[bridge.md](bridge.md) "Local engine tests".
+
 `cargo test` needs no Node: the TypeScript model's answers are checked in under `crates/fixtures/` (parity
 projects, golden dumps, edit, merge and undo results; [crates/fixtures/README.md](../../crates/fixtures/README.md)).
 CI runs the `editor` job when `crates/**`, `tooling/**`, `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml` or
@@ -471,9 +476,9 @@ not the Mac's NSMenus.
 
 Most checks don't need a picture (Leo 2026-12-02, after LoopUI's agent CLI). `state` prints what the window shows as
 words (`Shell::glance` in shell.rs): `view`, `sheet`, `menu`, `audio_menu`, `plugin_picker`, `detail`, `side`,
-`browser`, `playing`, `playhead`, `zoom`, `info` (the info bar's words), `tracks`, `clips`, `selected_track`,
+`browser`, `playing`, `playhead`, `zoom`, `cursor` (the pointer's look), `info` (the info bar's words), `tracks`, `clips`, `selected_track`,
 `selected_clips`, `selected_clip_names`, `range`, `insert`, `last_step`, and the song as words: `track_names`,
-`muted_tracks`, `protected_tracks`, `group_tracks`, `vca_tracks`, `mix_groups`, `sections` ("Verse@16.00", in beats), `bpm`,
+`muted_tracks`, `hidden_tracks`, `protected_tracks`, `group_tracks`, `vca_tracks`, `mix_groups`, `sections` ("Verse@16.00", in beats), `bpm`,
 `selected_clip_starts`, `selected_clip_gains`, `selected_clip_fades`, `selected_clip_muted`, `comments`, `comps` (the
 selected track's comp: "16.00-32.00 Take 3"). `frame` draws one frame the way the app does
 (views that didn't change are replayed) and keeps its cost: `frame.ms`, `frame.quads`, `frame.paths`, `frame.glyphs`,
@@ -526,7 +531,7 @@ folder, and for each picture copies it, runs the picture's setup (comments, note
 tracks…) as Anna or Ben through `EditDoc`, opens the 1440x860 window, runs its steps and crops the 2x image to the
 size of the picture already in `--out` (`--full` keeps the whole window). Each picture gets a fresh HOME, so per-person
 settings don't leak between them. The list is in src/app/guide_shots.rs: a new picture is one `shot(...)` line there.
-Pictures that need the Togeda app (sharing, plug-in hosting, the Audio menu, picture files) or a browser (listen and
+The Audio menu's picture is given an output's status (`audio_out`). Pictures that need the Togeda app (sharing, plug-in hosting, picture files) or a browser (listen and
 review pages) stay as the old tools made them.
 
 ## Flows against the old app

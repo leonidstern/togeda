@@ -395,11 +395,21 @@ json MediaStore::run(const json& msg, std::vector<uint8_t>& bytes, const fs::pat
         const std::string h = !known.empty() && !check ? known : hashFile(file);
         if (h.empty()) throw std::runtime_error("could not read the file");
         if (!known.empty() && h != known) throw std::runtime_error("the server's copy doesn't match the file");
+        const fs::path original = root_ / "originals" / h;
+        const bool had = sizeOf(original) > 0;
         if (!keep(h, file)) throw std::runtime_error("the disk didn't take the file");
         json meta = readMeta(root_, h);
         const fs::path cache = root_ / "cache" / (h + "@" + std::to_string(rate) + ".f32");
-        if (!listed(meta, "decoded", rate) || !sizeOf(root_ / "cache" / (h + ".peaks-v1")) || !sizeOf(cache))
-            meta = decodeTo(root_, h, root_ / "originals" / h, rate, name);
+        if (!listed(meta, "decoded", rate) || !sizeOf(root_ / "cache" / (h + ".peaks-v1")) || !sizeOf(cache)) {
+            try {
+                meta = decodeTo(root_, h, original, rate, name);
+            } catch (...) {
+                // A file that can't be played isn't kept: no copy of it stays in originals/ (one kept before stays).
+                std::error_code ec;
+                if (!had) fs::remove(original, ec);
+                throw;
+            }
+        }
         return {{"meta", meta}, {"persistent", true}};
     };
 

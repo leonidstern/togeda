@@ -35,6 +35,16 @@ pub(super) fn make_project(p: ProjectIn, window: &mut Window, cx: &mut App) -> E
                     }
                     DocEvent::Go { tick } => this.go_to(tick / project::PPQ, cx),
                     DocEvent::RevealTrack(id) => { this.show_track(id); cx.notify(); }
+                    DocEvent::Hidden { open } => {
+                        for id in open { this.closed_groups.remove(id); }
+                        this.relayout(cx);
+                        // Clips on a track that hid leave the selection, so Delete never takes what can't be seen.
+                        let gone: std::collections::HashSet<String> = this.data.project.tracks.iter()
+                            .filter(|t| this.hidden_mine.contains(&t.id) || t.parents.iter().any(|p| this.hidden_mine.contains(p)))
+                            .flat_map(|t| t.clips.iter().map(|c| c.id.clone())).collect();
+                        if this.sel.keep(|id| !gone.contains(id)) { this.share_sel(cx); }
+                        cx.notify();
+                    }
                     DocEvent::OpenPin(id) => this.open_pin(id, cx),
                     DocEvent::Selected(_) | DocEvent::ClipsSelected => this.sync_menus(cx),
                     DocEvent::Compose | DocEvent::BringBack(_) | DocEvent::PickPlugin { .. } | DocEvent::AddPlugin { .. } | DocEvent::TrackView => {}
@@ -66,6 +76,7 @@ pub(super) fn make_project(p: ProjectIn, window: &mut Window, cx: &mut App) -> E
             area: Rc::new(Cell::new((0.0, TOOLBAR_H, 0.0, 0.0))),
             chrome_move: Rc::default(),
             in_shell: false,
+            buttons_here: false,
             browser_open: true,
             side_open: None,
             in_session: false,
@@ -129,6 +140,8 @@ pub(super) fn make_project(p: ProjectIn, window: &mut Window, cx: &mut App) -> E
             play_from: None,
             ctx_menu: None,
             hover_clip: None,
+            cursor: gpui::CursorStyle::Arrow,
+            hidden_mine: Default::default(),
             looped: Default::default(),
             loop_sent: None,
             launch_jump: None,

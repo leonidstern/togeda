@@ -8,6 +8,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <fstream>
 #include <thread>
@@ -345,6 +346,73 @@ int main() {
         std::error_code ec;
         expect(out.error == "cancelled" && out.files.empty() && (!fs::exists(dir / "cancel", ec) || fs::is_empty(dir / "cancel", ec)),
                "Cancel stops it and leaves no half-written file (" + out.error + ")");
+    }
+
+    // ---- Before it starts: what will fail, in one line (recs 14) ----
+    {
+        ExportJob j = job(snapshot(clips, -0.3f), dir / "room");
+        setenv("DAW_EXPORT_TEST_FREE", "1000", 1);
+        const std::string why = exportPreflight(j);
+        const ExportOut out = runExport(j, [](double) {}, no);
+        unsetenv("DAW_EXPORT_TEST_FREE");
+        expect(why.find("not enough room on the disk") != std::string::npos && why.find("MB") != std::string::npos, "a full disk is said first: " + why);
+        expect(out.error == why && out.files.empty(), "and the export doesn't start");
+        expect(exportPreflight(j).empty(), "with room it's fine");
+        expect(sizeWords(340u << 20) == "340 MB" && sizeWords(uint64_t(1229) << 20) == "1.2 GB", "sizes in words");
+        j.dir = file / "under a file";  // a folder that can't be made
+        const std::string bad = exportPreflight(j);
+        expect(bad.find("can't make the folder") != std::string::npos, "a folder that takes no files is said: " + bad);
+        ExportJob k = job(fxSnap, dir / "stopped");
+        auto broken = std::make_shared<Chain>(4, kRate, toPage, false);
+        auto slot = make("Test:Bridge:Gain:1", 0.5f);
+        slot->name = "Big Verb";
+        std::snprintf(slot->why, sizeof slot->why, "%s", "it crashed");
+        slot->stopped.store(true);
+        broken->setSlots({slot});
+        k.prints = {{0, broken}};
+        const std::string stopped = exportPreflight(k);
+        expect(stopped.find("Big Verb stopped working (it crashed)") == 0, "a stopped plug-in is named: " + stopped);
+        ProcessJob p;
+        p.file = file, p.from = 0, p.to = kRate, p.chain = broken, p.out = dir / "process2" / "x.wav";
+        expect(runProcess(p, [](double) {}, no).error == stopped, "Render with Plug-in says the same");
+    }
+    // ---- A print that stops answering fails, naming the plug-in (recs 14) ----
+    {
+        class Stuck final : public Plugin {
+        public:
+            int latency() override { return 0; }
+            double tailSeconds() override { return 0; }
+            void reset() override {}
+            bool process(float*, float*, int, const BlockTime&) override {
+                std::this_thread::sleep_for(std::chrono::milliseconds(1500));
+                return true;
+            }
+            std::vector<ParamInfo> params() override { return {}; }
+            void setParam(int, float) override {}
+            bool paramValue(int, float&, std::string&) override { return false; }
+            std::vector<uint8_t> state() override { return {}; }
+            bool setState(const std::vector<uint8_t>&) override { return true; }
+            bool hasEditor() override { return false; }
+            void openEditor(const std::string&) override {}
+            void closeEditor() override {}
+        };
+        auto stuck = std::make_shared<Slot>();
+        stuck->key = stuck->pluginId = "Test:Stuck";
+        stuck->name = "Stuck Synth";
+        stuck->plugin = std::make_shared<Stuck>();
+        auto chain = std::make_shared<Chain>(5, kRate, toPage, false);
+        chain->setSlots({stuck});
+        chain->refreshLatency();
+        ExportJob j = job(fxSnap, dir / "stuck");
+        j.prints = {{0, chain}};
+        setenv("DAW_EXPORT_STALL_MS", "300", 1);
+        const auto t0 = std::chrono::steady_clock::now();
+        const ExportOut out = runExport(j, [](double) {}, no);
+        const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
+        unsetenv("DAW_EXPORT_STALL_MS");
+        expect(out.error.find("Stuck Synth stopped answering while it printed") == 0 && ms < 1000,
+               "a print with no progress fails at the limit, naming the plug-in: " + out.error + " (" + std::to_string(ms) + " ms)");
+        expect(stuck->stopped.load() && chain->takeStops(), "and it stops working, so its card offers Reload");
     }
 
     // ---- To Share's burn-in reads as the page's (web/src/arrange/timecode.ts framesToTc) ----

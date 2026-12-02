@@ -228,6 +228,50 @@ int main(int argc, char** argv) {
     expect(freshOk, "Reload: a new instance in a new helper works");
     expect(outGain->process(l.data(), r.data(), frames, t), "other helpers kept going");
 
+    // Time limits (recs 23): a plug-in that hangs while it's made, or while it's let go of, ends its helper.
+    setenv("DAW_BRIDGE_PLUGIN_START_MS", "800", 1);
+    setenv("DAW_BRIDGE_PLUGIN_STOP_MS", "800", 1);
+    setenv("DAW_BRIDGE_TEST_HANG", "create", 1);
+    {
+        std::mutex m;
+        std::condition_variable cv;
+        bool done = false;
+        std::string error;
+        std::unique_ptr<Plugin> got;
+        const auto t1 = std::chrono::steady_clock::now();
+        remote->create("Test:Bridge:Gain:1", 48000, 512, [&](std::unique_ptr<Plugin> p, std::string e) {
+            std::lock_guard<std::mutex> lock(m);
+            got = std::move(p);
+            error = e;
+            done = true;
+            cv.notify_all();
+        });
+        std::unique_lock<std::mutex> lock(m);
+        cv.wait_for(lock, std::chrono::seconds(10), [&] { return done; });
+        const double took = ms(std::chrono::steady_clock::now() - t1);
+        expect(done && !got && startTimedOut(error), "a plug-in that hangs while it starts fails in its time limit: " + error +
+                                                         " (" + std::to_string(int(took)) + " ms)");
+        expect(took < 3000, "and the window doesn't wait for it");
+    }
+    setenv("DAW_BRIDGE_TEST_HANG", "destroy", 1);
+    setPluginProcess(PluginProcess::Together);  // two instances in one helper
+    {
+        auto a = make(*remote, "Test:Bridge:Gain:1"), b = make(*remote, "Test:Bridge:Gain:1");
+        unsetenv("DAW_BRIDGE_TEST_HANG");
+        expect(a && b, "two instances in a helper that hangs when one is let go of");
+        a.reset();  // hangs in the helper; the bridge goes on at once
+        bool failed = false;
+        for (int n = 0; b && n < 400 && !failed; ++n) {
+            failed = !b->process(l.data(), r.data(), frames, t);
+            if (!failed) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        expect(failed, "its helper is ended after the time limit: the other instance stops working");
+        expect(b && std::string(b->failure()).find("stopped answering") != std::string::npos, std::string("it says why: ") + (b ? b->failure() : ""));
+    }
+    unsetenv("DAW_BRIDGE_TEST_HANG");
+    unsetenv("DAW_BRIDGE_PLUGIN_START_MS");
+    unsetenv("DAW_BRIDGE_PLUGIN_STOP_MS");
+
     crashing.reset();
     fresh.reset();
     outDelay.reset();
