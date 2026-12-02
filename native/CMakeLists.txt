@@ -423,7 +423,7 @@ if(TOGEDA_TESTS)
   endforeach()
   # Local tests (web/scripts/local-tests.sh, docs/dev/bridge.md "Local engine tests"), not in CI: stuck notes under
   # random edits while playing, edits at a 64-frame buffer, the Engine Rates, export edges, device loss and sleep.
-  foreach(t native-stuck-notes-test native-dropout-test native-rates-test)
+  foreach(t native-stuck-notes-test native-dropout-test native-rates-test native-export-edge-test)
     add_executable(${t} tests/${t}.cpp)
     target_link_libraries(${t} PRIVATE daw_bridge_core)
   endforeach()
