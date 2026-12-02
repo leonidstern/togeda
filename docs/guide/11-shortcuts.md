@@ -14,10 +14,10 @@ In the Togeda app on a Mac, Play and Stop answer at once, your keys work in
 plug-in windows too, and you can give any menu item a key of your own in
 System Settings (see [Keys that answer at once](03-togeda-app.md#keys-that-answer-at-once)).
 
-## Key sets: Pro Tools, Live or Logic
+## Key sets: Live, Pro Tools or Logic
 
 **Bring your muscle memory.** Coming from another DAW? Open the shortcut
-list (**Cmd+/**) and pick your DAW next to **Key set**. The keyboard and the
+list (**Cmd+/**) and pick your DAW next to **Key set**: **Live** to start, **Pro Tools** or **Logic**. The keyboard and the
 menus switch at once. Togeda remembers the choice on your Mac and, when you're
 signed in, in your account, so it follows you to your other Macs.
 

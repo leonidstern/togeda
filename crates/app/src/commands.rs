@@ -397,13 +397,14 @@ actions!(
 
 /// Which keys the keyboard follows (the web's `togeda.keys`; kept per person in the editor's prefs as "keys").
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
-pub enum KeySet { #[default] ProTools, Live, Logic }
+// The order is the `keys` arrays' (Pro Tools, Live, Logic); `ALL` is the picker's, Live first (Leo 2026-12-02).
+pub enum KeySet { ProTools, #[default] Live, Logic }
 
 impl KeySet {
-    pub const ALL: [KeySet; 3] = [KeySet::ProTools, KeySet::Live, KeySet::Logic];
+    pub const ALL: [KeySet; 3] = [KeySet::Live, KeySet::ProTools, KeySet::Logic];
     pub fn code(self) -> &'static str { match self { KeySet::ProTools => "pt", KeySet::Live => "live", KeySet::Logic => "logic" } }
     pub fn name(self) -> &'static str { match self { KeySet::ProTools => "Pro Tools", KeySet::Live => "Live", KeySet::Logic => "Logic" } }
-    /// A saved code; anything else (a set removed since) reads as Pro Tools.
+    /// A saved code; anything else (a set removed since) reads as Live, the default.
     pub fn from_code(c: &str) -> KeySet { KeySet::ALL.into_iter().find(|k| k.code() == c).unwrap_or_default() }
     pub fn saved() -> KeySet { crate::prefs::get("keys").and_then(|v| v.as_str().map(KeySet::from_code)).unwrap_or_default() }
     /// Remembers this person's key set on this computer.
@@ -1022,9 +1023,9 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         // The only test that reads or writes the prefs file in this crate's unit tests.
         unsafe { std::env::set_var("DAW_BRIDGE_DATA", &dir); }
-        assert_eq!(KeySet::saved(), KeySet::ProTools, "Pro Tools until a pick");
-        KeySet::Live.save();
-        assert_eq!(KeySet::saved(), KeySet::Live);
+        assert_eq!(KeySet::saved(), KeySet::Live, "Live until a pick");
+        KeySet::ProTools.save();
+        assert_eq!(KeySet::saved(), KeySet::ProTools);
         let live_keys = |set: KeySet| COMMANDS.iter().flat_map(|c| c.keys_in(set).iter().copied()).collect::<Vec<_>>();
         assert!(live_keys(KeySet::Live).contains(&"cmd-shift-e"), "Live's Export Audio");
         assert!(!live_keys(KeySet::Live).contains(&"cmd-alt-b"), "not Pro Tools' Bounce Mix");
@@ -1258,9 +1259,9 @@ mod tests {
     }
 
     #[test]
-    fn a_removed_key_set_reads_as_pro_tools() {
+    fn a_removed_key_set_reads_as_live() {
         assert_eq!(KeySet::from_code("live"), KeySet::Live);
-        assert_eq!(KeySet::from_code("cubase"), KeySet::ProTools);
+        assert_eq!(KeySet::from_code("cubase"), KeySet::Live);
     }
 }
 

@@ -154,6 +154,8 @@ follow, add one line here in the same PR.
   keeps the key. Three key sets: Pro Tools, Live, Logic. Every new key goes through `web/scripts/keys-test.mjs`
   (checks all key sets) and is added to `web/src/arrange/ui/Shortcuts.tsx` and
   `docs/guide/11-shortcuts.md` together.
+- The native app's key set picker lists Live first and Live is the default until a person picks (Leo 2026-12-02,
+  "live first, default"); the commands' key tables stay Pro Tools, Live, Logic.
 - Pro Tools key set clashes go the Pro Tools way (Leo 2026-10-29): Option+R
   is Repeat (Render with Plug-in on Option+Shift+P; other sets keep Option+R
   for Render) and Cmd+Option+F is Find Track (Crossfade on F). Stop leaves
