@@ -571,6 +571,217 @@ fn lanes_row(lab: &mut Lab, label: &str, look: usize) -> AnyElement {
         .into_any_element()
 }
 
+// ---------- Picks on the P2 roll (Leo 2026-12-02, pins on the roll: "show different pills, not rounded, also use our
+// colors", "need better shades of this with picked colors" on the velocity fill, "piano roll grid, propose options"):
+// the notes' shapes in the track palette, the velocity lane's shades and the grid, each varied on today's P2 look.
+
+/// The notes' shapes (N-a is P2's).
+#[derive(Clone, Copy, PartialEq)]
+enum Shape { Now, Solid, Edged, Shaded, Pitch, Thin }
+/// The velocity lane's shades (V-a is P2's).
+#[derive(Clone, Copy, PartialEq)]
+enum Shade { Now, Track, NoteColor, Stems, Quiet }
+/// The grid's lines and bands (G-a is P2's, as roll/paint.rs draws it).
+#[derive(Clone, Copy, PartialEq)]
+enum Lines { Now, BlackRows, BeatZebra, BarZebra, Soft, Logic }
+
+#[derive(Clone, Copy)]
+struct Pick { shape: Shape, shade: Shade, lines: Lines }
+const P2: Pick = Pick { shape: Shape::Now, shade: Shade::Now, lines: Lines::Now };
+
+/// P2's keys column width, for pages that draw over the P2 roll (the playhead options).
+pub(super) const P2_KEYS: f32 = 46.0; // ds-ok: the lab's P2 keys column, as paint_fresh draws it
+/// P2's ruler and velocity lane heights in the lab's pictures.
+pub(super) const P2_RULER: f32 = 16.0; // ds-ok: the lab roll's ruler
+pub(super) const P2_LANE: f32 = 64.0; // ds-ok: the lab roll's velocity lane
+/// The P2 roll as it is in the app now, for other option pages to draw on.
+pub(super) fn paint_p2(b: Bounds<Pixels>, window: &mut Window, cx: &mut App) { paint_pick(P2, b, window, cx); }
+
+/// A note's color in a shape: the track's, a palette color per note name, or P2's ramp.
+fn shaded(track: u32, vv: f32) -> Hsla { mix_col(track, theme::EDGE.rgb, 0.5 * (1.0 - vv)) } // ds-ok: soft notes half way to black
+/// A palette color per pitch class: the ten kept track colors, two mixed in for the last two names.
+fn pitch_col(pc: i64) -> Hsla {
+    let k = |i: usize| theme::TRACK[project::KEPT[i] as usize];
+    match pc.rem_euclid(12) {
+        0 => theme::c(k(1)), 1 => mix_col(k(1), k(7), 0.5), 2 => theme::c(k(0)), 3 => mix_col(k(0), k(2), 0.5), 4 => theme::c(k(2)), // ds-ok: pitch classes
+        5 => theme::c(k(3)), 6 => theme::c(k(8)), 7 => theme::c(k(4)), 8 => theme::c(k(9)), 9 => theme::c(k(5)), 10 => theme::c(k(6)), // ds-ok: pitch classes
+        _ => theme::c(k(7)),
+    }
+}
+
+fn paint_pick(o: Pick, b: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
+    let (ox, oy, w, h) = (f32::from(b.origin.x), f32::from(b.origin.y), f32::from(b.size.width), f32::from(b.size.height));
+    let track = theme::TRACK[project::KEPT[1] as usize]; // the Bass's
+    let keys_w = P2_KEYS;
+    let lane_h = P2_LANE;
+    let (gx, gw) = (ox + keys_w, w - keys_w);
+    let (gy, gb) = (oy + P2_RULER, oy + h - lane_h - 1.0);
+    let row = (gb - gy) / (HI - LO + 1) as f32;
+    let y_of = |p: i64| gy + (HI - p) as f32 * row;
+    let beat_w = gw / 16.0; // ds-ok: four bars of four beats
+    let x_of = |beat: f32| gx + beat * beat_w;
+    block(window, ox, oy, w, h, theme::c(theme::PAGE));
+    let faint = theme::c(theme::FILL_1); // a band a step over the page, as the arrangement's zebra
+
+    // Bands first (beats or bars every other one lighter), then rows, then the lines down the grid.
+    match o.lines {
+        Lines::BeatZebra => for k in (1..16).step_by(2) { block(window, x_of(k as f32), gy, beat_w, gb - gy, faint); }, // ds-ok: odd beats
+        Lines::BarZebra => for k in [1.0f32, 3.0] { block(window, x_of(k * 4.0), gy, beat_w * 4.0, gb - gy, faint); }, // ds-ok: odd bars
+        _ => {}
+    }
+    for p in LO..=HI {
+        let y = y_of(p);
+        let c_row = p.rem_euclid(12) == 0;
+        match o.lines {
+            Lines::Now | Lines::BeatZebra => {
+                block(window, gx, y + row - 1.0, gw, 1.0, theme::c(theme::FILL_1));
+                if c_row { block(window, gx, y + row - 1.0, gw, 1.0, theme::c(theme::FILL_2)); }
+            }
+            Lines::BlackRows | Lines::BarZebra => {
+                if black(p) { block(window, gx, y, gw, row, theme::c(theme::SUNK)); }
+                if c_row { block(window, gx, y + row - 1.0, gw, 1.0, theme::c(theme::FILL_2)); }
+            }
+            Lines::Soft => if black(p) { block(window, gx, y, gw, row, theme::ca(theme::EDGE, 0.1)); }, // ds-ok: half of sunk
+            Lines::Logic => {
+                if black(p) { block(window, gx, y, gw, row, theme::c(theme::SUNK_SOLID)); }
+                block(window, gx, y + row - 1.0, gw, 1.0, theme::ca(theme::EDGE, 0.5)); // ds-ok: Logic's dark row lines
+            }
+        }
+    }
+    for k in 0..=64 { // ds-ok: sixteenths in four bars
+        let x = (gx + k as f32 * beat_w / 4.0).round(); // ds-ok: four sixteenths a beat
+        let (bar, beat) = (k % 16 == 0, k % 4 == 0); // ds-ok: sixteenths a bar, a beat
+        let c = match o.lines {
+            Lines::Now | Lines::BlackRows => Some(if bar { theme::c(theme::FILL_4) } else if beat { theme::c(theme::FILL_2) } else { theme::c(theme::FILL_1) }),
+            Lines::BeatZebra => if bar { Some(theme::c(theme::FILL_4)) } else if beat { None } else { Some(theme::c(theme::FILL_1)) },
+            Lines::BarZebra => if bar { Some(theme::c(theme::FILL_3)) } else if beat { Some(theme::c(theme::FILL_1)) } else { None },
+            Lines::Soft => Some(if bar { theme::c(theme::FILL_3) } else if beat { theme::c(theme::FILL_1) } else { theme::ca(theme::WHITE, 0.02) }), // ds-ok: barely there
+            Lines::Logic => Some(if bar { theme::c(theme::EDGE) } else if beat { theme::c(theme::FILL_2) } else { theme::c(theme::FILL_1) }),
+        };
+        if let Some(c) = c { block(window, x, gy, 1.0, gb - gy, c); }
+    }
+
+    // Notes.
+    let note_col = |p: i64, vv: f32| match o.shape {
+        Shape::Now => heat(vv),
+        Shape::Shaded => shaded(track, vv),
+        Shape::Pitch => pitch_col(p),
+        _ => theme::c(track),
+    };
+    for &(beat, p, v) in &LINE {
+        let (x0, x1) = (x_of(beat), x_of(beat + LEN));
+        let vv = v as f32 / 127.0; // ds-ok: MIDI velocity's top
+        let y = y_of(p);
+        let nw = (x1 - x0 - 1.0).max(2.0);
+        let nb = r(x0 + 0.5, y + 1.0, nw, row - 2.0);
+        let col = note_col(p, vv);
+        let edge = |c: Hsla| Hsla { l: c.l * 0.55, ..c }; // ds-ok: a 1 px edge a little under half as light
+        match o.shape {
+            Shape::Now => window.paint_quad(fill(nb, col).corner_radii(px(theme::R2))),
+            Shape::Solid => window.paint_quad(fill(nb, col)),
+            Shape::Edged | Shape::Shaded | Shape::Pitch => window.paint_quad(quad(nb, Corners::all(px(theme::R1)), col, Edges::all(px(theme::LINE_W)), edge(col), BorderStyle::default())),
+            Shape::Thin => {
+                let th = (row * 0.4).round().max(3.0); // ds-ok: a bar 40 % of the row
+                block(window, x0 + 0.5, y + (row - th) / 2.0, nw, th, col);
+                block(window, x0 + 0.5, y + 1.0, 2.0, row - 2.0, col); // ds-ok: the start tick, 2 px
+            }
+        }
+        if o.shape != Shape::Thin && x1 - x0 > 34.0 && row >= 9.0 { // ds-ok: room for a name, as the app
+            let ink = if o.shape == Shape::Shaded && vv < 0.6 { theme::c(theme::FG) } else { theme::c(theme::PAGE) }; // ds-ok: light ink on the darker soft notes
+            crate::app::lab_text(window, cx, &name(p), x0 + 4.0, y + (row - theme::T_MICRO) / 2.0 - 2.0, theme::T_MICRO, ink); // ds-ok: text inset
+        }
+    }
+
+    // Ruler.
+    block(window, ox, oy, w, P2_RULER, theme::c(theme::FILL_1_SOLID));
+    block(window, ox, oy + P2_RULER - 1.0, w, 1.0, theme::c(theme::EDGE));
+    for bar in 0..4 { // ds-ok: four bars
+        let x = x_of(bar as f32 * 4.0).round(); // ds-ok: beats a bar
+        block(window, x, oy + P2_RULER * 0.5, 1.0, P2_RULER * 0.5, theme::c(theme::RULER_TICK));
+        crate::app::lab_text(window, cx, &format!("{}", bar + 5), x + 4.0, oy + 1.0, theme::T_XS, theme::c(theme::RULER_TEXT)); // ds-ok: bars 5-8 of the shot
+    }
+
+    // Keys: P2's soft rounded keys.
+    block(window, ox, gy, keys_w, gb - gy, theme::c(theme::PAGE));
+    for p in LO..=HI {
+        let y = y_of(p);
+        let c = if black(p) { theme::c(theme::SUNK_SOLID) } else { theme::c(theme::FILL_3_SOLID) };
+        let kw = if black(p) { keys_w * 0.6 } else { keys_w - 4.0 }; // ds-ok: P2's key widths
+        window.paint_quad(quad(r(ox + 2.0, y + 1.0, kw, row - 2.0), Corners::all(px(theme::R2)), c, Edges::default(), transparent_black(), BorderStyle::default()));
+        if !black(p) && (row >= 11.0 || p.rem_euclid(12) == 0) { crate::app::lab_text(window, cx, &name(p), ox + keys_w - 24.0, y + (row - theme::T_MICRO) / 2.0 - 2.0, theme::T_MICRO, theme::c(theme::FG_2)); } // ds-ok: every white key named when rows have room, else only C
+    }
+    block(window, ox + keys_w - 1.0, gy, 1.0, gb - gy, theme::c(theme::EDGE));
+
+    // The velocity lane.
+    let (ly, lh) = (gb + 1.0, lane_h);
+    let foot = ly + lh;
+    block(window, ox, gb, w, 1.0, theme::c(theme::EDGE));
+    block(window, gx, ly, gw, lh, theme::c(theme::SUNK));
+    crate::app::lab_text(window, cx, "Velocity", ox + 4.0, ly + 2.0, theme::T_MICRO, theme::c(theme::FG_3)); // ds-ok: text inset
+    let vy = |v: u8| ly + lh - 4.0 - (lh - 10.0) * v as f32 / 127.0; // ds-ok: P2's lane insets
+    let pts: Vec<(f32, f32, Hsla)> = LINE.iter().map(|&(beat, p, v)| (x_of(beat + LEN / 2.0), vy(v), note_col(p, v as f32 / 127.0))).collect(); // ds-ok: velocity top
+    let dot = |window: &mut Window, x: f32, y: f32, d: f32, c: Hsla| window.paint_quad(quad(r(x - d / 2.0, y - d / 2.0, d, d), Corners::all(theme::round(d)), c, Edges::default(), transparent_black(), BorderStyle::default()));
+    let area = |window: &mut Window, c: Hsla| {
+        let mut a = gpui::PathBuilder::fill();
+        a.move_to(point(px(x_of(LINE[0].0)), px(foot)));
+        for &(x, y, _) in &pts { a.line_to(point(px(x), px(y))); }
+        a.line_to(point(px(x_of(LINE[LINE.len() - 1].0 + LEN)), px(foot)));
+        a.close();
+        if let Ok(p) = a.build() { window.paint_path(p, c); }
+    };
+    let curve = |window: &mut Window, c: Hsla| {
+        let mut pb = gpui::PathBuilder::stroke(px(theme::LINE_W));
+        for (i, &(x, y, _)) in pts.iter().enumerate() { if i == 0 { pb.move_to(point(px(x), px(y))) } else { pb.line_to(point(px(x), px(y))) } }
+        if let Ok(p) = pb.build() { window.paint_path(p, c); }
+    };
+    let dot_d = 6.0; // ds-ok: P2's dots
+    match o.shade {
+        Shade::Now => {
+            area(window, with_a(heat(0.5), 0.35)); // ds-ok: P2's fill
+            for &(x, y, _) in &pts { let v = 1.0 - (y - ly - 6.0) / (lh - 10.0); dot(window, x, y, dot_d, heat(v)); } // ds-ok: back to velocity
+        }
+        Shade::Track => {
+            area(window, theme::ca(track, 0.3)); // ds-ok: a 30 % fill
+            curve(window, theme::c(track));
+            for &(x, y, _) in &pts { dot(window, x, y, dot_d, theme::c(track)); }
+        }
+        Shade::NoteColor => {
+            // Each stretch of the curve filled in its note's color, from its dot to the next one's.
+            for i in 0..pts.len() {
+                let (xa, ya, c) = pts[i];
+                let (xb, yb) = if i + 1 < pts.len() { (pts[i + 1].0, pts[i + 1].1) } else { (x_of(LINE[i].0 + LEN), ya) };
+                let xa = if i == 0 { x_of(LINE[0].0) } else { xa };
+                let mut a = gpui::PathBuilder::fill();
+                a.move_to(point(px(xa), px(foot)));
+                a.line_to(point(px(xa), px(ya)));
+                a.line_to(point(px(xb), px(yb)));
+                a.line_to(point(px(xb), px(foot)));
+                a.close();
+                if let Ok(p) = a.build() { window.paint_path(p, with_a(c, 0.5)); } // ds-ok: a 50 % fill
+            }
+            curve(window, theme::c(track));
+            for &(x, y, c) in &pts { dot(window, x, y, dot_d, c); }
+        }
+        Shade::Stems => for &(x, y, c) in &pts {
+            block(window, x.round(), y, 1.0, foot - 4.0 - y, c); // ds-ok: down to the lane's inset
+            dot(window, x, y, dot_d, c);
+        },
+        Shade::Quiet => {
+            area(window, theme::c(theme::FILL_2));
+            curve(window, theme::c(theme::FG_2));
+            for &(x, y, c) in &pts { dot(window, x, y, dot_d, c); }
+        }
+    }
+}
+
+fn pick_row(lab: &mut Lab, group: &str, label: &str, o: Pick) -> AnyElement {
+    say(lab, format!("Piano roll options · {group} · {label}"));
+    div().flex().items_center().gap(theme::sp(3.)).border_b_1().border_color(theme::c(theme::FILL_2)).py(theme::sp(1.))
+        .child(div().w(px(theme::H_TRACK * 2.5)).flex_none().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).child(label.to_string()))
+        .child(canvas(|_, _, _| (), move |b, _, window, cx| paint_pick(o, b, window, cx)).w(px(theme::H_TRACK * 15.5)).h(px(theme::H_TRACK * 3.5)).flex_none())
+        .into_any_element()
+}
+
 pub fn roll_options(lab: &mut Lab, _: &mut Window, _: &mut Context<Lab>) -> AnyElement {
     let keys = div().flex().flex_col()
         .child(row(lab, "Keys", "K1 · now: grey piano keys, only C named", NOW))
@@ -620,7 +831,32 @@ pub fn roll_options(lab: &mut Lab, _: &mut Window, _: &mut Context<Lab>) -> AnyE
         .child(lanes_row(lab, "B3 · lanes with data first with a dot, the empty ones under + (rec)", 2))
         .child(lanes_row(lab, "B4 · no bar: the name a drop-down in the lane's corner (Live)", 3))
         .child(lanes_row(lab, "B5 · two lanes stacked, names in the keys column, + lane under them", 4));
+    let shapes = div().flex().flex_col()
+        .child(pick_row(lab, "Note shapes", "N-a · now: rounded, colored by velocity cool to warm (P2)", P2))
+        .child(pick_row(lab, "Note shapes", "N-b · the track color, square corners", Pick { shape: Shape::Solid, ..P2 }))
+        .child(pick_row(lab, "Note shapes", "N-c · the track color, 1 px corners, a 1 px darker edge", Pick { shape: Shape::Edged, ..P2 }))
+        .child(pick_row(lab, "Note shapes", "N-d · N-c, darker when soft: the track color by velocity (rec)", Pick { shape: Shape::Shaded, ..P2 }))
+        .child(pick_row(lab, "Note shapes", "N-e · a palette color per note name (C, D, E…), 1 px corners and edge", Pick { shape: Shape::Pitch, ..P2 }))
+        .child(pick_row(lab, "Note shapes", "N-f · thin bars in the track color, a tick where each note starts", Pick { shape: Shape::Thin, ..P2 }));
+    let nd = Pick { shape: Shape::Shaded, ..P2 };
+    let shades = div().flex().flex_col()
+        .child(pick_row(lab, "Velocity lane shades", "V-a · now: one fill in the ramp's middle color, dots cool to warm (P2)", Pick { shade: Shade::Now, ..P2 }))
+        .child(pick_row(lab, "Velocity lane shades", "V-b · the track color: a 30 % fill, a 1 px line, dots", Pick { shade: Shade::Track, ..nd }))
+        .child(pick_row(lab, "Velocity lane shades", "V-c · each stretch filled in its note's color, the track color's line on top (rec)", Pick { shade: Shade::NoteColor, ..nd }))
+        .child(pick_row(lab, "Velocity lane shades", "V-d · stems and dots in the note's color, no fill", Pick { shade: Shade::Stems, ..nd }))
+        .child(pick_row(lab, "Velocity lane shades", "V-e · quiet: a grey fill and line, only the dots in color", Pick { shade: Shade::Quiet, ..nd }))
+        .child(pick_row(lab, "Velocity lane shades", "V-f · V-c with N-e's notes: each stretch in its note name's palette color", Pick { shape: Shape::Pitch, shade: Shade::NoteColor, ..P2 }));
+    let lines = div().flex().flex_col()
+        .child(pick_row(lab, "Grid", "G-a · now: a line under every row, sixteenth, beat and bar lines (P2)", P2))
+        .child(pick_row(lab, "Grid", "G-b · black-key rows a step darker instead of row lines", Pick { lines: Lines::BlackRows, ..P2 }))
+        .child(pick_row(lab, "Grid", "G-c · every other beat a step lighter, bars strong, sixteenths faint", Pick { lines: Lines::BeatZebra, ..P2 }))
+        .child(pick_row(lab, "Grid", "G-d · every other bar lighter (as the arrangement), black-key rows darker, no sixteenths (rec)", Pick { lines: Lines::BarZebra, ..P2 }))
+        .child(pick_row(lab, "Grid", "G-e · soft: bars faint, beats fainter, sixteenths barely, black keys a half step", Pick { lines: Lines::Soft, ..P2 }))
+        .child(pick_row(lab, "Grid", "G-f · Logic: black-key rows dark bands, dark row lines, black bar lines", Pick { lines: Lines::Logic, ..P2 }));
     div().flex().flex_col()
+        .child(section("Note shapes (on the P2 roll, in the track palette)", shapes))
+        .child(section("Velocity lane shades (under N-d notes; V-a as today)", shades))
+        .child(section("Grid (on the P2 roll)", lines))
         .child(section("Fresh looks: keys, notes and velocity designed together", fresh))
         .child(section("The lanes bar (under the P2 roll)", lanes))
         .child(section("Together: today's, then the recommended looks combined", all))

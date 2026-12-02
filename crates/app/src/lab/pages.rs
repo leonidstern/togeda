@@ -53,13 +53,15 @@ pub static PAGES: &[Page] = &[
     Page { name: "Track color options", group: Group::Timeline, covers: &[], keys: "",
         about: "Track palettes to pick from, as swatches and as clips with their waveforms. P1 is today's.", draw: super::color_opts::color_options },
     Page { name: "Piano roll options", group: Group::Timeline, covers: &[], keys: "",
-        about: "The piano roll's parts to pick from: left panel (L), keys (K), grid (G), notes (N), velocity lane (V). The first of each is today's.", draw: super::roll_opts::roll_options },
+        about: "The piano roll's parts to pick from: note shapes (N-), velocity lane shades (V-), grid (G-), left panel (L), keys (K), grid (G), notes (N), velocity lane (V). The first of each is today's.", draw: super::roll_opts::roll_options },
     Page { name: "Session View options", group: Group::Timeline, covers: &[], keys: "",
         about: "The Session View smaller and with thin lines, to pick from. S1 is today's.", draw: super::sess_opts::session_options },
     Page { name: "Canvas options", group: Group::Timeline, covers: &[], keys: "",
         about: "The arrangement's canvas (lanes, lines, grid) to pick from, behind the same clips. C1 is today's.", draw: super::canvas_opts::canvas_options },
     Page { name: "MIDI Map options", group: Group::Timeline, covers: &[], keys: "",
         about: "The MIDI menu's Map tab packed tighter, to pick from. MP1 is today's, MP6 Live's MIDI Map Mode.", draw: super::map_opts::map_options },
+    Page { name: "Playhead options", group: Group::Timeline, covers: &[], keys: "",
+        about: "Playhead designs to pick from, over the arrangement and the piano roll. PH1 is today's.", draw: super::playhead_opts::playhead_options },
 ];
 
 fn ink() -> gpui::Hsla { theme::c(theme::FG_2) }
