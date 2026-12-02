@@ -1424,17 +1424,18 @@ bars, s stops. In Plug-ins `a` finds plug-ins as you type and `/` filters
 parameters.
 
 **On npm** (Leo 2026-11-28, "github and npm for headless togeda", picks 2a
-and labit's licence): `web/scripts/headless/pack.mjs <version>` writes the
-package `@leonidstern/togeda`, command `togeda` (as labit; the bundle built with `TOGEDA_PACKAGED=1`, so its paths
-are the package's: bin/ for togeda-render, the plug-in host and
-togeda-picture, SKILL.md for `guide`),
-loro-crdt's Node build in vendor/ (no npm dependencies; Leo "ok": 26 → 8.4 MB installed), PolyForm Small Business 1.0.0 (as labit),
-Mac (Apple Silicon only, Leo "no need intel") and Linux x64 and arm64 (Leo, "linux build for ci machines
-or claude cloud"), each platform's tools in their own package @leonidstern/togeda-<platform> (darwin-arm64, linux-x64, linux-arm64; Leo "go"), optionalDependencies with os and cpu so npm installs only this computer's. About 2 MB a
-platform to download, 8.4 MB installed.
+and labit's licence): `crates/cli/npm/pack.mjs <version> --bin <platform>=<dir>` writes the
+package `@leonidstern/togeda`, command `togeda`. Since 2026-12-02 (Leo, "Both") it is the Rust build (crates/cli),
+for Linux and for Macs without the Togeda app (the app carries its own copy, see the shim above): the main package
+is only a launcher (`togeda.js`, a few lines of Node, no dependencies) that runs this computer's package
+@leonidstern/togeda-<platform> (darwin-arm64, linux-x64, linux-arm64; Leo "go"), which holds `togeda`,
+togeda-render, the plug-in host and togeda-picture on the Mac in bin/ (the command finds its tools beside
+itself); optionalDependencies with os and cpu, so npm installs only this computer's. `guide`'s text is built into
+the command. PolyForm Small Business 1.0.0 (as labit), THIRD-PARTY.md lists the Rust libraries inside. Mac (Apple
+Silicon only, Leo "no need intel") and Linux x64 and arm64 (Leo, "linux build for ci machines or claude cloud").
 `.github/workflows/cli-package.yml` (a tag `cli-vX.Y.Z`, picks 4a and 5a;
-"Run workflow" builds and tries without publishing) builds the Mac tools
-universal, signs and notarizes them, builds Linux on x64 and arm64 runners,
+"Run workflow" builds and tries without publishing) builds the command and the Mac tools
+for Apple Silicon, signs and notarizes them, builds Linux on x64 and arm64 runners,
 packs, tries the install on the Mac and three Linux runners, pushes the package to the public repo
 leonidstern/togeda-cli with a release vX.Y.Z, and publishes to npm with the
 `NPM_TOKEN` secret. This repo stays private.
