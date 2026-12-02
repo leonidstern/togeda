@@ -558,7 +558,7 @@ impl Render for SidePanel {
                             .child(Push::new("pin", "Pin…").on_click(cx.listener(|this, _, _, cx| { this.picker = !this.picker; cx.notify(); })))
                             .child(Push::new("send", "Send").tone(if ask_label.is_some() || review_ask.is_some() { Tone::Plain } else { Tone::Main }).on_click(cx.listener(|this, _, _, cx| this.send(false, cx))))
                             .when_some(ask_label, |d, l| d.child(Push::new("ask-agent", l).tone(if review_ask.is_some() { Tone::Plain } else { Tone::Main }).on_click(cx.listener(|this, _, _, cx| this.send(true, cx)))))
-                            .when_some(review_ask, |d, l| d.child(Push::new("answer-review", l).tone(Tone::Main).on_click(cx.listener(|this, _, _, cx| this.answer_review(cx)))))),
+                            .when_some(review_ask, |d, l| d.child(Push::new("answer-review", l).tone(Tone::Main).disabled(self.review_sending()).on_click(cx.listener(|this, _, _, cx| this.answer_review(cx)))))),
                 )
             })
     }

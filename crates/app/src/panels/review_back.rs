@@ -17,7 +17,11 @@ pub struct Back {
     pub live: Option<LiveOf>,
     /// The project the api knows the reviews under (found once).
     target: Option<String>,
+    /// The document's project id `target` was found for (Stop Sharing gives the document a new one).
+    target_of: Option<String>,
     busy: bool,
+    /// An answer is on its way: the box sends no second one until it lands.
+    sending: bool,
     /// An answer went out and the Chat said so (the line over the box), or why it didn't.
     pub note: Option<SharedString>,
 }
@@ -38,6 +42,12 @@ impl SidePanel {
         let Some(live) = self.back.live.as_ref().and_then(|l| l(cx)) else { return };
         if self.back.busy { return; }
         let project = match self.doc.read(cx).edit.project_id() { Some(p) if share::is_uuid(p) => p.to_string(), _ => return };
+        // Another project now (Stop Sharing made a new one): find its target again and drop the old reviews.
+        if self.back.target_of.as_deref() != Some(project.as_str()) {
+            self.back.target = None;
+            self.back.target_of = Some(project.clone());
+            self.set_reviews(vec![], cx);
+        }
         self.back.busy = true;
         let (client, site, known) = (live.client.clone(), Site::from_env(), self.back.target.clone());
         let job = live.handle.spawn(async move {
@@ -57,7 +67,9 @@ impl SidePanel {
             let got = job.await.ok().flatten();
             let _ = this.update(cx, |s, cx| {
                 s.back.busy = false;
-                if let Some((target, reviews)) = got { s.back.target = Some(target); s.set_reviews(reviews, cx); }
+                // A late answer for a project the document no longer is: left out.
+                let same = s.doc.read(cx).edit.project_id() == s.back.target_of.as_deref();
+                if let Some((target, reviews)) = got.filter(|_| same) { s.back.target = Some(target); s.set_reviews(reviews, cx); }
             });
         }).detach();
     }
@@ -72,7 +84,9 @@ impl SidePanel {
         let body = self.field.read(cx).text().trim().to_string();
         let (Some(live), Some(target)) = (self.back.live.as_ref().and_then(|l| l(cx)), self.back.target.clone()) else { return };
         let Some((_, _, (review, comment))) = self.review_answering(cx) else { return };
-        if body.is_empty() { return; }
+        if body.is_empty() || self.back.sending { return; }
+        if self.doc.read(cx).edit.project_id() != self.back.target_of.as_deref() { return; }
+        self.back.sending = true;
         let (client, site, sent_body) = (live.client.clone(), Site::from_env(), body.clone());
         let job = live.handle.spawn(async move {
             Api::new(site.api.clone(), share::credentials(&client, &site)).reply_to_review(&target, &review, &comment, &body).await.map(|_| ()).map_err(|e| e.to_string())
@@ -80,6 +94,7 @@ impl SidePanel {
         cx.spawn(async move |this, cx| {
             let sent = job.await.map_err(|e| e.to_string()).and_then(|r| r);
             let _ = this.update(cx, |s, cx| {
+                s.back.sending = false;
                 match sent {
                     Ok(()) => {
                         // Words typed while it was sending stay.
@@ -92,6 +107,9 @@ impl SidePanel {
             });
         }).detach();
     }
+
+    /// An answer is on its way (the box's Answer button waits).
+    pub(super) fn review_sending(&self) -> bool { self.back.sending }
 
     /// The reviewer the box can answer now, as `reviewback::answering` says.
     pub(super) fn review_answering(&self, cx: &gpui::App) -> Option<(String, String, (String, String))> {
