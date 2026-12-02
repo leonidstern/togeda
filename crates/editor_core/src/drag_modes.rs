@@ -20,9 +20,14 @@ pub enum Mode { Move, Slip, StretchL, StretchR, /** Option on an edge two clips 
 /// Whether a clip can slip or stretch: audio with a file.
 pub fn can(c: &Clip) -> bool { c.blob.is_some() && c.notes.is_none() && !c.midi && !c.lock }
 
-/// The clip's span with its audio slid `dbeats` later (negative: earlier) under the clip. None when nothing moves.
+/// Whether a clip's contents can slide under it: audio with a file, or a MIDI clip that doesn't loop (Live's
+/// Shift+Option-drag slides notes too).
+pub fn can_slide(c: &Clip) -> bool { can(c) || (c.midi && !c.lock && c.ml.is_none()) }
+
+/// The clip's span with its audio (or notes) slid `dbeats` later (negative: earlier) under the clip. None when nothing
+/// moves.
 pub fn slip_span(song: &Song, c: &Clip, dbeats: f64) -> Option<Span> {
-    if !can(c) { return None; }
+    if !can_slide(c) { return None; }
     let dt = (dbeats * PPQ).round();
     let max = frames_of(song, c).map_or(f64::INFINITY, |f| (f - c.span.n).max(0.0));
     let o = (c.span.o - ticks_to_src(song, c, dt, c.span.o)).clamp(0.0, max);
@@ -134,6 +139,25 @@ mod tests {
         let l1 = src_to_ticks(&s, &after, sp.n, sp.o);
         assert!((l1 - l0).abs() < 4.0, "{l1} vs {l0}");
         assert_eq!(sp.s, c.span.s);
+    }
+
+    #[test]
+    fn a_midi_clip_slides_its_notes_unless_it_loops() {
+        let (_d, d) = doc();
+        let s = d.song();
+        let mut c = audio(&s);
+        c.midi = true;
+        c.blob = None;
+        c.notes = Some(vec![]);
+        c.warp = Some(Warp { on: true, mode: "beats".into(), transpose: 0.0, formants: false });
+        c.wb = Some(120.0);
+        c.wm = vec![];
+        let sp = slip_span(&s, &c, -1.0).expect("notes slide earlier");
+        assert!(sp.o > c.span.o);
+        assert_eq!(sp.s, c.span.s);
+        assert!(stretch(&s, &c, false, c.span.s + 4.0 * PPQ).is_none(), "MIDI clips don't stretch");
+        c.ml = Some((0.0, 4.0 * PPQ));
+        assert!(slip_span(&s, &c, -1.0).is_none(), "a looping MIDI clip keeps its notes");
     }
 
     #[test]

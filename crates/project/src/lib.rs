@@ -184,7 +184,16 @@ impl Song {
                     }
                     (notes, vel, repeats)
                 }
-                None => (vec![], vec![], vec![]),
+                None => {
+                    // A looping audio clip: where each pass starts again (its offset's pass ends first).
+                    let mut repeats = vec![];
+                    if let (false, Some((a, len))) = (c.midi, c.ml.filter(|m| m.1 > 0.0)) {
+                        let o = c.span.o;
+                        let mut d = len - (o - a).rem_euclid(len);
+                        while d < c.span.n - 0.5 && repeats.len() < 4096 { repeats.push(edit::src_to_ticks(self, c, d, o) / PPQ); d += len; }
+                    }
+                    (vec![], vec![], repeats)
+                }
             };
             // Audio clips always carry their fades (0 without), so the handles are there to drag one out.
             let fades = (!c.midi && c.notes.is_none() && self.tempo.is_some()).then(|| {

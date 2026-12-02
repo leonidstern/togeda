@@ -25,7 +25,7 @@ pub fn trimmed_span(song: &Song, c: &Clip, left: bool, edge: f64) -> Option<Span
         let len = edge - c.span.s;
         if len <= 0.0 { return None; }
         let mut n = ticks_to_src(song, c, len, c.span.o);
-        if let (Some(h), false) = (&c.blob, c.midi) { // not past the sound's end
+        if let (Some(h), false, None) = (&c.blob, c.midi, c.ml) { // not past the sound's end (a looping clip goes on)
             if let Some(f) = song.files.iter().find(|f| &f.hash == h) { n = n.min((f.frames - c.span.o).max(1.0)); }
         }
         if n == c.span.n { return None; }

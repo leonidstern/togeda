@@ -378,7 +378,8 @@ plug-ins, comments and history, exactly as it was when you left it.
 - **+** at the end of the row, or **Cmd+N**, makes a new project in a new
   tab.
 - **Switch** with a click, **Control+Tab** and **Control+Shift+Tab**, or
-  **Cmd+1** to **Cmd+8** for the tab at that place. Each tab keeps its own
+  **Cmd+1** to **Cmd+8** for the tab at that place (with Live keys, Cmd+1 to
+  Cmd+5 set the grid, so tabs keep Control+Tab). Each tab keeps its own
   scroll, zoom, selected clips, selected time and insert line, asleep too.
 - **Close** with the tab's **×**, **Cmd+W** or a middle click. **Cmd+Shift+T**
   brings back the last tab you closed. Right-click a tab for Close Other

@@ -82,9 +82,15 @@ pub fn open(p: &Path) -> Result<Opened> {
 }
 
 /// Where each arrangement clip's audio starts inside its file, in beats of the project tempo.
+/// Where `offsets_of` keeps a looping audio clip's loop start.
+pub fn loop_key(id: &str) -> String { format!("{id}~loop") }
 pub fn offsets_of(song: &Song) -> HashMap<String, f64> {
     let beat_frames = song.rate * 60.0 / song.bpm;
     let mut out: HashMap<String, f64> = song.clips.iter().filter(|c| c.span.o != 0.0).map(|c| (c.id.clone(), c.span.o / beat_frames)).collect();
+    // A looping audio clip's loop start, in the same beats (draw.rs draws each pass from it).
+    for c in song.clips.iter().filter(|c| !c.midi) {
+        if let Some((a, _)) = c.ml { out.insert(loop_key(&c.id), a / beat_frames); }
+    }
     // A comp piece plays its take from where the piece starts (drawn under its own key: project::comp_key).
     for t in song.tracks.iter().filter(|t| !t.lanes.is_empty()) {
         for (c, s, _) in project::edit::Editor::comp_pieces(song, t, None) {
@@ -149,6 +155,8 @@ pub fn snapshot_input(song: &Song, tl: &Project, rate: u32, frames: &HashMap<Str
         c.gp = sc.gp.iter().map(|&(f, db)| (f * scale, db)).collect();
         c.xf = sc.xf.map(|x| x * scale);
         c.xs = sc.xs.as_deref().and_then(|x| serde_json::from_value(serde_json::Value::String(x.into())).ok());
+        // A looping audio clip (pick 28): its loop (start, length) in the file's frames, which snapshot::audio_loops plays pass by pass.
+        if !c.midi { c.ml = sc.ml.filter(|_| sc.blob.is_some()).map(|(a, b)| ((a * scale).round(), (b * scale).round())); }
         // A Time clip starts on its anchor frame while the tempo map is the one it was anchored under (Model.clipFrame).
         if let (Some(tf), Some(m)) = (&sc.tf, &song.tempo) {
             if tf.0 == sc.span.s && tf.2 == project::edit::map_hash(m) { c.frame = Some(tf.1 * scale); }

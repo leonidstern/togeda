@@ -52,6 +52,8 @@ pub enum DocEvent {
     /// A plug-in from the browser dropped on a track header: the selected track gets it at `index` of its chain, with
     /// `sound` loaded once it plays when it came from inside a plug-in's row (Library, Its Presets).
     AddPlugin { id: String, index: usize, sound: Option<editor_core::surf::Item> },
+    /// A plug-in from the browser dropped under the last track (Live): a new track gets it, MIDI for an instrument.
+    AddPluginOnNewTrack { id: String },
     /// Show in Track View (an insert's menu): the detail view shows the selected track's devices.
     TrackView,
     /// The Clip View's Warp turned on for a clip with no tempo of its own (`auto` false), or its Auto-Warp (true):
@@ -65,6 +67,10 @@ pub enum DocEvent {
 pub struct Draft {
     pub anchor: serde_json::Value, pub place: String, pub ask: bool,
 }
+
+/// What a drag carries between the Arrangement and Session View.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Carry { Arrangement(Vec<String>), Session(String) }
 
 pub struct Doc {
     /// The project being edited: its `Editor` (one undo history for the timeline and every panel), file and versions.
@@ -109,6 +115,8 @@ pub struct Doc {
     pub review_data: Vec<sync::api::TeamReview>,
     /// Pick a Spot (the C key): the timeline's next click or drag becomes the comment's place.
     pub pick_spot: bool,
+    /// Clips carried from one view to the other in a drag (Live: Tab while dragging), let go in the other view.
+    pub carry: Option<Carry>,
     /// Ask Agent runs, edits' places and what plays held back (agent_state.rs).
     pub agent: super::agent_state::AgentState,
     /// Who is who in the room, for Undo's "Kept a newer change by Ben".
@@ -159,7 +167,7 @@ impl Doc {
         if !editor_core::track_layout::hidden_of(edit.project_id(), &edit.path).is_empty() {
             editor_core::track_layout::keep_hidden(edit.project_id(), &edit.path, &hidden);
         }
-        Doc { edit, song, reads, review_data: vec![], pick_spot: false, user, selected_track: None, device_pick: None, selected_clips: Default::default(), track_sel: vec![], hidden, remote_edits: 0, kept_edits: BTreeSet::new(), hear_before: None, preview: None, proc_preview: None, last_step: None, range: None, insert: None, draft: None, agent: Default::default(), peers, online: Default::default(), read_only: false }
+        Doc { edit, song, reads, review_data: vec![], pick_spot: false, carry: None, user, selected_track: None, device_pick: None, selected_clips: Default::default(), track_sel: vec![], hidden, remote_edits: 0, kept_edits: BTreeSet::new(), hear_before: None, preview: None, proc_preview: None, last_step: None, range: None, insert: None, draft: None, agent: Default::default(), peers, online: Default::default(), read_only: false }
     }
     /// Opens a project folder or a .togeda.
     pub fn open(path: &Path, user: &str) -> anyhow::Result<Doc> {

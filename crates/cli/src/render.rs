@@ -66,7 +66,7 @@ pub fn snapshot_input(s: &Song) -> SnapshotInput {
             frame: c.tf.as_ref().filter(|a| a.0 == c.span.s && a.2 == hash).map(|a| a.1),
             blob: c.blob.clone(), ch: c.ch.map(|x| x as i32), gain_db: c.gain_db, fades, ct: c.ct, gp: c.gp.clone(), xf: c.xf,
             xs: c.xs.as_ref().and_then(|x| serde_json::from_value(serde_json::Value::String(x.clone())).ok().or_else(|| x.parse::<f64>().ok().map(Shape::Bend))),
-            length_ticks: None, notes: vec![], cc: vec![], cc_lanes: None, ml: None,
+            length_ticks: None, notes: vec![], cc: vec![], cc_lanes: None, ml: if midi { None } else { c.ml },
         };
         if midi {
             let (oo, len) = (c.span.o / fpt, length_ticks(s, c));

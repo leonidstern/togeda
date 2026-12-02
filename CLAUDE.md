@@ -167,6 +167,22 @@ follow, add one line here in the same PR.
   types (plugin_host/Keys.h); keys from System Settings › App Shortcuts for Togeda's menu items replace that command's
   keys (`userKeys`). Set Loop Start / Set Loop End are I / O (Live has none; picture editors' in and out).
   Windows keeps the page's keys for now.
+- Live's small details (Leo 2026-12-02, "do recs" 1-12, 16 on the Live feel page 5SAFSwRoevYZBRyoRxscfP): new projects
+  start on Live's adaptive grid (Narrowest..Widest, Medium 24 px, Option+5 swaps with the last fixed grid; grid.rs
+  `Div::Auto`), Cmd during a drag skips the grid or brings it back when Snap is off, Option copies only after 12 px
+  (`COPY_PX`), range drags snap to clip edges, markers and the playhead first. With the Live key set only: Cmd+1..5
+  grid keys (project tabs keep Control+Tab), Option+←/→ to the next clip edge (hits have no key there), Cmd+Shift+J
+  Crop, Cmd+R Rename, Shift-click takes clips in between, Cmd-click toggles one, Shift+Option slides audio or MIDI
+  (not a looping MIDI clip), Shift on an edge stretches, Option+scroll sizes the track, and a click on the loop brace
+  picks it (arrows move it, Cmd+arrows double/halve/lengthen/shorten, Cmd+Shift+L selects its time).
+- Live's small details round 2 (Leo 2026-12-02, "do recs" 21-24 and 28-31 on the same page): clips dropped below the
+  last track get new tracks (`EditDoc::move_clips_to_new_tracks`), a plug-in or card dropped on a lane goes at the end of
+  that track's chain and below the tracks makes a new track; Session View columns take plug-in and card drops; Tab
+  while a clip drag runs carries it to the other view (`Doc::carry`, `Editor::arrangement_to_slot`); Clip View zooms
+  out to the whole file with draggable S/E flags (trims), edits every selected audio clip (gain steps relative), and
+  warp markers take Live's moves (press a hit, Shift slides, Cmd free, Cmd+I). Audio clips loop (pick 28): clip key `ml`
+  [start, length] in source frames (a MIDI clip's is in ticks), Clip View's Loop; the engine gets one clip per pass
+  (`snapshot::audio_loops`), trims may pass the file's end; a warped loop with markers inside is approximate at its end.
 - Tab switches Arrangement and Session View in every key set (Leo
   2026-11-28, "tab switch to session view"); Pro Tools' Tab to Transients is
   on Option+→ (Option+Tab still goes back). A control someone tabbed to keeps

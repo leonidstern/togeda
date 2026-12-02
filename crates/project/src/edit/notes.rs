@@ -52,4 +52,15 @@ impl Editor {
         }
         if commit { self.commit(); }
     }
+    /// An audio clip's loop `[start, length]` in source frames (Live's Loop on an audio clip; None clears it): the clip
+    /// plays to the loop's end, then the loop again until its own end, so its right edge can go past the file's end.
+    pub fn set_audio_loop(&mut self, clip: &str, lp: Option<(f64, f64)>, commit: bool) {
+        let Some(m) = self.clip(clip) else { return };
+        if is_true(&m, "midi") || self.free(&[clip.to_string()]).is_empty() { return; }
+        match lp {
+            Some((a, n)) if n >= 1.0 => m.insert("ml", llist(vec![lnum(a.max(0.0).round()), lnum(n.round())])).unwrap(),
+            _ => if m.get("ml").is_some() { m.delete("ml").unwrap() },
+        }
+        if commit { self.commit(); }
+    }
 }

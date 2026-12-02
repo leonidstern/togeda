@@ -541,6 +541,28 @@ impl DevicePanel {
                 if let Err(why) = self.add_with_sound(&p, Some(*index), sound.clone(), cx) { self.doc.update(cx, |d, _| d.last_step = Some(why)); }
                 cx.notify();
             }
+            super::DocEvent::AddPluginOnNewTrack { id } => {
+                let Some(p) = self.lib.as_ref().and_then(|l| l.read(cx).plugins.iter().find(|p| &p.id == id).cloned()) else { return };
+                let inst = is_instrument(&p);
+                let key = self.doc.update(cx, |d, _| d.edit.ed.new_id());
+                let s = NewFx { key: key.clone(), plugin: p.id.clone(), name: p.name.clone(), vendor: p.vendor.clone(), format: p.format.clone(), inst };
+                let t = self.doc.update(cx, |d, cx| {
+                    let n = d.song.tracks.iter().filter(|t| t.midi == inst && t.kind == "audio").count() + 1;
+                    // Live names a new instrument's track after it.
+                    let name = if inst { p.name.clone() } else { format!("Audio {n}") };
+                    let last = d.song.tracks.iter().filter(|t| t.kind == "audio").last().map(|t| t.id.clone());
+                    let t = d.write(&format!("Add {} on New Track", p.name), cx, |e| {
+                        let t = if inst { e.add_midi_track(&name, None, last.as_deref()) } else { e.add_track(&name, None, last.as_deref()) };
+                        e.add_fx(&t, &s, true);
+                        t
+                    });
+                    d.select_track(Some(t.clone()), cx);
+                    t
+                });
+                self.sel_track = Some(t);
+                self.sel = vec![key];
+                cx.notify();
+            }
             _ => {}
         }
     }
