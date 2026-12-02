@@ -147,36 +147,6 @@ fn what_of(cmd: &str, args: &[String]) -> String {
     std::iter::once(cmd.to_string()).chain(args.iter().map(|x| if x.chars().any(char::is_whitespace) && !x.contains(['"', '\'']) { format!("\"{x}\"") } else { x.clone() })).collect::<Vec<_>>().join(" ")
 }
 
-/// The empty project, as the relay and the window make one (localProjects.ts startSong).
-fn genesis(doc: &loro::LoroDoc, name: &str) -> Result<()> {
-    use loro::{LoroValue, TreeParentId};
-    let meta = doc.get_map("meta");
-    meta.insert("schema", LoroValue::I64(1))?;
-    meta.insert("ppq", LoroValue::I64(960))?;
-    meta.insert("rate", LoroValue::I64(48000))?;
-    meta.insert("bpm", LoroValue::I64(120))?;
-    meta.insert("sig", LoroValue::from(vec![LoroValue::I64(4), LoroValue::I64(4)]))?;
-    let tree = doc.get_tree("structure");
-    let master = tree.create(TreeParentId::Root)?;
-    let m = tree.get_meta(master)?;
-    m.insert("kind", "master")?;
-    m.insert("name", "Master")?;
-    meta.insert("masterId", master.to_string())?;
-    let track = tree.create(TreeParentId::Root)?;
-    let d = tree.get_meta(track)?;
-    d.insert("kind", "audio")?;
-    d.insert("name", "Audio 1")?;
-    d.insert("color", LoroValue::I64(0))?;
-    d.insert("volumeDb", LoroValue::I64(0))?;
-    d.insert("pan", LoroValue::I64(0))?;
-    d.insert("mute", false)?;
-    doc.set_next_commit_origin("sys:genesis");
-    doc.commit();
-    meta.insert("name", name)?;
-    doc.commit();
-    Ok(())
-}
-
 fn new_project(a: &Args, agent: &str) -> Result<String> {
     use togeda_project::edit::{Editor, Env};
     let dir = resolve(a.pos.first().map_or("", |s| s));
@@ -185,7 +155,7 @@ fn new_project(a: &Args, agent: &str) -> Result<String> {
     ops_alt::new_checks(&dir, a)?;
     for sub in ["Audio Files", "Bounced Files", "Backups"] { std::fs::create_dir_all(dir.join(sub))?; }
     let doc = loro::LoroDoc::new();
-    genesis(&doc, &name)?;
+    togeda_project::edit::genesis(&doc, &name, true)?;
     let file = dir.join(format!("{}.togeda", basename(&dir)));
     let ed = Editor::new(doc, None, "agent", Env::real());
     let mut o = Open { file, dir: dir.clone(), own: dir, ed, project: uuid(), name: name.clone(), plugins: Default::default(), versions: vec![], read: None, agent: agent.into(), what: String::new(), read_only: false, comments_changed: false, parts_changed: false };

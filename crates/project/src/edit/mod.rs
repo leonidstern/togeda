@@ -52,6 +52,38 @@ use serde_json::Value;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
+/// The empty project, as the relay and the window make one (localProjects.ts startSong): Main (the code's "Master"),
+/// and with `first_track` an "Audio 1" to start on. The one place a new project's first change is written.
+pub fn genesis(doc: &LoroDoc, name: &str, first_track: bool) -> Result<()> {
+    let meta = doc.get_map("meta");
+    meta.insert("schema", LoroValue::I64(1))?;
+    meta.insert("ppq", LoroValue::I64(960))?;
+    meta.insert("rate", LoroValue::I64(48000))?;
+    meta.insert("bpm", LoroValue::I64(120))?;
+    meta.insert("sig", LoroValue::from(vec![LoroValue::I64(4), LoroValue::I64(4)]))?;
+    let tree = doc.get_tree("structure");
+    let master = tree.create(TreeParentId::Root)?;
+    let m = tree.get_meta(master)?;
+    m.insert("kind", "master")?;
+    m.insert("name", "Master")?;
+    meta.insert("masterId", master.to_string())?;
+    if first_track {
+        let track = tree.create(TreeParentId::Root)?;
+        let d = tree.get_meta(track)?;
+        d.insert("kind", "audio")?;
+        d.insert("name", "Audio 1")?;
+        d.insert("color", LoroValue::I64(0))?;
+        d.insert("volumeDb", LoroValue::I64(0))?;
+        d.insert("pan", LoroValue::I64(0))?;
+        d.insert("mute", false)?;
+    }
+    doc.set_next_commit_origin("sys:genesis");
+    doc.commit();
+    meta.insert("name", name)?;
+    doc.commit();
+    Ok(())
+}
+
 pub use clips::{ClipFields, Move, NewClip, TakePass};
 pub use time::TempoPut;
 pub use tracks::TrackFields;
@@ -229,7 +261,7 @@ pub fn lv(v: &Value) -> LoroValue {
 }
 pub fn lobj(pairs: Vec<(&str, LoroValue)>) -> LoroValue { LoroValue::Map(pairs.into_iter().map(|(k, v)| (k.to_string(), v)).collect::<Vec<_>>().into()) }
 pub fn llist(items: Vec<LoroValue>) -> LoroValue { LoroValue::List(items.into()) }
-pub fn js_round(x: f64) -> f64 { (x + 0.5).floor() }
+pub use crate::util::js_round;
 
 pub fn getv(m: &LoroMap, k: &str) -> Option<LoroValue> {
     Some(m.get(k)?.get_deep_value())
