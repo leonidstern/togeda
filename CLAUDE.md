@@ -1421,8 +1421,8 @@ follow, add one line here in the same PR.
   (editor_core export.rs `fixed_tempo`); the Mac stays awake while playing, recording or exporting (io/KeepAwake).
 - Deeper options 15, 20, 23 (Leo 2026-12-02, "do recs"): safe mode brings plug-ins back a track at a time (Load Next on
   the bar and in the Audio menu: Main, returns, then tracks; a track's Load Plug-ins on This Track; chains.rs `safe_on`);
-  the output pick is the Audio menu's Output Device (PR #597), and a Bluetooth microphone never opens on its own for the
-  interface's inputs (native io/DevicePick.h); templates (editor_core/templates.rs, `Editor::make_template_from`): File › Save as Template… into
+  the output pick is the Audio menu's Output Device (PR #597), and the microphone never opens a Bluetooth input on its own
+  (native io/DevicePick.h); templates (editor_core/templates.rs, `Editor::make_template_from`): File › Save as Template… into
   ~/Music/Togeda/Templates with plug-ins and settings, no clips unless Include Audio, New from Template ▸ with Default for
   New Projects (pref `defaultTemplate`), a fresh history and id per project; `togeda new --from` the same.
 - Opus proxies only for shared projects (Leo 2026-10-29, solo server use

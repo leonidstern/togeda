@@ -411,7 +411,8 @@ endif()
 if(TOGEDA_TESTS)
   foreach(t panel-test uploads-test app-state-test sign-in-test doc-store-test kept-store-test library-test
       native-engine-test native-export-test take-file-test native-click-test wav-test
-      native-out-test)  # the real sound output; passes with none (CI)
+      native-out-test  # the real sound output; passes with none (CI)
+      device-pick-test)  # the microphone skips Bluetooth inputs (rec 20)
     add_executable(${t} tests/${t}.cpp)
     target_link_libraries(${t} PRIVATE daw_bridge_core)
   endforeach()
