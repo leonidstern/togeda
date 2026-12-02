@@ -53,6 +53,8 @@ pub struct Frame {
     pub armed: Option<String>, pub mono: bool, pub bypass: bool,
     /// For blinking: seconds since the view opened.
     pub t: f32,
+    /// Another person on a slot (their focus or a clip they selected): their color and name.
+    pub people: HashMap<(usize, usize), (u32, String)>,
 }
 
 fn rb(r: R, ox: f32, oy: f32) -> Bounds<Pixels> { Bounds::new(point(px(r.x + ox), px(r.y + oy)), size(px(r.w), px(r.h))) }
@@ -218,13 +220,16 @@ fn paint_slot(f: &Frame, c: usize, scene: Option<usize>, r: R, ox: f32, oy: f32,
     let clip = scene.and_then(|s| f.clips.get(&(c, s)));
     let focused = scene.is_some_and(|s| f.focus == Some((Some(c), s)));
     let selected = clip.is_some_and(|k| f.selected.contains(&k.id));
-    let ring = if drop { Some(theme::c(theme::ACCENT)) } else if selected || focused { Some(theme::c(theme::ACCENT)) } else { None };
+    // Someone else on it: a ring in their color and their name, unless it's mine too.
+    let who = scene.and_then(|s| f.people.get(&(c, s))).filter(|_| !(drop || selected || focused));
+    let ring = if drop || selected || focused { Some(theme::c(theme::ACCENT)) } else { who.map(|w| theme::c(w.0)) };
     let Some(k) = clip else {
         toggle::boxed(window, bnd, theme::c(theme::PAGE), Some(ring.unwrap_or(theme::c(theme::FILL_2_SOLID))));
         if scene.is_some() {
             // The stop square of an empty slot (Live): stops what the track plays.
             toggle::boxed(window, rb(R::new(r.x + r.w / 2.0 - 4.0, r.y + r.h / 2.0 - 4.0, 8.0, 8.0), ox, oy), theme::c(theme::FILL_2_TWICE_SOLID), None);
         }
+        if let Some((color, name)) = who { name_tag(window, cx, r, ox, oy, *color, name); }
         return;
     };
     window.paint_quad(gpui::quad(bnd, gpui::Corners::all(px(theme::R2)), mix(col.color, theme::PAGE.rgb, 0.15), gpui::Edges::default(), gpui::transparent_black(), gpui::BorderStyle::Solid));
@@ -271,6 +276,16 @@ fn paint_slot(f: &Frame, c: usize, scene: Option<usize>, r: R, ox: f32, oy: f32,
     if let Some(ring) = ring {
         window.paint_quad(gpui::quad(bnd, gpui::Corners::all(px(theme::R2)), gpui::transparent_black(), gpui::Edges::all(px(theme::RING_W)), ring, gpui::BorderStyle::Solid));
     }
+    if let Some((color, name)) = who { name_tag(window, cx, r, ox, oy, *color, name); }
+}
+
+/// A person's name in their color at a slot's bottom right (the timeline's tag on a clip they selected).
+fn name_tag(window: &mut Window, cx: &mut App, r: R, ox: f32, oy: f32, color: u32, name: &str) {
+    let h = theme::T_MICRO + 6.0;
+    let w = (toggle::text_w(window, name, theme::T_MICRO, true) + 10.0).min(r.w);
+    let b = R::new(r.x + r.w - w, r.y + r.h - h, w, h);
+    window.paint_quad(gpui::quad(rb(b, ox, oy), gpui::Corners::all(px(theme::R2)), theme::c(color), gpui::Edges::default(), gpui::transparent_black(), gpui::BorderStyle::Solid));
+    toggle::text(window, cx, name, b.x + ox + 5.0, b.y + oy + 1.0, theme::T_MICRO, theme::c(ink_on(color)), TextAlign::Left, true);
 }
 
 fn value_box(window: &mut Window, cx: &mut App, b: R, ox: f32, oy: f32, text: &str, prefix: Option<&str>, color: impl theme::Tok + Copy) {

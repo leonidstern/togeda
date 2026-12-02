@@ -100,6 +100,8 @@ pub struct SessionView {
     typed: bool,
     /// Waveform summaries by sound hash, shared with the timeline (filled once the app hands the sounds over).
     peaks: Arc<Mutex<HashMap<String, project::Peaks>>>,
+    /// The others in the room (the timeline hands them over); those in Session View show on their slot.
+    people: Vec<editor_core::presence::Person>,
 }
 
 /// Columns a Session clip's waveform is drawn from (stretched to the slot's width).
@@ -150,8 +152,15 @@ impl SessionView {
             refocus: false,
             typed: false,
             peaks: Arc::default(),
+            people: vec![],
         }
     }
+    /// The others in the room changed.
+    pub fn set_people(&mut self, people: Vec<editor_core::presence::Person>, cx: &mut Context<Self>) {
+        if people != self.people { self.people = people; cx.notify(); }
+    }
+    /// What others see of me here: the focused slot and the selected Session clips.
+    pub fn here(&self) -> (Option<(String, String)>, Vec<String>) { (self.slot.clone(), self.sel.clone()) }
     /// The timeline's peaks, so audio clips show their waveforms.
     pub fn set_peaks(&mut self, peaks: Arc<Mutex<HashMap<String, project::Peaks>>>) { self.peaks = peaks; }
     pub fn focus_handle(&self) -> &FocusHandle { &self.focus }
@@ -246,6 +255,19 @@ impl SessionView {
         let play = cols.iter().enumerate().map(|(i, c)| (i, mix.launcher.state(&c.id, pos))).collect();
         let mut ids: Vec<String> = cols.iter().map(|c| c.id.clone()).collect();
         ids.push(mixer::MAIN_ID.into());
+        // Others in Session View: on the slot they focused, or on a clip they selected (web Session.tsx whoIsOn).
+        let mut people = HashMap::new();
+        for p in self.people.iter().filter(|p| p.session) {
+            let who = (project::PALETTE[p.color % project::PALETTE.len()], p.user.clone());
+            if let Some((t, sc)) = &p.slot
+                && let (Some(&ci), Some(&si)) = (col_ix.get(t.as_str()), scene_ix.get(sc.as_str()))
+            {
+                people.entry((ci, si)).or_insert(who.clone());
+            }
+            for (k, c) in &clips {
+                if p.sel.contains(&c.id) { people.entry(*k).or_insert(who.clone()); }
+            }
+        }
         let focus = self.slot.as_ref().and_then(|(t, s)| {
             let si = *scene_ix.get(s.as_str())?;
             Some((if t == "main" { None } else { Some(*col_ix.get(t.as_str())?) }, si))
@@ -261,7 +283,7 @@ impl SessionView {
             editable: self.editable(cx),
             armed: mix.armed.clone(), mono: mix.mono, bypass: mix.bypass,
             t: self.opened.elapsed().as_secs_f32(),
-            cols, scenes, clips, play,
+            cols, scenes, clips, play, people,
         }
     }
 

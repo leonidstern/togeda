@@ -1302,6 +1302,7 @@ impl Timeline {
         if let Some(f) = self.take_fade() { ov.fade = Some(f); }
         ov.hover = self.hover_clip.clone();
         ov.people = self.people_playheads();
+        ov.others = self.people_ov(cx);
         ov.agents = self.agent_cursors(cx);
         ov.proc_at = self.process_preview_at(cx);
         ov.reorder = self.reorder_line();

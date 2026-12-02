@@ -216,7 +216,7 @@ impl Shell {
             let (tl, sh) = (timeline.clone(), timeline.read(cx).shared.clone());
             let (mine, crowd) = (tl.downgrade(), tl.downgrade());
             let presence = crate::collab::Presence {
-                mine: Box::new(move |cx| mine.read_with(cx, |t, _| t.mine()).ok()),
+                mine: Box::new(move |cx| mine.read_with(cx, |t, cx| t.mine(cx)).ok()),
                 crowd: Box::new(move |cx, people| { crowd.update(cx, |t, cx| t.set_people(people, cx)).ok(); }),
             };
             crate::collab::follow(d, move |cx| tl.read(cx).live(), cx, move |_, line| *sh.status.lock().unwrap() = line, presence);
@@ -824,6 +824,9 @@ impl Shell {
                 // Its status words show in the window's status line, as the timeline's do.
                 crate::session_view::SessionEvent::Said(m) => tl.update(cx, |t, cx| { t.status(m.clone()); cx.notify(); }),
             }).detach();
+            let (weak, people) = (v.downgrade(), self.timeline.read(cx).crowd.people.clone());
+            v.update(cx, |v, cx| v.set_people(people, cx)); // others' slots and selections
+            self.timeline.update(cx, |t, _| t.crowd.session = Some(weak));
             self.session = Some(v);
         }
         let view = self.session.clone().unwrap();

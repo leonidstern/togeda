@@ -358,7 +358,7 @@ two rooms, the project's and the comments' (`share::rooms`), on the app connecti
 (a remote one re-reads the song, tells every panel and saves the file), edits from earlier sessions of the window on
 this Mac go up as the person's (`share::own_peers`, web adoptPeers), the status line says "Saved", "Saving 2
 changes…" or "Offline" with who else is here, and Put Online and Share asks the window to check again
-(`collab::recheck`). Not yet: others' playheads and selections, Follow.
+(`collab::recheck`). Others' playheads, pointers, selections and drags, and Follow: "Presence and Follow" below.
 Not here yet: voice notes and plug-in settings don't go up, and uploads run in the editor
 (not the app's upload queue). Role changes, Remove and Make New Link are the web's still.
 
@@ -414,9 +414,14 @@ here: Resolve on a reviewer's comment, pins on the timeline for them, voice note
 ## Presence and Follow
 
 `editor_core::presence` holds the rules; `collab.rs` runs them and `timeline_people.rs` shows them. The window sends the
-web's own presence fields (`area`, `play`, `view`, `sel`; `user` and `colorIdx` come from the join), in ticks. `play` goes
-about every 200 ms while playing and `null` at once on stop, `view` once it has stood 200 ms, `sel` on change; the relay
-client throttles again to 30 frames a second. Others show as avatars in their palette color in the toolbar (menu: Follow
+web's own presence fields (`area`, `play`, `view`, `sel`, `cursor` [tick, row key], `drag` {target, value: span},
+`slot`; `user` and `colorIdx` come from the join), in ticks, plus `range`, `track` and `drag.end` that old pages ignore.
+`play` goes about every 200 ms while playing and `null` at once on stop, `view` once it has stood 200 ms, the rest on
+change (asked every 40 ms); the relay client throttles again to 30 frames a second and sends nothing while alone. On the
+lanes each other person in the arrangement shows in their color: a pointer arrow with their name, a ring and name tag
+on the clips they selected (none on a clip I selected too), their selected time faint, a frame where a clip they drag
+would land; in Session View a ring and name on the slot they focused or the clip they selected. `Shooter::people` hands
+a fake peer to a shot. Others show as avatars in their palette color in the toolbar (menu: Follow
 or Stop Following, Go to Playhead) and as thin lines in their color on the lanes while they play. Follow moves the
 playhead with their play, stops and jumps and shows their view while they are stopped; the person's own Space or Stop, a
 scroll or zoom of the view, or the other person leaving ends it. The tests use `crates/sync`'s fake relay.
