@@ -169,10 +169,63 @@ std::unique_ptr<Host> makeHostFor(const std::string& format, const fs::path& dat
     return nullptr;
 }
 
+// A connection with no socket (togeda_engine_connect): what the bridge sends goes to the editor's callback.
+class LocalConnection : public Connection {
+public:
+    LocalConnection(TogedaConnFn fn, void* ctx) : fn_(fn), ctx_(ctx) {}
+    void sendText(const std::string& text) override { deliver(0, reinterpret_cast<const unsigned char*>(text.data()), text.size()); }
+    void sendBinary(std::vector<uint8_t> data) override { deliver(1, data.data(), data.size()); }
+    // The bridge ends it (a refusal): the editor hears it closed, and the bridge its close, as a socket's.
+    void close() override {
+        if (!cut()) return;
+        if (onClosed) onClosed();
+    }
+    size_t queued() const override { return 0; }
+    // Tells the editor it closed and calls it no more; false when that already happened.
+    bool cut() {
+        std::lock_guard<std::mutex> l(m_);
+        if (!fn_) return false;
+        fn_(ctx_, 2, nullptr, 0);
+        fn_ = nullptr;
+        return true;
+    }
+    // Calls it no more without telling it (the editor closed it).
+    bool drop() {
+        std::lock_guard<std::mutex> l(m_);
+        const bool was = fn_ != nullptr;
+        fn_ = nullptr;
+        return was;
+    }
+    std::function<void()> onClosed;
+
+private:
+    void deliver(int kind, const unsigned char* data, size_t len) {
+        std::lock_guard<std::mutex> l(m_);
+        if (fn_) fn_(ctx_, kind, data, len);
+    }
+    std::mutex m_;
+    TogedaConnFn fn_;
+    void* ctx_;
+};
+
+// The engine as its connections see it: the bridge while it runs, null once it stopped. A connection keeps it alive
+// past the engine.
+struct Link {
+    std::mutex m;
+    Bridge* bridge = nullptr;
+    std::vector<std::weak_ptr<LocalConnection>> conns;
+};
+
 }  // namespace
+
+struct TogedaConn {
+    std::shared_ptr<LocalConnection> c;
+    std::shared_ptr<Link> link;
+};
 
 struct TogedaEngine {
     std::shared_ptr<OwnLoop> own;  // before the bridge: destroyed after it
+    std::shared_ptr<Link> link = std::make_shared<Link>();
     std::unique_ptr<Bridge> bridge;
     TogedaEventFn event = nullptr;
     void* eventCtx = nullptr;
@@ -272,6 +325,7 @@ extern "C" TogedaEngine* togeda_engine_start(const TogedaEngineConfig* c, char* 
     }
 #endif
     if (!e->bridge->start()) return fail(e->bridge->status().error);
+    e->link->bridge = e->bridge.get();
 #ifdef __APPLE__
     // Plug-in windows above the editor, hidden behind other apps, and Togeda's keys back from them ("key").
     if (!c->own_thread) {
@@ -299,8 +353,63 @@ extern "C" void togeda_engine_set_plugin_keys(TogedaEngine* e, const char* const
     setPluginHelperKeys(keys);
 }
 
+extern "C" TogedaConn* togeda_engine_connect(TogedaEngine* e, int window, TogedaConnFn fn, void* ctx) {
+    if (!e || !fn) return nullptr;
+    auto* conn = new TogedaConn{std::make_shared<LocalConnection>(fn, ctx), e->link};
+    conn->c->origin = e->bridge ? e->bridge->appOrigin() : std::string();
+    conn->c->local = window != 0;
+    std::lock_guard<std::mutex> l(e->link->m);
+    if (!e->link->bridge) {
+        conn->c->cut();
+        return conn;
+    }
+    std::weak_ptr<Link> weak = e->link;
+    std::weak_ptr<LocalConnection> me = conn->c;
+    conn->c->onClosed = [weak, me] {
+        auto link = weak.lock();
+        auto c = me.lock();
+        if (!link || !c) return;
+        std::lock_guard<std::mutex> l(link->m);
+        if (link->bridge) link->bridge->closeLocal(c);
+    };
+    e->link->conns.erase(std::remove_if(e->link->conns.begin(), e->link->conns.end(), [](const auto& w) { return w.expired(); }),
+                         e->link->conns.end());
+    e->link->conns.push_back(conn->c);
+    e->link->bridge->openLocal(conn->c);
+    return conn;
+}
+
+extern "C" void togeda_engine_conn_send(TogedaConn* conn, int kind, const unsigned char* data, size_t len) {
+    if (!conn || (len && !data)) return;
+    std::lock_guard<std::mutex> l(conn->link->m);
+    if (!conn->link->bridge) return;
+    if (kind == 0) conn->link->bridge->localText(conn->c, std::string(reinterpret_cast<const char*>(data), len));
+    else if (kind == 1) conn->link->bridge->localBinary(conn->c, std::vector<uint8_t>(data, data + len));
+}
+
+extern "C" void togeda_engine_conn_close(TogedaConn* conn) {
+    if (!conn) return;
+    if (conn->c->drop()) {
+        std::lock_guard<std::mutex> l(conn->link->m);
+        if (conn->link->bridge) conn->link->bridge->closeLocal(conn->c);
+    }
+    delete conn;
+}
+
 extern "C" void togeda_engine_stop(TogedaEngine* e) {
     if (!e) return;
+    {
+        // Connections first: the editor hears them closed, and nothing reaches the bridge from now on.
+        std::vector<std::shared_ptr<LocalConnection>> open;
+        {
+            std::lock_guard<std::mutex> l(e->link->m);
+            e->link->bridge = nullptr;
+            for (auto& w : e->link->conns)
+                if (auto c = w.lock()) open.push_back(std::move(c));
+            e->link->conns.clear();
+        }
+        for (auto& c : open) c->cut();
+    }
 #ifdef __APPLE__
     if (!e->own) togeda_embed::unwatchPluginWindows();
 #endif

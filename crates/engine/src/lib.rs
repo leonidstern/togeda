@@ -1,8 +1,8 @@
 //! The Togeda engine (native/, C++) inside the GPUI app's own process (step 9 of the Mac shell plan, Leo
 //! 2026-12-01 "do it"). It is the same bridge the old Togeda.app runs: plug-ins in their helper processes, the
-//! native engine, media, exports, uploads, the session. The editor keeps talking to it the way it does today, over
-//! the loopback WebSocket found through app-link.json (crates/applink), so nothing there changes; direct calls for
-//! play, the playhead and meters come later (9c).
+//! native engine, media, exports, uploads, the session. The editor reaches it through direct connections
+//! ([`Engine::connect`], step 9c): the messages the loopback WebSocket carries, handed over in this process with no
+//! socket, port or pairing. The socket stays for the tests' headless hosts and an editor whose engine couldn't start.
 //!
 //! ```no_run
 //! fn main() {
@@ -26,6 +26,11 @@ mod ffi {
     pub type PostFn = Option<unsafe extern "C" fn(ctx: *mut c_void, run: unsafe extern "C" fn(*mut c_void), arg: *mut c_void)>;
     pub type EventFn = Option<unsafe extern "C" fn(ctx: *mut c_void, kind: *const c_char, text: *const c_char)>;
     #[repr(C)]
+    pub struct TogedaConn {
+        _private: [u8; 0],
+    }
+    pub type ConnFn = Option<unsafe extern "C" fn(ctx: *mut c_void, kind: c_int, data: *const u8, len: usize)>;
+    #[repr(C)]
     pub struct Config {
         pub data_dir: *const c_char,
         pub port: c_int,
@@ -48,6 +53,9 @@ mod ffi {
         pub fn togeda_engine_uploads_pending(engine: *mut TogedaEngine) -> c_int;
         pub fn togeda_engine_set_plugin_keys(engine: *mut TogedaEngine, combos: *const *const c_char, count: c_int);
         pub fn togeda_engine_stop(engine: *mut TogedaEngine);
+        pub fn togeda_engine_connect(engine: *mut TogedaEngine, window: c_int, f: ConnFn, ctx: *mut c_void) -> *mut TogedaConn;
+        pub fn togeda_engine_conn_send(conn: *mut TogedaConn, kind: c_int, data: *const u8, len: usize);
+        pub fn togeda_engine_conn_close(conn: *mut TogedaConn);
     }
 }
 
@@ -147,6 +155,52 @@ pub fn run_helper_if_asked() {
 
 type EventSink = Box<dyn Fn(Event) + Send + Sync>;
 
+/// What the engine sends on a direct connection ([`Engine::connect`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Frame {
+    Text(String),
+    Bytes(Vec<u8>),
+    /// The engine closed it, or stopped.
+    Closed,
+}
+
+type FrameSink = Box<dyn Fn(Frame) + Send + Sync>;
+
+/// A direct connection to the engine. Dropping it closes it; its callback is never called after that.
+pub struct Conn {
+    raw: *mut ffi::TogedaConn,
+    _sink: Box<FrameSink>,
+}
+
+// The C++ side locks around each send and close.
+unsafe impl Send for Conn {}
+unsafe impl Sync for Conn {}
+
+impl Conn {
+    pub fn send_text(&self, text: &str) {
+        unsafe { ffi::togeda_engine_conn_send(self.raw, 0, text.as_ptr(), text.len()) }
+    }
+    pub fn send_bytes(&self, bytes: &[u8]) {
+        unsafe { ffi::togeda_engine_conn_send(self.raw, 1, bytes.as_ptr(), bytes.len()) }
+    }
+}
+
+impl Drop for Conn {
+    fn drop(&mut self) {
+        unsafe { ffi::togeda_engine_conn_close(self.raw) }
+    }
+}
+
+unsafe extern "C" fn on_frame(ctx: *mut c_void, kind: c_int, data: *const u8, len: usize) {
+    let sink = &*(ctx as *const FrameSink);
+    let bytes = if data.is_null() || len == 0 { &[][..] } else { std::slice::from_raw_parts(data, len) };
+    sink(match kind {
+        0 => Frame::Text(String::from_utf8_lossy(bytes).into_owned()),
+        1 => Frame::Bytes(bytes.to_vec()),
+        _ => Frame::Closed,
+    })
+}
+
 /// The running engine. Dropping it stops it (on the thread that started it: the app's main thread).
 pub struct Engine {
     raw: *mut ffi::TogedaEngine,
@@ -222,6 +276,16 @@ impl Engine {
     /// The loopback port the editor's applink connects to (also in app-link.json).
     pub fn port(&self) -> u16 {
         unsafe { ffi::togeda_engine_port(self.raw) as u16 }
+    }
+
+    /// A direct connection: `window` for the editor's main one (the engine lets it in as the window at once and sends
+    /// hello, then ready), else a plain one as a socket from the window's origin would be (the media connection).
+    /// `on` gets what the engine sends, on the engine's threads: it should only hand it on.
+    pub fn connect(&self, window: bool, on: impl Fn(Frame) + Send + Sync + 'static) -> Conn {
+        let sink: Box<FrameSink> = Box::new(Box::new(on));
+        let ctx = &*sink as *const FrameSink as *mut c_void;
+        let raw = unsafe { ffi::togeda_engine_connect(self.raw, window as c_int, Some(on_frame), ctx) };
+        Conn { raw, _sink: sink }
     }
 
     /// A .togeda or .dawproject from the Finder.

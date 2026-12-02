@@ -1,7 +1,7 @@
 //! Open a project, hand it to the Togeda app, play it. No window in here (the GPUI view and the tests both use it).
 //!
 //! Open: the `project` crate's full reader (`open_song`, the whole `Song`); the timeline's own view of it is
-//! `Song::timeline()`. Connect: `app-link.json` in the app's data folder (applink), the project's sounds from its
+//! `Song::timeline()`. Connect: the engine in this process, else `app-link.json` in the app's data folder (applink), the project's sounds from its
 //! `Audio Files` folder go to the app's media store (peaks come back for drawing), the ESN1 snapshot is built by
 //! crates/snapshot and handed over with `song`, Native is switched on for the project. Play and stop are messages;
 //! the position arrives as `nativeState` about 20 times a second.
@@ -343,10 +343,10 @@ pub async fn connect(op: &Opened, data_dir: &Path, buffer: u32) -> Result<Live> 
 /// `connect`, telling `loading` how many of the project's sound files the app has read so far, of how many (the info
 /// bar's "Loading audio: 3 of 12 files").
 pub async fn connect_counting(op: &Opened, data_dir: &Path, buffer: u32, loading: &(dyn Fn(usize, usize) + Send + Sync)) -> Result<Live> {
-    let link = AppLink::wait(data_dir, Duration::from_secs(15))
+    // The engine in this process (direct calls), else a Togeda running beside the editor (its app-link.json).
+    let client = Client::open(data_dir, Duration::from_secs(15))
         .await
-        .map_err(|e| anyhow!("no app-link.json in {} ({e}); is the Togeda app running?", data_dir.display()))?;
-    let client = Client::connect(&link).await?;
+        .map_err(|e| anyhow!("no engine to connect to ({e}); is the Togeda app running?"))?;
     let media = Media::connect_via(&client).await?;
     media.set_project(&op.id);
 

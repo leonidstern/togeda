@@ -38,6 +38,9 @@ public:
     virtual size_t queued() const = 0;
     int id = 0;
     std::string origin;
+    // The editor in the engine's own process (togeda_engine.h's connections), not a socket: let in as the window
+    // without the pairing's handshake.
+    bool local = false;
 };
 
 struct ServerHandlers {

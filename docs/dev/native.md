@@ -50,7 +50,7 @@ One Cargo workspace at the root (`Cargo.toml`, one `Cargo.lock`, one `rust-toolc
 | `crates/snapshot` | `togeda-snapshot` | Writes the engine's ESN1 snapshot from a project | project, applink |
 | `crates/wire` | `togeda-wire` | The relay protocol defined once: PROTOCOL, frame types, refusal reasons, frame layout; no dependencies; also a path dependency of `services/` (its Dockerfile copies it) | none |
 | `crates/sync` | `togeda-sync` | Sync with the relay and the api | wire |
-| `crates/applink` | `togeda-applink` | Client of the engine's loopback WebSocket | none of ours |
+| `crates/applink` | `togeda-applink` | Client of the engine: direct connections in this process, or its loopback WebSocket | none of ours |
 | `crates/cli` | `togeda-cli` | The Rust `togeda` command line (binary `togeda`) | project |
 | `crates/video` | `togeda-video` | Picture decoding with AVFoundation, frame cache, a fake source for tests | none of ours |
 | `crates/engine` | `togeda-engine` | Builds `native/` with CMake and links `libtogeda_engine` | none of ours |
@@ -61,12 +61,21 @@ they come with the app's `native` feature.
 
 ## How the editor reaches the engine
 
-Today the direct calls only start, feed and stop it. `native/include/togeda_engine.h` has seven C functions:
-`togeda_engine_run_helper`, `_start`, `_port`, `_offer_file`, `_uploads_pending`, `_set_plugin_keys` and `_stop`.
-Everything else goes over the loopback WebSocket on
-`127.0.0.1:47800`. The editor finds it through `<data>/app-link.json` (`{port, origin, id, token}`, mode 0600) and
-opens it with an HMAC hello: the pairing the old window used (`crates/applink/README.md`). Direct calls for the
-hot paths are planned, not built.
+Through direct connections (step 9c of the Mac shell plan): `togeda_engine_connect` in
+`native/include/togeda_engine.h` opens one, `togeda_engine_conn_send` hands it a message and `togeda_engine_conn_close`
+ends it; what the engine sends comes back through a callback. They carry the same messages the loopback WebSocket
+carries (crates/applink `msg.rs`), so nothing above the transport changed, but there is no socket, port, pairing or
+`app-link.json` read: the editor's main connection is let in as the window when it opens. On the C++ side a
+`LocalConnection` (capi/Engine.cpp) is a `Connection` with no socket, handed to `Bridge::openLocal`, `localText`,
+`localBinary` and `closeLocal`, the same handlers the server calls. When the engine stops, every direct connection
+hears it closed and nothing reaches the bridge after that.
+
+The app registers the opener once its engine started (`app/native.rs` `opener`, `applink::conn::set_local`), and
+`Client::open` waits for it. The loopback WebSocket on `127.0.0.1:47800` stays for the tests' and tools' headless
+hosts and for an editor whose own engine couldn't start (another Togeda holds the port): then it finds that one
+through `<data>/app-link.json` (`{port, origin, id, token}`, mode 0600) and its HMAC hello (`crates/applink/README.md`).
+The other direct calls only start, feed and stop the engine: `togeda_engine_run_helper`, `_start`, `_port`,
+`_offer_file`, `_uploads_pending`, `_set_plugin_keys` and `_stop`.
 
 ## The Swift boundary
 

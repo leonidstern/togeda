@@ -234,6 +234,15 @@ public:
     // window opens it ("opens"). Main thread.
     void offerFile(const fs::path& file);
 
+    // The editor in this process (togeda_engine.h's connections): the same messages as a socket's, handed over
+    // directly. `c` is made by the caller with `origin` and `local` set; it gets its id here. Any thread; the text and
+    // the open and close go to the main thread as a socket's do, bytes are taken on the caller's thread.
+    void openLocal(const Connection::Ptr& c);
+    void localText(const Connection::Ptr& c, std::string text);
+    void localBinary(const Connection::Ptr& c, std::vector<uint8_t> data);
+    void closeLocal(const Connection::Ptr& c);
+    const std::string& appOrigin() const { return options_.appOrigin; }
+
 private:
     struct TrackState;
     struct Session;
@@ -285,6 +294,8 @@ private:
     std::atomic<bool> scanCancel_{false};
     uint64_t scanGen_ = 0;  // main thread: a scan's results count only while its number is current
     std::unique_ptr<Server> server_;
+    ServerHandlers handlers_;  // the server's, kept for the local connections
+    std::atomic<int> nextLocalId_{1 << 30};  // apart from the server's ids
     std::string error_;
     std::string code_;
     // The code before the current one when it ran out: still accepted for a
