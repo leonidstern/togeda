@@ -68,8 +68,10 @@ pub fn picture_of(song: &Song) -> Result<Pic, String> {
     if v.get("code").is_some_and(|c| !c.is_null()) {
         return Err("To Share is made from a video file; an animated page or cut list picture isn't one.".into());
     }
+    // Only a file name: the picture is always in the project folder's Picture, whatever the project says.
     let name = v.get("name").and_then(Value::as_str).unwrap_or("").to_string();
     if name.is_empty() { return Err("The picture has no file name.".into()); }
+    if name.contains(['/', '\\']) || name == ".." || name == "." { return Err(format!("The picture's name {name} isn't a file name.")); }
     let num = |k: &str| v.get(k).and_then(Value::as_f64).unwrap_or(0.0);
     let (w, h) = (num("w") as u32, num("h") as u32);
     if w < 16 || h < 16 { return Err("The picture's size isn't known yet. Open the picture once.".into()); }

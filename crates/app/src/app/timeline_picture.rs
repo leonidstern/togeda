@@ -357,7 +357,8 @@ impl Timeline {
         };
         let (Some(src), Some(name)) = (src, name) else { return false };
         let Ok((url, _)) = pe::link_video(&src) else { return false };
-        if !self.fetched_links.insert(url.clone()) { return false; }
+        // Once per link and file name: two cuts from one link are two files.
+        if !self.fetched_links.insert(format!("{url}\n{name}")) { return false; }
         let Some(live) = self.live().filter(|l| l.can("songDownload")) else { return false };
         let name = name.replace(['/', '\\', ':'], "_");
         // Only on a yes: the address is the other person's, not this computer's (web main.tsx confirmLink).
@@ -457,6 +458,8 @@ impl Timeline {
     /// Stop Sharing the Picture…, after the sheet said yes: collaborators without the file stop seeing the picture.
     pub(in crate::app) fn stop_sharing_picture(&mut self, cx: &mut Context<Self>) {
         if self.needs_picture(cx).is_none() { return; }
+        // A copy still on its way up would name itself again when it's done.
+        if self.sharing_picture { return self.status("The picture's copy is still uploading: stop sharing once it's done"); }
         self.write("Stop Sharing the Picture", cx, |e| e.set_video_copy(None));
         self.status("The picture isn't shared any more; your own copy plays as before");
         cx.notify();

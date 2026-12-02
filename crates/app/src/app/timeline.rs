@@ -326,6 +326,8 @@ impl Timeline {
                 (Some(c), _) => Some((folder.join("Picture").join(&c.name), crate::picture_mount::open_cut(c, &folder))),
                 // A linked picture that isn't here yet is downloaded (below), never stood in for by another video.
                 (None, None) if linked && name.as_deref().is_some_and(|n| !folder.join("Picture").join(n).is_file()) => None,
+                // A name that isn't a plain file name never reaches outside Picture.
+                (None, None) if name.as_deref().is_some_and(|n| n.contains(['/', '\\']) || n == "..") => None,
                 (None, None) => crate::picture_mount::find_picture(&folder, name.as_deref()).map(|p| { let s = crate::picture_mount::open_source(&p); (p, s) }),
             };
             match found {
