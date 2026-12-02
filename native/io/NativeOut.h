@@ -10,7 +10,6 @@
 #include <functional>
 #include <memory>
 #include <string>
-#include <vector>
 
 namespace bridge {
 
@@ -43,18 +42,7 @@ public:
         bool canExclusive = false;  // Windows: Low Latency (Exclusive) can be asked for
         bool exclusive = false;     // running exclusive now
         std::string note;           // asked for exclusive but playing shared: why ("another app is using the output on its own")
-        std::string uid;            // the device's UID (what a pick remembers)
-        bool fallback = false;      // the picked output isn't connected: the Mac's default plays until it's back
     };
-    // The Audio menu's Output (Leo 2026-12-02, rec 20): the device with this UID while it is connected, else the
-    // Mac's default ("" follows the default). Asked before start() or while it runs. DevicePick.h decides.
-    virtual void setDevice(const std::string& uid) { (void)uid; }
-    struct Device {
-        std::string uid, name;
-        bool bluetooth = false;
-    };
-    // The outputs connected now (none where the output can't pick one).
-    virtual std::vector<Device> devices() const { return {}; }
     virtual Info info() const = 0;
     // Cycles the output ran out of time on since start (Core Audio's processor
     // overloads; the null clock's renders longer than a cycle).

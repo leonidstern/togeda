@@ -392,7 +392,7 @@ pub async fn connect_counting(op: &Opened, data_dir: &Path, buffer: u32, loading
     // The folder the file was opened from is the project's (exports, commits and sounds go there, not a copy in
     // ~/Music/Togeda).
     client.song_open_in(&op.id, &op.song.name, &op.folder).await?;
-    let (rate, out) = client.native_on_to(&op.id, Some(buffer), false, Some(crate::audio::saved_rate()), output()).await?;
+    let (rate, out) = client.native_on_at(&op.id, Some(buffer), false, Some(crate::audio::saved_rate())).await?;
     let rate = rate as u32;
     for f in frames.values_mut() { *f *= rate as f64; }  // seconds until now: the engine's frames
 
@@ -1032,24 +1032,11 @@ impl Live {
             }
         });
     }
-    /// The Audio menu's Output (a device UID, "" the Mac's default), kept for this Mac with its name; the app moves
-    /// there (or stays on the default while it isn't connected) and its answer lands in `audio`.
-    pub fn set_output(self: &Arc<Self>, uid: &str, name: &str) {
-        crate::audio::save_output(uid);
-        crate::audio::save_output_name(if uid.is_empty() { "" } else { name });
-        let (me, uid) = (self.clone(), uid.to_string());
-        self.handle.spawn(async move {
-            match me.client.native_output(&uid).await {
-                Ok(out) => { me.audio.lock().unwrap().take(&ServerMsg::NativeOut { out }); }
-                Err(e) => { me.audio.lock().unwrap().note_error(&format!("Output: {e}")); }
-            }
-        });
-    }
     /// Try Native again after an error (the Audio menu's Try Again): the output starts, or the why says what's wrong.
     pub fn try_native(self: &Arc<Self>) {
         let me = self.clone();
         self.handle.spawn(async move {
-            match me.client.native_on_to(&me.project, Some(crate::audio::saved_buffer()), false, Some(me.rate), output()).await {
+            match me.client.native_on_at(&me.project, Some(crate::audio::saved_buffer()), false, Some(me.rate)).await {
                 Ok((_, Some(out))) => { me.audio.lock().unwrap().take(&ServerMsg::NativeOut { out }); }
                 Ok(_) => {}
                 Err(e) => { me.audio.lock().unwrap().note_error(&e.to_string()); }
@@ -1259,6 +1246,3 @@ mod host_tempo_tests {
         assert_eq!(super::host_tempo(&m2, 20.0).0, 100.0);
     }
 }
-
-/// The Output this Mac keeps, for nativeOn (None: the Mac's default).
-fn output() -> Option<String> { Some(crate::audio::saved_output()).filter(|u| !u.is_empty()) }

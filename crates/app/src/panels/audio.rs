@@ -169,17 +169,6 @@ impl Render for AudioMenu {
                     v.update(cx, |m, cx| m.with_live(cx, |l| l.set_buffer(n))).ok();
                 });
                 let total = audio::output_ms(out);
-                // Output (rec 20): the device picked here plays while it's connected, the Mac's default meanwhile.
-                let (picked, picked_name) = (audio::saved_output(), audio::saved_output_name());
-                let options = audio::output_options(out, &picked, &picked_name);
-                let mut outs = Select::new("audio-output", picked.clone()).width(WIDTH - 32.);
-                for (uid, label, _) in &options { outs = outs.option(uid.clone(), label.clone()); }
-                let v = view.clone();
-                let outs = outs.on_change(move |uid: &SharedString, _, cx| {
-                    let uid = uid.to_string();
-                    let name = options.iter().find(|o| o.0 == uid).map(|o| o.1.clone()).unwrap_or_default();
-                    v.update(cx, |m, cx| m.with_live(cx, |l| l.set_output(&uid, &name))).ok();
-                });
                 // Engine Rate (Leo 2026-12-02, Ableton's way): this Mac's, not the project's. The engine starts again.
                 let running = (self.live)(cx).map(|l| l.rate).unwrap_or(audio::saved_rate());
                 let mut rates = Seg::new("audio-rate", running.to_string()).fill();
@@ -189,10 +178,6 @@ impl Render for AudioMenu {
                     cx.emit(AudioEvent::Rate(r));
                 }));
                 body = body
-                    .child(div().flex().flex_col().gap(theme::sp(1.5))
-                        .child(div().font_weight(FontWeight::MEDIUM).child("Output"))
-                        .child(outs)
-                        .children(audio::fallback_line(out, &picked_name).map(warn)))
                     .child(div().flex().flex_col().gap(theme::sp(1.5))
                         .child(div().flex().items_center().gap(theme::sp(2.))
                             .child(div().flex_1().font_weight(FontWeight::MEDIUM).child("Engine Rate"))

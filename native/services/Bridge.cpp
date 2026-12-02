@@ -1554,11 +1554,8 @@ bool Bridge::handlePlaces(const SessionPtr& sp, const std::string& t, const json
 //   nativeOff                     stops it
 //   nativeBuffer {frames}         Buffer Size (Leo 2026-11-09): answers nativeOut {out}
 //   nativeMode {exclusive}        Low Latency (Exclusive) on Windows (Leo 2026-11-10): answers nativeOut {out}
-//   nativeOutput {uid}            the Audio menu's Output (rec 20; "" the Mac's default; nativeOn takes `output` too):
-//                                 answers nativeOut {out}
-//   out: {buffer, min, max, rate, deviceMs, device, uid, fallback, devices: [{uid, name, bluetooth}], canExclusive,
-//   exclusive, note}, sent again as nativeOut when the output moves (fallback: the pick isn't connected, the
-//   default plays; note: why Low Latency was asked for but plays shared)
+//   out: {buffer, min, max, rate, deviceMs, device, canExclusive, exclusive, note}, sent again as
+//   nativeOut when another output is picked (note: why Low Latency was asked for but plays shared)
 //   nativeSong {snap (base64 ESN1), sources: [[engine source id, sha256], ...]}
 //   nativePlay {from}, nativeStop, nativeLoop {on, start, end}
 //   nativeLive {i, what, v}       a fader (0), pan (1) or send (2 + r) dragged; i -1 Main
@@ -1627,7 +1624,6 @@ bool Bridge::handleNative(const SessionPtr& sp, const std::string& t, const json
         if (mic_) mic_->setRate(rate);
         nativeOut_->setBuffer(int(std::clamp(num(msg, "buffer", NativeOut::kDefaultBuffer), 16.0, 8192.0)));
         nativeOut_->setExclusive(flag(msg, "exclusive"));
-        nativeOut_->setDevice(str(msg, "output", 512));
         std::string error;
         NativeEngine* engine = native_.get();
         // Tests: the loop gear's interface is also the output (its Out 1-2), so a take from its inputs comes back in time.
@@ -1677,10 +1673,6 @@ bool Bridge::handleNative(const SessionPtr& sp, const std::string& t, const json
         nativeOutVersion_ = nativeOut_->infoVersion();
         latencyNative();
         return send(s, {{"t", "nativeOut"}, {"out", nativeOutJson()}}), true;
-    }
-    if (t == "nativeOutput") {
-        nativeOut_->setDevice(str(msg, "uid", 512));
-        return send(s, {{"t", "nativeOut"}, {"out", nativeOutJson()}}), true;  // the move itself comes as another nativeOut
     }
     if (t == "nativeMode") {
         nativeOut_->setExclusive(flag(msg, "exclusive"));
@@ -1977,11 +1969,7 @@ void Bridge::focusNative() {
 // latency past the buffer and its name.
 json Bridge::nativeOutJson() const {
     const NativeOut::Info i = nativeOut_ ? nativeOut_->info() : NativeOut::Info{};
-    json devices = json::array();
-    if (nativeOut_)
-        for (const auto& d : nativeOut_->devices()) devices.push_back({{"uid", d.uid}, {"name", d.name}, {"bluetooth", d.bluetooth}});
     return {{"buffer", i.buffer}, {"min", i.min}, {"max", i.max}, {"rate", i.rate}, {"deviceMs", i.deviceMs}, {"device", i.device},
-            {"uid", i.uid}, {"fallback", i.fallback}, {"devices", devices},
             {"canExclusive", i.canExclusive}, {"exclusive", i.exclusive}, {"note", i.note}};
 }
 
