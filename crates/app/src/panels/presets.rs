@@ -386,6 +386,11 @@ impl DevicePanel {
                         .on_mouse_down(MouseButton::Left, move |ev: &MouseDownEvent, _, cx| {
                             cx.stop_propagation();
                             let y = f32::from(ev.position.y);
+                            if ev.modifiers.alt {
+                                // Option-click puts the macro back at 0 (web TrackView's macro knob, def 0), one step.
+                                let _ = this2.update(cx, |p, cx| p.macro_reset(&tid2, &r2, n as i64, cx));
+                                return;
+                            }
                             let _ = this2.update(cx, |p, cx| {
                                 let v0 = p.track(cx).and_then(|t| t.racks.iter().find(|x| x.id == r2).map(|x| x.macros[n].v as f32)).unwrap_or(0.0);
                                 p.presets.drag = Some(MacroDrag { track: tid2.clone(), rack: r2.clone(), n: n as i64, y0: y, v0, moved: false });
@@ -570,6 +575,16 @@ impl DevicePanel {
         let v = knob::drag(d.v0, d.y0 - f32::from(ev.position.y), ev.modifiers.shift);
         d.moved = true;
         self.presets.live = Some((d.rack.clone(), d.n, v));
+        cx.notify();
+    }
+    /// Option-click on a macro's knob: back to 0, written with what it turns, one Undo step.
+    pub(super) fn macro_reset(&mut self, track: &str, rack: &str, n: i64, cx: &mut Context<Self>) {
+        let Some(t) = self.track(cx).filter(|t| t.id == track) else { return };
+        let Some(r) = t.racks.iter().find(|r| r.id == rack) else { return };
+        if r.macros.get(n as usize).is_none_or(|m| m.v == 0.0) { return; }
+        let name = macro_name(&t, r, n as usize);
+        let (tr, rk) = (track.to_string(), rack.to_string());
+        self.doc.update(cx, |doc, cx| doc.write(&format!("Reset {name}"), cx, |e| e.set_macro_value(&tr, &rk, n, 0.0)));
         cx.notify();
     }
     /// Release: the value is written with what it turns, one Undo step.

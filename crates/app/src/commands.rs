@@ -738,7 +738,7 @@ pub fn shortcut_sections(set: KeySet) -> Vec<ShortcutSection> {
 pub fn shifted_alias(k: &str) -> Option<String> {
     const PAIRS: [(&str, &str); 21] = [(",", "<"), (".", ">"), ("/", "?"), (";", ":"), ("'", "\""), ("[", "{"), ("]", "}"), ("=", "+"), ("-", "_"),
         ("`", "~"), ("\\", "|"), ("1", "!"), ("2", "@"), ("3", "#"), ("4", "$"), ("5", "%"), ("6", "^"), ("7", "&"), ("8", "*"), ("9", "("), ("0", ")")];
-    let (mods, key) = if k == "-" { ("", "-") } else if let Some(m) = k.strip_suffix("--") { (m, "-") } else { k.rsplit_once('-').map(|(m, k)| (m, k)).unwrap_or(("", k)) };
+    let (mods, key) = if k == "-" { ("", "-") } else if let Some(m) = k.strip_suffix("--") { (m, "-") } else { k.rsplit_once('-').unwrap_or(("", k)) };
     let mut parts: Vec<&str> = mods.split('-').filter(|m| !m.is_empty()).collect();
     if let Some(i) = parts.iter().position(|m| *m == "shift") {
         let to = PAIRS.iter().find(|(a, _)| *a == key)?.1;
@@ -925,11 +925,10 @@ mod tests {
             for (name, at, keys) in COMMANDS.iter().map(|c| (c.name, c.place, c.keys_in(set))).chain(help) {
                 for k in keys {
                     assert!(gpui::Keystroke::parse(k).is_ok(), "{k} ({name})");
-                    let alias = shifted_alias(k);
-                    if let Some(a) = &alias { assert!(gpui::Keystroke::parse(a).is_ok(), "{a} ({name})"); }
+                    let alias: Option<&'static str> = shifted_alias(k).map(|a| &*Box::leak(a.into_boxed_str()));
+                    if let Some(a) = alias { assert!(gpui::Keystroke::parse(a).is_ok(), "{a} ({name})"); }
                     // A key bound for the whole editor also counts inside the timeline; so does a Shift key's typed character.
-                    for k in std::iter::once(k.to_string()).chain(alias) {
-                        let k: &'static str = Box::leak(k.into_boxed_str());
+                    for k in std::iter::once(*k).chain(alias) {
                         for place in if at == Place::Editor { vec!["Editor", "Timeline"] } else { vec!["Timeline"] } {
                             if let Some(other) = seen.insert((place, k), name) {
                                 panic!("{k} runs both {other} and {name} in {place} ({})", set.name());
@@ -1042,11 +1041,30 @@ mod tests {
         let mut text = String::new();
         let mut depth = 0;
         for ch in cell.chars() { match ch { '(' => depth += 1, ')' => depth -= 1, c if depth == 0 => text.push(c), _ => {} } }
-        let text = text.replace("**", "");
+        // Asides taken out leave "I , every key set"; "Option+G, / or …" names the / key itself.
+        let text = text.replace("**", "").replace(" ,", ",").replace(", / or ", ", SLASH or ");
+        // "Keypad 1 / 2" and "Keypad − +" are two keypad keys; "Control+Shift+↑ / ↓" two keys with the same modifiers.
+        let mut text = text.replace("Keypad − +", "Keypad − or Keypad +");
+        for d in ["1 / 2", "1 / Keypad 2"] { text = text.replace(&format!("Keypad {d}"), "Keypad 1 / Keypad 2"); }
+        for (a, b) in [("↑ / ↓", "↓"), ("← / →", "→")] {
+            if let Some(i) = text.find(a) {
+                let start = text[..i].rfind(' ').map_or(0, |j| j + 1);
+                let mods = text[start..i].to_string();
+                text = text.replacen(a, &format!("{} / {mods}{b}", &a[..a.find(' ').unwrap()]), 1);
+            }
+        }
+        // A comma or semicolon after a word separates; after a "+" or alone it is the key itself.
+        let mut pieces = vec![String::new()];
+        let chars: Vec<char> = text.chars().collect();
+        for (i, &ch) in chars.iter().enumerate() {
+            let sep = (ch == ',' || ch == ';') && chars.get(i + 1) == Some(&' ') && i > 0 && !matches!(chars[i - 1], '+' | ' ');
+            if sep { pieces.push(String::new()); } else { pieces.last_mut().unwrap().push(ch); }
+        }
         let mut out = vec![];
-        for piece in text.split([',', ';']).flat_map(|p| p.split(" / ")).flat_map(|p| p.split(" or ")) {
+        for piece in pieces.iter().flat_map(|p| p.split(" / ")).flat_map(|p| p.split(" or ")) {
             let piece = piece.trim().trim_start_matches("or ").trim();
             if piece.contains(" to ") || piece == "none" { continue; }
+            let piece = piece.replace("SLASH", "/");
             let words: Vec<&str> = piece.split_whitespace().collect();
             let mut i = 0;
             while i < words.len() {
@@ -1069,14 +1087,16 @@ mod tests {
         // Keys the timeline reads itself rather than through the table: A (automation), 1 to 9 (sections).
         const RAW: [&str; 1] = ["A"];
         // Rows the editor handles outside the table, each with why.
-        const ELSEWHERE: [&str; 6] = [
+        const ELSEWHERE: [&str; 5] = [
             "in the piano roll", // the roll's own keys (roll/mod.rs)
             "Go to Section", // 1 to 9, read by the timeline
             "Solo Safe", // Cmd-click S
-            "Import Tracks", // listed with Tracks but the File menu's
-            "Duplicate Track", // "Cmd+D on a selected track": the Duplicate command does it
-            "Next / Previous Tab", // the tab row's own keys
+            "New Project", // the Mac menu bar's own (native_menus.rs)
+            "Go to Tab", // Cmd+1 to Cmd+8, bound beside the table
         ];
+        // Bound keys the guide needn't name: the Mac's forward delete (Fn+Delete) does what Delete does, and Cmd+S only
+        // says Togeda saves by itself (PUX-2).
+        const UNLISTED: [&str; 2] = ["Forward Delete", "Cmd+S"];
         let guide = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/guide/11-shortcuts.md")).unwrap();
         let bound = |set: KeySet| -> Vec<(String, &'static str)> {
             let mut v: Vec<(String, &'static str)> = COMMANDS.iter().flat_map(|c| c.keys_in(set).iter().map(move |k| (norm(&label(k)), c.name))).collect();
@@ -1108,7 +1128,7 @@ mod tests {
         }
         // And the other way: every Pro Tools key of the table is in the guide.
         for (n, c) in bound(KeySet::ProTools) {
-            if !seen_pt.contains(&n) { wrong.push(format!("{c}: {n} is not in docs/guide/11-shortcuts.md")); }
+            if !seen_pt.contains(&n) && !UNLISTED.iter().any(|u| norm(u) == n) { wrong.push(format!("{c}: {n} is not in docs/guide/11-shortcuts.md")); }
         }
         assert!(wrong.is_empty(), "the guide and the keys disagree:\n{}", wrong.join("\n"));
     }
