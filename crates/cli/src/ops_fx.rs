@@ -309,7 +309,7 @@ pub fn in_units(v: &str) -> bool {
     !plain
 }
 
-struct Shown { id: String, name: String, v: f64, text: String, asked: Option<String> }
+struct Shown { name: String, v: f64, text: String, asked: Option<String> }
 
 /// togeda.ts `setParamShown`: a parameter set through the plug-in host so its own text comes back.
 fn set_param_shown(o: &mut Open, tid: &str, tname: &str, s: &FxSlot, want: &str, value: &str) -> Result<Option<Shown>> {
@@ -326,7 +326,7 @@ fn set_param_shown(o: &mut Open, tid: &str, tname: &str, s: &FxSlot, want: &str,
         let par = list.iter().find(|x| sv(x, "id") == want).or_else(|| list.iter().find(|x| sv(x, "name").to_lowercase() == w)).or_else(|| list.iter().find(|x| x["i"].to_string() == want)).or_else(|| list.iter().find(|x| sv(x, "name").to_lowercase().contains(&w)))
             .ok_or_else(|| anyhow!("{} has no parameter \"{want}\": togeda fx <project> {tname} show <n> lists them", s.name))?.clone();
         let pid = sv(&par, "id");
-        let mut set = |h: &mut Host, v: f64| -> Result<(f64, String)> {
+        let set = |h: &mut Host, v: f64| -> Result<(f64, String)> {
             h.ws.send(&json!({"t": "set", "track": id, "key": s.key, "id": pid, "v": v}))?;
             let r = h.ws.next(&|x| x["t"] == "param" && x["track"] == id.as_str() && x["id"] == pid.as_str(), 10_000)?;
             Ok((r["v"].as_f64().unwrap_or(f64::NAN), sv(&r, "text")))
@@ -338,7 +338,7 @@ fn set_param_shown(o: &mut Open, tid: &str, tname: &str, s: &FxSlot, want: &str,
             let goal = unit_value(value);
             let word = value.trim().to_lowercase();
             let mut tried: Vec<(f64, String, Option<f64>)> = vec![];
-            let mut at = |h: &mut Host, v: f64, tried: &mut Vec<(f64, String, Option<f64>)>| -> Result<usize> {
+            let at = |h: &mut Host, v: f64, tried: &mut Vec<(f64, String, Option<f64>)>| -> Result<usize> {
                 let r = set(h, v)?;
                 let n = unit_value(&r.1).map(|u| u.0);
                 tried.push((r.0, r.1, n));
@@ -383,7 +383,7 @@ fn set_param_shown(o: &mut Open, tid: &str, tname: &str, s: &FxSlot, want: &str,
         let ps = parse_params(&st["params"]);
         if !ps.is_empty() { o.ed.set_fx_state(tid, &s.key, &s.plugin, st["data"].as_str().unwrap_or(""), &ps); }
         h.ws.send(&json!({"t": "unchain", "track": id}))?;
-        Ok(Shown { id: pid, name: sv(&par, "name"), v: best.0, text: best.1, asked })
+        Ok(Shown { name: sv(&par, "name"), v: best.0, text: best.1, asked })
     })();
     h.close();
     r.map(Some)

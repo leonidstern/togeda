@@ -41,7 +41,7 @@ pub fn pinned_frames(o: &Open, dir: &Path, all: bool) -> Result<String> {
         bail!("comments --frames: {name} isn't in the project's folder (Picture/); togeda picture <video> --to <project> --attach puts it there");
     }
     std::fs::create_dir_all(dir)?;
-    let mut still = stills(&file)?;
+    let still = stills(&file)?;
     let lines: Vec<String> = list.iter().map(|(id, body, sp)| {
         let safe: String = id.chars().map(|c| if c.is_ascii_alphanumeric() || c == '_' || c == '-' { c } else { '_' }).collect();
         let path = dir.join(format!("comment-{safe}-{}.jpg", sp.timecode.replace([':', ';'], "-")));

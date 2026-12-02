@@ -54,7 +54,7 @@ Writes behave as in `togeda.ts`:
 - `comments --frames <dir>` (src/frames.rs, macOS): each pinned frame from AVFoundation (crates/video `AvSource`),
   scaled to at most 1280 px, the pin drawn in Rust (`togeda_video::pin`, the marks togeda-picture `--pin` draws) and
   written as a JPEG by ImageIO. `comments` also lists each pin's `spot` (frame, videoSeconds, timecode, x, y, w, h,
-  box) and names its timecode in `piece`; a cut list's `under` isn't read (`video spot` says what is under a point; `comments` doesn't list it yet). Rotated phone
+  box) and names its timecode in `piece`; on a cut list's picture the layers and shot under a pin come as `under` (as `video spot` says them). Rotated phone
   video comes out unrotated (the source ignores `preferredTransform`).
 - tests/mac_ports.rs: `split --hits` with a stand-in togeda-render (`TOGEDA_RENDER_REAL=<path>` also runs a real one),
   `comments --frames` on a movie ffmpeg makes (macOS with ffmpeg; skipped otherwise).
@@ -242,6 +242,10 @@ lines when `TOGEDA_LISTEN_OFF` is set or togeda-listen isn't there). Not ported,
 - playing a link (togeda-listen's hidden muted player) and reading an album's or playlist's track list;
 - (`taste learn` measures a decision's bars before and after it, and `taste rank <project> #clip --a … --b …` ranks takes on a MIDI
   clip: both ported; the features come from the dry bounce's ear, which needs no vibe read);
+
+- (links are played now: togeda-listen runs as a subprocess as in Node, up to 5 players, an album's or playlist's track list through `--list`, Ctrl+C stops them; it is only tried against the stand-in `parity/fake-listen.sh`, never the real Mac tool);
+- `taste learn` measuring a decision (the edit's places and the project before and after it; decisions already measured and
+  the "nothing new" answer work), and `taste rank <project> #clip --a … --b …` (takes on a MIDI clip; other `.togeda` files rank);
 - a project with a playing instrument in `listen` / `taste check` (printing needs the plug-in host: `bounce` says so).
 Tests: parity steps `listen`, `taste` and `words` use `parity/fake-render-ear.mjs` (a made-up `ear` and, with `FAKE_EAR=1`, `music`
 with an ear of 6 to 35 bars).

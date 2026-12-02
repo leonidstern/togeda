@@ -5,7 +5,6 @@
 use crate::project::{freshen, open_with, stamp, Open};
 use crate::util::SERVING;
 use anyhow::Result;
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::sync::Mutex;

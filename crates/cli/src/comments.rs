@@ -42,6 +42,15 @@ pub fn spot_of(s: &Song, a: &Value) -> Option<Spot> {
         timecode: togeda_video::timecode::frames_to_tc(tc + frame, r), x, y, w, h, boxed: w > 0.0 || h > 0.0 })
 }
 
+/// `underPin`: what a pin on a cut list's frame points at (None for a picture that isn't one).
+fn under_pin(s: &Song, video_seconds: f64, x: f64, y: f64, w: f64, h: f64) -> Option<Vec<String>> {
+    let v = s.picture.video.as_ref().filter(|v| v.is_object())?;
+    if v["code"].as_str() != Some("cut") { return None; }
+    let text = v["id"].as_str().and_then(|id| s.picture.code_text.get(id)).cloned().unwrap_or_default();
+    let list = crate::cut_list::parse_cut(&text).ok()?;
+    Some(crate::ops_video::under(&list, video_seconds, x, y, w, h))
+}
+
 struct Where { track: Option<String>, from: Option<String>, to: Option<String>, text: String }
 
 fn where_(s: &Song, a: &Value) -> Where {
@@ -173,10 +182,13 @@ pub fn list_comments(s: &Song, doc: Option<&loro::LoroDoc>, all: bool, for_name:
         let mut o = vec![("id", J::Str(r.id.clone())), ("author", J::Str(r.author.clone())), ("at", n(r.at)), ("body", J::Str(r.body.clone())),
             ("where", obj(vec![("track", w.track.map_or(J::Null, J::Str)), ("from", w.from.map_or(J::Null, J::Str)), ("to", w.to.map_or(J::Null, J::Str)), ("text", J::Str(w.text))]))];
         if let Some((piece, read)) = piece_of(s, &anchor) { o.push(("piece", J::Str(piece))); o.push(("read", J::Str(read))); }
-        // (a cut list's layers under the pin, `under`, aren't read here: cut lists aren't in the Rust CLI yet)
         if let Some(sp) = spot_of(s, &anchor) {
-            o.push(("spot", obj(vec![("frame", n(sp.frame as f64)), ("videoSeconds", n(sp.video_seconds)), ("timecode", J::Str(sp.timecode)),
-                ("x", n(sp.x)), ("y", n(sp.y)), ("w", n(sp.w)), ("h", n(sp.h)), ("box", J::Bool(sp.boxed))])));
+            // A pin on a cut list's frame (agent video pick 3): the layers and shot under it, so the agent edits that one.
+            let below = under_pin(s, sp.video_seconds, sp.x, sp.y, sp.w, sp.h);
+            let mut spot = vec![("frame", n(sp.frame as f64)), ("videoSeconds", n(sp.video_seconds)), ("timecode", J::Str(sp.timecode)),
+                ("x", n(sp.x)), ("y", n(sp.y)), ("w", n(sp.w)), ("h", n(sp.h)), ("box", J::Bool(sp.boxed))];
+            if let Some(b) = below { spot.push(("under", arr(b.into_iter().map(J::Str).collect()))); }
+            o.push(("spot", obj(spot)));
         }
         if r.heard.as_ref().and_then(|h| h.as_array()).is_some_and(|h| !h.is_empty()) { o.push(("heard", J::Str(format!("togeda diff . --comment {}", r.id)))); }
         o.push(("resolved", J::Bool(resolved)));

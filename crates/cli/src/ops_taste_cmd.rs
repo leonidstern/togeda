@@ -1,7 +1,7 @@
 #![allow(dead_code, clippy::unnecessary_sort_by, clippy::manual_map, clippy::manual_is_multiple_of, clippy::manual_memcpy, clippy::unnecessary_unwrap)]
 //! `togeda taste …` (togeda.ts `taste`, `tasteCheck`, `tasteDecide`, `learnDecisions`, `tasteRank`, `playQueue`):
 //! profiles (add, list, show, remove, check), decisions (decide, learn), what the words learned (words) and rank.
-//! Not ported: playing a link (togeda-listen is a Mac tool the Node CLI starts; the rules around it are), measuring an
+//! Not ported: measuring an
 //! edit's bars before and after (`learn`, which needs the edit's places), `rank` of takes on a MIDI clip, the vibe read.
 use crate::args::Args;
 use crate::json::*;
@@ -235,7 +235,7 @@ fn link_key(url: &str) -> String {
 }
 fn link_music_file(key: &str) -> PathBuf { taste_dir().join("links").join("music").join(format!("{}.json", &sha1_hex(key.as_bytes())[..20])) }
 fn listen_bin() -> Option<PathBuf> {
-    if let Ok(p) = std::env::var("TOGEDA_LISTEN_BIN") { if !p.is_empty() { return Some(PathBuf::from(p)); } }
+    if let Ok(p) = std::env::var("TOGEDA_LISTEN_BIN") { return if p.is_empty() { None } else { Some(PathBuf::from(p)) }; }
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     [root.join("build-bridge/togeda-listen"), root.join("build/togeda-listen")].into_iter().find(|p| p.exists())
 }
@@ -247,81 +247,279 @@ fn jstr(j: Option<&J>) -> String { match j { Some(J::Str(t)) => t.clone(), _ => 
 /// listTracks' pattern: bandcamp albums, soundcloud sets, playlists, envato music.
 fn lists_tracks(u: &str) -> bool {
     u.contains("bandcamp.com/album/") || u.contains("?list=") || u.contains("&list=") || u.contains("youtube.com/playlist")
-        || u.split("soundcloud.com/").skip(1).any(|r| { let mut it = r.split('/'); matches!((it.next(), it.next()), (Some(a), Some("sets")) if !a.is_empty()) })
-        || u.split("elements.envato.com/").nth(1).is_some_and(|r| r.contains("music"))
+        || u.split("soundcloud.com/").skip(1).any(|r| { let mut it = r.split('/'); matches!((it.next(), it.next(), it.next()), (Some(a), Some("sets"), Some(_)) if !a.is_empty()) })
+        || u.split("elements.envato.com/").skip(1).any(|r| r.split(['\n', '\r', '\u{2028}', '\u{2029}']).next().is_some_and(|l| l.contains("music")))
 }
 
 struct Pending { url: String, title: String, site: String, key: String }
 
-/// What playQueue does without a player: the kept numbers of a track played before, the day's cap, and the plain
-/// failures of silent playback being off or togeda-listen being absent. Playing one for real isn't ported.
+// ---------- the player (togeda-listen) ----------
+
+/// Runs a program to its end, killing it after `secs` (execFile's timeout); its stdout so far, else "".
+fn run_for(exe: &Path, args: &[&str], secs: u64) -> String {
+    use std::io::Read;
+    let Ok(mut child) = std::process::Command::new(exe).args(args).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null()).spawn() else { return String::new() };
+    let mut so = child.stdout.take();
+    let reader = std::thread::spawn(move || { let mut b = vec![]; if let Some(s) = so.as_mut() { let _ = s.read_to_end(&mut b); } String::from_utf8_lossy(&b).to_string() });
+    let start = std::time::Instant::now();
+    loop {
+        match child.try_wait() { Ok(Some(_)) | Err(_) => break, Ok(None) => {} }
+        if start.elapsed().as_secs() >= secs { let _ = child.kill(); let _ = child.wait(); break; }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    reader.join().unwrap_or_default()
+}
+
+/// An album's, set's or playlist's own track list, read from its page by a player that plays nothing.
+fn list_tracks(url: &str) -> Vec<(String, String)> {
+    let one = || vec![(url.to_string(), String::new())];
+    if !lists_tracks(url) { return one(); }
+    let Some(exe) = listen_bin() else { return one() };
+    let r = run_for(&exe, &[url, "--list"], 60);
+    let last = r.trim().split('\n').next_back().unwrap_or("{}").to_string();
+    let Some(j) = crate::jsonparse::parse_ordered(&last) else { return one() };
+    let t: Vec<(String, String)> = match j.get("tracks") {
+        Some(J::Arr(a)) => a.iter().map(|x| (match x.get("url") { Some(J::Str(u)) => u.clone(), _ => "undefined".into() }, match x.get("title") { Some(J::Str(u)) => u.clone(), _ => "undefined".into() })).collect(),
+        _ => vec![],
+    };
+    if t.is_empty() { one() } else { t }
+}
+
+/// A provisional reading of a track still playing: the growing file's sound (tempo, brightness, busyness).
+fn early_reading(file: &Path) -> String {
+    let Ok(bin) = crate::hits::render_bin() else { return "too little yet".into() };
+    let r = run_for(&bin, &["features", &file.to_string_lossy()], 30);
+    let Some(f) = crate::jsonparse::parse_ordered(r.trim()) else { return "too little yet".into() };
+    let (Some(J::Num(bpm)), Some(J::Num(ops))) = (f.get("bpm"), f.get("onsetsPerSecond")) else { return "too little yet".into() };
+    format!("about {} BPM, {} hits a second", js(js_round(*bpm)), crate::util::to_fixed(*ops, 1))
+}
+
+/// A page's title as the song's: Bandcamp's "▶︎ " while playing and " | Album | Artist" after it, YouTube's " - YouTube".
+fn clean_title(raw: &str) -> String {
+    let t = raw.trim_start_matches(|c: char| c.is_whitespace() || c == '\u{feff}' || matches!(c, '\u{25b6}' | '\u{fe0e}' | '\u{25ba}'));
+    let t = t.strip_suffix(" - YouTube").unwrap_or(t);
+    if t.contains(['\n', '\r', '\u{2028}', '\u{2029}']) { return t.to_string(); }
+    // /^(.+?) \| (.+?) \| (.+)$/ → "$3 - $1"
+    let seps: Vec<usize> = t.match_indices(" | ").map(|x| x.0).collect();
+    for &p1 in &seps {
+        if p1 == 0 { continue; }
+        for &p2 in &seps {
+            if p2 >= p1 + 3 + 1 && p2 + 3 < t.len() { return format!("{} - {}", &t[p2 + 3..], &t[..p1]); }
+        }
+    }
+    t.to_string()
+}
+
+const STOPPED: &str = "stopped";
+static STOP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+extern "C" fn on_sigint(_: libc::c_int) { STOP.store(true, std::sync::atomic::Ordering::SeqCst); }
+
+struct Played { title: String, music: Value, raw: J }
+
+/// One track played by a player (slot of of): the whole track, muted, at 1x; `early` gets the growing file after 30 s of it
+/// (a first reading), `live` the process id (to stop it). Err("closed") when the person closed the player.
+fn listen_to_link(url: &str, max_seconds: f64, slot: usize, of: usize, early: &dyn Fn(&Path), live: &dyn Fn(u32)) -> std::result::Result<Played, String> {
+    use std::io::{BufRead, Read};
+    if std::env::var("TOGEDA_LISTEN_OFF").is_ok_and(|v| !v.is_empty()) { return Err("silent playback is off (TOGEDA_LISTEN_OFF)".into()); }
+    let Some(exe) = listen_bin() else { return Err("listening to links needs togeda-listen (Mac): cmake --build build-bridge --target togeda-listen".into()) };
+    let dir = std::env::temp_dir().join(format!("togeda-listen-{}-{}", std::process::id(), crate::util::uuid()));
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let out = dir.join("heard.wav");
+    let res = (|| -> std::result::Result<Played, String> {
+        let (code, so) = match std::process::Command::new(&exe).args([url, "--out", &out.to_string_lossy(), "--max", &js(max_seconds), "--slot", &slot.to_string(), "--of", &of.to_string()])
+            .stdin(std::process::Stdio::null()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).spawn() {
+            Err(e) => (1, serde_json::json!({ "error": format!("the player didn't start (spawn {} {})", exe.display(), if e.kind() == std::io::ErrorKind::NotFound { "ENOENT".to_string() } else { e.to_string() }) }).to_string()),
+            Ok(mut child) => {
+                live(child.id());
+                let mut stdout = child.stdout.take().unwrap();
+                let stderr = child.stderr.take().unwrap();
+                let (out2, verbose) = (out.clone(), std::env::var("TOGEDA_LISTEN_VERBOSE").is_ok_and(|v| !v.is_empty()));
+                let (tx, rx) = std::sync::mpsc::channel::<String>();
+                let rd = std::thread::spawn(move || { for l in std::io::BufReader::new(stderr).split(b'\n').map_while(|l| l.ok()) { let l = String::from_utf8_lossy(&l).to_string(); if !l.is_empty() { let _ = tx.send(l); } } });
+                let so_t = std::thread::spawn(move || { let mut b = vec![]; let _ = stdout.read_to_end(&mut b); String::from_utf8_lossy(&b).to_string() });
+                let status = loop {
+                    while let Ok(l) = rx.try_recv() { if l.contains("togeda-listen: early") { early(&out2); } else if verbose { eprintln!("{l}"); } }
+                    match child.try_wait() { Ok(Some(st)) => break st.code().unwrap_or(1), Ok(None) => std::thread::sleep(std::time::Duration::from_millis(20)), Err(_) => break 1 }
+                };
+                let _ = rd.join();
+                while let Ok(l) = rx.try_recv() { if l.contains("togeda-listen: early") { early(&out2); } else if verbose { eprintln!("{l}"); } }
+                (status, so_t.join().unwrap_or_default())
+            }
+        };
+        let j = crate::jsonparse::parse_ordered(so.trim().split('\n').next_back().unwrap_or("{}")).unwrap_or_else(|| obj(vec![]));
+        let jerr = match j.get("error") { Some(J::Str(e)) if !e.is_empty() => Some(e.clone()), _ => None };
+        if jerr.as_deref() == Some("closed") { return Err("closed".into()); }
+        if code == 4 || code == 143 { return Err(STOPPED.into()); }
+        if code != 0 || jerr.is_some() || !out.exists() { return Err(format!("{url}: {}", jerr.unwrap_or_else(|| "nothing heard".into()))); }
+        let bin = crate::hits::render_bin().map_err(|e| e.to_string())?;
+        let o = std::process::Command::new(&bin).args(["music", &out.to_string_lossy()]).output().map_err(|e| format!("spawnSync {} ENOENT: {e}", bin.display()))?;
+        if !o.status.success() { return Err(format!("Command failed: {} music {}\n{}", bin.display(), out.display(), String::from_utf8_lossy(&o.stderr))); }
+        let text = String::from_utf8_lossy(&o.stdout).to_string();
+        let raw = crate::jsonparse::parse_ordered(&text).ok_or_else(|| "Unexpected end of JSON input".to_string())?;
+        let v: Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
+        // Nothing captured is never a ✓ (Leo 2026-11-29, Envato previews read as empty songs): too short or silent.
+        let mut loudest = -200.0f64;
+        for sec in v.get("sections").and_then(Value::as_array).into_iter().flatten() {
+            loudest = match sec.get("levelDb") { Some(Value::Number(n)) => loudest.max(n.as_f64().unwrap_or(f64::NAN)), Some(Value::Null) => loudest.max(0.0), _ => f64::NAN };
+            if loudest.is_nan() { break; }
+        }
+        let seconds = v.get("seconds").and_then(Value::as_f64).unwrap_or(0.0);
+        if seconds < 15.0 { return Err(format!("no audio captured: only {} s played", js(js_round(seconds)))); }
+        if loudest < -60.0 { return Err("no audio captured: it played silence (the page's player never made a sound)".into()); }
+        let title = match j.get("title") { Some(J::Str(t)) if !t.is_empty() => t.clone(), _ => url.to_string() };
+        Ok(Played { title: clean_title(&title), music: v, raw })
+    })();
+    let _ = std::fs::remove_dir_all(&dir);
+    res
+}
+
+struct Q { tracks: Vec<Pending>, store: J, per_site: Vec<(String, i64)>, failed: Vec<String>, how: Vec<String>, put: Vec<SongP>, stopped: bool, running: Vec<u32> }
+
+/// Links played silently, whole tracks, by up to 5 muted players at once (5 per site at most): an album's, set's or
+/// playlist's tracks from its page, each track once ever and 50 a day per site; a first reading after 30 s of each,
+/// the final one when it has played to its end. Closing a player's window stops the run; what finished is kept.
 #[allow(clippy::too_many_arguments)]
-fn play_queue(links: &[String], store: &mut J, players: f64, cap: f64, _max: f64, refresh: bool, put: &mut Vec<SongP>, how: &mut Vec<String>, failed: &mut Vec<String>) -> Result<()> {
+fn play_queue(links: &[String], store: &mut J, players: f64, cap: f64, max: f64, refresh: bool, put: &mut Vec<SongP>, how: &mut Vec<String>, failed: &mut Vec<String>) -> Result<()> {
     let mut tracks: Vec<Pending> = vec![];
-    for url in links {
-        // an album's, set's or playlist's own track list is read by the player; none here (a page that lists tracks needs togeda-listen)
-        if lists_tracks(url) && listen_bin().is_some() { bail!("{url}: reading an album's or playlist's track list needs togeda-listen, which isn't ported to the Rust CLI yet"); }
-        let site = site_of(url);
-        let key = link_key(url);
-        if tracks.iter().any(|x| x.key == key) { continue; }
-        let kept = match obj_get(store, "songs").iter().find(|x| x.0 == key) { Some((_, j)) => Some(j.clone()), None => None };
-        let ear_file = link_music_file(&key);
-        if let (Some(k), false, true) = (&kept, refresh, ear_file.exists()) {
-            let text = std::fs::read_to_string(&ear_file)?;
-            let mu = Music::from_value(&serde_json::from_str::<Value>(&text).map_err(|e| anyhow!("{e}"))?);
-            need_no_vibe(&mu.ear)?;
-            let title = jstr(k.get("title"));
-            let h = heard_file(&title, &mu);
-            let bpc = if h.pitched { bars_per_chord(&mu.chords, mu.key.first().map(String::as_str)) } else { None };
-            let ms = measure(&h, bpc);
-            // store.songs[key] = { ...kept, ...again }: title, url, measures replaced; no vibe
-            let J::Obj(mut e) = k.clone() else { bail!("links.json: a kept song isn't an object") };
-            set(&mut e, "title", s(title.clone())); set(&mut e, "url", s(url.clone())); set(&mut e, "measures", ms.to_j()); e.retain(|x| x.0 != "vibe");
-            set(obj_get(store, "songs"), &key, J::Obj(e));
-            put.push(SongP::make(url, &title, &ms, None, &iso(now_ms()), "link"));
-            how.push(format!("{title}: measured again from its kept numbers (played {})", jstr(k.get("at")).chars().take(10).collect::<String>()));
-            continue;
+    for link in links {
+        for (turl, ttitle) in list_tracks(link) {
+            let site = site_of(&turl);
+            let key = link_key(&turl);
+            if tracks.iter().any(|x| x.key == key) { continue; }
+            let kept = obj_get(store, "songs").iter().find(|x| x.0 == key).map(|(_, j)| j.clone());
+            let ear_file = link_music_file(&key);
+            // Its numbers kept from when it played (music's ear, no audio): measured again from them, never played again.
+            if let (Some(k), false, true) = (&kept, refresh, ear_file.exists()) {
+                let text = std::fs::read_to_string(&ear_file)?;
+                let mu = Music::from_value(&serde_json::from_str::<Value>(&text).map_err(|e| anyhow!("{e}"))?);
+                need_no_vibe(&mu.ear)?;
+                let title = jstr(k.get("title"));
+                let h = heard_file(&title, &mu);
+                let bpc = if h.pitched { bars_per_chord(&mu.chords, mu.key.first().map(String::as_str)) } else { None };
+                let ms = measure(&h, bpc);
+                // store.songs[key] = { ...kept, ...again }: title, url, measures replaced; no vibe
+                let J::Obj(mut e) = k.clone() else { bail!("links.json: a kept song isn't an object") };
+                set(&mut e, "title", s(title.clone())); set(&mut e, "url", s(turl.clone())); set(&mut e, "measures", ms.to_j()); e.retain(|x| x.0 != "vibe");
+                set(obj_get(store, "songs"), &key, J::Obj(e));
+                put.push(SongP::make(&turl, &title, &ms, None, &iso(now_ms()), "link"));
+                how.push(format!("{title}: measured again from its kept numbers (played {})", jstr(k.get("at")).chars().take(10).collect::<String>()));
+                continue;
+            }
+            if let (Some(k), false) = (&kept, refresh) {
+                let title = jstr(k.get("title"));
+                put.push(SongP::make(&turl, &title, &measures_of(k.get("measures")), k.get("vibe").cloned().filter(|v| !matches!(v, J::Null)), &iso(now_ms()), "link"));
+                how.push(format!("{title}: measured before ({}), not played again", jstr(k.get("at")).chars().take(10).collect::<String>()));
+                continue;
+            }
+            tracks.push(Pending { url: turl.clone(), title: if ttitle.is_empty() { turl.clone() } else { ttitle }, site, key });
         }
-        if let (Some(k), false) = (&kept, refresh) {
-            let title = jstr(k.get("title"));
-            put.push(SongP::make(url, &title, &measures_of(k.get("measures")), k.get("vibe").cloned().filter(|v| !matches!(v, J::Null)), &iso(now_ms()), "link"));
-            how.push(format!("{title}: measured before ({}), not played again", jstr(k.get("at")).chars().take(10).collect::<String>()));
-            continue;
-        }
-        tracks.push(Pending { url: url.clone(), title: url.clone(), site, key });
     }
     if tracks.is_empty() { return Ok(()); }
     let players = js_round(players).clamp(1.0, 5.0) as usize;
     say(&format!("playing {} track{} silently, whole, {} at a time (muted players at 1x; Ctrl+C stops)", tracks.len(), plural(tracks.len()), players.min(tracks.len())));
-    // No player: each track fails the way listenToLink does. The workers take tracks in turn (each one's failure comes
-    // after the others have taken theirs), so the day's cap shows as it does with a few players at once.
-    let reason = if std::env::var("TOGEDA_LISTEN_OFF").is_ok_and(|v| !v.is_empty()) { "silent playback is off (TOGEDA_LISTEN_OFF)".to_string() }
-        else if listen_bin().is_none() { "listening to links needs togeda-listen (Mac): cmake --build build-bridge --target togeda-listen".to_string() }
-        else { bail!("playing a link (togeda-listen's hidden muted player) isn't ported to the Rust CLI yet") };
-    let mut per_site: Vec<(String, i64)> = vec![];
-    let pc = |ps: &Vec<(String, i64)>, site: &str| ps.iter().find(|x| x.0 == site).map_or(0, |x| x.1);
-    let bump = |ps: &mut Vec<(String, i64)>, site: &str, by: i64| match ps.iter_mut().find(|x| x.0 == site) { Some(x) => x.1 += by, None => ps.push((site.to_string(), by)) };
+    let reason = if std::env::var("TOGEDA_LISTEN_OFF").is_ok_and(|v| !v.is_empty()) { Some("silent playback is off (TOGEDA_LISTEN_OFF)".to_string()) }
+        else if listen_bin().is_none() { Some("listening to links needs togeda-listen (Mac): cmake --build build-bridge --target togeda-listen".to_string()) }
+        else { None };
+    let n_workers = players.min(tracks.len());
+    let q = std::sync::Mutex::new(Q { tracks, store: std::mem::replace(store, J::Null), per_site: vec![], failed: std::mem::take(failed), how: std::mem::take(how), put: std::mem::take(put), stopped: false, running: vec![] });
     // one worker's turn: takes tracks until one passes the gate (it then waits on its player)
-    let step = |tracks: &mut Vec<Pending>, store: &mut J, ps: &mut Vec<(String, i64)>, failed: &mut Vec<String>| -> Option<Pending> {
+    let step = |q: &mut Q| -> Option<Pending> {
         loop {
-            let i = tracks.iter().position(|t| pc(ps, &t.site) < 5)?;
-            let t = tracks.remove(i);
-            if let Some(g) = site_gate(store, &t.site, cap) { failed.push(format!("{}: {g}", t.title)); continue; }
-            site_count(store, &t.site, 1.0);
-            bump(ps, &t.site, 1);
+            let pc = |q: &Q, site: &str| q.per_site.iter().find(|x| x.0 == site).map_or(0, |x| x.1);
+            let i = { let qq: &Q = q; qq.tracks.iter().position(|t| pc(qq, &t.site) < 5)? };
+            let t = q.tracks.remove(i);
+            let cap_msg = site_gate(&mut q.store, &t.site, cap);
+            if let Some(g) = cap_msg { q.failed.push(format!("{}: {g}", t.title)); continue; }
+            site_count(&mut q.store, &t.site, 1.0);
+            match q.per_site.iter_mut().find(|x| x.0 == t.site) { Some(x) => x.1 += 1, None => q.per_site.push((t.site.clone(), 1)) }
             return Some(t);
         }
     };
-    let mut pending: std::collections::VecDeque<Pending> = Default::default();
-    let mut idle = vec![];
-    for w in 0..players.min(tracks.len()) { match step(&mut tracks, store, &mut per_site, failed) { Some(t) => pending.push_back(t), None => idle.push(w) } }
-    while let Some(t) = pending.pop_front() {
-        site_count(store, &t.site, -1.0);
-        failed.push(format!("{}: {reason}", t.title));
-        bump(&mut per_site, &t.site, -1);
-        save_links(store);
-        if let Some(nt) = step(&mut tracks, store, &mut per_site, failed) { pending.push_back(nt); }
+    let bump = |q: &mut Q, site: &str, by: i64| match q.per_site.iter_mut().find(|x| x.0 == site) { Some(x) => x.1 += by, None => q.per_site.push((site.to_string(), by)) };
+    if let Some(reason) = reason {
+        // No player: each track fails the way listenToLink does. The workers take tracks in turn (each one's failure comes
+        // after the others have taken theirs), so the day's cap shows as it does with a few players at once.
+        let mut qq = q.lock().unwrap();
+        let mut pending: std::collections::VecDeque<Pending> = Default::default();
+        for _ in 0..n_workers { if let Some(t) = step(&mut qq) { pending.push_back(t); } }
+        while let Some(t) = pending.pop_front() {
+            site_count(&mut qq.store, &t.site, -1.0);
+            qq.failed.push(format!("{}: {reason}", t.title));
+            bump(&mut qq, &t.site, -1);
+            save_links(&qq.store);
+            if let Some(nt) = step(&mut qq) { pending.push_back(nt); }
+        }
+        drop(qq);
+        let g = q.into_inner().unwrap();
+        *store = g.store; *failed = g.failed; *how = g.how; *put = g.put;
+        return Ok(());
     }
+    STOP.store(false, std::sync::atomic::Ordering::SeqCst);
+    let old = unsafe { libc::signal(libc::SIGINT, on_sigint as *const () as libc::sighandler_t) };
+    let on_int = |q: &mut Q| { q.stopped = true; for p in &q.running { unsafe { libc::kill(*p as libc::pid_t, libc::SIGTERM); } } };
+    let done = std::sync::atomic::AtomicBool::new(false);
+    let work = |slot: usize, first: Option<Pending>| {
+            if first.is_none() { return; }
+            let mut next = first;
+            loop {
+                let t = match next.take() { Some(t) => t, None => { let mut g = q.lock().unwrap(); if g.stopped { return; } match step(&mut g) { Some(t) => t, None => return } } };
+                let pid_cell = std::sync::Mutex::new(None::<u32>);
+                let r = listen_to_link(&t.url, max, slot, players,
+                    &|f| { say(&format!("{}: sound (early): {}", t.title, early_reading(f))); },
+                    &|pid| { *pid_cell.lock().unwrap() = Some(pid); q.lock().unwrap().running.push(pid); });
+                let mut g = q.lock().unwrap();
+                match r {
+                    Ok(h) => {
+                        let mu = Music::from_value(&h.music);
+                        let res = need_no_vibe(&mu.ear).map(|_| {
+                            let hf = heard_file(&h.title, &mu);
+                            let bpc = if hf.pitched { bars_per_chord(&mu.chords, mu.key.first().map(String::as_str)) } else { None };
+                            measure(&hf, bpc)
+                        });
+                        match res {
+                            Ok(measures) => {
+                                let at = iso(now_ms());
+                                set(obj_get(&mut g.store, "songs"), &t.key, obj(vec![("title", s(h.title.clone())), ("url", s(t.url.clone())), ("measures", measures.to_j()), ("at", s(at)), ("via", s("played"))]));
+                                // Music's numbers (beats, chords, the ear: no audio) kept, so a new measure needs no second play.
+                                let f = link_music_file(&t.key);
+                                if let Some(d) = f.parent() { let _ = std::fs::create_dir_all(d); }
+                                let _ = std::fs::write(&f, h.raw.compact());
+                                save_links(&g.store);
+                                g.put.push(SongP::make(&t.url, &h.title, &measures, None, &iso(now_ms()), "link"));
+                                g.how.push(format!("{}: played silently, whole", h.title));
+                                say(&format!("{}: sound ✓ form ✓", h.title));
+                            }
+                            Err(e) => { site_count(&mut g.store, &t.site, -1.0); g.failed.push(format!("{}: {e}", t.title)); }
+                        }
+                    }
+                    Err(m) => {
+                        site_count(&mut g.store, &t.site, -1.0);
+                        if m == "closed" { if !g.stopped { say("a player was closed: stopping; finished tracks are kept"); } on_int(&mut g); }
+                        else if m != STOPPED { g.failed.push(format!("{}: {m}", t.title)); }
+                    }
+                }
+                if let Some(pid) = *pid_cell.lock().unwrap() { g.running.retain(|x| *x != pid); }
+                bump(&mut g, &t.site, -1);
+                save_links(&g.store);
+            }
+        };
+    std::thread::scope(|sc| {
+        // the Ctrl+C watcher: the signal handler only raises a flag
+        sc.spawn(|| { while !done.load(std::sync::atomic::Ordering::SeqCst) { if STOP.swap(false, std::sync::atomic::Ordering::SeqCst) { on_int(&mut q.lock().unwrap()); } std::thread::sleep(std::time::Duration::from_millis(50)); } });
+        let mut handles = vec![];
+        {
+            // the first track of each worker is taken in turn, before any player finishes
+            let mut firsts = vec![];
+            { let mut g = q.lock().unwrap(); for _ in 0..n_workers { firsts.push(step(&mut g)); } }
+            for (slot, first) in firsts.into_iter().enumerate() { let w = &work; handles.push(sc.spawn(move || w(slot, first))); }
+        }
+        for h in handles { let _ = h.join(); }
+        done.store(true, std::sync::atomic::Ordering::SeqCst);
+    });
+    unsafe { libc::signal(libc::SIGINT, old); }
+    let mut g = q.into_inner().unwrap();
+    if g.stopped && !g.tracks.is_empty() { let k = g.tracks.len(); g.failed.push(format!("{k} track{} not played (stopped)", plural(k))); }
+    *store = g.store; *failed = g.failed; *how = g.how; *put = g.put;
     Ok(())
 }
 

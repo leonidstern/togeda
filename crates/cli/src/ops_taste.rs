@@ -2,7 +2,7 @@
 //! `togeda listen` and `togeda taste` (togeda.ts "The taste ear" and "Taste profiles, decisions, ranking"): a file or
 //! a project as heard (togeda-render `music`, `ear`), listening notes, monotony and transitions, named taste profiles
 //! in ~/.togeda/taste, decisions and the fit learned from them. The measuring itself is taste.rs and taste_profile.rs.
-//! Not ported: the vibe read (vibe.rs), playing links (needs togeda-listen), instruments printed by the plug-in host.
+//! Not ported: the vibe read (vibe.rs), instruments printed by the plug-in host.
 use crate::args::Args;
 use crate::json::*;
 use crate::ops_midi::{fnum, home};

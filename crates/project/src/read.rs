@@ -13,7 +13,6 @@ const MAX_DEPTH: u32 = 8;
 const MAX_RETURNS: usize = 4;
 const MACROS: usize = 8;
 const NOTE_LEN_MAX: f64 = 1024.0 * 4.0 * 960.0;
-const MIDI_BPM: f64 = 120.0;
 const TRACK_ROLES: [&str; 5] = ["drums", "bass", "chords", "lead", "pad"];
 const LAUNCH_Q: [&str; 9] = ["none", "1/16", "1/8", "1/4", "1/2", "1", "2", "4", "8"];
 pub const MAIN_OUT: &str = "master";
@@ -151,7 +150,7 @@ fn read_racks(d: &V, fx: &[FxSlot]) -> Vec<FxRack> {
 // ---------- Reading context ----------
 
 struct Ctx {
-    rate: f64, bpm: f64, sig: (u32, u32),
+    rate: f64, sig: (u32, u32),
     shifts: HashMap<String, f64>,
     video: Option<Value>, guide: Option<Value>,
     tempo: TempoMap,
@@ -752,7 +751,7 @@ pub fn read_song_with(inp: Inputs, mut inc: Option<(&mut ReadCache, Dirty)>) -> 
 
     let video = or(&PEER.video, mget(meta, "video"));
     let guide = or(&PEER.video_guide, mget(meta, "videoGuide"));
-    let ctx = Ctx { rate, bpm, sig, shifts, video: video.clone(), guide: guide.clone(), tempo };
+    let ctx = Ctx { rate, sig, shifts, video: video.clone(), guide: guide.clone(), tempo };
 
     // Tracks.
     let tree = match inc.as_mut() {

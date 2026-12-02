@@ -29,6 +29,7 @@ const RS = process.env.TOGEDA_RS ?? [join(HERE, "../../../target/release/togeda"
 const RENDER = process.env.TOGEDA_PARITY_RENDER ?? join(HERE, "fake-render.sh");
 const PICTURE = process.env.TOGEDA_PARITY_PICTURE ?? join(HERE, "fake-picture.sh");
 const HOST = process.env.TOGEDA_PARITY_HOST ?? null;
+const LISTEN = process.env.TOGEDA_PARITY_LISTEN ?? join(HERE, "fake-listen.sh");
 const argv = process.argv.slice(2);
 const keep = argv.includes("--keep"), verbose = argv.includes("--verbose");
 const only = argv.includes("--only") ? argv[argv.indexOf("--only") + 1] : null;
@@ -631,6 +632,18 @@ const script = [
       T(["add", "L", "https://example.com/c", "--on-request", "--limit", "x"], { env: { ...t, TOGEDA_LISTEN_OFF: "1" } }),
       T(["add", "K", "https://example.com/a/track", "https://example.com/b/other", "--on-request"], { prep: kept, after: [["taste", "show", "K", "--json"]], cmp: "taste/links/links.json" }),
       T(["add", "K", "https://example.com/a/track", "--on-request", "--refresh"], { env: { ...t, TOGEDA_LISTEN_OFF: "1" } }),
+      // links played by the stand-in togeda-listen (fake-listen.sh): titles, albums, errors, the day's cap, two players
+      ...(() => {
+        const P = { ...t, TOGEDA_LISTEN_BIN: LISTEN }, L = (args, o = {}) => T(["add", ...args, "--on-request"], { env: P, cmp: "taste/links/links.json", ...o });
+        return [
+          L(["P1", "https://example.com/ok1", "--players", "1"], { after: [["taste", "show", "P1", "--json"]] }), L(["P1", "https://example.com/ok1", "--players", "1"]), L(["P1", "https://example.com/ok1", "--refresh", "--json"]),
+          L(["P2", "https://example.com/yt1", "https://example.com/yt2x", "--players", "1"]), L(["P3", "https://bandcamp.example.com/album/a1", "--players", "1"]), L(["P3", "https://example.com/album/b", "--players", "2", "--json"]),
+          L(["P4", "https://example.com/fail1", "https://example.com/stop1", "https://example.com/empty1", "https://example.com/noerrtext1", "https://example.com/ok2", "--players", "1"]),
+          L(["P5", "https://example.com/closed1", "https://example.com/ok3", "https://example.com/ok4", "--players", "1"]), L(["P6", "https://example.com/ok5", "https://example.com/ok6", "--players", "1", "--limit", "1"]),
+          L(["P7", "https://example.com/slow1", "https://example.org/ok7", "--players", "2"]), L(["P8", "https://example.com/ok8", "--max", "x"]),
+          L(["P9", "https://example.com/ok9"], { env: { ...P, TOGEDA_LISTEN_BIN: "{R}/nosuch-listen" } }), L(["P9", "https://example.com/ok9"], { env: { ...P, TOGEDA_LISTEN_BIN: "" } }),
+        ];
+      })(),
       T(["remove", "Mine", "{R}/ear/Alpha.wav", "Beta Song", "nosuch"], { after: [["taste", "show", "Mine", "--json"]] }),
       T(["remove", "Mine"]), T(["list", "--json"]),
       // decisions kept in a project, and what is learned from them
@@ -1065,6 +1078,11 @@ const script = [
       v(["diff"]), v(["describe", "1"]), v(["describe", "2.5"]), v(["check"]), v(["check", "--mix", "{A}/kick.wav"]),
       v(["frames", "--at", "1,2", "--out", "{R}/vf"]), v(["sheet", "--every", "2", "--out", "{R}/vs.jpg"]), v(["sheet", "--at", "1,3", "--cols", "2", "--out", "{R}/vs2.jpg"]), v(["strip", "0", "4", "--out", "{R}/vst.jpg"]),
       v(["shots"]), v(["shots", "a.mov", "--min", "0.5"]), v(["shots", "a.mov"]), v(["proxies"]), v(["export", "{R}/o.mov"]), v(["export", "{R}/o.mov", "--codec", "prores"]),
+      // `comments` on a cut list's picture: the layers and shot under each pin (`under`)
+      S("video", ["comment", "{P}", "pin on the title", "--spot", "0.5,0.5", "--at", "2"], { env: pic, write: true }),
+      S("video", ["comment", "{P}", "pin on a box", "--spot", "0,0,1,1", "--at", "3"], { env: pic, write: true }),
+      S("video", ["comment", "{P}", "pin far corner", "--spot", "0.99,0.99", "--at", "30"], { env: pic, write: true }),
+      S("video", ["comments", "{P}"], { env: pic }), S("video", ["comments", "{P}", "--json"], { env: pic }),
     ];
   })(),
   // conform (crates/cli/src/ops_conform.rs): cut A's shots (b 0.05 / 0.45 / 0.9) come back in another order, one gone, one new
@@ -1568,6 +1586,8 @@ for (const [i, step] of script.entries()) {
       const [fa, fb] = [join(A.root, step.zip), join(B.root, step.zip)];
       if (!existsSync(fa) || !existsSync(fb)) fails.push(`zip ${step.zip}: ${existsSync(fa)} / ${existsSync(fb)}`); else { const [ea, eb] = [entries(fa), entries(fb)]; if (ea !== eb) fails.push(`zip entries differ:\n${firstDiff(ea, eb)}`); }
     }
+
+    if (step.cmp) { const [fa, fb] = [join(A.root, step.cmp), join(B.root, step.cmp)]; if (!existsSync(fa) || !existsSync(fb)) fails.push(`file ${step.cmp}: ${existsSync(fa)} / ${existsSync(fb)}`); else if (readFileSync(fa, "utf8").replace(/"at": "\d{4}-[^"]*"/g, "\"at\": <T>") !== readFileSync(fb, "utf8").replace(/"at": "\d{4}-[^"]*"/g, "\"at\": <T>")) fails.push(`file ${step.cmp} differs`); }
     for (const [k, re] of Object.entries(step.cap ?? {})) { const ma = re.exec(ra.out), mb = re.exec(rb.out); if (ma) A.vars[k] = ma[1]; if (mb) B.vars[k] = mb[1]; }
   }
   if (step.newDir && ra.code === 0 && rb.code === 0) {

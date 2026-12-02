@@ -204,5 +204,3 @@ pub fn picture(rest: &[String], agent: &str, as_json: bool, dry: bool) -> Result
 }
 
 
-/// Its line in `togeda help` (togeda.ts keeps it beside the command's code, not in the op table).
-pub const PICTURE_LINE: &str = "togeda picture <video> [--frames <dir>] [--to <project> [--attach] [--markers]]   a video's rate, timecode, cuts and a still per shot (Mac); cuts as bars, the project's picture, sections; an .svg or .html animation goes into the project (same name again: updated in place)";
