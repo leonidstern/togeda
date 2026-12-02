@@ -1878,6 +1878,7 @@ impl Render for Timeline {
                         let (ox, oy, _, _) = this.area.get();
                         let (lx, ly, lm) = (f32::from(ev.position.x) - ox, f32::from(ev.position.y) - oy, Self::lane_mods(&ev.modifiers));
                         if this.lane_call(cx, |l, e, _, _| l.moved(e, lx, ly, lm)) == Some(true) {
+                            if let Some(Some(w)) = this.lane_call(cx, |l, e, _, _| l.drag_words(e)) { crate::info::drag(cx, &w); }
                             cx.notify();
                         }
                         if this.knob.is_some() && ev.pressed_button == Some(MouseButton::Left) {

@@ -143,6 +143,8 @@ pub struct RollView {
     last_len: f64,
     /// What the toolbar's line says about the last thing done.
     pub info: String,
+    /// The hover words last put in the info bar, so leaving the roll clears only its own.
+    said: String,
     /// A controller lane as a drag has it (lane id, points).
     cc_draft: Option<(String, Vec<(f64, f64)>)>,
     /// A lane menu open: for lane `Some(i)` (its name) or the bar's More (None), where (window px).
@@ -177,7 +179,7 @@ impl RollView {
         }
         RollView {
             doc, focus: cx.focus_handle(), clip: None, sel: BTreeSet::new(), prefs: Prefs::default(), view: Rc::new(RefCell::new(View::default())),
-            drag: None, draft: vec![], draw: false, tab: Tab::Settings, cfields, cshown: None, mix: None, last_len: 0.0, info: String::new(), cc_draft: None, menu: None, notes_menu: None, fields, placed: Rc::new(RefCell::new(((0.0, 0.0), Geom::default()))),
+            drag: None, draft: vec![], draw: false, tab: Tab::Settings, cfields, cshown: None, mix: None, last_len: 0.0, info: String::new(), said: String::new(), cc_draft: None, menu: None, notes_menu: None, fields, placed: Rc::new(RefCell::new(((0.0, 0.0), Geom::default()))),
         }
     }
     /// The mix, whose playhead the Settings tab's Set takes.
@@ -466,7 +468,40 @@ impl RollView {
         self.info = if ok { name.to_string() } else { format!("{name}: this clip can't change here") };
     }
 
+    /// The info bar's words for what the pointer is over (nothing pressed).
+    fn hover(&mut self, x: f32, y: f32, cx: &mut Context<Self>) {
+        let Some(d) = self.data(cx) else { return };
+        let g = self.geom_now();
+        let shown = self.shown(&d);
+        let b = self.bars(&d, cx);
+        let lane = |i: usize| self.prefs.lanes.get(i).cloned();
+        let words = match g.region(x, y) {
+            Region::Grid => match g.hit_note(&shown, x, y) {
+                Some((i, _)) => inspect::hover_line(&inspect::Over::Note(&shown[i]), b),
+                None => inspect::hover_line(&inspect::Over::Grid { draw: self.draw }, b),
+            },
+            Region::Keys => inspect::hover_line(&inspect::Over::Key(g.pitch_at(y)), b),
+            Region::Ruler => inspect::hover_line(&inspect::Over::Ruler, b),
+            Region::LaneBar => inspect::hover_line(&inspect::Over::LaneBar, b),
+            Region::LaneName(i) => lane(i).map(|l| inspect::hover_line(&inspect::Over::LaneName(l.name()), b)).unwrap_or_default(),
+            Region::Lane(i) => match lane(i) {
+                Some(Shown::Note(l)) => inspect::hover_line(&inspect::Over::Stems { chance: l == Lane::Chance }, b),
+                Some(Shown::Cc(l)) => {
+                    let t = (g.tick(x) - g.shift).max(0.0);
+                    let v = snapshot::cc::cc_at(d.cc.get(&l).map_or(&[][..], |v| &v[..]), t);
+                    inspect::hover_line(&inspect::Over::Cc { name: snapshot::cc::cc_name(&l), value: snapshot::cc::cc_shown(&l, v), at: crate::timefmt::bars(t + b.shift, b.tpb, b.beat, false) }, b)
+                }
+                None => String::new(),
+            },
+            _ => String::new(),
+        };
+        if words.is_empty() && cx.try_global::<crate::info::Info>().is_some_and(|i| i.text() != self.said) { return; }
+        crate::info::dom(cx, &words);
+        self.said = words;
+    }
+
     fn mouse_move(&mut self, ev: &MouseMoveEvent, _: &mut Window, cx: &mut Context<Self>) {
+        if self.drag.is_none() && ev.pressed_button.is_none() { let (x, y) = self.local(ev.position); return self.hover(x, y, cx); }
         if self.drag.is_none() || ev.pressed_button != Some(MouseButton::Left) { return; }
         let (x, y) = self.local(ev.position);
         self.mouse_drag(x, y, ev.modifiers, cx);
@@ -489,12 +524,18 @@ impl RollView {
                     Part::Start => resize_start(&moving, &grab, g.tick(x), &g, step, d.bar, free),
                 };
                 if copy && part == Part::Move { for n in &mut out { n.id = format!("copy:{}", n.id); } }
+                if let Some(g1) = out.iter().find(|n| n.id == grab.id || n.id == format!("copy:{}", grab.id)) {
+                    let what = match part { Part::Move => inspect::Dragging::Move { copy }, Part::Len => inspect::Dragging::Length, Part::Start => inspect::Dragging::Start };
+                    let w = inspect::drag_line(what, g1, self.bars(&d, cx));
+                    crate::info::drag(cx, &w);
+                }
                 self.draft = out;
                 self.drag = Some(Drag::Notes { part, grab, ids, x0, y0, copy, moved: true });
             }
             Drag::Box { x0, y0, add, base, .. } => {
                 let mut ids = box_select(&d.notes, &g, (g.tick(x0), g.tick(x)), y0, y);
                 if add { ids.extend(base.iter().cloned()); }
+                crate::info::drag(cx, &format!("{} note{} selected", ids.len(), if ids.len() == 1 { "" } else { "s" }));
                 self.sel = ids;
                 self.drag = Some(Drag::Box { x0, y0, x1: x, y1: y, add, base });
             }
@@ -502,6 +543,11 @@ impl RollView {
                 let i = self.prefs.lanes.iter().position(|l| *l == Shown::Note(lane)).unwrap_or(0);
                 let moving: Vec<Note> = d.notes.iter().filter(|n| ids.contains(&n.id)).cloned().collect();
                 self.draft = set_lane_value(&moving, &grab, lane, g.lane_value(i, y));
+                if let Some(g1) = self.draft.iter().find(|n| n.id == grab.id) {
+                    let what = if lane == Lane::Chance { inspect::Dragging::Chance } else { inspect::Dragging::Velocity };
+                    let w = inspect::drag_line(what, g1, self.bars(&d, cx));
+                    crate::info::drag(cx, &w);
+                }
                 self.drag = Some(Drag::Stem { lane, grab, ids, moved: true });
             }
             Drag::CcDraw { lane, i, mut stroke, last_x } => {
@@ -511,6 +557,7 @@ impl RollView {
                 stroke.push((self.cc_tick(&g, &d, x, true), v));
                 self.cc_draft = Some((lane.clone(), merge_stroke(d.cc.get(&lane).map_or(&[][..], |v| &v[..]), &stroke, false)));
                 self.info = format!("{} {}", snapshot::cc::cc_name(&lane), snapshot::cc::cc_shown(&lane, v));
+                crate::info::drag(cx, &self.info);
                 self.drag = Some(Drag::CcDraw { lane, i, stroke, last_x: x });
             }
             Drag::CcPoint { lane, i, k, x0, y0, moved } => {
@@ -522,6 +569,9 @@ impl RollView {
                 pts[k] = (t, v);
                 pts.sort_by(|a, b| a.0.total_cmp(&b.0));
                 self.info = format!("{} {}", snapshot::cc::cc_name(&lane), snapshot::cc::cc_shown(&lane, v));
+                let b = self.bars(&d, cx);
+                let w = format!("{} · {}", self.info, crate::timefmt::bars(t + b.shift, b.tpb, b.beat, false));
+                crate::info::drag(cx, &w);
                 self.cc_draft = Some((lane.clone(), pts));
                 self.drag = Some(Drag::CcPoint { lane, i, k, x0, y0, moved: true });
             }
@@ -529,6 +579,7 @@ impl RollView {
                 let picked = self.selected_notes(&d);
                 if let Some((_, out)) = inspect::moved(f, &picked, inspect::drag_by(f, y - y0)) {
                     self.info = inspect::shown(f, &out, self.bars(&d, cx)).0;
+                    crate::info::drag(cx, &format!("{} {}", f.label(), self.info));
                     self.draft = out;
                 } else { self.draft.clear(); }
             }
@@ -536,6 +587,7 @@ impl RollView {
                 let n = self.prefs.lanes.len().max(1) as f32;
                 self.prefs.lane_h = (h0 + (y0 - y) / n).round().clamp(LANE_MIN, 2000.0);
                 self.info = format!("Lanes {} px", self.prefs.lane_h);
+                crate::info::drag(cx, &self.info);
             }
             Drag::Paint { p, mut cells, mut made } => {
                 // a note per grid cell along the row the stroke started on
@@ -559,6 +611,7 @@ impl RollView {
 
     fn mouse_up(&mut self, _: &MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) {
         let Some(drag) = self.drag.take() else { return };
+        crate::info::drag(cx, "");
         let draft = std::mem::take(&mut self.draft);
         match drag {
             Drag::Notes { part, moved: true, copy, .. } => {
