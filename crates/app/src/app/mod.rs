@@ -22,6 +22,7 @@ mod rss;
 mod timeline;
 pub(crate) mod trace_hooks;
 mod shell;
+mod toolbar_view;
 mod loader;
 mod open;
 mod run;
@@ -35,7 +36,7 @@ use open::*;
 
 
 use gpui::{
-    App, Bounds, Context, Entity, FocusHandle, FontWeight, KeyDownEvent, Subscription, MouseButton, MouseDownEvent, MouseMoveEvent,
+    App, Bounds, Context, Entity, FocusHandle, KeyDownEvent, Subscription, MouseButton, MouseDownEvent, MouseMoveEvent,
     MouseUpEvent, ScrollDelta, ScrollEvent, Window, WindowBounds, WindowOptions, canvas, div, point, prelude::*, px, size,
 };
 use gpui_platform::application;

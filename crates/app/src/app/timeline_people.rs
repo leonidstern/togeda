@@ -112,15 +112,22 @@ impl Timeline {
     }
 
     /// The avatars in the toolbar.
-    pub(super) fn people_chips(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let mut row = div().flex_none().flex().items_center().gap(theme::sp(1.));
-        for (i, p) in self.crowd.people.iter().enumerate() {
+    /// The others' avatars as the old toolbar's (web `Avatar`): 24 px circles in their color, overlapping by 6 px,
+    /// a 2 px ring of the toolbar's grey (the accent while following them), the initial in the page's dark. `one`:
+    /// a narrow window keeps one and a "+N".
+    pub(super) fn people_chips(&self, one: bool, cx: &mut Context<Self>) -> impl IntoElement {
+        let mut row = div().id("people").flex_none().flex().items_center();
+        let shown = if one { 1 } else { 5 };
+        let n = self.crowd.people.len();
+        for (i, p) in self.crowd.people.iter().take(shown).enumerate() {
             let on = self.crowd.follow.as_ref().is_some_and(|f| f.key == p.key);
             let key = p.key.clone();
-            row = row.child(
-                div().id(("person", i)).flex_none().size(theme::sp(5.)).rounded_full().flex().items_center().justify_center().cursor_pointer()
-                    .bg(theme::c(project::PALETTE[p.color % project::PALETTE.len()])).text_size(px(theme::T_XS)).text_color(theme::c(theme::WHITE))
-                    .border_2().border_color(theme::c(if on { theme::ACCENT } else { theme::FILL_2 }))
+            let words = format!("{}{}: click to follow their playback or go to their playhead", p.user, if p.play.is_some() { ", playing" } else { "" });
+            row = row.child(crate::info::tip(
+                div().id(("person", i)).flex_none().size(theme::sp(6.)).rounded_full().flex().items_center().justify_center()
+                    .when(i > 0, |d| d.ml(-theme::sp(1.5)))
+                    .bg(theme::c(project::PALETTE[p.color % project::PALETTE.len()])).text_size(px(theme::T_XS)).font_weight(gpui::FontWeight::MEDIUM).text_color(theme::c(theme::PAGE))
+                    .border_2().border_color(theme::c(if on { theme::ACCENT } else { theme::FILL_2_SOLID }))
                     .child(crate::pins::initial(&p.user))
                     .on_click(cx.listener(move |t, ev: &ClickEvent, window, cx| {
                         let at = ev.position();
@@ -133,7 +140,13 @@ impl Timeline {
                         }
                         cx.notify();
                     })),
-            );
+                words,
+            ));
+        }
+        if n > shown {
+            row = row.child(div().flex_none().ml(-theme::sp(1.5)).h(theme::sp(6.)).min_w(theme::sp(6.)).px(theme::sp(1.)).rounded_full().flex().items_center().justify_center()
+                .bg(theme::c(theme::FILL_3_SOLID)).border_2().border_color(theme::c(theme::FILL_2_SOLID))
+                .text_size(px(theme::T_XS)).font_weight(gpui::FontWeight::MEDIUM).text_color(theme::c(theme::WHITE)).child(format!("+{}", n - shown)));
         }
         row
     }

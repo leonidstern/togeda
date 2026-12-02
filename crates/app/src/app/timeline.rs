@@ -114,8 +114,11 @@ pub(super) struct Timeline {
     pub(super) chrome_move: Rc<Cell<bool>>,
     /// Inside the window's columns (the sidebar's top holds the window buttons), not alone in the window.
     pub(super) in_shell: bool,
-    /// Session View shows in the tracks' place: the timeline draws only its toolbar over it (with Launch Quantize).
-    pub(super) toolbar_only: bool,
+    /// What the shell shows around the timeline, for the toolbar's lit buttons: the browser, the side panel's tab
+    /// ("chat" or "versions", None while it is closed) and the Session View.
+    pub(in crate::app) browser_open: bool,
+    pub(in crate::app) side_open: Option<&'static str>,
+    pub(in crate::app) in_session: bool,
     pub(super) data: Arc<Data>,
     pub(super) shared: Arc<Shared>,
     pub(super) focus: FocusHandle,
@@ -250,8 +253,10 @@ pub(super) struct Timeline {
 /// What the toolbar asks of the window around the timeline.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum ToolbarEvent {
-    /// Comments or History: the side panel's tab ("chat" or "versions").
+    /// Comments or History: the side panel on that tab ("chat" or "versions"), or closed when it shows it already.
     Side(&'static str),
+    /// The sidebar toggle: the browser shown or hidden.
+    Browser,
     /// Two cuts of the picture were compared: the Conform sheet lists what changed.
     Conform(Box<editor_core::picture_conform::Report>),
 }
@@ -1396,36 +1401,18 @@ impl Render for Timeline {
         let pin_card = self.pin_card_element(cx);
         let strip_panel = self.midi_map_panel((vw, vh), cx).or_else(|| self.strip_panel((vw, vh), cx)).or_else(|| self.quant_panel((vw, vh), cx)).or_else(|| self.process_panel((vw, vh), cx)).or_else(|| self.fades_panel((vw, vh), cx)).or_else(|| self.ask_panel((vw, vh), cx));
         let view = self.view;
-        let name = data.project.name.clone();
-        let info = format!(
-            "{} BPM   {} tracks   {} clips",
-            data.project.bpm,
-            data.project.tracks.len(),
-            data.project.clip_count()
-        );
-        let level = live.as_ref().map(|l| l.main_peak()).unwrap_or(0.0);
-        let meter = format!("{:.0} dB", if level > 0.0 { 20.0 * level.log10() } else { -99.0 });
-        // Nothing in the toolbar is cut or squeezed to a letter a line (Leo: full text): the name wraps between words
-        // inside a header's width, and the status, then the meter, then the info show only while the column has room for them whole.
-        // Widths are estimated from the characters (about 6.3 px each at the body size); the launcher's controls ~260 px.
-        let est = |s: &str| s.chars().count() as f32 * 6.3 + 16.0; // + the toolbar's gap
-        let has_picture = self.doc.as_ref().is_some_and(|d| d.read(cx).song.picture.video.is_some());
-        // Whole items drop off the end as the window narrows (editor_core::toolbar): nothing is cut or squeezed.
-        let room = self.area.get().2 - if self.in_shell { 0.0 } else { CHROME_W } - 24.0;
-        let on = self.tb_items(room, [est(&name).min(theme::W_HEADER), est(&status), est(&meter), est(&info)], has_picture, live.is_some());
-        let (show_status, show_meter, show_info) = (on.contains(&"status"), on.contains(&"meter"), on.contains(&"info"));
-        let (tb_left, tb_center) = (self.tb_left(&on, cx), self.tb_center(&on, live.is_some(), cx));
-        let tb_strip = on.contains(&"strip").then(|| self.tb_strip(cx));
-        let show_picture = on.contains(&"picture");
-        let show_launchq = on.contains(&"launchq");
-        let launcher_on = self.launcher_on || self.toolbar_only; // Launch Quantize: the clip launcher's, or Session View's
+        // Alone in the window (a made-up project) the timeline draws its own toolbar; in the shell the shell puts it
+        // over the whole window (ToolbarView).
+        let toolbar = (!self.in_shell).then(|| self.toolbar(window, cx));
+        let toast = self.toast_element(&status, cx);
         let area = self.area.clone();
         let (deep_live, me) = (live.clone(), cx.entity().downgrade());
         let lane_menu = self.doc.as_ref().and_then(|doc| { let song = doc.read(cx).song.clone(); let mode = self.lanes.read(cx).menu_track().map_or_else(Default::default, |t| self.mix.read(cx).auto_mode(t)); { let fx = self.lanes.read(cx).menu_track().map(|t| self.fx_lanes(&song, t)).unwrap_or_default(); self.lanes.read(cx).menu_element(&self.lanes, doc, &self.mix, mode, &song, &fx) } });
         let ctx_menu = self.context_menu(cx);
 
-        let root = div()
+        div()
             .size_full()
+            .relative()
             .flex()
             .flex_col()
             .track_focus(&self.focus)
@@ -1433,6 +1420,8 @@ impl Render for Timeline {
             .key_context("Editor Timeline")
             .on_action(cx.listener(|this, _: &commands::PlayStop, _, cx| { this.play_stop(cx); cx.notify() }))
             .on_action(cx.listener(|this, _: &commands::PasteAndFill, _, cx| { this.paste_and_fill(cx); cx.notify() }))
+            // ?: the info bar's help words (the Mac's menu bar has its own handler, which also checks the menu item).
+            .when(cfg!(not(feature = "native")), |d| d.on_action(cx.listener(|_, _: &commands::InfoBarHelp, _, cx| crate::info::toggle_help(cx))))
             .on_action(cx.listener(|this, _: &commands::ShuffleDelete, _, cx| { this.shuffle_delete(cx); cx.notify() }))
             .on_action(cx.listener(|this, _: &commands::InsertSilenceHere, _, cx| { this.insert_silence_here(cx); cx.notify() }))
             .on_action(cx.listener(|this, _: &commands::CloseGaps, _, cx| { this.close_gaps(cx); cx.notify() }))
@@ -1639,65 +1628,7 @@ impl Render for Timeline {
             .font_family(theme::font_family())
             .line_height(gpui::relative(theme::LEADING))
             .text_size(px(theme::T_BASE))
-            .child(
-                div()
-                    .h(px(TOOLBAR_H))
-                    .flex_none()
-                    .flex()
-                    .items_center()
-                    .gap(theme::sp(4.))
-                    .px(theme::sp(3.))
-                    .when(!self.in_shell && !window.is_fullscreen(), |d| d.pl(px(CHROME_W))) // alone: the window buttons' room
-                    .bg(theme::c(theme::FILL_2))
-                    .border_b_1()
-                    .border_color(theme::c(theme::EDGE))
-                    .id("toolbar")
-                    .map(|d| title_bar(d, &self.chrome_move))
-                    // The toolbar never grows past its column (its controls stayed over the side panel's tabs):
-                    // the name, info and status wrap to a second line between words (no cut text), the position and the launcher controls keep their place.
-                    .min_w_0()
-                    .overflow_hidden()
-                    // Left: the name, Snap and the grid, Nudge, then the info while there is room.
-                    .child(
-                        div().flex_1().min_w_0().overflow_hidden().flex().items_center().gap(theme::sp(4.))
-                            .child(div().flex_none().max_w(px(theme::W_HEADER)).font_weight(FontWeight::MEDIUM).child(name))
-                            .children(tb_left)
-                            .when(show_info, |d| d.child(div().flex_none().whitespace_nowrap().text_color(theme::c(theme::FG_2)).child(info))),
-                    )
-                    // Center: Play, Stop, Record, the loop, then the position, tempo and signature.
-                    .child(
-                        div().flex_none().flex().items_center().gap(theme::sp(4.))
-                            .children(tb_center)
-                            .when(show_meter, |d| d.child(div().flex_none().whitespace_nowrap().text_color(theme::c(theme::FG_2)).child(meter))),
-                    )
-                    // Right: the status, Picture, Launch Quantize, then the icon strip (Comments, History, Share, Export).
-                    .child(
-                        div().flex_none().flex().items_center().justify_end().gap(theme::sp(4.))
-                            .child(div().flex_1().when(show_status, |d| d.whitespace_nowrap().text_color(theme::c(theme::FG_2)).child(status)))
-                    .when(show_picture, |d| d.child(
-                        div().id("picture").flex_none().px(theme::sp(2.)).py(theme::sp(0.5)).rounded(px(theme::R2)).cursor_pointer()
-                            .bg(theme::c(if self.picture_on { theme::FILL_4 } else { theme::FILL_3 })) // a lit toggle is gray: blue is for the main action
-                            .text_color(theme::c(if self.picture_on { theme::WHITE } else { theme::FG }))
-                            .child("Picture")
-                            .on_click(cx.listener(|this, _, _, cx| this.toggle_picture(cx))),
-                    ))
-                    .when_some(self.doc.clone().filter(|_| launcher_on && show_launchq), |d, doc| {
-                        // Launch Quantize, as the web's toolbar select (shared, like the tempo). The launcher itself is View › Show Clip Launcher.
-                        let lq = doc.read(cx).song.session.launch_q.clone();
-                        let mut sel = kit::select::Select::new("launch-q", lq).width(84.0);
-                        for q in project::edit::LAUNCH_Q { sel = sel.option(q, project::edit::launch_q_label(q)); }
-                        d.child(div().flex_none().text_color(theme::c(theme::FG_2)).child("Launch"))
-                            .child(sel.on_change(move |v, _, cx| {
-                                let v = v.to_string();
-                                doc.update(cx, |d, cx| { d.write("Launch Quantize", cx, |e| e.set_launch_q(&v)); });
-                            }))
-                    })
-                    .when(self.doc.is_some(), |d| d.child(self.people_chips(cx)))
-                    .children(tb_strip)
-                    )
-            );
-        if self.toolbar_only { return root.into_any_element(); }
-        root
+            .children(toolbar)
             .when_some(self.picture.clone().filter(|_| self.picture_on && self.picture_top.is_none()), |d, pv| {
                 d.child(div().h(px(self.picture_px(vh, cx))).flex_none().border_b_1().border_color(theme::c(theme::EDGE)).child(pv))
             })
@@ -2014,6 +1945,7 @@ impl Render for Timeline {
                     ),
             )
             .children(strip_panel)
+            .children(toast)
             .children(pin_card)
             .children(lane_menu)
             .children(ctx_menu)
@@ -2022,7 +1954,6 @@ impl Render for Timeline {
             .children(self.head_naming_element())
             .children(self.box_typing_element())
             .children(self.file_drop_element())
-            .into_any_element()
     }
 }
 

@@ -378,13 +378,18 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
         window.paint_quad(fill(rect(x_of(v.playhead), main_y, 1.0, main_block), hex(theme::FG)));
     });
 
-    // Ruler
+    // Ruler, as the old app's canvas.ts drawRuler: the sections strip, the bar numbers lighter (fill-3) and the play
+    // strip with the bars' lines through it, as in Live (Leo 2026-10-28).
     window.paint_quad(fill(rect(ox, oy, w, RULER_H), hex(theme::FILL_1_SOLID)));
-    window.paint_quad(fill(rect(ox, oy + RULER_H - 1.0, w, 1.0), hex(theme::EDGE)));
     window.with_content_mask(Some(ContentMask { bounds: rect(ax, oy, aw, RULER_H) }), |window| {
-        use crate::looping::BARS_END;
+        use crate::looping::{BARS_END, MARKERS_H};
+        window.paint_quad(fill(rect(ax, oy + MARKERS_H, aw, BARS_END - MARKERS_H), hex(theme::FILL_3_SOLID)));
         // The play strip under the bar numbers (canvas.ts): the loop brace, and a click plays from there.
-        window.paint_quad(fill(rect(ax, oy + BARS_END, aw, RULER_H - BARS_END - 1.0), hex(theme::FILL_2_TWICE_SOLID)));
+        window.paint_quad(fill(rect(ax, oy + BARS_END, aw, RULER_H - BARS_END), hex(theme::FILL_2_TWICE_SOLID)));
+        for m in crate::ruler::marks(left, right, v.ppb, data.project.bpm, BEATS_PER_BAR).iter().filter(|m| m.tick == crate::ruler::Tick::Bar) {
+            window.paint_quad(fill(rect(x_of(m.beat).round(), oy + BARS_END, 1.0, RULER_H - BARS_END), hex(theme::FILL_2_SOLID)));
+        }
+        window.paint_quad(fill(rect(ax, oy + RULER_H - 1.0, aw, 1.0), hex(theme::EDGE)));
         if let Some((s0, e0, _)) = &ov.range {
             // The selected time on the bar numbers, as the web's ruler shows it.
             let (x0, x1) = (x_of(*s0).max(ax - 1.0), x_of(*e0).min(ax + aw + 1.0));
@@ -405,18 +410,16 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
         if ov.looped.has() {
             paint_brace(window, cx, &ov.looped, x_of(ov.looped.s), x_of(ov.looped.e), oy);
         }
-        // Bar numbers always; beat ticks, numbers and times as the zoom allows (editor_core::ruler).
+        // Bar numbers as Live draws them (canvas.ts): a numbered place gets a short hooked tick, the other bars a notch
+        // at the bottom; beats and sixteenths get numbers only when the zoom has room for them.
         for m in crate::ruler::marks(left, right, v.ppb, data.project.bpm, BEATS_PER_BAR) {
-            let x = x_of(m.beat);
-            let (top, h) = match m.tick {
-                crate::ruler::Tick::Bar => (BARS_END - 8.0, 7.0),
-                crate::ruler::Tick::Beat => (BARS_END - 5.0, 4.0),
-                crate::ruler::Tick::Sixteenth => (BARS_END - 3.0, 2.0),
-            };
-            window.paint_quad(fill(rect(x, oy + top, 1.0, h), hex(theme::FILL_4_SOLID)));
+            let x = x_of(m.beat).round();
             if let Some(label) = &m.label {
-                let (size, col) = if m.tick == crate::ruler::Tick::Bar { (T_XS, theme::RULER_TEXT) } else { (theme::T_MICRO, theme::RULER_TICK) };
-                text(window, cx, label, x + 4.0, oy + BARS_END - 20.0, size, hex(col));
+                window.paint_quad(fill(rect(x, oy + BARS_END - 8.0, 1.0, 8.0), hex(theme::RULER_TICK)));
+                window.paint_quad(fill(rect(x, oy + BARS_END - 8.0, 3.0, 1.0), hex(theme::RULER_TICK)));
+                text(window, cx, label, x + 5.0, oy + BARS_END - 15.0, theme::T_SM, hex(theme::RULER_TEXT));
+            } else if m.tick == crate::ruler::Tick::Bar {
+                window.paint_quad(fill(rect(x, oy + BARS_END - 2.0, 1.0, 2.0), hex(theme::RULER_TICK)));
             }
         }
         paint_sections(window, cx, &ov.sections, &ov.pills, |b| x_of(b), ax, aw, oy);
@@ -435,8 +438,16 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
             pb.close();
             if let Ok(p) = pb.build() { window.paint_path(p, hex(theme::WARNING)); }
         }
+        // My playhead (canvas.ts): a white triangle under the markers strip and its line down the ruler.
         let px_ = x_of(v.playhead);
-        window.paint_quad(fill(rect(px_ - 3.0, oy + RULER_H - 6.0, 7.0, 5.0), hex(theme::FG)));
+        let top = oy + crate::looping::MARKERS_H;
+        let mut pb = gpui::PathBuilder::fill();
+        pb.move_to(gpui::point(px(px_ - 4.5), px(top)));
+        pb.line_to(gpui::point(px(px_ + 5.5), px(top)));
+        pb.line_to(gpui::point(px(px_ + 0.5), px(top + 7.0)));
+        pb.close();
+        if let Ok(p) = pb.build() { window.paint_path(p, hex(theme::WHITE)); }
+        window.paint_quad(fill(rect(px_, top, 1.0, RULER_H - crate::looping::MARKERS_H), hex(theme::WHITE)));
     });
 
     // Headers
