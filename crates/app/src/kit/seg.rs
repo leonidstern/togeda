@@ -13,13 +13,16 @@ pub struct Seg {
     value: SharedString,
     small: bool,
     fill: bool,
+    info: Option<SharedString>,
     on_change: Option<Rc<dyn Fn(&SharedString, &mut Window, &mut App)>>,
 }
 
 impl Seg {
     pub fn new(id: impl Into<ElementId>, value: impl Into<SharedString>) -> Self {
-        Seg { id: id.into(), items: vec![], value: value.into(), small: false, fill: false, on_change: None }
+        Seg { id: id.into(), items: vec![], value: value.into(), small: false, fill: false, info: None, on_change: None }
     }
+    /// What the info bar says while the pointer is over any of its items (else each item's label).
+    pub fn info(mut self, w: impl Into<SharedString>) -> Self { self.info = Some(w.into()); self }
     pub fn item(mut self, value: impl Into<SharedString>, label: impl Into<SharedString>) -> Self {
         self.items.push((value.into(), label.into(), false)); self
     }
@@ -54,8 +57,7 @@ impl RenderOnce for Seg {
             .children(self.items.into_iter().enumerate().map(|(i, (v, label, off))| {
                 let on = v == self.value;
                 let cb = self.on_change.clone().filter(|_| !off);
-                div()
-                    .id(i)
+                super::said(div().id(i), self.info.clone(), &label)
                     .role(Role::RadioButton)
                     .aria_label(label.clone())
                     .aria_toggled(if on { Toggled::True } else { Toggled::False })

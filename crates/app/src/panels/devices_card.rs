@@ -31,7 +31,7 @@ pub fn card_w(cols: usize, metered: bool) -> f32 { cols as f32 * COL_W + if mete
 
 /// 20 px square buttons around names (‹ › and the chevrons, web `arrow`).
 pub fn arrow(id: impl Into<SharedString>, g: Glyph, turn: f32, label: &str, disabled: bool) -> gpui::Stateful<gpui::Div> {
-    div().id(gpui::ElementId::Name(id.into())).role(gpui::Role::Button).aria_label(SharedString::from(label.to_string()))
+    crate::info::tip(div().id(gpui::ElementId::Name(id.into())), label).role(gpui::Role::Button).aria_label(SharedString::from(label.to_string()))
         .flex().flex_none().items_center().justify_center().size(theme::sp(5.))
         .when(disabled, |d| d.opacity(0.4))
         .when(!disabled, |d| d.hover(|s| s.bg(theme::ca(theme::WHITE, 0.06))))
@@ -39,7 +39,7 @@ pub fn arrow(id: impl Into<SharedString>, g: Glyph, turn: f32, label: &str, disa
 }
 /// The web's `tiny` button: 18 px, words in 11 px, a 1 px corner.
 pub fn tiny(id: impl Into<SharedString>, label: &str, lit: bool, disabled: bool) -> gpui::Stateful<gpui::Div> {
-    div().id(gpui::ElementId::Name(id.into())).role(gpui::Role::Button).aria_label(SharedString::from(label.to_string()))
+    crate::info::tip(div().id(gpui::ElementId::Name(id.into())), label).role(gpui::Role::Button).aria_label(SharedString::from(label.to_string()))
         .flex().flex_none().items_center().h(px(theme::H_CTL_XS)).px(theme::sp(1.5)).rounded(px(theme::R1))
         .text_size(px(theme::T_XS)).line_height(px(theme::T_XS))
         .bg(theme::c(if lit { theme::ACCENT } else { theme::FILL_3 })).text_color(theme::c(if lit { theme::WHITE } else { theme::FG }))
@@ -54,7 +54,8 @@ pub fn chip(s: &str) -> impl IntoElement {
 
 /// Live's device switch: a filled 10 px square while on, an outline while off; dimmed while it doesn't run here.
 pub fn dev_switch(id: String, on: bool, name: &str, dim: bool) -> gpui::Stateful<gpui::Div> {
-    div().id(SharedString::from(id)).role(gpui::Role::Switch)
+    let words = if on { format!("{name} is on. Click to turn it off (bypass it).") } else { format!("{name} is off (bypassed). Click to turn it on.") };
+    crate::info::tip(div().id(SharedString::from(id)), words).role(gpui::Role::Switch)
         .aria_label(SharedString::from(if on { format!("Turn off {name}") } else { format!("Turn on {name}") }))
         .aria_toggled(if on { gpui::Toggled::True } else { gpui::Toggled::False })
         .flex().flex_none().items_center().justify_center().size(theme::sp(5.))
@@ -111,7 +112,8 @@ impl DevicePanel {
         let eq = matches!(p, Picture::Eq { bands, .. } if bands.len() > 1);
         let (tid, key) = (t.id.clone(), s.key.clone());
         let bands = match p { Picture::Eq { bands, .. } => bands.clone(), _ => vec![] };
-        div().id(SharedString::from(format!("fx-picture-{}", s.key))).role(gpui::Role::Image).aria_label(SharedString::from(pic::describe(p, sel)))
+        let words = if eq { "The picture is a sketch from the plug-in's settings: click a band to show its knobs" } else { "The picture is a sketch from the plug-in's settings" };
+        crate::info::tip(div().id(SharedString::from(format!("fx-picture-{}", s.key))), words).role(gpui::Role::Image).aria_label(SharedString::from(pic::describe(p, sel)))
             .w_full().h(px(PIC_H)).flex_none().bg(theme::c(theme::PAGE)).overflow_hidden()
             .child(canvas)
             .when(eq, |d| d.cursor_pointer().on_mouse_down(MouseButton::Left, cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
@@ -139,7 +141,7 @@ impl DevicePanel {
         let cell = div().relative().flex().flex_col().items_center().gap(theme::sp(0.5)).w(px(KNOB_W)).child(name);
         let cell = if k.steps == 2 {
             let on = v >= 0.5;
-            cell.child(div().id(SharedString::from(format!("fx-knob-{}-{}", key, k.i))).role(gpui::Role::Switch)
+            cell.child(crate::info::tip(div().id(SharedString::from(format!("fx-knob-{}-{}", key, k.i))), format!("{}: {}. Click to switch it.", k.name, if on { "on" } else { "off" })).role(gpui::Role::Switch)
                 .aria_label(SharedString::from(k.name.clone())).aria_toggled(if on { gpui::Toggled::True } else { gpui::Toggled::False })
                 .min_h(theme::sp(4.)).max_w_full().px(theme::sp(1.5)).py(theme::sp(0.5)).border_1().text_size(px(theme::T_MICRO)).line_height(px(11.0)).text_center() // ds-ok: the web's own leading and offsets here
                 .map(|d| if on { d.bg(theme::c(theme::ACCENT)).border_color(theme::c(theme::ACCENT)).text_color(theme::c(theme::WHITE)) } else { d.bg(theme::c(theme::PAGE)).border_color(theme::c(theme::FILL_2)).text_color(theme::c(theme::FG_2)) })
@@ -152,7 +154,8 @@ impl DevicePanel {
                     if p.knob.is_some() { p.knob_to(if k2.v >= 0.5 { 0.0 } else { 1.0 }, cx); p.knob_end(cx); }
                 }))))
         } else {
-            cell.child(div().id(SharedString::from(format!("fx-knob-{}-{}", key, k.i))).role(gpui::Role::Slider)
+            cell.child(crate::info::tip(div().id(SharedString::from(format!("fx-knob-{}-{}", key, k.i))),
+                    if mapping { format!("{}: click to map it to the macro", k.name) } else if macro_.is_some() { format!("{} {text}: a macro turns it", k.name) } else { format!("{} {text}: drag up or down (Shift: fine) · double-click or Option-click: its default", k.name) }).role(gpui::Role::Slider)
                     .aria_label(SharedString::from(format!("{} {}", k.name, text)))
                     .size(px(KNOB_BOX)).flex().items_center().justify_center().flex_none()
                     .child(gpui::canvas(|_, _, _| (), move |b, _, window, _| knob::paint(window, b, v, 0.0, !can)).size(px(KNOB_SIZE)))
@@ -187,12 +190,13 @@ impl DevicePanel {
         let title = self.title_bar(&t.id, &card, picked, running, look.pic.as_ref().is_some_and(|p| p.approx()), swapping, cx);
         let sound = (!gear && !s.kit).then(|| self.sound_line(t, s, cx));
         let (t2, k2) = (t.id.clone(), s.key.clone());
-        let badge = (!text.is_empty()).then(|| div().id(SharedString::from(format!("fx-badge-{}", s.key))).flex().flex_none().items_center().gap(theme::sp(1.)).px(theme::sp(1.5)).py(theme::sp(0.5))
+        let stopped_words = format!("{} stopped working ({text}). The track plays without it, in time. Reload makes it again from the project's settings.", shown_name(s));
+        let badge = (!text.is_empty()).then(|| crate::info::tip(div().id(SharedString::from(format!("fx-badge-{}", s.key))), if stopped { stopped_words } else { text.clone() }).flex().flex_none().items_center().gap(theme::sp(1.)).px(theme::sp(1.5)).py(theme::sp(0.5))
             .text_size(px(theme::T_XS)).line_height(px(14.0)) // ds-ok: the web's own leading and offsets here
             .map(|d| if bad { d.bg(theme::ca(theme::WARNING, 0.14)).text_color(theme::c(theme::WARNING)) } else { d.bg(theme::ca(theme::WHITE, 0.06)).text_color(theme::c(theme::FG_2)) })
             .child(glyph::icon(Glyph::Info, 0.0, theme::c(if bad { theme::WARNING } else { theme::FG_2 })))
             .child(div().flex_1().min_w_0().child(text))
-            .children(stopped.then(|| div().id(SharedString::from(format!("fx-reload-{}", s.key))).role(gpui::Role::Button).aria_label(SharedString::from(format!("Reload {}", shown_name(s))))
+            .children(stopped.then(|| crate::info::tip(div().id(SharedString::from(format!("fx-reload-{}", s.key))), format!("Reload: the app makes {} again from the project's settings", shown_name(s))).role(gpui::Role::Button).aria_label(SharedString::from(format!("Reload {}", shown_name(s))))
                 .flex_none().underline().text_color(theme::c(theme::WARNING)).child("Reload")
                 .on_click(cx.listener(move |p, _, _, cx| { cx.stop_propagation(); p.reload(&t2, &k2, cx) })))));
         // The body: gear's controls, a kit's pads, Configure, or the picture and the knobs.
@@ -290,8 +294,9 @@ impl DevicePanel {
                     if p.pick == Some(Pick::Swap(u.clone())) { p.pick = None; cx.notify(); } else { p.configuring = None; p.open_picker(Pick::Swap(u.clone()), w, cx) }
                 }))
         });
-        div()
-            .id(SharedString::from(format!("fx-title-{unit}")))
+        let words = if rack { format!("Rack {name}: drag to move it · double-click to fold it · ··· for more") }
+            else { format!("{name}: drag to move it (Option: copy) · double-click to fold it · ··· for more") };
+        crate::info::tip(div().id(SharedString::from(format!("fx-title-{unit}"))), words)
             .flex().flex_none().items_center().gap(theme::sp(1.)).min_h(theme::sp(5.)).pr(theme::sp(0.5))
             .bg(if picked { theme::ca(theme::ACCENT, 0.35) } else if rack { theme::c(theme::FILL_3) } else { theme::c(theme::FILL_2) })
             .on_drag(drag, |d: &FxDrag, _, _, cx| cx.new(|_| DragGhost(d.name.clone())))
@@ -323,7 +328,8 @@ impl DevicePanel {
         let w = (STRIP_LEAD * n + 6.0).max(STRIP_W);
         let on = card.on();
         let (nl, ml) = (lines.clone(), more.clone());
-        div().id(SharedString::from(format!("fx-strip-{unit}"))).role(gpui::Role::Group).aria_label(SharedString::from(format!("{name}, folded")))
+        let words = format!("{name}{}: folded. Double-click or click the arrow to open it.", preset.as_ref().map_or(String::new(), |p| format!(" · {p}")));
+        crate::info::tip(div().id(SharedString::from(format!("fx-strip-{unit}"))), words).role(gpui::Role::Group).aria_label(SharedString::from(format!("{name}, folded")))
             .flex().flex_col().items_center().gap(theme::sp(0.5)).flex_none().w(px(w)).h_full().py(theme::sp(0.5))
             .bg(if picked { theme::ca(theme::ACCENT, 0.35) } else if rack { theme::c(theme::FILL_3) } else { theme::c(theme::FILL_2) })
             .on_click(cx.listener(move |p, ev: &gpui::ClickEvent, _, cx| if ev.click_count() == 2 { p.fold(&c3, cx) }))

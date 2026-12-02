@@ -75,7 +75,7 @@ pub fn toggle_help(cx: &mut App) {
 /// Gives an element words for the bar while the pointer is over it (the web's `data-info`).
 pub fn tip(d: gpui::Stateful<gpui::Div>, words: impl Into<String>) -> gpui::Stateful<gpui::Div> {
     let words: String = words.into();
-    d.on_hover(move |over, _, cx| if *over { dom(cx, &words) } else if cx.global::<Info>().dom == words { dom(cx, "") })
+    d.on_hover(move |over, _, cx| if *over { dom(cx, &words) } else if cx.try_global::<Info>().is_some_and(|i| i.dom == words) { dom(cx, "") })
 }
 
 // ---------- the timeline's words ----------

@@ -122,6 +122,7 @@ pub mod mixer {
 pub mod session_view {
     pub mod launcher;
     pub mod layout;
+    pub mod words;
 }
 pub mod panels {
     pub mod timecode;
