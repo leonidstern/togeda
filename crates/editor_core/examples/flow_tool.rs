@@ -218,7 +218,7 @@ fn export(a: &[String]) -> Result<()> {
             loaded.push(id.clone());
             job.prints.push((index, id));
         }
-        let body = export::run_body(&song, &job, &live.project, &built.bytes, &built.sources, &|id| ids.iter().position(|t| t == id), &stem_list, end).map_err(|e| anyhow!(e))?;
+        let body = export::run_body(&song, &job, &live.project, &built.bytes, &built.sources, &editor_core::session::renders_of(&built), &|id| ids.iter().position(|t| t == id), &stem_list, end).map_err(|e| anyhow!(e))?;
         let done = live.clone().export(body, |_| {}, Default::default()).await.map_err(|e| anyhow!(e))?;
         for id in &loaded { live.unload_print(id); }
         // The files the app wrote are in its song folder's Bounced Files (`Done.dir`).

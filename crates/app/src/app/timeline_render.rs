@@ -60,7 +60,7 @@ impl Timeline {
         let built = crate::session::build_snapshot(&song, &tl, live.rate, &live.frames.lock().unwrap());
         let ids = crate::session::snapshot_track_ids(&song, &tl);
         let files: Vec<(String, String)> = plan.tracks.iter().map(|t| (t.id.clone(), t.file.clone())).collect();
-        let body = crate::export_job::audio_body(&song, &live.project, &built.bytes, &built.sources, &|id| ids.iter().position(|t| t == id), &files, plan.s, plan.e);
+        let body = crate::export_job::audio_body(&song, &live.project, &built.bytes, &built.sources, &editor_core::session::renders_of(&built), &|id| ids.iter().position(|t| t == id), &files, plan.s, plan.e);
         let body = match body { Ok(b) => b, Err(e) => return say(e) };
         say("Consolidating…".into());
         cx.notify();
@@ -123,7 +123,7 @@ impl Timeline {
                 };
                 let print = match print_copy(&live, &song, &j.id, cx).await { Ok(id) => id, Err(e) => { *shared.status.lock().unwrap() = e; return; } };
                 let start = crate::export_job::frames_at(&song, j.s).round();
-                let body = crate::export_job::sound_body(&song, &live.project, &built.bytes, &built.sources, &|id| order.iter().position(|t| t == id),
+                let body = crate::export_job::sound_body(&song, &live.project, &built.bytes, &built.sources, &editor_core::session::renders_of(&built), &|id| order.iter().position(|t| t == id),
                     &[(j.id.clone(), format!("{}.wav", j.name))], j.s, j.e, &[(index as i64, print.clone())], editor_core::commit::TAIL);
                 let done = match body {
                     Err(e) => Err(e),

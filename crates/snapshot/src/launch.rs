@@ -5,7 +5,7 @@
 use serde::Deserialize;
 
 /// One loop pass of a launched audio clip: `length` transport frames at `start`, from source frame `offset`.
-#[derive(Debug, Clone, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Deserialize, PartialEq, Default)]
 pub struct LaunchPiece {
     pub track: String,
     pub start: f64,
@@ -16,8 +16,12 @@ pub struct LaunchPiece {
     #[serde(default)] pub gain_db: f64,
     /// Written as the clip's creation stamp (engine.ts passes `order`).
     #[serde(default)] pub order: f64,
-    /// Warped audio pieces aren't ported: they are listed in `Built::gaps`.
+    /// A warped audio piece plays its render (`warp`, `wb` and `wm` as the Session clip holds them), made by the
+    /// app from `blob` like an arrangement clip's; `offset` is the source frame the pass starts at.
     #[serde(default)] pub warped: bool,
+    #[serde(default)] pub warp: Option<crate::warp::WarpIn>,
+    #[serde(default)] pub wb: Option<f64>,
+    #[serde(default)] pub wm: Vec<(f64, f64)>,
     /// A launched MIDI clip's pass (engine.ts `p.notes`): its notes as if a MIDI clip sat on the timeline from
     /// the piece's start, from source tick `src_tick`; `notes` are the pass's notes in source ticks (loop expanded).
     #[serde(default)] pub midi: bool,

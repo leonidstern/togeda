@@ -30,7 +30,11 @@ async fn render_with(live: Arc<Live>, song: Rc<project::Song>, mut job: crate::e
         None => None,
     };
     let tl = song.timeline();
-    let built = crate::session::build_snapshot(&song, &tl, live.rate, &live.frames.lock().unwrap());
+    // A range export with printed plug-ins stops the clips at the range's end, so the tail rings out only what the
+    // plug-ins print, not the bars after (engine.ts `until`).
+    let until = editor_core::export::until_frames(&song, &job, printed, live.rate);
+    let built = crate::session::build_snapshot_with(&song, &tl, live.rate, &live.frames.lock().unwrap(), |i| i.until = until);
+    let renders = editor_core::session::renders_of(&built);
     let ids = crate::session::snapshot_track_ids(&song, &tl);
     let stems: Vec<(String, String)> = crate::panels::export::stem_tracks(&song);
     let end = song.clips.iter().map(|c| c.end_tick).fold(0.0, f64::max);
@@ -63,9 +67,9 @@ async fn render_with(live: Arc<Live>, song: Rc<project::Song>, mut job: crate::e
     let body = match failed {
         Some(e) => Err(e),
         None => match (&video, &token) {
-            (Some((pic, o)), Some(token)) => editor_core::to_share::body(&song, &job, &live.project, &built.bytes, &built.sources,
+            (Some((pic, o)), Some(token)) => editor_core::to_share::body(&song, &job, &live.project, &built.bytes, &built.sources, &renders,
                 &|id| ids.iter().position(|t| t == id), pic, o, token),
-            _ => crate::export_job::run_body(&song, &job, &live.project, &built.bytes, &built.sources,
+            _ => crate::export_job::run_body(&song, &job, &live.project, &built.bytes, &built.sources, &renders,
                 &|id| ids.iter().position(|t| t == id), &stems, end),
         },
     };

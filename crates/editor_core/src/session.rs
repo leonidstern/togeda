@@ -169,7 +169,7 @@ pub fn snapshot_input(song: &Song, tl: &Project, rate: u32, frames: &HashMap<Str
     patch(&mut input);
     // Warped clips play their renders, whose lengths the first pass learns (togeda.ts `snapshot`: a second pass with
     // `renderFrames`), so a clip that plays to the render's end gets no declick tail.
-    if input.clips.iter().any(|c| !c.midi && c.warp.as_ref().is_some_and(|w| w.on)) {
+    if input.clips.iter().any(|c| !c.midi && c.warp.as_ref().is_some_and(|w| w.on)) || input.launch.iter().any(|p| p.warped) {
         for r in snapshot::build(&input).renders {
             if r.map.len() >= 2 { input.files.insert(r.key.clone(), (r.map[r.map.len() - 2] - r.map[0]).round()); }
         }
