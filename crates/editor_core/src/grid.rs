@@ -24,7 +24,8 @@ pub struct Grid {
     pub on: bool,
 }
 
-impl Default for Grid { fn default() -> Self { Grid { div: Div::Auto, triplet: false, on: true } } }
+/// 1/16 to start, as the old app's toolbar (main.tsx `snap: "16"`).
+impl Default for Grid { fn default() -> Self { Grid { div: Div::N(16), triplet: false, on: true } } }
 
 /// The fixed divisions, wide to narrow.
 pub const DIVS: [u32; 5] = [2, 4, 8, 16, 32];
@@ -79,9 +80,10 @@ impl Grid {
         Some(self)
     }
     pub fn label(&self) -> String { label_of(&self.id()) }
-    /// Every pick the pop-up offers: (id, words).
+    /// Every grid the toolbar's Snap pop-up offers, as the old app's: Bar, 1/2 to 1/32T (Auto is only an older choice
+    /// read back; the pop-up's last item, Off, is the toolbar's).
     pub fn options() -> Vec<(String, String)> {
-        let mut v = vec![("auto".to_string(), "Auto".to_string()), ("bar".into(), "Bar".into())];
+        let mut v = vec![("bar".to_string(), "Bar".to_string())];
         for n in DIVS { for t in [false, true] { let id = format!("{n}{}", if t { "t" } else { "" }); v.push((id.clone(), label_of(&id))); } }
         v
     }
@@ -89,7 +91,7 @@ impl Grid {
     pub fn from_json(v: &serde_json::Value) -> Grid {
         let g = Grid::default();
         let on = v.get("on").and_then(|x| x.as_bool()).unwrap_or(true);
-        let mut g = v.get("grid").and_then(|x| x.as_str()).and_then(|s| g.with_id(s)).unwrap_or(g);
+        let mut g = v.get("grid").and_then(|x| x.as_str()).filter(|s| *s != "auto").and_then(|s| g.with_id(s)).unwrap_or(g);
         g.on = on;
         g
     }
@@ -140,7 +142,7 @@ mod tests {
         let g = Grid::default().with_id("8").unwrap();
         assert_eq!(g.step(1.0, 4.0), Some(0.5));
         assert_eq!(g.step(500.0, 4.0), Some(0.5));
-        assert_eq!(Grid::default().step(12.0, 4.0), Some(1.0)); // Auto follows the zoom
+        assert_eq!(Grid { div: Div::Auto, ..Grid::default() }.step(12.0, 4.0), Some(1.0)); // Auto follows the zoom
         assert_eq!(Grid { div: Div::Bar, ..g }.step(12.0, 3.0), Some(3.0));
     }
 
@@ -164,7 +166,7 @@ mod tests {
         assert_eq!(bar.div, Div::Bar);
         assert_eq!(bar.wider().div, Div::Bar);
         assert_eq!(bar.narrower().div, Div::N(4));
-        assert_eq!(Grid::default().narrower().div, Div::N(32)); // Auto starts from 1/16
+        assert_eq!(Grid { div: Div::Auto, ..Grid::default() }.narrower().div, Div::N(32)); // Auto starts from 1/16
         assert!(Grid { on: false, ..g }.narrower().on, "choosing a grid turns Snap on");
     }
 
@@ -173,7 +175,7 @@ mod tests {
         let g = Grid::default().with_id("4").unwrap().toggle_triplet();
         assert_eq!(g.id(), "4t");
         assert_eq!(g.toggle_triplet().id(), "4");
-        assert_eq!(Grid::default().toggle_triplet().id(), "16t");
+        assert_eq!(Grid { div: Div::Auto, ..Grid::default() }.toggle_triplet().id(), "16t");
         assert_eq!(Grid { div: Div::Bar, ..Grid::default() }.toggle_triplet().id(), "2t");
     }
 

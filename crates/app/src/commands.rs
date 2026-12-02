@@ -708,6 +708,8 @@ pub fn init(cx: &mut App) {
     tab_keys!("1" => ShowTab1, "2" => ShowTab2, "3" => ShowTab3, "4" => ShowTab4, "5" => ShowTab5, "6" => ShowTab6, "7" => ShowTab7, "8" => ShowTab8);
     keys.push(KeyBinding::new("cmd-,", AppSettings, None)); // the Mac's own key in every key set, not in the table
     keys.push(KeyBinding::new("cmd-/", KeyboardShortcuts, None)); // the web's shortcut sheet key (PUX-167), every key set
+    // ? hides the info bar's help words (web InfoBar): GPUI names the typed "?"; some layouts report shift-/.
+    for k in ["?", "shift-/"] { keys.push(KeyBinding::new(k, InfoBarHelp, Some("Timeline && !TextField"))); }
     cx.bind_keys(keys);
 }
 
