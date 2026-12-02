@@ -91,8 +91,9 @@ jobs:
           IDENTITY=$(security find-identity -v -p codesigning "$KEYCHAIN" | grep "Developer ID Application" | head -1 | sed -E 's/.*"(.*)".*/\1/')
           if [ -z "$IDENTITY" ]; then echo "MACOS_CERT_P12 has no Developer ID Application certificate"; exit 1; fi
           # The plug-in host loads people's plug-ins: the app's entitlements.
-          codesign --force --options runtime --timestamp --entitlements crates/app/macos/DawBridge.entitlements --sign "$IDENTITY" build/daw-bridge-headless
-          codesign --force --options runtime --timestamp --sign "$IDENTITY" build/togeda build/togeda-render build/togeda-picture
+          # --keychain: the Mac Studio runner's user has no login keychain (as in bridge.yml).
+          codesign --force --options runtime --timestamp --keychain "$KEYCHAIN" --entitlements crates/app/macos/DawBridge.entitlements --sign "$IDENTITY" build/daw-bridge-headless
+          codesign --force --options runtime --timestamp --keychain "$KEYCHAIN" --sign "$IDENTITY" build/togeda build/togeda-render build/togeda-picture
           mkdir -p "$RUNNER_TEMP/notarize" && cp build/togeda build/togeda-render build/daw-bridge-headless build/togeda-picture "$RUNNER_TEMP/notarize/"
           ditto -c -k --keepParent "$RUNNER_TEMP/notarize" "$RUNNER_TEMP/notarize.zip"
           xcrun notarytool submit "$RUNNER_TEMP/notarize.zip" --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" \
@@ -100,6 +101,9 @@ jobs:
           cat "$RUNNER_TEMP/notarize.json"
           STATUS=$(plutil -extract status raw "$RUNNER_TEMP/notarize.json" 2>/dev/null || echo unknown)
           if [ "$STATUS" != "Accepted" ]; then echo "Notarization: $STATUS"; exit 1; fi
+      - name: Remove the signing keychain
+        if: always()
+        run: security delete-keychain "$RUNNER_TEMP/signing.keychain-db" || true
       - uses: actions/download-artifact@v4
         with:
           name: tools-linux-x64
