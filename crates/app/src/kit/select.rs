@@ -1,9 +1,11 @@
 //! A pop-up button (the web kit's Select, no native <select>): the picked option's full name and a chevron; a click
-//! opens our Menu under it, at least as wide as the button, with a check on the picked one. `small()` is the web's
+//! opens a menu under it, at least as wide as the button, with a check on the picked one: the Mac's own in the Mac app
+//! (Leo 2026-12-02, "1": drop-downs as native as the right-click menus, `menu::pop`), our Menu elsewhere. `small()` is the web's
 //! `Select small` (18 px, 10 px text, a caption inside before the value: the toolbar's Snap and Nudge); `fit()` sizes
 //! the button to its words instead of a fixed width.
-use super::{menu::{Menu, MenuItem}, theme};
-use gpui::{App, Anchor, ElementId, FocusHandle, KeyDownEvent, SharedString, Window, anchored, deferred, div, prelude::*, px};
+use super::{menu::{self, Menu, MenuItem}, theme};
+use gpui::{App, Anchor, Bounds, ElementId, Pixels, FocusHandle, KeyDownEvent, SharedString, Window, anchored, deferred, div, prelude::*, px};
+use std::cell::Cell;
 use std::rc::Rc;
 
 #[derive(IntoElement)]
@@ -49,6 +51,8 @@ impl RenderOnce for Select {
         let focus = window.use_keyed_state((self.id.clone(), "focus"), cx, |_, cx| cx.focus_handle());
         let was = window.use_keyed_state((self.id.clone(), "was"), cx, |_, _| None::<FocusHandle>);
         let fh = focus.read(cx).clone();
+        // Where the button is, for the Mac's menu under it.
+        let area = window.use_keyed_state((self.id.clone(), "area"), cx, |_, _| Rc::new(Cell::new(None::<Bounds<Pixels>>))).read(cx).clone();
         if is_open && !fh.is_focused(window) { window.focus(&fh, cx); }
         let label = self.options.iter().find(|(v, _)| *v == self.value).map(|(_, l)| l.clone()).unwrap_or_else(|| self.value.clone());
         let (o1, o2) = (open.clone(), open.clone());
@@ -58,15 +62,18 @@ impl RenderOnce for Select {
             if let Some(f) = w2.update(cx, |p, _| p.take()) { w.focus(&f, cx); }
         });
         let (c1, c2) = (close.clone(), close.clone());
-        let items: Vec<MenuItem> = self
-            .options
-            .iter()
-            .map(|(v, l)| {
-                let on = *v == self.value;
-                let (v, cb) = (v.clone(), self.on_change.clone());
-                MenuItem::new(l.clone(), move |w, cx| if let Some(f) = &cb { f(&v, w, cx) }).checked(on)
-            })
-            .collect();
+        let make = {
+            let (options, value, cb) = (self.options.clone(), self.value.clone(), self.on_change.clone());
+            move || -> Vec<MenuItem> {
+                options.iter().map(|(v, l)| {
+                    let on = *v == value;
+                    let (v, cb) = (v.clone(), cb.clone());
+                    MenuItem::new(l.clone(), move |w, cx| if let Some(f) = &cb { f(&v, w, cx) }).checked(on)
+                }).collect()
+            }
+        };
+        let items = if is_open { make() } else { vec![] };
+        let (area2, min_w) = (area.clone(), self.width);
         let word: SharedString = match &self.prefix { Some(p) => format!("{p}: {label}").into(), None => label.clone() };
         super::said(div().id(self.id.clone()), self.info.clone(), &word)
             // VoiceOver: a pop-up button that says the chosen option and whether its list is open.
@@ -92,7 +99,15 @@ impl RenderOnce for Select {
             .when_some(self.prefix.clone(), |d, p| d.child(div().flex_none().text_color(theme::c(theme::FG_2)).child(p)))
             .child(div().flex_1().when(!self.small, |d| d.font_weight(gpui::FontWeight::MEDIUM)).child(label))
             .child(super::icon::glyph(super::icon::Icon::UpDown, 16).size(px(if self.small { 12. } else { 16. })).text_color(theme::c(theme::FG_2)))
+            .child(gpui::canvas(move |b, _, _| area.set(Some(b)), |_, _, _, _| {}).absolute().top_0().left_0().size_full())
             .when(!self.disabled, |d| d.on_click(move |_, w, cx| {
+                if menu::native(cx) {
+                    // The Mac's menu, under the button's left edge, at least as wide as the button.
+                    let Some(b) = area2.get() else { return };
+                    let at = gpui::point(b.left(), b.bottom() + px(4.));
+                    menu::pop_wide(make(), at, f32::from(b.size.width).max(min_w), w, cx, |_, _| {});
+                    return;
+                }
                 let opening = !*o1.read(cx);
                 if opening { let f = w.focused(cx); w1.update(cx, |p, _| *p = f); }
                 o1.update(cx, |o, cx| { *o = opening; cx.notify(); });
