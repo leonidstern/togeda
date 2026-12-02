@@ -18,6 +18,8 @@ pub struct TabInfo {
     pub asleep: bool,
     /// Playing: a green ▶ before the name (web `.tab-play`).
     pub playing: bool,
+    /// A collaborator changed it since it was last in front: a dot after the name (web `.tab-dot`).
+    pub changed: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -85,6 +87,7 @@ impl Render for TabRow {
                     .when(t.playing, |d| d.child(crate::kit::icon::glyph(crate::kit::icon::Icon::Play, 16).size(theme::sp(2.5)).text_color(theme::c(theme::LEVEL))))
                     .child(div().flex_auto().min_w_0().line_height(px(13.)).max_h(px(26.)).overflow_hidden().child(t.name.clone())) // ds-ok: two 13 px lines (web .tab-name)
                     .when(t.asleep, |d| d.child(div().flex_none().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_3)).child("Asleep")))
+                    .when(t.changed, |d| d.child(div().flex_none().size(theme::sp(1.5)).rounded_full().bg(theme::c(theme::ACCENT))))
                     .child(
                         div()
                             .id(("close", i))
