@@ -183,6 +183,13 @@ impl Shell {
                 crowd: Box::new(move |cx, people| { crowd.update(cx, |t, cx| t.set_people(people, cx)).ok(); }),
             };
             crate::collab::follow(d, move |cx| tl.read(cx).live(), cx, move |_, line| *sh.status.lock().unwrap() = line, presence);
+            // Reviewers' comments, versions' mixes and Download Originals (online.rs).
+            let (t1, t2, sh) = (timeline.clone(), timeline.downgrade(), timeline.read(cx).shared.clone());
+            crate::online::follow(d, crate::online::Hooks {
+                live: Rc::new(move |cx| t1.read(cx).live()),
+                say: Rc::new(move |_, line| *sh.status.lock().unwrap() = line),
+                took: Rc::new(move |cx, got| { t2.update(cx, |t, cx| t.took_files(got, cx)).ok(); }),
+            }, cx);
         }
         let info = cx.new(|cx| crate::info::InfoBar::new(doc.clone(), cx));
         if let Some((browser, _, _)) = &panels { Self::feed_plugins(timeline.clone(), browser.read(cx).library(), cx); }
@@ -868,6 +875,10 @@ impl Render for Shell {
                     .flex()
                     .flex_col()
                     .children(self.doc.as_ref().and_then(|d| crate::panels::versions::banner(d, cx)))
+                    .children(self.doc.as_ref().and_then(|d| {
+                        let tl = self.timeline.clone();
+                        crate::online::originals_bar(d, Rc::new(move |cx| tl.read(cx).live()), cx)
+                    }))
                     .children(self.safe_bar(cx))
                     .children(self.missing_bar(cx))
                     .child(self.preview_guard(div().flex_1().min_h_0().relative().child(main), cx))

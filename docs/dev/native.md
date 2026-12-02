@@ -388,6 +388,27 @@ picture `spot` shows as "Spot on the picture". A click on one shows its time on 
 comment is the newest message the box offers "Answer <name>" (`POST /v1/projects/{id}/reviews/{review}/comments`). Not
 here: Resolve on a reviewer's comment, pins on the timeline for them, voice notes, albums.
 
+### Version mixes and Download Originals
+
+`crates/app/src/online.rs` runs beside the rooms once the app is connected (the logic is `editor_core::version_mix` and
+`originals`):
+
+- **A mix with every named version** (B4, web `versionMix`): Save Version… in an online project this person edits
+  sends the version to the server (a new UUID, its time and version vector; "not here yet" is tried again for 30 s),
+  then the app makes the mix as Send for Review's (`mix_render`), it is uploaded and kept on the version (`PUT
+  …/versions/{v}/mix`); the Versions tab says how far it is. Put Online saves a "Put Online" version in the project
+  that went up (the clean copy's window once it sees it online). Versions with a mix (matched with the server's by
+  name and time) have **Listen**: the mix comes into the app's data folder (`Mixes/<hash>.m4a`), into the app, and
+  plays to this person as a one-track project in Preview's place (the banner has Back only).
+- **Download Originals** (web `askAbove`, OriginalsBar.tsx): the audio the project plays that the app doesn't have is
+  weighed by `/v1/blobs/status`; up to 2 GB comes down by itself into Audio Files (checked against its hash), more
+  waits for the bar's **Download Originals** (kept per project in the app's state `togeda.originalsOk`) or **Not
+  Now** (this visit). Each file goes into the app as it lands and plays at once. Files the server has no ready copy of
+  wait for the next look.
+- `TOGEDA_FAKE_ONLINE=1` fills both with made-up state (2.4 GB held, the newest
+  named version with a mix) for screen checks with no app or services. Untested on a Mac: decoding the AAC mix for Listen (Apple's decoder), and the downloads
+  against the real media edge.
+
 ## Presence and Follow
 
 `editor_core::presence` holds the rules; `collab.rs` runs them and `timeline_people.rs` shows them. The window sends the

@@ -7,9 +7,9 @@
 //! {only: "reviews"}`, the project's own id); only the mix, the cover and the section names go up, never the project.
 //! An online project gets the review on itself, and the api saves its named version with the mix on it.
 //!
+//! A named version's own mix is `version_mix`.
 //! Where it stops (the web does these): the picture's copy and timecode, the review card (the link's preview
-//! picture), More People on a review sent before, reviewers' comments coming back into the project, and
-//! `localProjects`' `reviews` note (the new name of a renamed project reaching its review links).
+//! picture), More People on a review sent before, and `localProjects`' `reviews` note (the new name of a renamed project reaching its review links).
 use crate::export::Done;
 use crate::share::{credentials, slug, Net, PutError};
 use project::Song;
@@ -368,17 +368,7 @@ pub async fn send(net: &Net, web: &str, base: &Value, mix: &Mix, o: &SendOpts, g
     };
     stop()?;
     say("Uploading the mix…".into());
-    let claim = FileClaim { name: Some("mix.m4a".into()), kind: Some("video".into()), ..FileClaim::audio(mix.hash.clone(), mix.size as i64) };
-    let answers = net.api.blobs_check(&target, &[claim]).await.map_err(failed)?;
-    match answers.get(&mix.hash) {
-        Some(ClaimAnswer::Have) => {}
-        Some(ClaimAnswer::Upload { upload, token, multipart, part_size, .. }) => {
-            net.edge.upload(upload, token, *multipart, *part_size, &mix.path, mix.size).await.map_err(failed)?;
-            net.api.blobs_complete(&mix.hash, upload, Some(token)).await.map_err(failed)?;
-        }
-        Some(ClaimAnswer::Refused { reason }) => return Err(PutError::Failed(format!("Togeda didn't take the mix: {reason}."))),
-        None => return Err(PutError::Failed("Togeda didn't answer for the mix.".into())),
-    }
+    upload(net, &target, mix).await?;
     stop()?;
     say("Checking the upload…".into());
     wait_ready(net, &target, &mix.hash).await?;
@@ -397,8 +387,23 @@ pub async fn send(net: &Net, web: &str, base: &Value, mix: &Mix, o: &SendOpts, g
     Ok(Sent { n: made.n, id: made.id, links, cover_failed })
 }
 
+/// The mix claimed as a `video` file of `target` and sent to the media edge (a file the server has is not sent again).
+pub(crate) async fn upload(net: &Net, target: &str, mix: &Mix) -> Result<(), PutError> {
+    let claim = FileClaim { name: Some("mix.m4a".into()), kind: Some("video".into()), ..FileClaim::audio(mix.hash.clone(), mix.size as i64) };
+    let answers = net.api.blobs_check(target, &[claim]).await.map_err(failed)?;
+    match answers.get(&mix.hash) {
+        Some(ClaimAnswer::Have) => Ok(()),
+        Some(ClaimAnswer::Upload { upload, token, multipart, part_size, .. }) => {
+            net.edge.upload(upload, token, *multipart, *part_size, &mix.path, mix.size).await.map_err(failed)?;
+            net.api.blobs_complete(&mix.hash, upload, Some(token)).await.map_err(failed)
+        }
+        Some(ClaimAnswer::Refused { reason }) => Err(PutError::Failed(format!("Togeda didn't take the mix: {reason}."))),
+        None => Err(PutError::Failed("Togeda didn't answer for the mix.".into())),
+    }
+}
+
 /// The mix is checked by the server a moment after it is complete; the review needs it ready (the web polls too).
-async fn wait_ready(net: &Net, project: &str, hash: &str) -> Result<(), PutError> {
+pub(crate) async fn wait_ready(net: &Net, project: &str, hash: &str) -> Result<(), PutError> {
     let hashes = [hash.to_string()];
     for i in 0..120 {
         let s = net.api.blob_status(project, &hashes).await.map_err(put_error)?;
