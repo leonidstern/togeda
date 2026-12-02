@@ -197,7 +197,13 @@ impl Timeline {
             if n == 0 { "No open comments to export.".to_string() } else {
                 let folder = d.path().parent().map(std::path::Path::to_path_buf).unwrap_or_default();
                 match editor_core::comment_export::write(&folder, d.name(), &d.song, &threads, mid, false) {
-                    Ok((p, n)) => format!("{} exported to Bounced Files › {}", if n == 1 { "1 comment".to_string() } else { format!("{n} comments") }, p.file_name().map_or_else(String::new, |f| f.to_string_lossy().into_owned())),
+                    Ok((p, n)) => {
+                        // With a picture the .mid starts at the project's start timecode: Pro Tools needs Spot there.
+                        let tc = if mid { editor_core::comment_export::start_tc(&d.song).map(|x| x.0) } else { None };
+                        format!("{} exported to Bounced Files › {}{}", if n == 1 { "1 comment".to_string() } else { format!("{n} comments") },
+                            p.file_name().map_or_else(String::new, |f| f.to_string_lossy().into_owned()),
+                            tc.map_or(String::new(), |t| format!(". It starts at {t}, the project's start: in Pro Tools, import it with Spot and that timecode.")))
+                    }
                     Err(e) => format!("Couldn't export the comments: {e}"),
                 }
             }
