@@ -84,3 +84,8 @@ export function personColor(name: string): string {
   for (const ch of name) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
   return PEOPLE[h % PEOPLE.length];
 }
+
+/** Text on a track colour: the page's dark ink on every one (the colours that needed white are retired, Leo 2026-12-01). */
+export function inkOn(_hex: string): string {
+  return "var(--color-page)";
+}
