@@ -105,7 +105,8 @@ fn the_pointer_adds_moves_and_deletes_points_like_the_page() {
     let tmp = tempfile::tempdir().unwrap();
     let (mut d, _f) = open(tmp.path(), "Pointer");
     let (pad, chords) = (track(&d, "Pad"), track(&d, "Chords"));
-    let mut l = Lanes { show: true, ..Lanes::default() };
+    let mut l = Lanes::default();
+    l.show = true;
 
     // Free lane space on the Pad (it has no clip before beat 8): a click adds a point on the grid, at the height pressed.
     let p = at(2.9, 1, 0.5);
@@ -216,7 +217,8 @@ fn main_has_lanes_like_a_track_and_plays_its_volume() {
     let main = ops::main_node(&d.song()).expect("a project has a Main").to_string();
     assert_eq!(ops::options(&d.song(), &main)[0].0, "vol");
     assert!(!ops::options(&d.song(), &main).iter().any(|o| o.0 == "pan"), "Main has no pan");
-    let mut l = Lanes { show: true, ..Lanes::default() };
+    let mut l = Lanes::default();
+    l.show = true;
 
     // A click on Main's lane adds a volume point (the line over its row, as on a track).
     let p = main_at(2.9, 8.0 * 64.0, 64.0, 0.5);
