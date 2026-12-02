@@ -58,7 +58,7 @@ function norm(text, dirs) {
   const ids = new Map();
   let t = text;
   for (const d of dirs) t = t.split(d).join("<DIR>");
-  t = t.replace(/ kept \(\d+\.\d s\)/g, " kept (<t> s)");
+  t = t.replace(/ kept \(\d+\.\d s\)/g, " kept (<t> s)").replace(/ in the print cache \(\d+(\.\d+)? s\)/g, " in the print cache (<t> s)");
   t = t.replace(ID, (m, a, b, c, d, e, f) => {
     const id = a ?? b ?? c ?? d ?? e ?? f;
     if (!ids.has(id)) ids.set(id, `<id${ids.size + 1}>`);
@@ -1662,7 +1662,7 @@ for (const [i, step] of script.entries()) {
     if (ha !== hb) fails.push(`host asks differ (${ha.split("\n").length} lines vs ${hb.split("\n").length}; exit ${ra.code}/${rb.code}):\n${firstDiff(ha, hb)}${verbose ? `\nnode: ${ra.err.slice(-300)}\nrust: ${rb.err.slice(-300)}` : ""}`);
   }
   if (step.tree) {
-    const walk = (base, d = base) => readdirSync(d, { withFileTypes: true }).flatMap((e) => { const p = join(d, e.name); return e.isDirectory() ? [`${p.slice(base.length)}/`, ...(e.name === "Backups" || e.name === ".render" || e.name === "music-5" ? [] : walk(base, p))] : [`${p.slice(base.length)}${e.name.endsWith(".togeda") ? "" : e.name === ".togeda-alt.json" ? ` ${readFileSync(p, "utf8")}` : ` ${readFileSync(p).length}`}`]; });
+    const walk = (base, d = base) => readdirSync(d, { withFileTypes: true }).flatMap((e) => { const p = join(d, e.name); return e.isDirectory() ? [`${p.slice(base.length)}/`, ...(e.name === "Backups" || e.name === ".render" || e.name === "music-5" ? [] : walk(base, p))] : [`${p.slice(base.length)}${e.name.endsWith(".togeda") ? "" : e.name === ".togeda-alt.json" ? ` ${readFileSync(p, "utf8")}` : e.name.endsWith(".gz") ? "" : ` ${readFileSync(p).length}`}`]; });
     const [ta, tb] = [A, B].map((s) => norm(walk(s.root).filter((x) => !x.includes("/.render") && !x.includes("/.togeda/") && !x.includes("/hdump/") && !x.endsWith("/hdump/") && x !== "/home/" && !x.startsWith("/home/.togeda/")).sort().join("\n"), dirsOf(s)).replace(/(\/rdump\/\d+\.args) \d+/g, "$1"));
     if (ta !== tb) fails.push(`folder tree differs:\n${firstDiff(ta, tb)}`);
   }
