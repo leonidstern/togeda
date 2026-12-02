@@ -399,9 +399,9 @@ fn paint_corner(c: Corner, color: u32, selected: bool, b: gpui::Bounds<gpui::Pix
 // sounds through other drawing methods, each at the timeline's three zooms. W1 is today's (2 px columns of the peak).
 
 #[derive(Clone, Copy)]
-enum Algo { Bars, Solid, Envelope, PeakRms, Outline, Rms, CenterLine }
+pub(super) enum Algo { Bars, Solid, Envelope, PeakRms, Outline, Rms, CenterLine }
 
-fn paint_algo(s: Sound, color: u32, algo: Algo, span: (f32, f32), b: gpui::Bounds<gpui::Pixels>, window: &mut Window) {
+pub(super) fn paint_algo(s: Sound, color: u32, algo: Algo, span: (f32, f32), b: gpui::Bounds<gpui::Pixels>, window: &mut Window) {
     use gpui::{Corners, Edges, BorderStyle, fill, quad, transparent_black, point, size};
     let (x0, y0, w, h) = (f32::from(b.origin.x) + 1.0, f32::from(b.origin.y), f32::from(b.size.width) - 1.0, f32::from(b.size.height));
     let r = |x: f32, y: f32, w: f32, h: f32| gpui::Bounds::new(point(px(x), px(y)), size(px(w), px(h)));

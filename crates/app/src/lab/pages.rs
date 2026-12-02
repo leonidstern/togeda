@@ -56,6 +56,8 @@ pub static PAGES: &[Page] = &[
         about: "The piano roll's parts to pick from: left panel (L), keys (K), grid (G), notes (N), velocity lane (V). The first of each is today's.", draw: super::roll_opts::roll_options },
     Page { name: "Session View options", group: Group::Timeline, covers: &[], keys: "",
         about: "The Session View smaller and with thin lines, to pick from. S1 is today's.", draw: super::sess_opts::session_options },
+    Page { name: "Canvas options", group: Group::Timeline, covers: &[], keys: "",
+        about: "The arrangement's canvas (lanes, lines, grid) to pick from, behind the same clips. C1 is today's.", draw: super::canvas_opts::canvas_options },
 ];
 
 fn ink() -> gpui::Hsla { theme::c(theme::FG_2) }
