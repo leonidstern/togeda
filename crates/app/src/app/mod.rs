@@ -30,6 +30,10 @@ mod proj_shell;
 mod tabs;
 
 pub use run::run;
+#[cfg(feature = "shots")]
+mod shots;
+#[cfg(feature = "shots")]
+pub use shots::shots;
 use timeline::*;
 use shell::*;
 use open::*;

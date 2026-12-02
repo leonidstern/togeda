@@ -1453,6 +1453,7 @@ auto-numbered split names, and pencil waveform repair.
   permissive licenses only, `cargo xtask licenses`). The TypeScript model's answers are frozen as files in `crates/fixtures`, so
   `cargo test` needs no Node (Leo 2026-12-01, "do recs" 9 and 11 of the native map); `cargo xtask` lists the chores.
   docs/dev/native.md.
+- Screenshots of the native editor (Leo 2026-12-02, "can u use it now for tests etc?"): `shots` (feature `shots`, src/app/shots.rs) draws it offscreen through GPUI's headless renderer with steps (keys, commands, clicks), ~9 ms a shot on a Mac, no window or permission; prefer it over Xvfb + `import` or `screencapture` (docs/dev/native.md "Shots with no screen").
 - Never stretch or scan plug-ins on a real-time or main thread.
 - Real-time code is marked `DAW_NONBLOCKING` (native/include/daw/rt.h, Leo 2026-12-01, "do recs" 1-4 on the
   C++ features page): Clang 20+ builds with `-Wfunction-effects` flag a lock, allocation or wait inside it; a new
