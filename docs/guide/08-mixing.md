@@ -669,12 +669,16 @@ interface's direct monitoring.
 play strip and a line in the Audio menu that says where and why, as Ardour
 marks xruns:
 
-- **The computer was too busy to keep up**: the browser's audio output ran
-  late. Close other apps or raise **Buffer Size**.
-- **Bass: plug-ins came back late (heaviest: …)**: the Togeda app returned
-  that track's plug-ins too late, so it played without them for a moment. The
-  heaviest plug-in on the track is named.
-- **Audio memory full**: some clips stayed silent.
+- **Dropout · Bass: Omnisphere**: the plug-in behind it, named with its
+  track. Togeda notes which plug-in took longest on each track, so when a
+  track's plug-ins come back late, or the Mac runs out of time while one
+  plug-in takes half a cycle or more, you see who. Freeze it with **Commit
+  Track**, or raise **Buffer Size**.
+- **The computer was too busy to keep up**: the output ran late and no
+  plug-in was to blame. Close other apps or raise **Buffer Size**.
+- **Plug-ins came back late**: a track played without its plug-ins for a
+  moment.
+- **Audio wasn't read from disk in time**: a long file came in late.
 
 Click a line to move the playhead there and play the spot again. Dropouts
 close together count as one line. **Clear** empties the list and the marks.

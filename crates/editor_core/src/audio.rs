@@ -53,7 +53,7 @@ pub enum Calibration { #[default] Idle, Running, Failed(String) }
 /// One line of the dropout list: where (the playhead's frame at the app's rate), why (0 the Mac was busy, 1 plug-ins
 /// late, 2 the disk), how many it stands for and when the last was heard (ms).
 #[derive(Clone, Debug, PartialEq)]
-pub struct DropLine { pub frame: f64, pub cause: usize, pub n: u64, pub at_ms: u64 }
+pub struct DropLine { pub frame: f64, pub cause: usize, pub n: u64, pub at_ms: u64, pub who: Option<String> }
 
 /// Where the play strip marks dropouts (web canvas.ts `drops`, Ardour's xrun markers): each line's beat through
 /// `beat_of` (the app's frame to the song's beat), in order, one mark per spot.
@@ -157,7 +157,13 @@ impl AudioStatus {
                 if add.iter().all(|&n| n == 0) { return false; }
                 for (a, b) in self.drops.iter_mut().zip(add) { *a += b; }
                 let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
-                for (cause, n) in add.into_iter().enumerate() { self.log_drop(*pos, cause, n, at); }
+                for (cause, n) in add.into_iter().enumerate() {
+                    // The plug-in behind it (recs 19): "Bass: Omnisphere".
+                    let tag = match cause { 0 => "over", 1 => "plugins", _ => "" };
+                    let who = d.who.iter().find(|w| w.cause == tag && !w.plugin.is_empty())
+                        .map(|w| format!("{}: {}", if w.name.is_empty() { &w.track } else { &w.name }, w.plugin));
+                    self.log_drop_by(*pos, cause, n, at, who);
+                }
                 true
             }
             ServerMsg::Plugins { list, scanning, .. } => {
@@ -240,12 +246,19 @@ impl AudioStatus {
     }
     pub fn drop_total(&self) -> u64 { self.drops.iter().sum() }
     /// Notes `n` dropouts of `cause` at the playhead `frame`: one line with the last of the same cause heard a moment ago.
-    pub fn log_drop(&mut self, frame: f64, cause: usize, n: u64, at_ms: u64) {
+    pub fn log_drop(&mut self, frame: f64, cause: usize, n: u64, at_ms: u64) { self.log_drop_by(frame, cause, n, at_ms, None) }
+    /// The same, naming the plug-in behind it ("Bass: Omnisphere"); a line merges only with one naming the same.
+    pub fn log_drop_by(&mut self, frame: f64, cause: usize, n: u64, at_ms: u64, who: Option<String>) {
         if n == 0 { return; }
         if let Some(l) = self.drop_log.iter_mut().rev().find(|l| l.cause == cause) {
-            if at_ms.saturating_sub(l.at_ms) < DROP_MERGE_MS { l.n += n; l.at_ms = at_ms; return; }
+            if at_ms.saturating_sub(l.at_ms) < DROP_MERGE_MS && (who.is_none() || l.who.is_none() || l.who == who) {
+                l.n += n;
+                l.at_ms = at_ms;
+                if l.who.is_none() { l.who = who; }
+                return;
+            }
         }
-        self.drop_log.push(DropLine { frame, cause, n, at_ms });
+        self.drop_log.push(DropLine { frame, cause, n, at_ms, who });
         if self.drop_log.len() > DROP_LOG_MAX { self.drop_log.remove(0); }
     }
     pub fn clear_drops(&mut self) {
@@ -295,6 +308,12 @@ pub fn drop_kinds(s: &AudioStatus) -> Vec<String> {
 pub fn loud_line(l: [f64; 4]) -> String {
     let f = |v: f64| if v.is_finite() && v > -120.0 { format!("{v:.1}").replace('-', "\u{2212}") } else { "\u{2212}\u{221e}".to_string() };
     format!("{} short \u{b7} {} int LUFS \u{b7} {} TP", f(l[1]), f(l[2]), f(l[3]))
+}
+/// A line of the Dropouts list: "Dropout · Bass: Omnisphere" when the app named the plug-in behind it, else why;
+/// " · 3 times" when it stands for more than one.
+pub fn drop_text(l: &DropLine) -> String {
+    let what = match &l.who { Some(w) => format!("Dropout \u{b7} {w}"), None => drop_words(l.cause).to_string() };
+    if l.n > 1 { format!("{what} \u{b7} {} times", l.n) } else { what }
 }
 /// What a dropout line says.
 pub fn drop_words(cause: usize) -> &'static str {
@@ -389,6 +408,23 @@ mod tests {
     }
 
     #[test]
+    fn a_dropout_names_the_plug_in_behind_it() {
+        let mut s = AudioStatus::default();
+        let st = ServerMsg::parse(r#"{"t":"nativeState","playing":true,"pos":4800,"peaks":[],"drops":{"over":0,"plugins":2,"disk":0,"who":[{"cause":"plugins","track":"t1","name":"Bass","plugin":"Omnisphere","ms":12.5}]}}"#).unwrap();
+        assert!(s.take(&st));
+        assert_eq!(s.drop_log.len(), 1);
+        assert_eq!(drop_text(&s.drop_log[0]), "Dropout \u{b7} Bass: Omnisphere \u{b7} 2 times");
+        // Another plug-in a moment later is a line of its own; one nobody named merges.
+        s.log_drop_by(9600.0, 1, 1, s.drop_log[0].at_ms + 10, Some("Keys: Pianoteq".into()));
+        s.log_drop_by(9600.0, 1, 1, s.drop_log[1].at_ms + 10, None);
+        assert_eq!(s.drop_log.len(), 2);
+        assert_eq!(drop_text(&s.drop_log[1]), "Dropout \u{b7} Keys: Pianoteq \u{b7} 2 times");
+        // Without a name: why.
+        s.log_drop(0.0, 0, 1, 1);
+        assert_eq!(drop_text(s.drop_log.last().unwrap()), "The computer was too busy to keep up");
+    }
+
+    #[test]
     fn dropouts_are_listed_with_where_and_why_and_neighbors_merge() {
         let mut s = AudioStatus::default();
         let heard = |frame: f64, over: u64| ServerMsg::parse(&format!(r#"{{"t":"nativeState","playing":true,"pos":{frame},"peaks":[],"drops":{{"over":{over},"plugins":0,"disk":0}}}}"#)).unwrap();
@@ -456,7 +492,7 @@ mod tests {
     }
     #[test]
     fn dropouts_mark_the_play_strip_once_per_spot() {
-        let l = |frame: f64, cause: usize| DropLine { frame, cause, n: 1, at_ms: 0 };
+        let l = |frame: f64, cause: usize| DropLine { frame, cause, n: 1, at_ms: 0, who: None };
         let log = [l(96000.0, 1), l(48000.0, 0), l(48000.0, 2), l(-10.0, 0)];
         assert_eq!(drop_marks(&log, |f| f / 24000.0), vec![2.0, 4.0]);
     }

@@ -1549,8 +1549,9 @@ bool Bridge::handlePlaces(const SessionPtr& sp, const std::string& t, const json
 //   nativePlay {from}, nativeStop, nativeLoop {on, start, end}
 //   nativeLive {i, what, v}       a fader (0), pan (1) or send (2 + r) dragged; i -1 Main
 // to the page: nativeState {playing, pos, peaks: [tracks..., Main], missing: [sha256...],
-//   drops: {over, plugins, disk}}: dropouts heard since the last state while playing: the Mac's
-//   overloads (cycles out of time), plug-in blocks back late, frames of long files not read in time
+//   drops: {over, plugins, disk, who?}}: dropouts heard since the last state while playing: the Mac's
+//   overloads (cycles out of time), plug-in blocks back late, frames of long files not read in time; who
+//   [{cause "plugins"|"over", track, name, plugin, ms}] names the plug-in behind them (DropBlame.h, recs 19)
 
 #if DAW_BRIDGE_NATIVE
 bool Bridge::keyStop(int64_t& at) {
@@ -1937,6 +1938,8 @@ void Bridge::nativeOff() {
     nativeSpeaker_.reset();
     nativeTake_ = NativeEngine::Take{};
     nativeLinks_.clear();
+    nativeBlame_.clear();
+    std::fill(std::begin(nativeLinkLate_), std::end(nativeLinkLate_), 0);
     nativeOut_.reset();
     native_.reset();
     nativeConn_ = 0;
@@ -1967,8 +1970,40 @@ void Bridge::flushNative() {
     const uint32_t disk = daw::Player::takeDiskMisses();
     json drops = nullptr;
     const bool heard = st.playing || sounding || nativeSounded_;
-    if (heard && (over > nativeOver_ || late != nativeLate_ || disk))
+    // Which plug-in (recs 19): each played chain's slowest slot since the last look, and the links that were late.
+    static_assert(sizeof nativeLinkLate_ / sizeof nativeLinkLate_[0] == daw::kBridgeLinks, "one per engine link");
+    json who = json::array();
+    {
+        std::vector<std::string> played;
+        std::vector<std::string> lateTracks;
+        std::map<std::string, std::string> blameNames;  // track id -> its name, as the editor sent it
+        const auto named = [&](const std::string& track) { const auto n = blameNames.find(track); return n == blameNames.end() ? track : n->second; };
+        for (const auto& [track, k] : nativeLinks_) {
+            const auto tr = it->second->tracks.find(track);
+            if (tr == it->second->tracks.end() || !tr->second.chain || k < 0 || k >= daw::kBridgeLinks) continue;
+            played.push_back(track);
+            if (const std::string tn = str(tr->second.spec, "trackName", 80); !tn.empty()) blameNames[track] = tn;
+            const auto [plugin, ms] = tr->second.chain->slowest();
+            nativeBlame_.look(track, plugin, ms);
+            const int n = native_->linkDropouts(k);
+            if (n > nativeLinkLate_[k]) lateTracks.push_back(track);
+            nativeLinkLate_[k] = n;
+        }
+        nativeBlame_.keepOnly(played);
+        for (const auto& track : lateTracks)
+            if (const DropBlame::Who w = nativeBlame_.of(track); !w.plugin.empty())
+                who.push_back({{"cause", "plugins"}, {"track", w.track}, {"name", named(w.track)}, {"plugin", w.plugin}, {"ms", std::round(w.ms * 10) / 10}});
+        if (over > nativeOver_ && nativeOut_) {
+            const NativeOut::Info oi = nativeOut_->info();
+            const double cycleMs = oi.buffer > 0 && oi.rate > 0 ? 1000.0 * oi.buffer / oi.rate : 1000.0 * 256 / native_->rate();
+            if (const DropBlame::Who w = nativeBlame_.overload(cycleMs); !w.plugin.empty())
+                who.push_back({{"cause", "over"}, {"track", w.track}, {"name", named(w.track)}, {"plugin", w.plugin}, {"ms", std::round(w.ms * 10) / 10}});
+        }
+    }
+    if (heard && (over > nativeOver_ || late != nativeLate_ || disk)) {
         drops = {{"over", std::max(0L, over - nativeOver_)}, {"plugins", late >= nativeLate_ ? late - nativeLate_ : late}, {"disk", disk}};
+        if (!who.empty()) drops["who"] = who;
+    }
     nativeOver_ = over;
     nativeLate_ = late;
     // Quiet while stopped: one state when it stops, then only news, and the meters while an instrument plays

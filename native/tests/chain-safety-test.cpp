@@ -23,6 +23,7 @@
 #include "Protocol.h"
 #include "Util.h"
 #include "daw/sanitize.h"
+#include "../services/DropBlame.h"
 
 using namespace bridge;
 
@@ -177,6 +178,20 @@ int main() {
         const auto [name, ms] = c.slowest();
         expect(name == "Heavy Reverb" && ms >= 4.0, "the slowest is named: " + name + " " + std::to_string(ms) + " ms");
         expect(c.slowest().first.empty(), "and the count starts again");
+    }
+    // ---- which plug-in a dropout names ----
+    {
+        DropBlame b;
+        b.look("bass", "Omnisphere", 9.0);
+        b.look("bass", "", 0);
+        b.look("keys", "Pianoteq", 2.0);
+        expect(b.of("bass").plugin == "Omnisphere", "a late track names its slowest plug-in of the last looks");
+        expect(b.overload(5.3).plugin == "Omnisphere", "an overload names the slowest plug-in when it took half a cycle");
+        expect(b.overload(40).plugin.empty(), "and nobody when none took half a cycle");
+        for (std::size_t i = 0; i < DropBlame::kKeep; ++i) b.look("bass", "Omnisphere", 0.5);
+        expect(b.of("bass").ms < 1, "looks older than kKeep are forgotten");
+        b.keepOnly({"keys"});
+        expect(b.of("bass").plugin.empty(), "a track no longer played is forgotten");
     }
     std::printf("%s\n", bad ? "FAILED" : "all passed");
     return bad ? 1 : 0;

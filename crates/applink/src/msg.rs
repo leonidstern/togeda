@@ -132,6 +132,25 @@ pub struct Drops {
     pub plugins: f64,
     #[serde(deserialize_with = "num0")]
     pub disk: f64,
+    /// The plug-in behind them, when the app could tell (DropBlame.h): one per late track, and one for an overload.
+    #[serde(default)]
+    pub who: Vec<DropWho>,
+}
+
+/// A plug-in a dropout comes from: why ("plugins" late, "over" the Mac's overload), its track and the plug-in's name.
+#[derive(Clone, Debug, Deserialize, PartialEq, Default)]
+pub struct DropWho {
+    #[serde(default)]
+    pub cause: String,
+    #[serde(default)]
+    pub track: String,
+    /// The track's name as the editor sent it with its chain (its id when it didn't).
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub plugin: String,
+    #[serde(default, deserialize_with = "num0")]
+    pub ms: f64,
 }
 
 /// An audio interface the app sees (messages.ts hwDevice).

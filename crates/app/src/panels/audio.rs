@@ -122,7 +122,7 @@ impl AudioMenu {
                 .hover(|s| s.bg(theme::ca(theme::WHITE, 0.06)))
                 .on_click(cx.listener(move |_, _, _, cx| cx.emit(AudioEvent::Jump(frame))))
                 .child(div().flex_none().text_color(theme::c(theme::FG_2)).child(format!("{bar}.{}", in_bar.floor() as i64)))
-                .child(div().min_w_0().child(format!("{}{}", audio::drop_words(l.cause), if l.n > 1 { format!(" · {} times", l.n) } else { String::new() }))));
+                .child(div().min_w_0().child(audio::drop_text(l))));
         }
         list
     }

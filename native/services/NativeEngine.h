@@ -124,6 +124,10 @@ public:
     // Plug-in returns that weren't back in time since play started, summed over
     // the chains (gaps played dry).
     int dropouts() const;
+    // The same for one engine link (recs 19: which track's plug-ins were late).
+    int linkDropouts(int k) const {
+        return k >= 0 && k < daw::kBridgeLinks ? links_[k].dropouts.load(std::memory_order_relaxed) : 0;
+    }
     // The Native Cache's size cap (part 3): past it, the least recently used
     // decoded copies go, never one a song here uses. 4 GB by default.
     void setCacheLimit(uint64_t bytes) {
