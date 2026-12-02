@@ -1,0 +1,490 @@
+//! The project tabs (CLAUDE.md "Project tabs", Leo 2026-11-30, as the old app's Studio.mm and tabBar.ts had them): one tab
+//! per open project above the toolbar, the window buttons at its left. Each tab holds its own project's Shell. Only the
+//! front tab plays and is connected to the engine; the front and the 2 last-used tabs stay loaded, older ones sleep
+//! (their document saved, the panels dropped; "Asleep") and load again when picked. Open…, a click in Projects, New
+//! Project and Cmd+N open a tab (or pick the one the project is in); Cmd+W closes the tab and the last one closes the
+//! window.
+use super::*;
+use crate::panels::tabs::{HEIGHT as ROW_H, TabEvent, TabInfo, TabRow};
+use editor_core::tab_policy::{self, TabState};
+use gpui::{AnyWindowHandle, Global, WeakEntity};
+
+/// Loaded tabs besides the front one.
+const KEEP_BACK: usize = 2;
+
+/// A loaded tab: its project's shell and the link to the engine.
+struct Body {
+    shell: Entity<Shell>,
+    doc: Option<Entity<Doc>>,
+    shared: Arc<Shared>,
+    data: Arc<Data>,
+    /// Marks the tab when a collaborator's edit comes in while it is behind.
+    _watch: Option<Subscription>,
+}
+
+struct Tab {
+    file: PathBuf,
+    name: String,
+    body: Option<Body>,
+    /// When it was last in front (a counter): the least recent loaded tabs sleep.
+    used: u64,
+    /// The collaborators' edits (Doc::remote_edits) it had when last in front, and whether more came in since: a dot.
+    seen: u64,
+    changed: bool,
+}
+
+pub(super) struct Tabs {
+    row: Entity<TabRow>,
+    tabs: Vec<Tab>,
+    front: usize,
+    /// Closed tabs' projects, newest last (Cmd+Shift+T).
+    closed: Vec<PathBuf>,
+    clock: u64,
+    /// The row shows (a real project in a window).
+    show_row: bool,
+    /// Tabs connect to the engine through the app link (not with --no-app).
+    link: bool,
+    app_data: PathBuf,
+    _sub: Subscription,
+}
+
+/// How the tab actions and the app's open requests reach the window's tabs.
+struct Handle { tabs: WeakEntity<Tabs>, window: AnyWindowHandle }
+impl Global for Handle {}
+
+fn same_project(a: &Path, b: &Path) -> bool {
+    let canon = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+    let (a, b) = (canon(a), canon(b));
+    a == b || a.parent() == Some(b.as_path()) || b.parent() == Some(a.as_path())
+}
+
+fn name_of(f: &Path) -> String {
+    f.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default()
+}
+
+/// Opens `path` in a new tab, or comes to its tab. False when the window has no tabs (closed): the caller starts again.
+pub(super) fn open_path(cx: &mut App, path: PathBuf) -> bool {
+    run(cx, move |t, window, cx| t.open(path, window, cx))
+}
+
+/// A line on the status of the tab in front.
+#[cfg(feature = "native")]
+pub(super) fn say_front(cx: &mut App, line: String) {
+    run(cx, move |t, _, cx| t.say(cx, line));
+}
+
+/// Open in Togeda by project id (the listen view): its tab or folder here, else the online project is fetched into a
+/// new folder first (editor_core::open_online), then opens in a tab.
+#[cfg(feature = "native")]
+pub(super) fn open_online(cx: &mut App, id: String) {
+    run(cx, move |t, window, cx| t.open_online(id, window, cx));
+}
+
+/// A new project in a new tab.
+pub(super) fn new_project(cx: &mut App) {
+    run(cx, |t, window, cx| t.new_project(window, cx));
+}
+
+/// Closes the tab of a project (it was trashed).
+pub(super) fn close_path(cx: &mut App, path: PathBuf) {
+    run(cx, move |t, window, cx| {
+        if let Some(i) = t.find(&path, cx) { t.close(i, window, cx) }
+    });
+}
+
+/// A tab's job running now: an export, Commit Track, Render with Plug-in, a kit or an import (not playback).
+fn busy(b: &Body, cx: &App) -> bool {
+    b.shell.read(cx).exporting() || !b.shared.running_jobs().is_empty()
+}
+
+/// What Quit would cut off: playback and recording of the tab in front (only it plays), and an export, Commit Track,
+/// Render with Plug-in, kit or import in any tab.
+#[cfg(feature = "native")]
+pub(super) fn running(cx: &App) -> Vec<String> {
+    let Some(tabs) = cx.try_global::<Handle>().and_then(|h| h.tabs.upgrade()) else { return vec![] };
+    let t = tabs.read(cx);
+    let (mut playing, mut recording) = (false, false);
+    if let Some(b) = t.tabs.get(t.front).and_then(|t| t.body.as_ref()) {
+        let tl = b.shell.read(cx).timeline().read(cx);
+        playing = tl.want_playing;
+        recording = tl.rec.is_some() || tl.midi_rec.is_some();
+    }
+    let exporting = t.tabs.iter().any(|t| t.body.as_ref().is_some_and(|b| b.shell.read(cx).exporting()));
+    let jobs: Vec<&str> = t.tabs.iter().filter_map(|t| t.body.as_ref()).flat_map(|b| b.shared.running_jobs()).collect();
+    editor_core::export::busy_words(playing, recording, exporting, &jobs)
+}
+
+/// The Mac says memory is short: tabs behind go to sleep, all of them when it's critical (the old app's memory-pressure
+/// source). The front tab and a tab with a job running stay.
+#[cfg(feature = "native")]
+pub(super) fn memory_pressure(cx: &mut App, critical: bool) {
+    run(cx, move |t, _, cx| t.sleep_keeping(tab_policy::pressure_keep(critical), cx));
+}
+
+fn run(cx: &mut App, f: impl FnOnce(&mut Tabs, &mut Window, &mut Context<Tabs>) + 'static) -> bool {
+    let Some((tabs, window)) = cx.try_global::<Handle>().map(|h| (h.tabs.clone(), h.window)) else { return false };
+    if tabs.upgrade().is_none() { return false; }
+    window.update(cx, move |_, window, cx| { if let Some(t) = tabs.upgrade() { t.update(cx, |t, cx| f(t, window, cx)) } }).is_ok()
+}
+
+impl Tabs {
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn new(shell: Entity<Shell>, file: Option<PathBuf>, shared: Arc<Shared>, data: Arc<Data>, link: bool, app_data: PathBuf, around: (Vec<PathBuf>, Vec<PathBuf>), window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let doc = shell.read(cx).doc();
+        let show_row = file.is_some();
+        let file = file.unwrap_or_default();
+        let row = cx.new(|_| TabRow::new(vec![]));
+        let sub = cx.subscribe_in(&row, window, |this, _, ev: &TabEvent, window, cx| match ev {
+            TabEvent::Select(i) => this.select(*i, window, cx),
+            TabEvent::Close(i) => this.close(*i, window, cx),
+            TabEvent::New => this.new_project(window, cx),
+        });
+        cx.set_global(Handle { tabs: cx.weak_entity(), window: window.window_handle() });
+        let watch = doc.as_ref().map(|d| Self::watch(d, cx));
+        let tab = Tab { name: name_of(&file), file, body: Some(Body { shell, doc, shared, data, _watch: watch }), used: 1, seen: 0, changed: false };
+        // The tabs the last launch had open, asleep until picked (the old app's `TogedaTabs`).
+        let asleep = |f: PathBuf| Tab { name: name_of(&f), file: f, body: None, used: 0, seen: 0, changed: false };
+        let (before, after) = around;
+        let front = before.len();
+        let tabs: Vec<Tab> = before.into_iter().map(asleep).chain(std::iter::once(tab)).chain(after.into_iter().map(asleep)).collect();
+        // A job that ends while its tab is behind lets go of the engine and lets the tab sleep.
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(std::time::Duration::from_secs(2)).await;
+                if this.update(cx, |t, cx| t.release_idle(cx)).is_err() { break; }
+            }
+        }).detach();
+        let this = Tabs { row, tabs, front, closed: vec![], clock: 1, show_row, link, app_data, _sub: sub };
+        this.publish(cx);
+        this
+    }
+
+    fn file_of(&self, i: usize, cx: &App) -> PathBuf {
+        match self.tabs[i].body.as_ref().and_then(|b| b.doc.as_ref()) {
+            Some(d) => d.read(cx).edit.path.clone(),
+            None => self.tabs[i].file.clone(),
+        }
+    }
+
+    fn find(&self, path: &Path, cx: &App) -> Option<usize> {
+        (0..self.tabs.len()).find(|&i| same_project(&self.file_of(i, cx), path))
+    }
+
+    /// A collaborator's edit in a tab behind marks it (the old tab row's dot, "Changed since you last looked"); the tab
+    /// in front only keeps count.
+    fn watch(doc: &Entity<Doc>, cx: &mut Context<Self>) -> Subscription {
+        cx.observe(doc, |this, doc, cx| {
+            let n = doc.read(cx).remote_edits;
+            let front = this.front;
+            for (i, t) in this.tabs.iter_mut().enumerate() {
+                if !t.body.as_ref().is_some_and(|b| b.doc.as_ref() == Some(&doc)) { continue; }
+                if i == front { t.seen = n; } else if n > t.seen && !t.changed { t.changed = true; cx.notify(); }
+            }
+        })
+    }
+
+    fn infos(&self, cx: &App) -> Vec<TabInfo> {
+        self.tabs.iter().map(|t| TabInfo {
+            name: t.body.as_ref().and_then(|b| b.doc.as_ref()).map_or_else(|| t.name.clone(), |d| d.read(cx).edit.name.clone()),
+            asleep: t.body.is_none(),
+            playing: t.body.as_ref().is_some_and(|b| b.shell.read(cx).timeline().read(cx).want_playing),
+            changed: t.changed,
+        }).collect()
+    }
+
+    /// What the Mac's save question and Open know of the window: the tab in front and every loaded document.
+    fn publish(&self, cx: &mut App) {
+        #[cfg(feature = "native")]
+        {
+            let front = self.tabs[self.front].body.as_ref().and_then(|b| b.doc.clone());
+            let file = self.show_row.then(|| self.file_of(self.front, cx));
+            native::set_open(file, front, cx);
+            native::set_all_docs(self.tabs.iter().filter_map(|t| t.body.as_ref().and_then(|b| b.doc.clone())).collect(), cx);
+            if self.show_row {
+                let files: Vec<PathBuf> = (0..self.tabs.len()).map(|i| self.file_of(i, cx)).collect();
+                editor_core::prefs::set("tabs", tab_policy::saved(&files, self.front));
+            }
+        }
+        #[cfg(not(feature = "native"))]
+        let _ = cx;
+    }
+
+    fn say(&self, cx: &App, line: impl Into<String>) {
+        if let Some(b) = self.tabs.get(self.front).and_then(|t| t.body.as_ref()) { b.shell.read(cx).note(cx, line); }
+    }
+
+    #[cfg(feature = "native")]
+    fn open_online(&mut self, id: String, window: &mut Window, cx: &mut Context<Self>) {
+        let root = crate::panels::state::Library::projects_root();
+        let mut roots = vec![root.clone()];
+        for r in project::link::song_roots() { if !roots.contains(&r) { roots.push(r); } }
+        if let Some(f) = editor_core::open_online::here(&id, &roots) { return self.open(f, window, cx); }
+        let live = self.tabs.get(self.front).and_then(|t| t.body.as_ref()).and_then(|b| b.shared.live.lock().unwrap().clone());
+        let Some(live) = live else { return self.say(cx, "Opening an online project needs the Togeda app's connection: try again in a moment.") };
+        self.say(cx, "Opening the online project…");
+        let (client, site) = (live.client.clone(), editor_core::share::Site::from_env());
+        let job = live.handle.spawn(async move {
+            let api = sync::Api::new(site.api.clone(), editor_core::share::credentials(&client, &site));
+            editor_core::open_online::fetch(&api, &id, &root).await
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let got = job.await.unwrap_or_else(|e| Err(e.to_string()));
+            let _ = this.update_in(cx, |t, window, cx| match got {
+                Ok(file) => { macshell::mac::note_recent(&file); t.open(file, window, cx) }
+                Err(e) => t.say(cx, e),
+            });
+        }).detach();
+    }
+
+    /// A project into a tab: its tab if it has one, else a new tab.
+    pub(super) fn open(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        // A copy of a project this Mac has (from another Mac, a download): the project here opens, and the copy's
+        // new edits are offered (Bring In), never a second project with the same id.
+        if let Some(twin) = editor_core::bringin::twin_of(&path, &crate::panels::state::Library::projects_root()) {
+            self.open(twin, window, cx);
+            if let Some(shell) = self.tabs.get(self.front).and_then(|t| t.body.as_ref()).map(|b| b.shell.clone()) {
+                shell.update(cx, |s, cx| s.offer_bring_in(path, window, cx));
+            }
+            return;
+        }
+        if let Some(i) = self.find(&path, cx) { return self.select(i, window, cx); }
+        self.closed.retain(|f| !same_project(f, &path));
+        let name = name_of(&path);
+        self.tabs.push(Tab { file: path, name, body: None, used: 0, seen: 0, changed: false });
+        let i = self.tabs.len() - 1;
+        self.select(i, window, cx);
+    }
+
+    pub(super) fn new_project(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match editor_core::projects::create(&crate::panels::state::Library::projects_root(), None) {
+            Ok(file) => {
+                #[cfg(feature = "native")]
+                { macshell::mac::note_recent(&file); native_menus::refresh(cx); }
+                self.open(file, window, cx);
+            }
+            Err(e) => self.say(cx, format!("Couldn't make a new project: {e}")),
+        }
+    }
+
+    /// Brings tab `i` to the front: the old front stops and lets go of the engine, a sleeping tab loads, and tabs the
+    /// front doesn't need any more go to sleep.
+    pub(super) fn select(&mut self, i: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if i >= self.tabs.len() || (i == self.front && self.tabs[i].body.is_some()) { return; }
+        if let Some(b) = self.tabs.get(self.front).and_then(|t| t.body.as_ref()) { Self::send_behind(b, cx); }
+        self.activate(i, window, cx);
+    }
+
+    /// The tab sent behind stops (nothing plays or records in a tab that isn't in front) and leaves the engine.
+    /// A tab with a job running keeps its link (the job runs on it) until the job ends (`release_idle`).
+    fn send_behind(b: &Body, cx: &mut Context<Self>) {
+        b.shell.read(cx).timeline().update(cx, |t, cx| if t.rec.is_some() || t.midi_rec.is_some() || t.want_playing { t.play_stop(cx) });
+        if !busy(b, cx) { b.shared.unlink(); }
+    }
+
+    /// Tabs behind whose job has ended let go of the engine, and may sleep.
+    fn release_idle(&mut self, cx: &mut Context<Self>) {
+        let mut any = false;
+        for (i, t) in self.tabs.iter().enumerate() {
+            if i == self.front { continue; }
+            if let Some(b) = &t.body && !busy(b, cx) && b.shared.link.lock().unwrap().is_some() { b.shared.unlink(); any = true; }
+        }
+        if any { self.sleep_old(cx); self.publish(cx); }
+    }
+
+    fn states(&self, cx: &App) -> Vec<TabState> {
+        self.tabs.iter().map(|t| TabState { loaded: t.body.is_some(), busy: t.body.as_ref().is_some_and(|b| busy(b, cx)), used: t.used }).collect()
+    }
+
+    fn activate(&mut self, i: usize, window: &mut Window, cx: &mut Context<Self>) {
+        self.front = i;
+        self.clock += 1;
+        self.tabs[i].used = self.clock;
+        self.tabs[i].changed = false;
+        let woke = self.tabs[i].body.is_none();
+        if woke {
+            match self.load(i, window, cx) {
+                Ok(b) => self.tabs[i].body = Some(b),
+                Err(e) => {
+                    // It doesn't open: its tab goes and the one used last comes back.
+                    let name = self.tabs.remove(i).name;
+                    let next = self.most_recent().unwrap_or(0);
+                    self.activate(next, window, cx);
+                    self.say(cx, format!("Couldn't open “{name}”: {e}"));
+                    return;
+                }
+            }
+        }
+        if let Some(n) = self.tabs[i].body.as_ref().and_then(|b| b.doc.as_ref()).map(|d| d.read(cx).remote_edits) { self.tabs[i].seen = n; }
+        if let Some(b) = self.tabs[i].body.as_ref() {
+            // A tab that was already loaded connects to the engine again; a new one connects once it has opened.
+            self.connect(b, &self.tabs[i].file.clone(), cx);
+            let shell = b.shell.clone();
+            let s = shell.clone();
+            s.update(cx, |s, cx| s.claim_sign_in(cx));
+            let focus = shell.read(cx).timeline().read(cx).focus.clone();
+            window.focus(&focus, cx);
+        }
+        self.sleep_old(cx);
+        self.publish(cx);
+        cx.notify();
+    }
+
+    fn most_recent(&self) -> Option<usize> {
+        (0..self.tabs.len()).max_by_key(|&i| self.tabs[i].used)
+    }
+
+    /// Reads the project, makes its shell.
+    fn load(&mut self, i: usize, window: &mut Window, cx: &mut Context<Self>) -> anyhow::Result<Body> {
+        let spec = self.tabs[i].file.to_string_lossy().into_owned();
+        let (data, opened, _, _) = load(&spec, None)?;
+        let opened = opened.ok_or_else(|| anyhow::anyhow!("that isn't a project"))?;
+        let me = editor_core::account::id();
+        let mut edit = EditDoc::open(&opened.path, &me)?;
+        edit.set_peer_record(editor_core::session::default_data_dir());
+        let doc = Doc::new(edit, me);
+        let (data, shared) = (Arc::new(data), Arc::new(Shared::default()));
+        let shell = proj_shell::make_project(proj_shell::ProjectIn { spec, data: data.clone(), doc: Some(doc), shared: shared.clone(), bench: false, seconds: None, autoplay: false }, window, cx);
+        let doc = shell.read(cx).doc();
+        let watch = doc.as_ref().map(|d| Self::watch(d, cx));
+        Ok(Body { shell, doc, shared, data, _watch: watch })
+    }
+
+    /// The tab in front connects to the engine, which then plays its project (the project as it is now).
+    fn connect(&self, b: &Body, file: &Path, cx: &mut Context<Self>) {
+        if !self.link || b.shared.link.lock().unwrap().is_some() { return; }
+        if let Some(d) = &b.doc { let _ = d.update(cx, |d, _| d.edit.flush()); }
+        match session::open(file) {
+            Ok(o) => start_app(o, b.data.clone(), b.shared.clone(), self.app_data.clone()),
+            Err(e) => *b.shared.status.lock().unwrap() = format!("No app: {e}"),
+        }
+    }
+
+    /// At most the front and `KEEP_BACK` last-used tabs stay loaded: older ones save and drop their panels.
+    fn sleep_old(&mut self, cx: &mut Context<Self>) { self.sleep_keeping(KEEP_BACK, cx); }
+
+    /// Sleeps loaded tabs behind, least recently used first, until `keep` are left. The front tab and tabs with a job
+    /// running stay awake.
+    fn sleep_keeping(&mut self, keep: usize, cx: &mut Context<Self>) {
+        for i in tab_policy::to_sleep(&self.states(cx), self.front, keep) {
+            let saved = self.tabs[i].body.as_ref().and_then(|b| b.doc.as_ref()).is_none_or(|d| d.update(cx, |d, _| d.edit.flush()).is_ok());
+            if !saved { continue; } // it keeps its unsaved edits: not asleep
+            self.tabs[i].file = self.file_of(i, cx);
+            self.tabs[i].name = name_of(&self.tabs[i].file);
+            if let Some(b) = self.tabs[i].body.take() { b.shared.unlink(); }
+        }
+        cx.notify();
+    }
+
+    pub(super) fn close(&mut self, i: usize, window: &mut Window, cx: &mut Context<Self>) { self.close_tab(i, false, window, cx) }
+
+    /// What a tab's running jobs would lose, in Quit's words.
+    fn job_words(&self, i: usize, cx: &App) -> Vec<String> {
+        let Some(b) = self.tabs.get(i).and_then(|t| t.body.as_ref()) else { return vec![] };
+        editor_core::export::busy_words(false, false, b.shell.read(cx).exporting(), &b.shared.running_jobs())
+    }
+
+    /// Asks before `then` cuts off what is running ("Commit Track is still running, and this stops it."), as Quit does.
+    /// `then` runs once the person says yes.
+    fn ask_stopping(&mut self, words: Vec<String>, title: &'static str, ok: &'static str, window: &mut Window, cx: &mut Context<Self>, then: impl FnOnce(&mut Tabs, &mut Window, &mut Context<Tabs>) + 'static) {
+        #[cfg(feature = "native")]
+        {
+            let (tx, rx) = tokio::sync::oneshot::channel::<bool>();
+            macshell::mac::confirm_stopping(&words, 0, title, ok, move |go| { let _ = tx.send(go); });
+            cx.spawn_in(window, async move |this, cx| {
+                if rx.await == Ok(true) { let _ = this.update_in(cx, |t, window, cx| then(t, window, cx)); }
+            }).detach();
+        }
+        #[cfg(not(feature = "native"))]
+        { let _ = (title, ok, window, then); self.say(cx, format!("Wait for {} to finish before closing.", words.join(" and "))); }
+    }
+
+    /// Stops what plays and lets the tab's link to the engine go, whatever still runs in it.
+    fn stop_and_unlink(b: &Body, cx: &mut Context<Self>) {
+        b.shell.read(cx).timeline().update(cx, |t, cx| if t.rec.is_some() || t.midi_rec.is_some() || t.want_playing { t.play_stop(cx) });
+        b.shared.unlink();
+    }
+
+    /// `forced`: the person already said yes to stopping what runs in the tab.
+    fn close_tab(&mut self, i: usize, forced: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if i >= self.tabs.len() { return; }
+        if self.tabs.len() == 1 { return self.close_window(window, cx); }
+        if let Some(b) = &self.tabs[i].body {
+            if !forced && busy(b, cx) {
+                let (words, file) = (self.job_words(i, cx), self.file_of(i, cx));
+                return self.ask_stopping(words, "Close this tab?", "Close", window, cx, move |t, window, cx| {
+                    if let Some(i) = t.find(&file, cx) { t.close_tab(i, true, window, cx) }
+                });
+            }
+            if let Some(d) = &b.doc && let Err(e) = d.update(cx, |d, _| d.edit.flush()) { return self.say(cx, format!("Couldn't save the project first: {e}")); }
+            Self::stop_and_unlink(b, cx);
+        }
+        let file = self.file_of(i, cx);
+        self.closed.push(file);
+        self.tabs.remove(i);
+        if i < self.front {
+            self.front -= 1;
+        } else if i == self.front {
+            // The tab used last comes forward.
+            let next = self.most_recent().unwrap_or(0);
+            return self.activate(next, window, cx);
+        }
+        self.sleep_old(cx);
+        self.publish(cx);
+        cx.notify();
+    }
+
+    fn reopen_closed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(f) = self.closed.pop() { self.open(f, window, cx); }
+    }
+
+    fn step(&mut self, by: isize, window: &mut Window, cx: &mut Context<Self>) {
+        let n = self.tabs.len() as isize;
+        if n > 1 { self.select((self.front as isize + by).rem_euclid(n) as usize, window, cx); }
+    }
+
+    /// File › Close Window: playback stops, the save question comes from the Mac shell, then the window closes (Togeda
+    /// keeps running; Window › Togeda opens the project again).
+    fn close_window(&mut self, window: &mut Window, cx: &mut Context<Self>) { self.close_window_with(false, window, cx) }
+
+    fn close_window_with(&mut self, forced: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if !forced {
+            let mut words: Vec<String> = vec![];
+            for i in 0..self.tabs.len() { for w in self.job_words(i, cx) { if !words.contains(&w) { words.push(w); } } }
+            if !words.is_empty() {
+                return self.ask_stopping(words, "Close the window?", "Close", window, cx, |t, window, cx| t.close_window_with(true, window, cx));
+            }
+        }
+        if let Some(b) = self.tabs.get(self.front).and_then(|t| t.body.as_ref()) {
+            b.shell.read(cx).timeline().update(cx, |t, cx| if t.rec.is_some() || t.midi_rec.is_some() || t.want_playing { t.play_stop(cx) });
+        }
+        // What was still running ends with the window: its tabs let go of the engine.
+        for b in self.tabs.iter().filter_map(|t| t.body.as_ref()).filter(|b| busy(b, cx)) { b.shared.unlink(); }
+        #[cfg(feature = "native")]
+        { super::native::close_window(cx); let _ = window; }
+        #[cfg(not(feature = "native"))]
+        window.remove_window();
+    }
+}
+
+impl Render for Tabs {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let infos = self.infos(cx);
+        let front = self.front;
+        self.row.update(cx, |r, cx| r.set(infos, front, cx));
+        let shell = self.tabs.get(front).and_then(|t| t.body.as_ref()).map(|b| b.shell.clone());
+        macro_rules! show { ($d:expr, $($a:ident = $n:expr),*) => { $d$(.on_action(cx.listener(|this, _: &commands::$a, window, cx| this.select($n, window, cx))))* }; }
+        let d = div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .bg(theme::c(theme::PAGE))
+            .on_action(cx.listener(|this, _: &commands::CloseTab, window, cx| { let i = this.front; this.close(i, window, cx) }))
+            .on_action(cx.listener(|this, _: &commands::CloseWindow, window, cx| this.close_window(window, cx)))
+            .on_action(cx.listener(|this, _: &commands::ReopenClosedTab, window, cx| this.reopen_closed(window, cx)))
+            .on_action(cx.listener(|this, _: &commands::NextTab, window, cx| this.step(1, window, cx)))
+            .on_action(cx.listener(|this, _: &commands::PreviousTab, window, cx| this.step(-1, window, cx)));
+        show!(d, ShowTab1 = 0, ShowTab2 = 1, ShowTab3 = 2, ShowTab4 = 3, ShowTab5 = 4, ShowTab6 = 5, ShowTab7 = 6, ShowTab8 = 7)
+            .when(self.show_row, |d| d.child(div().flex_none().h(px(ROW_H)).w_full().child(self.row.clone())))
+            .child(div().flex_1().min_h_0().children(shell))
+    }
+}

@@ -1,8 +1,10 @@
 //! The device chain under the tracks (web arrange/ui/TrackView.tsx, Live's Device View): the selected track's
-//! plug-ins left to right in play order as cards (title bar with its switch, fold arrow, name, swap and ··· menu; then
-//! maker, kind and the preset it has loaded), racks as one card listing their plug-ins, folded ones as 22 px strips
-//! with the name written bottom to top. At the end, Add Plug-in opens a picker over the app's plug-ins (a MIDI track's
-//! instruments first; instruments only there); a plug-in dragged from the browser's Plug-ins lands where it is dropped.
+//! plug-ins left to right in play order, edge to edge with 1 px between them (devices_card.rs draws each card: title
+//! bar, sound line, status, picture, knobs, meters, foot). A rack is its title bar with the preset line, a view column
+//! (Macros, Devices, Map written bottom to top), its macros and its plug-ins' own cards; folded ones are 22 px strips
+//! with the name written bottom to top. At the end, Add Plug-in opens a picker over the app's plug-ins (collections
+//! first; a MIDI track's instruments first, instruments only there); a plug-in dragged from the browser lands where it
+//! is dropped.
 //!
 //! Writes (project::edit::fx): the switch turns a plug-in or rack on and off, the arrow or a double-click on the title
 //! bar folds it, the title bar drags it to another place (a 1 px accent mark shows where; between two of a rack's
@@ -20,18 +22,22 @@ use project::edit::{NewFx, RackFields};
 use project::types::{FxSlot, Track};
 use editor_core::chains;
 use super::presets::PresetUi;
+#[path = "devices_hw.rs"]
+mod hw;
+#[path = "devices_look.rs"]
+mod look;
+#[path = "devices_card.rs"]
+mod card;
+pub(crate) use card::{arrow, tiny, tiny_said, LEAD_XS, VIEW_W};
 
 pub const HEIGHT: f32 = 304.0; // Detail View: a fixed 304 px (Leo 2026-10-28)
-const CARD_W: f32 = 196.0; // ds-ok: a device card, as the web's 3 knob columns
 const PICKER_W: f32 = 240.0; // ds-ok: the web's picker card
+const POP_H: f32 = 260.0; // ds-ok: the web's picker pop-up (Inserts.tsx h-[260px])
 const ADD_W: f32 = 180.0; // ds-ok: the web's Add Plug-in card
-const FOLDED_W: f32 = 22.0; // ds-ok: a folded device, Live's strip
 /// The picker lists at most this many plug-ins that match.
 const LIST_MAX: usize = 60;
 /// A card shows this many knobs when Configure picked none (two rows of four, TrackView.tsx KNOBS).
 const KNOBS: usize = 8;
-const KNOB_CELL: f32 = 44.0; // ds-ok: one knob and its words, four across a card
-const KNOB_CELL_WIDE: f32 = 58.0; // ds-ok: three across when a name is long, so no word breaks in the middle
 const KNOB_SIZE: f32 = 26.0; // ds-ok: the knob face, as the mixer's
 
 /// One knob on a card: a plug-in parameter (or, without the app, the value saved in the project).
@@ -46,7 +52,7 @@ pub fn pick_knobs(all: Vec<KnobView>, picked: Option<&[String]>) -> Vec<KnobView
 }
 
 /// A plug-in's latency as the card says it: `samples` at the engine's 48 kHz (latency.ts fmtLatency).
-pub fn fmt_latency(samples: f64) -> String { format!("{:.1} ms", samples / 48000.0 * 1000.0) }
+pub fn fmt_latency(samples: f64) -> String { editor_core::inserts::fmt_latency(samples) }
 
 /// A card's foot: latency and CPU while it plays, else its parameter count (TrackView.tsx).
 pub fn foot_text(asleep: bool, latency: f64, cpu: Option<f64>, count: usize) -> String {
@@ -61,7 +67,7 @@ pub fn foot_text(asleep: bool, latency: f64, cpu: Option<f64>, count: usize) -> 
 
 /// A knob being turned: where it started, and the value it has now.
 #[derive(Clone, Debug)]
-struct KnobDrag { track: String, key: String, plugin: String, name: String, id: String, i: i64, steps: i64, v0: f32, y0: f32, v: f32 }
+struct KnobDrag { track: String, key: String, plugin: String, name: String, id: String, i: i64, steps: i64, v0: f32, y0: f32, v: f32, rec: bool }
 
 /// A card in the chain: one plug-in, or a rack with its plug-ins.
 #[derive(Clone, Debug, PartialEq)]
@@ -149,6 +155,13 @@ pub fn is_instrument(p: &PluginDesc) -> bool {
 /// The picker's list: what matches `q` (name, maker, category), a MIDI track's instruments first; instruments only on
 /// a MIDI track. Sorted by name.
 pub fn offered<'a>(all: &'a [PluginDesc], q: &str, midi: bool) -> Vec<&'a PluginDesc> {
+    let mut v = matching(all, q, midi);
+    v.truncate(LIST_MAX);
+    v
+}
+
+/// Everything `offered` would list, before the cap.
+fn matching<'a>(all: &'a [PluginDesc], q: &str, midi: bool) -> Vec<&'a PluginDesc> {
     let q = q.trim().to_lowercase();
     let mut v: Vec<&PluginDesc> = all.iter()
         .filter(|p| midi || !is_instrument(p))
@@ -156,7 +169,6 @@ pub fn offered<'a>(all: &'a [PluginDesc], q: &str, midi: bool) -> Vec<&'a Plugin
         .collect();
     v.sort_by(|a, b| (midi && is_instrument(b)).cmp(&(midi && is_instrument(a)))
         .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase())).then_with(|| a.format.cmp(&b.format)));
-    v.truncate(LIST_MAX);
     v
 }
 
@@ -181,6 +193,8 @@ impl Render for DragGhost {
 }
 
 pub struct DevicePanel {
+    /// The slot whose Configure list is open (which controls are its knobs, up to 8).
+    configuring: Option<String>,
     pub(super) doc: Entity<Doc>,
     pub(super) lib: Option<Entity<Library>>,
     focus: FocusHandle,
@@ -190,6 +204,8 @@ pub struct DevicePanel {
     /// The ··· menu: which unit, where (window px).
     pub(super) menu: Option<(String, (f32, f32))>,
     pick: Option<Pick>,
+    /// Where the picker opens as a pop-up (a header's "+" or Swap…, in the window); None: in the chain.
+    pop_at: Option<(f32, f32)>,
     search: Entity<TextField>,
     query: String,
     /// Rename Rack…: which rack, and its name field.
@@ -204,9 +220,21 @@ pub struct DevicePanel {
     /// The connection `asked` belongs to (a Weak holds its allocation, so a new connection never shares its address).
     asked_on: Option<std::sync::Weak<std::sync::Mutex<editor_core::plugparams::PlugParams>>>,
     knob: Option<KnobDrag>,
+    /// Touch and Latch: a knob move while playing records into the parameter's lane (the Mix owns the recorder).
+    pub(super) mix: Option<Entity<crate::mixer::Mix>>,
     /// Presets and rack macros (panels/presets.rs).
     pub(super) presets: PresetUi,
-    _subs: Vec<Subscription>,
+    /// Preset surfing and offered sounds on the cards' sound lines (panels/surf.rs).
+    pub(super) surf: super::surf::SurfUi,
+    /// A kit's pad grid (panels/kit.rs).
+    pub(super) kit: super::kit::KitUi,
+    /// The picker was opened from a track header: its search takes the keyboard when the panel next draws.
+    focus_search: bool,
+    /// An EQ card's picked band (track, slot), else its loudest.
+    bands: std::collections::BTreeMap<(String, String), String>,
+    /// The plug-in collections, read when the picker opens (its "In Collections" list).
+    colls: editor_core::collections::Collections,
+    pub(super) _subs: Vec<Subscription>,
 }
 
 impl DevicePanel {
@@ -217,7 +245,7 @@ impl DevicePanel {
             cx.observe(&doc, |this, doc, cx| {
                 // Another track: its own selection, no picker left open.
                 let t = doc.read(cx).selected_track.clone();
-                if t != this.sel_track { this.sel_track = t; this.sel.clear(); this.pick = None; this.naming = None; }
+                if t != this.sel_track { if let Some(old) = this.sel_track.clone() { this.surf_settle(&old, cx); } this.sel_track = t; this.sel.clear(); this.pick = None; this.naming = None; this.presets.map = None; }
                 cx.notify()
             }),
             cx.subscribe(&search, |this: &mut Self, _, ev: &FieldEvent, cx| {
@@ -225,16 +253,24 @@ impl DevicePanel {
                     FieldEvent::Changed(q) => this.query = q.clone(),
                     FieldEvent::Cancel => this.pick = None,
                     FieldEvent::Submit(_) => {
-                        let first = this.offered(cx).first().map(|p| (*p).clone());
+                        let (kept, rest) = this.offered(cx);
+                        let first = kept.into_iter().chain(rest).next();
                         if let Some(p) = first { this.picked(&p, cx); }
                     }
                 }
                 cx.notify();
             }),
         ];
+        subs.push(cx.subscribe(&doc, |this: &mut Self, _, ev: &super::DocEvent, cx| this.doc_event(ev, cx)));
+        // A knob turned: no command in its middle; Esc turns it back (web Knob.tsx cancel).
+        crate::drags::watch(cx, |d: &Self, _| d.knob.as_ref().is_some_and(|k| k.v != k.v0), |d, cx| {
+            if let Some(v0) = d.knob.as_ref().map(|k| k.v0) { d.knob_to(v0, cx); d.knob_end(cx); }
+        });
         subs.push(presets.subscribe(cx));
+        let surf = super::surf::SurfUi::new(cx);
+        subs.push(surf.subscribe(cx));
         let sel_track = doc.read(cx).selected_track.clone();
-        DevicePanel { doc, lib: None, focus: cx.focus_handle(), sel: vec![], sel_track, menu: None, pick: None, search, query: String::new(), naming: None, scroll: gpui::ScrollHandle::new(), reveal: false, live: None, asked: Default::default(), asked_on: None, knob: None, presets, _subs: subs }
+        DevicePanel { configuring: None, doc, lib: None, focus: cx.focus_handle(), sel: vec![], sel_track, menu: None, pick: None, pop_at: None, search, query: String::new(), naming: None, scroll: gpui::ScrollHandle::new(), reveal: false, live: None, asked: Default::default(), asked_on: None, knob: None, mix: None, presets, surf, kit: Default::default(), focus_search: false, bands: Default::default(), colls: Default::default(), _subs: subs }
     }
     /// The app's plug-ins, for the picker (without one, Add Plug-in says none are listed).
     pub fn with_library(mut self, lib: Entity<Library>, cx: &mut Context<Self>) -> Self {
@@ -242,6 +278,8 @@ impl DevicePanel {
         self.lib = Some(lib);
         self
     }
+
+    pub fn with_mix(mut self, mix: Entity<crate::mixer::Mix>) -> Self { self.mix = Some(mix); self }
 
     /// The app's connection, looked at a few times a second for the cards' status lines.
     pub fn with_live(mut self, live: crate::panels::audio::LiveOf, cx: &mut Context<Self>) -> Self {
@@ -264,6 +302,7 @@ impl DevicePanel {
         let live = self.live.as_ref()?;
         let Some(live) = live(cx) else { let (l, b) = chains::badge(false, false, None); return Some((l, b, false)) };
         let c = live.chains.lock().unwrap();
+        if c.safe { return Some((chains::SAFE_BADGE.into(), true, false)); }
         let unlinked = c.unlinked.contains(track);
         let st = c.slot(track, key);
         let (l, b) = chains::badge(true, unlinked, st);
@@ -291,9 +330,9 @@ impl DevicePanel {
             if live.client.send(&ClientMsg::Params { track: t.id.clone(), key: s.key.clone() }).is_ok() { self.asked.insert(k); }
         }
     }
-    /// A slot's knobs: from the running plug-in, else (without the app) the names and values saved in the project.
-    /// The bool: the plug-in runs, so the knobs turn.
-    fn knobs_of(&self, track: &str, s: &FxSlot, cx: &gpui::App) -> (Vec<KnobView>, bool, usize) {
+    /// A slot's parameters: from the running plug-in, else (without the app) the names and values saved in the project.
+    /// Every parameter a card can show, whether the plug-in runs here, and how many there are.
+    fn knobs_of_all(&self, track: &str, s: &FxSlot, cx: &gpui::App) -> (Vec<KnobView>, bool, usize) {
         let live = self.live.as_ref().and_then(|f| f(cx));
         let running = live.as_ref().is_some_and(|l| l.chains.lock().unwrap().slot(track, &s.key).is_some_and(|x| x.status == "ok"));
         let listed = live.as_ref().filter(|_| running).and_then(|l| l.plug_params.lock().unwrap().list(track, &s.key).cloned());
@@ -310,10 +349,21 @@ impl DevicePanel {
                     text: if unit.is_empty() || text.contains(&unit) { text } else { format!("{text} {unit}") } }
             }).collect()).unwrap_or_default(),
         };
+        // Outboard gear shows its three knobs; its pop-ups and switches are the card's own controls.
+        let all = if editor_core::hardware::is_hardware(&s.plugin) { all.into_iter().filter(|k| ["send", "return", "mix"].contains(&k.id.as_str())).collect() } else { all };
         let total = all.len();
-        (pick_knobs(all, s.look.knobs.as_deref()), running, total)
+        (all, running, total)
     }
+    /// A running plug-in's level in or out, in dB (None: nothing measured yet; the app sends no levels to the editor yet).
+    fn level_of(&self, _track: &str, _key: &str, _input: bool, _cx: &gpui::App) -> Option<f32> { None }
     fn knob_down(&mut self, track: &str, s: &FxSlot, k: &KnobView, y: f32, alt: bool, cx: &mut Context<Self>) {
+        // A rack's Map mode: a click maps the knob to the chosen macro (or unmaps it) instead of turning it.
+        if let Some(t) = self.track(cx).filter(|t| t.id == track) && self.map_click(&t, &s.key, &k.id, k.v as f64, cx) { return; }
+        // MIDI Map mode: a click arms the knob for a controller instead of turning it.
+        if crate::midimap_link::on() {
+            if !k.id.is_empty() { crate::midimap_link::arm(editor_core::midimap_targets::param_key(track, &s.key, &k.id)); }
+            return;
+        }
         if alt {
             if let Some(d) = k.def { self.knob = Some(self.drag_of(track, s, k, y)); self.knob_to(d, cx); self.knob_end(cx); }
             return;
@@ -321,8 +371,15 @@ impl DevicePanel {
         self.knob = Some(self.drag_of(track, s, k, y));
         cx.notify();
     }
+    /// A key or VoiceOver's up and down on a focused knob: one step of the value, written like a finished drag (one Undo step).
+    pub(super) fn knob_key(&mut self, track: &str, s: &FxSlot, k: &KnobView, n: crate::kit::access::Nudge, fine: bool, cx: &mut Context<Self>) {
+        if self.knob.is_some() || crate::midimap_link::on() { return; }
+        self.knob = Some(self.drag_of(track, s, k, 0.0));
+        self.knob_to(knob::key_step(k.v, n, fine, k.steps), cx);
+        self.knob_end(cx);
+    }
     fn drag_of(&self, track: &str, s: &FxSlot, k: &KnobView, y: f32) -> KnobDrag {
-        KnobDrag { track: track.into(), key: s.key.clone(), plugin: shown_name(s), name: k.name.clone(), id: k.id.clone(), i: k.i, steps: k.steps, v0: k.v, y0: y, v: k.v }
+        KnobDrag { track: track.into(), key: s.key.clone(), plugin: shown_name(s), name: k.name.clone(), id: k.id.clone(), i: k.i, steps: k.steps, v0: k.v, y0: y, v: k.v, rec: false }
     }
     /// The knob goes to `v` (stepped when the parameter has steps): the plug-in plays it now; the project keeps it at the end.
     fn knob_to(&mut self, v: f32, cx: &mut Context<Self>) {
@@ -335,7 +392,37 @@ impl DevicePanel {
             live.plug_params.lock().unwrap().set(&t, &k, i, v as f64);
             let _ = live.client.send(&ClientMsg::Set { track: t, key: k, i: Some(i), id: None, v: v as f64 });
         }
+        self.record_move(v, cx);
+        // The drag's readout in the info bar (web info.drag): the plug-in, the knob and its value as the plug-in says it.
+        if let Some(d) = self.knob.as_ref() {
+            let (pl, name, t, key, i) = (d.plugin.clone(), d.name.clone(), d.track.clone(), d.key.clone(), d.i);
+            let val = self.track(cx).and_then(|tr| (tr.id == t).then(|| self.knob_text(&tr, &key, i, cx)).flatten()).unwrap_or_else(|| format!("{:.0} %", v * 100.0));
+            crate::info::drag(cx, &format!("{pl} · {name}: {val} · Shift: fine"));
+        }
         cx.notify();
+    }
+    /// While playing in Touch or Latch the held knob's value goes to the recorder (when the parameter has a lane).
+    fn record_move(&mut self, v: f32, cx: &mut Context<Self>) {
+        let (Some(d), Some(mix)) = (&self.knob, self.mix.clone()) else { return };
+        if d.id.is_empty() { return; }
+        let (t, k, id) = (d.track.clone(), d.key.clone(), d.id.clone());
+        let song = self.doc.read(cx).song.clone();
+        let rec = mix.update(cx, |m, _| m.auto_fx_drag(&song, &t, &k, &id, v as f64));
+        // Whether the knob's latest value went to the recorder (a move after Stop doesn't, so its value is written).
+        if let Some(d) = self.knob.as_mut() { d.rec = rec; }
+        // The pass is recording this knob: the lane lets go of it until the knob is released.
+        if rec {
+            self.hold_lane(&t, &k, &id, true, cx);
+        }
+    }
+    /// The lane lets go of a held knob (or takes it back): the chain goes to the app again without (or with) it.
+    fn hold_lane(&self, track: &str, key: &str, id: &str, hold: bool, cx: &gpui::App) {
+        let Some(live) = self.live.as_ref().and_then(|f| f(cx)) else { return };
+        let changed = {
+            let mut c = live.chains.lock().unwrap();
+            if hold { c.hold(track, key, id) } else { c.release(track, key, id) }
+        };
+        if changed { let _ = live.resend_chains(&self.doc.read(cx).song); }
     }
     fn knob_move(&mut self, ev: &gpui::MouseMoveEvent, cx: &mut Context<Self>) {
         let Some(d) = &self.knob else { return };
@@ -344,11 +431,27 @@ impl DevicePanel {
     }
     /// A drag ends: what it ended on is one Undo step ("Gain 6.0 dB" in the plug-in's name).
     fn knob_end(&mut self, cx: &mut Context<Self>) {
+        crate::info::drag(cx, "");
         let Some(d) = self.knob.take() else { return };
         cx.notify();
-        if d.id.is_empty() || d.v == d.v0 { return; }
+        if d.id.is_empty() { return; }
         // On the track the drag started on, even if the selection moved meanwhile.
         let (track, key, id, v) = (d.track.clone(), d.key.clone(), d.id.clone(), d.v as f64);
+        // A pass opened by this drag is closed even when the knob came back to its start value.
+        // While Touch or Latch records, the move is the lane's and the parameter's kept value stays.
+        let mut recorded = d.rec;
+        // Touch lets the lane play again at once; a Latch pass keeps the hold until it ends (Stop, a mode change, lane Off:
+        // the timeline's `release_ended_holds`), so the knob's last value stays.
+        let mut latched = false;
+        if let Some(mix) = self.mix.clone() {
+            let song = self.doc.read(cx).song.clone();
+            let rec = mix.update(cx, |m, _| m.auto_fx_drop(&song, &track, &key, &id));
+            crate::mixer::flush_auto(&mix, &self.doc, cx);
+            recorded |= rec.is_some();
+            latched = rec == Some(crate::lanes::record::AutoMode::Latch);
+        }
+        if !latched { self.hold_lane(&track, &key, &id, false, cx); }
+        if recorded || d.v == d.v0 { return; }
         self.doc.update(cx, |doc, cx| doc.write(&format!("{}: {}", d.plugin, d.name), cx, |e| e.set_fx_param(&track, &key, &id, v, true)));
     }
     fn open_window(&self, track: &str, key: &str, cx: &gpui::App) {
@@ -371,10 +474,17 @@ impl DevicePanel {
         let id = d.selected_track.as_ref()?;
         d.song.tracks.iter().chain(d.song.returns.iter()).chain(d.song.main.iter()).find(|t| &t.id == id).cloned()
     }
-    fn offered(&self, cx: &gpui::App) -> Vec<PluginDesc> {
+    /// The picker's two lists, in the order shown: with no search the plug-ins in a collection (all of them), then
+    /// the rest up to the cap; with a search just the matches.
+    fn offered(&self, cx: &gpui::App) -> (Vec<PluginDesc>, Vec<PluginDesc>) {
         let midi = self.track(cx).is_some_and(|t| t.midi);
-        let Some(lib) = &self.lib else { return vec![] };
-        offered(&lib.read(cx).plugins, &self.query, midi).into_iter().cloned().collect()
+        let Some(lib) = &self.lib else { return (vec![], vec![]) };
+        let lib = lib.read(cx);
+        if !self.query.trim().is_empty() { return (vec![], offered(&lib.plugins, &self.query, midi).into_iter().cloned().collect()) }
+        let (kept, mut rest): (Vec<&PluginDesc>, Vec<&PluginDesc>) = matching(&lib.plugins, "", midi).into_iter()
+            .partition(|p| (0..editor_core::presets::COLLECTIONS.len()).any(|i| self.colls.has(&p.vendor, &p.name, i)));
+        rest.truncate(LIST_MAX);
+        (kept.into_iter().cloned().collect(), rest.into_iter().cloned().collect())
     }
     pub(super) fn write(&mut self, name: &str, cx: &mut Context<Self>, f: impl FnOnce(&mut project::edit::Editor, &str)) {
         let Some(t) = self.track(cx) else { return };
@@ -412,8 +522,34 @@ impl DevicePanel {
         }
         cx.notify();
     }
+    /// A track header asks (its "+" line, an insert's Swap…, a plug-in dropped on it): the selected track is that one.
+    fn doc_event(&mut self, ev: &super::DocEvent, cx: &mut Context<Self>) {
+        match ev {
+            super::DocEvent::PickPlugin { swap, at } => {
+                self.pop_at = *at;
+                self.sel_track = self.doc.read(cx).selected_track.clone();
+                self.sel = swap.iter().cloned().collect();
+                self.reveal = true;
+                self.colls = editor_core::collections::Collections::load();
+                self.pick = Some(match swap { Some(k) => Pick::Swap(k.clone()), None => Pick::Add });
+                self.query.clear();
+                self.search.update(cx, |f, cx| f.set_text("", cx));
+                self.focus_search = true;
+                cx.notify();
+            }
+            super::DocEvent::AddPlugin { id, index } => {
+                self.sel_track = self.doc.read(cx).selected_track.clone();
+                let Some(p) = self.lib.as_ref().and_then(|l| l.read(cx).plugins.iter().find(|p| &p.id == id).cloned()) else { return };
+                if let Err(why) = self.add_at(&p, Some(*index), cx) { self.doc.update(cx, |d, _| d.last_step = Some(why)); }
+                cx.notify();
+            }
+            _ => {}
+        }
+    }
     fn open_picker(&mut self, pick: Pick, window: &mut Window, cx: &mut Context<Self>) {
         self.reveal = true;
+        self.pop_at = None;
+        self.colls = editor_core::collections::Collections::load();
         self.pick = Some(pick);
         self.query.clear();
         self.search.update(cx, |f, cx| f.set_text("", cx));
@@ -448,16 +584,28 @@ impl DevicePanel {
         let Some(t) = self.track(cx) else { return };
         let cs = cards(&t);
         let what = match units.as_slice() {
-            [u] => match cs.iter().find(|c| &c.unit() == u) { Some(c @ Card::Rack { .. }) => format!("Delete {} and Its Plug-ins", c.name()), Some(c) => format!("Delete {}", c.name()), None => return },
+            [u] => match cs.iter().find(|c| &c.unit() == u) {
+                Some(c @ Card::Rack { .. }) => format!("Delete {} and Its Plug-ins", c.name()),
+                Some(c) => format!("Delete {}", c.name()),
+                // A plug-in inside a rack.
+                None => match t.fx.iter().find(|s| &s.key == u) { Some(s) => format!("Delete {}", slot_card(s).name()), None => return },
+            },
             [] => return,
             _ => format!("Delete {} Plug-ins", units.len()),
         };
+        // The last plug-in in a rack takes its rack with it (a rack with nothing in it can't be seen or opened).
+        let units: Vec<String> = units.into_iter().map(|u| match t.fx.iter().find(|s| s.key == u).and_then(|s| s.rack.clone()) {
+            Some(r) if t.fx.iter().filter(|s| s.rack.as_deref() == Some(r.as_str())).count() == 1 => format!("rack:{r}"),
+            _ => u,
+        }).collect();
         self.write(&what, cx, |e, t| e.remove_units(t, &units));
         self.sel.clear();
     }
     /// Cmd+G: the picked plug-ins (or the one a menu was opened on) into a new rack. Racks don't nest.
     fn group(&mut self, units: Vec<String>, cx: &mut Context<Self>) {
-        let keys: Vec<String> = units.into_iter().filter(|u| !u.starts_with("rack:")).collect();
+        let Some(tr) = self.track(cx) else { return };
+        // Racks don't nest, and a plug-in already in a rack stays there (its rack would be left empty).
+        let keys: Vec<String> = units.into_iter().filter(|u| tr.fx.iter().any(|s| &s.key == u && s.rack.is_none())).collect();
         if keys.is_empty() { return; }
         let mut made = None;
         self.write("Group Plug-ins", cx, |e, t| made = e.group_fx(t, &keys));
@@ -487,9 +635,35 @@ impl DevicePanel {
             }
         }
     }
-    fn dropped(&mut self, d: &FxDrag, target: Option<String>, cx: &mut Context<Self>) {
+    /// A card dropped in the chain: it moves there; Option copies it there, settings and all. A card from another
+    /// track's chain moves to this one (Option: a copy), as a drop on a track header's inserts does (timeline_inserts.rs).
+    fn dropped(&mut self, d: &FxDrag, target: Option<String>, alt: bool, cx: &mut Context<Self>) {
         let Some(t) = self.track(cx) else { return };
-        if t.id != d.track || target.as_deref() == Some(d.unit.as_str()) { return; }
+        // An instrument keeps the rules of adding one: only onto a MIDI track that has none (a copy in its own chain too).
+        if t.id != d.track || alt {
+            let song = self.doc.read(cx).song.clone();
+            let from = song.tracks.iter().chain(&song.returns).chain(&song.main).find(|x| x.id == d.track);
+            if let Some(why) = from.and_then(|f| editor_core::inserts::refused(f, &d.unit, &t)) {
+                self.doc.update(cx, |d, _| d.last_step = Some(why));
+                return cx.notify();
+            }
+        }
+        if t.id != d.track {
+            let at = target.as_deref().and_then(|u| first_index(&t, u)).unwrap_or(t.fx.len());
+            let (from, unit, mut made) = (d.track.clone(), d.unit.clone(), None);
+            let what = format!("{} {}", if alt { "Copy" } else { "Move" }, d.name);
+            self.write(&what, cx, |e, t| made = e.copy_unit_to(&from, &unit, t, at, !alt));
+            if let Some(u) = made { self.sel = vec![u]; }
+            return;
+        }
+        if alt {
+            let at = target.as_deref().and_then(|u| first_index(&t, u)).unwrap_or(t.fx.len());
+            let (unit, mut made) = (d.unit.clone(), None);
+            self.write(&format!("Copy {}", d.name), cx, |e, t| made = e.copy_unit_to(t, &unit, t, at, false));
+            if let Some(u) = made { self.sel = vec![u]; }
+            return;
+        }
+        if target.as_deref() == Some(d.unit.as_str()) { return; }
         let i = drop_index(&t, &d.unit, target.as_deref());
         let unit = d.unit.clone();
         self.write(&format!("Move {}", d.name), cx, |e, t| e.place_unit(t, &unit, i));
@@ -542,8 +716,11 @@ impl DevicePanel {
     fn menu_items(&self, unit: &str, cx: &mut Context<Self>) -> Vec<MenuItem> {
         let Some(t) = self.track(cx) else { return vec![] };
         let cs = cards(&t);
-        let Some(i) = cs.iter().position(|c| c.unit() == unit) else { return vec![] };
-        let card = cs[i].clone();
+        // A plug-in inside a rack isn't one of the track's top cards: its card comes from its slot.
+        let (i, card) = match cs.iter().position(|c| c.unit() == unit) {
+            Some(i) => (i, cs[i].clone()),
+            None => match t.fx.iter().find(|s| s.key == unit) { Some(s) => (0, slot_card(s)), None => return vec![] },
+        };
         let this = cx.entity().downgrade();
         let run = |f: fn(&mut DevicePanel, &Card, &mut Window, &mut Context<DevicePanel>)| {
             let (this, card) = (this.clone(), card.clone());
@@ -564,7 +741,7 @@ impl DevicePanel {
         v.push(MenuItem::new("Move Left", run(|p, c, _, cx| p.move_by(c, -1, cx))).disabled(first));
         v.push(MenuItem::new("Move Right", run(|p, c, _, cx| p.move_by(c, 1, cx))).disabled(last));
         v.push(MenuItem::Divider);
-        if let Card::Slot { .. } = card {
+        if matches!(card, Card::Slot { .. }) && !in_rack {
             let (this, u) = (this.clone(), units.clone());
             v.push(MenuItem::new(if several { "Group Selected Plug-ins" } else { "Group Plug-ins" }, move |_, cx| {
                 let _ = this.update(cx, |p, cx| { p.menu = None; p.group(u.clone(), cx) });
@@ -574,81 +751,28 @@ impl DevicePanel {
             let (this, u) = (this.clone(), vec![unit.to_string()]);
             v.push(MenuItem::new("Ungroup Plug-ins", move |_, cx| { let _ = this.update(cx, |p, cx| { p.menu = None; p.ungroup(u.clone(), cx) }); }).key("Cmd+Shift+G"));
         }
-        if let Card::Slot { key, .. } = &card { v.extend(self.slot_preset_items(&t, key, cx)); }
+        if let Card::Slot { key, .. } = &card {
+            let (this, k) = (this.clone(), key.clone());
+            v.push(MenuItem::new("Configure…", move |_, cx| { let _ = this.update(cx, |p, cx| { p.menu = None; p.configuring = Some(k.clone()); cx.notify(); }); }));
+            v.extend(self.slot_preset_items(&t, key, cx));
+        }
         v.push(MenuItem::Divider);
         let label = match &card { Card::Rack { name, .. } => format!("Delete {name} and Its Plug-ins"), _ if several => format!("Delete {} Plug-ins", units.len()), c => format!("Delete {}", c.name()) };
         let (this2, u) = (this.clone(), units);
         v.push(MenuItem::new(label, move |_, cx| { let _ = this2.update(cx, |p, cx| { p.menu = None; p.delete(u.clone(), cx) }); }).key("⌫"));
+        // Add Comment… and Ask Agent… on this plug-in (anchor piece `fx`; a rack is a plug-in group, named as is).
+        {
+            let doc = self.doc.clone();
+            let key = match &card { Card::Slot { key, .. } => key.clone(), Card::Rack { .. } => unit.to_string() };
+            let name = card.name().to_string();
+            let (anchor, place) = editor_core::chat::piece_anchor("fx", &key, "", &format!("{name} · {}", t.name));
+            let anchor = { let mut a = anchor; a["piece"]["name"] = serde_json::Value::from(name); a };
+            v.push(MenuItem::Divider);
+            v.extend(super::side::comment_items(&doc, "Add Comment to Plug-in…", anchor, place));
+        }
         v
     }
 
-    /// A card's title bar: the switch (Live's: filled while on, an outline while off), the fold arrow, the name (wraps,
-    /// never cut), "Off" while off, and ···. Dragging it moves the card.
-    fn title(&self, track: &str, card: &Card, picked: bool, cx: &mut Context<Self>) -> impl IntoElement {
-        let unit = card.unit();
-        let on = card.on();
-        let name = card.name().to_string();
-        let drag = FxDrag { track: track.to_string(), unit: unit.clone(), name: name.clone() };
-        let (c1, c2, c3, c4) = (card.clone(), card.clone(), unit.clone(), card.clone());
-        let swap = matches!(card, Card::Slot { .. }).then(|| {
-            let u = unit.clone();
-            tool(format!("fx-swap-{unit}"), "⇄", &format!("Swap {name} for another plug-in"))
-                .on_click(cx.listener(move |p, _, w, cx| { cx.stop_propagation(); p.open_picker(Pick::Swap(u.clone()), w, cx) }))
-        });
-        div()
-            .id(SharedString::from(format!("fx-title-{unit}")))
-            .flex()
-            .items_center()
-            .gap(theme::sp(0.5))
-            .min_h(px(theme::H_CTL_SM))
-            .pr(theme::sp(0.5))
-            .bg(if picked { theme::ca(theme::ACCENT, 0.35) } else { theme::c(theme::FILL_2) })
-            .text_size(px(theme::T_SM))
-            .font_weight(FontWeight::MEDIUM)
-            .on_drag(drag, |d: &FxDrag, _, _, cx| cx.new(|_| DragGhost(d.name.clone())))
-            .on_click(cx.listener(move |p, ev: &gpui::ClickEvent, _, cx| if ev.click_count() == 2 { p.fold(&c4, cx) }))
-            .child(switch(format!("fx-on-{unit}"), on, &name).on_click(cx.listener(move |p, _, _, cx| { cx.stop_propagation(); p.toggle(&c1, cx) })))
-            .child(tool(format!("fx-fold-{unit}"), "▾", &format!("Fold {name}")).on_click(cx.listener(move |p, _, _, cx| { cx.stop_propagation(); p.fold(&c2, cx) })))
-            .child(div().flex_1().min_w_0().py(theme::sp(0.5)).child(name.clone()))
-            .when(!on, |d| d.child(chip("Off")))
-            .children(swap)
-            .child(tool(format!("fx-more-{unit}"), "···", &format!("More for {name}")).on_mouse_down(MouseButton::Left, cx.listener(move |p, ev: &MouseDownEvent, _, cx| {
-                cx.stop_propagation();
-                p.menu = Some((c3.clone(), (f32::from(ev.position.x), f32::from(ev.position.y))));
-                cx.notify();
-            })))
-    }
-
-    /// The knobs of a plug-in's card in a grid, four across; None when it shows none (the word under it says why).
-    fn knob_grid(&self, t: &Track, card: &Card, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
-        let Card::Slot { key, .. } = card else { return None };
-        let slot = t.fx.iter().find(|x| &x.key == key)?;
-        let (knobs, running, _) = self.knobs_of(&t.id, slot, cx);
-        if knobs.is_empty() {
-            let word = if running { "Loading parameters…" } else { "" };
-            return (!word.is_empty()).then(|| div().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_3)).child(word).into_any_element());
-        }
-        let cell = if knobs.iter().any(|k| k.name.chars().count() > 8) { KNOB_CELL_WIDE } else { KNOB_CELL };
-        let cells = knobs.into_iter().map(|k| {
-            let turning = self.knob.as_ref().filter(|d| d.track == t.id && d.key == *key && d.i == k.i).map(|d| d.v);
-            let v = turning.unwrap_or(k.v);
-            let (tid, slot2, k2) = (t.id.clone(), slot.clone(), k.clone());
-            let face = div().id(SharedString::from(format!("fx-knob-{}-{}", key, k.i))).role(gpui::Role::Slider)
-                .aria_label(SharedString::from(format!("{} {}", k.name, k.text)))
-                .size(px(KNOB_SIZE)).flex_none()
-                .child(gpui::canvas(|_, _, _| (), move |b, _, window, _| knob::paint(window, b, v, 0.0, !running)).size_full())
-                .when(running, |d| d.on_mouse_down(MouseButton::Left, cx.listener(move |p, ev: &MouseDownEvent, _, cx| {
-                    cx.stop_propagation();
-                    p.knob_down(&tid, &slot2, &k2, f32::from(ev.position.y), ev.modifiers.alt, cx)
-                })));
-            let text = match (turning, k.steps) { (Some(_), _) => self.knob_text(t, key, k.i, cx).unwrap_or(k.text.clone()), _ => k.text.clone() };
-            div().flex().flex_col().items_center().gap(px(theme::LINE_W)).w(px(cell)).text_size(px(theme::T_MICRO)).text_center()
-                .child(face)
-                .child(div().w_full().text_color(theme::c(theme::FG_2)).child(k.name.clone()))
-                .child(div().w_full().text_color(theme::c(theme::FG_3)).child(text))
-        }).collect::<Vec<_>>();
-        Some(div().flex().flex_wrap().gap_y(theme::sp(1.5)).children(cells).into_any_element())
-    }
     /// The plug-in's own words for the value being turned (its echo), when it has sent them.
     fn knob_text(&self, t: &Track, key: &str, i: i64, cx: &gpui::App) -> Option<String> {
         let live = self.live.as_ref().and_then(|f| f(cx))?;
@@ -656,220 +780,236 @@ impl DevicePanel {
         let p = pp.list(&t.id, key)?.iter().find(|p| p.i == i)?;
         Some(if p.unit.is_empty() || p.text.contains(&p.unit) { p.text.clone() } else { format!("{} {}", p.text, p.unit) })
     }
-    /// A card's foot: Plug-in Window, and its latency and CPU (or parameter count) at the right.
-    fn foot_bar(&self, t: &Track, card: &Card, cx: &mut Context<Self>) -> impl IntoElement {
-        let Card::Slot { key, on, .. } = card else { return div().into_any_element() };
-        let (_, running, total) = t.fx.iter().find(|x| &x.key == key).map_or((vec![], false, 0), |s| self.knobs_of(&t.id, s, cx));
-        let text = self.foot(&t.id, key, total, *on, cx);
-        let (tid, k2) = (t.id.clone(), key.clone());
-        div().flex().items_center().gap(theme::sp(1.)).flex_none().h(px(theme::H_CTL_SM)).px(theme::sp(1.5)).border_t_1().border_color(theme::c(theme::EDGE))
-            .child(Push::new(SharedString::from(format!("fx-window-{key}")), "Plug-in Window").small().disabled(!running)
-                .on_click(cx.listener(move |p, _, _, cx| p.open_window(&tid, &k2, cx))))
-            .child(div().flex_1())
-            .child(div().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_3)).child(text))
+    /// The picker (TrackView.tsx PluginPicker): the search, then with it empty the plug-ins in a collection first, each
+    /// with its collections' squares, and a line on the keys. A press outside closes it.
+    fn picker(&self, midi: bool, pop: bool, cx: &mut Context<Self>) -> impl IntoElement {
+        let total = self.lib.as_ref().map_or(0, |l| l.read(cx).plugins.len());
+        let (kept, rest) = self.offered(cx);
+        let inn = |p: &PluginDesc| (0..editor_core::presets::COLLECTIONS.len()).filter(|i| self.colls.has(&p.vendor, &p.name, *i)).collect::<Vec<_>>();
+        let head = |s: &'static str| div().px(theme::sp(1.5)).pt(theme::sp(1.)).pb(theme::sp(0.5)).text_size(px(theme::T_MICRO)).font_weight(FontWeight::MEDIUM)
+            .text_color(theme::c(theme::FG_3)).child(s).into_any_element();
+        let option = |p: PluginDesc, cx: &mut Context<Self>| {
+            let q = p.clone();
+            let dots = inn(&p);
+            div().id(SharedString::from(format!("fx-insert-{}", p.id))).role(gpui::Role::ListBoxOption).aria_label(SharedString::from(p.name.clone()))
+                .flex().items_center().gap(theme::sp(2.)).px(theme::sp(1.5)).py(theme::sp(0.5)).rounded(px(theme::R1)).text_size(px(theme::T_SM))
+                .hover(|s| s.bg(theme::c(theme::ACCENT)).text_color(theme::c(theme::WHITE)))
+                .on_click(cx.listener(move |this, _, _, cx| this.picked(&q, cx)))
+                .child(div().flex_1().min_w_0().flex().flex_col()
+                    .child(p.name.clone())
+                    .child(div().text_size(px(theme::T_MICRO)).opacity(0.7).child(format!("{} · {} · {}", p.vendor, p.category, p.format))))
+                .child(div().flex_none().flex().items_center().gap(theme::sp(1.))
+                    .children(dots.into_iter().map(|i| div().size(theme::sp(2.)).rounded(px(theme::R1)).bg(theme::c(super::browser::COLLECTION_COLORS[i])))))
+                .into_any_element()
+        };
+        let mut rows: Vec<gpui::AnyElement> = vec![];
+        let (nk, nr) = (kept.len(), rest.len());
+        if nk + nr == 0 {
+            rows.push(div().px(theme::sp(1.5)).text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_3))
+                .child(if total == 0 { "No plug-ins listed." } else { "Nothing matches." }).into_any_element());
+        }
+        if nk > 0 { rows.push(head("In Collections")); }
+        for p in kept { rows.push(option(p, cx)); }
+        if nk > 0 && nr > 0 { rows.push(head("All Plug-ins")); }
+        for p in rest { rows.push(option(p, cx)); }
+        div()
+            .id("fx-picker")
+            .role(gpui::Role::Dialog)
+            .aria_label(match &self.pick { Some(Pick::Swap(_)) => "Swap for", _ => if midi { "Add Plug-in or Instrument" } else { "Add Plug-in" } })
+            .flex().flex_col().flex_none().w(px(PICKER_W)).h_full().gap(theme::sp(1.5)).p(theme::sp(2.))
+            .rounded(px(theme::R2)).border_1()
+            .when(!pop, |d| d.bg(theme::c(theme::FILL_2)).border_color(theme::c(theme::FILL_2)))
+            .when(pop, |d| d.bg(theme::c(theme::FLOAT)).border_color(theme::ca(theme::WHITE, 0.1)).shadow(theme::shadow_pop()))
+            .on_mouse_down_out(cx.listener(|p, _, _, cx| { if p.pick.is_some() { p.pick = None; cx.notify(); } }))
+            .child(self.search.clone())
+            .child(div().id("fx-picker-list").role(gpui::Role::ListBox).aria_label("Plug-ins").flex_1().min_h_0().overflow_y_scroll().flex().flex_col().gap(px(theme::LINE_W)).children(rows))
+            .when(nk + nr > 0, |d| d.child(div().px(theme::sp(1.5)).text_size(px(theme::T_MICRO)).line_height(px(13.5)).text_color(theme::c(theme::FG_3)) // ds-ok: the web's own leading and offsets here
+                .child("Return adds the first plug-in in the list.")))
+    }
+
+    /// Wraps a unit (a card, a strip, a rack, a rack's card) with what every unit does: a drop lands before it, a press
+    /// selects it (Shift adds).
+    fn unit_shell(&self, unit: &str, el: gpui::AnyElement, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let (u1, u2, u3) = (unit.to_string(), unit.to_string(), unit.to_string());
+        div().id(SharedString::from(format!("fx-{unit}"))).flex().flex_none().h_full()
+            .drag_over::<FxDrag>(|s, _, _, _| s.border_l_1().border_color(theme::c(theme::ACCENT)))
+            .drag_over::<PluginDrag>(|s, _, _, _| s.border_l_1().border_color(theme::c(theme::ACCENT)))
+            .on_drop(cx.listener(move |p, d: &FxDrag, w, cx| p.dropped(d, Some(u1.clone()), w.modifiers().alt, cx)))
+            .on_drop(cx.listener(move |p, d: &PluginDrag, _, cx| p.dropped_plugin(d, Some(u3.clone()), cx)))
+            .on_mouse_down(MouseButton::Left, cx.listener(move |p, ev: &MouseDownEvent, w, cx| {
+                // A plug-in inside a rack selects itself, not its rack too.
+                cx.stop_propagation();
+                p.select(&u2, ev.modifiers.shift || ev.modifiers.platform, w, cx)
+            }))
+            .child(el)
             .into_any_element()
     }
 
-    fn picker(&self, midi: bool, cx: &mut Context<Self>) -> impl IntoElement {
-        let list = self.offered(cx);
-        let total = self.lib.as_ref().map_or(0, |l| l.read(cx).plugins.len());
-        let title = match &self.pick { Some(Pick::Swap(_)) => "Swap for", _ => if midi { "Add Plug-in or Instrument" } else { "Add Plug-in" } };
-        div()
-            .id("fx-picker")
-            .flex()
-            .flex_col()
-            .flex_none()
-            .w(px(PICKER_W))
-            .h_full()
-            .gap(theme::sp(1.5))
-            .p(theme::sp(2.))
-            .rounded(px(theme::R2))
-            .bg(theme::c(theme::FILL_2))
-            .child(div().flex().items_center().text_size(px(theme::T_SM)).font_weight(FontWeight::MEDIUM)
-                .child(div().flex_1().child(title))
-                .child(tool("fx-picker-close", "✕", "Close").on_click(cx.listener(|p, _, _, cx| { p.pick = None; cx.notify() }))))
-            .child(self.search.clone())
-            .child(div().id("fx-picker-list").flex_1().min_h_0().overflow_y_scroll().flex().flex_col().gap(px(theme::LINE_W)).children(
-                if list.is_empty() {
-                    vec![div().px(theme::sp(1.5)).text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_3))
-                        .child(if total == 0 { "No plug-ins listed. They come from the Togeda app's scan." } else { "Nothing matches." }).into_any_element()]
-                } else {
-                    list.into_iter().map(|p| {
-                        let q = p.clone();
-                        div().id(SharedString::from(format!("fx-insert-{}", p.id))).px(theme::sp(1.5)).py(theme::sp(0.5)).rounded(px(theme::R1))
-                            .flex().flex_col().text_size(px(theme::T_BASE))
-                            .hover(|s| s.bg(theme::c(theme::ACCENT)).text_color(theme::c(theme::WHITE)))
-                            .on_click(cx.listener(move |this, _, _, cx| this.picked(&q, cx)))
-                            .child(p.name.clone())
-                            .child(div().text_size(px(theme::T_MICRO)).opacity(0.7).child(format!("{} · {} · {}", p.vendor, p.category, p.format.to_uppercase())))
-                            .into_any_element()
-                    }).collect()
-                },
-            ))
+    /// One plug-in: its card, or its strip when folded.
+    fn slot_unit(&mut self, t: &Track, s: &FxSlot, window: &mut Window, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let picked = self.sel.contains(&s.key);
+        let el = if s.folded {
+            let c = slot_card(s);
+            self.strip(&c, preset_name(s), picked, window, cx).into_any_element()
+        } else { self.slot_card(t, s, picked, window, cx) };
+        self.unit_shell(&s.key.clone(), el, cx)
+    }
+
+    /// A rack (TrackView.tsx Rack): its title bar with the preset line, then its view column, macros and its plug-ins'
+    /// cards; folded, a strip beside its view column.
+    fn rack_unit(&mut self, t: &Track, c: &Card, window: &mut Window, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let Card::Rack { id, name, on, folded, .. } = c else { return div().into_any_element() };
+        let unit = c.unit();
+        let picked = self.sel.contains(&unit);
+        let rack = t.racks.iter().find(|r| &r.id == id).cloned();
+        let preset = rack.as_ref().and_then(|r| r.preset.as_ref()).and_then(|p| p.get("name")).and_then(|n| n.as_str()).map(str::to_string);
+        let column = self.view_column(t, id, window, cx);
+        let ring = |d: gpui::Div| d.bg(theme::c(theme::FILL_2)).border_1().border_color(theme::c(theme::FILL_4));
+        if *folded {
+            let strip = self.strip(c, preset, picked, window, cx);
+            let el = ring(div()).flex().flex_none().h_full().gap(px(theme::LINE_W)).bg(theme::c(theme::EDGE)).child(strip).child(column).into_any_element();
+            return self.unit_shell(&unit, el, cx);
+        }
+        let naming = self.naming.as_ref().filter(|(r, _)| r == id).map(|(_, f)| f.clone());
+        let (c1, c2, c3, c4, c5) = (c.clone(), c.clone(), c.clone(), unit.clone(), c.clone());
+        let drag = FxDrag { track: t.id.clone(), unit: unit.clone(), name: name.clone() };
+        let more = card::arrow(format!("fx-more-{unit}"), glyph_dots(), 0.0, &format!("More for {name}"), false)
+            .on_mouse_down(MouseButton::Left, cx.listener(move |p, ev: &MouseDownEvent, _, cx| {
+                cx.stop_propagation();
+                p.menu = Some((c4.clone(), (f32::from(ev.position.x), f32::from(ev.position.y))));
+                cx.notify();
+            })).into_any_element();
+        let rid = id.clone();
+        let name_el = match naming {
+            Some(f) => div().flex_1().min_w_0().child(f).into_any_element(),
+            None => div().id(SharedString::from(format!("fx-rack-name-{id}"))).flex_1().min_w_0().text_size(px(theme::T_XS)).font_weight(FontWeight::MEDIUM).child(name.clone())
+                .on_click(cx.listener(move |p, ev: &gpui::ClickEvent, w, cx| if ev.click_count() == 2 { cx.stop_propagation(); p.rename(&rid, w, cx) })).into_any_element(),
+        };
+        let title = div().id(SharedString::from(format!("fx-title-{unit}"))).flex().flex_none().flex_wrap().items_center().gap_x(theme::sp(1.)).pr(theme::sp(0.5))
+            .bg(if picked { theme::ca(theme::ACCENT, 0.35) } else { theme::c(theme::FILL_3) })
+            .on_drag(drag, |d: &FxDrag, _, _, cx| cx.new(|_| DragGhost(d.name.clone())))
+            .on_click(cx.listener(move |p, ev: &gpui::ClickEvent, _, cx| if ev.click_count() == 2 { p.fold(&c3, cx) }))
+            .child(div().flex().flex_1().min_w(px(120.0)).h(theme::sp(5.)).items_center().gap(theme::sp(1.)) // ds-ok: the name's part wraps the preset line below it under 120 px
+                .child(card::dev_switch(format!("fx-on-{unit}"), *on, name, false).on_click(cx.listener(move |p, _, _, cx| { cx.stop_propagation(); p.toggle(&c1, cx) })))
+                .child(card::arrow(format!("fx-fold-{unit}"), glyph_chevron(), 0.0, &format!("Fold {name}"), false).w(theme::sp(4.))
+                    .on_click(cx.listener(move |p, _, _, cx| { cx.stop_propagation(); p.fold(&c2, cx) })))
+                .child(name_el)
+                .when(!*on, |d| d.child(card::chip("Off"))))
+            .child(self.preset_line(t, id, more, cx));
+        let _ = c5;
+        let mut body = div().flex().flex_1().min_h_0().gap(px(theme::LINE_W)).when(!*on, |d| d.opacity(0.55));
+        if rack.as_ref().is_some_and(|r| r.show_macros) { body = body.child(self.macros_block(t, id, cx)); }
+        if rack.as_ref().is_none_or(|r| r.show_devices) {
+            let mut inner: Vec<&FxSlot> = t.fx.iter().filter(|x| x.rack.as_deref() == Some(id.as_str())).collect();
+            inner.sort_by(|a, b| a.pos.partial_cmp(&b.pos).unwrap_or(std::cmp::Ordering::Equal));
+            let inner: Vec<FxSlot> = inner.into_iter().cloned().collect();
+            for s in &inner { body = body.child(self.slot_unit(t, s, window, cx)); }
+        }
+        let el = ring(div()).flex().flex_col().flex_none().h_full()
+            .child(title)
+            .child(div().flex().flex_1().min_h_0().gap(px(theme::LINE_W)).bg(theme::c(theme::EDGE)).child(column).child(body))
+            .into_any_element();
+        self.unit_shell(&unit, el, cx)
     }
 }
 
-/// Live's device switch.
-fn switch(id: String, on: bool, name: &str) -> gpui::Stateful<gpui::Div> {
-    div()
-        .id(SharedString::from(id))
-        .role(gpui::Role::Switch)
-        .aria_label(SharedString::from(if on { format!("Turn off {name}") } else { format!("Turn on {name}") }))
-        .aria_toggled(if on { gpui::Toggled::True } else { gpui::Toggled::False })
-        .flex()
-        .flex_none()
-        .items_center()
-        .justify_center()
-        .size(px(theme::H_CTL_SM))
-        .child(div().size(theme::sp(2.5)).map(|d| if on { d.bg(theme::c(theme::ACCENT)) } else { d.border_1().border_color(theme::c(theme::FG_3)) }))
+impl DevicePanel {
+    /// The picker as a pop-up under a header's line (Inserts.tsx: 240 by 260 px, 4 px under it, kept on screen), drawn
+    /// by the window over everything, whether Track View shows or not.
+    /// The picker's pop-up is open (a header's + or Swap…).
+    pub fn pop_open(&self) -> bool { self.pop_at.is_some() && self.pick.is_some() }
+
+    pub fn pop(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+        let (x, y) = self.pop_at.filter(|_| self.pick.is_some())?;
+        if std::mem::take(&mut self.focus_search) {
+            let h = gpui::Focusable::focus_handle(self.search.read(cx), cx);
+            window.focus(&h, cx);
+        }
+        let midi = self.track(cx).is_some_and(|t| t.midi);
+        let el = div().occlude().w(px(PICKER_W)).h(px(POP_H)).text_color(theme::c(theme::FG)).child(self.picker(midi, true, cx));
+        Some(deferred(anchored().position(point(px(x), px(y) + theme::sp(1.))).snap_to_window_with_margin(theme::sp(2.)).child(el)).with_priority(2).into_any_element())
+    }
 }
 
-fn tool(id: impl Into<SharedString>, glyph: &str, label: &str) -> gpui::Stateful<gpui::Div> {
-    div()
-        .id(id.into())
-        .role(gpui::Role::Button)
-        .aria_label(SharedString::from(label.to_string()))
-        .flex()
-        .flex_none()
-        .items_center()
-        .justify_center()
-        .h(px(theme::H_CTL_SM))
-        .min_w(px(theme::H_CTL_XS))
-        .rounded(px(theme::R1))
-        .text_color(theme::c(theme::FG_2))
-        .font_weight(FontWeight::NORMAL)
-        .hover(|s| s.bg(theme::ca(theme::WHITE, 0.06)))
-        .child(glyph.to_string())
+/// The window's holder for the picker's pop-up: it draws what `DevicePanel::pop` gives, and nothing while it is shut.
+pub struct PluginPop { devices: Entity<DevicePanel>, _sub: gpui::Subscription }
+impl PluginPop {
+    pub fn new(devices: Entity<DevicePanel>, cx: &mut Context<Self>) -> Self {
+        let _sub = cx.observe(&devices, |_, _, cx| cx.notify());
+        PluginPop { devices, _sub }
+    }
+}
+impl Render for PluginPop {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        div().children(self.devices.update(cx, |d, cx| d.pop(window, cx)))
+    }
 }
 
-fn chip(s: &str) -> impl IntoElement {
-    div().flex_none().px(theme::sp(1.)).border_1().border_color(theme::c(theme::FILL_4)).text_size(px(theme::T_MICRO))
-        .font_weight(FontWeight::NORMAL).text_color(theme::c(theme::FG_2)).child(s.to_string())
-}
-
-fn line(label: &str, value: String) -> impl IntoElement {
-    div()
-        .flex()
-        .gap(theme::sp(1.5))
-        .text_size(px(theme::T_XS))
-        .child(div().w(theme::sp(12.)).flex_none().text_color(theme::c(theme::FG_3)).child(label.to_string()))
-        .child(div().flex_1().text_color(theme::c(theme::FG)).child(value))
-}
+fn glyph_dots() -> crate::kit::glyph::Glyph { crate::kit::glyph::Glyph::Dots }
+fn glyph_chevron() -> crate::kit::glyph::Glyph { crate::kit::glyph::Glyph::Chevron }
 
 impl Render for DevicePanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if std::mem::take(&mut self.focus_search) && self.pick.is_some() {
+            let h = gpui::Focusable::focus_handle(self.search.read(cx), cx);
+            window.focus(&h, cx);
+        }
         let track = self.track(cx);
+        // The chain (TrackView.tsx Chain): 8 px round it and between the devices' group and Add Plug-in.
         let base = div()
             .id("devices")
             .key_context("Devices")
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::key))
-            .on_mouse_move(cx.listener(|p, ev: &gpui::MouseMoveEvent, _, cx| { p.knob_move(ev, cx); p.macro_drag_move(ev, cx) }))
-            .on_mouse_up(MouseButton::Left, cx.listener(|p, _: &gpui::MouseUpEvent, _, cx| { p.knob_end(cx); p.macro_drag_end(cx) }))
-            .on_mouse_up_out(MouseButton::Left, cx.listener(|p, _: &gpui::MouseUpEvent, _, cx| { p.knob_end(cx); p.macro_drag_end(cx) }))
+            .on_mouse_move(cx.listener(|p, ev: &gpui::MouseMoveEvent, _, cx| { p.knob_move(ev, cx); p.kit_move(ev, cx); p.macro_drag_move(ev, cx) }))
+            .on_mouse_up(MouseButton::Left, cx.listener(|p, _: &gpui::MouseUpEvent, _, cx| { p.knob_end(cx); p.kit_end(cx); p.macro_drag_end(cx) }))
+            .on_mouse_up_out(MouseButton::Left, cx.listener(|p, _: &gpui::MouseUpEvent, _, cx| { p.knob_end(cx); p.kit_end(cx); p.macro_drag_end(cx) }))
             .flex()
-            .gap(theme::sp(1.))
-            .h(px(HEIGHT))
+            .items_stretch()
+            .gap(theme::sp(2.))
+            .h_full()
             .w_full()
-            .p(theme::sp(1.5))
+            .p(theme::sp(2.))
             .bg(theme::c(theme::PAGE))
-            .border_t_1()
-            .border_color(theme::c(theme::EDGE))
             .text_color(theme::c(theme::FG))
             .overflow_x_scroll()
             .track_scroll(&self.scroll);
         let Some(t) = track else {
             return base.child(note("Select a track to see its plug-ins.")).into_any_element();
         };
+        // A VCA has no plug-ins (Pro Tools' VCA Master): it lists the tracks it moves.
+        if t.vca {
+            let song = self.doc.read(cx).song.clone();
+            let names: Vec<String> = song.tracks.iter().filter(|x| x.vca_of.as_deref() == Some(t.id.as_str())).map(|x| x.name.clone()).collect();
+            let s = if names.is_empty() { format!("{} moves no tracks yet: right-click a track and pick it under VCA.", t.name) } else { format!("{} moves the volume, mute and solo of {}.", t.name, names.join(", ")) };
+            return base.child(div().p(theme::sp(1.)).text_size(px(theme::T_SM)).text_color(theme::c(theme::FG_2)).child(s)).into_any_element();
+        }
         self.ask_params(&t, cx);
+        self.ask_hw(&t, cx);
         let cards = cards(&t);
-        let tid = t.id.clone();
-        let mark = |d: gpui::Stateful<gpui::Div>| d.drag_over::<FxDrag>(|s, _, _, _| s.border_l_1().border_color(theme::c(theme::ACCENT)))
-            .drag_over::<PluginDrag>(|s, _, _, _| s.border_l_1().border_color(theme::c(theme::ACCENT)));
         let mut row: Vec<gpui::AnyElement> = vec![];
         for c in cards.iter() {
-            let unit = c.unit();
-            let picked = self.sel.contains(&unit);
-            let (u1, u2, u3) = (unit.clone(), unit.clone(), unit.clone());
-            let shell = |d: gpui::Stateful<gpui::Div>| mark(d)
-                .on_drop(cx.listener(move |p, d: &FxDrag, _, cx| p.dropped(d, Some(u1.clone()), cx)))
-                .on_drop(cx.listener(move |p, d: &PluginDrag, _, cx| p.dropped_plugin(d, Some(u3.clone()), cx)))
-                .on_mouse_down(MouseButton::Left, cx.listener(move |p, ev: &MouseDownEvent, w, cx| p.select(&u2, ev.modifiers.shift, w, cx)));
             let el = match c {
-                Card::Slot { folded: true, .. } | Card::Rack { folded: true, .. } => {
-                    let (c1, c2) = (c.clone(), c.clone());
-                    shell(div().id(SharedString::from(format!("fx-{unit}"))))
-                        .flex().flex_col().items_center().gap(theme::sp(0.5)).flex_none().w(px(FOLDED_W)).h_full().py(theme::sp(0.5))
-                        .rounded(px(theme::R2)).bg(theme::c(theme::FILL_2))
-                        .when(picked, |d| d.border_1().border_color(theme::c(theme::ACCENT)))
-                        .on_click({ let c = c.clone(); cx.listener(move |p, ev: &gpui::ClickEvent, _, cx| if ev.click_count() == 2 { p.fold(&c, cx) }) })
-                        .text_size(px(theme::T_MICRO)).text_color(theme::c(theme::FG_2))
-                        .child(switch(format!("fx-on-{unit}"), c.on(), c.name()).on_click(cx.listener(move |p, _, _, cx| { cx.stop_propagation(); p.toggle(&c1, cx) })))
-                        .child(tool(format!("fx-open-{unit}"), "▸", &format!("Open {}", c.name())).on_click(cx.listener(move |p, _, _, cx| { cx.stop_propagation(); p.fold(&c2, cx) })))
-                        // Name bottom to top; GPUI has no rotated text yet, so the letters stack, every one of them.
-                        .children(c.name().chars().map(|ch| div().child(ch.to_string())))
-                        .into_any_element()
-                }
-                Card::Slot { maker, kind, preset, on, .. } => shell(div().id(SharedString::from(format!("fx-{unit}"))))
-                    .flex().flex_col().flex_none().w(px(CARD_W)).h_full().rounded(px(theme::R2)).bg(theme::c(theme::FILL_2))
-                    .border_1().border_color(if picked { theme::c(theme::ACCENT) } else { theme::c(theme::EDGE) })
-                    .child(self.title(&tid, c, picked, cx))
-                    .children({
-                        let key = match c { Card::Slot { key, .. } => key.clone(), _ => String::new() };
-                        let (text, bad, stopped) = self.badge(&tid, &key, cx).unwrap_or_default();
-                        let (t2, k2) = (tid.clone(), key.clone());
-                        (!text.is_empty()).then(|| div().flex().items_center().gap(theme::sp(1.)).px(theme::sp(2.)).pt(theme::sp(1.))
-                            .text_size(px(theme::T_XS)).text_color(if bad { theme::c(theme::WARNING) } else { theme::c(theme::FG_2) })
-                            .child(div().flex_1().min_w_0().child(text))
-                            .children(stopped.then(|| tool(format!("fx-reload-{key}"), "Reload", "Reload").px(theme::sp(1.5)).bg(theme::c(theme::FILL_3))
-                                .on_click(cx.listener(move |p, _, _, cx| { cx.stop_propagation(); p.reload(&t2, &k2, cx) })))))
-                    })
-                    .child(div().id(SharedString::from(format!("fx-body-{unit}"))).flex_1().min_h_0().overflow_y_scroll().flex().flex_col().gap(theme::sp(1.)).p(theme::sp(2.)).when(!on, |d| d.opacity(0.55))
-                        .children(self.knob_grid(&t, c, cx))
-                        .child(line("Maker", maker.clone()))
-                        .child(line("Kind", kind.clone()))
-                        .child(line("Sound", preset.clone().unwrap_or_else(|| "Its own settings".into()))))
-                    .child(self.foot_bar(&t, c, cx))
-                    .into_any_element(),
-                Card::Rack { id, inner, on, .. } => {
-                    let naming = self.naming.as_ref().filter(|(r, _)| r == id).map(|(_, f)| f.clone());
-                    shell(div().id(SharedString::from(format!("fx-{unit}"))))
-                        .flex().flex_col().flex_none().w(px(CARD_W)).h_full().rounded(px(theme::R2)).bg(theme::c(theme::FILL_2))
-                        .border_1().border_color(if picked { theme::c(theme::ACCENT) } else { theme::c(theme::EDGE) })
-                        .child(self.title(&tid, c, picked, cx))
-                        .child(self.preset_line(&t, id, cx))
-                        .children(naming.map(|f| div().p(theme::sp(1.)).child(f)))
-                        .child(div().flex().flex_col().gap(theme::sp(0.5)).p(theme::sp(2.)).when(!on, |d| d.opacity(0.55)).children(
-                            inner.iter().map(|(k, n, son)| {
-                                let (k2, n2, son) = (k.clone(), n.clone(), *son);
-                                div().flex().items_center().gap(theme::sp(1.)).text_size(px(theme::T_XS))
-                                    .child(switch(format!("fx-on-{k}"), son, n).on_click(cx.listener(move |p, _, _, cx| {
-                                        cx.stop_propagation();
-                                        let (k, what) = (k2.clone(), format!("Turn {} {}", if son { "Off" } else { "On" }, n2));
-                                        p.write(&what, cx, |e, t| e.set_fx_bypass(t, &k, son));
-                                    })))
-                                    .child(div().flex_1().min_w_0().child(n.clone()))
-                            }),
-                        ))
-                        .child(self.macros_block(&t, id, cx))
-                        .into_any_element()
-                }
+                Card::Slot { key, .. } => match t.fx.iter().find(|s| &s.key == key).cloned() { Some(s) => self.slot_unit(&t, &s, window, cx), None => continue },
+                Card::Rack { .. } => self.rack_unit(&t, c, window, cx),
             };
             row.push(el);
         }
         let midi = t.midi;
-        let picker = self.pick.is_some().then(|| self.picker(midi, cx).into_any_element());
-        let add = mark(div().id("fx-add"))
-            .on_drop(cx.listener(|p, d: &FxDrag, _, cx| p.dropped(d, None, cx)))
+        let picker = (self.pick.is_some() && self.pop_at.is_none()).then(|| self.picker(midi, false, cx).into_any_element());
+        let add = div().id("fx-add")
+            .drag_over::<FxDrag>(|s, _, _, _| s.border_color(theme::c(theme::ACCENT)))
+            .drag_over::<PluginDrag>(|s, _, _, _| s.border_color(theme::c(theme::ACCENT)))
+            .on_drop(cx.listener(|p, d: &FxDrag, w, cx| p.dropped(d, None, w.modifiers().alt, cx)))
             .on_drop(cx.listener(|p, d: &PluginDrag, _, cx| p.dropped_plugin(d, None, cx)))
             .role(gpui::Role::Button)
-            .aria_label("Add Plug-in")
-            .flex().flex_col().flex_none().items_center().justify_center().gap(theme::sp(1.5)).w(px(ADD_W)).h_full()
+            .aria_label(if midi { "Add Plug-in or Instrument" } else { "Add Plug-in" })
+            .flex().flex_col().flex_none().items_center().justify_center().gap(theme::sp(1.5)).w(px(ADD_W))
             .rounded(px(theme::R2)).border_1().border_dashed().border_color(theme::c(theme::FILL_3))
             .text_size(px(theme::T_SM)).text_color(theme::c(theme::FG_2))
             .hover(|s| s.bg(theme::ca(theme::WHITE, 0.06)))
             .on_click(cx.listener(|p, _, w, cx| p.open_picker(Pick::Add, w, cx)))
-            .child("+")
+            .child(crate::kit::glyph::icon(crate::kit::glyph::Glyph::Plus, 0.0, theme::c(theme::FG_2)))
             .child(if midi { "Add Plug-in or Instrument" } else { "Add Plug-in" });
         let menu = self.menu.clone().map(|(unit, at)| {
             let items = self.menu_items(&unit, cx);
@@ -877,13 +1017,15 @@ impl Render for DevicePanel {
             let close = move |_: &mut Window, cx: &mut gpui::App| { let _ = this.update(cx, |p, cx| { p.menu = None; cx.notify(); }); };
             deferred(anchored().position(point(px(at.0), px(at.1))).child(div().occlude().child(Menu::new("fx-menu", items).min_w(180.).on_close(close))))
         });
-        let empty = cards.is_empty().then(|| note(&format!("{} has no plug-ins yet.", t.name)));
-        if std::mem::take(&mut self.reveal) { self.scroll.scroll_to_item(row.len() + empty.is_some() as usize); }
-        base.children(empty)
-            .children(row)
+        // The devices sit edge to edge in one group with 1 px of the line between them.
+        let group = (!row.is_empty()).then(|| div().flex().flex_none().items_stretch().gap(px(theme::LINE_W)).bg(theme::c(theme::EDGE))
+            .border_1().border_color(theme::c(theme::EDGE)).children(row));
+        if std::mem::take(&mut self.reveal) { self.scroll.scroll_to_item(group.is_some() as usize); }
+        base.children(group)
             .child(match picker { Some(p) => p, None => add.into_any_element() })
             .children(menu)
             .children(self.preset_overlay(&t, window, cx))
+            .children(self.surf_overlay(cx))
             .into_any_element()
     }
 }

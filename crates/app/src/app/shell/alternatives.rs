@@ -8,7 +8,7 @@ use editor_core::alternatives as alt;
 use gpui::Focusable;
 
 /// Asks Togeda to open `file` (the save question first, if the project has unsaved edits). False without the app shell.
-fn open_project(file: &Path, cx: &App) -> bool {
+pub(super) fn open_project(file: &Path, cx: &App) -> bool {
     #[cfg(feature = "native")]
     { super::super::native_menus::open_project(cx, file.to_path_buf()) }
     #[cfg(not(feature = "native"))]
@@ -18,7 +18,7 @@ fn open_project(file: &Path, cx: &App) -> bool {
 impl Shell {
     fn alt_file(&self, cx: &App) -> Option<PathBuf> { self.doc.as_ref().map(|d| d.read(cx).edit.path.clone()) }
 
-    fn show_alt(&mut self, shape: Shape, window: &mut Window, cx: &mut Context<Self>, on: impl Fn(&mut Self, Entity<AltSheet>, &AltEvent, &mut Window, &mut Context<Self>) + 'static) {
+    pub(super) fn show_alt(&mut self, shape: Shape, window: &mut Window, cx: &mut Context<Self>, on: impl Fn(&mut Self, Entity<AltSheet>, &AltEvent, &mut Window, &mut Context<Self>) + 'static) {
         let v = cx.new(|cx| AltSheet::new(shape, cx));
         cx.subscribe_in(&v, window, move |this, v, ev: &AltEvent, window, cx| match ev {
             AltEvent::Cancel => this.close_sheet(window, cx),
@@ -26,7 +26,7 @@ impl Shell {
         }).detach();
         let focus = match v.read(cx).name_field() { Some(f) => f.read(cx).focus_handle(cx), None => v.read(cx).focus_handle().clone() };
         window.focus(&focus, cx);
-        self.sheet = Some(v.into());
+        self.set_sheet(v.into(), cx);
         cx.notify();
     }
 
@@ -37,6 +37,19 @@ impl Shell {
         let spot = self.timeline.read(cx).spot(file.clone(), bring);
         spot.hand_over();
         if !open_project(&file, cx) { self.say(cx, format!("Open {} with File › Open…", file.display())); }
+    }
+
+    /// A clean copy went online and is a project on this Mac (`editor_core::share_copy`): the window, which now holds
+    /// "<Name> (before sharing)", opens the copy the way an alternative opens.
+    pub(super) fn moved_to_copy(&mut self, placed: &editor_core::share_copy::Placed, online: &str, cx: &mut Context<Self>) {
+        #[cfg(feature = "native")]
+        if let Some(doc) = self.doc.clone() { let path = doc.read(cx).edit.path.clone(); super::super::native::set_open(Some(path), Some(doc), cx); }
+        if let Some((browser, _, _)) = &self.panels {
+            browser.read(cx).library().update(cx, |l, cx| { l.projects = Library::scan_all(); cx.notify(); });
+        }
+        let spot = self.timeline.read(cx).spot(placed.file.clone(), None);
+        spot.hand_over();
+        if open_project(&placed.file, cx) { self.say(cx, placed.line(online)); } else { self.say(cx, placed.where_line(online)); }
     }
 
     /// File › Alternatives…: Main and each alternative; one picked opens.
@@ -78,7 +91,7 @@ impl Shell {
         self.show_alt(Shape::Ask { title: format!("Use “{name}” as Main?"), message, ok: "Use as Main".into(), danger: false }, window, cx, |this, sheet, ev, window, cx| {
             if !matches!(ev, AltEvent::Yes) { return; }
             let Some(doc) = this.doc.clone() else { return };
-            match doc.update(cx, |d, _| alt::use_as_main(&mut d.edit, "gpui")) {
+            match doc.update(cx, |d, _| { let me = d.user.clone(); alt::use_as_main(&mut d.edit, &me) }) {
                 Ok(used) => {
                     this.say(cx, alt::used_line(&used));
                     this.close_sheet(window, cx);
@@ -115,7 +128,7 @@ impl Shell {
                     #[cfg(feature = "native")]
                     { let path = doc.read(cx).edit.path.clone(); super::super::native::set_open(Some(path), Some(doc.clone()), cx); }
                     if let Some((browser, _, _)) = &this.panels {
-                        browser.read(cx).library().update(cx, |l, cx| { l.projects = Library::scan_projects(&Library::projects_root()); cx.notify(); });
+                        browser.read(cx).library().update(cx, |l, cx| { l.reload_projects(); cx.notify(); });
                     }
                     this.say(cx, format!("Renamed to “{now}”."));
                     this.close_sheet(window, cx);

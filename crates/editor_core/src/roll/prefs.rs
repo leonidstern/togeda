@@ -2,7 +2,7 @@
 //! Fold, the grid, the lane and Snap to Key, kept in a small JSON file in the person's config folder, never in the
 //! project. A missing or broken file gives the defaults.
 use super::layout::{clamp_row, Fold, LANE_DEFAULT, LANE_MIN, ROW_DEFAULT};
-use super::ops::{Lane, Shown};
+use super::ops::{Lane, QSet, Shown};
 use serde_json::{json, Value};
 use std::path::PathBuf;
 
@@ -20,10 +20,12 @@ pub struct Prefs {
     pub snap_key: bool,
     /// Expand (Option+Shift+E, pick 72): the Clip View takes the tracks' room.
     pub expanded: bool,
+    /// The Quantize panel's settings.
+    pub q: QSet,
 }
 
 impl Default for Prefs {
-    fn default() -> Self { Prefs { row: ROW_DEFAULT, lane_h: LANE_DEFAULT, fold: Fold::All, grid: "16".into(), lanes: vec![Shown::Note(Lane::Velocity)], snap_key: false, expanded: false } }
+    fn default() -> Self { Prefs { row: ROW_DEFAULT, lane_h: LANE_DEFAULT, fold: Fold::All, grid: "16".into(), lanes: vec![Shown::Note(Lane::Velocity)], snap_key: false, expanded: false, q: QSet::default() } }
 }
 
 fn fold_name(f: Fold) -> &'static str { match f { Fold::All => "all", Fold::Notes => "notes", Fold::Scale => "scale" } }
@@ -46,21 +48,24 @@ impl Prefs {
             },
             snap_key: v.get("snapKey").and_then(Value::as_bool).unwrap_or(false),
             expanded: v.get("expanded").and_then(Value::as_bool).unwrap_or(false),
+            q: {
+                let q = v.get("quantize").cloned().unwrap_or(Value::Null);
+                let u = |k: &str, dv: f64| q.get(k).and_then(Value::as_f64).filter(|x| (0.0..=1.0).contains(x)).unwrap_or(dv);
+                let dq = QSet::default();
+                QSet { strength: u("strength", dq.strength), swing: u("swing", dq.swing), feel: u("feel", dq.feel),
+                       ends: q.get("ends").and_then(Value::as_bool).unwrap_or(false),
+                       groove: q.get("groove").and_then(Value::as_str).map(str::to_string) }
+            },
         }
     }
     pub fn to_json(&self) -> String {
         json!({ "row": self.row, "laneH": self.lane_h, "fold": fold_name(self.fold), "grid": self.grid,
-                "lanes": self.lanes.iter().map(Shown::id).collect::<Vec<_>>(), "snapKey": self.snap_key, "expanded": self.expanded })
+                "lanes": self.lanes.iter().map(Shown::id).collect::<Vec<_>>(), "snapKey": self.snap_key, "expanded": self.expanded,
+                "quantize": { "strength": self.q.strength, "swing": self.q.swing, "ends": self.q.ends, "groove": self.q.groove, "feel": self.q.feel } })
         .to_string()
     }
-    /// `…/Togeda/roll.json` in the person's config folder.
-    pub fn path() -> Option<PathBuf> {
-        let base = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).filter(|p| p.is_absolute()).or_else(|| {
-            let home = PathBuf::from(std::env::var_os("HOME")?);
-            Some(if cfg!(target_os = "macos") { home.join("Library/Application Support") } else { home.join(".config") })
-        })?;
-        Some(base.join("Togeda").join("roll.json"))
-    }
+    /// `roll.json` in the app's data folder, beside editor-prefs.json (the old `…/Togeda/` copy moves there once).
+    pub fn path() -> Option<PathBuf> { Some(crate::prefs::own_file("roll.json")) }
     pub fn load() -> Prefs { Self::path().and_then(|p| std::fs::read_to_string(p).ok()).map(|t| Prefs::parse(&t)).unwrap_or_default() }
     pub fn save(&self) {
         let Some(p) = Self::path() else { return };
@@ -81,7 +86,7 @@ mod tests {
 
     #[test]
     fn round_trips_and_clamps() {
-        let p = Prefs { row: 18.0, lane_h: 80.0, fold: Fold::Notes, grid: "8".into(), lanes: vec![Shown::Note(Lane::Chance), Shown::Cc("pb".into())], snap_key: true, expanded: true };
+        let p = Prefs { row: 18.0, lane_h: 80.0, fold: Fold::Notes, grid: "8".into(), lanes: vec![Shown::Note(Lane::Chance), Shown::Cc("pb".into())], snap_key: true, expanded: true, q: QSet { strength: 0.5, swing: 0.25, ends: true, groove: Some("Push".into()), feel: 0.75 } };
         assert_eq!(Prefs::parse(&p.to_json()), p);
         // out of range values fall back to the defaults, a row height to the range
         let bad = Prefs::parse(r#"{"row": 99, "laneH": 3, "fold": "x", "grid": "7", "lane": 4}"#);

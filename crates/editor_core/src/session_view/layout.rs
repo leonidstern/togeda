@@ -63,7 +63,10 @@ pub struct Item { pub r: R, pub hit: Hit, pub region: Region }
 pub struct Layout {
     pub items: Vec<Item>,
     /// The regions' clip rectangles.
-    pub heads: Option<R>, pub grid: Option<R>, pub main: Option<R>, pub mixer: Option<R>,
+    pub heads: Option<R>, pub grid: Option<R>, pub main: Option<R>,
+    /// The tracks' strips and Stop buttons (they scroll under the Main column, so they stop at its edge), and the
+    /// whole band (Main's strip, Stop All Clips, the grip).
+    pub mixer: Option<R>, pub mixer_all: Option<R>,
     pub mixer_h: f32,
     pub compact: bool,
     /// How far the content scrolls (max x, max y).
@@ -71,7 +74,7 @@ pub struct Layout {
 }
 impl Layout {
     pub fn region(&self, g: Region) -> Option<R> {
-        match g { Region::Heads | Region::MainHead => self.heads, Region::Grid => self.grid, Region::Main => self.main, Region::Mixer | Region::MainMixer => self.mixer }
+        match g { Region::Heads | Region::MainHead => self.heads, Region::Grid => self.grid, Region::Main => self.main, Region::Mixer => self.mixer, Region::MainMixer => self.mixer_all }
     }
     /// The topmost item under a point (the last painted wins), within its region.
     pub fn hit(&self, x: f32, y: f32) -> Option<&Item> {
@@ -113,7 +116,8 @@ pub fn layout(i: &Input) -> Layout {
     out.heads = Some(R::new(0.0, 0.0, left_w, HEAD_H));
     out.grid = Some(R::new(0.0, grid_top, left_w, grid_h));
     out.main = Some(R::new(main_x, grid_top, main_w, grid_h));
-    out.mixer = Some(R::new(0.0, i.h - bottom_h, i.w, bottom_h));
+    out.mixer = Some(R::new(0.0, i.h - bottom_h, left_w, bottom_h));
+    out.mixer_all = Some(R::new(0.0, i.h - bottom_h, i.w, bottom_h));
 
     let col_x = |c: usize| PAD + c as f32 * (COL + GAP) - sx;
     let visible = |x: f32, w: f32| x + w >= 0.0 && x <= left_w;
@@ -181,12 +185,14 @@ pub fn layout(i: &Input) -> Layout {
 // ---------- inside a strip ----------
 
 /// A strip's parts, laid out from its rectangle (Live-style tall strip, or the compact boxes).
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Part {
     Input, Output,
     /// Send knob and its pre-fader letter, by return index.
     Send(usize), SendPre(usize),
     Peak, Volume, Pan, Activator, Solo, Fader,
+    /// Record Enable's dot under S (audio tracks only), and Main's Mono and Bypass in the place of the Input and Output.
+    Arm, Mono, Bypass,
     /// The Main strip's name in place of the activator and S.
     Name,
 }
@@ -195,7 +201,7 @@ pub const IO_H: f32 = 47.0; // Input and Output, one above the other
 pub const SENDS_H: f32 = 34.0;
 
 /// The parts of a strip `r` with `sends` returns; `track`: false for Main, `pan`: false for a VCA.
-pub fn strip_parts(r: R, compact: bool, track: bool, io: bool, sends: usize, pan: bool) -> Vec<(R, Part)> {
+pub fn strip_parts(r: R, compact: bool, track: bool, io: bool, sends: usize, pan: bool, arm: bool) -> Vec<(R, Part)> {
     let mut out = vec![];
     if compact {
         // Two columns of 22 px boxes, 4 apart; the meter takes 7 px on the right.
@@ -209,6 +215,8 @@ pub fn strip_parts(r: R, compact: bool, track: bool, io: bool, sends: usize, pan
         if pan { out.push((cell(i + 1), Part::Pan)); }
         i += 2;
         if io { let c = cell(i); out.push((R::new(c.x, c.y, inner.w, 22.0), Part::Output)); i += 2; }
+        if !track { out.push((cell(i), Part::Mono)); out.push((cell(i + 1), Part::Bypass)); i += 2; }
+        if arm { out.push((cell(i), Part::Arm)); i += 1; }
         for s in 0..sends { out.push((cell(i + s), Part::Send(s))); }
         out.push((R::new(r.x + r.w - 4.0 - 7.0, r.y + 4.0, 7.0, r.h - 8.0), Part::Fader));
         return out.into_iter().filter(|(b, _)| b.y + b.h <= r.y + r.h).collect();
@@ -218,6 +226,10 @@ pub fn strip_parts(r: R, compact: bool, track: bool, io: bool, sends: usize, pan
     if io {
         out.push((R::new(inner.x, y, inner.w, 22.0), Part::Input));
         out.push((R::new(inner.x, y + 25.0, inner.w, 22.0), Part::Output));
+    } else if !track {
+        let w = (inner.w - 4.0) / 2.0;
+        out.push((R::new(inner.x, y, w, 22.0), Part::Mono));
+        out.push((R::new(inner.x + w + 4.0, y, w, 22.0), Part::Bypass));
     }
     y += IO_H + 6.0;
     // Send knobs centered in their row, 24 px each, 4 apart.
@@ -235,6 +247,7 @@ pub fn strip_parts(r: R, compact: bool, track: bool, io: bool, sends: usize, pan
     // From the bottom up: S, the activator (or Main's name), pan.
     let mut b = bottom;
     if track {
+        if arm { b -= 22.0; out.push((R::new(inner.x, b, colw, 22.0), Part::Arm)); b -= 4.0; }
         b -= 22.0; out.push((R::new(inner.x, b, colw, 22.0), Part::Solo));
         b -= 26.0; out.push((R::new(inner.x, b, colw, 22.0), Part::Activator));
     } else {
@@ -276,6 +289,10 @@ mod tests {
         assert_eq!(main.r.x + MAIN + PAD, 1000.0);
         assert!(l.items.iter().any(|i| i.hit == Hit::StopAll));
         assert!(!l.compact);
+        // A track's strip scrolled under the Main column is cut at its edge; Main's own strip is not.
+        let main_strip = l.items.iter().find(|i| i.hit == Hit::Strip(None, false)).unwrap();
+        assert!(l.region(Region::Mixer).unwrap().x + l.region(Region::Mixer).unwrap().w <= main_strip.r.x);
+        assert!(l.hit(main_strip.r.x + 10.0, main_strip.r.y + 10.0).is_some_and(|i| i.hit == Hit::Strip(None, false)));
         // A short window: the mixer gives way, then turns compact.
         let l = layout(&Input { w: 1000.0, h: 330.0, cols: &c, scenes: 2, add_return: false, scroll: (0.0, 0.0), mixer_h: MIXER_DEFAULT });
         assert!(l.compact && l.mixer_h >= MIXER_MIN);
@@ -284,11 +301,11 @@ mod tests {
     #[test]
     fn strip_parts_fit() {
         let r = R::new(0.0, 0.0, COL, 289.0);
-        let p = strip_parts(r, false, true, true, 2, true);
-        for want in [Part::Input, Part::Output, Part::Send(1), Part::Peak, Part::Volume, Part::Pan, Part::Activator, Part::Solo, Part::Fader] {
+        let p = strip_parts(r, false, true, true, 2, true, true);
+        for want in [Part::Input, Part::Output, Part::Send(1), Part::Peak, Part::Volume, Part::Pan, Part::Activator, Part::Solo, Part::Arm, Part::Fader] {
             assert!(p.iter().any(|(_, x)| *x == want), "{want:?} missing");
         }
-        let p = strip_parts(R::new(0.0, 0.0, COL, 120.0), true, true, true, 4, true);
+        let p = strip_parts(R::new(0.0, 0.0, COL, 120.0), true, true, true, 4, true, true);
         assert!(p.iter().any(|(_, x)| *x == Part::Activator));
     }
 }

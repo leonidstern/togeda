@@ -4,6 +4,7 @@
 //! collaborator's edit of the same slot meet in one map. Every function is one commit unless it takes `commit`.
 use super::*;
 use crate::read::read_fx;
+use std::collections::BTreeMap;
 
 /// What a new slot is (the plug-in's id from the app's scan, and how it shows).
 #[derive(Clone, Debug, Default)]
@@ -170,6 +171,60 @@ impl Editor {
         Self::order_fx(&d, &rest.iter().map(|s| s.key.clone()).collect::<Vec<_>>());
         self.commit();
     }
+    /// Copies a slot, or a whole rack (`rack:<id>`), with its settings to `index` of another chain (or its own), as
+    /// Option-dragging an insert does in Pro Tools; `take_off` moves it instead, off the first chain. Copies get fresh
+    /// keys (the app loads them fresh) and a rack its own id; a copied slot plays on its own, not in a rack. Returns the
+    /// new unit's name (a key, or `rack:<id>`); None when nothing was there or a track is protected.
+    pub fn copy_unit_to(&mut self, from: &str, unit: &str, to: &str, index: usize, take_off: bool) -> Option<String> {
+        if self.shut(to) || (take_off && self.shut(from)) { return None; }
+        let src = self.fx_node(from)?;
+        let dst = self.fx_node(to)?;
+        let rack_id = unit.strip_prefix("rack:");
+        let members: Vec<FxSlot> = Self::chain(&src).into_iter().filter(|s| match rack_id { Some(r) => s.rack.as_deref() == Some(r), None => s.key == unit }).collect();
+        if members.is_empty() { return None; }
+        let new_rack = rack_id.map(|_| self.new_id());
+        let mut fresh: Vec<(String, String)> = vec![];
+        let end = Self::chain(&dst).iter().map(|s| s.pos).fold(-1.0, f64::max);
+        for (n, s) in members.iter().enumerate() {
+            let Some(from_map) = Self::fx_map(&src, &s.key) else { continue };
+            let nk = self.new_id();
+            let m = dst.insert_container(&format!("fx:{nk}"), LoroMap::new()).unwrap();
+            for k in from_map.keys() {
+                let k = k.to_string();
+                if matches!(k.as_str(), "pos" | "rack" | "deleted") { continue; }
+                if let Some(ValueOrContainer::Value(v)) = from_map.get(&k) { m.insert(&k, v).unwrap(); }
+            }
+            m.insert("by", self.user.as_str()).unwrap();
+            m.insert("pos", lnum(end + 1.0 + n as f64)).unwrap();
+            if let Some(r) = &new_rack { m.insert("rack", r.as_str()).unwrap(); }
+            fresh.push((s.key.clone(), nk));
+        }
+        if let (Some(r), Some(nr)) = (rack_id, &new_rack) {
+            if let Some(old) = Self::rack_map(&src, r) {
+                let m = dst.insert_container(&format!("rack:{nr}"), LoroMap::new()).unwrap();
+                for k in old.keys() {
+                    let k = k.to_string();
+                    let Some(ValueOrContainer::Value(v)) = old.get(&k) else { continue };
+                    if k == "deleted" { continue; }
+                    // A macro's map `map:<macro>:<slot>:<param>` follows its slot's new key.
+                    let key = match k.strip_prefix("map:").and_then(|r| r.split_once(':')).and_then(|(mac, rest)| rest.split_once(':').map(|(slot, param)| (mac, slot, param))) {
+                        Some((mac, slot, param)) => match fresh.iter().find(|(o, _)| o == slot) { Some((_, n)) => format!("map:{mac}:{n}:{param}"), None => continue },
+                        None => k,
+                    };
+                    m.insert(&key, v).unwrap();
+                }
+                m.insert("by", self.user.as_str()).unwrap();
+            }
+        }
+        if take_off {
+            let g = self.gone();
+            for s in &members { if let Some(m) = Self::fx_map(&src, &s.key) { m.insert("deleted", g.clone()).unwrap(); } }
+            if let Some(r) = rack_id.and_then(|r| Self::rack_map(&src, r)) { r.insert("deleted", g).unwrap(); }
+        }
+        let name = match &new_rack { Some(r) => format!("rack:{r}"), None => fresh.first()?.1.clone() };
+        self.place_unit(to, &name, index);
+        Some(name)
+    }
     /// Removes slots and racks (`rack:<id>`, with their plug-ins) as one commit: Delete in the chain.
     pub fn remove_units(&mut self, track: &str, units: &[String]) {
         if self.shut(track) { return; }
@@ -262,6 +317,19 @@ impl Editor {
         old.insert("deleted", g).unwrap();
         self.commit();
     }
+    /// Configure (Live's term): the picture a card gets (`kind`) and which of its controls are its knobs (`knobs`, at
+    /// most 16 ids). Some(None) takes a choice back to automatic; None leaves it.
+    pub fn set_fx_look(&mut self, track: &str, key: &str, kind: Option<Option<&str>>, knobs: Option<Option<&[String]>>) {
+        if self.shut(track) { return; }
+        let Some(m) = self.fx_node(track).and_then(|d| Self::fx_map(&d, key)) else { return };
+        match kind { Some(Some(k)) => { m.insert("kind", k).unwrap(); } Some(None) => { let _ = m.delete("kind"); } None => {} }
+        match knobs {
+            Some(Some(k)) => { m.insert("knobs", llist(k.iter().take(16).map(|x| LoroValue::from(x.as_str())).collect())).unwrap(); }
+            Some(None) => { let _ = m.delete("knobs"); }
+            None => {}
+        }
+        self.commit();
+    }
     /// A plug-in parameter's value (0..1), as a knob or the plug-in's window sets it. `commit` false while a drag goes on.
     pub fn set_fx_param(&mut self, track: &str, key: &str, param: &str, v: f64, commit: bool) {
         if self.shut(track) { return; }
@@ -330,12 +398,31 @@ impl Editor {
         m.insert("by", self.user.as_str()).unwrap();
         self.commit();
     }
-    /// The preset or sound a slot was last set from (model.ts setSurfed, `was` left as it is). No commit: the settings
-    /// written next commit with it, as one step.
-    pub fn set_surfed(&mut self, track: &str, key: &str, preset: &Value) {
-        if self.shut(track) { return; }
-        let Some(m) = self.fx_node(track).and_then(|d| Self::fx_map(&d, key)) else { return };
-        m.insert("preset", lv(preset)).unwrap();
+    /// A plug-in's settings as its own window left them (model.ts `setFxStateHash`): `hash` is the settings' sha256
+    /// (the bytes live in the file's `plugins/<sha256>`; None for a kit, which keeps Togeda's own state), `info` the
+    /// parameters' names and shown values, `params` the kept `p:` values that moved (the caller decides which; lanes
+    /// stay). One commit; false when the slot is gone, protected or belongs to another plug-in, or nothing differs.
+    pub fn set_fx_window_state(&mut self, track: &str, key: &str, plugin: &str, hash: Option<&str>, info: &Value, params: &BTreeMap<String, f64>) -> bool {
+        if self.shut(track) { return false; }
+        let Some(m) = self.fx_node(track).and_then(|d| Self::fx_map(&d, key)) else { return false };
+        if getstr(&m, "plugin").as_deref() != Some(plugin) { return false; }
+        let mut changed = false;
+        if let Some(h) = hash {
+            if getstr(&m, "sh").as_deref() != Some(h) { m.insert("sh", h).unwrap(); changed = true; }
+            if m.get("state").is_some() && getv(&m, "state") != Some(LoroValue::Null) { m.insert("state", LoroValue::Null).unwrap(); changed = true; }
+        }
+        if !info.is_null() && getv(&m, "info").map(|v| serde_json::to_value(&v).unwrap_or(Value::Null)).as_ref() != Some(info) { m.insert("info", lv(info)).unwrap(); changed = true; }
+        for (id, v) in params {
+            let k = format!("p:{id}");
+            let was = match getv(&m, &k) { Some(LoroValue::Double(x)) => x, Some(LoroValue::I64(x)) => x as f64, _ => f64::NAN };
+            if was.is_nan() || (was - v).abs() < 1e-6 { continue; } // only values kept already follow the plug-in
+            m.insert(&k, lnum(*v)).unwrap();
+            changed = true;
+        }
+        if !changed { return false; }
+        if getstr(&m, "by").as_deref() != Some(self.user.as_str()) { m.insert("by", self.user.as_str()).unwrap(); }
+        self.commit();
+        true
     }
     /// A macro's value, 0..1 (the caller moves the mapped parameters). `commit` false while a drag goes on.
     pub fn set_macro(&mut self, track: &str, rack: &str, n: i64, v: f64, commit: bool) {

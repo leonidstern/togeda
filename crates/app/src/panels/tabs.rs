@@ -1,20 +1,25 @@
 //! The project tab row above the toolbar (web/src/tabBar.ts, Figma's file tabs): one tab per open project, the Mac's
 //! window buttons at its left, full names that wrap to two lines (a tab is never narrower than its name in two lines),
-//! × always shown, + opens a new project. A tab that sleeps (plug-ins unloaded) says "Asleep". The root view keeps
+//! × always shown, + opens a new project. A tab that sleeps (plug-ins unloaded) says "Asleep", the playing one has a
+//! green ▶. Drawn as the old app's #tabbar: 32 px, square tabs between black lines, the front one in the toolbar's grey. The root view keeps
 //! the open projects and answers the events; keys (Cmd+W, Cmd+Shift+T, Control+Tab, Cmd+1-8) are the root's too.
 use crate::kit::theme;
-use gpui::{Context, EventEmitter, FontWeight, Window, div, prelude::*, px};
+use gpui::{Context, EventEmitter, Window, div, prelude::*, px};
 
-pub const HEIGHT: f32 = 40.0;
-/// Room for the Mac's red, yellow and green buttons.
+pub const HEIGHT: f32 = 32.0; // web #tabbar: a 32 px row
+/// Room for the Mac's red, yellow and green buttons (web #tabbar padding-left).
 pub const TRAFFIC_LIGHTS: f32 = 78.0;
-const MIN_W: f32 = 96.0;
-const MAX_W: f32 = 240.0;
+const MIN_W: f32 = 120.0;
+const MAX_W: f32 = 220.0;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct TabInfo {
     pub name: String,
     pub asleep: bool,
+    /// Playing: a green ▶ before the name (web `.tab-play`).
+    pub playing: bool,
+    /// A collaborator changed it since it was last in front: a dot after the name (web `.tab-dot`).
+    pub changed: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -23,72 +28,66 @@ pub enum TabEvent { Select(usize), Close(usize), New }
 pub struct TabRow {
     pub tabs: Vec<TabInfo>,
     pub front: usize,
+    /// A press on the row's empty space, which moves the window like a title bar.
+    pressed: std::rc::Rc<std::cell::Cell<bool>>,
 }
 
 impl EventEmitter<TabEvent> for TabRow {}
 
 impl TabRow {
-    pub fn new(tabs: Vec<TabInfo>) -> Self { TabRow { tabs, front: 0 } }
+    pub fn new(tabs: Vec<TabInfo>) -> Self { TabRow { tabs, front: 0, pressed: Default::default() } }
+    /// Names, sleep and the front tab; redraws only when one changed (the root view calls it every frame).
     pub fn set(&mut self, tabs: Vec<TabInfo>, front: usize, cx: &mut Context<Self>) {
+        let front = front.min(tabs.len().saturating_sub(1));
+        if self.tabs == tabs && self.front == front { return; }
         self.tabs = tabs;
-        self.front = front.min(self.tabs.len().saturating_sub(1));
+        self.front = front;
         cx.notify();
     }
-}
-
-/// Width for a name in two lines of 12 px text: about half its length in characters at ~7.4 px each, plus room for ×.
-pub fn tab_width(name: &str) -> f32 {
-    let longest_word = name.split_whitespace().map(|w| w.chars().count()).max().unwrap_or(0) as f32;
-    let half = (name.chars().count() as f32 / 2.0).ceil();
-    (half.max(longest_word) * 7.4 + 48.0).clamp(MIN_W, MAX_W)
-}
-
-/// A sleeping tab keeps its name on one line, with "Asleep" under it.
-pub fn tab_width_one_line(name: &str) -> f32 {
-    (name.chars().count() as f32 * 7.4 + 48.0).clamp(MIN_W, MAX_W)
 }
 
 impl Render for TabRow {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let front = self.front;
+        let (down, up, moved) = (self.pressed.clone(), self.pressed.clone(), self.pressed.clone());
         div()
             .id("tab-row")
             .flex()
-            .items_end()
+            .items_stretch()
             .h(px(HEIGHT))
             .w_full()
             .pl(px(TRAFFIC_LIGHTS))
-            .gap(theme::sp(0.25))
             .bg(theme::c(theme::SUNK))
             .border_b_1()
             .border_color(theme::c(theme::EDGE))
             .text_size(px(theme::T_SM))
-            .children(self.tabs.iter().enumerate().map(|(i, t)| {
+            .text_color(theme::c(theme::FG_2))
+            // More tabs than fit scroll sideways; + and the empty title bar stay in view.
+            .child(div().id("tab-list").flex().items_stretch().min_w_0().flex_shrink(1.).overflow_x_scroll().children(self.tabs.iter().enumerate().map(|(i, t)| {
                 let on = i == front;
                 div()
                     .id(i)
                     .flex()
+                    .flex_none()
                     .items_center()
                     .gap(theme::sp(1.5))
-                    .w(px(if t.asleep { tab_width_one_line(&t.name) } else { tab_width(&t.name) }))
-                    .h(px(HEIGHT - 4.))
-                    .px(theme::sp(2.))
-                    .rounded_t(px(theme::R2))
-                    .bg(theme::c(if on { theme::FILL_2 } else { theme::FILL_1 }))
-                    .text_color(theme::c(if on { theme::FG } else { theme::FG_2 }))
-                    .when(on, |d| d.font_weight(FontWeight::MEDIUM))
+                    // As wide as its name on one line, 120 to 220 px; a longer name wraps to two lines (web `.tab`).
+                    .min_w(px(MIN_W))
+                    .max_w(px(MAX_W))
+                    // The front tab is raised to the toolbar's grey and covers the row's bottom line (web `.tab.front::after`).
+                    .mb(px(if on { -1. } else { 0. }))
+                    .pl(theme::sp(2.5))
+                    .pr(theme::sp(1.))
+                    .border_r_1()
+                    .when(i == 0, |d| d.border_l_1())
+                    .border_color(theme::c(theme::EDGE))
+                    .when(on, |d| d.bg(theme::c(theme::FILL_2_SOLID)).text_color(theme::c(theme::FG)))
                     .when(!on, |d| d.hover(|s| s.bg(theme::c(theme::FILL_1))))
                     .on_click(cx.listener(move |_, _, _, cx| cx.emit(TabEvent::Select(i))))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .flex_1()
-                            .min_w_0()
-                            .line_height(theme::sp(3.5))
-                            .child(t.name.clone())
-                            .when(t.asleep, |d| d.child(div().text_size(px(theme::T_MICRO)).text_color(theme::c(theme::FG_3)).child("Asleep"))),
-                    )
+                    .when(t.playing, |d| d.child(crate::kit::icon::glyph(crate::kit::icon::Icon::Play, 16).size(theme::sp(2.5)).text_color(theme::c(theme::LEVEL))))
+                    .child(div().flex_auto().min_w_0().line_height(px(13.)).max_h(px(26.)).overflow_hidden().child(t.name.clone())) // ds-ok: two 13 px lines (web .tab-name)
+                    .when(t.asleep, |d| d.child(div().flex_none().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_3)).child("Asleep")))
+                    .when(t.changed, |d| d.child(div().flex_none().size(theme::sp(1.5)).rounded_full().bg(theme::c(theme::ACCENT))))
                     .child(
                         div()
                             .id(("close", i))
@@ -96,41 +95,41 @@ impl Render for TabRow {
                             .flex_none()
                             .items_center()
                             .justify_center()
-                            .size(theme::sp(4.))
+                            .size(px(theme::H_CTL_XS))
                             .rounded(px(theme::R1))
-                            .text_color(theme::c(theme::FG_2))
-                            .hover(|s| s.bg(theme::ca(theme::WHITE, 0.1)))
+                            .text_color(theme::c(if on { theme::FG_2 } else { theme::FG_3 }))
+                            .hover(|s| s.bg(theme::c(theme::FILL_2)).text_color(theme::c(theme::FG)))
                             .child("×")
                             .on_click(cx.listener(move |_, _, _, cx| {
                                 cx.stop_propagation();
                                 cx.emit(TabEvent::Close(i))
                             })),
                     )
-            }))
+            })))
             .child(
                 div()
                     .id("new-tab")
                     .flex()
+                    .flex_none()
                     .items_center()
                     .justify_center()
-                    .size(theme::sp(6.5))
-                    .mb(theme::sp(0.5))
-                    .ml(theme::sp(1.))
-                    .rounded(px(theme::R2))
+                    .w(px(HEIGHT))
+                    .text_size(px(theme::T_TITLE))
                     .text_color(theme::c(theme::FG_2))
-                    .hover(|s| s.bg(theme::ca(theme::WHITE, 0.08)))
+                    .hover(|s| s.bg(theme::c(theme::FILL_1)).text_color(theme::c(theme::FG)))
                     .child("+")
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(TabEvent::New))),
             )
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn widths() {
-        assert_eq!(super::tab_width("A"), super::MIN_W);
-        assert!(super::tab_width("07 Heart Coherence (Claude cut)") > super::tab_width("Song"));
-        assert!(super::tab_width(&"x".repeat(200)) <= super::MAX_W);
+            // The row's empty space is the title bar: it moves the window, and a double-click zooms it.
+            .child(
+                div()
+                    .id("tab-drag")
+                    .flex_1()
+                    .h_full()
+                    .on_mouse_down(gpui::MouseButton::Left, move |_, _, _| down.set(true))
+                    .on_mouse_up(gpui::MouseButton::Left, move |_, _, _| up.set(false))
+                    .on_mouse_move(move |_, window, _| if moved.replace(false) { window.start_window_move() })
+                    .on_click(|ev, window, _| if ev.click_count() == 2 { window.titlebar_double_click() }),
+            )
     }
 }

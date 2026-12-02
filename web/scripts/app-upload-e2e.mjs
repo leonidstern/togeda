@@ -18,7 +18,7 @@ import http from "node:http";
 import net from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { chromium } from "./app/playwright.mjs";
+import { chromium } from "playwright";
 import { connect as wsConnect } from "../../native/tests/ws.mjs";
 
 const MEDIA_PORT = process.env.MEDIA_PORT ?? "8787";

@@ -34,9 +34,14 @@ pub const PALETTE: [u32; 12] = [
 
 #[derive(Debug, Clone)]
 pub struct Project { pub name: String, pub bpm: f64, pub tracks: Vec<Track> }
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct Track {
     pub id: String, pub name: String, pub color: u32, pub midi: bool,
+    /// A group (Logic's summing stack: its members sit under it) or a VCA (a fader for other tracks): a row with no
+    /// clips of its own. `closed`: the group was made closed (tidy, Combine into Kit), so it starts folded.
+    pub group: bool, pub vca: bool, pub closed: bool,
+    /// The groups it sits in, outermost first.
+    pub parents: Vec<String>,
     /// The track's own clips (not on a take lane), by start.
     pub clips: Vec<Clip>,
     /// Take lanes (Pro Tools' playlists), in their order, each with its clips by start.
@@ -55,14 +60,44 @@ pub fn comp_key(clip: &str, s: f64) -> String { format!("{clip}@{}", s.round() a
 pub struct Clip {
     pub id: String, pub name: String, pub start_beats: f64, pub len_beats: f64,
     pub hash: Option<String>,
-    /// (pitch, start, len) in beats from the clip's source start (MIDI clips only).
+    /// (pitch, start, len) in beats from the clip's start on the timeline, as it plays them: its trimmed start skipped,
+    /// its loop (`ml`) repeated, cut at its end (MIDI clips only; web main.tsx midiDraw).
     pub notes: Vec<(u8, f64, f64)>,
+    /// Each note's velocity (1-127), by the same index as `notes`.
+    pub vel: Vec<u8>,
+    /// Where the clip's loop starts over, in beats from the clip's start (a dotted line with notches).
+    pub repeats: Vec<f64>,
     /// Its own color (Clip Color), else the track's draws it.
     pub color: Option<u32>,
     /// Clip Mute: drawn faded, not heard.
     pub mute: bool,
+    /// Lock Clip (Pro Tools' Time Lock): it is drawn with a "Locked" label and stays where it is.
+    pub lock: bool,
     /// Its own fades (clip key `fades`): in and out in beats, and their shapes; None for a MIDI clip.
     pub fades: Option<([f64; 2], [Shape; 2])>,
+    /// Its gain line when it has points: (beats from the clip's start, dB with the clip's gain) per point.
+    pub gain: Vec<(f64, f64)>,
+}
+
+/// A clip's gain line in dB at source frame `f` (model.ts gainLineDb): its gain plus the line through `gp` (source
+/// frame, dB), straight between points and flat before the first and after the last.
+pub fn gain_line_db(gain_db: f64, gp: &[(f64, f64)], f: f64) -> f64 {
+    let Some(first) = gp.first() else { return gain_db };
+    if f <= first.0 { return gain_db + first.1; }
+    for w in gp.windows(2) {
+        if f < w[1].0 { return gain_db + w[0].1 + (w[1].1 - w[0].1) * (f - w[0].0) / (w[1].0 - w[0].0); }
+    }
+    gain_db + gp[gp.len() - 1].1
+}
+
+/// A clip's gain line as the timeline draws it: points from the clip's start (beats), dB with the clip's gain. A left
+/// trim that cut the line between points starts it with the line's value at the trim, not the earlier point's own.
+pub fn clip_gain_points(song: &Song, c: &types::Clip) -> Vec<(f64, f64)> {
+    let o = c.span.o;
+    let mut v: Vec<(f64, f64)> = vec![];
+    if c.gp.iter().any(|p| p.0 < o) { v.push((0.0, gain_line_db(c.gain_db, &c.gp, o))); }
+    v.extend(c.gp.iter().filter(|p| p.0 >= o).map(|&(f, _)| (edit::src_to_ticks(song, c, f - o, o) / PPQ, gain_line_db(c.gain_db, &c.gp, f))));
+    v
 }
 
 /// A fade's shape (model.ts FadeShape): straight, equal power, or bent (a number, its diamond dragged).
@@ -94,12 +129,25 @@ impl Project {
 }
 
 impl Song {
-    /// The timeline's view of the song: tracks that hold clips (not groups or VCAs), their arrangement clips
-    /// with start and length in beats (length under the tempo map and the clip's warp), and MIDI notes.
+    /// The timeline's view of the song: every track's row in the song's order (groups and VCAs too, with no clips of
+    /// their own), their arrangement clips with start and length in beats (length under the tempo map and the clip's
+    /// warp), and MIDI notes.
     pub fn timeline(&self) -> Project {
         let mut tracks: Vec<Track> = vec![];
         let mut index = std::collections::HashMap::new();
-        for t in self.tracks.iter().filter(|t| !t.group && !t.vca) {
+        let by_id: std::collections::HashMap<&str, &types::Track> = self.tracks.iter().map(|t| (t.id.as_str(), t)).collect();
+        for t in &self.tracks {
+            let mut parents = vec![];
+            let mut up = t.parent.as_deref();
+            while let Some(p) = up.and_then(|p| by_id.get(p)) {
+                if parents.len() >= 16 || parents.contains(&p.id) { break; }
+                parents.insert(0, p.id.clone());
+                up = p.parent.as_deref();
+            }
+            if t.group || t.vca {
+                tracks.push(Track { id: t.id.clone(), name: t.name.clone(), color: PALETTE[t.color.rem_euclid(12) as usize], group: t.group, vca: t.vca, closed: t.closed, parents, ..Default::default() });
+                continue;
+            }
             index.insert(t.id.clone(), tracks.len());
             let lanes = t.lanes.iter().map(|l| TakeLane { id: l.id.clone(), name: l.name.clone(), by: l.by.clone(), clips: vec![] }).collect();
             let comp = edit::Editor::comp_pieces(self, t, None).into_iter().map(|(c, s, e)| {
@@ -108,11 +156,28 @@ impl Song {
                 let name = t.lanes.iter().find(|l| l.id == lane).map_or_else(|| c.name.clone(), |l| if l.by.is_empty() { l.name.clone() } else { format!("{} \u{b7} {}", l.name, l.by) });
                 CompPiece { key: comp_key(&c.id, s), clip: c.id.clone(), lane, name, start_beats: s / PPQ, len_beats: (e - s) / PPQ }
             }).collect();
-            tracks.push(Track { id: t.id.clone(), name: t.name.clone(), color: PALETTE[t.color.rem_euclid(12) as usize], midi: t.midi, clips: vec![], lanes, comp });
+            tracks.push(Track { id: t.id.clone(), name: t.name.clone(), color: PALETTE[t.color.rem_euclid(12) as usize], midi: t.midi, clips: vec![], lanes, comp, parents, ..Default::default() });
         }
         for c in &self.clips {
             let Some(&ti) = index.get(&c.span.t) else { continue };
-            let notes = c.notes.iter().flatten().map(|n| (n.p as u8, n.t / PPQ, n.d / PPQ)).collect();
+            // web main.tsx midiDraw: the notes heard in the clip's span (source ticks [o, end)), on the timeline.
+            let (notes, vel, repeats) = match &c.notes {
+                Some(ns) => {
+                    let fpt = 60.0 / 120.0 / PPQ * self.rate;
+                    let (o, end) = (c.span.o / fpt, (c.span.o + c.span.n) / fpt);
+                    // At most 20,000 drawn notes a clip: a long loop of a dense pattern stays cheap to read and draw.
+                    let played: Vec<_> = edit::notes_in_max(ns, c.ml, o, end, 20_000).into_iter().filter(|n| !n.off).collect();
+                    let notes = played.iter().map(|n| (n.p.clamp(0, 127) as u8, (n.t.max(o) - o) / PPQ, ((n.t + n.d).min(end) - n.t.max(o)) / PPQ)).collect();
+                    let vel = played.iter().map(|n| n.v.clamp(1, 127) as u8).collect();
+                    let mut repeats = vec![];
+                    if let Some((ls, ll)) = c.ml.filter(|m| m.1 > 0.0) {
+                        let mut t = ls + (((o - ls) / ll).floor() + 1.0).max(1.0) * ll;
+                        while t < end && repeats.len() < 4096 { if t > o { repeats.push((t - o) / PPQ); } t += ll; }
+                    }
+                    (notes, vel, repeats)
+                }
+                None => (vec![], vec![], vec![]),
+            };
             // Audio clips always carry their fades (0 without), so the handles are there to drag one out.
             let fades = (!c.midi && c.notes.is_none() && self.tempo.is_some()).then(|| {
                 let a = match &c.fades { Some(serde_json::Value::Array(a)) => a.clone(), _ => vec![] };
@@ -121,10 +186,11 @@ impl Song {
                 let fout = if n(1) > 0.0 { edit::src_to_ticks(self, c, n(1), c.span.o + c.span.n - n(1)) / PPQ } else { 0.0 };
                 ([fin, fout], [Shape::of(a.get(2)), Shape::of(a.get(3))])
             });
+            let gain = clip_gain_points(self, c);
             let clip = Clip {
                 id: c.id.clone(), name: c.name.clone(), start_beats: c.span.s / PPQ, len_beats: (c.end_tick - c.span.s) / PPQ,
-                hash: c.blob.clone(), notes,
-                color: c.color.map(|i| PALETTE[i.rem_euclid(12) as usize]), mute: c.mute, fades,
+                hash: c.blob.clone(), notes, vel, repeats,
+                color: c.color.map(|i| PALETTE[i.rem_euclid(12) as usize]), mute: c.mute, lock: c.lock, fades, gain,
             };
             match &c.lane {
                 None => tracks[ti].clips.push(clip),
@@ -162,10 +228,10 @@ pub fn synthetic(tracks: usize, clips_per_track: usize) -> Project {
             id: format!("c{i}-{j}"), name: format!("Clip {}", i * clips_per_track + j),
             start_beats: j as f64 * 16.0 + (rnd() * 4.0).floor(), len_beats: if midi { 4.0 } else { 2.0 + (rnd() * 14.0).floor() },
             hash: (!midi).then(|| format!("{:064x}", (i * 31 + j) % 300)),
-            notes: if midi { (0..16).map(|k| (48 + (rnd() * 24.0) as u8, k as f64 * 0.5, 0.5)).collect() } else { vec![] },
-            color: None, mute: false, fades: None,
+            notes: if midi { (0..16).map(|k| (48 + (rnd() * 24.0) as u8, k as f64 * 0.5, 0.5)).collect() } else { vec![] }, vel: vec![], repeats: vec![],
+            color: None, mute: false, lock: false, fades: None, gain: vec![],
         }).collect();
-        Track { id: format!("t{i}"), name: format!("Track {}", i + 1), color: PALETTE[i % 12], midi, clips, lanes: vec![], comp: vec![] }
+        Track { id: format!("t{i}"), name: format!("Track {}", i + 1), color: PALETTE[i % 12], midi, clips, lanes: vec![], comp: vec![], ..Default::default() }
     }).collect();
     Project { name: "Synthetic".into(), bpm: 124.0, tracks }
 }
@@ -241,6 +307,29 @@ mod tests {
         assert!(p.tracks[9].midi && !p.tracks[9].clips[0].notes.is_empty());
         assert!(p.tracks[0].clips[0].hash.is_some());
         assert!(p.tracks[0].clips.iter().all(|c| c.len_beats > 0.0));
+    }
+    #[test]
+    fn midi_clips_draw_what_they_play() {
+        // A MIDI clip trimmed at its start and looping: its notes start at its start, repeat each loop, end at its end.
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../fixtures/parity/midi.togeda");
+        let mut song = crate::file::open_song(&path).unwrap();
+        let i = song.clips.iter().position(|c| c.notes.as_ref().is_some_and(|n| !n.is_empty())).unwrap();
+        let fpt = 60.0 / 120.0 / PPQ * song.rate;
+        let c = std::sync::Arc::make_mut(&mut song.clips[i]);
+        let ns = c.notes.as_mut().unwrap();
+        ns.truncate(1);
+        ns[0].t = 0.0; ns[0].d = PPQ / 2.0; ns[0].v = 127; ns[0].off = false; ns[0].op = None;
+        c.ml = Some((0.0, PPQ)); // a one-beat loop
+        c.span.o = PPQ / 2.0 * fpt; // starts half a beat in
+        c.span.n = 4.0 * PPQ * fpt; // four beats long
+        let id = c.id.clone();
+        let p = song.timeline();
+        let clip = p.tracks.iter().flat_map(|t| &t.clips).find(|x| x.id == id).unwrap();
+        let starts: Vec<f64> = clip.notes.iter().map(|n| n.1).collect();
+        assert_eq!(starts, vec![0.5, 1.5, 2.5, 3.5], "the first pass's note is before the trimmed start");
+        assert!(clip.notes.iter().all(|n| (n.2 - 0.5).abs() < 1e-9));
+        assert_eq!(clip.vel, vec![127; 4]);
+        assert_eq!(clip.repeats, vec![0.5, 1.5, 2.5, 3.5]);
     }
     #[test]
     fn reads_peaks() {

@@ -25,7 +25,7 @@ its [quick copy](02-working-together.md#quick-copies), the window says so.
 ### In the Togeda app
 
 **Straight into your project.** In the Togeda app a mix and stems (and on a
-Mac a video **To Share**) are made by the app itself, with its own copies of your
+Mac a video, **For the Editor** or **To Share**) are made by the app itself, with its own copies of your
 plug-ins, and saved in the project's **Bounced Files** folder. Nothing to
 download, nothing to save. Stems get a folder of their own with
 `Session info.txt` beside them, and a new export never replaces an old one
@@ -182,13 +182,16 @@ it. **For** picks who it's for:
   export.
 - **The whole picture**: a copied picture can only be cut on a keyframe. So
   the file is always the whole cut, wherever it starts in the project.
-- It needs your linked original: **Link Video…** on the picture track. The
-  shared 720p copy isn't enough, and the window says so.
+- It needs your original: in the Togeda app for Mac, the file in the
+  project's **Picture** folder (**Import Video…**, **Video from Link…** and
+  agents put it there). The shared 720p copy isn't enough, and the window
+  says so. The .mov is saved in **Bounced Files**, named after the project
+  and the picture.
 - **Loudness**: hit broadcast specs. Pick a target: **−24** (ATSC A/85, US
   broadcast), **−23** (EBU R128, European broadcast), **−16** (Apple), **−14**
   (YouTube and streaming) or **Off**. After the export, Togeda shows the
   integrated loudness, true peak and loudness range, and how far the mix is
-  from the target. If it's louder, **Turn Down and Export Again** lowers it by exactly
+  from the target. If it's louder, **Turn Down 11.6 dB and Export Again** lowers it by exactly
   that much. Togeda never turns it up or limits it.
 
 ![A mix 11.6 dB over the −24 LUFS target, turned down and exported again](videos/loudness.mp4)
@@ -208,8 +211,8 @@ it. **For** picks who it's for:
   stops it.
 - **The sound is the Main mix** as AAC at 256 kbps. The video's own sound is
   left out.
-- **Range**: the **Whole Picture**, the **Loop** or the **Selection**, in
-  whole frames of the picture. The window shows the first and last timecode.
+- **Range**: the **Whole Picture**, the **Loop** (when Loop Playback has a
+  loop) or the **Selection**, in whole frames of the picture. The window shows the first and last timecode.
 - **Burn in timecode**, on by default, draws each frame's timecode in white
   on a dark box, so reviewers can name the exact frame. It looks the way you
   set your picture window's [timecode
@@ -218,6 +221,9 @@ it. **For** picks who it's for:
 - Firefox can't make AAC, so it offers **For the Editor** only. Chrome, Edge
   and Safari make both.
 - **In the Mac app**, when the original is in the project folder's
-  **Picture** (Video from Link…, Make Playable Copy… and agents put it
-  there), the Mac's own video encoder makes it and saves it in **Bounced
-  Files**.
+  **Picture** (Import Video…, Video from Link…, Make Playable Copy… and
+  agents put it there), the Mac's own video encoder makes it and saves it in
+  **Bounced Files**.
+- **A cut list** exports **To Share** only, at **Its Own Size**, the whole
+  list. The Mac draws its shots and layers and keeps each stretch, so the
+  next export after a small change takes seconds.

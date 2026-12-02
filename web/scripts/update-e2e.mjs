@@ -9,7 +9,7 @@
 //   node scripts/update-e2e.mjs http://localhost:4173/ [screenshot dir]
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { chromium } from "./app/playwright.mjs"; // the Togeda window too, with APP_DRIVER=1 (./app/)
+import { chromium } from "playwright";
 
 const app = process.argv[2] ?? "http://localhost:4173/";
 // This build's protocol (src/protocol.ts): the same one is "a newer build", the next one "reload to keep working".

@@ -49,7 +49,15 @@ pub struct MidiIn {
     take: Option<Vec<Played>>,
     /// Messages the take left out because it was full (kept until the next take begins).
     dropped: usize,
+    /// Messages from the controllers not yet seen by MIDI Map (port, bytes), oldest first.
+    pending: Vec<(String, Vec<u8>)>,
+    /// The controls MIDI Map has mapped (or all of them in Map mode): they move things, they are not played.
+    mapped: Vec<crate::midimap::Src>,
+    map_on: bool,
+    /// Notes played (not taken by MIDI Map) and still held: their release is played even when the filter changed meanwhile.
+    held: std::collections::HashSet<(String, u8, u8)>,
 }
+const PENDING_MAX: usize = 4096;
 
 impl MidiIn {
     pub fn add(&mut self, p: Played) {
@@ -61,6 +69,22 @@ impl MidiIn {
         let drop = self.buf.iter().take_while(|b| b.at < old).count().max(self.buf.len().saturating_sub(KEEP_MAX));
         if drop > 0 { self.buf.drain(..drop); }
     }
+    /// A message from `port`: kept for MIDI Map to read, and for playing unless it is a mapped control's.
+    pub fn add_from(&mut self, port: &str, p: Played) {
+        if self.pending.len() < PENDING_MAX { self.pending.push((port.to_string(), p.d.clone())); }
+        let moves_something = self.map_on || crate::midimap::decode(&p.d).is_some_and(|m| self.mapped.iter().any(|s| s.same(port, m.kind, m.ch, m.n) || (m.kind == crate::midimap::Kind::Cc && s.hi && s.kind == m.kind && s.port == port && s.ch == m.ch && s.n + 32 == m.n)));
+        let key = (port.to_string(), p.d.first().map_or(0, |b| b & 0x0f), p.d.get(1).copied().unwrap_or(0));
+        // A note-off of a note that was played goes through even if Map mode began (or the control got mapped) while it was held.
+        let release = is_off(&p.d) && p.d.len() > 1 && self.held.remove(&key);
+        if !moves_something || release {
+            if is_on(&p.d) { self.held.insert(key); }
+            self.add(p);
+        }
+    }
+    /// What came in since last asked, for MIDI Map.
+    pub fn take_pending(&mut self) -> Vec<(String, Vec<u8>)> { std::mem::take(&mut self.pending) }
+    /// MIDI Map tells which controls it uses now, and whether Map mode is on (then nothing is played).
+    pub fn set_mapped(&mut self, srcs: Vec<crate::midimap::Src>, map_on: bool) { self.mapped = srcs; self.map_on = map_on; }
     pub fn clear(&mut self) { self.buf.clear(); }
     pub fn len(&self) -> usize { self.buf.len() }
     pub fn is_empty(&self) -> bool { self.buf.is_empty() }
@@ -178,6 +202,22 @@ mod tests {
 
     fn on(at: f64, pos: Option<f64>, k: u8, v: u8) -> Played { Played { at, pos, d: vec![0x90, k, v] } }
     fn off(at: f64, pos: Option<f64>, k: u8) -> Played { Played { at, pos, d: vec![0x80, k, 0] } }
+
+    #[test]
+    fn a_note_played_before_map_mode_still_gets_its_release() {
+        let mut m = MidiIn::default();
+        m.begin_take();
+        m.add_from("kb", on(0.0, Some(1.0), 60, 90));
+        m.set_mapped(vec![], true); // Map mode begins while the key is held
+        m.add_from("kb", on(10.0, Some(2.0), 62, 90)); // a new press is the map's, not played
+        m.add_from("kb", off(20.0, Some(3.0), 62));
+        m.add_from("kb", off(30.0, Some(4.0), 60));
+        let t = m.end_take();
+        assert_eq!(t.iter().map(|p| (p.d[0], p.d[1])).collect::<Vec<_>>(), [(0x90, 60), (0x80, 60)], "the held note ends; the Map-mode press left no stray release");
+        let (notes, _) = (to_take(&t.iter().map(|p| (p.at, p.d.clone())).collect::<Vec<_>>(), 1000.0).notes, ());
+        assert_eq!(notes.len(), 1);
+        assert_eq!(notes[0].d, 30.0, "not stretched to the take's end");
+    }
 
     #[test]
     fn phrase_is_the_last_run_within_ten_seconds() {
@@ -303,5 +343,20 @@ mod tests {
         assert!(put_take(&mut ed, &tr, &Take::default(), "x").is_none());
         let a = ed.add_track("Drums", None, None);
         assert!(put_take(&mut ed, &a, &take, "x").is_none());
+    }
+
+    #[test]
+    fn mapped_controls_move_things_and_are_not_played() {
+        use crate::midimap::{Kind, Src};
+        let mut m = MidiIn::default();
+        m.set_mapped(vec![Src { port: "K".into(), kind: Kind::Cc, ch: 0, n: 7, hi: false }], false);
+        m.add_from("K", Played { at: 1.0, pos: None, d: vec![0xb0, 7, 64] });
+        m.add_from("K", Played { at: 2.0, pos: None, d: vec![0x90, 60, 90] });
+        assert_eq!(m.len(), 1, "only the unmapped note is kept for playing");
+        assert_eq!(m.take_pending().len(), 2, "MIDI Map sees both");
+        assert!(m.take_pending().is_empty());
+        m.set_mapped(vec![], true);
+        m.add_from("K", Played { at: 3.0, pos: None, d: vec![0x90, 61, 90] });
+        assert_eq!(m.len(), 1, "in Map mode nothing is played");
     }
 }

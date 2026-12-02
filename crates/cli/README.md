@@ -144,8 +144,8 @@ here, as the fixture has no plug-ins). The snapshot handed to the tool is built 
 reader and matches the Node CLI byte for byte (parity compares it through a fake render tool). A chain with plug-ins
 that play is printed through the plug-in host (src/print.rs: routing levels side by side, the print cache at
 `Bounced Files/.render/print-cache` keyed like Node's), so `bounce`, `consolidate` and `commit` work with plug-ins;
-parity runs them against a stand-in host (parity/fake-host.mjs). `bounce --app` drives the Togeda app through
-web/scripts/agent/togeda-agent.mjs (node, as Node does); parity covers its refusals (no app here), not a real export.
+parity runs them against a stand-in host (parity/fake-host.mjs); with no host built such a bounce fails (`--dry` leaves
+the plug-ins out). `--app` went with the old web-view app.
 `process` (src/process.rs: Render with Plug-in, the print cache keyed like Node's, a 32-bit float WAV with a bext chunk)
 and `warm` run against the stand-in host, with `parity/freeze-date.cjs` and `TOGEDA_PARITY_NOW` fixing the WAV's time
 stamp on both sides.

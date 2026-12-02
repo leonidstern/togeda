@@ -1,5 +1,5 @@
-// The engine inside another program: see togeda_engine.h. Set up as tools/daw-bridge-headless.cpp and old_app/mac/App.mm set up theirs; on a
-// Mac, EngineMac.mm adds what App.mm gives the bridge (the Mac's networking, AVFoundation, the microphone, MIDI,
+// The engine inside another program: see togeda_engine.h. Set up as tools/daw-bridge-headless.cpp sets up its own; on a
+// Mac, EngineMac.mm adds what the bridge needs from the Mac (the Mac's networking, AVFoundation, the microphone, MIDI,
 // the audio interface, Audio Units).
 #include "togeda_engine.h"
 
@@ -34,7 +34,7 @@ namespace bridge {
 std::unique_ptr<Host> makeAuHost();
 }
 namespace togeda_embed {
-// EngineMac.mm: the Mac's own parts of the platform (as App.mm sets them), and the computer's name.
+// EngineMac.mm: the Mac's own parts of the platform (the networking, AVFoundation, MIDI, the microphone), and the computer's name.
 void fillMacPlatform(bridge::Platform& p);
 std::string macComputerName();
 void watchPluginWindows(bridge::Bridge& b, std::function<void(const std::string& combo, bool repeat)> key);
@@ -261,7 +261,7 @@ extern "C" TogedaEngine* togeda_engine_start(const TogedaEngineConfig* c, char* 
 #endif
     if (formats.find("test") != std::string::npos) add("Test");
 #ifdef __APPLE__
-    // MIDI controllers, the audio interface for outboard gear and the microphone, as App.mm.
+    // MIDI controllers, the audio interface for outboard gear and the microphone.
     e->bridge->setMidi(makeSystemMidi());
     if (!c->null_out) {
         const std::string mac = togeda_embed::macComputerName();

@@ -196,8 +196,7 @@ Or bounce and read the numbers:
 
 With plug-ins on, `bounce` prints them through Togeda's plug-in host (your
 AU, VST3 and CLAP), exactly as the app's Export, Tail Until Silent included:
-well under a second for a few chains. `--dry` leaves them out; `--app` has
-the Togeda app print them instead (slower).
+well under a second for a few chains. `--dry` leaves them out.
 
 ## Making something like a reference
 

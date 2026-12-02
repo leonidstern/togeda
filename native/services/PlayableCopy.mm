@@ -37,7 +37,7 @@ void macPlayableCopy(const std::string& dir, std::function<void(double)> progres
     auto answer = std::make_shared<std::function<void(std::string, std::string)>>(std::move(done));
     auto step = std::make_shared<std::function<void(double)>>(std::move(progress));
     NSString* into = [NSString stringWithUTF8String:dir.c_str()];
-    // Tests (web/scripts/app/, a local build): the file comes from DAW_TEST_PLAYABLE_FROM instead of the
+    // Tests (DAW_TEST_CONTROL set): the file comes from DAW_TEST_PLAYABLE_FROM instead of the
     // open panel, so nothing comes to the front while the person works in other apps.
     const char* testFrom = getenv("DAW_TEST_CONTROL") ? getenv("DAW_TEST_PLAYABLE_FROM") : nullptr;
     NSString* chosen = testFrom ? [NSString stringWithUTF8String:testFrom] : nil;

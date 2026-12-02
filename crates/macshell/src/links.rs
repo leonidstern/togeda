@@ -1,6 +1,6 @@
 //! What reaches the app from outside: the Finder (double-click, Open With, a drop on the Dock icon) and
 //! togeda-bridge:// links (a browser's Open in Togeda, the sign-in page coming back). GPUI hands them over as
-//! URL strings (`cx.on_open_urls`); this sorts them. The ports of App.mm `openLink:` and `openFiles:`.
+//! URL strings (`cx.on_open_urls`); `parse` sorts them.
 use std::path::PathBuf;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -9,7 +9,7 @@ pub enum Link {
     Project(String),
     /// togeda-bridge://auth...: the sign-in page coming back. The engine trades the code ({t:"signInBack", url}).
     SignIn(String),
-    /// A .togeda or .dawproject file from the Finder.
+    /// A .togeda, .dawproject or .aaf file from the Finder.
     File(PathBuf),
     /// togeda-bridge://open with nothing after it: a browser only wanted the app running.
     Wake,
@@ -45,7 +45,7 @@ pub fn parse(url: &str) -> Link {
             None => path,
         };
         return match path.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase).as_deref() {
-            Some("togeda" | "dawproject") => Link::File(path),
+            Some("togeda" | "dawproject" | "aaf") => Link::File(path),
             _ => Link::Other(url.to_string()),
         };
     }
@@ -103,6 +103,7 @@ mod tests {
             Link::File("/Users/leo/Music/Togeda/My Song/My Song.togeda".into())
         );
         assert_eq!(parse("file:///tmp/a.DAWproject"), Link::File("/tmp/a.DAWproject".into()));
+        assert_eq!(parse("file:///tmp/Reel%201.aaf"), Link::File("/tmp/Reel 1.aaf".into()));
         assert_eq!(parse("file:///tmp/pkg.togeda/"), Link::File("/tmp/pkg.togeda".into()));
         assert!(matches!(parse("file:///tmp/a.wav"), Link::Other(_)));
         assert!(matches!(parse("https://studio.togeda.app/p/x"), Link::Other(_)));

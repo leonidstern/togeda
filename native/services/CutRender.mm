@@ -1628,9 +1628,15 @@ std::string cutListPlan(const std::string& list, const std::string& picture, con
     const json layers = c.contains("layers") && c["layers"].is_array() ? c["layers"] : json::array();
     for (const json& l : layers) dur = std::max(dur, num(l, "to", 0));
     json plan = {{"w", W}, {"h", H}, {"fps", num(c, "fps", 25)}, {"dur", r6(dur)}};
-    if (!fonts.empty() && fileThere(fonts + "/Inter-Medium.ttf")) {
-        plan["font"] = fonts + "/Inter-Medium.ttf";
-        if (fileThere(fonts + "/Inter-Regular.ttf")) plan["fontRegular"] = fonts + "/Inter-Regular.ttf";
+    // Inter as the web shipped it (.ttf), or as the native app bundles it (Medium as .otf).
+    const auto font = [&](const char* name) {
+        for (const char* ext : {".ttf", ".otf"})
+            if (!fonts.empty() && fileThere(fonts + "/" + name + ext)) return fonts + "/" + name + ext;
+        return std::string();
+    };
+    if (const std::string medium = font("Inter-Medium"); !medium.empty()) {
+        plan["font"] = medium;
+        if (const std::string regular = font("Inter-Regular"); !regular.empty()) plan["fontRegular"] = regular;
     }
     json ps = json::array();
     for (const Placed& p : placed) {
@@ -2026,6 +2032,29 @@ int togeda_engine_cut_video(void* cut, const char* path, char* err, unsigned lon
 }
 void* togeda_engine_cut_frame(void* cut, double t, int playing, int w, int h, int ycc) {
     return cut ? static_cast<bridge::CutLive*>(cut)->frame(t, playing != 0, w, h, ycc != 0) : nullptr;
+}
+int togeda_engine_cut_rgba(void* cut, double t, int playing, int w, int h, unsigned char* out, unsigned long cap, int* ow, int* oh) {
+    if (!cut || !out || !ow || !oh) return 1;
+    auto pb = static_cast<CVPixelBufferRef>(static_cast<bridge::CutLive*>(cut)->frame(t, playing != 0, w, h, false));
+    if (!pb) return 1;
+    const int fw = int(CVPixelBufferGetWidth(pb)), fh = int(CVPixelBufferGetHeight(pb));
+    *ow = fw, *oh = fh;
+    int rc = 0;
+    if (CVPixelBufferGetPixelFormatType(pb) != kCVPixelFormatType_32BGRA) rc = 1;
+    else if (uint64_t(fw) * uint64_t(fh) * 4 > cap) rc = 2;
+    else if (CVPixelBufferLockBaseAddress(pb, kCVPixelBufferLock_ReadOnly) != kCVReturnSuccess) rc = 1;
+    else {
+        const auto* base = static_cast<const uint8_t*>(CVPixelBufferGetBaseAddress(pb));
+        const size_t row = CVPixelBufferGetBytesPerRow(pb);
+        for (int y = 0; y < fh; ++y) {
+            const uint8_t* s = base + size_t(y) * row;
+            uint8_t* d = out + size_t(y) * size_t(fw) * 4;
+            for (int x = 0; x < fw; ++x, s += 4, d += 4) d[0] = s[2], d[1] = s[1], d[2] = s[0], d[3] = s[3];
+        }
+        CVPixelBufferUnlockBaseAddress(pb, kCVPixelBufferLock_ReadOnly);
+    }
+    CVPixelBufferRelease(pb);
+    return rc;
 }
 void togeda_engine_cut_close(void* cut) { delete static_cast<bridge::CutLive*>(cut); }
 }

@@ -5,7 +5,7 @@
 // tests stay out of CI). Uses the api and relay the app was built for.
 // Usage: node web/scripts/menus-e2e.mjs http://localhost:4173/ [screenshot dir]
 
-import { chromium } from "./app/playwright.mjs"; // the Togeda window too, with APP_DRIVER=1 (./app/)
+import { chromium } from "playwright";
 
 // Other projects are in the browser's Projects section (no "‹ Projects" link since 2026-10-28).
 async function openProjects(p) {

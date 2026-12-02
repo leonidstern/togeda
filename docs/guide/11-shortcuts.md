@@ -17,8 +17,9 @@ System Settings (see [Keys that answer at once](03-togeda-app.md#keys-that-answe
 ## Key sets: Pro Tools, Live or Logic
 
 **Bring your muscle memory.** Coming from another DAW? Open the shortcut
-list (**Cmd+/**) and pick your DAW next to **Keys**. Togeda remembers the
-choice in your account, so it follows you to any browser.
+list (**Cmd+/**) and pick your DAW next to **Key set**. The keyboard and the
+menus switch at once. Togeda remembers the choice on your Mac and, when you're
+signed in, in your account, so it follows you to your other Macs.
 
 The tables further down are the Pro Tools keys. With Live or Logic keys,
 these change and everything else stays the same:
@@ -56,7 +57,7 @@ these change and everything else stays the same:
 | New Audio Track | Cmd+Option+T | Cmd+Option+T | Cmd+Option+A |
 | Duplicate Track | Option+Shift+D, or Cmd+D on a selected track | Option+Shift+D, or Cmd+D on a selected track | Cmd+D on a selected track |
 | Taller / Shorter Tracks | Option+= / Option+- | Option+= / Option+- | Cmd+↓ / Cmd+↑, or Option+= / Option+- |
-| Zoom In / Out (at the pointer when it is over the timeline, else at the playhead) | Cmd+] / Cmd+[, or = / - | Cmd+= / Cmd+-, or = / - | Cmd+→ / Cmd+←, or = / - |
+| Zoom In / Out (at the pointer when it is over the timeline, else at the playhead) | Cmd+] / Cmd+[, = / -, or Cmd+- (out) | Cmd+= / Cmd+-, or = / - | Cmd+→ / Cmd+←, or = / - |
 | Zoom to Selection | Control+Cmd+] or Z | Z | Z, and Z again zooms back |
 | Zoom Back | X | X | Z |
 | Zoom Toggle (Mac) | Control+E | none | Z |
@@ -151,6 +152,7 @@ Duplicate in every set where the DAW's own key can't be used.
 | New Audio Track | Cmd+Option+T |
 | New MIDI Track | Cmd+Option+Shift+T |
 | Duplicate Track | Option+Shift+D, or Cmd+D with only a track selected |
+| Import Audio… (files from the Finder on new tracks at the insert line) | Cmd+Shift+I, every key set |
 | Import Tracks… (from another project, Pro Tools' Import Session Data) | Option+Shift+I (Windows: Alt+Shift+I), every key set |
 | New Return Track | Cmd+Option+R |
 | Delete Selected Tracks | Cmd+Delete |
@@ -175,7 +177,7 @@ Duplicate in every set where the DAW's own key can't be used.
 | MIDI Map Mode | Option+M |
 | Show or Hide Automation | A |
 | Show or Hide Picture Window | Cmd+9 or Option+V |
-| Zoom In / Out (at the pointer when it is over the timeline, else at the playhead) | Cmd+] / Cmd+[, or = / - |
+| Zoom In / Out (at the pointer when it is over the timeline, else at the playhead) | Cmd+] / Cmd+[, = / -, or Cmd+- (out) |
 | Zoom to Selection | Control+Cmd+], Option+F or Z (Windows: Alt+F or Z) |
 | Zoom Back (one step back through earlier zooms) | X or Cmd+Option+E |
 | Zoom Toggle (Mac) | Control+E |
@@ -253,5 +255,6 @@ to the sound from before.
 | Rename the project | Double-click its name in the toolbar |
 | Surf a plug-in's sounds | Click its sound line's name, then ↑ ↓ play, Return keeps, Esc goes back |
 | Change a knob, fader or box | Drag up or down (Shift or Cmd: fine), or scroll over it |
+| Step a focused knob, volume, pan or send | ↑ ↓ ← → (Shift: finer; on a knob, Home and End go to the ends) |
 | Reset a knob, fader or box | Double-click or Option-click it |
 | More actions | Right-click (or Control-click on a Mac) |

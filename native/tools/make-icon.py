@@ -1,6 +1,6 @@
 # Draws the Togeda Bridge icon ("Slab": a solid deck with a round arch cut out
 # underneath, white on a near-black squircle) and writes crates/app/macos/AppIcon.icns.
-# The menu-bar icon draws the same mark in code (old_app/mac/App.mm setIcon). The same mark is Togeda's
+# The menu-bar icon draws the same mark in code. The same mark is Togeda's
 # logo and favicon: this also writes web/public/favicon.ico and the
 # apple-touch-icon.png files (the SVG favicons are drawn by hand, same shape).
 # Needs Pillow.

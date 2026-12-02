@@ -413,3 +413,70 @@ async fn presence_is_rate_limited_and_leaves_with_the_socket() {
     a.close(Duration::from_secs(1)).await;
     until("b forgets a", || !b.presence().contains_key("100")).await;
 }
+
+#[tokio::test(start_paused = true)]
+async fn a_comments_client_with_company_sends_at_once_and_a_nudge_sends_what_waits() {
+    let relay = FakeRelay::new();
+    let (d, other) = (doc(300), doc(301));
+    // The project's client says whether anyone is here; the comments client takes its answer.
+    let company = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let mut o = opts("anna");
+    o.doc = DocKind::Comments;
+    let c2 = company.clone();
+    o.alone = Some(Arc::new(move || {
+        !c2.load(std::sync::atomic::Ordering::SeqCst)
+    }));
+    let c = start(&relay, &d, o);
+    let _ben = start(&relay, &other, {
+        let mut b = opts("ben");
+        b.doc = DocKind::Comments;
+        b
+    });
+    online(&c).await;
+    // Alone: batched for 2 s.
+    let n0 = relay.updates_seen();
+    set(&d, "c1", "one");
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(relay.updates_seen(), n0);
+    // Someone comes into the project's room: the nudge sends what waits.
+    company.store(true, std::sync::atomic::Ordering::SeqCst);
+    c.nudge();
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(relay.updates_seen(), n0 + 1);
+    // With company a comment goes out at once.
+    set(&d, "c2", "two");
+    tokio::time::sleep(Duration::from_millis(5)).await;
+    assert_eq!(relay.updates_seen(), n0 + 2);
+    assert!(!c.alone());
+}
+
+#[tokio::test(start_paused = true)]
+async fn comments_doc_takes_a_new_comment_only_from_its_author() {
+    let relay = FakeRelay::new();
+    relay.set_role("cora", Role::Commenter);
+    let d = doc(310);
+    let mut o = opts("cora");
+    o.doc = DocKind::Comments;
+    let c = start(&relay, &d, o);
+    online(&c).await;
+    let write = |d: &LoroDoc, author: &str| {
+        let t = d.get_map("comments").insert_container("t1", loro::LoroMap::new()).unwrap();
+        t.insert("author", author).unwrap();
+        d.commit();
+    };
+    write(&d, "cora");
+    c.flush(Duration::from_secs(5)).await.unwrap();
+    assert!(relay.doc().get_deep_value().to_json_value()["comments"]["t1"]["author"] == "cora");
+    // The native app once wrote "gpui": the relay turns that down, as the real one does.
+    let relay = FakeRelay::new();
+    relay.set_role("cora", Role::Commenter);
+    let d = doc(311);
+    let mut o = opts("cora");
+    o.doc = DocKind::Comments;
+    let c = start(&relay, &d, o);
+    online(&c).await;
+    write(&d, "gpui");
+    let _ = c.flush(Duration::from_secs(5)).await;
+    until("refused", || c.status().problem.is_some()).await;
+    assert!(relay.doc().get_deep_value().to_json_value()["comments"].get("t1").is_none());
+}

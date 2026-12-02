@@ -117,11 +117,14 @@ fn all_changes(doc: &LoroDoc) -> Vec<loro::ChangeMeta> {
 }
 
 /// The agents' edits in the project, newest first (not this peer's own).
-pub fn agent_edits(doc: &LoroDoc) -> Vec<AgentEdit> {
+pub fn agent_edits(doc: &LoroDoc) -> Vec<AgentEdit> { agent_edits_for(doc, &std::collections::HashSet::new()) }
+
+/// `agent_edits` where `own` are more peers of this person (earlier sessions on this computer): not agents' either.
+pub fn agent_edits_for(doc: &LoroDoc, own: &std::collections::HashSet<u64>) -> Vec<AgentEdit> {
     let me = doc.peer_id();
     let mut runs: HashMap<(u64, String), AgentEdit> = HashMap::new();
     for c in all_changes(doc) {
-        if c.id.peer == me { continue; }
+        if c.id.peer == me || own.contains(&c.id.peer) { continue; }
         let Some(msg) = c.message.as_deref() else { continue };
         let Some((by, what)) = named(msg) else { continue };
         let at = c.timestamp as f64 * 1000.0;

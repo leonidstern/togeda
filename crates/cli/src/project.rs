@@ -225,7 +225,7 @@ pub fn writable(file: &Path, name: &str) -> Result<()> {
 /// Writes the project back: a backup of what was there first (Backups/Agents, the newest 20; Backups/, one every
 /// 5 minutes, the newest 10), then the new file in one move.
 pub fn save(o: &mut Open) -> Result<()> {
-    let _lock = with_lock(&o.file)?;
+    let lock = with_lock(&o.file)?;
     writable(&o.file, &o.name)?;
     // Someone wrote the file since this run read it (another agent, the window): their edits merge in (it's a CRDT).
     if o.file.exists() && o.read.is_some_and(|r| r != stamp(&o.file)) {
@@ -268,6 +268,9 @@ pub fn save(o: &mut Open) -> Result<()> {
     if !in_backups && window_has(&o.own) {
         let bytes = fs::read(&tmp);
         let _ = fs::remove_file(&tmp);
+        // The window is the file's only writer while it answers (it can wait for a bar): the file lock goes, the run
+        // lock still keeps other agents out.
+        drop(lock);
         use togeda_project::inbox::Answer;
         match ask_window_full(&o.own, &Ask::Song(bytes?), 60_000)? {
             // `read` stays as it was: the window may have written its own unsaved edits too, which this copy doesn't

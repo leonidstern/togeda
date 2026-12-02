@@ -18,7 +18,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { chromium } from "./app/playwright.mjs";
+import { chromium } from "playwright";
 const MEDIA_PORT = process.env.MEDIA_PORT ?? "8787";
 const JOBS_PORT = process.env.MEDIA_JOBS_PORT ?? "8092";
 

@@ -18,6 +18,7 @@ mod sys {
         pub fn togeda_shell_launched_at_login() -> i32;
         pub fn togeda_shell_on_should_quit(ctx: *mut c_void, f: Void);
         pub fn togeda_shell_reply_quit(go: i32);
+        pub fn togeda_shell_on_memory_pressure(ctx: *mut c_void, f: Bool);
         pub fn togeda_shell_confirm(title: *const c_char, text: *const c_char, ok: *const c_char, cancel: *const c_char, ctx: *mut c_void, done: Bool);
         pub fn togeda_shell_ask_save(name: *const c_char, ctx: *mut c_void, done: Bool);
         pub fn togeda_shell_note_recent(path: *const c_char);
@@ -32,10 +33,18 @@ mod sys {
         pub fn togeda_shell_start_watchdog(data_dir: *const c_char, seconds: f64);
         pub fn togeda_shell_updates_start() -> i32;
         pub fn togeda_shell_check_for_updates() -> i32;
+        pub fn togeda_shell_on_update_ready(ctx: *mut c_void, f: Str);
+        pub fn togeda_shell_install_update() -> i32;
         pub fn togeda_shell_menus_set();
         pub fn togeda_shell_bring_all_to_front();
+        pub fn togeda_shell_keep_on_top(title: *const c_char);
         pub fn togeda_shell_open_at_login() -> i32;
         pub fn togeda_shell_set_open_at_login(on: i32) -> i32;
+        pub fn togeda_shell_code_open(runtime: *const c_char, kind: *const c_char, code: *const c_char, w: i32, h: i32) -> *mut c_void;
+        pub fn togeda_shell_code_frame(page: *mut c_void, t: f64, w: i32, h: i32, out: *mut u8, cap: usize) -> i32;
+        pub fn togeda_shell_code_close(page: *mut c_void);
+        pub fn togeda_shell_watch_keys();
+        pub fn togeda_shell_last_key_code() -> i32;
     }
 }
 
@@ -107,6 +116,21 @@ pub fn on_should_quit(ask: impl FnMut() + 'static) {
     }
     #[cfg(not(target_os = "macos"))]
     drop(ask);
+}
+
+/// The Mac's memory is short: `f(true)` when critical, `f(false)` on a warning. Never called without a Mac.
+pub fn on_memory_pressure(f: impl FnMut(bool) + 'static) {
+    #[cfg(target_os = "macos")]
+    {
+        unsafe extern "C" fn tramp(ctx: *mut c_void, critical: i32) {
+            let f = &mut *(ctx as *mut Box<dyn FnMut(bool)>);
+            f(critical != 0);
+        }
+        let boxed: Box<Box<dyn FnMut(bool)>> = Box::new(Box::new(f));
+        unsafe { sys::togeda_shell_on_memory_pressure(Box::into_raw(boxed) as *mut c_void, Some(tramp)) }
+    }
+    #[cfg(not(target_os = "macos"))]
+    drop(f);
 }
 
 pub fn reply_quit(go: bool) {
@@ -324,6 +348,32 @@ pub fn check_for_updates() -> bool {
     false
 }
 
+/// `ready(version)` once Sparkle has downloaded an update and holds it for Restart (Swift Updates.swift); called on the
+/// main thread, at once when one is already waiting. Never without a Mac.
+pub fn on_update_ready(ready: impl FnMut(String) + 'static) {
+    #[cfg(target_os = "macos")]
+    {
+        unsafe extern "C" fn tramp(ctx: *mut c_void, v: *const c_char) {
+            let f = &mut *(ctx as *mut Box<dyn FnMut(String)>);
+            f(string(v).unwrap_or_default());
+        }
+        let boxed: Box<Box<dyn FnMut(String)>> = Box::new(Box::new(ready));
+        unsafe { sys::togeda_shell_on_update_ready(Box::into_raw(boxed) as *mut c_void, Some(tramp)) }
+    }
+    #[cfg(not(target_os = "macos"))]
+    drop(ready);
+}
+
+/// The update bar's Restart: Sparkle installs the waiting update, quits and opens Togeda again. False when none waits.
+pub fn install_update() -> bool {
+    #[cfg(target_os = "macos")]
+    unsafe {
+        return sys::togeda_shell_install_update() != 0;
+    }
+    #[allow(unreachable_code)]
+    false
+}
+
 /// Call after each `cx.set_menus`: "Window" and "Help" become the Mac's Window menu (its window list) and Help
 /// menu (the system's search field).
 pub fn menus_set() {
@@ -339,6 +389,18 @@ pub fn bring_all_to_front() {
     unsafe {
         sys::togeda_shell_bring_all_to_front()
     }
+}
+
+/// The window titled `title` stays above other apps' windows too, also while Togeda isn't in front (Keep Picture on
+/// Top: GPUI's floating windows are panels, which hide when the app is behind).
+pub fn keep_on_top(title: &str) {
+    #[cfg(target_os = "macos")]
+    unsafe {
+        let t = c(title);
+        sys::togeda_shell_keep_on_top(t.as_ptr())
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = title;
 }
 
 /// Open at Login (the system's login items): Some(on), or None where the Mac can't (before macOS 13, or no Mac).
@@ -363,4 +425,62 @@ pub fn set_open_at_login(on: bool) -> bool {
         let _ = on;
         false
     }
+}
+
+/// An animated .svg or .html picture drawn in a web view off screen (swift/CodePicture.swift). Open it on the main
+/// thread; ask for frames from any other thread.
+#[allow(dead_code)]
+pub struct CodePage(*mut c_void);
+// The page lives on the main thread; the handle only asks it for frames and closes it there.
+unsafe impl Send for CodePage {}
+
+impl CodePage {
+    /// `runtime`: web/public/picture-frame.js's text; `kind` "svg" or "html"; the page's own size. None off a Mac.
+    pub fn open(runtime: &str, kind: &str, code: &str, w: u32, h: u32) -> Option<CodePage> {
+        #[cfg(target_os = "macos")]
+        unsafe {
+            let (r, k, t) = (c(runtime), c(kind), c(code));
+            let p = sys::togeda_shell_code_open(r.as_ptr(), k.as_ptr(), t.as_ptr(), w as i32, h as i32);
+            return (!p.is_null()).then_some(CodePage(p));
+        }
+        #[cfg(not(target_os = "macos"))]
+        { let _ = (runtime, kind, code, w, h); None }
+    }
+    /// The page at `t` seconds as `w`×`h` RGBA; None while it loads (or after 3 s without an answer). Not the main thread.
+    pub fn frame(&mut self, t: f64, w: u32, h: u32) -> Option<Vec<u8>> {
+        #[cfg(target_os = "macos")]
+        unsafe {
+            let mut buf = vec![0u8; w as usize * h as usize * 4];
+            return (sys::togeda_shell_code_frame(self.0, t, w as i32, h as i32, buf.as_mut_ptr(), buf.len()) == 0).then_some(buf);
+        }
+        #[cfg(not(target_os = "macos"))]
+        { let _ = (t, w, h); None }
+    }
+}
+
+impl Drop for CodePage {
+    fn drop(&mut self) {
+        #[cfg(target_os = "macos")]
+        unsafe { sys::togeda_shell_code_close(self.0) }
+    }
+}
+
+/// From now on each key's Mac key code is noted before GPUI sees it (swift/Keys.swift), for `last_key_code`.
+pub fn watch_keys() {
+    #[cfg(target_os = "macos")]
+    unsafe {
+        sys::togeda_shell_watch_keys()
+    }
+}
+
+/// The Mac key code of the key being handled now, taken once (the keypad's keys type the same characters as the
+/// main keys). None without a Mac or a key.
+pub fn last_key_code() -> Option<u16> {
+    #[cfg(target_os = "macos")]
+    unsafe {
+        let c = sys::togeda_shell_last_key_code();
+        return (c >= 0).then_some(c as u16);
+    }
+    #[allow(unreachable_code)]
+    None
 }

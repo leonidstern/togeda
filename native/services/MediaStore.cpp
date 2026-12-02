@@ -440,7 +440,19 @@ json MediaStore::run(const json& msg, std::vector<uint8_t>& bytes, const fs::pat
         std::vector<float> inter(size_t(d.frames) * size_t(d.channels));
         for (int64_t i = 0; i < d.frames; i++)
             for (int c = 0; c < d.channels; c++) inter[size_t(i) * size_t(d.channels) + size_t(c)] = d.data()[size_t(c) * size_t(d.frames) + size_t(i)];
-        const auto out = renderWarp(inter.data(), size_t(d.frames), uint32_t(d.channels), 48000, map);
+        // With the clip's settings (Export > AAF) it renders as playback does (NativeEngine::render); without, the plain
+        // stretch (DAWproject import).
+        std::vector<float> out;
+        if (msg.contains("mode") && msg["mode"].is_number()) {
+            WarpSettings ws;
+            const int mode = msg["mode"].get<int>();
+            ws.mode = mode == 1 ? WarpMode::Repitch : mode == 2 ? WarpMode::Beats : WarpMode::Complex;
+            if (msg.contains("transpose") && msg["transpose"].is_number()) ws.transpose = std::clamp(msg["transpose"].get<double>(), -48.0, 48.0);
+            ws.formants = msg.contains("formants") && msg["formants"].is_boolean() && msg["formants"].get<bool>();
+            out = renderClip(inter.data(), size_t(d.frames), uint32_t(d.channels), 48000, map, ws);
+        } else {
+            out = renderWarp(inter.data(), size_t(d.frames), uint32_t(d.channels), 48000, map);
+        }
         if (out.empty()) throw std::runtime_error("bad warp map");
         const fs::path flac = bodyFile.string() + ".flac";
         flacTo(flac, 48000, d.channels, out.data(), out.size());

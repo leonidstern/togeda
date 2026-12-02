@@ -9,7 +9,7 @@
 // Usage, with the local stack up (local-tests.sh, or docs/dev/setup.md and `pnpm build && pnpm preview`):
 //   node scripts/share-copy-e2e.mjs http://localhost:4173/ [screenshot folder]
 import { randomUUID } from "node:crypto";
-import { chromium } from "./app/playwright.mjs"; // the Togeda window too, with APP_DRIVER=1 (./app/)
+import { chromium } from "playwright";
 
 const APP = process.argv[2];
 const SHOTS = process.argv[3];

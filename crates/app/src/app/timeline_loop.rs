@@ -21,6 +21,48 @@ impl Timeline {
         let l = self.loop_key(cx).and_then(|k| crate::prefs::get(&k)).and_then(|v| Loop::from_json(&v)).unwrap_or_default();
         self.set_loop(l, false, cx);
     }
+    /// This person's view of this project last time (prefs `view:<file>`: scroll, zoom, scroll down, the playhead;
+    /// the old window's `daw.view.<project>` comes over as that, editor_core::migrate).
+    pub(crate) fn load_view(&mut self, cx: &mut Context<Self>) {
+        let Some(v) = self.doc.as_ref().and_then(|d| crate::prefs::get(&format!("view:{}", d.read(cx).edit.path.display()))) else { return };
+        let f = |k: &str| v.get(k).and_then(|x| x.as_f64()).filter(|x| x.is_finite() && *x >= 0.0);
+        if let Some(x) = f("x") { self.view.x_beats = x; }
+        if let Some(y) = f("y") { self.view.y_px = y as f32; }
+        if let Some(p) = f("ppb").filter(|p| *p > 0.0) { self.view.ppb = p; }
+        if let Some(p) = f("playhead") { self.view.playhead = p; self.stopped_at = p; }
+    }
+    /// Keeps the view for the next open: at most every 1.5 s while it moves, and once more after it stops.
+    pub(super) fn keep_view(&mut self, cx: &mut Context<Self>) {
+        // Per file: the view last written, when, and whether a look-again is on its way.
+        type Kept = std::collections::HashMap<String, ([u64; 4], Instant, bool)>;
+        thread_local! { static KEPT: std::cell::RefCell<Kept> = Default::default(); }
+        // While playing the view follows the playhead: kept once it stops.
+        if self.want_playing { return; }
+        let Some(d) = self.doc.as_ref() else { return };
+        let key = format!("view:{}", d.read(cx).edit.path.display());
+        let v = &self.view;
+        let at = v.playhead;
+        let now = [v.x_beats.to_bits(), (v.y_px as f64).to_bits(), v.ppb.to_bits(), at.to_bits()];
+        // 0: nothing to do, 1: write now, 2: too soon, look again once the 1.5 s are up (so the last move is kept too).
+        let due = KEPT.with(|k| {
+            let mut k = k.borrow_mut();
+            let e = k.entry(key.clone()).or_insert((now, Instant::now(), false));
+            if e.0 == now { return 0; }
+            if e.1.elapsed().as_secs_f64() >= 1.5 { *e = (now, Instant::now(), false); return 1; }
+            if e.2 { return 0; }
+            e.2 = true;
+            2
+        });
+        if due == 1 {
+            crate::prefs::set(&key, serde_json::json!({ "x": v.x_beats, "y": v.y_px, "ppb": v.ppb, "playhead": at }));
+        } else if due == 2 {
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(std::time::Duration::from_millis(1600)).await;
+                KEPT.with(|k| if let Some(e) = k.borrow_mut().get_mut(&key) { e.2 = false; });
+                let _ = this.update(cx, |_, cx| cx.notify());
+            }).detach();
+        }
+    }
     /// The loop changed: drawn, heard, and (when `keep`) remembered.
     pub(super) fn set_loop(&mut self, l: Loop, keep: bool, cx: &mut Context<Self>) {
         self.looped = l;
@@ -29,6 +71,21 @@ impl Timeline {
             if let Err(e) = live.set_loop(l) { self.status(format!("Loop not sent: {e}")); }
         }
         if keep { if let Some(k) = self.loop_key(cx) { crate::prefs::set(&k, l.to_json()); } }
+        cx.notify();
+    }
+    /// Listen on an agent's card: the bars it changed (ticks) loop and play from their start.
+    pub(in crate::app) fn listen_bars(&mut self, s: f64, e: f64, cx: &mut Context<Self>) {
+        let (s, e) = (s / PPQ, e / PPQ);
+        self.set_loop(Loop { on: true, s, e }, false, cx);
+        self.show(s);
+        self.play_from = None;
+        self.stopped_at = s;
+        self.view.playhead = s;
+        if self.want_playing {
+            if let Some(l) = self.live() { let _ = l.play_from(s); }
+        } else {
+            self.toggle_play();
+        }
         cx.notify();
     }
     /// A window opened from another alternative of the project: the same playhead, view and loop, playing if it played.
@@ -53,24 +110,24 @@ impl Timeline {
     /// I and O: at the insert line while stopped, the playhead while playing.
     pub(super) fn loop_edge(&mut self, start: bool, cx: &mut Context<Self>) {
         let at = if self.want_playing { self.view.playhead } else { self.insert(cx).map(|i| i.tick / PPQ).unwrap_or_else(|| self.position()) };
-        let at = edit::snap(at, edit::grid_step(self.view.ppb) / 4.0); // whole sixteenths at least, as the web's rounding
+        let at = edit::snap(at, self.grid_step() / 4.0); // whole sixteenths at least, as the web's rounding
         if let Some(l) = self.looped.edge(start, at, self.bar()) { self.set_loop(l, true, cx); }
     }
     /// A press at `x` (canvas) in the play strip.
     pub(super) fn loop_down(&mut self, x: f32) {
         let lx = self.view.lanes_x();
         let beat = (self.view.x_beats + (x - lx) as f64 / self.view.ppb).max(0.0);
-        let snapped = edit::snap(beat, edit::grid_step(self.view.ppb));
+        let snapped = edit::snap(beat, self.grid_step());
         let (xb, ppb) = (self.view.x_beats, self.view.ppb);
         let grab = looping::grab(self.looped, x, beat, snapped, |b| lx + ((b - xb) * ppb) as f32);
         self.loop_drag = Some(LoopDrag { grab, loop0: self.looped, at: Instant::now(), x0: x, moved: false });
     }
     pub(super) fn loop_move(&mut self, x: f32, cx: &mut Context<Self>) {
+        let step = self.grid_step();
         let Some(d) = self.loop_drag.as_mut() else { return };
         // A new loop waits for a hold or a real move, so a quick click still plays from there.
         if matches!(d.grab, Grab::New { .. }) && !d.moved && (x - d.x0).abs() < 3.0 && d.at.elapsed().as_millis() < looping::HOLD_MS { return; }
         let beat = self.view.x_beats + (x - self.view.lanes_x()) as f64 / self.view.ppb;
-        let step = edit::grid_step(self.view.ppb);
         let (grab, loop0) = (d.grab, d.loop0);
         if let Some(l) = looping::drag(loop0, grab, beat, |b| edit::snap(b, step)) {
             d.moved = true;
@@ -82,7 +139,7 @@ impl Timeline {
         let Some(d) = self.loop_drag.take() else { return };
         if d.moved { let l = self.looped; self.set_loop(l, true, cx); return; }
         let beat = (self.view.x_beats + (d.x0 - self.view.lanes_x()) as f64 / self.view.ppb).max(0.0);
-        self.relocate(edit::snap(beat, edit::grid_step(self.view.ppb)));
+        self.relocate(edit::snap(beat, self.grid_step()));
         if !self.want_playing { self.toggle_play(); }
     }
     /// The play strip: from the bar numbers' foot to the ruler's.

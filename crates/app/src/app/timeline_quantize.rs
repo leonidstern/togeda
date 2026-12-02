@@ -154,8 +154,9 @@ impl Timeline {
         if !p.tracks.contains(&track) || tick <= p.s || tick >= p.e { return false; }
         let near = p.moves.iter().map(|m| m.from).filter(|f| ((f - tick) / PPQ * self.view.ppb).abs() <= 4.0)
             .min_by(|a, b| (a - tick).abs().total_cmp(&(b - tick).abs()));
+        let step = self.grid_step();
         let Some(q) = self.quant.as_mut() else { return false };
-        if alt { q.add.push(edit::snap(beat, edit::grid_step(self.view.ppb)) * PPQ); }
+        if alt { q.add.push(edit::snap(beat, step) * PPQ); }
         else if let Some(at) = near {
             if q.add.iter().any(|t| (t - at).abs() <= 1.0) { q.add.retain(|t| (t - at).abs() > 1.0); } else { q.remove.push(at); }
         } else { return false; }

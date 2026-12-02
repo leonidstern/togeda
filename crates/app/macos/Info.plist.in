@@ -24,6 +24,7 @@
   <key>SUFeedURL</key><string>@FEED@</string>
   <key>SUPublicEDKey</key><string>@ED_KEY@</string>
   <key>SUEnableAutomaticChecks</key><true/>
+  <!-- Downloaded quietly; the install waits for the update bar's Restart (macshell Updates.swift delegate). -->
   <key>SUAutomaticallyUpdate</key><true/>
   <key>SUScheduledCheckInterval</key><integer>3600</integer>
   <!-- Song files (Leo 2026-11-08): a .togeda opens its song exactly; a
@@ -42,6 +43,12 @@
       <key>CFBundleTypeRole</key><string>Viewer</string>
       <key>LSHandlerRank</key><string>Default</string>
       <key>LSItemContentTypes</key><array><string>com.bitwig.dawproject</string></array>
+    </dict>
+    <dict>
+      <key>CFBundleTypeName</key><string>AAF</string>
+      <key>CFBundleTypeRole</key><string>Viewer</string>
+      <key>LSHandlerRank</key><string>Alternate</string>
+      <key>CFBundleTypeExtensions</key><array><string>aaf</string></array>
     </dict>
   </array>
   <key>UTExportedTypeDeclarations</key>

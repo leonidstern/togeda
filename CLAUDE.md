@@ -75,8 +75,8 @@ follow, add one line here in the same PR.
   mockups for UI), then wait for his go before writing code.
 - **Docs move with the UI.** Every PR that adds, removes or changes something
   a user sees also updates `docs/guide/*.md` and re-shoots the affected
-  `docs/guide/images/*.png` in the same PR (`web/scripts/guide-shots.mjs` on
-  the local stack, see docs/dev/setup.md). Removed features come out of the
+  `docs/guide/images/*.png` in the same PR (the native editor's `guide-shots`,
+  offscreen, see docs/dev/native.md "Guide pictures"). Removed features come out of the
   guide. The guide is public at togeda.app/docs and deploys from main.
 - **Guide videos move with the UI too** (Leo 2026-10-29): silent 2x 60 fps loops
   in `docs/guide/videos/` showing collaboration and film/TV work (together,
@@ -686,7 +686,9 @@ follow, add one line here in the same PR.
   any https file link, a browser only with CORS; YouTube/Vimeo refused, no
   players). An animated .svg or .html page is the picture (text in the project,
   sandboxed iframe, Togeda drives its clock, cuts from the code, live reload);
-  no pop-out or filmstrip for it. The window sizes from any edge or corner and
+  no pop-out or filmstrip for it. The native app keeps them (Leo 2026-12-02, "Draw them in a hidden web view"): an
+  off-screen WKWebView runs the page with the same runtime (crates/app/src/picture-frame.js, a copy of
+  web/public/picture-frame.js) and hands each frame back as a snapshot (macshell swift/CodePicture.swift). The window sizes from any edge or corner and
   a title-bar double-click fills the screen. Not taken: tracking (7), stills
   (10), YouTube/Vimeo players (13), rendering code to video (18), Lottie (19).
 - Song and album reviews (Leo 2026-11-08, "lgtm" on recs 1, 2, 3, 7, 8, 10,
@@ -855,7 +857,7 @@ follow, add one line here in the same PR.
   update's restart ask when playback, recording or an export would stop,
   About lists the bundled libraries, the window's place per screen setup,
   the song comes back after the page's process ends, and a hang watchdog
-  writes `hangs.log` in Bridge's data folder (`native/old_app/mac/AppBasics.mm`).
+  writes `hangs.log` in Bridge's data folder (now `crates/macshell`).
   Files of 30 s or more stream from disk (OPFS, a 192 MB page cache, see
   docs/dev/architecture.md); warped and Session View clips stay in memory.
 - Togeda for Windows (Leo 2026-11-10, Windows spec page 1xmZ2NTWVfCHM7XthLX9kn):
@@ -1413,16 +1415,16 @@ auto-numbered split names, and pencil waveform repair.
   exactly where to click.
 - "Deploys have been paused temporarily" in Railway logs is a Railway-wide
   pause: wait, don't change code.
-- The Togeda app: Mac build (Togeda.app, with the web build from
-  bridge.yml's web job inside) signed and notarized in CI, Sparkle auto-update;
-  Windows unsigned for now (SmartScreen "Run anyway"), own updater. The app's
+- The Togeda app: the Mac build is the native GPUI app (`crates/app/macos/bundle.sh`), universal, signed and
+  notarized in the manual Bridge run, Sparkle auto-update (same bundle id and feed, so installed copies update in
+  place); Windows unsigned for now (SmartScreen "Run anyway"), own updater. The app's
   plug-in server lets in only the window's own page (127.0.0.1:47801), the
   Vite dev server in local builds and `DAW_BRIDGE_ORIGINS` (the CLI, tests):
   no site's origin, so a new DAW domain needs no Bridge change (2026-11-30).
 - Pages are not cross-origin isolated (Leo 2026-12-01, "recs" on the web removal page, step 2): no
   `Cross-Origin-Embedder-Policy` from Pages, the share-link Function or the dev server, since only the Wasm engine
-  needed SharedArrayBuffer. COOP `same-origin` and CORP `same-origin` stay; the old app's AppServer keeps its
-  headers until it is deleted with the web view.
+  needed SharedArrayBuffer. COOP `same-origin` and CORP `same-origin` stay (the old app's AppServer is deleted).
+- The old web-view Mac app is deleted (Leo 2026-12-01, "recs" on the web removal page, step 3): releases are the native app; `togeda-agent` and the app e2e tests went with it; the web build still writes `app-files.json` and `app-csp.txt` for installed old copies until the web editor is removed.
 - Chrome needs Local Network Access ("Apps on device") granted for a page
   to reach Bridge on 127.0.0.1: since B3 only the local stack's dev users do.
 
@@ -1438,7 +1440,7 @@ auto-numbered split names, and pencil waveform repair.
   `web/src/arrange/bridge/messages.ts` or the page drops it.
 - All C++ is `native/`, one CMake tree with a library per folder (Leo 2026-12-01, options 4 and 7 of the native map; once `engine/` and
   `bridge/`): rt, media, io, plugin_host, services, wire, base, capi (`include/togeda_engine.h`, all the Rust app sees),
-  helpers, tools, tests, and old_app (the web-view app until it is deleted). `-DTOGEDA_ENGINE_ONLY=ON` builds just the
+  helpers, tools, tests. `-DTOGEDA_ENGINE_ONLY=ON` builds just the
   engine and daw-media. The Windows app is parked on the `park/windows` branch: nothing on main builds or publishes it
   (the site keeps its last build), and Windows notes in this file describe that branch. docs/dev/bridge.md.
 - Repo layout (Leo 2026-12-01, "do recs" on the native map): the app side is one Cargo workspace at the root
@@ -1451,7 +1453,17 @@ auto-numbered split names, and pencil waveform repair.
   permissive licenses only, `cargo xtask licenses`). The TypeScript model's answers are frozen as files in `crates/fixtures`, so
   `cargo test` needs no Node (Leo 2026-12-01, "do recs" 9 and 11 of the native map); `cargo xtask` lists the chores.
   docs/dev/native.md.
+- Screenshots of the native editor (Leo 2026-12-02, "can u use it now for tests etc?"): `shots` (feature `shots`, src/app/shots.rs) draws it offscreen through GPUI's headless renderer with steps (keys, commands, clicks), ~9 ms a shot on a Mac, no window or permission; prefer it over Xvfb + `import` or `screencapture` (docs/dev/native.md "Shots with no screen"). Check words before pixels (Leo 2026-12-02, "ok" on LoopUI's test ideas): `state`, `expect:`, `frame` (work per frame) and `shots --test` scripts; a new thing a step changes goes into `Shell::glance`.
 - Never stretch or scan plug-ins on a real-time or main thread.
+- Engine Rate (Leo 2026-12-02, "do it this way" after "live not per project and logic?"): Ableton's way, a setting of
+  this Mac (Audio menu and Audio › Engine Rate: 44.1/48/88.2/96 kHz, pref `engineRate`), not of the project; the native
+  engine, plug-ins and output run at it, files are decoded and resampled to it, the editor scales song frames to it
+  (build_snapshot), exports' bodies stay in 48 kHz frames and Bridge scales them; interface inputs, mic and gear
+  need 48 kHz for now (HardwareHub).
+- Vector code (Leo 2026-12-02, "5,7,9", "and 8", "do recs" on the NEON and Accelerate pages): playback and export stay
+  bit-identical, so their NEON kernels (`native/include/daw/simd.h`: min/max, peaks, 24-bit conversion) give the plain
+  loops' values exactly and tests compare them; analysis may round differently (`daw/vecmath.h`: vForce logs and
+  magnitudes on a Mac), and its medians of 17 are a min/max network (`daw/median.h`), the same values as sorting.
 - Real-time code is marked `DAW_NONBLOCKING` (native/include/daw/rt.h, Leo 2026-12-01, "do recs" 1-4 on the
   C++ features page): Clang 20+ builds with `-Wfunction-effects` flag a lock, allocation or wait inside it; a new
   function the audio thread calls gets the mark too, and a call that is safe on purpose sits between
@@ -1482,7 +1494,7 @@ auto-numbered split names, and pencil waveform repair.
 - The engine gets the song as one ESN1 snapshot (ENG-123): a new field goes
   in `web/src/arrange/snapshot.ts` and `native/rt/snapshot_io.cpp` together
   (layout in `native/include/daw/snapshot_io.h`), then
-  `node web/scripts/snapshot-test.mjs --write` refreshes the shared fixture.
+  `TOGEDA_WRITE_FIXTURE=1 cargo test -p togeda-snapshot --test fixture` refreshes the shared fixture (the old `web/scripts/snapshot-test.mjs` no longer matches it).
   Engine.fill only reads (it runs in `model.reading()`).
 - Comments are read through `collab.threads()`, which keeps its list until
   the comments doc, the song or the reviews change (`pinTicks()` for the

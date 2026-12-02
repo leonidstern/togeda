@@ -81,7 +81,7 @@ const HEADER_W: f32 = 260.0;
 const RULER_H: f32 = 56.0;
 fn with_env<R>(d: &EditDoc, f: impl FnOnce(&LaneEnv) -> R) -> R {
     let (tl, song) = (d.timeline(), d.song());
-    f(&LaneEnv { tl: &tl, song: &song, geo: Geo::new(0.0, 0.0, 10.0, std::sync::Arc::new(gpui_timeline::rows::Rows::uniform(8, 64.0))), header_w: HEADER_W, ruler_h: RULER_H, origin: (0.0, 0.0), main: Some((8.0 * 64.0, 64.0)) })
+    f(&LaneEnv { tl: &tl, song: &song, geo: Geo::new(0.0, 0.0, 10.0, std::sync::Arc::new(gpui_timeline::rows::Rows::uniform(8, 64.0))), header_w: HEADER_W, ruler_h: RULER_H, origin: (0.0, 0.0), main: Some((8.0 * 64.0, 64.0)), name_dy: Default::default() })
 }
 /// Canvas coordinates of beat `b` at `frac` (0..1) of the lane in track row `ti`.
 fn at(b: f64, ti: usize, frac: f64) -> (f32, f32) {
@@ -106,6 +106,7 @@ fn the_pointer_adds_moves_and_deletes_points_like_the_page() {
     let (mut d, _f) = open(tmp.path(), "Pointer");
     let (pad, chords) = (track(&d, "Pad"), track(&d, "Chords"));
     let mut l = Lanes::default();
+    l.show = true;
 
     // Free lane space on the Pad (it has no clip before beat 8): a click adds a point on the grid, at the height pressed.
     let p = at(2.9, 1, 0.5);
@@ -116,9 +117,13 @@ fn the_pointer_adds_moves_and_deletes_points_like_the_page() {
     assert!((v[0].1 - gpui_timeline::mixer::values::pos_to_db(0.5)).abs() < 0.2, "half the fader's travel: {}", v[0].1);
     assert_eq!(d.ed.undo.label(false), "Undo Add Automation Point");
 
-    // A drag in free space places the point where it is let go.
-    let (from, to) = (at(1.0, 1, 0.9), at(5.2, 1, 0.2));
-    assert_eq!(gesture(&mut d, &mut l, from, to, NONE), (true, true));
+    // A drag in free space selects a time range and writes nothing (autoEdit.ts: "a drag selects a time range").
+    let (from, to) = (at(0.2, 1, 0.9), at(1.4, 1, 0.2));
+    assert_eq!(gesture(&mut d, &mut l, from, to, NONE), (true, false));
+    assert!(l.has_range(&pad, "vol"));
+    // A click in free space outside it adds the next point, on the grid.
+    let p = at(5.2, 1, 0.2);
+    assert_eq!(gesture(&mut d, &mut l, p, p, NONE), (true, true));
     assert_eq!(shape(&d, &pad, "vol").len(), 2);
     assert_eq!(shape(&d, &pad, "vol")[1].0, 5760.0, "beat 5.2 is nearer beat 6 than beat 4 on the 2-beat grid");
 
@@ -146,13 +151,13 @@ fn the_pointer_adds_moves_and_deletes_points_like_the_page() {
     assert!(shown > moved.v, "the frame has the point where the pointer holds it");
     assert_eq!(pts(&d, &pad, "vol").iter().find(|p| p.id == moved.id).unwrap().v, moved.v, "the project doesn't yet");
     // Esc lets it go: nothing is written.
-    let (used, edit) = l.key_core("escape", NONE);
+    let (used, edit) = l.key_core("escape", NONE, &d.song());
     assert!(used && edit.is_none() && !l.dragging());
 
     // Delete takes the picked points out (one step) and clears the pick.
     with_env(&d, |e| l.press(e, grab.0, grab.1, NONE, 1));
     with_env(&d, |e| l.finish(e));
-    let (used, edit) = l.key_core("delete", NONE);
+    let (used, edit) = l.key_core("delete", NONE, &d.song());
     assert!(used && ops::apply(&mut d, &edit.unwrap()));
     assert_eq!(pts(&d, &pad, "vol").len(), 1);
     assert!(l.selected().is_empty());
@@ -181,7 +186,7 @@ fn the_pointer_adds_moves_and_deletes_points_like_the_page() {
     with_env(&d, |e| l.finish(e));
 
     // A hides the lanes: nothing takes a press then.
-    let (used, edit) = l.key_core("a", NONE);
+    let (used, edit) = l.key_core("a", NONE, &d.song());
     assert!(used && edit.is_none());
     assert!(!with_env(&d, |e| l.press(e, on_line.0, on_line.1, NONE, 1)).0);
     assert!(with_env(&d, |e| l.frame(e, 0..4)).rows.is_empty());
@@ -213,6 +218,7 @@ fn main_has_lanes_like_a_track_and_plays_its_volume() {
     assert_eq!(ops::options(&d.song(), &main)[0].0, "vol");
     assert!(!ops::options(&d.song(), &main).iter().any(|o| o.0 == "pan"), "Main has no pan");
     let mut l = Lanes::default();
+    l.show = true;
 
     // A click on Main's lane adds a volume point (the line over its row, as on a track).
     let p = main_at(2.9, 8.0 * 64.0, 64.0, 0.5);
@@ -419,9 +425,8 @@ async fn an_automated_volume_lane_changes_the_level_that_plays() {
     let live = session::connect(&op, &app.data, 256).await.unwrap();
     let mut doc = EditDoc::open_with(&f.togeda, "u1", Env::fixed(1_700_000_000_000.0)).unwrap();
     let chords = track(&doc, "Chords");
-    let sig = op.song.sig;
     let level = |i: usize| live.meters.lock().unwrap().get(i).copied().unwrap_or(0.0); // peaks per snapshot track
-    let play = |beat: f64, ms: u64| { live.play_from(beat, sig).unwrap(); async move { tokio::time::sleep(Duration::from_millis(ms)).await } };
+    let play = |beat: f64, ms: u64| { live.play_from(beat).unwrap(); async move { tokio::time::sleep(Duration::from_millis(ms)).await } };
 
     // Before: the fader's own level.
     play(0.0, 900).await;

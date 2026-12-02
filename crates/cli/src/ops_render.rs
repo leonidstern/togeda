@@ -26,7 +26,7 @@ fn bounce_op(o: &mut Open, a: &Args) -> Result<Out> {
     let b = BounceOpts {
         out: a.pos.first().cloned(), tail: if truthy("tail") { flag_num(a, "tail")? } else { 0.0 }, tail_given: a.has("tail") || truthy("to"),
         from: from.filter(|x| !x.is_empty()), to: to.filter(|x| !x.is_empty()),
-        track: a.flags.get("track").and_then(|v| v.clone()), stems: truthy("stems"), heard: truthy("heard"), dry: truthy("dry"), app: truthy("app"),
+        track: a.flags.get("track").and_then(|v| v.clone()), stems: truthy("stems"), heard: truthy("heard"), dry: truthy("dry"),
         ..Default::default()
     };
     Ok(Out::Json(bounce(o, &b)?))

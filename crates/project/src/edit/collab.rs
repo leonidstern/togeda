@@ -41,7 +41,7 @@ impl Editor {
     /// piece. Only its author moves it, as the relay allows; an agent's pin stays. True when it moved.
     pub fn move_spot(&mut self, id: &str, spot: &Value) -> bool {
         let Some(m) = self.thread(id) else { return false };
-        if getstr(&m, "author").as_deref() != Some(self.user.as_str()) { return false; }
+        if !getstr(&m, "author").is_some_and(|a| crate::comments::is_me(&a, &self.user)) { return false; }
         let Some(LoroValue::Map(a)) = getv(&m, "anchor") else { return false };
         let is = |k: &str, v: &str| matches!(a.get(k), Some(LoroValue::String(s)) if s.as_str() == v);
         let piece_is_spot = matches!(a.get("piece"), Some(LoroValue::Map(p)) if matches!(p.get("k"), Some(LoroValue::String(s)) if s.as_str() == "spot"));

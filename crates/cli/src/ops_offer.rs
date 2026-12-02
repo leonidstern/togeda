@@ -318,7 +318,7 @@ fn keep_fx(o: &mut Open, w: &str, track: &str, key: &str, x: &Value, sg: &Song) 
         let v = x["p"][&id].as_f64().or_else(|| slot.params.get(&id).copied()).unwrap_or(0.0);
         togeda_project::edit::FxParam { name: i["name"].as_str().unwrap_or("").into(), unit: i["unit"].as_str().unwrap_or("").into(), text: i["text"].as_str().unwrap_or("").into(), steps: i["steps"].as_i64().unwrap_or(0), v, id }
     }).collect()).unwrap_or_default();
-    o.ed.set_surfed(track, key, &json!({"id": null, "name": name, "by": o.ed.user.clone(), "factory": true, "base": null, "folder": PLUGIN_FOLDER}));
+    o.ed.set_surfed(track, key, Some(&json!({"id": null, "name": name, "by": o.ed.user.clone(), "factory": true, "base": null, "folder": PLUGIN_FOLDER})), togeda_project::edit::Was::Keep);
     o.ed.set_fx_state(track, key, &slot.plugin, &state, &params);
     o.ed.commit();
     text(format!("{w}: {name} plays now"))

@@ -3,17 +3,31 @@
 //! `state::Doc` (the open project through `project::edit::Editor`) and `state::Library` (what the Togeda app and the
 //! computer offer: plug-ins, Places, projects). The root view mounts them; nothing here draws the timeline.
 
+pub mod agent_cards;
+pub mod agent_state;
 pub mod alternatives;
 pub mod app_settings;
 pub mod audio;
 pub mod browser;
 pub mod clip;
+pub mod point_props;
 pub mod clip_wave;
+pub mod detail;
 pub mod devices;
+pub mod notes;
 pub mod pin_card;
 pub mod export;
+pub mod quickwait;
+pub mod feedback;
+pub mod kit;
+pub mod picture_ask;
+pub mod conform;
 pub mod presets;
+pub mod review;
+pub mod review_back;
+pub mod surf;
 pub mod settings;
+pub mod shortcuts;
 pub mod share;
 pub mod side;
 pub mod state;

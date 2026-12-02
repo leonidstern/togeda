@@ -777,7 +777,7 @@ sounds, or let one run past the loop's end, and it stops: nothing hangs.
 Change the tempo while playing and the playhead stays on its beat (while
 recording, stop first: a take keeps one tempo).
 
-![A bass line in the piano roll, with the Bass and Keys MIDI tracks above](images/piano-roll.png)
+![A bass line in the piano roll, under the Bass and Keys MIDI tracks](images/piano-roll.png)
 
 To start:
 

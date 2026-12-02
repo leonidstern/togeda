@@ -12,9 +12,29 @@ impl Shell {
         *self.timeline.read(cx).shared.status.lock().unwrap() = line.into();
     }
 
+    /// Whether this person may only comment here; says so when they asked for an edit.
+    pub(super) fn view_only(&self, cx: &App) -> bool {
+        let on = self.doc.as_ref().is_some_and(|d| d.read(cx).read_only);
+        if on { self.say(cx, crate::panels::state::VIEW_ONLY); }
+        on
+    }
+
+    /// File › Import Audio…: the Finder picks audio files; they go on new tracks at the insert line.
+    pub(super) fn open_import_audio(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.doc.is_none() || self.export_cancel.is_some() { return; }
+        if self.view_only(cx) { return; }
+        let rx = cx.prompt_for_paths(gpui::PathPromptOptions { files: true, directories: false, multiple: true, prompt: Some("Import Audio".into()) });
+        let tl = self.timeline.clone();
+        cx.spawn_in(window, async move |_, cx| {
+            let Ok(Ok(Some(paths))) = rx.await else { return };
+            let _ = tl.update(cx, |t, cx| t.import_picked(paths, cx));
+        }).detach();
+    }
+
     /// File › Import Tracks…: the Finder picks the other project (its folder or its .togeda), then its tracks show.
     pub(super) fn open_import_tracks(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.doc.is_none() || self.export_cancel.is_some() { return; }
+        if self.view_only(cx) { return; }
         let rx = cx.prompt_for_paths(gpui::PathPromptOptions { files: true, directories: true, multiple: false, prompt: Some("Import Tracks".into()) });
         cx.spawn_in(window, async move |this, cx| {
             let Ok(Ok(Some(paths))) = rx.await else { return };
@@ -28,13 +48,29 @@ impl Shell {
             Ok(s) => Rc::new(s),
             Err(e) => return self.say(cx, format!("Couldn't open {}: {e}", path.display())),
         };
+        self.show_pick_of(src, window, cx);
+    }
+
+    /// Bring Back Tracks… (a version's menu, the Preview banner): the tracks of the version, the ones deleted since ticked.
+    pub(super) fn bring_back(&mut self, version: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(doc) = self.doc.clone() else { return };
+        if self.export_cancel.is_some() || self.view_only(cx) { return; }
+        // Back from a preview first: the tracks come into the project, not into the version being looked at.
+        doc.update(cx, |d, cx| if d.preview.is_some() { d.preview = None; d.changed(cx); });
+        match tc::Source::from_version(&doc.read(cx).edit, version) {
+            Ok(s) => self.show_pick_of(Rc::new(s), window, cx),
+            Err(e) => self.say(cx, e.to_string()),
+        }
+    }
+
+    fn show_pick_of(&mut self, src: Rc<tc::Source>, window: &mut Window, cx: &mut Context<Self>) {
         let v = cx.new(|cx| TrackPickSheet::new(src.clone(), cx));
         cx.subscribe_in(&v, window, move |this, v, ev: &PickEvent, window, cx| match ev {
             PickEvent::Cancel => this.close_sheet(window, cx),
             PickEvent::Go { ids, place } => this.run_import(src.clone(), v.clone(), ids.clone(), *place, window, cx),
         }).detach();
         window.focus(&v.read(cx).focus_handle().clone(), cx);
-        self.sheet = Some(v.into());
+        self.set_sheet(v.into(), cx);
         cx.notify();
     }
 
@@ -52,8 +88,12 @@ impl Shell {
         };
         pick.update(cx, |s, cx| s.set_state(true, "", cx));
         let (live, peaks) = { let t = self.timeline.read(cx); (t.live(), t.data.peaks.clone()) };
-        let (dirs, blobs) = (src.dirs(), plan.need.blobs.clone());
+        // A version's sounds are in this project's folder already.
+        let back = src.back.is_some();
+        let (dirs, blobs) = (src.dirs(), if back { vec![] } else { plan.need.blobs.clone() });
+        let job = self.timeline.read(cx).shared.job("Import Tracks");
         cx.spawn_in(window, async move |this, cx| {
+            let _job = job;
             // The audio copies off the window's thread; the engine then learns each file, as for a dropped one.
             let copied = cx.background_executor().spawn(async move { tc::copy_files(&dirs, &blobs, &folder) }).await;
             let (kept, missing) = match copied {
@@ -70,10 +110,10 @@ impl Shell {
                 let got = doc.update(cx, |d, cx| d.with_edit(cx, |ed| tc::place(ed, &src, &plan, after.as_deref(), kept, missing)));
                 if let Some(first) = got.tracks.first().cloned() {
                     let all = got.tracks.clone();
-                    doc.update(cx, |d, cx| { d.last_step = Some("Import Tracks".into()); d.select_tracks(all, cx) });
+                    doc.update(cx, |d, cx| { d.last_step = Some(if back { "Bring Back Tracks" } else { "Import Tracks" }.into()); d.select_tracks(all, cx) });
                     this.timeline.update(cx, |t, cx| { t.show_track(&first); cx.notify() });
                 }
-                this.say(cx, tc::done_line(&src.name, &got));
+                this.say(cx, if back { tc::back_line(&src.name, &got) } else { tc::done_line(&src.name, &got) });
                 this.close_sheet(window, cx);
             });
         }).detach();
@@ -105,7 +145,7 @@ impl Shell {
             SaveEvent::Create { name, ids, only_range } => this.run_save_as_new(v.clone(), name.clone(), ids.clone(), range.filter(|_| *only_range), window, cx),
         }).detach();
         window.focus(&v.read(cx).name_field().read(cx).focus_handle(cx), cx);
-        self.sheet = Some(v.into());
+        self.set_sheet(v.into(), cx);
         cx.notify();
     }
 
@@ -125,12 +165,18 @@ impl Shell {
             let _ = this.update_in(cx, |this, window, cx| {
                 match copied {
                     Ok((_, missing)) => {
+                        let file = saved.file.clone();
                         let line = tc::saved_line(&name, &tc::Saved { missing, ..saved });
                         // The browser's Projects list shows it.
                         if let Some((browser, _, _)) = &this.panels {
-                            browser.read(cx).library().update(cx, |l, cx| { l.projects = Library::scan_projects(&Library::projects_root()); cx.notify(); });
+                            browser.read(cx).library().update(cx, |l, cx| { l.reload_projects(); cx.notify(); });
                         }
-                        this.say(cx, line);
+                        // The new project opens in its own tab, as File › Open… does (the save question first).
+                        #[cfg(feature = "native")]
+                        let opened = super::super::native_menus::open_project(cx, file);
+                        #[cfg(not(feature = "native"))]
+                        let opened = { let _ = file; false };
+                        this.say(cx, if opened { line.replace(" Open it with File › Open….", " Opening it in a new tab.") } else { line });
                         this.close_sheet(window, cx);
                     }
                     Err(e) => {

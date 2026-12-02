@@ -2,10 +2,11 @@
 # test on Linux with the built-in test plug-ins, the VST3 SDK's sample delay and our test CLAP, and MIDI
 # through the test controller ports (tests/midi-e2e.mjs), and a plug-in that
 # stops working (tests/stopped-e2e.mjs), outboard gear through the loop-back
-# test interface (tests/hardware-e2e.mjs); on macOS the
-# app, the same test against Apple's own Audio Units too, and a zipped
-# "Togeda.app" to download from the run (Developer ID signed and
-# notarized when the signing secrets are set).
+# test interface (tests/hardware-e2e.mjs); on macOS the same test against
+# Apple's own Audio Units too, and the app: the native GPUI editor with the
+# engine and the Swift shell in one process (crates/app/macos/bundle.sh
+# --universal), as a zipped "Togeda.app" to download from the run (Developer
+# ID signed and notarized when the signing secrets are set).
 # The Windows app waits on the park/windows branch (Leo 2026-12-01, option 7 of the native map): nothing here
 # builds it. The publish job keeps the last published Windows build and its feed on the site as they are.
 #
@@ -14,15 +15,14 @@
 # main the publish job signs the build with the key (Ed25519, as Sparkle's
 # sign_update does) and puts it there with the feed. The site also keeps
 # the latest build at /Togeda-macos.zip,
-# with a download page (native/old_app/site/index.html) at its root; the old
+# with a download page (native/site/index.html) at its root; the old
 # /Togeda-Bridge-macos.zip and /Togeda-Bridge-windows.zip links redirect there
 # (Leo 2026-11-09: the app is just Togeda). The feeds keep their addresses, so
 # installed apps keep updating.
 #
-# The Mac app carries the Togeda window (old_app/mac/Studio.h): the web job builds
-# Togeda's web app (the public staging addresses of
-# web/.env.staging) on Linux and the macOS job puts it in Resources/web. Later
-# web builds reach the window without a release (it downloads each one).
+# The app has no web view and no web build inside (Leo 2026-12-01, web removal
+# step 3). It keeps the old app's bundle id, data folder and feed, so installed
+# copies of the web-view app update to it in place.
 #
 # Smallest Actions use (Leo 2026-11-29, "cut it to smallest possible"; macOS
 # minutes count 10x): a pull request that is ready (not a draft)
@@ -60,7 +60,6 @@ jobs:
       - run: build/doc-store-test
       - run: build/kept-store-test
       - run: build/library-test
-      - run: build/app-server-test
       - run: build/remote-host-test
       - run: build/native-engine-test
       - run: build/native-export-test
@@ -103,34 +102,9 @@ jobs:
           echo "ed=$(openssl pkey -inform DER -in key.der -pubout -outform DER | tail -c 32 | base64 | tr -d '\n')" >> "$GITHUB_OUTPUT"
           rm -f seed key.der
 
-  web:
-    if: github.event_name != 'pull_request'
-    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
-    steps:
-      - uses: actions/checkout@v4
-      # On the Mac Studio each runner copy installs pnpm and keeps its store in its own folders: copies
-      # sharing ~/setup-pnpm and one store replaced pnpm under each other's jobs (2026-12-01).
-      - if: runner.environment == 'self-hosted'
-        run: echo "npm_config_store_dir=$HOME/.pnpm-store-${TOGEDA_CI_SLOT:-0}" >> "$GITHUB_ENV"
-      - uses: pnpm/action-setup@v4
-        with:
-          dest: ~/setup-pnpm-${{ runner.environment == 'self-hosted' && runner.name || 'gh' }}
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: pnpm
-      - name: Build web (staging addresses)
-        working-directory: web
-        run: pnpm install --frozen-lockfile && pnpm exec tsc --noEmit && pnpm exec vite build --mode staging
-      - uses: actions/upload-artifact@v4
-        with:
-          name: togeda-web
-          path: web/dist
-          retention-days: 1
-
   macos:
     if: github.event_name != 'pull_request'
-    needs: [key, web]
+    needs: [key]
     runs-on: ${{ vars.CI_RUNNER || 'macos-15' }}
     env:
       MACOSX_DEPLOYMENT_TARGET: '12.0'
@@ -140,16 +114,22 @@ jobs:
       # Togeda's own 479xx and of the other runner copies' jobs (.github/runner/slot.sh).
       - run: bash .github/runner/slot.sh ${{ runner.environment }}
       - run: command -v ninja >/dev/null || brew install ninja
-      - uses: actions/download-artifact@v4
+      - name: Rust toolchain
+        run: |
+          command -v rustup >/dev/null || curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+          . "$HOME/.cargo/env" 2>/dev/null || true
+          rustup show active-toolchain
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+      - uses: actions/cache@v4
         with:
-          name: togeda-web
-          path: web/dist
-      - name: Build (universal, macOS 12 and later, with the Togeda window's web app)
-        run: >-
-          cmake -S native -B build -G Ninja -DCMAKE_BUILD_TYPE=Release "-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64" -DCMAKE_OSX_DEPLOYMENT_TARGET=12.0
-          -DDAW_BRIDGE_BUILD=${{ github.run_number }} "-DDAW_BRIDGE_ED_KEY=${{ needs.key.outputs.ed }}"
-          "-DDAW_BRIDGE_WEB_DIR=$PWD/web/dist"
-          && cmake --build build
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: bridge-app-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: bridge-app-${{ runner.os }}-
+      - name: Build the engine's tests and tools (this Mac's architecture)
+        run: cmake -S native -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_DEPLOYMENT_TARGET=12.0 && cmake --build build
       - run: native/tests/build-vst3-sample.sh "$RUNNER_TEMP/vst3"
       - name: Plug-ins in their own process (plugin_host/RemoteHost.h)
         run: build/remote-host-test
@@ -162,34 +142,31 @@ jobs:
           DAW_BRIDGE_CLAP_PATH: ${{ github.workspace }}/build/test-clap
       - name: Scheduling bench, old priority vs real-time threads (8 tracks × 2 plug-ins, every core busy)
         run: node native/tests/bridge-bench.mjs build/daw-bridge-headless
-      - name: Window screenshots (every state, the menu-bar panel, Settings; one light)
-        run: |
-          mkdir -p shots
-          states="ready tab ending paused connected scanning skipped empty error update menu-ready menu-connected settings"
-          shoot() {
-            DAW_BRIDGE_APPEARANCE=$2 DAW_BRIDGE_SNAPSHOT_STATE=$1 DAW_BRIDGE_SNAPSHOT="$PWD/shots/bridge-$1-$2.png" \
-              perl -e 'alarm 60; exec { $ARGV[0] } @ARGV or die "exec: $!"' "build/Togeda.app/Contents/MacOS/Togeda"
-          }
-          for state in $states; do shoot $state dark; done
-          shoot connected light
-          ls -l shots
-          test "$(ls shots/*.png | wc -l)" -eq $(( $(echo $states | wc -w) + 1 ))
-      - uses: actions/upload-artifact@v4
-        with:
-          name: DAW-Bridge-screens
-          path: shots
-          retention-days: 1
+      # The app: both architectures, macOS 12 and later. bundle.sh signs it ad hoc (the runner has no identity
+      # of its own); the Developer ID step below signs it again.
+      - name: Build Togeda.app (universal, the GPUI editor with the engine and the Swift shell)
+        env:
+          BUILD: ${{ github.run_number }}
+          ED_KEY: ${{ needs.key.outputs.ed }}
+        run: crates/app/macos/bundle.sh --universal --out "$PWD/app"
 
       - name: Sign (ad hoc)
         run: |
-          APP="build/Togeda.app"
+          APP="app/Togeda.app"
           HELPER="$APP/Contents/Helpers/Togeda Helper.app"
           test -x "$HELPER/Contents/MacOS/Togeda Helper"
           PLUGINS="$APP/Contents/Helpers/Togeda Plug-ins.app"
           test -x "$PLUGINS/Contents/MacOS/Togeda Plug-ins"
+          ENGINE="$APP/Contents/Frameworks/libtogeda_engine.dylib"
+          test -f "$ENGINE"
           test -f "$APP/Contents/Resources/AppIcon.icns"
-          test -f "$APP/Contents/Resources/web/index.html"
-          strip -x "$APP/Contents/MacOS/Togeda" "$HELPER/Contents/MacOS/Togeda Helper" "$PLUGINS/Contents/MacOS/Togeda Plug-ins"
+          test ! -e "$APP/Contents/Resources/web"
+          # With an update key the app must carry Sparkle, or installed copies stop updating at this build.
+          if [ -n "${{ needs.key.outputs.ed }}" ]; then test -d "$APP/Contents/Frameworks/Sparkle.framework"; fi
+          test "$(plutil -extract CFBundleIdentifier raw "$APP/Contents/Info.plist")" = com.leonidstern.dawbridge
+          test "$(plutil -extract CFBundleVersion raw "$APP/Contents/Info.plist")" = "${{ github.run_number }}"
+          strip -x "$APP/Contents/MacOS/Togeda" "$ENGINE" "$HELPER/Contents/MacOS/Togeda Helper" "$PLUGINS/Contents/MacOS/Togeda Plug-ins"
+          codesign --force --sign - "$ENGINE"
           codesign --force --sign - "$HELPER"
           codesign --force --sign - "$PLUGINS"
           codesign --force --deep --sign - "$APP"
@@ -222,7 +199,7 @@ jobs:
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
         run: |
-          APP="build/Togeda.app"
+          APP="app/Togeda.app"
           KEYCHAIN="$RUNNER_TEMP/signing.keychain-db"
           KEYCHAIN_PASSWORD="$(openssl rand -base64 24)"
           echo "$MACOS_CERT_P12" | base64 --decode > "$RUNNER_TEMP/cert.p12"
@@ -250,6 +227,8 @@ jobs:
           codesign --force --options runtime --timestamp --keychain "$KEYCHAIN" --sign "$IDENTITY" "$SPARKLE/Versions/B/Autoupdate"
           codesign --force --options runtime --timestamp --keychain "$KEYCHAIN" --sign "$IDENTITY" "$SPARKLE/Versions/B/Updater.app"
           codesign --force --options runtime --timestamp --keychain "$KEYCHAIN" --sign "$IDENTITY" "$SPARKLE"
+          # The engine: a library the app loads, signed on its own before the app.
+          codesign --force --options runtime --timestamp --keychain "$KEYCHAIN" --sign "$IDENTITY" "$APP/Contents/Frameworks/libtogeda_engine.dylib"
           codesign --force --options runtime --timestamp --keychain "$KEYCHAIN" \
             --entitlements crates/app/macos/DawBridge.entitlements --sign "$IDENTITY" "$APP"
           codesign --verify --deep --strict --verbose=2 "$APP"
@@ -279,7 +258,7 @@ jobs:
       - name: Zip
         run: |
           mkdir -p dist
-          ditto -c -k --keepParent "build/Togeda.app" "dist/Togeda-macos.zip"
+          ditto -c -k --keepParent "app/Togeda.app" "dist/Togeda-macos.zip"
       - uses: actions/upload-artifact@v4
         with:
           name: Togeda-macos
@@ -294,7 +273,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          sparse-checkout: native/old_app/site
+          sparse-checkout: native/site
       - uses: actions/download-artifact@v4
         with:
           name: Togeda-macos
@@ -328,7 +307,7 @@ jobs:
           curl -fsS "$SITE/Togeda-windows.zip" -o site/Togeda-windows.zip
           WIN_EXE="$(sed -E 's/.*"url":"[^"]*\/([^"\/]+)".*/\1/' site/windows.json)"
           curl -fsS "$SITE/$WIN_EXE" -o "site/$WIN_EXE"
-          sed "s/__VERSION__/$VERSION/" native/old_app/site/index.html > site/index.html
+          sed "s/__VERSION__/$VERSION/" native/site/index.html > site/index.html
           MAC_SIG="$(sign "site/Togeda-$VERSION.zip")"
           rm -f "$KEY" sig.bin
           cat > site/appcast.xml <<XML

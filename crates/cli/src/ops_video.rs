@@ -63,7 +63,7 @@ fn store(o: &mut Open, agent: &str, cur: Option<&Cur>, list: &CutList, name: Opt
             let id = o.ed.new_id();
             let v = serde_json::json!({ "id": id, "name": name, "size": size, "dur": r.dur, "w": r.w, "h": r.h, "tc": 0, "by": agent, "code": "cut" });
             o.ed.set_video_code(&id, &text);
-            if now.is_some() { o.ed.add_video_version(&v, Some(rate_t)); } else { o.ed.set_video(&v, Some(rate_t)); }
+            if now.is_some() { o.ed.add_video_version(&v, Some(rate_t)); } else { o.ed.set_video(Some(&v), Some(rate_t)); }
             if !r.cuts.is_empty() { o.ed.set_video_cuts(&id, &r.cuts); }
         }
     }

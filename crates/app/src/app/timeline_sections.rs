@@ -65,7 +65,7 @@ impl Timeline {
         if clicks >= 2 {
             match hit {
                 Some((id, _)) => self.rename_section(&id, window, cx),
-                None => self.add_section(crate::edit::snap(beat, crate::edit::grid_step(self.view.ppb)), window, cx),
+                None => self.add_section(crate::edit::snap(beat, self.grid_step()), window, cx),
             }
             return;
         }
@@ -80,7 +80,7 @@ impl Timeline {
         self.sec_drag = Some(SectionDrag { id, x0: x, beat0, at: beat0, moved: false });
     }
     pub(super) fn section_move(&mut self, x: f32, cx: &mut Context<Self>) {
-        let step = crate::edit::grid_step(self.view.ppb);
+        let step = self.grid_step();
         let Some(d) = self.sec_drag.as_mut() else { return };
         if !d.moved && (x - d.x0).abs() < 3.0 { return; }
         d.moved = true;
@@ -145,9 +145,13 @@ impl Timeline {
         self.write("Duplicate Section", cx, |ed| ed.copy_song_range(s * PPQ, e * PPQ, e * PPQ, m.as_ref()));
     }
     fn move_section(&mut self, id: &str, later: bool, cx: &mut Context<Self>) {
-        let Some((s, e)) = self.section_time(id, cx) else { return };
         let Some((starts, i)) = self.starts(id, cx) else { return };
         let Some(to) = sections::move_to(&starts, i, later, self.song_end(), super::BEATS_PER_BAR) else { return };
+        self.move_section_to(id, to, cx);
+    }
+    /// Section `id`'s time (every track's clips and automation) moved to beat `to`, one Undo step.
+    fn move_section_to(&mut self, id: &str, to: f64, cx: &mut Context<Self>) {
+        let Some((s, e)) = self.section_time(id, cx) else { return };
         let m = self.doc.as_ref().and_then(|d| d.read(cx).song.markers.iter().find(|m| m.id == id).cloned());
         let len = e - s;
         let key = id.to_string();
@@ -156,6 +160,24 @@ impl Timeline {
             let s1 = if s >= to { s + len } else { s };
             ed.delete_song_range(Some(&key), s1 * PPQ, (s1 + len) * PPQ);
         });
+    }
+    /// The Sections list's drag (web Browser `reorder`): section `id` dropped above or below section `onto` moves its
+    /// time there; with Option a copy goes there and the rest of the project moves later (Ardour's copy).
+    pub(crate) fn drop_section(&mut self, id: &str, onto: &str, after: bool, copy: bool, cx: &mut Context<Self>) {
+        let Some((starts, i)) = self.starts(id, cx) else { return };
+        let Some((_, j)) = self.starts(onto, cx) else { return };
+        let Some(to) = sections::drop_to(&starts, i, j, after, copy, self.song_end(), super::BEATS_PER_BAR) else { return };
+        let name = self.doc.as_ref().and_then(|d| d.read(cx).song.markers.iter().find(|m| m.id == id).map(|m| m.name.clone())).unwrap_or_default();
+        if !copy {
+            self.move_section_to(id, to, cx);
+            self.status(format!("Moved “{name}” with every track's clips and automation. Cmd+Z puts it back."));
+        } else {
+            let Some((s, e)) = self.section_time(id, cx) else { return };
+            let m = self.doc.as_ref().and_then(|d| d.read(cx).song.markers.iter().find(|m| m.id == id).cloned());
+            self.write("Copy Section", cx, |ed| ed.copy_song_range(s * PPQ, e * PPQ, to * PPQ, m.as_ref()));
+            self.status(format!("Copied “{name}” with every track's clips and automation; the rest of the project moved later. Cmd+Z takes it out."));
+        }
+        cx.notify();
     }
     fn delete_section_time(&mut self, id: &str, cx: &mut Context<Self>) {
         let Some((s, e)) = self.section_time(id, cx) else { return };

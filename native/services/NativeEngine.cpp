@@ -49,7 +49,8 @@ bool sameRender(const NativeEngine::Render& a, const NativeEngine::Render& b) {
 
 }  // namespace
 
-NativeEngine::NativeEngine(Locate locate, fs::path cacheDir) : locate_(std::move(locate)), cacheDir_(std::move(cacheDir)) {
+NativeEngine::NativeEngine(Locate locate, fs::path cacheDir, int rate)
+    : rate_(validRate(rate) ? rate : kDefaultRate), locate_(std::move(locate)), cacheDir_(std::move(cacheDir)) {
     player_.declick = true;
     player_.live = &liveControls_;
     links_ = std::make_unique<daw::BridgeLink[]>(daw::kBridgeLinks);  // zeroed: every link off
@@ -396,7 +397,7 @@ std::shared_ptr<NativeEngine::Decoded> NativeEngine::decode(const fs::path& file
     const int channels = int(std::max<uint32_t>(1, info.channels));
     // Long files play from disk, as in the page (stereo or mono; more channels stay in memory).
     if (!cacheDir_.empty() && channels <= 2 && info.rate > 0 &&
-        int64_t(daw::media::Resampler::outputFrames(info.frames, info.rate, uint32_t(kRate))) >= kDiskFrames) {
+        int64_t(daw::media::Resampler::outputFrames(info.frames, info.rate, uint32_t(rate_))) >= kDiskFrames) {
         auto d = decodeToDisk(*dec, hash, error);
         std::fclose(f);
         return d;
@@ -406,8 +407,8 @@ std::shared_ptr<NativeEngine::Decoded> NativeEngine::decode(const fs::path& file
     std::vector<float> buf(4096 * std::size_t(channels));
     for (size_t n; (n = dec->read(buf.data(), 4096)) > 0;) inter.insert(inter.end(), buf.begin(), buf.begin() + std::ptrdiff_t(n * std::size_t(channels)));
     std::fclose(f);
-    if (info.rate != uint32_t(kRate) && info.rate > 0) {  // the engine plays at 48 kHz, as the page's
-        daw::media::Resampler rs(info.rate, uint32_t(kRate), uint32_t(channels));
+    if (info.rate != uint32_t(rate_) && info.rate > 0) {  // the engine plays at the project's rate
+        daw::media::Resampler rs(info.rate, uint32_t(rate_), uint32_t(channels));
         std::vector<float> out;
         rs.process(inter.data(), inter.size() / std::size_t(channels), out);
         rs.flush(out);
@@ -444,7 +445,7 @@ std::shared_ptr<NativeEngine::Decoded> NativeEngine::render(const Render& r, std
     std::vector<float> inter(n * ch);
     for (std::size_t i = 0; i < n; ++i)
         for (std::size_t c = 0; c < ch; ++c) inter[i * ch + c] = from->planar[c * n + i];
-    const auto out = daw::media::renderClip(inter.data(), n, uint32_t(ch), uint32_t(kRate), r.map, r.settings);
+    const auto out = daw::media::renderClip(inter.data(), n, uint32_t(ch), uint32_t(rate_), r.map, r.settings);
     if (out.empty()) {
         error = "could not warp";
         return nullptr;
@@ -464,21 +465,23 @@ std::shared_ptr<NativeEngine::Decoded> NativeEngine::decodeToDisk(daw::media::De
     const uint32_t ch = std::max<uint32_t>(1, info.channels);
     std::error_code ec;
     fs::create_directories(cacheDir_, ec);
-    const fs::path cache = cacheDir_ / (hash + ".f32");
-    const uint64_t want = info.rate == uint32_t(kRate) ? info.frames : daw::media::Resampler::outputFrames(info.frames, info.rate, uint32_t(kRate));
+    // 48 kHz copies keep their old names (hash.f32); another rate's is hash@rate.f32.
+    const std::string stem = rate_ == kDefaultRate ? hash : hash + "@" + std::to_string(rate_);
+    const fs::path cache = cacheDir_ / (stem + ".f32");
+    const uint64_t want = info.rate == uint32_t(rate_) ? info.frames : daw::media::Resampler::outputFrames(info.frames, info.rate, uint32_t(rate_));
     int64_t frames = 0;
     if (fs::is_regular_file(cache, ec) && fs::file_size(cache, ec) == want * ch * sizeof(float)) {
         frames = int64_t(want);
         fs::last_write_time(cache, fs::file_time_type::clock::now(), ec);  // used now: the last to go
     } else {
-        const fs::path tmp = cacheDir_ / (hash + ".f32.part");
+        const fs::path tmp = cacheDir_ / (stem + ".f32.part");
         std::FILE* out = openFile(tmp, "wb");
         if (!out) {
             error = "can't write the cache";
             return nullptr;
         }
         std::unique_ptr<daw::media::Resampler> rs;
-        if (info.rate != uint32_t(kRate)) rs = std::make_unique<daw::media::Resampler>(info.rate, uint32_t(kRate), ch);
+        if (info.rate != uint32_t(rate_)) rs = std::make_unique<daw::media::Resampler>(info.rate, uint32_t(rate_), ch);
         std::vector<float> buf(4096 * std::size_t(ch)), res;
         bool ok = true;
         const auto put = [&](const float* p, std::size_t n) {
@@ -1179,7 +1182,7 @@ void NativeEngine::render(float* l, float* r, int frames, uint64_t host) DAW_NON
     // past it they play silence for the block rather than make the whole output late.
     int64_t liveDeadline = 0;
     {
-        const auto half = std::chrono::nanoseconds(int64_t(5e8 * double(std::max(frames, B)) / kRate));
+        const auto half = std::chrono::nanoseconds(int64_t(5e8 * double(std::max(frames, B)) / rate_));
         DAW_RT_TRUSTED_BEGIN  // reads the clock: no lock, no allocation
         liveDeadline = std::chrono::duration_cast<std::chrono::nanoseconds>((std::chrono::steady_clock::now() + half).time_since_epoch()).count();
         DAW_RT_TRUSTED_END
@@ -1419,10 +1422,76 @@ void NativeEngine::render(float* l, float* r, int frames, uint64_t host) DAW_NON
             heard->store(host ? host : 1, std::memory_order_release);
         }
     for (int i = 0; i < frames && clickAt_ < kClickFrames; ++i, ++clickAt_) {
-        const float v = 0.5f * (1.0f - float(clickAt_) / kClickFrames) * std::sin(6.2831853f * 1000.0f * float(clickAt_) / float(kRate));
+        const float v = 0.5f * (1.0f - float(clickAt_) / kClickFrames) * std::sin(6.2831853f * 1000.0f * float(clickAt_) / float(rate_));
         l[i] += v;
         r[i] += v;
     }
+    // The browser's preview, after everything Main measures.
+    if (const Preview* want = previewWant_.load(std::memory_order_acquire); want != previewCur_) {
+        previewCur_ = want;
+        previewAt_ = want ? -want->delay : 0;
+    }
+    if (const Preview* p = previewCur_) {
+        const int64_t n = int64_t(p->l.size());
+        for (int i = 0; i < frames && previewAt_ < n; ++i, ++previewAt_) {
+            if (previewAt_ < 0) continue;
+            l[i] += kPreviewGain * p->l[std::size_t(previewAt_)];
+            r[i] += kPreviewGain * p->r[std::size_t(previewAt_)];
+        }
+        previewAtOut_.store(previewAt_, std::memory_order_relaxed);
+        previewAck_.store(p->gen, std::memory_order_release);
+    }
+}
+
+void NativeEngine::preview(std::shared_ptr<Preview> p) {
+    if (!p) p = std::make_shared<Preview>();  // stopping is an empty preview, so it has a generation too
+    p->gen = ++previewGen_;
+    previewKeep_.push_back(p);
+    previewWant_.store(p.get(), std::memory_order_release);
+    const uint64_t ack = previewAck_.load(std::memory_order_acquire);
+    std::erase_if(previewKeep_, [&](const std::shared_ptr<Preview>& k) { return k->gen < ack; });
+}
+
+std::shared_ptr<NativeEngine::Preview> NativeEngine::decodePreview(const fs::path& file, int rate, std::string& error) {
+    if (!validRate(rate)) rate = kDefaultRate;
+    const int64_t kPreviewFrames = kPreviewSeconds * rate;
+    std::FILE* f = openFile(file, "rb");
+    if (!f) {
+        error = "can't open";
+        return nullptr;
+    }
+    FileReader reader(f);
+    auto dec = daw::media::Decoder::open(reader, error);
+    if (!dec) {
+        std::fclose(f);
+        return nullptr;
+    }
+    const auto info = dec->info();
+    const int channels = int(std::max<uint32_t>(1, info.channels));
+    const int64_t most = info.rate > 0 ? kPreviewSeconds * int64_t(info.rate) : kPreviewFrames;
+    std::vector<float> inter;
+    inter.reserve(std::size_t(std::min<int64_t>(int64_t(info.frames), most)) * std::size_t(channels));
+    std::vector<float> buf(4096 * std::size_t(channels));
+    int64_t got = 0;
+    for (size_t n; got < most && (n = dec->read(buf.data(), 4096)) > 0; got += int64_t(n))
+        inter.insert(inter.end(), buf.begin(), buf.begin() + std::ptrdiff_t(n * std::size_t(channels)));
+    std::fclose(f);
+    if (info.rate != uint32_t(rate) && info.rate > 0) {
+        daw::media::Resampler rs(info.rate, uint32_t(rate), uint32_t(channels));
+        std::vector<float> out;
+        rs.process(inter.data(), inter.size() / std::size_t(channels), out);
+        rs.flush(out);
+        inter.swap(out);
+    }
+    auto p = std::make_shared<Preview>();
+    const std::size_t frames = std::min<std::size_t>(inter.size() / std::size_t(channels), std::size_t(kPreviewFrames));
+    p->l.resize(frames);
+    p->r.resize(frames);
+    for (std::size_t i = 0; i < frames; ++i) {
+        p->l[i] = inter[i * std::size_t(channels)];
+        p->r[i] = inter[i * std::size_t(channels) + std::size_t(channels > 1 ? 1 : 0)];
+    }
+    return p;
 }
 
 // ---------- Recording ----------

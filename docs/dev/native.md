@@ -9,7 +9,7 @@ layer does what only AppKit can. The browser page (`web/`) is for listening and 
 
 - the **editor**: the GPUI app in `crates/app` (windows, timeline, panels, project model through `crates/project`),
 - the **engine**: `libtogeda_engine.dylib`, the C++ in `native/` built with `-DDAW_BRIDGE_EMBED=ON` by
-  `crates/engine/build.rs`. It plays the project, hosts plug-ins, stores media and uploads, as the old app did,
+  `crates/engine/build.rs`. It plays the project, hosts plug-ins, stores media and uploads (the old web-view app, deleted 2026-12-01, did the same),
 - the **Swift shell**: `crates/macshell`, for the Quit question, recent projects, login launch, links, files and updates.
 
 The app's `native` feature (`crates/app/Cargo.toml`) turns on the engine and the shell (`crates/app/src/app/native.rs`).
@@ -65,7 +65,7 @@ Today the direct calls only start, feed and stop it. `native/include/togeda_engi
 `togeda_engine_run_helper`, `_start`, `_port`, `_offer_file`, `_uploads_pending`, `_set_plugin_keys` and `_stop`.
 Everything else goes over the loopback WebSocket on
 `127.0.0.1:47800`. The editor finds it through `<data>/app-link.json` (`{port, origin, id, token}`, mode 0600) and
-opens it with an HMAC hello: the same pairing the old window used (`crates/applink/README.md`). Direct calls for the
+opens it with an HMAC hello: the pairing the old window used (`crates/applink/README.md`). Direct calls for the
 hot paths are planned, not built.
 
 ## The Swift boundary
@@ -141,7 +141,37 @@ timeline view's clips carry their fades in beats (`project::Clip::fades`); `draw
 puts the handles on the waveform's top corners for the selected clips and the one under the pointer; a handle is a
 hit zone (`Zone::FadeIn`/`FadeOut`) and its drag is `Plan::Fade`. D and G, Delete Fades and Clip Gain ±1 dB are
 commands (`commands.rs`), also in the clip menu's Fades and Clip Gain submenus. Not yet: the curve's diamond (bending
-a fade), crossfades between clips (F), the Fades… sheet.
+a fade), the Fades… sheet.
+
+The clip verbs of Pro Tools' Edit and Clip menus are `editor_core::clipverbs` (plans: Crossfade F and Remove Crossfade,
+Trim Clip ▸ to Selection / Start and End to the insert line / End to Next / Start to Previous, Normalize's gains,
+Reverse's mirrored place) with `timeline_verbs.rs` writing each as one named Undo step; Heal and Reverse's file switch
+are `project::edit::verbs`. Repeat…, Normalize… and Rename Clip… ask one value in a small floating panel (`Ask`);
+Normalize reads the file's levels and Reverse its samples through the app (`live.levels`, `live.pcm`, then `import`).
+Lock Clip is Pro Tools' Time Lock: `clipverbs::movable` keeps locked clips out of a move, nudge or trim (an
+Option-copy still works) and the status line says so; a locked or muted clip's name bar reads "Locked · Muted · Name".
+The menu bar follows the project (`commands::MenuState`, set by `Timeline::sync_menus`): Undo and Redo carry the step's
+name, Mute Clip, Lock Clip, Protect Track and the Timebase pair carry check marks, Make Inactive flips to Make Active,
+and Clip Color and Track Color are submenus of the twelve names. Not built: Close Gaps (Leo removed Remove Gaps and
+Quantize Clip Starts; Close Gaps stays with the other Time ▸ items), Spot, Trim by dragging past the window edge.
+
+Warping by the audio's own tempo is `crates/editor_core/src/warp_plan.rs` (web tempo.ts and main.tsx `warpLoop`,
+`autoWarp`, `autoWarpSong`): a tempo from the file's name, its ACID chunk or a loop's length (a found tempo is whole;
+8 bars at 87.5 warp at 88 with a marker at each end), and Auto-Warp's marker on every bar from the app's beats
+(`Live::beats`, Analyze.cpp findBeats, octave-settled toward the project's tempo). `app/timeline_warp.rs` reads the
+audio or beats and writes each plan as one Undo step: loops up to 30 s warp right after an import or a drop from
+Project Audio (their own "Warp" step), Clip View's Warp on a clip with no tempo yet guesses (a song: Auto-Warp), and
+Auto-Warp is in Clip View's Beats row and the waveform's menu. Clip View shows Speed, Transpose (not in Re-Pitch),
+Formants (Complex) and the markers with Remove All while warped; the render job carries transpose and formants to the
+engine (`snapshot::warp`). The waveform zooms (Cmd or Option+scroll, a drag on the bar numbers, double-click for the
+whole clip), scrolls, and a drag across it selects time on the clip (`warp_view::View`, `zoom_at`, `ruler_drag`).
+A Project Audio file drags from the browser onto a track at the drop's grid line (`browser::FileDrag`,
+`Timeline::drop_project_file`, a 1 px accent drop mark). A Place's file (listed folder by folder through the engine's
+`list` and read with `read`) and a My Library file (`GET /v1/library`, downloaded from the project it came in and checked
+by its SHA-256) drag and add the same way once fetched (`Timeline::fetch_then_import`). A click on a file of Project
+Audio, a Place or My Library previews it to this person only: `nativePreview` decodes it in the engine, which adds it
+after Main at about -3 dB on the next beat while playing (`NativeEngine::preview`); the panel's foot is the preview bar
+with Preview on Click (`editor_core::browse`).
 
 ## Loop Playback
 
@@ -163,6 +193,8 @@ double-click renames it in place (or adds one on an empty spot, named in turn, u
 1 to 9, and the ruler's right-click menu adds Play from, Loop, Rename, Section Color, Lock to Time, Duplicate, Move
 Earlier/Later, Delete Section Marker and Delete Section and Its Time (`project::edit` `copy_song_range`,
 `delete_song_range`). Clip, Track and Section Color are a row of color squares in the menu itself, no names (`MenuItem::colors`; on a Mac a view in the NSMenu, `Popup.swift` ColorRow).
+The browser's Sections list drags a section above or below another to move its time there, Option-drag copies it
+(`sections::drop_to`, `Timeline::drop_section`; a 1 px accent line marks the drop).
 
 ## Overview
 
@@ -265,8 +297,10 @@ lanes or automation rows needs no song). Everything that was uniform asks `track
 hit tests (`edit::hit`, `Geo::range`), the launcher's strips, scrolling and pins. Rows past the last still count in the
 default `track_h`. A click selects the track (the device chain follows it), the square turns a plug-in on or off
 (`set_fx_bypass`, one Undo step). Only a name wider than the line (about 35 letters) is cut with "…" (the web wraps it;
-a native measure for the height is not built). Not yet: each insert's latency in ms, drag to reorder, the insert menu,
-the "+" line that adds one.
+a native measure for the height is not built). Not yet: each insert's latency in ms, drag to reorder, the insert menu.
+The "+" line and an insert's Swap… open the device chain's picker as a pop-up under that line, 240 by 260 px, as the
+web's Inserts.tsx Popover (`DocEvent::PickPlugin { at }` from `Timeline::pick_plugin`, drawn by `devices::PluginPop`
+over the window whether Track View shows or not); Track View's own Add Plug-in keeps it in the chain.
 
 Main's header takes the same inserts (Main's own chain, `song.main`, the same lines, bypass square and height) and a
 level meter at its right edge: the engine's output level (`Mix::meters` under `MAIN_ID`, the Session View strip's source;
@@ -286,16 +320,111 @@ tracks have no meter in the timeline header). Main's automation lanes are built 
   with **Choose Files…**); **Include history** puts the project itself online with its named versions. The api
   makes the project, the docs go up through the relay (`crates/sync` `RelayClient`), each audio file is claimed
   (`blobs/check`), sent to the media edge (`sync::Edge`) and completed. A clean copy is noted in the app's state
-  (`togeda.sharedCopies`), so Share opens its people and link from then on.
+  (`togeda.sharedCopies`), so Share opens its people and link from then on. Then the window moves to the copy, as
+  the web does (`crates/editor_core/src/share_copy.rs`, web `shareCopy.ts`): `put_online` hands back the copy's docs
+  (`Online::copy`); `place` writes them as a project beside the original (a folder with the project's folder name,
+  its `.togeda` with the online id, the comments and the audio it plays, made aside and moved in last) and renames
+  the original's folder and file to "<Name> (before sharing)" (the open document follows; a failed step puts back
+  what it moved). The app's projects list (`togeda.localProjects`) then names the original that way with
+  `sharedAs` set and doesn't list the copy. The shell opens the copy like an alternative (`moved_to_copy`) and says
+  "The project is online. This window now has the online copy; “<Name> (before sharing)” stays on this Mac." Without
+  the app shell it says where the copy is.
 - **Online**: Invite by email (Can edit, Can comment) with the project's address and **Copy Link**, the people in
   it, and the project link's mode and address.
+- **Stop Sharing…** (the owner of the online project; the button here, File › Stop Sharing…, `editor_core::stop_sharing`,
+  web `stopSharing.ts`): a confirm with the online copy moved to Trash or deleted now. Then, before anything closes,
+  what this Mac lacks comes down: audio originals the project plays or lists (token from `blobs/tokens`, the media
+  edge, checked against their hash) into Audio Files, voice notes into the project's `Voice Notes`, plug-in settings
+  (`fx-states/<hash>`) into the project file, and each named version as a version saved here (its snapshot's version
+  vector). The run asks the window for what it uses now and repeats until nothing new came in, saves the file once
+  to prove it takes writes, calls `POST /v1/projects/{id}/stop-sharing {delete}`, and only then gives the open
+  project a new id in the same file and folder (history, comments and versions stay; the window keeps playing it,
+  and leaves its relay rooms). A failure before the server answers leaves the online project as it was and the
+  sheet's line says what failed; files that can't come down are named and **Stop Sharing Anyway** goes on without
+  them. The app's projects list names the project again (`with_local`). Not done: the app's own id-to-folder index
+  (song-folders.json) isn't told about the new id, and it isn't offered from the "(before sharing)" project, whose
+  online copy isn't open here.
+  The new file is prepared before the close (named versions' snapshots are imported into the project's history so every
+  kept version vector is held, settings and versions saved, the file proven writable by a real save); after the close
+  only the new id is written, with a last look for files a collaborator added meanwhile. A close request with no clear
+  answer is checked against the server (404/410: closed) and else reported as unknown, never as unchanged.
 
 The services are the one environment's; `TOGEDA_API_URL`, `TOGEDA_RELAY_URL`, `TOGEDA_MEDIA_URL`,
 `TOGEDA_WEB_ORIGIN`, `TOGEDA_SUPABASE_URL` and `TOGEDA_SUPABASE_KEY` name a local stack, and `TOGEDA_DEV_USER` is
 its sign-in (no browser). Tests use a local fake api and edge and `sync::fake::FakeRelay`, never a real service.
-Not here yet: the editor doesn't keep an online project in step with the relay after it went up, the clean copy
-isn't a second project on this computer, voice notes and plug-in settings don't go up, and uploads run in the editor
-(not the app's upload queue). Review, role changes, Remove, Make New Link and Stop Sharing are the web's still.
+Working together (`crates/app/src/collab.rs`): once the app is connected, a window whose project is online under its
+own id (it went up with its history, or opened as an online project) and that the signed-in person can open joins its
+two rooms, the project's and the comments' (`share::rooms`), on the app connection's runtime. Edits flow both ways
+(a remote one re-reads the song, tells every panel and saves the file), edits from earlier sessions of the window on
+this Mac go up as the person's (`share::own_peers`, web adoptPeers), the status line says "Saved", "Saving 2
+changes…" or "Offline" with who else is here, and Put Online and Share asks the window to check again
+(`collab::recheck`). Others' playheads, pointers, selections and drags, and Follow: "Presence and Follow" below.
+Not here yet: voice notes and plug-in settings don't go up, and uploads run in the editor
+(not the app's upload queue). Role changes, Remove and Make New Link are the web's still.
+
+### Send for Review
+
+**File › Send for Review…** (`crates/app/src/panels/review.rs`; the work is `crates/editor_core/src/review.rs`, web
+`ShareDialog.tsx` ReviewTab, `main.tsx` `sendReviewIn`/`makeMix`, `localProjects.ts` `reviewOnly`): a review's name
+(default "<project> v<n>", which sends no label: the api names it "Review v<n>"), email addresses and a link for
+anyone, an optional cover (the middle square of a JPEG or PNG, sent as a PNG under 1 MB), how long the links work, Send.
+Signed out it signs in as Share does. The app renders the mix (`mix_render::render_in_app`, the export Export uses:
+32-bit float WAV plus Apple's AAC copy, plug-ins printed); this side reads the WAV for the waveform levels and the
+sync piece, hashes the AAC file, claims it as a `video` file of the project, uploads it, waits until the api says
+ready, and `POST /v1/projects/{id}/reviews` with the section names and tempo as `info`. A project only on this Mac first
+gets its review-only entry (`POST /v1/projects {only: "reviews"}`, its own id) and sends nothing else; an online project
+reviews itself (the api saves its named version with the mix). The sheet ends with each person's link and Copy Link;
+the project saves a "Review <name>" version, and the exported files are deleted. Cancel is accepted only until the review's request goes out (`review::Gate`; the sheet then shows no Cancel), and a request that got no answer says the review may exist. A sheet still sending when another opens is kept (`review_behind`) and comes back from File › Send for Review… Not yet: the picture's copy, the
+review's preview card, More People on a review already sent, the
+number in the default name for an online project (counted from this Mac's "Review" versions), and the `reviews` note
+that carries a renamed project's name to its links.
+
+Reviewers' comments come back into the Chat (web `collab.ts` `reviewThreads`/`loadReviews`/`reviewReply`;
+`editor_core::reviewback`, `panels/review_back.rs`). The Chat reads `GET /v1/projects/{id}/reviews` (`Api::reviews`) when
+it opens and every 30 seconds while it is open, for an online project (or the online copy it was shared as) and for a
+project only on this Mac (its review-only entry, under its own id); signed out, offline or with no review sent it stays
+as it was. Each reviewer comment is a thread with the id `rv:<comment>`, the reviewer's name as its author, the time
+(seconds into the mix, read through the tempo map; `until` makes a range, none is the whole project), "Review v<n>" in
+its place line and the team's answers as replies; a comment marked done shows Resolved, internal notes stay out, and a
+picture `spot` shows as "Spot on the picture". A click on one shows its time on the timeline. While a reviewer's
+comment is the newest message the box offers "Answer <name>" (`POST /v1/projects/{id}/reviews/{review}/comments`). Not
+here: Resolve on a reviewer's comment, pins on the timeline for them, voice notes, albums.
+
+### Version mixes and Download Originals
+
+`crates/app/src/online.rs` runs beside the rooms once the app is connected (the logic is `editor_core::version_mix` and
+`originals`):
+
+- **A mix with every named version** (B4, web `versionMix`): Save Version… in an online project this person edits
+  sends the version to the server (a new UUID, its time and version vector; "not here yet" is tried again for 30 s),
+  then the app makes the mix as Send for Review's (`mix_render`), it is uploaded and kept on the version (`PUT
+  …/versions/{v}/mix`); the Versions tab says how far it is. Put Online saves a "Put Online" version in the project
+  that went up (the clean copy's window once it sees it online). Versions with a mix (matched with the server's by
+  name and time) have **Listen**: the mix comes into the app's data folder (`Mixes/<hash>.m4a`), into the app, and
+  plays to this person as a one-track project in Preview's place (the banner has Back only).
+- **Download Originals** (web `askAbove`, OriginalsBar.tsx): the audio the project plays that the app doesn't have is
+  weighed by `/v1/blobs/status`; up to 2 GB comes down by itself into Audio Files (checked against its hash), more
+  waits for the bar's **Download Originals** (kept per project in the app's state `togeda.originalsOk`) or **Not
+  Now** (this visit). Each file goes into the app as it lands and plays at once. Files the server has no ready copy of
+  wait for the next look.
+- `TOGEDA_FAKE_ONLINE=1` fills both with made-up state (2.4 GB held, the newest
+  named version with a mix) for screen checks with no app or services. Untested on a Mac: decoding the AAC mix for Listen (Apple's decoder), and the downloads
+  against the real media edge.
+
+## Presence and Follow
+
+`editor_core::presence` holds the rules; `collab.rs` runs them and `timeline_people.rs` shows them. The window sends the
+web's own presence fields (`area`, `play`, `view`, `sel`, `cursor` [tick, row key], `drag` {target, value: span},
+`slot`; `user` and `colorIdx` come from the join), in ticks, plus `range`, `track` and `drag.end` that old pages ignore.
+`play` goes about every 200 ms while playing and `null` at once on stop, `view` once it has stood 200 ms, the rest on
+change (asked every 40 ms); the relay client throttles again to 30 frames a second and sends nothing while alone. On the
+lanes each other person in the arrangement shows in their color: a pointer arrow with their name, a ring and name tag
+on the clips they selected (none on a clip I selected too), their selected time faint, a frame where a clip they drag
+would land; in Session View a ring and name on the slot they focused or the clip they selected. `Shooter::people` hands
+a fake peer to a shot. Others show as avatars in their palette color in the toolbar (menu: Follow
+or Stop Following, Go to Playhead) and as thin lines in their color on the lanes while they play. Follow moves the
+playhead with their play, stops and jumps and shows their view while they are stopped; the person's own Space or Stop, a
+scroll or zoom of the view, or the other person leaving ends it. The tests use `crates/sync`'s fake relay.
 
 ## Design tokens
 
@@ -316,6 +445,84 @@ projects, golden dumps, edit, merge and undo results; [crates/fixtures/README.md
 CI runs the `editor` job when `crates/**`, `tooling/**`, `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml` or
 `design/tokens.json` change. It tests every default member but the app, and the app's library on a Mac only (GPUI
 needs system libraries on Linux).
+
+## Shots with no screen
+
+`shots` draws the editor offscreen through GPUI's headless app and the platform's own renderer (Metal on a Mac, wgpu
+on Linux; in a container with no GPU, software Vulkan from `mesa-vulkan-drivers`) and saves PNGs at 2x. No window, no
+Screen Recording permission, no screen grab, so it runs on the Mac runner and in the cloud: about 9 ms a 2880x1800
+shot on an M5 Max, 51 ms with software drawing. Use it for the guide's and pages' screenshots, for tests that look at
+pixels, and for agents that need to see a state:
+
+```sh
+cargo build --release -p gpui-timeline --bin shots --features shots
+target/release/shots "<project>.togeda" --size 1440x900 --out shots \
+  shot:start click:640,175 shot:clip do:ToggleSessionView shot:session key:tab right:640,175 shot:menu
+```
+
+Steps run in order: `key:cmd-e` (GPUI keystrokes), `do:<Command>` (a name from `commands.rs`), `click:x,y`,
+`right:x,y`, `shift:x,y` / `cmd:x,y` / `alt:x,y` (a click with that key held), `dbl:x,y`, `move:x,y` (points),
+`drag:x1,y1,x2,y2` (released) and `hold:x1,y1,x2,y2` (still held), `type:text` (keystrokes), `wait:ms` (the app's
+clock), `settle:ms` (real time, for work off the window's thread), `update:ready` (the update bar shows), `shot:name`; `--bench N` times N more shots. Tests use
+`app::Shooter` (src/app/shots.rs) the same way. The editor runs with no Togeda app connected and draws GPUI's own menus,
+not the Mac's NSMenus.
+
+### Checks without pixels
+
+Most checks don't need a picture (Leo 2026-12-02, after LoopUI's agent CLI). `state` prints what the window shows as
+words (`Shell::glance` in shell.rs): `view`, `sheet`, `menu`, `audio_menu`, `plugin_picker`, `detail`, `side`,
+`browser`, `playing`, `playhead`, `zoom`, `info` (the info bar's words), `tracks`, `clips`, `selected_track`,
+`selected_clips`, `selected_clip_names`, `range`, `insert`, `last_step`. `frame` draws one frame the way the app does
+(views that didn't change are replayed) and keeps its cost: `frame.ms`, `frame.quads`, `frame.paths`, `frame.glyphs`,
+`frame.images`, `frame.shadows`. `expect:` checks one of them: `=` equal, `~` contains, `<` and `>` numbers. A failed
+expect stops with the step and what the window showed. Something new a step can change goes into `glance`.
+
+Saved scripts run with `shots --test a.test [b.test …]`: one step a line, `#` comments, `open:` (a project, found from
+the script's folder first) and `size:` lines first, shots in `<script>.shots/`; a line per script and exit 1 when one
+failed:
+
+```text
+# Select All selects every clip, and a frame stays cheap.
+open: Viewer Demo
+size: 1440x900
+do:SelectAll
+expect:selected_clips=7
+expect:detail=piano roll
+frame
+expect:frame.quads<4000
+```
+
+## Guide pictures
+
+`guide-shots` retakes the user guide's pictures (docs/guide/images) from the native editor with the Shooter, offscreen:
+
+```sh
+cargo build --release -p gpui-timeline --bin guide-shots --features shots
+target/release/guide-shots                    # all, into docs/guide/images
+target/release/guide-shots --only comments,mixer --out /tmp/shots   # some, elsewhere
+target/release/guide-shots --list             # names and what each shows
+```
+
+It builds the Night Drive demo (the Demo Song builder's stems, its inserts, peaks made from the stems) in a temp
+folder, and for each picture copies it, runs the picture's setup (comments, notes, versions, a tempo map, MIDI
+tracks…) as Anna or Ben through `EditDoc`, opens the 1440x860 window, runs its steps and crops the 2x image to the
+size of the picture already in `--out` (`--full` keeps the whole window). Each picture gets a fresh HOME, so per-person
+settings don't leak between them. The list is in src/app/guide_shots.rs: a new picture is one `shot(...)` line there.
+Pictures that need the Togeda app (sharing, plug-in hosting, the Audio menu, picture files) or a browser (listen and
+review pages) stay as the old tools made them.
+
+## Flows against the old app
+
+User-flow tests show the native editor gives the old app's results before the old app is deleted. `node
+crates/project/parity/flows.mjs` (needs `pnpm install`, `cargo build --release -p togeda-project --bins -p togeda-cli -p
+togeda-editor-core --examples`, and for sound `TOGEDA_RENDER=<togeda-render>`, `TOGEDA_HOST=<daw-bridge-headless>`) makes a
+project with the Node CLI and real audio, copies it, runs each flow's steps on both copies (old: the Node CLI or the page's
+model through apply-ts.mjs, bounced with its own snapshot; new: the Rust CLI, `EditDoc` gestures, record, clean copy,
+Share's plan, and the snapshot and export the app hands the engine, all in `crates/editor_core/examples/flow_tool.rs`),
+then compares the project (ids masked) and the rendered mix and every stem WAV (bit-identical or a null of -100 dB).
+Flows: open, mix, edit, fades, warp, automation, tempo, gestures, record, share, plugins. `cargo test -p
+togeda-editor-core --test flows` holds the Node-free part (fades and warp renders reach the snapshot as the old app's do). The manual workflow `.github/workflows/gpui-flows.yml` runs all of it on the Mac Studio (plus Apple's AUDelay and
+AULowpass, the headless engine playing the Rust snapshot, and GPUI's view tests) and uploads a short report.
 
 ## Measuring
 
@@ -348,6 +555,20 @@ Three benches print one line per measure, so a change is timed before and after 
 `deny.toml` allows permissive licenses only and bans Zed's GPL crates (`ui`, `theme`, `settings`, `editor`, `rope`,
 `text`, ...) coming from the zed repository. Our own crates are `LicenseRef-Proprietary` with `publish = false`.
 
+## Toolbar, grid and navigation
+
+The toolbar is the web's (Leo 2026-10-28): name, **Snap** (lit grey) with the grid pop-up (Auto, Bar, 1/2 to 1/32 and their
+triplets) and **Nudge** (Grid, 1/16, 1/32, 1/64, 1, 10, 100 ms) on the left; Play, Stop, Record (1 px line icons,
+`kit/icon.rs`), Loop with its Start and Length, the typed Position, BPM and Signature in the middle; Comments, History,
+Share, Export as icons on the right (Import joins when File › Import has a command). Each display types in place on a
+click (Option+G for the position). Whole items drop off as the window narrows (`editor_core::toolbar`).
+Snap and the grid drive every edit that snaps (`Timeline::grid_step`: moves, trims, range, loop, sections); Shift still
+drags free; Snap off snaps to a tick. `Auto` is the zoom's grid (what the editor had before). The automation lanes' and
+the clip view's own snapping still follow the zoom. Keys: Option+1/2 narrower/wider grid, Option+3 triplets, Option+4
+Snap; `=` `-` zoom (round the playhead), Z / X / W (Zoom to Selection, Back, Fit Project), Cmd+Shift+F Follow Playback,
+`,` `.` one bar back or forward, Option+Return Go to End, Option+[ Play Selection. `editor_core::grid` and `nav` hold
+the logic. The View menu has Show Clip Launcher (no toolbar button).
+
 ## What is still web or Node
 
 - The parity generators in `crates/*/parity` (Node): they run the page's own code and write the frozen answers in
@@ -356,3 +577,30 @@ Three benches print one line per measure, so a change is timed before and after 
   Node one until the Rust one catches up (`crates/cli/README.md` lists what works).
 - The browser's listen and review pages in `web/`.
 - The engine in `native/` stays C++ and Objective-C++ (plug-in hosting, media, exports, uploads).
+
+## Export extras: Session info.txt and quick copies
+
+Stems exports write `Session info.txt` into their folder in Bounced Files (`editor_core::session_info`, the web's
+`sessionInfo`: project, shared Notes, format, reference mix loudness, tracks with fader, pan and peak, routing, plug-ins,
+sends, sections, tempo changes, open comments, warnings) through the app's `exportNote` message (`Live::export_note`).
+Files that played from quick copies are named in Warnings. Export, Commit Track, Render with Plug-in and Consolidate
+ask the api (`/v1/blobs/status`, `editor_core::quick`) which of the files they print are still quick copies (online
+projects only); if any, `panels/quickwait.rs` asks When Ready (waits, polling every 3 s) or With Quick Copies
+(`shell/originals.rs`; Timeline jobs ask the window through `OriginalsAsk`). Export Video › To Share is not built: the
+engine and the app link have no picture export call yet. When Ready only waits; it does not download originals.
+
+## Export Video › To Share
+
+The Export sheet's Video is To Share (web ExportDialog, nativeExport.ts): a smaller .mp4 of the project's picture with
+the mix as its sound, for a director or client. `editor_core::to_share` decides everything that draws nothing: the
+picture (meta `video`, `videoRate`, `videoAt`; a linked video file, not an animated page or cut list), its frames for
+the range (Whole Project or Selection, whole frames only), the size (1080 or 720 lines, never more than the file) and
+bit rate, the file name ("Project - bars 5-13 - Picture.mp4") and the `video` object of `exportRun` (burn-in: the
+first frame's timecode, bottom, medium, as the native picture draws it). `mix_render::render_share_in_app` asks the app
+for the picture first (`songPicture`, `Live::song_picture`: the file in the project folder's Picture, offered as a
+token), then runs the same export with `to_share::body` (the mix of the picture's stretch, no tail, 48 kHz float, one
+pass). The app writes the .mp4 into Bounced Files with AVFoundation (`native/services/ShareVideo.mm`, already wired
+into the app by `EngineMac.mm`); `exportDone` carries `video {name, token}` and the status sheet's Show in Finder
+reveals it. The sheet offers it only when the app lists `exportVideo` (`Live::can_share_video`, the Mac); elsewhere it
+says To Share is made in the Togeda app on a Mac. Not here yet: For the Editor, a cut list as the picture, and the
+per-person timecode overlay's place and size (the native picture has none, so the burn-in is bottom and medium).

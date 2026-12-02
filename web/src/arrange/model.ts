@@ -2266,9 +2266,16 @@ export class Model {
     }
     const keys = body.slots.map(() => newId());
     let joins: string | null = null;
+    const laneMoves = new Map<string, string>();
     if (replace) {
       const rackId = replace.startsWith("rack:") ? replace.slice(5) : null;
       const old = fx.filter((s) => (rackId ? s.rack === rackId : s.key === replace));
+      // Automation lanes follow a plug-in to its replacement: the first unused plug-in of the preset that is the same one.
+      const taken = new Set<number>();
+      for (const o of old) {
+        const i = body.slots.findIndex((p, j) => !taken.has(j) && p.plugin === o.plugin);
+        if (i >= 0) { taken.add(i); laneMoves.set(o.key, keys[i]); }
+      }
       if (!rackId && old[0]?.rack && !body.rack) {
         // the same place in its rack, and the macros that turned it
         joins = old[0].rack;
@@ -2317,8 +2324,34 @@ export class Model {
       });
       if (stored) r.set("preset", stored as never);
     }
+    this.moveFxLanes(trackId, data, laneMoves);
     this.doc.commit();
     return body.rack ? `rack:${rackId}` : keys[0];
+  }
+  /** Points automation lanes of plug-in slots at their replacements (`fx:<old>:<param>` → `fx:<new>:<param>`): the lane's key on the track, its points and its written ranges. Part of the caller's commit. */
+  private moveFxLanes(trackId: string, data: LoroMap, moves: Map<string, string>) {
+    if (!moves.size) return;
+    const swap = (target: string) => {
+      const m = /^fx:([^:]*):(.*)$/s.exec(target);
+      const to = m && moves.get(m[1]);
+      return to ? `fx:${to}:${m[2]}` : null;
+    };
+    for (const k of data.keys()) {
+      const nt = k.startsWith("auto:") ? swap(k.slice(5)) : null;
+      if (!nt) continue;
+      data.set(`auto:${nt}`, data.get(k) as never);
+      data.delete(k);
+    }
+    const prefix = `${trackId}/`;
+    for (const root of ["autoPts", "autoWr"]) {
+      const map = this.doc.getMap(root);
+      for (const id of map.keys()) {
+        const v = map.get(id);
+        if (!Array.isArray(v) || typeof v[0] !== "string" || !v[0].startsWith(prefix)) continue;
+        const nt = swap(v[0].slice(prefix.length));
+        if (nt) map.set(id, [`${prefix}${nt}`, ...v.slice(1)] as never);
+      }
+    }
   }
   /** Which preset a rack (`rack:<id>`) or slot is now (after Save or Save As), or none. */
   setPresetRef(trackId: string, unit: string, ref: PresetRef | null) {

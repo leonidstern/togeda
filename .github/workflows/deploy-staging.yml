@@ -21,7 +21,7 @@ env:
   # The media edge worker on the account's workers.dev subdomain.
   MEDIA_URL: ${{ vars.STAGING_MEDIA_URL || 'https://daw-staging-media.stern-54b.workers.dev' }}
   # Staging also serves the local dev server (pnpm dev:staging in web/).
-  # http://127.0.0.1:47801 is the Togeda window in Togeda Bridge (native/old_app/core/AppServer.h).
+  # http://127.0.0.1:47801 is the origin of the Togeda app's editor (installed old copies of the web window use it too).
   ORIGINS: ${{ vars.STAGING_WEB_ORIGIN || 'https://browser-daw-staging.pages.dev' }},http://localhost:5173,http://127.0.0.1:47801
 
 jobs:

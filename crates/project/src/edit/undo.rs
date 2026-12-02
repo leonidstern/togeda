@@ -107,6 +107,9 @@ pub struct Undo {
     _sub: Subscription,
     /// Names for a collaborator's peer id, for `Done.by`.
     pub peer_name: Box<dyn Fn(&str) -> Option<String> + Send + Sync>,
+    /// Peers besides the current one that are this person's (earlier sessions on this computer): their values are
+    /// never named as someone else's change.
+    pub own_peers: std::collections::HashSet<u64>,
 }
 
 impl Undo {
@@ -165,7 +168,7 @@ impl Undo {
             let n = s.imports;
             for e in &ev.events { s.touched.insert(e.target.clone(), n); }
         }));
-        Undo { um, st, _sub: sub, peer_name: Box::new(|_| None) }
+        Undo { um, st, _sub: sub, peer_name: Box::new(|_| None), own_peers: Default::default() }
     }
 
     /// The clock for steps' times (the editor sets it before each step opens).
@@ -267,7 +270,7 @@ impl Undo {
         let me = doc.peer_id().to_string();
         if let (Some(id), Some(before)) = (id, before) {
             let mut meta = self.st.lock().unwrap().metas.remove(&id).unwrap();
-            kept = spare(doc, &mut meta, &before, &me, &*self.peer_name, &mut by);
+            kept = spare(doc, &mut meta, &before, &me, &self.own_peers, &*self.peer_name, &mut by);
             // What this run left is what the next one checks against.
             let after = read(doc, &meta);
             for (cid, keys) in after { for (k, v) in keys { if let Some(w) = meta.wrote.get_mut(&cid) { w.insert(k, v.text); } } }
@@ -416,7 +419,7 @@ fn read(doc: &LoroDoc, meta: &Meta) -> HashMap<ContainerID, HashMap<String, Was>
 }
 
 /// Writes back each value a collaborator changed after this step (or after its last undo or redo), out of the history.
-fn spare(doc: &LoroDoc, meta: &mut Meta, before: &HashMap<ContainerID, HashMap<String, Was>>, me: &str, name: &dyn Fn(&str) -> Option<String>, by: &mut Vec<String>) -> usize {
+fn spare(doc: &LoroDoc, meta: &mut Meta, before: &HashMap<ContainerID, HashMap<String, Was>>, me: &str, own: &std::collections::HashSet<u64>, name: &dyn Fn(&str) -> Option<String>, by: &mut Vec<String>) -> usize {
     let mut n = 0;
     for (cid, keys) in before {
         let Some(m) = map_of(doc, cid) else { continue };
@@ -430,7 +433,7 @@ fn spare(doc: &LoroDoc, meta: &mut Meta, before: &HashMap<ContainerID, HashMap<S
             let ok = match &b.v { None => m.delete(k).is_ok(), Some(v) => m.insert(k, v.clone()).is_ok() };
             if !ok { continue; } // a container undo removed: nothing to keep it in
             n += 1;
-            if let Some(e) = b.editor { let e = e.to_string(); if e != me { if let Some(w) = name(&e) { if !by.contains(&w) { by.push(w); } } } }
+            if let Some(e) = b.editor { let e = e.to_string(); if e != me && !e.parse().is_ok_and(|p: u64| own.contains(&p)) { if let Some(w) = name(&e) { if !by.contains(&w) { by.push(w); } } } }
         }
     }
     if n > 0 { doc.commit_with(CommitOptions::new().origin(&format!("{}:kept", quiet::FOUND))); }

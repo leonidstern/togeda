@@ -1,0 +1,81 @@
+//! Session View for VoiceOver (the old Session.tsx had roles and `aria-pressed` on every control): from the layout the
+//! painter draws, the controls a person can use as invisible, named elements over them: column heads, clip slots
+//! (Click launches), scenes, Stop buttons, and each strip's Mute, Solo, Record Enable, volume, pan, sends, Input,
+//! Output and level. Plain data (`spots`), so a test reads what a project offers without a screen.
+use super::layout::{strip_parts, Hit, Layout, Part, R};
+use super::paint::Frame;
+use crate::kit::access::{Kind, Spot};
+use crate::kit::access::{pan_words, vol_words};
+use crate::mixer::values::{return_letter, send_to_knob, VOL_MAX, VOL_MIN};
+
+/// What an accessible control does: the click of its painted part, or (sliders) a step.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Act {
+    Head(usize), Slot(usize, usize), Scene(usize), Stop(usize), StopAll,
+    /// A strip's part: the strip's column (None: Main), compact, its rectangle and the part's.
+    Strip { c: Option<usize>, compact: bool, strip: R, part: Part, b: R },
+}
+
+fn rect(r: R) -> (f32, f32, f32, f32) { (r.x, r.y, r.w, r.h) }
+fn overlaps(a: R, b: R) -> bool { a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h }
+
+/// Every control in view, in paint order. A control scrolled out of its region is left out.
+pub fn spots(f: &Frame, l: &Layout) -> Vec<(Spot, Act)> {
+    let mut v = vec![];
+    for it in &l.items {
+        if l.region(it.region).is_some_and(|g| !overlaps(g, it.r)) { continue; }
+        let col = |c: usize| f.cols.get(c);
+        match &it.hit {
+            Hit::Head(c) => if let Some(k) = col(*c) { v.push((Spot::new(format!("session-head-{}", k.id), k.name.clone(), Kind::Button, rect(it.r)), Act::Head(*c))); },
+            Hit::Slot(c, Some(si)) => if let Some(k) = col(*c) {
+                let label = match f.clips.get(&(*c, *si)) {
+                    Some(clip) => format!("{} on {}, scene {}", clip.name, k.name, si + 1),
+                    None => format!("Empty slot on {}, scene {}", k.name, si + 1),
+                };
+                v.push((Spot::new(format!("session-slot-{}-{}", k.id, si), label, Kind::Button, rect(it.r)), Act::Slot(*c, *si)));
+            },
+            Hit::Scene(i) => {
+                let name = f.scenes.get(*i).filter(|n| !n.is_empty()).map_or(String::new(), |n| format!(" {n}"));
+                v.push((Spot::new(format!("session-scene-{i}"), format!("Launch scene {}{name}", i + 1), Kind::Button, rect(it.r)), Act::Scene(*i)));
+            }
+            Hit::Stop(c) => if let Some(k) = col(*c) { v.push((Spot::new(format!("session-stop-{}", k.id), format!("Stop clips on {}", k.name), Kind::Button, rect(it.r)), Act::Stop(*c))); },
+            Hit::StopAll => v.push((Spot::new("session-stop-all", "Stop all clips", Kind::Button, rect(it.r)), Act::StopAll)),
+            Hit::Strip(c, compact) => strip(&mut v, f, *c, *compact, it.r),
+            _ => {}
+        }
+    }
+    v
+}
+
+fn strip(v: &mut Vec<(Spot, Act)>, f: &Frame, c: Option<usize>, compact: bool, r: R) {
+    let col = c.and_then(|c| f.cols.get(c));
+    if c.is_some() && col.is_none() { return; }
+    let (id, name) = col.map_or(("main", "Main".to_string()), |k| (k.id.as_str(), k.name.clone()));
+    let io = col.is_some_and(|k| !k.ret && !k.vca);
+    let sends = if io { f.returns.len() } else { 0 };
+    let pan = col.is_some_and(|k| !k.vca);
+    let vol = col.map_or(f.main_volume, |k| k.volume);
+    for (b, part) in strip_parts(r, compact, col.is_some(), io, sends, pan, col.is_some_and(|k| k.can_arm)) {
+        let slider = |what: &str, text: String, now: f64, min: f64, max: f64| (format!("{name} {what}"), Kind::Slider { text, now, min, max });
+        let made = match &part {
+            Part::Activator => col.map(|k| (format!("Mute {name}"), Kind::Toggle(k.mute))),
+            Part::Solo => Some((format!("Solo {name}"), Kind::Toggle(f.solo.contains(id)))),
+            Part::Arm => Some((format!("Record Enable {name}"), Kind::Toggle(f.armed.as_deref() == Some(id)))),
+            Part::Mono => Some(("Mono".to_string(), Kind::Toggle(f.mono))),
+            Part::Bypass => Some(("Bypass".to_string(), Kind::Toggle(f.bypass))),
+            Part::Volume => Some(slider("volume", vol_words(vol), vol, VOL_MIN, VOL_MAX)),
+            Part::Pan => col.map(|k| slider("pan", pan_words(k.pan), k.pan, -1.0, 1.0)),
+            Part::Send(i) => col.and_then(|k| k.sends.get(*i)).map(|(db, _)| slider(&format!("send {}", return_letter(*i)), vol_words(*db), send_to_knob(*db), 0.0, 1.0)),
+            Part::SendPre(i) => col.and_then(|k| k.sends.get(*i)).map(|(_, pre)| (format!("{name} send {} pre-fader", return_letter(*i)), Kind::Toggle(*pre))),
+            Part::Input => col.filter(|k| !k.midi).map(|k| (format!("{name} input: {}", k.input), Kind::Button)),
+            Part::Output => col.map(|k| (format!("{name} output: {}", k.output), Kind::Button)),
+            Part::Fader => Some((format!("{name} level"), Kind::Meter(f.peaks.get(id).map_or("off".into(), |t| format!("peak {t} dB"))))),
+            Part::Peak | Part::Name => None,
+        };
+        // The volume box is the slider in both layouts; the Fader part is the level meter (its drawing is the fader and meter).
+        if let Some((label, kind)) = made {
+            let key = format!("session-{}-{id}", format!("{part:?}").to_lowercase());
+            v.push((Spot::new(key, label, kind, rect(b)), Act::Strip { c, compact, strip: r, part, b }));
+        }
+    }
+}

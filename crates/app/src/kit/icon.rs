@@ -1,0 +1,102 @@
+//! The icon set (web `ui/Icon.tsx`: 1 px line drawings, or filled shapes for the transport), drawn from the old app's
+//! own SVGs (icon_svgs.rs) so both apps look the same. `glyph` is one icon in the control's text color; `button` wraps
+//! one in a square tool button (lit grey when on, red while recording); `seg` and `seg_button` are the web's `Seg` of
+//! icons (the transport, the loop and the toolbar's strip): a fill-2 track, 2 px inside it 36 × 24 buttons. A name for
+//! the info bar goes on with `info::tip`; nothing depends on it.
+use super::theme;
+use gpui::{AssetSource, Div, Role, SharedString, Stateful, Svg, Toggled, div, prelude::*, px, svg};
+use std::borrow::Cow;
+
+#[path = "icon_svgs.rs"]
+mod svgs;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Icon {
+    Play, Stop, Record, Loop, Comment, History, Share, Export, Import, Bug, Sidebar, Gauge, Midi, Keyboard,
+    ViewArrange, ViewSession, UpDown, Chevron, Headphones,
+    // The browser's sections and the side panels' heads (web Browser.tsx SECTION_ICONS, Collab.tsx).
+    Projects, Wave, Mic, Plug, Section, Library, Folder, Close, Dots, Pin, Search, PlaySm, StopSm,
+}
+
+impl Icon {
+    /// The old app's name for it (GLYPHS' key).
+    pub fn name(self) -> &'static str {
+        match self {
+            Icon::Play => "play", Icon::Stop => "stop", Icon::Record => "record", Icon::Loop => "loop",
+            Icon::Comment => "comment", Icon::History => "history", Icon::Share => "share", Icon::Export => "export",
+            Icon::Import => "import", Icon::Bug => "bug", Icon::Sidebar => "sidebar", Icon::Gauge => "gauge",
+            Icon::Midi => "midi", Icon::Keyboard => "keyboard", Icon::ViewArrange => "viewArrange",
+            Icon::ViewSession => "viewSession", Icon::UpDown => "updown", Icon::Chevron => "chevron", Icon::Headphones => "headphones",
+            Icon::Projects => "projects", Icon::Wave => "wave", Icon::Mic => "mic", Icon::Plug => "plug", Icon::Section => "section",
+            Icon::Library => "library", Icon::Folder => "folder", Icon::Close => "close", Icon::Dots => "dots", Icon::Pin => "pin",
+            Icon::Search => "search", Icon::PlaySm => "playSm", Icon::StopSm => "stopSm",
+        }
+    }
+}
+
+/// Serves `icons/<name>-<size>.svg` to GPUI's `svg()` (Application::with_assets).
+pub struct Assets;
+
+impl AssetSource for Assets {
+    fn load(&self, path: &str) -> anyhow::Result<Option<Cow<'static, [u8]>>> {
+        let name = path.strip_prefix("icons/").and_then(|p| p.strip_suffix(".svg"));
+        Ok(name.and_then(|n| svgs::SVGS.iter().find(|(k, _)| *k == n)).map(|(_, s)| Cow::Borrowed(s.as_bytes())))
+    }
+    fn list(&self, _: &str) -> anyhow::Result<Vec<SharedString>> {
+        Ok(svgs::SVGS.iter().map(|(k, _)| SharedString::from(format!("icons/{k}.svg"))).collect())
+    }
+}
+
+/// One icon, `size` 16 or 20 px, in the color given with `.text_color`.
+pub fn glyph(icon: Icon, size: u8) -> Svg {
+    let size = if size >= 20 { 20 } else { 16 };
+    svg().path(format!("icons/{}-{size}.svg", icon.name())).flex_none().size(px(size as f32))
+}
+
+/// A square tool button with an icon. `on` lights it grey (a toggle that is on); `danger` makes it red (Record while
+/// a take records). `name` is what VoiceOver reads.
+pub fn button(id: impl Into<gpui::ElementId>, icon: Icon, name: &'static str, on: bool, danger: bool) -> Stateful<Div> {
+    button_said(id, icon, name, on, danger, name)
+}
+/// `button` with its own words for the info bar (else its name). An element takes one hover listener, so words go
+/// in here rather than through a second `info::tip`.
+pub fn button_said(id: impl Into<gpui::ElementId>, icon: Icon, name: &'static str, on: bool, danger: bool, words: impl Into<String>) -> Stateful<Div> {
+    let color = if danger || on { theme::c(theme::WHITE) } else { theme::c(theme::FG_2) };
+    crate::info::tip(div().id(id), words)
+        .role(Role::Button)
+        .aria_label(name)
+        .aria_toggled(if on || danger { Toggled::True } else { Toggled::False })
+        .flex().flex_none().items_center().justify_center()
+        .w(px(theme::H_CTL_SM + 6.0)).h(px(theme::H_CTL_SM))
+        .rounded(px(theme::R2))
+        .when(on, |d| d.bg(theme::c(theme::FILL_4)))
+        .when(danger, |d| d.bg(theme::c(theme::DANGER)))
+        .hover(|s| s.bg(theme::ca(theme::WHITE, 0.06)))
+        .cursor_pointer()
+        .child(glyph(icon, 16).text_color(color))
+}
+
+/// The web's `Seg`: a fill-2 track with its items 2 px apart and 2 px inside (h-ctl outside with 24 px items).
+pub fn seg(id: impl Into<gpui::ElementId>) -> Stateful<Div> {
+    div().id(id).flex_none().flex().items_center().p(px(2.)).gap(px(2.)).rounded(px(theme::R2)).bg(theme::c(theme::FILL_2))
+}
+
+/// One icon button in a `seg` (web `segBtn`: w-9 h-6, 1 px corners, text color fg): `bg` is its fill while on
+/// (fill-4 for a lit toggle, the accent for Loop, red while recording).
+pub fn seg_button(id: impl Into<gpui::ElementId>, icon: Icon, name: &'static str, on: Option<theme::Col>, color: theme::Col) -> Stateful<Div> {
+    seg_button_said(id, icon, name, on, color, name)
+}
+/// `seg_button` with its own words for the info bar.
+pub fn seg_button_said(id: impl Into<gpui::ElementId>, icon: Icon, name: &'static str, on: Option<theme::Col>, color: theme::Col, words: impl Into<String>) -> Stateful<Div> {
+    crate::info::tip(div().id(id), words)
+        .role(Role::Button)
+        .aria_label(name)
+        .aria_toggled(if on.is_some() { Toggled::True } else { Toggled::False })
+        .relative()
+        .flex().flex_none().items_center().justify_center()
+        .w(theme::sp(9.)).h(theme::sp(6.))
+        .rounded(px(theme::R1))
+        .when_some(on, |d, bg| d.bg(theme::c(bg)))
+        .when(on.is_none(), |d| d.hover(|s| s.bg(theme::ca(theme::WHITE, 0.06))))
+        .child(glyph(icon, 16).text_color(theme::c(color)))
+}

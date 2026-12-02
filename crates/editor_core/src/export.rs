@@ -38,6 +38,8 @@ pub struct Job {
     /// Frames after the end where printed plug-ins ring out (48 kHz), cut where all falls silent when `until_silent`.
     pub tail: f64,
     pub until_silent: bool,
+    /// Turn Down and Export: a pass's key ("mix" or a track id) and the dB it is lowered by (negative).
+    pub gain_db: Vec<(String, f64)>,
 }
 
 /// A file or folder name with nothing a Mac or Windows refuses, at most 60 characters (export.ts safeName).
@@ -88,6 +90,66 @@ pub fn out_name(song: &Song, job: &Job) -> String {
     }
 }
 
+/// A pass's linear gain from Turn Down (1.0 when it wasn't turned down).
+fn gain_of(job: &Job, key: &str) -> f64 {
+    job.gain_db.iter().find(|(k, _)| k == key).map_or(1.0, |(_, db)| 10f64.powf(db / 20.0))
+}
+
+/// "12,345" (web toLocaleString).
+pub fn thousands(n: i64) -> String {
+    let s = n.abs().to_string();
+    let mut out = String::new();
+    for (i, c) in s.chars().enumerate() { if i > 0 && (s.len() - i) % 3 == 0 { out.push(','); } out.push(c); }
+    if n < 0 { format!("-{out}") } else { out }
+}
+
+/// The project's end in ticks: the end of the last clip (the Export sheet's Whole Project).
+pub fn song_end_tick(song: &Song) -> f64 { song.clips.iter().map(|c| c.end_tick).fold(0.0, f64::max) }
+
+/// The bar (0-based, fractional) a tick is in.
+pub fn bar_at(song: &Song, tick: f64) -> f64 {
+    match &song.tempo { Some(m) => m.bar_at(tick), None => tick / project::tempo::ticks_per_bar(song.sig.0, song.sig.1) }
+}
+/// Where bar `bar` (0-based) starts, in ticks.
+pub fn tick_of_bar(song: &Song, bar: f64) -> f64 {
+    match &song.tempo { Some(m) => m.tick_of_bar(bar), None => bar * project::tempo::ticks_per_bar(song.sig.0, song.sig.1) }
+}
+
+/// "1:04.0" (the Export sheet's lengths, web ExportDialog `clock`).
+pub fn clock(sec: f64) -> String {
+    let m = (sec / 60.0).floor();
+    format!("{}:{:0>4}", m as i64, format!("{:.1}", sec - m * 60.0))
+}
+
+/// "bars 5–13" (export.ts rangeLabel): the bar each end is in; an end on a bar line is the bar before.
+pub fn bars_label(song: &Song, (s, e): (f64, f64)) -> String {
+    let a = (bar_at(song, s) + 1e-9).floor() as i64 + 1;
+    let b = a.max((bar_at(song, e) - 1e-9).ceil() as i64);
+    if a == b { format!("bar {a}") } else { format!("bars {a}–{b}") }
+}
+
+/// Bars `first` to `last` (1-based, typed in the Export sheet) as ticks, at least one bar long.
+pub fn bars_span(song: &Song, first: i64, last: i64) -> (f64, f64) {
+    let first = first.max(1);
+    let last = last.max(first);
+    (tick_of_bar(song, (first - 1) as f64), tick_of_bar(song, last as f64))
+}
+
+/// The line under the Export sheet's Range (web ExportDialog `rangeText`): what is exported, how long, and why a
+/// choice is off. `which` is "song", "loop", "selection" or "bars"; `span` the loop's, selection's or bars' ticks.
+pub fn range_line(song: &Song, which: &str, span: Option<(f64, f64)>, loop_ok: bool, sel_ok: bool) -> String {
+    let (s, e) = match (which, span) { ("song", _) | (_, None) => (0.0, song_end_tick(song)), (_, Some(r)) => r };
+    let seconds = (frames_at(song, e) - frames_at(song, s)).max(0.0) / 48000.0;
+    if which == "bars" { return clock(seconds); }
+    let why = match which { "loop" => "the loop", "selection" => "the selection", _ => "from bar 1 to the end of the last clip" };
+    let mut off = vec![];
+    if !loop_ok { off.push("Loop is off: set a loop to use it."); }
+    if !sel_ok { off.push("Selection needs selected clips or a range."); }
+    let what = if which == "song" || span.is_none() { format!("Bars 1–{}", ((bar_at(song, e) - 1e-9).ceil() as i64).max(1)) } else { bars_label(song, (s, e)) };
+    let off = if off.is_empty() { String::new() } else { format!(" {}", off.join(" ")) };
+    format!("{what}, {}: {why}.{off}", clock(seconds))
+}
+
 /// Frames at 48 kHz (the app's rate) of a tick.
 pub fn frames_at(song: &Song, tick: f64) -> f64 {
     match &song.tempo {
@@ -96,23 +158,29 @@ pub fn frames_at(song: &Song, tick: f64) -> f64 {
     }
 }
 
+/// Where the snapshot's clips stop for an export (engine.ts `until`): the range's end, in frames at `rate`, when plug-ins
+/// print a tail, so the tail rings out only what they print and not the bars after the range.
+pub fn until_frames(song: &Song, job: &Job, printed: bool, rate: u32) -> Option<f64> {
+    job.range.filter(|_| printed && job.tail > 0.0).map(|(_, e)| frames_at(song, e).round() * rate as f64 / 48000.0)
+}
+
 /// `exportRun`'s body (without `t` and `req`): the snapshot (ESN1 bytes, base64), its sources, the range, passes.
 /// `index_of` is a track's index in the snapshot; `end_tick` the project's end.
-pub fn run_body(song: &Song, job: &Job, project: &str, snap: &[u8], sources: &[(u32, String)], index_of: &dyn Fn(&str) -> Option<usize>,
+pub fn run_body(song: &Song, job: &Job, project: &str, snap: &[u8], sources: &[(u32, String)], renders: &[applink::msg::RenderSpec], index_of: &dyn Fn(&str) -> Option<usize>,
     stem_tracks: &[(String, String)], end_tick: f64) -> Result<Value, String> {
     let (s, e) = job.range.unwrap_or((0.0, end_tick));
     let (start, end) = (frames_at(song, s).round(), frames_at(song, e).round());
     if end <= start { return Err("There is no audio to export.".into()); }
     let out = out_name(song, job);
     let mut passes = vec![json!({"key": "mix", "name": if job.stems { "00 Reference Mix.wav".to_string() } else { out.clone() },
-        "track": -1, "channels": 2, "measure": true, "gain": 1.0})];
+        "track": -1, "channels": 2, "measure": true, "gain": gain_of(job, "mix")})];
     if job.stems {
         for (id, name) in stem_names(stem_tracks) {
             if !job.tracks.contains(&id) { continue; }
             let Some(i) = index_of(&id) else { continue };
             // 0: the app gives the track its own channels; heard stems are stereo after pan.
             let printed = job.prints.iter().any(|(k, _)| *k == i as i64);
-            passes.push(json!({"key": id, "name": name, "track": i, "channels": if job.heard || printed { 2 } else { 0 }, "measure": false, "gain": 1.0}));
+            passes.push(json!({"key": id, "name": name, "track": i, "channels": if job.heard || printed { 2 } else { 0 }, "measure": false, "gain": gain_of(job, &id)}));
         }
         if passes.len() == 1 { return Err("Pick at least one track.".into()); }
     }
@@ -123,13 +191,13 @@ pub fn run_body(song: &Song, job: &Job, project: &str, snap: &[u8], sources: &[(
     let map = song.tempo.as_ref();
     let tick = s;
     let (num, den) = map.map_or(song.sig, |m| m.sig_at(tick));
-    let master = song.tracks.iter().chain(song.returns.iter()).find(|t| Some(&t.id) == song.master_id.as_ref()).map_or(0.0, |t| t.volume_db);
+    let master = song.main.as_ref().map_or(0.0, |m| m.volume_db);
     use base64::Engine as _;
     Ok(json!({
         "project": project,
         "snap": base64::engine::general_purpose::STANDARD.encode(snap),
         "sources": sources.iter().map(|(i, h)| json!([i, h])).collect::<Vec<_>>(),
-        "renders": [],
+        "renders": renders,
         "start": start, "end": end,
         "tail": if job.prints.is_empty() { 0.0 } else { job.tail.round() }, "untilSilent": !job.prints.is_empty() && job.until_silent,
         "prints": job.prints.iter().map(|(i, id)| json!([i, id])).collect::<Vec<_>>(),
@@ -148,15 +216,15 @@ pub fn run_body(song: &Song, job: &Job, project: &str, snap: &[u8], sources: &[(
 
 /// Consolidate's `exportRun` body: each track in `tracks` (id, the new file's name) between ticks `s` and `e`,
 /// pre-fader, no plug-ins, 32-bit float, into the project's Audio Files (`to: "audio"`; web clipTools.ts).
-pub fn audio_body(song: &Song, project: &str, snap: &[u8], sources: &[(u32, String)], index_of: &dyn Fn(&str) -> Option<usize>,
+pub fn audio_body(song: &Song, project: &str, snap: &[u8], sources: &[(u32, String)], renders: &[applink::msg::RenderSpec], index_of: &dyn Fn(&str) -> Option<usize>,
     tracks: &[(String, String)], s: f64, e: f64) -> Result<Value, String> {
-    sound_body(song, project, snap, sources, index_of, tracks, s, e, &[], 0.0)
+    sound_body(song, project, snap, sources, renders, index_of, tracks, s, e, &[], 0.0)
 }
 
 /// A sound made for the project in the app (`to: "audio"`): Consolidate's (no plug-ins) or Commit Track's (`prints`:
 /// the tracks' print copies, stereo, with a `tail` in frames cut where it falls silent; web commit.ts).
 #[allow(clippy::too_many_arguments)]
-pub fn sound_body(song: &Song, project: &str, snap: &[u8], sources: &[(u32, String)], index_of: &dyn Fn(&str) -> Option<usize>,
+pub fn sound_body(song: &Song, project: &str, snap: &[u8], sources: &[(u32, String)], renders: &[applink::msg::RenderSpec], index_of: &dyn Fn(&str) -> Option<usize>,
     tracks: &[(String, String)], s: f64, e: f64, prints: &[(i64, String)], tail: f64) -> Result<Value, String> {
     let (start, end) = (frames_at(song, s).round(), frames_at(song, e).round());
     if end <= start { return Err("There's no audio in the selection to consolidate.".into()); }
@@ -171,7 +239,7 @@ pub fn sound_body(song: &Song, project: &str, snap: &[u8], sources: &[(u32, Stri
         "to": "audio", "project": project,
         "snap": base64::engine::general_purpose::STANDARD.encode(snap),
         "sources": sources.iter().map(|(i, h)| json!([i, h])).collect::<Vec<_>>(),
-        "renders": [], "start": start, "end": end, "tail": tail.round(), "untilSilent": tail > 0.0,
+        "renders": renders, "start": start, "end": end, "tail": tail.round(), "untilSilent": tail > 0.0,
         "prints": prints.iter().map(|(i, id)| json!([i, id])).collect::<Vec<_>>(),
         "bpm": song.tempo.as_ref().map_or(song.bpm, |m| m.bpm_at(s)), "num": num, "den": den,
         "passes": passes, "heard": false, "master": 1.0, "format": Format::Float32.code(), "rate": 48000, "bext": true,
@@ -199,6 +267,8 @@ pub struct Made {
     pub key: String,
     pub hash: Option<String>,
     pub peaks: Option<Vec<u8>>,
+    /// The file on this Mac, when the app says (Share Copy's copy, which the native app uploads itself).
+    pub path: Option<String>,
 }
 
 /// How an export ended: the folder it wrote into, its files, and Main's loudness when measured.
@@ -213,8 +283,16 @@ pub struct Done {
     /// Loudness range (LU) and the highest sample (dBFS), as Measure Loudness shows them.
     pub lra: Option<f64>,
     pub sample_peak: Option<f64>,
+    /// The AAC copy's token and name (the app answers `m4a: {name, token, size}`).
     pub m4a: Option<String>,
+    pub m4a_name: Option<String>,
     pub m4a_error: Option<String>,
+    /// To Share's .mp4 (`exportDone` `video`): its name and token (to Show in Finder).
+    pub video: Option<(String, String)>,
+    /// Samples over 0 dB in the mix the .mp4 carries (its WAV is gone, so `files` is empty).
+    pub video_overs: f64,
+    /// The video's size in bytes (`video.size`): its export folder is gone by the time it's read.
+    pub video_size: f64,
 }
 
 /// Reads `exportDone` (an error comes back as Err with the app's sentence; "cancelled" for a Cancel).
@@ -234,6 +312,7 @@ pub fn read_done(v: &Value) -> Result<Done, String> {
         key: f.get("key").and_then(Value::as_str).unwrap_or("").into(),
         hash: f.get("hash").and_then(Value::as_str).map(Into::into),
         peaks: f.get("peaks").and_then(Value::as_str).and_then(|b| { use base64::Engine as _; base64::engine::general_purpose::STANDARD.decode(b).ok() }),
+        path: f.get("path").and_then(Value::as_str).map(Into::into),
     }).collect()).unwrap_or_default();
     let l = v.get("loudness");
     Ok(Done {
@@ -246,8 +325,13 @@ pub fn read_done(v: &Value) -> Result<Done, String> {
         true_peak: l.and_then(|l| l.get("truePeak")).and_then(Value::as_f64),
         lra: l.and_then(|l| l.get("lra")).and_then(Value::as_f64),
         sample_peak: l.and_then(|l| l.get("samplePeak")).and_then(Value::as_f64),
-        m4a: v.get("m4a").and_then(Value::as_str).map(Into::into),
+        m4a: v.get("m4a").and_then(|m| m.get("token").and_then(Value::as_str).or_else(|| m.as_str())).map(Into::into),
+        m4a_name: v.get("m4a").and_then(|m| m.get("name")).and_then(Value::as_str).map(Into::into),
         m4a_error: v.get("m4aError").and_then(Value::as_str).map(Into::into),
+        video: v.get("video").filter(|m| m.is_object()).map(|m| (
+            m.get("name").and_then(Value::as_str).unwrap_or("").to_string(), m.get("token").and_then(Value::as_str).unwrap_or("").to_string())),
+        video_overs: v.get("video").and_then(|m| m.get("overs")).and_then(Value::as_f64).unwrap_or(0.0),
+        video_size: v.get("video").and_then(|m| m.get("size")).and_then(Value::as_f64).unwrap_or(0.0),
     })
 }
 
@@ -263,13 +347,69 @@ pub fn loudness_rows(d: &Done) -> Vec<(&'static str, String)> {
     ]
 }
 
+/// What is running that Quit would cut off, in the words of macshell's question ("Playback", "Recording", "An export",
+/// then each running job once: "Commit Track", "Render with Plug-in", "Combine into Kit", "Update Kit", "Import
+/// Tracks", "An import").
+pub fn busy_words(playing: bool, recording: bool, exporting: bool, jobs: &[&str]) -> Vec<String> {
+    let mut out: Vec<String> = [(playing, "Playback"), (recording, "Recording"), (exporting, "An export")].into_iter().filter(|(on, _)| *on).map(|(_, w)| w.to_string()).collect();
+    for j in jobs { if !out.iter().any(|o| o == j) { out.push(j.to_string()); } }
+    out
+}
+
+/// The files that clip in a 16 or 24-bit export (a float file keeps its overs): the question before keeping them.
+pub fn clipped(d: &Done, format: Format) -> Vec<&Made> {
+    if format == Format::Float32 { return vec![]; }
+    d.files.iter().filter(|f| f.overs > 0.0).collect()
+}
+
+/// The clip question's words (ExportDialog.tsx stage "clipped"): the title, a line per file, and what each answer does.
+pub fn clip_question(d: &Done, format: Format) -> Option<(String, Vec<String>, &'static str)> {
+    let files = clipped(d, format);
+    if files.is_empty() { return None; }
+    let bits = if format == Format::Int16 { 16 } else { 24 };
+    let title = format!("{} file{} would clip in {bits}-bit", files.len(), if files.len() > 1 { "s" } else { "" });
+    let dbfs = |p: Option<f64>| p.map_or("?".to_string(), |p| format!("{}{:.1} dBFS", if p > 0.0 { "+" } else { "" }, p).replace('-', "\u{2212}"));
+    let lines = files.iter().map(|f| format!("{} peaks at {} ({} samples over)", f.name, dbfs(f.peak_db), thousands(f.overs as i64))).collect();
+    Some((title, lines, "32-bit Float keeps the overs. Turn Down lowers only these files and says so in Session info.txt."))
+}
+
+/// Turn Down and Export: each clipping file's pass lowered under 0 dBFS, by its peak plus 0.1 dB in tenths, on top of
+/// what it was already turned down by (ExportDialog.tsx "down").
+pub fn turned_down(gain_db: &[(String, f64)], d: &Done) -> Vec<(String, f64)> {
+    let mut out = gain_db.to_vec();
+    for f in d.files.iter().filter(|f| f.overs > 0.0) {
+        let Some(peak) = f.peak_db else { continue };
+        let was = out.iter().find(|(k, _)| *k == f.key).map_or(0.0, |g| g.1);
+        let next = ((was - ((peak + 0.1) * 10.0).ceil() / 10.0) * 10.0).round() / 10.0;
+        match out.iter_mut().find(|(k, _)| *k == f.key) { Some(g) => g.1 = next, None => out.push((f.key.clone(), next)) }
+    }
+    out
+}
+
+/// Every file an export wrote (the WAVs and the M4A copy): what goes when a clipping export isn't kept.
+pub fn tokens(d: &Done) -> Vec<String> {
+    d.files.iter().map(|f| f.token.clone()).chain(d.m4a.clone()).filter(|t| !t.is_empty()).collect()
+}
+
+/// The mix's file on disk (a mix export's one file, a stems export's reference mix), for Add the Mix to Project Audio.
+pub fn mix_path(d: &Done) -> Option<std::path::PathBuf> {
+    let f = d.files.iter().find(|f| f.key == "mix").or_else(|| (d.files.len() == 1).then(|| &d.files[0]))?;
+    (!d.dir.is_empty()).then(|| std::path::Path::new(&d.dir).join(&f.name))
+}
+
+/// The stems folder's name in Bounced Files (Session info.txt goes there), None for a mix.
+pub fn stems_folder(d: &Done) -> Option<String> {
+    let name = std::path::Path::new(&d.dir).file_name()?.to_string_lossy().to_string();
+    (name != "Bounced Files").then_some(name)
+}
+
 /// The line after an export: where it went, and a warning when a file clips.
 pub fn done_line(d: &Done, stems: bool) -> String {
     let folder = std::path::Path::new(&d.dir).file_name().map(|f| f.to_string_lossy().to_string()).unwrap_or_default();
-    let what = if stems { format!("{} files in Bounced Files › {folder}", d.files.len()) } else {
+    let what = if let Some((name, _)) = &d.video { format!("{name} in Bounced Files") } else if stems { format!("{} files in Bounced Files › {folder}", d.files.len()) } else {
         format!("{} in Bounced Files", d.files.first().map_or("The mix", |f| f.name.as_str()))
     };
-    let clipped = d.files.iter().filter(|f| f.overs > 0.0).count();
+    let clipped = d.files.iter().filter(|f| f.overs > 0.0).count() + usize::from(d.video_overs > 0.0);
     match clipped {
         0 => format!("{what}."),
         1 => format!("{what}. 1 file clips above 0 dB."),
@@ -337,17 +477,30 @@ pub fn place_consolidated(ed: &mut project::edit::Editor, plan: &Consolidate, ma
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn range_lines_read_as_the_web() {
+        assert_eq!(super::clock(64.0), "1:04.0");
+        assert_eq!(super::clock(8.04), "0:08.0");
+        let s = song();
+        let whole = super::range_line(&s, "song", None, false, true);
+        assert!(whole.starts_with("Bars 1–") && whole.contains(": from bar 1 to the end of the last clip. Loop is off: set a loop to use it."), "{whole}");
+        let bars = super::bars_span(&s, 5, 8);
+        assert_eq!(super::bars_label(&s, bars), "bars 5–8");
+        assert!(super::range_line(&s, "loop", Some(bars), true, true).starts_with("bars 5–8, "));
+        assert!(!super::range_line(&s, "bars", Some(bars), true, true).contains("bars"));
+    }
+
     use super::*;
 
     #[test]
     fn consolidate_body() {
         let s = song();
         let ids: Vec<String> = s.tracks.iter().map(|t| t.id.clone()).collect();
-        let b = audio_body(&s, "p1", b"ESN1", &[], &|id| ids.iter().position(|t| t == id), &[(ids[0].clone(), "Chords A Consolidated.wav".into())], 0.0, PPQ * 4.0).unwrap();
+        let b = audio_body(&s, "p1", b"ESN1", &[], &[], &|id| ids.iter().position(|t| t == id), &[(ids[0].clone(), "Chords A Consolidated.wav".into())], 0.0, PPQ * 4.0).unwrap();
         assert_eq!(b["to"], json!("audio"));
         assert_eq!(b["format"], json!(1));
         assert_eq!(b["passes"][0]["description"], json!("Chords A Consolidated"));
-        assert!(audio_body(&s, "p1", b"", &[], &|_| None, &[(ids[0].clone(), "x.wav".into())], 0.0, PPQ).is_err());
+        assert!(audio_body(&s, "p1", b"", &[], &[], &|_| None, &[(ids[0].clone(), "x.wav".into())], 0.0, PPQ).is_err());
         let d = read_done(&json!({"frames": 96000, "files": [{"key": "t1", "name": "a.wav", "hash": "ab", "peaks": "AAE="}]})).unwrap();
         assert_eq!((d.frames, d.files[0].key.as_str(), d.files[0].hash.as_deref(), d.files[0].peaks.as_deref()), (96000.0, "t1", Some("ab"), Some(&[0u8, 1][..])));
     }
@@ -393,7 +546,7 @@ mod tests {
         let n = stem_names(&[("a".into(), "Bass".into()), ("b".into(), "bass".into()), ("c".into(), "".into())]);
         assert_eq!(n.iter().map(|(_, n)| n.as_str()).collect::<Vec<_>>(), ["01 Bass.wav", "02 bass 2.wav", "03 Track.wav"]);
         let s = song();
-        let mut j = Job { stems: false, range: None, heard: false, format: Format::Int24, rate: 48000, m4a: false, name: String::new(), tracks: vec![], project: String::new(), prints: vec![], tail: 0.0, until_silent: false };
+        let mut j = Job { stems: false, range: None, heard: false, format: Format::Int24, rate: 48000, m4a: false, name: String::new(), tracks: vec![], project: String::new(), prints: vec![], tail: 0.0, until_silent: false, gain_db: vec![] };
         assert_eq!(out_name(&s, &j), format!("{} - mix.wav", safe_name(&s.name, "Project")));
         j.stems = true;
         j.rate = 44100;
@@ -407,8 +560,8 @@ mod tests {
         let s = song();
         let tracks: Vec<(String, String)> = s.tracks.iter().map(|t| (t.id.clone(), t.name.clone())).collect();
         let j = Job { stems: true, range: Some((0.0, PPQ * 4.0)), heard: false, format: Format::Int16, rate: 48000, m4a: false, name: "Take".into(),
-            tracks: vec![tracks[1].0.clone()], project: String::new(), prints: vec![(-1, "render:0:m".into())], tail: 480000.0, until_silent: true };
-        let b = run_body(&s, &j, "p1", b"ESN1", &[(0, "ab".into())], &|id| tracks.iter().position(|(t, _)| t == id), &tracks, PPQ * 32.0).unwrap();
+            tracks: vec![tracks[1].0.clone()], project: String::new(), prints: vec![(-1, "render:0:m".into())], tail: 480000.0, until_silent: true, gain_db: vec![("mix".into(), -6.0)] };
+        let b = run_body(&s, &j, "p1", b"ESN1", &[(0, "ab".into())], &[], &|id| tracks.iter().position(|(t, _)| t == id), &tracks, PPQ * 32.0).unwrap();
         assert_eq!(b["end"], json!(96000.0)); // one bar at 120 BPM
         assert_eq!(b["format"], json!(2));
         assert_eq!(b["folder"], json!("Take"));
@@ -419,7 +572,50 @@ mod tests {
         assert!(p[1]["name"].as_str().unwrap().starts_with("02 "));
         assert_eq!((b["prints"][0][0].clone(), b["tail"].clone(), b["untilSilent"].clone()), (json!(-1), json!(480000.0), json!(true)));
         let none = Job { tracks: vec![], ..j };
-        assert!(run_body(&s, &none, "p1", b"", &[], &|_| None, &tracks, PPQ).is_err());
+        assert!(run_body(&s, &none, "p1", b"", &[], &[], &|_| None, &tracks, PPQ).is_err());
+    }
+
+    #[test]
+    fn the_body_carries_the_warp_renders_and_mains_fader() {
+        let mut s = song();
+        let tracks: Vec<(String, String)> = s.tracks.iter().map(|t| (t.id.clone(), t.name.clone())).collect();
+        let mut main = s.tracks[0].clone();
+        main.id = "main".into();
+        main.volume_db = -6.0;
+        std::rc::Rc::make_mut(&mut s).main = Some(main);
+        let j = Job { stems: false, range: None, heard: false, format: Format::Int24, rate: 48000, m4a: false, name: String::new(), tracks: vec![],
+            project: String::new(), prints: vec![], tail: 0.0, until_silent: false, gain_db: vec![] };
+        let r = vec![applink::msg::RenderSpec { key: "warp:ab:1".into(), blob: "ab".into(), map: vec![0.0, 0.0, 96000.0, 96000.0], mode: 0, transpose: 0.0, formants: false }];
+        let idx = |id: &str| tracks.iter().position(|(t, _)| t == id);
+        let b = run_body(&s, &j, "p1", b"ESN1", &[(0, "warp:ab:1".into())], &r, &idx, &tracks, PPQ * 4.0).unwrap();
+        assert_eq!(b["renders"][0]["key"], json!("warp:ab:1"));
+        assert_eq!(b["renders"][0]["map"], json!([0.0, 0.0, 96000.0, 96000.0]));
+        assert!((b["master"].as_f64().unwrap() - 0.501187).abs() < 1e-5, "Main at -6 dB: {}", b["master"]);
+        let c = sound_body(&s, "p1", b"ESN1", &[], &r, &idx, &tracks[..1], 0.0, PPQ * 4.0, &[], 0.0).unwrap();
+        assert_eq!(c["renders"][0]["key"], json!("warp:ab:1"));
+    }
+
+    #[test]
+    fn a_range_export_with_prints_stops_its_clips_at_the_range_end() {
+        let s = song();
+        let mut j = Job { stems: false, range: Some((0.0, PPQ * 4.0)), heard: false, format: Format::Int24, rate: 48000, m4a: false, name: String::new(),
+            tracks: vec![], project: String::new(), prints: vec![], tail: 480000.0, until_silent: true, gain_db: vec![] };
+        assert_eq!(until_frames(&s, &j, true, 48000), Some(96000.0)); // one bar at 120 BPM
+        assert_eq!(until_frames(&s, &j, true, 96000), Some(192000.0));
+        assert_eq!(until_frames(&s, &j, false, 48000), None, "nothing printed: no tail");
+        j.range = None;
+        assert_eq!(until_frames(&s, &j, true, 48000), None, "the whole project has nothing after it");
+        j.range = Some((0.0, PPQ * 4.0));
+        j.tail = 0.0;
+        assert_eq!(until_frames(&s, &j, true, 48000), None);
+    }
+
+    #[test]
+    fn quit_lists_what_runs() {
+        assert!(busy_words(false, false, false, &[]).is_empty());
+        assert_eq!(busy_words(true, false, true, &[]), ["Playback", "An export"]);
+        assert_eq!(busy_words(true, true, true, &[]), ["Playback", "Recording", "An export"]);
+        assert_eq!(busy_words(false, false, false, &["Commit Track", "Commit Track", "Update Kit"]), ["Commit Track", "Update Kit"]);
     }
 
     #[test]
@@ -427,5 +623,32 @@ mod tests {
         let d = read_done(&json!({"t":"exportDone","job":3,"dir":"/x/Bounced Files/Song - stems","files":[{"name":"a.wav","token":"ab","overs":2,"peakDb":0.4},{"name":"b.wav","token":"cd","overs":0,"peakDb":-3}]})).unwrap();
         assert_eq!(done_line(&d, true), "2 files in Bounced Files › Song - stems. 1 file clips above 0 dB.");
         assert_eq!(read_done(&json!({"error":"cancelled"})), Err("cancelled".into()));
+        let v = read_done(&json!({"files": [], "video": {"name": "Ep 3 - Cut.mp4", "token": "t9", "size": 5}})).unwrap();
+        assert_eq!(v.video, Some(("Ep 3 - Cut.mp4".into(), "t9".into())));
+        assert_eq!(v.video_size, 5.0);
+        assert_eq!(done_line(&v, false), "Ep 3 - Cut.mp4 in Bounced Files.");
+        let hot = read_done(&json!({"files": [], "video": {"name": "Ep 3 - Cut.mp4", "token": "t9", "overs": 12}})).unwrap();
+        assert_eq!(done_line(&hot, false), "Ep 3 - Cut.mp4 in Bounced Files. 1 file clips above 0 dB.");
+        assert_eq!(done_line(&v, false), "Ep 3 - Cut.mp4 in Bounced Files.");
+    }
+
+    #[test]
+    fn the_clip_question_and_turn_down() {
+        let d = read_done(&json!({"t":"exportDone","dir":"/x/Bounced Files/Song - stems","m4a":{"token":"mm","name":"m.m4a"},"files":[
+            {"name":"00 Reference Mix.wav","token":"ab","key":"mix","overs":1234,"peakDb":0.43},
+            {"name":"01 Bass.wav","token":"cd","key":"t1","overs":0,"peakDb":-3}]})).unwrap();
+        let (title, lines, _) = clip_question(&d, Format::Int24).unwrap();
+        assert_eq!(title, "1 file would clip in 24-bit");
+        assert_eq!(lines, ["00 Reference Mix.wav peaks at +0.4 dBFS (1,234 samples over)"]);
+        assert!(clip_question(&d, Format::Float32).is_none(), "a float file keeps its overs");
+        // 0.43 + 0.1 → 0.6 dB down; a second pass adds to the first.
+        assert_eq!(turned_down(&[], &d), [("mix".to_string(), -0.6)]);
+        assert_eq!(turned_down(&[("mix".into(), -0.6)], &d), [("mix".to_string(), -1.2)]);
+        assert_eq!(tokens(&d), ["ab", "cd", "mm"]);
+        assert_eq!(mix_path(&d).unwrap(), std::path::Path::new("/x/Bounced Files/Song - stems/00 Reference Mix.wav"));
+        assert_eq!(stems_folder(&d).as_deref(), Some("Song - stems"));
+        let mix = read_done(&json!({"dir":"/x/Bounced Files","files":[{"name":"Song - mix.wav","token":"z","key":"mix"}]})).unwrap();
+        assert_eq!(stems_folder(&mix), None);
+        assert!(clip_question(&mix, Format::Int16).is_none());
     }
 }

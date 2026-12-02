@@ -52,12 +52,16 @@ namespace bridge {
 
 class NativeEngine {
 public:
-    static constexpr int kRate = 48000;
+    // The rates a project can play at (Leo 2026-12-02, "project rate (Pro Tools)"): 44.1, 48, 88.2 or 96 kHz,
+    // picked at New Project. The engine runs at its project's rate (one engine per nativeOn); 48 kHz by default.
+    static constexpr int kDefaultRate = 48000;
+    static bool validRate(double r) { return r == 44100 || r == 48000 || r == 88200 || r == 96000; }
     // Where a file is, by its SHA-256 (empty: not here). Main thread (setSong, play).
     using Locate = std::function<fs::path(const std::string& hash)>;
 
     // cacheDir: where long files' decoded copies go to play from disk ("" keeps every file in memory).
-    explicit NativeEngine(Locate locate, fs::path cacheDir = {});
+    explicit NativeEngine(Locate locate, fs::path cacheDir = {}, int rate = kDefaultRate);
+    int rate() const { return rate_; }
     ~NativeEngine();
 
     // A warped clip's render (web/src/arrange/warp.ts RenderSpec): made here from
@@ -124,11 +128,11 @@ public:
         return dirty_ ? published_ : files_.size();
     }
 
-    // Audio thread: `frames` of stereo at kRate into l and r (overwritten);
+    // Audio thread: `frames` of stereo at rate() into l and r (overwritten);
     // `host`: the host clock when the first of them goes out.
     void render(float* l, float* r, int frames, uint64_t host = 0) DAW_NONBLOCKING;  // the output's thread
     // The output's host clock ticks per second (NativeOut::hostRate). Before play.
-    void setHostRate(double perSecond) { hostPerFrame_ = perSecond / kRate; }
+    void setHostRate(double perSecond) { hostPerFrame_ = perSecond / rate_; }
 
     // ---- Recording (Leo 2026-11-10, recording recs 1 and 2) ----
     // Main thread. A take starts with the next block that plays: track
@@ -159,13 +163,40 @@ public:
     }
     static constexpr int kClickFrames = 240;
 
+    // The browser panel's preview (web arrange/browser.ts Preview): one sound at a time for this person only, at
+    // about -3 dB, added after Main (no meters, loudness, Mono or recording see it), `delay` frames after the next
+    // output cycle starts (the song's next beat while it plays). A new one replaces the one playing.
+    struct Preview {
+        std::vector<float> l, r;  // at the engine's rate
+        int64_t delay = 0;
+        uint64_t gen = 0;
+    };
+    // A file decoded for a preview: stereo at `rate`, at most kPreviewSeconds long. Any thread.
+    static std::shared_ptr<Preview> decodePreview(const fs::path& file, int rate, std::string& error);
+    static constexpr int64_t kPreviewSeconds = 10LL * 60;
+    static constexpr float kPreviewGain = 0.7f;
+    // Main thread: plays `p` (null stops the preview).
+    void preview(std::shared_ptr<Preview> p);
+    // Frames of the preview heard so far (before its start: negative).
+    int64_t previewAt() const { return previewAtOut_.load(std::memory_order_relaxed); }
+
 private:
+    // ---- Preview: the audio thread plays previewWant_ (one object for a whole cycle); an older one is freed on the
+    // main thread once the audio thread has finished a cycle with a newer one (previewAck_).
+    std::atomic<const Preview*> previewWant_{nullptr};
+    std::atomic<uint64_t> previewAck_{0};
+    std::atomic<int64_t> previewAtOut_{0};
+    std::vector<std::shared_ptr<Preview>> previewKeep_;  // main thread
+    uint64_t previewGen_ = 0;                            // main thread
+    const Preview* previewCur_ = nullptr;                // audio thread
+    int64_t previewAt_ = 0;                              // audio thread
     std::atomic<std::atomic<uint64_t>*> clickOut_{nullptr};
     std::vector<std::shared_ptr<std::atomic<uint64_t>>> clickKeep_;
     int clickAt_ = kClickFrames;  // audio thread: the beep's next frame (kClickFrames: none)
     // ---- Recording ----
     void recorder();
-    double hostPerFrame_ = 1e9 / kRate;
+    const int rate_;  // before everything that reads it
+    double hostPerFrame_ = 1e9 / rate_;
     std::thread recThread_;
     std::atomic<bool> recQuit_{false};
     // A take's state with its generation: (generation << 2) | 0 off, 1 waiting for a block that plays, 2 recording.
@@ -258,9 +289,9 @@ private:
         }
     };
     // ---- Long files from disk ----
-    static constexpr int64_t kDiskFrames = 30LL * kRate;  // 30 s and longer, as the page
+    const int64_t kDiskFrames = 30LL * rate_;  // 30 s and longer, as the page
     static constexpr int kSlots = 768;                    // pages in the pool: 96 MB
-    static constexpr int64_t kAhead = 8LL * kRate;        // read this far past the playhead, less with many files:
+    const int64_t kAhead = 8LL * rate_;        // read this far past the playhead, less with many files:
     static constexpr int kWindowPages = kSlots * 6 / 10;  // the most pages the window asks for (room for cues and pages just played)
     struct SlotUse {
         std::shared_ptr<Decoded> d;  // keeps it alive while its page is in the slot
@@ -371,7 +402,7 @@ private:
     std::atomic<int64_t> position_{0};
     std::atomic<float> peaks_[daw::kMaxTracks + 1] = {};
     std::atomic<int> tracks_{0};
-    daw::LiveLoudness loudness_{kRate};
+    daw::LiveLoudness loudness_{rate_};
     std::atomic<double> loud_[4] = {-INFINITY, -INFINITY, -INFINITY, -INFINITY};
     std::atomic<int> loudReset_{0}, mono_{0};
     // A block of 128 rendered ahead when the output asks for frames that aren't a multiple of it.

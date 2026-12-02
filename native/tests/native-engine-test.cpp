@@ -689,6 +689,35 @@ int main() {
         go = false;
         audio.join();
     }
+    // ---- The browser's preview: heard after Main from its delay on, replaced by a new one, stopped by an empty one.
+    {
+        NativeEngine pv(NativeEngine::Locate([](const std::string&) { return fs::path(); }));
+        std::string error;
+        auto p = NativeEngine::decodePreview(file, 48000, error);
+        expect(p && int64_t(p->l.size()) == kFrames && std::fabs(p->l[1000] - pcm[2000] / 32768.0f) < 1e-4f &&
+                   std::fabs(p->r[1000] - pcm[2001] / 32768.0f) < 1e-4f,
+               "a preview decodes the file whole, left and right");
+        expect(!NativeEngine::decodePreview(dir / "none.wav", 48000, error), "a file that isn't there can't be previewed");
+        // At another engine rate (Engine Rate, Leo 2026-12-02) the same 48 kHz file is converted to it.
+        const auto p96 = NativeEngine::decodePreview(file, 96000, error);
+        expect(p96 && int64_t(p96->l.size()) == 2 * kFrames, "at 96 kHz a 48 kHz file has twice the frames");
+        NativeEngine e96(NativeEngine::Locate([](const std::string&) { return fs::path(); }), {}, 96000);
+        NativeEngine eBad(NativeEngine::Locate([](const std::string&) { return fs::path(); }), {}, 12345);
+        expect(e96.rate() == 96000 && eBad.rate() == 48000, "the engine runs at a rate it can, else 48 kHz");
+        p->delay = 100;
+        pv.preview(p);
+        std::vector<float> a(256), b(256);
+        pv.render(a.data(), b.data(), 256);
+        bool quietFirst = true, heard = true;
+        for (int i = 0; i < 100; ++i) quietFirst = quietFirst && a[std::size_t(i)] == 0.0f;
+        for (int i = 100; i < 256; ++i) heard = heard && std::fabs(a[std::size_t(i)] - NativeEngine::kPreviewGain * p->l[std::size_t(i - 100)]) < 1e-6f;
+        expect(quietFirst && heard && pv.previewAt() == 156, "a preview starts after its delay, at -3 dB, with nothing else playing");
+        pv.preview(nullptr);
+        pv.render(a.data(), b.data(), 256);
+        bool silent = true;
+        for (float v : a) silent = silent && v == 0.0f;
+        expect(silent, "Stop Preview silences it at the next cycle");
+    }
     fs::remove_all(dir);
     std::printf(bad ? "%d failed\n" : "all passed\n", bad);
     return bad ? 1 : 0;

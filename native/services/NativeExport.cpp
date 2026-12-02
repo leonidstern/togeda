@@ -42,7 +42,6 @@ struct Ticker {
 constexpr int kRate = 48000;
 constexpr int kBlock = 4096;       // frames per block into a chain (the page's RENDER_BLOCK, kMaxFrames)
 constexpr int kAhead = 16;         // blocks in flight per chain (RENDER_AHEAD)
-constexpr int64_t kPreroll = 2 * kRate;  // audio fed before a range starts, dropped (prints.ts PREROLL)
 constexpr int kPrintAtOnce = 4;    // chains of one level printing side by side (prints.ts PRINT_AT_ONCE)
 constexpr uint64_t kMaxPrintBytes = 4ull << 30;  // prints.ts MAX_PRINT_BYTES
 constexpr float kSilent = 1e-4f;   // ringout.ts SILENT
@@ -351,7 +350,8 @@ ExportOut runExport(const ExportJob& job, const std::function<void(double)>& pro
         // for the mix or a loudness reading), and of each only the stretch the range plays (preroll and tail in):
         // a Commit Track of one track no longer decodes the whole project's audio.
         const bool printing0 = !job.prints.empty();
-        const int64_t lo = printing0 ? std::max<int64_t>(0, job.start - kPreroll) : job.start, hi = job.end + job.tail;
+        const int64_t preroll = 2LL * job.engineRate;  // audio fed before a range starts, dropped (prints.ts PREROLL)
+        const int64_t lo = printing0 ? std::max<int64_t>(0, job.start - preroll) : job.start, hi = job.end + job.tail;
         std::vector<char> hears(snap.tracks.size(), 0);
         {
             bool all = job.passes.empty();
@@ -422,7 +422,7 @@ ExportOut runExport(const ExportJob& job, const std::function<void(double)>& pro
 
         // ---- Plug-ins: every chain, a routing level at a time ----
         const bool printing = !job.prints.empty();
-        const int64_t at = printing ? std::max<int64_t>(0, job.start - kPreroll) : job.start;
+        const int64_t at = printing ? std::max<int64_t>(0, job.start - preroll) : job.start;
         const int64_t pframes = job.end - at + job.tail;
         std::map<int, std::vector<float>> made;
         daw::Prints prints;
@@ -503,8 +503,9 @@ ExportOut runExport(const ExportJob& job, const std::function<void(double)>& pro
         const daw::Prints* pp = printing ? &prints : nullptr;
         res.tail = printing ? (job.untilSilent ? ringOut(made, at, pframes, job.end) : job.tail) : 0;
         const int64_t length = job.end + res.tail - job.start;
-        const int rate = job.rate == 44100 ? 44100 : kRate;
-        res.frames = rate == kRate ? length : daw::Resampler::outFrames(length, kRate, rate);
+        const int er = job.engineRate;
+        const int rate = job.rate == 44100 || job.rate == 48000 || job.rate == 88200 || job.rate == 96000 ? job.rate : er;
+        res.frames = rate == er ? length : daw::Resampler::outFrames(length, er, rate);
         const auto fmt = job.format == 1 ? daw::SampleFormat::Float32 : job.format == 2 ? daw::SampleFormat::Int16 : daw::SampleFormat::Int24;
         const int bytesPer = job.format == 1 ? 4 : job.format == 2 ? 2 : 3;
         if (uint64_t(res.frames) * 2 * uint64_t(bytesPer) + 4096 > 0xFFFFFFFFull)
@@ -535,7 +536,7 @@ ExportOut runExport(const ExportJob& job, const std::function<void(double)>& pro
                              job.end + res.tail, job.start, p.track < 0);
             const int ch = ex.channels();
             f.channels = ch;
-            std::unique_ptr<daw::Resampler> rs = rate < kRate ? std::make_unique<daw::Resampler>(kRate, rate, ch) : nullptr;
+            std::unique_ptr<daw::Resampler> rs = rate != er ? std::make_unique<daw::Resampler>(er, rate, ch) : nullptr;
             std::unique_ptr<daw::LoudnessMeter> meter = p.measure && ch == 2 ? std::make_unique<daw::LoudnessMeter>(rate) : nullptr;
             uint8_t head[daw::kWavHeaderMax];
             const int hn = daw::wavHeader(head, ch, rate, fmt, res.frames);

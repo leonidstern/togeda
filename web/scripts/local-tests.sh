@@ -15,8 +15,6 @@
 #   E2E_ONLY="menus-e2e presets-e2e" web/scripts/local-tests.sh --e2e   only those
 #   E2E_SHOTS=/tmp/shots ...                   their screenshots there (guide images)
 #   web/scripts/local-tests.sh --scenarios     only the scenarios (or some: --scenarios LP-03 MX-08)
-#   web/scripts/local-tests.sh --app           only the Togeda window tests (Mac: a local build of the app,
-#                                              on its own ports beside your own Togeda; part of --e2e too)
 #   web/scripts/local-tests.sh --perf          only the performance numbers, about 10 min
 #   PERF=1 web/scripts/local-tests.sh          everything, then the performance numbers
 #   web/scripts/local-tests.sh --nightly-on    every night at 04:00, when main changed (launchd on a Mac), with PERF=1
@@ -48,11 +46,10 @@ case "${1:-}" in
   --e2e) MODE=e2e; shift ;;
   --scenarios) MODE=scenarios; shift; IDS=("$@") ;;
   --perf) MODE=perf; shift ;;
-  --app) MODE=app; shift ;;
   --nightly) MODE=nightly; shift ;;
   --nightly-on|--nightly-off) MODE="${1#--}"; shift ;;
   "") ;;
-  *) echo "usage: $0 [--e2e | --scenarios [ids...] | --app | --perf | --nightly-on | --nightly-off]"; exit 2 ;;
+  *) echo "usage: $0 [--e2e | --scenarios [ids...] | --perf | --nightly-on | --nightly-off]"; exit 2 ;;
 esac
 
 # ---------- Nightly: launchd runs --nightly at 04:00; it tests a clean copy of main ----------
@@ -224,14 +221,6 @@ if [ "$BRIDGE_FREE" = 0 ]; then
 elif say "headless Togeda Bridge (its test plug-ins)" && cmake -S native -B build-bridge -G Ninja -DCMAKE_BUILD_TYPE=Release >>"$LOG" 2>&1 && cmake --build build-bridge --target daw-bridge-headless >>"$LOG" 2>&1; then
   BRIDGE_BIN="$ROOT/build-bridge/daw-bridge-headless"
 else say "  the Bridge didn't build: its tests and the scenarios that need it are skipped (see run.log)"; fi
-# The Togeda app (Mac): its test driver runs only in a local build, on ports
-# of its own (47961-47963), so your own Togeda can stay open.
-APP_BUNDLE=""
-if [ "$(uname)" = Darwin ] && { [ "$MODE" = all ] || [ "$MODE" = e2e ] || [ "$MODE" = app ]; }; then
-  if say "Togeda app (the window's test driver)" && cmake -S native -B build-bridge -G Ninja -DCMAKE_BUILD_TYPE=Release >>"$LOG" 2>&1 && cmake --build build-bridge --target DawBridge >>"$LOG" 2>&1; then
-    APP_BUNDLE="$ROOT/build-bridge/Togeda.app"
-  else say "  the app didn't build: the Togeda window tests are skipped (see run.log)"; fi
-fi
 # togeda-render: the headless command line's bounce and analysis (scripts/headless-e2e.mjs).
 HEADLESS_OK=0
 if say "togeda-render (agents' headless bounce)" && cmake -S native -B build-bridge -G Ninja -DCMAKE_BUILD_TYPE=Release >>"$LOG" 2>&1 && cmake --build build-bridge --target togeda-render daw-bridge-headless >>"$LOG" 2>&1; then
@@ -398,27 +387,12 @@ if [ "$MODE" = all ] || [ "$MODE" = e2e ]; then
   fi
 fi
 
-# ---------- The Togeda window (Mac app, real AppKit input: scripts/app/) ----------
-
-if [ "$MODE" = all ] || [ "$MODE" = e2e ] || [ "$MODE" = app ]; then
-  if [ -n "$APP_BUNDLE" ]; then
-    step "Togeda window"
-    mkdir -p "$OUT/e2e/app-e2e"
-    run_e2e app-e2e/app-e2e "TOGEDA_APP=$APP_BUNDLE" "API_URL=http://localhost:8081" "DAW_BRIDGE_WEB_DIR=$WEB/dist" "APP_E2E_OUT=$OUT/e2e/app-e2e"
-    run_e2e taste-app-e2e "TOGEDA_APP=$APP_BUNDLE" "DAW_BRIDGE_WEB_DIR=$WEB/dist"  # Keep, Revert and Keep Take saved for taste learn (hidden, silent)
-    run_e2e app-e2e/plugins-first-e2e "TOGEDA_APP=$APP_BUNDLE" "DAW_BRIDGE_WEB_DIR=$WEB/dist"  # a project opens once its plug-ins have, the window answering (hidden, silent)
-  else
-    E2E_SKIPPED="${E2E_SKIPPED:+$E2E_SKIPPED; }the Togeda window test (not a Mac, or the app didn't build)"
-  fi
-fi
-
 # ---------- Agents' headless command line (scripts/headless/, docs/dev/agents.md) ----------
 
-if [ "$MODE" = all ] || [ "$MODE" = e2e ] || [ "$MODE" = app ]; then
+if [ "$MODE" = all ] || [ "$MODE" = e2e ]; then
   if [ "$HEADLESS_OK" = 1 ]; then
     step "Headless (agents)"
-    # With the app: the open window's pickup and the agent in its toolbar too.
-    run_e2e headless-e2e ${APP_BUNDLE:+"TOGEDA_APP=$APP_BUNDLE" "DAW_BRIDGE_WEB_DIR=$WEB/dist"}
+    run_e2e headless-e2e
     run_e2e groove-bench  # togeda music's drum groove on songs with a known answer
     run_e2e tempo-bench   # the tempo finder on made-up takes (slips, swing, a change, drift) and ~/.togeda/tempo-takes.json
     run_e2e hits-bench    # hits and drum names on made-up drums (ghosts, a chord, soft hats, toms) and ~/.togeda/hits-takes.json

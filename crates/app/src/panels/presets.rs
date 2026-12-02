@@ -6,19 +6,23 @@
 //! of parameters it turns. Presets are kept per person in the app's data folder (editor_core::presets); a load or a
 //! released knob is one Undo step (project::edit::presets).
 use super::devices::DevicePanel;
-use crate::kit::{knob, sheet, theme, FieldEvent, Menu, MenuItem, Push, TextField, Tone, Tool};
-use editor_core::presets::{Entry, Store, COLLECTIONS};
+use crate::kit::{knob, sheet, theme, FieldEvent, Menu, MenuItem, Push, TextField, Tone};
+use editor_core::presets::{Compare, CompareStep, Entry, Store, COLLECTIONS};
 use gpui::{
     anchored, canvas, deferred, div, point, prelude::*, px, AnyElement, Context, Entity, FontWeight, MouseButton, MouseDownEvent,
     SharedString, Subscription, WeakEntity, Window,
 };
-use project::edit::presets::{macro_shown, preset_of, same_preset, PresetBody};
+use project::edit::presets::{preset_of, same_preset, PresetBody};
 use project::edit::RackFields;
+use editor_core::rack_view::{self, Part};
 use project::types::{FxRack, Track};
 
 const KNOB: f32 = 26.0; // ds-ok: the knob's face, as the mixer's
-const MACRO_W: f32 = 58.0; // ds-ok: a macro's cell: name over knob over value, three to a 196 px card
-const NAME_MIN: f32 = 76.0; // ds-ok: the preset name wraps below this, the buttons go to a second row
+const KNOB_BOX: f32 = 28.0; // ds-ok: the knob's hit box
+const MACROS_W: f32 = 136.0; // ds-ok: a rack's macro column (w-[136px])
+const MAPS_W: f32 = 210.0; // ds-ok: Map mode's list beside it (w-[210px])
+const NAME_MIN: f32 = 96.0; // ds-ok: ‹ name › takes this much before Compare and the arrow wrap to a second row
+const PRESET_MIN: f32 = 232.0; // ds-ok: the preset line's share of a rack's title bar before it wraps under the name
 const SHEET_W: f32 = 380.0; // ds-ok: the web's Save sheet is 420, this fits the card row
 
 /// What the ··· of a macro or a rack's preset name opened.
@@ -34,7 +38,7 @@ enum Ask { Save(String), Rename(String), Delete(String) }
 struct MacroDrag { track: String, rack: String, n: i64, y0: f32, v0: f32, moved: bool }
 
 pub struct PresetUi {
-    store: Store,
+    pub(super) store: Store,
     menu: Option<(PMenu, (f32, f32))>,
     ask: Option<Ask>,
     name: Entity<TextField>,
@@ -42,12 +46,17 @@ pub struct PresetUi {
     colors: i64,
     drag: Option<MacroDrag>,
     live: Option<(String, i64, f32)>,
+    compare: Compare,
+    /// Map mode (the view column's Map): the rack and the macro a knob click maps to.
+    pub(super) map: Option<(String, i64)>,
+    /// A macro's name being typed (a double-click on it): rack, macro, field.
+    naming: Option<(String, i64, Entity<TextField>)>,
 }
 
 impl PresetUi {
     pub fn new(cx: &mut Context<DevicePanel>) -> Self {
         let name = cx.new(|cx| TextField::new("Preset name", cx));
-        PresetUi { store: Store::load(), menu: None, ask: None, name, draft: String::new(), colors: 0, drag: None, live: None }
+        PresetUi { store: Store::load(), menu: None, ask: None, name, draft: String::new(), colors: 0, drag: None, live: None, compare: Compare::default(), map: None, naming: None }
     }
     /// The sheet's name field: Return saves, Esc cancels.
     pub fn subscribe(&self, cx: &mut Context<DevicePanel>) -> Subscription {
@@ -82,10 +91,16 @@ fn index_of(t: &Track, unit: &str) -> usize {
     }.unwrap_or(t.fx.len())
 }
 
-/// What a macro is called: its name, else what it turns (the first parameter), else "Macro n".
-fn macro_name(r: &FxRack, n: usize) -> String {
+/// What a macro is called: its name, else what it turns (the first parameter's name as saved), else "Macro n".
+fn macro_name(t: &Track, r: &FxRack, n: usize) -> String {
     let m = &r.macros[n];
-    m.name.clone().or_else(|| m.maps.first().map(|x| x.param.clone())).unwrap_or_else(|| format!("Macro {}", n + 1))
+    m.name.clone().or_else(|| m.maps.first().map(|x| saved_param(t, &x.slot, &x.param).map_or_else(|| x.param.clone(), |p| p.0))).unwrap_or_else(|| format!("Macro {}", n + 1))
+}
+/// A parameter's name and shown value as saved with the project (the slot's `info`).
+fn saved_param(t: &Track, slot: &str, id: &str) -> Option<(String, String)> {
+    let p = t.fx.iter().find(|s| s.key == slot)?.info.as_ref()?.as_array()?.iter().find(|p| p["id"].as_str() == Some(id))?.clone();
+    let (name, text, unit) = (p["name"].as_str()?.to_string(), p["text"].as_str().unwrap_or("").to_string(), p["unit"].as_str().unwrap_or(""));
+    Some((name, if unit.is_empty() || text.contains(unit) { text } else { format!("{text} {unit}") }))
 }
 
 impl DevicePanel {
@@ -95,11 +110,11 @@ impl DevicePanel {
 
     /// Loads a preset into the chain as one Undo step: it replaces `replace` (a slot key or `rack:<id>`), else lands
     /// at the end.
-    fn load_preset(&mut self, id: &str, replace: Option<String>, cx: &mut Context<Self>) {
+    pub(crate) fn load_preset(&mut self, id: &str, replace: Option<String>, cx: &mut Context<Self>) {
         let (Some(t), Some(e)) = (self.track(cx), self.presets.store.get(id).cloned()) else { return };
-        self.load_body(&t, &e.body, replace, Some(e.pref(&self.user(cx))), &format!("Load Preset {}", e.name), cx);
+        self.load_body(&t, &e.body, replace, Some(e.pref(&self.user(cx))), &format!("Load Preset {}", e.name), false, cx);
     }
-    fn load_body(&mut self, t: &Track, body: &PresetBody, replace: Option<String>, pref: Option<serde_json::Value>, what: &str, cx: &mut Context<Self>) {
+    fn load_body(&mut self, t: &Track, body: &PresetBody, replace: Option<String>, pref: Option<serde_json::Value>, what: &str, own: bool, cx: &mut Context<Self>) -> bool {
         // The same instrument rules as adding a plug-in (`add_at`): only on MIDI tracks, one a track.
         let plugins = self.lib.as_ref().map(|l| l.read(cx).plugins.clone()).unwrap_or_default();
         let inst = body.slots.iter().find(|s| plugins.iter().any(|p| p.id == s.plugin && super::devices::is_instrument(p)));
@@ -108,12 +123,39 @@ impl DevicePanel {
             let why = if !t.midi { Some(format!("{} is an instrument: put it on a MIDI track.", s.name)) }
                 else if t.fx.iter().any(|x| x.inst && !leaving(&x.key)) { Some(format!("{} has an instrument already: swap it, or add another MIDI track.", t.name)) }
                 else { None };
-            if let Some(why) = why { self.doc.update(cx, |d, _| d.last_step = Some(why)); return; }
+            if let Some(why) = why { self.doc.update(cx, |d, _| d.last_step = Some(why)); return false; }
         }
         let index = replace.as_deref().map_or(t.fx.len(), |u| index_of(t, u));
+        // The preset's plug-in settings come along from where the store keeps them when this project lacks them (a
+        // preset saved in another project); a project that has them gives the store a copy (presets saved earlier).
+        let have = self.doc.read(cx).edit.plugin_states();
+        self.presets.store.keep_states(body, have);
+        let more = self.presets.store.states_for(body, have);
+        if !more.is_empty() { self.doc.update(cx, |d, _| d.edit.add_plugin_states(more)); }
         let mut made = None;
         self.write(what, cx, |e, tid| made = e.place_preset(tid, body, index, replace.as_deref(), pref.as_ref()));
-        if let Some(u) = made { self.sel = vec![u]; }
+        let Some(u) = made else { return false };
+        // Compare's own replacement keeps the held edits (they follow the new key); any other load that replaces the
+        // compared rack ends the compare, and a load elsewhere leaves it alone.
+        if own { self.presets.compare.rekey(&u); }
+        else if let Some(r) = replace.as_deref() { self.presets.compare.forget(&t.id, r); }
+        self.sel = vec![u];
+        true
+    }
+
+    /// Compare: the preset as saved, and back to the edits (web `backToPreset`).
+    fn compare_press(&mut self, unit: &str, cx: &mut Context<Self>) {
+        let Some(t) = self.track(cx) else { return };
+        let Some(rack) = unit.strip_prefix("rack:").and_then(|r| t.racks.iter().find(|x| x.id == r)) else { return };
+        let (base, now) = (pref_base(&rack.preset), preset_of(&t, unit));
+        let changed = matches!((&base, &now), (Some(b), Some(n)) if !same_preset(n, b));
+        let before = self.presets.compare.clone();
+        let Some(step) = self.presets.compare.press(&t.id, unit, changed, now, base.as_ref()) else { return };
+        let (body, what) = match step { CompareStep::Show(b) => (b, "Compare: Preset"), CompareStep::Restore(e) => (e, "Compare: Edits") };
+        let pref = rack.preset.clone();
+        // The step took the held edits; they stay if the load is refused, so Compare can be retried.
+        if !self.load_body(&t, &body, Some(unit.to_string()), pref, what, true, cx) { self.presets.compare = before; }
+        cx.notify();
     }
     fn user(&self, cx: &gpui::App) -> String { self.doc.read(cx).edit.ed.user.clone() }
 
@@ -166,10 +208,13 @@ impl DevicePanel {
     fn save_unit(&mut self, unit: &str, name: &str, colors: i64, cx: &mut Context<Self>) {
         let Some(t) = self.track(cx) else { return };
         let id = self.doc.update(cx, |d, _| d.edit.ed.new_id());
-        let Some(e) = self.presets.store.save_unit(&t, unit, name, colors, id, Self::now_ms()) else { return };
+        let states = self.doc.read(cx).edit.plugin_states();
+        let Some(e) = self.presets.store.save_unit(&t, unit, name, colors, id, Self::now_ms(), states) else { return };
         let by = self.user(cx);
         let u = unit.to_string();
         self.write(&format!("Save Preset {}", e.name), cx, |ed, tid| ed.set_preset_ref(tid, &u, Some(&e.pref(&by))));
+        // A saved rack is the preset now: Compare ends (a failed save returned above and keeps the held edits).
+        self.presets.compare.forget(&t.id, &u);
         self.doc.update(cx, |d, _| d.last_step = Some(format!("Saved \"{name}\" to your presets.")));
     }
 
@@ -196,15 +241,22 @@ impl DevicePanel {
 
     // ---------- a rack's preset line ----------
 
-    /// ‹ name ▾ › and Save under a rack's title bar. "Changed" says the rack no longer matches the preset it came from.
-    pub(super) fn preset_line(&mut self, t: &Track, rack_id: &str, cx: &mut Context<Self>) -> AnyElement {
-        let Some(rack) = t.racks.iter().find(|r| r.id == rack_id) else { return div().into_any_element() };
+    /// After a rack's name in its title bar (Presets.tsx PresetLine): ‹ name ⌄ › and then Compare, the save arrow and
+    /// `more` (the rack's ···), one row when there is room, else Compare and the rest wrap to the right of a second row.
+    pub(super) fn preset_line(&mut self, t: &Track, rack_id: &str, more: AnyElement, cx: &mut Context<Self>) -> AnyElement {
+        use crate::kit::glyph::{self, Glyph};
+        use super::devices::{arrow, tiny};
+        let Some(rack) = t.racks.iter().find(|r| r.id == rack_id) else { return more };
         let this = cx.entity().downgrade();
         let unit = format!("rack:{rack_id}");
         let name = pref_name(&rack.preset);
         let changed = match (pref_base(&rack.preset), preset_of(t, &unit)) { (Some(base), Some(now)) => !same_preset(&now, &base), _ => false };
+        self.presets.compare.settle(&t.id, &unit, changed);
+        let comparing = self.presets.compare.showing(&t.id, &unit, changed);
+        let no_compare = self.presets.compare.disabled(&t.id, &unit, changed);
         let racks: Vec<String> = self.presets.store.racks().iter().map(|e| e.id.clone()).collect();
         let at = pref_id(&rack.preset).and_then(|i| racks.iter().position(|r| *r == i));
+        let none = racks.is_empty();
         let step = |dir: i64| {
             let (racks, unit) = (racks.clone(), unit.clone());
             on(&this, move |p, _, cx| {
@@ -215,26 +267,31 @@ impl DevicePanel {
             })
         };
         let (u2, id2) = (unit.clone(), rack_id.to_string());
-        let (this2, this3) = (this.clone(), this.clone());
+        let (this2, this3, this4) = (this.clone(), this.clone(), this.clone());
+        let u3 = unit.clone();
         div()
-            .flex().flex_wrap().items_center().gap_x(theme::sp(0.5)).px(theme::sp(1.))
-            .border_b_1().border_color(theme::c(theme::EDGE))
-            .child(Tool::new(format!("fx-prev-{rack_id}"), "‹").named("").on_click(step(-1)))
-            .child(div().id(SharedString::from(format!("fx-preset-{rack_id}")))
-                .role(gpui::Role::Button).aria_label(SharedString::from(format!("Presets for rack: {}", name.clone().unwrap_or_else(|| "no preset".into()))))
-                .flex().flex_1().min_w(px(NAME_MIN)).min_h(px(theme::H_CTL_XS)).items_center().gap(theme::sp(1.)).px(theme::sp(1.)).py(theme::sp(0.5)).rounded(px(theme::R1))
-                .text_size(px(theme::T_XS))
-                .hover(|s| s.bg(theme::ca(theme::WHITE, 0.06)))
-                .on_mouse_down(MouseButton::Left, move |ev: &MouseDownEvent, _, cx| {
-                    cx.stop_propagation();
-                    let at = (f32::from(ev.position.x), f32::from(ev.position.y));
-                    let _ = this2.update(cx, |p, cx| { p.presets.menu = Some((PMenu::Rack(id2.clone()), at)); cx.notify(); });
-                })
-                .child(div().flex_1().min_w_0().text_color(theme::c(if name.is_some() { theme::FG } else { theme::FG_3 })).child(name.clone().unwrap_or_else(|| "No preset".into())))
-                .when(changed, |d| d.child(div().flex_none().px(theme::sp(1.)).border_1().border_color(theme::c(theme::FILL_4)).text_size(px(theme::T_MICRO)).text_color(theme::c(theme::FG_2)).child("Changed")))
-                .child(div().flex_none().text_color(theme::c(theme::FG_2)).child("▾")))
-            .child(Tool::new(format!("fx-next-{rack_id}"), "›").named("").on_click(step(1)))
-            .child(Push::new(format!("fx-save-preset-{rack_id}"), "Save").small().on_click(on(&this3, move |p, w, cx| p.ask_save(&u2, w, cx))))
+            .flex().flex_1().flex_wrap().items_center().gap_x(theme::sp(0.5)).flex_basis(px(PRESET_MIN)).min_w_0().min_h(theme::sp(5.)).pr(theme::sp(0.5))
+            .child(div().flex().flex_1().flex_basis(px(NAME_MIN)).min_w_0().min_h(theme::sp(5.)).items_center().gap(theme::sp(0.5))
+                .child(arrow(format!("fx-prev-{rack_id}"), Glyph::Chevron, 90.0, "Previous rack preset", none).on_click(step(-1)))
+                .child(div().id(SharedString::from(format!("fx-preset-{rack_id}")))
+                    .role(gpui::Role::Button).aria_label(SharedString::from(format!("Presets for rack: {}", name.clone().unwrap_or_else(|| "no preset".into()))))
+                    .flex().flex_1().min_w_0().min_h(theme::sp(5.)).items_center().gap(theme::sp(1.)).px(theme::sp(1.)).py(px(theme::LINE_W))
+                    .text_size(px(theme::T_XS)).line_height(px(crate::panels::devices::LEAD_XS))
+                    .hover(|s| s.bg(theme::ca(theme::WHITE, 0.06)))
+                    .on_hover(crate::info::hover("Rack presets: ‹ and › step through them, the name lists them, Compare plays the preset as loaded, the arrow saves."))
+                    .on_mouse_down(MouseButton::Left, move |ev: &MouseDownEvent, _, cx| {
+                        cx.stop_propagation();
+                        let at = (f32::from(ev.position.x), f32::from(ev.position.y));
+                        let _ = this2.update(cx, |p, cx| { p.presets.menu = Some((PMenu::Rack(id2.clone()), at)); cx.notify(); });
+                    })
+                    .child(div().min_w_0().text_color(theme::c(if name.is_some() { theme::FG } else { theme::FG_3 })).child(name.clone().unwrap_or_else(|| "No preset".into())))
+                    .child(glyph::icon(Glyph::Chevron, 0.0, theme::c(theme::FG_2))))
+                .child(arrow(format!("fx-next-{rack_id}"), Glyph::Chevron, -90.0, "Next rack preset", none).on_click(step(1))))
+            .child(div().ml_auto().flex().flex_none().min_h(theme::sp(5.)).items_center().gap(theme::sp(0.5))
+                .child(tiny(format!("fx-compare-preset-{rack_id}"), "Compare", comparing, no_compare)
+                    .when(!no_compare, |d| d.on_click(on(&this4, move |p, _, cx| p.compare_press(&u3, cx)))))
+                .child(arrow(format!("fx-save-preset-{rack_id}"), Glyph::Save, 0.0, "Save rack preset", false).on_click(on(&this3, move |p, w, cx| p.ask_save(&u2, w, cx))))
+                .child(more))
             .into_any_element()
     }
 
@@ -272,7 +329,7 @@ impl DevicePanel {
             let _ = this2.update(cx, |p, cx| {
                 p.presets.menu = None;
                 let Some(t) = p.track(cx) else { return };
-                p.load_body(&t, &base, Some(u2.clone()), Some(pref), "Back to Preset", cx);
+                p.load_body(&t, &base, Some(u2.clone()), Some(pref), "Back to Preset", false, cx);
             });
         }).disabled(!changed));
         v
@@ -280,55 +337,189 @@ impl DevicePanel {
 
     // ---------- macros ----------
 
-    /// A rack's macros in use as knobs (name over knob over value), and "+ Macro" for the next.
+    /// A rack's macros (TrackView.tsx Macros, Live's Macro Controls): one 136 px column of the ones in use, each its name
+    /// over a knob with its value beside it, "+ Macro" for the next, and in Map mode what the chosen one turns beside it.
     pub(super) fn macros_block(&mut self, t: &Track, rack_id: &str, cx: &mut Context<Self>) -> AnyElement {
         let Some(rack) = t.racks.iter().find(|r| r.id == rack_id) else { return div().into_any_element() };
-        if !rack.show_macros { return div().into_any_element(); }
         let this = cx.entity().downgrade();
-        let shown: Vec<usize> = (0..rack.macros.len()).filter(|n| macro_shown(rack, *n)).collect();
-        let next = (0..rack.macros.len()).find(|n| !macro_shown(rack, *n));
+        let mapping = self.presets.map.as_ref().filter(|(r, _)| r == rack_id).map(|(_, n)| *n);
+        let shown: Vec<usize> = (0..rack.macros.len()).filter(|n| rack_view::shown(rack, *n, mapping)).collect();
+        let next = (0..rack.macros.len()).find(|n| !rack_view::shown(rack, *n, mapping));
+        let naming = self.presets.naming.clone().filter(|(r, _, _)| r == rack_id);
         let rid = rack_id.to_string();
         let live = self.presets.live.clone();
+        let lp = self.live.as_ref().and_then(|f| f(cx));
         let cells = shown.into_iter().map(|n| {
             let m = &rack.macros[n];
             let v = live.as_ref().filter(|l| l.0 == rid && l.1 == n as i64).map_or(m.v as f32, |l| l.2);
-            let name = macro_name(rack, n);
+            let name = macro_name(t, rack, n);
+            // One parameter mapped and its plug-in running: its words; else 0 to 127 (the saved words may be older
+            // than the macro's value).
+            let one = (m.maps.len() == 1).then(|| &m.maps[0]).and_then(|mp| lp.as_ref().and_then(|l| l.plug_params.lock().unwrap().list(&t.id, &mp.slot)
+                .and_then(|ps| ps.iter().find(|p| p.id == mp.param).map(|p| if p.unit.is_empty() || p.text.contains(&p.unit) { p.text.clone() } else { format!("{} {}", p.text, p.unit) }))));
+            let text = one.filter(|s| !s.is_empty() && live.is_none()).unwrap_or_else(|| format!("{}", (v * 127.0).round() as i64));
             let (this1, this2, r1, r2, tid2) = (this.clone(), this.clone(), rid.clone(), rid.clone(), t.id.clone());
-            div().flex().flex_col().items_center().gap(theme::sp(0.5)).w(px(MACRO_W))
-                .child(div().id(SharedString::from(format!("fx-macro-name-{rid}-{n}"))).role(gpui::Role::Button)
-                    .aria_label(SharedString::from(format!("Macro {}: {name}, what it turns", n + 1)))
-                    .w_full().px(theme::sp(0.5)).rounded(px(theme::R1)).text_size(px(theme::T_MICRO)).text_center()
-                    .text_color(theme::c(if m.maps.is_empty() { theme::FG_3 } else { theme::FG }))
-                    .hover(|s| s.bg(theme::ca(theme::WHITE, 0.06)))
-                    .on_mouse_down(MouseButton::Left, move |ev: &MouseDownEvent, _, cx| {
+            let picked = mapping == Some(n as i64);
+            let field = naming.as_ref().filter(|(_, k, _)| *k == n as i64).map(|(_, _, f)| f.clone());
+            let label = div().id(SharedString::from(format!("fx-macro-name-{rid}-{n}"))).role(gpui::Role::Button)
+                    .aria_label(SharedString::from(if mapping.is_some() { format!("Macro {}: {name}, map knobs to it", n + 1) } else { format!("Macro {}: {name}, what it turns; double-click renames", n + 1) }))
+                    .w_full().min_h(theme::sp(5.)).px(theme::sp(1.)).py(theme::sp(0.5)).rounded(px(theme::R1)).text_size(px(theme::T_XS)).line_height(px(crate::panels::devices::LEAD_XS)).text_center()
+                    .bg(theme::c(if picked { theme::ACCENT } else if m.maps.is_empty() { theme::FILL_2 } else { theme::FILL_3 }))
+                    .text_color(theme::c(if picked { theme::WHITE } else if m.maps.is_empty() { theme::FG_3 } else { theme::FG }))
+                    .on_mouse_down(MouseButton::Left, move |ev: &MouseDownEvent, window, cx| {
                         cx.stop_propagation();
                         let at = (f32::from(ev.position.x), f32::from(ev.position.y));
-                        let _ = this1.update(cx, |p, cx| { p.presets.menu = Some((PMenu::Macro(r1.clone(), n as i64), at)); cx.notify(); });
-                    })
-                    .child(name.clone()))
-                .child(div().id(SharedString::from(format!("fx-macro-knob-{rid}-{n}"))).role(gpui::Role::Slider)
-                    .aria_label(SharedString::from(format!("Macro {}: {name}", n + 1)))
-                    .size(px(KNOB))
-                    .on_mouse_down(MouseButton::Left, move |ev: &MouseDownEvent, _, cx| {
-                        cx.stop_propagation();
-                        let y = f32::from(ev.position.y);
-                        let _ = this2.update(cx, |p, cx| {
-                            let v0 = p.track(cx).and_then(|t| t.racks.iter().find(|x| x.id == r2).map(|x| x.macros[n].v as f32)).unwrap_or(0.0);
-                            p.presets.drag = Some(MacroDrag { track: tid2.clone(), rack: r2.clone(), n: n as i64, y0: y, v0, moved: false });
+                        let (count, r) = (ev.click_count, r1.clone());
+                        let _ = this1.update(cx, |p, cx| {
+                            if count >= 2 { p.presets.menu = None; p.macro_rename(&r, n as i64, window, cx); }
+                            else if p.presets.map.as_ref().is_some_and(|(x, _)| *x == r) { p.presets.map = Some((r, n as i64)); }
+                            else { p.presets.menu = Some((PMenu::Macro(r, n as i64), at)); }
+                            cx.notify();
                         });
                     })
-                    .child(canvas(|_, _, _| (), move |b, _, window, _| knob::paint(window, b, v, 0.0, false)).size_full()))
-                .child(div().text_size(px(theme::T_MICRO)).text_color(theme::c(theme::FG_2)).child(format!("{}", (v * 127.0).round() as i64)))
+                    .child(name.clone());
+            div().flex().flex_col().flex_none().gap(theme::sp(0.5)).w_full()
+                .child(match field { Some(f) => div().w_full().child(f).into_any_element(), None => label.into_any_element() })
+                .child(div().flex().items_center().gap(theme::sp(1.5)).w_full()
+                    .child(macro_keys(div().id(SharedString::from(format!("fx-macro-knob-{rid}-{n}"))).role(gpui::Role::Slider)
+                        .aria_label(SharedString::from(format!("Macro {}: {name}", n + 1))).aria_value(SharedString::from(text.clone()))
+                        .aria_numeric_value(v as f64).aria_min_numeric_value(0.0).aria_max_numeric_value(1.0), this.clone(), &tid2, &r2, n as i64)
+                        .size(px(KNOB_BOX)).flex().flex_none().items_center().justify_center()
+                        .on_mouse_down(MouseButton::Left, move |ev: &MouseDownEvent, _, cx| {
+                            cx.stop_propagation();
+                            let y = f32::from(ev.position.y);
+                            if ev.modifiers.alt {
+                                // Option-click puts the macro back at 0 (web TrackView's macro knob, def 0), one step.
+                                let _ = this2.update(cx, |p, cx| p.macro_reset(&tid2, &r2, n as i64, cx));
+                                return;
+                            }
+                            let _ = this2.update(cx, |p, cx| {
+                                let v0 = p.track(cx).and_then(|t| t.racks.iter().find(|x| x.id == r2).map(|x| x.macros[n].v as f32)).unwrap_or(0.0);
+                                p.presets.drag = Some(MacroDrag { track: tid2.clone(), rack: r2.clone(), n: n as i64, y0: y, v0, moved: false });
+                            });
+                        })
+                        .child(canvas(|_, _, _| (), move |b, _, window, _| knob::paint(window, b, v, 0.0, false)).size(px(KNOB))))
+                    .child(div().flex_1().min_w_0().text_size(px(theme::T_XS)).line_height(px(crate::panels::devices::LEAD_XS)).text_color(theme::c(theme::FG)).line_clamp(2).child(text)))
         }).collect::<Vec<_>>();
         let (this3, r3) = (this.clone(), rid.clone());
-        div().id(SharedString::from(format!("fx-macros-{rid}"))).flex().flex_col().flex_1().min_h_0().overflow_y_scroll()
-            .gap(theme::sp(1.)).p(theme::sp(2.)).bg(theme::c(theme::FILL_2))
-            .child(div().flex().flex_wrap().gap(theme::sp(1.)).children(cells))
-            .children(next.map(|n| Push::new(format!("fx-macro-add-{rid}"), "+ Macro").small().on_click(on(&this3, move |p, _, cx| {
-                let r = r3.clone();
-                p.write("Add Macro", cx, |e, tid| e.set_rack(tid, &r, RackFields { macro_count: Some(n as i64 + 1), ..Default::default() }));
-            }))))
+        div().id(SharedString::from(format!("fx-macros-{rid}"))).flex().flex_none().h_full().gap(theme::sp(2.)).p(theme::sp(1.5)).bg(theme::c(theme::FILL_2))
+            .child(div().id(SharedString::from(format!("fx-macros-list-{rid}"))).flex().flex_col().flex_none().w(px(MACROS_W)).gap(theme::sp(1.5)).overflow_y_scroll()
+                .children(cells)
+                .children(next.map(|n| div().id(SharedString::from(format!("fx-macro-add-{rid}"))).role(gpui::Role::Button).aria_label("Add a macro")
+                    .flex().flex_none().items_center().justify_center().min_h(theme::sp(6.)).rounded(px(theme::R1)).border_1().border_dashed().border_color(theme::c(theme::FILL_4))
+                    .text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).hover(|s| s.bg(theme::ca(theme::WHITE, 0.06)))
+                    .child("+ Macro")
+                    .on_click(on(&this3, move |p, _, cx| {
+                        let r = r3.clone();
+                        p.write("Add Macro", cx, |e, tid| e.set_rack(tid, &r, RackFields { macro_count: Some(n as i64 + 1), ..Default::default() }));
+                        if p.presets.map.as_ref().is_some_and(|(x, _)| *x == r) { p.presets.map = Some((r, n as i64)); }
+                    })))))
+            .children(mapping.map(|n| self.map_list(t, rack, n as usize, cx)))
             .into_any_element()
+    }
+
+    /// Map mode under the macros: what to do, and what the chosen macro turns, each with Unmap (TrackView.tsx MacroMaps).
+    fn map_list(&self, t: &Track, rack: &FxRack, n: usize, cx: &mut Context<Self>) -> AnyElement {
+        let this = cx.entity().downgrade();
+        let name = macro_name(t, rack, n);
+        let live = self.live.as_ref().and_then(|f| f(cx));
+        let maps = rack.macros.get(n).map(|m| m.maps.clone()).unwrap_or_default();
+        let rows = maps.into_iter().filter_map(|m| {
+            let s = t.fx.iter().find(|s| s.key == m.slot && s.rack.as_deref() == Some(rack.id.as_str()))?;
+            let param = live.as_ref().and_then(|l| l.plug_params.lock().unwrap().list(&t.id, &s.key).and_then(|v| v.iter().find(|p| p.id == m.param).map(|p| p.name.clone())))
+                .or_else(|| s.info.as_ref().and_then(|v| v.as_array()).and_then(|a| a.iter().find(|p| p["id"].as_str() == Some(m.param.as_str()))).and_then(|p| p["name"].as_str()).map(String::from))
+                .unwrap_or_else(|| m.param.clone());
+            let slot = if s.name.is_empty() { s.plugin.clone() } else { s.name.clone() };
+            let (this, r, k, p) = (this.clone(), rack.id.clone(), s.key.clone(), m.param.clone());
+            Some(div().flex().items_center().gap(theme::sp(1.)).text_size(px(theme::T_XS))
+                .child(div().flex_1().min_w_0().text_color(theme::c(theme::FG)).child(format!("{slot}: {param}")))
+                .child(super::devices::tiny(SharedString::from(format!("fx-macro-unmap-{}-{}", s.key, m.param)), "Unmap", false, false).text_color(theme::c(theme::FG_2)).on_click(on(&this, move |pn, _, cx| {
+                    let (r, k, p) = (r.clone(), k.clone(), p.clone());
+                    pn.write(&format!("Unmap Macro {}", n + 1), cx, |e, tid| e.unmap_macro(tid, &r, n as i64, &k, &p));
+                }))))
+        }).collect::<Vec<_>>();
+        div().flex().flex_col().flex_none().w(px(MAPS_W)).gap(theme::sp(1.5)).pl(theme::sp(2.)).border_l_1().border_color(theme::c(theme::EDGE))
+            .child(div().text_size(px(theme::T_XS)).line_height(px(16.8)).text_color(theme::c(theme::FG_2)) // ds-ok: the web's own leading and offsets here
+                .child(format!("Click a knob in this rack's plug-ins to map it to {name}. Click a mapped knob again to unmap it.")))
+            .children(rows)
+            .into_any_element()
+    }
+
+    /// Double-click on a macro's name: its name in a field; Return keeps it (empty: named after what it turns), Esc leaves it.
+    fn macro_rename(&mut self, rack: &str, n: i64, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(t) = self.track(cx) else { return };
+        let now = t.racks.iter().find(|r| r.id == rack).and_then(|r| r.macros.get(n as usize)).and_then(|m| m.name.clone()).unwrap_or_default();
+        let f = cx.new(|cx| { let mut f = TextField::new("Macro name", cx); f.set_text(now, cx); f.select_whole(cx); f });
+        let r = rack.to_string();
+        self._subs.push(cx.subscribe(&f, move |this: &mut Self, _, ev: &FieldEvent, cx| {
+            match ev {
+                FieldEvent::Submit(s) => {
+                    let (r, name) = (r.clone(), rack_view::rename(s));
+                    this.write(&format!("Rename Macro {}", n + 1), cx, |e, tid| e.set_macro_name(tid, &r, n, name.as_deref()));
+                    this.presets.naming = None;
+                }
+                FieldEvent::Cancel => this.presets.naming = None,
+                FieldEvent::Changed(_) => {}
+            }
+            cx.notify();
+        }));
+        let h = gpui::Focusable::focus_handle(f.read(cx), cx);
+        window.focus(&h, cx);
+        self.presets.naming = Some((rack.to_string(), n, f));
+    }
+
+    /// The rack's view column (Live's): Macros and Devices show or hide those parts, Map while the macros show; each
+    /// written bottom to top in a 22 px column.
+    pub(super) fn view_column(&mut self, t: &Track, rack_id: &str, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let Some(rack) = t.racks.iter().find(|r| r.id == rack_id) else { return div().into_any_element() };
+        let this = cx.entity().downgrade();
+        let mapping = self.presets.map.as_ref().is_some_and(|(r, _)| r == rack_id);
+        let button = |p: &Self, part: Part, word: &'static str, lit: bool, window: &mut Window| {
+            let (this, r) = (this.clone(), rack_id.to_string());
+            p.view_button(format!("fx-view-{word}-{rack_id}"), word, lit, false, window).on_click(on(&this, move |p, _, cx| p.rack_view(&r, part, cx)))
+        };
+        let (r, start) = (rack_id.to_string(), rack_view::map_start(rack));
+        let macros = button(self, Part::Macros, "Macros", !rack.folded && rack.show_macros, window);
+        let devices = button(self, Part::Devices, "Devices", !rack.folded && rack.show_devices, window);
+        let map = (!rack.folded && rack.show_macros).then(|| self.view_button(format!("fx-view-Map-{rack_id}"), "Map", mapping, true, window).on_click(on(&this, move |p, _, cx| {
+            p.presets.map = if mapping { None } else { Some((r.clone(), start)) };
+            cx.notify();
+        })));
+        div().flex().flex_col().flex_none().items_center().w(px(super::devices::VIEW_W)).gap(px(theme::LINE_W)).py(px(theme::LINE_W)).bg(theme::c(theme::FILL_2))
+            .child(macros)
+            .child(devices)
+            .children(map.map(|m| div().flex().flex_col().items_center().child(div().h(theme::sp(1.5))).child(m)))
+            .into_any_element()
+    }
+    fn rack_view(&mut self, rack: &str, part: Part, cx: &mut Context<Self>) {
+        let Some(t) = self.track(cx) else { return };
+        let Some(r) = t.racks.iter().find(|x| x.id == rack) else { return };
+        if rack_view::ends_map(r, part) && self.presets.map.as_ref().is_some_and(|(x, _)| x == rack) { self.presets.map = None; }
+        let (folded, m, d) = rack_view::toggle(r, part);
+        let what = match (part, if part == Part::Macros { m } else { d }) {
+            (Part::Macros, true) => "Show Macros", (Part::Macros, false) => "Hide Macros",
+            (Part::Devices, true) => "Show Devices", (Part::Devices, false) => "Hide Devices",
+        };
+        let id = rack.to_string();
+        self.write(what, cx, |e, tid| e.set_rack(tid, &id, RackFields { folded: Some(folded), show_macros: Some(m), show_devices: Some(d), ..Default::default() }));
+    }
+
+    /// A click on a knob of a rack's plug-in in Map mode: maps it to the chosen macro, or unmaps it. True when mapped.
+    pub(super) fn map_click(&mut self, t: &Track, key: &str, param: &str, now: f64, cx: &mut Context<Self>) -> bool {
+        let Some(rack) = t.fx.iter().find(|s| s.key == key).and_then(|s| s.rack.clone()) else { return false };
+        let Some((_, n)) = self.presets.map.clone().filter(|(r, _)| *r == rack) else { return false };
+        if param.is_empty() { return true; }
+        let on = t.racks.iter().find(|r| r.id == rack).and_then(|r| r.macros.get(n as usize)).is_some_and(|m| m.maps.iter().any(|x| x.slot == key && x.param == param));
+        let (k, p) = (key.to_string(), param.to_string());
+        self.write(&format!("{} Macro {}", if on { "Unmap" } else { "Map" }, n + 1), cx, |e, tid| e.map_macro(tid, &rack, n, &k, &p, now, true));
+        true
+    }
+    /// Which macro turns a parameter of a rack's plug-in, and whether it is the one Map mode maps to.
+    pub(super) fn macro_of(&self, t: &Track, key: &str, param: &str) -> Option<(i64, bool)> {
+        let rack = t.fx.iter().find(|s| s.key == key)?.rack.clone()?;
+        let r = t.racks.iter().find(|r| r.id == rack)?;
+        let n = r.macros.iter().position(|m| m.maps.iter().any(|x| x.slot == key && x.param == param))? as i64;
+        Some((n, self.presets.map.as_ref().is_some_and(|(x, k)| *x == rack && *k == n)))
     }
 
     /// What macro `n` turns: each plug-in of the rack and its parameters (those with a value, those it turns), a tick
@@ -388,13 +579,35 @@ impl DevicePanel {
         self.presets.live = Some((d.rack.clone(), d.n, v));
         cx.notify();
     }
+    /// Option-click on a macro's knob: back to 0, written with what it turns, one Undo step.
+    pub(super) fn macro_reset(&mut self, track: &str, rack: &str, n: i64, cx: &mut Context<Self>) {
+        let Some(t) = self.track(cx).filter(|t| t.id == track) else { return };
+        let Some(r) = t.racks.iter().find(|r| r.id == rack) else { return };
+        if r.macros.get(n as usize).is_none_or(|m| m.v == 0.0) { return; }
+        let name = macro_name(&t, r, n as usize);
+        let (tr, rk) = (track.to_string(), rack.to_string());
+        self.doc.update(cx, |doc, cx| doc.write(&format!("Reset {name}"), cx, |e| e.set_macro_value(&tr, &rk, n, 0.0)));
+        cx.notify();
+    }
+    /// A key on a focused macro knob, or VoiceOver's up and down: a step, written with what it turns, one Undo step.
+    pub(super) fn macro_key(&mut self, track: &str, rack: &str, n: i64, step: crate::kit::access::Nudge, fine: bool, cx: &mut Context<Self>) {
+        let Some(t) = self.track(cx).filter(|t| t.id == track) else { return };
+        let Some(r) = t.racks.iter().find(|r| r.id == rack) else { return };
+        let Some(m) = r.macros.get(n as usize) else { return };
+        let v = knob::key_step(m.v as f32, step, fine, 0) as f64;
+        if v == m.v { return; }
+        let name = macro_name(&t, r, n as usize);
+        let (tr, rk) = (track.to_string(), rack.to_string());
+        self.doc.update(cx, |doc, cx| doc.write(&format!("Turn {name}"), cx, |e| e.set_macro_value(&tr, &rk, n, v)));
+        cx.notify();
+    }
     /// Release: the value is written with what it turns, one Undo step.
     pub(super) fn macro_drag_end(&mut self, cx: &mut Context<Self>) {
         let (d, live) = (self.presets.drag.take(), self.presets.live.take());
         let (Some(d), Some((_, _, v))) = (d, live) else { return };
         if !d.moved { return; }
         // On the track the drag started on, even if the selection moved meanwhile.
-        let name = self.track(cx).filter(|t| t.id == d.track).and_then(|t| t.racks.iter().find(|r| r.id == d.rack).map(|r| macro_name(r, d.n as usize))).unwrap_or_else(|| format!("Macro {}", d.n + 1));
+        let name = self.track(cx).filter(|t| t.id == d.track).and_then(|t| t.racks.iter().find(|r| r.id == d.rack).map(|r| macro_name(&t, r, d.n as usize))).unwrap_or_else(|| format!("Macro {}", d.n + 1));
         self.doc.update(cx, |doc, cx| doc.write(&format!("Turn {name}"), cx, |e| e.set_macro_value(&d.track, &d.rack, d.n, v as f64)));
     }
 
@@ -450,4 +663,16 @@ impl DevicePanel {
 
 fn on_toggle(this: &WeakEntity<DevicePanel>, i: usize) -> impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static {
     on(this, move |p, _, cx| { p.presets.colors ^= 1 << i; cx.notify() })
+}
+
+/// A macro knob takes the arrow keys (Shift finer, Home and End) and VoiceOver's Increment and Decrement, as the old
+/// React Aria slider did.
+fn macro_keys(el: gpui::Stateful<gpui::Div>, me: gpui::WeakEntity<DevicePanel>, track: &str, rack: &str, n: i64) -> gpui::Stateful<gpui::Div> {
+    use crate::kit::access::{self, Nudge};
+    let (m1, t1, r1) = (me.clone(), track.to_string(), rack.to_string());
+    let (t2, r2) = (track.to_string(), rack.to_string());
+    let el = el.focusable().on_key_down(move |ev: &gpui::KeyDownEvent, _, cx| {
+        if let Some((step, fine)) = access::nudge(ev) { cx.stop_propagation(); m1.update(cx, |p, cx| p.macro_key(&t1, &r1, n, step, fine, cx)).ok(); }
+    });
+    access::on_step(el, move |step: Nudge, _, cx| { me.update(cx, |p, cx| p.macro_key(&t2, &r2, n, step, false, cx)).ok(); })
 }

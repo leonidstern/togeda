@@ -11,7 +11,6 @@
 #   daw_bridge_core  services/     the project services behind the socket: Bridge, the native engine, exports,
 #                                  media store, project folders, uploads, sign-in
 #   togeda_engine    capi/         the one shared library the GPUI app links (include/togeda_engine.h)
-#   daw_bridge_web   old_app/      the old web-view app's page server; goes with old_app/
 #
 # helpers/ are the plug-in processes, tools/ the command line programs, tests/ every test and bench.
 # Audio Units hosted with Apple's own APIs (Leo 2026-10-26: no JUCE), VST3 through the Steinberg VST3 SDK (MIT
@@ -79,6 +78,14 @@ set(OPUS_BUILD_PROGRAMS OFF CACHE BOOL "" FORCE)
 set(OPUS_BUILD_TESTING OFF CACHE BOOL "" FORCE)
 set(OPUS_INSTALL_PKG_CONFIG_MODULE OFF CACHE BOOL "" FORCE)
 set(OPUS_INSTALL_CMAKE_CONFIG_MODULE OFF CACHE BOOL "" FORCE)
+# Every arm64 has NEON: Opus's own NEON code then, not its plain C (it can't detect it at run time on a Mac, so
+# without this the quick copies' encode ran all scalar: 563 ms for 2 minutes on an M5). The bytes of a quick copy
+# change with it (still a valid Opus stream, checked by daw-media check-proxy).
+if(CMAKE_OSX_ARCHITECTURES STREQUAL "arm64" OR (NOT CMAKE_OSX_ARCHITECTURES AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(arm64|aarch64|ARM64)$"))
+  # OPUS_MAY_HAVE_NEON stays on: Opus declares its NEON functions only with it (its "run-time detection needed"
+  # message is harmless, the presumed calls need none).
+  set(OPUS_PRESUME_NEON ON CACHE BOOL "" FORCE)
+endif()
 set(BUILD_CXXLIBS OFF CACHE BOOL "" FORCE)
 set(BUILD_PROGRAMS OFF CACHE BOOL "" FORCE)
 set(BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
@@ -298,17 +305,8 @@ target_link_libraries(daw_bridge_core PUBLIC daw_plugin_host daw_wire daw_io daw
 # Updates (Sparkle) are checked only by builds with the public key; CI derives it from the SPARKLE_PRIVATE_KEY
 # secret.
 set(DAW_BRIDGE_ED_KEY "" CACHE STRING "Update signing public key, base64 (Sparkle's SUPublicEDKey)")
-set(DAW_BRIDGE_UPDATES "https://bridge.togeda.app" CACHE STRING "Where updates are published")
-set(DAW_BRIDGE_FEED "${DAW_BRIDGE_UPDATES}/appcast.xml")
 target_compile_definitions(daw_native_headers INTERFACE DAW_BRIDGE_VERSION="${PROJECT_VERSION}"
   DAW_BRIDGE_BUILD_NUMBER=${DAW_BRIDGE_BUILD} DAW_BRIDGE_ED_KEY="${DAW_BRIDGE_ED_KEY}")
-
-# The old app's web view plumbing: the page server (AppServer) and the web build's updater (WebUpdate). Its own library, so the GPUI app's engine (togeda_engine) and the headless
-# tools don't carry it (Leo 2026-12-01, web removal step 1); it goes with the old app.
-add_library(daw_bridge_web STATIC old_app/core/AppServer.cpp old_app/core/WebUpdate.cpp)
-target_include_directories(daw_bridge_web PUBLIC old_app/core)
-target_link_libraries(daw_bridge_web PUBLIC daw_bridge_core)
-target_compile_options(daw_bridge_web PRIVATE -Wall -Wextra)
 
 if(UNIX AND NOT APPLE)
   target_link_libraries(daw_plugin_host PUBLIC rt)  # shm_open (plug-ins in their own process, RemoteHost.cpp)
@@ -343,11 +341,11 @@ if(DAW_BRIDGE_EMBED)
   target_link_libraries(togeda_engine PRIVATE daw_bridge_core)
   target_include_directories(togeda_engine PUBLIC include)
   if(APPLE)
-    target_sources(togeda_engine PRIVATE capi/EngineMac.mm services/Http.mm services/PlayableCopy.mm services/ShareVideo.mm
+    target_sources(togeda_engine PRIVATE capi/EngineMac.mm services/Keychain.mm services/Http.mm services/PlayableCopy.mm services/ShareVideo.mm
       services/ReadPicture.mm services/CutRender.mm io/AppAudio.mm io/MidiMac.mm ${MAC_PLUGIN_SOURCES})
     target_compile_definitions(togeda_engine PRIVATE DAW_BRIDGE_AU=1)
     target_compile_options(togeda_engine PRIVATE $<$<COMPILE_LANGUAGE:OBJCXX>:-fobjc-arc>)
-    target_link_libraries(togeda_engine PRIVATE ${MAC_FRAMEWORKS} "-framework CoreMIDI" "-framework SystemConfiguration"
+    target_link_libraries(togeda_engine PRIVATE ${MAC_FRAMEWORKS} "-framework CoreMIDI" "-framework SystemConfiguration" "-framework Security"
       "-framework UniformTypeIdentifiers" "-framework CoreText" "-framework CoreVideo" "-framework CoreMedia"
       "-framework VideoToolbox" "-framework QuartzCore" "-framework CoreImage" "-framework ImageIO" "-framework Metal")
     # Only the C interface leaves the library.
@@ -416,8 +414,6 @@ if(TOGEDA_TESTS)
   endforeach()
   add_executable(remote-host-test tests/remote-host-test.cpp)
   target_link_libraries(remote-host-test PRIVATE daw_plugin_host)
-  add_executable(app-server-test tests/app-server-test.cpp)
-  target_link_libraries(app-server-test PRIVATE daw_bridge_web)
   # Not in CI. native-load-bench: Native playback under load, old priorities vs real time and workgroups (takes
   # the whole machine). chain-handoff-bench: a block into a plug-in chain and back, time and heap allocations.
   # native-edit-bench: the engine while the person edits, a snapshot every 30 ms on a 5,000-clip project.
@@ -452,60 +448,12 @@ if(APPLE)
     MACOSX_BUNDLE_BUNDLE_VERSION ${DAW_BRIDGE_BUILD}
     MACOSX_BUNDLE_SHORT_VERSION_STRING ${PROJECT_VERSION})
 
-  # ---------- old_app/: the web-view Togeda.app, until the GPUI app replaces it ----------
-  set(OLD old_app/mac)
-  set(ICON ${CMAKE_CURRENT_SOURCE_DIR}/../crates/app/macos/AppIcon.icns)
-  set_source_files_properties(${ICON} PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
-  add_executable(DawBridge MACOSX_BUNDLE ${OLD}/App.mm ${OLD}/Studio.mm ${OLD}/Keychain.mm ${OLD}/TestControl.mm
-    ${OLD}/WebUpdate.mm ${OLD}/AppBasics.mm ${ICON} services/Http.mm services/PlayableCopy.mm
-    services/ShareVideo.mm services/CutRender.mm services/ReadPicture.mm io/AppAudio.mm io/MidiMac.mm
-    ${MAC_PLUGIN_SOURCES})
-  target_include_directories(DawBridge PRIVATE ${OLD})
-  target_link_libraries(DawBridge PRIVATE daw_bridge_web daw_bridge_core ${MAC_FRAMEWORKS} "-framework CoreMIDI" "-framework ServiceManagement" "-framework SystemConfiguration"
-    "-framework WebKit" "-framework UniformTypeIdentifiers" "-framework Security"
-    "-framework CoreText" "-framework CoreVideo" "-framework CoreMedia" "-framework CoreImage" "-framework ImageIO"
-    "-framework VideoToolbox" "-framework QuartzCore" "-framework Metal")
-  target_compile_options(DawBridge PRIVATE -fobjc-arc)
-  set_target_properties(DawBridge PROPERTIES
-    OUTPUT_NAME "Togeda"
-    MACOSX_BUNDLE_INFO_PLIST ${CMAKE_CURRENT_SOURCE_DIR}/${OLD}/Info.plist.in
-    MACOSX_BUNDLE_GUI_IDENTIFIER com.leonidstern.dawbridge
-    MACOSX_BUNDLE_BUNDLE_VERSION ${DAW_BRIDGE_BUILD}
-    MACOSX_BUNDLE_SHORT_VERSION_STRING ${PROJECT_VERSION})
-  add_dependencies(DawBridge DawBridgeHelper DawPluginHelper)
-  # The Togeda window's page (old_app/mac/Studio.h): the web build (web/dist), copied
-  # into Resources/web. Without it the app is Bridge alone, as before.
-  set(DAW_BRIDGE_WEB_DIR "" CACHE PATH "Togeda's web build (web/dist) for the Togeda window")
-  # A target that always runs (part of ALL), after DawBridge: a POST_BUILD step
-  # would be skipped when only the web build changed and the app didn't relink.
-  if(DAW_BRIDGE_WEB_DIR)
-    add_custom_target(DawBridgeWeb ALL
-      COMMAND rm -rf "$<TARGET_BUNDLE_CONTENT_DIR:DawBridge>/Resources/web"
-      COMMAND ditto "${DAW_BRIDGE_WEB_DIR}" "$<TARGET_BUNDLE_CONTENT_DIR:DawBridge>/Resources/web"
-      COMMENT "Copying the web build into Togeda.app")
-    add_dependencies(DawBridgeWeb DawBridge)
-  endif()
-  add_custom_command(TARGET DawBridge POST_BUILD
-    COMMAND ${CMAKE_COMMAND} -E copy_directory "$<TARGET_BUNDLE_DIR:DawBridgeHelper>"
-      "$<TARGET_BUNDLE_CONTENT_DIR:DawBridge>/Helpers/Togeda Helper.app"
-    COMMAND ${CMAKE_COMMAND} -E copy_directory "$<TARGET_BUNDLE_DIR:DawPluginHelper>"
-      "$<TARGET_BUNDLE_CONTENT_DIR:DawBridge>/Helpers/Togeda Plug-ins.app")
-
-  # Sparkle 2.6.4 (MIT) updates the app from DAW_BRIDGE_FEED (Leo 2026-10-27).
-  # The app isn't sandboxed, so Sparkle's XPC services aren't needed (Sparkle's
-  # docs: they may be removed).
+  # Sparkle 2.6.4 (MIT) updates the app (Leo 2026-10-27). Only fetched here:
+  # crates/app/macos/bundle.sh copies Sparkle.framework out of this build's _deps folder into Togeda.app.
   FetchContent_Declare(sparkle
     URL https://github.com/sparkle-project/Sparkle/releases/download/2.6.4/Sparkle-2.6.4.tar.xz
     URL_HASH SHA256=50612a06038abc931f16011d7903b8326a362c1074dabccb718404ce8e585f0b
     DOWNLOAD_EXTRACT_TIMESTAMP ON
     SOURCE_SUBDIR no-cmake)
   FetchContent_MakeAvailable(sparkle)
-  target_compile_options(DawBridge PRIVATE "-F${sparkle_SOURCE_DIR}")
-  target_link_options(DawBridge PRIVATE "-F${sparkle_SOURCE_DIR}" -framework Sparkle "-Wl,-rpath,@executable_path/../Frameworks")
-  add_custom_command(TARGET DawBridge POST_BUILD
-    COMMAND rm -rf "$<TARGET_BUNDLE_CONTENT_DIR:DawBridge>/Frameworks/Sparkle.framework"
-    COMMAND mkdir -p "$<TARGET_BUNDLE_CONTENT_DIR:DawBridge>/Frameworks"
-    COMMAND ditto "${sparkle_SOURCE_DIR}/Sparkle.framework" "$<TARGET_BUNDLE_CONTENT_DIR:DawBridge>/Frameworks/Sparkle.framework"
-    COMMAND rm -rf "$<TARGET_BUNDLE_CONTENT_DIR:DawBridge>/Frameworks/Sparkle.framework/Versions/B/XPCServices"
-      "$<TARGET_BUNDLE_CONTENT_DIR:DawBridge>/Frameworks/Sparkle.framework/XPCServices")
 endif()

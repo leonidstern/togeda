@@ -1,7 +1,7 @@
 // The Togeda app's Mac shell (Leo 2026-12-01: GPUI for the editor, Swift/AppKit only for the thin Mac shell; "rewrite"
 // the app's Obj-C shell code in Swift). GPUI owns NSApplication and its delegate; this adds what GPUI doesn't do,
-// behind @_cdecl functions that src/mac.rs calls. Ports of native/old_app/mac/App.mm's app delegate parts and
-// AppBasics.mm. Every function here runs on the main thread.
+// behind @_cdecl functions that src/mac.rs calls. The app delegate parts and the
+// Mac basics (Quit question, recent files, hang watchdog). Every function here runs on the main thread.
 import AppKit
 import Foundation
 import UniformTypeIdentifiers
@@ -52,11 +52,11 @@ private func addMethod(_ cls: AnyClass, _ sel: Selector, _ imp: IMP, _ types: St
 }
 
 /// Call from GPUI's finish-launching callback (inside applicationDidFinishLaunching:, so the launch Apple event is
-/// still current). As App.mm's applicationWillFinishLaunching: and applicationDidFinishLaunching: did.
+/// still current). This does what applicationWillFinishLaunching: and applicationDidFinishLaunching: would.
 @_cdecl("togeda_shell_launch")
 public func togeda_shell_launch() {
     shellLaunchMarks()  // Marks.swift: "shell launch", then "first window"
-    // Opened at login: the app waits with no window (App.mm launchedAtLogin).
+    // Opened at login: the app waits with no window (launched at login).
     if let e = NSAppleEventManager.shared().currentAppleEvent {
         Shell.launchedAtLogin = e.eventID == kAEOpenApplication
             && e.paramDescriptor(forKeyword: keyAEPropData)?.enumCodeValue == keyAELaunchedAsLogInItem
@@ -201,14 +201,14 @@ public func togeda_shell_clear_recent() { NSDocumentController.shared.clearRecen
 
 // MARK: - Files
 
-/// File › Open…: a .togeda or .dawproject. `done(ctx, path)`, or NULL when canceled.
+/// File › Open…: a .togeda, .dawproject or .aaf. `done(ctx, path)`, or NULL when canceled.
 @_cdecl("togeda_shell_open_panel")
 public func togeda_shell_open_panel(_ ctx: TGCtx, _ done: TGString?) {
     let panel = NSOpenPanel()
     panel.allowsMultipleSelection = false
-    panel.message = "Open a Togeda project (.togeda) or a DAWproject (.dawproject)."
+    panel.message = "Open a Togeda project (.togeda), a DAWproject (.dawproject) or an AAF (.aaf)."
     if #available(macOS 11.0, *) {
-        let types = ["togeda", "dawproject"].compactMap { UTType(filenameExtension: $0) }
+        let types = ["togeda", "dawproject", "aaf"].compactMap { UTType(filenameExtension: $0) }
         if !types.isEmpty { panel.allowedContentTypes = types }
     }
     panel.begin { r in
@@ -251,7 +251,7 @@ private var mainBeat = UInt64(0)  // written on the main thread, read by the wat
 private var watchTimers: [DispatchSourceTimer] = []
 
 /// The main thread's heartbeat; silent for more than `seconds` writes a line to <dataDir>/hangs.log (kept under
-/// 64 KB) for Send Feedback. The engine's audio output keeps its own watch (AppBasics.mm in the engine).
+/// 64 KB) for Send Feedback. The engine's audio output keeps its own watch (in the engine).
 @_cdecl("togeda_shell_start_watchdog")
 public func togeda_shell_start_watchdog(_ dataDir: UnsafePointer<CChar>?, _ seconds: Double) {
     if !watchTimers.isEmpty { return }

@@ -3,7 +3,7 @@
 //! while playing and why, the output device, a warning for a slow (Bluetooth) output; then Plug-ins (how many found,
 //! Rescan), the Hardware Interface outboard gear plays through, and the MIDI controllers (Use, Feedback). Short
 //! settings text (Leo 2026-11-10): numbers and settings, a line only where something needs doing.
-use crate::audio::{self, AudioStatus, BUFFER_SIZES, HIGH_LATENCY_MS};
+use crate::audio::{self, AudioStatus, BUFFER_SIZES, ENGINE_RATES, HIGH_LATENCY_MS};
 use crate::kit::{theme, Checkbox, Push, Seg, Select};
 use crate::session::Live;
 use gpui::{App, Context, EventEmitter, FocusHandle, FontWeight, KeyDownEvent, SharedString, Window, div, prelude::*, px};
@@ -12,15 +12,38 @@ use std::sync::Arc;
 use std::time::Duration;
 
 #[derive(Clone, Debug, PartialEq)]
-pub enum AudioEvent { Close }
+pub enum AudioEvent { Close, /// A dropout in the list was clicked: the playhead goes there (frame at the app's rate).
+    Jump(f64),
+    /// Input Monitoring was switched (the pref is written, the window tells the app).
+    Monitor,
+    /// A line of the Heaviest list: go to that track.
+    Track(String),
+    /// Safe mode was switched in the menu: the window sends the chains and the snapshot again.
+    Safe(bool),
+    /// Engine Rate picked (Hz): the pref is written, the window starts the engine again at it.
+    Rate(u32) }
 
 /// How the menu reaches the app's connection (the window's; None until it connected, or with --no-app).
 pub type LiveOf = Rc<dyn Fn(&App) -> Option<Arc<Live>>>;
+
+/// The plug-ins taking the most of one core, from the open project.
+pub type HeavyOf = Rc<dyn Fn(&App) -> Vec<editor_core::plugparams::Heavy>>;
+
+/// The project's plug-ins this Mac doesn't have (editor_core::missing; None while the app can't say).
+pub type MissingOf = Rc<dyn Fn(&App) -> Option<Vec<editor_core::missing::Missing>>>;
+
+/// Why the app couldn't be reached (the window's connect failed), and a way to try now.
+pub type WhyOf = Rc<dyn Fn(&App) -> Option<String>>;
+pub type RetryFn = Rc<dyn Fn(&App)>;
 
 pub const WIDTH: f32 = 340.0;
 
 pub struct AudioMenu {
     live: LiveOf,
+    heavy: Option<HeavyOf>,
+    missing: Option<MissingOf>,
+    start: Option<(WhyOf, RetryFn)>,
+    start_why: Option<String>,
     status: AudioStatus,
     focus: FocusHandle,
 }
@@ -28,6 +51,11 @@ pub struct AudioMenu {
 impl EventEmitter<AudioEvent> for AudioMenu {}
 
 impl AudioMenu {
+    pub fn with_heavy(mut self, h: HeavyOf) -> Self { self.heavy = Some(h); self }
+    pub fn with_missing(mut self, m: MissingOf) -> Self { self.missing = Some(m); self }
+    /// Why Native can't start while the app isn't connected, and Try Again's action.
+    pub fn with_start(mut self, why: WhyOf, retry: RetryFn) -> Self { self.start = Some((why, retry)); self }
+
     pub fn new(live: LiveOf, cx: &mut Context<Self>) -> Self {
         let status = live(cx).map(|l| l.audio()).unwrap_or_default();
         // The app's answers land in the connection's status: look at it a few times a second while the menu is open.
@@ -35,11 +63,12 @@ impl AudioMenu {
             cx.background_executor().timer(Duration::from_millis(250)).await;
             let alive = this.update(cx, |m, cx| {
                 let now = (m.live)(cx).map(|l| l.audio()).unwrap_or_default();
-                if now.stamp != m.status.stamp || now.out != m.status.out { m.status = now; cx.notify(); }
+                let why = m.start.as_ref().and_then(|(w, _)| w(cx));
+                if now.stamp != m.status.stamp || now.out != m.status.out || why != m.start_why { m.status = now; m.start_why = why; cx.notify(); }
             });
             if alive.is_err() { break; }
         }).detach();
-        AudioMenu { live, status, focus: cx.focus_handle() }
+        AudioMenu { live, heavy: None, missing: None, start: None, start_why: None, status, focus: cx.focus_handle() }
     }
     pub fn focus_handle(&self) -> &FocusHandle { &self.focus }
     fn with_live(&self, cx: &App, f: impl FnOnce(&Arc<Live>)) {
@@ -80,6 +109,25 @@ pub fn controllers(st: &AudioStatus, live: bool, of: &LiveOf) -> gpui::Div {
     list
 }
 
+impl AudioMenu {
+    /// Each dropout heard while playing, newest first: where, why; a click goes there (Ardour's xrun markers).
+    fn drop_list(&self, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
+        let live = (self.live)(cx);
+        let mut list = div().id("drop-rows").flex().flex_col().max_h(theme::sp(33.)).overflow_y_scroll().child(line("Click one to go there."));
+        for (i, l) in self.status.drop_log.iter().rev().take(50).enumerate() {
+            let beat = live.as_ref().map_or(0.0, |lv| lv.beat_of_frame(l.frame));
+            let (bar, in_bar) = ((beat / 4.0).floor() as i64 + 1, beat % 4.0 + 1.0);
+            let frame = l.frame;
+            list = list.child(div().id(("audio-drop", i)).flex().gap(theme::sp(2.)).px(theme::sp(1.)).rounded(px(theme::R1)).cursor_pointer()
+                .hover(|s| s.bg(theme::ca(theme::WHITE, 0.06)))
+                .on_click(cx.listener(move |_, _, _, cx| cx.emit(AudioEvent::Jump(frame))))
+                .child(div().flex_none().text_color(theme::c(theme::FG_2)).child(format!("{bar}.{}", in_bar.floor() as i64)))
+                .child(div().min_w_0().child(format!("{}{}", audio::drop_words(l.cause), if l.n > 1 { format!(" · {} times", l.n) } else { String::new() }))));
+        }
+        list
+    }
+}
+
 impl Render for AudioMenu {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let st = &self.status;
@@ -88,7 +136,18 @@ impl Render for AudioMenu {
         let mut body = div().flex().flex_col().gap(theme::sp(2.5));
         match &st.out {
             None => {
-                body = body.child(line(if (self.live)(cx).is_some() { "Starting the output…" } else { "Audio starts with the Togeda app." }));
+                let connected = (self.live)(cx).is_some();
+                let why = if connected { st.why.clone() } else { self.start.as_ref().and_then(|(w, _)| w(cx)) };
+                body = body.child(match &why {
+                    Some(w) => warn(format!("Native can't start: {w}")),
+                    None => line(if connected { "Starting the output…" } else { "Audio starts with the Togeda app." }),
+                });
+                if why.is_some() || !connected {
+                    body = body.child(Push::new("audio-try-native", "Try Native").small().on_click(cx.listener(move |m, _, _, cx| {
+                        if connected { m.with_live(cx, |l| l.try_native()); }
+                        else if let Some((_, r)) = &m.start { r(cx); }
+                    })));
+                }
             }
             Some(out) => {
                 let sizes: Vec<u32> = BUFFER_SIZES.iter().copied().filter(|&n| n as i64 >= out.min && n as i64 <= out.max).collect();
@@ -100,7 +159,22 @@ impl Render for AudioMenu {
                     v.update(cx, |m, cx| m.with_live(cx, |l| l.set_buffer(n))).ok();
                 });
                 let total = audio::output_ms(out);
+                // Engine Rate (Leo 2026-12-02, Ableton's way): this Mac's, not the project's. The engine starts again.
+                let running = (self.live)(cx).map(|l| l.rate).unwrap_or(audio::saved_rate());
+                let mut rates = Seg::new("audio-rate", running.to_string()).fill();
+                for r in ENGINE_RATES { rates = rates.item(r.to_string(), audio::khz(r as f64)); }
+                let rates = rates.on_change(cx.listener(|_, s: &SharedString, _, cx| {
+                    let Ok(r) = s.parse::<u32>() else { return };
+                    cx.emit(AudioEvent::Rate(r));
+                }));
                 body = body
+                    .child(div().flex().flex_col().gap(theme::sp(1.5))
+                        .child(div().flex().items_center().gap(theme::sp(2.))
+                            .child(div().flex_1().font_weight(FontWeight::MEDIUM).child("Engine Rate"))
+                            .child(div().text_color(theme::c(theme::FG_2)).child(audio::khz(running as f64))))
+                        .child(rates)
+                        .when(out.rate > 0.0 && (out.rate - running as f64).abs() > 0.5, |d| d.child(line(format!("{} runs at {}: macOS converts.",
+                            if out.device.is_empty() { "This output" } else { out.device.as_str() }, audio::khz(out.rate))))))
                     .child(div().flex().flex_col().gap(theme::sp(1.5))
                         .child(div().flex().items_center().gap(theme::sp(2.))
                             .child(div().flex_1().font_weight(FontWeight::MEDIUM).child("Buffer Size"))
@@ -120,6 +194,7 @@ impl Render for AudioMenu {
                                 }))))))
                         .child(pair("Output device", format!("{}{}", if out.device.is_empty() { String::new() } else { format!("{} · ", out.device) }, audio::khz(out.rate)))))
                     .children(audio::drop_kinds(st).into_iter().map(line))
+                    .when(!st.drop_log.is_empty(), |d| d.child(self.drop_list(cx)))
                     .when(total > HIGH_LATENCY_MS, |d| d.child(warn("Slow output, likely Bluetooth: use wired headphones or your interface.")));
             }
         }
@@ -138,6 +213,13 @@ impl Render for AudioMenu {
                         cx.notify();
                     }))))
                 .child(line(if blocked { "Stop playing or recording to calibrate." } else { audio::calibrate_hint(interface) }));
+            {
+                let view = cx.entity().downgrade();
+                rec = rec.child(Checkbox::new("audio-monitor", "Input Monitoring", editor_core::record::monitoring()).on_toggle(move |on, _, cx| {
+                    editor_core::record::set_monitoring(on);
+                    view.update(cx, |_, cx| { cx.emit(AudioEvent::Monitor); cx.notify(); }).ok();
+                }));
+            }
             if let audio::Calibration::Failed(e) = &st.calibration { rec = rec.child(warn(format!("Couldn't calibrate: {e}"))); }
             body = body.child(rec);
         }
@@ -146,6 +228,50 @@ impl Render for AudioMenu {
             .child(div().flex_1().text_color(theme::c(theme::FG_2)).child(if !live { "The plug-in host isn't running.".to_string() }
                 else if st.scanning { format!("{} found, looking for more", st.plugins) } else { format!("{} found", st.plugins) }))
             .when(live, |d| d.child(Push::new("audio-rescan", "Rescan").small().on_click(cx.listener(|m, _, _, cx| m.with_live(cx, |l| l.rescan())))))));
+        // Safe mode (plug-ins off for this project) and sleeping on silence.
+        if live {
+            let safe = (self.live)(cx).is_some_and(|l| l.safe());
+            let (v, v2) = (view.clone(), view.clone());
+            body = body.child(div().flex().flex_col().gap(theme::sp(1.5))
+                .child(Checkbox::new("audio-safe", "Safe mode: plug-ins off for this project", safe)
+                    .on_toggle(move |on, _, cx| { v.update(cx, |_, cx| { cx.emit(AudioEvent::Safe(on)); cx.notify(); }).ok(); }))
+                .child(Checkbox::new("audio-sleep", "Sleep silent plug-ins", crate::session::sleep_silent())
+                    .on_toggle(move |on, _, cx| { v2.update(cx, |m, cx| { m.with_live(cx, |l| l.set_sleep(on)); cx.notify(); }).ok(); })));
+        }
+        // The project's plug-ins this Mac doesn't have (information only): a click opens that track in Track View.
+        let missing = self.missing.as_ref().and_then(|m| m(cx)).unwrap_or_default();
+        if !missing.is_empty() {
+            let mut list = div().id("audio-missing").flex().flex_col();
+            let mut n = 0usize;
+            for m in &missing {
+                for (id, track) in &m.tracks {
+                    let id = id.clone();
+                    let by = if m.by.is_empty() { String::new() } else { format!(" · added by {}", m.by.join(", ")) };
+                    list = list.child(div().id(("audio-missing", n)).flex().flex_wrap().gap(theme::sp(1.)).px(theme::sp(1.)).rounded(px(theme::R1)).cursor_pointer()
+                        .hover(|s| s.bg(theme::ca(theme::WHITE, 0.06)))
+                        .on_click(cx.listener(move |_, _, _, cx| cx.emit(AudioEvent::Track(id.clone()))))
+                        .child(div().text_color(theme::c(theme::WARNING)).child("Missing"))
+                        .child(div().child(m.name.clone()))
+                        .child(div().text_color(theme::c(theme::FG_3)).child(format!("· {track}{by}"))));
+                    n += 1;
+                }
+            }
+            body = body.child(list);
+        }
+        // Heaviest: the plug-ins taking the most of one core while playing; a click goes to the track.
+        let top = self.heavy.as_ref().map(|h| h(cx)).unwrap_or_default();
+        if !top.is_empty() {
+            let mut list = section("Heaviest plug-ins").child(line("Share of one core"));
+            for (i, h) in top.into_iter().enumerate() {
+                let track = h.track.clone();
+                list = list.child(div().id(("audio-heavy", i)).flex().gap(theme::sp(2.)).px(theme::sp(1.)).rounded(px(theme::R1)).cursor_pointer()
+                    .hover(|s| s.bg(theme::ca(theme::WHITE, 0.06)))
+                    .on_click(cx.listener(move |_, _, _, cx| cx.emit(AudioEvent::Track(track.clone()))))
+                    .child(div().flex_1().min_w_0().child(format!("{} · {}", h.name, h.track_name)))
+                    .child(div().flex_none().text_color(theme::c(theme::FG_2)).child(if h.asleep { "Asleep".to_string() } else { format!("{:.*}%", if h.load < 0.1 { 1 } else { 0 }, h.load * 100.0) })));
+            }
+            body = body.child(list);
+        }
         // The Hardware Interface (only an app with outboard gear answers).
         if let Some(hw) = &st.hardware {
             let mut sel = Select::new("audio-hardware", hw.picked.clone()).width(WIDTH - 32.);

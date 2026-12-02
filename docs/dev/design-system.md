@@ -80,5 +80,5 @@ logo's own colors), or on the line before with `ds-ok-next: <reason>` where a co
 second use of the same value is a token.
 
 What the check can't see, a person checks on screenshots: spacing that reads differently from the web, truncated
-text, wrong words in sentences, hover-only parts. Editor screenshots: `cargo run --bin panels` (PANELS.md) and the
-web's `web/scripts/guide-shots.mjs`.
+text, wrong words in sentences, hover-only parts. Editor screenshots: `cargo run --bin panels` (PANELS.md) and
+`guide-shots` (docs/dev/native.md "Guide pictures").

@@ -44,6 +44,19 @@ fn undo_keeps_a_collaborators_newer_change() {
 }
 
 #[test]
+fn undo_says_who_changed_it_since() {
+    let mut a = open(1);
+    let mut b = open(2);
+    let t = a.song().tracks[0].id.clone();
+    a.undo.peer_name = Box::new(|p| (p == "2").then(|| "Ben".to_string()));
+    a.tx("Rename Track", |e| rename(e, &t, "A"));
+    rename(&mut b, &t, "B");
+    a.import(&b.export_snapshot()).unwrap();
+    let d = a.undo().unwrap();
+    assert_eq!((d.kept >= 1, d.by.clone()), (true, vec!["Ben".to_string()]));
+}
+
+#[test]
 fn undo_takes_back_only_own_steps() {
     let mut a = open(1);
     let mut b = open(2);
@@ -145,4 +158,62 @@ fn a_range_comes_out_and_goes_back_in_elsewhere() {
     let made = ed.paste_clips(pieces.into_iter().map(|p| { let sp = Span { s: to, ..p.span.clone() }; (p, sp) }).collect());
     assert_eq!(made.len(), 1);
     assert_eq!(ed.range_pieces(&[t], to, to + 960.0).len(), 1, "pasted where asked");
+}
+
+#[test]
+fn shuffle_delete_and_insert_work_on_the_picked_tracks_only() {
+    let mut ed = open(1);
+    let song = ed.song();
+    let c = song.clips.iter().find(|c| c.blob.is_some() && c.lane.is_none()).unwrap().clone();
+    let other: Vec<_> = song.clips.iter().filter(|x| x.span.t != c.span.t && x.lane.is_none()).map(|x| (x.id.clone(), x.span.s)).collect();
+    let later: Vec<_> = song.clips.iter().filter(|x| x.span.t == c.span.t && x.lane.is_none() && x.span.s >= c.span.s + 960.0).map(|x| (x.id.clone(), x.span.s)).collect();
+    ed.delete_time_on(&[c.span.t.clone()], c.span.s, c.span.s + 960.0);
+    let now = ed.song();
+    for (id, s) in &other { assert_eq!(now.clips.iter().find(|x| &x.id == id).unwrap().span.s, *s, "another track keeps its clips in place"); }
+    for (id, s) in &later { assert_eq!(now.clips.iter().find(|x| &x.id == id).unwrap().span.s, s - 960.0, "this track's later clips move up"); }
+    ed.insert_time_on(&[c.span.t.clone()], c.span.s, 960.0);
+    let back = ed.song();
+    for (id, s) in &later { assert_eq!(back.clips.iter().find(|x| &x.id == id).unwrap().span.s, *s, "and move out again"); }
+    for (id, s) in &other { assert_eq!(back.clips.iter().find(|x| &x.id == id).unwrap().span.s, *s); }
+}
+
+#[test]
+fn undo_does_not_name_the_persons_own_earlier_session_as_someone_else() {
+    let mut a = open(1);
+    let mut b = open(2); // an earlier session of the same person
+    let t = a.song().tracks[0].id.clone();
+    a.undo.peer_name = Box::new(|p| (p == "2").then(|| "Ben".to_string()));
+    a.undo.own_peers = [2].into();
+    a.tx("Rename Track", |e| rename(e, &t, "A"));
+    rename(&mut b, &t, "B");
+    a.import(&b.export_snapshot()).unwrap();
+    let d = a.undo().unwrap();
+    assert_eq!((d.kept >= 1, d.by.clone()), (true, Vec::<String>::new()), "kept the newer value, said nobody");
+}
+
+#[test]
+fn agent_edits_skip_the_persons_own_earlier_sessions() {
+    use togeda_project::edit::agent_edits::{agent_edits, agent_edits_for};
+    let mut a = open(1);
+    let mut b = open(2); // an earlier session whose commits read like a run
+    let t = a.song().tracks[0].id.clone();
+    b.doc.set_next_commit_message("Claude: mix --volume -6");
+    rename(&mut b, &t, "B");
+    a.import(&b.export_snapshot()).unwrap();
+    assert_eq!(agent_edits(&a.doc).len(), 1);
+    assert!(agent_edits_for(&a.doc, &[2].into()).is_empty());
+}
+
+#[test]
+fn lock_for_agents_sets_and_clears_a_midi_clips_lock() {
+    let mut ed = open(1);
+    let t = ed.add_midi_track("Lead", None, None);
+    let c = ed.add_midi_clip(&t, 0.0, 3840.0, None, &[(60, 0.0, 480.0, 100)], None, true).unwrap();
+    let nl = |ed: &Editor| ed.song().clips.iter().find(|x| x.id == c).unwrap().nl;
+    ed.tx("Lock for Agents", |e| e.lock_clip_notes(&c, true, false));
+    assert!(nl(&ed));
+    ed.tx("Unlock for Agents", |e| e.lock_clip_notes(&c, false, false));
+    assert!(!nl(&ed));
+    ed.undo().unwrap();
+    assert!(nl(&ed));
 }

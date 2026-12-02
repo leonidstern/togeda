@@ -28,6 +28,8 @@ pub enum MixEvent {
     Live { id: String },
     /// A clip or scene was launched while stopped: the transport starts (Live), after the launch is sent.
     Start,
+    /// Mono or Bypass changed (Main's checks, heard only by me): playback needs the new flags.
+    Checks,
 }
 
 /// The transport as the root view last saw it.
@@ -56,12 +58,20 @@ pub struct Mix {
     pub folds: HashMap<String, bool>,
     /// The take this person hears throughout its track instead of the comp (main.tsx `st.audition`): track, lane.
     pub audition: Option<(String, String)>,
+    /// The sounds this person tries on clips (sound options): clip id and offered option id. Heard, never saved,
+    /// until Keep (panels/clip.rs); `Patch` puts them in the snapshot.
+    pub tries: Vec<(String, String)>,
     /// The track Record records on, for this person (main.tsx `st.armed`, Record Enable): one at a time.
     pub armed: Option<String>,
+    /// Main's checks, for me only (main.tsx `st.mono`, `st.bypass`): Main heard in mono; every plug-in bypassed.
+    pub mono: bool,
+    pub bypass: bool,
     /// My Touch or Latch per track (Pro Tools' modes, personal as `st.autoMode`); Read when unset.
     pub auto_modes: HashMap<String, AutoMode>,
     /// Passes of volume and pan moves being recorded while playing (lanes::record).
     pub rec: Recorder,
+    /// Main's node id while a pass records on it (its live key is MAIN_ID).
+    main_node: Option<String>,
 }
 
 impl EventEmitter<MixEvent> for Mix {}
@@ -123,10 +133,24 @@ impl Mix {
         cx.notify();
     }
 
+    /// Hear option `id` on clip `clip` (None puts the clip's own sound back). Only I hear it; playing starts if stopped.
+    pub fn set_try(&mut self, clip: &str, id: Option<&str>, cx: &mut Context<Self>) {
+        self.tries.retain(|(c, _)| c != clip);
+        if let Some(i) = id { self.tries.push((clip.to_string(), i.to_string())); }
+        cx.emit(MixEvent::Solo);
+        cx.notify();
+    }
+    pub fn trying(&self, clip: &str) -> Option<&str> { self.tries.iter().find(|(c, _)| c == clip).map(|(_, i)| i.as_str()) }
+
     /// Record Enable: `id` armed (the one before lets go), or none.
     pub fn set_armed(&mut self, id: Option<String>, cx: &mut Context<Self>) {
-        if self.armed != id { self.armed = id; cx.notify(); }
+        if self.armed != id { self.armed = id; cx.emit(MixEvent::Checks); cx.notify(); }
     }
+
+    /// Mono: hear Main as L+R / 2, to check the mix. Only I hear it.
+    pub fn toggle_mono(&mut self, cx: &mut Context<Self>) { self.mono = !self.mono; cx.emit(MixEvent::Checks); cx.notify(); }
+    /// Bypass: hear the project with every plug-in off, for a before and after. Only I hear it.
+    pub fn toggle_bypass(&mut self, cx: &mut Context<Self>) { self.bypass = !self.bypass; cx.emit(MixEvent::Checks); cx.notify(); }
 
     // ---------- groups ----------
 
@@ -250,22 +274,44 @@ impl Mix {
 
     pub fn auto_mode(&self, id: &str) -> AutoMode { self.auto_modes.get(id).copied().unwrap_or_default() }
     pub fn set_auto_mode(&mut self, id: &str, m: AutoMode, cx: &mut Context<Self>) {
+        let was = self.auto_mode(id);
         if m == AutoMode::Read { self.auto_modes.remove(id); } else { self.auto_modes.insert(id.to_string(), m); }
+        // Any change of mode ends the node's open passes (the caller flushes them) and lets go of a latched live value,
+        // so a released Latch pass never goes on as Touch; picking the same mode again keeps them.
+        if was != m {
+            let latched = self.rec.end_node(id);
+            self.clear_latched(latched, cx);
+        }
         cx.notify();
     }
     fn auto_ticks(&self, song: &Song) -> f64 { self.transport.pos / Self::frames_per_tick(song) }
     /// The lane a fader or pan drag key ("id" or "pan:id") records into: (node, target); None for sends. Main's key is
-    /// `MAIN_ID`; its lane's node is the project's Main track (Main has no pan).
+    /// its own node's id in the lanes.
     fn auto_lane_of<'a>(song: &'a Song, key: &'a str) -> Option<(&'a str, &'static str)> {
-        if key.starts_with("send:") { return None; }
-        let (id, target) = match key.strip_prefix("pan:") { Some(id) => (id, "pan"), None => (key, "vol") };
-        if id == MAIN_ID { return crate::lanes::ops::main_node(song).filter(|_| target == "vol").map(|n| (n, target)); }
-        Some((id, target))
+        crate::lanes::record::lane_of(key, MAIN_ID, song.main.as_ref().map(|m| m.id.as_str()))
     }
     /// A held fader or knob moved to `v` (live key as in `live`): while playing in Touch or Latch with the lane
     /// reading, the move goes to the recorder. True when it did, so the static value stays as it is.
     pub fn auto_drag(&mut self, song: &Song, key: &str, v: f64) -> bool {
         let Some((id, target)) = Self::auto_lane_of(song, key) else { return false };
+        self.auto_move(song, id, target, v)
+    }
+    /// A held plug-in knob moved to `v` (0..1): records into the parameter's lane as `auto_drag` does, but only when the
+    /// parameter has a lane (the web's rule: shown or with points; here, one in the project). Playing, Touch or Latch.
+    pub fn auto_fx_drag(&mut self, song: &Song, track: &str, slot: &str, param: &str, v: f64) -> bool {
+        let target = crate::lanes::values::fx_target(slot, param);
+        let has_lane = crate::lanes::ops::lane(song, track, &target).is_some() || self.rec.recording(track, &target);
+        has_lane && self.auto_move(song, track, &target, v)
+    }
+    /// The plug-in knob was let go: as `auto_drop` (Touch writes now, Latch goes on until Stop).
+    pub fn auto_fx_drop(&mut self, song: &Song, track: &str, slot: &str, param: &str) -> Option<AutoMode> {
+        let target = crate::lanes::values::fx_target(slot, param);
+        if !self.rec.recording(track, &target) { return None; }
+        let tick = self.auto_ticks(song);
+        self.rec.release(track, &target, tick);
+        Some(self.auto_mode(track))
+    }
+    fn auto_move(&mut self, song: &Song, id: &str, target: &str, v: f64) -> bool {
         let mode = self.auto_mode(id);
         if !mode.records() || !self.transport.playing || !crate::lanes::ops::reads(song, id, target) { return false; }
         let ppq_ms = song.bpm.max(1.0) / 60.0 * PPQ / 1000.0;
@@ -273,6 +319,7 @@ impl Mix {
         self.rec.min_ticks = 10.0 * ppq_ms;
         let base = crate::lanes::ops::static_value(song, id, target);
         let tick = self.auto_ticks(song);
+        self.main_node = song.main.as_ref().map(|m| m.id.clone());
         self.rec.r#move(id, target, mode, tick, v, base);
         true
     }
@@ -287,8 +334,21 @@ impl Mix {
     }
 
     /// Each frame while playing: held controls and latched passes write on, a loop wrap ends a pass.
-    pub fn auto_tick(&mut self, song: &Song) {
+    pub fn auto_tick(&mut self, song: &Song, cx: &mut Context<Self>) {
+        // A lane switched to Off (or no longer reading) ends its pass, so a Latch pass stops writing there.
+        let off: Vec<_> = self.rec.open().into_iter().filter(|(n, t)| !crate::lanes::ops::reads(song, n, t)).collect();
+        let latched: Vec<_> = off.into_iter().filter(|(n, t)| self.rec.end_lane(n, t)).collect();
+        if !latched.is_empty() { self.clear_latched(latched, cx); }
         if self.transport.playing && self.rec.any() { let t = self.auto_ticks(song); self.rec.tick(t); }
+    }
+    /// Latched lanes let go: their live values go.
+    fn clear_latched(&mut self, latched: Vec<(String, String)>, cx: &mut Context<Self>) {
+        for (id, target) in latched {
+            if target.starts_with("fx:") { continue; } // a plug-in knob keeps its last value; no live value of ours
+            let id = if self.main_node.as_deref() == Some(id.as_str()) { MAIN_ID.to_string() } else { id };
+            let key = if target == "pan" { format!("pan:{id}") } else { id };
+            self.set_live(&key, None, cx);
+        }
     }
     /// The root view calls this as the transport moves.
     pub fn set_transport(&mut self, t: Transport, cx: &mut Context<Self>) {
@@ -297,10 +357,7 @@ impl Mix {
         if was.playing && !t.playing {
             let latched = self.rec.latched();
             self.rec.stop();
-            for (id, target) in latched {
-                let key = if target == "pan" { format!("pan:{id}") } else { id };
-                self.set_live(&key, None, cx);
-            }
+            self.clear_latched(latched, cx);
         }
         if was.playing && !t.playing {
             self.launcher.stopped();
@@ -431,6 +488,23 @@ mod tests {
         assert!(!m.hidden_in_group(&song, &ct));
     }
     #[test]
+    fn a_window_knob_with_a_lane_records_while_playing_in_touch_and_without_one_it_doesnt() {
+        let mut song = project::open_song(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../fixtures/parity/mix.togeda")).unwrap();
+        song.tracks = vec![project::types::Track { id: "t".into(), ..Default::default() }];
+        let target = crate::lanes::values::fx_target("k", "gain");
+        let mut m = Mix::new();
+        m.auto_modes.insert("t".into(), AutoMode::Touch);
+        m.transport.playing = true;
+        assert!(!m.auto_fx_drag(&song, "t", "k", "gain", 0.5), "no lane: nothing records");
+        song.auto_lanes.push(project::types::AutoLane { node: "t".into(), target: target.clone(), read: true, pts: vec![], keyed: false, steps: None });
+        for v in [0.2, 0.4, 0.6] { assert!(m.auto_fx_drag(&song, "t", "k", "gain", v)); }
+        assert_eq!(m.auto_fx_drop(&song, "t", "k", "gain"), Some(AutoMode::Touch));
+        let done = m.rec.take_done();
+        assert_eq!(done.len(), 1);
+        assert_eq!((done[0].node.as_str(), done[0].target.as_str()), ("t", target.as_str()));
+        assert!(!done[0].pts.is_empty());
+    }
+    #[test]
     fn routes_no_loops() {
         let doc = loro::LoroDoc::new();
         doc.get_map("meta").insert("bpm", 120).unwrap();
@@ -444,4 +518,66 @@ mod tests {
         assert!(!can_route(&song, &b, &a)); // a already plays into b
         assert!(!can_route(&song, &a, &a));
     }
+    #[test]
+    fn a_vca_is_no_input_source_but_still_listed_as_an_output_row() {
+        let doc = loro::LoroDoc::new();
+        doc.get_map("meta").insert("bpm", 120).unwrap();
+        doc.commit();
+        let mut e = project::edit::Editor::new(doc, None, "t", project::edit::Env::real());
+        let (a, b) = (e.add_track("A", None, None), e.add_track("B", None, None));
+        let song = e.song();
+        let mut song = (*song).clone();
+        song.tracks.iter_mut().find(|t| t.id == b).unwrap().vca = true;
+        assert!(io_tracks(&song, &a, true).iter().all(|t| t.0 != b), "not an Input");
+        assert!(io_tracks(&song, &a, false).iter().any(|t| t.0 == b), "listed (greyed by can_route) as an Output");
+    }
+}
+
+/// The tracks a track's Input or Output menu lists: every other track, but a VCA is no audio source, so it is not an Input.
+pub fn io_tracks(song: &Song, id: &str, input: bool) -> Vec<(String, String)> {
+    song.tracks.iter().chain(song.returns.iter()).filter(|t| t.id != id && !(input && t.vca)).map(|t| (t.id.clone(), t.name.clone())).collect()
+}
+
+/// A track's Input or Output as menu rows (web Routing.tsx; the track header's right-click Input and Output, in Pro Tools'
+/// words): Input is None, Microphone, the interface's pairs ("hw:0" is In 1-2), then every other track; Output is Main,
+/// then every other track a loop doesn't forbid (greyed out). Each pick is one named Undo step.
+pub fn io_menu(song: &Song, id: &str, input: bool, pairs: u32, doc: &Entity<Doc>) -> Vec<crate::kit::menu::MenuItem> {
+    use crate::kit::menu::MenuItem;
+    let others = io_tracks(song, id, input);
+    let mut items = vec![];
+    if input {
+        let now = track(song, id).and_then(|t| t.input.clone());
+        let pick = |to: Option<String>| { let (doc, id) = (doc.clone(), id.to_string()); move |_: &mut gpui::Window, cx: &mut gpui::App| write_input(&doc, &id, to.as_deref(), cx) };
+        items.push(MenuItem::new("None", pick(None)).checked(now.is_none()));
+        items.push(MenuItem::new("Microphone", pick(Some("mic".into()))).checked(now.as_deref() == Some("mic")));
+        let mut list: Vec<u32> = (0..pairs).collect();
+        if let Some(p) = now.as_deref().and_then(|i| i.strip_prefix("hw:")).and_then(|n| n.parse::<u32>().ok()).filter(|p| *p < 16 && !list.contains(p)) {
+            list.push(p);
+        }
+        for p in list {
+            let v = format!("hw:{p}");
+            let on = now.as_deref() == Some(v.as_str());
+            items.push(MenuItem::new(format!("In {}-{}", p * 2 + 1, p * 2 + 2), pick(Some(v))).checked(on));
+        }
+        items.push(MenuItem::Divider);
+        for (t, name) in others {
+            let on = now.as_deref() == Some(t.as_str());
+            items.push(MenuItem::new(name, pick(Some(t))).checked(on));
+        }
+    } else {
+        let now = route_to(song, id);
+        // The row was drawn from an earlier read of the project: it asks again before it writes, so a route that became a loop is refused.
+        let pick = |to: Option<String>| { let (doc, id) = (doc.clone(), id.to_string()); move |_: &mut gpui::Window, cx: &mut gpui::App| {
+            if to.as_deref().is_some_and(|t| !can_route(&doc.read(cx).song, &id, t)) { return; }
+            write_output(&doc, &id, to.as_deref(), cx)
+        } };
+        items.push(MenuItem::new("Main", pick(None)).checked(now.is_none()));
+        items.push(MenuItem::Divider);
+        for (t, name) in others {
+            let ok = can_route(song, id, &t);
+            let on = now.as_deref() == Some(t.as_str());
+            items.push(MenuItem::new(name, pick(Some(t))).checked(on).disabled(!ok));
+        }
+    }
+    items
 }

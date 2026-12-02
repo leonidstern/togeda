@@ -71,7 +71,9 @@ impl Timeline {
         }).collect();
         let (rate, song_rate) = (song.rate as u32, song.rate);
         say(self, "Reading the audio…");
+        let job = self.shared.job("Combine into Kit");
         cx.spawn(async move |this, cx| {
+            let _job = job;
             let mut files = HashMap::new();
             for h in blobs {
                 match live.clone().pcm(h.clone(), rate).await {
@@ -127,4 +129,86 @@ impl Timeline {
 
 fn fail(this: &gpui::WeakEntity<Timeline>, cx: &mut gpui::AsyncApp, m: String) {
     let _ = this.update(cx, |t, cx| { *t.shared.status.lock().unwrap() = m; cx.notify(); });
+}
+
+/// Kits being updated (one update at a time per kit).
+static KIT_BUSY: std::sync::Mutex<std::collections::BTreeSet<String>> = std::sync::Mutex::new(std::collections::BTreeSet::new());
+
+impl Timeline {
+    /// Update Kit on a kit made from tracks (the kit card; web main.tsx updateKit): each source track printed again by
+    /// the app, its pads cut again at the same hits into new files, then one Undo step puts them in the kit.
+    pub(crate) fn update_kit(&mut self, track: &str, cx: &mut Context<Self>) {
+        let say = |t: &Self, m: String| *t.shared.status.lock().unwrap() = m;
+        if !kits_here() { return say(self, "Kits play through Apple's AUSampler: use Togeda for Mac".into()); }
+        let Some(doc) = self.doc.clone() else { return };
+        let song = doc.read(cx).song.clone();
+        let plan = match editor_core::kit_update::plan(&song, track) { Ok(p) => p, Err(e) => return say(self, e) };
+        let Some(live) = self.live() else { return say(self, format!("Connect the Togeda app to update {}: it prints the instruments.", plan.name)) };
+        if !KIT_BUSY.lock().unwrap().insert(track.to_string()) { return; }
+        // The sources (kept inactive in their group) print as if on: a copy of the song with them and their groups active.
+        let mut on = (*song).clone();
+        let mut wake: Vec<String> = plan.ids.clone();
+        let mut i = 0;
+        while i < wake.len() {
+            if let Some(p) = on.tracks.iter().find(|t| t.id == wake[i]).and_then(|t| t.parent.clone()) && !wake.contains(&p) { wake.push(p); }
+            i += 1;
+        }
+        for t in on.tracks.iter_mut().filter(|t| wake.contains(&t.id)) { t.off = false; }
+        let tl = on.timeline();
+        let built = crate::session::build_snapshot(&on, &tl, live.rate, &live.frames.lock().unwrap());
+        let order = crate::session::snapshot_track_ids(&on, &tl);
+        let song_rate = if song.rate > 0.0 { song.rate } else { 48000.0 };
+        let n = plan.ids.len();
+        say(self, format!("Printing {n} source{} of {}…", if n == 1 { "" } else { "s" }, plan.name));
+        cx.notify();
+        let key = track.to_string();
+        let job = self.shared.job("Update Kit");
+        cx.spawn(async move |this, cx| {
+            let _job = job;
+            let r = async {
+                let at = crate::export_job::frames_at(&on, plan.s).round();
+                let mut made: Vec<(i64, String)> = vec![];
+                for id in &plan.ids {
+                    let tname = on.tracks.iter().find(|t| &t.id == id).map_or("A source".to_string(), |t| t.name.clone());
+                    let index = order.iter().position(|t| t == id).ok_or_else(|| format!("{tname} isn't in the project's sound yet. Try again in a moment."))?;
+                    let print = super::timeline_render::print_copy(&live, &on, id, cx).await.map_err(|e| format!("{tname}: {e}"))?;
+                    let body = crate::export_job::sound_body(&on, &live.project, &built.bytes, &built.sources, &editor_core::session::renders_of(&built), &|x| order.iter().position(|t| t == x),
+                        &[(id.clone(), format!("{tname} Kit Source.wav"))], plan.s, plan.e, &[(index as i64, print.clone())], plan.tail);
+                    let done = match body {
+                        Err(e) => Err(e),
+                        Ok(body) => { let l2 = live.clone(); live.handle.spawn(async move { l2.export(body, |_| {}, Default::default()).await }).await
+                            .unwrap_or_else(|e| Err(format!("Update Kit stopped: {e}"))) }
+                    };
+                    live.unload_print(&print);
+                    let done = done?;
+                    let hash = done.files.iter().find_map(|f| f.hash.clone()).ok_or_else(|| format!("{tname} didn't print."))?;
+                    let chs = live.clone().pcm(hash, 48000).await.map_err(|e| format!("Can't read {tname}'s print: {e}"))?;
+                    if chs.is_empty() { return Err(format!("{tname} didn't print.")); }
+                    let chs = vec![chs[0].clone(), chs.get(1).unwrap_or(&chs[0]).clone()];
+                    for k in plan.from.iter().filter(|k| &k.track == id) {
+                        let pad = editor_core::kit_update::pad_again(&chs, at, crate::export_job::frames_at(&on, k.tick), k.frames);
+                        let wav = kit::pad_wav(&pad, 48000);
+                        let short: String = plan.name.chars().take(40).collect();
+                        let (h, _, _) = live.clone().import(format!("{short} {}.wav", k.name), wav, song_rate).await.map_err(|e| format!("Can't keep the pads: {e}"))?;
+                        made.push((k.key, h));
+                    }
+                }
+                Ok::<_, String>(made)
+            }.await;
+            let _ = this.update(cx, |t, cx| {
+                KIT_BUSY.lock().unwrap().remove(&key);
+                match r {
+                    Err(e) => say(t, format!("Couldn't update {}: {e}", plan.name)),
+                    Ok(made) => {
+                        let res = t.write("Update Kit", cx, |ed| editor_core::kit_update::place(ed, &plan, &made));
+                        match res {
+                            Some(Err(e)) => say(t, e),
+                            _ => say(t, editor_core::kit_update::done_text(&plan, made.len())),
+                        }
+                    }
+                }
+                cx.notify();
+            });
+        }).detach();
+    }
 }

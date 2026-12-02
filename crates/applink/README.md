@@ -14,9 +14,9 @@ tree with `Bridge::publishAppLink` and `MediaStore` (branch `editor-m1-applink`)
 
 ## Connecting: who is the window?
 
-The app lets only one origin play, open songs, keep media or upload: `options_.appOrigin` (the web build's
-`http://127.0.0.1:47801`), and a connection from it must also hold the window's pairing (id and token; `auth` is
-an HMAC of both sides' nonces). The page gets the pairing from the app's window object; a native UI has no page.
+The app lets only one origin play, open songs, keep media or upload: `options_.appOrigin` (`http://127.0.0.1:47801`, the address the old
+web view was served from), and a connection from it must also hold the window's pairing (id and token; `auth` is
+an HMAC of both sides' nonces). The native editor reads the pairing from `app-link.json`.
 
 Smallest change: when the app has an `appOrigin` it writes `<data>/app-link.json`
 (`{port, origin, id, token}`, mode 0600) as soon as its port is bound (`Bridge::publishAppLink`, using the same
@@ -28,9 +28,8 @@ read the file is who owns the data folder, the same line that already protects `
 read it; another local program of the same user could, as it could read `pairings.json` today. Test:
 `native/tests/app-link-e2e.mjs`.
 
-For the GPUI app to run with a window, the app must be started with an `appOrigin` (the Mac app has it while the
-web window's `AppServer` runs; a build without the web window should pass a fixed one, e.g.
-`DAW_BRIDGE_APP_ORIGIN` in headless).
+For the GPUI app to run with a window, the app must be started with an `appOrigin` (the Mac app passes a fixed one, `http://127.0.0.1:47801`; headless takes it from
+`DAW_BRIDGE_APP_ORIGIN`).
 
 ## Layout
 

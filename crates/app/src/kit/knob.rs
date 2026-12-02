@@ -50,8 +50,25 @@ pub fn drag(v0: f32, dy: f32, fine: bool) -> f32 {
     (v0 + dy / if fine { 600.0 } else { 150.0 }).clamp(0.0, 1.0)
 }
 
+/// A key on a focused knob (the old sliders': arrows step, Shift finer, Home and End to the ends); `steps` is the
+/// parameter's number of positions (a stepped one moves a position at a time).
+pub fn key_step(v: f32, n: super::access::Nudge, fine: bool, steps: i64) -> f32 {
+    use super::access::Nudge;
+    let d = if steps > 2 { 1.0 / (steps - 1) as f32 } else if fine { 0.01 } else { 0.05 };
+    match n { Nudge::Up => (v + d).clamp(0.0, 1.0), Nudge::Down => (v - d).clamp(0.0, 1.0), Nudge::Home => 0.0, Nudge::End => 1.0 }
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn keys_step_a_knob() {
+        use super::super::access::Nudge::*;
+        assert_eq!(super::key_step(0.5, Up, false, 0), 0.55);
+        assert!((super::key_step(0.5, Down, true, 0) - 0.49).abs() < 1e-6);
+        assert_eq!(super::key_step(0.5, Up, false, 5), 0.75); // a 5-position parameter moves one position
+        assert_eq!(super::key_step(0.98, Up, false, 0), 1.0);
+        assert_eq!(super::key_step(0.3, Home, false, 0), 0.0);
+    }
     #[test]
     fn drag_travel() {
         assert_eq!(super::drag(0.5, 75.0, false), 1.0);

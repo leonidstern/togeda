@@ -55,3 +55,60 @@ impl Editor {
         self.touch();
     }
 }
+
+impl Editor {
+    /// A slot's preset reference and its Before surfing (model.ts `setSurfed`). `reference` None takes the preset
+    /// line off; `was`: Keep leaves what is there, Clear removes it, Set writes it. The reference's base keeps no
+    /// parameter lists (`info` null), as the page wrote it. No commit.
+    pub fn set_surfed(&mut self, track: &str, key: &str, reference: Option<&Value>, was: Was<'_>) -> bool {
+        if self.shut(track) { return false; }
+        let Some(m) = self.fx_node(track).and_then(|d| Self::fx_map(&d, key)) else { return false };
+        match reference {
+            Some(r) => {
+                let mut r = r.clone();
+                if let Some(slots) = r.pointer_mut("/base/slots").and_then(Value::as_array_mut) {
+                    for s in slots { if let Some(o) = s.as_object_mut() { o.insert("info".into(), Value::Null); } }
+                }
+                m.insert("preset", lv(&r)).unwrap();
+            }
+            None => { if m.get("preset").is_some() { m.delete("preset").unwrap(); } }
+        }
+        match was {
+            Was::Keep => {}
+            Was::Clear => { if m.get("was").is_some() { m.delete("was").unwrap(); } }
+            Was::Set(w) => { m.insert("was", lv(w)).unwrap(); }
+        }
+        self.touch();
+        true
+    }
+    /// Which offered sound a kit's pad plays (model.ts `setPadOn`); None puts the pad back. No commit.
+    pub fn set_pad_on(&mut self, track: &str, key: &str, pad: i64, id: Option<&str>) {
+        let Some(d) = self.fx_node(track) else { return };
+        let Some(m) = Self::fx_map(&d, key) else { return };
+        let mut on = Self::chain(&d).into_iter().find(|s| s.key == key).and_then(|s| s.pad_on).and_then(|v| v.as_object().cloned()).unwrap_or_default();
+        match id { Some(i) => { on.insert(pad.to_string(), Value::String(i.into())); } None => { on.remove(&pad.to_string()); } }
+        m.insert("padOn", lv(&Value::Object(on))).unwrap();
+        self.touch();
+    }
+    /// The gain a kit's pad was made with (`kitFrom`'s 5th value), so Update Kit keeps a level set on the card. No commit.
+    pub fn set_kit_from_gain(&mut self, track: &str, pad: i64, db: f64) {
+        let Some(mut from) = self.song().tracks.iter().find(|t| t.id == track).map(|t| t.kit_from.clone()) else { return };
+        let Some(k) = from.iter_mut().find(|k| k.get("key").and_then(Value::as_i64) == Some(pad)) else { return };
+        k["gainDb"] = Value::from(db);
+        self.set_kit_from(track, &from);
+    }
+    /// A kit's sources (`kitFrom`, as the reader gives them: key, track, tick, frames, gainDb, name, hash). No commit.
+    pub fn set_kit_from(&mut self, track: &str, from: &[Value]) {
+        let Some(node) = self.fx_node(track) else { return };
+        let list: Vec<LoroValue> = from.iter().map(|k| {
+            let g = |n: &str| k.get(n).cloned().unwrap_or(Value::Null);
+            lv(&Value::Array(vec![g("key"), g("track"), g("tick"), g("frames"), g("gainDb"), g("name"), g("hash")]))
+        }).collect();
+        node.insert("kitFrom", llist(list)).unwrap();
+        self.touch();
+    }
+}
+
+/// What a surf does to a slot's Before surfing.
+#[derive(Clone, Copy, Debug)]
+pub enum Was<'a> { Keep, Clear, Set(&'a Value) }

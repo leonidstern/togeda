@@ -11,6 +11,8 @@ use std::collections::{BTreeSet, HashMap};
 pub struct ColView {
     pub id: String, pub name: String, pub label: String, pub color: u32, pub ret: bool, pub holds_clips: bool,
     pub mute: bool, pub safe: bool, pub off: bool, pub vca: bool, pub midi: bool,
+    /// Record Enable's dot shows (an audio track with clips, not MIDI).
+    pub can_arm: bool,
     pub volume: f64, pub pan: f64,
     /// Each return's send: dB and pre-fader.
     pub sends: Vec<(f64, bool)>,
@@ -46,10 +48,13 @@ pub struct Frame {
     pub focus: Option<(Option<usize>, usize)>,
     pub drop: Option<(usize, Option<usize>)>,
     pub overriding: bool,
-    pub launch_q: String,
     pub editable: bool,
+    /// Record Enable's track, and Main's Mono and Bypass, for me.
+    pub armed: Option<String>, pub mono: bool, pub bypass: bool,
     /// For blinking: seconds since the view opened.
     pub t: f32,
+    /// Another person on a slot (their focus or a clip they selected): their color and name.
+    pub people: HashMap<(usize, usize), (u32, String)>,
 }
 
 fn rb(r: R, ox: f32, oy: f32) -> Bounds<Pixels> { Bounds::new(point(px(r.x + ox), px(r.y + oy)), size(px(r.w), px(r.h))) }
@@ -164,9 +169,8 @@ fn paint_item(f: &Frame, l: &Layout, it: &Item, ox: f32, oy: f32, window: &mut W
                 label(window, cx, "Back to Arrangement", r.inset(16.0, 0.0, 0.0, 0.0), ox, oy, theme::T_BASE, theme::FG, TextAlign::Left, false);
             } else {
                 toggle::boxed(window, bnd, theme::c(theme::FILL_2_SOLID), None);
+                // Launch Quantize is in the toolbar, as the web's (it stays over Session View).
                 label(window, cx, "Main", r.inset(4.0, 0.0, 0.0, 0.0), ox, oy, theme::T_BASE, theme::FG, TextAlign::Left, false);
-                let q = R::new(r.x + LAUNCH_Q_X, r.y + 2.0, r.w - LAUNCH_Q_X - 2.0, r.h - 4.0);
-                menu_box(window, cx, q, ox, oy, project::edit::launch_q_label(&f.launch_q), "Launch");
             }
         }
         Hit::Blank(_) => {}
@@ -216,13 +220,16 @@ fn paint_slot(f: &Frame, c: usize, scene: Option<usize>, r: R, ox: f32, oy: f32,
     let clip = scene.and_then(|s| f.clips.get(&(c, s)));
     let focused = scene.is_some_and(|s| f.focus == Some((Some(c), s)));
     let selected = clip.is_some_and(|k| f.selected.contains(&k.id));
-    let ring = if drop { Some(theme::c(theme::ACCENT)) } else if selected || focused { Some(theme::c(theme::ACCENT)) } else { None };
+    // Someone else on it: a ring in their color and their name, unless it's mine too.
+    let who = scene.and_then(|s| f.people.get(&(c, s))).filter(|_| !(drop || selected || focused));
+    let ring = if drop || selected || focused { Some(theme::c(theme::ACCENT)) } else { who.map(|w| theme::c(w.0)) };
     let Some(k) = clip else {
         toggle::boxed(window, bnd, theme::c(theme::PAGE), Some(ring.unwrap_or(theme::c(theme::FILL_2_SOLID))));
         if scene.is_some() {
             // The stop square of an empty slot (Live): stops what the track plays.
             toggle::boxed(window, rb(R::new(r.x + r.w / 2.0 - 4.0, r.y + r.h / 2.0 - 4.0, 8.0, 8.0), ox, oy), theme::c(theme::FILL_2_TWICE_SOLID), None);
         }
+        if let Some((color, name)) = who { name_tag(window, cx, r, ox, oy, *color, name); }
         return;
     };
     window.paint_quad(gpui::quad(bnd, gpui::Corners::all(px(theme::R2)), mix(col.color, theme::PAGE.rgb, 0.15), gpui::Edges::default(), gpui::transparent_black(), gpui::BorderStyle::Solid));
@@ -269,6 +276,16 @@ fn paint_slot(f: &Frame, c: usize, scene: Option<usize>, r: R, ox: f32, oy: f32,
     if let Some(ring) = ring {
         window.paint_quad(gpui::quad(bnd, gpui::Corners::all(px(theme::R2)), gpui::transparent_black(), gpui::Edges::all(px(theme::RING_W)), ring, gpui::BorderStyle::Solid));
     }
+    if let Some((color, name)) = who { name_tag(window, cx, r, ox, oy, *color, name); }
+}
+
+/// A person's name in their color at a slot's bottom right (the timeline's tag on a clip they selected).
+fn name_tag(window: &mut Window, cx: &mut App, r: R, ox: f32, oy: f32, color: u32, name: &str) {
+    let h = theme::T_MICRO + 6.0;
+    let w = (toggle::text_w(window, name, theme::T_MICRO, true) + 10.0).min(r.w);
+    let b = R::new(r.x + r.w - w, r.y + r.h - h, w, h);
+    window.paint_quad(gpui::quad(rb(b, ox, oy), gpui::Corners::all(px(theme::R2)), theme::c(color), gpui::Edges::default(), gpui::transparent_black(), gpui::BorderStyle::Solid));
+    toggle::text(window, cx, name, b.x + ox + 5.0, b.y + oy + 1.0, theme::T_MICRO, theme::c(ink_on(color)), TextAlign::Left, true);
 }
 
 fn value_box(window: &mut Window, cx: &mut App, b: R, ox: f32, oy: f32, text: &str, prefix: Option<&str>, color: impl theme::Tok + Copy) {
@@ -279,9 +296,6 @@ fn value_box(window: &mut Window, cx: &mut App, b: R, ox: f32, oy: f32, text: &s
     let vb = R { x: b.x + lead, w: (b.w - lead).max(1.0), ..b };
     label(window, cx, text, vb, ox, oy, theme::T_XS, color, TextAlign::Center, false);
 }
-
-/// Where Launch Quantize's menu button starts in Main's head.
-pub const LAUNCH_Q_X: f32 = 44.0;
 
 /// In and Out: a menu button as the web kit's Select (the prefix, the pick, a chevron at the right).
 fn menu_box(window: &mut Window, cx: &mut App, b: R, ox: f32, oy: f32, text: &str, prefix: &str) {
@@ -330,8 +344,23 @@ fn paint_strip(f: &Frame, _l: &Layout, c: Option<usize>, compact: bool, r: R, ox
     let pan = col.is_some_and(|c| !c.vca);
     let vol = col.map_or(f.main_volume, |c| c.volume);
     let meter = f.meters.get(id).copied().unwrap_or((0.0, 0.0));
-    for (b, part) in strip_parts(r, compact, col.is_some(), io, sends, pan) {
+    let arm = col.is_some_and(|c| c.can_arm);
+    for (b, part) in strip_parts(r, compact, col.is_some(), io, sends, pan, arm) {
         match part {
+            Part::Arm => {
+                let on = f.armed.as_deref() == Some(id);
+                toggle::boxed(window, rb(b, ox, oy), theme::c(if on { theme::DANGER } else { theme::FILL_3_SOLID }), None);
+                let d = 8.0;
+                let dot = R::new(b.x + (b.w - d) / 2.0, b.y + (b.h - d) / 2.0, d, d);
+                window.paint_quad(gpui::quad(rb(dot, ox, oy), gpui::Corners::all(theme::round(d)), theme::c(if on { theme::FG } else { theme::DANGER }), gpui::Edges::default(), gpui::transparent_black(), gpui::BorderStyle::Solid));
+            }
+            Part::Mono | Part::Bypass => {
+                let (on, txt) = if part == Part::Mono { (f.mono, "Mono") } else { (f.bypass, "Bypass") };
+                toggle::boxed(window, rb(b, ox, oy), theme::c(if on { theme::ACCENT } else { theme::FILL_3_SOLID }), None);
+                label(window, cx, txt, b, ox, oy, theme::T_XS, if on { theme::WHITE } else { theme::FG }, TextAlign::Center, true);
+            }
+            // A MIDI track has no Input (its notes come from controllers through the app): its place stays empty.
+            Part::Input if col.is_some_and(|c| c.midi) => {}
             Part::Input => menu_box(window, cx, b, ox, oy, &col.unwrap().input, "In"),
             Part::Output => menu_box(window, cx, b, ox, oy, &col.unwrap().output, "Out"),
             Part::Send(i) => {

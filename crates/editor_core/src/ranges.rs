@@ -2,7 +2,7 @@
 //! the edits that work on them: Cut, Copy, Paste at the insert line, Duplicate, Delete Time and Insert Silence. Pure
 //! over `project::edit::Editor` and the song, no window. Positions are ticks; `rows` is the timeline's track order (the
 //! tracks that hold clips), which a paste counts tracks down from.
-use project::edit::{length_ticks, Editor};
+use project::edit::{length_ticks, ticks_to_src, Editor};
 use project::types::{Clip, Song, Span};
 use std::collections::HashSet;
 
@@ -59,6 +59,34 @@ impl Clipboard {
             Some((c.clone(), c.span.s - s, row - first))
         }).collect();
         Clipboard { items, len: e - s }
+    }
+
+    /// Paste and Fill (Pro Tools' Paste to Fill Selection): the copy again and again from the range's start, each
+    /// pass one copy long, until the range ends; a clip across the end is cut short there. First row: the range's
+    /// first track. Returns the new clips.
+    pub fn paste_fill(&self, ed: &mut Editor, rows: &[String], r: &TimeRange) -> Vec<String> {
+        let Some(row) = r.tracks.iter().filter_map(|t| rows.iter().position(|x| x == t)).min() else { return vec![] };
+        let stride = self.items.iter().map(|(c, at, _)| at + length_ticks(&ed.song(), c)).fold(self.len, f64::max);
+        if self.items.is_empty() || stride < 1.0 { return vec![] }
+        let song = ed.song();
+        let mut items = vec![];
+        let (mut at, mut pass) = (r.s, 0);
+        while at < r.e && pass < 1000 {
+            for (c, off, dr) in &self.items {
+                let Some(t) = rows.get(row + dr) else { continue };
+                let s = (at + off).round().max(0.0);
+                if s >= r.e { continue; }
+                let mut span = Span { t: t.clone(), s, ..c.span.clone() };
+                if s + length_ticks(&song, &Clip { span: span.clone(), ..c.clone() }) > r.e {
+                    span.n = ticks_to_src(&song, &Clip { span: span.clone(), ..c.clone() }, r.e - s, span.o);
+                    if span.n < 1.0 { continue; }
+                }
+                items.push((c.clone(), span));
+            }
+            at += stride;
+            pass += 1;
+        }
+        ed.paste_clips(items)
     }
 
     /// Puts the clips in at `tick` from track row `row` down (a copy from a track past the last row stays out).
@@ -146,5 +174,25 @@ mod tests {
         assert_eq!((next.s, next.e), (r.e, r.e + 960.0));
         assert!(ed.song().clips.len() > n);
         assert!(!ed.range_pieces(&r.tracks, next.s, next.e).is_empty());
+    }
+
+    #[test]
+    fn paste_and_fill_repeats_the_copy_across_the_range_and_cuts_the_last_pass_short() {
+        let (_d, mut ed) = editor();
+        let rows = rows(&ed);
+        let song = ed.song();
+        let c = song.clips.iter().find(|c| c.blob.is_some() && c.lane.is_none() && c.end_tick - c.span.s > 960.0).unwrap().clone();
+        let src = TimeRange { s: c.span.s, e: c.span.s + 480.0, tracks: vec![c.span.t.clone()] };
+        let cb = Clipboard::of_range(&ed, &rows, &src);
+        let far = song.clips.iter().map(|c| c.end_tick).fold(0.0, f64::max) + 3840.0;
+        let target = TimeRange { s: far, e: far + 1200.0, tracks: vec![c.span.t.clone()] };
+        let made = cb.paste_fill(&mut ed, &rows, &target);
+        assert_eq!(made.len(), 3, "480 + 480 + 240");
+        let mut ends: Vec<(f64, f64)> = ed.song().clips.iter().filter(|x| made.contains(&x.id)).map(|x| (x.span.s, x.end_tick)).collect();
+        ends.sort_by(|a, b| a.0.total_cmp(&b.0));
+        assert_eq!(ends[0].0, far);
+        assert_eq!(ends[1].0, far + 480.0);
+        assert!((ends[2].1 - (far + 1200.0)).abs() < 2.0, "the last pass ends where the range does: {ends:?}");
+        assert!(cb.paste_fill(&mut ed, &rows, &TimeRange { tracks: vec![], ..target }).is_empty());
     }
 }

@@ -119,7 +119,7 @@ pub fn picture(rest: &[String], agent: &str, as_json: bool, dry: bool) -> Result
                         let id = o.ed.new_id();
                         let v = serde_json::json!({ "id": id, "name": name, "size": size, "dur": r.dur, "w": r.w, "h": r.h, "tc": 0, "by": agent, "code": r.kind });
                         o.ed.set_video_code(&id, &text);
-                        if now.is_some() { o.ed.add_video_version(&v, Some(rate_t)); } else { o.ed.set_video(&v, Some(rate_t)); }
+                        if now.is_some() { o.ed.add_video_version(&v, Some(rate_t)); } else { o.ed.set_video(Some(&v), Some(rate_t)); }
                         if !r.cuts.is_empty() { o.ed.set_video_cuts(&id, &r.cuts); }
                         attached = Some(format!("the project's picture now{}", if now.is_some() { " (a new cut; the one before stays in Picture Cut)" } else { "" }));
                     }
@@ -173,7 +173,7 @@ pub fn picture(rest: &[String], agent: &str, as_json: bool, dry: bool) -> Result
             if a.has("attach") {
                 let id = o.ed.new_id();
                 let video = serde_json::json!({ "id": id, "name": base, "size": f("size"), "dur": f("dur"), "w": f("w"), "h": f("h"), "tc": tc_frames, "by": agent });
-                o.ed.set_video(&video, Some((rate.fps, rate.df)));
+                o.ed.set_video(Some(&video), Some((rate.fps, rate.df)));
                 if !vcuts.is_empty() { o.ed.set_video_cuts(&id, &vcuts); }
                 attached = Some(format!("the project's picture now; the Togeda window plays it from Picture/{base}"));
             }
