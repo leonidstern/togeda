@@ -1,8 +1,7 @@
 // Every icon in the app: a fixed square box (16 or 20 px) with the drawing
 // centred in it by its own bounds, a 1 px line at any size (Leo 2026-10-28),, and a small
 // optical nudge for shapes whose middle is not where the eye puts it (a play
-// triangle looks centred a little right of its box). scripts/align-check.mjs
-// measures the drawings against their buttons and reads the nudge from
+// triangle looks centred a little right of its box); the nudge is in
 // data-nudge.
 
 import type { CSSProperties, ReactNode } from "react";

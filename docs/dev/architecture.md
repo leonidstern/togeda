@@ -109,8 +109,7 @@ lanes, gain lines and clips with `web/src/arrange/snapshot.ts`, and one
 `daw_project_load` call reads them; the engine skips bytes equal to the last
 ones it played (unless a source or a live drag changed since). Fill runs
 inside `model.reading()`, so the tempo map and song settings are read once,
-not once per clip. `web/scripts/snapshot-bench.mjs` times it (2,000 clips:
-about 6 ms per edit, was 24 ms).
+not once per clip (2,000 clips: about 6 ms per edit, was 24 ms).
 Warped clips are rendered ahead in a worker (`web/src/arrange/warp.ts`,
 Signalsmith Stretch); Complex warps also stream live from the app's warp workers
 while that render is made. Tracks with plug-ins send their audio to Togeda
