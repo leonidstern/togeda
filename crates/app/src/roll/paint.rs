@@ -1,6 +1,7 @@
 //! Paints the roll from a `Frame` (one canvas, like the timeline and Session View): ruler with bar numbers, the keys
-//! with their names, rows (black keys and, with a scale, notes outside it darker), grid lines, notes in the track's
-//! color (lighter at a low velocity, dimmer with a chance under 100 %), the lane with its stems. Colors and sizes come
+//! as a keyboard (white keys light with their names, black keys short and dark), rows (black keys and, with a scale,
+//! notes outside it darker), grid lines, notes in the track's color with their pitch names (fainter at a low velocity
+//! or a chance under 100 %, selected ones blue), the lane with its stems and their heads (PianoRoll.tsx's look). Colors and sizes come
 //! from the kit's tokens; the pixel positions come from `layout::Geom`, the same numbers a click is tested against.
 use super::layout::*;
 use super::ops::{lane_of, Lane, Shown};
@@ -66,8 +67,8 @@ pub fn paint(f: &Frame, b: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
         block(window, ox, oy, ce, RULER, g.w - ce, gb - RULER, theme::c(theme::SUNK));
         vlines(f, window, ox, oy, RULER, gb);
         // notes
-        for n in &f.ghosts { note(f, n, true, window, ox, oy); }
-        for n in &f.notes { note(f, n, false, window, ox, oy); }
+        for n in &f.ghosts { note(f, n, true, window, cx, ox, oy); }
+        for n in &f.notes { note(f, n, false, window, cx, ox, oy); }
         if let Some((a, c, d, e)) = f.boxed {
             let (x, y) = (a.min(d), c.min(e));
             let (w, h) = ((a - d).abs(), (c - e).abs());
@@ -96,17 +97,34 @@ pub fn paint(f: &Frame, b: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
     block(window, ox, oy, 0.0, RULER, KEYS, gb - RULER, theme::c(theme::PAGE));
     window.with_content_mask(Some(ContentMask { bounds: rb(ox, oy, 0.0, RULER, KEYS, gb - RULER) }), |window| {
         let last = (g.top + g.rows() + 1).min(g.list.len());
+        // A keyboard as the web's: white keys light the whole width (a line where two meet, B-C and E-F), black keys
+        // dark and shorter over them; C (every white key from 14 px rows) named in the page's ink at the key's end.
+        // Folded, each row is its own key, named.
+        let folded = g.list.len() < 128;
         for i in g.top..last {
             let p = g.list[i] as i64;
             let y = RULER + (i - g.top) as f32 * g.row;
-            let black = is_black(p);
-            let held = f.sel_pitch(p);
-            let bg = if held { theme::ca(theme::ACCENT, 0.5) } else if black { theme::c(theme::SUNK_SOLID) } else { theme::c(theme::FILL_2_TWICE_SOLID) };
-            block(window, ox, oy, 0.0, y, KEYS - 1.0, g.row - 1.0, bg);
-            // every white key named from 14 px, else only the Cs
-            if !black && (g.row >= NAME_ROW || p.rem_euclid(12) == 0) {
-                label(window, cx, ox, oy, &note_name(p), 4.0, y, g.row, theme::T_MICRO, theme::c(if p.rem_euclid(12) == 0 { theme::FG } else { theme::FG_2 }), TextAlign::Left);
+            if is_black(p) && !folded { continue; }
+            let bg = if is_black(p) { theme::c(theme::SUNK_SOLID) } else { theme::c(theme::FG_2) };
+            block(window, ox, oy, 0.0, y, KEYS - 1.0, if folded { g.row - 1.0 } else { g.row }, bg);
+            if !folded && matches!(p.rem_euclid(12), 0 | 5) { block(window, ox, oy, 0.0, y + g.row - 1.0, KEYS - 1.0, 1.0, theme::c(theme::FILL_4_SOLID)); }
+            if folded || g.row >= NAME_ROW || p.rem_euclid(12) == 0 {
+                let ink = if is_black(p) { theme::c(theme::FG_2) } else { theme::c(theme::PAGE) };
+                label(window, cx, ox, oy, &note_name(p), KEYS - 5.0, y, g.row, theme::T_MICRO, ink, TextAlign::Right);
             }
+        }
+        if !folded {
+            for i in g.top..last {
+                let p = g.list[i] as i64;
+                if !is_black(p) { continue; }
+                let y = RULER + (i - g.top) as f32 * g.row;
+                block(window, ox, oy, 0.0, y, (KEYS * 0.58).round(), g.row, theme::c(theme::SUNK_SOLID));
+            }
+        }
+        // The pitch every selected note is on: its key lit.
+        for i in g.top..last {
+            let p = g.list[i] as i64;
+            if f.sel_pitch(p) { block(window, ox, oy, 0.0, RULER + (i - g.top) as f32 * g.row, KEYS - 1.0, g.row, theme::ca(theme::ACCENT, 0.35)); }
         }
     });
     block(window, ox, oy, KEYS - 1.0, RULER, 1.0, gb - RULER, theme::c(theme::EDGE));
@@ -129,8 +147,10 @@ pub fn paint(f: &Frame, b: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
                         let on = f.sel.contains(&n.id);
                         let y = g.lane_at(i, lane_of(n, *lane));
                         let col = if on { theme::c(theme::ACCENT) } else { theme::c(f.color) };
-                        block(window, ox, oy, x, y, 1.0, ly + g.lane_h - y, col);
-                        window.paint_quad(fill(rb(ox, oy, x - 2.0, y - 2.0, 5.0, 5.0), col).corner_radii(theme::round(5.0)));
+                        // A 2 px bar up to the value with a 6 px head (the web's).
+                        let x = x.round();
+                        block(window, ox, oy, x, y, 2.0, ly + g.lane_h - 4.0 - y, col);
+                        block(window, ox, oy, x - 2.0, y, 6.0, 2.0, col);
                     }
                 }
                 Shown::Cc(id) => cc_lane(f, i, id, window, ox, oy),
@@ -187,18 +207,34 @@ fn vlines(f: &Frame, window: &mut Window, ox: f32, oy: f32, y0: f32, y1: f32) {
 }
 const PPQ_BEAT: f64 = project::PPQ;
 
-fn note(f: &Frame, n: &Note, ghost: bool, window: &mut Window, ox: f32, oy: f32) {
+fn note(f: &Frame, n: &Note, ghost: bool, window: &mut Window, cx: &mut App, ox: f32, oy: f32) {
     let g = &f.geom;
     let Some(y) = g.y(n.p) else { return };
     let (x0, x1) = (g.x(n.t + g.shift), g.x(n.t + n.d + g.shift));
     if x1 < KEYS || x0 > g.w || y + g.row < RULER || y > g.grid_bottom() { return; }
     let on = f.sel.contains(&n.id);
-    let bounds = rb(ox, oy, x0, y + 1.0, (x1 - x0 - 1.0).max(2.0), g.row - 1.0);
-    // stronger at a higher velocity, dimmer with a chance under 100 %
-    let a = (0.55 + 0.45 * n.v as f32 / 127.0) * (0.5 + 0.5 * n.c.unwrap_or(1.0) as f32);
+    let w = (x1 - x0 - 1.0).max(2.0);
+    let bounds = rb(ox, oy, x0 + 0.5, y + 1.0, w, g.row - 2.0);
     if ghost {
         toggle::boxed(window, bounds, theme::ca(theme::WHITE, 0.0), Some(theme::c(theme::WHITE)));
         return;
     }
-    toggle::boxed(window, bounds, theme::ca(f.color, a), Some(theme::c(if on { theme::ACCENT } else { theme::EDGE })));
+    // The track's color (blue when selected), stronger at a higher velocity, fainter with a chance under 100 %, grey
+    // while deactivated (the web's alphas).
+    let a = (0.55 + 0.45 * n.v as f32 / 127.0) * n.c.map_or(1.0, |c| 0.45 + 0.55 * c as f32);
+    let (fill_c, a) = if n.off { (theme::FILL_4_SOLID.rgb, 0.6) } else if on { (theme::ACCENT.rgb, a) } else { (f.color, a) };
+    window.paint_quad(fill(bounds, theme::ca(fill_c, a)).corner_radii(px(theme::R1)));
+    // Locked for agents: a 1 px frame, so it reads as held.
+    if n.lk { toggle::boxed(window, rb(ox, oy, x0 + 1.0, y + 1.5, (x1 - x0 - 2.0).max(1.0), g.row - 3.0), theme::ca(theme::WHITE, 0.0), Some(theme::c(if on { theme::WHITE } else { theme::FG }))); }
+    // Its pitch on it where it fits, dark on a light color and light on a dark one.
+    if x1 - x0 > 34.0 && g.row >= 10.0 {
+        let ink = if on || !light(fill_c) { theme::c(theme::WHITE) } else { theme::c(theme::PAGE) };
+        label(window, cx, ox, oy, &note_name(n.p), x0.max(KEYS) + 4.0, y, g.row, theme::T_MICRO, ink, TextAlign::Left);
+    }
+}
+
+/// Whether a color is light enough for dark text on it (palette.ts inkOn).
+fn light(c: u32) -> bool {
+    let (r, g, b) = (((c >> 16) & 255) as f32, ((c >> 8) & 255) as f32, (c & 255) as f32);
+    0.299 * r + 0.587 * g + 0.114 * b > 150.0
 }

@@ -312,7 +312,7 @@ impl Timeline {
                 format!("{name}: this project."),
             ))
             .child(gpui::div().flex_1());
-        if has_doc && session && self.launcher_on {
+        if has_doc && session { // Session View always offers Launch Quantize (web toolbar)
             if let Some(doc) = self.doc.clone() {
                 let lq = doc.read(cx).song.session.launch_q.clone();
                 let mut sel = kit::Select::new("launch-q", lq).fit().width(84.0).prefix("Launch");

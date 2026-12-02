@@ -1,7 +1,8 @@
 //! The piano roll in GPUI (M5a; web/src/arrange/ui/PianoRoll.tsx, CLAUDE.md "MIDI tracks and the piano roll"): a MIDI
 //! clip's notes in the detail area under the timeline. Keys with their names and a ruler with bar numbers, the grid
 //! with Fold (all rows, the clip's pitches, the scale's), notes drawn from the model, a lane under the grid (Velocity
-//! or Chance), a toolbar of the kit's controls (Select/Draw, grid, Fold, lane, Snap to Key, Quantize).
+//! or Chance), and beside it the web's column of three tabs: Settings (the clip's Start, End, Length, Loop, Lock for
+//! Agents), Notes (the selected notes' values, Scale, Fold, Grid, Draw, Snap to Key) and Tools (Quantize).
 //!
 //! Mouse (Live's, as the web roll): double-click the grid adds a note, double-click a note removes it, drag a note to
 //! move it (Option copies), its right edge changes the length, its left edge the start; drag on the empty grid selects
@@ -108,6 +109,18 @@ enum Drag {
     Ruler { x0: f32, y0: f32, v0: f64, ppt: f64, at: f64 },
 }
 
+/// The column's tabs (web Bottom.tsx MidiProps: Settings, Notes, Tools).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Tab { Settings, Notes, Tools }
+/// The Settings tab's typed fields.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CF { Start, End, Length, LoopStart, LoopLen }
+const CF_ALL: [CF; 5] = [CF::Start, CF::End, CF::Length, CF::LoopStart, CF::LoopLen];
+/// The column's width (web 248).
+const SIDE_W: f32 = 248.0;
+const LABEL_W: f32 = 64.0;
+const FIELD_W: f32 = 84.0; // a typed field in the side column
+
 pub struct RollView {
     doc: Entity<Doc>,
     focus: FocusHandle,
@@ -119,8 +132,13 @@ pub struct RollView {
     /// The notes a drag in progress shows in place of the model's (copies and new notes have ids `copy:…` / `new:…`).
     draft: Vec<Note>,
     draw: bool,
-    /// The Quantize settings row is open.
-    q_open: bool,
+    /// The column's tab: the clip's Settings, the Notes, or the Tools (kept while the window is open).
+    tab: Tab,
+    /// The Settings tab's fields, and what they last showed (clip id and texts), so an edit elsewhere refreshes them.
+    cfields: Vec<(CF, Entity<TextField>)>,
+    cshown: Option<(String, Vec<String>)>,
+    /// The mix, for the playhead Set takes.
+    mix: Option<Entity<crate::mixer::Mix>>,
     /// The length of the last note given one (a new note takes it, as Live).
     last_len: f64,
     /// What the toolbar's line says about the last thing done.
@@ -148,11 +166,22 @@ impl RollView {
                 cx.notify();
             }).detach();
         }
+        let cfields: Vec<(CF, Entity<TextField>)> = CF_ALL.iter().map(|f| (*f, cx.new(|cx| TextField::new("", cx)))).collect();
+        for (f, e) in &cfields {
+            let f = *f;
+            cx.subscribe(e, move |this: &mut RollView, _, ev: &FieldEvent, cx| {
+                match ev { FieldEvent::Submit(t) => this.clip_typed(f, t.trim(), cx), FieldEvent::Cancel => {}, FieldEvent::Changed(_) => return }
+                this.cshown = None;
+                cx.notify();
+            }).detach();
+        }
         RollView {
             doc, focus: cx.focus_handle(), clip: None, sel: BTreeSet::new(), prefs: Prefs::default(), view: Rc::new(RefCell::new(View::default())),
-            drag: None, draft: vec![], draw: false, q_open: false, last_len: 0.0, info: String::new(), cc_draft: None, menu: None, notes_menu: None, fields, placed: Rc::new(RefCell::new(((0.0, 0.0), Geom::default()))),
+            drag: None, draft: vec![], draw: false, tab: Tab::Settings, cfields, cshown: None, mix: None, last_len: 0.0, info: String::new(), cc_draft: None, menu: None, notes_menu: None, fields, placed: Rc::new(RefCell::new(((0.0, 0.0), Geom::default()))),
         }
     }
+    /// The mix, whose playhead the Settings tab's Set takes.
+    pub fn with_mix(mut self, mix: Entity<crate::mixer::Mix>) -> RollView { self.mix = Some(mix); self }
     /// The same with the person's saved settings (the window's own; tests and shots use `new`).
     pub fn with_saved_prefs(mut self) -> RollView { self.prefs = Prefs::load(); self }
     pub fn focus_handle(&self) -> &FocusHandle { &self.focus }
@@ -602,24 +631,111 @@ impl RollView {
         cx.notify();
     }
 
-    // ---------- the Notes inspector ----------
+    // ---------- the column: Settings, Notes, Tools ----------
 
-    /// The selected notes' values (Bitwig's Inspector): each typed (Enter) or dragged on its name.
+    /// The column beside the roll (web Bottom.tsx MidiProps, Live 12's clip panel): three tabs, and under them the
+    /// last thing done.
+    fn side(&mut self, d: &ClipData, window: &mut Window, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
+        let me = cx.entity().downgrade();
+        let tab = Seg::new("roll-tab", match self.tab { Tab::Settings => "settings", Tab::Notes => "notes", Tab::Tools => "tools" }).small()
+            .item("settings", "Settings").item("notes", "Notes").item("tools", "Tools")
+            .on_change(bind(me, |t, v| t.tab = match v { "notes" => Tab::Notes, "tools" => Tab::Tools, _ => Tab::Settings }));
+        let body = match self.tab {
+            Tab::Settings => self.settings_tab(d, window, cx),
+            Tab::Notes => self.notes_tab(d, window, cx),
+            Tab::Tools => self.quantize_settings(d, cx),
+        };
+        let info = (!self.info.is_empty()).then(|| side_help(self.info.clone()));
+        div().id("roll-side").flex().flex_col().flex_none().w(px(SIDE_W)).h_full().overflow_y_scroll()
+            .gap(theme::sp(1.5)).px(theme::sp(2.5)).py(theme::sp(2.))
+            .border_r_1().border_color(theme::c(theme::EDGE)).bg(theme::c(theme::FILL_1))
+            .text_size(px(theme::T_BASE))
+            .child(div().flex().child(tab))
+            .child(body)
+            .children(info)
+    }
+
+    /// Settings: Start, End and Length with Set (the playhead), the loop's place and length while it loops, Loop and
+    /// Lock for Agents, the alias, and how many notes it has.
+    fn settings_tab(&mut self, d: &ClipData, window: &mut Window, cx: &mut Context<Self>) -> gpui::Div {
+        let song = self.doc.read(cx).song.clone();
+        let Some(c) = song.clips.iter().find(|c| c.id == d.id).cloned() else { return div() };
+        let Some(map) = song.tempo.clone() else { return div() };
+        let t = crate::clipprops::texts(&song, &c, None);
+        let lp = c.ml;
+        let texts: Vec<String> = vec![t.start.clone(), t.end.clone(), t.length.clone(),
+            lp.map_or_else(String::new, |l| crate::timefmt::pos(&map, l.0 + d.shift)), lp.map_or_else(String::new, |l| crate::timefmt::length(&map, l.0 + d.shift, l.1))];
+        // Values changed elsewhere (a drag, Undo) show; a field being typed in keeps its text.
+        if self.cshown.as_ref() != Some(&(c.id.clone(), texts.clone())) {
+            let first = self.cshown.as_ref().is_none_or(|(id, _)| id != &c.id);
+            for (i, (_, e)) in self.cfields.clone().into_iter().enumerate() {
+                if !first && e.read(cx).focus_handle(cx).is_focused(window) { continue; }
+                let s = texts[i].clone();
+                e.update(cx, |e, cx| e.set_text(s, cx));
+            }
+            self.cshown = Some((c.id.clone(), texts));
+        }
+        let field = |f: CF, w: f32| div().w(px(w)).flex_none().child(self.cfields.iter().find(|x| x.0 == f).unwrap().1.clone());
+        let playhead = self.playhead(cx);
+        let me = cx.entity().downgrade();
+        let act = |f: fn(&mut RollView, &mut Context<RollView>)| { let me = me.clone(); move |_: &gpui::ClickEvent, _: &mut Window, cx: &mut gpui::App| { let _ = me.update(cx, |t, cx| { f(t, cx); cx.notify(); }); } };
+        let looped = lp.is_some();
+        let others = c.alias.as_ref().map(|a| song.clips.iter().filter(|x| x.alias.as_ref() == Some(a) && x.id != c.id).count());
+        div().flex().flex_col().gap(theme::sp(1.5))
+            .child(srow().child(slabel("Start")).child(field(CF::Start, 84.)).child(Push::new("roll-start-set", "Set").small().on_click(act(|t, cx| t.set_to_playhead(true, cx)))))
+            .child(srow().child(slabel("End")).child(field(CF::End, 84.))
+                .child(Push::new("roll-end-set", "Set").small().disabled(playhead <= c.span.s).on_click(act(|t, cx| t.set_to_playhead(false, cx)))))
+            .child(srow().child(slabel("Length")).child(field(CF::Length, 84.)).child(sunit("bars")))
+            .when(looped, |d| d
+                .child(srow().child(slabel("Loop")).child(field(CF::LoopStart, 84.)))
+                .child(srow().child(slabel("Loop Len.")).child(field(CF::LoopLen, 84.)).child(sunit("bars"))))
+            .child(srow()
+                .child(Push::new("roll-loop", "Loop").small().tone(if looped { Tone::Lit } else { Tone::Plain }).on_click(act(|t, cx| t.toggle_loop(cx))))
+                .child(Push::new("roll-agent-lock", if c.nl { "Locked for Agents" } else { "Lock for Agents" }).small().tone(if c.nl { Tone::Lit } else { Tone::Plain })
+                    .on_click(act(|t, cx| t.toggle_agent_lock(cx)))))
+            .children(others.map(|n| srow().child(div().flex_1().min_w_0().child(side_help(editor_core::roll::settings::alias_line(n))))
+                .child(Push::new("roll-alias-unlink", "Unlink").small().on_click(act(|t, cx| t.unlink_alias(cx))))))
+            .child(side_help(editor_core::roll::settings::count_line(&d.notes)))
+    }
+
+    /// Notes: the selected notes' values (Bitwig's Inspector), the project's Scale, Fold, Draw (B) and Snap to Key.
+    fn notes_tab(&mut self, d: &ClipData, window: &mut Window, cx: &mut Context<Self>) -> gpui::Div {
+        let me = cx.entity().downgrade();
+        let set = |f: fn(&mut RollView, &str)| bind(me.clone(), f);
+        let has_scale = d.scale.as_ref().is_some_and(|s| scale_steps(&s.1).is_some());
+        let mut fold = Seg::new("roll-fold", match self.prefs.fold { Fold::All => "all", Fold::Notes => "notes", Fold::Scale => "scale" }).small().item("all", "Off").item("notes", "Notes");
+        if has_scale { fold = fold.item("scale", "Scale"); }
+        let (me2, me3) = (me.clone(), me.clone());
+        let snap_key = self.prefs.snap_key;
+        div().flex().flex_col().gap(theme::sp(1.5))
+            .child(self.inspector(d, window, cx))
+            .child(self.scale_pick(d, cx))
+            .child(srow().child(slabel("Fold")).child(fold.on_change(set(|t, v| { t.prefs.fold = match v { "notes" => Fold::Notes, "scale" => Fold::Scale, _ => Fold::All }; t.keep(); }))))
+            .child(srow()
+                .child(Push::new("roll-draw", "Draw (B)").small().tone(if self.draw { Tone::Lit } else { Tone::Plain }).on_click(move |_, _, cx| {
+                    let _ = me2.update(cx, |t, cx| { t.draw = !t.draw; t.info = if t.draw { "Draw mode".into() } else { "Select mode".into() }; cx.notify(); });
+                }))
+                .children(has_scale.then(|| Push::new("roll-key", "Snap to Key").small().tone(if snap_key { Tone::Lit } else { Tone::Plain }).on_click(move |_, _, cx| {
+                    let _ = me3.update(cx, |t, cx| { t.prefs.snap_key = !t.prefs.snap_key; t.keep(); cx.notify(); });
+                }))))
+    }
+
+    /// The selected notes' values (Bitwig's Inspector): each typed (Enter) or dragged on its name. Nothing while no
+    /// note is selected (the web's).
     fn inspector(&mut self, d: &ClipData, window: &mut Window, cx: &mut Context<Self>) -> gpui::Div {
         let picked = self.selected_notes(d);
+        let mut col = div().flex().flex_col().gap(theme::sp(1.5));
+        if picked.is_empty() { return col; }
         let b = self.bars(d, cx);
-        let head = match picked.len() { 0 => "No notes selected".to_string(), 1 => "Selected · 1 note".into(), n => format!("Selected · {n} notes") };
-        let mut col = div().flex().flex_col().flex_none().w(theme::sp(40.)).gap(theme::sp(1.)).p(theme::sp(2.))
-            .border_r_1().border_color(theme::c(theme::EDGE)).bg(theme::c(theme::FILL_1))
-            .text_size(px(theme::T_SM)).child(div().text_color(theme::c(theme::FG)).child(head));
+        let head = if picked.len() == 1 { "Selected · 1 note".to_string() } else { format!("Selected · {} notes", picked.len()) };
+        col = col.child(div().text_color(theme::c(theme::FG)).child(head));
         for (f, e) in self.fields.clone() {
             let (text, mixed) = inspect::shown(f, &picked, b);
             let text = if mixed { "Mixed".to_string() } else { text };
             if !e.read(cx).focus_handle(cx).is_focused(window) && e.read(cx).text() != text { e.update(cx, |e, cx| e.set_text(text, cx)); }
-            let on = !picked.is_empty();
-            col = col.child(div().flex().items_center().gap(theme::sp(1.5))
-                .child(div().id(SharedString::from(format!("note-{}", f.label().to_lowercase()))).w(theme::sp(14.)).flex_none()
-                    .text_size(px(theme::T_XS)).text_color(theme::c(if on { theme::FG_2 } else { theme::FG_3 }))
+            col = col.child(srow()
+                .child(div().id(SharedString::from(format!("note-{}", f.label().to_lowercase()))).w(px(LABEL_W)).flex_none()
+                    .text_color(theme::c(theme::FG_2))
                     .cursor_ns_resize()
                     .on_mouse_down(MouseButton::Left, cx.listener(move |t, ev: &MouseDownEvent, _, cx| {
                         if t.sel.is_empty() { return; }
@@ -627,9 +743,82 @@ impl RollView {
                         cx.stop_propagation();
                     }))
                     .child(f.label()))
-                .child(div().flex_1().min_w_0().when(!on, |d| d.opacity(0.4)).child(e)));
+                .child(div().w(px(FIELD_W)).flex_none().child(e)));
         }
         col
+    }
+
+    // ---------- the clip's settings ----------
+
+    /// The playhead in ticks (Set).
+    fn playhead(&self, cx: &gpui::App) -> f64 {
+        let song = self.doc.read(cx).song.clone();
+        let pos = self.mix.as_ref().map_or(0.0, |m| m.read(cx).transport.pos);
+        song.tempo.as_ref().map_or(0.0, |m| m.tick_at(pos))
+    }
+    fn clip_now(&self, cx: &gpui::App) -> Option<(std::rc::Rc<Song>, std::sync::Arc<project::types::Clip>)> {
+        let song = self.doc.read(cx).song.clone();
+        let c = song.clips.iter().find(|c| Some(&c.id) == self.clip.as_ref())?.clone();
+        Some((song, c))
+    }
+    /// Start or End to the playhead (Set), one Undo step.
+    fn set_to_playhead(&mut self, start: bool, cx: &mut Context<Self>) {
+        let at = self.playhead(cx);
+        let Some((song, c)) = self.clip_now(cx) else { return };
+        if start { self.trim(crate::clipprops::trim_start(&song, &c, at), "Trim Clip Start", cx) } else { self.trim(crate::clipprops::trim_to(&song, &c, at - c.span.s, None), "Trim Clip End", cx) }
+    }
+    fn trim(&mut self, span: Option<project::types::Span>, name: &str, cx: &mut Context<Self>) {
+        let (Some(span), Some(id)) = (span, self.clip.clone()) else { return };
+        if self.clip_now(cx).is_some_and(|(_, c)| c.lock) { return; } // Lock Clip: no trimming
+        self.doc.update(cx, |d, cx| d.write(name, cx, move |e| e.set_span(&id, span, true)));
+        self.info = name.to_string();
+    }
+    /// A Settings field typed: Start, End and Length trim the clip; Loop and Loop Len. move and size its loop.
+    fn clip_typed(&mut self, f: CF, s: &str, cx: &mut Context<Self>) {
+        let Some((song, c)) = self.clip_now(cx) else { return };
+        let Some(map) = song.tempo.clone() else { return };
+        let Some(d) = self.data(cx) else { return };
+        match f {
+            CF::Start => if let Some(t) = crate::timefmt::parse_pos(&map, s) { self.trim(crate::clipprops::trim_start(&song, &c, t), "Trim Clip Start", cx) },
+            CF::End => if let Some(t) = crate::timefmt::parse_pos(&map, s) { self.trim(crate::clipprops::trim_to(&song, &c, t - c.span.s, None), "Trim Clip End", cx) },
+            CF::Length => {
+                let (tpb, beat) = (map.ticks_per_bar_at(c.span.s), map.beat_ticks_at(c.span.s));
+                if let Some(len) = crate::timefmt::parse_bars(s, tpb, beat, true) { self.trim(crate::clipprops::trim_to(&song, &c, len, None), "Trim Clip End", cx) }
+            }
+            CF::LoopStart | CF::LoopLen => {
+                let Some(lp) = c.ml else { return };
+                let next = if f == CF::LoopStart {
+                    crate::timefmt::parse_pos(&map, s).map(|t| editor_core::roll::settings::loop_moved(lp, t, d.shift))
+                } else {
+                    let at = lp.0 + d.shift;
+                    crate::timefmt::parse_bars(s, map.ticks_per_bar_at(at), map.beat_ticks_at(at), true).map(|l| editor_core::roll::settings::loop_sized(lp, l))
+                };
+                if let Some(n) = next.filter(|n| *n != lp) { self.set_loop(Some(n), if f == CF::LoopStart { "Move Loop" } else { "Change Loop Length" }, cx); }
+            }
+        }
+    }
+    fn set_loop(&mut self, lp: Option<(f64, f64)>, name: &str, cx: &mut Context<Self>) {
+        let Some(id) = self.clip.clone() else { return };
+        self.doc.update(cx, |d, cx| d.write(name, cx, move |e| e.set_midi_loop(&id, lp, true)));
+        self.info = name.to_string();
+    }
+    /// Loop: on, the notes in the loop repeat over the clip (one bar from where it shows); off, they play once.
+    fn toggle_loop(&mut self, cx: &mut Context<Self>) {
+        let Some((_, c)) = self.clip_now(cx) else { return };
+        let Some(d) = self.data(cx) else { return };
+        if c.ml.is_some() { return self.set_loop(None, "Unloop Clip", cx); }
+        let o = d.clip.0 - d.shift;
+        self.set_loop(Some(editor_core::roll::settings::loop_on(o, d.clip.1 - d.clip.0, d.bar)), "Loop Clip", cx);
+    }
+    /// Lock for Agents (pick 15): agents leave this clip's notes alone; you can still edit them.
+    fn toggle_agent_lock(&mut self, cx: &mut Context<Self>) {
+        let Some((_, c)) = self.clip_now(cx) else { return };
+        let (id, on) = (c.id.clone(), !c.nl);
+        self.doc.update(cx, |d, cx| d.write(if on { "Lock Clip for Agents" } else { "Unlock Clip for Agents" }, cx, move |e| e.lock_clip_notes(&id, on, true)));
+    }
+    fn unlink_alias(&mut self, cx: &mut Context<Self>) {
+        let Some(id) = self.clip.clone() else { return };
+        self.doc.update(cx, |d, cx| d.write("Unlink Alias", cx, move |e| { e.unlink_aliases(&[id]); e.commit(); }));
     }
 
     // ---------- the lanes' bar and menus ----------
@@ -702,52 +891,6 @@ impl RollView {
                 } }))
             .child(div().flex_1().flex().justify_center().child(div().w(theme::sp(7.)).h(px(theme::LINE_W)).bg(theme::c(theme::FG_3))))
     }
-
-    // ---------- the toolbar ----------
-
-    fn toolbar(&self, d: &ClipData, cx: &mut Context<Self>) -> gpui::Div {
-        let me = cx.entity().downgrade();
-        let set = |f: fn(&mut RollView, &str)| bind(me.clone(), f);
-        let has_scale = d.scale.as_ref().is_some_and(|s| scale_steps(&s.1).is_some());
-        let mut grid = Seg::new("roll-grid", self.prefs.grid.clone());
-        for g in GRIDS { grid = grid.item(g, format!("1/{g}")); }
-        let mut fold = Seg::new("roll-fold", match self.prefs.fold { Fold::All => "all", Fold::Notes => "notes", Fold::Scale => "scale" }).item("all", "All").item("notes", "Notes");
-        if has_scale { fold = fold.item("scale", "Scale"); }
-        let snap_key = self.prefs.snap_key;
-        let info = if self.info.is_empty() { format!("{} notes", d.notes.len()) } else { self.info.clone() };
-        let sel_n = self.sel.len();
-        let me2 = me.clone();
-        let me4 = me.clone();
-        div()
-            .flex()
-            .flex_none()
-            .items_center()
-            .gap(theme::sp(2.))
-            .px(theme::sp(2.))
-            // A narrow detail area wraps the bar to a second row instead of cutting its last controls off (Leo: no cut text).
-            .flex_wrap()
-            .min_h(px(theme::H_BAR))
-            .py(theme::sp(1.5))
-            .bg(theme::c(theme::FILL_1))
-            .border_b_1()
-            .border_color(theme::c(theme::EDGE))
-            .text_size(px(theme::T_SM))
-            .child(Seg::new("roll-tool", if self.draw { "draw" } else { "select" }).item("select", "Select").item("draw", "Draw").on_change(set(|t, v| t.draw = v == "draw")))
-            .child(grid.on_change(set(|t, v| { t.prefs.grid = v.to_string(); t.keep(); })))
-            .child(fold.on_change(set(|t, v| { t.prefs.fold = match v { "notes" => Fold::Notes, "scale" => Fold::Scale, _ => Fold::All }; t.keep(); })))
-            .child(self.scale_pick(d, cx))
-            .children(has_scale.then(|| {
-                Push::new("roll-key", "Snap to Key").tone(if snap_key { Tone::Lit } else { Tone::Plain }).on_click(move |_, _, cx| {
-                    let _ = me2.update(cx, |t, cx| { t.prefs.snap_key = !t.prefs.snap_key; t.keep(); cx.notify(); });
-                })
-            }))
-            .child(Push::new("roll-quantize-set", "Quantize…").tone(if self.q_open { Tone::Lit } else { Tone::Plain }).on_click(move |_, _, cx| {
-                let _ = me4.update(cx, |t, cx| { t.q_open = !t.q_open; cx.notify(); });
-            }))
-            .children(self.q_open.then(|| self.quantize_settings(d, cx)))
-            .child(div().flex_1())
-            .child(div().flex_none().text_color(theme::c(theme::FG_2)).child(if sel_n > 0 { format!("{info} · {sel_n} selected") } else { info }))
-    }
 }
 
 impl RollView {
@@ -757,7 +900,7 @@ impl RollView {
         let me = cx.entity().downgrade();
         let cur = d.scale.clone();
         let root = cur.as_ref().map_or("none".to_string(), |s| s.0.rem_euclid(12).to_string());
-        let mut roots = Select::new("roll-scale-root", root).width(72.).option("none", "No Scale");
+        let mut roots = Select::new("roll-scale-root", root).width(84.).option("none", "None");
         for (i, r) in SCALE_ROOTS.iter().enumerate() { roots = roots.option(i.to_string(), *r); }
         let (me1, cur1) = (me.clone(), cur.clone());
         let roots = roots.on_change(move |v, _, cx| {
@@ -765,14 +908,14 @@ impl RollView {
             let mode = cur1.as_ref().map_or("major".to_string(), |s| s.1.clone());
             let _ = me1.update(cx, |t, cx| t.set_scale(v.parse::<i64>().ok().map(|r| (r, mode)), cx));
         });
-        let mut row = div().flex().items_center().gap(theme::sp(1.)).child(div().text_color(theme::c(theme::FG_2)).child("Scale")).child(roots);
+        let mut col = div().flex().flex_col().gap(theme::sp(1.5)).child(srow().child(slabel("Scale")).child(roots));
         if let Some(s) = cur {
-            let mut modes = Select::new("roll-scale-mode", s.1.clone()).width(140.);
+            let mut modes = Select::new("roll-scale-mode", s.1.clone()).width(148.);
             for (id, l) in SCALE_MODES { modes = modes.option(id, l); }
             let root = s.0;
-            row = row.child(modes.on_change(move |v, _, cx| { let m = v.to_string(); let _ = me.update(cx, |t, cx| t.set_scale(Some((root, m)), cx)); }));
+            col = col.child(srow().child(slabel("")).child(modes.on_change(move |v, _, cx| { let m = v.to_string(); let _ = me.update(cx, |t, cx| t.set_scale(Some((root, m)), cx)); })));
         }
-        row
+        col
     }
     fn set_scale(&mut self, s: Option<(i64, String)>, cx: &mut Context<Self>) {
         self.doc.update(cx, |d, cx| d.write("Scale", cx, |e| e.set_scale(s.as_ref().map(|(r, m)| (*r, m.as_str())))));
@@ -794,7 +937,6 @@ impl RollView {
                 let _ = me.update(cx, |t, cx| { f(&mut t.prefs.q, x); t.keep(); cx.notify(); });
             })
         };
-        let label = |t: &'static str| div().text_color(theme::c(theme::FG_2)).child(t);
         let mut groove = Select::new("roll-q-groove", ops::groove_option(&q.groove)).width(140.).option("grid", "None (the grid)");
         for g in &d.grooves { groove = groove.option(ops::groove_option(&Some(g.name.clone())), g.name.clone()); }
         let (me1, me2, me3) = (me.clone(), me.clone(), me.clone());
@@ -803,19 +945,30 @@ impl RollView {
             let _ = me1.update(cx, |t, cx| { t.prefs.q.groove = g; t.keep(); cx.notify(); });
         });
         let straight = q.groove.as_ref().is_none_or(|n| !d.grooves.iter().any(|g| &g.name == n));
-        div().flex().flex_wrap().items_center().gap(theme::sp(1.5))
-            .child(label("Groove")).child(on_groove)
-            .children((!straight).then(|| label("Feel")))
-            .children((!straight).then(|| pct("roll-q-feel", q.feel, |q, x| q.feel = x)))
-            .child(label("Strength")).child(pct("roll-q-strength", q.strength, |q, x| q.strength = x))
-            .children(straight.then(|| label("Swing")))
-            .children(straight.then(|| pct("roll-q-swing", q.swing, |q, x| q.swing = x)))
+        let mut grid = Seg::new("roll-grid", self.prefs.grid.clone()).small();
+        for g in GRIDS { grid = grid.item(g, format!("1/{g}")); }
+        let grid = grid.on_change(bind(me.clone(), |t, v| { t.prefs.grid = v.to_string(); t.keep(); }));
+        // The web's Tools tab: Quantize on the selected notes, or all of the clip's.
+        div().flex().flex_col().gap(theme::sp(1.5))
+            .children(straight.then(|| srow().child(slabel("Grid")).child(grid)))
+            .child(srow().child(slabel("Groove")).child(on_groove))
+            .children((!straight).then(|| srow().child(slabel("Feel")).child(pct("roll-q-feel", q.feel, |q, x| q.feel = x))))
+            .child(srow().child(slabel("Strength")).child(pct("roll-q-strength", q.strength, |q, x| q.strength = x)))
+            .children(straight.then(|| srow().child(slabel("Swing")).child(pct("roll-q-swing", q.swing, |q, x| q.swing = x))))
             .child(Checkbox::new("roll-q-ends", "Move Ends", q.ends).on_toggle(move |on, _, cx| {
                 let _ = me2.update(cx, |t, cx| { t.prefs.q.ends = on; t.keep(); cx.notify(); });
             }))
-            .child(Push::new("roll-q-apply", if self.sel.is_empty() { "Apply to All Notes".to_string() } else { format!("Apply to {} Note{}", self.sel.len(), if self.sel.len() == 1 { "" } else { "s" }) })
-                .tone(Tone::Main).on_click(move |_, _, cx| { let _ = me3.update(cx, |t, cx| { t.quantize(cx); cx.notify(); }); }))
+            .child(div().flex().child(Push::new("roll-q-apply", if self.sel.is_empty() { "Apply to All Notes".to_string() } else { format!("Apply to {} Note{}", self.sel.len(), if self.sel.len() == 1 { "" } else { "s" }) })
+                .small().tone(Tone::Main).on_click(move |_, _, cx| { let _ = me3.update(cx, |t, cx| { t.quantize(cx); cx.notify(); }); })))
     }
+}
+
+/// The column's rows, labels, units and help lines (the web's grid of label and control).
+fn srow() -> gpui::Div { div().flex().items_center().gap(theme::sp(1.5)).min_h(px(theme::H_CTL_SM)) }
+fn slabel(s: &'static str) -> gpui::Div { div().w(px(LABEL_W)).flex_none().text_color(theme::c(theme::FG_2)).child(s) }
+fn sunit(s: &'static str) -> gpui::Div { div().text_color(theme::c(theme::FG_2)).child(s) }
+fn side_help(s: impl Into<SharedString>) -> gpui::Div {
+    div().text_size(px(theme::T_XS)).line_height(gpui::relative(theme::LEADING)).text_color(theme::c(theme::FG_2)).child(s.into())
 }
 
 
@@ -832,15 +985,15 @@ impl Render for RollView {
         // notes a collaborator or Undo took out leave the selection
         let have: BTreeSet<&str> = d.notes.iter().map(|n| n.id.as_str()).collect();
         self.sel.retain(|id| have.contains(id.as_str()));
-        let toolbar = self.toolbar(&d, cx);
-        let inspector = self.inspector(&d, window, cx);
+        let side = self.side(&d, window, cx);
         let shown = self.shown(&d);
         let (step, lanes, color, scale, clip, bar) = (self.step(), self.prefs.lanes.clone(), d.color, d.scale.clone(), d.clip, d.bar);
         let mut cc = d.cc.clone();
         if let Some((l, pts)) = &self.cc_draft { cc.insert(l.clone(), pts.clone()); }
-        // The bar sits where the last frame put the grid's bottom (a new height draws again, below).
-        let bar_top = self.placed.borrow().1.grid_bottom();
-        let lane_bar = self.lane_bar(bar_top, cx);
+        // The bar sits where the last frame put the grid's bottom (a new height draws again, below); before the roll
+        // was first painted there is no such place, so it waits a frame instead of flashing at the top.
+        let (bar_top, painted) = { let g = &self.placed.borrow().1; (g.grid_bottom(), g.w > 0.0 && g.h > 0.0) };
+        let lane_bar = painted.then(|| self.lane_bar(bar_top, cx));
         let menu = self.menu.map(|(at, pos)| {
             let items = self.lane_menu(at, &d, cx);
             let me = cx.entity().downgrade();
@@ -869,8 +1022,7 @@ impl Render for RollView {
             .on_mouse_move(cx.listener(Self::mouse_move))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::mouse_up))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::mouse_up))
-            .child(toolbar)
-            .child(div().flex_1().min_h_0().flex().child(inspector).child(
+            .child(div().flex_1().min_h_0().flex().child(side).child(
                 div()
                     .flex_1()
                     .min_w_0()
@@ -884,9 +1036,12 @@ impl Render for RollView {
                             move |b: Bounds<Pixels>, window, cx| {
                                 let (w, h) = (f32::from(b.size.width), f32::from(b.size.height));
                                 let g = this.read(cx).geom(&data, w, h);
-                                let was = placed.borrow().1.grid_bottom();
+                                let (was, first) = { let p = &placed.borrow().1; (p.grid_bottom(), !(p.w > 0.0 && p.h > 0.0)) };
                                 *placed.borrow_mut() = ((f32::from(b.origin.x), f32::from(b.origin.y)), g.clone());
-                                if (was - g.grid_bottom()).abs() > 0.5 { window.refresh(); } // the lanes' bar follows
+                                if first || (was - g.grid_bottom()).abs() > 0.5 { // the lanes' bar follows, next frame
+                                    let me = this.downgrade();
+                                    window.on_next_frame(move |_, cx| { let _ = me.update(cx, |_, cx| cx.notify()); });
+                                }
                                 g
                             },
                             move |b, g, window, cx| {
@@ -896,7 +1051,7 @@ impl Render for RollView {
                         )
                         .size_full(),
                     )
-                    .child(lane_bar),
+                    .children(lane_bar),
             ))
             .children(menu)
             .children(notes_menu)

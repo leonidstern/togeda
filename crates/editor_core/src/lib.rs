@@ -111,6 +111,7 @@ pub mod roll {
     pub mod layout;
     pub mod ops;
     pub mod prefs;
+    pub mod settings;
     pub mod view;
 }
 pub mod mixer {
