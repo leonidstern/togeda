@@ -109,7 +109,7 @@ fn night_drive(root: &Path) -> Result<(PathBuf, HashMap<String, Peaks>)> {
     let mut d = EditDoc::open_with(&file, "anna", project::edit::Env::real())?;
     let bpm = if d.song().bpm > 0.0 { d.song().bpm } else { 120.0 };
     let sounds = demo::write_stems(&dir.join("Audio Files"), bpm)?;
-    demo::write(&mut d.ed, &sounds, "");
+    demo::write(&mut d.ed, &sounds, "Anna"); // the takes say who recorded them ("Take 2 · Anna")
     let ids = Ids::of(&d);
     let add = |d: &mut EditDoc, t: &str, list: &[(&str, &str)]| {
         let id = if t == "Main" { ids.main.clone().unwrap_or_default() } else { ids.track(t) };

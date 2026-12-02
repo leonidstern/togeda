@@ -35,7 +35,7 @@ pub const OPS: &[Op] = &[
         write: false, help: "open comments (--all: resolved too) with their place: track and bars, and a pin on the picture's frame and spot; --csv or --mid writes them as Export Comments does (a spreadsheet, or markers for Pro Tools' memory locations, Logic and Cubase); --frames saves each pinned frame with its pin drawn on it (Mac), to look at what a comment means", run: comments },
     Op { name: "rename", usage: "rename <project> <track|#clip> <new name>", write: true, help: "renames a track, a clip (#id) or, with --project, the project", run: rename },
     Op { name: "delete", usage: "delete <project> <track|#clip…>", write: true, help: "deletes a track or clips (#id)", run: delete },
-    Op { name: "mix", usage: "mix <project> <track|main> [--volume dB] [--pan -1..1] [--mute on|off]", write: true, help: "a track's (or Main's) fader, pan and mute", run: mix },
+    Op { name: "mix", usage: "mix <project> <track|main> [--volume dB] [--pan -1..1] [--mute on|off] [--active on|off]", write: true, help: "a track's (or Main's) fader, pan and mute; --active off makes a track inactive (Make Inactive: no playback, plug-ins or solo), on makes it active again", run: mix },
     Op { name: "move", usage: "move <project> <#clip…> [--at <bar>] [--track <track>]", write: true, help: "moves clips to a bar and/or another track", run: move_op },
     Op { name: "copy", usage: "copy <project> <#clip> --at <bar> [--track <track>]", write: true, help: "a copy of a clip at a bar (and track)", run: copy },
     Op { name: "split", usage: "split <project> <#clip|track…> (--at <bar>[,<bar>…] | --hits [--sensitivity 50] [--lead <track>] [--add <bar,…>] [--remove <bar,…>] | --every 1/16|1/8t|beat|bar) [--from <bar> --to <bar>]", write: true,
@@ -243,7 +243,13 @@ fn delete(o: &mut Open, a: &Args) -> Result<Out> {
 fn mix(o: &mut Open, a: &Args) -> Result<Out> {
     let name = a.pos.join(" ");
     let numf = |k: &str| -> Result<Option<f64>> { a.str(k).map(|v| v.parse::<f64>().ok().filter(|x| x.is_finite()).ok_or_else(|| anyhow!("{k}: a number, not \"{v}\""))).transpose() };
+    let active = match a.has("active").then(|| a.str("active")) {
+        None => None,
+        Some(None) => Some(true),
+        Some(Some(v)) => match v.as_str() { "on" | "true" => Some(true), "off" | "false" => Some(false), _ => bail!("active: on or off, not \"{v}\"") },
+    };
     if name.to_lowercase() == "main" {
+        if active.is_some() { bail!("--active is for tracks; Main is always active"); }
         if let Some(v) = numf("volume")? { o.ed.set_master_volume(v); }
         return t(format!("Main {} dB", num(song(o).main.as_ref().map_or(0.0, |m| m.volume_db))));
     }
@@ -253,9 +259,10 @@ fn mix(o: &mut Open, a: &Args) -> Result<Out> {
     if let Some(v) = numf("pan")? { f.pan = Some(v.clamp(-1.0, 1.0)); }
     if a.has("mute") { f.mute = Some(a.str("mute").is_some_and(|m| m == "true" || m == "on")); }
     o.ed.set_track(&id, f);
+    if let Some(on) = active { o.ed.set_inactive(std::slice::from_ref(&id), !on); }
     let sg = song(o);
     let nt = track_by_id(&sg, &id).ok_or_else(|| anyhow!("no track \"{name}\""))?;
-    t(format!("{}  {} dB  pan {}{}", nt.name, num(nt.volume_db), num(nt.pan), if nt.mute { "  muted" } else { "" }))
+    t(format!("{}  {} dB  pan {}{}{}", nt.name, num(nt.volume_db), num(nt.pan), if nt.mute { "  muted" } else { "" }, if nt.off { "  inactive" } else { "" }))
 }
 
 // ---------- clips ----------
