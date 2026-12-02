@@ -182,6 +182,13 @@ fn panels() -> Vec<Part> {
             cell("Send Feedback", (480.0, 72.0, 480.0, 444.0), &["do:SendFeedback"]),
             cell("Alternatives", (508.0, 70.0, 424.0, 200.0), &["do:Alternatives"]).setup(|p| p.edit("anna", |d, _| { let _ = editor_core::alternatives::create(d, "Claude cut"); })),
         ] },
+        Part { name: "Kits, agent edits, Conform, quick copies, presets", about: "A kit's pad grid, an agent's edit card in the Chat, the Conform sheet, the quick-copy question before an export, a rack's preset line.", cells: vec![
+            cell("Kit: the pad grid", DETAIL, &["click:27,25", "click:55,160", "move:1100,400"]).setup(kit_setup),
+            cell("Agent edit card", SIDE, &["do:ShowComments", "move:700,820"]).setup(agent_setup),
+            cell("Conform", (372.0, 48.0, 496.0, 282.0), &[]).live(conform_sheet),
+            cell("Quick copies: wait for the originals?", (406.0, 48.0, 428.0, 136.0), &[]).live(quick_sheet),
+            cell("Rack preset line", DETAIL, &["click:27,25", "click:55,387", "move:1100,400"]).setup(rack_setup),
+        ] },
         Part { name: "Share, Shortcuts, plug-ins", about: "Share, Keyboard Shortcuts, the plug-in picker from an insert's +, and the Audio menu's Plug-ins tab.", cells: vec![
             cell("Share", WIN, &["do:Share", "move:700,820"]),
             cell("Keyboard Shortcuts", WIN, &["do:KeyboardShortcuts", "move:700,820"]),
@@ -231,4 +238,46 @@ fn narrow_bass(sh: &mut Shooter, ids: &Ids) -> Result<()> {
     sh.with_timeline(move |t, cx| t.chat_for(&bass, cx))?;
     sh.settle(100);
     Ok(())
+}
+
+/// The Drums with a kit Togeda made: an AUSampler holding eight pads (names from their keys, as GM drums).
+fn kit_setup(p: &mut Prep) -> Result<()> {
+    p.edit("anna", |d, ids| {
+        let t = ids.track("Drums");
+        let fx = project::edit::NewFx { key: "kit1".into(), plugin: "AU:aumu:samp:appl".into(), name: "AUSampler".into(), vendor: "Apple".into(), format: "AU".into(), inst: true };
+        d.ed.add_fx(&t, &fx, false);
+        let zones: Vec<project::edit::kit::Zone> = [(36, 'a', 0.0), (38, 'b', -2.0), (42, 'c', -6.0), (46, 'd', -8.0), (39, 'e', -3.0), (45, 'f', 0.0), (49, '1', -4.0), (51, '2', -9.0)]
+            .iter().map(|(key, h, g)| project::edit::kit::Zone { key: *key, hash: h.to_string().repeat(64), gain_db: *g }).collect();
+        if let Ok(st) = project::edit::kit::state(&zones) { d.ed.set_kit(&t, "kit1", &st, true); }
+    })
+}
+
+/// Claude's run on the Bass (−6 dB), an agent's edit still open in the Chat.
+fn agent_setup(p: &mut Prep) -> Result<()> {
+    p.edit("claude", |d, ids| {
+        d.ed.doc.set_record_timestamp(true);
+        d.ed.doc.set_next_commit_message("Claude: mix Bass --volume -6");
+        d.ed.set_track(&ids.track("Bass"), project::edit::TrackFields { volume_db: Some(-6.0), ..Default::default() });
+    })
+}
+
+/// The Conform sheet for a new cut: one shot moved, one longer, one new, one gone.
+fn conform_sheet(sh: &mut Shooter, _: &Ids) -> Result<()> {
+    use editor_core::picture_conform::{Change, Kind, Report};
+    let ch = |kind, at, text: &str| Change { kind, at, text: text.into() };
+    let report = Report {
+        from_label: "v2".into(), to_label: "v3".into(), to_id: "v3".into(), fps: 24.0, at: 0.0, comparison: Default::default(),
+        changes: vec![
+            ch(Kind::Moved, 240, "Shot 4 moved 2 s 6 f later: 01:00:10:00 → 01:00:12:06"),
+            ch(Kind::Shift, 600, "Shot 7 is 12 frames longer from 01:00:25:00"),
+            ch(Kind::Added, 912, "New picture at 01:00:38:00, 3 s"),
+            ch(Kind::Removed, 1300, "Gone: 01:00:54:04 to 01:00:56:00 of v2"),
+        ],
+    };
+    sh.with_shell(move |s, window, cx| s.open_conform(report, window, cx))
+}
+
+/// Export with two files still playing from their quick copies.
+fn quick_sheet(sh: &mut Shooter, _: &Ids) -> Result<()> {
+    sh.with_shell(|s, window, cx| s.ask_quick("Export", "Export", "night-drive".into(), vec!["a".repeat(64), "b".repeat(64)], window, cx, Box::new(|_, _, _, _| {})))
 }

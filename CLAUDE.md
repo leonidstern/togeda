@@ -216,8 +216,8 @@ follow, add one line here in the same PR.
   or CSS weight 600+.
 - Icons are 1 px line drawings (`svg.icon.stroke`).
 - **Colors**: dark theme, Apple-style greys and accent (#0a84ff = selected/on;
-  blue means on or selected, nothing else). Track colors are Leo's palette
-  (#f18701 #7678ed #f7b801 #f35b04 + 6 matching, in design/tokens.json).
+  blue means on or selected, nothing else). Track colors are the earthy, muted
+  palette (Leo 2026-12-02, P5 on the component lab; was his #f18701 #7678ed #f7b801 #f35b04 palette), in design/tokens.json.
   Leo rejected Apple system colors for tracks: don't propose them again.
   One label color (Leo 2026-12-01, "remove colors that needed diff font
   color"): every track color takes the page's dark text; indigo velvet
@@ -941,7 +941,9 @@ follow, add one line here in the same PR.
   gap at every clip's start so touching clips read apart (audio too). Audio clips keep look D.
 - Waveforms like Logic (outer peak + inner RMS); clips solid in track color
   with a darker waveform. Native app (Leo 2026-12-02, W3 on the lab, "i like filled"): the peaks as one filled,
-  smoothed shape, not 2 px bars. A peak rim under 4 px round the RMS isn't drawn
+  smoothed shape, not 2 px bars, Clip View too; the ink 75 % of the way to black (V2). Clip gain is drawn as an
+  automation line (G7), the tempo track's line white (T2), the canvas zebra'd every other bar (Bitwig), the loop button
+  Logic's Cycle shape (L3); all Leo 2026-12-02 on the lab. A peak rim under 4 px round the RMS isn't drawn
   (the RMS fills to the peak; Leo 2026-10-29 "drop" the grey outline).
 - Solo server use (Leo 2026-10-29, "ok" on options 1-4): alone in a project
   a browser sends no presence, sends edits together every 2 s, and a tab

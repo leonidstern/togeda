@@ -394,7 +394,7 @@ mod tests {
         ];
         let (mut spec, mut acts) = (String::new(), vec![]);
         flatten(items, &mut spec, &mut acts);
-        assert_eq!(spec, "I\t0\t0\t0\t\tSplit Here\n-\nS\tFades\nI\t1\t0\t0\td\tFade In\nE\nI\t0\t1\t1048576\tv\tPaste\nC\tTrack Color\t-:1,f18701:0\n");
+        assert_eq!(spec, "I\t0\t0\t0\t\tSplit Here\n-\nS\tFades\nI\t1\t0\t0\td\tFade In\nE\nI\t0\t1\t1048576\tv\tPaste\nC\tTrack Color\t-:1,d9a066:0\n");
         assert_eq!(acts.len(), 5, "a color row takes a number per square");
         assert_eq!(key_equivalent("Option+Shift+←"), ((1 << 19) | (1 << 17), "\u{f702}".into()));
     }

@@ -93,29 +93,29 @@
   --color-sel-time: #a3d2e5; /* selected time and clips, Live's light blue (Leo 2026-10-28) */
   --color-insert: #5cc8ee;
 
-  /* Track colors by the model's color index (CD-10). Leo's palette
-     (2026-10-27): the first five are his, the rest picked to match; new tracks
-     take the kept ones in order. People's avatars, cursors and pins take the
-     same colors by their color index (Leo 2026-12-01, "reuse what we have").
-     GPUI: project::PALETTE (checked). Every kept color carries dark label text
-     (the page color) at 4.5:1 or better, so all clips share one label color;
-     ds-check holds new colors to it. Retired slots (Leo 2026-12-01, "remove
-     colors that needed diff font color"): indigo velvet and amethyst needed
-     white text; a project that still has a track on one shows it as the kept
-     color named in `as` (the nearest), and no menu offers it. The slots stay so
-     stored color indexes keep their meaning (CD-10). */
-  --color-track-0: #f18701; /* tiger orange */
-  --color-track-1: #7678ed; /* medium slate blue */
-  --color-track-2: #f7b801; /* amber flame */
-  --color-track-3: #7678ed; /* retired indigo velvet #3d348b: shows as medium slate blue */
-  --color-track-4: #f35b04; /* cayenne red */
-  --color-track-5: #2ec4b6; /* jade */
-  --color-track-6: #e05780; /* rose */
-  --color-track-7: #4ea8de; /* sky */
-  --color-track-8: #e9c46a; /* sand */
-  --color-track-9: #7678ed; /* retired amethyst #9d4edd: shows as medium slate blue */
-  --color-track-10: #b8b8ff; /* lavender */
-  --color-track-11: #8d99ae; /* slate grey */
+  /* Track colors by the model's color index (CD-10). Earthy, muted palette (Leo
+     2026-12-02, P5 on the component lab; was Leo's palette of 2026-10-27); new
+     tracks take the kept ones in order. People's avatars, cursors and pins take
+     the same colors by their color index (Leo 2026-12-01, "reuse what we
+     have"). GPUI: project::PALETTE (checked). Every kept color carries dark
+     label text (the page color) at 4.5:1 or better, so all clips share one
+     label color; ds-check holds new colors to it. Retired slots (Leo
+     2026-12-01, "remove colors that needed diff font color"): indigo velvet and
+     amethyst needed white text; a project that still has a track on one shows
+     it as the kept color named in `as` (the nearest), and no menu offers it.
+     The slots stay so stored color indexes keep their meaning (CD-10). */
+  --color-track-0: #d9a066; /* sand */
+  --color-track-1: #c97b63; /* clay */
+  --color-track-2: #c8b04a; /* mustard */
+  --color-track-3: #c97b63; /* retired indigo velvet #3d348b: shows as clay */
+  --color-track-4: #9fbe7a; /* sage */
+  --color-track-5: #7ab8aa; /* sea green */
+  --color-track-6: #7fafd0; /* steel blue */
+  --color-track-7: #aa9cd4; /* lavender */
+  --color-track-8: #d49bc0; /* mauve */
+  --color-track-9: #c97b63; /* retired amethyst #9d4edd: shows as clay */
+  --color-track-10: #e4c493; /* wheat */
+  --color-track-11: #b3b3b3; /* stone */
   /* tokens.json: end */
 }
 

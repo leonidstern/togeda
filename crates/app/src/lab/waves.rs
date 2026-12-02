@@ -97,7 +97,7 @@ pub(super) struct Shown { c: Clip, color: u32, midi: bool, sound: Option<Sound>,
 
 pub(super) fn shown(c: Clip, color: u32, sound: Option<Sound>) -> Shown { Shown { c, color, midi: false, sound, take: false, folded: false, handles: false } }
 
-pub(super) fn draw(s: Shown, w: f32, h: f32) -> AnyElement { draw_look(s, w, h, 0.55, 1.0) }
+pub(super) fn draw(s: Shown, w: f32, h: f32) -> AnyElement { draw_look(s, w, h, 0.75, 1.0) }
 
 /// `draw` with another waveform ink and Waveform Zoom (the lab's render variants).
 pub(super) fn draw_look(s: Shown, w: f32, h: f32, ink: f32, zoom: f32) -> AnyElement {

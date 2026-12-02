@@ -30,10 +30,10 @@ use loro::LoroDoc;
 use std::path::Path;
 
 pub const PPQ: f64 = tempo::PPQ; // ticks per beat (web/src/arrange/quantize.ts)
-/// Track colors by the model's color index (web/src/theme.css --color-track-N). Slots 3 and 9 are retired (they needed
+/// Track colors by the model's color index (web/src/theme.css --color-track-N): the earthy palette (Leo 2026-12-02, P5). Slots 3 and 9 are retired (they needed
 /// white label text, Leo 2026-12-01) and show as slot 1, so a stored index keeps its meaning (design/tokens.json).
 pub const PALETTE: [u32; 12] = [
-    0xf18701, 0x7678ed, 0xf7b801, 0x7678ed, 0xf35b04, 0x2ec4b6, 0xe05780, 0x4ea8de, 0xe9c46a, 0x7678ed, 0xb8b8ff, 0x8d99ae,
+    0xd9a066, 0xc97b63, 0xc8b04a, 0xc97b63, 0x9fbe7a, 0x7ab8aa, 0x7fafd0, 0xaa9cd4, 0xd49bc0, 0xc97b63, 0xe4c493, 0xb3b3b3,
 ];
 /// The slots new tracks take, in order, and the color menus offer: every slot but the retired ones.
 pub const KEPT: [i64; 10] = [0, 1, 2, 4, 5, 6, 7, 8, 10, 11];

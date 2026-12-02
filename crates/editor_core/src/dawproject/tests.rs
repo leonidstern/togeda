@@ -60,7 +60,7 @@ fn a_dawproject_becomes_a_new_project_with_its_tracks_clips_and_audio() {
     assert_eq!(s.tracks.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(), ["Drums", "Bass"], "the starter track made way");
     let drums = &s.tracks[0];
     assert!((drums.volume_db - -6.02).abs() < 0.01 && (drums.pan - -0.5).abs() < 1e-9 && drums.mute);
-    assert_eq!(drums.color, 4, "#ff0000 is nearest the fifth palette color, f35b04");
+    assert_eq!(drums.color, 1, "#ff0000 is nearest the second palette color, c97b63 (clay)");
     let beat = s.clips.iter().find(|c| c.name == "Beat").unwrap();
     assert_eq!(beat.span.s, 4.0 * 960.0, "beat 4");
     assert_eq!(beat.span.o, 0.5 * (60.0 / 90.0) * 48000.0, "the file's own start");
@@ -79,7 +79,7 @@ fn flac_audio_fades_returns_groups_tempo_automation_and_plug_ins_come_through() 
 <Structure>
  <Track contentType="audio" id="m" name="Master"><Channel role="master" id="mc"><Volume unit="linear" value="1"/></Channel></Track>
  <Track contentType="audio" id="g" name="Drum Bus" color="#2ec4b6"><Channel role="submix" id="gc" destination="mc"><Volume unit="linear" value="1"/></Channel>
-  <Track contentType="audio" id="a" name="Kick" color="#7678ed"><Channel role="regular" id="ac" destination="gc">
+  <Track contentType="audio" id="a" name="Kick" color="#c97b63"><Channel role="regular" id="ac" destination="gc">
     <Volume unit="linear" value="1" id="av"/><Pan unit="normalized" value="0.5"/>
     <Sends><Send destination="rc" type="post"><Volume unit="decibel" value="-6"/></Send></Sends>
     <Devices><Vst3Plugin deviceName="EQ" deviceVendor="Acme" deviceID="{uid}" deviceRole="audioFX"><Parameters><RealParameter parameterID="7" name="Gain" min="0" max="1" unit="normalized" value="0.25" id="p7"/></Parameters></Vst3Plugin></Devices></Channel></Track>
@@ -114,7 +114,7 @@ fn flac_audio_fades_returns_groups_tempo_automation_and_plug_ins_come_through() 
     assert_eq!((s.sig_changes[0].n, s.sig_changes[0].d), (3, 4));
     // Colors, group and output.
     let kick = s.tracks.iter().find(|t| t.name == "Kick").unwrap();
-    assert_eq!(kick.color, 1, "#7678ed is the second palette color");
+    assert_eq!(kick.color, 1, "#c97b63 is the second palette color");
     let group = s.tracks.iter().find(|t| t.name == "Drum Bus").unwrap();
     assert!(group.group);
     assert_eq!(group.color, 5);
