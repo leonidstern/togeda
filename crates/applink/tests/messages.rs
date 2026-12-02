@@ -124,7 +124,7 @@ fn client_messages_have_the_apps_shapes() {
     assert_eq!(to_value(&ClientMsg::NativeLive { i: -1, what: 0, v: 0.5 }), json!({"t": "nativeLive", "i": -1, "what": 0, "v": 0.5}));
     assert_eq!(to_value(&ClientMsg::MediaAuth { key: "k".into() }), json!({"t": "mediaAuth", "key": "k"}));
     assert_eq!(
-        to_value(&ClientMsg::SongOpen { req: 3, project: "p".into(), name: "N".into(), alt_of: None }),
+        to_value(&ClientMsg::SongOpen { req: 3, project: "p".into(), name: "N".into(), alt_of: None, dir: None }),
         json!({"t": "songOpen", "req": 3, "project": "p", "name": "N"})
     );
     assert_eq!(

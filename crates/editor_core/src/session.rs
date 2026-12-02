@@ -232,6 +232,8 @@ pub struct Live {
     /// Sounds the app took from Audio Files, and the clips' files it doesn't have.
     pub imported: usize,
     pub unknown_files: Vec<String>,
+    /// Files in Audio Files the app couldn't read ("<file>: <why>"), skipped so the project still opens.
+    pub unreadable: Vec<String>,
     /// What the snapshot writer says it can't carry yet (kept for display).
     pub gaps: Vec<String>,
     pub snapshot_bytes: usize,
@@ -294,6 +296,12 @@ pub fn host_tempo(map: &project::tempo::TempoMap, beat: f64) -> (f64, (u32, u32)
     (map.bpm_at(tick), map.sig_at(tick))
 }
 
+/// The tempo map to the app (`nativeTempo`): plug-ins get their beat, tempo and bar from it block by block.
+fn send_tempo(client: &Client, map: &project::tempo::TempoMap) {
+    let (segs, sigs) = map.engine_map();
+    let _ = client.send(&applink::msg::ClientMsg::NativeTempo { segs, sigs });
+}
+
 fn map_at(song: &Song, rate: u32) -> project::tempo::TempoMap {
     match &song.tempo { Some(m) => project::tempo::TempoMap::new(m.bpm0, &m.points, rate as f64, m.sig0, &m.sigs), None => project::tempo::TempoMap::new(song.bpm, &[], rate as f64, song.sig, &[]) }
 }
@@ -311,8 +319,7 @@ fn send_linked(client: &Client, chains: &Chains, mut input: snapshot::SnapshotIn
 }
 
 fn is_sound(p: &Path) -> bool {
-    let ext = p.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
-    p.is_file() && matches!(ext.as_str(), "wav" | "flac" | "aif" | "aiff" | "mp3" | "m4a" | "caf" | "ogg" | "opus")
+    p.is_file() && crate::import::is_sound(p)
         && !p.file_name().is_some_and(|n| n.to_string_lossy().starts_with('.'))
 }
 
@@ -333,6 +340,7 @@ pub async fn connect_counting(op: &Opened, data_dir: &Path, buffer: u32, loading
     let mut frames: HashMap<String, f64> = HashMap::new();
     let mut peaks = HashMap::new();
     let mut imported = 0;
+    let mut unreadable: Vec<String> = vec![];
     let mut here: std::collections::HashSet<String> = Default::default();
     static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let cache = std::env::temp_dir().join(format!("togeda-gpui-peaks-{}-{}", std::process::id(), N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
@@ -348,9 +356,17 @@ pub async fn connect_counting(op: &Opened, data_dir: &Path, buffer: u32, loading
         let total = files.len();
         for (i, f) in files.into_iter().enumerate() {
             loading(i, total);
-            let bytes = std::fs::read(&f)?;
-            let name = f.file_name().unwrap().to_string_lossy().to_string();
-            let got = media.import(&name, 48000, &bytes, None, false).await.with_context(|| format!("keep {name}"))?;
+            // A file that can't be read (empty, damaged, over 2 GB, a format nothing here decodes) is skipped and named:
+            // its clips show as missing, and the project still opens and plays the rest.
+            let name = f.file_name().unwrap_or_default().to_string_lossy().to_string();
+            let bytes = match crate::import::read_sound(&f) { Ok(b) => b, Err(e) => { unreadable.push(format!("{e:#}")); continue; } };
+            let got = match media.import(&name, 48000, &bytes, None, false).await {
+                Ok(g) => g,
+                Err(applink::Error::App { message, .. }) => { unreadable.push(format!("{name}: {message}")); continue; }
+                Err(e @ (applink::Error::Closed | applink::Error::Timeout(_) | applink::Error::Ws(_))) => return Err(anyhow!("keep {name}: {e}")),
+                Err(e) => { unreadable.push(format!("{name}: {e}")); continue; }
+            };
+            drop(bytes);
             imported += 1;
             let h = got.meta.hash.clone();
             here.insert(h.clone());
@@ -360,7 +376,7 @@ pub async fn connect_counting(op: &Opened, data_dir: &Path, buffer: u32, loading
             // Meta frames are in the file's own rate; the snapshot counts in the engine's (set once it answers).
             frames.insert(h.clone(), got.meta.frames as f64 / got.meta.rate.max(1) as f64);
             if let Ok(pk) = media.peaks(&h).await {
-                std::fs::write(cache.join("cache").join(format!("{h}.peaks-v1")), pk)?;
+                if std::fs::write(cache.join("cache").join(format!("{h}.peaks-v1")), pk).is_err() { continue; }
                 if let Some(p) = project::peaks(&cache, &h) {
                     peaks.insert(h, p);
                 }
@@ -371,7 +387,9 @@ pub async fn connect_counting(op: &Opened, data_dir: &Path, buffer: u32, loading
     let _ = std::fs::remove_dir_all(&cache);
     let unknown_files: Vec<String> = wanted.iter().filter(|h| !frames.contains_key(**h)).map(|h| h.to_string()).collect();
 
-    client.song_open(&op.id, &op.song.name).await?;
+    // The folder the file was opened from is the project's (exports, commits and sounds go there, not a copy in
+    // ~/Music/Togeda).
+    client.song_open_in(&op.id, &op.song.name, &op.folder).await?;
     let (rate, out) = client.native_on_at(&op.id, Some(buffer), false, Some(crate::audio::saved_rate())).await?;
     let rate = rate as u32;
     for f in frames.values_mut() { *f *= rate as f64; }  // seconds until now: the engine's frames
@@ -403,6 +421,7 @@ pub async fn connect_counting(op: &Opened, data_dir: &Path, buffer: u32, loading
         if let Some(out) = &out { a.take(&ServerMsg::NativeOut { out: out.clone() }); }
         // Clips whose files the app doesn't have play silent: said once after connecting.
         a.note_missing(&unknown_files);
+        if !unreadable.is_empty() { a.notes.push(format!("Togeda couldn't read {} in Audio Files, so {} clips play silent: {}.", if unreadable.len() == 1 { "1 file".to_string() } else { format!("{} files", unreadable.len()) }, if unreadable.len() == 1 { "its" } else { "their" }, unreadable.join("; "))); }
     }
     let plugins = Arc::new(Mutex::new(PluginList::default()));
     let midi = Arc::new(Mutex::new(crate::midi::MidiIn::default()));
@@ -433,12 +452,18 @@ pub async fn connect_counting(op: &Opened, data_dir: &Path, buffer: u32, loading
                     if let Some(l) = loud { let mut g = lo2.lock().unwrap(); for (i, v) in l.iter().take(4).enumerate() { g[i] = v.unwrap_or(f64::NEG_INFINITY); } }
                 }
                 // A controller played: kept where it was heard (the playhead less how long ago the app got it).
-                ServerMsg::Midi { ev, age } => {
+                ServerMsg::Midi { ev, age, pos: heard } => {
                     let (now, t) = (crate::midi::now_ms(), cl2.transport());
                     let mut m = mi2.lock().unwrap();
                     for (i, (port, d)) in ev.into_iter().enumerate() {
                         let a = age.get(i).copied().unwrap_or(0.0).max(0.0);
-                        let pos = t.playing.then(|| (t.pos - a / 1000.0 * rate2).max(0.0));
+                        // The app says where each was heard; an older one only how long ago: then the heard place
+                        // now (the last state's, moved on by the clock) less that.
+                        let pos = if heard.is_empty() {
+                            t.playing.then(|| (t.heard_at(std::time::Instant::now(), rate2) - a / 1000.0 * rate2).max(0.0))
+                        } else {
+                            heard.get(i).copied().flatten().map(|f| f.max(0.0))
+                        };
                         m.add_from(&port, crate::midi::Played { at: now - a, pos, d });
                     }
                 }
@@ -480,6 +505,8 @@ pub async fn connect_counting(op: &Opened, data_dir: &Path, buffer: u32, loading
         });
     }
     client.song(&built.bytes, &built.sources, &BTreeMap::new(), &renders_of(&built))?;
+    let map = map_at(&op.song, rate);
+    send_tempo(&client, &map);
     let _ = client.send(&applink::msg::ClientMsg::HwStatus); // an older app without hardware just doesn't answer
     // The plug-ins found and the MIDI controllers, for the Audio menu and Settings.
     let _ = client.send(&applink::msg::ClientMsg::Plugins);
@@ -492,11 +519,12 @@ pub async fn connect_counting(op: &Opened, data_dir: &Path, buffer: u32, loading
     Ok(Live {
         client,
         rate,
-        map: Mutex::new(map_at(&op.song, rate)),
+        map: Mutex::new(map),
         looped: Mutex::new(Default::default()),
         peaks,
         imported,
         unknown_files,
+        unreadable,
         gaps: built.gaps.clone(),
         snapshot_bytes: built.bytes.len(),
         frames: Mutex::new(frames),
@@ -530,10 +558,16 @@ impl Live {
     }
     /// A dropped file through the app (hashed, kept, decoded, peaks made), on the connection's runtime: its hash,
     /// frames at `song_rate` and peaks. The snapshot learns its length from here on.
-    pub async fn import(self: Arc<Self>, name: String, bytes: Vec<u8>, song_rate: f64) -> Result<(String, f64, Option<project::Peaks>)> {
+    /// An error says the file and the app's reason ("Pad.m4a: unsupported format"); `imp::needs_apple` tells the
+    /// formats `convert_audio` turns into FLAC.
+    pub async fn import(self: Arc<Self>, name: String, bytes: impl Into<Arc<Vec<u8>>>, song_rate: f64) -> Result<(String, f64, Option<project::Peaks>)> {
         let me = self.clone();
+        let bytes: Arc<Vec<u8>> = bytes.into();
         self.handle.clone().spawn(async move {
-            let got = me.media.import(&name, 48000, &bytes, None, false).await.with_context(|| format!("keep {name}"))?;
+            let got = me.media.import(&name, 48000, &bytes, None, false).await.map_err(|e| match e {
+                applink::Error::App { message, .. } => anyhow!("{name}: {message}"),
+                e => anyhow!("{name}: {e}"),
+            })?;
             let h = got.meta.hash.clone();
             let r = got.meta.rate.max(1) as f64;
             me.kit_files.lock().unwrap().insert(h.clone());
@@ -541,6 +575,63 @@ impl Live {
             let peaks = me.media.peaks(&h).await.ok().and_then(|pk| project::peaks_from(&pk));
             Ok((h, got.meta.frames as f64 * song_rate / r, peaks))
         }).await.map_err(|e| anyhow!("import stopped: {e}"))?
+    }
+    /// A file only Apple's decoders read (M4A, AAC, ALAC, CAF…) turned into 24-bit FLAC by the app (Bridge.cpp
+    /// audioConvert; web client.ts convertAudio): sent a piece at a time, the FLAC read back, the app's copy discarded.
+    /// `file` is the file's name with its extension.
+    pub async fn convert_audio(self: Arc<Self>, file: String, bytes: Arc<Vec<u8>>) -> Result<Vec<u8>> {
+        use base64::Engine as _;
+        use applink::msg::ClientMsg;
+        const PIECE: usize = 4 << 20;
+        if bytes.len() as u64 > crate::import::MAX_BYTES { return Err(anyhow!("{file} is larger than 2 GB")); }
+        let (me, project) = (self.clone(), self.project.clone());
+        let b64 = base64::engine::general_purpose::STANDARD;
+        self.handle.clone().spawn(async move {
+            let name: String = file.chars().take(200).collect();
+            let size = bytes.len();
+            let (mut job, mut offset) = (0i64, 0usize);
+            let token = loop {
+                let piece = &bytes[offset..(offset + PIECE).min(size)];
+                let mut m = serde_json::Map::new();
+                m.insert("project".into(), project.clone().into());
+                m.insert("job".into(), job.into());
+                m.insert("name".into(), name.clone().into());
+                m.insert("offset".into(), offset.into());
+                m.insert("size".into(), size.into());
+                m.insert("data".into(), b64.encode(piece).into());
+                let v = match me.client.request_within(Duration::from_secs(300), move |req| { m.insert("req".into(), req.into()); ClientMsg::AudioConvert(m) }).await {
+                    Ok(ServerMsg::Unknown(v)) if v.get("t").and_then(|t| t.as_str()) == Some("audioConverted") => v,
+                    Ok(other) => return Err(anyhow!("{file}: the app answered {other:?}")),
+                    Err(applink::Error::App { message, .. }) => return Err(anyhow!("{file}: {message}")),
+                    Err(e) => return Err(anyhow!("{file}: {e}")),
+                };
+                job = v.get("job").and_then(|j| j.as_i64()).unwrap_or(0);
+                offset += piece.len();
+                if let Some(t) = v.get("token").and_then(|t| t.as_str()) { break t.to_string(); }
+                if offset >= size { return Err(anyhow!("{file}: the app didn't convert it")); }
+            };
+            let mut out: Vec<u8> = vec![];
+            let mut total = 1u64;
+            let read = async {
+                while (out.len() as u64) < total {
+                    let at = out.len() as f64;
+                    let t = token.clone();
+                    let v = match me.client.request_within(Duration::from_secs(30), |req| ClientMsg::OpenRead { req, token: t, offset: at }).await? {
+                        ServerMsg::Unknown(v) if v.get("t").and_then(|t| t.as_str()) == Some("openFile") => v,
+                        other => return Err(anyhow!("expected a file, got {other:?}")),
+                    };
+                    if v.get("offset").and_then(|o| o.as_f64()) != Some(at) { return Err(anyhow!("the app sent the wrong part of the file")); }
+                    total = v.get("size").and_then(|s| s.as_u64()).unwrap_or(0);
+                    let data = b64.decode(v.get("data").and_then(|d| d.as_str()).unwrap_or("")).map_err(|e| anyhow!("{e}"))?;
+                    if data.is_empty() && (out.len() as u64) < total { return Err(anyhow!("the app stopped reading the file")); }
+                    out.extend_from_slice(&data);
+                }
+                anyhow::Ok(())
+            }.await;
+            let _ = me.client.send(&ClientMsg::ExportDiscard { tokens: vec![token] });
+            read.with_context(|| format!("{file}: reading its FLAC"))?;
+            Ok(out)
+        }).await.map_err(|e| anyhow!("converting stopped: {e}"))?
     }
     /// A file's samples at `rate` (the song's: clips count source frames at it), the whole file, a Vec a channel.
     pub async fn pcm(self: Arc<Self>, hash: String, rate: u32) -> Result<Vec<Vec<f32>>> {
@@ -667,7 +758,7 @@ impl Live {
             if let Ok((data, _)) = self.clone().read_state(track.to_string(), key.clone()).await && !data.is_empty() { live.insert(key, data); }
         }
         let states = self.states.lock().unwrap().clone();
-        let (id, msg) = self.chains.lock().unwrap().print(song, &states, &live, track, &self.chain_project.0, &self.chain_project.1)
+        let (id, msg) = self.chains.lock().unwrap().print(song, &states, &live, track, &self.chain_project.0, &self.chain_project.1, self.rate as f64)
             .ok_or_else(|| "That track has no plug-ins.".to_string())?;
         self.client.send(&msg).map_err(|e| format!("The Togeda app isn't connected: {e}"))?;
         Ok(id)
@@ -675,7 +766,7 @@ impl Live {
     /// Loads a print copy of one plug-in with its settings (Render with Plug-in); its id. Wait for it with `print_ready`,
     /// let it go with `unload_print`.
     pub fn load_print_plugin(&self, name: &str, plugin: &str, state: Option<String>, params: std::collections::BTreeMap<String, f64>) -> std::result::Result<String, String> {
-        let (id, msg) = self.chains.lock().unwrap().print_plugin(name, plugin, state, params, &self.chain_project.0, &self.chain_project.1);
+        let (id, msg) = self.chains.lock().unwrap().print_plugin(name, plugin, state, params, &self.chain_project.0, &self.chain_project.1, self.rate as f64);
         self.client.send(&msg).map_err(|e| format!("The Togeda app isn't connected: {e}"))?;
         Ok(id)
     }
@@ -683,6 +774,20 @@ impl Live {
     pub fn keep_state(&self, hash: String, bytes: Vec<u8>) {
         let mut g = self.states.lock().unwrap();
         Arc::make_mut(&mut g).entry(hash).or_insert(bytes);
+    }
+    /// Asks every open plug-in window and every changed slot for its settings once more and waits (at most `wait`) for
+    /// the answers, so `Windows::drain` has them before the project lets go of the engine. Blocks the caller: the
+    /// answers come on the connection's runtime. False when some didn't answer in time.
+    pub fn last_reads(&self, wait: Duration) -> bool {
+        let (asks, keys) = self.windows.lock().unwrap().ask_last();
+        if keys.is_empty() { return true; }
+        for m in &asks { if self.client.send(m).is_err() { return false; } }
+        let until = std::time::Instant::now() + wait;
+        loop {
+            if self.windows.lock().unwrap().has_reads(&keys) { return true; }
+            if std::time::Instant::now() >= until { return false; }
+            std::thread::sleep(Duration::from_millis(15));
+        }
     }
     /// The settings of a track insert, kept by hash in the project file or in the slot.
     pub fn slot_state(&self, s: &project::types::FxSlot) -> Option<String> {
@@ -749,9 +854,19 @@ impl Live {
         let states = self.states.lock().unwrap().clone();
         let mut chains = self.chains.lock().unwrap();
         self.send_plan(&mut chains, song, &states)?;
-        *self.map.lock().unwrap() = map_at(song, self.rate);
+        let map = map_at(song, self.rate);
+        let changed = map.engine_map() != self.map.lock().unwrap().engine_map();
+        // While playing, a tempo change keeps the playhead on its beat (Logic, Live; main.tsx setTempo's locate):
+        // the tick heard now under the old map, at its frame under the new one.
+        let relocate = (changed && self.client.transport().playing).then(|| self.map.lock().unwrap().tick_at(self.heard_frame()));
+        if changed { send_tempo(&self.client, &map); }
+        *self.map.lock().unwrap() = map;
         *self.last.lock().unwrap() = Some(input.clone());
         let n = send_linked(&self.client, &chains, input)?;
+        if let Some(tick) = relocate {
+            let (frame, (bpm, (num, den))) = { let m = self.map.lock().unwrap(); (m.frame_at(tick).round() as i64, host_tempo(&m, tick / project::PPQ)) };
+            self.client.play(frame.max(0), bpm, num, den)?;
+        }
         let l = *self.looped.lock().unwrap();
         if l.has() { self.send_loop(l)?; } // its frames follow a tempo change
         Ok(n)
@@ -804,6 +919,18 @@ impl Live {
     }
     pub fn transport(&self) -> Transport {
         self.client.transport()
+    }
+    /// The frame heard now while playing (the playhead): the app's heard frame moved on by the clock since its
+    /// last state, inside the loop; stopped, where play starts (web native.ts `position`, main.tsx `heardTick`).
+    pub fn heard_frame(&self) -> f64 {
+        let t = self.client.transport();
+        if !t.playing { return t.pos; }
+        let f = t.heard_at(std::time::Instant::now(), self.rate as f64);
+        let l = *self.looped.lock().unwrap();
+        if !l.heard() { return f; }
+        let (s, e) = (self.frame_of_beat(l.s) as f64, self.frame_of_beat(l.e) as f64);
+        let base = t.heard.unwrap_or(t.pos);
+        if e > s && base >= s && base < e && f >= e { s + (f - e) % (e - s) } else { f }
     }
     /// Starts playing at `beat`; plug-ins hear the project's tempo and signature there (engine.ts `tempoHere`).
     pub fn play_from(&self, beat: f64) -> Result<()> {
@@ -925,6 +1052,10 @@ impl Live {
     /// hears 0..1. `cancel` set to true stops it ("cancelled").
     pub async fn export(self: Arc<Self>, body: serde_json::Value, progress: impl Fn(f64) + Send + 'static,
         cancel: Arc<std::sync::atomic::AtomicBool>) -> std::result::Result<crate::export::Done, String> {
+        // The rate the snapshot in it was built at (the app would otherwise take its engine's rate now, which an
+        // Engine Rate change since may have moved).
+        let mut body = body;
+        if let Some(m) = body.as_object_mut() { m.entry("engineRate").or_insert(self.rate.into()); }
         self.run_job(body, applink::msg::ClientMsg::ExportRun, progress, cancel).await
     }
     /// Render with Plug-in made by the app (`processRun`): answered like an export, the file in Audio Files.

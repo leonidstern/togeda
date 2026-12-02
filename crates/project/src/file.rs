@@ -128,8 +128,20 @@ pub fn write_parts(path: &Path, parts: &Parts, at: f64) -> Result<()> {
         z.start_file("versions.json", opts)?;
         z.write_all(serde_json::to_string(&serde_json::json!({ "versions": parts.versions }))?.as_bytes())?;
     }
-    z.finish()?;
+    // On the disk before the caller renames it over the project: a crash or power loss right after leaves the old
+    // file or the new one, never an empty one.
+    z.finish()?.sync_all()?;
     Ok(())
+}
+
+/// After a rename into `file`'s folder: the folder's entry is on the disk too (a no-op where folders can't be synced).
+pub fn sync_dir(file: &Path) {
+    #[cfg(unix)]
+    if let Some(d) = file.parent() {
+        if let Ok(f) = File::open(if d.as_os_str().is_empty() { Path::new(".") } else { d }) { let _ = f.sync_all(); }
+    }
+    #[cfg(not(unix))]
+    let _ = file;
 }
 
 /// A lock file held until dropped. The file holds this holder's token (`<pid>:<nanos>`), and drop removes it only

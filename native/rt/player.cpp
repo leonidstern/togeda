@@ -968,16 +968,34 @@ void Player::swapped(const Snapshot& old, const Snapshot& now) DAW_NONBLOCKING {
     xfLeft_ = kDeclick;
 }
 
+namespace {
+// Whether a clip or a note's test tone sounds across frame `at` (began before it, goes on after it).
+bool soundsAcross(const Snapshot& s, int64_t at) DAW_NONBLOCKING {
+    for (const ClipPlay& c : s.clips)
+        if (c.start < at && c.start + c.length > at) return true;
+    for (const NotePlay& n : s.notes)
+        if (!n.out && n.start < at && n.start + n.length > at) return true;
+    return false;
+}
+}  // namespace
+
 void Player::fade(const Snapshot& s, float* outL, float* outR, int frames) DAW_NONBLOCKING {
     const int n = std::min(frames, fadeLeft_);
     if (n <= 0) return;
     float oL[kMaxBlock], oR[kMaxBlock];
     if (fadeOld_) renderOld(s, oldPos_, n, oL, oR);
-    for (int i = 0; i < n; ++i) {
-        const float x = float(kDeclick - fadeLeft_ + i + 1) / float(kDeclick);  // new audio, up to 1
-        outL[i] = outL[i] * x + (fadeOld_ ? oL[i] * (1.0f - x) : 0.0f);
-        outR[i] = outR[i] * x + (fadeOld_ ? oR[i] * (1.0f - x) : 0.0f);
-    }
+    if (fadeNewFull_ && fadeOld_) {
+        for (int i = 0; i < n; ++i) {
+            const float x = float(kDeclick - fadeLeft_ + i + 1) / float(kDeclick);
+            outL[i] += oL[i] * (1.0f - x);
+            outR[i] += oR[i] * (1.0f - x);
+        }
+    } else
+        for (int i = 0; i < n; ++i) {
+            const float x = float(kDeclick - fadeLeft_ + i + 1) / float(kDeclick);  // new audio, up to 1
+            outL[i] = outL[i] * x + (fadeOld_ ? oL[i] * (1.0f - x) : 0.0f);
+            outR[i] = outR[i] * x + (fadeOld_ ? oR[i] * (1.0f - x) : 0.0f);
+        }
     fadeLeft_ -= n;
     oldPos_ += n;
 }
@@ -990,6 +1008,7 @@ void Player::hold(const Snapshot& s, float* outL, float* outR, int frames) DAW_N
     if (was_) {
         fadeLeft_ = kDeclick;
         fadeOld_ = true;
+        fadeNewFull_ = false;
         oldPos_ = next_;
         was_ = false;
     }
@@ -1020,9 +1039,11 @@ void Player::process(const Snapshot& s, Transport& t, float* outL, float* outR, 
             masterSet_ = false;
             if (fadeLeft_ <= 0) fadeOld_ = false;
             fadeLeft_ = kDeclick;
+            fadeNewFull_ = false;
         } else if (t.position != next_) {  // a locate while playing: crossfade
             fadeLeft_ = kDeclick;
             fadeOld_ = true;
+            fadeNewFull_ = false;
             oldPos_ = next_;
         }
     }
@@ -1084,6 +1105,8 @@ void Player::process(const Snapshot& s, Transport& t, float* outL, float* outR, 
             if (declick) {
                 fadeLeft_ = kDeclick;
                 fadeOld_ = true;
+                // Only a clip or tone cut at the loop's start (sounding across it) needs the start faded in.
+                fadeNewFull_ = !soundsAcross(s, t.loopStart);
                 oldPos_ = t.loopEnd;
             }
         }

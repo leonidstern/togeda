@@ -57,9 +57,18 @@ pub struct OnlineState {
     pub look_now: bool,
     /// Plug-in settings this window already put on the server.
     pub sent_states: HashSet<String>,
+    /// What the last look said about the project: online under its own id (true), only on this Mac (false), or not
+    /// known yet (signed out, offline, no look yet). Quick copies are asked about only for a project that isn't
+    /// known to be only here (shell/originals.rs).
+    pub standing_online: Option<bool>,
 }
 
 impl OnlineState {
+    /// The project's id when it may play quick copies: an online id the last look didn't find to be only on this Mac.
+    /// A project made here (by the window or the `togeda` CLI) has a uuid too, so the id alone can't tell.
+    pub fn quick_project(&self, id: Option<&str>) -> Option<String> {
+        editor_core::quick::online_id(id).filter(|_| self.standing_online != Some(false))
+    }
     /// A named version was saved here: it goes to the server with its mix when the project is online and edited here.
     pub fn saved(&mut self, id: String) { if self.edits { self.want_mix.push(id); } }
 }
@@ -178,13 +187,19 @@ async fn look(entity: &Entity<Doc>, live: &Arc<Live>, project: &str, hooks: &Hoo
         // Versions saved here that the server lacks go up through the outbox, whatever happens to their mix.
         let queue = versions.as_deref().filter(|_| standing.is_ok() && edits).map(|v| (local2.as_slice(), v));
         let dropped = flush_outbox(&client, &net, &p, queue).await;
-        (role, versions, edits, dropped)
+        let standing_online = match &standing {
+            Ok(Standing::Online { id, .. }) => Some(id == &p),
+            Ok(Standing::Local { .. }) => Some(false),
+            _ => None,
+        };
+        (role, versions, edits, dropped, standing_online)
     }).await;
-    let Ok((role, versions, edits, dropped)) = got else { return };
+    let Ok((role, versions, edits, dropped, standing_online)) = got else { return };
     if let Some(line) = dropped.into_iter().next() { cx.update(|cx| (hooks.say)(cx, line)); }
     let put_online = edits && cx.update(|cx| cx.default_global::<PutOnline>().0.lock().unwrap().remove(project));
     entity.update(cx, |d, cx| {
         d.online.edits = edits;
+        if standing_online.is_some() { d.online.standing_online = standing_online; }
         if let Some(v) = &versions { d.online.mixes = vm::with_mix(&local, v); }
         if put_online {
             // The project that went up gets its first mix with a named version, so its link plays something.

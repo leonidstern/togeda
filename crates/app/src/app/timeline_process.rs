@@ -186,7 +186,7 @@ impl Timeline {
         let t = &song.clips.iter().find(|c| c.id == clip)?.span.t;
         let row = self.data.project.tracks.iter().position(|x| &x.id == t)?;
         let l = self.live()?;
-        Some((row, l.beat_of_frame(l.transport().pos)))
+        Some((row, l.beat_of_frame(l.heard_frame())))
     }
     /// The settings to render with: what the plug-in's own window was set to (read back from the copy), else the
     /// picked choice's.

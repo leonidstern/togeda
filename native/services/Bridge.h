@@ -269,6 +269,9 @@ private:
     void saveKnownPlugins() const;
     bool scannedOnce_ = false;  // the first scan runs at user-initiated QoS, later ones (Rescan) in the background
     const PluginDesc* findPlugin(const std::string& id);
+    // A loaded print chain's key for the Print Cache when the editor sends none (printCache.ts printKey's chain
+    // part): its rate and, per slot, the plug-in and its version, bypass, settings, kept values and automation.
+    std::string chainPrintKey(const nlohmann::json& spec);
     Host* hostFor(const std::string& id);
 
     BridgeOptions options_;
@@ -408,6 +411,7 @@ private:
     void wireNative(const Session& s);
     std::set<std::string> nativeFocus_;  // tracks the person is touching (nativeFocus)
     void focusNative();
+    void latencyNative();
     void thruNative(const Session& s);
     void nativeOff();
     nlohmann::json nativeOutJson() const;

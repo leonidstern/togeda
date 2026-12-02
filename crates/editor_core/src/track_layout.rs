@@ -53,14 +53,14 @@ pub fn set_heights(ids: &[String], h: Option<f32>, keep: bool) {
         if keep { crate::prefs::set("track_heights", serde_json::json!(m)); }
     });
 }
-/// The tracks this person hid in a project (the Tracks list), by its file (prefs `hidden:<path>`; the old window's
-/// `daw.hidden.<project>` comes over as that).
-pub fn hidden_of(file: &std::path::Path) -> std::collections::BTreeSet<String> {
-    crate::prefs::get(&format!("hidden:{}", file.display())).and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default()
+/// The tracks this person hid in a project (the Tracks list), by its id (prefs `hidden:id:<id>`, `prefs::project_key`;
+/// older builds and the old window's `daw.hidden.<project>` kept `hidden:<path>`, read once).
+pub fn hidden_of(id: Option<&str>, file: &std::path::Path) -> std::collections::BTreeSet<String> {
+    crate::prefs::get_project("hidden", id, file).and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default()
 }
 /// Keeps them for the next open (none: the key goes).
-pub fn keep_hidden(file: &std::path::Path, ids: &std::collections::BTreeSet<String>) {
-    let k = format!("hidden:{}", file.display());
+pub fn keep_hidden(id: Option<&str>, file: &std::path::Path, ids: &std::collections::BTreeSet<String>) {
+    let k = crate::prefs::project_key("hidden", id, file);
     if ids.is_empty() { crate::prefs::remove(&k); } else { crate::prefs::set(&k, serde_json::json!(ids)); }
 }
 /// Heights in a table, for tests.

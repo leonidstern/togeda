@@ -19,6 +19,8 @@ pub struct Context<'a> {
     pub printed: &'a HashSet<String>,
     /// Names of the files that played from quick copies when the export ran ("go ahead With Quick Copies").
     pub quick: &'a [String],
+    /// The Engine Rate the export played at (Audio › Engine Rate, `Live::rate`).
+    pub engine_rate: u32,
 }
 
 /// `1970-01-01 00:00 UTC` of a time in ms.
@@ -48,22 +50,19 @@ fn clock(seconds: f64) -> String {
 fn fmt_pan(p: f64) -> String {
     if p.abs() < 0.005 { "C".into() } else { format!("{}{}", if p < 0.0 { "L" } else { "R" }, (p.abs() * 100.0).round() as i64) }
 }
-/// A file's samples at the output rate: the exporter's resampler rounds up (`Resampler::outFrames`), 48 kHz passes as is.
-pub fn out_frames(frames_48k: i64, rate: u32) -> i64 {
-    if rate == 48000 || rate == 0 { return frames_48k; }
-    let g = gcd(48000, rate as i64);
-    let (up, down) = (rate as i64 / g, 48000 / g);
-    (frames_48k * up + down - 1) / down
-}
-fn gcd(a: i64, b: i64) -> i64 { if b == 0 { a } else { gcd(b, a % b) } }
 fn khz(rate: f64) -> String { if rate % 1000.0 == 0.0 { format!("{}", rate / 1000.0) } else { format!("{:.1}", rate / 1000.0) } }
 fn letter(i: usize) -> String { ((b'A' + (i % 26) as u8) as char).to_string() }
 
 /// A stem is mono for mixing when its audio is all mono and nothing is printed on it (the sheet's and the app's rule).
-pub fn stem_mono(song: &Song, id: &str, for_mixing: bool, printed: bool) -> bool {
+/// A clip's `ch` is the one channel of its file it plays (so mono); with none it plays the file's own channels, which
+/// `channels` says by hash when known (unknown counts as stereo).
+pub fn stem_mono(song: &Song, id: &str, for_mixing: bool, printed: bool, channels: &dyn Fn(&str) -> Option<u32>) -> bool {
     if !for_mixing || printed { return false; }
-    let mut chs = song.clips.iter().filter(|c| c.span.t == id && !c.midi).map(|c| c.ch.unwrap_or(2));
-    chs.next().is_some_and(|f| f == 1) && chs.all(|c| c == 1)
+    let mut any = false;
+    song.clips.iter().filter(|c| c.span.t == id && !c.midi).all(|c| {
+        any = true;
+        c.ch.is_some() || c.blob.as_deref().and_then(channels) == Some(1)
+    }) && any
 }
 
 /// The tracks and returns, in the project's order, as the web's `allTracks`.
@@ -86,8 +85,8 @@ fn with_plugins(song: &Song) -> Vec<String> {
 /// The text of Session info.txt for an export that ended as `done`.
 pub fn session_info(cx: &Context, job: &Job, done: &Done) -> String {
     let song = cx.song;
-    let names: std::collections::HashMap<String, String> = crate::export::stem_names(
-        &all_tracks(song).iter().map(|t| (t.id.clone(), t.name.clone())).collect::<Vec<_>>()).into_iter().collect();
+    // The stems' names as run_body gave them (the mode's tracks, numbered).
+    let names: std::collections::HashMap<String, String> = crate::export::stem_names(&crate::export::stem_tracks(song)).into_iter().collect();
     let by_key: std::collections::HashMap<&str, &Made> = done.files.iter().map(|f| (f.key.as_str(), f)).collect();
     let map = song.tempo.as_ref();
     let rate = if song.rate > 0.0 { song.rate } else { 48000.0 };
@@ -114,11 +113,10 @@ pub fn session_info(cx: &Context, job: &Job, done: &Done) -> String {
     let bpm = (song.bpm * 100.0).round() / 100.0;
     row(&mut l, "Tempo", format!("{bpm} BPM, {num}/{den}{}", if steady { "" } else { " at the start; changes below" }));
     row(&mut l, "Key", key);
-    row(&mut l, "Sample rate", if job.rate != 48000 {
-        format!("{} kHz, resampled from Togeda's 48 kHz (linear-phase low-pass, flat to 20 kHz, no delay)", khz(job.rate as f64))
-    } else if rate != 48000.0 {
-        format!("48 kHz (project rate {} kHz; sources were played at 48 kHz)", khz(rate))
-    } else { "48 kHz, project rate, no resampling".into() });
+    let er = if cx.engine_rate > 0 { cx.engine_rate } else { 48000 };
+    row(&mut l, "Sample rate", if job.rate != er {
+        format!("{} kHz, resampled from the {} kHz Engine Rate (linear-phase low-pass, flat to 20 kHz, no delay)", khz(job.rate as f64), khz(er as f64))
+    } else { format!("{} kHz, the Engine Rate, no resampling", khz(er as f64)) });
     row(&mut l, "Bit depth", match job.format {
         Format::Int24 => "24-bit integer WAV, no dither",
         Format::Int16 => "16-bit integer WAV, triangular (TPDF) dither, no noise shaping",
@@ -128,14 +126,17 @@ pub fn session_info(cx: &Context, job: &Job, done: &Done) -> String {
     row(&mut l, "Stem mode", if job.heard { "As heard (post-fader, post-pan, Main fader, stereo)" } else { "For mixing (pre-fader, pre-pan, unity gain)" }.into());
     row(&mut l, "Pan law", "balance (0 dB at center; the far side fades out; applies to as-heard stems and the mix)".into());
     match job.range {
-        Some((s, _)) => row(&mut l, "Start", format!("bar {} of the project (the selection), from {}, for every file", (bar_of(s) + 1e-9).floor() as i64 + 1, clock(tick_time(s)))),
+        Some((s, _)) => row(&mut l, "Start", format!("bar {} of the project (the range exported), from {}, for every file", (bar_of(s) + 1e-9).floor() as i64 + 1, clock(tick_time(s)))),
         None => row(&mut l, "Start", "bar 1 (0:00.000) for every file".into()),
     }
-    row(&mut l, "Length", format!("{} ({} samples at {} kHz) for every file", clock(done.frames / 48000.0), out_frames(done.frames as i64, job.rate), khz(job.rate as f64)));
+    // The app counts the files' frames at their own rate.
+    let file_rate = if job.rate > 0 { job.rate as f64 } else { 48000.0 };
+    row(&mut l, "Length", format!("{} ({} samples at {} kHz) for every file", clock(done.frames / file_rate), crate::export::thousands(done.frames.round() as i64), khz(file_rate)));
     // `job` is the one asked for: its prints are filled in only while the app renders, so the shell's `printed` set says.
     let any_printed = !cx.printed.is_empty();
-    row(&mut l, "Tail", if !any_printed || job.tail <= 0.0 { "none: every file stops at the end".into() }
-        else { format!("up to {:.1} s after the end, where the printed plug-ins ring out, in every file", job.tail / 48000.0) });
+    // The tail the files have (`exportDone` tail: Until Silent cuts it where the prints fall silent).
+    row(&mut l, "Tail", if !any_printed || done.tail <= 0.0 { "none: every file stops at the end".into() }
+        else { format!("{:.1} s after the end, where the printed plug-ins ring out, in every file", done.tail / 48000.0) });
 
     h(&mut l, "Reference mix (00 Reference Mix.wav)");
     l.push("Shared mute is respected, everyone's solo is ignored.".into());
@@ -155,7 +156,12 @@ pub fn session_info(cx: &Context, job: &Job, done: &Done) -> String {
         let skip = if job.stems && !job.tracks.contains(&t.id) { Some("left out") } else { None };
         let status = [t.mute.then_some("muted"), if f.is_some() { None } else { Some(skip.unwrap_or("left out")) }].into_iter().flatten().collect::<Vec<_>>().join(", ");
         let status = if status.is_empty() { "-".to_string() } else { status };
-        let ch = if f.is_some() { if job.heard || cx.printed.contains(&t.id) || !stem_mono(song, &t.id, true, false) { "stereo" } else { "mono" } } else { "-" };
+        // What the app wrote (export.ts: the file's own channels), else the rule.
+        let ch = match f {
+            Some(f) if f.channels > 0 => if f.channels == 1 { "mono" } else { "stereo" },
+            Some(_) => if job.heard || cx.printed.contains(&t.id) || !stem_mono(song, &t.id, true, false, &|_| None) { "stereo" } else { "mono" },
+            None => "-",
+        };
         let file = f.map_or_else(|| names.get(&t.id).cloned().unwrap_or_default(), |f| f.name.clone());
         let peak = f.and_then(|f| f.peak_db).map_or("-".to_string(), |p| fmt_db(p, "dBFS"));
         l.push(format!("{file:<width$}  {ch:<6}  {:>9}  {:<4}  {status:<9}  {peak}", fmt_db(t.volume_db, "dB"), fmt_pan(t.pan)));
@@ -276,18 +282,18 @@ mod tests {
         let first = song.tracks[0].clone();
         let job = Job { gain_db: vec![], stems: true, range: None, heard: false, format: Format::Int16, rate: 44100, m4a: true, name: String::new(),
             tracks: vec![first.id.clone()], project: "Demo".into(), prints: vec![], tail: 0.0, until_silent: false };
-        let done = Done { frames: 96000.0, lufs: Some(-14.0), true_peak: Some(-1.0), lra: Some(6.0), sample_peak: Some(-2.0),
-            files: vec![Made { name: "01 A.wav".into(), token: "t".into(), peak_db: Some(0.5), overs: 1200.0, key: first.id.clone(), hash: None, peaks: None, path: None }], ..Done::default() };
+        let done = Done { frames: 88200.0, lufs: Some(-14.0), true_peak: Some(-1.0), lra: Some(6.0), sample_peak: Some(-2.0),
+            files: vec![Made { name: "01 A.wav".into(), token: "t".into(), peak_db: Some(0.5), overs: 1200.0, key: first.id.clone(), hash: None, peaks: None, path: None, channels: 1 }], ..Done::default() };
         let printed = HashSet::new();
         let quick = vec!["Pad.wav".to_string()];
-        let text = session_info(&Context { song: &song, project: "Demo", version: None, user: "Leo", now_ms: 0.0, printed: &printed, quick: &quick }, &job, &done);
+        let text = session_info(&Context { song: &song, project: "Demo", version: None, user: "Leo", now_ms: 0.0, printed: &printed, quick: &quick, engine_rate: 48000 }, &job, &done);
         assert!(text.starts_with("Session info\r\n============\r\n"));
         assert!(text.contains("Project:      Demo\r\n"));
         assert!(text.contains("\r\nNotes\r\n-----\r\nBass is DI.\r\nKeep the intro dry.\r\n"));
         assert!(text.contains("Exported:     1970-01-01 00:00 UTC by Leo"));
         assert!(text.contains("16-bit integer WAV, triangular (TPDF) dither"));
-        assert!(text.contains("44.1 kHz, resampled from Togeda's 48 kHz"));
-        assert!(text.contains("(88,200 samples at 44.1 kHz)") || text.contains("(88200 samples at 44.1 kHz)"));
+        assert!(text.contains("44.1 kHz, resampled from the 48 kHz Engine Rate"));
+        assert!(text.contains("0:02.000 (88,200 samples at 44.1 kHz)"), "the app's frames are at the file's rate");
         assert!(text.contains("Integrated:   −14.0 LUFS"));
         assert!(text.contains("01 A.wav: CLIPPED, 1,200 samples at full scale (peak +0.5 dBFS before clipping)."));
         assert!(text.contains("Quick copy, not the original: Pad.wav (Opus, 80 kbps a channel), exported before its original was here.\r\n"));
@@ -302,22 +308,15 @@ mod tests {
             tracks: vec![], project: "Demo".into(), prints: vec![], tail: 4800.0, until_silent: false };
         let none = HashSet::new();
         let failed = Done { m4a_error: Some("encoder busy".into()), ..Done::default() };
-        let t = session_info(&Context { song: &song, project: "Demo", version: None, user: "Leo", now_ms: 0.0, printed: &none, quick: &[] }, &job, &failed);
+        let t = session_info(&Context { song: &song, project: "Demo", version: None, user: "Leo", now_ms: 0.0, printed: &none, quick: &[], engine_rate: 48000 }, &job, &failed);
         assert!(!t.contains("Reference Mix.m4a"));
         assert!(t.contains("The AAC copy of the reference mix couldn't be made: encoder busy"));
         assert!(t.contains("Tail:         none"));
-        let ok = Done { m4a: Some("tok".into()), ..Done::default() };
+        let ok = Done { m4a: Some("tok".into()), tail: 4800.0, ..Done::default() };
         let printed: HashSet<String> = ["x".to_string()].into();
-        let t = session_info(&Context { song: &song, project: "Demo", version: None, user: "Leo", now_ms: 0.0, printed: &printed, quick: &[] }, &job, &ok);
+        let t = session_info(&Context { song: &song, project: "Demo", version: None, user: "Leo", now_ms: 0.0, printed: &printed, quick: &[], engine_rate: 48000 }, &job, &ok);
         assert!(t.contains("00 Reference Mix.m4a is the same mix as AAC"));
-        assert!(t.contains("up to 0.1 s after the end"));
-    }
-
-    #[test]
-    fn length_counts_at_the_output_rate() {
-        assert_eq!(out_frames(96000, 48000), 96000);
-        assert_eq!(out_frames(96000, 44100), 88200);
-        assert_eq!(out_frames(48001, 44100), 44101); // rounds up like the resampler
+        assert!(t.contains("0.1 s after the end"), "the tail the app reports");
     }
 
     #[test]
@@ -326,7 +325,7 @@ mod tests {
         let job = Job { gain_db: vec![], stems: true, range: None, heard: true, format: Format::Int24, rate: 48000, m4a: false, name: String::new(),
             tracks: vec![], project: "Demo".into(), prints: vec![], tail: 0.0, until_silent: false };
         let printed = HashSet::new();
-        let text = session_info(&Context { song: &song, project: "Demo", version: Some(("Mix 2", 0.0)), user: "Leo", now_ms: 0.0, printed: &printed, quick: &[] }, &job, &Done::default());
+        let text = session_info(&Context { song: &song, project: "Demo", version: Some(("Mix 2", 0.0)), user: "Leo", now_ms: 0.0, printed: &printed, quick: &[], engine_rate: 48000 }, &job, &Done::default());
         assert!(!text.contains("\r\nNotes\r\n"));
         assert!(text.contains("Version:      Mix 2 (1970-01-01 00:00 UTC)"));
         assert!(text.ends_with("Warnings\r\n--------\r\nNone.\r\n"));

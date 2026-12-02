@@ -12,6 +12,7 @@
 // latency, because the browser must send at least that far ahead.
 #pragma once
 
+#include <algorithm>
 #include <cstdint>
 
 namespace bridge {
@@ -25,7 +26,12 @@ constexpr size_t kMaxSavedParams = 512; // parameter names sent with a state blo
 
 enum BlockType : uint8_t { kAudioIn = 1, kAudioOut = 2 };
 // kSoft: a stream started again while playing (a jump, a loop change): plug-ins keep their state, so tails ring on.
-enum BlockFlags : int32_t { kPlaying = 1, kLooping = 2, kSoft = 4 };
+// kBeat: `beat` holds the quarter note of the first frame from the song's tempo map, and the bits from kBarShift
+// up how far (in kBarTicks a quarter) the bar it is in started before it. Without it plug-ins count beats from
+// frame 0 at `bpm` (the page's renders, prints).
+enum BlockFlags : int32_t { kPlaying = 1, kLooping = 2, kSoft = 4, kBeat = 8 };
+constexpr int kBarShift = 8;
+constexpr double kBarTicks = 960.0;
 
 #pragma pack(push, 1)
 struct BlockHeader {
@@ -42,10 +48,29 @@ struct BlockHeader {
     double timeline;   // timeline frame of the first frame (render position)
     double bpm;
     double sendTime;   // browser clock (ms) when sent; echoed back for round trips
-    double reserved1;
+    double beat;       // with kBeat: quarter notes from the song's start at the first frame (was reserved, 0)
 };
 #pragma pack(pop)
 static_assert(sizeof(BlockHeader) == 64, "header is 64 bytes");
+
+// With kBeat: the quarter note the first frame's bar starts on.
+inline double barOf(const BlockHeader& h) { return h.beat - double(uint32_t(h.flags) >> kBarShift) / kBarTicks; }
+// Sets the beat and its bar (kBeat), keeping the other flags.
+inline void setBeat(BlockHeader& h, double beat, double bar) {
+    const double ticks = (beat - bar) * kBarTicks;
+    const uint32_t off = ticks > 0 ? uint32_t(std::min(ticks + 0.5, double((1u << (32 - kBarShift)) - 1))) : 0u;
+    h.flags = int32_t((uint32_t(h.flags) & ((1u << kBarShift) - 1)) | uint32_t(kBeat) | (off << kBarShift));
+    h.beat = beat;
+}
+// A block's header for the part of it `frames` later (a chain cuts a block in pieces): its timeline place, and
+// with kBeat its beat at `bpm` (a block is short: a ramp's change inside it is left out) on the same bar.
+inline void shiftBlock(BlockHeader& h, int frames, double rate) {
+    h.timeline += frames;
+    if ((h.flags & kBeat) && rate > 0 && frames) {
+        const double bar = barOf(h);
+        setBeat(h, h.beat + double(frames) / rate * h.bpm / 60.0, bar);
+    }
+}
 
 // Instruments on MIDI tracks (Leo 2026-11-28, "it should be just instrument on track"): a block in may carry
 // MIDI messages for the chain's first plug-in, after its audio, by frame within the block.

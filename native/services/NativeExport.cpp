@@ -39,7 +39,7 @@ struct Ticker {
     }
 };
 
-constexpr int kRate = 48000;
+constexpr int kTailSeconds = 10;  // the longest ring-out past the input (process.ts TAIL, printWith's cap)
 constexpr int kBlock = 4096;       // frames per block into a chain (the page's RENDER_BLOCK, kMaxFrames)
 constexpr int kAhead = 16;         // blocks in flight per chain (RENDER_AHEAD)
 constexpr int kPrintAtOnce = 4;    // chains of one level printing side by side (prints.ts PRINT_AT_ONCE)
@@ -52,7 +52,8 @@ using ChainInput = std::function<int(int64_t pos, float* l, float* r, int k, daw
 
 // One chain printed offline: `frames` of input in (from timeline frame `at`), its output (planar) out.
 // Throws std::runtime_error with a sentence.
-std::vector<float> printWith(Chain& chain, const ChainInput& input, int64_t at, int64_t frames, double bpm, int sigNum, int sigDen,
+// `rate` is the chain's (the engine's): frames count at it.
+std::vector<float> printWith(Chain& chain, const ChainInput& input, int64_t at, int64_t frames, int rate, double bpm, int sigNum, int sigDen,
                              const std::atomic<bool>& cancel, std::atomic<int64_t>& done) {
     std::vector<float> out(size_t(frames) * 2, 0.0f);
     struct Inbox {
@@ -77,10 +78,16 @@ std::vector<float> printWith(Chain& chain, const ChainInput& input, int64_t at, 
 
     std::vector<float> l(kBlock), r(kBlock);
     std::vector<daw::NoteEvent> ev(kMaxEvents);
+    // Each print is an epoch of its own: the chain resets every plug-in on its first block (no reverb or delay tail
+    // left from a print before through the same chain, as Render with Plug-in keeps it), and a block still in the
+    // chain from a print that was cancelled is told apart and left out.
+    static std::atomic<int32_t> epochs{1};
+    int32_t epoch = epochs.fetch_add(1, std::memory_order_relaxed) + 1;
+    if (epoch <= 1) epoch = 2;  // wrapped: never the chain's own -1 or a page's 1
     const int latency = chain.latency();
     // Input goes on (silence past the end) until every frame is back: a plug-in whose latency grows while it
     // prints realigns and sends positions again (Chain::processBlock), the later copy wins. Cap: 10 s past.
-    const int64_t limit = frames + std::max<int64_t>(latency, 10 * kRate);
+    const int64_t limit = frames + std::max<int64_t>(latency, int64_t(kTailSeconds) * rate);
     int64_t sent = 0, got = 0;
     while (got < frames) {
         while (sent < limit && sent - got < int64_t(kAhead) * kBlock) {
@@ -94,7 +101,7 @@ std::vector<float> printWith(Chain& chain, const ChainInput& input, int64_t at, 
             h.type = kAudioIn;
             h.channels = 2;
             h.stream = uint16_t(stream);
-            h.epoch = 1;
+            h.epoch = epoch;
             h.pos = int32_t(sent);
             h.frames = n;
             h.flags = kPlaying;
@@ -125,6 +132,7 @@ std::vector<float> printWith(Chain& chain, const ChainInput& input, int64_t at, 
         BlockHeader h;
         std::memcpy(&h, b.data(), sizeof h);
         if (h.type != kAudioOut || h.frames < 0 || b.size() < sizeof h + size_t(h.frames) * 2 * sizeof(float)) continue;
+        if (h.epoch != epoch) continue;  // an earlier print's
         // A plug-in that stopped working sends nothing more: the 30 s wait above ends it. One that skipped:
         if (h.pos > got) throw std::runtime_error("a plug-in skipped some audio");
         const float* left = reinterpret_cast<const float*>(b.data() + sizeof h);
@@ -148,12 +156,13 @@ constexpr uint64_t kCacheBytes = 2ull << 30;  // printCache.ts MAX_BYTES, per pr
 
 // A print's key: the chain's (the page's) with what goes in, read once ahead (the input is cheap next to the
 // plug-ins): time, length, tempo, signature, every sample and note.
-std::string inputKey(const std::string& chainKey, const ChainInput& input, int64_t at, int64_t frames, double bpm, int sigNum,
+std::string inputKey(const std::string& chainKey, const ChainInput& input, int64_t at, int64_t frames, int rate, double bpm, int sigNum,
                      int sigDen, const std::atomic<bool>& cancel) {
     daw::media::Sha256 h;
     char head[160];
-    const int hn = std::snprintf(head, sizeof head, "print-v1|%lld|%lld|%.9g|%d/%d|", static_cast<long long>(at),
-                                 static_cast<long long>(frames), bpm, sigNum, sigDen);
+    // The rate too: the same plug-ins at another Engine Rate print other samples.
+    const int hn = std::snprintf(head, sizeof head, "print-v2|%lld|%lld|%d|%.9g|%d/%d|", static_cast<long long>(at),
+                                 static_cast<long long>(frames), rate, bpm, sigNum, sigDen);
     h.update(chainKey.data(), chainKey.size());
     h.update(head, size_t(std::max(0, hn)));
     std::vector<float> l(kBlock), r(kBlock);
@@ -216,10 +225,10 @@ void keep(const fs::path& dir, const std::string& key, const std::vector<float>&
 // A print through the cache: the kept one when there is one, else made and kept. `make` gives a fresh input each
 // call (the notes chase on a ChainInput's first call).
 std::vector<float> cachedPrint(const fs::path& cache, const std::string& chainKey, const std::function<ChainInput()>& make,
-                               const std::function<std::vector<float>(const ChainInput&)>& print, int64_t at, int64_t frames, double bpm,
-                               int sigNum, int sigDen, const std::atomic<bool>& cancel, std::atomic<int64_t>& done) {
+                               const std::function<std::vector<float>(const ChainInput&)>& print, int64_t at, int64_t frames, int rate,
+                               double bpm, int sigNum, int sigDen, const std::atomic<bool>& cancel, std::atomic<int64_t>& done) {
     if (cache.empty() || chainKey.empty() || uint64_t(frames) * 8 > (512ull << 20)) return print(make());  // over ~23 min: not kept
-    const std::string key = inputKey(chainKey, make(), at, frames, bpm, sigNum, sigDen, cancel);
+    const std::string key = inputKey(chainKey, make(), at, frames, rate, bpm, sigNum, sigDen, cancel);
     auto kept = readKept(cache / (key + ".f32"), frames);
     if (!kept.empty()) {
         done.store(frames, std::memory_order_relaxed);
@@ -232,7 +241,7 @@ std::vector<float> cachedPrint(const fs::path& cache, const std::string& chainKe
 
 // A track's (or Main's) chain fed what plays into it, its notes included.
 std::vector<float> printChain(Chain& chain, const std::string& chainKey, const fs::path& cache, int index, const daw::Snapshot& view,
-                              const daw::Prints* prints, int64_t at, int64_t frames, double bpm, int sigNum, int sigDen,
+                              const daw::Prints* prints, int64_t at, int64_t frames, int rate, double bpm, int sigNum, int sigDen,
                               const std::atomic<bool>& cancel, std::atomic<int64_t>& done) {
     const auto make = [&]() -> ChainInput {
         auto rb = std::make_shared<daw::RouteBuffers>();
@@ -246,8 +255,8 @@ std::vector<float> printChain(Chain& chain, const std::string& chainKey, const f
         };
     };
     return cachedPrint(cache, chainKey, make,
-                       [&](const ChainInput& input) { return printWith(chain, input, at, frames, bpm, sigNum, sigDen, cancel, done); },
-                       at, frames, bpm, sigNum, sigDen, cancel, done);
+                       [&](const ChainInput& input) { return printWith(chain, input, at, frames, rate, bpm, sigNum, sigDen, cancel, done); },
+                       at, frames, rate, bpm, sigNum, sigDen, cancel, done);
 }
 
 // Frames after `end` until every print has fallen silent (ringout.ts ringOut), at most the tail printed.
@@ -392,10 +401,12 @@ ExportOut runExport(const ExportJob& job, const std::function<void(double)>& pro
                         std::error_code ec;
                         if (s.file.empty() || !fs::is_regular_file(s.file, ec)) continue;
                         try {  // a throw here would end the app; a file that can't be read counts as missing
-                            // A warped clip's render is made from the whole file; a plain one decodes what plays.
+                            // A warped clip's render is made from the whole file; a plain one decodes what plays. Both at
+                            // the engine's rate, which the snapshot's offsets and the warp maps count in (NativeEngine::decode).
                             const auto span = spans.at(s.id);
-                            ok[i] = s.warp ? decode(s.file, decoded[i]) : decodeRange(s.file, decoded[i], span.first, span.second);
-                            if (ok[i] && s.warp) ok[i] = warp(decoded[i], s.map, s.settings);
+                            const int er = job.engineRate;
+                            ok[i] = s.warp ? decode(s.file, decoded[i], er) : decodeRange(s.file, decoded[i], span.first, span.second, er);
+                            if (ok[i] && s.warp) ok[i] = warp(decoded[i], s.map, s.settings, er);
                         } catch (...) {
                             ok[i] = 0;
                         }
@@ -477,7 +488,7 @@ ExportOut runExport(const ExportJob& job, const std::function<void(double)>& pro
                         for (size_t i; (i = next++) < b && !stopAll.load();) {
                             try {
                                 outs[i - a] = printChain(*jobs[i].chain, jobs[i].key, job.cache, jobs[i].index, view, &prints, at, pframes,
-                                                         job.bpm, job.sigNum, job.sigDen, stopAll, done[i]);
+                                                         job.engineRate, job.bpm, job.sigNum, job.sigDen, stopAll, done[i]);
                             } catch (const std::exception& e) {
                                 std::lock_guard<std::mutex> l(fm);
                                 if (failed.empty()) failed = e.what();
@@ -645,20 +656,23 @@ ProcessOut runProcess(const ProcessJob& job, const std::function<void(double)>& 
     ProcessOut res;
     try {
         if (!job.chain) throw std::runtime_error("the plug-in isn't loaded");
+        // The chain runs at the engine's rate: the file is decoded at it, and the 48 kHz stretch scaled to it.
+        const int er = job.engineRate > 0 ? job.engineRate : 48000;
+        const auto atRate = [&](int64_t f) { return er == 48000 ? f : int64_t(std::llround(double(f) * er / 48000.0)); };
         Decoded d;
         bool ok = false;
         try {
-            ok = decodeRange(job.file, d, job.from, job.to);  // the stretch it renders (rec 6), not the whole file
+            ok = decodeRange(job.file, d, atRate(job.from), atRate(job.to), er);  // the stretch it renders (rec 6), not the whole file
         } catch (...) {
         }
         if (!ok || d.channels < 1) throw std::runtime_error("the clip's file can't be read");
-        const int64_t from = std::clamp<int64_t>(job.from, 0, d.frames), to = std::clamp<int64_t>(job.to, from, d.frames);
+        const int64_t from = std::clamp<int64_t>(atRate(job.from), 0, d.frames), to = std::clamp<int64_t>(atRate(job.to), from, d.frames);
         const int64_t len = to - from;
         if (len <= 0) throw std::runtime_error("there is no audio to render");
         const float* a = d.data() + size_t(job.ch >= 0 && job.ch < d.channels ? job.ch : 0) * size_t(d.frames) + size_t(from);
         const float* b = job.ch < 0 && d.channels > 1 ? d.data() + size_t(d.frames) + size_t(from) : a;
         const bool mono = job.ch >= 0 || d.channels == 1;
-        const int64_t frames = len + (job.tail ? 10 * kRate : 0);  // process.ts TAIL
+        const int64_t frames = len + (job.tail ? int64_t(kTailSeconds) * er : 0);  // process.ts TAIL
         const ChainInput input = [&](int64_t pos, float* l, float* r, int k, daw::NoteEvent*, int) {
             const int64_t n = std::clamp<int64_t>(len - pos, 0, k);  // past the stretch: silence
             if (n > 0) {
@@ -678,8 +692,8 @@ ProcessOut runProcess(const ProcessJob& job, const std::function<void(double)>& 
         std::vector<float> out;
         try {
             out = cachedPrint(job.cache, job.key, [&] { return input; },
-                              [&](const ChainInput& in) { return printWith(*job.chain, in, 0, frames, job.bpm, job.sigNum, job.sigDen, cancel, done); },
-                              0, frames, job.bpm, job.sigNum, job.sigDen, cancel, done);
+                              [&](const ChainInput& in) { return printWith(*job.chain, in, 0, frames, er, job.bpm, job.sigNum, job.sigDen, cancel, done); },
+                              0, frames, er, job.bpm, job.sigNum, job.sigDen, cancel, done);
         } catch (...) {
             ticker.stop();
             watcher.join();
@@ -704,8 +718,9 @@ ProcessOut runProcess(const ProcessJob& job, const std::function<void(double)>& 
         const int ch = mono ? 1 : 2;
         if (uint64_t(n) * uint64_t(ch) * 4 + 4096 > 0xFFFFFFFFull) throw std::runtime_error("the result is too long for one WAV file (4 GB)");
         uint8_t head[daw::kWavHeaderMax];
-        const int hn = daw::wavHeader(head, ch, kRate, daw::SampleFormat::Float32, n);
-        const std::vector<uint8_t> h = withChunk(head, hn, bextChunk(job.description, job.stampAt, kRate, ch, 32, true));
+        // Written at the chain's rate (the engine resamples a file to its own rate when it plays it).
+        const int hn = daw::wavHeader(head, ch, er, daw::SampleFormat::Float32, n);
+        const std::vector<uint8_t> h = withChunk(head, hn, bextChunk(job.description, job.stampAt, er, ch, 32, true));
         std::error_code ec;
         fs::create_directories(job.out.parent_path(), ec);
         std::ofstream file(job.out, std::ios::binary | std::ios::trunc);
@@ -722,7 +737,7 @@ ProcessOut runProcess(const ProcessJob& job, const std::function<void(double)>& 
         file.close();
         if (!file) throw std::runtime_error("couldn't write the file: is the disk full?");
         res.channels = ch;
-        res.frames = n;
+        res.frames = er == 48000 ? n : int64_t(std::llround(double(n) * 48000.0 / er));
         res.size = uint64_t(fs::file_size(job.out, ec));
         progress(1.0);
     } catch (const std::exception& e) {

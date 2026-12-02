@@ -111,10 +111,12 @@ pub(super) fn make_project(p: ProjectIn, window: &mut Window, cx: &mut App) -> E
             rec_busy: false,
             midi_rec: None,
             midi_thru: None,
+            native_focus: vec![],
             midimap: Default::default(),
             strip: None,
             quant: None,
             process: None,
+            render_cancel: None,
             fades: None,
             ask: None,
             float: Default::default(),
@@ -127,6 +129,8 @@ pub(super) fn make_project(p: ProjectIn, window: &mut Window, cx: &mut App) -> E
             ctx_menu: None,
             hover_clip: None,
             looped: Default::default(),
+            loop_sent: None,
+            launch_jump: None,
             loop_drag: None,
             sec_drag: None,
             naming: None,
@@ -139,18 +143,20 @@ pub(super) fn make_project(p: ProjectIn, window: &mut Window, cx: &mut App) -> E
             ov_held: None,
             ov_strip: Default::default(), tempo_choice: crate::prefs::get_bool("tempoTrack"), tempo_sel: None, tempo_drag: None, tempo_hover: None, plan: Default::default(),
             lanes,
+            open_in_session: false,
         }
     });
     timeline.update(cx, |t, cx| { t.load_loop(cx); t.load_view(cx); t.refresh_pins(cx); t.watch_plugin_windows(cx); });
     // Agents' edits from the project's folder (in at the next bar while playing, named in the info bar), and their asks
     // through its inbox: selection, show, watch --window.
     if let Some(d) = &doc {
-        let (a, b, c, g) = (timeline.downgrade(), timeline.downgrade(), timeline.downgrade(), timeline.downgrade());
+        let (a, b, c, g, k) = (timeline.downgrade(), timeline.downgrade(), timeline.downgrade(), timeline.downgrade(), timeline.downgrade());
         crate::agents::attach(d, cx, crate::agents::Hooks {
             playing: Box::new(move |cx| a.upgrade().and_then(|t| t.read(cx).playing_now(cx))),
             said: Box::new(move |cx, m| { let _ = b.update(cx, |t, cx| { t.status(m); cx.notify() }); }),
             ask: Box::new(move |cx, q| c.update(cx, |t, cx| t.agent_ask(q, cx)).unwrap_or_else(|_| Err("the window closed".into()))),
             glance: Box::new(move |cx| g.upgrade().and_then(|t| t.read(cx).agent_glance(cx))),
+            before_flush: Box::new(move |cx| { let _ = k.update(cx, |t, cx| t.keep_before_unlink(cx)); }),
         });
     }
     // Opened from another alternative of the project: the same spot (editor_core::alternatives::Spot).
@@ -173,7 +179,10 @@ pub(super) fn make_project(p: ProjectIn, window: &mut Window, cx: &mut App) -> E
     }
     let focus = timeline.read(cx).focus.clone();
     window.focus(&focus, cx);
+    let in_session = timeline.read(cx).open_in_session;
     let shell = cx.new(|cx| Shell::new(timeline, doc, side, mix, cx));
+    // Left in Session View last time: it opens there.
+    if in_session { shell.update(cx, |s, cx| s.toggle_session(window, cx)); }
     if let Some(from) = spot.and_then(|s| s.bring_from) { shell.update(cx, |s, cx| s.resume_alt(Some(from), window, cx)); }
     shell
 }

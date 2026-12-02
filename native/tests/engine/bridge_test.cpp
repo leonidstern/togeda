@@ -7,8 +7,10 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <memory>
+#include <random>
 #include <vector>
 
 namespace {
@@ -32,8 +34,13 @@ void fakeBridge(daw::BridgeLink& b, float gain = 0.5f, int most = 1 << 30) {
     for (; r < w; ++r) {
         const daw::BridgeSendSlot& s = b.send[uint32_t(r) % daw::kBridgeSlots];
         if (s.epoch != b.epoch.load()) continue;
-        if (gHeard)
+        if (gHeard) {
+            // A new epoch that isn't soft resets the chain's plug-ins: every note lets go (marker 0xFF).
+            static int32_t lastEpoch = -1;
+            if (s.epoch != lastEpoch && !(s.flags & 4)) gHeard->push_back({s.pos, 0xFF, 0});
+            lastEpoch = s.epoch;
             for (int e = 0; e < s.events; ++e) gHeard->push_back({s.pos + s.event[e].frame, uint8_t(s.event[e].status & 0xF0), s.event[e].data1});
+        }
         for (int i = 0; i < s.frames; ++i) {
             const uint32_t at = uint32_t(s.pos + i) % daw::kBridgeRet;
             b.retLeft[at] = s.left[i] * gain;
@@ -55,6 +62,7 @@ struct Rig {
     daw::Transport t;
     float peaks[2] = {};
     float master = 0;
+    daw::BridgeTempo tempo;
 
     Rig() {
         audio.resize(48000 * 4);
@@ -81,7 +89,7 @@ struct Rig {
         for (int q = 0; q < quanta; ++q) {
             if (every && q % every == 0) fakeBridge(*link, 0.5f, perCall);
             float l[128], r[128];
-            if (!RT(streams.prepare(snap, t, restart && q == 0, 128, {}, ext, 1))) {
+            if (!RT(streams.prepare(snap, t, restart && q == 0, 128, tempo, ext, 1))) {
                 if (cue) ++*cue;
                 if (every) fakeBridge(*link, 0.5f, perCall);
                 continue;
@@ -101,8 +109,10 @@ int pairs(const std::vector<Heard>& h, int pitch, bool& ok, bool& endsHeld) {
     bool held = false;
     int ons = 0;
     for (const Heard& e : h) {
+        if (e.status == 0xFF) held = false;  // the chain reset
         if (e.pitch != pitch) continue;
         if (e.status == 0x90) {
+            if (held && ok && getenv("BRIDGE_DEBUG")) std::fprintf(stderr, "  pitch %d on again at %d (event %d)\n", pitch, e.at, int(&e - h.data()));
             if (held) ok = false;
             held = true;
             ++ons;
@@ -123,6 +133,7 @@ int main() {
         rig.t.playing = true;
         rig.t.position = 48000;  // a second into the two-second note
         rig.play(100, 1, true);
+        std::erase_if(heard, [](const Heard& h) { return h.status == 0xFF; });
         check(!heard.empty() && heard.front().status == 0x90 && heard.front().pitch == 60,
               "a note already sounding at play is chased (note on at the stream's start)");
         heard.clear();
@@ -681,6 +692,156 @@ int main() {
         rig.play(5, 1, false);
         check(rig.streams.starts() == both, "after playback wrapped too, a later end keeps the stream");
         check(rig.link->dropouts == 0, "and no dropouts throughout");
+    }
+    {  // A dense controller lane with notes (Ableton/Logic: CC density at small buffers): a full block keeps every
+       // note off and on, thins the controllers to fit, and counts what it left out.
+        std::vector<Heard> heard;
+        gHeard = &heard;
+        Rig rig;
+        for (int64_t f = 0; f < 96000; f += 1)
+            rig.snap.ctrls.push_back({.track = 0, .frame = f, .status = 0xB0, .data1 = uint8_t(1 + f % 7), .data2 = uint8_t(f % 128)});
+        int want = 0;
+        for (int64_t f = 0; f < 90000; f += 200, ++want)
+            rig.snap.notes.push_back({.track = 0, .start = f, .length = 150, .pitch = uint8_t(40 + want % 40), .velocity = 90, .out = true});
+        rig.snap.prepare();
+        rig.t.playing = true;
+        rig.t.position = 0;
+        rig.play(900, 1, true);
+        bool ok = true, endsHeld = false;
+        int ons = 0, offs = 0, most = 0;
+        for (int p = 40; p < 80; ++p) ons += pairs(heard, p, ok, endsHeld), ok = ok && !endsHeld;
+        for (const Heard& h : heard) offs += h.status == 0x80;
+        for (uint32_t r = 0; r < daw::kBridgeSlots; ++r) most = std::max(most, rig.link->send[r].events);
+        check(ok && ons == want && offs >= want, "a full block keeps every note: each on has its off");
+        check(most <= daw::kBridgeEvents && rig.link->eventDrops > 0, "controllers past the block's room are thinned and counted");
+        gHeard = nullptr;
+    }
+    {  // Chase cases: the same pitch back to back is let go, then played again on the same frame; a note trimmed
+       // shorter while it sounds (its end now behind the playhead) lets go at once, not at its old end.
+        std::vector<Heard> heard;
+        gHeard = &heard;
+        Rig rig;
+        rig.snap.notes.push_back({.track = 0, .start = 0, .length = 30000, .pitch = 60, .velocity = 100, .out = true});
+        rig.snap.notes.push_back({.track = 0, .start = 30000, .length = 30000, .pitch = 60, .velocity = 100, .out = true});
+        rig.snap.notes.push_back({.track = 0, .start = 0, .length = 90000, .pitch = 64, .velocity = 100, .out = true});
+        rig.snap.prepare();
+        rig.t.playing = true;
+        rig.t.position = 10000;
+        rig.play(10, 1, true);
+        std::erase_if(heard, [](const Heard& h) { return h.status == 0xFF; });
+        heard.clear();
+        rig.play(160, 1, false);  // past 30000 (and its pre-roll) in the stream
+        int at = -1;
+        for (std::size_t i = 0; i + 1 < heard.size(); ++i)
+            if (heard[i].pitch == 60 && heard[i].status == 0x80 && heard[i + 1].pitch == 60 && heard[i + 1].status == 0x90 &&
+                heard[i].at == heard[i + 1].at)
+                at = heard[i].at;
+        check(at >= 0, "the same pitch back to back: its note off, then its note on, on the same frame");
+        heard.clear();
+        const int64_t now = rig.t.position;
+        for (auto& n : rig.snap.notes)
+            if (n.pitch == 64) n.length = 20000;  // trimmed: it ends before the playhead now
+        rig.snap.prepare();
+        rig.play(20, 1, false);  // the stream's next blocks (it is ahead of playback by its horizon)
+        bool off = false;
+        for (const Heard& h : heard) off = off || (h.pitch == 64 && h.status == 0x80);
+        check(now > 20000 && off, "a note trimmed shorter while it sounds lets go at once");
+        gHeard = nullptr;
+    }
+    {  // fitEvents: offs first, then ons, then each controller's latest value, in time order.
+        const daw::NoteEvent in[] = {{0, 0xB0, 1, 10, 0}, {1, 0x90, 60, 100, 0}, {2, 0xB0, 1, 20, 0}, {3, 0x80, 61, 0, 0},
+                                     {4, 0xB0, 7, 30, 0}, {5, 0xB0, 1, 40, 0}};
+        daw::NoteEvent out[8];
+        int dropped = 0;
+        const int n = daw::fitEvents(in, 6, out, 4, dropped);
+        check(n == 4 && dropped == 2 && out[0].frame == 1 && out[1].frame == 3 && out[2].frame == 4 && out[3].frame == 5,
+              "fitEvents keeps the note on and off and each controller's last value, in order");
+        const int m = daw::fitEvents(in, 6, out, 2, dropped, 1);
+        check(m == 1 && out[0].status == 0x80, "only note offs take the room kept for later pieces");
+    }
+    {  // The tempo map reaches the plug-ins: each block's beat, tempo and bar (a step from 120 to 60 BPM at beat 8,
+       // 6/8 from beat 8), instead of beats counted from frame 0 at one tempo.
+        Rig rig;
+        daw::TempoMap map;
+        map.rate = 48000;
+        map.segs = {{0, 0, 8, 120, 120}, {192000, 8, INFINITY, 60, 60}};
+        map.sigs = {{0, 4, 4}, {8, 6, 8}};
+        rig.tempo.map = &map;
+        check(std::fabs(map.quarterAt(96000) - 4) < 1e-9 && std::fabs(map.quarterAt(192000 + 48000) - 9) < 1e-9,
+              "the map's quarters: 120 BPM, then 60 after its step");
+        daw::TempoMap ramp;
+        ramp.rate = 48000;
+        ramp.segs = {{0, 0, 4, 60, 120}, {60.0 * 48000 * std::log(2.0) / 15.0, 4, INFINITY, 120, 120}};
+        const double q = ramp.quarterAt(48000), b = ramp.bpmAt(q);
+        check(q > 1.0 && q < 1.2 && b > 60 && b < 120, "a ramp speeds the quarters up as it goes");
+        rig.t.playing = true;
+        rig.t.position = 192000 + 48000;
+        rig.play(60, 1, true);
+        bool seen = false, good = true;
+        for (uint32_t r = 0; r < daw::kBridgeSlots; ++r) {
+            const daw::BridgeSendSlot& sl = rig.link->send[r];
+            if (sl.epoch != rig.link->epoch || sl.timeline < 192000) continue;
+            seen = true;
+            const double wantQ = 8 + (sl.timeline - 192000) / 48000.0;
+            const double bar = 8 + std::floor((wantQ - 8) / 3.0 + 1e-9) * 3.0;
+            good = good && (sl.flags & daw::kBridgeHasBeat) && std::fabs(sl.beat - wantQ) < 1e-9 && sl.bpm == 60 &&
+                   sl.sigNum == 6 && sl.sigDen == 8 && std::fabs(sl.bar - bar) < 1e-9;
+        }
+        check(seen && good, "each block carries the map's beat, tempo, signature and bar");
+    }
+    {  // Stuck notes (Logic's release notes): random plays, stops, jumps, loop changes and edits while notes sound;
+       // every note on gets its note off before the next on of its pitch, and once the notes are gone nothing
+       // is held.
+        std::vector<Heard> heard;
+        gHeard = &heard;
+        Rig rig;
+        std::mt19937 rnd(7);
+        auto notes = [&] {
+            rig.snap.notes.clear();
+            for (int p = 60; p < 68; ++p)  // one pitch's notes one after another, some back to back (Logic: same
+                for (int64_t at = int64_t(rnd() % 20000); at < 150000;) {  // pitch back to back cut off)
+                    const int64_t len = int64_t(50 + rnd() % 30000);
+                    rig.snap.notes.push_back({.track = 0, .start = at, .length = len, .pitch = uint8_t(p), .velocity = 90, .out = true});
+                    at += len + (rnd() % 3 == 0 ? 0 : int64_t(rnd() % 20000));
+                }
+            rig.snap.prepare();
+        };
+        notes();
+        rig.t.playing = true;
+        rig.t.position = 0;
+        rig.play(20, 1, true);
+        for (int step = 0; step < 300; ++step) {
+            switch (rnd() % 6) {
+                case 0: rig.t.position = int64_t(rnd() % 150000); rig.play(1 + rnd() % 30, 1, true); break;  // a jump
+                case 1:
+                    rig.t.loop = !rig.t.loop;
+                    rig.t.loopStart = int64_t(rnd() % 100000);
+                    rig.t.loopEnd = rig.t.loopStart + 2000 + int64_t(rnd() % 40000);
+                    rig.play(1 + rnd() % 30, 1, false);
+                    break;
+                case 2: notes(); rig.play(1 + rnd() % 30, 1, false); break;  // an edit while playing
+                case 3:  // stop, then play again somewhere
+                    rig.t.playing = false;
+                    rig.play(3, 1, false);
+                    rig.t.playing = true;
+                    rig.t.position = int64_t(rnd() % 150000);
+                    rig.play(1 + rnd() % 30, 1, true);
+                    break;
+                default: rig.play(1 + rnd() % 60, 1, false); break;
+            }
+        }
+        rig.snap.notes.clear();
+        rig.snap.prepare();
+        rig.play(40, 1, false);
+        bool ok = true, endsHeld = false, anyHeld = false;
+        int ons = 0;
+        for (int p = 60; p < 68; ++p) {
+            ons += pairs(heard, p, ok, endsHeld);
+            anyHeld = anyHeld || endsHeld;
+        }
+        check(ons > 50 && ok, "random transport and edits: no note on before its last note off");
+        check(!anyHeld, "and with the notes deleted nothing is held");
+        gHeard = nullptr;
     }
     check(rt::allocs == 0, "the audio path never allocates or frees (prepare and process)");
     return failures ? 1 : 0;

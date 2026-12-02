@@ -139,6 +139,7 @@ public:
     // the most any slot that's on asks (Plugin::lead, outboard gear), 0
     // for plug-ins. Any thread.
     int lead() const;
+    mutable std::atomic<int> leadSeen_{0};  // lead()'s last answer, for when the slots are busy
 
     // The native engine (NativeEngine.h) feeds this chain from the app's own
     // process: its processed blocks go to `tap` instead of the page's

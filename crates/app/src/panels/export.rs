@@ -81,7 +81,7 @@ impl ExportOpts {
     pub fn new(song: &Song) -> Self {
         ExportOpts {
             kind: Kind::Stems, range: Range::Song, span: None, tail: Tail::Silent, for_mixing: true, printed: true, format: Format::Int24,
-            rate: 48000, m4a: false, name: String::new(), tracks: stem_tracks(song).into_iter().map(|(id, _)| id).collect(),
+            rate: 48000, m4a: false, name: String::new(), tracks: song.tracks.iter().chain(song.returns.iter()).map(|t| t.id.clone()).collect(), // every track: a mode leaves out its own
             add_mix: editor_core::prefs::get_bool(ADD_MIX).unwrap_or(false), gain_db: vec![], lines: 1080, burn_in: true,
             for_editor: !editor_core::prefs::get_bool(TO_SHARE).unwrap_or(false) && editor_core::to_share::cut_of(song).is_none(),
             target: editor_core::prefs::get(TARGET).and_then(|v| v.as_i64()).map(|v| v as i32).filter(|v| TARGETS.iter().any(|t| t.0 == *v)),
@@ -115,10 +115,9 @@ pub fn loudness_verdict(lufs: f64, target: i32) -> (String, Option<f64>) {
 #[derive(Clone, Debug, PartialEq)]
 pub enum ExportEvent { Run(ExportOpts), Cancel }
 
-/// Tracks that can have a stem: audio and MIDI tracks and returns, not groups, VCAs or inactive ones.
-pub fn stem_tracks(song: &Song) -> Vec<(String, String)> {
-    song.tracks.iter().chain(song.returns.iter()).filter(|t| !t.vca && !t.off).map(|t| (t.id.clone(), t.name.clone())).collect()
-}
+/// Every track and return (returns with their letter), what the stems are numbered and named from
+/// (editor_core export::stem_tracks).
+pub fn stem_tracks(song: &Song) -> Vec<(String, String)> { editor_core::export::stem_tracks(song) }
 
 /// The line under each choice: what it does (the web dialog's words).
 pub fn kind_line(k: Kind, format: Format) -> &'static str {
@@ -499,8 +498,12 @@ impl Render for ExportSheet {
         }
 
         // Right: the file name and the files.
-        let all = stem_tracks(&song);
-        let picked = o.tracks.len();
+        // The tracks that get a stem in this mode (As Heard leaves out one inside a group's or another track's stem,
+        // For Mixing one others play into with no clips of its own), named as the export writes them.
+        let named = crate::export_job::stem_files(&song, !o.for_mixing);
+        let all: Vec<(String, String)> = named.iter().filter_map(|(id, _)| song.tracks.iter().chain(song.returns.iter()).find(|t| &t.id == id).map(|t| (id.clone(), t.name.clone()))).collect();
+        let file_names: std::collections::HashMap<String, String> = named.into_iter().collect();
+        let picked = all.iter().filter(|(id, _)| o.tracks.contains(id)).count();
         let out_name = match o.kind {
             Kind::Aaf => format!("{}.aaf", if o.name.trim().is_empty() { auto_name(&project_name, &song, &o, None) } else { o.name.trim().to_string() }),
             Kind::Video => video_name(&project_name, &song, &o, share_range),
@@ -554,10 +557,8 @@ impl Render for ExportSheet {
                 let id2 = id.clone();
                 let t = song.tracks.iter().chain(song.returns.iter()).find(|t| &t.id == id);
                 // Mono only for a mixing stem of mono audio with nothing printed on it, as the web's stemCh.
-                let mono = o.for_mixing && t.is_some_and(|t| !(printing && t.fx.iter().any(|s| !s.bypass))) && {
-                    let mut chs = song.clips.iter().filter(|c| &c.span.t == id && !c.midi).map(|c| c.ch.unwrap_or(2));
-                    chs.next().is_some_and(|f| f == 1) && chs.all(|c| c == 1)
-                };
+                // A clip's `ch` is the one channel it plays; a whole file's channels aren't known here (counted stereo).
+                let mono = t.is_some_and(|t| editor_core::session_info::stem_mono(&song, id, o.for_mixing, printing && t.fx.iter().any(|s| !s.bypass), &|_| None));
                 let meta = [t.is_some_and(|t| t.kind == "return").then_some("Return"), t.is_some_and(|t| t.mute).then_some("Muted"),
                     (on || t.is_some_and(|t| !t.mute)).then_some(if mono { "Mono" } else { "Stereo" })]
                     .into_iter().flatten().collect::<Vec<_>>().join(" · ");
@@ -565,7 +566,7 @@ impl Render for ExportSheet {
                 files = files.child(
                     div().flex().flex_col().px(theme::sp(2.)).py(theme::sp(0.5)).border_t_1().border_color(theme::c(theme::FILL_1)).child(
                     div().flex().items_center().gap(theme::sp(2.))
-                        .child(div().flex_1().child(Checkbox::new(("stem", i), format!("{:02} {name}.wav", i + 1), on).on_toggle(move |v, _, cx| {
+                        .child(div().flex_1().child(Checkbox::new(("stem", i), file_names.get(id).cloned().unwrap_or_else(|| format!("{:02} {name}.wav", i + 1)), on).on_toggle(move |v, _, cx| {
                             let id = id2.clone();
                             view.update(cx, |t, cx| t.set(|o| { if v { if !o.tracks.contains(&id) { o.tracks.push(id) } } else { o.tracks.retain(|x| x != &id) } }, cx)).ok();
                         })))

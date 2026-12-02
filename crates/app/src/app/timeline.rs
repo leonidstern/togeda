@@ -124,6 +124,8 @@ pub(super) struct Timeline {
     pub(in crate::app) browser_open: bool,
     pub(in crate::app) side_open: Option<&'static str>,
     pub(in crate::app) in_session: bool,
+    /// The project was left in Session View last time (its view prefs): the shell opens it there.
+    pub(in crate::app) open_in_session: bool,
     pub(super) data: Arc<Data>,
     pub(super) shared: Arc<Shared>,
     pub(super) focus: FocusHandle,
@@ -190,6 +192,10 @@ pub(super) struct Timeline {
     pub(super) hover_clip: Option<String>,
     /// This person's loop (beats) and a press in the play strip (timeline_loop.rs).
     pub(super) looped: crate::looping::Loop,
+    /// The loop as the app last got it: off while a launched clip plays (loop_wait).
+    pub(super) loop_sent: Option<crate::looping::Loop>,
+    /// A jump while playing (beats from, to) the launched clips still have to follow (relocate, then the frame).
+    pub(super) launch_jump: Option<(f64, f64)>,
     pub(super) loop_drag: Option<timeline_loop::LoopDrag>,
     /// A press on a section's pill, and a section's name being typed.
     pub(super) sec_drag: Option<timeline_sections::SectionDrag>,
@@ -243,6 +249,8 @@ pub(super) struct Timeline {
     /// The MIDI take being recorded, and the track the app's instrument plays for the controllers (timeline_midi_rec.rs).
     pub(super) midi_rec: Option<timeline_midi_rec::MidiRec>,
     pub(super) midi_thru: Option<String>,
+    /// The tracks last sent as Native's focus (native_focus).
+    pub(super) native_focus: Vec<String>,
     /// MIDI Map mode (timeline_midimap.rs).
     pub(super) midimap: timeline_midimap::MapUi,
     /// Strip Silence's open panel (timeline_strip.rs).
@@ -251,6 +259,8 @@ pub(super) struct Timeline {
     pub(super) quant: Option<timeline_quantize::Quant>,
     /// Render with Plug-in's open panel (timeline_process.rs).
     pub(super) process: Option<timeline_process::Process>,
+    /// Commit Track or Consolidate running in the app: Esc sets it and the app stops the render (timeline_render.rs).
+    pub(super) render_cancel: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
     /// Fades…'s open dialog (timeline_fades.rs).
     pub(super) fades: Option<timeline_fades::Fades>,
     /// Repeat…, Normalize… and Rename Clip…: the small panel that asks one value (timeline_verbs.rs).
@@ -303,7 +313,8 @@ impl Timeline {
         let job = shared.job("An import");
         cx.spawn(async move |this, cx| {
             let _job = job;
-            let (sounds, fails) = timeline_import::ingest(&paths, &folder, song_rate, live, peaks).await;
+            let bg = cx.background_executor().clone();
+            let (sounds, fails) = timeline_import::ingest(&paths, &folder, song_rate, live, peaks, &bg).await;
             let _ = this.update(cx, |_, cx| {
                 let items: Vec<(String, f64, String)> = sounds.iter().map(|s| (s.hash.clone(), s.frames, s.name.clone())).collect();
                 // Each stamped WAV's file keeps its time stamp, as on import (Spot to Original Time Stamp later).
@@ -316,11 +327,12 @@ impl Timeline {
                         made
                     }))
                 };
-                *shared.status.lock().unwrap() = match (made.len(), fails.first()) {
-                    (_, Some(f)) => format!("Couldn't add {} file{}: {f}", fails.len(), if fails.len() == 1 { "" } else { "s" }),
-                    (0, None) => "Nothing added: a protected track keeps its slots".into(),
-                    (n, None) => format!("Added {n} clip{}", if n == 1 { "" } else { "s" }),
+                let added = match made.len() {
+                    0 if !items.is_empty() => "Nothing added: a protected track keeps its slots.".to_string(),
+                    0 => String::new(),
+                    n => format!("Added {n} clip{}.", if n == 1 { "" } else { "s" }),
                 };
+                *shared.status.lock().unwrap() = [added, timeline_import::fails_line(&fails)].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" ");
                 cx.notify();
             });
         }).detach();
@@ -707,11 +719,13 @@ impl Timeline {
             p.resync = true;
             let _ = l.stop();
             let _ = l.set_loop(self.looped);
+            self.loop_sent = None; // loop_wait sends it again if a launch is playing
             return;
         }
         if self.want_playing {
+            let heard = l.heard_frame(); // where it was heard, not where rendering got to (Leo 2026-11-30, "exact moment")
             let _ = l.stop();
-            self.stopped_at = self.stop_spot(l.beat_of_frame(l.transport().pos)); // Control+N: back to where play started
+            self.stopped_at = self.stop_spot(l.beat_of_frame(heard)); // Control+N: back to where play started
             self.view.playhead = self.stopped_at;
             self.want_playing = false;
             editor_core::trace::log("play", format!("stop at beat {:.2}", self.stopped_at));
@@ -729,10 +743,14 @@ impl Timeline {
     }
     fn relocate(&mut self, beat: f64) {
         self.play_from = None; // a playhead moved by hand wins until the next click
+        let was = self.view.playhead;
         self.stopped_at = beat;
         self.view.playhead = beat;
         if let (true, Some(l)) = (self.want_playing, self.live()) {
             let _ = l.play_from(beat);
+            // Launched clips play on through the jump (the next frame tells the launcher: it needs a context).
+            let from = self.launch_jump.map_or(was, |(f, _)| f);
+            self.launch_jump = Some((from, beat));
         }
     }
     fn spec(&self, d: &Drag, cx: &App) -> DragSpec {
@@ -773,7 +791,9 @@ impl Timeline {
             let (mut save, mut here) = (None, None);
             if d.edit.dirty {
                 save = d.edit.save_job();
-                if save.is_none() { here = Some(d.edit.save()); }
+                // No job (the file is held: its edits go into a recovery copy): saved here, never waiting for the
+                // agents' lock on this thread; a busy file stays dirty and the agents' watcher tries again each second.
+                if save.is_none() { here = Some(d.edit.try_save()); }
             }
             let (hsong, htl) = d.heard();
             let (song, tl) = d.shown();
@@ -803,6 +823,7 @@ impl Timeline {
         self.refresh_pins(cx);
         *self.shared.status.lock().unwrap() = match saved_here {
             Some(Err(e)) => format!("{what}: {}", edit::save_problem(&e)),
+            Some(Ok(false)) => format!("{what}: waiting for an agent to finish writing the file"),
             _ => what,
         };
         self.run_behind(cx);
@@ -845,7 +866,9 @@ impl Timeline {
                 Ok(true) => { d.edit.saved_behind(&job); Ok(true) }
                 Ok(false) => d.edit.try_save(),
                 Err(e) if e.downcast_ref::<project::file::LockBusy>().is_some() => { d.edit.dirty = true; Ok(false) }
-                Err(e) => Err(e),
+                // The job took `dirty` when it was made: a failed write is tried again (the agents' watcher each
+                // second, the next edit), so the file and its backups don't stop at the first problem.
+                Err(e) => { d.edit.dirty = true; Err(e) }
             });
             match r {
                 Err(e) => problems.push(format!("{what}: {}", edit::save_problem(&e))),
@@ -936,13 +959,14 @@ impl Timeline {
             return;
         };
         let song = doc.read(cx).song.clone();
-        let t = l.transport();
+        let (t, heard) = (l.transport(), l.heard_frame());
         let ids: Vec<String> = if meters { session::snapshot_track_ids(&song, &self.data.project) } else { vec![] };
         let peaks = if meters { l.meters.lock().unwrap().clone() } else { vec![] };
         let pairs = l.interface_pairs.load(std::sync::atomic::Ordering::Relaxed);
         self.mix.update(cx, |m, cx| {
             m.interface_pairs = pairs;
-            m.set_transport(playback::transport(t.playing, t.pos, l.rate as f64, &song), cx);
+            // Touch and Latch write where it is heard (main.tsx heardTick), not where rendering got to.
+            m.set_transport(playback::transport(t.playing, if t.playing { heard } else { t.pos }, l.rate as f64, &song), cx);
             m.auto_tick(&song, cx);
             if meters {
                 m.set_meters(playback::meters(&ids, &peaks));
@@ -1461,6 +1485,9 @@ impl Render for Timeline {
             self.feed_mix(true, cx); // the headers' meters
         }
         self.midi_thru(cx);
+        self.native_focus(cx);
+        self.launch_follow(cx);
+        self.loop_wait(cx);
         self.midi_map_frame(window, cx);
         if let Some(l) = &live {
             if self.autoplay {
@@ -1470,7 +1497,9 @@ impl Render for Timeline {
             if self.process.as_ref().is_some_and(|p| p.preview.is_some()) { window.request_animation_frame(); } // Preview's line
             if self.process.as_mut().is_some_and(|p| std::mem::take(&mut p.resync)) { self.process_sync_preview(cx); }
             if self.want_playing {
-                self.view.playhead = l.beat_of_frame(l.transport().pos);
+                // What is heard now: the app's heard frame moved on by the clock between its states (20 a second),
+                // the output's latency behind where it rendered to, inside the loop.
+                self.view.playhead = l.beat_of_frame(l.heard_frame());
                 self.follow_playhead(); // Follow Playback: when it leaves the window, the page turns
                 self.check_play_selection();
                 window.request_animation_frame();
@@ -1700,7 +1729,7 @@ impl Render for Timeline {
             .on_action(cx.listener(|this, _: &commands::ShorterTracks, _, cx| { this.tracks_taller(0.8, false, cx); cx.notify() }))
             .on_action(cx.listener(|this, _: &commands::TallerSelectedTracks, _, cx| { this.tracks_taller(1.25, true, cx); cx.notify() }))
             .on_action(cx.listener(|this, _: &commands::ShorterSelectedTracks, _, cx| { this.tracks_taller(0.8, true, cx); cx.notify() }))
-            .on_action(cx.listener(|this, _: &commands::Deselect, _, cx| { if this.midi_map_escape(cx) {} else if this.cancel_pick(cx) {} else if this.ask.is_some() { this.ask_close(cx) } else if this.strip.is_some() { this.strip_close(cx) } else if this.quant.is_some() { this.quant_close(cx) } else if this.process_shown() { this.process_hide(cx) } else if this.fades.is_some() { this.fades_close(cx) } else if this.pin_open.is_some() { this.close_pin(cx) } else { this.deselect(cx) } cx.notify() }))
+            .on_action(cx.listener(|this, _: &commands::Deselect, _, cx| { if this.cancel_render() {} else if this.midi_map_escape(cx) {} else if this.cancel_pick(cx) {} else if this.ask.is_some() { this.ask_close(cx) } else if this.strip.is_some() { this.strip_close(cx) } else if this.quant.is_some() { this.quant_close(cx) } else if this.process_shown() { this.process_hide(cx) } else if this.fades.is_some() { this.fades_close(cx) } else if this.pin_open.is_some() { this.close_pin(cx) } else { this.deselect(cx) } cx.notify() }))
             .on_action(cx.listener(|this, _: &commands::Delete, _, cx| {
                 // Selected automation points go first, then the selected clips.
                 if !this.tempo_delete_selected(cx) && !this.plan_clear_sel(cx) && !this.clear_take(cx)

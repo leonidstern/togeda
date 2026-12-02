@@ -299,4 +299,89 @@ impl Editor {
             }
         }
     }
+
+    /// Main of `src` into this project's Main (a DAWproject joining an open project; web model.ts importProject's
+    /// `master`): its volume when it has one, its plug-ins and racks after this Main's own (fresh ids), and its
+    /// automation lanes, each point's tick through `at`. How many plug-ins and lanes came; (0, 0) when either has no Main.
+    pub fn copy_main_from(&mut self, src: &Editor, at: &dyn Fn(f64) -> f64) -> (usize, usize) {
+        let (here, there) = (self.song(), src.song());
+        let (Some(hm), Some(sm)) = (here.main.as_ref(), there.main.as_ref()) else { return (0, 0) };
+        let (Some(hn), Some(sn)) = (self.node(&hm.id), src.node(&sm.id)) else { return (0, 0) };
+        let (to, from) = (self.data(hn), src.data(sn));
+        let base = hm.fx.iter().map(|s| s.pos).fold(-1.0, f64::max) + 1.0;
+        let mut fresh: HashMap<String, String> = HashMap::new();
+        for k in from.keys() {
+            let k = k.to_string();
+            let Some(v) = from.get(&k) else { continue };
+            if k == "volumeDb" {
+                if let ValueOrContainer::Value(val) = v { if num_of(&val).is_some_and(|d| d != 0.0) { to.insert("volumeDb", val).unwrap(); } }
+            } else if let Some(slot) = k.strip_prefix("fx:") {
+                let ValueOrContainer::Container(Container::Map(m)) = v else { continue };
+                if truthy(getv(&m, "deleted")) { continue; }
+                let nk = self.fresh_id(&mut fresh, slot);
+                let nm = to.insert_container(&format!("fx:{nk}"), LoroMap::new()).unwrap();
+                for fk in m.keys() {
+                    let fk = fk.to_string();
+                    let Some(ValueOrContainer::Value(val)) = m.get(&fk) else { continue };
+                    let val = match (&fk[..], &val) {
+                        ("rack", LoroValue::String(r)) => LoroValue::from(self.fresh_id(&mut fresh, r).as_str()),
+                        ("pos", p) => lnum(base + num_of(p).unwrap_or(0.0)),
+                        _ => val,
+                    };
+                    nm.insert(&fk, val).unwrap();
+                }
+            } else if let Some(rid) = k.strip_prefix("rack:") {
+                let ValueOrContainer::Container(Container::Map(m)) = v else { continue };
+                let nk = self.fresh_id(&mut fresh, rid);
+                let nm = to.insert_container(&format!("rack:{nk}"), LoroMap::new()).unwrap();
+                for fk in m.keys() {
+                    let fk = fk.to_string();
+                    let Some(ValueOrContainer::Value(val)) = m.get(&fk) else { continue };
+                    nm.insert(&fk, val).unwrap();
+                }
+            } else if let Some(lane) = k.strip_prefix("lane:") {
+                if let ValueOrContainer::Value(val) = v { let nk = self.fresh_id(&mut fresh, lane); to.insert(&format!("lane:{nk}"), val).unwrap(); }
+            }
+        }
+        let fx = sm.fx.len();
+        // A plug-in's lane names its slot ("fx:<slot>:<param>"): the slot's new key.
+        let pts_map = self.doc.get_map("autoPts");
+        let mut lanes = 0;
+        for l in there.auto_lanes.iter().filter(|l| l.node == sm.id && !l.pts.is_empty()) {
+            let target = match l.target.strip_prefix("fx:").and_then(|r| r.split_once(':')) {
+                Some((slot, p)) => match fresh.get(slot) { Some(n) => format!("fx:{n}:{p}"), None => continue },
+                None => l.target.clone(),
+            };
+            lanes += 1;
+            let r = format!("{}/{target}", hm.id);
+            for p in &l.pts {
+                let id = self.new_id();
+                pts_map.insert(&id, llist(vec![LoroValue::from(r.as_str()), lnum(at(p.tick).round().max(0.0)), lnum(p.v), lnum(p.sub as f64)])).unwrap();
+            }
+        }
+        self.commit();
+        (fx, lanes)
+    }
+
+    /// The Session View of `src` for the tracks copied from it (`track_map`, source id to new id): a new scene after
+    /// this project's own for each source scene with a clip on one of them, each clip in its slot, and their files in
+    /// Project Audio. (scenes, clips) made.
+    pub fn copy_scenes_from(&mut self, src: &Editor, track_map: &HashMap<String, String>) -> (usize, usize) {
+        let there = src.song();
+        let mut scene_ids: HashMap<String, String> = HashMap::new();
+        let mut clips = 0;
+        for sc in &there.session.scenes {
+            for c in there.session.clips.iter().filter(|c| c.scene == sc.id) {
+                let Some(t) = track_map.get(&c.track) else { continue };
+                let scene = match scene_ids.get(&sc.id) { Some(s) => s.clone(), None => { let s = self.add_scene(&sc.name, None, false); scene_ids.insert(sc.id.clone(), s.clone()); s } };
+                if self.copy_slot(c, t, &scene).is_none() { continue; }
+                clips += 1;
+                if let Some(f) = c.blob.as_ref().and_then(|b| there.files.iter().find(|f| &f.hash == b && !f.deleted)) {
+                    if !self.song().files.iter().any(|x| x.hash == f.hash && !x.deleted) { self.add_file(&f.hash, &f.name, f.frames, None, false); }
+                }
+            }
+        }
+        self.commit();
+        (scene_ids.len(), clips)
+    }
 }

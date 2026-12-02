@@ -1059,7 +1059,8 @@ impl SessionView {
                 let song = self.song(cx);
                 let rec = self.mix.update(cx, |m, _| m.auto_drop(&song, &key));
                 let hold = rec == Some(crate::lanes::record::AutoMode::Latch); // Latch holds the value until Stop
-                self.mix.update(cx, |m, cx| { if !hold { m.set_live(&key, None, cx); } for (x, _) in &with { m.set_live(x, None, cx); } });
+                // The value is written before the live one goes (as the timeline's knob_up does): cleared first, the
+                // fader would show and play the old value for a moment and snap back.
                 if let Some(v) = v.filter(|_| rec.is_none()) {
                     match kind {
                         Kind::Volume => mixer::write_volumes(&self.doc, &std::iter::once((key.clone(), v)).chain(others).collect::<Vec<_>>(), cx),
@@ -1073,6 +1074,7 @@ impl SessionView {
                         }
                     }
                 }
+                self.mix.update(cx, |m, cx| { if !hold { m.set_live(&key, None, cx); } for (x, _) in &with { m.set_live(x, None, cx); } });
             }
             _ => {}
         }

@@ -42,10 +42,25 @@ struct BlockTime {
     bool playing = false;
     bool looping = false;
     double rate = 48000;
+    // The tempo map's place (block header kBeat): quarter notes from the song's start at timeline frame `beatAt`,
+    // and the quarter the bar there starts on. NaN: none (beats counted from frame 0 at `bpm`).
+    double beat = NAN, beatAt = 0, bar = NAN;
     // Played on the output's own thread (Chain::playLive): a plug-in in another process waits for its answer only
     // until this steady_clock time (ns since its epoch), then plays silence for the block. 0: no deadline.
     int64_t deadlineNs = 0;
 };
+
+// Quarter notes from the song's start at the block's first frame (VST3 projectTimeMusic, CLAP song_pos_beats,
+// AU's beat: quarter notes whatever the signature) and the quarter its bar starts on.
+inline double quartersOf(const BlockTime& t) {
+    if (std::isfinite(t.beat)) return t.beat + (t.sample - t.beatAt) / t.rate * t.bpm / 60.0;
+    return t.sample / t.rate * t.bpm / 60.0;
+}
+inline double barOf(const BlockTime& t, double quarters) {
+    const double len = t.sigNum * 4.0 / (t.sigDen > 0 ? t.sigDen : 4);
+    const double from = std::isfinite(t.bar) ? t.bar : 0.0;
+    return from + std::floor((quarters - from) / len + 1e-9) * len;
+}
 
 struct ParamInfo {
     int index = 0;
