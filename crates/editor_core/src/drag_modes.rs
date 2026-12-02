@@ -15,7 +15,7 @@ pub fn slip_keys(control: bool, platform: bool, shift: bool, alt: bool) -> bool 
 
 /// What a slip or stretch drag does to a clip.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Mode { Move, Slip, StretchL, StretchR }
+pub enum Mode { Move, Slip, StretchL, StretchR, /** Option on an edge two clips share: both edges move. */ Roll }
 
 /// Whether a clip can slip or stretch: audio with a file.
 pub fn can(c: &Clip) -> bool { c.blob.is_some() && c.notes.is_none() && !c.midi && !c.lock }

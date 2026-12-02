@@ -38,8 +38,14 @@ impl Timeline {
     pub(in crate::app) fn drop_on_arrangement(&mut self, paths: Vec<PathBuf>, at: gpui::Point<gpui::Pixels>, cx: &mut Context<Self>) {
         let (ox, oy, _, _) = self.area.get();
         let (x, y) = (f32::from(at.x) - ox, f32::from(at.y) - oy);
+        let (mids, paths): (Vec<PathBuf>, Vec<PathBuf>) = paths.into_iter().partition(|p| editor_core::clip_edit::is_midi_file(p));
+        let had_mids = !mids.is_empty();
+        if had_mids { let (onto, tick) = (self.track_at_xy(x, y), self.drop_tick(x, cx)); self.import_mids(mids, onto, tick, cx); }
         let files: Vec<PathBuf> = paths.into_iter().filter(|p| imp::is_sound(p)).collect();
-        if files.is_empty() { return self.status("Only audio files go on the timeline."); }
+        if files.is_empty() {
+            if !had_mids { self.status("Only audio and MIDI files go on the timeline."); }
+            return;
+        }
         let onto = self.track_at_xy(x, y);
         let after = if onto.is_none() { self.rows().last().cloned() } else { None };
         let w = Where { onto, after, tick: self.drop_tick(x, cx), paste: false };
@@ -63,8 +69,18 @@ impl Timeline {
 
     /// File › Import Audio…: new tracks under the selected one (else at the end) at the insert line, else the playhead.
     pub(in crate::app) fn import_picked(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
+        let (mids, paths): (Vec<PathBuf>, Vec<PathBuf>) = paths.into_iter().partition(|p| editor_core::clip_edit::is_midi_file(p));
+        let had_mids = !mids.is_empty();
+        if had_mids {
+            let onto = self.doc.as_ref().and_then(|d| d.read(cx).selected_track.clone());
+            let tick = self.default_tick(cx);
+            self.import_mids(mids, onto, tick, cx);
+        }
         let files: Vec<PathBuf> = paths.into_iter().filter(|p| imp::is_sound(p)).collect();
-        if files.is_empty() { return self.status("Import Audio: pick audio files (WAV, FLAC, AIFF, MP3, M4A, CAF, Ogg or Opus)."); }
+        if files.is_empty() {
+            if had_mids { return; }
+            return self.status("Import Audio: pick audio or MIDI files (WAV, FLAC, AIFF, MP3, M4A, CAF, Ogg, Opus or .mid).");
+        }
         let after = self.doc.as_ref().and_then(|d| d.read(cx).selected_track.clone()).filter(|t| self.rows().contains(t)).or_else(|| self.rows().last().cloned());
         let w = Where { onto: None, after, tick: self.default_tick(cx), paste: false };
         self.import_audio(files, w, cx);

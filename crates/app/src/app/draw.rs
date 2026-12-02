@@ -895,6 +895,12 @@ fn paint_clip(
             let ink = if dim { theme::FG } else if lum < 120.0 { theme::WHITE } else { theme::PAGE };
             if vx1 - vx0 > name_w + w + 16.0 { text(window, cx, tag, vx1 - w - 4.0, y0 + 1.0, T_XS, Hsla { a: 0.7, ..hex(ink) }); }
         }
+        // The loop corner (Logic's loop pointer): always drawn, so it can be found without hovering.
+        let x1 = x0 + cw;
+        if !dim && !midi && c.hash.is_some() && cw >= editor_core::edit::LOOP_MIN && x1 <= ax + aw && !names.is_empty() {
+            let ink = if lum < 120.0 { theme::WHITE } else { theme::PAGE };
+            paint_loop_corner(window, x1, y0, ink);
+        }
         let by = y0 + head;
         let bh = ch - head;
         let mid = by + bh * 0.5;
@@ -1105,6 +1111,28 @@ fn paint_samples(window: &mut Window, cols: &[Option<(f32, f32)>], x: f32, step:
             if let Ok(p) = band.build() { window.paint_path(p, dark); }
         }
     }
+}
+
+/// The loop corner at a name bar's right end (canvas.ts drawLoopCorner): a hairline and a circular arrow, 1 px lines.
+fn paint_loop_corner(window: &mut Window, x1: f32, y0: f32, ink: theme::Col) {
+    use editor_core::edit::LOOP_GRAB;
+    window.paint_quad(fill(rect(x1 - LOOP_GRAB, y0 + 3.0, theme::LINE_W, NAME_H - 6.0), Hsla { a: 0.25, ..hex(ink) }));
+    let (cx, cy, r) = (x1 - LOOP_GRAB / 2.0, y0 + NAME_H / 2.0, 3.5f32);
+    let at = |deg: f32, rr: f32| { let a = deg.to_radians(); gpui::point(px(cx + rr * a.cos()), px(cy + rr * a.sin())) };
+    let color = Hsla { a: 0.85, ..hex(ink) };
+    let mut pb = gpui::PathBuilder::stroke(px(theme::LINE_W));
+    pb.move_to(at(-40.0, r));
+    for i in 1..=12 { pb.line_to(at(-40.0 + i as f32 * 25.0, r)); }
+    if let Ok(p) = pb.build() { window.paint_path(p, color); }
+    // The arrow's head at the arc's end (260°), pointing along it.
+    let a = 260f32.to_radians();
+    let (ex, ey, tx, ty, nx, ny) = (cx + r * a.cos(), cy + r * a.sin(), -a.sin(), a.cos(), a.cos(), a.sin());
+    let mut pb = gpui::PathBuilder::fill();
+    pb.move_to(gpui::point(px(ex + tx * 2.5), px(ey + ty * 2.5)));
+    pb.line_to(gpui::point(px(ex + nx * 2.0), px(ey + ny * 2.0)));
+    pb.line_to(gpui::point(px(ex - nx * 2.0), px(ey - ny * 2.0)));
+    pb.close();
+    if let Ok(p) = pb.build() { window.paint_path(p, color); }
 }
 
 /// A clip's name as its name bar shows it: "Locked · Muted · Name" (main.tsx's clip label).
