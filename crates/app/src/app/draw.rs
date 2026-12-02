@@ -134,23 +134,20 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
             let y = top(i);
             window.paint_quad(fill(rect(ax, y, aw, th(i)), hex(theme::PAGE)));
         }
-        // Grid: bar lines (and beat lines when there is room).
-        let bar_px = ppb * BEATS_PER_BAR as f32;
-        let bar_step = if bar_px >= 8.0 { 1.0 } else { (8.0 / bar_px).ceil() as f64 };
-        let step = BEATS_PER_BAR * bar_step;
-        let mut b = (left / step).floor() * step;
-        while b <= right {
-            let x = x_of(b);
-            window.paint_quad(fill(rect(x, ay, 1.0, ah), hex(theme::FILL_2_SOLID)));
-            b += step;
+        // Grid: bar lines (and beat lines when there is room), by the project's signatures.
+        let bars = ruler_bars(ov);
+        let shortest = bars.runs.iter().map(|r| r.len).fold(f64::INFINITY, f64::min);
+        let bar_px = ppb * shortest as f32;
+        let bar_step = if bar_px >= 8.0 { 1 } else { (8.0 / bar_px).ceil() as i64 };
+        for (b, bar) in bars.bar_lines(left, right) {
+            if bar.rem_euclid(bar_step) != 0 { continue; }
+            window.paint_quad(fill(rect(x_of(b), ay, 1.0, ah), hex(theme::FILL_2_SOLID)));
         }
         if ppb >= 18.0 {
-            let mut b = left.floor();
-            while b <= right {
-                if (b % BEATS_PER_BAR).abs() > 1e-9 {
+            for (b, _, in_bar, step) in bars.beats(left.floor(), right) {
+                if in_bar != 0 && ppb as f64 * step >= 18.0 {
                     window.paint_quad(fill(rect(x_of(b), ay, 1.0, ah), hex(theme::FILL_1_SOLID)));
                 }
-                b += 1.0;
             }
         }
         for i in first..last {
@@ -457,7 +454,8 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
         window.paint_quad(fill(rect(ax, oy + MARKERS_H, aw, BARS_END - MARKERS_H), hex(theme::FILL_3_SOLID)));
         // The play strip under the bar numbers (canvas.ts): the loop brace, and a click plays from there.
         window.paint_quad(fill(rect(ax, oy + BARS_END, aw, RULER_H - BARS_END), hex(theme::FILL_2_TWICE_SOLID)));
-        for m in crate::ruler::marks(left, right, v.ppb, data.project.bpm, BEATS_PER_BAR).iter().filter(|m| m.tick == crate::ruler::Tick::Bar) {
+        let marks = ruler_marks(ov, left, right, v.ppb, data.project.bpm);
+        for m in marks.iter().filter(|m| m.tick == crate::ruler::Tick::Bar) {
             window.paint_quad(fill(rect(x_of(m.beat).round(), oy + BARS_END, 1.0, RULER_H - BARS_END), hex(theme::FILL_2_SOLID)));
         }
         window.paint_quad(fill(rect(ax, oy + RULER_H - 1.0, aw, 1.0), hex(theme::EDGE)));
@@ -488,7 +486,7 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
         }
         // Bar numbers as Live draws them (canvas.ts): a numbered place gets a short hooked tick, the other bars a notch
         // at the bottom; beats and sixteenths get numbers only when the zoom has room for them.
-        for m in crate::ruler::marks(left, right, v.ppb, data.project.bpm, BEATS_PER_BAR) {
+        for m in &marks {
             let x = x_of(m.beat).round();
             if let Some(label) = &m.label {
                 window.paint_quad(fill(rect(x, oy + BARS_END - 8.0, 1.0, 8.0), hex(theme::RULER_TICK)));
@@ -1262,4 +1260,16 @@ fn paint_loop_corner(window: &mut Window, x1: f32, y0: f32, ink: theme::Col) {
 /// A clip's name as its name bar shows it: "Locked · Muted · Name" (main.tsx's clip label).
 fn clip_label(c: &project::Clip) -> String {
     format!("{}{}{}", if c.lock { "Locked · " } else { "" }, if c.mute { "Muted · " } else { "" }, c.name)
+}
+
+/// The project's bars (its signature changes), or 4/4 without a song.
+fn ruler_bars(ov: &Overlay) -> crate::ruler::Bars {
+    match ov.song.as_ref().and_then(|s| s.tempo.as_ref()) { Some(m) => crate::ruler::Bars::of_map(m), None => crate::ruler::Bars::steady(BEATS_PER_BAR) }
+}
+/// The ruler's marks by the project's tempo map, or 4/4 at the first tempo without one.
+fn ruler_marks(ov: &Overlay, left: f64, right: f64, ppb: f64, bpm: f64) -> Vec<crate::ruler::Mark> {
+    match ov.song.as_ref().and_then(|s| s.tempo.as_ref().map(|m| (m, s.rate))) {
+        Some((m, rate)) => crate::ruler::marks_map(left, right, ppb, m, rate),
+        None => crate::ruler::marks(left, right, ppb, bpm, BEATS_PER_BAR),
+    }
 }
