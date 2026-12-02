@@ -746,7 +746,9 @@ follow, add one line here in the same PR.
   also places To Share's burn-in, a dropped-frames line after a play, and
   Option+Shift+. / , for the next/previous cut mark.
 - BWF time stamps (Leo 2026-10-28): the song's Start Timecode lives in
-  Project Settings (the picture sets it when there is one). Stamped WAVs land
+  Project Settings (the picture sets it when there is one). Native app (Leo 2026-12-02, "Remove it" on the lab):
+  no Project Settings window; tempo is the toolbar's, the picture's frame rate its header's rate line, the Start
+  Timecode File › Set Start Timecode… (a small sheet; the picture header's Starts line opens it too). Stamped WAVs land
   at their time (ENG-55 1-hour rule), Spot to Original Time Stamp on clips,
   and every WAV Togeda writes (exports, Commit, Render, Consolidate, Save to
   Computer) carries bext. Video sound has none.
@@ -957,6 +959,8 @@ follow, add one line here in the same PR.
   song only if it plays), Play, Space and Stop end it, turning it off always
   stops it, a time selection inside the clip previews only that part, and a
   yellow line moves over the clip where the preview plays.
+- Send Feedback in the native app (Leo 2026-12-02, "make it much simpler"): the words box, one line on what goes
+  with it (Show What's Sent), Send; the optional ticks (earlier session, names) behind Options, closed by default.
 - Feedback trace (issue #218, Leo 2026-10-31): Send Feedback carries what
   the person was doing from Togeda's own code, never screenshots, screen
   recordings or session replay ("low level code"). Built as its own package

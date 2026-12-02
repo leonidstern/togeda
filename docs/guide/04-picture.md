@@ -315,12 +315,10 @@ check again after a change.
 
 **Everything lands where it was recorded.** The project's **Start
 Timecode** is the timecode at bar 1, as Pro Tools' Session Start. With a
-picture, the picture sets it, and Spot Video moves it. Without one, set it
-and its frame rate in **Project Settings…**: right-click the open project in
-**Projects**. Until then it's 00:00:00:00. It's the same for everyone in the
-project.
-
-![Project Settings](images/project-settings.png)
+picture, the picture sets it, and Spot Video moves it; its header's
+**Starts** line shows it. Without one, set it and its frame rate with
+**File** › **Set Start Timecode…**. Until then it's 00:00:00:00. It's the
+same for everyone in the project.
 
 Time stamps count from it:
 

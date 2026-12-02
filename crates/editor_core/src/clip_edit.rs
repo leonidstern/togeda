@@ -211,7 +211,7 @@ pub fn stamp_of(song: &Song, c: &Clip) -> Option<f64> {
     Some(f.stamp? + c.span.o / song.rate.max(1.0))
 }
 
-/// The project's Start Timecode as Project Settings shows it (hh:mm:ss:ff), for the lines below.
+/// The project's Start Timecode as Set Start Timecode shows it (hh:mm:ss:ff), for the lines below.
 fn start_tc_text(song: &Song, start: f64) -> String {
     let fps = song.picture.start_tc.as_ref().or_else(|| song.meta_extra.get("startTc")).and_then(|v| v.get(1)?.as_f64()).unwrap_or(25.0);
     let rate = crate::picture_edit::nearest_rate(fps, false);
@@ -240,7 +240,7 @@ pub fn spot_to_stamp(song: &Song, clips: &[Clip], start: f64) -> (Vec<project::e
     let mut why = vec![];
     if before > 0 {
         let who = if before == 1 { "1 clip was".to_string() } else { format!("{before} clips were") };
-        why.push(format!("{who} recorded before the project's start ({}): set an earlier Start Timecode in Project Settings", start_tc_text(song, start)));
+        why.push(format!("{who} recorded before the project's start ({}): set an earlier Start Timecode (File › Set Start Timecode…)", start_tc_text(song, start)));
     }
     if none > 0 { why.push(if none == 1 { "1 clip has no time stamp".to_string() } else { format!("{none} clips have no time stamp") }); }
     if locked > 0 { why.push(crate::clipverbs::locked_words(locked)); }

@@ -158,8 +158,8 @@ shared with you show once you sign in.
   Togeda, so opening its .togeda file brings it back.
 - After 30 days in Trash, a project is deleted with its history and
   versions. Audio it shares with your other projects stays in those.
-- **Project Settings…**, in the open project's right-click menu, sets the
-  project's Start Timecode. See [Start timecode and time
+- **File** › **Set Start Timecode…** sets the project's Start Timecode.
+  See [Start timecode and time
   stamps](04-picture.md#start-timecode-and-time-stamps).
 - **Sign Out** is in the same menu.
 

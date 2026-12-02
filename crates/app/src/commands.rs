@@ -145,8 +145,8 @@ actions!(
         StopSharing,
         /// File › Send for Review…: a mix and the section names go up for reviewers, who comment on its page.
         SendForReview,
-        /// File › Project Settings…: the Start Timecode and frame rate.
-        ProjectSettings,
+        /// File › Set Start Timecode…: the project's Start Timecode (Project Settings was removed, Leo 2026-12-02).
+        SetStartTimecode,
         /// File › Save Version…: the project as it is now, under a name (Versions tab).
         SaveVersion,
         /// Option+Shift+I: File › Import Tracks…, tracks of another project on this Mac (Pro Tools' Import Session Data).
@@ -445,7 +445,7 @@ pub static COMMANDS: &[Command] = &[
     Command { name: "Send for Review…", menu: "File", place: Place::Editor, keys: same(&[]), action: || Box::new(SendForReview), line: false },
     // No key in any set: the menu only.
     Command { name: "Stop Sharing…", menu: "File", place: Place::Editor, keys: same(&[]), action: || Box::new(StopSharing), line: false },
-    Command { name: "Project Settings…", menu: "File", place: Place::Editor, keys: same(&[]), action: || Box::new(ProjectSettings), line: false },
+    Command { name: "Set Start Timecode…", menu: "File", place: Place::Editor, keys: same(&[]), action: || Box::new(SetStartTimecode), line: false },
     Command { name: "Save Version…", menu: "File", place: Place::Editor, keys: same(&[]), action: || Box::new(SaveVersion), line: false },
     // Pro Tools' Import Session Data key in every set (docs/guide/11-shortcuts.md); Save as New Project has none.
     Command { name: "Import Audio…", menu: "File", place: Place::Editor, keys: same(&["cmd-shift-i"]), action: || Box::new(ImportAudio), line: true },

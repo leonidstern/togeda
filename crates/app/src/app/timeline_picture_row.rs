@@ -106,7 +106,8 @@ impl Timeline {
         let mut out = vec![];
         let here = self.film.strip.is_some() || self.picture_path.is_some();
         let tc = crate::panels::timecode::frames_to_tc(f.tc, f.rate);
-        out.push((if here { format!("Starts {tc}") } else { "Not on this computer yet".to_string() }, Look::Dim, None));
+        // The Starts line opens Set Start Timecode (Leo 2026-12-02: Project Settings removed).
+        out.push((if here { format!("Starts {tc}") } else { "Not on this computer yet".to_string() }, Look::Dim, here.then_some(Part::Start)));
         if let Some(pv) = &self.picture {
             let v = pv.read(cx);
             if let Some((late, from)) = v.last_pass().filter(|p| p.0 > 0) {
@@ -209,6 +210,7 @@ impl Timeline {
                 Some(Part::Cut) => self.pop_menu(true, at, window, cx),
                 Some(Part::Name) => self.pop_menu(false, at, window, cx),
                 Some(Part::Rate) => self.pop_rates(at, window, cx),
+                Some(Part::Start) => window.dispatch_action(Box::new(commands::SetStartTimecode), cx),
                 Some(Part::Chat) => if let Some(d) = self.doc.clone() { d.update(cx, |d, cx| d.show_chat_for(editor_core::chat::PICTURE.into(), "the picture".into(), cx)); },
                 Some(Part::Show) => self.toggle_picture(cx),
                 Some(Part::Lock) => self.toggle_picture_lock(cx),
@@ -244,6 +246,7 @@ impl Timeline {
                 Some(Part::Cut) => "The cut playing. Earlier cuts stay here with their cut marks.".into(),
                 Some(Part::Name) => "The picture track's menu".into(),
                 Some(Part::Chat) => "Chat on the picture: its frame pins and comments, and the box asks about the picture · the number counts them, blue when one is new".into(),
+                Some(Part::Start) => "Where the project starts in timecode: click to see it (Spot Video moves it)".into(),
                 Some(Part::Rate) => if self.facts(cx).is_some_and(|f| f.locked) { "The picture's frame rate (locked)".into() } else { "The picture's frame rate: click to change it".into() },
                 Some(Part::Show) => "The picture window (Option+V)".into(),
                 Some(Part::Lock) => if self.facts(cx).is_some_and(|f| f.locked) { "Locked for everyone: Spot Video, Frame Rate, new cuts and removing the track wait until it's unlocked".into() } else { "Lock the picture for everyone, so it can't be moved or re-timed by mistake".into() },

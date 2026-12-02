@@ -1,5 +1,7 @@
-//! Project Settings (web arrange/ui/ProjectSettings.tsx): the project's Start Timecode and frame rate, as Pro Tools'
-//! Session Start, shared by everyone. With a picture the picture sets it (read only here; Spot Video moves it).
+//! Set Start Timecode (File menu, or a click on the picture header's Starts line): the project's Start Timecode and its
+//! frame rate, as Pro Tools' Session Start, shared by everyone. With a picture the picture sets it (read only here; Spot
+//! Video moves it). It was the Project Settings window until Leo removed that (2026-12-02): tempo lives in the toolbar,
+//! the picture's frame rate on its header's rate line.
 use super::state::Doc;
 use super::timecode::{frames_to_tc, rate_id, rate_label, tc_to_frames, Rate, RATES};
 use crate::kit::{sheet, theme, FieldEvent, Push, Select, TextField, Tone};
@@ -74,14 +76,12 @@ impl Render for SettingsSheet {
             }
         });
         let lw = 110.0;
-        sheet::sheet("Project Settings", 440.0,
+        sheet::sheet("Start Timecode", 400.0,
             div().flex().flex_col().gap(theme::sp(2.5))
                 .child(sheet::field_row_to("Start Timecode", lw, &self.text, div().w(theme::sp(45.)).child(self.text.clone()), None, cx))
                 .child(sheet::field_row("Frame Rate", lw,
                     if from_picture { div().text_size(px(theme::T_BASE)).child(rate_label(self.rate)).into_any_element() } else { sel.into_any_element() }, None))
-                .child(div().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).child(format!("{}Dropped WAVs with a time stamp land at the time they were recorded, Spot to Original Time Stamp puts clips back there, and every WAV you export or save carries its time from here, for Pro Tools and other DAWs.",
-                    if from_picture { "The picture sets the timecode at the project's start. Spot Video in the picture track's menu moves it. " }
-                    else { "The timecode at the project's start, as Pro Tools' Session Start (often 01:00:00:00 for picture). " })))
+                .when(from_picture, |d| d.child(div().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).child("The picture sets it. Spot Video in the picture track's menu moves it.")))
                 .when_some(self.error.clone(), |d, e| d.child(div().text_size(px(theme::T_SM)).text_color(theme::c(theme::DANGER)).child(e)))
                 .child(div().flex().justify_end().gap(theme::sp(2.))
                     .when(!self.read_only, |d| d.child(Push::new("cancel", "Cancel").on_click(cx.listener(|_, _, _, cx| cx.emit(SettingsEvent::Close)))))

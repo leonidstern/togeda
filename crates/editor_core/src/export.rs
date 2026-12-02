@@ -329,7 +329,7 @@ pub fn tempo_note(song: &Song, s: f64, e: f64) -> String {
 /// What the files say, and the export after them, when the tempo or signature changes in the range.
 pub const TEMPO_CHANGES: &str = "The tempo changes in this range, so the files carry no tempo.";
 
-/// The project's Start Timecode in seconds (Project Settings), for the files' BWF stamp.
+/// The project's Start Timecode in seconds (File › Set Start Timecode…), for the files' BWF stamp.
 pub fn start_seconds(song: &Song) -> f64 {
     let v = song.picture.start_tc.as_ref().or_else(|| song.meta_extra.get("startTc"));
     match v.and_then(Value::as_array) {

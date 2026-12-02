@@ -60,7 +60,7 @@ pub(super) struct Shell {
     info: Entity<crate::info::InfoBar>,
     /// The Audio menu while it is open (Audio in the info bar).
     audio: Option<Entity<crate::panels::audio::AudioMenu>>,
-    /// A sheet over the window: Export, an export running or done, Project Settings.
+    /// A sheet over the window: Export, an export running or done, Set Start Timecode.
     sheet: Option<gpui::AnyView>,
     /// The export the app is rendering: set to stop it.
     export_cancel: Option<Arc<std::sync::atomic::AtomicBool>>,
@@ -456,7 +456,7 @@ impl Shell {
             Err(e) => self.timeline.update(cx, |t, _| t.status(format!("Couldn't open Togeda Settings: {e}"))),
         }
     }
-    /// File › Project Settings…
+    /// File › Set Start Timecode… (and a click on the picture header's Starts line).
     fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(doc) = self.doc.clone() else { return };
         let v = cx.new(|cx| crate::panels::settings::SettingsSheet::new(doc.clone(), !doc.read(cx).read_only, cx));
@@ -1104,7 +1104,7 @@ impl Render for Shell {
             .on_action(cx.listener(|this, _: &commands::PreviousComment, _, cx| this.timeline.update(cx, |t, cx| t.step_comment(false, cx))))
             .on_action(cx.listener(|this, _: &commands::ExportCommentsCsv, _, cx| this.timeline.update(cx, |t, cx| t.export_comments(false, cx))))
             .on_action(cx.listener(|this, _: &commands::ExportCommentsMidi, _, cx| this.timeline.update(cx, |t, cx| t.export_comments(true, cx))))
-            .on_action(cx.listener(|this, _: &commands::ProjectSettings, window, cx| this.open_settings(window, cx)))
+            .on_action(cx.listener(|this, _: &commands::SetStartTimecode, window, cx| this.open_settings(window, cx)))
             .on_action(cx.listener(|this, _: &commands::ImportAudio, window, cx| this.open_import_audio(window, cx)))
             .on_action(cx.listener(|this, _: &commands::AddVideo, window, cx| this.open_import_video(window, cx)))
             .on_action(cx.listener(|this, _: &commands::NewCut, window, cx| this.open_import_video(window, cx)))
@@ -1218,7 +1218,7 @@ impl Render for Shell {
             )
             .child(self.info.clone())
             .children(floating)
-            .children(self.plugin_pop.clone().filter(|_| self.sheet.is_none())) // a sheet (Project Settings…) sits over it
+            .children(self.plugin_pop.clone().filter(|_| self.sheet.is_none())) // a sheet (Export…) sits over it
             .children(self.sheet.clone().map(|v| self.sheet_layer(v, window, cx)))
             .children(loading)
             // The toolbar and the info bar, named where they are (a tab row may sit above the window's top).

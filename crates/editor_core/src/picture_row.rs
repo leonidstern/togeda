@@ -22,7 +22,7 @@ pub const TEXT_X: f32 = 12.0;
 
 /// A part of the header a press can land on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Part { Cut, Chat, Name, Rate, Show, Lock, Offset, Sync, Guide, Pass, Pops }
+pub enum Part { Cut, Chat, Name, Rate, Start, Show, Lock, Offset, Sync, Guide, Pass, Pops }
 
 /// Where each part is, from the header's top left, in a header `w` wide: (part, x, y, w, h). `lines` are the
 /// optional lines in order under the rate line (status, last play, pops, guide), each with its part if it presses.

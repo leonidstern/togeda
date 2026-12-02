@@ -176,9 +176,9 @@ fn panels() -> Vec<Part> {
             cell("MIDI: Controllers", (1006.0, 664.0, 426.0, 170.0), &[]).live(midi_controllers),
             cell("MIDI: Map", WIN, &[]).live(midi_map),
         ] },
-        Part { name: "Sheets", about: "Export, Project Settings, Send Feedback and Alternatives as they open over the window.", cells: vec![
+        Part { name: "Sheets", about: "Export, Set Start Timecode, Send Feedback and Alternatives as they open over the window.", cells: vec![
             cell("Export", WIN, &["click:700,180", "do:Export", "move:700,820"]),
-            cell("Project Settings", (490.0, 66.0, 450.0, 274.0), &["do:ProjectSettings"]),
+            cell("Set Start Timecode", (490.0, 66.0, 450.0, 274.0), &["do:SetStartTimecode"]),
             cell("Send Feedback", (480.0, 72.0, 480.0, 444.0), &["do:SendFeedback"]),
             cell("Alternatives", (508.0, 70.0, 424.0, 200.0), &["do:Alternatives"]).setup(|p| p.edit("anna", |d, _| { let _ = editor_core::alternatives::create(d, "Claude cut"); })),
         ] },

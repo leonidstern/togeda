@@ -15,7 +15,7 @@ impl Editor {
 }
 
 impl Editor {
-    /// Project Settings' Start Timecode (model.ts setStartTc): `[frames, fps, drop]` in meta, shared.
+    /// The Start Timecode (File › Set Start Timecode…; model.ts setStartTc): `[frames, fps, drop]` in meta, shared.
     pub fn set_start_tc(&mut self, frames: f64, fps: f64, drop: bool) {
         let v = llist(vec![lnum(frames.round().max(0.0)), loro::LoroValue::Double(fps), loro::LoroValue::Bool(drop)]);
         self.doc.get_map("meta").insert("startTc", v).unwrap();

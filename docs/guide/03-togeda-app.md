@@ -301,7 +301,7 @@ them:
   Reopen Closed Tab, Save Version…, **Import**
   (audio, DAWproject or AAF, tracks from another project, video),
   **Picture** (the picture track's tools), Export…, Share…, Send for
-  Review…, New Album…, Save as Template…, Project Settings… and Show in Finder.
+  Review…, New Album…, Save as Template…, Set Start Timecode… and Show in Finder.
 - **Edit:** Undo and Redo, named for the step (**Undo Split**), cut, copy,
   paste, split, **Separate Clip**, heal, consolidate, **Trim Clip**, **Fades**, Insert Silence,
   Delete Time, **Select** and **Automation**.

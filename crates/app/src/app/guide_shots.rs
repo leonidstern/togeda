@@ -550,7 +550,6 @@ fn shots() -> Vec<Shot> {
         shot("feedback", "Send Feedback", Some((480.0, 72.0)), &["do:SendFeedback"]).crop(960, 888),
         shot("update-bar", "The update bar", Some((0.0, 8.0)), &["update:ready"]),
         shot("app-alternatives", "The Alternatives window with Main and Claude cut", Some((508.0, 70.0)), &["do:Alternatives"]).crop(848, 400).setup(|p| p.edit("anna", |d, _| { let _ = editor_core::alternatives::create(d, "Claude cut"); })),
-        shot("project-settings", "Project Settings", Some((490.0, 66.0)), &["do:ProjectSettings"]).crop(900, 548),
         shot("overview", "The overview", Some((540.0, 52.0)), &[]).crop(1800, 76),
         shot("fades-dialog", "The Fades dialog", Some((950.0, 150.0)), &["click:900,240", "do:FadesDialog"]),
         shot("quantize-audio", "Quantize Audio on the Drums", None, &["click:700,180", "do:QuantizeAudio"]),
