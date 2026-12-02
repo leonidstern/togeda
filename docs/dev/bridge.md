@@ -226,7 +226,7 @@ window's page did, so what follows still holds for the services it calls.
   shared; plug-in settings into `kept` and, through `storeFxState`, the
   outbox). A `.dawproject` becomes a new local song through the importer.
   `tests/open-file-e2e.mjs` (Linux CI, headless `DAW_BRIDGE_OFFER`) and
-  `web/scripts/song-file-test.mjs` (CI).
+  the file and bring-in tests in `crates/project/src/file.rs` and `crates/editor_core/src/bringin.rs`.
 - Songs only on this computer (`web/src/localProjects.ts`; Leo 2026-11-08
   "online only after sharing"): in the window every New Project starts here,
   with its id made here; the sync client makes the empty song itself
