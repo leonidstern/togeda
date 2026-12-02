@@ -761,6 +761,20 @@ impl Live {
         let mut g = self.states.lock().unwrap();
         Arc::make_mut(&mut g).entry(hash).or_insert(bytes);
     }
+    /// Asks every open plug-in window and every changed slot for its settings once more and waits (at most `wait`) for
+    /// the answers, so `Windows::drain` has them before the project lets go of the engine. Blocks the caller: the
+    /// answers come on the connection's runtime. False when some didn't answer in time.
+    pub fn last_reads(&self, wait: Duration) -> bool {
+        let (asks, keys) = self.windows.lock().unwrap().ask_last();
+        if keys.is_empty() { return true; }
+        for m in &asks { if self.client.send(m).is_err() { return false; } }
+        let until = std::time::Instant::now() + wait;
+        loop {
+            if self.windows.lock().unwrap().has_reads(&keys) { return true; }
+            if std::time::Instant::now() >= until { return false; }
+            std::thread::sleep(Duration::from_millis(15));
+        }
+    }
     /// The settings of a track insert, kept by hash in the project file or in the slot.
     pub fn slot_state(&self, s: &project::types::FxSlot) -> Option<String> {
         crate::chains::Chains::slot_state(s, &self.states.lock().unwrap())

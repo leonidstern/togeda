@@ -13,18 +13,24 @@ use std::time::Instant;
 pub struct LoopDrag { pub grab: Grab, pub loop0: Loop, pub at: Instant, pub x0: f32, pub moved: bool }
 
 impl Timeline {
-    fn loop_key(&self, cx: &gpui::App) -> Option<String> {
-        self.doc.as_ref().map(|d| format!("loop:{}", d.read(cx).edit.path.display()))
+    /// A per-project prefs key (`prefs::project_key`: by the project's id, so a rename or a move keeps it).
+    fn project_pref(&self, kind: &str, cx: &gpui::App) -> Option<String> {
+        self.doc.as_ref().map(|d| { let e = &d.read(cx).edit; editor_core::prefs::project_key(kind, e.project_id(), &e.path) })
     }
+    /// Reads one, an older build's key by the file's path too (moved to the id's key once read).
+    fn project_pref_get(&self, kind: &str, cx: &gpui::App) -> Option<serde_json::Value> {
+        self.doc.as_ref().and_then(|d| { let e = &d.read(cx).edit; editor_core::prefs::get_project(kind, e.project_id(), &e.path) })
+    }
+    fn loop_key(&self, cx: &gpui::App) -> Option<String> { self.project_pref("loop", cx) }
     /// The loop this person left in this project last time.
     pub(crate) fn load_loop(&mut self, cx: &mut Context<Self>) {
-        let l = self.loop_key(cx).and_then(|k| crate::prefs::get(&k)).and_then(|v| Loop::from_json(&v)).unwrap_or_default();
+        let l = self.project_pref_get("loop", cx).and_then(|v| Loop::from_json(&v)).unwrap_or_default();
         self.set_loop(l, false, cx);
     }
-    /// This person's view of this project last time (prefs `view:<file>`: scroll, zoom, scroll down, the playhead;
-    /// the old window's `daw.view.<project>` comes over as that, editor_core::migrate).
+    /// This person's view of this project last time (prefs `view:id:<id>`: scroll, zoom, scroll down, the playhead;
+    /// older builds and the old window's `daw.view.<project>` kept `view:<file>`, read once, editor_core::migrate).
     pub(crate) fn load_view(&mut self, cx: &mut Context<Self>) {
-        let Some(v) = self.doc.as_ref().and_then(|d| crate::prefs::get(&format!("view:{}", d.read(cx).edit.path.display()))) else { return };
+        let Some(v) = self.project_pref_get("view", cx) else { return };
         let f = |k: &str| v.get(k).and_then(|x| x.as_f64()).filter(|x| x.is_finite() && *x >= 0.0);
         if let Some(x) = f("x") { self.view.x_beats = x; }
         if let Some(y) = f("y") { self.view.y_px = y as f32; }
@@ -38,8 +44,7 @@ impl Timeline {
         thread_local! { static KEPT: std::cell::RefCell<Kept> = Default::default(); }
         // While playing the view follows the playhead: kept once it stops.
         if self.want_playing { return; }
-        let Some(d) = self.doc.as_ref() else { return };
-        let key = format!("view:{}", d.read(cx).edit.path.display());
+        let Some(key) = self.project_pref("view", cx) else { return };
         let v = &self.view;
         let at = v.playhead;
         let now = [v.x_beats.to_bits(), (v.y_px as f64).to_bits(), v.ppb.to_bits(), at.to_bits()];

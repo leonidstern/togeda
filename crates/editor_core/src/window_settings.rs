@@ -68,6 +68,18 @@ impl Windows {
         let dirty = std::mem::take(&mut self.dirty);
         self.open.iter().chain(dirty.iter().filter(|k| !self.open.contains(*k))).filter(|k| !self.surfing.contains(*k)).map(|(t, k)| ClientMsg::State { track: t.clone(), key: k.clone(), req: None }).collect::<Vec<_>>()
     }
+    /// Before the project lets go of the engine (a tab sent behind, Quit, a new Engine Rate): every open window and every
+    /// slot the app said changed is asked once more, so nothing set there since the last poll is lost. The slots asked.
+    pub fn ask_last(&mut self) -> (Vec<ClientMsg>, BTreeSet<(String, String)>) {
+        let keys: BTreeSet<(String, String)> = std::mem::take(&mut self.dirty).into_iter().chain(self.open.iter().cloned())
+            .filter(|k| !self.surfing.contains(k) && !not_the_projects(&k.0)).collect();
+        let asks = keys.iter().map(|(t, k)| ClientMsg::State { track: t.clone(), key: k.clone(), req: None }).collect();
+        (asks, keys)
+    }
+    /// Whether a read waits for every one of `keys`.
+    pub fn has_reads(&self, keys: &BTreeSet<(String, String)>) -> bool {
+        keys.iter().all(|(t, k)| self.reads.iter().any(|r| (&r.track, &r.key) == (t, k)))
+    }
     /// The reads that came, oldest first.
     pub fn drain(&mut self) -> Vec<Read> {
         let surfing = &self.surfing;
@@ -283,6 +295,22 @@ mod tests {
         let asks = w.take(&msg(json!({"t": "editor", "track": "t", "key": "k", "open": false})));
         assert!(matches!(&asks[..], [ClientMsg::State { req: None, .. }]));
         assert!(w.poll().is_empty());
+    }
+
+    #[test]
+    fn the_last_ask_takes_open_and_dirty_slots_and_waits_for_each() {
+        let msg = |v: serde_json::Value| -> ServerMsg { serde_json::from_value(v).unwrap() };
+        let mut w = Windows::default();
+        w.take(&msg(json!({"t": "editor", "track": "t", "key": "a", "open": true})));
+        w.take(&ServerMsg::Dirty { track: "t".into(), key: "b".into() });
+        let (asks, keys) = w.ask_last();
+        assert_eq!(asks.len(), 2);
+        assert!(!w.has_reads(&keys));
+        w.take(&msg(json!({"t": "state", "track": "t", "key": "a", "plugin": "AU:x", "data": "YQ==", "params": []})));
+        assert!(!w.has_reads(&keys), "b still to come");
+        w.take(&msg(json!({"t": "state", "track": "t", "key": "b", "plugin": "AU:x", "data": "YQ==", "params": []})));
+        assert!(w.has_reads(&keys));
+        assert!(w.poll().len() == 1, "the dirty one was taken; the open window is still polled");
     }
 
     #[test]

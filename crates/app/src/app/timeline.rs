@@ -777,7 +777,9 @@ impl Timeline {
             let (mut save, mut here) = (None, None);
             if d.edit.dirty {
                 save = d.edit.save_job();
-                if save.is_none() { here = Some(d.edit.save()); }
+                // No job (the file is held: its edits go into a recovery copy): saved here, never waiting for the
+                // agents' lock on this thread; a busy file stays dirty and the agents' watcher tries again each second.
+                if save.is_none() { here = Some(d.edit.try_save()); }
             }
             let (hsong, htl) = d.heard();
             let (song, tl) = d.shown();
@@ -807,6 +809,7 @@ impl Timeline {
         self.refresh_pins(cx);
         *self.shared.status.lock().unwrap() = match saved_here {
             Some(Err(e)) => format!("{what}: {}", edit::save_problem(&e)),
+            Some(Ok(false)) => format!("{what}: waiting for an agent to finish writing the file"),
             _ => what,
         };
         self.run_behind(cx);
@@ -849,7 +852,9 @@ impl Timeline {
                 Ok(true) => { d.edit.saved_behind(&job); Ok(true) }
                 Ok(false) => d.edit.try_save(),
                 Err(e) if e.downcast_ref::<project::file::LockBusy>().is_some() => { d.edit.dirty = true; Ok(false) }
-                Err(e) => Err(e),
+                // The job took `dirty` when it was made: a failed write is tried again (the agents' watcher each
+                // second, the next edit), so the file and its backups don't stop at the first problem.
+                Err(e) => { d.edit.dirty = true; Err(e) }
             });
             match r {
                 Err(e) => problems.push(format!("{what}: {}", edit::save_problem(&e))),

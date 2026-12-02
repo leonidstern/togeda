@@ -255,11 +255,13 @@ impl Chains {
     }
     /// Whether a read of this slot's window should be left alone: a `setState` is out, or the project's settings for
     /// it changed since the last `plan` (an Undo, a collaborator's change: the next plan pushes them, and the read is
-    /// of what the plug-in held before; writing it would take the change back).
+    /// of what the plug-in held before; writing it would take the change back), or the slot names settings nobody
+    /// holds (a version's, Bring Back Tracks): the plug-in never got them, so what it reports is its defaults, and
+    /// writing that would put defaults over the slot's own settings.
     pub fn read_is_stale(&self, track: &str, slot: &FxSlot, states: &BTreeMap<String, Vec<u8>>) -> bool {
         let k = (track.to_string(), slot.key.clone());
         if self.pushing.contains(&k) { return true; }
-        match (self.expected.get(&k), state_id(slot, states)) { (Some(was), Some(now)) => *was != now, _ => false }
+        match (self.expected.get(&k), state_id(slot, states)) { (_, None) => true, (Some(was), Some(now)) => *was != now, _ => false }
     }
 
     /// A knob on `track`'s plug-in `slot` is being recorded: its lane lets go. True when that changed what is sent
@@ -570,6 +572,11 @@ mod tests {
         plan_with(&mut c, &s, &st);
         c.on_state_set(KICK, &slot(&s).key);
         assert!(!c.read_is_stale(KICK, &slot(&s), &st));
+        // Settings nobody holds (a version's, pruned from the file): the plug-in has its defaults, never written over.
+        let mut gone = slot(&s);
+        gone.state_hash = Some("0".repeat(64));
+        assert!(c.read_is_stale(KICK, &gone, &st));
+        assert!(Chains::default().read_is_stale(KICK, &gone, &st), "before any plan too");
         // Back to no settings: only a new copy has the plug-in's own defaults.
         let kick = s.tracks.iter_mut().find(|t| t.id == KICK).unwrap();
         kick.fx[0].state_hash = None;

@@ -92,6 +92,22 @@ pub(super) fn close_path(cx: &mut App, path: PathBuf) {
     });
 }
 
+/// Before the window closes or Togeda quits: each linked tab's plug-in windows and controllers go into its project
+/// (`Timeline::keep_before_unlink`); the caller saves.
+pub(super) fn keep_before_close(cx: &mut App) {
+    let Some(tabs) = cx.try_global::<Handle>().and_then(|h| h.tabs.upgrade()) else { return };
+    let timelines: Vec<_> = tabs.read(cx).tabs.iter().filter_map(|t| t.body.as_ref())
+        .filter(|b| b.shared.live.lock().unwrap().is_some()).map(|b| b.shell.read(cx).timeline()).collect();
+    for t in timelines { t.update(cx, |t, cx| t.keep_before_unlink(cx)); }
+}
+
+/// Every tab's project file, asleep ones too (Rename Project… leaves a project open in any tab alone).
+pub(super) fn open_files(cx: &App) -> Vec<PathBuf> {
+    let Some(tabs) = cx.try_global::<Handle>().and_then(|h| h.tabs.upgrade()) else { return vec![] };
+    let t = tabs.read(cx);
+    (0..t.tabs.len()).map(|i| t.file_of(i, cx)).collect()
+}
+
 /// A tab's job running now: an export, Commit Track, Render with Plug-in, a kit or an import (not playback).
 fn busy(b: &Body, cx: &App) -> bool {
     b.shell.read(cx).exporting() || !b.shared.running_jobs().is_empty()
@@ -278,7 +294,14 @@ impl Tabs {
     /// A tab with a job running keeps its link (the job runs on it) until the job ends (`release_idle`).
     fn send_behind(b: &Body, cx: &mut Context<Self>) {
         b.shell.read(cx).timeline().update(cx, |t, cx| if t.rec.is_some() || t.midi_rec.is_some() || t.want_playing { t.play_stop(cx) });
-        if !busy(b, cx) { b.shared.unlink(); }
+        if !busy(b, cx) { Self::keep_and_unlink(b, cx); }
+    }
+
+    /// What its plug-in windows and controllers hold goes into the project first (`keep_before_unlink`), then the tab
+    /// lets go of the engine.
+    fn keep_and_unlink(b: &Body, cx: &mut App) {
+        if b.shared.live.lock().unwrap().is_some() { b.shell.read(cx).timeline().update(cx, |t, cx| t.keep_before_unlink(cx)); }
+        b.shared.unlink();
     }
 
     /// Tabs behind whose job has ended let go of the engine, and may sleep.
@@ -286,7 +309,7 @@ impl Tabs {
         let mut any = false;
         for (i, t) in self.tabs.iter().enumerate() {
             if i == self.front { continue; }
-            if let Some(b) = &t.body && !busy(b, cx) && b.shared.link.lock().unwrap().is_some() { b.shared.unlink(); any = true; }
+            if let Some(b) = &t.body && !busy(b, cx) && b.shared.link.lock().unwrap().is_some() { Self::keep_and_unlink(b, cx); any = true; }
         }
         if any { self.sleep_old(cx); self.publish(cx); }
     }
@@ -352,7 +375,7 @@ impl Tabs {
     /// The tab in front connects to the engine, which then plays its project (the project as it is now).
     fn connect(&self, b: &Body, file: &Path, cx: &mut Context<Self>) {
         if !self.link || b.shared.link.lock().unwrap().is_some() { return; }
-        if let Some(d) = &b.doc { let _ = d.update(cx, |d, _| d.edit.flush()); }
+        if let Some(d) = &b.doc { let _ = d.update(cx, |d, _| d.edit.try_flush()); }
         match session::open(file) {
             Ok(o) => start_app(o, b.data.clone(), b.shared.clone(), self.app_data.clone()),
             Err(e) => *b.shared.status.lock().unwrap() = format!("No app: {e}"),
@@ -366,7 +389,9 @@ impl Tabs {
     /// running stay awake.
     fn sleep_keeping(&mut self, keep: usize, cx: &mut Context<Self>) {
         for i in tab_policy::to_sleep(&self.states(cx), self.front, keep) {
-            let saved = self.tabs[i].body.as_ref().and_then(|b| b.doc.as_ref()).is_none_or(|d| d.update(cx, |d, _| d.edit.flush()).is_ok());
+            if let Some(b) = self.tabs[i].body.as_ref() && b.shared.live.lock().unwrap().is_some() { Self::keep_and_unlink(b, cx); }
+            // Never waits for the agents' lock here: a busy file keeps the tab awake, with its unsaved edits.
+            let saved = self.tabs[i].body.as_ref().and_then(|b| b.doc.as_ref()).is_none_or(|d| matches!(d.update(cx, |d, _| d.edit.try_flush()), Ok(true)));
             if !saved { continue; } // it keeps its unsaved edits: not asleep
             self.tabs[i].file = self.file_of(i, cx);
             self.tabs[i].name = name_of(&self.tabs[i].file);
@@ -398,7 +423,8 @@ impl Tabs {
         { let _ = (title, ok, window, then); self.say(cx, format!("Wait for {} to finish before closing.", words.join(" and "))); }
     }
 
-    /// Stops what plays and lets the tab's link to the engine go, whatever still runs in it.
+    /// Stops what plays and lets the tab's link to the engine go, whatever still runs in it (its windows were read
+    /// before its last save: `close_tab`).
     fn stop_and_unlink(b: &Body, cx: &mut Context<Self>) {
         b.shell.read(cx).timeline().update(cx, |t, cx| if t.rec.is_some() || t.midi_rec.is_some() || t.want_playing { t.play_stop(cx) });
         b.shared.unlink();
@@ -415,7 +441,12 @@ impl Tabs {
                     if let Some(i) = t.find(&file, cx) { t.close_tab(i, true, window, cx) }
                 });
             }
-            if let Some(d) = &b.doc && let Err(e) = d.update(cx, |d, _| d.edit.flush()) { return self.say(cx, format!("Couldn't save the project first: {e}")); }
+            b.shell.read(cx).timeline().update(cx, |t, cx| t.keep_before_unlink(cx));
+            match b.doc.as_ref().map(|d| d.update(cx, |d, _| d.edit.try_flush())) {
+                Some(Err(e)) => return self.say(cx, format!("Couldn't save the project first: {}", editor_core::edit::save_problem(&e))),
+                Some(Ok(false)) => return self.say(cx, "Not closed yet: an agent is writing this project. Try again in a moment."),
+                _ => {}
+            }
             Self::stop_and_unlink(b, cx);
         }
         let file = self.file_of(i, cx);
@@ -458,7 +489,7 @@ impl Tabs {
             b.shell.read(cx).timeline().update(cx, |t, cx| if t.rec.is_some() || t.midi_rec.is_some() || t.want_playing { t.play_stop(cx) });
         }
         // What was still running ends with the window: its tabs let go of the engine.
-        for b in self.tabs.iter().filter_map(|t| t.body.as_ref()).filter(|b| busy(b, cx)) { b.shared.unlink(); }
+        for b in self.tabs.iter().filter_map(|t| t.body.as_ref()).filter(|b| busy(b, cx)) { Self::keep_and_unlink(b, cx); }
         #[cfg(feature = "native")]
         { super::native::close_window(cx); let _ = window; }
         #[cfg(not(feature = "native"))]

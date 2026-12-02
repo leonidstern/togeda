@@ -84,6 +84,9 @@ pub fn rename(file: &Path, want: &str) -> Result<PathBuf> {
     let root = dir.parent().ok_or_else(|| anyhow!("no folder"))?;
     let new_dir = root.join(folder_name(want));
     if new_dir != dir && new_dir.exists() { bail!("“{want}” already exists in {}.", root.display()); }
+    // One writer at a time, never waiting (this runs on the window's thread): an agent's `togeda` run writing it
+    // makes this a "try again".
+    let lock = crate::lock::try_lock(file)?;
     let mut parts = project::file::read_parts(file)?;
     parts.name = Some(want.to_string());
     let at = std::fs::metadata(file).and_then(|m| m.modified()).ok()
@@ -94,8 +97,14 @@ pub fn rename(file: &Path, want: &str) -> Result<PathBuf> {
     if new_dir != dir { std::fs::rename(dir, &new_dir)?; }
     let stem = new_dir.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
     let now = new_dir.join(format!("{stem}.togeda"));
-    let old = new_dir.join(file.file_name().ok_or_else(|| anyhow!("no file name"))?);
-    if old != now { std::fs::rename(&old, &now).with_context(|| format!("rename {}", old.display()))?; }
+    let name = file.file_name().ok_or_else(|| anyhow!("no file name"))?;
+    let old = new_dir.join(name);
+    // The lock file moved with the folder: ours (nobody can make one while it exists), so it goes before the file
+    // takes its new name.
+    if new_dir != dir { let _ = std::fs::remove_file(new_dir.join(format!("{}.lock", name.to_string_lossy()))); }
+    let r = if old != now { std::fs::rename(&old, &now).with_context(|| format!("rename {}", old.display())) } else { Ok(()) };
+    drop(lock);
+    r?;
     Ok(now)
 }
 
@@ -228,6 +237,12 @@ mod tests {
         assert_eq!(g, root.path().join("Bravo/Bravo.togeda"));
         assert!(!root.path().join("Alpha").exists());
         assert_eq!(project::file::read_parts(&g).unwrap().name.as_deref(), Some("Bravo"));
+        assert!(!root.path().join("Bravo/Bravo.togeda.lock").exists() && !root.path().join("Bravo/Alpha.togeda.lock").exists(), "no lock left");
+        // An agent writing it: not renamed, nothing moved.
+        let agent = crate::lock::lock(&g).unwrap();
+        assert!(rename(&g, "Charlie").unwrap_err().downcast_ref::<project::file::LockBusy>().is_some());
+        assert!(g.is_file() && !root.path().join("Charlie").exists());
+        drop(agent);
         let to = delete_now(&g).unwrap();
         assert_eq!(to, root.path().join(".Trash/Bravo"));
         assert!(to.join("Bravo.togeda").is_file() && !root.path().join("Bravo").exists());

@@ -323,6 +323,20 @@ fn handle(r: Req, tx: &Tx, engine: &Arc<Mutex<Option<togeda_engine::Engine>>>, c
                     Ok(()) => finish(then, engine, cx),
                     Err(e) => {
                         let name = project_name(cx);
+                        // A held file (another project's now): its edits are in a recovery copy in Backups, so going
+                        // on loses nothing; the question offers that.
+                        let kept = docs_recovered(cx);
+                        if let Some(at) = kept {
+                            let text = format!("{} Your edits are kept in Backups/{}.", editor_core::edit::save_problem(&e), at.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default());
+                            let ok = match then { Then::Quit => "Quit", Then::Restart => "Restart", Then::CloseWindow => "Close", Then::Open(_) => "Open" };
+                            let tx = tx.clone();
+                            mac::confirm(&format!("“{name}” couldn’t be saved."), &text, ok, "Cancel", move |go| {
+                                let quit = matches!(then, Then::Quit);
+                                // Going on is Don't Save: the edits are in the copy.
+                                if go { let _ = tx.send(Req::Saved(mac::SaveAnswer::DontSave, then)); } else if quit { mac::reply_quit(false); }
+                            });
+                            return;
+                        }
                         mac::confirm(&format!("“{name}” couldn’t be saved."), &editor_core::edit::save_problem(&e), "OK", "Cancel", |_| {});
                         if matches!(then, Then::Quit) {
                             mac::reply_quit(false);
@@ -338,6 +352,15 @@ fn handle(r: Req, tx: &Tx, engine: &Arc<Mutex<Option<togeda_engine::Engine>>>, c
             }
         },
     }
+}
+
+/// Where an open project's edits were kept while its file was held (a recovery copy written by the failed save).
+fn docs_recovered(cx: &mut App) -> Option<PathBuf> {
+    let docs = cx.try_global::<OpenProject>().map(|o| o.all.clone()).unwrap_or_default();
+    docs.into_iter().find_map(|d| d.update(cx, |d, _| {
+        if d.edit.held().is_none() || !d.edit.dirty { return None; }
+        d.edit.save_recovery().ok()
+    }))
 }
 
 fn project_name(cx: &App) -> String {
@@ -357,10 +380,13 @@ fn is_open(path: &Path, cx: &App) -> bool {
 
 /// Before the project closes: Apple's save question when it has unsaved changes, then `then`.
 fn close_then(then: Then, tx: &Tx, engine: &Arc<Mutex<Option<togeda_engine::Engine>>>, cx: &mut App) {
-    // An edit's save may still be on its way to the disk (it is written off the window's thread): write it now.
-    // If that fails the project stays unsaved and the question below comes.
+    // What plug-in windows and controllers hold since their last read goes into the projects first.
+    super::tabs::keep_before_close(cx);
+    // An edit's save may still be on its way to the disk (it is written off the window's thread): write it now,
+    // never waiting for the agents' lock on this thread. If that fails (or an agent holds the file) the project
+    // stays unsaved and the question below comes.
     for d in cx.try_global::<OpenProject>().map(|o| o.all.clone()).unwrap_or_default() {
-        d.update(cx, |d, _| { if d.edit.behind && d.edit.flush().is_err() { d.edit.dirty = true; } });
+        d.update(cx, |d, _| { if (d.edit.behind || d.edit.dirty) && !matches!(d.edit.try_flush(), Ok(true)) { d.edit.dirty = true; } });
     }
     let dirty = cx.try_global::<OpenProject>().is_some_and(|o| o.all.iter().any(|d| d.read(cx).edit.dirty));
     if !dirty {

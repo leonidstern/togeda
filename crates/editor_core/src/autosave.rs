@@ -94,6 +94,8 @@ pub fn prune_backups(dir: &Path, keep: usize) {
     let Ok(rd) = std::fs::read_dir(dir) else { return };
     let mut all: Vec<(std::time::SystemTime, PathBuf)> = rd.filter_map(|e| e.ok())
         .filter(|e| e.path().extension().is_some_and(|x| x == "togeda"))
+        // A recovery copy (edits made while the file was held) is the person's to keep: never pruned.
+        .filter(|e| !e.file_name().to_string_lossy().ends_with(" (recovered).togeda"))
         .filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path()))).collect();
     all.sort_by(|a, b| b.cmp(a));
     for (_, p) in all.into_iter().skip(keep) { let _ = std::fs::remove_file(p); }

@@ -118,8 +118,11 @@ async fn answer_inbox(cx: &mut AsyncApp, hooks: &Hooks, doc: &WeakEntity<Doc>, f
     for it in wi::inbox(&dir) {
         let answer = match it.kind {
             // A read: the file must hold what the window has, unsaved edits included.
-            Kind::Flush => match doc.update(cx, |d, _| d.edit.flush()) {
-                Ok(Ok(())) => "ok".into(),
+            // Never waits for the lock on this thread: while it is held, the ask waits for the next look (a quarter
+            // second later; the asking run takes its ask back after 3 s).
+            Kind::Flush => match doc.update(cx, |d, _| d.edit.try_flush()) {
+                Ok(Ok(true)) => "ok".into(),
+                Ok(Ok(false)) => continue,
                 Ok(Err(e)) => format!("the window couldn't write the project: {e}"),
                 Err(_) => return,
             },

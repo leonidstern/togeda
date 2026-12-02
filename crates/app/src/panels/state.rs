@@ -132,7 +132,7 @@ impl Doc {
         // What the old window kept for this project in it (MIDI mappings, Ask Agent sessions) comes over once.
         let threads: Vec<String> = edit.ed.threads().into_iter().map(|t| t.id).collect();
         editor_core::migrate::run_after_open(&edit.path, &edit.ed.doc, &threads);
-        let hidden = editor_core::track_layout::hidden_of(&edit.path);
+        let hidden = editor_core::track_layout::hidden_of(edit.project_id(), &edit.path);
         Doc { edit, song, reads, review_data: vec![], pick_spot: false, user, selected_track: None, selected_clips: Default::default(), track_sel: vec![], hidden, remote_edits: 0, kept_edits: BTreeSet::new(), hear_before: None, preview: None, proc_preview: None, last_step: None, range: None, insert: None, draft: None, plan_asks: vec![], agent: Default::default(), peers, online: Default::default(), read_only: false }
     }
     /// Opens a project folder or a .togeda.
