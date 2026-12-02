@@ -371,6 +371,13 @@ impl DevicePanel {
         self.knob = Some(self.drag_of(track, s, k, y));
         cx.notify();
     }
+    /// A key or VoiceOver's up and down on a focused knob: one step of the value, written like a finished drag (one Undo step).
+    pub(super) fn knob_key(&mut self, track: &str, s: &FxSlot, k: &KnobView, n: crate::kit::access::Nudge, fine: bool, cx: &mut Context<Self>) {
+        if self.knob.is_some() || crate::midimap_link::on() { return; }
+        self.knob = Some(self.drag_of(track, s, k, 0.0));
+        self.knob_to(knob::key_step(k.v, n, fine, k.steps), cx);
+        self.knob_end(cx);
+    }
     fn drag_of(&self, track: &str, s: &FxSlot, k: &KnobView, y: f32) -> KnobDrag {
         KnobDrag { track: track.into(), key: s.key.clone(), plugin: shown_name(s), name: k.name.clone(), id: k.id.clone(), i: k.i, steps: k.steps, v0: k.v, y0: y, v: k.v, rec: false }
     }

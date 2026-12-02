@@ -22,6 +22,7 @@
 //!   editor decides when to call `RelayClient::spawn`.
 //! * Sign-in: tokens come from a [`TokenSource`].
 
+pub mod account;
 pub mod api;
 pub mod auth;
 pub mod edge;

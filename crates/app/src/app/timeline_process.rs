@@ -162,8 +162,7 @@ impl Timeline {
         if let Some(p) = self.process.as_mut() { p.preview = Some((s, e)); p.error = None; }
         self.process_sync_preview(cx);
         let _ = live.set_loop(crate::looping::Loop { on: true, s, e });
-        let sig = *self.shared.sig.lock().unwrap();
-        if live.play_from(s, sig).is_err() { self.process_fail("Preview didn't start.", cx); self.process_preview_off(cx); }
+        if live.play_from(s).is_err() { self.process_fail("Preview didn't start.", cx); self.process_preview_off(cx); }
         cx.notify();
     }
     /// Preview ends (its toggle, Play, Space, Stop, Render or the panel closing): the loop is the person's again.
@@ -321,7 +320,9 @@ impl Timeline {
         say(format!("Rendering {what}…"));
         let (peaks, song_rate) = (self.data.peaks.clone(), if song.rate > 0.0 { song.rate } else { 48000.0 });
         cx.notify();
+        let running = self.shared.job("Render with Plug-in");
         cx.spawn(async move |this, cx| {
+            let _running = running;
             let s = Self::tweaked(&live, s, window).await;
             let print = match live.load_print_plugin(&s.plug.name, &s.plug.id, s.state.clone(), s.params.clone()) {
                 Ok(id) => id,

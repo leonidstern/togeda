@@ -1,6 +1,6 @@
 //! `Engine.fill` (web/src/arrange/engine.ts) in Rust: the snapshot of the project as the engine hears it, the
 //! clips, warped ones as their renders (warp.rs), takes playing through their comp (`SnapshotInput::comps`). Launched
-//! warped Session clips are a known gap (listed in `Built::gaps`). Where a line says "as the TypeScript", the order of operations is kept so the floats match.
+//! launched warped Session clips play their renders too. Where a line says "as the TypeScript", the order of operations is kept so the floats match.
 
 use crate::input::*;
 use crate::tempo::{js_round, PPQ};
@@ -149,7 +149,14 @@ pub fn build(inp: &SnapshotInput) -> Built {
                 sw.note(ti, f0, f1 - f0, 440.0 * 2f64.powf((n.p - 69.0) / 12.0) / rate, 0.3 * (v / 127.0), n.p as i64, v as i64, inst);
             }
         }
-        if inst { for x in &c.cc { sw.ctrl(ti, ticks_to_frames(c.span.s + x.t - o), x.st, x.d1, x.d2); } }
+        if inst {
+            let own;
+            let evs: &[crate::input::CcIn] = match &c.cc_lanes {
+                Some(l) => { own = crate::cc::cc_events(l, c.ml, a, b, 0.002 * rate / fpt); &own }
+                None => &c.cc,
+            };
+            for x in evs { sw.ctrl(ti, ticks_to_frames(c.span.s + x.t - o), x.st, x.d1, x.d2); }
+        }
     };
     // What plays: every clip not on a take lane over its whole length, then each track's comp (engine.ts: the
     // track's takes play through `Model.compPieces`), each as (track, clip, from tick, to tick).
@@ -297,18 +304,30 @@ pub fn build(inp: &SnapshotInput) -> Built {
                 let at = ClipIn {
                     id: String::new(), span: Span { t: p.track.clone(), s, o: p.src_tick * fpt, n: (e - s) * fpt },
                     lane: None, mute: false, midi: true, warp: None, wb: None, wm: vec![], frame: None, blob: None, ch: None, gain_db: 0.0,
-                    fades: None, ct: 0.0, gp: vec![], xf: None, xs: None, length_ticks: None, notes: p.notes.clone(), cc: vec![],
+                    fades: None, ct: 0.0, gp: vec![], xf: None, xs: None, length_ticks: None, notes: p.notes.clone(), cc: vec![], cc_lanes: None, ml: None,
                 };
                 midi_notes(&mut sw, ti as i32, &at, s, e);
             }
             continue;
         }
-        if p.warped { gaps.push(format!("launched clip on {}: warped audio (not ported)", p.track)); continue; }
-        let key = p.blob.as_deref();
-        let ro = js_round(p.offset);
+        // A warped piece plays its render (engine.ts: `warps.play` at the tempo where the piece starts), else its source.
+        let blob_frames = p.blob.as_deref().and_then(|b| inp.files.get(b)).copied().filter(|f| *f > 0.0);
+        let job = if p.warped && blob_frames.is_some() {
+            let at = ClipIn {
+                id: String::new(), span: Span { t: p.track.clone(), s: map.tick_at(p.start), o: p.offset, n: p.length },
+                lane: None, mute: false, midi: false, warp: p.warp.clone(), wb: p.wb, wm: p.wm.clone(), frame: None, blob: p.blob.clone(),
+                ch: p.ch, gain_db: p.gain_db, fades: None, ct: 0.0, gp: vec![], xf: None, xs: None, length_ticks: None, notes: vec![], cc: vec![], cc_lanes: None, ml: None,
+            };
+            Job::of(&at, &map, crate::warp::Tempo::Bpm(map.bpm_at(at.span.s)), rate).map(|j| {
+                if !jobs_made.iter().any(|(x, _)| x.key == j.key) { jobs_made.push((j.clone(), blob_frames.unwrap())); }
+                j
+            })
+        } else { None };
+        let key = match &job { Some(j) => Some(j.key.as_str()), None => p.blob.as_deref() };
+        let ro = js_round(match &job { Some(j) => j.at(&map, rate, p.offset), None => p.offset });
         let frames = key.and_then(|k| inp.files.get(k)).copied().unwrap_or(f64::INFINITY);
         let d = (if ro > 0.0 { DEFAULT_FADE_FRAMES } else { 0.0 }, if ro + p.length < frames { DEFAULT_FADE_FRAMES } else { 0.0 });
-        let source = src.source(key);
+        let source = if job.is_some() { src.render(key.unwrap()) } else { src.source(key) };
         sw.clip(ti as i32, p.start, p.length, source, ro, p.ch.unwrap_or(-1), db_to_gain(p.gain_db), d.0 as i32, d.1 as i32, 0.0, 0.0, p.order, -1, 0, -1, 0.0);
     }
     if let Some(k) = inp.main_link { sw.master_link(k); }

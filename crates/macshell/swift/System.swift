@@ -50,3 +50,17 @@ public func togeda_shell_set_open_at_login(_ on: Int32) -> Int32 {
         return 0
     }
 }
+
+/// The Mac says memory is short: `fn(ctx, 1)` when critical, `fn(ctx, 0)` on a warning (on the main queue). Togeda
+/// puts tabs behind to sleep (the old app's memory-pressure source).
+private var memorySource: DispatchSourceMemoryPressure?
+
+@_cdecl("togeda_shell_on_memory_pressure")
+public func togeda_shell_on_memory_pressure(_ ctx: TGCtx, _ fn: TGBool?) {
+    guard let fn = fn else { return }
+    memorySource?.cancel()
+    let src = DispatchSource.makeMemoryPressureSource(eventMask: [.warning, .critical], queue: .main)
+    src.setEventHandler { fn(ctx, src.data.contains(.critical) ? 1 : 0) }
+    src.resume()
+    memorySource = src
+}

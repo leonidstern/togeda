@@ -40,7 +40,7 @@ macro_rules! same {
     )* };
 }
 same!(audio_fades_gain = "audio-fades-gain", sends_returns = "sends-returns", midi_notes = "midi-notes",
-    tempo_map = "tempo-map", automation = "automation", groups_vca_solo = "groups-vca-solo", takes_comp = "takes-comp");
+    tempo_map = "tempo-map", main_minus_6 = "main-minus-6", automation = "automation", groups_vca_solo = "groups-vca-solo", takes_comp = "takes-comp");
 
 /// Warped clips: the bytes match (warp.rs places each render as the page does), and the renders the snapshot
 /// names have the page's keys and recipes (`<name>.renders.json`, from `Warps.renderSpec`).

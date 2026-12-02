@@ -216,10 +216,12 @@ impl Shell {
         // An online project's window joins its rooms once the app is connected (and again after Put Online).
         if let Some(d) = &doc {
             let (tl, sh) = (timeline.clone(), timeline.read(cx).shared.clone());
-            let (mine, crowd) = (tl.downgrade(), tl.downgrade());
+            let (mine, crowd, front) = (tl.downgrade(), tl.downgrade(), tl.downgrade());
             let presence = crate::collab::Presence {
                 mine: Box::new(move |cx| mine.read_with(cx, |t, cx| t.mine(cx)).ok()),
                 crowd: Box::new(move |cx, people| { crowd.update(cx, |t, cx| t.set_people(people, cx)).ok(); }),
+                // In front: the app is the active one and this tab is linked to the engine (only the front tab is).
+                visible: Box::new(move |cx| cx.active_window().is_some() && front.read_with(cx, |t, _| t.live().is_some()).unwrap_or(false)),
             };
             crate::collab::follow(d, move |cx| tl.read(cx).live(), cx, move |_, line| *sh.status.lock().unwrap() = line, presence);
             // Reviewers' comments, versions' mixes and Download Originals (online.rs).
@@ -300,7 +302,10 @@ impl Shell {
             let song = doc.as_ref()?.read(cx).song.clone();
             { let l = tl3.read(cx).live()?; editor_core::missing::of_live(&song, &l) }
         });
-        let menu = cx.new(|cx| crate::panels::audio::AudioMenu::new(live, cx).with_heavy(heavy).with_missing(missing));
+        let (sh1, sh2) = (self.timeline.read(cx).shared.clone(), self.timeline.read(cx).shared.clone());
+        let why: crate::panels::audio::WhyOf = Rc::new(move |_: &App| sh1.why.lock().unwrap().clone());
+        let retry: crate::panels::audio::RetryFn = Rc::new(move |_: &App| sh2.retry.notify_one());
+        let menu = cx.new(|cx| crate::panels::audio::AudioMenu::new(live, cx).with_heavy(heavy).with_missing(missing).with_start(why, retry));
         cx.subscribe_in(&menu, window, |this, _, ev: &crate::panels::audio::AudioEvent, window, cx| match ev {
             crate::panels::audio::AudioEvent::Close => this.toggle_audio(window, cx),
             crate::panels::audio::AudioEvent::Track(id) => {
@@ -402,7 +407,7 @@ impl Shell {
     /// File › Project Settings…
     fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(doc) = self.doc.clone() else { return };
-        let v = cx.new(|cx| crate::panels::settings::SettingsSheet::new(doc, true, cx));
+        let v = cx.new(|cx| crate::panels::settings::SettingsSheet::new(doc.clone(), !doc.read(cx).read_only, cx));
         cx.subscribe_in(&v, window, |this, _, _: &crate::panels::settings::SettingsEvent, window, cx| this.close_sheet(window, cx)).detach();
         self.set_sheet(v.into(), cx);
         cx.notify();
@@ -465,7 +470,10 @@ impl Shell {
         if self.sheet.clone().is_some_and(|s| s.downcast::<ShortcutsSheet>().is_ok()) { return self.close_sheet(window, cx); }
         if self.export_cancel.is_some() { return; } // an export's status keeps the sheet
         let v = cx.new(ShortcutsSheet::new);
-        cx.subscribe_in(&v, window, |this, _, _: &ShortcutsEvent, window, cx| this.close_sheet(window, cx)).detach();
+        cx.subscribe_in(&v, window, |this, _, ev: &ShortcutsEvent, window, cx| match ev {
+            ShortcutsEvent::Close => this.close_sheet(window, cx),
+            ShortcutsEvent::Keys(k) => this.timeline.read(cx).keep_keys_with_account(*k),
+        }).detach();
         let f = v.read(cx).focus_handle().clone();
         window.focus(&f, cx);
         self.set_sheet(v.into(), cx);

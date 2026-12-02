@@ -112,6 +112,7 @@ impl Timeline {
     pub(crate) fn status(&self, s: impl Into<String>) { *self.shared.status.lock().unwrap() = s.into(); }
     pub(crate) fn write<R>(&self, name: &str, cx: &mut Context<Self>, f: impl FnOnce(&mut project::edit::Editor) -> R) -> Option<R> {
         let doc: Entity<Doc> = self.doc.clone()?;
+        if doc.read(cx).read_only { self.status(crate::panels::state::VIEW_ONLY); return None; }
         Some(doc.update(cx, |d, cx| d.write(name, cx, f)))
     }
 

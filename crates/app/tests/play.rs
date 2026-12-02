@@ -78,7 +78,7 @@ async fn plays_a_project_folder_through_the_app() {
     assert!(live.snapshot_bytes > 200);
 
     // Play from the start: the position advances about as fast as the clock, the Chords track and the riff sound.
-    live.play_from(0.0, op.song.sig).unwrap();
+    live.play_from(0.0).unwrap();
     tokio::time::sleep(Duration::from_millis(1300)).await;
     let (t, m) = (live.transport(), live.meters.lock().unwrap().clone());
     assert!(t.playing, "the app says it plays");
@@ -93,7 +93,7 @@ async fn plays_a_project_folder_through_the_app() {
     assert!(live.errors.lock().unwrap().is_empty(), "{:?}", live.errors.lock().unwrap());
 
     // A Play from beat 8 (the Pad starts there, the fader at -6 dB) starts there.
-    live.play_from(8.0, op.song.sig).unwrap();
+    live.play_from(8.0).unwrap();
     tokio::time::sleep(Duration::from_millis(700)).await;
     let (t, m) = (live.transport(), live.meters.lock().unwrap().clone());
     let beats = live.beat_of_frame(t.pos);
@@ -118,12 +118,12 @@ async fn an_edit_reaches_the_playing_app() {
 
     // Delete the Bass clips while the Bass track would sound at beat 8: it goes quiet, the Pad still sounds.
     let bass: Vec<String> = doc.song().clips.iter().filter(|c| c.name.starts_with("Bass")).map(|c| c.id.clone()).collect();
-    live.play_from(8.0, op.song.sig).unwrap();
+    live.play_from(8.0).unwrap();
     tokio::time::sleep(Duration::from_millis(700)).await;
     assert!(live.meters.lock().unwrap()[2] > 0.05, "Bass sounds before the edit");
     doc.delete(&bass);
     live.resend(&doc.song(), &doc.timeline()).unwrap();
-    live.play_from(8.0, op.song.sig).unwrap();
+    live.play_from(8.0).unwrap();
     tokio::time::sleep(Duration::from_millis(700)).await;
     let m = live.meters.lock().unwrap().clone();
     assert!(m[2] < 0.01, "Bass is gone after the edit: {m:?}");
@@ -154,7 +154,7 @@ async fn records_a_take_from_a_track_into_a_take_lane() {
     let src = gpui_timeline::record::source(&song, &vox).unwrap();
     let index = session::snapshot_track_ids(&song, &doc.timeline()).iter().position(|t| *t == chords).map(|i| i as i32);
     live.clone().record_start(src.clone(), index).await.expect("the app starts the take");
-    live.play_from(0.0, op.song.sig).unwrap();
+    live.play_from(0.0).unwrap();
     tokio::time::sleep(Duration::from_millis(1500)).await;
     live.stop().unwrap();
     let got = live.clone().record_stop("Vox take 1".into(), false, f.folder.clone()).await.expect("the take comes back");
@@ -218,7 +218,7 @@ async fn a_take_over_loop_playback_makes_a_lane_per_pass() {
     let lp = gpui_timeline::looping::Loop { on: true, s: 0.0, e: 2.0 };
     live.set_loop(lp).unwrap();
     live.clone().record_start(src.clone(), index).await.expect("the app starts the take");
-    live.play_from(0.0, op.song.sig).unwrap();
+    live.play_from(0.0).unwrap();
     tokio::time::sleep(Duration::from_millis(2600)).await;
     live.stop().unwrap();
     let got = live.clone().record_stop("Vox take 1".into(), false, f.folder.clone()).await.expect("the take comes back");

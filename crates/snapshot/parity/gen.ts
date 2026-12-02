@@ -115,6 +115,7 @@ const scenarios: Scenario[] = [
     // Audio clips: fades (equal power, bent, none), clip gain, a gain line shared by two clips of one file, a crossfade
     // between two cuts of one recording, an offset into the file, a clip past the file's end.
     name: "audio-fades-gain",
+    doc: true,
     build: (m) => {
       const t = m.tracks()[0].id, b = m.addTrack("Bass"), c = m.addTrack("Keys");
       m.addFile("aaa", "drums.wav", sec(10)); m.addFile("bbb", "bass.wav", sec(12)); m.addFile("ccc", "keys.wav", sec(8));
@@ -139,6 +140,7 @@ const scenarios: Scenario[] = [
   {
     // Sends, returns, Audio To, Main's volume.
     name: "sends-returns",
+    doc: true,
     build: (m) => {
       const a = m.tracks()[0].id, b = m.addTrack("B"), c = m.addTrack("C");
       const r1 = m.addReturn("Reverb")!, r2 = m.addReturn("Delay")!;
@@ -155,6 +157,7 @@ const scenarios: Scenario[] = [
   {
     // MIDI: test-tone notes, chance and velocity range rolls, an offset into the clip, a loop.
     name: "midi-notes",
+    doc: true,
     build: (m) => {
       const t = m.addMidiTrack("Lead");
       const id = m.addMidiClip({ track: t, tick: T(4), ticks: T(8), name: "riff", notes: [
@@ -169,6 +172,7 @@ const scenarios: Scenario[] = [
   {
     // Tempo map: a step, a ramp and a later step; clips, notes and automation placed across them.
     name: "tempo-map",
+    doc: true,
     build: (m) => {
       const a = m.tracks()[0].id, t = m.addMidiTrack("Notes");
       m.addFile("aaa", "a.wav", sec(30));
@@ -185,6 +189,7 @@ const scenarios: Scenario[] = [
   {
     // Automation: volume and pan lanes on a track, a return and Main; a VCA's lane.
     name: "automation",
+    doc: true,
     build: (m) => {
       const a = m.tracks()[0].id, b = m.addTrack("B"), r = m.addReturn("R")!;
       const v = m.addVca([a], "VCA")!;
@@ -203,6 +208,7 @@ const scenarios: Scenario[] = [
   {
     // Groups, VCA, mute/solo, Solo Safe, an inactive track.
     name: "groups-vca-solo",
+    doc: true,
     build: (m) => {
       const a = m.tracks()[0].id, b = m.addTrack("B"), c = m.addTrack("C"), d = m.addTrack("D"), e = m.addTrack("E");
       const r = m.addReturn("R")!, r2 = m.addReturn("R2")!;
@@ -214,6 +220,22 @@ const scenarios: Scenario[] = [
       m.addFile("aaa", "a.wav", sec(4));
       for (const t of [a, b, c, d, e]) m.addClip({ track: t, tick: 0, blob: "aaa", frames: sec(4), name: "x" });
       return { files: { aaa: sec(4) }, solo: [a, r] };
+    },
+  },
+  {
+    // An export-style project: Main at -6 dB with a lane on it, a track routed to a return, clips with gain and fades.
+    name: "main-minus-6",
+    doc: true,
+    build: (m) => {
+      const a = m.tracks()[0].id, b = m.addTrack("B"), r = m.addReturn("R")!;
+      m.addFile("aaa", "a.wav", sec(6)); m.addFile("bbb", "b.wav", sec(3));
+      const c1 = m.addClip({ track: a, tick: 0, blob: "aaa", frames: sec(6), name: "a" });
+      m.setClip(c1, { gainDb: -3, fades: [1200, 2400, "eqp", "lin"] });
+      m.addClip({ track: b, tick: T(2), blob: "bbb", frames: sec(3), name: "b" });
+      m.setSend(b, r, -9, true); m.setTrack(b, { volumeDb: -2 });
+      m.setMasterVolume(-6);
+      m.editAuto(m.masterId()!, "vol", { put: [{ tick: 0, v: -6 }, { tick: T(8), v: -9 }] });
+      return { files: { aaa: sec(6), bbb: sec(3) } };
     },
   },
   {
@@ -248,6 +270,7 @@ const scenarios: Scenario[] = [
     // at the song's tempo (its source as it is), fades and a gain line measured in the render, a comp piece of a
     // warped take, and one under a ramp (a render through the tempo map).
     name: "warp",
+    doc: true,
     build: (m) => {
       const a = m.tracks()[0].id, b = m.addTrack("B"), c = m.addTrack("C");
       m.addFile("aaa", "loop.wav", sec(4)); m.addFile("bbb", "song.wav", sec(30)); m.addFile("ccc", "plain.wav", sec(4));

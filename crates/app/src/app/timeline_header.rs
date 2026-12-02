@@ -7,6 +7,7 @@ use crate::header::{self, Head, Hit};
 use crate::mixer;
 use crate::kit::field::{FieldEvent, TextField};
 use crate::kit::menu::MenuItem;
+use crate::kit::access::{self, Kind, Nudge, Spot};
 use gpui::{prelude::*, px, App, Context, Entity, WeakEntity, Window};
 use project::edit::Editor;
 
@@ -15,6 +16,34 @@ pub struct HeadNaming { pub track: String, pub x: f32, pub field: Entity<TextFie
 
 /// A volume or pan box being typed in place (web ScrubField): Return keeps a value it understands, Esc leaves it.
 pub struct BoxTyping { pub track: String, pub pan: bool, pub field: Entity<TextField> }
+
+/// What an accessible header control does (the same handlers a click on the painted one runs).
+#[derive(Clone, Debug, PartialEq)]
+pub enum Act { Select(String), Mute(String), Solo(String), Arm(String), Box { id: String, pan: bool } }
+
+/// The accessible controls of one header whose top is `top` (canvas y) and height `h`: the name, Mute (the number),
+/// Solo, Record Enable, and the volume and pan boxes where the header is tall enough to show them. Main has only its
+/// volume. Ids are `header-<part>-<track id>`; the rectangles are the ones the painter draws and the hit test reads.
+pub fn head_spots(id: &str, name: &str, head: &Head, vol: f64, pan: f64, top: f32, h: f32) -> Vec<(Spot, Act)> {
+    let r = |p: (f32, f32, f32, f32)| (p.0, top + p.1, p.2, p.3);
+    let main = id == mixer::MAIN_ID;
+    let mut v = vec![];
+    if main {
+        v.push((Spot::new("header-name-main", "Main", Kind::Button, (header::BODY_X, top + header::NAME_DY.0, header::BODY_R - header::BODY_X, header::NAME_DY.1)), Act::Select(id.into())));
+    } else {
+        v.push((Spot::new(format!("header-name-{id}"), name, Kind::Button, (header::BODY_X, top + header::NAME_DY.0, header::BODY_R - header::BODY_X - if head.can_arm { 28.0 } else { 0.0 }, header::NAME_DY.1)), Act::Select(id.into())));
+        v.push((Spot::new(format!("header-mute-{id}"), format!("Mute {name}"), Kind::Toggle(head.mute), r(header::MUTE)), Act::Mute(id.into())));
+        v.push((Spot::new(format!("header-solo-{id}"), format!("Solo {name}"), Kind::Toggle(head.solo), r(header::SOLO)), Act::Solo(id.into())));
+        if head.can_arm { v.push((Spot::new(format!("header-arm-{id}"), format!("Record Enable {name}"), Kind::Toggle(head.armed), r(header::ARM)), Act::Arm(id.into()))); }
+    }
+    if h >= header::BOXES_MIN_H {
+        let who = if main { "Main".to_string() } else { name.to_string() };
+        let slider = |text: String, now: f64, min: f64, max: f64| Kind::Slider { text, now, min, max };
+        v.push((Spot::new(format!("header-volume-{id}"), format!("{who} volume"), slider(access::vol_words(vol), vol, mixer::values::VOL_MIN, mixer::values::VOL_MAX), r(header::VOL)), Act::Box { id: id.into(), pan: false }));
+        if !main && !head.vca { v.push((Spot::new(format!("header-pan-{id}"), format!("{who} pan"), slider(access::pan_words(pan), pan, -1.0, 1.0), r(header::PAN)), Act::Box { id: id.into(), pan: true })); }
+    }
+    v
+}
 
 /// A menu item's action; the menu closes after it.
 fn act(me: &WeakEntity<Timeline>, f: impl Fn(&mut Timeline, &mut Context<Timeline>) + 'static) -> impl Fn(&mut Window, &mut App) + 'static {
@@ -73,6 +102,52 @@ impl Timeline {
     /// A write whose protected-track refusal is said in the info bar, as the web's toast.
     pub(super) fn write_say(&mut self, name: &str, cx: &mut Context<Self>, f: impl FnOnce(&mut Editor)) {
         if let Some(Some(r)) = self.write(name, cx, |e| { f(e); e.refused.take() }) { self.status(header::refused_said(&r.track, &r.by)); }
+    }
+
+    /// The accessible controls over the visible headers and Main's (see `head_spots`), invisible, in the canvas's place.
+    pub(super) fn head_a11y_elements(&self, cx: &mut Context<Self>) -> Vec<gpui::AnyElement> {
+        let Some(doc) = self.doc.clone() else { return vec![] };
+        let song = doc.read(cx).song.clone();
+        let (top0, bottom) = (self.view.top(), self.area.get().3);
+        let mut spots = vec![];
+        for (i, t) in self.data.project.tracks.iter().enumerate() {
+            let (top, h) = (self.row_top(i), self.data.rows.track_h_of(i));
+            if top + h < top0 || top > bottom { continue; }
+            let m = self.mix.read(cx);
+            spots.extend(head_spots(&t.id, &t.name, &self.head_of(&t.id, cx), m.volume(&song, &t.id), m.pan(&song, &t.id), top, h));
+        }
+        if self.avail_h() > 0.0 {
+            let (top, h) = (self.main_top() + top0, self.data.rows.main_h());
+            spots.extend(head_spots(mixer::MAIN_ID, "Main", &Head::default(), self.mix.read(cx).volume(&song, mixer::MAIN_ID), 0.0, top, h));
+        }
+        spots.into_iter().map(|(s, act)| {
+            let el = s.element();
+            let me = cx.entity().downgrade();
+            let el = match act {
+                Act::Select(id) => access::on_click(el, move |_, cx| { me.update(cx, |t, cx| if let Some(d) = t.doc.clone() { d.update(cx, |d, cx| d.select_track(Some(id.clone()), cx)) }).ok(); }),
+                Act::Mute(id) => access::on_click(el, move |_, cx| { me.update(cx, |t, cx| { t.mute_track(&id, false, cx); cx.notify(); }).ok(); }),
+                Act::Solo(id) => access::on_click(el, move |_, cx| { me.update(cx, |t, cx| { t.solo_track(&id, false, false, cx); cx.notify(); }).ok(); }),
+                Act::Arm(id) => access::on_click(el, move |_, cx| { me.update(cx, |t, cx| { t.arm_track(&id, cx); cx.notify(); }).ok(); }),
+                Act::Box { id, pan } => {
+                    let (m2, id2) = (me.clone(), id.clone());
+                    access::on_step(el, move |n, _, cx| { m2.update(cx, |t, cx| t.box_step(&id2, pan, n, false, cx)).ok(); })
+                        .on_key_down(move |ev, _, cx| {
+                            if let Some((n, fine)) = access::nudge(ev) { cx.stop_propagation(); me.update(cx, |t, cx| t.box_step(&id, pan, n, fine, cx)).ok(); }
+                        })
+                }
+            };
+            el.into_any_element()
+        }).collect()
+    }
+    /// A key or VoiceOver's up and down on a volume or pan box: a step (Shift finer), Home back to 0 dB or center.
+    pub(super) fn box_step(&mut self, id: &str, pan: bool, n: Nudge, fine: bool, cx: &mut Context<Self>) {
+        let Some(doc) = self.doc.clone() else { return };
+        let song = doc.read(cx).song.clone();
+        let m = self.mix.read(cx);
+        let v0 = if pan { m.pan(&song, id) } else { m.volume(&song, id) };
+        let v = match n { Nudge::Up => mixer::values::notch(pan, v0, true, fine), Nudge::Down => mixer::values::notch(pan, v0, false, fine), Nudge::Home => 0.0, Nudge::End => return };
+        if pan { mixer::write_pan(&doc, id, v, cx) } else { mixer::write_volume(&doc, id, v, cx) }
+        cx.notify();
     }
 
     /// A press on a header's name (double-click renames) or Record Enable button. True when it was one of them.

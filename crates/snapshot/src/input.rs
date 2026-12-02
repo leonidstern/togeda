@@ -85,6 +85,10 @@ pub struct ClipIn {
     #[serde(default)] pub notes: Vec<NoteIn>,
     /// MIDI clips: `ccEvents` over the whole range (t relative to the clip's source start).
     #[serde(default)] pub cc: Vec<CcIn>,
+    /// MIDI clips: the raw controller lanes (`cc:<lane>` points in source ticks) and the loop `ml`; the writer
+    /// reads `ccEvents` over each piece's own window from them (engine.ts midiNotes). `cc` stands in when absent.
+    #[serde(default)] pub cc_lanes: Option<std::collections::BTreeMap<String, Vec<(f64, f64)>>>,
+    #[serde(default)] pub ml: Option<(f64, f64)>,
 }
 
 #[derive(Debug, Clone, Deserialize)]

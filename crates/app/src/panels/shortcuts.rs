@@ -1,13 +1,14 @@
 //! Help › Keyboard Shortcuts (Cmd+/; web arrange/ui/Shortcuts.tsx, PUX-167): every command with its keys, from the
-//! same table the keyboard and the menu bar use (commands.rs), in a key set the person picks to look at, then the
-//! mouse gestures. Menus are the groups (File, Edit, Clip, Track, View, Transport, Audio); a command with no key in
-//! the set isn't listed. The keys the keyboard follows are the saved key set's.
+//! same table the keyboard and the menu bar use (commands.rs), in the key set the person picks, then the
+//! mouse gestures. Picking a set puts the keyboard and the menus on it at once and remembers it. Menus are the groups (File, Edit, Clip, Track, View, Transport, Audio); a command with no key in
+//! the set isn't listed. 
 use crate::commands::{shortcut_sections, KeySet};
 use crate::kit::{sheet, theme, Push, Seg, Tone};
 use gpui::{App, Context, EventEmitter, FocusHandle, KeyDownEvent, SharedString, Window, div, prelude::*, px};
 
 #[derive(Clone, Debug, PartialEq)]
-pub enum ShortcutsEvent { Close }
+pub enum ShortcutsEvent { Close, /// The key set was changed (it is already in use and saved): the window may keep it with the account.
+    Keys(KeySet) }
 
 pub struct ShortcutsSheet {
     set: KeySet,
@@ -28,7 +29,8 @@ impl Render for ShortcutsSheet {
         for k in KeySet::ALL { sets = sets.item(k.code(), k.name()); }
         let sets = sets.on_change(move |v: &SharedString, _, cx: &mut App| {
             let k = KeySet::from_code(v);
-            view.update(cx, |m, cx| { m.set = k; cx.notify(); }).ok();
+            crate::commands::use_keys(k, cx);
+            view.update(cx, |m, cx| { m.set = k; cx.emit(ShortcutsEvent::Keys(k)); cx.notify(); }).ok();
         });
         let row = |name: &str, keys: String| div().flex().items_start().gap(theme::sp(3.))
             .child(div().flex_1().min_w_0().child(name.to_string()))
@@ -54,8 +56,7 @@ impl Render for ShortcutsSheet {
                 .child(div().flex_1().min_w_0().text_color(theme::c(theme::FG_2)).child(how.to_string()))));
         let body = div().flex().flex_col().gap(theme::sp(3.))
             .child(div().flex().items_center().gap(theme::sp(3.)).child(div().text_color(theme::c(theme::FG_2)).child("Key set")).child(sets)
-                .child(div().text_color(theme::c(theme::FG_3)).text_size(px(theme::T_XS))
-                    .child(if self.set == KeySet::saved() { "In use.".to_string() } else { format!("Your keys follow {}.", KeySet::saved().name()) })))
+                .child(div().text_color(theme::c(theme::FG_3)).text_size(px(theme::T_XS)).child(format!("Your keys follow {}.", self.set.name()))))
             .child(div().text_color(theme::c(theme::FG_2)).child(editor_core::shortcuts::set_note(self.set.code())))
             .child(div().id("shortcuts-list").max_h(theme::sp(150.)).overflow_y_scroll().flex().flex_col().gap(theme::sp(5.))
                 .child(div().flex().gap(theme::sp(8.)).children(cols.into_iter().map(|c| div().flex().flex_col().flex_1().min_w_0().gap(theme::sp(5.)).children(c))))

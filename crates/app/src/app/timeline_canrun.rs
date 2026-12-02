@@ -89,6 +89,9 @@ impl Timeline {
     /// The names of the table's commands that can't run now: the menu bar greys them.
     pub(crate) fn menu_disabled(&self, cx: &App) -> Vec<&'static str> {
         let now = self.can_now(cx);
-        crate::commands::COMMANDS.iter().map(|c| c.name).filter(|n| !editor_core::canrun::can_run(n, &now)).collect()
+        let mut off: Vec<&'static str> = crate::commands::COMMANDS.iter().map(|c| c.name).filter(|n| !editor_core::canrun::can_run(n, &now)).collect();
+        // A project opened read-only greys every edit.
+        if self.doc.as_ref().is_some_and(|d| d.read(cx).read_only) { for n in crate::commands::edit_commands() { if !off.contains(&n) { off.push(n); } } }
+        off
     }
 }

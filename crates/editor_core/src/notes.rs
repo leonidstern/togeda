@@ -19,6 +19,22 @@ pub fn splice_of(old: &str, new: &str) -> Option<(usize, usize, String)> {
 /// The text as lines: at least one, and a text ending in a newline has an empty last line.
 pub fn lines(text: &str) -> Vec<String> { text.split('\n').map(str::to_string).collect() }
 
+/// Pasted text with every kind of line break as "\n" (Windows "\r\n" and old Mac "\r" included).
+pub fn normalize_breaks(text: &str) -> String { text.replace("\r\n", "\n").replace('\r', "\n") }
+
+/// A line of the Notes with `pasted` put over the byte range `sel`: the lines that result (at least one) and the byte
+/// offset of the caret in the last of them (right after the pasted text).
+pub fn paste_lines(line: &str, sel: std::ops::Range<usize>, pasted: &str) -> (Vec<String>, usize) {
+    let sel = sel.start.min(line.len())..sel.end.min(line.len());
+    let pasted = normalize_breaks(pasted);
+    let mut out: Vec<String> = pasted.split('\n').map(str::to_string).collect();
+    out[0].insert_str(0, &line[..sel.start]);
+    let last = out.last_mut().unwrap();
+    let caret = last.len();
+    last.push_str(&line[sel.end..]);
+    (out, caret)
+}
+
 /// Writes `next` as the person's typing since the doc's text was drawn: only the part that changed, quietly
 /// (Undo skips it). Returns whether anything was written. The caller saves and tells the panels.
 pub fn write(ed: &mut Editor, next: &str) -> bool {
@@ -31,6 +47,14 @@ pub fn write(ed: &mut Editor, next: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pasted_text_keeps_its_lines() {
+        assert_eq!(paste_lines("a", 1..1, "x\r\ny\nz"), (vec!["ax".to_string(), "y".into(), "z".into()], 1));
+        assert_eq!(paste_lines("abcd", 1..3, "X\nY"), (vec!["aX".to_string(), "Yd".into()], 1));
+        assert_eq!(paste_lines("ab", 0..0, "one"), (vec!["oneab".to_string()], 3));
+        assert_eq!(normalize_breaks("a\rb\r\nc"), "a\nb\nc");
+    }
 
     #[test]
     fn splices() {

@@ -607,6 +607,12 @@ impl Api {
         Ok(r.bytes().await?.to_vec())
     }
 
+    /// Keeps a plug-in's settings for the project under their SHA-256 (editors; the same hash is always the same bytes,
+    /// so sending it again is harmless).
+    pub async fn put_fx_state(&self, project: &str, hash: &str, bytes: Vec<u8>) -> Result<()> {
+        self.call(Method::PUT, &format!("/v1/projects/{project}/fx-states/{hash}"), None, Some(bytes), Some(project), &[]).await.map(|_| ())
+    }
+
     /// Stop Sharing (owner only): the api drops the members, invites, link users and the link, turns reviewers off and
     /// trashes the project, or with `delete` has the next cleanup delete it.
     pub async fn stop_sharing(&self, id: &str, delete: bool) -> Result<()> {

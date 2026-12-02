@@ -47,9 +47,11 @@ pub fn clean_versions(v: &Value) -> Vec<LocalVersion> {
 
 pub fn read_parts(path: &Path) -> Result<Parts> {
     let mut f = File::open(path).with_context(|| format!("open {}", path.display()))?;
-    let mut head = [0u8; 4];
-    f.read_exact(&mut head)?;
-    if head != [0x50, 0x4b, 3, 4] {
+    let mut head = [0u8; 5];
+    // Like songFile.ts isZip: a zip starts PK 3 4 and has more after it; anything else (a file under 5 bytes too)
+    // is a bare song snapshot, which then fails to import with its own message.
+    let n = f.read(&mut head)?;
+    if n < 5 || head[..4] != [0x50, 0x4b, 3, 4] {
         return Ok(Parts { song: std::fs::read(path)?, ..Default::default() });
     }
     let mut z = zip::ZipArchive::new(File::open(path)?)?;
@@ -130,31 +132,75 @@ pub fn write_parts(path: &Path, parts: &Parts, at: f64) -> Result<()> {
     Ok(())
 }
 
-/// A lock file held until dropped (the file is removed then).
-pub struct FileLock(PathBuf);
+/// A lock file held until dropped. The file holds this holder's token (`<pid>:<nanos>`), and drop removes it only
+/// while it still does: a lock taken over by another holder meanwhile is theirs, never deleted by a late drop.
+#[derive(Debug)]
+pub struct FileLock { path: PathBuf, token: String }
 impl FileLock {
-    /// Takes over a lock file this process just made.
-    pub fn own(path: PathBuf) -> Self { FileLock(path) }
+    /// Takes over a lock file this process just made (its content is the token).
+    pub fn own(path: PathBuf) -> Self {
+        let token = std::fs::read_to_string(&path).unwrap_or_default();
+        FileLock { path, token }
+    }
 }
-impl Drop for FileLock { fn drop(&mut self) { let _ = std::fs::remove_file(&self.0); } }
+impl Drop for FileLock {
+    fn drop(&mut self) {
+        if std::fs::read_to_string(&self.path).is_ok_and(|t| t == self.token) { let _ = std::fs::remove_file(&self.path); }
+    }
+}
 
-/// One writer at a time: `<file>.lock`, made with O_EXCL (what `togeda` and the window share); one older than 60 s
-/// is a crashed run's and is taken over. Waits up to 30 s, then fails with `busy(file, lock)`.
-pub fn lock(file: &Path, busy: impl Fn(&Path, &Path) -> String) -> Result<FileLock> {
-    let l = PathBuf::from(format!("{}.lock", file.display()));
-    let until = Instant::now() + Duration::from_secs(30);
+/// The lock was busy (another writer holds it): the one error `lock` and `try_lock` give for it.
+#[derive(Debug)]
+pub struct LockBusy(pub String);
+impl std::fmt::Display for LockBusy { fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { f.write_str(&self.0) } }
+impl std::error::Error for LockBusy {}
+
+/// A lock whose holder is gone: its process no longer exists. A lock with no readable process id (an older
+/// version's) counts as stale after 10 minutes. A live holder's lock is never taken over, however long it is held.
+fn stale(l: &Path) -> bool {
+    let text = std::fs::read_to_string(l).unwrap_or_default();
+    match text.split(':').next().and_then(|p| p.trim().parse::<i32>().ok()) {
+        Some(pid) if pid > 0 => unsafe { libc::kill(pid, 0) != 0 && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH) },
+        _ => std::fs::metadata(l).ok().and_then(|m| m.modified().ok()).and_then(|t| t.elapsed().ok()).is_none_or(|d| d.as_secs() > 600),
+    }
+}
+
+fn lock_path(file: &Path) -> PathBuf { PathBuf::from(format!("{}.lock", file.display())) }
+
+/// One try: Ok(None) when someone else holds it.
+fn take(l: &Path) -> Result<Option<FileLock>> {
+    use std::io::Write;
     loop {
-        match std::fs::OpenOptions::new().write(true).create_new(true).open(&l) {
-            Ok(_) => return Ok(FileLock(l)),
+        match std::fs::OpenOptions::new().write(true).create_new(true).open(l) {
+            Ok(mut f) => {
+                let ns = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+                let token = format!("{}:{ns}", std::process::id());
+                if let Err(e) = f.write_all(token.as_bytes()) { let _ = std::fs::remove_file(l); return Err(e.into()); }
+                return Ok(Some(FileLock { path: l.to_path_buf(), token }));
+            }
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
-                let old = std::fs::metadata(&l).ok().and_then(|m| m.modified().ok()).and_then(|t| t.elapsed().ok()).is_some_and(|d| d.as_secs_f64() > 60.0);
-                if old { let _ = std::fs::remove_file(&l); continue; }
-                if Instant::now() > until { return Err(anyhow!(busy(file, &l))); }
-                let ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
-                std::thread::sleep(Duration::from_millis(15 + ms % 30));
+                // A dead holder's lock goes.
+                if stale(l) && std::fs::remove_file(l).is_ok() { continue; }
+                return Ok(None);
             }
             Err(e) => return Err(e.into()),
         }
+    }
+}
+
+/// One writer at a time: `<file>.lock`, made with O_EXCL (what `togeda` and the window share); one whose process
+/// is gone is a crashed run's and is taken over. Waits up to 30 s, then fails with `LockBusy(busy(file, lock))`.
+pub fn lock(file: &Path, busy: impl Fn(&Path, &Path) -> String) -> Result<FileLock> { lock_for(file, busy, Duration::from_secs(30)) }
+
+/// The same, waiting at most `wait` (zero: one try, never sleeps: for a thread that must not block).
+pub fn lock_for(file: &Path, busy: impl Fn(&Path, &Path) -> String, wait: Duration) -> Result<FileLock> {
+    let l = lock_path(file);
+    let until = Instant::now() + wait;
+    loop {
+        if let Some(k) = take(&l)? { return Ok(k); }
+        if Instant::now() >= until { return Err(anyhow::Error::new(LockBusy(busy(file, &l)))); }
+        let ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
+        std::thread::sleep(Duration::from_millis(15 + ms % 30));
     }
 }
 
@@ -172,6 +218,416 @@ mod tests {
         assert!(l.exists());
         drop(held);
         assert!(!l.exists());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    use std::io::Write;
+
+    fn dir(tag: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("togeda-file-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    const PROJECT: &str = "0e9b6c62-1111-4222-8333-444455556666";
+
+    /// A small Loro snapshot with `bpm` in meta.
+    fn snapshot(bpm: f64) -> Vec<u8> {
+        let doc = LoroDoc::new();
+        let meta = doc.get_map("meta");
+        meta.insert("schema", 1).unwrap();
+        meta.insert("ppq", 960).unwrap();
+        meta.insert("rate", 48000).unwrap();
+        meta.insert("bpm", bpm).unwrap();
+        doc.commit();
+        doc.export(loro::ExportMode::Snapshot).unwrap()
+    }
+
+    /// A zip with the given entries, stored.
+    fn zip_of(path: &Path, entries: &[(&str, &[u8])]) {
+        let mut z = zip::ZipWriter::new(File::create(path).unwrap());
+        let o = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Stored);
+        for (n, b) in entries {
+            z.start_file(*n, o).unwrap();
+            z.write_all(b).unwrap();
+        }
+        z.finish().unwrap();
+    }
+
+    fn version(id: &str, kind: &str, deleted: bool, ed: Option<f64>) -> LocalVersion {
+        LocalVersion {
+            id: id.into(),
+            kind: kind.into(),
+            name: (kind == "named").then(|| "Mix \u{1F3B5}".to_string()),
+            at: 1.7e12,
+            by: "anna".into(),
+            vv: "00ab".into(),
+            deleted,
+            ed,
+        }
+    }
+
+    #[test]
+    fn everything_round_trips() {
+        let d = dir("all");
+        let f = d.join("all.togeda");
+        let comments = LoroDoc::new();
+        comments.get_map("comments").insert("c1", "x").unwrap();
+        comments.commit();
+        let p1 = "a".repeat(64);
+        let p2 = "0123456789abcdef".repeat(4);
+        let parts = Parts {
+            project: Some(PROJECT.to_uppercase()),
+            name: Some("Night Drive".into()),
+            song: snapshot(100.0),
+            comments: Some(comments.export(loro::ExportMode::Snapshot).unwrap()),
+            plugins: BTreeMap::from([
+                (p1.clone(), vec![9, 8, 7]),
+                (p2.clone(), b"settings".to_vec()),
+            ]),
+            versions: vec![
+                version("v1", "named", false, None),
+                version("v2", "auto", true, Some(5.0)),
+                version("v3", "restore", false, Some(0.5)),
+            ],
+        };
+        write_parts(&f, &parts, 1.0).unwrap();
+        let names: Vec<String> = zip::ZipArchive::new(File::open(&f).unwrap())
+            .unwrap()
+            .file_names()
+            .map(str::to_string)
+            .collect();
+        let mut sorted = names.clone();
+        sorted.sort();
+        assert_eq!(
+            sorted,
+            [
+                format!("plugins/{p1}"),
+                format!("plugins/{p2}"),
+                "comments.loro".into(),
+                "song.loro".into(),
+                "togeda.json".into(),
+                "versions.json".into()
+            ]
+            .into_iter()
+            .collect::<std::collections::BTreeSet<_>>()
+            .into_iter()
+            .collect::<Vec<_>>()
+        );
+        let back = read_parts(&f).unwrap();
+        // The id reads back lower-cased, like the page.
+        assert_eq!(back.project.as_deref(), Some(PROJECT));
+        assert_eq!(back.name, parts.name);
+        assert_eq!(back.song, parts.song);
+        assert_eq!(back.comments, parts.comments);
+        assert_eq!(back.plugins, parts.plugins);
+        assert_eq!(back.versions.len(), 3);
+        for (a, b) in back.versions.iter().zip(&parts.versions) {
+            assert_eq!(
+                (&a.id, &a.kind, &a.name, a.at, &a.by, &a.vv, a.deleted, a.ed),
+                (&b.id, &b.kind, &b.name, b.at, &b.by, &b.vv, b.deleted, b.ed)
+            );
+        }
+        let song = open_song(&f).unwrap();
+        assert_eq!(song.bpm, 100.0);
+        assert_eq!(song.plugins.get(&p1), Some(&3));
+        assert_eq!(song.plugins.get(&p2), Some(&8));
+        assert_eq!(song.versions.len(), 3);
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn no_versions_means_no_versions_entry() {
+        let d = dir("nov");
+        let f = d.join("a.togeda");
+        write_parts(
+            &f,
+            &Parts {
+                song: snapshot(90.0),
+                ..Default::default()
+            },
+            0.0,
+        )
+        .unwrap();
+        let z = zip::ZipArchive::new(File::open(&f).unwrap()).unwrap();
+        assert!(!z
+            .file_names()
+            .any(|n| n == "versions.json" || n == "comments.loro"));
+        let back = read_parts(&f).unwrap();
+        assert!(
+            back.comments.is_none()
+                && back.versions.is_empty()
+                && back.plugins.is_empty()
+                && back.project.is_none()
+        );
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn a_bare_snapshot_opens_without_comments_or_plugins() {
+        let d = dir("bare");
+        let f = d.join("First Draft.togeda");
+        let snap = snapshot(133.0);
+        std::fs::write(&f, &snap).unwrap();
+        let parts = read_parts(&f).unwrap();
+        assert_eq!(parts.song, snap);
+        assert!(
+            parts.project.is_none()
+                && parts.name.is_none()
+                && parts.comments.is_none()
+                && parts.plugins.is_empty()
+                && parts.versions.is_empty()
+        );
+        let song = open_song(&f).unwrap();
+        // No index: the name comes from the file's name, there is no project id.
+        assert_eq!(
+            (song.bpm, song.name.as_str(), song.project_id.clone()),
+            (133.0, "First Draft", None)
+        );
+        assert!(song.comments.is_empty() && song.versions.is_empty() && song.plugins.is_empty());
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn a_file_under_five_bytes_is_a_bare_song_that_fails_to_import() {
+        let d = dir("tiny");
+        for (i, bytes) in [&b""[..], b"PK", b"abc", b"PK\x03\x04"]
+            .into_iter()
+            .enumerate()
+        {
+            let f = d.join(format!("t{i}.togeda"));
+            std::fs::write(&f, bytes).unwrap();
+            assert_eq!(read_parts(&f).unwrap().song, bytes, "{bytes:?}");
+            let e = open_song(&f).err().expect("not a song").to_string();
+            assert!(e.starts_with("song.loro:"), "{e}");
+        }
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn a_newer_format_is_refused() {
+        let d = dir("newer");
+        let f = d.join("n.togeda");
+        zip_of(
+            &f,
+            &[
+                ("togeda.json", br#"{"format":2,"project":null,"name":"x"}"#),
+                ("song.loro", &snapshot(120.0)),
+            ],
+        );
+        let e = read_parts(&f).err().expect("refused").to_string();
+        assert!(e.contains("newer Togeda"), "{e}");
+        assert!(open_song(&f).is_err());
+        // The current format, and a missing or non-number format, open.
+        for idx in [
+            &br#"{"format":1}"#[..],
+            br#"{"name":"x"}"#,
+            br#"{"format":"9"}"#,
+        ] {
+            zip_of(&f, &[("togeda.json", idx), ("song.loro", &snapshot(120.0))]);
+            read_parts(&f).unwrap();
+        }
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn a_malformed_index_still_opens_with_the_file_name() {
+        let d = dir("badidx");
+        let f = d.join("Rough Mix.togeda");
+        for idx in [
+            &b"{not json"[..],
+            b"null",
+            b"[1,2]",
+            b"42",
+            b"",
+            &[0xff, 0xfe],
+        ] {
+            zip_of(&f, &[("togeda.json", idx), ("song.loro", &snapshot(111.0))]);
+            let p = read_parts(&f).unwrap();
+            assert!(p.project.is_none() && p.name.is_none(), "{idx:?}");
+            let s = open_song(&f).unwrap();
+            assert_eq!((s.bpm, s.name.as_str()), (111.0, "Rough Mix"));
+        }
+        // No index at all.
+        zip_of(&f, &[("song.loro", &snapshot(111.0))]);
+        assert_eq!(open_song(&f).unwrap().bpm, 111.0);
+        // A project that is no id is left out; a name is cut to 200 characters.
+        let long = "n".repeat(300);
+        zip_of(
+            &f,
+            &[
+                (
+                    "togeda.json",
+                    format!(r#"{{"format":1,"project":"nope","name":"{long}"}}"#).as_bytes(),
+                ),
+                ("song.loro", &snapshot(111.0)),
+            ],
+        );
+        let p = read_parts(&f).unwrap();
+        assert_eq!((p.project, p.name.map(|n| n.len())), (None, Some(200)));
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn a_zip_without_a_song_says_so() {
+        let d = dir("nosong");
+        let f = d.join("x.togeda");
+        zip_of(
+            &f,
+            &[("togeda.json", br#"{"format":1}"#), ("comments.loro", b"x")],
+        );
+        let e = read_parts(&f).err().expect("no song").to_string();
+        assert!(e.contains("no project in it"), "{e}");
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn only_sha_named_plugin_entries_are_read() {
+        let d = dir("plug");
+        let f = d.join("p.togeda");
+        let ok = "b".repeat(64);
+        let upper = "B".repeat(64);
+        let short = "b".repeat(63);
+        zip_of(
+            &f,
+            &[
+                ("song.loro", &snapshot(120.0)),
+                (&format!("plugins/{ok}"), b"ok"),
+                (&format!("plugins/{upper}"), b"upper"),
+                (&format!("plugins/{short}"), b"short"),
+                ("plugins/", b""),
+                ("plugins/notahash", b"x"),
+                (&format!("other/{ok}"), b"x"),
+            ],
+        );
+        let p = read_parts(&f).unwrap();
+        assert_eq!(p.plugins.keys().collect::<Vec<_>>(), [&ok]);
+        assert_eq!(p.plugins[&ok], b"ok");
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn versions_json_is_cleaned_and_bad_json_is_empty() {
+        let d = dir("ver");
+        let f = d.join("v.togeda");
+        let good = serde_json::json!({ "versions": [
+            { "id": "a", "kind": "named", "name": "ok", "at": 5, "by": "x", "vv": "00ff" },
+            { "id": "b", "kind": "auto", "at": 6, "vv": "", "deleted": true, "ed": 2 },
+            { "id": "c", "kind": "bogus", "at": 7, "vv": "00" },
+            { "id": "d", "kind": "auto", "at": 8, "vv": "XYZ" },
+            { "kind": "auto", "at": 9, "vv": "00" },
+            "junk",
+        ] });
+        zip_of(
+            &f,
+            &[
+                ("song.loro", &snapshot(120.0)),
+                ("versions.json", good.to_string().as_bytes()),
+            ],
+        );
+        let v = read_parts(&f).unwrap().versions;
+        assert_eq!(
+            v.iter().map(|x| x.id.as_str()).collect::<Vec<_>>(),
+            ["a", "b"]
+        );
+        assert!(!v[0].deleted && v[0].ed.is_none() && v[0].by == "x");
+        assert!(v[1].deleted && v[1].ed == Some(2.0) && v[1].by.is_empty() && v[1].name.is_none());
+        for bad in [&b"{oops"[..], b"[]", br#"{"versions":"no"}"#, b""] {
+            zip_of(
+                &f,
+                &[("song.loro", &snapshot(120.0)), ("versions.json", bad)],
+            );
+            assert!(read_parts(&f).unwrap().versions.is_empty(), "{bad:?}");
+        }
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// `crates/fixtures/format/full.togeda` was written once by the old TypeScript writer (songFileBlob, via
+    /// crates/project/parity/make-format-fixture.mjs) and is frozen: the format stays readable after web/src is gone.
+    #[test]
+    fn the_typescript_written_file_opens_fully() {
+        let f = Path::new(env!("CARGO_MANIFEST_DIR")).join("../fixtures/format/full.togeda");
+        let z = zip::ZipArchive::new(File::open(&f).unwrap()).unwrap();
+        let mut names: Vec<&str> = z.file_names().collect();
+        names.sort();
+        assert_eq!(
+            names,
+            [
+                "comments.loro",
+                "plugins/1111111111111111111111111111111111111111111111111111111111111111",
+                "plugins/2222222222222222222222222222222222222222222222222222222222222222",
+                "song.loro",
+                "togeda.json",
+                "versions.json",
+            ]
+        );
+        let p = read_parts(&f).unwrap();
+        assert_eq!(
+            (p.project.as_deref(), p.name.as_deref()),
+            (Some(PROJECT), Some("Night Drive"))
+        );
+        assert!(!p.song.is_empty() && p.comments.as_ref().is_some_and(|c| !c.is_empty()));
+        assert_eq!(p.plugins["1".repeat(64).as_str()], b"settings one");
+        assert_eq!(p.plugins["2".repeat(64).as_str()], b"two");
+        assert_eq!(p.versions.len(), 3);
+        assert_eq!(
+            (
+                p.versions[0].id.as_str(),
+                p.versions[0].kind.as_str(),
+                p.versions[0].name.as_deref(),
+                p.versions[0].vv.as_str()
+            ),
+            ("v1", "named", Some("First mix"), "00ab")
+        );
+        assert!(
+            p.versions[1].deleted && p.versions[1].ed == Some(5.0) && p.versions[1].name.is_none()
+        );
+        assert_eq!(
+            (p.versions[2].kind.as_str(), p.versions[2].by.as_str()),
+            ("restore", "ben")
+        );
+
+        let s = open_song(&f).unwrap();
+        assert_eq!(
+            (s.project_id.as_deref(), s.name.as_str(), s.bpm, s.sig),
+            (Some(PROJECT), "Night Drive", 96.0, (3, 4))
+        );
+        assert_eq!(s.tracks.len(), 1);
+        assert_eq!(s.tracks[0].name, "Bass");
+        assert_eq!(s.clips.len(), 1);
+        assert_eq!(s.clips[0].name, "Line");
+        assert_eq!(s.comments.len(), 1);
+        assert_eq!(
+            (s.comments[0].author.as_str(), s.comments[0].body.as_str()),
+            ("anna", "Louder bass")
+        );
+        assert_eq!(s.comments[0].replies.len(), 1);
+        assert_eq!(s.comments[0].replies[0].body, "Done");
+        assert_eq!(s.versions.len(), 3);
+        assert_eq!(s.plugins.values().copied().collect::<Vec<_>>(), [12, 3]);
+    }
+
+    #[test]
+    fn a_late_drop_leaves_another_holders_lock_and_no_wait_is_busy_at_once() {
+        let dir = std::env::temp_dir().join(format!("togeda-lock2-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let f = dir.join("a.togeda");
+        let l = lock_path(&f);
+        let mine = lock(&f, |_, _| "busy".into()).unwrap();
+        // The lock file is replaced by another holder's (a live process: this one's id with another token).
+        std::fs::write(&l, format!("{}:other", std::process::id())).unwrap();
+        drop(mine);
+        assert!(l.exists(), "someone else's lock stays");
+        let t = Instant::now();
+        let e = lock_for(&f, |_, _| "busy".into(), Duration::ZERO).unwrap_err();
+        assert!(e.downcast_ref::<LockBusy>().is_some() && t.elapsed() < Duration::from_millis(200), "no waiting");
+        // A holder that is gone is stale and taken over; an old lock of a live holder is not.
+        std::fs::write(&l, "999999999:x").unwrap();
+        assert!(lock_for(&f, |_, _| "busy".into(), Duration::ZERO).is_ok());
+        std::fs::write(&l, format!("{}:x", std::process::id())).unwrap();
+        assert!(lock_for(&f, |_, _| "busy".into(), Duration::ZERO).is_err());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

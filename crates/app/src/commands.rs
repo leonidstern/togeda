@@ -4,7 +4,7 @@
 //! A view takes a command with `.on_action(cx.listener(...))` inside its `.key_context(...)`; a key nobody bound
 //! still reaches `on_key_down`. A new command: one `actions!` name, one row here, one `on_action` in its view.
 //! Text fields keep every key: no command runs while one is typed in.
-use gpui::{actions, Action, App, KeyBinding, KeyBindingContextPredicate, Menu, MenuItem};
+use gpui::{actions, Action, App, KeyBinding, KeyBindingContextPredicate, Menu, MenuItem, OsAction};
 use std::rc::Rc;
 
 actions!(
@@ -378,6 +378,8 @@ impl KeySet {
     /// A saved code; anything else (a set removed since) reads as Pro Tools.
     pub fn from_code(c: &str) -> KeySet { KeySet::ALL.into_iter().find(|k| k.code() == c).unwrap_or_default() }
     pub fn saved() -> KeySet { crate::prefs::get("keys").and_then(|v| v.as_str().map(KeySet::from_code)).unwrap_or_default() }
+    /// Remembers this person's key set on this computer.
+    pub fn save(self) { crate::prefs::set("keys", serde_json::Value::from(self.code())); }
 }
 
 /// Where a command's keys work. `Editor` is the whole window (the shell and a timeline alone both carry it),
@@ -778,6 +780,19 @@ pub fn bindings(set: KeySet, cx: &App) -> Vec<KeyBinding> {
     out
 }
 
+/// Switches the keyboard and the menus to a key set and remembers it (the web's `setKeySet`): the bindings are made
+/// again from the table, so the old set's keys stop working.
+pub fn use_keys(set: KeySet, cx: &mut App) {
+    set.save();
+    cx.clear_key_bindings();
+    crate::kit::field::bind_keys(cx);
+    #[cfg(feature = "native")]
+    crate::app::native_menus::bind_keys(cx);
+    init(cx);
+    #[cfg(feature = "native")]
+    crate::app::native_menus::refresh(cx);
+}
+
 /// Once at start (after `kit::init`): binds this person's key set.
 pub fn init(cx: &mut App) {
     let mut keys = bindings(KeySet::saved(), cx);
@@ -825,6 +840,20 @@ fn watch_keypad(set: KeySet, cx: &mut App) {
 
 /// What the bar shows besides the table: the Undo and Redo steps' names ("Undo Split"), the check marks of property
 /// items (Mute Clip, Lock Clip, Protect Track, the track's Timebase) and the verb pairs' words (Make Inactive/Active).
+/// Commands of the Edit, Clip and Track menus that only look or select and so still run for a person who may only
+/// comment (the old `viewer` flag on a command).
+const VIEW_SAFE: &[&str] = &[
+    "Copy", "Select All", "Deselect", "Restore Last Selection", "Restore Next Selection", "Select Previous Clip", "Select Next Clip",
+    "Go to Next Hit", "Go to Previous Hit", "Select to Next Hit", "Select to Previous Hit", "Move Selection to Track Above",
+    "Move Selection to Track Below", "Extend Selection to Track Above", "Extend Selection to Track Below", "Select All After Insert Line",
+    "Show or Hide Takes", "Find Track…", "Measure Loudness…", "Save as MIDI File…", "Automation Follows Edit",
+];
+
+/// The commands that change the project: greyed (and refused) for a commenter or viewer ("View only").
+pub fn edit_commands() -> Vec<&'static str> {
+    COMMANDS.iter().filter(|c| matches!(c.menu, "Edit" | "Clip" | "Track") && !VIEW_SAFE.contains(&c.name)).map(|c| c.name).collect()
+}
+
 /// The timeline keeps it current (`set_menu_state`) and rebuilds the bar when it changes.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct MenuState {
@@ -894,7 +923,14 @@ pub fn menus_for(st: &MenuState) -> Vec<Menu> {
                 "Make Inactive" if st.inactive => label = "Make Active".into(),
                 _ => {}
             }
-            let item = MenuItem::Action { name: label.into(), action: (c.action)(), os_action: None, checked: st.checked.contains(&c.name), disabled };
+            // Edit's text commands go to a text field that has the keyboard (the field takes the action first); the
+            // Mac also needs to know them as the standard ones, so its own key equivalents reach the field.
+            let os_action = match c.name {
+                "Undo" => Some(OsAction::Undo), "Redo" => Some(OsAction::Redo), "Cut" => Some(OsAction::Cut),
+                "Copy" => Some(OsAction::Copy), "Paste" => Some(OsAction::Paste), "Select All" => Some(OsAction::SelectAll),
+                _ => None,
+            };
+            let item = MenuItem::Action { name: label.into(), action: (c.action)(), os_action, checked: st.checked.contains(&c.name), disabled };
             match group {
                 Some((_, sub, _)) => {
                     if first { groups.push((items.len(), sub, vec![])); items.push(MenuItem::separator()); } // placeholder
@@ -917,8 +953,29 @@ pub fn menus_for(st: &MenuState) -> Vec<Menu> {
 }
 
 #[cfg(test)]
+pub(crate) static PREFS_TEST: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+#[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_picked_key_set_is_remembered_and_its_keys_are_the_ones_bound() {
+        let _g = PREFS_TEST.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = std::env::temp_dir().join(format!("togeda-keys-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        // The only test that reads or writes the prefs file in this crate's unit tests.
+        unsafe { std::env::set_var("DAW_BRIDGE_DATA", &dir); }
+        assert_eq!(KeySet::saved(), KeySet::ProTools, "Pro Tools until a pick");
+        KeySet::Live.save();
+        assert_eq!(KeySet::saved(), KeySet::Live);
+        let live_keys = |set: KeySet| COMMANDS.iter().flat_map(|c| c.keys_in(set).iter().copied()).collect::<Vec<_>>();
+        assert!(live_keys(KeySet::Live).contains(&"cmd-shift-e"), "Live's Export Audio");
+        assert!(!live_keys(KeySet::Live).contains(&"cmd-alt-b"), "not Pro Tools' Bounce Mix");
+        KeySet::Logic.save();
+        assert_eq!(KeySet::saved(), KeySet::Logic);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn key_labels_read_as_on_a_mac() {
         assert_eq!(label("cmd-shift-backspace"), "Cmd+Shift+Delete");

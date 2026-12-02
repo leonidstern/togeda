@@ -16,11 +16,11 @@
 //!
 //! Where it stops (the web does these): the clean copy isn't kept as a second project on this computer and the local
 //! one isn't renamed "(before sharing)" (the editor opens one project a window and doesn't edit online projects yet);
-//! voice notes and plug-in settings don't go up; files are sent by this program, not the app's upload queue (which
+//! voice notes don't go up (plug-in settings do, `media_sync`); files are sent by this program, not the app's upload queue (which
 //! finds a file by its project's folder, and the copy's id has none).
 use loro::{Container, ContainerID, ContainerTrait, ContainerType, LoroCounter, LoroDoc, LoroList, LoroMap, LoroMovableList, LoroResult, LoroText, LoroValue, ToJson, TreeID, TreeParentId, ValueOrContainer};
 use project::edit::lv;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -78,6 +78,8 @@ pub struct Session {
     pub expires_at: i64,
     pub email: String,
     pub name: String,
+    /// The account's id (what comments, versions and protect marks are written as); "" when the session lacks one.
+    pub id: String,
 }
 
 impl std::fmt::Debug for Session {
@@ -96,7 +98,7 @@ impl Session {
         let s = |path: &[&str]| path.iter().try_fold(user.unwrap_or(&Value::Null), |v, k| v.get(*k)).and_then(Value::as_str).unwrap_or("").to_string();
         let email = s(&["email"]);
         let name = [s(&["user_metadata", "full_name"]), s(&["user_metadata", "name"])].into_iter().find(|n| !n.is_empty()).unwrap_or_default();
-        Some(Session { access_token, expires_at: v.get("expires_at").and_then(Value::as_i64).unwrap_or(0), email, name })
+        Some(Session { access_token, expires_at: v.get("expires_at").and_then(Value::as_i64).unwrap_or(0), email, name, id: s(&["id"]) })
     }
     /// Good for at least another minute.
     pub fn fresh(&self, now_s: i64) -> bool { self.expires_at == 0 || self.expires_at - now_s > 60 }
@@ -115,7 +117,9 @@ fn now_s() -> i64 { std::time::SystemTime::now().duration_since(std::time::UNIX_
 /// The session the app keeps now, if any.
 pub async fn session(client: &applink::Client, site: &Site) -> Option<Session> {
     let key = site.session_key()?;
-    Session::parse(client.app_state().await.ok()?.get(&key)?)
+    let got = Session::parse(client.app_state().await.ok()?.get(&key)?);
+    crate::account::remember(got.as_ref().map(|s| s.id.as_str()));
+    got
 }
 
 /// Projects' Sign Out: the app forgets the session it keeps (web signOut). Projects on this computer stay.
@@ -250,6 +254,9 @@ pub fn invited_line(to: &str, status: &str) -> String {
 pub const LOCAL_KEY: &str = "togeda.localProjects";
 /// The app state's key of the clean copies this editor put online: {"<project id>": "<the online copy's id>"}.
 pub const SHARED_KEY: &str = "togeda.sharedCopies";
+/// The app state's key of the projects that have only a review-only entry on the server (Send for Review from a
+/// project that stays on this Mac): {"<project id>": true}. They are not online: no rooms, no sharing state.
+pub const REVIEW_KEY: &str = "togeda.reviewOnly";
 pub const LOCKED_TEXT: &str = "This project is locked to this Mac, so it can't go online. Unlock it in Projects first. Send for Review still works, and sends only the mix.";
 pub const ALT_TEXT: &str = "Alternatives stay on this Mac. Use it as Main to share it. Send for Review still works, and sends only the mix.";
 
@@ -275,6 +282,53 @@ pub fn with_local(text: Option<&str>, project: &str, name: &str, at: f64) -> Str
 }
 /// `SHARED_KEY`'s value without `project` (it has no online copy any more). None: it wasn't there.
 pub fn without_shared(text: Option<&str>, project: &str) -> Option<String> {
+    let mut v: Value = serde_json::from_str(text?).ok().filter(Value::is_object)?;
+    v.as_object_mut()?.remove(project)?;
+    Some(v.to_string())
+}
+/// The projects only on this Mac as far as the server is concerned: the projects list's ids and the review-only
+/// ones. The outbox holds their calls back (old page's `isLocalProject`).
+pub fn local_ids(list: Option<&str>, review: Option<&str>) -> BTreeSet<String> {
+    let mut out: BTreeSet<String> = BTreeSet::new();
+    let list: Value = list
+        .and_then(|t| serde_json::from_str(t).ok())
+        .unwrap_or(Value::Null);
+    if let Some(a) = list.as_array() {
+        out.extend(
+            a.iter()
+                .filter_map(|p| p.get("id").and_then(Value::as_str).map(String::from)),
+        );
+    }
+    let review: Value = review
+        .and_then(|t| serde_json::from_str(t).ok())
+        .unwrap_or(Value::Null);
+    if let Some(o) = review.as_object() {
+        out.extend(
+            o.iter()
+                .filter(|(_, v)| v.as_bool() == Some(true))
+                .map(|(k, _)| k.clone()),
+        );
+    }
+    out
+}
+/// `project` has a review-only entry on the server (`text`: the value under `REVIEW_KEY`).
+pub fn is_review_only(text: Option<&str>, project: &str) -> bool {
+    let v: Value = text
+        .and_then(|t| serde_json::from_str(t).ok())
+        .unwrap_or(Value::Null);
+    v.get(project).and_then(Value::as_bool) == Some(true)
+}
+/// `REVIEW_KEY`'s value with `project` marked review-only.
+pub fn with_review_only(text: Option<&str>, project: &str) -> String {
+    let mut v: Value = text
+        .and_then(|t| serde_json::from_str(t).ok())
+        .filter(Value::is_object)
+        .unwrap_or_else(|| json!({}));
+    v[project] = json!(true);
+    v.to_string()
+}
+/// `REVIEW_KEY`'s value without `project` (it went online with its history). None: it wasn't marked.
+pub fn without_review_only(text: Option<&str>, project: &str) -> Option<String> {
     let mut v: Value = serde_json::from_str(text?).ok().filter(Value::is_object)?;
     v.as_object_mut()?.remove(project)?;
     Some(v.to_string())
@@ -695,13 +749,17 @@ pub fn clean_song(src: &LoroDoc, keep_file: impl Fn(&str) -> bool) -> LoroResult
 pub fn clean_comments(src: &LoroDoc, ids: &HashMap<String, String>, me: &str, name_of: impl Fn(&str) -> Option<String>) -> LoroResult<LoroDoc> {
     let doc = LoroDoc::new();
     let mut cp = Copy { doc: &doc, ids: ids.clone(), n: 0 };
-    let orig = |who: Option<&Value>| who.and_then(Value::as_str).filter(|w| !w.is_empty() && *w != me).map(|w| json!({ "id": w, "name": name_of(w) }));
+    let orig = |who: Option<&Value>| who.and_then(Value::as_str).filter(|w| !project::comments::is_me(w, me)).map(|w| json!({ "id": w, "name": name_of(w) }));
     let by_me = |v: &Value| match v { Value::Object(o) if o.contains_key("by") => { let mut o = o.clone(); o.insert("by".into(), json!(me)); Value::Object(o) } v => v.clone() };
     let (s, d) = (src.get_map("comments"), doc.get_map("comments"));
     let keys: Vec<String> = s.keys().map(|k| k.to_string()).collect();
     for id in keys {
-        let Some(ValueOrContainer::Container(Container::Map(c))) = s.get(&id) else { continue };
-        if field(&c, "deleted").is_some_and(|x| truthy(&x)) { continue; } // a deleted comment stays behind
+        let Some(ValueOrContainer::Container(Container::Map(c))) = s.get(&id) else {
+            continue;
+        };
+        if field(&c, "deleted").is_some_and(|x| truthy(&x)) {
+            continue;
+        } // a deleted comment stays behind
         // Its author first: the copy goes up in pieces, and the relay takes a new comment only with its sender as
         // author, in every piece.
         let m = d.insert_container(&id, LoroMap::new())?;
@@ -808,6 +866,8 @@ pub struct PutOpts {
     pub versions: Vec<project::types::LocalVersion>,
     /// The new project's id when a clean copy goes up.
     pub new_id: String,
+    /// The plug-in settings this computer holds, by hash: the ones the sent project's inserts use go up with it.
+    pub states: std::collections::BTreeMap<String, Vec<u8>>,
 }
 
 /// The clean copy's docs as they went up, for the caller to make the copy a project on this computer
@@ -845,6 +905,19 @@ impl Online {
     }
 }
 
+/// The doc's whole content as text, to look for hashes in.
+fn deep_text(doc: &LoroDoc) -> String { doc.get_deep_value().to_json_value().to_string() }
+
+/// A fork of the comments doc with this person's own offline comments (author "" or an older build's "gpui") made
+/// theirs, written as the doc's own peer so the claim goes up in the same update as the comment it fixes (the relay
+/// judges each update by what the doc holds after it).
+fn claimed(c: &LoroDoc, me: &str) -> LoroDoc {
+    let f = c.fork();
+    let _ = f.set_peer_id(c.peer_id());
+    project::comments::claim_comments(&f, me, |_| true);
+    f
+}
+
 /// Sends `doc` to the project's room and waits until the relay has all of it.
 async fn seed(net: &Net, project: &str, kind: DocKind, doc: LoroDoc) -> Result<(), PutError> {
     let mut o = RelayOptions::new(project, net.relay.clone(), net.credentials.clone());
@@ -863,7 +936,10 @@ async fn seed(net: &Net, project: &str, kind: DocKind, doc: LoroDoc) -> Result<(
             if status.changed().await.is_err() { return Err(PutError::Offline); }
         }
     }).await.unwrap_or(Err(PutError::Offline));
-    let sent = match joined { Ok(()) => client.flush(net.wait).await.map_err(|_| PutError::Offline), Err(e) => Err(e) };
+    let joined_ok = joined.is_ok();
+    let mut sent = match joined { Ok(()) => client.flush(net.wait).await.map_err(|_| PutError::Offline), Err(e) => Err(e) };
+    // A refusal clears what was pending, so the flush settles Ok: the status says it didn't go up.
+    if let Some(p) = status.borrow().problem.clone() { if sent.is_ok() || joined_ok { sent = Err(PutError::Refused(p)); } }
     client.close(Duration::from_secs(1)).await;
     sent
 }
@@ -876,7 +952,7 @@ pub async fn put_online(net: &Net, song: &LoroDoc, comments: Option<&LoroDoc>, p
     // The sharer's id: the copy's comments are theirs.
     let me = net.api.me().await.map_err(PutError::of)?;
     let (id, doc, notes, files) = if o.history {
-        (o.project.clone(), song.fork(), comments.map(LoroDoc::fork), plan.all())
+        (o.project.clone(), song.fork(), comments.map(|c| claimed(c, &me.id)), plan.all())
     } else {
         let keep = &o.keep;
         let played = played_audio(&clean_song(song, |_| true).map_err(|e| PutError::Failed(e.to_string()))?.0);
@@ -892,6 +968,7 @@ pub async fn put_online(net: &Net, song: &LoroDoc, comments: Option<&LoroDoc>, p
     say("Sending the project…".into());
     // What the window will hold when it moves to the copy: forks, as they were when the relay had them.
     let kept = (!o.history).then(|| (doc.fork(), notes.as_ref().map(LoroDoc::fork)));
+    let sent_doc = doc.fork();
     seed(net, &id, DocKind::Project, doc).await?;
     if let Some(n) = notes.filter(|n| !n.get_map("comments").is_empty()) { seed(net, &id, DocKind::Comments, n).await?; }
 
@@ -916,6 +993,13 @@ pub async fn put_online(net: &Net, song: &LoroDoc, comments: Option<&LoroDoc>, p
                 _ => out.left.push(label(f)),
             }
         }
+    }
+    // The plug-in settings its inserts point at (the ones the sent doc names) go up under the project's id. One the
+    // server doesn't take now goes at the window's next look (online.rs).
+    if !o.states.is_empty() {
+        let named = deep_text(&sent_doc);
+        let used: Vec<(String, Vec<u8>)> = o.states.iter().filter(|(h, _)| named.contains(h.as_str())).map(|(h, b)| (h.clone(), b.clone())).collect();
+        crate::media_sync::put_states(net, &id, used).await;
     }
     // The named versions go with the history, each as the project was then (its version vector), as a version
     // saved offline does. One the server doesn't take is left: the project is online either way.
@@ -958,9 +1042,19 @@ pub async fn standing(client: &applink::Client, site: &Site, project: &str) -> R
     if !signed { return Ok(Standing::SignedOut); }
     let locked = is_locked(state.get(LOCAL_KEY).map(String::as_str), project) || crate::mac_lock::is_locked(&crate::session::default_data_dir(), project);
     let local = Standing::Local { locked };
-    let id = shared_as(state.get(SHARED_KEY).map(String::as_str), project).unwrap_or_else(|| project.to_string());
-    if !is_uuid(&id) { return Ok(local); }
-    match Api::new(site.api.clone(), credentials(client, site)).project(&id).await {
+    // A review-only entry on the server is not the project online: it stays here until Put Online with history.
+    if is_review_only(state.get(REVIEW_KEY).map(String::as_str), project) {
+        return Ok(local);
+    }
+    let id = shared_as(state.get(SHARED_KEY).map(String::as_str), project)
+        .unwrap_or_else(|| project.to_string());
+    if !is_uuid(&id) {
+        return Ok(local);
+    }
+    match Api::new(site.api.clone(), credentials(client, site))
+        .project(&id)
+        .await
+    {
         Ok(info) => Ok(Standing::Online { id, info }),
         Err(sync::Error::Http { status: 401, .. }) => Ok(Standing::SignedOut),
         Err(sync::Error::Http { status: 403 | 404, .. }) => Ok(local),
@@ -993,6 +1087,51 @@ pub fn own_peers(doc: &LoroDoc) -> Vec<loro::PeerID> {
     sync::relay::peers_of(doc).into_iter().filter(|p| *p != doc.peer_id()).collect()
 }
 
+/// The peers the old web window (and a browser's kv) wrote this project with: `peers`, `retired` and `adopted` in
+/// `<data>/Docs/<doc>/kv.json` (docs/dev/doc-store.md). `doc` is the project's id, or `<id>-comments`. Empty when
+/// there is no such file.
+pub fn kv_peers(data_dir: &Path, doc: &str) -> Vec<loro::PeerID> {
+    if doc.is_empty() || !doc.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_') { return vec![]; }
+    let Some(v) = std::fs::read(data_dir.join("Docs").join(doc).join("kv.json")).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok()) else { return vec![] };
+    let mut out: Vec<loro::PeerID> = vec![];
+    for key in ["peers", "retired", "adopted"] {
+        for p in v.get(key).and_then(Value::as_array).into_iter().flatten() {
+            let id = p.as_str().and_then(|s| s.parse().ok()).or_else(|| p.as_u64());
+            if let Some(id) = id && !out.contains(&id) { out.push(id); }
+        }
+    }
+    out
+}
+
+/// The peers this computer writes `doc` with (`<id>` or `<id>-comments`): the old window's kv.json lists plus the
+/// ones the native editor recorded (`record_own_peer`).
+pub fn own_peer_set(data_dir: &Path, doc: &str) -> HashSet<loro::PeerID> { kv_peers(data_dir, doc).into_iter().collect() }
+
+/// Adds `peer` to `peers` in `<data>/Docs/<doc>/kv.json` (the file keeps every other key as it was; the old window
+/// and the doc store read the same list). Nothing is written when it is there already.
+pub fn record_own_peer(data_dir: &Path, doc: &str, peer: loro::PeerID) -> std::io::Result<()> {
+    if doc.is_empty() || !doc.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_') { return Ok(()); }
+    let dir = data_dir.join("Docs").join(doc);
+    let file = dir.join("kv.json");
+    let mut v: Value = std::fs::read(&file).ok().and_then(|b| serde_json::from_slice(&b).ok()).filter(Value::is_object).unwrap_or_else(|| json!({}));
+    let id = peer.to_string();
+    let list = v.as_object_mut().unwrap().entry("peers").or_insert_with(|| json!([]));
+    let Some(arr) = list.as_array_mut() else { return Ok(()) };
+    if arr.iter().any(|p| p.as_str() == Some(id.as_str()) || p.as_u64() == Some(peer)) { return Ok(()); }
+    arr.push(json!(id));
+    std::fs::create_dir_all(&dir)?;
+    let tmp = dir.join("kv.json.tmp");
+    std::fs::write(&tmp, v.to_string())?;
+    std::fs::rename(&tmp, &file)
+}
+
+/// The peers of `doc` (named `name` in the doc store) that are this computer's, except the one writing now: what the
+/// relay client sends as this person's. A collaborator's ops in the doc are never adopted (CD-55).
+pub fn own_peers_in(doc: &LoroDoc, data_dir: &Path, name: &str) -> Vec<loro::PeerID> {
+    let mine = own_peer_set(data_dir, name);
+    sync::relay::peers_of(doc).into_iter().filter(|p| *p != doc.peer_id() && mine.contains(p)).collect()
+}
+
 /// When `project` is online under its own id and this person can open it: its rooms. None when signed out, only on
 /// this computer, shared as a clean copy (the copy is another project), offline or refused.
 pub async fn rooms(client: &applink::Client, site: &Site, project: &str) -> Option<Rooms> {
@@ -1023,7 +1162,12 @@ pub async fn put_online_from_app(client: &applink::Client, site: &Site, song: &L
     let state = match client.app_state().await { Ok(s) => s, Err(_) => match client.app_state().await { Ok(s) => s, Err(_) => return Ok(online) } };
     let get = |k: &str| state.get(k).map(String::as_str);
     if o.history {
-        if let Some(list) = without_local(get(LOCAL_KEY), &o.project) { let _ = client.app_state_set(LOCAL_KEY, Some(list)).await; }
+        if let Some(list) = without_local(get(LOCAL_KEY), &o.project) {
+            let _ = client.app_state_set(LOCAL_KEY, Some(list)).await;
+        }
+        if let Some(list) = without_review_only(get(REVIEW_KEY), &o.project) {
+            let _ = client.app_state_set(REVIEW_KEY, Some(list)).await;
+        }
     } else {
         let _ = client.app_state_set(SHARED_KEY, Some(with_shared(get(SHARED_KEY), &o.project, &online.id))).await;
     }

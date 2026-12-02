@@ -61,8 +61,8 @@ pub fn open_project(cx: &App, path: PathBuf) -> bool {
 
 const DOCS: &str = "https://togeda.app/docs";
 
-/// Once, inside `application().run`: keys, handlers, the menu bar and the Dock menu.
-pub fn install(cx: &mut App, open: Open) {
+/// The Mac's own keys (hide, quit, open...), in every key set.
+pub fn bind_keys(cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new("cmd-h", HideApp, None),
         KeyBinding::new("alt-cmd-h", HideOthers, None),
@@ -73,6 +73,11 @@ pub fn install(cx: &mut App, open: Open) {
         KeyBinding::new("cmd-m", Minimize, None),
         KeyBinding::new("ctrl-cmd-f", ToggleFullScreen, None),
     ]);
+}
+
+/// Once, inside `application().run`: keys, handlers, the menu bar and the Dock menu.
+pub fn install(cx: &mut App, open: Open) {
+    bind_keys(cx);
     cx.on_action(|_: &About, _| mac::about());
     cx.on_action(|_: &CheckForUpdates, _| {
         mac::check_for_updates();

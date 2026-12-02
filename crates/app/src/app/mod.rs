@@ -19,7 +19,7 @@ mod native;
 mod native_menus;
 mod draw;
 mod rss;
-mod timeline;
+pub(crate) mod timeline;
 pub(crate) mod trace_hooks;
 mod shell;
 mod toolbar_view;
@@ -287,16 +287,40 @@ struct Shared {
     live: Mutex<Option<Arc<Live>>>,
     sends: Arc<Sends>,
     status: Mutex<String>,
-    sig: Mutex<(u32, u32)>,
     /// This person's loop: sent once the app connects (timeline_loop.rs).
     looped: Mutex<crate::looping::Loop>,
     /// Ends the app thread's link (`start_app`) when dropped.
     link: Mutex<Option<tokio::sync::oneshot::Sender<()>>>,
     /// While connecting: the project's sound files the app has read, of how many (the info bar's loading line).
     loading: Mutex<(usize, usize)>,
+    /// Why the app couldn't be reached or couldn't start its engine, for the Audio menu; cleared once connected.
+    why: Mutex<Option<String>>,
+    /// The Audio menu's Try Again: the app thread's wait before the next try ends now.
+    retry: tokio::sync::Notify,
+    /// Long jobs running for this tab (Commit Track, Render with Plug-in, kits, imports): the Quit question lists them,
+    /// and a tab sent behind keeps its link to the engine while one runs, so the job finishes.
+    jobs: Mutex<Vec<&'static str>>,
+}
+
+/// A running job (`Shared::job`): it is listed until this drops, wherever the job's task ends.
+struct JobGuard { shared: Arc<Shared>, name: &'static str }
+impl Drop for JobGuard {
+    fn drop(&mut self) {
+        let mut j = self.shared.jobs.lock().unwrap();
+        if let Some(i) = j.iter().position(|n| *n == self.name) { j.remove(i); }
+    }
 }
 
 impl Shared {
+    /// Starts listing a job named `name` (the Quit question's words); move the guard into the job's task.
+    fn job(self: &Arc<Self>, name: &'static str) -> JobGuard {
+        self.jobs.lock().unwrap().push(name);
+        JobGuard { shared: self.clone(), name }
+    }
+
+    /// The names of the jobs running now.
+    fn running_jobs(&self) -> Vec<&'static str> { self.jobs.lock().unwrap().clone() }
+
     /// A tab sent behind lets go of the engine: its connection ends, the engine plays the front tab's project.
     fn unlink(&self) {
         drop(self.link.lock().unwrap().take());

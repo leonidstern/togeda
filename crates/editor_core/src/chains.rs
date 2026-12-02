@@ -37,7 +37,37 @@ pub struct Chains {
     /// Parameters a held knob is recording (track, slot key, parameter id): their lanes are left out of the chain's
     /// `auto` so the lane lets go while the hand is on the knob (web bridge.holdFx / syncAuto).
     held: BTreeSet<(String, String, String)>,
+    /// (track, slot key) → the settings the plug-in holds now, as `state_id` says ("" = its own defaults): set from every
+    /// chain sent, every `setState` sent and every read of the plug-in (client.ts `inPlugin`).
+    in_plugin: BTreeMap<(String, String), String>,
+    /// (track, slot key) → the project's settings as of the last `plan` (what a read of the plug-in is judged against).
+    expected: BTreeMap<(String, String), String>,
+    /// Slots a `setState` went to that the app hasn't answered: a read in that time is from before it (client.ts `pushing`).
+    pushing: BTreeSet<(String, String)>,
+    /// Slots that surf presets: the plug-in plays a sound only this person hears, the project's settings stay (client.ts `surfing`).
+    surfing: BTreeSet<(String, String)>,
+    /// Drum kits: their settings are Togeda's own, a read of AUSampler never says what the project holds.
+    kits: BTreeSet<(String, String)>,
 }
+
+/// What names a slot's settings: the sha256 of their bytes ("" for none). None while settings kept by hash aren't in
+/// `states` yet (the chain waits for them, as it does in the web).
+fn state_id(s: &FxSlot, states: &BTreeMap<String, Vec<u8>>) -> Option<String> {
+    match &s.state_hash {
+        Some(h) => states.contains_key(h).then(|| h.clone()),
+        None => Some(s.state.as_deref().map(id_of_b64).unwrap_or_default()),
+    }
+}
+/// The id of settings as the app reports them (base64).
+fn id_of_b64(b64: &str) -> String {
+    if b64.trim().is_empty() { return String::new(); }
+    match base64::engine::general_purpose::STANDARD.decode(b64.trim()) {
+        Ok(b) if !b.is_empty() => project::audio::sha256_hex(&b),
+        _ => String::new(),
+    }
+}
+/// A print copy's / preview's slots aren't the project's.
+fn not_the_projects(track: &str) -> bool { track.starts_with("render:") || track.starts_with("preview:") }
 
 /// Why a print copy can't play, as client.ts `notUsable` says it.
 fn not_usable(x: &SlotStatus) -> String {
@@ -125,7 +155,12 @@ impl Chains {
     /// What to send the app for the project as it is now: `chain` for a track whose chain changed, `unchain` for
     /// one that has none any more. `states` are the project file's `plugins/<sha256>` (slots that keep their
     /// settings by hash).
-    pub fn plan(&mut self, song: &Song, states: &BTreeMap<String, Vec<u8>>, project: &str, project_name: &str, rate: f64) -> Vec<ClientMsg> {
+    ///
+    /// A chain the app already runs keeps its plug-ins, so new settings for them go with `setState` (Load Preset of the
+    /// same plug-in, Compare, Undo, a collaborator's change; web `pushStates`), or `reload` when they went back to none.
+    /// `has_file`: whether a kit's sound (by sha256) is in this project's folder: a kit goes again once they all are
+    /// (until then the app holds it back).
+    pub fn plan(&mut self, song: &Song, states: &BTreeMap<String, Vec<u8>>, has_file: &dyn Fn(&str) -> bool, project: &str, project_name: &str, rate: f64) -> Vec<ClientMsg> {
         self.main = song.main.as_ref().map(|m| m.id.clone());
         let fx = if self.safe { vec![] } else { ranked(song) };
         let has: BTreeSet<&str> = fx.iter().take(LINKS as usize).map(|t| t.id.as_str()).collect();
@@ -141,14 +176,30 @@ impl Chains {
 
         let mut out = vec![];
         let mut want = BTreeMap::new();
-        for t in fx.iter().filter(|t| self.links.contains_key(&t.id)) {
+        let linked: BTreeSet<String> = self.links.keys().cloned().collect();
+        for t in fx.iter().filter(|t| linked.contains(&t.id)) {
             // The lanes are part of the signature: an edit to one sends the chain again.
-            let sig = serde_json::to_string(&(t.fx.iter().map(|s| (&s.key, &s.plugin, fx_off(t, s))).collect::<Vec<_>>(), fx_automation_held(song, &t.id, &self.held))).unwrap_or_default();
-            if self.sent.get(&t.id) != Some(&sig) {
+            let kit_here = |s: &FxSlot| s.kit && Self::slot_state(s, states).map(|st| crate::kitpads::kit_zones(&st).iter().all(|z| has_file(&z.hash))).unwrap_or(false);
+            let sig = serde_json::to_string(&(t.fx.iter().map(|s| (&s.key, &s.plugin, fx_off(t, s), s.kit.then(|| kit_here(s)))).collect::<Vec<_>>(), fx_automation_held(song, &t.id, &self.held))).unwrap_or_default();
+            let again = self.sent.get(&t.id) != Some(&sig);
+            if again {
                 out.push(ClientMsg::Chain {
                     track: t.id.clone(), track_name: t.name.clone(), project: project.into(), project_name: project_name.into(), rate,
                     slots: slots_of(song, t, states, &self.held),
                 });
+            }
+            self.push_states(t, states, &mut out);
+            if again {
+                for s in &t.fx {
+                    let k = (t.id.clone(), s.key.clone());
+                    self.in_plugin.insert(k.clone(), state_id(s, states).unwrap_or_default());
+                    self.pushing.remove(&k);
+                }
+            }
+            for s in &t.fx {
+                let k = (t.id.clone(), s.key.clone());
+                if let Some(id) = state_id(s, states) { self.expected.insert(k.clone(), id); }
+                if s.kit { self.kits.insert(k); } else { self.kits.remove(&k); }
             }
             want.insert(t.id.clone(), sig);
         }
@@ -156,11 +207,59 @@ impl Chains {
             if !want.contains_key(id) {
                 out.push(ClientMsg::Unchain { track: id.clone() });
                 self.status.remove(id);
+                self.in_plugin.retain(|k, _| &k.0 != id);
+                self.expected.retain(|k, _| &k.0 != id);
+                self.pushing.retain(|k| &k.0 != id);
+                self.kits.retain(|k| &k.0 != id);
             }
         }
         self.sent = want;
         if !out.is_empty() { self.ticks += 1; }
         out
+    }
+
+    /// Settings the project has now for slots of a chain the app already runs (web `pushStates`): the plug-in that
+    /// plays takes them with `setState` (no new copy, no gap); settings gone back to none need a new copy (`reload`).
+    fn push_states(&mut self, t: &Track, states: &BTreeMap<String, Vec<u8>>, out: &mut Vec<ClientMsg>) {
+        for s in &t.fx {
+            let k = (t.id.clone(), s.key.clone());
+            let Some(had) = self.in_plugin.get(&k) else { continue }; // not in a chain the app has yet: it gets them with it
+            if self.surfing.contains(&k) { continue; } // a sound only this person hears, until Keep or Back
+            let Some(now) = state_id(s, states) else { continue }; // kept by hash, not here yet
+            if &now == had { continue; }
+            self.in_plugin.insert(k.clone(), now.clone());
+            match Self::slot_state(s, states).filter(|_| !now.is_empty()) {
+                Some(data) => {
+                    self.pushing.insert(k);
+                    out.push(ClientMsg::SetState { track: t.id.clone(), key: s.key.clone(), data, params: Some(s.params.clone()) });
+                }
+                None => out.push(ClientMsg::Reload { track: t.id.clone(), key: s.key.clone() }),
+            }
+        }
+    }
+
+    /// The app read a plug-in's settings (a window's poll or close): what it holds now, so it is never sent back to it
+    /// (client.ts `inPlugin`). Not while a `setState` is unanswered (the read is from before it), not for a surfing slot
+    /// or a kit, nor for a print's copy.
+    pub fn on_state(&mut self, track: &str, key: &str, data: &str) {
+        let k = (track.to_string(), key.to_string());
+        if not_the_projects(track) || self.pushing.contains(&k) || self.surfing.contains(&k) || self.kits.contains(&k) { return; }
+        if self.in_plugin.contains_key(&k) { self.in_plugin.insert(k, id_of_b64(data)); }
+    }
+    /// The app answered a `setState` (`stateSet`, or an `error` for it): reads count again.
+    pub fn on_state_set(&mut self, track: &str, key: &str) { self.pushing.remove(&(track.to_string(), key.to_string())); }
+    /// A slot starts or ends surfing presets: its settings aren't pushed meanwhile.
+    pub fn set_surfing(&mut self, track: &str, key: &str, on: bool) {
+        let k = (track.to_string(), key.to_string());
+        if on { self.surfing.insert(k); } else { self.surfing.remove(&k); }
+    }
+    /// Whether a read of this slot's window should be left alone: a `setState` is out, or the project's settings for
+    /// it changed since the last `plan` (an Undo, a collaborator's change: the next plan pushes them, and the read is
+    /// of what the plug-in held before; writing it would take the change back).
+    pub fn read_is_stale(&self, track: &str, slot: &FxSlot, states: &BTreeMap<String, Vec<u8>>) -> bool {
+        let k = (track.to_string(), slot.key.clone());
+        if self.pushing.contains(&k) { return true; }
+        match (self.expected.get(&k), state_id(slot, states)) { (Some(was), Some(now)) => *was != now, _ => false }
     }
 
     /// A knob on `track`'s plug-in `slot` is being recorded: its lane lets go. True when that changed what is sent
@@ -207,14 +306,19 @@ impl Chains {
 
     /// A print copy of `track`'s chain for an export (client.ts loadPrint): its id and the message that loads it,
     /// at 48 kHz beside the playing one. None when the track has no plug-ins.
-    pub fn print(&mut self, song: &Song, states: &BTreeMap<String, Vec<u8>>, track: &str, project: &str, project_name: &str) -> Option<(String, ClientMsg)> {
+    /// `live`: what each running plug-in holds now (slot key → base64 settings, client.ts `printSlots`): the copy takes
+    /// those with none of the slot's kept values (they are inside), the project's saved ones for the others.
+    pub fn print(&mut self, song: &Song, states: &BTreeMap<String, Vec<u8>>, live: &BTreeMap<String, String>, track: &str, project: &str, project_name: &str) -> Option<(String, ClientMsg)> {
         let t = ranked(song).into_iter().find(|t| t.id == track)?;
         let id = format!("render:{}:{track}", self.next_print);
         self.next_print += 1;
         self.prints.insert(id.clone(), None);
         Some((id.clone(), ClientMsg::Chain {
             track: id, track_name: format!("{} (render)", t.name), project: project.into(), project_name: project_name.into(), rate: 48000.0,
-            slots: slots_of(song, t, states, &BTreeSet::new()),
+            slots: slots_of(song, t, states, &BTreeSet::new()).into_iter().map(|mut x| {
+                if let Some(d) = live.get(&x.key) { x.state = Some(d.clone()); x.params = BTreeMap::new(); }
+                x
+            }).collect(),
         }))
     }
     /// A print copy of one plug-in with its settings, for Render with Plug-in (client.ts loadPrint with a chain): its id
@@ -245,6 +349,9 @@ impl Chains {
     pub fn forget(&mut self) {
         self.sent.clear();
         self.status.clear();
+        self.in_plugin.clear();
+        self.expected.clear();
+        self.pushing.clear();
     }
 }
 
@@ -262,7 +369,7 @@ mod tests {
         }
         s
     }
-    fn plan(c: &mut Chains, s: &Song) -> Vec<ClientMsg> { c.plan(s, &BTreeMap::new(), "p", "P", 48000.0) }
+    fn plan(c: &mut Chains, s: &Song) -> Vec<ClientMsg> { c.plan(s, &BTreeMap::new(), &|_| false, "p", "P", 48000.0) }
     fn ok(key: &str) -> SlotStatus {
         SlotStatus { key: key.into(), plugin: "p".into(), name: None, status: "ok".into(), error: None, warning: None, latency: None, editor: None }
     }
@@ -315,7 +422,7 @@ mod tests {
         kick.fx[0].state = None;
         kick.fx[0].state_hash = Some("h".into());
         let states = BTreeMap::from([("h".to_string(), b"abc".to_vec())]);
-        let m = Chains::default().plan(&s, &states, "p", "P", 48000.0);
+        let m = Chains::default().plan(&s, &states, &|_| false, "p", "P", 48000.0);
         assert!(matches!(&m[..], [ClientMsg::Chain { slots, .. }] if slots[0].state.as_deref() == Some("YWJj")));
     }
 
@@ -380,5 +487,208 @@ mod tests {
         assert!(plan(&mut c, &s).is_empty());
         assert!(c.release(AUTO_A, slot, param));
         assert!(auto_of(&plan(&mut c, &s))["cutoff"].is_array());
+    }
+
+    fn hashed(bytes: &[u8]) -> (String, BTreeMap<String, Vec<u8>>) {
+        let h = project::audio::sha256_hex(bytes);
+        (h.clone(), BTreeMap::from([(h, bytes.to_vec())]))
+    }
+    fn set_state(s: &mut Song, h: &str) {
+        let kick = s.tracks.iter_mut().find(|t| t.id == KICK).unwrap();
+        kick.fx[0].state = None;
+        kick.fx[0].state_hash = Some(h.into());
+    }
+    fn plan_with(c: &mut Chains, s: &Song, st: &BTreeMap<String, Vec<u8>>) -> Vec<ClientMsg> { c.plan(s, st, &|_| false, "p", "P", 48000.0) }
+
+    #[test]
+    fn new_settings_for_a_playing_slot_go_with_one_set_state_and_a_second_plan_sends_nothing() {
+        let mut s = song();
+        let (a, mut st) = hashed(b"one");
+        let (b, more) = hashed(b"two");
+        st.extend(more);
+        set_state(&mut s, &a);
+        let mut c = Chains::default();
+        assert!(matches!(&plan_with(&mut c, &s, &st)[..], [ClientMsg::Chain { .. }]));
+        assert!(plan_with(&mut c, &s, &st).is_empty());
+        // Load Preset of the same plug-in: same key and plug-in, other settings.
+        set_state(&mut s, &b);
+        let key = s.tracks.iter().find(|t| t.id == KICK).unwrap().fx[0].key.clone();
+        let m = plan_with(&mut c, &s, &st);
+        assert!(matches!(&m[..], [ClientMsg::SetState { track, key: k, data, .. }] if track == KICK && *k == key && data == "dHdv"), "{m:?}");
+        assert!(plan_with(&mut c, &s, &st).is_empty(), "sent once");
+        // Undo: back to the first ones.
+        set_state(&mut s, &a);
+        let m = plan_with(&mut c, &s, &st);
+        assert!(matches!(&m[..], [ClientMsg::SetState { data, .. }] if data == "b25l"), "{m:?}");
+    }
+
+    #[test]
+    fn what_the_plug_in_reports_is_never_sent_back_and_a_surfing_slot_is_left_alone() {
+        let mut s = song();
+        let (a, mut st) = hashed(b"one");
+        let (b, more) = hashed(b"two");
+        st.extend(more);
+        set_state(&mut s, &a);
+        let mut c = Chains::default();
+        plan_with(&mut c, &s, &st);
+        let key = s.tracks.iter().find(|t| t.id == KICK).unwrap().fx[0].key.clone();
+        // A patch loaded in the plug-in's own window: read, then written to the project.
+        c.on_state(KICK, &key, "dHdv");
+        set_state(&mut s, &b);
+        assert!(plan_with(&mut c, &s, &st).is_empty(), "the plug-in has them already");
+        // Surfing: the project's change waits for Keep or Back.
+        c.set_surfing(KICK, &key, true);
+        set_state(&mut s, &a);
+        assert!(plan_with(&mut c, &s, &st).is_empty());
+        // A read while a setState is out is from before it.
+        c.set_surfing(KICK, &key, false);
+        let m = plan_with(&mut c, &s, &st);
+        assert!(matches!(&m[..], [ClientMsg::SetState { .. }]));
+        c.on_state(KICK, &key, "dHdv");
+        assert!(c.read_is_stale(KICK, &s.tracks.iter().find(|t| t.id == KICK).unwrap().fx[0], &st), "setState unanswered");
+        c.on_state_set(KICK, &key);
+        assert!(!c.read_is_stale(KICK, &s.tracks.iter().find(|t| t.id == KICK).unwrap().fx[0], &st));
+    }
+
+    #[test]
+    fn a_read_from_before_an_undo_is_not_the_projects_and_settings_gone_reload_the_plug_in() {
+        let mut s = song();
+        let (a, mut st) = hashed(b"one");
+        let (b, more) = hashed(b"two");
+        st.extend(more);
+        set_state(&mut s, &a);
+        let mut c = Chains::default();
+        plan_with(&mut c, &s, &st);
+        let slot = |s: &Song| s.tracks.iter().find(|t| t.id == KICK).unwrap().fx[0].clone();
+        assert!(!c.read_is_stale(KICK, &slot(&s), &st));
+        set_state(&mut s, &b);
+        plan_with(&mut c, &s, &st);
+        c.on_state_set(KICK, &slot(&s).key);
+        // Undo happened, the next plan hasn't run: a read of "two" must not be written back.
+        set_state(&mut s, &a);
+        assert!(c.read_is_stale(KICK, &slot(&s), &st));
+        plan_with(&mut c, &s, &st);
+        c.on_state_set(KICK, &slot(&s).key);
+        assert!(!c.read_is_stale(KICK, &slot(&s), &st));
+        // Back to no settings: only a new copy has the plug-in's own defaults.
+        let kick = s.tracks.iter_mut().find(|t| t.id == KICK).unwrap();
+        kick.fx[0].state_hash = None;
+        kick.fx[0].state = None;
+        assert!(matches!(&plan_with(&mut c, &s, &st)[..], [ClientMsg::Reload { track, .. }] if track == KICK));
+    }
+
+    #[test]
+    fn a_kit_whose_sounds_arrive_later_goes_again_once() {
+        let mut s = song();
+        let hash = "a".repeat(64);
+        let state = project::edit::kit::state(&[project::edit::kit::Zone { key: 36, hash: hash.clone(), gain_db: 0.0 }]).unwrap();
+        let kick = s.tracks.iter_mut().find(|t| t.id == KICK).unwrap();
+        kick.fx[0].kit = true;
+        kick.fx[0].state = Some(state);
+        kick.fx[0].state_hash = None;
+        let mut c = Chains::default();
+        let none = |_: &str| false;
+        let here = |h: &str| h == "a".repeat(64);
+        let n = |c: &mut Chains, f: &dyn Fn(&str) -> bool| c.plan(&s, &BTreeMap::new(), f, "p", "P", 48000.0);
+        assert!(matches!(&n(&mut c, &none)[..], [ClientMsg::Chain { .. }]));
+        assert!(n(&mut c, &none).is_empty());
+        assert!(matches!(&n(&mut c, &here)[..], [ClientMsg::Chain { .. }]), "the sounds arrived");
+        assert!(n(&mut c, &here).is_empty());
+    }
+
+    #[test]
+    fn a_print_copy_takes_what_the_plug_in_plays_now() {
+        let mut s = song();
+        let (a, st) = hashed(b"one");
+        set_state(&mut s, &a);
+        let kick = s.tracks.iter_mut().find(|t| t.id == KICK).unwrap();
+        kick.fx[0].params.insert("gain".into(), 0.4);
+        let key0 = kick.fx[0].key.clone();
+        let live = BTreeMap::from([(key0.clone(), "bmV3".to_string())]);
+        let (_, msg) = Chains::default().print(&s, &st, &live, KICK, "p", "P").unwrap();
+        let ClientMsg::Chain { slots, .. } = msg else { unreachable!() };
+        assert_eq!(slots[0].state.as_deref(), Some("bmV3"));
+        assert!(slots[0].params.is_empty(), "its values are inside");
+        assert_eq!(slots[1].state, s.tracks.iter().find(|t| t.id == KICK).unwrap().fx[1].state, "the saved ones for the others");
+        let (_, msg) = Chains::default().print(&s, &st, &BTreeMap::new(), KICK, "p", "P").unwrap();
+        let ClientMsg::Chain { slots, .. } = msg else { unreachable!() };
+        assert_eq!(slots[0].state.as_deref(), Some("b25l"));
+        assert_eq!(slots[0].params["gain"], 0.4);
+    }
+
+    fn st(key: &str, status: &str, name: &str, error: Option<&str>) -> SlotStatus {
+        SlotStatus { key: key.into(), plugin: format!("AU:{key}"), name: Some(name.into()), status: status.into(), error: error.map(Into::into), warning: None, latency: None, editor: None }
+    }
+
+    /// An export's print copy of a track's chain (client.ts loadPrint): its own id, 48 kHz, the track's slots; the
+    /// app's answers fill `prints` and never move the playing links.
+    #[test]
+    fn a_print_copy_is_its_own_chain_and_leaves_the_live_links_alone() {
+        let s = song();
+        let mut c = Chains::default();
+        plan(&mut c, &s);
+        assert!(c.on_status(KICK, vec![ok("9@eq")]));
+        let live = c.live_links();
+        assert!(c.print(&s, &BTreeMap::new(), &BTreeMap::new(), "nope", "p", "P").is_none(), "a track with no plug-ins has nothing to print");
+        let (id, msg) = c.print(&s, &BTreeMap::new(), &BTreeMap::new(), KICK, "p", "P").unwrap();
+        assert_eq!(id, format!("render:0:{KICK}"));
+        let ClientMsg::Chain { track, rate, slots, track_name, .. } = msg else { panic!("a Chain") };
+        assert_eq!((track.as_str(), rate, slots.len()), (id.as_str(), 48000.0, 3));
+        assert!(track_name.ends_with("(render)"));
+        assert_eq!(c.print(&s, &BTreeMap::new(), &BTreeMap::new(), KICK, "p", "P").unwrap().0, format!("render:1:{KICK}"), "each print has its own number");
+        assert_eq!(c.print_ready(&id), None, "no answer yet");
+        assert!(!c.on_status(&id, vec![st("9@eq", "loading", "EQ", None)]), "a print answer changes no live link");
+        assert_eq!(c.live_links(), live);
+        assert!(!c.status.contains_key(&id), "and is not a playing chain's status");
+        assert_eq!(c.print_ready(&id), None, "still loading");
+        c.on_status(&id, vec![st("9@eq", "ok", "EQ", None), st("9@comp", "ok", "Comp", None)]);
+        assert_eq!(c.print_ready(&id), Some(Ok(())));
+    }
+
+    #[test]
+    fn a_print_that_cannot_play_names_the_plug_in() {
+        let mut c = Chains::default();
+        let (id, msg) = c.print_plugin("Test Delay", "AU:delay", Some("AAAA".into()), BTreeMap::from([("mix".to_string(), 0.5)]), "p", "P");
+        assert_eq!(id, "render:0:process");
+        let ClientMsg::Chain { slots, rate, track_name, .. } = msg else { panic!("a Chain") };
+        assert_eq!((rate, slots.len(), slots[0].key.as_str(), slots[0].state.as_deref(), track_name.as_str()), (48000.0, 1, "p", Some("AAAA"), "Test Delay (render)"));
+        assert_eq!(slots[0].params["mix"], 0.5);
+        for (status, error, want) in [
+            ("stopped", Some("crashed"), "Test Delay: stopped working (crashed)"),
+            ("failed", Some("no license"), "Test Delay: didn't load (no license)"),
+            ("missing", None, "Test Delay: not installed"),
+            ("limit", None, "Test Delay: too many plug-ins open"),
+            ("away", None, "Test Delay: its gear is on another Mac"),
+        ] {
+            c.on_status(&id, vec![st("p", status, "Test Delay", error)]);
+            assert_eq!(c.print_ready(&id), Some(Err(want.to_string())), "{status}");
+        }
+        // Two bad ones are both named; a plug-in still loading beside a bad one does not hide it.
+        c.on_status(&id, vec![st("p", "missing", "A", None), st("q", "loading", "B", None), st("r", "stopped", "C", Some("x"))]);
+        assert_eq!(c.print_ready(&id), Some(Err("A: not installed; C: stopped working (x)".into())));
+        assert_eq!(c.print_ready("render:9:none"), None, "an id that was never loaded");
+        // A plug-in without a name is named by its id.
+        c.on_status(&id, vec![SlotStatus { name: None, ..st("p", "missing", "", None) }]);
+        assert_eq!(c.print_ready(&id), Some(Err("AU:p: not installed".into())));
+    }
+
+    /// A slot that ran and stopped working still passes sound through its link (lined up), so the track keeps
+    /// playing; Reload brings it back to "ok" (plugin-stopped-e2e).
+    #[test]
+    fn a_stopped_slot_keeps_its_link_and_says_so() {
+        let s = song();
+        let mut c = Chains::default();
+        plan(&mut c, &s);
+        c.on_status(KICK, vec![ok("9@eq")]);
+        assert_eq!(c.live_links().len(), 1);
+        assert!(!c.on_status(KICK, vec![st("9@eq", "stopped", "EQ", Some("crashed"))]), "ok to stopped: the link stays");
+        assert_eq!(c.live_links().len(), 1);
+        let slot = c.slot(KICK, "9@eq").unwrap();
+        assert_eq!(badge(true, false, Some(slot)), ("Stopped working · Plays without it".to_string(), true));
+        // One that never loaded does not take the link.
+        assert!(c.on_status(KICK, vec![st("9@eq", "failed", "EQ", Some("x"))]));
+        assert!(c.live_links().is_empty());
+        c.on_status(KICK, vec![ok("9@eq")]);
+        assert_eq!(c.live_links().len(), 1);
     }
 }
