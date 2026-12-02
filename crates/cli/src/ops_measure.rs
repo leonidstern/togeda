@@ -1,27 +1,28 @@
-//! `level`, `masking`, `analyze`, `compare`, `match` and `ab` (web/scripts/headless/togeda.ts): the commands that measure
-//! the project's own mix. Every one of them hears the project first, through `readbounce` (a bounce, or the engine
-//! snapshot togeda-render reads), and that isn't ported yet: what is here is everything that comes before it, as Node
-//! orders it (flags that clash, a missing tool, a bad bar, an empty range, a missing reference), so those errors read
-//! the same, and then the one call that is refused. When `readbounce` is swapped for the real thing, what follows it
-//! (the numbers, `lookOf`, the comparison rows, the EQ, the A/B WAV) is what still has to be ported here.
+#![allow(clippy::needless_range_loop, clippy::possible_missing_else, clippy::collapsible_else_if, clippy::manual_range_contains, clippy::redundant_closure)]
+//! `level`, `analyze`, `ab` and the shared reading of the mix's numbers (web/scripts/headless/togeda.ts `analyze`,
+//! `lookOf`, `heardDiff`, `analyzeVs`, `level`, `abClips`). The mix is heard by togeda-render through the project's engine
+//! snapshot (render.rs, the same one `bounce` writes); `compare`, `match` and `masking` are in ops_compare.rs and ops_freq.rs.
 use crate::args::Args;
-use crate::hits::render_bin;
+use crate::hits::{render_json, render_json_text};
+use crate::json::*;
+use crate::jsonparse::parse_ordered;
 use crate::ops_core::{Op, Out};
 use crate::ops_midi::home;
 use crate::project::Open;
 use crate::readbounce::{self, Req};
-use crate::view::tick;
-use anyhow::{bail, Result};
-use togeda_project::edit::length_ticks;
-use togeda_project::types::Song;
+use crate::render::{playing_plugins, render_tool, song_end};
+use crate::util::*;
+use crate::view::*;
+use anyhow::{anyhow, bail, Result};
+use togeda_project::edit::{Editor, Env, TrackFields};
 
 pub const OPS_MEASURE: &[Op] = &[
     Op { name: "compare", usage: "compare <project> <reference.wav…> [--deep] [--taste <profile>] | --before [--runs n] | --since 10m | --with <project> [--from <bar>] [--to <bar>]", write: false,
         help: "the mix next to references (averaged), itself before the last run, or another project: loudness, dynamics, 10 bands, width, tempo, key, streaming, suggested commands; --deep: section by section, the arrangement, the groove and the low end against the first reference, how yours goes as heard (listen), its monotony and its transitions next to theirs; --taste: where it falls outside a taste profile's ranges",
-        run: compare_op },
+        run: crate::ops_compare::compare_op },
     Op { name: "match", usage: "match <project> <reference.wav> [--track <track|main>] [--from <bar>] [--to <bar>] | match <project> --track <track> --cut <hz> [--db -4] [--width 0.66]", write: true,
         help: "EQ match: an EQ (Apple's AUNBandEQ, on every Mac) on Main or a track, set from the octave-band differences to the reference: half of each gap of 2 dB or more, ±6 dB at most, shelves at the ends; then compare --before tells if it got closer",
-        run: match_op },
+        run: crate::ops_compare::match_op },
     Op { name: "ab", usage: "ab <project> <reference.wav> [--from <bar> --to <bar>] [--seconds 10] [--out <file>]", write: false,
         help: "a level-matched A/B: your mix (its loudest stretch, or the bars given) then the reference's loudest stretch, both at -16 LUFS, twice, as one WAV in Bounced Files/ (and A and B apart), to judge by ear without louder-sounds-better",
         run: ab_op },
@@ -30,60 +31,230 @@ pub const OPS_MEASURE: &[Op] = &[
         run: level_op },
     Op { name: "masking", usage: "masking <project> [--from <bar>] [--to <bar>] [--like <profile>] [--deltas] [--max 3]", write: false,
         help: "every track as a stem: its 1/3-octave spectrum alone and worst second, which parts share each band and hide which (dB buried), the top clashes with fixes (a cut, a register move, another patch), the mix against a profile; --deltas: the mix without each track (level, low share, hits a second by band)",
-        run: masking_op },
+        run: crate::ops_freq::masking_op },
     Op { name: "analyze", usage: "analyze <project> [--from <bar>] [--to <bar>] [--at <track>/<plug-in> | --vs [last|<runs>|<10m>|<backup.togeda>]]", write: false,
         help: "the mix in numbers: loudness (and per section), peaks, clipping, low/mid/high balance, silence, mono, each track's share; --at: what one plug-in does here (its chain before and with it, in words); --vs: what changed audibly since the last run (or n runs, an age, a backup), with the edits",
         run: analyze_op },
 ];
 
-fn song(o: &Open) -> std::rc::Rc<Song> { o.ed.song() }
+pub fn r1(x: f64) -> f64 { js_round(x * 10.0) / 10.0 }
+fn songr(o: &Open) -> std::rc::Rc<togeda_project::types::Song> { o.ed.song() }
 
-/// togeda.ts songEnd: where the last unmuted clip ends (ticks here; Node counts frames, which order the same).
-fn song_end(sg: &Song) -> f64 { sg.clips.iter().filter(|c| !c.mute && c.lane.as_deref().unwrap_or("").is_empty()).fold(0.0, |m, c| m.max(c.span.s + length_ticks(sg, c))) }
+// ---------- reading a Look ----------
 
-/// The start of `analyze(o, {from, to})` up to where it prepares the render: the tool, the bars, the range.
-fn analyze_start(o: &Open, a: &Args) -> Result<()> {
-    render_bin()?; // here first: no tool, no files written
-    let sg = song(o);
-    let end = song_end(&sg);
-    let from = match a.str("from") { Some(v) => tick(&sg, &v)?, None => 0.0 };
-    let to = match a.str("to") { Some(v) => tick(&sg, &v)?, None => end };
-    if to <= from { bail!("nothing to analyze: the range is empty"); }
-    Ok(())
+/// A value at a path (None when a key is missing).
+pub fn at<'a>(j: &'a J, path: &[&str]) -> Option<&'a J> {
+    let mut c = j;
+    for k in path { c = c.get(k)?; }
+    Some(c)
 }
-/// What the measuring commands ask of the project: its snapshot for togeda-render, or a bounce.
-fn hear(cmd: &str, o: &Open, a: &Args) -> Result<Out> {
-    readbounce::prep_render(cmd, o)?;
-    readbounce::bounce(cmd, o, &Req { from: a.str("from"), to: a.str("to"), ..Default::default() })?;
-    bail!("togeda {cmd}: hearing the project returned, and what follows it isn't ported to the Rust CLI yet (see crates/cli/README.md)")
+/// A number at a path: None for null, missing or not a number.
+pub fn nf(j: &J, path: &[&str]) -> Option<f64> { match at(j, path) { Some(J::Num(x)) => Some(*x), _ => None } }
+pub fn sf(j: &J, path: &[&str]) -> String { match at(j, path) { Some(J::Str(t)) => t.clone(), _ => String::new() } }
+/// A name as a template string prints it (`${undefined}` for a missing one).
+fn txt_name(j: &J) -> String { match at(j, &["name"]) { Some(J::Str(t)) => t.clone(), _ => "undefined".into() } }
+pub fn list<'a>(j: &'a J, path: &[&str]) -> &'a [J] { match at(j, path) { Some(J::Arr(a)) => a, _ => &[] } }
+/// An object whose undefined values are left out (`JSON.stringify` drops them).
+fn ob(v: Vec<(&str, Option<J>)>) -> J { J::Obj(v.into_iter().filter_map(|(k, x)| x.map(|x| (k.to_string(), x))).collect()) }
+fn txt(x: f64) -> String { num(x) }
+
+/// togeda.ts `analyze`: the mix in numbers, `lookOf` of togeda-render's `--analyze`.
+pub fn analyze(o: &Open, from: Option<&str>, to: Option<&str>) -> Result<J> {
+    render_tool()?; // here first: no tool, no files written
+    let sg = songr(o);
+    let map = sg.tempo.as_ref().expect("tempo map");
+    let end = song_end(&sg);
+    let f_of = |t: f64| js_round(map.frame_at(t));
+    let from_f = match from.filter(|x| !x.is_empty()) { Some(x) => f_of(tick(&sg, x)?), None => 0.0 };
+    let to_f = match to.filter(|x| !x.is_empty()) { Some(x) => f_of(tick(&sg, x)?), None => end };
+    if to_f <= from_f { bail!("nothing to analyze: the range is empty"); }
+    let mut marks: Vec<(String, f64)> = sg.markers.iter().map(|k| (k.name.clone(), f_of(k.tick))).collect();
+    marks.sort_by(|x, y| x.1.partial_cmp(&y.1).unwrap_or(std::cmp::Ordering::Equal));
+    let sections: Vec<(String, f64, f64)> = marks.iter().enumerate().map(|(i, k)| (k.0.clone(), k.1, if i + 1 < marks.len() { marks[i + 1].1 } else { end })).filter(|x| x.2 > x.1).collect();
+    let sec_args = |l: &[(String, f64, f64)]| -> Vec<String> { l.iter().flat_map(|x| ["--section".to_string(), format!("{}:{}:{}", num(js_round(x.1)), num(js_round(x.2)), x.0.replace(':', " "))]).collect() };
+    let tmp = readbounce::prep_render("analyze", o)?;
+    let run = (|| -> Result<J> {
+        let mut args: Vec<String> = vec![tmp.join("song.esn1").to_string_lossy().into(), tmp.join("sources.tsv").to_string_lossy().into(), num(js_round(to_f - from_f)), "-".into(), "--from".into(), num(js_round(from_f)), "--analyze".into()];
+        args.extend(sec_args(&sections));
+        let refs: Vec<&str> = args.iter().map(String::as_str).collect();
+        let (_, text) = render_json_text(&refs)?;
+        parse_ordered(&text).ok_or_else(|| anyhow!("Unexpected end of JSON input"))
+    })();
+    let _ = std::fs::remove_dir_all(&tmp);
+    let dry = run?;
+    let mut a = dry.clone();
+    let mut printed = false;
+    let playing = !playing_plugins(&sg, None).is_empty();
+    if playing {
+        let out = o.dir.join("Bounced Files").join(".render").join("analyze.wav");
+        let r = readbounce::bounce("analyze", o, &Req { out: out.clone(), tail: 0.0, from: from.map(String::from), to: to.map(String::from), ..Default::default() })?;
+        let file = sf(&r, &["file"]);
+        // The print starts at `from`: its sections counted from there, then put back on the project's time.
+        let shifted: Vec<(String, f64, f64)> = sections.iter().map(|x| (x.0.clone(), x.1 - from_f, x.2 - from_f)).collect();
+        let mut args: Vec<String> = vec!["analyze-wav".into(), file];
+        args.extend(sec_args(&shifted));
+        let refs: Vec<&str> = args.iter().map(String::as_str).collect();
+        let (_, text) = render_json_text(&refs)?;
+        let mut w = parse_ordered(&text).ok_or_else(|| anyhow!("Unexpected end of JSON input"))?;
+        if let J::Obj(m) = &mut w {
+            for (k, v) in m.iter_mut() {
+                if k == "sections" { if let J::Arr(l) = v { for x in l.iter_mut() { if let J::Obj(f) = x { for (kk, vv) in f.iter_mut() { if kk == "start" || kk == "end" { if let J::Num(nn) = vv { *nn += from_f; } } } } } } }
+                if k == "silent" { if let J::Arr(l) = v { for x in l.iter_mut() { if let J::Arr(p) = x { for y in p.iter_mut() { if let J::Num(n) = y { *n += from_f; } } } } } }
+            }
+            let tracks = dry.get("tracks").cloned().unwrap_or(J::Null);
+            match m.iter_mut().find(|(k, _)| k == "tracks") { Some(e) => e.1 = tracks, None => m.push(("tracks".into(), tracks)) }
+        }
+        a = w;
+        printed = true;
+    }
+    let names: Vec<String> = sg.tracks.iter().chain(sg.returns.iter()).map(|t| t.name.clone()).collect();
+    let bar_at = |f: f64| bar(&sg, map.tick_at(f));
+    let mut tracks: Vec<(Option<String>, J, J, f64)> = list(&dry, &["tracks"]).iter().map(|t| {
+        let idx = nf(t, &["track"]).unwrap_or(-1.0);
+        (if idx >= 0.0 { names.get(idx as usize).cloned() } else { None }, at(t, &["lufs"]).cloned().unwrap_or(J::Null), at(t, &["peak"]).cloned().unwrap_or(J::Null), nf(t, &["energyPercent"]).unwrap_or(f64::NAN))
+    }).collect();
+    tracks.sort_by(|x, y| (y.3).partial_cmp(&x.3).unwrap_or(std::cmp::Ordering::Equal));
+    let plugins = if printed { "printed (the mix's numbers); track shares without them" } else if playing { "left out" } else { "none" };
+    Ok(look_of(&a, &format!("{}-{}", bar_at(from_f), bar_at(to_f)), nf_default(sg.tempo.as_ref().map(|m| m.bpm0)), plugins,
+        list(&a, &["silent"]).iter().map(|p| match p { J::Arr(p) => format!("{}-{}", bar_at(num_of_j(p.first())), bar_at(num_of_j(p.get(1)))), _ => String::new() }).collect(),
+        list(&a, &["sections"]).iter().map(|x| ob(vec![("name", at(x, &["name"]).cloned()), ("range", Some(s(format!("{}-{}", bar_at(nf(x, &["start"]).unwrap_or(f64::NAN)), bar_at(nf(x, &["end"]).unwrap_or(f64::NAN)))))), ("lufs", at(x, &["lufs"]).cloned()), ("peak", at(x, &["peak"]).cloned())])).collect(),
+        tracks.into_iter().map(|t| ob(vec![("name", t.0.map(J::Str)), ("lufs", Some(t.1)), ("peak", Some(t.2)), ("sharePercent", Some(J::Num(t.3)))])).collect()))
+}
+fn nf_default(x: Option<f64>) -> f64 { x.unwrap_or(0.0) }
+fn num_of_j(x: Option<&J>) -> f64 { match x { Some(J::Num(n)) => *n, _ => f64::NAN } }
+
+/// togeda.ts `lookOf`.
+pub fn look_of(a: &J, range: &str, bpm: f64, plugins: &str, silent: Vec<String>, sections: Vec<J>, tracks: Vec<J>) -> J {
+    let tp = nf(a, &["truePeak"]);
+    let lu = nf(a, &["lufs"]);
+    let mut dynamics: Vec<(String, J)> = vec![("plrDb".into(), match (tp, lu) { (Some(t), Some(l)) => J::Num(r1(t - l)), _ => J::Null })];
+    if let Some(J::Obj(d)) = at(a, &["dynamics"]) { for (k, v) in d { match dynamics.iter_mut().find(|e| e.0 == *k) { Some(e) => e.1 = v.clone(), None => dynamics.push((k.clone(), v.clone())) } } }
+    let tempo_ok = nf(a, &["tempo", "confidence"]).is_some_and(|c| c > 2.0);
+    let key_ok = nf(a, &["key", "confidence"]).is_some_and(|c| c > 0.5);
+    ob(vec![
+        ("range", Some(s(range))), ("seconds", at(a, &["seconds"]).cloned()), ("lufs", at(a, &["lufs"]).cloned()), ("loudnessRange", at(a, &["range"]).cloned()),
+        ("truePeak", at(a, &["truePeak"]).cloned()), ("samplePeak", at(a, &["samplePeak"]).cloned()), ("clippedSamples", at(a, &["clippedSamples"]).cloned()),
+        ("bands", at(a, &["bands"]).cloned()), ("dynamics", Some(J::Obj(dynamics))),
+        ("tempo", Some(if tempo_ok { at(a, &["tempo", "bpm"]).cloned().unwrap_or(J::Null) } else { J::Null })),
+        ("key", Some(if key_ok { at(a, &["key", "name"]).cloned().unwrap_or(J::Null) } else { J::Null })),
+        ("project", Some(obj(vec![("bpm", n(bpm))]))), ("balance", at(a, &["balance"]).cloned()), ("mono", at(a, &["mono"]).cloned()),
+        ("plugins", Some(s(plugins))), ("silent", Some(arr(silent.into_iter().map(J::Str).collect()))), ("sections", Some(arr(sections))), ("tracks", Some(arr(tracks))),
+    ])
+}
+
+/// A reference file in the same numbers as analyze (togeda-render analyze-wav).
+pub fn look_at_file(file: &str) -> Result<J> {
+    let (_, text) = render_json_text(&["analyze-wav", file])?;
+    let a = parse_ordered(&text).ok_or_else(|| anyhow!("Unexpected end of JSON input"))?;
+    Ok(look_of(&a, "", 0.0, "", vec![], vec![], vec![]))
+}
+
+// ---------- what changed between two analyses ----------
+
+fn dd(a: Option<f64>, b: Option<f64>) -> Option<f64> { match (a, b) { (Some(x), Some(y)) => Some(r1(y - x)), _ => None } }
+fn sign(v: f64) -> String { if v > 0.0 { format!("+{}", txt(v)) } else { txt(v) } }
+fn opt_txt(x: Option<f64>) -> String { x.map_or("null".into(), txt) }
+
+/// togeda.ts `heardDiff`.
+pub fn heard_diff(a: &J, b: &J) -> Vec<String> {
+    let mut out: Vec<String> = vec![];
+    let n = |j: &J, p: &[&str]| nf(j, p);
+    if let Some(lu) = dd(n(a, &["lufs"]), n(b, &["lufs"])) { if lu.abs() >= 0.3 { out.push(format!("loudness {} LU ({} → {} LUFS)", sign(lu), opt_txt(n(a, &["lufs"])), opt_txt(n(b, &["lufs"])))); } }
+    if let Some(tp) = dd(n(a, &["truePeak"]), n(b, &["truePeak"])) { if tp.abs() >= 0.3 { out.push(format!("true peak {} dB ({} → {} dBTP)", sign(tp), opt_txt(n(a, &["truePeak"])), opt_txt(n(b, &["truePeak"])))); } }
+    if let Some(l) = dd(n(a, &["loudnessRange"]), n(b, &["loudnessRange"])) { if l.abs() >= 0.5 { out.push(format!("loudness range {} LU", sign(l))); } }
+    if let Some(c) = dd(n(a, &["dynamics", "crestDb"]), n(b, &["dynamics", "crestDb"])) { if c.abs() >= 0.5 { out.push(format!("crest {} dB ({})", sign(c), if c < 0.0 { "more compressed, less peaky" } else { "more open, peakier" })); } }
+    if let Some(p) = dd(n(a, &["dynamics", "punchDb"]), n(b, &["dynamics", "punchDb"])) { if p.abs() >= 0.5 { out.push(format!("punch {} dB", sign(p))); } }
+    for k in ["lowPercent", "midPercent", "highPercent"] {
+        if let Some(v) = dd(n(a, &["balance", k]), n(b, &["balance", k])) { if v.abs() >= 2.0 { out.push(format!("{} share {} points ({} → {} %)", k.replace("Percent", ""), sign(v), opt_txt(n(a, &["balance", k])), opt_txt(n(b, &["balance", k])))); } }
+    }
+    // Tone: each band in dB against the whole, so a louder mix doesn't read as "more of everything".
+    let ab = list(a, &["bands"]);
+    let mut tone: Vec<(f64, f64)> = list(b, &["bands"]).iter().enumerate().filter_map(|(i, x)| {
+        let v = dd(ab.get(i).and_then(|y| nf(y, &["db"])), nf(x, &["db"]))?;
+        (v.is_finite() && v.abs() >= 1.5).then_some((nf(x, &["hz"]).unwrap_or(f64::NAN), v))
+    }).collect();
+    tone.sort_by(|x, y| y.1.abs().partial_cmp(&x.1.abs()).unwrap_or(std::cmp::Ordering::Equal));
+    for (hz, v) in tone.into_iter().take(6) {
+        out.push(format!("{} around {}: {} dB against the rest", if v > 0.0 { "more" } else { "less" }, if hz >= 1000.0 { format!("{} kHz", txt(r1(hz / 1000.0))) } else { format!("{} Hz", txt(js_round(hz))) }, sign(v)));
+    }
+    let (ca, cb) = (n(a, &["mono", "correlation"]), n(b, &["mono", "correlation"]));
+    if let (Some(x), Some(y)) = (ca, cb) {
+        let corr = js_round((y - x) * 100.0) / 100.0;
+        if corr.abs() >= 0.05 { out.push(format!("{}: L/R correlation {} → {}", if corr < 0.0 { "wider" } else { "narrower" }, txt(x), txt(y))); }
+    }
+    if let Some(d) = dd(n(a, &["mono", "dropLu"]), n(b, &["mono", "dropLu"])) { if d.abs() >= 0.5 { out.push(format!("in mono it loses {} LU (was {})", opt_txt(n(b, &["mono", "dropLu"])), opt_txt(n(a, &["mono", "dropLu"])))); } }
+    for x in list(b, &["sections"]) {
+        let w = list(a, &["sections"]).iter().find(|y| sf(y, &["name"]) == sf(x, &["name"]));
+        if let Some(v) = dd(w.and_then(|w| nf(w, &["lufs"])), nf(x, &["lufs"])) { if v.abs() >= 0.5 { out.push(format!("section {} {} LU", sf(x, &["name"]), sign(v))); } }
+    }
+    for x in list(b, &["tracks"]) {
+        let name = sf(x, &["name"]);
+        let Some(w) = list(a, &["tracks"]).iter().find(|y| sf(y, &["name"]) == name) else { out.push(format!("track {} is new ({} % of the mix)", txt_name(x), opt_txt(nf(x, &["sharePercent"])))); continue };
+        let v = dd(nf(w, &["lufs"]), nf(x, &["lufs"]));
+        let sh = r1(nf(x, &["sharePercent"]).unwrap_or(f64::NAN) - nf(w, &["sharePercent"]).unwrap_or(f64::NAN));
+        if v.is_some_and(|v| v.abs() >= 0.5) || sh.abs() >= 2.0 {
+            out.push(format!("track {}{}, {} points of the mix ({} → {} %)", txt_name(x), v.map_or(String::new(), |v| format!(" {} LU", sign(v))), sign(sh), opt_txt(nf(w, &["sharePercent"])), opt_txt(nf(x, &["sharePercent"]))));
+        }
+    }
+    for w in list(a, &["tracks"]) {
+        let name = sf(w, &["name"]);
+        if !list(b, &["tracks"]).iter().any(|x| sf(x, &["name"]) == name) { out.push(format!("track {} is gone (was {} %)", txt_name(w), opt_txt(nf(w, &["sharePercent"])))); }
+    }
+    out
+}
+
+// ---------- analyze ----------
+
+/// The project as it was (hist::before), opened for a read of its numbers beside `o`.
+pub fn was_open(o: &Open, doc: loro::LoroDoc) -> Open {
+    Open {
+        file: o.file.clone(), dir: o.dir.clone(), own: o.own.clone(), ed: Editor::new(doc, None, "agent", Env::real()), project: o.project.clone(), name: o.name.clone(),
+        plugins: o.plugins.clone(), versions: vec![], read: None, agent: o.agent.clone(), what: o.what.clone(), read_only: true, comments_changed: false, parts_changed: false,
+    }
+}
+/// togeda.ts `before(o, …)`: `last`, a number of runs, or an age or time.
+pub fn before_open(o: &Open, spec: &str) -> Result<Option<Open>> {
+    let runs = spec == "last" || !spec.is_empty() && spec.bytes().all(|c| c.is_ascii_digit());
+    if runs || is_age_or_time(spec) {
+        let doc = if spec == "last" { crate::hist::before(&o.ed.doc, None, Some(1.0))? } else if runs { crate::hist::before(&o.ed.doc, None, spec.parse::<f64>().ok())? } else { crate::hist::before(&o.ed.doc, Some(spec), None)? };
+        return Ok(Some(was_open(o, doc)));
+    }
+    let p = home(spec);
+    if p.exists() { return Ok(Some(crate::project::open(&p.to_string_lossy())?)); }
+    Ok(None)
 }
 
 fn analyze_op(o: &mut Open, a: &Args) -> Result<Out> {
     o.read_only = true;
     if a.has("at") && a.has("vs") { bail!("analyze: --at or --vs, not both"); }
     if let Some(Some(spec)) = a.flags.get("at") {
-        // analyzeAt: <track>/<plug-in>, the tools, then the track and its plug-in
         if spec.rfind('/').is_none_or(|i| i == 0) { bail!("--at {spec}: <track>/<plug-in>, like Vocals/2 or \"Vocals/Pro-Q 3\""); }
-        render_bin()?;
-        return hear("analyze --at", o, a);
+        render_tool()?;
+        if crate::host::host_bin().is_none() { bail!("{}", crate::host::NO_HOST); }
+        bail!("analyze --at: the chain is printed by the plug-in host, which isn't ported to the Rust CLI yet (use the Node togeda)");
     }
+    let (from, to) = (a.str("from").filter(|x| !x.is_empty()), a.str("to").filter(|x| !x.is_empty()));
     if a.has("vs") {
         let v = match a.flags.get("vs") { Some(Some(v)) => v.clone(), _ => "last".into() };
-        let runs = v == "last" || !v.is_empty() && v.bytes().all(|c| c.is_ascii_digit());
-        if runs || is_age_or_time(&v) {
-            let doc = &o.ed.doc;
-            if v == "last" { crate::hist::before(doc, None, Some(1.0))?; }
-            else if runs { crate::hist::before(doc, None, v.parse::<f64>().ok())?; }
-            else { crate::hist::before(doc, Some(&v), None)?; }
-        } else if !home(&v).exists() { bail!("--vs {v}: last, a number of runs (2), an age (10m, 2h), a time (2026-11-29T09:00) or a backup .togeda"); }
-        analyze_start(o, a)?;
-        return hear("analyze --vs", o, a);
+        let Some(was) = before_open(o, &v)? else { bail!("--vs {v}: last, a number of runs (2), an age (10m, 2h), a time (2026-11-29T09:00) or a backup .togeda") };
+        let then = analyze(&was, from.as_deref(), to.as_deref())?;
+        let now = analyze(o, from.as_deref(), to.as_deref())?;
+        let (sw, sn) = (songr(&was), songr(o));
+        let edits: Vec<String> = changes(&data(&was, &sw), &data(o, &sn)).iter().map(change_line).collect();
+        let heard = heard_diff(&then, &now);
+        let edits = if edits.len() > 12 { let mut e: Vec<String> = edits[..12].to_vec(); e.push(format!("… and {} more (togeda diff)", edits.len() - 12)); e } else { edits };
+        return Ok(Out::Json(obj(vec![
+            ("vs", s(v)), ("range", at(&now, &["range"]).cloned().unwrap_or(J::Null)),
+            ("heard", arr(if heard.is_empty() { vec![s("no audible change past the thresholds (0.3 LU, 0.5 dB crest, 2 points of balance, 1.5 dB of tone)")] } else { heard.into_iter().map(J::Str).collect() })),
+            ("edits", arr(edits.into_iter().map(J::Str).collect())),
+            ("then", obj(vec![("lufs", at(&then, &["lufs"]).cloned().unwrap_or(J::Null)), ("truePeak", at(&then, &["truePeak"]).cloned().unwrap_or(J::Null))])),
+            ("now", obj(vec![("lufs", at(&now, &["lufs"]).cloned().unwrap_or(J::Null)), ("truePeak", at(&now, &["truePeak"]).cloned().unwrap_or(J::Null))])),
+        ])));
     }
-    analyze_start(o, a)?;
-    hear("analyze", o, a)
+    Ok(Out::Json(analyze(o, from.as_deref(), to.as_deref())?))
 }
 /// `/^\d+(?:\.\d+)?\s*(s|m|h)$/` or `/^\d{4}-\d\d-\d\d/`.
-fn is_age_or_time(v: &str) -> bool {
+pub fn is_age_or_time(v: &str) -> bool {
     let b = v.as_bytes();
     if b.len() >= 10 && b[..4].iter().all(u8::is_ascii_digit) && b[4] == b'-' && b[5..7].iter().all(u8::is_ascii_digit) && b[7] == b'-' && b[8..10].iter().all(u8::is_ascii_digit) { return true; }
     let t = v.trim_end_matches(['s', 'm', 'h']);
@@ -94,30 +265,119 @@ fn is_age_or_time(v: &str) -> bool {
     !i.is_empty() && i.bytes().all(|c| c.is_ascii_digit()) && f.is_none_or(|f| !f.is_empty() && f.bytes().all(|c| c.is_ascii_digit()))
 }
 
+// ---------- level ----------
+
 fn level_op(o: &mut Open, a: &Args) -> Result<Out> {
-    analyze_start(o, &Args::default())?;
-    hear("level", o, a)
+    let target = match a.flags.get("target") { None => -20.0, Some(None) => 1.0, Some(Some(v)) => num_of(v, "target")? };
+    let only: Option<Vec<String>> = a.flags.get("tracks").map(|v| v.clone().unwrap_or_else(|| "true".into()).split(',').map(String::from).collect());
+    let an = analyze(o, None, None)?;
+    let sg = songr(o);
+    let mut out: Vec<String> = vec![];
+    for t in list(&an, &["tracks"]) {
+        let name = sf(t, &["name"]);
+        let Some(tr) = sg.tracks.iter().chain(sg.returns.iter()).find(|x| x.name == name) else { continue };
+        if only.as_ref().is_some_and(|ns| !ns.iter().any(|n| n.to_lowercase() == tr.name.to_lowercase())) { continue; }
+        let Some(lufs) = nf(t, &["lufs"]) else { out.push(format!("{}: silent, left", tr.name)); continue };
+        if sg.auto_lanes.iter().any(|l| l.node == tr.id && l.target == "vol" && !l.pts.is_empty()) { out.push(format!("{}: has volume automation, left", tr.name)); continue; }
+        let next = (-60f64).max(6f64.min(r1(tr.volume_db + (target - lufs))));
+        if (next - tr.volume_db).abs() < 0.1 { out.push(format!("{}: {} dB (already there)", tr.name, txt(tr.volume_db))); continue; }
+        o.ed.set_track(&tr.id, TrackFields { volume_db: Some(next), ..Default::default() });
+        out.push(format!("{}: {} → {} dB (was {} LUFS)", tr.name, txt(tr.volume_db), txt(next), txt(lufs)));
+    }
+    Ok(Out::Text(out.join("\n")))
 }
-fn masking_op(o: &mut Open, a: &Args) -> Result<Out> {
-    o.read_only = true;
-    hear("masking", o, a)
+
+// ---------- ab ----------
+
+/// A WAV (24-bit stereo, 48 kHz) from planar samples.
+pub fn wav24(path: &std::path::Path, l: &[f32], r: &[f32]) -> Result<()> {
+    let n = l.len();
+    let mut b: Vec<u8> = Vec::with_capacity(44 + n * 6);
+    b.extend(b"RIFF"); b.extend(((36 + n * 6) as u32).to_le_bytes()); b.extend(b"WAVEfmt "); b.extend(16u32.to_le_bytes()); b.extend(1u16.to_le_bytes()); b.extend(2u16.to_le_bytes());
+    b.extend(48000u32.to_le_bytes()); b.extend((48000u32 * 6).to_le_bytes()); b.extend(6u16.to_le_bytes()); b.extend(24u16.to_le_bytes()); b.extend(b"data"); b.extend(((n * 6) as u32).to_le_bytes());
+    for i in 0..n {
+        for x in [l[i], r[i]] {
+            let v = js_round((x as f64).clamp(-1.0, 1.0) * 8388607.0) as i32;
+            b.extend(&v.to_le_bytes()[..3]);
+        }
+    }
+    std::fs::write(path, b).map_err(|e| if e.kind() == std::io::ErrorKind::NotFound { anyhow::anyhow!("ENOENT: no such file or directory, open '{}'", path.display()) } else { anyhow::anyhow!("{e}") })?;
+    Ok(())
 }
-fn compare_op(o: &mut Open, a: &Args) -> Result<Out> {
-    o.read_only = true;
-    if a.has("taste") && a.pos.is_empty() && !a.has("before") && !a.has("runs") && !a.has("since") && !a.has("with") { bail!("togeda compare --taste (a taste check of the project) isn't ported to the Rust CLI yet (see crates/cli/README.md)"); }
-    analyze_start(o, a)?;
-    hear("compare", o, a)
+
+type Stereo = (Vec<f32>, Vec<f32>);
+fn read_stereo(f: &std::path::Path) -> Result<Stereo> {
+    let ch = crate::hits::decode_f32(f)?;
+    let l = ch.first().cloned().unwrap_or_default();
+    let r = ch.get(1).cloned().unwrap_or_else(|| l.clone());
+    Ok((l, r))
 }
-fn match_op(o: &mut Open, a: &Args) -> Result<Out> {
-    if std::env::consts::OS != "macos" { bail!("match uses Apple's AUNBandEQ: a Mac only for now"); }
-    if a.has("cut") { bail!("togeda match --cut (the AUNBandEQ band on a track) isn't ported to the Rust CLI yet (see crates/cli/README.md)"); }
-    if a.pos.is_empty() { bail!("match <project> <reference.wav>"); }
-    analyze_start(o, a)?;
-    hear("match", o, a)
+/// The window of `len` frames with the most energy (in 0.1 s steps).
+fn loudest(x: &Stereo, len: usize) -> Stereo {
+    let step = 4800usize;
+    let mut e: Vec<f64> = vec![];
+    let mut i = 0;
+    while i + step <= x.0.len() { let mut s2 = 0.0; for k in i..i + step { s2 += x.0[k] as f64 * x.0[k] as f64 + x.1[k] as f64 * x.1[k] as f64; } e.push(s2); i += step; }
+    let w = 1usize.max(len / step);
+    let (mut best, mut best_e) = (0usize, -1.0f64);
+    let mut run2: f64 = e.iter().take(w).sum();
+    let mut i = 0;
+    while i + w <= e.len() { if i > 0 { run2 += e[i + w - 1] - e[i - 1]; } if run2 > best_e { best_e = run2; best = i; } i += 1; }
+    let at = best * step;
+    let end = (at + len).min(x.0.len());
+    (x.0[at.min(x.0.len())..end].to_vec(), x.1[at.min(x.1.len())..end.min(x.1.len())].to_vec())
 }
+
 fn ab_op(o: &mut Open, a: &Args) -> Result<Out> {
     o.read_only = true;
-    let r = a.pos.first().map(|x| home(x));
-    if r.as_ref().is_none_or(|r| r.as_os_str().is_empty() || !r.exists()) { bail!("ab <project> <reference.wav>"); }
-    hear("ab", o, a)
+    let r = a.pos.first().filter(|x| !x.is_empty()).map(|x| home(x));
+    let Some(refp) = r.filter(|r| r.exists()) else { bail!("ab <project> <reference.wav>") };
+    let dir = std::env::temp_dir().join(format!("togeda-ab-{}", &uuid().replace('-', "")[..6]));
+    std::fs::create_dir_all(&dir)?;
+    let res = (|| -> Result<Out> {
+        let mix = dir.join("mix.wav");
+        let truthy = |k: &str| a.flags.get(k).is_some_and(|v| v.as_deref() != Some(""));
+        let ranged = truthy("from") || truthy("to");
+        readbounce::bounce("ab", o, &Req { out: mix.clone(), tail: 0.0, tail_given: ranged, from: a.str("from").filter(|x| !x.is_empty()), to: a.str("to").filter(|x| !x.is_empty()), ..Default::default() })?;
+        let a0 = read_stereo(&mix)?;
+        let b0 = read_stereo(&refp)?;
+        let secs = if truthy("seconds") { crate::ops_midi::fnum(a, "seconds", "seconds")?.unwrap_or(10.0) } else { 10.0 };
+        let n = if ranged { a0.0.len() } else { a0.0.len().min(js_round(secs * 48000.0).max(0.0) as usize) };
+        let aa: Stereo = if ranged { (a0.0[..n].to_vec(), a0.1[..n].to_vec()) } else { loudest(&a0, n) };
+        let bb = loudest(&b0, n.min(b0.0.len()));
+        // Each to -16 LUFS (its integrated loudness from togeda-render).
+        let lufs_of = |x: &Stereo, name: &str| -> Result<f64> {
+            let f = dir.join(name);
+            wav24(&f, &x.0, &x.1)?;
+            let v = render_json(&["analyze-wav", &f.to_string_lossy()])?;
+            Ok(v["lufs"].as_f64().unwrap_or(f64::NAN))
+        };
+        let (la, lb) = (lufs_of(&aa, "a.wav")?, lufs_of(&bb, "b.wav")?);
+        let (ga, gb) = (10f64.powf((-16.0 - la) / 20.0), 10f64.powf((-16.0 - lb) / 20.0));
+        let scale = |x: &Stereo, g: f64| -> Stereo { (x.0.iter().map(|v| (*v as f64 * g) as f32).collect(), x.1.iter().map(|v| (*v as f64 * g) as f32).collect()) };
+        let (as_, bs) = (scale(&aa, ga), scale(&bb, gb));
+        let gap = 24000usize;
+        let seq = [&as_, &bs, &as_, &bs];
+        let total: usize = seq.iter().map(|x| x.0.len() + gap).sum();
+        let (mut lo, mut ro) = (vec![0f32; total], vec![0f32; total]);
+        let mut at = 0;
+        for x in seq { lo[at..at + x.0.len()].copy_from_slice(&x.0); ro[at..at + x.1.len()].copy_from_slice(&x.1); at += x.0.len() + gap; }
+        let out_dir = o.dir.join("Bounced Files");
+        std::fs::create_dir_all(&out_dir)?;
+        let stem_of_ref = { let b = basename(&refp); match b.rfind('.') { Some(i) => b[..i].to_string(), None => b } };
+        let out = match a.flags.get("out") { Some(v) if v.as_deref() != Some("") => resolve(v.as_deref().unwrap_or("true")), _ => out_dir.join(format!("{} - AB with {}.wav", o.name, stem_of_ref)) };
+        wav24(&out, &lo, &ro)?;
+        let out_s = out.to_string_lossy().to_string();
+        let apart = |suffix: &str| match out_s.strip_suffix(".wav") { Some(h) => format!("{h}{suffix}"), None => out_s.clone() };
+        wav24(std::path::Path::new(&apart(" - A.wav")), &as_.0, &as_.1)?;
+        wav24(std::path::Path::new(&apart(" - B.wav")), &bs.0, &bs.1)?;
+        let clip = [&as_.0, &as_.1, &bs.0, &bs.1].iter().flat_map(|x| x.iter()).fold(0f64, |m, v| m.max((*v as f64).abs()));
+        let mut v = vec![("file", s(out_s)), ("order", s("A (yours), B (reference), A, B")), ("seconds", n_f(r1(aa.0.len() as f64 / 48000.0))),
+            ("loudness", obj(vec![("mixWas", n_f(la)), ("referenceWas", n_f(lb)), ("both", J::Num(-16.0))]))];
+        if clip > 1.0 { v.push(("note", s("a quieter part was raised past full scale and clipped: try --seconds or other bars"))); }
+        Ok(Out::Text(obj(v).pretty()))
+    })();
+    let _ = std::fs::remove_dir_all(&dir);
+    res
 }
+fn n_f(x: f64) -> J { J::Num(x) }

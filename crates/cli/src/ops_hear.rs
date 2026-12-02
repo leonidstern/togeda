@@ -817,7 +817,7 @@ fn from_name(name: &str) -> (Option<f64>, Option<String>) {
 }
 
 /// ICU-like order for names: punctuation, digits, letters (case-insensitive first, lowercase before uppercase).
-fn locale_cmp(a: &str, b: &str) -> std::cmp::Ordering {
+pub(crate) fn locale_cmp(a: &str, b: &str) -> std::cmp::Ordering {
     fn class(c: char) -> (u8, u32) {
         const PUNCT: &str = " _-,;:!?.'\"()[]{}@*/\\&#%`^+<=>|~$";
         if let Some(i) = PUNCT.find(c) { return (0, i as u32); }

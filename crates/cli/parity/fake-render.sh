@@ -32,10 +32,17 @@ if [ "$1" = beats ]; then echo '{"bpm":123.96,"confidence":3.5}'; exit 0; fi
 case "$1" in
   *.esn1) exec node "$(dirname "$0")/fake-render-bounce.mjs" "$@" ;;
 esac
+if [ "$1" = decode ]; then exec node "$(dirname "$0")/fake-render-decode.mjs" "$2" "$3"; fi
 if [ "$1" = onsets ]; then
   # `onsets <file>`: fixed hit places (frames) inside the file's 16-bit mono WAV, and its frame count.
   size=$(wc -c < "$2" | tr -d ' ')
   awk -v n=$(( (size - 44) / 2 )) 'BEGIN { split("0 5800 12100 24300 30050 47900 61000 72200 96000 130000 150500 190000", h, " "); printf "{\"onsets\":["; k = 0; for (i = 1; i <= 12; i++) if (h[i] + 0 < n) { printf "%s%d", (k++ ? "," : ""), h[i] }; printf "],\"frames\":%d}\n", n }'
+  exit 0
+fi
+if [ "$1" = analyze-wav ]; then
+  # `analyze-wav <file>`: a made-up reading that follows the file's size (the same bytes, the same numbers)
+  size=$(wc -c < "$2" | tr -d ' ')
+  awk -v n="$size" 'BEGIN { k = n % 97; l = -22 + k / 12; printf "{\"from\":0,\"frames\":%d,\"seconds\":%.3f,\"lufs\":%.1f,\"range\":%.1f,\"truePeak\":%.1f,\"samplePeak\":-3.2,\"clippedSamples\":0,\"balance\":{\"lowPercent\":%.1f,\"midPercent\":47.5,\"highPercent\":%.1f},\"mono\":{\"correlation\":0.91,\"lufs\":%.1f,\"dropLu\":0.4},\"silent\":[],\"sections\":[],\"tracks\":[],\"missing\":[],\"bands\":[{\"hz\":62,\"db\":%.1f},{\"hz\":250,\"db\":-20.5},{\"hz\":1000,\"db\":-24.3},{\"hz\":4000,\"db\":%.1f},{\"hz\":16000,\"db\":-38.1}],\"dynamics\":{\"crestDb\":%.1f,\"punchDb\":3.2,\"transientsPerSecond\":2.4},\"tempo\":{\"bpm\":%d,\"confidence\":%.1f},\"key\":{\"name\":\"C major\",\"confidence\":0.7}}\n", n / 4, n / 192000, l, 5 + k / 20, -2 + k / 40, 30 + k / 10, 22 - k / 10, l - 0.5, -26 + k / 15, -33 + k / 20, 9 + k / 30, 100 + k, 2 + k / 40 }'
   exit 0
 fi
 [ "$1" = music ] || { echo '{"error":"not here"}'; exit 2; }

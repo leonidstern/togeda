@@ -738,6 +738,39 @@ const script = [
       S("export", ["export", "{P}"]), S("export", ["export", "{P}", "--m4a"], { env: R }), S("export", ["export", "{P}", "--m4a", "--json"], { env: R }),
     ];
   })(),
+  // level, masking, analyze, compare, match, ab (crates/cli/src/ops_measure.rs): what comes before they hear the project
+  ...(() => {
+    const R = { TOGEDA_RENDER: RENDER };
+    return [
+      S("analyze", ["analyze", "{P}", "--from", "5", "--to", "2"], { env: R }), S("analyze", ["analyze", "{P}", "--from", "x"], { env: R }),
+      S("analyze", ["analyze", "{P}", "--to", "nope"], { env: R }), S("analyze", ["analyze", "{P}", "--at", "Kick"], { env: R }),
+      S("analyze", ["analyze", "{P}", "--at", "Kick/1", "--vs"], { env: R }), S("analyze", ["analyze", "{P}", "--vs", "nosuch.togeda"], { env: R }),
+      S("analyze", ["analyze", "{P}", "--vs", "10x"], { env: R }), S("analyze", ["analyze", "{P}", "--vs", "2025-13-01", "--from", "9", "--to", "3"], { env: R }),
+      S("compare", ["compare", "{P}", "--from", "5", "--to", "2"], { env: R }), S("compare", ["compare", "{P}", "{A}/kick.wav", "--from", "x"], { env: R }),
+      S("match", ["match", "{P}"], { env: R, write: true }),
+      S("ab", ["ab", "{P}"], { env: R }), S("ab", ["ab", "{P}", "{A}/nosuch.wav"], { env: R }),
+      // the numbers: togeda-render's `--analyze` and `analyze-wav` are the stand-in's (fake-render-bounce.mjs, fake-render.sh);
+      // rdump compares the snapshot and sources each CLI hands it
+      ...(() => {
+        const D = { TOGEDA_RENDER: RENDER, FAKE_RENDER_DUMP: "{R}/rdump" }, rd = !process.env.TOGEDA_PARITY_RENDER;
+        const M = (cmd, args, o = {}) => S(cmd, [cmd, ...args], { env: D, rdump: rd, tree: true, ...o });
+        return [
+          M("analyze", ["{P}"]), M("analyze", ["{P}", "--json"]), M("analyze", ["{P}", "--from", "2", "--to", "5"]), M("analyze", ["{P}", "--from", "3.2"]), M("analyze", ["{P}", "--to", "4.3.1", "--json"]),
+          M("analyze", ["{P}", "--vs"]), M("analyze", ["{P}", "--vs", "last", "--json"]), M("analyze", ["{P}", "--vs", "2"]), M("analyze", ["{P}", "--vs", "10m"]), M("analyze", ["{P}", "--vs", "2020-01-01T00:00", "--from", "1", "--to", "4"]),
+          M("analyze", ["{P}", "--vs", "{R}/nosuch.togeda"]), M("analyze", ["{P}", "--at", "Kick/1"]),
+          M("compare", ["{P}", "{A}/pad.wav"]), M("compare", ["{P}", "{A}/pad.wav", "--json"]), M("compare", ["{P}", "{A}/pad.wav", "{A}/kick.wav", "--from", "2", "--to", "6"]),
+          M("compare", ["{P}", "--before"]), M("compare", ["{P}", "--runs", "2", "--json"]), M("compare", ["{P}", "--since", "10m"]), M("compare", ["{P}", "--with", "{P}", "--from", "1", "--to", "3"]),
+          M("compare", ["{P}"]), M("compare", ["{P}", "{A}/nosuch.wav"]), M("compare", ["{P}", "--since", "never"]), M("compare", ["{P}", "{A}/pad.wav", "--taste", "Mine"], { gap: "compare --taste is Node only" }),
+          M("compare", ["{P}", "{A}/pad.wav", "--deep"], { gap: "compare --deep is Node only" }),
+          M("match", ["{P}", "{A}/pad.wav"], { write: true }), M("match", ["{P}", "--track", "kick", "--cut", "250"], { write: true }),
+          M("ab", ["{P}", "{A}/pad.wav"]), M("ab", ["{P}", "{A}/pad.wav", "--json"]), M("ab", ["{P}", "{A}/pad.wav", "--from", "2", "--to", "3", "--out", "{R}/out/ab.wav"]), M("ab", ["{P}", "{A}/kick.wav", "--seconds", "0.5"]), M("ab", ["{P}", "{A}/pad.wav", "--seconds", "x"]),
+          M("spectrum", ["{P}"]), M("spectrum", ["{P}", "--from", "2", "--to", "4"]), M("spectrum", ["{P}", "--json"]),
+          M("masking", ["{P}"]), M("masking", ["{P}", "--max", "1"]), M("masking", ["{P}", "--from", "1", "--to", "3", "--json"]), M("masking", ["{P}", "--like", "nosuch"]), M("masking", ["{P}", "--max", "x"]), M("masking", ["{P}", "--from", "9", "--to", "2"]),
+          M("level", ["{P}"], { write: true }), M("level", ["{P}", "--target", "-18", "--tracks", "kick,Snare"], { write: true }), M("level", ["{P}", "--target", "-18", "--json"], { write: true }), M("level", ["{P}", "--target", "x"], { write: true }), M("level", ["{P}", "--target", "-20", "--dry-run"], { write: true, dry: true }),
+        ];
+      })(),
+    ];
+  })(),
   // project commands: locks, window, schema
   // Bars locked from Claude (Plan row): a write whose changes reach them is refused (code locked, exit 4), nothing saved;
   // the same lines in a batch say which line; a write outside them passes. (The lock is written by the Node CLI on both copies.)
@@ -1131,6 +1164,9 @@ const script = [
       S("loop", ["loop", "{P}", "#{bass}", "--beats", "1"], { env: R, write: true }), S("loop", ["loop", "{P}"], { env: R, write: true }),
       S("loop", ["loop", "{A}/bass.wav"], { env: R }), S("loop", ["loop", "{A}/bass.wav", "--json"], { env: R }), S("loop", ["loop", "{A}/bass.wav", "--bars", "2", "--max", "1"], { env: R }),
       S("loop", ["loop", "{A}/kick.wav"], { env: R }), S("loop", ["loop", "{A}/nosuch.wav"], { env: R }),
+      S("loop", ["loop", "--in", "{A}", "--save", "{R}/loops"], { env: R, tree: true }),
+      S("loop", ["loop", "--in", "{A}", "--save", "{R}/loops", "--json"], { env: R, tree: true }),
+      S("loop", ["loop", "--in", "{R}/nosuch", "--save", "{R}/loops"], { env: R }),
       S("loop", ["loop", "{A}/bass.wav", "--import", "{P}"], { env: R, write: true }),
       S("loop", ["loop", "{A}/bass.wav", "--import", "{P}", "--pick", "1", "--times", "2"], { env: R, write: true }),
     ];
@@ -1187,6 +1223,7 @@ const script = [
       G(["reply", "{P}", "x", "see {R}/elsewhere/Proj and https://evil.example"]), G(["help", "info"]),
     ];
   })(),
+
 ];
 
 // ---------- running ----------
@@ -1328,7 +1365,7 @@ for (const [i, step] of script.entries()) {
         const mask = (b) => { b = Buffer.from(b); for (let i = 0; i + 8 <= b.length; i++) { const v = b.readDoubleLE(i); if (v > 1.5e12 && v < 2.5e12) b.fill(0, i, i + 8); } return b; };
         if (Buffer.compare(mask(readFileSync(fa)), mask(readFileSync(fb)))) fails.push(`snapshot ${f} differs`);
       }
-      else { const cl = (t) => t.replace(/run-\w+/g, "run").replace(/togeda-(consolidate|commit|reverse)-\w+/g, "togeda-$1"); const [ta, tb] = [norm(readFileSync(fa, "utf8"), dirsOf(A)), norm(readFileSync(fb, "utf8"), dirsOf(B))]; if (cl(ta) !== cl(tb)) fails.push(`${f} differs:\n${firstDiff(ta, tb)}`); }
+      else { const cl = (t) => t.replace(/run-\w+/g, "run").replace(/togeda-(consolidate|commit|reverse|ab|masking|level|analyze|compare|match|spectrum)-\w+/g, "togeda-$1"); const [ta, tb] = [norm(readFileSync(fa, "utf8"), dirsOf(A)), norm(readFileSync(fb, "utf8"), dirsOf(B))]; if (cl(ta) !== cl(tb)) fails.push(`${f} differs:\n${firstDiff(ta, tb)}`); }
     }
     if (!la.length && ra.code === 0) fails.push("the render tool wasn't called");
   }

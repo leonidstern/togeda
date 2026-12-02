@@ -1,7 +1,7 @@
 #![allow(clippy::needless_range_loop, clippy::manual_range_contains, clippy::neg_cmp_op_on_partial_ord, clippy::too_many_arguments)]
 //! `loop`: a clean loop from a long recording (web/src/arrange/loops.ts through loopPlace.ts, togeda.ts `loopsIn`).
 //! `loop <project> <#clip>` lists a clip's loops and `--pick` makes one; `loop <audio file>` lists a recording's
-//! loops (`--import <project> --pick <n>` brings it in first). `loop --in <folder> --save <folder>` isn't ported.
+//! loops (`--import <project> --pick <n>` brings it in first). `loop --in <folder> --save <folder>` saves a folder's best loops as WAVs.
 use crate::args::Args;
 use crate::hits::{audio_paths, pcm_of, render_json, RATE};
 use crate::json::{arr, n, num, obj, s, J};
@@ -51,7 +51,11 @@ fn flag_num(a: &Args, k: &str, d: f64) -> Result<f64> {
     match a.flags.get(k) { None => Ok(d), Some(v) => { let v = v.clone().unwrap_or_else(|| "true".into()); if v == "true" { Ok(1.0) } else { num_of(&v, k) } } }
 }
 
-pub struct LoopsRead { pub loops: Vec<Loop>, pub bpm: f64, pub stretches: Value, pub stretches_j: crate::json::J }
+pub struct LoopsRead { pub loops: Vec<Loop>, pub bpm: f64, pub stretches: Value, pub stretches_j: crate::json::J, pub keys: Vec<(f64, String)> }
+impl LoopsRead {
+    /// The key at a frame (the last key whose bar has started).
+    pub fn key_at(&self, f: f64) -> Option<String> { let mut k = None; for x in &self.keys { if x.0 <= f { k = Some(x.1.clone()); } } k }
+}
 
 /// The loops in a file (or in frames [from, to) of it, a clip's span), best first.
 pub fn loops_in(path: &Path, from: Option<f64>, to: Option<f64>, lengths: Option<Vec<usize>>, xf_ms: f64, bpb: usize) -> Result<LoopsRead> {
@@ -64,7 +68,12 @@ pub fn loops_in(path: &Path, from: Option<f64>, to: Option<f64>, lengths: Option
     let sections: Vec<f64> = mu["sections"].as_array().map(|a| a.iter().filter_map(|x| x["fromBar"].as_f64()).filter_map(|fb| bars.get((fb as i64 - 1).max(0) as usize).copied()).filter(|f| *f > 0.0).collect()).unwrap_or_default();
     let loops = find_loops(&LoopInput { ch: &ch, rate: RATE, bars: bars.clone(), beats: nums(&mu["beatStarts"]), downbeat: mu["downbeat"].as_f64(), onsets: nums(&on["onsets"]).unwrap_or_default(),
         beats_per_bar: bpb, from, to, lengths, sections, xf_ms });
-    Ok(LoopsRead { loops, bpm: mu["bpm"].as_f64().unwrap_or(0.0), stretches: mu.get("stretches").cloned().unwrap_or(json!([])), stretches_j: ordered_stretches(&mu_text) })
+    let keys: Vec<(f64, String)> = mu["key"].as_array().map(|a| a.iter().filter_map(|x| {
+        let fb = x["fromBar"].as_f64()?;
+        let at = if fb >= 1.0 { bars.get(fb as usize - 1).copied().unwrap_or(f64::INFINITY) } else { f64::INFINITY };
+        Some((at, x["key"].as_str()?.to_string()))
+    }).collect()).unwrap_or_default();
+    Ok(LoopsRead { loops, bpm: mu["bpm"].as_f64().unwrap_or(0.0), stretches: mu.get("stretches").cloned().unwrap_or(json!([])), stretches_j: ordered_stretches(&mu_text), keys })
 }
 
 fn clock(frames: f64) -> String {
@@ -116,7 +125,6 @@ fn tempo_words(bpm: f64, stretches: &Value) -> String {
 // ---------- loop <project> <#clip> ----------
 
 fn loop_op(o: &mut Open, a: &Args) -> Result<Out> {
-    if a.has("in") { bail!("togeda loop --in … isn't ported to the Rust CLI yet (see crates/cli/README.md)"); }
     let sg = song(o);
     let cref = a.pos.first().cloned().unwrap_or_default();
     let c = find_clip(&sg, cref.strip_prefix('#').unwrap_or(&cref))?.clone();
@@ -307,4 +315,164 @@ fn ordered_stretches(text: &str) -> crate::json::J {
     struct Top { #[serde(default)] stretches: Vec<OrdObj> }
     let t: Top = serde_json::from_str(text).unwrap_or(Top { stretches: vec![] });
     J::Arr(t.stretches.into_iter().map(|o| J::Obj(o.0.into_iter().map(|(k, v)| (k, J::from_value(&v))).collect())).collect())
+}
+
+// ---------- loop --in <folder> --save <folder> ----------
+
+/// A bext chunk (version 1, with its 8-byte header), even-sized (bwf.ts `bextChunk`), stamped now.
+fn bext_chunk(description: &str, channels: usize) -> Vec<u8> {
+    let history = format!("A=PCM_FLOAT,F=48000,W=32,M={},T=Togeda\r\n", if channels == 1 { "mono" } else if channels == 2 { "stereo" } else { "multi" });
+    let size = 602 + history.len() + (history.len() % 2);
+    let mut out = vec![0u8; 8 + size];
+    let ascii = |out: &mut Vec<u8>, at: usize, text: &str, max: usize| {
+        let b = text.as_bytes();
+        let mut n = b.len().min(max);
+        while n > 0 && n < b.len() && (b[n] & 0xc0) == 0x80 { n -= 1; }
+        out[at..at + n].copy_from_slice(&b[..n]);
+    };
+    let secs = (now_ms() / 1000.0).floor() as libc::time_t;
+    let mut tm: libc::tm = unsafe { std::mem::zeroed() };
+    unsafe { libc::localtime_r(&secs, &mut tm); }
+    ascii(&mut out, 0, "bext", 4);
+    out[4..8].copy_from_slice(&(size as u32).to_le_bytes());
+    ascii(&mut out, 8, description, 256);
+    ascii(&mut out, 8 + 256, "Togeda", 32);
+    ascii(&mut out, 8 + 320, &format!("{:04}-{:02}-{:02}", tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday), 10);
+    ascii(&mut out, 8 + 330, &format!("{:02}:{:02}:{:02}", tm.tm_hour, tm.tm_min, tm.tm_sec), 8);
+    out[8 + 346..8 + 348].copy_from_slice(&1u16.to_le_bytes());
+    let h = history.as_bytes();
+    out[8 + 602..8 + 602 + h.len()].copy_from_slice(h);
+    out
+}
+/// togeda.ts `floatWav(chs, chunk)`: a 32-bit float WAV at 48 kHz with `chunk` before the data.
+fn float_wav_with(chs: &[Vec<f32>], chunk: &[u8]) -> Vec<u8> {
+    let (k, n) = (chs.len(), chs[0].len());
+    let data = n * 4 * k;
+    let total = 12 + 24 + chunk.len() + 8 + data;
+    let mut b = Vec::with_capacity(total);
+    b.extend(b"RIFF"); b.extend(((total - 8) as u32).to_le_bytes()); b.extend(b"WAVE");
+    b.extend(b"fmt "); b.extend(16u32.to_le_bytes()); b.extend(3u16.to_le_bytes()); b.extend((k as u16).to_le_bytes());
+    b.extend(48000u32.to_le_bytes()); b.extend((48000u32 * 4 * k as u32).to_le_bytes()); b.extend((4 * k as u16).to_le_bytes()); b.extend(32u16.to_le_bytes());
+    b.extend(chunk);
+    b.extend(b"data"); b.extend((data as u32).to_le_bytes());
+    for i in 0..n { for c in chs { b.extend(c[i].to_le_bytes()); } }
+    b
+}
+
+fn walk_audio(d: &Path, to: &Path, takes: &mut Vec<std::path::PathBuf>) {
+    if resolve(&d.to_string_lossy()) == resolve(&to.to_string_lossy()) { return; }
+    let Ok(rd) = std::fs::read_dir(d) else { return };
+    let mut es: Vec<(String, bool)> = rd.filter_map(|e| e.ok()).map(|e| (e.file_name().to_string_lossy().to_string(), e.file_type().is_ok_and(|t| t.is_dir()))).collect();
+    es.sort_by(|x, y| crate::ops_hear::locale_cmp(&x.0, &y.0));
+    for (name, is_dir) in es {
+        if name.starts_with('.') { continue; }
+        let f = d.join(&name);
+        if is_dir { walk_audio(&f, to, takes); } else if AUDIO_EXT.iter().any(|e| name.to_lowercase().ends_with(&format!(".{e}"))) { takes.push(f); }
+    }
+}
+
+/// `togeda loop --in <folder> --save <folder> [--per 2] [--min 85] [--bars …] [--beats 4] [--xf 15]`: the best clean loops of
+/// every take in a folder, each saved as a WAV exactly its bars long whose last --xf ms crossfades from the take's audio before
+/// the loop, so it loops seamlessly; a file already saved is left alone (and the analysis is kept in the save folder).
+pub fn loop_folder(rest: &[String], dry: bool) -> Result<Out> {
+    let a = Args::parse(rest);
+    let from = crate::ops_midi::home(&a.str("in").unwrap_or_default());
+    let save = match a.flags.get("save") { Some(Some(s)) if !s.is_empty() => s.clone(), _ => bail!("loop --in: say where the loops go with --save <folder>") };
+    let to = crate::ops_midi::home(&save);
+    if !from.is_dir() { bail!("no folder {}", a.str("in").unwrap_or_default()); }
+    let per = flag_num(&a, "per", 2.0)?;
+    let min = flag_num(&a, "min", 85.0)?;
+    let xf_ms = flag_num(&a, "xf", 15.0)?;
+    let beats = beats_of(&a, None)?;
+    let lengths = loop_lengths(&a)?;
+    let mut takes: Vec<std::path::PathBuf> = vec![];
+    walk_audio(&from, &to, &mut takes);
+    if takes.is_empty() { bail!("no audio files in {}", a.str("in").unwrap_or_default()); }
+    if !dry { std::fs::create_dir_all(&to)?; }
+    // What each take gave last time, by its size and time and the options (in the save folder).
+    let index_file = to.join(".togeda-loops.json");
+    let opts = J::Arr(vec![n(11.0), lengths.as_ref().map_or(J::Null, |l| arr(l.iter().map(|x| n(*x as f64)).collect())), n(beats as f64), n(per), n(min), n(xf_ms)]).compact();
+    let mut index: Vec<(String, J)> = match std::fs::read_to_string(&index_file).ok().and_then(|t| crate::jsonparse::parse_ordered(&t)) { Some(J::Obj(m)) => m, _ => vec![] };
+    let put = |index: &mut Vec<(String, J)>, k: String, v: J| match index.iter_mut().find(|e| e.0 == k) { Some(e) => e.1 = v, None => index.push((k, v)) };
+    let keep = |index: &Vec<(String, J)>| { if !dry { let _ = std::fs::write(&index_file, J::Obj(index.clone()).compact()); } };
+    let rank = |f: &Path| { let e = format!(".{}", f.extension().map_or(String::new(), |x| x.to_string_lossy().to_lowercase())); [".wav", ".wave", ".aif", ".aiff", ".flac", ".caf", ".m4a", ".mp3", ".ogg"].iter().position(|x| *x == e).map_or(-1i64, |i| i as i64) };
+    let stem_of = |f: &Path| { let b = basename(f); match b.rfind('.') { Some(i) => b[..i].to_string(), None => b } };
+    let key_of = |f: &Path| f.parent().unwrap_or(Path::new("")).join(stem_of(f)).to_string_lossy().to_lowercase();
+    let mut by_take: Vec<(String, std::path::PathBuf)> = vec![];
+    let mut ranked = takes.clone();
+    ranked.sort_by_key(|f| rank(f));
+    for f in &ranked { let k = key_of(f); if !by_take.iter().any(|x| x.0 == k) { by_take.push((k, f.clone())); } }
+    let mut lines: Vec<String> = vec![];
+    let (mut saved, mut had, mut same, mut unchanged) = (0usize, 0usize, 0usize, 0usize);
+    for f in &takes {
+        let take = stem_of(f);
+        if by_take.iter().find(|x| x.0 == key_of(f)).map(|x| &x.1) != Some(f) { same += 1; continue; }
+        let md = std::fs::metadata(f)?;
+        let mtime = md.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0.0, |d| d.as_secs() as f64 * 1000.0 + d.subsec_nanos() as f64 / 1e6);
+        let size = md.len() as f64;
+        let fk = resolve(&f.to_string_lossy()).to_string_lossy().to_string();
+        if let Some(was) = index.iter().find(|e| e.0 == fk).map(|e| &e.1) {
+            let files: Vec<String> = match was.get("files") { Some(J::Arr(l)) => l.iter().filter_map(|x| if let J::Str(t) = x { Some(t.clone()) } else { None }).collect(), _ => vec![] };
+            if crate::ops_measure::nf(was, &["size"]) == Some(size) && crate::ops_measure::nf(was, &["mtime"]) == Some(mtime) && crate::ops_measure::sf(was, &["opts"]) == opts && files.iter().all(|x| to.join(x).exists()) {
+                unchanged += 1; had += files.len(); continue;
+            }
+        }
+        let entry = |files: Vec<String>| obj(vec![("size", n(size)), ("mtime", n(mtime)), ("opts", s(opts.clone())), ("files", arr(files.into_iter().map(J::Str).collect()))]);
+        let mut made: Vec<String> = vec![];
+        let r = (|| -> Result<()> {
+            let read = loops_in(f, None, None, lengths.clone(), xf_ms, beats)?;
+            let good: Vec<Loop> = best_loops(&read.loops, per).into_iter().filter(|x| x.score >= min && !x.notes.iter().any(|n| n.starts_with("its kicks drift"))).collect();
+            if good.is_empty() {
+                lines.push(format!("{take}: no loop scores {} or more{}", num(min), if read.loops.is_empty() { String::new() } else { format!(" (best {})", num(js_round(read.loops.iter().fold(f64::NEG_INFINITY, |m, x| m.max(x.score))))) }));
+                put(&mut index, fk.clone(), entry(vec![]));
+                return Ok(());
+            }
+            let ch = pcm_of(f)?;
+            for x in &good {
+                let k = read.key_at(x.s).map(|k| { let k = k.trim_end(); let l = k.to_lowercase(); if l.ends_with("major") { k[..k.len() - 5].trim_end().to_string() } else if l.ends_with("minor") { format!("{}m", k[..k.len() - 5].trim_end()) } else { k.to_string() } });
+                let b1 = r1(x.bpm);
+                let bpm_text = if b1.fract() == 0.0 { num(b1) } else { to_fixed(b1, 1) };
+                let name = format!("{take} · {} · {} bar{} · {bpm_text} BPM{}.wav", if x.bars == 1 { format!("bar {}", x.bar + 1) } else { format!("bars {}-{}", x.bar + 1, x.bar + x.bars) }, x.bars, if x.bars > 1 { "s" } else { "" }, k.map_or(String::new(), |k| format!(" · {k}")));
+                let out = to.join(name.replace(['/', '\\', ':'], "-"));
+                made.push(basename(&out));
+                if out.exists() { had += 1; continue; }
+                if dry { lines.push(format!("would save {}  (score {})", basename(&out), num(js_round(x.score)))); continue; }
+                // The end's last xf frames fade into the audio before the start, which plays on into the start itself.
+                let len = x.e - x.s;
+                let xf = js_round(xf_ms / 1000.0 * RATE).min(x.s).min((len / 4.0).floor()) as usize;
+                let (s0, e0) = (x.s as usize, x.e as usize);
+                let chs: Vec<Vec<f32>> = ch.iter().map(|c| {
+                    let mut o2: Vec<f32> = c[s0..e0].to_vec();
+                    let l = e0 - s0;
+                    for i in 0..xf {
+                        let t = (i as f64 + 0.5) / xf as f64;
+                        let (out2, in2) = ((t * std::f64::consts::PI / 2.0).cos(), (t * std::f64::consts::PI / 2.0).sin());
+                        o2[l - xf + i] = (c[e0 - xf + i] as f64 * out2 + c[s0 - xf + i] as f64 * in2) as f32;
+                    }
+                    o2
+                }).collect();
+                let chunk = bext_chunk(&format!("{take} bars {}-{}", x.bar + 1, x.bar + x.bars), chs.len());
+                std::fs::write(&out, float_wav_with(&chs, &chunk))?;
+                lines.push(format!("saved {}  (score {})", basename(&out), num(js_round(x.score))));
+                saved += 1;
+            }
+            put(&mut index, fk.clone(), entry(made.clone()));
+            Ok(())
+        })();
+        if let Err(e) = r {
+            let m = e.to_string();
+            lines.push(format!("{take}: {}", match m.find(": ") { Some(i) if !m[..i].contains(':') => m[i + 2..].to_string(), _ => m.clone() }));
+            if ["no steady beat", "free time", "too short"].iter().any(|w| m.contains(w)) { put(&mut index, fk.clone(), entry(vec![])); }
+        }
+        if !dry && (saved + unchanged) % 20 == 0 { keep(&index); }
+    }
+    keep(&index);
+    let nt = takes.len();
+    lines.push(format!("{nt} take{}: {}{}{}{}; find them: togeda sounds --in {}", if nt > 1 { "s" } else { "" },
+        if dry { "nothing saved (--dry-run)".to_string() } else { format!("{saved} loop{} saved to {save}", if saved == 1 { "" } else { "s" }) },
+        if had > 0 { format!(", {had} already there") } else { String::new() },
+        if unchanged > 0 { format!(", {unchanged} take{} unchanged since the last run", if unchanged > 1 { "s" } else { "" }) } else { String::new() },
+        if same > 0 { format!(", {same} other format{} of the same take{} skipped", if same > 1 { "s" } else { "" }, if same > 1 { "s" } else { "" }) } else { String::new() },
+        s(save).compact()));
+    t(lines.join("\n"))
 }

@@ -32,6 +32,8 @@ mod ops_audio;
 mod ops_loop;
 mod ops_spectrum;
 mod ops_measure;
+mod ops_compare;
+mod ops_freq;
 mod readbounce;
 mod spectrum;
 mod loops;
@@ -263,6 +265,7 @@ pub(crate) fn run(mut argv: Vec<String>) -> Result<String> {
     if let Some(r) = ops_hear::global(&cmd, &rest, &agent, dry, as_json, &wrap) { return r; }
     if cmd == "batch" { return batch(&rest, &agent, as_json, dry, &icon, &wrap); }
     if let Some(r) = ops_project::global(&cmd, &rest) { return r; } // (their text is printed as it is, --json and --dry-run or not, as in togeda.ts)
+    if cmd == "loop" && rest.iter().any(|x| x == "--in") { return Ok(match ops_loop::loop_folder(&rest, dry)? { Out::Json(j) => wrap(j, None), Out::Text(t) => t }); }
     if cmd == "loop" && rest.first().is_some_and(|x| ops_loop::is_audio_file(x)) {
         return Ok(match ops_loop::loop_file(&rest, as_json, &agent, dry)? { Out::Json(j) => wrap(j, None), Out::Text(t) => t });
     }

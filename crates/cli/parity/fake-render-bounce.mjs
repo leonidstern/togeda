@@ -4,6 +4,8 @@
 // sources, the arguments) so the parity run can compare what the Node and Rust CLIs hand to the tool.
 import { createHash } from "node:crypto";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+
+import { copyFileSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 const [snap, tsv, framesArg, mix, ...rest] = process.argv.slice(2);
@@ -39,6 +41,25 @@ let printSum = 0;
 if (prints) {
   const lines = readdirSync(prints).filter((f) => f.endsWith(".f32")).sort().map((f) => { const b = readFileSync(join(prints, f)); printSum += b.length % 997; return `${f} ${b.length} ${createHash("sha256").update(b).digest("hex")}`; });
   if (dump) writeFileSync(join(dump, `${readdirSync(dump).filter((f) => f.endsWith(".esn1")).length - 1}.prints`), lines.join("\n") + "\n");
+
+let from = 0; const stems = []; const analyze = rest.includes("--analyze"); const secs = [];
+for (let i = 0; i < rest.length; i++) {
+  if (rest[i] === "--from") from = Number(rest[++i]);
+  else if (rest[i] === "--section") { const [a, z, ...nm] = rest[++i].split(":"); secs.push([Number(a), Number(z), nm.join(":")]); }
+  else if (rest[i] === "--stem") { const v = rest[++i], k = v.indexOf("="); stems.push([Number(v.slice(0, k)), v.slice(k + 1)]); }
+}
+const frames = Number(framesArg);
+if (analyze) {
+  // `--analyze`: one made-up reading of the project's mix, varying with the snapshot's bytes so two states of a project differ.
+  const bytes = readFileSync(snap); let h = 7; for (const b of bytes) h = (h * 31 + b) % 100003;
+  const x = (k, m = 100) => ((h * (k + 3)) % m) / 10;
+  const lufs = Math.round((-24 + x(1) * 0.8) * 10) / 10;
+  const num1 = (v) => (v === null ? "null" : String(Math.round(v * 10) / 10));
+  const section = ([a, z, nm], i) => `{"name":${JSON.stringify(nm)},"start":${a},"end":${z},"lufs":${num1(lufs + i - 1)},"peak":${num1(-6 - i)}}`;
+  const tracks = [0, 1, 2].map((t) => `{"track":${t},"lufs":${t === 2 ? "null" : num1(lufs - 3 - t * 2 + x(t + 4) * 0.1)},"peak":${num1(-8 - t)},"energyPercent":${num1(50 - t * 15 + x(t + 9) * 0.2)}}`);
+  const bands = [31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000].map((hz, i) => `{"hz":${hz},"db":${num1(-30 + i * 2 + x(i + 2) * 0.3)}}`);
+  console.log(`{"from":${from},"frames":${frames},"seconds":${Math.round((frames / 48000) * 1000) / 1000},"lufs":${num1(lufs)},"range":${num1(6 + x(2) * 0.1)},"truePeak":${num1(-2.5 - x(3) * 0.1)},"samplePeak":${num1(-2.9)},"clippedSamples":0,"balance":{"lowPercent":${num1(30 + x(5) * 0.2)},"midPercent":${num1(50)},"highPercent":${num1(20 - x(5) * 0.2)}},"mono":{"correlation":${(0.8 - x(6) * 0.01).toFixed(2)},"lufs":${num1(lufs - 0.8)},"dropLu":0.8},"silent":${frames > 96000 ? "[[48000,72000]]" : "[]"},"sections":[${secs.map(section).join(",")}],"tracks":[${tracks.join(",")}],"missing":[],"bands":[${bands.join(",")}],"dynamics":{"crestDb":${num1(11 + x(7) * 0.1)},"punchDb":${num1(4)},"transientsPerSecond":${num1(3.5)}},"tempo":{"bpm":120,"confidence":${num1(3.1)}},"key":{"name":"A minor","confidence":0.4}}`);
+  process.exit(0);
 }
 function wav(path, track) {
   // 16-bit stereo, a quiet sine whose pitch follows the track and whose length is the asked frames (capped at 10 s).

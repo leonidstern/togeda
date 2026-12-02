@@ -106,6 +106,11 @@ pub fn wav_samples(b: &[u8]) -> Option<(f64, Vec<Vec<f32>>)> {
 pub fn pcm_of(path: &Path) -> Result<Vec<Vec<f32>>> {
     let b = std::fs::read(path)?;
     if let Some((rate, ch)) = wav_samples(&b) { if rate == RATE { return Ok(ch); } }
+    decode_f32(path)
+}
+
+/// togeda.ts `decodeF32`: a file decoded by togeda-render (whatever it is), planar float channels.
+pub fn decode_f32(path: &Path) -> Result<Vec<Vec<f32>>> {
     let tmp = std::env::temp_dir().join(format!("togeda-pcm-{}-{}.f32", std::process::id(), crate::util::uuid()));
     let p = path.to_string_lossy().to_string();
     let info = render_json(&["decode", &p, &tmp.to_string_lossy()]);

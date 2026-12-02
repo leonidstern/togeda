@@ -50,7 +50,7 @@ pub fn band_text(rel: &[f64], r: Option<&[f64]>, n: usize) -> String {
 }
 
 /// A profile's 1/3-octave spectrum (dB under the whole): each song's ear `third` (kept numbers for links), averaged.
-fn profile_third(p: &Value) -> Result<Option<(Vec<f64>, usize)>> {
+pub(crate) fn profile_third(p: &Value) -> Result<Option<(Vec<f64>, usize)>> {
     let mut rows: Vec<Vec<f64>> = vec![];
     for sg in p["songs"].as_array().into_iter().flatten() {
         let file = sg["file"].as_str().unwrap_or("");
@@ -103,13 +103,13 @@ fn spectrum_op(o: &mut Open, a: &Args) -> Result<Out> {
             match wav_samples(&b) { Some(x) => x, None => bail!("{}", unread(&f, &b)) }
         }
         None => {
-            let tmp = std::env::temp_dir().join(format!("togeda-spectrum-{}", std::process::id()));
+            let tmp = std::env::temp_dir().join(format!("togeda-spectrum-{}", &crate::util::uuid().replace('-', "")[..6]));
             std::fs::create_dir_all(&tmp)?;
             let mix = tmp.join("mix.wav");
-            let r = readbounce::bounce("spectrum", o, &Req { out: mix.clone(), tail: 1.0, tail_given: true, from: a.str("from"), to: a.str("to"), heard: true, ..Default::default() });
+            let r = readbounce::bounce("spectrum", o, &Req { out: mix.clone(), tail: 1.0, tail_given: true, from: a.str("from").filter(|x| !x.is_empty()), to: a.str("to").filter(|x| !x.is_empty()), heard: true, ..Default::default() })
+                .and_then(|_| { let b = std::fs::read(&mix)?; wav_samples(&b).ok_or_else(|| anyhow!("{}", unread(&mix, &b))) });
             let _ = std::fs::remove_dir_all(&tmp);
-            r?;
-            bail!("spectrum: the bounce wrote no mix")
+            r?
         }
     };
     let mono = mono_of(&ch);

@@ -114,8 +114,8 @@ plug-in host only through `RENDER`, `PICTURE` and `HOST` in run.mjs. The manual 
 
 ## Not yet ported
 
-Still Node only: `listen`, `taste`, `library`, `picture`, `video`, `conform`, `process`, `warm`, `kit`, `brief`, and the parts of
-`level`, `masking`, `analyze`, `compare`, `match`, `ab` and `spectrum` after the project is heard (below).
+Still Node only: `listen`, `taste`, `library`, `picture`, `video`, `conform`, `process`, `warm`, `kit`, and the parts of the measuring
+commands listed below.
 
 Render commands ported (they run `togeda-render` as a subprocess, `TOGEDA_RENDER` names it): `bounce`, `heal`, `cut`,
 `normalize`, `reverse`, `consolidate`, `export --m4a`. The snapshot handed to the tool is built by `togeda-snapshot` from the
@@ -124,15 +124,14 @@ that play is printed through the plug-in host (src/print.rs: routing levels side
 `Bounced Files/.render/print-cache` keyed like Node's), so `bounce`, `consolidate` and `commit` work with plug-ins; parity runs
 them against a stand-in host (parity/fake-host.mjs). Printing with the Togeda app (`bounce --app`) isn't ported. `export --dawproject` and `conform` (the picture tool) are not ported.
 
-`loop` is ported except `loop --in <folder> --save <folder>` (the loop library), which stays Node-only (`loops.rs`, `ops_loop.rs`).
-`spectrum` is ported for `--file <wav>` (the DSP of spectrum.ts and hearing.ts is `spectrum.rs`); without `--file` it needs
-`bounce`. Every measuring command that bounces the project asks through the one function `readbounce::bounce`, which
-refuses until `bounce` is ported.
-`level`, `masking`, `analyze` (plain, `--at`, `--vs`), `compare`, `match` and `ab` are in `ops_measure.rs` up to the point
-where they hear the project: their flags, tool and range checks and error texts are Node's, then they ask `readbounce`
-(`prep_render` for what togeda-render reads as an engine snapshot, `bounce` for a WAV) and are refused. What follows
-that call (the analysis text, the comparison rows, the EQ, the A/B WAV) is still Node-only. `match --cut` needs the
-plug-in list and is refused; `compare --taste` alone needs `taste check` and is refused.
+`loop` is ported, `--in <folder> --save <folder>` (the loop library of WAVs) too. `spectrum`, `level`, `masking`, `ab`,
+`analyze` (plain and `--vs`), `compare` and `match` are ported (`ops_measure.rs`, `ops_freq.rs`, `ops_compare.rs`,
+`spectrum.rs`); each asks togeda-render through the one function `readbounce::bounce` (the same snapshot path as `bounce`).
+Still Node only: `analyze --at` (the chain is printed by the plug-in host), `compare --deep` and `compare --taste`
+(they need the project heard as music and `taste check`), `match` is Mac only (AUNBandEQ; `--cut` needs the plug-in list,
+untested here), and any of these on a project whose plug-ins play (the plug-in host prints them; `--dry` leaves them out).
+`masking` ends with "guessRole is not defined" on a project with a role-less track, as the Node CLI does today (it calls a
+helper that was removed); the Rust CLI says the same until Node's is fixed.
 
 MIDI tools ported: `cc`, `scale`, `transform` (all tools, `feel` too: drummers' takes, lean or saved parts), `bars`, `grid`,
 `harmony`, `copy-bars`, `midi-import`, `midi-export`, `role`, `alias` (notes are written through
