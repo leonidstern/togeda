@@ -125,8 +125,7 @@ plug-in host only through `RENDER`, `PICTURE` and `HOST` in run.mjs. The manual 
 
 ## Not yet ported
 
-Still Node only: `kit` (and `tidy` making a kit), and the parts listed under each command below (the vibe read, `taste learn`
-measuring, `compare --deep`/`--taste`, `analyze --at`, `export --dawproject`, `bounce --app`, playing a link, kit pads in `offer`,
+Still Node only: `kit` (and `tidy` making a kit), and the parts listed under each command below (the vibe read, `compare --taste`, `analyze --at`, `export --dawproject`, `bounce --app`, playing a link, kit pads in `offer`,
 `new --from` with plug-ins on returns or Main, serve's warm-up).
 
 Render commands ported (they run `togeda-render` as a subprocess, `TOGEDA_RENDER` names it): `bounce`, `heal`, `cut`,
@@ -139,8 +138,8 @@ them against a stand-in host (parity/fake-host.mjs). Printing with the Togeda ap
 `loop` is ported, `--in <folder> --save <folder>` (the loop library of WAVs) too. `spectrum`, `level`, `masking`, `ab`,
 `analyze` (plain and `--vs`), `compare` and `match` are ported (`ops_measure.rs`, `ops_freq.rs`, `ops_compare.rs`,
 `spectrum.rs`); each asks togeda-render through the one function `readbounce::bounce` (the same snapshot path as `bounce`).
-Still Node only: `analyze --at` (the chain is printed by the plug-in host), `compare --deep` and `compare --taste`
-(they need the project heard as music and `taste check`), `match` is Mac only (AUNBandEQ; `--cut` needs the plug-in list,
+`compare --deep` is ported (`ops_compare_deep.rs`: sections, arrangement, groove, low end, harmony and the ear, against the first
+reference). Still Node only: `analyze --at` (the chain is printed by the plug-in host) and `compare --taste` (needs `taste check`), `match` is Mac only (AUNBandEQ; `--cut` needs the plug-in list,
 untested here), and any of these on a project whose plug-ins play (the plug-in host prints them; `--dry` leaves them out).
 `masking` ends with "guessRole is not defined" on a project with a role-less track, as the Node CLI does today (it calls a
 helper that was removed); the Rust CLI says the same until Node's is fixed.
@@ -241,8 +240,8 @@ lines when `TOGEDA_LISTEN_OFF` is set or togeda-listen isn't there). Not ported,
   whose ear has `space` (togeda-render always sends it) makes `taste add` and `taste check` stop, so no profile is written without
   the vibe Node would write; `listen` and `words` don't use it (src/vibe.rs is the place for it);
 - playing a link (togeda-listen's hidden muted player) and reading an album's or playlist's track list;
-- `taste learn` measuring a decision (the edit's places and the project before and after it; decisions already measured and
-  the "nothing new" answer work), and `taste rank <project> #clip --a … --b …` (takes on a MIDI clip; other `.togeda` files rank);
+- (`taste learn` measures a decision's bars before and after it, and `taste rank <project> #clip --a … --b …` ranks takes on a MIDI
+  clip: both ported; the features come from the dry bounce's ear, which needs no vibe read);
 - a project with a playing instrument in `listen` / `taste check` (printing needs the plug-in host: `bounce` says so).
 Tests: parity steps `listen`, `taste` and `words` use `parity/fake-render-ear.mjs` (a made-up `ear` and, with `FAKE_EAR=1`, `music`
 with an ear of 6 to 35 bars).

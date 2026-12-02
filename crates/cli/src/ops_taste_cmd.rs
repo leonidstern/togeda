@@ -11,6 +11,7 @@ use crate::taste::*;
 use crate::taste_profile::*;
 use crate::util::{basename, iso, js_round, now_ms, resolve, sha1_hex};
 use anyhow::{anyhow, bail, Result};
+use loro::ToJson;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 
@@ -385,7 +386,28 @@ fn decide(pos: &[String], as_json: bool) -> Result<String> {
 
 // ---------- learn ----------
 
-/// taste learn: every decision kept in the projects not measured yet is measured and logged. Returns how many were new.
+/// `forkOpen`: the project as another document (a fork of the doc), its folder and sounds the same.
+fn fork_open(o: &crate::project::Open, doc: loro::LoroDoc) -> crate::project::Open {
+    crate::project::Open {
+        file: o.file.clone(), dir: o.dir.clone(), own: o.own.clone(), ed: togeda_project::edit::Editor::new(doc, None, "agent", togeda_project::edit::Env::real()),
+        project: o.project.clone(), name: o.name.clone(), plugins: o.plugins.clone(), versions: o.versions.clone(), read: o.read, agent: o.agent.clone(), what: o.what.clone(),
+        read_only: true, comments_changed: false, parts_changed: false,
+    }
+}
+
+/// The words each edit was asked with: its thread's comment (the comments doc may be missing).
+fn asked_words(o: &crate::project::Open) -> Vec<(String, String)> {
+    let Some(doc) = &o.ed.comments else { return vec![] };
+    let v = doc.get_map("comments").get_deep_value().to_json_value();
+    let Some(m) = v.as_object() else { return vec![] };
+    m.iter().filter(|(_, r)| r.is_object() && r.get("deleted").is_none_or(|d| d.is_null() || d == &Value::Bool(false) || d == &Value::from(0))).filter_map(|(id, r)| {
+        let body = r.get("body").and_then(Value::as_str).filter(|b| !b.is_empty())?;
+        Some((id.clone(), ask_words(body)))
+    }).collect()
+}
+
+/// taste learn: every decision kept in the projects not measured yet is measured (the edit's bars before and after,
+/// bounced dry and heard) and logged. Returns how many were new.
 fn learn(paths: &[String]) -> Result<usize> {
     let dirs: Vec<String> = if !paths.is_empty() { paths.to_vec() } else {
         let root = PathBuf::from(std::env::var("HOME").unwrap_or_default()).join("Music").join("Togeda");
@@ -393,23 +415,54 @@ fn learn(paths: &[String]) -> Result<usize> {
         v.sort();
         v
     };
-    let seen: Vec<String> = decisions(true).into_iter().map(|d| d.key).collect();
+    let mut seen: Vec<String> = decisions(true).into_iter().map(|d| d.key).collect();
+    let mut count = 0;
     for d in &dirs {
         let Ok(o) = crate::project::open(d) else { continue };
         let sg = o.ed.song();
         if sg.agent_decisions.is_empty() { continue; }
-        let edits = togeda_project::edit::agent_edits::agent_edits(&o.ed.doc);
+        let map = sg.tempo.as_ref().expect("tempo map");
+        let bar_of = |t: f64| (map.bar_at(t) + 1e-9).floor() + 1.0;
+        let asked = asked_words(&o);
         for k in &sg.agent_decisions {
             let kind = k.get("kind").and_then(Value::as_str).unwrap_or("");
             let edit = k.get("edit").and_then(Value::as_str);
             let id = edit.map(str::to_string).or_else(|| k.get("reply").and_then(Value::as_str).map(str::to_string)).unwrap_or_else(|| "undefined".into());
             let key = format!("{}|{kind}|{id}", o.project);
-            if seen.contains(&key) || kind == "take" { continue; }
-            if edit.is_none_or(|e| !edits.iter().any(|x| x.id == e)) { continue; }
-            bail!("taste learn: measuring an edit's bars before and after (the edit's places and the project as it was) isn't ported to the Rust CLI yet; {} has {kind} of {} not measured", basename(Path::new(d)), edit.unwrap_or(""));
+            if seen.contains(&key) { continue; }
+            let r = (|| -> Result<Option<usize>> {
+                if kind == "take" { return Ok(None); }
+                let edits = togeda_project::edit::agent_edits::agent_edits(&o.ed.doc);
+                let Some(e) = edit.and_then(|id| edits.iter().find(|x| x.id == id)) else { return Ok(None) };
+                let mut ps = e.pieces.clone();
+                ps.sort_by_key(|p| p.counter);
+                let (first, last) = (ps.first().ok_or_else(|| anyhow!("Cannot read properties of undefined (reading 'deps')"))?, ps.last().unwrap());
+                let b_doc = o.ed.doc.fork_at(&first.deps).map_err(|x| anyhow!("fork: {x}"))?;
+                let a_doc = o.ed.doc.fork_at(&loro::Frontiers::from(loro::ID::new(last.peer, last.counter + last.len - 1))).map_err(|x| anyhow!("fork: {x}"))?;
+                let (before, after) = (fork_open(&o, b_doc), fork_open(&o, a_doc));
+                let places = crate::edit_places::edit_places(&o.ed.doc, &sg, e);
+                let za = if places.is_empty() { 1.0 } else { bar_of(places.iter().map(|x| x.s).fold(f64::INFINITY, f64::min)) };
+                let zz = if places.is_empty() { 8.0 } else { bar_of(places.iter().map(|x| x.e).fold(f64::NEG_INFINITY, f64::max) - 1.0) };
+                say(&format!("taste learn: {}: {kind} {}: {} (bars {}-{})", basename(Path::new(d)), e.by, e.what, js(za), js(zz)));
+                let (bs, as_) = (before.ed.song(), after.ed.song());
+                let fa = features_at(&after, (za - 1.0).max(1.0), zz + 1.0, notes_changed(&bs, &as_))?;
+                let fb = features_at(&before, (za - 1.0).max(1.0), zz + 1.0, 0.0)?;
+                let thread = k.get("comment").and_then(Value::as_str).filter(|c| !c.is_empty()).or(e.thread.as_deref());
+                let words = asked.iter().find(|w| Some(w.0.as_str()) == thread).map(|w| w.1.clone()).filter(|w| !w.is_empty());
+                log_decision(&Decision { key: key.clone(), project: o.project.clone(), kind: kind.to_string(), at: k.get("at").and_then(Value::as_f64).unwrap_or(f64::NAN), by: e.by.clone(), what: e.what.clone(), x: sub_feat(&fa, &fb), y: if kind == "keep" { 1.0 } else { 0.0 }, words })?;
+                Ok(Some(1))
+            })();
+            match r {
+                Ok(Some(c)) => count += c,
+                Ok(None) => {}
+                // (the vibe read is another port: a refusal for it isn't a decision to skip)
+                Err(e) if e.to_string().contains("isn't ported") => return Err(e),
+                Err(e) => say(&format!("taste learn: {}: {e}", basename(Path::new(d)))),
+            }
+            seen.push(key);
         }
     }
-    Ok(0)
+    Ok(count)
 }
 
 // ---------- rank ----------
@@ -420,7 +473,7 @@ fn feat_j(x: &Feat) -> J { J::Obj(FEATURES.iter().enumerate().map(|(i, f)| (f.to
 fn features_at(o: &crate::project::Open, a: f64, z: f64, notes: f64) -> Result<Feat> {
     let sg = o.ed.song();
     if crate::render::song_end(&sg) <= 0.0 { return Ok(region_features(&Ear::default(), a, z, -70.0, notes, &[])); }
-    let h = hear_project(o, &sg, false, None, true)?;
+    let h = hear_project(o, &sg, false, None, false)?;
     Ok(region_features(&h.heard.ear, a, z, h.lufs.unwrap_or(-70.0), notes, &transitions(&h.heard)))
 }
 /// How many notes differ between two states, over all MIDI clips.
@@ -431,17 +484,68 @@ fn notes_changed(x: &togeda_project::types::Song, y: &togeda_project::types::Son
     (sa.iter().filter(|k| !sb.contains(**k)).count() + sb.iter().filter(|k| !sa.contains(**k)).count()) as f64
 }
 
+/// JavaScript's Math.max(a, b) / Math.min(a, b): NaN wins.
+fn jmax(a: f64, b: f64) -> f64 { if a.is_nan() || b.is_nan() { f64::NAN } else { a.max(b) } }
+fn jmin(a: f64, b: f64) -> f64 { if a.is_nan() || b.is_nan() { f64::NAN } else { a.min(b) } }
+
+/// takesFromNotes + fromTakes: versions of some bars of a MIDI clip, each as the project with that version kept.
+/// Returns the bars they cover and (label, project) per version.
+fn takes_of(o: &crate::project::Open, clip_ref: &str, a: &Args) -> Result<((f64, f64), Vec<(String, crate::project::Open)>)> {
+    let sg = o.ed.song();
+    let c = crate::view::find_clip(&sg, clip_ref)?.clone();
+    let mut list: Vec<Vec<Value>> = vec![];
+    for k in ["a", "b", "c", "d", "e", "f"] { if !a.flags.contains_key(k) { break; } list.push(crate::ops_mix::notes_arg(a, k)?); }
+    if c.notes.is_none() { bail!("rank: takes go on a MIDI clip"); }
+    if list.len() < 2 { bail!("rank: 2 takes or more (--a, --b …)"); }
+    let fpt = (60.0 / 120.0 / togeda_project::PPQ) * sg.rate;
+    let o0 = c.span.o / fpt;
+    let (n, d) = sg.sig;
+    let bar = togeda_project::PPQ * 4.0 * n as f64 / d as f64;
+    let jn = |v: &Value, k: &str| -> f64 { v.get(k).and_then(Value::as_f64).unwrap_or(f64::NAN) };
+    let takes: Vec<(String, Vec<[f64; 4]>)> = list.iter().enumerate().map(|(i, ns)| (((65 + i as u8) as char).to_string(), ns.iter().map(|x| {
+        let p = x.get("pitch").and_then(crate::ops_mix::pitch_of).unwrap_or(60) as f64;
+        let v = match x.get("velocity") { None | Some(Value::Null) => 100.0, Some(y) => y.as_f64().unwrap_or(f64::NAN) };
+        [p, js_round(o0 + jn(x, "at") * togeda_project::PPQ), jmax(1.0, js_round(jn(x, "length") * togeda_project::PPQ)), jmax(1.0, jmin(127.0, js_round(v)))]
+    }).collect())).collect();
+    let all: Vec<&[f64; 4]> = takes.iter().flat_map(|t| t.1.iter()).collect();
+    let lo = all.iter().fold(f64::INFINITY, |m, x| jmin(m, x[1]));
+    let hi = all.iter().fold(f64::NEG_INFINITY, |m, x| jmax(m, x[1] + x[2]));
+    let (ts, te) = (((lo - o0) / bar).floor() * bar + o0, ((hi - o0) / bar).ceil() * bar + o0);
+    let map = sg.tempo.as_ref().expect("tempo map");
+    let bar_of = |t: f64| (map.bar_at(t) + 1e-9).floor() + 1.0;
+    let region = (bar_of(crate::midi::on_timeline(&sg, &c, ts)), bar_of(crate::midi::on_timeline(&sg, &c, te) - 1.0));
+    let mut out = vec![];
+    for (i, (label, ns)) in takes.iter().enumerate() {
+        let doc = o.ed.doc.fork();
+        let mut f = fork_open(o, doc);
+        // keepTake: the clip's notes that start in [s, e) give way to the take's.
+        let was: Vec<String> = c.notes.iter().flatten().filter(|x| x.t >= ts && x.t < te && !x.lk).map(|x| x.id.clone()).collect();
+        let put: Vec<togeda_project::edit::notes2::NoteEdit> = ns.iter().enumerate().filter_map(|(k, x)| togeda_project::read::read_note(&format!("take{i}-{k}"), &serde_json::json!([x[0], x[1], x[2], x[3]])))
+            .map(|x| togeda_project::edit::notes2::NoteEdit { id: None, p: x.p as f64, t: x.t, d: x.d, v: x.v as f64, lk: None, c: None, r: None, off: None, op: None }).collect();
+        let _ = f.ed.edit_notes_full(&c.id, &put, &was, false, false);
+        f.ed.doc.commit();
+        out.push((label.clone(), f));
+    }
+    Ok((region, out))
+}
+
 fn rank(a: &Args, pos: &[String], as_json: bool) -> Result<String> {
     let (path, refs) = (pos.first(), pos.get(1..).unwrap_or(&[]));
     let Some(path) = path.filter(|_| !refs.is_empty() || a.flags.contains_key("a")) else { bail!("taste rank <project> <#clip> --a <notes> --b <notes> … | <other .togeda…>") };
     let o = crate::project::open(path)?;
     let rows = decisions(false);
-    if refs.first().is_some_and(|r| r.starts_with('#')) { bail!("taste rank: versions of some bars of a MIDI clip (#clip --a … --b …) isn't ported to the Rust CLI yet; other projects' .togeda files are"); }
     let sg = o.ed.song();
-    let end = crate::render::song_end(&sg);
-    let region: (f64, f64) = (1.0, bar_lines(&sg, end).len() as f64 - 1.0);
-    let mut cands: Vec<(String, crate::project::Open)> = vec![];
-    for r in refs { cands.push((basename(Path::new(r)), crate::project::open(r)?)); }
+    let region: (f64, f64);
+    let cands: Vec<(String, crate::project::Open)>;
+    if let Some(r0) = refs.first().filter(|r| r.starts_with('#')) {
+        (region, cands) = takes_of(&o, &r0[1..], a)?;
+    } else {
+        let end = crate::render::song_end(&sg);
+        region = (1.0, bar_lines(&sg, end).len() as f64 - 1.0);
+        let mut v = vec![];
+        for r in refs { v.push((basename(Path::new(r)), crate::project::open(r)?)); }
+        cands = v;
+    }
     let now = features_at(&o, (region.0 - 1.0).max(1.0), region.1 + 1.0, 0.0)?;
     struct Scored { label: String, score: Option<f64>, change: String, x: Feat }
     let mut scored: Vec<Scored> = vec![];

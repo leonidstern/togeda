@@ -603,7 +603,7 @@ const script = [
     const su = (...args) => S("setup", args, { setup: true });
     return [
       su("new", "{R}/rk1"), su("import", "{R}/rk1", "{A}/kick.wav", "--at", "1"), su("import", "{R}/rk1", "{A}/bass.wav", "--at", "1"), su("section", "{R}/rk1", "1", "Intro"), su("section", "{R}/rk1", "2", "Verse"),
-      su("plan", "{R}/rk1", "--vibe", "Intro=dark, bright"), su("plan", "{R}/rk1", "--means", "dark=1-2"), su("new", "{R}/dec"),
+      su("plan", "{R}/rk1", "--vibe", "Intro=dark, bright"), su("plan", "{R}/rk1", "--means", "dark=1-2"), su("new", "{R}/dec"), su("new", "{R}/mk"), su("midi-track", "{R}/mk", "Keys"), su("midi", "{R}/mk", "Keys", "--at", "1", "--bars", "4", "--notes", '[{"pitch":"C3","at":0,"length":1},{"pitch":"G3","at":4,"length":2}]'),
       su("import", "{R}/dec", "{A}/kick.wav", "--at", "1", "--agent", "Claude"), su("mix", "{R}/dec", "kick", "--volume", "-3", "--agent", "Claude"), su("rename", "{R}/dec", "kick", "Drum", "--agent", "Claude"),
       T([]), T(["list", "--json"]), T(["add"]), T(["add", "Mine"]), T(["add", "Mine", "{R}/nosuch"]), T(["nonsense"]),
       T(["show", "Mine"]), T(["show"]), T(["remove", "Mine"]), T(["remove"]), T(["remove", "Mine", "x"]), T(["check", "{R}/ear/Alpha.wav", "Mine"]), T(["check"]),
@@ -631,9 +631,12 @@ const script = [
       T2(["decide", "{R}/dec", "keep"], { write: true }), T2(["decide", "{R}/dec", "revert", "last"], { write: true }), T2(["decide", "{R}/dec", "revert", "--json"], { write: true }), T2(["decide", "{R}/dec", "keep", "last"], { write: true }),
       T2(["learn", "{R}/ear"]), T2(["learn", "{R}/ear", "--json"], { prep: rows }),
       T2(["words"]), T2(["words", "--json"]),
-      T2(["rank"]), T2(["rank", "{P}"]), T2(["rank", "{P}", "{R}/nosuch"]), T2(["rank", "{P}", "#abc", "--a", "[]", "--b", "[]"], { gap: true }),
+      T2(["rank"]), T2(["rank", "{P}"]), T2(["rank", "{P}", "{R}/nosuch"]), T2(["rank", "{P}", "#abc", "--a", "[]", "--b", "[]"]), T2(["rank", "{P}", "#MIDI", "--a", "[]"]), T2(["rank", "{R}/mk", "#MIDI", "--a", "[]"]),
+      T2(["rank", "{R}/mk", "#MIDI", "--a", "[]", "--b", "[]"]), T2(["rank", "{R}/mk", "#MIDI", "--a", "[{\"pitch\":\"C3\",\"at\":0,\"length\":1}]", "--b", "[{\"pitch\":\"E3\",\"at\":1,\"length\":2,\"velocity\":90},{\"pitch\":\"G3\",\"at\":2,\"length\":1}]"]),
+      T2(["rank", "{R}/mk", "#MIDI", "--a", "[{\"pitch\":\"C3\",\"at\":0,\"length\":1}]", "--b", "[{\"pitch\":\"E3\",\"at\":5,\"length\":2}]", "--c", "[]", "--json"]),
+      T2(["rank", "{R}/mk", "#MIDI", "--a", "[{\"pitch\":\"C3\",\"at\":0,\"length\":1}]", "--b", "[{\"pitch\":\"E3\",\"at\":1,\"length\":1}]"], { env: t }),
       T2(["rank", "{P}", "{R}/rk1", "{P}"]), T2(["rank", "{P}", "{R}/rk1", "{P}", "--json"]), T2(["rank", "{P}", "{R}/rk1"], { env: t }),
-      T2(["learn", "{R}/dec"], { gap: true }),
+      T2(["learn", "{R}/dec"]), T2(["learn", "{R}/dec", "--json"]),
       // words (ops_ear.rs): the bars kept as what a word means, bounced dry and measured; each section held to its words
       T3(["{R}/rk1"]), T3(["{R}/rk1"]), T3(["{R}/rk1", "--json"]), T3(["{R}/nosuchproject"]),
     ];
@@ -851,7 +854,7 @@ const script = [
           M("compare", ["{P}", "{A}/pad.wav"]), M("compare", ["{P}", "{A}/pad.wav", "--json"]), M("compare", ["{P}", "{A}/pad.wav", "{A}/kick.wav", "--from", "2", "--to", "6"]),
           M("compare", ["{P}", "--before"]), M("compare", ["{P}", "--runs", "2", "--json"]), M("compare", ["{P}", "--since", "10m"]), M("compare", ["{P}", "--with", "{P}", "--from", "1", "--to", "3"]),
           M("compare", ["{P}"]), M("compare", ["{P}", "{A}/nosuch.wav"]), M("compare", ["{P}", "--since", "never"]), M("compare", ["{P}", "{A}/pad.wav", "--taste", "Mine"], { gap: "compare --taste is Node only" }),
-          M("compare", ["{P}", "{A}/pad.wav", "--deep"], { gap: "compare --deep is Node only" }),
+          M("compare", ["{P}", "{A}/pad.wav", "--deep"], { env: { ...D, FAKE_EAR: "" } }), M("compare", ["{P}", "{A}/pad.wav", "--deep", "--json"], { env: { ...D, FAKE_EAR: "" } }), M("compare", ["{P}", "{A}/nosuch.wav", "--deep"]),
           M("match", ["{P}", "{A}/pad.wav"], { write: true }), M("match", ["{P}", "--track", "kick", "--cut", "250"], { write: true }),
           M("ab", ["{P}", "{A}/pad.wav"]), M("ab", ["{P}", "{A}/pad.wav", "--json"]), M("ab", ["{P}", "{A}/pad.wav", "--from", "2", "--to", "3", "--out", "{R}/out/ab.wav"]), M("ab", ["{P}", "{A}/kick.wav", "--seconds", "0.5"]), M("ab", ["{P}", "{A}/pad.wav", "--seconds", "x"]),
           M("spectrum", ["{P}"]), M("spectrum", ["{P}", "--from", "2", "--to", "4"]), M("spectrum", ["{P}", "--json"]),
