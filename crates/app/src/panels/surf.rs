@@ -123,9 +123,9 @@ impl DevicePanel {
             // Kept as soon as it plays; a sound that fails says why on the card's line. A sound picked on the card
             // meanwhile is a newer step: that one waits for the person's own Keep.
             for _ in 0..150 {
-                match this.update(cx, |p, _| p.surf.surfs.get(&track, &key).map(|f| (f.seq == seq, f.busy, f.playing.is_some()))) {
-                    Ok(Some((true, true, _))) => cx.background_executor().timer(wait).await,
-                    Ok(Some((true, false, true))) => { let _ = this.update(cx, |p, cx| p.surf_keep(&track, &key, cx)); return; }
+                match this.update(cx, |p, _| p.surf.surfs.auto_keep(&track, &key, seq)) {
+                    Ok(surf::AutoKeep::Wait) => cx.background_executor().timer(wait).await,
+                    Ok(surf::AutoKeep::Keep) => { let _ = this.update(cx, |p, cx| p.surf_keep(&track, &key, cx)); return; }
                     _ => return,
                 }
             }

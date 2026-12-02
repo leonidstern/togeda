@@ -78,6 +78,10 @@ pub struct Surf {
     pub error: String,
 }
 
+/// What [`Surfs::auto_keep`] says to do with a sound put in from the browser.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AutoKeep { Wait, Keep, Leave }
+
 /// The slots that surf now, by track and key.
 #[derive(Default, Debug)]
 pub struct Surfs { map: BTreeMap<(String, String), Surf> }
@@ -117,6 +121,15 @@ impl Surfs {
         sf.error = why;
         sf.busy = false;
         true
+    }
+    /// What a sound put in from the browser does next with its step `n`: wait while it loads, keep it once it plays,
+    /// or leave it (a newer step, a failed one, or the surf ended): only the person's own Keep keeps another sound.
+    pub fn auto_keep(&self, track: &str, key: &str, n: u64) -> AutoKeep {
+        match self.get(track, key) {
+            Some(sf) if sf.seq == n && sf.busy => AutoKeep::Wait,
+            Some(sf) if sf.seq == n && sf.playing.is_some() => AutoKeep::Keep,
+            _ => AutoKeep::Leave,
+        }
     }
     /// The slots that surf, for the window reads to leave alone.
     pub fn keys(&self) -> Vec<(String, String)> { self.map.keys().cloned().collect() }
@@ -374,6 +387,27 @@ mod tests {
         assert_eq!(k.was.unwrap()["st"], "AAAA");
         assert_eq!(k.step, "Load Preset “Old”");
         assert_eq!(was_item(&surfs, "t", &s2), Some(Item::Was { folder: "Old".into() }));
+    }
+
+    #[test]
+    fn a_sound_from_the_browser_is_kept_only_while_its_own_step_plays() {
+        let s = slot();
+        let item = Item::Mine { name: "A".into(), id: "1".into() };
+        let played = |i: &Item| played_of(i, "AA".into(), BTreeMap::new(), "me", None);
+        // No preview meanwhile: it waits while loading, then keeps what it asked for.
+        let mut surfs = Surfs::default();
+        surfs.begin("t", &s);
+        let n = surfs.step("t", "k1").unwrap();
+        assert_eq!(surfs.auto_keep("t", "k1", n), AutoKeep::Wait);
+        surfs.played("t", "k1", n, played(&item));
+        assert_eq!(surfs.auto_keep("t", "k1", n), AutoKeep::Keep);
+        // A preview picked on the card is a newer step: it waits for the person's own Keep.
+        let m = surfs.step("t", "k1").unwrap();
+        surfs.played("t", "k1", m, played(&Item::Mine { name: "B".into(), id: "2".into() }));
+        assert_eq!(surfs.auto_keep("t", "k1", n), AutoKeep::Leave);
+        // A surf that ended (kept or Back) keeps nothing.
+        surfs.remove("t", "k1");
+        assert_eq!(surfs.auto_keep("t", "k1", n), AutoKeep::Leave);
     }
 
     #[test]
