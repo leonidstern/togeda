@@ -1634,6 +1634,7 @@ bool Bridge::handleNative(const SessionPtr& sp, const std::string& t, const json
         }
         nativeConn_ = s.conn->id;
         nativeOutVersion_ = nativeOut_->infoVersion();
+        latencyNative();
         nativeOver_ = nativeOut_->overloads();
         nativeLate_ = native_->dropouts();
         (void)daw::Player::takeDiskMisses();
@@ -1647,11 +1648,13 @@ bool Bridge::handleNative(const SessionPtr& sp, const std::string& t, const json
     if (t == "nativeBuffer") {
         nativeOut_->setBuffer(int(std::clamp(num(msg, "frames", NativeOut::kDefaultBuffer), 16.0, 8192.0)));
         nativeOutVersion_ = nativeOut_->infoVersion();
+        latencyNative();
         return send(s, {{"t", "nativeOut"}, {"out", nativeOutJson()}}), true;
     }
     if (t == "nativeMode") {
         nativeOut_->setExclusive(flag(msg, "exclusive"));
         nativeOutVersion_ = nativeOut_->infoVersion();
+        latencyNative();
         return send(s, {{"t", "nativeOut"}, {"out", nativeOutJson()}}), true;
     }
     if (t == "nativeSong") {
@@ -1691,6 +1694,30 @@ bool Bridge::handleNative(const SessionPtr& sp, const std::string& t, const json
     if (t == "nativeLive") {
         native_->live(int(whole(msg, "i", -1, -1, 1 << 20)), int(whole(msg, "what", 0, 0, 1 << 20)),
                       float(std::clamp(num(msg, "v", 0), -1e9, 1e9)));
+        return true;
+    }
+    if (t == "nativeTempo") {  // the song's tempo map, for the plug-ins' beat, tempo and bar block by block
+        daw::TempoMap map;
+        const auto at = [](const json& a, std::size_t i, double def) {
+            return i < a.size() && a[i].is_number() && std::isfinite(a[i].get<double>()) ? a[i].get<double>() : def;
+        };
+        if (msg.contains("segs") && msg["segs"].is_array())
+            for (const auto& g : msg["segs"]) {
+                if (!g.is_array() || map.segs.size() >= 4096) continue;
+                daw::TempoMap::Seg seg{at(g, 0, 0), at(g, 1, 0), at(g, 2, INFINITY), at(g, 3, 120), at(g, 4, 120)};
+                if (seg.b0 < 1 || seg.b0 > 2000 || seg.b1 < 1 || seg.b1 > 2000 || seg.frame < 0) continue;
+                if (!map.segs.empty() && (seg.frame < map.segs.back().frame || seg.q0 < map.segs.back().q0)) continue;
+                map.segs.push_back(seg);
+            }
+        if (msg.contains("sigs") && msg["sigs"].is_array())
+            for (const auto& g : msg["sigs"]) {
+                if (!g.is_array() || map.sigs.size() >= 4096) continue;
+                const daw::TempoMap::Sig sig{at(g, 0, 0), int(std::clamp(at(g, 1, 4), 1.0, 64.0)), int(std::clamp(at(g, 2, 4), 1.0, 64.0))};
+                if (!map.sigs.empty() && sig.q < map.sigs.back().q) continue;
+                map.sigs.push_back(sig);
+            }
+        if (!map.segs.empty() && map.segs.front().frame != 0) map.segs.clear();  // a map starts at the song's start
+        native_->setTempoMap(std::move(map));
         return true;
     }
     if (t == "nativeFocus") {  // the tracks the person is touching: a short lead (Leo 2026-11-29, live edits)
@@ -1881,6 +1908,13 @@ void Bridge::thruNative(const Session& s) {
     else native_->setThru(k->second, tr->second.chain);
 }
 
+// What is heard lags what the engine renders by the output's buffer and the device's own latency (heardAt).
+void Bridge::latencyNative() {
+    if (!native_ || !nativeOut_) return;
+    const NativeOut::Info i = nativeOut_->info();
+    native_->setOutLatency(i.buffer + int(std::lround(std::max(0.0, i.deviceMs) * native_->rate() / 1000.0)));
+}
+
 void Bridge::focusNative() {
     if (!native_) return;
     uint64_t mask = 0;
@@ -1918,31 +1952,38 @@ void Bridge::flushNative() {
     // Another output picked in System Settings: its buffer size, range and latency.
     if (nativeOut_ && nativeOut_->infoVersion() != nativeOutVersion_) {
         nativeOutVersion_ = nativeOut_->infoVersion();
+        latencyNative();
         send(*it->second, {{"t", "nativeOut"}, {"out", nativeOutJson()}});
     }
-    // Dropouts since the last look, counted while playing only (as the page's own).
+    json missing = json::array();
+    for (auto& h : st.missing)
+        if (nativeMissing_.insert(h).second) missing.push_back(h);
+    bool sounding = false;
+    for (float p : st.peaks) sounding = sounding || p > 1e-5f;
+    // Dropouts since the last look: while playing, and while stopped when anything sounds (an instrument played
+    // live crackles too, live edits 5). The output's overloads with nothing sounding aren't heard: not counted.
     const long over = nativeOut_ ? nativeOut_->overloads() : 0;
     const int late = native_->dropouts();
     const uint32_t disk = daw::Player::takeDiskMisses();
     json drops = nullptr;
-    if (st.playing && (over > nativeOver_ || late != nativeLate_ || disk))
+    const bool heard = st.playing || sounding || nativeSounded_;
+    if (heard && (over > nativeOver_ || late != nativeLate_ || disk))
         drops = {{"over", std::max(0L, over - nativeOver_)}, {"plugins", late >= nativeLate_ ? late - nativeLate_ : late}, {"disk", disk}};
     nativeOver_ = over;
     nativeLate_ = late;
-    json missing = json::array();
-    for (auto& h : st.missing)
-        if (nativeMissing_.insert(h).second) missing.push_back(h);
     // Quiet while stopped: one state when it stops, then only news, and the meters while an instrument plays
     // live (live edits 5) and once more when it went quiet.
-    bool sounding = false;
-    for (float p : st.peaks) sounding = sounding || p > 1e-5f;
-    if (!st.playing && !nativePlayed_ && !sounding && !nativeSounded_ && missing.empty()) return;
+    if (!st.playing && !nativePlayed_ && !sounding && !nativeSounded_ && missing.empty() && drops.is_null()) return;
     nativePlayed_ = st.playing;
     nativeSounded_ = sounding;
     json loud = json::array();  // null for -inf (none yet)
     for (double v : st.loud) loud.push_back(std::isfinite(v) ? json(v) : json(nullptr));
     json state = {{"t", "nativeState"}, {"playing", st.playing}, {"pos", double(st.position)}, {"peaks", st.peaks},
                   {"missing", missing}, {"loud", loud}};
+    // The frame heard now (pos is where rendering got to, ahead of it by the output's latency and more): the
+    // playhead draws from it and moves on by the clock until the next state.
+    double heardFrame = 0;
+    if (native_->heardAt(nowMs(), heardFrame) && st.playing) state["heard"] = heardFrame;
     if (!drops.is_null()) state["drops"] = drops;
     send(*it->second, state);
 }
@@ -4160,7 +4201,18 @@ void Bridge::flushMidi() {
     const double now = nowMs();
     json age = json::array();
     for (double a : at) age.push_back(std::round((now - a) * 10.0) / 10.0);
-    send(s, {{"t", "midi"}, {"ev", ev}, {"age", age}});
+    json m = {{"t", "midi"}, {"ev", ev}, {"age", age}};
+    // Where each was heard on the timeline (the frame the output played when it came in), while Native plays:
+    // a recording places it there, not by the last state's position less its age.
+    if (native_ && nativeConn_ == s.conn->id) {
+        json pos = json::array();
+        for (double a : at) {
+            double f = 0;
+            pos.push_back(native_->heardAt(a, f) ? json(f) : json(nullptr));
+        }
+        m["pos"] = pos;
+    }
+    send(s, m);
 }
 
 // "midiOn", "midiFocus", "midiSet", "midiOut" and "midiTest"; false for anything else.

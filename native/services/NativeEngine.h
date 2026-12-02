@@ -87,6 +87,14 @@ public:
     void setLoop(bool on, int64_t start, int64_t end);
     // The song's tempo where play starts, for the plug-ins (their host tempo).
     void setTempo(double bpm, int num, int den);
+    // Main thread: the song's tempo map (`nativeTempo`): plug-ins get their beat, tempo and bar from it, block by
+    // block, instead of the steady tempo of setTempo. An empty map goes back to that.
+    void setTempoMap(daw::TempoMap map);
+    // Output latency in frames (the output's buffer and the device's own): what is heard lags what is rendered.
+    void setOutLatency(int frames) { outLatency_.store(std::max(0, frames), std::memory_order_relaxed); }
+    // The timeline frame heard at steady clock time `ms` (nowMs), and whether the song plays then: from where the
+    // output's last cycle started, less the output latency, within the loop. Any thread.
+    bool heardAt(double ms, double& frame) const;
     // Main thread: which chain each engine link plays through (the snapshot's
     // TrackPlay::link and masterLink); links not listed play dry.
     void setLinks(const std::vector<std::pair<int, std::shared_ptr<Chain>>>& links);
@@ -268,6 +276,22 @@ private:
     std::atomic<uint32_t> warpBell_{0};
     void ringWarp();
     std::atomic<double> bpm_{120};
+    // ---- The tempo map: the audio thread reads tempoWant_ (one map for a whole cycle); an older one is freed on
+    // the main thread once a cycle has finished with a newer one (tempoAck_), as the preview.
+    struct Tempo {
+        daw::TempoMap map;
+        uint64_t gen = 0;
+    };
+    std::atomic<const Tempo*> tempoWant_{nullptr};
+    std::atomic<uint64_t> tempoAck_{0};
+    std::vector<std::shared_ptr<Tempo>> tempoKeep_;  // main thread
+    uint64_t tempoGen_ = 0;                          // main thread
+    // ---- What is heard (heardAt): written by the output's thread at each cycle's start, read whole or not at all.
+    std::atomic<uint32_t> heardSeq_{0};
+    std::atomic<double> heardMs_{0};
+    std::atomic<int64_t> heardPos_{0};
+    std::atomic<int> heardPlaying_{0};
+    std::atomic<int> outLatency_{0};
     std::atomic<int> sigNum_{4}, sigDen_{4};
     // Native epochs on a chain are offset, so they never equal one the page's
     // own stream used on the same chain (an equal epoch would not reset it).

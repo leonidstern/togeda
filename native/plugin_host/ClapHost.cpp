@@ -312,8 +312,8 @@ public:
         for (auto& e : events_) order_.push_back(&e.header);
         for (auto& x : notes_) order_.push_back(x.isMidi ? &x.midi.header : &x.note.header);
 
-        const double seconds = t.sample / t.rate, beats = seconds * t.bpm / 60.0;
-        const double barBeats = t.sigNum * 4.0 / std::max(1, t.sigDen);
+        const double seconds = t.sample / t.rate, beats = quartersOf(t);
+        const double barBeats = t.sigNum * 4.0 / std::max(1, t.sigDen), barStart = barOf(t, beats);
         clap_event_transport_t tr{};
         tr.header = {sizeof tr, 0, CLAP_CORE_EVENT_SPACE_ID, CLAP_EVENT_TRANSPORT, 0};
         tr.flags = CLAP_TRANSPORT_HAS_TEMPO | CLAP_TRANSPORT_HAS_BEATS_TIMELINE | CLAP_TRANSPORT_HAS_SECONDS_TIMELINE |
@@ -323,8 +323,10 @@ public:
         tr.song_pos_beats = clap_beattime(std::llround(beats * double(CLAP_BEATTIME_FACTOR)));
         tr.song_pos_seconds = clap_sectime(std::llround(seconds * double(CLAP_SECTIME_FACTOR)));
         tr.tempo = t.bpm;
-        tr.bar_number = int32_t(std::floor(beats / barBeats));
-        tr.bar_start = clap_beattime(std::llround(tr.bar_number * barBeats * double(CLAP_BEATTIME_FACTOR)));
+        // Bars counted at this signature from the song's start: right while the song keeps one signature; the
+        // bar's start is the tempo map's either way.
+        tr.bar_number = int32_t(std::floor(barStart / barBeats + 1e-9));
+        tr.bar_start = clap_beattime(std::llround(barStart * double(CLAP_BEATTIME_FACTOR)));
         tr.tsig_num = uint16_t(t.sigNum);
         tr.tsig_denom = uint16_t(t.sigDen);
 

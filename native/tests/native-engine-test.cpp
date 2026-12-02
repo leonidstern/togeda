@@ -167,6 +167,25 @@ int main() {
                             std::to_string(2 * kTotal) + ")");
     const auto st = engine.take();
     expect(st.playing && st.position >= 100000 && st.position < 150000, "the playhead loops (at " + std::to_string(st.position) + ")");
+    // What is heard (MIDI recording, the playhead): this cycle's first frame less the output's latency, moving on by
+    // the clock, inside the loop.
+    {
+        engine.setOutLatency(0);
+        float hl[256], hr[256];
+        engine.render(hl, hr, 256);
+        const int64_t first = engine.take().position;  // the cycle rendered up to here
+        double now = 0, later = 0, lagged = 0;
+        const double t0 = bridge::nowMs();
+        const bool playing = engine.heardAt(t0, now);
+        engine.heardAt(t0 + 10, later);
+        engine.setOutLatency(512);
+        engine.heardAt(t0, lagged);
+        const double step = later - now, lag = now - lagged;
+        expect(playing && now >= 100000 && now < 150000 && now <= double(first) + 1, "heardAt is on the timeline, in the loop (" + std::to_string(now) + ")");
+        expect(std::fabs(step - kRate / 100.0) < 1 || later < now, "it moves on by the clock (10 ms: " + std::to_string(step) + " frames)");
+        expect(std::fabs(lag - 512) < 1 || lagged > now, "and lags by the output's latency (" + std::to_string(lag) + ")");
+        engine.setOutLatency(0);
+    }
     // Main's loudness: the same meter on the same samples.
     {
         daw::LiveLoudness ref(kRate);

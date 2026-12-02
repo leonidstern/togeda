@@ -411,6 +411,7 @@ private:
     void wireNative(const Session& s);
     std::set<std::string> nativeFocus_;  // tracks the person is touching (nativeFocus)
     void focusNative();
+    void latencyNative();
     void thruNative(const Session& s);
     void nativeOff();
     nlohmann::json nativeOutJson() const;

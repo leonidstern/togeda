@@ -952,6 +952,42 @@ void NativeEngine::setTempo(double bpm, int num, int den) {
     }
 }
 
+void NativeEngine::setTempoMap(daw::TempoMap map) {
+    auto t = std::make_shared<Tempo>();
+    t->map = std::move(map);
+    t->map.rate = rate_;
+    t->gen = ++tempoGen_;
+    tempoKeep_.push_back(t);
+    tempoWant_.store(t.get(), std::memory_order_release);
+    const uint64_t ack = tempoAck_.load(std::memory_order_acquire);
+    // Older maps no cycle reads any more go (the newest stays: the audio thread may be reading it now).
+    std::erase_if(tempoKeep_, [&](const std::shared_ptr<Tempo>& k) { return k->gen < ack && k->gen != tempoGen_; });
+}
+
+bool NativeEngine::heardAt(double ms, double& frame) const {
+    for (int tries = 0; tries < 8; ++tries) {
+        const uint32_t a = heardSeq_.load(std::memory_order_acquire);
+        if (a & 1) continue;
+        const double at = heardMs_.load(std::memory_order_relaxed);
+        const int64_t pos = heardPos_.load(std::memory_order_relaxed);
+        const bool playing = heardPlaying_.load(std::memory_order_relaxed) != 0;
+        std::atomic_thread_fence(std::memory_order_acquire);
+        if (heardSeq_.load(std::memory_order_relaxed) != a) continue;
+        double f = double(pos) + (ms - at) * rate_ / 1000.0 - outLatency_.load(std::memory_order_relaxed);
+        bool on = false;
+        int64_t ls = 0, le = 0;
+        // Within the loop: a moment just after a wrap is heard at the loop's end, not before its start.
+        if (readLoop(on, ls, le) && on && le > ls && pos >= ls && pos <= le) {
+            const double len = double(le - ls);
+            f = double(ls) + std::fmod(std::fmod(f - double(ls), len) + len, len);
+        }
+        frame = std::max(0.0, f);
+        return playing;
+    }
+    frame = double(position());
+    return playing_.load(std::memory_order_relaxed) != 0;
+}
+
 // ---------- Plug-in links (the page's bridge worker, web/src/arrange/bridge/worker.ts, in C++) ----------
 
 namespace {
@@ -1091,8 +1127,12 @@ void NativeEngine::pump(int k, Chain& chain) {
         h.sigDen = slot.sigDen;
         h.timeline = slot.timeline;
         h.bpm = slot.bpm;
+        h.beat = 0;
+        if (slot.flags & daw::kBridgeHasBeat) setBeat(h, slot.beat, slot.bar);  // the tempo map's beat and bar
         h.sendTime = nowMs();
         // An instrument's notes go along (Leo 2026-11-28): the engine's NoteEvent is the bridge's MidiEvent.
+        static_assert(daw::kBridgeEvents <= kMaxEvents, "a send block's events fit a chain's block");
+        static_assert(daw::kBridgeHasBeat == kBeat, "the send slot's beat flag is the block's");
         const int events = std::clamp(slot.events, 0, daw::kBridgeEvents);
         h.events = events;
         // Straight into the chain's ring: nothing allocated per block (C++ upgrades pick 2).
@@ -1180,12 +1220,27 @@ void NativeEngine::render(float* l, float* r, int frames, uint64_t host) DAW_NON
     int done = 0;
     // Plug-ins played live while stopped (playLive) wait for their helper process at most half this cycle's time;
     // past it they play silence for the block rather than make the whole output late.
-    int64_t liveDeadline = 0;
+    // (Half of this cycle's own frames: a 64-frame buffer has 0.67 ms at 48 kHz, not a 128-frame block's.)
+    int64_t liveDeadline = 0, cycleStartNs = 0;
     {
-        const auto half = std::chrono::nanoseconds(int64_t(5e8 * double(std::max(frames, B)) / rate_));
+        const int64_t half = int64_t(5e8 * double(std::max(frames, 1)) / rate_);
         DAW_RT_TRUSTED_BEGIN  // reads the clock: no lock, no allocation
-        liveDeadline = std::chrono::duration_cast<std::chrono::nanoseconds>((std::chrono::steady_clock::now() + half).time_since_epoch()).count();
+        cycleStartNs = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
         DAW_RT_TRUSTED_END
+        liveDeadline = cycleStartNs + half;
+    }
+    // The tempo map for this whole cycle.
+    const Tempo* tempoCur = tempoWant_.load(std::memory_order_acquire);
+    // What this cycle's first frame is on the timeline (heardAt): the leftover of the last block comes first.
+    {
+        const int64_t pos = transport_.position - (transport_.playing ? int64_t(leftN_ - leftAt_) : 0);
+        const uint32_t seq = heardSeq_.load(std::memory_order_relaxed);
+        heardSeq_.store(seq + 1, std::memory_order_relaxed);
+        std::atomic_thread_fence(std::memory_order_release);
+        heardMs_.store(double(cycleStartNs) / 1e6, std::memory_order_relaxed);
+        heardPos_.store(pos, std::memory_order_relaxed);
+        heardPlaying_.store(transport_.playing ? 1 : 0, std::memory_order_relaxed);
+        heardSeq_.store(seq + 2, std::memory_order_release);
     }
     // What's left of the last block first.
     while (done < frames && leftAt_ < leftN_) {
@@ -1276,7 +1331,7 @@ void NativeEngine::render(float* l, float* r, int frames, uint64_t host) DAW_NON
         // While the streams cue up at play the transport waits, in silence.
         const float* ext[daw::kMaxTracks];
         const daw::BridgeTempo tempo{bpm_.load(std::memory_order_relaxed), sigNum_.load(std::memory_order_relaxed),
-                                     sigDen_.load(std::memory_order_relaxed)};
+                                     sigDen_.load(std::memory_order_relaxed), tempoCur ? &tempoCur->map : nullptr};
         if (streams_->prepare(s, transport_, restart, B, tempo, ext, daw::kMaxTracks)) {
             // Recording: the take starts with the first block that plays,
             // where it is in the song and when it is heard.
@@ -1415,6 +1470,7 @@ void NativeEngine::render(float* l, float* r, int frames, uint64_t host) DAW_NON
             DAW_RT_TRUSTED_END
         }
     }
+    if (tempoCur) tempoAck_.store(tempoCur->gen, std::memory_order_release);  // done with the maps before it
     // Calibrate's click (rec 18): from this cycle's first frame, heard at `host`.
     if (frames > 0)
         if (std::atomic<uint64_t>* heard = clickOut_.exchange(nullptr, std::memory_order_acq_rel)) {

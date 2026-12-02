@@ -459,6 +459,11 @@ void Chain::processBlock(const BlockHeader& h, float* left, float* right, bool l
     time.playing = (h.flags & kPlaying) != 0;
     time.looping = (h.flags & kLooping) != 0;
     time.rate = rate_;
+    if (h.flags & kBeat) {  // the song's tempo map: beats, tempo and bar as the engine counts them there
+        time.beat = h.beat;
+        time.beatAt = h.timeline;
+        time.bar = barOf(h);
+    }
 
     int latency = 0;
     bool realign = false;
@@ -792,7 +797,7 @@ void Chain::processHere(const BlockHeader& h0, float* left, float* right, int fr
     BlockHeader h = h0;
     h.pos += from;
     h.frames = n;
-    h.timeline += from;
+    shiftBlock(h, from, rate_);
     for (const auto& s : slots())
         if (!s->bypass.load(std::memory_order_relaxed) && !s->stopped.load(std::memory_order_relaxed))
             s->plugin->pace(h.epoch, h.pos, h.frames, live_);
@@ -884,7 +889,7 @@ bool Chain::enqueue(const BlockHeader& h, const float* left, const float* right,
         r.h = h;
         r.h.pos = h.pos + from + done;
         r.h.frames = k;
-        r.h.timeline = h.timeline + from + done;
+        shiftBlock(r.h, from + done, rate_);
         r.used = 0;
         std::memcpy(r.left, left + from + done, size_t(k) * sizeof(float));
         std::memcpy(r.right, right + from + done, size_t(k) * sizeof(float));
@@ -937,7 +942,7 @@ void Chain::piece(int n, int64_t io) {
     BlockHeader h = r.h;
     h.pos += r.used;
     h.frames = n;
-    h.timeline += r.used;
+    shiftBlock(h, r.used, rate_);
     std::memcpy(scratch_[0], r.left + r.used, size_t(n) * sizeof(float));
     std::memcpy(scratch_[1], r.right + r.used, size_t(n) * sizeof(float));
     tCycleIo = io;
