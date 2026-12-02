@@ -1,7 +1,6 @@
 // Where the native engine (NativeEngine.h) plays: the Mac's default output, or the output picked in Togeda's Audio
 // menu (setDevice), through Apple's output unit (it converts the engine's 48 kHz to the
-// device's rate when the device can't run at the engine's), Windows' default output through WASAPI
-// (NativeOutWasapi.cpp: shared, or Low Latency (Exclusive) when asked), or,
+// device's rate when the device can't run at the engine's), or,
 // for tests and builds without audio, a clock that pulls the engine in real
 // time into nowhere (DAW_BRIDGE_NATIVE_OUT=null).
 #pragma once
@@ -31,9 +30,6 @@ public:
     // doesn't click); clamped to what the device allows.
     static constexpr int kDefaultBuffer = 256;
     virtual void setBuffer(int frames) = 0;
-    // Low Latency (Exclusive) on Windows (Leo 2026-11-10, pick 4d): the
-    // output to Togeda alone. Elsewhere nothing to switch.
-    virtual void setExclusive(bool) {}
     // Output Device (Leo 2026-12-02, recs 1 of the Audio menu audit): the device with this Core Audio UID, or ""
     // to follow the output picked in System Settings. Asked before start() or while it runs (the output fades out,
     // moves and fades back in). A picked device that is gone plays the system's output until it comes back.
@@ -48,9 +44,6 @@ public:
         double rate = 0;       // the device's rate (Core Audio converts the engine's to it when they differ)
         double deviceMs = 0;   // the device's own latency past the buffer: its latency, safety offset and stream's
         std::string device;    // its name
-        bool canExclusive = false;  // Windows: Low Latency (Exclusive) can be asked for
-        bool exclusive = false;     // running exclusive now
-        std::string note;           // asked for exclusive but playing shared: why ("another app is using the output on its own")
         std::vector<Device> devices;  // the outputs this computer has now
         std::string uid;              // the device playing
         std::string picked;           // setDevice's UID ("" follows the system's output)

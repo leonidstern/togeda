@@ -31,6 +31,7 @@
 
 #include "Host.h"
 #include "NativeEngine.h"
+#include "test-wav.h"
 #include "NativeOut.h"
 #include "Realtime.h"
 #include "RemoteHost.h"
@@ -92,14 +93,7 @@ int run(double seconds, int tracks, bool device) {
     {
         std::vector<int16_t> pcm(std::size_t(frames) * 2);
         for (int i = 0; i < frames; ++i) pcm[2 * i] = pcm[2 * i + 1] = int16_t(8000 * std::sin(i * 0.05));
-        std::FILE* w = std::fopen(file.c_str(), "wb");
-        const uint32_t data = uint32_t(pcm.size() * 2), riff = 36 + data, fmt = 16, rate = kRate, bps = kRate * 4;
-        const uint16_t pcmFmt = 1, ch = 2, align = 4, bits = 16;
-        std::fwrite("RIFF", 1, 4, w), std::fwrite(&riff, 4, 1, w), std::fwrite("WAVEfmt ", 1, 8, w), std::fwrite(&fmt, 4, 1, w);
-        std::fwrite(&pcmFmt, 2, 1, w), std::fwrite(&ch, 2, 1, w), std::fwrite(&rate, 4, 1, w), std::fwrite(&bps, 4, 1, w);
-        std::fwrite(&align, 2, 1, w), std::fwrite(&bits, 2, 1, w), std::fwrite("data", 1, 4, w), std::fwrite(&data, 4, 1, w);
-        std::fwrite(pcm.data(), 2, pcm.size(), w);
-        std::fclose(w);
+        twav::writePcm16(file, pcm, kRate, 2);
     }
     const std::string hash(64, 'a');
 

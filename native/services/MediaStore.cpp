@@ -34,12 +34,7 @@ double number(const json& j, const char* key, double def) {
 }
 
 std::FILE* mediaOpen(const fs::path& p, const char* mode) {
-#ifdef _WIN32
-    std::wstring m(mode, mode + std::strlen(mode));
-    return _wfopen(p.c_str(), m.c_str());
-#else
     return std::fopen(p.c_str(), mode);
-#endif
 }
 
 std::vector<uint8_t> readBytes(const fs::path& p, uint64_t start = 0, uint64_t length = UINT64_MAX) {

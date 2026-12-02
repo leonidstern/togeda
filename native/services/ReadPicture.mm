@@ -1,8 +1,7 @@
-// The picture's cut marks, fingerprints and guide track read in the app (services/PictureRead.h, rec 6) with
-// AVFoundation: AVAssetReader decodes the frames (BGRA, asked at 256×144 so the decoder scales; any size it
-// gives is fine) and the first sound track (float, at its own rate and channels), at their play times (the
-// movie's edits applied). The cells are 32×18 means of each frame; togeda-picture (tools/togeda-picture.mm) reads
-// its cuts and fingerprints through this too.
+// The picture's cut marks and fingerprints read in the app (services/PictureRead.h, rec 6) with AVFoundation:
+// AVAssetReader decodes the frames (BGRA, asked at 256×144 so the decoder scales; any size it gives is fine) at their
+// play times (the movie's edits applied). The cells are 32×18 means of each frame; togeda-picture
+// (tools/togeda-picture.mm) reads its cuts and fingerprints through this too.
 #import <AVFoundation/AVFoundation.h>
 #import <CoreMedia/CoreMedia.h>
 #import <CoreVideo/CoreVideo.h>
@@ -88,61 +87,6 @@ std::string macPictureCells(const std::string& movie, double from, double to, co
             return "cancelled";
         }
         if (r.status == AVAssetReaderStatusFailed) return any ? "the picture stopped part way" : "the Mac can't decode this picture";
-        return "";
-    }
-}
-
-std::string macPictureSound(const std::string& movie, const std::function<void(int rate, int channels)>& format,
-                            const std::function<void(double t, const float* x, int64_t frames)>& sound, const std::function<void(double)>& progress,
-                            const std::atomic<bool>& cancel) {
-    @autoreleasepool {
-        AVURLAsset* asset = assetAt(movie);
-        AVAssetTrack* track = [asset tracksWithMediaType:AVMediaTypeAudio].firstObject;
-        if (!track) return "none";
-        const auto* fd = (__bridge CMAudioFormatDescriptionRef)track.formatDescriptions.firstObject;
-        const AudioStreamBasicDescription* asbd = fd ? CMAudioFormatDescriptionGetStreamBasicDescription(fd) : nullptr;
-        if (!asbd || asbd->mSampleRate <= 0 || asbd->mChannelsPerFrame == 0) return "the Mac can't read the picture's sound";
-        const int rate = int(std::lround(asbd->mSampleRate)), ch = int(std::min<UInt32>(asbd->mChannelsPerFrame, 8));
-        NSError* e = nil;
-        AVAssetReader* r = [AVAssetReader assetReaderWithAsset:asset error:&e];
-        if (!r) return "can't read the picture's sound";
-        NSMutableDictionary* settings = [@{
-            AVFormatIDKey : @(kAudioFormatLinearPCM), AVLinearPCMIsFloatKey : @YES, AVLinearPCMBitDepthKey : @32,
-            AVLinearPCMIsNonInterleaved : @NO, AVLinearPCMIsBigEndianKey : @NO, AVSampleRateKey : @(rate),
-        } mutableCopy];
-        if (int(asbd->mChannelsPerFrame) != ch) settings[AVNumberOfChannelsKey] = @(ch);  // more than 8: the first 8's mix
-        AVAssetReaderTrackOutput* out = [AVAssetReaderTrackOutput assetReaderTrackOutputWithTrack:track outputSettings:settings];
-        out.alwaysCopiesSampleData = NO;  // only read (copied into buf below)
-        if (![r canAddOutput:out]) return "the Mac can't read the picture's sound";
-        [r addOutput:out];
-        if (![r startReading]) return "the Mac can't read the picture's sound";
-        format(rate, ch);
-        const double dur = CMTimeGetSeconds(asset.duration);
-        std::vector<float> buf;
-        while (!cancel.load()) {
-            @autoreleasepool {
-            CMSampleBufferRef sb = [out copyNextSampleBuffer];
-            if (!sb) break;
-            const double t = CMTimeGetSeconds(CMSampleBufferGetPresentationTimeStamp(sb));
-            const CMItemCount n = CMSampleBufferGetNumSamples(sb);
-            CMBlockBufferRef bb = CMSampleBufferGetDataBuffer(sb);
-            if (bb && n > 0 && std::isfinite(t)) {
-                const size_t bytes = CMBlockBufferGetDataLength(bb), want = size_t(n) * size_t(ch) * sizeof(float);
-                buf.resize(want / sizeof(float));
-                if (bytes >= want && CMBlockBufferCopyDataBytes(bb, 0, want, buf.data()) == kCMBlockBufferNoErr) {
-                    sound(t, buf.data(), int64_t(n));
-                    if (dur > 0) progress(std::clamp(t / dur, 0.0, 0.99));
-                }
-            }
-            CFRelease(sb);
-            }
-        }
-        if (cancel.load()) {
-            [r cancelReading];
-            return "cancelled";
-        }
-        if (r.status == AVAssetReaderStatusFailed) return "the Mac couldn't read all of the picture's sound";
-        progress(1);
         return "";
     }
 }

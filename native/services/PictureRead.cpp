@@ -1,7 +1,5 @@
 #include "PictureRead.h"
 
-#include "daw/wav.h"
-
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -66,56 +64,6 @@ bool writePrints(const PictureScan& scan, const fs::path& file) {
         ok = std::fwrite(&t, sizeof t, 1, f) == 1 && std::fwrite(scan.data.data() + i * kPrint, 1, kPrint, f) == size_t(kPrint);
     }
     return std::fclose(f) == 0 && ok;
-}
-
-GuideOut readGuide(const PictureSound& sound, const std::string& movie, const fs::path& wav, const std::function<void(double)>& progress,
-                   const std::atomic<bool>& cancel) {
-    GuideOut out;
-    FILE* f = openFile(wav, "wb");
-    if (!f) return out.error = "can't write the guide track", out;
-    uint8_t head[daw::wav::kStreamHeader] = {};
-    std::fwrite(head, 1, sizeof head, f);  // filled in at the end
-    bool failed = false;
-    std::vector<uint8_t> buf;
-    const auto write = [&](const float* x, int64_t frames) {
-        buf.resize(size_t(frames) * size_t(out.channels) * 3);
-        uint8_t* p = buf.data();
-        for (int64_t i = 0; i < frames * out.channels; ++i) {
-            const float v = x ? x[i] : 0.0f;
-            const int32_t s = int32_t(std::lround(double(std::clamp(v, -1.0f, 1.0f)) * 8388607.0));
-            *p++ = uint8_t(s), *p++ = uint8_t(s >> 8), *p++ = uint8_t(s >> 16);
-        }
-        if (std::fwrite(buf.data(), 1, buf.size(), f) != buf.size()) failed = true;
-        out.frames += frames;
-    };
-    out.error = sound(movie, [&](int rate, int channels) { out.rate = rate, out.channels = std::clamp(channels, 1, 8); },
-                      [&](double t, const float* x, int64_t frames) {
-                          if (out.rate <= 0 || frames <= 0 || failed) return;
-                          // Sound before the first frame is left out; a gap (a sound that starts later) is silence.
-                          int64_t at = int64_t(std::llround(t * out.rate)), skip = 0;
-                          if (at < out.frames) skip = std::min(frames, out.frames - at), at = out.frames;
-                          for (int64_t gap = at - out.frames; gap > 0;) {
-                              const int64_t n = std::min<int64_t>(gap, 48000);
-                              write(nullptr, n);
-                              gap -= n;
-                          }
-                          if (skip < frames) write(x + skip * out.channels, frames - skip);
-                      },
-                      progress, cancel);
-    if (out.error.empty() && failed) out.error = "couldn't write the guide track: is the disk full?";
-    if (out.error.empty() && (out.rate <= 0 || out.frames == 0)) out.error = "none";
-    const uint64_t bytes = uint64_t(out.frames) * uint64_t(std::max(1, out.channels)) * 3;
-    // Past a WAV's 4 GB the header is RF64 (deeper recs 11): the JUNK chunk written first keeps the ds64's place.
-    if (out.error.empty() && (bytes & 1) && std::fputc(0, f) == EOF) out.error = "couldn't write the guide track: is the disk full?";
-    daw::wav::streamHeader(head, false, std::max(1, out.channels), std::max(0, out.rate), 24, bytes);
-    std::fseek(f, 0, SEEK_SET);
-    std::fwrite(head, 1, sizeof head, f);
-    if (std::fclose(f) != 0 && out.error.empty()) out.error = "couldn't write the guide track";
-    if (!out.error.empty()) {
-        std::error_code ec;
-        fs::remove(wav, ec);
-    }
-    return out;
 }
 
 }  // namespace bridge

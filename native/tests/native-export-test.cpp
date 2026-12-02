@@ -21,6 +21,7 @@
 #include "Host.h"
 #include "NativeExport.h"
 #include "ShareVideo.h"
+#include "test-wav.h"
 #include "daw/export.h"
 #include "daw/snapshot_io.h"
 
@@ -191,20 +192,7 @@ int main() {
     const fs::path dir = fs::temp_directory_path() / ("native-export-test-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
     fs::create_directories(dir);
     const fs::path file = dir / "tone.wav";
-    {
-        Bytes w;
-        const uint32_t bytes = uint32_t(pcm.size() * 2);
-        w.b = {'R', 'I', 'F', 'F'};
-        w.put(uint32_t(36 + bytes));
-        for (char c : std::string("WAVEfmt ")) w.put(c);
-        w.put(uint32_t(16)), w.put(uint16_t(1)), w.put(uint16_t(2)), w.put(uint32_t(kRate)), w.put(uint32_t(kRate * 4));
-        w.put(uint16_t(4)), w.put(uint16_t(16));
-        for (char c : std::string("data")) w.put(c);
-        w.put(bytes);
-        const auto* p = reinterpret_cast<const uint8_t*>(pcm.data());
-        w.b.insert(w.b.end(), p, p + bytes);
-        writeFile(file, std::string(w.b.begin(), w.b.end()));
-    }
+    twav::writePcm16(file, pcm, kRate, 2);
     std::vector<float> planar(pcm.size());
     for (int i = 0; i < kFrames; ++i)
         for (int c = 0; c < 2; ++c) planar[std::size_t(c) * kFrames + std::size_t(i)] = pcm[std::size_t(i) * 2 + std::size_t(c)] / 32768.0f;

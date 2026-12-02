@@ -293,7 +293,6 @@ extern "C" TogedaEngine* togeda_engine_start(const TogedaEngineConfig* c, char* 
     togeda_embed::fillMacPlatform(p);
 #endif
     TogedaEngine* self = e.get();
-    p.opened = [self] { self->say("opened", ""); };  // a song file asked for the window
     p.songFolder = [self](const std::string& path) { self->say("songFolder", path); };  // Open Recent, the Dock menu
     e->bridge = std::make_unique<Bridge>(o, p);
 
@@ -338,9 +337,7 @@ extern "C" TogedaEngine* togeda_engine_start(const TogedaEngineConfig* c, char* 
 
 extern "C" int togeda_engine_port(const TogedaEngine* e) { return e && e->bridge ? e->bridge->status().port : 0; }
 
-extern "C" void togeda_engine_offer_file(TogedaEngine* e, const char* path) {
-    if (e && e->bridge && path) e->bridge->offerFile(fs::u8path(path));
-}
+extern "C" void togeda_engine_offer_file(TogedaEngine*, const char*) {}  // nothing opens project files by token any more
 
 extern "C" int togeda_engine_uploads_pending(TogedaEngine* e) { return e && e->bridge ? e->bridge->uploadsPending() : 0; }
 

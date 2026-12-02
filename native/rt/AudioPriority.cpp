@@ -14,9 +14,6 @@
 #include <os/workgroup.h>
 #include <pthread.h>
 #include <pthread/qos.h>
-#elif defined(_WIN32)
-#include <windows.h>
-#include <avrt.h>
 #endif
 
 namespace bridge {
@@ -77,8 +74,6 @@ void* takeDeviceWorkgroup() {
 void utility() {
 #if defined(__APPLE__)
     qos(QOS_CLASS_UTILITY);
-#elif defined(_WIN32)
-    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
 #endif
 }
 
@@ -91,8 +86,6 @@ void userInitiated() {
 void background() {
 #if defined(__APPLE__)
     qos(QOS_CLASS_BACKGROUND);
-#elif defined(_WIN32)
-    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_LOWEST);
 #endif
 }
 
@@ -104,22 +97,12 @@ AudioHelper::AudioHelper(double computeShare) : share_(computeShare) {
         qos(RealtimeThread::background() ? QOS_CLASS_USER_INITIATED : QOS_CLASS_USER_INTERACTIVE);
         return;
     }
-#elif defined(_WIN32)
-    SetThreadPriority(GetCurrentThread(), RealtimeThread::enabled() ? THREAD_PRIORITY_TIME_CRITICAL
-                                          : RealtimeThread::background() ? THREAD_PRIORITY_BELOW_NORMAL : THREAD_PRIORITY_HIGHEST);
-    if (RealtimeThread::enabled()) {
-        DWORD task = 0;
-        mmcss_ = AvSetMmThreadCharacteristicsW(L"Pro Audio", &task);
-    }
 #endif
     refresh();
 }
 
 AudioHelper::~AudioHelper() {
     leave();
-#if defined(_WIN32)
-    if (mmcss_) AvRevertMmThreadCharacteristics(mmcss_);
-#endif
 }
 
 void AudioHelper::leave() {

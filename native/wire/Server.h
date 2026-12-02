@@ -19,13 +19,8 @@
 namespace bridge {
 
 // A socket: Winsock's SOCKET or a POSIX descriptor.
-#ifdef _WIN32
-using Sock = std::uintptr_t;
-constexpr Sock kNoSocket = ~Sock(0);
-#else
 using Sock = int;
 constexpr Sock kNoSocket = -1;
-#endif
 
 class Connection {
 public:
