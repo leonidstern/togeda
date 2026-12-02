@@ -107,13 +107,17 @@ impl Editor {
     }
     /// The gain a kit's pad was made with (`kitFrom`'s 5th value), so Update Kit keeps a level set on the card. No commit.
     pub fn set_kit_from_gain(&mut self, track: &str, pad: i64, db: f64) {
-        let Some(from) = self.song().tracks.iter().find(|t| t.id == track).map(|t| t.kit_from.clone()) else { return };
-        if !from.iter().any(|k| k.get("key").and_then(Value::as_i64) == Some(pad)) { return; }
+        let Some(mut from) = self.song().tracks.iter().find(|t| t.id == track).map(|t| t.kit_from.clone()) else { return };
+        let Some(k) = from.iter_mut().find(|k| k.get("key").and_then(Value::as_i64) == Some(pad)) else { return };
+        k["gainDb"] = Value::from(db);
+        self.set_kit_from(track, &from);
+    }
+    /// A kit's sources (`kitFrom`, as the reader gives them: key, track, tick, frames, gainDb, name, hash). No commit.
+    pub fn set_kit_from(&mut self, track: &str, from: &[Value]) {
         let Some(node) = self.fx_node(track) else { return };
         let list: Vec<LoroValue> = from.iter().map(|k| {
             let g = |n: &str| k.get(n).cloned().unwrap_or(Value::Null);
-            let gain = if k.get("key").and_then(Value::as_i64) == Some(pad) { Value::from(db) } else { g("gainDb") };
-            lv(&Value::Array(vec![g("key"), g("track"), g("tick"), g("frames"), gain, g("name"), g("hash")]))
+            lv(&Value::Array(vec![g("key"), g("track"), g("tick"), g("frames"), g("gainDb"), g("name"), g("hash")]))
         }).collect();
         node.insert("kitFrom", llist(list)).unwrap();
         self.touch();

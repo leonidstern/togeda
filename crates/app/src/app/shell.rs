@@ -231,6 +231,7 @@ impl Shell {
             crate::panels::audio::AudioEvent::Track(id) => this.timeline.update(cx, |t, cx| { t.show_track(id); cx.notify(); }),
             crate::panels::audio::AudioEvent::Monitor => this.timeline.update(cx, |t, cx| t.sync_monitor(cx)),
             crate::panels::audio::AudioEvent::Jump(frame) => this.timeline.update(cx, |t, cx| t.jump_to_frame(*frame, cx)),
+            crate::panels::audio::AudioEvent::Safe(on) => { this.timeline.update(cx, |t, cx| t.set_safe(*on, cx)); cx.notify(); }
         }).detach();
         window.focus(&menu.read(cx).focus_handle().clone(), cx);
         self.audio = Some(menu);
@@ -353,6 +354,18 @@ impl Shell {
         self.set_sheet(v.into(), cx);
         cx.notify();
     }
+    /// Help › Keyboard Shortcuts (Cmd+/): every command with its keys, and the mouse.
+    fn open_shortcuts(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        use crate::panels::shortcuts::{ShortcutsEvent, ShortcutsSheet};
+        if self.sheet.clone().is_some_and(|s| s.downcast::<ShortcutsSheet>().is_ok()) { return self.close_sheet(window, cx); }
+        if self.export_cancel.is_some() { return; } // an export's status keeps the sheet
+        let v = cx.new(ShortcutsSheet::new);
+        cx.subscribe_in(&v, window, |this, _, _: &ShortcutsEvent, window, cx| this.close_sheet(window, cx)).detach();
+        let f = v.read(cx).focus_handle().clone();
+        window.focus(&f, cx);
+        self.set_sheet(v.into(), cx);
+        cx.notify();
+    }
     /// Where the person is, for the feedback trace: names for the ids in its lines, the view's ids, and the window as
     /// text (which panels show and how big), read before the sheet covers it.
     fn feedback_where(&self, window: &Window, cx: &App) -> crate::panels::feedback::Where {
@@ -453,10 +466,20 @@ impl Shell {
         let Some(doc) = self.doc.clone() else { return };
         let status = cx.new(|cx| ExportStatus::new(measure, cx));
         let live = self.timeline.read(cx).live();
-        cx.subscribe_in(&status, window, |this, _, ev: &StatusEvent, window, cx| match ev {
+        cx.subscribe_in(&status, window, |this, st, ev: &StatusEvent, window, cx| match ev {
             StatusEvent::Cancel => if let Some(c) = &this.export_cancel { c.store(true, std::sync::atomic::Ordering::Relaxed) },
-            StatusEvent::Close => this.close_sheet(window, cx),
+            StatusEvent::Close => {
+                // A clip question closed unanswered: its files go (ExportDialog.tsx dropClipped).
+                if let (Some((_, _, d, _)), Some(l)) = (st.update(cx, |s, _| s.held.take()), this.timeline.read(cx).live()) { l.discard(crate::export_job::tokens(&d)); }
+                this.close_sheet(window, cx)
+            }
             StatusEvent::Reveal(t) => if let Some(l) = this.timeline.read(cx).live() { l.reveal(t, false) },
+            StatusEvent::KeepClipped => if let Some((o, job, d, quick)) = st.update(cx, |s, _| s.held.take()) { this.export_finished(&o, &job, &d, quick, st.clone(), cx) },
+            StatusEvent::TurnDown | StatusEvent::Float => if let Some((mut o, _, d, quick)) = st.update(cx, |s, _| s.held.take()) {
+                if let Some(l) = this.timeline.read(cx).live() { l.discard(crate::export_job::tokens(&d)); }
+                if *ev == StatusEvent::Float { o.format = crate::panels::export::Format::Float32; } else { o.gain_db = crate::export_job::turned_down(&o.gain_db, &d); }
+                this.run_export(o, false, quick, window, cx);
+            },
         }).detach();
         window.focus(&status.read(cx).focus_handle().clone(), cx);
         self.set_sheet(status.clone().into(), cx);
@@ -472,42 +495,65 @@ impl Shell {
         let job = o.job(d.name(), range);
         let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
         self.export_cancel = Some(cancel.clone());
-        let (stems_kind, print) = (job.stems, o.printed);
-        let (project_name, version) = (d.name().to_string(), None::<(String, f64)>);
-        // Tracks whose plug-ins are printed, for Session info.txt (the same list render_in_app prints).
-        let printed: std::collections::HashSet<String> = if print { editor_core::chains::print_tracks(&song).into_iter().collect() } else { Default::default() };
-        let (info_song, info_job) = (song.clone(), job.clone());
+        let printed = o.printed;
+        let kept_job = job.clone();
         cx.spawn(async move |this, cx| {
             let tell = RefCell::new(cx.clone());
             let st = status.clone();
-            let done = crate::mix_render::render_in_app(live.clone(), song, job, print, measure, cancel, Rc::new(move |p| { let _ = st.update(&mut *tell.borrow_mut(), |s, cx| s.set(Status::Running(p), cx)); }), cx).await;
-            let _ = this.update(cx, |this, _| this.export_cancel = None);
-            let mut note_err: Option<String> = None;
-            // Stems get Session info.txt beside them (the project's Notes, quick copies used, warnings).
-            let done = match done {
-                Ok(d) if stems_kind && !measure => {
+            let done = crate::mix_render::render_in_app(live, song, job, printed, measure, cancel, Rc::new(move |p| { let _ = st.update(&mut *tell.borrow_mut(), |s, cx| s.set(Status::Running(p), cx)); }), cx).await;
+            let _ = this.update(cx, |this, cx| {
+                this.export_cancel = None;
+                match done {
+                    Ok(d) if measure => status.update(cx, |s, cx| s.set(Status::Measured(crate::export_job::loudness_rows(&d)), cx)),
+                    // A 16 or 24-bit file would clip: ask before keeping it (the files wait in Bounced Files).
+                    Ok(d) => match crate::export_job::clip_question(&d, kept_job.format) {
+                        Some((title, lines, note)) => status.update(cx, |s, cx| {
+                            s.held = Some((o, kept_job, d, quick.clone()));
+                            s.set(Status::Clipped { title, lines, note: note.into(), float: true }, cx);
+                        }),
+                        None => this.export_finished(&o, &kept_job, &d, quick.clone(), status.clone(), cx),
+                    },
+                    Err(e) => {
+                        let why = if !e.starts_with("cancel") { e } else if measure { "Measure canceled.".into() } else { "Export canceled. Nothing was kept.".into() };
+                        status.update(cx, |s, cx| s.set(Status::Failed(why), cx));
+                    }
+                }
+            });
+        }).detach();
+    }
+    /// An export kept: a stems folder gets its Session info.txt (with the project's Notes), the mix goes into Project
+    /// Audio when asked (ExportDialog.tsx finishInApp), and the sheet says where it went.
+    fn export_finished(&mut self, o: &crate::panels::export::ExportOpts, job: &crate::export_job::Job, d: &crate::export_job::Done, quick: Vec<String>,
+        status: Entity<crate::panels::export::ExportStatus>, cx: &mut Context<Self>) {
+        use crate::panels::export::Status;
+        let mut line = crate::export_job::done_line(d, job.stems);
+        if let (Some(doc), Some(live)) = (self.doc.clone(), self.timeline.read(cx).live()) {
+            if let Some(folder) = crate::export_job::stems_folder(d).filter(|_| job.stems) {
+                let dr = doc.read(cx);
+                let (song, project) = (dr.song.clone(), dr.name().to_string());
+                // Tracks whose plug-ins were printed (the same list render_in_app prints).
+                let printed: std::collections::HashSet<String> = if o.printed { editor_core::chains::print_tracks(&song).into_iter().collect() } else { Default::default() };
+                let (job, d) = (job.clone(), d.clone());
+                let st = status.downgrade();
+                cx.spawn(async move |_, cx| {
                     let site = editor_core::share::Site::from_env();
                     let user = match editor_core::share::session(&live.client, &site).await { Some(s) => s.who(), None => "Togeda".to_string() };
                     let text = editor_core::session_info::session_info(&editor_core::session_info::Context {
-                        song: &info_song, project: &project_name, version: version.as_ref().map(|(n, a)| (n.as_str(), *a)), user: &user,
-                        now_ms: crate::panels::now_ms(), printed: &printed, quick: &quick,
-                    }, &info_job, &d);
-                    let folder = std::path::Path::new(&d.dir).file_name().map(|f| f.to_string_lossy().to_string()).unwrap_or_default();
-                    let l = live.clone();
-                    // A note that can't be written doesn't undo the export; the line says so.
-                    let wrote = live.handle.spawn(async move { l.export_note(&folder, "Session info.txt", &text).await }).await;
-                    note_err = match wrote { Ok(Ok(())) => None, Ok(Err(e)) => Some(e), Err(e) => Some(format!("Session info.txt couldn't be written: {e}.")) };
-                    Ok(d)
-                }
-                other => other,
-            };
-            status.update(cx, |s, cx| s.set(match done {
-                Ok(d) if measure => Status::Measured(crate::export_job::loudness_rows(&d)),
-                Ok(d) => Status::Done { line: match &note_err { Some(w) => format!("{} {w}", crate::export_job::done_line(&d, stems_kind)), None => crate::export_job::done_line(&d, stems_kind) }, token: d.files.first().map(|f| f.token.clone()) },
-                Err(e) if e.starts_with("cancel") => Status::Failed(if measure { "Measure canceled." } else { "Export canceled. Nothing was kept." }.into()),
-                Err(e) => Status::Failed(e),
-            }, cx));
-        }).detach();
+                        song: &song, project: &project, version: None, user: &user, now_ms: crate::panels::now_ms(), printed: &printed, quick: &quick,
+                    }, &job, &d);
+                    if let Err(e) = live.export_note(&folder, "Session info.txt", &text).await {
+                        let _ = st.update(cx, |s, cx| if let Status::Done { line, token } = s.status.clone() {
+                            s.set(Status::Done { line: format!("{line} Session info.txt wasn't written: {e}."), token }, cx);
+                        });
+                    }
+                }).detach();
+            }
+            if let Some(path) = crate::export_job::mix_path(d).filter(|_| o.add_mix) {
+                self.timeline.update(cx, |t, cx| t.add_mix_to_project(path, cx));
+                line.push_str(" Adding the mix to Project Audio.");
+            }
+        }
+        status.update(cx, |s, cx| s.set(Status::Done { line, token: d.files.first().map(|f| f.token.clone()) }, cx));
     }
     /// The app's plug-in list into the Library (the browser's Plug-ins, the chain's picker), whenever it sends one.
     fn feed_plugins(timeline: Entity<Timeline>, lib: Entity<Library>, cx: &mut Context<Self>) {
@@ -571,7 +617,9 @@ impl Shell {
 
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let asked = self.conform_ask.borrow_mut().take();
+        // A comparison that finishes while an export's status (its progress, Cancel or result) is up waits until it closes.
+        let export_up = self.export_cancel.is_some() || self.sheet.clone().is_some_and(|s| s.downcast::<crate::panels::export::ExportStatus>().is_ok());
+        let asked = if export_up { None } else { self.conform_ask.borrow_mut().take() };
         if let Some(r) = asked { self.open_conform(r, window, cx); }
         let floating = self.floating(cx);
         self.win = Some(window.window_handle());
@@ -592,6 +640,7 @@ impl Render for Shell {
             }))
             .on_action(cx.listener(|this, _: &commands::AppSettings, window, cx| this.open_app_settings(window, cx)))
             .on_action(cx.listener(|this, _: &commands::SendFeedback, window, cx| this.open_feedback(window, cx)))
+            .on_action(cx.listener(|this, _: &commands::KeyboardShortcuts, window, cx| this.open_shortcuts(window, cx)))
                 .child(div().flex_1().min_h_0().child(self.timeline.clone())).child(self.info.clone())
                 .children(floating)
                 .children(self.sheet.clone().map(|v| div().absolute().inset_0().occlude().child(v)));
@@ -680,6 +729,7 @@ impl Render for Shell {
             .on_action(cx.listener(|this, _: &commands::DeleteAlternative, window, cx| this.delete_alternative(window, cx)))
             .on_action(cx.listener(|this, _: &commands::AppSettings, window, cx| this.open_app_settings(window, cx)))
             .on_action(cx.listener(|this, _: &commands::SendFeedback, window, cx| this.open_feedback(window, cx)))
+            .on_action(cx.listener(|this, _: &commands::KeyboardShortcuts, window, cx| this.open_shortcuts(window, cx)))
             .on_action(cx.listener(|this, _: &commands::ShowComments, _, cx| this.show_side("chat", cx)))
             .on_action(cx.listener(|this, _: &commands::ShowNotes, _, cx| this.show_side("notes", cx)))
             .on_action(cx.listener(|this, _: &commands::ShowVersionHistory, _, cx| this.show_side("versions", cx)))
@@ -722,6 +772,7 @@ impl Render for Shell {
                     .flex()
                     .flex_col()
                     .children(self.doc.as_ref().and_then(|d| crate::panels::versions::banner(d, cx)))
+                    .children(self.safe_bar(cx))
                     .child(self.preview_guard(div().flex_1().min_h_0().relative().child(main), cx))
                     .when(!detail_hidden, |d| d.child(
                         div().flex_none().h(px(detail_h)).flex().flex_col()
@@ -741,5 +792,26 @@ impl Render for Shell {
             .children(floating)
             .children(self.sheet.clone().map(|v| div().absolute().inset_0().occlude().child(v)))
             .children(loading)
+    }
+}
+
+impl Shell {
+    /// Safe mode's question (web ui/SafeBar.tsx): the project opened with its plug-ins off after two crashes in a row.
+    fn safe_bar(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+        use crate::kit::{Push, Tone};
+        let live = self.timeline.read(cx).live()?;
+        let ask = live.safe_ask.lock().unwrap().clone()?;
+        let track = ask.track.as_ref().and_then(|id| self.doc.as_ref().and_then(|d| project::edit::find_track(&d.read(cx).song, id).map(|t| t.name.clone())));
+        let (l1, tl) = (live.clone(), self.timeline.clone());
+        Some(div().id("safe-bar").flex().flex_none().items_center().gap(theme::sp(2.)).min_h(px(theme::H_BAR)).px(theme::sp(3.)).py(theme::sp(1.))
+            .bg(theme::c(theme::FILL_2)).border_b_1().border_color(theme::c(theme::EDGE))
+            .text_size(px(theme::T_BASE)).text_color(theme::c(theme::FG))
+            .child(div().flex_1().min_w_0().child(editor_core::safe::bar_text(&ask, track.as_deref())))
+            .child(Push::new("safe-keep", "Keep Off").small().on_click(move |_, _, cx| { l1.keep_safe(); cx.refresh_windows(); }))
+            .child(Push::new("safe-load", "Load Plug-ins").small().tone(Tone::Main).on_click(move |_, _, cx| {
+                tl.update(cx, |t, cx| t.set_safe(false, cx));
+                cx.refresh_windows();
+            }))
+            .into_any_element())
     }
 }

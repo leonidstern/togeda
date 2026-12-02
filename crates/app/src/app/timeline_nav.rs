@@ -1,0 +1,148 @@
+//! Moving around with the mouse and the matching commands (web main.tsx pointerdown "zoom" and "pan", `waveZoomBy`,
+//! `rangeFlag`, `toggleStopReturn`): the bar numbers zoom and scroll on a drag (Live) and fit on a double-click, the
+//! hand (Space-drag, middle button, Cmd+Option-drag) grabs the view, Waveform Zoom draws the waves taller, the
+//! selection's flags on the ruler move its ends, Stop Returns to Play Start (Control+N), and snap targets.
+//! The numbers are in editor_core (`navgrab`); this is the window's side.
+use super::{Timeline, MIN_PPB};
+use crate::looping::MARKERS_H;
+use crate::nav::Zoom;
+use crate::navgrab::{self, Flag, Grab, RulerDrag};
+use gpui::{Context, Modifiers};
+use project::PPQ;
+
+/// What the mouse navigation keeps while a press is held, and this person's Stop Returns choice.
+pub struct Nav {
+    /// A press on the bar numbers (it zooms and scrolls if it moves, else it is a click).
+    pub ruler: Option<(RulerDrag, f64)>,
+    /// The hand: the view grabbed at a point.
+    pub grab: Option<Grab>,
+    /// Space is held: the hand is ready (the value says a drag used it, so letting go doesn't play).
+    pub space: Option<bool>,
+    /// Stop Returns to Play Start (per person, off to start), and where play last started (beats).
+    pub stop_returns: bool,
+    pub play_start: Option<f64>,
+}
+
+impl Nav {
+    pub fn load() -> Nav {
+        Nav { ruler: None, grab: None, space: None, stop_returns: crate::prefs::get_bool("stopReturn").unwrap_or(false), play_start: None }
+    }
+}
+
+impl Timeline {
+    // ---------- The bar numbers ----------
+
+    /// A press on the bar numbers (canvas x, y): a flag of the selected time takes it, else it starts the zoom drag.
+    /// A double-click fits the project.
+    pub(super) fn ruler_down(&mut self, x: f32, y: f32, shift: bool, clicks: usize, cx: &mut Context<Self>) {
+        if clicks >= 2 { self.tb.nav.ruler = None; self.fit_project_in_window(cx); return; }
+        if self.flag_down(x, y, shift, cx) { return; }
+        let beat = self.beat_at(x).max(0.0);
+        self.tb.nav.ruler = Some((RulerDrag::new(x - self.view.lanes_x(), y, beat, Zoom { x_beats: self.view.x_beats, ppb: self.view.ppb }), beat));
+    }
+    pub(super) fn ruler_move(&mut self, x: f32, y: f32, cx: &mut Context<Self>) {
+        let max = crate::samples::max_ppb(self.data.project.bpm);
+        let Some((d, _)) = self.tb.nav.ruler.as_mut() else { return };
+        let first = !d.moved;
+        let from = d.from;
+        let Some(z) = d.step(x - self.view.lanes_x(), y, MIN_PPB, max) else { return };
+        if first { self.tb.hist.note(from); }
+        self.stop_following();
+        self.view.ppb = z.ppb;
+        self.view.x_beats = z.x_beats;
+        cx.notify();
+    }
+    /// A press that never moved is a click: the playhead goes there.
+    pub(super) fn ruler_up(&mut self, cx: &mut Context<Self>) {
+        let Some((d, beat)) = self.tb.nav.ruler.take() else { return };
+        if !d.moved { self.relocate(beat); }
+        cx.notify();
+    }
+
+    // ---------- The hand ----------
+
+    /// Space held with the timeline focused readies the hand. GPUI runs key bindings before key listeners, so this
+    /// takes Space ahead of Play or Stop; letting go without a drag plays or stops (the timeline's key-up).
+    pub(crate) fn space_hand(cx: &mut Context<Self>) -> gpui::Subscription {
+        let me = cx.entity().downgrade();
+        cx.intercept_keystrokes(move |ev, window, cx| {
+            let k = &ev.keystroke;
+            if k.key != "space" || k.modifiers.modified() { return; }
+            let Some(t) = me.upgrade() else { return };
+            let ours = t.update(cx, |this, cx| {
+                let ours = window.focused(cx).as_ref() == Some(&this.focus);
+                if ours && this.tb.nav.space.is_none() { this.tb.nav.space = Some(false); }
+                ours
+            });
+            if ours { cx.stop_propagation(); }
+        })
+    }
+
+    /// Space is held, or Cmd+Option: a left press grabs the view.
+    pub(super) fn hand_ready(&self, m: &Modifiers) -> bool { self.tb.nav.space.is_some() || (m.alt && (m.platform || m.control)) }
+    pub(super) fn grab_down(&mut self, x: f32, y: f32) {
+        if let Some(used) = self.tb.nav.space.as_mut() { *used = true; }
+        self.tb.nav.grab = Some(Grab::new(x, y, self.view.x_beats, self.view.y_px));
+    }
+    pub(super) fn grab_move(&mut self, x: f32, y: f32, ch: f32, cx: &mut Context<Self>) {
+        let Some(g) = self.tb.nav.grab else { return };
+        let (xb, yp) = g.step(x, y, self.view.ppb);
+        if (xb - self.view.x_beats).abs() > 0.0 { self.stop_following(); }
+        self.view.x_beats = xb;
+        self.view.y_px = yp;
+        self.clamp(ch);
+        cx.notify();
+    }
+    pub(super) fn grab_up(&mut self) { self.tb.nav.grab = None; }
+
+    // ---------- Waveform Zoom ----------
+
+    pub(super) fn wave_zoom_by(&mut self, f: f32, cx: &mut Context<Self>) {
+        let z = navgrab::wave_by(navgrab::wave_zoom(), f);
+        navgrab::set_wave_zoom(z);
+        self.status(navgrab::wave_words(z));
+        cx.notify();
+    }
+
+    // ---------- Stop Returns to Play Start ----------
+
+    pub(super) fn stop_returns_toggle(&mut self, cx: &mut Context<Self>) {
+        self.tb.nav.stop_returns = !self.tb.nav.stop_returns;
+        crate::prefs::set("stopReturn", self.tb.nav.stop_returns.into());
+        self.status(if self.tb.nav.stop_returns { "Stop now returns the playhead to where play started." } else { "Stop now leaves the playhead where it stopped." });
+        self.sync_menus(cx);
+        cx.notify();
+    }
+    /// Where Stop leaves the playhead (`heard` is where it stopped).
+    pub(super) fn stop_spot(&self, heard: f64) -> f64 { navgrab::stop_place(self.tb.nav.stop_returns, self.tb.nav.play_start, heard) }
+
+    // ---------- The selection's flags ----------
+
+    fn flag_x(&self, tick: f64) -> f32 { self.view.lanes_x() + ((tick / PPQ - self.view.x_beats) * self.view.ppb) as f32 }
+    /// A press on a flag at the top of the bar numbers: that end of the selected time follows the pointer.
+    fn flag_down(&mut self, x: f32, y: f32, shift: bool, cx: &mut Context<Self>) -> bool {
+        let Some(r) = self.range(cx) else { return false };
+        let Some(f) = navgrab::flag_at(x, y, self.flag_x(r.s), self.flag_x(r.e), MARKERS_H) else { return false };
+        let rows = self.rows();
+        let at = |t: &String| rows.iter().position(|x| x == t);
+        let a = r.tracks.iter().filter_map(at).min().unwrap_or(0);
+        let b = r.tracks.iter().filter_map(at).max().unwrap_or(a);
+        let far = if f == Flag::Start { r.e } else { r.s } / PPQ;
+        self.range_drag = Some(super::timeline_edit::RangeDrag { beat0: far, row0: a, x0: x, y0: y, moved: true, free: shift, keep: Some((a, b)) });
+        true
+    }
+
+    // ---------- Snap targets ----------
+
+    /// What an edge snaps to besides the picture's cut marks, with Snap on: the other clips' starts and ends, the
+    /// sections, the loop's ends and the playhead near the view (Ardour's snap targets; Shift turns them off).
+    pub(super) fn snap_marks(&self, skip: &[String], cx: &gpui::App) -> Vec<f64> {
+        let reach = crate::edit::MARK_PX as f64 / self.view.ppb;
+        let span = (self.area.get().2 - self.view.lanes_x()).max(0.0) as f64 / self.view.ppb;
+        let (lo, hi) = (self.view.x_beats - reach, self.view.x_beats + span + reach);
+        let sections: Vec<f64> = self.doc.as_ref().map(|d| d.read(cx).song.markers.iter().map(|m| m.tick / PPQ).collect()).unwrap_or_default();
+        let clips = self.data.project.tracks.iter().flat_map(|t| t.clips.iter().map(|c| (c.id.as_str(), c.start_beats, c.start_beats + c.len_beats)));
+        let looped = self.looped.has().then_some((self.looped.s, self.looped.e));
+        navgrab::targets(clips, skip, &sections, looped, self.view.playhead, lo, hi)
+    }
+}

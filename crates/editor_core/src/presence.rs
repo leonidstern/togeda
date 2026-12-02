@@ -42,6 +42,18 @@ pub struct Person {
     pub sel: Vec<String>,
 }
 
+/// Names of the people met in the room by their Loro peer id, so Undo can say whose newer change it kept.
+/// Kept after they leave: an Undo later still names them.
+#[derive(Clone, Default)]
+pub struct PeerNames(std::sync::Arc<std::sync::Mutex<HashMap<String, String>>>);
+impl PeerNames {
+    pub fn remember(&self, people: &[Person]) {
+        let mut m = self.0.lock().unwrap();
+        for p in people { m.insert(p.key.clone(), p.user.clone()); }
+    }
+    pub fn name(&self, peer: &str) -> Option<String> { self.0.lock().unwrap().get(peer).cloned() }
+}
+
 fn ticks(beats: f64) -> i64 { (beats * PPQ).round() as i64 }
 
 /// The others in the room (own entry left out), by name then key. Entries with no content are left out, as the page does.

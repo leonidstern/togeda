@@ -38,10 +38,13 @@ pub(super) fn make_project(p: ProjectIn, window: &mut Window, cx: &mut App) -> E
                     DocEvent::Compose | DocEvent::BringBack(_) => {}
                     DocEvent::NewComment(w) => this.new_comment(*w, cx),
                     DocEvent::Listen { s, e } => this.listen_bars(*s, *e, cx),
+                    DocEvent::UpdateKit(track) => this.update_kit(track, cx),
+                    DocEvent::Version { clip, k, edit } => if *edit { this.process_edit(clip, *k, cx) } else { this.process_delete(clip, *k, cx) },
                 })
             })
             .collect();
         subs.push(cx.observe(&lanes, |_, _, cx| cx.notify()));
+        subs.push(Timeline::space_hand(cx)); // Space-drag grabs the view (timeline_nav.rs)
         Timeline {
             view: View { x_beats: 0.0, y_px: 0.0, ppb: 12.0, playhead: 0.0, launch_w: 0.0, band_h: 0.0 },
             bench: bench.then(|| bench::Bench::new(spec.clone())),
@@ -74,6 +77,7 @@ pub(super) fn make_project(p: ProjectIn, window: &mut Window, cx: &mut App) -> E
             picture_sub: None,
             picture_song: (0, 0),
             comparing: false,
+            compare_next: None,
             pop_check: 0,
             pop_at: None,
             launch_first: 0,

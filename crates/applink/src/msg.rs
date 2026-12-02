@@ -757,6 +757,8 @@ pub enum ClientMsg {
     ExportCancel { job: i64 },
     /// Show in Finder: the file the token names, or with `folder` the folder it's in.
     ExportReveal { token: String, folder: bool },
+    /// Files an export wrote that weren't kept (a clip warning's): gone, with an emptied stems folder.
+    ExportDiscard { tokens: Vec<String> },
     NativeFocus { tracks: Vec<String> },
     NativeMono { on: bool },
     /// Input monitoring: interface input pair `pair` plays into Main at track `track`'s fader; track -1 is off.

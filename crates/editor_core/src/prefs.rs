@@ -21,3 +21,11 @@ pub fn set(key: &str, v: Value) {
     if let Some(d) = p.parent() { let _ = std::fs::create_dir_all(d); }
     if let Ok(b) = serde_json::to_vec_pretty(&m) { let _ = std::fs::write(p, b); }
 }
+
+/// Forgets one value.
+pub fn remove(key: &str) {
+    let mut m = read();
+    if m.remove(key).is_none() { return; }
+    let p = path();
+    if let Ok(b) = serde_json::to_vec_pretty(&m) { let _ = std::fs::write(p, b); }
+}

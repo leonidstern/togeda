@@ -72,9 +72,10 @@ pub fn needs_files(song: &Song) -> Vec<String> {
     v
 }
 
-/// A warp render to make: the job's key, the file it renders and its map (render frame, source frame pairs, flat).
+/// A warp render to make: the job's key, the file it renders, its map (render frame, source frame pairs, flat) and how
+/// playback renders it (mode: 0 Complex, 1 Re-Pitch, 2 Beats; transpose; formants), so the AAF sounds as it plays.
 #[derive(Clone, Debug)]
-pub struct WarpNeed { pub key: String, pub blob: String, pub name: String, pub map: Vec<f64> }
+pub struct WarpNeed { pub key: String, pub blob: String, pub name: String, pub map: Vec<f64>, pub mode: u8, pub transpose: f64, pub formants: bool }
 /// The warp renders the sequence plays; `frames_of`: a file's frames at the project's rate.
 pub fn needs_warps(song: &Song, frames_of: &dyn Fn(&str) -> Option<f64>) -> Vec<WarpNeed> {
     let Some(map) = song.tempo.as_ref() else { return vec![] };
@@ -85,7 +86,8 @@ pub fn needs_warps(song: &Song, frames_of: &dyn Fn(&str) -> Option<f64>) -> Vec<
         let Some(j) = warp_job(song, map, c, frames) else { continue };
         if v.iter().any(|w| w.key == j.key) { continue; }
         let name = song.files.iter().find(|f| &f.hash == blob).map_or_else(|| c.name.clone(), |f| f.name.clone());
-        v.push(WarpNeed { key: j.key.clone(), blob: blob.clone(), name, map: j.points(map, song.rate, frames) });
+        let sp = j.spec(map, song.rate, frames);
+        v.push(WarpNeed { key: sp.key, blob: blob.clone(), name, map: sp.map, mode: sp.mode, transpose: sp.transpose, formants: sp.formants });
     }
     v
 }
@@ -140,7 +142,12 @@ pub fn mono_wav_24(ch: &[f32], rate: u32) -> Vec<u8> {
         let s = (js_round(x as f64 * 8388608.0)).clamp(-8388608.0, 8388607.0) as i32;
         out.extend_from_slice(&s.to_le_bytes()[..3]);
     }
-    if size % 2 == 1 { out.push(0); }
+    if size % 2 == 1 {
+        // The data chunk's pad byte counts in the RIFF size.
+        out.push(0);
+        let riff = ((36 + size + 1) as u64).min(u32::MAX as u64) as u32;
+        out[4..8].copy_from_slice(&riff.to_le_bytes());
+    }
     out
 }
 
@@ -176,15 +183,18 @@ pub fn sequence(song: &Song, media: &Media, title: &str) -> Sequence {
     // ---------- Sources: one per file, with a mono WAV per channel ----------
     let mut sources: Vec<AafOutSource> = vec![];
     let mut bytes = 0usize;
-    // The number of channels of the source (made on first use).
-    let mut source = |key: &str, name: &str| -> Option<usize> {
-        if let Some(s) = sources.iter().find(|s| s.key == key) { return Some(s.channels.len()); }
+    // The number of channels of the file (the source is made on first use, with its first `need` channels in it: the
+    // first two for a clip that plays them all, up to the one a clip picks).
+    let mut source = |key: &str, name: &str, need: usize| -> Option<usize> {
         let pcm = media.pcm.get(key).filter(|p| p.first().is_some_and(|c| !c.is_empty()))?;
-        let chans: Vec<Vec<u8>> = pcm.iter().take(2).map(|c| mono_wav_24(c, rate as u32)).collect();
-        bytes += chans.iter().map(|w| w.len()).sum::<usize>();
-        let n = chans.len();
-        sources.push(AafOutSource { key: key.to_string(), name: name.to_string(), frames: pcm[0].len() as i64, channels: chans });
-        Some(n)
+        let want = need.clamp(1, pcm.len());
+        let at = match sources.iter().position(|s| s.key == key) {
+            Some(i) => i,
+            None => { sources.push(AafOutSource { key: key.to_string(), name: name.to_string(), frames: pcm[0].len() as i64, channels: vec![] }); sources.len() - 1 }
+        };
+        let s = &mut sources[at];
+        while s.channels.len() < want { let w = mono_wav_24(&pcm[s.channels.len()], rate as u32); bytes += w.len(); s.channels.push(w); }
+        Some(pcm.len())
     };
 
     // ---------- Clips ----------
@@ -217,12 +227,13 @@ pub fn sequence(song: &Song, media: &Media, title: &str) -> Sequence {
             }
         }
         let at = |f: f64| match &job { Some(j) => j.at(map, rate, f), None => f };
-        let Some(nch) = source(&key, &src_name) else { missing.push(format!("{cname} on {}", t.name)); return None };
+        let need = match c.ch { Some(ch) if ch >= 0 => ch as usize + 1, _ => 2 };
+        let Some(nch) = source(&key, &src_name, need) else { missing.push(format!("{cname} on {}", t.name)); return None };
         let offset = jr(at(from));
         let to_clip = |f: f64| jr(at(f)) - offset; // a source frame as samples from the clip's start
         let parts: Vec<Part> = match c.ch {
             Some(ch) if ch >= 0 => vec![Part { source: key.clone(), ch: (ch as usize).min(nch - 1), offset }],
-            _ => (0..nch).map(|ch| Part { source: key.clone(), ch, offset }).collect(),
+            _ => (0..nch.min(2)).map(|ch| Part { source: key.clone(), ch, offset }).collect(),
         };
         let fades = if whole { fades_of(c) } else { None };
         let fin = fades.map_or(0, |f| length.min(to_clip(c.span.o + f.0)));

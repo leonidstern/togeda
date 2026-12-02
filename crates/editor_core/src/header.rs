@@ -35,6 +35,10 @@ pub struct Head {
     pub solo: bool,
 }
 
+/// Whether a track's header and menu offer Record Enable: any track that takes clips, MIDI tracks too (pick 1: an
+/// armed MIDI track records and plays what a controller plays); not groups, VCAs or returns.
+pub fn can_arm(t: &project::types::Track) -> bool { project::edit::holds_clips(Some(t)) }
+
 impl Head {
     /// The chips in the web's order, each with its label.
     pub fn tags(&self) -> Vec<(Tag, String)> {
@@ -124,7 +128,14 @@ mod tests {
         assert_eq!(hit(&h, W - 45.0, 12.0, 12.0, 60.0), Some(Hit::Mute));
         assert_eq!(hit(&h, W - 20.0, 12.0, 12.0, 60.0), Some(Hit::Solo));
         assert_eq!(hit(&h, 100.0, 50.0, 12.0, 60.0), None);
-        assert_eq!(hit(&Head { can_arm: false, ..h }, W - 70.0, 12.0, 12.0, W), None, "no button on a MIDI track or a group");
+        assert_eq!(hit(&Head { can_arm: false, ..h }, W - 70.0, 12.0, 12.0, W), None, "no button on a group");
+    }
+    #[test]
+    fn midi_tracks_arm_groups_do_not() {
+        let t = |midi: bool, group: bool| project::types::Track { kind: "audio".into(), midi, group, ..Default::default() };
+        assert!(can_arm(&t(false, false)));
+        assert!(can_arm(&t(true, false)), "a MIDI track records from a controller");
+        assert!(!can_arm(&t(false, true)));
     }
     #[test]
     fn toast_words() {

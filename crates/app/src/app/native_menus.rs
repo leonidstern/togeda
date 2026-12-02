@@ -173,6 +173,7 @@ pub fn refresh(cx: &mut App) {
     let help_on = cx.try_global::<crate::info::Info>().is_some_and(|i| i.help());
     bar.push(Menu { name: "Help".into(), items: vec![MenuItem::action("Togeda Help", TogedaHelp), MenuItem::separator(),
         MenuItem::Action { name: "Info Bar Help".into(), action: Box::new(crate::commands::InfoBarHelp), os_action: None, checked: help_on, disabled: false },
+        MenuItem::action("Keyboard Shortcuts", crate::commands::KeyboardShortcuts),
         MenuItem::separator(), MenuItem::action("Send Feedback…", crate::commands::SendFeedback)], disabled: false });
     cx.set_menus(bar);
     mac::menus_set();

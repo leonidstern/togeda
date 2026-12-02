@@ -38,8 +38,14 @@ impl Timeline {
     pub(in crate::app) fn drop_on_arrangement(&mut self, paths: Vec<PathBuf>, at: gpui::Point<gpui::Pixels>, cx: &mut Context<Self>) {
         let (ox, oy, _, _) = self.area.get();
         let (x, y) = (f32::from(at.x) - ox, f32::from(at.y) - oy);
+        let (mids, paths): (Vec<PathBuf>, Vec<PathBuf>) = paths.into_iter().partition(|p| editor_core::clip_edit::is_midi_file(p));
+        let had_mids = !mids.is_empty();
+        if had_mids { let (onto, tick) = (self.track_at_xy(x, y), self.drop_tick(x, cx)); self.import_mids(mids, onto, tick, cx); }
         let files: Vec<PathBuf> = paths.into_iter().filter(|p| imp::is_sound(p)).collect();
-        if files.is_empty() { return self.status("Only audio files go on the timeline."); }
+        if files.is_empty() {
+            if !had_mids { self.status("Only audio and MIDI files go on the timeline."); }
+            return;
+        }
         let onto = self.track_at_xy(x, y);
         let after = if onto.is_none() { self.rows().last().cloned() } else { None };
         let w = Where { onto, after, tick: self.drop_tick(x, cx), paste: false };
@@ -63,8 +69,18 @@ impl Timeline {
 
     /// File › Import Audio…: new tracks under the selected one (else at the end) at the insert line, else the playhead.
     pub(in crate::app) fn import_picked(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
+        let (mids, paths): (Vec<PathBuf>, Vec<PathBuf>) = paths.into_iter().partition(|p| editor_core::clip_edit::is_midi_file(p));
+        let had_mids = !mids.is_empty();
+        if had_mids {
+            let onto = self.doc.as_ref().and_then(|d| d.read(cx).selected_track.clone());
+            let tick = self.default_tick(cx);
+            self.import_mids(mids, onto, tick, cx);
+        }
         let files: Vec<PathBuf> = paths.into_iter().filter(|p| imp::is_sound(p)).collect();
-        if files.is_empty() { return self.status("Import Audio: pick audio files (WAV, FLAC, AIFF, MP3, M4A, CAF, Ogg or Opus)."); }
+        if files.is_empty() {
+            if had_mids { return; }
+            return self.status("Import Audio: pick audio or MIDI files (WAV, FLAC, AIFF, MP3, M4A, CAF, Ogg, Opus or .mid).");
+        }
         let after = self.doc.as_ref().and_then(|d| d.read(cx).selected_track.clone()).filter(|t| self.rows().contains(t)).or_else(|| self.rows().last().cloned());
         let w = Where { onto: None, after, tick: self.default_tick(cx), paste: false };
         self.import_audio(files, w, cx);
@@ -79,6 +95,27 @@ impl Timeline {
         let items = vec![(f.hash.clone(), f.frames, f.name.clone())];
         let w = Where { onto: sel.clone(), after: sel, tick, paste: false };
         self.place_sounds(items, vec![tick; 1], w, cx);
+    }
+
+    /// Export's Add the mix to Project Audio: the mix just written into Bounced Files is kept in Audio Files and listed
+    /// in Project Audio as one Undo step, on no track (ExportDialog.tsx addToProject).
+    pub(in crate::app) fn add_mix_to_project(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        let Some(doc) = self.doc.clone() else { return };
+        let (folder, rate) = { let d = doc.read(cx); (d.folder(), if d.song.rate > 0.0 { d.song.rate } else { 48000.0 }) };
+        let (live, peaks, shared) = (self.live(), self.data.peaks.clone(), self.shared.clone());
+        cx.spawn(async move |this, cx| {
+            let (sounds, fails) = ingest(&[path], &folder, rate, live, peaks).await;
+            let _ = this.update(cx, |this, cx| {
+                let Some(s) = sounds.first() else {
+                    *shared.status.lock().unwrap() = format!("Couldn't add the mix to Project Audio: {}", fails.first().cloned().unwrap_or_default());
+                    return;
+                };
+                let (hash, name, frames) = (s.hash.clone(), s.name.clone(), s.frames);
+                this.write("Add Mix to Project Audio", cx, |e| e.add_file(&hash, &name, frames, None, false));
+                this.status("Added the mix to Project Audio.");
+                cx.notify();
+            });
+        }).detach();
     }
 
     /// Reads and keeps the files, then places them (`place_sounds`).

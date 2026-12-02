@@ -142,6 +142,22 @@ fn new_mob_id(r: &mut Rng) -> Vec<u8> {
     id
 }
 /// Points of a line in dB, sampled so a straight line in dB stays one in amplitude within a dB.
+/// A line of (sample, value) points cut to [0, n]: a point past the end gives way to the line's value at the end, so
+/// the curve over the sequence stays as it was (a lane that reaches its last point after the audio ends).
+pub(crate) fn line_within(pts: &[(f64, f64)], n: f64) -> Vec<(f64, f64)> {
+    let mut out: Vec<(f64, f64)> = vec![];
+    for (i, &(f, v)) in pts.iter().enumerate() {
+        if f <= n { out.push((f.max(0.0), v)); continue; }
+        match i.checked_sub(1).map(|j| pts[j]) {
+            Some((pf, pv)) if pf < n => out.push((n, pv + (v - pv) * (n - pf) / (f - pf))),
+            Some(_) => {}
+            None => out.push((0.0, v)),
+        }
+        break;
+    }
+    out
+}
+
 fn db_line(pts: &[(f64, f64)], from: f64, to: f64) -> Vec<(f64, f64)> {
     let at = |f: f64| -> f64 {
         if f <= pts[0].0 { return pts[0].1; }
@@ -222,7 +238,7 @@ pub fn write_aaf(seq: &AafOut, out: &mut impl std::io::Write) -> Result<()> {
         ("DataDefinition", SOUND.into()), ("Length", len(n)), ("Operation", operation.into()), ("InputSegments", vec![input].into()),
         ("Parameters", vec![match value {
             Val::Const(v) => obj("ConstantValue", vec![("Definition", param.into()), ("Value", rational(v))]),
-            Val::Line(pts) => obj("VaryingValue", vec![("Definition", param.into()), ("Interpolation", INTERP_LINEAR.into()), ("PointList", pts.iter().map(|&(f, v)|
+            Val::Line(pts) => obj("VaryingValue", vec![("Definition", param.into()), ("Interpolation", INTERP_LINEAR.into()), ("PointList", line_within(&pts, n as f64).iter().map(|&(f, v)|
                 obj("ControlPoint", vec![("Time", rat(jr(f.clamp(0.0, n as f64) / (n.max(1) as f64) * 1e9), 1_000_000_000)), ("Value", rational(v))])).collect::<Vec<_>>().into())]),
         }].into())]);
 
@@ -371,4 +387,15 @@ pub fn write_aaf(seq: &AafOut, out: &mut impl std::io::Write) -> Result<()> {
         ("Content", obj("ContentStorage", vec![("Mobs", mobs.into()), ("EssenceData", essence.into())]).into()),
     ]);
     AafWriter::default().file(header, out)
+}
+
+#[cfg(test)]
+mod line_tests {
+    #[test]
+    fn a_lane_past_the_end_keeps_its_curve() {
+        // Full left to full right over twice the audio: at the audio's end it is in the middle.
+        assert_eq!(super::line_within(&[(0.0, 0.0), (200.0, 1.0)], 100.0), vec![(0.0, 0.0), (100.0, 0.5)]);
+        assert_eq!(super::line_within(&[(0.0, 0.2), (50.0, 0.4)], 100.0), vec![(0.0, 0.2), (50.0, 0.4)]);
+        assert_eq!(super::line_within(&[(150.0, 0.7), (300.0, 0.1)], 100.0), vec![(0.0, 0.7)]);
+    }
 }

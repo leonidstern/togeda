@@ -80,6 +80,9 @@ struct Sel { node: String, target: String, ids: BTreeSet<String>, range: Option<
 #[derive(Clone, Debug, Default)]
 pub struct FxLanes { pub key: String, pub name: String, pub params: Vec<(String, String)> }
 
+/// An automation lane named for a comment: its node, target, name and the range selected on it.
+pub type LaneSpot = (String, String, String, Option<(f64, f64)>);
+
 struct MenuAt { track: String, at: (f32, f32), w: f32 }
 
 /// The lane under a pointer: its track, what it automates, and which own row it sits in (None: over the track's clips).
@@ -519,6 +522,16 @@ impl Lanes {
             }
         }
         Frame { show: true, rows: out, main: env.main, auto_h: env.geo.rows.auto_h() }
+    }
+    /// The automation lane at canvas (x, y), for a comment on it (Add Comment to … Automation…): its node, target,
+    /// name, and the range selected on it. None while automation is hidden or off a lane.
+    pub fn comment_on(&self, env: &Env, x: f32, y: f32) -> Option<LaneSpot> {
+        if !self.show { return None; }
+        let (ax, ay) = Self::rel(env, x, y);
+        if ax < 0.0 { return None; }
+        let u = self.under(env, ay)?;
+        let range = if self.has_range(&u.node, &u.target) { self.sel.range } else { None };
+        Some((u.node.clone(), u.target.clone(), self.label_of(env.song, &u.node, &u.target), range))
     }
     /// A lane's name for a header: "Volume", "Pan", or a plug-in's name and parameter.
     fn label_of(&self, song: &Song, node: &str, target: &str) -> String {

@@ -33,6 +33,11 @@ pub enum DocEvent {
     NewComment(editor_core::chat::Where),
     /// Listen on an agent's card: loop these bars (ticks) and play.
     Listen { s: f64, e: f64 },
+    /// The Clip View's Version row: Edit Settings… (`edit`) or Delete Version on version `k` of a clip; the timeline
+    /// renders the versions again through the app.
+    Version { clip: String, k: usize, edit: bool },
+    /// Update Kit on a kit card: the timeline prints the kit's source tracks again through the app.
+    UpdateKit(String),
 }
 
 /// A comment being written on one place (a menu's Add Comment… or Ask Agent…; the page's `collab.commentOn`): its
@@ -83,15 +88,20 @@ pub struct Doc {
     pub pick_spot: bool,
     /// Ask Agent runs, edits' places and what plays held back (agent_state.rs).
     pub agent: super::agent_state::AgentState,
+    /// Who is who in the room, for Undo's "Kept a newer change by Ben".
+    pub peers: editor_core::presence::PeerNames,
 }
 
 impl EventEmitter<DocEvent> for Doc {}
 
 impl Doc {
-    pub fn new(edit: EditDoc, user: String) -> Doc {
+    pub fn new(mut edit: EditDoc, user: String) -> Doc {
         let song = edit.song();
+        let peers = editor_core::presence::PeerNames::default();
+        let names = peers.clone();
+        edit.ed.undo.peer_name = Box::new(move |p| names.name(p));
         let reads = editor_core::chat::Reads::load(&Self::reads_key(&edit));
-        Doc { edit, song, reads, pick_spot: false, user, selected_track: None, selected_clips: Default::default(), track_sel: vec![], hidden: BTreeSet::new(), kept_edits: BTreeSet::new(), hear_before: None, preview: None, last_step: None, range: None, insert: None, draft: None, plan_asks: vec![], agent: Default::default() }
+        Doc { edit, song, reads, pick_spot: false, user, selected_track: None, selected_clips: Default::default(), track_sel: vec![], hidden: BTreeSet::new(), kept_edits: BTreeSet::new(), hear_before: None, preview: None, last_step: None, range: None, insert: None, draft: None, plan_asks: vec![], agent: Default::default(), peers }
     }
     /// Opens a project folder or a .togeda.
     pub fn open(path: &Path, user: &str) -> anyhow::Result<Doc> {
@@ -133,20 +143,28 @@ impl Doc {
         if self.edit.dirty { self.changed(cx); }
         r
     }
-    /// Cmd+Z: undoes your last step; returns its name.
+    /// Cmd+Z: undoes your last step; returns its name. The status line says when a collaborator's newer change stayed.
     pub fn undo(&mut self, cx: &mut Context<Self>) -> Option<String> {
-        let n = self.edit.undo()?;
-        self.last_step = Some(format!("Undo {n}"));
-        editor_core::trace::log("undo", n.as_str());
+        let u = self.edit.undo_done()?;
+        self.last_step = Some(editor_core::edit::undo_line(false, &u));
+        editor_core::trace::log("undo", u.name.as_str());
         self.changed(cx);
-        Some(n)
+        Some(u.name)
     }
     pub fn redo(&mut self, cx: &mut Context<Self>) -> Option<String> {
-        let n = self.edit.redo()?;
-        self.last_step = Some(format!("Redo {n}"));
-        editor_core::trace::log("redo", n.as_str());
+        let u = self.edit.redo_done()?;
+        self.last_step = Some(editor_core::edit::undo_line(true, &u));
+        editor_core::trace::log("redo", u.name.as_str());
         self.changed(cx);
-        Some(n)
+        Some(u.name)
+    }
+    /// Notes typed: the project's shared text takes the change as one splice (Undo skips it); everyone's panels follow.
+    pub fn write_notes(&mut self, next: &str, cx: &mut Context<Self>) {
+        if self.preview.is_some() { return; }
+        if editor_core::notes::write(&mut self.edit.ed, next) {
+            self.edit.dirty = true;
+            self.changed(cx);
+        }
     }
     /// The relay brought in edits: re-read and save them to the file too.
     pub fn edit_remote_changed(&mut self) {

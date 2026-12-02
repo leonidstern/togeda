@@ -18,7 +18,8 @@ use serde_json::json;
 pub enum Ctx {
     Clip { id: String, tick: f64 },
     Range { tick: f64 },
-    Lane { tick: f64, track: Option<String> },
+    /// `auto`: the automation lane there (node, target, name, its selected range), for Add Comment to … Automation….
+    Lane { tick: f64, track: Option<String>, auto: Option<crate::lanes::LaneSpot> },
     /// A take lane (timeline_takes.rs).
     Take { track: String, lane: String, tick: f64 },
     Ruler { tick: f64 },
@@ -118,7 +119,7 @@ impl Timeline {
                     Ctx::Clip { id: h.id, tick }
                 }
                 _ if in_range => Ctx::Range { tick },
-                _ => Ctx::Lane { tick, track },
+                _ => Ctx::Lane { tick, track, auto: self.lane_call(cx, |l, e, _, _| l.comment_on(e, x, y)).flatten() },
             }
         } else {
             return false;
@@ -256,7 +257,7 @@ impl Timeline {
                 ]);
                 items
             }
-            Ctx::Lane { tick, track } => {
+            Ctx::Lane { tick, track, auto } => {
                 let (t0, tr) = (*tick, track.clone());
                 let mut items = vec![
                     // Here, not at the insert line: no Cmd+V beside it (that key pastes at the insert line).
@@ -266,7 +267,15 @@ impl Timeline {
                     MenuItem::Divider,
                 ];
                 items.extend(here(*tick));
-                items.extend(comment("Add Comment Here…", json!({ "k": "time", "s": tick.round(), "e": null, "track": track }), format!("At {}", bars(*tick, None))));
+                match auto {
+                    // On the automation lane under the pointer (web laneMenu): its selected range, else here.
+                    Some((node, target, name, range)) => {
+                        let (s, e) = range.map_or((tick.round(), None), |(s, e)| (s.round(), Some(e.round())));
+                        let anchor = json!({ "k": "time", "s": s, "e": e, "track": node, "piece": { "k": "lane", "target": target, "name": name } });
+                        items.extend(comment(&format!("Add Comment to {name} Automation…"), anchor, format!("On {name} automation, {}", bars(s, e))));
+                    }
+                    None => items.extend(comment("Add Comment Here…", json!({ "k": "time", "s": tick.round(), "e": null, "track": track }), format!("At {}", bars(*tick, None)))),
+                }
                 // Another automation lane in a row of its own under the track (web: Show Pan in Own Lane).
                 if let Some(t) = track.as_deref().filter(|_| self.lanes.read(cx).show) {
                     items.extend([MenuItem::Divider, self.lanes.read(cx).own_sub(&self.lanes, &song, t)]);
@@ -339,7 +348,7 @@ impl Timeline {
                     MenuItem::new("Select Clips on Track", act(&me, move |tl, cx| tl.select_track_clips(&id, cx))),
                 ]);
                 // Record Enable (main.tsx track menu): this person's, one track at a time; not while a take records.
-                if project::edit::holds_clips(Some(&t)) && !t.midi {
+                if crate::header::can_arm(&t) {
                     let (id, on) = (t.id.clone(), self.mix.read(cx).armed.as_deref() == Some(t.id.as_str()));
                     items.push(MenuItem::new("Record Enable", act(&me, move |tl, cx| {
                         let to = (!on).then(|| id.clone());

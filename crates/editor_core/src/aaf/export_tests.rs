@@ -134,9 +134,14 @@ fn a_project_goes_out_as_aaf_and_comes_back_the_same() {
     let seq = sequence(&song, &media, "Out and back");
     assert!(seq.missing.is_empty(), "{:?}", seq.missing);
     let file = dir.path().join("Out and back.aaf");
-    let size = super::write_file(&seq, &file).unwrap();
+    let size = super::write_file(&seq, &file, &|| false).unwrap();
     assert_eq!(size, std::fs::metadata(&file).unwrap().len());
-    assert!(!file.with_extension("aaf.part").exists(), "no half-made file stays");
+    let only = |d: &std::path::Path| std::fs::read_dir(d).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).filter(|n| n.contains(".aaf")).collect::<Vec<_>>();
+    assert_eq!(only(dir.path()), vec!["Out and back.aaf".to_string()], "no half-made file stays");
+    // Canceled at the last moment: nothing is kept, the earlier file stays as it was.
+    let late = dir.path().join("Late.aaf");
+    assert_eq!(super::write_file(&seq, &late, &|| true).unwrap_err().to_string(), "cancel");
+    assert_eq!(only(dir.path()), vec!["Out and back.aaf".to_string()]);
     let line = super::export_line(&seq, "Out and back.aaf", size);
     assert!(line.starts_with("Out and back.aaf in Bounced Files: 3 tracks, 5 clips,") && line.contains("starting at 10:00:00:00"), "{line}");
 
@@ -189,4 +194,26 @@ fn what_stays_behind_and_what_is_missing_is_said() {
     assert_eq!(seq.missing, ["Bass 1 on Bass", "Bass 2 on Bass"]);
     assert_eq!(seq.out.tracks.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(), ["Chords", "Pad"]);
     assert!(super::export_line(&seq, "Dry.aaf", 1_500_000).contains("Left out, no audio: Bass 1 on Bass, Bass 2 on Bass."));
+}
+
+#[test]
+fn a_clip_that_plays_one_channel_of_many_keeps_that_channel() {
+    use crate::edit::EditDoc;
+    let dir = tempfile::tempdir().unwrap();
+    let fx = crate::fixture::make_project(dir.path(), "Four").unwrap();
+    let mut song = (*EditDoc::open(&fx.togeda, "t").unwrap().song()).clone();
+    // Every file has four channels here; Bass 1 plays the third.
+    let mut media = Media::default();
+    for (i, (_, hash)) in fx.sounds.iter().enumerate() {
+        media.pcm.insert(hash.clone(), Arc::new((0..4).map(|c| vec![(i * 4 + c) as f32 * 0.01; 48000 * 16]).collect()));
+    }
+    for c in song.clips.iter_mut() { if c.name == "Bass 1" { Arc::make_mut(c).ch = Some(2); } }
+    let seq = sequence(&song, &media, "Four");
+    let bass = seq.out.tracks.iter().find(|t| t.name == "Bass").unwrap();
+    let b1 = bass.clips.iter().find(|c| c.name == "Bass 1").unwrap();
+    assert_eq!(b1.parts.iter().map(|p| p.ch).collect::<Vec<_>>(), [2], "channel 3, not one of the first two");
+    let src = seq.out.sources.iter().find(|s| s.key == b1.parts[0].source).unwrap();
+    assert_eq!(src.channels.len(), 3, "the source carries channels up to the one picked");
+    let chords = seq.out.tracks.iter().find(|t| t.name == "Chords").unwrap();
+    assert!(chords.clips.iter().all(|c| c.parts.len() == 2), "a clip that plays them all gets the first two");
 }

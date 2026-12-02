@@ -3,8 +3,10 @@
 //! left, each with one grey line saying what it does; the file name and the files on the right (stems: a tick per
 //! track, All, None, Selected Tracks); the summary and Export at the foot. Export hands the options to the root
 //! view, which asks the Togeda app to render (the app writes into the project's Bounced Files).
-//! Not yet here: Video and To Share (the engine and the app link have no picture export call), the clipped-file step.
-//! Stems also get Session info.txt (editor_core session_info); quick copies are asked before it runs (panels/quickwait.rs).
+//! After the app renders, a file that would clip in 16 or 24-bit asks first (Export Clipped, Turn Down and Export,
+//! Export as 32-bit Float); a stems folder gets Session info.txt (editor_core session_info) with the project's Notes,
+//! and the mix can go into Project Audio. Quick copies are asked before it runs (panels/quickwait.rs).
+//! Not yet here: Video and To Share (the engine and the app link have no picture export call).
 use super::state::Doc;
 use crate::kit::{sheet, theme, Checkbox, FieldEvent, Push, Seg, TextField, Tone};
 use gpui::{App, Context, Entity, EventEmitter, SharedString, Subscription, Window, div, prelude::*, px};
@@ -34,7 +36,10 @@ pub struct ExportOpts {
     /// Empty: the automatic name.
     pub name: String,
     pub tracks: Vec<String>,
+    /// Add the mix to Project Audio once it's made (remembered per person, as the web's saved options).
     pub add_mix: bool,
+    /// Turn Down and Export: a pass's key ("mix" or a track id) and the dB it's lowered by.
+    pub gain_db: Vec<(String, f64)>,
 }
 
 impl ExportOpts {
@@ -50,15 +55,20 @@ impl ExportOpts {
             prints: vec![],
             tail: match self.tail { Tail::None => 0.0, Tail::Two => 2.0 * 48000.0, Tail::Silent => crate::export_job::TAIL_MAX_SECONDS * 48000.0 },
             until_silent: self.tail == Tail::Silent,
+            gain_db: self.gain_db.clone(),
         }
     }
     pub fn new(song: &Song) -> Self {
         ExportOpts {
             kind: Kind::Stems, range: Range::Song, tail: Tail::Silent, for_mixing: true, printed: true, format: Format::Int24,
-            rate: 48000, m4a: false, name: String::new(), tracks: stem_tracks(song).into_iter().map(|(id, _)| id).collect(), add_mix: false,
+            rate: 48000, m4a: false, name: String::new(), tracks: stem_tracks(song).into_iter().map(|(id, _)| id).collect(),
+            add_mix: editor_core::prefs::get_bool(ADD_MIX).unwrap_or(false), gain_db: vec![],
         }
     }
 }
+
+/// The per-person setting behind Add the mix to Project Audio.
+pub const ADD_MIX: &str = "export.addMix";
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum ExportEvent { Run(ExportOpts), Cancel }
@@ -297,7 +307,9 @@ impl Render for ExportSheet {
             .child(div().text_size(px(theme::T_SM)).text_color(theme::c(theme::FG_2)).child("File name"))
             .child(self.name.clone())
             .child(files)
-;
+            .when(stems, |d| d.child(div().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_3)).child(if song.notes.trim().is_empty() {
+                "Notes for the engineer go in the Notes tab in Comments; Session info.txt includes them."
+            } else { "Session info.txt includes the project's Notes (the Notes tab in Comments)." })));
 
         let n_files = if stems { picked + 1 } else { 1 } + usize::from(o.m4a && !as_file);
         let can_go = !(stems && o.tracks.is_empty());
@@ -306,7 +318,11 @@ impl Render for ExportSheet {
                 .child(div().flex().gap(theme::sp(3.5)).child(left).child(right))
                 .child(
                     div().flex().items_center().gap(theme::sp(2.))
-                        .child(div().flex_1())
+                        .child(div().flex_1().min_w_0().when(!as_file, |d| d.child(Checkbox::new("add-mix", "Add the mix to Project Audio", o.add_mix)
+                            .on_toggle({ let view = cx.entity().downgrade(); move |on, _, cx| {
+                                editor_core::prefs::set(ADD_MIX, serde_json::Value::Bool(on));
+                                view.update(cx, |this, cx| this.set(|o| o.add_mix = on, cx)).ok();
+                            } }))))
                         .child(Push::new("cancel", "Cancel").on_click(cx.listener(|_, _, _, cx| cx.emit(ExportEvent::Cancel))))
                         .child(Push::new("go", if as_file { "Export".to_string() } else { format!("Export {n_files} File{}", if n_files == 1 { "" } else { "s" }) }).tone(Tone::Main).disabled(!can_go).on_click(cx.listener(|this, _, _, cx| this.run(cx)))),
                 ),
@@ -316,17 +332,31 @@ impl Render for ExportSheet {
 
 /// The export while the app renders it, then how it ended (the web dialog's progress and done steps).
 #[derive(Clone, Debug, PartialEq)]
-pub enum Status { Running(f64), Done { line: String, token: Option<String> }, Measured(Vec<(&'static str, String)>), Failed(String) }
+pub enum Status {
+    Running(f64),
+    Done { line: String, token: Option<String> },
+    /// A 16 or 24-bit file would clip: the title, a line per file and what the answers do (the files wait in Bounced
+    /// Files until Export Clipped keeps them; the other two answers make them again).
+    Clipped { title: String, lines: Vec<String>, note: String, float: bool },
+    Measured(Vec<(&'static str, String)>),
+    Failed(String),
+}
 
 #[derive(Clone, Debug, PartialEq)]
-pub enum StatusEvent { Cancel, Close, Reveal(String) }
+pub enum StatusEvent { Cancel, Close, Reveal(String), KeepClipped, TurnDown, Float }
 
 /// An export (or Measure Loudness, `measure`) the app is making: its progress and how it ended.
-pub struct ExportStatus { pub status: Status, measure: bool, focus: gpui::FocusHandle }
+pub struct ExportStatus {
+    pub status: Status,
+    /// A clipping export waiting for its answer: what was asked, the job and what the app wrote.
+    pub held: Option<(ExportOpts, crate::export_job::Job, crate::export_job::Done, Vec<String>)>,
+    measure: bool,
+    focus: gpui::FocusHandle,
+}
 impl EventEmitter<StatusEvent> for ExportStatus {}
 
 impl ExportStatus {
-    pub fn new(measure: bool, cx: &mut Context<Self>) -> Self { ExportStatus { status: Status::Running(0.0), measure, focus: cx.focus_handle() } }
+    pub fn new(measure: bool, cx: &mut Context<Self>) -> Self { ExportStatus { status: Status::Running(0.0), held: None, measure, focus: cx.focus_handle() } }
     pub fn focus_handle(&self) -> &gpui::FocusHandle { &self.focus }
     pub fn set(&mut self, s: Status, cx: &mut Context<Self>) { if self.status != s { self.status = s; cx.notify(); } }
 }
@@ -345,6 +375,15 @@ impl Render for ExportStatus {
                 .child(foot
                     .when_some(token, |d, t| d.child(Push::new("reveal", "Show in Finder").on_click(cx.listener(move |_, _, _, cx| cx.emit(StatusEvent::Reveal(t.clone()))))))
                     .child(Push::new("done", "Done").tone(Tone::Main).on_click(cx.listener(|_, _, _, cx| cx.emit(StatusEvent::Close))))),
+            Status::Clipped { title, lines, note, float } => div().flex().flex_col().gap(theme::sp(2.5))
+                .child(div().flex().flex_col().gap(theme::sp(1.)).text_color(theme::c(theme::WARNING))
+                    .child(div().font_weight(gpui::FontWeight::MEDIUM).child(title))
+                    .children(lines.into_iter().map(|l| div().child(l))))
+                .child(div().text_color(theme::c(theme::FG_2)).child(note))
+                .child(foot.flex_wrap()
+                    .child(Push::new("keep-clipped", "Export Clipped").on_click(cx.listener(|_, _, _, cx| cx.emit(StatusEvent::KeepClipped))))
+                    .child(Push::new("turn-down", "Turn Down and Export").on_click(cx.listener(|_, _, _, cx| cx.emit(StatusEvent::TurnDown))))
+                    .when(float, |d| d.child(Push::new("float", "Export as 32-bit Float").tone(Tone::Main).on_click(cx.listener(|_, _, _, cx| cx.emit(StatusEvent::Float)))))),
             Status::Measured(rows) => div().flex().flex_col().gap(theme::sp(2.5))
                 .child(div().flex().flex_col().gap(theme::sp(1.)).children(rows.into_iter().map(|(k, v)| div().flex().gap(theme::sp(3.))
                     .child(div().w(theme::sp(28.)).flex_none().text_color(theme::c(theme::FG_2)).child(k)).child(v))))
@@ -359,6 +398,7 @@ impl Render for ExportStatus {
             (Status::Failed(_), false) => "Export Stopped",
             (Status::Failed(_), true) => "Measure Stopped",
             (Status::Done { .. }, _) => "Exported",
+            (Status::Clipped { .. }, _) => "Export Would Clip",
             (Status::Measured(_), _) => "Loudness",
         };
         div().size_full().track_focus(&self.focus)

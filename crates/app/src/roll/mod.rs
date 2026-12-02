@@ -129,6 +129,8 @@ pub struct RollView {
     cc_draft: Option<(String, Vec<(f64, f64)>)>,
     /// A lane menu open: for lane `Some(i)` (its name) or the bar's More (None), where (window px).
     menu: Option<(Option<usize>, (f32, f32))>,
+    /// The notes' right-click menu (Add Comment…, Ask Agent… on the picked notes), where (window px).
+    notes_menu: Option<(f32, f32)>,
     /// The Notes inspector's fields (Bitwig's): the selected notes' values, typed.
     fields: Vec<(Field, Entity<TextField>)>,
     /// Where the canvas was last painted: its origin in window px and the geometry of that frame.
@@ -148,7 +150,7 @@ impl RollView {
         }
         RollView {
             doc, focus: cx.focus_handle(), clip: None, sel: BTreeSet::new(), prefs: Prefs::default(), view: Rc::new(RefCell::new(View::default())),
-            drag: None, draft: vec![], draw: false, q_open: false, last_len: 0.0, info: String::new(), cc_draft: None, menu: None, fields, placed: Rc::new(RefCell::new(((0.0, 0.0), Geom::default()))),
+            drag: None, draft: vec![], draw: false, q_open: false, last_len: 0.0, info: String::new(), cc_draft: None, menu: None, notes_menu: None, fields, placed: Rc::new(RefCell::new(((0.0, 0.0), Geom::default()))),
         }
     }
     /// The same with the person's saved settings (the window's own; tests and shots use `new`).
@@ -263,6 +265,28 @@ impl RollView {
     }
 
     // ---------- the mouse ----------
+
+    /// A right press on the grid: the note under it is picked (unless it already is), then the notes' menu opens.
+    fn right_down(&mut self, ev: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        window.focus(&self.focus, cx);
+        let Some(d) = self.data(cx) else { return };
+        let g = self.geom_now();
+        let (x, y) = self.local(ev.position);
+        if !matches!(g.region(x, y), Region::Grid) { return; }
+        if let Some((i, _)) = g.hit_note(&self.shown(&d), x, y) {
+            let id = self.shown(&d)[i].id.clone();
+            if !self.sel.contains(&id) { self.sel = BTreeSet::from([id]); }
+        }
+        self.notes_menu = Some((f32::from(ev.position.x), f32::from(ev.position.y)));
+        cx.notify();
+    }
+    /// The notes' menu (PianoRoll.tsx's): Add Comment… and Ask Agent… on exactly the picked notes, else on the clip.
+    fn notes_menu_items(&self, d: &ClipData) -> Vec<MenuItem> {
+        let ids: Vec<String> = self.sel.iter().cloned().collect();
+        let (anchor, place) = editor_core::chat::notes_anchor(&d.id, &d.name, &ids, d.clip.1 - d.clip.0);
+        let label = match ids.len() { 0 => "Add Comment to Clip…", 1 => "Add Comment to Note…", _ => "Add Comment to Notes…" };
+        crate::panels::side::comment_items(&self.doc, label, anchor, place)
+    }
 
     fn mouse_down(&mut self, ev: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         window.focus(&self.focus, cx);
@@ -557,7 +581,10 @@ impl RollView {
             "z" if cmd => {
                 let redo = m.shift;
                 let n = self.doc.update(cx, |d, cx| if redo { d.redo(cx) } else { d.undo(cx) });
-                self.info = n.map_or_else(|| format!("Nothing to {}", if redo { "redo" } else { "undo" }), |n| format!("{} {n}", if redo { "Redo" } else { "Undo" }));
+                self.info = match n {
+                    Some(_) => self.doc.read(cx).last_step.clone().unwrap_or_default(),
+                    None => format!("Nothing to {}", if redo { "redo" } else { "undo" }),
+                };
             }
             "a" if cmd => self.sel = d.notes.iter().map(|n| n.id.clone()).collect(),
             "u" if cmd => self.quantize(cx),
@@ -820,6 +847,12 @@ impl Render for RollView {
             let close = move |_: &mut Window, cx: &mut gpui::App| { let _ = me.update(cx, |t, cx| { t.menu = None; cx.notify(); }); };
             deferred(anchored().position(point(px(pos.0), px(pos.1))).child(div().occlude().child(Menu::new("roll-lane-menu", items).min_w(180.).on_close(close))))
         });
+        let notes_menu = self.notes_menu.map(|pos| {
+            let items = self.notes_menu_items(&d);
+            let me = cx.entity().downgrade();
+            let close = move |_: &mut Window, cx: &mut gpui::App| { let _ = me.update(cx, |t, cx| { t.notes_menu = None; cx.notify(); }); };
+            deferred(anchored().position(point(px(pos.0), px(pos.1))).child(div().occlude().child(Menu::new("roll-notes-menu", items).min_w(200.).on_close(close))))
+        });
         let (sel, ghosts) = (self.sel.clone(), vec![]);
         let boxed = match &self.drag { Some(Drag::Box { x0, y0, x1, y1, .. }) => Some((*x0, *y0, *x1, *y1)), _ => None };
         let placed = self.placed.clone();
@@ -844,6 +877,7 @@ impl Render for RollView {
                     .h_full()
                     .relative()
                     .on_mouse_down(MouseButton::Left, cx.listener(Self::mouse_down))
+                    .on_mouse_down(MouseButton::Right, cx.listener(Self::right_down))
                     .on_scroll(cx.listener(|this, ev: &ScrollEvent, _, cx| this.scroll(ev, cx)))
                     .child(
                         canvas(
@@ -865,6 +899,7 @@ impl Render for RollView {
                     .child(lane_bar),
             ))
             .children(menu)
+            .children(notes_menu)
             .into_any_element()
     }
 }

@@ -76,12 +76,31 @@ pub fn picked<'a>(song: &'a Song, ids: &[String], range: Option<(f64, f64, &[Str
 /// Why these clips can't be rendered, or the job (process.ts processProblem and processClips). `frames` is a file's
 /// length when known.
 pub fn plan(song: &Song, ids: &[String], range: Option<(f64, f64, &[String])>, frames: &dyn Fn(&str) -> Option<f64>) -> Result<Job, String> {
+    plan_for(song, ids, range, frames, true)
+}
+
+/// The clips that play the same audio with the same versions as `c` (split pieces and copies), `c` first
+/// (process.ts `sharing`).
+pub fn sharing<'a>(song: &'a Song, c: &Clip) -> Vec<&'a Arc<Clip>> {
+    let mut v: Vec<&Arc<Clip>> = song.clips.iter().filter(|x| x.notes.is_none() && x.blob == c.blob && x.ch == c.ch && x.pv == c.pv).collect();
+    v.sort_by_key(|x| x.id != c.id);
+    v
+}
+
+/// How many clips a render of `clip` reaches with All Copies (1: no copies, so no This Clip / All Copies choice).
+pub fn copies(song: &Song, clip: &str) -> usize {
+    song.clips.iter().find(|c| c.id == clip).map_or(0, |c| sharing(song, c).len())
+}
+
+/// As `plan`; `all` false renders only the first clip (This Clip), not the copies that play the same audio.
+pub fn plan_for(song: &Song, ids: &[String], range: Option<(f64, f64, &[String])>, frames: &dyn Fn(&str) -> Option<f64>, all: bool) -> Result<Job, String> {
     let sel = picked(song, ids, range);
     let Some(&c) = sel.first() else { return Err("Select a clip to render.".into()) };
     if sel.iter().any(|c| c.notes.is_some()) { return Err("Render with Plug-in works on audio clips.".into()); }
     if sel.iter().any(|c| c.blob.is_none()) { return Err("That clip has no audio yet.".into()); }
     // The clips that play the same audio with the same versions as the first (split pieces and copies).
-    let group: Vec<&Arc<Clip>> = song.clips.iter().filter(|x| x.notes.is_none() && x.blob == c.blob && x.ch == c.ch && x.pv == c.pv).collect();
+    let mut group = sharing(song, c);
+    if !all { group.truncate(1); }
     let pv = c.pv.as_ref().and_then(read_pv);
     let ob = pv.as_ref().map_or_else(|| c.blob.clone().unwrap_or_default(), |p| p.ob.clone());
     let ch = if pv.is_some() { pv.as_ref().and_then(|p| p.ch) } else { c.ch };
@@ -99,7 +118,7 @@ pub fn plan(song: &Song, ids: &[String], range: Option<(f64, f64, &[String])>, f
     if src.hash.is_empty() || src.to <= src.from { return Err("There is no audio to render.".into()); }
     let before_at = proc_at(pv.as_ref());
     let stamp = (crate::export::start_seconds(song) + (crate::export::frames_at(song, c.span.s) - (c.span.o + before_at - at)) / RATE).max(0.0);
-    let left_out = sel.iter().filter(|x| !group.iter().any(|g| g.id == x.id)).count();
+    let left_out = if all { sel.iter().filter(|x| !group.iter().any(|g| g.id == x.id)).count() } else { 0 };
     Ok(Job {
         clips: group.iter().map(|x| x.id.clone()).collect(), name: c.name.clone(), track: c.span.t.clone(), ob, ch,
         kept: pv.map_or(vec![], |p| p.steps[..p.on].to_vec()), tail: at + (src.to - src.from) >= end, src, at, before_at, stamp, left_out,
@@ -154,6 +173,138 @@ pub fn versions(c: &Clip) -> Option<(Vec<String>, usize)> {
         format!("{}. {n}", i + 1)
     }));
     Some((names, pv.on))
+}
+
+/// A step's plug-in and settings, as it was rendered (process.ts stepSettings). Err when its settings were kept
+/// online by hash (`sh`) rather than in the project: this editor can't render it again.
+fn step_settings(v: &Value) -> Result<Settings, String> {
+    let p = v.get("p").ok_or("A version lost its plug-in.")?;
+    let text = |k: &str| p.get(k).and_then(Value::as_str).unwrap_or("").to_string();
+    let plug = Plug { id: text("id"), name: text("name"), vendor: text("vendor"), format: text("format") };
+    let state = v.get("st").and_then(Value::as_str).map(String::from);
+    if state.is_none() && v.get("sh").and_then(Value::as_str).is_some() {
+        return Err(format!("{}'s settings for a version are kept online, so it can't be rendered again here.", plug.name));
+    }
+    let params = v.get("v").and_then(Value::as_object).map(|o| o.iter().filter_map(|(k, x)| Some((k.clone(), x.as_f64()?))).collect()).unwrap_or_default();
+    Ok(Settings { plug, state, params })
+}
+
+/// Version `k`'s plug-in and the settings it was rendered with (1-based).
+pub fn version_settings(c: &Clip, k: usize) -> Result<Settings, String> {
+    let pv = c.pv.as_ref().and_then(read_pv).ok_or("This clip has no versions.")?;
+    step_settings(pv.steps.get(k.wrapping_sub(1)).ok_or("That version is gone.")?)
+}
+
+/// One render of a redo: the settings, and who made the step and when (kept for versions rendered again as they were).
+#[derive(Clone, Debug, PartialEq)]
+pub struct RedoJob { pub settings: Settings, pub by: String, pub t: f64 }
+
+/// Versions rendered again from version `from` on (process.ts rerender): Edit Settings (version `from` with new
+/// settings, the later ones as they were) or Delete Version (`from` taken out, the later ones again without it).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Redo {
+    pub clips: Vec<String>, pub name: String,
+    pub ob: String, pub ch: Option<i64>,
+    /// The version playing before, and the steps under `from` that stay.
+    on: usize, from: usize, drop: bool, kept: Vec<Value>, before_at: f64,
+    /// Each render in order: the first renders from `src`, each next one from the file the one before made.
+    pub jobs: Vec<RedoJob>,
+    pub src: Src,
+    pub at: f64,
+    /// The original's length (frames): a render reaching it rings out (`tail`).
+    pub end: f64,
+    pub stamp: f64,
+}
+
+/// Plans Edit Settings (`first` Some: version `from`'s new settings) or Delete Version (`first` None) of `clip`'s
+/// version `from` (1-based), for every clip that plays this audio.
+pub fn redo_plan(song: &Song, clip: &str, from: usize, first: Option<Settings>, by: &str, now_ms: f64, frames: &dyn Fn(&str) -> Option<f64>) -> Result<Redo, String> {
+    let c = song.clips.iter().find(|c| c.id == clip).ok_or("Select a clip.")?;
+    let pv = c.pv.as_ref().and_then(read_pv).ok_or("This clip has no versions.")?;
+    if from < 1 || from > pv.steps.len() { return Err("That version is gone.".into()); }
+    let drop = first.is_none();
+    let group = sharing(song, c);
+    let later = &pv.steps[if drop { from } else { from - 1 }..];
+    let mut jobs = vec![];
+    if let Some(s) = first { jobs.push(RedoJob { settings: s, by: by.to_string(), t: now_ms }); }
+    for st in later.iter().skip(if drop { 0 } else { 1 }) {
+        jobs.push(RedoJob { settings: step_settings(st)?, by: st.get("by").and_then(Value::as_str).unwrap_or("").into(), t: num(st, "t") });
+    }
+    let kept = pv.steps[..from - 1].to_vec();
+    let end = frames(&pv.ob).unwrap_or(f64::INFINITY);
+    let before_at = proc_at(Some(&pv));
+    let (src, at) = match kept.last() {
+        Some(prev) => (Src { hash: prev.get("b").and_then(Value::as_str).unwrap_or("").into(), ch: None, from: 0.0, to: num(prev, "n") }, num(prev, "at")),
+        None => {
+            // Version 1 is cut again to the clips' length now, with handles, from the original.
+            let lo = group.iter().map(|x| x.span.o + before_at).fold(f64::INFINITY, f64::min);
+            let hi = group.iter().map(|x| x.span.o + before_at + x.span.n).fold(0.0, f64::max);
+            let (lo, hi) = ((lo - HANDLE).max(0.0), (hi + HANDLE).min(end));
+            (Src { hash: pv.ob.clone(), ch: pv.ch, from: lo, to: hi }, lo)
+        }
+    };
+    if !jobs.is_empty() && (src.hash.is_empty() || src.to <= src.from) { return Err("There is no audio to render.".into()); }
+    let stamp = (crate::export::start_seconds(song) + (crate::export::frames_at(song, c.span.s) - (c.span.o + before_at - at)) / RATE).max(0.0);
+    Ok(Redo { clips: group.iter().map(|x| x.id.clone()).collect(), name: c.name.clone(), ob: pv.ob.clone(), ch: pv.ch, on: pv.on, from, drop, kept, before_at, jobs, src, at, end, stamp })
+}
+
+impl Redo {
+    /// What a render of job `i` reads: the first from `src`, the next ones from the file the one before made.
+    pub fn src_of(&self, i: usize, made: &[Made]) -> Src {
+        match i.checked_sub(1).and_then(|k| made.get(k)) {
+            Some(m) => Src { hash: m.hash.clone(), ch: None, from: 0.0, to: m.frames },
+            None => self.src.clone(),
+        }
+    }
+    /// The Undo step's name.
+    pub fn step_name(&self) -> &'static str { if self.drop { "Delete Version" } else { "Edit Settings" } }
+}
+
+/// Puts the versions rendered again in (one Undo step): the same version keeps playing, one lower above a deleted
+/// one; with none left the clips play their original again. `made[i]` is job `i`'s file.
+pub fn redo_place(ed: &mut Editor, r: &Redo, made: &[Made]) {
+    let mut steps = r.kept.clone();
+    for (j, m) in r.jobs.iter().zip(made) {
+        let s = &j.settings;
+        steps.push(json!({
+            "b": m.hash, "at": r.at, "n": m.frames,
+            "p": { "id": s.plug.id, "name": s.plug.name, "vendor": s.plug.vendor, "format": s.plug.format },
+            "sh": null, "st": s.state, "v": s.params, "by": j.by, "t": j.t,
+        }));
+        let job = Job { clips: vec![], name: r.name.clone(), track: String::new(), ob: r.ob.clone(), ch: r.ch, kept: vec![], src: r.src.clone(), at: r.at, before_at: r.before_at, tail: false, stamp: r.stamp, left_out: 0 };
+        ed.add_file(&m.hash, &format!("{}.wav", file_name(&job, &s.plug)), m.frames, None, true);
+        ed.set_file_stamp(&m.hash, r.stamp, false);
+    }
+    if steps.is_empty() {
+        ed.set_clip_audio(&r.clips, &r.ob, r.before_at, None, r.ch);
+        return;
+    }
+    let on = (if r.drop && r.on >= r.from { r.on - 1 } else { r.on }).min(steps.len());
+    let mut pv = json!({ "ob": r.ob, "on": on, "steps": steps });
+    if let Some(ch) = r.ch { pv["ch"] = json!(ch); }
+    let next = read_pv(&pv).expect("a version list just made");
+    let hash = if on == 0 { r.ob.clone() } else { next.steps[on - 1].get("b").and_then(Value::as_str).unwrap_or("").to_string() };
+    ed.set_clip_audio(&r.clips, &hash, r.before_at - proc_at(Some(&next)), Some(&pv), if on == 0 { r.ch } else { None });
+}
+
+/// How many versions sit above the one playing (Delete Unused Versions drops them).
+pub fn unused(c: &Clip) -> usize { c.pv.as_ref().and_then(read_pv).map_or(0, |p| p.steps.len() - p.on) }
+
+/// Delete Unused Versions (process.ts removeLater): the versions above the one playing go, on every clip that plays
+/// this audio (their files stay in the project's audio). The original playing: the clips are plain clips again.
+pub fn remove_unused(ed: &mut Editor, song: &Song, clip: &str) -> Result<(), String> {
+    let c = song.clips.iter().find(|c| c.id == clip).ok_or("Select a clip.")?;
+    let pv = c.pv.as_ref().and_then(read_pv).ok_or("This clip has no versions.")?;
+    if pv.on >= pv.steps.len() { return Ok(()); }
+    let ids: Vec<String> = sharing(song, c).iter().map(|x| x.id.clone()).collect();
+    if pv.on == 0 {
+        ed.set_clip_audio(&ids, &pv.ob, 0.0, None, pv.ch);
+    } else {
+        let mut v = c.pv.clone().unwrap_or(Value::Null);
+        v["steps"] = json!(pv.steps[..pv.on].to_vec());
+        ed.set_clip_audio(&ids, c.blob.as_deref().unwrap_or(""), 0.0, Some(&v), None);
+    }
+    Ok(())
 }
 
 /// Plays version `on` (0: the original) on every clip that plays this audio (process.ts playVersion). Err when a clip
@@ -255,4 +406,81 @@ mod tests {
         s.state = Some("x".repeat(INLINE_STATE + 1));
         assert!(settings_problem(&s).is_some());
     }
+    fn two_renders(doc: &mut crate::edit::EditDoc, c: &Clip) -> (Job, Made, Made) {
+        let song = doc.song();
+        let job = plan(&song, &[c.id.clone()], None, &|_| Some(1.0e7)).unwrap();
+        let a = Made { hash: "ab".repeat(32), frames: job.src.to - job.src.from };
+        doc.ed.tx("Render with Plug-in", |e| place(e, &job, &plug(), &a, "Viewer", 1.0));
+        let song = doc.ed.song();
+        let job2 = plan(&song, &[c.id.clone()], None, &|_| Some(1.0e7)).unwrap();
+        let b = Made { hash: "cd".repeat(32), frames: a.frames };
+        let mut p2 = plug();
+        p2.plug.name = "Test Delay".into();
+        doc.ed.tx("Render with Plug-in", |e| place(e, &job2, &p2, &b, "Viewer", 2.0));
+        (job, a, b)
+    }
+    fn clip_now(doc: &crate::edit::EditDoc, id: &str) -> Arc<Clip> { doc.ed.song().clips.iter().find(|x| x.id == id).unwrap().clone() }
+
+    #[test]
+    fn delete_version_renders_the_later_ones_again_and_unused_ones_go() {
+        let (_d, mut doc) = doc();
+        let c = first_audio(&doc.song());
+        let (job, a, _b) = two_renders(&mut doc, &c);
+        // Delete version 1: version 2 (Test Delay) renders again from the original, and plays as version 1.
+        let song = doc.ed.song();
+        let r = redo_plan(&song, &c.id, 1, None, "Viewer", 3.0, &|_| Some(1.0e7)).unwrap();
+        assert_eq!(r.jobs.len(), 1);
+        assert_eq!((r.jobs[0].settings.plug.name.as_str(), r.jobs[0].by.as_str()), ("Test Delay", "Viewer"));
+        assert_eq!((r.src.hash.as_str(), r.src.from, r.at), (c.blob.as_deref().unwrap(), job.src.from, job.at));
+        let m = Made { hash: "ef".repeat(32), frames: a.frames };
+        doc.ed.tx(r.step_name(), |e| redo_place(e, &r, std::slice::from_ref(&m)));
+        let n = clip_now(&doc, &c.id);
+        assert_eq!((version_label(&n), versions(&n).unwrap().1), ("Test Delay".to_string(), 1));
+        assert_eq!((n.blob.as_deref(), n.span.o), (Some("ef".repeat(32).as_str()), c.span.o - job.at));
+        // Delete the last one: nothing to render, the clip plays its original again.
+        let song = doc.ed.song();
+        let r = redo_plan(&song, &c.id, 1, None, "Viewer", 4.0, &|_| None).unwrap();
+        assert!(r.jobs.is_empty());
+        doc.ed.tx(r.step_name(), |e| redo_place(e, &r, &[]));
+        let n = clip_now(&doc, &c.id);
+        assert_eq!((n.blob.clone(), n.span.o, n.pv.is_none()), (c.blob.clone(), c.span.o, true));
+    }
+
+    #[test]
+    fn edit_settings_renders_that_version_and_the_ones_after_it() {
+        let (_d, mut doc) = doc();
+        let c = first_audio(&doc.song());
+        let (_job, a, b) = two_renders(&mut doc, &c);
+        let song = doc.ed.song();
+        let mut s = plug();
+        s.params.insert("gain".into(), 0.25);
+        let r = redo_plan(&song, &c.id, 1, Some(s), "Anna", 5.0, &|_| Some(1.0e7)).unwrap();
+        assert_eq!(r.jobs.iter().map(|j| (j.settings.plug.name.as_str(), j.by.as_str())).collect::<Vec<_>>(), [("Test Gain", "Anna"), ("Test Delay", "Viewer")]);
+        let made = [Made { hash: "11".repeat(32), frames: a.frames }, Made { hash: "22".repeat(32), frames: b.frames }];
+        assert_eq!(r.src_of(1, &made).hash, "11".repeat(32), "each version renders from the one before");
+        doc.ed.tx(r.step_name(), |e| redo_place(e, &r, &made));
+        let n = clip_now(&doc, &c.id);
+        assert_eq!((n.blob.as_deref(), versions(&n).unwrap().1), (Some("22".repeat(32).as_str()), 2));
+        // Delete Unused: play version 1, then version 2 goes.
+        let song = doc.ed.song();
+        doc.ed.tx("Play Version", |e| play_version(e, &song, &c.id, 1, &|_| Some(1.0e7)).unwrap());
+        assert_eq!(unused(&clip_now(&doc, &c.id)), 1);
+        let song = doc.ed.song();
+        doc.ed.tx("Delete Unused Versions", |e| remove_unused(e, &song, &c.id).unwrap());
+        let n = clip_now(&doc, &c.id);
+        assert_eq!((versions(&n).unwrap().0.len(), unused(&n), n.blob.as_deref()), (2, 0, Some("11".repeat(32).as_str())));
+    }
+
+    #[test]
+    fn this_clip_renders_one_copy_all_copies_every_one() {
+        let (_d, mut doc) = doc();
+        let c = first_audio(&doc.song());
+        let id = c.id.clone();
+        doc.ed.tx("Duplicate", |e| { e.duplicate(std::slice::from_ref(&id)); });
+        let song = doc.ed.song();
+        assert!(copies(&song, &c.id) >= 2, "the duplicate plays the same audio");
+        assert_eq!(plan_for(&song, &[c.id.clone()], None, &|_| Some(1.0e7), false).unwrap().clips, vec![c.id.clone()]);
+        assert!(plan_for(&song, &[c.id.clone()], None, &|_| Some(1.0e7), true).unwrap().clips.len() >= 2);
+    }
+
 }
