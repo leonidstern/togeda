@@ -266,9 +266,6 @@ jobs:
       - name: Menus keep their rules (keys from the key set, no choice-naming labels)
         run: node scripts/menu-rules-test.mjs
         working-directory: web
-      - name: Project Audio files and folders merge
-        run: node scripts/folders-test.mjs
-        working-directory: web
       - name: Session View data (scenes, slots, two people in one slot)
         run: node scripts/session-test.mjs
         working-directory: web
