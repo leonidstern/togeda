@@ -24,6 +24,7 @@
   <key>SUFeedURL</key><string>@FEED@</string>
   <key>SUPublicEDKey</key><string>@ED_KEY@</string>
   <key>SUEnableAutomaticChecks</key><true/>
+  <!-- Downloaded quietly; the install waits for the update bar's Restart (macshell Updates.swift delegate). -->
   <key>SUAutomaticallyUpdate</key><true/>
   <key>SUScheduledCheckInterval</key><integer>3600</integer>
   <!-- Song files (Leo 2026-11-08): a .togeda opens its song exactly; a

@@ -32,6 +32,8 @@ mod sys {
         pub fn togeda_shell_start_watchdog(data_dir: *const c_char, seconds: f64);
         pub fn togeda_shell_updates_start() -> i32;
         pub fn togeda_shell_check_for_updates() -> i32;
+        pub fn togeda_shell_on_update_ready(ctx: *mut c_void, f: Str);
+        pub fn togeda_shell_install_update() -> i32;
         pub fn togeda_shell_menus_set();
         pub fn togeda_shell_bring_all_to_front();
         pub fn togeda_shell_keep_on_top(title: *const c_char);
@@ -325,6 +327,32 @@ pub fn check_for_updates() -> bool {
     #[cfg(target_os = "macos")]
     unsafe {
         return sys::togeda_shell_check_for_updates() != 0;
+    }
+    #[allow(unreachable_code)]
+    false
+}
+
+/// `ready(version)` once Sparkle has downloaded an update and holds it for Restart (Swift Updates.swift); called on the
+/// main thread, at once when one is already waiting. Never without a Mac.
+pub fn on_update_ready(ready: impl FnMut(String) + 'static) {
+    #[cfg(target_os = "macos")]
+    {
+        unsafe extern "C" fn tramp(ctx: *mut c_void, v: *const c_char) {
+            let f = &mut *(ctx as *mut Box<dyn FnMut(String)>);
+            f(string(v).unwrap_or_default());
+        }
+        let boxed: Box<Box<dyn FnMut(String)>> = Box::new(Box::new(ready));
+        unsafe { sys::togeda_shell_on_update_ready(Box::into_raw(boxed) as *mut c_void, Some(tramp)) }
+    }
+    #[cfg(not(target_os = "macos"))]
+    drop(ready);
+}
+
+/// The update bar's Restart: Sparkle installs the waiting update, quits and opens Togeda again. False when none waits.
+pub fn install_update() -> bool {
+    #[cfg(target_os = "macos")]
+    unsafe {
+        return sys::togeda_shell_install_update() != 0;
     }
     #[allow(unreachable_code)]
     false
