@@ -1,0 +1,296 @@
+//! Export Video › To Share, as the native editor asks the Togeda app for it (web arrange/ui/ExportDialog.tsx, export.ts
+//! shareFrames/frameSpan/exportFileName, mp4share.ts shareSize/shareBitrate, nativeExport.ts). The app makes it with
+//! AVFoundation (services/ShareVideo.mm) from the original in the project folder's Picture: the picture decoded, scaled,
+//! the timecode burned in and written again as H.264 with the project's mix as AAC 256 kbps, into one .mp4 in
+//! Bounced Files. This module decides which picture, which frames, the size, the bit rate and the file name, and builds
+//! the `video` object of `exportRun`. Nothing here draws or talks to the app.
+use crate::export::{frames_at, run_body, safe_name, Job};
+use project::{Song, PPQ};
+use serde_json::{json, Value};
+
+/// The mix is 48 kHz stereo, AAC at this rate goes with the picture (mp4share.ts SHARE_AUDIO).
+pub const SHARE_AUDIO: i64 = 256_000;
+
+/// The frame rates a project's picture can have, as the web's RATES: a stored rate snaps to the nearest within 0.05.
+const RATES: [f64; 9] = [24000.0 / 1001.0, 24.0, 25.0, 30000.0 / 1001.0, 30.0, 48.0, 50.0, 60000.0 / 1001.0, 60.0];
+
+/// What To Share reads of the project's picture (meta `video`, `videoRate`, `videoAt`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Pic {
+    /// The file in the project folder's Picture.
+    pub name: String,
+    pub w: u32,
+    pub h: u32,
+    /// Seconds of picture and the file's size in bytes (for the bit rate).
+    pub dur: f64,
+    pub size: f64,
+    /// The first frame's timecode as a frame count at `fps`.
+    pub tc: i64,
+    pub fps: f64,
+    pub df: bool,
+    /// Where the picture's first frame plays, in seconds of the project.
+    pub at: f64,
+}
+
+/// The options the Export sheet offers for it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Opts {
+    /// 1080 or 720 lines (never more than the file has).
+    pub lines: u32,
+    /// Timecode burned into every frame, as this person's timecode overlay (bottom, medium).
+    pub burn_in: bool,
+    /// Ticks; None: the whole picture.
+    pub range: Option<(f64, f64)>,
+    /// The typed name without its extension; empty for the automatic one.
+    pub name: String,
+}
+impl Default for Opts { fn default() -> Self { Opts { lines: 1080, burn_in: true, range: None, name: String::new() } } }
+
+/// The picture frames [first, first + count) To Share covers, counted from the picture's first frame.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Frames { pub first: i64, pub count: i64 }
+
+fn nearest_rate(fps: f64) -> f64 {
+    RATES.iter().copied().filter(|r| (r - fps).abs() < 0.05).min_by(|a, b| (a - fps).abs().total_cmp(&(b - fps).abs())).unwrap_or(fps)
+}
+
+/// The project's picture when To Share can make it: a linked video file (not an animated page or a cut list, which
+/// the web draws itself).
+pub fn picture_of(song: &Song) -> Result<Pic, String> {
+    let p = &song.picture;
+    let Some(v) = p.video.as_ref() else { return Err("This project has no picture. Add Video first.".into()) };
+    if v.get("code").is_some_and(|c| !c.is_null()) {
+        return Err("To Share is made from a video file; an animated page or cut list picture isn't one.".into());
+    }
+    let name = v.get("name").and_then(Value::as_str).unwrap_or("").to_string();
+    if name.is_empty() { return Err("The picture has no file name.".into()); }
+    let num = |k: &str| v.get(k).and_then(Value::as_f64).unwrap_or(0.0);
+    let (w, h) = (num("w") as u32, num("h") as u32);
+    if w < 16 || h < 16 { return Err("The picture's size isn't known yet. Open the picture once.".into()); }
+    let (fps, df) = match p.rate.as_ref().and_then(Value::as_array) {
+        Some(a) if !a.is_empty() => (a[0].as_f64().unwrap_or(25.0), a.get(1).and_then(Value::as_bool).unwrap_or(false)),
+        _ => (24000.0 / 1001.0, false),
+    };
+    Ok(Pic { name, w, h, dur: num("dur"), size: num("size"), tc: num("tc").round() as i64, fps: nearest_rate(fps.max(1.0)), df, at: p.at.max(0.0) })
+}
+
+/// The size To Share makes: `lines` or fewer (never more than the file has), the width by the picture's shape, both even.
+pub fn share_size(w: u32, h: u32, lines: u32) -> (u32, u32) {
+    let hh = lines.min(h) & !1;
+    let ww = ((w as f64 * hh as f64 / h as f64) / 2.0).round() as u32 * 2;
+    (ww, hh)
+}
+
+/// 8 Mbps at 1920x1080 and 4 Mbps at 1280x720, by the pixels for other sizes, never more than the file itself spends on
+/// that many pixels (size over length, sound included) less the AAC and about 2% for the container; at least 500 kbps.
+pub fn bitrate(w: u32, h: u32, src: &Pic) -> i64 {
+    let (wf, hf) = (w as f64, h as f64);
+    let usual = (if h > 720 { 8e6 * wf * hf / (1920.0 * 1080.0) } else { 4e6 * wf * hf / (1280.0 * 720.0) }).round().max(1e6);
+    if !(src.size > 0.0) || !(src.dur > 0.0) {
+        return usual as i64;
+    }
+    let its = (src.size * 8.0 / src.dur) * 0.98 * ((wf * hf) / (src.w as f64 * src.h as f64)).min(1.0) - SHARE_AUDIO as f64;
+    usual.min(its.max(500_000.0)).round() as i64
+}
+
+/// The frames the range covers, inside whole frames (shareFrames): all of them with no range; None with no overlap.
+pub fn frames(song: &Song, pic: &Pic, range: Option<(f64, f64)>) -> Option<Frames> {
+    let all = (pic.dur * pic.fps).round().max(0.0) as i64;
+    let Some((s, e)) = range else { return (all > 0).then_some(Frames { first: 0, count: all }) };
+    // A frame counts when the range covers all of it (a thousandth of a frame of slack for sample rounding).
+    let at = |tick: f64| (frames_at(song, tick) / 48000.0 - pic.at) * pic.fps;
+    let first = ((at(s) - 1e-3).ceil() as i64).max(0);
+    let end = ((at(e) + 1e-3).floor() as i64).min(all);
+    (end > first).then_some(Frames { first, count: end - first })
+}
+
+/// The mix's engine frames (48 kHz) for the picture frames (frameSpan).
+pub fn span(pic: &Pic, f: Frames) -> (f64, f64) {
+    ((((pic.at + f.first as f64 / pic.fps) * 48000.0).round()), (((pic.at + (f.first + f.count) as f64 / pic.fps) * 48000.0).round()))
+}
+
+fn bar_at(song: &Song, tick: f64) -> f64 {
+    match &song.tempo {
+        Some(m) => m.bar_at(tick),
+        None => tick / project::tempo::ticks_per_bar(song.sig.0, song.sig.1),
+    }
+}
+/// "bars 5-13" (the bar each end is in; an end on a bar line is the bar before), as export.ts rangeLabel.
+pub fn range_label(song: &Song, (s, e): (f64, f64)) -> String {
+    let a = (bar_at(song, s) + 1e-9).floor() as i64 + 1;
+    let b = a.max((bar_at(song, e) - 1e-9).ceil() as i64);
+    if a == b { format!("bar {a}") } else { format!("bars {a}-{b}") }
+}
+
+/// The file's name: the typed one, or "Project - bars 5-13 - Picture name.mp4" (exportFileName, outName).
+pub fn out_name(song: &Song, project: &str, pic: &Pic, o: &Opts) -> String {
+    let typed = safe_name(o.name.trim().trim_end_matches(".mp4"), "");
+    if !typed.is_empty() { return format!("{typed}.mp4"); }
+    let mut parts = vec![safe_name(if project.trim().is_empty() { &song.name } else { project }, "Project")];
+    if let Some(r) = o.range { parts.push(range_label(song, r)); }
+    let stem = pic.name.rsplit_once('.').map_or(pic.name.as_str(), |(s, _)| s);
+    parts.push(safe_name(stem, "Picture"));
+    parts.join(" - ") + ".mp4"
+}
+
+/// The `video` object of `exportRun`; `token` is the picture the app offered for songPicture.
+pub fn video_json(song: &Song, project: &str, pic: &Pic, o: &Opts, f: Frames, token: &str) -> Value {
+    let (w, h) = share_size(pic.w, pic.h, o.lines);
+    let mut v = json!({
+        "picture": token, "name": out_name(song, project, pic, o), "first": f.first, "count": f.count, "fps": pic.fps,
+        "w": w, "h": h, "bitrate": bitrate(w, h, pic),
+    });
+    // Burn-in: white on a dark box, medium, at the bottom (the native picture's own timecode place).
+    if o.burn_in { v["tc"] = json!({ "start": pic.tc + f.first, "df": pic.df, "top": false, "size": 1 }); }
+    v
+}
+
+/// The whole `exportRun` body: the mix for the picture's stretch (no tail, 48 kHz 32-bit float, the app names the
+/// temporary file) with `video`. `project` is the project's id, `job.project` its name; `snap`, `sources`, `index_of`
+/// as `run_body`; prints in `job`.
+pub fn body(song: &Song, job: &Job, project: &str, snap: &[u8], sources: &[(u32, String)], index_of: &dyn Fn(&str) -> Option<usize>,
+    pic: &Pic, o: &Opts, token: &str) -> Result<Value, String> {
+    let f = frames(song, pic, o.range).ok_or("The picture isn't inside the range.")?;
+    let mut job = job.clone();
+    job.stems = false;
+    job.m4a = false;
+    job.tail = 0.0;
+    job.until_silent = false;
+    // run_body takes the pass and the settings; the picture's stretch replaces its range.
+    job.range = Some((0.0, PPQ));
+    let mut b = run_body(song, &job, project, snap, sources, index_of, &[], PPQ)?;
+    let (start, end) = span(pic, f);
+    b["start"] = start.into();
+    b["end"] = end.into();
+    b["tail"] = 0.0.into();
+    b["untilSilent"] = false.into();
+    b["m4a"] = false.into();
+    b["folder"] = "".into();
+    b["stampAt"] = (crate::export::start_seconds(song) + start / 48000.0).into();
+    // Prints take the tempo and meter where the picture starts, not the project's start.
+    if let Some(m) = &song.tempo {
+        let at = m.tick_at(start * if song.rate > 0.0 { song.rate } else { 48000.0 } / 48000.0);
+        let (num, den) = m.sig_at(at);
+        b["bpm"] = m.bpm_at(at).into();
+        b["num"] = num.into();
+        b["den"] = den.into();
+    }
+    if let Some(p) = b["passes"].as_array_mut() { p.truncate(1); p[0]["name"] = "mix.wav".into(); p[0]["description"] = "mix".into(); }
+    b["video"] = video_json(song, &job.project, pic, o, f, token);
+    Ok(b)
+}
+
+/// Why To Share can't be made, or None when it can: the picture's file must be one the app can offer.
+pub fn blocked(song: &Song, o: &Opts) -> Option<String> {
+    let pic = match picture_of(song) { Ok(p) => p, Err(e) => return Some(e) };
+    if frames(song, &pic, o.range).is_none() { return Some("The picture isn't inside the range.".into()); }
+    None
+}
+
+/// The grey line under To Share: what comes out.
+pub fn line(song: &Song, o: &Opts) -> String {
+    let Ok(pic) = picture_of(song) else { return "A smaller .mp4 that plays anywhere, for a director or client. Made from the project's picture.".into() };
+    let (w, h) = share_size(pic.w, pic.h, o.lines);
+    let secs = frames(song, &pic, o.range).map_or(0.0, |f| f.count as f64 / pic.fps);
+    let mb = ((bitrate(w, h, &pic) + SHARE_AUDIO) as f64 / 8.0 * secs / 1e6).round();
+    format!("A smaller .mp4 of {} at {w}x{h}, AAC 256 kbps, about {mb} MB. Made in the Togeda app.", pic.name)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn pic() -> Pic { Pic { name: "Ep3_v12.mov".into(), w: 1920, h: 1080, dur: 60.0, size: 600e6, tc: 86400, fps: 24.0, df: false, at: 2.0 } }
+    fn song() -> Song {
+        let dir = tempfile::tempdir().unwrap();
+        let file = crate::fixture::make_project(dir.path(), "Viewer: Demo").unwrap().togeda;
+        let mut s = (*crate::edit::EditDoc::open(&file, "t").unwrap().song()).clone();
+        s.bpm = 120.0;
+        s.sig = (4, 4);
+        s.tempo = None;
+        s.picture.video = Some(json!({"id": "v1", "name": "Ep3_v12.mov", "size": 600e6, "dur": 60.0, "w": 1920, "h": 1080, "tc": 86400}));
+        s.picture.rate = Some(json!([24.0, false]));
+        s.picture.at = 2.0;
+        s
+    }
+
+    #[test]
+    fn size_and_bitrate() {
+        assert_eq!(share_size(1920, 1080, 720), (1280, 720));
+        assert_eq!(share_size(1920, 800, 1080), (1920, 800));
+        assert_eq!(share_size(1280, 720, 1080), (1280, 720));
+        let p = pic();
+        assert_eq!(bitrate(1920, 1080, &p), 8_000_000);
+        assert_eq!(bitrate(1280, 720, &p), 4_000_000);
+        // a small original: no more than it spends itself
+        let small = Pic { size: 20e6, dur: 120.0, ..pic() };
+        let b = bitrate(1920, 1080, &small);
+        assert!(b < 2_000_000 && b >= 500_000, "{b}");
+    }
+
+    #[test]
+    fn picture_found_or_why_not() {
+        let p = picture_of(&song()).unwrap();
+        assert_eq!((p.name.as_str(), p.fps, p.tc, p.at), ("Ep3_v12.mov", 24.0, 86400, 2.0));
+        let mut s = song();
+        s.picture.rate = Some(json!([23.976, false]));
+        assert!((picture_of(&s).unwrap().fps - 24000.0 / 1001.0).abs() < 1e-9);
+        s.picture.video = None;
+        assert!(picture_of(&s).unwrap_err().contains("no picture"));
+        s.picture.video = Some(json!({"name": "x.svg", "code": "svg"}));
+        assert!(picture_of(&s).is_err());
+    }
+
+    #[test]
+    fn frames_of_a_range() {
+        let s = song();
+        let p = pic();
+        assert_eq!(frames(&s, &p, None), Some(Frames { first: 0, count: 1440 }));
+        // 120 bpm: a beat is 0.5 s. Ticks of beat 8 (4 s) to beat 16 (8 s): picture time 2 s to 6 s = frames 48..144.
+        let r = (8.0 * PPQ, 16.0 * PPQ);
+        assert_eq!(frames(&s, &p, Some(r)), Some(Frames { first: 48, count: 96 }));
+        // before the picture starts: only the part inside
+        assert_eq!(frames(&s, &p, Some((0.0, 4.0 * PPQ))), Some(Frames { first: 0, count: 0 }).filter(|f| f.count > 0));
+        assert_eq!(frames(&s, &p, Some((200.0 * PPQ, 210.0 * PPQ))), None);
+        assert_eq!(span(&p, Frames { first: 48, count: 96 }), (192000.0, 384000.0));
+    }
+
+    #[test]
+    fn names() {
+        let s = song();
+        let p = pic();
+        assert_eq!(out_name(&s, "Ep 3", &p, &Opts::default()), "Ep 3 - Ep3_v12.mp4");
+        let o = Opts { range: Some((16.0 * PPQ, 32.0 * PPQ)), ..Opts::default() };
+        assert_eq!(out_name(&s, "Ep 3", &p, &o), "Ep 3 - bars 5-8 - Ep3_v12.mp4");
+        let t = Opts { name: "For client.mp4".into(), ..Opts::default() };
+        assert_eq!(out_name(&s, "Ep 3", &p, &t), "For client.mp4");
+        assert_eq!(range_label(&s, (0.0, 4.0 * PPQ)), "bar 1");
+    }
+
+    #[test]
+    fn video_object() {
+        let s = song();
+        let p = pic();
+        let f = Frames { first: 48, count: 96 };
+        let v = video_json(&s, "Ep 3", &p, &Opts { lines: 720, ..Opts::default() }, f, "tok");
+        assert_eq!((v["picture"].as_str(), v["w"].as_i64(), v["h"].as_i64(), v["bitrate"].as_i64()), (Some("tok"), Some(1280), Some(720), Some(4_000_000)));
+        assert_eq!(v["tc"], json!({"start": 86448, "df": false, "top": false, "size": 1}));
+        let clean = video_json(&s, "Ep 3", &p, &Opts { burn_in: false, ..Opts::default() }, f, "tok");
+        assert!(clean.get("tc").is_none());
+    }
+
+    #[test]
+    fn body_has_the_stretch_and_one_mix_pass() {
+        let s = song();
+        let p = pic();
+        let job = Job { stems: true, range: None, heard: false, format: crate::export::Format::Int24, rate: 44100, m4a: true, name: "x".into(), tracks: vec![],
+            project: "Ep 3".into(), prints: vec![], tail: 96000.0, until_silent: true, gain_db: vec![] };
+        let b = body(&s, &job, "pid", &[0u8; 4], &[], &|_| None, &p, &Opts::default(), "tok").unwrap();
+        assert_eq!((b["start"].as_f64(), b["end"].as_f64()), (Some(96000.0), Some(96000.0 + 60.0 * 48000.0)));
+        assert_eq!(b["passes"].as_array().unwrap().len(), 1);
+        assert_eq!(b["passes"][0]["name"], "mix.wav");
+        assert_eq!((b["m4a"].as_bool(), b["tail"].as_f64(), b["video"]["name"].as_str()), (Some(false), Some(0.0), Some("Ep 3 - Ep3_v12.mp4")));
+        assert_eq!(blocked(&s, &Opts::default()), None);
+    }
+}

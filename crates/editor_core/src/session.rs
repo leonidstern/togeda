@@ -854,6 +854,20 @@ impl Live {
             }
         }).await.map_err(|e| format!("The export stopped: {e}"))?
     }
+    /// The app can make To Share (Export Video): it has an encoder for it (the Mac's AVFoundation).
+    pub fn can_share_video(&self) -> bool { self.client.hello().can.iter().any(|c| c == "exportVideo") }
+    /// The picture file `name` in the project folder's Picture, offered by the app as a token To Share reads
+    /// (`songPicture`); None when it isn't there.
+    pub async fn song_picture(self: Arc<Self>, name: &str) -> std::result::Result<Option<String>, String> {
+        let (project, name) = (self.project.clone(), name.to_string());
+        let me = self.clone();
+        self.handle.clone().spawn(async move {
+            match me.client.request(move |req| applink::msg::ClientMsg::SongPicture { req, project, name }).await.map_err(|e| format!("Togeda couldn't find the picture: {e}."))? {
+                ServerMsg::Unknown(v) => Ok(v.get("token").and_then(|t| t.as_str()).map(str::to_string)),
+                other => Err(format!("Togeda sent something else: {other:?}")),
+            }
+        }).await.map_err(|e| format!("The picture lookup stopped: {e}"))?
+    }
     /// Writes a text file into the export's folder in Bounced Files (Session info.txt, beside stems).
     pub async fn export_note(self: Arc<Self>, folder: &str, name: &str, text: &str) -> std::result::Result<(), String> {
         let (project, folder, name, text) = (self.project.clone(), folder.to_string(), name.to_string(), text.to_string());

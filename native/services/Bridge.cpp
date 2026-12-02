@@ -2752,7 +2752,7 @@ bool Bridge::handleAgents(const SessionPtr& sp, const std::string& t, const json
 //     -> exportStarted {req, job}, exportProgress {job, p} a few times a second, then
 //        exportDone {job, error?, dir, files: [{key, name, token, channels, peakDb, overs, size}], tail, frames,
 //                    loudness: {lufs, truePeak, lra, samplePeak}, missing: [sha256], m4a?: {name, token, size},
-//                    video?: {name, token, size}}
+//                    video?: {name, token, size, overs}}
 //   exportCancel {job}               stops it soon after: exportDone {error: "cancelled"}
 //   exportNote {project, folder?, name, text}   a text file beside the export (Session info.txt)
 //   exportReveal {token, folder?}               Show in Finder: the file written, or its folder
@@ -3418,7 +3418,7 @@ bool Bridge::handleExport(const SessionPtr& sp, const std::string& t, const json
                     done["error"] = "cancelled";
                 } else if (why.empty()) {
                     const fs::path to = fs::u8path(video->out);
-                    done["video"] = {{"name", u8(to.filename())}, {"path", video->out}, {"size", uint64_t(fs::file_size(to, ec))}};
+                    done["video"] = {{"name", u8(to.filename())}, {"path", video->out}, {"size", uint64_t(fs::file_size(to, ec))}, {"overs", out.files[0].overs}};
                 } else {
                     done["error"] = why;
                 }
