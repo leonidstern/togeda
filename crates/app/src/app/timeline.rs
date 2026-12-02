@@ -7,7 +7,7 @@ use crate::rows::Slot;
 mod timeline_edit;
 // Right-click menus on clips, selected time, lanes, the ruler and headers.
 #[path = "timeline_menu.rs"]
-mod timeline_menu;
+pub(super) mod timeline_menu;
 // Comping on take lanes: a take's selection, Copy to Main, Delete on a take.
 #[path = "timeline_takes.rs"]
 mod timeline_takes;

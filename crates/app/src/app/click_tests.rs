@@ -137,3 +137,18 @@ fn a_tab_that_comes_back_keeps_its_view_selected_time_and_insert_line(cx: &mut T
     assert_eq!(t2.read_with(cx, |t, _| (t.view.x_beats, t.view.ppb)), (37.0, 20.0), "the scroll and zoom come back");
     assert_eq!(d2.read_with(cx, |d, _| (d.range.clone(), d.insert.clone())), (Some(range), Some(insert)), "the selected time and insert line come back");
 }
+
+#[gpui::test]
+fn show_menu_opens_the_selected_clips_menu_when_it_is_scrolled_away(cx: &mut TestAppContext) {
+    let (t, _doc, cx, _dir) = open(cx);
+    let (id, end) = t.read_with(cx, |t, _| {
+        let c = t.data.project.tracks.iter().flat_map(|x| x.clips.iter()).next().unwrap();
+        (c.id.clone(), c.start_beats + c.len_beats)
+    });
+    // The clip ends left of the view: Shift+F10 must not press whatever lies at the view's left edge.
+    t.update_in(cx, |t, window, cx| { t.view.x_beats = end + 64.0; t.sel.replace(vec![id.clone()]); t.menu_by_key(window, cx) });
+    cx.run_until_parked();
+    let (what, picked) = t.read_with(cx, |t, cx| (t.ctx_menu.as_ref().map(|m| m.what.clone()), t.picked_clips(cx)));
+    assert!(matches!(what, Some(super::timeline::timeline_menu::Ctx::Clip { id: ref m, .. }) if *m == id), "{what:?}");
+    assert_eq!(picked, vec![id]);
+}

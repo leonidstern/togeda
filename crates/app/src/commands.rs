@@ -744,7 +744,15 @@ pub fn key_label(name: &str) -> Option<String> {
 }
 /// The keys VoiceOver says for a button that runs `name` ("Cmd+Shift+R"; aria-keyshortcuts).
 pub fn keys_said<E: gpui::StatefulInteractiveElement>(el: E, name: &str) -> E {
-    match key_label(name) { Some(k) => el.aria_keyshortcuts(k), None => el }
+    match key_label(name) { Some(k) => el.aria_keyshortcuts(aria_keys(&k)), None => el }
+}
+/// A shown key ("Cmd+Option+S", "Cmd++") in aria-keyshortcuts' words, the UI Events key names ("Meta+Alt+S").
+pub fn aria_keys(shown: &str) -> String {
+    let (mods, key) = match shown.strip_suffix("++") { Some(m) => (m, "+"), None => shown.rsplit_once('+').unwrap_or(("", shown)) };
+    let mut out: Vec<&str> = mods.split('+').filter(|m| !m.is_empty())
+        .map(|m| match m { "Cmd" => "Meta", "Option" => "Alt", x => x }).collect();
+    out.push(key);
+    out.join("+")
 }
 pub fn label(k: &str) -> String {
     // The minus key itself ("alt--") is the last part, not a separator.
@@ -1253,5 +1261,16 @@ mod tests {
     fn a_removed_key_set_reads_as_pro_tools() {
         assert_eq!(KeySet::from_code("live"), KeySet::Live);
         assert_eq!(KeySet::from_code("cubase"), KeySet::ProTools);
+    }
+}
+
+#[cfg(test)]
+mod aria_tests {
+    #[test]
+    fn shortcuts_are_said_in_ui_events_key_names() {
+        assert_eq!(super::aria_keys("Cmd+Option+S"), "Meta+Alt+S");
+        assert_eq!(super::aria_keys("Cmd++"), "Meta++");
+        assert_eq!(super::aria_keys("Control+Shift+Tab"), "Control+Shift+Tab");
+        assert_eq!(super::aria_keys("B"), "B");
     }
 }

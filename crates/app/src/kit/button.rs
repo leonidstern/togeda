@@ -70,7 +70,7 @@ impl RenderOnce for Push {
         let press: Option<Rc<dyn Fn(&mut Window, &mut App)>> = self.on_click.clone().filter(|_| live)
             .map(|f| Rc::new(move |w: &mut Window, cx: &mut App| f(&gpui::ClickEvent::default(), w, cx)) as Rc<dyn Fn(&mut Window, &mut App)>);
         // The Main button of a sheet: Return presses it (dimmed or working: nothing).
-        if self.tone == Tone::Main && super::focus::in_sheet(window) { super::focus::set_default(press.clone()); }
+        if self.tone == Tone::Main && super::focus::in_sheet(window) { super::focus::set_default(window, press.clone()); }
         let on_click = self.on_click.clone().filter(|_| live);
         let h = if self.small { theme::H_CTL_SM } else { theme::H_CTL };
         let (info, word) = (self.info.clone(), self.label.clone());
@@ -80,7 +80,7 @@ impl RenderOnce for Push {
                 .text_size(px(theme::T_XS)).text_color(theme::c(if self.disabled { theme::FG_3 } else { theme::FG }))
                 .child(self.label);
             if self.disabled { return el; }
-            return super::focus::control(el, &fh, cx, press).hover(|s| s.bg(theme::ca(theme::WHITE, 0.06))).active(|s| s.bg(theme::ca(theme::WHITE, 0.12)))
+            return super::focus::control(el, &fh, window, cx, press).hover(|s| s.bg(theme::ca(theme::WHITE, 0.06))).active(|s| s.bg(theme::ca(theme::WHITE, 0.12)))
                 .when_some(on_click, |d, f| d.on_click(move |e, w, cx| f(e, w, cx)));
         }
         let el = super::said(div().id(self.id), info, &word)
@@ -111,7 +111,7 @@ impl RenderOnce for Push {
             // Working: a dot runs along the bottom edge; the word and the fill stay (UI SDK keeps the label).
             return el.relative().child(super::wait::bar(wait_id, window));
         }
-        let el = super::focus::control(el, &fh, cx, press);
+        let el = super::focus::control(el, &fh, window, cx, press);
         // Hover lightens and a press lightens more (Vercel: interactions raise contrast, nothing fades).
         if self.quiet { return el.hover(|s| s.bg(theme::ca(theme::WHITE, 0.06))).active(|s| s.bg(theme::ca(theme::WHITE, 0.12))).when_some(on_click, |d, f| d.on_click(move |e, w, cx| f(e, w, cx))); }
         // A white veil over the fill, whatever its tone: lighter on hover, lighter still while pressed.
@@ -156,7 +156,7 @@ impl RenderOnce for Tool {
         let press: Option<Rc<dyn Fn(&mut Window, &mut App)>> = self.on_click.clone()
             .map(|f| Rc::new(move |w: &mut Window, cx: &mut App| f(&gpui::ClickEvent::default(), w, cx)) as Rc<dyn Fn(&mut Window, &mut App)>);
         let el = super::said(div().id(self.id), self.info.clone(), &word);
-        super::focus::control(el, &fh, cx, press)
+        super::focus::control(el, &fh, window, cx, press)
             // VoiceOver reads the tool's full name when it has one, else its glyph.
             .role(Role::Button)
             .aria_label(self.name.clone().unwrap_or_else(|| self.glyph.clone()))

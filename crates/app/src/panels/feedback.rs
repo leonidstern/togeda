@@ -77,7 +77,7 @@ impl FeedbackSheet {
     pub fn new(live: LiveOf, at: Where, cx: &mut Context<Self>) -> Self {
         trace::global().lock().unwrap().keep_layout(trace::now_ms(), at.layout.clone());
         let mut body = String::new();
-        let text = cx.new(|cx| { let mut t = TextField::new("I'd like…", cx); body = t.keep_draft("feedback", cx); t });
+        let text = cx.new(|cx| { let mut t = TextField::new("I'd like…", cx); body = t.keep_draft("feedback", cx).chars().take(BODY_MAX).collect(); t });
         let sub = cx.subscribe(&text, |this: &mut Self, _, ev: &FieldEvent, cx| {
             match ev {
                 FieldEvent::Changed(s) => { this.body = s.chars().take(BODY_MAX).collect(); this.shown = None; }
@@ -134,10 +134,12 @@ impl FeedbackSheet {
         });
         cx.spawn(async move |this, cx| {
             let got = job.await;
+            // Sent: the draft goes even when the sheet was closed meanwhile, so it never comes back to send twice.
+            if matches!(got, Ok(Ok(()))) { crate::kit::field::forget_draft("feedback"); }
             let _ = this.update(cx, |s, cx| {
                 s.busy = false;
                 s.msg = Some(match got {
-                    Ok(Ok(())) => { crate::kit::field::forget_draft("feedback"); s.sent = true; s.shown = None; ("Thank you! Your feedback was sent to the Togeda team.".into(), false) }
+                    Ok(Ok(())) => { s.sent = true; s.shown = None; ("Thank you! Your feedback was sent to the Togeda team.".into(), false) }
                     Ok(Err(sync::Error::Http { status, .. })) => (failure_text(status).into(), true),
                     _ => (failure_text(0).into(), true),
                 });

@@ -397,7 +397,7 @@ impl Shell {
                 if this.sheet.is_some() && !this.sheet_focus.contains_focused(window, cx) { window.focus(&this.sheet_focus, cx); }
             });
         }
-        crate::kit::focus::set_trap(cx, Some(self.sheet_focus.clone()));
+        crate::kit::focus::set_trap(window, Some(self.sheet_focus.clone()));
         crate::kit::focus::tabbing(div().absolute().inset_0().occlude().track_focus(&self.sheet_focus).key_context("Sheet"))
             .on_key_down(cx.listener(|this, ev: &gpui::KeyDownEvent, window, cx| {
                 let m = ev.keystroke.modifiers;
@@ -994,9 +994,11 @@ impl Render for Shell {
         let floating = self.floating(cx);
         self.win = Some(window.window_handle());
         // Tab and Return go back to the window once no sheet is up; a sheet's Main button says again what Return does.
-        crate::kit::focus::clear_default();
+        crate::kit::focus::clear_default(window);
+        // A knob's held arrow whose key-up went to another app still ends its Undo step.
+        if !window.is_window_active() { if let Some(d) = &self.doc { d.update(cx, |d, _| d.let_go()); } }
         crate::kit::focus::keep_focus_near(window, cx);
-        if self.sheet.is_none() { crate::kit::focus::set_trap(cx, None); }
+        if self.sheet.is_none() { crate::kit::focus::set_trap(window, None); }
         // The loader waits for the project's plug-ins (60 s at most), then the whole editor shows.
         let shot = cx.try_global::<super::loader::LoaderShot>().map(|s| (s.0.clone(), s.1));
         let still = cx.reduce_motion();

@@ -34,7 +34,7 @@ impl RenderOnce for Checkbox {
         let fh = super::focus::handle(&self.id, window, cx);
         let press: Option<Rc<dyn Fn(&mut Window, &mut App)>> = self.on_toggle.clone()
             .map(|f| Rc::new(move |w: &mut Window, cx: &mut App| f(!on, w, cx)) as Rc<dyn Fn(&mut Window, &mut App)>);
-        super::focus::control(super::said(div().id(self.id), self.info.clone(), &self.label), &fh, cx, press)
+        super::focus::control(super::said(div().id(self.id), self.info.clone(), &self.label), &fh, window, cx, press)
             .role(Role::CheckBox)
             .aria_label(self.name.clone().unwrap_or_else(|| self.label.clone()))
             .aria_toggled(if on { Toggled::True } else { Toggled::False })

@@ -47,8 +47,9 @@ pub fn handle(id: &ElementId, window: &mut Window, cx: &mut App) -> FocusHandle 
 
 /// Makes a kit control reachable from the keyboard: a Tab stop when Keyboard Navigation is on, the ring while
 /// focused from the keyboard, Space and Return run `press`. A mouse press doesn't take the focus.
-pub fn control(el: Stateful<Div>, h: &FocusHandle, cx: &App, press: Option<std::rc::Rc<dyn Fn(&mut Window, &mut App)>>) -> Stateful<Div> {
-    DRAWN.with(|d| d.borrow_mut().push(h.clone()));
+pub fn control(el: Stateful<Div>, h: &FocusHandle, window: &Window, cx: &App, press: Option<std::rc::Rc<dyn Fn(&mut Window, &mut App)>>) -> Stateful<Div> {
+    let id = wid(window);
+    STATE.with(|s| s.borrow_mut().entry(id).or_default().drawn.push(h.clone()));
     tabbing(el.track_focus(&h.clone().tab_stop(full_keyboard(cx))))
         .key_context("Control")
         .focus_visible(|s| s.shadow(ring()))
@@ -58,43 +59,72 @@ pub fn control(el: Stateful<Div>, h: &FocusHandle, cx: &App, press: Option<std::
         .when_some(press, |d, f| d.on_action(move |_: &Press, w, cx| f(w, cx)))
 }
 
-thread_local! {
-    /// The kit controls in the order this frame draws them, and the control that had the keyboard.
-    static DRAWN: std::cell::RefCell<Vec<FocusHandle>> = const { std::cell::RefCell::new(Vec::new()) };
-    static HAD: std::cell::RefCell<Option<(FocusHandle, Vec<FocusHandle>)>> = const { std::cell::RefCell::new(None) };
+/// What the keyboard needs of one window: each window keeps its own, so a sheet or a Return in one project's window
+/// never reaches another's.
+#[derive(Default)]
+struct PerWindow {
+    /// The kit controls in the order this frame draws them, and the ones of the frame before (two buffers swapped
+    /// each frame, so nothing allocates once they have grown).
+    drawn: Vec<FocusHandle>,
+    before: Vec<FocusHandle>,
+    /// The control that had the keyboard last frame.
+    had: Option<FocusHandle>,
+    /// The open sheet's layer: Tab goes round inside it only.
+    trap: Option<FocusHandle>,
+    /// The Main (blue) button of the sheet drawn last: Return presses it (the Mac's default button).
+    default: Option<std::rc::Rc<dyn Fn(&mut Window, &mut App)>>,
 }
+
+thread_local! {
+    static STATE: std::cell::RefCell<std::collections::HashMap<gpui::WindowId, PerWindow>> = std::cell::RefCell::new(Default::default());
+}
+
+fn wid(window: &Window) -> gpui::WindowId { window.window_handle().window_id() }
 
 /// Call once per frame before the window's controls draw: when the control that had the keyboard went away (its row
 /// deleted), the keyboard goes to its neighbor (the next one, else the one before), never nowhere.
 pub fn keep_focus_near(window: &mut Window, cx: &mut App) {
-    let drawn = DRAWN.with(|d| std::mem::take(&mut *d.borrow_mut()));
-    let had = HAD.with(|h| h.borrow_mut().take());
-    match window.focused(cx) {
-        Some(f) if drawn.iter().any(|h| *h == f) => HAD.with(|h| *h.borrow_mut() = Some((f, drawn))),
-        Some(_) => {}
-        None => if let Some((gone, before)) = had {
-            let Some(i) = before.iter().position(|h| *h == gone) else { return };
-            // The rows after it, then the ones before it: the first still drawn once this frame is done.
-            let near: Vec<FocusHandle> = before[i + 1..].iter().chain(before[..i].iter().rev()).cloned().collect();
-            window.defer(cx, move |window, cx| {
-                if window.focused(cx).is_some() { return; }
-                let now = DRAWN.with(|d| d.borrow().clone());
-                if now.iter().any(|h| *h == gone) { return; }
-                if let Some(h) = near.into_iter().find(|h| now.contains(h)) { window.focus(&h, cx); }
-            });
-        },
-    }
+    let id = wid(window);
+    let focused = window.focused(cx);
+    // Last frame's list becomes `before`; this frame draws into the emptied other buffer.
+    let lost = STATE.with(|s| {
+        let mut s = s.borrow_mut();
+        let w = s.entry(id).or_default();
+        std::mem::swap(&mut w.drawn, &mut w.before);
+        w.drawn.clear();
+        let had = w.had.take();
+        match &focused {
+            Some(f) if w.before.contains(f) => { w.had = Some(f.clone()); None }
+            Some(_) => None,
+            None => had.and_then(|gone| {
+                let i = w.before.iter().position(|h| *h == gone)?;
+                // The rows after it, then the ones before it: the first still drawn once this frame is done.
+                let near: Vec<FocusHandle> = w.before[i + 1..].iter().chain(w.before[..i].iter().rev()).cloned().collect();
+                Some((gone, near))
+            }),
+        }
+    });
+    let Some((gone, near)) = lost else { return };
+    window.defer(cx, move |window, cx| {
+        if window.focused(cx).is_some() { return; }
+        let id = wid(window);
+        let pick = STATE.with(|s| {
+            let s = s.borrow();
+            let now = s.get(&id).map(|w| &w.drawn[..]).unwrap_or(&[]);
+            if now.contains(&gone) { return None; }
+            near.into_iter().find(|h| now.contains(h))
+        });
+        if let Some(h) = pick { window.focus(&h, cx); }
+    });
 }
 
-/// The open sheet's layer: Tab goes round inside it only.
-#[derive(Clone)]
-pub struct SheetTrap(pub Option<FocusHandle>);
-impl Global for SheetTrap {}
-pub fn set_trap(cx: &mut App, h: Option<FocusHandle>) { cx.set_global(SheetTrap(h)); }
+/// This window's open sheet (None once it closes): Tab goes round inside it only.
+pub fn set_trap(window: &Window, h: Option<FocusHandle>) { STATE.with(|s| s.borrow_mut().entry(wid(window)).or_default().trap = h); }
 
-/// Tab or Shift+Tab from wherever the keyboard is: the next stop, inside the open sheet if there is one.
+/// Tab or Shift+Tab from wherever the keyboard is: the next stop, inside this window's open sheet if there is one.
 pub fn go(back: bool, window: &mut Window, cx: &mut App) {
-    match cx.try_global::<SheetTrap>().and_then(|t| t.0.clone()) {
+    let id = wid(window);
+    match STATE.with(|s| s.borrow().get(&id).and_then(|w| w.trap.clone())) {
         Some(sheet) => next_inside(&sheet, back, window, cx),
         None => if back { window.focus_prev(cx) } else { window.focus_next(cx) },
     }
@@ -116,22 +146,20 @@ pub fn next_inside(sheet: &FocusHandle, back: bool, window: &mut Window, cx: &mu
     window.focus(sheet, cx);
 }
 
-thread_local! {
-    /// The Main (blue) button of the sheet drawn last: Return presses it (the Mac's default button).
-    static DEFAULT: std::cell::RefCell<Option<std::rc::Rc<dyn Fn(&mut Window, &mut App)>>> = const { std::cell::RefCell::new(None) };
-}
-
 /// Whether the element being drawn is inside the sheet (`kit::sheet`'s "sheet" id is on the id path).
 pub(crate) fn in_sheet(window: &mut Window) -> bool {
-    window.with_global_id("probe".into(), |gid, _| format!("{gid:?}").contains("Name(\"sheet\")"))
+    window.with_global_id("probe".into(), |gid, _| gid.iter().any(|e| matches!(e, ElementId::Name(n) if n.as_ref() == "sheet")))
 }
-/// A sheet's Main button says what Return does (None while it is dimmed).
-pub(crate) fn set_default(f: Option<std::rc::Rc<dyn Fn(&mut Window, &mut App)>>) { DEFAULT.with(|d| *d.borrow_mut() = f); }
-/// Return in a sheet with no field or button on it: its Main button. False when it has none.
+/// A sheet's Main button says what Return does in its window (None while it is dimmed).
+pub(crate) fn set_default(window: &Window, f: Option<std::rc::Rc<dyn Fn(&mut Window, &mut App)>>) {
+    STATE.with(|s| s.borrow_mut().entry(wid(window)).or_default().default = f);
+}
+/// Return in a sheet with no field or button on it: its Main button, in this window only. False when it has none.
 pub fn press_default(window: &mut Window, cx: &mut App) -> bool {
-    let Some(f) = DEFAULT.with(|d| d.borrow().clone()) else { return false };
+    let id = wid(window);
+    let Some(f) = STATE.with(|s| s.borrow().get(&id).and_then(|w| w.default.clone())) else { return false };
     f(window, cx);
     true
 }
-/// A sheet closed: Return presses nothing until the next one draws its button.
-pub fn clear_default() { set_default(None); }
+/// This window's sheet closed: Return presses nothing until the next one draws its button.
+pub fn clear_default(window: &Window) { set_default(window, None); }

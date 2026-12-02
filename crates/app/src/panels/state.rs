@@ -132,10 +132,15 @@ impl EventEmitter<DocEvent> for Doc {}
 pub fn held_steps<E: gpui::InteractiveElement>(el: E, doc: Option<gpui::WeakEntity<Doc>>) -> E {
     let Some(doc) = doc else { return el };
     let up = doc.clone();
+    // Any other key lets go too (an up missed while the focus moved), and only a nudge key's own up ends the hold,
+    // whatever modifiers changed meanwhile (Shift let go while Up stays down is still one step).
     el.capture_key_down(move |ev: &gpui::KeyDownEvent, _, cx| {
-        if crate::kit::access::nudge(ev).is_some() { doc.update(cx, |d, _| d.hold_keys()).ok(); }
+        let held = crate::kit::access::nudge(ev).is_some();
+        doc.update(cx, |d, _| if held { d.hold_keys() } else { d.let_go() }).ok();
     })
-    .on_key_up(move |_, _, cx| { up.update(cx, |d, _| d.let_go()).ok(); })
+    .on_key_up(move |ev: &gpui::KeyUpEvent, _, cx| {
+        if matches!(ev.keystroke.key.as_str(), "up" | "down" | "left" | "right" | "home" | "end" | "pageup" | "pagedown") { up.update(cx, |d, _| d.let_go()).ok(); }
+    })
 }
 
 impl Doc {

@@ -67,7 +67,7 @@ impl RenderOnce for Seg {
         let keys_cb = self.on_change.clone();
         let n = values.len();
         let el = div().id(self.id);
-        super::focus::control(el, &fh, cx, None)
+        super::focus::control(el, &fh, window, cx, None)
             .on_key_down(move |ev: &gpui::KeyDownEvent, w, cx| {
                 let m = ev.keystroke.modifiers;
                 if m.platform || m.control || m.alt { return; }

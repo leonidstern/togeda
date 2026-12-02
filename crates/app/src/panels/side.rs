@@ -402,12 +402,13 @@ impl SidePanel {
         let doc = self.doc.clone();
         // Following: at the bottom (within a line) when the last frame was drawn, or a new message is mine (an agent's
         // edit or status line alone never pulls a reader who scrolled up).
-        let count = msgs.len() + edits.len() + status.len();
+        // Counted without the status lines, so a working line that clears as the reply comes doesn't hide the reply.
+        let count = msgs.len() + edits.len();
         let (off, max) = (self.chat_scroll.offset().y, self.chat_scroll.max_offset().y);
         let at_bottom = f32::from(max + off) < 24.0;
         let (seen, seen_msgs) = self.chat_seen.replace((count, msgs.len()));
         let mine = msgs.len() > seen_msgs && msgs.last().is_some_and(|m| m.mine);
-        if count > seen {
+        if count > seen || (seen == 0 && !status.is_empty()) {
             if at_bottom || mine || seen == 0 { self.chat_scroll.scroll_to_bottom(); self.chat_behind.set(false); } else { self.chat_behind.set(true); }
         } else if at_bottom { self.chat_behind.set(false); }
         let jump = self.chat_behind.get().then(|| {

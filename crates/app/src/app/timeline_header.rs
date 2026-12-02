@@ -207,7 +207,9 @@ impl Timeline {
 
     /// Rename Track…: the name in a field over the header. Return keeps it, Esc leaves it.
     pub(super) fn rename_track(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.data.project.tracks.iter().any(|t| t.id == id) { return; }
+        let Some(row) = self.data.project.tracks.iter().position(|t| t.id == id) else { return };
+        // Tab from the last row in view goes to one below it: that row comes into view, so its field shows.
+        self.reveal_row(row);
         let name = self.track_name(id, cx);
         let f = cx.new(|cx| { let mut f = TextField::new("Track name", cx); f.inline(crate::kit::theme::T_SM, header::NAME_DY.1, true); f.tab_out = true; f.set_text(name, cx); f.select_whole(cx); f });
         // Tab keeps the name and renames the next track, Shift+Tab the one before (Logic); none there: it just keeps it.
@@ -252,9 +254,17 @@ impl Timeline {
         let top = self.row_top(row);
         if top < self.view.top() || top > self.area.get().3 { return None; }
         let (ox, oy, _, _) = self.area.get();
-        // A clip's name bar (Rename Clip…): the field on the bar, over the name's own words.
-        let (dy, w) = match &n.clip { Some((_, w)) => (1.0, *w), None => (header::NAME_DY.0, (header::ARM.0 - 2.0 - n.x).max(HEADER_W * 0.4)) };
-        Some(gpui::deferred(gpui::anchored().position(gpui::point(px(ox + n.x), px(oy + top + dy))).child(
+        // A clip's name bar (Rename Clip…): the field on the bar, over the name's own words, following the bar when the
+        // view scrolls sideways.
+        let (x, dy, w) = match &n.clip {
+            Some((id, w)) => {
+                let c = self.data.project.tracks[row].clips.iter().find(|c| &c.id == id)?;
+                let ax = self.view.lanes_x();
+                ((ax + ((c.start_beats - self.view.x_beats) * self.view.ppb) as f32 + 1.0).max(ax) + 1.0, 1.0, *w)
+            }
+            None => (n.x, header::NAME_DY.0, (header::ARM.0 - 2.0 - n.x).max(HEADER_W * 0.4)),
+        };
+        Some(gpui::deferred(gpui::anchored().position(gpui::point(px(ox + x), px(oy + top + dy))).child(
             gpui::div().occlude().w(px(w)).child(n.field.clone()),
         )).with_priority(1).into_any_element())
     }

@@ -94,7 +94,7 @@ impl RenderOnce for Select {
         let word: SharedString = match &self.prefix { Some(p) => format!("{p}: {label}").into(), None => label.clone() };
         let fh_btn = super::focus::handle(&self.id, window, cx);
         let el = super::said(div().id(self.id.clone()), self.info.clone(), &word);
-        let el = if self.disabled { el } else { super::focus::control(el, &fh_btn, cx, None) };
+        let el = if self.disabled { el } else { super::focus::control(el, &fh_btn, window, cx, None) };
         el
             // VoiceOver: a pop-up button that says the chosen option and whether its list is open.
             .role(gpui::Role::ComboBox)

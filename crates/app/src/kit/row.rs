@@ -59,7 +59,7 @@ impl RenderOnce for ListRow {
         let press: Option<Rc<dyn Fn(&mut Window, &mut App)>> = two.clone().or(one.clone())
             .map(|f| Rc::new(move |w: &mut Window, cx: &mut App| f(&gpui::ClickEvent::default(), w, cx)) as Rc<dyn Fn(&mut Window, &mut App)>);
         let el = div().id(self.id);
-        super::focus::control(el, &fh, cx, press)
+        super::focus::control(el, &fh, window, cx, press)
             // VoiceOver: a list row by its title (its second line as the description), selected or not.
             .role(gpui::Role::ListItem)
             .aria_label(self.title.clone())
@@ -130,7 +130,7 @@ impl RenderOnce for GroupRow {
         let fh = super::focus::handle(&self.id, window, cx);
         let press: Option<Rc<dyn Fn(&mut Window, &mut App)>> = self.on_toggle.clone()
             .map(|f| Rc::new(move |w: &mut Window, cx: &mut App| f(&gpui::ClickEvent::default(), w, cx)) as Rc<dyn Fn(&mut Window, &mut App)>);
-        super::focus::control(div().id(self.id), &fh, cx, press)
+        super::focus::control(div().id(self.id), &fh, window, cx, press)
             .role(gpui::Role::Button) // a section header: opens and closes its rows
             .aria_label(self.title.clone())
             .aria_expanded(self.open)
