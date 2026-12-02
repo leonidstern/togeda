@@ -266,14 +266,8 @@ jobs:
       - name: Menus keep their rules (keys from the key set, no choice-naming labels)
         run: node scripts/menu-rules-test.mjs
         working-directory: web
-      - name: Session View data (scenes, slots, two people in one slot)
-        run: node scripts/session-test.mjs
-        working-directory: web
       - name: Chrome's "Apps on device" permission and finding Togeda Bridge
         run: node scripts/local-access-test.mjs
-        working-directory: web
-      - name: MIDI clips in Session slots, scenes onto the timeline
-        run: node scripts/session-midi-test.mjs
         working-directory: web
       - name: Waveform levels (peaks and loudness over any range)
         run: node scripts/peaks-test.mjs

@@ -1,9 +1,10 @@
 //! Session View writes (web/src/arrange/session.ts `Session`): scenes are the root MovableList `scenes` with their
 //! names in the root map `sceneData`; a Session clip is a clip of kind "session" whose span names a track and a
-//! scene (`{t, sc, o, n}`). Each call is one commit, so one undo step inside a `tx`. Not here yet: `settle` (CD-35).
+//! scene (`{t, sc, o, n}`). Each call is one commit, so one undo step inside a `tx`. Two people filling one slot: `settle_slots` (CD-35).
 use super::*;
 use crate::tempo::{ticks_per_bar, PPQ};
 use loro::{LoroMovableList, LoroValue};
+use std::collections::HashSet;
 
 pub const LAUNCH_Q: [&str; 9] = ["none", "1/16", "1/8", "1/4", "1/2", "1", "2", "4", "8"];
 /// What the launch quantize menu shows for each value.
@@ -105,6 +106,31 @@ impl Editor {
         if !LAUNCH_Q.contains(&v) { return; }
         self.doc.get_map("meta").insert("launchQ", v).unwrap();
         self.commit();
+    }
+    /// My clips that lost their slot to an earlier one (two people filled it at once, CD-35) move to the next free
+    /// slot below on the same track, in a new scene at the end when none is free. Only the author moves a clip, so it
+    /// happens once. Undo skips it (origin `found`). True when something moved.
+    pub fn settle_slots(&mut self) -> bool {
+        let s = self.song();
+        if s.session.scenes.is_empty() { return false; }
+        let mut order: Vec<String> = s.session.scenes.iter().map(|x| x.id.clone()).collect();
+        let losers: Vec<SessionClip> = s.session.clips.iter()
+            .filter(|c| c.by == self.user && order.contains(&c.scene) && s.session.slots.get(&format!("{}/{}", c.track, c.scene)) != Some(&c.id))
+            .cloned().collect();
+        if losers.is_empty() { return false; }
+        let mut taken: HashSet<String> = s.session.slots.keys().cloned().collect();
+        self.quiet("found", |e| {
+            for c in &losers {
+                let from = order.iter().position(|x| *x == c.scene).unwrap_or(0) + 1;
+                let target = match order[from..].iter().find(|sc| !taken.contains(&format!("{}/{}", c.track, sc))) {
+                    Some(t) => t.clone(),
+                    None => { let t = e.add_scene("", None, false); order.push(t.clone()); t }
+                };
+                taken.insert(format!("{}/{}", c.track, target));
+                if let Some(m) = e.clip(&c.id) { m.insert("span", sspan(&c.track, &target, c.o, c.n)).unwrap(); }
+            }
+        });
+        true
     }
     /// The quantize a clip launches with, in ticks (0: right away).
     pub fn quant_ticks(&self, lq: &str) -> f64 {

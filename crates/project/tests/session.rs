@@ -153,3 +153,176 @@ fn controller_lanes_on_a_midi_clip() {
     assert!(lanes(&ed).is_none());
     let _ = a;
 }
+
+fn user(name: &str, peer: u64) -> Editor {
+    let doc = LoroDoc::new();
+    doc.set_peer_id(peer).unwrap();
+    Editor::new(doc, None, name, Env::fixed_from(1_700_000_000_000.0, peer * 1000))
+}
+fn sync(a: &Editor, b: &Editor) {
+    a.doc.import(&b.doc.export(loro::ExportMode::updates(&a.doc.oplog_vv())).unwrap()).unwrap();
+    b.doc.import(&a.doc.export(loro::ExportMode::updates(&b.doc.oplog_vv())).unwrap()).unwrap();
+    a.remote_changed();
+    b.remote_changed();
+}
+
+/// Two people drop a clip into the same empty slot at once (CD-35): both see one clip there, only the loser's author
+/// moves theirs, to the next free slot below or a new scene, and Undo doesn't take that move back.
+#[test]
+fn two_people_filling_one_slot() {
+    let mut anna = fresh();
+    let bass = anna.add_track("Bass", None, None);
+    let verse = anna.add_scene("Verse", None, true);
+    let chorus = anna.add_scene("Chorus", None, true);
+    anna.add_slot_clip(NewSlotClip::audio(&bass, &chorus, "c", 48000.0, "Taken"), true).unwrap();
+    let mut ben = user("ben", 2);
+    ben.doc.import(&anna.doc.export(loro::ExportMode::Snapshot).unwrap()).unwrap();
+    ben.remote_changed();
+    let a1 = anna.add_slot_clip(NewSlotClip::audio(&bass, &verse, "1", 48000.0, "Anna's"), true).unwrap();
+    let b1 = ben.add_slot_clip(NewSlotClip::audio(&bass, &verse, "2", 48000.0, "Ben's"), true).unwrap();
+    sync(&anna, &ben);
+    let key = format!("{bass}/{verse}");
+    let winner = anna.song().session.slots[&key].clone();
+    assert_eq!(ben.song().session.slots[&key], winner, "both see the same clip in the slot");
+    let anna_won = winner == a1;
+    let loser_id = if anna_won { b1 } else { a1 };
+    let (win, lose) = if anna_won { (&mut anna, &mut ben) } else { (&mut ben, &mut anna) };
+    assert!(!win.settle_slots(), "only the loser's author moves it");
+    assert!(lose.settle_slots());
+    sync(win, lose);
+    let s = win.song();
+    let moved = s.session.clips.iter().find(|c| c.id == loser_id).unwrap();
+    assert_eq!(s.session.scenes.len(), 3, "a new scene: the chorus slot was taken");
+    assert_eq!(moved.scene, s.session.scenes[2].id);
+    assert_eq!(s.session.slots[&format!("{bass}/{}", moved.scene)], loser_id);
+    assert!(!win.settle_slots() && !lose.settle_slots(), "nothing left to settle");
+    // Undo skips the move: the author's last step is still their own drop.
+    lose.undo().unwrap();
+    assert!(!lose.song().session.clips.iter().any(|c| c.id == loser_id));
+}
+
+/// Launch quantize starts at 1 bar, is shared, and an unknown value from a peer falls back to 1 bar.
+#[test]
+fn launch_quantize_is_shared() {
+    let mut anna = fresh();
+    let ben = user("ben", 2);
+    sync(&anna, &ben);
+    assert_eq!(anna.song().session.launch_q, "1");
+    anna.set_launch_q("1/4");
+    sync(&anna, &ben);
+    assert_eq!(ben.song().session.launch_q, "1/4");
+    anna.set_launch_q("3 bars");
+    assert_eq!(anna.song().session.launch_q, "1/4", "not a menu value: refused");
+    ben.doc.get_map("meta").insert("launchQ", "3 bars").unwrap();
+    ben.doc.commit();
+    sync(&anna, &ben);
+    assert_eq!(anna.song().session.launch_q, "1");
+}
+
+/// A peer's unusable Session values are skipped: spans with no frames or a scene that isn't an id, a span that isn't
+/// a span, a scene that isn't an id, a scene name that isn't a name.
+#[test]
+fn a_peers_unusable_session_values_are_skipped() {
+    let mut anna = fresh();
+    let t = anna.add_track("Drums", None, None);
+    let verse = anna.add_scene("Verse", None, true);
+    anna.add_scene("Chorus", None, true);
+    anna.add_slot_clip(NewSlotClip::audio(&t, &verse, "h", 48000.0, "Beat"), true).unwrap();
+    let mallory = user("mallory", 3);
+    sync(&anna, &mallory);
+    let clips = mallory.doc.get_map("clips");
+    let bad = |id: &str, span: loro::LoroValue| {
+        let c = clips.insert_container(id, loro::LoroMap::new()).unwrap();
+        c.insert("kind", "session").unwrap();
+        c.insert("span", span).unwrap();
+        c.insert("ct", 1).unwrap();
+    };
+    let obj = |sc: loro::LoroValue, n: f64| loro::LoroValue::from(std::collections::HashMap::from([
+        ("t".to_string(), loro::LoroValue::from(t.as_str())), ("sc".to_string(), sc), ("o".to_string(), 0.0.into()), ("n".to_string(), n.into()),
+    ]));
+    bad("bad1", obj(verse.as_str().into(), -1.0));
+    bad("bad2", obj(7.into(), 100.0));
+    bad("bad3", "slot".into());
+    mallory.doc.get_movable_list("scenes").insert(0, 42).unwrap();
+    mallory.doc.get_map("sceneData").insert(&verse, "Verse").unwrap();
+    mallory.doc.commit();
+    sync(&anna, &mallory);
+    let s = anna.song();
+    assert_eq!(s.session.clips.len(), 1, "only the good clip reads");
+    assert_eq!(s.session.scenes.len(), 2, "a scene that isn't an id is skipped");
+    assert_eq!(s.session.scenes[0].name, "", "a scene name that isn't a name falls back");
+}
+
+/// A warped loop (recorded at 60 BPM, the project at 120): its scene clips keep the warp and are cut in source frames.
+#[test]
+fn scenes_from_sections_cut_a_warped_clip_in_source_frames() {
+    let mut ed = fresh();
+    let keys = ed.add_track("Keys", None, None);
+    let bar = 3840.0;
+    let c = ed.add_clip(NewClip::audio(&keys, 0.0, "k", 8.0 * 96_000.0, "Pad"), true);
+    ed.set_warp(&c, &togeda_project::types::Warp { on: true, mode: "complex".into(), transpose: 0.0, formants: false }, Some(60.0));
+    ed.add_marker(0.0, "Verse");
+    ed.add_marker(2.0 * bar, "Chorus");
+    ed.scenes_from_sections();
+    let s = ed.song();
+    let at = |i: usize| s.session.clips.iter().find(|x| x.scene == s.session.scenes[i].id && x.track == keys).unwrap();
+    let (v, ch) = (at(0), at(1));
+    assert!(v.warp.as_ref().is_some_and(|w| w.on) && v.wb == Some(60.0), "the warp is kept");
+    // Two bars are two bars of the 60 BPM source: 8 s, 384,000 frames (the timeline would play 4 s of it).
+    assert_eq!((v.o, v.n, v.len, ch.o), (0.0, 384_000.0, 2.0 * bar, 384_000.0));
+}
+
+fn note(p: i64, t: f64, d: f64, v: i64, c: Option<f64>) -> togeda_project::types::Note {
+    togeda_project::types::Note { id: String::new(), p, t, d, v, lk: false, c, r: None, off: false, op: None }
+}
+
+/// A MIDI track's slots hold MIDI clips with their notes (chance kept); audio and MIDI stay apart in moves and copies;
+/// a copy keeps the notes; another person reading the project sees them.
+#[test]
+fn midi_clips_in_slots() {
+    let mut ed = fresh();
+    let keys = ed.add_midi_track("Keys", None, None);
+    let bass = ed.add_midi_track("Bass", None, None);
+    let audio = ed.add_track("Audio 1", None, None);
+    let s1 = ed.add_scene("Verse A", None, true);
+    let s2 = ed.add_scene("Verse B", None, true);
+    let notes = [note(60, 0.0, 960.0, 100, None), note(64, 960.0, 960.0, 90, None), note(67, 1920.0, 1920.0, 80, Some(0.5))];
+    let id = ed.add_slot_midi(&keys, &s1, 2.0 * 3840.0, "Chords A", &notes, None, true).unwrap();
+    let s = ed.song();
+    let c = s.session.clips.iter().find(|x| x.id == id).unwrap();
+    let ns = c.notes.as_ref().unwrap();
+    assert_eq!((ns.len(), ns[1].p, ns[2].c), (3, 64, Some(0.5)));
+    assert_eq!(c.len, 2.0 * 3840.0, "its loop is its length in whole bars");
+    assert!(c.warp.as_ref().is_some_and(|w| w.on) && c.wb == Some(120.0), "the steady MIDI source");
+    assert!(ed.add_slot_midi(&audio, &s1, 3840.0, "x", &notes, None, true).is_none(), "no MIDI clip on an audio track");
+    assert!(ed.place_slot(&id, &audio, &s2, false).is_none(), "a MIDI clip doesn't move to an audio track");
+    let copy = ed.place_slot(&id, &bass, &s2, true).unwrap();
+    let s = ed.song();
+    let cc = s.session.clips.iter().find(|x| x.id == copy).unwrap();
+    assert_eq!((cc.notes.as_ref().unwrap().len(), cc.len), (3, c.len), "a copy keeps the notes");
+    assert_eq!(ed.place_slot(&copy, &keys, &s2, false).as_deref(), Some(copy.as_str()));
+    let again = LoroDoc::new();
+    again.import(&ed.doc.export(loro::ExportMode::Snapshot).unwrap()).unwrap();
+    let other = Editor::new(again, None, "b", Env::fixed(0.0));
+    let s = other.song();
+    let at = |sc: &str| s.session.slots.get(&format!("{keys}/{sc}")).and_then(|i| s.session.clips.iter().find(|x| &x.id == i)).and_then(|x| x.notes.as_ref()).map(|n| n.len());
+    assert_eq!((at(&s1), at(&s2)), (Some(3), Some(3)), "a snapshot reads the MIDI slots back");
+}
+
+/// Make Scenes from Sections takes a looped MIDI clip's notes where they play in the section.
+#[test]
+fn scenes_from_sections_take_looped_midi() {
+    let mut ed = fresh();
+    let bass = ed.add_midi_track("Bass", None, None);
+    let bar = 3840.0;
+    let c = ed.add_midi_clip(&bass, 0.0, 4.0 * bar, Some("Loop"), &[(40, 0.0, 960.0, 100)], None, true).unwrap();
+    ed.set_midi_loop(&c, Some((0.0, bar)), true);
+    ed.add_marker(0.0, "A");
+    ed.add_marker(2.0 * bar, "B");
+    ed.scenes_from_sections();
+    let s = ed.song();
+    let b = s.session.clips.iter().find(|x| x.scene == s.session.scenes[1].id).unwrap();
+    let ts: Vec<f64> = b.notes.as_ref().unwrap().iter().filter(|n| n.p == 40).map(|n| n.t).collect();
+    assert!(!ts.is_empty(), "the looped note plays in the second section");
+    assert!(ts.iter().all(|t| t % bar == 0.0), "{ts:?}");
+}
