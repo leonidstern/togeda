@@ -61,6 +61,15 @@ pub fn find_togeda(p: &Path) -> Result<PathBuf> {
     found.into_iter().next().ok_or_else(|| anyhow!("no .togeda in {}", p.display()))
 }
 
+/// The Audio Files folders a project reads its sounds from: its own, and for an alternative its Main's.
+pub fn sound_dirs(folder: &Path) -> Vec<PathBuf> {
+    let mut v: Vec<PathBuf> = vec![folder.join("Audio Files")];
+    let main = project::alt::main_dir_of(folder).join("Audio Files");
+    if main != v[0] { v.push(main); }
+    v.retain(|d| d.is_dir());
+    v
+}
+
 pub fn open(p: &Path) -> Result<Opened> {
     let path = find_togeda(p)?;
     let song = project::open_song(&path)?;
@@ -352,8 +361,12 @@ pub async fn connect_counting(op: &Opened, data_dir: &Path, buffer: u32, loading
     let wanted: std::collections::HashSet<&str> = op.tl.tracks.iter().flat_map(|t| t.clips.iter().filter_map(|c| c.hash.as_deref()))
         .chain(op.song.session.clips.iter().filter_map(|c| c.blob.as_deref()))
         .chain(offered.iter().map(String::as_str)).collect();
-    if let Ok(dir) = std::fs::read_dir(op.folder.join("Audio Files")) {
-        let mut files: Vec<PathBuf> = dir.filter_map(|e| e.ok().map(|e| e.path())).filter(|p| is_sound(p)).collect();
+    // An alternative's sounds are in its Main's Audio Files (alternatives share them; agents and Combine into Kit
+    // write there), its own folder's too when it has one.
+    let dirs = sound_dirs(&op.folder);
+    if !dirs.is_empty() {
+        let mut files: Vec<PathBuf> = dirs.iter().filter_map(|d| std::fs::read_dir(d).ok()).flatten()
+            .filter_map(|e| e.ok().map(|e| e.path())).filter(|p| is_sound(p)).collect();
         files.sort();
         let total = files.len();
         for (i, f) in files.into_iter().enumerate() {
@@ -1197,5 +1210,22 @@ mod host_tempo_tests {
         assert_eq!(super::host_tempo(&m, 20.0), (140.0, (7, 8)));
         let m2 = TempoMap::new(100.0, &[], 48000.0, (4, 4), &[]);
         assert_eq!(super::host_tempo(&m2, 20.0).0, 100.0);
+    }
+}
+
+#[cfg(test)]
+mod sound_dir_tests {
+    /// An alternative reads its Main's Audio Files (a kit Combine into Kit made there was "not on this computer").
+    #[test]
+    fn an_alternative_reads_its_mains_sounds() {
+        let d = tempfile::tempdir().unwrap();
+        let main = d.path().join("Spot");
+        let alt = main.join("Alternatives").join("Jungle");
+        std::fs::create_dir_all(main.join("Audio Files")).unwrap();
+        std::fs::create_dir_all(&alt).unwrap();
+        assert_eq!(super::sound_dirs(&alt), vec![main.join("Audio Files")]);
+        assert_eq!(super::sound_dirs(&main), vec![main.join("Audio Files")]);
+        std::fs::create_dir_all(alt.join("Audio Files")).unwrap();
+        assert_eq!(super::sound_dirs(&alt), vec![alt.join("Audio Files"), main.join("Audio Files")]);
     }
 }

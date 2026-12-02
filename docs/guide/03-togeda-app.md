@@ -345,6 +345,10 @@ plug-ins, comments and history, exactly as it was when you left it.
 - **Open a project** from Projects, **File › Open…**, Open Recent, the
   Finder or the Dock: it opens in a new tab right of the one you're in. A
   project that already has a tab goes to that tab.
+- **An alternative** opened on its own gets a tab named after the project
+  and the alternative ("o11 Spot · Garage"), so two tabs of one project read
+  apart. To switch alternatives in one tab, use the project's name in the
+  toolbar or **File › Alternatives**.
 - **+** at the end of the row, or **Cmd+N**, makes a new project in a new
   tab.
 - **Switch** with a click, **Control+Tab** and **Control+Shift+Tab**, or
