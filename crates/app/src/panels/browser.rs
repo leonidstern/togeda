@@ -1011,13 +1011,6 @@ impl Render for BrowserPanel {
                     if let Some(x) = pick { me.update(cx, |b, cx| b.set_source(x, cx)).ok(); }
                 })))
             })
-            .when(!searching && self.coll.is_none() && inside.is_none() && self.section == Section::Sections && !empty, |d| {
-                d.child(div().px(theme::sp(3.)).pb(theme::sp(1.5)).flex_none().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2))
-                    .child("Click a section to go there. Drag one above or below another to move it with every track's clips and automation; Option-drag to copy it."))
-            })
-            .when_some((!searching && self.coll.is_none() && inside.is_none()).then(|| hint(self.section)).flatten(), |d, h| {
-                d.child(div().px(theme::sp(3.)).pb(theme::sp(1.5)).flex_none().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).child(h))
-            })
             .when(!searching && self.coll.is_none() && inside.is_none() && self.section == Section::Plugins, |d| {
                 d.child(
                     div().flex().items_center().gap(theme::sp(2.)).px(theme::sp(3.)).pb(theme::sp(1.5)).flex_none().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2))
@@ -1214,14 +1207,6 @@ impl BrowserPanel {
                 .child(div().h(theme::sp(0.5)).w_full().rounded(px(theme::R1)).bg(theme::c(theme::FILL_2))
                     .child(div().h_full().w(gpui::relative(progress)).bg(theme::c(theme::FG)))))
             .into_any_element()
-    }
-}
-
-/// The line under a section's name that says what it holds and how to use it (web Browser.tsx `hint`).
-fn hint(s: Section) -> Option<&'static str> {
-    match s {
-        Section::Library => Some(editor_core::browse::LIBRARY_HINT),
-        _ => None,
     }
 }
 
