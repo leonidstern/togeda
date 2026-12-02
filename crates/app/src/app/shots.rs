@@ -300,6 +300,15 @@ impl Shooter {
             }
             "type" => self.type_text(v)?,
             "settle" => self.settle(v.parse()?),
+            // `reopen:project`, the project as the next launch opens it: the view kept now, the timeline's own marks gone, the kept view read.
+            "reopen" => self.with_timeline(|t, cx| {
+                t.keep_view_now(cx);
+                t.play_from = None;
+                t.set_marks(None, None, cx);
+                t.stopped_at = 0.0;
+                t.view.playhead = 0.0;
+                t.load_view(cx);
+            })?,
             "wait" => self.wait(v.parse()?),
             // The project loader at <ms> into its show, counting 2 of 12 plug-ins (`loader:1500`); `loader:off` hides it.
             "loader" => {
@@ -315,7 +324,7 @@ impl Shooter {
                 self.save(&out.join(format!("{v}.png")))?; return Ok(true);
             }
             "expect" => self.expect(v)?,
-            _ => anyhow::bail!("step {step}: kinds are key, do, click, right, shift, cmd, alt, dbl, drag, hold, move, scroll, type, wait, settle, update, shot, expect (and state, frame)"),
+            _ => anyhow::bail!("step {step}: kinds are key, do, click, right, shift, cmd, alt, dbl, drag, hold, move, scroll, type, wait, settle, reopen, update, shot, expect (and state, frame)"),
         }
         Ok(false)
     }

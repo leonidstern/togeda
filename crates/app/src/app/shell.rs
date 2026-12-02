@@ -1258,6 +1258,8 @@ impl Shell {
             ("browser", yes(tl.browser_open)),
             ("playing", yes(tl.want_playing)),
             ("playhead", format!("{:.2}", tl.view.playhead)),
+            ("insert_pulses", if tl.insert_pulses(cx) { "yes" } else { "no" }.to_string()),
+            ("plays_from", format!("{:.2}", tl.play_from.unwrap_or(tl.stopped_at))), // where Play starts while stopped
             ("zoom", format!("{:.1}", tl.view.ppb)),
             ("cursor", format!("{:?}", tl.cursor)),
             ("info", cx.try_global::<crate::info::Info>().map_or(String::new(), |i| i.text().to_string())),
