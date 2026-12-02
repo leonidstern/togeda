@@ -255,13 +255,14 @@ pub fn guide_shots() -> Result<()> {
 /// 256 samples, no dropouts.
 fn mac_status() -> editor_core::audio::AudioStatus {
     use applink::msg::MidiPort;
-    use applink::msg::HwDevice;
+    use applink::msg::{HwDevice, OutDevice};
     use editor_core::audio::Hardware;
     let port = |name: &str, on: bool| MidiPort { name: name.into(), on, open: on, error: None };
     let uad = HwDevice { id: "uad".into(), name: "Apollo Twin".into(), ins: 10, outs: 6, buffer: Some(256) };
     editor_core::audio::AudioStatus {
         out: Some(applink::msg::NativeOutInfo { buffer: 256, min: 32, max: 4096, rate: 48000.0, device_ms: 1.4, device: "Mac Studio Speakers".into(),
-            can_exclusive: None, exclusive: None, note: None }),
+            can_exclusive: None, exclusive: None, note: None, uid: "spk".into(), picked: String::new(),
+            devices: vec![OutDevice { uid: "spk".into(), name: "Mac Studio Speakers".into() }, OutDevice { uid: "uad".into(), name: "Apollo Twin".into() }] }),
         plugins: 214,
         hardware: Some(Hardware { devices: vec![uad.clone()], picked: "uad".into(), open: true, device: Some(uad), round_trip: Some(298.0), measured: true, ..Default::default() }),
         midi_ins: vec![port("Launchkey Mini MK3", true), port("X-Touch One", true)],
@@ -282,7 +283,11 @@ fn midi_tab(sh: &mut Shooter, tab: super::timeline::MidiTab) -> Result<()> {
     sh.with_timeline(move |t, cx| { t.midimap.shown_status = Some(mac_status()); t.midi_menu_show(tab, cx); })?;
     Ok(())
 }
-fn midi_controllers(sh: &mut Shooter, _: &Ids) -> Result<()> { midi_tab(sh, super::timeline::MidiTab::Controllers) }
+fn midi_controllers(sh: &mut Shooter, _: &Ids) -> Result<()> {
+    midi_tab(sh, super::timeline::MidiTab::Controllers)?;
+    sh.with_timeline(|t, _| t.midimap.lit = vec!["Launchkey Mini MK3".into()])?;  // a key just played: its dot lights
+    Ok(())
+}
 fn midi_map(sh: &mut Shooter, _: &Ids) -> Result<()> { midi_tab(sh, super::timeline::MidiTab::Map) }
 
 /// Ben in the room: his pointer on the Vocals.
@@ -492,7 +497,7 @@ fn shots() -> Vec<Shot> {
         shot("export-plugins", "Export: Plug-ins Printed or Left Out", Some((330.0, 62.0)), &["click:700,180", "do:Export", "move:700,820"]),
         shot("aaf-export", "Export as AAF", Some((330.0, 62.0)), &["click:700,180", "do:Export", "click:663,127", "move:700,820"]),
         shot("midi-map", "MIDI Map mode: the MIDI menu's Map tab", None, &[]).live(midi_map),
-        shot("midi-menu", "The MIDI menu: two controllers with Use and Feedback", Some((1006.0, 664.0)), &[]).live(midi_controllers).crop(852, 340),
+        shot("midi-menu", "The MIDI menu: two controllers with Use and Feedback, the Launchkey sending", Some((1006.0, 664.0)), &[]).live(midi_controllers).crop(852, 340),
         shot("clip-launcher", "The clip launcher beside the timeline", Some((280.0, 60.0)), &["do:ShowClipLauncher"]).setup(session_setup),
         shot("rack", "Track View of the Vocals with a rack", Some((0.0, 533.0)), &["click:27,25", "click:55,387"]).setup(rack_setup),
         shot("rack-fold", "A folded plug-in in a rack", Some((0.0, 533.0)), &["click:27,25", "click:55,387"]).setup(rack_fold_setup),
@@ -506,7 +511,7 @@ fn shots() -> Vec<Shot> {
         shot("mix-groups", "A mix group and a VCA", Some((280.0, 90.0)), &["move:700,820"]).setup(mix_setup),
         shot("vca-strip", "A VCA's strip in Session View", Some((560.0, 60.0)), &["do:ToggleSessionView", "move:700,820"]).setup(mix_setup),
         shot("group-closed", "A group track, closed", Some((0.0, 72.0)), &["move:700,820"]).setup(group_closed_setup),
-        shot("audio-menu", "The Audio menu's Output tab: the device, Engine Rate at 48 kHz, Buffer Size, latency", Some((1090.0, 530.0)), &[]).live(audio_out).crop(684, 608),
+        shot("audio-menu", "The Audio menu's Output tab: Output Device, Engine Rate at 48 kHz, Buffer Size, latency", Some((1090.0, 466.0)), &[]).live(audio_out).crop(684, 736),
         shot("audio-input", "The Audio menu's Input tab: the interface, Calibrate, Input Monitoring", Some((1090.0, 494.0)), &[]).live(audio_in).crop(684, 680),
         shot("crossfade", "A crossfade across an edit on Bass", Some((280.0, 135.0)), &["click:929,121", "do:ZoomIn", "do:ZoomIn", "do:ZoomIn", "move:700,820"]).setup(crossfade_setup),
     ]

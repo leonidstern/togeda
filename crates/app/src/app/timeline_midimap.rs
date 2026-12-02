@@ -49,6 +49,10 @@ pub struct MapUi {
     tab: MidiTab,
     /// The app's status the menu last drew (it redraws when the status moved).
     menu_stamp: u64,
+    /// The ports whose activity dot is lit (sent something just now).
+    pub(crate) lit: Vec<String>,
+    /// Counts openings: a status poller from an earlier one stops (one poller per open menu).
+    menu_gen: u64,
     /// A status set by shots (pictures have no Togeda app).
     #[cfg(feature = "shots")]
     pub(crate) shown_status: Option<crate::audio::AudioStatus>,
@@ -102,12 +106,16 @@ impl Timeline {
         if self.midimap.map.on != (tab == MidiTab::Map) { self.midi_map_set(tab == MidiTab::Map, cx); }
         if !was {
             // The app's answers land in the connection's status: look at it a few times a second while the menu is open.
+            self.midimap.menu_gen += 1;
+            let opening = self.midimap.menu_gen;
             cx.spawn(async move |this, cx| loop {
                 cx.background_executor().timer(std::time::Duration::from_millis(250)).await;
                 let open = this.update(cx, |t, cx| {
-                    if t.midimap.menu.is_none() { return false; }
+                    if t.midimap.menu.is_none() || t.midimap.menu_gen != opening { return false; }
                     let stamp = t.live().map(|l| l.audio().stamp).unwrap_or(0);
                     if stamp != t.midimap.menu_stamp { t.midimap.menu_stamp = stamp; cx.notify(); }
+                    let lit = t.live().map(|l| l.midi.lock().unwrap().lit()).unwrap_or_default();
+                    if lit != t.midimap.lit { t.midimap.lit = lit; cx.notify(); }
                     true
                 });
                 if !matches!(open, Ok(true)) { break; }
@@ -299,7 +307,12 @@ impl Timeline {
     pub fn midi_menu(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let tab = self.midimap.menu?;
         let me = cx.entity().downgrade();
-        let tabs = tab_row("midi-tab", &MidiTab::ALL, tab, move |t, _, cx| { me.update(cx, |tl, cx| tl.midi_menu_show(t, cx)).ok(); });
+        // Map maps what the arrangement shows (and controllers are read there): from Session View it goes back first.
+        let in_session = self.in_session;
+        let tabs = tab_row("midi-tab", &MidiTab::ALL, tab, move |t, w, cx| {
+            if t == MidiTab::Map && in_session { w.dispatch_action(Box::new(crate::commands::ToggleSessionView), cx); }
+            me.update(cx, |tl, cx| tl.midi_menu_show(t, cx)).ok();
+        });
         let page = match tab { MidiTab::Controllers => self.midi_controllers(cx).into_any_element(), MidiTab::Map => self.midi_map_page(cx)? };
         Some(pop("midi-menu", "MIDI", MENU_W).occlude().child(tabs).child(div().id("midi-page").flex_1().min_h_0().overflow_y_scroll().child(page)).into_any_element())
     }
@@ -310,7 +323,7 @@ impl Timeline {
         let of: LiveOf = std::rc::Rc::new(move |cx: &gpui::App| me.upgrade().and_then(|t| t.read(cx).live()));
         let (st, has) = self.midi_status();
         div().flex().flex_col().gap(theme::sp(3.))
-            .child(controllers(&st, has, &of))
+            .child(controllers(&st, has, &of, &self.midimap.lit))
             .child(small("Use: notes play the armed MIDI track and mapped controls move. Feedback: lights and motor faders follow.", theme::FG_3))
     }
 

@@ -15,7 +15,8 @@ light up and motor faders move to match the screen. Controllers work in
    of the **MIDI** menu: click the 5-pin socket icon in the info bar, at the
    bottom right.
 
-Each controller has two switches there:
+A dot beside each controller lights while it sends, so you can tell which
+is which. Each controller has two switches there:
 
 - **Use**: Togeda listens to its knobs, faders, buttons and keys. Notes play
   the armed MIDI track.

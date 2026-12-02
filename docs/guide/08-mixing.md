@@ -537,7 +537,7 @@ plays dry.
 **Low latency, no surprises.** **Audio** in the info bar opens
 the Audio menu, in three tabs, as in Live, Logic and Bitwig:
 
-- **Output**: your output device, **Engine Rate**, **Buffer Size** and the
+- **Output**: **Output Device**, **Engine Rate**, **Buffer Size** and the
   latency they make, and the dropouts heard while playing. Dropouts while
   nothing plays don't count.
 - **Input**: the **Hardware Interface**, **Calibrate** and **Input
@@ -555,6 +555,13 @@ icon next to it (see [MIDI controllers](10-midi-controllers.md)).
 **Play straight to your sound output.** The Togeda app
 plays your project in the app itself, straight to your computer's sound
 output: Core Audio on a Mac. There's nothing to set up.
+
+**Pick where Togeda plays.** **Output Device** starts on **System Output**:
+Togeda follows the output you pick in System Settings › Sound. Pick your
+interface or headphones there instead and Togeda keeps playing through them,
+whatever the Mac's other sounds use. The pick is kept for this Mac. When the
+device you picked isn't connected, Togeda plays through the system's output
+and the menu says so; plug it back in and Togeda moves back to it.
 
 - If Native can't start (no sound output, say), the Audio menu says why, with
   **Try Native**, and the info bar says it too. Togeda keeps trying on its own
@@ -625,7 +632,7 @@ plug-ins coming back late, and long files not read in time.
 **Unplug without losing your place.** If your interface or headphones go
 away while Togeda plays, playback waits right where it was, and the project
 and any take you're recording are kept. Togeda moves on to the Mac's output
-as soon as there is one and says what it plays through ("Now playing
+(or back to the device you picked) as soon as there is one and says what it plays through ("Now playing
 through MacBook Pro Speakers"). After the Mac sleeps, playback picks up where
 it stopped. Exports don't use the output, so they finish either way.
 

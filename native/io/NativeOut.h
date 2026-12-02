@@ -1,5 +1,5 @@
-// Where the native engine (NativeEngine.h) plays: the Mac's default output
-// through Apple's output unit (it converts the engine's 48 kHz to the
+// Where the native engine (NativeEngine.h) plays: the Mac's default output, or the output picked in Togeda's Audio
+// menu (setDevice), through Apple's output unit (it converts the engine's 48 kHz to the
 // device's rate when the device can't run at the engine's), Windows' default output through WASAPI
 // (NativeOutWasapi.cpp: shared, or Low Latency (Exclusive) when asked), or,
 // for tests and builds without audio, a clock that pulls the engine in real
@@ -10,6 +10,7 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <vector>
 
 namespace bridge {
 
@@ -33,6 +34,13 @@ public:
     // Low Latency (Exclusive) on Windows (Leo 2026-11-10, pick 4d): the
     // output to Togeda alone. Elsewhere nothing to switch.
     virtual void setExclusive(bool) {}
+    // Output Device (Leo 2026-12-02, recs 1 of the Audio menu audit): the device with this Core Audio UID, or ""
+    // to follow the output picked in System Settings. Asked before start() or while it runs (the output fades out,
+    // moves and fades back in). A picked device that is gone plays the system's output until it comes back.
+    virtual void setDevice(const std::string& uid) { (void)uid; }
+    struct Device {
+        std::string uid, name;
+    };
     struct Info {
         int buffer = 0;        // frames per cycle now
         int min = 0, max = 0;  // what the device allows
@@ -42,6 +50,9 @@ public:
         bool canExclusive = false;  // Windows: Low Latency (Exclusive) can be asked for
         bool exclusive = false;     // running exclusive now
         std::string note;           // asked for exclusive but playing shared: why ("another app is using the output on its own")
+        std::vector<Device> devices;  // the outputs this computer has now
+        std::string uid;              // the device playing
+        std::string picked;           // setDevice's UID ("" follows the system's output)
     };
     virtual Info info() const = 0;
     // Cycles the output ran out of time on since start (Core Audio's processor

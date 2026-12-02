@@ -152,16 +152,21 @@ fn pair(k: &'static str, v: impl IntoElement) -> gpui::Div {
     div().flex().gap(theme::sp(3.)).child(div().w(theme::sp(24.)).flex_none().text_color(theme::c(theme::FG_2)).child(k)).child(div().flex_1().min_w_0().child(v))
 }
 
-/// The MIDI controllers with Use and Feedback (the Audio menu and Settings › MIDI).
-pub fn controllers(st: &AudioStatus, live: bool, of: &LiveOf) -> gpui::Div {
+/// The MIDI controllers with Use and Feedback (the MIDI menu's Controllers tab): a dot lights while one sends
+/// (`lit`, the ports heard just now), so you can tell which is which.
+pub fn controllers(st: &AudioStatus, live: bool, of: &LiveOf, lit: &[String]) -> gpui::Div {
     let ctl = st.controllers();
     let mut list = div().flex().flex_col().gap(theme::sp(1.5));
     if !live { return list.child(line("They work once the Togeda app is running.")); }
     if ctl.is_empty() { return list.child(line("None connected.")); }
     for (i, (name, inp, out)) in ctl.into_iter().enumerate() {
         let err = inp.and_then(|p| p.error.clone()).or_else(|| out.and_then(|p| p.error.clone()));
+        let on = lit.iter().any(|p| *p == name);
+        let dot = div().flex_none().size(theme::sp(1.5)).rounded_full()
+            .bg(if on { theme::c(theme::LEVEL) } else { theme::ca(theme::WHITE, 0.12) });
         let mut row = div().flex().items_center().gap(theme::sp(3.))
-            .child(div().flex_1().min_w_0().child(name.clone()).when_some(err, |d, e| d.child(warn(e))));
+            .child(div().flex().items_center().gap(theme::sp(2.)).flex_1().min_w_0().child(dot)
+                .child(div().min_w_0().child(name.clone()).when_some(err, |d, e| d.child(warn(e)))));
         for (input, p) in [(true, inp), (false, out)] {
             let Some(p) = p else { continue };
             let (of, n) = (of.clone(), name.clone());
@@ -219,10 +224,25 @@ impl AudioMenu {
             let Ok(r) = s.parse::<u32>() else { return };
             cx.emit(AudioEvent::Rate(r));
         }));
-        // The Mac's own output: macOS picks it (System Settings › Sound), Native follows.
+        // Output Device (Leo 2026-12-02, rec 1): System Output follows System Settings › Sound, or one device picked
+        // here for this Mac (Logic's and Live's Output Device).
+        let pick = if out.devices.is_empty() { None } else {
+            let mut sel = Select::new("audio-device", out.picked.clone()).width(WIDTH - 28.);
+            let options = audio::device_options(out);
+            for (id, label) in &options { sel = sel.option(id.clone(), label.clone()); }
+            let v = view.clone();
+            Some(sel.on_change(move |id: &SharedString, _, cx| {
+                let uid = id.to_string();
+                let name = options.iter().find(|(u, _)| *u == uid).map(|(_, n)| n.clone()).unwrap_or_default();
+                v.update(cx, |m, cx| m.with_live(cx, |l| l.set_device(&uid, &name))).ok();
+            }))
+        };
+        let has_pick = pick.is_some();
         body = body
             .child(section("Output Device")
-                .child(div().child(format!("{device} · {}", audio::khz(out.rate))))
+                .children(pick)
+                .child(div().text_color(theme::c(theme::FG_2)).child(if has_pick { format!("Runs at {}", audio::khz(out.rate)) } else { format!("{device} · {}", audio::khz(out.rate)) }))
+                .children(audio::device_line(out).map(warn))
                 .when(total > HIGH_LATENCY_MS, |d| d.child(warn("Slow output, likely Bluetooth: use wired headphones or your interface."))))
             .child(section("Engine Rate").child(rates)
                 .when(out.rate > 0.0 && (out.rate - running as f64).abs() > 0.5, |d| d.child(line(format!("{device} runs at {}: macOS converts.", audio::khz(out.rate))))))

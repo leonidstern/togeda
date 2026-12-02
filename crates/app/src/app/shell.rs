@@ -330,6 +330,8 @@ impl Shell {
     fn toggle_midi(&mut self, tab: Option<super::timeline::MidiTab>, window: &mut Window, cx: &mut Context<Self>) {
         if self.audio.take().is_some() { window.focus(&self.timeline.read(cx).focus.clone(), cx); }
         self.timeline.update(cx, |t, cx| t.midi_menu_toggle(tab, cx));
+        // Map mode maps the arrangement's controls and reads controllers there: Session View gives way to it.
+        if self.in_session && self.timeline.read(cx).midi_menu_tab() == Some(super::timeline::MidiTab::Map) { self.toggle_session(window, cx); }
         cx.notify();
     }
     /// What floats over the window: the Audio or MIDI menu above the info bar's right end, with a layer that closes it
@@ -870,6 +872,10 @@ impl Shell {
         }
         let view = self.session.clone().unwrap();
         self.in_session = !self.in_session;
+        // Into Session View the MIDI menu leaves Map mode (it maps the arrangement), on its Controllers tab.
+        if self.in_session && self.timeline.read(cx).midi_menu_tab() == Some(super::timeline::MidiTab::Map) {
+            self.timeline.update(cx, |t, cx| t.midi_menu_show(super::timeline::MidiTab::Controllers, cx));
+        }
         crate::info::session(cx, self.in_session);
         let on = self.in_session;
         self.timeline.update(cx, |t, cx| { t.in_session = on; cx.notify(); }); // the toolbar hides Snap, Nudge and the loop

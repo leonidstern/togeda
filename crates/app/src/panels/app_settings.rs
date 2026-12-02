@@ -1,10 +1,10 @@
 //! Togeda › Settings… (Cmd+,): the app's one "Togeda Settings" window (web guide 03-togeda-app.md "Settings", the old
-//! app's App.mm showSettings), its own window beside the projects with four tabs as a row of buttons, the chosen one
+//! app's App.mm showSettings), its own window beside the projects with three tabs as a row of buttons, the chosen one
 //! blue. General: Open at Login, the version and Check for Updates…. Plug-ins: the
-//! formats the picker lists, Keep plug-in windows in front, how many were found with Rescan. MIDI: the
-//! controllers (Use, Feedback). Places: the folders listed under Places, Add Folder… and Remove. Short settings
+//! formats the picker lists, Keep plug-in windows in front, how many were found with Rescan. Places: the folders
+//! listed under Places, Add Folder… and Remove. MIDI controllers are the MIDI menu's (Leo 2026-12-02). Short settings
 //! text (Leo 2026-11-10): settings and numbers, a line only where something needs doing.
-use super::audio::{controllers, LiveOf};
+use super::audio::LiveOf;
 use crate::audio::AudioStatus;
 use crate::kit::{theme, Checkbox, Push, Tone};
 use gpui::{Context, EventEmitter, FocusHandle, KeyDownEvent, SharedString, Window, div, prelude::*, px};
@@ -15,11 +15,11 @@ use std::time::Duration;
 pub enum AppSettingsEvent { Close }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
-pub enum Tab { #[default] General, Plugins, Midi, Places }
+pub enum Tab { #[default] General, Plugins, Places }
 
 impl Tab {
-    const ALL: [(Tab, &'static str, &'static str); 4] =
-        [(Tab::General, "general", "General"), (Tab::Plugins, "plugins", "Plug-ins"), (Tab::Midi, "midi", "MIDI"), (Tab::Places, "places", "Places")];
+    const ALL: [(Tab, &'static str, &'static str); 3] =
+        [(Tab::General, "general", "General"), (Tab::Plugins, "plugins", "Plug-ins"), (Tab::Places, "places", "Places")];
     #[cfg(test)]
     fn code(self) -> &'static str { Self::ALL.iter().find(|t| t.0 == self).map_or("general", |t| t.1) }
     #[cfg(test)]
@@ -141,8 +141,6 @@ impl Render for AppSettings {
         let page = match self.tab {
             Tab::General => self.general(version, cx),
             Tab::Plugins => self.plugins(has_live),
-            Tab::Midi => controllers(&self.status, has_live, &self.live)
-                .child(grey("Also in the MIDI menu (MIDI in the info bar), where its Map tab maps them.")),
             Tab::Places => self.places(has_live),
         };
         div()

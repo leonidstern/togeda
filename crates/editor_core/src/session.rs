@@ -392,7 +392,7 @@ pub async fn connect_counting(op: &Opened, data_dir: &Path, buffer: u32, loading
     // The folder the file was opened from is the project's (exports, commits and sounds go there, not a copy in
     // ~/Music/Togeda).
     client.song_open_in(&op.id, &op.song.name, &op.folder).await?;
-    let (rate, out) = client.native_on_at(&op.id, Some(buffer), false, Some(crate::audio::saved_rate())).await?;
+    let (rate, out) = client.native_on_with(&op.id, Some(buffer), false, Some(crate::audio::saved_rate()), crate::audio::saved_device()).await?;
     let rate = rate as u32;
     for f in frames.values_mut() { *f *= rate as f64; }  // seconds until now: the engine's frames
 
@@ -985,11 +985,23 @@ impl Live {
             }
         });
     }
+    /// Output Device: an output's UID, "" to follow System Settings; kept for this Mac, the app moves the output.
+    pub fn set_device(self: &Arc<Self>, uid: &str, name: &str) {
+        crate::audio::save_device(uid, name);
+        let me = self.clone();
+        let uid = uid.to_string();
+        self.handle.spawn(async move {
+            match me.client.native_device(&uid).await {
+                Ok(out) => { me.audio.lock().unwrap().take(&ServerMsg::NativeOut { out }); }
+                Err(e) => { me.audio.lock().unwrap().note_error(&format!("Output Device: {e}")); }
+            }
+        });
+    }
     /// Try Native again after an error (the Audio menu's Try Again): the output starts, or the why says what's wrong.
     pub fn try_native(self: &Arc<Self>) {
         let me = self.clone();
         self.handle.spawn(async move {
-            match me.client.native_on_at(&me.project, Some(crate::audio::saved_buffer()), false, Some(me.rate)).await {
+            match me.client.native_on_with(&me.project, Some(crate::audio::saved_buffer()), false, Some(me.rate), crate::audio::saved_device()).await {
                 Ok((_, Some(out))) => { me.audio.lock().unwrap().take(&ServerMsg::NativeOut { out }); }
                 Ok(_) => {}
                 Err(e) => { me.audio.lock().unwrap().note_error(&e.to_string()); }

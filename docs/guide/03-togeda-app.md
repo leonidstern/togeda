@@ -493,20 +493,19 @@ Togeda** (Mac) or **Exit** (Windows).
 ## Settings
 
 **Set it up your way.** On a Mac, choose **Togeda › Settings…** (**Cmd+,**).
-One window, four tabs:
+One window, three tabs:
 
 - **General:** **Open at Login**, the version and **Check for Updates…**.
 - **Plug-ins:** which formats the plug-in picker lists (AU, VST3, CLAP),
   **Keep plug-in windows in front** (on by default), and how many were found,
   with **Rescan**. A project still plays a plug-in in a format you hide.
-- **MIDI:** your controllers, with **Use** and **Feedback**.
 - **Places:** the folders Togeda lists under Places, with **Add Folder…** and
   **Remove**.
 
 ![Togeda Settings on a Mac, the Plug-ins tab](images/togeda-settings.png)
 
 On Windows, choose **Settings…** in the window or the icon's panel. It has
-the same plug-in formats, plug-in windows, Places, MIDI, and
+the same plug-in formats, plug-in windows, Places, and
 **Open at sign-in**.
 
 Plug-in windows open where you last left them, or on the screen with your
