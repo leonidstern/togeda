@@ -6,6 +6,8 @@ use super::*;
 
 /// One part's page: its states, each a picture and its words.
 pub struct PartPage {
+    /// "Timeline parts" (step B) or "Panels, cards and sheets" (step C).
+    pub group: &'static str,
     pub name: &'static str,
     pub about: &'static str,
     /// (state, picture file, words)
@@ -86,6 +88,12 @@ fn parts() -> Vec<Part> {
             cell("Kick build, hats, bass, chords", TRACKS, &["do:FitProject", "move:700,820"]).setup(midi_setup),
             cell("A MIDI clip selected", TRACKS, &["do:FitProject", "click:685,380", "move:700,820"]).setup(midi_setup),
         ] },
+        Part { name: "Piano roll", about: "A MIDI clip's notes in the Clip View (Live's mouse moves): the roll, Draw mode, the lanes bar, Expand.", cells: vec![
+            cell("Bass line", (250.0, 533.0, 1190.0, 327.0), &["do:FitProject", "click:685,380", "move:700,850"]).setup(midi_setup),
+            cell("Draw mode (B)", (250.0, 533.0, 1190.0, 327.0), &["do:FitProject", "click:685,380", "move:900,700", "key:b"]).setup(midi_setup),
+            cell("Chords", (250.0, 533.0, 1190.0, 327.0), &["do:FitProject", "click:685,450", "move:700,850"]).setup(midi_setup),
+            cell("Expanded (Option+Shift+E)", (0.0, 0.0, 1440.0, 860.0), &["do:FitProject", "click:685,380", "do:ExpandClipView", "move:700,850"]).setup(midi_setup),
+        ] },
         Part { name: "Take lanes", about: "The Vocals' three takes under the track, the parts it plays lit.", cells: vec![
             cell("Takes shown", (280.0, 370.0, 1160.0, 300.0), &["click:500,387", "do:ShowTakes", "move:700,820"]),
         ] },
@@ -128,6 +136,55 @@ fn parts() -> Vec<Part> {
     ]
 }
 
+/// Step C (Leo 2026-12-02, "do recs" on the lab outline): the panels, cards and sheets, shot the same way.
+fn panels() -> Vec<Part> {
+    const WIN: (f32, f32, f32, f32) = (0.0, 0.0, 1440.0, 860.0);
+    const DETAIL: (f32, f32, f32, f32) = (0.0, 533.0, 1440.0, 327.0);
+    const SIDE: (f32, f32, f32, f32) = (1140.0, 52.0, 300.0, 808.0);
+    const BROWSER: (f32, f32, f32, f32) = (0.0, 52.0, 280.0, 808.0);
+    vec![
+        Part { name: "Browser panel", about: "The left panel: Project Audio, Projects with their alternatives, Tracks, Plug-ins, a search.", cells: vec![
+            cell("Project Audio", BROWSER, &["move:700,820"]),
+            cell("Projects", BROWSER, &["click:63,127", "move:700,820"]).setup(projects_setup),
+            cell("Tracks", BROWSER, &["click:55,157", "move:700,820"]),
+            cell("Plug-ins", BROWSER, &["click:50,215", "move:700,820"]),
+            cell("Search: bass", BROWSER, &["click:139,80", "type:bass", "move:700,820"]),
+        ] },
+        Part { name: "Clip View", about: "The Detail View on an audio clip: fields, Warp, Clip FX with versions, the clip's own picture.", cells: vec![
+            cell("Bass clip", DETAIL, &["click:27,25", "click:800,240", "move:1100,400"]),
+            cell("Vocals take, warped", DETAIL, &["click:27,25", "click:900,340"]),
+        ] },
+        Part { name: "Plug-in cards and racks", about: "Track View: each insert as a card (CLA-76 bypassed on the Bass), the Vocals' rack open and folded.", cells: vec![
+            cell("Bass: a card bypassed", DETAIL, &["click:27,25", "click:55,240", "move:1100,400"]),
+            cell("Vocals: a rack", DETAIL, &["click:27,25", "click:55,387", "move:1100,400"]).setup(rack_setup),
+            cell("Vocals: a plug-in folded in the rack", DETAIL, &["click:27,25", "click:55,387", "move:1100,400"]).setup(rack_fold_setup),
+        ] },
+        Part { name: "Session View and mixer", about: "Tab: the clip grid with scenes from the sections, and the mixer strips under it (audio, return, Main).", cells: vec![
+            cell("Session View", WIN, &["do:ToggleSessionView", "move:700,820"]).setup(session_setup),
+            cell("Mixer strips", (280.0, 238.0, 1160.0, 622.0), &["do:ToggleSessionView", "move:700,820"]).setup(session_setup),
+            cell("A VCA's strip", (560.0, 60.0, 880.0, 800.0), &["do:ToggleSessionView", "move:700,820"]).setup(mix_setup),
+        ] },
+        Part { name: "Chat, Notes, Versions, Undo History", about: "The right panel's tabs: the Chat with a pin's card, the shared Notes, a version's menu, Undo History.", cells: vec![
+            cell("Chat", SIDE, &["do:ShowComments", "move:700,820"]).setup(comments_setup),
+            cell("Notes", SIDE, &["do:ShowNotes", "move:700,820"]).setup(notes_setup),
+            cell("Version History", SIDE, &["do:ShowVersionHistory", "move:700,820"]).setup(version_setup),
+            cell("Undo History", SIDE, &["click:900,240", "do:Duplicate", "do:NudgeRight", "do:NudgeRight", "do:MuteClip", "do:Undo", "do:Undo", "do:ShowUndoHistory", "move:1300,200"]),
+        ] },
+        Part { name: "Audio and MIDI menus", about: "The info bar's Audio and MIDI menus in one frame: Output, Input; Controllers with an activity dot, Map.", cells: vec![
+            cell("Audio: Output", (1090.0, 466.0, 342.0, 368.0), &[]).live(audio_out),
+            cell("Audio: Input", (1090.0, 494.0, 342.0, 340.0), &[]).live(audio_in),
+            cell("MIDI: Controllers", (1006.0, 664.0, 426.0, 170.0), &[]).live(midi_controllers),
+            cell("MIDI: Map", WIN, &[]).live(midi_map),
+        ] },
+        Part { name: "Sheets", about: "Export, Project Settings, Send Feedback and Alternatives as they open over the window.", cells: vec![
+            cell("Export", WIN, &["click:700,180", "do:Export", "move:700,820"]),
+            cell("Project Settings", (490.0, 66.0, 450.0, 274.0), &["do:ProjectSettings"]),
+            cell("Send Feedback", (480.0, 72.0, 480.0, 444.0), &["do:SendFeedback"]),
+            cell("Alternatives", (508.0, 70.0, 424.0, 200.0), &["do:Alternatives"]).setup(|p| p.edit("anna", |d, _| { let _ = editor_core::alternatives::create(d, "Claude cut"); })),
+        ] },
+    ]
+}
+
 fn slug(s: &str) -> String {
     s.to_lowercase().chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect::<String>().split('-').filter(|p| !p.is_empty()).collect::<Vec<_>>().join("-")
 }
@@ -135,12 +192,13 @@ fn slug(s: &str) -> String {
 /// Every part (or those whose name or slug is in `only`) shot into `dir` as `part-<page>-<state>.png`.
 pub fn lab_parts(dir: &Path, only: Option<&str>) -> Result<Vec<PartPage>> {
     let want = |n: &str| only.is_none_or(|o| { let o = o.to_lowercase(); o == n.to_lowercase() || o == slug(n) });
-    let picked: Vec<Part> = parts().into_iter().filter(|p| want(p.name)).collect();
+    let all = parts().into_iter().map(|p| ("Timeline parts", p)).chain(panels().into_iter().map(|p| ("Panels, cards and sheets", p)));
+    let picked: Vec<(&'static str, Part)> = all.filter(|(_, p)| want(p.name)).collect();
     if picked.is_empty() { return Ok(vec![]); }
     let w = Work::new("lab")?;
     std::fs::create_dir_all(dir)?;
     let mut pages = vec![];
-    for p in picked {
+    for (group, p) in picked {
         let mut cells = vec![];
         for c in p.cells {
             let t0 = Instant::now();
@@ -156,7 +214,7 @@ pub fn lab_parts(dir: &Path, only: Option<&str>) -> Result<Vec<PartPage>> {
             let words = said.into_iter().filter(|(_, v)| !v.is_empty() && v.len() <= 90).map(|(k, v)| format!("{k}: {v}")).take(14).collect();
             cells.push((c.label, file, words));
         }
-        pages.push(PartPage { name: p.name, about: p.about, cells });
+        pages.push(PartPage { group, name: p.name, about: p.about, cells });
     }
     Ok(pages)
 }

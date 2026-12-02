@@ -297,7 +297,9 @@ pub fn waveform_options(lab: &mut Lab, _: &mut Window, _: &mut Context<Lab>) -> 
         ("Z5 + C4", Zoom::Rect, Ink::Rms(0.4, 0.75)), ("Z3 + C7", Zoom::Db, Ink::InverseRms)];
     let mut widths = div().flex().flex_col();
     for (label, zoom, ink) in styles { widths = widths.child(zoom_row(lab, label, zoom, ink)); }
+    let drawing = waveform_drawing(lab);
     div().flex().flex_col()
+        .child(section("How the waveform is drawn: whole project · default zoom · one beat close up (Drums, then Vocal)", drawing))
         .child(section("Zoom: how tall a sound is drawn (same colors as now)", zooms))
         .child(section("Contrast and colors (real height)", inks))
         .child(section("Some together", both))
@@ -387,4 +389,103 @@ fn paint_corner(c: Corner, color: u32, selected: bool, b: gpui::Bounds<gpui::Pix
             while y < y0 + h - 2.0 { window.paint_quad(fill(r(x1 - 2.0, y, 1.0, 2.0), theme::ca(ink, 0.6))); y += 4.0; }
         }
     }
+}
+
+// ---------- How the waveform itself is drawn (Leo 2026-12-02, "different waveform algo of how they shows"): the same
+// sounds through other drawing methods, each at the timeline's three zooms. W1 is today's (2 px columns of the peak).
+
+#[derive(Clone, Copy)]
+enum Algo { Bars, Solid, Envelope, PeakRms, Outline, Rms, CenterLine }
+
+fn paint_algo(s: Sound, color: u32, algo: Algo, span: (f32, f32), b: gpui::Bounds<gpui::Pixels>, window: &mut Window) {
+    use gpui::{Corners, Edges, BorderStyle, fill, quad, transparent_black, point, size};
+    let (x0, y0, w, h) = (f32::from(b.origin.x) + 1.0, f32::from(b.origin.y), f32::from(b.size.width) - 1.0, f32::from(b.size.height));
+    let r = |x: f32, y: f32, w: f32, h: f32| gpui::Bounds::new(point(px(x), px(y)), size(px(w), px(h)));
+    window.paint_quad(quad(r(x0, y0, w, h), Corners::all(px(theme::R2)), theme::c(color), Edges::default(), transparent_black(), BorderStyle::default()));
+    let head = editor_core::edit::NAME_H;
+    let (by, bh) = (y0 + head, h - head);
+    let mid = by + bh * 0.5;
+    let amp = bh * 0.5 - 2.0;
+    let dark = mix_col(color, theme::EDGE.rgb, 0.55);
+    let darker = mix_col(color, theme::EDGE.rgb, 0.8);
+    let step = match algo { Algo::Bars => 2.0, _ => 1.0 };
+    let cols = columns_in(s, w * 2.0 / step, span.0, span.1); // columns_in makes one per 2 px of its width
+    let xs = |k: usize| x0 + k as f32 * step;
+    match algo {
+        Algo::Bars => for (k, (lo, hi, _)) in cols.iter().enumerate() {
+            let (t, bt) = (mid - hi * amp, mid - lo * amp);
+            window.paint_quad(fill(r(xs(k), t, 1.5, (bt - t).max(1.0)), dark));
+        },
+        Algo::Solid => for (k, (lo, hi, _)) in cols.iter().enumerate() {
+            let (t, bt) = (mid - hi * amp, mid - lo * amp);
+            window.paint_quad(fill(r(xs(k), t, 1.0, (bt - t).max(1.0)), dark));
+        },
+        Algo::PeakRms => for (k, (lo, hi, rms)) in cols.iter().enumerate() {
+            let (t, bt) = (mid - hi * amp, mid - lo * amp);
+            window.paint_quad(fill(r(xs(k), t, 1.0, (bt - t).max(1.0)), dark));
+            window.paint_quad(fill(r(xs(k), mid - rms * amp, 1.0, (2.0 * rms * amp).max(1.0)), darker));
+        },
+        Algo::Rms => for (k, (_, _, rms)) in cols.iter().enumerate() {
+            let v = (rms * 1.4).min(1.0);
+            window.paint_quad(fill(r(xs(k), mid - v * amp, 1.0, (2.0 * v * amp).max(1.0)), dark));
+        },
+        Algo::Envelope | Algo::Outline => {
+            // The peaks smoothed over 3 columns, as one closed shape (filled) or its edge (a line).
+            let sm = |k: usize, f: &dyn Fn(&(f32, f32, f32)) -> f32| {
+                let a = k.saturating_sub(1); let z = (k + 1).min(cols.len() - 1);
+                (f(&cols[a]) + f(&cols[k]) + f(&cols[z])) / 3.0
+            };
+            let top: Vec<_> = (0..cols.len()).map(|k| point(px(xs(k)), px(mid - sm(k, &|c| c.1) * amp))).collect();
+            let bot: Vec<_> = (0..cols.len()).rev().map(|k| point(px(xs(k)), px(mid - sm(k, &|c| c.0) * amp))).collect();
+            if matches!(algo, Algo::Envelope) {
+                let mut pb = gpui::PathBuilder::fill();
+                for (i, p) in top.iter().chain(bot.iter()).enumerate() { if i == 0 { pb.move_to(*p) } else { pb.line_to(*p) } }
+                pb.close();
+                if let Ok(p) = pb.build() { window.paint_path(p, dark); }
+            } else {
+                for line in [&top, &bot] {
+                    let mut pb = gpui::PathBuilder::stroke(px(theme::LINE_W));
+                    for (i, p) in line.iter().enumerate() { if i == 0 { pb.move_to(*p) } else { pb.line_to(*p) } }
+                    if let Ok(p) = pb.build() { window.paint_path(p, darker); }
+                }
+            }
+        }
+        Algo::CenterLine => {
+            window.paint_quad(fill(r(x0, mid, w, 1.0), theme::ca(theme::EDGE, 0.35)));
+            for (k, (lo, hi, _)) in cols.iter().enumerate().step_by(2) {
+                let (t, bt) = (mid - hi * amp, mid - lo * amp);
+                window.paint_quad(fill(r(xs(k), t, 1.0, (bt - t).max(1.0)), dark));
+            }
+        }
+    }
+    window.paint_quad(fill(r(x0, y0, w, head), theme::c(color)));
+}
+
+fn algo_row(lab: &mut Lab, label: &str, algo: Algo) -> AnyElement {
+    say(lab, format!("Waveform options · Drawing · {label}"));
+    let track = |k: usize| theme::TRACK[project::KEPT[k % project::KEPT.len()] as usize];
+    let h = theme::H_TRACK - 2.0;
+    let mut r = div().flex().items_center().gap(theme::sp(2.)).border_b_1().border_color(theme::c(theme::FILL_2)).py(theme::sp(0.5))
+        .child(div().w(px(theme::H_TRACK * 2.0)).flex_none().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).child(label.to_string()));
+    for (s, k, name) in [(Sound::Drums, 0usize, "Drums"), (Sound::Vocal, 3, "Vocal")] {
+        let color = track(k);
+        for (w, span) in [(56.0f32, (0.0f32, 1.0f32)), (150.0, (0.0, 1.0)), (190.0, (0.25, 0.375))] {
+            r = r.child(div().relative().w(px(w)).h(px(h)).flex_none()
+                .child(canvas(|_, _, _| (), move |b, _, window, _| paint_algo(s, color, algo, span, b, window)).size_full())
+                .child(div().absolute().top(theme::sp(0.5)).left(theme::sp(1.)).text_size(px(theme::T_XS)).text_color(theme::c(theme::PAGE)).child(name)));
+        }
+    }
+    r.into_any_element()
+}
+
+pub(super) fn waveform_drawing(lab: &mut Lab) -> AnyElement {
+    div().flex().flex_col()
+        .child(algo_row(lab, "W1 · now: 2 px bars of the peak, gaps between", Algo::Bars))
+        .child(algo_row(lab, "W2 · solid: 1 px columns, no gaps", Algo::Solid))
+        .child(algo_row(lab, "W3 · filled outline: the peaks as one smooth shape", Algo::Envelope))
+        .child(algo_row(lab, "W4 · peak and RMS (Logic)", Algo::PeakRms))
+        .child(algo_row(lab, "W5 · the outline only, a line", Algo::Outline))
+        .child(algo_row(lab, "W6 · RMS only: the body of the sound, no spikes", Algo::Rms))
+        .child(algo_row(lab, "W7 · thin columns on a center line (Pro Tools)", Algo::CenterLine))
+        .into_any_element()
 }

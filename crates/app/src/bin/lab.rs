@@ -148,10 +148,12 @@ ul{{color:{fg2};font-size:13px;columns:2 260px}}.cells{{display:flex;flex-wrap:w
         for w in said { s += &format!("<li>{}</li>", esc(w)); }
         s += "</ul></details>";
     }
-    if !parts.is_empty() {
-        s += "<h2>Timeline parts</h2><p>Shot from the real editor with no screen (Night Drive, as the guide's pictures), cut to the part. Each state's words are what the window says.</p>";
-    }
+    let mut group = "";
     for p in parts {
+        if p.group != group {
+            group = p.group;
+            s += &format!(r#"<h2 id="{}">{}</h2><p>Shot from the real editor with no screen (Night Drive, as the guide's pictures), cut to the part. Each state's words are what the window says.</p>"#, slug(group), esc(group));
+        }
         s += &format!(r#"<h2 id="part-{}">{}</h2><p>{}</p>"#, slug(p.name), esc(p.name), esc(p.about));
         // Each state at its own size (the pictures are 2x), side by side as they fit (Leo 2026-12-02, "these screens to
         // big fit it pls on page").
