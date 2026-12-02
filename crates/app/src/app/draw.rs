@@ -5,7 +5,7 @@ use gpui::{
     App, Bounds, ContentMask, Corners, Edges, Font, Hsla, Pixels, TextAlign, TextRun, Window, fill,
     point, px, quad, size, transparent_black, BorderStyle,
 };
-use crate::kit::theme::{self, T_SM, T_XS};
+use crate::kit::theme::{self, T_MICRO, T_SM, T_XS};
 use crate::{lanes, samples};
 use crate::edit::{name_head, NAME_H, NAME_LINE};
 use std::sync::Mutex;
@@ -985,7 +985,7 @@ fn paint_clip(
     // timeline"; no "…"), at most as many as leave half the clip for the notes. The hit test reads the same height.
     let names = if cw > 28.0 && vx1 > vx0 {
         let most = if midi { (((ch * 0.5 - NAME_H) / NAME_LINE).floor() as usize + 1).max(1) } else { 1 };
-        wrap_lines(window, &clip_label(c), T_XS, (vx1 - vx0 - 8.0).max(1.0), most)
+        wrap_lines(window, &clip_label(c), T_MICRO, (vx1 - vx0 - 8.0).max(1.0), most)
     } else { vec![] };
     let head = name_head(names.len());
     {
@@ -1015,8 +1015,9 @@ fn paint_clip(
     window.with_content_mask(Some(ContentMask { bounds: clip }), |window| {
         // One label color on every track color (Leo 2026-12-01: the colors that needed white text are retired).
         let ink = if dim && !folded { theme::FG } else { theme::PAGE };
+        // Clip names small and quiet (Leo 2026-12-02, N3e on the lab: 10 px at 45 %), so the waveform leads.
         for (k, line) in names.iter().enumerate() {
-            text(window, cx, line, vx0 + 4.0, y0 + 1.0 + k as f32 * NAME_LINE, T_XS, hex(ink));
+            text(window, cx, line, vx0 + 4.0, y0 + 2.0 + k as f32 * NAME_LINE, T_MICRO, Hsla { a: 0.45, ..hex(ink) });
         }
         // "2 of 4" at the name bar's right end while other sounds are offered for the clip (sound options).
         if let Some(tag) = data.tags.get(&c.id).filter(|_| !names.is_empty()) {
