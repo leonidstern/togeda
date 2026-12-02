@@ -172,5 +172,3 @@ export class TempoMap {
   sigStarts(): { bar: number; tick: number; n: number; d: number }[] { return this.sigSegs.map(({ bar, tick, n, d }) => ({ bar, tick, n, d })); }
 }
 
-/** One tempo for the whole song, as projects without a map have. */
-export const steadyMap = (bpm: number, rate: number, sig: readonly [number, number] = [4, 4]) => new TempoMap(bpm, [], rate, sig);

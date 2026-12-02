@@ -115,16 +115,5 @@ export function dayFrames(r: Rate): number {
   if (r.df && dropable(r.fps)) return (n * 600 - (n / 30) * 2 * 9) * 144;
   return n * 86400;
 }
-/**
- * The song time of a timecode (frame count), or null before the start of the song. `length` is how many frames
- * the picture (or the song) runs from its first frame: when that crosses midnight, the labels after it count on
- * from 00:00:00:00, so a small count after a start near 24:00:00:00 is a later frame, not an earlier one.
- */
-export function timeOfTc(p: Picture, frames: number, length = 0): number | null {
-  const day = dayFrames(p.rate);
-  if (frames < p.tc && length > 0 && p.tc + length > day) frames += day;
-  const t = timeOfFrame(p, frames - p.tc);
-  return t >= 0 ? t : null;
-}
 /** Where the video file should be when the song is at `t`, in its own seconds (offset applied). */
 export const videoTime = (p: Picture, t: number) => t - p.at - p.offset / p.rate.fps;
