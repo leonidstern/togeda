@@ -3769,6 +3769,8 @@ bool Bridge::pictureRead(const SessionPtr& sp, const json& msg, const json& req,
                     Offer o{randomHex(12), "temp", u8(file.filename()), file};
                     offers_[o.token] = o;
                     f["name"] = o.name, f["token"] = o.token;
+                    // The native app runs in this process and uploads Share Copy from the file itself.
+                    if (what == "copy") f["path"] = u8(file);
                 }
             }
             if (what == "sound" || done.contains("error")) fs::remove_all(dir, ec);  // prints stay until read (exportDiscard)

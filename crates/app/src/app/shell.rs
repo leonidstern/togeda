@@ -893,6 +893,8 @@ impl Render for Shell {
             .on_action(cx.listener(|this, _: &commands::CompareCuts, _, cx| this.timeline.update(cx, |t, cx| t.compare_cuts(None, cx))))
             .on_action(cx.listener(|this, _: &commands::PlayableCopy, window, cx| this.open_playable_copy(window, cx)))
             .on_action(cx.listener(|this, _: &commands::VideoFromLink, window, cx| this.ask_video_link(window, cx)))
+            .on_action(cx.listener(|this, _: &commands::SharePicture, window, cx| this.ask_share_picture(window, cx)))
+            .on_action(cx.listener(|this, _: &commands::StopSharingPicture, window, cx| this.ask_stop_sharing_picture(window, cx)))
             .on_action(cx.listener(|this, _: &commands::SpotVideo, window, cx| this.ask_spot_video(window, cx)))
             .on_action(cx.listener(|this, _: &commands::PictureOffset, window, cx| this.ask_picture_offset(window, cx)))
             .on_action(cx.listener(|this, _: &commands::PictureTimecode, window, cx| this.ask_picture_timecode(window, cx)))

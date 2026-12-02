@@ -214,6 +214,8 @@ pub struct Made {
     pub key: String,
     pub hash: Option<String>,
     pub peaks: Option<Vec<u8>>,
+    /// The file on this Mac, when the app says (Share Copy's copy, which the native app uploads itself).
+    pub path: Option<String>,
 }
 
 /// How an export ended: the folder it wrote into, its files, and Main's loudness when measured.
@@ -255,6 +257,7 @@ pub fn read_done(v: &Value) -> Result<Done, String> {
         key: f.get("key").and_then(Value::as_str).unwrap_or("").into(),
         hash: f.get("hash").and_then(Value::as_str).map(Into::into),
         peaks: f.get("peaks").and_then(Value::as_str).and_then(|b| { use base64::Engine as _; base64::engine::general_purpose::STANDARD.decode(b).ok() }),
+        path: f.get("path").and_then(Value::as_str).map(Into::into),
     }).collect()).unwrap_or_default();
     let l = v.get("loudness");
     Ok(Done {

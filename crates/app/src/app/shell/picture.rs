@@ -73,6 +73,30 @@ impl Shell {
             this.answered(r, sheet, window, cx);
         }));
     }
+    /// Share Picture Copy… (web Picture.tsx ShareSheet): what is about to be made and uploaded, then Share Copy.
+    pub(super) fn ask_share_picture(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(f) = self.timeline.read(cx).facts(cx) else { return self.say(cx, "This project has no picture: Import Video… adds one") };
+        if f.song.picture.copy.is_some() { return self.say(cx, "The picture is shared already: Stop Sharing the Picture… is in File › Picture"); }
+        let (name, dur, h) = (f.video["name"].as_str().unwrap_or("The video").to_string(), f.video["dur"].as_f64().unwrap_or(0.0), f.video["h"].as_f64().unwrap_or(720.0));
+        let ask = Ask {
+            title: "Share the Picture with Collaborators?".into(),
+            message: format!("{name}, {}. {}", editor_core::panels::timecode::rate_label(f.rate), editor_core::picture_edit::share_copy_text(dur, h)),
+            ok: "Share Copy".into(), cancel: "Not Now".into(), ..Default::default()
+        };
+        self.pic_ask(ask, window, cx, Box::new(|this, _, _, window, cx| {
+            this.timeline.update(cx, |t, cx| t.share_picture_copy(cx));
+            this.close_sheet(window, cx);
+        }));
+    }
+    pub(super) fn ask_stop_sharing_picture(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let shared = self.timeline.read(cx).facts(cx).is_some_and(|f| f.song.picture.copy.is_some());
+        if !shared { return self.say(cx, "The picture isn't shared: Share Picture Copy… shares it"); }
+        let ask = Ask { title: "Stop sharing the picture?".into(), message: "Collaborators who don't have the video file stop seeing the picture. Their audio plays as normal. You can share it again later.".into(), ok: "Stop Sharing".into(), danger: true, ..Default::default() };
+        self.pic_ask(ask, window, cx, Box::new(|this, _, _, window, cx| {
+            this.timeline.update(cx, |t, cx| t.stop_sharing_picture(cx));
+            this.close_sheet(window, cx);
+        }));
+    }
     pub(super) fn ask_spot_video(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.has_picture(cx) { return; }
         let Some(now) = self.timeline.read(cx).spot_default(cx) else { return };

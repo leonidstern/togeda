@@ -146,6 +146,8 @@ pub(super) struct Timeline {
     pub(super) picture_on: bool,
     /// Pictures from a link this session already downloaded (or tried to), so a failed one isn't asked again and again.
     pub(super) fetched_links: std::collections::HashSet<String>,
+    /// Share Picture Copy… is making or uploading the copy.
+    pub(super) sharing_picture: bool,
     /// View › Keep Picture on Top: the picture in a window of its own that floats above the others (else docked).
     pub(super) picture_top: Option<gpui::AnyWindowHandle>,
     /// The picture file it plays (the 2-pop check opens its own reader on it) and its event subscription.

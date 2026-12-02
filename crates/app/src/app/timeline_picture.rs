@@ -340,6 +340,84 @@ impl Timeline {
         true
     }
 
+    /// Share Picture Copy…, after the sheet said yes (web video.ts shareCopy): the app makes a copy at most 720 lines
+    /// high from the picture in the project's Picture folder, Togeda uploads it, and once the server has checked it the
+    /// project names it, so everyone in the project sees the picture without the file. The original stays here.
+    pub(in crate::app) fn share_picture_copy(&mut self, cx: &mut Context<Self>) {
+        let Some(f) = self.needs_picture(cx) else { return };
+        if self.sharing_picture { return self.status("The picture's copy is on its way already"); }
+        if f.video.get("code").is_some() { return self.status("This picture is part of the project, so everyone sees it already"); }
+        let Some(doc) = self.doc.clone() else { return };
+        let (folder, project, user) = { let d = doc.read(cx); (d.folder(), editor_core::quick::online_id(d.edit.project_id()), d.user.clone()) };
+        let Some(project) = project else { return self.status("Share Picture Copy needs the project online: choose Put Online and Share in Share first") };
+        let Some(live) = self.live().filter(|l| l.can("pictureRead") && l.can_share_video()) else { return self.status("This version of Togeda can't make the picture's copy") };
+        let name = f.video["name"].as_str().unwrap_or("").to_string();
+        let Some(path) = pm::find_picture(&folder, Some(&name)).filter(|p| p.file_name().and_then(|n| n.to_str()) == Some(name.as_str())) else {
+            return self.status(format!("{name} isn't in this project's Picture folder on this Mac, so it can't be shared from here"));
+        };
+        let (vw, vh) = (f.video["w"].as_f64().unwrap_or(0.0), f.video["h"].as_f64().unwrap_or(0.0));
+        if vw <= 0.0 || vh <= 0.0 { return self.status("Togeda doesn't know the picture's size yet: add it again with Add New Cut…"); }
+        let o = pe::copy_size(vw, vh);
+        let body = serde_json::json!({ "project": project, "read": "copy", "w": o.0, "h": o.1, "bitrate": o.2, "fps": f.rate.fps });
+        let id = f.video["id"].as_str().unwrap_or("").to_string();
+        let file_name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        self.sharing_picture = true;
+        self.status("Making the picture's copy…");
+        let prog = Arc::new(AtomicU64::new(0f64.to_bits()));
+        let step = Arc::new(std::sync::Mutex::new("Making the picture's copy…".to_string()));
+        let done = Arc::new(AtomicBool::new(false));
+        // The step in the status line while it runs.
+        cx.spawn({
+            let (prog, step, done) = (prog.clone(), step.clone(), done.clone());
+            async move |this, cx| while !done.load(Ordering::Relaxed) {
+                cx.background_executor().timer(std::time::Duration::from_millis(500)).await;
+                let p = f64::from_bits(prog.load(Ordering::Relaxed));
+                let line = step.lock().unwrap().clone();
+                let line = if line.starts_with("Making") { format!("{line} {}%", (p * 100.0).round()) } else { line };
+                if this.update(cx, |t, _| t.status(line)).is_err() { return; }
+            }
+        }).detach();
+        cx.spawn(async move |this, cx| {
+            let r: Result<(String, u64, i64, i64), String> = async {
+                let token = live.clone().song_picture(&file_name).await?.ok_or("the picture isn't in the project's Picture folder")?;
+                let mut body = body;
+                body["picture"] = token.into();
+                let p2 = prog.clone();
+                let made = live.clone().picture_read(body, move |p| p2.store(p.to_bits(), Ordering::Relaxed), Arc::new(AtomicBool::new(false))).await?;
+                let file = made.files.into_iter().next().ok_or("the app made no copy")?;
+                let (hash, path) = (file.hash.clone().ok_or("the copy has no hash")?, file.path.clone().ok_or("this version of Togeda doesn't say where the copy is")?);
+                *step.lock().unwrap() = "Uploading the picture's copy…".into();
+                let (st, client, site, proj, h2) = (step.clone(), live.client.clone(), editor_core::share::Site::from_env(), project.clone(), hash.clone());
+                let up = live.handle.spawn(async move { upload_copy(&client, &site, &proj, &h2, std::path::Path::new(&path), &st).await });
+                let size = up.await.map_err(|e| format!("the upload stopped: {e}"))?;
+                live.discard(vec![file.token.clone()]);
+                Ok((hash, size?, o.0, o.1))
+            }.await;
+            done.store(true, Ordering::Relaxed);
+            let _ = this.update(cx, |t, cx| {
+                t.sharing_picture = false;
+                match r {
+                    Ok((hash, size, w, h)) => {
+                        // A switch of cuts meanwhile: the copy was of the cut before, so it isn't named.
+                        if t.facts(cx).is_none_or(|f| f.video["id"].as_str() != Some(id.as_str())) { return t.status("The picture changed while its copy was made: choose Share Picture Copy… again"); }
+                        let c = serde_json::json!({ "id": id, "hash": hash, "size": size, "w": w, "h": h, "by": user });
+                        t.write("Share Picture Copy", cx, |e| e.set_video_copy(Some(&c)));
+                        t.status(format!("The picture is shared: everyone in the project sees a {h}p copy. {name} stays on this computer."));
+                    }
+                    Err(e) => t.status(format!("Couldn't share the picture: {e}. Choose Share Picture Copy… to try again.")),
+                }
+                cx.notify();
+            });
+        }).detach();
+    }
+    /// Stop Sharing the Picture…, after the sheet said yes: collaborators without the file stop seeing the picture.
+    pub(in crate::app) fn stop_sharing_picture(&mut self, cx: &mut Context<Self>) {
+        if self.needs_picture(cx).is_none() { return; }
+        self.write("Stop Sharing the Picture", cx, |e| e.set_video_copy(None));
+        self.status("The picture isn't shared any more; your own copy plays as before");
+        cx.notify();
+    }
+
     /// Make Playable Copy…: an H.264 copy of a video this Mac can read but the picture can't use as it is.
     pub(in crate::app) fn make_playable(&mut self, src: PathBuf, cx: &mut Context<Self>) {
         let Some(doc) = self.doc.clone() else { return };
@@ -594,4 +672,34 @@ fn free_name(dir: &std::path::Path, name: &str) -> String {
         out = if ext.is_empty() { format!("{stem} {n}") } else { format!("{stem} {n}.{ext}") };
     }
     out
+}
+
+/// Uploads Share Copy's file as a video blob of `project` and waits until the server has checked it; its size.
+async fn upload_copy(client: &applink::Client, site: &editor_core::share::Site, project: &str, hash: &str, path: &std::path::Path, step: &std::sync::Mutex<String>) -> Result<u64, String> {
+    use sync::api::{ClaimAnswer, FileClaim};
+    let net = editor_core::share::Net::of(site, editor_core::share::credentials(client, site));
+    let size = std::fs::metadata(path).map_err(|e| e.to_string())?.len();
+    let claim = FileClaim { name: Some("picture.mp4".into()), kind: Some("video".into()), ..FileClaim::audio(hash.to_string(), size as i64) };
+    let answers = net.api.blobs_check(project, &[claim]).await.map_err(|e| e.to_string())?;
+    match answers.get(hash) {
+        Some(ClaimAnswer::Have) => {}
+        Some(ClaimAnswer::Upload { upload, token, multipart, part_size, .. }) => {
+            net.edge.upload(upload, token, *multipart, *part_size, path, size).await.map_err(|e| e.to_string())?;
+            net.api.blobs_complete(hash, upload, Some(token)).await.map_err(|e| e.to_string())?;
+        }
+        Some(ClaimAnswer::Refused { reason }) => return Err(format!("Togeda didn't take it: {reason}")),
+        None => return Err("Togeda didn't answer for it".into()),
+    }
+    *step.lock().unwrap() = "Checking the picture's copy…".into();
+    let hashes = [hash.to_string()];
+    for _ in 0..600 {
+        let s = net.api.blob_status(project, &hashes).await.map_err(|e| e.to_string())?;
+        match s.get(hash).map(|b| b.state.as_str()) {
+            Some("ready") => return Ok(size),
+            Some("invalid" | "failed") => return Err(s[hash].error.clone().unwrap_or_else(|| "the server couldn't read the copy".into())),
+            _ => {}
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    }
+    Err("the server took too long to check the copy".into())
 }

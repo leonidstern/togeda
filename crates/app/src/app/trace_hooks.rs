@@ -36,7 +36,7 @@ macro_rules! every_action {
     DeleteFades, ClipGainUp, ClipGainDown, ShowTakes, ShowOverview, ShowTempoTrack, ShowPlanRow, CopyToMain,
     LoopPlayback, SetLoopStart, SetLoopEnd, NextCut, PreviousCut, NextComment, PreviousComment, AddComment, ExportCommentsCsv, ExportCommentsMidi, Export, Share,
     AddVideo, NewCut, CompareCuts, SpotVideo, PictureOffset, PictureTimecode, LockPicture, AddPops, CheckPops, CutSections, GuideAudio,
-    PlayableCopy, VideoFromLink, DeletePicture, ShowPictureWindow, PictureFullScreen, PictureOverlay, PictureOnTop, PictureQuarter, PictureHalf, PictureActual,
+    PlayableCopy, VideoFromLink, SharePicture, StopSharingPicture, DeletePicture, ShowPictureWindow, PictureFullScreen, PictureOverlay, PictureOnTop, PictureQuarter, PictureHalf, PictureActual,
     PictureDouble,
     ProjectSettings, SaveVersion, ImportTracks, ImportAudio, SaveAsNewProject, ShowInFinder, CloseWindow,
     Alternatives, NewAlternative, UseAsMain, BringTracksToMain, LockToThisMac, UnlockFromThisMac,

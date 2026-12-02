@@ -34,6 +34,22 @@ pub fn is_video_name(name: &str) -> bool {
     [".mp4", ".mov", ".m4v", ".mxf", ".mkv", ".webm"].iter().any(|e| n.ends_with(e))
 }
 
+/// Share Copy's size and bitrate for a picture `w` x `h` (web video.ts shareCopy): at most 720 lines, even sizes,
+/// 1.2 Mbps at 720p and in proportion below it, never under 300 kbps.
+pub fn copy_size(w: f64, h: f64) -> (i64, i64, i64) {
+    let ch = (h.min(720.0) as i64) & !1;
+    let cw = ((w * ch as f64 / h.max(1.0)) / 2.0).round() as i64 * 2;
+    (cw, ch, (300_000f64).max((1_200_000.0 * cw as f64 * ch as f64 / (1280.0 * 720.0)).round()) as i64)
+}
+/// What Share Picture Copy… says before it starts (web Picture.tsx ShareSheet): how big the copy is about to be.
+pub fn share_copy_text(dur: f64, h: f64) -> String {
+    let lines = h.min(720.0);
+    let mb = (dur * 1.2e6 * (lines * lines * 16.0 / 9.0 / (1280.0 * 720.0)).max(0.25)) / 8.0 / 1e6;
+    let size = if mb >= 1000.0 { format!("{:.1} GB", mb / 1000.0) } else { format!("{} MB", mb.max(1.0).round()) };
+    let length = if dur < 90.0 { format!("{}-second", dur.round().max(1.0)) } else { format!("{}-minute", (dur / 60.0).round()) };
+    format!("Togeda makes a {lines}p copy, about {size} for this {length} video, and uploads it. Everyone in this project then sees the picture without finding the file. Your original stays on this computer. You can stop sharing it later in File › Picture.")
+}
+
 /// Video from Link… (web pictureEdit.ts addFromLink): the address to download and the file's name in Picture, or why
 /// not. Only https; players (YouTube, Vimeo) don't hand out the file; Dropbox's share pages do with dl=1. The native
 /// app plays what this Mac plays, so the name must end in .mp4, .m4v or .mov.
@@ -299,6 +315,12 @@ mod tests {
         assert_eq!(dock_height(1080, 2.0, 800.0), 800.0);
     }
 
+    #[test]
+    fn copy_sizes() {
+        assert_eq!(copy_size(1920.0, 1080.0), (1280, 720, 1_200_000));
+        assert_eq!(copy_size(640.0, 360.0), (640, 360, 300_000));
+        assert!(share_copy_text(60.0, 1080.0).contains("720p copy, about 9 MB for this 60-second video"));
+    }
     #[test]
     fn links_to_video_files() {
         assert_eq!(link_video(" https://example.com/cuts/Ep%203%20v12.mov ").unwrap(), ("https://example.com/cuts/Ep%203%20v12.mov".into(), "Ep 3 v12.mov".into()));

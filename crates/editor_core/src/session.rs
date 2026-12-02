@@ -812,14 +812,20 @@ impl Live {
     /// hears 0..1. `cancel` set to true stops it ("cancelled").
     pub async fn export(self: Arc<Self>, body: serde_json::Value, progress: impl Fn(f64) + Send + 'static,
         cancel: Arc<std::sync::atomic::AtomicBool>) -> std::result::Result<crate::export::Done, String> {
-        self.run_job(body, false, progress, cancel).await
+        self.run_job(body, applink::msg::ClientMsg::ExportRun, progress, cancel).await
     }
     /// Render with Plug-in made by the app (`processRun`): answered like an export, the file in Audio Files.
     pub async fn process(self: Arc<Self>, body: serde_json::Value, progress: impl Fn(f64) + Send + 'static,
         cancel: Arc<std::sync::atomic::AtomicBool>) -> std::result::Result<crate::export::Done, String> {
-        self.run_job(body, true, progress, cancel).await
+        self.run_job(body, applink::msg::ClientMsg::ProcessRun, progress, cancel).await
     }
-    async fn run_job(self: Arc<Self>, body: serde_json::Value, process: bool, progress: impl Fn(f64) + Send + 'static,
+    /// The picture read in the app (`pictureRead`, Bridge.cpp): Share Copy's 720p copy is `read: "copy"`, answered
+    /// like an export with the file's path.
+    pub async fn picture_read(self: Arc<Self>, body: serde_json::Value, progress: impl Fn(f64) + Send + 'static,
+        cancel: Arc<std::sync::atomic::AtomicBool>) -> std::result::Result<crate::export::Done, String> {
+        self.run_job(body, applink::msg::ClientMsg::PictureRead, progress, cancel).await
+    }
+    async fn run_job(self: Arc<Self>, body: serde_json::Value, make: fn(serde_json::Map<String, serde_json::Value>) -> applink::msg::ClientMsg, progress: impl Fn(f64) + Send + 'static,
         cancel: Arc<std::sync::atomic::AtomicBool>) -> std::result::Result<crate::export::Done, String> {
         let me = self.clone();
         self.handle.clone().spawn(async move {
@@ -827,7 +833,7 @@ impl Live {
             let serde_json::Value::Object(map) = body else { return Err("bad export".to_string()) };
             // Listen first: a short export can end before the answer to the request is read.
             let mut rx = me.client.events();
-            let first = me.client.request(move |req| { let mut m = map; m.insert("req".into(), req.into()); if process { ClientMsg::ProcessRun(m) } else { ClientMsg::ExportRun(m) } }).await
+            let first = me.client.request(move |req| { let mut m = map; m.insert("req".into(), req.into()); make(m) }).await
                 .map_err(|e| format!("Togeda couldn't export: {e}."))?;
             let raw = match first { ServerMsg::Unknown(v) => v, other => return Err(format!("Togeda sent something else: {other:?}")) };
             if raw.get("t").and_then(|t| t.as_str()) == Some("exportDone") { return crate::export::read_done(&raw); }
