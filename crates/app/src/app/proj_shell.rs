@@ -119,6 +119,7 @@ pub(super) fn make_project(p: ProjectIn, window: &mut Window, cx: &mut App) -> E
             sec_drag: None,
             naming: None,
             head_naming: None,
+            box_typing: None,
             file_drop: None,
             pills: Default::default(),
             overview_on: crate::prefs::get_bool("overview").unwrap_or(true),

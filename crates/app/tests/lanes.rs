@@ -81,7 +81,7 @@ const HEADER_W: f32 = 260.0;
 const RULER_H: f32 = 56.0;
 fn with_env<R>(d: &EditDoc, f: impl FnOnce(&LaneEnv) -> R) -> R {
     let (tl, song) = (d.timeline(), d.song());
-    f(&LaneEnv { tl: &tl, song: &song, geo: Geo::new(0.0, 0.0, 10.0, std::sync::Arc::new(gpui_timeline::rows::Rows::uniform(8, 64.0))), header_w: HEADER_W, ruler_h: RULER_H, origin: (0.0, 0.0), main: Some((8.0 * 64.0, 64.0)) })
+    f(&LaneEnv { tl: &tl, song: &song, geo: Geo::new(0.0, 0.0, 10.0, std::sync::Arc::new(gpui_timeline::rows::Rows::uniform(8, 64.0))), header_w: HEADER_W, ruler_h: RULER_H, origin: (0.0, 0.0), main: Some((8.0 * 64.0, 64.0)), name_dy: Default::default() })
 }
 /// Canvas coordinates of beat `b` at `frac` (0..1) of the lane in track row `ti`.
 fn at(b: f64, ti: usize, frac: f64) -> (f32, f32) {
@@ -105,7 +105,7 @@ fn the_pointer_adds_moves_and_deletes_points_like_the_page() {
     let tmp = tempfile::tempdir().unwrap();
     let (mut d, _f) = open(tmp.path(), "Pointer");
     let (pad, chords) = (track(&d, "Pad"), track(&d, "Chords"));
-    let mut l = Lanes::default();
+    let mut l = Lanes { show: true, ..Lanes::default() };
 
     // Free lane space on the Pad (it has no clip before beat 8): a click adds a point on the grid, at the height pressed.
     let p = at(2.9, 1, 0.5);
@@ -216,7 +216,7 @@ fn main_has_lanes_like_a_track_and_plays_its_volume() {
     let main = ops::main_node(&d.song()).expect("a project has a Main").to_string();
     assert_eq!(ops::options(&d.song(), &main)[0].0, "vol");
     assert!(!ops::options(&d.song(), &main).iter().any(|o| o.0 == "pan"), "Main has no pan");
-    let mut l = Lanes::default();
+    let mut l = Lanes { show: true, ..Lanes::default() };
 
     // A click on Main's lane adds a volume point (the line over its row, as on a track).
     let p = main_at(2.9, 8.0 * 64.0, 64.0, 0.5);

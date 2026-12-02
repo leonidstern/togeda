@@ -13,6 +13,9 @@ use project::edit::Editor;
 /// A track's name being typed in place, over its header.
 pub struct HeadNaming { pub track: String, pub x: f32, pub field: Entity<TextField> }
 
+/// A volume or pan box being typed in place (web ScrubField): Return keeps a value it understands, Esc leaves it.
+pub struct BoxTyping { pub track: String, pub pan: bool, pub field: Entity<TextField> }
+
 /// A menu item's action; the menu closes after it.
 fn act(me: &WeakEntity<Timeline>, f: impl Fn(&mut Timeline, &mut Context<Timeline>) + 'static) -> impl Fn(&mut Window, &mut App) + 'static {
     let me = me.clone();
@@ -31,8 +34,21 @@ impl Timeline {
     /// What the header of track `id` shows besides its name.
     pub(super) fn head_of(&self, id: &str, cx: &App) -> Head {
         let Some(doc) = &self.doc else { return Head::default() };
-        let Some(t) = doc.read(cx).song.tracks.iter().find(|t| t.id == id) else { return Head::default() };
+        let song = &doc.read(cx).song;
+        let Some(t) = song.tracks.iter().find(|t| t.id == id) else { return Head::default() };
+        // The groups it sits in, outermost first.
+        let mut groups = vec![];
+        let mut up = t.parent.clone();
+        while let Some(p) = up {
+            let Some(g) = song.tracks.iter().find(|x| x.id == p) else { break };
+            groups.insert(0, g.color as u32);
+            up = g.parent.clone();
+            if groups.len() > 16 { break; }
+        }
+        let members = if t.vca { Some((true, song.tracks.iter().filter(|x| x.vca_of.as_deref() == Some(id)).count())) }
+            else if t.group { Some((false, song.tracks.iter().filter(|x| x.parent.as_deref() == Some(id)).count())) } else { None };
         Head {
+            midi: t.midi, takes: t.lanes.len(), members, vca: t.vca, groups, safe: t.safe,
             time: t.timebase == "time",
             off: t.off,
             protect: t.protect.as_ref().and_then(|p| p["name"].as_str()).map(str::to_string),
@@ -43,8 +59,17 @@ impl Timeline {
             solo: self.mix.read(cx).solo.contains(id),
         }
     }
-    /// Where a header's chips start, as last painted (none before the first paint).
-    pub(super) fn chips_x(&self, id: &str) -> f32 { self.data.chips_x.lock().unwrap().get(id).copied().unwrap_or(HEADER_W) }
+    /// What a header hit at (x, dy) is, from what its paint last laid out (name and chips).
+    pub(super) fn head_hit(&self, head: &Head, id: &str, x: f32, dy: f32, h: f32) -> Option<Hit> {
+        let p = self.data.painted.lock().unwrap();
+        let (name, chips) = p.get(id).map_or(((header::BODY_X, 0.0, header::NAME_DY.1), vec![]), |p| (p.name, p.chips.clone()));
+        header::hit(head, x, dy, h, name, &chips)
+    }
+    /// How far each header's name pushed its automation picker down (a two-line name, chips on their own line).
+    /// With a group member's indent, which moves it right.
+    pub(super) fn name_dys(&self) -> std::collections::HashMap<String, (f32, f32)> {
+        self.data.painted.lock().unwrap().iter().map(|(k, p)| (k.clone(), (p.indent, (p.name.2 - header::NAME_DY.1).max(0.0)))).collect()
+    }
     /// A write whose protected-track refusal is said in the info bar, as the web's toast.
     pub(super) fn write_say(&mut self, name: &str, cx: &mut Context<Self>, f: impl FnOnce(&mut Editor)) {
         if let Some(Some(r)) = self.write(name, cx, |e| { f(e); e.refused.take() }) { self.status(header::refused_said(&r.track, &r.by)); }
@@ -54,9 +79,12 @@ impl Timeline {
     pub(super) fn head_press(&mut self, x: f32, y: f32, dbl: bool, alt: bool, cmd: bool, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let Some(row) = self.track_row(y) else { return false };
         let t = &self.data.project.tracks[row];
-        let (id, folded) = (t.id.clone(), !t.lanes.is_empty());
+        let id = t.id.clone();
         let top = self.row_top(row);
-        match header::hit(&self.head_of(&id, cx), x, y - top, if folded { 22.0 } else { 12.0 }, self.chips_x(&id)) {
+        let h = self.data.rows.track_h_of(row);
+        match self.head_hit(&self.head_of(&id, cx), &id, x, y - top, h) {
+            Some(Hit::Vol) => { self.box_down(&id, false, y, dbl, alt, cx); true }
+            Some(Hit::Pan) => { self.box_down(&id, true, y, dbl, alt, cx); true }
             Some(Hit::Arm) => { self.arm_track(&id, cx); true }
             Some(Hit::Mute) => { self.mute_track(&id, alt, cx); true }
             Some(Hit::Solo) => { self.solo_track(&id, alt, cmd, cx); true }
@@ -101,7 +129,7 @@ impl Timeline {
 
     /// Rename Track…: the name in a field over the header. Return keeps it, Esc leaves it.
     pub(super) fn rename_track(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(row) = self.data.project.tracks.iter().position(|t| t.id == id) else { return };
+        if !self.data.project.tracks.iter().any(|t| t.id == id) { return; }
         let name = self.track_name(id, cx);
         let f = cx.new(|cx| { let mut f = TextField::new("Track name", cx); f.set_text(name, cx); f.select_whole(cx); f });
         let key = id.to_string();
@@ -120,7 +148,7 @@ impl Timeline {
             }
             cx.notify();
         }));
-        let x = if self.data.project.tracks[row].lanes.is_empty() { 8.0 } else { 18.0 };
+        let x = self.data.painted.lock().unwrap().get(id).map_or(header::BODY_X, |p| p.name.0) - 4.0;
         let h = gpui::Focusable::focus_handle(f.read(cx), cx);
         window.focus(&h, cx);
         self.head_naming = Some(HeadNaming { track: id.to_string(), x, field: f });
@@ -208,5 +236,48 @@ impl Timeline {
             after.push(MenuItem::new("Protect Track", act(me, move |tl, cx| tl.protect_tracks(&i5, cx))).checked(t.protect.is_some()));
         }
         (before, after)
+    }
+
+    /// A click on a volume or pan box: its value in a field over it, selected, to type a new one ("-6", "L25", "C").
+    pub(super) fn type_box(&mut self, id: &str, pan: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(doc) = self.doc.clone() else { return };
+        let song = doc.read(cx).song.clone();
+        let m = self.mix.read(cx);
+        let now = if pan { mixer::values::fmt_pan(m.pan(&song, id)) } else { mixer::values::fmt_vol(m.volume(&song, id)) };
+        let f = cx.new(|cx| { let mut f = TextField::new(if pan { "Pan" } else { "Volume" }, cx); f.set_text(now, cx); f.select_whole(cx); f });
+        let key = id.to_string();
+        self._subs.push(cx.subscribe(&f, move |this: &mut Self, _, ev: &FieldEvent, cx| {
+            match ev {
+                FieldEvent::Submit(s) => {
+                    if let Some(doc) = this.doc.clone() {
+                        if pan {
+                            if let Some(v) = mixer::values::parse_pan(s) { mixer::write_pan(&doc, &key, v, cx) }
+                        } else if let Some(v) = mixer::values::parse_vol(s) { mixer::write_volume(&doc, &key, v, cx) }
+                    }
+                    this.box_typing = None;
+                }
+                FieldEvent::Cancel => this.box_typing = None,
+                FieldEvent::Changed(_) => return,
+            }
+            cx.notify();
+        }));
+        let h = gpui::Focusable::focus_handle(f.read(cx), cx);
+        window.focus(&h, cx);
+        self.box_typing = Some(BoxTyping { track: id.to_string(), pan, field: f });
+        cx.notify();
+    }
+    /// The typed box's field over its box (None when its row scrolled out of view).
+    pub(super) fn box_typing_element(&self) -> Option<gpui::AnyElement> {
+        let b = self.box_typing.as_ref()?;
+        let top = if b.track == mixer::MAIN_ID { self.main_top() + self.view.top() } else {
+            let row = self.data.project.tracks.iter().position(|t| t.id == b.track)?;
+            self.row_top(row)
+        };
+        if top < self.view.top() || top > self.area.get().3 { return None; }
+        let (ox, oy, _, _) = self.area.get();
+        let r = if b.pan { header::PAN } else { header::VOL };
+        Some(gpui::deferred(gpui::anchored().position(gpui::point(px(ox + r.0 - 4.0), px(oy + top + r.1 - 3.0))).child(
+            gpui::div().occlude().w(px(r.2 + 8.0)).child(b.field.clone()),
+        )).with_priority(1).into_any_element())
     }
 }

@@ -24,23 +24,22 @@ impl Timeline {
     pub(super) fn on_main_row(&self, y: f32) -> bool { y < self.main_top() + self.view.top() + self.data.rows.main_h() }
     /// A press on Main's row (canvas x, y): its volume knob starts a drag, a double-click resets it to 0 dB. True when
     /// the press was on the knob; the rest of the row does nothing.
-    pub(super) fn main_down(&mut self, x: f32, y: f32, dbl: bool, cx: &mut Context<Self>) -> bool {
+    pub(super) fn main_down(&mut self, x: f32, y: f32, dbl: bool, alt: bool, cx: &mut Context<Self>) -> bool {
         let Some(doc) = self.doc.clone() else { return false };
-        if x < HEADER_W && self.main_inserts_down(x, y, cx) { return true; }
+        if x < HEADER_W && self.main_inserts_down(x, y, dbl, cx) { return true; }
         if let Some(on) = self.main_check_at(x, y) {
             self.mix.update(cx, |m, cx| if on { m.toggle_bypass(cx) } else { m.toggle_mono(cx) });
             return true;
         }
-        if x < HEADER_W && y >= self.main_top() + self.view.top() + self.data.rows.main_h() - 20.0 && y < self.main_top() + self.view.top() + self.data.rows.main_h() && x >= 8.0 && x < 250.0 {
+        let dy = y - (self.main_top() + self.view.top());
+        if x >= crate::header::BODY_X && x < crate::header::BODY_R && dy >= crate::header::NAME_DY.0 + crate::header::NAME_DY.1 - 1.0 && dy < crate::header::NAME_DY.0 + crate::header::NAME_DY.1 + crate::inserts::MAIN_EXTRA {
             // The loudness line: a click starts integrated loudness and the true peak again.
             if let Some(l) = self.live() { l.loud_reset(); self.status("Loudness measured again from now"); }
             return true;
         }
-        if x >= HEADER_W || !Self::on_main_knob(self.main_top() + self.view.top(), x, y) { return false; }
-        if dbl { mixer::write_volume(&doc, mixer::MAIN_ID, 0.0, cx); return true; }
-        let song = doc.read(cx).song.clone();
-        let v0 = mixer::values::db_to_pos(self.mix.read(cx).volume(&song, mixer::MAIN_ID)) as f32;
-        self.knob = Some(KnobDrag { id: mixer::MAIN_ID.into(), pan: false, v0, y0: y, moved: false });
+        if x >= HEADER_W || !crate::header::on(crate::header::VOL, x, dy) { return false; }
+        let _ = doc;
+        self.box_down(mixer::MAIN_ID, false, y, dbl, alt, cx);
         true
     }
     /// Main's Mono (Some(false)) or Bypass (Some(true)) button under a canvas point.
@@ -49,14 +48,10 @@ impl Timeline {
         let inside = |r: (f32, f32, f32, f32)| x >= r.0 && x < r.0 + r.2 && dy >= r.1 && dy < r.1 + r.3;
         if inside(crate::header::MONO) { Some(false) } else if inside(crate::header::BYPASS) { Some(true) } else { None }
     }
-    fn on_main_knob(top: f32, x: f32, y: f32) -> bool {
-        let (vol, _) = draw::header_knobs(0.0, top);
-        x >= vol.0 && x < vol.0 + vol.2 + 40.0 && y >= vol.1 && y < vol.1 + vol.3
-    }
     /// The info bar's words for the pointer on Main's row.
     pub(super) fn main_words(&self, x: f32, y: f32, song: &project::Song, cx: &App) -> String {
         let (ox, oy, _, _) = self.area.get();
-        let env = lanes::Env { tl: &self.data.project, song, geo: self.geo(), header_w: self.view.lanes_x(), ruler_h: self.view.top(), origin: (ox, oy), main: self.main_span() };
+        let env = lanes::Env { tl: &self.data.project, song, geo: self.geo(), header_w: self.view.lanes_x(), ruler_h: self.view.top(), origin: (ox, oy), main: self.main_span(), name_dy: self.name_dys() };
         if x >= HEADER_W {
             if let Some(w) = self.lanes.read(cx).words(&env, x, y) { return w; }
         }
@@ -65,8 +60,8 @@ impl Timeline {
         } else if let Some(bypass) = self.main_check_at(x, y).filter(|_| x < HEADER_W) {
             let m = self.mix.read(cx);
             (if bypass { crate::header::bypass_words(m.bypass) } else { crate::header::mono_words(m.mono) }).into()
-        } else if x < HEADER_W && Self::on_main_knob(self.main_top() + self.view.top(), x, y) {
-            "Main's volume: drag up or down · Shift: fine · double-click: 0 dB".into()
+        } else if x < HEADER_W && crate::header::on(crate::header::VOL, x, y - (self.main_top() + self.view.top())) {
+            crate::header::words(crate::header::Hit::Vol, &crate::header::Head::default(), "Main")
         } else if x < HEADER_W {
             "Main: every track's sound goes out here".into()
         } else {
