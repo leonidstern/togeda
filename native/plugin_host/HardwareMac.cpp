@@ -113,17 +113,17 @@ public:
         Float64 rate = 0;
         UInt32 size = sizeof rate;
         AudioObjectGetPropertyData(dev, &rateAddr, 0, nullptr, &size, &rate);
-        const Float64 want = Float64(rate_.load(std::memory_order_relaxed));
-        if (rate != want) {
-            Float64 to = want;
+        const Float64 target = Float64(rate_.load(std::memory_order_relaxed));
+        if (rate != target) {
+            Float64 to = target;
             AudioObjectSetPropertyData(dev, &rateAddr, 0, nullptr, sizeof to, &to);
-            for (int i = 0; i < 50 && rate != want; ++i) {
+            for (int i = 0; i < 50 && rate != target; ++i) {
                 usleep(10000);
                 size = sizeof rate;
                 AudioObjectGetPropertyData(dev, &rateAddr, 0, nullptr, &size, &rate);
             }
-            if (rate != want) {
-                error = info.name + " doesn't run at " + khz(want) + ". Set it to " + khz(want) + " in Audio MIDI Setup.";
+            if (rate != target) {
+                error = info.name + " doesn't run at " + khz(target) + ". Set it to " + khz(target) + " in Audio MIDI Setup.";
                 return false;
             }
         }
@@ -261,17 +261,17 @@ public:
         Float64 rate = 0;
         UInt32 size = sizeof rate;
         AudioObjectGetPropertyData(dev, &rateAddr, 0, nullptr, &size, &rate);
-        const Float64 want = Float64(rate_.load(std::memory_order_relaxed));
-        if (rate != want) {
-            Float64 to = want;
+        const Float64 target = Float64(rate_.load(std::memory_order_relaxed));
+        if (rate != target) {
+            Float64 to = target;
             AudioObjectSetPropertyData(dev, &rateAddr, 0, nullptr, sizeof to, &to);
-            for (int i = 0; i < 50 && rate != want; ++i) {
+            for (int i = 0; i < 50 && rate != target; ++i) {
                 usleep(10000);
                 size = sizeof rate;
                 AudioObjectGetPropertyData(dev, &rateAddr, 0, nullptr, &size, &rate);
             }
-            if (rate != want) {
-                error = info.name + " doesn't run at " + khz(want) + ". Set it to " + khz(want) + " in Audio MIDI Setup.";
+            if (rate != target) {
+                error = info.name + " doesn't run at " + khz(target) + ". Set it to " + khz(target) + " in Audio MIDI Setup.";
                 return false;
             }
         }
