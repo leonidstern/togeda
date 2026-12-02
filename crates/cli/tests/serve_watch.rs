@@ -494,6 +494,7 @@ fn a_section_added_inside_a_locked_section_is_refused() {
     }
     let (code, _, err) = togeda(&["section", p, "17", "Bridge"]);
     assert_eq!(code, 4, "a new section would end the Verse's lock at bar 16: {err}");
-    let (_, list, _) = togeda(&["section", p, "list"]);
+    let (code, list, err) = togeda(&["section", p, "list"]);
+    assert_eq!(code, 0, "{err}");
     assert!(!list.contains("Bridge"), "nothing saved: {list}");
 }
