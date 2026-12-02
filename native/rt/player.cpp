@@ -1,4 +1,5 @@
 #include "daw/player.h"
+#include "daw/simd.h"
 
 #include <algorithm>
 
@@ -580,29 +581,8 @@ void set(TrackSet& set, int t) { set[std::size_t(t) / 64] |= uint64_t(1) << (t %
 
 const float kSilence[Player::kMaxBlock] = {};
 
-// The largest of `peak` and a[0..n), as `peak = std::max(peak, a[i])` frame by frame gives it (a NaN is passed
-// over the same way), kept in eight running maxima so the compiler makes vector code of it: a single running
-// maximum can't be reordered without -ffast-math, and held the mix loops at one frame a step.
-float maxOf(float peak, const float* a, int n) {
-    float m[8];
-    std::fill(m, m + 8, peak);
-    int i = 0;
-    for (; i + 8 <= n; i += 8)
-        for (int j = 0; j < 8; ++j) m[j] = m[j] < a[i + j] ? a[i + j] : m[j];
-    for (; i < n; ++i) m[0] = m[0] < a[i] ? a[i] : m[0];
-    for (int j = 1; j < 8; ++j) m[0] = m[0] < m[j] ? m[j] : m[0];
-    return m[0];
-}
-
-// The larger of |l[i]| and |r[i]| over the block, with `peak`.
-float peakOf(float peak, const float* l, const float* r, int n) {
-    float mx[Player::kMaxBlock];
-    for (int i = 0; i < n; ++i) {
-        const float a = std::fabs(l[i]), b = std::fabs(r[i]);
-        mx[i] = a < b ? b : a;
-    }
-    return maxOf(peak, mx, n);
-}
+// The larger of |l[i]| and |r[i]| over the block, with `peak` (simd.h: NEON on a Mac, NaNs passed over as before).
+float peakOf(float peak, const float* l, const float* r, int n) { return simd::peakStereo(peak, l, r, std::size_t(n)); }
 
 // A track's output after fader and pan (l, r) into outL/outR through its gate (g0 rising by dg a frame). Returns
 // the peak of what it added, with `peak`. Straight passes the compiler vectorizes; the same sums as frame by frame.

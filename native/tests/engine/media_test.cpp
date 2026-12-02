@@ -13,6 +13,7 @@
 
 #include "daw/fft.h"
 #include "daw/media.h"
+#include "daw/median.h"
 
 using namespace daw::media;
 
@@ -238,6 +239,41 @@ void testPeaks() {
     // First level-0 peak covers frames 0..63; last level-3 peak reaches +1.
     check(int8_t(p[56]) == -127 && int8_t(p[57]) == std::ceil(s[63] * 127), "peak 0 values");
     check(int8_t(p.back()) == 127, "coarsest level reaches the end");
+}
+
+// PeakBuilder (NEON for mono and stereo) gives the same file as the plain loop it replaced, NaNs and odd chunks too.
+void testPeaksSameAsPlain() {
+    std::mt19937 rng(7);
+    std::uniform_real_distribution<float> u(-1.2f, 1.2f);
+    for (uint32_t ch : {1u, 2u, 3u}) {
+        const size_t n = 50000;
+        std::vector<float> s(n * ch);
+        for (size_t i = 0; i < s.size(); ++i) s[i] = (i % 997 == 5) ? NAN : (i % 1500 < 3 ? -0.0f : u(rng));
+        // The plain loop, as peaks.cpp had it.
+        std::vector<float> lo(ch, 1.0f), hi(ch, -1.0f);
+        std::vector<int8_t> want;
+        uint32_t in = 0;
+        auto close = [&] {
+            for (uint32_t c = 0; c < ch; ++c) {
+                float l = std::isnan(lo[c]) ? 0.0f : lo[c], h = std::isnan(hi[c]) ? 0.0f : hi[c];
+                want.push_back(int8_t(std::clamp(std::floor(l * 127.0f), -127.0f, 127.0f)));
+                want.push_back(int8_t(std::clamp(std::ceil(h * 127.0f), -127.0f, 127.0f)));
+                lo[c] = 1.0f, hi[c] = -1.0f;
+            }
+            in = 0;
+        };
+        for (size_t f = 0; f < n; ++f) {
+            for (uint32_t c = 0; c < ch; ++c) lo[c] = std::min(lo[c], s[f * ch + c]), hi[c] = std::max(hi[c], s[f * ch + c]);
+            if (++in == kPeakLevels[0]) close();
+        }
+        if (in) close();
+        PeakBuilder pb(ch);
+        for (size_t at = 0, step = 1; at < n; at += step, step = step * 3 % 701 + 1) pb.add(s.data() + at * ch, std::min(step, n - at));
+        const auto p = pb.finish(48000);
+        const size_t level0 = 24 + kPeakLevels.size() * 8;
+        check(p.size() >= level0 + want.size() && std::memcmp(p.data() + level0, want.data(), want.size()) == 0,
+              ch == 1 ? "peaks: mono same as the plain loop" : ch == 2 ? "peaks: stereo same as the plain loop" : "peaks: 3 channels same as the plain loop");
+    }
 }
 
 double sineError(const std::vector<float>& out, uint32_t rate, double freq, size_t from,
@@ -767,6 +803,29 @@ void testFft() {
 
 }  // namespace
 
+// The median network (daw/median.h) gives each window's middle value, as sorting it does: ties, zeros, odd widths.
+static void testMedian17() {
+    std::mt19937 r(11);
+    std::uniform_real_distribution<float> u(0.f, 1.f);
+    for (int trial = 0; trial < 300; ++trial) {
+        const size_t n = 1 + r() % 41;
+        std::vector<std::vector<float>> rows(17, std::vector<float>(n));
+        const float* p[17];
+        for (int j = 0; j < 17; ++j) {
+            for (auto& x : rows[size_t(j)]) x = r() % 4 == 0 ? float(r() % 3) : u(r);
+            p[j] = rows[size_t(j)].data();
+        }
+        std::vector<float> out(n);
+        daw::vec::median17(p, n, out.data());
+        for (size_t i = 0; i < n; ++i) {
+            float v[17];
+            for (int j = 0; j < 17; ++j) v[j] = rows[size_t(j)][i];
+            std::sort(v, v + 17);
+            if (out[i] != v[8]) { std::fprintf(stderr, "median17: window %zu of %zu gave %g, sorted %g\n", i, n, out[i], v[8]); std::exit(1); }
+        }
+    }
+}
+
 int main() {
     testFft();
     testSha256();
@@ -775,6 +834,8 @@ int main() {
     testRejects();
     testFlacRoundTrip();
     testPeaks();
+    testPeaksSameAsPlain();
+    testMedian17();
     testResampler();
     testProxy();
     testCalibration();

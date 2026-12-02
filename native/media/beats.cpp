@@ -15,6 +15,7 @@
 
 #include "daw/fft.h"
 #include "daw/media.h"
+#include "daw/vecmath.h"
 
 namespace daw::media {
 
@@ -51,7 +52,7 @@ BeatGrid findBeats(const float* src, size_t frames, uint32_t channels, uint32_t 
     constexpr size_t kRun = 256;
     parallel()((hops + kRun - 1) / kRun, [&](size_t run) {
         const size_t h0 = run * kRun, h1 = std::min(hops, h0 + kRun);
-        std::vector<float> prev(kN / 2, 0), mag(kN / 2);
+        std::vector<float> prev(kN / 2, 0), mag(kN / 2), amp(kN / 2);
         std::vector<std::complex<float>> buf(kN);
         for (size_t h = h0 > 0 ? h0 - 1 : 0; h < h1; ++h) {
             for (size_t i = 0; i < kN; ++i) {
@@ -62,9 +63,11 @@ BeatGrid findBeats(const float* src, size_t frames, uint32_t channels, uint32_t 
             }
             fft(buf);
             float sum = 0, lsum = 0, bsum = 0, csum = 0;
+            daw::vec::magnitudes(buf.data() + 1, kN / 2 - 1, amp.data() + 1);
+            std::copy(amp.begin() + 1, amp.end(), mag.begin() + 1);
+            daw::vec::log1pScaled(mag.data() + 1, kN / 2 - 1, 100.0f);
             for (size_t k = 1; k < kN / 2; ++k) {
-                const float a = std::abs(buf[k]);
-                mag[k] = std::log1p(100.0f * a);
+                const float a = amp[k];
                 sum += std::max(0.0f, mag[k] - prev[k]);
                 if (k <= lowBins) lsum += a;  // the low end's level, unsquashed
                 else if (k <= bodyTop) bsum += a;
