@@ -333,11 +333,15 @@ private:
         bool inbox = false;    // its page answers agents' inbox (songCheck {inbox: true}): only then a heartbeat
         bool dirty = true;     // its edits not in the song file yet (songDirty), in the heartbeat
         size_t inboxSeen = 0;  // asks waiting at the last look (the page is told when there are new ones)
+        fs::path dir;          // the folder its .togeda was opened from in place (songOpen `dir`), when not the one kept by id
     };
     std::map<int, OpenSong> openSongs_;  // by connection
     int songFront_ = 0;                  // the page in front (songFront, else the last songOpen): its folder for save sheets
     void songEnd(int conn);              // a page's project closes: its heartbeat ends unless another page has it
     int songConnOf(const std::string& project) const;  // the page that has the project open, 0 when none
+    // The folder a page's project writes to: the one its file was opened from (a second copy of a project open in
+    // another tab exports, prints and beats in its own folder), else the project's folder kept by id.
+    fs::path songFolderOf(int conn, const std::string& project) const;
     fs::path openedDir_;      // the folder of the last .togeda opened from the Finder (SongFolders::adopt)
     std::string openedName_;  // ... and its file's name (the project it opens has that name)
     double openedAt_ = 0;  // ... and that song (agents see a heartbeat in its folder, SongFolders::heartbeat)
