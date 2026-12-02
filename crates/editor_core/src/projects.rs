@@ -16,7 +16,8 @@ pub const DEFAULT_NAME: &str = "Untitled";
 /// A folder name for a project name: no slashes or colons, trimmed.
 pub fn folder_name(name: &str) -> String { crate::trackcopy::folder_name(name) }
 
-fn genesis(doc: &LoroDoc, name: &str) -> Result<()> {
+/// A new project's first change: Main and "Audio 1" (localProjects.ts startSong).
+pub(crate) fn genesis(doc: &LoroDoc, name: &str) -> Result<()> {
     let meta = doc.get_map("meta");
     meta.insert("schema", LoroValue::I64(1))?;
     meta.insert("ppq", LoroValue::I64(960))?;

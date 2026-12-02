@@ -256,7 +256,7 @@ fn audio_out(sh: &mut Shooter, _: &Ids) -> Result<()> {
     sh.command("ShowAudio")?;
     let st = editor_core::audio::AudioStatus {
         out: Some(applink::msg::NativeOutInfo { buffer: 256, min: 32, max: 4096, rate: 48000.0, device_ms: 1.4, device: "Mac Studio Speakers".into(),
-            can_exclusive: None, exclusive: None, note: None }),
+            can_exclusive: None, exclusive: None, note: None, uid: String::new(), fallback: false, devices: vec![] }),
         plugins: 214,
         ..Default::default()
     };

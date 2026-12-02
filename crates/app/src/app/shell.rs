@@ -10,6 +10,7 @@ mod originals;
 mod picture;
 mod projects;
 mod trackcopy;
+mod templates;
 
 /// The Mac's window buttons in the toolbar: their left edge, and the toolbar's left padding that keeps them clear
 /// (three 14 px buttons 20 px apart, then the toolbar's own gap), as the web window's `html.in-app`.
@@ -317,6 +318,7 @@ impl Shell {
             crate::panels::audio::AudioEvent::Click => this.timeline.update(cx, |t, cx| t.click_changed(cx)),
             crate::panels::audio::AudioEvent::Jump(frame) => this.timeline.update(cx, |t, cx| t.jump_to_frame(*frame, cx)),
             crate::panels::audio::AudioEvent::Safe(on) => { this.timeline.update(cx, |t, cx| t.set_safe(*on, cx)); cx.notify(); }
+            crate::panels::audio::AudioEvent::SafeNext => { this.timeline.update(cx, |t, cx| t.safe_load(None, cx)); cx.notify(); }
             crate::panels::audio::AudioEvent::Rate(r) => { this.timeline.update(cx, |t, cx| t.set_engine_rate(*r, cx)); cx.notify(); }
         }).detach();
         window.focus(&menu.read(cx).focus_handle().clone(), cx);
@@ -1072,6 +1074,7 @@ impl Render for Shell {
             .on_action(cx.listener(|this, _: &commands::SaveAsNewProject, window, cx| this.open_save_as_new(window, cx)))
             .on_action(cx.listener(|this, _: &commands::SaveACopy, window, cx| this.save_a_copy(window, cx)))
             .on_action(cx.listener(|this, _: &commands::FindMissingAudio, window, cx| this.find_missing_audio(window, cx)))
+            .on_action(cx.listener(|this, _: &commands::SaveAsTemplate, window, cx| this.save_as_template(window, cx)))
             .on_action(cx.listener(|this, _: &commands::Alternatives, window, cx| this.open_alternatives(window, cx)))
             .on_action(cx.listener(|this, _: &commands::ShowInFinder, _, cx| this.show_in_finder(cx)))
             .on_action(cx.listener(|this, _: &commands::LockToThisMac, _, cx| this.lock_to_this_mac(true, cx)))
@@ -1194,14 +1197,26 @@ impl Shell {
     fn safe_bar(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
         use crate::kit::{Push, Tone};
         let live = self.timeline.read(cx).live()?;
-        let ask = live.safe_ask.lock().unwrap().clone()?;
-        let track = ask.track.as_ref().and_then(|id| self.doc.as_ref().and_then(|d| project::edit::find_track(&d.read(cx).song, id).map(|t| t.name.clone())));
-        let (l1, tl) = (live.clone(), self.timeline.clone());
+        let ask = live.safe_ask.lock().unwrap().clone();
+        // Brought back one at a time (Load Next): the bar stays until they're all back or it's kept off.
+        if ask.is_none() && !live.safe_stepping() { return None; }
+        let song = self.doc.as_ref().map(|d| d.read(cx).song.clone());
+        let name_of = |id: &str| song.as_ref().and_then(|s| project::edit::find_track(s, id).map(|t| t.name.clone()));
+        let next = song.as_ref().and_then(|s| live.safe_next(s));
+        let words = match &ask {
+            Some(a) => editor_core::safe::bar_text(a, a.track.as_deref().and_then(name_of).as_deref()),
+            None => editor_core::safe::step_text(next.as_ref().map(|n| n.2).unwrap_or(0)),
+        };
+        let (l1, tl, tl2) = (live.clone(), self.timeline.clone(), self.timeline.clone());
         Some(div().id("safe-bar").flex().flex_none().items_center().gap(theme::sp(2.)).min_h(px(theme::H_BAR)).px(theme::sp(3.)).py(theme::sp(1.))
             .bg(theme::c(theme::FILL_2)).border_b_1().border_color(theme::c(theme::EDGE))
             .text_size(px(theme::T_BASE)).text_color(theme::c(theme::FG))
-            .child(div().flex_1().min_w_0().child(editor_core::safe::bar_text(&ask, track.as_deref())))
+            .child(div().flex_1().min_w_0().child(words))
             .child(Push::new("safe-keep", "Keep Off").small().on_click(move |_, _, cx| { l1.keep_safe(); cx.refresh_windows(); }))
+            .when_some(next.map(|n| n.1), |d, name| d.child(Push::new("safe-next", format!("Load Next: {name}")).small().on_click(move |_, _, cx| {
+                tl2.update(cx, |t, cx| t.safe_load(None, cx));
+                cx.refresh_windows();
+            })))
             .child(Push::new("safe-load", "Load Plug-ins").small().tone(Tone::Main).on_click(move |_, _, cx| {
                 tl.update(cx, |t, cx| t.set_safe(false, cx));
                 cx.refresh_windows();

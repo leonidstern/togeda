@@ -392,7 +392,7 @@ pub async fn connect_counting(op: &Opened, data_dir: &Path, buffer: u32, loading
     // The folder the file was opened from is the project's (exports, commits and sounds go there, not a copy in
     // ~/Music/Togeda).
     client.song_open_in(&op.id, &op.song.name, &op.folder).await?;
-    let (rate, out) = client.native_on_at(&op.id, Some(buffer), false, Some(crate::audio::saved_rate())).await?;
+    let (rate, out) = client.native_on_to(&op.id, Some(buffer), false, Some(crate::audio::saved_rate()), output()).await?;
     let rate = rate as u32;
     for f in frames.values_mut() { *f *= rate as f64; }  // seconds until now: the engine's frames
 
@@ -485,6 +485,10 @@ pub async fn connect_counting(op: &Opened, data_dir: &Path, buffer: u32, loading
                     let changed = c.on_status(&track, slots);
                     if !c.safe {
                         if c.all_loaded() { crate::safe::loaded(&pid); }
+                        else if let Some((t, p)) = c.loading() { crate::safe::mark_loading(&pid, Some(t), Some(p)); }
+                    } else if !c.safe_on.is_empty() {
+                        // Brought back one at a time: a crash now names this one; done, only the marker goes.
+                        if c.all_loaded() { crate::safe::step_done(&pid); }
                         else if let Some((t, p)) = c.loading() { crate::safe::mark_loading(&pid, Some(t), Some(p)); }
                     }
                     if changed && let Some(input) = l2.lock().unwrap().clone()
@@ -896,13 +900,42 @@ impl Live {
             let mut c = self.chains.lock().unwrap();
             if c.safe == on { return Ok(()); }
             c.safe = on;
+            c.safe_on.clear();
+            c.safe_quiet = false;
         }
         if on { crate::safe::loaded(&self.project); } else { crate::safe::reset(&self.project); }
         self.resend(song, tl)?;
         Ok(())
     }
+    /// In safe mode, the next track whose plug-ins are off and how many are off counting it (Load Next's words).
+    pub fn safe_next(&self, song: &Song) -> Option<(String, String, usize)> {
+        self.chains.lock().unwrap().safe_next(song).map(|(t, n)| (t.id.clone(), t.name.clone(), n))
+    }
+    /// Load Next (safe mode): the next track's plug-ins load, the rest stay off. With none left, safe mode ends as
+    /// Load Plug-ins does. Returns the track's name.
+    pub fn safe_load_next(&self, song: &Song, tl: &Project) -> Result<Option<String>> {
+        let Some((id, name, _)) = self.safe_next(song) else { return Ok(None) };
+        self.safe_load_track(&id, song, tl)?;
+        Ok(Some(name))
+    }
+    /// A track's Load Plug-ins in safe mode: its chain loads, the rest stay off; the last one ends safe mode.
+    pub fn safe_load_track(&self, id: &str, song: &Song, tl: &Project) -> Result<()> {
+        let all_back = {
+            let mut c = self.chains.lock().unwrap();
+            if !c.safe { return Ok(()); }
+            c.safe_on.insert(id.to_string());
+            c.safe_next(song).is_none()
+        };
+        if all_back { return self.set_safe(false, song, tl); }
+        self.resend(song, tl)?;
+        Ok(())
+    }
+    /// Tracks brought back so far in safe mode (the bar stays while there are any).
+    pub fn safe_stepping(&self) -> bool { let c = self.chains.lock().unwrap(); c.safe && !c.safe_quiet && !c.safe_on.is_empty() }
+    /// Whether a track's plug-ins are off in safe mode (its header's Load Plug-ins shows).
+    pub fn safe_off(&self, id: &str) -> bool { let c = self.chains.lock().unwrap(); c.safe && !c.safe_on.contains(id) }
     /// The bar's Keep Off: plug-ins stay off, the question goes away.
-    pub fn keep_safe(&self) { *self.safe_ask.lock().unwrap() = None; }
+    pub fn keep_safe(&self) { *self.safe_ask.lock().unwrap() = None; self.chains.lock().unwrap().safe_quiet = true; }
     /// Mono (bridge `nativeMono`): the engine folds Main to mono; only this person hears it.
     /// Input Monitoring (main.tsx `syncMonitor`): the armed track's interface pair into Main at its fader (track -1: off).
     pub fn set_sleep(&self, on: bool) { set_sleep_silent(on); let _ = self.client.send(&applink::msg::ClientMsg::Sleep { on }); }
@@ -999,11 +1032,24 @@ impl Live {
             }
         });
     }
+    /// The Audio menu's Output (a device UID, "" the Mac's default), kept for this Mac with its name; the app moves
+    /// there (or stays on the default while it isn't connected) and its answer lands in `audio`.
+    pub fn set_output(self: &Arc<Self>, uid: &str, name: &str) {
+        crate::audio::save_output(uid);
+        crate::audio::save_output_name(if uid.is_empty() { "" } else { name });
+        let (me, uid) = (self.clone(), uid.to_string());
+        self.handle.spawn(async move {
+            match me.client.native_output(&uid).await {
+                Ok(out) => { me.audio.lock().unwrap().take(&ServerMsg::NativeOut { out }); }
+                Err(e) => { me.audio.lock().unwrap().note_error(&format!("Output: {e}")); }
+            }
+        });
+    }
     /// Try Native again after an error (the Audio menu's Try Again): the output starts, or the why says what's wrong.
     pub fn try_native(self: &Arc<Self>) {
         let me = self.clone();
         self.handle.spawn(async move {
-            match me.client.native_on_at(&me.project, Some(crate::audio::saved_buffer()), false, Some(me.rate)).await {
+            match me.client.native_on_to(&me.project, Some(crate::audio::saved_buffer()), false, Some(me.rate), output()).await {
                 Ok((_, Some(out))) => { me.audio.lock().unwrap().take(&ServerMsg::NativeOut { out }); }
                 Ok(_) => {}
                 Err(e) => { me.audio.lock().unwrap().note_error(&e.to_string()); }
@@ -1213,3 +1259,6 @@ mod host_tempo_tests {
         assert_eq!(super::host_tempo(&m2, 20.0).0, 100.0);
     }
 }
+
+/// The Output this Mac keeps, for nativeOn (None: the Mac's default).
+fn output() -> Option<String> { Some(crate::audio::saved_output()).filter(|u| !u.is_empty()) }
