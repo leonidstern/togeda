@@ -107,7 +107,7 @@ impl Render for DetailBar {
                 .on_change(move |v, _, cx| { let v = View::from_code(v); let _ = me.update(cx, |b, cx| b.set_view(v, cx)); })
         };
         let mut bar = div()
-            .flex().flex_none().items_center().gap(theme::sp(2.)).px(theme::sp(2.)).min_h(px(theme::H_BAR))
+            .flex().flex_none().items_center().gap(theme::sp(3.)).px(theme::sp(3.)).min_h(px(theme::H_BAR))
             .bg(theme::c(theme::FILL_2)).border_t_1().border_b_1().border_color(theme::c(theme::EDGE))
             .text_size(px(theme::T_SM)).flex_wrap()
             .child(seg);
@@ -128,10 +128,12 @@ impl Render for DetailBar {
             }
             (View::Clip, None) => bar = bar.child(words("No clip selected")),
             (View::Track, _) => {
-                let t = self.doc.read(cx).selected_track.clone().and_then(|id| track_of(&id));
+                // Returns and Main have plug-ins too (Main is named "Main" in all text).
+                let t = self.doc.read(cx).selected_track.clone().and_then(|id| song.tracks.iter().chain(&song.returns).chain(&song.main).find(|t| t.id == id).cloned());
                 if let Some(t) = t {
                     let n = t.fx.len();
-                    bar = bar.child(dot(color_of(t.color))).child(div().text_size(px(theme::T_BASE)).text_color(theme::c(theme::FG)).child(t.name.clone()))
+                    let main = song.main.iter().any(|m| m.id == t.id);
+                    bar = bar.child(dot(color_of(t.color))).child(div().text_size(px(theme::T_BASE)).font_weight(gpui::FontWeight::MEDIUM).text_color(theme::c(theme::FG)).child(if main { "Main".to_string() } else { t.name.clone() }))
                         .child(words(format!("{n} plug-in{}", if n == 1 { "" } else { "s" })));
                 } else { bar = bar.child(words("No track selected")); }
             }
