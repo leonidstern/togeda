@@ -1136,12 +1136,12 @@ impl Shell {
         let Some(bar) = &self.detail else { return "" };
         if bar.read(cx).hidden() { return "hidden"; }
         if bar.read(cx).view() != editor_core::detail::View::Clip { return "track"; }
-        let Some(d) = &self.doc else { return "track" };
+        if self.point_view.as_ref().is_some_and(|p| p.read(cx).active(cx)) { return "points"; }
+        let Some(d) = &self.doc else { return "no clip" };
         let (song, ids) = (&d.read(cx).song, d.read(cx).selected_clips.ids());
-        if self.point_view.as_ref().is_some_and(|p| p.read(cx).active(cx)) { "points" }
-        else if roll::first_midi_clip(song, ids).is_some() { "piano roll" }
+        if roll::first_midi_clip(song, ids).is_some() { "piano roll" }
         else if crate::panels::clip::first_audio_clip(song, ids).is_some() { "clip" }
-        else { "track" }
+        else { "no clip" } // "Select a clip to see its details."
     }
 
     pub(super) fn glance(&self, cx: &App) -> Vec<(&'static str, String)> {
@@ -1152,7 +1152,7 @@ impl Shell {
             ("sheet", self.sheet.as_ref().map_or("", super::trace_hooks::sheet_name).to_string()),
             ("menu", yes(tl.ctx_menu.is_some())),
             ("audio_menu", yes(self.audio.is_some())),
-            ("plugin_picker", yes(self.panels.as_ref().is_some_and(|p| p.1.read(cx).pop_open()))),
+            ("plugin_picker", yes(self.panels.as_ref().is_some_and(|p| p.1.read(cx).pop_open()) && self.sheet.is_none())), // a sheet hides it
             ("detail", self.detail_glance(cx).to_string()),
             ("side", tl.side_open.unwrap_or("").to_string()),
             ("browser", yes(tl.browser_open)),
@@ -1164,7 +1164,7 @@ impl Shell {
         if let Some(doc) = &self.doc {
             let d = doc.read(cx);
             let s = &d.song;
-            let track = |id: &str| s.tracks.iter().find(|t| t.id == id).map_or(id.to_string(), |t| t.name.clone());
+            let track = |id: &str| project::edit::find_track(s, id).map_or(id.to_string(), |t| t.name.clone());
             let clip = |id: &str| s.clips.iter().find(|c| c.id == id).map_or(id.to_string(), |c| c.name.clone());
             g.push(("tracks", s.tracks.len().to_string()));
             g.push(("clips", s.clips.len().to_string()));
