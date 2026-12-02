@@ -122,10 +122,24 @@ impl Shell {
             }).detach();
             (browser, devices, side)
         });
-        let roll = doc.clone().map(|doc| cx.new(|cx| RollView::new(doc, cx).with_saved_prefs()));
+        let roll = doc.clone().map(|doc| { let mix = mix.clone(); cx.new(|cx| RollView::new(doc, cx).with_saved_prefs().with_mix(mix)) });
         let clip_view = doc.clone().map(|doc| { let mix = mix.clone(); cx.new(|cx| crate::panels::clip::ClipPanel::new(doc, mix, cx)) });
         if let Some(v) = &clip_view { let peaks = timeline.read(cx).data.peaks.clone(); v.update(cx, |v, cx| v.set_peaks(peaks, cx)); }
         if let Some(v) = &clip_view { let tl = timeline.clone(); let live: crate::panels::audio::LiveOf = Rc::new(move |cx: &App| tl.read(cx).live()); v.update(cx, |v, cx| v.set_live(live, cx)); }
+        // Clip FX: the timeline's Render with Plug-in seen from the clip; the column redraws when what it shows changes.
+        if let Some(v) = &clip_view {
+            let (t1, t2) = (timeline.downgrade(), timeline.downgrade());
+            let fx = crate::panels::clip::FxLink {
+                view: Rc::new(move |cx: &App| t1.upgrade().map(|t| t.read(cx).clip_fx_view(cx)).unwrap_or_default()),
+                act: Rc::new(move |a, cx: &mut App| { let _ = t2.update(cx, |t, cx| t.clip_fx(a, cx)); }),
+            };
+            v.update(cx, |v, _| v.set_fx(fx));
+            let (v, mut was) = (v.clone(), crate::panels::clip::FxView::default());
+            cx.observe(&timeline, move |_, t, cx| {
+                let now = t.read(cx).clip_fx_view(cx);
+                if now != was { was = now; v.update(cx, |_, cx| cx.notify()); }
+            }).detach();
+        }
         // Expand changes the shell's split: redraw it only when that flips, not on every roll redraw.
         if let Some(r) = &roll {
             let mut was = r.read(cx).expanded();

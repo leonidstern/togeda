@@ -587,7 +587,7 @@ fn paint(f: &Frame, b: Bounds<Pixels>, window: &mut Window, cx: &mut gpui::App) 
             }
         }
     }
-    for hx in [xin, xout] { quad(window, (hx - 3.0).clamp(0.0, w - 6.0), top - 3.0, 6.0, 6.0, theme::c(theme::FG)); }
+    for hx in [xin, xout] { quad(window, (hx - 3.0).clamp(0.0, (w - 6.0).max(0.0)), top - 3.0, 6.0, 6.0, theme::c(theme::FG)); }
     // Clip gain: a dashed line (through its points) and its value.
     let line_y = |fr: f64| ge::y_of(ge::line_db(f.gain_db, &f.gp, fr), top, bottom).round();
     let mut x = 0.0;

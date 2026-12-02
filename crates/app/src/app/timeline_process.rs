@@ -9,6 +9,10 @@
 //! (editor_core::process::preview_song): Plug-in Window opens it there, so its settings are set before rendering and
 //! Render reads them back; Preview loops the clip (or the time selection inside it) through it with the rest muted, as
 //! Pro Tools' AudioSuite Preview: the playhead stays, Play, Space and Stop end it, a line moves over the clip.
+//!
+//! The Clip View's Clip FX column (web ui/ProcessView.tsx) is the same state seen from the clip: Choose Plug-in opens this
+//! panel, whose pick closes it again; Plug-in Window, Preview, Render, Cancel and This Clip / All Copies act from the
+//! column. The panel shows only while `shown`; its pick stays with the column until another is picked or it is canceled.
 use super::timeline_float::small;
 use super::Timeline;
 use crate::kit::{theme, FieldEvent, ListRow, Push, TextField, Tone};
@@ -40,6 +44,10 @@ pub struct Process {
     pub(super) preview: Option<(f64, f64)>,
     /// Preview ended outside the panel (Play): the copy is muted again on the next frame.
     pub(super) resync: bool,
+    /// The floating panel shows (else only the Clip View's column shows this state).
+    shown: bool,
+    /// Opened by the column's Choose Plug-in: a pick closes the panel again.
+    column: bool,
     _sub: Subscription,
 }
 
@@ -49,13 +57,25 @@ struct Choice { key: String, title: String, sub: String, settings: Settings }
 impl Timeline {
     /// Edit › Render with Plug-in…: opens the panel (again: closes it). One floating panel at a time.
     pub(super) fn process_clips(&mut self, cx: &mut Context<Self>) {
-        if self.process.is_some() { return self.process_close(cx); }
+        if self.process_shown() { return self.process_close(cx); }
+        // The column's pick is still there: the panel shows it again.
+        if let Some(p) = self.process.as_mut().filter(|p| p.edit.is_none() && p.busy.is_none()) { p.shown = true; p.column = false; return cx.notify(); }
         self.process_open(None, cx);
+    }
+    /// Whether the floating panel shows.
+    pub(super) fn process_shown(&self) -> bool { self.process.as_ref().is_some_and(|p| p.shown) }
+    /// Another panel opens or Esc: the panel goes; a pick the column holds stays (Edit Settings' doesn't).
+    pub(super) fn process_hide(&mut self, cx: &mut Context<Self>) {
+        match self.process.as_mut() {
+            Some(p) if p.edit.is_none() && (p.picked.is_some() || p.busy.is_some()) => { p.shown = false; cx.notify(); }
+            Some(_) => self.process_close(cx),
+            None => {}
+        }
     }
     /// Edit Settings… on a clip's version (the Clip View's Version row): the panel renders that version again.
     pub(crate) fn process_edit(&mut self, clip: &str, k: usize, cx: &mut Context<Self>) {
         if self.process.as_ref().is_some_and(|p| p.busy.is_some()) { return self.status("Wait for the render to finish."); }
-        self.process = None;
+        self.process_close(cx);
         self.process_open(Some((clip.to_string(), k)), cx);
     }
     fn process_open(&mut self, edit: Option<(String, usize)>, cx: &mut Context<Self>) {
@@ -67,7 +87,7 @@ impl Timeline {
             if let (FieldEvent::Changed(_), Some(p)) = (ev, t.process.as_mut()) { p.error = None; cx.notify(); }
         });
         let picked = edit.as_ref().map(|_| "ver".to_string());
-        self.process = Some(Process { query, picked, error: None, busy: None, edit, all: true, window: false, preview: None, resync: false, _sub: sub });
+        self.process = Some(Process { query, picked, error: None, busy: None, edit, all: true, window: false, preview: None, resync: false, shown: true, column: false, _sub: sub });
         self.process_sync_preview(cx);
         cx.notify();
     }
@@ -111,7 +131,8 @@ impl Timeline {
     /// Another plug-in picked: the copy plays through it (its window was the old plug-in's).
     fn process_pick(&mut self, key: String, cx: &mut Context<Self>) {
         let Some(p) = self.process.as_mut() else { return };
-        if p.picked.as_deref() == Some(key.as_str()) { return; }
+        if p.column { p.shown = false; }
+        if p.picked.as_deref() == Some(key.as_str()) { return cx.notify(); }
         p.picked = Some(key);
         p.error = None;
         p.window = false;
@@ -176,6 +197,47 @@ impl Timeline {
             Ok((data, params)) => Settings { state: Some(data), params, ..s },
             Err(_) => s,
         }
+    }
+
+    /// What the Clip View's Clip FX column shows (panels/clip.rs).
+    pub(crate) fn clip_fx_view(&self, cx: &gpui::App) -> crate::panels::clip::FxView {
+        let live = self.live();
+        let p = self.process.as_ref().filter(|p| p.edit.is_none());
+        let picked = p.and_then(|_| self.process_picked(cx)).map(|s| s.plug.name);
+        let copy = self.doc.as_ref().is_some_and(|d| d.read(cx).proc_preview.is_some());
+        let copies = match (self.doc.as_ref(), self.process_plan(cx)) { (Some(d), Ok(j)) => j.clips.first().map_or(0, |c| process::copies(&d.read(cx).song, c)), _ => 0 };
+        let busy = p.is_some_and(|p| p.busy.is_some());
+        crate::panels::clip::FxView {
+            app: live.is_some(),
+            ready: picked.is_some() && live.is_some() && !busy,
+            picked,
+            busy,
+            error: p.and_then(|p| p.error.clone()),
+            window: copy && live.is_some() && !busy,
+            previewing: p.is_some_and(|p| p.preview.is_some()),
+            copies,
+            all: p.is_none_or(|p| p.all),
+        }
+    }
+    /// The column's buttons.
+    pub(crate) fn clip_fx(&mut self, act: crate::panels::clip::FxAct, cx: &mut Context<Self>) {
+        use crate::panels::clip::FxAct;
+        match act {
+            FxAct::Choose => {
+                if self.process.as_ref().is_some_and(|p| p.edit.is_some()) { self.process_close(cx); }
+                if self.process.is_none() { self.process_open(None, cx); }
+                if let Some(p) = self.process.as_mut() { p.shown = true; p.column = true; }
+            }
+            FxAct::Window => self.process_window(cx),
+            FxAct::Preview => self.process_preview_toggle(cx),
+            FxAct::Render => if self.process.as_ref().is_some_and(|p| p.picked.is_some() && p.busy.is_none()) { self.process_render(cx) },
+            FxAct::Cancel => if let Some(b) = self.process.as_ref().and_then(|p| p.busy.as_ref()) { b.store(true, Ordering::Relaxed) },
+            FxAct::All(on) => {
+                if let Some(p) = self.process.as_mut() { p.all = on; }
+                self.process_sync_preview(cx);
+            }
+        }
+        cx.notify();
     }
 
     /// What would be rendered: the selected clips, else the audio under the selected time (only the first with This Clip).
@@ -441,7 +503,7 @@ impl Timeline {
 
     /// The panel (timeline_float.rs).
     pub(super) fn process_panel(&mut self, room: (f32, f32), cx: &mut Context<Self>) -> Option<AnyElement> {
-        self.process.as_ref()?;
+        if !self.process_shown() { return None; }
         let plan = self.process_plan(cx);
         let p = self.process.as_ref()?;
         let (busy, picked, error, query) = (p.busy.is_some(), p.picked.clone(), p.error.clone(), p.query.clone());
