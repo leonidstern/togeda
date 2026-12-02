@@ -252,6 +252,7 @@ private:
             std::lock_guard<std::mutex> l(eventsMutex_);
             f = events_;
         }
+        std::lock_guard<std::mutex> one(tellMutex_);  // the listener, keep and sleep threads call one at a time
         if (f) f(e);
     }
     void poke() {
@@ -465,6 +466,7 @@ private:
     std::atomic<bool> running_{false};
     // recs 24
     std::mutex eventsMutex_;
+    std::mutex tellMutex_;
     Events events_;
     std::atomic<bool> lost_{false}, asleep_{false}, keeping_{false};
     std::atomic<uint64_t> lastCycle_{0};

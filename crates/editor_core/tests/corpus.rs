@@ -314,6 +314,7 @@ fn project_files_import_or_say_why_and_a_bad_one_leaves_the_rest() {
                 Ok(Ok(n)) => {
                     imported += 1;
                     if how == "whole" && n == 0 { problems.push(format!("{what}: a whole file placed no tracks")); }
+                    if linked && how.starts_with("whole") { problems.push(format!("{what}: imported though its media is elsewhere")); }
                 }
                 Ok(Err(e)) => {
                     refused += 1;

@@ -67,6 +67,7 @@ std::string slotsProblem(const std::vector<std::shared_ptr<Chain>>& chains) {
     for (const auto& c : chains) {
         if (!c) return "a plug-in chain to print isn't loaded";
         for (const auto& s : c->slots()) {
+            if (s->bypass.load(std::memory_order_acquire)) continue;  // turned off: the print doesn't need it
             const std::string name = s->name.empty() ? s->pluginId : s->name;
             if (s->stopped.load(std::memory_order_acquire))
                 return name + " stopped working" + (s->why[0] ? " (" + std::string(s->why) + ")" : std::string()) + ". Reload it or turn it off";
@@ -447,7 +448,7 @@ std::string processPreflight(const ProcessJob& job) {
     if (std::string s = slotsProblem({job.chain}); !s.empty()) return s;
     const int er = job.engineRate > 0 ? job.engineRate : 48000;
     const double frames = double(std::max<int64_t>(0, job.to - job.from)) * er / 48000.0 + (job.tail ? double(kTailSeconds) * er : 0);
-    return roomProblem(job.out.parent_path(), uint64_t(frames * 2 * 4 * 1.05) + (16u << 20));
+    return roomProblem(job.out.parent_path(), uint64_t(frames * (job.ch >= 0 ? 1 : 2) * 4 * 1.05) + (16u << 20));
 }
 
 ExportOut runExport(const ExportJob& job, const std::function<void(double)>& progress, const std::atomic<bool>& cancel) {

@@ -388,7 +388,7 @@ int main(int argc, char** argv) {
             }
             const json& app = got["app"];
             const json& alone = got["alone"];
-            const double tol = self > 0 ? std::max(1e-6, 4 * self) : 0;
+            const double tol = self > 0 && self < 1e9 ? std::max(1e-6, 4 * self) : 0;  // a NaN or infinity mismatch never widens it
             const auto line = [&](const json& r) {
                 if (r.contains("error")) return std::string("didn't load: ") + r["error"].get<std::string>();
                 std::string s = std::to_string(r["paramsOff"].size()) + " parameters off";

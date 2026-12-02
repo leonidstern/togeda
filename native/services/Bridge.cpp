@@ -3523,7 +3523,7 @@ bool Bridge::handleExport(const SessionPtr& sp, const std::string& t, const json
                 return fail("plugins", "The plug-ins to print were loaded at another Engine Rate. Export again.");
             for (const auto& slot : it->second.chain->slots()) {
                 if (dynamic_cast<HardwareControl*>(slot->plugin.get())) return fail("gear", "Outboard gear prints only in real time, which the Togeda app can't do yet.");
-                if (slot->stopped.load(std::memory_order_acquire)) return fail("plugins", slot->name + " stopped working.");
+                if (!slot->bypass.load(std::memory_order_acquire) && slot->stopped.load(std::memory_order_acquire)) return fail("plugins", slot->name + " stopped working.");
             }
             // No key from the editor: the chain's own, from what it was loaded with (the cache adds what goes in).
             job->prints.push_back({int(index), it->second.chain, key.empty() ? chainPrintKey(it->second.spec) : key});
@@ -3813,7 +3813,7 @@ bool Bridge::processRun(const SessionPtr& sp, const json& msg, const json& req, 
     if (!it->second.creating.empty() || !it->second.errors.empty()) return fail("plugins", "The plug-in to render with isn't loaded.");
     for (const auto& slot : it->second.chain->slots()) {
         if (dynamic_cast<HardwareControl*>(slot->plugin.get())) return fail("gear", "Outboard gear renders only in real time, which the Togeda app can't do yet.");
-        if (slot->stopped.load(std::memory_order_acquire)) return fail("plugins", slot->name + " stopped working.");
+        if (!slot->bypass.load(std::memory_order_acquire) && slot->stopped.load(std::memory_order_acquire)) return fail("plugins", slot->name + " stopped working.");
     }
     job->chain = it->second.chain;
     job->ch = int(whole(msg, "ch", -1, -1, 64));
