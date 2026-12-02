@@ -34,6 +34,12 @@ fn mix(a: u32, b: u32, t: f32) -> Hsla {
     hex((r << 16) | (g << 8) | bl)
 }
 
+/// A selected clip's color: a step toward white (Leo 2026-12-02, S2 on the lab's clip selection options).
+fn picked_color(c: u32) -> u32 {
+    let ch = |s: u32| { let v = ((c >> s) & 255) as f32; (v + (255.0 - v) * 0.25).round() as u32 };
+    (ch(16) << 16) | (ch(8) << 8) | ch(0)
+}
+
 /// A 1.5 px frame.
 fn outline(window: &mut Window, x: f32, y: f32, w: f32, h: f32, c: Hsla) {
     let t = 1.5;
@@ -232,7 +238,7 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
                     continue;
                 }
                 let (x0, x1) = (e0.max(ax as f64 - 8.0) as f32, e1.min((ax + aw) as f64 + 8.0) as f32);
-                paint_clip(data, &peaks, t.color, t.midi, c, x0, y + 1.0, x1 - x0, th(i) - 2.0, ax, aw, v.ppb, left, false, false, quiet(&t.id), sel_on(i), window, cx);
+                paint_clip(data, &peaks, if ov.sel.contains(&c.id) { picked_color(t.color) } else { t.color }, t.midi, c, x0, y + 1.0, x1 - x0, th(i) - 2.0, ax, aw, v.ppb, left, false, false, quiet(&t.id), sel_on(i), window, cx);
                 if !c.gain.is_empty() {
                     let head = data.heads.lock().unwrap().get(&c.id).copied().unwrap_or(NAME_H);
                     let cx0 = ex(c.start_beats) as f32;
@@ -303,7 +309,7 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
                 if e1 - e0 < 0.5 { continue; }
                 let (x0, x1) = (e0.max(ax as f64 - 8.0) as f32, e1.min((ax + aw) as f64 + 8.0) as f32);
                 let c = project::Clip { id: k.key.clone(), name: k.name.clone(), start_beats: k.start_beats, len_beats: k.len_beats, hash: take.hash.clone(), notes: vec![], vel: vec![], repeats: vec![], color: take.color, mute: take.mute, lock: false, fades: None, gain: vec![] };
-                paint_clip(data, &peaks, t.color, t.midi, &c, x0, y + 1.0, x1 - x0, th(i) - 2.0, ax, aw, v.ppb, left, false, false, quiet(&t.id), sel_on(i), window, cx);
+                paint_clip(data, &peaks, if ov.sel.contains(&c.id) { picked_color(t.color) } else { t.color }, t.midi, &c, x0, y + 1.0, x1 - x0, th(i) - 2.0, ax, aw, v.ppb, left, false, false, quiet(&t.id), sel_on(i), window, cx);
             }
         }
         // Tracks a launched clip plays over: their arrangement clips grey out until Back to Arrangement.
@@ -383,19 +389,8 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
                 }
             }
         }
-        // Selection outlines and the drag's ghosts
+        // A selected clip is drawn a step lighter (S2), no outline; the drag's ghosts.
         let accent = hex(theme::ACCENT);
-        for i in first..last {
-            if rows.hidden(i) { continue; } // inside a closed group
-            let y = top(i);
-            for c in &tracks[i].clips {
-                // An audio clip's selection is its fade handles, no outline (Leo 2026-12-02, "just select clip, fade
-                // is enough"); a MIDI clip, which has none, keeps the outline.
-                if tracks[i].midi && ov.sel.contains(&c.id) && c.start_beats < right && c.start_beats + c.len_beats > left {
-                    outline(window, x_of(c.start_beats) + 1.0, y + 1.0, (c.len_beats * v.ppb) as f32 - 1.0, th(i) - 2.0, accent);
-                }
-            }
-        }
         for &(ti, start, len) in &ov.ghosts {
             if ti >= tracks.len() {
                 continue;

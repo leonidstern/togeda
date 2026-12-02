@@ -247,7 +247,8 @@ follow, add one line here in the same PR.
   on the lab): out no further than the whole project, the view never past half a screen before its end, and a pointer
   past the clips zooms round the project's end (nav::limit, anchor_on_project). The grid shows faintly over clips too
   (Live, Logic), bar lines debossed, the line between tracks a half-strength device pixel, the playhead's triangle 7 x 5
-  (T2), a clip's loop mark ∞ or its count ×N (LC6) (Leo 2026-12-02).
+  (T2), a clip's loop mark ∞ or its count ×N (LC6), a selected clip a step lighter (S2, no outline), the piano roll
+  zebra'd too (Leo 2026-12-02).
 - Main's row (and its automation lanes) stays at the bottom of Arrangement
   View when the tracks don't all fit; with few tracks it sits under the last
   one (Leo 2026-10-28).
