@@ -26,7 +26,7 @@ gpui = { workspace = true, features = ["test-support"] } # a window with no scre
 # The one-process app: the C++ engine in this process and, on a Mac, the Swift shell (src/app/native.rs).
 native = ["dep:togeda-engine", "dep:macshell"]
 # Shots with no screen (src/app/shots.rs): GPUI's headless app and offscreen renderer.
-shots = ["gpui/test-support", "gpui_platform/test-support"]
+shots = ["gpui/test-support", "gpui/bench-support", "gpui_platform/test-support"]
 
 [dependencies]
 anyhow = "1"

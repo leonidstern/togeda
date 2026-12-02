@@ -11,6 +11,15 @@
 //! `do:ShowDetailView` (a command from commands.rs, by its name), `click:600,200` and `right:600,200` (points in the
 //! window), `move:600,200`, `wait:300` (ms of the app's clock: timers, animations), `shot:name` (saves name.png).
 //! With no `shot:` step one `shot.png` is saved at the end. `--bench N` times N more shots of the last state.
+//!
+//! Checks without pixels (Leo 2026-12-02, after LoopUI's agent CLI: "ok" on the UI tree as text, saved scripts and
+//! work per frame): `state` prints what the window shows as words (`Shell::glance`: the view, what is open, the
+//! selection, the playhead, the info bar), `frame` draws one frame as the app would and keeps its cost (`frame.ms`,
+//! `frame.quads`, `frame.paths`, `frame.glyphs`, `frame.images`, `frame.shadows`), and `expect:key=value` checks one
+//! of them (`=` equal, `~` contains, `<` and `>` numbers; `expect:selected_clips=2`, `expect:info~Split`,
+//! `expect:frame.quads<4000`). A failed expect stops the run with its step and what the window showed.
+//! `shots --test a.test [b.test …]` runs saved scripts: one step a line, `#` comments, `open: <project>` and
+//! `size: WxH` lines first; every script opens its own window, the run fails (exit 1) when any expect fails.
 use super::*;
 use gpui::{AnyWindowHandle, HeadlessAppContext, Keystroke, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PlatformInput};
 use image::RgbaImage;
@@ -19,6 +28,9 @@ use image::RgbaImage;
 pub struct Shooter {
     cx: HeadlessAppContext,
     win: AnyWindowHandle,
+    shell: gpui::WindowHandle<super::shell::Shell>,
+    /// The last `frame` step's cost, read by `expect:frame.*`.
+    frame: Vec<(&'static str, String)>,
 }
 
 impl Shooter {
@@ -42,7 +54,7 @@ impl Shooter {
             proj_shell::make_project(proj_shell::ProjectIn { spec, data, doc, shared, bench: false, seconds: None, autoplay: false }, window, cx)
         })?;
         cx.run_until_parked();
-        Ok(Self { cx, win: win.into() })
+        Ok(Self { cx, win: win.into(), shell: win, frame: Vec::new() })
     }
 
     /// Keystrokes as GPUI writes them, space-separated: "cmd-e", "tab", "cmd-shift-z".
@@ -112,6 +124,52 @@ impl Shooter {
         self.cx.capture_screenshot(self.win)
     }
 
+    /// What the window shows, as words (`Shell::glance`), plus the last `frame` step's cost.
+    pub fn state(&mut self) -> anyhow::Result<Vec<(&'static str, String)>> {
+        let shell = self.shell;
+        let mut g = self.cx.update(|cx| shell.read(cx).map(|s| s.glance(cx)))?;
+        g.extend(self.frame.iter().cloned());
+        Ok(g)
+    }
+
+    /// Draws one frame the way the app does (no forced redraw: views that didn't change are replayed) and keeps
+    /// what it cost: the time and what went to the GPU.
+    pub fn frame(&mut self) -> anyhow::Result<Vec<(&'static str, String)>> {
+        let f = self.cx.update_window(self.win, |_, window, cx| {
+            let t = Instant::now();
+            window.draw(cx).clear(cx);
+            let ms = t.elapsed().as_secs_f64() * 1e3;
+            let sc = window.rendered_scene();
+            vec![
+                ("frame.ms", format!("{ms:.2}")),
+                ("frame.quads", sc.quads.len().to_string()),
+                ("frame.paths", sc.paths.len().to_string()),
+                ("frame.glyphs", (sc.monochrome_sprites.len() + sc.subpixel_sprites.len()).to_string()),
+                ("frame.images", sc.polychrome_sprites.len().to_string()),
+                ("frame.shadows", sc.shadows.len().to_string()),
+            ]
+        })?;
+        self.frame = f.clone();
+        Ok(f)
+    }
+
+    /// One check of `state` (`key=value`, `key~part`, `key<n`, `key>n`); the error says what the window showed.
+    pub fn expect(&mut self, check: &str) -> anyhow::Result<()> {
+        let at = check.find(['=', '~', '<', '>']).ok_or_else(|| anyhow::anyhow!("expect:{check}: write key=value, key~part, key<n or key>n"))?;
+        let (key, op, want) = (check[..at].trim(), &check[at..at + 1], check[at + 1..].trim());
+        let state = self.state()?;
+        let got = state.iter().find(|(k, _)| *k == key).map(|(_, v)| v.clone())
+            .ok_or_else(|| anyhow::anyhow!("expect:{check}: no {key} (keys: {})", state.iter().map(|(k, _)| *k).collect::<Vec<_>>().join(", ")))?;
+        let num = |s: &str| s.parse::<f64>().map_err(|_| anyhow::anyhow!("expect:{check}: {s:?} is not a number"));
+        let ok = match op {
+            "=" => got == want,
+            "~" => got.contains(want),
+            "<" => num(&got)? < num(want)?,
+            _ => num(&got)? > num(want)?,
+        };
+        if ok { Ok(()) } else { anyhow::bail!("expect:{check} failed: {key} is {got:?}") }
+    }
+
     /// `shot` saved as a PNG.
     pub fn save(&mut self, path: &std::path::Path) -> anyhow::Result<()> {
         let img = self.shot()?;
@@ -123,6 +181,11 @@ impl Shooter {
     /// Runs one step of the command line's form (`key:…`, `do:…`, `click:x,y`, `right:x,y`, `move:x,y`, `wait:ms`,
     /// `shot:name`); a shot is saved under `out`. Returns whether it was a shot.
     pub fn step(&mut self, step: &str, out: &std::path::Path) -> anyhow::Result<bool> {
+        match step {
+            "state" => { for (k, v) in self.state()? { println!("{k}: {v}"); } return Ok(false); }
+            "frame" => { let f = self.frame()?; println!("{}", f.iter().map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>().join(" ")); return Ok(false); }
+            _ => {}
+        }
         let (k, v) = step.split_once(':').ok_or_else(|| anyhow::anyhow!("step {step}: write kind:value"))?;
         let xy = || -> anyhow::Result<(f32, f32)> {
             let (x, y) = v.split_once(',').ok_or_else(|| anyhow::anyhow!("step {step}: write x,y"))?;
@@ -136,7 +199,8 @@ impl Shooter {
             "move" => { let (x, y) = xy()?; self.hover(x, y)? }
             "wait" => self.wait(v.parse()?),
             "shot" => { self.save(&out.join(format!("{v}.png")))?; return Ok(true); }
-            _ => anyhow::bail!("step {step}: kinds are key, do, click, right, move, wait, shot"),
+            "expect" => self.expect(v)?,
+            _ => anyhow::bail!("step {step}: kinds are key, do, click, right, move, wait, shot, expect (and state, frame)"),
         }
         Ok(false)
     }
@@ -147,6 +211,9 @@ pub fn shots() -> anyhow::Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let (mut spec, mut out, mut bench, mut w, mut h) = (None::<String>, PathBuf::from("shots"), 0usize, 1440.0f32, 900.0f32);
     let mut steps = Vec::new();
+    if args.first().map(String::as_str) == Some("--test") {
+        return run_tests(&args[1..]);
+    }
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
@@ -156,9 +223,11 @@ pub fn shots() -> anyhow::Result<()> {
                 if let Some((a, b)) = it.next().and_then(|s| s.split_once('x')) { w = a.parse()?; h = b.parse()?; }
             }
             "-h" | "--help" => {
-                println!("shots <project | file.togeda | synthetic:TxC> [--size 1440x900] [--out DIR] [--bench N] [key:cmd-e] [do:Command] [click:x,y] [right:x,y] [move:x,y] [wait:ms] [shot:name]");
+                println!("shots <project | file.togeda | synthetic:TxC> [--size 1440x900] [--out DIR] [--bench N] [key:cmd-e] [do:Command] [click:x,y] [right:x,y] [move:x,y] [wait:ms] [shot:name] [state] [frame] [expect:key=value]");
+                println!("shots --test a.test [b.test …]   (one step a line, # comments, open: and size: lines first)");
                 return Ok(());
             }
+            "state" | "frame" => steps.push(a.clone()),
             s if spec.is_none() && !s.contains(':') || s.starts_with("synthetic:") && spec.is_none() => spec = Some(s.to_string()),
             s => steps.push(s.to_string()),
         }
@@ -188,6 +257,52 @@ pub fn shots() -> anyhow::Result<()> {
     Ok(())
 }
 
+/// A saved script: its project, window size and steps.
+struct Script { spec: String, w: f32, h: f32, steps: Vec<(usize, String)> }
+
+/// Reads a `.test` file: `open:` and `size:` lines, then one step a line (`#` starts a comment).
+fn read_script(text: &str) -> anyhow::Result<Script> {
+    let mut sc = Script { spec: "synthetic:20x10".into(), w: 1440.0, h: 900.0, steps: Vec::new() };
+    for (i, line) in text.lines().enumerate() {
+        let line = line.split(" #").next().unwrap_or("").trim();
+        if line.is_empty() || line.starts_with('#') { continue; }
+        if let Some(v) = line.strip_prefix("open:") { sc.spec = v.trim().to_string(); continue; }
+        if let Some(v) = line.strip_prefix("size:") {
+            let (a, b) = v.trim().split_once('x').ok_or_else(|| anyhow::anyhow!("line {}: size: WxH", i + 1))?;
+            (sc.w, sc.h) = (a.parse()?, b.parse()?);
+            continue;
+        }
+        sc.steps.push((i + 1, line.to_string()));
+    }
+    Ok(sc)
+}
+
+/// `shots --test`: each script in its own window; a line per script, and exit 1 when one failed.
+fn run_tests(files: &[String]) -> anyhow::Result<()> {
+    let mut failed = 0;
+    for f in files {
+        let path = PathBuf::from(f);
+        let t = Instant::now();
+        let res = (|| -> anyhow::Result<usize> {
+            let sc = read_script(&std::fs::read_to_string(&path)?)?;
+            // A project named relative to the script is found from the script's folder.
+            let spec = match path.parent().map(|d| d.join(&sc.spec)) { Some(p) if p.exists() => p.to_string_lossy().into_owned(), _ => sc.spec.clone() };
+            let out = path.with_extension("shots");
+            let mut s = Shooter::open(&spec, sc.w, sc.h)?;
+            for (line, st) in &sc.steps {
+                s.step(st, &out).map_err(|e| anyhow::anyhow!("line {line}: {e}"))?;
+            }
+            Ok(sc.steps.iter().filter(|(_, st)| st.starts_with("expect:")).count())
+        })();
+        match res {
+            Ok(n) => println!("ok   {f}  ({n} checks, {:.0} ms)", t.elapsed().as_secs_f64() * 1e3),
+            Err(e) => { failed += 1; println!("FAIL {f}  {e}"); }
+        }
+    }
+    if failed > 0 { anyhow::bail!("{failed} of {} scripts failed", files.len()); }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     /// The editor opens, takes a click, a command and a key, and draws at 2x. Needs a renderer: a GPU, or software
@@ -205,6 +320,25 @@ mod tests {
         assert_ne!(before.as_raw(), after.as_raw(), "Session View draws something else");
         assert!(s.step("shot:session", &dir).unwrap());
         assert!(dir.join("session.png").exists());
+        // Checks without pixels: the view and the selection as words, and what a frame drew.
+        s.step("expect:view=session", &dir).unwrap();
+        s.step("do:ToggleSessionView", &dir).unwrap();
+        s.step("do:SelectAll", &dir).unwrap();
+        s.step("expect:view=arrangement", &dir).unwrap();
+        let n = s.state().unwrap().into_iter().find(|(k, _)| *k == "clips").unwrap().1;
+        s.step(&format!("expect:selected_clips={n}"), &dir).unwrap();
+        s.step("frame", &dir).unwrap();
+        s.step("expect:frame.quads>0", &dir).unwrap();
+        let err = s.step("expect:view=session", &dir).unwrap_err().to_string();
+        assert!(err.contains("view is \"arrangement\""), "{err}");
+    }
+
+    /// A saved script: its header lines, steps with their line numbers, comments left out.
+    #[test]
+    fn a_test_script_reads_its_project_size_and_steps() {
+        let sc = super::read_script("# a check\nopen: Demo\nsize: 800x600\n\ndo:SelectAll  # every clip\nexpect:selected_clips=7\n").unwrap();
+        assert_eq!((sc.spec.as_str(), sc.w, sc.h), ("Demo", 800.0, 600.0));
+        assert_eq!(sc.steps, vec![(5, "do:SelectAll".to_string()), (6, "expect:selected_clips=7".to_string())]);
     }
 
     /// A fake peer's pointer, selected clip, selected time and drag, drawn in their color (`TOGEDA_SHOTS_OUT` keeps
