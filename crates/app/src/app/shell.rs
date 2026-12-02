@@ -267,7 +267,10 @@ impl Shell {
             let song = doc.as_ref()?.read(cx).song.clone();
             { let l = tl3.read(cx).live()?; editor_core::missing::of_live(&song, &l) }
         });
-        let menu = cx.new(|cx| crate::panels::audio::AudioMenu::new(live, cx).with_heavy(heavy).with_missing(missing));
+        let (sh1, sh2) = (self.timeline.read(cx).shared.clone(), self.timeline.read(cx).shared.clone());
+        let why: crate::panels::audio::WhyOf = Rc::new(move |_: &App| sh1.why.lock().unwrap().clone());
+        let retry: crate::panels::audio::RetryFn = Rc::new(move |_: &App| sh2.retry.notify_one());
+        let menu = cx.new(|cx| crate::panels::audio::AudioMenu::new(live, cx).with_heavy(heavy).with_missing(missing).with_start(why, retry));
         cx.subscribe_in(&menu, window, |this, _, ev: &crate::panels::audio::AudioEvent, window, cx| match ev {
             crate::panels::audio::AudioEvent::Close => this.toggle_audio(window, cx),
             crate::panels::audio::AudioEvent::Track(id) => {
@@ -406,7 +409,10 @@ impl Shell {
         if self.sheet.clone().is_some_and(|s| s.downcast::<ShortcutsSheet>().is_ok()) { return self.close_sheet(window, cx); }
         if self.export_cancel.is_some() { return; } // an export's status keeps the sheet
         let v = cx.new(ShortcutsSheet::new);
-        cx.subscribe_in(&v, window, |this, _, _: &ShortcutsEvent, window, cx| this.close_sheet(window, cx)).detach();
+        cx.subscribe_in(&v, window, |this, _, ev: &ShortcutsEvent, window, cx| match ev {
+            ShortcutsEvent::Close => this.close_sheet(window, cx),
+            ShortcutsEvent::Keys(k) => this.timeline.read(cx).keep_keys_with_account(*k),
+        }).detach();
         let f = v.read(cx).focus_handle().clone();
         window.focus(&f, cx);
         self.set_sheet(v.into(), cx);

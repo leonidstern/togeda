@@ -14,9 +14,18 @@ impl Timeline {
     pub(in crate::app) fn watch_plugin_windows(&mut self, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| loop {
             cx.background_executor().timer(Duration::from_millis(500)).await;
-            if this.update(cx, |t, cx| t.take_window_reads(cx)).is_err() { break; }
+            if this.update(cx, |t, cx| { t.take_notes(cx); t.take_account_keys(cx); t.take_window_reads(cx) }).is_err() { break; }
         })
         .detach();
+    }
+
+    /// What the app's errors and missing files made: the info bar says it (the web toasted each).
+    fn take_notes(&mut self, cx: &mut Context<Self>) {
+        let Some(live) = self.live() else { return };
+        let notes = live.take_notes();
+        if notes.is_empty() { return; }
+        self.status(notes.join(" "));
+        cx.notify();
     }
 
     fn take_window_reads(&mut self, cx: &mut Context<Self>) {

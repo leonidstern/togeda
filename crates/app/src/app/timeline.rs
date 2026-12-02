@@ -47,6 +47,8 @@ use timeline_verbs::TrackCmd;
 #[path = "timeline_record.rs"]
 mod timeline_record;
 
+#[path = "timeline_keys.rs"]
+mod timeline_keys;
 #[path = "timeline_window_settings.rs"]
 mod timeline_window_settings;
 #[path = "timeline_midi_rec.rs"]

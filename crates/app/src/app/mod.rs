@@ -268,6 +268,10 @@ struct Shared {
     link: Mutex<Option<tokio::sync::oneshot::Sender<()>>>,
     /// While connecting: the project's sound files the app has read, of how many (the info bar's loading line).
     loading: Mutex<(usize, usize)>,
+    /// Why the app couldn't be reached or couldn't start its engine, for the Audio menu; cleared once connected.
+    why: Mutex<Option<String>>,
+    /// The Audio menu's Try Again: the app thread's wait before the next try ends now.
+    retry: tokio::sync::Notify,
 }
 
 impl Shared {

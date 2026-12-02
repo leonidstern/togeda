@@ -400,6 +400,8 @@ pub async fn connect_counting(op: &Opened, data_dir: &Path, buffer: u32, loading
         // `nativeOn`'s answer came before this reader: its output starts the menu.
         let mut a = audio.lock().unwrap();
         if let Some(out) = &out { a.take(&ServerMsg::NativeOut { out: out.clone() }); }
+        // Clips whose files the app doesn't have play silent: said once after connecting.
+        a.note_missing(&unknown_files);
     }
     let plugins = Arc::new(Mutex::new(PluginList::default()));
     let midi = Arc::new(Mutex::new(crate::midi::MidiIn::default()));
@@ -814,10 +816,26 @@ impl Live {
         self.handle.spawn(async move {
             match me.client.native_buffer(frames).await {
                 Ok(out) => { me.audio.lock().unwrap().take(&ServerMsg::NativeOut { out }); }
-                Err(e) => me.errors.lock().unwrap().push(format!("Buffer Size {frames}: {e}")),
+                Err(e) => {
+                    me.errors.lock().unwrap().push(format!("Buffer Size {frames}: {e}"));
+                    me.audio.lock().unwrap().note_error(&format!("Buffer Size {frames}: {e}"));
+                }
             }
         });
     }
+    /// Try Native again after an error (the Audio menu's Try Again): the output starts, or the why says what's wrong.
+    pub fn try_native(self: &Arc<Self>) {
+        let me = self.clone();
+        self.handle.spawn(async move {
+            match me.client.native_on(&me.project, Some(crate::audio::saved_buffer()), false).await {
+                Ok((_, Some(out))) => { me.audio.lock().unwrap().take(&ServerMsg::NativeOut { out }); }
+                Ok(_) => {}
+                Err(e) => { me.audio.lock().unwrap().note_error(&e.to_string()); }
+            }
+        });
+    }
+    /// The info bar's lines the app's errors and missing files made since the last call.
+    pub fn take_notes(&self) -> Vec<String> { self.audio.lock().unwrap().take_notes() }
     /// Plug-ins: look for new ones (the list follows as each format is done).
     /// Main's loudness now: [momentary, short-term, integrated, true peak].
     pub fn loudness(&self) -> [f64; 4] { *self.loud.lock().unwrap() }
