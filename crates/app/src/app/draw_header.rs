@@ -40,10 +40,10 @@ fn centered(window: &mut Window, cx: &mut App, s: &str, r: (f32, f32, f32, f32),
 }
 fn at(ox: f32, y: f32, r: (f32, f32, f32, f32)) -> (f32, f32, f32, f32) { (ox + r.0, y + r.1, r.2, r.3) }
 
-/// The "0.0" or "C" box: the page's color with a faint frame, the value centered (accent while a lane plays it).
+/// The "0.0" or "C" box: the S button's grey (fill-3) with no frame (H6, then "this grey maybe as S", Leo 2026-12-02),
+/// the value centered (accent while a lane plays it).
 fn value_box(window: &mut Window, cx: &mut App, r: (f32, f32, f32, f32), s: &str, automated: bool) {
-    boxed(window, r, hex(theme::PAGE));
-    framed(window, r, hex(theme::FILL_2));
+    boxed(window, r, hex(theme::FILL_3));
     // Tabular digits: the value keeps its place while a fader moves (the counter and toolbar do the same).
     if s.is_empty() { return; }
     let run = TextRun { len: s.len(), font: theme::ui_font_tnum(), color: hex(if automated { theme::ACCENT } else { theme::FG }), background_color: None, underline: None, strikethrough: None };
@@ -64,15 +64,16 @@ fn number_and_solo(window: &mut Window, cx: &mut App, ox: f32, y: f32, label: &s
 }
 
 /// The lines under the name: inserts, "N more", the "+" and the lines after them (Inserts.tsx). `drop` is where a
-/// dragged insert would go.
+/// dragged insert would go. H6 (Leo 2026-12-02, "too much black lines in track header"): an insert is a light fill-1
+/// row (still a slot to drag), the "+" plain words, no frames or black inside the header.
 pub(super) fn paint_lines(window: &mut Window, cx: &mut App, lines: &[Line], ox: f32, y: f32, y0: f32, indent: f32, track_off: bool, drop: Option<usize>) {
     for (i, l) in lines.iter().enumerate() {
         let r = inserts::rect(ox, y, y0, lines, i, indent);
         let ty = r.1 + (r.3 - T_XS - 4.0) / 2.0;
         match l.kind {
             Kind::Insert => {
-                let bg = if l.warn { mix(theme::PAGE.rgb, theme::WARNING.rgb, 0.22) } else { hex(theme::PAGE) };
-                boxed(window, r, bg);
+                boxed(window, r, hex(theme::FILL_1));
+                if l.warn { boxed(window, r, hex(theme::WARNING).opacity(0.22)); }
                 let dim = l.off || track_off;
                 let s = (r.0 + inserts::SQUARE_X, r.1 + (r.3 - inserts::SQUARE) / 2.0, inserts::SQUARE, inserts::SQUARE);
                 if l.warn { boxed(window, s, hex(theme::WARNING)) }
@@ -101,11 +102,10 @@ pub(super) fn paint_lines(window: &mut Window, cx: &mut App, lines: &[Line], ox:
             }
             Kind::More => text(window, cx, &l.name, r.0 + 18.0, r.1 + (r.3 - T_MICRO - 4.0) / 2.0, T_MICRO, hex(theme::FG_2)),
             Kind::Plus => {
-                framed(window, r, hex(theme::PAGE));
                 text(window, cx, &l.name, r.0 + 6.0, ty, T_XS, hex(theme::FG_3));
             }
             Kind::Tail => {
-                framed(window, r, hex(theme::FILL_3));
+                boxed(window, r, hex(theme::FILL_1));
                 let c = if l.warn { theme::DANGER } else if l.off { theme::FG_3 } else { theme::FG_2 };
                 text(window, cx, &l.name, r.0 + 6.0, r.1 + (r.3 - T_MICRO - 4.0) / 2.0, T_MICRO, hex(c));
             }

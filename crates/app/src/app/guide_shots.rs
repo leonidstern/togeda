@@ -266,7 +266,7 @@ pub fn guide_shots() -> Result<()> {
         let path = out.join(format!("{}.png", s.name));
         let img = match (s.at, full) {
             (Some((x, y)), false) => {
-                let (w, h) = png_size(&path).filter(|_| s.crop.0 == 0).unwrap_or(s.crop);
+                let (w, h) = png_size(&path).filter(|&(w, h)| s.crop.0 == 0 && w > 0 && h > 0).unwrap_or(s.crop);
                 let (x, y) = ((x * 2.0) as u32, (y * 2.0) as u32);
                 let (w, h) = (w.min(img.width().saturating_sub(x)), h.min(img.height().saturating_sub(y)));
                 image::imageops::crop_imm(&img, x, y, w, h).to_image()
