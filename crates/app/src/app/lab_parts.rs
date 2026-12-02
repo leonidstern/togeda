@@ -182,6 +182,12 @@ fn panels() -> Vec<Part> {
             cell("Send Feedback", (480.0, 72.0, 480.0, 444.0), &["do:SendFeedback"]),
             cell("Alternatives", (508.0, 70.0, 424.0, 200.0), &["do:Alternatives"]).setup(|p| p.edit("anna", |d, _| { let _ = editor_core::alternatives::create(d, "Claude cut"); })),
         ] },
+        Part { name: "Share, Shortcuts, plug-ins", about: "Share, Keyboard Shortcuts, the plug-in picker from an insert's +, and the Audio menu's Plug-ins tab.", cells: vec![
+            cell("Share", WIN, &["do:Share", "move:700,820"]),
+            cell("Keyboard Shortcuts", WIN, &["do:KeyboardShortcuts", "move:700,820"]),
+            cell("Plug-in picker", WIN, &["click:305,219", "move:700,820"]),
+            cell("Audio: Plug-ins", WIN, &[]).live(|sh, _| audio_tab(sh, crate::panels::audio::Tab::Plugins)),
+        ] },
     ]
 }
 
