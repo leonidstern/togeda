@@ -647,6 +647,18 @@ impl Live {
     pub fn slot_state(&self, s: &project::types::FxSlot) -> Option<String> {
         crate::chains::Chains::slot_state(s, &self.states.lock().unwrap())
     }
+    /// A loaded slot's settings as its plug-in reports them now (base64, and each parameter's value): what was set in
+    /// its own window (Render with Plug-in reads its preview's this way).
+    pub async fn read_state(self: Arc<Self>, track: String, key: String) -> std::result::Result<(String, std::collections::BTreeMap<String, f64>), String> {
+        let me = self.clone();
+        let r = self.on_runtime(async move {
+            me.client.request_within(std::time::Duration::from_secs(5), |req| applink::msg::ClientMsg::State { track, key, req: Some(req) }).await
+        }).await.map_err(|e| e.to_string())?;
+        match r.map_err(|e| e.to_string())? {
+            applink::msg::ServerMsg::State { data, params, .. } => Ok((data, params.into_iter().filter(|p| !p.id.is_empty()).map(|p| (p.id, p.v)).collect())),
+            _ => Err("The Togeda app didn't say the plug-in's settings.".into()),
+        }
+    }
     pub fn print_ready(&self, id: &str) -> Option<std::result::Result<(), String>> { self.chains.lock().unwrap().print_ready(id) }
     pub fn unload_print(&self, id: &str) {
         self.chains.lock().unwrap().prints.remove(id);

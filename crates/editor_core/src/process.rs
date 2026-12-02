@@ -328,6 +328,58 @@ pub fn play_version(ed: &mut Editor, song: &Song, clip: &str, on: usize, frames:
     Ok(())
 }
 
+// ---------- Preview and the plug-in's own window (ProcessView.tsx Preview, Plug-in Window) ----------
+// The picked plug-in plays on a track of its own that only this window's engine hears: a copy of the clip being
+// rendered, through that one plug-in. Its window opens on that copy, so the settings are tried while it loops, and
+// Render reads them back from it. Preview (Pro Tools' AudioSuite Preview) loops the clip, or the time selection inside
+// it, with the rest muted; the playhead stays where it was.
+
+/// The preview's track in this window's engine (never in the project).
+pub const PREVIEW_TRACK: &str = "preview:process";
+/// Its one slot's key.
+pub const PREVIEW_KEY: &str = "p";
+
+/// What the open panel plays: the clip and the plug-in with its settings; `on` while Preview plays.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Preview { pub clip: String, pub settings: Settings, pub on: bool }
+
+/// The project as this person hears it while the panel is open: the clip's copy on the preview track through the
+/// plug-in (muted until Preview plays; then every other track is muted). None when the clip is gone.
+pub fn preview_song(song: &Song, p: &Preview) -> Option<Song> {
+    let c = song.clips.iter().find(|c| c.id == p.clip)?;
+    let t = song.tracks.iter().find(|t| t.id == c.span.t)?;
+    let mut out = song.clone();
+    let s = &p.settings;
+    let slot = project::types::FxSlot { key: PREVIEW_KEY.into(), plugin: s.plug.id.clone(), name: s.plug.name.clone(), vendor: s.plug.vendor.clone(),
+        format: s.plug.format.clone(), state: s.state.clone(), params: s.params.clone(), ..Default::default() };
+    let track = project::types::Track {
+        id: PREVIEW_TRACK.into(), kind: t.kind.clone(), name: format!("{} (Preview)", t.name), color: t.color, volume_db: t.volume_db, pan: t.pan,
+        mute: !p.on, fx: vec![slot], timebase: t.timebase.clone(), midi: t.midi, ..Default::default()
+    };
+    let mut copy = (**c).clone();
+    copy.id = format!("{PREVIEW_TRACK}:{}", c.id);
+    copy.span.t = PREVIEW_TRACK.into();
+    copy.lane = None;
+    copy.mute = false;
+    if p.on { for x in out.tracks.iter_mut() { x.mute = true; } }
+    out.tracks.push(track);
+    out.clips.push(Arc::new(copy));
+    Some(out)
+}
+
+/// The part of the clip Preview loops (ticks): a time selection inside it on its track, else the whole clip.
+pub fn preview_part(song: &Song, clip: &str, range: Option<(f64, f64, &[String])>) -> Option<(f64, f64)> {
+    let c = song.clips.iter().find(|c| c.id == clip)?;
+    let (s, e) = (c.span.s, c.end_tick.max(c.span.s));
+    if let Some((a, b, tracks)) = range && tracks.iter().any(|t| *t == c.span.t) {
+        let (a, b) = (a.max(s), b.min(e));
+        let rate = if song.rate > 0.0 { song.rate } else { 48000.0 };
+        let frames = |t: f64| song.tempo.as_ref().map_or(t / project::PPQ * 60.0 / song.bpm.max(1.0) * rate, |m| m.frame_at(t));
+        if b > a && frames(b) - frames(a) >= rate * 0.05 { return Some((a, b)); }
+    }
+    Some((s, e))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -483,4 +535,40 @@ mod tests {
         assert!(plan_for(&song, &[c.id.clone()], None, &|_| Some(1.0e7), true).unwrap().clips.len() >= 2);
     }
 
+
+    #[test]
+    fn preview_plays_a_copy_through_the_plugin_heard_here_only() {
+        let (_d, doc) = doc();
+        let song = doc.song();
+        let c = first_audio(&song);
+        let mut p = Preview { clip: c.id.clone(), settings: plug(), on: false };
+        let heard = preview_song(&song, &p).unwrap();
+        let t = heard.tracks.iter().find(|t| t.id == PREVIEW_TRACK).unwrap();
+        assert!(t.mute, "muted until Preview plays: its window can open meanwhile");
+        assert_eq!((t.fx.len(), t.fx[0].key.as_str(), t.fx[0].plugin.as_str()), (1, PREVIEW_KEY, "AU:aufx:gain:appl"));
+        let copy = heard.clips.iter().find(|x| x.span.t == PREVIEW_TRACK).unwrap();
+        assert_eq!((copy.span.s, copy.span.o, copy.blob.clone()), (c.span.s, c.span.o, c.blob.clone()));
+        assert_eq!(heard.clips.len(), song.clips.len() + 1);
+        assert!(song.tracks.iter().all(|t| t.id != PREVIEW_TRACK), "the project itself is untouched");
+        p.on = true;
+        let heard = preview_song(&song, &p).unwrap();
+        assert!(heard.tracks.iter().all(|t| t.mute == (t.id != PREVIEW_TRACK)), "Preview: only the copy plays");
+        p.clip = "gone".into();
+        assert!(preview_song(&song, &p).is_none());
+    }
+
+    #[test]
+    fn preview_loops_the_selection_inside_the_clip() {
+        let (_d, doc) = doc();
+        let song = doc.song();
+        let c = first_audio(&song);
+        let whole = preview_part(&song, &c.id, None).unwrap();
+        assert_eq!(whole, (c.span.s, c.end_tick));
+        let tracks = vec![c.span.t.clone()];
+        let mid = (c.span.s + c.end_tick) / 2.0;
+        assert_eq!(preview_part(&song, &c.id, Some((mid, c.end_tick + 1e6, &tracks))).unwrap(), (mid, c.end_tick));
+        // On another track, or too short: the whole clip.
+        assert_eq!(preview_part(&song, &c.id, Some((mid, c.end_tick, &["x".to_string()]))).unwrap(), whole);
+        assert_eq!(preview_part(&song, &c.id, Some((mid, mid + 1.0, &tracks))).unwrap(), whole);
+    }
 }

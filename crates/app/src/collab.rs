@@ -37,6 +37,13 @@ pub fn recheck(cx: &App) {
     }
 }
 
+/// A flag set by each `recheck` (online.rs looks again then too).
+pub fn watch_rechecks(cx: &mut App) -> Arc<AtomicBool> {
+    let again = Arc::new(AtomicBool::new(false));
+    cx.default_global::<Rechecks>().0.lock().unwrap().push(Arc::downgrade(&again));
+    again
+}
+
 /// Waits after a failed look (no network, the api down): 30 s, then 60 s, at most 5 tries until the next recheck.
 const RETRY: [u64; 5] = [30, 60, 60, 60, 60];
 

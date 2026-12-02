@@ -46,7 +46,7 @@ impl Shell {
             BrowserEvent::LockProject(f, want) => self.lock_project(&f, want, cx),
             BrowserEvent::ImportTracksFrom(f) => self.show_pick(f, window, cx),
             BrowserEvent::Combine(list) => self.combine_projects(list, window, cx),
-            BrowserEvent::AddFile(_) | BrowserEvent::AddPlugin(_) | BrowserEvent::AddPreset(_) | BrowserEvent::OpenPlace(_) | BrowserEvent::MoveSection { .. } => {}
+            BrowserEvent::AddFile(_) | BrowserEvent::AddPlugin(_) | BrowserEvent::AddPreset(_) | BrowserEvent::AddFetched { .. } | BrowserEvent::Say(_) | BrowserEvent::MoveSection { .. } => {}
         }
     }
 

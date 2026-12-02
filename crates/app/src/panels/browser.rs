@@ -6,7 +6,11 @@
 //! Recordings (jams from the Session app and takes recorded here) and the five plug-in Collections sit with them.
 //! A Project Audio file drags onto the timeline (a track at the drop time, timeline_import.rs); a section drags above
 //! or below another in the Sections list to move its time there, Option-drag to copy it (timeline_sections.rs).
-//! Not yet here: My Library (the account's files), a Place's files and the preview bar.
+//! My Library lists the account's files (`GET /v1/library`, signed in); Places open folder by folder through the app
+//! (Bridge.cpp `list`). A click on a file of Project Audio, a Place or My Library previews it to this person only
+//! (the preview bar at the foot: Preview on Click, play or stop, what plays); a double-click adds it to the selected
+//! track at the playhead, and it drags onto the timeline (timeline_import.rs fetches a Place's or the library's file
+//! first). The rows' logic is editor_core::browse.
 use super::state::{Doc, Library, ProjectEntry};
 use crate::kit::{theme, FieldEvent, GroupRow, ListRow, Push, Seg, TextField};
 use gpui::{
@@ -16,10 +20,10 @@ use project::Song;
 use std::collections::BTreeSet;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Section { Projects, Project, Tracks, Sections, Recordings, Plugins, Places }
+pub enum Section { Projects, Project, Tracks, Sections, Recordings, Library, Plugins, Places }
 
-pub const SECTIONS: [Section; 7] =
-    [Section::Projects, Section::Project, Section::Tracks, Section::Sections, Section::Recordings, Section::Plugins, Section::Places];
+pub const SECTIONS: [Section; 8] =
+    [Section::Projects, Section::Project, Section::Tracks, Section::Sections, Section::Recordings, Section::Library, Section::Plugins, Section::Places];
 
 impl Section {
     pub fn name(self) -> &'static str {
@@ -29,6 +33,7 @@ impl Section {
             Section::Tracks => "Tracks",
             Section::Sections => "Sections",
             Section::Recordings => "Recordings",
+            Section::Library => "My Library",
             Section::Plugins => "Plug-ins",
             Section::Places => "Places",
         }
@@ -40,6 +45,7 @@ impl Section {
             Section::Tracks => "≡",
             Section::Sections => "▭",
             Section::Recordings => "●",
+            Section::Library => "♫",
             Section::Plugins => "⏚",
             Section::Places => "▱",
         }
@@ -74,7 +80,12 @@ pub enum What {
     Preset(String),
     /// A line that only says something (no rack presets yet).
     Note,
-    Place(String),
+    /// A Place's folder (its top when `path` is empty): a click opens or closes it.
+    Folder { place: String, path: String },
+    /// An audio file in a Place.
+    PlaceFile { place: String, path: String, name: String },
+    /// A file of My Library.
+    LibFile(editor_core::browse::LibraryFile),
     /// Projects' "Empty Trash…" line.
     EmptyTrash,
 }
@@ -278,12 +289,38 @@ pub fn items_of(section: Section, song: &Song, open_name: &str, lib: &Library, h
             v
         }
         Section::Plugins => plugin_rows(&lib.plugins, &editor_core::presets::Store::load().entries),
-        Section::Places => lib.places.iter().map(|p| item(format!("pc:{}", p.id), &p.name, What::Place(p.id.clone()))).collect(),
+        Section::Library => match &lib.my_library {
+            super::state::MyLibrary::Got(files) => files.iter().map(|f| {
+                let (title, sub, len) = editor_core::browse::library_row(f, |ms| super::ago(ms, now));
+                let mut it = item(format!("l:{}", f.hash), title, What::LibFile(f.clone()));
+                it.sub = Some(sub);
+                it.right = len;
+                it
+            }).collect(),
+            _ => vec![],
+        },
+        Section::Places => {
+            use editor_core::browse::{PlaceKind, place_rows};
+            let places: Vec<(String, String)> = lib.places.iter().map(|p| (p.id.clone(), p.name.clone())).collect();
+            place_rows(&places, &lib.place_open, &lib.place_lists).into_iter().map(|r| {
+                let what = match r.kind {
+                    PlaceKind::Folder { place, path, .. } => What::Folder { place, path },
+                    PlaceKind::File { place, path, name } => What::PlaceFile { place, path, name },
+                    PlaceKind::Note => What::Note,
+                };
+                let note = what == What::Note;
+                let mut it = item(r.key, r.title, what);
+                it.sub = r.sub;
+                it.indent = r.depth;
+                it.dim = note;
+                it
+            }).collect()
+        }
     }
 }
 
 /// The collections' colors, as the Save sheet shows them.
-const COLLECTION_COLORS: [u32; 5] = [theme::DANGER.rgb, theme::TRACK[0], theme::WARNING.rgb, theme::LEVEL.rgb, theme::ACCENT.rgb];
+pub(crate) const COLLECTION_COLORS: [u32; 5] = [theme::DANGER.rgb, theme::TRACK[0], theme::WARNING.rgb, theme::LEVEL.rgb, theme::ACCENT.rgb];
 
 fn count(section: Section, song: &Song, lib: &Library) -> usize {
     match section {
@@ -292,14 +329,24 @@ fn count(section: Section, song: &Song, lib: &Library) -> usize {
         Section::Tracks => song.tracks.len(),
         Section::Sections => song.sections.len(),
         Section::Recordings => { let (j, t) = editor_core::recordings::recordings(song); j.iter().map(|j| j.players.len()).sum::<usize>() + t.len() }
+        Section::Library => match &lib.my_library { super::state::MyLibrary::Got(f) => f.len(), _ => 0 },
         Section::Plugins => lib.plugins.len(),
         Section::Places => lib.places.len(),
     }
 }
 
-/// A Project Audio file being dragged onto the timeline.
+/// A file being dragged onto the timeline: one of Project Audio (`hash`), or one fetched first (`from`).
 #[derive(Clone, Debug)]
-pub struct FileDrag { pub hash: String, pub name: String }
+pub struct FileDrag { pub hash: String, pub name: String, pub from: FileFrom }
+/// Where a dragged or added file comes from.
+#[derive(Clone, Debug, PartialEq)]
+pub enum FileFrom {
+    Project,
+    /// A file in Places, read through the app.
+    Place { place: String, path: String },
+    /// A file of My Library, downloaded from its project.
+    Library(editor_core::browse::LibraryFile),
+}
 /// A section being dragged in the Sections list (its marker's id).
 #[derive(Clone, Debug)]
 pub struct SectionDrag { pub key: String, pub name: String }
@@ -312,10 +359,13 @@ type Act = Box<dyn Fn(&mut BrowserPanel, &mut Context<BrowserPanel>)>;
 pub enum BrowserEvent {
     OpenProject(std::path::PathBuf),
     AddFile(String),
+    /// A Place's or My Library's file: on the selected track at the playhead, else a new track (fetched first).
+    AddFetched { name: String, from: FileFrom },
     AddPlugin(String),
     /// A saved rack or plug-in preset: onto the selected track's chain, at the end.
     AddPreset(String),
-    OpenPlace(String),
+    /// A line for the status bar (a preview or a folder that didn't work).
+    Say(String),
     /// Projects' New Project button.
     NewProject,
     /// Rename Project…, Show in Finder (one project's .togeda).
@@ -354,6 +404,11 @@ pub struct BrowserPanel {
     menu: Option<(gpui::Point<gpui::Pixels>, std::path::PathBuf)>,
     /// A section dragged over another in the list: that one's id and whether the drop goes below it.
     sec_over: Option<(String, bool)>,
+    /// The app (previews, Places' folders, the account for My Library), when connected.
+    live: Option<super::audio::LiveOf>,
+    /// The preview that plays, and Preview on Click.
+    playing: Option<editor_core::browse::Playing>,
+    preview_on: bool,
     _subs: Vec<Subscription>,
 }
 
@@ -375,16 +430,150 @@ impl BrowserPanel {
                 cx.notify();
             }),
         ];
-        BrowserPanel { doc, lib, search, query: String::new(), section: Section::Project, selected: None, unused_only: false, rec: Rec::All, coll: None, colls: editor_core::collections::Collections::load(), picked: vec![], menu: None, sec_over: None, _subs: subs }
+        BrowserPanel { doc, lib, search, query: String::new(), section: Section::Project, selected: None, unused_only: false, rec: Rec::All, coll: None, colls: editor_core::collections::Collections::load(), picked: vec![], menu: None, sec_over: None,
+            live: None, playing: None, preview_on: editor_core::browse::preview_on(), _subs: subs }
     }
+    /// The app link, for previews, Places' folders and My Library.
+    pub fn with_live(mut self, live: super::audio::LiveOf) -> Self { self.live = Some(live); self }
     pub fn library(&self) -> Entity<Library> { self.lib.clone() }
     pub fn section(&self) -> Section { self.section }
     pub fn set_section(&mut self, s: Section, cx: &mut Context<Self>) {
         self.section = s;
         self.coll = None;
         self.selected = None;
+        if s == Section::Library && self.lib.read(cx).my_library == super::state::MyLibrary::NotLoaded { self.load_library(cx); }
         cx.notify();
     }
+
+    // ---------- My Library ----------
+
+    /// Asks the api for the account's files (Reload Library asks again).
+    fn load_library(&mut self, cx: &mut Context<Self>) {
+        use super::state::MyLibrary;
+        let Some(live) = self.live.as_ref().and_then(|l| l(cx)) else {
+            self.lib.update(cx, |l, cx| { l.my_library = MyLibrary::Failed("My Library needs the Togeda app, which isn't connected.".into()); cx.notify() });
+            return;
+        };
+        if self.lib.read(cx).my_library == MyLibrary::Loading { return; }
+        self.lib.update(cx, |l, cx| { l.my_library = MyLibrary::Loading; cx.notify() });
+        let site = editor_core::share::Site::from_env();
+        let handle = live.handle.clone();
+        let job = handle.spawn(async move { sync::Api::new(site.api.clone(), editor_core::share::credentials(&live.client, &site)).library().await });
+        let lib = self.lib.downgrade();
+        cx.spawn(async move |_, cx| {
+            let got = match job.await {
+                Ok(Ok(files)) => MyLibrary::Got(files),
+                Ok(Err(sync::Error::Http { status, .. })) => MyLibrary::Failed(editor_core::browse::library_error(Some(status)).into()),
+                _ => MyLibrary::Failed(editor_core::browse::library_error(None).into()),
+            };
+            let _ = lib.update(cx, |l, cx| { l.my_library = got; cx.notify() });
+        }).detach();
+    }
+
+    // ---------- Places ----------
+
+    /// A click on a Place's folder: opens it (asking the app for what is in it the first time) or closes it.
+    fn toggle_folder(&mut self, place: &str, path: &str, cx: &mut Context<Self>) {
+        let key = editor_core::browse::folder_key(place, path);
+        let (open, known) = { let l = self.lib.read(cx); (l.place_open.contains(&key), matches!(l.place_lists.get(&key), Some(editor_core::browse::Listing::Got(_)))) };
+        self.lib.update(cx, |l, cx| { if open { l.place_open.remove(&key); } else { l.place_open.insert(key.clone()); } cx.notify() });
+        if !open && !known { self.list_folder(place, path, cx); }
+    }
+    fn list_folder(&mut self, place: &str, path: &str, cx: &mut Context<Self>) {
+        use editor_core::browse::Listing;
+        let key = editor_core::browse::folder_key(place, path);
+        let Some(live) = self.live.as_ref().and_then(|l| l(cx)) else {
+            self.lib.update(cx, |l, cx| { l.place_lists.insert(key, Listing::Failed("Places work once the Togeda app is running.".into())); cx.notify() });
+            return;
+        };
+        self.lib.update(cx, |l, cx| { l.place_lists.insert(key.clone(), Listing::Loading); cx.notify() });
+        let (place, path) = (place.to_string(), path.to_string());
+        let lib = self.lib.downgrade();
+        cx.spawn(async move |_, cx| {
+            let got = match live.list_place(place, path).await {
+                Ok(list) => Listing::Got(list),
+                Err(e) => Listing::Failed(app_words(&e.to_string(), "The Togeda app can't open that folder.")),
+            };
+            let _ = lib.update(cx, |l, cx| { l.place_lists.insert(key, got); cx.notify() });
+        }).detach();
+    }
+
+    // ---------- Preview ----------
+
+    /// What a row previews, if it is a sound.
+    fn sound_of(what: &What) -> Option<editor_core::browse::Sound> {
+        use editor_core::browse::Sound;
+        match what {
+            What::File(h) => Some(Sound::Hash(h.clone())),
+            What::PlaceFile { place, path, .. } => Some(Sound::Place { place: place.clone(), path: path.clone() }),
+            What::LibFile(f) => Some(Sound::Hash(f.hash.clone())),
+            _ => None,
+        }
+    }
+    /// Plays a row to this person only (a second click on the one playing stops it), on the next beat while the
+    /// project plays. A library file is fetched and kept by the app first.
+    pub fn preview(&mut self, it: &Item, cx: &mut Context<Self>) {
+        use editor_core::browse::{Playing, Sound};
+        if self.playing.as_ref().is_some_and(|p| p.key == it.key) { return self.stop_preview(cx); }
+        let Some(mut sound) = Self::sound_of(&it.what) else { return };
+        let Some(live) = self.live.as_ref().and_then(|l| l(cx)) else { return self.say("Preview needs the Togeda app, which isn't connected.", cx) };
+        let (key, title, lib_file) = (it.key.clone(), it.title.clone(), if let What::LibFile(f) = &it.what { Some(f.clone()) } else { None });
+        self.playing = Some(Playing { key: key.clone(), title: title.clone(), at_ms: super::now_ms(), delay_s: 0.0, secs: 0.0 });
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            // A library file the app doesn't have yet: downloaded and kept by the app (as the web's adopt), then played.
+            if let Some(f) = lib_file {
+                let l = live.clone();
+                let have = l.handle.clone().spawn({ let (l, h) = (l.clone(), f.hash.clone()); async move { l.media.meta(&h).await.ok().flatten().is_some() } }).await.unwrap_or(false);
+                if !have {
+                    let site = editor_core::share::Site::from_env();
+                    let dir = scratch_dir();
+                    let (l2, f2) = (l.clone(), f.clone());
+                    let got = l.handle.clone().spawn(async move {
+                        let api = sync::Api::new(site.api.clone(), editor_core::share::credentials(&l2.client, &site));
+                        let path = editor_core::browse::fetch_library_file(&api, &sync::Edge::new(site.media.clone()), &f2, &dir).await?;
+                        let bytes = std::fs::read(&path)?;
+                        l2.media.import(&f2.name, 48000, &bytes, Some(&f2.hash), true).await?;
+                        anyhow::Ok(())
+                    }).await;
+                    if !matches!(got, Ok(Ok(()))) {
+                        let _ = this.update(cx, |this, cx| { if this.playing.as_ref().is_some_and(|p| p.key == key) { this.playing = None; } this.say(&format!("Couldn't load {}", f.name), cx); });
+                        return;
+                    }
+                }
+                sound = Sound::Hash(f.hash.clone());
+            }
+            let got = live.clone().preview(sound).await;
+            let _ = this.update(cx, |this, cx| {
+                if !this.playing.as_ref().is_some_and(|p| p.key == key) { return; } // another one or Stop since
+                match got {
+                    Ok((secs, delay_s)) => {
+                        this.playing = Some(Playing { key, title, at_ms: super::now_ms(), delay_s, secs });
+                        this.tick(cx);
+                    }
+                    Err(e) => { this.playing = None; this.say(&app_words(&e.to_string(), "The Togeda app can't play that file."), cx); }
+                }
+                cx.notify();
+            });
+        }).detach();
+    }
+    pub fn stop_preview(&mut self, cx: &mut Context<Self>) {
+        if self.playing.take().is_some() && let Some(l) = self.live.as_ref().and_then(|l| l(cx)) { l.preview_stop(); }
+        cx.notify();
+    }
+    /// Redraws the bar's progress while a preview plays, and lets it go when it's over.
+    fn tick(&mut self, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| loop {
+            cx.background_executor().timer(std::time::Duration::from_millis(100)).await;
+            let go_on = this.update(cx, |this, cx| {
+                let now = super::now_ms();
+                match &this.playing { Some(p) if p.secs > 0.0 => { if p.over(now) { this.playing = None; } cx.notify(); this.playing.is_some() } _ => false }
+            }).unwrap_or(false);
+            if !go_on { return; }
+        }).detach();
+    }
+    /// A line for the person (the timeline's status line).
+    fn say(&mut self, line: &str, cx: &mut Context<Self>) { cx.emit(BrowserEvent::Say(line.to_string())); }
 
     fn rows(&self, cx: &App) -> Vec<Item> {
         let doc = self.doc.read(cx);
@@ -453,7 +642,9 @@ impl BrowserPanel {
             What::File(h) => cx.emit(BrowserEvent::AddFile(h.clone())),
             What::Plugin(id) => cx.emit(BrowserEvent::AddPlugin(id.clone())),
             What::Preset(id) => cx.emit(BrowserEvent::AddPreset(id.clone())),
-            What::Place(id) => cx.emit(BrowserEvent::OpenPlace(id.clone())),
+            What::Folder { place, path } => { let (p, q) = (place.clone(), path.clone()); self.toggle_folder(&p, &q, cx) }
+            What::PlaceFile { place, path, name } => cx.emit(BrowserEvent::AddFetched { name: name.clone(), from: FileFrom::Place { place: place.clone(), path: path.clone() } }),
+            What::LibFile(f) => cx.emit(BrowserEvent::AddFetched { name: f.name.clone(), from: FileFrom::Library(f.clone()) }),
             What::Section(tick) => self.doc.update(cx, |_, cx| cx.emit(super::DocEvent::Show { tick: *tick })),
             What::Track(id) => {
                 let id = id.clone();
@@ -476,6 +667,15 @@ impl BrowserPanel {
     fn empty_trash(&mut self, cx: &mut Context<Self>) {
         let gone: Vec<std::path::PathBuf> = { let l = self.lib.read(cx); l.projects.iter().filter(|p| l.marks.in_trash(&p.file)).map(|p| p.file.clone()).collect() };
         if !gone.is_empty() { cx.emit(BrowserEvent::DeleteProjects(gone)); }
+    }
+
+    /// A click on any other row: a Place's folder opens or closes, a sound previews (Preview on Click).
+    fn click_row(&mut self, it: &Item, cx: &mut Context<Self>) {
+        match &it.what {
+            What::Folder { place, path } => { let (p, q) = (place.clone(), path.clone()); self.toggle_folder(&p, &q, cx) }
+            w if self.preview_on && Self::sound_of(w).is_some() => self.preview(it, cx),
+            _ => {}
+        }
     }
 
     /// A click on a project row: Cmd or Shift picks it (for Move to Trash on several), a plain click opens it.
@@ -583,6 +783,17 @@ impl BrowserPanel {
                 )
                 .into_any_element()
             }
+            Section::Library => {
+                let loading = self.lib.read(cx).my_library == super::state::MyLibrary::Loading;
+                row.child(Push::new("library-reload", "Reload Library").small().disabled(loading).on_click(cx.listener(|this, _, _, cx| this.load_library(cx)))).into_any_element()
+            }
+            Section::Places => {
+                let can = self.live.as_ref().is_some_and(|l| l(cx).is_some());
+                let live = self.live.clone();
+                row.child(Push::new("place-add", "Add Folder…").small().disabled(!can).on_click(move |_, _, cx| {
+                    if let Some(l) = live.as_ref().and_then(|l| l(cx)) { l.add_place(); }
+                })).into_any_element()
+            }
             Section::Projects => row.child(Push::new("project-new", "New Project").small().on_click(cx.listener(|_, _, _, cx| cx.emit(BrowserEvent::NewProject)))).into_any_element(),
             Section::Tracks => {
                 let any_hidden = !self.doc.read(cx).hidden.is_empty();
@@ -646,9 +857,12 @@ impl Render for BrowserPanel {
         let sec_over = self.sec_over.clone();
         let view = cx.entity().downgrade();
         let empty = rows.is_empty();
+        let empty_line = self.empty_line(cx);
+        let bar = self.preview_bar(&rows, cx);
         let menu = self.menu_layer(cx);
         // uniform_list draws every row at one height: with second lines, headers take that height too.
         let tall = rows.iter().any(|r| r.sub.is_some());
+        let open_keys = self.lib.read(cx).place_open.clone();
 
         div()
             .id("browser")
@@ -718,6 +932,9 @@ impl Render for BrowserPanel {
                 d.child(div().px(theme::sp(3.)).pb(theme::sp(1.5)).flex_none().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2))
                     .child("Click a section to go there. Drag one above or below another to move it with every track's clips and automation; Option-drag to copy it."))
             })
+            .when_some((!searching && self.coll.is_none()).then(|| hint(self.section)).flatten(), |d, h| {
+                d.child(div().px(theme::sp(3.)).pb(theme::sp(1.5)).flex_none().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).child(h))
+            })
             .when(!searching && self.coll.is_none() && self.section == Section::Plugins, |d| {
                 d.child(
                     div().flex().items_center().gap(theme::sp(2.)).px(theme::sp(3.)).pb(theme::sp(1.5)).flex_none().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2))
@@ -736,7 +953,7 @@ impl Render for BrowserPanel {
                     .py(theme::sp(2.))
                     .text_size(px(theme::T_XS))
                     .text_color(theme::c(theme::FG_3))
-                    .child(if searching { "Nothing found." } else if self.coll.is_some() { "Nothing in this collection yet. Right-click a plug-in to add it." } else { empty_text(self.section) })
+                    .child(if searching { "Nothing found.".to_string() } else if self.coll.is_some() { "Nothing in this collection yet. Right-click a plug-in to add it.".to_string() } else { empty_line })
                     .into_any_element()
             } else {
                 uniform_list("browser-list", rows.len(), move |range, _, _| {
@@ -752,11 +969,23 @@ impl Render for BrowserPanel {
                             if let Some(s) = &it.sub { r = r.sub(s.clone()); }
                             if let Some(s) = &it.right { if !s.is_empty() { r = r.right(s.clone()); } }
                             if let Some(c) = it.color { r = r.color(c); }
+                            // Places' folders show whether they are open, and files read as sounds.
+                            match &it.what {
+                                What::Folder { .. } => r = r.glyph(if open_keys.contains(&it.key) { "▾" } else { "▸" }),
+                                What::PlaceFile { .. } | What::LibFile(_) => r = r.glyph("∿"),
+                                _ => {}
+                            }
+                            let short = tall && it.sub.is_none();
                             let (v1, v2, v3, a, b, c) = (view.clone(), view.clone(), view.clone(), it.clone(), it.clone(), it.clone());
                             // A plug-in drags onto the device chain (Add Plug-in at the drop).
                             let drag = match &it.what { What::Plugin(id) => Some(super::devices::PluginDrag { id: id.clone(), name: it.title.to_string() }), _ => None };
                             // A Project Audio file drags onto the timeline.
-                            let file = match &it.what { What::File(h) => Some(FileDrag { hash: h.clone(), name: it.title.to_string() }), _ => None };
+                            let file = match &it.what {
+                                What::File(h) => Some(FileDrag { hash: h.clone(), name: it.title.to_string(), from: FileFrom::Project }),
+                                What::PlaceFile { place, path, name } => Some(FileDrag { hash: String::new(), name: name.clone(), from: FileFrom::Place { place: place.clone(), path: path.clone() } }),
+                                What::LibFile(f) => Some(FileDrag { hash: f.hash.clone(), name: f.name.clone(), from: FileFrom::Library(f.clone()) }),
+                                _ => None,
+                            };
                             // A section drags above or below another (its key is the marker's id).
                             let sec = match &it.what { What::Section(_) => it.key.strip_prefix("s:").map(|k| SectionDrag { key: k.to_string(), name: it.title.to_string() }), _ => None };
                             let mark = sec.as_ref().and_then(|s| sec_over.as_ref().filter(|o| o.0 == s.key).map(|o| o.1));
@@ -766,6 +995,8 @@ impl Render for BrowserPanel {
                             div()
                                 .id(i)
                                 .px(theme::sp(2.))
+                                // uniform_list measures one row for all: a one-line row keeps a two-line row's height.
+                                .when(short, |d| d.h(px(theme::H_BAR)).pt(theme::sp(1.5)))
                                 .when_some(plugin_id, |d, id| d.on_mouse_down(gpui::MouseButton::Right, move |ev, window, cx| {
                                     let (id, at) = (id.clone(), ev.position);
                                     v4.update(cx, |this, cx| this.collections_menu(&id, at, window, cx)).ok();
@@ -808,12 +1039,13 @@ impl Render for BrowserPanel {
                                             this.selected = Some(a.key.clone());
                                             // A click opens a project (Cmd or Shift picks it); the Trash's rows only select.
                                             this.click_project(&a, ev, cx);
+                                            this.click_row(&a, cx);
                                             cx.notify();
                                         }).ok();
                                     })
                                     .on_double(move |_, _, cx| {
                                         // A project and the Trash's last line already acted on the click.
-                                        if !matches!(b.what, What::Project(_) | What::EmptyTrash) { v2.update(cx, |this, cx| this.activate(&b, cx)).ok(); }
+                                        if !matches!(b.what, What::Project(_) | What::EmptyTrash | What::Folder { .. }) { v2.update(cx, |this, cx| this.activate(&b, cx)).ok(); }
                                     }),
                                 )
                                 .into_any_element()
@@ -823,7 +1055,91 @@ impl Render for BrowserPanel {
                 .flex_1()
                 .into_any_element()
             })
+            .child(bar)
     }
+}
+
+impl BrowserPanel {
+    /// What the list says with no rows: My Library's state, Places without the app, else the section's line.
+    fn empty_line(&self, cx: &App) -> String {
+        use super::state::MyLibrary;
+        let lib = self.lib.read(cx);
+        match self.section {
+            Section::Library => match &lib.my_library {
+                MyLibrary::Failed(why) => why.clone(),
+                MyLibrary::Loading | MyLibrary::NotLoaded => "Loading…".into(),
+                MyLibrary::Got(_) => editor_core::browse::LIBRARY_EMPTY.into(),
+            },
+            Section::Places if self.live.as_ref().is_none_or(|l| l(cx).is_none()) => "Places work once the Togeda app is running.".into(),
+            s => empty_text(s).into(),
+        }
+    }
+
+    /// The preview bar at the panel's foot (web Browser.tsx PreviewBar): play or stop, what plays (or what a click
+    /// would play), how far it is, and Preview on Click.
+    fn preview_bar(&self, rows: &[Item], cx: &mut Context<Self>) -> gpui::AnyElement {
+        use crate::kit::{icon, Checkbox};
+        let target = self.selected.as_ref().and_then(|k| rows.iter().find(|r| &r.key == k)).filter(|r| Self::sound_of(&r.what).is_some()).cloned();
+        let now = super::now_ms();
+        let line = editor_core::browse::bar_line(self.playing.as_ref(), target.as_ref().map(|t| t.title.as_str()), self.preview_on);
+        let progress = self.playing.as_ref().map_or(0.0, |p| p.progress(now)) as f32;
+        let playing = self.playing.is_some();
+        let has_target = target.is_some();
+        let play = icon::button("preview-play", if playing { icon::Icon::Stop } else { icon::Icon::Play }, if playing { "Stop Preview" } else { "Play Preview" }, false, false)
+            .when(playing || has_target, |b| b.on_click(cx.listener(move |this, _, _, cx| {
+                if this.playing.is_some() { this.stop_preview(cx); } else if let Some(t) = target.clone() { this.preview(&t, cx); }
+            })))
+            .when(!playing && !has_target, |b| b.opacity(0.4));
+        let on = self.preview_on;
+        let view = cx.entity().downgrade();
+        div()
+            .id("preview-bar")
+            .flex_none()
+            .flex()
+            .flex_col()
+            .gap(theme::sp(1.5))
+            .px(theme::sp(2.5))
+            .py(theme::sp(2.))
+            .bg(theme::c(theme::FILL_2))
+            .border_t_1()
+            .border_color(theme::c(theme::EDGE))
+            .child(div().flex().items_center().gap(theme::sp(2.))
+                .child(play)
+                .child(div().flex_1().min_w_0().flex().flex_col().gap(theme::sp(1.))
+                    .child(div().text_size(px(theme::T_XS)).text_color(theme::c(if playing || has_target { theme::FG } else { theme::FG_3 })).child(line))
+                    .child(div().h(theme::sp(0.5)).w_full().rounded(px(theme::R1)).bg(theme::c(theme::FILL_3))
+                        .child(div().h_full().w(gpui::relative(progress)).bg(theme::c(theme::FG))))))
+            .child(Checkbox::new("preview-on-click", "Preview on Click", on).on_toggle(move |on, _, cx| {
+                view.update(cx, |this, cx| {
+                    this.preview_on = on;
+                    editor_core::browse::set_preview_on(on);
+                    if !on { this.stop_preview(cx); }
+                    cx.notify();
+                }).ok();
+            }))
+            .into_any_element()
+    }
+}
+
+/// The line under a section's name that says what it holds and how to use it (web Browser.tsx `hint`).
+fn hint(s: Section) -> Option<&'static str> {
+    match s {
+        Section::Library => Some(editor_core::browse::LIBRARY_HINT),
+        Section::Places => Some("Folders on this computer. Only you see them. Files you drag into the project are uploaded and shared with everyone in it."),
+        Section::Project => Some("Click a file to hear it. Drag it onto a track, or onto empty space for a new track."),
+        _ => None,
+    }
+}
+
+/// The app's own sentence from its error ("the app said <code>: The Togeda app can't …"), else `fallback`.
+fn app_words(e: &str, fallback: &str) -> String {
+    e.split_once("the app said ").and_then(|(_, r)| r.split_once(": ")).map(|(_, m)| m.trim().to_string()).filter(|m| !m.is_empty()).unwrap_or_else(|| fallback.to_string())
+}
+
+/// Where files fetched for the timeline or a preview wait before going into Audio Files (or the app's store).
+pub fn scratch_dir() -> std::path::PathBuf {
+    static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    std::env::temp_dir().join(format!("togeda-browser-{}-{}", std::process::id(), N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)))
 }
 
 fn empty_text(s: Section) -> &'static str {
@@ -834,7 +1150,8 @@ fn empty_text(s: Section) -> &'static str {
         Section::Sections => "No sections. Add one from the ruler's menu.",
         Section::Recordings => "No recordings yet. Jams from the Session app and takes you record land here.",
         Section::Plugins => "No plug-ins found yet.",
-        Section::Places => "No Places. Add a folder from the Togeda app.",
+        Section::Library => editor_core::browse::LIBRARY_EMPTY,
+        Section::Places => "Pin a folder of samples or stems to drag from it.",
     }
 }
 

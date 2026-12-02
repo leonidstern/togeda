@@ -1,16 +1,24 @@
 //! M6: working with agents on this computer. An agent is `togeda` (the Rust CLI or the TS one) editing the project's
 //! `.togeda`. While this window has the project open it
 //!
-//! * keeps a heartbeat in the project's folder (`.togeda-window`: pid, time, `inbox: false`) so `togeda` knows a
-//!   window is here but writes the file itself (this editor answers no inbox), and
+//! * keeps a heartbeat in the project's folder (`.togeda-window`: pid, time, `inbox: true`, `dirty`) so `togeda` knows
+//!   a window is here and asks it through `.togeda-inbox/` (editor_core::window_inbox): to write the project now
+//!   (flush), what the person selected (`togeda selection`), to point them at bars (`togeda show`), and to take an
+//!   agent's edits instead of writing the file itself (the window stays the file's one writer);
+//! * writes the person's edits, comments, play and stop, the bar playing and selection to `.togeda-events.jsonl` as
+//!   they happen (`togeda watch --window`), and
 //! * watches the file and merges what an agent saved into the open doc, live (Loro import: nothing of yours is
 //!   replaced), then tells every panel the song changed.
 //!
+//! While playing, an agent's edit (from the inbox or the file) waits for the next bar line, or the next section's
+//! start when it moves things, and the info bar names it and where it lands ("Claude: Bass −6 dB, from bar 17").
 //! Saving takes the same `<file>.lock` as `togeda` and brings in the file's newest edits first.
 
-use std::{fs, path::{Path, PathBuf}, time::{Duration, SystemTime}};
+use std::{fs, path::{Path, PathBuf}, rc::Rc, time::{Duration, SystemTime}};
 
-use gpui::{App, Entity};
+use editor_core::folder_edits as fe;
+use editor_core::window_inbox::{self as wi, Ask, Glance, Kind};
+use gpui::{App, AsyncApp, Entity, WeakEntity};
 
 use crate::panels::Doc;
 
@@ -19,10 +27,11 @@ fn folder(file: &Path) -> PathBuf { file.parent().map(Path::to_path_buf).unwrap_
 
 pub use editor_core::lock::lock;
 
-/// Writes the heartbeat (`dirty`: edits not in the file yet; `togeda` then reads the file as it is).
+fn now_secs() -> f64 { SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64()) }
+
+/// Writes the heartbeat (`dirty`: edits not in the file yet; `togeda` then asks for a flush before it reads).
 pub fn heartbeat(file: &Path, dirty: bool) {
-    let at = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64());
-    let v = serde_json::json!({ "pid": std::process::id(), "at": at, "inbox": false, "dirty": dirty });
+    let v = serde_json::json!({ "pid": std::process::id(), "at": now_secs(), "inbox": true, "dirty": dirty });
     let dir = folder(file);
     let tmp = dir.join(".togeda-window.tmp");
     if fs::write(&tmp, v.to_string()).is_ok() { let _ = fs::rename(&tmp, dir.join(".togeda-window")); }
@@ -35,22 +44,110 @@ fn stamp(file: &Path) -> Option<(SystemTime, u64)> {
     Some((m.modified().ok()?, m.len()))
 }
 
-/// Starts the heartbeat and the watcher for the open project. `on_brought_in` gets a line for the status bar.
-/// `playing` says where playback is (None when stopped): while it plays, an agent's edit waits for the next bar line
-/// (a structural one for the next section), and the info bar names it and where it lands (web main.tsx `onNextBar`).
-pub fn attach(doc: &Entity<Doc>, cx: &mut App, playing: impl Fn(&App) -> Option<editor_core::folder_edits::Playing> + 'static,
-    on_brought_in: impl Fn(&mut App, String) + 'static) {
-    use editor_core::folder_edits as fe;
+type Look<T> = Box<dyn Fn(&App) -> Option<T>>;
+type Say = Box<dyn Fn(&mut App, String)>;
+type Answer = Box<dyn Fn(&mut App, Ask) -> Result<serde_json::Value, String>>;
+
+/// What the watcher asks of the window it runs in.
+pub struct Hooks {
+    /// Where playback is (None when stopped): an agent's edit waits for its bar while playing.
+    pub playing: Look<fe::Playing>,
+    /// A line for the status bar.
+    pub said: Say,
+    /// An agent's question (`selection`, `show`): its JSON answer, or why not.
+    pub ask: Answer,
+    /// What `watch --window` compares (None: nothing to say).
+    pub glance: Look<Glance>,
+}
+
+/// Waits while playing until a folder edit's landing comes (the info bar names it and its bar meanwhile), keeping the
+/// heartbeat going so `togeda` knows the window is still here.
+async fn wait_for_bar(cx: &mut AsyncApp, hooks: &Hooks, doc: &WeakEntity<Doc>, file: &Path, n: &fe::News) {
+    let Some(p) = cx.update(|cx| (hooks.playing)(cx)) else { return };
+    let mut wait = fe::Wait::new(&p, n.structural);
+    let mut text = fe::waiting_line(&n.label, wait.bar);
+    cx.update(|cx| crate::info::drag(cx, &text));
+    let mut beat = std::time::Instant::now();
+    while let Some(q) = cx.update(|cx| (hooks.playing)(cx)) {
+        match wait.step(&q) {
+            fe::Step::Landed => break,
+            // The loop changed: the edit lands somewhere else now.
+            fe::Step::Moved => { text = fe::waiting_line(&n.label, wait.bar); cx.update(|cx| crate::info::drag(cx, &text)); }
+            fe::Step::Waiting => {}
+        }
+        if beat.elapsed() >= Duration::from_secs(1) {
+            beat = std::time::Instant::now();
+            match doc.read_with(cx, |d, _| d.dirty()) { Ok(dirty) => heartbeat(file, dirty), Err(_) => return }
+        }
+        cx.background_executor().timer(Duration::from_millis(4)).await;
+    }
+    // The line stays a moment after it landed.
+    let t2 = text.clone();
+    cx.spawn(async move |cx| {
+        cx.background_executor().timer(Duration::from_secs(3)).await;
+        cx.update(|cx| if cx.try_global::<crate::info::Info>().is_some_and(|i| i.text() == t2) { crate::info::drag(cx, "") });
+    }).detach();
+}
+
+/// An agent's new file from the inbox: brought in (at its bar while playing), then "ok"; else why not.
+async fn take_edit(cx: &mut AsyncApp, hooks: &Hooks, doc: &WeakEntity<Doc>, file: &Path, path: &Path) -> String {
+    let parts = match project::read_parts(path) { Ok(p) => p, Err(e) => return format!("the window couldn't read it: {e}") };
+    let same = doc.read_with(cx, |d, _| match (d.edit.project_id(), parts.project.as_deref()) { (Some(a), Some(b)) => a == b, _ => true });
+    match same { Ok(true) => {}, Ok(false) => return "the window didn't take it (another project's file)".into(), Err(_) => return "the window closed".into() }
+    let news = match doc.read_with(cx, |d, _| fe::news(&d.edit.ed.doc, &d.song, &parts.song)) {
+        Ok(Ok(n)) => n,
+        Ok(Err(e)) => return format!("the window couldn't read it: {e}"),
+        Err(_) => return "the window closed".into(),
+    };
+    if let Some(n) = &news { wait_for_bar(cx, hooks, doc, file, n).await; }
+    // Answered once the edits are in; the file is written right after, off this thread (the timeline's save job: the
+    // agent still holds the file's lock until it has the answer).
+    match doc.update(cx, |d, cx| d.bring_in_parts(&parts, cx)) {
+        Ok(Ok(_)) => {
+            if let Some(n) = news { cx.update(|cx| (hooks.said)(cx, format!("Brought in {} from the project's folder.", n.label))); }
+            "ok".into()
+        }
+        Ok(Err(e)) => format!("the window couldn't take it: {e}"),
+        Err(_) => "the window closed".into(),
+    }
+}
+
+/// Answers what `togeda` left in the inbox, oldest first.
+async fn answer_inbox(cx: &mut AsyncApp, hooks: &Hooks, doc: &WeakEntity<Doc>, file: &Path) {
+    let dir = folder(file);
+    for it in wi::inbox(&dir) {
+        let answer = match it.kind {
+            // A read: the file must hold what the window has, unsaved edits included.
+            Kind::Flush => match doc.update(cx, |d, _| d.edit.flush()) {
+                Ok(Ok(())) => "ok".into(),
+                Ok(Err(e)) => format!("the window couldn't write the project: {e}"),
+                Err(_) => return,
+            },
+            Kind::Ask => match wi::parse_ask(&it.body) {
+                Ok(a) => match cx.update(|cx| (hooks.ask)(cx, a)) { Ok(v) => v.to_string(), Err(e) => e },
+                Err(e) => e,
+            },
+            Kind::Edit => take_edit(cx, hooks, doc, file, &it.path).await,
+        };
+        wi::done(&dir, &it.id, &answer);
+    }
+}
+
+/// Starts the heartbeat, the inbox, the live events and the watcher for the open project.
+pub fn attach(doc: &Entity<Doc>, cx: &mut App, hooks: Hooks) {
     let file = doc.read(cx).path().to_path_buf();
     let doc = doc.downgrade();
     // The edits already in the file are not news.
     if let Some(d) = doc.upgrade() { d.update(cx, |d, cx| d.note_agent_edits(cx)); }
+    let hooks = Rc::new(hooks);
     cx.spawn(async move |cx| {
+        let dir = folder(&file);
         let mut seen = stamp(&file);
         let mut beat = 0u32;
+        let mut watch = wi::Watch::default();
         loop {
             cx.background_executor().timer(Duration::from_millis(250)).await;
-            if beat % 4 == 0 {
+            if beat.is_multiple_of(4) {
                 match doc.read_with(cx, |d, _| d.dirty()) {
                     Ok(dirty) => heartbeat(&file, dirty),
                     Err(_) => break,
@@ -59,41 +156,28 @@ pub fn attach(doc: &Entity<Doc>, cx: &mut App, playing: impl Fn(&App) -> Option<
             // What is held back while an agent works ends 10 s after its last run: look again every second.
             if beat.is_multiple_of(4) && doc.update(cx, |d, cx| d.held_refresh(cx)).is_err() { break; }
             beat = beat.wrapping_add(1);
+            // The person's edits, comments, play and selection, for `togeda watch --window`.
+            if let Some(g) = cx.update(|cx| (hooks.glance)(cx)) {
+                let now = now_secs() * 1000.0;
+                for e in watch.step(&g, now) { wi::event(&dir, now, &e); }
+            }
+            answer_inbox(cx, &hooks, &doc, &file).await;
             let now = stamp(&file);
             if now == seen || now.is_none() { continue; }
             seen = now;
             // The window's own save: nothing to bring in (and no file read on the window's thread after every edit).
             if doc.read_with(cx, |d, _| d.edit.wrote_it()).unwrap_or(false) { continue; }
             let news = match doc.read_with(cx, |d, _| fe::news_in_file(&d.edit)) { Ok(n) => n.ok().flatten(), Err(_) => break };
-            if let (Some((n, _)), Some(p)) = (&news, cx.update(|cx| playing(cx))) {
-                let mut wait = fe::Wait::new(&p, n.structural);
-                let mut text = fe::waiting_line(&n.label, wait.bar);
-                cx.update(|cx| crate::info::drag(cx, &text));
-                while let Some(q) = cx.update(|cx| playing(cx)) {
-                    match wait.step(&q) {
-                        fe::Step::Landed => break,
-                        // The loop changed: the edit lands somewhere else now.
-                        fe::Step::Moved => { text = fe::waiting_line(&n.label, wait.bar); cx.update(|cx| crate::info::drag(cx, &text)); }
-                        fe::Step::Waiting => {}
-                    }
-                    cx.background_executor().timer(Duration::from_millis(4)).await;
-                }
-                // The line stays a moment after it landed.
-                let t2 = text.clone();
-                cx.spawn(async move |cx| {
-                    cx.background_executor().timer(Duration::from_secs(3)).await;
-                    cx.update(|cx| if cx.try_global::<crate::info::Info>().is_some_and(|i| i.text() == t2) { crate::info::drag(cx, "") });
-                }).detach();
-            }
+            if let Some((n, _)) = &news { wait_for_bar(cx, &hooks, &doc, &file, n).await; }
             // The revision the landing was worked out for comes in; a newer save is news of its own (the stamp moved).
             let r = match &news {
                 Some((_, parts)) => doc.update(cx, |d, cx| d.bring_in_parts(parts, cx)),
                 None => doc.update(cx, |d, cx| d.bring_in(cx)),
             };
             match r {
-                Ok(Ok(true)) => cx.update(|cx| on_brought_in(cx, format!("Brought in {} from the project's folder.", news.map_or_else(|| "an agent's edits".to_string(), |(n, _)| n.label)))),
+                Ok(Ok(true)) => cx.update(|cx| (hooks.said)(cx, format!("Brought in {} from the project's folder.", news.map_or_else(|| "an agent's edits".to_string(), |(n, _)| n.label)))),
                 Ok(Ok(false)) => {}
-                Ok(Err(e)) => cx.update(|cx| on_brought_in(cx, format!("Couldn't read the file: {e}"))),
+                Ok(Err(e)) => cx.update(|cx| (hooks.said)(cx, format!("Couldn't read the file: {e}"))),
                 Err(_) => break,
             }
         }

@@ -1423,6 +1423,70 @@ void NativeEngine::render(float* l, float* r, int frames, uint64_t host) DAW_NON
         l[i] += v;
         r[i] += v;
     }
+    // The browser's preview, after everything Main measures.
+    if (const Preview* want = previewWant_.load(std::memory_order_acquire); want != previewCur_) {
+        previewCur_ = want;
+        previewAt_ = want ? -want->delay : 0;
+    }
+    if (const Preview* p = previewCur_) {
+        const int64_t n = int64_t(p->l.size());
+        for (int i = 0; i < frames && previewAt_ < n; ++i, ++previewAt_) {
+            if (previewAt_ < 0) continue;
+            l[i] += kPreviewGain * p->l[std::size_t(previewAt_)];
+            r[i] += kPreviewGain * p->r[std::size_t(previewAt_)];
+        }
+        previewAtOut_.store(previewAt_, std::memory_order_relaxed);
+        previewAck_.store(p->gen, std::memory_order_release);
+    }
+}
+
+void NativeEngine::preview(std::shared_ptr<Preview> p) {
+    if (!p) p = std::make_shared<Preview>();  // stopping is an empty preview, so it has a generation too
+    p->gen = ++previewGen_;
+    previewKeep_.push_back(p);
+    previewWant_.store(p.get(), std::memory_order_release);
+    const uint64_t ack = previewAck_.load(std::memory_order_acquire);
+    std::erase_if(previewKeep_, [&](const std::shared_ptr<Preview>& k) { return k->gen < ack; });
+}
+
+std::shared_ptr<NativeEngine::Preview> NativeEngine::decodePreview(const fs::path& file, std::string& error) {
+    std::FILE* f = openFile(file, "rb");
+    if (!f) {
+        error = "can't open";
+        return nullptr;
+    }
+    FileReader reader(f);
+    auto dec = daw::media::Decoder::open(reader, error);
+    if (!dec) {
+        std::fclose(f);
+        return nullptr;
+    }
+    const auto info = dec->info();
+    const int channels = int(std::max<uint32_t>(1, info.channels));
+    const int64_t most = info.rate > 0 ? kPreviewFrames * int64_t(info.rate) / kRate : kPreviewFrames;
+    std::vector<float> inter;
+    inter.reserve(std::size_t(std::min<int64_t>(int64_t(info.frames), most)) * std::size_t(channels));
+    std::vector<float> buf(4096 * std::size_t(channels));
+    int64_t got = 0;
+    for (size_t n; got < most && (n = dec->read(buf.data(), 4096)) > 0; got += int64_t(n))
+        inter.insert(inter.end(), buf.begin(), buf.begin() + std::ptrdiff_t(n * std::size_t(channels)));
+    std::fclose(f);
+    if (info.rate != uint32_t(kRate) && info.rate > 0) {
+        daw::media::Resampler rs(info.rate, uint32_t(kRate), uint32_t(channels));
+        std::vector<float> out;
+        rs.process(inter.data(), inter.size() / std::size_t(channels), out);
+        rs.flush(out);
+        inter.swap(out);
+    }
+    auto p = std::make_shared<Preview>();
+    const std::size_t frames = std::min<std::size_t>(inter.size() / std::size_t(channels), std::size_t(kPreviewFrames));
+    p->l.resize(frames);
+    p->r.resize(frames);
+    for (std::size_t i = 0; i < frames; ++i) {
+        p->l[i] = inter[i * std::size_t(channels)];
+        p->r[i] = inter[i * std::size_t(channels) + std::size_t(channels > 1 ? 1 : 0)];
+    }
+    return p;
 }
 
 // ---------- Recording ----------

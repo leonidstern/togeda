@@ -159,7 +159,33 @@ public:
     }
     static constexpr int kClickFrames = 240;
 
+    // The browser panel's preview (web arrange/browser.ts Preview): one sound at a time for this person only, at
+    // about -3 dB, added after Main (no meters, loudness, Mono or recording see it), `delay` frames after the next
+    // output cycle starts (the song's next beat while it plays). A new one replaces the one playing.
+    struct Preview {
+        std::vector<float> l, r;  // 48 kHz
+        int64_t delay = 0;
+        uint64_t gen = 0;
+    };
+    // A file decoded for a preview: stereo at kRate, at most kPreviewFrames long. Any thread.
+    static std::shared_ptr<Preview> decodePreview(const fs::path& file, std::string& error);
+    static constexpr int64_t kPreviewFrames = 10LL * 60 * kRate;
+    static constexpr float kPreviewGain = 0.7f;
+    // Main thread: plays `p` (null stops the preview).
+    void preview(std::shared_ptr<Preview> p);
+    // Frames of the preview heard so far (before its start: negative).
+    int64_t previewAt() const { return previewAtOut_.load(std::memory_order_relaxed); }
+
 private:
+    // ---- Preview: the audio thread plays previewWant_ (one object for a whole cycle); an older one is freed on the
+    // main thread once the audio thread has finished a cycle with a newer one (previewAck_).
+    std::atomic<const Preview*> previewWant_{nullptr};
+    std::atomic<uint64_t> previewAck_{0};
+    std::atomic<int64_t> previewAtOut_{0};
+    std::vector<std::shared_ptr<Preview>> previewKeep_;  // main thread
+    uint64_t previewGen_ = 0;                            // main thread
+    const Preview* previewCur_ = nullptr;                // audio thread
+    int64_t previewAt_ = 0;                              // audio thread
     std::atomic<std::atomic<uint64_t>*> clickOut_{nullptr};
     std::vector<std::shared_ptr<std::atomic<uint64_t>>> clickKeep_;
     int clickAt_ = kClickFrames;  // audio thread: the beep's next frame (kClickFrames: none)

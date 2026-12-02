@@ -62,6 +62,9 @@ pub(super) fn make_project(p: ProjectIn, window: &mut Window, cx: &mut App) -> E
             area: Rc::new(Cell::new((0.0, TOOLBAR_H, 0.0, 0.0))),
             chrome_move: Rc::default(),
             in_shell: false,
+            browser_open: true,
+            side_open: None,
+            in_session: false,
             _subs: subs,
             mix: {
                 cx.subscribe(&mix, Timeline::on_mix).detach();
@@ -122,6 +125,7 @@ pub(super) fn make_project(p: ProjectIn, window: &mut Window, cx: &mut App) -> E
             sec_drag: None,
             naming: None,
             head_naming: None,
+            box_typing: None,
             file_drop: None,
             pills: Default::default(),
             overview_on: crate::prefs::get_bool("overview").unwrap_or(true),
@@ -132,11 +136,16 @@ pub(super) fn make_project(p: ProjectIn, window: &mut Window, cx: &mut App) -> E
         }
     });
     timeline.update(cx, |t, cx| { t.load_loop(cx); t.refresh_pins(cx); t.watch_plugin_windows(cx); });
-    // Agents' edits from the project's folder: in at the next bar while playing, named in the info bar.
+    // Agents' edits from the project's folder (in at the next bar while playing, named in the info bar), and their asks
+    // through its inbox: selection, show, watch --window.
     if let Some(d) = &doc {
-        let (a, b) = (timeline.downgrade(), timeline.downgrade());
-        crate::agents::attach(d, cx, move |cx| a.upgrade().and_then(|t| t.read(cx).playing_now(cx)),
-            move |cx, m| { let _ = b.update(cx, |t, cx| { t.status(m); cx.notify() }); });
+        let (a, b, c, g) = (timeline.downgrade(), timeline.downgrade(), timeline.downgrade(), timeline.downgrade());
+        crate::agents::attach(d, cx, crate::agents::Hooks {
+            playing: Box::new(move |cx| a.upgrade().and_then(|t| t.read(cx).playing_now(cx))),
+            said: Box::new(move |cx, m| { let _ = b.update(cx, |t, cx| { t.status(m); cx.notify() }); }),
+            ask: Box::new(move |cx, q| c.update(cx, |t, cx| t.agent_ask(q, cx)).unwrap_or_else(|_| Err("the window closed".into()))),
+            glance: Box::new(move |cx| g.upgrade().and_then(|t| t.read(cx).agent_glance(cx))),
+        });
     }
     // Opened from another alternative of the project: the same spot (editor_core::alternatives::Spot).
     let spot = doc.as_ref().and_then(|d| editor_core::alternatives::Spot::take(&d.read(cx).edit.path));

@@ -37,7 +37,7 @@ pub(super) fn data_of(project: Project, offsets: HashMap<String, f64>, synth: bo
         .flat_map(|t| t.clips.iter().map(|c| c.start_beats + c.len_beats))
         .fold(16.0, f64::max);
     let rows = Arc::new(rows_of(&project, takes, autos, fx));
-    Data { project, peaks, samples: Arc::default(), offsets, synth, max_len, end_beats, heads: Mutex::new(HashMap::new()), chips_x: Mutex::default(), rows, autos: autos.to_vec(), fx: fx.clone(), tags: HashMap::new() }
+    Data { project, peaks, samples: Arc::default(), offsets, synth, max_len, end_beats, heads: Mutex::new(HashMap::new()), painted: Mutex::default(), rows, autos: autos.to_vec(), fx: fx.clone(), tags: HashMap::new() }
 }
 
 /// The rows of `project` with the take lanes of the tracks in `takes` showing and `autos` automation lanes in their own
@@ -45,8 +45,8 @@ pub(super) fn data_of(project: Project, offsets: HashMap<String, f64>, synth: bo
 /// `MAIN_ID`), which sets how tall its header is (`inserts::height`).
 pub(super) fn rows_of(project: &Project, takes: &HashSet<String>, autos: &[usize], fx: &HashMap<String, usize>) -> crate::rows::Rows {
     let lanes = project.tracks.iter().map(|t| if takes.contains(&t.id) { t.lanes.len() } else { 0 });
-    let heights = project.tracks.iter().map(|t| editor_core::track_layout::height_of(&t.id).unwrap_or_else(|| crate::inserts::height(TRACK_H, fx.get(&t.id).copied().unwrap_or(0))));
-    let main = crate::inserts::height(TRACK_H, fx.get(crate::mixer::MAIN_ID).copied().unwrap_or(0));
+    let heights = project.tracks.iter().map(|t| editor_core::track_layout::height_of(&t.id).unwrap_or_else(|| crate::inserts::height(TRACK_H, fx.get(&t.id).copied().unwrap_or(1), false)));
+    let main = crate::inserts::height(TRACK_H, fx.get(crate::mixer::MAIN_ID).copied().unwrap_or(1), true);
     let n = project.tracks.len(); // `autos` is each track's count, then Main's last (`Lanes::own_counts`)
     crate::rows::Rows::with_heights(TRACK_H, heights, crate::rows::LANE_H, lanes, crate::rows::AUTO_H, autos.iter().take(n).copied()).with_main(main).with_main_autos(autos.get(n).copied().unwrap_or(0))
 }

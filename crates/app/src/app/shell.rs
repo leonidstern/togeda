@@ -33,8 +33,6 @@ pub(super) fn kept() -> gpui::StyleRefinement {
 
 /// The window: the timeline alone for a made-up project, else the panels around it.
 pub(super) struct Shell {
-    /// A press on the sidebar's top strip (title_bar).
-    chrome_move: Rc<Cell<bool>>,
     timeline: Entity<Timeline>,
     panels: Option<(Entity<BrowserPanel>, Entity<DevicePanel>, Entity<SidePanel>)>,
     /// The Session View (made the first time Tab shows it) and whether it shows in the timeline's place.
@@ -76,16 +74,22 @@ pub(super) struct Shell {
     missing_list: bool,
     /// A comparison of two cuts waiting for the Conform sheet (the timeline can't open it: no window there).
     conform_ask: Rc<std::cell::RefCell<Option<editor_core::picture_conform::Report>>>,
+    /// The toolbar across the window's top (old app: over the browser, the timeline and the side panel).
+    toolbar: Entity<super::toolbar_view::ToolbarView>,
+    /// The browser on the left (the toolbar's sidebar toggle) and the side panel on the right: closed, or open on
+    /// Comments ("chat") or History ("versions"), as the old app's toolbar toggles. Both kept per person.
+    browser_open: bool,
+    side_open: Option<&'static str>,
 }
 
 impl Shell {
     pub(super) fn new(timeline: Entity<Timeline>, doc: Option<Entity<Doc>>, side: Option<Entity<SidePanel>>, mix: Entity<Mix>, cx: &mut Context<Self>) -> Self {
         let panels = doc.clone().zip(side).map(|(doc, side)| {
             let lib = cx.new(|_| Library::with_projects());
-            let browser = cx.new(|cx| BrowserPanel::new(doc.clone(), lib.clone(), cx));
             let tl = timeline.clone();
             let live: crate::panels::audio::LiveOf = Rc::new(move |cx: &App| tl.read(cx).live());
             side.update(cx, |s, cx| s.set_live(live.clone(), cx));
+            let browser = cx.new(|cx| BrowserPanel::new(doc.clone(), lib.clone(), cx).with_live(live.clone()));
             let devices = cx.new(|cx| DevicePanel::new(doc, cx).with_mix(mix.clone()).with_library(lib.clone(), cx).with_live(live, cx));
             // Plug-ins in the browser: a double-click puts one on the selected track, as Add Plug-in does.
             let dv = devices.clone();
@@ -104,7 +108,9 @@ impl Shell {
                     B::AddFile(hash) => tl2.update(cx, |t, cx| t.add_project_file(hash, cx)),
                     // A section dragged in the Sections list: its time moves (or is copied) there.
                     B::MoveSection { key, onto, after, copy } => tl2.update(cx, |t, cx| t.drop_section(key, onto, *after, *copy, cx)),
-                    B::OpenPlace(_) => tl2.update(cx, |t, _| t.status("Browsing a Place's files isn't built yet: drag audio from the Finder onto a track.")),
+                    // A Place's or My Library's file: fetched, then as a Project Audio file is added.
+                    B::AddFetched { name, from } => tl2.update(cx, |t, cx| t.add_fetched_file(name, from, cx)),
+                    B::Say(line) => tl2.update(cx, |t, cx| { t.status(line.clone()); cx.notify() }),
                     // Projects: the sheets and the window need `window`, which the active window has.
                     B::OpenProject(_) | B::NewProject | B::RenameProject(_) | B::RevealProject(_) | B::TrashProjects(_) | B::DeleteProjects(_)
                     | B::CopyAgentLink(_) | B::LockProject(..) | B::ImportTracksFrom(_) | B::Combine(_) => {
@@ -168,8 +174,11 @@ impl Shell {
         let conform_ask: Rc<std::cell::RefCell<Option<editor_core::picture_conform::Report>>> = Rc::default();
         {
             let (side, ask) = (panels.as_ref().map(|p| p.2.clone()), conform_ask.clone());
-            cx.subscribe(&timeline, move |_, _, ev: &super::timeline::ToolbarEvent, cx| match ev {
-                super::timeline::ToolbarEvent::Side(tab) => { if let Some(side) = &side { side.update(cx, |s, cx| s.show(tab, cx)) } }
+            cx.subscribe(&timeline, move |this: &mut Shell, _, ev: &super::timeline::ToolbarEvent, cx| match ev {
+                super::timeline::ToolbarEvent::Side(tab) => {
+                    if this.side_open == Some(*tab) { this.set_side(None, cx); } else if let Some(side) = &side { side.update(cx, |s, cx| s.show(tab, cx)); this.set_side(Some(tab), cx); }
+                }
+                super::timeline::ToolbarEvent::Browser => { let on = !this.browser_open; this.set_browser(on, cx); }
                 super::timeline::ToolbarEvent::Conform(r) => { *ask.borrow_mut() = Some((**r).clone()); cx.notify(); }
             }).detach();
         }
@@ -184,10 +193,23 @@ impl Shell {
                 crowd: Box::new(move |cx, people| { crowd.update(cx, |t, cx| t.set_people(people, cx)).ok(); }),
             };
             crate::collab::follow(d, move |cx| tl.read(cx).live(), cx, move |_, line| *sh.status.lock().unwrap() = line, presence);
+            // Reviewers' comments, versions' mixes and Download Originals (online.rs).
+            let (t1, t2, sh) = (timeline.clone(), timeline.downgrade(), timeline.read(cx).shared.clone());
+            crate::online::follow(d, crate::online::Hooks {
+                live: Rc::new(move |cx| t1.read(cx).live()),
+                say: Rc::new(move |_, line| *sh.status.lock().unwrap() = line),
+                took: Rc::new(move |cx, got| { t2.update(cx, |t, cx| t.took_files(got, cx)).ok(); }),
+            }, cx);
         }
         let info = cx.new(|cx| crate::info::InfoBar::new(doc.clone(), cx));
         if let Some((browser, _, _)) = &panels { Self::feed_plugins(timeline.clone(), browser.read(cx).library(), cx); }
-        let shell = Shell { chrome_move: Rc::default(), timeline, panels, doc, mix, session: None, in_session: false, roll, clip_view, point_view, detail, info, audio: None, sheet: None, export_cancel: None, editor_pic: None, share_behind: None, review_behind: None, opened: std::time::Instant::now(), loader_done: false, missing_closed: false, missing_list: false, conform_ask, win: None };
+        let toolbar = { let tl = timeline.clone(); cx.new(|cx| super::toolbar_view::ToolbarView::new(tl, cx)) };
+        let browser_open = crate::prefs::get_bool("browser").unwrap_or(true);
+        let side_open = crate::prefs::get("side").and_then(|v| match v.as_str() { Some("chat") => Some("chat"), Some("versions") => Some("versions"), _ => None });
+        timeline.update(cx, |t, _| { t.browser_open = browser_open; t.side_open = side_open; });
+        // The side panel opens on the tab it was closed on.
+        if let (Some(tab), Some((_, _, side))) = (side_open, &panels) { side.update(cx, |s, cx| s.show(tab, cx)); }
+        let shell = Shell { toolbar, browser_open, side_open, timeline, panels, doc, mix, session: None, in_session: false, roll, clip_view, point_view, detail, info, audio: None, sheet: None, export_cancel: None, editor_pic: None, share_behind: None, review_behind: None, opened: std::time::Instant::now(), loader_done: false, missing_closed: false, missing_list: false, conform_ask, win: None };
         shell.claim_sign_in(cx);
         shell
     }
@@ -720,6 +742,12 @@ impl Shell {
             loop {
                 cx.background_executor().timer(Duration::from_millis(500)).await;
                 let Ok(list) = timeline.read_with(cx, |t, _| t.live().map(|l| l.plugins.lock().unwrap().clone())) else { return };
+                // The app's Places (Settings › Places, the browser's Add Folder…), as they change.
+                let places = timeline.read_with(cx, |t, _| t.live().map(|l| l.audio.lock().unwrap().places.clone())).ok().flatten();
+                if let Some(places) = places {
+                    let changed = lib.read_with(cx, |l, _| l.places != places).unwrap_or(false);
+                    if changed && lib.update(cx, |l, cx| { l.places = places; cx.notify() }).is_err() { return; }
+                }
                 let Some(list) = list.filter(|l| l.count != seen) else { continue };
                 seen = list.count;
                 if lib.update(cx, |l, cx| { l.plugins = list.list; l.scanning = list.scanning; l.app = true; cx.notify() }).is_err() { return; }
@@ -744,6 +772,8 @@ impl Shell {
         let view = self.session.clone().unwrap();
         self.in_session = !self.in_session;
         crate::info::session(cx, self.in_session);
+        let on = self.in_session;
+        self.timeline.update(cx, |t, cx| { t.in_session = on; cx.notify(); }); // the toolbar hides Snap, Nudge and the loop
         let f = if self.in_session { view.read(cx).focus_handle().clone() } else { self.timeline.read(cx).focus.clone() };
         window.focus(&f, cx);
         cx.notify();
@@ -809,6 +839,21 @@ impl Shell {
     /// View › Show Comments, Notes, Version History, Undo History: the side panel on that tab.
     fn show_side(&mut self, tab: &str, cx: &mut Context<Self>) {
         if let Some((_, _, side)) = self.panels.clone() { side.update(cx, |s, cx| s.show(tab, cx)); }
+        self.set_side(Some(if matches!(tab, "versions" | "undo") { "versions" } else { "chat" }), cx);
+    }
+    /// The side panel open on Comments or History, or closed; the toolbar's buttons light to match.
+    fn set_side(&mut self, open: Option<&'static str>, cx: &mut Context<Self>) {
+        self.side_open = open;
+        crate::prefs::set("side", open.map_or(serde_json::Value::Null, |t| t.into()));
+        self.timeline.update(cx, |t, cx| { t.side_open = open; cx.notify(); });
+        cx.notify();
+    }
+    /// The toolbar's sidebar toggle.
+    fn set_browser(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.browser_open = on;
+        crate::prefs::set("browser", on.into());
+        self.timeline.update(cx, |t, cx| { t.browser_open = on; cx.notify(); });
+        cx.notify();
     }
 }
 
@@ -838,6 +883,7 @@ impl Render for Shell {
             .on_action(cx.listener(|this, _: &commands::AppSettings, window, cx| this.open_app_settings(window, cx)))
             .on_action(cx.listener(|this, _: &commands::SendFeedback, window, cx| this.open_feedback(window, cx)))
             .on_action(cx.listener(|this, _: &commands::KeyboardShortcuts, window, cx| this.open_shortcuts(window, cx)))
+                .child(self.toolbar.clone())
                 .child(div().flex_1().min_h_0().child(self.timeline.clone())).child(self.info.clone())
                 .children(floating)
                 .children(self.sheet.clone().map(|v| div().absolute().inset_0().occlude().child(v)));
@@ -943,28 +989,12 @@ impl Render for Shell {
             .flex()
             .flex_col()
             .bg(theme::c(theme::PAGE))
-            .child(div().flex_1().min_h_0().flex().child(
-                // The sidebar runs the window's height, as Finder's and Mail's: its top strip, level with the toolbar,
-                // holds the window buttons and moves the window.
-                div()
-                    .w(px(theme::W_BROWSER))
-                    .flex_none()
-                    .h_full()
-                    .flex()
-                    .flex_col()
-                    .child(
-                        div()
-                            .id("sidebar-top")
-                            .h(px(TOOLBAR_H))
-                            .flex_none()
-                            .bg(theme::c(theme::FILL_2))
-                            .border_b_1()
-                            .border_r_1()
-                            .border_color(theme::c(theme::EDGE))
-                            .map(|d| title_bar(d, &self.chrome_move)),
-                    )
-                    .child(div().flex_1().min_h_0().child(browser.cached(kept()))),
-            )
+            // The toolbar spans the window, as the old app's; under it the browser, the timeline and the side panel.
+            .child(self.toolbar.clone())
+            .child(div().flex_1().min_h_0().flex()
+            .when(self.browser_open, |d| d.child(
+                div().w(px(theme::W_BROWSER)).flex_none().h_full().border_r_1().border_color(theme::c(theme::EDGE)).child(browser.cached(kept())),
+            ))
             .child(
                 div()
                     .flex_1()
@@ -973,6 +1003,10 @@ impl Render for Shell {
                     .flex()
                     .flex_col()
                     .children(self.doc.as_ref().and_then(|d| crate::panels::versions::banner(d, cx)))
+                    .children(self.doc.as_ref().and_then(|d| {
+                        let tl = self.timeline.clone();
+                        crate::online::originals_bar(d, Rc::new(move |cx| tl.read(cx).live()), cx)
+                    }))
                     .children(self.safe_bar(cx))
                     .children(self.missing_bar(cx))
                     .child(self.preview_guard(div().flex_1().min_h_0().relative().child(main), cx))
@@ -989,7 +1023,7 @@ impl Render for Shell {
                             })),
                     )),
             )
-            .child(div().w(px(theme::W_SIDE)).flex_none().h_full().child(side.cached(kept()))))
+            .when(self.side_open.is_some(), |d| d.child(div().w(px(theme::W_SIDE)).flex_none().h_full().border_l_1().border_color(theme::c(theme::EDGE)).child(side.cached(kept())))))
             .child(self.info.clone())
             .children(floating)
             .children(self.sheet.clone().map(|v| div().absolute().inset_0().occlude().child(v)))
