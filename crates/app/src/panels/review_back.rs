@@ -73,7 +73,7 @@ impl SidePanel {
         let (Some(live), Some(target)) = (self.back.live.as_ref().and_then(|l| l(cx)), self.back.target.clone()) else { return };
         let Some((_, _, (review, comment))) = self.review_answering(cx) else { return };
         if body.is_empty() { return; }
-        let (client, site) = (live.client.clone(), Site::from_env());
+        let (client, site, sent_body) = (live.client.clone(), Site::from_env(), body.clone());
         let job = live.handle.spawn(async move {
             Api::new(site.api.clone(), share::credentials(&client, &site)).reply_to_review(&target, &review, &comment, &body).await.map(|_| ()).map_err(|e| e.to_string())
         });
@@ -81,7 +81,11 @@ impl SidePanel {
             let sent = job.await.map_err(|e| e.to_string()).and_then(|r| r);
             let _ = this.update(cx, |s, cx| {
                 match sent {
-                    Ok(()) => { s.field.update(cx, |f, cx| f.set_text("", cx)); s.back.note = None; s.pull_reviews(cx); }
+                    Ok(()) => {
+                        // Words typed while it was sending stay.
+                        if s.field.read(cx).text().trim() == sent_body { s.field.update(cx, |f, cx| f.set_text("", cx)); }
+                        s.back.note = None; s.pull_reviews(cx);
+                    }
                     Err(_) => s.back.note = Some("Couldn't send the answer. Check your connection and try again.".into()),
                 }
                 cx.notify();

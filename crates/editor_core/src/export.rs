@@ -272,9 +272,8 @@ pub fn loudness_rows(d: &Done) -> Vec<(&'static str, String)> {
 
 /// The line after an export: where it went, and a warning when a file clips.
 pub fn done_line(d: &Done, stems: bool) -> String {
-    if let Some((name, _)) = &d.video { return format!("{name} in Bounced Files."); }
     let folder = std::path::Path::new(&d.dir).file_name().map(|f| f.to_string_lossy().to_string()).unwrap_or_default();
-    let what = if stems { format!("{} files in Bounced Files › {folder}", d.files.len()) } else {
+    let what = if let Some((name, _)) = &d.video { format!("{name} in Bounced Files") } else if stems { format!("{} files in Bounced Files › {folder}", d.files.len()) } else {
         format!("{} in Bounced Files", d.files.first().map_or("The mix", |f| f.name.as_str()))
     };
     let clipped = d.files.iter().filter(|f| f.overs > 0.0).count();

@@ -74,7 +74,9 @@ pub fn threads(song: &Song, reviews: &[TeamReview]) -> Vec<Thread> {
             let mut replies: Vec<&&TeamComment> = list.iter().filter(|y| y.parent.as_deref() == Some(c.id.as_str())).collect();
             replies.sort_by(|a, b| a.created.total_cmp(&b.created));
             let mut extra = Map::new();
-            extra.insert("review".into(), json!({ "id": r.id, "n": r.n, "label": r.label.clone().unwrap_or_default(), "comment": c.id }));
+            // Which messages a reviewer wrote (the rest are the team's), so only a reviewer's newest message is answered.
+            let by_reviewer: Vec<&str> = std::iter::once(*c).chain(replies.iter().map(|y| **y)).filter(|m| m.reviewer.is_some()).map(|m| m.id.as_str()).collect();
+            extra.insert("review".into(), json!({ "id": r.id, "n": r.n, "label": r.label.clone().unwrap_or_default(), "comment": c.id, "from": by_reviewer }));
             out.push(Thread {
                 id: format!("{PREFIX}{}", c.id), author: who(r, c), at: c.created * 1000.0, body: c.body.clone(), anchor, mentions: vec![],
                 voice: None, orig: None, reactions: None, resolved: c.done.then(|| json!({ "by": "", "at": 0 })), edited_at: None,
@@ -119,14 +121,17 @@ pub fn target(t: &Thread) -> Option<(String, String)> {
 /// The thread the Chat's box can answer: the newest message of all is a reviewer's (not mine). Returns the thread's
 /// id, who to answer, and the review and comment the answer goes to.
 pub fn answering(threads: &[Thread], me: &str) -> Option<(String, String, (String, String))> {
-    let mut best: Option<(f64, &Thread, &str)> = None;
+    let mut best: Option<(f64, &Thread, &str, &str)> = None;
     for t in threads {
-        for (at, author) in std::iter::once((t.at, t.author.as_str())).chain(t.replies.iter().map(|r| (r.at, r.author.as_str()))) {
-            if best.as_ref().is_none_or(|b| at > b.0) { best = Some((at, t, author)); }
+        let first = t.id.strip_prefix(PREFIX).unwrap_or(&t.id);
+        for (at, author, id) in std::iter::once((t.at, t.author.as_str(), first)).chain(t.replies.iter().map(|r| (r.at, r.author.as_str(), r.id.as_str()))) {
+            if best.as_ref().is_none_or(|b| at > b.0) { best = Some((at, t, author, id)); }
         }
     }
-    let (_, t, author) = best?;
+    let (_, t, author, id) = best?;
     if author == me || !is_review(&t.id) { return None; }
+    let from = t.extra.get("review").and_then(|r| r.get("from")).and_then(Value::as_array);
+    if !from.is_some_and(|f| f.iter().any(|x| x.as_str() == Some(id))) { return None; }
     Some((t.id.clone(), author.to_string(), target(t)?))
 }
 
@@ -181,7 +186,7 @@ mod tests {
         // 2 s at 120 BPM is 4 beats.
         let beat = project::PPQ;
         assert_eq!(t.anchor["k"], "time");
-        assert!((t.anchor["s"].as_f64().unwrap() - (4.0 * beat * 120.0 / song.bpm)).abs() < 1.0, "{}", t.anchor);
+        assert!((t.anchor["s"].as_f64().unwrap() - (4.0 * beat * song.bpm / 120.0)).abs() < 1.0, "{}", t.anchor);
         assert!(t.anchor["e"].is_null());
         assert_eq!(t.replies.iter().map(|r| (r.author.as_str(), r.body.as_str())).collect::<Vec<_>>(), [("Anna", "Lowered it"), ("Ben", "Thanks")]);
         assert_eq!(tag(t).as_deref(), Some("Review v1"));
@@ -264,5 +269,10 @@ mod tests {
         let own_newest = vec![Thread { at: 900_000.0, ..t[0].clone() }];
         assert!(answering(&own_newest, "Zed").is_some());
         assert!(answering(&[], "Anna").is_none());
+        // A teammate's answer is the newest: nobody to answer (the team isn't a reviewer).
+        let r = review(1, vec![c("c1", None, Some("rv1"), None, None, "Too loud", 100.0), c("c3", Some("c1"), None, Some("Chris"), None, "On it", 300.0)]);
+        assert!(answering(&threads(&song, &[r]), "Anna").is_none());
+        let r = review(1, vec![c("c1", None, Some("rv1"), None, None, "Too loud", 100.0), c("c3", Some("c1"), Some("rv1"), None, None, "And the snare", 300.0)]);
+        assert_eq!(answering(&threads(&song, &[r]), "Anna").map(|a| a.1), Some("Ben".to_string()));
     }
 }

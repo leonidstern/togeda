@@ -482,7 +482,8 @@ impl Render for SidePanel {
             })
         };
         // A reviewer's comment is the newest message: the box can answer them through the api (Answer Ben).
-        let review_ask = (draft.is_none() && ask_label.is_none()).then(|| self.review_answering(cx).map(|(_, who, _)| format!("Answer {who}"))).flatten();
+        // Beside Ask Agent, unless the agent's answer is the newest message (then that one is answered).
+        let review_ask = (draft.is_none() && self.doc.read(cx).answering().is_none()).then(|| self.review_answering(cx).map(|(_, who, _)| format!("Answer {who}"))).flatten();
         let review_note = self.back.note.clone();
         // All four tabs in one row (the window has room; nothing hides behind a switch). Kind only picks the start tab.
         let cur = match self.tab { Tab::Chat => "chat", Tab::Notes => "notes", Tab::Versions => "versions", Tab::Undo => "undo" };
@@ -553,7 +554,7 @@ impl Render for SidePanel {
                             .child(Push::new("more", "···").on_click(cx.listener(|this, _, _, cx| { this.more = !this.more; cx.notify(); })))
                             .child(Push::new("pin", "Pin…").on_click(cx.listener(|this, _, _, cx| { this.picker = !this.picker; cx.notify(); })))
                             .child(Push::new("send", "Send").tone(if ask_label.is_some() || review_ask.is_some() { Tone::Plain } else { Tone::Main }).on_click(cx.listener(|this, _, _, cx| this.send(false, cx))))
-                            .when_some(ask_label, |d, l| d.child(Push::new("ask-agent", l).tone(Tone::Main).on_click(cx.listener(|this, _, _, cx| this.send(true, cx)))))
+                            .when_some(ask_label, |d, l| d.child(Push::new("ask-agent", l).tone(if review_ask.is_some() { Tone::Plain } else { Tone::Main }).on_click(cx.listener(|this, _, _, cx| this.send(true, cx)))))
                             .when_some(review_ask, |d, l| d.child(Push::new("answer-review", l).tone(Tone::Main).on_click(cx.listener(|this, _, _, cx| this.answer_review(cx)))))),
                 )
             })
