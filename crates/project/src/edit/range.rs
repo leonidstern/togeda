@@ -62,7 +62,7 @@ impl Editor {
             }
         }
     }
-    fn shift_comments(&mut self, at: &dyn Fn(f64) -> f64, tracks: Option<&[String]>) {
+    pub(super) fn shift_comments(&mut self, at: &dyn Fn(f64) -> f64, tracks: Option<&[String]>) {
         for (id, s, track) in self.time_comments() {
             if let Some(ts) = tracks { if !track.as_ref().is_some_and(|t| ts.contains(t)) { continue; } }
             let now = s + self.shift_of(&id);

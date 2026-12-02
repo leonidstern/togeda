@@ -147,8 +147,8 @@ impl Editor {
         if map_text(&next) != map_text(&old) { self.keep_times(&old, &next); }
         self.commit();
     }
-    /// After a tempo change: moves what keeps its time (Time tracks' clips and take copies, spotted clips, locked sections).
-    /// Automation points and time comments are not moved yet.
+    /// After a tempo change: moves what keeps its time (Time tracks' clips, take copies and automation, spotted clips,
+    /// locked sections, and comments on a Time track or, with a picture, all of them; model.ts keepTimes).
     fn keep_times(&mut self, old: &TempoMap, next: &TempoMap) {
         let song = self.song();
         let to = |t: f64| js_round(next.tick_at(old.frame_at(t))).max(0.0);
@@ -171,6 +171,24 @@ impl Editor {
                 self.data(n).insert(&format!("cmp:{}", c.id), lobj(vec![("s", lnum(to(c.s))), ("e", lnum(to(c.e))), ("lane", LoroValue::from(c.lane.as_str())), ("at", lnum(c.at))])).unwrap();
             }
         }
+        // Written ranges are settled against the old timeline first: moved points must not land inside a range that
+        // never covered them.
+        if !timed.is_empty() {
+            self.settle_auto_all();
+            let pts = self.doc.get_map("autoPts");
+            for id in pts.keys().map(|k| k.to_string()).collect::<Vec<_>>() {
+                let Some(ValueOrContainer::Value(LoroValue::List(p))) = pts.get(&id) else { continue };
+                let (Some(LoroValue::String(lane)), Some(at)) = (p.first(), p.get(1).and_then(|x| match x { LoroValue::I64(i) => Some(*i as f64), LoroValue::Double(d) => Some(*d), _ => None })) else { continue };
+                if !lane.rfind('/').is_some_and(|i| timed.contains(&lane[..i])) { continue; }
+                let d = self.shift_of(&id);
+                let mut v: Vec<LoroValue> = p.iter().cloned().collect();
+                v[1] = lnum(to(at + d) - d);
+                if v.len() < 4 { v.resize(4, lnum(0.0)); }
+                pts.insert(&id, llist(v)).unwrap();
+            }
+        }
         for m in &song.markers { if m.time { self.move_marker(&m.id, to(m.tick), &m.name); } }
+        if song.picture.video.is_some() { self.shift_comments(&to, None); }
+        else { let ts: Vec<String> = timed.into_iter().collect(); self.shift_comments(&to, Some(&ts)); }
     }
 }

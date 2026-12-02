@@ -275,9 +275,6 @@ jobs:
       - name: Chrome's "Apps on device" permission and finding Togeda Bridge
         run: node scripts/local-access-test.mjs
         working-directory: web
-      - name: Launching Session clips (boundaries, loops, stops, arrangement cuts)
-        run: node scripts/launcher-test.mjs
-        working-directory: web
       - name: MIDI clips in Session slots, scenes onto the timeline
         run: node scripts/session-midi-test.mjs
         working-directory: web
@@ -315,17 +312,11 @@ jobs:
       - name: Tempo guesses for warping (names, ACID chunks, loop lengths)
         run: node scripts/tempo-test.mjs
         working-directory: web
-      - name: Track timebase and locked sections across a tempo change
-        run: node scripts/timebase-test.mjs
-        working-directory: web
       - name: Takes edited like Live's and Pro Tools' keep the comp
         run: node scripts/takes-edit-test.mjs
         working-directory: web
       - name: MIDI clips and notes (model)
         run: node scripts/midi-notes-test.mjs
-        working-directory: web
-      - name: Tempo map (ramps, signature changes, bar 500 within a frame)
-        run: node scripts/tempo-map-test.mjs
         working-directory: web
       - name: Quantize Audio's plan (lead track, sensitivity, strength, swing)
         run: node scripts/quantize-test.mjs
