@@ -100,6 +100,8 @@ impl Render for Keys {
 /// every key it is typed.
 #[gpui::test]
 fn a_key_runs_its_command_but_never_while_a_text_field_is_typed_in(cx: &mut TestAppContext) {
+    // The keyboard binds the saved key set: not while another test has Live or Logic saved.
+    let _g = crate::commands::PREFS_TEST.lock().unwrap_or_else(|e| e.into_inner());
     cx.update(|cx| { crate::kit::init(cx); crate::commands::init(cx); });
     let (view, cx) = cx.add_window_view(|_, cx| Keys { focus: cx.focus_handle(), field: cx.new(|cx| crate::kit::field::TextField::new("Name", cx)), ran: vec![], loose: vec![] });
     view.update_in(cx, |v, window, cx| window.focus(&v.focus, cx));
@@ -120,6 +122,7 @@ fn a_key_runs_its_command_but_never_while_a_text_field_is_typed_in(cx: &mut Test
 fn picking_a_key_set_rebinds_the_keyboard(cx: &mut TestAppContext) {
     let _g = crate::commands::PREFS_TEST.lock().unwrap_or_else(|e| e.into_inner());
     let dir = std::env::temp_dir().join(format!("togeda-keys-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir); // a run before this one with the same process id (the Mac runner keeps temp)
     std::fs::create_dir_all(&dir).unwrap();
     unsafe { std::env::set_var("DAW_BRIDGE_DATA", &dir); }
     cx.update(|cx| { crate::kit::init(cx); crate::commands::init(cx); });
@@ -133,6 +136,8 @@ fn picking_a_key_set_rebinds_the_keyboard(cx: &mut TestAppContext) {
     assert_eq!(view.read_with(cx, |v, _| v.ran.clone()), ["split", "split"], "Live has no B; Cmd+E still splits");
     assert_eq!(view.read_with(cx, |v, _| v.loose.clone()), ["b"], "Live's B reaches the view");
     assert_eq!(crate::commands::KeySet::saved(), crate::commands::KeySet::Live);
+    crate::commands::KeySet::ProTools.save(); // the next test that binds keys starts on the default again
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// File › Share… with no Togeda app connected says so and Esc closes it; with the fixture's real project behind it.

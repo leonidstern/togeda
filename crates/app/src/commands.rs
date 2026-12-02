@@ -1070,6 +1070,7 @@ mod tests {
     fn a_picked_key_set_is_remembered_and_its_keys_are_the_ones_bound() {
         let _g = PREFS_TEST.lock().unwrap_or_else(|e| e.into_inner());
         let dir = std::env::temp_dir().join(format!("togeda-keys-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir); // a run before this one with the same process id (the Mac runner keeps temp)
         std::fs::create_dir_all(&dir).unwrap();
         // The only test that reads or writes the prefs file in this crate's unit tests.
         unsafe { std::env::set_var("DAW_BRIDGE_DATA", &dir); }
@@ -1081,6 +1082,7 @@ mod tests {
         assert!(!live_keys(KeySet::Live).contains(&"cmd-alt-b"), "not Pro Tools' Bounce Mix");
         KeySet::Logic.save();
         assert_eq!(KeySet::saved(), KeySet::Logic);
+        KeySet::ProTools.save();
         let _ = std::fs::remove_dir_all(&dir);
     }
 
