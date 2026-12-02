@@ -298,7 +298,7 @@ impl Shell {
     fn detail_drag_layer(&self, cx: &Context<Self>) -> Option<impl IntoElement + use<>> {
         self.detail_grab?;
         Some(div().id("detail-drag").absolute().top_0().left_0().size_full().occlude().cursor(gpui::CursorStyle::ResizeUpDown)
-            .on_mouse_move(cx.listener(|this, ev: &gpui::MouseMoveEvent, window, cx| this.detail_follow(ev.position.y, false, window, cx)))
+            .on_mouse_move(cx.listener(|this, ev: &gpui::MouseMoveEvent, window, cx| this.detail_moved(ev, window, cx)))
             .on_mouse_up(gpui::MouseButton::Left, cx.listener(|this, ev: &gpui::MouseUpEvent, window, cx| this.detail_follow(ev.position.y, true, window, cx))))
     }
     /// The held edge at window y: the height follows; `done` (letting go) keeps it.
@@ -308,7 +308,22 @@ impl Shell {
         let h = editor_core::detail::clamp_height(h0 + y0 - f32::from(y), f32::from(window.viewport_size().height));
         // A press that never moved keeps nothing: the height a short window squeezed it to isn't the person's choice.
         let keep = done && (f32::from(y) - y0).abs() >= 1.0;
+        if done && !keep { return self.forget_detail_h(cx); }
         self.set_detail_h(h, keep, cx);
+    }
+    /// A move while the edge is held; with the button already up (a release the window never saw) the drag ends and keeps nothing.
+    fn detail_moved(&mut self, ev: &gpui::MouseMoveEvent, window: &Window, cx: &mut Context<Self>) {
+        if self.detail_grab.is_none() { return; }
+        if ev.pressed_button != Some(gpui::MouseButton::Left) {
+            self.detail_grab = None;
+            return self.forget_detail_h(cx);
+        }
+        self.detail_follow(ev.position.y, false, window, cx);
+    }
+    /// Back to the kept height: what the drag showed was never saved.
+    fn forget_detail_h(&mut self, cx: &mut Context<Self>) {
+        if let Some(b) = &self.detail { b.update(cx, |b, cx| b.forget_height(cx)); }
+        cx.notify();
     }
     fn set_detail_h(&mut self, h: f32, keep: bool, cx: &mut Context<Self>) {
         if let Some(b) = &self.detail { b.update(cx, |b, cx| b.set_height(h, keep, cx)); }
@@ -1182,7 +1197,7 @@ impl Render for Shell {
             .on_action(cx.listener(|this, _: &commands::MeasureLoudness, window, cx| this.measure_loudness(window, cx)))
             .on_action(cx.listener(|this, _: &commands::ShowDetailView, _, cx| this.toggle_detail(cx)))
             // The Detail View's held edge, until the layer over the window is drawn.
-            .on_mouse_move(cx.listener(|this, ev: &gpui::MouseMoveEvent, window, cx| this.detail_follow(ev.position.y, false, window, cx)))
+            .on_mouse_move(cx.listener(|this, ev: &gpui::MouseMoveEvent, window, cx| this.detail_moved(ev, window, cx)))
             .on_mouse_up(gpui::MouseButton::Left, cx.listener(|this, ev: &gpui::MouseUpEvent, window, cx| this.detail_follow(ev.position.y, true, window, cx)))
             .on_action(cx.listener(|this, _: &commands::ClipOrTrackView, _, cx| { if let Some(d) = &this.detail { d.update(cx, |d, cx| d.toggle_view(cx)); } cx.notify() }))
             .on_action(cx.listener(|this, _: &commands::ZoomToSelection, _, cx| this.zoom_to_clips(cx)))

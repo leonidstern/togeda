@@ -92,6 +92,11 @@ impl DetailBar {
         self.height = Some((key, h));
         cx.notify();
     }
+    /// Drops a height shown but not kept, so the next read is the saved one.
+    pub fn forget_height(&mut self, cx: &mut Context<Self>) {
+        self.height = None;
+        cx.notify();
+    }
     /// The shell's pick: the open clip. A new pick shows its side.
     pub fn set_context(&mut self, clip: Option<String>, cx: &mut Context<Self>) {
         let track = self.doc.read(cx).selected_track.clone();

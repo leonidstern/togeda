@@ -18,3 +18,10 @@ expect:detail_h=304
 dbl:700,572
 frame
 expect:detail_h=620
+drag:700,256,700,372
+frame
+expect:detail_h=504
+click:700,372  # a press that never moves keeps the height
+move:700,600
+frame
+expect:detail_h=504
