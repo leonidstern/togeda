@@ -267,6 +267,8 @@ pub(super) struct Timeline {
     pub(super) take_edit: Option<timeline_takes::TakeEdit>,
     /// A header pressed (it may move its track), a track's bottom edge pressed (its height), and the selections kept.
     pub(super) reorder: Option<timeline_tracks::ReorderDrag>,
+    /// The track a plain or Cmd click on a header last picked: where a Shift-click's range starts (Finder, Logic).
+    pub(super) track_anchor: Option<String>,
     /// An insert line pressed on a header (it may be dragged), and where it or a card would drop (timeline_inserts.rs).
     pub(super) ins_drag: Option<timeline_inserts::InsDrag>,
     pub(super) ins_over: Option<timeline_inserts::InsOver>,

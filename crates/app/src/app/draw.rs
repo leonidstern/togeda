@@ -985,7 +985,22 @@ fn paint_clip(
     if let Some((s0, e0)) = sel.filter(|_| !dim) {
         let bx = |b: f64| (ax as f64 + (b - left) * ppb64) as f32;
         let (a, b) = (bx(s0.max(c.start_beats)).max(vx0), bx(e0.min(c.start_beats + c.len_beats)).min(vx1));
-        if b > a { window.paint_quad(fill(rect(a, y0 + head, b - a, ch - head), hex(theme::SEL_TIME))); }
+        if b > a {
+            window.paint_quad(fill(rect(a, y0 + head, b - a, ch - head), hex(theme::SEL_TIME)));
+            // The grid through it, dark as on the web (canvas.ts drawSelTime: bars 30 %, beats 14 %), under the waves.
+            let bar_px = (ppb64 * BEATS_PER_BAR) as f32;
+            let bar_step = if bar_px >= 8.0 { 1.0 } else { (8.0 / bar_px).ceil() as f64 };
+            let step = if ppb64 >= 18.0 { 1.0 } else { BEATS_PER_BAR * bar_step };
+            let mut g = (s0.max(c.start_beats) / step).ceil() * step;
+            while g < e0.min(c.start_beats + c.len_beats) {
+                let x = bx(g);
+                if x > a + 1.0 && x < b {
+                    let major = (g % (BEATS_PER_BAR * bar_step)).abs() < 1e-9;
+                    window.paint_quad(fill(rect(x, y0 + head, 1.0, ch - head), Hsla { a: if major { 0.3 } else { 0.14 }, ..hex(theme::PAGE) }));
+                }
+                g += step;
+            }
+        }
     }
     window.with_content_mask(Some(ContentMask { bounds: clip }), |window| {
         // One label color on every track color (Leo 2026-12-01: the colors that needed white text are retired).
