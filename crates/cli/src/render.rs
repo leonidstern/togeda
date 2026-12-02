@@ -116,7 +116,7 @@ pub fn prep_render(o: &Open, s: &Song) -> Result<PathBuf> {
     std::fs::create_dir_all(&base)?;
     let tmp = loop {
         let d = base.join(format!("run-{}", &uuid().replace('-', "")[..6]));
-        if std::fs::create_dir(&d).is_ok() { break d; }
+        match std::fs::create_dir(&d) { Ok(()) => break d, Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {} Err(e) => return Err(e.into()) }
     };
     std::fs::write(tmp.join("song.esn1"), &built.bytes)?;
     let lines: Vec<String> = built.sources.iter().map(|(i, h)| match recipe.get(h.as_str()) {

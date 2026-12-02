@@ -99,7 +99,10 @@ fn comments(o: &mut Open, a: &Args) -> Result<Out> {
         fs::write(&file, bytes)?;
         return t(format!("{} → {}", if n == 1 { "1 comment".to_string() } else { format!("{n} comments") }, file.display()));
     }
-    Ok(Out::Json(list_comments(&s, o.ed.comments.as_ref(), a.has("all"), a.str("for").as_deref())))
+    let list = list_comments(&s, o.ed.comments.as_ref(), a.has("all"), a.str("for").as_deref());
+    // Asked from a comment: the bodies come back as quoted data (guard.rs rec 6).
+    if crate::guard::guard_of().is_some() { return Ok(Out::Json(obj(vec![("readAsData", J::Str(crate::guard::COMMENTS_AS_DATA.into())), ("comments", list)]))); }
+    Ok(Out::Json(list))
 }
 
 fn diff(o: &mut Open, a: &Args) -> Result<Out> {

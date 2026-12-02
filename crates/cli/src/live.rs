@@ -54,8 +54,10 @@ fn utc_clock() -> String {
 fn watch(path: &str, json: bool, once: bool, timeout: f64) -> Result<()> {
     let file = main_file_of(path)?;
     let fs = file.to_string_lossy().to_string();
+    // (the stamp is read before the look, so a save in between shows up as a change)
+    let first = stamp(&file);
     let mut prev = look(&fs)?;
-    let mut seen = stamp(&file);
+    let mut seen = first;
     let mut known: HashSet<Key> = prev.changes.iter().map(|c| c.0).collect();
     let end = if timeout > 0.0 { Some(Instant::now() + Duration::from_secs_f64(timeout)) } else { None };
     if !json && !once { say(&format!("watching {fs}\n")); }
@@ -64,8 +66,8 @@ fn watch(path: &str, json: bool, once: bool, timeout: f64) -> Result<()> {
         if end.is_some_and(|e| Instant::now() > e) { say(&if json { format!("{}\n", obj(vec![("ok", J::Bool(true)), ("timeout", J::Bool(true))]).compact()) } else { "no change\n".to_string() }); return Ok(()); }
         let now = stamp(&file);
         if now.0 == seen.0 && now.1 == seen.1 { continue; }
+        let Ok(next) = look(&fs) else { continue }; // mid-write: the next look (the stamp stays, so it is tried again)
         seen = now;
-        let Ok(next) = look(&fs) else { continue }; // mid-write: the next look
         let fresh: Vec<&(Key, Option<String>)> = next.changes.iter().filter(|c| !known.contains(&c.0)).collect();
         let mut by: Vec<String> = vec![];
         for c in &fresh { let b = c.1.as_ref().map_or("you".to_string(), |m| m.split(':').next().unwrap_or("").to_string()); if !by.contains(&b) { by.push(b); } }

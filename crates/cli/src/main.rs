@@ -37,6 +37,7 @@ mod render;
 mod plan;
 mod check;
 mod gen;
+mod guard;
 mod midi;
 mod ops_project;
 mod project;
@@ -212,7 +213,10 @@ pub(crate) fn run(mut argv: Vec<String>) -> Result<String> {
     // (a serve runs many commands in one process: nothing of the last one's options stays)
     ops_alt::reset_alt();
     ops_alt::take_alt(&mut argv)?;
-    ops_alt::take_links(&mut argv)?;
+    let linked = ops_alt::take_links(&mut argv)?;
+    // A run asked from a comment keeps to the asked project (guard.rs, agent guardrails recs 3-5).
+    if let Some(g) = guard::guard_of() { guard::check_run(&g, &argv, &guard::read_roots(), &linked)?; }
+    guard::set_linked(linked);
     let agent = {
         let given = argv.iter().position(|x| x == "--agent").map(|i| { let v = argv.get(i + 1).cloned(); argv.drain(i..(i + 2).min(argv.len())); v });
         let raw = given.flatten().or_else(|| std::env::var("TOGEDA_AGENT").ok()).unwrap_or_else(|| "agent".into());
@@ -365,6 +369,11 @@ fn batch(rest: &[String], agent: &str, as_json: bool, dry: bool, icon: &Option<S
         let op2 = if c == "batch" { None } else { find_op(&c) };
         let Some(op2) = op2 else { bail!("line {}: no command \"{c}\" (nothing saved)", i + 1) };
         let args = Args::parse(&w[1..]);
+        // Each line passes the same guard as a command of its own (guard.rs).
+        if let Some(g) = guard::guard_of() {
+            let mut line_argv = vec![c.clone(), path.clone()]; line_argv.extend(w[1..].iter().cloned());
+            if let Err(e) = guard::check_run(&g, &line_argv, &guard::read_roots(), &guard::linked()) { bail!("line {} ({line}): {e:#} (nothing saved)", i + 1) }
+        }
         let step = (|| { let guard = if op2.write { ops_project::lock_guard(&o) } else { None }; let r = (op2.run)(&mut o, &args)?; if let Some(g) = guard { g.check(&o)?; } Ok::<_, anyhow::Error>(r) })();
         match step { Ok(r) => results.push(r.plain()), Err(e) => bail!("line {} ({line}): {e:#} (nothing saved)", i + 1) }
     }

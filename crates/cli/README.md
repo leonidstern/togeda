@@ -175,7 +175,7 @@ idle, rebuilt or replaced). Every other command first hands itself to a live ser
 `~/.togeda/serve-<hash>.json`, same settings: `TOGEDA_*`/`DAW_*` except the passed ones) and, finding none, starts one in the
 background (`TOGEDA_AUTOSERVE=0` and `TOGEDA_NO_SERVE=1` stop that), as client.mjs does for Node. Not ported of serve:
 projects kept open between requests (a Rust open is a few ms, so each request opens its project) and the warm-up of plug-in
-chains (needs `warm`, which isn't ported). `serve` and `tui` refuse a run with TOGEDA_GUARD set. Tests: tests/serve_watch.rs
+chains (needs `warm`, which isn't ported). `serve` and `tui` refuse a run with TOGEDA_GUARD set (see the guard below). Tests: tests/serve_watch.rs
 starts the Node CLI beside the Rust one (TOGEDA_NODE names its togeda.mjs) and compares watch's lines and serve's answers.
 
 `tui` (src/tui.rs): the Arrangement, Mix and Comments views, help, mute/fader/pan keys, comment/reply/ask Claude, redraw when the
@@ -195,9 +195,18 @@ Inside the ported commands:
 - `import` of anything but WAV (needs `togeda-render`);
 - `scene from-sections` on tracks with take lanes; `section ... duplicate|delete|move|copy` and `scene` need no
   written automation ranges (`autoWr`, made by the window), which the page settles first and this CLI refuses to guess;
-- the guard for runs asked from a comment;
 - `info --json` plug-ins: the patch name (`preset`) read from a plug-in's saved state and `settings` of inline state;
   a comment's picture spot (frame, timecode); `trim` reads audio lengths from WAV headers only;
 - `diff --since` takes UTC times;
 - `midi --loop`: Node leaves one unnamed commit inside the run, this CLI makes one named commit (the harness drops unnamed `(edit)` lines from `history --all`);
 - the Rust-only pieces added to the project crate for these (new files `edit/cut.rs`, `edit/scene2.rs`, `edit/range.rs`, `edit/template.rs`): `cut_into`, Session MIDI slots and `to_arrangement`, Insert Silence / Delete Time / Copy Section with the `dt:` counters, and the template copier.
+
+## The guard (runs asked from a comment)
+
+`src/guard.rs` is `web/scripts/headless/guard.ts`: with TOGEDA_GUARD (the asked project's folder) and TOGEDA_ASK (the
+person's words) set, every command of the run (also each line of `batch`, and a run a serve takes over: the launcher hands
+both settings on) keeps to that project. It writes only inside the folder or a project whose `togeda://project/<id>` link is
+in the ask (checked on every save, `project::save`), reads only the project, the projects folder, the sound Places, ~/Music,
+~/Splice and ~/.togeda, opens a web link only when the ask has it, waits for the person's tap ("Picked B: ...") before a
+step Undo can't take back (library forget, taste remove, patterns clean, groove remove), searches Freesound only when the ask
+names it, refuses `serve`, `tui` and `new`, and `comments` answers as quoted data. Parity: `--only guard`.

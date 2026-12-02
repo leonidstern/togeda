@@ -29,9 +29,14 @@ pub fn take_alt(argv: &mut Vec<String>) -> Result<()> {
 
 /// A project link (togeda://project/<id>/<name>, or the project's studio address) wherever a project folder goes:
 /// the folder the Togeda app keeps for that project here.
-pub fn take_links(argv: &mut [String]) -> Result<()> {
-    for x in argv.iter_mut() { if togeda_project::link::parse_agent_link(x).is_some() { *x = togeda_project::link::folder_of_link(x)?.display().to_string(); } }
-    Ok(())
+pub fn take_links(argv: &mut [String]) -> Result<Vec<(String, String)>> {
+    let mut linked: Vec<(String, String)> = vec![];
+    for x in argv.iter_mut() {
+        let Some(l) = togeda_project::link::parse_agent_link(x) else { continue };
+        *x = togeda_project::link::folder_of_link(x)?.display().to_string();
+        if let togeda_project::link::Link::Project(id) = l { linked.retain(|(d, _)| *d != *x); linked.push((x.clone(), id)); }
+    }
+    Ok(linked)
 }
 
 /// togeda alt <project> [list | new "<name>" | rename "<name>" "<new name>"]

@@ -213,6 +213,10 @@ static BACKUP_SEQ: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsi
 /// 5 minutes, the newest 10), then the new file in one move.
 pub fn save(o: &mut Open) -> Result<()> {
     let _lock = with_lock(&o.file)?;
+    // A run asked from a comment writes only the asked project (guard.rs rec 3).
+    if let Some(g) = crate::guard::guard_of() {
+        if !crate::guard::can_write(&g, &o.file, &crate::guard::linked()) { bail!("This run was asked from a comment, so it changes only the asked project: {} is read-only here (a project link in the person's own ask opens it for changes).", o.name); }
+    }
     // Someone wrote the file since this run read it (another agent, the window): their edits merge in (it's a CRDT).
     if o.file.exists() && o.read.is_some_and(|r| r != stamp(&o.file)) {
         let disk = read_parts(&o.file)?;

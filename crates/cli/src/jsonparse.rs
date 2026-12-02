@@ -4,13 +4,26 @@ use crate::json::J;
 
 /// None when the text isn't JSON.
 pub fn parse_ordered(text: &str) -> Option<J> {
-    let mut p = P { b: text.as_bytes(), i: 0 };
+    let mut p = P { b: text.as_bytes(), i: 0, depth: 0 };
     let v = p.value()?;
     p.ws();
     (p.i == p.b.len()).then_some(v)
 }
 
-struct P<'a> { b: &'a [u8], i: usize }
+struct P<'a> { b: &'a [u8], i: usize, depth: usize }
+
+/// Nesting past this is refused (JSON.parse too has a limit, its stack's): a deep body must not overflow ours.
+const MAX_DEPTH: usize = 512;
+
+/// The JSON number grammar: -?(0|[1-9]\d*)(\.\d+)?([eE][+-]?\d+)?
+fn json_number(t: &[u8]) -> bool {
+    let mut i = 0;
+    if t.get(i) == Some(&b'-') { i += 1; }
+    match t.get(i) { Some(b'0') => i += 1, Some(b'1'..=b'9') => { while t.get(i).is_some_and(u8::is_ascii_digit) { i += 1; } } _ => return false }
+    if t.get(i) == Some(&b'.') { i += 1; let s = i; while t.get(i).is_some_and(u8::is_ascii_digit) { i += 1; } if i == s { return false; } }
+    if matches!(t.get(i), Some(b'e' | b'E')) { i += 1; if matches!(t.get(i), Some(b'+' | b'-')) { i += 1; } let s = i; while t.get(i).is_some_and(u8::is_ascii_digit) { i += 1; } if i == s { return false; } }
+    i == t.len()
+}
 
 fn index(k: &str) -> Option<u64> {
     (k == "0" || (!k.starts_with('0') && !k.is_empty() && k.len() <= 10 && k.bytes().all(|c| c.is_ascii_digit()))).then(|| k.parse::<u64>().ok()).flatten().filter(|n| *n < u32::MAX as u64)
@@ -28,6 +41,13 @@ impl P<'_> {
         serde_json::from_slice::<String>(self.b.get(start..self.i)?).ok()
     }
     fn value(&mut self) -> Option<J> {
+        if self.depth >= MAX_DEPTH { return None; }
+        self.depth += 1;
+        let r = self.value_at();
+        self.depth -= 1;
+        r
+    }
+    fn value_at(&mut self) -> Option<J> {
         self.ws();
         match *self.b.get(self.i)? {
             b'n' => self.lit("null", J::Null),
@@ -71,6 +91,7 @@ impl P<'_> {
             _ => {
                 let start = self.i;
                 while self.i < self.b.len() && matches!(self.b[self.i], b'-' | b'+' | b'.' | b'e' | b'E' | b'0'..=b'9') { self.i += 1; }
+                if !json_number(&self.b[start..self.i]) { return None; }
                 std::str::from_utf8(&self.b[start..self.i]).ok()?.parse::<f64>().ok().map(J::Num)
             }
         }
@@ -86,5 +107,15 @@ mod tests {
         assert_eq!(j.compact(), r#"{"1":{},"2":true,"b":3,"a":[null,"xé"]}"#);
         assert!(parse_ordered("{").is_none());
         assert!(parse_ordered("1 2").is_none());
+    }
+    #[test]
+    fn numbers_follow_the_grammar() {
+        for ok in ["0", "-1", "1e+2", "1.5E-3", "10"] { assert!(parse_ordered(ok).is_some(), "{ok}"); }
+        for bad in ["+1", "01", "1.", ".5", "-", "1e", "--1"] { assert!(parse_ordered(bad).is_none(), "{bad}"); }
+    }
+    #[test]
+    fn deep_nesting_is_refused() {
+        assert!(parse_ordered(&format!("{}1{}", "[".repeat(100), "]".repeat(100))).is_some());
+        assert!(parse_ordered(&format!("{}1{}", "[".repeat(100_000), "]".repeat(100_000))).is_none());
     }
 }

@@ -13,7 +13,7 @@ use crate::util::*;
 use anyhow::{bail, Result};
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
-use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -71,7 +71,7 @@ pub fn via_serve(argv: &[String]) -> Option<(i32, String)> {
     let b = bundle();
     let s = live_serve(&b)?;
     if s.env.is_some_and(|e| e != env_key()) { return None; }
-    let stdin = (argv.iter().any(|x| x == "-") && unsafe { libc::isatty(0) } == 0).then(|| { let mut t = String::new(); let _ = std::io::stdin().read_to_string(&mut t); t });
+    let stdin = (wants_stdin(argv) && unsafe { libc::isatty(0) } == 0).then(|| { let mut t = String::new(); let _ = std::io::stdin().read_to_string(&mut t); t });
     let env: Vec<(&str, J)> = HANDED.iter().filter(|k| set_in_env(k)).map(|k| (*k, s_of(std::env::var(k).unwrap_or_default()))).collect();
     let mut body = vec![("args", arr(argv.iter().cloned().map(J::Str).collect())), ("cwd", s_of(std::env::current_dir().unwrap_or_default().to_string_lossy().to_string())), ("env", obj(env))];
     if let Some(t) = stdin { body.push(("stdin", J::Str(t))); }
@@ -88,6 +88,11 @@ pub fn via_serve(argv: &[String]) -> Option<(i32, String)> {
     Some((exit, String::from_utf8_lossy(&raw[cut + 4..]).to_string()))
 }
 fn s_of(t: String) -> J { J::Str(t) }
+/// A command line that reads stdin: a literal `-`, or `batch <project>` alone (its source defaults to `-`; with
+/// `--lines` or a file it reads none).
+fn wants_stdin(argv: &[String]) -> bool {
+    argv.iter().any(|x| x == "-") || (argv.first().is_some_and(|c| c == "batch") && { let a = Args::parse(&argv[1..]); a.pos.len() == 1 && !a.flags.contains_key("lines") })
+}
 
 /// A command that finds no server of its bundle starts one in the background (it ends after 30 idle minutes, or once
 /// the binary is rebuilt) and runs here meanwhile; the next commands go through it. Not when one of another setting
@@ -151,6 +156,16 @@ fn reply(s: &mut TcpStream, status: &str, extra: &str, body: &str) {
     let _ = s.flush();
 }
 
+/// A request being served: counted busy until it is dropped (after its reply), the idle minutes counted from then.
+struct Admitted<'a>(&'a State);
+impl<'a> Admitted<'a> {
+    fn new(st: &'a State) -> Self { st.busy.fetch_add(1, Ordering::SeqCst); *st.last_command.lock().unwrap_or_else(|e| e.into_inner()) = Instant::now(); Admitted(st) }
+}
+impl Drop for Admitted<'_> { fn drop(&mut self) { *self.0.last_command.lock().unwrap_or_else(|e| e.into_inner()) = Instant::now(); self.0.busy.fetch_sub(1, Ordering::SeqCst); } }
+
+/// Connections served at once at most (more are dropped before a thread is made for them).
+const MAX_CONNECTIONS: usize = 64;
+
 fn handle(mut s: TcpStream, st: &State) {
     let _ = s.set_read_timeout(Some(Duration::from_secs(10)));
     let t0 = Instant::now();
@@ -158,12 +173,19 @@ fn handle(mut s: TcpStream, st: &State) {
     let cut = loop {
         if let Some(p) = buf.windows(4).position(|w| w == b"\r\n\r\n") { break p; }
         if buf.len() > 64 * 1024 { return; }
+        // (the whole head within 10 s, not each read)
+        let left = Duration::from_secs(10).saturating_sub(t0.elapsed());
+        if left.is_zero() { return; }
+        let _ = s.set_read_timeout(Some(left));
         let mut chunk = [0u8; 4096];
         match s.read(&mut chunk) { Ok(0) | Err(_) => return, Ok(n) => buf.extend_from_slice(&chunk[..n]) }
     };
     let head = String::from_utf8_lossy(&buf[..cut]).to_string();
     let headers: Vec<(String, String)> = head.lines().skip(1).filter_map(|l| l.split_once(':').map(|(k, v)| (k.trim().to_lowercase(), v.trim().to_string()))).collect();
     if !allowed(&headers, st.port, &st.key) { return reply(&mut s, "403 Forbidden", "", "togeda serve: send the key from ~/.togeda/serve.json as X-Togeda-Key\n"); }
+    // Admitted from here: counted before the stopping check and until its reply is written, so a stop waits for it
+    // (it either runs and answers, or gets the 503).
+    let _admitted = Admitted::new(st);
     if st.stopping.load(Ordering::SeqCst) { return reply(&mut s, "503 Service Unavailable", "", "togeda serve is stopping\n"); }
     let want: usize = headers.iter().find(|(k, _)| k == "content-length").and_then(|(_, v)| v.parse().ok()).unwrap_or(0);
     // One that keeps a request open without finishing it is cut off after 10 s, so it can't hold the serve up.
@@ -176,14 +198,11 @@ fn handle(mut s: TcpStream, st: &State) {
         match s.read(&mut chunk) { Ok(0) | Err(_) => return, Ok(n) => body.extend_from_slice(&chunk[..n]) }
     }
     body.truncate(want);
-    st.busy.fetch_add(1, Ordering::SeqCst);
-    *st.last_command.lock().unwrap() = Instant::now();
+    if st.stopping.load(Ordering::SeqCst) { return reply(&mut s, "503 Service Unavailable", "", "togeda serve is stopping\n"); }
     let (status, text, exit) = {
         let _turn = st.queue.lock().unwrap_or_else(|e| e.into_inner());
         answer(&String::from_utf8_lossy(&body))
     };
-    st.busy.fetch_sub(1, Ordering::SeqCst);
-    *st.last_command.lock().unwrap() = Instant::now();
     if status == 200 { reply(&mut s, "200 OK", "", &format!("{text}\n")); } else { reply(&mut s, "400 Bad Request", &format!("x-togeda-exit: {exit}\r\n"), &format!("{text}\n")); }
 }
 
@@ -204,6 +223,8 @@ fn answer(body: &str) -> (u16, String, i32) {
     let given_env = j.get("env").filter(|e| matches!(e, J::Obj(_)));
     let cwd = match j.get("cwd") { Some(J::Str(c)) if !matches!(j, J::Arr(_)) => Some(c.clone()), _ => None };
     let stdin = match j.get("stdin") { Some(J::Str(t)) if !matches!(j, J::Arr(_)) => t.clone(), Some(x) if !matches!(j, J::Arr(_)) && !matches!(x, J::Null) => arg_text(x), _ => String::new() };
+    // (set_var panics on a NUL: refused before anything changes)
+    if given_env.is_some_and(|e| HANDED.iter().any(|k| matches!(e.get(k), Some(J::Str(v)) if v.contains('\0')))) { return bad("environment value contains a NUL character".into()); }
     // From the launcher: its folder, so relative paths mean what they did there, and its agent's name and guard.
     let was_cwd = std::env::current_dir().ok();
     let was_env: Vec<(&str, Option<String>)> = HANDED.iter().map(|k| (*k, std::env::var(k).ok())).collect();
@@ -242,21 +263,32 @@ pub fn serve_cmd(rest: &[String]) -> Result<()> {
     // The bundle it runs and the settings it runs with: launchers on the same bundle and settings hand their commands over.
     let me = obj(vec![("port", n(at as f64)), ("pid", n(std::process::id() as f64)), ("bundle", s(b.0.clone())), ("mtime", n(b.1)), ("env", s(env_key())), ("auto", J::Bool(auto)), ("key", s(key.clone()))]).compact();
     // Readable by the person only (it holds the key); chmod too, for a note an older serve left readable.
-    let note = |f: &PathBuf| -> Result<()> { std::fs::write(f, &me)?; std::fs::set_permissions(f, std::fs::Permissions::from_mode(0o600))?; Ok(()) };
+    // (written to a new file that is 0600 from the start, then moved over the old note: the key is never in a readable file)
+    let note = |f: &PathBuf| -> Result<()> {
+        let tmp = PathBuf::from(format!("{}.{}.tmp", f.display(), std::process::id()));
+        let _ = std::fs::remove_file(&tmp);
+        let made = (|| -> std::io::Result<()> { let mut w = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&tmp)?; w.write_all(me.as_bytes())?; w.flush() })();
+        if let Err(e) = made { let _ = std::fs::remove_file(&tmp); return Err(e.into()); }
+        std::fs::rename(&tmp, f).map_err(|e| { let _ = std::fs::remove_file(&tmp); e })?;
+        Ok(())
+    };
     std::fs::create_dir_all(keep_dir())?;
-    // (the file is made 0600 before the key goes in)
-    for f in [keep_dir().join("serve.json"), mine.clone()] { let _ = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&f); note(&f)?; }
+    for f in [keep_dir().join("serve.json"), mine.clone()] { note(&f)?; }
     let _ = std::fs::remove_file(&starting);
     println!("togeda serve on http://127.0.0.1:{at}  (curl -s 127.0.0.1:{at} -H \"X-Togeda-Key: $(node -p 'require(os.homedir()+\"/.togeda/serve.json\").key')\" -d '[\"info\",\"<project>\"]')");
     let _ = std::io::stdout().flush();
     let acc = st.clone();
     std::thread::spawn(move || {
+        let open = Arc::new(AtomicUsize::new(0));
         for conn in listener.incoming().flatten() {
-            let st = acc.clone();
-            std::thread::spawn(move || handle(conn, &st));
+            if open.fetch_add(1, Ordering::SeqCst) >= MAX_CONNECTIONS { open.fetch_sub(1, Ordering::SeqCst); continue; }
+            let (st, open2) = (acc.clone(), open.clone());
+            // (a thread that can't be made drops the connection; the accept loop goes on)
+            let made = std::thread::Builder::new().spawn(move || { handle(conn, &st); open2.fetch_sub(1, Ordering::SeqCst); });
+            if made.is_err() { open.fetch_sub(1, Ordering::SeqCst); }
         }
     });
-    let idle = Duration::from_secs_f64(if idle_min.is_finite() && idle_min > 0.0 { idle_min * 60.0 } else { 0.0 });
+    let idle = if idle_min.is_finite() && idle_min > 0.0 { Duration::try_from_secs_f64(idle_min * 60.0).unwrap_or(Duration::MAX) } else { Duration::ZERO };
     let started = Instant::now();
     let mut next_look = started + Duration::from_secs(1);
     loop {

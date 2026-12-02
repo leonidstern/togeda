@@ -989,6 +989,29 @@ const script = [
       S("ab", ["ab", "{P}"], { env: R }), S("ab", ["ab", "{P}", "{A}/nosuch.wav"], { env: R }),
     ];
   })(),
+  // A run asked from a comment (TOGEDA_GUARD = the asked project, TOGEDA_ASK = the person's words; guard.ts): it keeps to
+  // that project. Another project in the projects folder (TOGEDA_SONGS) can be read but not saved.
+  ...(() => {
+    const g = { TOGEDA_GUARD: "{P}", TOGEDA_ASK: "make the kick louder", TOGEDA_SONGS: "{R}/songs", HOME: "{R}/home" };
+    const ask = (words) => ({ ...g, TOGEDA_ASK: words });
+    const G = (args, o = {}) => S("guard", args, { env: g, ...o });
+    return [
+      S("setup", ["new", "{R}/songs/Other"], { setup: true }), S("setup", ["track", "{R}/songs/Other", "Bass"], { setup: true }),
+      G(["info", "{P}"]), G(["info", "{R}/songs/Other"]), G(["info", "{R}/elsewhere/Proj"]), G(["info", "--json", "{R}/elsewhere/Proj"]), G(["json", "/etc/hosts"]),
+      G(["mix", "{R}/songs/Other", "Bass", "--volume", "-3"], { write: true }), G(["mix", "{R}/songs/Other", "Bass", "--volume", "-3", "--json"], { write: true }),
+      G(["mix", "{P}", "kick", "--volume", "-3"], { write: true }), G(["batch", "{P}", "--lines", "mix {P} kick --volume -4"], { write: true }),
+      G(["batch", "{P}", "--lines", "mix {R}/songs/Other Bass --volume -4\nmix {P} kick --volume -5"], { write: true }),
+      G(["batch", "{P}", "--lines", "new {R}/z"], { write: true }), G(["batch", "{P}", "--lines", "info {R}/elsewhere/Proj"], { write: true }),
+      G(["comments", "{P}"]), G(["comments", "{P}", "--all", "--json"]), G(["comments", "{P}", "--csv", "{R}/outside.csv"]), G(["comments", "{P}", "--mid", "{R}/elsewhere/c.mid"]),
+      G(["new", "{R}/songs/Fresh"]), G(["serve", "--port", "1"]), G(["tui", "{P}"]),
+      G(["library", "forget", "Pro-Q 3"]), G(["taste", "remove", "x"]), G(["patterns", "clean", "lean"]), G(["groove", "{P}", "remove", "x"]),
+      G(["library", "freesound", "--key", "abc"]), G(["library", "freesound", "cats"]),
+      G(["music", "https://evil.example/a.wav"]), G(["import", "{P}", "https://evil.example/a.wav"]),
+      G(["music", "https://ok.example/a.wav"], { env: ask("take https://ok.example/a.wav, please") }),
+      G(["export", "{P}", "{R}/elsewhere/out.wav"]), G(["bounce", "{P}", "{R}/elsewhere/out.wav", "--dry"]),
+      G(["reply", "{P}", "x", "see {R}/elsewhere/Proj and https://evil.example"]), G(["help", "info"]),
+    ];
+  })(),
 ];
 
 // ---------- running ----------

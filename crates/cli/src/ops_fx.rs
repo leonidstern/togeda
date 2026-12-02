@@ -110,7 +110,7 @@ pub fn slot<'a>(t: &'a Track, r: &str) -> Result<&'a FxSlot> {
 /// presetName.ts: the preset or patch a plug-in's saved settings name.
 pub fn preset_name(b64: Option<&str>) -> Option<String> {
     let b64 = b64.filter(|s| !s.is_empty())?;
-    let cut = if b64.len() > 4_000_000 { &b64[..4_000_000] } else { b64 };
+    let cut = if b64.len() > 4_000_000 { let mut e = 4_000_000; while !b64.is_char_boundary(e) { e -= 1; } &b64[..e] } else { b64 };
     let text = String::from_utf8_lossy(&host::b64_decode(cut)?).to_string();
     let c: Vec<char> = text.chars().collect();
     let starts = |i: usize, w: &str| w.chars().enumerate().all(|(k, ch)| c.get(i + k) == Some(&ch));

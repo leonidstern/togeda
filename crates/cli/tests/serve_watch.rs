@@ -44,15 +44,17 @@ fn base(cmd: &str, pre: &[String], args: &[&str], home: &Path) -> Command {
 }
 
 /// A child's output, collected on threads: wait for a line to show up.
-struct Proc { child: Child, out: Arc<Mutex<String>>, err: Arc<Mutex<String>> }
+struct Proc { child: Child, out: Arc<Mutex<String>>, err: Arc<Mutex<String>>, readers: Vec<std::thread::JoinHandle<()>> }
 impl Proc {
     fn start(mut c: Command) -> Proc {
         let mut child = c.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().expect("spawn");
         let (out, err) = (Arc::new(Mutex::new(String::new())), Arc::new(Mutex::new(String::new())));
+        let mut readers = vec![];
         for (mut r, to) in [(Box::new(child.stdout.take().unwrap()) as Box<dyn Read + Send>, out.clone()), (Box::new(child.stderr.take().unwrap()), err.clone())] {
-            std::thread::spawn(move || { let mut b = [0u8; 4096]; while let Ok(n) = r.read(&mut b) { if n == 0 { break; } to.lock().unwrap().push_str(&String::from_utf8_lossy(&b[..n])); } });
+            // (the whole byte stream is decoded at the end: a character split across reads stays whole)
+            readers.push(std::thread::spawn(move || { let mut all = vec![]; let mut b = [0u8; 4096]; while let Ok(n) = r.read(&mut b) { if n == 0 { break; } all.extend_from_slice(&b[..n]); *to.lock().unwrap() = String::from_utf8_lossy(&all).to_string(); } }));
         }
-        Proc { child, out, err }
+        Proc { child, out, err, readers }
     }
     fn out(&self) -> String { self.out.lock().unwrap().clone() }
     fn err(&self) -> String { self.err.lock().unwrap().clone() }
@@ -63,7 +65,7 @@ impl Proc {
     }
     fn finish(mut self) -> (Option<i32>, String, String) {
         let t = Instant::now();
-        while t.elapsed() < Duration::from_secs(20) { if let Ok(Some(s)) = self.child.try_wait() { std::thread::sleep(Duration::from_millis(50)); return (s.code(), self.out(), self.err()); } std::thread::sleep(Duration::from_millis(30)); }
+        while t.elapsed() < Duration::from_secs(20) { if let Ok(Some(s)) = self.child.try_wait() { for h in std::mem::take(&mut self.readers) { let _ = h.join(); } return (s.code(), self.out(), self.err()); } std::thread::sleep(Duration::from_millis(30)); }
         let _ = self.child.kill();
         panic!("did not end; stdout: {:?}", self.out());
     }
@@ -74,12 +76,12 @@ impl Drop for Proc { fn drop(&mut self) { let _ = self.child.kill(); let _ = sel
 fn project(root: &Path, tag: &str) -> PathBuf {
     let dir = root.join(format!("{tag}-proj"));
     let _ = std::fs::remove_dir_all(&dir);
-    let r = Command::new(RS).args(["new", dir.to_str().unwrap(), "--name", "Live"]).env("TOGEDA_NO_WINDOW", "1").env("TOGEDA_AUTOSERVE", "0").env("TOGEDA_AGENT", "tester").output().unwrap();
+    let r = Command::new(RS).args(["new", dir.to_str().unwrap(), "--name", "Live"]).env("TOGEDA_NO_WINDOW", "1").env("TOGEDA_AUTOSERVE", "0").env("TOGEDA_NO_SERVE", "1").env("TOGEDA_AGENT", "tester").output().unwrap();
     assert!(r.status.success(), "{}", String::from_utf8_lossy(&r.stderr));
     dir
 }
 fn togeda(args: &[&str]) -> (i32, String, String) {
-    let r = Command::new(RS).args(args).env("TOGEDA_NO_WINDOW", "1").env("TOGEDA_AUTOSERVE", "0").env("TOGEDA_AGENT", "tester").output().unwrap();
+    let r = Command::new(RS).args(args).env("TOGEDA_NO_WINDOW", "1").env("TOGEDA_AUTOSERVE", "0").env("TOGEDA_NO_SERVE", "1").env("TOGEDA_AGENT", "tester").output().unwrap();
     (r.status.code().unwrap_or(-1), String::from_utf8_lossy(&r.stdout).to_string(), String::from_utf8_lossy(&r.stderr).to_string())
 }
 
@@ -458,7 +460,10 @@ fn autoserve_starts_one_and_it_ends_when_idle() {
     let t = Instant::now();
     while note.exists() { assert!(t.elapsed() < Duration::from_secs(20), "the serve stayed"); std::thread::sleep(Duration::from_millis(100)); }
     std::thread::sleep(Duration::from_millis(300));
-    assert!(unsafe { libc::kill(pid, 0) } != 0 || { let mut st = 0; unsafe { libc::waitpid(pid, &mut st, libc::WNOHANG) }; true });
+    // (it must be gone, or a zombie waiting to be reaped: a process that still runs fails the test)
+    let gone = |pid: i32| unsafe { libc::kill(pid, 0) } != 0 || std::fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|s| s.rsplit(')').next().is_some_and(|r| r.trim_start().starts_with('Z')));
+    let t = Instant::now();
+    while !gone(pid) { assert!(t.elapsed() < Duration::from_secs(10), "the serve's process is still running"); std::thread::sleep(Duration::from_millis(100)); }
 }
 
 #[test]

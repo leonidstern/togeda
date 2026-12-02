@@ -95,6 +95,11 @@ fn groove_of(rows: &[Groove], from: f64, to: f64) -> GrooveOf {
 
 struct Motif { bars: String, length: f64, back: Vec<f64>, shift: Vec<i64> }
 
+/// A folder removed when it goes out of scope (the fallback score's, once the placement ran or failed).
+struct Tidy(std::path::PathBuf);
+impl Drop for Tidy { fn drop(&mut self) { let _ = std::fs::remove_dir_all(&self.0); } }
+fn uuid_bits() -> u64 { crate::util::uuid().bytes().fold(0u64, |a, b| a.wrapping_mul(131).wrapping_add(b as u64)) }
+
 fn music(rest: &[String], agent: &str, dry: bool, as_json: bool, wrap: Wrap) -> Result<String> {
     let a = Args::parse(rest);
     let file = a.pos.first().map(|p| home(p));
@@ -368,8 +373,10 @@ fn music(rest: &[String], agent: &str, dry: bool, as_json: bool, wrap: Wrap) -> 
         let near = crate::patterns::nearest_loop([&main.g.kick, &main.g.snare, &main.g.hats]);
         let mut args: Vec<String>;
         let matched;
+        let tidy: Option<Tidy>;
         let heard = obj(vec![("kick", s(main.g.kick.clone())), ("snare", s(main.g.snare.clone())), ("hats", s(main.g.hats.clone())), ("kickAccents", s(main.g.ka.clone())), ("snareAccents", s(main.g.sa.clone())), ("hatsAccents", s(main.g.ha.clone()))]);
         if let Some((pat, dist)) = near.as_ref().filter(|(_, d)| *d <= 12.0) {
+            tidy = None;
             args = vec!["pattern".into(), project.clone(), pat.name().to_string()];
             if pat.source() != "lean" { args.push("--loop".into()); }
             args.push("--bars".into()); args.push(num(bars_n));
@@ -386,16 +393,29 @@ fn music(rest: &[String], agent: &str, dry: bool, as_json: bool, wrap: Wrap) -> 
                 serde_json::json!({ "track": k.map_or("Drums".to_string(), |e| e.1.clone()), "bars": format!("{}-{}", num(from), num(from + bars_n - 1.0)), "pattern": { "at": beats(row), "pitch": k.map_or(gm, |e| e.2), "length": 0.25, "velocity": 100 } })
             };
             let score = serde_json::json!({ "parts": { "Kick": part("kick", 36, &main.g.kick), "Snare": part("snare", 38, &main.g.snare), "Hat": part("hat", 42, &main.g.hats) } });
-            let dir = std::env::temp_dir().join(format!("togeda-drums-{}-{}", std::process::id(), crate::util::now_ms() as u64));
-            std::fs::create_dir_all(&dir)?;
+            // (mkdtemp: a fresh private folder made here, never one that was already there)
+            let dir = {
+                use std::os::unix::fs::DirBuilderExt;
+                let mut tries = 0;
+                loop {
+                    let d = std::env::temp_dir().join(format!("togeda-drums-{}-{:x}", std::process::id(), crate::util::now_ms() as u64 ^ (tries << 40) ^ (uuid_bits() & 0xffff_ffff)));
+                    match std::fs::DirBuilder::new().mode(0o700).create(&d) {
+                        Ok(()) => break d,
+                        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && tries < 100 => tries += 1,
+                        Err(e) => return Err(e.into()),
+                    }
+                }
+            };
             let fp = dir.join("score.json");
             std::fs::write(&fp, score.to_string())?;
+            tidy = Some(Tidy(dir.clone()));
             args = vec!["score".into(), project.clone(), "--file".into(), fp.to_string_lossy().to_string(), "--keep".into()];
             matched = s("its own rows (no close drummer loop)");
         }
         args.push("--agent".into()); args.push(agent.to_string());
         if dry { args.push("--dry-run".into()); }
         let placed = crate::run(args)?;
+        drop(tidy);
         put(&mut out, "drums", Some(obj(vec![("heard", heard), ("matched", matched), ("placed", s(placed))])));
     }
     sections_to(dry)?;
@@ -434,6 +454,10 @@ fn set_patterns(id: &str) -> Vec<J> {
         Some(J::Arr(l)) => l.into_iter().map(|p| match p { J::Obj(mut m) => { match m.iter_mut().find(|e| e.0 == "source") { Some(e) => e.1 = s(id), None => m.push(("source".into(), s(id))) } J::Obj(m) } o => o }).collect(),
         _ => vec![],
     }
+}
+/// rmSync's `force`: a file that isn't there is fine, any other failure is reported (and names what is left).
+fn gone(r: std::io::Result<()>, p: &std::path::Path) -> Result<()> {
+    match r { Err(e) if e.kind() != std::io::ErrorKind::NotFound => bail!("{e}: {}", p.display()), _ => Ok(()) }
 }
 fn lean_list() -> Vec<J> { match read_ordered(&crate::gen::data_dir().join("lean.json")) { Some(J::Arr(l)) => l, _ => vec![] } }
 fn saved_list() -> Vec<J> {
@@ -482,13 +506,13 @@ fn patterns(rest: &[String], _agent: &str, _dry: bool, as_json: bool, _wrap: Wra
         if x.id == "lean" {
             let f = d.join("lean.json");
             let had = f.exists();
-            let _ = std::fs::remove_file(&f);
+            gone(std::fs::remove_file(&f), &f)?;
             return Ok(if had { "lean: removed from this computer" } else { "lean: wasn't here" }.into());
         }
         let (dir, idx) = (d.join(x.id), d.join(format!("{}.json", x.id)));
         let had = dir.exists() || idx.exists();
-        let _ = std::fs::remove_dir_all(&dir);
-        let _ = std::fs::remove_file(&idx);
+        gone(std::fs::remove_dir_all(&dir), &dir)?;
+        gone(std::fs::remove_file(&idx), &idx)?;
         return Ok(if had { format!("{}: removed from this computer", x.id) } else { format!("{}: wasn't here", x.id) });
     }
     if op == Some("repeats") {
@@ -579,7 +603,8 @@ fn features_for(files: &[String]) -> Result<Vec<(String, Value)>> {
     let dir = keep_dir().join("similar");
     let cache_file = dir.join("features-5.json");
     let cache: serde_json::Map<String, Value> = match std::fs::read_to_string(&cache_file) {
-        Ok(t) => match serde_json::from_str(&t) { Ok(Value::Object(m)) => m, Ok(_) => Default::default(), Err(e) => bail!("{e}") },
+        // (a cache that doesn't read is a miss: every file is read again and the cache written whole)
+        Ok(t) => match serde_json::from_str(&t) { Ok(Value::Object(m)) => m, _ => Default::default() },
         Err(_) => Default::default(),
     };
     let (mut out, mut todo): (Vec<(String, Value)>, Vec<String>) = (vec![], vec![]);
@@ -597,15 +622,24 @@ fn features_for(files: &[String]) -> Result<Vec<(String, Value)>> {
     let next = std::sync::atomic::AtomicUsize::new(0);
     let done = std::sync::Mutex::new((0usize, Vec::<(String, Option<Value>)>::new(), cache));
     let all = todo.len();
-    let save = |c: &serde_json::Map<String, Value>| { let _ = std::fs::create_dir_all(&dir); let _ = std::fs::write(&cache_file, Value::Object(c.clone()).to_string()); };
+    // (written beside the cache and moved into place, so a stopped scan never leaves half a file)
+    let save = |c: &serde_json::Map<String, Value>| {
+        let _ = std::fs::create_dir_all(&dir);
+        let tmp = dir.join(format!("features-5.json.{}.tmp", std::process::id()));
+        if std::fs::write(&tmp, Value::Object(c.clone()).to_string()).is_ok() && std::fs::rename(&tmp, &cache_file).is_err() { let _ = std::fs::remove_file(&tmp); }
+    };
     std::thread::scope(|sc| {
         for _ in 0..workers {
             sc.spawn(|| loop {
                 let i = next.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                 let Some(f) = todo.get(i) else { break };
-                let feat = std::process::Command::new(&bin).args(["features", f]).output().ok().and_then(|o| serde_json::from_slice::<Value>(&o.stdout).ok()).filter(|j| j.is_object() && !j.get("error").is_some_and(|e| !e.is_null() && e != &Value::Bool(false) && e != &Value::from("")));
+                let before = stat_of(f);
+                let ran = std::process::Command::new(&bin).args(["features", f]).output();
+                let spawned = ran.is_ok();
+                let feat = ran.ok().and_then(|o| serde_json::from_slice::<Value>(&o.stdout).ok()).filter(|j| j.is_object() && !j.get("error").is_some_and(|e| !e.is_null() && e != &Value::Bool(false) && e != &Value::from("")));
                 let mut d = done.lock().unwrap();
-                if let Some((size, mtime)) = stat_of(f) { d.2.insert(f.clone(), serde_json::json!({ "size": size, "mtime": mtime, "f": feat })); }
+                // (kept only when the renderer ran and the file stayed the one it read)
+                if let (true, Some((size, mtime)), true) = (spawned, stat_of(f), before == stat_of(f)) { d.2.insert(f.clone(), serde_json::json!({ "size": size, "mtime": mtime, "f": feat })); }
                 d.1.push((f.clone(), feat));
                 d.0 += 1;
                 if all > 50 && d.0.is_multiple_of(50) { eprint!("\rreading {}/{} files…{}", d.0, all, if d.0 == all { "\n" } else { "" }); }
@@ -636,6 +670,8 @@ fn rank(reference: &Value, items: &[(String, Value)], by: &str) -> Ranked {
     const ALL: [&str; 3] = ["timbre", "rhythm", "harmony"];
     let weight = |g: &str| match g { "timbre" => 0.45, "rhythm" => 0.35, _ => 0.2 };
     let parts: Vec<&'static str> = if by == "all" { ALL.to_vec() } else { ALL.iter().copied().filter(|g| *g == by).collect() };
+    // (a record that lacks a part, from an odd cache entry, has fewer numbers and can't be compared: left out)
+    let items: Vec<&(String, Value)> = items.iter().filter(|x| parts.iter().all(|g| group(g, &x.1).len() == group(g, reference).len())).collect();
     let mut scale: std::collections::HashMap<&str, Vec<f64>> = Default::default();
     for g in &parts {
         let vecs: Vec<Vec<f64>> = std::iter::once(reference).chain(items.iter().map(|x| &x.1)).map(|f| group(g, f)).collect();
@@ -645,7 +681,7 @@ fn rank(reference: &Value, items: &[(String, Value)], by: &str) -> Ranked {
     }
     let tonal = |x: &Value| flat_of(x, 1.0) < 0.25;
     let mut out: Ranked = vec![];
-    for (file, f) in items {
+    for (file, f) in items.iter().map(|x| (&x.0, &x.1)) {
         let (mut ps, mut total, mut wsum) = (vec![], 0.0, 0.0);
         for g in &parts {
             if *g == "harmony" && by == "all" && !(tonal(reference) && tonal(f)) { continue; }
@@ -784,7 +820,7 @@ fn locale_cmp(a: &str, b: &str) -> std::cmp::Ordering {
     for (p, q) in x.iter().zip(&y) { let o = class(*p).cmp(&class(*q)); if o != std::cmp::Ordering::Equal { return o; } }
     let o = x.len().cmp(&y.len());
     if o != std::cmp::Ordering::Equal { return o; }
-    for (p, q) in x.iter().zip(&y) { if p != q { return if p.is_lowercase() { std::cmp::Ordering::Less } else { std::cmp::Ordering::Greater }; } }
+    for (p, q) in x.iter().zip(&y) { if p != q { return match (p.is_lowercase(), q.is_lowercase()) { (true, false) => std::cmp::Ordering::Less, (false, true) => std::cmp::Ordering::Greater, _ => p.cmp(q) }; } }
     std::cmp::Ordering::Equal
 }
 

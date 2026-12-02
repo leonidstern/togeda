@@ -82,21 +82,52 @@ pub fn parse_frame(buf: &[u8]) -> Option<(u8, Vec<u8>, usize)> {
     Some((op, buf[hl..hl + len].to_vec(), hl + len))
 }
 
+/// SHA-1 (for the WebSocket handshake's accept value only).
+fn sha1(data: &[u8]) -> [u8; 20] {
+    let mut h: [u32; 5] = [0x67452301, 0xEFCDAB89, 0x98BADCFE, 0x10325476, 0xC3D2E1F0];
+    let mut msg = data.to_vec();
+    msg.push(0x80);
+    while msg.len() % 64 != 56 { msg.push(0); }
+    msg.extend(((data.len() as u64) * 8).to_be_bytes());
+    for chunk in msg.chunks(64) {
+        let mut w = [0u32; 80];
+        for i in 0..16 { w[i] = u32::from_be_bytes([chunk[4 * i], chunk[4 * i + 1], chunk[4 * i + 2], chunk[4 * i + 3]]); }
+        for i in 16..80 { w[i] = (w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16]).rotate_left(1); }
+        let [mut a, mut b, mut c, mut d, mut e] = h;
+        for (i, wi) in w.iter().enumerate() {
+            let (f, k) = match i { 0..=19 => ((b & c) | (!b & d), 0x5A827999u32), 20..=39 => (b ^ c ^ d, 0x6ED9EBA1), 40..=59 => ((b & c) | (b & d) | (c & d), 0x8F1BBCDC), _ => (b ^ c ^ d, 0xCA62C1D6) };
+            let tmp = a.rotate_left(5).wrapping_add(f).wrapping_add(e).wrapping_add(k).wrapping_add(*wi);
+            e = d; d = c; c = b.rotate_left(30); b = a; a = tmp;
+        }
+        for (x, y) in h.iter_mut().zip([a, b, c, d, e]) { *x = x.wrapping_add(y); }
+    }
+    let mut out = [0u8; 20];
+    for (i, x) in h.iter().enumerate() { out[4 * i..4 * i + 4].copy_from_slice(&x.to_be_bytes()); }
+    out
+}
+
 pub struct Ws { sock: TcpStream, buf: Vec<u8>, texts: Vec<Value>, bins: Vec<Vec<u8>>, pub closed: bool }
 
 impl Ws {
     pub fn connect(port: u16, origin: &str) -> Result<Ws> {
         let mut sock = TcpStream::connect(("127.0.0.1", port))?;
         sock.set_nodelay(true).ok();
+        // (a host that stops reading must not hold a write for ever: the command fails and closes the host)
+        sock.set_write_timeout(Some(Duration::from_secs(60))).ok();
         let mut k = [0u8; 16];
         getrandom::getrandom(&mut k).map_err(|e| anyhow!("{e}"))?;
-        write!(sock, "GET /v1 HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: {}\r\nSec-WebSocket-Version: 13\r\nOrigin: {origin}\r\n\r\n", base64(&k))?;
+        let key = base64(&k);
+        write!(sock, "GET /v1 HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\nOrigin: {origin}\r\n\r\n")?;
         let mut head = Vec::new();
         let mut one = [0u8; 1];
         sock.set_read_timeout(Some(Duration::from_secs(10)))?;
         while !head.ends_with(b"\r\n\r\n") { if sock.read(&mut one)? == 0 { bail!("the plug-in host refused: closed"); } head.push(one[0]); }
         let line = String::from_utf8_lossy(&head).lines().next().unwrap_or("").to_string();
         if !line.starts_with("HTTP/1.1 101") { bail!("the plug-in host refused: {line}"); }
+        // The upgrade's answer must carry the accept value of the key sent (RFC 6455 4.2.2), as a WebSocket library checks.
+        let want = base64(&sha1(format!("{key}258EAFA5-E914-47DA-95CA-C5AB0DC85B11").as_bytes()));
+        let ok = String::from_utf8_lossy(&head).lines().any(|l| l.split_once(':').is_some_and(|(k, v)| k.trim().eq_ignore_ascii_case("sec-websocket-accept") && v.trim() == want));
+        if !ok { bail!("the plug-in host refused: no valid Sec-WebSocket-Accept"); }
         Ok(Ws { sock, buf: vec![], texts: vec![], bins: vec![], closed: false })
     }
     pub fn send(&mut self, v: &Value) -> Result<()> { self.sock.write_all(&frame(v.to_string().as_bytes(), false))?; Ok(()) }
@@ -191,6 +222,8 @@ pub fn take_turn() -> Result<()> {
                     if !told.is_empty() { eprintln!("the plug-in host is free: going on"); }
                     return Ok(());
                 }
+                // (host.busy can't be made and nobody has it: the same deadline, not a wait for ever)
+                if Instant::now() > until { let _ = std::fs::remove_file(&mine); bail!("the plug-in host's turn can't be taken (is {} writable?): try again later", keep.display()); }
             }
             Some(w) => {
                 if w != told { eprintln!("waiting for the plug-in host: {w} has Omnisphere (one at a time)"); told = w.clone(); }
@@ -256,7 +289,8 @@ impl Host {
         let (tx, rx) = std::sync::mpsc::channel::<String>();
         for pipe in [child.stdout.take().map(|p| Box::new(p) as Box<dyn Read + Send>), child.stderr.take().map(|p| Box::new(p) as Box<dyn Read + Send>)].into_iter().flatten() {
             let tx = tx.clone();
-            std::thread::spawn(move || { let mut p = pipe; let mut b = [0u8; 4096]; while let Ok(n) = p.read(&mut b) { if n == 0 { break; } let s = String::from_utf8_lossy(&b[..n]).to_string(); if std::env::var_os("TOGEDA_HOST_LOG").is_some() { eprint!("[host] {s}"); } if tx.send(s).is_err() { break; } } });
+            // (reads to the end of the pipe: once the host is ready nobody takes the messages, but its output still goes to the log)
+            std::thread::spawn(move || { let mut p = pipe; let mut b = [0u8; 4096]; let mut tx = Some(tx); while let Ok(n) = p.read(&mut b) { if n == 0 { break; } let s = String::from_utf8_lossy(&b[..n]).to_string(); if std::env::var_os("TOGEDA_HOST_LOG").is_some() { eprint!("[host] {s}"); } if tx.as_ref().is_some_and(|t| t.send(s).is_err()) { tx = None; } } });
         }
         let mut log = String::new();
         let until = Instant::now() + Duration::from_secs(10);
@@ -267,6 +301,7 @@ impl Host {
         }
         if !log.contains("listening") {
             let _ = child.kill();
+            let _ = child.wait();
             let tail: String = log.chars().rev().take(300).collect::<Vec<_>>().into_iter().rev().collect();
             bail!("the plug-in host didn't start: {tail}");
         }
@@ -278,7 +313,7 @@ impl Host {
             if let Some(c) = p.get("code").filter(|c| !c.is_null()) { bail!("the plug-in host didn't pair: {}", c.as_str().map_or(c.to_string(), String::from)); }
             Ok(ws)
         })();
-        match paired { Ok(ws) => Ok(Host { ws, child, turned: false }), Err(e) => { let _ = child.kill(); Err(e) } }
+        match paired { Ok(ws) => Ok(Host { ws, child, turned: false }), Err(e) => { let _ = child.kill(); let _ = child.wait(); Err(e) } }
     }
     pub fn close(mut self) {
         self.ws.closed = true;
@@ -315,6 +350,11 @@ mod tests {
         assert_eq!(parse_frame(&s[..4]), None);
         let mut m = vec![0x82, 126, 1, 0]; m.extend(vec![0u8; 256]);
         assert_eq!(parse_frame(&m).map(|x| x.2), Some(260));
+    }
+    #[test]
+    fn handshake_accept() {
+        // RFC 6455's example: key dGhlIHNhbXBsZSBub25jZQ== gives s3pPLMBiTxaQ9kYGzzhZRbK+xOo=
+        assert_eq!(base64(&sha1(b"dGhlIHNhbXBsZSBub25jZQ==258EAFA5-E914-47DA-95CA-C5AB0DC85B11")), "s3pPLMBiTxaQ9kYGzzhZRbK+xOo=");
     }
     #[test]
     fn turns() {

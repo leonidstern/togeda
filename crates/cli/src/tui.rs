@@ -7,7 +7,7 @@
 //! three views that are here.
 use crate::json::*;
 use crate::ops_midi::read_bars;
-use crate::project::{main_file_of, open, stamp, Open};
+use crate::project::{main_file_of, open, song_file_of, stamp, Open};
 use crate::util::*;
 use anyhow::{bail, Result};
 use std::io::Write;
@@ -73,7 +73,8 @@ fn fit(s: &str, n: usize) -> String {
             while j < c.len() && (c[j].is_ascii_digit() || c[j] == ';' || c[j] == '?') { j += 1; }
             if j < c.len() && c[j].is_ascii_alphabetic() { i = j + 1; continue; }
         }
-        if seen == n { return format!("{}{RESET}", c[..i].iter().collect::<String>()); }
+        // (a letter that would pass the width isn't started: a wide one at the edge can't skip the cut)
+        if seen + c[i].len_utf16() > n { return format!("{}{RESET}", c[..i].iter().collect::<String>()); }
         seen += c[i].len_utf16();
         i += 1;
     }
@@ -134,13 +135,14 @@ impl Tui {
     fn threads(&self) -> Vec<Thread> {
         let s = self.song();
         let J::Arr(list) = crate::comments::list_comments(&s, self.o.ed.comments.as_ref(), false, None) else { return vec![] };
-        let text = |j: &J, k: &str| match j.get(k) { Some(J::Str(t)) => t.clone(), _ => String::new() };
+        // Comment words come from the project (anyone who can edit it): terminal control characters never reach the screen.
+        let text = |j: &J, k: &str| match j.get(k) { Some(J::Str(t)) => t.chars().filter(|c| !c.is_control() || *c == '\n').collect(), _ => String::new() };
         list.iter().filter(|t| !matches!(t.get("resolved"), Some(J::Bool(true)))).map(|t| Thread {
             id: text(t, "id"), author: text(t, "author"), body: text(t, "body"),
             progress: t.get("progress").map(|p| (text(p, "by"), text(p, "text"))),
             where_text: t.get("where").map(|w| text(w, "text")).unwrap_or_default(),
             suggestion: matches!(t.get("suggestion"), Some(J::Bool(true))),
-            replies: match t.get("replies") { Some(J::Arr(rs)) => rs.iter().map(|r| Reply { author: text(r, "author"), body: text(r, "body"), choices: match r.get("choices") { Some(J::Arr(c)) => c.iter().map(|x| if let J::Str(t) = x { t.clone() } else { String::new() }).collect(), _ => vec![] } }).collect(), _ => vec![] },
+            replies: match t.get("replies") { Some(J::Arr(rs)) => rs.iter().map(|r| Reply { author: text(r, "author"), body: text(r, "body"), choices: match r.get("choices") { Some(J::Arr(c)) => c.iter().map(|x| if let J::Str(t) = x { t.chars().filter(|c| !c.is_control()).collect() } else { String::new() }).collect(), _ => vec![] } }).collect(), _ => vec![] },
         }).collect()
     }
 
@@ -293,7 +295,9 @@ impl Tui {
     }
 
     fn reload(&mut self) -> bool {
-        match open(&self.path) { Ok(o) => { self.stamp = stamp(&o.file).0; self.o = o; true } Err(_) => false }
+        // (the stamp is taken before the project is read: a save in between shows as a change at the next look)
+        let before = song_file_of(&self.path).ok().map(|f| stamp(&f).0);
+        match open(&self.path) { Ok(o) => { self.stamp = before.unwrap_or_else(|| stamp(&o.file).0); self.o = o; true } Err(_) => false }
     }
     /// Runs a command on the project, then redraws: one named, saved commit.
     fn act(&mut self, argv: &[&str], say: Option<&str>) {
