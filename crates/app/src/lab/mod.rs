@@ -22,6 +22,8 @@ mod select_opts;
 mod playhead_opts;
 mod header_opts;
 mod overview_opts;
+mod browser_rows;
+mod panels_light;
 
 use crate::kit::{self, theme};
 use gpui::{AnyElement, Context, Entity, FontWeight, IntoElement, Render, SharedString, Window, div, prelude::*, px};
