@@ -151,11 +151,15 @@ int Chain::refreshLatencyLocked() {
 }
 
 int Chain::lead() const {
-    std::lock_guard<std::mutex> lock(slotsMutex_);
+    // Never waits: slotsMutex_ is held through each plug-in block, and the native engine's link thread (real time)
+    // asks every round. While a block runs, the last answer stands (a lead changes only with the slots).
+    std::unique_lock<std::mutex> lock(slotsMutex_, std::try_to_lock);
+    if (!lock.owns_lock()) return leadSeen_.load(std::memory_order_relaxed);
     int most = 0;
     for (const auto& s : slots_)
         if (!s->bypass.load(std::memory_order_relaxed) && !s->stopped.load(std::memory_order_relaxed))
             most = std::max(most, s->plugin->lead());
+    leadSeen_.store(most, std::memory_order_relaxed);
     return most;
 }
 

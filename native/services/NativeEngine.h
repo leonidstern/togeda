@@ -291,6 +291,10 @@ private:
     std::atomic<double> heardMs_{0};
     std::atomic<int64_t> heardPos_{0};
     std::atomic<int> heardPlaying_{0};
+    // Where the last Play (or jump) started and the clock time of the cycle it started in: until the output's
+    // latency has passed, what is heard is still its start (silence before it), not frames before it.
+    std::atomic<int64_t> heardFrom_{0};
+    std::atomic<double> heardFromMs_{-1e300};
     std::atomic<int> outLatency_{0};
     std::atomic<int> sigNum_{4}, sigDen_{4};
     // Native epochs on a chain are offset, so they never equal one the page's

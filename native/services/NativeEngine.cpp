@@ -971,9 +971,16 @@ bool NativeEngine::heardAt(double ms, double& frame) const {
         const double at = heardMs_.load(std::memory_order_relaxed);
         const int64_t pos = heardPos_.load(std::memory_order_relaxed);
         const bool playing = heardPlaying_.load(std::memory_order_relaxed) != 0;
+        const int64_t from = heardFrom_.load(std::memory_order_relaxed);
+        const double fromMs = heardFromMs_.load(std::memory_order_relaxed);
         std::atomic_thread_fence(std::memory_order_acquire);
         if (heardSeq_.load(std::memory_order_relaxed) != a) continue;
-        double f = double(pos) + (ms - at) * rate_ / 1000.0 - outLatency_.load(std::memory_order_relaxed);
+        const int lat = outLatency_.load(std::memory_order_relaxed);
+        if (playing && ms >= fromMs && (ms - fromMs) * rate_ / 1000.0 < lat) {  // the Play's first sound isn't out yet
+            frame = double(from);
+            return true;
+        }
+        double f = double(pos) + (ms - at) * rate_ / 1000.0 - lat;
         bool on = false;
         int64_t ls = 0, le = 0;
         // Within the loop: a moment just after a wrap is heard at the loop's end, not before its start.
@@ -1058,7 +1065,13 @@ void NativeEngine::linkThread() {
     while (!linkQuit_.load(std::memory_order_relaxed)) {
         rt.refresh();
         {
-            std::lock_guard<std::mutex> l(wiresMutex_);
+            // setLinks and unwire (main thread) hold it while they rewire: this round waits for nobody, it goes
+            // again at once instead (they are quick, and only run when chains come or go).
+            std::unique_lock<std::mutex> l(wiresMutex_, std::try_to_lock);
+            if (!l.owns_lock()) {
+                std::this_thread::yield();
+                continue;
+            }
             const uint64_t focus = focus_.load(std::memory_order_relaxed);
             for (auto& [k, w] : wires_) {
                 // A latency change: Togeda Bridge realigns the running stream itself
@@ -1298,6 +1311,14 @@ void NativeEngine::render(float* l, float* r, int frames, uint64_t host) DAW_NON
                 restart = true;
                 transport_.playing = true;
                 transport_.position = playAt;
+                {  // heardAt holds here until the output's latency has passed
+                    const uint32_t seq = heardSeq_.load(std::memory_order_relaxed);
+                    heardSeq_.store(seq + 1, std::memory_order_relaxed);
+                    std::atomic_thread_fence(std::memory_order_release);
+                    heardFrom_.store(playAt, std::memory_order_relaxed);
+                    heardFromMs_.store(double(cycleStartNs) / 1e6 + double(done) * 1000.0 / rate_, std::memory_order_relaxed);
+                    heardSeq_.store(seq + 2, std::memory_order_release);
+                }
                 break;
             case 2:
                 transport_.playing = false;
