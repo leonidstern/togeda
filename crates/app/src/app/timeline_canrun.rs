@@ -91,7 +91,7 @@ impl Timeline {
         let now = self.can_now(cx);
         let mut off: Vec<&'static str> = crate::commands::COMMANDS.iter().map(|c| c.name).filter(|n| !editor_core::canrun::can_run(n, &now)).collect();
         // A project opened read-only greys every edit.
-        if self.doc.as_ref().is_some_and(|d| d.read(cx).read_only) { off.extend(crate::commands::edit_commands().into_iter().filter(|n| !off.contains(n))); }
+        if self.doc.as_ref().is_some_and(|d| d.read(cx).read_only) { for n in crate::commands::edit_commands() { if !off.contains(&n) { off.push(n); } } }
         off
     }
 }
