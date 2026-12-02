@@ -3,7 +3,7 @@
 # name); anything else fails like a missing tool.
 if [ "$1" = features ]; then
   # a made-up fingerprint from the file's name (the same name, the same numbers); a name with "bad" isn't audio
-  case "$2" in *bad*) echo '{"error":"not audio"}'; exit 0;; esac
+  case "$(basename "$2")" in *bad*) echo '{"error":"not audio"}'; exit 0;; esac
   basename "$2" | cksum | awk 'function rnd() { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648 }
     { seed = $1 % 2147483648;
     for (i = 0; i < 13; i++) { m = m (i ? "," : "") sprintf("%.4f", rnd() * 20 - 10); sd = sd (i ? "," : "") sprintf("%.4f", rnd() * 5) }
@@ -14,7 +14,7 @@ if [ "$1" = features ]; then
 fi
 if [ "$1" = probe ]; then
   # a made-up header from the file's size; a name with "bad" isn't audio (it says so on stdout and exits 1, as the tool does)
-  case "$2" in *bad*) echo '{"error":"not audio"}'; exit 1;; esac
+  case "$(basename "$2")" in *bad*) echo '{"error":"not audio"}'; exit 1;; esac
   n=$(wc -c < "$2")
   case "$2" in *.wav) echo "{\"frames\":$(( (n - 44) / 2 )),\"channels\":1,\"rate\":48000}";; *) echo "{\"frames\":$(( n * 4 )),\"channels\":1,\"rate\":44100}";; esac
   exit 0
@@ -31,7 +31,7 @@ if [ "$1" = beats ]; then echo '{"bpm":123.96,"confidence":3.5}'; exit 0; fi
 # the taste ear: `ear` on a bounce, and `music` with an ear in it (FAKE_EAR=1; fake-render-ear.mjs)
 if [ "$1" = ear ]; then exec node "$(dirname "$0")/fake-render-ear.mjs" "$@"; fi
 if [ "$1" = music ] && [ -n "$FAKE_EAR" ]; then
-  case "$2" in *bad*) echo '{"error":"not audio"}'; exit 0;; esac
+  case "$(basename "$2")" in *bad*) echo '{"error":"not audio"}'; exit 0;; esac
   exec node "$(dirname "$0")/fake-render-ear.mjs" "$@"
 fi
 case "$1" in
