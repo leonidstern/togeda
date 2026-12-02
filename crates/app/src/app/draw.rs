@@ -189,7 +189,9 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
             if rows.hidden(i) { continue; } // inside a closed group
             let y = top(i);
             // The line between tracks: a device pixel, half strength (Leo 2026-12-02, "black one is too harsh").
-            window.paint_quad(fill(rect(ax, y + th(i) - hair, aw, hair), theme::ca(theme::EDGE, 0.5)));
+            // Debossed too (Leo 2026-12-02, "maybe dembossed line instead of black one"): dark, then light under it.
+            window.paint_quad(fill(rect(ax, y + th(i) - 2.0 * hair, aw, hair), theme::ca(theme::EDGE, 0.5)));
+            window.paint_quad(fill(rect(ax, y + th(i) - hair, aw, hair), theme::ca(theme::WHITE, 0.06)));
             for k in 0..rows.lanes_of(i) {
                 let ly = ay + rows.lane_top(i, k) - v.y_px;
                 window.paint_quad(fill(rect(ax, ly + rows.lane_h() - 1.0, aw, 1.0), hex(theme::EDGE)));
