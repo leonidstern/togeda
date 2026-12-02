@@ -2,7 +2,7 @@
 //! `togeda taste …` (togeda.ts `taste`, `tasteCheck`, `tasteDecide`, `learnDecisions`, `tasteRank`, `playQueue`):
 //! profiles (add, list, show, remove, check), decisions (decide, learn), what the words learned (words) and rank.
 //! Not ported: measuring an
-//! edit's bars before and after (`learn`, which needs the edit's places), `rank` of takes on a MIDI clip, the vibe read.
+//! edit's bars before and after (`learn`, which needs the edit's places), `rank` of takes on a MIDI clip.
 use crate::args::Args;
 use crate::json::*;
 use crate::ops_midi::{fnum, home};

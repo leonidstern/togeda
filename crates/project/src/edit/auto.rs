@@ -11,28 +11,10 @@ pub fn auto_clamp(target: &str, v: f64) -> f64 {
 pub struct AutoPut { pub id: Option<String>, pub tick: f64, pub v: f64, pub sub: Option<f64> }
 
 impl Editor {
-    /// Takes points out and puts new ones in on one lane (one commit). False when the track is protected, too many points,
-    /// or the lane has written ranges (their settling isn't ported).
+    /// Takes points out and puts new ones in on one lane (one commit; the lane's written ranges are settled first, as
+    /// model.ts editAuto does). False when the track is protected or the lane would pass AUTO_PTS_MAX.
     pub fn edit_auto(&mut self, node: &str, target: &str, remove: &[String], put: &[AutoPut]) -> bool {
-        if self.shut(node) { return false; }
-        let Some(n) = self.node(node) else { return false };
-        let song = self.song();
-        let before = song.auto_lanes.iter().find(|l| l.node == node && l.target == target).map_or(0, |l| l.pts.len());
-        if before + put.iter().filter(|p| p.id.is_none()).count() > AUTO_PTS_MAX + remove.len() { return false; }
-        let r = format!("{node}/{target}");
-        if self.doc.get_map("autoWr").keys().any(|k| matches!(getv(&self.doc.get_map("autoWr"), &k), Some(LoroValue::List(l)) if matches!(l.first(), Some(LoroValue::String(s)) if s.as_str() == r))) { return false; }
-        let pts = self.doc.get_map("autoPts");
-        for id in remove { if pts.get(id).is_some() { pts.delete(id).unwrap(); } }
-        for p in put {
-            let id = p.id.clone().unwrap_or_else(|| self.new_id());
-            let at = p.tick.max(0.0);
-            let at = js_round(at) - self.shift_of(&id);
-            pts.insert(&id, llist(vec![LoroValue::from(r.as_str()), lnum(at), lnum(auto_clamp(target, p.v)), lnum(p.sub.unwrap_or(0.0).clamp(0.0, 3.0))])).unwrap();
-        }
-        let d = self.data(n);
-        if d.get(&format!("auto:{target}")).is_none() { d.insert(&format!("auto:{target}"), lobj(vec![("read", LoroValue::Bool(true))])).unwrap(); }
-        self.commit();
-        true
+        self.edit_auto_range(node, target, remove, put, None)
     }
     /// `edit_auto` with a written range (model.ts editAuto's `range`): the lane's earlier ranges and the points they hide
     /// are settled first (settleAuto), then the points go in and the range `[s, e]` names them, so what someone else writes

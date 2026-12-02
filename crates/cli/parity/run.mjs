@@ -887,7 +887,7 @@ const script = [
           M("analyze", ["{P}", "--vs", "{R}/nosuch.togeda"]), M("analyze", ["{P}", "--at", "Kick/1"]),
           M("compare", ["{P}", "{A}/pad.wav"]), M("compare", ["{P}", "{A}/pad.wav", "--json"]), M("compare", ["{P}", "{A}/pad.wav", "{A}/kick.wav", "--from", "2", "--to", "6"]),
           M("compare", ["{P}", "--before"]), M("compare", ["{P}", "--runs", "2", "--json"]), M("compare", ["{P}", "--since", "10m"]), M("compare", ["{P}", "--with", "{P}", "--from", "1", "--to", "3"]),
-          M("compare", ["{P}"]), M("compare", ["{P}", "{A}/nosuch.wav"]), M("compare", ["{P}", "--since", "never"]), M("compare", ["{P}", "{A}/pad.wav", "--taste", "Mine"], { gap: "compare --taste is Node only" }),
+          M("compare", ["{P}"]), M("compare", ["{P}", "{A}/nosuch.wav"]), M("compare", ["{P}", "--since", "never"]), M("compare", ["{P}", "{A}/pad.wav", "--taste", "Mine"]),
           M("compare", ["{P}", "{A}/pad.wav", "--deep"], { env: { ...D, FAKE_MUSIC: "deep" } }), M("compare", ["{P}", "{A}/pad.wav", "--deep", "--json"], { env: { ...D, FAKE_MUSIC: "deep" } }), M("compare", ["{P}", "{A}/nosuch.wav", "--deep"]),
           M("match", ["{P}", "{A}/pad.wav"], { write: true }), M("match", ["{P}", "--track", "kick", "--cut", "250"], { write: true }),
           M("ab", ["{P}", "{A}/pad.wav"]), M("ab", ["{P}", "{A}/pad.wav", "--json"]), M("ab", ["{P}", "{A}/pad.wav", "--from", "2", "--to", "3", "--out", "{R}/out/ab.wav"]), M("ab", ["{P}", "{A}/kick.wav", "--seconds", "0.5"]), M("ab", ["{P}", "{A}/pad.wav", "--seconds", "x"]),

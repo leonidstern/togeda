@@ -125,8 +125,8 @@ plug-in host only through `RENDER`, `PICTURE` and `HOST` in run.mjs. The manual 
 
 ## Not yet ported
 
-Still Node only: the parts listed under each command below (the vibe read, `compare --taste`, kit pads in `offer`, `new --from` with
-plug-ins on a template's tracks, and serve keeping warmed chains loaded). `bounce --app` is ported but only runs with the Mac app.
+Still Node only: the parts listed under each command below (kit pads in `offer`, `new --from` with plug-ins on a template's
+tracks, serve keeping warmed chains loaded, and `fx patch --like --audition`). `bounce --app` is ported but only runs with the Mac app.
 
 Render commands ported (they run `togeda-render` as a subprocess, `TOGEDA_RENDER` names it): `bounce`, `heal`, `cut`,
 `normalize`, `reverse`, `consolidate`, `export --m4a`. The snapshot handed to the tool is built by `togeda-snapshot` from the
@@ -141,7 +141,7 @@ them against a stand-in host (parity/fake-host.mjs). `bounce --app` drives the T
 `analyze` (plain, `--vs` and `--at`, the last through the plug-in host: parity against the stand-in host), `compare` and `match` are ported (`ops_measure.rs`, `ops_freq.rs`, `ops_compare.rs`,
 `spectrum.rs`); each asks togeda-render through the one function `readbounce::bounce` (the same snapshot path as `bounce`).
 `compare --deep` is ported (`ops_compare_deep.rs`: sections, arrangement, groove, low end, harmony and the ear, against the first
-reference). Still Node only: `analyze --at` (the chain is printed by the plug-in host) and `compare --taste` (needs `taste check`), `match` is Mac only (AUNBandEQ; `--cut` needs the plug-in list,
+reference). `compare --taste` is ported too (a `taste check` inside the compare). `match` is Mac only (AUNBandEQ; `--cut` needs the plug-in list,
 untested here), and any of these on a project whose plug-ins play (the plug-in host prints them; `--dry` leaves them out).
 `masking` ends with "guessRole is not defined" on a project with a role-less track, as the Node CLI does today (it calls a
 helper that was removed); the Rust CLI says the same until Node's is fixed.
@@ -192,7 +192,7 @@ import, forget and `freesound --key`, and `fx … patch|fxrack|effect|omni` (Spe
 `.db` tables, put into the plug-in's saved state with `plutil`, large states by hash through `set_fx_state_hash`), and
 `fx preset` against a mapped library. Not ported: `library fx-vibes|sound-map|map-all|omni-units` (they play every sound
 through the host and measure it; they say "togeda library map <plug-in> first" as Node does, else refuse), Freesound
-search, `patch --like`. Parity: library steps run against made-up `.db` files under a fixture HOME; the steps that load a
+search, `patch --like --audition`. Parity: library steps run against made-up `.db` files under a fixture HOME; the steps that load a
 patch into a live plug-in run with `TOGEDA_PARITY_HOST`.
 
 only with `TOGEDA_PARITY_HOST`. Not ported (refused with "isn't ported to the Rust CLI yet"): `fx patch|fxrack|effect|omni|map|tweak`
@@ -228,18 +228,18 @@ frame byte for byte, for each view, plug-in parameters (a slot written into the 
 parity run's stand-in render tool and an afplay that waits), Keep/Revert and the tint. `b` (bounce and measure) calls
 `analyze`.
 
-Next in line: the vibe read (below).
-
 `listen` and `taste` (src/ops_taste.rs, ops_taste_cmd.rs, taste.rs, taste_profile.rs): `listen <project | file> [--every n] [--stock] [--json]`
 and `taste add | list | show | remove | check | decide | learn | words | rank`, the profiles, `decisions.jsonl` and `words.json` in
 `TOGEDA_TASTE_DIR` (else ~/.togeda/taste), and the links' kept numbers and daily cap (`links/links.json`). A file is read by
 `togeda-render music` (cached in `music-5/` by path, size and time), a project is bounced dry, read by `togeda-render ear` on its own
 bar lines and by `music` for chords and swing (`hearProject`). Links are only ever played and only with `--on-request`; the
 rules around playing are ported (the gate, a kept track measured again from its kept numbers, the per-site cap, the failure
-lines when `TOGEDA_LISTEN_OFF` is set or togeda-listen isn't there). Not ported, each stops with a plain message:
-- the vibe read (vibe.ts: space, character, felt tempo, layers, harmony colour, motion, story, the browser's words): a music read
-  whose ear has `space` (togeda-render always sends it) makes `taste add` and `taste check` stop, so no profile is written without
-  the vibe Node would write; `listen` and `words` don't use it (src/vibe.rs is the place for it);
+lines when `TOGEDA_LISTEN_OFF` is set or togeda-listen isn't there). The vibe read (src/vibe.rs, vibe.ts: space, character, felt
+tempo, layers, harmony colour, motion, story, the browser's words) is ported: `taste add` and played links store it in each song,
+`taste check` says the story and vibe lines, and `fx … patch --like`, `auto --like` and `compare --taste` read it. `auto --shape`
+(duck, ramp, sine, triangle, saw, square) is ported with it (`Editor::edit_auto_range` writes the written range and settles the
+lane's older ones, as `editAuto` does). `fx patch --like … --audition` plays candidates through the plug-in host and is not
+ported; `--like` without it and `--list` are. Not ported, each stops with a plain message:
 - playing a link (togeda-listen's hidden muted player) and reading an album's or playlist's track list;
 - (`taste learn` measures a decision's bars before and after it, and `taste rank <project> #clip --a … --b …` ranks takes on a MIDI
   clip: both ported; the features come from the dry bounce's ear, which needs no vibe read);
