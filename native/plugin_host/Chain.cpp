@@ -150,7 +150,7 @@ int Chain::refreshLatency() {
 int Chain::refreshLatencyLocked() {
     int total = 0;
     for (auto& s : slots_) {
-        const int l = std::max(0, s->plugin->latency());
+        const int l = s->lowLatency.load(std::memory_order_relaxed) ? 0 : std::max(0, s->plugin->latency());
         if (l != s->latency || s->delay[0].size() != size_t(l) + 1) {
             s->latency = l;
             for (auto& d : s->delay) d.assign(size_t(l) + 1, 0.0f);
@@ -160,6 +160,19 @@ int Chain::refreshLatencyLocked() {
     }
     latency_ = total;
     return total;
+}
+
+std::vector<std::string> Chain::setLowLatency(bool on, int maxFrames) {
+    std::lock_guard<std::mutex> lock(slotsMutex_);
+    std::vector<std::string> off;
+    for (auto& s : slots_) {
+        if (s->leaving) continue;
+        const bool want = on && !s->plugin->instrument() && std::max(0, s->plugin->latency()) > std::max(0, maxFrames);
+        s->lowLatency.store(want, std::memory_order_relaxed);
+        if (want) off.push_back(s->name);
+    }
+    refreshLatencyLocked();
+    return off;
 }
 
 int Chain::lead() const {
@@ -618,7 +631,7 @@ void Chain::processBlock(const BlockHeader& h, float* left, float* right, bool l
             if (!s->leaving) first = false;
             stopped = stopped || s->stopped.load(std::memory_order_relaxed);
             upTo += s->latency;
-            const float target = s->bypass || s->leaving ? 0.0f : 1.0f;
+            const float target = s->bypass || s->leaving || s->lowLatency.load(std::memory_order_relaxed) ? 0.0f : 1.0f;
             if (s->mix < 0) s->mix = target;
             // The dry signal, delayed by the slot's latency so it lines up with the
             // processed one. Kept running so either side of a fade is ready.

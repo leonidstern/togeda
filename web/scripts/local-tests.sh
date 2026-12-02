@@ -405,12 +405,13 @@ run_native() { # a test program in build-bridge, then its arguments; a line in t
 }
 if [ "$MODE" = all ] || [ "$MODE" = e2e ]; then
   step "Native engine"
-  NATIVE_TESTS="native-stuck-notes-test native-dropout-test native-rates-test native-export-edge-test native-device-test media-corpus-test plugin-reopen-test"
+  NATIVE_TESTS="native-stuck-notes-test native-dropout-test native-loop-pages-test native-rates-test native-export-edge-test native-device-test media-corpus-test plugin-reopen-test"
   # shellcheck disable=SC2086
   if (cd "$ROOT" && cmake -S native -B build-bridge -G Ninja -DCMAKE_BUILD_TYPE=Release >>"$LOG" 2>&1 \
       && cmake --build build-bridge --target $NATIVE_TESTS test-clap-delay >>"$LOG" 2>&1); then
     run_native native-stuck-notes-test   # stuck-note fuzz: edits, loops, jumps, tempo, mutes, stop and thru while playing (about 17 s)
     run_native native-dropout-test       # edits while playing at 64 frames on the null clock: 0 overloads, late returns, disk misses (about 12 s)
+    run_native native-loop-pages-test    # short loops and Plays while playing over 32 paged tracks at 64 frames: no page late (about 40 s)
     run_native native-rates-test         # 44.1/48/88.2/96 kHz: playback = export, resampled files, automation and note timing (about 8 s)
     run_native native-export-edge-test   # export edges: ranges, every rate, endless tails, mutes, empty, 1000 clips, routed stems, twice (about 2 s)
     run_native native-device-test        # the output unplugged, changed and asleep while playing, recording and exporting (about 6 s)

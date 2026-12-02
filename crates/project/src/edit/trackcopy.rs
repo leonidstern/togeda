@@ -261,6 +261,41 @@ impl Editor {
         Copied { tracks, lost_sends, track_map: copied, clip_map }
     }
 
+    /// This new project as a template of `src` (File › Save as Template…, New from Template, `togeda new --from`): its
+    /// tempo, signature, every return, track and group with plug-ins and their settings, racks, sends, routing and
+    /// faders, Main's level and plug-ins; no clips or audio unless `audio` (tracks' automation: its value at the start), its sections
+    /// when `sections`. The genesis tracks go first. Plug-in settings are the caller's to copy (the file's parts).
+    pub fn make_template_from(&mut self, src: &Editor, audio: bool, sections: bool) {
+        let sg = src.song();
+        self.set_tempo(sg.bpm, 0.0);
+        if (sg.sig.0, sg.sig.1) != (4, 4) { self.set_sig(sg.sig.0 as u32, sg.sig.1 as u32); }
+        let mine: Vec<String> = self.song().tracks.iter().map(|t| t.id.clone()).collect();
+        for id in mine { self.delete_track(&id); }
+        self.commit();
+        // Every return in the source's order, also those no track sends to.
+        let here = self.song();
+        let mut memo: HashMap<String, Option<String>> = HashMap::new();
+        let mut room = MAX_RETURNS.saturating_sub(here.returns.len());
+        let mut last: Option<TreeID> = here.returns.last().and_then(|r| self.node(&r.id));
+        let mut fresh: HashMap<String, String> = HashMap::new();
+        for r in &sg.returns {
+            self.return_for(src, &sg, &here, &r.id, &mut memo, &mut room, &mut last, &mut fresh, &|x, _| x);
+        }
+        self.commit();
+        let ids: Vec<String> = sg.tracks.iter().map(|t| t.id.clone()).collect();
+        let range = if audio { None } else { Some((0.0, 0.0)) };
+        self.copy_tracks_from(src, &CopyOpts { ids, range, groups: true, ..Default::default() });
+        self.copy_main_from(src, &|x| x);
+        if let Some(m) = &sg.main { self.set_master_volume(m.volume_db); }
+        if !audio {
+            // Clips' files listed by the copy: none came.
+            let files: Vec<String> = self.song().files.iter().filter(|f| !f.deleted).map(|f| f.hash.clone()).collect();
+            if !files.is_empty() { self.delete_files(&files); }
+        }
+        if sections { for k in &sg.markers { self.add_marker(k.tick, &k.name); } }
+        self.commit();
+    }
+
     /// The return here that source return `rid`'s sends go to: the same id, else the same name, else a new copy.
     #[allow(clippy::too_many_arguments)]
     fn return_for(&mut self, src: &Editor, there: &Song, here: &Song, rid: &str, memo: &mut HashMap<String, Option<String>>, room: &mut usize,

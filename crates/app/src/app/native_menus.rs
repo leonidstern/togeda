@@ -25,6 +25,10 @@ actions!(
         /// Window > Togeda (Cmd+0): brings the window forward, or opens the last project again after Close Window.
         ShowTogeda,
         ClearRecent,
+        /// File › New from Template ▸ (editor_core::templates): a new project from the template in that place.
+        Template0, Template1, Template2, Template3, Template4, Template5, Template6, Template7, Template8, Template9,
+        /// File › New from Template › Default for New Projects ▸: New Project starts from that template, or the empty project.
+        DefaultNone, Default0, Default1, Default2, Default3, Default4, Default5, Default6, Default7, Default8, Default9,
         Recent0,
         Recent1,
         Recent2,
@@ -49,6 +53,8 @@ pub type Open = Arc<dyn Fn(PathBuf) + Send + Sync>;
 struct Menus {
     open: Open,
     recent: Vec<PathBuf>,
+    /// The templates in New from Template, in order (at most 10).
+    templates: Vec<PathBuf>,
     /// Builds the editor's menus each time the bar is rebuilt (GPUI menus aren't Clone).
     editor: Option<Arc<dyn Fn() -> Vec<Menu>>>,
 }
@@ -106,6 +112,18 @@ pub fn install(cx: &mut App, open: Open) {
             cx.on_action(|_: &$a, cx| open_recent(cx, $i));
         )*};
     }
+    macro_rules! template {
+        ($($a:ident = $i:expr),*) => {$(
+            cx.on_action(|_: &$a, cx| new_from_template(cx, $i));
+        )*};
+    }
+    template!(Template0 = 0, Template1 = 1, Template2 = 2, Template3 = 3, Template4 = 4, Template5 = 5, Template6 = 6, Template7 = 7, Template8 = 8, Template9 = 9);
+    macro_rules! default {
+        ($($a:ident = $i:expr),*) => {$(
+            cx.on_action(|_: &$a, cx| set_default(cx, $i));
+        )*};
+    }
+    default!(DefaultNone = usize::MAX, Default0 = 0, Default1 = 1, Default2 = 2, Default3 = 3, Default4 = 4, Default5 = 5, Default6 = 6, Default7 = 7, Default8 = 8, Default9 = 9);
     recent!(Recent0 = 0, Recent1 = 1, Recent2 = 2, Recent3 = 3, Recent4 = 4, Recent5 = 5, Recent6 = 6, Recent7 = 7, Recent8 = 8, Recent9 = 9);
     cx.on_action(|_: &Minimize, cx| with_window(cx, |w| w.minimize_window()));
     cx.on_action(|_: &Zoom, cx| with_window(cx, |w| w.zoom_window()));
@@ -115,18 +133,35 @@ pub fn install(cx: &mut App, open: Open) {
     cx.on_action(|_: &crate::commands::InfoBarHelp, cx| { crate::info::toggle_help(cx); refresh(cx); });
     mac::updates_start();
     // No `refresh` here: the editor's menus come right after (`set_editor_menus`) and build the bar once.
-    cx.set_global(Menus { open, recent: Vec::new(), editor: None });
+    cx.set_global(Menus { open, recent: Vec::new(), templates: Vec::new(), editor: None });
 }
 
-/// File › New Project: "Untitled" (" 2" and on) with one empty Audio 1 track in ~/Music/Togeda, opened like File › Open….
+/// File › New Project: "Untitled" (" 2" and on) in ~/Music/Togeda, from the default template when one is set, else
+/// with one empty Audio 1 track; opened like File › Open….
 pub fn new_project(cx: &mut App) {
-    match editor_core::projects::create(&crate::panels::state::Library::projects_root(), None) {
+    made(cx, editor_core::templates::create_new(&crate::panels::state::Library::projects_root()));
+}
+
+fn made(cx: &mut App, file: anyhow::Result<PathBuf>) {
+    match file {
         Ok(file) => {
             mac::note_recent(&file);
             if let Some(m) = cx.try_global::<Menus>() { (m.open.clone())(file); }
         }
         Err(e) => mac::confirm("Couldn’t make a new project.", &e.to_string(), "OK", "Cancel", |_| {}),
     }
+}
+
+fn new_from_template(cx: &mut App, i: usize) {
+    let Some(t) = cx.try_global::<Menus>().and_then(|m| m.templates.get(i).cloned()) else { return };
+    made(cx, editor_core::templates::new_from(&t, &crate::panels::state::Library::projects_root(), None));
+}
+
+/// Default for New Projects: template `i`, or none (usize::MAX).
+fn set_default(cx: &mut App, i: usize) {
+    let t = cx.try_global::<Menus>().and_then(|m| m.templates.get(i).cloned());
+    editor_core::templates::set_default(t.as_deref());
+    refresh(cx);
 }
 
 /// Window › Togeda, and a click on the Dock icon: the window forward, or, after Close Window, the last project again.
@@ -155,7 +190,9 @@ pub fn refresh(cx: &mut App) {
     let recent: Vec<PathBuf> = mac::recent().into_iter().take(10).collect();
     let editor = cx.global::<Menus>().editor.clone();
     cx.global_mut::<Menus>().recent = recent.clone();
-    let mut file = file_menu(&recent);
+    let templates: Vec<PathBuf> = editor_core::templates::list(&crate::panels::state::Library::projects_root()).into_iter().take(10).map(|t| t.file).collect();
+    cx.global_mut::<Menus>().templates = templates.clone();
+    let mut file = file_menu(&recent, &templates);
     let mut bar = vec![app_menu()];
     let mut rest = Vec::new();
     for m in editor.map(|e| e()).unwrap_or_default() {
@@ -211,7 +248,7 @@ fn app_menu() -> Menu {
     }
 }
 
-fn file_menu(recent: &[PathBuf]) -> Menu {
+fn file_menu(recent: &[PathBuf], templates: &[PathBuf]) -> Menu {
     let mut open_recent = recent_items(recent);
     if !open_recent.is_empty() {
         open_recent.push(MenuItem::separator());
@@ -221,11 +258,34 @@ fn file_menu(recent: &[PathBuf]) -> Menu {
         name: "File".into(),
         items: vec![
             MenuItem::action("New Project", NewProject),
+            MenuItem::submenu(Menu { name: "New from Template".into(), items: template_items(templates), disabled: false }),
             MenuItem::action("Open…", OpenProject),
             MenuItem::submenu(Menu { name: "Open Recent".into(), items: open_recent, disabled: false }),
         ],
         disabled: false,
     }
+}
+
+/// New from Template's items: the templates, then Default for New Projects ▸ (None, or one of them, ticked).
+fn template_items(templates: &[PathBuf]) -> Vec<MenuItem> {
+    if templates.is_empty() {
+        return vec![MenuItem::Action { name: "No Templates: File › Save as Template…".into(), action: Box::new(NewProject), os_action: None, checked: false, disabled: true }];
+    }
+    let pick = |i: usize| -> Box<dyn gpui::Action> {
+        match i { 0 => Box::new(Template0), 1 => Box::new(Template1), 2 => Box::new(Template2), 3 => Box::new(Template3), 4 => Box::new(Template4),
+            5 => Box::new(Template5), 6 => Box::new(Template6), 7 => Box::new(Template7), 8 => Box::new(Template8), _ => Box::new(Template9) }
+    };
+    let def = |i: usize| -> Box<dyn gpui::Action> {
+        match i { 0 => Box::new(Default0), 1 => Box::new(Default1), 2 => Box::new(Default2), 3 => Box::new(Default3), 4 => Box::new(Default4),
+            5 => Box::new(Default5), 6 => Box::new(Default6), 7 => Box::new(Default7), 8 => Box::new(Default8), _ => Box::new(Default9) }
+    };
+    let now = editor_core::templates::default_template();
+    let mut items: Vec<MenuItem> = templates.iter().enumerate().map(|(i, t)| MenuItem::Action { name: recent_name(t).into(), action: pick(i), os_action: None, checked: false, disabled: false }).collect();
+    let mut defaults = vec![MenuItem::Action { name: "None".into(), action: Box::new(DefaultNone), os_action: None, checked: now.is_none(), disabled: false }, MenuItem::separator()];
+    defaults.extend(templates.iter().enumerate().map(|(i, t)| MenuItem::Action { name: recent_name(t).into(), action: def(i), os_action: None, checked: now.as_deref() == Some(t.as_path()), disabled: false }));
+    items.push(MenuItem::separator());
+    items.push(MenuItem::submenu(Menu { name: "Default for New Projects".into(), items: defaults, disabled: false }));
+    items
 }
 
 fn window_menu() -> Menu {

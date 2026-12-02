@@ -171,11 +171,11 @@ impl Timeline {
                         this.show_track(&first);
                     }
                     lines.push(pi::done_line(&inc, &done));
-                    this.status(lines.join(" "));
+                    this.status(said_once(&lines));
                     cx.notify();
                 });
             }
-            let _ = this.update(cx, |this, cx| { this.status(lines.join(" ")); cx.notify(); });
+            let _ = this.update(cx, |this, cx| { this.status(said_once(&lines)); cx.notify(); });
             IMPORTING.store(false, Ordering::SeqCst);
         }).detach();
     }
@@ -274,6 +274,42 @@ impl Timeline {
         Some(gpui::deferred(gpui::anchored().position(gpui::point(gpui::px(ox + x), gpui::px(oy + y))).child(
             gpui::div().w(gpui::px(crate::kit::theme::LINE_W)).h(gpui::px(h)).bg(crate::kit::theme::c(crate::kit::theme::ACCENT)),
         )).with_priority(1).into_any_element())
+    }
+
+    /// File › Find Missing Audio… (deeper recs 10): the project's files missing from Audio Files are looked for under
+    /// `folder` by their bytes, off the window's thread, copied in, and the engine learns them as it does an import.
+    pub(in crate::app) fn find_missing(&mut self, folder: PathBuf, cx: &mut Context<Self>) {
+        let Some(doc) = self.doc.clone() else { return };
+        let (wants, dirs, rate) = {
+            let d = doc.read(cx);
+            (editor_core::find_audio::wanted(&d.song), editor_core::trackcopy::audio_dirs(&d.edit.path), if d.song.rate > 0.0 { d.song.rate } else { 48000.0 })
+        };
+        // An alternative's sounds live in its Main's Audio Files (the last of `dirs`).
+        let Some(target) = dirs.last().and_then(|d| d.parent()).map(PathBuf::from) else { return };
+        let (live, peaks, shared) = (self.live(), self.data.peaks.clone(), self.shared.clone());
+        let job = shared.job("Find Missing Audio");
+        self.status("Looking for the missing audio…");
+        cx.spawn(async move |this, cx| {
+            let _job = job;
+            let (at, to) = (folder.clone(), target.clone());
+            let found = cx.background_executor().spawn(async move {
+                let wants = editor_core::find_audio::not_in(wants, &dirs);
+                let stop = std::sync::atomic::AtomicBool::new(false);
+                editor_core::find_audio::find(&wants, &at, &to, &stop, &|_, _| {})
+            }).await;
+            let line = match found {
+                Ok(f) => {
+                    let copied: Vec<PathBuf> = f.copied.iter().map(|(_, _, to)| to.clone()).collect();
+                    let (_, fails) = { let bg = cx.background_executor().clone(); ingest(&copied, &target, rate, live, peaks, &bg).await };
+                    let name = folder.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| folder.display().to_string());
+                    let mut line = editor_core::find_audio::found_line(&f, &name);
+                    if !fails.is_empty() { line = format!("{line} Playback couldn't read {}.", fails.join(", ")); }
+                    line
+                }
+                Err(e) => format!("Couldn't copy the audio into Audio Files: {e}"),
+            };
+            let _ = this.update(cx, |this, cx| { this.status(line); cx.notify(); });
+        }).detach();
     }
 
     /// Export's Add the mix to Project Audio: the mix just written into Bounced Files is kept in Audio Files and listed
@@ -445,6 +481,13 @@ pub(super) async fn ingest(paths: &[PathBuf], folder: &std::path::Path, rate: f6
 }
 
 /// The line for files that didn't come in: "Couldn't add 2 files: a.wav: …; b.m4a: …".
+/// Lines for the status, a line said again left out (several files failing the same way said it once each).
+fn said_once(lines: &[String]) -> String {
+    let mut out: Vec<&str> = Vec::new();
+    for l in lines { if !out.contains(&l.as_str()) { out.push(l); } }
+    out.join(" ")
+}
+
 pub(super) fn fails_line(fails: &[String]) -> String {
     if fails.is_empty() { return String::new(); }
     format!("Couldn't add {} file{}: {}.", fails.len(), if fails.len() == 1 { "" } else { "s" }, fails.join("; "))

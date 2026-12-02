@@ -34,6 +34,11 @@ pub struct Chains {
     pub bypass: bool,
     /// Safe mode (web client.ts `safe`): this project plays without its plug-ins and the app loads none.
     pub safe: bool,
+    /// Tracks brought back one at a time in safe mode (Load Next, a track's Load Plug-ins; REAPER's FX online one at
+    /// a time): their chains load while the rest stay off, so the one that crashes can be found.
+    pub safe_on: BTreeSet<String>,
+    /// Keep Off was pressed: the safe bar stays away while tracks come back from the Audio menu.
+    pub safe_quiet: bool,
     /// Parameters a held knob is recording (track, slot key, parameter id): their lanes are left out of the chain's
     /// `auto` so the lane lets go while the hand is on the knob (web bridge.holdFx / syncAuto).
     held: BTreeSet<(String, String, String)>,
@@ -162,7 +167,7 @@ impl Chains {
     /// (until then the app holds it back).
     pub fn plan(&mut self, song: &Song, states: &BTreeMap<String, Vec<u8>>, has_file: &dyn Fn(&str) -> bool, project: &str, project_name: &str, rate: f64) -> Vec<ClientMsg> {
         self.main = song.main.as_ref().map(|m| m.id.clone());
-        let fx = if self.safe { vec![] } else { ranked(song) };
+        let fx: Vec<&Track> = if self.safe { ranked(song).into_iter().filter(|t| self.safe_on.contains(&t.id)).collect() } else { ranked(song) };
         let has: BTreeSet<&str> = fx.iter().take(LINKS as usize).map(|t| t.id.as_str()).collect();
         self.links.retain(|id, _| has.contains(id.as_str()));
         let used: BTreeSet<u32> = self.links.values().copied().collect();
@@ -301,6 +306,14 @@ impl Chains {
         self.sent.keys().all(|t| self.status.contains_key(t)) && self.loading().is_none()
     }
 
+    /// In safe mode, the next track whose plug-ins are still off (in the order they take links: Main, returns,
+    /// tracks), and how many are off counting it. None when they're all back (or safe mode is off).
+    pub fn safe_next<'a>(&self, song: &'a Song) -> Option<(&'a Track, usize)> {
+        if !self.safe { return None; }
+        let off: Vec<&Track> = ranked(song).into_iter().filter(|t| !self.safe_on.contains(&t.id)).collect();
+        off.first().map(|t| (*t, off.len()))
+    }
+
     /// What the app says of one slot.
     pub fn slot(&self, track: &str, key: &str) -> Option<&SlotStatus> {
         self.status.get(track)?.iter().find(|s| s.key == key)
@@ -397,6 +410,28 @@ mod tests {
         assert!(c.on_status(KICK, vec![ok("9@eq")]));
         assert_eq!(c.live_links().len(), 1);
         assert!(!c.on_status(KICK, vec![ok("9@eq")]), "the same answer changes nothing");
+    }
+
+    #[test]
+    fn safe_mode_brings_tracks_back_one_at_a_time() {
+        let mut s = song();
+        let other = first_track(&s);
+        s.tracks.iter_mut().find(|t| t.id == other).unwrap().fx = vec![FxSlot { key: "a1".into(), plugin: "AU:eq".into(), ..Default::default() }];
+        let mut c = Chains { safe: true, ..Default::default() };
+        assert!(plan(&mut c, &s).is_empty(), "safe mode loads nothing");
+        let (first, left) = c.safe_next(&s).map(|(t, n)| (t.id.clone(), n)).unwrap();
+        assert_eq!(left, 2);
+        c.safe_on.insert(first.clone());
+        let m = plan(&mut c, &s);
+        assert!(matches!(&m[..], [ClientMsg::Chain { track, .. }] if *track == first), "only the track let back in loads");
+        let (second, left) = c.safe_next(&s).map(|(t, n)| (t.id.clone(), n)).unwrap();
+        assert_eq!(left, 1);
+        assert_ne!(first, second);
+        c.safe_on.insert(second.clone());
+        assert!(matches!(&plan(&mut c, &s)[..], [ClientMsg::Chain { track, .. }] if *track == second), "the first one isn't sent again");
+        assert!(c.safe_next(&s).is_none(), "all back");
+        c.safe = false;
+        assert!(plan(&mut c, &s).is_empty(), "safe mode off with every track back: nothing reloads");
     }
 
     #[test]

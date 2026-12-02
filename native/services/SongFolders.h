@@ -200,10 +200,10 @@ public:
     struct InboxItem { std::string id, kind; fs::path file; std::string body; };
     // inbox: the page answers the inbox; dirty: the window has edits not in the song file yet (agents skip asking
     // for a save when it hasn't, headless speed rec 2).
-    void heartbeat(const std::string& project, bool inbox = true, bool dirty = true);
+    void heartbeat(const std::string& project, bool inbox = true, bool dirty = true, const fs::path& at = {});  // `at`: a copy's own folder
     // How many asks wait in the project's inbox now (the app tells the window at once, rec 1).
     size_t inboxWaiting(const std::string& project) const;
-    void heartbeatEnd(const std::string& project);  // the window closed it
+    void heartbeatEnd(const std::string& project, const fs::path& at = {});  // the window closed it
     std::vector<InboxItem> inbox(const std::string& project) const;
     // The window took (or couldn't take) an inbox item: it goes, and "<id>.done" says how it went.
     void inboxDone(const std::string& project, const std::string& id, const std::string& answer);

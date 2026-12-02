@@ -116,7 +116,7 @@ fn to_value(m: &ClientMsg) -> Value {
 
 #[test]
 fn client_messages_have_the_apps_shapes() {
-    assert_eq!(to_value(&ClientMsg::NativePlay { from: 48000, bpm: 120.0, num: 4, den: 4 }), json!({"t": "nativePlay", "from": 48000, "bpm": 120.0, "num": 4, "den": 4}));
+    assert_eq!(to_value(&ClientMsg::NativePlay { from: 48000, bpm: 120.0, num: 4, den: 4, count: None }), json!({"t": "nativePlay", "from": 48000, "bpm": 120.0, "num": 4, "den": 4}));
     assert_eq!(to_value(&ClientMsg::NativeStop), json!({"t": "nativeStop"}));
     assert_eq!(to_value(&ClientMsg::Panic), json!({"t": "panic"}));
     assert_eq!(to_value(&ClientMsg::NativeLoop { on: true, start: 0, end: 96000 }), json!({"t": "nativeLoop", "on": true, "start": 0, "end": 96000}));

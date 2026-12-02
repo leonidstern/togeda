@@ -976,17 +976,18 @@ bool inboxId(const std::string& id) {
 }
 }  // namespace
 
-void SongFolders::heartbeat(const std::string& project, bool inbox, bool dirty) {
-    const fs::path dir = songDir(project);
+void SongFolders::heartbeat(const std::string& project, bool inbox, bool dirty, const fs::path& at) {
+    const fs::path dir = at.empty() ? songDir(project) : at;
     if (dir.empty()) return;
     const double t = now();
     static std::map<std::string, double> last;
     std::error_code e0;
     static std::map<std::string, int> said;
     const int now = (inbox ? 1 : 0) | (dirty ? 2 : 0);
-    if (t - last[project] < 1.0 && said[project] == now && fs::exists(dir / ".togeda-window", e0)) return;
-    said[project] = now;
-    last[project] = t;
+    const std::string key = project + "\n" + dir.string();
+    if (t - last[key] < 1.0 && said[key] == now && fs::exists(dir / ".togeda-window", e0)) return;
+    said[key] = now;
+    last[key] = t;
 #ifdef _WIN32
     const long pid = long(_getpid());
 #else
@@ -1022,8 +1023,8 @@ void SongFolders::event(const std::string& project, const std::string& line) {
 
 size_t SongFolders::inboxWaiting(const std::string& project) const { return inbox(project).size(); }
 
-void SongFolders::heartbeatEnd(const std::string& project) {
-    const fs::path dir = songDir(project);
+void SongFolders::heartbeatEnd(const std::string& project, const fs::path& at) {
+    const fs::path dir = at.empty() ? songDir(project) : at;
     std::error_code ec;
     if (!dir.empty()) fs::remove(dir / ".togeda-window", ec);
 }

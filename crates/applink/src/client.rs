@@ -469,10 +469,12 @@ impl Client {
     }
 
     /// Play from a frame (48 kHz) at a tempo and signature (the plug-ins' host tempo).
-    pub fn play(&self, from: i64, bpm: f64, num: u32, den: u32) -> Result<()> {
+    pub fn play(&self, from: i64, bpm: f64, num: u32, den: u32) -> Result<()> { self.play_counted(from, bpm, num, den, 0) }
+    /// Play after `count` bars of Countoff (recs 2): the app says playing at `from` while it counts.
+    pub fn play_counted(&self, from: i64, bpm: f64, num: u32, den: u32, count: u32) -> Result<()> {
         *self.inner.cmd.lock().unwrap() = Some(Cmd { playing: true, from: from as f64, at: Instant::now() });
         *self.inner.transport.lock().unwrap() = Transport { playing: true, pos: from as f64, heard: Some(from as f64), at: None };
-        self.send(&ClientMsg::NativePlay { from, bpm, num, den })
+        self.send(&ClientMsg::NativePlay { from, bpm, num, den, count: (count > 0).then_some(count) })
     }
     pub fn stop(&self) -> Result<()> {
         let mut t = self.inner.transport.lock().unwrap();

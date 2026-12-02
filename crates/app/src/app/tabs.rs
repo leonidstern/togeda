@@ -274,7 +274,7 @@ impl Tabs {
     }
 
     pub(super) fn new_project(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        match editor_core::projects::create(&crate::panels::state::Library::projects_root(), None) {
+        match editor_core::templates::create_new(&crate::panels::state::Library::projects_root()) {
             Ok(file) => {
                 #[cfg(feature = "native")]
                 { macshell::mac::note_recent(&file); native_menus::refresh(cx); }
@@ -296,6 +296,8 @@ impl Tabs {
     /// A tab with a job running keeps its link (the job runs on it) until the job ends (`release_idle`).
     fn send_behind(b: &Body, cx: &mut Context<Self>) {
         b.shell.read(cx).timeline().update(cx, |t, cx| if t.rec.is_some() || t.midi_rec.is_some() || t.want_playing { t.play_stop(cx) });
+        // Its view and selection are kept now, connected or not: it comes back as it was, awake or after a sleep.
+        b.shell.read(cx).timeline().read(cx).keep_view_now(cx);
         if !busy(b, cx) { Self::keep_and_unlink(b, cx); }
     }
 
@@ -391,7 +393,10 @@ impl Tabs {
     /// running stay awake.
     fn sleep_keeping(&mut self, keep: usize, cx: &mut Context<Self>) {
         for i in tab_policy::to_sleep(&self.states(cx), self.front, keep) {
-            if let Some(b) = self.tabs[i].body.as_ref() && b.shared.live.lock().unwrap().is_some() { Self::keep_and_unlink(b, cx); }
+            if let Some(b) = self.tabs[i].body.as_ref() {
+                b.shell.read(cx).timeline().read(cx).keep_view_now(cx); // its view and selection, for when it wakes
+                if b.shared.live.lock().unwrap().is_some() { Self::keep_and_unlink(b, cx); }
+            }
             // Never waits for the agents' lock here: a busy file keeps the tab awake, with its unsaved edits.
             let saved = self.tabs[i].body.as_ref().and_then(|b| b.doc.as_ref()).is_none_or(|d| matches!(d.update(cx, |d, _| d.edit.try_flush()), Ok(true)));
             if !saved { continue; } // it keeps its unsaved edits: not asleep
