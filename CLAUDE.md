@@ -248,7 +248,9 @@ follow, add one line here in the same PR.
   past the clips zooms round the project's end (nav::limit, anchor_on_project). The grid shows faintly over clips too
   (Live, Logic), bar lines debossed, the line between tracks a half-strength device pixel, the playhead's triangle 7 x 5
   (T2), a clip's loop mark ∞ or its count ×N (LC6), a selected clip a step lighter (S2, no outline), the piano roll
-  zebra'd too (Leo 2026-12-02).
+  zebra'd too; debossed dividers (`hgroove`/`vgroove`) under track headers, between headers and lanes, under the toolbar,
+  on Main's top and the roll's key column, while the ruler's foot, the Detail View's top and the browser's edge stay
+  solid (D1-D8) (Leo 2026-12-02).
 - Main's row (and its automation lanes) stays at the bottom of Arrangement
   View when the tracks don't all fit; with few tracks it sits under the last
   one (Leo 2026-10-28).

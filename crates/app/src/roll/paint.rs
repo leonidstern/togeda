@@ -119,7 +119,7 @@ pub fn paint(f: &Frame, b: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
             if f.sel_pitch(p) { block(window, ox, oy, 0.0, RULER + (i - g.top) as f32 * g.row, KEYS - 1.0, g.row, theme::ca(theme::ACCENT, 0.35)); }
         }
     });
-    block(window, ox, oy, KEYS - 1.0, RULER, 1.0, gb - RULER, theme::c(theme::EDGE));
+    crate::app::vgroove(window, ox + KEYS - 1.0, oy + RULER, gb - RULER); // D8: debossed (Leo 2026-12-02)
 
     // ----- the bar over the lanes (its buttons are elements over it), then each lane -----
     block(window, ox, oy, 0.0, gb, g.w, LANE_BAR, theme::c(theme::FILL_1_SOLID));
@@ -168,7 +168,7 @@ pub fn paint(f: &Frame, b: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
         });
         // its short name under the keys: a click there picks what the lane shows
         block(window, ox, oy, 0.0, ly, KEYS - 1.0, g.lane_h, theme::c(theme::PAGE));
-        block(window, ox, oy, KEYS - 1.0, ly, 1.0, g.lane_h, theme::c(theme::EDGE));
+        crate::app::vgroove(window, ox + KEYS - 1.0, oy + ly, g.lane_h); // D8
         let name = match shown { Shown::Note(Lane::Velocity) => "Vel".to_string(), Shown::Note(Lane::Chance) => "Chance".to_string(), Shown::Cc(id) => snapshot::cc::cc_short(id) };
         label(window, cx, ox, oy, &format!("{name} ▾"), 4.0, ly + 2.0, 14.0, theme::T_MICRO, theme::c(theme::FG_2), TextAlign::Left);
     }
@@ -208,7 +208,7 @@ fn vlines(f: &Frame, window: &mut Window, ox: f32, oy: f32, y0: f32, y1: f32) {
         while (k as f64) * f.bar <= z {
             if k.rem_euclid(2) == 1 {
                 let (x0, x1) = (g.x(k as f64 * f.bar).max(KEYS), g.x((k + 1) as f64 * f.bar));
-                if x1 > x0 { block(window, ox, oy, x0, y0, x1 - x0, y1 - y0, theme::ca(theme::WHITE, 0.05)); }
+                if x1 > x0 { block(window, ox, oy, x0, y0, x1 - x0, y1 - y0, theme::ca(theme::WHITE, 0.035)); }
             }
             k += 1;
         }

@@ -40,6 +40,19 @@ fn picked_color(c: u32) -> u32 {
     (ch(16) << 16) | (ch(8) << 8) | ch(0)
 }
 
+/// A debossed line in a 1 pt slot (Leo 2026-12-02, D1-D8 on the lab): a dark device pixel, then a light one below
+/// (`hgroove`) or to the right (`vgroove`).
+pub(crate) fn hgroove(window: &mut Window, x: f32, y: f32, w: f32) {
+    let hair = 1.0 / window.scale_factor();
+    window.paint_quad(fill(rect(x, y + 1.0 - 2.0 * hair, w, hair), theme::ca(theme::EDGE, 0.5)));
+    window.paint_quad(fill(rect(x, y + 1.0 - hair, w, hair), theme::ca(theme::WHITE, 0.06)));
+}
+pub(crate) fn vgroove(window: &mut Window, x: f32, y: f32, h: f32) {
+    let hair = 1.0 / window.scale_factor();
+    window.paint_quad(fill(rect(x + 1.0 - 2.0 * hair, y, hair, h), theme::ca(theme::EDGE, 0.5)));
+    window.paint_quad(fill(rect(x + 1.0 - hair, y, hair, h), theme::ca(theme::WHITE, 0.06)));
+}
+
 /// A 1.5 px frame.
 fn outline(window: &mut Window, x: f32, y: f32, w: f32, h: f32, c: Hsla) {
     let t = 1.5;
@@ -488,7 +501,7 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
         window.paint_quad(fill(rect(ax, main_y, aw, main_block), hex(theme::PAGE)));
         window.paint_quad(fill(rect(ax, main_y + main_h - 1.0, aw, 1.0), hex(theme::EDGE)));
         for k in 0..rows.main_autos() { window.paint_quad(fill(rect(ax, main_y + rows.main_auto_top(k) + rows.auto_h() - 1.0, aw, 1.0), hex(theme::EDGE))); }
-        if ah_tr < ah { window.paint_quad(fill(rect(ax, main_y - 1.0, aw, 1.0), hex(theme::EDGE))); }
+        if ah_tr < ah { hgroove(window, ax, main_y - 1.0, aw); } // D6
         lanes::paint::paint(window, &ov.lanes, &lanes::Geo::new(v.x_beats, v.y_px, v.ppb, data.rows.clone()), (ax, ay, aw, ah), true); // Main's automation lanes
         window.paint_quad(fill(rect(on_px(x_of(v.playhead)), main_y, 1.0, main_block), hex(theme::FG)));
     });
@@ -614,7 +627,7 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
                 chat: ov.chats.get(&t.id).copied().unwrap_or((0, false)), map: ov.map.as_deref(),
             };
             let painted = draw_header::paint_track(window, cx, t, &hin, ox, y, th(i));
-            window.paint_quad(fill(rect(ox, y + th(i) - 1.0, HEADER_W, 1.0), hex(theme::EDGE)));
+            hgroove(window, ox, y + th(i) - 1.0, HEADER_W); // D1
             window.paint_quad(fill(rect(ox + HEADER_W - 1.0, y, 1.0, th(i)), hex(theme::EDGE)));
             data.painted.lock().unwrap().insert(t.id.clone(), painted);
             for (k, lane) in t.lanes.iter().enumerate().take(rows.lanes_of(i)) {
@@ -624,7 +637,7 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
                 window.paint_quad(fill(rect(ox, ly, HEADER_W, lh), hex(theme::FILL_1_SOLID)));
                 window.paint_quad(fill(rect(ox, ly, 3.0, lh), hex(t.color)));
                 window.paint_quad(fill(rect(ox, ly + lh - 1.0, HEADER_W, 1.0), hex(theme::EDGE)));
-                window.paint_quad(fill(rect(ox + HEADER_W - 1.0, ly, 1.0, lh), hex(theme::EDGE)));
+                vgroove(window, ox + HEADER_W - 1.0, ly, lh); // D2
                 // Play: hear this take throughout instead of the comp (blue while on).
                 let p = super::TAKE_PLAY_BTN;
                 let on = ov.audition == Some((i, k));
@@ -646,7 +659,7 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
                 let lh = rows.auto_h();
                 lanes::paint::own_header(window, cx, r, ox, ly, HEADER_W, lh, hex(t.color));
                 window.paint_quad(fill(rect(ox, ly + lh - 1.0, HEADER_W, 1.0), hex(theme::EDGE)));
-                window.paint_quad(fill(rect(ox + HEADER_W - 1.0, ly, 1.0, lh), hex(theme::EDGE)));
+                vgroove(window, ox + HEADER_W - 1.0, ly, lh); // D2
             }
         }
     });
@@ -663,20 +676,20 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
         };
         let painted = draw_header::paint_main(window, cx, &hin, ov.checks, ov.loud, ox, y, main_h);
         data.painted.lock().unwrap().insert(crate::mixer::MAIN_ID.to_string(), painted);
-        window.paint_quad(fill(rect(ox, y + main_h - 1.0, HEADER_W, 1.0), hex(theme::EDGE)));
-        window.paint_quad(fill(rect(ox + HEADER_W - 1.0, y, 1.0, main_h), hex(theme::EDGE)));
-        if ah_tr < ah { window.paint_quad(fill(rect(ox, y - 1.0, HEADER_W, 1.0), hex(theme::EDGE))); }
+        hgroove(window, ox, y + main_h - 1.0, HEADER_W);
+        vgroove(window, ox + HEADER_W - 1.0, y, main_h); // D2
+        if ah_tr < ah { hgroove(window, ox, y - 1.0, HEADER_W); } // D6
         // Its automation: the lane's picker, and the lanes in their own rows under it (name, Read, Off, Hide).
         for r in ov.lanes.rows.iter().filter(|r| r.ti == lanes::geo::MAIN && r.own.is_some()) {
             let ly = y + rows.main_auto_top(r.own.unwrap_or(0));
             lanes::paint::own_header(window, cx, r, ox, ly, HEADER_W, rows.auto_h(), hex(theme::FG));
-            window.paint_quad(fill(rect(ox, ly + rows.auto_h() - 1.0, HEADER_W, 1.0), hex(theme::EDGE)));
-            window.paint_quad(fill(rect(ox + HEADER_W - 1.0, ly, 1.0, rows.auto_h()), hex(theme::EDGE)));
+            hgroove(window, ox, ly + rows.auto_h() - 1.0, HEADER_W);
+            vgroove(window, ox + HEADER_W - 1.0, ly, rows.auto_h()); // D2
         }
     });
     // Corner above the headers
     window.paint_quad(fill(rect(ox, oy, HEADER_W, RULER_H), hex(theme::FILL_1_SOLID)));
-    window.paint_quad(fill(rect(ox + HEADER_W - 1.0, oy, 1.0, RULER_H), hex(theme::EDGE)));
+    vgroove(window, ox + HEADER_W - 1.0, oy, RULER_H); // D2
     window.paint_quad(fill(rect(ox, oy + RULER_H - 1.0, HEADER_W, 1.0), hex(theme::EDGE)));
     if !ov.launcher.as_ref().is_some_and(|l| l.back) { super::timeline::timeline_inserts::paint_corner(window, cx, tracks.len(), ov.auto_show, ov.video, ox, oy); }
     if let Some(l) = &ov.launcher {

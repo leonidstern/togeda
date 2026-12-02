@@ -478,8 +478,10 @@ impl Timeline {
             .px(px(if wide { 12.0 } else { 8.0 }))
             .when(pad_l > 0.0, |d| d.pl(px(pad_l)))
             .bg(theme::c(theme::FILL_2))
+            // D4 (Leo 2026-12-02): the line under the toolbar debossed, a half-strength edge with a light hairline under it.
             .border_b_1()
-            .border_color(theme::c(theme::EDGE))
+            .border_color(theme::ca(theme::EDGE, 0.5))
+            .shadow(vec![gpui::BoxShadow { color: theme::ca(theme::WHITE, 0.06), offset: gpui::point(px(0.0), px(0.5)), blur_radius: px(0.0), spread_radius: px(0.0), inset: false }]) // ds-ok: one Retina pixel of light under the edge
             .text_size(px(theme::T_BASE))
             .text_color(theme::c(theme::FG))
             .map(|d| super::shell::title_bar(d, &self.chrome_move))
