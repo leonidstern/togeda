@@ -151,6 +151,13 @@ pub(super) struct Timeline {
     /// The picture window (View › Picture): the project's video in its Picture folder, under the playhead.
     pub(super) picture: Option<Entity<crate::picture::PictureView>>,
     pub(super) picture_on: bool,
+    /// Pictures from a link this session already downloaded (or tried to), so a failed one isn't asked again and again.
+    pub(super) fetched_links: std::collections::HashSet<String>,
+    /// Share Picture Copy… is making or uploading the copy.
+    pub(super) sharing_picture: bool,
+    /// The text of the code picture (.svg, .html or a cut list) the window plays, hashed: an edit to it (an agent's,
+    /// a collaborator's) opens the picture again on the same frame, as the web's live reload did.
+    pub(super) picture_code: u64,
     /// View › Keep Picture on Top: the picture in a window of its own that floats above the others (else docked).
     pub(super) picture_top: Option<gpui::AnyWindowHandle>,
     /// The picture file it plays (the 2-pop check opens its own reader on it) and its event subscription.
@@ -318,13 +325,34 @@ impl Timeline {
                 (d.folder(), d.song.picture.video.as_ref().and_then(|v| v["name"].as_str().map(str::to_string)), d.song.picture.at)
             };
             let status = |m: String| *self.shared.status.lock().unwrap() = m;
-            match crate::picture_mount::find_picture(&folder, name.as_deref()) {
-                None => { self.picture_on = false; status("No picture in this project's Picture folder".into()); }
-                Some(path) => match crate::picture_mount::open_source(&path) {
+            // A cut list is drawn by the engine from its text and the Picture folder, not read from a file.
+            let cut = editor_core::to_share::cut_of(&doc.read(cx).song);
+            let code = { let d = doc.read(cx); d.song.picture.video.clone().filter(|v| matches!(v["code"].as_str(), Some("svg" | "html"))).map(|v| {
+                let text = d.song.picture.code_text.get(v["id"].as_str().unwrap_or("")).cloned().unwrap_or_default();
+                (v, text, rate_fps(&d.song.picture))
+            }) };
+            let linked = doc.read(cx).song.picture.video.as_ref().is_some_and(|v| v["src"].is_string());
+            let found = match (&cut, code) {
+                // Text pictures have no file: their path is only a name inside Picture (never a project-given path).
+                (_, Some((v, text, fps))) => Some((folder.join("Picture").join(plain_name(v["name"].as_str().unwrap_or("page.html"))), crate::picture_mount::open_code(&v, &text, fps))),
+                (Some(c), _) => Some((folder.join("Picture").join(plain_name(&c.name)), crate::picture_mount::open_cut(c, &folder))),
+                // A linked picture that isn't here yet is downloaded (below), never stood in for by another video.
+                (None, None) if linked && name.as_deref().is_some_and(|n| !folder.join("Picture").join(n).is_file()) => None,
+                // A name that isn't a plain file name never reaches outside Picture.
+                (None, None) if name.as_deref().is_some_and(|n| n.contains(['/', '\\']) || n == "..") => None,
+                (None, None) => crate::picture_mount::find_picture(&folder, name.as_deref()).map(|p| { let s = crate::picture_mount::open_source(&p); (p, s) }),
+            };
+            match found {
+                None => {
+                    self.picture_on = false;
+                    if !self.fetch_linked_picture(cx) { *self.shared.status.lock().unwrap() = "No picture in this project's Picture folder".into(); }
+                }
+                Some((path, opened)) => match opened {
                     Ok(src) => {
                         let pv = crate::picture::mount(cx, src, at);
                         self.picture_sub = Some(cx.subscribe(&pv, |this, _, ev: &PictureEvent, cx| this.on_picture(ev, cx)));
                         self.picture = Some(pv);
+                        self.picture_code = code_hash(&doc.read(cx).song);
                         self.picture_path = Some(path);
                         self.picture_song = (0, 0);
                     }
@@ -347,6 +375,9 @@ impl Timeline {
             let at = (Rc::as_ptr(&d.song) as usize, d.editor().comments.as_ref().map_or(0, |c| c.len_ops()));
             let pins = (at != self.picture_song).then(|| {
                 self.picture_song = at;
+                if code_hash(&d.song) != self.picture_code {
+                    cx.spawn(async move |this, cx| { let _ = this.update(cx, |t, cx| t.remount_picture(false, cx)); }).detach();
+                }
                 let p = pv.read(cx);
                 (pm::pins_of(&d.song, &d.editor().threads(), p.model().info(), p.model().offset, &d.user), pm::head_pop_secs(&d.song))
             });
@@ -1965,3 +1996,24 @@ pub(super) fn cut_beats(song: &project::types::Song) -> Vec<f64> {
 
 /// The project's song as of the last write, for the checks that read it.
 fn doc_song(t: &Timeline, cx: &gpui::App) -> Option<std::rc::Rc<project::Song>> { t.doc.as_ref().map(|d| d.read(cx).song.clone()) }
+
+/// The picture's frames a second (meta `videoRate` [fps, drop]), 30 when it has none.
+fn rate_fps(p: &project::types::Picture) -> f64 {
+    p.rate.as_ref().and_then(|v| v.get(0)).and_then(|v| v.as_f64()).filter(|f| *f > 0.0).unwrap_or(30.0)
+}
+
+/// A hash of the code picture's text (0 for a video file): what `picture_code` keeps.
+fn code_hash(song: &project::Song) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let p = &song.picture;
+    let Some(v) = p.video.as_ref().filter(|v| v.get("code").is_some()) else { return 0 };
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    p.code_text.get(v["id"].as_str().unwrap_or("")).hash(&mut h);
+    h.finish().max(1)
+}
+
+/// The last part of a project-given name, so a path built from it stays inside the folder it's joined to.
+fn plain_name(n: &str) -> String {
+    let n = n.rsplit(['/', '\\']).next().unwrap_or("");
+    if n.is_empty() || n == ".." || n == "." { "picture".into() } else { n.into() }
+}

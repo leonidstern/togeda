@@ -261,6 +261,8 @@ pub struct Made {
     pub key: String,
     pub hash: Option<String>,
     pub peaks: Option<Vec<u8>>,
+    /// The file on this Mac, when the app says (Share Copy's copy, which the native app uploads itself).
+    pub path: Option<String>,
 }
 
 /// How an export ended: the folder it wrote into, its files, and Main's loudness when measured.
@@ -283,6 +285,8 @@ pub struct Done {
     pub video: Option<(String, String)>,
     /// Samples over 0 dB in the mix the .mp4 carries (its WAV is gone, so `files` is empty).
     pub video_overs: f64,
+    /// The video's size in bytes (`video.size`): its export folder is gone by the time it's read.
+    pub video_size: f64,
 }
 
 /// Reads `exportDone` (an error comes back as Err with the app's sentence; "cancelled" for a Cancel).
@@ -302,6 +306,7 @@ pub fn read_done(v: &Value) -> Result<Done, String> {
         key: f.get("key").and_then(Value::as_str).unwrap_or("").into(),
         hash: f.get("hash").and_then(Value::as_str).map(Into::into),
         peaks: f.get("peaks").and_then(Value::as_str).and_then(|b| { use base64::Engine as _; base64::engine::general_purpose::STANDARD.decode(b).ok() }),
+        path: f.get("path").and_then(Value::as_str).map(Into::into),
     }).collect()).unwrap_or_default();
     let l = v.get("loudness");
     Ok(Done {
@@ -320,6 +325,7 @@ pub fn read_done(v: &Value) -> Result<Done, String> {
         video: v.get("video").filter(|m| m.is_object()).map(|m| (
             m.get("name").and_then(Value::as_str).unwrap_or("").to_string(), m.get("token").and_then(Value::as_str).unwrap_or("").to_string())),
         video_overs: v.get("video").and_then(|m| m.get("overs")).and_then(Value::as_f64).unwrap_or(0.0),
+        video_size: v.get("video").and_then(|m| m.get("size")).and_then(Value::as_f64).unwrap_or(0.0),
     })
 }
 
@@ -573,6 +579,7 @@ mod tests {
         assert_eq!(read_done(&json!({"error":"cancelled"})), Err("cancelled".into()));
         let v = read_done(&json!({"files": [], "video": {"name": "Ep 3 - Cut.mp4", "token": "t9", "size": 5}})).unwrap();
         assert_eq!(v.video, Some(("Ep 3 - Cut.mp4".into(), "t9".into())));
+        assert_eq!(v.video_size, 5.0);
         assert_eq!(done_line(&v, false), "Ep 3 - Cut.mp4 in Bounced Files.");
         let hot = read_done(&json!({"files": [], "video": {"name": "Ep 3 - Cut.mp4", "token": "t9", "overs": 12}})).unwrap();
         assert_eq!(done_line(&hot, false), "Ep 3 - Cut.mp4 in Bounced Files. 1 file clips above 0 dB.");

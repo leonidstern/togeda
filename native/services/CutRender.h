@@ -120,5 +120,8 @@ int togeda_engine_cut_list(void* cut, const char* list, const char* picture, con
 int togeda_engine_cut_video(void* cut, const char* path, char* err, unsigned long len);
 // A CVPixelBufferRef (+1; CVPixelBufferRelease it) or null.
 void* togeda_engine_cut_frame(void* cut, double t, int playing, int w, int h, int ycc);
+// The same frame as RGBA bytes (row after row, no padding) into out, cap bytes at most: its size in *ow and *oh.
+// 0 when a frame was written, 1 when there is none yet, 2 when out is too small (*ow and *oh say what it needs).
+int togeda_engine_cut_rgba(void* cut, double t, int playing, int w, int h, unsigned char* out, unsigned long cap, int* ow, int* oh);
 void togeda_engine_cut_close(void* cut);
 }

@@ -686,7 +686,9 @@ follow, add one line here in the same PR.
   any https file link, a browser only with CORS; YouTube/Vimeo refused, no
   players). An animated .svg or .html page is the picture (text in the project,
   sandboxed iframe, Togeda drives its clock, cuts from the code, live reload);
-  no pop-out or filmstrip for it. The window sizes from any edge or corner and
+  no pop-out or filmstrip for it. The native app keeps them (Leo 2026-12-02, "Draw them in a hidden web view"): an
+  off-screen WKWebView runs the page with the same runtime (crates/app/src/picture-frame.js, a copy of
+  web/public/picture-frame.js) and hands each frame back as a snapshot (macshell swift/CodePicture.swift). The window sizes from any edge or corner and
   a title-bar double-click fills the screen. Not taken: tracking (7), stills
   (10), YouTube/Vimeo players (13), rendering code to video (18), Lottie (19).
 - Song and album reviews (Leo 2026-11-08, "lgtm" on recs 1, 2, 3, 7, 8, 10,
