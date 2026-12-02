@@ -284,6 +284,12 @@ impl Shooter {
             "type" => self.type_text(v)?,
             "settle" => self.settle(v.parse()?),
             "wait" => self.wait(v.parse()?),
+            // The project loader at <ms> into its show, counting 2 of 12 plug-ins (`loader:1500`); `loader:off` hides it.
+            "loader" => {
+                let shot = v.parse::<u64>().ok().map(|t| super::loader::LoaderShot(Some(editor_core::loader::Progress { done: 1, total: 12, name: "Omnisphere".into() }), t));
+                self.cx.update(|cx| { match shot { Some(s) => cx.set_global(s), None => { cx.remove_global::<super::loader::LoaderShot>(); } } cx.refresh_windows(); });
+                self.cx.run_until_parked();
+            }
             // A downloaded update waiting for Restart (`update:ready`): the update bar shows.
             "update" => { self.cx.update(|cx| { cx.set_global(super::shell::UpdateReady); cx.refresh_windows(); }); self.cx.run_until_parked(); }
             "shot" => {
