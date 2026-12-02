@@ -803,7 +803,8 @@ then "test it after if we should keep it all"):
 **More of the app headless** (Leo 2026-11-28, "do recs, 9, 10"): `send`
 (returns' sends, Model.setSend), `section … duplicate|move|copy|delete`
 (Model.copySongRange / deleteSongRange, as the Sections list; a section ends
-at the next one, the last at the project's end on a whole bar), `fx …
+at the next one, the last at the project's end on a whole bar; `section … rename|remove|at` change only the
+marker, Model.setMarker / deleteMarker, the music stays), `fx …
 presets|preset` (the headless plug-in host's `presets` and `loadPreset`; the
 settings and every parameter value saved as Load Preset does), `export
 --m4a` (afconvert, the Mac's AAC encoder, 256 kbps) and `--dawproject`

@@ -200,7 +200,10 @@ export function kitFromAudio(m: Model, sources: SourceAudio[], kit: string, rate
       // The note starts where its slice does, so the pad's hit lands where the source's did.
       const of = sorted.of[i], f0 = sl.a + src.at, frames = sl.b - sl.a, tick = m.framesToTicks(f0);
       s = Math.min(s, tick); e = Math.max(e, m.framesToTicks(f0 + frames));
-      notes.push({ pad: first + of.pad, tick, ticks: Math.max(1, Math.ceil(m.ticksFor(tick, frames))), v: of.v, lag: of.lag });
+      // A hit played as hard as its pad's own is that loud: what sets them apart is the instrument's round robin, not
+      // dynamics (the kit check on the Mac, 2026-12-02: kicks at 127 written at 118 by their attacks came out 1.5 dB soft).
+      const v = sl.h.v >= slices[sorted.pads[of.pad].piece].h.v ? 127 : of.v;
+      notes.push({ pad: first + of.pad, tick, ticks: Math.max(1, Math.ceil(m.ticksFor(tick, frames))), v, lag: of.lag });
     });
   }
   if (!pads.length) throw new Error("Nothing to make pads of.");

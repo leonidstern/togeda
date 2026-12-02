@@ -6456,8 +6456,8 @@ export const OPS: Record<string, Op> = {
     run: (o, a) => tempoEdit(o, a),
   },
   section: {
-    usage: "section <project> <bar> <name> | list | <name|n> duplicate | <name|n> delete | <name|n> move|copy --to <name|n|bar|end>", write: true,
-    help: "sections: add one at a bar; list them; duplicate one (its copy follows it, the rest moves later), delete one with its time, or move or copy it before another, to a bar or to the end: every track's clips and automation go with it",
+    usage: "section <project> <bar> <name> | list | <name|n> rename <new name> | <name|n> remove | <name|n> at <bar> | <name|n> duplicate | <name|n> delete | <name|n> move|copy --to <name|n|bar|end>", write: true,
+    help: "sections: add one at a bar; list them; rename one, remove only its marker or put its marker at another bar (the music stays where it is); duplicate one (its copy follows it, the rest moves later), delete one with its time, or move or copy it before another, to a bar or to the end: every track's clips and automation go with it",
     run: (o, a) => {
       const m = o.model, [first, op, ...rest] = a.pos;
       const list = () => m.sections().filter((x) => x.key !== "all" && x.key !== "start");
@@ -6465,7 +6465,7 @@ export const OPS: Record<string, Op> = {
         o.readOnly = true;
         return list().map((x, i) => { const t = sectionSpan(o, x.key); return `${i + 1} ${x.name}  bars ${bar(o, x.start)}-${t ? bar(o, t.e) : "end"}`; }).join("\n") || "no sections";
       }
-      if (!["duplicate", "delete", "move", "copy"].includes(op ?? "")) {
+      if (!["duplicate", "delete", "move", "copy", "rename", "remove", "at"].includes(op ?? "")) {
         m.addMarker(tick(o, first), [op, ...rest].filter(Boolean).join(" ") || "Section");
         return `section ${[op, ...rest].join(" ")} at ${first}`;
       }
@@ -6474,7 +6474,22 @@ export const OPS: Record<string, Op> = {
         if (!x) throw new Error(`no section ${ref}; there are: ${all.map((y, i) => `${i + 1} ${y.name}`).join(", ") || "none"}`);
         return x;
       };
-      const sec = find(first), t = sectionSpan(o, sec.key);
+      const sec = find(first);
+      // The marker alone: the music under it stays where it is.
+      const listed = () => list().map((x, i) => `${i + 1} ${x.name}  bar ${bar(o, x.start)}`).join("\n") || "no sections";
+      if (op === "rename") {
+        const name = rest.join(" ").trim();
+        if (!name) throw new Error("rename: the new name");
+        m.setMarker(sec.key, { name });
+        return `renamed ${sec.name} to ${name}\n${listed()}`;
+      }
+      if (op === "remove") { m.deleteMarker(sec.key); return `removed the ${sec.name} marker (its music stays)\n${listed()}`; }
+      if (op === "at") {
+        if (!rest[0]) throw new Error("at: the bar to put the marker on");
+        m.setMarker(sec.key, { tick: tick(o, rest[0]) });
+        return `${sec.name} now starts at bar ${rest[0]}\n${listed()}`;
+      }
+      const t = sectionSpan(o, sec.key);
       if (!t) throw new Error(`${sec.name} has no length`);
       if (op === "duplicate") m.copySongRange(t.s, t.e, t.e, t.m);
       else if (op === "delete") m.deleteSongRange(sec.key, t.s, t.e);
