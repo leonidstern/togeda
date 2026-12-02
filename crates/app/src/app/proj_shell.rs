@@ -124,6 +124,7 @@ pub(super) fn make_project(p: ProjectIn, window: &mut Window, cx: &mut App) -> E
             midi_thru: None,
             native_focus: vec![],
             midimap: Default::default(),
+            surface: Default::default(),
             strip: None,
             quant: None,
             process: None,

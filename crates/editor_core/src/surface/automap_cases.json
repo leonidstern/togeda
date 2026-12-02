@@ -1,0 +1,3628 @@
+{
+ "_note": "AutoMap's rule, kept in step between the Live script (live/o11/automap.py) and the app (crates/live/src/automap.rs); the rule is described at the top of automap.py. shape is what kind of device it is (effect, or a rack's macro count). knobs and keys list a parameter index for each of the 16, null for none. Each case's expected map was worked out by hand from the rule.",
+ "cases": [
+  {
+   "name": "a synth: parts in the order sound goes, each switch under its part's first knob",
+   "params": [
+    {
+     "name": "Device On",
+     "quantized": true,
+     "min": 0,
+     "max": 1,
+     "items": [
+      "Off",
+      "On"
+     ],
+     "enabled": true
+    },
+    {
+     "name": "Filter Freq",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Filter Type",
+     "quantized": true,
+     "min": 0,
+     "max": 3,
+     "items": [
+      "LP",
+      "HP",
+      "BP",
+      "Notch"
+     ],
+     "enabled": true
+    },
+    {
+     "name": "Osc Coarse",
+     "quantized": true,
+     "min": -48,
+     "max": 48,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Osc Wave",
+     "quantized": true,
+     "min": 0,
+     "max": 3,
+     "items": [
+      "Sine",
+      "Saw",
+      "Square",
+      "Noise"
+     ],
+     "enabled": true
+    },
+    {
+     "name": "Attack",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Macro-controlled",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": false
+    },
+    {
+     "name": "Voices",
+     "quantized": true,
+     "min": 1,
+     "max": 8,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Unison",
+     "quantized": true,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    }
+   ],
+   "knobs": [
+    3,
+    1,
+    5,
+    7,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null
+   ],
+   "keys": [
+    4,
+    2,
+    null,
+    null,
+    8,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    0
+   ]
+  },
+  {
+   "name": "more than 16 settings with placeholder names: the first 16",
+   "params": [
+    {
+     "name": "Device On",
+     "quantized": true,
+     "min": 0,
+     "max": 1,
+     "items": [
+      "Off",
+      "On"
+     ],
+     "enabled": true
+    },
+    {
+     "name": "Param 1",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Param 2",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Param 3",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Param 4",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Param 5",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Param 6",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Param 7",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Param 8",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Param 9",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Param 10",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Param 11",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Param 12",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Param 13",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Param 14",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Param 15",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Param 16",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Param 17",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Param 18",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Param 19",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Param 20",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    }
+   ],
+   "knobs": [
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13,
+    14,
+    15,
+    16
+   ],
+   "keys": [
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    0
+   ]
+  },
+  {
+   "name": "a device with no parameters",
+   "params": [],
+   "knobs": [
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null
+   ],
+   "keys": [
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null
+   ]
+  },
+  {
+   "name": "a configured plug-in: volume on knob 16, Device On on key 16, MIDI CC and Program left out",
+   "params": [
+    {
+     "name": "Device On",
+     "quantized": true,
+     "min": 0,
+     "max": 1,
+     "items": [
+      "Off",
+      "On"
+     ],
+     "enabled": true
+    },
+    {
+     "name": "Osc A Level",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Osc A WT Pos",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Osc A Octave",
+     "quantized": true,
+     "min": -4,
+     "max": 4,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Osc A On",
+     "quantized": true,
+     "min": 0,
+     "max": 1,
+     "items": [
+      "Off",
+      "On"
+     ],
+     "enabled": true
+    },
+    {
+     "name": "Osc B Level",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Osc B On",
+     "quantized": true,
+     "min": 0,
+     "max": 1,
+     "items": [
+      "Off",
+      "On"
+     ],
+     "enabled": true
+    },
+    {
+     "name": "Filter Cutoff",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Filter Res",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Filter Drive",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Filter Type",
+     "quantized": true,
+     "min": 0,
+     "max": 2,
+     "items": [
+      "LP",
+      "HP",
+      "BP"
+     ],
+     "enabled": true
+    },
+    {
+     "name": "Env 1 Attack",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Env 1 Decay",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Env 1 Sustain",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Env 1 Release",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "LFO 1 Rate",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "LFO 1 Sync",
+     "quantized": true,
+     "min": 0,
+     "max": 1,
+     "items": [
+      "Off",
+      "On"
+     ],
+     "enabled": true
+    },
+    {
+     "name": "Reverb Mix",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Reverb On",
+     "quantized": true,
+     "min": 0,
+     "max": 1,
+     "items": [
+      "Off",
+      "On"
+     ],
+     "enabled": true
+    },
+    {
+     "name": "Master Volume",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "MIDI CC 1",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Program",
+     "quantized": true,
+     "min": 0,
+     "max": 2,
+     "items": [
+      "Init",
+      "Bass",
+      "Lead"
+     ],
+     "enabled": true
+    }
+   ],
+   "knobs": [
+    1,
+    2,
+    3,
+    5,
+    7,
+    8,
+    9,
+    11,
+    12,
+    13,
+    14,
+    15,
+    17,
+    null,
+    null,
+    19
+   ],
+   "keys": [
+    4,
+    null,
+    null,
+    6,
+    10,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    16,
+    18,
+    null,
+    null,
+    0
+   ]
+  },
+  {
+   "name": "a rack showing 4 macros: macro n on knob n",
+   "shape": {
+    "macros": 4
+   },
+   "params": [
+    {
+     "name": "Device On",
+     "quantized": true,
+     "min": 0,
+     "max": 1,
+     "items": [
+      "Off",
+      "On"
+     ],
+     "enabled": true
+    },
+    {
+     "name": "Bass Cut",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Macro 2",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Space",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Drive",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Macro 5",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Macro 6",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Macro 7",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Macro 8",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Macro 9",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Macro 10",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Macro 11",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Macro 12",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Macro 13",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Macro 14",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Macro 15",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Macro 16",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Chain Selector",
+     "quantized": true,
+     "min": 0,
+     "max": 127,
+     "items": [],
+     "enabled": true
+    }
+   ],
+   "knobs": [
+    1,
+    2,
+    3,
+    4,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null
+   ],
+   "keys": [
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    0
+   ]
+  },
+  {
+   "name": "an effect: dry/wet on knob 16, the rest in Live's order",
+   "shape": {
+    "effect": true
+   },
+   "params": [
+    {
+     "name": "Device On",
+     "quantized": true,
+     "min": 0,
+     "max": 1,
+     "items": [
+      "Off",
+      "On"
+     ],
+     "enabled": true
+    },
+    {
+     "name": "Predelay",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Decay Time",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Freeze On",
+     "quantized": true,
+     "min": 0,
+     "max": 1,
+     "items": [
+      "Off",
+      "On"
+     ],
+     "enabled": true
+    },
+    {
+     "name": "Room Size",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Output Gain",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Dry/Wet",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    }
+   ],
+   "knobs": [
+    1,
+    2,
+    4,
+    5,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    6
+   ],
+   "keys": [
+    null,
+    null,
+    null,
+    null,
+    3,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    0
+   ]
+  },
+  {
+   "name": "too many settings: the ones reached for stay, automated first, ones with no effect now last",
+   "params": [
+    {
+     "name": "Device On",
+     "quantized": true,
+     "min": 0,
+     "max": 1,
+     "items": [
+      "Off",
+      "On"
+     ],
+     "enabled": true
+    },
+    {
+     "name": "Glide",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Cutoff",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Resonance",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Attack",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Decay",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Sustain",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Release",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Velocity Sens",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Pan",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Spread",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true,
+     "automated": true
+    },
+    {
+     "name": "Detune",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Noise Level",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Sub Level",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Drive",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Env Amount",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "LFO Rate",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "LFO Amount",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Unison Width",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Analog",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true,
+     "state": 1
+    },
+    {
+     "name": "Volume",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    }
+   ],
+   "knobs": [
+    11,
+    12,
+    13,
+    2,
+    3,
+    14,
+    4,
+    5,
+    6,
+    7,
+    15,
+    16,
+    17,
+    1,
+    10,
+    20
+   ],
+   "keys": [
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    0
+   ]
+  },
+  {
+   "name": "EQ bands: each band's switches under its knobs",
+   "shape": {
+    "effect": true
+   },
+   "params": [
+    {
+     "name": "Device On",
+     "quantized": true,
+     "min": 0,
+     "max": 1,
+     "items": [
+      "Off",
+      "On"
+     ],
+     "enabled": true
+    },
+    {
+     "name": "1 Filter On A",
+     "quantized": true,
+     "min": 0,
+     "max": 1,
+     "items": [
+      "Off",
+      "On"
+     ],
+     "enabled": true
+    },
+    {
+     "name": "1 Filter Type A",
+     "quantized": true,
+     "min": 0,
+     "max": 2,
+     "items": [
+      "LP",
+      "Bell",
+      "HP"
+     ],
+     "enabled": true
+    },
+    {
+     "name": "1 Frequency A",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "1 Gain A",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "1 Resonance A",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "2 Filter On A",
+     "quantized": true,
+     "min": 0,
+     "max": 1,
+     "items": [
+      "Off",
+      "On"
+     ],
+     "enabled": true
+    },
+    {
+     "name": "2 Frequency A",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "2 Gain A",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Output Gain",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Scale",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    }
+   ],
+   "knobs": [
+    3,
+    4,
+    5,
+    7,
+    8,
+    10,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    9
+   ],
+   "keys": [
+    1,
+    2,
+    null,
+    6,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    0
+   ]
+  },
+  {
+   "name": "a switch whose name differs from its knobs' finds them by what they do",
+   "params": [
+    {
+     "name": "Device On",
+     "quantized": true,
+     "min": 0,
+     "max": 1,
+     "items": [
+      "Off",
+      "On"
+     ],
+     "enabled": true
+    },
+    {
+     "name": "Cutoff",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Resonance",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Filter Type",
+     "quantized": true,
+     "min": 0,
+     "max": 1,
+     "items": [
+      "LP",
+      "HP"
+     ],
+     "enabled": true
+    },
+    {
+     "name": "Osc Wave",
+     "quantized": true,
+     "min": 0,
+     "max": 1,
+     "items": [
+      "Saw",
+      "Square"
+     ],
+     "enabled": true
+    },
+    {
+     "name": "Attack",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    }
+   ],
+   "knobs": [
+    1,
+    2,
+    5,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null
+   ],
+   "keys": [
+    3,
+    null,
+    null,
+    4,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    0
+   ]
+  },
+  {
+   "name": "left out: settings that can't change, and ones that aren't controls",
+   "params": [
+    {
+     "name": "Device On",
+     "quantized": true,
+     "min": 0,
+     "max": 1,
+     "items": [
+      "Off",
+      "On"
+     ],
+     "enabled": true
+    },
+    {
+     "name": "Param 3",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Bypass",
+     "quantized": true,
+     "min": 0,
+     "max": 1,
+     "items": [
+      "Off",
+      "On"
+     ],
+     "enabled": true
+    },
+    {
+     "name": "Cutoff",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Held",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": false
+    },
+    {
+     "name": "Locked",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true,
+     "state": 2
+    },
+    {
+     "name": "MIDI CC 74",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "CC 1",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Osc 2 Shape",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true,
+     "state": 1
+    },
+    {
+     "name": "Preset",
+     "quantized": true,
+     "min": 0,
+     "max": 1,
+     "items": [
+      "One",
+      "Two"
+     ],
+     "enabled": true
+    }
+   ],
+   "knobs": [
+    8,
+    3,
+    1,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null
+   ],
+   "keys": [
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    0
+   ]
+  },
+  {
+   "name": "a setting modulated by another (Operator's \"A Freq<Vel\", velocity to pitch) is reached for least, and goes with its part's name",
+   "params": [
+    {
+     "name": "Device On",
+     "quantized": true,
+     "min": 0,
+     "max": 1,
+     "items": [
+      "Off",
+      "On"
+     ],
+     "enabled": true
+    },
+    {
+     "name": "A Coarse",
+     "quantized": true,
+     "min": 0,
+     "max": 48,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "A Fine",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "A Freq<Vel",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Osc-A Level",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Osc-A Lev < Vel",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "B Coarse",
+     "quantized": true,
+     "min": 0,
+     "max": 48,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "B Freq<Vel",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Osc-B Level",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "C Freq<Vel",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Osc-C Level",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "D Freq<Vel",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Osc-D Level",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Filter On",
+     "quantized": true,
+     "min": 0,
+     "max": 1,
+     "items": [
+      "Off",
+      "On"
+     ],
+     "enabled": true
+    },
+    {
+     "name": "Filter Type",
+     "quantized": true,
+     "min": 0,
+     "max": 4,
+     "items": [
+      "Lowpass",
+      "Highpass",
+      "Bandpass",
+      "Notch",
+      "Morph"
+     ],
+     "enabled": true
+    },
+    {
+     "name": "Filter Freq",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Filter Res",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Fe Amount",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Fe Attack",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Fe Decay",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "LFO Rate",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "LFO Amt",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Ae Attack",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Ae Release",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Tone",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Volume",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Transpose",
+     "quantized": true,
+     "min": -48,
+     "max": 48,
+     "items": [],
+     "enabled": true
+    }
+   ],
+   "knobs": [
+    1,
+    2,
+    4,
+    6,
+    8,
+    26,
+    15,
+    16,
+    22,
+    23,
+    17,
+    18,
+    19,
+    20,
+    21,
+    25
+   ],
+   "keys": [
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    13,
+    14,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    0
+   ]
+  },
+  {
+   "name": "Live's Operator: what Live's own banks keep (oscillators A and B, the filter, the amp envelope, the LFO), the legacy resonance left out, modulations least",
+   "params": [
+    {
+     "name": "Device On",
+     "quantized": true,
+     "min": 0,
+     "max": 1,
+     "items": [
+      "Off",
+      "On"
+     ],
+     "enabled": true
+    },
+    {
+     "name": "Algorithm",
+     "quantized": true,
+     "min": 0,
+     "max": 3,
+     "items": [
+      "1",
+      "2",
+      "3",
+      "4"
+     ],
+     "enabled": true
+    },
+    {
+     "name": "A Coarse",
+     "quantized": true,
+     "min": 0,
+     "max": 48,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "A Fine",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Osc-A Level",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Osc-A Wave",
+     "quantized": true,
+     "min": 0,
+     "max": 2,
+     "items": [
+      "Sin",
+      "Saw",
+      "Square"
+     ],
+     "enabled": true
+    },
+    {
+     "name": "Osc-A Lev < Vel",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "A Freq<Vel",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "B Coarse",
+     "quantized": true,
+     "min": 0,
+     "max": 48,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "B Fine",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Osc-B Level",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "C Coarse",
+     "quantized": true,
+     "min": 0,
+     "max": 48,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Osc-C Level",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "D Coarse",
+     "quantized": true,
+     "min": 0,
+     "max": 48,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Osc-D Level",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Filter On",
+     "quantized": true,
+     "min": 0,
+     "max": 1,
+     "items": [
+      "Off",
+      "On"
+     ],
+     "enabled": true
+    },
+    {
+     "name": "Filter Type",
+     "quantized": true,
+     "min": 0,
+     "max": 2,
+     "items": [
+      "Lowpass",
+      "Highpass",
+      "Bandpass"
+     ],
+     "enabled": true
+    },
+    {
+     "name": "Filter Freq",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Filter Res",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Filter Res (Legacy)",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Filter Drive",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Fe Attack",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Fe Decay",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Fe Amount",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Ae Attack",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Ae Decay",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Ae Sustain",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Ae Release",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Be Attack",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Be Release",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Pe Amount",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "LFO On",
+     "quantized": true,
+     "min": 0,
+     "max": 1,
+     "items": [
+      "Off",
+      "On"
+     ],
+     "enabled": true
+    },
+    {
+     "name": "LFO Rate",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "LFO Amt",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Glide Time",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Transpose",
+     "quantized": true,
+     "min": -48,
+     "max": 48,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Spread",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Tone",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Volume",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    }
+   ],
+   "knobs": [
+    2,
+    3,
+    4,
+    8,
+    35,
+    17,
+    18,
+    20,
+    24,
+    25,
+    26,
+    27,
+    23,
+    32,
+    33,
+    38
+   ],
+   "keys": [
+    5,
+    1,
+    null,
+    null,
+    null,
+    15,
+    16,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    31,
+    null,
+    0
+   ]
+  },
+  {
+   "name": "Live's Drift: LP and HP are the filter, Env 1 is the amp envelope when none is named, Osc 2 counts less than Osc 1, Mod Amt, Mod Src and Vel > Vol are modulations",
+   "params": [
+    {
+     "name": "Device On",
+     "quantized": true,
+     "min": 0,
+     "max": 1,
+     "items": [
+      "Off",
+      "On"
+     ],
+     "enabled": true
+    },
+    {
+     "name": "Osc 1 Wave",
+     "quantized": true,
+     "min": 0,
+     "max": 2,
+     "items": [
+      "Sine",
+      "Triangle",
+      "Saw"
+     ],
+     "enabled": true
+    },
+    {
+     "name": "Osc 1 Oct",
+     "quantized": true,
+     "min": -3,
+     "max": 3,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Osc 1 Shape",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Osc 1 Gain",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Osc 2 Wave",
+     "quantized": true,
+     "min": 0,
+     "max": 2,
+     "items": [
+      "Sine",
+      "Triangle",
+      "Saw"
+     ],
+     "enabled": true
+    },
+    {
+     "name": "Osc 2 Oct",
+     "quantized": true,
+     "min": -3,
+     "max": 3,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Osc 2 Detune",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Osc 2 Gain",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Noise Gain",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Shape Mod Src",
+     "quantized": true,
+     "min": 0,
+     "max": 2,
+     "items": [
+      "Env 1",
+      "Env 2",
+      "LFO"
+     ],
+     "enabled": true
+    },
+    {
+     "name": "Osc 1 Shape Mod Amt",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "LP Type",
+     "quantized": true,
+     "min": 0,
+     "max": 1,
+     "items": [
+      "12 dB",
+      "24 dB"
+     ],
+     "enabled": true
+    },
+    {
+     "name": "LP Freq",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "LP Res",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "HP Freq",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "LP Mod Amt 1",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Env 1 Attack",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Env 1 Decay",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Env 1 Sustain",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Env 1 Release",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Env 2 Attack",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Env 2 Decay",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Env 2 Sustain",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Env 2 Release",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "LFO Wave",
+     "quantized": true,
+     "min": 0,
+     "max": 2,
+     "items": [
+      "Sine",
+      "Triangle",
+      "Saw"
+     ],
+     "enabled": true
+    },
+    {
+     "name": "LFO Rate",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "LFO Amt",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Mod Matrix Amt 1",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Glide Time",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Vel > Vol",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Drift",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Transpose",
+     "quantized": true,
+     "min": -48,
+     "max": 48,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Volume",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    }
+   ],
+   "knobs": [
+    2,
+    3,
+    4,
+    6,
+    32,
+    13,
+    14,
+    15,
+    17,
+    18,
+    19,
+    20,
+    21,
+    26,
+    27,
+    33
+   ],
+   "keys": [
+    1,
+    null,
+    null,
+    5,
+    10,
+    12,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    25,
+    null,
+    0
+   ]
+  },
+  {
+   "name": "Live's Simpler: Vol < LFO isn't the volume",
+   "params": [
+    {
+     "name": "Device On",
+     "quantized": true,
+     "min": 0,
+     "max": 1,
+     "items": [
+      "Off",
+      "On"
+     ],
+     "enabled": true
+    },
+    {
+     "name": "S Start",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "S Length",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Transpose",
+     "quantized": true,
+     "min": -48,
+     "max": 48,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Detune",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Filter On",
+     "quantized": true,
+     "min": 0,
+     "max": 1,
+     "items": [
+      "Off",
+      "On"
+     ],
+     "enabled": true
+    },
+    {
+     "name": "Filter Type",
+     "quantized": true,
+     "min": 0,
+     "max": 2,
+     "items": [
+      "Lowpass",
+      "Highpass",
+      "Bandpass"
+     ],
+     "enabled": true
+    },
+    {
+     "name": "Filter Freq",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Filter Res",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Fe Attack",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Fe < Env",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Ve Attack",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Ve Decay",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Ve Sustain",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Ve Release",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "L Rate",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "L Wave",
+     "quantized": true,
+     "min": 0,
+     "max": 1,
+     "items": [
+      "Sine",
+      "Square"
+     ],
+     "enabled": true
+    },
+    {
+     "name": "Vol < LFO",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Pan",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Spread",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Volume",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    }
+   ],
+   "knobs": [
+    1,
+    2,
+    3,
+    4,
+    7,
+    8,
+    11,
+    12,
+    13,
+    14,
+    9,
+    10,
+    15,
+    18,
+    19,
+    20
+   ],
+   "keys": [
+    16,
+    null,
+    null,
+    null,
+    5,
+    6,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    0
+   ]
+  },
+  {
+   "name": "Live's Collision: Res 1 and Res 2 are resonators, not resonance, the second counting less",
+   "params": [
+    {
+     "name": "Device On",
+     "quantized": true,
+     "min": 0,
+     "max": 1,
+     "items": [
+      "Off",
+      "On"
+     ],
+     "enabled": true
+    },
+    {
+     "name": "Mallet Volume",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Mallet Stiffness",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Noise Filter Freq",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Res 1 On/Off",
+     "quantized": true,
+     "min": 0,
+     "max": 1,
+     "items": [
+      "Off",
+      "On"
+     ],
+     "enabled": true
+    },
+    {
+     "name": "Res 1 Type",
+     "quantized": true,
+     "min": 0,
+     "max": 2,
+     "items": [
+      "Beam",
+      "Marimba",
+      "String"
+     ],
+     "enabled": true
+    },
+    {
+     "name": "Res 1 Decay",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Res 1 Tune",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Res 1 Brightness",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Res 1 Inharmonics",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Res 2 On/Off",
+     "quantized": true,
+     "min": 0,
+     "max": 1,
+     "items": [
+      "Off",
+      "On"
+     ],
+     "enabled": true
+    },
+    {
+     "name": "Res 2 Decay",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Res 2 Tune",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Res 2 Brightness",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "LFO 1 Rate",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "LFO 1 Depth",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "LFO 2 Rate",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "LFO 2 Depth",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Structure",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Volume",
+     "quantized": false,
+     "min": 0,
+     "max": 1,
+     "items": [],
+     "enabled": true
+    }
+   ],
+   "knobs": [
+    3,
+    6,
+    7,
+    8,
+    9,
+    11,
+    12,
+    13,
+    14,
+    15,
+    16,
+    17,
+    2,
+    18,
+    1,
+    19
+   ],
+   "keys": [
+    null,
+    4,
+    5,
+    null,
+    null,
+    10,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    0
+   ]
+  },
+  {
+   "name": "Live's Meld (as Live 12.4.6 lists it): engine A's and B's oscillator, filter, amp envelope and LFO, B counting less",
+   "params": [
+    {
+     "name": "Device On",
+     "quantized": true,
+     "min": 0.0,
+     "max": 1.0,
+     "items": [
+      "Off",
+      "On"
+     ],
+     "enabled": true
+    },
+    {
+     "name": "A Transpose",
+     "quantized": false,
+     "min": -12.0,
+     "max": 12.0,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "A Octave",
+     "quantized": false,
+     "min": -3.0,
+     "max": 3.0,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "A Detune",
+     "quantized": false,
+     "min": 0.0,
+     "max": 1.0,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "A Osc Type",
+     "quantized": true,
+     "min": 0.0,
+     "max": 24.0,
+     "items": [
+      "Basic Shapes",
+      "Dual Basic Shapes  (\u266d\u266f)",
+      "Noisy Shapes",
+      "Square Sync",
+      "Square 5th",
+      "Sub",
+      "Swarm Sine  (\u266d\u266f)",
+      "Swarm Triangle  (\u266d\u266f)",
+      "Swarm Saw  (\u266d\u266f)",
+      "Swarm Square  (\u266d\u266f)",
+      "Harmonic Fm",
+      "Fold Fm",
+      "Squelch",
+      "Simple Fm",
+      "Chip  (\u266d\u266f)",
+      "Shepard's Pi",
+      "Tarp",
+      "Extratone",
+      "Noise Loop",
+      "Filtered Noise",
+      "Bitgrunge",
+      "Crackle",
+      "Rain",
+      "Bubble",
+      "Chord  (\u266d\u266f)"
+     ],
+     "enabled": true
+    },
+    {
+     "name": "A Osc Shape",
+     "quantized": false,
+     "min": 0.0,
+     "max": 1.0,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "A Osc Tone",
+     "quantized": false,
+     "min": 0.0,
+     "max": 1.0,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "A Filter On",
+     "quantized": true,
+     "min": 0.0,
+     "max": 1.0,
+     "items": [
+      "Off",
+      "On"
+     ],
+     "enabled": true
+    },
+    {
+     "name": "A Filter Type",
+     "quantized": true,
+     "min": 0.0,
+     "max": 16.0,
+     "items": [
+      "SVF 12dB",
+      "SVF 24dB",
+      "LP 12dB MS2",
+      "HP 12dB MS2",
+      "BP 12dB OSR",
+      "LP Crunch 12dB",
+      "LP Switched Res",
+      "Filther",
+      "Eq Peak",
+      "Eq Notch",
+      "Phaser",
+      "Redux",
+      "Vowel",
+      "Comb +",
+      "Comb -",
+      "Plate Resonator  (\u266d\u266f)",
+      "Membrane Resonator  (\u266d\u266f)"
+     ],
+     "enabled": true
+    },
+    {
+     "name": "A Filter Freq",
+     "quantized": false,
+     "min": 0.0,
+     "max": 1.0,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "A Filter Q",
+     "quantized": false,
+     "min": 0.0,
+     "max": 1.0,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "A LFO 1 Type",
+     "quantized": true,
+     "min": 0.0,
+     "max": 5.0,
+     "items": [
+      "Basic Shapes",
+      "Ramp",
+      "Wander",
+      "Alternate",
+      "Euclid",
+      "Pulsate"
+     ],
+     "enabled": true
+    },
+    {
+     "name": "A LFO 1 Rate",
+     "quantized": false,
+     "min": 0.0,
+     "max": 1.0,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "A LFO 1 Shape",
+     "quantized": false,
+     "min": 0.0,
+     "max": 1.0,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "A Amp Attack",
+     "quantized": false,
+     "min": 0.0,
+     "max": 1.0,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "A Amp Decay",
+     "quantized": false,
+     "min": 0.0,
+     "max": 1.0,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "A Amp Release",
+     "quantized": false,
+     "min": 0.0,
+     "max": 1.0,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "A Amp Sustain",
+     "quantized": false,
+     "min": 0.0,
+     "max": 1.0,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "A Mod Attack",
+     "quantized": false,
+     "min": 0.0,
+     "max": 1.0,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "A Mod Release",
+     "quantized": false,
+     "min": 0.0,
+     "max": 1.0,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "A Pan",
+     "quantized": false,
+     "min": 0.0,
+     "max": 1.0,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "A Volume",
+     "quantized": false,
+     "min": 0.0,
+     "max": 1.0,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "B Transpose",
+     "quantized": false,
+     "min": -12.0,
+     "max": 12.0,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "B Octave",
+     "quantized": false,
+     "min": -3.0,
+     "max": 3.0,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "B Detune",
+     "quantized": false,
+     "min": 0.0,
+     "max": 1.0,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "B Osc Type",
+     "quantized": true,
+     "min": 0.0,
+     "max": 24.0,
+     "items": [
+      "Basic Shapes",
+      "Dual Basic Shapes  (\u266d\u266f)",
+      "Noisy Shapes",
+      "Square Sync",
+      "Square 5th",
+      "Sub",
+      "Swarm Sine  (\u266d\u266f)",
+      "Swarm Triangle  (\u266d\u266f)",
+      "Swarm Saw  (\u266d\u266f)",
+      "Swarm Square  (\u266d\u266f)",
+      "Harmonic Fm",
+      "Fold Fm",
+      "Squelch",
+      "Simple Fm",
+      "Chip  (\u266d\u266f)",
+      "Shepard's Pi",
+      "Tarp",
+      "Extratone",
+      "Noise Loop",
+      "Filtered Noise",
+      "Bitgrunge",
+      "Crackle",
+      "Rain",
+      "Bubble",
+      "Chord  (\u266d\u266f)"
+     ],
+     "enabled": true
+    },
+    {
+     "name": "B Osc Shape",
+     "quantized": false,
+     "min": 0.0,
+     "max": 1.0,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "B Filter Freq",
+     "quantized": false,
+     "min": 0.0,
+     "max": 1.0,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "B Filter Q",
+     "quantized": false,
+     "min": 0.0,
+     "max": 1.0,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "B Amp Attack",
+     "quantized": false,
+     "min": 0.0,
+     "max": 1.0,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "B Amp Release",
+     "quantized": false,
+     "min": 0.0,
+     "max": 1.0,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Volume",
+     "quantized": false,
+     "min": 0.0,
+     "max": 1.0,
+     "items": [],
+     "enabled": true
+    }
+   ],
+   "knobs": [
+    1,
+    2,
+    5,
+    23,
+    26,
+    9,
+    10,
+    27,
+    28,
+    14,
+    15,
+    16,
+    17,
+    12,
+    13,
+    31
+   ],
+   "keys": [
+    null,
+    null,
+    4,
+    null,
+    25,
+    7,
+    8,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    11,
+    null,
+    0
+   ]
+  },
+  {
+   "name": "Live's Granulator III (as Live 12.4.6 lists it): \">\" routings are modulations, position, pitch and shape are the source",
+   "params": [
+    {
+     "name": "Device On",
+     "quantized": true,
+     "min": 0.0,
+     "max": 1.0,
+     "items": [
+      "Off",
+      "On"
+     ],
+     "enabled": true
+    },
+    {
+     "name": "Density",
+     "quantized": false,
+     "min": 2.0,
+     "max": 20.0,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Detune",
+     "quantized": false,
+     "min": -1.0,
+     "max": 1.0,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Env 1 > Flt Freq",
+     "quantized": false,
+     "min": -100.0,
+     "max": 100.0,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Env 1 Attack",
+     "quantized": false,
+     "min": 0.0,
+     "max": 60000.0,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Env 1 Decay",
+     "quantized": false,
+     "min": 10.0,
+     "max": 60000.0,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Env 1 Release",
+     "quantized": false,
+     "min": 10.0,
+     "max": 30000.0,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Env 1 Sustain",
+     "quantized": false,
+     "min": -70.0,
+     "max": 0.0,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Env 2 > Pitch",
+     "quantized": false,
+     "min": -24.0,
+     "max": 24.0,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Env 2 Attack",
+     "quantized": false,
+     "min": 0.0,
+     "max": 60000.0,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Env 2 Release",
+     "quantized": false,
+     "min": 10.0,
+     "max": 30000.0,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Flt Freq",
+     "quantized": false,
+     "min": 20.0,
+     "max": 20000.0,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Flt On",
+     "quantized": true,
+     "min": 0.0,
+     "max": 1.0,
+     "items": [
+      "Off",
+      "On"
+     ],
+     "enabled": true
+    },
+    {
+     "name": "Flt Type",
+     "quantized": true,
+     "min": 0.0,
+     "max": 8.0,
+     "items": [
+      "LP 12",
+      "LP 24",
+      "LP+HP  ",
+      "LP+No ",
+      "Notch",
+      "No+No",
+      "HP+No",
+      "HP 12",
+      "HP 24"
+     ],
+     "enabled": true
+    },
+    {
+     "name": "Flt Width",
+     "quantized": false,
+     "min": -48.0,
+     "max": 48.0,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Glide",
+     "quantized": false,
+     "min": 1.0,
+     "max": 2000.0,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Grain Size",
+     "quantized": false,
+     "min": 2.0,
+     "max": 2000.0,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Key > Pitch",
+     "quantized": false,
+     "min": 0.0,
+     "max": 100.0,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "LFO > Flt Freq",
+     "quantized": false,
+     "min": -100.0,
+     "max": 100.0,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "LFO > Pitch",
+     "quantized": false,
+     "min": -24.0,
+     "max": 24.0,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "LFO Sync",
+     "quantized": true,
+     "min": 0.0,
+     "max": 1.0,
+     "items": [
+      "Hz",
+      "Sync"
+     ],
+     "enabled": true
+    },
+    {
+     "name": "Note PB > Pitch",
+     "quantized": false,
+     "min": 0.0,
+     "max": 48.0,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Pitch Var",
+     "quantized": false,
+     "min": -24.0,
+     "max": 24.0,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Position",
+     "quantized": false,
+     "min": 0.0,
+     "max": 100.0,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Pos Var",
+     "quantized": false,
+     "min": 0.0,
+     "max": 2000.0,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Press > Flt Freq",
+     "quantized": false,
+     "min": -100.0,
+     "max": 100.0,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Press > Pitch",
+     "quantized": false,
+     "min": -24.0,
+     "max": 24.0,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Resonance",
+     "quantized": false,
+     "min": 0.699999988079071,
+     "max": 7.0,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Shape",
+     "quantized": false,
+     "min": 0.0,
+     "max": 100.0,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Transpose",
+     "quantized": false,
+     "min": -24.0,
+     "max": 24.0,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "Volume",
+     "quantized": false,
+     "min": -60.0,
+     "max": 6.0,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "LFO Amt",
+     "quantized": false,
+     "min": 0.0,
+     "max": 100.0,
+     "items": [],
+     "enabled": true
+    },
+    {
+     "name": "LFO Freq",
+     "quantized": false,
+     "min": 0.0,
+     "max": 20.0,
+     "items": [],
+     "enabled": true
+    }
+   ],
+   "knobs": [
+    22,
+    23,
+    24,
+    28,
+    29,
+    11,
+    14,
+    27,
+    4,
+    5,
+    6,
+    7,
+    9,
+    31,
+    32,
+    30
+   ],
+   "keys": [
+    null,
+    null,
+    null,
+    null,
+    null,
+    12,
+    13,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null,
+    20,
+    null,
+    0
+   ]
+  }
+ ]
+}

@@ -767,6 +767,10 @@ pub enum ClientMsg {
     MidiFocus,
     /// A controller used (`dir` "in") or given feedback (`dir` "out"), or not.
     MidiSet { port: String, dir: String, on: bool },
+    /// The ports a controller file drives (editor_core surface): they play nothing on the `midiThru` track.
+    MidiSurface { ports: Vec<String> },
+    /// Bytes to a controller (its lights), as `midiOut`; only the window that owns the controllers is heard.
+    MidiOut { port: String, d: Vec<u8> },
     /// Hits, beats or levels of a project's file (Analyze.cpp); answers `analyzed`.
     Analyze {
         req: i64,
@@ -916,6 +920,8 @@ mod hw_tests {
         let m = ServerMsg::parse(r#"{"t":"settings","formats":["AU","VST3"],"hidden":["VST3"],"inFront":true}"#).unwrap();
         assert_eq!(m, ServerMsg::Settings { formats: vec!["AU".into(), "VST3".into()], hidden: vec!["VST3".into()], in_front: true });
         assert_eq!(ClientMsg::MidiOn.to_text(), r#"{"t":"midiOn"}"#);
+        assert_eq!(ClientMsg::MidiSurface { ports: vec!["o11".into()] }.to_text(), r#"{"t":"midiSurface","ports":["o11"]}"#);
+        assert_eq!(ClientMsg::MidiOut { port: "o11".into(), d: vec![158, 36, 53] }.to_text(), r#"{"t":"midiOut","port":"o11","d":[158,36,53]}"#);
         assert_eq!(ClientMsg::MidiFocus.to_text(), r#"{"t":"midiFocus"}"#);
         assert_eq!(ClientMsg::MidiThru { track: Some("t1".into()) }.to_text(), r#"{"t":"midiThru","track":"t1"}"#);
         assert_eq!(ClientMsg::MidiThru { track: None }.to_text(), r#"{"t":"midiThru","track":null}"#);

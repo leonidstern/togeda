@@ -1,0 +1,15 @@
+# The o11 keyboard's DAW device (o11hq/o11: firmware/docs/clip-steps.md, bridge/docs/ableton-live.md).
+# Everything is on channel 15: keys are notes 36-51 and light back by the o11's palette,
+# knobs are relative CCs 21-36 (64 plus the steps), touches CCs 41-56.
+name = "o11"
+ports = ["o11", "o11 Port 1", "o11 Virtual"]
+channel = 15
+palette = "o11"
+
+[controls]
+keys = { notes = "36..51", light = true }
+knobs = { cc = "21..36", mode = "relative-64" }
+touch = { cc = "41..56" }
+held = { ctrl = 103, alt = 104, shift = 107, tab = 108 }
+page = { left = 105, right = 106 }
+steps = { cc = 102 }
