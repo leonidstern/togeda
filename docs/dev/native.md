@@ -472,6 +472,9 @@ clock), `settle:ms` (real time, for work off the window's thread), `update:ready
 `app::Shooter` (src/app/shots.rs) the same way. The editor runs with no Togeda app connected and draws GPUI's own menus,
 not the Mac's NSMenus.
 
+On a Mac from GitHub: the manual **Native shots on a Mac** run (native-shots.yml, inputs `ref` and `only`) draws the
+guide pictures on the Mac Studio with the Mac's own font and keeps them as its artifact for a day (Linux falls back to Inter).
+
 ### Checks without pixels
 
 Most checks don't need a picture (Leo 2026-12-02, after LoopUI's agent CLI). `state` prints what the window shows as
