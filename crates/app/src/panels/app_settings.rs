@@ -41,6 +41,8 @@ pub struct AppSettings {
     tab: Tab,
     status: AudioStatus,
     focus: FocusHandle,
+    /// A guide picture: `status` stands for the app (guide-shots, no app running).
+    picture: bool,
 }
 
 impl EventEmitter<AppSettingsEvent> for AppSettings {}
@@ -57,7 +59,12 @@ impl AppSettings {
             });
             if alive.is_err() { break; }
         }).detach();
-        AppSettings { live, system, tab: Tab::default(), status, focus: cx.focus_handle() }
+        AppSettings { live, system, tab: Tab::default(), status, focus: cx.focus_handle(), picture: false }
+    }
+    /// A tab as `status` shows it, for the guide's picture (guide-shots draws it with no app).
+    #[cfg(feature = "shots")]
+    pub fn picture(status: AudioStatus, tab: Tab, cx: &mut Context<Self>) -> Self {
+        AppSettings { live: Rc::new(|_| None), system: System::default(), tab, status, focus: cx.focus_handle(), picture: true }
     }
     pub fn focus_handle(&self) -> &FocusHandle { &self.focus }
 
@@ -132,7 +139,7 @@ impl Render for AppSettings {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let live = (self.live)(cx);
         let version = live.as_ref().map(|l| l.version());
-        let has_live = live.is_some();
+        let has_live = live.is_some() || self.picture;
         // The tabs: a row of buttons, the chosen one blue (on or selected, nothing else).
         let tabs = div().flex().gap(theme::sp(0.5)).children(Tab::ALL.iter().map(|&(t, code, label)| {
             Push::new(SharedString::from(format!("settings-{code}")), label).small().tone(if t == self.tab { Tone::Main } else { Tone::Plain })

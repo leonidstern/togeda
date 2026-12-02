@@ -153,6 +153,7 @@ public:
         keeping_ = true;
         keeper_ = std::thread([this] { keep(); });
         power_ = std::thread([this] { watchPower(); });
+        failed_ = false;
         return true;
     }
     void stop() override {
@@ -191,18 +192,18 @@ public:
         target_ = 1.0f;
         publishWorkgroup();
     }
-    void setDevice(const std::string& uid) override {
+    bool setDevice(const std::string& uid) override {
         Render render;
         {
             std::lock_guard<std::recursive_mutex> l(mutex_);
-            if (uid == pin_) return;
+            if (uid == pin_ && !failed_) return true;
             pin_ = uid;
-            if (!unit_ || !running_) return;
+            if (!running_ && !failed_) return true;  // not started: start() opens it
             render = render_;
             // Out quietly, then the unit opens again on the new device (another unit kind when it starts or stops
             // following the system's output).
             target_ = 0.0f;
-            for (int i = 0; i < 100 && gain_.load() > 0.0f; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            for (int i = 0; running_ && i < 100 && gain_.load() > 0.0f; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(1));
         }
         Events events;
         {
@@ -211,11 +212,14 @@ public:
         }
         stop();
         std::string error;
-        if (!start(render, error)) {  // the device refused: back to the system's output
+        bool ok = start(render, error);
+        if (!ok) {  // the device refused: back to the system's output
             pin_.clear();
-            start(render, error);
+            ok = start(render, error);
         }
+        failed_ = !ok;  // no output at all: the next pick starts it again
         setEvents(events);
+        return ok;
     }
     Info info() const override {
         std::lock_guard<std::recursive_mutex> l(mutex_);
@@ -583,6 +587,7 @@ private:
     std::atomic<long> overloads_{0};
     std::atomic<float> gain_{1.0f}, target_{1.0f};
     std::atomic<bool> running_{false};
+    bool failed_ = false;  // setDevice left no output running
     // recs 24
     std::mutex eventsMutex_;
     std::mutex tellMutex_;

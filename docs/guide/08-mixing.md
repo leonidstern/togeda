@@ -558,7 +558,8 @@ output: Core Audio on a Mac. There's nothing to set up.
 
 **Pick where Togeda plays.** **Output Device** starts on **System Output**:
 Togeda follows the output you pick in System Settings › Sound. Pick your
-interface or headphones there instead and Togeda keeps playing through them,
+interface or headphones under **Output Device** instead and Togeda keeps
+playing through them,
 whatever the Mac's other sounds use. The pick is kept for this Mac. When the
 device you picked isn't connected, Togeda plays through the system's output
 and the menu says so; plug it back in and Togeda moves back to it.
@@ -661,7 +662,8 @@ To record from your interface:
 
 1. Pick the interface under **Hardware Interface** on the Audio menu's
    **Input** tab, and
-   set your Mac's sound output to it too.
+   pick it under **Output Device** on the **Output** tab too (or leave that on
+   **System Output** and set your Mac's sound output to it).
 2. Set a track's **Input** to the pair your mic or gear is plugged into.
 3. Click its red dot (**Record Enable**), then **Record**.
 

@@ -397,7 +397,7 @@ impl Shell {
         window.focus(&self.timeline.read(cx).focus.clone(), cx);
         cx.notify();
     }
-    /// Togeda › Settings… (Cmd+,): the app's one "Togeda Settings" window (General, Plug-ins, MIDI, Places), brought to
+    /// Togeda › Settings… (Cmd+,): the app's one "Togeda Settings" window (General, Plug-ins, Places), brought to
     /// the front when it is already open (old app App.mm showSettings).
     fn open_app_settings(&mut self, _: &mut Window, cx: &mut Context<Self>) {
         use crate::panels::app_settings::{AppSettings, AppSettingsEvent, System};

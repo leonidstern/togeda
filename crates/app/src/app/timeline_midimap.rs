@@ -135,6 +135,8 @@ impl Timeline {
         if !on { self.midi_map_flush(cx); }
         self.midimap.map.set_on(on);
         self.midimap.filter_dirty = true;
+        // The app's filter follows at once: Session View shows no timeline frame to send it.
+        if let Some(l) = self.live() { l.midi.lock().unwrap().set_mapped(self.midimap.map.sources(), on); self.midimap.filter_dirty = false; }
         crate::midimap_link::set_on(on);
         crate::info::midi_map(cx, on);
         cx.notify();

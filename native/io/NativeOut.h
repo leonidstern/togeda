@@ -37,7 +37,8 @@ public:
     // Output Device (Leo 2026-12-02, recs 1 of the Audio menu audit): the device with this Core Audio UID, or ""
     // to follow the output picked in System Settings. Asked before start() or while it runs (the output fades out,
     // moves and fades back in). A picked device that is gone plays the system's output until it comes back.
-    virtual void setDevice(const std::string& uid) { (void)uid; }
+    // False when neither the device nor the system's output would start (a later pick tries again).
+    virtual bool setDevice(const std::string& uid) { (void)uid; return true; }
     struct Device {
         std::string uid, name;
     };

@@ -1679,7 +1679,8 @@ bool Bridge::handleNative(const SessionPtr& sp, const std::string& t, const json
         return send(s, {{"t", "nativeOut"}, {"out", nativeOutJson()}}), true;
     }
     if (t == "nativeDevice") {
-        nativeOut_->setDevice(str(msg, "uid", 256));
+        if (!nativeOut_->setDevice(str(msg, "uid", 256)))
+            return fail("output", "Neither that output nor the system's output would start.");
         nativeOutVersion_ = nativeOut_->infoVersion();
         latencyNative();
         return send(s, {{"t", "nativeOut"}, {"out", nativeOutJson()}}), true;

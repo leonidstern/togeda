@@ -195,6 +195,7 @@ pub fn guide_shots() -> Result<()> {
     let shots = shots();
     if list {
         for s in &shots { println!("{}.png  {}", s.name, s.what); }
+        println!("togeda-settings.png  Togeda Settings on its Plug-ins tab (its own window)");
         return Ok(());
     }
     // A home of its own: no person's settings, panels or recent projects in the pictures.
@@ -246,8 +247,33 @@ pub fn guide_shots() -> Result<()> {
         done += 1;
         println!("{}.png {}x{} {} ms", s.name, img.width(), img.height(), t0.elapsed().as_millis());
     }
+    if only.as_ref().is_none_or(|o| o.iter().any(|n| n == "togeda-settings")) {
+        settings_picture(&out)?;
+        done += 1;
+    }
     let _ = std::fs::remove_dir_all(&work);
     println!("{done} pictures in {}", out.display());
+    Ok(())
+}
+
+/// Togeda › Settings… on its Plug-ins tab: its own 460x400 window, drawn with no app from `mac_status`.
+fn settings_picture(out: &Path) -> Result<()> {
+    use crate::panels::app_settings::{AppSettings, Tab};
+    let t0 = Instant::now();
+    let mut status = mac_status();
+    status.settings = Some(editor_core::audio::PluginSettings { formats: vec!["AU".into(), "VST3".into(), "CLAP".into()], hidden: vec![], in_front: true });
+    let text = gpui_platform::current_platform(true).text_system();
+    let mut cx = gpui::HeadlessAppContext::with_platform(text, std::sync::Arc::new(crate::kit::icon::Assets), gpui_platform::current_headless_renderer);
+    let win = cx.open_window(gpui::size(gpui::px(460.), gpui::px(400.)), move |_, cx| { // ds-ok: the Settings window's size (shell.rs)
+        crate::kit::init(cx);
+        cx.new(|cx| AppSettings::picture(status, Tab::Plugins, cx))
+    })?;
+    cx.run_until_parked();
+    let any: gpui::AnyWindowHandle = win.into();
+    cx.update_window(any, |_, window, cx| { window.refresh(); window.draw(cx).clear(cx); })?;
+    let img = cx.capture_screenshot(any)?;
+    save_png(&img, &out.join("togeda-settings.png"))?;
+    println!("togeda-settings.png {}x{} {} ms", img.width(), img.height(), t0.elapsed().as_millis());
     Ok(())
 }
 
