@@ -45,6 +45,9 @@ pub enum DocEvent {
     AddPlugin { id: String, index: usize },
     /// Show in Track View (an insert's menu): the detail view shows the selected track's devices.
     TrackView,
+    /// The Clip View's Warp turned on for a clip with no tempo of its own (`auto` false), or its Auto-Warp (true):
+    /// the timeline reads the audio or its beats through the app (timeline_warp.rs).
+    Warp { clip: String, auto: bool },
 }
 
 /// A comment being written on one place (a menu's Add Comment… or Ask Agent…; the page's `collab.commentOn`): its

@@ -1,7 +1,10 @@
 //! Clip View's waveform with its warp markers (web ui/ClipEditor.tsx, Live's moves; docs/guide/07-warping.md).
-//! The pane shows the whole clip, left edge to right edge, and a warped clip's markers as small handles with a line
+//! The pane shows the whole clip, left edge to right edge, until zoomed: Cmd+scroll or Option+scroll zooms at the
+//! pointer, scroll moves along, a drag down or up on the bar numbers zooms (sideways moves along) and a double-click
+//! on them shows the whole clip again. Dragging across the waveform selects time on the clip (the arrangement's
+//! selection, so Delete, Split, Cut and Copy act on it). A warped clip's markers show as small handles with a line
 //! down: double-click the waveform adds one where it plays now, drag a marker to move where that source frame plays
-//! (the audio stretches around it), drag the waveform between markers to move the nearest one, Delete or a
+//! (the audio stretches around it), drag in the handles' strip between markers to move the nearest one, Delete or a
 //! double-click on a marker removes it; a new marker snaps to a detected hit (faint ticks) within 8 px; the right-click menu deletes one or clears them all. A drag snaps to the grid
 //! (Shift: free). Each gesture is one named Undo step through `Editor::set_warp_markers`. The
 //! geometry and the next marker lists are `editor_core::warp_view`; this file wires the mouse and paints.
@@ -12,7 +15,7 @@ use editor_core::gain_env as ge;
 use editor_core::warp_view::{self as wv, Geo};
 use gpui::{
     Bounds, Context, Entity, FocusHandle, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels,
-    TextAlign, WeakEntity, Window, canvas, div, fill, point, prelude::*, px, size,
+    ScrollDelta, ScrollEvent, TextAlign, WeakEntity, Window, canvas, div, fill, point, prelude::*, px, size,
 };
 use crate::clipprops as cp;
 use project::edit::is_warped;
@@ -67,6 +70,11 @@ pub struct WavePane {
     live: Option<crate::panels::audio::LiveOf>,
     hits: HashMap<String, Arc<Vec<f64>>>,
     asked: HashSet<String>,
+    /// Zoomed in: the part of which clip shows (None: the whole clip).
+    view: Option<(String, wv::View)>,
+    /// A drag on the bar numbers (zoom) from pane (x, y) on the view it began with, or across the waveform (time).
+    ruler: Option<(f32, f32, Geo)>,
+    sweep: Option<(f32, bool)>,
 }
 
 /// What a gesture needs of the clip, read once.
@@ -75,7 +83,7 @@ struct Ctx { clip: Arc<Clip>, rate: f64, bpm: f64, src: f64 }
 impl WavePane {
     pub fn new(doc: Entity<Doc>, cx: &mut Context<Self>) -> Self {
         cx.observe(&doc, |this, _, cx| { this.want_hits(cx); cx.notify(); }).detach();
-        WavePane { grab: None, draft_gp: None, draft_gain: None, gbase: None, draft_fades: None, pt: None, doc, clip: None, peaks: Arc::default(), focus: cx.focus_handle(), placed: Rc::default(), picked: None, drag: None, draft: None, base: None, over: false, live: None, hits: HashMap::new(), asked: HashSet::new() }
+        WavePane { grab: None, draft_gp: None, draft_gain: None, gbase: None, draft_fades: None, pt: None, doc, clip: None, peaks: Arc::default(), focus: cx.focus_handle(), placed: Rc::default(), picked: None, drag: None, draft: None, base: None, over: false, live: None, hits: HashMap::new(), asked: HashSet::new(), view: None, ruler: None, sweep: None }
     }
     pub fn set_live(&mut self, live: crate::panels::audio::LiveOf, cx: &mut Context<Self>) { self.live = Some(live); self.want_hits(cx); }
     /// Asks the app for the shown warped clip's hits once (never blocks; no hits yet draws and snaps as before).
@@ -129,8 +137,53 @@ impl WavePane {
         let wb = c.clip.wb.unwrap_or(c.bpm);
         let none: &[WarpMarker] = &[];
         let map = WarpMap::new(if is_warped(&c.clip) { &c.clip.wm } else { none }, wb, c.rate);
-        let g = Geo::of(&map, &c.clip.span, self.width());
+        let g = self.geo(c, &map);
         (map, g, RULER + 4.0, self.placed.get().3 - 4.0)
+    }
+    /// The zoom on show for this clip.
+    fn view_of(&self, c: &Ctx) -> Option<wv::View> { self.view.as_ref().filter(|v| v.0 == c.clip.id).map(|v| v.1) }
+    /// The pane's geometry: the whole clip, or the part zoomed in on.
+    fn geo(&self, c: &Ctx, map: &WarpMap) -> Geo { Geo::of(map, &c.clip.span, self.width()).within(self.view_of(c)) }
+    /// No closer than about 4 px a sample (web ClipEditor `view`).
+    fn least(&self, c: &Ctx) -> f64 { self.width() as f64 / 4.0 * c.clip.wb.unwrap_or(c.bpm) / (60.0 * c.rate) }
+    fn set_view(&mut self, c: &Ctx, v: Option<wv::View>, cx: &mut Context<Self>) {
+        self.view = v.map(|v| (c.clip.id.clone(), v));
+        cx.notify();
+    }
+    /// Cmd, Control or Option + scroll (or a pinch) zooms at the pointer; scroll moves a zoomed view along.
+    fn wheel(&mut self, ev: &ScrollEvent, _: &mut Window, cx: &mut Context<Self>) {
+        let Some(c) = self.ctx(cx) else { return };
+        let d = match ev.delta { ScrollDelta::Pixels(p) => p, ScrollDelta::Lines(l) => point(px(l.x * 40.0), px(l.y * 40.0)) };
+        let (dx, dy) = (f32::from(d.x), f32::from(d.y));
+        let (map, g, ..) = self.lay(&c);
+        let whole = Geo::of(&map, &c.clip.span, self.width());
+        let (x, _) = self.local(ev.position);
+        let v = if ev.modifiers.platform || ev.modifiers.control || ev.modifiers.alt {
+            let notches = (if dy != 0.0 { dy } else { dx }) as f64 / 40.0;
+            wv::zoom_at(&whole, &g, x, 1.28f64.powf(notches.clamp(-3.0, 3.0)), self.least(&c))
+        } else {
+            if self.view_of(&c).is_none() { return; }
+            let along = if ev.modifiers.shift || dx == 0.0 { dy } else { dx };
+            wv::scroll_by(&whole, &g, -along, self.least(&c))
+        };
+        self.set_view(&c, v, cx);
+        cx.stop_propagation();
+    }
+    /// A pane x as a project tick on the clip (the selection is the arrangement's), snapped to the grid unless `free`.
+    fn tick_at(&self, c: &Ctx, x: f32, free: bool, cx: &gpui::App) -> f64 {
+        let (map, g, ..) = self.lay(c);
+        let song = self.doc.read(cx).song.clone();
+        let sp = &c.clip.span;
+        let t = sp.s + project::edit::src_to_ticks(&song, &c.clip, g.frame_at(&map, x) - sp.o, sp.o);
+        let step = editor_core::edit::grid_step(g.ppb()) * project::PPQ;
+        let t = if free || step.is_nan() || step <= 0.0 { t } else { (t / step).round() * step };
+        t.clamp(sp.s, cp::end_tick(&song, &c.clip))
+    }
+    fn sweep_to(&mut self, c: &Ctx, x: f32, free: bool, cx: &mut Context<Self>) {
+        let Some((x0, _)) = self.sweep else { return };
+        let (a, b) = (self.tick_at(c, x0, free, cx), self.tick_at(c, x, free, cx));
+        let r = (a.min(b) < a.max(b)).then(|| crate::ranges::TimeRange { s: a.min(b), e: a.max(b), tracks: vec![c.clip.span.t.clone()] });
+        self.doc.update(cx, |d, cx| d.set_range(r, cx));
     }
     fn fades(&self, c: &Ctx) -> cp::Fades { cp::fades_of(&c.clip, c.src.is_finite().then_some(c.src)) }
     /// What the pointer at (x, y) would grab: fade handles, curve diamonds, gain points, then the gain line.
@@ -230,10 +283,18 @@ impl WavePane {
             return cx.notify();
         }
         self.pt = None;
-        if !is_warped(&c.clip) { return cx.notify(); }
+        // The bar numbers: a drag zooms, a double-click shows the whole clip.
+        if y < RULER {
+            if ev.click_count >= 2 { self.ruler = None; self.set_view(&c, None, cx); return; }
+            let (_, g, ..) = self.lay(&c);
+            self.ruler = Some((x, y, g));
+            return cx.notify();
+        }
+        let in_flags = y <= RULER + FLAG_H + 2.0;
+        if !is_warped(&c.clip) { self.sweep = Some((x, false)); return cx.notify(); }
         let wb = c.clip.wb.unwrap_or(c.bpm);
         let map = WarpMap::new(&c.clip.wm, wb, c.rate);
-        let g = Geo::of(&map, &c.clip.span, self.width());
+        let g = self.geo(&c, &map);
         let xs: Vec<f32> = c.clip.wm.iter().map(|m| g.x_of_beat(m.b)).collect();
         let id = c.clip.id.clone();
         if let Some(i) = wv::hit_marker(&xs, x) {
@@ -251,19 +312,37 @@ impl WavePane {
                 self.picked = Some(f.round());
                 self.write("Add Warp Marker", &id, next, c.src, cx);
             }
-        } else if let Some(i) = wv::nearest(&xs, x) {
-            // Between markers: the waveform moves the nearest one.
+        } else if let (true, Some(i)) = (in_flags, wv::nearest(&xs, x)) {
+            // Between markers in the handles' strip: the nearest one moves.
             self.picked = Some(c.clip.wm[i].f);
             self.drag = Some(Drag { i, beat: c.clip.wm[i].b, x0: x, moved: false });
             self.base = Some(c.clip.wm.clone());
         } else {
+            // Anywhere else: the drag selects time on the clip.
             self.picked = None;
+            self.sweep = Some((x, false));
         }
         cx.notify();
     }
 
     fn mouse_move(&mut self, ev: &MouseMoveEvent, _: &mut Window, cx: &mut Context<Self>) {
         if self.grab.is_some() { return self.grab_move(ev, cx); }
+        if let Some((x0, y0, from)) = self.ruler {
+            let Some(c) = self.ctx(cx) else { return };
+            let (x, y) = self.local(ev.position);
+            if (x - x0).abs() < 4.0 && (y - y0).abs() < 4.0 { return; }
+            let (map, ..) = self.lay(&c);
+            let whole = Geo::of(&map, &c.clip.span, self.width());
+            let v = wv::ruler_drag(&whole, &from, x0, y0, x, y, self.least(&c));
+            return self.set_view(&c, v, cx);
+        }
+        if let Some((x0, moved)) = self.sweep {
+            let Some(c) = self.ctx(cx) else { return };
+            let (x, _) = self.local(ev.position);
+            if !moved && (x - x0).abs() < 4.0 { return; }
+            self.sweep = Some((x0, true));
+            return self.sweep_to(&c, x, ev.modifiers.shift, cx);
+        }
         let Some(d) = self.drag else { return self.hover(ev, cx) };
         let Some(c) = self.ctx(cx) else { return };
         if self.base.as_ref() != Some(&c.clip.wm) { self.drag = None; self.draft = None; self.base = None; return cx.notify(); }
@@ -271,7 +350,7 @@ impl WavePane {
         if !d.moved && (x - d.x0).abs() < 2.0 { return; }
         let wb = c.clip.wb.unwrap_or(c.bpm);
         let map = WarpMap::new(&c.clip.wm, wb, c.rate);
-        let g = Geo::of(&map, &c.clip.span, self.width());
+        let g = self.geo(&c, &map);
         let want = d.beat + (x - d.x0) as f64 / g.ppb();
         let want = wv::snap_beat(want, editor_core::edit::grid_step(g.ppb()), ev.modifiers.shift);
         let b = wv::clamp_beat(&c.clip.wm, d.i, want, c.bpm, c.rate);
@@ -286,7 +365,7 @@ impl WavePane {
         let on_gain = self.ctx(cx).is_some_and(|c| self.grab_at(&c, px, py).is_some());
         let over = on_gain || self.ctx(cx).filter(|c| is_warped(&c.clip)).is_some_and(|c| {
             let map = WarpMap::new(&c.clip.wm, c.clip.wb.unwrap_or(c.bpm), c.rate);
-            let g = Geo::of(&map, &c.clip.span, self.width());
+            let g = self.geo(&c, &map);
             let xs: Vec<f32> = c.clip.wm.iter().map(|m| g.x_of_beat(m.b)).collect();
             wv::hit_marker(&xs, self.local(ev.position).0).is_some()
         });
@@ -356,12 +435,20 @@ impl WavePane {
                 },
             });
             items.push(MenuItem::new("Clear Warp Markers", run("Clear Warp Markers", vec![])).disabled(c.clip.wm.is_empty()));
+            let (me, clip) = (me.clone(), id.clone());
+            items.push(MenuItem::new("Auto-Warp", move |_: &mut Window, cx: &mut gpui::App| {
+                let clip = clip.clone();
+                me.update(cx, |p, cx| p.doc.update(cx, |_, cx| cx.emit(crate::panels::state::DocEvent::Warp { clip, auto: true }))).ok();
+            }));
         }
         menu::pop(items, ev.position, window, cx, |_, _| {});
     }
 
     fn mouse_up(&mut self, _: &MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) {
         if self.grab.is_some() { return self.grab_up(cx); }
+        if self.ruler.take().is_some() { return cx.notify(); }
+        // A click without a drag clears the selected time.
+        if let Some((_, moved)) = self.sweep.take() { if !moved { self.doc.update(cx, |d, cx| d.set_range(None, cx)); } return cx.notify(); }
         let (drag, draft, base) = (self.drag.take(), self.draft.take(), self.base.take());
         let (Some(d), Some(next), Some(c)) = (drag, draft, self.ctx(cx)) else { return cx.notify() };
         if base.as_ref() == Some(&c.clip.wm) && d.moved && next != c.clip.wm { let id = c.clip.id.clone(); self.write("Move Warp Marker", &id, next, c.src, cx); }
@@ -388,6 +475,7 @@ impl WavePane {
                 self.write("Delete Warp Marker", &id, wv::removed(&c.clip.wm, i), c.src, cx);
                 cx.stop_propagation();
             }
+            "escape" if self.sweep.is_some() => { self.sweep = None; self.doc.update(cx, |d, cx| d.set_range(None, cx)); cx.stop_propagation(); }
             "escape" if self.drag.is_some() => { (self.drag, self.draft, self.base) = (None, None, None); cx.notify(); cx.stop_propagation(); }
             _ => {}
         }
@@ -411,6 +499,9 @@ struct Frame {
     fades: cp::Fades,
     pt: Option<usize>,
     tempo: Option<project::tempo::TempoMap>,
+    /// The zoom on show (None: the whole clip), and the selected time on this clip in pane px.
+    view: Option<wv::View>,
+    range: Option<(f32, f32)>,
 }
 
 const RULER: f32 = 22.0; // the bar numbers' strip on top (the web's RULER)
@@ -426,14 +517,17 @@ fn paint(f: &Frame, b: Bounds<Pixels>, window: &mut Window, cx: &mut gpui::App) 
     // Unwarped, the clip plays at its own speed whatever markers it keeps for later.
     let none: &[WarpMarker] = &[];
     let committed = WarpMap::new(if f.warped { &f.clip.wm } else { none }, wb, f.rate);
-    let g = Geo::of(&committed, &f.clip.span, w);
+    let whole = Geo::of(&committed, &f.clip.span, w);
+    let g = whole.within(f.view);
     let map = WarpMap::new(if f.warped { &f.wm } else { none }, wb, f.rate);
     let col = theme::c(f.color);
     let ink = theme::c(theme::PAGE);
     // The ruler: bar numbers, then the clip in its color below (the web's look D), as the old Clip View drew it.
     quad(window, 0.0, 0.0, w, RULER, theme::c(theme::FILL_2));
     quad(window, 0.0, RULER - 1.0, w, 1.0, theme::c(theme::EDGE));
-    let marks = f.tempo.as_ref().map(|m| wv::bar_marks(m, f.clip.span.s, f.clip.end_tick, w, 40.0)).unwrap_or_default();
+    // The ticks on show: the clip's, or the zoomed part of it.
+    let tick = |b: f64| f.clip.span.s + (b - whole.b0) / whole.beats * (f.clip.end_tick - f.clip.span.s);
+    let marks = f.tempo.as_ref().map(|m| wv::bar_marks(m, tick(g.b0), tick(g.b0 + g.beats), w, 40.0)).unwrap_or_default();
     for (x, bar) in marks {
         quad(window, x.round(), 0.0, 1.0, RULER, theme::c(theme::FILL_3));
         toggle::text(window, cx, &bar.to_string(), ox + x.round() + 4.0, oy + 5.0, theme::T_XS, theme::c(theme::FG_2), TextAlign::Left, false);
@@ -519,8 +613,18 @@ fn paint(f: &Frame, b: Bounds<Pixels>, window: &mut Window, cx: &mut gpui::App) 
     let ly = (gy - 18.0).clamp(top + 2.0, bottom - 16.0);
     quad(window, 8.0, ly, 6.0 * label.chars().count() as f32 + 10.0, 15.0, gpui::Hsla { a: 0.85, ..theme::c(theme::PAGE) });
     toggle::text(window, cx, &label, ox + 13.0, oy + ly + 2.0, theme::T_XS, theme::c(theme::FG), TextAlign::Left, false);
-    // S and E flags on the ruler: where the clip starts and ends.
-    for (fx, t) in [(0.0, "S"), (w - 16.0, "E")] {
+    // The selected time on this clip: light blue with the lines through it, edged in the accent.
+    if let Some((a, b)) = f.range {
+        let (a, b) = (a.clamp(0.0, w), b.clamp(0.0, w));
+        if b > a {
+            quad(window, a, RULER, b - a, h - RULER, gpui::Hsla { a: 0.22, ..theme::c(theme::ACCENT) });
+            quad(window, a, RULER, 1.0, h - RULER, theme::c(theme::ACCENT));
+            quad(window, b - 1.0, RULER, 1.0, h - RULER, theme::c(theme::ACCENT));
+        }
+    }
+    // S and E flags on the ruler: where the clip starts and ends (off screen while zoomed past them).
+    for (fx, t) in [(g.x_of_beat(whole.b0), "S"), (g.x_of_beat(whole.b0 + whole.beats) - 16.0, "E")] {
+        if fx < -16.0 || fx > w { continue; }
         quad(window, fx, 4.0, 16.0, FLAG_ROW_H, col);
         toggle::text(window, cx, t, ox + fx + 8.0, oy + 7.0, theme::T_XS, ink, TextAlign::Center, true);
     }
@@ -537,6 +641,19 @@ fn paint(f: &Frame, b: Bounds<Pixels>, window: &mut Window, cx: &mut gpui::App) 
         let c = gpui::Hsla { a, ..theme::c(theme::WARNING) };
         quad(window, x, RULER + 12.0, 1.0, h - RULER - 12.0, c);
         quad(window, x, RULER, FLAG_W, FLAG_H, c);
+    }
+}
+
+impl WavePane {
+    /// The arrangement's selected time where it covers this clip's track, as pane px.
+    fn range_px(&self, c: &Ctx, cx: &gpui::App) -> Option<(f32, f32)> {
+        let d = self.doc.read(cx);
+        let r = d.range.as_ref().filter(|r| r.tracks.contains(&c.clip.span.t) && r.e > r.s)?;
+        let song = d.song.clone();
+        let (map, g, ..) = self.lay(c);
+        let sp = &c.clip.span;
+        let x = |t: f64| g.x_of_frame(&map, sp.o + project::edit::ticks_to_src(&song, &c.clip, t - sp.s, sp.o));
+        Some((x(r.s.max(sp.s)), x(r.e.min(c.clip.end_tick))))
     }
 }
 
@@ -561,7 +678,10 @@ impl Render for WavePane {
         };
         let gain_db = self.draft_gain.unwrap_or(c.clip.gain_db);
         let fades = self.draft_fades.clone().unwrap_or_else(|| self.fades(&c));
+        let view = self.view_of(&c);
+        let range = self.range_px(&c, cx);
         let frame = Frame {
+            view, range,
             color, gain_db, tempo, fades, pt: self.pt, gp: self.draft_gp.clone().unwrap_or_else(|| c.clip.gp.clone()),
             wm: self.draft.clone().unwrap_or_else(|| c.clip.wm.clone()),
             clip: c.clip, picked: self.picked, rate: c.rate, bpm: c.bpm, warped, peaks: self.peaks.clone(), hits,
@@ -573,6 +693,7 @@ impl Render for WavePane {
             .on_mouse_down(MouseButton::Left, cx.listener(Self::mouse_down))
             .on_mouse_down(MouseButton::Right, cx.listener(Self::context))
             .on_mouse_move(cx.listener(Self::mouse_move))
+            .on_scroll(cx.listener(Self::wheel))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::mouse_up))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::mouse_up))
             .when(self.drag.is_some() || self.grab.is_some() || self.over, |d| d.cursor_ew_resize())

@@ -83,6 +83,8 @@ mod timeline_tempo;
 mod timeline_pins;
 #[path = "timeline_import.rs"]
 mod timeline_import;
+#[path = "timeline_warp.rs"]
+mod timeline_warp;
 // Track actions on the headers: rename, protect, inactive, timebase, Record Enable.
 #[path = "timeline_header.rs"]
 mod timeline_header;
@@ -173,6 +175,8 @@ pub(super) struct Timeline {
     pub(super) naming: Option<timeline_sections::Naming>,
     /// A track's name being typed in place over its header.
     pub(super) head_naming: Option<timeline_header::HeadNaming>,
+    /// A Project Audio file dragged over a track: the drop mark's x, top and height (canvas px).
+    pub(super) file_drop: Option<(f32, f32, f32)>,
     /// The section pills as drawn last frame (marker id, pill), for the pointer.
     pub(super) pills: Rc<RefCell<Vec<(String, crate::sections::Pill)>>>,
     /// The overview: shown (per person), a press on it, its length held while dragging, its x and width as drawn.
@@ -1643,6 +1647,12 @@ impl Render for Timeline {
                     .on_drag_move::<crate::panels::devices::PluginDrag>(cx.listener(|this, ev: &gpui::DragMoveEvent<crate::panels::devices::PluginDrag>, _, cx| this.card_over(ev.event.position, ev.bounds.contains(&ev.event.position), cx)))
                     .on_drop(cx.listener(|this, d: &crate::panels::devices::FxDrag, window, cx| { let (at, alt) = (window.mouse_position(), window.modifiers().alt); this.card_dropped(d, at, alt, cx) }))
                     .on_drop(cx.listener(|this, d: &crate::panels::devices::PluginDrag, window, cx| { let at = window.mouse_position(); this.plugin_dropped(d, at, cx) }))
+                    // A Project Audio file from the browser: onto the track under the drop at its grid line.
+                    .on_drag_move::<crate::panels::browser::FileDrag>(cx.listener(|this, ev: &gpui::DragMoveEvent<crate::panels::browser::FileDrag>, _, cx| this.file_over(ev, cx)))
+                    .on_drop(cx.listener(|this, d: &crate::panels::browser::FileDrag, window, cx| {
+                        this.drop_project_file(d, window.mouse_position(), cx);
+                        window.focus(&this.focus, cx);
+                    }))
                     .on_drop(cx.listener(|this, paths: &gpui::ExternalPaths, window, cx| {
                         let at = window.mouse_position();
                         this.drop_on_arrangement(paths.paths().to_vec(), at, cx);
@@ -1938,6 +1948,7 @@ impl Render for Timeline {
             .children(self.people_menu(cx))
             .children(self.naming_element())
             .children(self.head_naming_element())
+            .children(self.file_drop_element())
     }
 }
 
