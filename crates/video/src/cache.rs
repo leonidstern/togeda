@@ -38,7 +38,6 @@ struct Shared<T> {
 
 pub struct FrameCache<T = Frame> {
     info: Info,
-    cap: usize,
     ahead: i64,
     shared: Arc<Shared<T>>,
     worker: Option<JoinHandle<()>>,
@@ -101,14 +100,11 @@ impl<T: Send + Sync + 'static> FrameCache<T> {
                 }
             })
             .expect("starts the picture decoder thread");
-        FrameCache { info, cap, ahead: ahead as i64, shared, worker: Some(worker) }
+        FrameCache { info, ahead: ahead as i64, shared, worker: Some(worker) }
     }
 
     pub fn info(&self) -> &Info {
         &self.info
-    }
-    pub fn capacity(&self) -> usize {
-        self.cap
     }
     pub fn ahead(&self) -> i64 {
         self.ahead
