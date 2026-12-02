@@ -55,8 +55,13 @@ pub fn comp_key(clip: &str, s: f64) -> String { format!("{clip}@{}", s.round() a
 pub struct Clip {
     pub id: String, pub name: String, pub start_beats: f64, pub len_beats: f64,
     pub hash: Option<String>,
-    /// (pitch, start, len) in beats from the clip's source start (MIDI clips only).
+    /// (pitch, start, len) in beats from the clip's start on the timeline, as it plays them: its trimmed start skipped,
+    /// its loop (`ml`) repeated, cut at its end (MIDI clips only; web main.tsx midiDraw).
     pub notes: Vec<(u8, f64, f64)>,
+    /// Each note's velocity (1-127), by the same index as `notes`.
+    pub vel: Vec<u8>,
+    /// Where the clip's loop starts over, in beats from the clip's start (a dotted line with notches).
+    pub repeats: Vec<f64>,
     /// Its own color (Clip Color), else the track's draws it.
     pub color: Option<u32>,
     /// Clip Mute: drawn faded, not heard.
@@ -137,7 +142,23 @@ impl Song {
         }
         for c in &self.clips {
             let Some(&ti) = index.get(&c.span.t) else { continue };
-            let notes = c.notes.iter().flatten().map(|n| (n.p as u8, n.t / PPQ, n.d / PPQ)).collect();
+            // web main.tsx midiDraw: the notes heard in the clip's span (source ticks [o, end)), on the timeline.
+            let (notes, vel, repeats) = match &c.notes {
+                Some(ns) => {
+                    let fpt = 60.0 / 120.0 / PPQ * self.rate;
+                    let (o, end) = (c.span.o / fpt, (c.span.o + c.span.n) / fpt);
+                    let played: Vec<_> = edit::notes_in(ns, c.ml, o, end).into_iter().filter(|n| !n.off).collect();
+                    let notes = played.iter().map(|n| (n.p.clamp(0, 127) as u8, (n.t.max(o) - o) / PPQ, ((n.t + n.d).min(end) - n.t.max(o)) / PPQ)).collect();
+                    let vel = played.iter().map(|n| n.v.clamp(1, 127) as u8).collect();
+                    let mut repeats = vec![];
+                    if let Some((ls, ll)) = c.ml.filter(|m| m.1 > 0.0) {
+                        let mut t = ls + (((o - ls) / ll).floor() + 1.0).max(1.0) * ll;
+                        while t < end && repeats.len() < 4096 { if t > o { repeats.push((t - o) / PPQ); } t += ll; }
+                    }
+                    (notes, vel, repeats)
+                }
+                None => (vec![], vec![], vec![]),
+            };
             // Audio clips always carry their fades (0 without), so the handles are there to drag one out.
             let fades = (!c.midi && c.notes.is_none() && self.tempo.is_some()).then(|| {
                 let a = match &c.fades { Some(serde_json::Value::Array(a)) => a.clone(), _ => vec![] };
@@ -149,7 +170,7 @@ impl Song {
             let gain = clip_gain_points(self, c);
             let clip = Clip {
                 id: c.id.clone(), name: c.name.clone(), start_beats: c.span.s / PPQ, len_beats: (c.end_tick - c.span.s) / PPQ,
-                hash: c.blob.clone(), notes,
+                hash: c.blob.clone(), notes, vel, repeats,
                 color: c.color.map(|i| PALETTE[i.rem_euclid(12) as usize]), mute: c.mute, lock: c.lock, fades, gain,
             };
             match &c.lane {
@@ -188,7 +209,7 @@ pub fn synthetic(tracks: usize, clips_per_track: usize) -> Project {
             id: format!("c{i}-{j}"), name: format!("Clip {}", i * clips_per_track + j),
             start_beats: j as f64 * 16.0 + (rnd() * 4.0).floor(), len_beats: if midi { 4.0 } else { 2.0 + (rnd() * 14.0).floor() },
             hash: (!midi).then(|| format!("{:064x}", (i * 31 + j) % 300)),
-            notes: if midi { (0..16).map(|k| (48 + (rnd() * 24.0) as u8, k as f64 * 0.5, 0.5)).collect() } else { vec![] },
+            notes: if midi { (0..16).map(|k| (48 + (rnd() * 24.0) as u8, k as f64 * 0.5, 0.5)).collect() } else { vec![] }, vel: vec![], repeats: vec![],
             color: None, mute: false, lock: false, fades: None, gain: vec![],
         }).collect();
         Track { id: format!("t{i}"), name: format!("Track {}", i + 1), color: PALETTE[i % 12], midi, clips, lanes: vec![], comp: vec![] }
@@ -267,6 +288,29 @@ mod tests {
         assert!(p.tracks[9].midi && !p.tracks[9].clips[0].notes.is_empty());
         assert!(p.tracks[0].clips[0].hash.is_some());
         assert!(p.tracks[0].clips.iter().all(|c| c.len_beats > 0.0));
+    }
+    #[test]
+    fn midi_clips_draw_what_they_play() {
+        // A MIDI clip trimmed at its start and looping: its notes start at its start, repeat each loop, end at its end.
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../fixtures/parity/midi.togeda");
+        let mut song = crate::file::open_song(&path).unwrap();
+        let i = song.clips.iter().position(|c| c.notes.as_ref().is_some_and(|n| !n.is_empty())).unwrap();
+        let fpt = 60.0 / 120.0 / PPQ * song.rate;
+        let c = std::sync::Arc::make_mut(&mut song.clips[i]);
+        let ns = c.notes.as_mut().unwrap();
+        ns.truncate(1);
+        ns[0].t = 0.0; ns[0].d = PPQ / 2.0; ns[0].v = 127; ns[0].off = false; ns[0].op = None;
+        c.ml = Some((0.0, PPQ)); // a one-beat loop
+        c.span.o = PPQ / 2.0 * fpt; // starts half a beat in
+        c.span.n = 4.0 * PPQ * fpt; // four beats long
+        let id = c.id.clone();
+        let p = song.timeline();
+        let clip = p.tracks.iter().flat_map(|t| &t.clips).find(|x| x.id == id).unwrap();
+        let starts: Vec<f64> = clip.notes.iter().map(|n| n.1).collect();
+        assert_eq!(starts, vec![0.5, 1.5, 2.5, 3.5], "the first pass's note is before the trimmed start");
+        assert!(clip.notes.iter().all(|n| (n.2 - 0.5).abs() < 1e-9));
+        assert_eq!(clip.vel, vec![127; 4]);
+        assert_eq!(clip.repeats, vec![0.5, 1.5, 2.5, 3.5]);
     }
     #[test]
     fn reads_peaks() {

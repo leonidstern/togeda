@@ -252,7 +252,7 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
                 let (e0, e1) = (ex(k.start_beats) + 1.0, ex(k.start_beats + k.len_beats));
                 if e1 - e0 < 0.5 { continue; }
                 let (x0, x1) = (e0.max(ax as f64 - 8.0) as f32, e1.min((ax + aw) as f64 + 8.0) as f32);
-                let c = project::Clip { id: k.key.clone(), name: k.name.clone(), start_beats: k.start_beats, len_beats: k.len_beats, hash: take.hash.clone(), notes: vec![], color: take.color, mute: take.mute, lock: false, fades: None, gain: vec![] };
+                let c = project::Clip { id: k.key.clone(), name: k.name.clone(), start_beats: k.start_beats, len_beats: k.len_beats, hash: take.hash.clone(), notes: vec![], vel: vec![], repeats: vec![], color: take.color, mute: take.mute, lock: false, fades: None, gain: vec![] };
                 paint_clip(data, &peaks, t.color, t.midi, &c, x0, y + 1.0, x1 - x0, th(i) - 2.0, ax, aw, v.ppb, left, false, window, cx);
             }
         }
@@ -873,22 +873,46 @@ fn paint_clip(
             if c.notes.is_empty() {
                 return;
             }
+            // canvas.ts: the clip's own pitch range fills the body, rows up to 8 px with a pixel between them, each note
+            // as strong as its velocity; a dotted line with a notch at the top and bottom where its loop starts over.
             let (lo, hi) = c.notes.iter().fold((127u8, 0u8), |(l, h), n| (l.min(n.0), h.max(n.0)));
             let rows = (hi - lo) as f32 + 1.0;
-            let rh = (bh - 4.0) / rows;
-            let rh = rh.min(8.0);
-            let top = mid - rh * rows * 0.5;
-            let bright = mix(color, theme::WHITE.rgb, if is_dark(color) { 0.45 } else { 0.15 }); // midiNote
-            for &(p, s, l) in &c.notes {
+            let (top, bottom) = (by + 3.0, by + bh - 3.0);
+            let rh = ((bottom - top) / rows).clamp(1.0, 8.0);
+            let first = top + (bottom - top - rows * rh) / 2.0;
+            let nh = if rows > 1.0 && rh >= 3.0 { rh - 1.0 } else { rh };
+            let x_at = |beat: f64| ax as f64 + (c.start_beats + beat - left) * ppb64;
+            if !dim {
+                let ink = theme::WHITE;
+                for &r in &c.repeats {
+                    let x = x_at(r).round() as f32 + 0.5;
+                    if x <= x0 + 1.0 || x >= x0 + cw - 1.0 || x < vx0 - 4.0 || x > vx1 + 4.0 { continue; }
+                    let mut y = by;
+                    while y < by + bh { window.paint_quad(fill(rect(x - 0.5, y, 1.0, 2.0f32.min(by + bh - y)), Hsla { a: 0.55, ..hex(ink) })); y += 4.0; }
+                    for (ny, dy) in [(by, 4.0f32), (by + bh, -4.0)] {
+                        let mut pb = gpui::PathBuilder::fill();
+                        pb.move_to(point(px(x - 3.5), px(ny)));
+                        pb.line_to(point(px(x + 3.5), px(ny)));
+                        pb.line_to(point(px(x), px(ny + dy)));
+                        pb.close();
+                        if let Ok(p) = pb.build() { window.paint_path(p, Hsla { a: 0.6, ..hex(ink) }); }
+                    }
+                }
+            }
+            let bright = if dim { Hsla { a: 0.4, ..hex(if is_dark(color) { theme::WHITE } else { theme::PAGE }) } } else { mix(color, theme::WHITE.rgb, if is_dark(color) { 0.45 } else { 0.15 }) }; // midiNote
+            for (k, &(p, s, l)) in c.notes.iter().enumerate() {
                 // Both ends in f64, kept near the screen before they become f32 (deep in, a note can be huge).
-                let n0 = ax as f64 + (c.start_beats + s - left) * ppb64;
-                let n1 = n0 + (l * ppb64).max(1.0);
-                if n1 < vx0 as f64 || n0 > vx1 as f64 {
+                let n0 = x_at(s);
+                let n1 = x_at(s + l);
+                if n1 < vx0 as f64 || n0 > vx1 as f64 || n1 <= n0 {
                     continue;
                 }
                 let (nx, nr) = (n0.max(vx0 as f64 - 8.0) as f32, n1.min(vx1 as f64 + 8.0) as f32);
-                let ny = top + (hi - p) as f32 * rh;
-                window.paint_quad(fill(rect(nx, ny, (nr - nx).max(1.0), rh.max(1.0) - 0.5), bright));
+                let ny = first + (hi - p) as f32 * rh;
+                // Soft notes faint, hard ones full, in steps of 5 % (canvas.ts bars).
+                let v = c.vel.get(k).copied().unwrap_or(100) as f32 / 127.0;
+                let strength = if dim { 1.0 } else { ((0.2 + 0.8 * v * v) * 20.0).round() / 20.0 };
+                window.paint_quad(fill(rect(nx, ny, (nr - nx - 1.0).max(1.0), nh), Hsla { a: bright.a * strength, ..bright }));
             }
             return;
         }
