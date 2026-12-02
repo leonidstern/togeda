@@ -315,9 +315,6 @@ jobs:
       - name: Quantize Audio's plan (lead track, sensitivity, strength, swing)
         run: node scripts/quantize-test.mjs
         working-directory: web
-      - name: Warp markers (map, edits, merges, DAWproject maps)
-        run: node scripts/warp-markers-test.mjs
-        working-directory: web
       - name: BWF time stamps (bext chunk read and written)
         run: node scripts/bwf-test.mjs
         working-directory: web

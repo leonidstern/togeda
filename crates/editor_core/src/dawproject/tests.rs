@@ -151,3 +151,14 @@ fn a_file_that_is_not_a_dawproject_is_refused() {
     std::fs::write(&f, b"nope").unwrap();
     assert!(import_new(&f, dir.path()).unwrap_err().to_string().contains("isn't a DAWproject"));
 }
+
+#[test]
+fn a_warp_map_becomes_markers_with_a_seg_bpm_and_a_segment_past_8x_is_refused() {
+    let beats = |t: f64| t * 2.0; // 120 BPM: seconds to beats
+    let (wb, wm, o, n) = live_warp(&[(0.0, 0.0), (2.0, 1.6)], &beats, 48000.0).unwrap();
+    assert_eq!((wb, o, n), (150.0, 0.0, 76800.0), "a straight stretch: Seg. BPM from the speed");
+    assert_eq!(wm.iter().map(|w| (w.f, w.b)).collect::<Vec<_>>(), vec![(0.0, 0.0), (76800.0, 4.0)]);
+    let (_, bent, o, n) = live_warp(&[(0.0, 1.0), (1.0, 2.0), (2.0, 2.5), (2.0, 2.6)], &beats, 48000.0).unwrap();
+    assert_eq!((bent.len(), o, n), (3, 48000.0, 72000.0), "a bent map keeps every point, a repeated time is skipped");
+    assert!(live_warp(&[(0.0, 0.0), (0.1, 1.0)], &beats, 48000.0).is_none(), "past 8x can't be played live");
+}
