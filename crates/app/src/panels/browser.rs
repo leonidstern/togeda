@@ -406,6 +406,9 @@ pub enum BrowserEvent {
     Say(String),
     /// Projects' New Project button.
     NewProject,
+    /// Project Audio's Load Demo Song (an empty project only, web Browser.tsx): the Demo Song's tracks, sections and
+    /// stems into this project, one Undo step.
+    LoadDemo,
     /// Rename Project…, Show in Finder (one project's .togeda).
     RenameProject(std::path::PathBuf),
     RevealProject(std::path::PathBuf),
@@ -843,12 +846,14 @@ impl BrowserPanel {
         let row = div().flex().gap(theme::sp(1.));
         match self.section {
             Section::Project => {
-                let unused = {
+                let (unused, no_clips, no_files) = {
                     let s = &self.doc.read(cx).song;
                     let used: BTreeSet<&str> = s.clips.iter().filter_map(|c| c.blob.as_deref()).collect();
-                    s.files.iter().filter(|f| !f.deleted && !used.contains(f.hash.as_str())).count()
+                    (s.files.iter().filter(|f| !f.deleted && !used.contains(f.hash.as_str())).count(), s.clips.is_empty(), s.files.iter().all(|f| f.deleted))
                 };
-                row.child(
+                // With files but no clips yet; an empty list has its own wide button.
+                row.when(no_clips && !no_files, |r| r.child(Push::new("demo-head", "Load Demo Song").small().on_click(cx.listener(|_, _, _, cx| cx.emit(BrowserEvent::LoadDemo)))))
+                .child(
                     Seg::new("unused", if self.unused_only { "unused" } else { "all" })
                         .small()
                         .item("all", "All")
@@ -939,6 +944,7 @@ impl Render for BrowserPanel {
         let view = cx.entity().downgrade();
         let empty = rows.is_empty();
         let empty_line = self.empty_line(cx);
+        let demo_here = self.section == Section::Project && self.coll.is_none() && self.doc.read(cx).song.clips.is_empty();
         let bar = self.preview_bar(&rows, cx);
         let menu = self.menu_layer(cx);
         // uniform_list draws every row at one height: with second lines, headers take that height too.
@@ -1047,6 +1053,7 @@ impl Render for BrowserPanel {
                     .text_size(px(theme::T_XS))
                     .text_color(theme::c(theme::FG_3))
                     .child(if searching { "Nothing found.".to_string() } else if self.coll.is_some() { "Nothing in this collection yet. Right-click a plug-in to add it.".to_string() } else { empty_line })
+                    .when(demo_here && !searching, |d| d.child(div().pt(theme::sp(2.)).child(Push::new("demo", "Load Demo Song").on_click(cx.listener(|_, _, _, cx| cx.emit(BrowserEvent::LoadDemo))))))
                     .into_any_element()
             } else {
                 uniform_list("browser-list", rows.len(), move |range, _, _| {
