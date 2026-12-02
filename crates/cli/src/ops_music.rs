@@ -480,10 +480,11 @@ fn tidy(o: &mut Open, a: &Args) -> Result<Out> {
         if !plan.kept.is_empty() { out.push(format!("kept: {}", plan.kept.iter().map(|i| name(o, i)).collect::<Vec<_>>().join(", "))); }
         return t(out.join("\n"));
     }
-    if let Some((k, _)) = &plan.kit { bail!("tidy: making {k} prints each one-shot through togeda-render, which the Rust CLI doesn't run yet; --no-kit makes the groups alone"); }
     let had: Vec<String> = o.ed.song().tracks.iter().map(|t| t.id.clone()).collect();
+    let mut out: Vec<String> = vec![];
+    if let Some((k, ids)) = &plan.kit { out.extend(crate::ops_kit::kit_from_tracks(o, ids, k, true)?.0); }
     let after = tidy_plan(&o.ed.song(), false);
-    let out = make_groups(o, &after.groups);
+    out.extend(make_groups(o, &after.groups));
     if out.is_empty() { o.read_only = true; return t(nothing); }
     o.ed.commit();
     let kept: Vec<String> = tidy_plan(&o.ed.song(), false).kept.into_iter().filter(|id| had.contains(id)).collect();

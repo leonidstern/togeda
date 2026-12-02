@@ -156,8 +156,8 @@ score plan's chords, cues and energy, the parts, the notes together); `--mix` he
 `vary` (generative/vary.ts with its seeded random numbers, the same notes for the same seed), `groove save|list|remove`
 (saved parts in `$TOGEDA_PATTERNS` or ~/.togeda/patterns/saved, the same bytes; the harness compares the folders),
 `pattern` (a drummer's take from groove-midi, e-gmd or lean, or a saved part, into a clip, onto the project's own drum
-tracks; credits in the Notes and Credits.txt), `tidy` (`--dry`, and the groups; making the kit prints each one-shot
-through togeda-render, so without `--no-kit` it is refused when there is a kit to make). A score file's keys are read
+tracks; credits in the Notes and Credits.txt), `tidy` (`--dry`, the groups, and the kit: each one-shot printed
+through the plug-in host and togeda-render, as `kit --tracks`). A score file's keys are read
 in JSON.parse's order (`json::JsKeys`), not serde_json's sorted one: parts, cues and bar overrides keep the file's order.
 
 `offer` (src/ops_offer.rs): `--list`, `--keep` and `--clear` for a clip and for a plug-in's list, and new audio options for a
@@ -179,8 +179,8 @@ parameter names, `param` in the plug-in's units (-16dB, 4:1, a word), `show` wit
 `~/.togeda/cache/fx-texts` cache, `presets`/`preset`. The live host can't run in the Linux container: those paths are
 ported and their pure parts unit-tested (frames, base64, unit parsing, preset names), the parity steps that need it run
 only with `TOGEDA_PARITY_HOST`. Not ported (refused with "isn't ported to the Rust CLI yet"): `fx map|tweak` (they measure every control through the
-host), a drum kit slot's settings (`togeda-audio:` sounds put in), `warm`, `process`, `kit`
-and `tidy` making a kit (they print through the host's block protocol and togeda-render).
+host), a drum kit slot's settings (`togeda-audio:` sounds put in), `warm`, `process`,
+(the kit prints go through the same host, tested against the stand-in).
 `offer` for a plug-in: `--now`, `--state <file>`, `--preset <name>` (through the host), `--patch <name>` (a Spectrasonics library file, on a copy of the project) and
 `--keep`; not kit pads.
 
@@ -194,8 +194,8 @@ search, `patch --like`. Parity: library steps run against made-up `.db` files un
 patch into a live plug-in run with `TOGEDA_PARITY_HOST`.
 
 only with `TOGEDA_PARITY_HOST`. Not ported (refused with "isn't ported to the Rust CLI yet"): `fx patch|fxrack|effect|omni|map|tweak`
-(Omnisphere's library files and parameter map), a drum kit slot's settings (`togeda-audio:` sounds put in), `kit`
-and `tidy` making a kit (they need the kit's AUSampler state with the sounds put in).
+(Omnisphere's library files and parameter map), a drum kit slot's settings (`togeda-audio:` sounds put in)
+(a kit's own state is written by `kit`, which is ported).
 `process` (src/process.rs: Render with Plug-in, the print cache keyed like Node's, a 32-bit float WAV with a bext chunk) and `warm` are ported;
 parity runs them against the stand-in host, with `parity/freeze-date.cjs` and `TOGEDA_PARITY_NOW` fixing the WAV's time stamp on both sides.
 `offer` for a plug-in: `--now`, `--state <file>`, `--preset <name>` (through the host) and `--keep`; not `--patch`, kit pads, Freesound.

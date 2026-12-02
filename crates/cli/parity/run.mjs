@@ -1433,6 +1433,41 @@ const script = [
       S("export", ["export", "{P}"]), S("export", ["export", "{P}", "--nope"]),
     ];
   })(),
+  // kit and tidy's kit (crates/cli/src/ops_kit.rs): slicing audio into an AUSampler kit (hits from the stand-in's `onsets`),
+  // and kits combined from MIDI tracks of one-shots (printed through the stand-in host and render).
+  ...(() => {
+    const app = { TOGEDA_APP_DATA: "{R}/appdata" };
+    const scan = (s) => {
+      mkdirSync(join(s.root, "appdata"), { recursive: true });
+      writeFileSync(join(s.root, "appdata", "vst3-cache.json"), JSON.stringify({ bundles: { a: { classes: [{ uid: "CCCC", name: "Dark Synth", vendor: "Acme", sub: "Instrument|Synth" }] } } }));
+      writeFileSync(join(s.root, "appdata", "settings.json"), JSON.stringify({ hiddenFormats: [] }));
+    };
+    const prep = (s) => {
+      scan(s);
+      const j = JSON.parse(run("node", ["json", s.dir]).out), all = [...j.tracks, ...j.returns];
+      s.vars.ORDER = JSON.stringify({ order: all.map((t, i) => [t, i]).filter(([t]) => /^(UI|Whoosh|Zip)/.test(t.name)).map(([, i]) => i), levels: all.map(() => 0) });
+    };
+    const R = { ...(process.env.TOGEDA_PARITY_RENDER ? {} : { TOGEDA_RENDER: RENDER }), ...app };
+    const rd = !process.env.TOGEDA_PARITY_RENDER;
+    const P = { ...R, TOGEDA_PLUGIN_HOST: HOST ?? join(HERE, "fake-host.sh"), FAKE_RENDER_ORDER: "{ORDER}", FAKE_RENDER_DUMP: "{R}/rdump" };
+    const K = (args, o = {}) => S("kit", ["kit", "{P}", ...args], { env: R, write: true, ...o });
+    const KP = (args, o = {}) => S("kit", ["kit", "{P}", ...args], { env: P, write: true, prep, rdump: rd, ...o });
+    const su = (...args) => S("setup", args, { setup: true, env: app, prep: scan });
+    const notes = JSON.stringify([{ pitch: "C3", at: 0, length: 0.5 }, { pitch: "C3", at: 1, length: 0.5 }, { pitch: "D3", at: 2.5, length: 0.5 }]);
+    const names = ["UI Tap", "UI Row", "Whoosh A", "Whoosh B", "Whoosh C", "Zip 1"];
+    return [
+      K(["#{kick1}"]), K(["kick", "--hits", "--no-check"]), K(["snare", "--hits", "--alike", "1", "--name", "Snare Hits"]),
+      K(["Sub Bass", "--every", "1/4", "--from", "1", "--to", "3"]), K(["pad", "--at", "4.3,4.4", "--no-check"]), K(["#{bass}", "--hits", "--json"]),
+      K([]), K(["#{keys}"]), K(["kick", "--alike", "2"]), K(["kick", "--hits", "--alike", "x"]), K(["nosuch"]), K(["gap", "--every", "nope"]),
+      ...names.flatMap((n) => [su("midi-track", "{P}", n), su("midi", "{P}", n, "--at", "2", "--bars", "2", "--notes", notes), su("fx", "{P}", n, "add", "Dark Synth")]),
+      KP(["--tracks", "UI Tap,UI Row", "--name", "UI Kit"]), KP(["UI Kit"]), KP(["ui kit", "--pad", "Tap=-3,Row=+2"]), KP(["UI Kit", "--mute", "Tap"]),
+      KP(["UI Kit", "--solo", "Row,Tap"]), KP(["UI Kit", "--unmute", "Tap", "--unsolo", "Row"]), KP(["UI Kit", "--mute", "Nope"]), KP(["UI Kit", "--pad", "x"]),
+      KP(["UI Kit", "--pad", "Tap=999"]), KP(["UI Kit", "--update"]), KP(["--tracks", "Zip 1"]), KP(["--tracks", "kick"]), KP(["--tracks", "nosuch"]), KP(["--tracks", "UI Tap"]),
+      KP(["Zip Kit", "--update"]), KP(["Keys", "--update"]),
+      S("tidy", ["tidy", "{P}", "--dry"], { env: P, prep, write: true }), S("tidy", ["tidy", "{P}"], { env: P, prep, write: true }),
+      S("tidy", ["tidy", "{P}", "--json"], { env: P, prep, write: true }),
+    ];
+  })(),
 ];
 
 // ---------- running ----------
@@ -1479,7 +1514,13 @@ function expand(args, s) { return args.map((x) => x.replace(/\{P\}/g, s.dir).rep
 const stopAt = argv.includes("--stop") ? Number(argv[argv.indexOf("--stop") + 1]) : null; // the last step to run (with --keep, to look at what it left)
 for (const [i, step] of script.entries()) {
   if (stopAt !== null && i > stopAt) break;
-  if (step.setup) { run("node", expand(step.args, A)); run("node", expand(step.args, B)); continue; } // setup: the Node CLI on both copies, not compared
+  if (step.setup) {
+    for (const s of [A, B]) {
+      if (step.prep) step.prep(s);
+      run("node", expand(step.args, s), Object.fromEntries(Object.entries(step.env ?? {}).map(([k, v]) => [k, expand([v], s)[0]])));
+    }
+    continue;
+  } // setup: the Node CLI on both copies, not compared
   if (upto && step.cmd === upto) uptoSeen = true; else if (upto && uptoSeen) break;
   if (only && step.cmd !== only) continue;
   const fails = [];
