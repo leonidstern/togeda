@@ -284,6 +284,40 @@ impl Timeline {
         }).detach();
     }
 
+    /// Load Demo Song (Project Audio, an empty project; old main.tsx loadDemo): the demo's stems are made, kept in
+    /// Audio Files and read by the app like dropped files, then its tracks, sections, clips and comped vocal takes go
+    /// in as one Undo step.
+    pub(in crate::app) fn load_demo(&mut self, cx: &mut Context<Self>) {
+        let Some(doc) = self.doc.clone() else { return };
+        let (folder, rate, bpm, empty) = { let d = doc.read(cx); (d.folder(), if d.song.rate > 0.0 { d.song.rate } else { 48000.0 }, if d.song.bpm > 0.0 { d.song.bpm } else { 120.0 }, d.song.clips.is_empty()) };
+        if !empty { return self.status("Load Demo Song works in an empty project: make a New Project first"); }
+        let (live, peaks, shared) = (self.live(), self.data.peaks.clone(), self.shared.clone());
+        self.status("Making the Demo Song...");
+        cx.spawn(async move |this, cx| {
+            let scratch = crate::panels::browser::scratch_dir();
+            let made = cx.background_executor().spawn({
+                let scratch = scratch.clone();
+                async move {
+                    editor_core::demo::write_stems(&scratch, bpm)?;
+                    Ok::<_, anyhow::Error>(editor_core::demo::stems().iter().map(|s| scratch.join(editor_core::demo::file_name(s))).collect::<Vec<_>>())
+                }
+            }).await;
+            let paths = match made { Ok(p) => p, Err(e) => { *shared.status.lock().unwrap() = format!("Couldn't make the Demo Song: {e}"); return; } };
+            let (sounds, fails) = ingest(&paths, &folder, rate, live, peaks).await;
+            let _ = std::fs::remove_dir_all(&scratch);
+            let _ = this.update(cx, |this, cx| {
+                if let Some(f) = fails.first() { return this.status(format!("Couldn't make the Demo Song: {f}")); }
+                let got: Vec<(String, f64)> = sounds.iter().map(|s| (s.hash.clone(), s.frames)).collect();
+                let by = doc.read(cx).user.clone();
+                match this.write("Load Demo Song", cx, |e| editor_core::demo::write(e, &got, &by)) {
+                    Some(true) => this.status("Loaded the Demo Song"),
+                    _ => this.status("Load Demo Song works in an empty project: make a New Project first"),
+                }
+                cx.notify();
+            });
+        }).detach();
+    }
+
     /// Files that came into the app by themselves (originals downloaded, a version's mix for Listen, online.rs): their
     /// peaks are drawn and the engine gets them with the next snapshot.
     pub(in crate::app) fn took_files(&mut self, got: Vec<(String, Option<project::Peaks>)>, cx: &mut Context<Self>) {

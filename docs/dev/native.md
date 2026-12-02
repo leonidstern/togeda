@@ -461,7 +461,7 @@ target/release/shots "<project>.togeda" --size 1440x900 --out shots \
 ```
 
 Steps run in order: `key:cmd-e` (GPUI keystrokes), `do:<Command>` (a name from `commands.rs`), `click:x,y`,
-`right:x,y`, `move:x,y` (points), `wait:ms` (the app's clock), `shot:name`; `--bench N` times N more shots. Tests use
+`right:x,y`, `move:x,y` (points), `wait:ms` (the app's clock), `update:ready` (the update bar shows), `shot:name`; `--bench N` times N more shots. Tests use
 `app::Shooter` (src/app/shots.rs) the same way. The editor runs with no Togeda app connected and draws GPUI's own menus,
 not the Mac's NSMenus.
 

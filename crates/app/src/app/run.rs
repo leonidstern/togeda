@@ -59,7 +59,7 @@ pub fn run() -> anyhow::Result<()> {
             let at = files.pop().unwrap();
             spec = at.to_string_lossy().into_owned();
             around = (files, after);
-        } else if let Some(p) = native::last_project().or_else(|| old_last.as_ref().map(|p| p.to_string_lossy().into_owned())) {
+        } else if let Some(p) = native::last_project().or_else(|| old_last.as_ref().map(|p| p.to_string_lossy().into_owned())).or_else(native::first_project) {
             spec = p; // state restoration: the project that was open last
         }
     }

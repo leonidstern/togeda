@@ -442,14 +442,8 @@ impl Store {
         let own: Vec<Mapping> = all.iter().filter(|m| !is_global(&m.target)).cloned().collect();
         if own.is_empty() { self.projects.remove(project); } else { self.projects.insert(project.to_string(), own); }
     }
-    /// `…/Togeda/midi-map.json` in the person's config folder.
-    pub fn path() -> Option<PathBuf> {
-        let base = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).filter(|p| p.is_absolute()).or_else(|| {
-            let home = PathBuf::from(std::env::var_os("HOME")?);
-            Some(if cfg!(target_os = "macos") { home.join("Library/Application Support") } else { home.join(".config") })
-        })?;
-        Some(base.join("Togeda").join("midi-map.json"))
-    }
+    /// `midi-map.json` in the app's data folder, beside editor-prefs.json (the old `…/Togeda/` copy moves there once).
+    pub fn path() -> Option<PathBuf> { Some(crate::prefs::own_file("midi-map.json")) }
     pub fn load() -> Store { Self::path().and_then(|p| std::fs::read_to_string(p).ok()).map(|t| Store::parse(&t)).unwrap_or_default() }
     pub fn save(&self) {
         let Some(p) = Self::path() else { return };

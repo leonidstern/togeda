@@ -33,6 +33,31 @@ pub fn set(key: &str, v: Value) {
     write(&m);
 }
 
+/// A prefs file of its own (roll.json, midi-map.json) in the same folder as editor-prefs.json and presets.json, so one
+/// folder holds all of this person's settings (a reset or a backup gets them all). Earlier builds kept these two in
+/// `…/Togeda/` of the config folder: the first ask moves the old file here, so nothing is lost.
+pub fn own_file(name: &str) -> PathBuf {
+    let new = crate::session::default_data_dir().join(name);
+    if !new.exists() && let Some(old) = legacy_dir().map(|d| d.join(name)).filter(|p| p.is_file()) { move_file(&old, &new); }
+    new
+}
+
+/// Where roll.json and midi-map.json used to be.
+fn legacy_dir() -> Option<PathBuf> {
+    let base = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).filter(|p| p.is_absolute()).or_else(|| {
+        let home = PathBuf::from(std::env::var_os("HOME")?);
+        Some(if cfg!(target_os = "macos") { home.join("Library/Application Support") } else { home.join(".config") })
+    })?;
+    Some(base.join("Togeda"))
+}
+
+/// Moves `old` to `new`; across disks a copy, and the old file stays only when the copy failed.
+fn move_file(old: &std::path::Path, new: &std::path::Path) {
+    if let Some(d) = new.parent() { let _ = std::fs::create_dir_all(d); }
+    if std::fs::rename(old, new).is_ok() { return; }
+    if std::fs::copy(old, new).is_ok() { let _ = std::fs::remove_file(old); }
+}
+
 /// Forgets one value.
 pub fn remove(key: &str) {
     let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
@@ -56,5 +81,19 @@ mod tests {
         for h in hs { h.join().unwrap(); }
         for i in 0..8 { assert_eq!(get(&format!("k{i}")), Some(Value::from(199)), "k{i}"); }
         assert!(!d.path().join("editor-prefs.json.tmp").exists());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn an_old_prefs_file_moves_into_the_one_folder() {
+        let old = std::path::PathBuf::from("/tmp").join(format!("togeda-oldprefs-{}", std::process::id()));
+        let (from, to) = (old.join("Togeda/x.json"), old.join("data/x.json"));
+        std::fs::create_dir_all(from.parent().unwrap()).unwrap();
+        std::fs::write(&from, "{}").unwrap();
+        super::move_file(&from, &to);
+        assert!(to.is_file() && !from.exists());
+        let _ = std::fs::remove_dir_all(&old);
     }
 }
