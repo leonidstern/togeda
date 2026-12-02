@@ -800,7 +800,7 @@ public:
         else if (id == "invert") invert_ = v >= 0.5f;
         else if (id == "clock") clock_ = v >= 0.5f;
         else if (id == "channel") channel_ = step(16);
-        else if (id == "delay") setDelay(int(std::lround(v * kMaxDelay)));
+        else if (id == "delay") setDelay(int(std::lround(v * kMaxDelay * hub_->rate() / 48000.0)));  // the value is a time: frames at 48 kHz
         else return;  // where it is and the MIDI port aren't set as parameters
         if (onParamChanged) onParamChanged(index);
     }
@@ -832,7 +832,7 @@ public:
             text = "Ch " + std::to_string(channel_ + 1);
         } else if (id == "delay") {
             const int dl = delay_;
-            v = float(dl) / kMaxDelay;
+            v = std::min(1.0f, float(dl * 48000.0 / hub_->rate() / kMaxDelay));
             // 0: not pinged or typed, so the round trip is estimated (Hardware.h, Timing).
             const int t = dl > 0 ? dl : hub_->trip();
             std::snprintf(buf, sizeof buf, "%d samples (%.1f ms)%s", t, t * 1000.0 / hub_->rate(), dl > 0 ? "" : ", estimated");
