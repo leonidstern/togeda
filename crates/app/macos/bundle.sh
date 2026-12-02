@@ -9,6 +9,9 @@
 #     Frameworks/Sparkle.framework     loaded at run time by the shell (macshell/swift/Updates.swift)
 #     Helpers/Togeda Helper.app        plug-in scans (native/helpers/Helper.cpp)
 #     Helpers/Togeda Plug-ins.app      plug-ins in their own process, with their windows (PluginHelper.mm)
+#     Helpers/cli/                     the `togeda` command for agents (crates/cli) and the tools it runs beside it:
+#                                      togeda-render, daw-bridge-headless, togeda-picture. The app points
+#                                      ~/.togeda/bin/togeda at it when it starts (editor_core::cli_shim).
 #     Resources/AppIcon.icns
 #
 # Usage: crates/app/macos/bundle.sh [--dev] [--universal] [--out DIR]
@@ -47,7 +50,7 @@ if [ $DEV = 1 ]; then ED_KEY=""; fi # no updates for a dev build: Sparkle stays 
 # The engine's CMake build stamps the version into the engine and the helpers (crates/engine/build.rs).
 export TOGEDA_BUILD=$BUILD
 
-# build_one <cargo target or ""> : sets EXE, ENGINE, HELPER, PLUGINS and SPARKLE for that build.
+# build_one <cargo target or ""> : sets EXE, ENGINE, HELPER, PLUGINS, SPARKLE and CLI_DIR (the command and its tools) for that build.
 build_one() {
   local triple=$1 rel=$TARGET/release
   if [ -n "$triple" ]; then
@@ -70,6 +73,18 @@ build_one() {
   PLUGINS=$(find "$cmake_build" -maxdepth 2 -name "Togeda Plug-ins.app" -type d | head -1)
   SPARKLE=$(find "$cmake_build/_deps" -maxdepth 2 -name Sparkle.framework -type d | head -1)
   [ -d "$HELPER" ] && [ -d "$PLUGINS" ] || { echo "helper apps not found in $cmake_build" >&2; exit 1; }
+  echo "== The togeda command and its tools"
+  cmake --build "$cmake_build" --target togeda-render daw-bridge-headless togeda-picture
+  if [ -n "$triple" ]; then cargo build --release -p togeda-cli --target "$triple"; else cargo build --release -p togeda-cli; fi
+  CLI_DIR=$rel/bundle-cli
+  rm -rf "$CLI_DIR" && mkdir -p "$CLI_DIR"
+  cp "$rel/togeda" "$CLI_DIR/"
+  local t f
+  for t in $CLI_TOOLS; do
+    f=$(find "$cmake_build" -maxdepth 2 -type f -name "$t" | head -1)
+    [ -n "$f" ] || { echo "$t not found in $cmake_build" >&2; exit 1; }
+    cp "$f" "$CLI_DIR/"
+  done
   # Only the bundle's own places: drop the build folder's rpath the engine crate adds for cargo runs. On a
   # copy, and before lipo: each architecture's build has its own folder there.
   cp "$EXE" "$EXE.bundle"
@@ -77,10 +92,11 @@ build_one() {
   install_name_tool -delete_rpath "$(dirname "$ENGINE")" "$EXE" 2>/dev/null || true
 }
 
+CLI_TOOLS="togeda-render daw-bridge-headless togeda-picture"
 if [ $UNIVERSAL = 1 ]; then
   rustup target add aarch64-apple-darwin x86_64-apple-darwin
   build_one x86_64-apple-darwin
-  X_EXE=$EXE X_ENGINE=$ENGINE X_HELPER=$HELPER X_PLUGINS=$PLUGINS
+  X_EXE=$EXE X_ENGINE=$ENGINE X_HELPER=$HELPER X_PLUGINS=$PLUGINS X_CLI_DIR=$CLI_DIR
   build_one aarch64-apple-darwin
 else
   build_one ""
@@ -92,7 +108,8 @@ APP="$OUT/$NAME.app"
 C="$APP/Contents"
 echo "== $APP"
 rm -rf "$APP"
-mkdir -p "$C/MacOS" "$C/Frameworks" "$C/Helpers" "$C/Resources"
+mkdir -p "$C/MacOS" "$C/Frameworks" "$C/Helpers/cli" "$C/Resources"
+cp "$CLI_DIR"/* "$C/Helpers/cli/"
 cp "$EXE" "$C/MacOS/Togeda"
 cp "$ENGINE" "$C/Frameworks/"
 ditto "$HELPER" "$C/Helpers/Togeda Helper.app"
@@ -116,8 +133,10 @@ if [ $UNIVERSAL = 1 ]; then
   join "$C/Frameworks/libtogeda_engine.dylib" "$X_ENGINE"
   join "$C/Helpers/Togeda Helper.app/Contents/MacOS/Togeda Helper" "$X_HELPER/Contents/MacOS/Togeda Helper"
   join "$C/Helpers/Togeda Plug-ins.app/Contents/MacOS/Togeda Plug-ins" "$X_PLUGINS/Contents/MacOS/Togeda Plug-ins"
+  for t in togeda $CLI_TOOLS; do join "$C/Helpers/cli/$t" "$X_CLI_DIR/$t"; chmod 755 "$C/Helpers/cli/$t"; done
   for f in "$C/MacOS/Togeda" "$C/Frameworks/libtogeda_engine.dylib" "$C/Helpers/Togeda Helper.app/Contents/MacOS/Togeda Helper" \
-      "$C/Helpers/Togeda Plug-ins.app/Contents/MacOS/Togeda Plug-ins"; do
+      "$C/Helpers/Togeda Plug-ins.app/Contents/MacOS/Togeda Plug-ins" "$C/Helpers/cli/togeda" "$C/Helpers/cli/togeda-render" \
+      "$C/Helpers/cli/daw-bridge-headless" "$C/Helpers/cli/togeda-picture"; do
     archs=" $(lipo -archs "$f") "
     case "$archs" in *" arm64 "*) ;; *) echo "$f has no arm64 ($archs)" >&2; exit 1 ;; esac
     case "$archs" in *" x86_64 "*) ;; *) echo "$f has no x86_64 ($archs)" >&2; exit 1 ;; esac
@@ -139,6 +158,9 @@ if [ -n "${SIGN_ID:-}" ]; then SIGN=(codesign --force --timestamp --options runt
 ENT="$ROOT/crates/app/macos/DawBridge.entitlements"
 if [ -d "$C/Frameworks/Sparkle.framework" ]; then "${SIGN[@]}" "$C/Frameworks/Sparkle.framework"; fi
 "${SIGN[@]}" "$C/Frameworks/libtogeda_engine.dylib"
+# The command's tools: the headless plug-in host loads plug-ins, so it takes the helpers' entitlements.
+for t in togeda togeda-render togeda-picture; do "${SIGN[@]}" "$C/Helpers/cli/$t"; done
+"${SIGN[@]}" --entitlements "$ENT" "$C/Helpers/cli/daw-bridge-headless"
 "${SIGN[@]}" --entitlements "$ENT" "$C/Helpers/Togeda Helper.app"
 "${SIGN[@]}" --entitlements "$ENT" "$C/Helpers/Togeda Plug-ins.app"
 "${SIGN[@]}" --entitlements "$ENT" "$APP"

@@ -1231,6 +1231,10 @@ follow, add one line here in the same PR.
   (`--auto --idle 30`, only for the same settings; `TOGEDA_AUTOSERVE=0`), serve warms a project's plug-ins when it
   first opens it (`togeda warm`), one Omnisphere host at a time through `hostQueue.ts` (the sound map's
   host-wanted files, `host.busy`), and `music --bars` (docs/dev/agents.md).
+- Where `togeda` comes from (Leo 2026-12-02, "Both" on the card, web removal step 4): the Togeda app carries the Rust
+  command and its tools (`Contents/Helpers/cli/`) and points `~/.togeda/bin/togeda` at them when it starts
+  (`editor_core::cli_shim`), and the npm package ships the Rust build for Linux and Macs without the app; the Node
+  CLI is deleted once both are out.
 - togeda on npm (Leo 2026-11-28, "2 a, 3 same as on labit"): the package
   `@leonidstern/togeda` (command `togeda`) holds only the built CLI and the Mac and Linux tools, in the public repo
   leonidstern/togeda-cli under labit's licence (PolyForm Small Business);
