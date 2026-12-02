@@ -320,7 +320,7 @@ pub fn items_of(section: Section, song: &Song, open_name: &str, lib: &Library, h
 }
 
 /// The collections' colors, as the Save sheet shows them.
-const COLLECTION_COLORS: [u32; 5] = [theme::DANGER.rgb, theme::TRACK[0], theme::WARNING.rgb, theme::LEVEL.rgb, theme::ACCENT.rgb];
+pub(crate) const COLLECTION_COLORS: [u32; 5] = [theme::DANGER.rgb, theme::TRACK[0], theme::WARNING.rgb, theme::LEVEL.rgb, theme::ACCENT.rgb];
 
 fn count(section: Section, song: &Song, lib: &Library) -> usize {
     match section {
