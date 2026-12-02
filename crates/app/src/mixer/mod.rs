@@ -284,7 +284,11 @@ impl Mix {
         }
         cx.notify();
     }
-    fn auto_ticks(&self, song: &Song) -> f64 { self.transport.pos / Self::frames_per_tick(song) }
+    /// Where Touch and Latch write: the transport's place through the song's tempo map (steps and ramps count), at
+    /// the song's first tempo only for a song without one.
+    fn auto_ticks(&self, song: &Song) -> f64 {
+        match &song.tempo { Some(m) => m.tick_at(self.transport.pos), None => self.transport.pos / Self::frames_per_tick(song) }
+    }
     /// The lane a fader or pan drag key ("id" or "pan:id") records into: (node, target); None for sends. Main's key is
     /// its own node's id in the lanes.
     fn auto_lane_of<'a>(song: &'a Song, key: &'a str) -> Option<(&'a str, &'static str)> {

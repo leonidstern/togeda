@@ -107,7 +107,7 @@ impl Timeline {
                     cx.background_executor().timer(std::time::Duration::from_millis(20)).await;
                     let on = this.update(cx, |t, cx| {
                         if t.picture_top.is_none() { return false; }
-                        if t.want_playing && let Some(l) = t.live() { t.view.playhead = l.beat_of_frame(l.transport().pos); t.feed_picture(cx); }
+                        if t.want_playing && let Some(l) = t.live() { t.view.playhead = l.beat_of_frame(l.heard_frame()); t.feed_picture(cx); }
                         true
                     });
                     if !matches!(on, Ok(true)) { break; }

@@ -365,6 +365,10 @@ pub enum ServerMsg {
         loud: Option<Loud>,
         #[serde(default)]
         drops: Option<Drops>,
+        /// While it plays: the frame heard as this was sent (the output's latency behind `pos`, which is where
+        /// rendering got to). None from an older app.
+        #[serde(default)]
+        heard: Option<f64>,
     },
     Error {
         #[serde(default)]
@@ -476,6 +480,10 @@ pub enum ServerMsg {
         ev: Vec<(String, Vec<u8>)>,
         #[serde(default)]
         age: Vec<f64>,
+        /// While Native plays: the timeline frame the output played when each came in (the engine's `heardAt`), so
+        /// a recording lands where it was heard. Null for one that came in stopped; empty from an older app.
+        #[serde(default)]
+        pos: Vec<Option<f64>>,
     },
     /// Settings › Plug-ins: the formats this computer hosts, those hidden from the picker, plug-in windows in front.
     Settings {
@@ -810,6 +818,9 @@ pub enum ClientMsg {
     /// A piece of the file an offer's token names, from `offset` -> `openFile {offset, size, data}`.
     OpenRead { req: i64, token: String, offset: f64 },
     NativeFocus { tracks: Vec<String> },
+    /// The song's tempo map at the engine's rate, for the plug-ins' beat, tempo and bar: `segs` [frame, quarter,
+    /// end quarter (null: none), bpm there, bpm at the end] (a ramp when they differ), `sigs` [quarter, num, den].
+    NativeTempo { segs: Vec<(f64, f64, Option<f64>, f64, f64)>, sigs: Vec<(f64, u32, u32)> },
     NativeMono { on: bool },
     /// Input monitoring: interface input pair `pair` plays into Main at track `track`'s fader; track -1 is off.
     NativeMonitor { track: i64, pair: i64 },
@@ -848,7 +859,11 @@ mod hw_tests {
     #[test]
     fn midi_messages_come_with_their_age() {
         let m = ServerMsg::parse(r#"{"t":"midi","ev":[["Keys",[144,60,100]],["Keys",[128,60,0]]],"age":[12.5,3.0]}"#).unwrap();
-        assert_eq!(m, ServerMsg::Midi { ev: vec![("Keys".into(), vec![144, 60, 100]), ("Keys".into(), vec![128, 60, 0])], age: vec![12.5, 3.0] });
+        assert_eq!(m, ServerMsg::Midi { ev: vec![("Keys".into(), vec![144, 60, 100]), ("Keys".into(), vec![128, 60, 0])], age: vec![12.5, 3.0], pos: vec![] });
+        let ServerMsg::Midi { pos, .. } = ServerMsg::parse(r#"{"t":"midi","ev":[],"age":[1,2],"pos":[4800.5,null]}"#).unwrap() else { panic!() };
+        assert_eq!(pos, vec![Some(4800.5), None]);
+        assert_eq!(ClientMsg::NativeTempo { segs: vec![(0.0, 0.0, None, 120.0, 120.0)], sigs: vec![(0.0, 6, 8)] }.to_text(),
+                   r#"{"t":"nativeTempo","segs":[[0.0,0.0,null,120.0,120.0]],"sigs":[[0.0,6,8]]}"#);
         // An older app sends no ages.
         let ServerMsg::Midi { age, .. } = ServerMsg::parse(r#"{"t":"midi","ev":[]}"#).unwrap() else { panic!() };
         assert!(age.is_empty());

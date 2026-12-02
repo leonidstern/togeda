@@ -296,6 +296,12 @@ pub fn host_tempo(map: &project::tempo::TempoMap, beat: f64) -> (f64, (u32, u32)
     (map.bpm_at(tick), map.sig_at(tick))
 }
 
+/// The tempo map to the app (`nativeTempo`): plug-ins get their beat, tempo and bar from it block by block.
+fn send_tempo(client: &Client, map: &project::tempo::TempoMap) {
+    let (segs, sigs) = map.engine_map();
+    let _ = client.send(&applink::msg::ClientMsg::NativeTempo { segs, sigs });
+}
+
 fn map_at(song: &Song, rate: u32) -> project::tempo::TempoMap {
     match &song.tempo { Some(m) => project::tempo::TempoMap::new(m.bpm0, &m.points, rate as f64, m.sig0, &m.sigs), None => project::tempo::TempoMap::new(song.bpm, &[], rate as f64, song.sig, &[]) }
 }
@@ -446,12 +452,18 @@ pub async fn connect_counting(op: &Opened, data_dir: &Path, buffer: u32, loading
                     if let Some(l) = loud { let mut g = lo2.lock().unwrap(); for (i, v) in l.iter().take(4).enumerate() { g[i] = v.unwrap_or(f64::NEG_INFINITY); } }
                 }
                 // A controller played: kept where it was heard (the playhead less how long ago the app got it).
-                ServerMsg::Midi { ev, age } => {
+                ServerMsg::Midi { ev, age, pos: heard } => {
                     let (now, t) = (crate::midi::now_ms(), cl2.transport());
                     let mut m = mi2.lock().unwrap();
                     for (i, (port, d)) in ev.into_iter().enumerate() {
                         let a = age.get(i).copied().unwrap_or(0.0).max(0.0);
-                        let pos = t.playing.then(|| (t.pos - a / 1000.0 * rate2).max(0.0));
+                        // The app says where each was heard; an older one only how long ago: then the heard place
+                        // now (the last state's, moved on by the clock) less that.
+                        let pos = if heard.is_empty() {
+                            t.playing.then(|| (t.heard_at(std::time::Instant::now(), rate2) - a / 1000.0 * rate2).max(0.0))
+                        } else {
+                            heard.get(i).copied().flatten().map(|f| f.max(0.0))
+                        };
                         m.add_from(&port, crate::midi::Played { at: now - a, pos, d });
                     }
                 }
@@ -493,6 +505,8 @@ pub async fn connect_counting(op: &Opened, data_dir: &Path, buffer: u32, loading
         });
     }
     client.song(&built.bytes, &built.sources, &BTreeMap::new(), &renders_of(&built))?;
+    let map = map_at(&op.song, rate);
+    send_tempo(&client, &map);
     let _ = client.send(&applink::msg::ClientMsg::HwStatus); // an older app without hardware just doesn't answer
     // The plug-ins found and the MIDI controllers, for the Audio menu and Settings.
     let _ = client.send(&applink::msg::ClientMsg::Plugins);
@@ -505,7 +519,7 @@ pub async fn connect_counting(op: &Opened, data_dir: &Path, buffer: u32, loading
     Ok(Live {
         client,
         rate,
-        map: Mutex::new(map_at(&op.song, rate)),
+        map: Mutex::new(map),
         looped: Mutex::new(Default::default()),
         peaks,
         imported,
@@ -840,7 +854,9 @@ impl Live {
         let states = self.states.lock().unwrap().clone();
         let mut chains = self.chains.lock().unwrap();
         self.send_plan(&mut chains, song, &states)?;
-        *self.map.lock().unwrap() = map_at(song, self.rate);
+        let map = map_at(song, self.rate);
+        if map.engine_map() != self.map.lock().unwrap().engine_map() { send_tempo(&self.client, &map); }
+        *self.map.lock().unwrap() = map;
         *self.last.lock().unwrap() = Some(input.clone());
         let n = send_linked(&self.client, &chains, input)?;
         let l = *self.looped.lock().unwrap();
@@ -895,6 +911,18 @@ impl Live {
     }
     pub fn transport(&self) -> Transport {
         self.client.transport()
+    }
+    /// The frame heard now while playing (the playhead): the app's heard frame moved on by the clock since its
+    /// last state, inside the loop; stopped, where play starts (web native.ts `position`, main.tsx `heardTick`).
+    pub fn heard_frame(&self) -> f64 {
+        let t = self.client.transport();
+        if !t.playing { return t.pos; }
+        let f = t.heard_at(std::time::Instant::now(), self.rate as f64);
+        let l = *self.looped.lock().unwrap();
+        if !l.heard() { return f; }
+        let (s, e) = (self.frame_of_beat(l.s) as f64, self.frame_of_beat(l.e) as f64);
+        let base = t.heard.unwrap_or(t.pos);
+        if e > s && base >= s && base < e && f >= e { s + (f - e) % (e - s) } else { f }
     }
     /// Starts playing at `beat`; plug-ins hear the project's tempo and signature there (engine.ts `tempoHere`).
     pub fn play_from(&self, beat: f64) -> Result<()> {

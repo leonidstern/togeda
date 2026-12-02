@@ -54,6 +54,8 @@ impl Windows {
         }
         vec![]
     }
+    /// Tracks with a plug-in window open (their tracks play with a short lead in Native: focus.rs).
+    pub fn open_tracks(&self) -> impl Iterator<Item = &str> { self.open.iter().map(|(t, _)| t.as_str()).filter(|t| !not_the_projects(t)) }
     /// Whether a slot surfs presets (what its window moves is a sound being tried, not the project's).
     pub fn is_surfing(&self, track: &str, key: &str) -> bool { self.surfing.contains(&(track.to_string(), key.to_string())) }
     /// A slot starts or ends surfing: its window's reads are left alone meanwhile (and those waiting are dropped).

@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use base64::Engine as _;
 use futures_util::{SinkExt, StreamExt};
@@ -40,7 +40,38 @@ pub struct Loaded { pub plugin: String, pub data: String, pub params: Vec<ParamI
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Transport {
     pub playing: bool,
+    /// Where rendering got to (ahead of what is heard).
     pub pos: f64,
+    /// The frame heard when `at` came (None: an older app, or a Play not answered yet).
+    pub heard: Option<f64>,
+    pub at: Option<Instant>,
+}
+
+impl Transport {
+    /// The frame heard at `now`: the last state's moved on by the clock (at most half a second: a state is due every
+    /// 50 ms), or `pos` when there's none. The caller folds it into the loop.
+    pub fn heard_at(&self, now: Instant, rate: f64) -> f64 {
+        match (self.playing, self.heard, self.at) {
+            (true, Some(h), Some(at)) => h + now.saturating_duration_since(at).as_secs_f64().min(0.5) * rate,
+            _ => self.pos,
+        }
+    }
+}
+
+/// A Play or Stop not answered yet (web native.ts `cmd`): states from before it are left out, so the playhead
+/// doesn't flicker back to the old place while the Play waits for its first pages.
+#[derive(Clone, Copy, Debug)]
+struct Cmd { playing: bool, from: f64, at: Instant }
+
+/// A state that says what `c` asked: playing just past its place (or inside the loop), or stopped.
+fn settles(c: &Cmd, playing: bool, pos: f64, lp: (bool, f64, f64), now: Instant) -> bool {
+    let age = now.saturating_duration_since(c.at);
+    if age > Duration::from_secs(4) { return true; } // the app never did it: what it says wins
+    if age < Duration::from_millis(30) || playing != c.playing { return false; }
+    if !playing { return true; }
+    const NEAR: f64 = 0.05 * 48000.0;
+    let (on, s, e) = lp;
+    (pos >= c.from - NEAR && pos < c.from + 3.0 * 48000.0) || (on && e > s && pos >= s && pos < e && c.from >= s - NEAR)
 }
 
 struct Inner {
@@ -49,6 +80,9 @@ struct Inner {
     pending: Mutex<HashMap<i64, oneshot::Sender<ServerMsg>>>,
     next_req: AtomicI64,
     transport: Mutex<Transport>,
+    cmd: Mutex<Option<Cmd>>,
+    /// The loop as last sent (on, start, end), for which states settle a Play.
+    looped: Mutex<(bool, f64, f64)>,
     link: AppLink,
     hello: Hello,
 }
@@ -127,6 +161,8 @@ impl Client {
             pending: Mutex::new(HashMap::new()),
             next_req: AtomicI64::new(1),
             transport: Mutex::new(Transport::default()),
+            cmd: Mutex::new(None),
+            looped: Mutex::new((false, 0.0, 0.0)),
             link: link.clone(),
             hello: hello.1,
         });
@@ -145,8 +181,14 @@ impl Client {
                 match m {
                     Ok(Message::Text(t)) => {
                         let Ok(msg) = ServerMsg::parse(t.as_str()) else { continue };
-                        if let ServerMsg::NativeState { playing, pos, .. } = &msg {
-                            *inner.transport.lock().unwrap() = Transport { playing: *playing, pos: *pos };
+                        if let ServerMsg::NativeState { playing, pos, heard, .. } = &msg {
+                            let now = Instant::now();
+                            let lp = *inner.looped.lock().unwrap();
+                            let mut cmd = inner.cmd.lock().unwrap();
+                            if cmd.is_some_and(|c| settles(&c, *playing, *pos, lp, now)) { *cmd = None; }
+                            if cmd.is_none() {
+                                *inner.transport.lock().unwrap() = Transport { playing: *playing, pos: *pos, heard: *heard, at: Some(now) };
+                            }
                         }
                         if let Some(req) = msg.req() {
                             if let Some(w) = inner.pending.lock().unwrap().remove(&req) {
@@ -412,10 +454,15 @@ impl Client {
 
     /// Play from a frame (48 kHz) at a tempo and signature (the plug-ins' host tempo).
     pub fn play(&self, from: i64, bpm: f64, num: u32, den: u32) -> Result<()> {
-        self.inner.transport.lock().unwrap().pos = from as f64;
+        *self.inner.cmd.lock().unwrap() = Some(Cmd { playing: true, from: from as f64, at: Instant::now() });
+        *self.inner.transport.lock().unwrap() = Transport { playing: true, pos: from as f64, heard: Some(from as f64), at: None };
         self.send(&ClientMsg::NativePlay { from, bpm, num, den })
     }
     pub fn stop(&self) -> Result<()> {
+        let mut t = self.inner.transport.lock().unwrap();
+        *self.inner.cmd.lock().unwrap() = Some(Cmd { playing: false, from: t.pos, at: Instant::now() });
+        t.playing = false;
+        drop(t);
         self.send(&ClientMsg::NativeStop)
     }
     /// Moves the playhead: while playing the app plays on from there; stopped, the next Play starts there (the
@@ -429,6 +476,7 @@ impl Client {
         }
     }
     pub fn set_loop(&self, on: bool, start: i64, end: i64) -> Result<()> {
+        *self.inner.looped.lock().unwrap() = (on, start as f64, end as f64);
         self.send(&ClientMsg::NativeLoop { on, start, end })
     }
     /// A fader (what 0), pan (1) or send (2 + r) of track `i` (-1 Main), linear.
@@ -522,4 +570,32 @@ pub struct RecTake {
     pub pcm: Vec<f32>,
     /// The Mac was too busy for some of it.
     pub lost: bool,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_play_settles_only_on_a_state_from_it() {
+        let t0 = Instant::now();
+        let c = Cmd { playing: true, from: 96000.0, at: t0 };
+        let later = t0 + Duration::from_millis(60);
+        let no_loop = (false, 0.0, 0.0);
+        assert!(!settles(&c, true, 96000.0, no_loop, t0), "too soon: the state may be from before the Play");
+        assert!(!settles(&c, false, 10.0, no_loop, later), "a stopped state from before it");
+        assert!(!settles(&c, true, 300000.0, no_loop, later), "playing elsewhere: from before a locate");
+        assert!(settles(&c, true, 97000.0, no_loop, later));
+        assert!(settles(&c, true, 50000.0, (true, 48000.0, 144000.0), later), "inside the loop after a wrap");
+        assert!(settles(&c, false, 0.0, no_loop, t0 + Duration::from_secs(5)), "the app never did it");
+    }
+
+    #[test]
+    fn the_heard_frame_moves_on_by_the_clock() {
+        let at = Instant::now();
+        let t = Transport { playing: true, pos: 50000.0, heard: Some(48000.0), at: Some(at) };
+        assert!((t.heard_at(at + Duration::from_millis(10), 48000.0) - 48480.0).abs() < 1e-6);
+        assert!((t.heard_at(at + Duration::from_secs(9), 48000.0) - 72000.0).abs() < 1e-6, "at most half a second on");
+        assert_eq!(Transport { playing: false, ..t }.heard_at(at, 48000.0), 50000.0);
+    }
 }

@@ -33,6 +33,23 @@ impl Timeline {
         }
     }
 
+    /// Native's short lead (live edits, editor_core focus.rs): the selected track, the one the controllers play and
+    /// those with a plug-in window open, with every track their sound goes through. Asked of every frame, sent only
+    /// when it changes (bridge `nativeFocus`).
+    pub(super) fn native_focus(&mut self, cx: &Context<Self>) {
+        let Some(l) = self.live() else { return };
+        let Some(doc) = self.doc.clone() else { return };
+        let target = self.midi_target(cx);
+        let open: Vec<String> = l.windows.lock().unwrap().open_tracks().map(str::to_string).collect();
+        let d = doc.read(cx);
+        let touched = d.selected_track.iter().chain(target.iter()).chain(open.iter()).map(String::as_str);
+        let tracks = editor_core::focus::downstream(&d.song, touched);
+        if tracks != self.native_focus {
+            let _ = l.client.send(&applink::msg::ClientMsg::NativeFocus { tracks: tracks.clone() });
+            self.native_focus = tracks;
+        }
+    }
+
     /// Record on a MIDI track: starts a take (and the song), or stops the one recording. False when this is not
     /// a MIDI take (the audio recording goes on as before).
     pub(super) fn midi_record(&mut self, cx: &mut Context<Self>) -> bool {
@@ -60,7 +77,7 @@ impl Timeline {
     pub(super) fn stop_midi_record(&mut self, cx: &mut Context<Self>) {
         let Some(r) = self.midi_rec.take() else { return };
         let Some(l) = self.live() else { return };
-        let end = l.beat_of_frame(l.transport().pos) * PPQ;
+        let end = l.beat_of_frame(l.heard_frame()) * PPQ;
         if self.want_playing { self.toggle_play(); }
         let (played, dropped) = { let mut m = l.midi.lock().unwrap(); let p = m.end_take(); (p, m.take_dropped()) };
         let evs: Vec<(f64, Vec<u8>)> = played.into_iter().filter_map(|p| Some((l.beat_of_frame(p.pos?) * PPQ, p.d))).collect();
