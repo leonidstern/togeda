@@ -581,6 +581,7 @@ async fn put_online_sends_the_settings_its_inserts_use() {
     let puts = calls(&srv, "PUT", &format!("/v1/projects/{P}/fx-states/"));
     assert_eq!(puts.iter().map(|(p, _)| p.rsplit('/').next().unwrap().to_string()).collect::<Vec<_>>(), vec![h.clone()]);
     assert_eq!(srv.fx.lock().unwrap().get(&(P.to_string(), h)).map(Vec::as_slice), Some(&b"omni state"[..]));
+}
 
 #[test]
 fn kv_peers_reads_the_old_windows_peer_lists() {
