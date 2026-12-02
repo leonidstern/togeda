@@ -681,9 +681,17 @@ mod tests {
         run(&["tempo", p, "9=90", "17=~140", "--sig", "3=7/8"]);
         run(&["group", p, "Drums", "Bus"]);
         run(&["mix", p, "Audio 1", "--volume", "-3", "--pan", "0.25"]);
-        let made: Value = serde_json::from_str(&run(&["export", p, "--dawproject"])).unwrap();
-        let file = made["file"].as_str().unwrap();
-        assert_eq!((made["audioFiles"].as_f64(), made["automationLanes"].as_f64()), (Some(1.0), Some(1.0)));
+        // export --dawproject, with the audio read here (CI has no togeda-render to decode it).
+        let o = crate::project::open(p).unwrap();
+        let pcm: super::Pcm = super::audio_files(&o).into_iter().map(|(h, f)| {
+            let b = std::fs::read(f).unwrap();
+            (h, vec![b[44..].chunks_exact(2).map(|x| i16::from_le_bytes([x[0], x[1]]) as f32 / 32768.0).collect()])
+        }).collect();
+        let made = super::write_dawproject(&o, "Song", &pcm).unwrap();
+        assert_eq!((made.files, made.lanes), (1, 1));
+        let file = dir.join("Song.dawproject");
+        std::fs::write(&file, &made.zip).unwrap();
+        let file = file.to_str().unwrap();
 
         let back = editor_core::dawproject::import_new(std::path::Path::new(file), &dir.join("Back")).unwrap();
         let q = back.file.parent().unwrap().to_str().unwrap().to_string();
