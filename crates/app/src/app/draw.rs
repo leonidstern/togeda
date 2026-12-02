@@ -186,7 +186,8 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
         for i in first..last {
             if rows.hidden(i) { continue; } // inside a closed group
             let y = top(i);
-            window.paint_quad(fill(rect(ax, y + th(i) - 1.0, aw, 1.0), hex(theme::EDGE)));
+            // The line between tracks: a device pixel, half strength (Leo 2026-12-02, "black one is too harsh").
+            window.paint_quad(fill(rect(ax, y + th(i) - hair, aw, hair), theme::ca(theme::EDGE, 0.5)));
             for k in 0..rows.lanes_of(i) {
                 let ly = ay + rows.lane_top(i, k) - v.y_px;
                 window.paint_quad(fill(rect(ax, ly + rows.lane_h() - 1.0, aw, 1.0), hex(theme::EDGE)));
@@ -350,6 +351,33 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
             // Over a selected clip (light blue) the line is dark, as the grid lines there are (web placeMark `lit`).
             let lit = tracks[i].clips.iter().any(|c| ov.sel.contains(&c.id) && b >= c.start_beats && b < c.start_beats + c.len_beats);
             window.paint_quad(fill(rect(x_of(b), y, 1.0, th(i) - 1.0), Hsla { a: ov.insert_alpha, ..if lit { hex(theme::PAGE) } else { hex(theme::INSERT) } }));
+        }
+        // The grid again, faint over the clips (Leo 2026-12-02, "dont see there zoomed grid lines", picked: faint over
+        // clips as Live and Logic): bars a little stronger than beats, each line cut to the clip it crosses.
+        {
+            let bar_px = ppb * BEATS_PER_BAR as f32;
+            let every = if bar_px >= 8.0 { 1.0 } else { (8.0 / bar_px).ceil() as f64 };
+            let step = BEATS_PER_BAR * every;
+            for i in first..last {
+                if rows.hidden(i) { continue; }
+                let y = top(i);
+                for c in &tracks[i].clips {
+                    let (s0, e0) = (c.start_beats.max(left), (c.start_beats + c.len_beats).min(right));
+                    if s0 >= e0 { continue; }
+                    let mut b = (s0 / step).ceil() * step;
+                    while b < e0 {
+                        if b > c.start_beats + 1e-9 { window.paint_quad(fill(rect(x_of(b), y + 1.0, hair, th(i) - 2.0), theme::ca(theme::EDGE, 0.18))); }
+                        b += step;
+                    }
+                    if ppb >= 18.0 {
+                        let mut b = s0.ceil();
+                        while b < e0 {
+                            if (b % BEATS_PER_BAR).abs() > 1e-9 && b > c.start_beats + 1e-9 { window.paint_quad(fill(rect(x_of(b), y + 1.0, hair, th(i) - 2.0), theme::ca(theme::EDGE, 0.08))); }
+                            b += 1.0;
+                        }
+                    }
+                }
+            }
         }
         // Selection outlines and the drag's ghosts
         let accent = hex(theme::ACCENT);

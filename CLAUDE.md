@@ -245,7 +245,8 @@ follow, add one line here in the same PR.
   tinting the whole header (2026-10-28).
 - Zoom speed 1.28x per wheel notch, 1.5x for keys: don't slow it. Zoom stays on the project (Leo 2026-12-02, Z2 + Z3
   on the lab): out no further than the whole project, the view never past half a screen before its end, and a pointer
-  past the clips zooms round the project's end (nav::limit, anchor_on_project).
+  past the clips zooms round the project's end (nav::limit, anchor_on_project). The grid shows faintly over clips too
+  (Live, Logic) and the line between tracks is a half-strength device pixel (Leo 2026-12-02).
 - Main's row (and its automation lanes) stays at the bottom of Arrangement
   View when the tracks don't all fit; with few tracks it sits under the last
   one (Leo 2026-10-28).
@@ -415,7 +416,7 @@ follow, add one line here in the same PR.
   (ui/StepSeq.tsx; Notes › View switches to the roll, per person): a hit is
   a note starting inside the step, a step long; the clip's loop or whole
   clip, 64 steps a page; 1/8, 1/16, 1/32.
-  Native piano roll look (Leo 2026-12-02, P2 and L10 on the component lab): notes colored by velocity cool to warm,
+  Native piano roll look (Leo 2026-12-02, P2 and L10 on the component lab; notes N-b): notes in the track's color with square corners,
   soft rounded keys, the velocity lane a filled curve with dots; the clip's fields on one line above the roll (Live 12),
   Notes and Tools as buttons that open the old panel beside it.
   Piano roll layout (Leo 2026-11-29, "do recs" 71-76 on the Live/Bitwig page): rows 6-24 px (Option+scroll

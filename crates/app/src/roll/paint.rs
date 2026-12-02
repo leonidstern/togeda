@@ -1,6 +1,6 @@
 //! Paints the roll from a `Frame` (one canvas, like the timeline and Session View): ruler with bar numbers, the keys
 //! as soft rounded keys, rows (a faint line each and, with a scale, notes outside it darker), grid lines, notes
-//! colored by velocity cool to warm with their pitch names (fainter with a chance under 100 %, selected ones framed in
+//! in the track's color with square corners (N-b) and their pitch names (fainter with a chance under 100 %, selected ones framed in
 //! white), the lane as a filled curve with a dot per note (P2 on the component lab, Leo 2026-12-02). Colors and sizes come
 //! from the kit's tokens; the pixel positions come from `layout::Geom`, the same numbers a click is tested against.
 use super::layout::*;
@@ -229,11 +229,11 @@ fn note(f: &Frame, n: &Note, ghost: bool, window: &mut Window, cx: &mut App, ox:
         toggle::boxed(window, bounds, theme::ca(theme::WHITE, 0.0), Some(theme::c(theme::WHITE)));
         return;
     }
-    // P2 (Leo 2026-12-02): colored by velocity, cool (soft) to warm (loud), fainter with a chance under 100 %, grey
+    // N-b (Leo 2026-12-02 on the lab): the track's color with square corners, fainter with a chance under 100 %, grey
     // while deactivated; a selected note keeps its color and gets a white frame.
-    let base = if n.off { theme::c(theme::FILL_4_SOLID) } else { heat(n.v as f32 / 127.0) };
+    let base = if n.off { theme::c(theme::FILL_4_SOLID) } else { theme::c(f.color) };
     let a = if n.off { 0.6 } else { n.c.map_or(1.0, |c| 0.45 + 0.55 * c as f32) };
-    window.paint_quad(fill(bounds, Hsla { a, ..base }).corner_radii(px(theme::R2)));
+    window.paint_quad(fill(bounds, Hsla { a, ..base }));
     if on { toggle::boxed(window, bounds, theme::ca(theme::WHITE, 0.0), Some(theme::c(theme::WHITE))); }
     // Locked for agents: a 1 px frame, so it reads as held.
     if n.lk { toggle::boxed(window, rb(ox, oy, x0 + 1.0, y + 1.5, (x1 - x0 - 2.0).max(1.0), g.row - 3.0), theme::ca(theme::WHITE, 0.0), Some(theme::c(if on { theme::WHITE } else { theme::FG }))); }
