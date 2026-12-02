@@ -59,6 +59,18 @@ impl Timeline {
         }
     }
 
+    /// Before the project lets go of the engine (a tab sent behind or closed, Quit, a new Engine Rate): a controller
+    /// move still settling is written, and every open plug-in window and changed slot is read once more (waiting at
+    /// most 1.5 s for the app's answers) and written, so nothing set there since the last poll is lost. The caller
+    /// saves.
+    pub(in crate::app) fn keep_before_unlink(&mut self, cx: &mut Context<Self>) {
+        self.keep_view_now(cx);
+        self.midi_settle_now(cx);
+        let Some(live) = self.live() else { return };
+        live.last_reads(Duration::from_millis(1500));
+        self.take_window_reads(cx);
+    }
+
     fn take_window_reads(&mut self, cx: &mut Context<Self>) {
         let (Some(live), Some(doc)) = (self.live(), self.doc.clone()) else { return };
         let reads = live.windows.lock().unwrap().drain();

@@ -46,7 +46,8 @@ public:
     static constexpr int kFade = 256;    // fallback to stream, at a stream's first frame
     static constexpr int kBlock = 256;   // frames per worker step
 
-    WarpStreams();
+    // rate: the engine's (the stretcher's block and interval follow it, as renderClip's).
+    explicit WarpStreams(int rate = 48000);
     ~WarpStreams();
     WarpStreams(const WarpStreams&) = delete;
     WarpStreams& operator=(const WarpStreams&) = delete;
@@ -83,6 +84,7 @@ private:
     std::vector<StreamPlan*> retired_;  // main thread
     std::atomic<int64_t> position_{0};
     std::atomic<int> playing_{0};
+    const float rate_;
 
     int step(Slot& s);
 };

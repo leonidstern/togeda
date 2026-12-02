@@ -1,0 +1,21 @@
+# DE-04: mark a long episode with sections and move by them; a new section is named as it is made.
+open: Demo Song
+do:GoToStart
+do:NextSection
+expect:playhead=16.00
+do:NextSection
+expect:playhead=48.00
+do:GoToEnd
+do:PreviousSection
+expect:playhead=112.00
+do:GoToStart
+do:ForwardOneBar
+do:ForwardOneBar
+do:AddSection  # its name field opens: type the name
+type:Bridge
+key:enter
+expect:sections~Bridge@8.00
+expect:last_step=Rename Section
+do:Undo
+do:Undo
+expect:sections=Intro@0.00, Verse@16.00, Chorus@48.00, Verse 2@80.00, Outro@112.00

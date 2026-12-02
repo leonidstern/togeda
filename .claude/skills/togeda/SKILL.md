@@ -223,6 +223,20 @@ well under a second for a few chains. `--dry` leaves them out.
 - With Omnisphere (or another Spectrasonics plug-in), only one plug-in host runs
   on this computer at a time: a bounce may say "waiting for the plug-in host". Let it wait.
 
+## Omnisphere
+
+- **Always the AU.** `fx <p> <track> add Omnisphere` adds the AU (patch, fxrack, effect and omni change an
+  AU's saved settings; on a VST3 they fail). Never add it as "Omnisphere VST3".
+- **Read the map, don't audition.** Its patches are already measured on this Mac (~/.togeda/libraries):
+  pick with `library sounds Omnisphere <words>` (the sound map: low end, brightness, attack, length in
+  numbers), `fx … patch 1 --map "<words>"`, `--like <profile>` or `library find` filters, and read the
+  numbers before you load one. Don't render patches or settings to compare them; render once, the mix,
+  when the parts are written.
+- **Its own controls.** Shape the sound inside Omnisphere: `fx … omni 1 show`, `omni 1 set "Layer A >
+  Filter Cutoff" 0.4`, its effects (`fx … effect`, `fxrack`, `library fx-vibes`) and, for a move over time,
+  `fx … omni 1 link` then `auto` on the linked lane. Don't add another plug-in to do what Omnisphere does.
+- Drums too, when the person asks for Omnisphere: its percussion patches, a track per sound.
+
 ## Be careful
 
 - Every write saves at once (the file before your run goes to

@@ -161,10 +161,12 @@ impl FileSnapshot {
         Ok(snap)
     }
     /// What a save on another thread needs from the doc (commit first): the small update since the last snapshot.
-    /// None when there is no last snapshot to build on (a doc never opened from or saved to a file).
+    /// A doc never opened from or saved to a file (a project's first comment makes its comments doc) builds on an
+    /// empty one: its whole history is the update.
     pub fn since(&self, doc: &LoroDoc) -> Option<Since> {
         let last = self.last.lock().unwrap();
-        let (_, vv) = last.as_ref()?;
+        let empty = loro::VersionVector::default();
+        let vv = last.as_ref().map_or(&empty, |(_, vv)| vv);
         let now = doc.oplog_vv();
         let updates = if *vv == now { vec![] } else { doc.export(loro::ExportMode::updates(vv)).ok()? };
         Some(Since { updates, vv: now })
@@ -174,10 +176,13 @@ impl FileSnapshot {
     /// caller then saves from the doc itself).
     pub fn with(&self, since: &Since) -> Result<Vec<u8>> {
         let mut last = self.last.lock().unwrap();
-        let Some((snap, vv)) = last.as_ref() else { return Err(anyhow!("no snapshot to build on")) };
-        if vv.includes_vv(&since.vv) { return Ok(snap.clone()); }
         let beside = LoroDoc::new();
-        beside.import(snap).and_then(|_| beside.import(&since.updates)).map_err(|e| anyhow!("export: {e}"))?;
+        match last.as_ref() {
+            Some((snap, vv)) if vv.includes_vv(&since.vv) => return Ok(snap.clone()),
+            Some((snap, _)) => beside.import(snap).map(|_| ()).map_err(|e| anyhow!("export: {e}"))?,
+            None => {} // nothing saved yet: the update is the whole doc
+        }
+        if !since.updates.is_empty() { beside.import(&since.updates).map_err(|e| anyhow!("export: {e}"))?; }
         let now = beside.oplog_vv();
         if !now.includes_vv(&since.vv) { return Err(anyhow!("the update doesn't reach the doc's version")); }
         let snap = beside.export(loro::ExportMode::Snapshot).map_err(|e| anyhow!("export: {e}"))?;

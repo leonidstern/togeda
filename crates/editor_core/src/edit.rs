@@ -2,13 +2,13 @@
 //! No window in here. The pure functions (`hit`, `grid_step`, `snap`, `plan_move`, `plan_trim`) take the timeline view
 //! (`project::Project`, what is drawn); `EditDoc` wraps `project::edit::Editor` (named undo steps, per-user undo) and saves
 //! back to the `.togeda`. Behavior follows web/src/arrange: the clip's name bar moves it, its edges trim, a click selects.
-use anyhow::Result;
+use anyhow::{Context as _, Result};
 use project::edit::{Editor, Env, Move};
 use project::types::{Song, Span};
 use project::{Project, PPQ};
 use crate::rows::{Rows, Slot};
 pub use crate::drag_modes::Mode;
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::path::{Path, PathBuf};
@@ -358,6 +358,10 @@ pub struct EditDoc {
     held: Option<String>,
     /// Ids this project had before `set_project_id` (Put Online, Open as New): the file may still carry one.
     was: Vec<String>,
+    /// The plug-in settings each version names, by its mark (read once: a version never changes).
+    version_plugins: std::cell::RefCell<std::collections::HashMap<String, Rc<BTreeSet<String>>>>,
+    /// Where the edits were last written while the file was held (`recovery_path`).
+    pub recovered: Option<PathBuf>,
 }
 
 /// The file at a project's path holds another project (or nothing readable). Togeda leaves it as it is and stops
@@ -386,14 +390,27 @@ pub fn same_project(roots: &[loro::ID], song: &[u8]) -> bool {
 /// only these (songFolder.ts writes `trackCopyNeeds(all).states`): older settings a plug-in window or surfing passed
 /// through stay in memory, so Undo still reaches them, and never grow the file.
 pub fn used_plugins(doc: &loro::LoroDoc, song: &project::Song, all: &BTreeMap<String, Vec<u8>>) -> BTreeMap<String, Vec<u8>> {
+    used_plugins_keeping(doc, song, all, Default::default)
+}
+
+/// The same, also keeping the settings `versions` names (read only when some setting would be dropped): the settings
+/// a version's plug-ins had, so Preview, Restore Version and Bring Back Tracks find them after the project reopens.
+pub fn used_plugins_keeping(doc: &loro::LoroDoc, song: &project::Song, all: &BTreeMap<String, Vec<u8>>, versions: impl FnOnce() -> BTreeSet<String>) -> BTreeMap<String, Vec<u8>> {
     let used: HashSet<&str> = song.tracks.iter().chain(song.returns.iter()).chain(song.main.iter())
         .flat_map(|t| t.fx.iter()).filter_map(|s| s.state_hash.as_deref()).collect();
     // Everything the inserts name is kept; when some setting isn't among them, the whole song is read for the
     // places the inserts don't cover (racks, Session View, project settings) before it is dropped.
     if all.keys().all(|h| used.contains(h.as_str())) { return all.clone(); }
-    let mut elsewhere = std::collections::BTreeSet::new();
+    let mut elsewhere = BTreeSet::new();
     { use loro::ToJson; crate::share::hashes_under(&doc.get_deep_value().to_json_value(), &["sh"], &mut elsewhere); }
-    all.iter().filter(|(h, _)| used.contains(h.as_str()) || elsewhere.contains(h.as_str())).map(|(h, b)| (h.clone(), b.clone())).collect()
+    let kept = |h: &str| used.contains(h) || elsewhere.contains(h);
+    let versions = if all.keys().all(|h| kept(h)) { BTreeSet::new() } else { versions() };
+    all.iter().filter(|(h, _)| kept(h) || versions.contains(h.as_str())).map(|(h, b)| (h.clone(), b.clone())).collect()
+}
+
+/// Where a project's edits go while its file is held (`EditDoc::held`): `Backups/<name> (recovered).togeda`.
+pub fn recovery_path(file: &Path, name: &str) -> PathBuf {
+    file.parent().unwrap_or(Path::new(".")).join("Backups").join(format!("{} (recovered).togeda", crate::trackcopy::folder_name(name)))
 }
 
 /// A file's modified time and size.
@@ -405,7 +422,12 @@ pub fn stamp(file: &Path) -> Stamp {
 
 /// What an Undo or Redo did: the step's name, the newer values of others it left alone and who they were by.
 #[derive(Clone, Debug, PartialEq, Default)]
-pub struct Undone { pub name: String, pub kept: usize, pub by: Vec<String> }
+pub struct Undone {
+    pub name: String, pub kept: usize, pub by: Vec<String>,
+    /// The selection to bring back (Ardour, Leo 2026-10-29): Undo the one from before the step, Redo the one from when
+    /// it was undone; whatever the window handed `set_selection` (Null: none kept).
+    pub sel: serde_json::Value,
+}
 
 /// "Anna", "Anna and Ben", "Anna, Ben and Cy" (main.tsx listNames).
 pub fn list_names(names: &[String]) -> String {
@@ -471,6 +493,7 @@ impl SaveJob {
         let tmp = self.path.with_extension("togeda.tmp");
         self.save.write(&tmp, self.project.as_deref(), &self.name, self.at, (*self.plugins).clone(), self.versions.clone())?;
         std::fs::rename(&tmp, &self.path)?;
+        project::file::sync_dir(&self.path);
         *wrote = stamp(&self.path);
         Ok(true)
     }
@@ -487,7 +510,7 @@ impl EditDoc {
         let ed = Editor::open(path, user, env)?;
         let roots = roots_of(&ed.doc);
         let stem = path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
-        Ok(EditDoc { ed, path: path.to_path_buf(), name: parts.name.clone().unwrap_or(stem), project: parts.project, plugins: Arc::new(parts.plugins), versions: parts.versions, peer_dir: None, peers_done: Default::default(), dirty: false, behind: false, wrote: Arc::new(Mutex::new(stamp(path))), saves: Arc::default(), roots, held: None, was: vec![] })
+        Ok(EditDoc { ed, path: path.to_path_buf(), name: parts.name.clone().unwrap_or(stem), project: parts.project, plugins: Arc::new(parts.plugins), versions: parts.versions, peer_dir: None, peers_done: Default::default(), dirty: false, behind: false, wrote: Arc::new(Mutex::new(stamp(path))), saves: Arc::default(), roots, held: None, was: vec![], version_plugins: Default::default(), recovered: None })
     }
     pub fn song(&self) -> Rc<Song> { self.ed.song() }
     /// Records this session's peers (the song's and the comments') as this computer's in `data_dir`'s doc store, now
@@ -607,6 +630,9 @@ impl EditDoc {
         if !r.is_empty() { self.dirty = true; }
         r
     }
+    /// What is selected now (any JSON: the window's clips and tracks), handed back by the Undo or Redo of the steps
+    /// made from here.
+    pub fn set_selection(&self, sel: serde_json::Value) { self.ed.undo.set_selection(sel) }
     /// Cmd+Z: the name of the step undone.
     pub fn undo(&mut self) -> Option<String> { self.undo_done().map(|u| u.name) }
     pub fn redo(&mut self) -> Option<String> { self.redo_done().map(|u| u.name) }
@@ -614,12 +640,12 @@ impl EditDoc {
     pub fn undo_done(&mut self) -> Option<Undone> {
         let d = self.ed.undo()?;
         self.dirty = true;
-        Some(Undone { name: d.name.unwrap_or_default(), kept: d.kept, by: d.by })
+        Some(Undone { name: d.name.unwrap_or_default(), kept: d.kept, by: d.by, sel: d.sel })
     }
     pub fn redo_done(&mut self) -> Option<Undone> {
         let d = self.ed.redo()?;
         self.dirty = true;
-        Some(Undone { name: d.name.unwrap_or_default(), kept: d.kept, by: d.by })
+        Some(Undone { name: d.name.unwrap_or_default(), kept: d.kept, by: d.by, sel: d.sel })
     }
 
     /// Imports what another writer (an agent's `togeda` run) saved into the file since: merges, never replaces.
@@ -700,16 +726,63 @@ impl EditDoc {
     }
     fn save_locked(&mut self, _lock: project::file::FileLock) -> Result<()> {
         self.saves.fetch_add(1, Ordering::SeqCst); // under the lock: a job checks it there
+        let r = self.write_locked();
+        if r.is_err() {
+            // Not in the file: tried again (the window's watcher, the next edit, Quit's question).
+            self.dirty = true;
+            if self.held.is_some() {
+                // The file is another project's: the edits go into a recovery copy, so a crash loses nothing.
+                return match self.save_recovery() {
+                    Ok(p) => r.with_context(|| format!("your edits are kept in Backups/{}", p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default())),
+                    Err(_) => r,
+                };
+            }
+        }
+        r
+    }
+    fn write_locked(&mut self) -> Result<()> {
         self.bring_in()?;
         let tmp = self.path.with_extension("togeda.tmp");
         let at = self.ed.now();
-        self.ed.save(&tmp, self.project.as_deref(), &self.name, at, used_plugins(&self.ed.doc, &self.song(), &self.plugins), self.versions.clone())?;
+        self.ed.save(&tmp, self.project.as_deref(), &self.name, at, self.kept_plugins(), self.versions.clone())?;
         std::fs::rename(&tmp, &self.path)?;
+        project::file::sync_dir(&self.path);
         *self.wrote.lock().unwrap() = stamp(&self.path);
         self.record_peers();
         self.dirty = false;
         self.behind = false;
+        self.recovered = None;
         Ok(())
+    }
+    /// The project as it is now into `recovery_path` (the file at its path is held: another project's or unreadable).
+    pub fn save_recovery(&mut self) -> Result<PathBuf> {
+        let to = recovery_path(&self.path, &self.name);
+        if let Some(d) = to.parent() { std::fs::create_dir_all(d)?; }
+        let tmp = to.with_extension("togeda.tmp");
+        let at = self.ed.now();
+        self.ed.save(&tmp, self.project.as_deref(), &self.name, at, self.kept_plugins(), self.versions.clone())?;
+        std::fs::rename(&tmp, &to)?;
+        project::file::sync_dir(&to);
+        self.recovered = Some(to.clone());
+        Ok(to)
+    }
+    /// The settings the file keeps: those in use and those a version names.
+    fn kept_plugins(&self) -> BTreeMap<String, Vec<u8>> {
+        used_plugins_keeping(&self.ed.doc, &self.song(), &self.plugins, || self.version_hashes())
+    }
+    /// Every plug-in setting the project's versions name (each version read once).
+    fn version_hashes(&self) -> BTreeSet<String> {
+        let mut out = BTreeSet::new();
+        let mut cache = self.version_plugins.borrow_mut();
+        for v in self.versions.iter().filter(|v| !v.deleted && !v.vv.is_empty()) {
+            let hs = cache.entry(v.vv.clone()).or_insert_with(|| {
+                let mut s = BTreeSet::new();
+                if let Ok(fork) = self.ed.song_at(&v.vv) { use loro::ToJson; crate::share::hashes_under(&fork.get_deep_value().to_json_value(), &["sh"], &mut s); }
+                Rc::new(s)
+            });
+            out.extend(hs.iter().cloned());
+        }
+        out
     }
     /// The same save for another thread to finish (`SaveJob::run`), so an edit never waits for the disk. None when
     /// it can't be made beside the doc: save here then.
@@ -719,7 +792,7 @@ impl EditDoc {
         let save = self.ed.save_behind()?;
         self.dirty = false;
         self.behind = true;
-        Some(SaveJob { save, path: self.path.clone(), project: self.project.clone(), name: self.name.clone(), at: self.ed.now(), plugins: Arc::new(used_plugins(&self.ed.doc, &self.song(), &self.plugins)), versions: self.versions.clone(), wrote: self.wrote.clone(), saves: self.saves.clone(), seen: self.saves.load(Ordering::SeqCst) })
+        Some(SaveJob { save, path: self.path.clone(), project: self.project.clone(), name: self.name.clone(), at: self.ed.now(), plugins: Arc::new(self.kept_plugins()), versions: self.versions.clone(), wrote: self.wrote.clone(), saves: self.saves.clone(), seen: self.saves.load(Ordering::SeqCst) })
     }
     /// A job ran: the file holds the doc when nothing was written since the job was taken.
     pub fn saved_behind(&mut self, job: &SaveJob) {
@@ -728,6 +801,10 @@ impl EditDoc {
     /// Before the window closes or quits: whatever a job hasn't written yet is written now.
     pub fn flush(&mut self) -> Result<()> {
         if self.behind || self.dirty { self.save() } else { Ok(()) }
+    }
+    /// The same for the window's thread: never waits for the lock. Ok(false) when an agent holds it (`dirty` stays).
+    pub fn try_flush(&mut self) -> Result<bool> {
+        if self.behind || self.dirty { self.try_save() } else { Ok(true) }
     }
     /// The file on disk is the one this window last wrote or read (the agents' watcher skips it).
     pub fn wrote_it(&self) -> bool { stamp(&self.path) == *self.wrote.lock().unwrap() }
@@ -927,6 +1004,179 @@ mod tests {
     }
 
     #[test]
+    fn settings_a_version_names_stay_in_the_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = crate::projects::create(dir.path(), Some("Kept")).unwrap();
+        let mut doc = EditDoc::open(&file, "u").unwrap();
+        let t = doc.song().tracks[0].id.clone();
+        let (a, b, c) = ("a".repeat(64), "b".repeat(64), "c".repeat(64));
+        doc.ed.tx("Add Plug-in", |e| { e.add_fx(&t, &project::edit::fx::NewFx { key: "k".into(), plugin: "p".into(), name: "P".into(), vendor: "v".into(), format: "AU".into(), inst: false }, false) });
+        let set = |doc: &mut EditDoc, h: &String| {
+            doc.add_plugin_states([(h.clone(), h.as_bytes().to_vec())]);
+            doc.ed.tx("Settings", |e| { e.set_fx_window_state(&t, "k", "p", Some(h), &serde_json::Value::Null, &Default::default()) });
+        };
+        set(&mut doc, &a);
+        crate::versions::save_named(&mut doc, "With A").unwrap();
+        set(&mut doc, &b); // passed through, in no version
+        set(&mut doc, &c);
+        doc.save().unwrap();
+        let mut kept: Vec<String> = project::read_parts(&file).unwrap().plugins.into_keys().collect();
+        kept.sort();
+        assert_eq!(kept, vec![a.clone(), c.clone()], "the version's and the one in use");
+        // Reopened, Restore Version finds the settings its plug-in had.
+        let mut again = EditDoc::open(&file, "u2").unwrap();
+        let id = again.versions.iter().find(|v| v.name.as_deref() == Some("With A")).unwrap().id.clone();
+        crate::versions::restore(&mut again, &id, "today").unwrap();
+        let slot = again.song().tracks.iter().find(|x| x.id == t).unwrap().fx[0].clone();
+        assert_eq!(slot.state_hash.as_deref(), Some(a.as_str()));
+        assert!(again.plugin_states().contains_key(&a));
+    }
+
+    #[test]
+    fn edits_while_the_file_is_held_go_into_a_recovery_copy() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = crate::projects::create(dir.path(), Some("Mine")).unwrap();
+        let other = crate::projects::create(dir.path(), Some("Other")).unwrap();
+        let mut doc = EditDoc::open(&file, "u").unwrap();
+        std::fs::copy(&other, &file).unwrap();
+        doc.ed.tx("Add Track", |e| { e.add_track("Bass", None, None); });
+        doc.dirty = true;
+        let e = doc.try_save().unwrap_err();
+        assert!(format!("{e:#}").contains("(recovered).togeda"), "{e:#}");
+        assert!(doc.dirty, "still not in the project's file");
+        let rec = doc.recovered.clone().unwrap();
+        assert_eq!(rec, recovery_path(&file, &doc.name));
+        let back = EditDoc::open(&rec, "u").unwrap();
+        assert!(back.song().tracks.iter().any(|t| t.name == "Bass"), "the edit is in the copy");
+        // Backups pruning never takes it.
+        crate::autosave::prune_backups(rec.parent().unwrap(), 0);
+        assert!(rec.exists());
+    }
+
+    #[test]
+    fn a_projects_first_comment_saves_off_the_windows_thread() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = crate::projects::create(dir.path(), Some("Talk")).unwrap();
+        let mut doc = EditDoc::open(&file, "u").unwrap();
+        assert!(doc.ed.comments.is_none());
+        doc.ed.add_comment(&serde_json::json!({"k": "song"}), "first", &[], None).unwrap();
+        doc.dirty = true;
+        let job = doc.save_job().expect("a job, though the comments doc is new");
+        assert!(job.run().unwrap());
+        doc.saved_behind(&job);
+        assert!(!doc.behind);
+        assert!(project::read_parts(&file).unwrap().comments.is_some(), "the comment is in the file");
+        let again = EditDoc::open(&file, "u2").unwrap();
+        assert_eq!(again.ed.threads().len(), 1);
+    }
+
+    /// What an edit, Undo or Redo can change, compared as values: tracks, their clips' places and lengths, sections.
+    fn shape(doc: &EditDoc) -> String {
+        let tl = doc.timeline();
+        let tracks: Vec<String> = tl.tracks.iter().map(|t| {
+            let mut clips: Vec<String> = t.clips.iter().map(|c| format!("{}@{:.4}+{:.4}", c.id, c.start_beats, c.len_beats)).collect();
+            clips.sort();
+            format!("{}:{}[{}]", t.id, t.name, clips.join(","))
+        }).collect();
+        let mut marks: Vec<String> = doc.song().markers.iter().map(|m| format!("{m:?}")).collect();
+        marks.sort();
+        format!("{}|{}", tracks.join(";"), marks.join(";"))
+    }
+
+    /// Random edits, Undos and Redos (Ableton's notes: any such run, and a reopened project, must come back to the
+    /// states it passed through): each Undo gives the state before the step, each Redo the one after, and the project
+    /// reopened from its file is the state it was saved in, with nothing to undo past it.
+    #[test]
+    fn random_edits_undos_and_redos_come_back_to_the_states_they_passed() {
+        for seed in [1u64, 7, 42, 2026] {
+            let dir = tempfile::tempdir().unwrap();
+            let file = crate::fixture::make_project(dir.path(), "Undo").unwrap().togeda;
+            let mut doc = EditDoc::open(&file, "u").unwrap();
+            let mut rng = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
+            let mut next = move |n: u64| { rng ^= rng << 13; rng ^= rng >> 7; rng ^= rng << 17; rng % n.max(1) };
+            for round in 0..2 {
+                // The states this session passed through, and where Undo/Redo stand among them.
+                let mut states = vec![shape(&doc)];
+                let mut at = 0usize;
+                for step in 0..60 {
+                    let what = next(10);
+                    if what < 3 && at > 0 {
+                        assert!(doc.undo().is_some(), "seed {seed} step {step}: an undo was there");
+                        at -= 1;
+                        assert_eq!(shape(&doc), states[at], "seed {seed} round {round} step {step}: Undo gives the state before");
+                    } else if what < 5 && at + 1 < states.len() {
+                        assert!(doc.redo().is_some(), "seed {seed} step {step}: a redo was there");
+                        at += 1;
+                        assert_eq!(shape(&doc), states[at], "seed {seed} round {round} step {step}: Redo gives the state after");
+                    } else {
+                        let steps = doc.ed.undo_steps().0.len();
+                        let tl = doc.timeline();
+                        let clips: Vec<(String, f64, f64)> = tl.tracks.iter().flat_map(|t| t.clips.iter().map(|c| (c.id.clone(), c.start_beats, c.len_beats))).collect();
+                        let pick = (!clips.is_empty()).then(|| clips[next(clips.len() as u64) as usize].clone());
+                        match (next(5), pick) {
+                            (0, Some((id, _, _))) => { doc.move_clips(&[id], next(9) as f64 - 4.0, 0, false); }
+                            (1, Some((id, s, l))) => { doc.split(&[id], s + l * (1 + next(3)) as f64 / 4.0); }
+                            (2, Some((id, _, _))) => { doc.delete(&[id]); }
+                            (3, _) => { doc.ed.tx("Add Section", |e| { e.add_marker((next(16) as f64) * PPQ * 4.0, "S"); }); }
+                            _ => { doc.ed.tx("Add Track", |e| { e.add_track("T", None, None); }); }
+                        }
+                        // An edit that made an Undo step (one that changed nothing visible counts too: Undo steps over it).
+                        if doc.ed.undo_steps().0.len() != steps {
+                            states.truncate(at + 1);
+                            states.push(shape(&doc));
+                            at += 1;
+                        }
+                    }
+                }
+                // Back to the start of the session, then forward to its end again.
+                while at > 0 { let n = doc.undo().unwrap(); at -= 1; assert_eq!(shape(&doc), states[at], "seed {seed} round {round}: undo {n} back to {at} of {}", states.len()); }
+                assert_eq!(shape(&doc), states[0], "seed {seed} round {round}: undone to the start");
+                assert!(doc.undo().is_none(), "nothing before the session's start");
+                while at + 1 < states.len() { doc.redo().unwrap(); at += 1; }
+                assert_eq!(shape(&doc), states[at], "seed {seed} round {round}: redone to the end");
+                // Saved and reopened: the same state, nothing to undo past it.
+                doc.dirty = true;
+                doc.save().unwrap();
+                let saved = shape(&doc);
+                doc = EditDoc::open(&file, "u").unwrap();
+                assert_eq!(shape(&doc), saved, "seed {seed}: the reopened project is the saved one");
+                assert!(doc.undo().is_none(), "seed {seed}: a reopened project has nothing to undo");
+                assert_eq!(shape(&doc), saved);
+            }
+        }
+    }
+
+    #[test]
+    fn undo_brings_back_the_selection_from_before_and_redo_the_one_from_when_it_was_undone() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = crate::fixture::make_project(dir.path(), "Sel").unwrap().togeda;
+        let mut doc = EditDoc::open(&file, "u").unwrap();
+        doc.set_selection(serde_json::json!({"clips": ["a"]}));
+        doc.ed.tx("Add Track", |e| { e.add_track("T", None, None); });
+        doc.set_selection(serde_json::json!({"clips": ["b"]}));
+        let u = doc.undo_done().unwrap();
+        assert_eq!(u.sel, serde_json::json!({"clips": ["a"]}));
+        doc.set_selection(serde_json::json!({"clips": ["c"]}));
+        assert_eq!(doc.redo_done().unwrap().sel, serde_json::json!({"clips": ["b"]}), "the selection when it was undone");
+    }
+
+    #[test]
+    fn a_failed_save_stays_dirty_and_try_flush_never_waits() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = crate::projects::create(dir.path(), Some("Retry")).unwrap();
+        let mut doc = EditDoc::open(&file, "u").unwrap();
+        doc.ed.tx("Add Track", |e| { e.add_track("Bass", None, None); });
+        doc.dirty = true;
+        let _agents = project::file::lock(&file, |_, _| "busy".into()).unwrap();
+        let t = std::time::Instant::now();
+        assert!(!doc.try_flush().unwrap());
+        assert!(doc.dirty && t.elapsed() < std::time::Duration::from_secs(2));
+        drop(_agents);
+        assert!(doc.try_flush().unwrap() && !doc.dirty);
+        assert!(doc.try_flush().unwrap(), "nothing to write");
+    }
+
+    #[test]
     fn another_projects_file_is_never_written_over() {
         let dir = tempfile::tempdir().unwrap();
         let file = crate::projects::create(dir.path(), Some("Mine")).unwrap();
@@ -938,7 +1188,8 @@ mod tests {
         assert!(doc.bring_in().unwrap_err().downcast_ref::<NotThisProject>().is_some());
         doc.dirty = true;
         let e = doc.save().unwrap_err();
-        assert!(e.to_string().contains("a different project") && e.to_string().contains("stopped saving"), "{e}");
+        let e = format!("{e:#}");
+        assert!(e.contains("a different project") && e.contains("stopped saving") && e.contains("(recovered).togeda"), "{e}");
         assert_eq!(std::fs::read(&file).unwrap(), theirs, "the file is left as it is");
         assert!(doc.held().is_some() && doc.save_job().is_none());
         assert_eq!(doc.song().tracks.len(), tracks, "nothing of it merged in");

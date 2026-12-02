@@ -721,6 +721,37 @@ int main() {
             }
         }
         check(jump < 0.02f, "a loop wrap fades instead of cutting");
+        {  // A clip that starts on the loop's start: its downbeat plays at full level at every wrap (only a clip cut
+           // at the loop's start, sounding across it, fades in).
+            auto d = oneTrack(dc);
+            d.clips.push_back({.track = 0, .start = 1100, .length = 1460, .source = 0});
+            d.prepare();
+            daw::Player dp;
+            dp.declick = true;
+            daw::Transport dv;
+            dv.playing = true;
+            dv.position = 2000;
+            dv.loop = true;
+            dv.loopStart = 1100;
+            dv.loopEnd = 2560;
+            float dl[128], dr[128], first = 0.0f;
+            for (int b = 0; b < 5; ++b) {
+                RT(dp.process(d, dv, dl, dr, 128, peaks, master));
+                if (b == 4) first = dl[560 - 4 * 128];
+            }
+            check(near(first, 1.0f, 1e-6f), "a loop's downbeat isn't faded in when nothing is cut at the loop's start");
+            auto c = oneTrack(dc);
+            c.clips.push_back({.track = 0, .start = 0, .length = 2560, .source = 0});
+            c.prepare();
+            daw::Player cp;
+            cp.declick = true;
+            dv.position = 2000;
+            for (int b = 0; b < 5; ++b) {
+                RT(cp.process(c, dv, dl, dr, 128, peaks, master));
+                if (b == 4) first = dl[560 - 4 * 128];
+            }
+            check(first < 0.1f, "a clip cut at the loop's start still fades in there");
+        }
 
         // Cueing plug-ins after a locate holds the transport: hold fades out.
         daw::Player h;

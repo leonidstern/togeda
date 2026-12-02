@@ -351,7 +351,7 @@ mod tests {
 
     #[test]
     fn files_the_app_lacks_are_said_once_each_in_the_webs_words() {
-        let state = |m: &[&str]| ServerMsg::NativeState { playing: false, pos: 0.0, peaks: vec![], missing: m.iter().map(|s| s.to_string()).collect(), loud: None, drops: None };
+        let state = |m: &[&str]| ServerMsg::NativeState { playing: false, pos: 0.0, peaks: vec![], missing: m.iter().map(|s| s.to_string()).collect(), loud: None, drops: None, heard: None };
         let mut st = AudioStatus::default();
         st.take(&state(&["h1"]));
         st.take(&state(&["h1"]));

@@ -183,6 +183,60 @@ void testAiff() {
     check(pcm.size() == s.size() && std::lround(pcm[100] * 32768) == s[100], "aiff samples");
 }
 
+// Files Ableton's manual warns about: 32-bit integer WAV decodes; a WAV or AIFF whose header claims more than the
+// file holds (a damaged or cut-off copy, an AIFF that says it is over 2 GB) opens or is refused, never crashes, and
+// decodes no more than is there.
+void testOddFiles() {
+    std::vector<uint8_t> o;
+    o.insert(o.end(), {'R', 'I', 'F', 'F', 0, 0, 0, 0, 'W', 'A', 'V', 'E', 'f', 'm', 't', ' '});
+    le(o, 16, 4);
+    le(o, 1, 2);
+    le(o, 1, 2);
+    le(o, 48000, 4);
+    le(o, 48000 * 4, 4);
+    le(o, 4, 2);
+    le(o, 32, 2);
+    o.insert(o.end(), {'d', 'a', 't', 'a'});
+    le(o, 4 * 4, 4);
+    for (int32_t v : {0, INT32_MAX, INT32_MIN, 1 << 30}) le(o, uint32_t(v), 4);
+    uint32_t riff = uint32_t(o.size() - 8);
+    for (int i = 0; i < 4; ++i) o[4 + i] = uint8_t(riff >> (8 * i));
+    AudioInfo info;
+    std::string err;
+    auto pcm = decodeAll(o, info, err);
+    check(info.frames == 4 && pcm.size() == 4 && std::fabs(pcm[1] - 1.0f) < 1e-6f && std::fabs(pcm[2] + 1.0f) < 1e-6f &&
+              std::fabs(pcm[3] - 0.5f) < 1e-6f, "wav 32-bit integer decodes");
+
+    // A WAV whose data chunk says 3 GB, holding 8 bytes.
+    std::vector<uint8_t> w = wav24({1, 2}, 1, 48000);
+    for (int i = 0; i < 4; ++i) w[w.size() - 6 - 4 + i] = uint8_t(uint32_t(3000000000u) >> (8 * i));
+    {
+        MemoryReader r(w.data(), w.size());
+        std::string e2;
+        auto d = Decoder::open(r, e2);
+        std::vector<float> buf(4096);
+        size_t got = d ? d->read(buf.data(), 4096) : 0;
+        check(!d || got <= 2, "a wav that claims more than it holds reads only what is there");
+    }
+    // An AIFF whose SSND chunk says it is over 2 GB, holding a few frames.
+    std::vector<int16_t> s(64, 100);
+    std::vector<uint8_t> a = aiff16(s, 1, 44100);
+    for (size_t i = 12; i + 8 <= a.size(); ++i)
+        if (!std::memcmp(&a[i], "SSND", 4)) {
+            const uint32_t big = 0x90000000u;
+            for (int k = 0; k < 4; ++k) a[i + 4 + k] = uint8_t(big >> (8 * (3 - k)));
+            break;
+        }
+    {
+        MemoryReader r(a.data(), a.size());
+        std::string e2;
+        auto d = Decoder::open(r, e2);
+        std::vector<float> buf(4096);
+        size_t got = d ? d->read(buf.data(), 4096) : 0;
+        check(!d || got <= 64, "an aiff that claims over 2 GB reads only what is there");
+    }
+}
+
 void testRejects() {
     std::vector<uint8_t> junk(100, 7);
     MemoryReader r(junk.data(), junk.size());
@@ -832,6 +886,7 @@ int main() {
     testWavAndBwf();
     testAiff();
     testRejects();
+    testOddFiles();
     testFlacRoundTrip();
     testPeaks();
     testPeaksSameAsPlain();

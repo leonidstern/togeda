@@ -74,6 +74,10 @@ pub async fn still_quick(client: &applink::Client, site: &Site, project: &str, h
     api.blob_status(project, hashes).await.map(|s| quick_of(&s, hashes)).map_err(|e| e.to_string())
 }
 
+/// Checks in a row that may fail (3 s apart) before When Ready stops waiting and says so: the person goes ahead with
+/// the quick copies, tries again or cancels, instead of a sheet that waits for ever offline.
+pub const GIVE_UP_AFTER: u32 = 5;
+
 /// What one poll of the waiting sheet means: every original is here, some are still quick, or the check failed (keep waiting).
 #[derive(Debug, PartialEq, Eq)]
 pub enum Poll { Ready, Left(Vec<String>), Unknown }

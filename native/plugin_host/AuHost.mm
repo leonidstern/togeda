@@ -245,7 +245,9 @@ public:
         }
         return noErr;
     }
-    double beats() const { return time_.sample / time_.rate * time_.bpm / 60.0 * (time_.sigDen / 4.0); }
+    // The host's beat is a quarter note whatever the signature (as Logic and JUCE's AU wrapper read it; a beat of
+    // the signature's own denominator ran 6/8 songs at twice the place).
+    double beats() const { return quartersOf(time_); }
     static OSStatus beatAndTempo(void* ref, Float64* beat, Float64* tempo) {
         auto* me = static_cast<AuPlugin*>(ref);
         if (beat) *beat = me->beats();
@@ -262,7 +264,7 @@ public:
         }
         if (num) *num = Float32(t.sigNum);
         if (den) *den = UInt32(t.sigDen);
-        if (downbeat) *downbeat = std::floor(b / t.sigNum) * t.sigNum;
+        if (downbeat) *downbeat = barOf(t, b);
         return noErr;
     }
     static OSStatus transport(void* ref, Boolean* playing, Boolean* recording, Boolean* changed, Float64* sample,

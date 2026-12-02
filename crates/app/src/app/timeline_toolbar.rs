@@ -295,7 +295,7 @@ impl Timeline {
     pub(in crate::app) fn toolbar(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let w = f32::from(window.viewport_size().width);
         // The playhead from the transport: the Session View hides the timeline, whose render refreshes it.
-        if self.want_playing { if let Some(l) = self.live() { self.view.playhead = l.beat_of_frame(l.transport().pos); } }
+        if self.want_playing { if let Some(l) = self.live() { self.view.playhead = l.beat_of_frame(l.heard_frame()); } }
         let pad_l = if !window.is_fullscreen() && !self.in_shell { CHROME_W } else { 0.0 };
         let has_doc = self.doc.is_some();
         let picture = self.doc.as_ref().is_some_and(|d| d.read(cx).song.picture.video.is_some());

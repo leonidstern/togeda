@@ -2310,7 +2310,10 @@ function findPlugin(q: string): PluginInfo {
   let hidden: string[] = [];
   try { hidden = JSON.parse(readFileSync(join(appData(), "settings.json"), "utf8")).hiddenFormats ?? []; } catch { /* none */ }
   const order = ["AU", "VST3", "CLAP"].sort((x, y) => Number(hidden.includes(x)) - Number(hidden.includes(y)));
-  const found = all.filter((p) => hit(p) && (!fmt || p.format === fmt)).sort((a, b) => order.indexOf(a.format) - order.indexOf(b.format))[0];
+  // Spectrasonics (Omnisphere, Keyscape, Trilian) is always the AU unless a format is named (Leo 2026-12-02, "opens as
+  // au"): patch, fxrack, effect and omni edit an AU's saved state; a VST3 Omnisphere fails them.
+  const rank = (p: PluginInfo) => (/spectrasonics/i.test(p.vendor) ? ["AU", "VST3", "CLAP"] : order).indexOf(p.format);
+  const found = all.filter((p) => hit(p) && (!fmt || p.format === fmt)).sort((a, b) => rank(a) - rank(b))[0];
   if (found) return found;
   const near = all.filter((p) => `${p.vendor} ${p.name}`.toLowerCase().includes(base)).slice(0, 8).map((p) => `${p.name} (${p.vendor}, ${p.format})`);
   throw new Error(`no plug-in "${q}"${near.length ? `; close: ${near.join(", ")}` : ": togeda plugins lists them"}`);
@@ -3837,6 +3840,7 @@ function editSpectrasonicsState(o: Open, t: Track, s: FxSlot, state: { data: str
 async function spectrasonicsLoad(o: Open, t: Track, s: FxSlot, name: string, a: Args): Promise<string> {
   const product = ["Omnisphere", "Keyscape", "Trilian"].find((p) => s.name.toLowerCase().includes(p.toLowerCase()));
   if (!product || !/spectrasonics/i.test(s.vendor)) throw new Error(`${s.name}: patches load only into Spectrasonics plug-ins (Omnisphere, Keyscape, Trilian)`);
+  if (!s.plugin.startsWith("AU:")) throw new Error(`${s.name} on ${t.name} is the ${s.plugin.split(":")[0]}: patches load only into the AU (fx <p> \"${t.name}\" remove ${t.fx.indexOf(s) + 1}, then fx <p> \"${t.name}\" add ${product})`);
   const filters = filterFlags(a), search = typeof a.flags.search === "string" ? a.flags.search.split(/\s+/) : [];
   delete filters.like; delete filters.map;
   let pick = name, why = "";

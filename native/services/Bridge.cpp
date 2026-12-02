@@ -185,8 +185,10 @@ private:
 };
 
 // A slot's automation from the page (Leo 2026-11-28): {"<param id>": [[timeline frame, 0..1], ...]},
-// points in time order. Parameters it doesn't have are left out.
-std::vector<Slot::AutoLane> autoLanes(const Slot& slot, const json& a) {
+// points in time order, frames at 48 kHz; the chain plays timeline frames at its own rate (the engine's), so they
+// are scaled to `rate`. Parameters it doesn't have are left out.
+std::vector<Slot::AutoLane> autoLanes(const Slot& slot, const json& a, double rate) {
+    const double k = rate > 0 ? rate / 48000.0 : 1.0;
     std::vector<Slot::AutoLane> out;
     if (!a.is_object()) return out;
     for (auto& [id, pts] : a.items()) {
@@ -197,7 +199,7 @@ std::vector<Slot::AutoLane> autoLanes(const Slot& slot, const json& a) {
         for (const auto& p : pts) {
             if (l.pts.size() >= 10000) break;
             if (!p.is_array() || p.size() < 2 || !p[0].is_number() || !p[1].is_number()) continue;
-            const double f = p[0].get<double>();
+            const double f = p[0].get<double>() * k;
             if (!l.pts.empty() && f < l.pts.back().first) continue;
             l.pts.emplace_back(f, std::clamp(p[1].get<float>(), 0.0f, 1.0f));
         }
@@ -801,6 +803,22 @@ const PluginDesc* Bridge::findPlugin(const std::string& id) {
     return nullptr;
 }
 
+std::string Bridge::chainPrintKey(const json& spec) {
+    if (!spec.contains("slots") || !spec["slots"].is_array()) return "";
+    json what = {{"v", 1}, {"rate", num(spec, "rate", 48000)}, {"slots", json::array()}};
+    for (const auto& sl : spec["slots"]) {
+        if (!sl.is_object()) return "";
+        const std::string plugin = str(sl, "plugin", 300);
+        const PluginDesc* d = findPlugin(plugin);
+        // The same settings in another version of the plug-in may sound otherwise; one not scanned isn't kept.
+        if (!d) return "";
+        what["slots"].push_back({{"plugin", plugin}, {"version", d->version}, {"bypass", sl.value("bypass", false)},
+                                 {"state", sl.contains("state") ? sl["state"] : json()}, {"params", sl.contains("params") ? sl["params"] : json()},
+                                 {"auto", sl.contains("auto") ? sl["auto"] : json()}});
+    }
+    return sha256Hex("print-chain|" + what.dump());  // objects dump with their keys sorted
+}
+
 Host* Bridge::hostFor(const std::string& id) {
     const auto colon = id.find(':');
     const std::string format = id.substr(0, colon);
@@ -1136,7 +1154,7 @@ void Bridge::handle(const SessionPtr& sp, const json& msg) {
                 if (sl.is_object() && str(sl, "key", 100) == key) sl["auto"] = lanes;
         if (it->second.chain)
             for (auto& x : it->second.chain->slots())
-                if (x->key == key) it->second.chain->setAutomation(*x, autoLanes(*x, lanes));
+                if (x->key == key) it->second.chain->setAutomation(*x, autoLanes(*x, lanes, it->second.chain->rate()));
         return;
     }
 
@@ -1616,6 +1634,7 @@ bool Bridge::handleNative(const SessionPtr& sp, const std::string& t, const json
         }
         nativeConn_ = s.conn->id;
         nativeOutVersion_ = nativeOut_->infoVersion();
+        latencyNative();
         nativeOver_ = nativeOut_->overloads();
         nativeLate_ = native_->dropouts();
         (void)daw::Player::takeDiskMisses();
@@ -1629,11 +1648,13 @@ bool Bridge::handleNative(const SessionPtr& sp, const std::string& t, const json
     if (t == "nativeBuffer") {
         nativeOut_->setBuffer(int(std::clamp(num(msg, "frames", NativeOut::kDefaultBuffer), 16.0, 8192.0)));
         nativeOutVersion_ = nativeOut_->infoVersion();
+        latencyNative();
         return send(s, {{"t", "nativeOut"}, {"out", nativeOutJson()}}), true;
     }
     if (t == "nativeMode") {
         nativeOut_->setExclusive(flag(msg, "exclusive"));
         nativeOutVersion_ = nativeOut_->infoVersion();
+        latencyNative();
         return send(s, {{"t", "nativeOut"}, {"out", nativeOutJson()}}), true;
     }
     if (t == "nativeSong") {
@@ -1673,6 +1694,30 @@ bool Bridge::handleNative(const SessionPtr& sp, const std::string& t, const json
     if (t == "nativeLive") {
         native_->live(int(whole(msg, "i", -1, -1, 1 << 20)), int(whole(msg, "what", 0, 0, 1 << 20)),
                       float(std::clamp(num(msg, "v", 0), -1e9, 1e9)));
+        return true;
+    }
+    if (t == "nativeTempo") {  // the song's tempo map, for the plug-ins' beat, tempo and bar block by block
+        daw::TempoMap map;
+        const auto at = [](const json& a, std::size_t i, double def) {
+            return i < a.size() && a[i].is_number() && std::isfinite(a[i].get<double>()) ? a[i].get<double>() : def;
+        };
+        if (msg.contains("segs") && msg["segs"].is_array())
+            for (const auto& g : msg["segs"]) {
+                if (!g.is_array() || map.segs.size() >= 4096) continue;
+                daw::TempoMap::Seg seg{at(g, 0, 0), at(g, 1, 0), at(g, 2, INFINITY), at(g, 3, 120), at(g, 4, 120)};
+                if (seg.b0 < 1 || seg.b0 > 2000 || seg.b1 < 1 || seg.b1 > 2000 || seg.frame < 0) continue;
+                if (!map.segs.empty() && (seg.frame < map.segs.back().frame || seg.q0 < map.segs.back().q0)) continue;
+                map.segs.push_back(seg);
+            }
+        if (msg.contains("sigs") && msg["sigs"].is_array())
+            for (const auto& g : msg["sigs"]) {
+                if (!g.is_array() || map.sigs.size() >= 4096) continue;
+                const daw::TempoMap::Sig sig{at(g, 0, 0), int(std::clamp(at(g, 1, 4), 1.0, 64.0)), int(std::clamp(at(g, 2, 4), 1.0, 64.0))};
+                if (!map.sigs.empty() && sig.q < map.sigs.back().q) continue;
+                map.sigs.push_back(sig);
+            }
+        if (!map.segs.empty() && map.segs.front().frame != 0) map.segs.clear();  // a map starts at the song's start
+        native_->setTempoMap(std::move(map));
         return true;
     }
     if (t == "nativeFocus") {  // the tracks the person is touching: a short lead (Leo 2026-11-29, live edits)
@@ -1863,6 +1908,13 @@ void Bridge::thruNative(const Session& s) {
     else native_->setThru(k->second, tr->second.chain);
 }
 
+// What is heard lags what the engine renders by the output's buffer and the device's own latency (heardAt).
+void Bridge::latencyNative() {
+    if (!native_ || !nativeOut_) return;
+    const NativeOut::Info i = nativeOut_->info();
+    native_->setOutLatency(i.buffer + int(std::lround(std::max(0.0, i.deviceMs) * native_->rate() / 1000.0)));
+}
+
 void Bridge::focusNative() {
     if (!native_) return;
     uint64_t mask = 0;
@@ -1900,31 +1952,38 @@ void Bridge::flushNative() {
     // Another output picked in System Settings: its buffer size, range and latency.
     if (nativeOut_ && nativeOut_->infoVersion() != nativeOutVersion_) {
         nativeOutVersion_ = nativeOut_->infoVersion();
+        latencyNative();
         send(*it->second, {{"t", "nativeOut"}, {"out", nativeOutJson()}});
     }
-    // Dropouts since the last look, counted while playing only (as the page's own).
+    json missing = json::array();
+    for (auto& h : st.missing)
+        if (nativeMissing_.insert(h).second) missing.push_back(h);
+    bool sounding = false;
+    for (float p : st.peaks) sounding = sounding || p > 1e-5f;
+    // Dropouts since the last look: while playing, and while stopped when anything sounds (an instrument played
+    // live crackles too, live edits 5). The output's overloads with nothing sounding aren't heard: not counted.
     const long over = nativeOut_ ? nativeOut_->overloads() : 0;
     const int late = native_->dropouts();
     const uint32_t disk = daw::Player::takeDiskMisses();
     json drops = nullptr;
-    if (st.playing && (over > nativeOver_ || late != nativeLate_ || disk))
+    const bool heard = st.playing || sounding || nativeSounded_;
+    if (heard && (over > nativeOver_ || late != nativeLate_ || disk))
         drops = {{"over", std::max(0L, over - nativeOver_)}, {"plugins", late >= nativeLate_ ? late - nativeLate_ : late}, {"disk", disk}};
     nativeOver_ = over;
     nativeLate_ = late;
-    json missing = json::array();
-    for (auto& h : st.missing)
-        if (nativeMissing_.insert(h).second) missing.push_back(h);
     // Quiet while stopped: one state when it stops, then only news, and the meters while an instrument plays
     // live (live edits 5) and once more when it went quiet.
-    bool sounding = false;
-    for (float p : st.peaks) sounding = sounding || p > 1e-5f;
-    if (!st.playing && !nativePlayed_ && !sounding && !nativeSounded_ && missing.empty()) return;
+    if (!st.playing && !nativePlayed_ && !sounding && !nativeSounded_ && missing.empty() && drops.is_null()) return;
     nativePlayed_ = st.playing;
     nativeSounded_ = sounding;
     json loud = json::array();  // null for -inf (none yet)
     for (double v : st.loud) loud.push_back(std::isfinite(v) ? json(v) : json(nullptr));
     json state = {{"t", "nativeState"}, {"playing", st.playing}, {"pos", double(st.position)}, {"peaks", st.peaks},
                   {"missing", missing}, {"loud", loud}};
+    // The frame heard now (pos is where rendering got to, ahead of it by the output's latency and more): the
+    // playhead draws from it and moves on by the clock until the next state.
+    double heardFrame = 0;
+    if (native_->heardAt(nowMs(), heardFrame) && st.playing) state["heard"] = heardFrame;
     if (!drops.is_null()) state["drops"] = drops;
     send(*it->second, state);
 }
@@ -2262,6 +2321,20 @@ bool Bridge::handleSongs(const SessionPtr& sp, const std::string& t, const json&
         if (!openedDir_.empty() && double(nowMs()) / 1000 - openedAt_ < 600 && songs_->folder(project).empty() &&
             (named == openedName_ || dirName.rfind(named, 0) == 0) && songs_->adopt(project, openedDir_, named))
             openedDir_.clear();
+        // The native app opens a .togeda in place (`dir`, its folder): that folder is the project's, wherever it is,
+        // so exports, commits and sounds land beside the file it reads (Leo 2026-12-02, "fix and look for more").
+        if (const std::string in = str(msg, "dir", 4096); !in.empty()) {
+            const fs::path dir(in);
+            std::error_code ec;
+            if (dir.is_absolute() && fs::is_directory(dir, ec) && fs::is_regular_file(dir / (dir.filename().string() + ".togeda"), ec)) {
+                const fs::path now = songs_->folder(project);
+                const bool same = !now.empty() && fs::equivalent(songs_->songDir(project), dir, ec) && !ec;
+                if (!same && songs_->projectAt(dir).empty()) {
+                    if (!now.empty()) songs_->heartbeatEnd(project);
+                    now.empty() ? songs_->adopt(project, dir, named, true) : songs_->relink(project, dir, true);
+                }
+            }
+        }
         // An alternative (Leo 2026-11-30, version control recs): kept in its song's folder, Alternatives/<name>/.
         const fs::path dir = songs_->open(project, str(msg, "name", 500), error, str(msg, "altOf", 100));
         if (dir.empty()) return fail("song-folder", error);
@@ -2815,12 +2888,19 @@ bool Bridge::handleAgents(const SessionPtr& sp, const std::string& t, const json
 namespace {
 // A file or folder name not taken in dir yet (nor in `taken`): "Name.wav", else "Name 2.wav", "Name 3.wav"...
 // Any entry counts as taken, a dangling link too. "" when there is none up to 9999.
+// A name as a case-insensitive disk (APFS, NTFS) compares it: "Bass.wav" and "bass.wav" are one file. ASCII only;
+// other letters are left as they are.
+std::string foldCase(std::string s) {
+    for (auto& c : s) c = char(std::tolower(static_cast<unsigned char>(c)));
+    return s;
+}
+// `name`, or "name 2", "name 3"... free in dir and not in `taken` (names already given out, as foldCase has them).
 std::string freeName(const fs::path& dir, const std::string& name, const std::set<std::string>* taken = nullptr) {
     const fs::path n = fs::u8path(name);
     const std::string stem = n.has_extension() ? u8(n.stem()) : name, ext = n.has_extension() ? u8(n.extension()) : "";
     const auto used = [&](const std::string& o) {
         std::error_code ec;
-        return fs::exists(fs::symlink_status(dir / fs::u8path(o), ec)) || (taken && taken->count(o));
+        return fs::exists(fs::symlink_status(dir / fs::u8path(o), ec)) || (taken && taken->count(foldCase(o)));
     };
     std::string out = name;
     for (int k = 2; used(out); ++k) {
@@ -3357,11 +3437,15 @@ bool Bridge::handleExport(const SessionPtr& sp, const std::string& t, const json
                 return fail("bad-request", "A plug-in chain to print isn't loaded.");
             if (!it->second.creating.empty() || !it->second.errors.empty())
                 return fail("plugins", "The plug-ins to print aren't all loaded.");
+            // The print plays the snapshot's frames: a copy loaded at another rate would sound at the wrong speed.
+            if (int(std::lround(it->second.chain->rate())) != job->engineRate)
+                return fail("plugins", "The plug-ins to print were loaded at another Engine Rate. Export again.");
             for (const auto& slot : it->second.chain->slots()) {
-                if (dynamic_cast<HardwareControl*>(slot->plugin.get())) return fail("gear", "Outboard gear prints in real time, in the page.");
+                if (dynamic_cast<HardwareControl*>(slot->plugin.get())) return fail("gear", "Outboard gear prints only in real time, which the Togeda app can't do yet.");
                 if (slot->stopped.load(std::memory_order_acquire)) return fail("plugins", slot->name + " stopped working.");
             }
-            job->prints.push_back({int(index), it->second.chain, key});
+            // No key from the editor: the chain's own, from what it was loaded with (the cache adds what goes in).
+            job->prints.push_back({int(index), it->second.chain, key.empty() ? chainPrintKey(it->second.spec) : key});
         }
     if (msg.contains("passes") && msg["passes"].is_array())
         for (const auto& p : msg["passes"]) {
@@ -3489,12 +3573,13 @@ bool Bridge::handleExport(const SessionPtr& sp, const std::string& t, const json
         job->dir = options_.dataDir / "export-tmp" / std::to_string(id);
         fs::remove_all(job->dir, ec);
     }
-    if (!measureOnly) {  // Each pass its own file: nothing already there is replaced, and two passes never share a name.
+    if (!measureOnly) {  // Each pass its own file: nothing already there is replaced, and two passes never share a name,
+        // not even one that differs only in case ("Bass" and "bass" are one file on a Mac's disk).
         std::set<std::string> taken;
         for (auto& p : job->passes) {
             p.name = freeName(job->dir, p.name, &taken);
             if (p.name.empty()) return fail("write", "Bounced Files has no free name for the export.");
-            taken.insert(p.name);
+            taken.insert(foldCase(p.name));
         }
     }
     auto cancel = std::make_shared<std::atomic<bool>>(false);
@@ -3516,7 +3601,9 @@ bool Bridge::handleExport(const SessionPtr& sp, const std::string& t, const json
         };
         // With a video the sound is the first fifth of the work.
         ExportOut out = runExport(*job, [&](double p) { progress(video ? p * 0.2 : p); }, *cancel);
-        json done = {{"t", "exportDone"}, {"job", id}, {"dir", u8(job->dir)}, {"tail", out.tail}, {"frames", out.frames}};
+        // The tail in 48 kHz frames, as the body's (the files' frames are at their own rate).
+        const double tail48 = std::round(double(out.tail) * 48000.0 / double(job->engineRate));
+        json done = {{"t", "exportDone"}, {"job", id}, {"dir", u8(job->dir)}, {"tail", tail48}, {"frames", out.frames}};
         const auto dbJson = [](double v) { return std::isfinite(v) ? json(v) : json(nullptr); };  // -inf: null
         if (!out.error.empty()) {
             done["error"] = out.error;
@@ -3638,7 +3725,7 @@ bool Bridge::processRun(const SessionPtr& sp, const json& msg, const json& req, 
     if (track.rfind("render:", 0) != 0 || it == s.tracks.end() || !it->second.chain) return fail("bad-request", "The plug-in to render with isn't loaded.");
     if (!it->second.creating.empty() || !it->second.errors.empty()) return fail("plugins", "The plug-in to render with isn't loaded.");
     for (const auto& slot : it->second.chain->slots()) {
-        if (dynamic_cast<HardwareControl*>(slot->plugin.get())) return fail("gear", "Outboard gear renders in real time, in the page.");
+        if (dynamic_cast<HardwareControl*>(slot->plugin.get())) return fail("gear", "Outboard gear renders only in real time, which the Togeda app can't do yet.");
         if (slot->stopped.load(std::memory_order_acquire)) return fail("plugins", slot->name + " stopped working.");
     }
     job->chain = it->second.chain;
@@ -3646,13 +3733,18 @@ bool Bridge::processRun(const SessionPtr& sp, const json& msg, const json& req, 
     job->from = whole(msg, "from", 0, 0, kMaxFrames53);
     job->to = whole(msg, "to", 0, 0, kMaxFrames53);
     if (job->to <= job->from) return fail("bad-request", "There is no audio to render.");
+    {  // the rate the chain was loaded at (the engine's): the file is decoded and rendered at it
+        const double er = job->chain->rate();
+        job->engineRate = NativeEngine::validRate(er) ? int(er) : NativeEngine::kDefaultRate;
+    }
     job->tail = flag(msg, "tail");
     job->bpm = std::clamp(finite(num(msg, "bpm", 120), 120), 1.0, 999.0);
     job->sigNum = int(whole(msg, "num", 4, 1, 64));
     job->sigDen = int(whole(msg, "den", 4, 1, 64));
     job->description = str(msg, "description", 256);
     job->stampAt = std::max(0.0, finite(num(msg, "stampAt", 0), 0));
-    if (const std::string key = str(msg, "key", 64); key.size() == 64) {  // kept in the project's Print Cache (rec 12)
+    // Kept in the project's Print Cache (rec 12), by the editor's key or else the chain's own.
+    if (const std::string key = str(msg, "key", 64).size() == 64 ? str(msg, "key", 64) : chainPrintKey(it->second.spec); key.size() == 64) {
         const fs::path song = songs_->folder(project);
         if (!song.empty() && unlinked(song, song / "Print Cache")) job->key = key, job->cache = song / "Print Cache";
     }
@@ -4109,7 +4201,18 @@ void Bridge::flushMidi() {
     const double now = nowMs();
     json age = json::array();
     for (double a : at) age.push_back(std::round((now - a) * 10.0) / 10.0);
-    send(s, {{"t", "midi"}, {"ev", ev}, {"age", age}});
+    json m = {{"t", "midi"}, {"ev", ev}, {"age", age}};
+    // Where each was heard on the timeline (the frame the output played when it came in), while Native plays:
+    // a recording places it there, not by the last state's position less its age.
+    if (native_ && nativeConn_ == s.conn->id) {
+        json pos = json::array();
+        for (double a : at) {
+            double f = 0;
+            pos.push_back(native_->heardAt(a, f) ? json(f) : json(nullptr));
+        }
+        m["pos"] = pos;
+    }
+    send(s, m);
 }
 
 // "midiOn", "midiFocus", "midiSet", "midiOut" and "midiTest"; false for anything else.
@@ -4276,7 +4379,7 @@ void Bridge::applyChain(const SessionPtr& sp, const std::string& track) {
         if (desc) st["name"] = desc->name;
         if (slot) {
             slot->bypass = bypass;
-            ts.chain->setAutomation(*slot, autoLanes(*slot, sl.contains("auto") ? sl["auto"] : json()));
+            ts.chain->setAutomation(*slot, autoLanes(*slot, sl.contains("auto") ? sl["auto"] : json(), ts.chain->rate()));
             next.push_back(slot);
             st["status"] = "ok";
             st["latency"] = slot->plugin->latency();

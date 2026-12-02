@@ -84,6 +84,17 @@ pub fn apply(old: &Old, prefs: &mut dyn Prefs, paths: &HashMap<String, PathBuf>)
     for (id, v) in old.with_prefix("daw.view.") {
         let (Some(p), Ok(v)) = (paths.get(id), serde_json::from_str::<Value>(v)) else { continue };
         if let Some(view) = view_from_web(&v) { out.push((format!("view:{}", p.display()), view)); }
+        // This person's loop there (ticks in the web, beats here).
+        if let Some(l) = loop_from_web(&v) { out.push((format!("loop:{}", p.display()), l)); }
+    }
+    // The armed track (Record Enable) goes into the project's view.
+    for (id, v) in old.with_prefix("daw.armed.") {
+        let (Some(p), true) = (paths.get(id), !v.is_empty() && v != "null") else { continue };
+        let key = format!("view:{}", p.display());
+        match out.iter_mut().find(|(k, _)| *k == key) {
+            Some((_, view)) => { view["armed"] = json!(v); }
+            None => out.push((key, json!({ "armed": v }))),
+        }
     }
     for (id, v) in old.with_prefix("daw.hidden.") {
         let Some(p) = paths.get(id) else { continue };
@@ -113,7 +124,20 @@ pub fn view_from_web(v: &Value) -> Option<Value> {
         "ppb": ppt * project::PPQ,
         "playhead": (f("stopTick").unwrap_or(0.0) / project::PPQ).max(0.0),
         "session": v.get("view").and_then(Value::as_str) == Some("session"),
-    }))
+    })).map(|mut o| {
+        // The selection and the selected track, when it kept them.
+        let clips: Vec<&str> = v.get("selection").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).collect()).unwrap_or_default();
+        if !clips.is_empty() { o["clips"] = json!(clips); }
+        if let Some(t) = v.get("selectedTrack").and_then(Value::as_str) { o["track"] = json!(t); }
+        o
+    })
+}
+
+/// The web's per-project loop (`{on, s, e}` in ticks) as the native keeps it (beats).
+fn loop_from_web(v: &Value) -> Option<Value> {
+    let l = v.get("loop")?;
+    let (on, s, e) = (l.get("on")?.as_bool()?, l.get("s")?.as_f64()?, l.get("e")?.as_f64()?);
+    (s.is_finite() && e.is_finite() && s >= 0.0 && e >= s).then(|| json!({ "on": on, "s": s / project::PPQ, "e": e / project::PPQ }))
 }
 
 /// Pins (project ids, first on top) and the old Projects' Trash (`trashed` ms), as the native marks by file path.

@@ -375,8 +375,7 @@ public:
         }
         nCc_ = 0;
 
-        const double quarters = t.sample / t.rate * t.bpm / 60.0;
-        const double barQuarters = t.sigNum * 4.0 / std::max(1, t.sigDen);
+        const double quarters = quartersOf(t);
         context_ = {};
         context_.state = ProcessContext::kTempoValid | ProcessContext::kTimeSigValid |
                          ProcessContext::kProjectTimeMusicValid | ProcessContext::kBarPositionValid |
@@ -387,7 +386,7 @@ public:
         context_.projectTimeSamples = TSamples(t.sample);
         context_.continousTimeSamples = TSamples(sampleTime_);
         context_.projectTimeMusic = quarters;
-        context_.barPositionMusic = std::floor(quarters / barQuarters) * barQuarters;
+        context_.barPositionMusic = barOf(t, quarters);
         context_.tempo = t.bpm;
         context_.timeSigNumerator = t.sigNum;
         context_.timeSigDenominator = t.sigDen;

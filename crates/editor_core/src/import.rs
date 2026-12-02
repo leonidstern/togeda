@@ -57,9 +57,33 @@ pub fn stamped_places(stamps: &[Option<f64>], start: f64, tick: f64, tick_of: &d
 /// Seconds as hh:mm:ss.
 fn tc_text(sec: f64) -> String { let s = sec.max(0.0).round() as u64; format!("{:02}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60) }
 
+/// The audio files Togeda takes: what the engine decodes (WAV, AIFF, FLAC, MP3) and what only Apple's decoders read,
+/// which the app turns into FLAC first (`needs_apple`). No Ogg or Opus: nothing decodes them.
 pub fn is_sound(p: &Path) -> bool {
     let ext = p.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
-    matches!(ext.as_str(), "wav" | "flac" | "aif" | "aiff" | "mp3" | "m4a" | "caf" | "ogg" | "opus")
+    matches!(ext.as_str(), "wav" | "wave" | "bwf" | "flac" | "aif" | "aiff" | "aifc" | "mp3") || is_apple(p)
+}
+/// M4A (AAC or ALAC), AAC, CAF: read only by Apple's decoders (the app converts them, `Live::convert_audio`).
+fn is_apple(p: &Path) -> bool {
+    let ext = p.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
+    matches!(ext.as_str(), "m4a" | "aac" | "caf")
+}
+/// Whether a file the engine refused (`err`, from `Live::import`) is one to convert with Apple's decoders: the engine
+/// doesn't know its format (its extension may lie, so any file it calls "unsupported format" is tried).
+pub fn needs_apple(p: &Path, err: &anyhow::Error) -> bool {
+    is_apple(p) || format!("{err:#}").contains("unsupported format")
+}
+
+/// Files over this are refused before they are read (the old app's limit; the app converts no more either).
+pub const MAX_BYTES: u64 = 2_000_000_000;
+
+/// A file's bytes for import: refused with its name when it's missing, unreadable or over 2 GB.
+pub fn read_sound(p: &Path) -> Result<Vec<u8>> {
+    let file = p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+    let size = std::fs::metadata(p).map_err(|e| anyhow!("{file}: {e}"))?.len();
+    if size > MAX_BYTES { return Err(anyhow!("{file} is larger than 2 GB")); }
+    if size == 0 { return Err(anyhow!("{file} is empty")); }
+    std::fs::read(p).map_err(|e| anyhow!("{file}: {e}"))
 }
 
 pub fn name_of(p: &Path) -> String {
@@ -68,22 +92,45 @@ pub fn name_of(p: &Path) -> String {
 
 pub fn sha256(bytes: &[u8]) -> String { project::audio::sha256_hex(bytes) }
 
-/// Copies `bytes` into `<folder>/Audio Files/` under the file's name, or "<name> 2" when another file has it; a
-/// file with the same bytes already there is used as it is. Returns the kept path.
+/// Copies `bytes` into `<folder>/Audio Files/` under the file's name, or "<name> 2" when another file has it; the
+/// same audio already there under any name is used as it is (never kept twice). The bytes go to a hidden temporary
+/// file first and take their name only once whole, so a crash or a full disk never leaves a cut-off sound there.
+/// Returns the kept path.
 pub fn keep(folder: &Path, from: &Path, bytes: &[u8]) -> Result<PathBuf> {
     let dir = folder.join("Audio Files");
     std::fs::create_dir_all(&dir)?;
     let stem = from.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "Audio".into());
     let ext = from.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default();
-    for k in 1.. {
-        let p = dir.join(if k == 1 { format!("{stem}{ext}") } else { format!("{stem} {k}{ext}") });
-        match std::fs::read(&p) {
-            Ok(b) if b == bytes => return Ok(p),
-            Ok(_) => continue,
-            Err(_) => { std::fs::write(&p, bytes)?; return Ok(p); }
+    if let Some(same) = same_audio(&dir, bytes) { return Ok(same); }
+    static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let tmp = dir.join(format!(".{stem}.part-{}-{}", std::process::id(), N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
+    let written = (|| { use std::io::Write; let mut f = std::fs::File::create(&tmp)?; f.write_all(bytes)?; f.sync_all() })();
+    if let Err(e) = written { let _ = std::fs::remove_file(&tmp); return Err(anyhow!("couldn't keep {stem}{ext} in Audio Files: {e}")); }
+    let done = (|| {
+        for k in 1..10_000 {
+            let p = dir.join(if k == 1 { format!("{stem}{ext}") } else { format!("{stem} {k}{ext}") });
+            if std::fs::symlink_metadata(&p).is_ok() { continue; }
+            // A link takes the name only while nobody has it; a disk without links (exFAT) gets a rename.
+            match std::fs::hard_link(&tmp, &p) {
+                Ok(()) => return Ok(p),
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(_) => { std::fs::rename(&tmp, &p)?; return Ok(p); }
+            }
         }
-    }
-    unreachable!()
+        Err(anyhow!("too many files named {stem} in Audio Files"))
+    })();
+    let _ = std::fs::remove_file(&tmp);
+    done
+}
+
+/// A file in `dir` holding exactly `bytes` (same size first, then the bytes), not hidden.
+fn same_audio(dir: &Path, bytes: &[u8]) -> Option<PathBuf> {
+    let rd = std::fs::read_dir(dir).ok()?;
+    let mut paths: Vec<PathBuf> = rd.flatten().filter(|e| {
+        !e.file_name().to_string_lossy().starts_with('.') && e.metadata().is_ok_and(|m| m.is_file() && m.len() == bytes.len() as u64)
+    }).map(|e| e.path()).collect();
+    paths.sort();
+    paths.into_iter().find(|p| std::fs::read(p).is_ok_and(|b| b == bytes))
 }
 
 /// A WAV file's (frames, rate) from its header: the data chunk's size over the block size.
@@ -113,8 +160,9 @@ pub fn place_audio_at(e: &mut project::edit::Editor, items: &[(String, f64, Stri
     let mut out = Placed::default();
     let song = e.song();
     let fits = |id: &str| project::edit::holds_clips(project::edit::find_track(&song, id)) && !project::edit::find_track(&song, id).is_some_and(|t| t.midi);
+    // A MIDI or protected track put on: the new track goes right under it.
+    let mut after = onto.filter(|t| project::edit::find_track(&song, t).is_some()).or(after).map(str::to_string);
     let mut onto = onto.filter(|t| fits(t) && !e.shut(t)).map(str::to_string);
-    let mut after = onto.clone().or_else(|| after.map(str::to_string));
     for (i, (hash, frames, name)) in items.iter().enumerate() {
         if *frames <= 0.0 { continue; }
         let tick = ticks.get(i).copied().unwrap_or(0.0);
@@ -179,6 +227,45 @@ mod tests {
         // The same drop on a project that starts at 01:00:00 lands at its time.
         assert_eq!(super::stamped_places(&[Some(3610.0)], 3600.0, 0.0, &tick_of).0, vec![19200.0]);
         assert_eq!(super::stamped_places(&[None], 0.0, 5.0, &tick_of), (vec![5.0], String::new()));
+    }
+
+    #[test]
+    fn keep_names_new_audio_once_and_finds_the_same_audio_under_any_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let a = super::keep(dir.path(), std::path::Path::new("/x/Kick.wav"), b"one").unwrap();
+        assert!(a.ends_with("Audio Files/Kick.wav"));
+        let b = super::keep(dir.path(), std::path::Path::new("/y/Kick.wav"), b"two").unwrap();
+        assert!(b.ends_with("Audio Files/Kick 2.wav"));
+        assert_eq!(super::keep(dir.path(), std::path::Path::new("/z/Other.wav"), b"one").unwrap(), a, "the same audio isn't kept twice");
+        let left: Vec<String> = std::fs::read_dir(dir.path().join("Audio Files")).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().to_string()).collect();
+        assert_eq!(left.len(), 2, "no temporary files left: {left:?}");
+        assert_eq!(std::fs::read(&b).unwrap(), b"two");
+    }
+
+    #[test]
+    fn read_sound_refuses_empty_and_missing_files_by_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("Empty.wav");
+        std::fs::write(&p, b"").unwrap();
+        assert_eq!(format!("{:#}", super::read_sound(&p).unwrap_err()), "Empty.wav is empty");
+        assert!(format!("{:#}", super::read_sound(&dir.path().join("Gone.wav")).unwrap_err()).starts_with("Gone.wav: "));
+        assert!(super::is_sound(std::path::Path::new("a.AIFC")) && super::is_sound(std::path::Path::new("a.bwf")) && super::is_sound(std::path::Path::new("a.wave")));
+        assert!(!super::is_sound(std::path::Path::new("a.ogg")) && !super::is_sound(std::path::Path::new("a.opus")));
+        assert!(super::needs_apple(std::path::Path::new("a.m4a"), &anyhow::anyhow!("x")));
+        assert!(super::needs_apple(std::path::Path::new("a.wav"), &anyhow::anyhow!("a: unsupported format")));
+        assert!(!super::needs_apple(std::path::Path::new("a.wav"), &anyhow::anyhow!("a: corrupt or unsupported encoding")));
+    }
+
+    #[test]
+    fn audio_dropped_on_a_midi_track_lands_on_a_new_track_right_under_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut d = open(dir.path());
+        let before = d.song();
+        let i = before.tracks.iter().position(|t| t.midi).unwrap();
+        let midi = before.tracks[i].id.clone();
+        let got = d.ed.tx("Import Audio", |e| super::place_audio(e, &items(1), Some(&midi), None, 0.0, false));
+        assert_eq!(got.tracks.len(), 1);
+        assert_eq!(d.song().tracks[i + 1].id, got.tracks[0]);
     }
 
     #[test]

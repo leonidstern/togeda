@@ -695,8 +695,8 @@ impl Shell {
             if let Some(folder) = crate::export_job::stems_folder(d).filter(|_| job.stems) {
                 let dr = doc.read(cx);
                 let (song, project) = (dr.song.clone(), dr.name().to_string());
-                // Tracks whose plug-ins were printed (the same list render_in_app prints).
-                let printed: std::collections::HashSet<String> = if o.printed { editor_core::chains::print_tracks(&song).into_iter().collect() } else { Default::default() };
+                // Tracks whose plug-ins were printed (the same list render_in_app prints: outboard gear left out).
+                let printed: std::collections::HashSet<String> = if o.printed { editor_core::hardware::split_gear(&song, editor_core::chains::print_tracks(&song)).1.into_iter().collect() } else { Default::default() };
                 let (job, d) = (job.clone(), d.clone());
                 let st = status.downgrade();
                 cx.spawn(async move |_, cx| {
@@ -705,7 +705,7 @@ impl Shell {
                     let sl = live.clone();
                     let user = match live.handle.spawn(async move { editor_core::share::session(&sl.client, &site).await }).await { Ok(Some(s)) => s.who(), _ => "Togeda".to_string() };
                     let text = editor_core::session_info::session_info(&editor_core::session_info::Context {
-                        song: &song, project: &project, version: None, user: &user, now_ms: crate::panels::now_ms(), printed: &printed, quick: &quick,
+                        song: &song, project: &project, version: None, user: &user, now_ms: crate::panels::now_ms(), printed: &printed, quick: &quick, engine_rate: live.rate,
                     }, &job, &d);
                     let l = live.clone();
                     // A note that can't be written doesn't undo the export; the line says so.
@@ -831,7 +831,7 @@ impl Shell {
         }).detach();
     }
     /// Tab: the Session View in the timeline's place, and back.
-    fn toggle_session(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(in crate::app) fn toggle_session(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(doc) = self.doc.clone() else { return };
         let mix = self.mix.clone();
         let peaks = self.timeline.read(cx).data.peaks.clone();
@@ -1232,6 +1232,29 @@ impl Shell {
             g.push(("range", d.range.as_ref().map_or(String::new(), |r| format!("{:.2}-{:.2} on {}", r.s / project::PPQ, r.e / project::PPQ, r.tracks.len()))));
             g.push(("insert", d.insert.as_ref().map_or(String::new(), |i| format!("{:.2} on {}", i.tick / project::PPQ, track(&i.track)))));
             g.push(("last_step", d.last_step.clone().unwrap_or_default()));
+            // The song as words, for scripts that check what an edit did (web scenarios moved over, T2).
+            let names = |f: &dyn Fn(&project::types::Track) -> bool| s.tracks.iter().filter(|t| f(t)).map(|t| t.name.clone()).collect::<Vec<_>>().join(", ");
+            let sel: Vec<_> = d.selected_clips.ids().iter().filter_map(|i| s.clips.iter().find(|c| &c.id == i)).collect();
+            g.push(("track_names", names(&|_| true)));
+            g.push(("muted_tracks", names(&|t| t.mute)));
+            g.push(("protected_tracks", names(&|t| t.protect.is_some())));
+            g.push(("group_tracks", names(&|t| t.group)));
+            g.push(("vca_tracks", names(&|t| t.vca)));
+            g.push(("mix_groups", s.mix_groups.iter().map(|m| m.name.clone()).collect::<Vec<_>>().join(", ")));
+            g.push(("sections", s.sections.iter().map(|x| format!("{}@{:.2}", x.name, x.start / project::PPQ)).collect::<Vec<_>>().join(", ")));
+            g.push(("bpm", format!("{}", s.bpm)));
+            g.push(("selected_clip_starts", sel.iter().map(|c| format!("{:.2}", c.span.s / project::PPQ)).collect::<Vec<_>>().join(", ")));
+            g.push(("selected_clip_gains", sel.iter().map(|c| format!("{}", c.gain_db)).collect::<Vec<_>>().join(", ")));
+            g.push(("selected_clip_fades", sel.iter().filter(|c| c.fades.is_some()).count().to_string()));
+            g.push(("selected_clip_muted", sel.iter().filter(|c| c.mute).count().to_string()));
+            g.push(("comments", s.comments.len().to_string()));
+            // The selected track's comp: each range copied to Main and the take it plays ("16.00-32.00 Take 3").
+            let comps = d.selected_track.as_deref().and_then(|id| project::edit::find_track(s, id)).map_or(String::new(), |t| {
+                let mut v: Vec<_> = t.comps.iter().collect();
+                v.sort_by(|a, b| a.s.total_cmp(&b.s));
+                v.iter().map(|c| format!("{:.2}-{:.2} {}", c.s / project::PPQ, c.e / project::PPQ, t.lanes.iter().find(|l| l.id == c.lane).map_or("Main", |l| l.name.as_str()))).collect::<Vec<_>>().join(", ")
+            });
+            g.push(("comps", comps));
         }
         g
     }

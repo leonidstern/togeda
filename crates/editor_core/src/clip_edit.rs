@@ -309,17 +309,17 @@ pub fn read_smf(b: &[u8]) -> Result<Vec<SmfPart>, String> {
         let mut notes: Vec<SmfNote> = vec![];
         let vlq = |o: &mut usize| { let mut n: u64 = 0; loop { let x = byte(*o); *o += 1; n = (n << 7) | (x & 0x7f) as u64; if x & 0x80 == 0 || *o >= end { break; } } n };
         while o < end {
-            tick += vlq(&mut o);
+            tick = tick.saturating_add(vlq(&mut o));
             if byte(o) & 0x80 != 0 { status = byte(o); o += 1; } else if status == 0 { break; }
             let (ty, ch) = (status & 0xf0, (status & 0x0f) as usize);
             if status == 0xff {
                 let meta = byte(o); o += 1;
                 let n = vlq(&mut o) as usize;
-                if meta == 0x03 && name.is_empty() { name = String::from_utf8_lossy(&b[o.min(b.len())..(o + n).min(b.len())]).replace('\0', "").trim().to_string(); }
-                o += n;
+                if meta == 0x03 && name.is_empty() { name = String::from_utf8_lossy(&b[o.min(b.len())..o.saturating_add(n).min(b.len())]).replace('\0', "").trim().to_string(); }
+                o = o.saturating_add(n);
                 if meta == 0x2f { break; }
                 status = 0;
-            } else if status == 0xf0 || status == 0xf7 { let n = vlq(&mut o) as usize; o += n; status = 0; }
+            } else if status == 0xf0 || status == 0xf7 { let n = vlq(&mut o) as usize; o = o.saturating_add(n); status = 0; }
             else if ty == 0x90 || ty == 0x80 {
                 let (p, vel) = (byte(o) as usize, byte(o + 1) as i64);
                 o += 2;
@@ -327,11 +327,11 @@ pub fn read_smf(b: &[u8]) -> Result<Vec<SmfPart>, String> {
                 if ty == 0x90 && vel != 0 { open.entry(k).or_default().push((tick, vel)); }
                 else if let Some(q) = open.get_mut(&k).filter(|q| !q.is_empty()) {
                     let (t0, v) = q.remove(0);
-                    notes.push(SmfNote { p: p as i64, t: t0 as f64 / per, d: (tick - t0).max(1) as f64 / per, v });
+                    notes.push(SmfNote { p: p as i64, t: t0 as f64 / per, d: tick.saturating_sub(t0).max(1) as f64 / per, v });
                 }
             } else if ty == 0xc0 || ty == 0xd0 { o += 1; } else { o += 2; }
         }
-        for (k, q) in &open { for (t0, v) in q { notes.push(SmfNote { p: (k % 128) as i64, t: *t0 as f64 / per, d: (tick - t0).max(1) as f64 / per, v: *v }); } }
+        for (k, q) in &open { for (t0, v) in q { notes.push(SmfNote { p: (k % 128) as i64, t: *t0 as f64 / per, d: tick.saturating_sub(*t0).max(1) as f64 / per, v: *v }); } }
         if !notes.is_empty() {
             notes.sort_by(|x, y| x.t.total_cmp(&y.t).then(x.p.cmp(&y.p)));
             parts.push(SmfPart { name, notes });
@@ -602,6 +602,41 @@ mod tests {
         b.extend((t.len() as u32).to_be_bytes());
         b.extend(t);
         b
+    }
+
+    /// A .mid with one track holding `t`, its chunk length as given.
+    fn smf_of(t: &[u8], len: u32) -> Vec<u8> {
+        let mut b = b"MThd".to_vec();
+        b.extend([0, 0, 0, 6, 0, 0, 0, 1, 0x01, 0xe0]);
+        b.extend(b"MTrk");
+        b.extend(len.to_be_bytes());
+        b.extend(t);
+        b
+    }
+
+    #[test]
+    fn damaged_and_empty_mid_files_say_so_and_never_crash() {
+        // Only meta events (a tempo, a name, the end): no notes.
+        let meta = [0, 0xff, 0x51, 3, 7, 0xa1, 0x20, 0, 0xff, 0x03, 2, b'X', b'Y', 0, 0xff, 0x2f, 0];
+        assert_eq!(read_smf(&smf_of(&meta, meta.len() as u32)), Err("the MIDI file has no notes".to_string()));
+        // A meta event whose length runs to the end of memory (an endless run of 0xff length bytes).
+        let mut huge = vec![0, 0xff, 0x03];
+        huge.extend([0xff; 12]);
+        huge.push(0x7f);
+        assert!(read_smf(&smf_of(&huge, huge.len() as u32)).is_err());
+        // A delta time that overflows, then notes: no panic.
+        let mut wrap = vec![];
+        for _ in 0..3 { wrap.extend([0xff; 10]); wrap.extend([0x7f, 0x90, 60, 100]); }
+        wrap.extend([0x00, 0x80, 60, 0]);
+        let _ = read_smf(&smf_of(&wrap, wrap.len() as u32));
+        // A chunk that says it is longer than the file, cut off mid-note, and a sysex past the end.
+        let cut = [0, 0x90, 60, 100, 0x83];
+        let _ = read_smf(&smf_of(&cut, u32::MAX));
+        let sysex = [0, 0xf0, 0xff, 0xff, 0xff, 0x7f, 1, 2];
+        assert!(read_smf(&smf_of(&sysex, sysex.len() as u32)).is_err());
+        // A header alone, or junk.
+        assert!(read_smf(b"MThd\0\0\0\x06\0\0\0\x01\x01\xe0").is_err());
+        assert!(read_smf(b"RIFF....").is_err());
     }
 
     #[test]

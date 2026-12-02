@@ -141,8 +141,10 @@ impl Shell {
         self.show_alt(Shape::Name { title: "Rename Project".into(), ok: "Rename".into(), text }, window, cx, move |this, sheet, ev, window, cx| {
             let AltEvent::Name(name) = ev else { return };
             if *name == was { return this.close_sheet(window, cx); }
-            // The open project is renamed from its own window, not from under it.
-            if this.is_open(&f, cx) { return sheet.update(cx, |s, cx| s.set_error("This project is open: open another project to rename it.", cx)); }
+            // A project open in any tab is renamed from there, not from under it.
+            let canon = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+            let in_tab = super::super::tabs::open_files(cx).iter().any(|o| { let o = canon(o); o == canon(&f) || f.parent().is_some_and(|dir| o.starts_with(canon(dir))) });
+            if this.is_open(&f, cx) || in_tab { return sheet.update(cx, |s, cx| s.set_error("This project is open in a tab: close its tab to rename it.", cx)); }
             match pr::rename(&f, name) {
                 Ok(now) => {
                     let mut m = pr::Marks::load();

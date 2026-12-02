@@ -71,7 +71,7 @@ struct WarpStreams::Slot {
     std::atomic<float> ring[kRing * 2] = {};
 };
 
-WarpStreams::WarpStreams() : slots_(new Slot[kSlots]) {}
+WarpStreams::WarpStreams(int rate) : slots_(new Slot[kSlots]), rate_(float(rate > 0 ? rate : 48000)) {}
 
 WarpStreams::~WarpStreams() {
     for (int i = 0; i < kSlots; ++i) delete slots_[i].want.load();
@@ -159,7 +159,7 @@ int WarpStreams::step(Slot& s) {
                 const int ch = p->channel < 0 && p->src.channels >= 2 ? 2 : 1;
                 if (!s.stretch || s.channels != ch) {
                     s.stretch = std::make_unique<Stretch>(1);
-                    s.stretch->presetDefault(ch, 48000.0f);
+                    s.stretch->presetDefault(ch, rate_);
                     s.channels = ch;
                 }
                 s.stretch->setTransposeSemitones(p->transpose);

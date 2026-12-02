@@ -376,6 +376,9 @@ private:
     int64_t next_ = 0;        // where playback would go on after the last block
     int fadeLeft_ = 0;        // frames of the running transport fade still to go
     bool fadeOld_ = false;    // it fades out the audio at oldPos_ (else only fades in)
+    // A loop wrap where nothing sounds across the loop's start: the start plays at once at full level (its downbeat
+    // isn't softened) and only what follows the loop's end fades out under it.
+    bool fadeNewFull_ = false;
     int64_t oldPos_ = 0;
 };
 

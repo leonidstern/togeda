@@ -1,4 +1,4 @@
-// A file decoded whole into memory at 48 kHz, planar, and a warped clip's
+// A file decoded whole into memory at the engine's rate (48 kHz unless told), planar, and a warped clip's
 // render made from it (the engine's media code: daw::media::Decoder,
 // Resampler, renderClip). Shared by togeda-render (headless bounces) and
 // the app's own exports (NativeExport.h), so both hear what NativeEngine plays.
@@ -39,7 +39,7 @@ private:
     std::FILE* f_;
 };
 
-// A file decoded whole, planar, at 48 kHz (NativeEngine::decode's in-memory path).
+// A file decoded whole, planar, at `rate` (NativeEngine::decode's in-memory path).
 struct Decoded {
     std::vector<float> planar;
     int64_t frames = 0;
@@ -50,8 +50,7 @@ struct Decoded {
     const float* data() const { return view ? view : planar.data(); }
 };
 
-inline bool decode(const std::filesystem::path& path, Decoded& d) {
-    constexpr int kRate = 48000;
+inline bool decode(const std::filesystem::path& path, Decoded& d, int kRate = 48000) {
 #ifdef _WIN32
     std::FILE* f = _wfopen(path.c_str(), L"rb");  // path.string() loses names outside the code page
 #else
@@ -107,9 +106,9 @@ inline bool decode(const std::filesystem::path& path, Decoded& d) {
 // Only frames [from, to) of a file decoded (Leo 2026-11-30, recs 5 and 6: Commit Track and Render with Plug-in
 // decode what they play, not every file whole). The result is the whole file's length, so frame numbers stay the
 // file's own, but the buffer is the system's zero pages (calloc) outside the stretch: memory isn't touched there.
-// A 48 kHz file seeks to `from`; another rate is resampled from its start (the resampler's phase) up to `to` only.
-inline bool decodeRange(const std::filesystem::path& path, Decoded& d, int64_t from, int64_t to) {
-    constexpr int kRate = 48000;
+// Frames are at `rate`: a file at that rate seeks to `from`; another is resampled from its start (the resampler's
+// phase) up to `to` only.
+inline bool decodeRange(const std::filesystem::path& path, Decoded& d, int64_t from, int64_t to, int kRate = 48000) {
 #ifdef _WIN32
     std::FILE* f = _wfopen(path.c_str(), L"rb");
 #else
@@ -124,7 +123,7 @@ inline bool decodeRange(const std::filesystem::path& path, Decoded& d, int64_t f
     const auto info = dec->info();
     const bool resample = info.rate != uint32_t(kRate) && info.rate > 0;
     const int64_t total = int64_t(resample ? daw::media::Resampler::outputFrames(info.frames, info.rate, uint32_t(kRate)) : info.frames);
-    if (total <= 0) return decode(path, d);  // no length in the header: the whole file, as before
+    if (total <= 0) return decode(path, d, kRate);  // no length in the header: the whole file, as before
     from = std::clamp<int64_t>(from, 0, total);
     to = std::clamp<int64_t>(to, from, total);
     const int channels = int(std::max<uint32_t>(1, info.channels));
@@ -136,7 +135,7 @@ inline bool decodeRange(const std::filesystem::path& path, Decoded& d, int64_t f
     d.planar.clear();
     d.channels = channels;
     d.frames = total;
-    int64_t pos = 0;  // 48 kHz frame of the next sample in
+    int64_t pos = 0;  // frame (at kRate) of the next sample in
     if (!resample && from > 0) {
         if (!dec->seekFrame(uint64_t(from))) {  // a decoder that can't: read up to it
             std::vector<float> skip(4096 * ch);
@@ -190,14 +189,15 @@ inline std::vector<uint8_t> peaksOf(const std::filesystem::path& path) {
     return pb.finish(info.rate);
 }
 
-// A decoded file made into a warped clip's render (NativeEngine::render: daw::media::renderClip), in place.
-inline bool warp(Decoded& d, const std::vector<daw::media::WarpPoint>& map, const daw::media::WarpSettings& settings) {
+// A decoded file made into a warped clip's render (NativeEngine::render: daw::media::renderClip), in place. `rate`
+// is the one it was decoded at, which the map's frames count in.
+inline bool warp(Decoded& d, const std::vector<daw::media::WarpPoint>& map, const daw::media::WarpSettings& settings, int rate = 48000) {
     if (map.size() < 2 || d.frames <= 0) return false;
     const auto ch = std::size_t(d.channels), n = std::size_t(d.frames);
     std::vector<float> inter(n * ch);
     for (std::size_t i = 0; i < n; ++i)
         for (std::size_t c = 0; c < ch; ++c) inter[i * ch + c] = d.planar[c * n + i];
-    const auto out = daw::media::renderClip(inter.data(), n, uint32_t(ch), 48000u, map, settings);
+    const auto out = daw::media::renderClip(inter.data(), n, uint32_t(ch), uint32_t(rate), map, settings);
     if (out.empty()) return false;
     d.frames = int64_t(out.size() / ch);
     d.planar.assign(out.size(), 0.0f);

@@ -265,6 +265,14 @@ impl Mix {
         cx.emit(MixEvent::Launch);
         cx.notify();
     }
+    /// The playhead jumped while playing (song frames): launched clips play on through it, at the same place in
+    /// their loops (main.tsx `launcher.jump`).
+    pub fn jump(&mut self, from: f64, to: f64, cx: &mut Context<Self>) {
+        if !self.launcher.active() || from == to { return; }
+        self.launcher.jump(from, to);
+        cx.emit(MixEvent::Launch);
+        cx.notify();
+    }
     pub fn back_to_arrangement(&mut self, cx: &mut Context<Self>) {
         self.launcher.back_to_arrangement(self.transport.pos);
         cx.emit(MixEvent::Launch);
@@ -284,7 +292,11 @@ impl Mix {
         }
         cx.notify();
     }
-    fn auto_ticks(&self, song: &Song) -> f64 { self.transport.pos / Self::frames_per_tick(song) }
+    /// Where Touch and Latch write: the transport's place through the song's tempo map (steps and ramps count), at
+    /// the song's first tempo only for a song without one.
+    fn auto_ticks(&self, song: &Song) -> f64 {
+        match &song.tempo { Some(m) => m.tick_at(self.transport.pos), None => self.transport.pos / Self::frames_per_tick(song) }
+    }
     /// The lane a fader or pan drag key ("id" or "pan:id") records into: (node, target); None for sends. Main's key is
     /// its own node's id in the lanes.
     fn auto_lane_of<'a>(song: &'a Song, key: &'a str) -> Option<(&'a str, &'static str)> {
@@ -435,7 +447,8 @@ pub fn write_volume(doc: &Entity<Doc>, id: &str, db: f64, cx: &mut gpui::App) {
 pub fn write_volumes(doc: &Entity<Doc>, v: &[(String, f64)], cx: &mut gpui::App) {
     if v.len() == 1 { return write_volume(doc, &v[0].0, v[0].1, cx); }
     doc.update(cx, |d, cx| d.write("Volume", cx, |e| for (id, db) in v {
-        e.set_track(id, project::edit::TrackFields { volume_db: Some(db.clamp(VOL_MIN, VOL_MAX)), ..Default::default() })
+        let db = db.clamp(VOL_MIN, VOL_MAX);
+        if id == MAIN_ID { e.set_master_volume(db) } else { e.set_track(id, project::edit::TrackFields { volume_db: Some(db), ..Default::default() }) }
     }));
 }
 pub fn write_pan(doc: &Entity<Doc>, id: &str, pan: f64, cx: &mut gpui::App) {

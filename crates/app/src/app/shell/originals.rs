@@ -12,7 +12,7 @@ pub(in crate::app) type Go = Box<dyn FnOnce(&mut Shell, Vec<String>, &mut Window
 impl Shell {
     /// Checks `hashes` against the api, then runs `go`, after the person's pick when some are still quick copies.
     pub(in crate::app) fn originals_first(&mut self, what: &'static str, verb: &'static str, hashes: Vec<String>, window: &mut Window, cx: &mut Context<Self>, go: Go) {
-        let project = self.doc.as_ref().and_then(|d| quick::online_id(d.read(cx).edit.project_id()));
+        let (project, known) = self.doc.as_ref().map_or((None, false), |d| { let d = d.read(cx); (d.online.quick_project(d.edit.project_id()), d.online.standing_online == Some(true)) });
         let live = self.timeline.read(cx).live();
         let (Some(project), Some(live)) = (project, live) else { return go(self, vec![], window, cx) };
         if hashes.is_empty() { return go(self, vec![], window, cx); }
@@ -22,9 +22,12 @@ impl Shell {
         let before = self.song_now(cx);
         cx.spawn_in(window, async move |this, cx| {
             let l = live.clone();
-            // A check that can't be made (offline, signed out) on an online project may hide quick copies: ask about
-            // every file rather than printing them unannounced (the web reads a status it already holds).
-            let left = live.handle.spawn(async move { quick::still_quick(&l.client, &site, &p2, &h2).await }).await.ok().and_then(|r| r.ok()).unwrap_or(all);
+            // A check that can't be made (offline, signed out) on a project known to be online may hide quick copies:
+            // ask about every file rather than printing them unannounced (the web reads a status it already holds). A
+            // project not known to be online (made here, never shared, or never looked at) goes ahead: asking would
+            // only wait for an answer that never comes ("Couldn't check the originals just now").
+            let left = live.handle.spawn(async move { quick::still_quick(&l.client, &site, &p2, &h2).await }).await.ok().and_then(|r| r.ok())
+                .unwrap_or(if known { all } else { vec![] });
             let _ = this.update_in(cx, |this, window, cx| {
                 if this.sheet.as_ref().map(|s| s.entity_id()) != from { return; }
                 // Audio added while the check ran was never asked about: check again with it.

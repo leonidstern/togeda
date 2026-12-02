@@ -73,6 +73,13 @@ impl TempoMap {
     }
 
     pub fn steady(&self) -> bool { self.points.is_empty() }
+    /// The map for the engine (`nativeTempo`): per segment its first frame, its quarters (start, end or None for the
+    /// last) and its tempo at each end; per signature the quarter it starts on, num and den.
+    pub fn engine_map(&self) -> (Vec<(f64, f64, Option<f64>, f64, f64)>, Vec<(f64, u32, u32)>) {
+        let segs = self.segs.iter().map(|s| (s.f0, s.t0 / PPQ, s.t1.is_finite().then(|| s.t1 / PPQ), s.b0, s.b1)).collect();
+        let sigs = self.sig_segs.iter().map(|s| (s.tick / PPQ, s.n, s.d)).collect();
+        (segs, sigs)
+    }
 
     fn span(&self, s: &Seg, t: f64) -> f64 {
         let dt = t - s.t0;

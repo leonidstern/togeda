@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <climits>
+#include <cmath>
 #include <cstddef>
 
 namespace daw {
@@ -13,6 +14,91 @@ static_assert(offsetof(BridgeLink, ret) == 48, "worker.ts offsets");
 static_assert(offsetof(BridgeLink, cue) == 56, "worker.ts offsets");
 static_assert(offsetof(BridgeLink, send) == 64, "worker.ts offsets");
 static_assert(sizeof(BridgeSendSlot) == 64 + 8 * kBridgeBlock + 8 * kBridgeEvents, "worker.ts offsets");
+
+double TempoMap::quarterAt(double frame) const DAW_NONBLOCKING {
+    if (segs.empty()) return 0;
+    if (frame <= 0) return frame * segs[0].b0 / (60.0 * rate);
+    std::size_t lo = 0, hi = segs.size() - 1;
+    while (lo < hi) {
+        const std::size_t m = (lo + hi + 1) / 2;
+        if (segs[m].frame <= frame) lo = m;
+        else hi = m - 1;
+    }
+    const Seg& g = segs[lo];
+    const double df = frame - g.frame;
+    const double lin = g.q0 + df * g.b0 / (60.0 * rate);
+    const double k = std::isfinite(g.q1) && g.q1 > g.q0 ? (g.b1 - g.b0) / (g.q1 - g.q0) : 0.0;
+    if (!std::isfinite(k) || std::fabs(k) < 1e-12) return lin;
+    const double q = g.q0 + g.b0 * (std::exp(df * k / (60.0 * rate)) - 1.0) / k;  // a ramp (tempo.rs tick_at)
+    return std::isfinite(q) ? q : lin;
+}
+
+double TempoMap::bpmAt(double quarter) const DAW_NONBLOCKING {
+    if (segs.empty()) return 120;
+    if (quarter <= 0) return segs[0].b0;
+    std::size_t lo = 0, hi = segs.size() - 1;
+    while (lo < hi) {
+        const std::size_t m = (lo + hi + 1) / 2;
+        if (segs[m].q0 <= quarter) lo = m;
+        else hi = m - 1;
+    }
+    const Seg& g = segs[lo];
+    if (g.b0 == g.b1 || !std::isfinite(g.q1) || g.q1 <= g.q0) return g.b0;
+    return g.b0 + (g.b1 - g.b0) * (quarter - g.q0) / (g.q1 - g.q0);
+}
+
+void TempoMap::barAt(double quarter, int& num, int& den, double& barStart) const DAW_NONBLOCKING {
+    if (sigs.empty()) {
+        barStart = 0;
+        return;
+    }
+    std::size_t at = 0;
+    while (at + 1 < sigs.size() && sigs[at + 1].q <= quarter + 1e-9) ++at;
+    const Sig& g = sigs[at];
+    num = std::max(1, g.num);
+    den = std::max(1, g.den);
+    const double len = 4.0 * num / den;
+    barStart = g.q + std::floor((quarter - g.q) / len + 1e-9) * len;
+}
+
+namespace {
+int evRank(const NoteEvent& e) {  // 0 note off, 1 note on, 2 anything else (controllers, bend, pressure)
+    const int k = e.status & 0xF0;
+    if (k == 0x80 || (k == 0x90 && e.data2 == 0)) return 0;
+    return k == 0x90 ? 1 : 2;
+}
+int ctrlKey(const NoteEvent& e) {  // one per controller: CC number, then pressure, bend, the rest
+    const int k = e.status & 0xF0;
+    return k == 0xB0 ? (e.data1 & 0x7F) : k == 0xD0 ? 128 : k == 0xE0 ? 129 : 130;
+}
+}  // namespace
+
+int fitEvents(const NoteEvent* in, int n, NoteEvent* out, int room, int& dropped, int reserve) DAW_NONBLOCKING {
+    dropped = 0;
+    room = std::max(room, 0);
+    n = std::min(n, int(kBridgeEvScratch));
+    if (n <= room - reserve) {
+        std::copy(in, in + n, out);
+        return n;
+    }
+    bool keep[kBridgeEvScratch] = {};
+    int left = room;
+    for (int e = 0; e < n && left > 0; ++e)
+        if (evRank(in[e]) == 0) keep[e] = true, --left;
+    left = std::max(0, left - reserve);  // the rest leaves `reserve` for later note offs
+    for (int e = 0; e < n && left > 0; ++e)
+        if (evRank(in[e]) == 1) keep[e] = true, --left;
+    bool seen[131] = {};
+    for (int e = n - 1; e >= 0 && left > 0; --e)  // each controller's latest value
+        if (evRank(in[e]) == 2 && !seen[ctrlKey(in[e])]) seen[ctrlKey(in[e])] = true, keep[e] = true, --left;
+    for (int e = 0; e < n && left > 0; ++e)
+        if (!keep[e]) keep[e] = true, --left;
+    int w = 0;
+    for (int e = 0; e < n; ++e)
+        if (keep[e]) out[w++] = in[e];
+    dropped = n - w;
+    return w;
+}
 
 void BridgeStreams::start(int k, const Transport& t, int mode) {
     Lane& L = lanes_[k];
@@ -131,6 +217,16 @@ void BridgeStreams::fill(int k, const Snapshot& s, int track, const BridgeTempo&
             slot.sigDen = tempo.sigDen;
             slot.timeline = double(L.render.position);
             slot.bpm = tempo.bpm;
+            slot.beat = slot.bar = 0;
+            // The tempo map where the block starts: plug-ins' beat position, tempo and bar follow its steps, ramps
+            // and signature changes (an arpeggiator or a synced delay after a tempo change).
+            if (tempo.map && !tempo.map->empty()) {
+                const double q = tempo.map->quarterAt(slot.timeline);
+                slot.beat = q;
+                slot.bpm = tempo.map->bpmAt(q);
+                tempo.map->barAt(q, slot.sigNum, slot.sigDen, slot.bar);
+                slot.flags |= kBridgeHasBeat;
+            }
             slot.events = 0;
         }
         // Same loop rule as Player::process, so the stream is what playback hears.
@@ -147,7 +243,7 @@ void BridgeStreams::fill(int k, const Snapshot& s, int track, const BridgeTempo&
                 else n = std::min<int>(n, Player::kMaxBlock - (at - L.base) % Player::kMaxBlock);
             }
             // An instrument's notes in this piece (the chain's first plug-in plays them; Player skips their tone).
-            if (!master && slot.events < kBridgeEvents) {
+            if (!master) {
                 NoteEvent* ev = slot.event + slot.events;
                 const int room = kBridgeEvents - slot.events;
                 const bool chase = r.position != L.evNext;
@@ -168,8 +264,9 @@ void BridgeStreams::fill(int k, const Snapshot& s, int track, const BridgeTempo&
                         }
                 }
                 const uint64_t still[2] = {follow ? L.held[0] : 0, follow ? L.held[1] : 0};
-                const int offs = k;
-                k += noteEvents(s, track, r.position, n, ev + k, room - k, chase);
+                // The piece's own events go to scratch first, then into the block as far as it has room (fitEvents).
+                NoteEvent* const tmp = evTmp_;
+                int m = noteEvents(s, track, r.position, n, tmp, kBridgeEvScratch, chase);
                 if (still[0] | still[1]) {  // the chase's note ons for notes held on: dropped (a note starting here stays)
                     uint64_t starts[2] = {0, 0};
                     NoteEvent here[kBridgeEvents];
@@ -177,15 +274,21 @@ void BridgeStreams::fill(int k, const Snapshot& s, int track, const BridgeTempo&
                     for (int e = 0; e < nh; ++e)
                         if ((here[e].status & 0xF0) == 0x90 && here[e].data2 > 0)
                             starts[(here[e].data1 & 0x7F) >> 6] |= uint64_t(1) << (here[e].data1 & 63);
-                    int w = offs;
-                    for (int e = offs; e < k; ++e) {
-                        const int p = ev[e].data1 & 0x7F;
-                        const bool again = ev[e].frame == 0 && (ev[e].status & 0xF0) == 0x90 &&
+                    int w = 0;
+                    for (int e = 0; e < m; ++e) {
+                        const int p = tmp[e].data1 & 0x7F;
+                        const bool again = tmp[e].frame == 0 && (tmp[e].status & 0xF0) == 0x90 &&
                                            (still[p >> 6] >> (p & 63) & 1) && !(starts[p >> 6] >> (p & 63) & 1);
-                        if (!again) ev[w++] = ev[e];
+                        if (!again) tmp[w++] = tmp[e];
                     }
-                    k = w;
+                    m = w;
                 }
+                // Note offs may take all the room left; the rest takes the piece's share of it by its frames, so the
+                // block's later pieces still have room for their notes (a dense lane early on can't crowd them out).
+                int dropped = 0;
+                const int free = room - k, share = int(int64_t(free) * n / std::max(1, kBridgeBlock - done));
+                k += fitEvents(tmp, m, ev + k, free, dropped, free - share);
+                if (dropped) B.eventDrops.fetch_add(dropped, std::memory_order_relaxed);
                 L.evNext = r.position + n;
                 for (int e = 0; e < k; ++e) {
                     const int kind = ev[e].status & 0xF0, p = ev[e].data1 & 0x7F;
