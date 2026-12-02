@@ -161,8 +161,7 @@ impl Render for ExportSheet {
         let kind_v = match o.kind { Kind::Stems => "stems", Kind::Mix => "mix", Kind::Aaf => "aaf" };
         let mut left = div().flex().flex_col().gap(theme::sp(2.)).flex_1().min_w_0();
         left = left.child(sheet::field_row("Export", lw,
-            // AAF is the web's until the app writes it.
-            self.seg("kind", kind_v, &[("stems", "Stems"), ("mix", "Mix")], cx, |o, v| {
+            self.seg("kind", kind_v, &[("stems", "Stems"), ("mix", "Mix"), ("aaf", "AAF")], cx, |o, v| {
                 o.kind = match v { "mix" => Kind::Mix, "aaf" => Kind::Aaf, _ => Kind::Stems };
             }),
             Some(kind_line(o.kind, o.format).into())));

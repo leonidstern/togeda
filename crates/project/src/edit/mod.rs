@@ -39,6 +39,7 @@ pub mod restore;
 pub mod presets;
 mod offers;
 mod verbs;
+pub mod conform;
 pub mod picture;
 
 use crate::read::{read_song, read_song_with, Dirty, Inputs, ReadCache};

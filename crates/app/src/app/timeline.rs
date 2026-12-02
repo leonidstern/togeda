@@ -90,6 +90,9 @@ pub(super) mod timeline_inserts;
 // The picture window's state: opening it again after an edit, this person's offset and overlay, its size.
 #[path = "timeline_picture.rs"]
 mod timeline_picture;
+// Compare with Earlier Cut… and Conform.
+#[path = "timeline_conform.rs"]
+mod timeline_conform;
 
 // Collaborators' avatars and playheads, and Follow.
 #[path = "timeline_people.rs"]
@@ -138,6 +141,8 @@ pub(super) struct Timeline {
     pub(super) picture_sub: Option<Subscription>,
     /// The song the picture's pins were last read from (pins are read again only when the doc changed).
     pub(super) picture_song: (usize, usize),
+    /// The frames of two cuts are being read for Compare with Earlier Cut….
+    pub(super) comparing: bool,
     /// Counts 2-pop checks, so only the newest one's result shows.
     pub(super) pop_check: u64,
     /// The head pop (seconds) the last check read: a moved pop checks again.
@@ -220,10 +225,12 @@ pub(super) struct Timeline {
 }
 
 /// What the toolbar asks of the window around the timeline.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(super) enum ToolbarEvent {
     /// Comments or History: the side panel's tab ("chat" or "versions").
     Side(&'static str),
+    /// Two cuts of the picture were compared: the Conform sheet lists what changed.
+    Conform(Box<editor_core::picture_conform::Report>),
 }
 impl gpui::EventEmitter<ToolbarEvent> for Timeline {}
 
