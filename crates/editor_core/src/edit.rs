@@ -396,7 +396,11 @@ impl SaveJob {
 }
 
 impl EditDoc {
-    pub fn open(path: &Path, user: &str) -> Result<EditDoc> { Self::open_with(path, user, Env::real()) }
+    /// Opens a project for editing; the old window's working copy of it comes in first (`migrate::on_open`).
+    pub fn open(path: &Path, user: &str) -> Result<EditDoc> {
+        if let Some(line) = crate::migrate::on_open(path) { eprintln!("{line}"); }
+        Self::open_with(path, user, Env::real())
+    }
     pub fn open_with(path: &Path, user: &str, env: Env) -> Result<EditDoc> {
         let parts = project::read_parts(path)?;
         let ed = Editor::open(path, user, env)?;

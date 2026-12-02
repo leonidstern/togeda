@@ -1311,6 +1311,14 @@ impl Timeline {
         ov
     }
     fn total_h(&self) -> f32 { self.data.rows.total() }
+    /// Zoom by `f` round canvas x `x`: the beat under the pointer stays put; the person's own zoom ends Follow.
+    fn zoom_at_pointer(&mut self, x: f32, f: f64) {
+        let mx = (x - self.view.lanes_x()).max(0.0) as f64;
+        self.stop_following();
+        let at = self.view.x_beats + mx / self.view.ppb;
+        self.view.ppb = (self.view.ppb * f).clamp(MIN_PPB, crate::samples::max_ppb(self.data.project.bpm));
+        self.view.x_beats = at - mx / self.view.ppb;
+    }
     /// Shows or hides a track's take lanes (its header's arrow, U, the header's menu): the rows are laid out again.
     pub(super) fn toggle_takes(&mut self, id: &str, cx: &mut Context<Self>) {
         if !self.data.project.tracks.iter().any(|t| t.id == id && !t.lanes.is_empty()) { return; }
@@ -1381,6 +1389,7 @@ impl Render for Timeline {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.sync_autos(cx);
         self.check_follow_scroll();
+        self.keep_view(cx); // per project, for the next open
         self.watch_selection(cx);
         let vs = window.viewport_size();
         let (vw, vh) = (f32::from(vs.width), f32::from(vs.height));
@@ -1508,6 +1517,13 @@ impl Render for Timeline {
             .on_action(cx.listener(|this, _: &commands::AddSection, window, cx| { this.add_section_at_playhead(window, cx); cx.notify() }))
             .on_action(cx.listener(|this, _: &commands::PreviousSection, _, cx| { this.section_step(false, cx); cx.notify() }))
             .on_action(cx.listener(|this, _: &commands::NextSection, _, cx| { this.section_step(true, cx); cx.notify() }))
+            .on_action(cx.listener(|this, _: &commands::SelectTrackAbove, _, cx| this.select_track_by(-1, cx)))
+            .on_action(cx.listener(|this, _: &commands::SelectTrackBelow, _, cx| this.select_track_by(1, cx)))
+            .on_action(cx.listener(|this, _: &commands::MoveLeftOneFrame, _, cx| this.frame_step(-1.0, cx)))
+            .on_action(cx.listener(|this, _: &commands::MoveRightOneFrame, _, cx| this.frame_step(1.0, cx)))
+            .on_action(cx.listener(|this, _: &commands::FitTracks, _, cx| this.fit_tracks(cx)))
+            .on_action(cx.listener(|this, _: &commands::CenterPlayhead, _, cx| this.center_playhead(cx)))
+            .on_action(cx.listener(|this, _: &commands::BarsOrTime, _, cx| this.toggle_clock(cx)))
             .on_action(cx.listener(|this, _: &commands::Buffer64, _, cx| this.set_buffer_menu(64, cx)))
             .on_action(cx.listener(|this, _: &commands::Buffer128, _, cx| this.set_buffer_menu(128, cx)))
             .on_action(cx.listener(|this, _: &commands::Buffer256, _, cx| this.set_buffer_menu(256, cx)))
@@ -1940,6 +1956,13 @@ impl Render for Timeline {
                         this.mouse_up(cx);
                         cx.notify();
                     }))
+                    .on_pinch(cx.listener(|this, ev: &gpui::PinchEvent, _, cx| {
+                        // A trackpad pinch zooms at the pointer, as Cmd+scroll does.
+                        let (ox, _, _, ch) = this.area.get();
+                        this.zoom_at_pointer(f32::from(ev.position.x) - ox, editor_core::keynav::pinch_zoom(ev.delta));
+                        this.clamp(ch);
+                        cx.notify();
+                    }))
                     .on_scroll(cx.listener(|this, ev: &ScrollEvent, _, cx| {
                         let (ox, _, _, ch) = this.area.get();
                         let d = match ev.delta {
@@ -1947,7 +1970,7 @@ impl Render for Timeline {
                             ScrollDelta::Lines(l) => point(px(l.x * 40.0), px(l.y * 40.0)),
                         };
                         let (dx, dy) = (f32::from(d.x), f32::from(d.y));
-                        if dy != 0.0 && !ev.modifiers.platform && !ev.modifiers.control {
+                        if dy != 0.0 && !ev.modifiers.platform && !ev.modifiers.control && !ev.modifiers.alt {
                             // Over a volume or pan box: the wheel changes it (web ScrubField), Shift finer.
                             let (_, oy, _, _) = this.area.get();
                             let (cx_, cy_) = (f32::from(ev.position.x) - ox, f32::from(ev.position.y) - oy);
@@ -1958,15 +1981,11 @@ impl Render for Timeline {
                             this.wave_zoom_by(crate::navgrab::wave_wheel(if dy != 0.0 { dy } else { dx }), cx);
                             return;
                         }
-                        if ev.modifiers.platform || ev.modifiers.control {
-                            // Zoom around the pointer: the beat under it stays put.
-                            let mx = (f32::from(ev.position.x) - ox - this.view.lanes_x()).max(0.0) as f64;
-                            this.stop_following(); // the person's own zoom ends Follow, playing or not
-                            let notches = dy as f64 / 40.0;
-                            let at = this.view.x_beats + mx / this.view.ppb;
-                            this.view.ppb *= ZOOM_NOTCH.powf(notches);
-                            this.view.ppb = this.view.ppb.clamp(MIN_PPB, crate::samples::max_ppb(this.data.project.bpm));
-                            this.view.x_beats = at - mx / this.view.ppb;
+                        if ev.modifiers.platform || ev.modifiers.control || ev.modifiers.alt {
+                            // Cmd, Control or Option (Logic) + wheel: zoom around the pointer, exp(0.01) a pixel as the
+                            // old app (a mouse notch 1.28x).
+                            let z = match ev.delta { ScrollDelta::Lines(l) => (if l.y != 0.0 { l.y } else { l.x }) as f64 * editor_core::keynav::ZOOM_LINE_PX, _ => (if dy != 0.0 { dy } else { dx }) as f64 };
+                            this.zoom_at_pointer(f32::from(ev.position.x) - ox, editor_core::keynav::wheel_zoom(z));
                         } else if this.launcher_on && (HEADER_W..this.view.lanes_x()).contains(&(f32::from(ev.position.x) - ox)) && (dx.abs() > dy.abs() || ev.modifiers.shift) {
                             // Sideways over the launcher: its scene columns scroll, a column at a time.
                             let d = if ev.modifiers.shift { dy } else { dx };

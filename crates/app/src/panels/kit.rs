@@ -60,6 +60,12 @@ impl DevicePanel {
         self.kit.drag = Some(PadDrag { track: track.into(), key: key.into(), pad, v0: v, y0: y, v });
         cx.notify();
     }
+    fn kit_level_reset(&mut self, track: &str, key: &str, pad: i64, cx: &mut Context<Self>) {
+        let Some((_, s)) = self.slot_of(track, key, cx) else { return };
+        let tr = track.to_string();
+        self.doc.update(cx, |dc, cx| dc.write(&format!("Pad {pad} Level {}", kp::db_text(0.0)), cx, move |e| { kp::set_pad_level(e, &tr, &s, pad, 0.0); }));
+        cx.notify();
+    }
     pub(super) fn kit_move(&mut self, ev: &gpui::MouseMoveEvent, cx: &mut Context<Self>) {
         let Some(d) = self.kit.drag.as_mut() else { return };
         d.v = knob::drag(d.v0, d.y0 - f32::from(ev.position.y), ev.modifiers.shift);
@@ -224,6 +230,8 @@ impl DevicePanel {
                 cx.stop_propagation();
                 let y = f32::from(ev.position.y);
                 let (t, kk) = (t4.clone(), k4.clone());
+                // Option-click puts the Level back at 0 dB (web Kit.tsx def), as one step.
+                if ev.modifiers.alt { let _ = this.update(cx, |p, cx| p.kit_level_reset(&t, &kk, k, cx)); return; }
                 let _ = this.update(cx, |p, cx| p.kit_knob_down(&t, &kk, k, v, y, cx));
             });
         div().flex().flex_col().gap(theme::sp(1.)).pt(theme::sp(1.5)).border_t_1().border_color(theme::c(theme::EDGE))
