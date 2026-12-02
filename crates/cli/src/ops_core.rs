@@ -53,7 +53,7 @@ pub const OPS: &[Op] = &[
     Op { name: "color", usage: "color <project> <track> <0-11>", write: true, help: "a track's color by index (Rust CLI only: the Node CLI has no color command)", run: color },
 ];
 
-pub fn find_op(name: &str) -> Option<&'static Op> { OPS.iter().chain(crate::ops_mix::OPS2.iter()).chain(crate::ops_edit::OPS3.iter()).chain(crate::ops_project::OPS_PROJECT.iter()).chain(crate::ops_midi::OPS4.iter()).chain(crate::ops_music::OPS5.iter()).chain(crate::ops_ear::OPS_EAR.iter()).find(|o| o.name == name) }
+pub fn find_op(name: &str) -> Option<&'static Op> { OPS.iter().chain(crate::ops_mix::OPS2.iter()).chain(crate::ops_edit::OPS3.iter()).chain(crate::ops_project::OPS_PROJECT.iter()).chain(crate::ops_midi::OPS4.iter()).chain(crate::ops_music::OPS5.iter()).chain(crate::ops_ear::OPS_EAR.iter()).chain(crate::ops_fx::OPS_FX.iter()).chain(crate::ops_render::OPS_RENDER.iter()).chain(crate::ops_audio::OPS_AUDIO.iter()).chain(crate::ops_loop::OPS_LOOP.iter()).chain(crate::ops_spectrum::OPS_SPECTRUM.iter()).chain(crate::ops_measure::OPS_MEASURE.iter()).chain(crate::process::OPS_PROCESS.iter()).chain(crate::ops_video::OPS_VIDEO.iter()).chain(crate::ops_conform::OPS_CONFORM.iter()).chain(crate::ops_kit::OPS_KIT.iter()).find(|o| o.name == name) }
 
 fn song(o: &Open) -> std::rc::Rc<togeda_project::Song> { o.ed.song() }
 fn tick_of(o: &Open, s: &str) -> Result<f64> { tick(&song(o), s) }
@@ -99,7 +99,10 @@ fn comments(o: &mut Open, a: &Args) -> Result<Out> {
         fs::write(&file, bytes)?;
         return t(format!("{} → {}", if n == 1 { "1 comment".to_string() } else { format!("{n} comments") }, file.display()));
     }
-    Ok(Out::Json(list_comments(&s, o.ed.comments.as_ref(), a.has("all"), a.str("for").as_deref())))
+    let list = list_comments(&s, o.ed.comments.as_ref(), a.has("all"), a.str("for").as_deref());
+    // Asked from a comment: the bodies come back as quoted data (guard.rs rec 6).
+    if crate::guard::guard_of().is_some() { return Ok(Out::Json(obj(vec![("readAsData", J::Str(crate::guard::COMMENTS_AS_DATA.into())), ("comments", list)]))); }
+    Ok(Out::Json(list))
 }
 
 fn diff(o: &mut Open, a: &Args) -> Result<Out> {
@@ -127,6 +130,17 @@ fn history(o: &mut Open, a: &Args) -> Result<Out> {
 
 // ---------- audio files ----------
 
+/// togeda.ts probe for a file that isn't a WAV: its header read by togeda-render with the engine's own decoders
+/// (frames at 48 kHz). Without the tool, or when it says no, "<name>: not audio" (or what it says).
+fn probe_other(p: &std::path::Path) -> Result<f64> {
+    let out = crate::hits::render_bin().ok().and_then(|bin| std::process::Command::new(bin).arg("probe").arg(p).output().ok()).map(|o| String::from_utf8_lossy(&o.stdout).to_string()).unwrap_or_default();
+    let j: serde_json::Value = serde_json::from_str(out.trim().lines().last().filter(|l| !l.is_empty()).unwrap_or("{}")).unwrap_or_else(|_| serde_json::json!({}));
+    let (frames, rate) = (j["frames"].as_f64().unwrap_or(0.0), j["rate"].as_f64().unwrap_or(0.0));
+    if !j["error"].is_null() && j["error"] != false && j["error"] != "" || !(frames > 0.0) {
+        bail!("{}: {}", basename(p), j["error"].as_str().unwrap_or("not audio"));
+    }
+    Ok(js_round(frames * 48000.0 / rate))
+}
 pub struct Added { pub hash: String, pub name: String, pub frames: f64 }
 /// A WAV's frames at 48 kHz; None when it isn't a WAV this reads (other formats need togeda-render).
 pub fn wav_frames(b: &[u8]) -> Option<f64> {
@@ -143,7 +157,7 @@ pub fn add_audio(o: &mut Open, path: &str) -> Result<Added> {
     let have = song(o).files.iter().find(|f| f.hash == hash && !f.deleted).cloned();
     let ext = p.extension().map_or(String::new(), |e| format!(".{}", e.to_string_lossy()));
     let name = stem(&p);
-    let frames = wav_frames(&bytes).ok_or_else(|| anyhow!("{}: not a WAV this reads (other formats need togeda-render, not yet ported to the Rust CLI)", basename(&p)))?;
+    let frames = match wav_frames(&bytes) { Some(f) => f, None => probe_other(&p)? };
     let mut target = dir.join(basename(&p));
     // A file of that name already there: the same sound is kept, another gets "name 2".
     let same = |q: &std::path::Path| fs::read(q).map(|b| b == bytes).unwrap_or(false);
@@ -440,7 +454,7 @@ fn section(o: &mut Open, a: &Args) -> Result<Out> {
     let sec = find(&sg, &first)?;
     let Some((ts, te)) = section_span(&sg, &sec.key) else { bail!("{} has no length", sec.name) };
     let mk = sg.markers.iter().find(|m| m.id == sec.key).cloned().unwrap();
-    if o.ed.has_written_auto() { bail!("section {op}: this project has written automation ranges (from the window), which the Rust CLI doesn't settle yet"); }
+    o.ed.settle_auto_all();
     if op == "duplicate" { o.ed.copy_song_range(ts, te, te, Some(&mk)); }
     else if op == "delete" { o.ed.delete_song_range(Some(&sec.key), ts, te); }
     else {

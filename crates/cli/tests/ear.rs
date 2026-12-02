@@ -6,7 +6,7 @@ use std::process::Command;
 
 fn togeda(args: &[&str], env: &[(&str, &str)]) -> (bool, String) {
     let mut c = Command::new(env!("CARGO_BIN_EXE_togeda"));
-    c.args(args).env("TOGEDA_NO_WINDOW", "1").env("TOGEDA_AGENT", "test");
+    c.args(args).env("TOGEDA_NO_WINDOW", "1").env("TOGEDA_AUTOSERVE", "0").env("TOGEDA_NO_SERVE", "1").env("TOGEDA_AGENT", "test");
     for (k, v) in env { c.env(k, v); }
     let out = c.output().expect("togeda runs");
     (out.status.success(), format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr)).trim().to_string())
@@ -63,9 +63,9 @@ fn match_groove_reads_music_and_keeps_a_profile_groove() {
     std::fs::write(taste.join("words.json"), r#"[{"word":"dark","project":"other","from":1,"to":2,"x":{},"at":1}]"#).unwrap();
     let (ok, out) = togeda(&["words", &p], &env);
     assert!(ok && out == "no new examples here, and no section's vibe words have examples (1 word known: dark)", "{out}");
-    // A bar range marked as a word's example has to be heard (a bounce): not ported, said plainly.
+    // A bar range marked as a word's example is heard (a dry bounce, then the ear).
     assert!(togeda(&["plan", &p, "--means", "dark=1-2"], &env).0);
     let (ok, out) = togeda(&["words", &p], &env);
-    assert!(!ok && out.contains("isn't ported"), "{out}");
+    assert!(ok && out.contains("measured \"dark\" from bars 1-2"), "{out}");
     let _ = std::fs::remove_dir_all(&d);
 }

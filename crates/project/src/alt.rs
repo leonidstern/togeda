@@ -69,6 +69,14 @@ pub fn alternatives_in(main: &Path) -> Vec<Alt> {
 }
 
 pub fn main_file_in(dir: &Path) -> Result<PathBuf> {
+    // `readdirSync` throws its own error for a folder that isn't there (the Node CLI's message, kept as it is).
+    if let Err(e) = fs::read_dir(dir) {
+        match e.kind() {
+            std::io::ErrorKind::NotFound => bail!("ENOENT: no such file or directory, scandir '{}'", dir.display()),
+            _ if !is_dir(dir) && dir.exists() => bail!("ENOTDIR: not a directory, scandir '{}'", dir.display()),
+            _ => {}
+        }
+    }
     let f: Vec<String> = ls(dir).into_iter().filter(|n| n.ends_with(".togeda") && !n.starts_with('.')).collect();
     let own = format!("{}.togeda", base(dir));
     match f.iter().find(|n| **n == own).or(f.first()) { Some(n) => Ok(dir.join(n)), None => bail!("no project in {}", dir.display()) }

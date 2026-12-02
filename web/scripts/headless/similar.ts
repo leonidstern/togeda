@@ -18,7 +18,8 @@ const load = (): Cache => (cache ??= existsSync(CACHE) ? (JSON.parse(readFileSyn
 const save = () => { mkdirSync(DIR, { recursive: true }); writeFileSync(CACHE, JSON.stringify(cache ?? {})); };
 
 /** Fingerprints for files, from the cache or togeda-render (one per core but two, at most 12; the cache saved every 100 files, so a stopped scan keeps its work). */
-export async function featuresFor(files: string[], bin: string, progress?: (done: number, all: number) => void): Promise<Map<string, Features>> {
+/** `temp`: a file made for this command only (a bounce), read but not kept in the cache. */
+export async function featuresFor(files: string[], bin: string, progress?: (done: number, all: number) => void, temp?: string): Promise<Map<string, Features>> {
   const c = load(), out = new Map<string, Features>(), todo: string[] = [];
   for (const f of files) {
     let st; try { st = statSync(f); } catch { continue; }
@@ -26,17 +27,20 @@ export async function featuresFor(files: string[], bin: string, progress?: (done
     if (hit && hit.size === st.size && hit.mtime === st.mtimeMs) { if (hit.f) out.set(f, hit.f); } else todo.push(f);
   }
   let done = 0, next = 0;
+  const fresh = new Map<string, Features>();
   const one = (f: string) => new Promise<void>((ok) => execFile(bin, ["features", f], { encoding: "utf8", timeout: 60_000, maxBuffer: 1 << 20 }, (_err, stdout) => {
     let feat: Features | null = null;
     try { const j = JSON.parse(stdout); if (!j.error) feat = j; } catch { /* not audio */ }
-    try { const st = statSync(f); c[f] = { size: st.size, mtime: st.mtimeMs, f: feat }; } catch { /* gone */ }
-    if (feat) out.set(f, feat);
+    if (f !== temp) try { const st = statSync(f); c[f] = { size: st.size, mtime: st.mtimeMs, f: feat }; } catch { /* gone */ }
+    if (feat) fresh.set(f, feat);
     progress?.(++done, todo.length);
     if (done % 100 === 0) save();
     ok();
   }));
   await Promise.all(Array.from({ length: Math.min(Math.max(2, Math.min(12, availableParallelism() - 2)), todo.length) }, async () => { while (next < todo.length) await one(todo[next++]); }));
   if (todo.length) save();
+  // In the files' order, not as they finished: near-equal distances then rank the same each run (as the Rust CLI does).
+  for (const f of todo) { const x = fresh.get(f); if (x) out.set(f, x); }
   return out;
 }
 /** Audio files under folders (skipping app bundles, libraries and Togeda's own folders). */

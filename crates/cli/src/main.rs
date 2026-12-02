@@ -2,13 +2,28 @@
 //! Same words, flags and `--json` shapes as web/scripts/headless/togeda.ts; see README.md for what is not ported.
 mod args;
 mod comments;
+mod dawproject;
 mod export;
 mod frames;
 mod hist;
 mod hits;
+mod host;
+mod ops_fx;
+mod library;
+mod omni;
 mod json;
+mod jsonparse;
+mod live;
+mod serve;
+mod tui;
+mod kept;
+mod edit_places;
 mod kit_tracks;
+mod kit_make;
+mod ops_kit;
 mod patterns;
+mod patterns_fetch;
+mod freesound;
 mod score_file;
 mod ops_alt;
 mod ops_core;
@@ -17,10 +32,35 @@ mod ops_edit;
 mod ops_midi;
 mod ops_music;
 mod ops_ear;
+mod ops_hear;
+mod ops_audio;
+mod ops_loop;
+mod ops_spectrum;
+mod ops_measure;
+mod ops_compare;
+mod ops_compare_deep;
+mod ops_freq;
+mod readbounce;
+mod spectrum;
+mod loops;
+mod ops_taste;
+mod ops_taste_cmd;
+mod taste;
+mod taste_profile;
+mod vibe;
 mod ops_offer;
+mod ops_render;
+mod print;
+mod process;
+mod render;
+mod ops_picture;
+mod ops_video;
+mod ops_conform;
+mod cut_list;
 mod plan;
 mod check;
 mod gen;
+mod guard;
 mod midi;
 mod ops_project;
 mod project;
@@ -67,13 +107,15 @@ const CODES: &str = "2 usage, 3 not_found, 4 locked, 5 busy, 1 failed";
 
 // ---------- help ----------
 
+const PLUGINS_LINE: &str = "togeda plugins [<search>]   the plug-ins on this Mac (AU, VST3, CLAP), for fx add";
 const NEW_LINE: &str = "togeda new <folder> [--name <name>] [--from <project> [--sections]] [--force]   a new project folder (Audio 1, 120 BPM), or a template's tracks, plug-ins and mix with no audio; refuses a name like an existing project's (a variant is an alternative: togeda alt)";
 
 fn help_lines() -> Vec<String> {
     let mut l = vec![NEW_LINE.to_string()];
     l.push(ops_alt::ALT_LINE.into());
     l.push(ops_alt::FOLD_LINE.into());
-    l.extend(OPS.iter().chain(ops_mix::OPS2.iter()).chain(ops_edit::OPS3.iter()).chain(ops_project::OPS_PROJECT.iter()).chain(ops_midi::OPS4.iter()).chain(ops_music::OPS5.iter()).chain(ops_ear::OPS_EAR.iter()).filter(|o| o.name != "color").map(|o| format!("togeda {:<62} {}", o.usage, o.help)));
+    l.push(PLUGINS_LINE.into());
+    l.extend(OPS.iter().chain(ops_mix::OPS2.iter()).chain(ops_edit::OPS3.iter()).chain(ops_project::OPS_PROJECT.iter()).chain(ops_midi::OPS4.iter()).chain(ops_music::OPS5.iter()).chain(ops_ear::OPS_EAR.iter()).chain(ops_fx::OPS_FX.iter()).chain(ops_render::OPS_RENDER.iter()).chain(ops_audio::OPS_AUDIO.iter()).chain(ops_loop::OPS_LOOP.iter()).chain(ops_spectrum::OPS_SPECTRUM.iter()).chain(ops_measure::OPS_MEASURE.iter()).chain(process::OPS_PROCESS.iter()).chain(ops_video::OPS_VIDEO.iter()).chain(ops_conform::OPS_CONFORM.iter()).chain(ops_kit::OPS_KIT.iter()).filter(|o| o.name != "color").map(|o| format!("togeda {:<62} {}", o.usage, o.help)));
     l.push("togeda batch <project> [<file> | - | --lines '<line>\\n<line>…']   many commands in one open and save: lines of \"<command> <args…>\" without the project".into());
     l.push("togeda guide [<section> | --sections]   how to work as an agent: notation, commands, checking a bounce (the repo's togeda skill); one section by a word of its heading".into());
     l.push("togeda agent-brief [--full]   the system prompt of an agent asked from the app or togeda tui: the rules and every command's usage (--full: the whole guide and help)".into());
@@ -152,19 +194,38 @@ fn new_project(a: &Args, agent: &str) -> Result<String> {
         let from = from.clone().unwrap_or_else(|| "true".into());
         let src = open(&from)?;
         let sg = src.ed.song();
-        let busy = |t: &togeda_project::types::Track| !t.fx.is_empty() || !t.racks.is_empty();
-        if sg.returns.iter().any(busy) || sg.main.as_ref().is_some_and(busy) { bail!("new --from: a template with plug-ins isn't ported to the Rust CLI yet"); }
+        // (a rack on a return or Main isn't copied: refused rather than its plug-ins coming loose)
+        let racked = sg.returns.iter().find(|t| !t.racks.is_empty()).map(|t| t.name.clone()).or_else(|| sg.main.as_ref().filter(|m| !m.racks.is_empty()).map(|_| "Main".to_string()));
+        if let Some(name) = racked { bail!("new --from: {name} has a rack, which a template doesn't copy yet (ungroup it in the template first)"); }
+        // Plug-ins on returns and Main come with their settings (a track's own are copyTracksFrom's: not ported).
+        let copy_fx = |ed: &mut Editor, from: &togeda_project::types::Track, to: &str| {
+            for f in &from.fx {
+                ed.add_fx(to, &togeda_project::edit::NewFx { key: f.key.clone(), plugin: f.plugin.clone(), name: f.name.clone(), vendor: f.vendor.clone(), format: f.format.clone(), inst: false }, true);
+                for pid in print::js_key_order(f.params.keys()) { ed.set_fx_param(to, &f.key, pid, f.params[pid], true); }
+                if f.bypass { ed.set_fx_bypass(to, &f.key, true); }
+                if let Some(st) = ops_fx::stored_state(&src, f).filter(|x| !x.is_empty()) {
+                    let ps: Vec<togeda_project::edit::FxParam> = f.info.as_ref().and_then(|i| i.as_array()).map(|a| a.iter().map(|x| togeda_project::edit::FxParam {
+                        id: x["id"].as_str().unwrap_or("").into(), name: x["name"].as_str().unwrap_or("").into(), unit: x["unit"].as_str().unwrap_or("").into(), text: x["text"].as_str().unwrap_or("").into(),
+                        steps: x["steps"].as_i64().unwrap_or(0), v: f.params.get(x["id"].as_str().unwrap_or("")).copied().unwrap_or(0.0) }).collect()).unwrap_or_default();
+                    ed.set_fx_state(to, &f.key, &f.plugin, &st, &ps);
+                }
+            }
+        };
         o.ed.set_tempo(sg.bpm, 0.0);
         if (sg.sig.0, sg.sig.1) != (4, 4) { o.ed.set_sig(sg.sig.0 as u32, sg.sig.1 as u32); }
         if !sg.tracks.is_empty() { let ids: Vec<String> = o.ed.song().tracks.iter().map(|t| t.id.clone()).collect(); for id in ids { o.ed.delete_track(&id); } }
         for r in &sg.returns {
             let Some(id) = o.ed.add_return(&r.name) else { continue };
             o.ed.set_track(&id, togeda_project::edit::TrackFields { volume_db: Some(r.volume_db), pan: Some(r.pan), mute: Some(r.mute), color: Some(r.color), ..Default::default() });
+            copy_fx(&mut o.ed, r, &id);
         }
         if !sg.tracks.is_empty() { o.ed.copy_template_tracks(&src.ed)?; }
         let files: Vec<String> = o.ed.song().files.iter().filter(|f| !f.deleted).map(|f| f.hash.clone()).collect();
         if !files.is_empty() { o.ed.delete_files(&files); }
-        if let Some(m) = &sg.main { o.ed.set_master_volume(m.volume_db); }
+        if let Some(m) = &sg.main {
+            o.ed.set_master_volume(m.volume_db);
+            if let Some(dm) = o.ed.song().main.as_ref().map(|d| d.id.clone()) { copy_fx(&mut o.ed, m, &dm); }
+        }
         if a.has("sections") { for k in &sg.markers { o.ed.add_marker(k.tick, &k.name); } }
         o.plugins = src.plugins.clone();
         o.ed.commit();
@@ -183,9 +244,25 @@ fn new_project(a: &Args, agent: &str) -> Result<String> {
 
 // ---------- run ----------
 
-fn run(mut argv: Vec<String>) -> Result<String> {
+/// An opened project, left to the OS when the process ends after its command (it is freed piece by piece otherwise),
+/// but freed when `togeda serve` runs the command: that process goes on.
+struct Hold(std::mem::ManuallyDrop<Open>);
+impl Hold {
+    /// The project itself, to be kept (a Hold is only for leaving it to the OS).
+    fn take(self) -> Open { let o = unsafe { std::ptr::read(&*self.0) }; std::mem::forget(self); o }
+}
+impl std::ops::Deref for Hold { type Target = Open; fn deref(&self) -> &Open { &self.0 } }
+impl std::ops::DerefMut for Hold { fn deref_mut(&mut self) -> &mut Open { &mut self.0 } }
+impl Drop for Hold { fn drop(&mut self) { if SERVING.load(Ordering::Relaxed) { unsafe { std::mem::ManuallyDrop::drop(&mut self.0) } } } }
+
+pub(crate) fn run(mut argv: Vec<String>) -> Result<String> {
+    // (a serve runs many commands in one process: nothing of the last one's options stays)
+    ops_alt::reset_alt();
     ops_alt::take_alt(&mut argv)?;
-    ops_alt::take_links(&mut argv)?;
+    let linked = ops_alt::take_links(&mut argv)?;
+    // A run asked from a comment keeps to the asked project (guard.rs, agent guardrails recs 3-5).
+    if let Some(g) = guard::guard_of() { guard::check_run(&g, &argv, &guard::read_roots(), &linked)?; }
+    guard::set_linked(linked);
     let agent = {
         let given = argv.iter().position(|x| x == "--agent").map(|i| { let v = argv.get(i + 1).cloned(); argv.drain(i..(i + 2).min(argv.len())); v });
         let raw = given.flatten().or_else(|| std::env::var("TOGEDA_AGENT").ok()).unwrap_or_else(|| "agent".into());
@@ -208,11 +285,13 @@ fn run(mut argv: Vec<String>) -> Result<String> {
             return obj(o).compact();
         }
         // as togeda.ts: a read under --dry-run says "would change nothing" too
-        if dry { return match chg { Some(c) if !c.is_empty() => format!("would change:\n{}", c.iter().map(change_line).collect::<Vec<_>>().join("\n")), _ => "would change nothing".into() }; }
+        if dry { return match chg { Some(c) if !c.is_empty() => format!("would change:\n{}", c.iter().map(change_line).collect::<Vec<_>>().join("\n")), _ if cmd == "video" => format!("dry run, nothing saved:\n{}", Out::Json(v.clone()).plain_of(&v)), _ => "would change nothing".into() }; }
         Out::Json(v.clone()).plain_of(&v)
     };
     if cmd == "help" { return Ok(help(&rest)); }
     if cmd == "new" { return new_project(&Args::parse(&rest), &agent); }
+    if cmd == "plugins" { return Ok(ops_fx::plugins(&rest)); }
+    if cmd == "library" { return library::library(&rest, as_json, &agent); }
     if cmd == "alt" { return ops_alt::alt(&rest, as_json, &wrap); }
     if cmd == "fold" { return ops_alt::fold_cmd(&rest, as_json, &wrap); }
     if cmd == "__dump" {
@@ -221,10 +300,17 @@ fn run(mut argv: Vec<String>) -> Result<String> {
         let v = serde_json::json!({ "song": serde_json::to_value(o.ed.doc.get_deep_value())?, "comments": o.ed.comments.as_ref().map(|c| serde_json::to_value(c.get_deep_value())).transpose()? });
         return Ok(v.to_string());
     }
+    if let Some(r) = ops_hear::global(&cmd, &rest, &agent, dry, as_json, &wrap) { return r; }
+    if cmd == "picture" { return ops_picture::picture(&rest, &agent, as_json, dry); }
+    if let Some(r) = ops_taste::global(&cmd, &rest, &agent, as_json) { return r; }
     if cmd == "batch" { return batch(&rest, &agent, as_json, dry, &icon, &wrap); }
     if let Some(r) = ops_project::global(&cmd, &rest) { return r; } // (their text is printed as it is, --json and --dry-run or not, as in togeda.ts)
+    if cmd == "loop" && rest.iter().any(|x| x == "--in") { return Ok(match ops_loop::loop_folder(&rest, dry)? { Out::Json(j) => wrap(j, None), Out::Text(t) => t }); }
+    if cmd == "loop" && rest.first().is_some_and(|x| ops_loop::is_audio_file(x)) {
+        return Ok(match ops_loop::loop_file(&rest, as_json, &agent, dry)? { Out::Json(j) => wrap(j, None), Out::Text(t) => t });
+    }
     let Some(op) = find_op(&cmd) else {
-        if ["similar", "sounds", "listen", "taste", "music", "picture", "plugins", "patterns", "library", "watch", "tui", "serve", "bounce", "fx", "process", "warm", "auto", "warp", "send", "kit", "loop"].contains(&cmd.as_str()) {
+        if ["auto", "warp", "send"].contains(&cmd.as_str()) {
             bail!("togeda {cmd} isn't ported to the Rust CLI yet (see crates/cli/README.md)");
         }
         bail!("no command \"{cmd}\": togeda help");
@@ -235,7 +321,7 @@ fn run(mut argv: Vec<String>) -> Result<String> {
     let file = song_file_of(&path)?;
     let _run = if op.write { Some(run_lock(&file)?) } else { None };
     // The process ends after this command: leave the opened project to the OS instead of freeing it piece by piece.
-    let mut o = std::mem::ManuallyDrop::new(open(&path)?);
+    let mut o = Hold(std::mem::ManuallyDrop::new(kept::take(&path, &file)?));
     o.agent = agent.clone();
     o.what = what_of(&cmd, &rest.iter().filter(|x| **x != path).cloned().collect::<Vec<_>>());
     o.ed.doc.set_record_timestamp(true);
@@ -262,8 +348,11 @@ fn run(mut argv: Vec<String>) -> Result<String> {
         if o.ed.doc.oplog_vv() == before && !o.comments_changed && !o.parts_changed { bail!("nothing changed (a protected track, or the same value)"); }
         save(&mut o)?;
     }
-    if as_json && cmd == "info" { let sg = o.ed.song(); return Ok(wrap(data(&o, &sg), chg.as_ref())); }
-    Ok(if !as_json && !dry { r.plain() } else { wrap(r.to_j(), chg.as_ref()) })
+    let out = if as_json && cmd == "info" { let sg = o.ed.song(); wrap(data(&o, &sg), chg.as_ref()) }
+        else if !as_json && !dry { r.plain() } else { wrap(r.to_j(), chg.as_ref()) };
+    // Under a serve the project stays open for the next command: saved, or not changed at all.
+    if !dry && ((op.write && !o.read_only) || o.ed.doc.oplog_vv() == before) { kept::put(o.take()); }
+    Ok(out)
 }
 
 /// `words()` of togeda.ts: a line split like a shell does (quotes, backslashes).
@@ -288,7 +377,6 @@ fn words(line: &str) -> Vec<String> {
 
 /// togeda batch <project> [<file> | - | --lines '<line>\n<line>']: many commands, one open and one save.
 fn batch(rest: &[String], agent: &str, as_json: bool, dry: bool, icon: &Option<String>, wrap: &dyn Fn(J, Option<&Vec<Change>>) -> String) -> Result<String> {
-    use std::io::Read;
     let mut a = Args::parse(rest);
     if a.pos.is_empty() { bail!("usage: togeda batch <project> [<file> | - | --lines '<line>\\n<line>…']"); }
     let path = a.pos.remove(0);
@@ -296,7 +384,7 @@ fn batch(rest: &[String], agent: &str, as_json: bool, dry: bool, icon: &Option<S
     let lines_flag = a.flags.get("lines").and_then(|v| v.clone());
     let body = match &lines_flag {
         Some(l) => l.clone(),
-        None if from == "-" => { let mut t = String::new(); std::io::stdin().read_to_string(&mut t)?; t }
+        None if from == "-" => read_stdin()?,
         None => std::fs::read_to_string(resolve(&from))?,
     };
     let body = if lines_flag.is_some() { body.replace("\\n", "\n") } else { body };
@@ -304,7 +392,7 @@ fn batch(rest: &[String], agent: &str, as_json: bool, dry: bool, icon: &Option<S
     let file = song_file_of(&path)?;
     let _run = run_lock(&file)?;
     // The process ends after this command: leave the opened project to the OS instead of freeing it piece by piece.
-    let mut o = std::mem::ManuallyDrop::new(open(&path)?);
+    let mut o = Hold(std::mem::ManuallyDrop::new(open(&path)?));
     o.agent = agent.to_string();
     o.what = if lines.len() == 1 { lines[0].clone() } else { format!("batch of {}", lines.len()) };
     let said: Vec<String> = lines.iter().map(|l| { let w = words(l); what_of(w.first().map_or("", |x| x), w.get(1..).unwrap_or(&[])) }).collect();
@@ -334,6 +422,11 @@ fn batch(rest: &[String], agent: &str, as_json: bool, dry: bool, icon: &Option<S
         let op2 = if c == "batch" { None } else { find_op(&c) };
         let Some(op2) = op2 else { bail!("line {}: no command \"{c}\" (nothing saved)", i + 1) };
         let args = Args::parse(&w[1..]);
+        // Each line passes the same guard as a command of its own (guard.rs).
+        if let Some(g) = guard::guard_of() {
+            let mut line_argv = vec![c.clone(), path.clone()]; line_argv.extend(w[1..].iter().cloned());
+            if let Err(e) = guard::check_run(&g, &line_argv, &guard::read_roots(), &guard::linked()) { bail!("line {} ({line}): {e:#} (nothing saved)", i + 1) }
+        }
         let step = (|| { let guard = if op2.write { ops_project::lock_guard(&o) } else { None }; let r = (op2.run)(&mut o, &args)?; if let Some(g) = guard { g.check(&o)?; } Ok::<_, anyhow::Error>(r) })();
         match step { Ok(r) => results.push(r.plain()), Err(e) => bail!("line {} ({line}): {e:#} (nothing saved)", i + 1) }
     }
@@ -352,21 +445,55 @@ impl Out {
 #[global_allocator]
 static ALLOC: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
-fn main() {
-    let argv: Vec<String> = std::env::args().skip(1).collect();
+/// A command line run to its end, as `main` does: the text for stdout (or, failed, the --json envelope or the words
+/// for stderr) and the exit code.
+pub fn execute(argv: Vec<String>) -> serve::Done {
     let command = argv.first().cloned();
     let as_json = argv.iter().any(|x| x == "--json");
-    match run(argv) {
-        Ok(out) => { use std::io::Write; let _ = writeln!(std::io::stdout(), "{out}"); }
-        Err(e) => {
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run(argv))) {
+        Ok(Ok(text)) => serve::Done { ok: true, text, exit: 0 },
+        Ok(Err(e)) => {
             let msg = format!("{e:#}");
             let (code, exit) = e.downcast_ref::<ops_project::CliError>().map_or_else(|| error_code(&msg), |c| (c.0, c.exit()));
-            if as_json {
-                { use std::io::Write; let _ = writeln!(std::io::stdout(), "{}", obj(vec![("ok", J::Bool(false)), ("command", command.map_or(J::Null, J::Str)), ("error", J::Str(msg)), ("code", J::Str(code.into()))]).compact()); }
-            } else { eprintln!("{msg}"); }
-            std::process::exit(exit);
+            let text = if as_json { obj(vec![("ok", J::Bool(false)), ("command", command.map_or(J::Null, J::Str)), ("error", J::Str(msg)), ("code", J::Str(code.into()))]).compact() } else { msg };
+            serve::Done { ok: false, text, exit }
+        }
+        // (a panic under --json answers in the envelope too, so a caller that parses it can read the failure)
+        Err(_) => serve::Done { ok: false, text: if as_json { obj(vec![("ok", J::Bool(false)), ("command", command.map_or(J::Null, J::Str)), ("error", s("togeda: internal error")), ("code", s("failed"))]).compact() } else { "togeda: internal error".into() }, exit: 1 },
+    }
+}
+
+fn out_line(to_err: bool, text: &str) {
+    use std::io::Write;
+    if to_err { let _ = writeln!(std::io::stderr(), "{text}"); } else { let _ = writeln!(std::io::stdout(), "{text}"); }
+}
+
+fn main() {
+    let argv: Vec<String> = std::env::args().skip(1).collect();
+    let as_json = argv.iter().any(|x| x == "--json");
+    // watch, serve and tui are long-running and never go to a serve; the others do, when one of this binary is up.
+    if let Some(c) = argv.first().filter(|c| ["watch", "serve", "tui"].contains(&c.as_str())) {
+        // serve and tui start programs of their own: not from a run asked from a comment (TOGEDA_GUARD).
+        let guarded = std::env::var("TOGEDA_GUARD").is_ok_and(|g| !g.is_empty());
+        // (`watch` too keeps to the asked project's places: the same path check as any other command)
+        let watch_ok = if guarded && c == "watch" { guard::guard_of().map_or(Ok(()), |g| guard::check_run(&g, &argv, &guard::read_roots(), &[])) } else { Ok(()) };
+        let r = if let Err(e) = watch_ok { Err(e) } else if guarded && c != "watch" { Err(anyhow::anyhow!("This run was asked from a comment, so it keeps to the asked project: `togeda {c}` isn't available here.")) } else {
+            match c.as_str() { "watch" => live::watch_cmd(&argv[1..]), "serve" => serve::serve_cmd(&argv[1..]), _ => tui::tui_cmd(&argv[1..]) }
+        };
+        match r {
+            Ok(()) => std::process::exit(0),
+            Err(e) => { out_line(true, &format!("{e:#}")); std::process::exit(1) }
         }
     }
+    if let Some((code, text)) = serve::via_serve(&argv) {
+        use std::io::Write;
+        let to_err = code != 0 && !as_json;
+        if to_err { let _ = std::io::stderr().write_all(text.as_bytes()); } else { let _ = std::io::stdout().write_all(text.as_bytes()); }
+        std::process::exit(code);
+    }
+    serve::start_serve(&argv);
+    let d = execute(argv);
+    if d.ok { out_line(false, &d.text); } else { out_line(!as_json, &d.text); std::process::exit(d.exit); }
 }
 
 #[cfg(test)]

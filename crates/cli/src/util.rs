@@ -134,9 +134,49 @@ pub fn num_of(v: &str, what: &str) -> anyhow::Result<f64> {
     if n.is_finite() { Ok(n) } else { anyhow::bail!("{what}: a number, not \"{v}\"") }
 }
 
+/// Text a `togeda serve` request carried as the command's standard input (None: read the real one).
+pub static STDIN_GIVEN: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+/// The command's standard input, whole: what a serve request handed over, else the process's own.
+pub fn read_stdin() -> std::io::Result<String> {
+    use std::io::Read;
+    if let Some(t) = STDIN_GIVEN.lock().ok().and_then(|g| g.clone()) { return Ok(t); }
+    let mut t = String::new();
+    std::io::stdin().read_to_string(&mut t)?;
+    Ok(t)
+}
+/// Set while `togeda serve` runs commands: an opened project is freed after its command (a one-shot run leaves it to the OS).
+pub static SERVING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// SHA-1 as lowercase hex (the names of serve's notes and its settings key; not for anything secret).
+pub fn sha1_hex(data: &[u8]) -> String {
+    let mut h: [u32; 5] = [0x67452301, 0xEFCDAB89, 0x98BADCFE, 0x10325476, 0xC3D2E1F0];
+    let mut msg = data.to_vec();
+    msg.push(0x80);
+    while msg.len() % 64 != 56 { msg.push(0); }
+    msg.extend(((data.len() as u64) * 8).to_be_bytes());
+    for chunk in msg.chunks(64) {
+        let mut w = [0u32; 80];
+        for i in 0..16 { w[i] = u32::from_be_bytes([chunk[4 * i], chunk[4 * i + 1], chunk[4 * i + 2], chunk[4 * i + 3]]); }
+        for i in 16..80 { w[i] = (w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16]).rotate_left(1); }
+        let [mut a, mut b, mut c, mut d, mut e] = h;
+        for (i, wi) in w.iter().enumerate() {
+            let (f, k) = match i { 0..=19 => ((b & c) | (!b & d), 0x5A827999), 20..=39 => (b ^ c ^ d, 0x6ED9EBA1), 40..=59 => ((b & c) | (b & d) | (c & d), 0x8F1BBCDC), _ => (b ^ c ^ d, 0xCA62C1D6u32) };
+            let t = a.rotate_left(5).wrapping_add(f).wrapping_add(e).wrapping_add(k).wrapping_add(*wi);
+            e = d; d = c; c = b.rotate_left(30); b = a; a = t;
+        }
+        for (x, y) in h.iter_mut().zip([a, b, c, d, e]) { *x = x.wrapping_add(y); }
+    }
+    h.iter().map(|x| format!("{x:08x}")).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn sha1_known() {
+        assert_eq!(sha1_hex(b"abc"), "a9993e364706816aba3e25717850c26c9cd0d89d");
+        assert_eq!(sha1_hex(b""), "da39a3ee5e6b4b0d3255bfef95601890afd80709");
+    }
 
     fn same(x: f64, d: usize) {
         let a = to_fixed(x, d);
