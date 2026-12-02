@@ -69,6 +69,14 @@ pub enum PictureEvent {
     CheckPop,
     /// The last play's late frames: the playhead to where it began (seconds of the project).
     GoTo(f64),
+    /// A press on the window's title (where in the window, and how many clicks): the timeline moves it, or a
+    /// double-click fills the screen and back.
+    Grab { at: Point<Pixels>, clicks: usize },
+    /// Hide, Dock (true) or Float (false), Set Offset…, and the window's menu (Window ▾, or a right-click on the picture).
+    Hide,
+    Dock(bool),
+    Offset,
+    Menu(Point<Pixels>),
 }
 
 /// A pointer held on the picture: a new pin being placed, or one of yours being moved.
@@ -150,6 +158,8 @@ pub struct PictureView {
     run: Option<(f64, i64, i64)>,
     /// The last play's late frames and where it began (seconds of the project), for the bar's line.
     pass: Option<(i64, f64)>,
+    /// Frames the picture on screen is behind the clock (0 in sync), while playing.
+    behind: i64,
     _subs: Vec<Subscription>,
 }
 
@@ -181,6 +191,7 @@ pub fn mount(cx: &mut App, source: Box<dyn FrameSource>, offset_secs: f64) -> En
             full: false,
             run: None,
             pass: None,
+            behind: 0,
             _subs: subs,
         }
     })
@@ -255,6 +266,23 @@ impl PictureView {
     pub fn set_full(&mut self, on: bool, cx: &mut Context<Self>) { if self.full != on { self.full = on; cx.notify(); } }
     /// The play's late frames ended with the last stop: how many, and where it began (seconds of the project).
     pub fn last_pass(&self) -> Option<(i64, f64)> { self.pass }
+    /// What the last Check 2-Pop Sync found.
+    pub fn pop(&self) -> Option<&PopCheck> { self.pop.as_ref() }
+    /// The window sits in the Detail View rather than floating over the timeline (this person's choice).
+    pub fn docked(&self) -> bool { self.person.dock }
+    /// While playing, how many frames the picture is behind (−) or ahead (+) of the sound; None when stopped.
+    pub fn sync(&self) -> Option<i64> { self.playing.then_some(-self.behind) }
+    /// The sync chip's words (Picture.tsx SyncChip).
+    pub fn sync_words(&self) -> String {
+        let t = self.pos - self.model.offset - self.model.shift;
+        if t < 0.0 { return "Before the Picture".into(); }
+        if t > self.model.info().duration { return "After the Picture".into(); }
+        match self.sync() {
+            Some(0) => "In Sync".into(),
+            Some(n) => format!("Out of Sync by {} Frame{}", n.abs(), if n.abs() == 1 { "" } else { "s" }),
+            None => "In Sync".into(),
+        }
+    }
     pub fn pinning(&self) -> bool {
         self.pinning
     }
@@ -381,6 +409,7 @@ impl Render for PictureView {
             *last = look.index;
             *late += 1;
         }
+        self.behind = if self.playing && !look.exact { (self.model.info().index_at(self.pos - self.model.offset - self.model.shift) - look.index).max(0) } else { 0 };
         if !look.exact && look.image.is_some() || look.image.is_none() && self.model.error().is_none() {
             window.request_animation_frame(); // the decoder is still on its way: look again next frame
         }
@@ -430,51 +459,81 @@ impl Render for PictureView {
             frame = frame.child(div().absolute().top(theme::sp(2.)).left(theme::sp(2.)).text_color(theme::c(theme::WARNING)).text_size(px(theme::T_SM)).child(SharedString::from(e)));
         }
 
-        // The bar over the picture: Pin, then the 2-pop line (a click checks again).
+        // The title bar (Picture.tsx PictureWindow / PictureDock): Picture and the sync chip, which drag the window;
+        // then the offset, Set Offset…, Pin, Dock or Float, Window ▾ and Hide. It wraps to two lines when narrow.
         let me = cx.entity();
+        let docked = self.person.dock;
         let pin_tone = if self.pinning { Tone::Lit } else { Tone::Plain };
+        let outside = { let t = self.pos - self.model.offset - self.model.shift; t < 0.0 || t > self.model.info().duration };
+        let (dot, chip_words) = match self.sync() {
+            _ if outside => (theme::FG_3, self.sync_words()),
+            Some(0) | None if !self.playing => (theme::FG_3, self.sync_words()),
+            Some(0) => (theme::LEVEL, self.sync_words()),
+            _ => (theme::WARNING, self.sync_words()),
+        };
+        let chip = div().flex().flex_none().items_center().gap(theme::sp(1.)).h(px(theme::H_CTL_XS)).px(theme::sp(1.5)).rounded(px(theme::R1))
+            .bg(theme::c(theme::PAGE)).text_size(px(theme::T_MICRO))
+            .when(self.sync().is_some_and(|n| n != 0), |d| d.border_1().border_color(theme::c(theme::WARNING)))
+            .child(div().size(theme::sp(2.)).rounded(theme::round(8.0)).bg(theme::c(dot)))
+            .child(SharedString::from(chip_words));
+        let grab = div().id("picture-title").flex().flex_1().min_w(theme::sp(30.)).items_center().gap(theme::sp(2.)).h(px(theme::H_CTL_XS)).cursor_grab()
+            .on_mouse_down(MouseButton::Left, cx.listener(|_, ev: &MouseDownEvent, _, cx| { cx.stop_propagation(); cx.emit(PictureEvent::Grab { at: ev.position, clicks: ev.click_count }); }))
+            .child(div().font_weight(FontWeight::MEDIUM).child("Picture"))
+            .child(chip);
+        let ev = |e: PictureEvent| { let me = me.clone(); move |_: &gpui::ClickEvent, _: &mut Window, cx: &mut App| me.update(cx, |_, cx| cx.emit(e.clone())) };
+        let off = self.person.offset.round() as i64;
         let mut bar = div()
             .flex()
             .flex_none()
+            .flex_wrap()
             .items_center()
-            .gap(theme::sp(2.))
-            .h(px(theme::H_CTL))
+            .gap_x(theme::sp(2.))
+            .gap_y(theme::sp(1.))
+            .min_h(theme::sp(6.5))
             .px(theme::sp(2.))
-            .bg(theme::c(theme::FILL_1))
+            .py(theme::sp(0.5))
+            .bg(theme::c(if docked { theme::FILL_2_SOLID } else { theme::FLOAT }))
             .border_b_1()
             .border_color(theme::c(theme::EDGE))
-            .text_size(px(theme::T_SM))
-            .child(Push::new("picture-pin", "Pin").small().tone(pin_tone).on_click({
-                let me = me.clone();
-                move |_, _, cx| me.update(cx, |v, cx| v.toggle_pin(cx))
-            }));
-        bar = bar.child(Push::new("picture-full", if self.full { "Exit Full Screen" } else { "Full Screen" }).small().tone(if self.full { Tone::Lit } else { Tone::Plain }).on_click({
-            let me = me.clone();
-            move |_, _, cx| me.update(cx, |v, cx| v.set_full(!v.full, cx))
-        }));
-        if self.pinning && self.draft.is_none() {
-            bar = bar.child(div().text_color(theme::c(theme::FG_2)).child("Click a spot on the picture or drag over a box."));
+            .text_color(theme::c(theme::FG))
+            .text_size(px(theme::T_XS))
+            .child(grab);
+        if !docked {
+            bar = bar.child(div().text_color(theme::c(theme::FG_2)).whitespace_nowrap().child(SharedString::from(format!("Offset {off} frame{}", if off.abs() == 1 { "" } else { "s" }))))
+                .child(Push::new("picture-offset", "Set Offset…").small().on_click(ev(PictureEvent::Offset)));
         }
-        // After a play that fell behind: how many frames came late and where it began (a click goes there).
+        bar = bar.child(Push::new("picture-pin", "Pin").small().tone(pin_tone).on_click({
+            let me = me.clone();
+            move |_, _, cx| me.update(cx, |v, cx| v.toggle_pin(cx))
+        }));
+        bar = bar.child(Push::new("picture-dock", if docked { "Float" } else { "Dock" }).small().on_click(ev(PictureEvent::Dock(!docked))));
+        bar = bar.child(Push::new("picture-window-menu", "Window ▾").small().on_click({
+            let me = me.clone();
+            move |e: &gpui::ClickEvent, _, cx| { let at = e.position(); me.update(cx, |_, cx| cx.emit(PictureEvent::Menu(at))) }
+        }));
+        if !docked { bar = bar.child(Push::new("picture-hide", "Hide").small().on_click(ev(PictureEvent::Hide))); }
+        // The line under the bar while placing a pin, and the 2-pop check's (a click checks again).
+        let mut notes = div().flex().flex_none().items_center().gap(theme::sp(2.)).px(theme::sp(2.)).text_size(px(theme::T_XS)).bg(theme::c(theme::FILL_1_SOLID));
+        let mut has_notes = false;
+        if self.pinning && self.draft.is_none() {
+            has_notes = true;
+            notes = notes.h(px(theme::H_CTL_XS)).child(div().text_color(theme::c(theme::FG_2)).child("Click a spot on the picture or drag over a box."));
+        }
+        if self.has_pops && !has_notes {
+            if let Some(p) = &self.pop { if !p.ok {
+                has_notes = true;
+                notes = notes.h(px(theme::H_CTL_XS)).child(div().id("picture-pop").cursor_pointer().text_color(theme::c(theme::WARNING)).child(SharedString::from(p.text.clone()))
+                    .on_click(cx.listener(|_, _, _, cx| cx.emit(PictureEvent::CheckPop))));
+            } }
+        }
+        // After a play that fell behind: on the picture, how many frames came late and where it began (a click goes there).
         if let Some((late, from)) = self.pass.filter(|p| p.0 > 0 && !self.playing) {
-            bar = bar.child(div().id("picture-late").cursor_pointer().text_color(theme::c(theme::WARNING))
-                .child(SharedString::from(format!("{late} frame{} came late in the last play, from {}", if late == 1 { "" } else { "s" }, self.model.info().timecode(self.model.info().index_at((from - self.model.offset - self.model.shift).max(0.0))))))
+            frame = frame.child(div().id("picture-late").absolute().left(theme::sp(2.)).right(theme::sp(2.)).bottom(theme::sp(2.)).flex().justify_center()
+                .child(div().cursor_pointer().px(theme::sp(1.5)).rounded(px(theme::R1)).bg(theme::ca(theme::EDGE, 0.7)).text_color(theme::c(theme::WARNING)).text_size(px(theme::T_XS))
+                    .child(SharedString::from(format!("{late} frame{} came late in the last play, from {}", if late == 1 { "" } else { "s" }, self.model.info().timecode(self.model.info().index_at((from - self.model.offset - self.model.shift).max(0.0)))))))
                 .on_click(cx.listener(|this, _, _, cx| if let Some((_, from)) = this.pass { cx.emit(PictureEvent::GoTo(from)); })));
         }
-        if self.has_pops {
-            let (text, col) = match &self.pop {
-                Some(p) => (p.text.clone(), if p.ok { theme::FG_2 } else { theme::WARNING }),
-                None => ("Checking the 2-pop…".to_string(), theme::FG_3),
-            };
-            bar = bar.child(div().flex_1()).child(
-                div()
-                    .id("picture-pop")
-                    .cursor_pointer()
-                    .text_color(theme::c(col))
-                    .child(SharedString::from(text))
-                    .on_click(cx.listener(|_, _, _, cx| cx.emit(PictureEvent::CheckPop))),
-            );
-        }
+        let frame = frame.on_mouse_down(MouseButton::Right, cx.listener(|_, ev: &MouseDownEvent, _, cx| { cx.stop_propagation(); cx.emit(PictureEvent::Menu(ev.position)); }));
         let draft_bar = self.draft.is_some().then(|| {
             let (send, cancel) = (me.clone(), me.clone());
             div()
@@ -491,11 +550,14 @@ impl Render for PictureView {
                 .child(Push::new("pin-cancel", "Cancel").small().on_click(move |_, _, cx| cancel.update(cx, |v, cx| v.cancel_pin(cx))))
         });
         div()
+            .id("picture-view")
             .flex()
             .flex_col()
             .size_full()
+            .overflow_hidden()
             .child(bar)
-            .child(div().flex().flex_1().min_h_0().items_center().justify_center().bg(theme::c(theme::SUNK)).child(frame))
+            .when(has_notes, |d| d.child(notes))
+            .child(div().flex().flex_1().min_h_0().items_center().justify_center().bg(theme::c(theme::EDGE)).child(frame))
             .children(draft_bar)
     }
 }

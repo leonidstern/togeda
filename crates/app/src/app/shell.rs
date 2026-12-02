@@ -157,6 +157,14 @@ impl Shell {
                 if now != was { was = now; v.update(cx, |_, cx| cx.notify()); }
             }).detach();
         }
+        // Dock in Detail View and Float move the picture between the timeline and the Detail View: redraw then.
+        {
+            let mut was = None;
+            cx.observe(&timeline, move |_, t, cx| {
+                let now = t.read(cx).docked_picture(cx).map(|p| p.entity_id());
+                if now != was { was = now; cx.notify(); }
+            }).detach();
+        }
         // Expand changes the shell's split: redraw it only when that flips, not on every roll redraw.
         if let Some(r) = &roll {
             let mut was = r.read(cx).expanded();
@@ -1055,6 +1063,8 @@ impl Render for Shell {
         if let Some(b) = &self.detail { b.update(cx, |b, cx| b.set_context(open.clone(), expanded, cx)); }
         let which = self.detail.as_ref().map_or(editor_core::detail::View::Track, |b| b.read(cx).view());
         let show_clip = which == editor_core::detail::View::Clip;
+        // Session View draws no timeline, which is what feeds the docked picture its frames: it shows only in Arrangement.
+        let docked_pic = (!self.in_session).then(|| self.timeline.read(cx).docked_picture(cx)).flatten().map(|pv| { let a = { let i = pv.read(cx).model().info(); i.width.max(1) as f32 / i.height.max(1) as f32 }; (pv, a) });
         let roll = self.roll.clone().filter(|r| { r.update(cx, |r, cx| r.set_clip(clip.clone(), cx)); clip.is_some() && show_clip });
         let points_open = self.point_view.as_ref().is_some_and(|p| p.read(cx).active(cx));
         let audio = if points_open { None } else { audio };
@@ -1187,14 +1197,17 @@ impl Render for Shell {
                         div().flex_none().h(px(detail_h)).flex().flex_col()
                             .child(super::trace_hooks::region("#detail", 0.0, 0.0))
                             .children(self.detail.clone())
-                            .child(div().flex_1().min_h_0().child(match (roll, clip_view) {
+                            .child(div().flex_1().min_h_0().flex().child(div().flex_1().min_w_0().h_full().child(match (roll, clip_view) {
                                 _ if points_open && show_clip => div().size_full().children(self.point_view.clone()).into_any_element(),
                                 (Some(r), _) => r.into_any_element(),
                                 (None, Some(v)) => v.into_any_element(),
                                 (None, None) if show_clip => div().size_full().bg(theme::c(theme::PAGE)).flex().items_center().justify_center()
                                     .text_size(px(theme::T_SM)).text_color(theme::c(theme::FG_2)).child("Select a clip to see its details.").into_any_element(),
                                 (None, None) => devices.cached(kept()).into_any_element(),
-                            })),
+                            }))
+                            // Dock in Detail View (Picture.tsx PictureDock): the picture right of the clip or track, at its shape.
+                            .children(docked_pic.map(|(pv, a)| div().flex_none().h_full().aspect_ratio(a).max_w(gpui::relative(0.45)).border_l_1()
+                                .border_color(theme::c(theme::EDGE)).bg(theme::c(theme::EDGE)).child(pv)))),
                     )),
             )
             .when(self.side_open.is_some(), |d| d.child(div().w(px(theme::W_SIDE)).flex_none().h_full().border_l_1().border_color(theme::c(theme::EDGE))

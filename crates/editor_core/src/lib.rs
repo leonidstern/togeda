@@ -51,6 +51,7 @@ pub mod window_settings;
 pub mod sections;
 pub mod surf;
 pub mod tempo_track;
+pub mod picture_row;
 pub mod edit;
 pub mod gain_env;
 pub mod drag_modes;

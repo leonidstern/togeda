@@ -84,8 +84,22 @@ decodes on its own thread, and a fake source for tests. Cut lists (the picture m
 
 In the editor (`crates/app/src/picture.rs`, `picture_mount.rs`), as the guide's [picture chapter](../guide/04-picture.md):
 
-- **Picture** in the info bar shows it over the timeline: the frame under the playhead, the timecode chip, and a bar
-  over it with **Pin** and the 2-pop line.
+- **The picture track** (`editor_core::picture_row`, `app/timeline_picture_row.rs`, `app/draw_picture.rs`; web
+  `Picture.tsx` PictureRow and `canvas.ts` drawPicture) is the band's top row under the ruler while the project has a
+  picture: a header laid out like a track's (Picture and the cut playing ▾, the file's name opening the track's menu,
+  rate and size, Starts, the last play's late frames, the 2-pop line, Guide or + Guide Audio; Show and Lock over this
+  person's offset and the Sync box) and a filmstrip from the picture's first frame, tiles as wide as the picture is at
+  the strip's height. The strip has its own reader (`filmstrip.rs`, a thread of its own: tiles at their size in device
+  pixels, 16 M pixels kept, least recently drawn go first), never the window's. A click on the strip shows that frame
+  (snapped); a right-click anywhere on the row opens the track's menu. The picture's timecode runs along the ruler's
+  play strip (`ruler_tc`).
+- **The picture window** (`picture.rs`, `app/timeline_picture_win.rs`; web PictureWindow and PictureDock) floats over
+  the timeline: at first at its right edge, 560 wide. Its title (Picture and the sync chip) drags it, any edge or
+  corner sizes it with the picture's shape kept (at least 200 wide), a double-click on the title fills the window and
+  back (Full Screen Picture). The title bar has the offset, Set Offset…, Pin, Dock, Window ▾ and Hide; Dock puts the
+  picture in the Detail View right of the clip or track (at most 45 % of it), with Float. The place, width and dock are
+  this person's (`Person::win`, `dock`); the View menu's sizes set the width. Moving or trimming a clip shows the frame
+  at the dragged edge.
 - **Cut marks**: the project's `videoCuts` (found once by the app, shared) are 2 px yellow (`warning`) lines down the
   ruler. With Snap on, a dragged clip's start or end, or a trimmed edge, lands on a cut within 8 px (`edit::MARK_PX`)
   before the grid. **Option+Shift+.** and **Option+Shift+,** go to the next or previous cut, and to the picture's first
