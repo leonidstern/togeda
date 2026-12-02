@@ -194,7 +194,7 @@ Messages appear at the bottom of the window. An error stays until you choose
 **OK**. Undo and Redo name the step, such as "Undo Move Clip: Bass moved".
 See [Undo with others](02-working-together.md#undo-with-others).
 
-When you reload, Togeda brings back the same view, zoom and scroll.
+When you open a project again, Togeda brings back your view of it: the same zoom, scroll and playhead.
 
 ### Send feedback
 
@@ -237,18 +237,21 @@ A voice note can go on its own, without typed words.
 
 ## When Togeda updates
 
-**Always up to date, never in your way.** When a new version of Togeda is out, a bar under the toolbar says **New
-version is ready**. Choose **Reload** when it suits you. The project opens
-again where you were, with all your changes.
+**Always up to date, never in your way.** Togeda gets each new version by
+itself, quietly, while you work. Once it's ready, a bar under the toolbar
+says **New version is ready**. Choose **Restart** when it suits you: Togeda
+installs the new version and opens again, with your changes kept. If you
+quit first, the new version is there the next time you open Togeda.
 
-Togeda never reloads by itself, so playback and exports are never cut off.
-If one is running, **Reload** asks first.
+Togeda never restarts by itself, so playback, recording and exports are
+never cut off. If one is running, **Restart** asks first, as Quit does. To
+look for a new version now, choose Togeda › Check for Updates….
 
 ![The update bar](images/update-bar.png)
 
-Sometimes the bar says **Reload to keep working**. Togeda can't save changes
-until you reload. Nothing is lost: your changes wait on your computer and
-are sent after the reload.
+If Togeda is older than its online services, the info bar says **Update
+Togeda to keep working together**. Your work on this Mac goes on; choose
+Togeda › Check for Updates… to get the new version.
 
 ## Add audio
 
