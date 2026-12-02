@@ -29,9 +29,11 @@ jobs:
       - name: Metal toolchain (GPUI's shaders)
         run: xcrun -sdk macosx metal --version >/dev/null 2>&1 || xcodebuild -downloadComponent MetalToolchain
       - name: Fixture
+        shell: bash
         run: cargo run --release -p gpui-timeline --bin mkproject -- "$RUNNER_TEMP/big" --big 100x50 | tail -1 | tee big-path.txt
       - name: Open
         working-directory: crates/project
+        shell: bash
         run: |
           cargo build --release --bin bench
           ../../target/release/bench "$(cat ../../big-path.txt)" 10 2>&1 | tee ../../open-native.txt
