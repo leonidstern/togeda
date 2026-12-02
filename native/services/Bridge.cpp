@@ -837,6 +837,7 @@ void Bridge::onOpen(Connection::Ptr c) {
                    if (songs_ && platform_.m4a) can.push_back("exportM4a");
                    if (songs_ && platform_.shareVideo) can.push_back("exportVideo");
                    if (songs_ && platform_.cutVideo) can.push_back("exportCut");  // a cut list's picture (ShareVideo.h cutPlan)
+                   if (songs_ && platform_.cutVideo && platform_.cutListPlan) can.push_back("exportCutList");  // ... from its own text (the native editor)
                    if (songs_) can.push_back("exportAudio");  // Commit, Consolidate, Render with Plug-in made here
                    if (songs_) can.push_back("exportSave");   // the page's own exports straight into Bounced Files
                    if (songs_) can.push_back("songAlts");     // alternatives in a project's folder, Combine into One Project
@@ -2815,6 +2816,54 @@ bool audioHeader(const fs::path& f) {
     const std::string four(reinterpret_cast<char*>(h), 4);
     return four == "RIFF" || four == "RF64" || four == "BW64" || four == "FORM" || (h[0] == 0x06 && h[1] == 0x0E && h[2] == 0x2B && h[3] == 0x34);
 }
+// A placed cut list's stretches, as web/src/arrange/cutList.ts segments: cut at every shot's start (on whole frames)
+// and at the end; each keyed by what it draws (its shots, the layers over it, the music under those that follow it),
+// so an export after a small edit renders only the stretches it changed. The files' sizes and times are added later.
+json cutSegments(const json& plan) {
+    const auto num = [](const json& o, const char* k, double d) { return o.is_object() && o.contains(k) && o[k].is_number() ? o[k].get<double>() : d; };
+    const auto r6 = [](double x) { return std::round(x * 1e6) / 1e6; };
+    const double fps = std::max(1.0, num(plan, "fps", 25)), fd = 1 / fps;
+    const auto snap = [&](double t) { return std::round(t * fps) * fd; };
+    const json none = json::array();
+    const json& shots = plan.contains("shots") && plan["shots"].is_array() ? plan["shots"] : none;
+    const json& layers = plan.contains("layers") && plan["layers"].is_array() ? plan["layers"] : none;
+    const json env = plan.contains("env") && plan["env"].is_object() ? plan["env"] : json::object();
+    const double len = snap(num(plan, "dur", 0));
+    std::set<double> cuts{0.0, len};
+    for (const json& p : shots)
+        if (const double t = snap(num(p, "start", 0)); t <= len) cuts.insert(t);
+    const std::vector<double> bounds(cuts.begin(), cuts.end());
+    json out = json::array();
+    for (size_t j = 0; j + 1 < bounds.size(); ++j) {
+        const double from = bounds[j], to = bounds[j + 1];
+        if (to - from < fd / 2) continue;
+        json in = json::array(), over = json::array(), envs = json::array();
+        for (const json& p : shots)
+            if (num(p, "start", 0) < to && num(p, "end", 0) > from) in.push_back(p);
+        std::set<std::string> by;
+        for (const json& l : layers)
+            if (num(l, "from", 0) < to && num(l, "to", 0) > from) {
+                over.push_back(l);
+                if (l.contains("follow") && l["follow"].is_array())
+                    for (const json& f : l["follow"])
+                        if (f.is_object() && f.contains("by") && f["by"].is_string()) by.insert(f["by"].get<std::string>());
+            }
+        for (const std::string& k : by) {
+            if (!env.contains(k) || !env[k].is_object()) continue;
+            const json& e = env[k];
+            const double rate = num(e, "rate", 30);
+            const json v = e.contains("v") && e["v"].is_array() ? e["v"] : json::array();
+            const long a = std::max(0L, long(std::floor(from * rate))), b = std::min(long(v.size()), long(std::ceil(to * rate)) + 1);
+            json part = json::array();
+            for (long i = a; i < b; ++i) part.push_back(v[size_t(i)]);
+            envs.push_back({k, rate, part});
+        }
+        const json what = {{"v", 1}, {"w", num(plan, "w", 1920)}, {"h", num(plan, "h", 1080)}, {"fps", fps}, {"from", r6(from)}, {"to", r6(to)},
+                           {"shots", in}, {"layers", over}, {"envs", envs}};
+        out.push_back({{"from", r6(from)}, {"to", r6(to)}, {"key", sha256Hex(what.dump()).substr(0, 32)}});
+    }
+    return out;
+}
 }  // namespace
 
 bool Bridge::handleExport(const SessionPtr& sp, const std::string& t, const json& msg) {
@@ -3294,13 +3343,26 @@ bool Bridge::handleExport(const SessionPtr& sp, const std::string& t, const json
             // The page names each file by its plain name; here they become the project's Picture files. The stretches'
             // keys take in each file's size and time, so a file replaced in Picture renders again.
             json plan = v["cut"].value("plan", json::object());
-            const json& segs = v["cut"].value("segments", json::array());
-            if (!plan.is_object() || !segs.is_array() || segs.empty() || segs.size() > 100000) return fail("bad-request", "The cut list is empty.");
+            json segs = v["cut"].value("segments", json::array());
             const fs::path pic = song / "Picture";
+            // The native editor sends the cut list's own text: the app places it (cutListPlan) and cuts it into stretches.
+            if (v["cut"].contains("list")) {
+                if (!platform_.cutListPlan) return fail("unsupported", "This version of the app can't make videos of a cut list.");
+                const std::string list = v["cut"]["list"].is_string() ? v["cut"]["list"].get<std::string>() : "";
+                std::string made;
+                if (std::string why = platform_.cutListPlan(list, u8(pic), made); !why.empty()) return fail("bad-request", "The cut list can't be read: " + why + ".");
+                plan = json::parse(made, nullptr, false);
+                if (!plan.is_object()) return fail("bad-request", "The cut list can't be read.");
+                segs = cutSegments(plan);
+            }
+            if (!plan.is_object() || !segs.is_array() || segs.empty() || segs.size() > 100000) return fail("bad-request", "The cut list is empty.");
             std::string stamp, missingFile;
+            const std::string inPic = u8(pic) + "/";
             const auto place = [&](json& o) {
                 if (!o.is_object() || !o.contains("path")) return;
-                const std::string n = o["path"].is_string() ? o["path"].get<std::string>() : "";
+                std::string n = o["path"].is_string() ? o["path"].get<std::string>() : "";
+                // A plan the app placed has full paths in Picture already.
+                if (n.rfind(inPic, 0) == 0) n = n.substr(inPic.size());
                 const fs::path f = pic / fs::u8path(n);
                 std::error_code e2;
                 if (!plainName(n) || !fs::is_regular_file(f, e2) || !unlinked(song, f)) { missingFile = n; return; }

@@ -166,6 +166,14 @@ impl Shell {
     }
 }
 
+/// Shows a file in the Finder, selected (a Mac only).
+pub(super) fn reveal_file(file: &Path) {
+    #[cfg(feature = "native")]
+    macshell::mac::reveal(file);
+    #[cfg(not(feature = "native"))]
+    let _ = file;
+}
+
 /// Shows the project's folder in the Finder (a Mac only).
 fn reveal(file: &Path) {
     let dir = file.parent().unwrap_or(file);

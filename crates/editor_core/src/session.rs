@@ -855,7 +855,9 @@ impl Live {
         }).await.map_err(|e| format!("The export stopped: {e}"))?
     }
     /// The app can make To Share (Export Video): it has an encoder for it (the Mac's AVFoundation).
-    pub fn can_share_video(&self) -> bool { self.client.hello().can.iter().any(|c| c == "exportVideo") }
+    pub fn can_share_video(&self) -> bool { self.can("exportVideo") }
+    /// The app does `what` (its hello's `can`: "exportCutList", "songDownload"...).
+    pub fn can(&self, what: &str) -> bool { self.client.hello().can.iter().any(|c| c == what) }
     /// The picture file `name` in the project folder's Picture, offered by the app as a token To Share reads
     /// (`songPicture`); None when it isn't there.
     pub async fn song_picture(self: Arc<Self>, name: &str) -> std::result::Result<Option<String>, String> {

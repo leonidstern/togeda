@@ -34,6 +34,56 @@ pub fn is_video_name(name: &str) -> bool {
     [".mp4", ".mov", ".m4v", ".mxf", ".mkv", ".webm"].iter().any(|e| n.ends_with(e))
 }
 
+/// Video from Link… (web pictureEdit.ts addFromLink): the address to download and the file's name in Picture, or why
+/// not. Only https; players (YouTube, Vimeo) don't hand out the file; Dropbox's share pages do with dl=1. The native
+/// app plays what this Mac plays, so the name must end in .mp4, .m4v or .mov.
+pub fn link_video(text: &str) -> Result<(String, String), String> {
+    let t = text.trim();
+    let rest = match t.split_once("://") {
+        Some((scheme, rest)) if scheme.eq_ignore_ascii_case("https") => rest,
+        Some(_) => return Err("Use an https:// address.".into()),
+        None => return Err("That isn't a web address.".into()),
+    };
+    let (host_part, path_q) = rest.split_at(rest.find(['/', '?', '#']).unwrap_or(rest.len()));
+    let host = host_part.rsplit('@').next().unwrap_or("").split(':').next().unwrap_or("").to_lowercase();
+    if host.is_empty() || t.chars().any(|c| c.is_whitespace() || c.is_control()) { return Err("That isn't a web address.".into()); }
+    let under = |d: &str| host == d || host.ends_with(&format!(".{d}"));
+    if ["youtube.com", "youtu.be", "vimeo.com"].iter().any(|d| under(d)) {
+        return Err("YouTube and Vimeo play videos but don't hand out the file. Download it from there, or use a direct link to the file (Dropbox, Frame.io and a web server give one).".into());
+    }
+    let (path, query) = match path_q.split_once('?') { Some((p, q)) => (p, Some(q)), None => (path_q, None) };
+    let (path, frag) = match path.split_once('#') { Some((p, f)) => (p, Some(f)), None => (path, None) };
+    let mut url = format!("https://{host_part}{path}");
+    let query = query.map(|q| q.split('#').next().unwrap_or("").to_string());
+    // Dropbox's share pages give the file itself with dl=1.
+    let query = if under("dropbox.com") {
+        let mut parts: Vec<String> = query.unwrap_or_default().split('&').filter(|p| !p.is_empty() && !p.starts_with("dl=")).map(str::to_string).collect();
+        parts.push("dl=1".into());
+        Some(parts.join("&"))
+    } else { query };
+    if let Some(q) = query.filter(|q| !q.is_empty()) { url = format!("{url}?{q}"); }
+    if let Some(f) = frag.filter(|f| !f.is_empty()) { url = format!("{url}#{f}"); }
+    let last = path.rsplit('/').next().unwrap_or("");
+    let mut bytes = vec![];
+    let b = last.as_bytes();
+    let mut i = 0;
+    while i < b.len() {
+        let hex = |c: u8| (c as char).to_digit(16);
+        if b[i] == b'%' && i + 2 < b.len() {
+            if let (Some(h), Some(l)) = (hex(b[i + 1]), hex(b[i + 2])) { bytes.push((h * 16 + l) as u8); i += 3; continue; }
+        }
+        bytes.push(b[i]);
+        i += 1;
+    }
+    let name: String = String::from_utf8_lossy(&bytes).chars().map(|c| if "\\/:*?\"<>|".contains(c) || c.is_control() { '_' } else { c }).collect::<String>().trim().chars().take(200).collect();
+    let lower = name.to_lowercase();
+    if lower.ends_with(".webm") || lower.ends_with(".mkv") {
+        return Err(format!("{name} is a WebM or MKV file, which the Mac doesn't play. Ask for an .mp4 or .mov, or download it and convert it first."));
+    }
+    if !is_video_name(&name) { return Err("The link doesn't end in a video file's name (.mp4, .mov or .m4v). Use the file's own address.".into()); }
+    Ok((url, name))
+}
+
 /// Offset for You: frames, positive shows the picture later. None for anything that isn't a number up to 1000.
 pub fn parse_offset(text: &str) -> Option<f64> {
     let n: f64 = text.trim().replace(',', ".").parse().ok()?;
@@ -247,5 +297,18 @@ mod tests {
         assert_eq!(Person::from_json(&json!({ "offset": 99999 })).offset, 0.0);
         assert_eq!(dock_height(1080, 0.25, 800.0), 270.0);
         assert_eq!(dock_height(1080, 2.0, 800.0), 800.0);
+    }
+
+    #[test]
+    fn links_to_video_files() {
+        assert_eq!(link_video(" https://example.com/cuts/Ep%203%20v12.mov ").unwrap(), ("https://example.com/cuts/Ep%203%20v12.mov".into(), "Ep 3 v12.mov".into()));
+        assert_eq!(link_video("https://www.dropbox.com/s/abc/cut.mp4?dl=0").unwrap().0, "https://www.dropbox.com/s/abc/cut.mp4?dl=1");
+        assert_eq!(link_video("https://dl.dropboxusercontent.com/x/cut.mp4").unwrap().0, "https://dl.dropboxusercontent.com/x/cut.mp4");
+        assert!(link_video("http://example.com/a.mov").unwrap_err().contains("https"));
+        assert!(link_video("https://youtu.be/xyz").unwrap_err().contains("YouTube"));
+        assert!(link_video("https://www.youtube.com/watch?v=1").unwrap_err().contains("YouTube"));
+        assert!(link_video("https://example.com/page").unwrap_err().contains("doesn't end"));
+        assert!(link_video("https://example.com/a.webm").unwrap_err().contains("WebM"));
+        assert!(link_video("cut.mov").unwrap_err().contains("web address"));
     }
 }

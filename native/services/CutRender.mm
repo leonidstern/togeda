@@ -1628,9 +1628,15 @@ std::string cutListPlan(const std::string& list, const std::string& picture, con
     const json layers = c.contains("layers") && c["layers"].is_array() ? c["layers"] : json::array();
     for (const json& l : layers) dur = std::max(dur, num(l, "to", 0));
     json plan = {{"w", W}, {"h", H}, {"fps", num(c, "fps", 25)}, {"dur", r6(dur)}};
-    if (!fonts.empty() && fileThere(fonts + "/Inter-Medium.ttf")) {
-        plan["font"] = fonts + "/Inter-Medium.ttf";
-        if (fileThere(fonts + "/Inter-Regular.ttf")) plan["fontRegular"] = fonts + "/Inter-Regular.ttf";
+    // Inter as the web shipped it (.ttf), or as the native app bundles it (Medium as .otf).
+    const auto font = [&](const char* name) {
+        for (const char* ext : {".ttf", ".otf"})
+            if (!fonts.empty() && fileThere(fonts + "/" + name + ext)) return fonts + "/" + name + ext;
+        return std::string();
+    };
+    if (const std::string medium = font("Inter-Medium"); !medium.empty()) {
+        plan["font"] = medium;
+        if (const std::string regular = font("Inter-Regular"); !regular.empty()) plan["fontRegular"] = regular;
     }
     json ps = json::array();
     for (const Placed& p : placed) {
