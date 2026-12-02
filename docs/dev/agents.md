@@ -390,8 +390,10 @@ app: an edit 1.3-2.1 s → 0.2-0.4 s, a read 1.0-1.3 s → 0.07 s (0.3 s with
 unsaved edits). `fx show` keeps each plug-in's value texts by its plug-in,
 settings and values (~/.togeda/cache/fx-texts): Omnisphere 1.9 s → 0.2 s the
 second time. Under `serve`, printed chains stay loaded between bounces: one
-chain id per track, each plug-in's key carries a hash of its settings and
-values (an unchanged plug-in stays loaded, a changed one loads afresh), a new
+chain id per track, each plug-in's key names only the plug-in, and one whose
+settings or values changed takes them in place (`setState`, so a new Omnisphere
+patch or knob doesn't make Omnisphere again; one with no saved state loads
+afresh), a new
 epoch per print so plug-ins start clean. Kept plug-ins may hold a quarter of
 the Mac's memory, at most 16 GB (`TOGEDA_KEEP_PLUGINS_MB`, 0 keeps none);
 after each bounce the least recently used chains go until the host fits (11

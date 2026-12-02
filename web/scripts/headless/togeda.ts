@@ -1941,9 +1941,20 @@ async function printPluginsNow(o: Open, from: number, to: number, main: boolean,
       if (serving && keepBudget() > 0) {
         const id = `render:keep:${o.project}:${t.id}`;
         const was = keptChains.get(id);
-        keptChains.set(id, { used: Date.now(), epoch: (was?.epoch ?? 0) + 1 });
-        for (const sl of slots) sl.key = `${sl.key}.${createHash("sha1").update(JSON.stringify([sl.plugin, sl.state, sl.params])).digest("hex").slice(0, 10)}`;
-        return { id, keep: true, epoch: keptChains.get(id)!.epoch, name: t.name, trackName: `${t.name} (render)`, project: o.project, projectName: o.name, slots,
+        // A plug-in whose settings changed since the last print takes them in place ("setState"), so Omnisphere
+        // isn't made again for a new patch or a knob (Leo 2026-12-02, "optimize it so it wont spend so much
+        // time"): its key names only the plug-in and stays, the settings' hash is kept beside it. A plug-in with no
+        // saved state (nothing for setState to take) still loads afresh when its values change.
+        const hashes = new Map<string, string>(), restate: { key: string; state: unknown; params: unknown }[] = [];
+        for (const sl of slots) {
+          const settings = createHash("sha1").update(JSON.stringify([sl.state, sl.params])).digest("hex").slice(0, 10);
+          sl.key = sl.state ? `${sl.key}.${createHash("sha1").update(sl.plugin).digest("hex").slice(0, 10)}` : `${sl.key}.${createHash("sha1").update(JSON.stringify([sl.plugin, settings])).digest("hex").slice(0, 10)}`;
+          hashes.set(sl.key, settings);
+          const before = was?.slots.get(sl.key);
+          if (sl.state && before && before !== settings) restate.push({ key: sl.key, state: sl.state, params: sl.params });
+        }
+        keptChains.set(id, { used: Date.now(), epoch: (was?.epoch ?? 0) + 1, slots: hashes });
+        return { id, keep: true, restate, epoch: keptChains.get(id)!.epoch, name: t.name, trackName: `${t.name} (render)`, project: o.project, projectName: o.name, slots,
           input: join(dir, index < 0 ? "input.f32" : `in${index}.f32`), output: join(dir, index < 0 ? "main.f32" : `t${index}.f32`),
           ...(index >= 0 ? { events: join(dir, `ev${index}.bin`) } : {}), frames, at, bpm, sigNum, sigDen };
       }
@@ -7103,7 +7114,7 @@ let serving = false;
 /** Under `serve`: the plug-in host kept up between bounces (headless speed rec 2). */
 let warmHost: Awaited<ReturnType<typeof openHost>> | null = null;
 /** Chains kept loaded in the warm host between bounces (headless speed rec 4): last use and the epoch of their next print. */
-const keptChains = new Map<string, { used: number; epoch: number }>();
+const keptChains = new Map<string, { used: number; epoch: number; slots: Map<string, string> }>();
 /**
  * How much memory kept plug-ins may hold, in bytes (Leo 2026-11-28, "check 4 if it wont overflow"): a cold print
  * of 11 Omnispheres peaked at 11.5 GB across the host and its plug-in helpers. A quarter of this Mac's memory, at
