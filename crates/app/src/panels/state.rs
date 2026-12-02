@@ -94,6 +94,8 @@ pub struct Doc {
     pub plan_asks: Vec<editor_core::plan_row::PlanAsk>,
     /// When this person last read each comment (the New line, the unread count, Mark All Read); kept per project.
     pub reads: editor_core::chat::Reads,
+    /// The project's reviews as the api last gave them (reviewers' comments come back into the Chat; side.rs).
+    pub review_data: Vec<sync::api::TeamReview>,
     /// Pick a Spot (the C key): the timeline's next click or drag becomes the comment's place.
     pub pick_spot: bool,
     /// Ask Agent runs, edits' places and what plays held back (agent_state.rs).
@@ -111,7 +113,7 @@ impl Doc {
         let names = peers.clone();
         edit.ed.undo.peer_name = Box::new(move |p| names.name(p));
         let reads = editor_core::chat::Reads::load(&Self::reads_key(&edit));
-        Doc { edit, song, reads, pick_spot: false, user, selected_track: None, selected_clips: Default::default(), track_sel: vec![], hidden: BTreeSet::new(), kept_edits: BTreeSet::new(), hear_before: None, preview: None, last_step: None, range: None, insert: None, draft: None, plan_asks: vec![], agent: Default::default(), peers }
+        Doc { edit, song, reads, review_data: vec![], pick_spot: false, user, selected_track: None, selected_clips: Default::default(), track_sel: vec![], hidden: BTreeSet::new(), kept_edits: BTreeSet::new(), hear_before: None, preview: None, last_step: None, range: None, insert: None, draft: None, plan_asks: vec![], agent: Default::default(), peers }
     }
     /// Opens a project folder or a .togeda.
     pub fn open(path: &Path, user: &str) -> anyhow::Result<Doc> {
@@ -120,7 +122,13 @@ impl Doc {
     }
     fn reads_key(edit: &EditDoc) -> String { edit.project_id().map_or_else(|| edit.name.clone(), str::to_string) }
     /// Comments with something new for this person.
-    pub fn unread(&self) -> usize { editor_core::chat::unread_count(&self.edit.ed.threads(), &self.reads, &self.user) }
+    pub fn unread(&self) -> usize { editor_core::chat::unread_count(&self.chat_threads(), &self.reads, &self.user) }
+    /// What the Chat lists: the project's comments and the reviewers' that came back (reviewback.rs).
+    pub fn chat_threads(&self) -> Vec<project::types::Thread> {
+        let own = self.edit.ed.threads();
+        if self.review_data.is_empty() { return own; }
+        editor_core::reviewback::merged(own, editor_core::reviewback::threads(&self.song, &self.review_data))
+    }
     /// Everything so far is read (the Chat opened, or Mark All Read).
     pub fn mark_all_read(&mut self, cx: &mut Context<Self>) {
         self.reads.mark_all(crate::panels::now_ms());

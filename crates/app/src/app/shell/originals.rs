@@ -16,9 +16,10 @@ impl Shell {
         let live = self.timeline.read(cx).live();
         let (Some(project), Some(live)) = (project, live) else { return go(self, vec![], window, cx) };
         if hashes.is_empty() { return go(self, vec![], window, cx); }
-        let (site, h2, p2, all) = (Site::from_env(), hashes.clone(), project.clone(), hashes.clone());
+        let (site, h2, p2, all, checked) = (Site::from_env(), hashes.clone(), project.clone(), hashes.clone(), hashes.clone());
         // The sheet this came from (Export's); if it's gone or another one is up when the answer comes, the person canceled.
         let from = self.sheet.as_ref().map(|s| s.entity_id());
+        let before = self.song_now(cx);
         cx.spawn_in(window, async move |this, cx| {
             let l = live.clone();
             // A check that can't be made (offline, signed out) on an online project may hide quick copies: ask about
@@ -26,6 +27,9 @@ impl Shell {
             let left = live.handle.spawn(async move { quick::still_quick(&l.client, &site, &p2, &h2).await }).await.ok().and_then(|r| r.ok()).unwrap_or(all);
             let _ = this.update_in(cx, |this, window, cx| {
                 if this.sheet.as_ref().map(|s| s.entity_id()) != from { return; }
+                // Audio added while the check ran was never asked about: check again with it.
+                let new = this.new_audio_since(before.as_deref(), &checked, cx);
+                if !new.is_empty() { return this.originals_first(what, verb, checked.into_iter().chain(new).collect(), window, cx, go); }
                 if left.is_empty() { return go(this, vec![], window, cx); }
                 this.ask_quick(what, verb, project, left, window, cx, go);
             });
@@ -36,7 +40,8 @@ impl Shell {
     fn ask_quick(&mut self, what: &'static str, verb: &'static str, project: String, left: Vec<String>, window: &mut Window, cx: &mut Context<Self>, go: Go) {
         let tl = self.timeline.clone();
         let live: crate::panels::audio::LiveOf = Rc::new(move |cx: &App| tl.read(cx).live());
-        let song = self.doc.as_ref().map(|d| d.read(cx).song.clone());
+        let song = self.song_now(cx);
+        let asked = left.clone();
         let v = cx.new(|cx| QuickWait::new(what, verb, project, left, live, cx));
         let go = RefCell::new(Some(go));
         cx.subscribe_in(&v, window, move |this, v, ev: &QuickEvent, window, cx| {
@@ -47,11 +52,26 @@ impl Shell {
             };
             this.close_sheet(window, cx);
             if *choice == Choice::Cancel { return; }
-            if let Some(go) = go.borrow_mut().take() { go(this, names, window, cx); }
+            let Some(go) = go.borrow_mut().take() else { return };
+            // Audio added while the sheet was up: ask about it too before running.
+            let new = this.new_audio_since(song.as_deref(), &asked, cx);
+            if !new.is_empty() {
+                return this.originals_first(what, verb, new, window, cx, Box::new(move |this, mut more, window, cx| { more.extend(names); go(this, more, window, cx) }));
+            }
+            go(this, names, window, cx);
         }).detach();
         window.focus(&v.read(cx).focus_handle().clone(), cx);
         self.set_sheet(v.into(), cx);
         cx.notify();
+    }
+
+    fn song_now(&self, cx: &App) -> Option<Rc<project::Song>> { self.doc.as_ref().map(|d| d.read(cx).song.clone()) }
+
+    /// Files the project plays now that it didn't play in `before` and that aren't in `asked`.
+    fn new_audio_since(&self, before: Option<&project::Song>, asked: &[String], cx: &App) -> Vec<String> {
+        let (Some(before), Some(now)) = (before, self.song_now(cx)) else { return vec![] };
+        let was = quick::used_hashes(before, None);
+        quick::used_hashes(&now, None).into_iter().filter(|h| !was.contains(h) && !asked.contains(h)).collect()
     }
 
     /// A Timeline job's ask (Consolidate, Commit Track, Render with Plug-in): on the window's turn, check, then run it.

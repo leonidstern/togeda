@@ -369,9 +369,20 @@ ready, and `POST /v1/projects/{id}/reviews` with the section names and tempo as 
 gets its review-only entry (`POST /v1/projects {only: "reviews"}`, its own id) and sends nothing else; an online project
 reviews itself (the api saves its named version with the mix). The sheet ends with each person's link and Copy Link;
 the project saves a "Review <name>" version, and the exported files are deleted. Cancel is accepted only until the review's request goes out (`review::Gate`; the sheet then shows no Cancel), and a request that got no answer says the review may exist. A sheet still sending when another opens is kept (`review_behind`) and comes back from File › Send for Review… Not yet: the picture's copy, the
-review's preview card, More People on a review already sent, reviewers' comments coming back into the project, the
+review's preview card, More People on a review already sent, the
 number in the default name for an online project (counted from this Mac's "Review" versions), and the `reviews` note
 that carries a renamed project's name to its links.
+
+Reviewers' comments come back into the Chat (web `collab.ts` `reviewThreads`/`loadReviews`/`reviewReply`;
+`editor_core::reviewback`, `panels/review_back.rs`). The Chat reads `GET /v1/projects/{id}/reviews` (`Api::reviews`) when
+it opens and every 30 seconds while it is open, for an online project (or the online copy it was shared as) and for a
+project only on this Mac (its review-only entry, under its own id); signed out, offline or with no review sent it stays
+as it was. Each reviewer comment is a thread with the id `rv:<comment>`, the reviewer's name as its author, the time
+(seconds into the mix, read through the tempo map; `until` makes a range, none is the whole project), "Review v<n>" in
+its place line and the team's answers as replies; a comment marked done shows Resolved, internal notes stay out, and a
+picture `spot` shows as "Spot on the picture". A click on one shows its time on the timeline. While a reviewer's
+comment is the newest message the box offers "Answer <name>" (`POST /v1/projects/{id}/reviews/{review}/comments`). Not
+here: Resolve on a reviewer's comment, pins on the timeline for them, voice notes, albums.
 
 ## Presence and Follow
 
@@ -480,3 +491,19 @@ ask the api (`/v1/blobs/status`, `editor_core::quick`) which of the files they p
 projects only); if any, `panels/quickwait.rs` asks When Ready (waits, polling every 3 s) or With Quick Copies
 (`shell/originals.rs`; Timeline jobs ask the window through `OriginalsAsk`). Export Video › To Share is not built: the
 engine and the app link have no picture export call yet. When Ready only waits; it does not download originals.
+
+## Export Video › To Share
+
+The Export sheet's Video is To Share (web ExportDialog, nativeExport.ts): a smaller .mp4 of the project's picture with
+the mix as its sound, for a director or client. `editor_core::to_share` decides everything that draws nothing: the
+picture (meta `video`, `videoRate`, `videoAt`; a linked video file, not an animated page or cut list), its frames for
+the range (Whole Project or Selection, whole frames only), the size (1080 or 720 lines, never more than the file) and
+bit rate, the file name ("Project - bars 5-13 - Picture.mp4") and the `video` object of `exportRun` (burn-in: the
+first frame's timecode, bottom, medium, as the native picture draws it). `mix_render::render_share_in_app` asks the app
+for the picture first (`songPicture`, `Live::song_picture`: the file in the project folder's Picture, offered as a
+token), then runs the same export with `to_share::body` (the mix of the picture's stretch, no tail, 48 kHz float, one
+pass). The app writes the .mp4 into Bounced Files with AVFoundation (`native/services/ShareVideo.mm`, already wired
+into the app by `EngineMac.mm`); `exportDone` carries `video {name, token}` and the status sheet's Show in Finder
+reveals it. The sheet offers it only when the app lists `exportVideo` (`Live::can_share_video`, the Mac); elsewhere it
+says To Share is made in the Togeda app on a Mac. Not here yet: For the Editor, a cut list as the picture, and the
+per-person timecode overlay's place and size (the native picture has none, so the burn-in is bottom and medium).
