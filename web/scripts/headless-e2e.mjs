@@ -434,6 +434,12 @@ echo "{\\"title\\":\\"Track \${url: -1}\\",\\"seconds\\":32,\\"speed\\":2,\\"sil
     ok(/Chorus\s+bar 2\.1\.1[\s\S]*Chorus\s+bar 3\.1\.1/.test(after) && json("info", X).result.tracks.find((t) => t.name === "tone").clips.length >= 2, "section duplicate: the chorus and its audio again right after it");
     togeda("section", X, "Verse", "move", "--to", "end");
     ok(/1 Chorus[\s\S]*Verse/.test(togeda("section", X, "list")), "section move --to end: the verse after the choruses");
+    // The marker alone: rename, put it on another bar, remove it; the clips stay where they were.
+    const clipsBefore = JSON.stringify(json("info", X).result.tracks.find((t) => t.name === "tone").clips);
+    ok(/renamed Verse to Outro/.test(togeda("section", X, "Verse", "rename", "Outro")), "section rename: the marker gets the new name");
+    ok(/Outro now starts at bar 2/.test(togeda("section", X, "Outro", "at", "2")), "section at: the marker on another bar");
+    ok(!/Outro/.test(togeda("section", X, "Outro", "remove")), "section remove: the marker is gone");
+    ok(JSON.stringify(json("info", X).result.tracks.find((t) => t.name === "tone").clips) === clipsBefore, "rename, at and remove leave the music where it was");
     const dp = JSON.parse(togeda("export", X, "--dawproject"));
     ok(existsSync(dp.file) && dp.audioFiles === 1, "export --dawproject: a .dawproject with its audio");
     if (process.platform === "darwin") { const m4 = JSON.parse(togeda("export", X, "--m4a")); ok(existsSync(m4.file) && readFileSync(m4.file).includes(Buffer.from("ftyp")), "export --m4a: an M4A of the mix"); }

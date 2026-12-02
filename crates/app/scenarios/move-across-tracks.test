@@ -1,0 +1,14 @@
+# A clip's name bar drags it onto another track, also after Space played and stopped or a plug-in window sent Space
+# (a key with no key-up kept the hand ready, and every press grabbed the view).
+open: Demo Song
+size: 1440x900
+frame
+drag:800,156,800,300
+expect:last_step=Move
+expect:selected_clip_tracks=Keys
+key:space
+key:space
+move:800,282
+expect:cursor=OpenHand
+drag:800,282,800,219
+expect:selected_clip_tracks=Bass

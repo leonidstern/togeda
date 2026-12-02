@@ -31,13 +31,6 @@ cd web && pnpm install && pnpm dev:staging
 # Whole-stack check in headless Chromium
 cd web && pnpm build && pnpm preview & node scripts/smoke.mjs http://localhost:4173/
 
-# Alignment check, on your own machine (not in CI): with the api and relay
-# above and pnpm preview running, measures every icon and label against its
-# button (fails past 0.5 px) and saves each view to web/ui-shots/. Pass an
-# earlier run's folder as a baseline to see what moved:
-#   node scripts/align-check.mjs http://localhost:4173/ ws://localhost:8080/v1 ui-shots ui-shots-before
-cd web && pnpm ui:check
-
 # Audio pipeline: the media edge with local R2, then media-jobs
 cd edge/media && pnpm install && pnpm exec wrangler dev --local --port 8787 \
   --var APP_ORIGIN:http://localhost:5173 --var MEDIA_TOKEN_SECRET:dev
@@ -54,46 +47,9 @@ MEDIA_JOBS_BIN=services/target/debug/media-jobs DAW_MEDIA=build/daw-media \
 # or run the two-browser test (starts and kills its own relay on :8090)
 RELAY_BIN=services/target/debug/relay node web/scripts/sync-e2e.mjs http://localhost:4173/
 
-# Arrangement view, then "Load Demo Song"
+# Arrangement view, then "Load Demo Song" (a dev user on localhost only; the web editor's own tests were
+# removed 2026-12-02, the editor is tested in crates/app: native.md)
 #   http://localhost:5173/arrange.html?dev_user=anna
-# two-browser test: demo song, playback, clip drag, cursors, takes (relay on :8091);
-# with MEDIA_JOBS_BIN, DAW_MEDIA and MEDIA_TOKEN_SECRET also upload and scratch recording
-RELAY_BIN=services/target/debug/relay node web/scripts/arrange-e2e.mjs http://localhost:4173/
-
-# Zoom and scroll smoothness at 30 tracks: draw time per frame and the
-# slowest frames for scroll, pinch, wheel zoom and deep zooms (relay on :8097)
-RELAY_BIN=services/target/debug/relay node web/scripts/zoom-bench.mjs http://localhost:4173/
-
-# The React panels at 100 tracks and 12 scenes (TRACKS, SCENES): main-thread
-# time per header click, track edit, height drag and scroll, and in Session
-# View per slot click, arrow key, fader move and edit; elements in the page
-# (relay on :8098; PROFILE=1 lists the hot functions, best on vite build --minify false)
-RELAY_BIN=services/target/debug/relay node web/scripts/panels-bench.mjs http://localhost:4173/
-
-# Publishing the song to the engine (Engine.sync) at 2,000 clips: per edit
-# and with nothing changed (relay on :8122; PROFILE=1 lists the hot functions)
-RELAY_BIN=services/target/debug/relay node web/scripts/snapshot-bench.mjs http://localhost:4173/ 2000
-
-# Clip gain lines: points play and export through the engine, Clip View
-# adds, drags and removes them (relay on :8095). Optional screenshot folder.
-RELAY_BIN=services/target/debug/relay node web/scripts/clip-gain-e2e.mjs http://localhost:4173/
-
-# Pro Tools' small edits: Shift+click extend, Trim to Selection, Restore Last
-# Selection, Delete and Close Gap, Repeat, Paste to Fill, the insert line as
-# the edit point, Spot, a typed position, Stop returning to play start,
-# hidden tracks and Find Track (relay on :8102).
-RELAY_BIN=services/target/debug/relay node web/scripts/edit-details-e2e.mjs http://localhost:4173/
-
-# Main's checks: the live loudness meter while playing, Mono and Bypass all
-# plug-ins, and 1 to 9 jumping to sections (relay on :8097). Optional
-# screenshot folder.
-RELAY_BIN=services/target/debug/relay node web/scripts/main-checks-e2e.mjs http://localhost:4173/
-
-# Inserts in the track headers: names one per line, "N more", on/off, the
-# right-click menu, reordering, moving and Option-copying between tracks,
-# Main's inserts, Main staying in view with many tracks (relay on :8089).
-# Optional screenshot folder.
-RELAY_BIN=services/target/debug/relay node web/scripts/inserts-e2e.mjs http://localhost:4173/
 
 # Rack and plug-in presets: saving a rack and a plug-in to the account,
 # Compare, a plug-in card's Load Preset menu, the browser's Racks group, loading onto
@@ -103,40 +59,7 @@ RELAY_BIN=services/target/debug/relay node web/scripts/inserts-e2e.mjs http://lo
 DATABASE_URL=... RELAY_BIN=services/target/debug/relay BRIDGE_BIN=build-bridge/daw-bridge-headless \
   node web/scripts/presets-e2e.mjs http://localhost:4173/
 
-# Automation lanes: volume, pan and Main lanes in exports (not in For Mixing
-# stems), point editing with the pointer, Touch, Latch and Write to Selection
-# (relay on :8099). Optional screenshot folder.
-RELAY_BIN=services/target/debug/relay node web/scripts/automation-e2e.mjs http://localhost:4173/
-
-# Range selection: the top half of a clip selects time, the bottom half moves
-# it; Delete, Copy/Paste, Duplicate, Split and Heal on a range; Option+arrows
-# to the next hit; Delete Time and Insert Silence; crossfades, heard in an
-# export (relay on :8100). Optional screenshot folder.
-RELAY_BIN=services/target/debug/relay node web/scripts/range-e2e.mjs http://localhost:4173/
-
-# Cmd+V: audio files (a synthetic paste event, as from Finder) and copied
-# clips land on the track under the mouse, else the insert line's or the
-# selected track; the copy marker on the real clipboard; the no-paste-event
-# fallback (relay on :8101). With docs/guide/images it takes paste-audio.png.
-RELAY_BIN=services/target/debug/relay node web/scripts/paste-e2e.mjs http://localhost:4173/
-
-# Undo: the selection coming back with Undo and Redo, a long Undo History
-# jump running a few steps per frame (frame gaps, progress, Esc stops it)
-# (relay on :8121). Optional screenshot folder.
-RELAY_BIN=services/target/debug/relay node web/scripts/undo-e2e.mjs http://localhost:4173/
-
-# Printed plug-ins: exports with Plug-ins Printed or Left Out, latency taken
-# out, Main's plug-ins in the mix only, Commit Track and its undo, with the
-# headless Bridge's test plug-ins (docs/dev/bridge.md; relay on :8093)
-RELAY_BIN=services/target/debug/relay BRIDGE_BIN=build-bridge/daw-bridge-headless \
-  node web/scripts/prints-e2e.mjs http://localhost:4173/
-
-# Picture track: timecode math on its own, then Add Video, cut marks, the
-# picture in sync while playing, Spot, Go to Timecode, a second person linking
-# their copy, Lock, a new cut, + Guide audio (relay on :8103). Optional
-# screenshot folder (the guide's images).
-cd web && node scripts/timecode-test.mjs
-RELAY_BIN=services/target/debug/relay node web/scripts/picture-e2e.mjs http://localhost:4173/
+# How the picture fixtures in web/scripts/fixtures were made (the CLI's and the sharing tests still use them).
 # fixtures/picture-v13.mp4 is the same picture with a tone from 2 s to 2.5 s (AAC):
 #   ffmpeg -i web/scripts/fixtures/picture.mp4 -f lavfi -i "sine=frequency=1000:sample_rate=48000:duration=7.007,volume='if(between(t,2,2.5),4,0)':eval=frame" \
 #     -map 0:v -map 1:a -c:v copy -c:a aac -b:a 64k -ac 2 -timecode 01:00:00:00 web/scripts/fixtures/picture-v13.mp4
@@ -144,15 +67,6 @@ RELAY_BIN=services/target/debug/relay node web/scripts/picture-e2e.mjs http://lo
 #   ffmpeg -i web/scripts/fixtures/picture.mp4 -f lavfi -i "sine=frequency=1000:sample_rate=8000:duration=7.007,volume='if(between(t,2,2.5),4,0)':eval=frame" \
 #     -filter_complex "[1:a]pan=stereo|c0=c0|c1=0*c0[a]" -map 0:v -map "[a]" -c:v libx264 -preset slow -crf 34 -bf 2 -pix_fmt yuv420p \
 #     -c:a pcm_s24le -timecode 01:00:00:00 web/scripts/fixtures/picture-h264-pcm.mov
-# The guide's picture pictures use 1080p clips (the 1080p clip below, and it with that sound):
-#   ffmpeg -i /tmp/picture-1080.mp4 -i web/scripts/fixtures/picture-v13.mp4 -map 0:v -map 1:a -c copy -timecode 01:00:00:00 /tmp/picture-1080-v13.mp4
-#   PICTURE_VIDEO=/tmp/picture-1080.mp4 PICTURE_VIDEO_2=/tmp/picture-1080-v13.mp4 ... picture-e2e.mjs http://localhost:4173/ docs/guide/images
-
-# The picture tools (Set Picture Timecode, cut mark keys, Sections from Cut
-# Marks, window sizes and overlay, dropped frames, head and tail pops with the
-# 2-pop check, Conform to a new cut) on a recut test reel (relay on :8117).
-# Optional screenshot folder (picture-overlay.png, picture-conform.png).
-RELAY_BIN=services/target/debug/relay node web/scripts/picture-tools-e2e.mjs http://localhost:4173/
 # fixtures/conform-v1.mp4 and conform-v2.mp4: 160×90 VP9 from 00:59:57:00, a leader with a flash on frame 24,
 # then shots A to E; v2 trims A, adds X, moves E up, takes B out and is regraded a little:
 #   R=24000/1001; S=160x90
@@ -184,35 +98,18 @@ RELAY_BIN=services/target/debug/relay MEDIA_JOBS_BIN=services/target/debug/media
 API_BIN=services/target/debug/api DATABASE_URL=... MEDIA_TOKEN_SECRET=dev \
   node web/scripts/share-links-e2e.mjs http://localhost:4173/
 
-# Clip FX: a split clip rendered with Test Gain (2 s handles, both
-# pieces), the Version menu, Edit Settings with its undo, and Delete, with the headless
-# Bridge (relay on :8091). Optional screenshot folder (process-clip.png).
-RELAY_BIN=services/target/debug/relay BRIDGE_BIN=build-bridge/daw-bridge-headless \
-  node web/scripts/process-e2e.mjs http://localhost:4173/
-
 # Update bar (src/update.ts): a newer build, then pages the relay, the api or
 # version.json turn away; no services needed. Optional screenshot folder.
 cd web && node scripts/update-e2e.mjs http://localhost:4173/
 
-# DAWproject import and export: reader and writer on their own, then the import end to end in the app
-# (a second browser, one undo)
+# DAWproject import and export: reader and writer on their own
 cd web && node scripts/dawproject-test.mjs
-RELAY_BIN=services/target/debug/relay node web/scripts/dawproject-e2e.mjs http://localhost:4173/
-
 # AAF import and export: the reader and the import on built files (aaf-fixtures.mjs),
-# the writer read back and a project out and back in, then
-# end to end under a picture (timecode, crossfade, stereo join, a second
-# browser, one undo, Export > AAF read back; relay on :8105). Optional screenshot
-# folder (aaf-import.png, aaf-export.png).
+# the writer read back and a project out and back in.
 # aaf-dump.mjs prints a real file's objects when one doesn't come in right.
 cd web && node scripts/aaf-test.mjs
-RELAY_BIN=services/target/debug/relay node web/scripts/aaf-e2e.mjs http://localhost:4173/
-# BWF time stamps (bwf.ts): the bext chunk read and written, then end to end
-# (Start Timecode, stamped drops, Spot to Original Time Stamp, the 1-hour rule,
-# a stamped mix export; relay on :8106). Optional screenshot folder
-# (project-settings.png).
+# BWF time stamps (bwf.ts): the bext chunk read and written
 cd web && node scripts/bwf-test.mjs
-RELAY_BIN=services/target/debug/relay node web/scripts/bwf-e2e.mjs http://localhost:4173/
 ```
 
 ## Native editor
@@ -343,7 +240,7 @@ your own Mac with one command:
 brew install postgresql@16 cmake ninja ffmpeg rustup node pnpm   # once
 web/scripts/local-tests.sh                  # builds, starts its own stack, about 20 to 25 min
 web/scripts/local-tests.sh --e2e            # only the browser tests
-web/scripts/local-tests.sh --scenarios LP-03 MX-08   # some scenarios
+web/scripts/local-tests.sh --native         # only the native app's workflow scripts (crates/app/scenarios)
 web/scripts/local-tests.sh --perf           # only the performance numbers, about 10 min
 PERF=1 web/scripts/local-tests.sh           # everything, then the performance numbers
 web/scripts/local-tests.sh --nightly-on     # every night at 04:00 when main changed, with PERF=1 (--nightly-off)
@@ -351,10 +248,9 @@ web/scripts/local-tests.sh --nightly-on     # every night at 04:00 when main cha
 
 It needs the ports 8080, 8081, 8082, 4173, 8120 and 8106 to 8111 free (stop a local stack
 first); the media edge takes the first free port from 8787. With the Togeda
-Bridge app open (port 47800), the Bridge's browser tests (a plug-in that stops
-working, MIDI, plug-in tracks, printed plug-ins, Clip FX, presets) and the
-scenarios that need Bridge are skipped, and the summary says so: quit it to
-run them. It finds Homebrew, Postgres 16 (keg-only), cargo and nvm's node
+app open (port 47800), the presets test (it needs the headless plug-in host)
+is skipped, and the summary says so: quit it to
+run it. It finds Homebrew, Postgres 16 (keg-only), cargo and nvm's node
 by itself, also when launchd runs it, and makes a `togeda_tests` database on
 the local Postgres (or set `DATABASE_URL`).
 
@@ -364,25 +260,17 @@ uploads, Bridge data and browser profiles is deleted, and `togeda_tests` is
 dropped at the end (made fresh at the start). It keeps the newest 14 runs'
 results (about 10 MB each), the fixtures (about 90 MB, remade only when they
 change) and the build folders, which make the next run faster. Without `emcmake` on the path the engine comes from
-staging, which can be behind your branch. `CHROME=1` runs the scenarios in
-Google Chrome, where AAC and M4A work.
+staging, which can be behind your branch.
 
 Results go to `web/test-results/<date>/` (`latest` points at the newest):
-`summary.txt` has one line per test, `scenarios/report.html` each scenario's
-checks, habit keys and pictures, and `e2e/*.log` each browser test's output.
+`summary.txt` has one line per test and `e2e/*.log` each browser test's output.
 The nightly run tests a clean copy of main (in `~/Library/Caches/togeda-nightly`),
 so your own branch is never touched, and shows a notification when it's done.
 
-The browser tests are the `*-e2e.mjs` scripts the smoke job used to run, plus
-newer ones such as `window-nowasm-e2e.mjs` (the window path with daw-bridge-headless).
-The scenarios (`scripts/scenarios-e2e.mjs`, `scripts/scenarios/`) are the 36
-Pro Tools and Logic workflows from the perf-test personas, plus 7 for later
-features (Import Tracks, Bring Back Tracks, Save as New Project, Protect
-Track, typed automation and Follows Edit, slip and stretch, Cmd+V of files): each does what the
-persona does, with their habit keys, and measures the result on exports. They
-make their own audio and picture fixtures (`web/scenario-fixtures/`, once). A
-scenario is Pass, Gaps (works, with things Togeda doesn't have yet, listed as
-Missing), Fail or Skip (a service or the Togeda app wasn't there).
+The browser tests are the `*-e2e.mjs` scripts for what still runs in a browser or on the services: sharing, reviews,
+albums, sync, the waitlist, uploads. The web editor's own tests and the 43 browser scenarios were removed with the
+move to the native app (2026-12-02); the editor's workflow tests are the `shots --test` scripts in
+`crates/app/scenarios/` (`--native`, [native.md](native.md)).
 
 ### Performance numbers
 
@@ -391,25 +279,12 @@ minutes. Each script writes its numbers to `perf.json` in the run's folder,
 with the load average and the busiest processes at that moment (Ableton Live
 or a browser left open slows everything; the summary names them):
 
-- `zoom-bench.mjs`, `timeline-bench.mjs`: draw time per frame (median, p95)
-  for scrolling and zooming 30 tracks.
-- `panels-bench.mjs`: the React panels at 100 tracks and 12 scenes: main
-  thread per click, edit and scroll frame in the headers and Session View,
-  the longest task, and how many elements each view puts in the page.
-- `perf-streaming.mjs`: 64 and 128 different 3-minute stereo files streamed
-  from disk: frames the engine missed while playing, the disk and output
-  dropout lines the app shows, underruns, silence after a jump, a switch to
-  Safe. Its files are made once with ffmpeg in
-  `~/.cache/togeda-tests/perf-audio` (4.4 GB); the browser profiles (up to
-  13 GB while it runs) are deleted after each.
 - `perf-collab.mjs`: what Anna's edits cost Ben's page in a 1,920-clip song:
   busy ms per remote mute, and a plug-in window sending 100 knob messages
   (her commits a second, his busy %).
 - `perf-relay.mjs`: edit and presence latency (p50, max) at 20 edits a
   second with Postgres 10 ms away (a TCP proxy that delays each packet).
-- `bridge-cpu.mjs`: the Bridge menu's Run Plug-in Stress Test (8 tracks x 2
-  test plug-ins) for 10 s: the Bridge's CPU, plug-in load, round trip and
-  dropouts. Skipped while the Togeda app holds port 47800.
+- `perf-headless.mjs`, `perf-native.mjs`: the agents' command line and the native editor.
 
 `perf-compare.mjs` then compares `perf.json` with the previous run's (normally
 last night's) and writes `perf.txt`, also the last part of `summary.txt`:
@@ -433,11 +308,8 @@ pnpm build && pnpm preview --port 4173
 # open http://localhost:4173/p/00000000-0000-4000-8000-00000000da00?dev_user=anna
 ```
 
-The guide's pictures now come from the native editor (`guide-shots`, docs/dev/native.md "Guide pictures");
-`node scripts/guide-shots.mjs http://localhost:4173/` is the old web app's tool, kept only for the pictures the
-native one can't take yet. `scripts/tempo-shots.mjs` (timebase.png,
-tempo-track.png) and `scripts/plan-shots.mjs` (plan-row.png, plan-ask.png,
-plan-menu.png) retake their chapters' pictures the same way.
+The guide's pictures come from the native editor (`guide-shots`, docs/dev/native.md "Guide pictures"); the old
+web app's picture tools are gone.
 
 `node scripts/guide-videos.mjs http://localhost:4173/ [clip ...]` records the
 guide's videos into docs/guide/videos: silent 2x 60 fps loops (H.264 .mp4 with a

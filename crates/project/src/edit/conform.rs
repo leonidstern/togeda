@@ -31,14 +31,6 @@ fn tick_of(song: &Song, secs: f64) -> f64 {
 }
 
 impl Editor {
-    /// Puts time comments at these ticks (the comments on a shot that moved go with it).
-    pub fn place_comments(&mut self, moves: &[(String, f64)]) {
-        let all: std::collections::HashMap<String, f64> = self.time_comments().into_iter().map(|(id, s, _)| (id, s)).collect();
-        for (id, tick) in moves {
-            if let Some(s) = all.get(id) { let now = s + self.shift_of(id); self.shift_by(id, js_round(tick.max(0.0)) - now); }
-        }
-    }
-
     /// Conform to the new cut. `fps` is the picture's rate and `at` where its first frame plays (seconds); `c` was made
     /// at that rate. Every edit is its own commit, so call it inside `tx` to make one undo step. False (with `refused`
     /// noted) when a track is protected: nothing is changed, since song-wide time edits wait until none is.

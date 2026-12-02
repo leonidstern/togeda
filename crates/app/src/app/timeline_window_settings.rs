@@ -94,7 +94,7 @@ impl Timeline {
                 live.keep_state(h.clone(), b.clone());
                 doc.update(cx, |d, _| d.edit.add_plugin_states([(h, b)]));
             }
-            doc.update(cx, |d, cx| d.write(&c.name, cx, |e| e.set_fx_state(&r.track, &r.key, &r.plugin, hash.as_deref(), &c.info, &c.params)));
+            doc.update(cx, |d, cx| d.write(&c.name, cx, |e| e.set_fx_window_state(&r.track, &r.key, &r.plugin, hash.as_deref(), &c.info, &c.params)));
         }
     }
 }

@@ -84,8 +84,7 @@ follow, add one line here in the same PR.
   loudness, comping, album, tracks). A PR that changes
   what one shows re-records it with `web/scripts/guide-videos.mjs <clip>`;
   its header maps each clip to the UI it shows. Keep each under ~500 KB.
-- **UI and screenshot tests are local only** (align-check, menus-e2e and
-  similar). Don't add GitHub Actions jobs for them. Actions minutes are
+- **UI and screenshot tests are local only**. Don't add GitHub Actions jobs for them. Actions minutes are
   limited: avoid pushes that start CI nobody needs.
 - Smallest Actions use (Leo 2026-11-29, "cut it to smallest possible", "and
   clean actions storage"): open pull requests as **drafts** (they run
@@ -108,10 +107,12 @@ follow, add one line here in the same PR.
   job's database and ports come from `.github/runner/slot.sh` (per copy, never fixed), and the long manual jobs
   (GPUI bench, GPUI editor on a Mac) ask for `togeda-mac-heavy`, which only copy 1 carries.
 - **Heavy tests run on Leo's computer** (Leo 2026-10-29): CI's smoke job
-  keeps only smoke, sync-e2e and media-e2e; the other browser e2e tests and
-  the 43 workflow scenarios (`web/scripts/scenarios/`, perf-test personas)
+  keeps only smoke, sync-e2e and media-e2e; the other browser e2e tests
   run with `web/scripts/local-tests.sh`, optionally nightly. A new e2e test
-  goes into that script, not ci.yml. The native app's own workflow tests are `shots --test` scripts in
+  goes into that script, not ci.yml. The web editor's own browser tests, benches and the 43 browser scenarios
+  were deleted (Leo 2026-12-01, "recs" on the web removal page, step 5; 2026-12-02): what stays in `web/scripts`
+  tests the services, the pages browsers still open (listen, review, share, waitlist) and the Node CLI.
+  The native app's own workflow tests are `shots --test` scripts in
   `crates/app/scenarios/` (`local-tests.sh --native`, migration gaps T1/T2, 2026-12-02); its numbers are
   `perf-native.mjs` in perf.json. The Bridge's browser tests are in it
   too and run when 47800 is free (Togeda Bridge app closed); the summary
@@ -386,7 +387,7 @@ follow, add one line here in the same PR.
   on MIDI tracks only, first; `togeda fx add` too. VST3 instruments show
   once a plug-in is scanned again (new or updated, or Rescan): no forced
   rescan, which would open every plug-in (iLok windows).
-  Test Synth (Test:Bridge:Synth:1) for tests; instruments-e2e.mjs.
+  Test Synth (Test:Bridge:Synth:1) for tests.
   Controller lanes (Leo 2026-11-28, pick 2): pitch bend, pressure and CC
   0-119 on MIDI clips (clip key `cc:<lane>` = [source tick, 0..1] points,
   one key per lane; `arrange/ccLanes.ts`), drawn in the roll's bottom lane
@@ -1041,7 +1042,7 @@ follow, add one line here in the same PR.
   project is listed only once its history is stored (`seeded`, never a fresh start). Folder edits import as
   updates, while playing at the next bar line (tempo, sections, tracks, clip places: the next section), info bar
   "Claude: Bass −6 dB, from bar 17"; Before / After on an agent's thread plays the edit or the song without it
-  (`st.tryEdit`, any edit, while playing; not the removed A/B/C takes). Test: web/scripts/live-agent-e2e.mjs.
+  (`st.tryEdit`, any edit, while playing; not the removed A/B/C takes).
   Links for taste profiles (Leo 2026-11-28, "remove ytdlp"): only ever played,
   never downloaded (no yt-dlp or any downloader): up to 5 hidden muted players
   through the sites' own pages, whole tracks at 1x, measurements kept, audio
@@ -1230,6 +1231,10 @@ follow, add one line here in the same PR.
   (`--auto --idle 30`, only for the same settings; `TOGEDA_AUTOSERVE=0`), serve warms a project's plug-ins when it
   first opens it (`togeda warm`), one Omnisphere host at a time through `hostQueue.ts` (the sound map's
   host-wanted files, `host.busy`), and `music --bars` (docs/dev/agents.md).
+- Where `togeda` comes from (Leo 2026-12-02, "Both" on the card, web removal step 4): the Togeda app carries the Rust
+  command and its tools (`Contents/Helpers/cli/`) and points `~/.togeda/bin/togeda` at them when it starts
+  (`editor_core::cli_shim`), and the npm package ships the Rust build for Linux and Macs without the app; the Node
+  CLI is deleted once both are out.
 - togeda on npm (Leo 2026-11-28, "2 a, 3 same as on labit"): the package
   `@leonidstern/togeda` (command `togeda`) holds only the built CLI and the Mac and Linux tools, in the public repo
   leonidstern/togeda-cli under labit's licence (PolyForm Small Business);
@@ -1516,8 +1521,7 @@ auto-numbered split names, and pencil waveform repair.
   path is a GPU stencil of overlapping fans: ~10 ms a clip each frame, and
   the draw timer doesn't see it). Their edges are antialiased by a faded
   rim one device pixel wide (vertex alpha, drawn with BlendMode.Modulate;
-  Leo 2026-10-29 "smoother edges"). Check with `web/scripts/zoom-bench.mjs`
-  (its frame gaps show GPU time; FIXTURE=fades for edges).
+  Leo 2026-10-29 "smoother edges").
 - The engine gets the song as one ESN1 snapshot (ENG-123): a new field goes
   in `web/src/arrange/snapshot.ts` and `native/rt/snapshot_io.cpp` together
   (layout in `native/include/daw/snapshot_io.h`), then
@@ -1587,7 +1591,7 @@ auto-numbered split names, and pencil waveform repair.
 - React and React Aria stay for the panels (Leo 2026-11-30, "do recs" on the
   React review: no Preact, Svelte, Solid or web components rewrite; the
   timeline, piano roll and meters already draw outside React). Panels keep
-  only what's near the view (`panels-bench.mjs` at 100 tracks): track headers
+  only what's near the view (measured at 100 tracks): track headers
   and the clip launcher render rows inside `rowWin` (a screen past each edge,
   `ctx.rowWindow`), Session View its columns and scenes (`kept` in
   Session.tsx), plus the focused, renamed or dragged one; a test or feature

@@ -169,8 +169,7 @@ marks) and puts the video in the project's folder, `Picture/<name>`
 (copied whole; a file of the same name and size stays); the Togeda window
 links it from there by itself (Bridge `songPicture`, then `openRead`;
 `PictureTrack.fromFolder`), keeps its copy as for a linked file, and
-plays it with no Link Video… click (Leo 2026-11-28, "build it"). Test:
-`web/scripts/agent-picture-e2e.mjs`. `--markers` adds a section
+plays it with no Link Video… click (Leo 2026-11-28, "build it"). `--markers` adds a section
 per shot. VP9 doesn't decode on a Mac: it says so.
 
 **compare, further** (Leo 2026-11-28, "do recs and 6,7,8,9"): ten octave
@@ -242,7 +241,7 @@ web/src/arrange/cutting.ts (pieces from cut points, hits added and
 removed by hand, grid lines, reverse and normalize gains) and
 loopPlace.ts (`loop --pick`). Test:
 web/scripts/cutting-test.mjs (a stand-in onsets finder without
-togeda-render), cutting-e2e.mjs for the page.
+togeda-render).
 
 **Drum kits** (pick 5): `kit <p> <clips|tracks> [--hits|--every|--at]`
 slices clips (else a pad a clip) into WAVs in Audio Files and puts them in
@@ -390,8 +389,10 @@ app: an edit 1.3-2.1 s → 0.2-0.4 s, a read 1.0-1.3 s → 0.07 s (0.3 s with
 unsaved edits). `fx show` keeps each plug-in's value texts by its plug-in,
 settings and values (~/.togeda/cache/fx-texts): Omnisphere 1.9 s → 0.2 s the
 second time. Under `serve`, printed chains stay loaded between bounces: one
-chain id per track, each plug-in's key carries a hash of its settings and
-values (an unchanged plug-in stays loaded, a changed one loads afresh), a new
+chain id per track, each plug-in's key names only the plug-in, and one whose
+settings or values changed takes them in place (`setState`, so a new Omnisphere
+patch or knob doesn't make Omnisphere again; one with no saved state loads
+afresh), a new
 epoch per print so plug-ins start clean. Kept plug-ins may hold a quarter of
 the Mac's memory, at most 16 GB (`TOGEDA_KEEP_PLUGINS_MB`, 0 keeps none);
 after each bounce the least recently used chains go until the host fits (11
@@ -488,8 +489,7 @@ equally loud and Keep keeps it. Up to 8 a place, `--name`/`--why` in order, `--b
 `--list`, `--keep`, `--replace`, `--clear`. Model: clip `offers`/`offerOn`, slot
 `offers` (pad entries have `pad`) and `padOn` (src/arrange/offers.ts); the page plays a
 step for one person through `heardModel` (`st.tryOffer`), plug-ins through the card's sound
-line (surf.ts source "claude"). Test: scripts/sound-offers-test.mjs (CLI),
-scripts/sound-offers-e2e.mjs (page).
+line (surf.ts source "claude"). Test: scripts/sound-offers-test.mjs (CLI).
 To offer versions of a section, make variant scenes (`togeda scene`) the person launches
 and drags onto the timeline; A/B/C takes on replies, clip alternatives and
 Agents Propose were removed (Leo 2026-11-29). `reply --choice` asks in words.
@@ -803,7 +803,8 @@ then "test it after if we should keep it all"):
 **More of the app headless** (Leo 2026-11-28, "do recs, 9, 10"): `send`
 (returns' sends, Model.setSend), `section … duplicate|move|copy|delete`
 (Model.copySongRange / deleteSongRange, as the Sections list; a section ends
-at the next one, the last at the project's end on a whole bar), `fx …
+at the next one, the last at the project's end on a whole bar; `section … rename|remove|at` change only the
+marker, Model.setMarker / deleteMarker, the music stays), `fx …
 presets|preset` (the headless plug-in host's `presets` and `loadPreset`; the
 settings and every parameter value saved as Load Preset does), `export
 --m4a` (afconvert, the Mac's AAC encoder, 256 kbps) and `--dawproject`
@@ -1277,8 +1278,11 @@ folder, `TOGEDA_AGENT=claude`, sealed (below), 15 minutes at most, and answers `
 session, message}`; the page keeps the thread's session (localStorage
 `togeda.agentSessions`) and the next ask resumes it. The task tells it to
 answer with `togeda reply . <thread>`, which comes into the window as any
-agent's edit. `togeda` on its PATH is `~/.togeda/bin/togeda`, a shim every
-run of togeda.mjs keeps pointing at this checkout and Node. Output in
+agent's edit. `togeda` on its PATH is `~/.togeda/bin/togeda`, a shim the
+Togeda app points at its own copy of the Rust command each time it starts
+(`Togeda.app/Contents/Helpers/cli/togeda`, with togeda-render, the headless
+plug-in host and togeda-picture beside it; `editor_core::cli_shim`; Togeda
+Dev writes it only when none works). No Node or checkout is needed. Output in
 `<app data>/agent-runs/<thread>.json`. Test:
 `native/tests/agent-ask-e2e.mjs` (a stand-in claude). Projects only on the
 Mac now take comments without signing in (sync client role 0 until they go

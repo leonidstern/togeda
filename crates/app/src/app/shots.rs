@@ -21,7 +21,7 @@
 //! `shots --test a.test [b.test …]` runs saved scripts: one step a line, `#` comments, `open: <project>` and
 //! `size: WxH` lines first; every script opens its own window, the run fails (exit 1) when any expect fails.
 use super::*;
-use gpui::{AnyWindowHandle, HeadlessAppContext, Keystroke, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PlatformInput};
+use gpui::{AnyWindowHandle, HeadlessAppContext, Keystroke, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PlatformInput, ScrollDelta, ScrollEvent, ScrollSource, TouchPhase};
 use image::RgbaImage;
 
 /// The editor on a project, drawn offscreen.
@@ -67,7 +67,11 @@ impl Shooter {
         let os = self.cx.update(|cx| cx.platform_info().os);
         for k in keys.split(' ').filter(|k| !k.is_empty()) {
             let ks = Keystroke::parse_with_os(k, os).map_err(|e| anyhow::anyhow!("key {k}: {e}"))?;
-            self.cx.update_window(self.win, |_, window, cx| { window.dispatch_keystroke(ks, cx); })?;
+            // Down and up, as a real press: Space plays on its key-up (the hand waits for it, timeline_nav.rs).
+            self.cx.update_window(self.win, |_, window, cx| {
+                window.dispatch_keystroke(ks.clone(), cx);
+                window.dispatch_event(PlatformInput::KeyUp(gpui::KeyUpEvent { keystroke: ks }), cx);
+            })?;
             self.cx.run_until_parked();
         }
         Ok(())
@@ -86,6 +90,13 @@ impl Shooter {
         self.cx.update_window(self.win, |_, window, cx| { window.dispatch_event(e, cx); })?;
         self.cx.run_until_parked();
         Ok(())
+    }
+
+    /// A trackpad scroll at a point by `dx`, `dy` points (fractions too, as a trackpad sends them).
+    pub fn scroll(&mut self, x: f32, y: f32, dx: f32, dy: f32) -> anyhow::Result<()> {
+        let position = point(px(x), px(y));
+        self.input(PlatformInput::MouseMove(MouseMoveEvent { position, modifiers: Modifiers::default(), pressed_button: None }))?;
+        self.input(PlatformInput::Scroll(ScrollEvent { position, delta: ScrollDelta::Pixels(point(px(dx), px(dy))), modifiers: Modifiers::default(), touch_phase: TouchPhase::Moved, source: ScrollSource::Pointer }))
     }
 
     /// A click at a point of the window (points, not pixels); `right` for a right-click.
@@ -306,9 +317,30 @@ impl Shooter {
                 anyhow::ensure!(n.len() == 4, "step {step}: write x1,y1,x2,y2");
                 self.drag((n[0], n[1]), (n[2], n[3]), Modifiers::default(), k == "drag")?
             }
+            // `scroll:x,y,dx,dy`: a trackpad scroll by points, fractions too.
+            "scroll" => {
+                let n: Vec<f32> = v.split(',').map(|p| p.trim().parse()).collect::<Result<_, _>>()?;
+                anyhow::ensure!(n.len() == 4, "step {step}: write x,y,dx,dy");
+                self.scroll(n[0], n[1], n[2], n[3])?
+            }
             "type" => self.type_text(v)?,
             "settle" => self.settle(v.parse()?),
+            // `reopen:project`, the project as the next launch opens it: the view kept now, the timeline's own marks gone, the kept view read.
+            "reopen" => self.with_timeline(|t, cx| {
+                t.keep_view_now(cx);
+                t.play_from = None;
+                t.set_marks(None, None, cx);
+                t.stopped_at = 0.0;
+                t.view.playhead = 0.0;
+                t.load_view(cx);
+            })?,
             "wait" => self.wait(v.parse()?),
+            // The project loader at <ms> into its show, counting 2 of 12 plug-ins (`loader:1500`); `loader:off` hides it.
+            "loader" => {
+                let shot = v.parse::<u64>().ok().map(|t| super::loader::LoaderShot(Some(editor_core::loader::Progress { done: 1, total: 12, name: "Omnisphere".into() }), t));
+                self.cx.update(|cx| { match shot { Some(s) => cx.set_global(s), None => { cx.remove_global::<super::loader::LoaderShot>(); } } cx.refresh_windows(); });
+                self.cx.run_until_parked();
+            }
             // A downloaded update waiting for Restart (`update:ready`): the update bar shows.
             "update" => { self.cx.update(|cx| { cx.set_global(super::shell::UpdateReady); cx.refresh_windows(); }); self.cx.run_until_parked(); }
             "shot" => {
@@ -318,7 +350,7 @@ impl Shooter {
             }
             "expect" => self.expect(v)?,
             "pick" => self.pick(v)?,
-            _ => anyhow::bail!("step {step}: kinds are key, do, click, right, shift, cmd, alt, dbl, drag, hold, move, type, wait, settle, update, shot, expect, pick (and state, frame)"),
+            _ => anyhow::bail!("step {step}: kinds are key, do, click, right, shift, cmd, alt, dbl, drag, hold, move, scroll, type, wait, settle, reopen, update, shot, expect, pick (and state, frame)"),
         }
         Ok(false)
     }
@@ -341,7 +373,7 @@ pub fn shots() -> anyhow::Result<()> {
                 if let Some((a, b)) = it.next().and_then(|s| s.split_once('x')) { w = a.parse()?; h = b.parse()?; }
             }
             "-h" | "--help" => {
-                println!("shots <project | file.togeda | synthetic:TxC> [--size 1440x900] [--out DIR] [--bench N] [key:cmd-e] [do:Command] [click:x,y] [right:x,y] [move:x,y] [wait:ms] [shot:name] [state] [frame] [expect:key=value]");
+                println!("shots <project | file.togeda | synthetic:TxC> [--size 1440x900] [--out DIR] [--bench N] [key:cmd-e] [do:Command] [click:x,y] [right:x,y] [move:x,y] [scroll:x,y,dx,dy] [wait:ms] [shot:name] [state] [frame] [expect:key=value]");
                 println!("shots --test a.test [b.test …]   (one step a line, # comments, or two spaces and # after a step, open: and size: lines first)");
                 return Ok(());
             }

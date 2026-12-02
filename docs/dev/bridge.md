@@ -91,8 +91,7 @@ chain from the project and `{"t":"reload","track","key"}`, and Bridge makes
 a new plug-in while the stopped one plays on. A render chain with a stopped
 slot sends no more audio, so the export or Commit fails naming it. The
 headless build's `DAW_BRIDGE_TEST_BREAK=n` makes its first Test Delay fail
-from its n-th block (`n+`: every Test Delay); `tests/stopped-e2e.mjs` and
-`web/scripts/plugin-stopped-e2e.mjs` use it.
+from its n-th block (`n+`: every Test Delay); `tests/stopped-e2e.mjs` uses it.
 
 `web/src/arrange/prints.ts` builds on it for exports with **Plug-ins:
 Printed** and for Commit Track (`commit.ts`): it prints every chain that
@@ -101,9 +100,7 @@ makes with the prints so far in it (`_daw_export_input`, the mix before Main
 for Main), then hands the prints to the engine (`_daw_export_print`,
 `daw::Prints` in `native/rt/export.cpp`), which plays them in place of the
 chains for every pass. Prints start 2 s before the range so reverbs and
-compressors are already going. `web/scripts/prints-e2e.mjs` checks it all
-with the headless Bridge's test plug-ins (local only: CI's web job has no
-Bridge).
+compressors are already going.
 
 ## The Mac app around the window (Bridge redesign, Leo 2026-11-08 "do recs")
 
@@ -223,8 +220,7 @@ window's page did, so what follows still holds for the services it calls.
   (`GET /v1/projects/{id}/peers`) or that are this browser's own peers: CD-55
   refuses another account's peers (`bad_peer`, and the song could never sync
   past them) and would bind a never-sent peer to this account for good, so
-  its real author is refused later; such a file opens as a new song instead.
-  `web/scripts/song-merge-e2e.mjs` (local-tests). Any other `.togeda`
+  its real author is refused later; such a file opens as a new song instead. Any other `.togeda`
   becomes a new local song (its docs seeded into IndexedDB with
   the authors' peers as retired peers, so all of them go up when it's
   shared; plug-in settings into `kept` and, through `storeFxState`, the
@@ -242,8 +238,7 @@ window's page did, so what follows still holds for the services it calls.
   **Put Online and Share** (`putOnline`) makes the project with
   `{id, name, genesis: "client"}` (`client_genesis`, so the relay doesn't
   make its own start) and fires `togeda:online`: the sync clients join, the
-  outbox and the pending uploads go. `web/scripts/offline-project-e2e.mjs`
-  (local-tests).
+  outbox and the pending uploads go.
 - What waits for the network (`web/src/outbox.ts`): Save Version, Move to
   Trash and Restore, and preset saves and changes are api calls kept in
   IndexedDB in order and sent on `online`, every 30 s and at page start; each
@@ -463,7 +458,7 @@ unit at 48 kHz float (Core Audio converts to the device's rate):
   `libraryPatch {track, key, product, folder, name}` puts one into part 1 of
   the playing Audio Unit's settings (data0 of its property list); the hello's
   `can` lists `library`. No sound map is read. Tests: `library-test`,
-  bridge-e2e, web/scripts/preset-surf-e2e.mjs.
+  bridge-e2e.
 - Live edits 2 (Leo 2026-11-29, "do recs" 1-9 on the second page): the
   page's focus adds every track a touched one plays or sends into
   (`Engine.downstream`), and the Browser worker leads focused links by
@@ -738,10 +733,7 @@ copy (`render:<n>:<track>`) one at a time, as its own prints do, then sends
 clips from the renders the window made), prints a routing level's chains side
 by side with the chains tapped (`Chain::setTap`: no block crosses the
 connection), and renders the passes with the engine's own export code, so a
-mix is the page's export sample for sample (app-export-e2e checks it).
-`web/scripts/app-speed.mjs` times the page's path against the app's for a mix,
-stems, Measure Loudness, Commit Track and Render with Plug-in (`TRACKS`,
-`SECONDS`, `RUNS`; `SPEED_JSON` keeps the numbers). Every answer from the app
+mix is the page's export sample for sample. Every answer from the app
 that carries a request number needs a case in BridgeClient's reply switch, or
 the page waits out the request's time (`web/scripts/bridge-replies-test.mjs`).
 
@@ -772,8 +764,7 @@ the page waits out the request's time (`web/scripts/bridge-replies-test.mjs`).
 - Tests: `native-export-test` (the engine's export, prints, 44.1 kHz, bext,
   stems, missing, cancel, timecode), `tests/native-export-e2e.mjs` (the
   messages; `DAW_BRIDGE_TEST_VIDEO=1` gives the headless app a To Share
-  stand-in that writes its job as text) and `web/scripts/app-export-e2e.mjs`
-  (local-tests: the window's Export, the page's samples, stems, To Share).
+  stand-in that writes its job as text).
   The AVFoundation code is only built on a Mac (the Bridge workflow).
 
 ### Commit, Consolidate, Render with Plug-in, straight to disk, picked pictures (recs 4, 5, 7)
@@ -830,7 +821,7 @@ float64 second, 144 bytes), read with `openRead` and dropped with
 sound). Reads run beside an export. The page (video.ts `appRead`, main.tsx,
 nativeExport.ts `pictureInApp`, `guideInApp`) falls back to its worker when
 the app can't. `DAW_BRIDGE_TEST_PICTURE=1` gives the headless app an ffmpeg
-stand-in for tests (native-export-e2e, app-export-e2e); nothing that ships
+stand-in for tests (native-export-e2e); nothing that ships
 runs ffmpeg.
 
 ### More in the app (Leo 2026-11-30, "11,12,13,14,15,16, 8 and 9?")

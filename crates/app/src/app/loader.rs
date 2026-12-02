@@ -1,29 +1,31 @@
-//! The project loader (web ui/ProjectLoader.tsx, openWait.ts): the Slab over "Opening the project", then the plug-in
-//! count and a 1 px bar, drawn over the window until the project's plug-ins have loaded (editor_core::loader).
-//! The Slab is drawn column by column (one device pixel wide quads), lit by the four motions taking turns.
+//! The project loader (web ui/ProjectLoader.tsx, loaderMotion.ts, openWait.ts): the Slab over "Opening the project",
+//! then the plug-in count and a 1 px bar, drawn over the window until the project's plug-ins have loaded
+//! (editor_core::loader). The Slab plays slabMotion.js's four motions back to back (Together, Playhead, the stereo meter
+//! with peak marks, Speaker), drawn as antialiased paths in the web's 104 px box (viewBox -4 0 28 20).
 use super::*;
 use editor_core::loader as ld;
-use gpui::{canvas, fill, point, size, Bounds, Pixels};
+use gpui::{canvas, point, Bounds, Global, PathBuilder, Pixels};
 
-/// Pixels per unit of the Slab's box (the web's 104 px wide for 28 units).
-const UNIT: f32 = 104.0 / 28.0; // ds-ok: the logo's size
+/// The web's box: 104 px for 28 units, 20 units high.
+const W: f32 = 104.0; // ds-ok: the logo's size
+const UNIT: f32 = W / 28.0;
 const BAR_W: f32 = 160.0; // ds-ok: the bar's width, as the web's w-40
 
-/// The Slab at `t_ms` into the show, `still` for reduced motion.
+/// For shots: the loader shown over the editor at this moment of its show with this count (`loader:<ms>` steps).
+pub(crate) struct LoaderShot(pub Option<ld::Progress>, pub u64);
+impl Global for LoaderShot {}
+
 fn slab(window: &mut Window, b: Bounds<Pixels>, t_ms: u64, still: bool) {
     let (ox, oy) = (f32::from(b.origin.x), f32::from(b.origin.y));
-    let cols = (20.0 * UNIT).round() as i32;
-    for i in 0..cols {
-        let x = (i as f32 + 0.5) / UNIT;
-        let (top, bot) = (ld::TOP, ld::bottom(x));
-        let lit = if still { ld::still(x) } else { ld::lit_from(t_ms, x) }.map(|y| y.clamp(top, bot));
-        let col = |y0: f32, y1: f32, color: theme::Col| {
-            let (a, c) = ((oy + (y0 - 4.0) * UNIT).round(), (oy + (y1 - 4.0) * UNIT).round());
-            // ds-ok-next: one device pixel column
-            (c > a).then(|| fill(Bounds { origin: point(px(ox + i as f32), px(a)), size: size(px(1.0), px(c - a)) }, theme::c(color)))
-        };
-        let (dim, white) = match lit { Some(y) => (col(top, y, theme::FILL_2_SOLID), col(y, bot, theme::WHITE)), None => (col(top, bot, theme::FILL_2_SOLID), None) };
-        for q in [dim, white].into_iter().flatten() { window.paint_quad(q); }
+    let at = |(x, y): (f32, f32)| point(px(ox + (x + 4.0) * UNIT), px(oy + y * UNIT));
+    for s in if still { ld::still() } else { ld::frame(t_ms) } {
+        if s.pts.len() < 3 || s.alpha <= 0.0 { continue; }
+        let mut pb = PathBuilder::fill();
+        pb.move_to(at(s.pts[0]));
+        for &p in &s.pts[1..] { pb.line_to(at(p)); }
+        pb.close();
+        let col = match s.paint { ld::Paint::Dim => theme::FILL_2_SOLID, ld::Paint::Lit => theme::WHITE, ld::Paint::Cut => theme::PAGE };
+        if let Ok(path) = pb.build() { window.paint_path(path, theme::ca(col, s.alpha)); }
     }
 }
 
@@ -31,13 +33,14 @@ fn slab(window: &mut Window, b: Bounds<Pixels>, t_ms: u64, still: bool) {
 pub(super) fn view(p: Option<&ld::Progress>, t_ms: u64) -> gpui::Div {
     let still = std::env::var_os("TOGEDA_REDUCED_MOTION").is_some();
     let line = ld::text(p);
+    // web: grid place-content-center justify-items-center gap-2.5; text-sm, then text-xs, both fg-3.
     div().absolute().inset_0().occlude().bg(theme::c(theme::PAGE))
         .flex().flex_col().items_center().justify_center().gap(theme::sp(2.5))
         .child(canvas(|_, _, _| (), move |b, _, window, _| slab(window, b, t_ms, still))
-            .w(px(20.0 * UNIT)).h(px(12.0 * UNIT))) // ds-ok: the logo's box
-        .child(div().text_size(px(theme::T_BASE)).text_color(theme::c(theme::FG_3)).child("Opening the project"))
-        .child(div().h(px(theme::T_SM * theme::LEADING)).text_size(px(theme::T_SM)).text_color(theme::c(theme::FG_3)).child(line))
-        .child(div().w(px(BAR_W)).h(px(theme::LINE_W)).bg(theme::c(theme::FILL_2)).when(p.is_some_and(|p| p.total > 0), |d| {
+            .flex_none().w(px(W)).h(px(20.0 * UNIT))) // ds-ok: the logo's box
+        .child(div().flex_none().whitespace_nowrap().text_size(px(theme::T_SM)).text_color(theme::c(theme::FG_3)).child("Opening the project"))
+        .child(div().flex_none().whitespace_nowrap().h(px(theme::T_XS * theme::LEADING)).text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_3)).child(line))
+        .child(div().flex_none().w(px(BAR_W)).h(px(theme::LINE_W)).bg(theme::c(theme::FILL_2)).when(p.is_some_and(|p| p.total > 0), |d| {
             d.child(div().h_full().w(px(BAR_W * p.map_or(0.0, ld::fraction))).bg(theme::c(theme::FG_3)))
-        }))
+        }).when(!p.is_some_and(|p| p.total > 0), |d| d.invisible()))
 }
