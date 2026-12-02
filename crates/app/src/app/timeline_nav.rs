@@ -71,6 +71,7 @@ impl Timeline {
             let Some(t) = me.upgrade() else { return };
             let ours = t.update(cx, |this, cx| {
                 let ours = window.focused(cx).as_ref() == Some(&this.focus);
+                if !ours { this.tb.nav.space = None; } // the keyboard went elsewhere: its key-up won't come here
                 if ours && this.tb.nav.space.is_none() {
                     this.tb.nav.space = Some(false);
                     if this.cursor != gpui::CursorStyle::OpenHand { this.cursor = gpui::CursorStyle::OpenHand; cx.notify(); } // the hand shows at once

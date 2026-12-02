@@ -479,7 +479,7 @@ words (`Shell::glance` in shell.rs): `view`, `sheet`, `menu`, `audio_menu`, `plu
 `browser`, `playing`, `playhead`, `zoom`, `cursor` (the pointer's look), `info` (the info bar's words), `tracks`, `clips`, `selected_track`,
 `selected_clips`, `selected_clip_names`, `range`, `insert`, `last_step`, and the song as words: `track_names`,
 `muted_tracks`, `hidden_tracks`, `protected_tracks`, `group_tracks`, `vca_tracks`, `mix_groups`, `sections` ("Verse@16.00", in beats), `bpm`,
-`selected_clip_starts`, `selected_clip_gains`, `selected_clip_fades`, `selected_clip_muted`, `comments`, `comps` (the
+`selected_clip_starts`, `selected_clip_tracks`, `selected_clip_gains`, `selected_clip_fades`, `selected_clip_muted`, `comments`, `comps` (the
 selected track's comp: "16.00-32.00 Take 3"). `frame` draws one frame the way the app does
 (views that didn't change are replayed) and keeps its cost: `frame.ms`, `frame.quads`, `frame.paths`, `frame.glyphs`,
 `frame.images`, `frame.shadows`. `expect:` checks one of them: `=` equal, `~` contains, `<` and `>` numbers. A failed
