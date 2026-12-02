@@ -1,7 +1,7 @@
 // The render half of fake-render.sh: `togeda-render <song.esn1> <sources.tsv> <frames> <out.wav|-> [--from n] [--stem t=out.wav]... [--heard]`.
 // It writes a small made-up WAV for the mix and each stem (same bytes for the same arguments), answers one JSON line per
 // file as togeda-render does, and, when FAKE_RENDER_DUMP names a folder, keeps what it was given (the snapshot, the
-// sources, the arguments) so the parity run can compare what the Node and Rust CLIs hand to the tool.
+// sources, the arguments) so a test can read what the CLI handed to the tool.
 import { createHash } from "node:crypto";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";

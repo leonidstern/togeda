@@ -49,8 +49,10 @@ impl Timeline {
         if !on { self.tempo_sel = None; }
         cx.notify();
     }
+    /// The row's top: under the ruler and the picture track.
+    pub(super) fn tempo_top(&self) -> f32 { RULER_H + self.notes.pic_h }
     /// The row: under the ruler, from the headers' edge to the lanes' end.
-    pub(super) fn in_tempo(&self, y: f32) -> bool { self.notes.tempo_h > 0.0 && (RULER_H..RULER_H + H).contains(&y) }
+    pub(super) fn in_tempo(&self, y: f32) -> bool { self.notes.tempo_h > 0.0 && (self.tempo_top()..self.tempo_top() + H).contains(&y) }
 
     /// The map as drawn: a drag's change where the drag has it.
     fn shown_map(&self, cx: &gpui::App) -> Option<TempoMap> {
@@ -67,7 +69,7 @@ impl Timeline {
     fn tempo_snap(&self, t: f64, free: bool) -> f64 { if free { t.round() } else { edit::snap(t / PPQ, self.grid_step()) * PPQ } }
     pub(super) fn tempo_point_at(&self, m: &TempoMap, x: f32, y: f32) -> Option<TempoPoint> {
         let r = self.tempo_range(m);
-        tt::nearest(m.points.iter().map(|p| (self.x_of_tick(p.tick), tt::y_of(p.bpm, r, RULER_H))), x, y).map(|i| m.points[i].clone())
+        tt::nearest(m.points.iter().map(|p| (self.x_of_tick(p.tick), tt::y_of(p.bpm, r, self.tempo_top()))), x, y).map(|i| m.points[i].clone())
     }
     /// The signature whose tag is under x, where the row draws it (a tag that started off to the left sits at the
     /// lanes' edge until the next one pushes it out). The project's own signature has bar 0 and no id.
@@ -96,12 +98,12 @@ impl Timeline {
         if clicks >= 2 {
             self.tempo_drag = None;
             if let Some(p) = p { self.tempo_remove(vec![p.id], cx); return; }
-            if tt::in_sig_strip(y, RULER_H) {
+            if tt::in_sig_strip(y, self.tempo_top()) {
                 let bar = self.sig_at(&m, x).map_or_else(|| Self::bar_for(&m, tick), |s| s.bar);
                 self.tempo_ask(Ask::Sig(bar), window, cx);
                 return;
             }
-            let (t, bpm) = (self.tempo_snap(tick, false).max(1.0), tt::bpm_at_y(y, self.tempo_range(&m), RULER_H).round());
+            let (t, bpm) = (self.tempo_snap(tick, false).max(1.0), tt::bpm_at_y(y, self.tempo_range(&m), self.tempo_top()).round());
             let made = self.write("Add Tempo Change", cx, |e| e.edit_tempo(&[TempoPut { tick: Some(t), bpm: Some(bpm), ..Default::default() }], &[]));
             self.tempo_sel = made.and_then(|r| r.ok()).and_then(|v| v.into_iter().next());
             return;
@@ -160,7 +162,7 @@ impl Timeline {
             Ask::Edit(id) => { let Some(p) = m.points.iter().find(|p| &p.id == id) else { return }; ("Tempo in BPM", tt::fmt_bpm(p.bpm), p.tick) }
             Ask::Sig(bar) => { let (n, d) = m.sigs.iter().find(|s| s.bar == *bar).map_or_else(|| m.sig_at(m.tick_of_bar(*bar)), |s| (s.n, s.d)); ("Signature, as 7/8", format!("{n}/{d}"), m.tick_of_bar(*bar)) }
         };
-        let f = cx.new(|cx| { let mut f = TextField::new(label, cx); f.set_text(value, cx); f.select_whole(cx); f });
+        let f = cx.new(|cx| { let mut f = TextField::new(label, cx); f.inline(crate::kit::theme::T_XS, crate::kit::theme::H_CTL_XS, false); f.set_text(value, cx); f.select_whole(cx); f });
         self._subs.push(cx.subscribe(&f, move |this: &mut Self, _, ev: &FieldEvent, cx| {
             match ev {
                 FieldEvent::Submit(s) => { this.naming = None; this.tempo_typed(&ask, s, cx); }
@@ -172,7 +174,7 @@ impl Timeline {
         let x = self.x_of_tick(tick).max(self.view.lanes_x());
         let h = gpui::Focusable::focus_handle(f.read(cx), cx);
         window.focus(&h, cx);
-        self.naming = Some(super::timeline_sections::Naming { x, y: RULER_H, w: crate::kit::theme::W_HEADER * 0.6, field: f });
+        self.naming = Some(super::timeline_sections::Naming { x, y: self.tempo_top(), w: crate::kit::theme::W_HEADER * 0.6, field: f });
         cx.notify();
     }
     fn tempo_typed(&mut self, ask: &Ask, s: &str, cx: &mut Context<Self>) {
@@ -220,7 +222,7 @@ impl Timeline {
         };
         let mut items = vec![];
         let p = (x >= self.view.lanes_x()).then(|| self.tempo_point_at(&m, x, y)).flatten();
-        let s = (x >= self.view.lanes_x() && tt::in_sig_strip(y, RULER_H)).then(|| self.sig_at(&m, x)).flatten();
+        let s = (x >= self.view.lanes_x() && tt::in_sig_strip(y, self.tempo_top())).then(|| self.sig_at(&m, x)).flatten();
         if let Some(p) = p {
             let set = |ramp: bool| { let id = p.id.clone(); run(Box::new(move |t, _, cx| { t.write(if ramp { "Ramp Tempo" } else { "Step Tempo" }, cx, |e| e.edit_tempo(&[TempoPut { id: Some(id.clone()), ramp: Some(ramp), ..Default::default() }], &[])); })) };
             let (edit_id, del_id) = (p.id.clone(), p.id.clone());
@@ -280,7 +282,7 @@ impl Timeline {
         if x < self.view.lanes_x() { return "Tempo track: double-click its line to add a tempo change, the top strip a time signature · right-click for more".into(); }
         let p = self.tempo_point_at(&m, x, y);
         let tick = self.tick_at_x(x);
-        if tt::in_sig_strip(y, RULER_H) {
+        if tt::in_sig_strip(y, self.tempo_top()) {
             let (n, d) = m.sig_at(tick);
             return match self.sig_at(&m, x) {
                 Some(s) if s.id.is_empty() => format!("Time signature {}/{}, the project's own: double-click to change it", s.n, s.d),

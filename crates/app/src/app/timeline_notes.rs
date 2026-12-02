@@ -17,10 +17,10 @@ pub const MOST_LINES: usize = 3;
 /// The band's height for `lines` lines (none: no band).
 pub fn band_h(lines: usize) -> f32 { if lines == 0 { 0.0 } else { 2.0 * PAD + LINE_H * lines as f32 } }
 
-/// The band's state on the timeline, set at each render: how many lines its longest wrapped note takes, and the tempo
-/// track's height above it.
+/// The band's state on the timeline, set at each render: how many lines its longest wrapped note takes, and the
+/// picture and tempo tracks' heights above it (0 when hidden).
 #[derive(Default)]
-pub struct NotesState { pub lines: usize, pub tempo_h: f32 }
+pub struct NotesState { pub lines: usize, pub tempo_h: f32, pub pic_h: f32 }
 
 /// A section as the band draws it (ticks).
 #[derive(Clone, Debug)]
@@ -30,7 +30,7 @@ pub struct NoteSec { pub s: f64, pub e: f64, pub text: String, pub locked: bool 
 pub struct NotesOv { pub y: f32, pub lines: usize, pub secs: Vec<NoteSec> }
 
 impl Timeline {
-    fn notes_top(&self) -> f32 { RULER_H + self.notes.tempo_h }
+    fn notes_top(&self) -> f32 { RULER_H + self.notes.pic_h + self.notes.tempo_h }
     /// The band is under y.
     pub(super) fn in_notes(&self, y: f32) -> bool { self.notes.lines > 0 && (self.notes_top()..self.notes_top() + band_h(self.notes.lines)).contains(&y) }
 
@@ -42,7 +42,7 @@ impl Timeline {
             let (s, e) = self.section_time(&m.id, cx)?;
             Some(NoteSec { s: s * PPQ, e: e * PPQ, text: crate::sections::note_text(m.about.as_deref(), m.no_agent), locked: m.no_agent })
         }).collect();
-        Some(NotesOv { y: self.notes.tempo_h, lines: self.notes.lines, secs })
+        Some(NotesOv { y: self.notes.pic_h + self.notes.tempo_h, lines: self.notes.lines, secs })
     }
     /// How many lines the band needs now: its longest note wrapped in its section's width (0: no band).
     pub(super) fn notes_lines(&self, window: &mut Window, cx: &gpui::App) -> usize {
@@ -66,7 +66,7 @@ impl Timeline {
     /// The section's note in a field over the band: Return keeps it (empty takes it away), Esc leaves it.
     pub(super) fn edit_note(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Some(m) = self.doc.as_ref().and_then(|d| d.read(cx).song.markers.iter().find(|m| m.id == id).cloned()) else { return };
-        let f = cx.new(|cx| { let mut f = TextField::new("Note for agents", cx); f.set_text(m.about.clone().unwrap_or_default(), cx); f.select_whole(cx); f });
+        let f = cx.new(|cx| { let mut f = TextField::new("Note for agents", cx); f.inline(crate::kit::theme::T_XS, crate::kit::theme::H_CTL_XS, false); f.set_text(m.about.clone().unwrap_or_default(), cx); f.select_whole(cx); f });
         let key = id.to_string();
         self._subs.push(cx.subscribe(&f, move |this: &mut Self, _, ev: &FieldEvent, cx| {
             match ev {

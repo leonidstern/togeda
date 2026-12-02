@@ -61,6 +61,22 @@ fn a_double_click_on_a_track_name_renames_it_with_the_keys(cx: &mut TestAppConte
 }
 
 #[gpui::test]
+fn rename_clip_opens_on_the_clips_name_bar_and_keeps_the_typed_name(cx: &mut TestAppContext) {
+    let (t, doc, cx, _dir) = open(cx);
+    let id = t.read_with(cx, |t, _| t.data.project.tracks.iter().flat_map(|t| t.clips.iter()).next().map(|c| c.id.clone())).expect("a clip");
+    t.update_in(cx, |t, window, cx| { t.view.x_beats = 0.0; t.sel.replace(vec![id.clone()]); t.rename_clip(window, cx) });
+    cx.run_until_parked();
+    assert!(t.read_with(cx, |t, _| t.head_naming.as_ref().is_some_and(|n| n.clip.as_ref().is_some_and(|c| c.0 == id))), "the field is on the clip, not a panel");
+    assert!(t.read_with(cx, |t, _| t.ask.is_none()), "no Rename Clip panel");
+    cx.simulate_input("Low End");
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    let name = doc.read_with(cx, |d, _| d.song.clips.iter().find(|c| c.id == id).map(|c| c.name.clone()));
+    assert_eq!(name.as_deref(), Some("Low End"));
+    assert!(t.read_with(cx, |t, _| t.head_naming.is_none()), "and the field closes");
+}
+
+#[gpui::test]
 fn a_double_click_on_a_volume_box_resets_it_to_0_db(cx: &mut TestAppContext) {
     let (t, doc, cx, _dir) = open(cx);
     let (id, x, y) = first_head(&t, cx);
@@ -120,4 +136,19 @@ fn a_tab_that_comes_back_keeps_its_view_selected_time_and_insert_line(cx: &mut T
     let (t2, d2) = shell.read_with(cx, |s, _| (s.timeline(), s.doc().unwrap()));
     assert_eq!(t2.read_with(cx, |t, _| (t.view.x_beats, t.view.ppb)), (37.0, 20.0), "the scroll and zoom come back");
     assert_eq!(d2.read_with(cx, |d, _| (d.range.clone(), d.insert.clone())), (Some(range), Some(insert)), "the selected time and insert line come back");
+}
+
+#[gpui::test]
+fn show_menu_opens_the_selected_clips_menu_when_it_is_scrolled_away(cx: &mut TestAppContext) {
+    let (t, _doc, cx, _dir) = open(cx);
+    let (id, end) = t.read_with(cx, |t, _| {
+        let c = t.data.project.tracks.iter().flat_map(|x| x.clips.iter()).next().unwrap();
+        (c.id.clone(), c.start_beats + c.len_beats)
+    });
+    // The clip ends left of the view: Shift+F10 must not press whatever lies at the view's left edge.
+    t.update_in(cx, |t, window, cx| { t.view.x_beats = end + 64.0; t.sel.replace(vec![id.clone()]); t.menu_by_key(window, cx) });
+    cx.run_until_parked();
+    let (what, picked) = t.read_with(cx, |t, cx| (t.ctx_menu.as_ref().map(|m| m.what.clone()), t.picked_clips(cx)));
+    assert!(matches!(what, Some(super::timeline::timeline_menu::Ctx::Clip { id: ref m, .. }) if *m == id), "{what:?}");
+    assert_eq!(picked, vec![id]);
 }

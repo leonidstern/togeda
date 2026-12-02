@@ -286,3 +286,31 @@ fn an_old_plan_folds_into_section_notes_comments_and_locks() {
     assert_eq!(th.len(), before + 1);
     assert!(!ed.fold_plan(), "only once");
 }
+
+#[test]
+fn a_held_key_is_one_undo_step() {
+    let mut ed = open(1);
+    let id = ed.song().tracks[0].id.clone();
+    let was = name_of(&ed, &id);
+    ed.hold();
+    for n in ["A", "AB", "ABC"] {
+        ed.tx(&format!("Rename to {n}"), |e| rename(e, &id, n));
+        assert_eq!(name_of(&ed, &id), n, "each repeat shows at once");
+    }
+    ed.release();
+    assert_eq!(ed.undo.next(false).as_deref(), Some("Rename to A"), "named by the first press");
+    ed.undo().unwrap();
+    assert_eq!(name_of(&ed, &id), was, "one Undo takes all the repeats back");
+}
+
+#[test]
+fn undo_lets_go_of_a_held_step() {
+    let mut ed = open(1);
+    let id = ed.song().tracks[0].id.clone();
+    let was = name_of(&ed, &id);
+    ed.hold();
+    ed.tx("Rename", |e| rename(e, &id, "X"));
+    ed.undo().unwrap();
+    assert_eq!(name_of(&ed, &id), was);
+    assert!(!ed.undo.holding());
+}

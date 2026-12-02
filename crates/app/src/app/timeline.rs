@@ -7,7 +7,7 @@ use crate::rows::Slot;
 mod timeline_edit;
 // Right-click menus on clips, selected time, lanes, the ruler and headers.
 #[path = "timeline_menu.rs"]
-mod timeline_menu;
+pub(super) mod timeline_menu;
 // Comping on take lanes: a take's selection, Copy to Main, Delete on a take.
 #[path = "timeline_takes.rs"]
 mod timeline_takes;
@@ -108,6 +108,12 @@ pub(super) mod timeline_inserts;
 // The picture window's state: opening it again after an edit, this person's offset and overlay, its size.
 #[path = "timeline_picture.rs"]
 mod timeline_picture;
+// The picture track's row under the ruler: header, filmstrip, cut marks, the ruler's timecode.
+#[path = "timeline_picture_win.rs"]
+mod timeline_picture_win;
+#[path = "timeline_picture_row.rs"]
+mod timeline_picture_row;
+pub(super) use timeline_picture_row::{PictureOv, Look as PicLook, Sync as PicSync};
 // Compare with Earlier Cut… and Conform.
 #[path = "timeline_conform.rs"]
 mod timeline_conform;
@@ -243,6 +249,11 @@ pub(super) struct Timeline {
     pub(super) tempo_hover: Option<String>,
     /// The section notes band (timeline_notes.rs).
     pub(super) notes: timeline_notes::NotesState,
+    /// The picture track's filmstrip reader (timeline_picture_row.rs) and the screen's device pixels per point.
+    pub(super) film: timeline_picture_row::StripState,
+    pub(super) dpr: f32,
+    /// The floating picture window being moved or sized (timeline_picture_win.rs).
+    pub(super) pic_win: timeline_picture_win::WinState,
     /// Tracks whose take lanes show, for this person (main.tsx `takesShown`): hidden until asked for.
     pub(super) takes_shown: HashSet<String>,
     /// Groups folded on this screen (main.tsx `closedGroups`), and the made-closed ones already seen: a group made
@@ -333,7 +344,7 @@ impl Timeline {
         let (folder, song_rate) = { let d = doc.read(cx); (d.folder(), if d.song.rate > 0.0 { d.song.rate } else { 48000.0 }) };
         let live = self.live();
         let (peaks, shared) = (self.data.peaks.clone(), self.shared.clone());
-        *shared.status.lock().unwrap() = format!("Adding {} file{}...", paths.len(), if paths.len() == 1 { "" } else { "s" });
+        *shared.status.lock().unwrap() = format!("Adding {} file{}…", paths.len(), if paths.len() == 1 { "" } else { "s" });
         let job = shared.job("An import");
         cx.spawn(async move |this, cx| {
             let _job = job;
@@ -417,7 +428,9 @@ impl Timeline {
         let playing = self.want_playing;
         let (secs, pins, at) = {
             let d = doc.read(cx);
-            let secs = pm::secs_of_beat(&d.song, self.view.playhead);
+            // Moving or trimming a clip, the frame at the dragged edge (Ardour; main.tsx syncPicture); the playhead after.
+            let shown = if playing { None } else { self.drag_edge_beat(cx) };
+            let secs = pm::secs_of_beat(&d.song, shown.unwrap_or(self.view.playhead));
             // The song (pins' frames) or the comments doc (pins themselves) changed.
             let at = (Rc::as_ptr(&d.song) as usize, d.editor().comments.as_ref().map_or(0, |c| c.len_ops()));
             let pins = (at != self.picture_song).then(|| {
@@ -441,6 +454,7 @@ impl Timeline {
     }
     /// A pin placed, moved, or the 2-pop line clicked in the picture.
     fn on_picture(&mut self, ev: &PictureEvent, cx: &mut Context<Self>) {
+        if self.picture_window_event(ev, cx) { return; }
         let Some(doc) = self.doc.clone() else { return };
         match ev {
             PictureEvent::AddPin { spot, body, secs } => {
@@ -465,6 +479,7 @@ impl Timeline {
             }
             PictureEvent::CheckPop => self.check_pop(cx),
             PictureEvent::GoTo(secs) => self.go_to_secs(*secs, cx),
+            _ => {}
         }
         self.refresh(cx);
     }
@@ -783,6 +798,15 @@ impl Timeline {
             // Launched clips play on through the jump (the next frame tells the launcher: it needs a context).
             let from = self.launch_jump.map_or(was, |(f, _)| f);
             self.launch_jump = Some((from, beat));
+        }
+    }
+    /// While clips are moved or an edge trimmed: where the grabbed clip's moving edge is now, in beats.
+    fn drag_edge_beat(&self, cx: &App) -> Option<f64> {
+        let d = self.drag.as_ref().filter(|d| d.moved && !d.ids.is_empty())?;
+        match edit::plan(&self.data.project, &self.spec(d, cx)) {
+            Plan::Move { dbeats, .. } => Some(d.grab_start + dbeats),
+            Plan::Trim { edge, .. } | Plan::Stretch { edge, .. } | Plan::Roll { edge, .. } => Some(edge),
+            _ => None,
         }
     }
     fn spec(&self, d: &Drag, cx: &App) -> DragSpec {
@@ -1182,6 +1206,7 @@ impl Timeline {
             });
         }
         if let Some(w) = self.height_words(y) { return Over::Said(w); }
+        if self.in_picture(y) { return Over::Said(self.picture_words(x, y, cx)); }
         if self.in_tempo(y) { return Over::Said(self.tempo_words(x, y, cx)); }
         if self.in_notes(y) { return Over::Said(self.notes_words(x, cx)); }
         if y < RULER_H {
@@ -1521,7 +1546,10 @@ impl Render for Timeline {
         self.notes.tempo_h = if self.tempo_shown(cx) { crate::tempo_track::H } else { 0.0 };
         self.notes.lines = self.notes_lines(window, cx);
         self.insert_keep_pulsing(cx);
-        let band = self.notes.tempo_h + timeline_notes::band_h(self.notes.lines);
+        self.dpr = window.scale_factor();
+        self.picture_row_frame(window, cx);
+        self.picture_window_frame(window, cx);
+        let band = self.notes.pic_h + self.notes.tempo_h + timeline_notes::band_h(self.notes.lines);
         // The tracks' room changed: keep the scroll in range, once the canvas's size is known (a guess from the window's
         // would scroll a tab that just opened, or came back, away from where it was kept).
         if band != self.view.band_h { self.view.band_h = band; if aw > 0.0 { self.clamp(ch); } }
@@ -1572,13 +1600,15 @@ impl Render for Timeline {
         ov.strip = self.strip_ov(cx);
         ov.quant = self.quant_ov(cx);
         ov.pins = self.pin_dots(cx);
+        ov.picture = self.picture_ov(cx);
+        self.picture_row_after(window);
         let pin_card = self.pin_card_element(cx);
         let strip_panel = self.strip_panel((vw, vh), cx).or_else(|| self.quant_panel((vw, vh), cx)).or_else(|| self.process_panel((vw, vh), cx)).or_else(|| self.fades_panel((vw, vh), cx)).or_else(|| self.ask_panel((vw, vh), cx));
         let view = self.view;
         // Alone in the window (a made-up project) the timeline draws its own toolbar; in the shell the shell puts it
         // over the whole window (ToolbarView).
         let toolbar = (!self.in_shell).then(|| self.toolbar(window, cx));
-        let toast = self.toast_element(&status, cx);
+        let toast = self.toast_element(&status, window, cx);
         let area = self.area.clone();
         let (deep_live, me) = (live.clone(), cx.entity().downgrade());
         let lane_menu = self.doc.clone().and_then(|doc| {
@@ -1597,6 +1627,7 @@ impl Render for Timeline {
             self.lanes.read(cx).menu_element(&self.lanes, &doc, &self.mix, mode, &song, &fx)
         });
         let ctx_menu = self.context_menu(cx);
+        let picture_win = self.picture_window((vw, vh), cx);
         let head_a11y = self.head_a11y_elements(cx);
 
         div()
@@ -1723,6 +1754,7 @@ impl Render for Timeline {
             .on_action(cx.listener(|this, _: &commands::TrimToPreviousClip, _, cx| { this.trim_to_neighbor(false, cx); cx.notify() }))
             .on_action(cx.listener(|this, _: &commands::RevertLastAgentEdit, _, cx| { this.revert_last_agent_edit(cx); cx.notify() }))
             .on_action(cx.listener(|this, _: &commands::RenameClip, window, cx| this.rename_clip(window, cx)))
+            .on_action(cx.listener(|this, _: &commands::ShowMenu, window, cx| this.menu_by_key(window, cx)))
             .on_action(cx.listener(|this, _: &commands::MuteClip, _, cx| { this.mute_clips(cx); cx.notify() }))
             .on_action(cx.listener(|this, _: &commands::LockClip, _, cx| { this.lock_clips(cx); cx.notify() }))
             .on_action(cx.listener(|this, _: &commands::ResetClipGain, _, cx| { this.reset_gain(cx); cx.notify() }))
@@ -1829,9 +1861,6 @@ impl Render for Timeline {
             .line_height(gpui::relative(theme::LEADING))
             .text_size(px(theme::T_BASE))
             .children(toolbar)
-            .when_some(self.picture.clone().filter(|_| self.picture_on && self.picture_top.is_none()), |d, pv| {
-                d.child(div().h(px(self.picture_px(vh, cx))).flex_none().border_b_1().border_color(theme::c(theme::EDGE)).child(pv))
-            })
             .children(self.overview_element(cx))
             .child(
                 div()
@@ -1907,6 +1936,12 @@ impl Render for Timeline {
                                 // A name field just opened keeps the keys: the timeline's own focus-on-press stays out.
                                 if this.naming.is_some() || this.head_naming.is_some() { window.prevent_default(); } else { window.focus(&this.focus, cx); }
                                 cx.notify();
+                                return;
+                            }
+                            if this.in_picture(y) {
+                                // The picture track: its header's parts, and the filmstrip (timeline_picture_row.rs).
+                                this.picture_down(x, y, ev.position, window, cx);
+                                window.focus(&this.focus, cx);
                                 return;
                             }
                             if this.in_tempo(y) {
@@ -2172,6 +2207,7 @@ impl Render for Timeline {
             .children(toast)
             .children(pin_card)
             .children(lane_menu)
+            .children(picture_win)
             .children(ctx_menu)
             .children(self.people_menu(cx))
             .children(self.naming_element())

@@ -102,7 +102,6 @@ pub struct Doc {
     pub insert: Option<crate::ranges::Insert>,
     /// The comment being written on a place, if any (sent from the Chat's box).
     pub draft: Option<Draft>,
-    /// Asks sent from the Plan row that Claude may still be working on (the row glows over their bars).
     /// When this person last read each comment (the New line, the unread count, Mark All Read); kept per project.
     pub reads: editor_core::chat::Reads,
     /// The project's reviews as the api last gave them (reviewers' comments come back into the Chat; side.rs).
@@ -124,7 +123,26 @@ pub const VIEW_ONLY: &str = "View only: you can comment on this project";
 
 impl EventEmitter<DocEvent> for Doc {}
 
+/// A knob's or fader's keys: an arrow held down is one Undo step until it comes up (UI SDK's slider commits on key
+/// release), not one per repeat. Wrap the element whose `on_key_down` steps it.
+pub fn held_steps<E: gpui::InteractiveElement>(el: E, doc: Option<gpui::WeakEntity<Doc>>) -> E {
+    let Some(doc) = doc else { return el };
+    let up = doc.clone();
+    // Any other key lets go too (an up missed while the focus moved), and only a nudge key's own up ends the hold,
+    // whatever modifiers changed meanwhile (Shift let go while Up stays down is still one step).
+    el.capture_key_down(move |ev: &gpui::KeyDownEvent, _, cx| {
+        let held = crate::kit::access::nudge(ev).is_some();
+        doc.update(cx, |d, _| if held { d.hold_keys() } else { d.let_go() }).ok();
+    })
+    .on_key_up(move |ev: &gpui::KeyUpEvent, _, cx| {
+        if matches!(ev.keystroke.key.as_str(), "up" | "down" | "left" | "right" | "home" | "end" | "pageup" | "pagedown") { up.update(cx, |d, _| d.let_go()).ok(); }
+    })
+}
+
 impl Doc {
+    /// An arrow held on a knob or fader: its writes are one Undo step until `let_go` (see `held_steps`).
+    pub fn hold_keys(&mut self) { if self.preview.is_none() && !self.read_only { self.edit.ed.hold(); } }
+    pub fn let_go(&mut self) { self.edit.ed.release(); }
     pub fn new(mut edit: EditDoc, user: String) -> Doc {
         let song = edit.song();
         let peers = editor_core::presence::PeerNames::default();

@@ -1,6 +1,5 @@
 //! `match-groove` and `words` through the built `togeda`, with a stand-in togeda-render that answers `music` with a
-//! recorded groove (parity/fake-render.sh, always: its numbers are asserted; the real togeda-render is checked by
-//! the parity run on a Mac, .github/workflows/cli-parity-mac.yml).
+//! recorded groove (tests/fake-render/fake-render.sh, always: its numbers are asserted).
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -18,7 +17,7 @@ fn scratch(name: &str) -> PathBuf {
     d
 }
 fn render() -> String {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("parity/fake-render.sh").to_string_lossy().to_string()
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fake-render/fake-render.sh").to_string_lossy().to_string()
 }
 
 #[cfg(unix)]

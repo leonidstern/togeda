@@ -191,9 +191,10 @@ impl Size {
 }
 impl Default for Overlay { fn default() -> Self { Overlay { on: true, top: false, size: Size::Medium, box_pct: 65.0, bars: false } } }
 
-/// This person's picture window: offset in frames, the overlay, the window's size and whether it fills the editor.
+/// This person's picture window: offset in frames, the overlay, the window's size, whether it sits in the Detail View
+/// (`dock`) or floats over the timeline, and the floating window's place (`win`: x, y, width; x below 0 is the right edge).
 #[derive(Clone, Debug, PartialEq, Default)]
-pub struct Person { pub offset: f64, pub overlay: Overlay, pub scale: Option<f64> }
+pub struct Person { pub offset: f64, pub overlay: Overlay, pub scale: Option<f64>, pub dock: bool, pub win: Option<(f32, f32, f32)> }
 const KEY: &str = "picture";
 impl Person {
     pub fn from_json(v: &Value) -> Person {
@@ -207,11 +208,14 @@ impl Person {
             if let Some(b) = o.get("bars").and_then(Value::as_bool) { p.overlay.bars = b; }
         }
         p.scale = v.get("scale").and_then(Value::as_f64).filter(|s| *s > 0.0);
+        p.dock = v.get("dock").and_then(Value::as_bool).unwrap_or(false);
+        p.win = v.get("win").and_then(Value::as_array).filter(|a| a.len() == 3)
+            .and_then(|a| Some((a[0].as_f64()? as f32, a[1].as_f64()? as f32, a[2].as_f64()? as f32)));
         p
     }
     pub fn to_json(&self) -> Value {
         let o = &self.overlay;
-        json!({ "offset": self.offset, "scale": self.scale, "overlay": { "on": o.on, "top": o.top, "size": o.size.name(), "box": o.box_pct, "bars": o.bars } })
+        json!({ "offset": self.offset, "scale": self.scale, "dock": self.dock, "win": self.win.map(|(x, y, w)| [x, y, w]), "overlay": { "on": o.on, "top": o.top, "size": o.size.name(), "box": o.box_pct, "bars": o.bars } })
     }
     pub fn load() -> Person { crate::prefs::get(KEY).map(|v| Person::from_json(&v)).unwrap_or_default() }
     pub fn save(&self) { crate::prefs::set(KEY, self.to_json()); }

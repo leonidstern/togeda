@@ -111,7 +111,7 @@ follow, add one line here in the same PR.
   run with `web/scripts/local-tests.sh`, optionally nightly. A new e2e test
   goes into that script, not ci.yml. The web editor's own browser tests, benches and the 43 browser scenarios
   were deleted (Leo 2026-12-01, "recs" on the web removal page, step 5; 2026-12-02): what stays in `web/scripts`
-  tests the services, the pages browsers still open (listen, review, share, waitlist) and the Node CLI.
+  tests the services and the pages browsers still open (listen, review, share, waitlist); the Node CLI's tests and benches went with it (2026-12-02, below).
   The native app's own workflow tests are `shots --test` scripts in
   `crates/app/scenarios/` (`local-tests.sh --native`, migration gaps T1/T2, 2026-12-02); its numbers are
   `perf-native.mjs` in perf.json. The Bridge's browser tests are in it
@@ -691,6 +691,12 @@ follow, add one line here in the same PR.
   live; `TOGEDA_CUT_CPU=1` keeps the Core Graphics path to compare. Then (Leo "go" on recs 1-3): To Share and agents'
   stills and sheets on the GPU too, and plain picture files play through the same player (`togeda_engine_cut_video`)
   for the native app's picture.
+- Picture mode in the native app (Leo 2026-12-02, "check picture mode from protools doc and what we built in web
+  version ... why u dont migrate it right"): the native editor follows the web's picture mode one for one, not a
+  picture docked above the timeline: the picture track's row at the top of the band under the ruler (header, filmstrip
+  from the first frame, cut marks; click shows the frame), the picture's timecode on the ruler's play strip, a floating
+  window over the timeline (title drags, edges size, double-click fills; Dock in the Detail View, Float), and the frame
+  at a dragged clip edge (docs/dev/native.md "Picture").
 - Picture pins and formats (Leo 2026-11-29, "do recs" 1-6, 8, 9, 11, 12,
   14-17, 20 on the picture pins page): Pin in the picture window comments on a
   point or box of a frame (anchor piece `spot`, parts of the picture; only its
@@ -1008,9 +1014,13 @@ follow, add one line here in the same PR.
   AI design check) is its own public MIT repo, LeonidStern/census (Leo 2026-11-13, "lets move it as a
   separate thing there", "Public, MIT licence"): it is not in Togeda; the trace keeps layoutLines.
 - Headless for agents (Leo 2026-11-28, "to run headless with agents",
-  "trully headless fast access", "no mcp"): `togeda` (`web/scripts/headless/`)
-  edits a project folder's .togeda in Node with the page's model and bounces
-  through the native engine (`togeda-render`), no app or window; no MCP.
+  "trully headless fast access", "no mcp"): `togeda` (`crates/cli`, Rust)
+  edits a project folder's .togeda with the project crate and bounces
+  through the native engine (`togeda-render`), no app, window or Node; no MCP. It was the Node CLI in
+  `web/scripts/headless/` until 2026-12-02 (web removal step 4): that, `web/generative/`, its tests and benches
+  (headless-e2e, cli-gaps-test, the torture tests of renders and plug-ins, the `-bench` scripts) and the parity
+  harnesses against it are deleted; notes below that name those files describe the design the Rust modules follow
+  and numbers measured then.
   `togeda-agent` (the Mac app hidden, `DAW_HEADLESS`) stays for screen
   checks (Leo "keep 2"). The open window brings in agents' edits to its
   project folder live, without asking for a project only on this Mac
@@ -1239,7 +1249,7 @@ follow, add one line here in the same PR.
 - Where `togeda` comes from (Leo 2026-12-02, "Both" on the card, web removal step 4): the Togeda app carries the Rust
   command and its tools (`Contents/Helpers/cli/`) and points `~/.togeda/bin/togeda` at them when it starts
   (`editor_core::cli_shim`), and the npm package ships the Rust build for Linux and Macs without the app; the Node
-  CLI is deleted once both are out.
+  CLI was deleted the same day.
 - togeda on npm (Leo 2026-11-28, "2 a, 3 same as on labit"): the package
   `@leonidstern/togeda` (command `togeda`) holds only the built CLI (the Rust build since 2026-12-02, `crates/cli/npm/pack.mjs`) and the Mac and Linux tools, in the public repo
   leonidstern/togeda-cli under labit's licence (PolyForm Small Business);
@@ -1503,6 +1513,15 @@ auto-numbered split names, and pencil waveform repair.
   docs/dev/native.md.
 - Screenshots of the native editor (Leo 2026-12-02, "can u use it now for tests etc?"): `shots` (feature `shots`, src/app/shots.rs) draws it offscreen through GPUI's headless renderer with steps (keys, commands, clicks), ~9 ms a shot on a Mac, no window or permission; prefer it over Xvfb + `import` or `screencapture` (docs/dev/native.md "Shots with no screen"). Check words before pixels (Leo 2026-12-02, "ok" on LoopUI's test ideas): `state`, `expect:`, `frame` (work per frame) and `shots --test` scripts; a new thing a step changes goes into `Shell::glance`.
 - Never stretch or scan plug-ins on a real-time or main thread.
+- Code rules from Vercel's UI SDK (Leo 2026-12-02, G1 and G2 of the Vercel UI page HU5BLoKhwHvfSMhevBEU1P): a fix comes with
+  a test that fails without it (one behavior per test, titled as a sentence, waiting on real conditions, never a
+  sleep; view tests or `shots --test`); nothing allocates on hot UI paths (pointer move, scroll, drag, each frame: no
+  allocation, no re-read of the song, no layout read after a write; the UI thread's twin of `DAW_NONBLOCKING`).
+- Kit behaviors (Leo 2026-12-02, Vercel UI recs 1-22): kit controls take the keyboard only from Tab (with the Mac's
+  Keyboard Navigation on; fields always), the 1 px accent ring shows only then, Space/Return press them; a sheet keeps
+  Tab inside and Return presses its Main button; renames are fields in the words' own place and size
+  (`TextField::inline`), with the Mac's text keys; a held arrow on a knob or fader is one Undo step
+  (`panels::state::held_steps`, `Undo::hold`); waits show after 150 ms and stay 400 ms (`kit::wait`).
 - Engine Rate (Leo 2026-12-02, "do it this way" after "live not per project and logic?"): Ableton's way, a setting of
   this Mac (Audio menu and Audio › Engine Rate: 44.1/48/88.2/96 kHz, pref `engineRate`), not of the project; the native
   engine, plug-ins and output run at it, files are decoded and resampled to it, the editor scales song frames to it

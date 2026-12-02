@@ -22,6 +22,8 @@ pub fn hex(h: impl theme::Tok) -> Hsla {
 
 #[path = "draw_notes.rs"]
 mod draw_notes;
+#[path = "draw_picture.rs"]
+mod draw_picture;
 #[path = "draw_header.rs"]
 mod draw_header;
 
@@ -501,6 +503,7 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
         for &c in ov.cuts.iter().filter(|c| **c >= left && **c <= right) {
             window.paint_quad(fill(rect(x_of(c).round() - 1.0, oy, 2.0, RULER_H - 1.0), hex(theme::WARNING)));
         }
+        if let Some(p) = &ov.picture { draw_picture::paint_ruler_tc(window, cx, p, ox, ax, ax + aw, oy); }
         // Dropouts (canvas.ts): a yellow line down the play strip with a small peak at its foot, to play the spot again.
         for &d in ov.drops.iter().filter(|d| **d >= left && **d <= right) {
             let x = x_of(d).round();
@@ -617,7 +620,9 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
         paint_launcher(l, tracks, rows, v, ox, oy, ah_tr, first, last, window, cx);
     }
     if let Some(p) = &ov.notes { draw_notes::paint_note_locks(window, p, v, ox, oy, oy + v.top(), w, h); }
-    if let Some(t) = &ov.tempo { paint_tempo(window, cx, t, v, ox, oy + RULER_H, w); }
+    let pic_h = ov.picture.as_ref().map_or(0.0, |p| p.h);
+    if let Some(p) = &ov.picture { draw_picture::paint_picture(window, cx, p, v, ox, oy + RULER_H, w); }
+    if let Some(t) = &ov.tempo { paint_tempo(window, cx, t, v, ox, oy + RULER_H + pic_h, w); }
     if let Some(p) = &ov.notes { draw_notes::paint_notes(window, cx, p, v, ox, oy + RULER_H + p.y, w); }
 
     // Comment pins: the author's dot at its start on its track, or on the ruler.

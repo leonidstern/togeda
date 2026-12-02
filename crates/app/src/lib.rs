@@ -2,7 +2,7 @@
 //! app (media, ESN1 snapshot, play/stop, position) through `applink`, no window needed.
 // The parts without GPUI live in crates/editor_core; they keep their paths here.
 pub use editor_core::navgrab;
-pub use editor_core::{chat, comment_export, alternatives, audio, clipprops, drag_modes, edit, kitpads, offers, surf, fade_dialog, follow, gain_env, selhist, track_layout, grid, nav, export as export_job, fixture, header, import, inserts, missing, looping, overview, pins, presence, prefs, projects, ranges, record, rows, ruler, safe, samples, sections, session, tempo_track, timefmt, toolbar, warp_view};
+pub use editor_core::{chat, comment_export, alternatives, audio, clipprops, drag_modes, edit, kitpads, offers, surf, fade_dialog, follow, gain_env, selhist, track_layout, grid, nav, export as export_job, fixture, header, import, inserts, missing, looping, overview, pins, presence, prefs, projects, ranges, record, rows, ruler, safe, samples, sections, session, tempo_track, picture_row, timefmt, toolbar, warp_view};
 pub mod commands;
 pub mod drags;
 pub mod kit;
@@ -10,6 +10,7 @@ pub mod panels;
 pub mod mixer;
 pub mod session_view;
 pub mod lanes;
+pub mod filmstrip;
 pub mod picture;
 pub mod picture_mount;
 pub mod roll;

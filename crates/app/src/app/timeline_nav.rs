@@ -160,15 +160,15 @@ impl Timeline {
         let cur = doc.read(cx).selected_track.clone();
         let Some(to) = editor_core::keynav::track_step(&self.rows(), cur.as_deref(), dir) else { return };
         doc.update(cx, |d, cx| d.select_track(Some(to.clone()), cx));
-        let ti = self.data.project.tracks.iter().position(|t| t.id == to);
-        // Shown only when it is out of view: the list doesn't jump for a track already on screen.
+        if let Some(ti) = self.data.project.tracks.iter().position(|t| t.id == to) { self.reveal_row(ti); }
+        cx.notify();
+    }
+    /// Scrolls a track's row into view only when it is out of view: the list doesn't jump for one already on screen.
+    pub(in crate::app) fn reveal_row(&mut self, ti: usize) {
         let (_, _, _, ch) = self.area.get();
         let room = (ch - self.view.top()).max(0.0);
-        if let Some(ti) = ti {
-            let (top, h) = (self.data.rows.top(ti), self.data.rows.track_h_of(ti));
-            if top < self.view.y_px { self.view.y_px = top; } else if top + h > self.view.y_px + room { self.view.y_px = (top + h - room).max(0.0); }
-        }
-        cx.notify();
+        let (top, h) = (self.data.rows.top(ti), self.data.rows.track_h_of(ti));
+        if top < self.view.y_px { self.view.y_px = top; } else if top + h > self.view.y_px + room { self.view.y_px = (top + h - room).max(0.0); }
     }
 
     /// Fit Tracks in Window (H): every track's height so they all fit in the window, from the top.

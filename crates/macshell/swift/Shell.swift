@@ -9,6 +9,7 @@ import UniformTypeIdentifiers
 public typealias TGCtx = UnsafeMutableRawPointer?
 public typealias TGVoid = @convention(c) (TGCtx) -> Void
 public typealias TGBool = @convention(c) (TGCtx, Int32) -> Void
+public typealias TGBool2 = @convention(c) (TGCtx, Int32, Int32) -> Void
 public typealias TGString = @convention(c) (TGCtx, UnsafePointer<CChar>?) -> Void
 
 private func str(_ p: UnsafePointer<CChar>?) -> String { p.map { String(cString: $0) } ?? "" }

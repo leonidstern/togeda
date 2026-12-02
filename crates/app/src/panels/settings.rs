@@ -76,7 +76,7 @@ impl Render for SettingsSheet {
         let lw = 110.0;
         sheet::sheet("Project Settings", 440.0,
             div().flex().flex_col().gap(theme::sp(2.5))
-                .child(sheet::field_row("Start Timecode", lw, div().w(theme::sp(45.)).child(self.text.clone()), None))
+                .child(sheet::field_row_to("Start Timecode", lw, &self.text, div().w(theme::sp(45.)).child(self.text.clone()), None, cx))
                 .child(sheet::field_row("Frame Rate", lw,
                     if from_picture { div().text_size(px(theme::T_BASE)).child(rate_label(self.rate)).into_any_element() } else { sel.into_any_element() }, None))
                 .child(div().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).child(format!("{}Dropped WAVs with a time stamp land at the time they were recorded, Spot to Original Time Stamp puts clips back there, and every WAV you export or save carries its time from here, for Pro Tools and other DAWs.",

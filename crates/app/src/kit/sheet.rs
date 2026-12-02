@@ -43,6 +43,21 @@ pub fn sheet(title: impl Into<SharedString>, w: f32, body: impl IntoElement) -> 
 
 /// A labeled row of a settings grid: the label in a fixed column, the control, and a line under it in grey.
 pub fn field_row(label: &str, label_w: f32, control: impl IntoElement, line: Option<String>) -> AnyElement {
+    row(label_div(label, label_w), label_w, control, line)
+}
+/// A field's row whose label is its own: a click on the label puts the caret in the field (a form's `<label for>`),
+/// and VoiceOver reads the field by the label's words.
+pub fn field_row_to(label: &str, label_w: f32, field: &gpui::Entity<super::TextField>, control: impl IntoElement, line: Option<String>, cx: &mut gpui::App) -> AnyElement {
+    field.update(cx, |f, _| f.placeholder_or(label));
+    let h = gpui::Focusable::focus_handle(field.read(cx), cx);
+    let words = label_div(label, label_w).id(SharedString::from(format!("label-{label}"))).cursor_default()
+        .on_click(move |_, window, cx| window.focus(&h, cx));
+    row(words, label_w, control, line)
+}
+fn label_div(label: &str, label_w: f32) -> Div {
+    div().w(px(label_w)).flex_none().text_size(px(theme::T_SM)).text_color(theme::c(theme::FG_2)).child(label.to_string())
+}
+fn row(label: impl IntoElement, label_w: f32, control: impl IntoElement, line: Option<String>) -> AnyElement {
     div()
         .flex()
         .flex_col()
@@ -52,7 +67,7 @@ pub fn field_row(label: &str, label_w: f32, control: impl IntoElement, line: Opt
                 .flex()
                 .items_center()
                 .gap(px(10.))
-                .child(div().w(px(label_w)).flex_none().text_size(px(theme::T_SM)).text_color(theme::c(theme::FG_2)).child(label.to_string()))
+                .child(label)
                 .child(control),
         )
         .when_some(line, |d, l| d.child(div().pl(px(label_w + 10.)).text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_3)).child(l)))

@@ -1,0 +1,329 @@
+//! The picture track's row under the ruler (web ui/Picture.tsx PictureRow, canvas.ts drawPicture, pictureEdit.ts
+//! menu and rulerTc): the header (the cut playing, the file, its rate and size, where it starts, the last play's late
+//! frames, the 2-pop line, the guide audio; Show, Lock, this person's offset and Sync), the filmstrip with the cut
+//! marks, and the timecode along the ruler's play strip. A click on the filmstrip shows that frame; a right-click on the
+//! row, or a click on the file's name, opens the track's menu. Geometry: `picture_row`; painting: `draw_picture.rs`.
+use super::{Timeline, HEADER_W, RULER_H};
+use crate::commands;
+use crate::edit;
+use crate::filmstrip::Filmstrip;
+use crate::kit::menu::MenuItem;
+use crate::picture_mount as pm;
+use crate::picture_row::{self as pr, Part};
+use gpui::{App, Context, Point, Pixels, RenderImage, Window};
+use std::rc::Rc;
+use std::sync::Arc;
+
+/// How a header line looks.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Look { Dim, Warn, Add }
+
+/// The Sync box: in time, off by some frames (red), or nothing to say (stopped, outside the picture).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Sync { In, Off, None }
+
+/// The row as the overlay paints it; x in the canvas's points.
+#[derive(Clone, Default)]
+pub struct PictureOv {
+    pub h: f32,
+    pub cut: String,
+    pub name: String,
+    pub info: String,
+    pub lines: Vec<(String, Look, Option<Part>)>,
+    pub show: bool,
+    pub lock: bool,
+    pub offset: String,
+    pub sync: Option<(String, Sync)>,
+    /// The picture's first and last frames, the cut marks.
+    pub s_x: f32,
+    pub e_x: f32,
+    pub cuts_x: Vec<f32>,
+    /// When the picture isn't on this computer: what to do, over the strip.
+    pub text: Option<String>,
+    /// The filmstrip's tiles: x and the picture (None while it's made), each `tile_w` wide.
+    pub tiles: Vec<(f32, Option<Arc<RenderImage>>)>,
+    pub tile_w: f32,
+    /// The timecode along the ruler's play strip.
+    pub tc: Vec<(f32, String)>,
+}
+
+/// The filmstrip's reader, for the video (id and file) it was opened on.
+#[derive(Default)]
+pub struct StripState {
+    key: String,
+    strip: Option<Rc<Filmstrip>>,
+    /// Pictures to drop from the GPU's atlas next frame (a closed strip's).
+    gone: Vec<Arc<RenderImage>>,
+    /// The strip's count of made pictures when the overlay last read it: one made since needs another frame.
+    seen: std::cell::Cell<u64>,
+}
+
+impl Timeline {
+    /// Whether (x, y) of the canvas is on the picture track's row.
+    pub(super) fn in_picture(&self, y: f32) -> bool { self.notes.pic_h > 0.0 && (RULER_H..RULER_H + self.notes.pic_h).contains(&y) }
+
+    /// Each frame: the row's height, the filmstrip's reader for the project's video (opened again for a new cut, a
+    /// file linked later), pictures let go dropped from the GPU, and another frame while pictures are being made.
+    pub(super) fn picture_row_frame(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let facts = self.facts(cx);
+        self.notes.pic_h = facts.as_ref().map_or(0.0, |_| pr::height(self.picture_lines(cx).len()));
+        let key = facts.as_ref().map_or_else(String::new, |f| format!("{}|{}|{}", f.video["id"], f.video["name"], self.picture_path.as_ref().map_or(String::new(), |p| p.display().to_string())));
+        if key != self.film.key {
+            if let Some(s) = self.film.strip.take() { self.film.gone.extend(s.take_all()); }
+            self.film.key = key;
+            self.film.strip = facts.as_ref().and_then(|f| self.open_strip(f, cx)).map(Rc::new);
+        }
+        for img in std::mem::take(&mut self.film.gone) { let _ = window.drop_image(img); }
+        if let Some(s) = &self.film.strip { for img in s.take_gone() { let _ = window.drop_image(img); } }
+    }
+    /// After the overlay asked for the tiles in view: draw again while any is being made.
+    pub(super) fn picture_row_after(&self, window: &mut Window) {
+        if self.film.strip.as_ref().is_some_and(|s| s.busy() || s.made_count() != self.film.seen.get()) { window.request_animation_frame(); }
+    }
+
+    /// The filmstrip's own reader on the picture's file (not the window's), or None when it isn't here.
+    fn open_strip(&self, f: &super::timeline_picture::Facts, cx: &App) -> Option<Filmstrip> {
+        let d = self.doc.as_ref()?.read(cx);
+        // A picture made of code draws in a web view: its strip stays empty rather than open a second one.
+        if f.video["code"].is_string() { return None; }
+        let src = match editor_core::to_share::cut_of(&d.song) {
+            Some(c) => pm::open_cut(&c, &d.folder()).ok()?,
+            None => {
+                let name = f.video["name"].as_str().map(str::to_string);
+                let path = pm::find_picture(&d.folder(), name.as_deref())?;
+                pm::open_source(&path).ok()?
+            }
+        };
+        Some(Filmstrip::new(src))
+    }
+
+    /// The header's lines under the rate: where it starts (or what's happening), the last play's late frames, the
+    /// 2-pop line, and the guide audio (+ Guide Audio to add it).
+    fn picture_lines(&self, cx: &App) -> Vec<(String, Look, Option<Part>)> {
+        let Some(f) = self.facts(cx) else { return vec![] };
+        let mut out = vec![];
+        let here = self.film.strip.is_some() || self.picture_path.is_some();
+        let tc = crate::panels::timecode::frames_to_tc(f.tc, f.rate);
+        out.push((if here { format!("Starts {tc}") } else { "Not on this computer yet".to_string() }, Look::Dim, None));
+        if let Some(pv) = &self.picture {
+            let v = pv.read(cx);
+            if let Some((late, from)) = v.last_pass().filter(|p| p.0 > 0) {
+                let at = v.model().info().timecode(v.model().info().index_at((from - v.model().offset - v.model().shift).max(0.0)));
+                out.push((format!("Last play: {late} frame{} late, from {at}", if late == 1 { "" } else { "s" }), Look::Warn, Some(Part::Pass)));
+            }
+            if let Some(p) = v.pop() { out.push((p.text.clone(), if p.ok { Look::Dim } else { Look::Warn }, Some(Part::Pops))); }
+        }
+        match f.song.picture.guide.as_ref().and_then(|g| f.song.tracks.iter().find(|t| &t.id == g)) {
+            Some(t) => out.push((format!("Guide: {}", t.name), Look::Dim, None)),
+            None if here && f.video["code"].is_null() => out.push(("+ Guide Audio".into(), Look::Add, Some(Part::Guide))),
+            None => {}
+        }
+        out
+    }
+
+    /// The cut playing ("v12", "Cut 2") and the list of cuts with it: (id, label, file name, playing).
+    fn picture_cuts(&self, cx: &App) -> Vec<(String, String, String, bool)> {
+        let Some(f) = self.facts(cx) else { return vec![] };
+        let now = f.video["id"].as_str().unwrap_or("").to_string();
+        let mut list: Vec<serde_json::Value> = f.song.picture.versions.iter().map(|x| x["v"].clone()).collect();
+        if !list.iter().any(|v| v["id"] == f.video["id"]) { list.push(f.video.clone()); }
+        list.iter().enumerate().map(|(i, v)| {
+            let name = v["name"].as_str().unwrap_or("").to_string();
+            let id = v["id"].as_str().unwrap_or("").to_string();
+            (id.clone(), editor_core::picture_conform::version_label(&name, i), name, id == now)
+        }).collect()
+    }
+
+    /// The row for the overlay: the header's words, the strip's tiles in view and the ruler's timecode.
+    pub(super) fn picture_ov(&self, cx: &App) -> Option<PictureOv> {
+        let f = self.facts(cx)?;
+        let song = &f.song;
+        let lines = self.picture_lines(cx);
+        let h = pr::height(lines.len());
+        let (lx, (_, _, aw, _)) = (self.view.lanes_x(), self.area.get());
+        let right = if aw > 0.0 { aw } else { 4000.0 };
+        let x_of_beat = |b: f64| lx + ((b - self.view.x_beats) * self.view.ppb) as f32;
+        let beat_at_x = |x: f32| self.view.x_beats + (x - lx) as f64 / self.view.ppb;
+        let x_of_secs = |s: f64| x_of_beat(pm::beat_of_secs(song, s));
+        let dur = f.video["dur"].as_f64().unwrap_or(0.0).max(0.0);
+        let (s_x, e_x) = (x_of_secs(f.at), x_of_secs(f.at + dur));
+        let cut = self.picture_cuts(cx).into_iter().find(|c| c.3).map(|c| c.1).unwrap_or_default();
+        let (w, hgt) = (f.video["w"].as_f64().unwrap_or(0.0), f.video["h"].as_f64().unwrap_or(0.0));
+        let aspect = if w > 0.0 && hgt > 0.0 { (w / hgt) as f32 } else { 16.0 / 9.0 };
+        let strip_h = h - 2.0 * pr::PAD - pr::HEAD - 1.0;
+        let tile_w = (strip_h * aspect).max(16.0);
+        let fps = f.rate.fps.max(1.0);
+        let tiles = match &self.film.strip {
+            Some(s) => {
+                // Read before asking, so a picture made meanwhile shows as new to `picture_row_after`.
+                self.film.seen.set(s.made_count());
+                let dpr = self.dpr.max(1.0);
+                let (dw, dh) = (((tile_w - 1.0) * dpr).round().max(1.0) as u32, (strip_h * dpr).round().max(1.0) as u32);
+                pr::tiles(s_x, e_x, lx, right, tile_w, |x| ((pm::secs_of_beat(song, beat_at_x(x)) - f.at) * fps + 1e-3).floor() as i64)
+                    .into_iter().map(|(x, fr)| (x, s.thumb(fr, dw, dh))).collect()
+            }
+            None => vec![],
+        };
+        let here = self.film.strip.is_some() || self.picture_path.is_some() || f.video["code"].is_string();
+        let user = self.doc.as_ref().map(|d| d.read(cx).user.clone()).unwrap_or_default();
+        let by = f.video["by"].as_str().unwrap_or("");
+        let text = (!here).then(|| pr::not_here_text(f.video["name"].as_str().unwrap_or("The video"), by == user, by, None));
+        // The ruler's timecode: labels at least 96 px apart.
+        let (t0, t1) = (pm::secs_of_beat(song, beat_at_x(lx).max(0.0)), pm::secs_of_beat(song, beat_at_x(right)));
+        let min = pm::secs_of_beat(song, beat_at_x(lx + 96.0).max(0.0)) - t0;
+        let tc = pr::ruler_tc(t0, t1, min.max(1e-3), f.at, f.tc, f.rate).into_iter().map(|m| (x_of_secs(m.secs), m.label)).collect();
+        let (show, offset, sync) = match &self.picture {
+            Some(pv) if self.picture_on => {
+                let v = pv.read(cx);
+                let sync = match v.sync() {
+                    Some(0) => ("Sync".to_string(), Sync::In),
+                    Some(n) => (format!("{}{}", if n < 0 { "−" } else { "+" }, n.abs()), Sync::Off),
+                    None => ("Sync".to_string(), Sync::None),
+                };
+                (true, pr::offset_text(v.person().offset), Some(sync))
+            }
+            _ => (false, pr::offset_text(editor_core::picture_edit::Person::load().offset), None),
+        };
+        Some(PictureOv {
+            h, cut, name: f.video["name"].as_str().unwrap_or("").to_string(),
+            info: format!("{} · {}×{}", editor_core::panels::timecode::rate_label(f.rate), w as i64, hgt as i64),
+            lines, show, lock: f.locked, offset, sync, s_x, e_x,
+            cuts_x: pm::cut_secs(song).into_iter().map(x_of_secs).collect(),
+            text, tiles, tile_w, tc,
+        })
+    }
+
+    fn picture_parts(&self, cx: &App) -> (f32, Vec<Option<Part>>) {
+        let cut = self.picture_cuts(cx).into_iter().find(|c| c.3).map(|c| c.1).unwrap_or_default();
+        (pr::cut_w(&cut), self.picture_lines(cx).into_iter().map(|l| l.2).collect())
+    }
+
+    /// A press on the row: the header's parts, else the filmstrip (the playhead to that frame).
+    pub(super) fn picture_down(&mut self, x: f32, y: f32, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+        if x < HEADER_W {
+            let (cw, lines) = self.picture_parts(cx);
+            match pr::part_at(x, y - RULER_H, HEADER_W, cw, &lines) {
+                Some(Part::Cut) => self.pop_menu(true, at, window, cx),
+                Some(Part::Name) => self.pop_menu(false, at, window, cx),
+                Some(Part::Show) => self.toggle_picture(cx),
+                Some(Part::Lock) => self.toggle_picture_lock(cx),
+                Some(Part::Offset) => window.dispatch_action(Box::new(commands::PictureOffset), cx),
+                Some(Part::Guide) => self.add_guide(cx),
+                Some(Part::Pops) => self.check_pops_now(cx),
+                Some(Part::Pass) => {
+                    let from = self.picture.as_ref().and_then(|p| p.read(cx).last_pass()).map(|p| p.1);
+                    if let Some(s) = from { self.go_to_secs(s, cx); }
+                }
+                Some(Part::Sync) | None => {}
+            }
+            return cx.notify();
+        }
+        if x < self.view.lanes_x() { return; }
+        // A click on the filmstrip shows that frame (pictureEdit: locate(snap(tick))); the only lane that moves the playhead.
+        let beat = (self.view.x_beats + (x - self.view.lanes_x()) as f64 / self.view.ppb).max(0.0);
+        let beat = if self.tb.grid.on { edit::snap(beat, self.grid_step()) } else { beat };
+        self.relocate(beat);
+        cx.notify();
+    }
+
+    /// A right-click on the row: the track's menu.
+    pub(super) fn picture_context(&mut self, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+        self.pop_menu(false, at, window, cx);
+    }
+
+    /// The words for the info bar over the row.
+    pub(super) fn picture_words(&self, x: f32, y: f32, cx: &App) -> String {
+        if x < HEADER_W {
+            let (cw, lines) = self.picture_parts(cx);
+            return match pr::part_at(x, y - RULER_H, HEADER_W, cw, &lines) {
+                Some(Part::Cut) => "The cut playing. Earlier cuts stay here with their cut marks.".into(),
+                Some(Part::Name) => "The picture track's menu".into(),
+                Some(Part::Show) => "The picture window (Option+V)".into(),
+                Some(Part::Lock) => if self.facts(cx).is_some_and(|f| f.locked) { "Locked for everyone: Spot Video, Frame Rate, new cuts and removing the track wait until it's unlocked".into() } else { "Lock the picture for everyone, so it can't be moved or re-timed by mistake".into() },
+                Some(Part::Offset) => "Your picture offset in frames. Positive shows the picture later, for a screen that runs early. Only for you.".into(),
+                Some(Part::Sync) => "Sync: red with the frames when the picture falls behind (−) or runs ahead (+) of the sound".into(),
+                Some(Part::Guide) => "The video's own sound as a track, lined up with the picture".into(),
+                Some(Part::Pass) => "Frames the picture dropped or fell behind in the last play. Click to go where it started.".into(),
+                Some(Part::Pops) => "The head pop against the picture's 2-pop flash. Click to check again.".into(),
+                None => "Picture track: right-click for its menu".into(),
+            };
+        }
+        let Some(f) = self.facts(cx) else { return String::new() };
+        let beat = (self.view.x_beats + (x - self.view.lanes_x()) as f64 / self.view.ppb).max(0.0);
+        let secs = pm::secs_of_beat(&f.song, beat);
+        let frame = ((secs - f.at) * f.rate.fps).floor();
+        format!("Picture {}: click to see this frame · right-click for the picture track's menu", crate::panels::timecode::frames_to_tc((f.tc + frame).max(0.0), f.rate))
+    }
+
+    fn pop_menu(&mut self, cut: bool, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+        let items = if cut { self.cut_items(cx) } else { self.picture_menu(cx) };
+        if crate::kit::menu::native(cx) {
+            crate::kit::menu::pop(items, at, window, cx, |_, _| {});
+        } else {
+            self.ctx_menu = Some(super::timeline_menu::CtxMenu { at, what: super::timeline_menu::Ctx::Picture { cut } });
+        }
+        cx.notify();
+    }
+
+    /// The cut chip's menu: each cut (the playing one checked) and Add New Cut….
+    pub(super) fn cut_items(&self, cx: &Context<Self>) -> Vec<MenuItem> {
+        let me = cx.entity().downgrade();
+        let locked = self.facts(cx).is_some_and(|f| f.locked);
+        let mut items: Vec<MenuItem> = self.picture_cuts(cx).into_iter().map(|(id, label, name, playing)| {
+            let me = me.clone();
+            MenuItem::new(format!("{label} · {name}"), move |_, cx| { let id = id.clone(); me.update(cx, |t, cx| t.use_cut(&id, cx)).ok(); }).checked(playing).disabled(locked && !playing)
+        }).collect();
+        items.push(MenuItem::Divider);
+        items.push(MenuItem::new("Add New Cut…", |w, cx| w.dispatch_action(Box::new(commands::NewCut), cx)).disabled(locked));
+        items
+    }
+
+    /// Plays another cut, with its own cut marks and shared copy (pictureEdit.ts useVersion).
+    fn use_cut(&mut self, id: &str, cx: &mut Context<Self>) {
+        if self.facts(cx).is_some_and(|f| f.video["id"] == id) { return; }
+        if self.facts(cx).is_some_and(|f| f.locked) { return self.status("The picture is locked, so switching cuts waits until it's unlocked. Choose Lock Picture in File › Picture to unlock it."); }
+        let id = id.to_string();
+        self.write("Picture Cut", cx, |e| e.use_video_version(&id));
+        self.remount_picture(self.picture_on, cx);
+    }
+
+    /// The picture track's menu (pictureEdit.ts menu): the window, going to cut marks, the cuts, Compare and Conform,
+    /// Spot Video, Lock, sharing and Delete.
+    pub(super) fn picture_menu(&self, cx: &Context<Self>) -> Vec<MenuItem> {
+        let me = cx.entity().downgrade();
+        let shown = self.picture_on;
+        let docked = self.picture.as_ref().is_some_and(|p| p.read(cx).docked());
+        let f = self.facts(cx);
+        let locked = f.as_ref().is_some_and(|f| f.locked);
+        let shared = f.as_ref().is_some_and(|f| f.song.picture.copy.is_some());
+        let dispatch = |a: fn() -> Box<dyn gpui::Action>| move |w: &mut Window, cx: &mut App| w.dispatch_action(a(), cx);
+        let m1 = me.clone();
+        let m2 = me.clone();
+        let m3 = me.clone();
+        let m4 = me.clone();
+        vec![
+            MenuItem::new(if shown { "Hide Picture Window" } else { "Show Picture Window" }, move |_, cx| { m1.update(cx, |t, cx| t.toggle_picture(cx)).ok(); }).key("⌥V"),
+            MenuItem::new(if docked { "Float Picture Window" } else { "Dock in Detail View" }, move |_, cx| { m2.update(cx, |t, cx| t.dock_picture(!docked, cx)).ok(); }),
+            MenuItem::Divider,
+            MenuItem::new("Go to Next Cut Mark", move |_, cx| { m3.update(cx, |t, cx| t.go_to_cut(true, cx)).ok(); }).key("⌥⇧."),
+            MenuItem::new("Go to Previous Cut Mark", move |_, cx| { m4.update(cx, |t, cx| t.go_to_cut(false, cx)).ok(); }).key("⌥⇧,"),
+            MenuItem::Divider,
+            MenuItem::sub("Picture Cut", self.cut_items(cx)),
+            MenuItem::new("Compare with Earlier Cut and Conform…", dispatch(|| Box::new(commands::CompareCuts))).disabled(self.picture_cuts(cx).len() < 2),
+            MenuItem::new("Spot Video…", dispatch(|| Box::new(commands::SpotVideo))).disabled(locked),
+            MenuItem::new("Lock Picture", dispatch(|| Box::new(commands::LockPicture))).checked(locked),
+            MenuItem::Divider,
+            if shared { MenuItem::new("Stop Sharing the Picture…", dispatch(|| Box::new(commands::StopSharingPicture))) } else { MenuItem::new("Share Picture Copy…", dispatch(|| Box::new(commands::SharePicture))) },
+            MenuItem::Divider,
+            MenuItem::new("Delete Picture Track…", dispatch(|| Box::new(commands::DeletePicture))).disabled(locked),
+        ]
+    }
+
+    /// Dock in Detail View or Float Picture Window: the window shows either way.
+    pub(super) fn dock_picture(&mut self, dock: bool, cx: &mut Context<Self>) {
+        if !self.picture_on { self.toggle_picture(cx); }
+        self.change_person(|p| p.dock = dock, cx);
+        cx.notify();
+    }
+}
+

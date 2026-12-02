@@ -349,8 +349,11 @@ impl Editor {
         self.touch();
         r
     }
-    pub fn undo(&mut self) -> Option<Done> { let doc = self.doc.clone(); let r = self.undo.undo(&doc); self.fresh(); r }
-    pub fn redo(&mut self) -> Option<Done> { let doc = self.doc.clone(); let r = self.undo.redo(&doc); self.fresh(); r }
+    pub fn undo(&mut self) -> Option<Done> { self.release(); let doc = self.doc.clone(); let r = self.undo.undo(&doc); self.fresh(); r }
+    pub fn redo(&mut self) -> Option<Done> { self.release(); let doc = self.doc.clone(); let r = self.undo.redo(&doc); self.fresh(); r }
+    /// A key held on a stepper: its repeats are one Undo step until `release` (the key comes up).
+    pub fn hold(&mut self) { let doc = self.doc.clone(); self.undo.hold(&doc); }
+    pub fn release(&mut self) { let doc = self.doc.clone(); self.undo.release(&doc); }
     /// Writes Undo skips (origin `found`, `midi-map`, `notes`).
     pub fn quiet<R>(&mut self, origin: &str, f: impl FnOnce(&mut Editor) -> R) -> R {
         self.doc.commit();

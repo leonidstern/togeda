@@ -184,6 +184,10 @@ jobs:
           chmod +x platforms/*/bin/*
           git config user.name "togeda-cli bot"
           git config user.email "noreply@togeda.app"
+          # The tools are tens of MB a platform: a push that size over HTTP/2 with git's default 1 MB post buffer
+          # fails with "RPC failed; HTTP 400" (cli-v0.2.0, 2026-12-02).
+          git config http.postBuffer 524288000
+          git config http.version HTTP/1.1
           git add -A
           git commit -m "togeda $VERSION"
           git push origin HEAD:main

@@ -5,6 +5,7 @@ pub mod access;
 pub mod button;
 pub mod check;
 pub mod field;
+pub mod focus;
 pub mod glyph;
 pub mod icon;
 pub mod menu;
@@ -13,6 +14,7 @@ pub mod seg;
 pub mod select;
 pub mod sheet;
 pub mod theme;
+pub mod wait;
 
 pub use button::{Push, Tone, Tool};
 pub use check::Checkbox;
@@ -40,6 +42,9 @@ pub type OnClick = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 pub fn init(cx: &mut App) {
     theme::load_fonts(cx);
     field::bind_keys(cx);
+    focus::bind_keys(cx);
+    // Where the Mac's Reduce Motion can't be read (Linux, tests), the env var stills every motion.
+    if focus::reduce_motion_env() { cx.set_reduce_motion(true); }
 }
 pub mod knob;
 pub mod meter;
