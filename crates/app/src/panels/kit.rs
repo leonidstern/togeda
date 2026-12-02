@@ -10,6 +10,7 @@ use editor_core::offers::{self, Place};
 use gpui::{div, prelude::*, px, AnyElement, Context, MouseButton, MouseDownEvent, SharedString};
 use project::types::{FxSlot, Track};
 use std::collections::BTreeMap;
+use editor_core::roll::layout::note_name as roll_note;
 
 const KIT_W: f32 = 304.0; // ds-ok: a kit card holds four pads across
 const PAD_H: f32 = 56.0; // ds-ok: a pad: its name, its key and M S
@@ -63,10 +64,13 @@ impl DevicePanel {
     pub(super) fn kit_move(&mut self, ev: &gpui::MouseMoveEvent, cx: &mut Context<Self>) {
         let Some(d) = self.kit.drag.as_mut() else { return };
         d.v = knob::drag(d.v0, d.y0 - f32::from(ev.position.y), ev.modifiers.shift);
+        let w = format!("Pad {} level: {} · Shift: fine", d.pad, kp::db_text(kp::level_from_v(d.v as f64)));
+        crate::info::drag(cx, &w);
         cx.notify();
     }
     pub(super) fn kit_end(&mut self, cx: &mut Context<Self>) {
         let Some(d) = self.kit.drag.take() else { return };
+        crate::info::drag(cx, "");
         let Some((_, s)) = self.slot_of(&d.track, &d.key, cx) else { return };
         let db = kp::level_from_v(d.v as f64);
         let (track, pad) = (d.track.clone(), d.pad);
@@ -132,7 +136,7 @@ impl DevicePanel {
         let page = |d: i64, name: &'static str, glyph: &'static str| {
             let (this, t, s) = (weak.clone(), t.clone(), s.clone());
             let pads = pads.clone();
-            Tool::new(SharedString::from(format!("kit-page-{name}-{}", s.key)), glyph).on_click(move |_, _, cx| {
+            Tool::new(SharedString::from(format!("kit-page-{name}-{}", s.key)), glyph).info(name).on_click(move |_, _, cx| {
                 let (t, s, pads) = (t.clone(), s.clone(), pads.clone());
                 let _ = this.update(cx, |p, cx| p.kit_scroll(&t, &s, &pads, view + d, cx));
             })
@@ -146,6 +150,13 @@ impl DevicePanel {
                 let isp = picked == Some(k) && pad.is_some();
                 let name = pad.map(|p| p.name.clone()).or_else(|| kp::drum_name(k).map(str::to_string)).unwrap_or_default();
                 let (this, tid, kid) = (cx.entity().downgrade(), track.clone(), key.clone());
+                let nn = roll_note(k);
+                let words = match pad {
+                    Some(p) => format!("{} on {nn}{}. Click to pick it.", p.name,
+                        p.from.as_ref().map(|f| format!(", from {}", song.tracks.iter().find(|t| &t.id == f).map_or("a deleted track", |t| t.name.as_str()))).unwrap_or_default()),
+                    None => format!("{nn}: no pad{}", kp::drum_name(k).map(|g| format!(" (General MIDI's {g})")).unwrap_or_default()),
+                };
+                let pn = name.clone();
                 let cell = div().id(SharedString::from(format!("kit-pad-{key}-{k}"))).role(gpui::Role::Button)
                     .aria_label(SharedString::from(format!("Pad {k} {name}")))
                     .flex().flex_col().flex_1().min_w_0().h(px(PAD_H)).p(theme::sp(1.)).gap(px(theme::LINE_W)).rounded(px(theme::R1))
@@ -160,11 +171,12 @@ impl DevicePanel {
                             let (t1, k1, th1) = (tid.clone(), kid.clone(), this.clone());
                             let (t2, k2, th2) = (tid.clone(), kid.clone(), this.clone());
                             div().flex().gap(px(theme::LINE_W))
-                                .child(Tool::new(format!("kit-m-{kid}-{k}"), "M").on(muted)
+                                .child(Tool::new(format!("kit-m-{kid}-{k}"), "M").on(muted).info(format!("Mute {pn}: its notes don't play, for everyone"))
                                     .on_click(move |_, _, cx| { cx.stop_propagation(); let (t, kk) = (t1.clone(), k1.clone()); let _ = th1.update(cx, |p, cx| p.kit_switch(&t, &kk, k, false, cx)); }))
-                                .child(Tool::new(format!("kit-s-{kid}-{k}"), "S").on(soloed)
+                                .child(Tool::new(format!("kit-s-{kid}-{k}"), "S").on(soloed).info(format!("Solo {pn}: only soloed pads play, for everyone"))
                                     .on_click(move |_, _, cx| { cx.stop_propagation(); let (t, kk) = (t2.clone(), k2.clone()); let _ = th2.update(cx, |p, cx| p.kit_switch(&t, &kk, k, true, cx)); }))
                         })));
+                let cell = crate::info::tip(cell, words);
                 cell.when(pad.is_some(), |d| d.on_mouse_down(MouseButton::Left, move |_: &MouseDownEvent, _, cx| {
                     let (t, kk) = (tid.clone(), kid.clone());
                     let _ = this.update(cx, |p, cx| p.kit_pick(&t, &kk, k, cx));
@@ -175,7 +187,8 @@ impl DevicePanel {
         let (hi, lo) = (view + kp::PAGE - 1, view);
         div().flex().flex_col().gap(theme::sp(1.5))
             .child(div().flex().items_center().gap(theme::sp(1.)).text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2))
-                .child(page(-kp::PAGE, "Previous pads", "‹")).child(div().flex_1().child(format!("Pads {lo}–{hi}"))).child(page(kp::PAGE, "Next pads", "›")))
+                .child(page(-kp::PAGE, "Previous pads", "‹")).child(crate::info::tip(div().id("kit-pads-view").flex_1().child(format!("Pads {lo}–{hi}")),
+                    format!("Pads {} to {} in view. Use ‹ and › to show others.", roll_note(lo), roll_note(hi)))).child(page(kp::PAGE, "Next pads", "›")))
             .children(rows)
             .children(strip)
             .children((!t.kit_from.is_empty()).then(|| {
@@ -206,12 +219,12 @@ impl DevicePanel {
             let (th2, t2, k2) = (cx.entity().downgrade(), track.clone(), key.clone());
             let (th3, t3, k3) = (cx.entity().downgrade(), track.clone(), key.clone());
             div().flex().flex_wrap().items_center().gap_x(theme::sp(0.5)).text_size(px(theme::T_XS))
-                .child(Tool::new(format!("kit-opt-prev-{key}"), "‹").on_click(step(-1)))
+                .child(Tool::new(format!("kit-opt-prev-{key}"), "‹").info("Previous sound offered for this pad").on_click(step(-1)))
                 .child(div().flex_1().min_w(theme::sp(20.)).child(format!("{} ({} of {})", list[at].name, at + 1, list.len())))
-                .child(Tool::new(format!("kit-opt-next-{key}"), "›").on_click(step(1)))
+                .child(Tool::new(format!("kit-opt-next-{key}"), "›").info("Next sound offered for this pad").on_click(step(1)))
                 .children(try_id.map(|_| div().flex().gap(theme::sp(0.5))
-                    .child(Push::new(format!("kit-keep-{key}"), "Keep").small().tone(Tone::Main).on_click(move |_, _, cx| { let (t, kk) = (t2.clone(), k2.clone()); let _ = th2.update(cx, |p, cx| p.kit_keep(&t, &kk, cx)); }))
-                    .child(Push::new(format!("kit-back-{key}"), "Back").small().on_click(move |_, _, cx| { let (t, kk) = (t3.clone(), k3.clone()); let _ = th3.update(cx, |p, cx| p.kit_back(&t, &kk, cx)); }))))
+                    .child(Push::new(format!("kit-keep-{key}"), "Keep").small().info("Keep: this sound goes into the project, for everyone, as one Undo step").tone(Tone::Main).on_click(move |_, _, cx| { let (t, kk) = (t2.clone(), k2.clone()); let _ = th2.update(cx, |p, cx| p.kit_keep(&t, &kk, cx)); }))
+                    .child(Push::new(format!("kit-back-{key}"), "Back").small().info("Back: what was there plays again; the project didn't change").on_click(move |_, _, cx| { let (t, kk) = (t3.clone(), k3.clone()); let _ = th3.update(cx, |p, cx| p.kit_back(&t, &kk, cx)); }))))
         });
         let (this, t4, k4) = (cx.entity().downgrade(), track.clone(), key.clone());
         let (th5, t5, k5) = (cx.entity().downgrade(), track.clone(), key.clone());
@@ -226,12 +239,13 @@ impl DevicePanel {
                 let (t, kk) = (t4.clone(), k4.clone());
                 let _ = this.update(cx, |p, cx| p.kit_knob_down(&t, &kk, k, v, y, cx));
             });
+        let face = crate::info::tip(face, format!("{} level: {}. Drag up or down to change it, for everyone.", pad.name, kp::db_text(db)));
         div().flex().flex_col().gap(theme::sp(1.)).pt(theme::sp(1.5)).border_t_1().border_color(theme::c(theme::EDGE))
             .child(div().flex().items_center().gap(theme::sp(1.)).text_size(px(theme::T_XS))
                 .child(div().flex_1().min_w_0().text_color(theme::c(theme::FG)).child(format!("{} · {k}", pad.name)))
-                .child(Tool::new(format!("kit-strip-m-{key}"), "M").on(muted)
+                .child(Tool::new(format!("kit-strip-m-{key}"), "M").on(muted).info(format!("Mute {}: its notes don't play, for everyone", pad.name))
                     .on_click(move |_, _, cx| { let (t, kk) = (t5.clone(), k5.clone()); let _ = th5.update(cx, |p, cx| p.kit_switch(&t, &kk, k, false, cx)); }))
-                .child(Tool::new(format!("kit-strip-s-{key}"), "S").on(soloed)
+                .child(Tool::new(format!("kit-strip-s-{key}"), "S").on(soloed).info(format!("Solo {}: only soloed pads play, for everyone", pad.name))
                     .on_click(move |_, _, cx| { let (t, kk) = (t6.clone(), k6.clone()); let _ = th6.update(cx, |p, cx| p.kit_switch(&t, &kk, k, true, cx)); })))
             .child(div().flex().items_center().gap(theme::sp(1.5)).text_size(px(theme::T_XS))
                 .child(face)

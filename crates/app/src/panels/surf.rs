@@ -318,6 +318,8 @@ impl DevicePanel {
                         .flex().flex_1().min_w_0().min_h(theme::sp(5.)).items_center().gap(theme::sp(1.)).px(theme::sp(1.)).py(px(theme::LINE_W))
                         .text_size(px(theme::T_XS)).line_height(px(crate::panels::devices::LEAD_XS)).when(sf.is_some(), |d| d.bg(theme::ca(theme::WHITE, 0.08)))
                         .hover(|st| st.bg(theme::ca(theme::WHITE, 0.06)))
+                        .on_hover(crate::info::hover(if sf.is_some() { "Surfing: only you hear these sounds. Keep puts the one playing in the project as one Undo step; Back plays the sound from before.".to_string() }
+                            else { format!("Sounds for {}: click to list them (Library, its presets, yours); ‹ and › step through them", s.name) }))
                         .on_mouse_down(MouseButton::Left, move |ev: &MouseDownEvent, w, cx| {
                             cx.stop_propagation();
                             let at = (f32::from(ev.position.x), f32::from(ev.position.y));
@@ -328,9 +330,10 @@ impl DevicePanel {
                         .child(glyph::icon(Glyph::Chevron, 0.0, theme::c(theme::FG_2))))
                     .child(arrow(format!("surf-next-{key}"), Glyph::Chevron, -90.0, &format!("Next sound for {}", s.name), !ready).when(ready, |d| d.on_click(step(1)))))
                 .when(sf.is_some(), |d| d.child(div().ml_auto().flex().flex_none().min_h(theme::sp(5.)).items_center().gap(theme::sp(0.5))
-                    .child(tiny(format!("surf-keep-{key}"), "Keep", false, !keep)
+                    .child(crate::info::tip(tiny(format!("surf-keep-{key}"), "Keep", false, !keep), "Keep: the sound playing goes into the project, for everyone, as one Undo step")
                         .when(keep, |d| d.on_click(move |_, _, cx| { let (t, k) = (t3.clone(), k3.clone()); let _ = this3.update(cx, |p, cx| p.surf_keep(&t, &k, cx)); })))
-                    .child(tiny(format!("surf-back-{key}"), "Back", false, false)
+                    .child(crate::info::tip(tiny(format!("surf-back-{key}"), "Back", false, false),
+                        format!("Back: {} plays again; the project didn't change", sf.as_ref().and_then(|f| f.start.name.clone()).unwrap_or_else(|| "the sound from before".into())))
                         .on_click(move |_, _, cx| { let (t, k) = (t4.clone(), k4.clone()); let _ = this4.update(cx, |p, cx| p.surf_back(&t, &k, cx)); })))))
             .children(said.map(|w| div().px(theme::sp(2.)).pb(theme::sp(0.5)).text_size(px(theme::T_XS)).text_color(theme::c(theme::WARNING)).child(w)))
             .into_any_element()
