@@ -525,7 +525,7 @@ tracks' notes as a step grid (a row per pitch, `X`/`x`/`o` starts by loudness,
 Several agents may run `togeda` on one project at once: each write takes a
 lock file next to the .togeda (`.togeda.lock`, taken over after 60 s) and
 merges in whatever another run saved since it read the file, so no run's
-edits are lost (scripts/midi-torture-test.mjs checks 16 at once).
+edits are lost.
 `togeda cc <project> <#clip> [<lane> --points '[[beat, value], …]' | <lane> --clear]`
 reads or writes a MIDI clip's controller lanes (pitch bend −1..1 with 0 the
 middle, the rest 0..127; lanes by name, `mod`, `sustain`, `cc74`…), beats

@@ -321,9 +321,8 @@ fi
 # The agents' command line is the Rust `togeda` (crates/cli): its tests are `cargo test -p togeda-cli`.
 
 if [ "$MODE" = all ] || [ "$MODE" = e2e ]; then
-  # MIDI torture (Leo 2026-11-28): random edits by the thousand, merges, aliases, big clips, .mid fuzz; no browser
-  # or server (about 30 s).
-  run_e2e midi-torture-test
+  # MIDI torture is Rust now: crates/project/tests/midi_torture.rs, the note tools in crates/cli/src/midi.rs and
+  # .mid fuzz in editor_core menu_verbs (cargo test).
   run_e2e sampler-test
 fi
 

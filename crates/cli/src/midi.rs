@@ -397,3 +397,87 @@ pub fn write_smf(parts: &[SmfTrack], bpm: f64, sig: (u32, u32)) -> Vec<u8> {
     }
     out
 }
+
+#[cfg(test)]
+mod tests {
+    //! The note tools on odd inputs (was the third part of web/scripts/midi-torture-test.mjs).
+    use super::*;
+    use crate::ops_mix::pitch_of;
+    use serde_json::Value;
+
+    struct Rng(u32);
+    impl Rng {
+        fn next(&mut self) -> f64 {
+            self.0 = self.0.wrapping_add(0x6d2b79f5);
+            let mut t = self.0;
+            t = (t ^ (t >> 15)).wrapping_mul(t | 1);
+            t ^= t.wrapping_add((t ^ (t >> 7)).wrapping_mul(t | 61));
+            ((t ^ (t >> 14)) as f64) / 4294967296.0
+        }
+        fn some(&mut self, lo: f64, hi: f64) -> Option<f64> { (self.next() < 0.7).then(|| lo + self.next() * (hi - lo)) }
+    }
+
+    fn note(i: usize, p: i64, t: f64, d: f64, v: i64) -> Note {
+        Note { id: format!("n{i}"), p, t, d, v, lk: false, c: None, r: None, off: false, op: None }
+    }
+
+    fn sets() -> Vec<(&'static str, Vec<Note>)> {
+        let chord = [60, 64, 67, 71].iter().enumerate().map(|(i, &p)| note(i, p, 0.0, 960.0, 100)).collect();
+        let stacked = (0..40).map(|i| note(i, 60, 0.0, 240.0, 1 + (i as i64 * 3) % 127)).collect();
+        let edges = vec![note(0, 0, 0.0, 1.0, 1), note(1, 127, 1e7, 1.0, 127), note(2, 64, 5.0, 1e6, 64)];
+        let long = (0..3000).map(|i| note(i, (i % 128) as i64, i as f64 * 37.0, 9600.0, 1 + (i % 127) as i64)).collect();
+        vec![("none", vec![]), ("one", vec![note(0, 60, 0.0, 480.0, 100)]), ("chord", chord), ("stacked", stacked), ("edges", edges), ("long", long)]
+    }
+
+    fn random_set(r: &mut Rng) -> Set {
+        let groove = (r.next() < 0.2).then(|| Groove {
+            name: "g".into(),
+            offsets: (0..16).map(|_| (r.next() - 0.5) * 0.6).collect(),
+            accents: (0..16).map(|_| r.next() * 2.0).collect(),
+        });
+        Set {
+            grid: r.some(0.0, 4.0), strength: r.some(-1.0, 2.0), swing: r.some(-1.0, 2.0), ends: r.next() < 0.5, groove,
+            feel: r.some(-1.0, 2.0), amount: r.some(-200.0, 200.0), from: r.some(-50.0, 200.0), to: r.some(-50.0, 200.0),
+            factor: r.some(-2.0, 8.0), length: r.some(-1.0, 8.0), of_chance: (r.next() < 0.5).then(|| r.next() < 0.5),
+            width: r.some(-2.0, 2.0), shift: r.some(-2.0, 2.0), scatter: r.some(-1.0, 2.0),
+        }
+    }
+
+    #[test]
+    fn every_tool_on_odd_notes_and_settings_puts_notes_in_range() {
+        let mut r = Rng(7);
+        let scale = parse_scale("C# harmonic minor");
+        assert!(scale.is_some(), "C# harmonic minor reads");
+        for (name, notes) in sets() {
+            for tool in TOOLS {
+                let rounds = if notes.len() > 100 { 3 } else { 40 };
+                for k in 0..rounds {
+                    let s = if k == 0 { Set::default() } else { random_set(&mut r) };
+                    let sc = if k % 2 == 0 { scale.as_ref() } else { None };
+                    for e in transform(tool, &notes, &s, sc, 0.0) {
+                        let why = format!("{tool} on {name} (round {k})");
+                        assert!(e.p.is_finite() && e.t.is_finite() && e.d.is_finite() && e.v.is_finite(), "{why}: not finite");
+                        assert!((0.0..=127.0).contains(&e.p), "{why}: pitch {}", e.p);
+                        assert!((1.0..=127.0).contains(&e.v), "{why}: velocity {}", e.v);
+                        assert!(e.d > 0.0, "{why}: length {}", e.d);
+                        if let Some(Some(c)) = e.c { assert!(c.is_finite(), "{why}: chance {c}"); }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn scale_and_pitch_names_never_read_as_out_of_range_pitches() {
+        for s in ["", " ", "H major", "🎹", "C major major", &"C".repeat(5000), "c# HARMONIC minor", "Bb dorian", "C#"] {
+            if let Some(sc) = parse_scale(s) { assert!((0..12).contains(&sc.root), "{s:?} root {}", sc.root); }
+        }
+        let long = "x".repeat(1000);
+        for s in ["C3", "c-1", "G9", "G#9", "A9", "Cb-1", "128", "-1", "60.5", "", "🎹", "C", "C99999999999999999999", &long] {
+            if let Some(p) = pitch_of(&Value::from(s)) { assert!((0..=127).contains(&p), "{s:?} read as {p}"); }
+        }
+        assert_eq!(pitch_of(&Value::from("C3")), Some(60));
+        assert_eq!(pitch_of(&Value::from("G#9")), None);
+        assert_eq!(pitch_of(&Value::from(128)), None);
+    }
+}

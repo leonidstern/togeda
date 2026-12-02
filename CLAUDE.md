@@ -341,8 +341,8 @@ follow, add one line here in the same PR.
   stays linked; `togeda alias`), Spread tool (velocity or chance: width,
   shift, scatter).
   Torture tests (Leo 2026-11-28, "write some torture tests and run them
-  headless"): `web/scripts/midi-torture-test.mjs` (local-tests, about 40 s;
-  `--quick`, `--seed`, `--rounds`). What it found and what follows from it:
+  headless"): `crates/project/tests/midi_torture.rs` (cargo test, about 4 s
+  in release; `TORTURE_SEED`, `TORTURE_ROUNDS`; note tools in crates/cli/src/midi.rs). What it found and what follows from it:
   an alias group plays its lead's notes (smallest clip id) and every edit
   goes through the lead, so two people's edits can't leave copies apart;
   notes are at most 1,024 bars long; Split skips a cut that rounds to a
