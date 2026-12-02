@@ -2,7 +2,7 @@
 # The performance stage of local-tests.sh (--perf, and every night): the
 # timeline benches, the panels' bench, streaming 64 and 128 files from disk, two collaboration
 # probes, the relay with a slow database, the agents' headless command line
-# (perf-headless) and the Bridge's plug-in stress test. Each writes its numbers to <out>/perf.json with the computer's load
+# (perf-headless), the native editor (perf-native) and the Bridge's plug-in stress test. Each writes its numbers to <out>/perf.json with the computer's load
 # and busiest processes at that moment; then perf-compare.mjs compares them
 # with the previous run's perf.json (normally last night's) and flags anything
 # more than 20% worse, into <out>/perf.txt. About 10 minutes (more on a busy
@@ -57,6 +57,9 @@ run_perf perf-collab 360 "RELAY_PORT=$((P + 2))"
 run_perf perf-relay 180 "RELAY_PORT=$((P + 3))" "PROXY_PORT=$((P + 4))"
 # The agents' headless command line (togeda: a command, batch, serve, bounce, stems, analyze, compare, music; about 30 s).
 run_perf perf-headless 180
+# The native editor on a 100x50 project: open, one edit, a tempo change, the window offscreen (perf-native; builds
+# its release benches first, so the first night takes longer).
+run_perf perf-native 1500
 if [ -n "${BRIDGE_BIN:-}" ]; then
   run_perf bridge-cpu 180 "RELAY_PORT=$((P + 5))"
 else

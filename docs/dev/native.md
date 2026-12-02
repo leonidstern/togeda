@@ -472,7 +472,10 @@ not the Mac's NSMenus.
 Most checks don't need a picture (Leo 2026-12-02, after LoopUI's agent CLI). `state` prints what the window shows as
 words (`Shell::glance` in shell.rs): `view`, `sheet`, `menu`, `audio_menu`, `plugin_picker`, `detail`, `side`,
 `browser`, `playing`, `playhead`, `zoom`, `info` (the info bar's words), `tracks`, `clips`, `selected_track`,
-`selected_clips`, `selected_clip_names`, `range`, `insert`, `last_step`. `frame` draws one frame the way the app does
+`selected_clips`, `selected_clip_names`, `range`, `insert`, `last_step`, and the song as words: `track_names`,
+`muted_tracks`, `protected_tracks`, `group_tracks`, `vca_tracks`, `mix_groups`, `sections` ("Verse@16.00", in beats), `bpm`,
+`selected_clip_starts`, `selected_clip_gains`, `selected_clip_fades`, `selected_clip_muted`, `comments`, `comps` (the
+selected track's comp: "16.00-32.00 Take 3"). `frame` draws one frame the way the app does
 (views that didn't change are replayed) and keeps its cost: `frame.ms`, `frame.quads`, `frame.paths`, `frame.glyphs`,
 `frame.images`, `frame.shadows`. `expect:` checks one of them: `=` equal, `~` contains, `<` and `>` numbers. A failed
 expect stops with the step and what the window showed. Something new a step can change goes into `glance`.
@@ -491,6 +494,21 @@ expect:detail=piano roll
 frame
 expect:frame.quads<4000
 ```
+
+### Workflow scripts
+
+`crates/app/scenarios/*.test` are the web scenarios' editing steps moved to the native app (clip gain, nudge, fades,
+Split, copy and paste, sections, Delete Time and Insert Silence, takes and comps, groups, Protect Track, track moves,
+Tab and the Detail View). `crates/app/scenarios/run.sh` runs each on a fresh Demo Song (a script's edits are saved);
+`web/scripts/local-tests.sh --native` runs them, and every full run does too. Sound stays with the Rust flow tests in
+`crates/app/tests`. A new workflow test is a script here; points are the 1440x900 window's (the Demo Song's bar 1 is at
+x 541, 12 points a beat; track rows 64 points from y 146).
+
+### Native numbers
+
+`web/scripts/perf-native.mjs` (part of local-tests' performance stage) builds `mkproject --big 100x50`, then records in
+perf.json: opening the file, one edit (write, read, timeline, save), a tempo change, and the window offscreen (open,
+a frame's work, a frame to pixels).
 
 ## Guide pictures
 

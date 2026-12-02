@@ -1,0 +1,13 @@
+# Tab switches Arrangement and Session View; the Detail View follows the selection.
+open: Demo Song
+expect:view=arrangement
+key:tab
+expect:view=session
+key:tab
+expect:view=arrangement
+click:900,219  # Bass's name bar
+expect:detail=clip
+do:ClipOrTrackView
+expect:detail=track
+do:Deselect
+expect:selected_clips=0

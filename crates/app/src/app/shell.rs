@@ -1232,6 +1232,29 @@ impl Shell {
             g.push(("range", d.range.as_ref().map_or(String::new(), |r| format!("{:.2}-{:.2} on {}", r.s / project::PPQ, r.e / project::PPQ, r.tracks.len()))));
             g.push(("insert", d.insert.as_ref().map_or(String::new(), |i| format!("{:.2} on {}", i.tick / project::PPQ, track(&i.track)))));
             g.push(("last_step", d.last_step.clone().unwrap_or_default()));
+            // The song as words, for scripts that check what an edit did (web scenarios moved over, T2).
+            let names = |f: &dyn Fn(&project::types::Track) -> bool| s.tracks.iter().filter(|t| f(t)).map(|t| t.name.clone()).collect::<Vec<_>>().join(", ");
+            let sel: Vec<_> = d.selected_clips.ids().iter().filter_map(|i| s.clips.iter().find(|c| &c.id == i)).collect();
+            g.push(("track_names", names(&|_| true)));
+            g.push(("muted_tracks", names(&|t| t.mute)));
+            g.push(("protected_tracks", names(&|t| t.protect.is_some())));
+            g.push(("group_tracks", names(&|t| t.group)));
+            g.push(("vca_tracks", names(&|t| t.vca)));
+            g.push(("mix_groups", s.mix_groups.iter().map(|m| m.name.clone()).collect::<Vec<_>>().join(", ")));
+            g.push(("sections", s.sections.iter().map(|x| format!("{}@{:.2}", x.name, x.start / project::PPQ)).collect::<Vec<_>>().join(", ")));
+            g.push(("bpm", format!("{}", s.bpm)));
+            g.push(("selected_clip_starts", sel.iter().map(|c| format!("{:.2}", c.span.s / project::PPQ)).collect::<Vec<_>>().join(", ")));
+            g.push(("selected_clip_gains", sel.iter().map(|c| format!("{}", c.gain_db)).collect::<Vec<_>>().join(", ")));
+            g.push(("selected_clip_fades", sel.iter().filter(|c| c.fades.is_some()).count().to_string()));
+            g.push(("selected_clip_muted", sel.iter().filter(|c| c.mute).count().to_string()));
+            g.push(("comments", s.comments.len().to_string()));
+            // The selected track's comp: each range copied to Main and the take it plays ("16.00-32.00 Take 3").
+            let comps = d.selected_track.as_deref().and_then(|id| project::edit::find_track(s, id)).map_or(String::new(), |t| {
+                let mut v: Vec<_> = t.comps.iter().collect();
+                v.sort_by(|a, b| a.s.total_cmp(&b.s));
+                v.iter().map(|c| format!("{:.2}-{:.2} {}", c.s / project::PPQ, c.e / project::PPQ, t.lanes.iter().find(|l| l.id == c.lane).map_or("Main", |l| l.name.as_str()))).collect::<Vec<_>>().join(", ")
+            });
+            g.push(("comps", comps));
         }
         g
     }
