@@ -11,6 +11,7 @@
 //     through the engine's chains and in an export's print.
 //
 //   native-rates-test      about 15 s (playback with plug-ins is paced in real time)
+#include <unistd.h>
 #include <map>
 
 #include "NativeExport.h"

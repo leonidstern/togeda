@@ -15,6 +15,7 @@
 // make a 1.33 ms cycle late: run it on the Mac Studio for the number that counts (docs/dev/bridge.md).
 //
 //   native-dropout-test [seconds] [buffer]      about 15 s (10 s of edits)
+#include <unistd.h>
 #include <cstdlib>
 #include <cstring>
 #include <random>

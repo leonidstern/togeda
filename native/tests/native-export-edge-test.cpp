@@ -17,6 +17,7 @@
 //   twice       the same export twice is the same to the bit (24-bit, 16-bit with its dither, float)
 //
 //   native-export-edge-test      about 5 s
+#include <unistd.h>
 #include <chrono>
 #include <cstdlib>
 #include <cstring>

@@ -17,6 +17,7 @@
 // itself on the new output or after wake (recs 24), so the checks hold with no handler here.
 //
 //   native-device-test      about 8 s
+#include <unistd.h>
 #include <cstdlib>
 #include <fstream>
 
@@ -75,7 +76,7 @@ int main() {
     if (!refOk) return ntest::finish();
 
     // ---- The engine on the fake output ----
-    NativeEngine engine(NativeEngine::Locate([&](const std::string& h) { return h == hashA ? fileA : h == hashB ? fileB : fs::path(); }));
+    NativeEngine engine(NativeEngine::Locate([&](const std::string& h) -> fs::path { if (h == hashA) return fileA; if (h == hashB) return fileB; return {}; }));
     engine.setLinks({{0, delayChain(1, true)}});
     engine.setTempo(120, 4, 4);
     engine.setSong(snap, sources);
