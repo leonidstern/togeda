@@ -36,6 +36,8 @@ pub enum DocEvent {
     /// The Clip View's Version row: Edit Settings… (`edit`) or Delete Version on version `k` of a clip; the timeline
     /// renders the versions again through the app.
     Version { clip: String, k: usize, edit: bool },
+    /// Update Kit on a kit card: the timeline prints the kit's source tracks again through the app.
+    UpdateKit(String),
 }
 
 /// A comment being written on one place (a menu's Add Comment… or Ask Agent…; the page's `collab.commentOn`): its

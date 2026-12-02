@@ -66,6 +66,7 @@ pub mod prefs;
 pub mod presets;
 pub mod safe;
 pub mod rack_view;
+pub mod kit_update;
 pub mod ranges;
 pub mod recordings;
 pub mod ruler;

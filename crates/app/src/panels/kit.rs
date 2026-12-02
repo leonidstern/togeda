@@ -178,6 +178,12 @@ impl DevicePanel {
                 .child(page(-kp::PAGE, "Previous pads", "‹")).child(div().flex_1().child(format!("Pads {lo}–{hi}"))).child(page(kp::PAGE, "Next pads", "›")))
             .children(rows)
             .children(strip)
+            .children((!t.kit_from.is_empty()).then(|| {
+                // A kit made from tracks prints its sources again into the same pads (the timeline does it through the app).
+                let (doc, tid) = (self.doc.clone(), t.id.clone());
+                Push::new(SharedString::from(format!("kit-update-{}", t.id)), "Update Kit").small()
+                    .on_click(move |_, _, cx| doc.update(cx, |_, cx| cx.emit(crate::panels::state::DocEvent::UpdateKit(tid.clone()))))
+            }))
             .into_any_element()
     }
 
