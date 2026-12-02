@@ -115,6 +115,7 @@ pub(super) fn make_project(p: ProjectIn, window: &mut Window, cx: &mut App) -> E
             strip: None,
             quant: None,
             process: None,
+            render_cancel: None,
             fades: None,
             ask: None,
             float: Default::default(),

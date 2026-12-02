@@ -11,6 +11,19 @@ pub fn is_hardware(plugin: &str) -> bool { plugin.starts_with("Hardware:") }
 /// busy computer leaves a gap (nativeExport.ts' gear rule).
 pub fn track_prints_gear(t: &project::types::Track) -> bool { t.fx.iter().any(|s| is_hardware(&s.plugin) && !crate::chains::fx_off(t, s)) }
 
+/// The tracks among `tracks` whose chain has outboard gear that prints, and the rest: the Togeda app prints plug-ins
+/// offline, and gear only plays in real time, so an export from the native app leaves those chains out (and says so).
+pub fn split_gear(song: &project::Song, tracks: Vec<String>) -> (Vec<String>, Vec<String>) {
+    tracks.into_iter().partition(|id| song.main.iter().chain(song.returns.iter()).chain(song.tracks.iter()).any(|t| &t.id == id && track_prints_gear(t)))
+}
+/// A track's name for a sentence ("Main" for Main's).
+pub fn track_name(song: &project::Song, id: &str) -> String {
+    if song.main.as_ref().is_some_and(|m| m.id == id) { return "Main".into(); }
+    song.tracks.iter().chain(song.returns.iter()).find(|t| t.id == id).map_or_else(|| "A track".into(), |t| t.name.clone())
+}
+/// Commit Track on a track with outboard gear: the app can't print it, so nothing starts.
+pub const GEAR_NOT_IN_APP: &str = "Outboard gear prints in real time, which the Togeda app can't do yet. Bypass the Hardware Insert or Instrument to commit the rest.";
+
 /// What a gear print's late blocks mean: `Ok(true)` print again (the first one missed), `Ok(false)` it is fine, `Err`
 /// the sentence when the second one missed too (client.ts render).
 pub fn gear_print_outcome(late: i64, second: bool) -> Result<bool, String> {

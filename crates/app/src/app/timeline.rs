@@ -251,6 +251,8 @@ pub(super) struct Timeline {
     pub(super) quant: Option<timeline_quantize::Quant>,
     /// Render with Plug-in's open panel (timeline_process.rs).
     pub(super) process: Option<timeline_process::Process>,
+    /// Commit Track or Consolidate running in the app: Esc sets it and the app stops the render (timeline_render.rs).
+    pub(super) render_cancel: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
     /// Fades…'s open dialog (timeline_fades.rs).
     pub(super) fades: Option<timeline_fades::Fades>,
     /// Repeat…, Normalize… and Rename Clip…: the small panel that asks one value (timeline_verbs.rs).
@@ -1702,7 +1704,7 @@ impl Render for Timeline {
             .on_action(cx.listener(|this, _: &commands::ShorterTracks, _, cx| { this.tracks_taller(0.8, false, cx); cx.notify() }))
             .on_action(cx.listener(|this, _: &commands::TallerSelectedTracks, _, cx| { this.tracks_taller(1.25, true, cx); cx.notify() }))
             .on_action(cx.listener(|this, _: &commands::ShorterSelectedTracks, _, cx| { this.tracks_taller(0.8, true, cx); cx.notify() }))
-            .on_action(cx.listener(|this, _: &commands::Deselect, _, cx| { if this.midi_map_escape(cx) {} else if this.cancel_pick(cx) {} else if this.ask.is_some() { this.ask_close(cx) } else if this.strip.is_some() { this.strip_close(cx) } else if this.quant.is_some() { this.quant_close(cx) } else if this.process_shown() { this.process_hide(cx) } else if this.fades.is_some() { this.fades_close(cx) } else if this.pin_open.is_some() { this.close_pin(cx) } else { this.deselect(cx) } cx.notify() }))
+            .on_action(cx.listener(|this, _: &commands::Deselect, _, cx| { if this.cancel_render() {} else if this.midi_map_escape(cx) {} else if this.cancel_pick(cx) {} else if this.ask.is_some() { this.ask_close(cx) } else if this.strip.is_some() { this.strip_close(cx) } else if this.quant.is_some() { this.quant_close(cx) } else if this.process_shown() { this.process_hide(cx) } else if this.fades.is_some() { this.fades_close(cx) } else if this.pin_open.is_some() { this.close_pin(cx) } else { this.deselect(cx) } cx.notify() }))
             .on_action(cx.listener(|this, _: &commands::Delete, _, cx| {
                 // Selected automation points go first, then the selected clips.
                 if !this.tempo_delete_selected(cx) && !this.plan_clear_sel(cx) && !this.clear_take(cx)

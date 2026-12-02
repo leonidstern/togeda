@@ -427,7 +427,7 @@ private:
     void planStreams(Song& song);       // under mutex_, from publish
     std::shared_ptr<Decoded> inMemory(const std::string& hash);  // under mutex_: the file with planar samples, or null (asks the loader)
     std::shared_ptr<Decoded> memoryCopy(const Decoded& d);       // a disk-played file read into memory (loader thread)
-    daw::WarpStreams warp_;
+    daw::WarpStreams warp_{rate_};
     std::vector<std::thread> streamThreads_;
     std::map<int, StreamUse> streamSlots_;                      // under mutex_
     std::vector<std::shared_ptr<Decoded>> streamRetired_;       // under mutex_: kept until no worker reads them

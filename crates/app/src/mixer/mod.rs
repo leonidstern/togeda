@@ -435,7 +435,8 @@ pub fn write_volume(doc: &Entity<Doc>, id: &str, db: f64, cx: &mut gpui::App) {
 pub fn write_volumes(doc: &Entity<Doc>, v: &[(String, f64)], cx: &mut gpui::App) {
     if v.len() == 1 { return write_volume(doc, &v[0].0, v[0].1, cx); }
     doc.update(cx, |d, cx| d.write("Volume", cx, |e| for (id, db) in v {
-        e.set_track(id, project::edit::TrackFields { volume_db: Some(db.clamp(VOL_MIN, VOL_MAX)), ..Default::default() })
+        let db = db.clamp(VOL_MIN, VOL_MAX);
+        if id == MAIN_ID { e.set_master_volume(db) } else { e.set_track(id, project::edit::TrackFields { volume_db: Some(db), ..Default::default() }) }
     }));
 }
 pub fn write_pan(doc: &Entity<Doc>, id: &str, pan: f64, cx: &mut gpui::App) {

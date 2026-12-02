@@ -269,6 +269,9 @@ private:
     void saveKnownPlugins() const;
     bool scannedOnce_ = false;  // the first scan runs at user-initiated QoS, later ones (Rescan) in the background
     const PluginDesc* findPlugin(const std::string& id);
+    // A loaded print chain's key for the Print Cache when the editor sends none (printCache.ts printKey's chain
+    // part): its rate and, per slot, the plug-in and its version, bypass, settings, kept values and automation.
+    std::string chainPrintKey(const nlohmann::json& spec);
     Host* hostFor(const std::string& id);
 
     BridgeOptions options_;

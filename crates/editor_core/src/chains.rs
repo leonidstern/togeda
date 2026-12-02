@@ -305,16 +305,16 @@ impl Chains {
     }
 
     /// A print copy of `track`'s chain for an export (client.ts loadPrint): its id and the message that loads it,
-    /// at 48 kHz beside the playing one. None when the track has no plug-ins.
+    /// at `rate` (the engine's: the export's snapshot plays at it) beside the playing one. None when the track has no plug-ins.
     /// `live`: what each running plug-in holds now (slot key → base64 settings, client.ts `printSlots`): the copy takes
     /// those with none of the slot's kept values (they are inside), the project's saved ones for the others.
-    pub fn print(&mut self, song: &Song, states: &BTreeMap<String, Vec<u8>>, live: &BTreeMap<String, String>, track: &str, project: &str, project_name: &str) -> Option<(String, ClientMsg)> {
+    pub fn print(&mut self, song: &Song, states: &BTreeMap<String, Vec<u8>>, live: &BTreeMap<String, String>, track: &str, project: &str, project_name: &str, rate: f64) -> Option<(String, ClientMsg)> {
         let t = ranked(song).into_iter().find(|t| t.id == track)?;
         let id = format!("render:{}:{track}", self.next_print);
         self.next_print += 1;
         self.prints.insert(id.clone(), None);
         Some((id.clone(), ClientMsg::Chain {
-            track: id, track_name: format!("{} (render)", t.name), project: project.into(), project_name: project_name.into(), rate: 48000.0,
+            track: id, track_name: format!("{} (render)", t.name), project: project.into(), project_name: project_name.into(), rate,
             slots: slots_of(song, t, states, &BTreeSet::new()).into_iter().map(|mut x| {
                 if let Some(d) = live.get(&x.key) { x.state = Some(d.clone()); x.params = BTreeMap::new(); }
                 x
@@ -322,13 +322,13 @@ impl Chains {
         }))
     }
     /// A print copy of one plug-in with its settings, for Render with Plug-in (client.ts loadPrint with a chain): its id
-    /// and the message that loads it. The slot's key is "p", as the web's.
-    pub fn print_plugin(&mut self, name: &str, plugin: &str, state: Option<String>, params: BTreeMap<String, f64>, project: &str, project_name: &str) -> (String, ClientMsg) {
+    /// and the message that loads it, at `rate` (the engine's). The slot's key is "p", as the web's.
+    pub fn print_plugin(&mut self, name: &str, plugin: &str, state: Option<String>, params: BTreeMap<String, f64>, project: &str, project_name: &str, rate: f64) -> (String, ClientMsg) {
         let id = format!("render:{}:process", self.next_print);
         self.next_print += 1;
         self.prints.insert(id.clone(), None);
         let slot = ChainSlot { key: "p".into(), plugin: plugin.into(), bypass: false, state, by: String::new(), params, auto: serde_json::json!({}) };
-        (id.clone(), ClientMsg::Chain { track: id, track_name: format!("{name} (render)"), project: project.into(), project_name: project_name.into(), rate: 48000.0, slots: vec![slot] })
+        (id.clone(), ClientMsg::Chain { track: id, track_name: format!("{name} (render)"), project: project.into(), project_name: project_name.into(), rate, slots: vec![slot] })
     }
     /// A track insert's settings as the app takes them (base64), whether kept in the slot or by hash in the project file.
     pub fn slot_state(s: &FxSlot, states: &BTreeMap<String, Vec<u8>>) -> Option<String> {
@@ -605,12 +605,12 @@ mod tests {
         kick.fx[0].params.insert("gain".into(), 0.4);
         let key0 = kick.fx[0].key.clone();
         let live = BTreeMap::from([(key0.clone(), "bmV3".to_string())]);
-        let (_, msg) = Chains::default().print(&s, &st, &live, KICK, "p", "P").unwrap();
+        let (_, msg) = Chains::default().print(&s, &st, &live, KICK, "p", "P", 48000.0).unwrap();
         let ClientMsg::Chain { slots, .. } = msg else { unreachable!() };
         assert_eq!(slots[0].state.as_deref(), Some("bmV3"));
         assert!(slots[0].params.is_empty(), "its values are inside");
         assert_eq!(slots[1].state, s.tracks.iter().find(|t| t.id == KICK).unwrap().fx[1].state, "the saved ones for the others");
-        let (_, msg) = Chains::default().print(&s, &st, &BTreeMap::new(), KICK, "p", "P").unwrap();
+        let (_, msg) = Chains::default().print(&s, &st, &BTreeMap::new(), KICK, "p", "P", 48000.0).unwrap();
         let ClientMsg::Chain { slots, .. } = msg else { unreachable!() };
         assert_eq!(slots[0].state.as_deref(), Some("b25l"));
         assert_eq!(slots[0].params["gain"], 0.4);
@@ -629,13 +629,13 @@ mod tests {
         plan(&mut c, &s);
         assert!(c.on_status(KICK, vec![ok("9@eq")]));
         let live = c.live_links();
-        assert!(c.print(&s, &BTreeMap::new(), &BTreeMap::new(), "nope", "p", "P").is_none(), "a track with no plug-ins has nothing to print");
-        let (id, msg) = c.print(&s, &BTreeMap::new(), &BTreeMap::new(), KICK, "p", "P").unwrap();
+        assert!(c.print(&s, &BTreeMap::new(), &BTreeMap::new(), "nope", "p", "P", 48000.0).is_none(), "a track with no plug-ins has nothing to print");
+        let (id, msg) = c.print(&s, &BTreeMap::new(), &BTreeMap::new(), KICK, "p", "P", 48000.0).unwrap();
         assert_eq!(id, format!("render:0:{KICK}"));
         let ClientMsg::Chain { track, rate, slots, track_name, .. } = msg else { panic!("a Chain") };
         assert_eq!((track.as_str(), rate, slots.len()), (id.as_str(), 48000.0, 3));
         assert!(track_name.ends_with("(render)"));
-        assert_eq!(c.print(&s, &BTreeMap::new(), &BTreeMap::new(), KICK, "p", "P").unwrap().0, format!("render:1:{KICK}"), "each print has its own number");
+        assert_eq!(c.print(&s, &BTreeMap::new(), &BTreeMap::new(), KICK, "p", "P", 48000.0).unwrap().0, format!("render:1:{KICK}"), "each print has its own number");
         assert_eq!(c.print_ready(&id), None, "no answer yet");
         assert!(!c.on_status(&id, vec![st("9@eq", "loading", "EQ", None)]), "a print answer changes no live link");
         assert_eq!(c.live_links(), live);
@@ -648,7 +648,7 @@ mod tests {
     #[test]
     fn a_print_that_cannot_play_names_the_plug_in() {
         let mut c = Chains::default();
-        let (id, msg) = c.print_plugin("Test Delay", "AU:delay", Some("AAAA".into()), BTreeMap::from([("mix".to_string(), 0.5)]), "p", "P");
+        let (id, msg) = c.print_plugin("Test Delay", "AU:delay", Some("AAAA".into()), BTreeMap::from([("mix".to_string(), 0.5)]), "p", "P", 48000.0);
         assert_eq!(id, "render:0:process");
         let ClientMsg::Chain { slots, rate, track_name, .. } = msg else { panic!("a Chain") };
         assert_eq!((rate, slots.len(), slots[0].key.as_str(), slots[0].state.as_deref(), track_name.as_str()), (48000.0, 1, "p", Some("AAAA"), "Test Delay (render)"));

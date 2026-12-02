@@ -65,6 +65,36 @@ pub fn stem_names(tracks: &[(String, String)]) -> Vec<(String, String)> {
     }).collect()
 }
 
+/// Why a track gets no stem in this mode, or None (export.ts stemSkip). As heard: a track that plays into another
+/// track (its Output, or the group it's in) is inside that track's stem, so the stems still add up to the mix. For
+/// mixing: a track others play into with no clips of its own would be silent. Returns always get one; VCAs never.
+pub fn stem_skip(song: &Song, t: &project::types::Track, heard: bool) -> Option<String> {
+    if t.kind == "return" { return None; }
+    if t.vca { return Some("a VCA, no audio of its own".into()); }
+    let to = song.routes.iter().find(|(id, _)| id == &t.id).and_then(|(_, r)| r.to.clone());
+    if heard {
+        if let Some(to) = to { return Some(format!("in {}", song.tracks.iter().find(|x| x.id == to).map_or("another track", |x| x.name.as_str()))); }
+    } else {
+        let fed = song.routes.iter().any(|(_, r)| r.to.as_deref() == Some(t.id.as_str()));
+        if fed && !song.clips.iter().any(|c| c.span.t == t.id) { return Some("no clips".into()); }
+    }
+    None
+}
+/// Every track, then the returns named with their letter ("A Reverb"), in the project's order (model.ts allTracks):
+/// what the stems are numbered and named from, whichever of them get one (`stem_skip`, the tracks picked).
+pub fn stem_tracks(song: &Song) -> Vec<(String, String)> {
+    song.tracks.iter().map(|t| (t.id.clone(), t.name.clone()))
+        .chain(song.returns.iter().enumerate().map(|(i, r)| (r.id.clone(), format!("{} {}", return_letter(i), r.name))))
+        .collect()
+}
+/// A return's letter: A, B, … (model.ts returnLetter).
+pub fn return_letter(i: usize) -> char { (b'A' + (i % 26) as u8) as char }
+/// The tracks that get a stem in this mode, numbered and named as `stem_names` of all of them: (id, file name).
+pub fn stem_files(song: &Song, heard: bool) -> Vec<(String, String)> {
+    let all: Vec<&project::types::Track> = song.tracks.iter().chain(song.returns.iter()).collect();
+    stem_names(&stem_tracks(song)).into_iter().filter(|(id, _)| all.iter().find(|t| &t.id == id).is_some_and(|t| stem_skip(song, t, heard).is_none())).collect()
+}
+
 fn khz(rate: u32) -> String { if rate % 1000 == 0 { (rate / 1000).to_string() } else { format!("{:.1}", rate as f64 / 1000.0) } }
 fn bpm_tag(bpm: f64) -> String {
     let r = (bpm * 100.0).round() / 100.0;
@@ -150,6 +180,17 @@ pub fn range_line(song: &Song, which: &str, span: Option<(f64, f64)>, loop_ok: b
     format!("{what}, {}: {why}.{off}", clock(seconds))
 }
 
+/// What printed plug-ins hear before a range starts (prints.ts PREROLL): 2 s, in 48 kHz frames.
+pub const PREROLL_FRAMES: f64 = 2.0 * 48000.0;
+
+/// The tick at frame `f` (48 kHz), the inverse of `frames_at`.
+pub fn tick_at_frames(song: &Song, f: f64) -> f64 {
+    match &song.tempo {
+        Some(m) => m.tick_at(f * if song.rate > 0.0 { song.rate } else { 48000.0 } / 48000.0),
+        None => f / 48000.0 * song.bpm.max(1.0) / 60.0 * PPQ,
+    }
+}
+
 /// Frames at 48 kHz (the app's rate) of a tick.
 pub fn frames_at(song: &Song, tick: f64) -> f64 {
     match &song.tempo {
@@ -175,8 +216,9 @@ pub fn run_body(song: &Song, job: &Job, project: &str, snap: &[u8], sources: &[(
     let mut passes = vec![json!({"key": "mix", "name": if job.stems { "00 Reference Mix.wav".to_string() } else { out.clone() },
         "track": -1, "channels": 2, "measure": true, "gain": gain_of(job, "mix")})];
     if job.stems {
+        let skipped = |id: &str| song.tracks.iter().chain(song.returns.iter()).find(|t| t.id == id).is_some_and(|t| stem_skip(song, t, job.heard).is_some());
         for (id, name) in stem_names(stem_tracks) {
-            if !job.tracks.contains(&id) { continue; }
+            if !job.tracks.contains(&id) || skipped(&id) { continue; }
             let Some(i) = index_of(&id) else { continue };
             // 0: the app gives the track its own channels; heard stems are stereo after pan.
             let printed = job.prints.iter().any(|(k, _)| *k == i as i64);
@@ -189,7 +231,9 @@ pub fn run_body(song: &Song, job: &Job, project: &str, snap: &[u8], sources: &[(
         p["description"] = d.into();
     }
     let map = song.tempo.as_ref();
-    let tick = s;
+    // Printed plug-ins hear from 2 s before the range (NativeExport.cpp preroll): their tempo and signature are
+    // the ones there, where their input starts (nativeExport.ts renderInApp).
+    let tick = if job.prints.is_empty() { s } else { tick_at_frames(song, (start - PREROLL_FRAMES).max(0.0)) };
     let (num, den) = map.map_or(song.sig, |m| m.sig_at(tick));
     let master = song.main.as_ref().map_or(0.0, |m| m.volume_db);
     use base64::Engine as _;
@@ -269,14 +313,20 @@ pub struct Made {
     pub peaks: Option<Vec<u8>>,
     /// The file on this Mac, when the app says (Share Copy's copy, which the native app uploads itself).
     pub path: Option<String>,
+    /// Its channels (1 or 2; 0 when the app didn't say).
+    pub channels: u32,
 }
 
 /// How an export ended: the folder it wrote into, its files, and Main's loudness when measured.
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct Done {
     pub dir: String,
-    /// Frames each file has (at 48 kHz).
+    /// Tracks whose plug-ins weren't printed because their chain has outboard gear (the native app's mix render).
+    pub gear_left_out: Vec<String>,
+    /// Frames each file has, at the file's rate (the body's `rate`; 48 kHz for a sound made for the project).
     pub frames: f64,
+    /// Frames of tail after the end (48 kHz), where the printed plug-ins rang out.
+    pub tail: f64,
     pub files: Vec<Made>,
     pub lufs: Option<f64>,
     pub true_peak: Option<f64>,
@@ -313,13 +363,16 @@ pub fn read_done(v: &Value) -> Result<Done, String> {
         hash: f.get("hash").and_then(Value::as_str).map(Into::into),
         peaks: f.get("peaks").and_then(Value::as_str).and_then(|b| { use base64::Engine as _; base64::engine::general_purpose::STANDARD.decode(b).ok() }),
         path: f.get("path").and_then(Value::as_str).map(Into::into),
+        channels: f.get("channels").and_then(Value::as_u64).unwrap_or(0) as u32,
     }).collect()).unwrap_or_default();
     let l = v.get("loudness");
     Ok(Done {
+        gear_left_out: vec![],
         dir: v.get("dir").and_then(Value::as_str).unwrap_or("").into(),
         // Render with Plug-in's answer has no total: its one file says its frames.
         frames: v.get("frames").and_then(Value::as_f64)
             .or_else(|| v.get("files").and_then(Value::as_array).and_then(|a| a.first()).and_then(|f| f.get("frames")).and_then(Value::as_f64)).unwrap_or(0.0),
+        tail: v.get("tail").and_then(Value::as_f64).unwrap_or(0.0),
         files,
         lufs: l.and_then(|l| l.get("lufs")).and_then(Value::as_f64),
         true_peak: l.and_then(|l| l.get("truePeak")).and_then(Value::as_f64),
@@ -403,8 +456,16 @@ pub fn stems_folder(d: &Done) -> Option<String> {
     (name != "Bounced Files").then_some(name)
 }
 
-/// The line after an export: where it went, and a warning when a file clips.
+/// The line after an export: where it went, a warning when a file clips, and an M4A copy that couldn't be made.
 pub fn done_line(d: &Done, stems: bool) -> String {
+    let mut line = files_line(d, stems);
+    if let Some(e) = &d.m4a_error { line = format!("{line} The M4A copy couldn't be made: {}.", e.trim_end_matches('.')); }
+    if !d.gear_left_out.is_empty() {
+        line = format!("{line} Exported without plug-ins (outboard gear prints only in real time, not yet in the app): {}.", d.gear_left_out.join(", "));
+    }
+    line
+}
+fn files_line(d: &Done, stems: bool) -> String {
     let folder = std::path::Path::new(&d.dir).file_name().map(|f| f.to_string_lossy().to_string()).unwrap_or_default();
     let what = if let Some((name, _)) = &d.video { format!("{name} in Bounced Files") } else if stems { format!("{} files in Bounced Files › {folder}", d.files.len()) } else {
         format!("{} in Bounced Files", d.files.first().map_or("The mix", |f| f.name.as_str()))
@@ -443,6 +504,7 @@ pub fn consolidate_plan(song: &Song, range: Option<(f64, f64, &[String])>, selec
         return Err("Consolidate works on tracks without takes: use the takes you want, then Commit the track.".into());
     }
     let mut out = vec![];
+    let mut seen: std::collections::HashMap<String, usize> = Default::default();
     for t in tracks.iter().filter(|t| !takes(t)) {
         let mut inside: Vec<_> = song.clips.iter().filter(|c| &c.span.t == t && c.lane.is_none() && !c.mute && !c.midi && c.span.s < e && c.end_tick > s).collect();
         if inside.is_empty() { continue; }
@@ -450,7 +512,13 @@ pub fn consolidate_plan(song: &Song, range: Option<(f64, f64, &[String])>, selec
         let track_name = song.tracks.iter().find(|x| &x.id == t).map(|x| x.name.as_str()).unwrap_or("");
         let name: String = [inside[0].name.as_str(), track_name, "Audio"].into_iter().find(|n| !n.is_empty()).unwrap().chars().take(64).collect();
         let color = inside[0].color.filter(|c| inside.iter().all(|x| x.color == Some(*c)));
-        out.push(ConsolidateTrack { id: t.clone(), file: format!("{} Consolidated.wav", name.chars().take(50).collect::<String>()), name, color });
+        // A name the disk takes, and one per track even where names differ only in case (a Mac's disk keeps "Bass" and
+        // "bass" as one file): the second gets " 2", as stem_names.
+        let mut stem = safe_name(&name.chars().take(50).collect::<String>(), "Audio");
+        let n = seen.entry(stem.to_lowercase()).or_default();
+        *n += 1;
+        if *n > 1 { stem = format!("{stem} {n}"); }
+        out.push(ConsolidateTrack { id: t.clone(), file: format!("{stem} Consolidated.wav"), name, color });
     }
     if out.is_empty() || e <= s { return Err("There's no audio in the selection to consolidate.".into()); }
     Ok(Consolidate { s, e, tracks: out, left_out })
@@ -611,6 +679,53 @@ mod tests {
     }
 
     #[test]
+    fn printed_plug_ins_take_the_tempo_where_their_preroll_starts() {
+        let mut s = song();
+        let m = std::rc::Rc::make_mut(&mut s);
+        m.bpm = 120.0;
+        m.tempo = None;
+        let j = Job { stems: false, range: Some((PPQ * 16.0, PPQ * 20.0)), heard: false, format: Format::Int24, rate: 48000, m4a: false, name: String::new(),
+            tracks: vec![], project: String::new(), prints: vec![(-1, "render:0:m".into())], tail: 0.0, until_silent: false, gain_db: vec![] };
+        // Bar 5 at 120 BPM is 8 s in; the prints start 2 s before it, 4 beats earlier.
+        assert!((tick_at_frames(&s, frames_at(&s, PPQ * 16.0) - PREROLL_FRAMES) - PPQ * 12.0).abs() < 1e-6);
+        let b = run_body(&s, &j, "p1", b"ESN1", &[], &[], &|_| None, &[], PPQ * 32.0).unwrap();
+        assert_eq!((b["bpm"].clone(), b["start"].clone()), (json!(120.0), json!(384000.0)));
+    }
+
+    #[test]
+    fn stems_leave_out_what_another_stem_holds() {
+        let mut s = song();
+        let (a, b) = (s.tracks[0].id.clone(), s.tracks[1].id.clone());
+        let m = std::rc::Rc::make_mut(&mut s);
+        m.routes = vec![(b.clone(), project::types::Route { to: Some(a.clone()), wanted: Some(a.clone()), problem: None })];
+        let ids = |heard| stem_files(&s, heard).into_iter().map(|(id, _)| id).collect::<Vec<_>>();
+        assert!(ids(true).contains(&a) && !ids(true).contains(&b), "as heard: b is inside a's stem");
+        assert!(ids(false).contains(&a) && ids(false).contains(&b), "for mixing: a has clips of its own");
+        std::rc::Rc::make_mut(&mut s).clips.retain(|c| c.span.t != a);
+        assert_eq!(stem_skip(&s, &s.tracks[0], false).as_deref(), Some("no clips"), "for mixing: a holds nothing of its own");
+    }
+
+    #[test]
+    fn consolidated_files_differ_on_a_mac_disk() {
+        let mut s = song();
+        let m = std::rc::Rc::make_mut(&mut s);
+        let (a, b) = (m.tracks[0].id.clone(), m.tracks[1].id.clone());
+        for c in m.clips.iter_mut() {
+            let c = std::sync::Arc::make_mut(c);
+            if c.span.t == a { c.name = "Bass".into() } else if c.span.t == b { c.name = "bass/DI".into() }
+        }
+        let e = song_end_tick(&s);
+        let plan = consolidate_plan(&s, Some((0.0, e, &[a, b])), &[]).unwrap();
+        let files: Vec<_> = plan.tracks.iter().map(|t| t.file.as_str()).collect();
+        assert_eq!(files, ["Bass Consolidated.wav", "bass_DI Consolidated.wav"]);
+        let m = std::rc::Rc::make_mut(&mut s);
+        for c in m.clips.iter_mut() { let c = std::sync::Arc::make_mut(c); if c.name == "bass/DI" { c.name = "bass".into() } }
+        let plan = consolidate_plan(&s, Some((0.0, e, &[s.tracks[0].id.clone(), s.tracks[1].id.clone()])), &[]).unwrap();
+        let files: Vec<_> = plan.tracks.iter().map(|t| t.file.as_str()).collect();
+        assert_eq!(files, ["Bass Consolidated.wav", "bass 2 Consolidated.wav"]);
+    }
+
+    #[test]
     fn quit_lists_what_runs() {
         assert!(busy_words(false, false, false, &[]).is_empty());
         assert_eq!(busy_words(true, false, true, &[]), ["Playback", "An export"]);
@@ -630,6 +745,10 @@ mod tests {
         let hot = read_done(&json!({"files": [], "video": {"name": "Ep 3 - Cut.mp4", "token": "t9", "overs": 12}})).unwrap();
         assert_eq!(done_line(&hot, false), "Ep 3 - Cut.mp4 in Bounced Files. 1 file clips above 0 dB.");
         assert_eq!(done_line(&v, false), "Ep 3 - Cut.mp4 in Bounced Files.");
+        let no_m4a = Done { m4a_error: Some("encoder busy".into()), ..v.clone() };
+        assert_eq!(done_line(&no_m4a, false), "Ep 3 - Cut.mp4 in Bounced Files. The M4A copy couldn't be made: encoder busy.");
+        let gear = Done { gear_left_out: vec!["Bass".into()], ..v.clone() };
+        assert!(done_line(&gear, false).ends_with("not yet in the app): Bass."));
     }
 
     #[test]

@@ -695,8 +695,8 @@ impl Shell {
             if let Some(folder) = crate::export_job::stems_folder(d).filter(|_| job.stems) {
                 let dr = doc.read(cx);
                 let (song, project) = (dr.song.clone(), dr.name().to_string());
-                // Tracks whose plug-ins were printed (the same list render_in_app prints).
-                let printed: std::collections::HashSet<String> = if o.printed { editor_core::chains::print_tracks(&song).into_iter().collect() } else { Default::default() };
+                // Tracks whose plug-ins were printed (the same list render_in_app prints: outboard gear left out).
+                let printed: std::collections::HashSet<String> = if o.printed { editor_core::hardware::split_gear(&song, editor_core::chains::print_tracks(&song)).1.into_iter().collect() } else { Default::default() };
                 let (job, d) = (job.clone(), d.clone());
                 let st = status.downgrade();
                 cx.spawn(async move |_, cx| {
@@ -705,7 +705,7 @@ impl Shell {
                     let sl = live.clone();
                     let user = match live.handle.spawn(async move { editor_core::share::session(&sl.client, &site).await }).await { Ok(Some(s)) => s.who(), _ => "Togeda".to_string() };
                     let text = editor_core::session_info::session_info(&editor_core::session_info::Context {
-                        song: &song, project: &project, version: None, user: &user, now_ms: crate::panels::now_ms(), printed: &printed, quick: &quick,
+                        song: &song, project: &project, version: None, user: &user, now_ms: crate::panels::now_ms(), printed: &printed, quick: &quick, engine_rate: live.rate,
                     }, &job, &d);
                     let l = live.clone();
                     // A note that can't be written doesn't undo the export; the line says so.

@@ -744,7 +744,7 @@ impl Live {
             if let Ok((data, _)) = self.clone().read_state(track.to_string(), key.clone()).await && !data.is_empty() { live.insert(key, data); }
         }
         let states = self.states.lock().unwrap().clone();
-        let (id, msg) = self.chains.lock().unwrap().print(song, &states, &live, track, &self.chain_project.0, &self.chain_project.1)
+        let (id, msg) = self.chains.lock().unwrap().print(song, &states, &live, track, &self.chain_project.0, &self.chain_project.1, self.rate as f64)
             .ok_or_else(|| "That track has no plug-ins.".to_string())?;
         self.client.send(&msg).map_err(|e| format!("The Togeda app isn't connected: {e}"))?;
         Ok(id)
@@ -752,7 +752,7 @@ impl Live {
     /// Loads a print copy of one plug-in with its settings (Render with Plug-in); its id. Wait for it with `print_ready`,
     /// let it go with `unload_print`.
     pub fn load_print_plugin(&self, name: &str, plugin: &str, state: Option<String>, params: std::collections::BTreeMap<String, f64>) -> std::result::Result<String, String> {
-        let (id, msg) = self.chains.lock().unwrap().print_plugin(name, plugin, state, params, &self.chain_project.0, &self.chain_project.1);
+        let (id, msg) = self.chains.lock().unwrap().print_plugin(name, plugin, state, params, &self.chain_project.0, &self.chain_project.1, self.rate as f64);
         self.client.send(&msg).map_err(|e| format!("The Togeda app isn't connected: {e}"))?;
         Ok(id)
     }
@@ -1002,6 +1002,10 @@ impl Live {
     /// hears 0..1. `cancel` set to true stops it ("cancelled").
     pub async fn export(self: Arc<Self>, body: serde_json::Value, progress: impl Fn(f64) + Send + 'static,
         cancel: Arc<std::sync::atomic::AtomicBool>) -> std::result::Result<crate::export::Done, String> {
+        // The rate the snapshot in it was built at (the app would otherwise take its engine's rate now, which an
+        // Engine Rate change since may have moved).
+        let mut body = body;
+        if let Some(m) = body.as_object_mut() { m.entry("engineRate").or_insert(self.rate.into()); }
         self.run_job(body, applink::msg::ClientMsg::ExportRun, progress, cancel).await
     }
     /// Render with Plug-in made by the app (`processRun`): answered like an export, the file in Audio Files.

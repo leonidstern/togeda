@@ -676,16 +676,20 @@ Each pass lands as a take, in time, ready to comp (see
 
 ### Print it
 
-**Real gear, real time.** Commit Track, Render with Plug-in and Export send
-the audio through your gear just as playback does. Gear runs only in real
-time, so a print takes as long as the audio. The Export window says when it
-does.
+**Real gear, real time.** Gear runs only in real time, and the Togeda app
+prints offline, so it doesn't print gear yet:
+
+- Export prints every other plug-in and leaves out the chains with gear; the
+  line after the export names those tracks.
+- Commit Track on a track with gear says so and changes nothing. Bypass the
+  Hardware Insert or Instrument to commit the rest.
+- To keep the gear's sound now, record it as a take, as above.
 
 ### Gear in shared projects
 
 **The gear stays on your Mac.** Hardware remembers the Mac it was set up on.
 On anyone else's computer, its card says where the gear is, and the track
-plays without it, in time. Commit Track on your Mac shares the sound itself.
+plays without it, in time. A take recorded on your Mac shares the sound itself.
 
 - An export or a Commit on another computer stops and says where the gear
   is, so no file goes out without it.
