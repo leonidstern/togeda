@@ -384,8 +384,11 @@ pub fn notes_in(notes: &[Note], ml: Option<(f64, f64)>, a: f64, b: f64) -> Vec<N
     let mut out = vec![];
     if ll <= 0.0 { return out; }
     let inside: Vec<&Note> = notes.iter().filter(|n| n.t >= ls && n.t < ls + ll).collect();
+    if inside.is_empty() { return out; }
     let mut k = ((a - ls) / ll).floor() - 1.0;
-    while ls + k * ll < b {
+    // A project file can hold a tiny loop over a long clip: at most 65,536 passes (a 16th over 1,024 bars is 16,384).
+    let last = k + 65_536.0;
+    while ls + k * ll < b && k < last {
         for n in &inside {
             let (t, d) = (n.t + k * ll, n.d.min(ls + ll - n.t));
             if t < b && t + d > a && t >= 0.0 { out.push(Note { t, d, ..(*n).clone() }); }
