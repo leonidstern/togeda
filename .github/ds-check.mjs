@@ -71,6 +71,30 @@ palette.forEach((v, i) => {
   if (!m || hex(m[1].trim()) !== v) problems.push(`crates/project/src/lib.rs  token drift: PALETTE[${i}] is ${v}, ${m ? m[1].trim() : "missing"} in web/src/theme.css`);
 });
 
+// ---------- one label color on every track color ----------
+// Leo 2026-12-01 ("remove colors that needed diff font color"): every kept track color carries the page's dark text at
+// 4.5:1 or better, so no clip needs a second label color. A retired slot ({as, was} in tokens.json) shows as a kept one;
+// the kept slots are the ones the menus offer and new tracks take (palette.ts KEPT, project::KEPT).
+{
+  const T = JSON.parse(readFileSync(join(ROOT, "design/tokens.json"), "utf8"));
+  const lum = (h) => { const n = parseInt(h.slice(1), 16); return [16, 8, 0].map((s) => (n >> s) & 255).map((v) => ((v /= 255) <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)).reduce((a, v, i) => a + v * [0.2126, 0.7152, 0.0722][i], 0); };
+  const page = lum(T.color.page[0]);
+  const kept = [];
+  T.track.list.forEach((e, i) => {
+    if (!Array.isArray(e)) {
+      if (!Array.isArray(T.track.list[e.as])) problems.push(`design/tokens.json  track ${i} is retired as ${e.as}, which is not a kept color`);
+      return;
+    }
+    kept.push(i);
+    const ratio = (lum(e[0]) + 0.05) / (page + 0.05);
+    if (ratio < 4.5) problems.push(`design/tokens.json  track ${i} ${e[0]} (${e[1]}): page text on it is ${ratio.toFixed(2)}:1, under 4.5:1; every track color takes the same dark label`);
+  });
+  const list = (file, re) => ((readFileSync(join(ROOT, file), "utf8").match(re) || [, ""])[1]).split(",").map((s) => s.trim()).filter(Boolean).map(Number);
+  for (const [file, re] of [["web/src/palette.ts", /export const KEPT = \[([^\]]*)\]/], ["crates/project/src/lib.rs", /pub const KEPT: \[i64; \d+\] = \[([^\]]*)\]/]]) {
+    if (list(file, re).join() !== kept.join()) problems.push(`${file}  KEPT is [${list(file, re)}], design/tokens.json keeps [${kept}]`);
+  }
+}
+
 // ---------- the web app (web/src) ----------
 const WEB = join(ROOT, "web/src");
 const webSkip = (p) => /\/(media|sync|check)\//.test(p) || /\/(theme\.css|palette\.ts)$/.test(p) || /\/(trace)\//.test(p);

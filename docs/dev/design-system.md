@@ -38,7 +38,9 @@ when either block was edited by hand, and still compares every color, size, corn
    Blue (`accent`) means on or selected, nothing else. `level` (green) for meters, `warning` (amber) for problems and
    the squash meter, `danger` (red) for problems and End/Leave/Stop Hosting on Session. A track's color on its own
    things; people take the track colors by their color index (no palette of their own). Leo's track palette stays:
-   Apple's system colors were rejected.
+   Apple's system colors were rejected. Every track color carries the same dark label (the page color) at 4.5:1 or
+   better: indigo velvet and amethyst, which needed white text, are retired slots that show as medium slate blue
+   (Leo 2026-12-01). A new track color must pass that too.
 4. **Square and compact, like Ableton Live.** Corners 1 px for small parts (20 px tall and under) and 2 px for
    controls, menus, sheets, cards and clips; round only avatars, dots and radios (`theme::round(d)` in GPUI). Control
    heights from the tokens: 18, 22, 28, 32; segments 24; bars 40; toolbar 52; ruler and the bars level with it 56;
@@ -73,7 +75,8 @@ when either block was edited by hand, and still compares every color, size, corn
   `border-radius: 4px`); a hex color in a class (`bg-[#123456]`) or in a string in .ts/.tsx; `<select>` or
   `<progress>`.
 - Tokens: a token block in theme.css or theme.rs that differs from design/tokens.json, and any GPUI color, size,
-  corner, height, person or track color that differs from theme.css.
+  corner, height, person or track color that differs from theme.css; a track color the page's dark text reads on at
+  under 4.5:1; a `KEPT` list in palette.ts or the project crate that differs from tokens.json's kept slots.
 
 A line that has to break a rule says why on the same line with `ds-ok: <reason>` (a window's first size, a Google
 logo's own colors), or on the line before with `ds-ok-next: <reason>` where a comment can't go. Keep these rare: a

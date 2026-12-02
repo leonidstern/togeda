@@ -1786,7 +1786,7 @@ function scenePeople(clips = model.clips(), rowOf = new Map(rows.map((r, i) => [
   // collaborator's playhead; gone after 2 quiet minutes (songMerge.ts).
   for (const a of agentsNow()) if (a.place) playheads.push({ tick: a.place.tick, color: personColor(a.name), initial: (a.name[0] ?? "A").toUpperCase() });
   for (const [, p] of others()) {
-    const color = PEOPLE[p.colorIdx % 12];
+    const color = PEOPLE[p.colorIdx % PEOPLE.length];
     if (p.drag) {
       const c = clips.find((x) => x.id === p.drag!.target);
       const row = c?.lane ? rowOf.get(`${p.drag.value.t}/${c.lane}`) : rowOf.get(p.drag.value.t);
@@ -1858,10 +1858,10 @@ function sceneNow(): Scene {
   const out: DrawClip[] = [];
   const preview = drag?.kind === "clips" ? drag.preview : null;
   // Mine show as Live's light blue (DrawClip.sel), not a border; others' selections keep a ring in their color.
-  const ring = (key: string) => (mine.has(key) ? null : theirs.has(key) ? PEOPLE[theirs.get(key)!.colorIdx % 12] : null);
+  const ring = (key: string) => (mine.has(key) ? null : theirs.has(key) ? PEOPLE[theirs.get(key)!.colorIdx % PEOPLE.length] : null);
   const tag = (key: string) => {
     const p = theirs.get(key);
-    return p && !mine.has(key) ? { text: p.user, color: PEOPLE[p.colorIdx % 12] } : null;
+    return p && !mine.has(key) ? { text: p.user, color: PEOPLE[p.colorIdx % PEOPLE.length] } : null;
   };
   /** A MIDI clip's notes as they sit on the timeline (its loop repeated), and where its loop starts over, for drawing. */
   const midiDraw = (c: Clip, span: Span): Pick<DrawClip, "notes" | "repeats"> => {
@@ -2071,10 +2071,10 @@ function fxTrouble(t: Track): boolean {
 
 function personColor(name: string): string {
   if (name === sync.user) return myColor();
-  for (const [, p] of others()) if (p.user === name) return PEOPLE[p.colorIdx % 12];
+  for (const [, p] of others()) if (p.user === name) return PEOPLE[p.colorIdx % PEOPLE.length];
   let h = 0;
   for (const ch of name) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
-  return PEOPLE[h % 12];
+  return PEOPLE[h % PEOPLE.length];
 }
 
 const missing = (blob: string | null) => !!blob && !media.get(blob) && !media.wave(blob);

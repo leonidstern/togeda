@@ -842,11 +842,15 @@ impl Timeline {
         data.tags = crate::offers::tags(&song);
         self.data = Arc::new(data);
         self.refresh_pins(cx);
-        *self.shared.status.lock().unwrap() = match saved_here {
-            Some(Err(e)) => format!("{what}: {}", edit::save_problem(&e)),
-            Some(Ok(false)) => format!("{what}: waiting for an agent to finish writing the file"),
-            _ => what,
-        };
+        // Only a save problem, Undo or Redo is a message: an edit's own name stays in Edit › Undo and History, never a toast on each
+        // change (Leo 2026-12-02, "no need to show it each change").
+        match saved_here {
+            Some(Err(e)) => *self.shared.status.lock().unwrap() = format!("{what}: {}", edit::save_problem(&e)),
+            Some(Ok(false)) => *self.shared.status.lock().unwrap() = format!("{what}: waiting for an agent to finish writing the file"),
+            // Undo and Redo still say what they took back, as the old app's toast did ("Undo Duplicate", "Kept a newer change by Ben").
+            _ if what.starts_with("Undo") || what.starts_with("Redo") => *self.shared.status.lock().unwrap() = what,
+            _ => {}
+        }
         self.run_behind(cx);
         self.sync_menus(cx);
         cx.notify();

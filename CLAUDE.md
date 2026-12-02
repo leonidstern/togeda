@@ -215,8 +215,13 @@ follow, add one line here in the same PR.
 - Icons are 1 px line drawings (`svg.icon.stroke`).
 - **Colors**: dark theme, Apple-style greys and accent (#0a84ff = selected/on;
   blue means on or selected, nothing else). Track colors are Leo's palette
-  (#f18701 #7678ed #f7b801 #3d348b #f35b04 + 7 matching, in theme.css).
+  (#f18701 #7678ed #f7b801 #f35b04 + 6 matching, in design/tokens.json).
   Leo rejected Apple system colors for tracks: don't propose them again.
+  One label color (Leo 2026-12-01, "remove colors that needed diff font
+  color"): every track color takes the page's dark text; indigo velvet
+  (#3d348b) and amethyst (#9d4edd) are retired slots 3 and 9 that show as
+  medium slate blue, offered by no menu (palette.ts / project `KEPT`), and
+  ds-check fails a track color under 4.5:1 with dark text.
   All colors are tokens in theme.css (palette.ts reads the same CSS vars).
   Buttons on track headers and strips are the button fill (`fill-3`, was `ctl`),
   never `fill-2`: a selected header is `fill-2` and hid the S box (Leo 2026-10-29).
