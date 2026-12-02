@@ -282,6 +282,7 @@ impl DevicePanel {
         let live = self.live.as_ref()?;
         let Some(live) = live(cx) else { let (l, b) = chains::badge(false, false, None); return Some((l, b, false)) };
         let c = live.chains.lock().unwrap();
+        if c.safe { return Some((chains::SAFE_BADGE.into(), true, false)); }
         let unlinked = c.unlinked.contains(track);
         let st = c.slot(track, key);
         let (l, b) = chains::badge(true, unlinked, st);

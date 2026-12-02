@@ -64,6 +64,7 @@ pub mod agent_places;
 pub mod agent_ask;
 pub mod prefs;
 pub mod presets;
+pub mod safe;
 pub mod ranges;
 pub mod recordings;
 pub mod ruler;

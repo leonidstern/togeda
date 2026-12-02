@@ -131,6 +131,8 @@ pub struct Overlay {
     pub loud: Option<[f64; 4]>,
     /// The picture's cut marks, in beats (yellow lines in the ruler).
     pub cuts: Vec<f64>,
+    /// Dropouts heard while playing, in beats (yellow marks in the play strip; the Audio panel lists them).
+    pub drops: Vec<f64>,
     /// Selected time: start and end in beats, the rows it covers.
     pub range: Option<(f64, f64, Vec<usize>)>,
     /// The insert line: beat and row.

@@ -37,7 +37,7 @@ impl Timeline {
             off: t.off,
             protect: t.protect.as_ref().and_then(|p| p["name"].as_str()).map(str::to_string),
             armed: self.mix.read(cx).armed.as_deref() == Some(id),
-            can_arm: project::edit::holds_clips(Some(t)) && !t.midi,
+            can_arm: header::can_arm(t),
             label: (doc.read(cx).song.tracks.iter().position(|x| x.id == id).unwrap_or(0) + 1).to_string(),
             mute: t.mute,
             solo: self.mix.read(cx).solo.contains(id),

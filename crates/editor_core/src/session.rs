@@ -259,6 +259,9 @@ pub struct Live {
     /// The project file's plug-in settings kept by hash (`plugins/<sha256>`).
     pub states: Mutex<Arc<BTreeMap<String, Vec<u8>>>>,
     chain_project: (String, String),
+    /// Safe mode's question: set when the project opened with its plug-ins off after two crashes in a row; Keep Off
+    /// or Load Plug-ins takes it away (ui/SafeBar.tsx).
+    pub safe_ask: Mutex<Option<crate::safe::LoadCrash>>,
     /// The last snapshot's input without links: a chain the app starts (or loses) sends it again with new links.
     last: Arc<Mutex<Option<snapshot::SnapshotInput>>>,
     /// Files' onsets, levels and length (frames) found in the app (`analysis`), by hash.
@@ -270,6 +273,11 @@ pub struct Live {
     /// What the MIDI controllers played lately and the take being recorded (midi.rs).
     pub midi: Arc<Mutex<crate::midi::MidiIn>>,
 }
+
+/// Whether silent plug-ins sleep (the Audio panel; on unless turned off, `daw-plugin-sleep` in the web).
+pub fn sleep_silent() -> bool { crate::prefs::get_bool("sleepSilent").unwrap_or(true) }
+/// Silent plug-ins sleep, or always run (some make sound from silence, like noise or tape hiss).
+pub fn set_sleep_silent(on: bool) { crate::prefs::set("sleepSilent", serde_json::Value::Bool(on)); }
 
 /// The song's tempo map at `rate` frames a second (steady at its tempo when it has none).
 fn map_at(song: &Song, rate: u32) -> project::tempo::TempoMap {
@@ -344,6 +352,13 @@ pub async fn connect(op: &Opened, data_dir: &Path, buffer: u32) -> Result<Live> 
 
     let states = Arc::new(project::read_parts(&op.path).map(|p| p.plugins).unwrap_or_default());
     let chains = Arc::new(Mutex::new(Chains::default()));
+    // Safe mode (safe.rs): the app ended twice in a row while this project's plug-ins loaded.
+    let safe_ask = crate::safe::on_open(&op.id);
+    chains.lock().unwrap().safe = safe_ask.is_some();
+    if safe_ask.is_none() && op.song.tracks.iter().chain(op.song.returns.iter()).chain(op.song.main.iter()).any(|t| !t.fx.is_empty()) {
+        crate::safe::mark_loading(&op.id, None, None);
+    }
+    let _ = client.send(&applink::msg::ClientMsg::Sleep { on: sleep_silent() });
     for m in chains.lock().unwrap().plan(&op.song, &states, &op.id, &op.song.name, rate as f64) { client.send(&m)?; }
     let input = snapshot_input(&op.song, &op.tl, rate, &frames, |_| {});
     let built = snapshot::build(&input);
@@ -366,6 +381,7 @@ pub async fn connect(op: &Opened, data_dir: &Path, buffer: u32) -> Result<Live> 
     let (mi2, rate2) = (midi.clone(), rate as f64);
     let (m2, e2, p2, a2, pl2) = (meters.clone(), errors.clone(), interface_pairs.clone(), audio.clone(), plugins.clone());
     let (c2, l2, cl2) = (chains.clone(), last.clone(), client.clone());
+    let pid = op.id.clone();
     let plug_params = Arc::new(Mutex::new(crate::plugparams::PlugParams::default()));
     let pp2 = plug_params.clone();
     let windows = Arc::new(Mutex::new(crate::window_settings::Windows::default()));
@@ -401,7 +417,12 @@ pub async fn connect(op: &Opened, data_dir: &Path, buffer: u32) -> Result<Live> 
                 }
                 ServerMsg::Chain { track, slots, .. } => {
                     let mut c = c2.lock().unwrap();
-                    if c.on_status(&track, slots) {
+                    let changed = c.on_status(&track, slots);
+                    if !c.safe {
+                        if c.all_loaded() { crate::safe::loaded(&pid); }
+                        else if let Some((t, p)) = c.loading() { crate::safe::mark_loading(&pid, Some(t), Some(p)); }
+                    }
+                    if changed {
                         if let Some(input) = l2.lock().unwrap().clone() {
                             if let Err(e) = send_linked(&cl2, &c, input) { e2.lock().unwrap().push(format!("snapshot: {e}")); }
                         }
@@ -459,6 +480,7 @@ pub async fn connect(op: &Opened, data_dir: &Path, buffer: u32) -> Result<Live> 
         windows,
         states: Mutex::new(states),
         chain_project: (op.id.clone(), op.song.name.clone()),
+        safe_ask: Mutex::new(safe_ask),
         last,
         found: Mutex::new(HashMap::new()),
         levels: Mutex::new(HashMap::new()),
@@ -637,8 +659,26 @@ impl Live {
         if l.has() { self.send_loop(l)?; } // its frames follow a tempo change
         Ok(n)
     }
+    /// Whether plug-ins are in safe mode (off for this project).
+    pub fn safe(&self) -> bool { self.chains.lock().unwrap().safe }
+    /// Safe mode on (plug-ins off for this project) or off (they load again and the crash count starts over). The
+    /// chains and the snapshot go to the app again.
+    pub fn set_safe(&self, on: bool, song: &Song, tl: &Project) -> Result<()> {
+        *self.safe_ask.lock().unwrap() = None;
+        {
+            let mut c = self.chains.lock().unwrap();
+            if c.safe == on { return Ok(()); }
+            c.safe = on;
+        }
+        if on { crate::safe::loaded(&self.project); } else { crate::safe::reset(&self.project); }
+        self.resend(song, tl)?;
+        Ok(())
+    }
+    /// The bar's Keep Off: plug-ins stay off, the question goes away.
+    pub fn keep_safe(&self) { *self.safe_ask.lock().unwrap() = None; }
     /// Mono (bridge `nativeMono`): the engine folds Main to mono; only this person hears it.
     /// Input Monitoring (main.tsx `syncMonitor`): the armed track's interface pair into Main at its fader (track -1: off).
+    pub fn set_sleep(&self, on: bool) { set_sleep_silent(on); let _ = self.client.send(&applink::msg::ClientMsg::Sleep { on }); }
     pub fn set_monitor(&self, track: i64, pair: i64) -> Result<()> { self.client.send(&applink::msg::ClientMsg::NativeMonitor { track, pair })?; Ok(()) }
     pub fn set_mono(&self, on: bool) -> Result<()> { self.client.send(&applink::msg::ClientMsg::NativeMono { on })?; Ok(()) }
     /// Bypass All Plug-ins (main.tsx `linkFor`): the snapshot goes out again with no plug-in links, or with them.
