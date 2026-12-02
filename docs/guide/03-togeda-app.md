@@ -576,6 +576,8 @@ Bitwig's. A row of icons on top switches between **Projects**, **Sections**,
 **My Library** and **Plug-ins**, and the five Collections sit at its end as
 colored squares. The search goes under them, and each plug-in is one line.
 
+![The browser's plug-ins with Audio Effects picked in Kind](images/browser-plugins.png)
+
 - **Filters:** under the search, **Kind** (Instruments or Audio Effects),
   **Vendor**, **Category** (EQ, Reverb, Synth and so on, from VST3 and CLAP
   plug-ins) and **Format** narrow the list. Click one to pick; each choice
@@ -592,6 +594,8 @@ colored squares. The search goes under them, and each plug-in is one line.
   on the card's sound line and kept it.
 - A plug-in's built-in presets aren't files, so they show on its card's sound
   line once it plays. See [Sound line](08-mixing.md#presets).
+
+![Diva's presets in the browser's list](images/browser-sounds.png)
 
 ### Collections
 
