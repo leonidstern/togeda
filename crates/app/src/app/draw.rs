@@ -138,6 +138,24 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
             // A lighter grey canvas, as Logic's (Leo 2026-12-02, C6 on the lab: "try this").
             window.paint_quad(fill(rect(ax, y, aw, th(i)), hex(theme::FILL_2_TWICE_SOLID)));
         }
+        // Zebra, as Bitwig's (Leo 2026-12-02, C6 "but maybe make zebra lines"): every other bar a step lighter, on the
+        // tracks, following the grid's bar step when zoomed far out.
+        {
+            let bar_px = ppb * BEATS_PER_BAR as f32;
+            let every = if bar_px >= 8.0 { 1.0 } else { (8.0 / bar_px).ceil() as f64 };
+            let step = BEATS_PER_BAR * every;
+            let mut k = (left / step).floor() as i64;
+            while (k as f64) * step <= right {
+                if k.rem_euclid(2) == 1 {
+                    let (x0, x1) = (x_of(k as f64 * step), x_of((k + 1) as f64 * step));
+                    for i in first..last {
+                        if rows.hidden(i) { continue; }
+                        window.paint_quad(fill(rect(x0, top(i), x1 - x0, th(i)), theme::ca(theme::WHITE, 0.03)));
+                    }
+                }
+                k += 1;
+            }
+        }
         // Selected time: Live's light blue on its tracks, under the grid and the clips (clips turn blue there too).
         if let Some((s0, e0, picked)) = &ov.range {
             let (x0, x1) = (x_of(*s0).max(ax - 1.0), x_of(*e0).min(ax + aw + 1.0));
