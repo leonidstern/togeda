@@ -293,6 +293,8 @@ fn read_clip(id: &str, c: &V, ctx: &Ctx) -> Option<Clip> {
         nl = is_true(mget(c, "nl"));
         alias = text(mget(c, "alias"));
         cc = (!lanes.is_empty()).then_some(lanes);
+    } else {
+        ml = read_ml(c); // a looping audio clip: [start, length] in source frames
     }
     let offers_list = mget(c, "offers").map(|_| or(&PEER.sound_offers, mget(c, "offers")).unwrap_or(Value::Array(vec![])));
     let (mut offers, mut offer_on) = (None, None);

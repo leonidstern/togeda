@@ -288,9 +288,15 @@ showing. Click the name in its header to rename the clip. Below it:
   bar.beat.sixteenth, or drag up and down. **Set** puts Start or End at the
   playhead. To move the clip, drag it.
 - **Gain**, **Fade In** and **Fade Out**, and the fade shape.
+- **Loop** makes an audio clip repeat, as Live's Loop switch: turn it on and
+  drag the clip's right edge past the end of its audio, and the clip as it
+  was plays again and again. A dotted line with notches marks each pass.
+  Turn it off and the clip plays straight through again, cut at the audio's
+  end.
 - Select several audio clips and Clip View edits all of them, as Live's
   Clip View does: a typed Gain, the −6 to +6 steps (each clip from its own
-  gain), fades and their shape, Warp, its mode, Transpose and Formants.
+  gain), fades and their shape, Loop, Warp, its mode, Transpose and
+  Formants.
 - The [warp settings](07-warping.md) and **Clip FX**. See [Render a plug-in
   onto a clip](08-mixing.md#render-a-plug-in-onto-a-clip).
 

@@ -715,6 +715,11 @@ fn paint(f: &Frame, b: Bounds<Pixels>, window: &mut Window, cx: &mut gpui::App) 
                 // The audio from the unsnapped anchor (the same frames whatever the scroll); the snap only places it.
                 let xs = (anchor + (cg.first + i as i64) as f64 * COL_STEP as f64) as f32;
                 let (a, z) = (g.frame_at(&map, xs), g.frame_at(&map, xs + COL_STEP));
+                // A looping clip past its loop's end plays the loop again (pick 28): draw what it plays.
+                let (a, z) = match f.clip.ml.filter(|l| !f.clip.midi && l.1 > 0.0 && a >= l.0 + l.1 && a < f.clip.span.o + f.clip.span.n) {
+                    Some((ls, ll)) => { let w = ls + (a - ls).rem_euclid(ll); (w, w + (z - a)) }
+                    None => (a, z),
+                };
                 let gain = 10f64.powf(ge::line_db(f.gain_db, &f.gp, (a + z) * 0.5) / 20.0) as f32;
                 let (lo, hi) = (a.min(z).max(0.0), a.max(z).max(0.0));
                 let (mn, mx) = pk.columns_at(lo * k, ((hi - lo) * k).max(1.0), 1)[0];

@@ -181,7 +181,9 @@ follow, add one line here in the same PR.
   that track's chain and below the tracks makes a new track; Session View columns take plug-in and card drops; Tab
   while a clip drag runs carries it to the other view (`Doc::carry`, `Editor::arrangement_to_slot`); Clip View zooms
   out to the whole file with draggable S/E flags (trims), edits every selected audio clip (gain steps relative), and
-  warp markers take Live's moves (press a hit, Shift slides, Cmd free, Cmd+I).
+  warp markers take Live's moves (press a hit, Shift slides, Cmd free, Cmd+I). Audio clips loop (pick 28): clip key `ml`
+  [start, length] in source frames (a MIDI clip's is in ticks), Clip View's Loop; the engine gets one clip per pass
+  (`snapshot::audio_loops`), trims may pass the file's end; a warped loop with markers inside is approximate at its end.
 - Tab switches Arrangement and Session View in every key set (Leo
   2026-11-28, "tab switch to session view"); Pro Tools' Tab to Transients is
   on Option+→ (Option+Tab still goes back). A control someone tabbed to keeps

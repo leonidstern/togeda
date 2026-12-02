@@ -46,3 +46,40 @@ fn an_arrangement_clip_goes_into_a_slot_and_back() {
     let back = e.to_arrangement(&[(again, None)], 0.0);
     assert_eq!(back.len(), 1, "and back onto the timeline");
 }
+
+#[test]
+fn a_looping_audio_clip_plays_its_loop_again_past_the_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut doc = open(dir.path());
+    let c = doc.song().clips.iter().find(|c| c.name == "Bass 1").unwrap().clone();
+    let file = doc.song().files.iter().find(|f| Some(&f.hash) == c.blob.as_ref()).map_or(f64::INFINITY, |f| f.frames);
+    // Unlooped, the end stops at the file's end.
+    let far = c.end_tick / project::PPQ + 64.0;
+    doc.trim(&c.id, false, far);
+    let n0 = doc.song().clips.iter().find(|x| x.id == c.id).unwrap().span.n;
+    assert!(c.span.o + n0 <= file + 0.5, "no further than the sound");
+    // Looped, the same drag repeats it.
+    let (o, n) = { let x = doc.song().clips.iter().find(|x| x.id == c.id).unwrap().clone(); (x.span.o, x.span.n) };
+    doc.ed.tx("Loop Clip", |e| e.set_audio_loop(&c.id, Some((o, n)), true));
+    let looped = doc.song().clips.iter().find(|x| x.id == c.id).unwrap().clone();
+    assert_eq!(looped.ml, Some((o.round(), n.round())), "the loop is read back");
+    doc.trim(&c.id, false, looped.end_tick / project::PPQ + (looped.end_tick - looped.span.s) / project::PPQ * 1.5);
+    let long = doc.song().clips.iter().find(|x| x.id == c.id).unwrap().clone();
+    assert!(long.span.n > n * 2.0, "two and a half passes long");
+    // The engine gets one clip a pass: the first keeps the id, the rest start a loop later each.
+    let song = doc.song();
+    let tl = doc.timeline();
+    let frames: std::collections::HashMap<String, f64> = song.clips.iter().filter_map(|c| c.blob.clone()).map(|h| (h, 48_000.0 * 600.0)).collect();
+    let input = editor_core::session::snapshot_input(&song, &tl, song.rate as u32, &frames, |_| {});
+    let expanded = snapshot::audio_loops(&input).expect("a looping clip");
+    let passes: Vec<_> = expanded.clips.iter().filter(|x| x.id == c.id || x.id.starts_with(&format!("{}~", c.id))).collect();
+    assert_eq!(passes.len(), 3, "2.5 passes play as 3 clips");
+    assert!(passes.iter().all(|p| p.span.o == o.round()), "each from the loop's start");
+    assert_eq!(passes.iter().map(|p| p.span.n).sum::<f64>(), long.span.n, "together as long as the clip");
+    assert!(passes[1].frame.unwrap() > passes[0].frame.unwrap_or(0.0), "the second after the first");
+    let built = snapshot::build(&input);
+    assert!(built.bytes.len() > 0, "and the snapshot builds");
+    let tl = doc.timeline();
+    let drawn = tl.tracks.iter().flat_map(|t| t.clips.iter()).find(|x| x.id == c.id).unwrap();
+    assert_eq!(drawn.repeats.len(), 2, "two seams drawn");
+}

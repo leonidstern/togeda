@@ -258,6 +258,23 @@ impl ClipPanel {
         if c.lock { return; } // Lock Clip: no trimming
         if let Some(span) = cp::trim_to(&song, c, ticks, cp::frames_of(&song, c)) { let id = c.id.clone(); self.write("Trim Clip End", cx, move |e| e.set_span(&id, span, true)); }
     }
+    /// Loop (Live's Loop on an audio clip, pick 28): on, the clip as it is now repeats when its end is dragged further;
+    /// off, it plays straight through again, cut at the file's end. Every clip of the group, one Undo step.
+    fn toggle_loop(&mut self, c: &Clip, cx: &mut Context<Self>) {
+        let on = c.ml.is_none();
+        let song = self.doc.read(cx).song.clone();
+        let all: Vec<(String, Option<(f64, f64)>, Option<project::types::Span>)> = self.group(cx).iter().filter(|c| c.blob.is_some() && !c.lock).map(|c| {
+            if on { return (c.id.clone(), c.ml.or(Some((c.span.o, c.span.n))), None); }
+            let cut = cp::frames_of(&song, c).filter(|f| c.span.o + c.span.n > *f + 0.5)
+                .map(|f| project::types::Span { n: (f - c.span.o).max(1.0).round(), ..c.span.clone() });
+            (c.id.clone(), None, cut)
+        }).collect();
+        if all.is_empty() { return; }
+        self.write(if on { "Loop Clip" } else { "Unloop Clip" }, cx, move |e| for (id, lp, cut) in all {
+            e.set_audio_loop(&id, lp, false);
+            if let Some(sp) = cut { e.set_span(&id, sp, false); }
+        });
+    }
     fn seg_bpm(&mut self, c: &Clip, b: f64, cx: &mut Context<Self>) {
         let w = c.warp.clone().unwrap_or_else(warp_off);
         let id = c.id.clone();
@@ -430,7 +447,12 @@ impl Render for ClipPanel {
             .child(row().child(label("Length")).child(boxed(self.field(F::Length), FIELD_W)).child(unit("bars")))
             .child(row().child(label("Gain")).child(boxed(self.field(F::Gain), NUM_W)).child(unit("dB")).child(steps))
             .child(row().child(label("Fade In")).child(boxed(self.field(F::FadeIn), NUM_W)).child(unit("ms")))
-            .child(row().child(label("Fade Out")).child(boxed(self.field(F::FadeOut), NUM_W)).child(unit("ms")).child(div().ml_auto().child(shape_sel)));
+            .child(row().child(label("Fade Out")).child(boxed(self.field(F::FadeOut), NUM_W)).child(unit("ms")).child(div().ml_auto().child(shape_sel)))
+            .child(row().child(label("Loop"))
+                .child(Push::new("clip-loop", if c.ml.is_some() { "On" } else { "Off" }).small().tone(if c.ml.is_some() { Tone::Lit } else { Tone::Plain })
+                    .disabled(!has_audio || c.lock).info("Loop: drag the clip's end and its audio plays again and again")
+                    .on_click(on(&me, Box::new(move |p, c, cx| p.toggle_loop(c, cx)))))
+                .when(c.ml.is_some(), |d| d.child(unit("Drag its end to repeat it"))));
         // An unwarped long file: Warp finds its beats (the web says so only then).
         let long = c.wb.is_none() && song.files.iter().find(|f| Some(&f.hash) == c.blob.as_ref()).is_some_and(|f| f.frames / song.rate.max(1.0) > editor_core::warp_plan::LOOP_SECONDS);
         let warp = div()
