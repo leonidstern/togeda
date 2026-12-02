@@ -149,7 +149,14 @@ pub fn build(inp: &SnapshotInput) -> Built {
                 sw.note(ti, f0, f1 - f0, 440.0 * 2f64.powf((n.p - 69.0) / 12.0) / rate, 0.3 * (v / 127.0), n.p as i64, v as i64, inst);
             }
         }
-        if inst { for x in &c.cc { sw.ctrl(ti, ticks_to_frames(c.span.s + x.t - o), x.st, x.d1, x.d2); } }
+        if inst {
+            let own;
+            let evs: &[crate::input::CcIn] = match &c.cc_lanes {
+                Some(l) => { own = crate::cc::cc_events(l, c.ml, a, b, 0.002 * rate / fpt); &own }
+                None => &c.cc,
+            };
+            for x in evs { sw.ctrl(ti, ticks_to_frames(c.span.s + x.t - o), x.st, x.d1, x.d2); }
+        }
     };
     // What plays: every clip not on a take lane over its whole length, then each track's comp (engine.ts: the
     // track's takes play through `Model.compPieces`), each as (track, clip, from tick, to tick).
@@ -297,7 +304,7 @@ pub fn build(inp: &SnapshotInput) -> Built {
                 let at = ClipIn {
                     id: String::new(), span: Span { t: p.track.clone(), s, o: p.src_tick * fpt, n: (e - s) * fpt },
                     lane: None, mute: false, midi: true, warp: None, wb: None, wm: vec![], frame: None, blob: None, ch: None, gain_db: 0.0,
-                    fades: None, ct: 0.0, gp: vec![], xf: None, xs: None, length_ticks: None, notes: p.notes.clone(), cc: vec![],
+                    fades: None, ct: 0.0, gp: vec![], xf: None, xs: None, length_ticks: None, notes: p.notes.clone(), cc: vec![], cc_lanes: None, ml: None,
                 };
                 midi_notes(&mut sw, ti as i32, &at, s, e);
             }
