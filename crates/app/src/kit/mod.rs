@@ -25,6 +25,13 @@ pub use theme::{c, ca, Col, Tok};
 use gpui::{ClickEvent, App, Window};
 use std::rc::Rc;
 
+/// Gives a control its info-bar words while the pointer is over it: its own `info` words, else its label (the web's
+/// `data-info`, else the control's accessible name). Every kit control does this, so no panel needs to wire it.
+pub(crate) fn said(d: gpui::Stateful<gpui::Div>, info: Option<gpui::SharedString>, label: &gpui::SharedString) -> gpui::Stateful<gpui::Div> {
+    let w = info.unwrap_or_else(|| label.clone());
+    if w.is_empty() { d } else { crate::info::tip(d, w.to_string()) }
+}
+
 /// A click handler a control keeps.
 pub type OnClick = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 

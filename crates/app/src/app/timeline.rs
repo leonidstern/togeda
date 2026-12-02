@@ -830,20 +830,18 @@ impl Timeline {
     /// A round of `run_behind` came back: the status line, and a save from the doc itself when the job couldn't
     /// (an agent wrote the file meanwhile, or the write failed).
     fn after_behind(&mut self, what: String, sent: Option<anyhow::Result<usize>>, saved: Option<(edit::SaveJob, anyhow::Result<bool>)>, cx: &mut Context<Self>) {
-        let mut line = what;
+        // Only a problem is said (the old app said nothing after an edit): "Pan: saved, snapshot … bytes sent" read
+        // like internals and covered the edit's own words.
+        let mut problems = vec![];
         if let (Some((job, r)), Some(doc)) = (saved, self.doc.clone()) {
             let r = doc.update(cx, |d, _| match r {
                 Ok(true) => { d.edit.saved_behind(&job); Ok(()) }
                 _ => d.edit.save(),
             });
-            line += &match r { Ok(()) => ": saved".to_string(), Err(e) => format!(": not saved: {e}") };
+            if let Err(e) = r { problems.push(format!("{what}: not saved: {e}")); }
         }
-        match sent {
-            Some(Ok(n)) => line += &format!(", snapshot {n} bytes sent"),
-            Some(Err(e)) => line += &format!(", snapshot not sent: {e}"),
-            None => {}
-        }
-        *self.shared.status.lock().unwrap() = line;
+        if let Some(Err(e)) = sent { problems.push(format!("Playback didn't get the change: {e}")); }
+        if !problems.is_empty() { *self.shared.status.lock().unwrap() = problems.join(" · "); }
         cx.notify();
     }
     /// Solo or launches changed: send the snapshot with this person's mix (nothing is saved: none of it is shared).
@@ -1880,6 +1878,7 @@ impl Render for Timeline {
                         let (ox, oy, _, _) = this.area.get();
                         let (lx, ly, lm) = (f32::from(ev.position.x) - ox, f32::from(ev.position.y) - oy, Self::lane_mods(&ev.modifiers));
                         if this.lane_call(cx, |l, e, _, _| l.moved(e, lx, ly, lm)) == Some(true) {
+                            if let Some(Some(w)) = this.lane_call(cx, |l, e, _, _| l.drag_words(e)) { crate::info::drag(cx, &w); }
                             cx.notify();
                         }
                         if this.knob.is_some() && ev.pressed_button == Some(MouseButton::Left) {

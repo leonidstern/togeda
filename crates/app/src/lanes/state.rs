@@ -343,6 +343,22 @@ impl Lanes {
         }
     }
 
+    /// The readout while a point or a stretch of line is dragged (web autoEdit.move's text): the value and where.
+    pub fn drag_words(&self, env: &Env) -> Option<String> {
+        let d = self.drag.as_ref().filter(|d| d.moved)?;
+        let e = Self::plan_of(d, env.song);
+        let p = e.put.first()?;
+        let v = super::values::fmt(&d.target, p.v);
+        match d.kind {
+            Kind::Points { .. } => {
+                let at = env.song.tempo.as_ref().map(|m| crate::timefmt::pos(m, p.tick)).unwrap_or_default();
+                Some(format!("{} {v} at {at} · Shift: fine · Cmd: off the grid", name(&d.target)))
+            }
+            Kind::Line { .. } => Some(format!("{} line: {v} · Shift: fine", name(&d.target))),
+            _ => None,
+        }
+    }
+
     /// The edit a held drag would write at the pointer's place now: what `up` writes and what the frame shows.
     fn plan_of(d: &Drag, song: &Song) -> LaneEdit {
         let pts = ops::points(song, &d.node, &d.target);

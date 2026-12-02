@@ -101,7 +101,7 @@ impl Timeline {
     /// `id`.
     fn insert_in(&self, x: f32, y: f32, key: &str, id: &str, top: f32) -> Option<(String, Vec<inserts::Line>, usize, bool)> {
         let p = self.data.painted.lock().unwrap().get(key).cloned()?;
-        let (i, square) = inserts::hit(x, y - top, p.y0, p.lines.len(), p.indent)?;
+        let (i, square) = inserts::hit(x, y - top, p.y0, &p.lines, p.indent)?;
         Some((id.to_string(), p.lines, i, square))
     }
     fn insert_at(&self, x: f32, y: f32, row: usize, _cx: &App) -> Option<(String, Vec<inserts::Line>, usize, bool)> {
@@ -214,9 +214,9 @@ impl Timeline {
             (t.clone(), t.id.clone(), self.row_top(row))
         };
         if t.vca { return None; }
-        let n = self.data.painted.lock().unwrap().get(&key).map_or(0, |p| inserts::inserts_in(&p.lines).len());
+        let ins: Vec<inserts::Line> = self.data.painted.lock().unwrap().get(&key).map_or(vec![], |p| inserts::inserts_in(&p.lines).to_vec());
         let y0 = self.lines_y0(&key);
-        Some(InsOver { track: t.id.clone(), key, place: inserts::place_at(y - top, y0, n) })
+        Some(InsOver { track: t.id.clone(), key, place: inserts::place_at(y - top, y0, &ins) })
     }
 
     /// A pressed insert moved: past 3 px it is a drag, and the place under the pointer shows.

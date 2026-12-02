@@ -185,7 +185,7 @@ pub fn layout(i: &Input) -> Layout {
 // ---------- inside a strip ----------
 
 /// A strip's parts, laid out from its rectangle (Live-style tall strip, or the compact boxes).
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Part {
     Input, Output,
     /// Send knob and its pre-fader letter, by return index.

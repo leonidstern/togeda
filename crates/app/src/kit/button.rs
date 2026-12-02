@@ -19,13 +19,16 @@ pub struct Push {
     full: bool,
     text: bool,
     quiet: bool,
+    info: Option<SharedString>,
     on_click: Option<OnClick>,
 }
 
 impl Push {
     pub fn new(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Self {
-        Push { id: id.into(), label: label.into(), tone: Tone::Plain, small: false, disabled: false, full: false, text: false, quiet: false, on_click: None }
+        Push { id: id.into(), label: label.into(), tone: Tone::Plain, small: false, disabled: false, full: false, text: false, quiet: false, info: None, on_click: None }
     }
+    /// What the info bar says while the pointer is over it (else its word).
+    pub fn info(mut self, w: impl Into<SharedString>) -> Self { self.info = Some(w.into()); self }
     pub fn tone(mut self, t: Tone) -> Self { self.tone = t; self }
     /// h-ctl-sm (22 px) instead of h-ctl.
     pub fn small(mut self) -> Self { self.small = true; self }
@@ -57,15 +60,15 @@ impl RenderOnce for Push {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
         let (bg, fg) = tone_colors(self.tone);
         let h = if self.small { theme::H_CTL_SM } else { theme::H_CTL };
+        let (info, word) = (self.info.clone(), self.label.clone());
         if self.text {
-            let el = div().id(self.id).role(Role::Button).aria_label(self.label.clone()).flex().flex_none().items_center().px(px(4.)).rounded(px(theme::R2))
+            let el = super::said(div().id(self.id), info, &word).role(Role::Button).aria_label(self.label.clone()).flex().flex_none().items_center().px(px(4.)).rounded(px(theme::R2))
                 .text_size(px(theme::T_XS)).text_color(theme::c(if self.disabled { theme::FG_3 } else { theme::FG }))
                 .child(self.label);
             if self.disabled { return el; }
             return el.hover(|s| s.bg(theme::ca(theme::WHITE, 0.06))).when_some(self.on_click, |d, f| d.on_click(move |e, w, cx| f(e, w, cx)));
         }
-        let el = div()
-            .id(self.id)
+        let el = super::said(div().id(self.id), info, &word)
             // VoiceOver: a button by its word; a lit one (a toggle that is on) says it is pressed.
             .role(Role::Button)
             .aria_label(self.label.clone())
@@ -99,13 +102,16 @@ pub struct Tool {
     glyph: SharedString,
     name: Option<SharedString>,
     on: bool,
+    info: Option<SharedString>,
     on_click: Option<OnClick>,
 }
 
 impl Tool {
     pub fn new(id: impl Into<ElementId>, glyph: impl Into<SharedString>) -> Self {
-        Tool { id: id.into(), glyph: glyph.into(), name: None, on: false, on_click: None }
+        Tool { id: id.into(), glyph: glyph.into(), name: None, on: false, info: None, on_click: None }
     }
+    /// What the info bar says while the pointer is over it (else its name).
+    pub fn info(mut self, w: impl Into<SharedString>) -> Self { self.info = Some(w.into()); self }
     pub fn named(mut self, name: impl Into<SharedString>) -> Self { self.name = Some(name.into()); self }
     pub fn on(mut self, on: bool) -> Self { self.on = on; self }
     pub fn on_click(mut self, f: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static) -> Self {
@@ -116,8 +122,8 @@ impl Tool {
 
 impl RenderOnce for Tool {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
-        div()
-            .id(self.id)
+        let word = self.name.clone().unwrap_or_default();
+        super::said(div().id(self.id), self.info.clone(), &word)
             // VoiceOver reads the tool's full name when it has one, else its glyph.
             .role(Role::Button)
             .aria_label(self.name.clone().unwrap_or_else(|| self.glyph.clone()))

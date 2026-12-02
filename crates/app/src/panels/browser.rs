@@ -68,6 +68,25 @@ pub struct Item {
     pub what: What,
 }
 
+impl Item {
+    /// What a click, double-click or drag does with this row, for the info bar (web Browser.tsx row data-info).
+    pub fn info(&self) -> String {
+        let head = [Some(self.title.clone()), self.sub.clone(), self.right.clone()].into_iter().flatten().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · ");
+        let tail = match &self.what {
+            What::Project(_) => ". Click to open this project.",
+            What::Section(_) => ". Click to go there; drag it above or below another section to move it in the project, Option-drag to copy it.",
+            What::Folder { .. } | What::Header => ". Click the arrow to open or close it.",
+            What::File(_) | What::PlaceFile { .. } | What::LibFile(_) => ". Drag it onto a track, or double-click to add it to the selected track.",
+            What::Plugin(_) | What::Preset(_) => ". Drag it onto a track, or double-click to add it to the selected track.",
+            What::Track(_) => ". Click to select the track.",
+            What::Clips(_) => ". Click to select its clips.",
+            What::EmptyTrash => ": deletes every project in the Trash for good.",
+            What::Note => "",
+        };
+        format!("{head}{tail}")
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum What {
     Header,
@@ -1066,8 +1085,7 @@ impl Render for BrowserPanel {
                             let (v5, v6) = (view.clone(), view.clone());
                             let plugin_id = if let What::Plugin(id) = &it.what { Some(id.clone()) } else { None };
                             let v4 = view.clone();
-                            div()
-                                .id(i)
+                            crate::info::tip(div().id(i), it.info())
                                 .px(theme::sp(2.))
                                 // uniform_list measures one row for all: a one-line row keeps a two-line row's height.
                                 .when(short, |d| d.h(px(theme::H_BAR)).pt(theme::sp(1.5)))
@@ -1163,7 +1181,7 @@ impl BrowserPanel {
         let (v1, v2) = (cx.entity().downgrade(), cx.entity().downgrade());
         let square = |id: &'static str, name: &'static str| div().id(id).role(gpui::Role::Button).aria_label(name).size(px(theme::H_CTL)).flex_none().flex().items_center().justify_center().rounded(px(theme::R2)).cursor_pointer();
         // Preview on Click: the headphones, lit blue while on (web PreviewBar).
-        let phones = square("preview-on-click", "Preview on Click")
+        let phones = crate::info::tip(square("preview-on-click", "Preview on Click"), if on { "Preview on click is on" } else { "Preview on click is off" })
             .aria_toggled(if on { gpui::Toggled::True } else { gpui::Toggled::False })
             .when(on, |d| d.bg(theme::ca(theme::ACCENT, 0.15)))
             .when(!on, |d| d.hover(|s| s.bg(theme::ca(theme::WHITE, 0.06))))
@@ -1176,7 +1194,7 @@ impl BrowserPanel {
                     cx.notify();
                 }).ok();
             });
-        let play = square("preview-play", if playing { "Stop Preview" } else { "Play Preview" }).bg(theme::c(theme::FILL_2))
+        let play = crate::info::tip(square("preview-play", if playing { "Stop Preview" } else { "Play Preview" }), if playing { "Stop Preview" } else { "Play Preview: plays the picked file or clip, for you only" }).bg(theme::c(theme::FILL_2))
             .child(icon::glyph(if playing { icon::Icon::StopSm } else { icon::Icon::PlaySm }, 16).text_color(theme::c(theme::FG)))
             .when(!playing && !has_target, |b| b.opacity(0.4))
             .when(playing || has_target, |b| b.on_click(move |_, _, cx| {

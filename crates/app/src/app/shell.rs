@@ -818,6 +818,8 @@ impl Shell {
             cx.subscribe(&v, move |_, _, ev: &crate::session_view::SessionEvent, cx| match ev {
                 crate::session_view::SessionEvent::Files { paths, track, scene } =>
                     tl.update(cx, |t, cx| t.drop_files(paths.clone(), track.clone(), scene.clone(), cx)),
+                // Its status words show in the window's status line, as the timeline's do.
+                crate::session_view::SessionEvent::Said(m) => tl.update(cx, |t, cx| { t.status(m.clone()); cx.notify(); }),
             }).detach();
             self.session = Some(v);
         }

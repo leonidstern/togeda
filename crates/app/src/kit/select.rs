@@ -16,13 +16,16 @@ pub struct Select {
     small: bool,
     prefix: Option<SharedString>,
     disabled: bool,
+    info: Option<SharedString>,
     on_change: Option<Rc<dyn Fn(&SharedString, &mut Window, &mut App)>>,
 }
 
 impl Select {
     pub fn new(id: impl Into<ElementId>, value: impl Into<SharedString>) -> Self {
-        Select { id: id.into(), options: vec![], value: value.into(), width: 160., fit: false, small: false, prefix: None, disabled: false, on_change: None }
+        Select { id: id.into(), options: vec![], value: value.into(), width: 160., fit: false, small: false, prefix: None, disabled: false, info: None, on_change: None }
     }
+    /// What the info bar says while the pointer is over it (else its caption and the chosen option).
+    pub fn info(mut self, w: impl Into<SharedString>) -> Self { self.info = Some(w.into()); self }
     pub fn option(mut self, value: impl Into<SharedString>, label: impl Into<SharedString>) -> Self {
         self.options.push((value.into(), label.into())); self
     }
@@ -64,8 +67,8 @@ impl RenderOnce for Select {
                 MenuItem::new(l.clone(), move |w, cx| if let Some(f) = &cb { f(&v, w, cx) }).checked(on)
             })
             .collect();
-        div()
-            .id(self.id)
+        let word: SharedString = match &self.prefix { Some(p) => format!("{p}: {label}").into(), None => label.clone() };
+        super::said(div().id(self.id.clone()), self.info.clone(), &word)
             // VoiceOver: a pop-up button that says the chosen option and whether its list is open.
             .role(gpui::Role::ComboBox)
             .aria_value(label.clone())

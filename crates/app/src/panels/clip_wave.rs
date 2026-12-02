@@ -231,8 +231,16 @@ impl WavePane {
         let at = g.frame_at(&map, x);
         let f = self.fades(&c);
         match gb.kind {
-            Kind::Pt(i) if i < c.clip.gp.len() => self.draft_gp = Some(ge::moved(c.clip.gain_db, &c.clip.gp, i, at, ge::db_at(y, top, bottom), c.src)),
-            Kind::Line => self.draft_gain = Some(ge::shifted(gb.gain0, gb.y0, y, top, bottom)),
+            Kind::Pt(i) if i < c.clip.gp.len() => {
+                let d = ge::db_at(y, top, bottom);
+                self.draft_gp = Some(ge::moved(c.clip.gain_db, &c.clip.gp, i, at, d, c.src));
+                crate::info::drag(cx, &ge::drag_words(Some(d), None));
+            }
+            Kind::Line => {
+                let g = ge::shifted(gb.gain0, gb.y0, y, top, bottom);
+                self.draft_gain = Some(g);
+                crate::info::drag(cx, &ge::drag_words(None, Some((g, !c.clip.gp.is_empty()))));
+            }
             Kind::Fade(true) => self.draft_fades = Some(cp::Fades { fin: (at - sp.o).clamp(0.0, sp.n).min(sp.n - f.fout).round(), ..f }),
             Kind::Fade(false) => self.draft_fades = Some(cp::Fades { fout: (sp.o + sp.n - at).clamp(0.0, sp.n).min(sp.n - f.fin).round(), ..f }),
             Kind::Curve(fade_in, from) => {
@@ -247,6 +255,7 @@ impl WavePane {
     }
     /// A gain or fade gesture ends: a click on the line adds a point, a drag writes what it made, one Undo step.
     fn grab_up(&mut self, cx: &mut Context<Self>) {
+        crate::info::drag(cx, "");
         let (gb, gp, gain, fades, base) = (self.grab.take(), self.draft_gp.take(), self.draft_gain.take(), self.draft_fades.take(), self.gbase.take());
         let (Some(gb), Some(c)) = (gb, self.ctx(cx)) else { return cx.notify() };
         let id = c.clip.id.clone();
@@ -374,6 +383,20 @@ impl WavePane {
     fn hover(&mut self, ev: &MouseMoveEvent, cx: &mut Context<Self>) {
         let (px, py) = self.local(ev.position);
         let on_gain = self.ctx(cx).is_some_and(|c| self.grab_at(&c, px, py).is_some());
+        if let Some(c) = self.ctx(cx) {
+            let zoomed = self.view_of(&c).is_some();
+            let (w, h) = (self.width(), self.placed.get().3);
+            let o = match self.grab_at(&c, px, py) {
+                Some(Kind::Pt(i)) => c.clip.gp.get(i).map(|p| ge::Over::Point(ge::line_db(c.clip.gain_db, &c.clip.gp, p.0))),
+                Some(Kind::Line) => Some(ge::Over::Line { gain: c.clip.gain_db, points: !c.clip.gp.is_empty() }),
+                Some(_) => None,
+                None if !(0.0..w).contains(&px) || !(0.0..h).contains(&py) => None,
+                None if py < RULER => Some(ge::Over::Ruler { zoomed }),
+                None => Some(ge::Over::Wave { zoomed }),
+            };
+            let words = o.map(|o| ge::hover_words(&o)).unwrap_or_default();
+            crate::info::dom(cx, &words);
+        }
         let over = on_gain || self.ctx(cx).filter(|c| is_warped(&c.clip)).is_some_and(|c| {
             let map = WarpMap::new(&c.clip.wm, c.clip.wb.unwrap_or(c.bpm), c.rate);
             let g = self.geo(&c, &map);
@@ -704,6 +727,7 @@ impl Render for WavePane {
             .on_mouse_down(MouseButton::Left, cx.listener(Self::mouse_down))
             .on_mouse_down(MouseButton::Right, cx.listener(Self::context))
             .on_mouse_move(cx.listener(Self::mouse_move))
+            .on_hover(|over, _, cx| if !*over { crate::info::dom(cx, "") })
             .on_scroll(cx.listener(Self::wheel))
             .on_pinch(cx.listener(Self::pinch))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::mouse_up))

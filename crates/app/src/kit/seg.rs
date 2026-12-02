@@ -9,23 +9,30 @@ use std::rc::Rc;
 #[derive(IntoElement)]
 pub struct Seg {
     id: ElementId,
-    items: Vec<(SharedString, SharedString, bool)>, // (value, label, off)
+    items: Vec<(SharedString, SharedString, bool, Option<SharedString>)>, // (value, label, off, words)
     value: SharedString,
     small: bool,
     fill: bool,
+    info: Option<SharedString>,
     on_change: Option<Rc<dyn Fn(&SharedString, &mut Window, &mut App)>>,
 }
 
 impl Seg {
     pub fn new(id: impl Into<ElementId>, value: impl Into<SharedString>) -> Self {
-        Seg { id: id.into(), items: vec![], value: value.into(), small: false, fill: false, on_change: None }
+        Seg { id: id.into(), items: vec![], value: value.into(), small: false, fill: false, info: None, on_change: None }
     }
+    /// What the info bar says while the pointer is over any of its items (else each item's label).
+    pub fn info(mut self, w: impl Into<SharedString>) -> Self { self.info = Some(w.into()); self }
     pub fn item(mut self, value: impl Into<SharedString>, label: impl Into<SharedString>) -> Self {
-        self.items.push((value.into(), label.into(), false)); self
+        self.items.push((value.into(), label.into(), false, None)); self
+    }
+    /// An item with its own words for the info bar (the web's per-button data-info).
+    pub fn item_said(mut self, value: impl Into<SharedString>, label: impl Into<SharedString>, words: impl Into<SharedString>) -> Self {
+        self.items.push((value.into(), label.into(), false, Some(words.into()))); self
     }
     /// An item that can't be picked now: grey, as the web's disabled segment (Export's Loop with no loop).
     pub fn item_off(mut self, value: impl Into<SharedString>, label: impl Into<SharedString>, off: bool) -> Self {
-        self.items.push((value.into(), label.into(), off)); self
+        self.items.push((value.into(), label.into(), off, None)); self
     }
     pub fn small(mut self) -> Self { self.small = true; self }
     /// As wide as its column, the items sharing it equally (the web's Seg with `flex-1` items, as in Export).
@@ -51,11 +58,10 @@ impl RenderOnce for Seg {
             .gap(px(2.))
             .rounded(px(theme::R2))
             .bg(theme::c(theme::FILL_2))
-            .children(self.items.into_iter().enumerate().map(|(i, (v, label, off))| {
+            .children(self.items.into_iter().enumerate().map(|(i, (v, label, off, words))| {
                 let on = v == self.value;
                 let cb = self.on_change.clone().filter(|_| !off);
-                div()
-                    .id(i)
+                super::said(div().id(i), words.or_else(|| self.info.clone()), &label)
                     .role(Role::RadioButton)
                     .aria_label(label.clone())
                     .aria_toggled(if on { Toggled::True } else { Toggled::False })
