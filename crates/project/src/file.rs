@@ -132,31 +132,75 @@ pub fn write_parts(path: &Path, parts: &Parts, at: f64) -> Result<()> {
     Ok(())
 }
 
-/// A lock file held until dropped (the file is removed then).
-pub struct FileLock(PathBuf);
+/// A lock file held until dropped. The file holds this holder's token (`<pid>:<nanos>`), and drop removes it only
+/// while it still does: a lock taken over by another holder meanwhile is theirs, never deleted by a late drop.
+#[derive(Debug)]
+pub struct FileLock { path: PathBuf, token: String }
 impl FileLock {
-    /// Takes over a lock file this process just made.
-    pub fn own(path: PathBuf) -> Self { FileLock(path) }
+    /// Takes over a lock file this process just made (its content is the token).
+    pub fn own(path: PathBuf) -> Self {
+        let token = std::fs::read_to_string(&path).unwrap_or_default();
+        FileLock { path, token }
+    }
 }
-impl Drop for FileLock { fn drop(&mut self) { let _ = std::fs::remove_file(&self.0); } }
+impl Drop for FileLock {
+    fn drop(&mut self) {
+        if std::fs::read_to_string(&self.path).is_ok_and(|t| t == self.token) { let _ = std::fs::remove_file(&self.path); }
+    }
+}
 
-/// One writer at a time: `<file>.lock`, made with O_EXCL (what `togeda` and the window share); one older than 60 s
-/// is a crashed run's and is taken over. Waits up to 30 s, then fails with `busy(file, lock)`.
-pub fn lock(file: &Path, busy: impl Fn(&Path, &Path) -> String) -> Result<FileLock> {
-    let l = PathBuf::from(format!("{}.lock", file.display()));
-    let until = Instant::now() + Duration::from_secs(30);
+/// The lock was busy (another writer holds it): the one error `lock` and `try_lock` give for it.
+#[derive(Debug)]
+pub struct LockBusy(pub String);
+impl std::fmt::Display for LockBusy { fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { f.write_str(&self.0) } }
+impl std::error::Error for LockBusy {}
+
+/// A lock whose holder is gone: its process no longer exists. A lock with no readable process id (an older
+/// version's) counts as stale after 10 minutes. A live holder's lock is never taken over, however long it is held.
+fn stale(l: &Path) -> bool {
+    let text = std::fs::read_to_string(l).unwrap_or_default();
+    match text.split(':').next().and_then(|p| p.trim().parse::<i32>().ok()) {
+        Some(pid) if pid > 0 => unsafe { libc::kill(pid, 0) != 0 && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH) },
+        _ => std::fs::metadata(l).ok().and_then(|m| m.modified().ok()).and_then(|t| t.elapsed().ok()).is_none_or(|d| d.as_secs() > 600),
+    }
+}
+
+fn lock_path(file: &Path) -> PathBuf { PathBuf::from(format!("{}.lock", file.display())) }
+
+/// One try: Ok(None) when someone else holds it.
+fn take(l: &Path) -> Result<Option<FileLock>> {
+    use std::io::Write;
     loop {
-        match std::fs::OpenOptions::new().write(true).create_new(true).open(&l) {
-            Ok(_) => return Ok(FileLock(l)),
+        match std::fs::OpenOptions::new().write(true).create_new(true).open(l) {
+            Ok(mut f) => {
+                let ns = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+                let token = format!("{}:{ns}", std::process::id());
+                f.write_all(token.as_bytes())?;
+                return Ok(Some(FileLock { path: l.to_path_buf(), token }));
+            }
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
-                let old = std::fs::metadata(&l).ok().and_then(|m| m.modified().ok()).and_then(|t| t.elapsed().ok()).is_some_and(|d| d.as_secs_f64() > 60.0);
-                if old { let _ = std::fs::remove_file(&l); continue; }
-                if Instant::now() > until { return Err(anyhow!(busy(file, &l))); }
-                let ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
-                std::thread::sleep(Duration::from_millis(15 + ms % 30));
+                // A dead holder's lock goes.
+                if stale(l) { let _ = std::fs::remove_file(l); continue; }
+                return Ok(None);
             }
             Err(e) => return Err(e.into()),
         }
+    }
+}
+
+/// One writer at a time: `<file>.lock`, made with O_EXCL (what `togeda` and the window share); one whose process
+/// is gone is a crashed run's and is taken over. Waits up to 30 s, then fails with `LockBusy(busy(file, lock))`.
+pub fn lock(file: &Path, busy: impl Fn(&Path, &Path) -> String) -> Result<FileLock> { lock_for(file, busy, Duration::from_secs(30)) }
+
+/// The same, waiting at most `wait` (zero: one try, never sleeps: for a thread that must not block).
+pub fn lock_for(file: &Path, busy: impl Fn(&Path, &Path) -> String, wait: Duration) -> Result<FileLock> {
+    let l = lock_path(file);
+    let until = Instant::now() + wait;
+    loop {
+        if let Some(k) = take(&l)? { return Ok(k); }
+        if Instant::now() >= until { return Err(anyhow::Error::new(LockBusy(busy(file, &l)))); }
+        let ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
+        std::thread::sleep(Duration::from_millis(15 + ms % 30));
     }
 }
 
@@ -563,6 +607,28 @@ mod tests {
         assert_eq!(s.comments[0].replies[0].body, "Done");
         assert_eq!(s.versions.len(), 3);
         assert_eq!(s.plugins.values().copied().collect::<Vec<_>>(), [12, 3]);
+    }
+
+    #[test]
+    fn a_late_drop_leaves_another_holders_lock_and_no_wait_is_busy_at_once() {
+        let dir = std::env::temp_dir().join(format!("togeda-lock2-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let f = dir.join("a.togeda");
+        let l = lock_path(&f);
+        let mine = lock(&f, |_, _| "busy".into()).unwrap();
+        // The lock file is replaced by another holder's (a live process: this one's id with another token).
+        std::fs::write(&l, format!("{}:other", std::process::id())).unwrap();
+        drop(mine);
+        assert!(l.exists(), "someone else's lock stays");
+        let t = Instant::now();
+        let e = lock_for(&f, |_, _| "busy".into(), Duration::ZERO).unwrap_err();
+        assert!(e.downcast_ref::<LockBusy>().is_some() && t.elapsed() < Duration::from_millis(200), "no waiting");
+        // A holder that is gone is stale and taken over; an old lock of a live holder is not.
+        std::fs::write(&l, "999999999:x").unwrap();
+        assert!(lock_for(&f, |_, _| "busy".into(), Duration::ZERO).is_ok());
+        std::fs::write(&l, format!("{}:x", std::process::id())).unwrap();
+        assert!(lock_for(&f, |_, _| "busy".into(), Duration::ZERO).is_err());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

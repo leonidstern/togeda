@@ -29,32 +29,8 @@ pub fn twin_of(theirs: &Path, root: &Path) -> Option<PathBuf> {
     dirs.sort();
     dirs.into_iter().filter_map(|d| crate::session::find_togeda(&d).ok())
         .find(|f| project::file::read_parts(f).ok().and_then(|p| p.project).as_deref() == Some(id.as_str()))
-}
-
-/// What the file would add: true when it holds edits (of the song) this project doesn't.
-pub fn has_new_edits(ours: &EditDoc, theirs: &Path) -> Result<bool> {
-    let parts = project::read_parts(theirs)?;
-    let fork = Editor::new(ours.ed.doc.fork(), None, "bring-in", Env::real());
-    let before = fork.doc.oplog_vv();
-    fork.doc.import(&parts.song).map_err(|e| anyhow!("song.loro: {e}"))?;
-    Ok(fork.doc.oplog_vv() != before)
-}
-
-/// Bring In: a version of the project as it is now ("Before bringing in “<name>”"), then the file's edits merged
-/// in (history never rewinds). Returns the sentence for the status line.
-pub fn bring_in(dest: &mut EditDoc, theirs: &Path) -> Result<String> {
-    let name = project::read_parts(theirs).ok().and_then(|p| p.name).unwrap_or_else(|| "the other copy".into());
-    let before = versions::new_version(&mut dest.ed, "restore", Some(format!("Before bringing in “{name}”")));
-    versions::put_version(dest, before);
-    let parts = project::read_parts(theirs)?;
-    let n0 = dest.ed.doc.oplog_vv();
-    dest.ed.doc.import(&parts.song).map_err(|e| anyhow!("song.loro: {e}"))?;
-    if let (Some(c), Some(b)) = (&dest.ed.comments, &parts.comments) { c.import(b).map_err(|e| anyhow!("comments.loro: {e}"))?; }
-    let changed = dest.ed.doc.oplog_vv() != n0;
-    if changed { dest.ed.remote_changed(); }
-    dest.add_plugin_states(parts.plugins);
-    dest.dirty = true;
-    Ok(if changed { format!("Brought in the new edits from “{name}”. The project as it was is a version.") } else { format!("“{name}” had nothing new.") })
+        // The very same file (a link to this folder) is not another copy.
+        .filter(|f| canon(f) != mine)
 }
 
 #[cfg(test)]
