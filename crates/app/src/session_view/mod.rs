@@ -919,12 +919,12 @@ impl SessionView {
             let (w, i) = (me.clone(), id.clone());
             items.push(MenuItem::new("Ungroup Tracks", move |_: &mut Window, cx: &mut gpui::App| {
                 let _ = w.update(cx, |v, cx| { v.doc.update(cx, |d, cx| d.select_track(Some(i.clone()), cx)); v.ungroup_selected(cx); });
-            }).key("Cmd+Shift+G").disabled(!editable));
+            }).command_key("Ungroup Tracks").disabled(!editable));
         } else {
             let w = me.clone();
             items.push(MenuItem::new(if n > 1 { format!("Group {n} Tracks") } else { "Group Tracks".into() }, move |_: &mut Window, cx: &mut gpui::App| {
                 let _ = w.update(cx, |v, cx| v.group_selected(cx));
-            }).key("Cmd+G").disabled(!editable));
+            }).command_key("Group Tracks").disabled(!editable));
         }
         if t.parent.is_some() {
             let (d, i) = (doc.clone(), id.clone());

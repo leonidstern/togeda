@@ -620,7 +620,7 @@ impl Lanes {
         }
         items.push(MenuItem::Divider);
         let this = this.clone();
-        items.push(MenuItem::new("Hide Automation", move |_: &mut Window, cx: &mut App| { this.update(cx, |l, cx| { l.show = false; cx.notify(); }); }).key("A"));
+        items.push(MenuItem::new("Hide Automation", move |_: &mut Window, cx: &mut App| { this.update(cx, |l, cx| { l.show = false; cx.notify(); }); }).local_key("A"));
         items
     }
     /// "Show in Own Lane": each lane but the one over the clips, checked when it has its own row (web autoEdit.ts menu).

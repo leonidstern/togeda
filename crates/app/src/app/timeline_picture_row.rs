@@ -302,11 +302,11 @@ impl Timeline {
         let m3 = me.clone();
         let m4 = me.clone();
         vec![
-            MenuItem::new(if shown { "Hide Picture Window" } else { "Show Picture Window" }, move |_, cx| { m1.update(cx, |t, cx| t.toggle_picture(cx)).ok(); }).key("⌥V"),
+            MenuItem::new(if shown { "Hide Picture Window" } else { "Show Picture Window" }, move |_, cx| { m1.update(cx, |t, cx| t.toggle_picture(cx)).ok(); }).command_key("Show Picture Window"),
             MenuItem::new(if docked { "Float Picture Window" } else { "Dock in Detail View" }, move |_, cx| { m2.update(cx, |t, cx| t.dock_picture(!docked, cx)).ok(); }),
             MenuItem::Divider,
-            MenuItem::new("Go to Next Cut Mark", move |_, cx| { m3.update(cx, |t, cx| t.go_to_cut(true, cx)).ok(); }).key("⌥⇧."),
-            MenuItem::new("Go to Previous Cut Mark", move |_, cx| { m4.update(cx, |t, cx| t.go_to_cut(false, cx)).ok(); }).key("⌥⇧,"),
+            MenuItem::new("Go to Next Cut Mark", move |_, cx| { m3.update(cx, |t, cx| t.go_to_cut(true, cx)).ok(); }).command_key("Next Cut Mark"),
+            MenuItem::new("Go to Previous Cut Mark", move |_, cx| { m4.update(cx, |t, cx| t.go_to_cut(false, cx)).ok(); }).command_key("Previous Cut Mark"),
             MenuItem::Divider,
             MenuItem::sub("Picture Cut", self.cut_items(cx)),
             MenuItem::new("Compare with Earlier Cut and Conform…", dispatch(|| Box::new(commands::CompareCuts))).disabled(self.picture_cuts(cx).len() < 2),
