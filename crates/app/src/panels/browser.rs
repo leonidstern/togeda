@@ -592,6 +592,13 @@ impl BrowserPanel {
         self.load_source(&p, src, cx);
         cx.notify();
     }
+    /// Guide pictures: a filter picked, and a plug-in's preset files as if read from disk.
+    #[cfg(feature = "shots")]
+    pub fn show_for_picture(&mut self, filter: Option<(Which, &str)>, files: Option<(&str, Vec<pf::PresetFile>)>, cx: &mut Context<Self>) {
+        if let Some((w, v)) = filter { self.filters.set(w, Some(v)); }
+        if let Some((id, f)) = files { self.files.insert(id.to_string(), std::rc::Rc::new(f)); }
+        cx.notify();
+    }
     pub fn close_inside(&mut self, cx: &mut Context<Self>) {
         let Some((id, _)) = self.inside.take() else { return };
         self.selected = Some(format!("pl:{id}"));

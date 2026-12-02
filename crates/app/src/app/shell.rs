@@ -268,6 +268,8 @@ impl Shell {
     /// The project's document, its timeline and whether an export is running (the tabs ask).
     pub(in crate::app) fn doc(&self) -> Option<Entity<Doc>> { self.doc.clone() }
     pub(in crate::app) fn timeline(&self) -> Entity<Timeline> { self.timeline.clone() }
+    #[cfg(feature = "shots")]
+    pub(in crate::app) fn browser(&self) -> Option<Entity<BrowserPanel>> { self.panels.as_ref().map(|p| p.0.clone()) }
     pub(in crate::app) fn exporting(&self) -> bool { self.export_cancel.is_some() }
     pub(in crate::app) fn note(&self, cx: &App, line: impl Into<String>) { self.say(cx, line) }
     /// The sign-in page's togeda-bridge://auth link, when the system hands it to this program, goes on to the

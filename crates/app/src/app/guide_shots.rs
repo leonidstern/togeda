@@ -320,6 +320,43 @@ fn midi_controllers(sh: &mut Shooter, _: &Ids) -> Result<()> {
 }
 fn midi_map(sh: &mut Shooter, _: &Ids) -> Result<()> { midi_tab(sh, super::timeline::MidiTab::Map) }
 
+/// A Mac's plug-ins in the browser, for the browser's pictures.
+fn some_plugins(sh: &mut Shooter) -> Result<()> {
+    let pd = |id: &str, format: &str, name: &str, vendor: &str, category: &str, tags: &str| applink::msg::PluginDesc {
+        id: id.into(), format: format.into(), name: name.into(), vendor: vendor.into(), version: "1".into(),
+        category: category.into(), tags: Some(tags.into()),
+    };
+    let list = vec![
+        pd("vst3:proq4", "VST3", "Pro-Q 4", "FabFilter", "Effect", "Fx|EQ"),
+        pd("vst3:proc2", "VST3", "Pro-C 2", "FabFilter", "Effect", "Fx|Dynamics"),
+        pd("vst3:prol2", "VST3", "Pro-L 2", "FabFilter", "Effect", "Fx|Dynamics"),
+        pd("vst3:vvv", "VST3", "ValhallaVintageVerb", "Valhalla DSP", "Effect", "Fx|Reverb"),
+        pd("vst3:vdelay", "VST3", "ValhallaDelay", "Valhalla DSP", "Effect", "Fx|Delay"),
+        pd("au:aufilter", "AU", "AUFilter", "Apple", "Effect", ""),
+        pd("au:aureverb", "AU", "AUMatrixReverb", "Apple", "Effect", ""),
+        pd("vst3:diva", "VST3", "Diva", "u-he", "Instrument", "Instrument|Synth"),
+        pd("vst3:pianoteq", "VST3", "Pianoteq 8", "Modartt", "Instrument", "Instrument|Piano"),
+    ];
+    sh.with_browser(|b, cx| {
+        b.library().update(cx, |l, cx| { l.plugins = list; l.app = true; cx.notify(); });
+        b.set_section(crate::panels::browser::Section::Plugins, cx);
+    })
+}
+fn browser_plugins(sh: &mut Shooter, _: &Ids) -> Result<()> {
+    some_plugins(sh)?;
+    sh.with_browser(|b, cx| b.show_for_picture(Some((editor_core::plugin_filters::Which::Kind, "Audio Effects")), None, cx))
+}
+fn browser_sounds(sh: &mut Shooter, _: &Ids) -> Result<()> {
+    some_plugins(sh)?;
+    let file = |name: &str, folder: &str| editor_core::plugin_filters::PresetFile { name: name.into(), folder: folder.into(), path: PathBuf::new() };
+    let files = vec![
+        file("Bass Lead Mono", "Bass"), file("Fat Saw Bass", "Bass"), file("Sub Wobble", "Bass"),
+        file("Analog Brass", "Keys"), file("Bright Poly", "Keys"), file("Soft Stab", "Keys"),
+        file("Dark Pad", "Pads"), file("Glass Strings", "Pads"), file("Slow Swell", "Pads"),
+    ];
+    sh.with_browser(|b, cx| { b.show_for_picture(None, Some(("vst3:diva", files)), cx); b.open_inside("vst3:diva", cx); })
+}
+
 /// Ben in the room: his pointer on the Vocals.
 fn ben(sh: &mut Shooter, ids: &Ids) -> Result<()> {
     use crate::presence::Person;
@@ -503,6 +540,8 @@ fn shots() -> Vec<Shot> {
     // 374-455, Main 460-530; the Detail View from 533. `click:27,25` hides the browser (the lanes then start at 260).
     vec![
         shot("arrangement", "Arrangement View, the Bass clip selected, Ben's pointer on the Vocals", None, &["click:900,240", "move:1100,700"]).live(ben),
+        shot("browser-plugins", "The browser's plug-ins, Audio Effects picked in Kind", Some((0.0, 52.0)), &["move:700,820"]).crop(560, 1300).after(browser_plugins),
+        shot("browser-sounds", "Diva's presets inside the browser's list", Some((0.0, 52.0)), &["move:700,820"]).crop(560, 1300).after(browser_sounds),
         shot("inserts", "Track headers with inserts", Some((280.0, 104.0)), &[]),
         shot("clip-view", "Clip View of the Bass clip", Some((0.0, 533.0)), &["click:27,25", "click:800,240", "move:1100,400"]),
         shot("export", "Export over the Drums clip", None, &["click:700,180", "do:Export", "move:700,700"]),
