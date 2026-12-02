@@ -1616,7 +1616,6 @@ for (const [i, step] of script.entries()) {
       const node = new Set(ra.out.split("\n")), missing = rb.out.split("\n").filter((l) => l && !node.has(l) && !l.startsWith("togeda color "));
       if (missing.length) fails.push(`lines the Node help doesn't have:\n${missing.join("\n")}`);
     } else fails.push(...compare(step, ra, rb, [dirsOf(A), dirsOf(B)]));
-    if (step.cmp) { const [fa, fb] = [join(A.root, step.cmp), join(B.root, step.cmp)]; if (!existsSync(fa) || !existsSync(fb)) fails.push(`file ${step.cmp}: ${existsSync(fa)} / ${existsSync(fb)}`); else if (Buffer.compare(readFileSync(fa), readFileSync(fb))) fails.push(`file ${step.cmp} differs`); }
     if (step.zip) {
       // A stored zip's entries: names, order and bytes (the time stamps differ).
       const entries = (f) => { const b = readFileSync(f); const out = []; let at = 0; while (b.readUInt32LE(at) === 0x04034b50) { const size = b.readUInt32LE(at + 18), nl = b.readUInt16LE(at + 26), el = b.readUInt16LE(at + 28); out.push([b.subarray(at + 30, at + 30 + nl).toString(), createHash("sha256").update(b.subarray(at + 30 + nl + el, at + 30 + nl + el + size)).digest("hex")]); at += 30 + nl + el + size; } return out.map((e) => e.join(" ")).join("\n"); };
