@@ -360,8 +360,18 @@ impl Timeline {
         if !self.fetched_links.insert(url.clone()) { return false; }
         let Some(live) = self.live().filter(|l| l.can("songDownload")) else { return false };
         let name = name.replace(['/', '\\', ':'], "_");
-        self.status(format!("Downloading the picture, {name}, from its link…"));
+        // Only on a yes: the address is the other person's, not this computer's (web main.tsx confirmLink).
+        let (by, me) = { let d = doc.read(cx); (d.song.picture.video.as_ref().and_then(|v| v["by"].as_str().map(str::to_string)).unwrap_or_default(), d.user.clone()) };
+        let who = if by == me { "You" } else { "Someone in the project" };
+        let host = url.split("://").nth(1).and_then(|r| r.split(['/', '?', '#']).next()).unwrap_or(&url).to_string();
+        let (tx, rx) = tokio::sync::oneshot::channel::<bool>();
+        #[cfg(feature = "native")]
+        macshell::mac::confirm(&format!("Download {name}?"), &format!("{who} added this cut from a link on {host}. Togeda downloads it to this computer once, then keeps it here."), "Download", "Not Now", move |yes| { let _ = tx.send(yes); });
+        #[cfg(not(feature = "native"))]
+        { let _ = (who, host); let _ = tx.send(false); }
         cx.spawn(async move |this, cx| {
+            if rx.await != Ok(true) { return; }
+            let _ = this.update(cx, |t, _| t.status(format!("Downloading the picture, {name}, from its link…")));
             let r = live.song_download(&url, &name).await;
             let _ = this.update(cx, |t, cx| match r {
                 Ok(()) => t.remount_picture(true, cx),
