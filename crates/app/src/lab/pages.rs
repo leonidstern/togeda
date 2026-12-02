@@ -72,6 +72,8 @@ pub static PAGES: &[Page] = &[
         about: "Colors for the overview's view box to pick from, each the whole strip at real size. O1 is today's blue.", draw: super::overview_opts::overview_box_options },
     Page { name: "Browser row options", group: Group::Timeline, covers: &[], keys: "",
         about: "List rows for the browser to pick from, on Projects (with a short Plug-ins list) and Sections at the panel's real width. R1 is today's.", draw: super::browser_rows::browser_row_options },
+    Page { name: "Lighter panels", group: Group::Timeline, covers: &[], keys: "",
+        about: "Panels that still have the heavy look the track headers lost with H6, each part now and then lighter: no black inside, fields fill-3 with no frame, lists on fill-1 rows, dividers debossed.", draw: super::panels_light::panels_light },
 ];
 
 fn ink() -> gpui::Hsla { theme::c(theme::FG_2) }
