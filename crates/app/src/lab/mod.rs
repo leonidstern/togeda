@@ -20,6 +20,7 @@ mod map_opts;
 mod line_deboss;
 mod select_opts;
 mod playhead_opts;
+mod header_opts;
 mod overview_opts;
 
 use crate::kit::{self, theme};

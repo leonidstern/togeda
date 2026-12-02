@@ -66,6 +66,8 @@ pub static PAGES: &[Page] = &[
         about: "Ways to draw a selected clip, to pick from: an audio and a MIDI clip selected beside the same clips not selected. S1 is today's.", draw: super::select_opts::select_options },
     Page { name: "Playhead options", group: Group::Timeline, covers: &[], keys: "",
         about: "Playhead designs to pick from, over the arrangement and the piano roll. PH1 is today's.", draw: super::playhead_opts::playhead_options },
+    Page { name: "Track header options", group: Group::Timeline, covers: &[], keys: "",
+        about: "Track header redesigns with fewer black lines, to pick from: Drums, Bass (MIDI) and Keys in each, at real size and twice as big. H1 is today's.", draw: super::header_opts::header_options },
     Page { name: "Overview box options", group: Group::Timeline, covers: &[], keys: "",
         about: "Colors for the overview's view box to pick from, each the whole strip at real size. O1 is today's blue.", draw: super::overview_opts::overview_box_options },
 ];
