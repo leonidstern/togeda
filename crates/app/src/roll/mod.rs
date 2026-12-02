@@ -623,6 +623,7 @@ impl RollView {
 
     fn mouse_up(&mut self, ev: &MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) {
         let (x, y) = self.local(ev.position);
+        self.ptr = Some((x, y));
         let after = self.cursor_at(x, y, ev.modifiers.alt, cx);
         self.set_cursor(after, cx);
         let Some(drag) = self.drag.take() else { return };
@@ -739,7 +740,7 @@ impl RollView {
             "b" if !cmd => {
                 self.draw = !self.draw;
                 self.info = if self.draw { "Draw mode".into() } else { "Select mode".into() };
-                if let Some((x, y)) = self.ptr { self.set_cursor(self.cursor_at(x, y, false, cx), cx); }
+                if let Some((x, y)) = self.ptr { self.set_cursor(self.cursor_at(x, y, m.alt, cx), cx); }
             }
             // Duplicate Notes (pick 37): copies right after the selection, selected.
             "d" if cmd && !m.shift => {
@@ -1174,6 +1175,11 @@ impl Render for RollView {
                     // GPUI runs later listeners first: this one runs after the press, so a drag's cursor shows at once.
                     .on_mouse_down(MouseButton::Left, cx.listener(|this, _: &MouseDownEvent, _, cx| if let Some(c) = this.drag_cursor() { this.set_cursor(c, cx) }))
                     .on_mouse_down(MouseButton::Left, cx.listener(Self::mouse_down))
+                    // Option over a note shows the copy cursor without a move.
+                    .on_modifiers_changed(cx.listener(|this, ev: &gpui::ModifiersChangedEvent, _, cx| {
+                        let c = match this.drag_cursor() { Some(c) => Some(c), None => this.ptr.map(|(x, y)| this.cursor_at(x, y, ev.modifiers.alt, cx)) };
+                        if let Some(c) = c { this.set_cursor(c, cx); }
+                    }))
                     .on_mouse_down(MouseButton::Right, cx.listener(Self::right_down))
                     .on_scroll(cx.listener(|this, ev: &ScrollEvent, _, cx| this.scroll(ev, cx)))
                     .on_pinch(cx.listener(|this, ev: &gpui::PinchEvent, _, cx| this.pinch(ev, cx)))

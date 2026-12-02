@@ -1005,6 +1005,8 @@ impl SessionView {
             Drag::Clip { id, x0, y0, moved } => {
                 let moved = moved || (x - x0).abs() + (y - y0).abs() > 4.0;
                 self.drag = Some(Drag::Clip { id, x0, y0, moved });
+                let c = self.cursor_at(x, y, ev.modifiers.alt, cx); // past the threshold: the drag's own cursor at once
+                if c != self.cursor { self.cursor = c; cx.notify(); }
                 self.drop = if moved { match self.hit_at(x, y).map(|i| i.hit) { Some(Hit::Slot(c, s)) => Some((c, s)), Some(Hit::Fill(c)) => Some((c, None)), _ => None } } else { None };
             }
             Drag::Value { key, kind, v0, y0, travel, with } => {
