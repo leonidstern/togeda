@@ -885,10 +885,10 @@ const script = [
         const M = (cmd, args, o = {}) => S(cmd, [cmd, ...args], { env: D, rdump: rd, tree: true, ...o });
         return [
           M("analyze", ["{P}"]), M("analyze", ["{P}", "--json"]), M("analyze", ["{P}", "--from", "2", "--to", "5"]), M("analyze", ["{P}", "--from", "3.2"]), M("analyze", ["{P}", "--to", "4.3.1", "--json"]),
-          M("analyze", ["{P}", "--vs"]), M("analyze", ["{P}", "--vs", "last", "--json"]), M("analyze", ["{P}", "--vs", "2"]), M("analyze", ["{P}", "--vs", "10m"]), M("analyze", ["{P}", "--vs", "2020-01-01T00:00", "--from", "1", "--to", "4"]),
+          M("analyze", ["{P}", "--vs"]), M("analyze", ["{P}", "--vs", "last", "--json"]), M("analyze", ["{P}", "--vs", "2"]), M("analyze", ["{P}", "--vs", "3d"]), M("analyze", ["{P}", "--vs", "2020-01-01T00:00", "--from", "1", "--to", "4"]),
           M("analyze", ["{P}", "--vs", "{R}/nosuch.togeda"]), M("analyze", ["{P}", "--at", "Kick/1"]),
           M("compare", ["{P}", "{A}/pad.wav"]), M("compare", ["{P}", "{A}/pad.wav", "--json"]), M("compare", ["{P}", "{A}/pad.wav", "{A}/kick.wav", "--from", "2", "--to", "6"]),
-          M("compare", ["{P}", "--before"]), M("compare", ["{P}", "--runs", "2", "--json"]), M("compare", ["{P}", "--since", "10m"]), M("compare", ["{P}", "--with", "{P}", "--from", "1", "--to", "3"]),
+          M("compare", ["{P}", "--before"]), M("compare", ["{P}", "--runs", "2", "--json"]), M("compare", ["{P}", "--since", "3d"]), M("compare", ["{P}", "--with", "{P}", "--from", "1", "--to", "3"]),
           M("compare", ["{P}"]), M("compare", ["{P}", "{A}/nosuch.wav"]), M("compare", ["{P}", "--since", "never"]), M("compare", ["{P}", "{A}/pad.wav", "--taste", "Mine"]),
           M("compare", ["{P}", "{A}/pad.wav", "--deep"], { env: { ...D, FAKE_MUSIC: "deep" } }), M("compare", ["{P}", "{A}/pad.wav", "--deep", "--json"], { env: { ...D, FAKE_MUSIC: "deep" } }), M("compare", ["{P}", "{A}/nosuch.wav", "--deep"]),
           M("match", ["{P}", "{A}/pad.wav"], { write: true }), M("match", ["{P}", "--track", "kick", "--cut", "250"], { write: true }),
