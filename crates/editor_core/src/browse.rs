@@ -20,8 +20,6 @@ pub use sync::api::LibraryFile;
 pub fn library_error(status: Option<u16>) -> &'static str {
     if status == Some(401) { "Sign in to see your library." } else { "Couldn't load your library." }
 }
-/// The line under the section's name (web Browser.tsx hint).
-pub const LIBRARY_HINT: &str = "Audio you uploaded to any of your projects. Dragging it into this one reuses the stored file, so nothing uploads again.";
 /// An empty library.
 pub const LIBRARY_EMPTY: &str = "Audio you add to any of your projects shows up here.";
 

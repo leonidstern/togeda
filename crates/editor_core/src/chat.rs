@@ -154,10 +154,19 @@ pub fn mention_spans(body: &str, names: &[String]) -> Vec<std::ops::Range<usize>
     for (i, _) in body.match_indices('@') {
         if body[..i].chars().next_back().is_some_and(|c| c.is_alphanumeric()) { continue; }
         let rest = &body[i + 1..];
-        let hit = list.iter().find(|n| {
-            rest.get(..n.len()).is_some_and(|h| h.to_lowercase() == **n) && !rest[n.len()..].chars().next().is_some_and(|c| c.is_alphanumeric())
+        // Grow the body's piece a character at a time until it lowercases to the name: a lowercase can change a
+        // name's length ("İpek" is 4 characters, its lowercase 5), so the span is measured in the body's own bytes.
+        // The piece is lowercased as a whole, as the names are, so a final sigma reads the same ("ΟΣ" is "ος").
+        let hit = list.iter().find_map(|n| {
+            for (b, c) in rest.char_indices() {
+                let end = b + c.len_utf8();
+                let low = rest[..end].to_lowercase();
+                if low.len() > n.len() { return None; }
+                if low == *n { return (!rest[end..].chars().next().is_some_and(|c| c.is_alphanumeric())).then_some(end); }
+            }
+            None
         });
-        if let Some(n) = hit { out.push(i..i + 1 + n.len()); }
+        if let Some(end) = hit { out.push(i..i + 1 + end); }
     }
     out
 }
@@ -374,6 +383,18 @@ mod tests {
 #[cfg(test)]
 mod mention_span_tests {
     use super::mention_spans;
+    #[test]
+    fn a_name_whose_lowercase_is_longer_still_matches() {
+        let body = "hi @İpek!";
+        let spans = mention_spans(body, &["İpek".to_string()]);
+        assert_eq!(spans.iter().map(|r| &body[r.clone()]).collect::<Vec<_>>(), vec!["@İpek"]);
+    }
+    #[test]
+    fn a_name_ending_in_sigma_matches_as_the_name_lowercases() {
+        let body = "@ΟΣ!";
+        let spans = mention_spans(body, &["ΟΣ".to_string()]);
+        assert_eq!(spans.iter().map(|r| &body[r.clone()]).collect::<Vec<_>>(), vec!["@ΟΣ"]);
+    }
     #[test]
     fn finds_names_not_addresses() {
         let names = vec!["anna".to_string(), "Anna Lee".to_string()];

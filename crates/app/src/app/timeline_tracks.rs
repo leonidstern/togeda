@@ -81,15 +81,17 @@ impl Timeline {
         if range {
             let sel = doc.read(cx).selected_tracks();
             let ids = self.ids();
-            let from = sel.last().and_then(|a| ids.iter().position(|i| i == a)).unwrap_or(row);
+            let pos = |a: &String| ids.iter().position(|i| i == a);
+            let from = self.track_anchor.as_ref().and_then(pos).or_else(|| sel.last().and_then(pos)).unwrap_or(row);
             let (lo, hi) = (from.min(row), from.max(row));
-            // The clicked track first (the Track View shows it), the anchor last, so the next Shift-click spans from it.
+            // The clicked track first (the Track View shows it); the anchor stays, so the next Shift-click spans from it.
             let mut pick: Vec<String> = vec![id.clone()];
             pick.extend((lo..=hi).filter(|&i| i != from && i != row).map(|i| ids[i].clone()));
             if from != row { pick.push(ids[from].clone()); }
             doc.update(cx, |d, cx| d.select_tracks(pick, cx));
             return true;
         }
+        self.track_anchor = Some(id.clone());
         if add {
             let mut sel = doc.read(cx).selected_tracks();
             if let Some(i) = sel.iter().position(|s| *s == id) { sel.remove(i); } else { sel.push(id); }
