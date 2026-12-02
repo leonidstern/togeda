@@ -142,7 +142,7 @@ impl DevicePanel {
         let Some(live) = self.live.as_ref().and_then(|f| f(cx)) else { return };
         let me = (t.id.clone(), s.key.clone());
         if !self.runs(&t.id, &s.key, cx) { self.surf.says.insert(me, "Surfing sounds needs the Togeda app: it plays the plug-ins.".into()); cx.notify(); return; }
-        if self.surf.surfs.begin(&t.id, s) { live.windows.lock().unwrap().set_surfing(&t.id, &s.key, true); }
+        if self.surf.surfs.begin(&t.id, s) { live.windows.lock().unwrap().set_surfing(&t.id, &s.key, true); live.chains.lock().unwrap().set_surfing(&t.id, &s.key, true); }
         self.surf.says.remove(&me);
         let Some(n) = self.surf.surfs.step(&t.id, &s.key) else { return };
         let (user, states) = { let d = self.doc.read(cx); (d.edit.ed.user.clone(), d.edit.plugin_states().clone()) };
@@ -247,7 +247,7 @@ impl DevicePanel {
     }
     fn surf_end(&mut self, track: &str, key: &str, cx: &mut Context<Self>) {
         self.surf.surfs.remove(track, key);
-        if let Some(live) = self.live.as_ref().and_then(|f| f(cx)) { live.windows.lock().unwrap().set_surfing(track, key, false); }
+        if let Some(live) = self.live.as_ref().and_then(|f| f(cx)) { live.windows.lock().unwrap().set_surfing(track, key, false); live.chains.lock().unwrap().set_surfing(track, key, false); }
         cx.notify();
     }
     /// The list closes: what plays is kept (Return, a click outside) or the sound from before plays again (Esc).
