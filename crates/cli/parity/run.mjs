@@ -1283,6 +1283,14 @@ const script = [
           P(["{P}", "#{pad}", "--like", "nosuch"]), P(["{P}", "#nosuch", T]),
         ];
       })(),
+      // analyze --at: the chain up to a plug-in and with it, through the host (a track on the first level, a bus fed by prints, Main)
+      ...(() => {
+        const AT = (args, o = {}) => S("analyze", ["analyze", "{P}", ...args], { env: { ...env, FAKE_ANALYZE: "1" }, prep, rdump: rd, hdump: hd, tree: true, ...o });
+        return [
+          AT(["--at", "snare/1"]), AT(["--at", "kick/1", "--json"]), AT(["--at", "Keys/Test Gain"]), AT(["--at", "main/1"]), AT(["--at", "kick/1", "--from", "2", "--to", "4"]),
+          AT(["--at", "kick/2"]), AT(["--at", "nosuch/1"]), AT(["--at", "kick/1", "--from", "5", "--to", "2"]),
+        ];
+      })(),
       S("warm", ["warm", "{P}"], { env, prep, rdump: rd, hdump: hd }), S("warm", ["warm"]),
       W("commit", ["{P}", "kick"]), W("commit", ["{P}", "snare", "--json"]), W("commit", ["{P}", "Keys"]), W("commit", ["{P}", "kick"]),
       // a host that fails: the words are the same (what it was asked before it did depends on how fast each CLI opens its chains)

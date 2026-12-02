@@ -136,7 +136,7 @@ that play is printed through the plug-in host (src/print.rs: routing levels side
 them against a stand-in host (parity/fake-host.mjs). Printing with the Togeda app (`bounce --app`) isn't ported. `export --dawproject` is ported (dawproject.rs; the 10 ** (db / 20) gains use V8's own pow, `togeda_snapshot::pow::js_pow`, bit for bit; plug-in settings files are not covered by parity here, as the fixture has no plug-ins). `conform` (the picture tool) is not ported.
 
 `loop` is ported, `--in <folder> --save <folder>` (the loop library of WAVs) too. `spectrum`, `level`, `masking`, `ab`,
-`analyze` (plain and `--vs`), `compare` and `match` are ported (`ops_measure.rs`, `ops_freq.rs`, `ops_compare.rs`,
+`analyze` (plain, `--vs` and `--at`, the last through the plug-in host: parity against the stand-in host), `compare` and `match` are ported (`ops_measure.rs`, `ops_freq.rs`, `ops_compare.rs`,
 `spectrum.rs`); each asks togeda-render through the one function `readbounce::bounce` (the same snapshot path as `bounce`).
 `compare --deep` is ported (`ops_compare_deep.rs`: sections, arrangement, groove, low end, harmony and the ear, against the first
 reference). Still Node only: `analyze --at` (the chain is printed by the plug-in host) and `compare --taste` (needs `taste check`), `match` is Mac only (AUNBandEQ; `--cut` needs the plug-in list,

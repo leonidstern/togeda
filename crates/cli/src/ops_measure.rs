@@ -231,7 +231,8 @@ fn analyze_op(o: &mut Open, a: &Args) -> Result<Out> {
         if spec.rfind('/').is_none_or(|i| i == 0) { bail!("--at {spec}: <track>/<plug-in>, like Vocals/2 or \"Vocals/Pro-Q 3\""); }
         render_tool()?;
         if crate::host::host_bin().is_none() { bail!("{}", crate::host::NO_HOST); }
-        bail!("analyze --at: the chain is printed by the plug-in host, which isn't ported to the Rust CLI yet (use the Node togeda)");
+        let (from, to) = (a.str("from").filter(|x| !x.is_empty()), a.str("to").filter(|x| !x.is_empty()));
+        return Ok(Out::Json(analyze_at(o, spec, from.as_deref(), to.as_deref())?));
     }
     let (from, to) = (a.str("from").filter(|x| !x.is_empty()), a.str("to").filter(|x| !x.is_empty()));
     if a.has("vs") {
@@ -252,6 +253,92 @@ fn analyze_op(o: &mut Open, a: &Args) -> Result<Out> {
         ])));
     }
     Ok(Out::Json(analyze(o, from.as_deref(), to.as_deref())?))
+}
+/// togeda.ts `analyzeAt` (analyze --at <track>/<plug-in>): what one plug-in does to this song. The track's input as it
+/// plays here (with the prints that feed a bus or Main), through the chain up to the plug-in and up to and with it, both
+/// read as analyze reads the mix, and the difference said in words.
+fn analyze_at(o: &Open, spec: &str, from_s: Option<&str>, to_s: Option<&str>) -> Result<J> {
+    use crate::print::{print_one, print_plugins, run_render, slots_of, fx_off, Job, PREROLL};
+    let cut = spec.rfind('/').unwrap_or(0);
+    let bin = render_tool()?;
+    let sg = songr(o);
+    let map = sg.tempo.as_ref().expect("tempo map");
+    let name = &spec[..cut];
+    let main = sg.main.as_ref();
+    let t = match main { Some(m) if name.eq_ignore_ascii_case("main") => m, _ => find_track(&sg, name)? };
+    let sl = crate::ops_fx::slot(t, &spec[cut + 1..])?;
+    let k = t.fx.iter().position(|x| std::ptr::eq(x, sl)).unwrap_or(0);
+    let all: Vec<&togeda_project::types::Track> = sg.tracks.iter().chain(sg.returns.iter()).collect();
+    let idx: i64 = if main.is_some_and(|m| m.id == t.id) { -1 } else { all.iter().position(|x| x.id == t.id).map_or(-1, |i| i as i64) };
+    let end = song_end(&sg);
+    let f_of = |t: f64| js_round(map.frame_at(t));
+    let from = match from_s { Some(x) => f_of(tick(&sg, x)?), None => 0.0 };
+    let to = match to_s { Some(x) => f_of(tick(&sg, x)?), None => end };
+    if to <= from { bail!("nothing to analyze: the range is empty"); }
+    let at_f = (from - PREROLL).max(0.0);
+    let frames = js_round(to - at_f);
+    let skip = js_round(from - at_f) as usize;
+    let tmp = readbounce::prep_render("analyze", o)?;
+    let mut pr: Option<crate::print::Printed> = None;
+    let mut host: Option<crate::host::Host> = None;
+    let r = (|| -> Result<J> {
+        let order = run_render(&bin, &[tmp.join("song.esn1").to_string_lossy().into(), tmp.join("sources.tsv").to_string_lossy().into(), "0".into(), "-".into(), "--order".into()])?;
+        let order = parse_ordered(order.trim()).ok_or_else(|| anyhow!("Unexpected end of JSON input"))?;
+        // A bus or Main hears the prints of what plays into it (print cache); a track on the first level hears only its clips.
+        let level = if idx < 0 { 0.0 } else { list(&order, &["levels"]).get(idx as usize).and_then(|x| if let J::Num(n) = x { Some(*n) } else { None }).unwrap_or(0.0) };
+        if idx < 0 || level > 0.0 { pr = Some(print_plugins(o, &sg, from, to, false, None, false)?); }
+        let dir = pr.as_ref().map_or_else(|| tmp.join("prints"), |p| p.dir.clone());
+        let base = pr.as_ref().map_or_else(|| tmp.clone(), |p| p.scratch.clone());
+        std::fs::create_dir_all(&dir)?;
+        let input = dir.join(if idx < 0 { "tap-main.f32".to_string() } else { format!("in{idx}.f32") });
+        let mut args: Vec<String> = vec![base.join("song.esn1").to_string_lossy().into(), base.join("sources.tsv").to_string_lossy().into(), num(frames), "-".into(), "--from".into(), num(at_f), "--prints".into(), dir.to_string_lossy().into(), "--prints-at".into(), num(at_f)];
+        if idx < 0 { args.extend(["--print-input".into(), "-1".into(), input.to_string_lossy().into()]); } else { args.extend(["--print-inputs".into(), idx.to_string(), dir.to_string_lossy().into()]); }
+        run_render(&bin, &args)?;
+        let at_tick = map.tick_at(at_f);
+        let (bpm, sig) = (map.bpm_at(at_tick), map.sig_at(at_tick));
+        let turn = t.fx.iter().any(|x| crate::host::takes_turns(&x.plugin, &x.name, &x.vendor));
+        let mut through = |upto: usize, out: &std::path::Path| -> Result<()> {
+            if host.is_none() { host = Some(crate::host::Host::open(turn)?); }
+            let slots = slots_of(o, &sg, t, Some(upto))?;
+            // print_one deletes its input and events when done: each pass gets its own copies.
+            let ev = dir.join(format!("ev{idx}.bin"));
+            let (in_copy, ev_copy) = (dir.join(format!("tap-in-{upto}.f32")), dir.join(format!("tap-ev-{upto}.bin")));
+            std::fs::copy(&input, &in_copy)?;
+            let has_ev = idx >= 0 && ev.exists();
+            if has_ev { std::fs::copy(&ev, &ev_copy)?; }
+            let job = Job { id: format!("render:tap:{}", &uuid()[..8]), name: t.name.clone(), track_name: format!("{} (analyze)", t.name), project: o.project.clone(), project_name: o.name.clone(),
+                slots, input: in_copy, output: out.to_path_buf(), events: has_ev.then_some(ev_copy), frames: frames as usize, at: at_f, bpm, sig: (sig.0 as i32, sig.1 as i32) };
+            print_one(&mut host.as_mut().unwrap().ws, &job)
+        };
+        let look = |f32p: &std::path::Path, wav: &std::path::Path| -> Result<J> {
+            let buf = std::fs::read(f32p).map_err(|e| anyhow!("ENOENT: {}: {e}", f32p.display()))?;
+            let x: Vec<f32> = buf.chunks_exact(4).map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect();
+            let n = frames as usize;
+            if x.len() < n * 2 { bail!("Invalid typed array length: {}", n * 2); }
+            wav24(wav, &x[skip.min(n)..n], &x[n + skip.min(n)..n * 2])?;
+            look_at_file(&wav.to_string_lossy())
+        };
+        // Before: the chain up to the plug-in (the input itself for the first one); after: with it.
+        let pre = if k > 0 { let p = dir.join("tap-before.f32"); through(k - 1, &p)?; p } else { input.clone() };
+        let post = dir.join("tap-after.f32");
+        through(k, &post)?;
+        let a1 = look(&pre, &dir.join("tap-before.wav"))?;
+        let a2 = look(&post, &dir.join("tap-after.wav"))?;
+        let bar_at = |f: f64| bar(&sg, map.tick_at(f));
+        let brief = |l: &J| ob(vec![("lufs", at(l, &["lufs"]).cloned()), ("truePeak", at(l, &["truePeak"]).cloned()), ("loudnessRange", at(l, &["loudnessRange"]).cloned()),
+            ("crestDb", at(l, &["dynamics", "crestDb"]).cloned()), ("punchDb", at(l, &["dynamics", "punchDb"]).cloned()), ("balance", at(l, &["balance"]).cloned()), ("correlation", at(l, &["mono", "correlation"]).cloned())]);
+        let heard = heard_diff(&a1, &a2);
+        Ok(obj(vec![
+            ("at", s(format!("{} / {} {}{}", t.name, k + 1, sl.name, if fx_off(t, sl) { " (off in the project: heard as if on)" } else { "" }))),
+            ("range", s(format!("{}-{}", bar_at(from), bar_at(to)))),
+            ("heard", arr(if heard.is_empty() { vec![s("no audible change past the thresholds (0.3 LU, 0.5 dB crest, 2 points of balance, 1.5 dB of tone)")] } else { heard.into_iter().map(J::Str).collect() })),
+            ("before", brief(&a1)), ("after", brief(&a2)), ("later", arr(t.fx[k + 1..].iter().map(|x| s(x.name.clone())).collect())),
+        ]))
+    })();
+    if let Some(h) = host.take() { h.close(); }
+    let _ = std::fs::remove_dir_all(&tmp);
+    if let Some(p) = &pr { let _ = std::fs::remove_dir_all(&p.scratch); }
+    r
 }
 /// `/^\d+(?:\.\d+)?\s*(s|m|h)$/` or `/^\d{4}-\d\d-\d\d/`.
 pub fn is_age_or_time(v: &str) -> bool {

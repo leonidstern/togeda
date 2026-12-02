@@ -20,6 +20,7 @@ if [ "$1" = probe ]; then
   exit 0
 fi
 if [ "$1" = analyze-wav ] && [ "$FAKE_DECODE" != measure ]; then
+if [ "$1" = analyze-wav ] && [ -z "$FAKE_ANALYZE" ]; then
   case "$2" in
     *lowconf*) echo '{"key":{"name":"C major","confidence":0.3}}';;
     *Dm*) echo '{"key":{"name":"D minor","confidence":0.9}}';;
