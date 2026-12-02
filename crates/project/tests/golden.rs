@@ -1,10 +1,9 @@
 //! The TypeScript model's answers, frozen as files in crates/fixtures/parity (see crates/fixtures/README.md): no Node needed.
-//! - `<name>.dump.json`: the Rust reader's canonical dump of `<name>.togeda` must equal the page's (parity/compare.mjs).
-//! - `edit/<name>.json`: the same script of edits run with the Rust Editor gives the file the page's Model wrote
-//!   (parity/edit-parity.mjs), read back and compared.
-//! - `scenario/*`: concurrent edits that merge to one result, Undo that keeps a collaborator's newer change, the 200-step cap
-//!   (parity/edit-merge.mjs).
-//! Numbers match within 1e-9 (relative), everything else exactly, as compare.mjs does.
+//! - `<name>.dump.json`: the Rust reader's canonical dump of `<name>.togeda` must equal the page's.
+//! - `edit/<name>.json`: the same script of edits run with the Rust Editor gives the file the page's Model wrote,
+//!   read back and compared.
+//! - `scenario/*`: concurrent edits that merge to one result, Undo that keeps a collaborator's newer change, the 200-step cap.
+//! Numbers match within 1e-9 (relative), everything else exactly, as the TypeScript comparison did.
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 use togeda_project::canon::canonical;
@@ -65,7 +64,7 @@ fn with_files(script: &Value, dir: &Path) -> Vec<Value> {
 }
 impl Replica {
     fn run(&mut self, script: &[Value]) -> Runner { let mut r = Runner::new(); r.run(&mut self.ed, script).unwrap(); r }
-    /// Saves, then reads the file back with the Rust reader, as edit-parity.mjs does.
+    /// Saves, then reads the file back with the Rust reader, as the TypeScript side did.
     fn dump(self, tmp: &Path, tag: &str) -> Value {
         let out = tmp.join(format!("{tag}.togeda"));
         let p = self.parts;

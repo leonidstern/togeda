@@ -19,7 +19,7 @@ import { sectionAt } from "../review/data";
 import { Scrub, usePhone, type ScrubPin } from "../review/mixView";
 import { LISTEN } from "./player";
 import { useApp, type MenuEntry } from "../arrange/ui/ctx";
-import { appLink } from "../arrange/bridge/name";
+import { appLink } from "../links";
 import { clock } from "../arrange/voice";
 
 /** Projects: yours and the ones shared with you, newest edit first, each opening in this listen view. */

@@ -1,11 +1,10 @@
 // The listen page's entry (Leo 2026-12-01, "do recs", option 8 of the native map): a project link in a browser opens
-// the listen view with its own, much smaller module graph. arrange/boot.ts loads this instead of the editor
-// (arrange/main.tsx) when ./decide.ts says so, so the editor, its timeline (CanvasKit), engine client and panels
-// never download here. What it shares with the editor: the project's doc and its sync (../sync/client.ts, Loro), the
-// model's reads, the comments (../arrange/collab.ts) and their panel (../arrange/ui/Collab.tsx).
+// the listen view (./boot.ts loads it). The web editor is gone (Leo 2026-12-02, web removal step 6): what is left of
+// web/src/arrange is what this view reads, the project's doc and its sync (../sync/client.ts, Loro), the model's
+// reads, the comments (../arrange/collab.ts) and their panel (../arrange/ui/Collab.tsx).
 //
-// What the editor's startup did for the listen view, and this does: open the link, open the project, mount the
-// comments, play the newest mix (./player.ts), take Space and the comment keys, and remove the page's #boot loader.
+// It opens the link, opens the project, mounts the comments, plays the newest mix (./player.ts), takes Space and the
+// comment keys, and removes the page's #boot loader.
 
 import { createRoot } from "react-dom/client";
 import { homeUrl, openLink, projectFromUrl, devUser as savedDevUser } from "../account";
@@ -21,7 +20,8 @@ import { commentKey, localKeySet } from "../arrange/keySet";
 import { registerServiceWorkerLater } from "../offline";
 import { watchForUpdates } from "../update";
 import { traceProject } from "../traced";
-import type { Ctx, MenuEntry, MenuState } from "../arrange/ui/ctx";
+import type { Ctx, LocalState, MenuEntry, Presence } from "../arrange/ui/ctx";
+import { Undo } from "../arrange/undo";
 import { tidy } from "../arrange/menuRules";
 import { ListenApp } from "./App";
 import { ListenPlayer, setListen } from "./player";
@@ -49,8 +49,7 @@ const relayUrl = params.get("relay") ?? (import.meta.env.VITE_RELAY_URL as strin
 const apiUrl = (import.meta.env.VITE_API_URL as string | undefined) ?? "http://localhost:8081";
 const mediaUrl = (import.meta.env.VITE_MEDIA_URL as string | undefined) ?? "http://localhost:8787";
 
-const sync = await openProject<{ colorIdx: number; area: string; cursor: null; sel: never[]; drag: null; play: null; slot: null }>(
-  { project, relayUrl, devUser, local: localSync(project) }, { area: "arr", cursor: null, sel: [], drag: null, play: null, slot: null });
+const sync = await openProject<Presence>({ project, relayUrl, devUser, local: localSync(project) }, { area: "arr" });
 const model = new Model(sync.doc, sync.user);
 // The listen view never decodes: its pipeline has no backend and only streams (./player.ts).
 const pipe = new MediaPipeline({ api: apiUrl, media: mediaUrl, project, rate: 48000, auth: () => sync.auth(), localOnly: () => isLocalProject(project) });
@@ -63,14 +62,17 @@ pipe.addEventListener("originals", () => ui.bump());
 const toastListeners = new Set<(text: string) => void>();
 const toast = (text: string) => toastListeners.forEach((f) => f(text));
 let collab: Collab | null = null;
-const st = { menu: null as MenuState | null, shortcuts: false, notesOver: null, tryEdit: null };
+const st: LocalState = { menu: null, notesOver: null, tryEdit: null };
+// Undo steps for an agent edit's Revert (the only edit made here besides comments and Notes).
+const undo = new Undo(sync.doc, sync.undo, (peer) => sync.presence.get(peer)?.user || null);
+const inApp = (what: string) => () => toast(`${what} is in the Togeda app.`);
 const seek = (tick: number) => player.seek(model.ticksToFrames(Math.max(0, tick)) / model.rate());
 const playheadTick = () => model.framesToTicks(player.time() * model.rate());
 const unavailable = (what: string) => async (): Promise<never> => { throw new Error(`${what} is in the Togeda app`); };
 
-// The editor's Ctx, with only what the reused panels read here (comments, Versions, Share, the Projects menu).
-const ctx = {
-  ui, model, sync, st,
+// What the panels read (comments, Versions, Share, the Projects menu).
+const ctx: Ctx = {
+  ui, model, sync, st, undo,
   layout: signal(),
   collab: () => collab,
   canEdit: () => sync.canEdit(),
@@ -81,19 +83,22 @@ const ctx = {
   toasts: { listen(f: (text: string) => void) { toastListeners.add(f); return () => toastListeners.delete(f); } },
   playing: () => player.playing(),
   playhead: playheadTick,
-  copy: { bringBack: () => toast("Bring Back Tracks is in the Togeda app.") },
+  copy: { bringBack: inApp("Bring Back Tracks") },
+  browse: { selectClips: () => {} },
   act: {
     openMenu: (x: number, y: number, items: MenuEntry[], keyboard?: boolean) => { st.menu = { x, y, items: tidy(items), keyboard }; ui.bump(); },
     closeMenu: () => { st.menu = null; ui.bump(); },
-    setShortcuts: (on: boolean) => { st.shortcuts = on; },
     play: () => player.play(),
     locate: seek,
     setLoop: () => {},
     invalidate: () => {},
     sendReview: unavailable("Send for Review"),
     reviewCover: async () => null,
+    selectFx: () => {},
+    setDetail: () => {},
+    showTrack: () => {},
   },
-} as unknown as Ctx;
+};
 
 collab = await mountCollab({
   project, relayUrl, sync, model, version: null, canvasEl: document.createElement("canvas"), toast, review: null,

@@ -110,7 +110,6 @@ export interface SyncClient<P extends { colorIdx: number }> {
   close(): Promise<void>;
 }
 
-
 // ---------- IndexedDB (CD-61, CD-62) ----------
 
 function req<T>(r: IDBRequest<T>): Promise<T> {
@@ -135,50 +134,11 @@ type Meta = { ackedOwn: number };
  */
 let loroInit: Promise<unknown> | null = null;
 /**
- * Loro's WebAssembly, fetched and compiled once: arrange/main.tsx starts it at the page's start, beside the
+ * Loro's WebAssembly, fetched and compiled once: listen/main.tsx starts it at the page's start, beside the
  * project's own loading, and the docs below wait for it. (Two inits at once would make two instances.)
  */
 export function loroReady(): Promise<unknown> {
   return (loroInit ??= init({ module_or_path: wasmUrl }).catch((e: unknown) => { loroInit = null; throw e; }));
-}
-
-export async function readStored(project: string, comments = false): Promise<LoroDoc | null> {
-  const db = await new Promise<IDBDatabase>((ok, err) => {
-    const r = indexedDB.open(`daw-${project}${comments ? "-comments" : ""}`, 1);
-    r.onupgradeneeded = () => { r.result.createObjectStore("kv"); r.result.createObjectStore("log", { autoIncrement: true }); };
-    r.onsuccess = () => ok(r.result);
-    r.onerror = () => err(r.error);
-  });
-  try {
-    const tx = db.transaction(["kv", "log"], "readonly");
-    const snap: Uint8Array | undefined = await req(tx.objectStore("kv").get("snap"));
-    const log = entries(await req(tx.objectStore("log").getAll()));
-    const blobs = [...(snap ? [snap] : []), ...log.map((e) => e.u)];
-    if (!blobs.length) return null;
-    const doc = new LoroDoc();
-    doc.importBatch(blobs);
-    return doc;
-  } finally { db.close(); }
-}
-
-/**
- * The doc's kv store as JSON (peers, retired, adopted, meta:<peer> acks; not the snapshot), for the app's working
- * copy (bridge core/DocStore.h, docs/dev/doc-store.md). "{}" when the project has none.
- */
-export async function readStoredKv(project: string, comments = false): Promise<string> {
-  const db = await new Promise<IDBDatabase>((ok, err) => {
-    const r = indexedDB.open(`daw-${project}${comments ? "-comments" : ""}`, 1);
-    r.onupgradeneeded = () => { r.result.createObjectStore("kv"); r.result.createObjectStore("log", { autoIncrement: true }); };
-    r.onsuccess = () => ok(r.result);
-    r.onerror = () => err(r.error);
-  });
-  try {
-    const store = db.transaction("kv", "readonly").objectStore("kv");
-    const [keys, values] = await Promise.all([req(store.getAllKeys()), req(store.getAll())]);
-    const out: Record<string, unknown> = {};
-    keys.forEach((k, i) => { if (typeof k === "string" && k !== "snap" && k !== "meta") out[k] = values[i]; });
-    return JSON.stringify(out);
-  } finally { db.close(); }
 }
 
 /**
@@ -806,44 +766,3 @@ export async function openProject<P extends { colorIdx: number }>(
   };
 }
 
-/** A read-only doc from a version snapshot (CD-71): same shape, no network. */
-export async function openSnapshot<P extends { colorIdx: number }>(
-  project: string, devUser: string | null, bytes: Uint8Array | ((doc: LoroDoc) => void), initial: Omit<P, "colorIdx" | "user">,
-  status = "Earlier version, read-only",
-): Promise<SyncClient<P>> {
-  await loroReady();
-  const doc = new LoroDoc();
-  // Bytes of a saved version, or a doc made here (a review: ../review/doc.ts).
-  if (typeof bytes === "function") bytes(doc); else doc.import(bytes);
-  const local = { user: "", ...initial, colorIdx: 0 } as unknown as P;
-  return {
-    doc, me: "0", user: "", undo: new UndoManager(doc, {}), presence: new EphemeralStore<Record<string, P>>(30_000), loadMs: 0,
-    local: () => local,
-    setPresence: () => {},
-    colorIdx: () => 0,
-    canEdit: () => false,
-    role: () => 3,
-    joined: () => true,
-    net: () => "online",
-    unacked: () => 0,
-    alone: () => true,
-    statusText: () => status,
-    statusState: () => "saved",
-    onChange: () => {},
-    onBlob: () => {},
-    sendSlowly: () => {},
-    flush: async () => {},
-    auth: async () => {
-      const link = linkToken(project);
-      const h: Record<string, string> = link ? { "X-Share-Link": link } : {};
-      if (devUser) return { ...h, "X-Dev-User": devUser };
-      const t = await accessToken();
-      return t ? { ...h, Authorization: `Bearer ${t}` } : h;
-    },
-    connect: () => {},
-    adoptPeers: async () => {},
-    take: (b) => { doc.import(b); },
-    ownPeers: () => [],
-    close: async () => {},
-  };
-}

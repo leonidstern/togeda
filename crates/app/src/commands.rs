@@ -1070,6 +1070,7 @@ mod tests {
     fn a_picked_key_set_is_remembered_and_its_keys_are_the_ones_bound() {
         let _g = PREFS_TEST.lock().unwrap_or_else(|e| e.into_inner());
         let dir = std::env::temp_dir().join(format!("togeda-keys-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir); // a run before this one with the same process id (the Mac runner keeps temp)
         std::fs::create_dir_all(&dir).unwrap();
         // The only test that reads or writes the prefs file in this crate's unit tests.
         unsafe { std::env::set_var("DAW_BRIDGE_DATA", &dir); }
@@ -1081,6 +1082,7 @@ mod tests {
         assert!(!live_keys(KeySet::Live).contains(&"cmd-alt-b"), "not Pro Tools' Bounce Mix");
         KeySet::Logic.save();
         assert_eq!(KeySet::saved(), KeySet::Logic);
+        KeySet::ProTools.save();
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1110,6 +1112,24 @@ mod tests {
                             }
                         }
                     }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn no_command_takes_a_key_the_mac_or_the_windows_tabs_keep() {
+        // macOS's own (Quit, Hide, Minimize, Spotlight, app and window switching), the menu bar's New Project and
+        // the tab keys bound beside the table (was web/scripts/keys-test.mjs's reserved and tab checks).
+        let mut kept = vec!["cmd-q", "cmd-h", "cmd-alt-h", "cmd-m", "cmd-space", "cmd-tab", "cmd-`", "cmd-n", "cmd-,"];
+        let tabs: Vec<String> = (1..=8).map(|n| format!("cmd-{n}")).collect();
+        kept.extend(tabs.iter().map(String::as_str));
+        let tab_commands = [("cmd-w", "Close Tab"), ("cmd-shift-w", "Close Window"), ("cmd-shift-t", "Reopen Closed Tab"), ("ctrl-tab", "Next Tab"), ("ctrl-shift-tab", "Previous Tab")];
+        for set in KeySet::ALL {
+            for c in COMMANDS {
+                for k in c.keys_in(set) {
+                    assert!(!kept.contains(k), "{} takes {k}, which the Mac keeps ({})", c.name, set.name());
+                    if let Some((_, owner)) = tab_commands.iter().find(|(t, _)| t == k) { assert_eq!(&c.name, owner, "{k} is the tabs' ({})", set.name()); }
                 }
             }
         }

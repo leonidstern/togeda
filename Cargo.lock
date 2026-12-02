@@ -6265,6 +6265,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+ "togeda-editor-core",
  "togeda-project",
  "togeda-snapshot",
  "togeda-video",

@@ -3,7 +3,7 @@
 // `togeda`, with no Mac tools: AUSampler drum kits (sampler.ts). Binary plists aren't read here (the app reads
 // both; `togeda` turns binary into XML with plutil first).
 
-import { fromBase64, toBase64 } from "../bytes";
+import { fromBase64 } from "../bytes";
 
 export type PlistValue = string | number | boolean | Uint8Array | Date | PlistValue[] | PlistDict | { real: number };
 export type PlistDict = { [key: string]: PlistValue };
@@ -12,7 +12,6 @@ const unescape = (s: string) => s.replace(/&(lt|gt|amp|quot|apos|#\d+|#x[0-9a-f]
   const l = e.toLowerCase();
   return l === "lt" ? "<" : l === "gt" ? ">" : l === "amp" ? "&" : l === "quot" ? '"' : l === "apos" ? "'" : String.fromCodePoint(l[1] === "x" ? parseInt(l.slice(2), 16) : parseInt(l.slice(1), 10));
 });
-const escape = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
 const b64decode = (s: string) => fromBase64(s.replace(/\s+/g, ""));
 
@@ -70,32 +69,5 @@ export function parsePlist(xml: string): PlistValue {
   return v;
 }
 
-/** Writes a value as an XML plist. Whole numbers are integers unless given as { real }. */
-export function plistXml(v: PlistValue): string {
-  const out: string[] = ['<?xml version="1.0" encoding="UTF-8"?>', '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">', '<plist version="1.0">'];
-  const put = (x: PlistValue, pad: string) => {
-    if (typeof x === "string") out.push(`${pad}<string>${escape(x)}</string>`);
-    else if (typeof x === "boolean") out.push(`${pad}<${x}/>`);
-    else if (typeof x === "number") out.push(Number.isInteger(x) ? `${pad}<integer>${x}</integer>` : `${pad}<real>${x}</real>`);
-    else if (x instanceof Uint8Array) out.push(`${pad}<data>${toBase64(x)}</data>`);
-    else if (x instanceof Date) out.push(`${pad}<date>${x.toISOString().replace(/\.\d+Z$/, "Z")}</date>`);
-    else if (Array.isArray(x)) {
-      if (!x.length) { out.push(`${pad}<array/>`); return; }
-      out.push(`${pad}<array>`); for (const y of x) put(y, pad + "\t"); out.push(`${pad}</array>`);
-    } else if ("real" in x && typeof (x as { real: unknown }).real === "number" && Object.keys(x).length === 1) out.push(`${pad}<real>${(x as { real: number }).real}</real>`);
-    else {
-      const keys = Object.keys(x);
-      if (!keys.length) { out.push(`${pad}<dict/>`); return; }
-      out.push(`${pad}<dict>`);
-      for (const k of keys) { out.push(`${pad}\t<key>${escape(k)}</key>`); put((x as PlistDict)[k], pad + "\t"); }
-      out.push(`${pad}</dict>`);
-    }
-  };
-  put(v, "");
-  out.push("</plist>", "");
-  return out.join("\n");
-}
-
-/** UTF-8 text to base64 and back (plug-in states travel as base64). */
-export function textToB64(s: string): string { return toBase64(new TextEncoder().encode(s)); }
+/** Base64 to UTF-8 text (plug-in states travel as base64). */
 export function b64ToText(s: string): string { return new TextDecoder().decode(b64decode(s)); }

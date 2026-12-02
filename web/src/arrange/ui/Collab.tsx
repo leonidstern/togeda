@@ -1,17 +1,15 @@
 // Banner, comments and history panel, ruler pins and the sign-in sheet
 // (product-ux.md sections 3, 10 and 11). State and actions: ../collab.ts.
 
-import { useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { Button } from "react-aria-components";
-import { ago, homeUrl, signInWithGoogle } from "../../account";
+import { homeUrl, signInWithGoogle } from "../../account";
 import { personColor } from "../../palette";
 import { ShareDialog } from "../../ShareDialog";
 import { useSignal } from "../../ui/store";
 import { Icon } from "../../ui/Icon";
-import { Avatar, Checkbox, cx, fieldClass, menuItem, menuPop, Push, pushClass, Seg, segItemSm, segOn, Select, Sheet, sheetBody, sheetH2, Tip, Tool } from "../../ui/kit";
-import { SIZE } from "../../ui/sizes";
-import { FrameStill } from "./PicturePins";
-import { pinShift, type ChatEntry, type Collab, type Reply, type Spot, type Thread } from "../collab";
+import { Avatar, Checkbox, cx, fieldClass, menuItem, menuPop, Push, pushClass, Seg, segItemSm, segOn, Select, Sheet, sheetBody, sheetH2, Tool } from "../../ui/kit";
+import { type ChatEntry, type Collab, type Reply, type Spot, type Thread } from "../collab";
 import { whenAt } from "../when";
 import { COMMENT_NEXT, COMMENT_PREV, keyLabel } from "../keys";
 import { commentKey } from "../keySet";
@@ -22,12 +20,11 @@ import { sayEdit } from "../agentSay";
 import { barsOf, findPlace, offersAt, type OfferPlace } from "../offers";
 import { albumMix, albumMixChanged, setAlbumMix } from "../../albumMix";
 import { ButtonMenu } from "./ContextMenu";
-import { leaveVoice, RecordButton, TakeBar, useRecorder, VoiceNote } from "./VoiceNote";
-import { spoken, type Take } from "../voice";
+import { RecordButton, TakeBar, useRecorder, VoiceNote } from "./VoiceNote";
+import { spoken } from "../voice";
 import { newerUrl } from "../../review/data";
 import { LISTEN } from "../../listen/player";
 import { isLocalProject } from "../../localProjects";
-import { agentAsked, agentFailed, agentWorking, askAgent, canAskAgent, stopAgent } from "../agentAsk";
 
 const small = "text-fg-2 text-xs";
 const linkBtn = "border-0 bg-transparent text-accent px-0.5 text-xs";
@@ -42,7 +39,6 @@ const grow = (el: HTMLTextAreaElement) => {
   el.style.overflowY = el.scrollHeight + 2 > 180 ? "auto" : "hidden";
 };
 
-const RULER_H = SIZE.ruler; // canvas.ts's own RULER_H, without loading the timeline
 
 export function CollabBanner() {
   const { ui, collab } = useApp();
@@ -78,7 +74,7 @@ export function CollabBanner() {
 }
 
 export function CollabSheets({ project }: { project: string }) {
-  const { ui, collab, model, act, picture } = useApp();
+  const app = useApp(), { ui, collab, model, act } = app;
   useSignal(ui);
   useSignal(albumMixChanged);
   const mix = albumMix();
@@ -88,9 +84,9 @@ export function CollabSheets({ project }: { project: string }) {
   const here = isLocalProject(project);
   return (
     <>
-      <ShareDialog project={project} isOpen={c.shareOpen} onOpenChange={c.setShareOpen} onChange={c.reloadInfo} initial={c.info} card={act.shareCard} copyOnline={act.copyOnline} stopSharing={act.stopSharing}
+      <ShareDialog project={project} isOpen={c.shareOpen} onOpenChange={c.setShareOpen} onChange={c.reloadInfo} initial={c.info} card={act.shareCard}
         review={c.canEditProject() ? { reviews: c.reviews, hasPicture: !here && !!model.videoCopy(), pictureUnshared: !here && !!model.video() && !model.videoCopy(),
-          sharePicture: () => picture.edit.openShare(), tab: c.shareTab, setTab: c.setShareTab, job: c.reviewJob, sent: c.reviewSent,
+          sharePicture: () => app.toast("Share Picture Copy is in the Togeda app."), tab: c.shareTab, setTab: c.setShareTab, job: c.reviewJob, sent: c.reviewSent,
           clearSent: () => c.setReviewSent(null), send: act.sendReview, loadCover: act.reviewCover, setOff: c.setReviewerOff,
           albums: (lifted.albums?.() ?? []).filter((a) => a.songs.some((x) => x.id === project)).map((a) => ({ id: a.id, name: a.name, count: a.songs.length })),
           openAlbum: (id) => lifted.openAlbum?.(id),
@@ -117,14 +113,12 @@ function SignInSheet({ c }: { c: Collab }) {
 /** New Comment…: a box at the panel's foot that says where the comment goes (Leo 2026-10-28). */
 function NewComment({ c, spots }: { c: Collab; spots: Spot[] }) {
   const app = useApp(), { keySet } = app;
-  // Ask Agent… from a right-click (rec 1): in the Togeda app the agent starts on it; elsewhere it's a comment to
-  // @Claude, which an agent at work reads (`togeda comments --for Claude`).
-  const asksHere = canAskAgent() && !c.reviewer && app.canEdit();
-  const [body, setBody] = useState(c.asking && !asksHere ? "@Claude " : "");
+  // Ask Agent… from a right-click (rec 1): a comment to @Claude, which an agent at work reads (`togeda comments
+  // --for Claude`); the Togeda app starts the agent itself.
+  const [body, setBody] = useState(c.asking ? "@Claude " : "");
   const rec = useRecorder("new", "for the new comment");
   const ready = (!!body.trim() || rec.state === "done") && rec.state !== "recording" && !c.sending;
-  const asking = c.asking && asksHere;
-  const post = () => { if (asking) void askWith(app, c, body, ready, rec.take); else if (ready) void c.post(body, rec.take); };
+  const post = () => { if (ready) void c.post(body, rec.take); };
   const voice = rec.state !== "idle" || !!rec.error;
   return (
     <div id="new-comment" className="flex-none border-t border-edge px-2.5 py-2 flex flex-col gap-1.5">
@@ -139,8 +133,7 @@ function NewComment({ c, spots }: { c: Collab; spots: Spot[] }) {
       <div className="acts flex flex-wrap items-center justify-end gap-1.5">
         {c.canVoice() && <span className="mr-auto"><RecordButton rec={rec} disabled={!!c.sending} icon /></span>}
         <Push small data-cancel-new onPress={() => c.closeNewComment()}>Cancel</Push>
-        <AskAgentButton c={c} body={body} ready={ready} take={rec.take} primary={asking} />
-        <Push small primary={!asking} data-post-new isDisabled={!ready} onPress={() => { if (ready) void c.post(body, rec.take); }}>{c.sending === "new" ? "Sending…" : "Comment"}</Push>
+        <Push small primary data-post-new isDisabled={!ready} onPress={() => { if (ready) void c.post(body, rec.take); }}>{c.sending === "new" ? "Sending…" : "Comment"}</Push>
       </div>
     </div>
   );
@@ -154,7 +147,7 @@ export function SidePanel() {
   return (
     // In the listen view a phone has it under the mix, not over it (./Listen.tsx).
     <aside id="panel" className={cx("w-[300px] flex-none flex flex-col bg-fill-1 border-l border-edge min-h-0 max-[699px]:w-auto max-[699px]:border-l-0",
-      LISTEN ? "max-[699px]:flex-1 max-[699px]:border-t" : "max-[699px]:absolute max-[699px]:inset-0 max-[699px]:z-30")}>
+      "max-[699px]:flex-1 max-[699px]:border-t")}>
       {c.panel === "comments" ? (c.commentsTab === "notes" ? <Notes c={c} /> : <Comments c={c} />) : <History c={c} />}
     </aside>
   );
@@ -248,8 +241,8 @@ function ChatList({ c }: { c: Collab }) {
     <div ref={box} id="chat-list" className={cx(panelBody, "!gap-1.5")} onScroll={(e) => { const el = e.currentTarget; atEnd.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40; }}>
       {!c.canComment() && <p className={cx(small, "my-3")}>{c.signed ? "You can read the chat. Ask for comment access to write." : "Sign in to write."}</p>}
       <span className="flex-1" />
-      {rows.map((r) => r.k === "runs" ? <AgentRuns key={r.x.id} c={c} x={r.x} /> : <ChatMsg key={r.m.id} c={c} t={r.t} m={r.m} end={r.end} fresh={r.m.id === newFrom} app={app} />)}
-      {!rows.length && <p className={cx(small, "my-3")}>{c.reviewer ? "No comments yet. Press C, or + Comment, then click the mix where something should change." : `Talk about the whole project here, or ask the agent. Press ${keyLabel(commentKey(app.keySet()))} and click a clip, a track or some bars to pin a comment there: it shows here too.`}</p>}
+      {rows.map((r) => r.k === "runs" ? <AgentRuns key={r.x.id} c={c} x={r.x} /> : <ChatMsg key={r.m.id} c={c} t={r.t} m={r.m} end={r.end} fresh={r.m.id === newFrom} />)}
+      {!rows.length && <p className={cx(small, "my-3")}>{c.reviewer ? "No comments yet. Press C, or + Comment, then click the mix where something should change." : `Talk about the whole project here. Press ${keyLabel(commentKey(app.keySet()))} and click a clip, a track or some bars to pin a comment there: it shows here too.`}</p>}
     </div>
   );
 }
@@ -290,7 +283,7 @@ function answers(t: Thread, m: Thread | Reply): Thread | Reply | null {
  * their name; the time in its line, and on yours a ✓ once someone answered it (or the thread was resolved after it).
  * The thread's newest message carries the agent's choices, its line while it works and the edits it made.
  */
-function ChatMsg({ c, t, m, end, fresh, app }: { c: Collab; t: Thread; m: Thread | Reply; end: boolean; fresh: boolean; app: ReturnType<typeof useApp> }) {
+function ChatMsg({ c, t, m, end, fresh }: { c: Collab; t: Thread; m: Thread | Reply; end: boolean; fresh: boolean }) {
   const root = m === t;
   const key = `${root ? "c" : "r"}:${t.id}:${m.id}`;
   const mine = m.author === c.myId();
@@ -300,14 +293,8 @@ function ChatMsg({ c, t, m, end, fresh, app }: { c: Collab; t: Thread; m: Thread
   const to = answers(t, m);
   const ms = [t, ...t.replies];
   const answered = mine && (ms.some((x) => x.at > m.at && x.author !== c.myId()) || (!!t.resolved && !ms.some((x) => x.at > m.at)));
-  const busy = agentWorking(t.id), whyNot = agentFailed(t.id);
-  const agentOk = canAskAgent() && !c.reviewer && app.canEdit() && !t.id.startsWith("rv:");
-  const liveProgress = t.progress && !t.resolved && (busy || Date.now() - t.progress.at < 10 * 60_000) ? t.progress : null;
+  const liveProgress = t.progress && !t.resolved && Date.now() - t.progress.at < 10 * 60_000 ? t.progress : null;
   const pick = end && !root && !t.resolved && (m as Reply).choices?.length && m.author.startsWith("agent:") ? m as Reply : null;
-  const choose = async (i: number) => {
-    const text = `Picked ${String.fromCharCode(65 + i)}: ${pick!.choices![i].label}`;
-    if (await c.reply(t.id, text)) await askAgent(app.projectId(), t.id, text).catch((e) => app.toast(`Couldn't ask the agent: ${(e as Error).message}`));
-  };
   const time = chatTime(m.at);
   // A pin's messages say where it is (Leo 2026-11-30, "merge chat and pins"); a click opens its card on the track.
   const pin = t.anchor.k !== "song";
@@ -324,9 +311,7 @@ function ChatMsg({ c, t, m, end, fresh, app }: { c: Collab; t: Thread; m: Thread
       <div className="mh flex items-center gap-1.5 min-h-4">
         {!mine && <b className="font-medium min-w-0 truncate">{who(c, m.author)}</b>}
         <small className={cx(small, "flex-none", mine && "ml-auto")} title={new Date(m.at).toLocaleString()}>{time}{root && (m as Thread).editedAt ? " · edited" : ""}</small>
-        {mine && (answered
-          ? <span className="tick text-fg text-xs leading-none" role="img" aria-label="Answered" data-answered>✓</span>
-          : busy && end ? <span className="tick text-fg-2 text-xs leading-none" role="img" aria-label="The agent is on it">…</span> : null)}
+        {mine && answered && <span className="tick text-fg text-xs leading-none" role="img" aria-label="Answered" data-answered>✓</span>}
         {own && !isEditing && (
           <ButtonMenu label="More for this message" placement="bottom end" items={[
             { id: "edit", label: "Edit", data: { edit: key }, run: () => { setText(m.body); c.setEditing(key); } },
@@ -351,61 +336,30 @@ function ChatMsg({ c, t, m, end, fresh, app }: { c: Collab; t: Thread; m: Thread
       </> : m.body && <p className="m-0 whitespace-pre-wrap [overflow-wrap:anywhere]">{withMentions(m.body, m.mentions.map((id) => c.nameOf(id)))}</p>}
       {m.voice && !isEditing && <VoiceNote c={c} v={m.voice} k={key} />}
     </div>
-    {/* The agent's question: its rows under it, the tap is the answer and the next ask (labit's --choice). */}
-    {pick && (
-      <div className="agent-choices self-start w-[88%] flex flex-col gap-1" role="group" aria-label="The agent's choices">
-        {pick.choices!.map((ch, i) => (
-          <Push key={i} small primary={i === pick.recommend} data-agent-choice={String.fromCharCode(65 + i)} isDisabled={busy || !agentOk}
-            className="w-full !justify-start text-left !h-auto min-h-ctl-sm py-1 !whitespace-normal" onPress={() => void choose(i)}>
-            <span className="flex flex-col items-start min-w-0">
-              <span>{String.fromCharCode(65 + i)}. {ch.label}{i === pick.recommend ? " (recommended)" : ""}</span>
-              {ch.hint && <span className="text-micro opacity-70">{ch.hint}</span>}
-            </span>
-          </Push>
-        ))}
-      </div>
-    )}
+    {/* The agent's question: its choices under it, answered in the Togeda app (labit's --choice). */}
+    {pick && <Choices pick={pick} className="self-start w-[88%]" />}
     {end && t.edits?.length ? <div className={chatEdits}><EditGroup c={c} edits={t.edits} pins={c.threads().filter((x) => x.askedIn === t.id)} comment={t.id} /></div> : null}
-    {end && (busy || liveProgress) && (
-      <div className={cx("agent-run self-start flex items-center gap-1.5", small)} data-agent-progress={t.id}>
-        <span className="flex-1">{liveProgress ? <><b className="font-medium">{agentName(liveProgress.by)}</b> · {liveProgress.text}</> : "The agent is on it. Its answer and edits show here."}</span>
-        {busy && <Push small data-agent-stop={t.id} onPress={() => stopAgent(t.id)}>Stop</Push>}
-      </div>
+    {end && liveProgress && (
+      <div className={cx("agent-run self-start", small)} data-agent-progress={t.id}><b className="font-medium">{agentName(liveProgress.by)}</b> · {liveProgress.text}</div>
     )}
-    {end && !busy && whyNot && <div className={cx("agent-run self-start", small)}>The agent stopped: {whyNot}</div>}
   </>;
 }
 
-/**
- * The Chat's box (rec 1): Send is a message to the whole project. Ask Agent sends it and asks the agent; while the
- * newest message is the agent's answer, it answers that (the agent goes on where it was), as in labit's chat.
- */
+/** The Chat's box (rec 1): Send is a message to the whole project (Ask Agent is the Togeda app's). */
 function ChatBox({ c }: { c: Collab }) {
   const app = useApp();
   const [body, setBody] = useState("");
   const rec = useRecorder("new", "for the chat");
   const ready = (!!body.trim() || rec.state === "done") && rec.state !== "recording" && !c.sending;
-  const asks = canAskAgent() && !c.reviewer && app.canEdit();
-  const answering = asks ? c.chatAnswering() : null;
-  const busy = !!answering && agentWorking(answering.id);
   const send = async () => { if (ready && (await c.say(body, rec.take))) { setBody(""); rec.discard(); } };
-  const ask = async () => {
-    const text = body.trim();
-    if (!ready || !text) return;
-    const id = answering ? ((await c.reply(answering.id, body, rec.take)) ? answering.id : null) : await c.say(body, rec.take);
-    if (!id) return;
-    setBody(""); rec.discard();
-    await askAgent(app.projectId(), id, text).catch((e) => app.toast(`Couldn't ask the agent: ${(e as Error).message}`));
-  };
   const ref = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => { if (c.chatFocus) ref.current?.querySelector("textarea")?.focus(); }, [c.chatFocus]);
   const voice = rec.state !== "idle" || !!rec.error;
-  const who = answering ? agentName(answering.replies[answering.replies.length - 1].author) : "";
   return (
     <div ref={ref} id="chat-box" className="flex-none border-t border-edge px-2.5 py-2 flex flex-col gap-1.5">
       {c.canVoice() && <TakeBar rec={rec} />}
       <MentionBox c={c} above className={cx(textarea, "min-h-ctl")} id="chat-body" rows={voice ? 1 : 2}
-        placeholder={voice ? "Add a line (optional)…" : answering ? `Message the project, or answer ${who}…` : asks ? "Message the project, or ask the agent…" : "Message the project… Type @ to name someone."}
+        placeholder={voice ? "Add a line (optional)…" : "Message the project… Type @ to name someone."}
         value={body} onChange={setBody} onSend={() => void send()} onCancel={() => { setBody(""); rec.discard(); (document.activeElement as HTMLElement | null)?.blur(); }} />
       <div className="acts flex flex-wrap items-center justify-end gap-1.5">
         {c.canVoice() && <RecordButton rec={rec} disabled={!!c.sending} icon />}
@@ -413,10 +367,7 @@ function ChatBox({ c }: { c: Collab }) {
         <Tool dim small data-new-comment aria-label="Pin a Comment…" data-info={`Pin a Comment…: on the selection, a clip or the playhead (or press ${keyLabel(commentKey(app.keySet()))} and click the timeline)`}
           onPress={() => c.openNewComment()}><Icon name="pin" /></Tool>
         <span className="mr-auto" />
-        <Push small primary={!asks} data-chat-send isDisabled={!ready} onPress={() => void send()}>{c.sending === "new" ? "Sending…" : "Send"}</Push>
-        {asks && <Push small primary data-chat-ask data-answering={answering?.id} isDisabled={!ready || !body.trim() || busy} onPress={() => void ask()}
-          data-info={answering ? `Answer ${who}: sends it to ${who}, who goes on where it was` : "Ask Agent: sends it and starts Claude Code on this project to answer (its edits come in here, to Revert or Keep)"}>
-          {answering ? `Answer ${who}` : "Ask Agent"}</Push>}
+        <Push small primary data-chat-send isDisabled={!ready} onPress={() => void send()}>{c.sending === "new" ? "Sending…" : "Send"}</Push>
       </div>
     </div>
   );
@@ -490,24 +441,6 @@ function MentionBox({ c, value, onChange, onSend, onCancel, className, above, ..
   );
 }
 
-/**
- * Ask Agent beside Comment (../agentAsk.ts): the comment goes in as usual, then the Togeda app starts an agent
- * on it. Only in the app, for people who can edit, with words to ask.
- */
-/** Posts the new comment, then asks the agent in its thread (Ask Agent beside Comment, and Return when asking). */
-async function askWith(app: ReturnType<typeof useApp>, c: Collab, body: string, ready: boolean, take: Take | null) {
-  const text = body.trim();
-  if (!ready || !text || !(await c.post(body, take)) || !c.openThread) return;
-  await askAgent(app.projectId(), c.openThread, text).catch((e) => app.toast(`Couldn't ask the agent: ${(e as Error).message}`));
-}
-
-function AskAgentButton({ c, body, ready, take, primary }: { c: Collab; body: string; ready: boolean; take: Take | null; primary?: boolean }) {
-  const app = useApp();
-  if (!canAskAgent() || c.reviewer || !app.canEdit()) return null;
-  return <Push small primary={primary} data-ask-agent isDisabled={!ready || !body.trim()} onPress={() => void askWith(app, c, body, ready, take)}
-    data-info="Ask Agent: posts the comment and starts Claude Code on this project to answer it (its edits come in as an agent's, to Revert or Keep)">Ask Agent</Push>;
-}
-
 function Draft({ c }: { c: Collab }) {
   const [body, setBody] = useState("");
   const rec = useRecorder("draft", "for the new comment");
@@ -522,14 +455,11 @@ function Draft({ c }: { c: Collab }) {
       <div className="acts flex flex-wrap items-center justify-end gap-1.5">
         {c.canVoice() && <span className="mr-auto"><RecordButton rec={rec} disabled={!!c.sending} icon /></span>}
         <Push small data-cancel-draft onPress={() => c.cancelDraft()}>Cancel</Push>
-        <AskAgentButton c={c} body={body} ready={ready} take={rec.take} />
         <Push small primary data-post isDisabled={!ready} onPress={post}>{c.sending === "new" ? "Sending…" : "Comment"}</Push>
       </div>
     </div>
   );
 }
-
-const tag = "h-4 px-1 rounded-2 text-micro font-medium leading-4 whitespace-nowrap";
 
 /** "agent:claude" as people read it: Claude. */
 const agentName = (author: string) => { const n = author.replace(/^agent:/, ""); return n.charAt(0).toUpperCase() + n.slice(1); };
@@ -540,177 +470,17 @@ function placeOf(c: Collab, t: Thread): string {
   return `${c.whereOf(t.anchor)}${c.trackName(c.trackOf(t.anchor))}`;
 }
 
-/** A comment's card beside its pin on the track (rec 2: always open, with Close); the Chat lists its messages. */
-function ThreadCard({ c, t, n }: { c: Collab; t: Thread; n: number }) {
-  const app = useApp();
-  const canResolve = c.canResolve(t);
-  const [reply, setReply] = useState("");
-  const rec = useRecorder(`t:${t.id}`, `on comment ${n}`, true);
-  const ready = (!!reply.trim() || rec.state === "done") && rec.state !== "recording" && !c.sending;
-  const send = async () => {
-    if (ready && (await c.reply(t.id, reply, rec.take))) { setReply(""); rec.discard(); }
-  };
-  const fresh = c.newIn(t);
-  const busy = agentWorking(t.id), whyNot = agentFailed(t.id);
-  const agentOk = canAskAgent() && !c.reviewer && app.canEdit() && !t.id.startsWith("rv:");
-  // Shown while it works, and for 10 minutes after its last line (labit: then the line lapses).
-  const liveProgress = t.progress && !t.resolved && (busy || Date.now() - t.progress.at < 10 * 60_000) ? t.progress : null;
-  const last = t.replies[t.replies.length - 1];
-  const pick = !t.resolved && last?.choices?.length && last.author.startsWith("agent:") ? last : null;
-  const ask = (text: string) => askAgent(app.projectId(), t.id, text).catch((e) => app.toast(`Couldn't ask the agent: ${(e as Error).message}`));
-  const choose = async (i: number) => {
-    const text = `Picked ${String.fromCharCode(65 + i)}: ${pick!.choices![i].label}`;
-    if (await c.reply(t.id, text)) await ask(text);
-  };
-  // A reply sent to the agent: in the thread as usual, then the agent goes on in its session for this thread.
-  const askAgain = async () => {
-    const text = reply.trim();
-    if (!ready || !text || !(await c.reply(t.id, reply, rec.take))) return;
-    setReply(""); rec.discard();
-    await ask(text);
-  };
-  // A thread you're having with the agent (it answered here, or you asked it here): a plain Reply goes to it too, as
-  // a reply to a person would (Leo 2026-11-28, "why agent not answered?" after a Reply on its thread).
-  const withAgent = agentOk && (agentAsked(t.id) || t.replies.some((r) => r.author.startsWith("agent:")));
+/** An agent's question as its choices (labit's --choice): read here, answered in the Togeda app. */
+function Choices({ pick, className }: { pick: Reply; className: string }) {
   return (
-    <div data-open-thread={t.id}
-      className={cx(card, "thread in-place open gap-1.5 !bg-float shadow-pop shadow-[inset_0_0_0_1px_rgba(255,255,255,0.22)]", t.resolved && "resolved opacity-70", fresh.length > 0 && "unread")}>
-      <div className={cx("where flex items-center gap-1.5", small)}>
-        <span className="flex-1 min-w-0 [overflow-wrap:normal]">{placeOf(c, t)}{c.clipGone(t.anchor) && <> · <i>Clip deleted</i></>}</span>
-        {/* Previous and Next (Leo 2026-10-29), as small arrows in this line (2026-11-28: a row of their own took room); only with more than one. */}
-        {t.anchor.k !== "song" && (() => {
-          const [at, of] = c.threadPlace();
-          if (of <= 1) return null;
-          return <span className="steps flex-none inline-flex items-center">
-            <Tool dim small data-thread-prev isDisabled={at <= 1} onPress={() => c.stepThread(-1)} aria-label="Previous Comment" className="!h-5 !min-w-5 !px-0.5"
-              data-info={`Go to Previous Comment (${keyLabel(COMMENT_PREV)}): goes there and selects its bars`}><Icon name="chevron" className="rotate-90" /></Tool>
-            <span className="tabular-nums">{at}/{of}</span>
-            <Tool dim small data-thread-next isDisabled={at >= of} onPress={() => c.stepThread(1)} aria-label="Next Comment" className="!h-5 !min-w-5 !px-0.5"
-              data-info={`Go to Next Comment (${keyLabel(COMMENT_NEXT)}): goes there and selects its bars`}><Icon name="chevron" className="-rotate-90" /></Tool>
-          </span>;
-        })()}
-        {canResolve && !t.agent && <Button className={linkBtn} data-resolve={t.id} onPress={() => c.resolve(t.id)}>{t.resolved ? "Reopen" : "Resolve"}</Button>}
-        {c.inDoc(t) && (
-          <ButtonMenu label="More for this thread" placement="bottom end" items={[
-            { id: "link", label: "Copy Link", data: { "copy-link": t.id }, run: () => void c.copyLink(t.id) },
-          ]}>
-            <Tool dim small data-thread-more={t.id} aria-label="More for this thread" data-info="Copy a link to this comment" className="!h-5 !min-w-5 !px-1 -my-0.5"><Icon name="dots" /></Tool>
-          </ButtonMenu>
-        )}
-        {!canResolve && t.resolved && <small>Resolved</small>}
-        <Tool dim small data-close-pin aria-label="Close" className="!h-5 !min-w-5 !px-0.5 -my-0.5" onPress={() => c.closePin()}><Icon name="close" /></Tool>
-      </div>
-      {/* A pin on the picture: its frame, small, with the pin on it (picture pins rec 3). */}
-      {t.anchor.piece?.k === "spot" && <FrameStill tick={c.tickOf(t.anchor)} spot={t.anchor.piece} />}
-      {/* Tags on a line of their own under the place (Leo 2026-11-28, "cluttered ui"); an agent at work shows
-          only in its line below, with Stop. */}
-      {(fresh.length > 0 || c.mentionsMe(t)) && <div className="tags flex flex-wrap gap-1 pl-5.5 -mt-0.5">
-        {fresh.length > 0 && <span className={cx(tag, "new-tag bg-accent text-white")}>New</span>}
-        {c.mentionsMe(t) && <span className={cx(tag, "mention-tag bg-fill-3 text-fg")}>Mentions You</span>}
-      </div>}
-      <Message c={c} t={t} m={t} kind="c" open />
-      {t.replies.map((r) => <Message key={r.id} c={c} t={t} m={r} kind="r" open />)}
-      {/* Part of an ask in the Chat (rec 3): the entry there lists the whole ask. */}
-      {t.askedIn && <Button className={cx(linkBtn, "self-start ml-6.5")} data-pin-chat={t.askedIn} onPress={() => c.showThread(t.askedIn!)}>Part of an ask in the Chat ›</Button>}
-      {t.agent && !t.askedIn && <Button className={cx(linkBtn, "self-start ml-6.5")} data-pin-chat="" onPress={() => c.showChat()}>{agentName(t.author)}'s edits in the Chat ›</Button>}
-      {/* Its choices to tap (labit's --choice): the tap is a reply and the next ask. */}
-      {pick && (
-        <div className="agent-choices flex flex-col gap-1 pl-6.5" role="group" aria-label="The agent's choices">
-          {pick.choices!.map((ch, i) => (
-            <Push key={i} small primary={i === pick.recommend} data-agent-choice={String.fromCharCode(65 + i)} isDisabled={busy || !agentOk}
-              className="w-full !justify-start text-left !h-auto min-h-ctl-sm py-1 !whitespace-normal" onPress={() => void choose(i)}>
-              {/* Under the reply's text and as wide as the card, each line wrapping between words (Leo 2026-11-28, "skewed"). */}
-              <span className="flex flex-col items-start min-w-0">
-                <span>{String.fromCharCode(65 + i)}. {ch.label}{i === pick.recommend ? " (recommended)" : ""}</span>
-                {ch.hint && <span className="text-micro opacity-70">{ch.hint}</span>}
-              </span>
-            </Push>
-          ))}
-        </div>
-      )}
-      {/* What it's on now (labit's --progress), else a plain line while it starts. */}
-      {(busy || liveProgress) && (
-        <div className={cx("agent-run flex items-center gap-1.5 pl-7", small)} data-agent-progress={t.id}>
-          <span className="flex-1">{liveProgress ? <><b className="font-medium">{agentName(liveProgress.by)}</b> · {liveProgress.text}</> : "The agent is listening and working on this. Its reply and edits show here when it's done."}</span>
-          {busy && <Push small data-agent-stop={t.id} onPress={() => stopAgent(t.id)}>Stop</Push>}
-        </div>
-      )}
-      {!busy && whyNot && <div className={cx("agent-run pl-7", small)}>The agent stopped: {whyNot}</div>}
-      {/* An agent's suggestion on a spot (labit's own pins): Do It asks it to make the change. */}
-      {t.suggest && !t.resolved && agentOk && !busy && (
-        <div className="acts flex items-center gap-1.5 pl-7">
-          <span className={cx("flex-1", small)}>Suggested by {agentName(t.author)}</span>
-          <Push small primary data-agent-do-it={t.id} onPress={() => void ask(`Do it: ${t.body}`)}>Do It</Push>
-        </div>
-      )}
-      {/* An agent's edit (Leo 2026-11-28): Revert or Keep instead of replies. */}
-      {/* What the agent changed when asked here (rec 4 of the comment menu page): Revert and Keep in this thread. */}
-      {t.edits?.length ? <EditGroup c={c} edits={t.edits} pins={c.threads().filter((x) => x.askedIn === t.id)} comment={t.id} /> : null}
-      {t.agent ? <AgentActions edits={[t.agent]} {...(() => { const x = sayEdit(t.agent.what, app.model); return { steps: x.steps, n: x.n }; })()} comment={t.askedIn} /> :
-      /* Resolve sits at the foot of the card (Leo 2026-10-28); open, beside Reply under the reply field. */
-      (c.canComment() || canResolve) && <>
-        {c.canVoice(t) && <TakeBar rec={rec} />}
-        {/* The field, the mic and Reply in one row (Leo 2026-11-28); Resolve is in the top line. With Ask Agent
-            the field takes the whole width and the buttons one row under it, as in the new comment box
-            (Leo 2026-11-28, "cluttered ui": Ask Agent had a row of its own). */}
-        {c.canComment() && (() => {
-          const field = <MentionBox c={c} className={cx(textarea, agentOk ? "w-full" : "flex-1 w-0")} id="reply-body" rows={1} placeholder={rec.state === "idle" ? "Reply…" : "Add a line (optional)…"} value={reply} onChange={setReply}
-            onSend={() => void (withAgent ? askAgain() : send())} onCancel={() => void leaveVoice(() => { setReply(""); rec.discard(); (document.activeElement as HTMLElement | null)?.blur(); }, (o) => o === `t:${t.id}`)} />;
-          const mic = c.canVoice(t) && <span className={cx("h-ctl flex items-center", agentOk && "mr-auto")}><RecordButton rec={rec} disabled={!!c.sending} icon /></span>;
-          const replyBtn = <span className="h-ctl flex items-center"><Push small primary data-reply={t.id} isDisabled={!ready || (withAgent && (busy || !reply.trim()))}
-            onPress={() => void (withAgent ? askAgain() : send())}
-            data-info={withAgent ? "Reply: sends it, and the agent answers in this thread (it remembers what it did here)" : undefined}>{c.sending === t.id ? "Sending…" : "Reply"}</Push></span>;
-          if (!agentOk) return <div className="acts flex items-end gap-1">{field}{mic}{replyBtn}</div>;
-          return <>
-            {field}
-            <div className="acts flex flex-wrap items-center justify-end gap-1.5">
-              {mic}
-              {!withAgent && <Push small data-ask-agent={t.id} isDisabled={!ready || !reply.trim() || busy} onPress={() => void askAgain()}
-                data-info="Ask Agent: sends the reply and asks the agent in this thread (it remembers what it did here)">Ask Agent</Push>}
-              {replyBtn}
-            </div>
-          </>;
-        })()}
-      </>}
-    </div>
-  );
-}
-
-function Message({ c, t, m, kind, open }: { c: Collab; t: Thread; m: Thread | Reply; kind: "c" | "r"; open: boolean }) {
-  const key = `${kind}:${t.id}:${m.id}`;
-  const own = m.author === c.myId() && c.canComment() && c.canEditOwn(t);
-  const isEditing = c.editing === key;
-  const [text, setText] = useState(m.body);
-  const name = c.nameOf(m.author);
-  const edited = kind === "c" && Boolean((m as Thread).editedAt);
-  return (
-    <div className="msg flex gap-1.5">
-      <Avatar name={name} color={personColor(name)} size={20} />
-      <div className="mb flex-1 min-w-0">
-        <div className="mh flex items-center gap-1.5 min-h-5">
-          <b className="font-medium">{name}</b><small className={cx(small, "min-w-0 truncate")}>{ago(m.at)}{edited ? " · edited" : ""}{m.orig ? ` · Originally by ${m.orig.name ?? "someone else"}` : ""}</small>
-          <span className="flex-1" />
-          {own && open && !isEditing && (
-            <ButtonMenu label="More for this comment" placement="bottom end" items={[
-              { id: "edit", label: "Edit", data: { edit: key }, run: () => { setText(m.body); c.setEditing(key); } },
-              "-",
-              { id: "delete", label: "Delete", danger: true, data: { delete: key }, run: () => c.edit(key, null) },
-            ]}>
-              <Tool dim small data-comment-more={key} aria-label="More for this comment" data-info="Edit or delete your comment" className="!h-5 !min-w-5 !px-1 -my-0.5"><Icon name="dots" /></Tool>
-            </ButtonMenu>
-          )}
-        </div>
-        {isEditing ? <>
-          <MentionBox c={c} className={cx(textarea, "min-h-[4.5em]")} id="edit-body" rows={3} autoFocus value={text}
-            onChange={setText} onSend={() => c.edit(key, text)} onCancel={() => c.setEditing(null)} />
-          <div className="acts flex gap-1.5 justify-end">
-            <Push small data-edit-cancel onPress={() => c.setEditing(null)}>Cancel</Push>
-            <Push small primary data-edit-save={key} onPress={() => c.edit(key, text)}>Save</Push>
-          </div>
-        </> : m.body && <p className="mt-0.5 mb-0 whitespace-pre-wrap [overflow-wrap:anywhere]">{withMentions(m.body, m.mentions.map((id) => c.nameOf(id)))}</p>}
-        {m.voice && !isEditing && <VoiceNote c={c} v={m.voice} k={key} />}
-      </div>
-    </div>
+    <ol className={cx("agent-choices m-0 p-0 list-none flex flex-col gap-1 text-sm", className)} aria-label="The agent's choices">
+      {pick.choices!.map((ch, i) => (
+        <li key={i} data-agent-choice={String.fromCharCode(65 + i)} className="rounded-2 bg-fill-2 px-2 py-1 flex flex-col">
+          <span>{String.fromCharCode(65 + i)}. {ch.label}{i === pick.recommend ? " (recommended)" : ""}</span>
+          {ch.hint && <span className="text-micro opacity-70">{ch.hint}</span>}
+        </li>
+      ))}
+    </ol>
   );
 }
 
@@ -778,65 +548,13 @@ function Notes({ c }: { c: Collab }) {
 }
 
 function History({ c }: { c: Collab }) {
-  // Editors get two tabs: this tab's undo steps and the saved versions (Leo 2026-10-29, design A).
-  // The listen view has no edits to undo: only Versions.
-  const tabs = c.canEditProject() && !LISTEN;
-  const tab = tabs ? c.historyTab : "versions";
+  // A browser has no edits of its own to undo (Undo History is the Togeda app's): Versions only.
   return (
     <>
-      <PanelHead c={c} title={tabs ? "History" : "Version History"}>
+      <PanelHead c={c} title="Version History">
         {c.canEditProject() && <Push small data-save-version onPress={() => c.saveVersion()}>Save Version…</Push>}
       </PanelHead>
-      {tabs && (
-        <Seg role="group" aria-label="History" className="mx-2.5 mb-1.5">
-          {(["undo", "versions"] as const).map((t) => (
-            <Button key={t} id={`history-${t}`} aria-pressed={tab === t} onPress={() => c.setHistoryTab(t)} className={cx("flex-1", segItemSm, tab === t && segOn)}
-              data-info={t === "undo" ? "Your undo steps in this tab, to go back or forward to" : "Every saved version of the project, and going back to one"}>
-              {t === "undo" ? "Undo" : "Versions"}
-            </Button>
-          ))}
-        </Seg>
-      )}
-      {tab === "undo" ? <UndoList /> : <Versions c={c} />}
-    </>
-  );
-}
-
-const clock = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
-
-/**
- * The Undo History list, as Pro Tools' window and Logic's list: newest on
- * top, steps Redo can put back grayed above the "Now" line. A click goes back
- * (or forward) to just after that step. Name and time only, as Versions.
- */
-function UndoList() {
-  const { undo, undoTo } = useApp();
-  useSyncExternalStore(undo.subscribe, undo.get);
-  const { undo: back, redo } = undo.steps();
-  const row = (id: number | null, name: string, at: number, kind: "redo" | "now" | "back" | "start", n: number) => (
-    <Button key={id ?? "start"} data-step={id ?? "start"} onPress={() => undoTo(id)}
-      data-info={kind === "now" ? `${name}: where the project is now` : kind === "redo" ? `Click to redo up to “${name}”: ${n === 1 ? "1 step" : `${n} steps`}`
-        : kind === "start" ? `Click to undo all ${n === 1 ? "1 step" : `${n} steps`} made in this tab` : `Click to go back to just after “${name}”: undoes ${n === 1 ? "1 step" : `${n} steps`}`}
-      className={cx("undo-step w-full flex items-baseline gap-2 px-2 py-1 border-0 rounded-2 text-left text-base cursor-default",
-        kind === "redo" ? "redo bg-transparent text-fg-3" : kind === "start" ? "bg-transparent text-fg-2 text-sm" : "bg-fill-2 text-fg",
-        kind === "now" && "now shadow-[inset_2px_0_0_var(--color-accent)]")}>
-      <span className="flex-1 [overflow-wrap:anywhere]">{name}</span>
-      <span className={cx("text-xs flex-none", kind === "redo" ? "text-fg-3" : "text-fg-2")}>{clock(at)}</span>
-    </Button>
-  );
-  return (
-    <>
-      <div id="undo-list" className="pb flex-1 overflow-auto px-2.5 pt-0.5 pb-3 flex flex-col gap-0.5">
-        {[...redo].reverse().map((s, i) => row(s.id, s.name, s.at, "redo", redo.length - i))}
-        {/* "Now": where the song is; what's above it, Redo can put back. */}
-        <div className="relative h-px bg-accent my-1 flex-none" aria-hidden>
-          <span className="absolute right-0 -top-[7px] px-1 bg-fill-1-solid text-micro text-accent leading-[14px]">Now</span>
-        </div>
-        {[...back].reverse().map((s, i) => row(s.id, s.name, s.at, i === 0 ? "now" : "back", i))}
-        {row(null, "Opened in this tab", undo.since, "start", back.length)}
-        {!back.length && !redo.length && <p className={cx(small, "my-2 px-1")}>Your edits will show here. Click one to go back to it.</p>}
-      </div>
-      <p className={cx(small, "flex-none m-0 px-3 pb-3")}>Your own edits in this tab, up to 200. To go further back, use Versions.</p>
+      <Versions c={c} />
     </>
   );
 }
@@ -878,93 +596,6 @@ function Versions({ c }: { c: Collab }) {
         ))}
         {!list.length && <p className={cx(small, "my-3")}>No versions yet. One is saved 2 minutes after people stop editing.</p>}
       </div>
-    </>
-  );
-}
-
-/**
- * Comment pins (PUX-131). On a track (Leo 2026-11-30, rec 2 of the chat page): the author's dot at its start on that
- * track, a line to its end, and a click opens its card right there. With no track shown for it: on the ruler.
- */
-export function Pins() {
-  const { ui, collab, layout } = useApp();
-  useSignal(ui);
-  useSignal(layout); // a track height being dragged moves the dots
-  const c = collab();
-  useSignal(c?.view ?? ui);
-  const v = c?.lastView();
-  if (!c || c.preview) return null;
-  const rows = c.rows();
-  // Numbered as in the panel, whole-song comments included (they have no pin).
-  const all = v ? c.threads() : [];
-  const list = all.filter((t) => !t.resolved && t.anchor.k !== "song");
-  // A track's pin line, under the ruler (null: no track, or it isn't shown).
-  const rowY = (track: string | null | undefined) => {
-    const row = track ? rows.find((r) => r.kind === "track" && r.trackId === track) : undefined;
-    return row ? row.y + 3 : null;
-  };
-  const lane = list.filter((t) => rowY(c.trackOf(t.anchor)) !== null), ruler = list.filter((t) => rowY(c.trackOf(t.anchor)) === null);
-  // Where the comment being written will sit (C6).
-  const draft = v && c.draft && c.draft.k !== "song" ? (() => {
-    const x = c.tickOf(c.draft!) * v.pxPerTick, end = c.endOf(c.draft!);
-    return { x, w: end === null ? 0 : Math.max(1, end * v.pxPerTick - x), y: rowY(c.trackOf(c.draft!)) };
-  })() : null;
-  // The card open beside its pin (PinCard keeps it in view).
-  const open = v && c.openIn === "pin" ? all.find((t) => t.id === c.openThread) : undefined;
-  const card = open && v ? { x: c.tickOf(open.anchor) * v.pxPerTick, y: rowY(c.trackOf(open.anchor)) ?? 2 } : null;
-  return (
-    <>
-      {/* In song pixels, moved by --sx and --sy as the view scrolls (collab.ts frame); the pins on the tracks are clipped under the ruler. */}
-      <div id="pins" className="absolute inset-0 pointer-events-none overflow-hidden" style={v ? pinShift(v) as React.CSSProperties : undefined}>
-        <div className="absolute inset-0" style={{ transform: "translateX(var(--sx))" }}>
-          {v && ruler.map((t) => {
-            const n = all.indexOf(t) + 1;
-            const x = c.tickOf(t.anchor) * v.pxPerTick, end = c.endOf(t.anchor);
-            const color = personColor(c.nameOf(t.author));
-            return [
-              // A range: a band on the ruler.
-              end !== null && <span key={`${t.id}.span`} className="pin-span absolute top-[23px] h-3 opacity-35 rounded-1" style={{ left: x, width: Math.max(1, end * v.pxPerTick - x), background: color }} />,
-              <Tip key={t.id} text={`${c.nameOf(t.author)}: ${spoken(t.body, t.voice).slice(0, 80)}`}><Button data-thread={t.id} aria-label={`Comment ${n} by ${c.nameOf(t.author)}`} onPress={() => c.openPin(t.id)}
-                className={cx("pin absolute top-5 -translate-x-1/2 pointer-events-auto min-w-[18px] h-ctl-xs px-1 border-0 rounded-[9px_9px_9px_2px] text-page text-micro font-medium shadow-[0_1px_3px_rgba(0,0,0,0.5)]",
-                  c.openThread === t.id && "on outline-2 outline-solid outline-white")}
-                style={{ left: x, background: color }}>{n}{t.anchor.piece?.k === "spot" && <span aria-hidden data-pin-spot className="inline-block ml-0.5 w-[7px] h-[5px] border border-current rounded-[1px] align-[0px]" />}</Button></Tip>,
-            ];
-          })}
-          {v && draft && draft.y === null && <>
-            {draft.w > 0 && <span id="draft-span" className="pin-span absolute top-[23px] h-3 bg-accent opacity-40 rounded-1" style={{ left: draft.x, width: draft.w }} />}
-            <span id="draft-pin" className="pin absolute top-5 -translate-x-1/2 min-w-[18px] h-ctl-xs px-1 rounded-[9px_9px_9px_2px] bg-accent text-white text-xs font-medium leading-[18px] text-center outline-2 outline-dashed outline-white/70" style={{ left: draft.x }}>+</span>
-          </>}
-        </div>
-        <div className="absolute inset-x-0 bottom-0 overflow-hidden" style={{ top: RULER_H }}>
-          <div className="absolute inset-0" style={{ transform: "translate(var(--sx), var(--sy))" }}>
-            {v && lane.map((t) => {
-              const y = rowY(c.trackOf(t.anchor))!;
-              const n = all.indexOf(t) + 1, who = c.nameOf(t.author);
-              const x = c.tickOf(t.anchor) * v.pxPerTick, end = c.endOf(t.anchor);
-              const color = personColor(who);
-              return [
-                end !== null && <span key={`${t.id}.line`} className="pin-line absolute h-0.5 opacity-80" style={{ left: x, top: y + 8, width: Math.max(1, end * v.pxPerTick - x), background: color }} />,
-                <Tip key={t.id} text={`${who}: ${spoken(t.body, t.voice).slice(0, 80)}`}><Button data-thread={t.id} data-lane-pin aria-label={`Comment ${n} by ${who}`} onPress={() => c.openPin(t.id)}
-                  data-info={`${who}'s ${t.agent ? "edit" : "comment"}: click to open it here`}
-                  className={cx("pin absolute -translate-x-1/2 pointer-events-auto size-[18px] p-0 border-0 rounded-full text-page text-micro font-medium leading-[18px] text-center shadow-[0_1px_3px_rgba(0,0,0,0.6)]",
-                    c.openThread === t.id && c.openIn === "pin" && "on outline-2 outline-solid outline-white")}
-                  style={{ left: x, top: y, background: color }}>{who.charAt(0).toUpperCase()}</Button></Tip>,
-              ];
-            })}
-            {v && draft && draft.y !== null && <>
-              {draft.w > 0 && <span className="pin-line absolute h-0.5 bg-accent" style={{ left: draft.x, top: draft.y + 8, width: draft.w }} />}
-              <span id="draft-pin" className="pin absolute -translate-x-1/2 size-[18px] rounded-full bg-accent text-white text-xs font-medium leading-[18px] text-center outline-2 outline-dashed outline-white/70" style={{ left: draft.x, top: draft.y }}>+</span>
-            </>}
-            {open && card && <PinCard c={c} t={open} n={all.indexOf(open) + 1} at={card} />}
-          </div>
-        </div>
-      </div>
-      {c.commentMode && (
-        <div id="comment-hint" className="absolute left-1/2 top-12 -translate-x-1/2 flex items-center gap-2.5 bg-float/95 text-fg pl-3 pr-1.5 py-1.5 rounded-2 text-sm shadow-pop pointer-events-none whitespace-nowrap">
-          <span>Click a clip or a spot on the timeline, or drag across a range. Esc cancels.</span>
-          <Push small data-song-comment className="pointer-events-auto" onPress={() => c.startSongComment()}>Comment on Whole Project</Push>
-        </div>
-      )}
     </>
   );
 }
@@ -1016,40 +647,6 @@ function EditGroup({ c, edits, pins, comment }: { c: Collab; edits: AgentEdit[];
       </div>}
       </div>
       <AgentActions edits={edits} steps={said.flatMap((x) => x.steps)} n={said.reduce((k, x) => k + x.n, 0)} comment={comment} />
-    </div>
-  );
-}
-
-/**
- * A pin's card in place (rec 2): level with the pin, moved up as far as it takes to stay above the timeline's foot,
- * never over the ruler; taller than the room, it scrolls.
- */
-function PinCard({ c, t, n, at }: { c: Collab; t: Thread; n: number; at: { x: number; y: number } }) {
-  const ref = useRef<HTMLDivElement>(null);
-  const [h, setH] = useState(0);
-  // The view scrolls without a render (Collab.frame moves the layer): follow it here, a frame at a time while open.
-  const [view, setView] = useState(() => c.lastView());
-  useLayoutEffect(() => {
-    let raf = 0;
-    const tick = () => {
-      const v = c.lastView();
-      setView((o) => (o && v && o.scrollTick === v.scrollTick && o.scrollY === v.scrollY && o.width === v.width && o.height === v.height ? o : v));
-      raf = requestAnimationFrame(tick);
-    };
-    raf = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(raf);
-  }, [c]);
-  useLayoutEffect(() => { const el = ref.current; if (el && el.offsetHeight !== h) setH(el.offsetHeight); });
-  if (!view) return null;
-  // Right of the pin, or left of it near the window's right edge; level with it, moved up to stay above the foot.
-  const W = 300, left0 = view.scrollTick * view.pxPerTick, room = (ref.current?.parentElement?.parentElement?.clientWidth ?? view.width);
-  const left = at.x - left0 + 14 + W < room ? Math.max(at.x + 14, left0 + 4) : Math.max(at.x - 14 - W, left0 + 4);
-  const H = (ref.current?.parentElement?.parentElement?.clientHeight ?? view.height - RULER_H), max = Math.max(120, H - 8);
-  const top = Math.max(view.scrollY + 4, Math.min(at.y, view.scrollY + H - 4 - Math.min(h, max)));
-  return (
-    <div ref={ref} id="pin-card" className="absolute w-[300px] overflow-auto pointer-events-auto rounded-2 bg-float shadow-pop" style={{ left, top, maxHeight: max, visibility: h ? undefined : "hidden" }}
-      onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); c.closePin(); } }}>
-      <ThreadCard c={c} t={t} n={n} />
     </div>
   );
 }

@@ -107,10 +107,6 @@ const when = z.nullable(z.number());
 /** What the review page draws besides the mix: tempo, and the picture as the project's meta keys hold it. */
 const reviewInfo = z.record(z.string(), z.unknown());
 
-export const reviewCreatedReply = z.object({
-  id: z.string(), n: z.number(), version: z.nullable(z.string()),
-  reviewers: z.array(z.object({ id: z.string(), name: z.string(), token: z.string(), code: z.optional(z.string()) })),
-});
 /** The newest mix sent for review (GET /v1/projects/<id>/mix), for the listen view (arrange/listen.ts). */
 export const newestMixReply = z.object({
   mix: z.nullable(z.object({
@@ -119,7 +115,6 @@ export const newestMixReply = z.object({
     peaks: text, info: z.nullable(reviewInfo), cover: z.boolean(), at: z.number(), by: text,
   })),
 });
-export const reviewersAddedReply = z.object({ reviewers: z.array(z.object({ id: z.string(), name: z.string(), token: z.string(), code: z.optional(z.string()) })) });
 
 /** A voice note on a review comment: the blob's hash, seconds, media type and wave digits (arrange/voice.ts). */
 const reviewVoice = z.optional(z.nullable(z.object({ h: z.string(), s: z.number(), t: z.string(), w: z.string() })));
@@ -172,24 +167,10 @@ export const reviewViewReply = z.union([
 
 // ---------- Albums (services/api/src/albums.rs) ----------
 
-export const albumsReply = z.object({
-  albums: z.array(z.object({ id: z.string(), name: text, songs: z.array(z.object({ id: z.string(), name: text })) })),
-});
-export const albumCreatedReply = z.object({ id: z.string() });
 const albumSong = z.object({ name: text, n: z.number(), label: text, duration: z.number(), gap: z.number() });
 const albumComment = z.object({
   id: z.string(), parent: z.nullable(z.string()), name: text, team: z.boolean(), body: z.string(), done: z.boolean(), created: z.number(),
 });
-/** What the owner sent: each album review with its songs, reviewers' links and album comments. */
-export const albumReviewsReply = z.object({
-  reviews: z.array(z.object({
-    id: z.string(), n: z.number(), name: text, cover: z.boolean(), expires: z.number(), at: z.number(),
-    songs: z.array(z.extend(albumSong, { review: z.string(), project: z.string() })),
-    reviewers: z.array(z.object({ id: z.string(), name: z.string(), email: z.nullable(z.string()), off: z.boolean(), opens: z.number(), lastOpen: when, code: z.string() })),
-    comments: z.array(z.extend(albumComment, { reviewer: z.nullable(z.string()) })),
-  })),
-});
-export const albumSentReply = z.object({ id: z.string(), n: z.number(), reviewers: z.array(z.object({ id: z.string(), name: z.string(), code: z.string() })) });
 /** An album reviewer's page (GET /v1/album/<code>): each song with its own link for them. */
 export const albumViewReply = z.union([
   z.object({ expired: z.literal(true), by: z.nullable(z.string()) }),

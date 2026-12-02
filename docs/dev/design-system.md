@@ -8,7 +8,7 @@ follows, and `node .github/ds-check.mjs` (run in CI's `changes` job) fails a cha
 
 | | Web | Native editor (GPUI) |
 | --- | --- | --- |
-| Tokens | `design/tokens.json`, written into `web/src/theme.css` (`@theme`), read by the canvas through `palette.ts` and `ui/sizes.ts` | `crates/app/src/kit/theme.rs`, one for one with theme.css |
+| Tokens | `design/tokens.json`, written into `web/src/theme.css` (`@theme`), read by code through `palette.ts` | `crates/app/src/kit/theme.rs`, one for one with theme.css |
 | Controls | `web/src/ui/kit.tsx` (Push, Tool, ToolToggle, Seg, Select, Checkbox, Radio, Sheet, menus, Avatar) and `ui/Icon.tsx` | `crates/app/src/kit/` (Push, Tool, Seg, Select, Checkbox, Menu, TextField, ListRow, GroupRow, sheet, knob, meter, M/S toggles) |
 | Track colors | `--color-track-*` | `project::PALETTE` (re-exported as `theme::TRACK`) |
 

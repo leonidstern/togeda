@@ -194,8 +194,7 @@ window's page did, so what follows still holds for the services it calls.
   failures try again up to 5 minutes apart; a refused token is `failed` and
   the window claims it again. `uploads` messages tell the window how each
   goes; `songUploadsPause` holds new ones while the window exports; Quit says
-  how many are left. Tests: `tests/uploads-test.cpp` (Linux CI),
-  `web/scripts/app-upload-e2e.mjs` (local).
+  how many are left. Test: `tests/uploads-test.cpp` (Linux CI).
 - The song file (`web/src/arrange/songFile.ts`): `<Song>.togeda` is a zip
   (the DAWproject exporter's writer, stored) of `togeda.json` (format,
   project id, name), `song.loro` (the song with its history), `comments.loro`
@@ -739,8 +738,8 @@ clips from the renders the window made), prints a routing level's chains side
 by side with the chains tapped (`Chain::setTap`: no block crosses the
 connection), and renders the passes with the engine's own export code, so a
 mix is the page's export sample for sample. Every answer from the app
-that carries a request number needs a case in BridgeClient's reply switch, or
-the page waits out the request's time (`web/scripts/bridge-replies-test.mjs`).
+that carries a request number needs a case in the client's reply switch, or
+the caller waits out the request's time.
 
 - `exportRun {project, snap (base64), sources [[id, sha]], renders, start,
   end, tail, untilSilent, prints [[index, render id]], bpm, num, den, passes
