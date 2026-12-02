@@ -210,6 +210,8 @@ impl Tabs {
 
     /// What the Mac's save question and Open know of the window: the tab in front and every loaded document.
     fn publish(&self, cx: &mut App) {
+        // What a launch after a crash offers to recover (editor_core::crash).
+        editor_core::crash::set_open((0..self.tabs.len()).map(|i| self.file_of(i, cx)).collect());
         #[cfg(feature = "native")]
         {
             let front = self.tabs[self.front].body.as_ref().and_then(|b| b.doc.clone());

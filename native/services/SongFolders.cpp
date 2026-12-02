@@ -652,6 +652,15 @@ std::vector<std::string> SongFolders::have(const std::string& project) const {
     return out;
 }
 
+namespace {
+// A copy in Backups that is the person's to keep (project::check::is_kept_copy): a recovery copy, a damaged
+// original, a copy from before a newer format. Never pruned with the timed backups.
+bool keptCopy(const std::string& name) {
+    const auto ends = [&](const std::string& t) { return name.size() >= t.size() && name.compare(name.size() - t.size(), t.size(), t) == 0; };
+    return ends(" (recovered).togeda") || name.find(" (damaged ") != std::string::npos || name.find(" (before format ") != std::string::npos;
+}
+}  // namespace
+
 void SongFolders::backup(Song& s) {
     const double t = now();
     if (t - s.lastBackup < kBackupEverySec) return;
@@ -664,7 +673,7 @@ void SongFolders::backup(Song& s) {
     // The newest kBackupsKept stay.
     std::vector<fs::directory_entry> all;
     for (const auto& e : fs::directory_iterator(dir, ec))
-        if (e.is_regular_file(ec) && e.path().extension() == ".togeda") all.push_back(e);
+        if (e.is_regular_file(ec) && e.path().extension() == ".togeda" && !keptCopy(e.path().filename().string())) all.push_back(e);
     std::sort(all.begin(), all.end(), [](const auto& a, const auto& b) {
         std::error_code e1, e2;
         return a.last_write_time(e1) > b.last_write_time(e2);

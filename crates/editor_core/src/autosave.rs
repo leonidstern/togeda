@@ -66,7 +66,7 @@ impl Auto {
 }
 
 /// "2026-12-01 14:05:09" in this Mac's time zone (file names can't hold colons: "14.05.09").
-fn stamp_text(ms: f64) -> String {
+pub(crate) fn stamp_text(ms: f64) -> String {
     #[cfg(unix)]
     {
         let secs = (ms / 1000.0).floor() as libc::time_t;
@@ -94,8 +94,9 @@ pub fn prune_backups(dir: &Path, keep: usize) {
     let Ok(rd) = std::fs::read_dir(dir) else { return };
     let mut all: Vec<(std::time::SystemTime, PathBuf)> = rd.filter_map(|e| e.ok())
         .filter(|e| e.path().extension().is_some_and(|x| x == "togeda"))
-        // A recovery copy (edits made while the file was held) is the person's to keep: never pruned.
-        .filter(|e| !e.file_name().to_string_lossy().ends_with(" (recovered).togeda"))
+        // A recovery copy (edits made while the file was held), a damaged original or a copy from before a newer
+        // format is the person's to keep: never pruned.
+        .filter(|e| !project::check::is_kept_copy(&e.file_name().to_string_lossy()))
         .filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path()))).collect();
     all.sort_by(|a, b| b.cmp(a));
     for (_, p) in all.into_iter().skip(keep) { let _ = std::fs::remove_file(p); }

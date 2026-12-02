@@ -86,6 +86,9 @@ pub(super) fn load(spec: &str, media: Option<PathBuf>) -> anyhow::Result<(Data, 
         return Ok((data_of(project, HashMap::new(), true, Arc::new(Mutex::new(peaks)), &HashSet::new(), &HashSet::new(), &[], &HashMap::new()), None, t_open, t0.elapsed() - t_open));
     }
     let p = Path::new(spec);
+    // A damaged file is repaired (its original kept in Backups) and an older format copied before it converts.
+    // After a launch that didn't quit cleanly: newer edits in its recovery copy are offered (Recover).
+    if let Ok(f) = session::find_togeda(p) { editor_core::repair::on_open(&f); editor_core::crash::at_open(&f); }
     // The old window's working copy of it comes in first, so the engine and the editor read the same project.
     if let Some(line) = session::find_togeda(p).ok().and_then(|f| editor_core::migrate::on_open(&f)) { eprintln!("{line}"); }
     let opened = session::open(p)?;
