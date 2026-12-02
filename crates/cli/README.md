@@ -125,8 +125,9 @@ plug-in host only through `RENDER`, `PICTURE` and `HOST` in run.mjs. The manual 
 
 ## Not yet ported
 
-Still Node only: `listen`, `taste`, `library`, `picture`, `video`, `conform`, `process`, `warm`, `kit`, and the parts of the measuring
-commands listed below.
+Still Node only: `kit` (and `tidy` making a kit), and the parts listed under each command below (the vibe read, `taste learn`
+measuring, `compare --deep`/`--taste`, `analyze --at`, `export --dawproject`, `bounce --app`, playing a link, kit pads in `offer`,
+`new --from` with plug-ins on returns or Main, serve's warm-up).
 
 Render commands ported (they run `togeda-render` as a subprocess, `TOGEDA_RENDER` names it): `bounce`, `heal`, `cut`,
 `normalize`, `reverse`, `consolidate`, `export --m4a`. The snapshot handed to the tool is built by `togeda-snapshot` from the
@@ -220,18 +221,14 @@ starts the Node CLI beside the Rust one (TOGEDA_NODE names its togeda.mjs) and c
 
 `tui` (src/tui.rs): all five views (Arrangement, Mix, Comments, Notes through `grid`, Plug-ins through `plugins` and `fx`),
 help, play and pause (Space bounces the mix through `bounce`, then plays it from the first bar in view with afplay, as Node
-does; ←→ jump 4 bars, s stops), mute/fader/pan keys, comment/reply/ask Claude, Keep/Revert (`taste decide`, src/taste_decide.rs:
-also usable as a command), the purple tint on the bars an open agent edit changed (src/edit_places.rs, agentEdits.ts
+does; ←→ jump 4 bars, s stops), mute/fader/pan keys, comment/reply/ask Claude, Keep/Revert (`taste decide`, src/ops_taste.rs), the purple tint on the bars an open agent edit changed (src/edit_places.rs, agentEdits.ts
 `editPlaces`), redraw when the file changes; plain ANSI over libc termios (no UI library, so deny.toml and
 `cargo xtask licenses` are untouched). tests/tui_pty.rs runs it and the Node one in a pseudo-terminal and compares the last
 frame byte for byte, for each view, plug-in parameters (a slot written into the file, there being no plug-in host), play (the
 parity run's stand-in render tool and an afplay that waits), Keep/Revert and the tint. `b` (bounce and measure) calls
-`analyze`, which is ported on another branch; until it lands there the key shows the "no command" error. The rest of
-`taste` (profiles, learn, rank) isn't ported; `taste decide` is.
+`analyze`.
 
-Next in line: `words` hearing the project (needs `bounce` and the ear analysis), the rest of `tui`.
-
-Next in line: the rest of `tui`, the vibe read (below).
+Next in line: the vibe read (below).
 
 `listen` and `taste` (src/ops_taste.rs, ops_taste_cmd.rs, taste.rs, taste_profile.rs): `listen <project | file> [--every n] [--stock] [--json]`
 and `taste add | list | show | remove | check | decide | learn | words | rank`, the profiles, `decisions.jsonl` and `words.json` in
