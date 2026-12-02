@@ -62,7 +62,6 @@ mod timeline_midi_rec;
 // MIDI Map mode: controllers mapped to faders, buttons and plug-in knobs.
 #[path = "timeline_midimap.rs"]
 pub(crate) mod timeline_midimap;
-pub(crate) use timeline_midimap::MidiTab;
 // Controller surfaces: a controller's own layout from its file (the o11's built in).
 #[path = "timeline_surface.rs"]
 mod timeline_surface;
@@ -1374,6 +1373,7 @@ impl Timeline {
         ov.video = self.has_video(cx);
         ov.auto_show = self.lanes.read(cx).show;
         if let Some(d) = &self.doc { ov.chats = d.read(cx).chat_counts(); }
+        ov.map = self.midimap.map.on.then(|| self.midimap.marks.clone()); // MIDI Map Mode's tints on the headers
         ov.ins_drop = self.ins_over.as_ref().map(|o| (o.key.clone(), o.place));
         ov.checks = { let m = self.mix.read(cx); (m.mono, m.bypass) };
         ov.loud = self.live().map(|l| l.loudness());
@@ -1832,7 +1832,8 @@ impl Render for Timeline {
             .on_action(cx.listener(|this, _: &commands::ShorterSelectedTracks, _, cx| { this.tracks_taller(0.8, true, cx); cx.notify() }))
             .on_action(cx.listener(|this, _: &commands::Deselect, _, cx| { if this.cancel_render() {} else if this.midi_map_escape(cx) {} else if this.cancel_pick(cx) {} else if this.ask.is_some() { this.ask_close(cx) } else if this.strip.is_some() { this.strip_close(cx) } else if this.quant.is_some() { this.quant_close(cx) } else if this.process_shown() { this.process_hide(cx) } else if this.fades.is_some() { this.fades_close(cx) } else if this.pin_open.is_some() { this.close_pin(cx) } else { this.deselect(cx) } cx.notify() }))
             .on_action(cx.listener(|this, _: &commands::Delete, _, cx| {
-                // Selected automation points go first, then the selected clips.
+                // Map mode: the Mapping Browser's selected row. Then selected automation points, then the selected clips.
+                if this.midi_map_delete_row(cx) { cx.notify(); return; }
                 if !this.tempo_delete_selected(cx) && !this.plan_clear_sel(cx) && !this.clear_take(cx)
                     && this.lane_call(cx, |l, _, d, lc| l.key("delete", lanes::Mods { shift: false, alt: false, cmd: false }, d, lc)) != Some(true)
                     && !this.clear_range(cx)

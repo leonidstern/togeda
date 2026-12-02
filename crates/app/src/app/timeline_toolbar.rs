@@ -391,20 +391,23 @@ impl Timeline {
         let mut centre = gpui::div().flex_none().flex().items_center().gap(gap);
         if has_doc {
             let rec_on = self.rec.is_some() || self.midi_rec.is_some();
+            // MIDI Map Mode: Play, Stop and Loop tinted, picked by a click, their mapping written on them.
+            let mk = self.midimap.marks.clone();
+            let marked = move |d: gpui::Stateful<gpui::Div>, key: &str| match mk.of(key) { Some((picked, text)) => super::timeline_midimap::mark_tint(d, picked, text), None => d };
             centre = centre.child(
                 icon::seg("transport")
-                    .child(commands::keys_said(icon::seg_button_said("play", Icon::Play, "Play", self.want_playing.then_some(theme::FILL_4), theme::LEVEL, "Play (Space)"), "Play or Stop") // Play green (Leo 2026-12-02, C2 on the lab)
-                        .on_click(cx.listener(|this, _, _, cx| { if !this.want_playing { this.play_stop(cx); } cx.notify() })))
-                    .child(icon::seg_button_said("stop", Icon::Stop, "Stop", None, theme::FG, "Stop. Click again (or double-click) to go back to the start.")
-                        .on_click(cx.listener(|this, _, _, cx| this.stop_button(cx))))
+                    .child(marked(commands::keys_said(icon::seg_button_said("play", Icon::Play, "Play", self.want_playing.then_some(theme::FILL_4), theme::LEVEL, "Play (Space)"), "Play or Stop"), "play") // Play green (Leo 2026-12-02, C2 on the lab)
+                        .on_click(cx.listener(|this, _, _, cx| { if this.midi_map_pick("play", cx) { return; } if !this.want_playing { this.play_stop(cx); } cx.notify() })))
+                    .child(marked(icon::seg_button_said("stop", Icon::Stop, "Stop", None, theme::FG, "Stop. Click again (or double-click) to go back to the start."), "stop")
+                        .on_click(cx.listener(|this, _, _, cx| { if this.midi_map_pick("stop", cx) { return; } this.stop_button(cx) })))
                     .child(commands::keys_said(icon::seg_button_said("record", Icon::Record, "Record", rec_on.then_some(theme::DANGER), if rec_on { theme::WHITE } else { theme::DANGER }, "Record a take on the armed track, or on a new track (R)"), "Record")
                         .on_click(cx.listener(|this, _, _, cx| { this.record(cx); cx.notify() }))),
             );
             // The loop is the arrangement's: the Session View hides it but keeps its room, so the position doesn't jump on Tab.
             let mut lp = icon::seg("loop").when(session, |d| d.invisible());
             if fold < 4 { lp = lp.child(self.loop_field(Field::LoopStart, cx)); }
-            lp = lp.child(commands::keys_said(icon::seg_button_said("loop-toggle", Icon::Loop, "Loop", self.looped.heard().then_some(theme::ACCENT), if self.looped.heard() { theme::WHITE } else { theme::FG }, "Loop On or Off (L)"), "Loop Playback")
-                .on_click(cx.listener(|this, _, _, cx| this.loop_selection(cx))));
+            lp = lp.child(marked(commands::keys_said(icon::seg_button_said("loop-toggle", Icon::Loop, "Loop", self.looped.heard().then_some(theme::ACCENT), if self.looped.heard() { theme::WHITE } else { theme::FG }, "Loop On or Off (L)"), "Loop Playback"), "loop")
+                .on_click(cx.listener(|this, _, _, cx| { if this.midi_map_pick("loop", cx) { return; } this.loop_selection(cx) })));
             if fold < 4 { lp = lp.child(self.loop_field(Field::LoopLen, cx)); }
             centre = centre.child(lp);
             // The displays as Live's (Leo 2026-12-02, D4 on the lab's toolbar options): no black box, small fields side by

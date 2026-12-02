@@ -139,6 +139,8 @@ pub struct Overlay {
     pub heads: HashMap<String, crate::header::Head>,
     /// Each track's (and the picture's) chat: its messages and whether one is new to this person (`Doc::chat_counts`).
     pub chats: std::rc::Rc<HashMap<String, (usize, bool)>>,
+    /// MIDI Map Mode while it is on: the headers' controls tinted, the picked one outlined, mapped ones' words.
+    pub map: Option<std::rc::Rc<crate::midimap_link::Marks>>,
     pub launcher: Option<LauncherOv>,
     /// The automation lanes in view (lanes/).
     pub lanes: lanes::Frame,

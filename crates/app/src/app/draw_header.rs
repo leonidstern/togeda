@@ -143,6 +143,21 @@ pub(super) struct HeadIn<'a> {
     pub group_open: bool,
     /// The track's chat: its messages and whether one is new to this person.
     pub chat: (usize, bool),
+    /// MIDI Map Mode while it is on (midimap_link::Marks).
+    pub map: Option<&'a crate::midimap_link::Marks>,
+}
+
+/// MIDI Map Mode over a header's mappable boxes (Live's): each tinted in the accent, the picked one framed, a mapped
+/// one covered with its words ("1/CC 7") so its own word never shows through.
+fn map_marks(window: &mut Window, cx: &mut App, m: &crate::midimap_link::Marks, ox: f32, y: f32, boxes: &[((f32, f32, f32, f32), String)]) {
+    for (r, key) in boxes {
+        let Some((picked, text)) = m.of(key) else { continue };
+        let b = at(ox, y, *r);
+        if text.is_some() { boxed(window, b, hex(theme::FILL_3_SOLID)); }
+        boxed(window, b, hex(theme::ACCENT).opacity(if picked { 0.55 } else if text.is_some() { 0.35 } else { 0.25 }));
+        if picked { framed(window, b, hex(theme::ACCENT)); }
+        if let Some(t) = text { centered(window, cx, t, b, T_MICRO, hex(theme::FG), false); }
+    }
 }
 
 /// The chat button (rec 3 of the agent chat page): the chat glyph alone (Leo 2026-12-02, "i dont like number here, just
@@ -222,6 +237,14 @@ pub(super) fn paint_track(window: &mut Window, cx: &mut App, t: &project::Track,
         value_box(window, cx, at(ox, y, hd::VOL), &crate::mixer::values::fmt_vol(i.vol), false);
         if !head.vca { value_box(window, cx, at(ox, y, hd::PAN), &crate::mixer::values::fmt_pan(i.pan), false); }
     }
+    if let Some(m) = i.map {
+        let mut boxes = vec![(hd::MUTE, format!("mute:{}", t.id)), (hd::SOLO, format!("solo:{}", t.id))];
+        if h >= hd::BOXES_MIN_H {
+            boxes.push((hd::VOL, format!("vol:{}", t.id)));
+            if !head.vca { boxes.push((hd::PAN, format!("pan:{}", t.id))); }
+        }
+        map_marks(window, cx, m, ox, y, &boxes);
+    }
     let (mx, my, mw) = hd::METER;
     crate::kit::meter::paint(window, rect(ox + mx, y + my, mw, (h - 2.0 * my).max(0.0)), i.meter);
     if head.off {
@@ -262,6 +285,7 @@ pub(super) fn paint_main(window: &mut Window, cx: &mut App, i: &HeadIn, checks: 
         centered(window, cx, word, b, T_XS, hex(if on { theme::WHITE } else { theme::FG }), true);
     }
     value_box(window, cx, at(ox, y, hd::VOL), &crate::mixer::values::fmt_vol(i.vol), false);
+    if let Some(m) = i.map { map_marks(window, cx, m, ox, y, &[(hd::VOL, "vol:master".to_string())]); }
     let (mx, my, mw) = hd::METER;
     crate::kit::meter::paint(window, rect(ox + mx, y + my, mw, (h - 2.0 * my).max(0.0)), i.meter);
     Painted { indent: 0.0, name: (hd::BODY_X, 30.0, hd::NAME_DY.1), chips: vec![], y0, lines }

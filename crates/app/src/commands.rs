@@ -33,7 +33,7 @@ actions!(
         FadesDialog,
         /// Quantize Audio's panel: the hits in the selection moved onto the grid (Beat Detective).
         QuantizeAudio,
-        /// Audio › MIDI Map (Option+M): Map mode on or off.
+        /// Audio › MIDI Map Mode (Cmd+M as Live's, Option+M too): Map mode on or off (Esc also leaves it).
         MidiMapMode,
         /// Slice to MIDI Track › At Transients: the selection's hits become a sorted drum kit (AUSampler, Mac).
         SliceAtTransients,
@@ -618,7 +618,9 @@ pub static COMMANDS: &[Command] = &[
     // The info bar's Audio and MIDI buttons as menu items.
     Command { name: "Audio Settings", menu: "Audio", place: Place::Editor, keys: same(&[]), action: || Box::new(ShowAudio), line: false },
     Command { name: "MIDI Settings", menu: "Audio", place: Place::Editor, keys: same(&[]), action: || Box::new(ShowMidi), line: false },
-    Command { name: "MIDI Map", menu: "Audio", place: Place::Timeline, keys: same(&["alt-m"]), action: || Box::new(MidiMapMode), line: false },
+    // Live's MIDI Map Mode key in every key set (Leo 2026-12-02, MP6): no command of Pro Tools' or Logic's takes Cmd+M
+    // here; the Mac's Window › Minimize gives it up (native_menus.rs). Option+M, its key before, stays.
+    Command { name: "MIDI Map Mode", menu: "Audio", place: Place::Editor, keys: same(&["cmd-m", "alt-m"]), action: || Box::new(MidiMapMode), line: false },
     Command { name: "64 Samples", menu: "Audio", place: Place::Editor, keys: same(&[]), action: || Box::new(Buffer64), line: true },
     Command { name: "128 Samples", menu: "Audio", place: Place::Editor, keys: same(&[]), action: || Box::new(Buffer128), line: false },
     Command { name: "256 Samples", menu: "Audio", place: Place::Editor, keys: same(&[]), action: || Box::new(Buffer256), line: false },
@@ -1123,6 +1125,16 @@ mod tests {
         assert_eq!(find(KeySet::Logic, "Keyboard Shortcuts"), Some(vec!["Cmd+/".to_string(), "Option+K".to_string()]));
         assert_eq!(find(KeySet::ProTools, "Play or Stop"), Some(vec!["Space".to_string(), "Keypad 0".to_string()]));
         assert!(shortcut_sections(KeySet::Logic).iter().all(|(_, r)| r.iter().all(|(_, k)| !k.is_empty())));
+    }
+
+    #[test]
+    fn cmd_m_is_midi_map_mode_in_every_key_set_and_nothing_else() {
+        let find = |set, n: &str| shortcut_sections(set).into_iter().flat_map(|(_, r)| r).find(|r| r.0 == n).map(|r| r.1);
+        for set in KeySet::ALL {
+            let takers: Vec<&str> = COMMANDS.iter().filter(|c| c.keys_in(set).contains(&"cmd-m")).map(|c| c.name).collect();
+            assert_eq!(takers, vec!["MIDI Map Mode"], "{}", set.name());
+            assert_eq!(find(set, "MIDI Map Mode"), Some(vec!["Cmd+M".to_string(), "Option+M".to_string()]));
+        }
     }
 
     #[test]

@@ -31,24 +31,28 @@ another app**. Close that app, or turn the controller off there.
 
 ## Map a knob, fader or button
 
-**Map anything in three moves.**
+**Map anything in three moves.** MIDI Map Mode works as in Live.
 
-1. Open the **MIDI** menu and click its **Map** tab, or press **Option+M**.
-   Everything you can map gets a blue tint. The menu stays open while you
-   click the controls behind it.
-2. Click a control in Togeda, for example a track's volume.
+1. Press **Cmd+M** (or **Option+M**), or click **Map Mode** in the **MIDI**
+   menu. Everything you can map gets a blue tint: Play, Stop and Loop, each
+   track's number, S, volume and pan, Main's volume, and the knobs of a
+   running plug-in. The **Mapping Browser** takes the browser's place.
+2. Click a control in Togeda, for example a track's volume. It gets a blue
+   outline.
 3. Move a knob, fader or button on your controller. The control now shows
-   what it's mapped to, such as **CC 7** or **C3**.
-4. Map more, then press **Esc** or close the menu to finish.
+   its mapping in small text: its channel and message, such as **1/CC 21**
+   or **1/N 36**.
+4. Map more, then press **Cmd+M** again or **Esc** to finish.
 
 Mapping a control again replaces its old mapping. Each knob, fader or button
-on the controller moves one thing.
+on the controller moves one thing. Map mode maps what the Arrangement shows:
+pressing **Tab** for Session View ends it.
 
-Play, Stop, Loop and Main's volume follow you into every project. Their
-mappings say **all projects**. Everything else you map is saved in that
-project.
+Play, Stop, Loop and Main's volume follow you into every project: a
+selected row of theirs says **all projects**. Everything else you map is
+saved in that project.
 
-![MIDI Map mode](images/midi-map.png)
+![MIDI Map Mode: the controls tinted, the Mapping Browser on the left](images/midi-map.png)
 
 ## Your mappings are yours
 
@@ -69,14 +73,23 @@ clicked in.
 
 ## Mapping settings
 
-**Fine-tune every mapping.** The Map tab lists every mapping, like Live's
-mapping browser: **Control** (what
-it moves, with the controller's name under it), **MIDI** (the CC or note and
-its channel), **Min** and **Max**, and **Delete** to remove it. For knobs and
-faders:
+**Fine-tune every mapping.** The Mapping Browser lists every mapping, like
+Live's: **Path** and **Name** (what it moves), **Ch** (the MIDI channel),
+**Control** (the CC, note or pitch bend), **Min** and **Max**. Click a row to
+select it; press **Delete** to remove it. Under the table the selected row
+names its controller, with **Takeover**, **Knob** and **Delete**.
 
-- **Min** and **Max**: the part of the travel the control covers, in %.
-  Put Min above Max to turn it backwards.
+Some things have no control on the screen: **Stop All Clips**, **Previous
+Track**, **Next Track**, and the selected track's **Volume**, **Pan**,
+**Mute**, **Solo** and sends. They're buttons under the table. Click one,
+then move a control.
+
+For knobs and faders:
+
+- **Min** and **Max**: the part of the travel the control covers, in the
+  control's own words: dB for a volume (**-12**, **-inf**), **L50** to
+  **R50** for a pan, % for a plug-in knob. Click one to type it. Put Min
+  above Max to turn it backwards.
 - **Takeover**: what happens when the control isn't where the value is, such
   as after you moved it with the mouse or switched projects.
   **Pickup** waits until the control passes the value, then follows it.

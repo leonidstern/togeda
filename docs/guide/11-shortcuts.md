@@ -181,7 +181,7 @@ Duplicate in every set where the DAW's own key can't be used.
 | Clip View or Track View | click **Clip** or **Track** at the Detail View's top left (Live keys: Shift+Tab; Logic keys: Option+Shift+D) |
 | Show or Hide Detail View | Option+D |
 | Show or Hide Overview | Cmd+Option+O |
-| MIDI Map Mode | Option+M |
+| MIDI Map Mode (Esc also ends it) | Cmd+M or Option+M |
 | Show or Hide Automation | A |
 | Show or Hide Picture Window | Cmd+9 or Option+V |
 | Zoom In / Out (at the pointer when it is over the timeline, else at the playhead) | Cmd+] / Cmd+[, = / -, or Cmd+- (out) |

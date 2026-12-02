@@ -195,7 +195,7 @@ shared with you show once you sign in.
     length and duration, as Live does. With a picture track, it also shows
     the timecode.
   - On its right: **Audio** opens the Audio menu, the socket icon opens the
-    **MIDI** menu (your controllers, and **MIDI Map** on **Option+M**), the bug icon sends us
+    **MIDI** menu (your controllers, and **Map Mode**, also **Cmd+M**), the bug icon sends us
     feedback, the keyboard icon opens **Keyboard Shortcuts** (**Cmd+/**),
     and the last icon switches between the Arrangement and Session View.
 

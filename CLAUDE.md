@@ -1385,8 +1385,11 @@ follow, add one line here in the same PR.
   output with inputs (an interface) makes macOS ask for the microphone once: expected.
 - Audio and MIDI menus (Leo 2026-12-02, "midi and audio menu do same style"): the info bar's Audio and MIDI icons open
   menus in one frame at the same spot (panels/audio.rs `pop`, `tab_row`): Audio has Output, Input and Plug-ins tabs (the
-  last one comes back), MIDI has Controllers and Map; Map mode is on exactly while the Map tab shows (Option+M opens it),
-  no floating MIDI Map panel. Recs 1-3 ("recs"): Output Device picked in Togeda (System Output follows System Settings;
+  last one comes back), MIDI has Controllers and a Map Mode button (its Map tab went). MIDI Map Mode is Live's (Leo
+  2026-12-02, MP6 on the lab, "i like this one"): Cmd+M (Option+M too; Minimize lost Cmd+M) or Esc, mappable controls
+  tinted (transport, track number/S/volume/pan, Main's volume, running plug-in knobs), a click picks one, a mapping
+  written on its control ("1/CC 21"), the Mapping Browser in the browser's place (Path, Name, Ch, Control, Min, Max;
+  Delete, Min/Max typed); Session View ends it; no floating MIDI Map panel. Recs 1-3 ("recs"): Output Device picked in Togeda (System Output follows System Settings;
   a Core Audio UID kept per Mac, prefs `outputDevice`, NativeOut::setDevice on the HAL unit, the system's output while
   it's gone), an activity dot per controller, no MIDI tab in Settings.
 - Right-click menus in the native Mac app are the Mac's own NSMenus (Leo 2026-12-01, "yes"): items built as

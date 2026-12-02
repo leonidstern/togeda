@@ -334,17 +334,34 @@ fn audio_tab(sh: &mut Shooter, tab: crate::panels::audio::Tab) -> Result<()> {
 }
 fn audio_out(sh: &mut Shooter, _: &Ids) -> Result<()> { audio_tab(sh, crate::panels::audio::Tab::Output) }
 fn audio_in(sh: &mut Shooter, _: &Ids) -> Result<()> { audio_tab(sh, crate::panels::audio::Tab::Input) }
-/// The MIDI menu on a tab, two controllers connected.
-fn midi_tab(sh: &mut Shooter, tab: super::timeline::MidiTab) -> Result<()> {
-    sh.with_timeline(move |t, cx| { t.midimap.shown_status = Some(mac_status()); t.midi_menu_show(tab, cx); })?;
+/// The MIDI menu, two controllers connected.
+fn midi_menu(sh: &mut Shooter) -> Result<()> {
+    sh.with_timeline(move |t, cx| { t.midimap.shown_status = Some(mac_status()); t.midi_menu_show(cx); })?;
     Ok(())
 }
 fn midi_controllers(sh: &mut Shooter, _: &Ids) -> Result<()> {
-    midi_tab(sh, super::timeline::MidiTab::Controllers)?;
+    midi_menu(sh)?;
     sh.with_timeline(|t, _| t.midimap.lit = vec!["Launchkey Mini MK3".into()])?;  // a key just played: its dot lights
     Ok(())
 }
-fn midi_map(sh: &mut Shooter, _: &Ids) -> Result<()> { midi_tab(sh, super::timeline::MidiTab::Map) }
+/// MIDI Map Mode (Cmd+M) with four mappings: Play on a pad, Main's and the Bass's volume on faders, the Drums' pan on
+/// a knob, and the Keys' volume picked, waiting for a controller. Shown only, never saved to this Mac's mappings.
+fn midi_map(sh: &mut Shooter, ids: &Ids) -> Result<()> {
+    use editor_core::midimap::{Kind, KnobMode, Mapping, Src, Takeover};
+    let id = |n: &str| ids.tracks.iter().find(|t| t.0 == n).map(|t| t.1.clone()).unwrap_or_default();
+    let (drums, bass, keys) = (id("Drums"), id("Bass"), id("Keys"));
+    sh.with_timeline(move |t, cx| {
+        t.midimap.shown_status = Some(mac_status());
+        let m = |i: &str, port: &str, kind, n, target: String| Mapping { id: i.into(), src: Src { port: port.into(), kind, ch: 0, n, hi: false }, target, min: 0.0, max: 1.0, takeover: Takeover::Pickup, knob: KnobMode::Auto };
+        t.midi_map_shown(vec![
+            m("a", "Launchkey Mini MK3", Kind::Note, 36, "play".into()),
+            m("b", "X-Touch One", Kind::Cc, 7, "vol:master".into()),
+            m("c", "Launchkey Mini MK3", Kind::Cc, 21, format!("pan:{drums}")),
+            Mapping { max: 0.8, ..m("d", "Launchkey Mini MK3", Kind::Cc, 22, format!("vol:{bass}")) },
+        ], "c", &format!("vol:{keys}"), cx);
+    })?;
+    Ok(())
+}
 
 /// Ben in the room: his pointer on the Vocals.
 fn ben(sh: &mut Shooter, ids: &Ids) -> Result<()> {
@@ -564,7 +581,7 @@ fn shots() -> Vec<Shot> {
         shot("process-clip", "The Clip FX column in the Clip View", None, &["click:900,240", "move:1100,700"]),
         shot("export-plugins", "Export: Plug-ins Printed or Left Out", Some((330.0, 62.0)), &["click:700,180", "do:Export", "move:700,820"]),
         shot("aaf-export", "Export as AAF", Some((330.0, 62.0)), &["click:700,180", "do:Export", "click:663,127", "move:700,820"]),
-        shot("midi-map", "MIDI Map mode: the MIDI menu's Map tab", None, &[]).live(midi_map),
+        shot("midi-map", "MIDI Map Mode: the controls tinted, the Mapping Browser in the browser's place", None, &["move:700,820"]).live(midi_map),
         shot("midi-menu", "The MIDI menu: two controllers with Use and Feedback, the Launchkey sending", Some((1006.0, 664.0)), &[]).live(midi_controllers).crop(852, 340),
         shot("clip-launcher", "The clip launcher beside the timeline", Some((280.0, 60.0)), &["do:ShowClipLauncher"]).setup(session_setup),
         shot("rack", "Track View of the Vocals with a rack", Some((0.0, 533.0)), &["click:27,25", "click:55,387"]).setup(rack_setup),

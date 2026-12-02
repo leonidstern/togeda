@@ -350,7 +350,7 @@ impl Render for InfoBar {
                 .on_click(|_, w, cx| w.dispatch_action(Box::new(crate::commands::ShowAudio), cx)))
             .when_some(saved, |d, s| d.child(dotted("sync", (s == "Saved").then_some(theme::LEVEL), s)))
             .child(div().flex_none().flex().items_center().gap(theme::sp(1.))
-                .child(icon_button("midi-toggle", Icon::Midi, midi_map, "MIDI: your controllers, and MIDI Map mode (Option+M) to map their knobs, faders and buttons")
+                .child(icon_button("midi-toggle", Icon::Midi, midi_map, "MIDI: your controllers, and MIDI Map Mode (Cmd+M) to map their knobs, faders and buttons")
                     .on_click(|_, w, cx| w.dispatch_action(Box::new(crate::commands::ShowMidi), cx)))
                 .child(icon_button("info-feedback", Icon::Bug, false, "Send Feedback: tell the Togeda team which features you'd like and what should work better")
                     .on_click(|_, w, cx| w.dispatch_action(Box::new(crate::commands::SendFeedback), cx)))

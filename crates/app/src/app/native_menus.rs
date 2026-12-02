@@ -1,9 +1,9 @@
 //! The Mac menu bar's own parts, in Apple's layout (Leo 2026-12-01, "use apple macos app guidelines"): the
 //! Togeda menu (About, Check for Updates…, Settings… ⌘,, Services, Hide ⌘H, Hide Others ⌥⌘H, Show All, Quit ⌘Q),
-//! File's Open… ⌘O and Open Recent (with Clear Menu), the Window menu (Minimize ⌘M, Zoom, Enter Full Screen ⌃⌘F,
+//! File's Open… ⌘O and Open Recent (with Clear Menu), the Window menu (Minimize, Zoom, Enter Full Screen ⌃⌘F,
 //! Bring All to Front) and Help, plus the Dock menu (recent projects). The editor's own menus (Edit, Clip, Track,
 //! View, Transport...) go between File and Window: `set_editor_menus`. Togeda's commands never take ⌘Q, ⌘H, ⌥⌘H,
-//! ⌘M, ⌘, or ⌃⌘F.
+//! ⌘, or ⌃⌘F. ⌘M is MIDI Map Mode, as in Live (Leo 2026-12-02, MP6): Minimize has no key.
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -76,7 +76,6 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("cmd-o", OpenProject, None),
         KeyBinding::new("cmd-n", NewProject, None),
         KeyBinding::new("cmd-0", ShowTogeda, None),
-        KeyBinding::new("cmd-m", Minimize, None),
         KeyBinding::new("ctrl-cmd-f", ToggleFullScreen, None),
     ]);
 }
