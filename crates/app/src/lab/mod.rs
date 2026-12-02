@@ -17,6 +17,7 @@ mod roll_opts;
 mod sess_opts;
 mod canvas_opts;
 mod map_opts;
+mod line_deboss;
 mod select_opts;
 mod playhead_opts;
 
