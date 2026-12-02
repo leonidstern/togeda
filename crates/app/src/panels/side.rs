@@ -211,8 +211,11 @@ impl SidePanel {
                 }
             }),
             cx.subscribe(&field, |this: &mut Self, _, ev: &FieldEvent, cx| {
-                if let FieldEvent::Submit(_) = ev {
-                    this.send(false, cx);
+                match ev {
+                    FieldEvent::Submit(_) => this.send(false, cx),
+                    // Esc in the box closes the ··· and Pin… lists over it.
+                    FieldEvent::Cancel if this.more || this.picker => { this.more = false; this.picker = false; cx.notify(); }
+                    _ => {}
                 }
             }),
         ];
@@ -493,6 +496,10 @@ impl Render for SidePanel {
         };
         div()
             .id("side")
+            // Esc anywhere in the panel closes the ··· and Pin… lists (the old app's menus closed on Esc).
+            .on_key_down(cx.listener(|this, ev: &gpui::KeyDownEvent, _, cx| if ev.keystroke.key == "escape" && (this.more || this.picker) {
+                this.more = false; this.picker = false; cx.stop_propagation(); cx.notify();
+            }))
             .flex()
             .flex_col()
             .size_full()
@@ -548,8 +555,8 @@ impl Render for SidePanel {
                         .when_some(review_note, |d, n| d.child(div().text_size(px(theme::T_XS)).text_color(theme::c(theme::DANGER)).child(n)))
                         .child(self.field.clone())
                         .child(div().flex().items_center().justify_end().gap(theme::sp(1.5))
-                            .child(Push::new("more", "···").on_click(cx.listener(|this, _, _, cx| { this.more = !this.more; cx.notify(); })))
-                            .child(Push::new("pin", "Pin…").on_click(cx.listener(|this, _, _, cx| { this.picker = !this.picker; cx.notify(); })))
+                            .child(Push::new("more", "···").on_click(cx.listener(|this, _, _, cx| { this.more = !this.more; this.picker = false; cx.notify(); })))
+                            .child(Push::new("pin", "Pin…").on_click(cx.listener(|this, _, _, cx| { this.picker = !this.picker; this.more = false; cx.notify(); })))
                             .child(Push::new("send", "Send").tone(if ask_label.is_some() || review_ask.is_some() { Tone::Plain } else { Tone::Main }).on_click(cx.listener(|this, _, _, cx| this.send(false, cx))))
                             .when_some(ask_label, |d, l| d.child(Push::new("ask-agent", l).tone(if review_ask.is_some() { Tone::Plain } else { Tone::Main }).on_click(cx.listener(|this, _, _, cx| this.send(true, cx)))))
                             .when_some(review_ask, |d, l| d.child(Push::new("answer-review", l).tone(Tone::Main).disabled(self.review_sending()).on_click(cx.listener(|this, _, _, cx| this.answer_review(cx)))))),
@@ -579,6 +586,23 @@ mod tests {
         let mut r = Reads::default();
         r.mark_all(f64::MAX);
         assert!(!chat(&song, &threads, "Anna", &r)[1].new);
+    }
+
+    /// The ··· and Pin… lists: Esc in the chat box closes them (the old app's menus did).
+    #[gpui::test]
+    fn escape_in_the_chat_box_closes_the_more_and_pin_lists(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let file = editor_core::fixture::make_project(dir.path(), "Night Drive").unwrap().togeda;
+        let doc = cx.new(|_| crate::panels::Doc::open(&file, "anna").unwrap());
+        cx.update(crate::kit::init);
+        let (view, cx) = cx.add_window_view(|_, cx| SidePanel::new(doc, Kind::Comments, cx));
+        cx.run_until_parked();
+        let lists = |cx: &mut gpui::VisualTestContext| view.read_with(cx, |v, _| (v.more, v.picker));
+        view.update(cx, |v, _| v.picker = true);
+        view.update(cx, |v, _| v.more = true);
+        view.update_in(cx, |v, window, cx| { let h = v.field.read(cx).focus_handle(cx); window.focus(&h, cx) });
+        cx.simulate_keystrokes("escape");
+        assert_eq!(lists(cx), (false, false), "Esc closes both");
     }
 
     #[test]

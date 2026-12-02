@@ -194,3 +194,20 @@ fn send_for_review_names_the_review_and_asks_for_a_person(cx: &mut TestAppContex
     assert_eq!(view.read_with(cx, |v, _| v.seen()), ("form", Some("Add an email address, or make a link.".into())));
     assert_eq!(view.read_with(cx, |v, cx| v.name_text(cx)), "Night Drive v1");
 }
+
+/// File › Export…: Esc closes the sheet, also after a click on one of its choices (the click audit, 2026-12-02).
+#[gpui::test]
+fn escape_closes_the_export_sheet(cx: &mut TestAppContext) {
+    use crate::panels::export::{ExportEvent, ExportSheet};
+    let dir = tempfile::tempdir().unwrap();
+    let file = crate::fixture::make_project(dir.path(), "Night Drive").unwrap().togeda;
+    let doc = cx.new(|_| crate::panels::Doc::open(&file, "anna").unwrap());
+    let (view, cx) = cx.add_window_view(|_, cx| ExportSheet::new(doc, false, false, false, cx));
+    let closed = Rc::new(Cell::new(false));
+    let c = closed.clone();
+    let _sub = cx.update(|_, cx| cx.subscribe(&view, move |_, ev: &ExportEvent, _| c.set(*ev == ExportEvent::Cancel)));
+    cx.run_until_parked();
+    view.update_in(cx, |v, window, cx| window.focus(&v.focus_handle().clone(), cx));
+    cx.simulate_keystrokes("escape");
+    assert!(closed.get(), "Esc cancels the sheet");
+}

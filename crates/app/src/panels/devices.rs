@@ -776,7 +776,8 @@ impl DevicePanel {
                 .child(gpui::canvas(|_, _, _| (), move |b, _, window, _| knob::paint(window, b, v, 0.0, !running)).size_full())
                 .when(running, |d| d.on_mouse_down(MouseButton::Left, cx.listener(move |p, ev: &MouseDownEvent, _, cx| {
                     cx.stop_propagation();
-                    p.knob_down(&tid, &slot2, &k2, f32::from(ev.position.y), ev.modifiers.alt, cx)
+                    // Option-click or a double-click: the default (Knob.tsx).
+                    p.knob_down(&tid, &slot2, &k2, f32::from(ev.position.y), ev.modifiers.alt || ev.click_count >= 2, cx)
                 })));
             let text = match (turning, k.steps) { (Some(_), _) => self.knob_text(t, key, k.i, cx).unwrap_or(k.text.clone()), _ => k.text.clone() };
             div().flex().flex_col().items_center().gap(px(theme::LINE_W)).w(px(cell)).text_size(px(theme::T_MICRO)).text_center()

@@ -32,6 +32,8 @@ pub(super) fn make_project(p: ProjectIn, window: &mut Window, cx: &mut App) -> E
                         this.show(tick / project::PPQ);
                         cx.notify();
                     }
+                    DocEvent::Go { tick } => this.go_to(tick / project::PPQ, cx),
+                    DocEvent::RevealTrack(id) => { this.show_track(id); cx.notify(); }
                     DocEvent::OpenPin(id) => this.open_pin(id, cx),
                     DocEvent::Selected(_) | DocEvent::ClipsSelected => this.sync_menus(cx),
                     DocEvent::Compose | DocEvent::BringBack(_) | DocEvent::PickPlugin(_) | DocEvent::AddPlugin { .. } | DocEvent::TrackView => {}

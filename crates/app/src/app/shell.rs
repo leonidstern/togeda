@@ -486,6 +486,7 @@ impl Shell {
             crate::panels::export::ExportEvent::Cancel => this.close_sheet(window, cx),
             crate::panels::export::ExportEvent::Run(o) => this.export_originals(o.clone(), window, cx),
         }).detach();
+        window.focus(&v.read(cx).focus_handle().clone(), cx);
         self.set_sheet(v.into(), cx);
         cx.notify();
     }

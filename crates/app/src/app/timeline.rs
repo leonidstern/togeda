@@ -918,6 +918,8 @@ impl Timeline {
         self.share_sel(cx);
         self.edit("Delete", cx, |d| d.delete(&sel));
     }
+    /// The playhead goes to `beat` and the view shows it (a section picked in the browser).
+    pub(super) fn go_to(&mut self, beat: f64, cx: &mut Context<Self>) { self.relocate(beat); self.show(beat); cx.notify(); }
     /// Scrolls so `beat` shows near the left edge (a section or comment picked in a panel).
     pub(super) fn show(&mut self, beat: f64) {
         let (_, _, w, _) = self.area.get();
@@ -1473,7 +1475,7 @@ impl Render for Timeline {
             .on_action(cx.listener(|this, _: &commands::SliceAtTransients, _, cx| this.make_kit(timeline_kit::KitFrom::Transients, cx)))
             .on_action(cx.listener(|this, _: &commands::SliceOnGrid, _, cx| this.make_kit(timeline_kit::KitFrom::Grid, cx)))
             .on_action(cx.listener(|this, _: &commands::DrumKitFromClips, _, cx| this.make_kit(timeline_kit::KitFrom::Clips, cx)))
-            .on_action(cx.listener(|this, _: &commands::GoToStart, _, cx| { this.relocate(0.0); cx.notify() }))
+            .on_action(cx.listener(|this, _: &commands::GoToStart, _, cx| { this.relocate(0.0); this.show(0.0); cx.notify() }))
             .on_action(cx.listener(|this, _: &commands::SnapToggle, _, cx| this.snap_toggle(cx)))
             .on_action(cx.listener(|this, _: &commands::NarrowGrid, _, cx| this.grid_narrower(cx)))
             .on_action(cx.listener(|this, _: &commands::WidenGrid, _, cx| this.grid_wider(cx)))
@@ -1766,7 +1768,8 @@ impl Render for Timeline {
                                 return;
                             }
                             if y >= this.view.top() && x < HEADER_W && (this.head_press(x, y, ev.click_count >= 2, ev.modifiers.alt, ev.modifiers.platform, window, cx) || this.header_down(x, y, ev.click_count >= 2, cx) || this.header_body_down(y, ev.modifiers.shift || ev.modifiers.platform, cx)) {
-                                window.focus(&this.focus, cx);
+                                // A double-click's name field keeps the keys (as the section strip's above).
+                                if this.head_naming.is_some() { window.prevent_default(); } else { window.focus(&this.focus, cx); }
                                 cx.notify();
                                 return;
                             }
@@ -1952,7 +1955,7 @@ impl Render for Timeline {
             .children(self.people_menu(cx))
             .children(self.naming_element())
             .children(self.head_naming_element())
-            .children(self.box_typing_element())
+            .children(self.box_typing_element(cx))
             .children(self.file_drop_element())
     }
 }

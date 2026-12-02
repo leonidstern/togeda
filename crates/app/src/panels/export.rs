@@ -133,6 +133,8 @@ pub struct ExportSheet {
     has_selection: bool,
     /// The Togeda app can write To Share (the Mac's AVFoundation); else the sheet says where it is made.
     can_video: bool,
+    /// Esc anywhere in the sheet cancels it (the field's own Esc does too).
+    focus: gpui::FocusHandle,
     _subs: Vec<Subscription>,
 }
 
@@ -151,8 +153,9 @@ impl ExportSheet {
             }
             cx.notify();
         })];
-        ExportSheet { doc, opts, name, has_loop, has_selection, can_video, _subs: subs }
+        ExportSheet { doc, opts, name, has_loop, has_selection, can_video, focus: cx.focus_handle(), _subs: subs }
     }
+    pub fn focus_handle(&self) -> &gpui::FocusHandle { &self.focus }
     /// The selection's ticks when the range is Selection (To Share's frames and file name follow it).
     fn range_ticks(&self, cx: &Context<Self>) -> Option<(f64, f64)> {
         if self.opts.range != Range::Selection { return None; }
@@ -369,7 +372,9 @@ impl Render for ExportSheet {
 
         let n_files = if stems { picked + 1 } else { 1 } + usize::from(o.m4a && !as_file && !video);
         let can_go = !(stems && o.tracks.is_empty()) && blocked.is_none();
-        sheet::sheet("Export", 780.0,
+        div().size_full().track_focus(&self.focus)
+            .on_key_down(cx.listener(|_, ev: &gpui::KeyDownEvent, _, cx| if ev.keystroke.key == "escape" { cx.emit(ExportEvent::Cancel) }))
+            .child(sheet::sheet("Export", 780.0,
             div().flex().flex_col().gap(theme::sp(3.))
                 .child(div().flex().gap(theme::sp(3.5)).child(left).child(right))
                 .child(
@@ -382,7 +387,7 @@ impl Render for ExportSheet {
                         .child(Push::new("cancel", "Cancel").on_click(cx.listener(|_, _, _, cx| cx.emit(ExportEvent::Cancel))))
                         .child(Push::new("go", if as_file { "Export".to_string() } else { format!("Export {n_files} File{}", if n_files == 1 { "" } else { "s" }) }).tone(Tone::Main).disabled(!can_go).on_click(cx.listener(|this, _, _, cx| this.run(cx)))),
                 ),
-        )
+        ))
     }
 }
 
