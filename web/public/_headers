@@ -12,10 +12,3 @@
 
 /version.json
   Cache-Control: no-cache
-
-# The picture's code frame (src/arrange/codePicture.ts) is a sandboxed iframe, so another origin: it may read this one script.
-# (! drops the same-origin one /* gives, which Cloudflare would otherwise join to this one.)
-/picture-frame.js
-  ! Cross-Origin-Resource-Policy
-  Cross-Origin-Resource-Policy: cross-origin
-  Cache-Control: no-cache

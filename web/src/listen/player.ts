@@ -4,10 +4,8 @@
 // engine, no tracks loading), with the project's comments, versions and Notes
 // beside it (./Listen.tsx draws it; ../arrange/collab.ts is the same as the editor's).
 // A browser only listens and comments; Open in Togeda is the way to edit (Edit
-// in Browser was removed 2026-11-30). The Togeda window always opens the
-// editor: making is the app's job. The view is its own entry since 2026-12-01
-// (./main.tsx, loaded by arrange/boot.ts when ./decide.ts says so): the editor
-// page's code (main.tsx, the timeline, the engine client) never loads here.
+// in Browser was removed 2026-11-30, the web editor itself 2026-12-02): making
+// is the Togeda app's job. The view's entry is ./main.tsx, loaded by ./boot.ts.
 //
 // The mix is the newest one (GET /v1/projects/<id>/mix): the Togeda app makes
 // one with each named version, Put Online and Send for Review (B4). Versions'

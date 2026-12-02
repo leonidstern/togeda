@@ -135,7 +135,7 @@ type Meta = { ackedOwn: number };
  */
 let loroInit: Promise<unknown> | null = null;
 /**
- * Loro's WebAssembly, fetched and compiled once: arrange/main.tsx starts it at the page's start, beside the
+ * Loro's WebAssembly, fetched and compiled once: listen/main.tsx starts it at the page's start, beside the
  * project's own loading, and the docs below wait for it. (Two inits at once would make two instances.)
  */
 export function loroReady(): Promise<unknown> {

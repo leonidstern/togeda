@@ -6,7 +6,7 @@
 //   node docs/site/build.mjs [out]      # default out: docs/site/dist
 //
 // Pages: README.md -> /docs/, 05-arrangement.md -> /docs/arrangement.
-// A picture whose file is an .mp4 (docs/guide/videos, made by web/scripts/guide-videos.mjs) becomes a
+// A picture whose file is an .mp4 (docs/guide/videos) becomes a
 // silent looping video with its .jpg beside it as the poster, and a Pause button under it.
 // `/` sends people to /docs/ until togeda.app has a home page of its own.
 import { cpSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";

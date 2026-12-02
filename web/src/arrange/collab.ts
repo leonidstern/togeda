@@ -34,7 +34,7 @@ import { whenAt } from "./when";
 import { QUIET } from "./undo";
 import { signal } from "../ui/store";
 import { onBeforeReload } from "../update";
-import { WEB_ORIGIN } from "../app";
+import { WEB_ORIGIN } from "../links";
 import { isLocalProject, localProjects, localSync } from "../localProjects";
 import { claimComments } from "./claimComments";
 import { AUTO_QUIET_MS, keepLocalVersions, loadLocalVersions, newVersion, onLocalVersions, songAt, vvHex, type LocalVersion } from "./localVersions";
@@ -50,7 +50,9 @@ function keptInfo(project: string): { name: string; role: z.output<typeof projec
     return v && typeof v.name === "string" && typeof v.role === "string" ? v as never : null;
   } catch { return null; }
 }
-import type { Row, View } from "./canvas";
+/** A timeline row and the view the pins sit over (the web timeline's, ./canvas.ts before 2026-12-02). */
+type Row = { key: string; kind: string; trackId: string; laneId?: string; y: number; h: number; color: string; over?: boolean };
+type View = { pxPerTick: number; scrollTick: number; scrollY: number; width: number; height: number; pin?: { y: number; shift: number }; focusX?: number };
 import { Model } from "./model";
 import { agentStamp, editPlaces, openAgentEdits, type AgentEdit } from "./agentEdits";
 import { sayEdit } from "./agentSay";

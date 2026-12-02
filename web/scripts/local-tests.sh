@@ -299,6 +299,7 @@ run_e2e() { # name, then env assignments
 if [ "$MODE" = all ] || [ "$MODE" = e2e ]; then
   step "Browser tests"
   R="RELAY_BIN=$S/relay"; M="MEDIA_JOBS_BIN=$S/media-jobs"; D="DAW_MEDIA=$ROOT/build/daw-media"
+  run_e2e update-e2e # the update bar on the listen view; the relay and api are stood in for
   run_e2e waitlist-e2e "API_BIN=$S/api"
   run_e2e jam-e2e "$M" "$D"
   run_e2e share-links-e2e "API_BIN=$S/api" "EDGE_PORT=$EDGE"

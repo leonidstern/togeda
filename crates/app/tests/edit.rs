@@ -5,7 +5,7 @@ use gpui_timeline::edit::EditDoc;
 use gpui_timeline::{fixture, session};
 use project::edit::Env;
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 fn open(root: &Path, name: &str) -> (EditDoc, fixture::Fixture) {
     let f = fixture::make_project(root, name).unwrap();
@@ -118,41 +118,3 @@ fn saves_and_reloads_the_same_project() {
     assert!(after.bytes.len() > before.bytes.len(), "one more clip");
 }
 
-fn dump_bin() -> Option<PathBuf> {
-    let p = std::env::var_os("TOGEDA_DUMP").map(PathBuf::from).unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/release/dump"));
-    p.exists().then_some(p)
-}
-
-#[test]
-fn the_typescript_reader_agrees_with_the_saved_file() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let ready = std::process::Command::new("node").arg("--version").output().is_ok() && root.join("web/node_modules/loro-crdt").exists();
-    let Some(dump) = dump_bin().filter(|_| ready) else {
-        eprintln!("SKIPPED: needs node, `pnpm install` at the repo root and crates/project's `dump` (TOGEDA_DUMP)");
-        return;
-    };
-    let tmp = tempfile::tempdir().unwrap();
-    let (mut d, f) = open(tmp.path(), "Parity");
-    let (b1, pad, ca) = (id_of(&d, "Bass 1"), id_of(&d, "Pad"), id_of(&d, "Chords A"));
-    d.move_clips(&[pad], 4.0, -1, false);
-    d.split(&[b1.clone()], 10.0);
-    d.trim(&ca, false, 9.0);
-    d.split(&[ca], 6.0);
-    d.undo(); // the last split goes
-    d.delete(&[id_of(&d, "Bass 2")]);
-    d.save().unwrap();
-
-    let out = std::process::Command::new("node")
-        .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/parity.mjs"))
-        .arg(&f.togeda)
-        .env("TOGEDA_DUMP", dump)
-        .output()
-        .unwrap();
-    let text = String::from_utf8_lossy(&out.stdout).to_string();
-    assert!(out.status.success(), "TS reader and Rust reader differ:\n{text}\n{}", String::from_utf8_lossy(&out.stderr));
-    let last = text.lines().last().unwrap();
-    let ts: Vec<(String, String, f64, f64, f64)> = serde_json::from_str(last).unwrap();
-    let mut ts_sorted = ts;
-    ts_sorted.sort_by(|a, b| a.0.cmp(&b.0));
-    assert_eq!(ts_sorted, spans(&d), "the TS model reads the clips the editor wrote");
-}

@@ -4,7 +4,11 @@
 // reading the link, so renaming the song never breaks one. Older links
 // (/p/<id>?link=<token>, /r/<token>) keep working.
 
-import { WEB_ORIGIN } from "./app";
+/** This site's address (studio.togeda.app): links are made for it. */
+export const WEB_ORIGIN = typeof location === "undefined" ? "" : location.origin;
+
+/** The Togeda app opens this project (togeda-bridge://open/p/<id>). */
+export const appLink = (project: string) => `togeda-bridge://open/p/${project}`;
 
 /** A link's short code: 16 letters and digits. */
 const CODE = "[0-9A-Za-z]{16}";

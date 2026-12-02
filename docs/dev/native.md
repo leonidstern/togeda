@@ -574,7 +574,6 @@ Three benches print one line per measure, so a change is timed before and after 
 
 | Command | What |
 |---|---|
-| `cargo xtask fixtures` | `pnpm install`, then the Node generators: parity projects and the golden files. Review and commit the diff |
 | `cargo xtask tokens [--check]` | `node design/tokens.mjs`; `--check` fails when theme.rs or theme.css was edited by hand |
 | `cargo xtask licenses` | `cargo deny check licenses bans` with `deny.toml`, for the app workspace and `services/` |
 | `cargo xtask bundle [--dev]` | `crates/app/macos/bundle.sh` (macOS only) |
@@ -599,8 +598,8 @@ the logic. The View menu has Show Clip Launcher (no toolbar button).
 
 ## What is still web or Node
 
-- The parity generators in `crates/*/parity` (Node): they run the page's own code and write the frozen answers in
-  `crates/fixtures` and `crates/snapshot/parity/out`. Tests only read those files; Node is needed to regenerate them.
+- Nothing of the editor: the TypeScript model and its parity generators are deleted (2026-12-02); their answers stay
+  frozen in `crates/fixtures` and `crates/snapshot/parity/out`.
 - The browser's listen and review pages in `web/`.
 - The engine in `native/` stays C++ and Objective-C++ (plug-in hosting, media, exports, uploads).
 

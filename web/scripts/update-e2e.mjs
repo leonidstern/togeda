@@ -1,5 +1,5 @@
 // The update bar (src/update.ts): a newer build shows "New version is ready"
-// with Reload; a page the services turn away (version.json protocol, relay
+// with Reload on the listen view (a project page); a page the services turn away (version.json protocol, relay
 // close 4426, api 426) shows "Reload to keep working".
 // No services needed: the relay and api are stood in for.
 // Usage, in steps (the preview must be listening before the test starts):
@@ -26,7 +26,7 @@ async function open({ version, relayClose, api426 } = {}) {
   await page.routeWebSocket(/\/v1/, (ws) => { if (relayClose) ws.close({ code: relayClose, reason: "reload" }); });
   if (api426) await page.route(`${process.env.API_URL ?? "http://localhost:8081"}/**`, (r) => r.fulfill({ status: 426, json: { error: "reload" } }));
   await page.goto(`${app}p/${randomUUID()}?dev_user=anna&relay=${process.env.RELAY_URL ?? "ws://localhost:8080/v1"}`);
-  await page.waitForSelector("#canvas");
+  await page.waitForSelector("#arrangement");
   return page;
 }
 const bar = (page) => page.$eval("#update-bar", (el) => ({ state: el.dataset.state, text: el.textContent })).catch(() => null);

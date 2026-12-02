@@ -18,12 +18,12 @@ export function agentLink(id: string, name: string): string {
  * What Copy Link for Agent copies: the name and the link, then what an agent runs. `here` is false when this
  * computer has no folder for the project yet (a browser tab, or the window before it made one).
  */
-export function agentLinkText(id: string, name: string, here: boolean): string {
+export function agentLinkText(id: string, name: string): string {
   const link = agentLink(id, name);
   return [
     `Togeda project "${name}": ${link}`,
     `Agent: on this computer, run \`togeda guide\` (the command is ~/.togeda/bin/togeda) to learn the commands, then use the link as the project in any togeda command, for example \`togeda info ${link}\`.`,
-    ...(here ? [] : ["(Open this project in the Togeda app on this computer once first, so it has a project folder for agents.)"]),
+    "(Open this project in the Togeda app on this computer once first, so it has a project folder for agents.)",
   ].join("\n");
 }
 

@@ -82,8 +82,8 @@ follow, add one line here in the same PR.
   in `docs/guide/videos/` showing collaboration and film/TV work (together,
   comment, review, history, picture, cut, spot, stamps, aaf, deliver,
   loudness, comping, album, tracks). A PR that changes
-  what one shows re-records it with `web/scripts/guide-videos.mjs <clip>`;
-  its header maps each clip to the UI it shows. Keep each under ~500 KB.
+  what one shows re-records it; the web recorder (`guide-videos.mjs`) went with the web editor (2026-12-02),
+  so they wait for a native recorder. Keep each under ~500 KB.
 - **UI and screenshot tests are local only**. Don't add GitHub Actions jobs for them. Actions minutes are
   limited: avoid pushes that start CI nobody needs.
 - Smallest Actions use (Leo 2026-11-29, "cut it to smallest possible", "and
@@ -107,7 +107,7 @@ follow, add one line here in the same PR.
   job's database and ports come from `.github/runner/slot.sh` (per copy, never fixed), and the long manual jobs
   (GPUI bench, GPUI editor on a Mac) ask for `togeda-mac-heavy`, which only copy 1 carries.
 - **Heavy tests run on Leo's computer** (Leo 2026-10-29): CI's smoke job
-  keeps only smoke, sync-e2e and media-e2e; the other browser e2e tests
+  keeps only smoke and sync-e2e; the other browser e2e tests
   run with `web/scripts/local-tests.sh`, optionally nightly. A new e2e test
   goes into that script, not ci.yml. The web editor's own browser tests, benches and the 43 browser scenarios
   were deleted (Leo 2026-12-01, "recs" on the web removal page, step 5; 2026-12-02): what stays in `web/scripts`
@@ -475,8 +475,8 @@ follow, add one line here in the same PR.
   `GET /v1/projects/{id}/mix` in an <audio>, pins, sections, the editor's Chat/Pins/Notes/Versions panel; no track
   audio loads), Open in Togeda is `togeda-bridge://open/p/<id>`. Edit in Browser was removed (Leo 2026-11-30, "1,2" on
   the Wasm picks): no URL parameter or stored key opens the editor in a browser, and the listen view's MediaPipeline
-  has no media worker or media.wasm (`noWorker`). A dev user on localhost keeps the editor, for the e2e tests only
-  (move them to a window harness later); `?listen` shows the view there. B1 built (Leo "merge all dont wait for me"): the window is always Native, no
+  has no media worker or media.wasm (`noWorker`). The web editor is deleted (Leo 2026-12-02, web removal
+  step 6): a project link opens the listen view for everyone, dev users too. B1 built (Leo "merge all dont wait for me"): the window is always Native, no
   Playback Engine switch; the Wasm engine plays only when Native can't start (Audio menu: why, Try Native) and while
   a microphone take or Calibrate borrows it (`borrowBrowser` in main.tsx). B3 built on the page: a browser never
   reaches the app (`PLUGINS_HERE` in arrange/bridge/name.ts: the window, or a dev user for the e2e tests), so no
@@ -488,7 +488,7 @@ follow, add one line here in the same PR.
   and a review's mix goes on its version on the server; `GET …/mix` is the newest of both (`?version=` one), and
   the listen view's Versions have Listen. Auto versions and a browser's editor make none (Q2). B5: the browser
   engine gets fixes only, no features.
-  The listen view is its own entry since 2026-12-01 (Leo "do recs", option 8 of the native map): `listen/main.tsx`, chosen by `arrange/boot.ts` through `listen/decide.ts`; the editor (`arrange/main.tsx`, CanvasKit) never loads in a browser and has no listen branches (docs/dev/architecture.md "The listen page").
+  The listen view is its own entry since 2026-12-01 (Leo "do recs", option 8 of the native map): `listen/main.tsx`, loaded by `listen/boot.ts`; since step 6 (2026-12-02) `web/src/arrange` keeps only what the listen and review pages read (model, collab, comments, undo) and CanvasKit is gone (docs/dev/architecture.md "The listen page").
   Not picked (need his word): B6 new projects only in the app, B7 hiding studio tools in browsers, B8 docs leading
   with Download.
 - **No master limiter** and nothing applied to stems or mix by default.
@@ -1321,7 +1321,7 @@ follow, add one line here in the same PR.
   left out), and a window's settings read also brings the slot's kept `p:` values to what the plug-in
   reports (model.ts `syncParams`, lanes excepted), so a patch loaded in a plug-in's own window prints,
   bounces and reopens as heard. The M4A copy writes its own AudioSpecificConfig (WebKit's encoder hands
-  an esds) and an edit list for the encoder's priming (measured once, 2112 on Apple); scripts/m4a-test.mjs.
+  an esds) and an edit list for the encoder's priming (measured once, 2112 on Apple);
 - Exports made in the app (Leo 2026-11-30, "can export be native", then "do 1 and 3"): in the Togeda window
   a mix and stems render in the app's process (the page's snapshot and passes, prints tapped, the engine's export
   code, same samples) straight into the project's Bounced Files with Show in Finder, and To Share is made with
@@ -1353,7 +1353,7 @@ follow, add one line here in the same PR.
   removed everywhere (the engine builds natively only, no emsdk, no `web/public/engine`, `pnpm dev` is plain `vite`);
   browsers are listen-and-comment only and the e2e tests go through the window path with daw-bridge-headless. Windows
   keeps no engine until it gets a native window.
-  CanvasKit and loro-crdt stay Wasm (timeline drawing and the data layer; a native Loro would make every editor read
+  loro-crdt stays Wasm in the pages (the data layer; CanvasKit went with the web editor; a native Loro would make every editor read
   a round trip: Leo kept it, 2026-11-30). GPUI spike (spike/gpui, "lets try"): a native editor is only measured, not
   decided.
 - The Mac shell (Leo 2026-12-01, "rewrite", "do recs" 1-7, "do it" on 9, "use apple macos app gudelines"): one
@@ -1489,15 +1489,15 @@ auto-numbered split names, and pencil waveform repair.
 - Pages are not cross-origin isolated (Leo 2026-12-01, "recs" on the web removal page, step 2): no
   `Cross-Origin-Embedder-Policy` from Pages, the share-link Function or the dev server, since only the Wasm engine
   needed SharedArrayBuffer. COOP `same-origin` and CORP `same-origin` stay (the old app's AppServer is deleted).
-- The old web-view Mac app is deleted (Leo 2026-12-01, "recs" on the web removal page, step 3): releases are the native app; `togeda-agent` and the app e2e tests went with it; the web build still writes `app-files.json` and `app-csp.txt` for installed old copies until the web editor is removed.
+- The old web-view Mac app is deleted (Leo 2026-12-01, "recs" on the web removal page, step 3): releases are the native app; `togeda-agent` and the app e2e tests went with it; the web build stopped writing `app-files.json` and `app-csp.txt` with the web editor (2026-12-02).
 - Chrome needs Local Network Access ("Apps on device") granted for a page
   to reach Bridge on 127.0.0.1: since B3 only the local stack's dev users do.
 
 ## Engineering notes
 
 - Stack: C++20 engine, native only (the Togeda app; tests and media-jobs; no Wasm build
-  since 2026-11-30), CanvasKit timeline drawn from TS, React + React Aria + Tailwind 4
-  for panels (timeline and engine stay outside React), Loro CRDT docs synced
+  since 2026-11-30), the native GPUI editor; the web pages (listen, review,
+  waitlist) are React + React Aria + Tailwind 4, Loro CRDT docs synced
   through the Rust relay, Postgres schema `daw`, Zod 4 Mini only at trust
   boundaries (DAWproject/AAF import, Bridge messages, API replies, peer
   edits). Effect-TS is not used.
@@ -1519,6 +1519,9 @@ auto-numbered split names, and pencil waveform repair.
   `cargo test` needs no Node (Leo 2026-12-01, "do recs" 9 and 11 of the native map); `cargo xtask` lists the chores.
   docs/dev/native.md.
 - Screenshots of the native editor (Leo 2026-12-02, "can u use it now for tests etc?"): `shots` (feature `shots`, src/app/shots.rs) draws it offscreen through GPUI's headless renderer with steps (keys, commands, clicks), ~9 ms a shot on a Mac, no window or permission; prefer it over Xvfb + `import` or `screencapture` (docs/dev/native.md "Shots with no screen"). Check words before pixels (Leo 2026-12-02, "ok" on LoopUI's test ideas): `state`, `expect:`, `frame` (work per frame) and `shots --test` scripts; a new thing a step changes goes into `Shell::glance`.
+- No Node parity checks (Leo 2026-12-02, web removal step 7): the TypeScript model's answers are frozen in
+  `crates/fixtures` and `crates/snapshot/parity/out`, and the Rust tests compare with those; there is no TypeScript
+  editor left to run against.
 - Never stretch or scan plug-ins on a real-time or main thread.
 - Code rules from Vercel's UI SDK (Leo 2026-12-02, G1 and G2 of the Vercel UI page HU5BLoKhwHvfSMhevBEU1P): a fix comes with
   a test that fails without it (one behavior per test, titled as a sentence, waiting on real conditions, never a
@@ -1565,9 +1568,9 @@ auto-numbered split names, and pencil waveform repair.
   rim one device pixel wide (vertex alpha, drawn with BlendMode.Modulate;
   Leo 2026-10-29 "smoother edges").
 - The engine gets the song as one ESN1 snapshot (ENG-123): a new field goes
-  in `web/src/arrange/snapshot.ts` and `native/rt/snapshot_io.cpp` together
+  in `crates/snapshot` and `native/rt/snapshot_io.cpp` together
   (layout in `native/include/daw/snapshot_io.h`), then
-  `TOGEDA_WRITE_FIXTURE=1 cargo test -p togeda-snapshot --test fixture` refreshes the shared fixture (the old `web/scripts/snapshot-test.mjs` no longer matches it).
+  `TOGEDA_WRITE_FIXTURE=1 cargo test -p togeda-snapshot --test fixture` refreshes the shared fixture.
   Engine.fill only reads (it runs in `model.reading()`).
 - Comments are read through `collab.threads()`, which keeps its list until
   the comments doc, the song or the reviews change (`pinTicks()` for the
@@ -1597,7 +1600,7 @@ auto-numbered split names, and pencil waveform repair.
   with `daw-media check-proxy`; `client_proxies` ties it to its original
   in that project only (never global by hash, never adopted elsewhere);
   `/v1/blobs/status` names it as `quick` and collaborators play it until
-  the original is ready. Test: `web/scripts/quick-copy-e2e.mjs`.
+  the original is ready.
   You always see it (Leo 2026-11-10, quick-copy marker "do recs" 1-3, any
   proxy, not only the Mac's): a clip playing one says "Quick copy" at its
   name bar's right end (`media.quick`); the info bar counts them ("Quick
@@ -1614,7 +1617,7 @@ auto-numbered split names, and pencil waveform repair.
   app can't (not in the folder yet, an older app). The app uploads only to
   the addresses in `kUploadHosts` (native/services/Bridge.cpp): a new api or
   media domain goes there too. Tests:
-  `native/tests/uploads-test.cpp`, `web/scripts/app-upload-e2e.mjs`.
+  `native/tests/uploads-test.cpp`.
 - Stop Sharing, Lock, Download Originals (cloud upload picks 7-9): Stop
   Sharing (`web/src/arrange/stopSharing.ts`, owner, Togeda window) brings
   every original, voice note and plug-in setting down first, makes a new
@@ -1643,7 +1646,7 @@ auto-numbered split names, and pencil waveform repair.
 - Reading a project in Rust (crates/project): `Editor::song()` re-reads only the roots and clips Loro's events named
   (`read::ReadCache`, `Dirty`), clips are `Arc<Clip>` shared between reads, and a save exports only the changes since
   the last one into a kept copy of the file (`FileSnapshot`; a snapshot export of the live doc keeps a file's worth of
-  memory each time). A new thing a clip's read depends on goes into `CtxKey`; run tests and parity with
+  memory each time). A new thing a clip's read depends on goes into `CtxKey`; run tests with
   `TOGEDA_VERIFY_READ=1`. One edit of 5,000 clips: 85 → 18 ms (`bench --edit`). A tempo change re-times the kept clips' ends
   instead of reading them again (75 → 7 ms, `bench --tempo`); an edit that knows which roots its pending writes touched
   reads through `song_after`; `Work` (an edit's clips by id) borrows the song's ids and lists a lane only when asked.

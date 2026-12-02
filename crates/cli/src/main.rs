@@ -265,7 +265,7 @@ pub(crate) fn run(mut argv: Vec<String>) -> Result<String> {
     if cmd == "fold" { return ops_alt::fold_cmd(&rest, as_json, &wrap); }
     if cmd == "find-audio" { return ops_alt::find_audio_cmd(&rest, as_json, &wrap); }
     if cmd == "__dump" {
-        // Hidden, for parity/run.mjs: the project's documents as Loro holds them (song and comments), as JSON.
+        // Hidden, for tests: the project's documents as Loro holds them (song and comments), as JSON.
         let o = open(rest.first().map_or("", |x| x))?;
         let v = serde_json::json!({ "song": serde_json::to_value(o.ed.doc.get_deep_value())?, "comments": o.ed.comments.as_ref().map(|c| serde_json::to_value(c.get_deep_value())).transpose()? });
         return Ok(v.to_string());

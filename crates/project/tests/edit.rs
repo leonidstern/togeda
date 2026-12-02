@@ -1,5 +1,5 @@
 //! Editor tests that need no Node: undo (own steps only, a collaborator's newer change stays), the 200-step cap, protection
-//! and two Rust replicas converging. The TypeScript parity is parity/edit-parity.mjs and parity/edit-merge.mjs.
+//! and two Rust replicas converging. The TypeScript model's answers are in tests/golden.rs.
 use std::path::Path;
 use togeda_project::edit::{Editor, Env, TrackFields};
 

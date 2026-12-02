@@ -2,13 +2,11 @@
 // a service worker serves the app and engine from a local cache, and the
 // browser is asked not to evict stored audio (OPFS) and project logs (IndexedDB).
 
-import { inApp } from "./app";
 import { appState } from "./appState";
 
 /** Registers /sw.js in production builds (vite.config.ts writes it). */
 export function registerServiceWorker(): void {
-  // The Togeda window's page comes from Togeda Bridge on this computer: nothing to keep.
-  if (!import.meta.env.PROD || !("serviceWorker" in navigator) || inApp) return;
+  if (!import.meta.env.PROD || !("serviceWorker" in navigator)) return;
   navigator.serviceWorker.register("/sw.js").catch((e) => console.warn("service worker:", e));
 }
 

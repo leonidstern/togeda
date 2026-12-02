@@ -1,6 +1,6 @@
 //! Byte parity with the TypeScript: parity/out/<name>.bin is what Engine.fill wrote for a project built with the
-//! page's Model, parity/out/<name>.json the same project as a SnapshotInput. Regenerate with
-//! `node crates/snapshot/parity/run.mjs` (needs web/node_modules).
+//! page's Model, parity/out/<name>.json the same project as a SnapshotInput. Frozen: the TypeScript that
+//! wrote them is deleted.
 use std::path::PathBuf;
 use togeda_snapshot::{build, SnapshotInput};
 

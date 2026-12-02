@@ -35,7 +35,7 @@ pub struct BounceOpts {
     pub dry: bool,
 }
 
-/// What `Engine.fill` reads off the Model, from the full reader (crates/snapshot/parity/gen.ts `extract`).
+/// What `Engine.fill` reads off the Model, from the full reader (as the deleted crates/snapshot/parity/gen.ts `extract` did).
 pub fn snapshot_input(s: &Song) -> SnapshotInput {
     let rate = s.rate;
     let map = s.tempo.as_ref().expect("tempo map");

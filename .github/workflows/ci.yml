@@ -69,7 +69,6 @@ jobs:
               - .github/optimize/**
               - knip.json
               - edge/**
-              - native/tests/engine/snapshot_v1.bin
             engine:
               - *all
               - native/CMakeLists.txt
@@ -251,26 +250,8 @@ jobs:
         working-directory: web
         env:
           TOGEDA_SIZES: ${{ runner.temp }}/modules.json
-      - name: Chrome's "Apps on device" permission and finding Togeda Bridge
-        run: node scripts/local-access-test.mjs
-        working-directory: web
-      - name: Waveform levels (peaks and loudness over any range)
-        run: node scripts/peaks-test.mjs
-        working-directory: web
-      - name: Gliding playhead (steady moves from a stepping engine)
-        run: node scripts/playhead-smooth-test.mjs
-        working-directory: web
       - name: Feedback trace (lines, flags, compaction, fingerprint)
         run: node scripts/trace-test.mjs
-        working-directory: web
-      - name: Engine snapshot bytes (same as the engine's fixture)
-        run: node scripts/snapshot-test.mjs
-        working-directory: web
-      - name: Every app answer reaches its request
-        run: node scripts/bridge-replies-test.mjs
-        working-directory: web
-      - name: M4A copy (AudioSpecificConfig, priming edit list)
-        run: node scripts/m4a-test.mjs
         working-directory: web
       - run: pnpm typecheck
         working-directory: edge/media
@@ -406,7 +387,6 @@ jobs:
           # Two browsers co-editing; starts and kills its own relay on :8090.
           RELAY_BIN=../services/target/debug/relay \
           node scripts/sync-e2e.mjs "http://localhost:$PREVIEW_PORT/"
-          # media-e2e (the old media worker) is gone with the Wasm; native/tests/media-e2e.mjs covers the app.
           # The other 17 browser tests and the 36 workflow scenarios run on our own computers,
           # not here (Leo 2026-10-29): web/scripts/local-tests.sh, docs/dev/setup.md.
       - if: failure()

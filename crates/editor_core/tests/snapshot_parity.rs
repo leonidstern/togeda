@@ -1,9 +1,9 @@
-//! The app's own snapshot path against the old app's bytes. `crates/snapshot/parity/gen.ts` built each project with
+//! The app's own snapshot path against the old app's bytes. The deleted `crates/snapshot/parity/gen.ts` built each project with
 //! the TypeScript Model and wrote its doc (`<name>.loro`) and the ESN1 bytes `Engine.fill` made for it (`<name>.bin`,
 //! files and solo in `<name>.json`). Here the Rust reader reads the doc and `session::snapshot_input` + `build` make
 //! the bytes: the records must be the TypeScript's. (snapshot's own parity.rs builds from the TS-extracted input; this
 //! one runs what the app really runs: the reader, the adapter, `mix_of`, the lanes.)
-//! Fixtures are frozen: gen.ts needs web/src, which goes away. Regenerate only while it exists.
+//! Fixtures are frozen: gen.ts and web/src's model are deleted.
 use editor_core::session;
 use std::collections::HashMap;
 use std::path::PathBuf;

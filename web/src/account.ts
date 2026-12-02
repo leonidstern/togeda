@@ -14,7 +14,6 @@ import { codeIn } from "./links";
 import { checked, linkOpenReply, meReply } from "./replies";
 import { needReload } from "./update";
 import { pathTemplate, trace } from "./traced";
-import { WEB_ORIGIN, inApp, inWinApp, signInOnWeb, signInSheet } from "./app";
 import { isLocalProject, localProjects } from "./localProjects";
 import { appState } from "./appState";
 
@@ -28,7 +27,7 @@ export function supabase(): SupabaseClient | null {
   // The Togeda window signs in with a code it trades for the session (PKCE): the
   // sign-in sheet hands back only the address it ended on (./app.ts).
   // Its session is kept by the app there (./appState.ts), so the native editor is signed in too.
-  client ??= createClient(SUPABASE_URL, SUPABASE_KEY, inApp ? { auth: { flowType: "pkce", storage: appState } } : undefined);
+  client ??= createClient(SUPABASE_URL, SUPABASE_KEY);
   return client;
 }
 
@@ -134,45 +133,14 @@ export function knownDisplayName(): string | null {
   } catch { return null; }
 }
 
-/**
- * Back to the same page after sign-in (PUX-35). In the Togeda window,
- * `stay` keeps the page as it is (Share signs in and then goes on).
- */
-export async function signInWithGoogle(stay = false): Promise<string | null> {
+/** Back to the same page after sign-in (PUX-35). */
+export async function signInWithGoogle(): Promise<string | null> {
   const sb = supabase();
   if (!sb) return "Sign-in is not set up here.";
-  if (inApp) return signInInApp(sb, stay);
   const { error } = await sb.auth.signInWithOAuth({ provider: "google", options: { redirectTo: location.href } });
   return error?.message ?? null;
 }
 
-/**
- * In the Togeda window. On a Mac, sign-in is on the web: the app opens it in the person's browser and keeps the
- * session it gets back (./app.ts signInOnWeb). On Windows, the browser hands back the code and this page trades it.
- * Then the same page again.
- */
-async function signInInApp(sb: SupabaseClient, stay: boolean): Promise<string | null> {
-  if (!inWinApp) {
-    const r = await signInOnWeb(SUPABASE_URL ?? "", SUPABASE_KEY ?? "", `${WEB_ORIGIN}/signed-in`);
-    if (r === "canceled") return null;
-    if (r) return r;
-    if (!stay) location.reload();
-    return null;
-  }
-  const { data, error } = await sb.auth.signInWithOAuth({
-    provider: "google", options: { redirectTo: "togeda://auth", skipBrowserRedirect: true },
-  });
-  if (error || !data.url) return error?.message ?? "Couldn't start sign-in.";
-  let back: string | null;
-  try { back = await signInSheet(data.url); } catch (e) { return (e as Error).message; }
-  if (!back) return null; // closed the sheet
-  const url = new URL(back), code = url.searchParams.get("code");
-  if (!code) return url.searchParams.get("error_description") ?? "Sign-in didn't finish.";
-  const done = await sb.auth.exchangeCodeForSession(code);
-  if (done.error) return done.error.message;
-  if (!stay) location.reload();
-  return null;
-}
 
 export async function signOut(): Promise<void> {
   store("session")?.removeItem("dev_user");
