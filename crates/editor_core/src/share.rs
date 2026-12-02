@@ -78,6 +78,8 @@ pub struct Session {
     pub expires_at: i64,
     pub email: String,
     pub name: String,
+    /// The account's id (what comments, versions and protect marks are written as); "" when the session lacks one.
+    pub id: String,
 }
 
 impl std::fmt::Debug for Session {
@@ -96,7 +98,7 @@ impl Session {
         let s = |path: &[&str]| path.iter().try_fold(user.unwrap_or(&Value::Null), |v, k| v.get(*k)).and_then(Value::as_str).unwrap_or("").to_string();
         let email = s(&["email"]);
         let name = [s(&["user_metadata", "full_name"]), s(&["user_metadata", "name"])].into_iter().find(|n| !n.is_empty()).unwrap_or_default();
-        Some(Session { access_token, expires_at: v.get("expires_at").and_then(Value::as_i64).unwrap_or(0), email, name })
+        Some(Session { access_token, expires_at: v.get("expires_at").and_then(Value::as_i64).unwrap_or(0), email, name, id: s(&["id"]) })
     }
     /// Good for at least another minute.
     pub fn fresh(&self, now_s: i64) -> bool { self.expires_at == 0 || self.expires_at - now_s > 60 }
@@ -115,7 +117,9 @@ fn now_s() -> i64 { std::time::SystemTime::now().duration_since(std::time::UNIX_
 /// The session the app keeps now, if any.
 pub async fn session(client: &applink::Client, site: &Site) -> Option<Session> {
     let key = site.session_key()?;
-    Session::parse(client.app_state().await.ok()?.get(&key)?)
+    let got = Session::parse(client.app_state().await.ok()?.get(&key)?);
+    crate::account::remember(got.as_ref().map(|s| s.id.as_str()));
+    got
 }
 
 /// Projects' Sign Out: the app forgets the session it keeps (web signOut). Projects on this computer stay.
@@ -745,7 +749,7 @@ pub fn clean_song(src: &LoroDoc, keep_file: impl Fn(&str) -> bool) -> LoroResult
 pub fn clean_comments(src: &LoroDoc, ids: &HashMap<String, String>, me: &str, name_of: impl Fn(&str) -> Option<String>) -> LoroResult<LoroDoc> {
     let doc = LoroDoc::new();
     let mut cp = Copy { doc: &doc, ids: ids.clone(), n: 0 };
-    let orig = |who: Option<&Value>| who.and_then(Value::as_str).filter(|w| !w.is_empty() && *w != me).map(|w| json!({ "id": w, "name": name_of(w) }));
+    let orig = |who: Option<&Value>| who.and_then(Value::as_str).filter(|w| !project::comments::is_me(w, me)).map(|w| json!({ "id": w, "name": name_of(w) }));
     let by_me = |v: &Value| match v { Value::Object(o) if o.contains_key("by") => { let mut o = o.clone(); o.insert("by".into(), json!(me)); Value::Object(o) } v => v.clone() };
     let (s, d) = (src.get_map("comments"), doc.get_map("comments"));
     let keys: Vec<String> = s.keys().map(|k| k.to_string()).collect();
@@ -904,6 +908,16 @@ impl Online {
 /// The doc's whole content as text, to look for hashes in.
 fn deep_text(doc: &LoroDoc) -> String { doc.get_deep_value().to_json_value().to_string() }
 
+/// A fork of the comments doc with this person's own offline comments (author "" or an older build's "gpui") made
+/// theirs, written as the doc's own peer so the claim goes up in the same update as the comment it fixes (the relay
+/// judges each update by what the doc holds after it).
+fn claimed(c: &LoroDoc, me: &str) -> LoroDoc {
+    let f = c.fork();
+    let _ = f.set_peer_id(c.peer_id());
+    project::comments::claim_comments(&f, me, |_| true);
+    f
+}
+
 /// Sends `doc` to the project's room and waits until the relay has all of it.
 async fn seed(net: &Net, project: &str, kind: DocKind, doc: LoroDoc) -> Result<(), PutError> {
     let mut o = RelayOptions::new(project, net.relay.clone(), net.credentials.clone());
@@ -922,7 +936,10 @@ async fn seed(net: &Net, project: &str, kind: DocKind, doc: LoroDoc) -> Result<(
             if status.changed().await.is_err() { return Err(PutError::Offline); }
         }
     }).await.unwrap_or(Err(PutError::Offline));
-    let sent = match joined { Ok(()) => client.flush(net.wait).await.map_err(|_| PutError::Offline), Err(e) => Err(e) };
+    let joined_ok = joined.is_ok();
+    let mut sent = match joined { Ok(()) => client.flush(net.wait).await.map_err(|_| PutError::Offline), Err(e) => Err(e) };
+    // A refusal clears what was pending, so the flush settles Ok: the status says it didn't go up.
+    if let Some(p) = status.borrow().problem.clone() { if sent.is_ok() || joined_ok { sent = Err(PutError::Refused(p)); } }
     client.close(Duration::from_secs(1)).await;
     sent
 }
@@ -935,7 +952,7 @@ pub async fn put_online(net: &Net, song: &LoroDoc, comments: Option<&LoroDoc>, p
     // The sharer's id: the copy's comments are theirs.
     let me = net.api.me().await.map_err(PutError::of)?;
     let (id, doc, notes, files) = if o.history {
-        (o.project.clone(), song.fork(), comments.map(LoroDoc::fork), plan.all())
+        (o.project.clone(), song.fork(), comments.map(|c| claimed(c, &me.id)), plan.all())
     } else {
         let keep = &o.keep;
         let played = played_audio(&clean_song(song, |_| true).map_err(|e| PutError::Failed(e.to_string()))?.0);

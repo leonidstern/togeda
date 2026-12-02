@@ -68,7 +68,7 @@ pub fn create(root: &Path, name: Option<&str>) -> Result<PathBuf> {
     let doc = LoroDoc::new();
     genesis(&doc, &name)?;
     let file = dir.join(format!("{}.togeda", dir.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default()));
-    let mut ed = Editor::new(doc, None, "gpui", Env::real());
+    let mut ed = Editor::new(doc, None, "", Env::real());
     ed.commit();
     let at = ed.now();
     ed.save(&file, Some(&project::util::uuid_v4()), &name, at, BTreeMap::new(), vec![])?;

@@ -138,6 +138,8 @@ pub(super) fn start_app(opened: Opened, data: Arc<Data>, shared: Arc<Shared>, ap
                         *data.peaks.lock().unwrap() = live.peaks.clone();
                         let l = *shared.looped.lock().unwrap();
                         if l.has() { let _ = live.set_loop(l); }
+                        // Who the person is (their account id), so later opens write as them.
+                        let _ = editor_core::share::session(&live.client, &editor_core::share::Site::from_env()).await;
                         *shared.live.lock().unwrap() = Some(Arc::new(live));
                         *shared.why.lock().unwrap() = None;
                         *shared.status.lock().unwrap() = msg;

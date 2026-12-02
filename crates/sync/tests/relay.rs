@@ -449,3 +449,34 @@ async fn a_comments_client_with_company_sends_at_once_and_a_nudge_sends_what_wai
     assert_eq!(relay.updates_seen(), n0 + 2);
     assert!(!c.alone());
 }
+
+#[tokio::test(start_paused = true)]
+async fn comments_doc_takes_a_new_comment_only_from_its_author() {
+    let relay = FakeRelay::new();
+    relay.set_role("cora", Role::Commenter);
+    let d = doc(310);
+    let mut o = opts("cora");
+    o.doc = DocKind::Comments;
+    let c = start(&relay, &d, o);
+    online(&c).await;
+    let write = |d: &LoroDoc, author: &str| {
+        let t = d.get_map("comments").insert_container("t1", loro::LoroMap::new()).unwrap();
+        t.insert("author", author).unwrap();
+        d.commit();
+    };
+    write(&d, "cora");
+    c.flush(Duration::from_secs(5)).await.unwrap();
+    assert!(relay.doc().get_deep_value().to_json_value()["comments"]["t1"]["author"] == "cora");
+    // The native app once wrote "gpui": the relay turns that down, as the real one does.
+    let relay = FakeRelay::new();
+    relay.set_role("cora", Role::Commenter);
+    let d = doc(311);
+    let mut o = opts("cora");
+    o.doc = DocKind::Comments;
+    let c = start(&relay, &d, o);
+    online(&c).await;
+    write(&d, "gpui");
+    let _ = c.flush(Duration::from_secs(5)).await;
+    until("refused", || c.status().problem.is_some()).await;
+    assert!(relay.doc().get_deep_value().to_json_value()["comments"].get("t1").is_none());
+}

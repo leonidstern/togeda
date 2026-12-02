@@ -71,9 +71,10 @@ pub fn run() -> anyhow::Result<()> {
     // A real project edits: the editor opens the same file (per-user undo, saves back to it).
     let doc = match (&opened, bench) {
         (Some(o), false) => {
-            let mut edit = EditDoc::open(&o.path, "gpui")?;
+            let me = editor_core::account::id();
+            let mut edit = EditDoc::open(&o.path, &me)?;
             edit.set_peer_record(editor_core::session::default_data_dir());
-            Some(Doc::new(edit, "gpui".into()))
+            Some(Doc::new(edit, me))
         }
         _ => None,
     };

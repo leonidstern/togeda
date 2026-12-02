@@ -109,16 +109,16 @@ pub fn chat(song: &Song, threads: &[Thread], me: &str, reads: &editor_core::chat
         let resolved = t.resolved.is_some();
         let seen = reads.seen(&t.id);
         v.push(Msg {
-            thread: t.id.clone(), author: t.author.clone(), at: t.at, body: t.body.clone(), place: place.clone(), tick, mine: t.author == me, resolved, quote: None,
-            id: t.id.clone(), mentions: t.mentions.clone(), answered: t.author == me && answered(t, t.at, me), new: t.author != me && t.at > seen,
+            thread: t.id.clone(), author: t.author.clone(), at: t.at, body: t.body.clone(), place: place.clone(), tick, mine: project::comments::is_me(&t.author, me), resolved, quote: None,
+            id: t.id.clone(), mentions: t.mentions.clone(), answered: project::comments::is_me(&t.author, me) && answered(t, t.at, me), new: !project::comments::is_me(&t.author, me) && t.at > seen,
         });
         for r in &t.replies {
             let (who, said) = editor_core::chat::answers(t, r.at, &r.author, &r.id);
             let said: String = said.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(90).collect();
             v.push(Msg {
                 thread: t.id.clone(), author: r.author.clone(), at: r.at, body: r.body.clone(), place: place.clone(), tick,
-                mine: r.author == me, resolved, quote: Some((author_name(who), said)),
-                id: r.id.clone(), mentions: r.mentions.clone(), answered: r.author == me && answered(t, r.at, me), new: r.author != me && r.at > seen,
+                mine: project::comments::is_me(&r.author, me), resolved, quote: Some((author_name(who), said)),
+                id: r.id.clone(), mentions: r.mentions.clone(), answered: project::comments::is_me(&r.author, me) && answered(t, r.at, me), new: !project::comments::is_me(&r.author, me) && r.at > seen,
             });
         }
     }

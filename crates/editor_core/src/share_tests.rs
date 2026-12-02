@@ -257,6 +257,20 @@ fn the_copys_comments_are_the_sharers() {
         "resolved": { "by": "anna", "at": 5 }, "replies": { "r1": { "author": "anna", "body": "ok", "deleted": null } } } } }));
 }
 
+#[test]
+fn the_sharers_own_offline_comments_have_no_orig() {
+    let c = LoroDoc::new();
+    for (id, who) in [("k1", ""), ("k2", "gpui"), ("k3", "anna"), ("k4", "ben")] {
+        let m = c.get_map("comments").insert_container(id, LoroMap::new()).unwrap();
+        m.insert("author", who).unwrap();
+        m.insert("body", "x").unwrap();
+    }
+    c.commit();
+    let out = deep(&clean_comments(&c, &HashMap::new(), "anna", |_| None).unwrap());
+    for id in ["k1", "k2", "k3"] { assert!(out["comments"][id].get("orig").is_none(), "{id}"); assert_eq!(out["comments"][id]["author"], "anna"); }
+    assert_eq!(out["comments"]["k4"]["orig"]["id"], "ben");
+}
+
 // ---------- Put Online against a fake api, media edge and relay ----------
 
 #[derive(Default)]
@@ -302,7 +316,7 @@ async fn handle(State(s): State<Arc<Srv>>, req: Request) -> Response {
         (Method::POST, ["upload", _, "mpu", "m%2F1", "complete"]) => ok(json!({})),
         // The api takes the dev user (or a bearer token).
         _ if headers.get("x-dev-user").is_none() && headers.get("authorization").is_none() && !token_ok => err(401, "sign in"),
-        (Method::GET, ["v1", "me"]) => ok(json!({ "id": "u-anna", "email": "anna@dev.local", "name": "Anna", "allowed": true, "admin": false })),
+        (Method::GET, ["v1", "me"]) => ok(json!({ "id": "anna", "email": "anna@dev.local", "name": "Anna", "allowed": true, "admin": false })),
         (Method::POST, ["v1", "projects"]) => match s.refuse.lock().unwrap().clone() {
             Some(why) => err(403, &why),
             None => ok(json!({ "id": body["id"], "name": body["name"] })),
@@ -402,7 +416,7 @@ async fn put_online_sends_a_clean_copy_with_the_audio_it_plays() {
             .all(|u| u.contains("project=22222222"))
     );
     // Its comments went up as the sharer's.
-    assert_eq!(deep(&rooms.comments.doc())["comments"]["k1"]["author"], json!("u-anna"));
+    assert_eq!(deep(&rooms.comments.doc())["comments"]["k1"]["author"], json!("anna"));
     assert_eq!(deep(&rooms.comments.doc())["comments"]["k1"]["orig"]["id"], json!("ben"));
     // Only the audio it plays was claimed for the new project, staged whole and completed with the upload's token.
     let claimed = &calls(&srv, "POST", "/v1/blobs/check")[0].1;
@@ -704,4 +718,36 @@ fn recording_a_peer_keeps_the_other_keys_and_adds_it_once() {
     assert_eq!(own_peer_set(dir.path(), "proj-2"), HashSet::from([5]));
     record_own_peer(dir.path(), "../x", 5).unwrap();
     assert!(!dir.path().join("x").exists());
+}
+
+#[tokio::test]
+async fn history_put_online_claims_the_comments_for_the_sharer() {
+    let dir = tempfile::tempdir().unwrap();
+    let (doc, index, _) = song(dir.path());
+    let comments = LoroDoc::new();
+    for (id, who) in [("k1", ""), ("k2", "gpui")] {
+        let m = comments.get_map("comments").insert_container(id, LoroMap::new()).unwrap();
+        m.insert("author", who).unwrap();
+        m.insert("body", "x").unwrap();
+    }
+    comments.commit();
+    let (net, _srv, rooms) = stack().await;
+    let plan = plan(&doc, 1, &index).unwrap();
+    put_online(&net, &doc, Some(&comments), &plan, &opts(true, vec![]), |_| {}).await.unwrap();
+    let up = deep(&rooms.comments.doc());
+    assert_eq!((up["comments"]["k1"]["author"].as_str(), up["comments"]["k2"]["author"].as_str()), (Some("anna"), Some("anna")));
+}
+
+#[tokio::test]
+async fn history_put_online_says_when_the_relay_turns_comments_down() {
+    let dir = tempfile::tempdir().unwrap();
+    let (doc, index, _) = song(dir.path());
+    let comments = LoroDoc::new();
+    let m = comments.get_map("comments").insert_container("k1", LoroMap::new()).unwrap();
+    m.insert("author", "ben").unwrap(); // someone else's: the relay takes it only from Ben
+    comments.commit();
+    let (net, _srv, _rooms) = stack().await;
+    let plan = plan(&doc, 1, &index).unwrap();
+    let e = put_online(&net, &doc, Some(&comments), &plan, &opts(true, vec![]), |_| {}).await.unwrap_err();
+    assert!(matches!(e, PutError::Refused(_)), "{e:?}");
 }
