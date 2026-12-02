@@ -4,7 +4,7 @@
 //! so the two never disagree. Only what is in view is laid out (a 100-track set lays out ~100 items, not 3,000).
 
 pub const COL: f32 = 124.0; // a track's column, its slots and its strip
-pub const MAIN: f32 = 120.0; // the Main column: scene names, Main's strip (compact, S5c)
+pub const MAIN: f32 = COL; // the scenes column, as wide as a track's (Leo 2026-12-02, SC6), and Main's strip
 pub const GAP: f32 = 1.0; // between columns and between rows: a 1 px grid (Leo 2026-12-02, S5c on the lab)
 pub const PAD: f32 = 8.0; // the grid's left and right padding
 pub const ADD_RETURN: f32 = 72.0;

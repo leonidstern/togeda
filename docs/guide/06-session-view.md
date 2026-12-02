@@ -9,8 +9,9 @@ window, or click the view icon at the bottom right.
 
 Each column is a track and each row a **scene**. Under each column is that
 track's mixer: this is Togeda's mixer (see [Mixing](08-mixing.md)). With
-more tracks than fit, scroll sideways. The scene names in the **Main**
-column stay on the right.
+more tracks than fit, scroll sideways. The **Scenes** column stays on the
+right, as wide as a track's: each scene is a color bar with its play button
+and name, like a clip, and Main's strip sits under it.
 
 ![Session View](images/session-view.png)
 

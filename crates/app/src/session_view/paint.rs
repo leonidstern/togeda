@@ -161,9 +161,10 @@ fn paint_item(f: &Frame, l: &Layout, it: &Item, ox: f32, oy: f32, window: &mut W
                 window.paint_quad(gpui::quad(rb(d, ox, oy), gpui::Corners::all(theme::round(8.0)), theme::c(theme::WARNING), gpui::Edges::default(), gpui::transparent_black(), gpui::BorderStyle::Solid));
                 label(window, cx, "Back to Arrangement", r.inset(16.0, 0.0, 0.0, 0.0), ox, oy, theme::T_BASE, theme::FG, TextAlign::Left, false);
             } else {
-                toggle::boxed(window, bnd, theme::c(theme::FILL_2_SOLID), None);
-                // Launch Quantize is in the toolbar, as the web's (it stays over Session View).
-                label(window, cx, "Main", r.inset(4.0, 0.0, 0.0, 0.0), ox, oy, theme::T_BASE, theme::FG, TextAlign::Left, false);
+                // The scenes column's head, like a track's (Leo 2026-12-02, SC6 on the lab): "Scenes" over a thin grey
+                // line. Launch Quantize is in the toolbar, as the web's (it stays over Session View).
+                window.paint_quad(fill(rb(R::new(r.x, r.y + r.h - 2.0, r.w, 2.0), ox, oy), theme::c(theme::FILL_4_SOLID)));
+                label(window, cx, "Scenes", r.inset(0.0, 0.0, 0.0, 2.0), ox, oy, theme::T_SM, theme::FG, TextAlign::Left, false);
             }
         }
         Hit::Blank(_) => {}
@@ -177,11 +178,16 @@ fn paint_item(f: &Frame, l: &Layout, it: &Item, ox: f32, oy: f32, window: &mut W
             }
         }
         Hit::Scene(i) => {
+            // A scene is a color bar like a clip (SC6): its play triangle and name at 10 px 45 %. Sections have no color
+            // of their own yet, so each scene takes the track palette's next slot.
             let focused = f.focus == Some((None, *i));
-            toggle::boxed(window, bnd, theme::c(theme::FILL_2_SOLID), focused.then(|| theme::c(theme::ACCENT)));
-            tri(window, r.x + ox + 6.0, r.y + oy + r.h / 2.0 - 3.0, 6.0, theme::c(theme::FG_2));
-            let (name, color) = match f.scenes[*i].as_str() { "" => ((i + 1).to_string(), theme::FG_2), n => (n.to_string(), theme::FG) };
-            label(window, cx, &name, r.inset(14.0, 0.0, 0.0, 0.0), ox, oy, theme::T_XS, color, TextAlign::Left, false);
+            let color = theme::TRACK[project::KEPT[*i % project::KEPT.len()] as usize];
+            window.paint_quad(gpui::quad(bnd, gpui::Corners::all(px(theme::R1)), theme::c(color), gpui::Edges::default(), gpui::transparent_black(), gpui::BorderStyle::Solid));
+            tri(window, r.x + ox + 5.0, r.y + oy + r.h / 2.0 - 3.5, 7.0, theme::c(theme::PAGE));
+            let name = match f.scenes[*i].as_str() { "" => (i + 1).to_string(), n => n.to_string() };
+            let name = fit(window, &name, theme::T_MICRO, false, r.w - 20.0);
+            toggle::text(window, cx, &name, r.x + ox + 15.0, r.y + oy + (r.h - theme::T_MICRO - 4.0) / 2.0, theme::T_MICRO, Hsla { a: 0.45, ..theme::c(theme::PAGE) }, TextAlign::Left, false);
+            if focused { window.paint_quad(gpui::quad(bnd, gpui::Corners::all(px(theme::R1)), gpui::transparent_black(), gpui::Edges::all(px(theme::RING_W)), theme::c(theme::ACCENT), gpui::BorderStyle::Solid)); }
         }
         Hit::AddScene => {
             toggle::boxed(window, bnd, theme::c(theme::PAGE), Some(theme::c(theme::FILL_2_SOLID)));
