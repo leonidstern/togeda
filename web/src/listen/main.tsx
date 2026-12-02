@@ -14,14 +14,10 @@ import { panelSignal, signal } from "../ui/store";
 import { mountCollab, type Collab } from "../arrange/collab";
 import { Model } from "../arrange/model";
 import { MediaPipeline } from "../media";
-import { isLocalProject, localSync } from "../localProjects";
 import { COMMENT_NEXT, COMMENT_PREV, matches } from "../arrange/keys";
-import { commentKey, localKeySet } from "../arrange/keySet";
-import { registerServiceWorkerLater } from "../offline";
 import { watchForUpdates } from "../update";
 import { traceProject } from "../traced";
 import type { Ctx, LocalState, MenuEntry, Presence } from "../arrange/ui/ctx";
-import { Undo } from "../arrange/undo";
 import { tidy } from "../arrange/menuRules";
 import { ListenApp } from "./App";
 import { ListenPlayer, setListen } from "./player";
@@ -49,65 +45,47 @@ const relayUrl = params.get("relay") ?? (import.meta.env.VITE_RELAY_URL as strin
 const apiUrl = (import.meta.env.VITE_API_URL as string | undefined) ?? "http://localhost:8081";
 const mediaUrl = (import.meta.env.VITE_MEDIA_URL as string | undefined) ?? "http://localhost:8787";
 
-const sync = await openProject<Presence>({ project, relayUrl, devUser, local: localSync(project) }, { area: "arr" });
+const sync = await openProject<Presence>({ project, relayUrl, devUser }, { area: "arr" });
 const model = new Model(sync.doc, sync.user);
 // The listen view never decodes: its pipeline has no backend and only streams (./player.ts).
-const pipe = new MediaPipeline({ api: apiUrl, media: mediaUrl, project, rate: 48000, auth: () => sync.auth(), localOnly: () => isLocalProject(project) });
+const pipe = new MediaPipeline({ api: apiUrl, media: mediaUrl, project, auth: () => sync.auth() });
 const player = new ListenPlayer(project, pipe);
 setListen(player);
 void player.load();
 
 const ui = panelSignal();
-pipe.addEventListener("originals", () => ui.bump());
 const toastListeners = new Set<(text: string) => void>();
 const toast = (text: string) => toastListeners.forEach((f) => f(text));
 let collab: Collab | null = null;
-const st: LocalState = { menu: null, notesOver: null, tryEdit: null };
-// Undo steps for an agent edit's Revert (the only edit made here besides comments and Notes).
-const undo = new Undo(sync.doc, sync.undo, (peer) => sync.presence.get(peer)?.user || null);
-const inApp = (what: string) => () => toast(`${what} is in the Togeda app.`);
+const st: LocalState = { menu: null };
 const seek = (tick: number) => player.seek(model.ticksToFrames(Math.max(0, tick)) / model.rate());
 const playheadTick = () => model.framesToTicks(player.time() * model.rate());
 const unavailable = (what: string) => async (): Promise<never> => { throw new Error(`${what} is in the Togeda app`); };
 
 // What the panels read (comments, Versions, Share, the Projects menu).
 const ctx: Ctx = {
-  ui, model, sync, st, undo,
+  ui, model, sync, st,
   layout: signal(),
   collab: () => collab,
   canEdit: () => sync.canEdit(),
-  keySet: localKeySet,
   projectName: () => collab?.info?.name ?? "Project",
   projectId: () => project,
   toast,
   toasts: { listen(f: (text: string) => void) { toastListeners.add(f); return () => toastListeners.delete(f); } },
   playing: () => player.playing(),
-  playhead: playheadTick,
-  copy: { bringBack: inApp("Bring Back Tracks") },
-  browse: { selectClips: () => {} },
   act: {
     openMenu: (x: number, y: number, items: MenuEntry[], keyboard?: boolean) => { st.menu = { x, y, items: tidy(items), keyboard }; ui.bump(); },
     closeMenu: () => { st.menu = null; ui.bump(); },
-    play: () => player.play(),
-    locate: seek,
-    setLoop: () => {},
-    invalidate: () => {},
     sendReview: unavailable("Send for Review"),
     reviewCover: async () => null,
-    selectFx: () => {},
-    setDetail: () => {},
-    showTrack: () => {},
   },
 };
 
 collab = await mountCollab({
-  project, relayUrl, sync, model, version: null, canvasEl: document.createElement("canvas"), toast, review: null,
-  commentKey: () => commentKey(localKeySet()),
+  project, relayUrl, sync, model, toast,
   media: pipe,
   pauseSong: () => {},
   changed: () => ui.bump(),
-  rows: () => [],
-  hit: () => null,
   // Where a comment is: the mix goes there; while it plays, only the view would move (and there is none).
   reveal: (tick, o) => { if (o?.keepPlaying && player.playing()) return; seek(tick); },
   here: () => ({ playhead: playheadTick(), range: null, clip: null, track: null }),
@@ -120,7 +98,6 @@ traceProject(project);
 createRoot(root).render(<ListenApp ctx={ctx} project={project} />);
 document.getElementById("boot")?.remove();
 ui.bump();
-registerServiceWorkerLater();
 
 // ---------- Keys: Space plays, Go to Next / Previous Comment; nothing edits ----------
 

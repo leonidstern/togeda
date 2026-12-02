@@ -30,7 +30,7 @@ function db(): Promise<IDBDatabase> {
   return dbPromise;
 }
 
-export async function idb<T>(store: string, mode: IDBTransactionMode, f: (s: IDBObjectStore) => IDBRequest): Promise<T> {
+async function idb<T>(store: string, mode: IDBTransactionMode, f: (s: IDBObjectStore) => IDBRequest): Promise<T> {
   const d = await db();
   return new Promise((ok, err) => {
     // Done when the transaction commits, not when the request succeeds: a commit can still abort (quota).

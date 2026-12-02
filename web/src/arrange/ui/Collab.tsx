@@ -12,19 +12,14 @@ import { Avatar, Checkbox, cx, fieldClass, menuItem, menuPop, Push, pushClass, S
 import { type ChatEntry, type Collab, type Reply, type Spot, type Thread } from "../collab";
 import { whenAt } from "../when";
 import { COMMENT_NEXT, COMMENT_PREV, keyLabel } from "../keys";
-import { commentKey } from "../keySet";
 import { lifted, useApp } from "./ctx";
-import { notesBeforeAll, revertAgentEdits, withoutEdit } from "./agentRevert";
-import { editPlaces, keepEdits, noteDecision, type AgentEdit } from "../agentEdits";
+import type { AgentEdit } from "../agentEdits";
 import { sayEdit } from "../agentSay";
-import { barsOf, findPlace, offersAt, type OfferPlace } from "../offers";
 import { albumMix, albumMixChanged, setAlbumMix } from "../../albumMix";
 import { ButtonMenu } from "./ContextMenu";
 import { RecordButton, TakeBar, useRecorder, VoiceNote } from "./VoiceNote";
 import { spoken } from "../voice";
-import { newerUrl } from "../../review/data";
 import { LISTEN } from "../../listen/player";
-import { isLocalProject } from "../../localProjects";
 
 const small = "text-fg-2 text-xs";
 const linkBtn = "border-0 bg-transparent text-accent px-0.5 text-xs";
@@ -49,12 +44,6 @@ export function CollabBanner() {
   const signIn = <Push small primary data-signin onPress={() => c.setSignInOpen(true)}>Sign In</Push>;
   return (
     <div id="collab-banner" className="flex-none flex items-center gap-2.5 px-3 py-1.5 bg-fill-2 border-b border-edge text-sm">
-      {b.kind === "preview" && <>
-        <span>{b.text}</span><span className="flex-1" />
-        {b.text && c.canRestore() && <Push small data-bring-back-preview onPress={() => { location.href = c.bringBackUrl(); }}>Bring Back Tracks…</Push>}
-        {b.text && c.canRestore() && <Push small primary data-restore-preview onPress={() => { location.href = c.restorePreviewUrl(); }}>Restore This Version</Push>}
-        <a className={cx(pushClass({ small: true }), "no-underline inline-flex items-center")} href={c.currentUrl()}>Back to Current</a>
-      </>}
       {b.kind === "noaccess" && <>
         <span>You don't have access to this project. Ask the owner to share it with you.</span><span className="flex-1" />
         <a className={cx(pushClass({ small: true }), "no-underline inline-flex items-center")} href={homeUrl()}>Projects</a>
@@ -64,11 +53,7 @@ export function CollabBanner() {
         {!c.signed && signIn}
       </>}
       {b.kind === "signin" && <><span>Sign in to open this project.</span><span className="flex-1" />{signIn}</>}
-      {b.kind === "retry" && <span id="retry-banner">Can't reach Togeda, retrying. Your changes are kept in this browser.</span>}
-      {b.kind === "review" && <>
-        <span id="review-banner">{b.text}</span><span className="flex-1" />
-        {c.reviewer?.newer && <a className={cx(pushClass({ small: true, primary: true }), "no-underline inline-flex items-center")} href={newerUrl(c.reviewer) ?? ""}>Open v{c.reviewer.newer.n}</a>}
-      </>}
+      {b.kind === "retry" && <span id="retry-banner">Can't reach Togeda, retrying.</span>}
     </div>
   );
 }
@@ -80,12 +65,10 @@ export function CollabSheets({ project }: { project: string }) {
   const mix = albumMix();
   const c = collab();
   if (!c) return null;
-  // A song only on this computer sends only the mix for review, never the picture (cloud upload pick 2).
-  const here = isLocalProject(project);
   return (
     <>
       <ShareDialog project={project} isOpen={c.shareOpen} onOpenChange={c.setShareOpen} onChange={c.reloadInfo} initial={c.info} card={act.shareCard}
-        review={c.canEditProject() ? { reviews: c.reviews, hasPicture: !here && !!model.videoCopy(), pictureUnshared: !here && !!model.video() && !model.videoCopy(),
+        review={c.canEditProject() ? { reviews: c.reviews, hasPicture: !!model.videoCopy(), pictureUnshared: !!model.video() && !model.videoCopy(),
           sharePicture: () => app.toast("Share Picture Copy is in the Togeda app."), tab: c.shareTab, setTab: c.setShareTab, job: c.reviewJob, sent: c.reviewSent,
           clearSent: () => c.setReviewSent(null), send: act.sendReview, loadCover: act.reviewCover, setOff: c.setReviewerOff,
           albums: (lifted.albums?.() ?? []).filter((a) => a.songs.some((x) => x.id === project)).map((a) => ({ id: a.id, name: a.name, count: a.songs.length })),
@@ -112,7 +95,6 @@ function SignInSheet({ c }: { c: Collab }) {
 
 /** New Comment…: a box at the panel's foot that says where the comment goes (Leo 2026-10-28). */
 function NewComment({ c, spots }: { c: Collab; spots: Spot[] }) {
-  const app = useApp(), { keySet } = app;
   // Ask Agent… from a right-click (rec 1): a comment to @Claude, which an agent at work reads (`togeda comments
   // --for Claude`); the Togeda app starts the agent itself.
   const [body, setBody] = useState(c.asking ? "@Claude " : "");
@@ -122,11 +104,11 @@ function NewComment({ c, spots }: { c: Collab; spots: Spot[] }) {
   const voice = rec.state !== "idle" || !!rec.error;
   return (
     <div id="new-comment" className="flex-none border-t border-edge px-2.5 py-2 flex flex-col gap-1.5">
-      <Select label="Where" data-where="" value={c.newSpot} onChange={(v) => { if (v === "timeline") c.pickOnTimeline(); else c.pickSpot(v as Spot["id"]); }}
-        options={[...spots.map((s) => ({ id: s.id, label: s.label })), { id: "timeline", label: `Pick a Spot on the Timeline… (${keyLabel(commentKey(keySet()))})` }]} />
+      <Select label="Where" data-where="" value={c.newSpot} onChange={(v) => c.pickSpot(v as Spot["id"])}
+        options={spots.map((s) => ({ id: s.id, label: s.label }))} />
       {c.canVoice() && <TakeBar rec={rec} />}
       <MentionBox c={c} above className={cx(textarea, voice ? "min-h-ctl" : "min-h-[4.5em]")} id="new-comment-body" rows={voice ? 1 : 3}
-        placeholder={voice ? "Add a line (optional)…" : c.reviewer ? "Your comment…" : "Your comment… Type @ to name someone."} autoFocus
+        placeholder={voice ? "Add a line (optional)…" : "Your comment… Type @ to name someone."} autoFocus
         value={body} onChange={setBody} onSend={post} onCancel={() => c.closeNewComment()} />
       {/* One row that fits the 300 px panel with Ask Agent (Leo 2026-11-28, "skewed"): the mic alone, as beside a
           reply, and the row wraps to the right rather than push Comment past the edge. */}
@@ -170,8 +152,6 @@ const card = "rounded-2 bg-fill-2 px-2 py-2 flex flex-col";
 function Comments({ c }: { c: Collab }) {
   const list = c.visible();
   const unread = c.unreadCount();
-  // A pin being placed on the timeline: its box at the panel's foot, in place of the Chat's.
-  const placing = !!c.draft && c.draft.k !== "song" && !c.newComment;
   return (
     <>
       {/* No Find or From (Leo 2026-11-30, "remove search for comments and filtrer for people"): the Chat shows everything. */}
@@ -190,9 +170,9 @@ function Comments({ c }: { c: Collab }) {
       </PanelHead>
       <CommentsTabs c={c} />
       <ChatList c={c} />
-      {/* At the foot, as Frame.io's comment box: New Comment…'s box, a pin's being placed, else the Chat's own (rec 1). */}
+      {/* At the foot, as Frame.io's comment box: New Comment…'s box, else the Chat's own (rec 1). */}
       {c.canComment() && (c.newComment ? <NewComment key={`${c.newBox}|${c.newComment.map((s) => s.label).join()}`} c={c} spots={c.newComment} />
-        : placing ? <Draft c={c} /> : <ChatBox c={c} />)}
+        : <ChatBox c={c} />)}
     </>
   );
 }
@@ -206,7 +186,6 @@ function Comments({ c }: { c: Collab }) {
  * message; a terminal agent's runs are one entry at their time.
  */
 function ChatList({ c }: { c: Collab }) {
-  const app = useApp();
   const list = c.chat();
   type Row = { k: "m"; t: Thread; m: Thread | Reply; at: number; end: boolean } | { k: "runs"; x: Extract<ChatEntry, { kind: "agent" }>; at: number };
   const rows: Row[] = [];
@@ -242,7 +221,7 @@ function ChatList({ c }: { c: Collab }) {
       {!c.canComment() && <p className={cx(small, "my-3")}>{c.signed ? "You can read the chat. Ask for comment access to write." : "Sign in to write."}</p>}
       <span className="flex-1" />
       {rows.map((r) => r.k === "runs" ? <AgentRuns key={r.x.id} c={c} x={r.x} /> : <ChatMsg key={r.m.id} c={c} t={r.t} m={r.m} end={r.end} fresh={r.m.id === newFrom} />)}
-      {!rows.length && <p className={cx(small, "my-3")}>{c.reviewer ? "No comments yet. Press C, or + Comment, then click the mix where something should change." : `Talk about the whole project here. Press ${keyLabel(commentKey(app.keySet()))} and click a clip, a track or some bars to pin a comment there: it shows here too.`}</p>}
+      {!rows.length && <p className={cx(small, "my-3")}>Talk about the whole project here, or use Comment at the time you are listening to.</p>}
     </div>
   );
 }
@@ -338,7 +317,7 @@ function ChatMsg({ c, t, m, end, fresh }: { c: Collab; t: Thread; m: Thread | Re
     </div>
     {/* The agent's question: its choices under it, answered in the Togeda app (labit's --choice). */}
     {pick && <Choices pick={pick} className="self-start w-[88%]" />}
-    {end && t.edits?.length ? <div className={chatEdits}><EditGroup c={c} edits={t.edits} pins={c.threads().filter((x) => x.askedIn === t.id)} comment={t.id} /></div> : null}
+    {end && t.edits?.length ? <div className={chatEdits}><EditGroup c={c} edits={t.edits} pins={c.threads().filter((x) => x.askedIn === t.id)} /></div> : null}
     {end && liveProgress && (
       <div className={cx("agent-run self-start", small)} data-agent-progress={t.id}><b className="font-medium">{agentName(liveProgress.by)}</b> · {liveProgress.text}</div>
     )}
@@ -347,7 +326,6 @@ function ChatMsg({ c, t, m, end, fresh }: { c: Collab; t: Thread; m: Thread | Re
 
 /** The Chat's box (rec 1): Send is a message to the whole project (Ask Agent is the Togeda app's). */
 function ChatBox({ c }: { c: Collab }) {
-  const app = useApp();
   const [body, setBody] = useState("");
   const rec = useRecorder("new", "for the chat");
   const ready = (!!body.trim() || rec.state === "done") && rec.state !== "recording" && !c.sending;
@@ -363,8 +341,8 @@ function ChatBox({ c }: { c: Collab }) {
         value={body} onChange={setBody} onSend={() => void send()} onCancel={() => { setBody(""); rec.discard(); (document.activeElement as HTMLElement | null)?.blur(); }} />
       <div className="acts flex flex-wrap items-center justify-end gap-1.5">
         {c.canVoice() && <RecordButton rec={rec} disabled={!!c.sending} icon />}
-        {/* New Comment… with its Where list, from the Chat's foot (the Pins tab's button before Chat and Pins became one). */}
-        <Tool dim small data-new-comment aria-label="Pin a Comment…" data-info={`Pin a Comment…: on the selection, a clip or the playhead (or press ${keyLabel(commentKey(app.keySet()))} and click the timeline)`}
+        {/* New Comment… with its Where list, from the Chat's foot. */}
+        <Tool dim small data-new-comment aria-label="Comment at a Spot…" data-info="Comment at a Spot…: on the playhead or the whole project"
           onPress={() => c.openNewComment()}><Icon name="pin" /></Tool>
         <span className="mr-auto" />
         <Push small primary data-chat-send isDisabled={!ready} onPress={() => void send()}>{c.sending === "new" ? "Sending…" : "Send"}</Push>
@@ -441,32 +419,12 @@ function MentionBox({ c, value, onChange, onSend, onCancel, className, above, ..
   );
 }
 
-function Draft({ c }: { c: Collab }) {
-  const [body, setBody] = useState("");
-  const rec = useRecorder("draft", "for the new comment");
-  const ready = (!!body.trim() || rec.state === "done") && rec.state !== "recording" && !c.sending;
-  const post = () => { if (ready) void c.post(body, rec.take); };
-  return (
-    <div className={cx(card, "thread new gap-1.5 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.05)]")}>
-      <div className={cx("where flex items-center gap-1.5", small)}>{c.whereOf(c.draft!)}{c.trackName(c.trackOf(c.draft!))}</div>
-      {c.canVoice() && <TakeBar rec={rec} />}
-      <MentionBox c={c} className={cx(textarea, "min-h-[4.5em]")} id="draft-body" rows={3} placeholder={c.reviewer ? "Add a comment…" : "Add a comment… Type @ to name someone."} autoFocus
-        value={body} onChange={setBody} onSend={post} onCancel={() => c.cancelDraft()} />
-      <div className="acts flex flex-wrap items-center justify-end gap-1.5">
-        {c.canVoice() && <span className="mr-auto"><RecordButton rec={rec} disabled={!!c.sending} icon /></span>}
-        <Push small data-cancel-draft onPress={() => c.cancelDraft()}>Cancel</Push>
-        <Push small primary data-post isDisabled={!ready} onPress={post}>{c.sending === "new" ? "Sending…" : "Comment"}</Push>
-      </div>
-    </div>
-  );
-}
-
 /** "agent:claude" as people read it: Claude. */
 const agentName = (author: string) => { const n = author.replace(/^agent:/, ""); return n.charAt(0).toUpperCase() + n.slice(1); };
 
 /** Where a comment is, in words: "9.1.1 to 11.1.1 · Bass", or a reviewer's "1:02 · Review v2 · Chorus". */
 function placeOf(c: Collab, t: Thread): string {
-  if (t.review && !c.reviewer) return `${c.whereOf(t.anchor)} · Review v${t.review.n}${c.sectionOf(t.anchor) ? ` · ${c.sectionOf(t.anchor)}` : ""}${c.albumOf(t.review) ? ` · ${c.albumOf(t.review)}` : ""}`;
+  if (t.review) return `${c.whereOf(t.anchor)} · Review v${t.review.n}${c.sectionOf(t.anchor) ? ` · ${c.sectionOf(t.anchor)}` : ""}${c.albumOf(t.review) ? ` · ${c.albumOf(t.review)}` : ""}`;
   return `${c.whereOf(t.anchor)}${c.trackName(c.trackOf(t.anchor))}`;
 }
 
@@ -560,7 +518,6 @@ function History({ c }: { c: Collab }) {
 }
 
 function Versions({ c }: { c: Collab }) {
-  const { copy } = useApp();
   const list = c.versions.filter((v) => !c.namedOnly || v.kind === "named");
   return (
     <>
@@ -572,26 +529,22 @@ function Versions({ c }: { c: Collab }) {
           <div key={v.id} className={cx(card, "version gap-1", v.kind)}>
             <div className="vt">{v.kind === "named" ? <b className="font-medium">{v.name ?? ""}</b> : v.kind === "restore" ? <b className="font-medium">{v.name ?? "Restored"}</b> : <span>{whenAt(v.at)}</span>}</div>
             {/* Who and when only (Leo 2026-10-27): an edit count says little. */}
-            <small className={small}>{v.kind === "auto" ? "" : `${whenAt(v.at)} · `}{v.waiting === "local" ? "Only on this computer" : v.waiting ? "Waiting to upload" : v.authors.length ? v.authors.join(", ") : v.summary.split(":")[0]}</small>
+            <small className={small}>{v.kind === "auto" ? "" : `${whenAt(v.at)} · `}{v.authors.length ? v.authors.join(", ") : v.summary.split(":")[0]}</small>
             {v.note && <p className="my-0.5 text-fg-2">{v.note}</p>}
-            {/* Saved here with no network (../../outbox.ts): Preview and Restore once it's up. */}
-            {!v.waiting && <div className="acts flex gap-1.5 justify-end">
+            <div className="acts flex gap-1.5 justify-end">
               {/* The listen view plays the mix the Togeda app made of it (B4). */}
               {LISTEN && v.mix && <Push small data-version-listen={v.id} data-info="Listen to the mix of this version"
                 onPress={() => { const p = LISTEN!; void p.load(v.id).then((mine) => { if (mine) p.play(); }); }}>Listen</Push>}
-              <a className={cx(pushClass({ small: true }), "no-underline inline-flex items-center")} href={c.previewUrl(v.id)}>Preview</a>
-              {c.canEditProject() && <Push small data-restore={v.id} onPress={() => c.restore(v.id)}>Restore</Push>}
               {c.canEditProject() && (
                 <ButtonMenu label="More for this version" placement="bottom end" items={[
-                  { id: "bring", label: "Bring Back Tracks…", data: { "version-bring": v.id }, run: () => copy.bringBack(v.id) },
                   { id: "rename", label: "Rename Version…", data: { "version-rename": v.id }, run: () => c.renameVersion(v.id) },
                   "-",
                   { id: "delete", label: "Delete Version…", danger: true, data: { "version-delete": v.id }, run: () => c.deleteVersion(v.id) },
                 ]}>
-                  <Tool dim small data-version-more={v.id} aria-label="More for this version" data-info="Bring back tracks from this version, rename it or delete it"><Icon name="dots" /></Tool>
+                  <Tool dim small data-version-more={v.id} aria-label="More for this version" data-info="Rename this version or delete it"><Icon name="dots" /></Tool>
                 </ButtonMenu>
               )}
-            </div>}
+            </div>
           </div>
         ))}
         {!list.length && <p className={cx(small, "my-3")}>No versions yet. One is saved 2 minutes after people stop editing.</p>}
@@ -624,13 +577,12 @@ function AgentRuns({ c, x }: { c: Collab; x: Extract<ChatEntry, { kind: "agent" 
 }
 
 /**
- * What an agent changed for one ask, as one list (rec 5): each thing once, the pins it left on the tracks (rec 3, a
- * click opens that pin's card), and Listen, Before / After, Revert All, Keep All. Each pin keeps its own Revert and
- * Keep, so one sound can stay and another go.
+ * What an agent changed for one ask, as one list (rec 5): each thing once, and the pins it left on the tracks (a
+ * click opens that pin's card). The edits are made, kept and reverted in the Togeda app.
  */
-function EditGroup({ c, edits, pins, comment }: { c: Collab; edits: AgentEdit[]; pins: Thread[]; comment?: string }) {
+function EditGroup({ c, edits, pins }: { c: Collab; edits: AgentEdit[]; pins: Thread[] }) {
   const { model } = useApp();
-  const said = edits.map((e) => (e.build ? { phrases: [`Made the project (${e.build} steps)`], steps: [e.what], n: 1 } : sayEdit(e.what, model)));
+  const said = edits.map((e) => (e.build ? { phrases: [`Made the project (${e.build} steps)`] } : sayEdit(e.what, model)));
   const rows = [...new Set(said.flatMap((x) => x.phrases))];
   const [all, setAll] = useState(false);
   const MAX = 6;
@@ -646,90 +598,6 @@ function EditGroup({ c, edits, pins, comment }: { c: Collab; edits: AgentEdit[];
           data-info="Opens this edit's pin on the track">{barsText(model, c.trackOf(p.anchor), c.tickOf(p.anchor), c.endOf(p.anchor))} ›</Button>)}
       </div>}
       </div>
-      <AgentActions edits={edits} steps={said.flatMap((x) => x.steps)} n={said.reduce((k, x) => k + x.n, 0)} comment={comment} />
     </div>
   );
-}
-
-/**
- * Listen, Before / After, Revert and Keep on agents' edits (../agentEdits.ts): one run on its pin, or every run of
- * an ask in the Chat (Revert All, Keep All). Listen loops the bars they changed and plays; Before plays the project
- * without them, in place and unsaved (st.tryEdit for what's heard, st.notesOver for the notes shown), After as it
- * is; both flip while playing (live agent edits 3). Revert or Keep takes them off the list.
- */
-function AgentActions({ edits, steps, n, comment }: { edits: AgentEdit[]; steps: string[]; n: number; comment?: string }) {
-  const app = useApp();
-  const { st, act, model, ui } = app;
-  const places = edits.flatMap((e) => editPlaces(model.doc, model, e));
-  const key = edits.map((e) => e.id).join(" ");
-  const before = st.notesOver?.key === key;
-  const hear = (prior: boolean) => {
-    st.notesOver = prior ? { key, map: notesBeforeAll(model, edits) } : null;
-    st.tryEdit = prior ? { edit: edits, key, model: withoutEdit(model, edits), at: JSON.stringify(model.doc.frontiers()) } : null;
-    act.invalidate(); ui.bump();
-  };
-  const listen = () => {
-    // Main's or a return's settings have no bars of their own: Listen plays from where you are.
-    if (!places.length) { if (!app.playing()) act.play(); return; }
-    const a = Math.min(...places.map((x) => x.s)), b = Math.max(...places.map((x) => x.e));
-    act.setLoop(a, b); act.locate(a); act.play();
-  };
-  const done = () => { if (before) { st.notesOver = null; st.tryEdit = null; } act.invalidate(); ui.bump(); };
-  // Sounds offered to try (`togeda offer`, ../offers.ts; sound options rec 5): Open goes to them instead of Before /
-  // After (nothing heard changed yet): the clip or the plug-in card is picked, its bars loop and play, and you pick
-  // on its ‹ › line.
-  const offered = offerPlaces(model, steps);
-  const open = () => {
-    const p = offered[0];
-    if (p.kind === "clip") { app.browse.selectClips([p.clip]); act.setDetail("clip"); }
-    else { act.showTrack(p.track); act.setDetail("track"); act.selectFx(p.key); }
-    const bars = barsOf(model, p);
-    if (bars) { act.setLoop(bars[0], bars[1]); act.locate(bars[0]); if (!app.playing()) act.play(); }
-    else listen();
-  };
-  // The command lines behind the short lines (Leo 2026-11-30, "no need to say each detail"): only when asked for.
-  const [showSteps, setShowSteps] = useState(false);
-  const hasSteps = steps.length > 1 || edits.length > 1 || steps[0] !== sayEdit(edits[0].what, model).say;
-  const many = edits.length > 1;
-  const keep = () => {
-    keepEdits(app.projectId(), edits.map((e) => e.id));
-    for (const e of edits) noteDecision(model.doc, { kind: "keep", edit: e.id, by: e.by, what: e.what, at: Date.now(), ...(comment ? { comment } : {}) });
-    model.doc.commit(); done();
-  };
-  return (
-    <>
-    {hasSteps && <div className="agent-steps indent flex flex-col items-start gap-0.5 pl-6.5">
-      <Button className={linkBtn} data-agent-steps={key} aria-expanded={showSteps} onPress={() => setShowSteps(!showSteps)}
-        data-info="The commands the agent ran">{showSteps ? "Hide Steps" : n > 1 ? `Show ${n} Steps` : "Show Step"}</Button>
-      {showSteps && <ol className={cx("m-0 p-0 list-none text-fg-2 [overflow-wrap:anywhere]", small)}>{steps.map((x, i) => <li key={i}>{x}</li>)}</ol>}
-    </div>}
-    <div className="acts indent flex flex-wrap items-center gap-1.5 pl-6.5">
-      {offered.length ? <Push small data-agent-open={key} onPress={open}>Open</Push> : <>
-      <Push small data-agent-listen={key} onPress={listen}>Listen</Push>
-      <Seg role="radiogroup" aria-label="Hear before or after the agent's edit" className="w-fit">
-        {[false, true].map((prior) => (
-          <button key={String(prior)} type="button" role="radio" aria-checked={before === prior} data-agent-hear={prior ? "before" : "after"}
-            className={cx(segItemSm, before === prior && segOn)} onClick={() => hear(prior)}>{prior ? "Before" : "After"}</button>
-        ))}
-      </Seg></>}
-      <span className="flex-1" />
-      {app.canEdit() && <>
-        <Push small data-agent-revert={key} onPress={() => { app.toast(revertAgentEdits(app, [...edits].sort((a, b) => b.order - a.order))); done(); }}>{many ? "Revert All" : "Revert"}</Push>
-        <Push small data-agent-keep={key} onPress={keep}>{many ? "Keep All" : "Keep"}</Push>
-      </>}
-    </div>
-    </>
-  );
-}
-
-/** Places a run offered sounds for that still have them (its `offer` lines, not --keep or --clear). */
-function offerPlaces(model: import("../model").Model, steps: string[]): OfferPlace[] {
-  const out: OfferPlace[] = [];
-  for (const line of steps) {
-    const m = /^offer\s+("([^"]+)"|(\S+))/.exec(line);
-    if (!m || /\s--(keep|clear|list)\b/.test(line)) continue;
-    const p = findPlace(model, m[2] ?? m[3]);
-    if (p && offersAt(model, p).length > 1 - (p.kind === "fx" ? 1 : 0)) out.push(p);
-  }
-  return out;
 }

@@ -11,17 +11,16 @@
 //   version already sent. Every version sent is listed with its people.
 // Only people who can edit get the Review tab.
 
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Button, Switch } from "react-aria-components";
 import { whenAt } from "./arrange/when";
 import type { TeamReview } from "./arrange/collab";
-import { api, ApiError, signedIn, signInWithGoogle, type ProjectInfo } from "./account";
+import { api, ApiError, type ProjectInfo } from "./account";
 import { inviteReply, projectInfoReply } from "./replies";
 import { personColor } from "./palette";
 import { Avatar, cx, fieldClass, Push, Seg, segItemSm, segOn, Select, Sheet, sheetBody, sheetH2, sheetH3 } from "./ui/kit";
 import { askConfirm } from "./ui/ask";
 import { projectLink, reviewLink } from "./links";
-import { ALT_TEXT, isLocalProject, isLocked, localProjectRefused, localProjects, putOnline } from "./localProjects";
 import { squareCover } from "./shareCard";
 import { WEB_ORIGIN } from "./links";
 import { agentLink, agentLinkText } from "./agentLink";
@@ -141,8 +140,6 @@ export function ShareDialog({ project, isOpen, onOpenChange, onChange, initial, 
   review?: ReviewSender;
 }) {
   const [info, setInfo] = useState<ProjectInfo | null>(null);
-  // A song that's only on this computer (./localProjects.ts): Share first puts it online.
-  const [local, setLocal] = useState(() => isLocalProject(project));
   const tab = review ? review.tab : "people";
   const load = async () => {
     const i = await api(`/v1/projects/${project}`, { project, schema: projectInfoReply });
@@ -152,9 +149,6 @@ export function ShareDialog({ project, isOpen, onOpenChange, onChange, initial, 
 
   useEffect(() => {
     if (!isOpen) { setInfo(null); return; }
-    const isLocal = isLocalProject(project);
-    setLocal(isLocal);
-    if (isLocal) return;
     setInfo(seen.get(project) ?? (initial?.id === project ? initial : null));
     load().catch((e) => {
       onOpenChange(false);
@@ -188,27 +182,16 @@ export function ShareDialog({ project, isOpen, onOpenChange, onChange, initial, 
       <Push slot="close">Done</Push>
     </div>
   );
-  const localName = localProjects().find((p) => p.id === project)?.name ?? "This project";
   return (
     <Sheet isOpen={isOpen} onOpenChange={setOpen} label="Share" className="w-[min(480px,calc(100vw-32px))]">
-      {local && (tab === "review" && review ? (
-        // Send for Review from a project that stays here (Leo 2026-11-09, cloud upload pick 2).
-        <div className={cx(sheetBody, "in")}>
-          <h2 className={sheetH2}>Share “{localName}”</h2>
-          {tabs}
-          <p className={muted} data-local-review>The project stays on this computer. Only the mix, its cover and the project's section names go up to Togeda, for the reviewers. Their comments come back here.</p>
-          <ReviewTab review={review} name={localName} close={() => setOpen(false)} />
-          {foot}
-        </div>
-      ) : <PutOnline project={project} tabs={tabs} close={() => setOpen(false)} done={() => { setLocal(false); load().then(() => onChange?.()).catch(() => {}); }} />)}
-      {!local && !info && (
+      {!info && (
         <div className={sheetBody}>
           <h2 className={sheetH2}>Share</h2>
           <p className={muted}>Loading people and link…</p>
           <div className="foot flex justify-end"><Push slot="close">Cancel</Push></div>
         </div>
       )}
-      {!local && info && (
+      {info && (
         <div className={cx(sheetBody, "in")}>
           <h2 className={sheetH2}>Share “{info.name}”</h2>
           {tabs}
@@ -237,52 +220,6 @@ function AgentLinkRow({ project, name }: { project: string; name: string }) {
         <Push small data-copy-agent-link
           onPress={() => void navigator.clipboard?.writeText(agentLinkText(project, name)).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1500); }, () => {})}>
           {copied ? "Copied" : "Copy Link for Agent"}</Push>
-      </div>
-    </div>
-  );
-}
-
-// ---------- Put online (Leo 2026-11-08: "online only after sharing") ----------
-
-function PutOnline({ project, tabs, close, done }: { project: string; tabs?: ReactNode; close: () => void; done: () => void }) {
-  const [state, setState] = useState<"ask" | "going" | "offline" | "refused" | "signin">("ask");
-  const name = localProjects().find((p) => p.id === project)?.name ?? "This project";
-  // An alternative stays on this Mac (rec 1; online later): as a locked project, Put Online isn't offered.
-  const alt = !!localProjects().find((p) => p.id === project)?.altOf;
-  const locked = isLocked(project) || alt;
-  // No account needed until here (Leo 2026-11-08, "login only on share"): Share signs in first.
-  const go = async () => {
-    setState("going");
-    if (!(await signedIn())) {
-      const err = await signInWithGoogle();
-      if (err || !(await signedIn())) { setState(err ? "signin" : "ask"); return; }
-    }
-    if (await putOnline(project)) { done(); return; }
-    setState(localProjectRefused(project) ? "refused" : "offline");
-  };
-  return (
-    <div className={sheetBody}>
-      <h2 className={sheetH2}>Share “{name}”</h2>
-      {tabs}
-      <p className={muted} data-put-online-text>
-        {alt
-          ? `${ALT_TEXT} Send for Review still works, and sends only the mix.`
-          : locked
-          ? "This project is locked to this Mac, so it can't go online. Unlock it in Projects first. Send for Review still works, and sends only the mix."
-          : state === "offline"
-          ? "There's no connection now. The project goes online by itself when there is, and sharing opens then."
-          : state === "refused"
-          ? (localProjectRefused(project) === "waitlist"
-            ? "You're on the waitlist, so projects can't go online yet. This one stays on this computer, and you can keep working on it."
-            : `Togeda didn't take the project${localProjectRefused(project) ? `: ${localProjectRefused(project)}` : ""}.`)
-          : state === "signin"
-          ? "Sign-in didn't finish. The project stays on this computer; try Share again when you're ready."
-          : "This project is only on this computer. Sharing puts it online: the project with its history, comments, versions and audio goes up to Togeda, and from then on every change goes up too. You sign in with Google first if you haven't."}
-      </p>
-      <AgentLinkRow project={project} name={name} />
-      <div className="foot flex gap-2 justify-end">
-        <Push slot="close" onPress={close}>{state === "offline" || locked ? "Done" : "Cancel"}</Push>
-        {!locked && (state === "ask" || state === "going") && <Push primary data-put-online isDisabled={state === "going"} onPress={() => void go()}>{state === "going" ? "Putting Online…" : "Put Online and Share"}</Push>}
       </div>
     </div>
   );
