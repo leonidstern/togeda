@@ -279,12 +279,13 @@ impl Timeline {
         let mut items = vec![it("name", name_w)];
         if self.doc.is_some() {
             items.push(it("transport", ICON_W * if recording { 3.0 } else { 2.0 } + 8.0));
+            if self.toolbar_only { items.push(it("launchq", 150.0)); } // Session View: Launch Quantize before the editing items
             items.extend([
                 it("position", POS_W), it("strip", ICON_W * 4.0 + 6.0), it("snap", SNAP_W + 4.0 + 80.0), it("bpm", BPM_W), it("sig", SIG_W),
                 it("nudge", 46.0 + NUDGE_W), it("loop", ICON_W + 2.0 * LOOP_W + 8.0),
             ]);
             if picture { items.push(it("picture", 72.0)); }
-            if self.launcher_on { items.push(it("launchq", 150.0)); }
+            if self.launcher_on && !self.toolbar_only { items.push(it("launchq", 150.0)); }
         }
         items.extend([it("status", status_w), it("meter", meter_w), it("info", info_w)]);
         crate::toolbar::shown(&items, room, if self.doc.is_some() { 2 } else { 1 })

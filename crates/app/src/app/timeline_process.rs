@@ -6,6 +6,11 @@
 //! renders that version again with the settings picked here, then the versions after it as they were) and Delete
 //! Version (the later versions render again without it). With copies of the clip, This Clip or All Copies picks which
 //! clips move onto the new version. Preview isn't here: the app has no way to play a rendered file to this person alone.
+//!
+//! The Clip View's Clip FX column (web ui/ProcessView.tsx) is the same state seen from the clip: Choose Plug-in opens this
+//! panel, whose pick closes it again and loads that plug-in in the app (so Plug-in Window shows it and Render keeps
+//! what was set there); Render, Cancel and This Clip / All Copies act from the column. The panel shows only while
+//! `shown`; its pick stays with the column until another is picked or it is canceled.
 use super::timeline_float::small;
 use super::Timeline;
 use crate::kit::{theme, FieldEvent, ListRow, Push, TextField, Tone};
@@ -31,6 +36,12 @@ pub struct Process {
     edit: Option<(String, usize)>,
     /// This Clip (false) or All Copies (true) of a clip that has copies.
     all: bool,
+    /// The floating panel shows (else only the Clip View's column shows this state).
+    shown: bool,
+    /// Opened by the column's Choose Plug-in: a pick closes the panel again.
+    column: bool,
+    /// The picked plug-in loaded in the app for its window and Render: the choice's key and the print copy's id.
+    inst: Option<(String, String)>,
     _sub: Subscription,
 }
 
@@ -40,17 +51,29 @@ struct Choice { key: String, title: String, sub: String, settings: Settings }
 impl Timeline {
     /// Edit › Render with Plug-in…: opens the panel (again: closes it). One floating panel at a time.
     pub(super) fn process_clips(&mut self, cx: &mut Context<Self>) {
-        if self.process.is_some() { return self.process_close(cx); }
+        if self.process_shown() { return self.process_close(cx); }
+        // The column's pick is still there: the panel shows it again.
+        if let Some(p) = self.process.as_mut().filter(|p| p.edit.is_none() && p.busy.is_none()) { p.shown = true; p.column = false; return cx.notify(); }
         self.process_open(None, cx);
+    }
+    /// Whether the floating panel shows.
+    pub(super) fn process_shown(&self) -> bool { self.process.as_ref().is_some_and(|p| p.shown) }
+    /// Another panel opens or Esc: the panel goes; a pick the column holds stays (Edit Settings' doesn't).
+    pub(super) fn process_hide(&mut self, cx: &mut Context<Self>) {
+        match self.process.as_mut() {
+            Some(p) if p.edit.is_none() && (p.picked.is_some() || p.busy.is_some()) => { p.shown = false; cx.notify(); }
+            Some(_) => self.process_close(cx),
+            None => {}
+        }
     }
     /// Edit Settings… on a clip's version (the Clip View's Version row): the panel renders that version again.
     pub(crate) fn process_edit(&mut self, clip: &str, k: usize, cx: &mut Context<Self>) {
         if self.process.as_ref().is_some_and(|p| p.busy.is_some()) { return self.status("Wait for the render to finish."); }
-        self.process = None;
         self.process_open(Some((clip.to_string(), k)), cx);
     }
     fn process_open(&mut self, edit: Option<(String, usize)>, cx: &mut Context<Self>) {
         if edit.is_none() && let Err(e) = self.process_plan(cx) { *self.shared.status.lock().unwrap() = e; return; }
+        self.process_unload();
         if self.strip.is_some() { self.strip_close(cx); }
         if self.quant.is_some() { self.quant_close(cx); }
         let query = cx.new(|cx| TextField::new("Search plug-ins", cx));
@@ -58,12 +81,85 @@ impl Timeline {
             if let (FieldEvent::Changed(_), Some(p)) = (ev, t.process.as_mut()) { p.error = None; cx.notify(); }
         });
         let picked = edit.as_ref().map(|_| "ver".to_string());
-        self.process = Some(Process { query, picked, error: None, busy: None, edit, all: true, _sub: sub });
+        self.process = Some(Process { query, picked, error: None, busy: None, edit, all: true, shown: true, column: false, inst: None, _sub: sub });
         cx.notify();
     }
     pub(super) fn process_close(&mut self, cx: &mut Context<Self>) {
         if let Some(b) = self.process.as_ref().and_then(|p| p.busy.as_ref()) { b.store(true, Ordering::Relaxed); }
+        self.process_unload();
         self.process = None;
+        cx.notify();
+    }
+    /// Lets the picked plug-in's loaded copy go (a new pick, Cancel, the panel closed).
+    fn process_unload(&mut self) {
+        let Some((_, id)) = self.process.as_mut().and_then(|p| p.inst.take()) else { return };
+        if let Some(l) = self.live() { l.unload_print(&id); }
+    }
+    /// The panel's row picked: its plug-in is loaded in the app for Plug-in Window and Render; from the column's
+    /// Choose Plug-in, the panel closes again.
+    fn process_pick(&mut self, key: String, cx: &mut Context<Self>) {
+        if self.process.as_ref().is_some_and(|p| p.busy.is_some()) { return; }
+        self.process_unload();
+        let Some(p) = self.process.as_mut() else { return };
+        p.picked = Some(key.clone());
+        p.error = None;
+        if p.column { p.shown = false; }
+        if let (Some(live), Some(c)) = (self.live(), self.process_picked(cx)) {
+            let s = c.settings;
+            match live.load_print_plugin(&s.plug.name, &s.plug.id, s.state.clone(), s.params.clone()) {
+                Ok(id) => if let Some(p) = self.process.as_mut() { p.inst = Some((key, id)) },
+                Err(e) => if let Some(p) = self.process.as_mut() { p.error = Some(e) },
+            }
+        }
+        cx.notify();
+    }
+    /// The picked choice, as the list shows it.
+    fn process_picked(&self, cx: &gpui::App) -> Option<Choice> {
+        let p = self.process.as_ref()?;
+        let (query, key) = (p.query.read(cx).text().to_string(), p.picked.clone()?);
+        let list = match &p.edit {
+            Some((clip, _)) => self.edit_choices(clip, &query, cx),
+            None => self.process_choices(&self.process_plan(cx).ok()?, &query, cx),
+        };
+        list.into_iter().find(|c| c.key == key)
+    }
+
+    /// What the Clip View's Clip FX column shows (panels/clip.rs).
+    pub(crate) fn clip_fx_view(&self, cx: &gpui::App) -> crate::panels::clip::FxView {
+        let live = self.live();
+        let p = self.process.as_ref().filter(|p| p.edit.is_none());
+        let picked = p.and_then(|_| self.process_picked(cx)).map(|c| c.title);
+        let inst = p.and_then(|p| p.inst.as_ref());
+        let window = inst.is_some_and(|(_, id)| live.as_ref().is_some_and(|l| l.print_ready(id) == Some(Ok(()))));
+        let copies = match (self.doc.as_ref(), self.process_plan(cx)) { (Some(d), Ok(j)) => j.clips.first().map_or(0, |c| process::copies(&d.read(cx).song, c)), _ => 0 };
+        crate::panels::clip::FxView {
+            app: live.is_some(),
+            ready: picked.is_some() && live.is_some() && p.is_some_and(|p| p.busy.is_none()),
+            picked,
+            busy: p.is_some_and(|p| p.busy.is_some()),
+            error: p.and_then(|p| p.error.clone()),
+            window,
+            copies,
+            all: p.is_none_or(|p| p.all),
+        }
+    }
+    /// The column's buttons.
+    pub(crate) fn clip_fx(&mut self, act: crate::panels::clip::FxAct, cx: &mut Context<Self>) {
+        use crate::panels::clip::FxAct;
+        match act {
+            FxAct::Choose => {
+                if self.process.as_ref().is_some_and(|p| p.edit.is_some()) { self.process_close(cx); }
+                if self.process.is_none() { self.process_open(None, cx); }
+                if let Some(p) = self.process.as_mut() { p.shown = true; p.column = true; }
+            }
+            FxAct::Window => {
+                let (Some(live), Some((_, id))) = (self.live(), self.process.as_ref().and_then(|p| p.inst.clone())) else { return };
+                let _ = live.client.send(&applink::ClientMsg::Editor { track: id, key: "p".into() });
+            }
+            FxAct::Render => if self.process.as_ref().is_some_and(|p| p.picked.is_some() && p.busy.is_none()) { self.process_render(cx) },
+            FxAct::Cancel => if let Some(b) = self.process.as_ref().and_then(|p| p.busy.as_ref()) { b.store(true, Ordering::Relaxed) },
+            FxAct::All(on) => if let Some(p) = self.process.as_mut() { p.all = on },
+        }
         cx.notify();
     }
 
@@ -135,7 +231,9 @@ impl Timeline {
         let s = choice.settings;
         if let Some(e) = process::settings_problem(&s) { return self.process_fail(e, cx); }
         let song = doc.read(cx).song.clone();
-        let print = match live.load_print_plugin(&s.plug.name, &s.plug.id, s.state.clone(), s.params.clone()) { Ok(id) => id, Err(e) => return self.process_fail(e, cx) };
+        // The copy loaded at the pick renders (with what was set in its window), and stays for the next Render.
+        let kept = p.inst.as_ref().filter(|(k, _)| Some(k) == key.as_ref()).map(|(_, id)| id.clone());
+        let print = match kept.clone() { Some(id) => id, None => match live.load_print_plugin(&s.plug.name, &s.plug.id, s.state.clone(), s.params.clone()) { Ok(id) => id, Err(e) => return self.process_fail(e, cx) } };
         let file = process::file_name(&job, &s.plug);
         let body = serde_json::json!({
             "project": live.project, "chain": print, "hash": job.src.hash, "ch": job.src.ch.unwrap_or(-1), "from": job.src.from, "to": job.src.to,
@@ -164,7 +262,7 @@ impl Timeline {
                     r.map_err(|e| e.replace("Togeda couldn't export:", "Togeda couldn't render it:"))
                 }
             };
-            live.unload_print(&print);
+            if kept.is_none() { live.unload_print(&print); }
             let mut stopped = |m: String| { let _ = this.update(cx, |t, cx| { t.process_idle(cx); *t.shared.status.lock().unwrap() = m; cx.notify(); }); };
             let done = match done {
                 Ok(d) => d,
@@ -189,7 +287,8 @@ impl Timeline {
                 let by = doc.read(cx).user.clone();
                 let at = now_ms();
                 doc.update(cx, |d, cx| d.write("Render with Plug-in", cx, |e| process::place(e, &job, &s, &made, &by, at)));
-                t.process = None;
+                // The pick stays with the Clip View's column (as the web's); the panel goes.
+                if kept.is_some() { if let Some(p) = t.process.as_mut() { p.shown = false; } } else { t.process_close(cx); }
                 let left = match job.left_out { 0 => String::new(), n => format!(" ({n} selected clip{} with other audio left out: one recording at a time)", if n == 1 { "" } else { "s" }) };
                 let n = job.clips.len();
                 *t.shared.status.lock().unwrap() = format!("Rendered {}{} with {}{left}. Cmd+Z puts the clip back.", job.name, if n > 1 { format!(" and {} more of it", n - 1) } else { String::new() }, s.plug.name);
@@ -244,7 +343,7 @@ impl Timeline {
         let Some(doc) = self.doc.clone() else { return };
         if r.jobs.is_empty() {
             doc.update(cx, |d, cx| d.write(r.step_name(), cx, |e| process::redo_place(e, &r, &[])));
-            self.process = None;
+            self.process_close(cx);
             return self.status(format!("{}: {} plays its original again. Cmd+Z brings the version back.", r.step_name(), r.name));
         }
         let Some(live) = self.live() else {
@@ -303,7 +402,7 @@ impl Timeline {
                 let same = r.clips.iter().all(|id| now.clips.iter().any(|c| &c.id == id && song.clips.iter().any(|o| o.id == c.id && o.pv == c.pv && o.span.o == c.span.o && o.span.n == c.span.n)));
                 if !same { return t.status(format!("{} changed while it rendered. Try again.", r.name)); }
                 doc.update(cx, |d, cx| d.write(r.step_name(), cx, |e| process::redo_place(e, &r, &made)));
-                t.process = None;
+                t.process_close(cx);
                 t.status(format!("{}: {} rendered again. Cmd+Z undoes it.", r.step_name(), plural(n)));
                 cx.notify();
             });
@@ -317,7 +416,7 @@ impl Timeline {
 
     /// The panel (timeline_float.rs).
     pub(super) fn process_panel(&mut self, room: (f32, f32), cx: &mut Context<Self>) -> Option<AnyElement> {
-        self.process.as_ref()?;
+        if !self.process_shown() { return None; }
         let plan = self.process_plan(cx);
         let p = self.process.as_ref()?;
         let (busy, picked, error, query) = (p.busy.is_some(), p.picked.clone(), p.error.clone(), p.query.clone());
@@ -346,7 +445,7 @@ impl Timeline {
         let rows: Vec<AnyElement> = choices.iter().map(|c| {
             let (m, key) = (me.clone(), c.key.clone());
             ListRow::new(gpui::SharedString::from(format!("process-{}", c.key)), c.title.clone()).sub(c.sub.clone()).selected(picked.as_deref() == Some(c.key.as_str()))
-                .on_click(move |_, _, cx| { let key = key.clone(); m.update(cx, |t, cx| if let Some(p) = t.process.as_mut() { p.picked = Some(key); p.error = None; cx.notify(); }).ok(); })
+                .on_click(move |_, _, cx| { let key = key.clone(); m.update(cx, |t, cx| t.process_pick(key, cx)).ok(); })
                 .into_any_element()
         }).collect();
         let empty = if live.is_none() { "Plug-ins come from the Togeda app, which isn't connected." } else { "No plug-ins match." };

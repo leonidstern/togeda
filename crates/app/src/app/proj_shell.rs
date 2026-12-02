@@ -62,6 +62,7 @@ pub(super) fn make_project(p: ProjectIn, window: &mut Window, cx: &mut App) -> E
             area: Rc::new(Cell::new((0.0, TOOLBAR_H, 0.0, 0.0))),
             chrome_move: Rc::default(),
             in_shell: false,
+            toolbar_only: false,
             _subs: subs,
             mix: {
                 cx.subscribe(&mix, Timeline::on_mix).detach();

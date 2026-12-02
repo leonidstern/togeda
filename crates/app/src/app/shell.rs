@@ -116,10 +116,24 @@ impl Shell {
             }).detach();
             (browser, devices, side)
         });
-        let roll = doc.clone().map(|doc| cx.new(|cx| RollView::new(doc, cx).with_saved_prefs()));
+        let roll = doc.clone().map(|doc| { let mix = mix.clone(); cx.new(|cx| RollView::new(doc, cx).with_saved_prefs().with_mix(mix)) });
         let clip_view = doc.clone().map(|doc| { let mix = mix.clone(); cx.new(|cx| crate::panels::clip::ClipPanel::new(doc, mix, cx)) });
         if let Some(v) = &clip_view { let peaks = timeline.read(cx).data.peaks.clone(); v.update(cx, |v, cx| v.set_peaks(peaks, cx)); }
         if let Some(v) = &clip_view { let tl = timeline.clone(); let live: crate::panels::audio::LiveOf = Rc::new(move |cx: &App| tl.read(cx).live()); v.update(cx, |v, cx| v.set_live(live, cx)); }
+        // Clip FX: the timeline's Render with Plug-in seen from the clip; the column redraws when what it shows changes.
+        if let Some(v) = &clip_view {
+            let (t1, t2) = (timeline.downgrade(), timeline.downgrade());
+            let fx = crate::panels::clip::FxLink {
+                view: Rc::new(move |cx: &App| t1.upgrade().map(|t| t.read(cx).clip_fx_view(cx)).unwrap_or_default()),
+                act: Rc::new(move |a, cx: &mut App| { let _ = t2.update(cx, |t, cx| t.clip_fx(a, cx)); }),
+            };
+            v.update(cx, |v, _| v.set_fx(fx));
+            let (v, mut was) = (v.clone(), crate::panels::clip::FxView::default());
+            cx.observe(&timeline, move |_, t, cx| {
+                let now = t.read(cx).clip_fx_view(cx);
+                if now != was { was = now; v.update(cx, |_, cx| cx.notify()); }
+            }).detach();
+        }
         // Expand changes the shell's split: redraw it only when that flips, not on every roll redraw.
         if let Some(r) = &roll {
             let mut was = r.read(cx).expanded();
@@ -733,15 +747,21 @@ impl Render for Shell {
                 .children(self.sheet.clone().map(|v| div().absolute().inset_0().occlude().child(v)));
         };
         // The timeline isn't drawn while the Session View shows: feed the mix its transport and meters from here.
-        let main: gpui::AnyView = match (&self.session, self.in_session) {
+        // Session View keeps the toolbar (transport, position, Launch Quantize) over it, as the web's did.
+        let session_on = self.session.is_some() && self.in_session;
+        if self.timeline.read(cx).toolbar_only != session_on { self.timeline.update(cx, |t, cx| { t.toolbar_only = session_on; cx.notify(); }); }
+        let main: gpui::AnyElement = match (&self.session, self.in_session) {
             (Some(v), true) => {
                 self.timeline.update(cx, |t, cx| t.feed_mix(true, cx));
                 if self.timeline.read(cx).live().is_some() {
                     window.request_animation_frame();
                 }
-                v.clone().into()
+                div().size_full().flex().flex_col()
+                    .child(div().flex_none().h(px(TOOLBAR_H)).child(self.timeline.clone()))
+                    .child(div().flex_1().min_h_0().child(v.clone()))
+                    .into_any_element()
             }
-            _ => self.timeline.clone().into(),
+            _ => self.timeline.clone().into_any_element(),
         };
         // The detail area under the tracks: its bar, then the piano roll for a MIDI clip, Clip View for an audio clip, or
         // the selected track's device chain, as the bar's Clip | Track switch says.

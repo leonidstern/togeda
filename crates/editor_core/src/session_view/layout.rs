@@ -63,7 +63,10 @@ pub struct Item { pub r: R, pub hit: Hit, pub region: Region }
 pub struct Layout {
     pub items: Vec<Item>,
     /// The regions' clip rectangles.
-    pub heads: Option<R>, pub grid: Option<R>, pub main: Option<R>, pub mixer: Option<R>,
+    pub heads: Option<R>, pub grid: Option<R>, pub main: Option<R>,
+    /// The tracks' strips and Stop buttons (they scroll under the Main column, so they stop at its edge), and the
+    /// whole band (Main's strip, Stop All Clips, the grip).
+    pub mixer: Option<R>, pub mixer_all: Option<R>,
     pub mixer_h: f32,
     pub compact: bool,
     /// How far the content scrolls (max x, max y).
@@ -71,7 +74,7 @@ pub struct Layout {
 }
 impl Layout {
     pub fn region(&self, g: Region) -> Option<R> {
-        match g { Region::Heads | Region::MainHead => self.heads, Region::Grid => self.grid, Region::Main => self.main, Region::Mixer | Region::MainMixer => self.mixer }
+        match g { Region::Heads | Region::MainHead => self.heads, Region::Grid => self.grid, Region::Main => self.main, Region::Mixer => self.mixer, Region::MainMixer => self.mixer_all }
     }
     /// The topmost item under a point (the last painted wins), within its region.
     pub fn hit(&self, x: f32, y: f32) -> Option<&Item> {
@@ -113,7 +116,8 @@ pub fn layout(i: &Input) -> Layout {
     out.heads = Some(R::new(0.0, 0.0, left_w, HEAD_H));
     out.grid = Some(R::new(0.0, grid_top, left_w, grid_h));
     out.main = Some(R::new(main_x, grid_top, main_w, grid_h));
-    out.mixer = Some(R::new(0.0, i.h - bottom_h, i.w, bottom_h));
+    out.mixer = Some(R::new(0.0, i.h - bottom_h, left_w, bottom_h));
+    out.mixer_all = Some(R::new(0.0, i.h - bottom_h, i.w, bottom_h));
 
     let col_x = |c: usize| PAD + c as f32 * (COL + GAP) - sx;
     let visible = |x: f32, w: f32| x + w >= 0.0 && x <= left_w;
@@ -285,6 +289,10 @@ mod tests {
         assert_eq!(main.r.x + MAIN + PAD, 1000.0);
         assert!(l.items.iter().any(|i| i.hit == Hit::StopAll));
         assert!(!l.compact);
+        // A track's strip scrolled under the Main column is cut at its edge; Main's own strip is not.
+        let main_strip = l.items.iter().find(|i| i.hit == Hit::Strip(None, false)).unwrap();
+        assert!(l.region(Region::Mixer).unwrap().x + l.region(Region::Mixer).unwrap().w <= main_strip.r.x);
+        assert!(l.hit(main_strip.r.x + 10.0, main_strip.r.y + 10.0).is_some_and(|i| i.hit == Hit::Strip(None, false)));
         // A short window: the mixer gives way, then turns compact.
         let l = layout(&Input { w: 1000.0, h: 330.0, cols: &c, scenes: 2, add_return: false, scroll: (0.0, 0.0), mixer_h: MIXER_DEFAULT });
         assert!(l.compact && l.mixer_h >= MIXER_MIN);

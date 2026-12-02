@@ -112,6 +112,8 @@ pub(super) struct Timeline {
     pub(super) chrome_move: Rc<Cell<bool>>,
     /// Inside the window's columns (the sidebar's top holds the window buttons), not alone in the window.
     pub(super) in_shell: bool,
+    /// Session View shows in the tracks' place: the timeline draws only its toolbar over it (with Launch Quantize).
+    pub(super) toolbar_only: bool,
     pub(super) data: Arc<Data>,
     pub(super) shared: Arc<Shared>,
     pub(super) focus: FocusHandle,
@@ -1370,12 +1372,13 @@ impl Render for Timeline {
         let tb_strip = on.contains(&"strip").then(|| self.tb_strip(cx));
         let show_picture = on.contains(&"picture");
         let show_launchq = on.contains(&"launchq");
+        let launcher_on = self.launcher_on || self.toolbar_only; // Launch Quantize: the clip launcher's, or Session View's
         let area = self.area.clone();
         let (deep_live, me) = (live.clone(), cx.entity().downgrade());
         let lane_menu = self.doc.as_ref().and_then(|doc| { let song = doc.read(cx).song.clone(); let mode = self.lanes.read(cx).menu_track().map_or_else(Default::default, |t| self.mix.read(cx).auto_mode(t)); { let fx = self.lanes.read(cx).menu_track().map(|t| self.fx_lanes(&song, t)).unwrap_or_default(); self.lanes.read(cx).menu_element(&self.lanes, doc, &self.mix, mode, &song, &fx) } });
         let ctx_menu = self.context_menu(cx);
 
-        div()
+        let root = div()
             .size_full()
             .flex()
             .flex_col()
@@ -1558,7 +1561,7 @@ impl Render for Timeline {
             .on_action(cx.listener(|this, _: &commands::ShorterTracks, _, cx| { this.tracks_taller(0.8, false, cx); cx.notify() }))
             .on_action(cx.listener(|this, _: &commands::TallerSelectedTracks, _, cx| { this.tracks_taller(1.25, true, cx); cx.notify() }))
             .on_action(cx.listener(|this, _: &commands::ShorterSelectedTracks, _, cx| { this.tracks_taller(0.8, true, cx); cx.notify() }))
-            .on_action(cx.listener(|this, _: &commands::Deselect, _, cx| { if this.midi_map_escape(cx) {} else if this.cancel_pick(cx) {} else if this.ask.is_some() { this.ask_close(cx) } else if this.strip.is_some() { this.strip_close(cx) } else if this.quant.is_some() { this.quant_close(cx) } else if this.process.is_some() { this.process_close(cx) } else if this.fades.is_some() { this.fades_close(cx) } else if this.pin_open.is_some() { this.close_pin(cx) } else { this.deselect(cx) } cx.notify() }))
+            .on_action(cx.listener(|this, _: &commands::Deselect, _, cx| { if this.midi_map_escape(cx) {} else if this.cancel_pick(cx) {} else if this.ask.is_some() { this.ask_close(cx) } else if this.strip.is_some() { this.strip_close(cx) } else if this.quant.is_some() { this.quant_close(cx) } else if this.process_shown() { this.process_hide(cx) } else if this.fades.is_some() { this.fades_close(cx) } else if this.pin_open.is_some() { this.close_pin(cx) } else { this.deselect(cx) } cx.notify() }))
             .on_action(cx.listener(|this, _: &commands::Delete, _, cx| {
                 // Selected automation points go first, then the selected clips.
                 if !this.tempo_delete_selected(cx) && !this.plan_clear_sel(cx) && !this.clear_take(cx)
@@ -1632,7 +1635,7 @@ impl Render for Timeline {
                             .child("Picture")
                             .on_click(cx.listener(|this, _, _, cx| this.toggle_picture(cx))),
                     ))
-                    .when_some(self.doc.clone().filter(|_| self.launcher_on && show_launchq), |d, doc| {
+                    .when_some(self.doc.clone().filter(|_| launcher_on && show_launchq), |d, doc| {
                         // Launch Quantize, as the web's toolbar select (shared, like the tempo). The launcher itself is View › Show Clip Launcher.
                         let lq = doc.read(cx).song.session.launch_q.clone();
                         let mut sel = kit::select::Select::new("launch-q", lq).width(84.0);
@@ -1646,7 +1649,9 @@ impl Render for Timeline {
                     .when(self.doc.is_some(), |d| d.child(self.people_chips(cx)))
                     .children(tb_strip)
                     )
-            )
+            );
+        if self.toolbar_only { return root.into_any_element(); }
+        root
             .when_some(self.picture.clone().filter(|_| self.picture_on && self.picture_top.is_none()), |d, pv| {
                 d.child(div().h(px(self.picture_px(vh, cx))).flex_none().border_b_1().border_color(theme::c(theme::EDGE)).child(pv))
             })
@@ -1964,6 +1969,7 @@ impl Render for Timeline {
             .children(self.naming_element())
             .children(self.head_naming_element())
             .children(self.file_drop_element())
+            .into_any_element()
     }
 }
 
