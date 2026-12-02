@@ -139,7 +139,7 @@ impl Timeline {
         if let Some(doc) = self.doc.clone() { let t = id.clone(); doc.update(cx, |d, cx| d.select_track(Some(t), cx)); }
         match l.kind {
             // The "+": the device chain's picker, adding at the end of this track's chain.
-            inserts::Kind::Plus => { if let Some(doc) = self.doc.clone() { doc.update(cx, |_, cx| cx.emit(crate::panels::DocEvent::PickPlugin(None))); } return; }
+            inserts::Kind::Plus => { self.pick_plugin(&id, None, cx); return; }
             // "N more": the track's devices show (the device chain follows the selected track).
             inserts::Kind::More => { self.status("Every plug-in of the track is in Track View below"); return; }
             _ => {}
@@ -161,6 +161,25 @@ impl Timeline {
         }
         // The name: it may be dragged to another place or track.
         self.ins_drag = Some(InsDrag { track: id, unit: key, name: l.name.clone(), x0: x, y0: y, moved: false });
+    }
+
+    /// The plug-in picker for a track's "+" (`swap` None) or an insert's Swap…, as a pop-up under that line
+    /// (Inserts.tsx AddInsert and its swap Popover).
+    pub(super) fn pick_plugin(&self, track: &str, swap: Option<String>, cx: &mut Context<Self>) {
+        let at = self.line_anchor(track, swap.as_deref().unwrap_or(inserts::PLUS), cx);
+        if let Some(doc) = self.doc.clone() { doc.update(cx, |_, cx| cx.emit(crate::panels::DocEvent::PickPlugin { swap, at })); }
+    }
+    /// Where a header's line (by its unit key) last painted, in the window: its left edge and its bottom.
+    fn line_anchor(&self, track: &str, unit: &str, cx: &App) -> Option<(f32, f32)> {
+        let main = self.doc.as_ref()?.read(cx).song.main.as_ref().is_some_and(|m| m.id == track);
+        let (key, top) = if main { (crate::mixer::MAIN_ID.to_string(), self.main_top() + self.view.top()) } else {
+            let row = self.data.project.tracks.iter().position(|t| t.id == track)?;
+            (track.to_string(), self.row_top(row))
+        };
+        let p = self.data.painted.lock().unwrap().get(&key).cloned()?;
+        let i = p.lines.iter().position(|l| l.unit == unit)?;
+        let (ox, oy, _, _) = self.area.get();
+        Some((ox + inserts::X + p.indent, oy + top + p.y0 + i as f32 * inserts::STEP + inserts::H))
     }
 
     /// The info bar's words for an insert line.
@@ -329,9 +348,10 @@ impl Timeline {
             }))));
         }
         if slot.is_some() {
-            let k = k.clone();
+            let (tid, k) = (tid.clone(), k.clone());
             v.push(MenuItem::new("Swap…", act(Box::new(move |t, cx| {
-                if let Some(doc) = t.doc.clone() { let k = k.clone(); doc.update(cx, |_, cx| cx.emit(crate::panels::DocEvent::PickPlugin(Some(k)))); }
+                if let Some(doc) = t.doc.clone() { doc.update(cx, |d, cx| d.select_track(Some(tid.clone()), cx)); }
+                t.pick_plugin(&tid, Some(k.clone()), cx);
             }))));
         }
         v.push(MenuItem::new("Show in Track View", act(Box::new(|t, cx| {
