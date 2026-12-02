@@ -72,10 +72,24 @@ impl Timeline {
 
     /// A press on a header's free part: the track is selected (Shift or Cmd adds it to the selected tracks, or takes it out)
     /// and a drag moves it. True when it was one.
-    pub(super) fn header_body_down(&mut self, y: f32, add: bool, cx: &mut Context<Self>) -> bool {
+    /// A press on a header's body: Cmd adds or removes one track, Shift selects every track from the last one picked
+    /// to this one (Pro Tools, Logic, Live and the web app), a plain press picks it and may start a reorder drag.
+    pub(super) fn header_body_down(&mut self, y: f32, add: bool, range: bool, cx: &mut Context<Self>) -> bool {
         let Some(doc) = self.doc.clone() else { return false };
         let Some(row) = self.track_row(y) else { return false };
         let id = self.data.project.tracks[row].id.clone();
+        if range {
+            let sel = doc.read(cx).selected_tracks();
+            let ids = self.ids();
+            let from = sel.last().and_then(|a| ids.iter().position(|i| i == a)).unwrap_or(row);
+            let (lo, hi) = (from.min(row), from.max(row));
+            // The clicked track first (the Track View shows it), the anchor last, so the next Shift-click spans from it.
+            let mut pick: Vec<String> = vec![id.clone()];
+            pick.extend((lo..=hi).filter(|&i| i != from && i != row).map(|i| ids[i].clone()));
+            if from != row { pick.push(ids[from].clone()); }
+            doc.update(cx, |d, cx| d.select_tracks(pick, cx));
+            return true;
+        }
         if add {
             let mut sel = doc.read(cx).selected_tracks();
             if let Some(i) = sel.iter().position(|s| *s == id) { sel.remove(i); } else { sel.push(id); }

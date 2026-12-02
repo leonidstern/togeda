@@ -463,7 +463,7 @@ impl Timeline {
                     .on_click(|_, window, cx| window.dispatch_action(Box::new(commands::Share), cx)));
             if fold < 3 || !more {
                 strip = strip
-                    .child(commands::keys_said(icon::seg_button_said("export", Icon::Export, "Export", None, theme::FG, "Export (Cmd+Shift+R): the mix, stems, an AAF or video."), "Export…")
+                    .child(commands::keys_said(icon::seg_button_said("export", Icon::Export, "Export", None, theme::FG, format!("Export{}: the mix, stems, an AAF or video.", commands::key_label("Export…").map_or(String::new(), |k| format!(" ({k})")))), "Export…")
                         .on_click(|_, window, cx| window.dispatch_action(Box::new(commands::Export), cx)))
                     .child(icon::seg_button_said("import", Icon::Import, "Import", None, theme::FG, "Import: audio files, a whole project from another DAW as a .dawproject file, or a video editor's sequence as an .aaf file.")
                         .on_click(|_, window, cx| window.dispatch_action(Box::new(commands::ImportAudio), cx)));

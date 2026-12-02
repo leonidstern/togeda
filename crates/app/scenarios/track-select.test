@@ -1,0 +1,13 @@
+# Track headers like Pro Tools, Logic and Live: a click picks one, Shift-click every track from the last one picked to
+# it (either way), Cmd-click adds or takes away one.
+open: Demo Song
+click:380,415  # Guitar's header
+expect:selected_tracks=Guitar
+shift:380,225  # Bass's header, from Guitar upwards
+expect:selected_tracks=Bass, Keys, Vocals, Guitar
+cmd:380,290  # Keys out again
+expect:selected_tracks=Bass, Vocals, Guitar
+cmd:380,160  # Drums in: the next Shift-click spans from it
+expect:selected_tracks=Bass, Vocals, Guitar, Drums
+shift:380,290  # Keys: Drums to Keys
+expect:selected_tracks=Keys, Bass, Drums

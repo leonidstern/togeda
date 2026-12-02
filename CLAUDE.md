@@ -212,6 +212,9 @@ follow, add one line here in the same PR.
   tokens in `web/src/theme.css`.
 - **Font weights Regular (400) to Medium (500) only.** Never semibold/bold
   or CSS weight 600+.
+- **Inter everywhere** (Leo 2026-12-02, "i like chromium inter best", over SF Pro Display): the native app bundles it
+  on every system and every window root sets `theme::font_family()` (a root without it falls back to the system font:
+  DejaVu on Linux, SF on a Mac); the web's `--font-sans` is Inter.
 - Icons are 1 px line drawings (`svg.icon.stroke`).
 - **Colors**: dark theme, Apple-style greys and accent (#0a84ff = selected/on;
   blue means on or selected, nothing else). Track colors are Leo's palette
@@ -225,6 +228,9 @@ follow, add one line here in the same PR.
   All colors are tokens in theme.css (palette.ts reads the same CSS vars).
   Buttons on track headers and strips are the button fill (`fill-3`, was `ctl`),
   never `fill-2`: a selected header is `fill-2` and hid the S box (Leo 2026-10-29).
+- The arrow cursor on buttons and controls, as on a Mac (Leo 2026-12-02, recs of the UI map); the pointing hand
+  only on links. A muted or Inactive track's clips fade like a muted clip; selected time is solid light blue
+  inside clips, under the waveform.
 - Drop marks are 1 px of the accent color. Fade handles are Live-size, lime
   #8cff5a. Selected time is light blue with the grid through it. Hover is a
   very subtle brightness change. Scrollbars 4 px, square.
