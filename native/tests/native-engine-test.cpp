@@ -689,6 +689,29 @@ int main() {
         go = false;
         audio.join();
     }
+    // ---- The browser's preview: heard after Main from its delay on, replaced by a new one, stopped by an empty one.
+    {
+        NativeEngine pv(NativeEngine::Locate([](const std::string&) { return fs::path(); }));
+        std::string error;
+        auto p = NativeEngine::decodePreview(file, error);
+        expect(p && int64_t(p->l.size()) == kFrames && std::fabs(p->l[1000] - pcm[2000] / 32768.0f) < 1e-4f &&
+                   std::fabs(p->r[1000] - pcm[2001] / 32768.0f) < 1e-4f,
+               "a preview decodes the file whole, left and right");
+        expect(!NativeEngine::decodePreview(dir / "none.wav", error), "a file that isn't there can't be previewed");
+        p->delay = 100;
+        pv.preview(p);
+        std::vector<float> a(256), b(256);
+        pv.render(a.data(), b.data(), 256);
+        bool quietFirst = true, heard = true;
+        for (int i = 0; i < 100; ++i) quietFirst = quietFirst && a[std::size_t(i)] == 0.0f;
+        for (int i = 100; i < 256; ++i) heard = heard && std::fabs(a[std::size_t(i)] - NativeEngine::kPreviewGain * p->l[std::size_t(i - 100)]) < 1e-6f;
+        expect(quietFirst && heard && pv.previewAt() == 156, "a preview starts after its delay, at -3 dB, with nothing else playing");
+        pv.preview(nullptr);
+        pv.render(a.data(), b.data(), 256);
+        bool silent = true;
+        for (float v : a) silent = silent && v == 0.0f;
+        expect(silent, "Stop Preview silences it at the next cycle");
+    }
     fs::remove_all(dir);
     std::printf(bad ? "%d failed\n" : "all passed\n", bad);
     return bad ? 1 : 0;

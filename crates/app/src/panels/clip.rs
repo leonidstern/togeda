@@ -3,7 +3,7 @@
 //! −6 −1 +1 +6 beside it, Fade In and Fade Out in ms with one shape; Mute is the bar's), Warp (Live's Warp button, its
 //! mode and Seg. BPM with ÷2 ×2; while warped, its speed, Transpose (not in Re-Pitch, where the pitch follows the
 //! speed), Formants (Complex), the markers with Remove All, and Auto-Warp, which timeline_warp.rs runs), Clip FX (web
-//! ui/ProcessView.tsx: the Version played, Choose Plug-in, Plug-in Window, Handles and Render, run by the timeline's
+//! ui/ProcessView.tsx: the Version played, Choose Plug-in, Plug-in Window, Preview, Handles and Render, run by the timeline's
 //! Render with Plug-in, app/timeline_process.rs), then the clip's waveform over the rest.
 //! Typed values go in on Return; Esc puts the clip's value back. Each change is one named Undo step.
 use super::state::Doc;
@@ -34,15 +34,17 @@ pub struct FxView {
     pub ready: bool,
     pub busy: bool,
     pub error: Option<String>,
-    /// The picked plug-in is loaded in the app, so its window can open.
+    /// The picked plug-in plays on the preview's copy, so its window can open and Preview can play it.
     pub window: bool,
+    /// Preview loops the clip through it now.
+    pub previewing: bool,
     /// Copies of the clip playing the same audio, and whether Render takes all of them.
     pub copies: usize,
     pub all: bool,
 }
 /// The Clip FX column's buttons.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub enum FxAct { Choose, Window, Render, Cancel, All(bool) }
+pub enum FxAct { Choose, Window, Preview, Render, Cancel, All(bool) }
 /// The timeline's side of the Clip FX column (the shell wires it).
 #[derive(Clone)]
 pub struct FxLink { pub view: FxRead, pub act: FxDo }
@@ -475,12 +477,12 @@ impl ClipPanel {
         });
         let handles = format!("Handles {} s", editor_core::process::HANDLE / editor_core::process::RATE);
         let (line, tone) = match (&v.error, &self.note) {
-            (Some(e), _) => (e.clone(), theme::DANGER),
-            (None, Some(n)) => (n.clone(), theme::WARNING),
-            _ if v.busy => ("Rendering… The info bar shows how far.".to_string(), theme::FG_2),
-            _ if !v.app => ("Connect the Togeda app in Track View.".to_string(), theme::FG_2),
-            _ if v.picked.is_none() => ("Pick a plug-in to render onto this clip.".to_string(), theme::FG_2),
-            _ => ("Preview isn't built yet: Render, listen, and Cmd+Z puts the clip back.".to_string(), theme::FG_2),
+            (Some(e), _) => (Some(e.clone()), theme::DANGER),
+            (None, Some(n)) => (Some(n.clone()), theme::WARNING),
+            _ if v.busy => (Some("Rendering… The info bar shows how far.".to_string()), theme::FG_2),
+            _ if !v.app => (Some("Connect the Togeda app in Track View.".to_string()), theme::FG_2),
+            _ if v.picked.is_none() => (Some("Pick a plug-in to render onto this clip.".to_string()), theme::FG_2),
+            _ => (None, theme::FG_2),
         };
         let which = (v.copies > 1 && !v.busy).then(|| {
             let m = me.clone();
@@ -501,7 +503,7 @@ impl ClipPanel {
             .child(popup("clip-fx-pick", v.picked.clone().unwrap_or_else(|| "Choose Plug-in".into()), v.picked.is_none(), !v.app || v.busy, act(FxAct::Choose)))
             .child(row()
                 .child(Push::new("clip-fx-window", "Plug-in Window").small().disabled(!v.window || v.busy).on_click(act(FxAct::Window)))
-                .child(Push::new("clip-fx-preview", "Preview").small().disabled(true))
+                .child(Push::new("clip-fx-preview", "Preview").small().tone(if v.previewing { Tone::Lit } else { Tone::Plain }).disabled(!v.window || v.busy).on_click(act(FxAct::Preview)))
                 .flex_wrap()
                 .child(div().ml_auto().whitespace_nowrap().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).child(handles)))
             .child(row()
@@ -509,7 +511,7 @@ impl ClipPanel {
                 .when(!v.busy, |d| d.child(Push::new("clip-fx-render", "Render").small().tone(if v.ready { Tone::Main } else { Tone::Plain }).disabled(!v.ready).on_click(act(FxAct::Render))))
                 .child(div().flex_1())
                 .children(which))
-            .child(help(line, tone))
+            .children(line.map(|l| help(l, tone)))
     }
 }
 

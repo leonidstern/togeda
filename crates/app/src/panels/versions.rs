@@ -7,6 +7,9 @@
 //! engine plays `Doc::heard()`, so the open project, its file and its undo history are never touched. `banner` is the
 //! strip over the timeline with Restore and Back; the shell blocks the mouse on the timeline underneath while it shows.
 //! The logic (reading a version, restoring it as one undo step) is `editor_core::versions`.
+//! A named version saved in an online project gets its mix for listening (B4, crates/app/src/online.rs): the line
+//! over the list says how far it is, and a version with a mix has Listen, which plays the mix to this person in the
+//! place of Preview (the banner then has Back only).
 use super::state::Doc;
 use crate::kit::{theme, FieldEvent, ListRow, Menu, MenuItem, Push, TextField, Tone};
 use editor_core::versions as logic;
@@ -85,6 +88,9 @@ impl VersionsPanel {
         let Some(ask) = self.ask.clone() else { return };
         let r = self.doc.update(cx, |d, cx| {
             let r = match &ask { Ask::Save => logic::save_named(&mut d.edit, &name), Ask::Rename(id) => logic::rename(&mut d.edit, id, &name), _ => return None };
+            // A named version of an online project gets its mix for listening (online.rs).
+            if ask == Ask::Save && r.is_ok()
+                && let Some(v) = d.versions().filter(|v| v.kind == "named").max_by(|a, b| a.at.total_cmp(&b.at)) { let id = v.id.clone(); d.online.saved(id); }
             Some(Self::said(d, r, cx))
         });
         if r == Some(true) { self.ask = None; }
@@ -183,6 +189,7 @@ fn restore(d: &mut Doc, id: &str, cx: &mut Context<Doc>) {
 pub fn banner(doc: &Entity<Doc>, cx: &App) -> Option<gpui::AnyElement> {
     let p = doc.read(cx).preview.as_ref()?;
     let (id, name) = (p.id.clone(), p.name.clone());
+    let listen = id.starts_with(crate::online::LISTEN);
     let (d1, d2, d3, id3) = (doc.clone(), doc.clone(), doc.clone(), id.clone());
     Some(
         div()
@@ -198,15 +205,15 @@ pub fn banner(doc: &Entity<Doc>, cx: &App) -> Option<gpui::AnyElement> {
             .border_color(theme::c(theme::EDGE))
             .text_size(px(theme::T_BASE))
             .text_color(theme::c(theme::FG))
-            .child(div().flex_1().min_w_0().child(format!("Previewing {name}. Read-only: nothing here changes the project.")))
-            .child(Push::new("preview-bring", "Bring Back Tracks…").small().on_click(move |_, _, cx| {
+            .child(div().flex_1().min_w_0().child(if listen { format!("Listening to {name}. Read-only: nothing here changes the project.") } else { format!("Previewing {name}. Read-only: nothing here changes the project.") }))
+            .when(!listen, |d| d.child(Push::new("preview-bring", "Bring Back Tracks…").small().on_click(move |_, _, cx| {
                 let id = id3.clone();
                 d3.update(cx, |_, cx| cx.emit(super::DocEvent::BringBack(id)));
             }))
             .child(Push::new("preview-restore", "Restore").small().tone(Tone::Main).on_click(move |_, _, cx| {
                 let id = id.clone();
                 d1.update(cx, |d, cx| restore(d, &id, cx));
-            }))
+            })))
             .child(Push::new("preview-back", "Back").small().on_click(move |_, _, cx| {
                 d2.update(cx, |d, cx| { d.preview = None; d.last_step = Some("Back to the project".into()); d.changed(cx); });
             }))
@@ -224,17 +231,34 @@ impl Render for VersionsPanel {
             let d = self.doc.read(cx);
             (d.versions().rev().cloned().collect(), d.preview.as_ref().map(|p| p.id.clone()))
         };
+        // Versions with a mix for listening, the one loading for Listen, and the mix being made (online.rs).
+        let (mixes, listening, making) = {
+            let o = &self.doc.read(cx).online;
+            (o.mixes.clone(), o.listen.clone(), o.making.as_ref().map(|m| m.lock().unwrap().clone()))
+        };
         let now = super::now_ms();
         let ask = self.ask.clone().map(|a| self.asking(&a, cx));
         let rows = list.into_iter().enumerate().map(|(i, v)| {
             let name = match v.name.clone().filter(|n| !n.is_empty()) { Some(n) => n, None if v.kind == "restore" => "Restored".into(), None => "Auto version".into() };
             let (pid, mid) = (v.id.clone(), v.id.clone());
+            // A version with a mix on the server: Listen plays it to this person (online.rs).
+            let listen = mixes.contains_key(&v.id).then(|| {
+                let (lid, doc) = (v.id.clone(), self.doc.clone());
+                let on = previewing.as_deref() == Some(format!("{}{}", crate::online::LISTEN, v.id).as_str());
+                let waiting = listening.as_deref() == Some(v.id.as_str());
+                Push::new(SharedString::from(format!("ver-listen-{}", v.id)), if waiting { "Loading…" } else { "Listen" }).small().disabled(waiting || on)
+                    .on_click(move |_, _, cx| {
+                        cx.stop_propagation(); // not the row's Preview
+                        let id = lid.clone();
+                        doc.update(cx, |d, cx| { d.online.listen = Some(id); cx.notify(); });
+                    })
+            });
             ListRow::new(i, name)
                 .right(super::ago(v.at, now))
                 .dim(v.kind == "auto" && v.name.is_none())
                 .selected(previewing.as_deref() == Some(v.id.as_str()))
                 .on_click(cx.listener(move |p, _, _, cx| p.preview(&pid, cx)))
-                .trailing(
+                .trailing(div().flex().flex_none().items_center().gap(theme::sp(1.)).children(listen).child(
                     div().id(SharedString::from(format!("ver-more-{}", v.id))).role(gpui::Role::Button).aria_label("More for this version")
                         .flex().flex_none().items_center().justify_center().h(px(theme::H_CTL_SM)).min_w(px(theme::H_CTL_SM)).rounded(px(theme::R1))
                         .text_color(theme::c(theme::FG_2)).hover(|s| s.bg(theme::ca(theme::WHITE, 0.06))).child("···")
@@ -243,7 +267,7 @@ impl Render for VersionsPanel {
                             p.menu = Some((mid.clone(), (f32::from(ev.position.x), f32::from(ev.position.y))));
                             cx.notify();
                         })),
-                )
+                ))
         }).collect::<Vec<_>>();
         let menu = self.menu.clone().map(|(id, at)| {
             let items = self.menu_items(&id, cx);
@@ -263,6 +287,7 @@ impl Render for VersionsPanel {
                     .child(Push::new("ver-save", "Save Version…").small().on_click(cx.listener(|p, _, _, cx| p.begin_save(cx)))),
             )
             .children(ask)
+            .children(making.map(|m| div().flex_none().px(theme::sp(2.)).pt(theme::sp(2.)).text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).child(m)))
             .child(if empty {
                 div().flex_1().px(theme::sp(4.)).py(theme::sp(3.)).text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_3))
                     .child("No versions yet. Togeda saves one by itself as you work; Save Version… names one.").into_any_element()

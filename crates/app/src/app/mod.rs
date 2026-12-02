@@ -91,8 +91,8 @@ pub struct Data {
     pub end_beats: f64,
     /// Name bars taller than one line (a MIDI clip's wrapped name), by clip id, as last painted; the hit test reads them.
     pub heads: Mutex<HashMap<String, f32>>,
-    /// Where each track header's chips start (after its name and takes chip), from the header's left, as last painted.
-    pub chips_x: Mutex<HashMap<String, f32>>,
+    /// Each header as last painted (its name, chips and lines), by track id and Main's `MAIN_ID`: the hit tests read it.
+    pub painted: Mutex<HashMap<String, crate::header::Painted>>,
     /// The rows from top to bottom: each track, then its take lanes when they show (editor_core::rows).
     pub rows: Arc<crate::rows::Rows>,
     /// Automation lanes in their own rows under each track, as laid out in `rows`.
@@ -121,8 +121,17 @@ pub struct Overlay {
     pub launcher: Option<LauncherOv>,
     /// The automation lanes in view (lanes/).
     pub lanes: lanes::Frame,
-    /// Each track's insert lines in its header (timeline_header.rs).
+    /// Each track's inserts in its header with what the app reports of them, and the lines after them (Output, mix
+    /// group, Input, Protected by); the painter fits them to the header (timeline_inserts.rs).
     pub inserts: HashMap<String, Vec<crate::inserts::Line>>,
+    pub tails: HashMap<String, Vec<crate::inserts::Line>>,
+    /// Each track's output level (left, right) on the fader's scale, for the meter at its header's right.
+    pub meters: HashMap<String, (f32, f32)>,
+    /// Each track's automation mode as its header's picker says it ("Read", "Touch", "Latch"), Main's under `MAIN_ID`.
+    pub modes: HashMap<String, String>,
+    /// Automation shows (the corner's Automation button is lit); the project has a picture (no "+ Video").
+    pub auto_show: bool,
+    pub video: bool,
     /// Where a dragged insert or card would drop: the header's key in `inserts` (Main's `MAIN_ID`) and the place.
     pub ins_drop: Option<(String, usize)>,
     /// Main's output level (left, right) on the fader's scale, for the meter in its header.
@@ -165,6 +174,10 @@ pub struct Overlay {
     pub pins: Vec<PinOv>,
     /// Others' playheads while they play: beat and color (thin lines in their color).
     pub people: Vec<(f64, u32)>,
+    /// Agents' cursors (where an agent's last run changed things): beat, track row (None: off the tracks shown) and name.
+    pub agents: Vec<(f64, Option<usize>, String)>,
+    /// Render with Plug-in's Preview: the clip's track row and where it plays (beats), a line over the clip.
+    pub proc_at: Option<(usize, f64)>,
     /// The Plan row under the tempo track while it shows.
     pub plan: Option<PlanOv>,
 }
@@ -176,9 +189,9 @@ pub struct PinOv { pub thread: String, pub row: Option<usize>, pub beat: f64, pu
 /// A dot's radius, px.
 pub const PIN_R: f32 = 5.0;
 
-/// A volume or pan knob held on a track header: the track, which knob, its value (0..1) and the pointer's y at the start.
+/// A volume or pan box held on a track header: the track, which box, its value (dB or pan) and the pointer's y at the start.
 #[derive(Clone)]
-struct KnobDrag { id: String, pan: bool, v0: f32, y0: f32, moved: bool }
+struct KnobDrag { id: String, pan: bool, v0: f64, y0: f32, moved: bool }
 
 /// A press in the clip launcher: a scene head or a cell; a drag past the launcher puts its clips on the timeline.
 #[derive(Clone)]

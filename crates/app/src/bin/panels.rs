@@ -163,6 +163,7 @@ fn demo_library(root: &std::path::Path) -> Library {
         scanning: false,
         places: vec![Place { id: "p1".into(), name: "Samples".into() }, Place { id: "p2".into(), name: "Field recordings".into() }],
         app: true,
+        ..Default::default()
     }
 }
 

@@ -5,7 +5,7 @@
 //! A press on a point picks it up (Shift adds to the pick; Option-click or a double-click deletes it); on the line, a click
 //! adds a point and a drag moves that stretch of the line up or down; in free lane space a click adds a point at that
 //! height and a drag places it where it is let go. The name bar and edges of a clip under the line stay the clip's.
-use super::geo::{hit, in_rect, own_buttons, picker_rect, Geo, LaneHit, OwnBtn, MAIN};
+use super::geo::{hit, in_rect, mode_rect, own_buttons, picker_rect, Geo, LaneHit, OwnBtn, MAIN};
 use super::ops::{self, commit, commit_read};
 use super::record::AutoMode;
 use crate::mixer::Mix;
@@ -44,6 +44,9 @@ pub struct Env<'a> {
     /// Main's row: its top under the arrangement's top and its height (None before the first paint). Main sits outside
     /// `geo.rows`' tracks; its own automation rows follow it (`Rows::auto_h` each).
     pub main: Option<(f32, f32)>,
+    /// How far each track's pickers sit below their usual line (a name on two lines, chips wrapped under it), by track
+    /// id, as last painted.
+    pub name_dy: std::collections::HashMap<String, (f32, f32)>,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -102,7 +105,7 @@ pub struct Lanes {
     names: HashMap<(String, String), String>,
 }
 impl Default for Lanes {
-    fn default() -> Lanes { Lanes { show: true, picks: HashMap::new(), own: HashMap::new(), sel: Sel::default(), drag: None, hover: None, menu: None, names: HashMap::new() } }
+    fn default() -> Lanes { Lanes { show: false, picks: HashMap::new(), own: HashMap::new(), sel: Sel::default(), drag: None, hover: None, menu: None, names: HashMap::new() } }
 }
 
 impl Lanes {
@@ -128,6 +131,7 @@ impl Lanes {
     }
     /// Shows `target` in its own row under the track, or takes the row away (the points stay). The lane over the clips can't.
     pub fn set_own(&mut self, node: &str, target: &str, on: bool) {
+        if on { self.show = true; } // web autoEdit.ts: showing a lane shows automation
         let v = self.own.entry(node.to_string()).or_default();
         v.retain(|t| t != target);
         if on { v.push(target.to_string()); }
@@ -398,8 +402,9 @@ impl Lanes {
                 let (ay, auto_h, n) = (y - env.ruler_h, env.geo.rows.auto_h(), self.own_of(node).len());
                 if ay >= top && ay < top + h + n as f32 * auto_h {
                     if ay < top + h {
-                        let r = picker_rect(0.0, top + env.ruler_h);
-                        if !in_rect(r, x, y) { return false; }
+                        let at = top + env.ruler_h + crate::inserts::MAIN_EXTRA;
+                        let r = picker_rect(0.0, at);
+                        if !in_rect(r, x, y) && !in_rect(mode_rect(0.0, at), x, y) { return false; }
                         self.menu = Some(MenuAt { track: node.to_string(), at: (env.origin.0 + r.0, env.origin.1 + r.1 + r.3 + 2.0), w: r.2 });
                         cx.notify();
                         return true;
@@ -421,8 +426,10 @@ impl Lanes {
         let Some(slot) = env.geo.rows.at(y - env.ruler_h + env.geo.y_px) else { return false };
         match slot {
             Slot::Track(ti) if ti < env.tl.tracks.len() => {
-                let r = picker_rect(0.0, env.geo.row_top(ti) + env.ruler_h);
-                if !in_rect(r, x, y) { return false; }
+                let (dx, dy) = env.name_dy.get(&env.tl.tracks[ti].id).copied().unwrap_or((0.0, 0.0));
+                let at = env.geo.row_top(ti) + env.ruler_h + dy;
+                let r = picker_rect(dx, at);
+                if !in_rect(r, x, y) && !in_rect(mode_rect(dx, at), x, y) { return false; }
                 self.menu = Some(MenuAt { track: env.tl.tracks[ti].id.clone(), at: (env.origin.0 + r.0, env.origin.1 + r.1 + r.3 + 2.0), w: r.2 });
                 cx.notify();
                 true
@@ -671,7 +678,7 @@ mod tests {
     }
     fn env<'a>(tl: &'a Project, song: &'a Song) -> Env<'a> {
         let rows = Arc::new(Rows::new(80.0, 40.0, tl.tracks.iter().map(|_| 0)));
-        Env { tl, song, geo: Geo::new(0.0, 0.0, 10.0, rows), header_w: 100.0, ruler_h: 20.0, origin: (0.0, 0.0), main: None }
+        Env { tl, song, geo: Geo::new(0.0, 0.0, 10.0, rows), header_w: 100.0, ruler_h: 20.0, origin: (0.0, 0.0), main: None, name_dy: Default::default() }
     }
     fn apply(d: &mut EditDoc, e: Option<LaneEdit>) { if let Some(e) = e { assert!(ops::apply(d, &e)); } }
 
@@ -684,7 +691,7 @@ mod tests {
             apply(&mut d, Some(plan::add_point(&node, "vol", ops::points(&song, &node, "vol"), t, v)));
         }
         let song = (*d.song()).clone();
-        let mut l = Lanes::default();
+        let mut l = Lanes { show: true, ..Lanes::default() };
         let e = env(&tl, &song);
         // press well away from the line, the points and the clips (the bottom of the row, beat 99), drag right across the first two
         let (y, x0, x1) = (20.0 + 70.0, 100.0 + 990.0, 100.0 + 1030.0);
@@ -717,14 +724,14 @@ mod tests {
     #[test]
     fn delete_belongs_to_a_lane_time_selection_even_when_it_holds_no_points() {
         let (_, tl, song, node) = setup();
-        let mut l = Lanes::default();
+        let mut l = Lanes { show: true, ..Lanes::default() };
         let e = env(&tl, &song);
         range(&mut l, &e, 99.0, 103.0);
         assert!(l.has_range(&node, "vol"));
         let (used, edit) = l.key_core("delete", Mods::default(), &song);
         assert!(used && edit.is_none(), "the key is taken (the timeline's clips don't lose theirs) and nothing is written");
         // and without any selection the key is not the lanes'
-        let mut l = Lanes::default();
+        let mut l = Lanes { show: true, ..Lanes::default() };
         assert!(!l.key_core("delete", Mods::default(), &song).0);
     }
 
@@ -736,7 +743,7 @@ mod tests {
             apply(&mut d, Some(plan::add_point(&node, "vol", ops::points(&song, &node, "vol"), t, v)));
         }
         let song = (*d.song()).clone();
-        let mut l = Lanes::default();
+        let mut l = Lanes { show: true, ..Lanes::default() };
         let e = env(&tl, &song);
         range(&mut l, &e, 99.0, 103.0); // beats 990..1030 hold the first two points
         assert!(l.sel.range.is_some());
@@ -754,7 +761,7 @@ mod tests {
     #[test]
     fn a_click_in_empty_space_still_adds_a_point() {
         let (_, tl, song, node) = setup();
-        let mut l = Lanes::default();
+        let mut l = Lanes { show: true, ..Lanes::default() };
         let e = env(&tl, &song);
         let (took, _) = l.press(&e, 1150.0, 90.0, Mods::default(), 1);
         assert!(took);
@@ -766,7 +773,7 @@ mod tests {
     #[test]
     fn option_drag_draws_a_freehand_line() {
         let (mut d, tl, song, node) = setup();
-        let mut l = Lanes::default();
+        let mut l = Lanes { show: true, ..Lanes::default() };
         let e = env(&tl, &song);
         let alt = Mods { alt: true, ..Default::default() };
         assert!(l.press(&e, 1110.0, 50.0, alt, 1).0);
@@ -779,7 +786,7 @@ mod tests {
         assert!(ops::points(&d.song(), &node, "vol").len() >= 4);
         // an Option-click adds one point
         let (_, tl, song, _) = setup();
-        let mut l = Lanes::default();
+        let mut l = Lanes { show: true, ..Lanes::default() };
         let e = env(&tl, &song);
         l.press(&e, 1150.0, 50.0, alt, 1);
         let edit = l.finish(&e).1.unwrap();

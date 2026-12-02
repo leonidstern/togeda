@@ -5,7 +5,7 @@ use gpui::{
     App, Bounds, ContentMask, Corners, Edges, Font, Hsla, Pixels, TextAlign, TextRun, Window, fill,
     point, px, quad, size, transparent_black, BorderStyle,
 };
-use crate::kit::theme::{self, T_BASE, T_SM, T_XS};
+use crate::kit::theme::{self, T_SM, T_XS};
 use crate::{lanes, samples};
 use crate::edit::{name_head, NAME_H, NAME_LINE};
 use std::sync::Mutex;
@@ -22,6 +22,8 @@ pub fn hex(h: impl theme::Tok) -> Hsla {
 
 #[path = "draw_plan.rs"]
 mod draw_plan;
+#[path = "draw_header.rs"]
+mod draw_header;
 
 /// Mix two 0xRRGGBB colors, t = 0 is a, t = 1 is b.
 fn mix(a: u32, b: u32, t: f32) -> Hsla {
@@ -209,7 +211,15 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
                     if e1 - e0 < 0.5 { continue; }
                     let (x0, x1) = (e0.max(ax as f64 - 8.0) as f32, e1.min((ax + aw) as f64 + 8.0) as f32);
                     let (cy, ch) = (ly + 1.0, rows.lane_h() - 2.0);
-                    paint_clip(data, &peaks, t.color, t.midi, c, x0, cy, x1 - x0, ch, ax, aw, v.ppb, left, true, window, cx);
+                    // The parts the track plays, with one "Used" tag per stretch however many pieces it is made of.
+                    let mut used: Vec<(f64, f64)> = vec![];
+                    for u in t.comp.iter().filter(|u| u.lane == lane.id && u.clip == c.id) {
+                        match used.last_mut() { Some(l) if (u.start_beats - l.1).abs() < 1e-6 => l.1 = u.start_beats + u.len_beats, _ => used.push((u.start_beats, u.start_beats + u.len_beats)) }
+                    }
+                    // A take the track plays from shows its "Used" tags instead of its name (canvas.ts).
+                    let unnamed;
+                    let shown = if used.is_empty() { c } else { unnamed = project::Clip { name: String::new(), ..c.clone() }; &unnamed };
+                    paint_clip(data, &peaks, t.color, t.midi, shown, x0, cy, x1 - x0, ch, ax, aw, v.ppb, left, true, window, cx);
                     let color = c.color.unwrap_or(t.color);
                     // The take's fades and their corner handles (a take edits like a clip: a corner drag fades it).
                     {
@@ -220,15 +230,17 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
                         let (cx0, cx1) = (ex(c.start_beats) as f32, ex(c.start_beats + c.len_beats) as f32);
                         paint_fades(window, (cx0, cx1), (x0, x1), ly + 1.0 + head, ly + rows.lane_h() - 3.0, len.map(|b| (b * v.ppb) as f32), &shapes, true, false, color, head); // a take's fades bend by their corners only: a diamond there couldn't be grabbed
                     }
-                    // The parts the track plays, with one "Used" tag per stretch however many pieces it is made of.
-                    let mut used: Vec<(f64, f64)> = vec![];
-                    for u in t.comp.iter().filter(|u| u.lane == lane.id && u.clip == c.id) {
-                        match used.last_mut() { Some(l) if (u.start_beats - l.1).abs() < 1e-6 => l.1 = u.start_beats + u.len_beats, _ => used.push((u.start_beats, u.start_beats + u.len_beats)) }
-                    }
                     for (a, b) in used {
                         let (u0, u1) = (x_of(a).max(x0), x_of(b).min(x1));
                         if u1 > u0 { window.paint_quad(fill(rect(u0, cy, u1 - u0, ch), Hsla { a: 0.3, ..hex(color) })); }
-                        if u1 - u0 >= 36.0 && x_of(a) >= x0 - 1.0 { text(window, cx, "Used", u0 + 4.0, cy + 3.0, T_XS, hex(theme::WHITE)); }
+                        // A dark chip with a green dot (canvas.ts highlights): "● Used".
+                        let hx = x_of(a).max(x0) + 4.0;
+                        let tw = text_width(window, "Used", theme::T_MICRO) + 20.0;
+                        if u1 - u0 >= tw + 8.0 {
+                            window.paint_quad(quad(rect(hx, cy + 2.0, tw, 15.0), Corners::all(px(theme::R2)), Hsla { a: 0.85, ..hex(theme::PAGE) }, Edges::default(), transparent_black(), BorderStyle::default()));
+                            window.paint_quad(quad(rect(hx + 5.0, cy + 6.5, 6.0, 6.0), Corners::all(theme::round(6.0)), hex(theme::LEVEL), Edges::default(), transparent_black(), BorderStyle::default()));
+                            text(window, cx, "Used", hx + 15.0, cy + 2.0 + (15.0 - theme::T_MICRO - 4.0) / 2.0, theme::T_MICRO, hex(theme::FG));
+                        }
                     }
                 }
             }
@@ -432,58 +444,19 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
         for i in first..last {
             let t = &tracks[i];
             let y = top(i);
-            window.paint_quad(fill(rect(ox, y, HEADER_W, th(i)), hex(theme::FILL_2_SOLID)));
-            window.paint_quad(fill(rect(ox, y, 3.0, th(i)), hex(t.color)));
+            let head = ov.heads.get(&t.id).cloned().unwrap_or_default();
+            let (vol, pan) = ov.mix.get(&t.id).copied().unwrap_or((0.0, 0.0));
+            let none: Vec<crate::inserts::Line> = vec![];
+            let auto = ov.lanes.row(i).map(|r| (r, ov.modes.get(&t.id).map_or("Read", String::as_str)));
+            let hin = draw_header::HeadIn {
+                head: &head, vol, pan, meter: ov.meters.get(&t.id).copied().unwrap_or((0.0, 0.0)),
+                inserts: ov.inserts.get(&t.id).unwrap_or(&none), tail: ov.tails.get(&t.id).unwrap_or(&none),
+                auto, drop: ov.ins_drop.as_ref().filter(|(k, _)| k == &t.id).map(|(_, p)| *p), takes_open: rows.lanes_of(i) > 0,
+            };
+            let painted = draw_header::paint_track(window, cx, t, &hin, ox, y, th(i));
             window.paint_quad(fill(rect(ox, y + th(i) - 1.0, HEADER_W, 1.0), hex(theme::EDGE)));
             window.paint_quad(fill(rect(ox + HEADER_W - 1.0, y, 1.0, th(i)), hex(theme::EDGE)));
-            // A track with takes: the fold arrow before its name (Show Takes), how many after it (Headers.tsx).
-            let name_x = if t.lanes.is_empty() { ox + 12.0 } else { ox + 22.0 };
-            let head = ov.heads.get(&t.id);
-            text(window, cx, &t.name, name_x, y + 8.0, T_BASE, hex(if head.is_some_and(|h| h.off) { theme::FG_3 } else { theme::FG }));
-            let mut chips_x = name_x + text_width(window, &t.name, T_BASE) + 6.0; // the chips after the name
-            if !t.lanes.is_empty() {
-                chevron(window, ox + 12.0, y + 16.0, rows.lanes_of(i) > 0, hex(theme::FG_2));
-                let n = t.lanes.len();
-                let chip = format!("{n} take{}", if n == 1 { "" } else { "s" });
-                let cw = text_width(window, &chip, T_XS) + 8.0;
-                window.paint_quad(quad(rect(chips_x, y + 9.0, cw, 15.0), Corners::all(px(theme::R1)), hex(theme::FILL_3_SOLID), Edges::default(), transparent_black(), BorderStyle::default()));
-                text(window, cx, &chip, chips_x + 4.0, y + 10.0, T_XS, hex(theme::FG));
-                chips_x += cw + 4.0;
-            }
-            data.chips_x.lock().unwrap().insert(t.id.clone(), chips_x - ox);
-            if t.midi {
-                // Left of Record Enable (MIDI tracks arm too), so the two never overlap.
-                let mw = text_width(window, "MIDI", T_XS);
-                text(window, cx, "MIDI", ox + crate::header::ARM.0 - 6.0 - mw, y + 10.0, T_XS, hex(theme::FG_2));
-            }
-            // Volume and pan: the mixer's knobs (Leo 2026-11-30: knobs, not sliders), with their values beside them.
-            if let Some(&(db, pan)) = ov.mix.get(&t.id) {
-                let (kv, kp) = header_knobs(ox, y);
-                let b = |r: (f32, f32, f32, f32)| Bounds { origin: point(px(r.0), px(r.1)), size: size(px(r.2), px(r.3)) };
-                crate::kit::knob::paint(window, b(kv), crate::mixer::values::db_to_pos(db) as f32, 0.0, false);
-                text(window, cx, &crate::mixer::values::fmt_vol(db), kv.0 + kv.2 + 4.0, kv.1 + 4.0, T_XS, hex(theme::FG_2));
-                crate::kit::knob::paint(window, b(kp), ((pan + 1.0) / 2.0) as f32, 0.5, false);
-                text(window, cx, &crate::mixer::values::fmt_pan(pan), kp.0 + kp.2 + 4.0, kp.1 + 4.0, T_XS, hex(theme::FG_2));
-            }
-            if let Some(r) = ov.lanes.row(i) { lanes::paint::picker(window, cx, r, ox, y); } // which automation lane the track shows
-            if let Some(h) = head { paint_head(window, cx, h, ox, y, th(i), chips_x - ox); }
-            let drop = ov.ins_drop.as_ref().filter(|(k, _)| k == &t.id).map(|(_, p)| *p);
-            match ov.inserts.get(&t.id) {
-                Some(l) => super::timeline::timeline_inserts::paint_inserts(window, cx, l, false, ox, y, drop),
-                None => if let Some(p) = drop { super::timeline::timeline_inserts::paint_drop(window, ox, y, p) },
-            }
-            // Live's activator (the track's number, yellow while it plays) and S (blue while soloed for me).
-            {
-                let (label, on, solo) = head.map_or((String::new(), true, false), |h| (h.label.clone(), !h.mute, h.solo));
-                let (m, s) = (crate::header::MUTE, crate::header::SOLO);
-                let (mbg, mfg) = if on { (theme::WARNING, theme::PAGE) } else { (theme::FILL_3_SOLID, theme::FG_3) };
-                let (sbg, sfg) = if solo { (theme::ACCENT, theme::WHITE) } else { (theme::FILL_3_SOLID, theme::FG) };
-                for (r, bg, fg, txt) in [(m, mbg, mfg, label.as_str()), (s, sbg, sfg, "S")] {
-                    window.paint_quad(quad(rect(ox + r.0, y + r.1, r.2, r.3), Corners::all(px(theme::R2)), hex(bg), Edges::default(), transparent_black(), BorderStyle::default()));
-                    let w = text_width(window, txt, T_XS);
-                    text(window, cx, txt, ox + r.0 + (r.2 - w) / 2.0, y + r.1 + 2.0, T_XS, hex(fg));
-                }
-            }
+            data.painted.lock().unwrap().insert(t.id.clone(), painted);
             for (k, lane) in t.lanes.iter().enumerate().take(rows.lanes_of(i)) {
                 // A take lane's header: who recorded it in their color's dot, its name and theirs.
                 let ly = ay + rows.lane_top(i, k) - v.y_px;
@@ -520,37 +493,20 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
     // Main's header (Headers.tsx MasterRow): a white strip, its name, the volume knob.
     window.with_content_mask(Some(ContentMask { bounds: rect(ox, main_y - 1.0, HEADER_W, main_block + 1.0) }), |window| {
         let y = main_y;
-        window.paint_quad(fill(rect(ox, y, HEADER_W, main_h), hex(theme::FILL_1_SOLID)));
-        window.paint_quad(fill(rect(ox, y, 3.0, main_h), hex(theme::FG)));
+        let none: Vec<crate::inserts::Line> = vec![];
+        let head = crate::header::Head::default();
+        let auto = ov.lanes.row(lanes::geo::MAIN).map(|r| (r, ov.modes.get(crate::mixer::MAIN_ID).map_or("Read", String::as_str)));
+        let hin = draw_header::HeadIn {
+            head: &head, vol: ov.mix.get(crate::mixer::MAIN_ID).map_or(0.0, |m| m.0), pan: 0.0, meter: ov.main_meter,
+            inserts: ov.inserts.get(crate::mixer::MAIN_ID).unwrap_or(&none), tail: &none, auto,
+            drop: ov.ins_drop.as_ref().filter(|(k, _)| k == crate::mixer::MAIN_ID).map(|(_, p)| *p), takes_open: false,
+        };
+        let painted = draw_header::paint_main(window, cx, &hin, ov.checks, ov.loud, ox, y, main_h);
+        data.painted.lock().unwrap().insert(crate::mixer::MAIN_ID.to_string(), painted);
         window.paint_quad(fill(rect(ox, y + main_h - 1.0, HEADER_W, 1.0), hex(theme::EDGE)));
         window.paint_quad(fill(rect(ox + HEADER_W - 1.0, y, 1.0, main_h), hex(theme::EDGE)));
         if ah_tr < ah { window.paint_quad(fill(rect(ox, y - 1.0, HEADER_W, 1.0), hex(theme::EDGE))); }
-        text(window, cx, "Main", ox + 12.0, y + 8.0, T_BASE, hex(theme::FG));
-        if let Some(&(db, _)) = ov.mix.get(crate::mixer::MAIN_ID) {
-            let (kv, _) = header_knobs(ox, y);
-            let b = Bounds { origin: point(px(kv.0), px(kv.1)), size: size(px(kv.2), px(kv.3)) };
-            crate::kit::knob::paint(window, b, crate::mixer::values::db_to_pos(db) as f32, 0.0, false);
-            text(window, cx, &crate::mixer::values::fmt_vol(db), kv.0 + kv.2 + 4.0, kv.1 + 4.0, T_XS, hex(theme::FG_2));
-        }
-        // Its inserts, one per line as a track's, and its output level (the engine's, as the Session View's strip shows it).
-        let drop = ov.ins_drop.as_ref().filter(|(k, _)| k == crate::mixer::MAIN_ID).map(|(_, p)| *p);
-        match ov.inserts.get(crate::mixer::MAIN_ID) {
-            Some(l) => super::timeline::timeline_inserts::paint_inserts(window, cx, l, false, ox, y, drop),
-            None => if let Some(p) = drop { super::timeline::timeline_inserts::paint_drop(window, ox, y, p) },
-        }
-        crate::kit::meter::paint(window, rect(ox + HEADER_W - 22.0, y + 8.0, 10.0, 48.0), ov.main_meter);
-        // Mono and Bypass (MainChecks.tsx): blue while on, heard only by me.
-        for (r, on, txt) in [(crate::header::MONO, ov.checks.0, "Mono"), (crate::header::BYPASS, ov.checks.1, "Bypass")] {
-            window.paint_quad(quad(rect(ox + r.0, y + r.1, r.2, r.3), Corners::all(px(theme::R2)), hex(if on { theme::ACCENT } else { theme::FILL_3_SOLID }), Edges::default(), transparent_black(), BorderStyle::default()));
-            let w = text_width(window, txt, T_XS);
-            text(window, cx, txt, ox + r.0 + (r.2 - w) / 2.0, y + r.1 + 2.0, T_XS, hex(if on { theme::WHITE } else { theme::FG }));
-        }
-        // Main's loudness (MainChecks.tsx Loudness): short-term and integrated LUFS and the true peak, red above -1.
-        if let Some(l) = ov.loud {
-            text(window, cx, &editor_core::audio::loud_line(l), ox + 12.0, y + main_h - 18.0, T_XS, hex(if l[3] > -1.0 { theme::DANGER } else { theme::FG_2 }));
-        }
         // Its automation: the lane's picker, and the lanes in their own rows under it (name, Read, Off, Hide).
-        if let Some(r) = ov.lanes.row(lanes::geo::MAIN) { lanes::paint::picker(window, cx, r, ox, y); }
         for r in ov.lanes.rows.iter().filter(|r| r.ti == lanes::geo::MAIN && r.own.is_some()) {
             let ly = y + rows.main_auto_top(r.own.unwrap_or(0));
             lanes::paint::own_header(window, cx, r, ox, ly, HEADER_W, rows.auto_h(), hex(theme::FG));
@@ -562,7 +518,7 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
     window.paint_quad(fill(rect(ox, oy, HEADER_W, RULER_H), hex(theme::FILL_1_SOLID)));
     window.paint_quad(fill(rect(ox + HEADER_W - 1.0, oy, 1.0, RULER_H), hex(theme::EDGE)));
     window.paint_quad(fill(rect(ox, oy + RULER_H - 1.0, HEADER_W, 1.0), hex(theme::EDGE)));
-    if !ov.launcher.as_ref().is_some_and(|l| l.back) { super::timeline::timeline_inserts::paint_corner(window, cx, tracks.len(), ox, oy); }
+    if !ov.launcher.as_ref().is_some_and(|l| l.back) { super::timeline::timeline_inserts::paint_corner(window, cx, tracks.len(), ov.auto_show, ov.video, ox, oy); }
     if let Some(l) = &ov.launcher {
         if l.back {
             // Back to Arrangement over the headers (Launcher.tsx), in amber like Live's.
@@ -591,6 +547,23 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
             let col = Hsla { a: if d.resolved { 0.4 } else { 1.0 }, ..hex(d.color) };
             let ring = if d.open { Edges::all(theme::sp(0.5)) } else { Edges::default() };
             window.paint_quad(quad(rect(x, y, PIN_R * 2.0, PIN_R * 2.0), Corners::all(theme::round(PIN_R * 2.0)), col, ring, hex(theme::WHITE), BorderStyle::default()));
+        }
+        // Render with Plug-in's Preview: a line over the clip where it plays.
+        if let Some((r, beat)) = ov.proc_at && (first..last).contains(&r) {
+            let x = x_of(beat).round();
+            if x >= ax && x <= ax + aw { window.paint_quad(fill(rect(x, top(r), theme::LINE_W, th(r)), hex(theme::WARNING))); }
+        }
+        // Agents' cursors: a line in the agent's color down its track's row, its initial on a tag at the top.
+        for (beat, row, name) in &ov.agents {
+            let x = x_of(*beat).round();
+            if x + AGENT_TAG < ax || x > ax + aw { continue; }
+            let col = hex(person_color(name));
+            let (y, hgt) = match row { Some(r) if (first..last).contains(r) => (top(*r), th(*r)), Some(_) => continue, None => (ay, ah_tr) };
+            window.paint_quad(fill(rect(x, y, theme::LINE_W, hgt), col));
+            window.paint_quad(quad(rect(x, y, AGENT_TAG, AGENT_TAG), Corners::all(theme::round(2.0)), col, Edges::default(), transparent_black(), BorderStyle::default()));
+            let initial = editor_core::pins::initial(name);
+            let tw = text_width(window, &initial, theme::T_MICRO);
+            text(window, cx, &initial, x + (AGENT_TAG - tw) * 0.5, y + (AGENT_TAG - theme::T_MICRO - 4.0) * 0.5, theme::T_MICRO, hex(theme::WHITE));
         }
     });
 
@@ -675,25 +648,6 @@ fn paint_tempo(window: &mut Window, cx: &mut App, t: &super::TempoOv, v: View, o
 }
 
 /// A header's chips after its name (Protected by, Inactive, Time), Record Enable's button and an inactive track's faded controls.
-fn paint_head(window: &mut Window, cx: &mut App, h: &crate::header::Head, ox: f32, y: f32, th: f32, chips_x: f32) {
-    let tags = h.tags();
-    for ((_, label), (_, cx0, w)) in tags.iter().zip(crate::header::chips(&tags, chips_x)) {
-        window.paint_quad(quad(rect(ox + cx0, y + crate::header::CHIP_DY.0, w, crate::header::CHIP_DY.1), Corners::all(px(theme::R1)), hex(theme::FILL_3_SOLID), Edges::default(), transparent_black(), BorderStyle::default()));
-        text(window, cx, label, ox + cx0 + 4.0, y + crate::header::CHIP_DY.0 + 1.0, T_XS, hex(theme::FG_2));
-    }
-    if h.can_arm {
-        let a = crate::header::ARM;
-        window.paint_quad(quad(rect(ox + a.0, y + a.1, a.2, a.3), Corners::all(px(theme::R2)), hex(if h.armed { theme::DANGER } else { theme::FILL_3_SOLID }), Edges::default(), transparent_black(), BorderStyle::default()));
-        window.paint_quad(quad(rect(ox + a.0 + a.2 / 2.0 - 4.0, y + a.1 + a.3 / 2.0 - 4.0, 8.0, 8.0), Corners::all(theme::round(8.0)), hex(if h.armed { theme::FG } else { theme::DANGER }), Edges::default(), transparent_black(), BorderStyle::default()));
-    }
-    if h.off {
-        // Pro Tools' Make Inactive: the knobs and M and S fade (the web's 40%).
-        let veil = hex(theme::FILL_2_SOLID).opacity(0.6);
-        window.paint_quad(fill(rect(ox + 4.0, y + 32.0, HEADER_W - 8.0, th - 34.0), veil));
-        window.paint_quad(fill(rect(ox + HEADER_W - 56.0, y + 6.0, 52.0, 22.0), veil));
-    }
-}
-
 /// The clip launcher between the headers and the lanes: scene heads in the ruler row, a strip per track and scene.
 #[allow(clippy::too_many_arguments)]
 fn paint_launcher(l: &LauncherOv, tracks: &[project::Track], rows: &crate::rows::Rows, v: View, ox: f32, oy: f32, ah: f32, first: usize, last: usize, window: &mut Window, cx: &mut App) {
@@ -749,6 +703,8 @@ fn paint_launcher(l: &LauncherOv, tracks: &[project::Track], rows: &crate::rows:
     });
     window.paint_quad(fill(rect(lx + lw - 1.0, oy, 1.0, v.top() + ah), hex(theme::EDGE)));
 }
+/// An agent cursor's tag: a square with the agent's initial.
+const AGENT_TAG: f32 = theme::H_CTL_XS - 4.0;
 /// A person's color by name (palette.ts personColor: a hash of the name into the colors people take).
 fn person_color(name: &str) -> u32 {
     let h = name.encode_utf16().fold(0u32, |h, u| h.wrapping_mul(31).wrapping_add(u as u32));
@@ -857,12 +813,6 @@ fn wrap2(window: &mut Window, s: &str, size: f32, w: f32) -> Vec<String> {
         if width(&a) <= w { return vec![a, words[k..].join(" ")]; }
     }
     vec![s.to_string()]
-}
-
-/// Where a track header's volume and pan knobs sit, for a header whose top-left is (x, y): (x, y, w, h) each.
-/// The time/x mapping's neighbor for the header: timeline.rs hit-tests with the same boxes.
-pub fn header_knobs(x: f32, y: f32) -> ((f32, f32, f32, f32), (f32, f32, f32, f32)) {
-    ((x + 10.0, y + 34.0, 22.0, 22.0), (x + 96.0, y + 34.0, 22.0, 22.0))
 }
 
 #[allow(clippy::too_many_arguments)]
