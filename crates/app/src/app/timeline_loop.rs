@@ -50,8 +50,9 @@ impl Timeline {
         if armed.is_some() { self.mix.update(cx, |m, cx| m.set_armed(armed, cx)); }
         let insert = v.get("insert").and_then(|i| Some(Insert { tick: i.get("tick")?.as_f64().filter(|t| t.is_finite() && *t >= 0.0)?, track: i.get("track")?.as_str()?.to_string() }))
             .filter(|i| song.tracks.iter().any(|t| t.id == i.track));
+        // Play's start comes back only with the insert line that explains it (its track may be gone).
+        self.play_from = if insert.is_some() { f("from") } else { None };
         if insert.is_some() { self.set_marks(None, insert, cx); }
-        self.play_from = f("from");
     }
     /// The view as it is kept (`load_view` reads it back).
     fn view_json(&self, cx: &gpui::App) -> serde_json::Value {
@@ -166,7 +167,8 @@ impl Timeline {
         self.view.ppb = s.ppb;
         self.view.playhead = s.playhead;
         self.stopped_at = s.playhead;
-        // The other window's place wins over this alternative's saved Play start.
+        // The other window's place wins over this alternative's saved insert line and Play start.
+        self.set_marks(None, None, cx);
         self.play_from = None;
         if let Some(l) = Loop::from_json(&s.looped) { self.set_loop(l, true, cx); }
         self.autoplay = s.playing;
