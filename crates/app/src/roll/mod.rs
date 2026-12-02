@@ -309,12 +309,50 @@ impl RollView {
         self.notes_menu = Some((f32::from(ev.position.x), f32::from(ev.position.y)));
         cx.notify();
     }
-    /// The notes' menu (PianoRoll.tsx's): Add Comment… and Ask Agent… on exactly the picked notes, else on the clip.
-    fn notes_menu_items(&self, d: &ClipData) -> Vec<MenuItem> {
+    /// The notes' menu (PianoRoll.tsx's): Select All Notes, Quantize Notes to Grid, Lock (or Unlock) Notes for Agents,
+    /// Deactivate (or Activate) Notes, Delete, then Add Comment… and Ask Agent… on exactly the picked notes, else on the clip.
+    fn notes_menu_items(&self, d: &ClipData, cx: &mut Context<Self>) -> Vec<MenuItem> {
         let ids: Vec<String> = self.sel.iter().cloned().collect();
+        let chosen = self.selected_notes(d);
+        let n = chosen.len();
+        let me = cx.entity().downgrade();
+        let go = |f: fn(&mut RollView, &mut Context<RollView>)| {
+            let me = me.clone();
+            move |_: &mut Window, cx: &mut gpui::App| { let _ = me.update(cx, |t, cx| { t.notes_menu = None; f(t, cx); cx.notify(); }); }
+        };
+        let locked = n > 0 && chosen.iter().all(|x| x.lk);
+        let off = n > 0 && chosen.iter().all(|x| x.off);
+        let lock = if locked { if n > 1 { "Unlock Notes for Agents" } else { "Unlock Note for Agents" } } else if n > 1 { "Lock Notes for Agents" } else { "Lock Note for Agents" };
+        let mut v = vec![
+            MenuItem::new("Select All Notes", go(|t, cx| if let Some(d) = t.data(cx) { t.sel = d.notes.iter().map(|n| n.id.clone()).collect(); })).key("Cmd+A"),
+            MenuItem::new("Quantize Notes to Grid", go(|t, cx| t.quantize(cx))).key("Cmd+U").disabled(n == 0),
+            MenuItem::new(lock, go(|t, cx| t.lock_notes(cx))).disabled(n == 0),
+            MenuItem::new(if off { "Activate Notes" } else { "Deactivate Notes" }, go(|t, cx| t.deactivate_selected(cx))).key("0").disabled(n == 0),
+            MenuItem::new(if n > 1 { "Delete Notes" } else { "Delete Note" }, go(|t, cx| t.delete_selected(cx))).disabled(n == 0),
+            MenuItem::Divider,
+        ];
         let (anchor, place) = editor_core::chat::notes_anchor(&d.id, &d.name, &ids, d.clip.1 - d.clip.0);
         let label = match ids.len() { 0 => "Add Comment to Clip…", 1 => "Add Comment to Note…", _ => "Add Comment to Notes…" };
-        crate::panels::side::comment_items(&self.doc, label, anchor, place)
+        v.extend(crate::panels::side::comment_items(&self.doc, label, anchor, place));
+        v
+    }
+    /// Lock Notes for Agents (pick 15): agents can't change, move or delete them; people still can. All locked: unlocks.
+    fn lock_notes(&mut self, cx: &mut Context<Self>) {
+        let Some(d) = self.data(cx) else { return };
+        let chosen = self.selected_notes(&d);
+        if chosen.is_empty() { return; }
+        let on = !chosen.iter().all(|n| n.lk);
+        let put: Vec<Note> = chosen.into_iter().filter(|n| n.lk != on).map(|mut n| { n.lk = on; n }).collect();
+        self.write(if on { "Lock Notes" } else { "Unlock Notes" }, put, vec![], cx);
+    }
+    /// Deactivate Notes (Live's 0): a deactivated note stays but doesn't play; all off: they play again.
+    fn deactivate_selected(&mut self, cx: &mut Context<Self>) {
+        let Some(d) = self.data(cx) else { return };
+        let chosen = self.selected_notes(&d);
+        if chosen.is_empty() { return; }
+        let on = chosen.iter().all(|n| n.off);
+        let put: Vec<Note> = chosen.into_iter().map(|mut n| { n.off = !on; n }).collect();
+        self.write(if on { "Activate Notes" } else { "Deactivate Notes" }, put, vec![], cx);
     }
 
     fn mouse_down(&mut self, ev: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -617,6 +655,7 @@ impl RollView {
             }
             "a" if cmd => self.sel = d.notes.iter().map(|n| n.id.clone()).collect(),
             "u" if cmd => self.quantize(cx),
+            "0" if !cmd => self.deactivate_selected(cx),
             "b" if !cmd => { self.draw = !self.draw; self.info = if self.draw { "Draw mode".into() } else { "Select mode".into() }; }
             "delete" | "backspace" if !cmd => self.delete_selected(cx),
             "escape" => { self.sel.clear(); }
@@ -1001,7 +1040,7 @@ impl Render for RollView {
             deferred(anchored().position(point(px(pos.0), px(pos.1))).child(div().occlude().child(Menu::new("roll-lane-menu", items).min_w(180.).on_close(close))))
         });
         let notes_menu = self.notes_menu.map(|pos| {
-            let items = self.notes_menu_items(&d);
+            let items = self.notes_menu_items(&d, cx);
             let me = cx.entity().downgrade();
             let close = move |_: &mut Window, cx: &mut gpui::App| { let _ = me.update(cx, |t, cx| { t.notes_menu = None; cx.notify(); }); };
             deferred(anchored().position(point(px(pos.0), px(pos.1))).child(div().occlude().child(Menu::new("roll-notes-menu", items).min_w(200.).on_close(close))))
