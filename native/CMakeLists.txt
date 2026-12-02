@@ -292,7 +292,7 @@ daw_native_library(daw_io io/Midi.cpp io/NativeOut.cpp)
 target_link_libraries(daw_io PUBLIC daw_realtime)
 # plug_host/: plug-ins, their chains, helpers' shared memory, scans and outboard gear.
 daw_native_library(daw_plugin_host plugin_host/Chain.cpp plugin_host/Spectrum.cpp plugin_host/Hardware.cpp
-  plugin_host/RemoteHost.cpp plugin_host/TestHost.cpp plugin_host/Scan.cpp)
+  plugin_host/RemoteHost.cpp plugin_host/TestHost.cpp plugin_host/Scan.cpp plugin_host/Workgroup.cpp)
 target_link_libraries(daw_plugin_host PUBLIC daw_base daw_realtime daw_io)
 # services/: what the socket and the C interface offer. The native engine (NativeEngine.h) is Togeda's own C++
 # engine and media code played through io/.

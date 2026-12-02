@@ -671,8 +671,19 @@ wraps each format's Host: listing and scanning stay as they were, but
   (`DAW_BRIDGE_TEST_CRASH=n[:file]` makes a Test Delay abort its process
   after n blocks: the slot stops, the bridge and the track go on in time,
   Reload works).
-- Not yet: the helper's threads don't join the output device's workgroup
-  (they run in their own real-time interval); a plug-in window asking to
+- The device's workgroup (Leo 2026-12-02, recs 18): a live helper's instance
+  threads join the output device's audio workgroup, as the app's chain threads
+  do. The app offers it as a Mach send right through its own rendezvous
+  service (`com.togeda.workgroup.<pid>`, `plugin_host/Workgroup.cpp`, as
+  Chromium's MachPortRendezvousServer); a helper is told
+  `{"t":"workgroup","service":…}` when it starts and at every device change
+  (`audio_priority::setDeviceListener`), makes its own workgroup from the port
+  (`os_workgroup_create_with_port`) and publishes it locally, so
+  `RealtimeThread::begin` follows it each block. An export's, Commit's or
+  Render's own helpers (Start `group`) start with `DAW_BRIDGE_RT=background`
+  and are never told. Mac only, macOS 11+; elsewhere helpers keep their own
+  interval.
+- Not yet: a plug-in window asking to
   come in front over Togeda may be refused by macOS 14's cooperative
   activation (it's still ordered front).
 

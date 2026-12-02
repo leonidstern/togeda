@@ -27,8 +27,10 @@
 
 #include <nlohmann/json.hpp>
 
+#include "AudioPriority.h"
 #include "Realtime.h"
 #include "ShmWait.h"
+#include "Workgroup.h"
 
 #ifndef _WIN32
 extern char** environ;
@@ -388,7 +390,7 @@ int stopLimitMs() { return limitMs("DAW_BRIDGE_PLUGIN_STOP_MS", 10000); }
 class HelperProcess {
 public:
     static std::shared_ptr<HelperProcess> start(const std::string& program, const std::string& format,
-                                                const fs::path& dataDir, std::string& error) {
+                                                const fs::path& dataDir, std::string& error, bool print = false) {
 #ifdef _WIN32
         SECURITY_ATTRIBUTES sa{sizeof sa, nullptr, TRUE};
         HANDLE toR = nullptr, toW = nullptr, fromR = nullptr, fromW = nullptr;
@@ -452,8 +454,19 @@ public:
 #endif
         const std::string data = dataDir.string();
         const char* argv[] = {program.c_str(), "--plugins", format.c_str(), data.c_str(), nullptr};
+        // A print's helper (exports, Commit, Render: recs 18) runs at background priority, never in the device's
+        // workgroup: DAW_BRIDGE_RT=background, as the CLI's headless prints.
+        std::vector<std::string> envs;
+        std::vector<char*> env;
+        if (print) {
+            for (char** e = environ; *e; ++e)
+                if (std::strncmp(*e, "DAW_BRIDGE_RT=", 14) != 0) envs.emplace_back(*e);
+            envs.emplace_back("DAW_BRIDGE_RT=background");
+            for (auto& e : envs) env.push_back(e.data());
+            env.push_back(nullptr);
+        }
         pid_t pid = 0;
-        const int rc = posix_spawn(&pid, program.c_str(), &actions, &attr, const_cast<char* const*>(argv), environ);
+        const int rc = posix_spawn(&pid, program.c_str(), &actions, &attr, const_cast<char* const*>(argv), print ? env.data() : environ);
         posix_spawn_file_actions_destroy(&actions);
         posix_spawnattr_destroy(&attr);
         ::close(sv[1]);
@@ -465,6 +478,7 @@ public:
         auto h = std::shared_ptr<HelperProcess>(new HelperProcess(Conn{sv[0]}, pid));
 #endif
         h->self_ = h;
+        h->print_ = print;
         // The reader keeps the process object until the helper has ended and is reaped.
         std::thread([h] { h->read(); }).detach();
         {
@@ -473,6 +487,7 @@ public:
             gLive.push_back(h);
             for (const auto& [name, on] : gSettings) h->tell({{"t", "setting"}, {"name", name}, {"on", on}});
             if (!gKeys.empty()) h->tell({{"t", "keys"}, {"keys", gKeys}});
+            if (!print && audio_priority::devicePeriod() > 0) h->tellWorkgroup();
         }
         return h;
     }
@@ -510,6 +525,12 @@ public:
 #endif
 
     bool dead() const { return dead_.load(std::memory_order_acquire); }
+    bool print() const { return print_; }
+    // A live helper fetches the device's workgroup from the app's rendezvous service (Workgroup.h, recs 18).
+    void tellWorkgroup() {
+        const std::string service = workgroup::serve();
+        if (!print_ && !service.empty()) tell({{"t", "workgroup"}, {"service", service}});
+    }
 
     void tell(const json& msg) {
         if (!dead()) sendMessage(conn_, sendMutex_, msg);
@@ -618,7 +639,19 @@ private:
     std::atomic<bool> dead_{false};
     std::atomic<bool> hung_{false};
     std::weak_ptr<HelperProcess> self_;  // for the time limits' watch
+    bool print_ = false;                 // an export's own helper: background priority, no workgroup
 };
+
+// Each time NativeOut publishes a device (or takes it away), live helpers fetch it again (recs 18).
+void deviceChanged() {
+    std::vector<std::shared_ptr<HelperProcess>> live;
+    {
+        std::lock_guard<std::mutex> lock(gLiveMutex);
+        for (const auto& w : gLive)
+            if (auto h = w.lock(); h && !h->print()) live.push_back(std::move(h));
+    }
+    for (const auto& h : live) h->tellWorkgroup();
+}
 
 // Who still needs a helper: its instances and a create on the way. When the
 // last lease goes, the helper is told to end (its socket closes).
@@ -920,7 +953,9 @@ std::atomic<int> gNextShm{1};
 class RemoteHost final : public Host {
 public:
     RemoteHost(std::unique_ptr<Host> inner, std::string program, fs::path dataDir)
-        : inner_(std::move(inner)), program_(std::move(program)), dataDir_(std::move(dataDir)) {}
+        : inner_(std::move(inner)), program_(std::move(program)), dataDir_(std::move(dataDir)) {
+        audio_priority::setDeviceListener(&deviceChanged);  // live helpers follow the output's workgroup (recs 18)
+    }
 
     std::string format() const override { return inner_->format(); }
     std::vector<PluginDesc> list(const std::atomic<bool>& cancel) override { return inner_->list(cancel); }
@@ -981,7 +1016,7 @@ private:
             if (lease && lease->p->dead()) lease.reset();
             if (!lease) {
                 std::string error;
-                auto started = HelperProcess::start(program_, inner_->format(), dataDir_, error);
+                auto started = HelperProcess::start(program_, inner_->format(), dataDir_, error, !group.empty());
                 if (!started) return done(nullptr, error, json());
                 lease = std::make_shared<HelperLease>(std::move(started));
                 if (mode != PluginProcess::PerInstance) helpers_[key] = lease;
@@ -1236,6 +1271,10 @@ bool runPluginHelper(int argc, const char* const* argv, int& rc, const HelperHoo
             hangsAt("destroy");
             stop(inst);
             if (req.contains("id")) reply(req, {});  // let go of in time (recs 23)
+            return;
+        }
+        if (t == "workgroup") {  // the app's device changed (recs 18): instance threads follow it next block
+            if (!RealtimeThread::background()) workgroup::fetch(str(req, "service"));
             return;
         }
         if (t == "setting") {

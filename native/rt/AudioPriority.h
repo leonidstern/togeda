@@ -13,6 +13,9 @@
 //   workgroup, so macOS keeps them on performance cores at the clock the I/O
 //   deadline needs (Apple, "Meet Audio Workgroups", WWDC20). They call
 //   refresh() each round, which follows the device when the output restarts.
+// - Plug-in helper processes (RemoteHost.h) get the device's workgroup too, as a Mach send right through a
+//   rendezvous service (plugin_host/Workgroup.h, recs 18): their instance threads follow it as chain threads
+//   do. Print helpers (exports, Commit) run at background priority and never join it.
 // - Plug-in chain threads keep their own audio work interval
 //   (rt/Realtime.h): they run ahead of the output by the chain's horizon,
 //   not in step with its cycles.
@@ -45,6 +48,10 @@ double devicePeriod();
 // for the caller (os_release it), or nullptr.
 uint64_t deviceGeneration();
 void* takeDeviceWorkgroup();
+
+// Called after each setDevice (any thread, not the audio one; never under a lock of ours): plug-in helpers are told
+// to join the new device's workgroup (RemoteHost.cpp, recs 18). One listener; nullptr: none.
+void setDeviceListener(void (*listener)());
 
 // The calling thread's QoS for work that must never take time from sound.
 void utility();
