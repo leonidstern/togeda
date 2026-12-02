@@ -44,14 +44,25 @@ pub fn file_name(song: &Song, hash: &str) -> String {
 pub fn online_id(id: Option<&str>) -> Option<String> { id.filter(|i| share::is_uuid(i)).map(String::from) }
 
 /// Which of `hashes` are still quick copies, asked of the api as this person. An answer that can't be had (offline,
-/// signed out) says none: the work goes ahead as it would have.
-pub async fn still_quick(client: &applink::Client, site: &Site, project: &str, hashes: &[String]) -> Vec<String> {
-    if hashes.is_empty() { return vec![]; }
+/// signed out) is an Err: the first check lets the work go ahead as it would have, the waiting sheet keeps waiting.
+pub async fn still_quick(client: &applink::Client, site: &Site, project: &str, hashes: &[String]) -> Result<Vec<String>, String> {
+    if hashes.is_empty() { return Ok(vec![]); }
     let api = sync::Api::new(site.api.clone(), share::credentials(client, site));
-    match api.blob_status(project, hashes).await {
-        Ok(s) => quick_of(&s, hashes),
-        Err(_) => vec![],
-    }
+    api.blob_status(project, hashes).await.map(|s| quick_of(&s, hashes)).map_err(|e| e.to_string())
+}
+
+/// What one poll of the waiting sheet means: every original is here, some are still quick, or the check failed (keep waiting).
+#[derive(Debug, PartialEq, Eq)]
+pub enum Poll { Ready, Left(Vec<String>), Unknown }
+pub fn poll(r: Result<Vec<String>, String>) -> Poll {
+    match r { Ok(l) if l.is_empty() => Poll::Ready, Ok(l) => Poll::Left(l), Err(_) => Poll::Unknown }
+}
+
+/// The files Render with Plug-in reads: its source and the original it renders from, muted clips or not.
+pub fn process_hashes(job: &crate::process::Job) -> Vec<String> {
+    let mut out = vec![job.src.hash.clone()];
+    if !job.ob.is_empty() && !out.contains(&job.ob) { out.push(job.ob.clone()); }
+    out
 }
 
 // ---------- the sheet's words (QuickWait.tsx) ----------
@@ -82,6 +93,23 @@ mod tests {
         let hs: Vec<String> = ["a", "b", "c", "d", "a"].iter().map(|s| s.to_string()).collect();
         assert_eq!(quick_of(&m, &hs), vec!["a".to_string()]);
         assert!(quick_of(&HashMap::new(), &hs).is_empty());
+    }
+
+    #[test]
+    fn a_failed_poll_is_not_ready() {
+        assert_eq!(poll(Ok(vec![])), Poll::Ready);
+        assert_eq!(poll(Ok(vec!["a".into()])), Poll::Left(vec!["a".into()]));
+        assert_eq!(poll(Err("offline".into())), Poll::Unknown);
+    }
+
+    #[test]
+    fn render_reads_its_source_even_from_a_muted_clip() {
+        use crate::process::{Job, Src};
+        let job = Job { clips: vec![], name: String::new(), track: "t".into(), ob: "orig".into(), ch: None, kept: vec![],
+            src: Src { hash: "step".into(), ch: None, from: 0.0, to: 1.0 }, at: 0.0, before_at: 0.0, tail: false, stamp: 0.0, left_out: 0 };
+        assert_eq!(process_hashes(&job), vec!["step".to_string(), "orig".to_string()]);
+        let same = Job { src: Src { hash: "orig".into(), ..job.src.clone() }, ..job };
+        assert_eq!(process_hashes(&same), vec!["orig".to_string()]);
     }
 
     #[test]
