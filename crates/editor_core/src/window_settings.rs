@@ -59,6 +59,8 @@ impl Windows {
         let k = (track.to_string(), key.to_string());
         if on { self.reads.retain(|r| (&r.track, &r.key) != (&k.0, &k.1)); self.surfing.insert(k); } else { self.surfing.remove(&k); }
     }
+    /// The project's settings for a slot went to its plug-in (`setState`): reads taken before are of what it held then.
+    pub fn forget(&mut self, track: &str, key: &str) { self.reads.retain(|r| (r.track.as_str(), r.key.as_str()) != (track, key)); }
     /// Every 3 s: the settings of each open window, and of each slot the app said changed since (not while surfing).
     pub fn poll(&mut self) -> Vec<ClientMsg> {
         let dirty = std::mem::take(&mut self.dirty);

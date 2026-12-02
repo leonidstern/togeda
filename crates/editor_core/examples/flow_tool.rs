@@ -208,7 +208,7 @@ fn export(a: &[String]) -> Result<()> {
         let mut loaded = vec![];
         for t in editor_core::chains::print_tracks(&song) {
             let index = if main.as_ref() == Some(&t) { -1 } else { match ids.iter().position(|x| x == &t) { Some(i) => i as i64, None => continue } };
-            let id = live.load_print(&song, &t).map_err(|e| anyhow!(e))?;
+            let id = live.load_print(&song, &t).await.map_err(|e| anyhow!(e))?;
             let waited = std::time::Instant::now();
             loop {
                 if let Some(r) = live.print_ready(&id) { r.map_err(|e| anyhow!(e))?; break; }

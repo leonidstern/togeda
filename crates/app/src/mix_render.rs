@@ -47,7 +47,7 @@ async fn render_with(live: Arc<Live>, song: Rc<project::Song>, mut job: crate::e
     let mut loaded: Vec<String> = vec![];
     let mut failed: Option<String> = None;
     for (n, (index, track)) in to_print.iter().enumerate() {
-        let id = match live.load_print(&song, track) { Ok(id) => id, Err(e) => { failed = Some(e); break } };
+        let id = match live.load_print(&song, track).await { Ok(id) => id, Err(e) => { failed = Some(e); break } };
         loaded.push(id.clone());
         let waited = std::time::Instant::now();
         let ready = loop {

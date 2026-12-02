@@ -7,7 +7,7 @@ use super::*;
 
 /// Loads a print copy of `track`'s plug-ins in the app and waits until every plug-in is ready (client.ts loadPrint).
 pub(super) async fn print_copy(live: &Arc<Live>, song: &project::Song, track: &str, cx: &mut gpui::AsyncApp) -> Result<String, String> {
-    let id = live.load_print(song, track)?;
+    let id = live.load_print(song, track).await?;
     let since = std::time::Instant::now();
     loop {
         match live.print_ready(&id) {

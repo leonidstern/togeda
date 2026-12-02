@@ -259,6 +259,8 @@ pub struct Live {
     /// The project file's plug-in settings kept by hash (`plugins/<sha256>`).
     pub states: Mutex<Arc<BTreeMap<String, Vec<u8>>>>,
     chain_project: (String, String),
+    /// Sounds (by sha256) the app has from this project's folder: a drum kit is sent again once its are all here.
+    kit_files: Mutex<std::collections::HashSet<String>>,
     /// Safe mode's question: set when the project opened with its plug-ins off after two crashes in a row; Keep Off
     /// or Load Plug-ins takes it away (ui/SafeBar.tsx).
     pub safe_ask: Mutex<Option<crate::safe::LoadCrash>>,
@@ -317,6 +319,7 @@ pub async fn connect_counting(op: &Opened, data_dir: &Path, buffer: u32, loading
     let mut frames: HashMap<String, f64> = HashMap::new();
     let mut peaks = HashMap::new();
     let mut imported = 0;
+    let mut here: std::collections::HashSet<String> = Default::default();
     static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let cache = std::env::temp_dir().join(format!("togeda-gpui-peaks-{}-{}", std::process::id(), N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
     std::fs::create_dir_all(cache.join("cache"))?;
@@ -336,6 +339,7 @@ pub async fn connect_counting(op: &Opened, data_dir: &Path, buffer: u32, loading
             let got = media.import(&name, 48000, &bytes, None, false).await.with_context(|| format!("keep {name}"))?;
             imported += 1;
             let h = got.meta.hash.clone();
+            here.insert(h.clone());
             if !wanted.contains(h.as_str()) {
                 continue;
             }
@@ -366,7 +370,7 @@ pub async fn connect_counting(op: &Opened, data_dir: &Path, buffer: u32, loading
         crate::safe::mark_loading(&op.id, None, None);
     }
     let _ = client.send(&applink::msg::ClientMsg::Sleep { on: sleep_silent() });
-    for m in chains.lock().unwrap().plan(&op.song, &states, &op.id, &op.song.name, rate as f64) { client.send(&m)?; }
+    for m in chains.lock().unwrap().plan(&op.song, &states, &|h| here.contains(h), &op.id, &op.song.name, rate as f64) { client.send(&m)?; }
     let input = snapshot_input(&op.song, &op.tl, rate, &frames, |_| {});
     let built = snapshot::build(&input);
     let last = Arc::new(Mutex::new(Some(input)));
@@ -399,6 +403,13 @@ pub async fn connect_counting(op: &Opened, data_dir: &Path, buffer: u32, loading
             pp2.lock().unwrap().take(&msg);
             let asks = w2.lock().unwrap().take(&msg);
             for m in asks { let _ = cl2.send(&m); }
+            // What a plug-in holds is never sent back to it; a `setState` answered means reads count again.
+            match &msg {
+                ServerMsg::State { track, key, data, req: None, .. } => c2.lock().unwrap().on_state(track, key, data),
+                ServerMsg::StateSet { track, key, .. } => c2.lock().unwrap().on_state_set(track, key),
+                ServerMsg::Error { for_: Some(f), track: Some(track), key: Some(key), .. } if f == "setState" => c2.lock().unwrap().on_state_set(track, key),
+                _ => {}
+            }
             match msg {
                 ServerMsg::NativeState { peaks, loud, .. } => {
                     *m2.lock().unwrap() = peaks;
@@ -486,6 +497,7 @@ pub async fn connect_counting(op: &Opened, data_dir: &Path, buffer: u32, loading
         windows,
         states: Mutex::new(states),
         chain_project: (op.id.clone(), op.song.name.clone()),
+        kit_files: Mutex::new(here),
         safe_ask: Mutex::new(safe_ask),
         last,
         found: Mutex::new(HashMap::new()),
@@ -507,6 +519,7 @@ impl Live {
             let got = me.media.import(&name, 48000, &bytes, None, false).await.with_context(|| format!("keep {name}"))?;
             let h = got.meta.hash.clone();
             let r = got.meta.rate.max(1) as f64;
+            me.kit_files.lock().unwrap().insert(h.clone());
             me.frames.lock().unwrap().insert(h.clone(), got.meta.frames as f64 * me.rate as f64 / r);
             let peaks = me.media.peaks(&h).await.ok().and_then(|pk| project::peaks_from(&pk));
             Ok((h, got.meta.frames as f64 * song_rate / r, peaks))
@@ -624,9 +637,20 @@ impl Live {
     }
     /// Loads a print copy of `track`'s plug-ins for an export the app makes (client.ts loadPrint); its id. Wait for it
     /// with `print_ready`, let it go with `unload_print`.
-    pub fn load_print(&self, song: &Song, track: &str) -> std::result::Result<String, String> {
+    pub async fn load_print(self: &Arc<Self>, song: &Song, track: &str) -> std::result::Result<String, String> {
+        // The copy takes what each running plug-in holds now (a patch loaded in its own window a moment ago isn't in the
+        // project yet), the project's saved settings for one that isn't playing (client.ts `printSlots`).
+        let keys: Vec<String> = {
+            let c = self.chains.lock().unwrap();
+            song.main.iter().chain(song.returns.iter()).chain(song.tracks.iter()).find(|t| t.id == track)
+                .map(|t| t.fx.iter().filter(|s| c.slot(track, &s.key).is_some_and(|x| x.status == "ok")).map(|s| s.key.clone()).collect()).unwrap_or_default()
+        };
+        let mut live = BTreeMap::new();
+        for key in keys {
+            if let Ok((data, _)) = self.clone().read_state(track.to_string(), key.clone()).await && !data.is_empty() { live.insert(key, data); }
+        }
         let states = self.states.lock().unwrap().clone();
-        let (id, msg) = self.chains.lock().unwrap().print(song, &states, track, &self.chain_project.0, &self.chain_project.1)
+        let (id, msg) = self.chains.lock().unwrap().print(song, &states, &live, track, &self.chain_project.0, &self.chain_project.1)
             .ok_or_else(|| "That track has no plug-ins.".to_string())?;
         self.client.send(&msg).map_err(|e| format!("The Togeda app isn't connected: {e}"))?;
         Ok(id)
@@ -672,14 +696,24 @@ impl Live {
     pub fn resend_chains(&self, song: &Song) -> Result<()> {
         let states = self.states.lock().unwrap().clone();
         let mut chains = self.chains.lock().unwrap();
-        for m in chains.plan(song, &states, &self.chain_project.0, &self.chain_project.1, self.rate as f64) { self.client.send(&m)?; }
+        self.send_plan(&mut chains, song, &states)
+    }
+    /// `Chains::plan` sent to the app; a slot that gets new settings drops the window reads waiting for it.
+    fn send_plan(&self, chains: &mut Chains, song: &Song, states: &BTreeMap<String, Vec<u8>>) -> Result<()> {
+        let here = self.kit_files.lock().unwrap().clone();
+        for m in chains.plan(song, states, &|h| here.contains(h), &self.chain_project.0, &self.chain_project.1, self.rate as f64) {
+            if let applink::msg::ClientMsg::SetState { track, key, .. } | applink::msg::ClientMsg::Reload { track, key } = &m {
+                self.windows.lock().unwrap().forget(track, key);
+            }
+            self.client.send(&m)?;
+        }
         Ok(())
     }
     pub fn resend_with(&self, song: &Song, tl: &Project, patch: impl FnOnce(&mut snapshot::SnapshotInput)) -> Result<usize> {
         let input = snapshot_input(song, tl, self.rate, &self.frames.lock().unwrap(), patch);
         let states = self.states.lock().unwrap().clone();
         let mut chains = self.chains.lock().unwrap();
-        for m in chains.plan(song, &states, &self.chain_project.0, &self.chain_project.1, self.rate as f64) { self.client.send(&m)?; }
+        self.send_plan(&mut chains, song, &states)?;
         *self.map.lock().unwrap() = map_at(song, self.rate);
         *self.last.lock().unwrap() = Some(input.clone());
         let n = send_linked(&self.client, &chains, input)?;

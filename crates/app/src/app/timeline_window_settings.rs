@@ -30,6 +30,9 @@ impl Timeline {
                 let song = &d.song;
                 let Some(t) = song.tracks.iter().chain(song.returns.iter()).chain(song.main.iter()).find(|t| t.id == r.track) else { continue };
                 let Some(slot) = t.fx.iter().find(|s| s.key == r.key) else { continue };
+                // The project's settings for it changed since the plug-in last got them (an Undo, a collaborator's change), or a
+                // `setState` is out: the next push takes them there, and this read is of what it held before.
+                if live.chains.lock().unwrap().read_is_stale(&r.track, slot, d.edit.plugin_states()) { continue; }
                 let laned = ws::laned_params(song, &r.track, &r.key);
                 ws::plan(slot, &t.name, d.edit.plugin_states(), &laned, &steps, &r)
             };

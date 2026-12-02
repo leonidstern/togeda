@@ -123,7 +123,7 @@ mod tests {
     fn counts_plug_ins_and_names_one_still_loading() {
         let s = song();
         let mut c = Chains::default();
-        let _ = c.plan(&s, &Default::default(), "p", "P", 48000.0);
+        let _ = c.plan(&s, &Default::default(), &|_| false, "p", "P", 48000.0);
         let p = progress(&s, &c);
         assert_eq!((p.done, p.total, p.name.as_str()), (0, 3, "Omnisphere"));
         assert_eq!(text(Some(&p)), "Loading plug-ins: 1 of 3 (Omnisphere)");
