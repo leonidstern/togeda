@@ -213,7 +213,7 @@ impl ShareSheet {
         let (history, keep) = (l.history, l.keep.clone());
         let (song, comments, o) = {
             let d = self.doc.read(cx);
-            let o = PutOpts { project, name: d.name().to_string(), history, keep, versions: d.versions().cloned().collect(), new_id: share::new_id() };
+            let o = PutOpts { project, name: d.name().to_string(), history, keep, versions: d.versions().cloned().collect(), new_id: share::new_id(), states: d.edit.plugin_states().clone() };
             (d.edit.ed.doc.fork(), d.edit.ed.comments.as_ref().map(|c| c.fork()), o)
         };
         // The step in words, a few times a second while it runs.

@@ -162,18 +162,23 @@ async fn run(doc: WeakEntity<Doc>, project: String, j: Joined, cx: &mut AsyncApp
         cx.background_executor().timer(Duration::from_millis(40)).await;
         // The window's project got another id (Stop Sharing made it local again): leave the rooms.
         if doc.read_with(cx, |d, _| d.edit.project_id() != Some(project.as_str())).unwrap_or(true) { break; }
-        let (mut remote, mut status, mut old) = (std::mem::take(&mut first), false, false);
+        let (mut remote, mut status, mut old, mut blob) = (std::mem::take(&mut first), false, false, false);
         while let Ok((is_song, e)) = j.events.try_recv() {
             match e {
                 Event::Doc { remote: true } => remote = true,
                 Event::Status => status = true,
                 Event::Presence if is_song => { status = true; crowd = true; }
                 Event::NeedReload => old = true,
+                // The server finished a file (media-jobs): a clip waiting for it can come down now (online.rs).
+                Event::Blob(_) => blob = true,
                 _ => {}
             }
         }
         if remote {
-            if doc.update(cx, |d, cx| { d.edit_remote_changed(); d.changed(cx); }).is_err() { break; }
+            // A remote edit may point at files and settings this Mac lacks: online.rs looks soon.
+            if doc.update(cx, |d, cx| { d.edit_remote_changed(); d.online.look_now = true; d.changed(cx); }).is_err() { break; }
+        } else if blob {
+            if doc.update(cx, |d, _| d.online.look_now = true).is_err() { break; }
         } else if doc.upgrade().is_none() {
             break;
         }

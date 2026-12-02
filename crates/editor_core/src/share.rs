@@ -16,7 +16,7 @@
 //!
 //! Where it stops (the web does these): the clean copy isn't kept as a second project on this computer and the local
 //! one isn't renamed "(before sharing)" (the editor opens one project a window and doesn't edit online projects yet);
-//! voice notes and plug-in settings don't go up; files are sent by this program, not the app's upload queue (which
+//! voice notes don't go up (plug-in settings do, `media_sync`); files are sent by this program, not the app's upload queue (which
 //! finds a file by its project's folder, and the copy's id has none).
 use loro::{Container, ContainerID, ContainerTrait, ContainerType, LoroCounter, LoroDoc, LoroList, LoroMap, LoroMovableList, LoroResult, LoroText, LoroValue, ToJson, TreeID, TreeParentId, ValueOrContainer};
 use project::edit::lv;
@@ -802,6 +802,8 @@ pub struct PutOpts {
     pub versions: Vec<project::types::LocalVersion>,
     /// The new project's id when a clean copy goes up.
     pub new_id: String,
+    /// The plug-in settings this computer holds, by hash: the ones the sent project's inserts use go up with it.
+    pub states: std::collections::BTreeMap<String, Vec<u8>>,
 }
 
 /// The clean copy's docs as they went up, for the caller to make the copy a project on this computer
@@ -838,6 +840,9 @@ impl Online {
         }
     }
 }
+
+/// The doc's whole content as text, to look for hashes in.
+fn deep_text(doc: &LoroDoc) -> String { doc.get_deep_value().to_json_value().to_string() }
 
 /// Sends `doc` to the project's room and waits until the relay has all of it.
 async fn seed(net: &Net, project: &str, kind: DocKind, doc: LoroDoc) -> Result<(), PutError> {
@@ -886,6 +891,7 @@ pub async fn put_online(net: &Net, song: &LoroDoc, comments: Option<&LoroDoc>, p
     say("Sending the project…".into());
     // What the window will hold when it moves to the copy: forks, as they were when the relay had them.
     let kept = (!o.history).then(|| (doc.fork(), notes.as_ref().map(LoroDoc::fork)));
+    let sent_doc = doc.fork();
     seed(net, &id, DocKind::Project, doc).await?;
     if let Some(n) = notes.filter(|n| !n.get_map("comments").is_empty()) { seed(net, &id, DocKind::Comments, n).await?; }
 
@@ -910,6 +916,13 @@ pub async fn put_online(net: &Net, song: &LoroDoc, comments: Option<&LoroDoc>, p
                 _ => out.left.push(label(f)),
             }
         }
+    }
+    // The plug-in settings its inserts point at (the ones the sent doc names) go up under the project's id. One the
+    // server doesn't take now goes at the window's next look (online.rs).
+    if !o.states.is_empty() {
+        let named = deep_text(&sent_doc);
+        let used: Vec<(String, Vec<u8>)> = o.states.iter().filter(|(h, _)| named.contains(h.as_str())).map(|(h, b)| (h.clone(), b.clone())).collect();
+        crate::media_sync::put_states(net, &id, used).await;
     }
     // The named versions go with the history, each as the project was then (its version vector), as a version
     // saved offline does. One the server doesn't take is left: the project is online either way.
