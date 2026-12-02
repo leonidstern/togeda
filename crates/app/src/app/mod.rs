@@ -261,7 +261,6 @@ struct Shared {
     live: Mutex<Option<Arc<Live>>>,
     sends: Arc<Sends>,
     status: Mutex<String>,
-    sig: Mutex<(u32, u32)>,
     /// This person's loop: sent once the app connects (timeline_loop.rs).
     looped: Mutex<crate::looping::Loop>,
     /// Ends the app thread's link (`start_app`) when dropped.

@@ -662,9 +662,8 @@ impl Timeline {
             self.want_playing = false;
             editor_core::trace::log("play", format!("stop at beat {:.2}", self.stopped_at));
         } else {
-            let sig = *self.shared.sig.lock().unwrap();
             let from = self.play_from.unwrap_or(self.stopped_at);
-            if l.play_from(from, sig).is_ok() {
+            if l.play_from(from).is_ok() {
                 self.stopped_at = from;
                 self.tb.nav.play_start = Some(from);
                 self.want_playing = true;
@@ -679,8 +678,7 @@ impl Timeline {
         self.stopped_at = beat;
         self.view.playhead = beat;
         if let (true, Some(l)) = (self.want_playing, self.live()) {
-            let sig = *self.shared.sig.lock().unwrap();
-            let _ = l.play_from(beat, sig);
+            let _ = l.play_from(beat);
         }
     }
     fn spec(&self, d: &Drag, cx: &App) -> DragSpec {
@@ -800,6 +798,21 @@ impl Timeline {
     /// Solo or launches changed: send the snapshot with this person's mix (nothing is saved: none of it is shared).
     pub(super) fn on_mix(&mut self, mix: Entity<Mix>, ev: &MixEvent, cx: &mut Context<Self>) {
         if let MixEvent::Live { id } = ev {
+            // A control picked up or let go changes which lanes play: send the snapshot then (not on every move).
+            let now = mix.read(cx).live.clone();
+            let changed = now.len() != self.patch.live.len() || now.keys().any(|k| !self.patch.live.contains_key(k));
+            self.patch.live = now;
+            if changed {
+                if let (Some(doc), Some(l)) = (self.doc.clone(), self.live()) {
+                    let (song, tl) = { let d = doc.read(cx); d.heard() };
+                    let patch = self.patch.clone();
+                    self.behind.send = None;
+                    let turn = self.shared.sends.next();
+                    if let Some(Err(e)) = self.shared.sends.send(turn, || l.resend_with(&song, &tl, |i| patch.apply(i))) {
+                        *self.shared.status.lock().unwrap() = format!("Snapshot not sent: {e}");
+                    }
+                }
+            }
             self.live_to_app(&mix, id, cx); // heard from the next block; the doc write on release resends
             return;
         }
