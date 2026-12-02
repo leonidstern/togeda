@@ -18,6 +18,8 @@ struct Body {
     doc: Option<Entity<Doc>>,
     shared: Arc<Shared>,
     data: Arc<Data>,
+    /// Marks the tab when a collaborator's edit comes in while it is behind.
+    _watch: Option<Subscription>,
 }
 
 struct Tab {
@@ -26,6 +28,9 @@ struct Tab {
     body: Option<Body>,
     /// When it was last in front (a counter): the least recent loaded tabs sleep.
     used: u64,
+    /// The collaborators' edits (Doc::remote_edits) it had when last in front, and whether more came in since: a dot.
+    seen: u64,
+    changed: bool,
 }
 
 pub(super) struct Tabs {
@@ -135,9 +140,10 @@ impl Tabs {
             TabEvent::New => this.new_project(window, cx),
         });
         cx.set_global(Handle { tabs: cx.weak_entity(), window: window.window_handle() });
-        let tab = Tab { name: name_of(&file), file, body: Some(Body { shell, doc, shared, data }), used: 1 };
+        let watch = doc.as_ref().map(|d| Self::watch(d, cx));
+        let tab = Tab { name: name_of(&file), file, body: Some(Body { shell, doc, shared, data, _watch: watch }), used: 1, seen: 0, changed: false };
         // The tabs the last launch had open, asleep until picked (the old app's `TogedaTabs`).
-        let asleep = |f: PathBuf| Tab { name: name_of(&f), file: f, body: None, used: 0 };
+        let asleep = |f: PathBuf| Tab { name: name_of(&f), file: f, body: None, used: 0, seen: 0, changed: false };
         let (before, after) = around;
         let front = before.len();
         let tabs: Vec<Tab> = before.into_iter().map(asleep).chain(std::iter::once(tab)).chain(after.into_iter().map(asleep)).collect();
@@ -164,11 +170,25 @@ impl Tabs {
         (0..self.tabs.len()).find(|&i| same_project(&self.file_of(i, cx), path))
     }
 
+    /// A collaborator's edit in a tab behind marks it (the old tab row's dot, "Changed since you last looked"); the tab
+    /// in front only keeps count.
+    fn watch(doc: &Entity<Doc>, cx: &mut Context<Self>) -> Subscription {
+        cx.observe(doc, |this, doc, cx| {
+            let n = doc.read(cx).remote_edits;
+            let front = this.front;
+            for (i, t) in this.tabs.iter_mut().enumerate() {
+                if !t.body.as_ref().is_some_and(|b| b.doc.as_ref() == Some(&doc)) { continue; }
+                if i == front { t.seen = n; } else if n > t.seen && !t.changed { t.changed = true; cx.notify(); }
+            }
+        })
+    }
+
     fn infos(&self, cx: &App) -> Vec<TabInfo> {
         self.tabs.iter().map(|t| TabInfo {
             name: t.body.as_ref().and_then(|b| b.doc.as_ref()).map_or_else(|| t.name.clone(), |d| d.read(cx).edit.name.clone()),
             asleep: t.body.is_none(),
             playing: t.body.as_ref().is_some_and(|b| b.shell.read(cx).timeline().read(cx).want_playing),
+            changed: t.changed,
         }).collect()
     }
 
@@ -230,7 +250,7 @@ impl Tabs {
         if let Some(i) = self.find(&path, cx) { return self.select(i, window, cx); }
         self.closed.retain(|f| !same_project(f, &path));
         let name = name_of(&path);
-        self.tabs.push(Tab { file: path, name, body: None, used: 0 });
+        self.tabs.push(Tab { file: path, name, body: None, used: 0, seen: 0, changed: false });
         let i = self.tabs.len() - 1;
         self.select(i, window, cx);
     }
@@ -279,6 +299,7 @@ impl Tabs {
         self.front = i;
         self.clock += 1;
         self.tabs[i].used = self.clock;
+        self.tabs[i].changed = false;
         let woke = self.tabs[i].body.is_none();
         if woke {
             match self.load(i, window, cx) {
@@ -293,6 +314,7 @@ impl Tabs {
                 }
             }
         }
+        if let Some(n) = self.tabs[i].body.as_ref().and_then(|b| b.doc.as_ref()).map(|d| d.read(cx).remote_edits) { self.tabs[i].seen = n; }
         if let Some(b) = self.tabs[i].body.as_ref() {
             // A tab that was already loaded connects to the engine again; a new one connects once it has opened.
             self.connect(b, &self.tabs[i].file.clone(), cx);
@@ -323,7 +345,8 @@ impl Tabs {
         let (data, shared) = (Arc::new(data), Arc::new(Shared::default()));
         let shell = proj_shell::make_project(proj_shell::ProjectIn { spec, data: data.clone(), doc: Some(doc), shared: shared.clone(), bench: false, seconds: None, autoplay: false }, window, cx);
         let doc = shell.read(cx).doc();
-        Ok(Body { shell, doc, shared, data })
+        let watch = doc.as_ref().map(|d| Self::watch(d, cx));
+        Ok(Body { shell, doc, shared, data, _watch: watch })
     }
 
     /// The tab in front connects to the engine, which then plays its project (the project as it is now).

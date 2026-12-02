@@ -215,6 +215,44 @@ fn send_for_review_names_the_review_and_asks_for_a_person(cx: &mut TestAppContex
     assert_eq!(view.read_with(cx, |v, cx| v.name_text(cx)), "Night Drive v1");
 }
 
+
+/// A panel with a button, drawn as the window's part "#panel", with the trace's senses listening.
+struct Traced;
+impl Render for Traced {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        crate::app::trace_hooks::new_frame();
+        div().size_full().relative()
+            .child(crate::app::trace_hooks::region("#panel", 0.0, 0.0))
+            .child(crate::kit::Push::new("trace-push", "Press Me").on_click(|_, _, _| {}))
+            .child(crate::app::trace_hooks::senses())
+    }
+}
+
+/// The feedback trace names where a press was, says a click that ran nothing named as a press at its place, and
+/// after it settles, what it did ("→ nothing changed" here: no project behind it).
+#[gpui::test]
+fn the_trace_names_presses_and_says_what_they_did(cx: &mut TestAppContext) {
+    let lines = || editor_core::trace::global().lock().unwrap().events().iter().map(|e| format!("{} {}", e.k, e.d)).collect::<Vec<_>>();
+    let (_view, cx) = cx.add_window_view(|_, _| Traced);
+    cx.run_until_parked();
+    cx.simulate_click(point(px(20.), px(10.)), Modifiers::default()); // on the button // ds-ok: a test's own layout
+    cx.run_until_parked();
+    assert!(lines().iter().any(|l| l == "press trace-push #panel"), "{:?}", lines());
+    // The trace is the process's own, so another test running beside this one can end the probe early: try a few times.
+    let mut did = false;
+    for _ in 0..5 {
+        cx.simulate_click(point(px(300.), px(200.)), Modifiers::default()); // nothing there // ds-ok: a test's own layout
+        cx.run_until_parked();
+        assert!(lines().iter().any(|l| l.starts_with("press #panel at 300,200")), "{:?}", lines());
+        // The probe reads the window again 300 ms (wall clock) after the line.
+        std::thread::sleep(std::time::Duration::from_millis(350));
+        cx.executor().advance_clock(std::time::Duration::from_millis(400));
+        cx.run_until_parked();
+        if lines().iter().any(|l| l.starts_with("press #panel at 300,200 → nothing changed")) { did = true; break; }
+    }
+    assert!(did, "{:?}", lines());
+}
+
 /// A header's accessible controls (what VoiceOver reads over the painted ones): the name, Mute, Solo and Record
 /// Enable as named switches, the volume and pan as sliders with their words; Main has its volume only; a short
 /// header has no boxes.

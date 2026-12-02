@@ -2,6 +2,7 @@
 use super::*;
 
 mod alternatives;
+mod glance;
 mod bringin;
 mod export_aaf;
 mod lock;
@@ -356,7 +357,13 @@ impl Shell {
     /// The dimmed layer under a sheet: it holds the keyboard unless the sheet focused something of its own, and Esc
     /// closes the sheet (a field or a pop-up in it answers Esc first). An export's status keeps its own Esc.
     fn sheet_layer(&mut self, v: gpui::AnyView, window: &mut Window, cx: &mut Context<Self>) -> gpui::Div {
-        if std::mem::take(&mut self.sheet_new) && !self.sheet_focus.contains_focused(window, cx) { window.focus(&self.sheet_focus, cx); }
+        // Checked once this frame is drawn: before that the sheet's own field (focused by whoever opened it) isn't in
+        // the layer yet, and taking the keyboard here left typing to the window's keys (Space in Send Feedback played).
+        if std::mem::take(&mut self.sheet_new) {
+            cx.defer_in(window, |this, window, cx| {
+                if this.sheet.is_some() && !this.sheet_focus.contains_focused(window, cx) { window.focus(&this.sheet_focus, cx); }
+            });
+        }
         div().absolute().inset_0().occlude().track_focus(&self.sheet_focus)
             .on_key_down(cx.listener(|this, ev: &gpui::KeyDownEvent, window, cx| {
                 if ev.keystroke.key == "escape" && this.export_cancel.is_none() && this.sheet.is_some() { cx.stop_propagation(); this.close_sheet(window, cx); }
@@ -496,6 +503,9 @@ impl Shell {
         }
         if let Some(s) = &self.sheet { w.layout.push(format!("sheet open: {}", super::trace_hooks::sheet_name(s))); }
         if self.audio.is_some() { w.layout.push("Audio menu open".into()); }
+        // What looks wrong, then each part of the window as "#id x,y wxh" (browser.ts layoutLines).
+        w.layout.extend(super::trace_hooks::problems(window));
+        w.layout.extend(super::trace_hooks::regions_text());
         w.state.insert("view".into(), view.into());
         if let Some(d) = &self.doc {
             let d = d.read(cx);
@@ -929,6 +939,8 @@ impl Shell {
 
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // The feedback trace: this project is in front, and its parts are named where they are drawn.
+        super::trace_hooks::front(cx.entity().downgrade(), self.timeline.read(cx).want_playing);
         // A comparison that finishes while an export's status (its progress, Cancel or result) is up waits until it closes.
         let export_up = self.export_cancel.is_some() || self.sheet.clone().is_some_and(|s| s.downcast::<crate::panels::export::ExportStatus>().is_ok());
         let asked = if export_up { None } else { self.conform_ask.borrow_mut().take() };
@@ -954,9 +966,14 @@ impl Render for Shell {
             .on_action(cx.listener(|this, _: &commands::SendFeedback, window, cx| this.open_feedback(window, cx)))
             .on_action(cx.listener(|this, _: &commands::KeyboardShortcuts, window, cx| this.open_shortcuts(window, cx)))
                 .child(self.toolbar.clone())
-                .child(div().flex_1().min_h_0().child(self.timeline.clone())).child(self.info.clone())
+                .child(div().flex_1().min_h_0().relative()
+                    .child(super::trace_hooks::region("#timeline", theme::W_HEADER + 120.0, theme::H_RULER + 40.0)).child(self.timeline.clone()))
+                .child(self.info.clone())
                 .children(floating)
-                .children(self.sheet.clone().map(|v| self.sheet_layer(v, window, cx)));
+                .children(self.sheet.clone().map(|v| self.sheet_layer(v, window, cx)))
+                .child(div().absolute().top_0().left_0().w_full().h(px(super::TOOLBAR_H)).child(super::trace_hooks::region("#toolbar", 0.0, 0.0)))
+                .child(div().absolute().bottom_0().left_0().w_full().h(theme::sp(6.)).child(super::trace_hooks::region("#info", 0.0, 0.0)))
+                .child(super::trace_hooks::senses());
         };
         // The timeline isn't drawn while the Session View shows: feed the mix its transport and meters from here.
         let main: gpui::AnyView = match (&self.session, self.in_session) {
@@ -1069,7 +1086,8 @@ impl Render for Shell {
             .child(self.toolbar.clone())
             .child(div().flex_1().min_h_0().flex()
             .when(self.browser_open, |d| d.child(
-                div().w(px(theme::W_BROWSER)).flex_none().h_full().border_r_1().border_color(theme::c(theme::EDGE)).child(browser.cached(kept())),
+                div().w(px(theme::W_BROWSER)).flex_none().h_full().border_r_1().border_color(theme::c(theme::EDGE))
+                    .child(super::trace_hooks::region("#browser", 0.0, 0.0)).child(browser.cached(kept())),
             ))
             .child(
                 div()
@@ -1086,9 +1104,13 @@ impl Render for Shell {
                     .children(update_bar(cx))
                     .children(self.safe_bar(cx))
                     .children(self.missing_bar(cx))
-                    .child(self.preview_guard(div().flex_1().min_h_0().relative().child(main), cx))
+                    .child(self.preview_guard(div().flex_1().min_h_0().relative()
+                        // At least the ruler and one track, and room for a clip beside the headers.
+                        .child(super::trace_hooks::region(if self.in_session { "#session" } else { "#timeline" }, theme::W_HEADER + 120.0, theme::H_RULER + 40.0))
+                        .child(main), cx))
                     .when(!detail_hidden, |d| d.child(
                         div().flex_none().h(px(detail_h)).flex().flex_col()
+                            .child(super::trace_hooks::region("#detail", 0.0, 0.0))
                             .children(self.detail.clone())
                             .child(div().flex_1().min_h_0().child(match (roll, clip_view) {
                                 _ if points_open && show_clip => div().size_full().children(self.point_view.clone()).into_any_element(),
@@ -1100,12 +1122,17 @@ impl Render for Shell {
                             })),
                     )),
             )
-            .when(self.side_open.is_some(), |d| d.child(div().w(px(theme::W_SIDE)).flex_none().h_full().border_l_1().border_color(theme::c(theme::EDGE)).child(side.cached(kept())))))
+            .when(self.side_open.is_some(), |d| d.child(div().w(px(theme::W_SIDE)).flex_none().h_full().border_l_1().border_color(theme::c(theme::EDGE))
+                .child(super::trace_hooks::region("#side", 0.0, 0.0)).child(side.cached(kept())))))
             .child(self.info.clone())
             .children(floating)
             .children(self.plugin_pop.clone().filter(|_| self.sheet.is_none())) // a sheet (Project Settings…) sits over it
             .children(self.sheet.clone().map(|v| self.sheet_layer(v, window, cx)))
             .children(loading)
+            // The toolbar and the info bar, named where they are (a tab row may sit above the window's top).
+            .child(div().absolute().top_0().left_0().w_full().h(px(super::TOOLBAR_H)).child(super::trace_hooks::region("#toolbar", 0.0, 0.0)))
+            .child(div().absolute().bottom_0().left_0().w_full().h(theme::sp(6.)).child(super::trace_hooks::region("#info", 0.0, 0.0)))
+            .child(super::trace_hooks::senses())
     }
 }
 
