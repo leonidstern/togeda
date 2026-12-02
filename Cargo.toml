@@ -14,10 +14,11 @@ exclude = ["services", "crates/fixtures"] # fixtures: made by crates/project/par
 [workspace.dependencies]
 # Loro's version is the file format: one pin for every crate that opens a project.
 loro = "=1.19.1"
-# GPUI from Zed's repository at one commit (crates.io's gpui is a year behind and has no gpui_platform).
+# GPUI from Zed's repository at one commit (Zed main, 2026-12-02; crates.io's gpui 0.2.2 has no gpui_platform, and
+# github.com/zed-industries/gpui is only a README so far: move there once it has the code).
 # Only Apache-2.0 crates of that repository may be added: its ui, theme, settings, editor, rope and text are GPL.
-gpui = { git = "https://github.com/zed-industries/zed", rev = "6a55b1cc65b3eadd6134174b4ab202b47bba0641" }
-gpui_platform = { git = "https://github.com/zed-industries/zed", rev = "6a55b1cc65b3eadd6134174b4ab202b47bba0641" }
+gpui = { git = "https://github.com/zed-industries/zed", rev = "a95b361b224c3066dedbe6a08a55de2807076af7" }
+gpui_platform = { git = "https://github.com/zed-industries/zed", rev = "a95b361b224c3066dedbe6a08a55de2807076af7" }
 
 [profile.dev]
 split-debuginfo = "unpacked"

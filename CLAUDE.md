@@ -212,6 +212,9 @@ follow, add one line here in the same PR.
   tokens in `web/src/theme.css`.
 - **Font weights Regular (400) to Medium (500) only.** Never semibold/bold
   or CSS weight 600+.
+- **Inter everywhere** (Leo 2026-12-02, "i like chromium inter best", over SF Pro Display): the native app bundles it
+  on every system and every window root sets `theme::font_family()` (a root without it falls back to the system font:
+  DejaVu on Linux, SF on a Mac); the web's `--font-sans` is Inter.
 - Icons are 1 px line drawings (`svg.icon.stroke`).
 - **Colors**: dark theme, Apple-style greys and accent (#0a84ff = selected/on;
   blue means on or selected, nothing else). Track colors are Leo's palette
