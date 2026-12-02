@@ -440,7 +440,9 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
             }
             data.chips_x.lock().unwrap().insert(t.id.clone(), chips_x - ox);
             if t.midi {
-                text(window, cx, "MIDI", ox + HEADER_W - 88.0, y + 10.0, T_XS, hex(theme::FG_2));
+                // Left of Record Enable (MIDI tracks arm too), so the two never overlap.
+                let mw = text_width(window, "MIDI", T_XS);
+                text(window, cx, "MIDI", ox + crate::header::ARM.0 - 6.0 - mw, y + 10.0, T_XS, hex(theme::FG_2));
             }
             // Volume and pan: the mixer's knobs (Leo 2026-11-30: knobs, not sliders), with their values beside them.
             if let Some(&(db, pan)) = ov.mix.get(&t.id) {
