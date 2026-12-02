@@ -74,8 +74,11 @@ impl Timeline {
                 m.update(cx, |t, cx| if let Some(g) = t.pic_win.grab.as_mut() {
                     let (dx, dy) = (f32::from(ev.position.x) - g.x0, f32::from(ev.position.y) - g.y0);
                     if !g.moved && dx.abs() + dy.abs() < 3.0 { return; } // a click (or a double-click's first) moves nothing
+                    let first = !g.moved;
                     g.moved = true;
                     g.now = if g.edge.is_empty() { (g.start.0 + dx, g.start.1 + dy, g.start.2) } else { pr::resize(g.edge, g.start, dx, dy, max_w, aspect) };
+                    // The first real move leaves full screen, so the box follows the pointer from then on.
+                    if first { if let Some(pv) = t.picture.clone() { pv.update(cx, |v, cx| v.set_full(false, cx)); } }
                     cx.notify();
                 }).ok();
             });
