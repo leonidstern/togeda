@@ -21,6 +21,57 @@ pub fn open_source(path: &Path) -> togeda_video::Result<Box<dyn FrameSource>> {
     togeda_video::open_native(path)
 }
 
+/// A cut list played natively (CLAUDE.md "Played natively"): the engine's CutLive draws each frame from the list's text
+/// and the project's Picture folder, at most 1920 wide. Mac app only; elsewhere the reason.
+pub fn open_cut(c: &editor_core::to_share::CutPic, folder: &Path) -> togeda_video::Result<Box<dyn FrameSource>> {
+    let info = Info { width: c.w.max(16), height: c.h.max(16), duration: c.dur.max(1.0 / c.fps), fps: c.fps, drop_frame: false, start_frame: 0 };
+    #[cfg(all(feature = "native", target_os = "macos"))]
+    {
+        let pic = folder.join("Picture");
+        let p = togeda_engine::cut::CutPlayer::list(&c.list, &pic.to_string_lossy(), &fonts().to_string_lossy()).map_err(togeda_video::Error::Open)?;
+        Ok(Box::new(CutSource { player: p, info }))
+    }
+    #[cfg(not(all(feature = "native", target_os = "macos")))]
+    {
+        let _ = folder;
+        #[cfg(not(target_os = "macos"))]
+        if std::env::var("TOGEDA_FAKE_PICTURE").is_ok() {
+            return Ok(Box::new(togeda_video::FakeSource::new(info.width, info.height, info.fps, info.frames())));
+        }
+        Err(togeda_video::Error::Unsupported("a cut list plays in the Togeda app for Mac"))
+    }
+}
+
+/// Inter for a cut list's titles: the app bundle's Resources/fonts, else the repository's (a development run).
+#[cfg(all(feature = "native", target_os = "macos"))]
+fn fonts() -> PathBuf {
+    if let Ok(f) = std::env::var("TOGEDA_FONTS") { return f.into(); }
+    let bundled = std::env::current_exe().ok().and_then(|e| Some(e.parent()?.parent()?.join("Resources/fonts")));
+    bundled.filter(|p| p.is_dir()).unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("fonts"))
+}
+
+#[cfg(all(feature = "native", target_os = "macos"))]
+struct CutSource { player: togeda_engine::cut::CutPlayer, info: Info }
+
+#[cfg(all(feature = "native", target_os = "macos"))]
+impl FrameSource for CutSource {
+    fn open(_: &Path) -> togeda_video::Result<Self> { Err(togeda_video::Error::Unsupported("open a cut list with open_cut")) }
+    fn info(&self) -> &Info { &self.info }
+    fn seek(&mut self, _: f64) -> togeda_video::Result<()> { Ok(()) }
+    fn frame_at(&mut self, t: f64) -> togeda_video::Result<Frame> {
+        let t = t.clamp(0.0, self.info.duration);
+        let (w, h) = if self.info.width > 1920 { (1920, (self.info.height as u64 * 1920 / self.info.width as u64) as u32 & !1) } else { (self.info.width, self.info.height) };
+        // The shots' frames come from their decoders a moment later the first time: wait for them a little.
+        for _ in 0..100 {
+            if let Some((width, height, rgba)) = self.player.frame(t, false, w, h) {
+                return Ok(Frame { index: self.info.index_at(t), width, height, rgba });
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        Err(togeda_video::Error::Decode("the cut list's frame wasn't ready".into()))
+    }
+}
+
 /// The picture file in `<folder>/Picture/`: the one named like the project's video, else the newest video there.
 pub fn find_picture(folder: &Path, video_name: Option<&str>) -> Option<PathBuf> {
     let dir = folder.join("Picture");

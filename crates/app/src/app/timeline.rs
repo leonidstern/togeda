@@ -311,12 +311,18 @@ impl Timeline {
                 (d.folder(), d.song.picture.video.as_ref().and_then(|v| v["name"].as_str().map(str::to_string)), d.song.picture.at)
             };
             let status = |m: String| *self.shared.status.lock().unwrap() = m;
-            match crate::picture_mount::find_picture(&folder, name.as_deref()) {
+            // A cut list is drawn by the engine from its text and the Picture folder, not read from a file.
+            let cut = editor_core::to_share::cut_of(&doc.read(cx).song);
+            let found = match &cut {
+                Some(c) => Some((folder.join("Picture").join(&c.name), crate::picture_mount::open_cut(c, &folder))),
+                None => crate::picture_mount::find_picture(&folder, name.as_deref()).map(|p| { let s = crate::picture_mount::open_source(&p); (p, s) }),
+            };
+            match found {
                 None => {
                     self.picture_on = false;
                     if !self.fetch_linked_picture(cx) { *self.shared.status.lock().unwrap() = "No picture in this project's Picture folder".into(); }
                 }
-                Some(path) => match crate::picture_mount::open_source(&path) {
+                Some((path, opened)) => match opened {
                     Ok(src) => {
                         let pv = crate::picture::mount(cx, src, at);
                         self.picture_sub = Some(cx.subscribe(&pv, |this, _, ev: &PictureEvent, cx| this.on_picture(ev, cx)));

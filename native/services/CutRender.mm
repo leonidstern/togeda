@@ -2033,5 +2033,28 @@ int togeda_engine_cut_video(void* cut, const char* path, char* err, unsigned lon
 void* togeda_engine_cut_frame(void* cut, double t, int playing, int w, int h, int ycc) {
     return cut ? static_cast<bridge::CutLive*>(cut)->frame(t, playing != 0, w, h, ycc != 0) : nullptr;
 }
+int togeda_engine_cut_rgba(void* cut, double t, int playing, int w, int h, unsigned char* out, unsigned long cap, int* ow, int* oh) {
+    if (!cut || !out || !ow || !oh) return 1;
+    auto pb = static_cast<CVPixelBufferRef>(static_cast<bridge::CutLive*>(cut)->frame(t, playing != 0, w, h, false));
+    if (!pb) return 1;
+    const int fw = int(CVPixelBufferGetWidth(pb)), fh = int(CVPixelBufferGetHeight(pb));
+    *ow = fw, *oh = fh;
+    int rc = 0;
+    if (CVPixelBufferGetPixelFormatType(pb) != kCVPixelFormatType_32BGRA) rc = 1;
+    else if (uint64_t(fw) * uint64_t(fh) * 4 > cap) rc = 2;
+    else if (CVPixelBufferLockBaseAddress(pb, kCVPixelBufferLock_ReadOnly) != kCVReturnSuccess) rc = 1;
+    else {
+        const auto* base = static_cast<const uint8_t*>(CVPixelBufferGetBaseAddress(pb));
+        const size_t row = CVPixelBufferGetBytesPerRow(pb);
+        for (int y = 0; y < fh; ++y) {
+            const uint8_t* s = base + size_t(y) * row;
+            uint8_t* d = out + size_t(y) * size_t(fw) * 4;
+            for (int x = 0; x < fw; ++x, s += 4, d += 4) d[0] = s[2], d[1] = s[1], d[2] = s[0], d[3] = s[3];
+        }
+        CVPixelBufferUnlockBaseAddress(pb, kCVPixelBufferLock_ReadOnly);
+    }
+    CVPixelBufferRelease(pb);
+    return rc;
+}
 void togeda_engine_cut_close(void* cut) { delete static_cast<bridge::CutLive*>(cut); }
 }
