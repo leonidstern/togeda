@@ -800,7 +800,7 @@ impl BrowserPanel {
                 let doc = self.doc.clone();
                 row.child(
                     Push::new("tracks-show-all", "Show All").small().disabled(!any_hidden).on_click(move |_, _, cx| {
-                        doc.update(cx, |d, cx| { d.hidden.clear(); cx.notify(); });
+                        doc.update(cx, |d, cx| { d.hidden.clear(); editor_core::track_layout::keep_hidden(&d.edit.path, &d.hidden); cx.notify(); });
                     }),
                 )
                 .into_any_element()

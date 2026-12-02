@@ -129,7 +129,7 @@ pub(super) fn make_project(p: ProjectIn, window: &mut Window, cx: &mut App) -> E
             lanes,
         }
     });
-    timeline.update(cx, |t, cx| { t.load_loop(cx); t.refresh_pins(cx); t.watch_plugin_windows(cx); });
+    timeline.update(cx, |t, cx| { t.load_loop(cx); t.load_view(cx); t.refresh_pins(cx); t.watch_plugin_windows(cx); });
     // Agents' edits from the project's folder (in at the next bar while playing, named in the info bar), and their asks
     // through its inbox: selection, show, watch --window.
     if let Some(d) = &doc {

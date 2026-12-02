@@ -61,16 +61,14 @@ impl Old {
     /// What the account kept in its user metadata (`togedaKeys`, `togedaFades`, `togedaCollections`, `togedaPins`,
     /// `togedaMidi`): the old window wrote it with every change, as it wrote the key here.
     pub fn account(&self, key: &str) -> Option<Value> { self.user()?.get("user_metadata")?.get(key).cloned() }
-    /// The name the old window wrote with (account.ts `nameOf`), which keyed each person's MIDI mappings in a project.
+    /// The name the old window wrote with (account.ts `nameOf`), which keyed each person's MIDI mappings in a project
+    /// (none read when the session sits in the Keychain: see `settings::midi_project` for local projects).
     pub fn names(&self) -> Vec<String> {
         let mut out = vec![];
         if let Some(u) = self.user() {
             let m = |k: &str| u.get("user_metadata").and_then(|x| x.get(k)).and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_string);
             let email = u.get("email").and_then(Value::as_str).and_then(|e| e.split('@').next()).filter(|s| !s.is_empty()).map(str::to_string);
             if let Some(n) = m("full_name").or_else(|| m("name")).or(email) { out.push(n); }
-        }
-        if let Some(me) = self.json("togeda.me").and_then(|v| v.get("name").and_then(Value::as_str).map(str::to_string)) {
-            if !out.contains(&me) { out.push(me); }
         }
         out.push("Guest".into());
         out
@@ -250,11 +248,31 @@ pub fn after_open(old: &Old, prefs: &mut dyn Prefs, file: &Path, doc: &loro::Lor
     let key = file.display().to_string();
     let mut done: Vec<String> = prefs.get("migrated.midi").and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default();
     if let (Some(p), false) = (midi, done.contains(&key)) {
-        settings::midi_project(old, doc, &key, p);
+        let local = project_id_of(file).is_some_and(|id| old.local_projects().iter().any(|l| l.id == id));
+        settings::midi_project(old, doc, &key, p, local);
         done.push(key);
         prefs.set("migrated.midi", serde_json::json!(done));
     }
     if let Some(folder) = file.parent() { settings::agent_sessions(old, folder, threads); }
+}
+
+/// The real first-launch pass, for the app's start: returns the project the old window had open last (opened when
+/// the Mac has no recent one yet).
+pub fn run_launch(data: &Path) -> Option<PathBuf> {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| d.as_millis() as f64);
+    let r = launch(&Old::at(data), &mut RealPrefs, &Targets::real(data), now);
+    if r != Report::default() {
+        println!("from the old window: {} settings, {} presets ({} without a body here), {} MIDI mappings, {} projects made from working copies",
+            r.settings.len(), r.presets, r.presets_without_body, r.midi, r.projects_made.len());
+    }
+    r.last
+}
+
+/// The real project-open pass after the doc is read (`after_open` with this computer's files).
+pub fn run_after_open(file: &Path, doc: &loro::LoroDoc, threads: &[String]) {
+    let data = crate::session::default_data_dir();
+    if !data.join("app-state.json").is_file() { return; }
+    after_open(&Old::at(&data), &mut RealPrefs, file, doc, threads, crate::midimap::Store::path().as_deref());
 }
 
 /// The real thing at a project's open: its working copy's edits in first (`docs::bring_in`), quietly when there is

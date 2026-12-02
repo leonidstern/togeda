@@ -179,11 +179,19 @@ pub fn midi_global(old: &Old, path: &Path) -> usize {
 }
 
 /// This person's mappings in one project (doc map `midi`, under the name the old window wrote with) into
-/// midi-map.json under the project's file, when it has none there.
-pub fn midi_project(old: &Old, doc: &loro::LoroDoc, key: &str, path: &Path) -> usize {
+/// midi-map.json under the project's file, when it has none there. A project that only ever lived on this Mac
+/// (`local`) has no one else's: every name's mappings in it are the person's (signed out, then in, or a session
+/// the Keychain keeps), joined.
+pub fn midi_project(old: &Old, doc: &loro::LoroDoc, key: &str, path: &Path, local: bool) -> usize {
     let map = doc.get_map("midi");
-    let raw = old.names().iter().find_map(|n| map.get(n).and_then(|v| v.into_value().ok()).and_then(|v| v.as_string().map(|s| s.to_string())));
-    let Some(list) = raw.and_then(|r| serde_json::from_str::<Value>(&r).ok()).filter(Value::is_array) else { return 0 };
+    let text = |n: &str| map.get(n).and_then(|v| v.into_value().ok()).and_then(|v| v.as_string().map(|s| s.to_string()));
+    let lists: Vec<String> = if local { map.keys().filter_map(|k| text(&k)).collect() } else { old.names().iter().filter_map(|n| text(n)).take(1).collect() };
+    let mut all: Vec<Value> = vec![];
+    for l in lists.iter().filter_map(|r| serde_json::from_str::<Value>(r).ok()).filter_map(|v| v.as_array().cloned()) {
+        for m in l { if !all.iter().any(|x| x.get("id") == m.get("id")) { all.push(m); } }
+    }
+    if all.is_empty() { return 0; }
+    let list = Value::Array(all);
     let mut store = std::fs::read_to_string(path).map(|t| crate::midimap::Store::parse(&t)).unwrap_or_default();
     if store.projects.get(key).is_some_and(|l| !l.is_empty()) { return 0; }
     let got = crate::midimap::Store::parse(&json!({ "global": list }).to_string()).global;

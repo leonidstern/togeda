@@ -74,13 +74,18 @@ fn same_history(a: &VersionVector, b: &VersionVector) -> bool {
     !has(a) || !has(b) || a.iter().any(|(p, c)| *c > 0 && b.get(p).is_some_and(|x| *x > 0))
 }
 
-/// Imports what `from` has and `into` lacks. The number of ops it added; None when the two aren't one history.
-fn merge(into: &LoroDoc, from: &LoroDoc) -> Result<Option<usize>> {
-    let (before, theirs) = (into.oplog_vv(), from.oplog_vv());
+/// Imports the copy into `into`: its snapshot, then its updates (an update whose history only `into` holds, as after
+/// the old window's compaction or with no snapshot, applies there). The number of ops it added; None when the copy
+/// is another history than `into`'s.
+fn merge(into: &LoroDoc, copy: &Copy) -> Result<Option<usize>> {
+    let theirs = copy.doc()?.oplog_vv();
+    let before = into.oplog_vv();
     if !same_history(&before, &theirs) { return Ok(None); }
-    let count = |v: &VersionVector| v.iter().map(|(_, c)| *c as usize).sum::<usize>();
+    let count = |v: &VersionVector| v.values().map(|c| *c as usize).sum::<usize>();
     let was = count(&before);
-    into.import(&from.export(ExportMode::updates(&before)).map_err(|e| anyhow!("export: {e}"))?).map_err(|e| anyhow!("import: {e}"))?;
+    if let Some(s) = &copy.snap { into.import(s).map_err(|e| anyhow!("snap.loro: {e}"))?; }
+    let ups: Vec<Vec<u8>> = copy.log.iter().map(|(_, _, b)| b.clone()).collect();
+    if into.import_batch(&ups).is_err() { for u in &ups { let _ = into.import(u); } }
     Ok(Some(count(&into.oplog_vv()).saturating_sub(was)))
 }
 
@@ -111,11 +116,11 @@ pub fn bring_in(old: &Old, prefs: &mut dyn Prefs, file: &Path) -> Result<Merge> 
         let mut parts = read_parts(file)?;
         let doc = LoroDoc::new();
         doc.import(&parts.song).map_err(|e| anyhow!("song.loro: {e}"))?;
-        let song = match &song_copy { Some(c) => merge(&doc, &c.doc()?)?, None => Some(0) };
+        let song = match &song_copy { Some(c) => merge(&doc, c)?, None => Some(0) };
         let Some(song) = song else { return Ok(Merge::Apart) };
         let notes_doc = LoroDoc::new();
         if let Some(b) = &parts.comments { notes_doc.import(b).map_err(|e| anyhow!("comments.loro: {e}"))?; }
-        let comments = match &notes_copy { Some(c) => merge(&notes_doc, &c.doc()?)?.unwrap_or(0), None => 0 };
+        let comments = match &notes_copy { Some(c) => merge(&notes_doc, c)?.unwrap_or(0), None => 0 };
         if song + comments == 0 { Merge::Nothing } else {
             if song > 0 { parts.song = doc.export(ExportMode::Snapshot).map_err(|e| anyhow!("export: {e}"))?; }
             if comments > 0 { parts.comments = Some(notes_doc.export(ExportMode::Snapshot).map_err(|e| anyhow!("export: {e}"))?); }

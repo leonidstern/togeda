@@ -67,8 +67,13 @@ fn the_working_copys_edits_come_into_the_file_and_nothing_goes() {
     std::fs::write(old.dir.join("Docs").join(ID).join("log").join("000000000003.upd"), u4).unwrap();
     assert!(matches!(docs::bring_in(&o, &mut prefs, &file).unwrap(), docs::Merge::Brought { song: 1, comments: 0 }));
     assert!(has(&file_doc(&file).0, "mig", "four"));
-    // The old files are left as they were.
-    assert!(old.dir.join("Docs").join(ID).join("snap.loro").is_file());
+    // A copy with no snapshot, only updates on top of the file's history (the old window's log after the folder copy).
+    let u5 = edit(&win, "mig", "five", "5");
+    std::fs::remove_file(old.dir.join("Docs").join(ID).join("snap.loro")).unwrap();
+    for e in std::fs::read_dir(old.dir.join("Docs").join(ID).join("log")).unwrap() { std::fs::remove_file(e.unwrap().path()).unwrap(); }
+    std::fs::write(old.dir.join("Docs").join(ID).join("log").join("000000000004.upd"), u5).unwrap();
+    assert!(matches!(docs::bring_in(&o, &mut prefs, &file).unwrap(), docs::Merge::Brought { song: 1, comments: 0 }));
+    assert!(has(&file_doc(&file).0, "mig", "five"));
 }
 
 struct Editor;
@@ -232,6 +237,14 @@ fn a_projects_midi_mappings_and_agent_sessions_come_at_its_open() {
     assert_eq!(m.for_project(&file.display().to_string())[0].target, "vol:t1");
     let s = crate::agent_ask::Sessions::load(file.parent().unwrap());
     assert_eq!((s.get("c1"), s.get("other")), (Some("s-1"), None));
+    // A project only this Mac had: every name's mappings in it are the person's (the session sat in the Keychain).
+    let midi2 = tmp.path().join("cfg/midi-map-2.json");
+    doc.get_map("midi").insert("Anna K", json!([{ "id": "m3", "src": { "port": "Keys", "kind": "cc", "ch": 0, "n": 21 }, "target": "pan:t1", "min": 0, "max": 1, "takeover": "pickup", "knob": "abs" }]).to_string()).unwrap();
+    doc.commit();
+    let o2 = { old.state(&[("togeda.localProjects", json!([{ "id": ID, "name": "Night", "at": 1 }]).to_string())]); Old::at(&old.dir) };
+    after_open(&o2, &mut BTreeMap::new(), &file, &doc, &[], Some(&midi2));
+    let m2 = crate::midimap::Store::parse(&std::fs::read_to_string(&midi2).unwrap());
+    assert_eq!(m2.for_project(&file.display().to_string()).len(), 2);
     // Deleted in the native editor later: not brought back.
     std::fs::write(&midi, "{}").unwrap();
     after_open(&o, &mut prefs, &file, &doc, &[], Some(&midi));
@@ -246,3 +259,4 @@ fn nothing_old_is_nothing_done() {
     assert_eq!(r, Report::default());
     assert!(prefs.contains_key(DONE));
 }
+

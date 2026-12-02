@@ -43,15 +43,18 @@ pub fn run() -> anyhow::Result<()> {
             s => spec = s.to_string(),
         }
     }
+    // The first start after the update from the old window: what it kept for this person comes over, once.
+    let old_last = (!bench && !check_only).then(|| editor_core::migrate::run_launch(&app_data)).flatten();
     #[cfg(feature = "native")]
     // The engine starts after the window's first frame (see below); `--check` has no window, so it starts at once.
     let native = (!no_app && !bench).then(|| if check_only { native::start_engine(&app_data, true) } else { native::prepare() });
     #[cfg(feature = "native")]
     if native.is_some() && !check_only && spec == "synthetic:100x50" {
-        if let Some(p) = native::last_project() {
+        if let Some(p) = native::last_project().or_else(|| old_last.as_ref().map(|p| p.to_string_lossy().into_owned())) {
             spec = p; // state restoration: the project that was open last
         }
     }
+    let _ = &old_last;
     if check_only {
         return check(&spec, &app_data, seconds.unwrap_or(1.0));
     }
