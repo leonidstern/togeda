@@ -373,7 +373,16 @@ pub struct Library {
     pub places: Vec<Place>,
     /// Is the Togeda app connected (plug-ins, Places and playback come from it)?
     pub app: bool,
+    /// Places' folders open in the browser and what the app listed in them (by `browse::folder_key`).
+    pub place_open: std::collections::BTreeSet<String>,
+    pub place_lists: std::collections::HashMap<String, editor_core::browse::Listing>,
+    /// My Library: the account's files, once asked for.
+    pub my_library: MyLibrary,
 }
+
+/// My Library's list (web main.tsx `library`): not asked yet, on its way, here, or why not.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub enum MyLibrary { #[default] NotLoaded, Loading, Got(Vec<editor_core::browse::LibraryFile>), Failed(String) }
 
 impl Library {
     /// A fresh library of this Mac's projects (the Projects list and its marks).
