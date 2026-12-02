@@ -398,6 +398,7 @@ impl DevicePanel {
                                 p.presets.drag = Some(MacroDrag { track: tid2.clone(), rack: r2.clone(), n: n as i64, y0: y, v0, moved: false });
                             });
                         })
+                        .cursor(gpui::CursorStyle::ResizeUpDown) // drag up or down
                         .child(canvas(|_, _, _| (), move |b, _, window, _| knob::paint(window, b, v, 0.0, false)).size(px(KNOB))))
                     .child(div().flex_1().min_w_0().text_size(px(theme::T_XS)).line_height(px(crate::panels::devices::LEAD_XS)).text_color(theme::c(theme::FG)).line_clamp(2).child(text)))
         }).collect::<Vec<_>>();

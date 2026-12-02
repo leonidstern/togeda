@@ -1258,6 +1258,7 @@ impl Shell {
             ("playing", yes(tl.want_playing)),
             ("playhead", format!("{:.2}", tl.view.playhead)),
             ("zoom", format!("{:.1}", tl.view.ppb)),
+            ("cursor", format!("{:?}", tl.cursor)),
             ("info", cx.try_global::<crate::info::Info>().map_or(String::new(), |i| i.text().to_string())),
         ];
         if let Some(doc) = &self.doc {
@@ -1278,6 +1279,7 @@ impl Shell {
             let sel: Vec<_> = d.selected_clips.ids().iter().filter_map(|i| s.clips.iter().find(|c| &c.id == i)).collect();
             g.push(("track_names", names(&|_| true)));
             g.push(("muted_tracks", names(&|t| t.mute)));
+            g.push(("hidden_tracks", names(&|t| d.hidden.contains(&t.id)))); // for this person (the Tracks list)
             g.push(("protected_tracks", names(&|t| t.protect.is_some())));
             g.push(("group_tracks", names(&|t| t.group)));
             g.push(("vca_tracks", names(&|t| t.vca)));
