@@ -205,7 +205,7 @@ impl Timeline {
             let id = id.clone();
             Swatch::new(None, m.color.is_none(), act(Box::new(move |t, _, cx| { t.write("Section Color", cx, |e| e.set_marker(&id, None, None, Some(None))); })))
         }];
-        for (i, rgb) in project::PALETTE.iter().enumerate() {
+        for (i, rgb) in project::KEPT.iter().map(|&i| (i as usize, &project::PALETTE[i as usize])) {
             let id = id.clone();
             colors.push(Swatch::new(Some(*rgb), m.color.is_some_and(|c| c as usize == i),
                 act(Box::new(move |t, _, cx| { t.write("Section Color", cx, |e| e.set_marker(&id, None, None, Some(Some(i as f64)))); }))));

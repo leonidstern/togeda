@@ -225,7 +225,7 @@ impl Timeline {
                 // Clip Color: the track's (hollow), then the palette, as squares in the menu itself.
                 let g = ids.clone();
                 let mut colors = vec![Swatch::new(None, c.color.is_none(), act(&me, move |t, cx| { t.write("Clip Color", cx, |e| e.set_clip_look(&g, None, Some(None), None)); }))];
-                for (i, rgb) in project::PALETTE.iter().enumerate() {
+                for (i, rgb) in project::KEPT.iter().map(|&i| (i as usize, &project::PALETTE[i as usize])) {
                     let g = ids.clone();
                     colors.push(Swatch::new(Some(*rgb), c.color == Some(i as i64), act(&me, move |t, cx| { t.write("Clip Color", cx, |e| e.set_clip_look(&g, None, Some(Some(i as i64)), None)); })));
                 }
@@ -345,7 +345,7 @@ impl Timeline {
             }
             Ctx::Header { track } => {
                 let Some(t) = song.tracks.iter().find(|t| &t.id == track).cloned() else { return vec![] };
-                let colors = project::PALETTE.iter().enumerate().map(|(i, rgb)| {
+                let colors = project::KEPT.iter().map(|&i| (i as usize, &project::PALETTE[i as usize])).map(|(i, rgb)| {
                     let id = t.id.clone();
                     Swatch::new(Some(*rgb), t.color == i as i64, act(&me, move |tl, cx| {
                         tl.write("Track Color", cx, |e| e.set_track(&id, project::edit::TrackFields { color: Some(i as i64), ..Default::default() }));

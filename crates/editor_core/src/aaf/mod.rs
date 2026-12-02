@@ -349,7 +349,7 @@ fn import_into(made: &Path, folder: &Path, plan: Plan, wants: BTreeMap<String, V
         // The new project's empty "Audio 1" makes way for the file's tracks.
         let starter: Vec<String> = e.song().tracks.iter().map(|t| t.id.clone()).collect();
         for (i, (name, vol)) in tracks.iter().enumerate() {
-            let id = e.add_track(name, Some((i % 12) as i64), None);
+            let id = e.add_track(name, Some(project::next_color(i)), None);
             e.set_track(&id, TrackFields { name: None, volume_db: Some(vol.clamp(-96.0, 6.0)), pan: Some(0.0), mute: Some(false), color: None });
             ids.push(id);
         }
