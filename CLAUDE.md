@@ -1329,6 +1329,8 @@ follow, add one line here in the same PR.
   `kit::menu::MenuItem`, shown by `kit::menu::pop` through the Swift shell; Linux and tests draw the kit's Menu.
   Colors in those menus (Leo 2026-12-01, "put track colors compact inside first menu just colors no names"): Clip,
   Track and Section Color are one row of color squares in the menu itself, no submenu and no names (`MenuItem::colors`).
+  Drop-downs (kit Select: Snap, Nudge, Export's pickers and the rest) are NSMenus too (Leo 2026-12-02, "1"): under the
+  button, at least its width, a check on the pick (`menu::pop_wide`).
 - Qt ideas for the native editor (Leo 2026-12-01, "do recs" on the Qt page = 1-6, then "check 8 and 9 too"): an edit's
   save and engine snapshot run off the window's thread, newest only (`Timeline::run_behind`, `EditDoc::save_job`;
   2, the incremental read, is `ReadCache`); one clip selection shared through the Doc; the browser, Chat and device

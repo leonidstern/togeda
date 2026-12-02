@@ -250,8 +250,13 @@ pub fn native(cx: &App) -> bool { cx.has_global::<NativePopup>() }
 /// Shows `items` as the system's context menu at `at` (window coordinates); the picked item runs, then `after`.
 /// Without `NativePopup` it does nothing: callers check `native` first.
 pub fn pop(items: Vec<MenuItem>, at: Point<Pixels>, window: &mut Window, cx: &mut App, after: impl FnOnce(&mut Window, &mut App) + 'static) {
+    pop_wide(items, at, 0., window, cx, after)
+}
+
+/// `pop` for a drop-down: the menu is at least `min_w` points wide (its button's width).
+pub fn pop_wide(items: Vec<MenuItem>, at: Point<Pixels>, min_w: f32, window: &mut Window, cx: &mut App, after: impl FnOnce(&mut Window, &mut App) + 'static) {
     let Some(hook) = cx.try_global::<NativePopup>().map(|h| h.0.clone()) else { return };
-    let mut spec = String::new();
+    let mut spec = if min_w > 0. { format!("W\t{}\n", min_w.round()) } else { String::new() };
     let mut acts = Vec::new();
     let rows: Vec<String> = items.iter().filter_map(|it| match it {
         MenuItem::Item { label, .. } | MenuItem::Sub { label, .. } => Some(label.to_string()),
@@ -275,7 +280,7 @@ pub fn pop(items: Vec<MenuItem>, at: Point<Pixels>, window: &mut Window, cx: &mu
     .detach();
 }
 
-/// One line per row: `I\t<checked>\t<disabled>\t<modifier mask>\t<key equivalent>\t<label>`, `-` a divider,
+/// One line per row (after an optional `W\t<least width>`): `I\t<checked>\t<disabled>\t<modifier mask>\t<key equivalent>\t<label>`, `-` a divider,
 /// `H\t<label>` a heading, `S\t<label>` … `E` a submenu, `C\t<label>\t<rrggbb or ->:<on>,…` a row of color squares
 /// (one number per square). Items are numbered in order, as `acts`.
 fn flatten(items: Vec<MenuItem>, spec: &mut String, acts: &mut Vec<Rc<dyn Fn(&mut Window, &mut App)>>) {
