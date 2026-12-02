@@ -152,11 +152,11 @@ fn paint(p: &Picture, strip: &Rc<Cell<(f32, f32)>>, b: Bounds<Pixels>, window: &
         window.paint_quad(fill(rect(x(p.looped.s), oy + 2.0, x(p.looped.e) - x(p.looped.s), 2.0), c));
     }
     // What the timeline shows: a blue box.
-    let (a, e) = (x(p.view.0).round(), x(p.view.1).round());
+    let (a, e) = (x(p.view.0), x(p.view.1)); // already on device pixels
     let bw = (e - a).max(2.0);
     window.paint_quad(fill(rect(a, oy, bw, h), theme::c(theme::FILL_2)));
     window.paint_quad(gpui::outline(rect(a + 1.0, oy + 1.0, (bw - 2.0).max(2.0), h - 2.0), theme::c(theme::ACCENT), gpui::BorderStyle::default()));
     window.paint_quad(gpui::outline(rect(a, oy, bw, h), theme::c(theme::ACCENT), gpui::BorderStyle::default()));
     // The playhead.
-    window.paint_quad(fill(rect(x(p.playhead).round(), oy, 1.0, h), theme::c(theme::FG)));
+    window.paint_quad(fill(rect(x(p.playhead), oy, 1.0, h), theme::c(theme::FG)));
 }
