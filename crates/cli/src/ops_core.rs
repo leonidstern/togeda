@@ -243,7 +243,13 @@ fn delete(o: &mut Open, a: &Args) -> Result<Out> {
 fn mix(o: &mut Open, a: &Args) -> Result<Out> {
     let name = a.pos.join(" ");
     let numf = |k: &str| -> Result<Option<f64>> { a.str(k).map(|v| v.parse::<f64>().ok().filter(|x| x.is_finite()).ok_or_else(|| anyhow!("{k}: a number, not \"{v}\""))).transpose() };
+    let active = match a.has("active").then(|| a.str("active")) {
+        None => None,
+        Some(None) => Some(true),
+        Some(Some(v)) => match v.as_str() { "on" | "true" => Some(true), "off" | "false" => Some(false), _ => bail!("active: on or off, not \"{v}\"") },
+    };
     if name.to_lowercase() == "main" {
+        if active.is_some() { bail!("--active is for tracks; Main is always active"); }
         if let Some(v) = numf("volume")? { o.ed.set_master_volume(v); }
         return t(format!("Main {} dB", num(song(o).main.as_ref().map_or(0.0, |m| m.volume_db))));
     }
@@ -253,10 +259,7 @@ fn mix(o: &mut Open, a: &Args) -> Result<Out> {
     if let Some(v) = numf("pan")? { f.pan = Some(v.clamp(-1.0, 1.0)); }
     if a.has("mute") { f.mute = Some(a.str("mute").is_some_and(|m| m == "true" || m == "on")); }
     o.ed.set_track(&id, f);
-    if a.has("active") {
-        let on = a.str("active").is_none_or(|m| m == "true" || m == "on");
-        o.ed.set_inactive(std::slice::from_ref(&id), !on);
-    }
+    if let Some(on) = active { o.ed.set_inactive(std::slice::from_ref(&id), !on); }
     let sg = song(o);
     let nt = track_by_id(&sg, &id).ok_or_else(|| anyhow!("no track \"{name}\""))?;
     t(format!("{}  {} dB  pan {}{}{}", nt.name, num(nt.volume_db), num(nt.pan), if nt.mute { "  muted" } else { "" }, if nt.off { "  inactive" } else { "" }))
