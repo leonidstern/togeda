@@ -141,6 +141,28 @@ pub(super) struct HeadIn<'a> {
     pub takes_open: bool,
     /// A group: whether it is open (its members' rows show).
     pub group_open: bool,
+    /// The track's chat: its messages and whether one is new to this person.
+    pub chat: (usize, bool),
+}
+
+/// The chat button (rec 3 of the agent chat page): the toolbar's chat glyph drawn small and the count of messages on
+/// the track, in the accent while one is new to you; no messages, the glyph alone. Always drawn, in the same place.
+pub(super) fn chat_button(window: &mut Window, cx: &mut App, r: (f32, f32, f32, f32), count: usize, new: bool) {
+    boxed(window, r, hex(theme::FILL_3_SOLID));
+    let ink = hex(if count > 0 { theme::FG } else { theme::FG_2 });
+    // The bubble: a 1 px rounded box with a tail, 10 x 7.
+    let (gx, gy) = (r.0 + if count > 0 { 4.0 } else { (r.2 - 10.0) / 2.0 }, r.1 + (r.3 - 9.0) / 2.0);
+    window.paint_quad(quad(rect(gx, gy, 10.0, 7.0), Corners::all(px(theme::R2)), transparent_black(), Edges::all(px(theme::LINE_W)), ink, BorderStyle::default()));
+    let mut tail = gpui::PathBuilder::fill();
+    tail.move_to(point(px(gx + 2.0), px(gy + 6.5)));
+    tail.line_to(point(px(gx + 5.0), px(gy + 6.5)));
+    tail.line_to(point(px(gx + 2.0), px(gy + 9.0)));
+    tail.close();
+    if let Ok(p) = tail.build() { window.paint_path(p, ink); }
+    if count > 0 {
+        let n = if count > 99 { "99+".to_string() } else { count.to_string() };
+        text_m(window, cx, &n, gx + 12.0, r.1 + (r.3 - T_MICRO - 4.0) / 2.0, T_MICRO, hex(if new { theme::ACCENT } else { theme::FG_2 }));
+    }
 }
 
 /// A track's header whose top-left is (ox, y), `h` tall; returns what it laid out.
@@ -162,7 +184,7 @@ pub(super) fn paint_track(window: &mut Window, cx: &mut App, t: &project::Track,
     if !t.lanes.is_empty() { chevron(window, ox + body + 8.0 + if t.group { 20.0 } else { 0.0 }, y + hd::NAME_DY.0 + 9.0, i.takes_open, hex(theme::FG_2)); }
     let name_x = hd::name_x(head.groups.len() as u32, folds);
     // The name: 12 px Medium, wrapped to two lines between words, then the chips after it.
-    let right = if head.can_arm { hd::ARM.0 - 4.0 } else { hd::BODY_R };
+    let right = hd::CHAT.0 - 4.0;
     let mut font_lines = wrap2m(window, &t.name, right - name_x);
     font_lines.truncate(2);
     let dim = head.mute || head.off;
@@ -189,6 +211,7 @@ pub(super) fn paint_track(window: &mut Window, cx: &mut App, t: &project::Track,
         let d = 8.0;
         window.paint_quad(quad(rect(a.0 + (a.2 - d) / 2.0, a.1 + (a.3 - d) / 2.0, d, d), Corners::all(theme::round(d)), hex(if head.armed { theme::WHITE } else { theme::DANGER }), Edges::default(), transparent_black(), BorderStyle::default()));
     }
+    chat_button(window, cx, at(ox, y, hd::CHAT), i.chat.0, i.chat.1);
     // Automation on the track (A): what it shows and the mode, on the line under the name; the inserts move down one.
     let extra = name_h - hd::NAME_DY.1;
     if let Some((r, mode)) = i.auto { lanes::paint::picker(window, cx, r, mode, ox + indent, y + extra); }

@@ -209,7 +209,7 @@ impl Shell {
         // place and taking the keyboard, also when the side panel was closed or on History (the old app's commentOn).
         if let Some(d) = &doc {
             cx.subscribe(d, |s: &mut Shell, _, ev: &crate::panels::DocEvent, cx| {
-                if matches!(ev, crate::panels::DocEvent::Compose) { s.show_side("chat", cx); }
+                if matches!(ev, crate::panels::DocEvent::Compose | crate::panels::DocEvent::ShowChat) { s.show_side("chat", cx); }
             }).detach();
         }
         timeline.update(cx, |t, _| t.in_shell = true);

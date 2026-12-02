@@ -72,6 +72,7 @@ fn parts() -> Vec<Part> {
             cell("Group, closed", HEADERS, &["move:700,820"]).setup(group_closed_setup),
             cell("Mix group and VCA", HEADERS, &["move:700,820"]).setup(mix_setup),
             cell("MIDI tracks", HEADERS, &["do:FitProject", "move:700,820"]).setup(midi_setup),
+            cell("Chat counts (Ben's pin on the Bass)", HEADERS, &["move:700,820"]).setup(comments_setup),
         ] },
         Part { name: "Audio clips", about: "Clips on their tracks as the arrangement draws them (the Waveforms page has each state alone).", cells: vec![
             cell("Rest", LANES, &["move:700,820"]),
@@ -117,6 +118,10 @@ fn parts() -> Vec<Part> {
             cell("Nothing selected", INFO, &["move:700,820"]),
             cell("Bass selected", INFO, &["click:900,240", "move:1100,700"]),
         ] },
+        Part { name: "Chat narrowed to a track", about: "The Bass's chat button (or Show Chat for Bass) opens the one Chat narrowed to the Bass: only its messages, the box asks about the Bass, × shows everything.", cells: vec![
+            cell("Only the Bass", (900.0, 52.0, 540.0, 780.0), &["move:700,820"]).setup(comments_setup).after(narrow_bass),
+            cell("The whole window", (0.0, 0.0, 1440.0, 860.0), &["move:700,820"]).setup(comments_setup).after(narrow_bass),
+        ] },
         Part { name: "Update bar", about: "A new version is ready: Restart, never by itself.", cells: vec![
             cell("Ready", (0.0, 0.0, 1440.0, 60.0), &["update:ready"]),
         ] },
@@ -154,4 +159,12 @@ pub fn lab_parts(dir: &Path, only: Option<&str>) -> Result<Vec<PartPage>> {
         pages.push(PartPage { name: p.name, about: p.about, cells });
     }
     Ok(pages)
+}
+
+/// The Chat narrowed to the Bass, as its header's chat button does.
+fn narrow_bass(sh: &mut Shooter, ids: &Ids) -> Result<()> {
+    let bass = ids.track("Bass");
+    sh.with_timeline(move |t, cx| t.chat_for(&bass, cx))?;
+    sh.settle(100);
+    Ok(())
 }

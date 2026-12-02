@@ -1299,6 +1299,11 @@ follow, add one line here in the same PR.
   Chat keeps resolved ones (marked Resolved) and has no Find or From filter (Leo 2026-11-30, "remove search for
   comments and filtrer for people"); exports take the open comments; Next/Previous
   Comment open pins' cards in timeline order.
+  Chat per track (Leo 2026-12-02, recs 1, 3, 4, 6, 7, 8, 9 on the agent chat page): the one Chat narrows to a track or
+  the picture (an "Only Drums ×" line, this person's view, nothing stored apart; `chat::chat_key`), from a chat button
+  with a count on every track header and the picture's (blue number when one is new) or Show Chat for … in the header
+  menu; narrowed, a message goes on that track and Ask Agent reads "Ask Claude about Drums"; the Chat opens from
+  "Chat · N new" in the info bar, the toolbar has no Comments icon (Show Comments keeps its key).
 - Plug-in automation (Leo 2026-11-28, "1"): any plug-in parameter has a
   lane (target `fx:<slot>:<param>`, 0..1), opened from the lane's
   right-click Show Plug-in Lane, played by the plug-in host every 128

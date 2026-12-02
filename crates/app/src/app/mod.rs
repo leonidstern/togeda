@@ -137,6 +137,8 @@ pub struct Overlay {
     pub mix: HashMap<String, (f64, f64)>,
     /// Each track header's chips and Record Enable (timeline_header.rs).
     pub heads: HashMap<String, crate::header::Head>,
+    /// Each track's (and the picture's) chat: its messages and whether one is new to this person (`Doc::chat_counts`).
+    pub chats: std::rc::Rc<HashMap<String, (usize, bool)>>,
     pub launcher: Option<LauncherOv>,
     /// The automation lanes in view (lanes/).
     pub lanes: lanes::Frame,

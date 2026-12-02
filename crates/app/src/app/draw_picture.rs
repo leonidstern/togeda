@@ -35,6 +35,9 @@ pub(super) fn paint_picture(window: &mut Window, cx: &mut App, p: &PictureOv, v:
         pb.line_to(point(px(cx0), px(cy0 + 3.0)));
         if let Ok(path) = pb.build() { window.paint_path(path, hex(theme::FG_2)); }
     }
+    if let Some(b) = at(pr::Part::Chat) {
+        draw_header::chat_button(window, cx, (f32::from(b.origin.x), f32::from(b.origin.y), f32::from(b.size.width), f32::from(b.size.height)), p.chat.0, p.chat.1);
+    }
     // The file's name: a button on the page's color that opens the track's menu.
     if let Some(b) = at(pr::Part::Name) {
         window.paint_quad(quad(b, Corners::all(px(theme::R1)), hex(theme::PAGE), Edges::default(), transparent_black(), BorderStyle::default()));

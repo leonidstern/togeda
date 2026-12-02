@@ -1373,6 +1373,7 @@ impl Timeline {
         ov.tails = self.tails_ov(cx);
         ov.video = self.has_video(cx);
         ov.auto_show = self.lanes.read(cx).show;
+        if let Some(d) = &self.doc { ov.chats = d.read(cx).chat_counts(); }
         ov.ins_drop = self.ins_over.as_ref().map(|o| (o.key.clone(), o.place));
         ov.checks = { let m = self.mix.read(cx); (m.mono, m.bypass) };
         ov.loud = self.live().map(|l| l.loudness());

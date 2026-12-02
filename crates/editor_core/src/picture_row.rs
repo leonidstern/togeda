@@ -22,7 +22,7 @@ pub const TEXT_X: f32 = 12.0;
 
 /// A part of the header a press can land on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Part { Cut, Name, Rate, Show, Lock, Offset, Sync, Guide, Pass, Pops }
+pub enum Part { Cut, Chat, Name, Rate, Show, Lock, Offset, Sync, Guide, Pass, Pops }
 
 /// Where each part is, from the header's top left, in a header `w` wide: (part, x, y, w, h). `lines` are the
 /// optional lines in order under the rate line (status, last play, pops, guide), each with its part if it presses.
@@ -30,6 +30,8 @@ pub fn parts(w: f32, cut_w: f32, lines: &[Option<Part>]) -> Vec<(Part, f32, f32,
     let right = w - 6.0 - 2.0 * BOX_W - GAP;
     let mut out = vec![
         (Part::Cut, TEXT_X + 52.0, TOP + 1.0, cut_w, 16.0),
+        // The picture's chat button after the cut chip (Leo 2026-12-02, rec 7 of the agent chat page), clear of Show.
+        (Part::Chat, (TEXT_X + 52.0 + cut_w + 6.0).min(right - 32.0), TOP + 1.0, 26.0, 16.0),
         (Part::Name, TEXT_X, TOP + LINE, (right - TEXT_X - 6.0).max(40.0), LINE - 2.0),
         // The rate line ("23.976 fps · 1920×1080"): a click picks the frame rate (Leo 2026-12-02, moved from the toolbar).
         (Part::Rate, TEXT_X, line_y(2), (right - TEXT_X - 6.0).max(40.0), LINE - 2.0),

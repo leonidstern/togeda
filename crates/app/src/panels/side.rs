@@ -248,6 +248,13 @@ impl SidePanel {
                     this.want_focus = true;
                     cx.notify();
                 }
+                if let DocEvent::ShowChat = ev {
+                    this.kind = Kind::Comments;
+                    this.tab = Tab::Chat;
+                    this.comments_tab = Tab::Chat;
+                    this.chat_seen.set((0, 0));
+                    cx.notify();
+                }
             }),
             cx.subscribe(&field, |this: &mut Self, _, ev: &FieldEvent, cx| {
                 match ev {
@@ -306,9 +313,14 @@ impl SidePanel {
         let sent = self.doc.update(cx, |d, cx| {
             let draft = d.draft.take();
             let ask = ask || draft.as_ref().is_some_and(|x| x.ask);
-            let answering = if ask && draft.is_none() && !reviewer_newest { d.answering() } else { None };
+            let answering = if ask && draft.is_none() && !reviewer_newest && d.narrow.is_none() { d.answering() } else { None };
             let plan = draft.as_ref().is_some_and(|x| x.plan && x.ask);
-            let anchor = draft.map_or_else(|| serde_json::json!({ "k": "song" }), |x| x.anchor);
+            // Narrowed to a track, a message without a place of its own goes on that track (rec 8).
+            let narrow = d.narrow.clone().filter(|n| n.0 != editor_core::chat::PICTURE);
+            let anchor = draft.map_or_else(|| match &narrow {
+                Some((t, _)) => serde_json::json!({ "k": "time", "s": 0, "e": null, "track": t, "piece": { "k": "track" } }),
+                None => serde_json::json!({ "k": "song" }),
+            }, |x| x.anchor);
             let people = editor_core::chat::people(&d.edit.ed.threads(), &d.user);
             let mentions = editor_core::chat::mentions_in(&body, &people);
             let id = match &answering {
@@ -396,13 +408,13 @@ impl SidePanel {
 
     fn chat_list(&self, cx: &App) -> gpui::AnyElement {
         let d = self.doc.read(cx);
-        let msgs = chat(&d.song, &d.chat_threads(), &d.user, &d.reads);
+        let msgs = narrowed(&d.song, chat(&d.song, &d.chat_threads(), &d.user, &d.reads), &d.chat_threads(), d.narrow.as_ref().map(|n| n.0.as_str()));
         let me = d.user.clone();
         let line = self.line.clone();
         let edits = d.open_agent_edits();
         let status = self.agent_status(cx);
         if msgs.is_empty() && edits.is_empty() && status.is_empty() {
-            return hint("No comments yet. Write one below.").into_any_element();
+            return hint(match &d.narrow { Some((_, n)) => format!("Nothing on {n} yet. Write one below: it goes on {n}."), None => "No comments yet. Write one below.".into() }).into_any_element();
         }
         let doc = self.doc.clone();
         // Following: at the bottom (within a line) when the last frame was drawn, or a new message is mine (an agent's
@@ -521,8 +533,16 @@ impl SidePanel {
     }
 }
 
-fn hint(s: &str) -> impl IntoElement {
-    div().flex_1().px(theme::sp(4.)).py(theme::sp(3.)).text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_3)).child(s.to_string())
+fn hint(s: impl Into<String>) -> impl IntoElement {
+    div().flex_1().px(theme::sp(4.)).py(theme::sp(3.)).text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_3)).child(s.into())
+}
+
+/// The Chat's messages on one track or the picture (`key`), or all of them (Leo 2026-12-02, rec 1: the one Chat
+/// narrowed, nothing stored apart).
+pub fn narrowed(song: &Song, msgs: Vec<Msg>, threads: &[Thread], key: Option<&str>) -> Vec<Msg> {
+    let Some(key) = key else { return msgs };
+    let on: std::collections::HashSet<&str> = threads.iter().filter(|t| editor_core::chat::chat_key(song, &t.anchor).as_deref() == Some(key)).map(|t| t.id.as_str()).collect();
+    msgs.into_iter().filter(|m| on.contains(m.thread.as_str())).collect()
 }
 
 /// Close on a side panel's head (web PanelHead's ✕): the window closes the panel.
@@ -576,6 +596,7 @@ impl SidePanel {
         let answer = review_ask.as_ref().or(ask_label.as_ref().filter(|l| l.starts_with("Answer ")));
         let words = match (answer, &ask_label) {
             (Some(a), _) => format!("Message the project, or answer {}…", a.trim_start_matches("Answer ")),
+            (None, Some(l)) if l.starts_with("Ask Claude about ") => format!("Message about {}, or ask the agent…", l.trim_start_matches("Ask Claude about ")),
             (None, Some(_)) => "Message the project, or ask the agent…".to_string(),
             (None, None) => "Message the project… Type @ to name someone.".to_string(),
         };
@@ -597,6 +618,26 @@ impl SidePanel {
                 .when_some(ask_label, |d, l| d.child(Push::new("ask-agent", l.clone()).small().info(if l.starts_with("Answer") { format!("{l}: sends it to the agent, who goes on where it was") } else { "Ask Agent: sends it and starts Claude Code on this project to answer (its edits come in here, to Revert or Keep)".into() }).tone(if review_ask.is_some() { Tone::Plain } else { Tone::Main }).disabled(empty).on_click(cx.listener(|this, _, _, cx| this.send(true, cx)))))
                 .when_some(review_ask, |d, l| d.child(Push::new("answer-review", l).small().tone(Tone::Main).disabled(empty || self.review_sending()).on_click(cx.listener(|this, _, _, cx| this.answer_review(cx))))))
             .into_any_element()
+    }
+}
+
+impl SidePanel {
+    /// Over a narrowed Chat (rec 6): "Drums", how many of the Chat's messages show, and × back to the whole project.
+    fn narrow_line(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+        let d = self.doc.read(cx);
+        let (key, name) = d.narrow.clone()?;
+        let threads = d.chat_threads();
+        let all = chat(&d.song, &threads, &d.user, &d.reads);
+        let total = all.len();
+        let shown = narrowed(&d.song, all, &threads, Some(&key)).len();
+        let doc = self.doc.clone();
+        Some(div().flex().items_center().gap(theme::sp(1.5)).mx(theme::sp(2.5)).mb(theme::sp(1.)).px(theme::sp(2.)).h(px(theme::H_CTL_SM)).flex_none()
+            .rounded(px(theme::R2)).bg(theme::c(theme::FILL_2)).text_size(px(theme::T_XS))
+            .child(div().font_weight(FontWeight::MEDIUM).text_color(theme::c(theme::FG)).child(format!("Only {name}")))
+            .child(div().flex_1().text_color(theme::c(theme::FG_2)).child(format!("{shown} of {total}")))
+            .child(crate::info::tip(div().id("narrow-off").px(theme::sp(1.)).rounded(px(theme::R1)).text_color(theme::c(theme::FG)).hover(|s| s.bg(theme::c(theme::FILL_3))).child("×"), "Show the whole project's Chat again")
+                .on_click(move |_, _, cx| doc.update(cx, |d, cx| { d.narrow = None; cx.notify(); })))
+            .into_any_element())
     }
 }
 
@@ -626,8 +667,9 @@ impl Render for SidePanel {
         // Ask Agent, or Answer Claude while the agent's answer is the newest message (it goes on where it was).
         let ask_label = {
             let d = self.doc.read(cx);
-            d.can_ask_agent().then(|| match d.answering() {
-                Some(t) if d.draft.is_none() && review_ask.is_none() => format!("Answer {}", d.editor().threads().iter().find(|x| x.id == t).and_then(|x| x.replies.last()).map(|r| author_name(&r.author)).unwrap_or_else(|| "Claude".into())),
+            d.can_ask_agent().then(|| match (d.answering(), &d.narrow) {
+                (_, Some((_, n))) if d.draft.is_none() => format!("Ask Claude about {n}"),
+                (Some(t), _) if d.draft.is_none() && review_ask.is_none() => format!("Answer {}", d.editor().threads().iter().find(|x| x.id == t).and_then(|x| x.replies.last()).map(|r| author_name(&r.author)).unwrap_or_else(|| "Claude".into())),
                 _ => "Ask Agent".to_string(),
             })
         };
@@ -664,6 +706,7 @@ impl Render for SidePanel {
             .text_size(px(theme::T_BASE))
             .child(head)
             .child(tabs)
+            .when_some(self.narrow_line(cx).filter(|_| self.tab == Tab::Chat), |d, l| d.child(l))
             .child(div().flex().flex_col().flex_1().min_h_0().child(body))
             .when(chat, |d| {
                 d.when(self.picker, |d| d.child(self.picker_list(cx)))
@@ -721,6 +764,36 @@ mod tests {
         view.update_in(cx, |v, window, cx| { let h = v.field.read(cx).focus_handle(cx); window.focus(&h, cx) });
         cx.simulate_keystrokes("escape");
         assert_eq!(lists(cx), (false, false), "Esc closes both");
+    }
+
+    /// A track's chat button narrows the one Chat to it, and a message written there goes on that track (recs 1, 8).
+    #[gpui::test]
+    fn the_chat_narrowed_to_a_track_shows_its_messages_and_writes_on_it(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let file = editor_core::fixture::make_project(dir.path(), "Night Drive").unwrap().togeda;
+        let doc = cx.new(|_| crate::panels::Doc::open(&file, "anna").unwrap());
+        let drums = doc.read_with(cx, |d, _| d.song.tracks[0].id.clone());
+        doc.update(cx, |d, _| {
+            d.edit.ed.add_comment(&serde_json::json!({"k": "time", "s": 0, "e": 3840, "track": drums}), "kick", &[], None);
+            d.edit.ed.add_comment(&serde_json::json!({"k": "song"}), "whole project", &[], None);
+        });
+        cx.update(crate::kit::init);
+        let (view, cx) = cx.add_window_view(|_, cx| SidePanel::new(doc.clone(), Kind::Comments, cx));
+        let shown = |cx: &mut gpui::VisualTestContext| doc.read_with(cx, |d, _| {
+            let threads = d.chat_threads();
+            narrowed(&d.song, chat(&d.song, &threads, &d.user, &d.reads), &threads, d.narrow.as_ref().map(|n| n.0.as_str())).len()
+        });
+        assert_eq!(shown(cx), 2, "the whole project's Chat");
+        let (id, name) = (drums.clone(), "Drums".to_string());
+        doc.update(cx, |d, cx| d.show_chat_for(id, name, cx));
+        cx.run_until_parked();
+        assert_eq!(shown(cx), 1, "only the Drums' message");
+        assert_eq!(doc.read_with(cx, |d, _| d.chat_counts().get(&drums).copied()), Some((1, false)));
+        view.update(cx, |v, cx| { v.field.update(cx, |f, cx| f.set_text("louder here", cx)); v.send(false, cx); });
+        let on = doc.read_with(cx, |d, _| d.edit.ed.threads().into_iter().find(|t| t.body == "louder here").map(|t| editor_core::chat::chat_key(&d.song, &t.anchor)));
+        assert_eq!(on, Some(Some(drums.clone())), "written while narrowed, it goes on the track");
+        doc.update(cx, |d, _| d.narrow = None);
+        assert_eq!(shown(cx), 3, "× shows everything again");
     }
 
     #[test]

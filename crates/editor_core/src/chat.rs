@@ -383,3 +383,57 @@ mod mention_span_tests {
     }
 }
 
+
+/// The Chat narrowed to one track or the picture (Leo 2026-12-02, recs 1, 3, 6, 7, 8 of the agent chat page): a
+/// comment's key is its track's id (a range or the whole track on a track, a clip on it) or `PICTURE` (a spot on a
+/// frame); the project, a plug-in or a slot have none.
+pub const PICTURE: &str = "picture";
+pub fn chat_key(song: &Song, anchor: &Value) -> Option<String> {
+    if anchor.get("piece").and_then(|p| p.get("k")).and_then(Value::as_str) == Some("spot") { return Some(PICTURE.into()); }
+    match anchor.get("k").and_then(Value::as_str) {
+        Some("time") => anchor.get("track").and_then(Value::as_str).map(str::to_string),
+        Some("clip") => {
+            let id = anchor.get("clip").and_then(Value::as_str)?;
+            song.clips.iter().find(|c| c.id == id).map(|c| c.span.t.clone())
+        }
+        _ => None,
+    }
+}
+
+/// Each key's messages (a thread's first words and its replies) and whether one by someone else is new to `me`.
+pub fn chat_counts(song: &Song, threads: &[project::types::Thread], reads: &Reads, me: &str) -> std::collections::HashMap<String, (usize, bool)> {
+    let mut out: std::collections::HashMap<String, (usize, bool)> = Default::default();
+    for t in threads {
+        let Some(k) = chat_key(song, &t.anchor) else { continue };
+        let seen = reads.seen(&t.id);
+        let e = out.entry(k).or_default();
+        e.0 += 1 + t.replies.len();
+        let new = (!project::comments::is_me(&t.author, me) && t.at > seen) || t.replies.iter().any(|r| !project::comments::is_me(&r.author, me) && r.at > seen);
+        e.1 |= new;
+    }
+    out
+}
+
+#[cfg(test)]
+mod narrow_tests {
+    use super::*;
+    #[test]
+    fn a_comment_belongs_to_its_track_or_the_picture() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = crate::fixture::make_project(dir.path(), "Night Drive").unwrap().togeda;
+        let mut d = crate::edit::EditDoc::open(&file, "anna").unwrap();
+        let song = d.ed.song();
+        let t = song.tracks[0].id.clone();
+        d.ed.add_comment(&json!({"k": "time", "s": 0, "e": 3840, "track": t}), "on the track", &[], None);
+        d.ed.add_comment(&json!({"k": "song"}), "on the project", &[], None);
+        d.ed.add_comment(&json!({"k": "time", "s": 0, "e": null, "track": null, "piece": {"k": "spot", "x": 0.1, "y": 0.1, "w": 0.0, "h": 0.0}}), "on the frame", &[], None);
+        let song = d.ed.song();
+        let threads = d.ed.threads();
+        let counts = chat_counts(&song, &threads, &Reads::default(), "anna");
+        assert_eq!(counts.get(&t), Some(&(1, false)), "mine is never new");
+        assert_eq!(counts.get(PICTURE).map(|c| c.0), Some(1));
+        assert_eq!(counts.len(), 2, "the project's comment belongs to no track");
+        let theirs = chat_counts(&song, &threads, &Reads::default(), "ben");
+        assert_eq!(theirs.get(&t), Some(&(1, true)), "someone else's unread one is new");
+    }
+}

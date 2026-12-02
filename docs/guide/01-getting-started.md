@@ -173,8 +173,9 @@ shared with you show once you sign in.
     and the position as small fields, as in Live. A film project also shows
     the timecode.
   - On the right: who else is here, and the
-    icons for **Comments**, **Version History**, **Share**, **Export** and
-    **Import**. Point at an icon, and the info bar names it.
+    icons for **Version History**, **Share**, **Export** and
+    **Import**. Point at an icon, and the info bar names it. The Chat opens
+    from **Chat** in the info bar.
   - In a narrow window, the icons on the right move into a **More** menu. In
     a browser, **More** also holds the menus that the Mac app has in its
     menu bar.

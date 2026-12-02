@@ -164,11 +164,20 @@ impl Timeline {
             Some(Hit::Vol) => { self.box_down(&id, false, y, dbl, alt, cx); true }
             Some(Hit::Pan) => { self.box_down(&id, true, y, dbl, alt, cx); true }
             Some(Hit::Arm) => { self.arm_track(&id, cx); true }
+            Some(Hit::Chat) => { self.chat_for(&id, cx); true }
             Some(Hit::Mute) => { self.mute_track(&id, alt, cx); true }
             Some(Hit::Solo) => { self.solo_track(&id, alt, cmd, cx); true }
             Some(Hit::Name) if dbl => { self.rename_track(&id, window, cx); true }
             _ => false,
         }
+    }
+
+    /// A header's chat button or Show Chat for …: the Chat opens narrowed to the track (rec 1, 3, 4, 6).
+    pub(crate) fn chat_for(&mut self, id: &str, cx: &mut Context<Self>) {
+        let Some(doc) = self.doc.clone() else { return };
+        let name = doc.read(cx).song.tracks.iter().find(|t| t.id == id).map(|t| t.name.clone()).unwrap_or_default();
+        let id = id.to_string();
+        doc.update(cx, |d, cx| d.show_chat_for(id, name, cx));
     }
 
     /// The track's number (Live's activator): mutes or unmutes it for everyone, with the selected tracks and the mix

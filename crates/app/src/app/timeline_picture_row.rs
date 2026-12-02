@@ -45,6 +45,8 @@ pub struct PictureOv {
     pub tile_w: f32,
     /// The timecode along the ruler's play strip.
     pub tc: Vec<(f32, String)>,
+    /// The picture's chat: its messages and whether one is new to this person.
+    pub chat: (usize, bool),
 }
 
 /// The filmstrip's reader, for the video (id and file) it was opened on.
@@ -190,6 +192,7 @@ impl Timeline {
             lines, show, lock: f.locked, offset, sync, s_x, e_x,
             cuts_x: pm::cut_secs(song).into_iter().map(x_of_secs).collect(),
             text, tiles, tile_w, tc,
+            chat: self.doc.as_ref().and_then(|d| d.read(cx).chat_counts().get(editor_core::chat::PICTURE).copied()).unwrap_or((0, false)),
         })
     }
 
@@ -206,6 +209,7 @@ impl Timeline {
                 Some(Part::Cut) => self.pop_menu(true, at, window, cx),
                 Some(Part::Name) => self.pop_menu(false, at, window, cx),
                 Some(Part::Rate) => self.pop_rates(at, window, cx),
+                Some(Part::Chat) => if let Some(d) = self.doc.clone() { d.update(cx, |d, cx| d.show_chat_for(editor_core::chat::PICTURE.into(), "the picture".into(), cx)); },
                 Some(Part::Show) => self.toggle_picture(cx),
                 Some(Part::Lock) => self.toggle_picture_lock(cx),
                 Some(Part::Offset) => window.dispatch_action(Box::new(commands::PictureOffset), cx),
@@ -239,6 +243,7 @@ impl Timeline {
             return match pr::part_at(x, y - RULER_H, HEADER_W, cw, &lines) {
                 Some(Part::Cut) => "The cut playing. Earlier cuts stay here with their cut marks.".into(),
                 Some(Part::Name) => "The picture track's menu".into(),
+                Some(Part::Chat) => "Chat on the picture: its frame pins and comments, and the box asks about the picture · the number counts them, blue when one is new".into(),
                 Some(Part::Rate) => if self.facts(cx).is_some_and(|f| f.locked) { "The picture's frame rate (locked)".into() } else { "The picture's frame rate: click to change it".into() },
                 Some(Part::Show) => "The picture window (Option+V)".into(),
                 Some(Part::Lock) => if self.facts(cx).is_some_and(|f| f.locked) { "Locked for everyone: Spot Video, Frame Rate, new cuts and removing the track wait until it's unlocked".into() } else { "Lock the picture for everyone, so it can't be moved or re-timed by mistake".into() },

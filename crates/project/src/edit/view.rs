@@ -6,6 +6,8 @@ impl Editor {
     pub fn threads(&self) -> Vec<crate::types::Thread> {
         self.comments.as_ref().map(crate::comments::read_comments).unwrap_or_default()
     }
+    /// How many changes the comments doc holds: a cheap stamp, so a read can be kept until a comment changes.
+    pub fn comments_stamp(&self) -> usize { self.comments.as_ref().map_or(0, |c| c.len_ops()) }
     /// Undo History: (steps Undo can take, newest last; steps Redo can take, next first).
     pub fn undo_steps(&self) -> (Vec<undo::Step>, Vec<undo::Step>) {
         self.undo.steps()

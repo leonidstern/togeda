@@ -153,19 +153,30 @@ Everyone who can comment can also:
 
 ![Comments](images/comments.png)
 
-**Never miss a comment.** The Comments button counts the threads with
-something new, and a **New** line in the Chat sits over the first message
+**Never miss a comment.** **Chat** at the right of the info bar says how many
+messages are new ("Chat · 2 new"), and a **New** line in the Chat sits over the first message
 you haven't read. Opening the Chat reads them. **Mark All Read** in the panel's **⋯** menu clears them all.
 Togeda remembers this for your account, on any computer. Togeda doesn't
 send emails about comments yet.
 
-**See the whole conversation.** The Chat always shows everything, from
-everyone, reviewers included. Resolved comments stay in the Chat, marked
+**See the whole conversation.** The Chat shows everything, from everyone,
+reviewers included. Resolved comments stay in the Chat, marked
 Resolved. **Copy Link** in a pin's card copies a link that opens the project
 at that comment.
 
 With a picture, **Pin** in the picture window comments on a spot of the
 frame. See [Pins on the picture](04-picture.md#pins-on-the-picture).
+
+### Chat on one track
+
+**Talk about the Bass, right on the Bass.** Every track header has a chat
+button beside its name, with the number of messages on that track (blue when
+one is new to you). Click it, or choose **Show Chat for Bass** in the
+header's right-click menu, and the Chat shows only the Bass: its comments,
+pins and asks. A message you write there goes on the Bass, and **Ask Claude
+about Bass** asks the agent about that track. The picture track's header has
+the same button for its frame pins. Click **×** on the **Only Bass** line to
+see the whole project again.
 
 ### Go from comment to comment
 

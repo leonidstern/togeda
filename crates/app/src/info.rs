@@ -334,6 +334,15 @@ impl Render for InfoBar {
                 "Your audio is still uploading: collaborators can't hear it until it's up. Keep Togeda open until it's done.")))
             .when(!loading.is_empty(), |d| d.child(tip(div().id("info-loading").flex_none().whitespace_nowrap().child(loading),
                 "The project's audio still coming in: Togeda reads each sound in Audio Files before it plays.")))
+            // The Chat's way in (Leo 2026-12-02, rec 9 of the agent chat page: moved from the toolbar): "Chat", and how
+            // many messages are new to you in the accent.
+            .when_some(self.doc.as_ref().map(|d| d.read(cx).unread()), |d, unread| d.child(
+                tip(div().id("info-chat").flex_none().flex().items_center().gap(theme::sp(1.)).px(theme::sp(1.5)).h(px(theme::H_CTL_XS)).rounded(px(theme::R2)).whitespace_nowrap()
+                    .hover(|s| s.bg(theme::ca(theme::WHITE, 0.06)))
+                    .child(div().text_color(theme::c(theme::FG)).child("Chat"))
+                    .when(unread > 0, |d| d.child(div().text_color(theme::c(theme::ACCENT)).child(format!("· {unread} new")))),
+                    if unread > 0 { format!("Chat: {unread} new · the project's messages, pins and asks (Show Comments)") } else { "Chat: the project's messages, pins and asks (Show Comments)".to_string() })
+                    .on_click(|_, w, cx| w.dispatch_action(Box::new(crate::commands::ShowComments), cx))))
             // The app's state and Saved with their dots (web BridgeState and SyncStatus): green when ready and saved.
             .when(!audio.is_empty(), |d| { let ready = audio == "Audio ready"; d.child(dotted("info-bridge", ready.then_some(theme::LEVEL), audio)) })
             .child(icon_button("audio-toggle", Icon::Gauge, false, "Audio: output, buffer and latency, inputs and calibration, plug-ins")

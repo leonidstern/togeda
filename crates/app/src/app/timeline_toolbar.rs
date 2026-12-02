@@ -436,14 +436,9 @@ impl Timeline {
         // The frame rate is the picture header's rate line (Leo 2026-12-02), not a toolbar field.
         if has_doc && fold < 6 { right = right.child(self.people_chips(fold >= 2, cx)); }
         if has_doc {
-            let unread = self.doc.as_ref().map_or(0, |d| d.read(cx).unread());
+            // The Chat's way in is the info bar's "Chat" (Leo 2026-12-02, rec 9): no Comments icon here.
             let panel = self.side_open;
             let mut strip = icon::seg("project-strip")
-                .child(commands::keys_said(icon::seg_button_said("comments-toggle", Icon::Comment, "Comments", (panel == Some("chat")).then_some(theme::FILL_4), theme::FG, if unread > 0 { format!("Comments: {unread} new") } else { "Comments: the project's chat and pins".to_string() }), "Show Comments")
-                    .when(unread > 0, |d| d.child(
-                        gpui::div().absolute().top(px(0.)).right(px(2.)).min_w(px(14.)).h(px(14.)).px(px(2.)).rounded_full().bg(theme::c(theme::ACCENT)) // ds-ok: the web unread badge
-                            .flex().items_center().justify_center().text_size(px(theme::T_MICRO)).font_weight(gpui::FontWeight::MEDIUM).text_color(theme::c(theme::WHITE)).child(unread.to_string())))
-                    .on_click(cx.listener(|_, _, _, cx| cx.emit(ToolbarEvent::Side("chat")))))
                 .child(commands::keys_said(icon::seg_button_said("history-toggle", Icon::History, "History", (panel == Some("versions")).then_some(theme::FILL_4), theme::FG, "History (Option+H): your undo steps, and every saved version."), "Show Version History")
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(ToolbarEvent::Side("versions")))))
                 .child(icon::seg_button_said("share", Icon::Share, "Share", None, theme::FG, "Share: invite people, set who can edit, or send the mix for review.")
