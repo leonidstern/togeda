@@ -232,7 +232,7 @@ pub fn shots() -> anyhow::Result<()> {
             }
             "-h" | "--help" => {
                 println!("shots <project | file.togeda | synthetic:TxC> [--size 1440x900] [--out DIR] [--bench N] [key:cmd-e] [do:Command] [click:x,y] [right:x,y] [move:x,y] [wait:ms] [shot:name] [state] [frame] [expect:key=value]");
-                println!("shots --test a.test [b.test …]   (one step a line, # comments, open: and size: lines first)");
+                println!("shots --test a.test [b.test …]   (one step a line, # comments or "  #" after a step, open: and size: lines first)");
                 return Ok(());
             }
             "state" | "frame" => steps.push(a.clone()),
@@ -268,11 +268,12 @@ pub fn shots() -> anyhow::Result<()> {
 /// A saved script: its project, window size and steps.
 struct Script { spec: String, w: f32, h: f32, steps: Vec<(usize, String)> }
 
-/// Reads a `.test` file: `open:` and `size:` lines, then one step a line (`#` starts a comment).
+/// Reads a `.test` file: `open:` and `size:` lines, then one step a line. A line starting `#` is a comment, and so is
+/// the rest of a line after two spaces and `#` (one space keeps it: `open: Demo #1`).
 fn read_script(text: &str) -> anyhow::Result<Script> {
     let mut sc = Script { spec: "synthetic:20x10".into(), w: 1440.0, h: 900.0, steps: Vec::new() };
     for (i, line) in text.lines().enumerate() {
-        let line = line.split(" #").next().unwrap_or("").trim();
+        let line = line.split("  #").next().unwrap_or("").trim();
         if line.is_empty() || line.starts_with('#') { continue; }
         if let Some(v) = line.strip_prefix("open:") { sc.spec = v.trim().to_string(); continue; }
         if let Some(v) = line.strip_prefix("size:") {
@@ -345,8 +346,8 @@ mod tests {
     /// A saved script: its header lines, steps with their line numbers, comments left out.
     #[test]
     fn a_test_script_reads_its_project_size_and_steps() {
-        let sc = super::read_script("# a check\nopen: Demo\nsize: 800x600\n\ndo:SelectAll  # every clip\nexpect:selected_clips=7\n").unwrap();
-        assert_eq!((sc.spec.as_str(), sc.w, sc.h), ("Demo", 800.0, 600.0));
+        let sc = super::read_script("# a check\nopen: Demo #1\nsize: 800x600\n\ndo:SelectAll  # every clip\nexpect:selected_clips=7\n").unwrap();
+        assert_eq!((sc.spec.as_str(), sc.w, sc.h), ("Demo #1", 800.0, 600.0));
         assert_eq!(sc.steps, vec![(5, "do:SelectAll".to_string()), (6, "expect:selected_clips=7".to_string())]);
     }
 
