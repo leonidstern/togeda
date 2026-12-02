@@ -194,3 +194,4 @@ fn send_for_review_names_the_review_and_asks_for_a_person(cx: &mut TestAppContex
     assert_eq!(view.read_with(cx, |v, _| v.seen()), ("form", Some("Add an email address, or make a link.".into())));
     assert_eq!(view.read_with(cx, |v, cx| v.name_text(cx)), "Night Drive v1");
 }
+
