@@ -274,7 +274,7 @@ mod tests {
         let mut song = (*fixture()).clone();
         song.notes = "Bass is DI.\nKeep the intro dry.".into();
         let first = song.tracks[0].clone();
-        let job = Job { stems: true, range: None, heard: false, format: Format::Int16, rate: 44100, m4a: true, name: String::new(),
+        let job = Job { gain_db: vec![], stems: true, range: None, heard: false, format: Format::Int16, rate: 44100, m4a: true, name: String::new(),
             tracks: vec![first.id.clone()], project: "Demo".into(), prints: vec![], tail: 0.0, until_silent: false };
         let done = Done { frames: 96000.0, lufs: Some(-14.0), true_peak: Some(-1.0), lra: Some(6.0), sample_peak: Some(-2.0),
             files: vec![Made { name: "01 A.wav".into(), token: "t".into(), peak_db: Some(0.5), overs: 1200.0, key: first.id.clone(), hash: None, peaks: None }], ..Done::default() };
@@ -298,7 +298,7 @@ mod tests {
     #[test]
     fn the_m4a_line_follows_what_was_made_and_printing_follows_the_shell() {
         let song = fixture();
-        let job = Job { stems: true, range: None, heard: true, format: Format::Int24, rate: 48000, m4a: true, name: String::new(),
+        let job = Job { gain_db: vec![], stems: true, range: None, heard: true, format: Format::Int24, rate: 48000, m4a: true, name: String::new(),
             tracks: vec![], project: "Demo".into(), prints: vec![], tail: 4800.0, until_silent: false };
         let none = HashSet::new();
         let failed = Done { m4a_error: Some("encoder busy".into()), ..Done::default() };
@@ -323,7 +323,7 @@ mod tests {
     #[test]
     fn no_notes_no_quick_says_none() {
         let song = fixture();
-        let job = Job { stems: true, range: None, heard: true, format: Format::Int24, rate: 48000, m4a: false, name: String::new(),
+        let job = Job { gain_db: vec![], stems: true, range: None, heard: true, format: Format::Int24, rate: 48000, m4a: false, name: String::new(),
             tracks: vec![], project: "Demo".into(), prints: vec![], tail: 0.0, until_silent: false };
         let printed = HashSet::new();
         let text = session_info(&Context { song: &song, project: "Demo", version: Some(("Mix 2", 0.0)), user: "Leo", now_ms: 0.0, printed: &printed, quick: &[] }, &job, &Done::default());
