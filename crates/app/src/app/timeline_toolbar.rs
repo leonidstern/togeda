@@ -37,7 +37,7 @@ pub struct Tb {
     pub toast: Option<(String, u64)>,
     /// Toasts made so far (each timer clears only its own) and the message waiting behind an error's OK.
     pub toast_n: u64,
-    pub toast_next: Option<String>,
+    pub toast_next: std::collections::VecDeque<String>,
 }
 
 impl Default for Tb { fn default() -> Tb { Tb::load() } }
@@ -57,7 +57,7 @@ impl Tb {
             seen: String::new(),
             toast: None,
             toast_n: 0,
-            toast_next: None,
+            toast_next: Default::default(),
         }
     }
 }
@@ -522,7 +522,12 @@ impl Timeline {
             let quiet = status.is_empty() || ["Connecting", "Connected", "No app"].iter().any(|p| status.starts_with(p));
             if !quiet {
                 // An error stays until OK: a newer message waits behind it.
-                if self.tb.toast.as_ref().is_some_and(|t| is_error(&t.0)) { self.tb.toast_next = Some(status.to_string()); }
+                if self.tb.toast.as_ref().is_some_and(|t| is_error(&t.0)) {
+                    // Errors queue up, each to its own OK; a newer ordinary message replaces only an ordinary one.
+                    let q = &mut self.tb.toast_next;
+                    if !is_error(status) && q.back().is_some_and(|m| !is_error(m)) { q.pop_back(); }
+                    q.push_back(status.to_string());
+                }
                 else { self.show_toast(status.to_string(), cx); }
             }
         }
@@ -538,7 +543,7 @@ impl Timeline {
                         .child(gpui::div().min_w_0().child(text))
                         .when(err, |d| d.child(kit::Push::new("toast-ok", "OK").small().on_click(cx.listener(|t, _, _, cx| {
                             t.tb.toast = None;
-                            if let Some(next) = t.tb.toast_next.take() { t.show_toast(next, cx); }
+                            if let Some(next) = t.tb.toast_next.pop_front() { t.show_toast(next, cx); }
                             cx.notify();
                         })))),
                 )
