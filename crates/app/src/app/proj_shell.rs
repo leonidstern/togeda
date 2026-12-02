@@ -38,6 +38,11 @@ pub(super) fn make_project(p: ProjectIn, window: &mut Window, cx: &mut App) -> E
                     DocEvent::Hidden { open } => {
                         for id in open { this.closed_groups.remove(id); }
                         this.relayout(cx);
+                        // Clips on a track that hid leave the selection, so Delete never takes what can't be seen.
+                        let gone: std::collections::HashSet<String> = this.data.project.tracks.iter()
+                            .filter(|t| this.hidden_mine.contains(&t.id) || t.parents.iter().any(|p| this.hidden_mine.contains(p)))
+                            .flat_map(|t| t.clips.iter().map(|c| c.id.clone())).collect();
+                        if this.sel.keep(|id| !gone.contains(id)) { this.share_sel(cx); }
                         cx.notify();
                     }
                     DocEvent::OpenPin(id) => this.open_pin(id, cx),

@@ -147,6 +147,8 @@ pub struct RollView {
     said: String,
     /// The pointer's look over the roll (PianoRoll.tsx onMove): what a press there would do, or what the drag does.
     cursor: gpui::CursorStyle,
+    /// Where the pointer last was over the roll, so a key (B) can set the cursor again without a move.
+    ptr: Option<(f32, f32)>,
     /// A controller lane as a drag has it (lane id, points).
     cc_draft: Option<(String, Vec<(f64, f64)>)>,
     /// A lane menu open: for lane `Some(i)` (its name) or the bar's More (None), where (window px).
@@ -183,7 +185,7 @@ impl RollView {
         crate::drags::watch(cx, |r: &RollView, _| r.drag.is_some(), |r, _| { r.drag = None; r.draft.clear(); r.cc_draft = None; });
         RollView {
             doc, focus: cx.focus_handle(), clip: None, sel: BTreeSet::new(), prefs: Prefs::default(), view: Rc::new(RefCell::new(View::default())),
-            drag: None, draft: vec![], draw: false, tab: Tab::Settings, cfields, cshown: None, mix: None, last_len: 0.0, info: String::new(), said: String::new(), cursor: gpui::CursorStyle::Arrow, cc_draft: None, menu: None, notes_menu: None, fields, placed: Rc::new(RefCell::new(((0.0, 0.0), Geom::default()))),
+            drag: None, draft: vec![], draw: false, tab: Tab::Settings, cfields, cshown: None, mix: None, last_len: 0.0, info: String::new(), said: String::new(), cursor: gpui::CursorStyle::Arrow, ptr: None, cc_draft: None, menu: None, notes_menu: None, fields, placed: Rc::new(RefCell::new(((0.0, 0.0), Geom::default()))),
         }
     }
     /// The mix, whose playhead the Settings tab's Set takes.
@@ -507,6 +509,7 @@ impl RollView {
     fn mouse_move(&mut self, ev: &MouseMoveEvent, _: &mut Window, cx: &mut Context<Self>) {
         if self.drag.is_none() && ev.pressed_button.is_none() {
             let (x, y) = self.local(ev.position);
+            self.ptr = Some((x, y));
             self.set_cursor(self.cursor_at(x, y, ev.modifiers.alt, cx), cx);
             return self.hover(x, y, cx);
         }
@@ -733,7 +736,11 @@ impl RollView {
             "a" if cmd => self.sel = d.notes.iter().map(|n| n.id.clone()).collect(),
             "u" if cmd => self.quantize(cx),
             "0" if !cmd => self.deactivate_selected(cx),
-            "b" if !cmd => { self.draw = !self.draw; self.info = if self.draw { "Draw mode".into() } else { "Select mode".into() }; }
+            "b" if !cmd => {
+                self.draw = !self.draw;
+                self.info = if self.draw { "Draw mode".into() } else { "Select mode".into() };
+                if let Some((x, y)) = self.ptr { self.set_cursor(self.cursor_at(x, y, false, cx), cx); }
+            }
             // Duplicate Notes (pick 37): copies right after the selection, selected.
             "d" if cmd && !m.shift => {
                 let picked = self.selected_notes(&d);
@@ -848,7 +855,7 @@ impl RollView {
             .child(srow().child(slabel("Fold")).child(fold.on_change(set(|t, v| { t.prefs.fold = match v { "notes" => Fold::Notes, "scale" => Fold::Scale, _ => Fold::All }; t.keep(); }))))
             .child(srow()
                 .child(Push::new("roll-draw", "Draw (B)").small().tone(if self.draw { Tone::Lit } else { Tone::Plain }).on_click(move |_, _, cx| {
-                    let _ = me2.update(cx, |t, cx| { t.draw = !t.draw; t.info = if t.draw { "Draw mode".into() } else { "Select mode".into() }; cx.notify(); });
+                    let _ = me2.update(cx, |t, cx| { t.draw = !t.draw; t.info = if t.draw { "Draw mode".into() } else { "Select mode".into() }; if let Some((x, y)) = t.ptr { let c = t.cursor_at(x, y, false, cx); t.set_cursor(c, cx); } cx.notify(); });
                 }))
                 .children(has_scale.then(|| Push::new("roll-key", "Snap to Key").small().tone(if snap_key { Tone::Lit } else { Tone::Plain }).on_click(move |_, _, cx| {
                     let _ = me3.update(cx, |t, cx| { t.prefs.snap_key = !t.prefs.snap_key; t.keep(); cx.notify(); });

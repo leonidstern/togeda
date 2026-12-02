@@ -93,6 +93,8 @@ pub struct SessionView {
     hover: String,
     /// The pointer's look: what a press there would do, or what the drag does.
     cursor: gpui::CursorStyle,
+    /// Where the pointer last was, so Option pressed or let go during a drag changes the cursor without a move.
+    ptr: Option<(f32, f32)>,
     opened: Instant,
     menu: Option<IoMenu>,
     /// A rename in progress: what, where (view px) and its text field.
@@ -149,7 +151,7 @@ impl SessionView {
         crate::drags::watch(cx, |s: &SessionView, _| s.drag.is_some(), SessionView::cancel_drag);
         SessionView {
             doc, mix, focus: cx.focus_handle(), scroll: (0.0, 0.0), mixer_h: crate::prefs::get_f64("sessionMixer").map_or(MIXER_DEFAULT, |h| (h as f32).max(MIXER_MIN)), sel: vec![], slot: None,
-            drag: None, drop: None, placed: Rc::new(RefCell::new((Layout::default(), (0.0, 0.0)))), info: String::new(), said: String::new(), hover: String::new(), cursor: gpui::CursorStyle::Arrow,
+            drag: None, drop: None, placed: Rc::new(RefCell::new((Layout::default(), (0.0, 0.0)))), info: String::new(), said: String::new(), hover: String::new(), cursor: gpui::CursorStyle::Arrow, ptr: None,
             opened: Instant::now(),
             menu: None,
             naming: None,
@@ -990,6 +992,7 @@ impl SessionView {
 
     fn mouse_move(&mut self, ev: &MouseMoveEvent, _: &mut Window, cx: &mut Context<Self>) {
         let (x, y) = self.local(ev.position);
+        self.ptr = Some((x, y));
         let c = self.cursor_at(x, y, ev.modifiers.alt, cx);
         if c != self.cursor { self.cursor = c; cx.notify(); }
         let Some(d) = self.drag.clone() else {
@@ -1304,6 +1307,11 @@ impl Render for SessionView {
             }))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::mouse_down))
             .on_mouse_down(MouseButton::Right, cx.listener(Self::right_down))
+            .on_modifiers_changed(cx.listener(|this, ev: &gpui::ModifiersChangedEvent, _, cx| {
+                let Some((x, y)) = this.ptr else { return };
+                let c = this.cursor_at(x, y, ev.modifiers.alt, cx);
+                if c != this.cursor { this.cursor = c; cx.notify(); }
+            }))
             .on_mouse_move(cx.listener(Self::mouse_move))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::mouse_up))
             .on_drag_move::<ExternalPaths>(cx.listener(Self::files_over))
