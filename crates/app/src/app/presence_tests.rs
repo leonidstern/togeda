@@ -12,6 +12,7 @@ impl Render for Host {
 fn open(cx: &mut TestAppContext) -> (Entity<Shell>, Entity<Timeline>, &mut VisualTestContext, tempfile::TempDir) {
     let dir = tempfile::tempdir().unwrap();
     let file = crate::fixture::make_project(dir.path(), "Night Drive").unwrap().togeda;
+    super::click_tests::own_id(&file);
     let spec = file.to_string_lossy().into_owned();
     let (data, opened, _, _) = load(&spec, None).unwrap();
     let doc = Doc::new(EditDoc::open(&opened.unwrap().path, "gpui").unwrap(), "gpui".into());

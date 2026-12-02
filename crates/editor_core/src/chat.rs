@@ -156,12 +156,12 @@ pub fn mention_spans(body: &str, names: &[String]) -> Vec<std::ops::Range<usize>
         let rest = &body[i + 1..];
         // Grow the body's piece a character at a time until it lowercases to the name: a lowercase can change a
         // name's length ("İpek" is 4 characters, its lowercase 5), so the span is measured in the body's own bytes.
+        // The piece is lowercased as a whole, as the names are, so a final sigma reads the same ("ΟΣ" is "ος").
         let hit = list.iter().find_map(|n| {
-            let mut low = String::new();
             for (b, c) in rest.char_indices() {
-                low.extend(c.to_lowercase());
-                if low.len() > n.len() || !n.starts_with(low.as_str()) { return None; }
                 let end = b + c.len_utf8();
+                let low = rest[..end].to_lowercase();
+                if low.len() > n.len() { return None; }
                 if low == *n { return (!rest[end..].chars().next().is_some_and(|c| c.is_alphanumeric())).then_some(end); }
             }
             None
@@ -388,6 +388,12 @@ mod mention_span_tests {
         let body = "hi @İpek!";
         let spans = mention_spans(body, &["İpek".to_string()]);
         assert_eq!(spans.iter().map(|r| &body[r.clone()]).collect::<Vec<_>>(), vec!["@İpek"]);
+    }
+    #[test]
+    fn a_name_ending_in_sigma_matches_as_the_name_lowercases() {
+        let body = "@ΟΣ!";
+        let spans = mention_spans(body, &["ΟΣ".to_string()]);
+        assert_eq!(spans.iter().map(|r| &body[r.clone()]).collect::<Vec<_>>(), vec!["@ΟΣ"]);
     }
     #[test]
     fn finds_names_not_addresses() {

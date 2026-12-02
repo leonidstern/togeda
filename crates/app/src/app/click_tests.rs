@@ -12,6 +12,7 @@ impl Render for Host {
 pub(super) fn open(cx: &mut TestAppContext) -> (Entity<Timeline>, Entity<Doc>, &mut VisualTestContext, tempfile::TempDir) {
     let dir = tempfile::tempdir().unwrap();
     let file = crate::fixture::make_project(dir.path(), "Night Drive").unwrap().togeda;
+    own_id(&file);
     let spec = file.to_string_lossy().into_owned();
     let (data, opened, _, _) = load(&spec, None).unwrap();
     let doc = Doc::new(EditDoc::open(&opened.unwrap().path, "gpui").unwrap(), "gpui".into());
@@ -26,6 +27,17 @@ pub(super) fn open(cx: &mut TestAppContext) -> (Entity<Timeline>, Entity<Doc>, &
     let shell = host.read_with(cx, |h, _| h.shell.clone());
     let (t, d) = shell.read_with(cx, |s, _| (s.timeline(), s.doc().unwrap()));
     (t, d, cx, dir)
+}
+
+/// Gives the fixture's project an id of its own: what a test leaves in this person's per-project settings (the view,
+/// the selected time, the loop: keyed by project id in editor-prefs.json) never reaches the next test's project.
+pub(super) fn own_id(file: &std::path::Path) {
+    static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos() as u64);
+    let mut parts = project::file::read_parts(file).unwrap();
+    parts.project = Some(format!("{:08x}-0000-4000-8000-{:012x}", std::process::id(), (t ^ n.rotate_left(40)) & 0xffff_ffff_ffff));
+    project::file::write_parts(file, &parts, 0.0).unwrap();
 }
 
 /// A press and release at window (x, y), `n` the click count (2 for a double-click's second).

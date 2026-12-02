@@ -991,8 +991,10 @@ fn paint_clip(
             let bar_px = (ppb64 * BEATS_PER_BAR) as f32;
             let bar_step = if bar_px >= 8.0 { 1.0 } else { (8.0 / bar_px).ceil() as f64 };
             let step = if ppb64 >= 18.0 { 1.0 } else { BEATS_PER_BAR * bar_step };
-            let mut g = (s0.max(c.start_beats) / step).ceil() * step;
-            while g < e0.min(c.start_beats + c.len_beats) {
+            // Only the part on screen: a long clip's selection mustn't walk every beat each paint.
+            let beat_at = |x: f32| left + (x - ax) as f64 / ppb64;
+            let mut g = (beat_at(a) / step).ceil() * step;
+            while g < beat_at(b) {
                 let x = bx(g);
                 if x > a + 1.0 && x < b {
                     let major = (g % (BEATS_PER_BAR * bar_step)).abs() < 1e-9;
