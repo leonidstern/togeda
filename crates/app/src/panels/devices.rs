@@ -28,7 +28,7 @@ mod hw;
 mod look;
 #[path = "devices_card.rs"]
 mod card;
-pub(crate) use card::{arrow, tiny, LEAD_XS, VIEW_W};
+pub(crate) use card::{arrow, tiny, tiny_said, LEAD_XS, VIEW_W};
 
 pub const HEIGHT: f32 = 304.0; // Detail View: a fixed 304 px (Leo 2026-10-28)
 const PICKER_W: f32 = 240.0; // ds-ok: the web's picker card
@@ -382,6 +382,12 @@ impl DevicePanel {
             let _ = live.client.send(&ClientMsg::Set { track: t, key: k, i: Some(i), id: None, v: v as f64 });
         }
         self.record_move(v, cx);
+        // The drag's readout in the info bar (web info.drag): the plug-in, the knob and its value as the plug-in says it.
+        if let Some(d) = self.knob.as_ref() {
+            let (pl, name, t, key, i) = (d.plugin.clone(), d.name.clone(), d.track.clone(), d.key.clone(), d.i);
+            let val = self.track(cx).and_then(|tr| (tr.id == t).then(|| self.knob_text(&tr, &key, i, cx)).flatten()).unwrap_or_else(|| format!("{:.0} %", v * 100.0));
+            crate::info::drag(cx, &format!("{pl} · {name}: {val} · Shift: fine"));
+        }
         cx.notify();
     }
     /// While playing in Touch or Latch the held knob's value goes to the recorder (when the parameter has a lane).
@@ -414,6 +420,7 @@ impl DevicePanel {
     }
     /// A drag ends: what it ended on is one Undo step ("Gain 6.0 dB" in the plug-in's name).
     fn knob_end(&mut self, cx: &mut Context<Self>) {
+        crate::info::drag(cx, "");
         let Some(d) = self.knob.take() else { return };
         cx.notify();
         if d.id.is_empty() { return; }

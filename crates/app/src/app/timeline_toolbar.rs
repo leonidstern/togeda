@@ -377,17 +377,17 @@ impl Timeline {
             let rec_on = self.rec.is_some() || self.midi_rec.is_some();
             centre = centre.child(
                 icon::seg("transport")
-                    .child(info::tip(icon::seg_button("play", Icon::Play, "Play", self.want_playing.then_some(theme::FILL_4), theme::FG), "Play (Space)")
+                    .child(icon::seg_button_said("play", Icon::Play, "Play", self.want_playing.then_some(theme::FILL_4), theme::FG, "Play (Space)")
                         .on_click(cx.listener(|this, _, _, cx| { if !this.want_playing { this.play_stop(cx); } cx.notify() })))
-                    .child(info::tip(icon::seg_button("stop", Icon::Stop, "Stop", None, theme::FG), "Stop. Click again (or double-click) to go back to the start.")
+                    .child(icon::seg_button_said("stop", Icon::Stop, "Stop", None, theme::FG, "Stop. Click again (or double-click) to go back to the start.")
                         .on_click(cx.listener(|this, _, _, cx| this.stop_button(cx))))
-                    .child(info::tip(icon::seg_button("record", Icon::Record, "Record", rec_on.then_some(theme::DANGER), if rec_on { theme::WHITE } else { theme::DANGER }), "Record a take on the armed track, or on a new track (R)")
+                    .child(icon::seg_button_said("record", Icon::Record, "Record", rec_on.then_some(theme::DANGER), if rec_on { theme::WHITE } else { theme::DANGER }, "Record a take on the armed track, or on a new track (R)")
                         .on_click(cx.listener(|this, _, _, cx| { this.record(cx); cx.notify() }))),
             );
             // The loop is the arrangement's: the Session View hides it but keeps its room, so the position doesn't jump on Tab.
             let mut lp = icon::seg("loop").when(session, |d| d.invisible());
             if fold < 4 { lp = lp.child(self.loop_field(Field::LoopStart, cx)); }
-            lp = lp.child(info::tip(icon::seg_button("loop-toggle", Icon::Loop, "Loop", self.looped.heard().then_some(theme::ACCENT), if self.looped.heard() { theme::WHITE } else { theme::FG }), "Loop On or Off (L)")
+            lp = lp.child(icon::seg_button_said("loop-toggle", Icon::Loop, "Loop", self.looped.heard().then_some(theme::ACCENT), if self.looped.heard() { theme::WHITE } else { theme::FG }, "Loop On or Off (L)")
                 .on_click(cx.listener(|this, _, _, cx| this.loop_selection(cx))));
             if fold < 4 { lp = lp.child(self.loop_field(Field::LoopLen, cx)); }
             centre = centre.child(lp);
@@ -400,7 +400,9 @@ impl Timeline {
                     .child(sep())
                     .child(info::tip(gpui::div().id("bpm-cap").flex_none().flex().items_baseline().gap(theme::sp(1.)).px(theme::sp(2.))
                         .child(self.lcd_field(Field::Bpm, 54.0, theme::T_BASE, "Tempo: click to type BPM", cx))
-                        .child(gpui::div().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).child("BPM")), "Tempo in BPM"))
+                        // The word opens the field too (Live: the whole box is the tempo).
+                        .child(gpui::div().id("bpm-word").text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).cursor_text().child("BPM")
+                            .on_click(cx.listener(|this, _, window, cx| this.tb_open(Field::Bpm, window, cx)))), "Tempo in BPM: click to type it"))
                     .child(sep())
                     .child(gpui::div().flex_none().px(theme::sp(1.5)).child(self.lcd_field(Field::Sig, 44.0, theme::T_BASE, "Time signature: click to type, as 7/8", cx))),
             );
@@ -434,21 +436,20 @@ impl Timeline {
             let unread = self.doc.as_ref().map_or(0, |d| d.read(cx).unread());
             let panel = self.side_open;
             let mut strip = icon::seg("project-strip")
-                .child(info::tip(icon::seg_button("comments-toggle", Icon::Comment, "Comments", (panel == Some("chat")).then_some(theme::FILL_4), theme::FG),
-                        if unread > 0 { format!("Comments: {unread} new") } else { "Comments: the project's chat and pins".to_string() })
+                .child(icon::seg_button_said("comments-toggle", Icon::Comment, "Comments", (panel == Some("chat")).then_some(theme::FILL_4), theme::FG, if unread > 0 { format!("Comments: {unread} new") } else { "Comments: the project's chat and pins".to_string() })
                     .when(unread > 0, |d| d.child(
                         gpui::div().absolute().top(px(0.)).right(px(2.)).min_w(px(14.)).h(px(14.)).px(px(2.)).rounded_full().bg(theme::c(theme::ACCENT)) // ds-ok: the web unread badge
                             .flex().items_center().justify_center().text_size(px(theme::T_MICRO)).font_weight(gpui::FontWeight::MEDIUM).text_color(theme::c(theme::WHITE)).child(unread.to_string())))
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(ToolbarEvent::Side("chat")))))
-                .child(info::tip(icon::seg_button("history-toggle", Icon::History, "History", (panel == Some("versions")).then_some(theme::FILL_4), theme::FG), "History (Option+H): your undo steps, and every saved version.")
+                .child(icon::seg_button_said("history-toggle", Icon::History, "History", (panel == Some("versions")).then_some(theme::FILL_4), theme::FG, "History (Option+H): your undo steps, and every saved version.")
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(ToolbarEvent::Side("versions")))))
-                .child(info::tip(icon::seg_button("share", Icon::Share, "Share", None, theme::FG), "Share: invite people, set who can edit, or send the mix for review.")
+                .child(icon::seg_button_said("share", Icon::Share, "Share", None, theme::FG, "Share: invite people, set who can edit, or send the mix for review.")
                     .on_click(|_, window, cx| window.dispatch_action(Box::new(commands::Share), cx)));
             if fold < 3 || !more {
                 strip = strip
-                    .child(info::tip(icon::seg_button("export", Icon::Export, "Export", None, theme::FG), "Export (Cmd+Shift+R): the mix, stems, an AAF or video.")
+                    .child(icon::seg_button_said("export", Icon::Export, "Export", None, theme::FG, "Export (Cmd+Shift+R): the mix, stems, an AAF or video.")
                         .on_click(|_, window, cx| window.dispatch_action(Box::new(commands::Export), cx)))
-                    .child(info::tip(icon::seg_button("import", Icon::Import, "Import", None, theme::FG), "Import: audio files, a whole project from another DAW as a .dawproject file, or a video editor's sequence as an .aaf file.")
+                    .child(icon::seg_button_said("import", Icon::Import, "Import", None, theme::FG, "Import: audio files, a whole project from another DAW as a .dawproject file, or a video editor's sequence as an .aaf file.")
                         .on_click(|_, window, cx| window.dispatch_action(Box::new(commands::ImportAudio), cx)));
             }
             right = right.child(strip);

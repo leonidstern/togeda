@@ -28,7 +28,7 @@ pub fn locked_words(n: usize) -> String {
 fn audio(c: &Clip) -> bool { c.blob.is_some() && c.notes.is_none() }
 
 /// Frames of a clip's file after the clip's end; None when the file's length isn't known.
-fn audio_after(song: &Song, c: &Clip) -> Option<f64> { frames_of(song, c).map(|f| f - (c.span.o + c.span.n)) }
+pub(crate) fn audio_after(song: &Song, c: &Clip) -> Option<f64> { frames_of(song, c).map(|f| f - (c.span.o + c.span.n)) }
 
 /// The clip's span cut to the ticks [s, e): None when nothing is left or nothing changes (web `trimmed`).
 pub fn trimmed(song: &Song, c: &Clip, s: f64, e: f64) -> Option<Span> {

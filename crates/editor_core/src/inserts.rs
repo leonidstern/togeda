@@ -39,9 +39,11 @@ pub enum Kind { Insert, More, Plus, Tail }
 /// a status word (`warn`) when the plug-in isn't running. A tail line's `warn` is red (a feedback loop), `off` grey (a
 /// mix group that is off); its `unit` names what it is (`to`, `loop`, `mix`, `vca`, `from`, `protect`).
 #[derive(Clone, Debug, PartialEq)]
-pub struct Line { pub unit: String, pub name: String, pub off: bool, pub rack: bool, pub plus: bool, pub tag: Option<String>, pub warn: bool, pub kind: Kind }
+pub struct Line { pub unit: String, pub name: String, pub off: bool, pub rack: bool, pub plus: bool, pub tag: Option<String>, pub warn: bool, pub kind: Kind,
+    /// How many line rows it takes: 2 when its name is too wide for one (it wraps, never cut: design rule 7).
+    pub rows: u8 }
 impl Line {
-    fn new(kind: Kind, unit: &str, name: String) -> Line { Line { unit: unit.into(), name, off: false, rack: false, plus: kind == Kind::Plus, tag: None, warn: false, kind } }
+    fn new(kind: Kind, unit: &str, name: String) -> Line { Line { unit: unit.into(), name, off: false, rack: false, plus: kind == Kind::Plus, tag: None, warn: false, kind, rows: 1 } }
 }
 
 /// A plug-in's latency as the line says it: `samples` at the engine's 48 kHz (latency.ts fmtLatency).
@@ -103,7 +105,7 @@ pub fn units(t: &Track) -> Vec<Unit> {
 /// Every insert as a line, in play order (what the app reports of each is added with `Line::report`).
 pub fn lines(t: &Track) -> Vec<Line> {
     units(t).into_iter()
-        .map(|u| Line { tag: u.rack.then(|| u.count.to_string()), unit: u.key, name: u.name, off: u.off, rack: u.rack, plus: false, warn: false, kind: Kind::Insert })
+        .map(|u| Line { tag: u.rack.then(|| u.count.to_string()), unit: u.key, name: u.name, off: u.off, rack: u.rack, plus: false, warn: false, kind: Kind::Insert, rows: 1 })
         .collect()
 }
 
@@ -149,11 +151,13 @@ pub fn room(h: f32, y0: f32) -> usize { ((h - y0 + GAP) / STEP).floor().max(0.0)
 /// opens Track View. `edit`: the person can edit (no "+" otherwise); a VCA has no plug-ins and no "+".
 pub fn fit(inserts: &[Line], tail: &[Line], room: usize, edit: bool, vca: bool) -> Vec<Line> {
     let ins = room.saturating_sub(tail.len());
-    let fits = inserts.len() <= ins;
-    let shown = if fits { inserts.len() } else { ins.saturating_sub(1) };
+    let all = rows(inserts);
+    let fits = all <= ins;
+    // The inserts that fit with a "N more" line under them (a wrapped name takes two rows).
+    let shown = if fits { inserts.len() } else { (0..=inserts.len()).take_while(|k| rows(&inserts[..*k]) < ins).last().unwrap_or(0) };
     let more = inserts.len() - shown;
-    let plus = edit && fits && inserts.len() < ins && !vca;
-    let keep = room.saturating_sub(shown + usize::from(more > 0) + usize::from(plus));
+    let plus = edit && fits && all < ins && !vca;
+    let keep = room.saturating_sub(rows(&inserts[..shown]) + usize::from(more > 0) + usize::from(plus));
     let mut v: Vec<Line> = inserts[..shown].to_vec();
     if more > 0 { v.push(Line::new(Kind::More, "more", format!("{more} more in Track View"))); }
     if plus { v.push(Line::new(Kind::Plus, PLUS, if inserts.is_empty() { "+ Add Plug-in".into() } else { "+".into() })); }
@@ -166,12 +170,12 @@ pub fn inserts_in(lines: &[Line]) -> &[Line] { &lines[..lines.iter().take_while(
 
 /// Where a dragged insert would go: before the insert whose middle is below `rel_y` (relative to the header's top),
 /// or after the last one. `n` counts the inserts shown, not the "+" line; `y0` is where the first line is.
-pub fn place_at(rel_y: f32, y0: f32, n: usize) -> usize {
-    (0..n).filter(|i| y0 + *i as f32 * STEP + H / 2.0 < rel_y).count()
+pub fn place_at(rel_y: f32, y0: f32, lines: &[Line]) -> usize {
+    (0..lines.len()).filter(|i| y0 + top(lines, *i) + line_h(&lines[*i]) / 2.0 < rel_y).count()
 }
 
 /// The y (relative to the header) of the 1 px line that shows `place`: in the gap above that insert, or under the last.
-pub fn place_line_y(y0: f32, place: usize) -> f32 { y0 + place as f32 * STEP - GAP / 2.0 }
+pub fn place_line_y(y0: f32, lines: &[Line], place: usize) -> f32 { y0 + top(lines, place) - GAP / 2.0 }
 
 /// The chain index a drop at `place` (among `track`'s units) goes to: where that unit's first plug-in is, else the end.
 pub fn chain_index(t: &Track, place: usize) -> usize {
@@ -217,21 +221,43 @@ pub const MAIN_KEY: &str = "master";
 /// Each track's number of lines for its height (its inserts, the "+" and the tail lines it grows for) by id, Main's
 /// under `MAIN_KEY`.
 pub fn counts(song: &Song) -> HashMap<String, usize> {
-    let n = |t: &Track| units(t).len() + 1 + tail_grows(song, t);
-    let main = song.main.iter().map(|t| (MAIN_KEY.to_string(), units(t).len() + 1));
+    // A name that will wrap (about 6 px a letter at 11 px) counts its second row, so the "+" keeps its line.
+    let wide = |n: &str| n.chars().count() as f32 * 6.0 > W - NAME_X - 6.0;
+    let rows = |t: &Track| units(t).iter().map(|u| if wide(&u.name) { 2 } else { 1 }).sum::<usize>();
+    let n = |t: &Track| rows(t) + 1 + tail_grows(song, t);
+    let main = song.main.iter().map(|t| (MAIN_KEY.to_string(), rows(t) + 1));
     song.tracks.iter().map(|t| (t.id.clone(), n(t))).chain(main).collect()
 }
 
 /// A line's rectangle (x, y, w, h) in a header whose top-left is (x, y) and whose first line is `y0` down.
 /// `indent` is a group member's (12 px a group it sits in): its lines move right and narrow, as the web's body does.
-pub fn rect(x: f32, y: f32, y0: f32, i: usize, indent: f32) -> (f32, f32, f32, f32) { (x + X + indent, y + y0 + i as f32 * STEP, W - indent, H) }
+pub fn rect(x: f32, y: f32, y0: f32, lines: &[Line], i: usize, indent: f32) -> (f32, f32, f32, f32) {
+    (x + X + indent, y + y0 + top(lines, i), W - indent, lines.get(i).map_or(H, line_h))
+}
+/// Rows the lines take (a wrapped name two).
+pub fn rows(lines: &[Line]) -> usize { lines.iter().map(|l| l.rows.max(1) as usize).sum() }
+/// How far line `i` is below the first (the rows above it).
+fn top(lines: &[Line], i: usize) -> f32 { rows(&lines[..i.min(lines.len())]) as f32 * STEP + i.saturating_sub(lines.len()) as f32 * STEP }
+fn line_h(l: &Line) -> f32 { l.rows.max(1) as f32 * STEP - GAP }
+/// Splits an insert's name over its two rows: between words where the first part fits (`fits`), else a long word
+/// anywhere (the web's `overflow-wrap: anywhere`).
+pub fn split_name(name: &str, mut fits: impl FnMut(&str) -> bool) -> (String, String) {
+    let words: Vec<&str> = name.split(' ').collect();
+    for k in (1..words.len()).rev() {
+        let a = words[..k].join(" ");
+        if fits(&a) { return (a, words[k..].join(" ")); }
+    }
+    let chars: Vec<char> = name.chars().collect();
+    let mut n = chars.len();
+    while n > 1 && !fits(&chars[..n].iter().collect::<String>()) { n -= 1; }
+    (chars[..n].iter().collect(), chars[n..].iter().collect())
+}
 
 /// What a press at (px, py), relative to the header's top-left, lands on: the line, and whether it was the square.
-pub fn hit(px: f32, py: f32, y0: f32, n: usize, indent: f32) -> Option<(usize, bool)> {
+pub fn hit(px: f32, py: f32, y0: f32, lines: &[Line], indent: f32) -> Option<(usize, bool)> {
     let px = px - indent;
     if px < X || px >= X + W - indent || py < y0 { return None; }
-    let i = ((py - y0) / STEP).floor() as usize;
-    if i >= n || (py - y0) - i as f32 * STEP >= H { return None; }
+    let i = (0..lines.len()).find(|i| { let t = top(lines, *i); py - y0 >= t && py - y0 < t + line_h(&lines[*i]) })?;
     Some((i, px - X < NAME_X - 2.0))
 }
 
@@ -350,7 +376,7 @@ mod tests {
         assert_eq!(height(64.0, 1, false), 64.0, "an empty track keeps the default: its \"+ Add Plug-in\" fits");
         assert_eq!(height(64.0, 4, false), Y0 - GAP + 4.0 * STEP);
         // the last line ends inside the header
-        let r = rect(0.0, 0.0, Y0, 3, 0.0);
+        let r = rect(0.0, 0.0, Y0, &l, 3, 0.0);
         assert!(r.1 + r.3 <= height(64.0, 4, false));
         assert_eq!(room(height(64.0, 4, false), Y0), 4);
     }
@@ -369,14 +395,29 @@ mod tests {
     }
     #[test]
     fn hits_find_the_line_and_the_square() {
-        assert_eq!(hit(X + 3.0, Y0 + 2.0, Y0, 2, 0.0), Some((0, true)));
-        assert_eq!(hit(X + 40.0, Y0 + STEP + 2.0, Y0, 2, 0.0), Some((1, false)));
-        assert_eq!(hit(X + 40.0, Y0 + H + 1.0, Y0, 2, 0.0), None); // the gap
-        assert_eq!(hit(X + 40.0, Y0 + 2.0 * STEP + 1.0, Y0, 2, 0.0), None);
-        assert_eq!(hit(X - 1.0, Y0 + 2.0, Y0, 2, 0.0), None);
-        assert_eq!(hit(X + 3.0, Y0 + 2.0, Y0, 2, 12.0), None, "a member's lines start 12 px further in");
-        assert_eq!(hit(X + 15.0, Y0 + 2.0, Y0, 2, 12.0), Some((0, true)));
-        assert_eq!(rect(0.0, 0.0, Y0, 0, 12.0).2, W - 12.0);
+        let two = vec![Line::new(Kind::Insert, "a", "A".into()), Line::new(Kind::Insert, "b", "B".into())];
+        assert_eq!(hit(X + 3.0, Y0 + 2.0, Y0, &two, 0.0), Some((0, true)));
+        assert_eq!(hit(X + 40.0, Y0 + STEP + 2.0, Y0, &two, 0.0), Some((1, false)));
+        assert_eq!(hit(X + 40.0, Y0 + H + 1.0, Y0, &two, 0.0), None); // the gap
+        assert_eq!(hit(X + 40.0, Y0 + 2.0 * STEP + 1.0, Y0, &two, 0.0), None);
+        assert_eq!(hit(X - 1.0, Y0 + 2.0, Y0, &two, 0.0), None);
+        assert_eq!(hit(X + 3.0, Y0 + 2.0, Y0, &two, 12.0), None, "a member's lines start 12 px further in");
+        assert_eq!(hit(X + 15.0, Y0 + 2.0, Y0, &two, 12.0), Some((0, true)));
+        assert_eq!(rect(0.0, 0.0, Y0, &two, 0, 12.0).2, W - 12.0);
+    }
+    #[test]
+    fn a_long_name_wraps_to_two_rows() {
+        let mut l = vec![Line::new(Kind::Insert, "a", "Ozone 11 Maximizer".into()), Line::new(Kind::Insert, "b", "B".into())];
+        l[0].rows = 2;
+        assert_eq!(rect(0.0, 0.0, Y0, &l, 0, 0.0).3, 2.0 * STEP - GAP, "two rows tall, the gap between them filled");
+        assert_eq!(rect(0.0, 0.0, Y0, &l, 1, 0.0).1, Y0 + 2.0 * STEP);
+        assert_eq!(hit(X + 40.0, Y0 + H + 1.0, Y0, &l, 0.0), Some((0, false)), "the second row is the same line");
+        assert_eq!(hit(X + 40.0, Y0 + 2.0 * STEP + 1.0, Y0, &l, 0.0), Some((1, false)));
+        assert_eq!(place_at(Y0 + STEP + 1.0, Y0, &l), 1);
+        assert_eq!(rows(&fit(&l, &[], 3, true, false)), 3, "both fit; no room for the +");
+        assert_eq!(fit(&l, &[], 2, true, false).iter().map(|x| x.kind).collect::<Vec<_>>(), [Kind::More], "a two-row line needs two rows besides the More line");
+        assert_eq!(split_name("Ozone 11 Maximizer", |s| s.len() <= 8), ("Ozone 11".to_string(), "Maximizer".to_string()));
+        assert_eq!(split_name("Superlongname", |s| s.len() <= 5), ("Super".to_string(), "longname".to_string()));
     }
 
     #[test]
@@ -400,11 +441,12 @@ mod tests {
     }
     #[test]
     fn a_drop_goes_before_the_line_whose_middle_is_below() {
-        assert_eq!(place_at(Y0 + 1.0, Y0, 3), 0);
-        assert_eq!(place_at(Y0 + H / 2.0 + 1.0, Y0, 3), 1);
-        assert_eq!(place_at(Y0 + 2.0 * STEP + H, Y0, 3), 3);
-        assert_eq!(place_at(0.0, Y0, 3), 0);
-        assert!(place_line_y(Y0, 1) < place_line_y(Y0, 2));
+        let three = vec![Line::new(Kind::Insert, "a", "A".into()); 3];
+        assert_eq!(place_at(Y0 + 1.0, Y0, &three), 0);
+        assert_eq!(place_at(Y0 + H / 2.0 + 1.0, Y0, &three), 1);
+        assert_eq!(place_at(Y0 + 2.0 * STEP + H, Y0, &three), 3);
+        assert_eq!(place_at(0.0, Y0, &three), 0);
+        assert!(place_line_y(Y0, &three, 1) < place_line_y(Y0, &three, 2));
     }
     #[test]
     fn the_chain_index_follows_racks_and_the_end() {

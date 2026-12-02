@@ -261,7 +261,7 @@ impl Render for VersionsPanel {
                 let (lid, doc) = (v.id.clone(), self.doc.clone());
                 let playing = previewing.as_deref() == Some(format!("{}{}", crate::online::LISTEN, v.id).as_str());
                 let waiting = listening.as_deref() == Some(v.id.as_str());
-                Push::new(SharedString::from(format!("ver-listen-{}", v.id)), if waiting { "Loading…" } else { "Listen" }).small().disabled(waiting || playing)
+                Push::new(SharedString::from(format!("ver-listen-{}", v.id)), if waiting { "Loading…" } else { "Listen" }).small().info("Listen to the mix of this version").disabled(waiting || playing)
                     .on_click(move |_, _, cx| {
                         let id = lid.clone();
                         doc.update(cx, |d, cx| { d.online.listen = Some(id); cx.notify(); });
@@ -273,9 +273,9 @@ impl Render for VersionsPanel {
                 .when(!line.is_empty(), |d| d.child(div().text_size(px(theme::T_SM)).text_color(theme::c(theme::FG_2)).child(line)))
                 .child(div().flex().flex_wrap().items_center().justify_end().gap(theme::sp(1.5))
                     .children(listen)
-                    .child(Push::new(SharedString::from(format!("ver-preview-{}", v.id)), "Preview").small().disabled(on).on_click(cx.listener(move |p, _, _, cx| p.preview(&pid, cx))))
+                    .child(Push::new(SharedString::from(format!("ver-preview-{}", v.id)), "Preview").small().info("Preview: hear and see this version without changing the project").disabled(on).on_click(cx.listener(move |p, _, _, cx| p.preview(&pid, cx))))
                     .child(Push::new(SharedString::from(format!("ver-restore-{}", v.id)), "Restore").small().on_click(cx.listener(move |p, _, _, cx| { p.ask = Some(Ask::Restore(rid.clone())); cx.notify(); })))
-                    .child(div().id(SharedString::from(format!("ver-more-{}", v.id))).role(gpui::Role::Button).aria_label("More for this version")
+                    .child(crate::info::tip(div().id(SharedString::from(format!("ver-more-{}", v.id))), "Bring back tracks from this version, rename it or delete it").role(gpui::Role::Button).aria_label("More for this version")
                         .flex().flex_none().items_center().justify_center().h(px(theme::H_CTL_SM)).min_w(px(theme::H_CTL_SM)).rounded(px(theme::R1))
                         .text_color(theme::c(theme::FG_2)).hover(|s| s.bg(theme::ca(theme::WHITE, 0.06))).child(crate::kit::icon::glyph(crate::kit::icon::Icon::Dots, 16).text_color(theme::c(theme::FG_2)))
                         .on_mouse_down(MouseButton::Left, cx.listener(move |p, ev: &MouseDownEvent, _, cx| {

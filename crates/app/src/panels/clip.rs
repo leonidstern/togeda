@@ -151,13 +151,13 @@ impl ClipPanel {
             .on_click(move |_: &gpui::ClickEvent, _: &mut Window, cx: &mut gpui::App| { me.update(cx, |p, cx| if let Some(c) = p.current(cx) { p.step_option(&c, dir, cx) }).ok(); });
         Some(div().flex().flex_col().gap(theme::sp(1.))
             .child(row().child(label("Sound"))
-                .child(step("sound-prev", "‹", -1, m2)).child(sel).child(step("sound-next", "›", 1, m3)))
+                .child(step("sound-prev", "‹", -1, m2).info("Previous sound offered for this clip")).child(sel).child(step("sound-next", "›", 1, m3).info("Next sound offered for this clip")))
             .child(row().child(label("")).child(unit(&format!("{} of {}", at + 1, list.len()))).when_some(why, |d, w| d.child(unit(&format!("· {w}")))))
             .when(trying.is_some(), |d| d.child(row().child(label(""))
-                .child(Push::new("sound-keep", "Keep").small().tone(Tone::Main).on_click(move |_: &gpui::ClickEvent, _: &mut Window, cx: &mut gpui::App| {
+                .child(Push::new("sound-keep", "Keep").small().info("Keep: this sound goes into the project, for everyone, as one Undo step").tone(Tone::Main).on_click(move |_: &gpui::ClickEvent, _: &mut Window, cx: &mut gpui::App| {
                     m4.update(cx, |p, cx| if let Some(c) = p.current(cx) { p.keep_option(&c, cx) }).ok();
                 }))
-                .child(Push::new("sound-back", "Back").small().on_click(move |_: &gpui::ClickEvent, _: &mut Window, cx: &mut gpui::App| {
+                .child(Push::new("sound-back", "Back").small().info("Back: what was there plays again; the project didn't change").on_click(move |_: &gpui::ClickEvent, _: &mut Window, cx: &mut gpui::App| {
                     m5.update(cx, |p, cx| if let Some(c) = p.current(cx) { p.try_option(&c.id, None, cx) }).ok();
                 }))))
             .into_any_element())
@@ -213,7 +213,7 @@ impl ClipPanel {
         let song = self.doc.read(cx).song.clone();
         let res = std::cell::RefCell::new(Ok(()));
         let id = c.id.clone();
-        self.write("Delete Unused Versions", cx, |e| *res.borrow_mut() = editor_core::process::remove_unused(e, &song, &id));
+        self.write("Remove Later Versions", cx, |e| *res.borrow_mut() = editor_core::process::remove_unused(e, &song, &id));
         self.note = res.into_inner().err();
         cx.notify();
     }

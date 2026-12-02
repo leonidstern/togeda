@@ -200,6 +200,15 @@ impl Timeline {
         self.write_say("Timebase", cx, |e| e.set_timebase(&ids, tb));
     }
 
+    /// Role: the picked tracks' part (None, Drums, Bass, Chords, Lead, Pad), one "Role" Undo step.
+    pub(super) fn set_role(&mut self, id: &str, role: Option<&'static str>, cx: &mut Context<Self>) {
+        let Some(doc) = self.doc.clone() else { return };
+        let song = doc.read(cx).song.clone();
+        let ids: Vec<String> = self.picked(id, cx).into_iter().filter(|x| song.tracks.iter().any(|t| &t.id == x && t.kind == "audio" && !t.vca && !t.group)).collect();
+        if ids.is_empty() { return; }
+        self.write_say("Role", cx, |e| for x in &ids { e.set_track_role(x, role); });
+    }
+
     /// The header menu's items for this track (Rename Track…, Timebase ▸, Make Inactive, Protect Track), after Track Color.
     pub(super) fn head_menu(&self, id: &str, me: &WeakEntity<Timeline>, cx: &App) -> (Vec<MenuItem>, Vec<MenuItem>) {
         let Some(t) = self.doc.as_ref().and_then(|d| d.read(cx).song.tracks.iter().find(|t| t.id == id).cloned()) else { return (vec![], vec![]) };
@@ -228,6 +237,13 @@ impl Timeline {
             let pairs = self.mix.read(cx).interface_pairs;
             if !t.midi && !t.vca { after.push(MenuItem::sub("Input", crate::mixer::io_menu(&song, &t.id, true, pairs, doc))); }
             if !t.vca { after.push(MenuItem::sub("Output", crate::mixer::io_menu(&song, &t.id, false, pairs, doc))); }
+        }
+        // Role (Leo 2026-11-28, pick 60): what the part does, for agents, the harmony check and drum names.
+        if t.kind == "audio" && !t.vca && !t.group {
+            after.push(MenuItem::sub("Role", header::ROLES.iter().map(|&(word, role)| {
+                let id = t.id.clone();
+                MenuItem::new(word, act(me, move |tl, cx| tl.set_role(&id, role, cx))).checked(t.role.as_deref() == role)
+            }).collect()));
         }
         if !t.vca {
             after.push(MenuItem::new(if t.off { "Make Active" } else { "Make Inactive" }, act(me, move |tl, cx| tl.make_inactive(&i4, cx))));

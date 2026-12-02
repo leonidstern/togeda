@@ -411,7 +411,8 @@ impl SidePanel {
                 // A pinned message opens its pin's card on the timeline (and the view goes there).
                 // A reviewer's comment has no pin of its own: a click shows its time.
                 let tick = m.tick;
-                let msg = message(i, &m, &me).when(pinned, |d| d.on_click(move |_, _, cx| doc.update(cx, |_, cx| match tick {
+                let open_words = format!("{}'s comment: click to open it here", m.author);
+                let msg = message(i, &m, &me).when(pinned, |d| crate::info::tip(d, open_words).on_click(move |_, _, cx| doc.update(cx, |_, cx| match tick {
                     Some(tick) if editor_core::reviewback::is_review(&thread) => cx.emit(super::DocEvent::Show { tick }),
                     _ => cx.emit(super::DocEvent::OpenPin(thread.clone())),
                 })));
@@ -439,7 +440,15 @@ impl SidePanel {
         // k < 0: that many redos back to it; k >= 0: k undos (0 is where you are).
         let row = |i: usize, name: String, at: f64, kind: K, k: i64| {
             let doc = doc.clone();
-            div().id(("undo-step", i)).flex().items_start().gap(theme::sp(2.)).px(theme::sp(2.)).py(theme::sp(1.)).rounded(px(theme::R2))
+            let n = k.unsigned_abs();
+            let steps = if n == 1 { "1 step".to_string() } else { format!("{n} steps") };
+            let words = match kind {
+                K::Now => format!("{name}: where the project is now"),
+                K::Redo => format!("Click to redo up to “{name}”: {steps}"),
+                K::Start => format!("Click to undo all {steps} made in this tab"),
+                K::Back => format!("Click to go back to just after “{name}”: undoes {steps}"),
+            };
+            crate::info::tip(div().id(("undo-step", i)), words).flex().items_start().gap(theme::sp(2.)).px(theme::sp(2.)).py(theme::sp(1.)).rounded(px(theme::R2))
                 .cursor_pointer()
                 .text_size(px(if kind == K::Start { theme::T_SM } else { theme::T_BASE }))
                 .text_color(theme::c(match kind { K::Redo => theme::FG_3, K::Start => theme::FG_2, _ => theme::FG }))
@@ -516,8 +525,10 @@ impl SidePanel {
     fn tabs(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
         let cur = match self.tab { Tab::Chat => "chat", Tab::Notes => "notes", Tab::Versions => "versions", Tab::Undo => "undo" };
         let view = cx.entity().downgrade();
-        let seg = if self.kind == Kind::Comments { Seg::new("comments-tabs", cur).small().fill().item("chat", "Chat").item("notes", "Notes") }
-            else { Seg::new("history-tabs", cur).small().fill().item("undo", "Undo").item("versions", "Versions") };
+        let seg = if self.kind == Kind::Comments { Seg::new("comments-tabs", cur).small().fill().item_said("chat", "Chat", "Every comment and pin, and asking the agent, in the order they were written")
+                .item_said("notes", "Notes", "One text for the whole project that everyone edits: lyrics, credits, mics, delivery specs, to-dos") }
+            else { Seg::new("history-tabs", cur).small().fill().item_said("undo", "Undo", "Your undo steps in this tab, to go back or forward to")
+                .item_said("versions", "Versions", "Every saved version of the project, and going back to one") };
         div().flex_none().px(theme::sp(2.5)).pb(theme::sp(1.5))
             .child(seg.on_change(move |v: &SharedString, _, cx| {
                 let v = v.to_string();
@@ -529,7 +540,7 @@ impl SidePanel {
     /// The Chat's box at the panel's foot (web ChatBox): the words wrap in a two-line box, a pin button for Pin a
     /// Comment…, then Send and Ask Agent (Answer Claude while the agent's answer is the newest message).
     fn composer(&self, ask_label: Option<String>, review_ask: Option<String>, review_note: Option<SharedString>, window: &mut Window, cx: &mut Context<Self>) -> gpui::AnyElement {
-        use crate::kit::icon::{button, Icon};
+        use crate::kit::icon::{button_said, Icon};
         let empty = self.field.read(cx).text().is_empty();
         let focused = self.field.read(cx).focus_handle_is(window, cx);
         let answer = review_ask.as_ref().or(ask_label.as_ref().filter(|l| l.starts_with("Answer ")));
@@ -549,12 +560,11 @@ impl SidePanel {
                 // The box's words, wrapped, while it is empty (a one-line field would cut them).
                 .when(empty, |d| d.child(div().absolute().top_0().left_0().right_0().px(theme::sp(2.)).py(theme::sp(1.5)).text_size(px(theme::T_BASE)).text_color(theme::c(theme::FG_3)).child(words))))
             .child(div().flex().items_center().gap(theme::sp(1.5))
-                .child(crate::info::tip(button("pin", Icon::Pin, "Pin a Comment…", self.picker, false)
-                    .on_click(cx.listener(|this, _, _, cx| { this.picker = !this.picker; cx.notify(); })),
-                    "Pin a Comment…: on the selection, a clip or the playhead"))
+                .child(button_said("pin", Icon::Pin, "Pin a Comment…", self.picker, false, "Pin a Comment…: on the selection, a clip or the playhead")
+                    .on_click(cx.listener(|this, _, _, cx| { this.picker = !this.picker; cx.notify(); })))
                 .child(div().flex_1())
-                .child(Push::new("send", "Send").small().tone(if ask_label.is_some() || review_ask.is_some() { Tone::Plain } else { Tone::Main }).disabled(empty).on_click(cx.listener(|this, _, _, cx| this.send(false, cx))))
-                .when_some(ask_label, |d, l| d.child(Push::new("ask-agent", l).small().tone(if review_ask.is_some() { Tone::Plain } else { Tone::Main }).disabled(empty).on_click(cx.listener(|this, _, _, cx| this.send(true, cx)))))
+                .child(Push::new("send", "Send").small().info("Send: posts it in the Chat for everyone in the project").tone(if ask_label.is_some() || review_ask.is_some() { Tone::Plain } else { Tone::Main }).disabled(empty).on_click(cx.listener(|this, _, _, cx| this.send(false, cx))))
+                .when_some(ask_label, |d, l| d.child(Push::new("ask-agent", l.clone()).small().info(if l.starts_with("Answer") { format!("{l}: sends it to the agent, who goes on where it was") } else { "Ask Agent: sends it and starts Claude Code on this project to answer (its edits come in here, to Revert or Keep)".into() }).tone(if review_ask.is_some() { Tone::Plain } else { Tone::Main }).disabled(empty).on_click(cx.listener(|this, _, _, cx| this.send(true, cx)))))
                 .when_some(review_ask, |d, l| d.child(Push::new("answer-review", l).small().tone(Tone::Main).disabled(empty || self.review_sending()).on_click(cx.listener(|this, _, _, cx| this.answer_review(cx))))))
             .into_any_element()
     }
