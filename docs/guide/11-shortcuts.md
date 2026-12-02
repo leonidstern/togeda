@@ -83,6 +83,7 @@ Duplicate in every set where the DAW's own key can't be used.
 | Play Selection | Option+[ |
 | Record (on the track with Record Enable, else the selected track; a MIDI track records what your controller plays) | R or F9 |
 | Capture MIDI (what you just played on a controller, without Record) | Cmd+Shift+C |
+| Panic: All Notes Off (every instrument lets go of every note, plug-in tails cut) | Cmd+Shift+. |
 | Stop Returns to Play Start On or Off | Control+N (Mac) |
 | Go to Section 1 to 9 | 1 to 9 |
 | Go to Previous / Next Section | Option+, / Option+. |

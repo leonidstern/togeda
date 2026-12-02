@@ -730,8 +730,9 @@ impl EditDoc {
         if r.is_err() {
             // Not in the file: tried again (the window's watcher, the next edit, Quit's question).
             self.dirty = true;
-            if self.held.is_some() {
-                // The file is another project's: the edits go into a recovery copy, so a crash loses nothing.
+            {
+                // The file is another project's, or couldn't be written: the edits go into a recovery copy, so a crash
+                // loses nothing (the next launch offers Recover: crash.rs).
                 return match self.save_recovery() {
                     Ok(p) => r.with_context(|| format!("your edits are kept in Backups/{}", p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default())),
                     Err(_) => r,
@@ -994,7 +995,7 @@ mod tests {
         doc.ed.tx("Add Plug-in", |e| { e.add_fx(&t, &project::edit::fx::NewFx { key: "k".into(), plugin: "p".into(), name: "P".into(), vendor: "v".into(), format: "AU".into(), inst: false }, false) });
         for h in [&a, &b] {
             doc.add_plugin_states([(h.clone(), vec![1, 2, 3])]);
-            doc.ed.tx("Settings", |e| { e.set_fx_state(&t, "k", "p", Some(h), &serde_json::Value::Null, &Default::default()) });
+            doc.ed.tx("Settings", |e| { e.set_fx_window_state(&t, "k", "p", Some(h), &serde_json::Value::Null, &Default::default()) });
         }
         doc.dirty = true;
         doc.save().unwrap();
@@ -1013,7 +1014,7 @@ mod tests {
         doc.ed.tx("Add Plug-in", |e| { e.add_fx(&t, &project::edit::fx::NewFx { key: "k".into(), plugin: "p".into(), name: "P".into(), vendor: "v".into(), format: "AU".into(), inst: false }, false) });
         let set = |doc: &mut EditDoc, h: &String| {
             doc.add_plugin_states([(h.clone(), h.as_bytes().to_vec())]);
-            doc.ed.tx("Settings", |e| { e.set_fx_state(&t, "k", "p", Some(h), &serde_json::Value::Null, &Default::default()) });
+            doc.ed.tx("Settings", |e| { e.set_fx_window_state(&t, "k", "p", Some(h), &serde_json::Value::Null, &Default::default()) });
         };
         set(&mut doc, &a);
         crate::versions::save_named(&mut doc, "With A").unwrap();

@@ -81,21 +81,6 @@ impl Editor {
         self.touch();
         true
     }
-    /// A kit's pad muted or soloed (model.ts `setPadSwitch`), for everyone. False when nothing changes.
-    pub fn set_pad_switch(&mut self, track: &str, key: &str, pad: i64, solo: bool, on: bool) -> bool {
-        if self.shut(track) { return false; }
-        let Some(d) = self.fx_node(track) else { return false };
-        let Some(m) = Self::fx_map(&d, key) else { return false };
-        let Some(slot) = Self::chain(&d).into_iter().find(|s| s.key == key) else { return false };
-        let Some(pads) = slot.pads else { return false };
-        let mut now: Vec<i64> = if solo { pads.solo } else { pads.mute };
-        if on == now.contains(&pad) { return false; }
-        if on { now.push(pad); } else { now.retain(|p| *p != pad); }
-        now.sort_unstable();
-        m.insert(if solo { "padSolo" } else { "padMute" }, llist(now.into_iter().map(LoroValue::I64).collect())).unwrap();
-        self.commit();
-        true
-    }
     /// Which offered sound a kit's pad plays (model.ts `setPadOn`); None puts the pad back. No commit.
     pub fn set_pad_on(&mut self, track: &str, key: &str, pad: i64, id: Option<&str>) {
         let Some(d) = self.fx_node(track) else { return };

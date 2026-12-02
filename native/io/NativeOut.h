@@ -51,6 +51,12 @@ public:
     virtual int infoVersion() const = 0;
     // Host clock ticks per second (render's host).
     virtual double hostRate() const = 0;
+    // The output went away or came back, or the computer sleeps or woke (native-device-test's seam). While Lost
+    // or asleep render isn't called: the engine waits where it was. Called on any thread, at most one at a time;
+    // an output that can't tell never calls it.
+    enum class Event { Lost, Back, Sleep, Wake };
+    using Events = std::function<void(Event)>;
+    virtual void setEvents(Events events) { (void)events; }
     // Tests: the null clock takes its host times from `clock` (when the
     // cycle's first frame goes out) and plays what it renders into `speaker`,
     // the loop gear standing in for an interface that is also the output.

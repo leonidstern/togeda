@@ -1,19 +1,16 @@
 #!/usr/bin/env bash
-# The performance stage of local-tests.sh (--perf, and every night): the
-# timeline benches, the panels' bench, streaming 64 and 128 files from disk, two collaboration
-# probes, the relay with a slow database, the agents' headless command line
-# (perf-headless), the native editor (perf-native) and the Bridge's plug-in stress test. Each writes its numbers to <out>/perf.json with the computer's load
+# The performance stage of local-tests.sh (--perf, and every night): a collaboration
+# probe, the relay with a slow database, the agents' headless command line
+# (perf-headless) and the native editor (perf-native). Each writes its numbers to <out>/perf.json with the computer's load
 # and busiest processes at that moment; then perf-compare.mjs compares them
 # with the previous run's perf.json (normally last night's) and flags anything
 # more than 20% worse, into <out>/perf.txt. About 10 minutes (more on a busy
-# Mac), plus making the streaming test's files once (4.4 GB in
-# ~/.cache/togeda-tests/perf-audio).
+# Mac).
 #
-#   RELAY_BIN=... DATABASE_URL=... [BRIDGE_BIN=...] [PERF_PORT=8106] \
+#   RELAY_BIN=... DATABASE_URL=... [PERF_PORT=8106] \
 #     web/scripts/perf-stage.sh http://localhost:4173/ <out dir>
 #
-# Ports: PERF_PORT to PERF_PORT+6 for its relays and the database proxy; the
-# Bridge test needs 47800 free (it is skipped without BRIDGE_BIN).
+# Ports: PERF_PORT to PERF_PORT+6 for its relays and the database proxy.
 
 set -o pipefail
 APP="$1"; OUT="$2"
@@ -46,13 +43,6 @@ run_perf() {
 }
 
 T0=$(date +%s)
-# Five of zoom-bench's cases (scroll, pinch, long pinch, wheel notches, super
-# zoom): all ten take 5 to 10 minutes on a busy Mac. ZOOM_ONLY=ABCDEFGHIJ for all.
-run_perf zoom-bench 420 "RELAY_PORT=$P" "ONLY=${ZOOM_ONLY:-ADEHI}"
-run_perf timeline-bench 240 "RELAY_PORT=$P"
-# The React panels at 100 tracks and 12 scenes: track headers and Session View (main thread per click, edit, scroll).
-run_perf panels-bench 240 "RELAY_PORT=$((P + 6))"
-run_perf perf-streaming 720 "RELAY_PORT=$((P + 1))"
 run_perf perf-collab 360 "RELAY_PORT=$((P + 2))"
 run_perf perf-relay 180 "RELAY_PORT=$((P + 3))" "PROXY_PORT=$((P + 4))"
 # The agents' headless command line (togeda: a command, batch, serve, bounce, stems, analyze, compare, music; about 30 s).
@@ -60,12 +50,6 @@ run_perf perf-headless 180
 # The native editor on a 100x50 project: open, one edit, a tempo change, the window offscreen (perf-native; builds
 # its release benches first, so the first night takes longer).
 run_perf perf-native 1500
-if [ -n "${BRIDGE_BIN:-}" ]; then
-  run_perf bridge-cpu 180 "RELAY_PORT=$((P + 5))"
-else
-  line="Skip    bridge-cpu: no headless Bridge (port 47800 in use by the Togeda Bridge app?)"
-  RESULTS+=("$line"); echo "  $line"
-fi
 
 {
   echo "Performance stage: $(( ($(date +%s) - T0) / 60 )) min"

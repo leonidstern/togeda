@@ -514,8 +514,8 @@ impl Client {
     /// Stops the take and reads it back: where it starts (the song's frame, latency already taken off), float32
     /// stereo interleaved, and whether the Mac lost some of it. The app lets it go afterwards.
     pub async fn record_stop(&self) -> Result<RecTake> {
-        let (start, lost) = match self.request(|req| ClientMsg::NativeRecStop { req }).await? {
-            ServerMsg::NativeTake { start, lost, .. } => (start, lost),
+        let (start, lost, full, file) = match self.request(|req| ClientMsg::NativeRecStop { req }).await? {
+            ServerMsg::NativeTake { start, lost, full, file, .. } => (start, lost, full, file),
             other => return Err(Error::Other(format!("expected nativeTake, got {other:?}"))),
         };
         let mut bytes: Vec<u8> = vec![];
@@ -532,7 +532,7 @@ impl Client {
         }
         let _ = self.send(&ClientMsg::NativeTakeDone);
         let pcm = bytes.chunks_exact(4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect();
-        Ok(RecTake { start: start as i64, pcm, lost })
+        Ok(RecTake { start: start as i64, pcm, lost, full, file })
     }
 }
 
@@ -570,6 +570,10 @@ pub struct RecTake {
     pub pcm: Vec<f32>,
     /// The Mac was too busy for some of it.
     pub lost: bool,
+    /// The disk filled up: the take ended there (recs 17).
+    pub full: bool,
+    /// The take on disk as it recorded (the app's Takes folder), "" with none: a copy kept until it's in Audio Files.
+    pub file: String,
 }
 
 #[cfg(test)]

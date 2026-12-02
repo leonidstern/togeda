@@ -84,8 +84,7 @@ follow, add one line here in the same PR.
   loudness, comping, album, tracks). A PR that changes
   what one shows re-records it with `web/scripts/guide-videos.mjs <clip>`;
   its header maps each clip to the UI it shows. Keep each under ~500 KB.
-- **UI and screenshot tests are local only** (align-check, menus-e2e and
-  similar). Don't add GitHub Actions jobs for them. Actions minutes are
+- **UI and screenshot tests are local only**. Don't add GitHub Actions jobs for them. Actions minutes are
   limited: avoid pushes that start CI nobody needs.
 - Smallest Actions use (Leo 2026-11-29, "cut it to smallest possible", "and
   clean actions storage"): open pull requests as **drafts** (they run
@@ -108,10 +107,12 @@ follow, add one line here in the same PR.
   job's database and ports come from `.github/runner/slot.sh` (per copy, never fixed), and the long manual jobs
   (GPUI bench, GPUI editor on a Mac) ask for `togeda-mac-heavy`, which only copy 1 carries.
 - **Heavy tests run on Leo's computer** (Leo 2026-10-29): CI's smoke job
-  keeps only smoke, sync-e2e and media-e2e; the other browser e2e tests and
-  the 43 workflow scenarios (`web/scripts/scenarios/`, perf-test personas)
+  keeps only smoke, sync-e2e and media-e2e; the other browser e2e tests
   run with `web/scripts/local-tests.sh`, optionally nightly. A new e2e test
-  goes into that script, not ci.yml. The native app's own workflow tests are `shots --test` scripts in
+  goes into that script, not ci.yml. The web editor's own browser tests, benches and the 43 browser scenarios
+  were deleted (Leo 2026-12-01, "recs" on the web removal page, step 5; 2026-12-02): what stays in `web/scripts`
+  tests the services, the pages browsers still open (listen, review, share, waitlist) and the Node CLI.
+  The native app's own workflow tests are `shots --test` scripts in
   `crates/app/scenarios/` (`local-tests.sh --native`, migration gaps T1/T2, 2026-12-02); its numbers are
   `perf-native.mjs` in perf.json. The Bridge's browser tests are in it
   too and run when 47800 is free (Togeda Bridge app closed); the summary
@@ -386,7 +387,7 @@ follow, add one line here in the same PR.
   on MIDI tracks only, first; `togeda fx add` too. VST3 instruments show
   once a plug-in is scanned again (new or updated, or Rescan): no forced
   rescan, which would open every plug-in (iLok windows).
-  Test Synth (Test:Bridge:Synth:1) for tests; instruments-e2e.mjs.
+  Test Synth (Test:Bridge:Synth:1) for tests.
   Controller lanes (Leo 2026-11-28, pick 2): pitch bend, pressure and CC
   0-119 on MIDI clips (clip key `cc:<lane>` = [source tick, 0..1] points,
   one key per lane; `arrange/ccLanes.ts`), drawn in the roll's bottom lane
@@ -450,6 +451,14 @@ follow, add one line here in the same PR.
   for now", "delete"): drum clips open in the piano roll.
   MIDI *controllers* work through Togeda Bridge (not Web MIDI);
   mappings are private per user.
+- Controller surfaces (Leo 2026-12-02, "ok do 1-5" on the controller scripts page 3axrLyJmBpQ5MpRHEGmGow): a
+  controller gets its own layout from a TOML controller file, not a script (editor_core surface/, the o11's built in,
+  others in ~/Music/Togeda/Controllers, read again on change): the selected plug-in on the knobs by the o11's AutoMap
+  rule (its cases kept as they are in o11hq/o11) or the person's map per plug-in (`controller-maps.json`, never in the
+  project), and steps of the selected MIDI clip on 16 keys (Push and o11 clip steps); a surface's ports never play or
+  record (bridge `midiSurface`). The o11 app links Togeda as a third DAW over its 47012 link (surface/link.rs), and the
+  messages are in the public guide so other apps can do the same. Not picked: Mackie/HUI (6), the o11's Identity reply
+  (7), JavaScript scripts (8).
 - **The browser is for listening and reviewing** (Leo 2026-11-30, "browser will be now just for listening mostly or
   reviewing", "do it" on B1-B5; plan page Xrk5tREP6Je1mqiYxmKVPX): making happens in the Togeda app. B2 built: a project
   link in a browser opens the listen view (listen/main.tsx, listen/player.ts, listen/Listen.tsx: the newest review mix from
@@ -1033,7 +1042,7 @@ follow, add one line here in the same PR.
   project is listed only once its history is stored (`seeded`, never a fresh start). Folder edits import as
   updates, while playing at the next bar line (tempo, sections, tracks, clip places: the next section), info bar
   "Claude: Bass −6 dB, from bar 17"; Before / After on an agent's thread plays the edit or the song without it
-  (`st.tryEdit`, any edit, while playing; not the removed A/B/C takes). Test: web/scripts/live-agent-e2e.mjs.
+  (`st.tryEdit`, any edit, while playing; not the removed A/B/C takes).
   Links for taste profiles (Leo 2026-11-28, "remove ytdlp"): only ever played,
   never downloaded (no yt-dlp or any downloader): up to 5 hidden muted players
   through the sites' own pages, whole tracks at 1x, measurements kept, audio
@@ -1375,6 +1384,14 @@ follow, add one line here in the same PR.
   once, the rest to the Trash). `togeda alt`, `version`, `versions`, `--alt`; `new` refuses look-alike names
   (`--force`); the skill tells agents never to copy a project. The app no longer makes "<name> 2" folders for a
   project it already keeps, and an empty window opens the newest project in the folder instead of a new Demo Song.
+- Project safety (Leo 2026-12-02, recs 2, 3, 4, 5, 10 from the release-notes list): a damaged .togeda opens with what
+  reads (`project::check`, editor_core/repair.rs), the original copied untouched to Backups as "<name> (damaged
+  <date>).togeda" before the repaired file is written; a file of an older `format` is copied as "<name> (before format
+  N).togeda" first; Backups' pruning never drops these (`is_kept_copy`). `running.json` in the app's data folder marks
+  a launch until a clean quit (editor_core/crash.rs): after a crash or forced quit, a project with newer edits in its
+  recovery copy (written whenever a save fails) offers Recover (Bring In) / Open Last Saved, and the project that was
+  loading plug-ins or playing opens in safe mode for the session (File › Reopen with Plug-ins Off by hand). Anything
+  that deletes from Audio Files goes through `project::inuse::unused_audio` (Main, alternatives, backups, whole history).
 - Opus proxies only for shared projects (Leo 2026-10-29, solo server use
   option 4): uploads always get peaks; the proxy is made once a project with
   the file has another member or a share link on (reviews don't count),
@@ -1466,8 +1483,8 @@ auto-numbered split names, and pencil waveform repair.
 - Engine Rate (Leo 2026-12-02, "do it this way" after "live not per project and logic?"): Ableton's way, a setting of
   this Mac (Audio menu and Audio › Engine Rate: 44.1/48/88.2/96 kHz, pref `engineRate`), not of the project; the native
   engine, plug-ins and output run at it, files are decoded and resampled to it, the editor scales song frames to it
-  (build_snapshot), exports' bodies stay in 48 kHz frames and Bridge scales them; interface inputs, mic and gear
-  need 48 kHz for now (HardwareHub).
+  (build_snapshot), exports' bodies stay in 48 kHz frames and Bridge scales them; the interface (inputs, gear) and
+  the mic run at it too (HardwareHub::setRate reopens them; round trips kept per interface, buffer and rate).
 - Vector code (Leo 2026-12-02, "5,7,9", "and 8", "do recs" on the NEON and Accelerate pages): playback and export stay
   bit-identical, so their NEON kernels (`native/include/daw/simd.h`: min/max, peaks, 24-bit conversion) give the plain
   loops' values exactly and tests compare them; analysis may round differently (`daw/vecmath.h`: vForce logs and
@@ -1497,8 +1514,7 @@ auto-numbered split names, and pencil waveform repair.
   path is a GPU stencil of overlapping fans: ~10 ms a clip each frame, and
   the draw timer doesn't see it). Their edges are antialiased by a faded
   rim one device pixel wide (vertex alpha, drawn with BlendMode.Modulate;
-  Leo 2026-10-29 "smoother edges"). Check with `web/scripts/zoom-bench.mjs`
-  (its frame gaps show GPU time; FIXTURE=fades for edges).
+  Leo 2026-10-29 "smoother edges").
 - The engine gets the song as one ESN1 snapshot (ENG-123): a new field goes
   in `web/src/arrange/snapshot.ts` and `native/rt/snapshot_io.cpp` together
   (layout in `native/include/daw/snapshot_io.h`), then
@@ -1568,7 +1584,7 @@ auto-numbered split names, and pencil waveform repair.
 - React and React Aria stay for the panels (Leo 2026-11-30, "do recs" on the
   React review: no Preact, Svelte, Solid or web components rewrite; the
   timeline, piano roll and meters already draw outside React). Panels keep
-  only what's near the view (`panels-bench.mjs` at 100 tracks): track headers
+  only what's near the view (measured at 100 tracks): track headers
   and the clip launcher render rows inside `rowWin` (a screen past each edge,
   `ctx.rowWindow`), Session View its columns and scenes (`kept` in
   Session.tsx), plus the focused, renamed or dragged one; a test or feature

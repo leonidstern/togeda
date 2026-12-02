@@ -8,7 +8,7 @@ use loro::VersionVector;
 pub fn vv_hex(doc: &LoroDoc) -> String {
     doc.oplog_vv().encode().iter().map(|b| format!("{b:02x}")).collect()
 }
-fn from_hex(h: &str) -> Option<Vec<u8>> {
+pub(crate) fn from_hex(h: &str) -> Option<Vec<u8>> {
     if h.len() % 2 != 0 { return None; }
     (0..h.len()).step_by(2).map(|i| u8::from_str_radix(h.get(i..i + 2)?, 16).ok()).collect()
 }

@@ -30,6 +30,8 @@ pub struct Recorded {
     pub name: String,
     pub peaks: Option<Peaks>,
     pub lost: bool,
+    /// The disk filled up: the take ended there (recs 17).
+    pub full: bool,
 }
 
 pub struct Opened {
@@ -421,6 +423,8 @@ pub async fn connect_counting(op: &Opened, data_dir: &Path, buffer: u32, loading
         if let Some(out) = &out { a.take(&ServerMsg::NativeOut { out: out.clone() }); }
         // Clips whose files the app doesn't have play silent: said once after connecting.
         a.note_missing(&unknown_files);
+        // What opening repaired in the file, or found missing (repair.rs).
+        a.notes.extend(crate::repair::take_notes(&op.path));
         if !unreadable.is_empty() { a.notes.push(format!("Togeda couldn't read {} in Audio Files, so {} clips play silent: {}.", if unreadable.len() == 1 { "1 file".to_string() } else { format!("{} files", unreadable.len()) }, if unreadable.len() == 1 { "its" } else { "their" }, unreadable.join("; "))); }
     }
     let plugins = Arc::new(Mutex::new(PluginList::default()));
@@ -727,11 +731,22 @@ impl Live {
             if take.pcm.is_empty() || take.start < 0 { return Err(anyhow!("nothing was recorded")); }
             let frames = (take.pcm.len() / 2) as f64;
             let (pcm, ch) = crate::record::channels(take.pcm, mic);
-            let got = me.media.take(&name, me.rate, ch, &pcm).await.with_context(|| format!("keep {name}"))?;
+            // A take that can't be kept (a full disk) is still on disk as it recorded: say where (recs 17).
+            let file = take.file.clone();
+            let kept = async {
+                let got = me.media.take(&name, me.rate, ch, &pcm).await.with_context(|| format!("keep {name}"))?;
+                let h = got.meta.hash.clone();
+                let ext = if got.meta.format.is_empty() { "flac".to_string() } else { got.meta.format.to_lowercase() };
+                let bytes = me.media.original(&h).await.context("read the take back")?;
+                crate::import::keep(&folder, Path::new(&format!("{name}.{ext}")), &bytes)?;
+                Ok::<_, anyhow::Error>(got)
+            }.await;
+            let got = match kept {
+                Ok(g) => g,
+                Err(e) => return Err(anyhow!(crate::record::not_kept(&format!("{e:#}"), &file, frames / me.rate as f64))),
+            };
+            if !file.is_empty() { let _ = std::fs::remove_file(&file); }  // in Audio Files now
             let h = got.meta.hash.clone();
-            let ext = if got.meta.format.is_empty() { "flac".to_string() } else { got.meta.format.to_lowercase() };
-            let bytes = me.media.original(&h).await.context("read the take back")?;
-            crate::import::keep(&folder, Path::new(&format!("{name}.{ext}")), &bytes)?;
             me.frames.lock().unwrap().insert(h.clone(), frames);
             let mut peaks = None;
             if let Ok(pk) = me.media.peaks(&h).await {
@@ -740,7 +755,7 @@ impl Live {
                 if std::fs::write(cache.join("cache").join(format!("{h}.peaks-v1")), pk).is_ok() { peaks = project::peaks(&cache, &h); }
                 let _ = std::fs::remove_file(cache.join("cache").join(format!("{h}.peaks-v1")));
             }
-            Ok(Recorded { start: take.start as f64, frames, hash: h, name: got.meta.name.clone(), peaks, lost: take.lost })
+            Ok(Recorded { start: take.start as f64, frames, hash: h, name: got.meta.name.clone(), peaks, lost: take.lost, full: take.full })
         }).await.map_err(|e| anyhow!("record stopped: {e}"))?
     }
     /// Loads a print copy of `track`'s plug-ins for an export the app makes (client.ts loadPrint); its id. Wait for it
@@ -936,6 +951,7 @@ impl Live {
     pub fn play_from(&self, beat: f64) -> Result<()> {
         self.reroll_notes()?;
         let (bpm, (n, d)) = host_tempo(&self.map.lock().unwrap(), beat);
+        crate::crash::set_playing(&self.project, true); // a crash from here opens it with plug-ins off (safe.rs)
         Ok(self.client.play(self.frame_of_beat(beat), bpm, n, d)?)
     }
     /// Chance and velocity range roll again on each play (Engine.reroll): a new seed goes out with the snapshot, but
@@ -952,6 +968,7 @@ impl Live {
         Ok(())
     }
     pub fn stop(&self) -> Result<()> {
+        crate::crash::set_playing(&self.project, false);
         Ok(self.client.stop()?)
     }
     /// Buffer Size in Native (64 to 2048): the app reopens the output; its answer (or a refusal) lands in `audio`.
@@ -986,6 +1003,9 @@ impl Live {
     pub fn loudness(&self) -> [f64; 4] { *self.loud.lock().unwrap() }
     /// Starts integrated loudness and the true peak again (a click on the readout).
     pub fn loud_reset(&self) { let _ = self.client.send(&applink::msg::ClientMsg::NativeLoudReset); }
+    /// Panic (recs 28; Pro Tools' All MIDI Notes Off): every instrument lets go of every note, every plug-in's tail
+    /// is cut. False when the app isn't connected.
+    pub fn panic(&self) -> bool { self.client.send(&applink::msg::ClientMsg::Panic).is_ok() }
     pub fn rescan(&self) { let _ = self.client.send(&applink::msg::ClientMsg::Scan); }
     /// A MIDI controller used (`input`) or given feedback, or not.
     pub fn midi_set(&self, port: &str, input: bool, on: bool) {
@@ -1078,7 +1098,7 @@ impl Live {
             // Listen first: a short export can end before the answer to the request is read.
             let mut rx = me.client.events();
             let first = me.client.request(move |req| { let mut m = map; m.insert("req".into(), req.into()); make(m) }).await
-                .map_err(|e| format!("Togeda couldn't export: {e}."))?;
+                .map_err(|e| crate::export::refusal(&e))?;
             let raw = match first { ServerMsg::Unknown(v) => v, other => return Err(format!("Togeda sent something else: {other:?}")) };
             if raw.get("t").and_then(|t| t.as_str()) == Some("exportDone") { return crate::export::read_done(&raw); }
             let job = raw.get("job").and_then(|j| j.as_i64()).ok_or("Togeda didn't start the export.")?;

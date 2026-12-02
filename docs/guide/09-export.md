@@ -126,6 +126,17 @@ and only editors can use it. When an export is done, **Add Mix to Project
 Audio** does the same for that export, for as long as the Export window
 stays open.
 
+**Checked before it starts.** Before an export, Commit Track or Render with
+Plug-in begins, Togeda checks what would stop it and tells you in one line:
+a plug-in that stopped working or didn't load ("Big Verb stopped working.
+Reload it or turn it off."), audio not in the project's folder yet, a folder
+it can't write to, or too little room on the disk for the files ("Not enough
+room on the disk: it needs about 1.2 GB, 340 MB is free."). If a plug-in
+stops answering while it prints, the export ends after 30 seconds and names
+it; its card says **Stopped working** with **Reload**. If the disk fills up
+while it writes, the export stops at once and says so, and no half-written
+file is left in Bounced Files.
+
 The window remembers your choices for each project on this computer, except
 the bars, the name and the tracks.
 

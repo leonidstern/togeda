@@ -126,7 +126,7 @@ fn a_project_goes_out_as_aaf_and_comes_back_the_same() {
     let t = song.tracks.iter_mut().find(|t| t.id == chords).unwrap();
     t.volume_db = -2.0; t.pan = 0.25;
     let pt = |tick: f64, v: f64| AutoPt { id: format!("p{tick}"), tick, v, sub: 0 };
-    song.auto_lanes.push(AutoLane { node: bass.clone(), target: "vol".into(), read: true, pts: vec![pt(0.0, 0.0), pt(7680.0, -6.0)] });
+    song.auto_lanes.push(AutoLane { node: bass.clone(), target: "vol".into(), read: true, pts: vec![pt(0.0, 0.0), pt(7680.0, -6.0)], keyed: false, steps: None });
     song.picture.start_tc = Some(serde_json::json!([900000.0, 25.0, false]));
     song.markers.push(Marker { id: "m1".into(), tick: 1920.0, name: "Verse".into(), time: false, color: None, extra: Default::default() });
 

@@ -174,12 +174,39 @@ Everything works as on studio.togeda.app, and more:
   **Save to Computer…** saves here too and shows the file in the Finder.
 - **Print Cache:** plug-in prints the app keeps, the newest 2 GB. Delete
   the folder any time; prints are made again when needed.
-- **Backups:** a copy at most every 5 minutes, the newest 10.
+- **Backups:** a copy at most every 5 minutes, the newest 10. Copies Togeda
+  keeps for you stay for good: a damaged file before its repair, a file from
+  before a newer Togeda converted it, and edits recovered or not after a
+  crash.
 - **Alternatives:** each alternative of the project in its own folder, with
   its own `.togeda` and Backups. Its sounds go in the project's Audio Files.
 
 Time Machine backs it all up. **Show in Finder**, in the open project's menu
 in Projects, opens the folder. Renaming the project renames its folder.
+Togeda never deletes a sound from Audio Files that the project, any
+alternative, any backup or any saved version still uses.
+
+### When something goes wrong
+
+**Your work comes back.**
+
+- **A damaged project opens.** If part of a `.togeda` can't be read, Togeda
+  opens what it can, takes what's missing from the newest backup that has
+  it, and says in the info bar what it repaired. The damaged file goes into
+  Backups first, untouched, as `<name> (damaged <date>).togeda`.
+- **Older projects are kept as they were.** Before a newer Togeda saves a
+  project made by an older one in its new format, the old file goes into
+  Backups as `<name> (before format 1).togeda`.
+- **Recover after a crash.** Togeda saves with every edit. If a save
+  couldn't finish and Togeda then quits unexpectedly, the next time the
+  project opens a bar offers **Recover**, which brings back those edits and
+  their plug-in settings (the project as it was is a version first), or
+  **Open Last Saved**, which keeps them in Backups.
+- **Plug-ins off after a crash.** If Togeda quits unexpectedly or stops
+  answering while a project loads its plug-ins or plays, that project opens
+  with its plug-ins off for this session. Choose **Keep Off** or **Load
+  Plug-ins**. To open a project that way yourself, choose **File › Reopen
+  with Plug-ins Off**. Nothing about it is saved in the project.
 
 ### Alternatives and versions
 

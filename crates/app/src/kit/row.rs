@@ -16,6 +16,7 @@ pub struct ListRow {
     indent: u8,
     selected: bool,
     dim: bool,
+    leading: Vec<AnyElement>,
     trailing: Vec<AnyElement>,
     on_click: Option<OnClick>,
     on_double: Option<OnClick>,
@@ -24,7 +25,7 @@ pub struct ListRow {
 impl ListRow {
     pub fn new(id: impl Into<ElementId>, title: impl Into<SharedString>) -> Self {
         ListRow { id: id.into(), title: title.into(), sub: None, right: None, color: None, glyph: None, indent: 0,
-            selected: false, dim: false, trailing: vec![], on_click: None, on_double: None }
+            selected: false, dim: false, leading: vec![], trailing: vec![], on_click: None, on_double: None }
     }
     pub fn sub(mut self, s: impl Into<SharedString>) -> Self { self.sub = Some(s.into()); self }
     /// Short text on the right: a length, a time, a count.
@@ -36,6 +37,8 @@ impl ListRow {
     pub fn selected(mut self, s: bool) -> Self { self.selected = s; self }
     pub fn dim(mut self, d: bool) -> Self { self.dim = d; self }
     pub fn trailing(mut self, e: impl IntoElement) -> Self { self.trailing.push(e.into_any_element()); self }
+    /// Before the color square: a tickbox (the Tracks list's shown or hidden).
+    pub fn leading(mut self, e: impl IntoElement) -> Self { self.leading.push(e.into_any_element()); self }
     pub fn on_click(mut self, f: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static) -> Self {
         self.on_click = Some(Rc::new(f)); self
     }
@@ -66,6 +69,7 @@ impl RenderOnce for ListRow {
             .rounded(px(theme::R2))
             .when(self.selected, |d| d.bg(theme::c(theme::FILL_2)))
             .when(!self.selected, |d| d.hover(|s| s.bg(theme::ca(theme::WHITE, 0.04))))
+            .children(self.leading)
             .when(self.dim, |d| d.opacity(0.5))
             .when_some(self.color, |d, c| d.child(div().flex_none().size(px(10.)).rounded(px(theme::R1)).bg(theme::c(c))))
             .when_some(self.glyph, |d, g| {

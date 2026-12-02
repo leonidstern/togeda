@@ -7,8 +7,11 @@ use crate::kit::theme;
 use gpui::{Context, EventEmitter, Window, div, prelude::*, px};
 
 pub const HEIGHT: f32 = 32.0; // web #tabbar: a 32 px row
-/// Room for the Mac's red, yellow and green buttons (web #tabbar padding-left).
-pub const TRAFFIC_LIGHTS: f32 = 78.0;
+/// Room for the Mac's red, yellow and green buttons: they end at about 78 px, and the first tab starts a clear 18 px after
+/// them as Safari's and Figma's do (Leo 2026-12-02, "too nearby to traffic lights": at 78 px the first tab touched the green one).
+pub const TRAFFIC_LIGHTS: f32 = 96.0; // ds-ok: AppKit window buttons
+/// Full screen has no window buttons: the row starts a small gap from the edge (web `html.full-screen #tabbar`).
+const FULL_SCREEN_L: f32 = 8.0;
 const MIN_W: f32 = 120.0;
 const MAX_W: f32 = 220.0;
 
@@ -47,8 +50,9 @@ impl TabRow {
 }
 
 impl Render for TabRow {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let front = self.front;
+        let left = if window.is_fullscreen() { FULL_SCREEN_L } else { TRAFFIC_LIGHTS };
         let (down, up, moved) = (self.pressed.clone(), self.pressed.clone(), self.pressed.clone());
         div()
             .id("tab-row")
@@ -56,7 +60,7 @@ impl Render for TabRow {
             .items_stretch()
             .h(px(HEIGHT))
             .w_full()
-            .pl(px(TRAFFIC_LIGHTS))
+            .pl(px(left))
             .bg(theme::c(theme::SUNK))
             .border_b_1()
             .border_color(theme::c(theme::EDGE))

@@ -10,15 +10,18 @@ pub struct Checkbox {
     label: SharedString,
     on: bool,
     info: Option<SharedString>,
+    name: Option<SharedString>,
     on_toggle: Option<Rc<dyn Fn(bool, &mut Window, &mut App)>>,
 }
 
 impl Checkbox {
     pub fn new(id: impl Into<ElementId>, label: impl Into<SharedString>, on: bool) -> Self {
-        Checkbox { id: id.into(), label: label.into(), on, info: None, on_toggle: None }
+        Checkbox { id: id.into(), label: label.into(), on, info: None, name: None, on_toggle: None }
     }
     /// What the info bar says while the pointer is over it (else its label).
     pub fn info(mut self, w: impl Into<SharedString>) -> Self { self.info = Some(w.into()); self }
+    /// What VoiceOver calls a box shown without a label (a row's tickbox, the row names it).
+    pub fn name(mut self, n: impl Into<SharedString>) -> Self { self.name = Some(n.into()); self }
     pub fn on_toggle(mut self, f: impl Fn(bool, &mut Window, &mut App) + 'static) -> Self {
         let id = self.id.to_string();
         self.on_toggle = Some(Rc::new(move |on, w, cx| { editor_core::trace::press(&format!("{id} {}", if on { "on" } else { "off" })); f(on, w, cx) })); self
@@ -30,7 +33,7 @@ impl RenderOnce for Checkbox {
         let on = self.on;
         super::said(div().id(self.id), self.info.clone(), &self.label)
             .role(Role::CheckBox)
-            .aria_label(self.label.clone())
+            .aria_label(self.name.clone().unwrap_or_else(|| self.label.clone()))
             .aria_toggled(if on { Toggled::True } else { Toggled::False })
             .flex()
             .items_center()

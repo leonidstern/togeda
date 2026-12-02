@@ -42,7 +42,10 @@ impl Timeline {
         self.mix.update(cx, |m, cx| m.set_armed(Some(track.clone()), cx));
         self.stop_following();
         self.rec_busy = true;
-        live.audio.lock().unwrap().recording = true;
+        { let mut a = live.audio.lock().unwrap(); a.recording = true; a.rec_full = false; }
+        // Little room left on the disk (recs 17): said, and the take still starts.
+        let low = record::free_bytes(&doc.read(cx).folder())
+            .and_then(|free| record::space_warning(free, live.rate as f64, if source == Source::Mic { 1 } else { 2 }));
         self.say("Starting the input…");
         cx.spawn(async move |this, cx| {
             let started = live.clone().record_start(source.clone(), index).await;
@@ -57,7 +60,7 @@ impl Timeline {
                         // Over Loop Playback each time round is a pass (Live's and the web's loop recording).
                         let lp = t.looped.heard().then(|| (live.frame_of_beat(t.looped.s) as f64, live.frame_of_beat(t.looped.e) as f64));
                         t.rec = Some(Rec { track, source, from: t.view.playhead, lp });
-                        t.say("Recording");
+                        t.say(low.map_or_else(|| "Recording".to_string(), |w| format!("Recording. {w}")));
                     }
                 }
                 cx.notify();
@@ -93,12 +96,27 @@ impl Timeline {
                 let scale = if song.rate > 0.0 { song.rate / live.rate as f64 } else { 1.0 };
                 let tp = record::take_passes(&passes, scale, |f| live.beat_of_frame(f) * project::PPQ);
                 // The info bar shows the step's name once it's saved: a take the Mac lost audio from says so there.
-                let step = if got.lost { "Record (the Mac was too busy and lost some audio: try a larger Buffer Size)" } else { "Record" };
+                let step = if got.full { "Record (the disk filled up: the take ends there)" }
+                    else if got.lost { "Record (the Mac was too busy and lost some audio: try a larger Buffer Size)" } else { "Record" };
                 let lanes = tl.write(step, cx, |e| e.add_takes(&r.track, &got.hash, &name, &user, &src, &tp, false)).unwrap_or_default();
                 if lanes.is_empty() { tl.say("Recording not saved: the track is protected"); }
                 cx.notify();
             });
         }).detach();
+    }
+
+    /// Panic (recs 28): every instrument lets go of every note and every plug-in's tail is cut; playback goes on.
+    pub(in crate::app) fn panic(&mut self, _cx: &mut Context<Self>) {
+        let Some(live) = self.live() else { return self.say("Panic needs the Togeda app") };
+        self.say(if live.panic() { "All notes off" } else { "The Togeda app isn't connected" });
+    }
+
+    /// The app ended the take because the disk filled up (recs 17): stop and keep what was recorded, as Stop would.
+    pub(in crate::app) fn take_rec_full(&mut self, cx: &mut Context<Self>) {
+        let Some(live) = self.live() else { return };
+        if !std::mem::take(&mut live.audio.lock().unwrap().rec_full) || self.rec.is_none() { return; }
+        self.stop_record(cx);
+        self.say("The disk is full: recording stopped, saving what was recorded…");
     }
 
     /// The take growing while it records: its track row and where it started (beats); once a loop has gone round,

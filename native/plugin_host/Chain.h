@@ -86,6 +86,14 @@ struct Slot {
     // it, which makes a new one. `why` is written before `stopped` (release).
     static constexpr int kFailsToStop = 3;
     int fails = 0;  // chain thread: failed blocks in a row
+    // What it hands back is made safe (daw/sanitize.h, Leo 2026-12-02 recs 22): NaN and infinity become 0, samples
+    // it never wrote are silence. Blocks with NaN or infinity in a row stop it as failed blocks do, after
+    // kNanBlocksToStop (a filter whose state went NaN never comes back by itself). Counted since it was made.
+    static constexpr int kNanBlocksToStop = 8;
+    int nanRun = 0;  // chain thread
+    std::atomic<uint32_t> nanBlocks{0}, unwrittenBlocks{0};
+    // The longest one block took in it since Chain::slowest last asked (ms, wall time: a helper's own time counts), for naming a dropout.
+    std::atomic<double> worstMs{0};
     std::atomic<bool> stopped{false};
     char why[160] = {};
     // Automation lanes for this slot's parameters (Leo 2026-11-28): timeline
@@ -184,6 +192,14 @@ public:
     Stats takeStats();
     // Silent plug-ins sleep (on by default). Any thread; read by every chain.
     static std::atomic<bool> sleepSilent;
+    // The slot that took longest over one block since the last call (its name and that time in ms), and lets
+    // every slot's count start again: what Bridge names for a dropout (Leo 2026-12-02, recs 19). Empty: none ran.
+    std::pair<std::string, double> slowest();
+    // The slot whose plug-in is inside its process call now ("" when none): who a stalled print waits on (recs 14).
+    // Any thread; never waits on the chain's thread.
+    std::string busyName();
+    // That slot marked stopped working with `why` (its card offers Reload), and its name; "" when none is busy.
+    std::string stopBusy(const char* why);
     // Main thread: true once after a slot stopped working (Slot::stopped).
     bool takeStops() { return stops_.exchange(0) > 0; }
     // Main thread: each metered slot's levels since the last call, oldest first.
@@ -192,6 +208,12 @@ public:
     // A controller played live on this track (pick 1): played by the first plug-in with the next block, at its
     // start. Any thread; the audio side never waits for it.
     void liveMidi(const uint8_t* d, size_t n);
+    // Panic (Leo 2026-12-02, recs 28; Pro Tools' All MIDI Notes Off): with the next block the first plug-in gets All
+    // Sound Off (CC 120), All Notes Off (CC 123) and Sustain off on all 16 channels, the notes it holds and those
+    // queued are let go of, and every plug-in is reset (tails cut). Any thread; the chain is woken if stopped.
+    void panic();
+    // Tests: panics the chain's thread has carried out.
+    int panics() const { return panics_.load(std::memory_order_relaxed); }
     /** Stopped in Native (Leo 2026-11-29, live edits 5): one block of the chain played now, from silence, with
      *  what the controllers played, into left/right, from the audio thread. False (and nothing written) when the
      *  chain is busy, empty or runs in the interface's cycle, or idle: no controller event for kLiveIdleMs, no
@@ -308,6 +330,12 @@ private:
     std::atomic<int> resets_{0};
     std::atomic<int> late_{0};
     std::atomic<int> stops_{0};
+    std::atomic<bool> panic_{false};
+    std::atomic<int> panics_{0};
+    std::atomic<const Slot*> busy_{nullptr};  // the slot in its process call (busyName); compared, never followed
+    std::shared_ptr<Slot> busySlot();
+    std::mutex namesMutex_;  // named_: the slots as setSlots and sweep left them, read without slotsMutex_
+    SlotList named_;
     std::atomic<double> lastBlock_{0};
     std::mutex liveMutex_;
     MidiEvent liveQ_[64] = {};

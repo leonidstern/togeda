@@ -62,7 +62,7 @@ HardwareHub::HardwareHub(std::unique_ptr<AudioDuplex> duplex, std::unique_ptr<Ha
         machineId_ = buf;
         save();
     }
-    if (duplex_) hostPerFrame_ = duplex_->hostRate() / kRate;
+    if (duplex_) hostPerFrame_ = duplex_->hostRate() / rate();
     keeper_ = std::thread([this] { keeper(); });
     midiThread_ = std::thread([this] { midiWorker(); });
 }
@@ -118,6 +118,16 @@ void HardwareHub::onChanged(std::function<void()> fn) {
     changed_ = std::move(fn);
 }
 
+void HardwareHub::setRate(int rate) {
+    if (rate != 44100 && rate != 48000 && rate != 88200 && rate != 96000) return;
+    {
+        std::lock_guard<std::mutex> l(mutex_);
+        if (rate_.exchange(rate, std::memory_order_relaxed) == rate) return;
+        reopen_ = true;  // frames from before mean another rate; a failed open is tried again (the keeper still opens only when wanted)
+    }
+    wake_.notify_all();
+}
+
 void HardwareHub::retain() {
     {
         std::lock_guard<std::mutex> l(mutex_);
@@ -165,7 +175,8 @@ void HardwareHub::keeper() {
             for (size_t i = 0; i < size_t(kChannels) * kRing; ++i) out_[i].store(0, std::memory_order_relaxed);
             std::string err;
             const std::string id = picked_;
-            hostPerFrame_.store(duplex_->hostRate() / kRate, std::memory_order_relaxed);
+            duplex_->setRate(rate());
+            hostPerFrame_.store(duplex_->hostRate() / rate(), std::memory_order_relaxed);
             // Its first cycle may come before start() returns.
             generation_.fetch_add(1, std::memory_order_acq_rel);
             running_.store(true, std::memory_order_release);
@@ -191,7 +202,7 @@ void HardwareHub::keeper() {
         if (running_) {
             const int64_t t = now();
             for (auto& [port, c] : clocks_)
-                if (c.upTo >= 0 && t > c.upTo + kRate / 6) {
+                if (c.upTo >= 0 && t > c.upTo + rate() / 6) {
                     c.upTo = -1;
                     if (midi_) midi_->send(port, reinterpret_cast<const uint8_t*>(kStopByte), 1, 0);
                 }
@@ -211,11 +222,18 @@ void HardwareHub::keeper() {
     }
 }
 
+// A round trip is kept per interface, buffer and rate; 48 kHz keeps the key
+// from before rates, so round trips measured then still count.
+std::string HardwareHub::tripKey(const std::string& id, int buffer) const {
+    const int r = rate();
+    return id + "|" + std::to_string(buffer) + (r == kDefaultRate ? "" : "@" + std::to_string(r));
+}
+
 void HardwareHub::tripChanged() {
     const AudioDuplex::Info info = duplex_ && running() ? duplex_->info() : AudioDuplex::Info{};
     const int buffer = buffer_.load(std::memory_order_relaxed);
     tripBuffer_ = buffer;
-    const auto it = roundTrips_.find(info.id + "|" + std::to_string(buffer));
+    const auto it = roundTrips_.find(tripKey(info.id, buffer));
     const int t = it != roundTrips_.end() ? it->second : 2 * std::max(16, buffer) + 96;
     if (trip_.exchange(t, std::memory_order_relaxed) != t) tellTrip_ = true;
 }
@@ -311,7 +329,7 @@ void HardwareHub::write(int pair, int64_t at, const float* l, const float* r, in
     std::lock_guard<std::mutex> lk(mutex_);
     Claim& c = claims_[pair];
     if (c.who.load() != who) {
-        const bool idle = !c.who.load() || t - c.last.load() > kRate / 2;
+        const bool idle = !c.who.load() || t - c.last.load() > rate() / 2;
         if (!idle && !(render && !c.render)) return;  // another chain plays through it (a render goes first)
         c.who = who;
         c.render = render;
@@ -340,7 +358,7 @@ void HardwareHub::writeCycle(int pair, int64_t at, const float* l, const float* 
         // Taking a pair over is rare: never wait for the lock on the I/O thread.
         std::unique_lock<std::mutex> lk(mutex_, std::try_to_lock);
         if (!lk) return;
-        const bool idle = !c.who.load() || t - c.last.load() > kRate / 2;
+        const bool idle = !c.who.load() || t - c.last.load() > rate() / 2;
         if (!idle) return;  // another chain (or a render) plays through it
         c.who = who;
         c.render = false;
@@ -432,23 +450,25 @@ int HardwareHub::roundTrip(bool* measured) {
     const AudioDuplex::Info info = duplex_ && running() ? duplex_->info() : AudioDuplex::Info{};
     const int size = running() ? buffer() : info.buffer;
     std::lock_guard<std::mutex> l(mutex_);
-    const auto it = roundTrips_.find(info.id + "|" + std::to_string(size));
+    const auto it = roundTrips_.find(tripKey(info.id, size));
     if (measured) *measured = it != roundTrips_.end();
     // Unmeasured: a cycle out and a cycle in, and a little for the converters.
     return it != roundTrips_.end() ? it->second : 2 * std::max(16, size) + 96;
 }
 
-void HardwareHub::setRoundTrip(int frames) {
+bool HardwareHub::setRoundTrip(int frames, int measuredAt) {
     const AudioDuplex::Info info = duplex_ && running() ? duplex_->info() : AudioDuplex::Info{};
     {
         std::lock_guard<std::mutex> l(mutex_);
-        roundTrips_[info.id + "|" + std::to_string(running() ? buffer() : info.buffer)] = std::clamp(frames, 0, kMaxDelay);
+        if (rate() != measuredAt) return false;  // setRate takes mutex_ too: the rate can't change under the save
+        roundTrips_[tripKey(info.id, running() ? buffer() : info.buffer)] = std::clamp(frames, 0, int(int64_t(kMaxDelay) * rate() / 48000));  // 250 ms at any rate
         save();
         tripChanged();
-        if (!tellTrip_) return;
+        if (!tellTrip_) return true;
         tellTrip_ = false;
     }
     tellListeners();
+    return true;
 }
 
 void HardwareHub::midi(const std::string& port, const uint8_t* data, size_t n, uint64_t when) {
@@ -531,17 +551,17 @@ bool HardwareHub::ping(int outPair, const std::string& port, int channel, int in
     if (!note) {
         std::lock_guard<std::mutex> l(mutex_);
         const Claim& c = claims_[outPair];
-        if (c.who.load() && c.last.load() > t - kRate / 2) {
+        if (c.who.load() && c.last.load() > t - rate() / 2) {
             error = "Stop playback first: " + pairName("Out", outPair) + " is playing.";
             return false;
         }
     }
-    const int quiet = kRate / 20;  // 50 ms before the click: how loud the input is without it
+    const int quiet = rate() / 20;  // 50 ms before the click: how loud the input is without it
     const int64_t x = t + 4 * buffer() + quiet;
     if (note) {
         const uint8_t on[3] = {uint8_t(0x90 | (channel & 15)), 60, 100}, off[3] = {uint8_t(0x80 | (channel & 15)), 60, 0};
         midi(port, on, 3, hostAt(x));
-        midi(port, off, 3, hostAt(x + kRate / 10));
+        midi(port, off, 3, hostAt(x + rate() / 10));
     } else {
         std::atomic<float>* L = &out_[size_t(outPair) * 2 * kRing];
         L[x & kMask].store(0.5f, std::memory_order_relaxed);
@@ -780,7 +800,7 @@ public:
         else if (id == "invert") invert_ = v >= 0.5f;
         else if (id == "clock") clock_ = v >= 0.5f;
         else if (id == "channel") channel_ = step(16);
-        else if (id == "delay") setDelay(int(std::lround(v * kMaxDelay)));
+        else if (id == "delay") setDelay(int(std::lround(v * kMaxDelay * hub_->rate() / 48000.0)));  // the value is a time: frames at 48 kHz
         else return;  // where it is and the MIDI port aren't set as parameters
         if (onParamChanged) onParamChanged(index);
     }
@@ -812,10 +832,10 @@ public:
             text = "Ch " + std::to_string(channel_ + 1);
         } else if (id == "delay") {
             const int dl = delay_;
-            v = float(dl) / kMaxDelay;
+            v = std::min(1.0f, float(dl * 48000.0 / hub_->rate() / kMaxDelay));
             // 0: not pinged or typed, so the round trip is estimated (Hardware.h, Timing).
             const int t = dl > 0 ? dl : hub_->trip();
-            std::snprintf(buf, sizeof buf, "%d samples (%.1f ms)%s", t, t * 1000.0 / HardwareHub::kRate, dl > 0 ? "" : ", estimated");
+            std::snprintf(buf, sizeof buf, "%d samples (%.1f ms)%s", t, t * 1000.0 / hub_->rate(), dl > 0 ? "" : ", estimated");
             text = buf;
         } else if (id == "mac") {
             std::lock_guard<std::mutex> l(textMutex_);
@@ -843,6 +863,7 @@ public:
         j["mix"] = mix_.load();
         j["invert"] = invert_.load();
         j["delay"] = delay_.load();
+        j["delayRate"] = hub_->rate();  // the delay is in frames at this rate
         j["channel"] = channel_.load();
         j["clock"] = clock_.load();
         const std::string s = j.dump();
@@ -871,7 +892,10 @@ public:
             invert = j.value("invert", false);
             channel = std::clamp(j.value("channel", 0), 0, 15);
             clock = j.value("clock", true);
-            delay = std::clamp(j.value("delay", 0), 0, kMaxDelay);
+            // Frames at the rate it was saved at (older states: 48 kHz), so the same time at this rate.
+            const double savedRate = std::clamp(j.value("delayRate", 48000.0), 8000.0, 384000.0);
+            const int saved = std::max(0, j.value("delay", 0));  // 0 is "estimated", so a set delay stays at least 1
+            delay = saved ? std::clamp(int(std::lround(saved * hub_->rate() / savedRate)), 1, kMaxDelay) : 0;
             mac = j.value("mac", "");
             port = j.value("port", "");
             macName = mac.empty() ? std::string() : j.value("macName", "another computer");
@@ -1081,7 +1105,7 @@ private:
             clockOn_ = false;
         }
         timeline_ = t.sample + frames;
-        const double perTick = HardwareHub::kRate * 60.0 / (t.bpm * 24.0);
+        const double perTick = hub_->rate() * 60.0 / (t.bpm * 24.0);
         const int64_t first = int64_t(std::ceil(t.sample / perTick)), last = int64_t(std::ceil((t.sample + frames) / perTick)) - 1;
         // Inside the interface's cycle the clock can go out with this cycle.
         const int64_t soonest = tCycleIo != INT64_MIN ? tCycleIo : hub_->now() + 2 * hub_->buffer();
@@ -1148,7 +1172,11 @@ public:
                 {"Hardware:Instrument", "Hardware", "Hardware Instrument", "Togeda", "1.0", "Hardware", "Hardware"}};
     }
     void create(const std::string& id, double rate, int maxFrames, std::function<void(std::unique_ptr<Plugin>, std::string)> done) override {
-        if (rate != HardwareHub::kRate) return done(nullptr, "outboard gear runs at 48 kHz");
+        if (rate != 44100 && rate != 48000 && rate != 88200 && rate != 96000)
+            return done(nullptr, "outboard gear runs at 44.1, 48, 88.2 or 96 kHz");
+        // The engine owns the interface's rate (Bridge nativeOn sets it); a chain at another rate would play the gear at
+        // the wrong speed, so it is refused rather than allowed to move the interface under the engine.
+        if (int(rate) != hub_->rate()) return done(nullptr, "outboard gear runs at the engine's rate");
         if (id == "Hardware:Insert") return done(std::make_unique<HardwarePlugin>(hub_, HardwarePlugin::kInsert, maxFrames), {});
         if (id == "Hardware:Instrument") return done(std::make_unique<HardwarePlugin>(hub_, HardwarePlugin::kInstrument, maxFrames), {});
         done(nullptr, "no such hardware device");
@@ -1209,7 +1237,7 @@ public:
                 inp[c] = &in[size_t(c) * kBuffer];
                 outp[c] = &out[size_t(c) * kBuffer];
             }
-            const auto period = std::chrono::nanoseconds(int64_t(1e9 * kBuffer / HardwareHub::kRate));
+            const auto period = std::chrono::nanoseconds(int64_t(1e9 * kBuffer / rate()));
             auto next = std::chrono::steady_clock::now();
             while (run_) {
                 const int64_t t = frame_;
@@ -1248,7 +1276,7 @@ public:
     std::vector<std::string> outputs() override { return {"Togeda Test Synth"}; }
     void send(const std::string& port, const uint8_t* d, size_t n, uint64_t when) override {
         if (port != "Togeda Test Synth" || !n) return;
-        const int64_t f = when ? int64_t(std::llround(double(when) * HardwareHub::kRate / 1e9)) : frame_.load();
+        const int64_t f = when ? int64_t(std::llround(double(when) * rate() / 1e9)) : frame_.load();
         const int64_t sound = f + delay_ + 300;
         std::lock_guard<std::mutex> l(mutex_);
         switch (d[0]) {
@@ -1268,10 +1296,10 @@ public:
 
 private:
     static constexpr int kChannels = 8, kBuffer = 256;
-    static uint64_t hostOf(int64_t frame) { return uint64_t(double(frame) * 1e9 / HardwareHub::kRate); }
+    uint64_t hostOf(int64_t frame) const { return uint64_t(double(frame) * 1e9 / rate()); }
     const int delay_;
     std::vector<float> history_[kChannels];
-    std::atomic<int64_t> frame_{HardwareHub::kRate};  // host time 0 stays "now" for MIDI
+    std::atomic<int64_t> frame_{HardwareHub::kDefaultRate};  // host time 0 stays "now" for MIDI
     std::atomic<bool> run_{false};
     std::thread thread_;
     std::mutex mutex_;

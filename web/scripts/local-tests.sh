@@ -1,20 +1,19 @@
 #!/usr/bin/env bash
 # Togeda's heavy tests on your own computer instead of GitHub Actions (Leo
-# 2026-10-29): the 17 browser end-to-end tests that used to run in CI's smoke
-# job (and newer ones, such as streaming from disk; with the Togeda Bridge
-# app closed, the Bridge's: plug-ins, MIDI, presets, prints, Clip FX), then
-# the 43 workflow scenarios (scripts/scenarios-e2e.mjs, perf-test
-# scenarios.md). Builds what it needs, starts its own services, stops them at
-# the end, and writes web/test-results/<date>/summary.txt (one line per test)
-# and scenarios/report.html (each scenario's checks and pictures). The nightly
+# 2026-10-29): the native app's workflow scripts, the browser end-to-end tests
+# of what still runs in a browser or on the services (sharing, reviews, albums,
+# sync, the waitlist; with the Togeda app closed, presets through the headless
+# plug-in host), the agents' command line and the native engine's tests. The
+# web editor's own tests and the 43 browser scenarios were removed with the
+# move to the native app (2026-12-02): the editor is tested in crates/app.
+# Builds what it needs, starts its own services, stops them at
+# the end, and writes web/test-results/<date>/summary.txt (one line per test). The nightly
 # run also measures performance (scripts/perf-stage.sh) into perf.json and
 # compares it with the night before's (perf.txt, and at the end of summary.txt).
 #
 #   web/scripts/local-tests.sh                 everything, about 20 to 25 min
 #   web/scripts/local-tests.sh --e2e           only the browser tests
-#   E2E_ONLY="menus-e2e presets-e2e" web/scripts/local-tests.sh --e2e   only those
-#   E2E_SHOTS=/tmp/shots ...                   their screenshots there (guide images)
-#   web/scripts/local-tests.sh --scenarios     only the scenarios (or some: --scenarios LP-03 MX-08)
+#   E2E_ONLY="review-e2e presets-e2e" web/scripts/local-tests.sh --e2e   only those
 #   web/scripts/local-tests.sh --native        only the native app's workflow scripts (crates/app/scenarios, about 1 min
 #                                              after the build; part of every full run, before the browser tests)
 #   web/scripts/local-tests.sh --perf          only the performance numbers, about 10 min
@@ -24,8 +23,7 @@
 #
 # Needs (docs/dev/setup.md, "Tests on your computer"): Postgres 16, Rust,
 # Node 22 with pnpm, CMake and Ninja, ffmpeg (the picture fixtures). Settings: DATABASE_URL (default: a togeda_tests
-# database on the local Postgres as you), CHROME=1 runs the scenarios in
-# Google Chrome (AAC and M4A work there, not in Chromium), STACK_RELAY_PORT
+# database on the local Postgres as you), STACK_RELAY_PORT
 # moves the stack's relay off 8080 (another app's dev server there).
 
 # launchd and bash don't load zsh's Homebrew and nvm setup: find the tools here.
@@ -43,16 +41,14 @@ export TOGEDA_AUTOSERVE=0
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 WEB="$ROOT/web"
 MODE=all
-IDS=()
 case "${1:-}" in
   --e2e) MODE=e2e; shift ;;
-  --scenarios) MODE=scenarios; shift; IDS=("$@") ;;
   --perf) MODE=perf; shift ;;
   --native) MODE=native; shift ;;
   --nightly) MODE=nightly; shift ;;
   --nightly-on|--nightly-off) MODE="${1#--}"; shift ;;
   "") ;;
-  *) echo "usage: $0 [--e2e | --scenarios [ids...] | --native | --perf | --nightly-on | --nightly-off]"; exit 2 ;;
+  *) echo "usage: $0 [--e2e | --native | --perf | --nightly-on | --nightly-off]"; exit 2 ;;
 esac
 
 # ---------- Nightly: launchd runs --nightly at 04:00; it tests a clean copy of main ----------
@@ -209,7 +205,7 @@ EDGE=8787
 while up "$EDGE"; do EDGE=$((EDGE + 1)); done
 export MEDIA_PORT="$EDGE"
 # Pages look for Togeda Bridge on 47800 only: with the Togeda Bridge app open
-# there, the Bridge's browser tests and the scenarios that need Bridge are
+# there, the Bridge's browser tests are
 # skipped (they never use your app).
 BRIDGE_FREE=1
 up 47800 && BRIDGE_FREE=0
@@ -239,10 +235,10 @@ cmake -S native -DTOGEDA_ENGINE_ONLY=ON -B build -G Ninja -DCMAKE_BUILD_TYPE=Rel
 cmake --build build --target daw-media >>"$LOG" 2>&1
 BRIDGE_BIN=""
 if [ "$BRIDGE_FREE" = 0 ]; then
-  say "headless Togeda Bridge: skipped, port 47800 is in use (the Togeda Bridge app?): quit it to run the Bridge tests and scenarios"
+  say "headless Togeda Bridge: skipped, port 47800 is in use (the Togeda Bridge app?): quit it to run the Bridge tests"
 elif say "headless Togeda Bridge (its test plug-ins)" && cmake -S native -B build-bridge -G Ninja -DCMAKE_BUILD_TYPE=Release >>"$LOG" 2>&1 && cmake --build build-bridge --target daw-bridge-headless >>"$LOG" 2>&1; then
   BRIDGE_BIN="$ROOT/build-bridge/daw-bridge-headless"
-else say "  the Bridge didn't build: its tests and the scenarios that need it are skipped (see run.log)"; fi
+else say "  the Bridge didn't build: its tests are skipped (see run.log)"; fi
 # togeda-render: the headless command line's bounce and analysis (scripts/headless-e2e.mjs).
 HEADLESS_OK=0
 if say "togeda-render (agents' headless bounce)" && cmake -S native -B build-bridge -G Ninja -DCMAKE_BUILD_TYPE=Release >>"$LOG" 2>&1 && cmake --build build-bridge --target togeda-render daw-bridge-headless >>"$LOG" 2>&1; then
@@ -278,7 +274,7 @@ say "up: api :8081, relay :$RELAY, app :4173"
 
 # ---------- The browser tests (CI's smoke job runs only smoke, sync and media) ----------
 
-# The media edge, for the presets test and the scenarios (started once).
+# The media edge, for the presets test (started once).
 EDGE_PID=""
 edge_up() {
   [ -n "$EDGE_PID" ] && return 0
@@ -291,13 +287,12 @@ E2E_RESULTS=()
 E2E_SKIPPED=""
 run_e2e() { # name, then env assignments
   local name="$1"; shift
-  # E2E_ONLY="menus-e2e presets-e2e": only the browser tests named (a change that touches a few).
+  # E2E_ONLY="review-e2e presets-e2e": only the browser tests named (a change that touches a few).
   if [ -n "${E2E_ONLY:-}" ] && [[ " $E2E_ONLY " != *" $name "* ]]; then return 0; fi
   local t=$(date +%s)
   # In a process group of its own: what a test leaves behind (wrangler's
   # workerd outlives pnpm) is stopped with it, so the next test gets the port.
-  # E2E_SHOTS=<dir>: the tests that take a screenshots folder write theirs there (guide images to re-shoot).
-  set -m; env "$@" node "scripts/$name.mjs" "$APP" ${E2E_SHOTS:+"$E2E_SHOTS"} >"$OUT/e2e/$name.log" 2>&1 & local pid=$!; set +m
+  set -m; env "$@" node "scripts/$name.mjs" "$APP" >"$OUT/e2e/$name.log" 2>&1 & local pid=$!; set +m
   TEST_PID=$pid
   if wait "$pid"; then r=Pass; else r=Fail; fi
   kill -- "-$pid" 2>/dev/null || true
@@ -312,38 +307,9 @@ run_e2e() { # name, then env assignments
 if [ "$MODE" = all ] || [ "$MODE" = e2e ]; then
   step "Browser tests"
   R="RELAY_BIN=$S/relay"; M="MEDIA_JOBS_BIN=$S/media-jobs"; D="DAW_MEDIA=$ROOT/build/daw-media"
-  run_e2e dawproject-e2e "$R"
-  run_e2e main-checks-e2e "$R"
-  run_e2e inserts-e2e "$R"
-  run_e2e collections-e2e "$R"
-  run_e2e automation-e2e "$R"
-  run_e2e bitwig-recs-e2e "$R"
-  run_e2e scenes-arrange-e2e "$R"
-  # Editing details (each about 10-50 s, silent): several selected tracks, group tracks, mix groups and VCAs, the
-  # tempo track, Session View clicks, Strip Silence, clip tools, the QoL picks, Quantize Audio, Ardour's details.
-  run_e2e tracks-e2e "$R"
-  run_e2e groups-e2e "$R"
-  run_e2e mixgroups-e2e "$R"
-  run_e2e tempo-e2e "$R"
-  run_e2e session-e2e "$R"
-  run_e2e strip-e2e "$R"
-  run_e2e clip-tools-e2e "$R"
-  run_e2e qol-e2e "$R"
-  run_e2e quantize-e2e "$R"
-  run_e2e ardour-details-e2e "$R"
-  run_e2e ardour-edits-e2e "$R"
-  # Sample cutting (Leo 2026-11-30): Quantize Audio's hits fixed by hand and Separate, Separate Clip at Transients
-  # and on Grid (silent, about 15 s).
-  run_e2e cutting-e2e "$R"
   run_e2e waitlist-e2e "API_BIN=$S/api"
-  run_e2e picture-pins-e2e "$R"
-  run_e2e picture-tools-e2e "$R"
   run_e2e share-picture-e2e "$R" "$M" "$D"
   run_e2e voice-e2e "$R" "$M"
-  run_e2e range-e2e "$R"
-  run_e2e paste-e2e "$R"
-  run_e2e play-cursor-e2e "$R"
-  run_e2e undo-e2e "$R"
   run_e2e jam-e2e "$M" "$D"
   run_e2e collab-e2e
   run_e2e qol-together-e2e
@@ -357,47 +323,10 @@ if [ "$MODE" = all ] || [ "$MODE" = e2e ]; then
   api_up || true
   run_e2e solo-sync-e2e
   run_e2e offline-history-e2e
-  run_e2e song-merge-e2e
-  # Live agent edits (Leo 2026-11-28): an agent's edit while playing (muted) lands on the next bar, Before / After
-  # flips it, a corrupt or foreign project file never empties the song.
-  run_e2e live-agent-e2e
-  # New from an agent plays muted until it's done (Leo 2026-11-30).
-  run_e2e agent-hold-e2e
-  # Sounds to try (Leo 2026-11-30, sound options recs 1-6): the clip's line, a step heard only here, Keep, Undo.
-  run_e2e sound-offers-e2e
-  run_e2e chat-pins-e2e
-  run_e2e offline-project-e2e
   run_e2e share-copy-e2e
-  run_e2e browser-e2e
-  run_e2e places-big-folder  # Places with 5,000 files and a subfolder of 5,000 more: no long tasks (about 10 s)
-  run_e2e switch-e2e         # another project opened in the same page (switchProject), Back and Forward
-  # The Bridge's: a plug-in that stops working, MIDI controllers, plug-in tracks, printed
-  # plug-ins, Clip FX and presets (the headless Bridge, built above unless the app holds 47800).
+  # Presets through the headless plug-in host (built above unless the app holds 47800).
   if [ -n "$BRIDGE_BIN" ]; then
     B="BRIDGE_BIN=$BRIDGE_BIN"
-    run_e2e hardware-e2e "$R" "$B" RELAY_PORT=8095
-    run_e2e midi-e2e "$R" "$B"
-    run_e2e bridge-e2e "$R" "$B"
-    run_e2e prints-e2e "$R" "$B"
-    # Instruments on MIDI tracks (Leo 2026-11-28): picker, playing, printed export (Test Synth).
-    # Preset surfing on a plug-in card (Leo 2026-11-30): steps play only for you, Esc, Keep, Before surfing.
-    # An agent's attached picture plays in the window without Link Video (needs togeda-picture, Mac).
-    if [ "$(uname)" = Darwin ] && cmake --build build-bridge --target togeda-picture >>"$LOG" 2>&1; then run_e2e agent-picture-e2e "$B"; fi
-    # The window's Export made in the app, into Bounced Files (Leo 2026-11-30, "do 1 and 3 do more native").
-    run_e2e app-export-e2e "$B"
-    # The Mac window with no WebAssembly engine: import, waveform, Native play, Commit Track, no engine requests (Leo 2026-11-30).
-    run_e2e window-nowasm-e2e "$B"
-    # The editor tests ported to the window harness (window-harness.mjs: daw-bridge-headless as the Togeda window, no Wasm).
-    # piano-roll-e2e and clip-gain-e2e need no server; arrange-e2e and picture-e2e put two windows on one online
-    # project through the relay (the rest of the ~65 browser tests above are still on the old dev-user page: they wait
-    # for the same swap, "To port a test" in window-harness.mjs; collab-e2e is browser-only and needs a rewrite).
-    run_e2e piano-roll-e2e "$B"
-    run_e2e clip-gain-e2e "$B"
-    run_e2e plugin-stopped-e2e "$B"
-    run_e2e arrange-e2e "$R" "$M" "$D" "$B"
-    run_e2e picture-e2e "$R" "$B"
-    # The app uploads from a project's folder (its own media edge on $EDGE).
-    # app-upload-e2e used media.html (removed with the Wasm); not run until it moves to the window harness.
     # The project keeps each plug-in's settings in storage: the api with the media edge for
     # this one, then as before. Last, since share-links starts its own edge on $EDGE.
     edge_up
@@ -405,7 +334,7 @@ if [ "$MODE" = all ] || [ "$MODE" = e2e ]; then
     run_e2e presets-e2e "$R" "$B"
     api_up || true
   else
-    E2E_SKIPPED="the Bridge's 6 tests (port 47800 is in use or the Bridge didn't build)"
+    E2E_SKIPPED="the presets test (port 47800 is in use or the Bridge didn't build)"
   fi
 fi
 
@@ -463,23 +392,40 @@ if [ "$MODE" = all ] || [ "$MODE" = e2e ]; then
   [ "$HEADLESS_OK" = 1 ] && run_e2e plugin-torture-test
 fi
 
-# ---------- The scenarios, with the media edge, media-jobs and the headless Bridge ----------
+# ---------- The native engine's local tests (native/tests, docs/dev/bridge.md "Local engine tests") ----------
 
-if [ "$MODE" = all ] || [ "$MODE" = scenarios ]; then
-  step "Scenarios"
-  edge_up
-  PORT=8082 MEDIA_EDGE_URL="http://localhost:$EDGE" DAW_MEDIA="$ROOT/build/daw-media" "$S/media-jobs" >"$OUT/media-jobs.log" 2>&1 & PIDS+=($!)
-  wait_http http://localhost:8082/healthz 30 || true
-  RELAY_BIN="$S/relay" BRIDGE_BIN="$BRIDGE_BIN" MEDIA_URL="http://localhost:$EDGE" OUT="$OUT/scenarios" FIXTURES="$WEB/scenario-fixtures" \
-    BROWSER_CHANNEL="$([ "${CHROME:-}" = 1 ] && echo chrome)" \
-    node scripts/scenarios-e2e.mjs "$APP" ${IDS[@]+"${IDS[@]}"} 2>&1 | tee "$OUT/scenarios.log" | grep -E '^[A-Z]{2}-[0-9]{2} |-> ' || true
+run_native() { # a test program in build-bridge, then its arguments; a line in the summary as the browser tests'
+  local name="$1"; shift
+  if [ -n "${E2E_ONLY:-}" ] && [[ " $E2E_ONLY " != *" $name "* ]]; then return 0; fi
+  local t=$(date +%s) r=Pass
+  env DAW_BRIDGE_CLAP_PATH="$ROOT/build-bridge/test-clap" "$ROOT/build-bridge/$name" "$@" >"$OUT/e2e/$name.log" 2>&1 || r=Fail
+  local line="$r    $name ($(( $(date +%s) - t )) s)"
+  [ "$r" = Fail ] && line="$line: $(grep -m1 -E '^FAIL' "$OUT/e2e/$name.log" | cut -c1-140)"
+  E2E_RESULTS+=("$line"); say "  $line"
+}
+if [ "$MODE" = all ] || [ "$MODE" = e2e ]; then
+  step "Native engine"
+  NATIVE_TESTS="native-stuck-notes-test native-dropout-test native-rates-test native-export-edge-test native-device-test media-corpus-test plugin-reopen-test"
+  # shellcheck disable=SC2086
+  if (cd "$ROOT" && cmake -S native -B build-bridge -G Ninja -DCMAKE_BUILD_TYPE=Release >>"$LOG" 2>&1 \
+      && cmake --build build-bridge --target $NATIVE_TESTS test-clap-delay >>"$LOG" 2>&1); then
+    run_native native-stuck-notes-test   # stuck-note fuzz: edits, loops, jumps, tempo, mutes, stop and thru while playing (about 17 s)
+    run_native native-dropout-test       # edits while playing at 64 frames on the null clock: 0 overloads, late returns, disk misses (about 12 s)
+    run_native native-rates-test         # 44.1/48/88.2/96 kHz: playback = export, resampled files, automation and note timing (about 8 s)
+    run_native native-export-edge-test   # export edges: ranges, every rate, endless tails, mutes, empty, 1000 clips, routed stems, twice (about 2 s)
+    run_native native-device-test        # the output unplugged, changed and asleep while playing, recording and exporting (about 6 s)
+    run_native media-corpus-test         # 246 odd, cut and damaged audio files through the app's import (about 8 s)
+    run_native plugin-reopen-test        # every plug-in's settings and sound through save and reopen (test, CLAP; Apple's AUs on a Mac)
+  else
+    E2E_SKIPPED="${E2E_SKIPPED:+$E2E_SKIPPED; }the native engine's tests (they didn't build, see run.log)"
+  fi
 fi
 
 # ---------- Performance: numbers into perf.json, compared with the last run's ----------
 
 if [ "$MODE" = perf ] || { [ "$MODE" = all ] && [ "${PERF:-0}" = 1 ]; }; then
   step "Performance"
-  RELAY_BIN="$S/relay" BRIDGE_BIN="$BRIDGE_BIN" PERF_PORT=8106 "$WEB/scripts/perf-stage.sh" "$APP" "$OUT" 2>&1 | tee -a "$LOG" || true
+  RELAY_BIN="$S/relay" PERF_PORT=8106 "$WEB/scripts/perf-stage.sh" "$APP" "$OUT" 2>&1 | tee -a "$LOG" || true
 fi
 
 # ---------- One summary ----------
@@ -494,7 +440,6 @@ fi
   fi
   if [ -n "$E2E_SKIPPED" ]; then echo "  Skipped: $E2E_SKIPPED"; fi
   if [ -f "$OUT/native.txt" ]; then echo; native_summary; fi
-  if [ -f "$OUT/scenarios/summary.txt" ]; then echo; cat "$OUT/scenarios/summary.txt"; echo "Report: $OUT/scenarios/report.html"; fi
   if [ -f "$OUT/perf.txt" ]; then echo; cat "$OUT/perf.txt"; echo "Numbers: $OUT/perf.json"; fi
 } > "$OUT/summary.txt"
 echo; cat "$OUT/summary.txt"

@@ -6256,13 +6256,16 @@ name = "togeda-cli"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "flate2",
  "getrandom 0.2.16",
  "libc",
  "loro",
  "mimalloc",
  "serde",
  "serde_json",
+ "sha2",
  "togeda-project",
+ "togeda-snapshot",
  "togeda-video",
 ]
 
@@ -6279,6 +6282,7 @@ dependencies = [
  "loro",
  "regex",
  "roxmltree 0.21.2",
+ "serde",
  "serde_json",
  "sha2",
  "tempfile",
@@ -6287,6 +6291,7 @@ dependencies = [
  "togeda-snapshot",
  "togeda-sync",
  "tokio",
+ "toml 0.8.23",
  "zip",
 ]
 

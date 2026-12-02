@@ -251,6 +251,19 @@ pub fn guide_shots() -> Result<()> {
     Ok(())
 }
 
+/// The Audio menu as a Mac's output answers it (the pictures have no Togeda app): 48 kHz, 256 samples, no dropouts.
+fn audio_out(sh: &mut Shooter, _: &Ids) -> Result<()> {
+    sh.command("ShowAudio")?;
+    let st = editor_core::audio::AudioStatus {
+        out: Some(applink::msg::NativeOutInfo { buffer: 256, min: 32, max: 4096, rate: 48000.0, device_ms: 1.4, device: "Mac Studio Speakers".into(),
+            can_exclusive: None, exclusive: None, note: None }),
+        plugins: 214,
+        ..Default::default()
+    };
+    sh.with_audio_menu(|m, cx| m.show_status(st, cx))?;
+    Ok(())
+}
+
 /// Ben in the room: his pointer on the Vocals.
 fn ben(sh: &mut Shooter, ids: &Ids) -> Result<()> {
     use crate::presence::Person;
@@ -471,6 +484,7 @@ fn shots() -> Vec<Shot> {
         shot("mix-groups", "A mix group and a VCA", Some((280.0, 90.0)), &["move:700,820"]).setup(mix_setup),
         shot("vca-strip", "A VCA's strip in Session View", Some((560.0, 60.0)), &["do:ToggleSessionView", "move:700,820"]).setup(mix_setup),
         shot("group-closed", "A group track, closed", Some((0.0, 72.0)), &["move:700,820"]).setup(group_closed_setup),
+        shot("audio-menu", "The Audio menu: Engine Rate at 48 kHz, Buffer Size, latency, the output", Some((1092.0, 332.0)), &[]).live(audio_out).crop(680, 428),
         shot("crossfade", "A crossfade across an edit on Bass", Some((280.0, 135.0)), &["click:929,121", "do:ZoomIn", "do:ZoomIn", "do:ZoomIn", "move:700,820"]).setup(crossfade_setup),
     ]
 }

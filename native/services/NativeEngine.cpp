@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <bit>
 #include <chrono>
+#include <ctime>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -1596,6 +1597,21 @@ bool NativeEngine::recordStart(int track, int pair, std::shared_ptr<HardwareHub>
     recStart_ = -1;
     recStopAt_ = INT64_MAX;
     take_ = Take{};
+    recFull_ = false;
+    // Written to disk as it records (recs 17): a crash or a full disk keeps what was recorded. Takes older than a
+    // week go first (one kept in Audio Files is there; one that wasn't is the person's to fetch meanwhile).
+    if (!takeFolder_.empty()) {
+        std::error_code ec;
+        const auto week = fs::file_time_type::clock::now() - std::chrono::hours(24 * 7);
+        for (fs::directory_iterator it(takeFolder_, ec), end; !ec && it != end; it.increment(ec))
+            if (it->path().extension() == ".wav" && it->last_write_time(ec) < week) fs::remove(it->path(), ec);
+        const std::time_t now = std::time(nullptr);
+        char name[64];
+        std::strftime(name, sizeof name, "Take %Y-%m-%d %H.%M.%S", std::localtime(&now));
+        fs::path at = takeFolder_ / (std::string(name) + ".wav");
+        for (int k = 2; fs::exists(at, ec) && k < 100; ++k) at = takeFolder_ / (std::string(name) + " " + std::to_string(k) + ".wav");
+        takeFile_.open(at, rate_);  // a folder that can't take it: the take is kept in memory only, as before
+    }
     recQuit_ = false;
     recState_.store((++recGen_ << 2) | 1, std::memory_order_release);  // a new take: a word no older block can match
     recThread_ = std::thread([this] { recorder(); });
@@ -1619,6 +1635,13 @@ NativeEngine::Take NativeEngine::recordStop() {
     Take t = std::move(take_);
     take_ = Take{};
     t.lost = t.lost || recLost_.load();
+    if (!takeFile_.path().empty()) {
+        t.full = takeFile_.full();
+        if (takeFile_.frames() > 0 || takeFile_.isOpen()) t.file = takeFile_.path();
+        takeFile_.close();
+        std::error_code ec;
+        if (takeFile_.frames() == 0) fs::remove(takeFile_.path(), ec), t.file.clear();  // nothing played
+    }
     return t;
 }
 
@@ -1639,7 +1662,10 @@ void NativeEngine::recorder() {
                 take_.start = at;
             }
         }
-        if (started && recTrack_ >= 0) {
+        const size_t had = take_.pcm.size();
+        if (started && take_.full) {  // the disk filled up: the take ended there; the input is let go of
+            recR_.store(recW_.load(std::memory_order_acquire), std::memory_order_release);
+        } else if (started && recTrack_ >= 0) {
             const uint64_t w = recW_.load(std::memory_order_acquire);
             for (uint64_t p = recR_.load(std::memory_order_relaxed); p < w; ++p) take_.pcm.push_back(recRing_[p % kRecRing]);
             recR_.store(w, std::memory_order_release);
@@ -1662,9 +1688,21 @@ void NativeEngine::recorder() {
                 io += n;
             }
         }
+        if (!take_.full) keepTake(had);
         if (quit) break;
         std::this_thread::sleep_for(std::chrono::milliseconds(20));
     }
+}
+
+// The take's new frames onto its file (recs 17). A write that fails for want of room ends the take there: the file is
+// whole up to its last frame, and the take in memory is cut to the same frame, so both say the same.
+void NativeEngine::keepTake(size_t from) {
+    if (!takeFile_.isOpen() || takeFile_.failed() || take_.pcm.size() <= from) return;
+    if (takeFile_.append(take_.pcm.data() + from, (take_.pcm.size() - from) / 2)) return;
+    if (!takeFile_.full()) return;  // another error: the take goes on in memory
+    take_.full = true;
+    take_.pcm.resize(size_t(takeFile_.frames()) * 2);
+    recFull_.store(true, std::memory_order_release);
 }
 
 // Replaced configs are freed once the audio thread has finished a block under a newer one (its acknowledgement

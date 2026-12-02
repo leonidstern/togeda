@@ -157,16 +157,24 @@ fn bar_list(sg: &togeda_project::Song, v: Option<String>) -> Result<Vec<f64>> {
     match v { None => Ok(vec![]), Some(v) if v == "true" => Ok(vec![]), Some(v) => v.split(',').map(|x| x.trim()).filter(|x| !x.is_empty()).map(|x| tick(sg, x)).collect() }
 }
 
-pub fn split_cut(o: &mut Open, a: &Args) -> Result<Out> {
+/// Where `split` (and `kit`) cut (togeda.ts cutSpec): the clips, the cuts each gets, the words, the range.
+pub struct CutSpec { pub cs: Vec<Clip>, pub what: String, pub r: Option<(f64, f64)>, ts: Vec<f64>, per: HashMap<String, Vec<f64>>, lead: Option<String>, hits: bool }
+impl CutSpec {
+    pub fn at(&self, c: &Clip) -> Vec<f64> {
+        if self.hits { self.per.get(self.lead.as_ref().unwrap_or(&c.span.t)).cloned().unwrap_or_default() } else { self.ts.clone() }
+    }
+}
+
+pub fn cut_spec(o: &Open, a: &Args, cmd: &str) -> Result<CutSpec> {
     let sg = song(o);
-    let cs = audio_clips_of(o, &a.pos, "split")?;
+    let cs = audio_clips_of(o, &a.pos, cmd)?;
     let map = map_of(&sg);
     let r: Option<(f64, f64)> = if a.has("from") || a.has("to") {
         Some((match a.str("from") { Some(x) => tick(&sg, &x)?, None => 0.0 }, match a.str("to") { Some(x) => tick(&sg, &x)?, None => f64::INFINITY }))
     } else { None };
     let s = r.map_or(0.0, |r| r.0).max(cs.iter().fold(f64::INFINITY, |m, c| m.min(c.span.s)));
     let e = r.map_or(f64::INFINITY, |r| r.1).min(cs.iter().fold(f64::NEG_INFINITY, |m, c| m.max(c.end_tick)));
-    if e <= s { bail!("split: --to must be after --from, inside the clips"); }
+    if e <= s { bail!("{cmd}: --to must be after --from, inside the clips"); }
     // Where each clip is cut: one list for all (--at, --every), or per track (--hits: each track's own, or the lead's).
     let mut per: HashMap<String, Vec<f64>> = HashMap::new();
     let mut lead: Option<String> = None;
@@ -199,8 +207,14 @@ pub fn split_cut(o: &mut Open, a: &Args) -> Result<Out> {
         if !(step > 0.0) { bail!("--every {every}: bar, beat, 1/4, 1/8, 1/16, 1/32 or a triplet like 1/16t"); }
         (togeda_project::edit::cutting::grid_lines(&sg, s, e, step), format!("on the {g} grid"))
     };
-    let at = |c: &togeda_project::types::Clip| if a.has("hits") { per.get(lead.as_ref().unwrap_or(&c.span.t)).cloned().unwrap_or_default() } else { ts.clone() };
-    let pieces = togeda_project::edit::cutting::pieces_at(&sg, cs.iter(), at, r);
+    Ok(CutSpec { cs, what, r, ts, per, lead, hits: a.has("hits") && !a.has("at") })
+}
+
+pub fn split_cut(o: &mut Open, a: &Args) -> Result<Out> {
+    let spec = cut_spec(o, a, "split")?;
+    let sg = song(o);
+    let pieces = togeda_project::edit::cutting::pieces_at(&sg, spec.cs.iter(), |c| spec.at(c), spec.r);
+    let what = spec.what.clone();
     if pieces.is_empty() { bail!("split: nothing to cut {what} (cuts within 10 ms of an edge are left out)"); }
     drop(sg);
     let n = pieces.len();

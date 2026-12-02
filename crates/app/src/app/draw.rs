@@ -104,6 +104,12 @@ fn fnv(s: &str) -> u32 {
 
 pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
     let t_start = Instant::now();
+    // The view's left edge on a whole device pixel: a trackpad scrolls by fractions of a pixel, and drawn at those
+    // fractions every clip edge, name, bar number and section label shimmered as it moved. Snapped, everything at a
+    // given beat moves in whole device pixels and looks the same in every frame.
+    let dpr = window.scale_factor().max(1.0);
+    let v = View { x_beats: ((v.x_beats * v.ppb * dpr as f64).round()) / (v.ppb * dpr as f64), ..v };
+    let on_px = |x: f32| (x * dpr).round() / dpr; // a line or mark on a whole device pixel
     let (ox, oy) = (f32::from(bounds.origin.x), f32::from(bounds.origin.y));
     let (w, h) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
     let (ax, ay) = (ox + v.lanes_x(), oy + v.top()); // arrangement origin (after the headers and the clip launcher)
@@ -406,7 +412,7 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
         }
         // Others' playheads: thin lines in their color.
         for &(beat, rgb) in &ov.people {
-            let x = x_of(beat);
+            let x = on_px(x_of(beat));
             if x >= ax && x <= ax + aw { window.paint_quad(fill(rect(x, ay, 1.0, ah), hex(rgb))); }
         }
         // Others' pointers (PUX-41): an arrow in their color with their name beside it.
@@ -427,7 +433,7 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
             person_tag(window, cx, name, *rgb, x + 10.0, y + 13.0);
         }
         // Playhead
-        let px_ = x_of(v.playhead);
+        let px_ = on_px(x_of(v.playhead));
         window.paint_quad(fill(rect(px_, ay, 1.0, ah), hex(theme::FG)));
     });
 
@@ -438,7 +444,7 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
         for k in 0..rows.main_autos() { window.paint_quad(fill(rect(ax, main_y + rows.main_auto_top(k) + rows.auto_h() - 1.0, aw, 1.0), hex(theme::EDGE))); }
         if ah_tr < ah { window.paint_quad(fill(rect(ax, main_y - 1.0, aw, 1.0), hex(theme::EDGE))); }
         lanes::paint::paint(window, &ov.lanes, &lanes::Geo::new(v.x_beats, v.y_px, v.ppb, data.rows.clone()), (ax, ay, aw, ah), true); // Main's automation lanes
-        window.paint_quad(fill(rect(x_of(v.playhead), main_y, 1.0, main_block), hex(theme::FG)));
+        window.paint_quad(fill(rect(on_px(x_of(v.playhead)), main_y, 1.0, main_block), hex(theme::FG)));
     });
 
     // Ruler, as the old app's canvas.ts drawRuler: the sections strip, the bar numbers lighter (fill-3) and the play
@@ -502,7 +508,7 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
             if let Ok(p) = pb.build() { window.paint_path(p, hex(theme::WARNING)); }
         }
         // My playhead (canvas.ts): a white triangle under the markers strip and its line down the ruler.
-        let px_ = x_of(v.playhead);
+        let px_ = on_px(x_of(v.playhead));
         let top = oy + crate::looping::MARKERS_H;
         let mut pb = gpui::PathBuilder::fill();
         pb.move_to(gpui::point(px(px_ - 4.5), px(top)));
@@ -922,6 +928,10 @@ fn paint_clip(
     cx: &mut App,
 ) {
     let color = c.color.unwrap_or(color); // Clip Color, else the track's
+    // The clip on whole device pixels, as its waveform (samples::Grid): body, name and waves move in the same steps.
+    let dpr = window.scale_factor().max(1.0);
+    let snap = |v: f32| (v * dpr).round() / dpr;
+    let (x0, cw) = (snap(x0), snap(x0 + cw) - snap(x0));
     let clip = rect(x0, y0, cw, ch);
     // Visible slice of the clip, in px.
     let vx0 = x0.max(ax);
@@ -1023,47 +1033,53 @@ fn paint_clip(
             }
             return;
         }
-        // Audio: columns every 2 px from the peaks; deep in (past the finest peak), every px from the samples.
-        let beat0 = left + (vx0 - ax) as f64 / ppb64 - c.start_beats; // beats from the clip's start, in f64
+        // Audio: columns every 2 px from the peaks; deep in (past the finest peak), every px from the samples. The
+        // columns are tied to the file's frame 0 (samples::Grid), not to the window's edge, so a scroll slides them
+        // along instead of cutting the audio somewhere new each frame (the waveforms used to shimmer).
+        let skip = data.offsets.get(&c.id).copied().unwrap_or(0.0);
+        // The file's frame 0 on screen, a whole number of device pixels from the clip's snapped start, so the
+        // waves keep their place in the clip while it scrolls.
+        let dpr = dpr as f64;
+        let start = ax as f64 + (c.start_beats - left) * ppb64 + 1.0; // the clip's start (draw_all's 1 px gap)
+        let origin = ((start * dpr).round() + (-skip * ppb64 * dpr).round()) / dpr - 1.0;
         let wz = crate::navgrab::wave_zoom(); // Waveform Zoom: taller waves, the same sound
         let amp = bh * 0.5 - 2.0;
         let real = c.hash.as_ref().and_then(|h| peaks.get(h).map(|pk| (h, pk)));
         if let Some((h, pk)) = real {
             let fpb = pk.rate as f64 * 60.0 / data.project.bpm;
             let fpp = fpb / ppb64;
-            let f0 = (beat0 + data.offsets.get(&c.id).copied().unwrap_or(0.0)) * fpb;
             let finest = pk.levels.last().map_or(64, |l| l.frames_per_peak);
             if samples::deep(fpp, finest) {
                 // A column a device pixel (two a point on Retina), so the curve's steps are half as wide.
-                let dpr = window.scale_factor().max(1.0);
-                let (n, fpd) = (((vx1 - vx0) * dpr).ceil() as usize + 1, fpp / dpr as f64);
+                let g = samples::Grid::new(origin, vx0 as f64, vx1 as f64, 1.0 / dpr, dpr);
+                let (n, fpd) = (g.n, fpp / dpr);
+                let f0 = g.first as f64 * fpd;
                 let (a, b) = (f0.floor() as i64 - samples::TAPS - 1, (f0 + n as f64 * fpd).ceil() as i64 + samples::TAPS + 1);
                 let got = data.samples.lock().unwrap().range(h, a, b);
                 if let Some((off, d)) = got {
                     let cols = samples::columns(&d, off, f0, fpd, n);
                     let taller: Vec<_>; // Waveform Zoom: the values taller, clamped in the clip by paint_samples
                     let cols = if wz != 1.0 { taller = cols.iter().map(|c| c.map(|(a, b)| (a * wz, b * wz))).collect(); &taller } else { &cols };
-                    paint_samples(window, cols, vx0, 1.0 / dpr, mid, amp, samples::curve(fpd), color, dark);
+                    paint_samples(window, cols, g.x(0) as f32, 1.0 / dpr as f32, mid, amp, samples::curve(fpd), color, dark);
                     return;
                 }
                 // Not here yet: the finest peaks, stretched, until they are.
             }
         }
         let step = 2.0f32;
-        let ncols = (((vx1 - vx0) / step).ceil() as usize).max(1);
+        let g = samples::Grid::new(origin, vx0 as f64, vx1 as f64, step as f64, dpr);
         let cols = real.map(|(_, pk)| {
-            let fpb = pk.rate as f64 * 60.0 / data.project.bpm;
-            let skip = data.offsets.get(&c.id).copied().unwrap_or(0.0);
-            pk.columns(((beat0 + skip) * fpb).max(0.0) as u64, fpb / ppb64 * step as f64, ncols)
+            let fpc = pk.rate as f64 * 60.0 / data.project.bpm / ppb64 * step as f64; // frames a column
+            pk.columns_at(g.first as f64 * fpc, fpc, g.n)
         });
         let seed = fnv(&c.id);
-        for k in 0..ncols {
+        for k in 0..g.n {
             let (mn, mx) = match &cols {
                 Some(cols) => cols[k],
                 None if !data.synth => (-0.02, 0.02), // a sound the app doesn't have (yet): a flat line
-                None => synth_col(seed, beat0 + (k as f64 * step as f64) / ppb64),
+                None => synth_col(seed, (g.first + k as i64) as f64 * step as f64 / ppb64 - skip),
             };
-            let x = vx0 + k as f32 * step;
+            let x = g.x(k) as f32;
             let top = mid - crate::navgrab::wave_draw(mx, wz) * amp;
             let bot = mid - crate::navgrab::wave_draw(mn, wz) * amp;
             window.paint_quad(fill(rect(x, top, step - 0.5, (bot - top).max(1.0)), dark));
