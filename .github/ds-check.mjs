@@ -35,7 +35,7 @@ const rsRules = [
   ["raw color: use a kit::theme color", /\b0x[0-9a-fA-F]{6}\b|\brgba?\(|\bhsla\(/, (f) => f !== THEME_RS],
   ["raw size: use a kit::theme size or theme::sp(steps)", /(?<![\w:])px\(\s*-?\d/, (f) => !f.startsWith(join(GPUI, "kit/"))],
   ["font weight: Regular or Medium only", /FontWeight::(?!NORMAL\b|MEDIUM\b)\w+/],
-  ["font: theme::font_family() / theme::ui_font() only (SF Pro Display on a Mac, Inter elsewhere)", /\bfont(_family)?\(\s*"/, (f) => f !== THEME_RS],
+  ["font: theme::font_family() / theme::ui_font() only (Inter)", /\bfont(_family)?\(\s*"/, (f) => f !== THEME_RS],
   ["corner: theme::R1 (small parts), theme::R2 (controls), theme::round(d) (dots, avatars)",
     /(\.rounded|Corners::all)\((?!\s*(px\(\s*(theme::)?R[12]\s*\)|(theme::)?round\())/],
   ["corner preset: use .rounded(px(theme::R2)) or R1", /\.rounded_(none|xs|sm|md|lg|xl|2xl|3xl)\(\)/],
