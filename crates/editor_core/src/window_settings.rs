@@ -54,6 +54,8 @@ impl Windows {
         }
         vec![]
     }
+    /// Whether a slot surfs presets (what its window moves is a sound being tried, not the project's).
+    pub fn is_surfing(&self, track: &str, key: &str) -> bool { self.surfing.contains(&(track.to_string(), key.to_string())) }
     /// A slot starts or ends surfing: its window's reads are left alone meanwhile (and those waiting are dropped).
     pub fn set_surfing(&mut self, track: &str, key: &str, on: bool) {
         let k = (track.to_string(), key.to_string());

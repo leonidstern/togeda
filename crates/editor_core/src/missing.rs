@@ -34,10 +34,15 @@ pub fn missing(song: &Song, installed: &[String], known: bool) -> Option<Vec<Mis
 /// hidden from the picker still counts as installed, every slot the app runs or loads.
 pub fn of_live(song: &Song, live: &crate::session::Live) -> Option<Vec<Missing>> {
     let p = live.plugins.lock().unwrap();
-    let mut installed: Vec<String> = p.list.iter().map(|d| d.id.clone()).collect();
     let c = live.chains.lock().unwrap();
-    installed.extend(c.status.values().flatten().filter(|s| s.status != "missing").map(|s| s.plugin.clone()));
-    missing(song, &installed, p.count > 0 && !p.scanning)
+    let ran: Vec<String> = c.status.values().flatten().filter(|s| s.status != "missing").map(|s| s.plugin.clone()).collect();
+    let ids: Vec<String> = p.list.iter().map(|d| d.id.clone()).collect();
+    missing(song, &installed_ids(&ids, &p.hidden, &ran), p.count > 0 && !p.scanning)
+}
+
+/// Every plug-in id this Mac has: the listed ones, the ones hidden from the picker (Settings), and the slots that run.
+pub fn installed_ids(listed: &[String], hidden: &[String], running: &[String]) -> Vec<String> {
+    listed.iter().chain(hidden).chain(running).cloned().collect()
 }
 
 /// "Pro-Q 4 on Vocals and Bass"
@@ -72,6 +77,14 @@ mod tests {
         ];
         s.main = Some(Track { id: "m".into(), name: "Master".into(), fx: vec![slot("AU:w", "Wide", "")], ..Default::default() });
         s
+    }
+    #[test]
+    fn a_plug_in_in_a_hidden_format_is_installed() {
+        let s = song();
+        let ids = installed_ids(&["AU:ok".into()], &["AU:q".into()], &[]);
+        let m = missing(&s, &ids, true).unwrap();
+        assert!(m.iter().all(|x| x.plugin != "AU:q"));
+        assert_eq!(missing(&s, &installed_ids(&["AU:ok".into()], &[], &[]), true).unwrap().iter().filter(|x| x.plugin == "AU:q").count(), 1);
     }
     #[test]
     fn unknown_until_the_app_has_read_its_plug_ins() {

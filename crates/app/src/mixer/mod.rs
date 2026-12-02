@@ -488,6 +488,23 @@ mod tests {
         assert!(!m.hidden_in_group(&song, &ct));
     }
     #[test]
+    fn a_window_knob_with_a_lane_records_while_playing_in_touch_and_without_one_it_doesnt() {
+        let mut song = project::open_song(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../fixtures/parity/mix.togeda")).unwrap();
+        song.tracks = vec![project::types::Track { id: "t".into(), ..Default::default() }];
+        let target = crate::lanes::values::fx_target("k", "gain");
+        let mut m = Mix::new();
+        m.auto_modes.insert("t".into(), AutoMode::Touch);
+        m.transport.playing = true;
+        assert!(!m.auto_fx_drag(&song, "t", "k", "gain", 0.5), "no lane: nothing records");
+        song.auto_lanes.push(project::types::AutoLane { node: "t".into(), target: target.clone(), read: true, pts: vec![] });
+        for v in [0.2, 0.4, 0.6] { assert!(m.auto_fx_drag(&song, "t", "k", "gain", v)); }
+        assert_eq!(m.auto_fx_drop(&song, "t", "k", "gain"), Some(AutoMode::Touch));
+        let done = m.rec.take_done();
+        assert_eq!(done.len(), 1);
+        assert_eq!((done[0].node.as_str(), done[0].target.as_str()), ("t", target.as_str()));
+        assert!(!done[0].pts.is_empty());
+    }
+    #[test]
     fn routes_no_loops() {
         let doc = loro::LoroDoc::new();
         doc.get_map("meta").insert("bpm", 120).unwrap();

@@ -12,11 +12,42 @@ use std::time::Duration;
 impl Timeline {
     /// Looks at the settings read back from plug-in windows, as long as the timeline lives.
     pub(in crate::app) fn watch_plugin_windows(&mut self, cx: &mut Context<Self>) {
-        cx.spawn(async move |this, cx| loop {
-            cx.background_executor().timer(Duration::from_millis(500)).await;
-            if this.update(cx, |t, cx| t.take_window_reads(cx)).is_err() { break; }
+        cx.spawn(async move |this, cx| {
+            let mut n = 0u32;
+            loop {
+                // Knob moves are looked at often (a held knob lets go 400 ms after its last move); reads twice a second.
+                cx.background_executor().timer(Duration::from_millis(100)).await;
+                n += 1;
+                if this.update(cx, |t, cx| { t.take_window_moves(cx); if n % 5 == 0 { t.take_window_reads(cx); } }).is_err() { break; }
+            }
         })
         .detach();
+    }
+
+    /// Knobs turned by hand in a plug-in's own window: while playing in Touch or Latch, one with a lane is recorded into
+    /// it and the lane lets go of it until the knob has been still for 400 ms (client.ts onAutoParam, main.tsx fxAutoMove).
+    fn take_window_moves(&mut self, cx: &mut Context<Self>) {
+        let (Some(live), Some(doc)) = (self.live(), self.doc.clone()) else { return };
+        let now = editor_core::midi::now_ms() as u64;
+        let moves = live.plug_params.lock().unwrap().take_moves();
+        let song = doc.read(cx).song.clone();
+        for m in moves {
+            if live.windows.lock().unwrap().is_surfing(&m.track, &m.key) { continue; }
+            if !self.mix.update(cx, |mix, _| mix.auto_fx_drag(&song, &m.track, &m.key, &m.id, m.v)) { continue; }
+            live.plug_params.lock().unwrap().recorded(&m.track, &m.key, &m.id, now);
+            let changed = live.chains.lock().unwrap().hold(&m.track, &m.key, &m.id);
+            if changed { let _ = live.resend_chains(&song); }
+        }
+        let quiet = live.plug_params.lock().unwrap().quiet(now);
+        for (track, key, id) in quiet {
+            let rec = self.mix.update(cx, |mix, _| mix.auto_fx_drop(&song, &track, &key, &id));
+            crate::mixer::flush_auto(&self.mix, &doc, cx);
+            // Touch lets the lane play again at once; Latch keeps the hold until its pass ends.
+            if rec != Some(crate::lanes::record::AutoMode::Latch) {
+                let changed = live.chains.lock().unwrap().release(&track, &key, &id);
+                if changed { let _ = live.resend_chains(&doc.read(cx).song); }
+            }
+        }
     }
 
     fn take_window_reads(&mut self, cx: &mut Context<Self>) {
