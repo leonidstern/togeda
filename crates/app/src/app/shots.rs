@@ -21,7 +21,7 @@
 //! `shots --test a.test [b.test …]` runs saved scripts: one step a line, `#` comments, `open: <project>` and
 //! `size: WxH` lines first; every script opens its own window, the run fails (exit 1) when any expect fails.
 use super::*;
-use gpui::{AnyWindowHandle, HeadlessAppContext, Keystroke, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PlatformInput};
+use gpui::{AnyWindowHandle, HeadlessAppContext, Keystroke, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PlatformInput, ScrollDelta, ScrollEvent, ScrollSource, TouchPhase};
 use image::RgbaImage;
 
 /// The editor on a project, drawn offscreen.
@@ -90,6 +90,13 @@ impl Shooter {
         self.cx.update_window(self.win, |_, window, cx| { window.dispatch_event(e, cx); })?;
         self.cx.run_until_parked();
         Ok(())
+    }
+
+    /// A trackpad scroll at a point by `dx`, `dy` points (fractions too, as a trackpad sends them).
+    pub fn scroll(&mut self, x: f32, y: f32, dx: f32, dy: f32) -> anyhow::Result<()> {
+        let position = point(px(x), px(y));
+        self.input(PlatformInput::MouseMove(MouseMoveEvent { position, modifiers: Modifiers::default(), pressed_button: None }))?;
+        self.input(PlatformInput::Scroll(ScrollEvent { position, delta: ScrollDelta::Pixels(point(px(dx), px(dy))), modifiers: Modifiers::default(), touch_phase: TouchPhase::Moved, source: ScrollSource::Pointer }))
     }
 
     /// A click at a point of the window (points, not pixels); `right` for a right-click.
@@ -285,6 +292,12 @@ impl Shooter {
                 anyhow::ensure!(n.len() == 4, "step {step}: write x1,y1,x2,y2");
                 self.drag((n[0], n[1]), (n[2], n[3]), Modifiers::default(), k == "drag")?
             }
+            // `scroll:x,y,dx,dy`: a trackpad scroll by points, fractions too.
+            "scroll" => {
+                let n: Vec<f32> = v.split(',').map(|p| p.trim().parse()).collect::<Result<_, _>>()?;
+                anyhow::ensure!(n.len() == 4, "step {step}: write x,y,dx,dy");
+                self.scroll(n[0], n[1], n[2], n[3])?
+            }
             "type" => self.type_text(v)?,
             "settle" => self.settle(v.parse()?),
             "wait" => self.wait(v.parse()?),
@@ -302,7 +315,7 @@ impl Shooter {
                 self.save(&out.join(format!("{v}.png")))?; return Ok(true);
             }
             "expect" => self.expect(v)?,
-            _ => anyhow::bail!("step {step}: kinds are key, do, click, right, shift, cmd, alt, dbl, drag, hold, move, type, wait, settle, update, shot, expect (and state, frame)"),
+            _ => anyhow::bail!("step {step}: kinds are key, do, click, right, shift, cmd, alt, dbl, drag, hold, move, scroll, type, wait, settle, update, shot, expect (and state, frame)"),
         }
         Ok(false)
     }
@@ -325,7 +338,7 @@ pub fn shots() -> anyhow::Result<()> {
                 if let Some((a, b)) = it.next().and_then(|s| s.split_once('x')) { w = a.parse()?; h = b.parse()?; }
             }
             "-h" | "--help" => {
-                println!("shots <project | file.togeda | synthetic:TxC> [--size 1440x900] [--out DIR] [--bench N] [key:cmd-e] [do:Command] [click:x,y] [right:x,y] [move:x,y] [wait:ms] [shot:name] [state] [frame] [expect:key=value]");
+                println!("shots <project | file.togeda | synthetic:TxC> [--size 1440x900] [--out DIR] [--bench N] [key:cmd-e] [do:Command] [click:x,y] [right:x,y] [move:x,y] [scroll:x,y,dx,dy] [wait:ms] [shot:name] [state] [frame] [expect:key=value]");
                 println!("shots --test a.test [b.test …]   (one step a line, # comments, or two spaces and # after a step, open: and size: lines first)");
                 return Ok(());
             }
