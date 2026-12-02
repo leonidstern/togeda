@@ -165,6 +165,10 @@ pub struct Overlay {
     pub pins: Vec<PinOv>,
     /// Others' playheads while they play: beat and color (thin lines in their color).
     pub people: Vec<(f64, u32)>,
+    /// Agents' cursors (where an agent's last run changed things): beat, track row (None: off the tracks shown) and name.
+    pub agents: Vec<(f64, Option<usize>, String)>,
+    /// Render with Plug-in's Preview: the clip's track row and where it plays (beats), a line over the clip.
+    pub proc_at: Option<(usize, f64)>,
     /// The Plan row under the tempo track while it shows.
     pub plan: Option<PlanOv>,
 }

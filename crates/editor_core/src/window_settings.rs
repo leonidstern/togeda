@@ -31,6 +31,9 @@ pub struct Windows {
     surfing: BTreeSet<(String, String)>,
 }
 
+/// A print's copy (`render:`) or Render with Plug-in's preview (`preview:`): its settings aren't the project's.
+fn not_the_projects(track: &str) -> bool { track.starts_with("render:") || track.starts_with("preview:") }
+
 impl Windows {
     /// Folds one message in; what to send the app back (a closed window's last read).
     pub fn take(&mut self, msg: &ServerMsg) -> Vec<ClientMsg> {
@@ -42,9 +45,9 @@ impl Windows {
                     return vec![ClientMsg::State { track: track.clone(), key: key.clone(), req: None }];
                 }
             }
-            ServerMsg::Dirty { track, key } if !track.starts_with("render:") => { self.dirty.insert((track.clone(), key.clone())); }
+            ServerMsg::Dirty { track, key } if !not_the_projects(track) => { self.dirty.insert((track.clone(), key.clone())); }
             // Our own asks carry no `req`; a print's or preset's reply is somebody else's.
-            ServerMsg::State { track, key, plugin, data, params, req: None } if !track.starts_with("render:") && !self.surfing.contains(&(track.clone(), key.clone())) => {
+            ServerMsg::State { track, key, plugin, data, params, req: None } if !not_the_projects(track) && !self.surfing.contains(&(track.clone(), key.clone())) => {
                 self.reads.push(Read { track: track.clone(), key: key.clone(), plugin: plugin.clone(), data: data.clone(), params: params.clone() });
             }
             _ => {}

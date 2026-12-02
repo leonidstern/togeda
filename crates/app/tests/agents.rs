@@ -34,12 +34,12 @@ fn agent_edit_comes_in_and_own_edit_survives() {
 }
 
 #[test]
-fn heartbeat_says_window_without_inbox() {
+fn heartbeat_says_window_with_inbox() {
     let tmp = tempfile::tempdir().unwrap();
     let f = fixture::make_project(tmp.path(), "Beat").unwrap();
     agents::heartbeat(&f.togeda, true);
     let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(f.togeda.parent().unwrap().join(".togeda-window")).unwrap()).unwrap();
-    assert_eq!(v["inbox"], false);
+    assert_eq!(v["inbox"], true);
     assert_eq!(v["dirty"], true);
     assert_eq!(v["pid"].as_u64().unwrap() as u32, std::process::id());
     agents::heartbeat_end(&f.togeda);

@@ -31,6 +31,8 @@ pub struct AgentState {
     pub steps_open: BTreeSet<String>,
     /// The edits already there when the project opened were read.
     primed: bool,
+    /// Where an agent's newest run changed things (its cursor): who, the tick, the track, when it came in (ms).
+    cursor: Option<(String, f64, String, f64)>,
 }
 
 pub fn now_ms() -> f64 { super::now_ms() }
@@ -172,10 +174,25 @@ impl Doc {
                 let places = self.edit_places(n);
                 let bar = places.iter().find(|p| !p.whole).or(places.first()).map(|p| bar_of(&self.song, p.s));
                 self.last_step = Some(format!("{}: {}{}", n.by, if said.say.is_empty() { n.what.clone() } else { said.say }, bar.map(|b| format!(", from bar {b}")).unwrap_or_default()));
+                // The agent's cursor: where its newest run that touched the music changed things (main.tsx placeAgent).
+                let mut newest = new.clone();
+                newest.sort_by_key(|e| std::cmp::Reverse(e.order));
+                for e in &newest {
+                    if let Some((tick, track)) = editor_core::window_inbox::cursor_of(&self.edit_places(e)) {
+                        self.agent.cursor = Some((e.by.clone(), tick, track, now));
+                        break;
+                    }
+                }
             }
         }
         for e in all { self.agent.seen.insert(e.id); }
         self.held_refresh(cx);
+    }
+
+    /// The agent's cursor while it is at work (two minutes after its last run came in): its name, tick and track.
+    pub fn agent_cursor(&self, now_ms: f64) -> Option<(&str, f64, &str)> {
+        let (by, tick, track, at) = self.agent.cursor.as_ref()?;
+        (now_ms - at <= editor_core::window_inbox::CURSOR_MS).then_some((by.as_str(), *tick, track.as_str()))
     }
 
     // ---------- Muted while Claude works ----------
