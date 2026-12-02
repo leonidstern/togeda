@@ -3471,8 +3471,9 @@ bool Bridge::handleExport(const SessionPtr& sp, const std::string& t, const json
             const auto it = s.tracks.find(track);
             if (index < -1 || index >= daw::kMaxTracks || track.rfind("render:", 0) != 0 || it == s.tracks.end() || !it->second.chain)
                 return fail("bad-request", "A plug-in chain to print isn't loaded.");
-            if (!it->second.creating.empty() || !it->second.errors.empty())
-                return fail("plugins", "The plug-ins to print aren't all loaded.");
+            if (!it->second.creating.empty()) return fail("plugins", "The plug-ins to print aren't all loaded yet. Try again in a moment.");
+            if (!it->second.errors.empty())
+                return fail("plugins", "A plug-in to print didn't load (" + it->second.errors.begin()->second + "). Reload it or turn it off.");
             // The print plays the snapshot's frames: a copy loaded at another rate would sound at the wrong speed.
             if (int(std::lround(it->second.chain->rate())) != job->engineRate)
                 return fail("plugins", "The plug-ins to print were loaded at another Engine Rate. Export again.");
@@ -3617,6 +3618,12 @@ bool Bridge::handleExport(const SessionPtr& sp, const std::string& t, const json
             if (p.name.empty()) return fail("write", "Bounced Files has no free name for the export.");
             taken.insert(foldCase(p.name));
         }
+    }
+    // What would fail, said before it starts (recs 14): a plug-in, the folder, the room on the disk.
+    if (std::string why = exportPreflight(*job); !why.empty()) {
+        fs::remove_all(options_.dataDir / "export-tmp" / std::to_string(id), ec);
+        why[0] = char(std::toupper(static_cast<unsigned char>(why[0])));
+        return fail("preflight", why + ".");
     }
     auto cancel = std::make_shared<std::atomic<bool>>(false);
     exports_[id] = {s.conn->id, cancel, false, toAudio};
@@ -3791,6 +3798,11 @@ bool Bridge::processRun(const SessionPtr& sp, const json& msg, const json& req, 
     std::error_code ec;
     fs::remove_all(dir, ec);
     job->out = dir / fs::u8path(name);
+    if (std::string why = processPreflight(*job); !why.empty()) {  // recs 14
+        fs::remove_all(dir, ec);
+        why[0] = char(std::toupper(static_cast<unsigned char>(why[0])));
+        return fail("preflight", why + ".");
+    }
     auto cancel = std::make_shared<std::atomic<bool>>(false);
     exports_[id] = {s.conn->id, cancel};
     send(s, {{"t", "exportStarted"}, {"req", req}, {"job", id}, {"dir", u8(dir)}});

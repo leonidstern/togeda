@@ -1078,7 +1078,7 @@ impl Live {
             // Listen first: a short export can end before the answer to the request is read.
             let mut rx = me.client.events();
             let first = me.client.request(move |req| { let mut m = map; m.insert("req".into(), req.into()); make(m) }).await
-                .map_err(|e| format!("Togeda couldn't export: {e}."))?;
+                .map_err(|e| crate::export::refusal(&e))?;
             let raw = match first { ServerMsg::Unknown(v) => v, other => return Err(format!("Togeda sent something else: {other:?}")) };
             if raw.get("t").and_then(|t| t.as_str()) == Some("exportDone") { return crate::export::read_done(&raw); }
             let job = raw.get("job").and_then(|j| j.as_i64()).ok_or("Togeda didn't start the export.")?;

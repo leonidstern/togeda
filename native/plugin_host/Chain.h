@@ -195,6 +195,11 @@ public:
     // The slot that took longest over one block since the last call (its name and that time in ms), and lets
     // every slot's count start again: what Bridge names for a dropout (Leo 2026-12-02, recs 19). Empty: none ran.
     std::pair<std::string, double> slowest();
+    // The slot whose plug-in is inside its process call now ("" when none): who a stalled print waits on (recs 14).
+    // Any thread; never waits on the chain's thread.
+    std::string busyName();
+    // That slot marked stopped working with `why` (its card offers Reload), and its name; "" when none is busy.
+    std::string stopBusy(const char* why);
     // Main thread: true once after a slot stopped working (Slot::stopped).
     bool takeStops() { return stops_.exchange(0) > 0; }
     // Main thread: each metered slot's levels since the last call, oldest first.
@@ -319,6 +324,10 @@ private:
     std::atomic<int> resets_{0};
     std::atomic<int> late_{0};
     std::atomic<int> stops_{0};
+    std::atomic<const Slot*> busy_{nullptr};  // the slot in its process call (busyName); compared, never followed
+    std::shared_ptr<Slot> busySlot();
+    std::mutex namesMutex_;  // named_: the slots as setSlots and sweep left them, read without slotsMutex_
+    SlotList named_;
     std::atomic<double> lastBlock_{0};
     std::mutex liveMutex_;
     MidiEvent liveQ_[64] = {};

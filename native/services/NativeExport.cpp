@@ -2,7 +2,9 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cerrno>
 #include <condition_variable>
+#include <cstdlib>
 #include <cstring>
 #include <ctime>
 #include <deque>
@@ -46,6 +48,61 @@ constexpr int kPrintAtOnce = 4;    // chains of one level printing side by side 
 constexpr uint64_t kMaxPrintBytes = 4ull << 30;  // prints.ts MAX_PRINT_BYTES
 constexpr float kSilent = 1e-4f;   // ringout.ts SILENT
 
+// A print that gets nothing back for this long has a plug-in that stopped answering (recs 14);
+// DAW_EXPORT_STALL_MS sets it for tests.
+std::chrono::milliseconds stallLimit() {
+    const char* v = std::getenv("DAW_EXPORT_STALL_MS");
+    const long n = v ? std::strtol(v, nullptr, 10) : 0;
+    return std::chrono::milliseconds(n > 0 ? n : 30000L);
+}
+
+// A write that failed, in words: a full disk says so (recs 17).
+std::string writeError(const std::string& what, int err) {
+    if (err == ENOSPC || err == EDQUOT) return "the disk is full: " + what + " couldn't be written whole";
+    return "couldn't write " + what + (err ? std::string(" (") + std::strerror(err) + ")" : std::string());
+}
+
+// The plug-ins of the chains a job prints: the first stopped or not loaded, in words ("" when all play).
+std::string slotsProblem(const std::vector<std::shared_ptr<Chain>>& chains) {
+    for (const auto& c : chains) {
+        if (!c) return "a plug-in chain to print isn't loaded";
+        for (const auto& s : c->slots()) {
+            const std::string name = s->name.empty() ? s->pluginId : s->name;
+            if (s->stopped.load(std::memory_order_acquire))
+                return name + " stopped working" + (s->why[0] ? " (" + std::string(s->why) + ")" : std::string()) + ". Reload it or turn it off";
+            if (!s->plugin) return name + " isn't loaded";
+        }
+    }
+    return {};
+}
+
+// A folder that takes files (made if needed) and the room on its disk; "" when it does and there is.
+std::string roomProblem(const fs::path& dir, uint64_t need) {
+    if (dir.empty()) return {};
+    std::error_code ec;
+    fs::create_directories(dir, ec);
+    if (ec || !fs::is_directory(dir, ec)) return "can't make the folder " + dir.filename().string();
+    const fs::path probe = dir / ".togeda-write-check";
+    {
+        std::ofstream f(probe, std::ios::binary | std::ios::trunc);
+        if (!f || !(f << 'x') || !(f.flush())) {
+            const int err = errno;
+            fs::remove(probe, ec);
+            return "can't write in " + dir.filename().string() + (err ? std::string(" (") + std::strerror(err) + ")" : std::string());
+        }
+    }
+    fs::remove(probe, ec);
+    uint64_t free = 0;
+    if (const char* v = std::getenv("DAW_EXPORT_TEST_FREE")) free = std::strtoull(v, nullptr, 10);
+    else {
+        const fs::space_info sp = fs::space(dir, ec);
+        if (ec) return {};  // unknown: the writes will say
+        free = sp.available;
+    }
+    if (need > free) return "not enough room on the disk: it needs about " + sizeWords(need) + ", " + sizeWords(free) + " is free";
+    return {};
+}
+
 // What goes into a chain: `k` frames of input from frame `pos` (counted from the print's start) into l and r,
 // and the notes for them (returns how many; 0 without).
 using ChainInput = std::function<int(int64_t pos, float* l, float* r, int k, daw::NoteEvent* ev, int maxEv)>;
@@ -71,9 +128,14 @@ std::vector<float> printWith(Chain& chain, const ChainInput& input, int64_t at, 
         inbox->cv.notify_one();
     }));
     // Blocks still in the chain when the print is whole (the silence fed past its end) go nowhere, not to the page.
+    // Not after a stall: setTap would wait for the plug-in that stopped answering (the chain holds its slots through
+    // a block); the inbox stays alive with the tap.
     struct Untap {
         Chain& c;
-        ~Untap() { c.setTap(std::make_shared<const Chain::Tap>([](std::vector<uint8_t>&) {})); }
+        bool stalled = false;
+        ~Untap() {
+            if (!stalled) c.setTap(std::make_shared<const Chain::Tap>([](std::vector<uint8_t>&) {}));
+        }
     } untap{chain};
 
     std::vector<float> l(kBlock), r(kBlock);
@@ -122,8 +184,16 @@ std::vector<float> printWith(Chain& chain, const ChainInput& input, int64_t at, 
         std::vector<uint8_t> b;
         {
             std::unique_lock<std::mutex> lock(inbox->m);
-            if (!inbox->cv.wait_for(lock, std::chrono::seconds(30), [&] { return !inbox->q.empty() || cancel.load(); }))
-                throw std::runtime_error("the plug-ins stopped sending audio back");
+            if (!inbox->cv.wait_for(lock, stallLimit(), [&] { return !inbox->q.empty() || cancel.load(); })) {
+                // Nothing back for that long (recs 14): the plug-in still inside its process call, if one is, is named
+                // and stops working (its card offers Reload).
+                const long ms = long(stallLimit().count());
+                const std::string secs = ms < 1000 ? std::to_string(ms) + " ms" : std::to_string((ms + 500) / 1000) + " s";
+                const std::string who = chain.stopBusy(("it stopped answering while it printed (nothing for " + secs + ")").c_str());
+                untap.stalled = !who.empty();
+                throw std::runtime_error(who.empty() ? "the plug-ins stopped sending audio back (nothing for " + secs + ")"
+                                                     : who + " stopped answering while it printed (nothing for " + secs + ")");
+            }
             if (cancel.load()) throw std::runtime_error("cancelled");
             b = std::move(inbox->q.front());
             inbox->q.pop_front();
@@ -133,7 +203,7 @@ std::vector<float> printWith(Chain& chain, const ChainInput& input, int64_t at, 
         std::memcpy(&h, b.data(), sizeof h);
         if (h.type != kAudioOut || h.frames < 0 || b.size() < sizeof h + size_t(h.frames) * 2 * sizeof(float)) continue;
         if (h.epoch != epoch) continue;  // an earlier print's
-        // A plug-in that stopped working sends nothing more: the 30 s wait above ends it. One that skipped:
+        // A plug-in that stopped working sends nothing more: the wait above ends it. One that skipped:
         if (h.pos > got) throw std::runtime_error("a plug-in skipped some audio");
         const float* left = reinterpret_cast<const float*>(b.data() + sizeof h);
         const float* right = left + h.frames;
@@ -347,10 +417,43 @@ std::vector<uint8_t> bextChunk(const std::string& description, double at, int ra
     return out;
 }
 
+std::string sizeWords(uint64_t bytes) {
+    const double mb = double(bytes) / double(1 << 20);
+    if (mb < 1000) return std::to_string(std::max<long long>(1, std::llround(mb))) + " MB";
+    const long long tenths = std::llround(mb / 1024 * 10);
+    return std::to_string(tenths / 10) + "." + std::to_string(tenths % 10) + " GB";
+}
+
+uint64_t exportBytes(const ExportJob& job) {
+    if (job.dir.empty() || job.end <= job.start) return 0;
+    const int er = job.engineRate > 0 ? job.engineRate : 48000;
+    const int rate = job.rate > 0 ? job.rate : er;
+    const double frames = double(job.end - job.start + std::max<int64_t>(0, job.tail)) * rate / er;
+    const int bytesPer = job.format == 1 ? 4 : job.format == 2 ? 2 : 3;
+    double bytes = 0;
+    for (const auto& p : job.passes) bytes += frames * double(p.channels > 0 ? std::min(p.channels, 2) : 2) * bytesPer + 4096;
+    return uint64_t(bytes * 1.05) + (16u << 20);  // a margin: the disk shouldn't end up full to the byte
+}
+
+std::string exportPreflight(const ExportJob& job) {
+    std::vector<std::shared_ptr<Chain>> chains;
+    for (const auto& p : job.prints) chains.push_back(p.chain);
+    if (std::string s = slotsProblem(chains); !s.empty()) return s;
+    return roomProblem(job.dir, exportBytes(job));
+}
+
+std::string processPreflight(const ProcessJob& job) {
+    if (std::string s = slotsProblem({job.chain}); !s.empty()) return s;
+    const int er = job.engineRate > 0 ? job.engineRate : 48000;
+    const double frames = double(std::max<int64_t>(0, job.to - job.from)) * er / 48000.0 + (job.tail ? double(kTailSeconds) * er : 0);
+    return roomProblem(job.out.parent_path(), uint64_t(frames * 2 * 4 * 1.05) + (16u << 20));
+}
+
 ExportOut runExport(const ExportJob& job, const std::function<void(double)>& progress, const std::atomic<bool>& cancel) {
     ExportOut res;
     try {
         if (job.end <= job.start) throw std::runtime_error("there is no audio to export");
+        if (std::string why = exportPreflight(job); !why.empty()) throw std::runtime_error(why);
         daw::Snapshot snap;
         if (!daw::readSnapshot(job.snapshot.data(), job.snapshot.size(), snap)) throw std::runtime_error("the project didn't arrive whole");
 
@@ -589,14 +692,15 @@ ExportOut runExport(const ExportJob& job, const std::function<void(double)>& pro
                     for (int i = 0; i < n; ++i) (*lp)[size_t(i)] *= p.gain, (*rp)[size_t(i)] *= p.gain;
                 if (meter) meter->add(ol, orr, n);
                 const size_t nb = daw::encode(ol, orr, ch, n, fmt, 1.0f, bytes.data(), stats);
-                if (files) file.write(reinterpret_cast<const char*>(bytes.data()), std::streamsize(nb));
+                if (files && !file.write(reinterpret_cast<const char*>(bytes.data()), std::streamsize(nb)))
+                    throw std::runtime_error(writeError(f.name, errno));  // a full disk stops it at once (recs 17)
                 written += n;
                 pdone[pi].store(std::min(ex.position() - job.start, length), std::memory_order_relaxed);
             }
             if (files) {
                 if ((uint64_t(res.frames) * uint64_t(ch) * uint64_t(bytesPer)) % 2) file.put('\0');
                 file.close();  // a full disk shows here
-                if (!file) throw std::runtime_error("couldn't write " + f.name + ": is the disk full?");
+                if (!file) throw std::runtime_error(writeError(f.name, errno));
             }
             f.peakDb = stats.peak > 0 ? 20 * std::log10(double(stats.peak)) : -INFINITY;
             f.overs = stats.overs;
@@ -656,6 +760,7 @@ ProcessOut runProcess(const ProcessJob& job, const std::function<void(double)>& 
     ProcessOut res;
     try {
         if (!job.chain) throw std::runtime_error("the plug-in isn't loaded");
+        if (std::string why = processPreflight(job); !why.empty()) throw std::runtime_error(why);
         // The chain runs at the engine's rate: the file is decoded at it, and the 48 kHz stretch scaled to it.
         const int er = job.engineRate > 0 ? job.engineRate : 48000;
         const auto atRate = [&](int64_t f) { return er == 48000 ? f : int64_t(std::llround(double(f) * er / 48000.0)); };
@@ -732,10 +837,11 @@ ProcessOut runProcess(const ProcessJob& job, const std::function<void(double)>& 
             if (cancel.load()) throw std::runtime_error("cancelled");  // the catch removes what was written
             const int k = int(std::min<int64_t>(8192, n - pos));
             const size_t nb = daw::encode(l + pos, r + pos, ch, k, daw::SampleFormat::Float32, 1.0f, bytes.data(), stats);
-            file.write(reinterpret_cast<const char*>(bytes.data()), std::streamsize(nb));
+            if (!file.write(reinterpret_cast<const char*>(bytes.data()), std::streamsize(nb)))
+                throw std::runtime_error(writeError(job.out.filename().string(), errno));  // the catch removes it (recs 17)
         }
         file.close();
-        if (!file) throw std::runtime_error("couldn't write the file: is the disk full?");
+        if (!file) throw std::runtime_error(writeError(job.out.filename().string(), errno));
         res.channels = ch;
         res.frames = er == 48000 ? n : int64_t(std::llround(double(n) * 48000.0 / er));
         res.size = uint64_t(fs::file_size(job.out, ec));
