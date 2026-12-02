@@ -1192,7 +1192,12 @@ impl Render for Shell {
                     .child(self.preview_guard(div().flex_1().min_h_0().relative()
                         // At least the ruler and one track, and room for a clip beside the headers.
                         .child(super::trace_hooks::region(if self.in_session { "#session" } else { "#timeline" }, theme::W_HEADER + 120.0, theme::H_RULER + 40.0))
-                        .child(main), cx))
+                        .child(main)
+                        // The Chat and History float over the timeline's right edge (Leo 2026-12-02, "Float over the
+                        // timeline"): the tracks keep their width, so opening the Chat never looks like a zoom.
+                        .when(self.side_open.is_some(), |d| d.child(div().absolute().top_0().right_0().bottom_0().w(px(theme::W_SIDE)).bg(theme::c(theme::PAGE))
+                            .border_l_1().border_color(theme::c(theme::EDGE)).shadow(theme::shadow_pop())
+                            .child(super::trace_hooks::region("#side", 0.0, 0.0)).child(side.clone().cached(kept())))), cx))
                     .when(!detail_hidden, |d| d.child(
                         div().flex_none().h(px(detail_h)).flex().flex_col()
                             .child(super::trace_hooks::region("#detail", 0.0, 0.0))
@@ -1210,8 +1215,7 @@ impl Render for Shell {
                                 .border_color(theme::c(theme::EDGE)).bg(theme::c(theme::EDGE)).child(pv)))),
                     )),
             )
-            .when(self.side_open.is_some(), |d| d.child(div().w(px(theme::W_SIDE)).flex_none().h_full().border_l_1().border_color(theme::c(theme::EDGE))
-                .child(super::trace_hooks::region("#side", 0.0, 0.0)).child(side.cached(kept())))))
+            )
             .child(self.info.clone())
             .children(floating)
             .children(self.plugin_pop.clone().filter(|_| self.sheet.is_none())) // a sheet (Project Settings…) sits over it
