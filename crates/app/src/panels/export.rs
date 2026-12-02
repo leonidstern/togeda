@@ -89,6 +89,57 @@ impl ExportOpts {
     }
 }
 
+impl ExportOpts {
+    /// What the sheet keeps per project between openings (Mac check 2026-12-02: it came back as Stems / Until Silent
+    /// every time): the kind, range (not typed bars), tail, stems' mode, prints, format, rate, M4A copy, the picture's
+    /// size and burn-in, and the tracks left out of the stems. The name, bars and Turn Down are this export's own.
+    pub fn remembered(&self, song: &Song) -> serde_json::Value {
+        let all = song.tracks.iter().chain(song.returns.iter()).map(|t| t.id.as_str());
+        let off: Vec<&str> = all.filter(|id| !self.tracks.iter().any(|t| t == id)).collect();
+        serde_json::json!({
+            "kind": match self.kind { Kind::Stems => "stems", Kind::Mix => "mix", Kind::Aaf => "aaf", Kind::Video => "video" },
+            "range": match self.range { Range::Loop => "loop", Range::Selection => "selection", Range::Song | Range::Bars => "song" },
+            "tail": match self.tail { Tail::None => "none", Tail::Two => "2s", Tail::Silent => "silent" },
+            "forMixing": self.for_mixing, "printed": self.printed,
+            "format": match self.format { Format::Int24 => "int24", Format::Int16 => "int16", Format::Float32 => "float32" },
+            "rate": self.rate, "m4a": self.m4a, "lines": self.lines, "burnIn": self.burn_in, "off": off,
+        })
+    }
+    /// Takes what `remembered` kept; anything missing or not offered now (a Loop with no loop, a Selection with none,
+    /// Video without a picture) keeps the sheet's own start.
+    pub fn recall(&mut self, v: &serde_json::Value, looped: bool, has_selection: bool, can_video: bool) {
+        let s = |k: &str| v.get(k).and_then(|x| x.as_str());
+        let b = |k: &str| v.get(k).and_then(|x| x.as_bool());
+        match s("kind") {
+            Some("mix") => self.kind = Kind::Mix,
+            Some("aaf") => self.kind = Kind::Aaf,
+            Some("video") if can_video => self.kind = Kind::Video,
+            Some("stems") => self.kind = Kind::Stems,
+            _ => {}
+        }
+        match s("range") {
+            Some("loop") if looped => self.range = Range::Loop,
+            Some("selection") if has_selection => self.range = Range::Selection,
+            _ => {}
+        }
+        match s("tail") { Some("none") => self.tail = Tail::None, Some("2s") => self.tail = Tail::Two, Some("silent") => self.tail = Tail::Silent, _ => {} }
+        if let Some(x) = b("forMixing") { self.for_mixing = x; }
+        if let Some(x) = b("printed") { self.printed = x; }
+        match s("format") { Some("int16") => self.format = Format::Int16, Some("float32") => self.format = Format::Float32, Some("int24") => self.format = Format::Int24, _ => {} }
+        if let Some(r) = v.get("rate").and_then(|x| x.as_u64()).filter(|r| [44100, 48000].contains(r)) { self.rate = r as u32; }
+        if let Some(x) = b("m4a") { self.m4a = x; }
+        if let Some(l) = v.get("lines").and_then(|x| x.as_u64()).filter(|l| [720, 1080].contains(l)) { self.lines = l as u32; }
+        if let Some(x) = b("burnIn") { self.burn_in = x; }
+        if let Some(off) = v.get("off").and_then(|x| x.as_array()) {
+            let off: Vec<&str> = off.iter().filter_map(|x| x.as_str()).collect();
+            let kept: Vec<String> = self.tracks.iter().filter(|t| !off.contains(&t.as_str())).cloned().collect();
+            if !kept.is_empty() { self.tracks = kept; }  // never none: a stems export needs one
+        }
+    }
+}
+/// The per-project key the sheet's choices are kept under (prefs::project_key).
+pub const LAST: &str = "export.last";
+
 /// The per-person setting behind Add the mix to Project Audio.
 pub const ADD_MIX: &str = "export.addMix";
 /// Video's For and Loudness, remembered per person as the web's saved options.
@@ -183,7 +234,11 @@ impl EventEmitter<ExportEvent> for ExportSheet {}
 
 impl ExportSheet {
     pub fn new(doc: Entity<Doc>, looped: Option<(f64, f64)>, has_selection: bool, can_video: bool, cx: &mut Context<Self>) -> Self {
-        let opts = ExportOpts::new(&doc.read(cx).song);
+        let mut opts = ExportOpts::new(&doc.read(cx).song);
+        {
+            let e = &doc.read(cx).edit;
+            if let Some(v) = editor_core::prefs::get_project(LAST, e.project_id(), &e.path) { opts.recall(&v, looped.is_some(), has_selection, can_video); }
+        }
         let auto = auto_name(doc.read(cx).name(), &doc.read(cx).song, &opts, None);
         let name = cx.new(|cx| TextField::new(auto, cx));
         // Bars starts as the whole project's bars.
@@ -231,6 +286,11 @@ impl ExportSheet {
         if self.opts.kind != Kind::Video { return None; }
         video_blocked(&self.doc.read(cx).song, &self.opts, self.video_range(cx), self.can_video)
     }
+    /// The choices kept for this project's next Export (each change, so closing the sheet keeps them too).
+    fn keep(&self, cx: &Context<Self>) {
+        let d = self.doc.read(cx);
+        editor_core::prefs::set(&editor_core::prefs::project_key(LAST, d.edit.project_id(), &d.edit.path), self.opts.remembered(&d.song));
+    }
     fn run(&mut self, cx: &mut Context<Self>) {
         if self.opts.kind == Kind::Stems && self.opts.tracks.is_empty() { return; }
         if self.video_blocked(cx).is_some() { return; }
@@ -238,6 +298,7 @@ impl ExportSheet {
     }
     fn set(&mut self, f: impl FnOnce(&mut ExportOpts), cx: &mut Context<Self>) {
         f(&mut self.opts);
+        self.keep(cx);
         let range = if self.opts.kind == Kind::Video { self.video_range(cx) } else { self.range_ticks(cx) };
         let auto = auto_name(self.doc.read(cx).name(), &self.doc.read(cx).song, &self.opts, range);
         self.name.update(cx, |n, cx| { n.placeholder = auto.into(); cx.notify(); });
@@ -716,5 +777,42 @@ mod tests {
     fn names_and_lines() {
         assert!(kind_line(Kind::Mix, Format::Int16).contains("dithered"));
         assert!(tail_line(Tail::Silent, false).contains("Left Out"));
+    }
+
+    #[test]
+    fn choices_come_back_next_time() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = editor_core::fixture::make_project(dir.path(), "Viewer: Demo").unwrap().togeda;
+        let song = editor_core::edit::EditDoc::open(&file, "t").unwrap().song();
+        let fresh = ExportOpts::new(&song);
+        assert!(fresh.tracks.len() >= 2, "the demo has tracks");
+        let mut o = fresh.clone();
+        o.kind = Kind::Mix;
+        o.tail = Tail::None;
+        o.range = Range::Loop;
+        o.format = Format::Int16;
+        o.rate = 44100;
+        o.m4a = true;
+        o.for_mixing = false;
+        let left_out = o.tracks.remove(0);
+        let kept = o.remembered(&song);
+        // Through the prefs file's JSON and back.
+        let kept: serde_json::Value = serde_json::from_str(&kept.to_string()).unwrap();
+        let mut back = ExportOpts::new(&song);
+        back.recall(&kept, true, false, false);
+        assert_eq!((back.kind, back.tail, back.range, back.format, back.rate, back.m4a, back.for_mixing), (Kind::Mix, Tail::None, Range::Loop, Format::Int16, 44100, true, false));
+        assert!(!back.tracks.contains(&left_out) && back.tracks.len() == fresh.tracks.len() - 1);
+        // A Loop with no loop now, Video with no picture: the sheet's own start.
+        let mut v = kept.clone();
+        v["kind"] = "video".into();
+        let mut none = ExportOpts::new(&song);
+        none.recall(&v, false, false, false);
+        assert_eq!((none.kind, none.range), (Kind::Stems, Range::Song));
+        // Every track left out: the stems keep them all (an export needs one).
+        let mut all_off = kept.clone();
+        all_off["off"] = serde_json::Value::Array(fresh.tracks.iter().map(|t| t.clone().into()).collect());
+        let mut a = ExportOpts::new(&song);
+        a.recall(&all_off, true, true, true);
+        assert_eq!(a.tracks, fresh.tracks);
     }
 }

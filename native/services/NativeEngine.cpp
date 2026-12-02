@@ -617,6 +617,10 @@ void NativeEngine::pager() {
     PlanKey lastKey;
     std::shared_ptr<const std::vector<Use>> lastUses;  // held so its address can't be reused by another list
     bool lastIdle = false;                             // the last full pass read nothing and didn't fail
+    // A Play while playing: where the old place was last seen, kept wanted until kOldMs after the audio thread left it
+    // (its fade-out reads on past it for Player::kDeclick frames once the new place plays).
+    int64_t oldPos = -1, oldUntil = 0;
+    constexpr int64_t kOldMs = 150;
     const auto restMs = [&](int playing) { return playingOrAsked() ? playing : 50; };
     while (!linkQuit_.load(std::memory_order_relaxed)) {
         const uint32_t bell = pagerBell_.load(std::memory_order_acquire);
@@ -677,9 +681,29 @@ void NativeEngine::pager() {
         // a clip's offset or a loop's start needn't sit on a page line, and the window's end crosses file pages
         // and the loop's end in the middle of a timeline page.
         const int64_t page0 = (from >> daw::kPageShift) << daw::kPageShift, page1 = page0 + daw::kPageFrames;
+        // Heard besides the window (Mac check 2026-12-02: 128 frames late at a jump, one fade's worth a track):
+        // - a Play while playing cues its new place with the old one playing on (up to kCueMs) and then fades the
+        //   old place out over Player::kDeclick frames, so the old place's next pages stay wanted, first, until a
+        //   little after the switch (the pass that lets the Play go would otherwise give their slots away);
+        // - at a loop's wrap the audio past its end fades out under its start (kDeclick frames from the end), and
+        //   the start plays at once: both stay wanted while the playhead is in the loop, however short the window
+        //   (many files shorten it to fit the pool).
+        if ((cmd == 1 || cmd == 3) && playing_.load(std::memory_order_relaxed) != 0 && (pos < from - daw::kPageFrames || pos > from + kAhead)) {
+            oldPos = pos;  // the old place still plays (cueing), or is about to fade out (the Play is let go)
+            oldUntil = steadyMs() + kOldMs;
+        }
+        const bool oldPlays = oldPos >= 0 && steadyMs() < oldUntil;
+        if (!oldPlays) oldPos = -1;
+        const bool inLoop = loop && le > ls && from < le && from + kAhead > ls;
         const auto plan = [&](int64_t ahead) {
-            std::vector<std::pair<int64_t, int64_t>> windows = {{std::max<int64_t>(0, page0 - daw::kPageFrames), page1 + ahead}};
-            if (loop && le > ls && page0 < le && page1 + ahead > le) windows.push_back({ls, ls + (page1 + ahead - le)});
+            std::vector<std::pair<int64_t, int64_t>> windows;
+            if (oldPlays) windows.push_back({oldPos, oldPos + kCueMs * rate_ / 1000 + daw::kPageFrames});
+            // In a loop nothing past its end (and its fade) is heard: the pool keeps those slots for the start.
+            windows.push_back({std::max<int64_t>(0, page0 - daw::kPageFrames), inLoop ? std::min(page1 + ahead, le + daw::Player::kDeclick) : page1 + ahead});
+            if (inLoop) {
+                windows.push_back({le, le + daw::Player::kDeclick});
+                windows.push_back({ls, ls + std::max<int64_t>(daw::kPageFrames, page1 + ahead - le)});
+            }
             order.clear();
             want.clear();
             for (const auto& [w0, w1] : windows) {

@@ -5,6 +5,7 @@
 //! foot drags its ends, moves it, or draws a new one; a click there plays from that place.
 use super::{Timeline, RULER_H};
 use crate::looping::{self, Grab, Loop};
+use crate::ranges::{Insert, TimeRange};
 use gpui::Context;
 use project::PPQ;
 use std::time::Instant;
@@ -47,14 +48,25 @@ impl Timeline {
         if !clips.is_empty() { self.sel.replace(clips); self.share_sel(cx); }
         if track.is_some() { doc.update(cx, |d, cx| d.select_track(track, cx)); }
         if armed.is_some() { self.mix.update(cx, |m, cx| m.set_armed(armed, cx)); }
+        // The selected time and the insert line, on tracks that are still there (a tab that slept comes back as it was).
+        let on_track = |id: &serde_json::Value| id.as_str().filter(|id| has_track(id)).map(str::to_string);
+        let range = v.get("range").and_then(|r| {
+            let (s, e) = (r.get("s")?.as_f64()?, r.get("e")?.as_f64()?);
+            let tracks: Vec<String> = r.get("tracks")?.as_array()?.iter().filter_map(on_track).collect();
+            (s.is_finite() && e > s && !tracks.is_empty()).then_some(TimeRange { s, e, tracks })
+        });
+        let insert = v.get("insert").and_then(|i| Some(Insert { tick: i.get("tick")?.as_f64().filter(|t| t.is_finite() && *t >= 0.0)?, track: on_track(i.get("track")?)? }));
+        if range.is_some() || insert.is_some() { self.set_marks(range, insert, cx); }
     }
     /// The view as it is kept (`load_view` reads it back).
     fn view_json(&self, cx: &gpui::App) -> serde_json::Value {
         let v = &self.view;
         let track = self.doc.as_ref().and_then(|d| d.read(cx).selected_track.clone());
         let armed = self.mix.read(cx).armed.clone();
+        let range = self.range(cx).map(|r| serde_json::json!({ "s": r.s, "e": r.e, "tracks": r.tracks }));
+        let insert = self.insert(cx).map(|i| serde_json::json!({ "tick": i.tick, "track": i.track }));
         serde_json::json!({ "x": v.x_beats, "y": v.y_px, "ppb": v.ppb, "playhead": v.playhead, "session": self.in_session,
-            "clips": self.sel.ids(), "track": track, "armed": armed })
+            "clips": self.sel.ids(), "track": track, "armed": armed, "range": range, "insert": insert })
     }
     /// Keeps the view now (the tab goes behind or closes, Togeda quits; the old page saved it on pagehide).
     pub(in crate::app) fn keep_view_now(&self, cx: &gpui::App) {
@@ -74,6 +86,9 @@ impl Timeline {
             use std::hash::{Hash, Hasher};
             let mut h = std::collections::hash_map::DefaultHasher::new();
             (self.in_session, self.sel.ids(), self.doc.as_ref().map(|d| d.read(cx).selected_track.clone()), self.mix.read(cx).armed.clone()).hash(&mut h);
+            // The selected time and the insert line are kept too.
+            let marks = (self.range(cx).map(|r| (r.s.to_bits(), r.e.to_bits(), r.tracks)), self.insert(cx).map(|i| (i.tick.to_bits(), i.track)));
+            marks.hash(&mut h);
             h.finish()
         };
         let now = [v.x_beats.to_bits(), (v.y_px as f64).to_bits(), v.ppb.to_bits(), at.to_bits(), picks];
