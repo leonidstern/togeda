@@ -56,7 +56,7 @@ pub use clips::{ClipFields, Move, NewClip, TakePass};
 pub use time::TempoPut;
 pub use tracks::TrackFields;
 pub use scene2::notes_in_range;
-pub use session::{launch_q_label, notes_in, NewSlotClip, SlotFields, LAUNCH_Q};
+pub use session::{launch_q_label, notes_in, notes_in_max, NewSlotClip, SlotFields, LAUNCH_Q};
 pub use undo::{Done, Step};
 pub use fx::{NewFx, RackFields};
 pub use offers::{OfferAudio, Was};
