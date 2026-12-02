@@ -894,7 +894,8 @@ public:
             clock = j.value("clock", true);
             // Frames at the rate it was saved at (older states: 48 kHz), so the same time at this rate.
             const double savedRate = std::clamp(j.value("delayRate", 48000.0), 8000.0, 384000.0);
-            delay = std::clamp(int(std::lround(j.value("delay", 0) * hub_->rate() / savedRate)), 0, kMaxDelay);
+            const int saved = std::max(0, j.value("delay", 0));  // 0 is "estimated", so a set delay stays at least 1
+            delay = saved ? std::clamp(int(std::lround(saved * hub_->rate() / savedRate)), 1, kMaxDelay) : 0;
             mac = j.value("mac", "");
             port = j.value("port", "");
             macName = mac.empty() ? std::string() : j.value("macName", "another computer");
