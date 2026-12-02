@@ -17,8 +17,7 @@ tracks share a line, so every track still shows.
 
 - The **blue box** is what you see below. Drag it to scroll; it keeps its
   size. Drag one of its ends to set the zoom.
-- **Click** anywhere outside it to go there. **Double-click** to fit the
-  whole project.
+- **Click** anywhere outside it to go there.
 - **Cmd+Option+O** (Windows: **Ctrl+Alt+O**) hides or shows it.
 
 ![The overview](images/overview.png)
