@@ -1107,6 +1107,10 @@ follow, add one line here in the same PR.
   into Omnisphere's saved state (`fx … patch|fxrack|effect`, filters from
   `library filters`), locally only, never uploaded or shared outside the
   project.
+  Omnisphere for agents (Leo 2026-12-02, "opens as au and read what we had mapped"): `fx add Omnisphere` is always
+  the AU (Spectrasonics ranks AU first whatever formats are hidden; `patch` refuses a VST3), agents pick patches from
+  the measured map (`library sounds`, `patch --map`/`--like`) without rendering candidates, and shape the sound with
+  Omnisphere's own controls (`omni`, `effect`, `omni link` + `auto`), not another plug-in (.claude/skills/togeda).
   The agent composes (Leo 2026-11-28, "yes", then "generators version suck probably lets deprecate
   them", "remove recs"): Togeda has no generators (its rules, rhythm algorithms, `arrange` and
   `arrange --like` were removed after generated takes lost to hand-written ones twice). An agent
