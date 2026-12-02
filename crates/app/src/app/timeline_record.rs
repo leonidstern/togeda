@@ -16,6 +16,8 @@ pub struct Rec {
     pub from: f64,
     /// The loop it goes round, in the engine's frames.
     pub lp: Option<(f64, f64)>,
+    /// Punch In/Out (recs 3): only this range (the engine's frames) of the take is kept.
+    pub punch: Option<(f64, f64)>,
 }
 
 impl Timeline {
@@ -56,10 +58,23 @@ impl Timeline {
                 match started {
                     Err(e) => t.say(format!("Can't record: {e}")),
                     Ok(()) => {
-                        if !t.want_playing { t.toggle_play(); }
+                        // Low Latency Monitoring (recs 4): the armed track's and Main's plug-ins with latency go off.
+                        if t.click.low_latency {
+                            let main = t.doc.as_ref().and_then(|d| d.read(cx).song.main.as_ref().map(|m| m.id.clone()));
+                            let _ = live.set_low_latency(&t.click, std::iter::once(track.clone()).chain(main).collect());
+                        }
+                        // Punch In/Out (recs 3): play from a bar before the punch-in; Countoff (recs 2) first.
+                        let punch = t.punch.filter(|_| t.punch_on);
+                        let from = match punch {
+                            Some((a, _)) => record::punch_preroll(a, super::BEATS_PER_BAR),
+                            None => t.play_from.unwrap_or(t.stopped_at),
+                        };
+                        if !t.want_playing { t.start_play(from, t.click.count()); }
                         // Over Loop Playback each time round is a pass (Live's and the web's loop recording).
                         let lp = t.looped.heard().then(|| (live.frame_of_beat(t.looped.s) as f64, live.frame_of_beat(t.looped.e) as f64));
-                        t.rec = Some(Rec { track, source, from: t.view.playhead, lp });
+                        let at = punch.map_or(if t.want_playing { t.view.playhead } else { from }, |(a, _)| a);
+                        let punch = punch.map(|(a, b)| (live.frame_of_beat(a) as f64, live.frame_of_beat(b) as f64));
+                        t.rec = Some(Rec { track, source, from: at, lp, punch });
                         t.say(low.map_or_else(|| "Recording".to_string(), |w| format!("Recording. {w}")));
                     }
                 }
@@ -74,6 +89,7 @@ impl Timeline {
         let Some(r) = self.rec.take() else { return };
         if self.want_playing { self.toggle_play(); }
         let (Some(doc), Some(live)) = (self.doc.clone(), self.live()) else { return };
+        if self.click.low_latency { let _ = live.set_low_latency(&self.click, vec![]); } // the plug-ins come back
         let (song, folder, user) = { let d = doc.read(cx); (d.song.clone(), d.folder(), d.user.clone()) };
         // Calibrate stays off until the take is saved (cleared when saving ends).
         // A track deleted while recording: the app still stops and keeps the take (in Audio Files).
@@ -93,6 +109,8 @@ impl Timeline {
                 if gone { tl.say(format!("The track was deleted while recording: “{name}” is kept in Audio Files")); return cx.notify(); }
                 if let Some(pk) = got.peaks.clone() { peaks.lock().unwrap().insert(got.hash.clone(), pk); }
                 let passes = record::passes(got.start, got.frames, r.lp, live.rate as f64);
+                let passes = match r.punch { Some((a, b)) => record::punch_passes(&passes, a, b), None => passes };
+                if passes.is_empty() { tl.say(format!("Nothing was recorded inside the punch range: “{name}” is kept in Audio Files")); return cx.notify(); }
                 let scale = if song.rate > 0.0 { song.rate / live.rate as f64 } else { 1.0 };
                 let tp = record::take_passes(&passes, scale, |f| live.beat_of_frame(f) * project::PPQ);
                 // The info bar shows the step's name once it's saved: a take the Mac lost audio from says so there.
@@ -126,4 +144,52 @@ impl Timeline {
         let from = if r.lp.is_some() && self.looped.heard() && self.view.playhead < r.from { self.looped.s } else { r.from };
         Some((self.data.project.tracks.iter().position(|t| t.id == r.track)?, from))
     }
+
+    // ---------- Click, Countoff, Punch In/Out and Low Latency Monitoring (Leo 2026-12-02, recs 1-4) ----------
+
+    /// The settings changed (a key, the menu bar, the Audio menu): kept for this Mac, and the click goes to the app now.
+    pub(in crate::app) fn click_changed(&mut self, cx: &mut Context<Self>) {
+        self.click = record::ClickPrefs::load();
+        if let Some(l) = self.live() { let _ = l.set_click(&self.click); }
+        self.sync_menus(cx);
+        cx.notify();
+    }
+    fn change_click(&mut self, cx: &mut Context<Self>, f: impl FnOnce(&mut record::ClickPrefs) -> String) {
+        let mut c = record::ClickPrefs::load();
+        let said = f(&mut c);
+        c.save();
+        self.click_changed(cx);
+        self.say(said);
+    }
+    /// Click (keypad 7, Logic's K): the metronome on or off.
+    pub(in crate::app) fn toggle_click(&mut self, cx: &mut Context<Self>) {
+        self.change_click(cx, |c| { c.on = !c.on; if c.on { "Click on".into() } else { "Click off".into() } });
+    }
+    /// Countoff (keypad 8, Logic's Shift+K): Record counts in first.
+    pub(in crate::app) fn toggle_countoff(&mut self, cx: &mut Context<Self>) {
+        self.change_click(cx, |c| {
+            c.count_in = !c.count_in;
+            if c.count_in { format!("Countoff on: {} before Record", bars(c.count_bars)) } else { "Countoff off".into() }
+        });
+    }
+    /// Low Latency Monitoring (Audio menu): plug-ins with latency go off while a take records.
+    pub(in crate::app) fn toggle_low_latency(&mut self, cx: &mut Context<Self>) {
+        self.change_click(cx, |c| { c.low_latency = !c.low_latency; format!("Low Latency Monitoring {}", if c.low_latency { "on" } else { "off" }) });
+    }
+    /// Punch In/Out (Cmd+Shift+P, Pro Tools' QuickPunch): the selected time becomes the punch range and it goes on;
+    /// with no time selected it goes on or off.
+    pub(super) fn punch_selection(&mut self, cx: &mut Context<Self>) {
+        match self.range(cx).filter(|r| r.e > r.s) {
+            Some(r) => { self.punch = Some((r.s / project::PPQ, r.e / project::PPQ)); self.punch_on = true; }
+            None if self.punch.is_some() => self.punch_on = !self.punch_on,
+            None => return self.say("Select the time to punch in and out, then Punch In/Out"),
+        }
+        self.say(if self.punch_on { "Punch In/Out on: Record keeps only the red range" } else { "Punch In/Out off" });
+        self.sync_menus(cx);
+        cx.notify();
+    }
+    /// The punch range to draw (beats), while it's on.
+    pub(super) fn punch_ov(&self) -> Option<(f64, f64)> { self.punch.filter(|_| self.punch_on) }
 }
+
+fn bars(n: u32) -> String { if n == 1 { "1 bar".into() } else { format!("{n} bars") } }

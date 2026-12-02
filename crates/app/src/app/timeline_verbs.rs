@@ -393,6 +393,10 @@ impl Timeline {
         let mut st = crate::commands::MenuState { undo: undos.last().map(|s| s.name.clone()), redo: redos.first().map(|s| s.name.clone()), ..Default::default() };
         if editor_core::follow::on() { st.checked.push("Automation Follows Edit"); }
         if self.tb.nav.stop_returns { st.checked.push("Stop Returns to Play Start"); }
+        if self.click.on { st.checked.push("Click"); }
+        if self.click.count_in { st.checked.push("Countoff"); }
+        if self.punch_on { st.checked.push("Punch In/Out"); }
+        if self.click.low_latency { st.checked.push("Low Latency Monitoring"); }
         if doc.read(cx).song.picture.locked { st.checked.push("Lock Picture"); }
         if self.picture.as_ref().map_or_else(|| editor_core::picture_edit::Person::load().overlay.on, |p| p.read(cx).person().overlay.on) { st.checked.push("Timecode Overlay"); }
         if self.picture_top.is_some() { st.checked.push("Keep Picture on Top"); }

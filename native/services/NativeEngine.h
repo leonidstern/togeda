@@ -21,6 +21,7 @@
 // in the browser path.
 #pragma once
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -38,6 +39,7 @@
 #include <utility>
 #include <vector>
 
+#include "daw/metronome.h"
 #include "daw/rt.h"
 #include "Chain.h"
 #include "Hardware.h"
@@ -78,8 +80,22 @@ public:
     // aren't a snapshot. Files and renders the song no longer uses are let go.
     bool setSong(const std::vector<uint8_t>& snapshot, const std::vector<std::pair<int, std::string>>& sources,
                  const std::map<std::string, Render>& renders = {});
-    void play(int64_t from);
+    // countBars > 0: Countoff (Leo 2026-12-02, rec 2): that many bars of clicks at the tempo and signature of
+    // `from` first, in silence, then the song plays from `from` on the block after the last count beat. While it
+    // counts the state says playing at `from` (heardAt says not yet), and a take starts with the song, not the count.
+    void play(int64_t from, int countBars = 0);
     void stop();
+    // Click (Leo 2026-12-02, rec 1): a synthesized tick on every beat of the tempo map, accented on each bar's
+    // start, added to the output only (never Main's meters, loudness, takes or exports). onlyRec: only while a
+    // take records. Countoff clicks whether or not it is on. Any thread.
+    void setClick(bool on, bool onlyRec, float gain, int sound) {
+        clickGain_.store(std::clamp(gain, 0.0f, 2.0f), std::memory_order_relaxed);
+        clickSound_.store(sound, std::memory_order_relaxed);
+        clickOnlyRec_.store(onlyRec ? 1 : 0, std::memory_order_relaxed);
+        clickOn_.store(on ? 1 : 0, std::memory_order_relaxed);
+    }
+    // Counting in now (a Play with Countoff that hasn't reached the song yet). Any thread.
+    bool counting() const { return countingNow_.load(std::memory_order_relaxed) != 0; }
     // Main thread: playing, or a Play asked and not started yet (waiting for its first pages); a Stop asked is
     // stopped. For Play and Stop from a key in the app (Bridge::keyPlay), which can't wait for a state.
     bool playingOrAsked() const;
@@ -445,6 +461,16 @@ private:
     std::atomic<int64_t> loopStart_{0}, loopEnd_{0};
     bool readLoop(bool& on, int64_t& start, int64_t& end) const;
     std::atomic<int> playing_{0};
+    // ---- Click and Countoff: settings any thread writes, the voice and the count the audio thread's own.
+    std::atomic<int> clickOn_{0}, clickOnlyRec_{0}, clickSound_{0};
+    std::atomic<float> clickGain_{0.5f};
+    std::atomic<int> countReq_{0};      // bars of Countoff the last Play asked (written before its command)
+    std::atomic<int> countingNow_{0};
+    daw::ClickVoice clickVoice_;
+    bool counting_ = false;
+    int64_t countFrom_ = 0, countDone_ = 0, countTotal_ = 0, countPad_ = 0;
+    double countBeat_ = 0;
+    int countBeats_ = 0, countPerBar_ = 4;
     std::atomic<int64_t> position_{0};
     std::atomic<float> peaks_[daw::kMaxTracks + 1] = {};
     std::atomic<int> tracks_{0};

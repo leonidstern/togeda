@@ -416,6 +416,12 @@ private:
     void focusNative();
     void latencyNative();
     void thruNative(const Session& s);
+    // Low Latency Monitoring (rec 4, `nativeLowLatency`): while on, the tracks named (the armed one and Main) play
+    // without plug-ins over `max` frames of latency. Kept so chains made later get it too (wireNative).
+    bool lowOn_ = false;
+    int lowMax_ = 240;
+    std::set<std::string> lowTracks_;
+    std::vector<std::string> lowLatencyNative(const Session& s);
     void nativeOff();
     nlohmann::json nativeOutJson() const;
     void flushNative();

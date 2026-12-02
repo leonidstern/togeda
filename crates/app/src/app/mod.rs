@@ -124,6 +124,8 @@ pub struct Overlay {
     pub sel: Arc<HashSet<String>>,
     /// This person's loop (beats): the brace, and lines down the tracks while it plays.
     pub looped: crate::looping::Loop,
+    /// Punch In/Out's range while it's on (beats): a red bar under the loop's place in the ruler and lines down the tracks.
+    pub punch: Option<(f64, f64)>,
     /// The sections' pills in the ruler's top strip, and where the painter leaves them for the pointer.
     pub sections: Vec<SectionOv>,
     pub pills: Rc<RefCell<Vec<(String, crate::sections::Pill)>>>,

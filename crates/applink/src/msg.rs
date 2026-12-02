@@ -330,6 +330,11 @@ pub enum ServerMsg {
         out: Option<NativeOutInfo>,
     },
     NativeOut { out: NativeOutInfo },
+    /// The plug-ins Low Latency Monitoring switched off (`nativeLowLatency`'s answer).
+    NativeLowLatency {
+        #[serde(default)]
+        off: Vec<String>,
+    },
     NativeRec {
         on: bool,
         #[serde(default)]
@@ -735,7 +740,15 @@ pub enum ClientMsg {
         links: BTreeMap<String, u32>,
         renders: Vec<RenderSpec>,
     },
-    NativePlay { from: i64, bpm: f64, num: u32, den: u32 },
+    /// `count`: Countoff bars before the song plays (recs 2; the engine counts in silence, then plays from `from`).
+    NativePlay {
+        from: i64,
+        bpm: f64,
+        num: u32,
+        den: u32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        count: Option<u32>,
+    },
     NativeStop,
     NativeLoop { on: bool, start: i64, end: i64 },
     /// A fader (0), pan (1) or send (2 + r) dragged; `i` -1 is Main.
@@ -854,6 +867,18 @@ pub enum ClientMsg {
     /// end quarter (null: none), bpm there, bpm at the end] (a ramp when they differ), `sigs` [quarter, num, den].
     NativeTempo { segs: Vec<(f64, f64, Option<f64>, f64, f64)>, sigs: Vec<(f64, u32, u32)> },
     NativeMono { on: bool },
+    /// Click (recs 1): the metronome on the output only; `gain` linear, `sound` 0 Beep, 1 Wood; `onlyRec` only while a
+    /// take records.
+    NativeClick {
+        on: bool,
+        #[serde(rename = "onlyRec")]
+        only_rec: bool,
+        gain: f32,
+        sound: u32,
+    },
+    /// Low Latency Monitoring (recs 4): on `tracks` (the armed one and "master") plug-ins over `max` frames of
+    /// latency go off; answered by [`ServerMsg::NativeLowLatency`] with their names.
+    NativeLowLatency { on: bool, max: i64, tracks: Vec<String> },
     /// Input monitoring: interface input pair `pair` plays into Main at track `track`'s fader; track -1 is off.
     NativeMonitor { track: i64, pair: i64 },
     NativeLoudReset,
@@ -935,6 +960,15 @@ mod hw_tests {
         assert_eq!(ClientMsg::SongPicture { req: 5, project: "p".into(), name: "Ep3.mov".into() }.to_text(), r#"{"t":"songPicture","req":5,"project":"p","name":"Ep3.mov"}"#);
         assert_eq!(ClientMsg::SongDownload { req: 6, project: "p".into(), url: "https://x/a.mov".into(), name: "a.mov".into() }.to_text(),
             r#"{"t":"songDownload","req":6,"project":"p","url":"https://x/a.mov","name":"a.mov"}"#);
+    }
+    #[test]
+    fn click_and_low_latency_messages() {
+        assert_eq!(ClientMsg::NativePlay { from: 0, bpm: 120.0, num: 4, den: 4, count: None }.to_text(), r#"{"t":"nativePlay","from":0,"bpm":120.0,"num":4,"den":4}"#);
+        assert_eq!(ClientMsg::NativePlay { from: 0, bpm: 120.0, num: 4, den: 4, count: Some(2) }.to_text(), r#"{"t":"nativePlay","from":0,"bpm":120.0,"num":4,"den":4,"count":2}"#);
+        assert_eq!(ClientMsg::NativeClick { on: true, only_rec: false, gain: 0.5, sound: 1 }.to_text(), r#"{"t":"nativeClick","on":true,"onlyRec":false,"gain":0.5,"sound":1}"#);
+        assert_eq!(ClientMsg::NativeLowLatency { on: true, max: 240, tracks: vec!["t1".into(), "master".into()] }.to_text(),
+                   r#"{"t":"nativeLowLatency","on":true,"max":240,"tracks":["t1","master"]}"#);
+        assert_eq!(ServerMsg::parse(r#"{"t":"nativeLowLatency","off":["Delay"]}"#).unwrap(), ServerMsg::NativeLowLatency { off: vec!["Delay".into()] });
     }
     #[test]
     fn recording_messages() {

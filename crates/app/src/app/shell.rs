@@ -314,6 +314,7 @@ impl Shell {
                 if let Some(d) = &this.doc { let id = id.clone(); d.update(cx, |d, cx| { d.select_track(Some(id), cx); cx.emit(crate::panels::DocEvent::TrackView); }); }
             }
             crate::panels::audio::AudioEvent::Monitor => this.timeline.update(cx, |t, cx| t.sync_monitor(cx)),
+            crate::panels::audio::AudioEvent::Click => this.timeline.update(cx, |t, cx| t.click_changed(cx)),
             crate::panels::audio::AudioEvent::Jump(frame) => this.timeline.update(cx, |t, cx| t.jump_to_frame(*frame, cx)),
             crate::panels::audio::AudioEvent::Safe(on) => { this.timeline.update(cx, |t, cx| t.set_safe(*on, cx)); cx.notify(); }
             crate::panels::audio::AudioEvent::Rate(r) => { this.timeline.update(cx, |t, cx| t.set_engine_rate(*r, cx)); cx.notify(); }
@@ -1013,6 +1014,9 @@ impl Render for Shell {
             .on_action(cx.listener(|this, _: &commands::PlayStop, _, cx| this.timeline.update(cx, |t, cx| { t.play_stop(cx); cx.notify() })))
             .on_action(cx.listener(|this, _: &commands::NewReturnTrack, _, cx| this.timeline.update(cx, |t, cx| { t.new_return(cx); cx.notify() })))
             .on_action(cx.listener(|this, _: &commands::Panic, _, cx| this.timeline.update(cx, |t, cx| { t.panic(cx); cx.notify() })))
+            .on_action(cx.listener(|this, _: &commands::ClickToggle, _, cx| this.timeline.update(cx, |t, cx| t.toggle_click(cx))))
+            .on_action(cx.listener(|this, _: &commands::CountoffToggle, _, cx| this.timeline.update(cx, |t, cx| t.toggle_countoff(cx))))
+            .on_action(cx.listener(|this, _: &commands::LowLatencyMonitoring, _, cx| this.timeline.update(cx, |t, cx| t.toggle_low_latency(cx))))
             .on_action(cx.listener(|this, _: &commands::MonoCheck, _, cx| this.mix.update(cx, |m, cx| m.toggle_mono(cx))))
             .on_action(cx.listener(|this, _: &commands::BypassAll, _, cx| this.mix.update(cx, |m, cx| m.toggle_bypass(cx))))
             .on_action(cx.listener(|this, _: &commands::ReopenPluginsOff, _, cx| {

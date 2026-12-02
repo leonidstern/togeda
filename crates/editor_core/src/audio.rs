@@ -100,6 +100,8 @@ pub struct AudioStatus {
     pub notes: Vec<String>,
     /// Files the app said it doesn't have, so each is said once.
     pub said_missing: Vec<String>,
+    /// The plug-ins Low Latency Monitoring has switched off now (recs 4; the app's `nativeLowLatency` answer).
+    pub low_off: Vec<String>,
     /// Counts every change, so a view redraws only when something it shows moved.
     pub stamp: u64,
 }
@@ -147,6 +149,12 @@ impl AudioStatus {
             if *rec_full { self.rec_full = true; self.stamp += 1; }
         }
         let changed = match msg {
+            ServerMsg::NativeLowLatency { off } => {
+                if *off == self.low_off { return false; }
+                if !off.is_empty() { self.notes.push(format!("Low Latency Monitoring: {} off while recording", off.join(", "))); }
+                self.low_off = off.clone();
+                true
+            }
             ServerMsg::Native { out: Some(out), .. } | ServerMsg::NativeOut { out } => {
                 let c = self.out.as_ref() != Some(out) || self.why.is_some();
                 // Back after the output went away (recs 24): where it plays now, once.

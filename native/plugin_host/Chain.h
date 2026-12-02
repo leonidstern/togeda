@@ -37,6 +37,9 @@ struct Slot {
     // the main thread (an AskQueue).
     std::shared_ptr<void> asks;
     std::atomic<bool> bypass{false};
+    // Low Latency Monitoring (Leo 2026-12-02, rec 4): off while a take records on its track, with no delay of its
+    // own (unlike bypass), so what you play comes back at once. Chain::setLowLatency sets it.
+    std::atomic<bool> lowLatency{false};
     // Chain thread state. A bypassed slot still delays by its latency, so
     // the chain's latency (and the alignment) doesn't change on bypass.
     int latency = 0;
@@ -142,6 +145,10 @@ public:
     // fade in. The browser doesn't restart the stream for it (Ardour
     // comparison 2026-10-29, pick 15: a restart played every track dry).
     int refreshLatency();
+    // Low Latency Monitoring (rec 4): on, every slot whose latency is over maxFrames (instruments excepted) is
+    // switched off with no delay of its own and the chain's latency drops by it; off, they all come back. Returns
+    // the names of the slots it switched off. Main thread.
+    std::vector<std::string> setLowLatency(bool on, int maxFrames);
     int latency() const { return latency_.load(); }
     // Frames past the play position the engine waits for before playing:
     // the most any slot that's on asks (Plugin::lead, outboard gear), 0

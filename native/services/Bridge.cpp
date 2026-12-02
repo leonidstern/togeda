@@ -1706,7 +1706,7 @@ bool Bridge::handleNative(const SessionPtr& sp, const std::string& t, const json
     }
     if (t == "nativePlay") {
         native_->setTempo(num(msg, "bpm", 120), int(whole(msg, "num", 4, 1, 64)), int(whole(msg, "den", 4, 1, 64)));
-        return native_->play(whole(msg, "from", 0, 0, kMaxFrames53)), true;
+        return native_->play(whole(msg, "from", 0, 0, kMaxFrames53), int(whole(msg, "count", 0, 0, 8))), true;
     }
     if (t == "nativeStop") return native_->stop(), true;
     if (t == "nativeLoop") {
@@ -1752,6 +1752,22 @@ bool Bridge::handleNative(const SessionPtr& sp, const std::string& t, const json
         return true;
     }
     if (t == "nativeMono") return native_->setMono(flag(msg, "on")), true;
+    // Click and Countoff (recs 1, 2): the click's settings; `nativePlay` takes `count` (bars).
+    if (t == "nativeClick") {
+        native_->setClick(flag(msg, "on"), flag(msg, "onlyRec"), float(std::clamp(num(msg, "gain", 0.5), 0.0, 2.0)),
+                          int(whole(msg, "sound", 0, 0, 1)));
+        return true;
+    }
+    // Low Latency Monitoring (rec 4): {on, max (frames), tracks: [ids]} -> {off: [plug-in names switched off]}.
+    if (t == "nativeLowLatency") {
+        lowOn_ = flag(msg, "on");
+        lowMax_ = int(whole(msg, "max", 240, 0, 1 << 20));
+        lowTracks_.clear();
+        if (msg.contains("tracks") && msg["tracks"].is_array())
+            for (const auto& id : msg["tracks"])
+                if (id.is_string() && lowTracks_.size() < 64) lowTracks_.insert(id.get<std::string>().substr(0, 100));
+        return send(s, {{"t", "nativeLowLatency"}, {"off", lowLatencyNative(s)}}), true;
+    }
     // Recording (recs 1 and 2): from a track's output (its engine index) or an interface input pair.
     const json req = msg.contains("req") && msg["req"].is_number_integer() ? msg["req"] : json(0);
     if (t == "nativeRec") {
@@ -1914,6 +1930,15 @@ void Bridge::wireNative(const Session& s) {
     native_->setLinks(links);
     focusNative();
     thruNative(s);
+    lowLatencyNative(s);
+}
+
+std::vector<std::string> Bridge::lowLatencyNative(const Session& s) {
+    std::vector<std::string> off;
+    for (const auto& [track, ts] : s.tracks)
+        if (ts.chain)
+            for (auto& name : ts.chain->setLowLatency(lowOn_ && lowTracks_.count(track) > 0, lowMax_)) off.push_back(std::move(name));
+    return off;
 }
 
 // The track the controllers play, for Native's live instrument while stopped (live edits 5).
