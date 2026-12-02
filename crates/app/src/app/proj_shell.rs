@@ -112,6 +112,7 @@ pub(super) fn make_project(p: ProjectIn, window: &mut Window, cx: &mut App) -> E
             lane_drag: None,
             curve_click: None,
             reorder: None,
+            track_anchor: None,
             ins_drag: None,
             ins_over: None,
             take_edit: None,
