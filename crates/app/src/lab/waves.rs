@@ -555,14 +555,14 @@ pub(super) fn clip_names(lab: &mut Lab) -> AnyElement {
 // today's: a dark shade of the track color, the notes in the color as strong as their velocity.
 
 #[derive(Clone, Copy)]
-enum MidiLook { Now, Light, Outline, Thin, Solid, Lines }
+enum MidiLook { Now, Light, Outline, Thin, Solid, Lines, Pill, Tall, Strength, White }
 
 fn paint_midi_try(color: u32, look: MidiLook, b: gpui::Bounds<gpui::Pixels>, window: &mut Window, cx: &mut gpui::App) {
     use gpui::{Corners, Edges, BorderStyle, fill, quad, transparent_black, point, size};
     let (x0, y0, w, h) = (f32::from(b.origin.x) + 1.0, f32::from(b.origin.y), f32::from(b.size.width) - 1.0, f32::from(b.size.height));
     let r = |x: f32, y: f32, w: f32, h: f32| gpui::Bounds::new(point(px(x), px(y)), size(px(w), px(h)));
     let head = editor_core::edit::NAME_H;
-    let body = match look { MidiLook::Light | MidiLook::Solid => theme::c(color), _ => mix_col(color, theme::PAGE.rgb, 0.7) };
+    let body = match look { MidiLook::Light | MidiLook::Solid | MidiLook::Pill | MidiLook::Tall | MidiLook::Strength | MidiLook::White => theme::c(color), _ => mix_col(color, theme::PAGE.rgb, 0.7) };
     window.paint_quad(quad(r(x0, y0, w, h), Corners::all(px(theme::R2)), body, Edges::default(), transparent_black(), BorderStyle::default()));
     window.paint_quad(fill(r(x0, y0, w, head), theme::c(color)));
     crate::app::lab_text(window, cx, "Bass line", x0 + 4.0, y0 + 1.0, theme::T_XS, theme::c(theme::PAGE));
@@ -572,12 +572,14 @@ fn paint_midi_try(color: u32, look: MidiLook, b: gpui::Bounds<gpui::Pixels>, win
         (12.0, 6, 1.4, 1.0), (13.5, 6, 0.4, 0.6), (14.0, 4, 0.9, 0.8), (15.0, 1, 0.9, 0.9)];
     let (top, bot) = (y0 + head + 3.0, y0 + h - 3.0);
     let rows = 8.0;
-    let rh = ((bot - top) / rows).min(8.0);
+    let rh = ((bot - top) / rows).min(if matches!(look, MidiLook::Tall | MidiLook::Pill) { 12.0 } else { 8.0 });
     let first = top + (bot - top - rows * rh) / 2.0;
     let bw = w / 16.0;
     let note_ink = |v: f32| match look {
         MidiLook::Now => gpui::Hsla { a: 0.2 + 0.8 * v * v, ..mix_col(color, theme::WHITE.rgb, 0.15) },
-        MidiLook::Light | MidiLook::Solid => gpui::Hsla { a: 0.35 + 0.65 * v, ..mix_col(color, theme::EDGE.rgb, 0.6) },
+        MidiLook::Light | MidiLook::Solid | MidiLook::Pill | MidiLook::Tall => mix_col(color, theme::EDGE.rgb, 0.6),
+        MidiLook::Strength => gpui::Hsla { a: 0.25 + 0.75 * v * v, ..mix_col(color, theme::EDGE.rgb, 0.65) },
+        MidiLook::White => gpui::Hsla { a: 0.85, ..theme::c(theme::WHITE) },
         _ => mix_col(color, theme::WHITE.rgb, 0.15),
     };
     if matches!(look, MidiLook::Lines) {
@@ -587,6 +589,7 @@ fn paint_midi_try(color: u32, look: MidiLook, b: gpui::Bounds<gpui::Pixels>, win
         let (nx, ny, nw) = (x0 + beat as f32 * bw, first + row as f32 * rh, len as f32 * bw - 1.0);
         match look {
             MidiLook::Outline => window.paint_quad(quad(r(nx, ny, nw, rh - 1.0), Corners::all(px(theme::R1)), transparent_black(), Edges::all(px(theme::LINE_W)), note_ink(v), BorderStyle::default())),
+            MidiLook::Pill => window.paint_quad(quad(r(nx, ny, nw, rh - 2.0), Corners::all(theme::round(rh - 2.0)), note_ink(v), Edges::default(), transparent_black(), BorderStyle::default())),
             MidiLook::Thin => window.paint_quad(fill(r(nx, ny + rh / 2.0 - 1.0, nw, 2.0), note_ink(v))),
             _ => window.paint_quad(fill(r(nx, ny, nw, rh - 1.0), note_ink(v))),
         }
@@ -598,6 +601,10 @@ pub(super) fn midi_looks(lab: &mut Lab) -> AnyElement {
     let looks = [
         (MidiLook::Now, "M1 · now: dark shade, notes in the color, strength by velocity"),
         (MidiLook::Light, "M2 · the track color, dark notes (as audio clips)"),
+        (MidiLook::Pill, "M2a · M2, notes as rounded pills, taller"),
+        (MidiLook::Tall, "M2b · M2, taller notes"),
+        (MidiLook::Strength, "M2c · M2, notes as strong as their velocity"),
+        (MidiLook::White, "M2d · the track color, white notes"),
         (MidiLook::Outline, "M4 · dark shade, notes as outlines"),
         (MidiLook::Thin, "M5 · dark shade, notes as thin lines"),
         (MidiLook::Lines, "M6 · M1 with faint pitch rows"),
