@@ -308,8 +308,42 @@ impl Timeline {
                 }
                 Err(e) => format!("Couldn't copy the audio into Audio Files: {e}"),
             };
-            let _ = this.update(cx, |this, cx| { this.status(line); cx.notify(); });
+            *MISSING.lock().unwrap() = None; // look again: the menu bar's Find Missing Audio… may go
+            let _ = this.update(cx, |this, cx| { this.status(line); this.sync_menus(cx); cx.notify(); });
         }).detach();
+    }
+
+    /// Whether some of the project's audio isn't in its Audio Files, for the menu bar: File › Find Missing Audio…
+    /// shows only then (menu bar trim, pick 8). The answer is kept per project and number of files and looked for
+    /// again off the window's thread at most every few seconds (files can leave Audio Files in the Finder), rehashing
+    /// only files that changed; the bar follows when an answer comes. False until a project's first answer.
+    pub(crate) fn audio_missing(&self, cx: &mut Context<Self>) -> bool {
+        let Some(doc) = self.doc.clone() else { return false };
+        let key = { let d = doc.read(cx); (d.edit.path.clone(), d.song.files.len()) };
+        let mut m = MISSING.lock().unwrap();
+        let same = m.as_ref().is_some_and(|c| c.key == key);
+        let answer = if same { m.as_ref().and_then(|c| c.missing).unwrap_or(false) } else { false };
+        let due = !same || m.as_ref().is_some_and(|c| !c.looking && c.at.elapsed() >= LOOK_AGAIN);
+        if !due { return answer; }
+        let missing = if same { m.as_ref().and_then(|c| c.missing) } else { None };
+        *m = Some(Missing { key: key.clone(), missing, looking: true, at: std::time::Instant::now() });
+        drop(m);
+        let (wants, dirs) = { let d = doc.read(cx); (editor_core::find_audio::wanted(&d.song), editor_core::trackcopy::audio_dirs(&d.edit.path)) };
+        cx.spawn(async move |this, cx| {
+            let gone = cx.background_executor().spawn(async move {
+                let mut kept = KEPT_HASHES.lock().unwrap();
+                !editor_core::find_audio::not_in_kept(wants, &dirs, &mut kept).is_empty()
+            }).await;
+            {
+                let mut m = MISSING.lock().unwrap();
+                let Some(c) = m.as_mut().filter(|c| c.key == key) else { return };
+                c.missing = Some(gone);
+                c.looking = false;
+                c.at = std::time::Instant::now();
+            }
+            let _ = this.update(cx, |this, cx| this.sync_menus(cx));
+        }).detach();
+        answer
     }
 
     /// Export's Add the mix to Project Audio: the mix just written into Bounced Files is kept in Audio Files and listed
@@ -492,3 +526,12 @@ pub(super) fn fails_line(fails: &[String]) -> String {
     if fails.is_empty() { return String::new(); }
     format!("Couldn't add {} file{}: {}.", fails.len(), if fails.len() == 1 { "" } else { "s" }, fails.join("; "))
 }
+
+/// `Timeline::audio_missing`'s answer for one project: (project file, number of files), whether some are missing
+/// (None: no answer yet), whether a look is running and when the answer came.
+struct Missing { key: (PathBuf, usize), missing: Option<bool>, looking: bool, at: std::time::Instant }
+static MISSING: std::sync::Mutex<Option<Missing>> = std::sync::Mutex::new(None);
+/// How old `MISSING`'s answer may be before the next menu update looks again.
+const LOOK_AGAIN: std::time::Duration = std::time::Duration::from_secs(5);
+/// The hashes `audio_missing` read, so a look again reads only files that changed.
+static KEPT_HASHES: std::sync::LazyLock<std::sync::Mutex<editor_core::find_audio::KeptHashes>> = std::sync::LazyLock::new(Default::default);
