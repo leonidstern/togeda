@@ -33,6 +33,9 @@ pub enum DocEvent {
     NewComment(editor_core::chat::Where),
     /// Listen on an agent's card: loop these bars (ticks) and play.
     Listen { s: f64, e: f64 },
+    /// The Clip View's Version row: Edit Settings… (`edit`) or Delete Version on version `k` of a clip; the timeline
+    /// renders the versions again through the app.
+    Version { clip: String, k: usize, edit: bool },
 }
 
 /// A comment being written on one place (a menu's Add Comment… or Ask Agent…; the page's `collab.commentOn`): its

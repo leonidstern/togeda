@@ -38,6 +38,7 @@ pub(super) fn make_project(p: ProjectIn, window: &mut Window, cx: &mut App) -> E
                     DocEvent::Compose | DocEvent::BringBack(_) => {}
                     DocEvent::NewComment(w) => this.new_comment(*w, cx),
                     DocEvent::Listen { s, e } => this.listen_bars(*s, *e, cx),
+                    DocEvent::Version { clip, k, edit } => if *edit { this.process_edit(clip, *k, cx) } else { this.process_delete(clip, *k, cx) },
                 })
             })
             .collect();
