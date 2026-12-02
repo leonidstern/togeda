@@ -195,7 +195,103 @@ pub fn session_options(lab: &mut Lab, _: &mut Window, _: &mut Context<Lab>) -> A
             .child(div().w(px(theme::H_TRACK * 3.0)).flex_none().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).child(label))
             .child(canvas(|_, _, _| (), move |b, _, window, cx| paint(look, b, window, cx)).w(px(theme::H_TRACK * 11.0)).h(px(h)).flex_none()));
     }
+    let more = more_s5(lab);
     div().flex().flex_col()
         .child(section("Session View: slot size, lines and heads (4 tracks, 5 scenes; the Bass plays, the Keys are queued)", col))
+        .child(section("More of S5: each row adds one change to the one above", more))
         .into_any_element()
+}
+
+// ---------- More of S5 (Leo leans to S5, "more of S5 first"): each row adds one change to the one above it.
+
+/// S5 with its variations stacked: 1 heads underlined in the track color, 2 slots 18 pt, 3 clips as color bars with
+/// names at 10 px 45 %, 4 empty slots drawn as nothing and a narrower scene column with numbers, 5 the playing clip
+/// marked only by a thin progress line and the queued one by a dashed outline.
+fn paint_s5(level: u8, b: Bounds<Pixels>, window: &mut Window, cx: &mut gpui::App) {
+    let (x0, y0, w) = (f32::from(b.origin.x), f32::from(b.origin.y), f32::from(b.size.width));
+    window.paint_quad(fill(b, theme::c(theme::PAGE)));
+    let col = 124.0;
+    let slot = if level >= 2 { 18.0 } else { 24.0 };
+    let head = 22.0;
+    let scene_w = if level >= 4 { 96.0 } else { 120.0 };
+    let line = theme::c(theme::FILL_2_SOLID);
+    let left = x0 + 8.0;
+    let scene_x = x0 + w - scene_w - 8.0;
+    for (k, (name, c)) in TRACKS.iter().enumerate() {
+        let x = left + k as f32 * col;
+        if level >= 1 {
+            text(window, cx, name, x + 6.0, y0 + 3.0, theme::T_SM, theme::c(theme::FG));
+            window.paint_quad(fill(rr(x + 1.0, y0 + head - 3.0, col - 2.0, 2.0), theme::c(track(*c))));
+        }
+    }
+    text(window, cx, "Main", scene_x + 6.0, y0 + 3.0, theme::T_SM, theme::c(theme::FG));
+    let top = y0 + head;
+    let ncols = TRACKS.len();
+    let grid_w = ncols as f32 * col;
+    for s in 0..=SCENES.len() { window.paint_quad(fill(rr(left, top + s as f32 * slot, grid_w, 1.0), line)); }
+    for k in 0..=ncols { window.paint_quad(fill(rr(left + k as f32 * col, top, 1.0, SCENES.len() as f32 * slot), line)); }
+    for (s, scene) in SCENES.iter().enumerate() {
+        let y = top + s as f32 * slot + 1.0;
+        let sh = slot - 1.0;
+        for (k, (_, c)) in TRACKS.iter().enumerate() {
+            let x = left + k as f32 * col + 1.0;
+            let cw = col - 1.0;
+            let color = track(*c);
+            let (playing, queued) = ((k, s) == PLAYING, (k, s) == QUEUED);
+            match clip_at(k, s) {
+                Some(name) => {
+                    window.paint_quad(fill(rr(x, y, cw, sh), theme::c(color)));
+                    let (sz, ink) = if level >= 3 { (theme::T_MICRO, theme::ca(theme::PAGE, 0.45)) } else { (theme::T_XS, theme::c(theme::PAGE)) };
+                    let tx = if level >= 5 { x + 5.0 } else { tri(window, x + 5.0, y + (sh - 7.0) / 2.0, 7.0, theme::c(if playing { theme::LEVEL } else { theme::PAGE })); x + 16.0 };
+                    text(window, cx, name, tx, y + (sh - sz) / 2.0 - 2.0, sz, ink);
+                }
+                None if level < 4 => window.paint_quad(fill(rr(x + 6.0, y + sh / 2.0 - 3.0, 6.0, 6.0), line)),
+                None => {}
+            }
+            if playing { window.paint_quad(fill(rr(x, y + sh - if level >= 5 { 1.0 } else { 2.0 }, cw * 0.4, if level >= 5 { 1.0 } else { 2.0 }), theme::c(theme::WHITE))); }
+            if queued {
+                let c = theme::c(theme::LEVEL);
+                if level >= 5 {
+                    // Dashed: 3 on, 3 off, round the slot (it blinks in the app; drawn still here).
+                    let mut d = 0.0;
+                    while d < cw { window.paint_quad(fill(rr(x + d, y, 3.0f32.min(cw - d), 1.0), c)); window.paint_quad(fill(rr(x + d, y + sh - 1.0, 3.0f32.min(cw - d), 1.0), c)); d += 6.0; }
+                    let mut d = 0.0;
+                    while d < sh { window.paint_quad(fill(rr(x, y + d, 1.0, 3.0f32.min(sh - d)), c)); window.paint_quad(fill(rr(x + cw - 1.0, y + d, 1.0, 3.0f32.min(sh - d)), c)); d += 6.0; }
+                } else {
+                    for (a, b2, ww, hh) in [(x, y, cw, 1.0), (x, y + sh - 1.0, cw, 1.0), (x, y, 1.0, sh), (x + cw - 1.0, y, 1.0, sh)] { window.paint_quad(fill(rr(a, b2, ww, hh), c)); }
+                }
+            }
+        }
+        window.paint_quad(fill(rr(scene_x, top + s as f32 * slot, scene_w, 1.0), line));
+        tri(window, scene_x + 6.0, y + (sh - 7.0) / 2.0, 7.0, theme::c(theme::FG_2));
+        let label = if level >= 4 { format!("{}  {}", s + 1, scene) } else { scene.to_string() };
+        text(window, cx, &label, scene_x + 17.0, y + (sh - theme::T_XS) / 2.0 - 2.0, theme::T_XS, theme::c(theme::FG));
+    }
+    let stop_y = top + SCENES.len() as f32 * slot + 4.0;
+    for k in 0..ncols {
+        let x = left + k as f32 * col;
+        let on = k == PLAYING.0;
+        window.paint_quad(fill(rr(x + 8.0, stop_y + 5.0, 8.0, 8.0), theme::c(if on { theme::LEVEL } else { theme::FG_2 })));
+        text(window, cx, "Stop", x + 22.0, stop_y + 2.0, theme::T_SM, theme::c(if on { theme::FG } else { theme::FG_2 }));
+    }
+}
+
+fn more_s5(lab: &mut Lab) -> AnyElement {
+    let rows: [(u8, &str); 5] = [
+        (1, "S5a · heads: the name over a thin line in the track color, no fill"),
+        (2, "S5b · S5a with 18 pt slots"),
+        (3, "S5c · S5b, clips as color bars with names at 10 px 45 % (as the timeline's names)"),
+        (4, "S5d · S5c, empty slots drawn as nothing, a narrower scene column with numbers"),
+        (5, "S5e · S5d, playing shown by a thin progress line only, queued by a dashed outline (rec)"),
+    ];
+    let mut col = div().flex().flex_col();
+    for (level, label) in rows {
+        say(lab, format!("Session View options · More of S5 · {label}"));
+        let slot = if level >= 2 { 18.0 } else { 24.0 };
+        let h = 22.0 + SCENES.len() as f32 * slot + 4.0 + 18.0 + 6.0;
+        col = col.child(div().flex().items_start().gap(theme::sp(3.)).border_b_1().border_color(theme::c(theme::FILL_2)).py(theme::sp(2.))
+            .child(div().w(px(theme::H_TRACK * 3.0)).flex_none().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).child(label))
+            .child(canvas(|_, _, _| (), move |b, _, window, cx| paint_s5(level, b, window, cx)).w(px(theme::H_TRACK * 11.0)).h(px(h)).flex_none()));
+    }
+    col.into_any_element()
 }

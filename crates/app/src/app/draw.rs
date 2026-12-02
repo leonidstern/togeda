@@ -996,7 +996,7 @@ fn paint_clip(
         clip,
         Corners::all(px(theme::R2)),
         // As the web (canvas.ts): audio solid in the track color (look D), MIDI a dark shade of it (midiBody).
-        if dim { Hsla { a: 0.1, ..hex(color) } } else if midi { mix(color, theme::PAGE.rgb, 0.7) } else { hex(color) },
+        if dim { Hsla { a: 0.1, ..hex(color) } } else { hex(color) }, // MIDI in the track color too (Leo 2026-12-02, M2d)
         Edges::default(),
         transparent_black(),
         BorderStyle::default(),
@@ -1066,8 +1066,8 @@ fn paint_clip(
             let rh = ((bottom - top) / rows).min(8.0);
             let first = top + (bottom - top - rows * rh) / 2.0;
             let nh = if rows > 1.0 && rh >= 3.0 { rh - 1.0 } else { rh.max(0.5) };
-            let bright = if dim { Hsla { a: 0.4, ..hex(theme::PAGE) } } else { mix(color, theme::WHITE.rgb, 0.15) }; // midiNote
-            for (k, &(p, s, l)) in c.notes.iter().enumerate() {
+            let bright = if dim { Hsla { a: 0.4, ..hex(theme::PAGE) } } else { Hsla { a: 0.85, ..hex(theme::WHITE) } }; // white notes on the track color (M2d)
+            for &(p, s, l) in c.notes.iter() {
                 // Both ends in f64, kept near the screen before they become f32 (deep in, a note can be huge).
                 let n0 = x_at(s);
                 let n1 = x_at(s + l);
@@ -1076,10 +1076,8 @@ fn paint_clip(
                 }
                 let (nx, nr) = (n0.max(vx0 as f64 - 8.0) as f32, n1.min(vx1 as f64 + 8.0) as f32);
                 let ny = first + (hi - p) as f32 * rh;
-                // Soft notes faint, hard ones full, in steps of 5 % (canvas.ts bars).
-                let v = c.vel.get(k).copied().unwrap_or(100) as f32 / 127.0;
-                let strength = if dim { 1.0 } else { ((0.2 + 0.8 * v * v) * 20.0).round() / 20.0 };
-                window.paint_quad(fill(rect(nx, ny, (nr - nx - 1.0).max(1.0), nh), Hsla { a: bright.a * strength, ..bright }));
+                // M2d: every note the same white on the track color.
+                window.paint_quad(fill(rect(nx, ny, (nr - nx - 1.0).max(1.0), nh), bright));
             }
             return;
         }

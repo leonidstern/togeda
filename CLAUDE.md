@@ -921,6 +921,8 @@ follow, add one line here in the same PR.
   Steinberg's MIT SDK, CLAP; no JUCE). Search, chains, racks, params and UI
   live in the browser. **Pairing is the only trust step: no per-plug-in load
   prompt.** Plug-in favorites are five Live-style colored collections.
+- MIDI clips in the native app (Leo 2026-12-02, M2d on the lab): the clip in its track color with white notes, all
+  the same strength. Before that (web):
 - MIDI clips on the timeline (Leo 2026-11-30, look 2 of the MIDI clip page plus 3-6): a dark shade of the track
   color under the name bar with the notes in the track color (Bitwig/Logic), the clip's own pitch range filling the
   body (rows up to 8 px), notes as strong as their velocity, a dotted line with notches where the loop (`ml`) starts
