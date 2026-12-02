@@ -484,9 +484,14 @@ impl Render for ExportSheet {
             _ => format_line(o.format).to_string(),
         }))); }
         if !as_file && !video {
-            left = left.child(sheet::field_row("Rate", lw, self.seg("rate", if o.rate == 44100 { "44100" } else { "48000" }, &[("48000", "48 kHz"), ("44100", "44.1 kHz")], cx, |o, v| {
-                o.rate = if v == "44100" { 44100 } else { 48000 };
-            }), Some(if o.rate == 48000 { "The project rate, no resampling." } else { "Resampled from 48 kHz, flat to 20 kHz. For CD and music services that ask for 44.1 kHz." }.into())));
+            let v = match o.rate { 44100 => "44100", 88200 => "88200", 96000 => "96000", _ => "48000" };
+            let engine = crate::audio::saved_rate();
+            let line = if o.rate == engine { "The engine rate, no resampling.".to_string() } else {
+                format!("Resampled from the engine's {}.", crate::audio::khz(engine as f64))
+            };
+            left = left.child(sheet::field_row("Rate", lw, self.seg("rate", v, &[("44100", "44.1 kHz"), ("48000", "48 kHz"), ("88200", "88.2 kHz"), ("96000", "96 kHz")], cx, |o, v| {
+                o.rate = v.parse().unwrap_or(48000);
+            }), Some(line.into())));
             let view = cx.entity().downgrade();
             left = left.child(sheet::field_row("Copy", lw, Checkbox::new("m4a", "M4A of the mix (AAC 256 kbps)", o.m4a).on_toggle(move |on, _, cx| {
                 view.update(cx, |this, cx| this.set(|o| o.m4a = on, cx)).ok();

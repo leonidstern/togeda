@@ -19,6 +19,18 @@ pub fn save_buffer(frames: u32) {
     crate::prefs::set("buffer", frames.into());
 }
 
+/// The Engine Rate choices (Leo 2026-12-02, Ableton's way: a setting of this Mac, not of the project). The engine,
+/// plug-ins and interface run at it; files and the project's own frames are converted to it.
+pub const ENGINE_RATES: [u32; 4] = [44100, 48000, 88200, 96000];
+pub const DEFAULT_RATE: u32 = 48000;
+/// The Engine Rate this Mac keeps (prefs "engineRate"), one of `ENGINE_RATES`.
+pub fn saved_rate() -> u32 {
+    crate::prefs::get_f64("engineRate").map(|v| v as u32).filter(|v| ENGINE_RATES.contains(v)).unwrap_or(DEFAULT_RATE)
+}
+pub fn save_rate(rate: u32) {
+    if ENGINE_RATES.contains(&rate) { crate::prefs::set("engineRate", rate.into()); }
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Hardware {
     pub devices: Vec<HwDevice>,
@@ -319,6 +331,7 @@ pub fn hardware_line(hw: &Hardware) -> String {
 
 #[cfg(test)]
 mod tests {
+
     use super::*;
 
     #[test]

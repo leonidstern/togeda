@@ -680,6 +680,9 @@ pub enum ClientMsg {
         #[serde(skip_serializing_if = "Option::is_none")]
         buffer: Option<u32>,
         exclusive: bool,
+        /// The engine's rate (Audio menu Engine Rate: 44100, 48000, 88200 or 96000); the app's 48 kHz when `None`.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        rate: Option<u32>,
     },
     NativeOff,
     NativeBuffer { frames: u32 },

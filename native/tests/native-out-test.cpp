@@ -42,7 +42,7 @@ int main() {
     const auto render = [&](float* l, float* r, int n, uint64_t) {
         for (int i = 0; i < n; ++i) {
             const float v = float(0.05 * std::sin(phase));
-            phase += 2 * 3.14159265358979 * 440 / NativeEngine::kRate;
+            phase += 2 * 3.14159265358979 * 440 / NativeEngine::kDefaultRate;
             l[i] = r[i] = v;
         }
         frames.fetch_add(n);
@@ -54,20 +54,38 @@ int main() {
     }
     std::this_thread::sleep_for(std::chrono::seconds(1));
     show(*out, "shared");
-    expect(frames.load() > NativeEngine::kRate / 2, "it asks for sound (" + std::to_string(frames.load()) + " frames in 1 s)");
+    expect(frames.load() > NativeEngine::kDefaultRate / 2, "it asks for sound (" + std::to_string(frames.load()) + " frames in 1 s)");
+    out->stop();
+    // At another engine rate (Leo 2026-12-02, Engine Rate): the output asks for that many frames a second, and the
+    // device runs at it when it can (the null clock always).
+    {
+        auto o96 = NativeOut::make(false, 96000);
+        std::atomic<long> n96{0};
+        if (o96->start([&](float* l, float* r, int n, uint64_t) {
+                for (int i = 0; i < n; ++i) l[i] = r[i] = 0;
+                n96.fetch_add(n);
+            }, error)) {
+            std::this_thread::sleep_for(std::chrono::seconds(1));
+            show(*o96, "96 kHz");
+            expect(n96.load() > 96000 * 3 / 4, "at 96 kHz it asks for 96 kHz of frames (" + std::to_string(n96.load()) + " in 1 s)");
+            o96->stop();
+        }
+        auto n = NativeOut::make(true, 44100);
+        expect(n->info().rate == 44100, "the null clock runs at the rate asked");
+    }
     if (!out->info().canExclusive) {  // the Mac's output, or the null clock: nothing more to switch here
-        out->stop();
         std::printf(bad ? "%d failed\n" : "all passed\n", bad);
         return bad ? 1 : 0;
     }
 
+    if (!out->start(render, error)) return 1;
     out->setExclusive(true);
     frames = 0;
     std::this_thread::sleep_for(std::chrono::seconds(1));
     show(*out, "Low Latency asked");
     const NativeOut::Info x = out->info();
     expect(x.exclusive || !x.note.empty(), "Low Latency runs, or says why not");
-    expect(frames.load() > NativeEngine::kRate / 2, "still playing (" + std::to_string(frames.load()) + " frames in 1 s)");
+    expect(frames.load() > NativeEngine::kDefaultRate / 2, "still playing (" + std::to_string(frames.load()) + " frames in 1 s)");
 
     const int before = out->infoVersion();
     out->setBuffer(512);
