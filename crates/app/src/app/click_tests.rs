@@ -94,3 +94,30 @@ fn go_to_start_and_a_browser_section_scroll_the_view_to_the_playhead(cx: &mut Te
     cx.run_until_parked();
     assert_eq!(t.read_with(cx, |t, _| t.view.y_px), 0.0, "the first track shows at the top");
 }
+
+#[gpui::test]
+fn a_tab_that_comes_back_keeps_its_view_selected_time_and_insert_line(cx: &mut TestAppContext) {
+    let (t, doc, cx, _dir) = open(cx);
+    let (a, b) = t.read_with(cx, |t, _| (t.data.project.tracks[0].id.clone(), t.data.project.tracks[1].id.clone()));
+    let range = crate::ranges::TimeRange { s: 8.0 * project::PPQ, e: 16.0 * project::PPQ, tracks: vec![a.clone(), b.clone()] };
+    let insert = crate::ranges::Insert { tick: 12.0 * project::PPQ, track: b.clone() };
+    t.update(cx, |t, cx| {
+        t.view.x_beats = 37.0;
+        t.view.ppb = 20.0;
+        t.set_marks(Some(range.clone()), Some(insert.clone()), cx);
+    });
+    cx.run_until_parked();
+    // The tab goes behind (or to sleep): what it shows is kept; the same project made again reads it back.
+    t.read_with(cx, |t, cx| t.keep_view_now(cx));
+    let file = doc.read_with(cx, |d, _| d.edit.path.clone());
+    let (data, opened, _, _) = load(&file.to_string_lossy(), None).unwrap();
+    let doc2 = Doc::new(EditDoc::open(&opened.unwrap().path, "gpui").unwrap(), "gpui".into());
+    let shared = Arc::new(Shared::default());
+    *shared.status.lock().unwrap() = "No app".into();
+    let spec = file.to_string_lossy().into_owned();
+    let shell = cx.update(|window, cx| proj_shell::make_project(proj_shell::ProjectIn { spec, data: Arc::new(data), doc: Some(doc2), shared, bench: false, seconds: None, autoplay: false }, window, cx));
+    cx.run_until_parked();
+    let (t2, d2) = shell.read_with(cx, |s, _| (s.timeline(), s.doc().unwrap()));
+    assert_eq!(t2.read_with(cx, |t, _| (t.view.x_beats, t.view.ppb)), (37.0, 20.0), "the scroll and zoom come back");
+    assert_eq!(d2.read_with(cx, |d, _| (d.range.clone(), d.insert.clone())), (Some(range), Some(insert)), "the selected time and insert line come back");
+}

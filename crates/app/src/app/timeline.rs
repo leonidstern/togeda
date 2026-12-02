@@ -1476,7 +1476,9 @@ impl Render for Timeline {
         self.plan.tempo_h = if self.tempo_shown(cx) { crate::tempo_track::H } else { 0.0 };
         self.plan_keep_ticking(cx);
         let band = self.plan.tempo_h + if self.plan.on { crate::plan_row::H } else { 0.0 };
-        if band != self.view.band_h { self.view.band_h = band; self.clamp(ch); } // the tracks' room changed: keep the scroll in range
+        // The tracks' room changed: keep the scroll in range, once the canvas's size is known (a guess from the window's
+        // would scroll a tab that just opened, or came back, away from where it was kept).
+        if band != self.view.band_h { self.view.band_h = band; if aw > 0.0 { self.clamp(ch); } }
         let live = self.live();
         let status = self.shared.status.lock().unwrap().clone();
         editor_core::trace::status(&status); // the feedback trace keeps the status line when it changes
