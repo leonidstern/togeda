@@ -199,7 +199,7 @@ fn main() -> anyhow::Result<()> {
     let lib = demo_library(&tmp);
     let name = doc.name().to_string();
 
-    application().run(move |cx: &mut App| {
+    application().with_assets(gpui_timeline::kit::icon::Assets).run(move |cx: &mut App| {
         kit::init(cx);
         let bounds = Bounds::centered(None, size(px(1440.0), px(900.0)), cx); // ds-ok: window size
         cx.open_window(WindowOptions { window_bounds: Some(WindowBounds::Windowed(bounds)), ..Default::default() }, move |_, cx| {
@@ -218,9 +218,9 @@ fn main() -> anyhow::Result<()> {
             });
             let devices = cx.new(|cx| DevicePanel::new(doc.clone(), cx).with_library(lib.clone(), cx));
             let tabs = cx.new(|_| TabRow::new(vec![
-                TabInfo { name, asleep: false },
-                TabInfo { name: "07 Heart Coherence (Claude cut)".into(), asleep: false },
-                TabInfo { name: "Field recordings".into(), asleep: true },
+                TabInfo { name, asleep: false, playing: true },
+                TabInfo { name: "07 Heart Coherence (Claude cut)".into(), asleep: false, playing: false },
+                TabInfo { name: "Field recordings".into(), asleep: true, playing: false },
             ]));
             let _ = (Section::Projects, devices::HEIGHT);
             let sheet: Option<gpui::AnyView> = match sheet.as_str() {
