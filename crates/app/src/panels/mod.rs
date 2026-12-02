@@ -17,6 +17,7 @@ pub mod devices;
 pub mod notes;
 pub mod pin_card;
 pub mod export;
+pub mod quickwait;
 pub mod feedback;
 pub mod kit;
 pub mod picture_ask;

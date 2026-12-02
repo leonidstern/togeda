@@ -120,6 +120,10 @@ impl Timeline {
     /// Render: the app renders the clip through the picked plug-in, then the new version goes in as one Undo step.
     fn process_render(&mut self, cx: &mut Context<Self>) {
         if let Some((clip, k)) = self.process.as_ref().and_then(|p| p.edit.clone()) { return self.process_change(&clip, k, cx); }
+        let hashes = self.process_plan(cx).ok().map(|j| editor_core::quick::process_hashes(&j)).unwrap_or_default();
+        self.originals_of("Render with Plug-in", "Render", hashes, cx, |t, cx| t.process_render_run(cx));
+    }
+    fn process_render_run(&mut self, cx: &mut Context<Self>) {
         let Some(doc) = self.doc.clone() else { return };
         let job = match self.process_plan(cx) { Ok(j) => j, Err(e) => return self.process_fail(e, cx) };
         let Some(live) = self.live() else { return self.process_fail("Render with Plug-in needs the Togeda app: it runs the plug-in.", cx) };

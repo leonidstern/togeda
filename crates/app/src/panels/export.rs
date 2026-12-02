@@ -4,8 +4,9 @@
 //! track, All, None, Selected Tracks); the summary and Export at the foot. Export hands the options to the root
 //! view, which asks the Togeda app to render (the app writes into the project's Bounced Files).
 //! After the app renders, a file that would clip in 16 or 24-bit asks first (Export Clipped, Turn Down and Export,
-//! Export as 32-bit Float); a stems folder gets Session info.txt with the project's Notes, and the mix can go into
-//! Project Audio. Not yet here: Video and To Share, quick copies (the native app plays no quick copies yet).
+//! Export as 32-bit Float); a stems folder gets Session info.txt (editor_core session_info) with the project's Notes,
+//! and the mix can go into Project Audio. Quick copies are asked before it runs (panels/quickwait.rs).
+//! Not yet here: Video and To Share (the engine and the app link have no picture export call).
 use super::state::Doc;
 use crate::kit::{sheet, theme, Checkbox, FieldEvent, Push, Seg, TextField, Tone};
 use gpui::{App, Context, Entity, EventEmitter, SharedString, Subscription, Window, div, prelude::*, px};
@@ -348,7 +349,7 @@ pub enum StatusEvent { Cancel, Close, Reveal(String), KeepClipped, TurnDown, Flo
 pub struct ExportStatus {
     pub status: Status,
     /// A clipping export waiting for its answer: what was asked, the job and what the app wrote.
-    pub held: Option<(ExportOpts, crate::export_job::Job, crate::export_job::Done)>,
+    pub held: Option<(ExportOpts, crate::export_job::Job, crate::export_job::Done, Vec<String>)>,
     measure: bool,
     focus: gpui::FocusHandle,
 }

@@ -751,11 +751,12 @@ pub enum ClientMsg {
     ExportRun(serde_json::Map<String, Value>),
     /// Render with Plug-in (Bridge.cpp processRun): the body NativeExport's runProcess takes, answered like an export.
     ProcessRun(serde_json::Map<String, Value>),
+    /// A text file beside an export (Session info.txt): `project`, `folder` (in Bounced Files), `name`, `text`, `req`
+    /// -> `exportNoted {req}`.
+    ExportNote(serde_json::Map<String, Value>),
     ExportCancel { job: i64 },
     /// Show in Finder: the file the token names, or with `folder` the folder it's in.
     ExportReveal { token: String, folder: bool },
-    /// A text file beside an export (Session info.txt): in Bounced Files, or its `folder` there (answered `exportNoted`).
-    ExportNote { req: i64, project: String, folder: String, name: String, text: String },
     /// Files an export wrote that weren't kept (a clip warning's): gone, with an emptied stems folder.
     ExportDiscard { tokens: Vec<String> },
     NativeFocus { tracks: Vec<String> },
@@ -821,7 +822,8 @@ mod hw_tests {
         let mut m = serde_json::Map::new();
         m.insert("req".into(), 4.into());
         assert_eq!(ClientMsg::ExportRun(m.clone()).to_text(), r#"{"t":"exportRun","req":4}"#);
-        assert_eq!(ClientMsg::ProcessRun(m).to_text(), r#"{"t":"processRun","req":4}"#);
+        assert_eq!(ClientMsg::ProcessRun(m.clone()).to_text(), r#"{"t":"processRun","req":4}"#);
+        assert_eq!(ClientMsg::ExportNote(m).to_text(), r#"{"t":"exportNote","req":4}"#);
     }
     #[test]
     fn recording_messages() {
