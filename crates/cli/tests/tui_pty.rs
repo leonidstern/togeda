@@ -53,7 +53,8 @@ fn frame(cmd: &str, pre: &[String], dir: &Path, keys: &[&str]) -> String {
     std::fs::create_dir_all(&home).unwrap();
     let (mut master, mut slave) = (0, 0);
     let ws = libc::winsize { ws_row: 30, ws_col: 100, ws_xpixel: 0, ws_ypixel: 0 };
-    assert_eq!(unsafe { libc::openpty(&mut master, &mut slave, std::ptr::null_mut(), std::ptr::null(), &ws) }, 0);
+    // (`as _`: Linux takes const pointers for the last two, macOS mutable ones)
+    assert_eq!(unsafe { libc::openpty(&mut master, &mut slave, std::ptr::null_mut(), std::ptr::null_mut::<libc::termios>() as _, &ws as *const libc::winsize as _) }, 0);
     let mut c = Command::new(cmd);
     // A stand-in togeda-render, and an afplay that only waits (the bounce is real, the sound is not).
     let bin = dir.parent().unwrap().join("bin");
