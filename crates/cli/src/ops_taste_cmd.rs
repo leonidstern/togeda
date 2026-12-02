@@ -141,9 +141,12 @@ fn add(a: &Args, pos: &[String], as_json: bool, out: &dyn Fn(J, String) -> Strin
                     let bpc = if h.pitched { bars_per_chord(&mu.chords, mu.key.first().map(String::as_str)) } else { None };
                     Ok(Ok(SongP::make(f, &h.name, &measure(&h, bpc), vibe_of_heard(&h), &iso(now_ms()), "file")))
                 })().unwrap_or_else(|e| Err(format!("{}: {e}", basename(Path::new(f)))));
-                measured.lock().unwrap()[i] = Some(r);
+                // (counted and said under one lock, so the lines come out in order)
+                let mut m = measured.lock().unwrap();
+                m[i] = Some(r);
                 let d = done.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
                 say(&format!("taste add: {d} of {} files read", files.len()));
+                drop(m);
             });
         }
     });
