@@ -131,7 +131,10 @@ impl Timeline {
             let mut unread = vec![];
             if let Some(l) = &live {
                 for p in &kept {
-                    let got = match std::fs::read(p) {
+                    // One file at a time, read off the window's thread.
+                    let at = p.clone();
+                    let bytes = cx.background_executor().spawn(async move { std::fs::read(at) }).await;
+                    let got = match bytes {
                         Ok(bytes) => l.clone().import(imp::name_of(p), bytes, rate).await.map_err(|e| e.to_string()),
                         Err(e) => Err(e.to_string()),
                     };
