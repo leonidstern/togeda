@@ -13,6 +13,8 @@ use std::time::Instant;
 
 /// (paint start, paint duration in ms) of every frame; read by the bench.
 pub static FRAMES: Mutex<Vec<(Instant, f64)>> = Mutex::new(Vec::new());
+/// At most this many frames are kept (a bench's run is far shorter).
+const FRAMES_KEPT: usize = 1 << 16;
 pub static FIRST_FRAME: Mutex<Option<f64>> = Mutex::new(None);
 
 /// A theme color (`kit::theme`) as GPUI wants it.
@@ -661,7 +663,12 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
     });
 
     let dt = t_start.elapsed().as_secs_f64() * 1e3;
-    FRAMES.lock().unwrap().push((t_start, dt));
+    {
+        // A bench reads the newest frames; an app left open (the insert line pulses while stopped) keeps only those.
+        let mut f = FRAMES.lock().unwrap();
+        if f.len() >= FRAMES_KEPT { f.drain(..FRAMES_KEPT / 2); }
+        f.push((t_start, dt));
+    }
     let mut ff = FIRST_FRAME.lock().unwrap();
     if ff.is_none() {
         *ff = Some(LAUNCH.get().map_or(0.0, |l| l.elapsed().as_secs_f64() * 1e3));
