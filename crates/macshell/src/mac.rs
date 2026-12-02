@@ -41,6 +41,8 @@ mod sys {
         pub fn togeda_shell_code_open(runtime: *const c_char, kind: *const c_char, code: *const c_char, w: i32, h: i32) -> *mut c_void;
         pub fn togeda_shell_code_frame(page: *mut c_void, t: f64, w: i32, h: i32, out: *mut u8, cap: usize) -> i32;
         pub fn togeda_shell_code_close(page: *mut c_void);
+        pub fn togeda_shell_watch_keys();
+        pub fn togeda_shell_last_key_code() -> i32;
     }
 }
 
@@ -433,4 +435,24 @@ impl Drop for CodePage {
         #[cfg(target_os = "macos")]
         unsafe { sys::togeda_shell_code_close(self.0) }
     }
+}
+
+/// From now on each key's Mac key code is noted before GPUI sees it (swift/Keys.swift), for `last_key_code`.
+pub fn watch_keys() {
+    #[cfg(target_os = "macos")]
+    unsafe {
+        sys::togeda_shell_watch_keys()
+    }
+}
+
+/// The Mac key code of the key being handled now, taken once (the keypad's keys type the same characters as the
+/// main keys). None without a Mac or a key.
+pub fn last_key_code() -> Option<u16> {
+    #[cfg(target_os = "macos")]
+    unsafe {
+        let c = sys::togeda_shell_last_key_code();
+        return (c >= 0).then_some(c as u16);
+    }
+    #[allow(unreachable_code)]
+    None
 }

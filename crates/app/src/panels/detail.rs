@@ -53,6 +53,11 @@ impl DetailBar {
         if self.hidden { self.toggle_hidden(cx); }
         self.set_view(View::Track, cx);
     }
+    /// Clip View or Track View (Live's Shift+Tab, Logic's Option+Shift+D): the other one, the area shown if hidden.
+    pub fn toggle_view(&mut self, cx: &mut Context<Self>) {
+        if self.hidden { self.toggle_hidden(cx); }
+        self.set_view(if self.view == View::Clip { View::Track } else { View::Clip }, cx);
+    }
     fn set_view(&mut self, v: View, cx: &mut Context<Self>) {
         if self.view == v { return; }
         self.view = v;

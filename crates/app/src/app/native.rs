@@ -27,6 +27,8 @@ enum Req {
     Key(String),
     /// A project from the Finder, File › Open…, Open Recent or the Dock.
     Open(PathBuf),
+    /// Open in Togeda from the listen view (togeda-bridge://open/p/<id>): the project here, else fetched first.
+    OpenOnline(String),
     /// The sign-in page came back (togeda-bridge://auth?code…): the engine trades the code for the session.
     SignInBack(String),
     /// Quit was chosen: the save question, then what's still running.
@@ -273,6 +275,7 @@ fn handle(r: Req, tx: &Tx, engine: &Arc<Mutex<Option<togeda_engine::Engine>>>, c
             if !cx.windows().is_empty() { close_then(Then::CloseWindow, tx, engine, cx); }
         }
         // Only the engine holds the verifier the code needs (SignIn.h); the window's connection hands the link on.
+        Req::OpenOnline(id) => super::tabs::open_online(cx, id),
         Req::SignInBack(url) => {
             match cx.try_global::<crate::panels::share::SignInLink>() {
                 Some(f) => (f.0)(url),
@@ -411,9 +414,10 @@ pub fn open_urls(native: &Native) -> impl FnMut(Vec<String>) + 'static {
                     mac::note_recent(&path);
                     let _ = tx.send(Req::Open(path));
                 }
-                // Opening another project goes to the editor's session once it has the Projects list; until then
-                // it's noted.
-                Link::Project(id) => println!("open project {id}"),
+                // A project by id: its folder here, else the online project fetched into a new one (tabs.rs).
+                Link::Project(id) => {
+                    let _ = tx.send(Req::OpenOnline(id));
+                }
                 Link::SignIn(url) => {
                     let _ = tx.send(Req::SignInBack(url));
                 }

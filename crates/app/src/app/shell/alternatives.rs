@@ -45,7 +45,7 @@ impl Shell {
         #[cfg(feature = "native")]
         if let Some(doc) = self.doc.clone() { let path = doc.read(cx).edit.path.clone(); super::super::native::set_open(Some(path), Some(doc), cx); }
         if let Some((browser, _, _)) = &self.panels {
-            browser.read(cx).library().update(cx, |l, cx| { l.projects = Library::scan_projects(&Library::projects_root()); cx.notify(); });
+            browser.read(cx).library().update(cx, |l, cx| { l.projects = Library::scan_all(); cx.notify(); });
         }
         let spot = self.timeline.read(cx).spot(placed.file.clone(), None);
         spot.hand_over();

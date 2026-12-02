@@ -57,7 +57,7 @@ these change and everything else stays the same:
 | New Audio Track | Cmd+Option+T | Cmd+Option+T | Cmd+Option+A |
 | Duplicate Track | Option+Shift+D, or Cmd+D on a selected track | Option+Shift+D, or Cmd+D on a selected track | Cmd+D on a selected track |
 | Taller / Shorter Tracks | Option+= / Option+- | Option+= / Option+- | Cmd+↓ / Cmd+↑, or Option+= / Option+- |
-| Zoom In / Out (at the pointer when it is over the timeline, else at the playhead) | Cmd+] / Cmd+[, or = / - | Cmd+= / Cmd+-, or = / - | Cmd+→ / Cmd+←, or = / - |
+| Zoom In / Out (at the pointer when it is over the timeline, else at the playhead) | Cmd+] / Cmd+[, = / -, or Cmd+- (out) | Cmd+= / Cmd+-, or = / - | Cmd+→ / Cmd+←, or = / - |
 | Zoom to Selection | Control+Cmd+] or Z | Z | Z, and Z again zooms back |
 | Zoom Back | X | X | Z |
 | Zoom Toggle (Mac) | Control+E | none | Z |
@@ -152,6 +152,7 @@ Duplicate in every set where the DAW's own key can't be used.
 | New Audio Track | Cmd+Option+T |
 | New MIDI Track | Cmd+Option+Shift+T |
 | Duplicate Track | Option+Shift+D, or Cmd+D with only a track selected |
+| Import Audio… (files from the Finder on new tracks at the insert line) | Cmd+Shift+I, every key set |
 | Import Tracks… (from another project, Pro Tools' Import Session Data) | Option+Shift+I (Windows: Alt+Shift+I), every key set |
 | New Return Track | Cmd+Option+R |
 | Delete Selected Tracks | Cmd+Delete |
@@ -176,7 +177,7 @@ Duplicate in every set where the DAW's own key can't be used.
 | MIDI Map Mode | Option+M |
 | Show or Hide Automation | A |
 | Show or Hide Picture Window | Cmd+9 or Option+V |
-| Zoom In / Out (at the pointer when it is over the timeline, else at the playhead) | Cmd+] / Cmd+[, or = / - |
+| Zoom In / Out (at the pointer when it is over the timeline, else at the playhead) | Cmd+] / Cmd+[, = / -, or Cmd+- (out) |
 | Zoom to Selection | Control+Cmd+], Option+F or Z (Windows: Alt+F or Z) |
 | Zoom Back (one step back through earlier zooms) | X or Cmd+Option+E |
 | Zoom Toggle (Mac) | Control+E |

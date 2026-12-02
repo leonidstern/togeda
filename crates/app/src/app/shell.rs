@@ -1049,6 +1049,7 @@ impl Render for Shell {
             .on_action(cx.listener(|this, _: &commands::MeasureLoudness, window, cx| this.measure_loudness(window, cx)))
             .on_action(cx.listener(|this, _: &commands::ExpandClipView, _, cx| this.expand_clip_view(cx)))
             .on_action(cx.listener(|this, _: &commands::ShowDetailView, _, cx| this.toggle_detail(cx)))
+            .on_action(cx.listener(|this, _: &commands::ClipOrTrackView, _, cx| { if let Some(d) = &this.detail { d.update(cx, |d, cx| d.toggle_view(cx)); } cx.notify() }))
             .on_action(cx.listener(|this, _: &commands::ZoomToSelection, _, cx| this.zoom_to_clips(cx)))
             .relative()
             .flex()
