@@ -371,10 +371,15 @@ pub fn same_project(roots: &[loro::ID], song: &[u8]) -> bool {
 /// The plug-in settings the project uses: those its tracks', returns' and Main's inserts point at. The file keeps
 /// only these (songFolder.ts writes `trackCopyNeeds(all).states`): older settings a plug-in window or surfing passed
 /// through stay in memory, so Undo still reaches them, and never grow the file.
-pub fn used_plugins(song: &project::Song, all: &BTreeMap<String, Vec<u8>>) -> BTreeMap<String, Vec<u8>> {
+pub fn used_plugins(doc: &loro::LoroDoc, song: &project::Song, all: &BTreeMap<String, Vec<u8>>) -> BTreeMap<String, Vec<u8>> {
     let used: HashSet<&str> = song.tracks.iter().chain(song.returns.iter()).chain(song.main.iter())
         .flat_map(|t| t.fx.iter()).filter_map(|s| s.state_hash.as_deref()).collect();
-    all.iter().filter(|(h, _)| used.contains(h.as_str())).map(|(h, b)| (h.clone(), b.clone())).collect()
+    // Everything the inserts name is kept; when some setting isn't among them, the whole song is read for the
+    // places the inserts don't cover (racks, Session View, project settings) before it is dropped.
+    if all.keys().all(|h| used.contains(h.as_str())) { return all.clone(); }
+    let mut elsewhere = std::collections::BTreeSet::new();
+    { use loro::ToJson; crate::share::hashes_under(&doc.get_deep_value().to_json_value(), &["sh"], &mut elsewhere); }
+    all.iter().filter(|(h, _)| used.contains(h.as_str()) || elsewhere.contains(h.as_str())).map(|(h, b)| (h.clone(), b.clone())).collect()
 }
 
 /// A file's modified time and size.
@@ -660,7 +665,7 @@ impl EditDoc {
         self.bring_in()?;
         let tmp = self.path.with_extension("togeda.tmp");
         let at = self.ed.now();
-        self.ed.save(&tmp, self.project.as_deref(), &self.name, at, used_plugins(&self.song(), &self.plugins), self.versions.clone())?;
+        self.ed.save(&tmp, self.project.as_deref(), &self.name, at, used_plugins(&self.ed.doc, &self.song(), &self.plugins), self.versions.clone())?;
         std::fs::rename(&tmp, &self.path)?;
         *self.wrote.lock().unwrap() = stamp(&self.path);
         self.record_peers();
@@ -676,7 +681,7 @@ impl EditDoc {
         let save = self.ed.save_behind()?;
         self.dirty = false;
         self.behind = true;
-        Some(SaveJob { save, path: self.path.clone(), project: self.project.clone(), name: self.name.clone(), at: self.ed.now(), plugins: Arc::new(used_plugins(&self.song(), &self.plugins)), versions: self.versions.clone(), wrote: self.wrote.clone(), saves: self.saves.clone(), seen: self.saves.load(Ordering::SeqCst) })
+        Some(SaveJob { save, path: self.path.clone(), project: self.project.clone(), name: self.name.clone(), at: self.ed.now(), plugins: Arc::new(used_plugins(&self.ed.doc, &self.song(), &self.plugins)), versions: self.versions.clone(), wrote: self.wrote.clone(), saves: self.saves.clone(), seen: self.saves.load(Ordering::SeqCst) })
     }
     /// A job ran: the file holds the doc when nothing was written since the job was taken.
     pub fn saved_behind(&mut self, job: &SaveJob) {
