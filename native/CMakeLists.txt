@@ -299,7 +299,7 @@ target_link_libraries(daw_plugin_host PUBLIC daw_base daw_realtime daw_io)
 daw_native_library(daw_bridge_core
   services/Bridge.cpp services/Places.cpp services/Library.cpp services/SongFolders.cpp services/AppState.cpp
   services/SignIn.cpp services/DocStore.cpp services/KeptStore.cpp services/PictureRead.cpp services/Uploads.cpp
-  services/Panel.cpp services/NativeEngine.cpp services/NativeExport.cpp services/Analyze.cpp
+  services/Panel.cpp services/NativeEngine.cpp services/TakeFile.cpp services/NativeExport.cpp services/Analyze.cpp
   services/MediaStore.cpp)
 target_link_libraries(daw_bridge_core PUBLIC daw_plugin_host daw_wire daw_io daw_base daw_realtime daw_core daw_media)
 # Updates (Sparkle) are checked only by builds with the public key; CI derives it from the SPARKLE_PRIVATE_KEY
@@ -407,7 +407,7 @@ endif()
 # ---------- tests/ ----------
 if(TOGEDA_TESTS)
   foreach(t panel-test uploads-test app-state-test sign-in-test doc-store-test kept-store-test library-test
-      native-engine-test native-export-test
+      native-engine-test native-export-test take-file-test
       native-out-test)  # the real sound output; passes with none (CI)
     add_executable(${t} tests/${t}.cpp)
     target_link_libraries(${t} PRIVATE daw_bridge_core)

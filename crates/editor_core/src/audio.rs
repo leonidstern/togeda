@@ -73,6 +73,8 @@ pub struct AudioStatus {
     pub calibration: Calibration,
     /// An audio take is starting, recording or being saved (set by the editor): Calibrate waits.
     pub recording: bool,
+    /// The app ended the take because the disk filled up (recs 17): the editor stops and keeps it.
+    pub rec_full: bool,
     pub out: Option<NativeOutInfo>,
     /// Dropouts heard while playing since the project opened (or Clear): the Mac's overloads, plug-ins late, disk.
     pub drops: [u64; 3],
@@ -140,7 +142,10 @@ impl PluginSettings {
 impl AudioStatus {
     /// Folds one message from the app in; true when something the menu shows changed.
     pub fn take(&mut self, msg: &ServerMsg) -> bool {
-        if let ServerMsg::NativeState { missing, .. } = msg { self.note_missing(missing); }
+        if let ServerMsg::NativeState { missing, rec_full, .. } = msg {
+            self.note_missing(missing);
+            if *rec_full { self.rec_full = true; self.stamp += 1; }
+        }
         let changed = match msg {
             ServerMsg::Native { out: Some(out), .. } | ServerMsg::NativeOut { out } => {
                 let c = self.out.as_ref() != Some(out) || self.why.is_some();
@@ -370,7 +375,7 @@ mod tests {
 
     #[test]
     fn files_the_app_lacks_are_said_once_each_in_the_webs_words() {
-        let state = |m: &[&str]| ServerMsg::NativeState { playing: false, pos: 0.0, peaks: vec![], missing: m.iter().map(|s| s.to_string()).collect(), loud: None, drops: None, heard: None };
+        let state = |m: &[&str]| ServerMsg::NativeState { playing: false, pos: 0.0, peaks: vec![], missing: m.iter().map(|s| s.to_string()).collect(), loud: None, drops: None, heard: None, rec_full: false };
         let mut st = AudioStatus::default();
         st.take(&state(&["h1"]));
         st.take(&state(&["h1"]));

@@ -1553,6 +1553,7 @@ bool Bridge::handlePlaces(const SessionPtr& sp, const std::string& t, const json
 //   drops: {over, plugins, disk, who?}}: dropouts heard since the last state while playing: the Mac's
 //   overloads (cycles out of time), plug-in blocks back late, frames of long files not read in time; who
 //   [{cause "plugins"|"over", track, name, plugin, ms}] names the plug-in behind them (DropBlame.h, recs 19)
+//   recFull: true once when a take ended because the disk filled up (recs 17; nativeTake then has full and file)
 
 #if DAW_BRIDGE_NATIVE
 bool Bridge::keyStop(int64_t& at) {
@@ -1605,6 +1606,7 @@ bool Bridge::handleNative(const SessionPtr& sp, const std::string& t, const json
             f = media_->original(hash);  // not in Audio Files yet: the window's own copy
             return f.empty() ? media_->quickCopy(hash) : f;  // only its quick copy here: that plays meanwhile
         }, options_.dataDir / "Native Cache", rate);  // long files play from their decoded copy there
+        native_->setTakeFolder(options_.dataDir / "Takes");  // takes written as they record (recs 17)
         nativeOut_ = NativeOut::make(options_.nativeNullOut, rate);
         nativeOut_->setBuffer(int(std::clamp(num(msg, "buffer", NativeOut::kDefaultBuffer), 16.0, 8192.0)));
         nativeOut_->setExclusive(flag(msg, "exclusive"));
@@ -1756,8 +1758,9 @@ bool Bridge::handleNative(const SessionPtr& sp, const std::string& t, const json
     if (t == "nativeRecStop") {
         nativeTake_ = native_->recordStop();
         const int64_t frames = int64_t(nativeTake_.pcm.size() / 2);
+        // `file`: the take on disk as it recorded (recs 17), whole even when the disk filled up (`full`).
         return send(s, {{"t", "nativeTake"}, {"start", double(nativeTake_.start)}, {"frames", double(frames)},
-                        {"lost", nativeTake_.lost}, {"req", req}}), true;
+                        {"lost", nativeTake_.lost}, {"full", nativeTake_.full}, {"file", u8(nativeTake_.file)}, {"req", req}}), true;
     }
     if (t == "nativeTakeRead") {
         // The take as float32 little-endian stereo, interleaved, a piece at a time.
@@ -2009,7 +2012,8 @@ void Bridge::flushNative() {
     nativeLate_ = late;
     // Quiet while stopped: one state when it stops, then only news, and the meters while an instrument plays
     // live (live edits 5) and once more when it went quiet.
-    if (!st.playing && !nativePlayed_ && !sounding && !nativeSounded_ && missing.empty() && drops.is_null()) return;
+    const bool recFull = native_->takeFull();
+    if (!st.playing && !nativePlayed_ && !sounding && !nativeSounded_ && missing.empty() && drops.is_null() && !recFull) return;
     nativePlayed_ = st.playing;
     nativeSounded_ = sounding;
     json loud = json::array();  // null for -inf (none yet)
@@ -2021,6 +2025,7 @@ void Bridge::flushNative() {
     double heardFrame = 0;
     if (native_->heardAt(nowMs(), heardFrame) && st.playing) state["heard"] = heardFrame;
     if (!drops.is_null()) state["drops"] = drops;
+    if (recFull) state["recFull"] = true;  // the disk filled up: the take ended there (recs 17)
     send(*it->second, state);
 }
 #endif

@@ -667,6 +667,13 @@ To record:
 The take plays at once, as **Take 1**, **Take 2** and so on, ready to comp
 (see [Takes](#takes)).
 
+**Never lose a take.** The Togeda app writes each take to disk while it
+records, so a crash or a full disk keeps what you played. When the disk has
+room for less than about ten minutes of recording, the info bar says so as
+the take starts. If the disk fills up mid-take, recording stops there and
+the take up to that moment is kept. If it can't go into Audio Files, the
+info bar says where it is safe, so you can make room and import it.
+
 **Loop it, pass after pass.** With Loop Playback on, recording keeps
 looping, as in Pro Tools and Logic. Each pass lands as a take of its own,
 on its own lane, and the last whole pass plays on the track. The track

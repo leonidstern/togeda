@@ -341,6 +341,12 @@ pub enum ServerMsg {
         #[serde(deserialize_with = "num0")]
         frames: f64,
         lost: bool,
+        /// The disk filled up: the take ended there (recs 17).
+        #[serde(default)]
+        full: bool,
+        /// The take as it was written to disk while recording (a WAV in the app's Takes folder); "" with none.
+        #[serde(default)]
+        file: String,
         #[serde(default)]
         req: Option<i64>,
     },
@@ -388,6 +394,9 @@ pub enum ServerMsg {
         /// rendering got to). None from an older app.
         #[serde(default)]
         heard: Option<f64>,
+        /// Once, when a take ended because the disk filled up (recs 17).
+        #[serde(default, rename = "recFull")]
+        rec_full: bool,
     },
     Error {
         #[serde(default)]
