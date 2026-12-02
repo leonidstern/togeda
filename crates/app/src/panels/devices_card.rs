@@ -154,6 +154,14 @@ impl DevicePanel {
         } else {
             cell.child(div().id(SharedString::from(format!("fx-knob-{}-{}", key, k.i))).role(gpui::Role::Slider)
                     .aria_label(SharedString::from(format!("{} {}", k.name, text)))
+                    .aria_value(SharedString::from(text.clone())).aria_numeric_value(v as f64).aria_min_numeric_value(0.0).aria_max_numeric_value(1.0)
+                    // The keyboard: arrows step, Shift finer (what the old sliders did); VoiceOver's up and down too.
+                    .when(running, |d| d.focusable()
+                        .on_key_down(cx.listener({ let (t, s, k) = (t.id.clone(), slot.clone(), k.clone()); move |p, ev: &gpui::KeyDownEvent, _, cx| {
+                            if let Some((n, fine)) = crate::kit::access::nudge(ev) { cx.stop_propagation(); p.knob_key(&t, &s, &k, n, fine, cx); }
+                        } }))
+                        .on_a11y_action(gpui::AccessibleAction::Increment, { let (me, t, s, k) = (cx.entity().downgrade(), t.id.clone(), slot.clone(), k.clone()); move |_: Option<&gpui::accesskit::ActionData>, _: &mut Window, cx: &mut gpui::App| { me.update(cx, |p, cx| p.knob_key(&t, &s, &k, crate::kit::access::Nudge::Up, false, cx)).ok(); } })
+                        .on_a11y_action(gpui::AccessibleAction::Decrement, { let (me, t, s, k) = (cx.entity().downgrade(), t.id.clone(), slot.clone(), k.clone()); move |_: Option<&gpui::accesskit::ActionData>, _: &mut Window, cx: &mut gpui::App| { me.update(cx, |p, cx| p.knob_key(&t, &s, &k, crate::kit::access::Nudge::Down, false, cx)).ok(); } }))
                     .size(px(KNOB_BOX)).flex().items_center().justify_center().flex_none()
                     .child(gpui::canvas(|_, _, _| (), move |b, _, window, _| knob::paint(window, b, v, 0.0, !can)).size(px(KNOB_SIZE)))
                     .when(running || mapping, |d| d.on_mouse_down(MouseButton::Left, cx.listener(move |p, ev: &MouseDownEvent, _, cx| {

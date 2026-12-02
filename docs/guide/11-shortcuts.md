@@ -253,5 +253,6 @@ to the sound from before.
 | Rename the project | Double-click its name in the toolbar |
 | Surf a plug-in's sounds | Click its sound line's name, then ↑ ↓ play, Return keeps, Esc goes back |
 | Change a knob, fader or box | Drag up or down (Shift or Cmd: fine), or scroll over it |
+| Step a focused knob, volume, pan or send | ↑ ↓ ← → (Shift: finer; on a knob, Home and End go to the ends) |
 | Reset a knob, fader or box | Double-click or Option-click it |
 | More actions | Right-click (or Control-click on a Mac) |
