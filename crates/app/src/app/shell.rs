@@ -872,7 +872,7 @@ impl Shell {
         let mix = self.mix.clone();
         let peaks = self.timeline.read(cx).data.peaks.clone();
         if self.session.is_none() {
-            let v = cx.new(|cx| { let mut v = SessionView::new(doc, mix, cx); v.set_peaks(peaks); v });
+            let v = cx.new(|cx| { let mut v = SessionView::new(doc.clone(), mix, cx); v.set_peaks(peaks); v });
             let tl = self.timeline.clone();
             cx.subscribe(&v, move |_, _, ev: &crate::session_view::SessionEvent, cx| match ev {
                 crate::session_view::SessionEvent::Files { paths, track, scene } =>
@@ -886,6 +886,13 @@ impl Shell {
             self.session = Some(v);
         }
         let view = self.session.clone().unwrap();
+        // Live: Tab while dragging clips carries them into the other view, let go there.
+        let carry = if self.in_session { view.update(cx, |v, cx| v.take_clip_drag(cx)).map(crate::panels::state::Carry::Session) }
+            else { self.timeline.update(cx, |t, cx| t.take_clip_drag(cx)).map(crate::panels::state::Carry::Arrangement) };
+        if let Some(c) = carry {
+            doc.update(cx, |d, _| d.carry = Some(c));
+            crate::info::drag(cx, if self.in_session { "Let go on the timeline: the clip goes there" } else { "Let go on a slot: the clips go there" });
+        }
         self.in_session = !self.in_session;
         // Into Session View the MIDI menu leaves Map mode (it maps the arrangement), on its Controllers tab.
         if self.in_session && self.timeline.read(cx).midi_menu_tab() == Some(super::timeline::MidiTab::Map) {

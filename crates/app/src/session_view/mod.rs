@@ -390,6 +390,40 @@ impl SessionView {
         cx.notify();
     }
 
+    /// The track (or Main) whose column is under (x, y): its head, slots, stop button or strip (Live: a device dropped
+    /// on a Session track goes on that track).
+    fn column_track(&self, x: f32, y: f32, cx: &gpui::App) -> Option<project::types::Track> {
+        let song = self.song(cx);
+        let cols = self.cols(cx);
+        let id = match self.hit_at(x, y)?.hit {
+            Hit::Head(c) | Hit::Slot(c, _) | Hit::Blank(c) | Hit::Fill(c) | Hit::Stop(c) | Hit::Strip(Some(c), _) => cols.get(c)?.id.clone(),
+            Hit::MainHead | Hit::Strip(None, _) => song.main.as_ref()?.id.clone(),
+            _ => return None,
+        };
+        song.tracks.iter().chain(&song.returns).chain(&song.main).find(|t| t.id == id).filter(|t| !t.vca).cloned()
+    }
+    /// A plug-in from the browser dropped on a column: that track gets it at the end of its chain.
+    fn plugin_dropped(&mut self, d: &crate::panels::devices::PluginDrag, window: &mut Window, cx: &mut Context<Self>) {
+        let (x, y) = self.local(window.mouse_position());
+        let Some(t) = self.column_track(x, y, cx) else { return };
+        let (id, index) = (d.id.clone(), t.fx.len());
+        self.doc.update(cx, |doc, cx| { doc.select_track(Some(t.id.clone()), cx); cx.emit(crate::panels::DocEvent::AddPlugin { id, index }); });
+        cx.notify();
+    }
+    /// A card from the device chain dropped on another column: it moves there (Option copies), at the end of the chain.
+    fn card_dropped(&mut self, d: &crate::panels::devices::FxDrag, alt: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let (x, y) = self.local(window.mouse_position());
+        let Some(t) = self.column_track(x, y, cx) else { return };
+        if t.id == d.track && !alt { return; }
+        let song = self.song(cx);
+        let refused = song.tracks.iter().chain(&song.returns).chain(&song.main).find(|f| f.id == d.track).and_then(|f| editor_core::inserts::refused(f, &d.unit, &t));
+        if let Some(why) = refused { self.info = why.to_string(); cx.notify(); return; }
+        let (from, unit, to, at) = (d.track.clone(), d.unit.clone(), t.id.clone(), t.fx.len());
+        let what = if alt { format!("Copy {}", d.name) } else { format!("Move {}", d.name) };
+        self.doc.update(cx, |doc, cx| { doc.write(&what, cx, |e| e.copy_unit_to(&from, &unit, &to, at, !alt)); doc.select_track(Some(to.clone()), cx); });
+        cx.notify();
+    }
+
     fn mouse_down(&mut self, ev: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         window.focus(&self.focus, cx);
         // A click beside an open menu only closes it (the menu itself blocks clicks from reaching the view).
@@ -1045,7 +1079,46 @@ impl SessionView {
         }
     }
 
+    /// Tab while dragging a clip from a slot (Live): the drag ends here and the clip goes along to the Arrangement.
+    pub fn take_clip_drag(&mut self, cx: &mut Context<Self>) -> Option<String> {
+        if !matches!(self.drag, Some(Drag::Clip { moved: true, .. })) { return None; }
+        let Some(Drag::Clip { id, .. }) = self.drag.take() else { return None };
+        self.drop = None;
+        cx.notify();
+        Some(id)
+    }
+    /// Arrangement clips carried here with Tab let go on a slot: each goes into the slot of its track's column (the
+    /// first track's at the slot let go on, the next tracks' to the right), later clips of one track in the scenes
+    /// below. Live replaces what was in the slot. One undo step.
+    fn drop_carried(&mut self, x: f32, y: f32, cx: &mut Context<Self>) -> bool {
+        let Some(super::panels::state::Carry::Arrangement(ids)) = self.doc.update(cx, |d, _| d.carry.take()) else { return false };
+        let (song, cols) = (self.song(cx), self.cols(cx));
+        let Some((c0, s0)) = (match self.hit_at(x, y).map(|i| i.hit) { Some(Hit::Slot(c, s)) => Some((c, s)), Some(Hit::Fill(c)) => Some((c, None)), _ => None }) else { return true };
+        // The carried clips by track (in track order) and start.
+        let mut picked: Vec<&project::types::Clip> = song.clips.iter().filter(|c| ids.contains(&c.id)).map(|c| c.as_ref()).collect();
+        let order = |t: &str| song.tracks.iter().position(|x| x.id == t).unwrap_or(usize::MAX);
+        picked.sort_by(|a, b| order(&a.span.t).cmp(&order(&b.span.t)).then(a.span.s.total_cmp(&b.span.s)));
+        let mut tracks: Vec<&str> = picked.iter().map(|c| c.span.t.as_str()).collect();
+        tracks.dedup();
+        let plan: Vec<(String, String, usize)> = picked.iter().enumerate().filter_map(|(i, c)| {
+            let col = c0 + tracks.iter().position(|t| *t == c.span.t)?;
+            let k = picked[..i].iter().filter(|x| x.span.t == c.span.t).count();
+            Some((c.id.clone(), cols.get(col)?.id.clone(), k))
+        }).collect();
+        let first = s0.unwrap_or(song.session.scenes.len());
+        let made = self.doc.update(cx, |d, cx| d.write("Clips to Session", cx, |e| {
+            let mut made = 0;
+            for (id, track, k) in &plan {
+                let scene = match e.song().session.scenes.get(first + k) { Some(s) => s.id.clone(), None => e.add_scene("", None, false) };
+                if e.arrangement_to_slot(id, track, &scene).is_some() { made += 1; }
+            }
+            made
+        }));
+        if made < plan.len() { self.info = "A slot takes clips of its track's kind: MIDI on MIDI tracks, audio on audio tracks.".into(); }
+        true
+    }
     fn mouse_up(&mut self, ev: &MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) {
+        { let (x, y) = self.local(ev.position); if self.drop_carried(x, y, cx) { crate::info::drag(cx, ""); cx.notify(); return; } }
         let Some(d) = self.drag.take() else { return };
         let (x, y) = self.local(ev.position);
         self.cursor = self.cursor_at(x, y, ev.modifiers.alt, cx);
@@ -1320,6 +1393,8 @@ impl Render for SessionView {
             .on_mouse_up(MouseButton::Left, cx.listener(Self::mouse_up))
             .on_drag_move::<ExternalPaths>(cx.listener(Self::files_over))
             .on_drop(cx.listener(Self::files_dropped))
+            .on_drop(cx.listener(|this, d: &crate::panels::devices::PluginDrag, window, cx| this.plugin_dropped(d, window, cx)))
+            .on_drop(cx.listener(|this, d: &crate::panels::devices::FxDrag, window, cx| { let alt = window.modifiers().alt; this.card_dropped(d, alt, window, cx) }))
             .on_scroll(cx.listener(|this, ev: &ScrollEvent, _, cx| this.scroll_by(ev, cx)))
             .child(
                 canvas(

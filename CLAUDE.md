@@ -176,6 +176,12 @@ follow, add one line here in the same PR.
   Crop, Cmd+R Rename, Shift-click takes clips in between, Cmd-click toggles one, Shift+Option slides audio or MIDI
   (not a looping MIDI clip), Shift on an edge stretches, Option+scroll sizes the track, and a click on the loop brace
   picks it (arrows move it, Cmd+arrows double/halve/lengthen/shorten, Cmd+Shift+L selects its time).
+- Live's small details round 2 (Leo 2026-12-02, "do recs" 21-24 and 28-31 on the same page): clips dropped below the
+  last track get new tracks (`EditDoc::move_clips_to_new_tracks`), a plug-in or card dropped on a lane goes at the end of
+  that track's chain and below the tracks makes a new track; Session View columns take plug-in and card drops; Tab
+  while a clip drag runs carries it to the other view (`Doc::carry`, `Editor::arrangement_to_slot`); Clip View zooms
+  out to the whole file with draggable S/E flags (trims), edits every selected audio clip (gain steps relative), and
+  warp markers take Live's moves (press a hit, Shift slides, Cmd free, Cmd+I).
 - Tab switches Arrangement and Session View in every key set (Leo
   2026-11-28, "tab switch to session view"); Pro Tools' Tab to Transients is
   on Option+→ (Option+Tab still goes back). A control someone tabbed to keeps

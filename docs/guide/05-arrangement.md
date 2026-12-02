@@ -155,8 +155,10 @@ signature changes along.
   so an Option-click that slips doesn't leave a duplicate. A clip off the
   grid keeps its distance from the grid as it moves (Pro Tools' Relative
   Grid). A drag straight up or down to another track keeps its time, even if
-  your hand drifts a little sideways. The arrow keys move the selected clips
-  by the **Nudge** amount (below).
+  your hand drifts a little sideways. Drop clips below the last track and
+  each gets a new track of its own kind, as in Live. Press **Tab** while
+  dragging to carry them into Session View and drop them on slots. The arrow
+  keys move the selected clips by the **Nudge** amount (below).
 - **Select time**: drag anywhere in a clip below its name bar, or on empty
   space. See [Selecting a range](#selecting-a-range) below.
 - **Trim**: drag a clip's left or right edge. Where two clips meet,
@@ -286,6 +288,9 @@ showing. Click the name in its header to rename the clip. Below it:
   bar.beat.sixteenth, or drag up and down. **Set** puts Start or End at the
   playhead. To move the clip, drag it.
 - **Gain**, **Fade In** and **Fade Out**, and the fade shape.
+- Select several audio clips and Clip View edits all of them, as Live's
+  Clip View does: a typed Gain, the −6 to +6 steps (each clip from its own
+  gain), fades and their shape, Warp, its mode, Transpose and Formants.
 - The [warp settings](07-warping.md) and **Clip FX**. See [Render a plug-in
   onto a clip](08-mixing.md#render-a-plug-in-onto-a-clip).
 
@@ -297,7 +302,10 @@ playhead.
 To look closer, **Cmd+scroll** or pinch over the waveform to zoom at the
 pointer, and scroll to move along. Or drag down on the bar numbers to zoom
 in, up to zoom out, and sideways to move along, as in Live. Double-click them
-to see the whole clip again.
+to see the whole clip again. Zoom out past the clip to see the rest of its
+file, dimmed. Drag the **S** and **E** flags on the bar numbers to move where
+the clip starts and ends, as Live's Start and End markers; the audio stays
+where it plays. They snap to the grid; hold **Cmd** to move them freely.
 
 ![Clip View](images/clip-view.png)
 
@@ -654,7 +662,10 @@ plays to, such as **→ Keys Bus**, when it isn't Main.
   on/off. It needs the Togeda app, which lists your plug-ins.
 - Drag an insert up or down to reorder it, or onto another track's header to
   move it there, racks too. Hold **Option** to copy it instead, settings and
-  all. A preset dragged from the browser lands where you drop it.
+  all. A preset dragged from the browser lands where you drop it. Drop a
+  plug-in or an insert anywhere on a track's lane and it goes at the end of
+  that track's chain; drop it below the last track for a new track with it
+  (an instrument gets a MIDI track named after it).
 - **+**, or **+ Add Plug-in** on a track with none, lists your plug-ins to
   add one at the end. Plug-ins in your [collections](03-togeda-app.md#collections)
   come first. You can also drag one in from the browser's **Plug-ins**

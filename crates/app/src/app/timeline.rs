@@ -1175,8 +1175,11 @@ impl Timeline {
         let Some(doc) = self.doc.clone() else { return };
         let song = doc.read(cx).song.clone();
         if let Some(d) = self.drag.as_ref().filter(|d| d.moved && (d.mode != editor_core::edit::Mode::Move || !matches!(d.hit.zone, Zone::Body))) {
-            let p = edit::plan(&self.data.project, &self.spec(d, cx));
-            info::drag(cx, &info::drag_words(&song, &p, d.ids.len(), d.copy && matches!(p, Plan::Move { .. })));
+            let spec = self.spec(d, cx);
+            let p = edit::plan(&self.data.project, &spec);
+            let mut words = info::drag_words(&song, &p, d.ids.len(), d.copy && matches!(p, Plan::Move { .. }));
+            if matches!(p, Plan::Move { .. }) && edit::past_last(&self.data.project, &d.ids, spec.raw_tracks) { words.push_str(" · onto a new track"); }
+            info::drag(cx, &words);
             return;
         }
         let (ax, ay) = (x - self.view.lanes_x(), y - self.view.top());
@@ -1273,16 +1276,47 @@ impl Timeline {
         if let Some(w) = self.lanes.read(cx).words(&env, x, y) { return Over::Said(w); }
         match clip { Some(h) => clip_over(&h), None => Over::Lane }
     }
+    /// Tab while dragging clips by their name bars (Live): the drag ends here and its clips go along to Session View.
+    pub(super) fn take_clip_drag(&mut self, cx: &mut Context<Self>) -> Option<Vec<String>> {
+        let d = self.drag.as_ref()?;
+        if !(d.moved && d.mode == editor_core::edit::Mode::Move && !matches!(d.hit.zone, Zone::Body)) { return None; }
+        let d = self.drag.take()?;
+        cx.notify();
+        Some(d.ids)
+    }
+    /// A Session clip carried here with Tab let go: it goes on the track under the pointer at the grid line, one loop
+    /// long (as a launcher cell dragged onto the timeline).
+    fn drop_carried(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(doc) = self.doc.clone() else { return false };
+        let Some(crate::panels::state::Carry::Session(id)) = doc.update(cx, |d, _| d.carry.take()) else { return false };
+        let Some((x, y)) = self.pointer else { return true };
+        if x < self.view.lanes_x() { return true; }
+        let track = self.data.rows.track_at((y - self.view.top() + self.view.y_px).max(0.0)).and_then(|r| self.data.project.tracks.get(r)).map(|t| t.id.clone());
+        let tick = self.snap_beat(self.beat_at(x), false) * project::PPQ;
+        if let Some(made) = self.write("Clip to Arrangement", cx, |e| e.to_arrangement(&[(id, track)], tick)) {
+            if made.is_empty() { self.status("That track can't hold this clip (MIDI and audio stay apart)."); } else { self.sel.replace(made); self.share_sel(cx); }
+        }
+        true
+    }
     fn mouse_up(&mut self, cx: &mut Context<Self>) {
         crate::info::drag(cx, "");
+        if self.drop_carried(cx) { cx.notify(); return; }
         self.range_up(cx);
         self.finish_pick(cx);
         let Some(d) = self.drag.take() else { return };
         if !d.moved || (d.mode == editor_core::edit::Mode::Move && matches!(d.hit.zone, Zone::Body)) || self.doc.is_none() {
             return;
         }
-        let p = edit::plan(&self.data.project, &self.spec(&d, cx));
+        let spec = self.spec(&d, cx);
+        let p = edit::plan(&self.data.project, &spec);
         match p {
+            // Live: dropped below the last track, the clips go onto new tracks there.
+            Plan::Move { dbeats, .. } if edit::past_last(&self.data.project, &d.ids, spec.raw_tracks) => {
+                if let Some(r) = self.edit(if d.copy { "Copy to New Track" } else { "Move to New Track" }, cx, |e| e.move_clips_to_new_tracks(&d.ids, dbeats, d.copy)) {
+                    self.sel.replace(r);
+                    self.share_sel(cx);
+                }
+            }
             Plan::Move { dbeats, dtracks } => {
                 let name = if d.copy { "Copy" } else { "Move" };
                 // Lock Clip: locked clips stay (an Option-copy of them still works); the line says so.
