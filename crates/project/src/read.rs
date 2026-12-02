@@ -13,7 +13,6 @@ const MAX_DEPTH: u32 = 8;
 const MAX_RETURNS: usize = 4;
 const MACROS: usize = 8;
 const NOTE_LEN_MAX: f64 = 1024.0 * 4.0 * 960.0;
-const MIDI_BPM: f64 = 120.0;
 const TRACK_ROLES: [&str; 5] = ["drums", "bass", "chords", "lead", "pad"];
 const LAUNCH_Q: [&str; 9] = ["none", "1/16", "1/8", "1/4", "1/2", "1", "2", "4", "8"];
 pub const MAIN_OUT: &str = "master";
@@ -151,7 +150,7 @@ fn read_racks(d: &V, fx: &[FxSlot]) -> Vec<FxRack> {
 // ---------- Reading context ----------
 
 struct Ctx {
-    rate: f64, bpm: f64, sig: (u32, u32),
+    rate: f64, sig: (u32, u32),
     shifts: HashMap<String, f64>,
     video: Option<Value>, guide: Option<Value>,
     tempo: TempoMap,
@@ -479,7 +478,7 @@ fn auto_clamp(target: &str, v: f64) -> f64 {
 fn read_auto(roots: &Roots, nodes: &[(String, &V)], ctx: &Ctx) -> Vec<AutoLane> {
     let mut out: BTreeMap<String, AutoLane> = BTreeMap::new();
     fn lane<'a>(out: &'a mut BTreeMap<String, AutoLane>, node: &str, target: &str) -> &'a mut AutoLane {
-        out.entry(format!("{node}/{target}")).or_insert_with(|| AutoLane { node: node.into(), target: target.into(), read: true, pts: vec![] })
+        out.entry(format!("{node}/{target}")).or_insert_with(|| AutoLane { node: node.into(), target: target.into(), read: true, pts: vec![], keyed: false, steps: None })
     }
     let live: HashSet<&str> = nodes.iter().map(|(id, _)| id.as_str()).collect();
     for (id, n) in nodes {
@@ -488,7 +487,10 @@ fn read_auto(roots: &Roots, nodes: &[(String, &V)], ctx: &Ctx) -> Vec<AutoLane> 
             let Some(target) = k.strip_prefix("auto:") else { continue };
             let m = or(&PEER.auto_meta, mget(d, k));
             let read = m.as_ref().and_then(|m| m.get("read")).and_then(Value::as_bool) != Some(false);
-            lane(&mut out, id, target).read = read;
+            let l = lane(&mut out, id, target);
+            l.read = read;
+            l.keyed = true;
+            l.steps = mget(d, k).and_then(|raw| json(raw).get("steps").cloned());
         }
     }
     struct Range { id: String, s: f64, e: f64, keep: HashSet<String> }
@@ -749,7 +751,7 @@ pub fn read_song_with(inp: Inputs, mut inc: Option<(&mut ReadCache, Dirty)>) -> 
 
     let video = or(&PEER.video, mget(meta, "video"));
     let guide = or(&PEER.video_guide, mget(meta, "videoGuide"));
-    let ctx = Ctx { rate, bpm, sig, shifts, video: video.clone(), guide: guide.clone(), tempo };
+    let ctx = Ctx { rate, sig, shifts, video: video.clone(), guide: guide.clone(), tempo };
 
     // Tracks.
     let tree = match inc.as_mut() {

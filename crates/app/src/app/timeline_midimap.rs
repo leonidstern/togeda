@@ -129,6 +129,9 @@ impl Timeline {
             l.midi.lock().unwrap().set_mapped(self.midimap.map.sources(), self.midimap.map.on);
         }
         let msgs = l.midi.lock().unwrap().take_pending();
+        // A controller with a file plays its own layout (timeline_surface.rs), unless Map mode is learning from it.
+        let (mine, msgs): (Vec<_>, Vec<_>) = if self.midimap.map.on { (vec![], msgs) } else { msgs.into_iter().partition(|(p, _)| self.surface.takes(p)) };
+        self.surface_frame(mine, window, cx);
         let now = editor_core::midi::now_ms();
         let mut changed = false;
         let mut learned = false;
@@ -171,7 +174,7 @@ impl Timeline {
     }
 
     /// A controller moved a target: the same as the mouse on it (a move is live until it is let go, then one step).
-    fn midi_effect(&mut self, key: &str, v: f64, commit: bool, cx: &mut Context<Self>) {
+    pub(super) fn midi_effect(&mut self, key: &str, v: f64, commit: bool, cx: &mut Context<Self>) {
         let Some(doc) = self.doc.clone() else { return };
         let song = doc.read(cx).song.clone();
         let mut p = key.splitn(4, ':');

@@ -130,7 +130,7 @@ fn clip_j(s: &Song, c: &Clip) -> J {
 }
 fn s_(x: &str) -> J { J::Str(x.to_string()) }
 
-fn track_j(s: &Song, t: &Track) -> J {
+fn track_j(op: &Open, s: &Song, t: &Track) -> J {
     let mut o: Vec<(&str, J)> = vec![("id", s_(&t.id)), ("name", s_(&t.name)), ("kind", s_(&t.kind))];
     if t.midi { o.push(("midi", J::Bool(true))); }
     if t.group { o.push(("group", J::Bool(true))); if t.closed { o.push(("closed", J::Bool(true))); } }
@@ -139,10 +139,14 @@ fn track_j(s: &Song, t: &Track) -> J {
     o.push(("volumeDb", n(t.volume_db))); o.push(("pan", n(t.pan))); o.push(("mute", J::Bool(t.mute)));
     o.push(("out", t.out.as_ref().map_or(J::Null, |x| s_(x))));
     o.push(("plugins", arr(t.fx.iter().map(|f| {
-        // TODO: `preset` (the patch's name read out of the plug-in's saved state) and `settings` of inline state.
+        // Its preset or patch by name when its settings say, and which settings (a change made in the plug-in's window counts in diff).
+        let st = crate::ops_fx::stored_state(op, f);
+        let preset = crate::ops_fx::preset_name(st.as_deref());
         let mut p = vec![("key", s_(&f.key)), ("name", s_(&f.name)), ("vendor", s_(&f.vendor)), ("format", s_(&f.format)), ("bypass", J::Bool(f.bypass)),
             ("params", J::Obj(f.params.iter().map(|(k, v)| (k.clone(), n(*v))).collect()))];
-        if let Some(h) = &f.state_hash { p.push(("settings", s_(&h[..h.len().min(8)]))); }
+        if let Some(pr) = preset { p.insert(6, ("preset", J::Str(pr))); }
+        let settings = match (&f.state_hash, &st) { (Some(h), _) => Some(h[..h.len().min(8)].to_string()), (None, Some(st)) => { use sha2::{Digest, Sha256}; Some(hex(&Sha256::digest(st.as_bytes()))[..8].to_string()) } _ => None };
+        if let Some(h) = settings { p.push(("settings", s_(&h))); }
         obj(p)
     }).collect())));
     o.push(("clips", arr(s.clips.iter().filter(|c| c.span.t == t.id).map(|c| clip_j(s, c)).collect())));
@@ -163,8 +167,8 @@ pub fn data(o: &Open, s: &Song) -> J {
         ("sig", arr(vec![n(s.sig.0 as f64), n(s.sig.1 as f64)])), ("scale", scale_name(s).map_or(J::Null, J::Str)),
         ("end", s_(&bar(s, song_end(s)))),
         ("sections", arr(s.markers.iter().map(|k| obj(vec![("at", s_(&bar(s, k.tick))), ("name", s_(&k.name))])).collect())),
-        ("tracks", arr(s.tracks.iter().map(|t| track_j(s, t)).collect())),
-        ("returns", arr(s.returns.iter().map(|t| track_j(s, t)).collect())),
+        ("tracks", arr(s.tracks.iter().map(|t| track_j(o, s, t)).collect())),
+        ("returns", arr(s.returns.iter().map(|t| track_j(o, s, t)).collect())),
         ("main", obj(vec![("volumeDb", n(s.main.as_ref().map_or(0.0, |m| m.volume_db)))])),
         ("files", arr(s.files.iter().filter(|f| !f.deleted).map(|f| obj(vec![("hash", s_(&f.hash)), ("name", s_(&f.name)), ("seconds", n(fixed_num(f.frames / RATE, 3)))])).collect())),
     ])

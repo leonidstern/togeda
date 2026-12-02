@@ -275,7 +275,7 @@ impl Timeline {
                 let n: usize = made.iter().map(|m| m.3.len()).sum();
                 t.write("Reverse", cx, |e| for (h, name, frames, list) in &made {
                     e.add_file(h, name, *frames, None, false);
-                    for (c, o, gp, wm) in list { e.reverse_clip(&c.id, h, *o, gp, wm); }
+                    for (c, o, gp, wm) in list { let wm: Vec<project::tempo::WarpMarker> = wm.iter().map(|&(f, b)| project::tempo::WarpMarker { f, b }).collect(); e.reverse_clip(&c.id, h, *o, gp, &wm); }
                 });
                 t.tell(format!("Reversed {}. Cmd+Z plays {} forwards again", plural(n, "clip"), if n == 1 { "it" } else { "them" }));
                 cx.notify();

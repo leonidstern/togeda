@@ -92,7 +92,12 @@ pub struct Clip {
 #[derive(Debug, Clone, Serialize)]
 pub struct AutoPt { pub id: String, pub tick: f64, pub v: f64, pub sub: i64 }
 #[derive(Debug, Clone, Serialize)]
-pub struct AutoLane { pub node: String, pub target: String, pub read: bool, pub pts: Vec<AutoPt> }
+pub struct AutoLane {
+    pub node: String, pub target: String, pub read: bool, pub pts: Vec<AutoPt>,
+    /// The node holds an `auto:<target>` key for it, and that key's raw `steps` (what a DAWproject export reads).
+    #[serde(skip)] pub keyed: bool,
+    #[serde(skip)] pub steps: Option<Value>,
+}
 
 #[derive(Debug, Clone, Serialize)]
 pub struct Marker {

@@ -49,6 +49,7 @@ pub fn stamp(file: &Path) -> (f64, i64) {
 static ALT: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
 /// `--alt <name>`: every command works in that alternative of the project (ops_alt.rs).
 pub fn set_alt(a: Option<String>) { *ALT.lock().unwrap() = a; }
+pub fn current_alt() -> Option<String> { ALT.lock().unwrap().clone() }
 
 /// The .togeda of a project: the file itself, or the one in a project folder; with --alt, that alternative's.
 pub fn song_file_of(path: &str) -> Result<PathBuf> {
@@ -69,9 +70,13 @@ pub fn main_file_of(path: &str) -> Result<PathBuf> {
     bail!("no project at {path} (a project folder or a .togeda file)")
 }
 
-pub fn open(path: &str) -> Result<Open> {
+pub fn open(path: &str) -> Result<Open> { open_with(path, true) }
+/// `open`; `fresh` false when the caller has just asked the window to write (a project kept open by a serve).
+pub fn open_with(path: &str, fresh: bool) -> Result<Open> {
     let file = song_file_of(path)?;
-    freshen(&file);
+    if fresh { freshen(&file); }
+    // (stamped before the read: a file replaced during it reads as changed later, never the other way round)
+    let read = Some(stamp(&file));
     let parts = read_parts(&file)?;
     let doc = LoroDoc::new();
     doc.import(&parts.song).map_err(|e| anyhow!("song.loro: {e}"))?;
@@ -87,7 +92,6 @@ pub fn open(path: &str) -> Result<Open> {
     if basename(&own) == "Agents" && own.parent().is_some_and(|p| basename(p) == "Backups") { own = own.parent().unwrap().parent().unwrap().to_path_buf(); }
     else if basename(&own) == "Backups" { own = own.parent().unwrap().to_path_buf(); }
     let dir = if own.parent().is_some_and(|p| basename(p) == "Alternatives") { own.parent().unwrap().parent().unwrap().to_path_buf() } else { own.clone() };
-    let read = Some(stamp(&file));
     Ok(Open {
         file, dir, own, ed, project: parts.project.clone().unwrap_or_else(uuid), name, plugins: parts.plugins, versions: parts.versions,
         read, agent: "agent".into(), what: String::new(), read_only: false, comments_changed: false, parts_changed: false,
@@ -130,7 +134,7 @@ pub fn ask_window_full(dir: &Path, ask: &Ask, wait_ms: u64) -> Result<togeda_pro
 }
 /// `freshen`: the window writes the song now when it has it open, so this run reads the person's latest; and says
 /// once, loudly, when its page is too old to.
-fn freshen(file: &Path) {
+pub fn freshen(file: &Path) {
     let Some(dir) = file.parent() else { return };
     // Nothing unsaved in the window (its heartbeat says so): the file is what it has, no need to ask.
     if window_has(dir) && heartbeat(dir).is_none_or(|h| h["dirty"].as_bool() != Some(false)) {
@@ -209,10 +213,20 @@ fn keep_newest(dir: &Path, n: usize) { for (f, _) in togeda_files_newest(dir).in
 
 static BACKUP_SEQ: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
+/// A run asked from a comment writes only the asked project (guard.rs rec 3): checked by every save, and before a
+/// command writes anything else into a project's folder (a picture's file, an alternative).
+pub fn writable(file: &Path, name: &str) -> Result<()> {
+    if let Some(g) = crate::guard::guard_of() {
+        if !crate::guard::can_write(&g, file, &crate::guard::linked()) { bail!("This run was asked from a comment, so it changes only the asked project: {name} is read-only here (a project link in the person's own ask opens it for changes)."); }
+    }
+    Ok(())
+}
+
 /// Writes the project back: a backup of what was there first (Backups/Agents, the newest 20; Backups/, one every
 /// 5 minutes, the newest 10), then the new file in one move.
 pub fn save(o: &mut Open) -> Result<()> {
     let lock = with_lock(&o.file)?;
+    writable(&o.file, &o.name)?;
     // Someone wrote the file since this run read it (another agent, the window): their edits merge in (it's a CRDT).
     if o.file.exists() && o.read.is_some_and(|r| r != stamp(&o.file)) {
         let disk = read_parts(&o.file)?;
@@ -259,7 +273,9 @@ pub fn save(o: &mut Open) -> Result<()> {
         drop(lock);
         use togeda_project::inbox::Answer;
         match ask_window_full(&o.own, &Ask::Song(bytes?), 60_000)? {
-            Answer::Said(a) if a == "ok" => { o.read = Some(stamp(&o.file)); return Ok(()); }
+            // `read` stays as it was: the window may have written its own unsaved edits too, which this copy doesn't
+            // hold, so a serve opens the file again (kept.rs) and a later save merges them in.
+            Answer::Said(a) if a == "ok" => return Ok(()),
             Answer::Said(a) => bail!("Togeda has this project open and didn't take the edit: {a}"),
             // The window reads an ask before it takes the file away, so even an ask taken back may have been read:
             // say only what is known.

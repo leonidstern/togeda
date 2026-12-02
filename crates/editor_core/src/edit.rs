@@ -995,7 +995,7 @@ mod tests {
         doc.ed.tx("Add Plug-in", |e| { e.add_fx(&t, &project::edit::fx::NewFx { key: "k".into(), plugin: "p".into(), name: "P".into(), vendor: "v".into(), format: "AU".into(), inst: false }, false) });
         for h in [&a, &b] {
             doc.add_plugin_states([(h.clone(), vec![1, 2, 3])]);
-            doc.ed.tx("Settings", |e| { e.set_fx_state(&t, "k", "p", Some(h), &serde_json::Value::Null, &Default::default()) });
+            doc.ed.tx("Settings", |e| { e.set_fx_window_state(&t, "k", "p", Some(h), &serde_json::Value::Null, &Default::default()) });
         }
         doc.dirty = true;
         doc.save().unwrap();
@@ -1014,7 +1014,7 @@ mod tests {
         doc.ed.tx("Add Plug-in", |e| { e.add_fx(&t, &project::edit::fx::NewFx { key: "k".into(), plugin: "p".into(), name: "P".into(), vendor: "v".into(), format: "AU".into(), inst: false }, false) });
         let set = |doc: &mut EditDoc, h: &String| {
             doc.add_plugin_states([(h.clone(), h.as_bytes().to_vec())]);
-            doc.ed.tx("Settings", |e| { e.set_fx_state(&t, "k", "p", Some(h), &serde_json::Value::Null, &Default::default()) });
+            doc.ed.tx("Settings", |e| { e.set_fx_window_state(&t, "k", "p", Some(h), &serde_json::Value::Null, &Default::default()) });
         };
         set(&mut doc, &a);
         crate::versions::save_named(&mut doc, "With A").unwrap();

@@ -8,7 +8,9 @@ use std::collections::HashSet;
 impl Editor {
     /// Takes the audio and notes between ticks `s` and `e` out of `tracks` (the arrangement, not take lanes); clips
     /// across an edge are trimmed or split there.
-    pub fn clear_range(&mut self, tracks: &[String], s: f64, e: f64) {
+    pub fn clear_range(&mut self, tracks: &[String], s: f64, e: f64) { self.clear_range_with(tracks, s, e, true); }
+    /// `clear_range`, committing only when asked (Consolidate adds its clip before the one commit).
+    pub fn clear_range_with(&mut self, tracks: &[String], s: f64, e: f64, commit: bool) {
         if e <= s { return; }
         let song = self.song();
         let mut work = Work::new(&song.clips);
@@ -18,7 +20,7 @@ impl Editor {
             if self.shut(t) || !seen.insert(lane_key(t, &None)) { continue; }
             self.clear_span(&song, t, &None, s, e, &HashSet::new(), &mut work);
         }
-        self.commit();
+        if commit { self.commit(); }
     }
 
     /// Puts copies of clips in at the given spans (each clip's sound and notes come along), over what is there.

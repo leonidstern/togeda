@@ -322,6 +322,9 @@ impl Shell {
         self.audio = Some(menu);
         cx.notify();
     }
+    /// The open Audio menu (shots set its status).
+    #[cfg(feature = "shots")]
+    pub(crate) fn audio_menu(&self) -> Option<Entity<crate::panels::audio::AudioMenu>> { self.audio.clone() }
     /// What floats over the window: the Audio menu above the info bar's right end, with a layer that closes it on a
     /// click anywhere else.
     fn floating(&self, cx: &mut Context<Self>) -> Option<gpui::Div> {
@@ -948,7 +951,8 @@ impl Render for Shell {
         let floating = self.floating(cx);
         self.win = Some(window.window_handle());
         // The loader waits for the project's plug-ins (60 s at most), then the whole editor shows.
-        let loading = if self.loader_done { None } else {
+        let shot = cx.try_global::<super::loader::LoaderShot>().map(|s| (s.0.clone(), s.1));
+        let loading = if let Some((p, t)) = shot { Some(super::loader::view(p.as_ref(), t)) } else if self.loader_done { None } else {
             match self.loader_state(cx) {
                 Some((p, false)) => { window.request_animation_frame(); Some(super::loader::view(p.as_ref(), self.opened.elapsed().as_millis() as u64)) }
                 Some((_, true)) => { self.loader_done = true; None }
@@ -1255,6 +1259,7 @@ impl Shell {
             ("playing", yes(tl.want_playing)),
             ("playhead", format!("{:.2}", tl.view.playhead)),
             ("zoom", format!("{:.1}", tl.view.ppb)),
+            ("cursor", format!("{:?}", tl.cursor)),
             ("info", cx.try_global::<crate::info::Info>().map_or(String::new(), |i| i.text().to_string())),
         ];
         if let Some(doc) = &self.doc {
@@ -1275,6 +1280,7 @@ impl Shell {
             let sel: Vec<_> = d.selected_clips.ids().iter().filter_map(|i| s.clips.iter().find(|c| &c.id == i)).collect();
             g.push(("track_names", names(&|_| true)));
             g.push(("muted_tracks", names(&|t| t.mute)));
+            g.push(("hidden_tracks", names(&|t| d.hidden.contains(&t.id)))); // for this person (the Tracks list)
             g.push(("protected_tracks", names(&|t| t.protect.is_some())));
             g.push(("group_tracks", names(&|t| t.group)));
             g.push(("vca_tracks", names(&|t| t.vca)));
@@ -1282,6 +1288,7 @@ impl Shell {
             g.push(("sections", s.sections.iter().map(|x| format!("{}@{:.2}", x.name, x.start / project::PPQ)).collect::<Vec<_>>().join(", ")));
             g.push(("bpm", format!("{}", s.bpm)));
             g.push(("selected_clip_starts", sel.iter().map(|c| format!("{:.2}", c.span.s / project::PPQ)).collect::<Vec<_>>().join(", ")));
+            g.push(("selected_clip_tracks", sel.iter().map(|c| track(&c.span.t)).collect::<Vec<_>>().join(", ")));
             g.push(("selected_clip_gains", sel.iter().map(|c| format!("{}", c.gain_db)).collect::<Vec<_>>().join(", ")));
             g.push(("selected_clip_fades", sel.iter().filter(|c| c.fades.is_some()).count().to_string()));
             g.push(("selected_clip_muted", sel.iter().filter(|c| c.mute).count().to_string()));

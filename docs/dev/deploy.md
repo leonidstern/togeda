@@ -7,9 +7,9 @@
 | `Bridge` | Changes to `native/` | Builds, tests and publishes the Togeda app. See [bridge.md](bridge.md) |
 | `Docs site` | Changes to `docs/guide/` or `docs/site/` on `main` | Builds the user guide and publishes it to the Pages project `togeda-site` |
 
-UI and screenshot checks (`pnpm ui:check`, `scripts/menus-e2e.mjs`) run on
+UI and screenshot checks run on
 your own machine only, not in CI. So do the other browser end-to-end tests
-and the workflow scenarios: `web/scripts/local-tests.sh` (see
+and the native app's workflow scripts: `web/scripts/local-tests.sh` (see
 [setup.md](setup.md#tests-on-your-computer)).
 
 ## Open pages after a deploy

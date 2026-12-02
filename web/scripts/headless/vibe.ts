@@ -287,10 +287,14 @@ export function storyOf(m: MusicLike): Story | null {
 
 /** Two stories' shapes compared (rec 6): the gaps, in words, from the curves' shapes, not their levels. */
 export function storyGaps(mine: Story, theirs: Story): string[] {
+  // (a story without an energy curve, as an old or hand-made profile may keep it: nothing to compare)
+  if (!mine.energy?.length || !theirs.energy?.length) return [];
   const res = (v: number[], k = 16) => Array.from({ length: k }, (_, i) => v[Math.min(v.length - 1, Math.floor((i / k) * v.length))]);
   const a = res(mine.energy), b = res(theirs.energy), mu = (v: number[]) => v.reduce((x, y) => x + y, 0) / v.length;
-  const ma = mu(a), mb = mu(b), cov = a.reduce((x, v, i) => x + (v - ma) * (b[i] - mb), 0), sd = Math.sqrt(a.reduce((x, v) => x + (v - ma) ** 2, 0) * b.reduce((x, v) => x + (v - mb) ** 2, 0));
-  const corr = sd > 0 ? cov / sd : 0, out: string[] = [];
+  const ma = mu(a), mb = mu(b), cov = a.reduce((x, v, i) => x + (v - ma) * (b[i] - mb), 0);
+  const va = a.reduce((x, v) => x + (v - ma) ** 2, 0), vb = b.reduce((x, v) => x + (v - mb) ** 2, 0), sd = Math.sqrt(va * vb);
+  // (two flat curves are the same shape; a flat one against one that moves is not)
+  const corr = sd > 0 ? cov / sd : va === 0 && vb === 0 ? 1 : 0, out: string[] = [];
   const dp = Math.round((mine.peakAt - theirs.peakAt) * 100);
   if (Math.abs(dp) >= 15) out.push(`peak ${Math.abs(dp)}% ${dp < 0 ? "earlier" : "later"} than theirs (${Math.round(mine.peakAt * 100)}% against ${Math.round(theirs.peakAt * 100)}%)`);
   const full = (s2: Story) => { const t = Math.max(...s2.energy); return s2.energy.findIndex((x) => x >= t * 0.8) / s2.windows; };

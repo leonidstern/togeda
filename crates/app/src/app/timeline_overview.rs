@@ -132,7 +132,8 @@ impl Timeline {
 fn paint(p: &Picture, strip: &Rc<Cell<(f32, f32)>>, b: Bounds<Pixels>, window: &mut gpui::Window) {
     let (ox, oy, w, h) = (f32::from(b.origin.x), f32::from(b.origin.y), f32::from(b.size.width), f32::from(b.size.height));
     strip.set((ox, w));
-    let x = |t: f64| ox + (t / p.total) as f32 * w;
+    let dpr = window.scale_factor().max(1.0);
+    let x = |t: f64| ((ox + (t / p.total) as f32 * w) * dpr).round() / dpr; // whole device pixels, never shimmering
     window.paint_quad(fill(b, theme::c(theme::FILL_1_SOLID)));
     // Sections, every other one a little lighter.
     for (i, (s, e)) in p.sections.iter().enumerate() {
@@ -151,11 +152,11 @@ fn paint(p: &Picture, strip: &Rc<Cell<(f32, f32)>>, b: Bounds<Pixels>, window: &
         window.paint_quad(fill(rect(x(p.looped.s), oy + 2.0, x(p.looped.e) - x(p.looped.s), 2.0), c));
     }
     // What the timeline shows: a blue box.
-    let (a, e) = (x(p.view.0).round(), x(p.view.1).round());
+    let (a, e) = (x(p.view.0), x(p.view.1)); // already on device pixels
     let bw = (e - a).max(2.0);
     window.paint_quad(fill(rect(a, oy, bw, h), theme::c(theme::FILL_2)));
     window.paint_quad(gpui::outline(rect(a + 1.0, oy + 1.0, (bw - 2.0).max(2.0), h - 2.0), theme::c(theme::ACCENT), gpui::BorderStyle::default()));
     window.paint_quad(gpui::outline(rect(a, oy, bw, h), theme::c(theme::ACCENT), gpui::BorderStyle::default()));
     // The playhead.
-    window.paint_quad(fill(rect(x(p.playhead).round(), oy, 1.0, h), theme::c(theme::FG)));
+    window.paint_quad(fill(rect(x(p.playhead), oy, 1.0, h), theme::c(theme::FG)));
 }

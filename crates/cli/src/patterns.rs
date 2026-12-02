@@ -248,3 +248,33 @@ pub fn route_drums(notes: &[NoteIn], kit: &[(String, String, i64)]) -> Routed {
     }
     r
 }
+
+/// generative/index.ts leanKey: a lean loop's first bar as rows, from its notes.
+fn lean_key(p: &Pattern) -> Option<String> {
+    let notes = p.notes()?;
+    let mut rows = [[b'.'; 16], [b'.'; 16], [b'.'; 16]];
+    for (pitch, at, _, v) in notes {
+        if at >= 4.0 || v < 40.0 { continue; }
+        let r = if pitch == 36 || pitch == 35 { 0 } else if [37, 38, 39, 40].contains(&pitch) { 1 } else if [42, 44, 46, 51, 53].contains(&pitch) { 2 } else { continue };
+        rows[r][(js_round(at * 4.0) as i64).rem_euclid(16) as usize] = b'x';
+    }
+    Some(rows.iter().map(|r| String::from_utf8_lossy(r).to_string()).collect::<Vec<_>>().join("|"))
+}
+/// generative/index.ts nearestLoop: the drummer loop whose first bar is closest to these three rows (kick, snare, hats).
+pub fn nearest_loop(rows: [&str; 3]) -> Option<(Pattern, f64)> {
+    let mut best: Option<(Pattern, f64)> = None;
+    for p in all_patterns().into_iter().filter(|p| (p.0.get("loop").is_some_and(|l| !l.is_null()) || (p.source() == "lean" && !p.fill())) && p.kind() == "drums") {
+        let key = p.0.get("loop").and_then(|l| l.get("key")).and_then(Value::as_str).map(str::to_string).or_else(|| lean_key(&p));
+        let Some(key) = key.filter(|k| !k.is_empty()) else { continue };
+        let first = key.split('/').next().unwrap_or("");
+        let bar: Vec<&str> = first.split('|').collect();
+        let mut d = 0.0;
+        for k in 0..3 { for i in 0..16 {
+            let a = bar.get(k).and_then(|b| b.chars().nth(i)) == Some('x');
+            let b = rows[k].chars().nth(i).is_none_or(|c| c != '.');
+            if a != b { d += if k < 2 { 2.0 } else { 1.0 }; }
+        } }
+        if best.as_ref().is_none_or(|b| d < b.1) { best = Some((p, d)); }
+    }
+    best
+}

@@ -27,7 +27,7 @@ fn build() -> Peer {
         ("w", int_r(Some(0.0), None)), ("h", int_r(Some(0.0), None)),
         ("tc", S::Num { gte: Some(0.0), gt: None, lte: None, lt: Some(86400.0 * 60.0), int: true }),
         ("by", str_()),
-        ("code", catch(opt(S::Enum(&["svg", "html"])), None)),
+        ("code", catch(opt(S::Enum(&["svg", "html", "cut"])), None)),
         ("src", catch(opt(S::Str { max: Some(2000), re: Some(|s| s.starts_with("https://")) }), None)),
     ]);
     let video_copy = || S::Obj(vec![

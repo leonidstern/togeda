@@ -120,9 +120,82 @@ Choose **Transport › Panic (All Notes Off)** (Cmd+Shift+., as Pro Tools' All
 MIDI Notes Off). Every instrument lets go of every note and every plug-in's
 tail is cut at once; the project keeps playing.
 
+## Controllers with their own layout
+
+**Your controller knows what you're on.** A controller with a controller
+file plays its own layout, with no mapping: the plug-in you select is on its
+knobs, its on/off and switches are on its keys, and with steps on, the MIDI
+clip you select is on its keys, a step each. Togeda comes with the o11's
+file. You or your agent add others as small text files.
+
+**The plug-in on the knobs.** Select a track, or a plug-in in its Device
+View, and its settings are on the knobs, in the order sound goes through it:
+oscillators, filter, amp, then the rest, with the volume or dry/wet on the
+last knob. Switches sit on the key under their part's knob (Filter Type under
+Filter Cutoff), and the last key turns the plug-in on and off. A key with an
+on/off lights green when it's on. A turn is heard at once and is one Undo
+step once you let go, and Touch and Latch record it as they record the mouse.
+Left and right go to the plug-in before or after on the track.
+
+**Your map, everywhere.** A map you make for a plug-in (in the o11 app, say)
+is kept for you and used for that plug-in in every project and on every
+track. Other plug-ins get AutoMap's. Your maps stay on your Mac and never go
+into the project, so a collaborator's controller is theirs.
+
+**Steps in the clip.** With steps on (Fn+S on the o11), the keys are the
+16 steps of one bar of the MIDI clip you select, or the one under the
+playhead on the selected track, as on Push:
+
+- A key turns its step on, at the pitch you used last, or off.
+- Its knob moves the step's notes a semitone a step. With Ctrl held it sets
+  their velocity, with Alt their length.
+- Shift and Alt with a key makes that step the clip loop's last.
+- Tab and a key puts a random note near your pitch on the step. Tab, Shift
+  and a key does it to every step that's on in the bar.
+- Left and right go to the bar before or after.
+
+The keys light green for a step that's on, white where it plays, and in
+shades of green for velocity or length while Ctrl or Alt is held. Every
+change is the clip's notes, so the piano roll shows it, and each is a named
+Undo step. A controller file's keys and knobs never play your instrument or
+go into a recording. MIDI Map mode still maps them.
+
+### Add a controller
+
+**One small file.** Put a `.toml` file in **Music › Togeda › Controllers**
+and Togeda reads it within two seconds, again each time it changes. A file
+with the same name as the o11's replaces it. A file it can't read is named in
+the info bar with what's wrong.
+
+```toml
+name = "My Pads"
+ports = ["My Pads*"]              # the controller's MIDI port names, * for any text
+channel = 1                       # 1-16
+palette = "on-off"                # key lights: "on-off" (127 lit), or "o11"
+[controls]
+keys = { notes = "36..51", light = true }
+knobs = { cc = "21..36", mode = "relative-64" }   # or absolute, twos-complement, sign-magnitude
+touch = { cc = "41..56" }         # optional: 127 touched, 0 let go
+held = { ctrl = 103, alt = 104, shift = 107, tab = 108 }
+page = { left = 105, right = 106 }
+steps = { cc = 102 }              # 127 steps on, 0 off
+```
+
+### For companion apps
+
+**Show what Togeda shows.** The o11 app shows the plug-in, its knobs and
+the steps on its screen, as it does for Ableton Live and Bitwig, and its maps
+come back to Togeda. Togeda connects to the app on 127.0.0.1, port 47012,
+and sends one JSON object a line: `hello` (with `"daw": "Togeda"` and a
+proof of the key in `~/.config/o11-bridge/live.key`), `device` (the plug-in,
+its settings and what's on the knobs and keys), `values` (settings that
+moved), `touch`, `steps` and `bye`. It takes `proof`, `map`, `running` and
+`hello` back. Any app that listens there with the same messages can do the
+same.
+
 ## Coming next
 
 **More controllers on the way.** Mackie Control and HUI controllers (Avid S1, Icon, X-Touch and others) with
-their fader banks, scribble strips and transport, and grid controllers such
-as Launchpad and APC for the clip slots, are planned. Until then, these work
-in their plain MIDI mode.
+their fader banks, scribble strips and transport are planned. Grid
+controllers such as Launchpad and APC can have their own layout today with a
+controller file; until you add one, they work in their plain MIDI mode.

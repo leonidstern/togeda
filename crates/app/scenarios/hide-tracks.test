@@ -1,0 +1,8 @@
+# The Tracks list's tickbox hides a track for you, Show All brings it back.
+open: Demo Song
+size: 1440x900
+click:58,156
+click:22.5,344
+expect:hidden_tracks=Bass
+click:127,284
+expect:hidden_tracks=

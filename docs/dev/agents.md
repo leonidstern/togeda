@@ -169,8 +169,7 @@ marks) and puts the video in the project's folder, `Picture/<name>`
 (copied whole; a file of the same name and size stays); the Togeda window
 links it from there by itself (Bridge `songPicture`, then `openRead`;
 `PictureTrack.fromFolder`), keeps its copy as for a linked file, and
-plays it with no Link Video… click (Leo 2026-11-28, "build it"). Test:
-`web/scripts/agent-picture-e2e.mjs`. `--markers` adds a section
+plays it with no Link Video… click (Leo 2026-11-28, "build it"). `--markers` adds a section
 per shot. VP9 doesn't decode on a Mac: it says so.
 
 **compare, further** (Leo 2026-11-28, "do recs and 6,7,8,9"): ten octave
@@ -242,7 +241,7 @@ web/src/arrange/cutting.ts (pieces from cut points, hits added and
 removed by hand, grid lines, reverse and normalize gains) and
 loopPlace.ts (`loop --pick`). Test:
 web/scripts/cutting-test.mjs (a stand-in onsets finder without
-togeda-render), cutting-e2e.mjs for the page.
+togeda-render).
 
 **Drum kits** (pick 5): `kit <p> <clips|tracks> [--hits|--every|--at]`
 slices clips (else a pad a clip) into WAVs in Audio Files and puts them in
@@ -488,8 +487,7 @@ equally loud and Keep keeps it. Up to 8 a place, `--name`/`--why` in order, `--b
 `--list`, `--keep`, `--replace`, `--clear`. Model: clip `offers`/`offerOn`, slot
 `offers` (pad entries have `pad`) and `padOn` (src/arrange/offers.ts); the page plays a
 step for one person through `heardModel` (`st.tryOffer`), plug-ins through the card's sound
-line (surf.ts source "claude"). Test: scripts/sound-offers-test.mjs (CLI),
-scripts/sound-offers-e2e.mjs (page).
+line (surf.ts source "claude"). Test: scripts/sound-offers-test.mjs (CLI).
 To offer versions of a section, make variant scenes (`togeda scene`) the person launches
 and drags onto the timeline; A/B/C takes on replies, clip alternatives and
 Agents Propose were removed (Leo 2026-11-29). `reply --choice` asks in words.

@@ -226,7 +226,7 @@ impl DevicePanel {
                 let (tid, kid, plugin, reference) = (track.clone(), key.clone(), s.plugin.clone(), keep.reference.clone());
                 doc.update(cx, |d, cx| d.write(&keep.step, cx, move |e| {
                     e.set_surfed(&tid, &kid, reference.as_ref(), match &was { Some(w) => project::edit::Was::Set(w), None => project::edit::Was::Keep });
-                    e.set_fx_state(&tid, &kid, &plugin, hash.as_deref(), &info, &params);
+                    e.set_fx_window_state(&tid, &kid, &plugin, hash.as_deref(), &info, &params);
                 }));
                 p.surf_end(&track, &key, cx);
             });

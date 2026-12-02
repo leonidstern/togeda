@@ -332,6 +332,7 @@ struct Bridge::Session {
     std::map<std::tuple<std::string, std::string, uint64_t>, std::set<int>> changed;
     bool midi = false;             // the page takes MIDI controllers ("midiOn")
     std::string thru;              // the track whose instrument plays what the controllers play ("midiThru")
+    std::set<std::string> surfaces;  // ports a controller file drives ("midiSurface"): never played on `thru`
     bool hardware = false;         // the page asked about outboard gear ("hwStatus"): changes go to it
     bool media = false;            // a window page's media connection (MediaStore.h): only "media" requests
 };
@@ -1425,8 +1426,9 @@ bool Bridge::handleHardware(const SessionPtr& sp, const std::string& t, const js
         std::thread([weak, onMain = onMain_, hub, out, in, this] {
             int frames = 0;
             std::string error;
-            const bool ok = hub->ping(out, "", 0, in, frames, error);
-            if (ok) hub->setRoundTrip(frames);
+            const int at = hub->rate();
+            bool ok = hub->ping(out, "", 0, in, frames, error);
+            if (ok && !hub->setRoundTrip(frames, at)) ok = false, error = "The engine rate changed while calibrating: calibrate again.";
             hub->release();
             onMain([this, weak, ok, frames, error] {
                 auto s2 = weak.lock();
@@ -1617,6 +1619,9 @@ bool Bridge::handleNative(const SessionPtr& sp, const std::string& t, const json
         }, options_.dataDir / "Native Cache", rate);  // long files play from their decoded copy there
         native_->setTakeFolder(options_.dataDir / "Takes");  // takes written as they record (recs 17)
         nativeOut_ = NativeOut::make(options_.nativeNullOut, rate);
+        // The interface and the microphone run at the engine's rate too (a change reopens them).
+        if (hardware_) hardware_->setRate(rate);
+        if (mic_) mic_->setRate(rate);
         nativeOut_->setBuffer(int(std::clamp(num(msg, "buffer", NativeOut::kDefaultBuffer), 16.0, 8192.0)));
         nativeOut_->setExclusive(flag(msg, "exclusive"));
         std::string error;
@@ -1752,11 +1757,6 @@ bool Bridge::handleNative(const SessionPtr& sp, const std::string& t, const json
     if (t == "nativeRec") {
         const int track = int(whole(msg, "track", -1, -1, 1 << 20)), pair = int(whole(msg, "pair", -1, -1, 1 << 20));
         std::string error;
-        // The interface and the microphone run at 48 kHz for now (HardwareHub::kRate): a take from them at another
-        // engine rate would land at the wrong speed. A track's output records at any rate.
-        const bool fromInput = flag(msg, "mic") || track < 0;
-        if (fromInput && native_->rate() != HardwareHub::kRate)
-            return fail("native", "Recording from an input needs the engine at 48 kHz for now (Audio menu, Engine Rate)."), true;
         // The microphone (rec 18): the Mac's input, its first channel the take (the page keeps it mono).
         if (flag(msg, "mic")) {
             if (!mic_) return fail("native", "This version of the app can't record the microphone."), true;
@@ -1790,8 +1790,6 @@ bool Bridge::handleNative(const SessionPtr& sp, const std::string& t, const json
     if (t == "nativeTakeDone") return nativeTake_ = NativeEngine::Take{}, true;
     if (t == "nativeMonitor") {  // input monitoring (rec 8): pair into Main at track's fader; track -1: off
         const int track = int(whole(msg, "track", -1, -1, 1 << 20)), pair = int(whole(msg, "pair", -1, -1, 1 << 20));
-        if (track >= 0 && native_->rate() != HardwareHub::kRate)
-            return fail("native", "Input monitoring needs the engine at 48 kHz for now (Audio menu, Engine Rate).");
         native_->monitor(track, pair, track >= 0 ? hardware_ : nullptr);
         return true;
     }
@@ -1850,7 +1848,7 @@ bool Bridge::handleNative(const SessionPtr& sp, const std::string& t, const json
             for (int i = 0; i < 150 && !mic->running(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(10));
             if (!mic->running()) error = "The microphone didn't open.";
             else {
-                constexpr int kRate = HardwareHub::kRate, quiet = kRate / 20, span = kRate;
+                const int kRate = mic->rate(), quiet = kRate / 20, span = kRate;
                 std::this_thread::sleep_for(std::chrono::milliseconds(100));  // a little of the room first
                 auto heard = std::make_shared<std::atomic<uint64_t>>(0);
                 onMain([this, heard] {
@@ -1885,7 +1883,7 @@ bool Bridge::handleNative(const SessionPtr& sp, const std::string& t, const json
                                 for (int i = 0; i < kBeep; ++i) c += double(beep[i]) * l[size_t(at + i)];
                                 if (std::fabs(c) > best) best = std::fabs(c), frames = at - quiet;
                             }
-                            mic->setRoundTrip(std::max(0, frames));
+                            if (!mic->setRoundTrip(std::max(0, frames), kRate)) error = "The engine rate changed while calibrating: calibrate again.";
                         }
                     }
                 }
@@ -4305,7 +4303,7 @@ void Bridge::flushMidi() {
         auto tr = s.tracks.find(s.thru);
         if (tr != s.tracks.end() && tr->second.chain)
             for (auto& [port, d] : q)
-                if (!d.empty() && d[0] >= 0x80 && d[0] < 0xF0) tr->second.chain->liveMidi(d.data(), d.size());
+                if (!d.empty() && d[0] >= 0x80 && d[0] < 0xF0 && !s.surfaces.count(port)) tr->second.chain->liveMidi(d.data(), d.size());
     }
     json ev = json::array();
     for (auto& [port, d] : q) ev.push_back({port, d});
@@ -4327,7 +4325,7 @@ void Bridge::flushMidi() {
     send(s, m);
 }
 
-// "midiOn", "midiFocus", "midiSet", "midiOut" and "midiTest"; false for anything else.
+// "midiOn", "midiFocus", "midiSurface", "midiSet", "midiOut" and "midiTest"; false for anything else.
 bool Bridge::handleMidi(const SessionPtr& sp, const std::string& t, const json& msg) {
     Session& s = *sp;
     if (t.rfind("midi", 0) != 0) return false;
@@ -4343,6 +4341,13 @@ bool Bridge::handleMidi(const SessionPtr& sp, const std::string& t, const json& 
         auto tr = msg.find("track");
         s.thru = tr != msg.end() && tr->is_string() ? tr->get<std::string>() : std::string();
         thruNative(s);
+        return true;
+    }
+    if (t == "midiSurface") {  // {ports: [...]}: the window's controller files drive them, so they play nothing
+        s.surfaces.clear();
+        if (auto ps = msg.find("ports"); ps != msg.end() && ps->is_array())
+            for (const auto& p : *ps)
+                if (p.is_string() && s.surfaces.size() < 64) s.surfaces.insert(p.get<std::string>().substr(0, 300));
         return true;
     }
     if (t == "midiFocus") {
