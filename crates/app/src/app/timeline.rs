@@ -189,6 +189,9 @@ pub(super) struct Timeline {
     pub(super) take_edit: Option<timeline_takes::TakeEdit>,
     /// A header pressed (it may move its track), a track's bottom edge pressed (its height), and the selections kept.
     pub(super) reorder: Option<timeline_tracks::ReorderDrag>,
+    /// An insert line pressed on a header (it may be dragged), and where it or a card would drop (timeline_inserts.rs).
+    pub(super) ins_drag: Option<timeline_inserts::InsDrag>,
+    pub(super) ins_over: Option<timeline_inserts::InsOver>,
     /// The frame timer that scrolls a drag held at the edge is running.
     pub(super) scrolling: bool,
     pub(super) height_drag: Option<timeline_tracks::HeightDrag>,
@@ -1107,6 +1110,7 @@ impl Timeline {
         });
         ov.recording = self.recording_ov();
         ov.inserts = self.inserts_ov(cx);
+        ov.ins_drop = self.ins_over.as_ref().map(|o| (o.key.clone(), o.place));
         ov.checks = { let m = self.mix.read(cx); (m.mono, m.bypass) };
         ov.loud = self.live().map(|l| l.loudness());
         ov.main_meter = self.mix.read(cx).meters.get(mixer::MAIN_ID).map_or((0.0, 0.0), |(l, r)| (crate::kit::meter::level(*l), crate::kit::meter::level(*r)));
@@ -1569,6 +1573,11 @@ impl Render for Timeline {
                     .flex_1()
                     .on_hover(cx.listener(|this, over: &bool, _, cx| if !*over { this.pointer = None; crate::info::canvas(cx, ""); crate::info::pointer(cx, ""); }))
                     // Audio files from the Finder: onto the track under the drop, or new tracks (timeline_import.rs).
+                    // A card from the device chain or a plug-in from the browser onto a track header (timeline_inserts.rs).
+                    .on_drag_move::<crate::panels::devices::FxDrag>(cx.listener(|this, ev: &gpui::DragMoveEvent<crate::panels::devices::FxDrag>, _, cx| this.card_over(ev.event.position, ev.bounds.contains(&ev.event.position), cx)))
+                    .on_drag_move::<crate::panels::devices::PluginDrag>(cx.listener(|this, ev: &gpui::DragMoveEvent<crate::panels::devices::PluginDrag>, _, cx| this.card_over(ev.event.position, ev.bounds.contains(&ev.event.position), cx)))
+                    .on_drop(cx.listener(|this, d: &crate::panels::devices::FxDrag, window, cx| { let (at, alt) = (window.mouse_position(), window.modifiers().alt); this.card_dropped(d, at, alt, cx) }))
+                    .on_drop(cx.listener(|this, d: &crate::panels::devices::PluginDrag, window, cx| { let at = window.mouse_position(); this.plugin_dropped(d, at, cx) }))
                     .on_drop(cx.listener(|this, paths: &gpui::ExternalPaths, window, cx| {
                         let at = window.mouse_position();
                         this.drop_on_arrangement(paths.paths().to_vec(), at, cx);
@@ -1727,6 +1736,7 @@ impl Render for Timeline {
                         }
                         if this.height_drag.is_some() && ev.pressed_button == Some(MouseButton::Left) { this.height_move(ly, cx); }
                         if this.reorder.is_some() && ev.pressed_button == Some(MouseButton::Left) { this.reorder_move(ly, cx); }
+                        if this.ins_drag.is_some() && ev.pressed_button == Some(MouseButton::Left) { this.ins_move(lx, ly, cx); }
                         if this.loop_drag.is_some() && ev.pressed_button == Some(MouseButton::Left) { this.loop_move(lx, cx); }
                         if this.sec_drag.is_some() && ev.pressed_button == Some(MouseButton::Left) { this.section_move(lx, cx); }
                         if this.tempo_drag.is_some() && ev.pressed_button == Some(MouseButton::Left) { this.tempo_move(lx, ly, ev.modifiers.shift, cx); }
@@ -1741,7 +1751,8 @@ impl Render for Timeline {
                         this.plan_hover_at(lx, ly, cx);
                         this.hover(lx, ly, cx);
                     }))
-                    .on_mouse_up(MouseButton::Left, cx.listener(|this, _: &MouseUpEvent, _, cx| {
+                    .on_mouse_up(MouseButton::Left, cx.listener(|this, ev: &MouseUpEvent, _, cx| {
+                        this.ins_up(ev.modifiers.alt, cx);
                         this.loop_up(cx);
                         this.section_up(cx);
                         this.tempo_up(cx);
@@ -1758,6 +1769,8 @@ impl Render for Timeline {
                         cx.notify();
                     }))
                     .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _: &MouseUpEvent, _, cx| {
+                        this.ins_drag = None; // let go outside: nothing moves
+                        this.ins_over = None;
                         this.loop_up(cx);
                         this.section_up(cx);
                         this.tempo_up(cx);

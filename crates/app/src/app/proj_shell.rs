@@ -35,7 +35,7 @@ pub(super) fn make_project(p: ProjectIn, window: &mut Window, cx: &mut App) -> E
                     }
                     DocEvent::OpenPin(id) => this.open_pin(id, cx),
                     DocEvent::Selected(_) | DocEvent::ClipsSelected => this.sync_menus(cx),
-                    DocEvent::Compose | DocEvent::BringBack(_) => {}
+                    DocEvent::Compose | DocEvent::BringBack(_) | DocEvent::PickPlugin(_) | DocEvent::AddPlugin { .. } | DocEvent::TrackView => {}
                     DocEvent::NewComment(w) => this.new_comment(*w, cx),
                     DocEvent::Listen { s, e } => this.listen_bars(*s, *e, cx),
                 })
@@ -84,6 +84,8 @@ pub(super) fn make_project(p: ProjectIn, window: &mut Window, cx: &mut App) -> E
             lane_drag: None,
             curve_click: None,
             reorder: None,
+            ins_drag: None,
+            ins_over: None,
             take_edit: None,
             scrolling: false,
             height_drag: None,

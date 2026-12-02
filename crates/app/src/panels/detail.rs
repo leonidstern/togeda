@@ -48,6 +48,11 @@ impl DetailBar {
         crate::prefs::set("detailHidden", self.hidden.into());
         cx.notify();
     }
+    /// Shows Track View (a header's "+" or an insert's menu), the detail area too when it was hidden.
+    pub fn show_track(&mut self, cx: &mut Context<Self>) {
+        if self.hidden { self.toggle_hidden(cx); }
+        self.set_view(View::Track, cx);
+    }
     fn set_view(&mut self, v: View, cx: &mut Context<Self>) {
         if self.view == v { return; }
         self.view = v;

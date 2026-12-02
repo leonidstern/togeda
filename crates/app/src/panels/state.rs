@@ -33,6 +33,13 @@ pub enum DocEvent {
     NewComment(editor_core::chat::Where),
     /// Listen on an agent's card: loop these bars (ticks) and play.
     Listen { s: f64, e: f64 },
+    /// A header's "+" under its inserts (or Swap… in an insert's menu): the device chain opens its plug-in picker on
+    /// the selected track, to add at the end or to swap that slot (`Some(key)`); the detail view shows Track View.
+    PickPlugin(Option<String>),
+    /// A plug-in from the browser dropped on a track header: the selected track gets it at `index` of its chain.
+    AddPlugin { id: String, index: usize },
+    /// Show in Track View (an insert's menu): the detail view shows the selected track's devices.
+    TrackView,
 }
 
 /// A comment being written on one place (a menu's Add Comment… or Ask Agent…; the page's `collab.commentOn`): its

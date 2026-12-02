@@ -442,7 +442,11 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
             }
             if let Some(r) = ov.lanes.row(i) { lanes::paint::picker(window, cx, r, ox, y); } // which automation lane the track shows
             if let Some(h) = head { paint_head(window, cx, h, ox, y, th(i), chips_x - ox); }
-            if let Some(l) = ov.inserts.get(&t.id) { super::timeline::timeline_inserts::paint_inserts(window, cx, l, false, ox, y); }
+            let drop = ov.ins_drop.as_ref().filter(|(k, _)| k == &t.id).map(|(_, p)| *p);
+            match ov.inserts.get(&t.id) {
+                Some(l) => super::timeline::timeline_inserts::paint_inserts(window, cx, l, false, ox, y, drop),
+                None => if let Some(p) = drop { super::timeline::timeline_inserts::paint_drop(window, ox, y, p) },
+            }
             // Live's activator (the track's number, yellow while it plays) and S (blue while soloed for me).
             {
                 let (label, on, solo) = head.map_or((String::new(), true, false), |h| (h.label.clone(), !h.mute, h.solo));
@@ -504,7 +508,11 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
             text(window, cx, &crate::mixer::values::fmt_vol(db), kv.0 + kv.2 + 4.0, kv.1 + 4.0, T_XS, hex(theme::FG_2));
         }
         // Its inserts, one per line as a track's, and its output level (the engine's, as the Session View's strip shows it).
-        if let Some(l) = ov.inserts.get(crate::mixer::MAIN_ID) { super::timeline::timeline_inserts::paint_inserts(window, cx, l, false, ox, y); }
+        let drop = ov.ins_drop.as_ref().filter(|(k, _)| k == crate::mixer::MAIN_ID).map(|(_, p)| *p);
+        match ov.inserts.get(crate::mixer::MAIN_ID) {
+            Some(l) => super::timeline::timeline_inserts::paint_inserts(window, cx, l, false, ox, y, drop),
+            None => if let Some(p) = drop { super::timeline::timeline_inserts::paint_drop(window, ox, y, p) },
+        }
         crate::kit::meter::paint(window, rect(ox + HEADER_W - 22.0, y + 8.0, 10.0, 48.0), ov.main_meter);
         // Mono and Bypass (MainChecks.tsx): blue while on, heard only by me.
         for (r, on, txt) in [(crate::header::MONO, ov.checks.0, "Mono"), (crate::header::BYPASS, ov.checks.1, "Bypass")] {

@@ -54,6 +54,7 @@ pub mod export;
 pub mod fixture;
 pub mod import;
 pub mod inserts;
+pub mod missing;
 pub mod kitpads;
 pub mod lock;
 pub mod mac_lock;
