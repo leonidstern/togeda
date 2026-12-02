@@ -296,6 +296,7 @@ impl DevicePanel {
         let sf = self.surf.surfs.get(&t.id, &s.key).cloned();
         let name = surf::shown_name(&self.surf.surfs, &t.id, s);
         let ready = self.runs(&t.id, &s.key, cx);
+        let keep = sf.as_ref().is_some_and(|f| f.playing.is_some());
         let word = match &sf { Some(f) if f.busy && f.playing.is_none() => "Loading…".to_string(), _ => name.clone().unwrap_or_else(|| "No preset".into()) };
         let said = self.surf.says.get(&(t.id.clone(), s.key.clone())).cloned().or_else(|| sf.as_ref().filter(|f| !f.error.is_empty()).map(|f| f.error.clone()));
         let step = |dir: i32| {
@@ -327,8 +328,8 @@ impl DevicePanel {
                         .child(glyph::icon(Glyph::Chevron, 0.0, theme::c(theme::FG_2))))
                     .child(arrow(format!("surf-next-{key}"), Glyph::Chevron, -90.0, &format!("Next sound for {}", s.name), !ready).when(ready, |d| d.on_click(step(1)))))
                 .when(sf.is_some(), |d| d.child(div().ml_auto().flex().flex_none().min_h(theme::sp(5.)).items_center().gap(theme::sp(0.5))
-                    .child(tiny(format!("surf-keep-{key}"), "Keep", false, sf.as_ref().is_none_or(|f| f.playing.is_none()))
-                        .on_click(move |_, _, cx| { let (t, k) = (t3.clone(), k3.clone()); let _ = this3.update(cx, |p, cx| p.surf_keep(&t, &k, cx)); }))
+                    .child(tiny(format!("surf-keep-{key}"), "Keep", false, !keep)
+                        .when(keep, |d| d.on_click(move |_, _, cx| { let (t, k) = (t3.clone(), k3.clone()); let _ = this3.update(cx, |p, cx| p.surf_keep(&t, &k, cx)); })))
                     .child(tiny(format!("surf-back-{key}"), "Back", false, false)
                         .on_click(move |_, _, cx| { let (t, k) = (t4.clone(), k4.clone()); let _ = this4.update(cx, |p, cx| p.surf_back(&t, &k, cx)); })))))
             .children(said.map(|w| div().px(theme::sp(2.)).pb(theme::sp(0.5)).text_size(px(theme::T_XS)).text_color(theme::c(theme::WARNING)).child(w)))

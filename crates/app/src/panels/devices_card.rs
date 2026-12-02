@@ -82,7 +82,8 @@ impl DevicePanel {
         let ps: Vec<applink::msg::Param> = all.iter().map(to_param).collect();
         let picture = if gear || s.kit { None } else { pic::for_card(s.look.kind.as_deref(), &tags, &shown_name(s), &ps, running, bpm) };
         let band = match &picture { Some(Picture::Eq { bands, .. }) if !bands.is_empty() =>
-            Some(self.bands.get(&(t.id.clone(), s.key.clone())).copied().unwrap_or_else(|| pic::loudest(bands)).min(bands.len() - 1)), _ => None };
+            Some(self.bands.get(&(t.id.clone(), s.key.clone())).and_then(|l| bands.iter().position(|b| &b.label == l))
+                .unwrap_or_else(|| pic::loudest(bands)).min(bands.len() - 1)), _ => None };
         let by_id = |p: &applink::msg::Param| all.iter().find(|k| k.i == p.i && k.id == p.id).cloned();
         let mine: Vec<KnobView> = s.look.knobs.iter().flatten().filter_map(|id| all.iter().find(|k| &k.id == id).cloned()).collect();
         let knobs = if !mine.is_empty() { mine } else {
@@ -117,7 +118,7 @@ impl DevicePanel {
                 cx.stop_propagation();
                 let (ox, w) = bounds.get();
                 let i = pic::band_at(&bands, (f32::from(ev.position.x) - ox) / w);
-                this.bands.insert((tid.clone(), key.clone()), i);
+                if let Some(b) = bands.get(i) { this.bands.insert((tid.clone(), key.clone()), b.label.clone()); }
                 cx.notify();
             })))
             .into_any_element()

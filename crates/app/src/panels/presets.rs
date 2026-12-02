@@ -352,10 +352,10 @@ impl DevicePanel {
             let m = &rack.macros[n];
             let v = live.as_ref().filter(|l| l.0 == rid && l.1 == n as i64).map_or(m.v as f32, |l| l.2);
             let name = macro_name(t, rack, n);
-            // One parameter mapped: its words; else 0 to 127.
+            // One parameter mapped and its plug-in running: its words; else 0 to 127 (the saved words may be older
+            // than the macro's value).
             let one = (m.maps.len() == 1).then(|| &m.maps[0]).and_then(|mp| lp.as_ref().and_then(|l| l.plug_params.lock().unwrap().list(&t.id, &mp.slot)
-                .and_then(|ps| ps.iter().find(|p| p.id == mp.param).map(|p| if p.unit.is_empty() || p.text.contains(&p.unit) { p.text.clone() } else { format!("{} {}", p.text, p.unit) })))
-                .or_else(|| saved_param(t, &mp.slot, &mp.param).map(|p| p.1)));
+                .and_then(|ps| ps.iter().find(|p| p.id == mp.param).map(|p| if p.unit.is_empty() || p.text.contains(&p.unit) { p.text.clone() } else { format!("{} {}", p.text, p.unit) }))));
             let text = one.filter(|s| !s.is_empty() && live.is_none()).unwrap_or_else(|| format!("{}", (v * 127.0).round() as i64));
             let (this1, this2, r1, r2, tid2) = (this.clone(), this.clone(), rid.clone(), rid.clone(), t.id.clone());
             let picked = mapping == Some(n as i64);

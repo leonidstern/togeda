@@ -475,8 +475,9 @@ pub enum Mark {
 
 
 /// Seconds between labeled grid lines, so labels sit at least 34 px apart.
+/// Past the steps (a saved time far out of range) at most 16 lines, so the drawing's work stays bounded.
 fn seconds_step(span: f64, width: f32) -> f64 {
-    [1.0, 2.0, 5.0, 10.0, 15.0, 30.0, 60.0, 120.0].into_iter().find(|st| (st / span) as f32 * width >= 34.0).unwrap_or(120.0)
+    [1.0, 2.0, 5.0, 10.0, 15.0, 30.0, 60.0, 120.0].into_iter().find(|st| (st / span) as f32 * width >= 34.0).unwrap_or((span / 16.0).max(120.0))
 }
 
 fn rect(x: f32, y: f32, w: f32, h: f32) -> Vec<(f32, f32)> { vec![(x, y), (x + w, y), (x + w, y + h), (x, y + h)] }
@@ -739,5 +740,12 @@ mod tests {
             assert!(!marks.is_empty(), "{k:?} draws");
             for mk in marks { if let Mark::Text { s, .. } = mk { assert!(!s.contains("NaN"), "{k:?}: {s}"); } }
         }
+    }
+
+    #[test]
+    fn far_out_times_draw_little() {
+        let delay = Picture::Delay { seconds: Some(1e9), beats: None, fb: 2.0, mix: 1.0, knobs: vec![] };
+        let verb = Picture::Reverb { decay: 1e12, pre: 1e9, damp: 0.5, mix: 1.0, knobs: vec![] };
+        for p in [delay, verb] { assert!(draw(&p, 0, 300.0, 80.0).len() < 400, "{p:?}"); }
     }
 }

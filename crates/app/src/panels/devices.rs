@@ -154,6 +154,13 @@ pub fn is_instrument(p: &PluginDesc) -> bool {
 /// The picker's list: what matches `q` (name, maker, category), a MIDI track's instruments first; instruments only on
 /// a MIDI track. Sorted by name.
 pub fn offered<'a>(all: &'a [PluginDesc], q: &str, midi: bool) -> Vec<&'a PluginDesc> {
+    let mut v = matching(all, q, midi);
+    v.truncate(LIST_MAX);
+    v
+}
+
+/// Everything `offered` would list, before the cap.
+fn matching<'a>(all: &'a [PluginDesc], q: &str, midi: bool) -> Vec<&'a PluginDesc> {
     let q = q.trim().to_lowercase();
     let mut v: Vec<&PluginDesc> = all.iter()
         .filter(|p| midi || !is_instrument(p))
@@ -161,7 +168,6 @@ pub fn offered<'a>(all: &'a [PluginDesc], q: &str, midi: bool) -> Vec<&'a Plugin
         .collect();
     v.sort_by(|a, b| (midi && is_instrument(b)).cmp(&(midi && is_instrument(a)))
         .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase())).then_with(|| a.format.cmp(&b.format)));
-    v.truncate(LIST_MAX);
     v
 }
 
@@ -222,7 +228,7 @@ pub struct DevicePanel {
     /// The picker was opened from a track header: its search takes the keyboard when the panel next draws.
     focus_search: bool,
     /// An EQ card's picked band (track, slot), else its loudest.
-    bands: std::collections::BTreeMap<(String, String), usize>,
+    bands: std::collections::BTreeMap<(String, String), String>,
     /// The plug-in collections, read when the picker opens (its "In Collections" list).
     colls: editor_core::collections::Collections,
     pub(super) _subs: Vec<Subscription>,
@@ -244,7 +250,8 @@ impl DevicePanel {
                     FieldEvent::Changed(q) => this.query = q.clone(),
                     FieldEvent::Cancel => this.pick = None,
                     FieldEvent::Submit(_) => {
-                        let first = this.offered(cx).first().map(|p| (*p).clone());
+                        let (kept, rest) = this.offered(cx);
+                        let first = kept.into_iter().chain(rest).next();
                         if let Some(p) = first { this.picked(&p, cx); }
                     }
                 }
@@ -446,10 +453,17 @@ impl DevicePanel {
         let id = d.selected_track.as_ref()?;
         d.song.tracks.iter().chain(d.song.returns.iter()).chain(d.song.main.iter()).find(|t| &t.id == id).cloned()
     }
-    fn offered(&self, cx: &gpui::App) -> Vec<PluginDesc> {
+    /// The picker's two lists, in the order shown: with no search the plug-ins in a collection (all of them), then
+    /// the rest up to the cap; with a search just the matches.
+    fn offered(&self, cx: &gpui::App) -> (Vec<PluginDesc>, Vec<PluginDesc>) {
         let midi = self.track(cx).is_some_and(|t| t.midi);
-        let Some(lib) = &self.lib else { return vec![] };
-        offered(&lib.read(cx).plugins, &self.query, midi).into_iter().cloned().collect()
+        let Some(lib) = &self.lib else { return (vec![], vec![]) };
+        let lib = lib.read(cx);
+        if !self.query.trim().is_empty() { return (vec![], offered(&lib.plugins, &self.query, midi).into_iter().cloned().collect()) }
+        let (kept, mut rest): (Vec<&PluginDesc>, Vec<&PluginDesc>) = matching(&lib.plugins, "", midi).into_iter()
+            .partition(|p| (0..editor_core::presets::COLLECTIONS.len()).any(|i| self.colls.has(&p.vendor, &p.name, i)));
+        rest.truncate(LIST_MAX);
+        (kept.into_iter().cloned().collect(), rest.into_iter().cloned().collect())
     }
     pub(super) fn write(&mut self, name: &str, cx: &mut Context<Self>, f: impl FnOnce(&mut project::edit::Editor, &str)) {
         let Some(t) = self.track(cx) else { return };
@@ -667,8 +681,11 @@ impl DevicePanel {
     fn menu_items(&self, unit: &str, cx: &mut Context<Self>) -> Vec<MenuItem> {
         let Some(t) = self.track(cx) else { return vec![] };
         let cs = cards(&t);
-        let Some(i) = cs.iter().position(|c| c.unit() == unit) else { return vec![] };
-        let card = cs[i].clone();
+        // A plug-in inside a rack isn't one of the track's top cards: its card comes from its slot.
+        let (i, card) = match cs.iter().position(|c| c.unit() == unit) {
+            Some(i) => (i, cs[i].clone()),
+            None => match t.fx.iter().find(|s| s.key == unit) { Some(s) => (0, slot_card(s)), None => return vec![] },
+        };
         let this = cx.entity().downgrade();
         let run = |f: fn(&mut DevicePanel, &Card, &mut Window, &mut Context<DevicePanel>)| {
             let (this, card) = (this.clone(), card.clone());
@@ -732,9 +749,8 @@ impl DevicePanel {
     /// with its collections' squares, and a line on the keys. A press outside closes it.
     fn picker(&self, midi: bool, cx: &mut Context<Self>) -> impl IntoElement {
         let total = self.lib.as_ref().map_or(0, |l| l.read(cx).plugins.len());
-        let all = self.offered(cx);
+        let (kept, rest) = self.offered(cx);
         let inn = |p: &PluginDesc| (0..editor_core::presets::COLLECTIONS.len()).filter(|i| self.colls.has(&p.vendor, &p.name, *i)).collect::<Vec<_>>();
-        let (kept, rest): (Vec<PluginDesc>, Vec<PluginDesc>) = if self.query.trim().is_empty() { all.into_iter().partition(|p| !inn(p).is_empty()) } else { (vec![], all) };
         let head = |s: &'static str| div().px(theme::sp(1.5)).pt(theme::sp(1.)).pb(theme::sp(0.5)).text_size(px(theme::T_MICRO)).font_weight(FontWeight::MEDIUM)
             .text_color(theme::c(theme::FG_3)).child(s).into_any_element();
         let option = |p: PluginDesc, cx: &mut Context<Self>| {
@@ -783,7 +799,11 @@ impl DevicePanel {
             .drag_over::<PluginDrag>(|s, _, _, _| s.border_l_1().border_color(theme::c(theme::ACCENT)))
             .on_drop(cx.listener(move |p, d: &FxDrag, w, cx| p.dropped(d, Some(u1.clone()), w.modifiers().alt, cx)))
             .on_drop(cx.listener(move |p, d: &PluginDrag, _, cx| p.dropped_plugin(d, Some(u3.clone()), cx)))
-            .on_mouse_down(MouseButton::Left, cx.listener(move |p, ev: &MouseDownEvent, w, cx| p.select(&u2, ev.modifiers.shift || ev.modifiers.platform, w, cx)))
+            .on_mouse_down(MouseButton::Left, cx.listener(move |p, ev: &MouseDownEvent, w, cx| {
+                // A plug-in inside a rack selects itself, not its rack too.
+                cx.stop_propagation();
+                p.select(&u2, ev.modifiers.shift || ev.modifiers.platform, w, cx)
+            }))
             .child(el)
             .into_any_element()
     }
