@@ -325,7 +325,6 @@ if [ "$MODE" = all ] || [ "$MODE" = e2e ]; then
   # or server (about 30 s).
   run_e2e midi-torture-test
   run_e2e sampler-test
-  run_e2e drum-sort-test
 fi
 
 # ---------- The native engine's local tests (native/tests, docs/dev/bridge.md "Local engine tests") ----------

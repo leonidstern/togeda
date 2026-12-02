@@ -291,7 +291,7 @@ where it sat (`--no-check` skips it). Hits come from findHits
 percussive layer of a harmonic-percussive split finds (sharp rises over both
 the loudest and the quietest of the 27 ms before). `togeda loop`'s chroma keeps
 only what each bin has over its neighbours' median (the tonal part). Tests:
-web/scripts/sampler-test.mjs (state, pads), drum-sort-test.mjs (names,
+web/scripts/sampler-test.mjs (state, pads), crates/project/tests/drum_sort.rs (names,
 alike pads, velocities, crossfades), cutting-test's kit section,
 engine media_test (layers, soft hats), and hits-bench:
 made-up drums with known hits and names, and your own multitracks listed in
