@@ -50,7 +50,7 @@ pub fn run() -> anyhow::Result<()> {
     let native = (!no_app && !bench).then(|| if check_only { native::start_engine(&app_data, true) } else { native::prepare() });
     #[cfg(feature = "native")]
     if native.is_some() && !check_only && spec == "synthetic:100x50" {
-        if let Some(p) = native::last_project().or_else(|| old_last.as_ref().map(|p| p.to_string_lossy().into_owned())) {
+        if let Some(p) = native::last_project().or_else(|| old_last.as_ref().map(|p| p.to_string_lossy().into_owned())).or_else(native::first_project) {
             spec = p; // state restoration: the project that was open last
         }
     }

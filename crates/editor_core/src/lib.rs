@@ -66,6 +66,7 @@ pub mod header;
 pub mod export;
 pub mod quick;
 pub mod fixture;
+pub mod demo;
 pub mod import;
 pub mod inserts;
 pub mod missing;
