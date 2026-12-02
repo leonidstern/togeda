@@ -439,7 +439,7 @@ impl BrowserPanel {
                 cx.notify();
             }),
         ];
-        BrowserPanel { doc, lib, search, query: String::new(), section: Section::Projects, selected: None, rec: Rec::All, coll: None, colls: editor_core::collections::Collections::load(), picked: vec![], menu: None, sec_over: None,
+        BrowserPanel { doc, lib, search, query: String::new(), section: Section::Tracks, selected: None, rec: Rec::All, coll: None, colls: editor_core::collections::Collections::load(), picked: vec![], menu: None, sec_over: None,
             live: None, playing: None, preview_on: editor_core::browse::preview_on(), colls_folded: crate::prefs::get_bool("browserCollectionsFolded"), signed_in: false, _subs: subs }
     }
     /// The app link, for previews, Places' folders and My Library.

@@ -178,7 +178,7 @@ fn main() -> anyhow::Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let mut seconds = None;
     let mut side = "chat".to_string();
-    let mut section = "Projects".to_string();
+    let mut section = "Tracks".to_string();
     let mut sheet = String::new();
     let mut spec = None;
     let mut it = args.iter();
