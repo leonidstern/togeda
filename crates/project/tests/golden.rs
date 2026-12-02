@@ -44,7 +44,7 @@ fn same(what: &str, got: &Value, want: &Value) {
 
 const NOW: f64 = 1_700_000_000_000.0;
 
-/// A Rust replica of `file` with the peer id the TypeScript run used (parity/apply-ts.mjs `applyFile`, bin `apply`).
+/// A Rust replica of `file` with the peer id the TypeScript run used (parity/apply-ts.mjs `applyFile`).
 struct Replica { ed: Editor, parts: togeda_project::Parts, name: String }
 fn replica(file: &Path, peer: u64) -> Replica {
     let parts = togeda_project::read_parts(file).unwrap();
