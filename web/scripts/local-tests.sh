@@ -13,7 +13,7 @@
 #
 #   web/scripts/local-tests.sh                 everything, about 20 to 25 min
 #   web/scripts/local-tests.sh --e2e           only the browser tests
-#   E2E_ONLY="review-e2e presets-e2e" web/scripts/local-tests.sh --e2e   only those
+#   E2E_ONLY="review-e2e album-e2e" web/scripts/local-tests.sh --e2e   only those
 #   web/scripts/local-tests.sh --native        only the native app's workflow scripts (crates/app/scenarios, about 1 min
 #                                              after the build; part of every full run, before the browser tests)
 #   web/scripts/local-tests.sh --perf          only the performance numbers, about 10 min
@@ -279,7 +279,7 @@ E2E_RESULTS=()
 E2E_SKIPPED=""
 run_e2e() { # name, then env assignments
   local name="$1"; shift
-  # E2E_ONLY="review-e2e presets-e2e": only the browser tests named (a change that touches a few).
+  # E2E_ONLY="review-e2e album-e2e": only the browser tests named (a change that touches a few).
   if [ -n "${E2E_ONLY:-}" ] && [[ " $E2E_ONLY " != *" $name "* ]]; then return 0; fi
   local t=$(date +%s)
   # In a process group of its own: what a test leaves behind (wrangler's
@@ -305,9 +305,8 @@ if [ "$MODE" = all ] || [ "$MODE" = e2e ]; then
   run_e2e share-links-e2e "API_BIN=$S/api" "EDGE_PORT=$EDGE"
   # Reviews and albums: each starts its own media edge on $EDGE; the api writes covers through it.
   api_up "MEDIA_EDGE_URL=http://localhost:$EDGE" || true
-  run_e2e review-e2e "$R" "$M" "$D" "MEDIA_PORT=$EDGE"
+  run_e2e review-e2e "$M" "$D" "MEDIA_PORT=$EDGE"
   run_e2e album-e2e "$R" "$M" "$D" "MEDIA_PORT=$EDGE"
-  run_e2e local-review-e2e "$M" "$D" "MEDIA_PORT=$EDGE"
   api_up || true
   # The api's and relay's rules as the native app meets them (people and roles, voice notes, versions, presets,
   # Stop Sharing): crates/sync/tests/stack.rs, against this stack.
