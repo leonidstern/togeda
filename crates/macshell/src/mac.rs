@@ -37,6 +37,9 @@ mod sys {
         pub fn togeda_shell_keep_on_top(title: *const c_char);
         pub fn togeda_shell_open_at_login() -> i32;
         pub fn togeda_shell_set_open_at_login(on: i32) -> i32;
+        pub fn togeda_shell_code_open(runtime: *const c_char, kind: *const c_char, code: *const c_char, w: i32, h: i32) -> *mut c_void;
+        pub fn togeda_shell_code_frame(page: *mut c_void, t: f64, w: i32, h: i32, out: *mut u8, cap: usize) -> i32;
+        pub fn togeda_shell_code_close(page: *mut c_void);
     }
 }
 
@@ -375,5 +378,43 @@ pub fn set_open_at_login(on: bool) -> bool {
     {
         let _ = on;
         false
+    }
+}
+
+/// An animated .svg or .html picture drawn in a web view off screen (swift/CodePicture.swift). Open it on the main
+/// thread; ask for frames from any other thread.
+#[allow(dead_code)]
+pub struct CodePage(*mut c_void);
+// The page lives on the main thread; the handle only asks it for frames and closes it there.
+unsafe impl Send for CodePage {}
+
+impl CodePage {
+    /// `runtime`: web/public/picture-frame.js's text; `kind` "svg" or "html"; the page's own size. None off a Mac.
+    pub fn open(runtime: &str, kind: &str, code: &str, w: u32, h: u32) -> Option<CodePage> {
+        #[cfg(target_os = "macos")]
+        unsafe {
+            let (r, k, t) = (c(runtime), c(kind), c(code));
+            let p = sys::togeda_shell_code_open(r.as_ptr(), k.as_ptr(), t.as_ptr(), w as i32, h as i32);
+            return (!p.is_null()).then_some(CodePage(p));
+        }
+        #[cfg(not(target_os = "macos"))]
+        { let _ = (runtime, kind, code, w, h); None }
+    }
+    /// The page at `t` seconds as `w`×`h` RGBA; None while it loads (or after 3 s without an answer). Not the main thread.
+    pub fn frame(&mut self, t: f64, w: u32, h: u32) -> Option<Vec<u8>> {
+        #[cfg(target_os = "macos")]
+        unsafe {
+            let mut buf = vec![0u8; w as usize * h as usize * 4];
+            return (sys::togeda_shell_code_frame(self.0, t, w as i32, h as i32, buf.as_mut_ptr(), buf.len()) == 0).then_some(buf);
+        }
+        #[cfg(not(target_os = "macos"))]
+        { let _ = (t, w, h); None }
+    }
+}
+
+impl Drop for CodePage {
+    fn drop(&mut self) {
+        #[cfg(target_os = "macos")]
+        unsafe { sys::togeda_shell_code_close(self.0) }
     }
 }

@@ -6,10 +6,11 @@
 //! After the app renders, a file that would clip in 16 or 24-bit asks first (Export Clipped, Turn Down and Export,
 //! Export as 32-bit Float); a stems folder gets Session info.txt (editor_core session_info) with the project's Notes,
 //! and the mix can go into Project Audio. Quick copies are asked before it runs (panels/quickwait.rs).
-//! Video is To Share (editor_core to_share): a smaller .mp4 of the project's picture with the mix as its sound, made by
-//! the Togeda app with AVFoundation on a Mac from the original in the project folder's Picture, with the timecode
-//! burned in as the picture's overlay (bottom, medium), into Bounced Files; elsewhere the sheet says it is made in the
-//! Mac app. Not yet here: For the Editor (the picture copied as it is).
+//! Video (editor_core to_share) is For the Editor or To Share. For the Editor: the app renders the mix for the
+//! picture's whole length as PCM, then the editor writes a .mov with the picture copied from the original in the
+//! project folder's Picture as it is, sample for sample (editor_core movwrite). To Share: a smaller .mp4 made by the
+//! Togeda app with AVFoundation on a Mac, the timecode burned in where and as big as this person's timecode overlay;
+//! a cut list's is drawn by the app into a .mov. Both checked against a loudness target afterwards.
 use super::state::Doc;
 use crate::kit::{sheet, theme, Checkbox, FieldEvent, Push, Seg, TextField, Tone};
 use gpui::{App, Context, Entity, EventEmitter, SharedString, Subscription, Window, div, prelude::*, px};
@@ -41,9 +42,13 @@ pub struct ExportOpts {
     pub tracks: Vec<String>,
     /// Add the mix to Project Audio once it's made (remembered per person, as the web's saved options).
     pub add_mix: bool,
+    /// Kind::Video: For the Editor (the picture copied as it is, PCM) or To Share.
+    pub for_editor: bool,
     /// To Share (Kind::Video): 1080 or 720 lines, and the timecode burned into every frame.
     pub lines: u32,
     pub burn_in: bool,
+    /// A video's loudness target (integrated LUFS), or None for Off (remembered per person).
+    pub target: Option<i32>,
     /// Turn Down and Export: a pass's key ("mix" or a track id) and the dB it's lowered by.
     pub gain_db: Vec<(String, f64)>,
 }
@@ -66,19 +71,44 @@ impl ExportOpts {
     }
     /// To Share's options; `range` in ticks (the loop or selection), None for the whole picture.
     pub fn share(&self, range: Option<(f64, f64)>) -> editor_core::to_share::Opts {
-        editor_core::to_share::Opts { lines: self.lines, burn_in: self.burn_in, range, name: self.name.clone() }
+        // The burn-in sits where this person's timecode overlay does, as big.
+        let ov = editor_core::picture_edit::Person::load().overlay;
+        let size = match ov.size { editor_core::picture_edit::Size::Small => 0, editor_core::picture_edit::Size::Medium => 1, editor_core::picture_edit::Size::Large => 2 };
+        editor_core::to_share::Opts { lines: self.lines, burn_in: self.burn_in, top: ov.top, size, range, name: self.name.clone() }
     }
     pub fn new(song: &Song) -> Self {
         ExportOpts {
             kind: Kind::Stems, range: Range::Song, tail: Tail::Silent, for_mixing: true, printed: true, format: Format::Int24,
             rate: 48000, m4a: false, name: String::new(), tracks: stem_tracks(song).into_iter().map(|(id, _)| id).collect(),
             add_mix: editor_core::prefs::get_bool(ADD_MIX).unwrap_or(false), gain_db: vec![], lines: 1080, burn_in: true,
+            for_editor: !editor_core::prefs::get_bool(TO_SHARE).unwrap_or(false) && editor_core::to_share::cut_of(song).is_none(),
+            target: editor_core::prefs::get(TARGET).and_then(|v| v.as_i64()).map(|v| v as i32).filter(|v| TARGETS.iter().any(|t| t.0 == *v)),
         }
     }
 }
 
 /// The per-person setting behind Add the mix to Project Audio.
 pub const ADD_MIX: &str = "export.addMix";
+/// Video's For and Loudness, remembered per person as the web's saved options.
+pub const TO_SHARE: &str = "export.toShare";
+pub const TARGET: &str = "export.target";
+
+/// Loudness targets for a video's mix (integrated LUFS), as the web's TARGETS.
+pub const TARGETS: [(i32, &str, &str); 4] = [(-24, "−24", "ATSC A/85 (US broadcast)"), (-23, "−23", "EBU R128 (European broadcast)"),
+    (-16, "−16", "Apple Music and podcasts"), (-14, "−14", "YouTube and streaming")];
+/// "−24 LUFS target for ATSC A/85 (US broadcast)"
+pub fn goal(v: i32) -> String {
+    let t = TARGETS.iter().find(|t| t.0 == v).map_or("", |t| t.2);
+    format!("{} LUFS target for {t}", v.to_string().replace('-', "−"))
+}
+/// The line under a video's loudness: against the target, and how much to turn down when it's louder (rounded to 0.1 dB).
+pub fn loudness_verdict(lufs: f64, target: i32) -> (String, Option<f64>) {
+    let over = ((lufs - target as f64) * 10.0).round() / 10.0;
+    let lu = |v: f64| format!("{:.1} dB", v.abs());
+    if over > 0.0 { (format!("{} louder than the {}.", lu(over), goal(target)), Some(over)) }
+    else if over < 0.0 { (format!("{} quieter than the {}. Togeda doesn't turn it up or limit it.", lu(over), goal(target)), None) }
+    else { (format!("On the {}.", goal(target)), None) }
+}
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum ExportEvent { Run(ExportOpts), Cancel }
@@ -93,7 +123,7 @@ pub fn kind_line(k: Kind, format: Format) -> &'static str {
     match k {
         Kind::Stems => "A folder in Bounced Files: a WAV per track, all the same length, plus the reference mix.",
         Kind::Mix => if format == Format::Int16 { "One stereo WAV. No limiter, no normalizing; 16-bit is dithered." } else { "One stereo WAV. No limiter, no normalizing, no dither." },
-        Kind::Video => "A smaller .mp4 of the picture with the mix as its sound, for a director or client.",
+        Kind::Video => "The picture with the Main mix as its sound. The video's own sound is left out.",
         Kind::Aaf => "One .aaf file for Pro Tools, Media Composer, Premiere Pro and Resolve: each track's clips with their audio inside, clip gain, fades and crossfades, volume and pan, and markers. Tracks go dry: plug-ins and sends stay here.",
     }
 }
@@ -117,11 +147,19 @@ pub fn format_line(f: Format) -> &'static str {
 pub fn auto_name(project: &str, song: &Song, o: &ExportOpts, range: Option<(f64, f64)>) -> String {
     match o.kind {
         Kind::Aaf => project.to_string(),
-        Kind::Video => match editor_core::to_share::picture_of(song) {
-            Ok(p) => editor_core::to_share::out_name(song, project, &p, &editor_core::to_share::Opts { name: String::new(), ..o.share(range) }),
-            Err(_) => format!("{project}.mp4"),
-        },
+        Kind::Video => video_name(project, song, &ExportOpts { name: String::new(), ..o.clone() }, range),
         _ => crate::export_job::auto_name(song, &o.job(project, None)),
+    }
+}
+
+/// A video's file name: the typed one or the automatic one, .mov for the editor and a cut list, .mp4 To Share.
+pub fn video_name(project: &str, song: &Song, o: &ExportOpts, range: Option<(f64, f64)>) -> String {
+    use editor_core::to_share as ts;
+    if let Some(c) = ts::cut_of(song) { return ts::cut_name(song, project, &c, &o.name); }
+    match ts::picture_of(song) {
+        Ok(p) if o.for_editor => ts::editor_name(song, project, &p, &o.name),
+        Ok(p) => ts::out_name(song, project, &p, &o.share(range)),
+        Err(_) => format!("{project}.mov"),
     }
 }
 
@@ -129,7 +167,8 @@ pub struct ExportSheet {
     doc: Entity<Doc>,
     pub opts: ExportOpts,
     name: Entity<TextField>,
-    has_loop: bool,
+    /// This person's loop, in ticks, when one is set.
+    looped: Option<(f64, f64)>,
     has_selection: bool,
     /// The Togeda app can write To Share (the Mac's AVFoundation); else the sheet says where it is made.
     can_video: bool,
@@ -139,7 +178,7 @@ pub struct ExportSheet {
 impl EventEmitter<ExportEvent> for ExportSheet {}
 
 impl ExportSheet {
-    pub fn new(doc: Entity<Doc>, has_loop: bool, has_selection: bool, can_video: bool, cx: &mut Context<Self>) -> Self {
+    pub fn new(doc: Entity<Doc>, looped: Option<(f64, f64)>, has_selection: bool, can_video: bool, cx: &mut Context<Self>) -> Self {
         let opts = ExportOpts::new(&doc.read(cx).song);
         let auto = auto_name(doc.read(cx).name(), &doc.read(cx).song, &opts, None);
         let name = cx.new(|cx| TextField::new(auto, cx));
@@ -151,18 +190,24 @@ impl ExportSheet {
             }
             cx.notify();
         })];
-        ExportSheet { doc, opts, name, has_loop, has_selection, can_video, _subs: subs }
+        ExportSheet { doc, opts, name, looped, has_selection, can_video, _subs: subs }
     }
-    /// The selection's ticks when the range is Selection (To Share's frames and file name follow it).
+    /// The loop's or the selection's ticks when the range is Loop or Selection; None for the whole project.
     fn range_ticks(&self, cx: &Context<Self>) -> Option<(f64, f64)> {
-        if self.opts.range != Range::Selection { return None; }
-        self.doc.read(cx).range.as_ref().map(|r| (r.s, r.e))
+        match self.opts.range {
+            Range::Song => None,
+            Range::Loop => self.looped,
+            Range::Selection => self.doc.read(cx).range.as_ref().map(|r| (r.s, r.e)),
+        }
+    }
+    /// To Share's range: the loop or selection; a cut list and For the Editor are always the whole picture.
+    fn video_range(&self, cx: &Context<Self>) -> Option<(f64, f64)> {
+        if self.opts.for_editor || editor_core::to_share::cut_of(&self.doc.read(cx).song).is_some() { None } else { self.range_ticks(cx) }
     }
     /// Why Video can't run now: no encoder here, no picture, or a range outside it.
     fn video_blocked(&self, cx: &Context<Self>) -> Option<String> {
         if self.opts.kind != Kind::Video { return None; }
-        if !self.can_video { return Some("To Share is made in the Togeda app on a Mac.".into()); }
-        editor_core::to_share::blocked(&self.doc.read(cx).song, &self.opts.share(self.range_ticks(cx)))
+        video_blocked(&self.doc.read(cx).song, &self.opts, self.video_range(cx), self.can_video)
     }
     fn run(&mut self, cx: &mut Context<Self>) {
         if self.opts.kind == Kind::Stems && self.opts.tracks.is_empty() { return; }
@@ -171,9 +216,90 @@ impl ExportSheet {
     }
     fn set(&mut self, f: impl FnOnce(&mut ExportOpts), cx: &mut Context<Self>) {
         f(&mut self.opts);
-        let auto = auto_name(self.doc.read(cx).name(), &self.doc.read(cx).song, &self.opts, self.range_ticks(cx));
+        let range = if self.opts.kind == Kind::Video { self.video_range(cx) } else { self.range_ticks(cx) };
+        let auto = auto_name(self.doc.read(cx).name(), &self.doc.read(cx).song, &self.opts, range);
         self.name.update(cx, |n, cx| { n.placeholder = auto.into(); cx.notify(); });
         cx.notify();
+    }
+    /// Video's rows, as the web dialog's: For, the picture's size (To Share), the range, the sound, the loudness target
+    /// and the burn-in (To Share).
+    fn video_rows(&self, mut left: gpui::Div, song: &Song, lw: f32, cx: &mut Context<Self>) -> gpui::Div {
+        use editor_core::to_share as ts;
+        let o = &self.opts;
+        let cut = ts::cut_of(song);
+        let pic = ts::picture_of(song).ok();
+        let editor = o.for_editor && cut.is_none();
+        let fors: &[(&'static str, &'static str)] = if cut.is_some() { &[("share", "To Share")] } else { &[("editor", "For the Editor"), ("share", "To Share")] };
+        left = left.child(sheet::field_row("For", lw, self.seg("for", if editor { "editor" } else { "share" }, fors, cx, |o, v| {
+            o.for_editor = v == "editor";
+            editor_core::prefs::set(TO_SHARE, serde_json::Value::Bool(!o.for_editor));
+        }), Some(if editor { "A .mov the editor drops into the timeline: your picture copied frame for frame, not re-encoded, with the mix as PCM." }
+            else { "A smaller .mp4 that plays anywhere, for a director or client. Made on this computer." }.into())));
+        if !editor {
+            let line = match (&cut, &pic) {
+                (Some(c), _) => format!("H.264 at {}×{}, the cut list's own size.", c.w, c.h),
+                (None, Some(p)) => {
+                    let (w, h) = ts::share_size(p.w, p.h, o.lines);
+                    format!("H.264 at {w}×{h}{}, {:.1} Mbps. Made from your original.", if h < o.lines { ", the picture's own size" } else { "" }, (ts::bitrate(w, h, p) as f64 / 1e5).round() / 10.0)
+                }
+                _ => "H.264.".into(),
+            };
+            let small = pic.as_ref().is_some_and(|p| p.h <= 720);
+            let items: &[(&'static str, &'static str)] = if cut.is_some() { &[("own", "Its Own Size")] } else if small { &[("720", "720p")] } else { &[("1080", "1080p"), ("720", "720p")] };
+            let v = if cut.is_some() { "own" } else if small || o.lines == 720 { "720" } else { "1080" };
+            left = left.child(sheet::field_row("Picture", lw, self.seg("lines", v, items, cx, |o, v| { if v != "own" { o.lines = if v == "720" { 720 } else { 1080 } } }), Some(line.into())));
+        }
+        // The range: To Share of a video takes the loop or selection, in whole frames; the rest is the whole picture.
+        let tc_at = |p: &ts::Pic, f: i64| togeda_video::timecode::frames_to_tc(p.tc + f, togeda_video::timecode::Rate { fps: p.fps, df: p.df });
+        if editor || cut.is_some() {
+            let line = match (&cut, &pic) {
+                (Some(c), _) => format!("{} from its first frame, where it starts in the project.", clock(c.dur)),
+                (None, Some(p)) => format!("{} to {} ({}), from the picture's first frame, where it starts in the project. A copied picture can only be cut on a keyframe, so the editor's file is always the whole picture.",
+                    tc_at(p, 0), tc_at(p, (p.dur * p.fps).round() as i64), clock(p.dur)),
+                _ => String::new(),
+            };
+            left = left.child(sheet::field_row("Range", lw, self.seg("vrange", "picture", &[("picture", "Whole Picture")], cx, |_, _| {}), Some(line.into())));
+        } else {
+            let range_v = match o.range { Range::Song => "song", Range::Loop => "loop", Range::Selection => "selection" };
+            let mut items: Vec<(&'static str, &'static str)> = vec![("song", "Whole Picture")];
+            if self.looped.is_some() { items.push(("loop", "Loop")); }
+            if self.has_selection { items.push(("selection", "Selection")); }
+            let line = pic.as_ref().map(|p| match ts::frames(song, p, self.video_range(cx)) {
+                Some(f) => format!("{} to {} ({}){}, whole frames of the picture.", tc_at(p, f.first), tc_at(p, f.first + f.count), clock(f.count as f64 / p.fps),
+                    match o.range { Range::Loop => ": the loop", Range::Selection => ": the selection", Range::Song => "" }),
+                None => "Nothing of the picture is in it.".into(),
+            });
+            left = left.child(sheet::field_row("Range", lw, self.seg("range", range_v, &items, cx, |o, v| {
+                o.range = match v { "loop" => Range::Loop, "selection" => Range::Selection, _ => Range::Song };
+            }), line.map(Into::into)));
+        }
+        left = if editor {
+            left.child(sheet::field_row("Format", lw, self.seg("format", if o.format == Format::Int16 { "int16" } else { "int24" }, &[("int24", "24-bit"), ("int16", "16-bit")], cx, |o, v| {
+                o.format = if v == "int16" { Format::Int16 } else { Format::Int24 };
+            }), Some(format!("Stereo PCM at 48 kHz, the rate for video{}.", if o.format == Format::Int16 { ", with triangular dither" } else { ", no dither" }).into())))
+        } else {
+            left.child(sheet::field_row("Sound", lw, self.seg("sound", "aac", &[("aac", "AAC 256 kbps")], cx, |_, _| {}), Some("The Main mix, stereo, 48 kHz.".into())))
+        };
+        let tv: &'static str = match o.target { Some(-24) => "-24", Some(-23) => "-23", Some(-16) => "-16", Some(-14) => "-14", _ => "off" };
+        let mut items: Vec<(&'static str, &'static str)> = vec![("off", "Off")];
+        for (v, l, _) in TARGETS { items.push((match v { -24 => "-24", -23 => "-23", -16 => "-16", _ => "-14" }, l)); }
+        left = left.child(sheet::field_row("Loudness", lw, self.seg("target", tv, &items, cx, |o, v| {
+            o.target = v.parse().ok();
+            editor_core::prefs::set(TARGET, o.target.map_or(serde_json::Value::Null, |t| t.into()));
+        }), Some(match o.target {
+            None => "No target; the loudness is shown after the export. Targets in LUFS: −24 ATSC A/85 (US broadcast), −23 EBU R128 (European broadcast), −16 Apple, −14 YouTube and streaming.".to_string(),
+            Some(t) => format!("Measured on the export and compared with the {}. Togeda never pushes it up or limits it; if it's louder, you can turn it down and export again.", goal(t)),
+        }.into())));
+        if !editor && cut.is_none() {
+            let ov = editor_core::picture_edit::Person::load().overlay;
+            let view = cx.entity().downgrade();
+            left = left.child(sheet::field_row("Timecode", lw, Checkbox::new("burn", "Burn in timecode", o.burn_in).on_toggle(move |on, _, cx| {
+                view.update(cx, |this, cx| this.set(|o| o.burn_in = on, cx)).ok();
+            }), Some(if o.burn_in {
+                format!("White on a dark box at the {} of every frame ({}, as your timecode overlay), so reviewers can name the exact frame.", if ov.top { "top" } else { "bottom" }, ov.size.name())
+            } else { "A clean picture, nothing drawn on it.".into() }.into())));
+        }
+        left
     }
     /// A Seg whose change runs `f` on the options.
     fn seg(&self, id: &'static str, value: &str, items: &[(&'static str, &'static str)], cx: &mut Context<Self>, f: fn(&mut ExportOpts, &str)) -> Seg {
@@ -187,6 +313,69 @@ impl ExportSheet {
     }
 }
 
+/// Why a video can't be made: For the Editor needs a video file in the project folder's Picture (checked when it
+/// runs) and copies it whole, so a cut list has none; To Share needs the app's encoder and the range on the picture.
+pub fn video_blocked(song: &Song, o: &ExportOpts, range: Option<(f64, f64)>, can_video: bool) -> Option<String> {
+    use editor_core::to_share as ts;
+    if ts::cut_of(song).is_some() {
+        if o.for_editor { return Some("For the Editor copies a video file as it is, and a cut list has none: use To Share.".into()); }
+        return (!can_video).then(|| "A cut list's video is made in the Togeda app on a Mac.".into());
+    }
+    if o.for_editor { return ts::picture_of(song).err(); }
+    if !can_video { return Some("To Share is made in the Togeda app on a Mac.".into()); }
+    ts::blocked(song, &o.share(range))
+}
+
+/// What the video will be, as the web dialog's file card: picture, sound, timecode and length.
+fn video_card(song: &Song, o: &ExportOpts, range: Option<(f64, f64)>) -> gpui::Div {
+    use editor_core::to_share as ts;
+    let mut rows: Vec<(&'static str, gpui::AnyElement)> = vec![];
+    let text = |s: String| div().child(s).into_any_element();
+    let mb = |bytes: f64| if bytes >= 1e9 { format!("{:.1} GB", bytes / 1e9) } else { format!("{} MB", (bytes / 1e6).round().max(1.0)) };
+    let rate = |fps: f64, df: bool| format!("{} fps{}", (fps * 1000.0).round() / 1000.0, if df { " drop frame" } else { "" });
+    match (ts::cut_of(song), ts::picture_of(song)) {
+        (Some(c), _) => {
+            rows.push(("Picture", text(format!("H.264 · {}×{} · {} · drawn from {}", c.w, c.h, rate(c.fps, false), c.name))));
+            rows.push(("Sound", text("Main · stereo · AAC 256 kbps".into())));
+            rows.push(("Length", text(clock(c.dur))));
+        }
+        (None, Ok(p)) if o.for_editor => {
+            rows.push(("Picture", text(format!("{} · {}×{} · {}, copied as is", p.name, p.w, p.h, rate(p.fps, p.df)))));
+            rows.push(("Sound", text(format!("Main · stereo · 48 kHz {}-bit PCM", if o.format == Format::Int16 { 16 } else { 24 }))));
+            rows.push(("Timecode", text(togeda_video::timecode::frames_to_tc(p.tc, togeda_video::timecode::Rate { fps: p.fps, df: p.df }))));
+            let pcm = p.dur * 48000.0 * 2.0 * if o.format == Format::Int16 { 2.0 } else { 3.0 };
+            rows.push(("Length", text(format!("{}{}", clock(p.dur), if p.size > 0.0 { format!(" · about {}", mb(p.size + pcm)) } else { String::new() }))));
+        }
+        (None, Ok(p)) => {
+            let (w, h) = ts::share_size(p.w, p.h, o.lines);
+            let bits = ts::bitrate(w, h, &p);
+            rows.push(("Picture", text(format!("H.264 · {w}×{h} · {} · {:.1} Mbps", rate(p.fps, p.df), (bits as f64 / 1e5).round() / 10.0))));
+            rows.push(("Sound", text("Main · stereo · AAC 256 kbps".into())));
+            let f = ts::frames(song, &p, range);
+            let tc = |n: i64| togeda_video::timecode::frames_to_tc(p.tc + n, togeda_video::timecode::Rate { fps: p.fps, df: p.df });
+            rows.push(("Timecode", match f {
+                Some(f) if o.burn_in => div().child(div().px(theme::sp(1.5)).bg(theme::ca(theme::EDGE, 0.8)).text_color(theme::c(theme::WHITE)).child(tc(f.first))).into_any_element(),
+                Some(f) => text(format!("{}, not drawn on the picture", tc(f.first))),
+                None => text("–".into()),
+            }));
+            let secs = f.map_or(0.0, |f| f.count as f64 / p.fps);
+            rows.push(("Length", text(format!("{} · about {}", clock(secs), mb((bits + ts::SHARE_AUDIO) as f64 / 8.0 * secs)))));
+        }
+        _ => {}
+    }
+    let mut grid = div().flex().flex_col().gap(theme::sp(1.)).px(theme::sp(2.)).py(theme::sp(1.5)).border_t_1().border_color(theme::c(theme::FILL_1)).text_size(px(theme::T_SM));
+    for (k, v) in rows {
+        grid = grid.child(div().flex().gap(theme::sp(2.)).child(div().w(theme::sp(16.)).flex_none().text_color(theme::c(theme::FG_2)).child(k)).child(div().flex_1().min_w_0().child(v)));
+    }
+    grid
+}
+
+/// "1:05" or "1:02:05", as the web's clock.
+fn clock(secs: f64) -> String {
+    let s = secs.max(0.0).round() as i64;
+    if s >= 3600 { format!("{}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60) } else { format!("{}:{:02}", s / 60, s % 60) }
+}
+
 impl Render for ExportSheet {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let o = self.opts.clone();
@@ -198,23 +387,27 @@ impl Render for ExportSheet {
         let stems = o.kind == Kind::Stems;
         let video = o.kind == Kind::Video;
         let blocked = self.video_blocked(cx);
-        let share_range = self.range_ticks(cx);
+        let share_range = self.video_range(cx);
         let lw = 64.0;
         let kind_v = match o.kind { Kind::Stems => "stems", Kind::Mix => "mix", Kind::Aaf => "aaf", Kind::Video => "video" };
         let mut left = div().flex().flex_col().gap(theme::sp(2.)).flex_1().min_w_0();
+        let has_pic = song.picture.video.is_some();
+        let kinds: &[(&'static str, &'static str)] = if has_pic { &[("stems", "Stems"), ("mix", "Mix"), ("video", "Video"), ("aaf", "AAF")] }
+            else { &[("stems", "Stems"), ("mix", "Mix"), ("aaf", "AAF")] };
         left = left.child(sheet::field_row("Export", lw,
-            self.seg("kind", kind_v, &[("stems", "Stems"), ("mix", "Mix"), ("aaf", "AAF"), ("video", "Video")], cx, |o, v| {
+            self.seg("kind", kind_v, kinds, cx, |o, v| {
                 o.kind = match v { "mix" => Kind::Mix, "aaf" => Kind::Aaf, "video" => Kind::Video, _ => Kind::Stems };
             }),
-            Some(if video { editor_core::to_share::line(&song, &o.share(share_range)) } else { kind_line(o.kind, o.format).into() }.into())));
-        // Why To Share can't be made now (a short line in the warning color).
+            Some(kind_line(o.kind, o.format).into())));
+        if video { left = self.video_rows(left, &song, lw, cx); }
+        // Why the video can't be made now (a short line in the warning color).
         if let Some(why) = blocked.clone() {
             left = left.child(div().text_size(px(theme::T_XS)).text_color(theme::c(theme::WARNING)).child(why));
         }
-        if !as_file {
+        if !as_file && !video {
             let range_v = match o.range { Range::Song => "song", Range::Loop => "loop", Range::Selection => "selection" };
             let mut items: Vec<(&'static str, &'static str)> = vec![("song", "Whole Project")];
-            if self.has_loop { items.push(("loop", "Loop")); }
+            if self.looped.is_some() { items.push(("loop", "Loop")); }
             if self.has_selection { items.push(("selection", "Selection")); }
             left = left.child(sheet::field_row("Range", lw, self.seg("range", range_v, &items, cx, |o, v| {
                 o.range = match v { "loop" => Range::Loop, "selection" => Range::Selection, _ => Range::Song };
@@ -235,15 +428,6 @@ impl Render for ExportSheet {
             left = left.child(sheet::field_row("Plug-ins", lw, self.seg("plugins", if o.printed { "printed" } else { "off" }, &[("printed", "Printed"), ("off", "Left Out")], cx, |o, v| {
                 o.printed = v == "printed";
             }), Some(if o.printed { "Through the Togeda app first, as fast as the plug-ins go." } else { "Every file is dry, as if the plug-ins were off." }.into())));
-        }
-        if video {
-            left = left.child(sheet::field_row("Size", lw, self.seg("lines", if o.lines == 720 { "720" } else { "1080" }, &[("1080", "1080 lines"), ("720", "720 lines")], cx, |o, v| {
-                o.lines = if v == "720" { 720 } else { 1080 };
-            }), Some("Never more than the original has. The sound is the Main mix, stereo, AAC 256 kbps.".into())));
-            let view = cx.entity().downgrade();
-            left = left.child(sheet::field_row("Timecode", lw, Checkbox::new("burn", "Burn in timecode", o.burn_in).on_toggle(move |on, _, cx| {
-                view.update(cx, |this, cx| this.set(|o| o.burn_in = on, cx)).ok();
-            }), Some(if o.burn_in { "White on a dark box at the bottom of every frame, so reviewers can name the exact frame." } else { "A clean picture, nothing drawn on it." }.into())));
         }
         let fmt_v = match o.format { Format::Int24 => "int24", Format::Int16 => "int16", Format::Float32 => "float32" };
         let fmt_items: &[(&'static str, &'static str)] = match o.kind {
@@ -271,10 +455,7 @@ impl Render for ExportSheet {
         let picked = o.tracks.len();
         let out_name = match o.kind {
             Kind::Aaf => format!("{}.aaf", if o.name.trim().is_empty() { auto_name(&project_name, &song, &o, None) } else { o.name.trim().to_string() }),
-            Kind::Video => match editor_core::to_share::picture_of(&song) {
-                Ok(p) => editor_core::to_share::out_name(&song, &project_name, &p, &o.share(share_range)),
-                Err(_) => format!("{project_name}.mp4"),
-            },
+            Kind::Video => video_name(&project_name, &song, &o, share_range),
             _ => crate::export_job::out_name(&song, &o.job(&project_name, None)),
         };
         // A track's plug-ins as the web's plugLine: printed, or "Left out: …"; bypassed ones named as off.
@@ -351,13 +532,14 @@ impl Render for ExportSheet {
                 Kind::Video => Some(if printing { format!("Every track's plug-ins; {main_line}") } else { "Plug-ins left out".into() }),
                 Kind::Stems => None,
             };
-            let meta = match (o.kind, editor_core::to_share::picture_of(&song)) {
-                (Kind::Mix, _) => "Stereo".to_string(),
-                (Kind::Aaf, _) => "AAF".to_string(),
-                (Kind::Video, Ok(p)) => { let (w, h) = editor_core::to_share::share_size(p.w, p.h, o.lines); format!("{w}x{h}") }
-                _ => String::new(),
+            let meta = match o.kind {
+                Kind::Mix => "Stereo".to_string(),
+                Kind::Aaf => "AAF".to_string(),
+                Kind::Video => if o.for_editor && editor_core::to_share::cut_of(&song).is_none() { "QuickTime".into() } else { "H.264".into() },
+                Kind::Stems => String::new(),
             };
             files = files.child(file_row(out_name.clone(), meta, line));
+            if video { files = files.child(video_card(&song, &o, share_range)); }
         }
         let right = div().flex().flex_col().gap(theme::sp(1.5)).flex_1().min_w_0()
             .child(div().text_size(px(theme::T_SM)).text_color(theme::c(theme::FG_2)).child("File name"))
@@ -368,6 +550,7 @@ impl Render for ExportSheet {
             } else { "Session info.txt includes the project's Notes (the Notes tab in Comments)." })));
 
         let n_files = if stems { picked + 1 } else { 1 } + usize::from(o.m4a && !as_file && !video);
+        let _ = share_range;
         let can_go = !(stems && o.tracks.is_empty()) && blocked.is_none();
         sheet::sheet("Export", 780.0,
             div().flex().flex_col().gap(theme::sp(3.))
@@ -395,6 +578,9 @@ pub enum Status {
     /// Files until Export Clipped keeps them; the other two answers make them again).
     Clipped { title: String, lines: Vec<String>, note: String, float: bool },
     Measured(Vec<(&'static str, String)>),
+    /// A video made: where it went, its loudness, the line against the target and, when it's louder, by how much (Turn
+    /// Down and Export Again lowers the mix by exactly that, held in ExportStatus).
+    Video { line: String, rows: Vec<(&'static str, String)>, verdict: Option<String>, over: Option<f64>, token: Option<String> },
     Failed(String),
 }
 
@@ -444,6 +630,15 @@ impl Render for ExportStatus {
                 .child(div().flex().flex_col().gap(theme::sp(1.)).children(rows.into_iter().map(|(k, v)| div().flex().gap(theme::sp(3.))
                     .child(div().w(theme::sp(28.)).flex_none().text_color(theme::c(theme::FG_2)).child(k)).child(v))))
                 .child(foot.child(Push::new("done", "Done").tone(Tone::Main).on_click(cx.listener(|_, _, _, cx| cx.emit(StatusEvent::Close))))),
+            Status::Video { line, rows, verdict, over, token } => div().flex().flex_col().gap(theme::sp(2.5))
+                .child(div().child(line))
+                .child(div().flex().flex_col().gap(theme::sp(1.)).children(rows.into_iter().map(|(k, v)| div().flex().gap(theme::sp(3.))
+                    .child(div().w(theme::sp(28.)).flex_none().text_color(theme::c(theme::FG_2)).child(k)).child(v))))
+                .when_some(verdict, |d, v| d.child(div().text_color(theme::c(if over.is_some() { theme::WARNING } else { theme::FG_2 })).child(v)))
+                .child(foot.flex_wrap()
+                    .when_some(over, |d, x| d.child(Push::new("target", format!("Turn Down {x:.1} dB and Export Again")).on_click(cx.listener(|_, _, _, cx| cx.emit(StatusEvent::TurnDown)))))
+                    .when_some(token, |d, t| d.child(Push::new("reveal", "Show in Finder").on_click(cx.listener(move |_, _, _, cx| cx.emit(StatusEvent::Reveal(t.clone()))))))
+                    .child(Push::new("done", "Done").tone(Tone::Main).on_click(cx.listener(|_, _, _, cx| cx.emit(StatusEvent::Close))))),
             Status::Failed(why) => div().flex().flex_col().gap(theme::sp(2.5))
                 .child(div().text_color(theme::c(theme::WARNING)).child(why))
                 .child(foot.child(Push::new("done", "Done").tone(Tone::Main).on_click(cx.listener(|_, _, _, cx| cx.emit(StatusEvent::Close))))),
@@ -453,7 +648,7 @@ impl Render for ExportStatus {
             (Status::Running(_), true) => "Measuring Loudness",
             (Status::Failed(_), false) => "Export Stopped",
             (Status::Failed(_), true) => "Measure Stopped",
-            (Status::Done { .. }, _) => "Exported",
+            (Status::Done { .. } | Status::Video { .. }, _) => "Exported",
             (Status::Clipped { .. }, _) => "Export Would Clip",
             (Status::Measured(_), _) => "Loudness",
         };

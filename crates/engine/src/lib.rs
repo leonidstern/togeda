@@ -13,6 +13,8 @@
 //! }
 //! ```
 use std::ffi::{c_char, c_int, c_void, CStr, CString};
+#[cfg(target_os = "macos")]
+pub mod cut;
 use std::path::{Path, PathBuf};
 
 mod ffi {

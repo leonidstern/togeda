@@ -662,6 +662,11 @@ pub enum ClientMsg {
     /// The project's picture from its folder's Picture, offered as a token (To Share reads it): answered by
     /// `songPictured {token?, size?}` (none when it isn't there).
     SongPicture { req: i64, project: String, name: String },
+    /// Video from Link…: the app downloads the https file `url` into the project folder's Picture as `name`, answered by
+    /// `songDownloaded {token, size}` or `{error}`.
+    SongDownload { req: i64, project: String, url: String, name: String },
+    /// The picture read in the app (Bridge.cpp pictureRead): Share Copy's 720p copy is `read: "copy"`.
+    PictureRead(serde_json::Map<String, Value>),
     /// Lock to This Mac on or off for a project that has a folder; answers `songLocked`.
     SongLock { req: i64, project: String, on: bool },
     /// The app's upload queue -> `uploads {req, items}`; the app also sends it whenever an upload moves.
@@ -859,6 +864,8 @@ mod hw_tests {
         assert_eq!(ClientMsg::ProcessRun(m.clone()).to_text(), r#"{"t":"processRun","req":4}"#);
         assert_eq!(ClientMsg::ExportNote(m).to_text(), r#"{"t":"exportNote","req":4}"#);
         assert_eq!(ClientMsg::SongPicture { req: 5, project: "p".into(), name: "Ep3.mov".into() }.to_text(), r#"{"t":"songPicture","req":5,"project":"p","name":"Ep3.mov"}"#);
+        assert_eq!(ClientMsg::SongDownload { req: 6, project: "p".into(), url: "https://x/a.mov".into(), name: "a.mov".into() }.to_text(),
+            r#"{"t":"songDownload","req":6,"project":"p","url":"https://x/a.mov","name":"a.mov"}"#);
     }
     #[test]
     fn recording_messages() {

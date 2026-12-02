@@ -70,6 +70,8 @@ if [ -n "$SPARKLE" ]; then
   rm -rf "$C/Frameworks/Sparkle.framework/Versions/B/XPCServices" "$C/Frameworks/Sparkle.framework/XPCServices"
 fi
 cp "$ROOT/crates/app/macos/AppIcon.icns" "$C/Resources/"
+# Inter for what the engine draws itself (a cut list's titles; the editor has its own copy built in).
+mkdir -p "$C/Resources/fonts" && cp "$ROOT"/crates/app/fonts/Inter-* "$C/Resources/fonts/"
 sed -e "s|@BUNDLE_ID@|$BUNDLE_ID|" -e "s|@NAME@|$NAME|g" -e "s|@VERSION@|$VERSION|" -e "s|@BUILD@|$BUILD|" \
     -e "s|@FEED@|$FEED|" -e "s|@ED_KEY@|$ED_KEY|" "$APP_DIR/macos/Info.plist.in" > "$C/Info.plist"
 plutil -lint "$C/Info.plist" >/dev/null
