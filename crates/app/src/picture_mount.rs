@@ -77,7 +77,7 @@ impl FrameSource for CodeSource {
     fn frame_at(&mut self, t: f64) -> togeda_video::Result<Frame> {
         let t = t.clamp(0.0, self.info.duration);
         // At most 1920 wide: the window shows it smaller, and every frame is a snapshot of the page.
-        let (w, h) = if self.info.width > 1920 { (1920, (self.info.height as u64 * 1920 / self.info.width as u64) as u32 & !1) } else { (self.info.width, self.info.height) };
+        let (w, h) = if self.info.width > 1920 { (1920, ((self.info.height as u64 * 1920 / self.info.width as u64) as u32 & !1).max(2)) } else { (self.info.width, self.info.height) };
         // The page loads and runs its scripts first: wait for it a little.
         for _ in 0..50 {
             if let Some(rgba) = self.page.frame(t, w, h) { return Ok(Frame { index: self.info.index_at(t), width: w, height: h, rgba }); }
@@ -105,7 +105,7 @@ impl FrameSource for CutSource {
     fn seek(&mut self, _: f64) -> togeda_video::Result<()> { Ok(()) }
     fn frame_at(&mut self, t: f64) -> togeda_video::Result<Frame> {
         let t = t.clamp(0.0, self.info.duration);
-        let (w, h) = if self.info.width > 1920 { (1920, (self.info.height as u64 * 1920 / self.info.width as u64) as u32 & !1) } else { (self.info.width, self.info.height) };
+        let (w, h) = if self.info.width > 1920 { (1920, ((self.info.height as u64 * 1920 / self.info.width as u64) as u32 & !1).max(2)) } else { (self.info.width, self.info.height) };
         // The shots' frames come from their decoders a moment later the first time: wait for them a little.
         for _ in 0..100 {
             if let Some((width, height, rgba)) = self.player.frame(t, false, w, h) {

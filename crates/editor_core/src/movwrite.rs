@@ -116,7 +116,8 @@ fn read_moov(f: &mut File, len: u64) -> Result<Option<Vec<u8>>, String> {
         } else if size == 0 {
             size = len - at;
         }
-        if size < 8 {
+        // A box past the file's end (or one whose size would wrap the offset) ends the search.
+        if size < 8 || size > len - at {
             return Ok(None);
         }
         if &h[4..8] == b"moov" {
@@ -157,7 +158,8 @@ pub fn probe(path: &Path) -> Result<MovSource, String> {
 
 /// `None`: the header runs past its own bytes. `Some(Err)`: a problem to tell the person.
 fn parse(b: Vec<u8>, name: &str, file_len: u64) -> Option<Result<MovSource, String>> {
-    let root = Bx { ty: *b"moov", at: 0, size: b.len(), body: 8 };
+    // The root's own header: 8 bytes, or 16 with a 64-bit size.
+    let root = *boxes(&b, 0, b.len()).first()?;
     if child(&b, &root, b"mvex").is_some() {
         return Some(Err(format!("{name} is a fragmented MP4, which can't be copied yet. Export an ordinary MP4 or MOV from the editing app.")));
     }
@@ -165,7 +167,7 @@ fn parse(b: Vec<u8>, name: &str, file_len: u64) -> Option<Result<MovSource, Stri
     let timescale = g32(&b, mvhd.body + if *b.get(mvhd.body)? == 1 { 20 } else { 12 })?;
     let mut tracks = Vec::new();
     let (mut codec, mut dur) = (String::new(), 0.0);
-    for trak in boxes(&b, 8, b.len()) {
+    for trak in boxes(&b, root.body, b.len()) {
         if &trak.ty != b"trak" {
             continue;
         }

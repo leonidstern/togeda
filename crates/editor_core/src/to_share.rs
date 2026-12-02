@@ -230,8 +230,30 @@ pub fn cut_of(song: &Song) -> Option<CutPic> {
     Some(CutPic {
         name: v.get("name").and_then(Value::as_str).unwrap_or("Cut.cut").to_string(), list,
         w: num(&c, "w").or(num(v, "w")).unwrap_or(1920.0) as u32 & !1, h: num(&c, "h").or(num(v, "h")).unwrap_or(1080.0) as u32 & !1,
-        fps: nearest_rate(fps), dur: num(v, "dur").unwrap_or(0.0), at: p.at.max(0.0),
+        fps: nearest_rate(fps), dur: cut_length(&c).unwrap_or_else(|| num(v, "dur").unwrap_or(0.0)), at: p.at.max(0.0),
     })
+}
+
+/// A cut list's length from its own text (cutList.ts cutLength): to the last shot's or layer's end. A shot with no
+/// `at` follows the one before it, less its crossfade. None when the text has no shots or layers.
+fn cut_length(c: &Value) -> Option<f64> {
+    let r6 = |x: f64| (x * 1e6).round() / 1e6;
+    let num = |o: &Value, k: &str| o.get(k).and_then(Value::as_f64);
+    let (shots, layers) = (c.get("shots").and_then(Value::as_array), c.get("layers").and_then(Value::as_array));
+    if shots.is_none_or(|s| s.is_empty()) && layers.is_none_or(|l| l.is_empty()) { return None; }
+    let (mut end, mut last, mut len_all) = (0.0f64, None::<(f64, f64)>, 0.0f64);
+    for (i, shot) in shots.into_iter().flatten().enumerate() {
+        let speed = num(shot, "speed").filter(|s| *s > 0.0).unwrap_or(1.0);
+        let len = (num(shot, "out").unwrap_or(0.0) - num(shot, "in").unwrap_or(0.0)) / speed;
+        let xf = match last { Some((s, e)) if i > 0 => num(shot, "xf").unwrap_or(0.0).min(len / 2.0).min((e - s) / 2.0), _ => 0.0 };
+        let start = r6(num(shot, "at").unwrap_or((end - xf).max(0.0)));
+        let e = r6(start + len);
+        last = Some((start, e));
+        end = end.max(e);
+        len_all = len_all.max(e);
+    }
+    for l in layers.into_iter().flatten() { len_all = len_all.max(num(l, "to").unwrap_or(0.0)); }
+    Some(r6(len_all.max(0.0)))
 }
 
 /// A cut list's file: the typed name, or "Project - Cut name.mov" (the app writes a cut list's video as .mov).
@@ -407,5 +429,12 @@ mod tests {
         assert!(b["video"].get("tc").is_none());
         assert_eq!((b["start"].as_f64(), b["end"].as_f64()), (Some(96000.0), Some(96000.0 + 4.0 * 48000.0)));
         assert_eq!(cut_of(&song()), None);
+        // An edited list's length is its text's, not the length kept when the cut was made.
+        let longer = r#"{"w": 1280, "h": 720, "fps": 30, "shots": [{"src": "a.mov", "in": 0, "out": 4}, {"src": "b.mov", "in": 1, "out": 5, "xf": 1}],
+            "layers": [{"kind": "text", "text": "End", "from": 6, "to": 9}]}"#;
+        s.picture.code_text.insert("c1".into(), longer.into());
+        assert_eq!(cut_of(&s).unwrap().dur, 9.0);
+        s.picture.code_text.insert("c1".into(), longer.replace(", \"to\": 9", ", \"to\": 1"));
+        assert_eq!(cut_of(&s).unwrap().dur, 7.0); // 4 s, then 4 s less the 1 s crossfade
     }
 }

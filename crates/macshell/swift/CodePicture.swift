@@ -45,9 +45,18 @@ final class CodePage: NSObject, WKNavigationDelegate {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { self?.ready = true }
         }
     }
-    // A link in the page never navigates away from it.
+    // Only loadHTMLString's own first load: the page never navigates away (a link, a script's location change or a
+    // redirect would reach the network, which the CSP doesn't cover for the top document). A frame inside it may load
+    // only what is already local (the CSP keeps network frames out).
+    private var started = false
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
-        decisionHandler(action.navigationType == .other ? .allow : .cancel)
+        if action.targetFrame?.isMainFrame ?? true {
+            let first = !started
+            started = true
+            return decisionHandler(first && action.navigationType == .other ? .allow : .cancel)
+        }
+        let scheme = action.request.url?.scheme?.lowercased() ?? "about"
+        decisionHandler(["about", "blob", "data"].contains(scheme) ? .allow : .cancel)
     }
 
     /// The page at `t` seconds, `w`×`h` RGBA (nil before it is ready). Main thread.

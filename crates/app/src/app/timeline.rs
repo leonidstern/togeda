@@ -320,9 +320,12 @@ impl Timeline {
                 let text = d.song.picture.code_text.get(v["id"].as_str().unwrap_or("")).cloned().unwrap_or_default();
                 (v, text, rate_fps(&d.song.picture))
             }) };
+            let linked = doc.read(cx).song.picture.video.as_ref().is_some_and(|v| v["src"].is_string());
             let found = match (&cut, code) {
                 (_, Some((v, text, fps))) => Some((folder.join("Picture").join(v["name"].as_str().unwrap_or("page.html")), crate::picture_mount::open_code(&v, &text, fps))),
                 (Some(c), _) => Some((folder.join("Picture").join(&c.name), crate::picture_mount::open_cut(c, &folder))),
+                // A linked picture that isn't here yet is downloaded (below), never stood in for by another video.
+                (None, None) if linked && name.as_deref().is_some_and(|n| !folder.join("Picture").join(n).is_file()) => None,
                 (None, None) => crate::picture_mount::find_picture(&folder, name.as_deref()).map(|p| { let s = crate::picture_mount::open_source(&p); (p, s) }),
             };
             match found {

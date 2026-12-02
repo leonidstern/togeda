@@ -58,6 +58,9 @@ pub(super) struct Shell {
     sheet: Option<gpui::AnyView>,
     /// The export the app is rendering: set to stop it.
     export_cancel: Option<Arc<std::sync::atomic::AtomicBool>>,
+    /// For the Editor's picture as it was when its export started: the .mov pairs the mix with that one, whatever
+    /// undo or a collaborator changes meanwhile (None for every other export).
+    editor_pic: Option<editor_core::to_share::Pic>,
     /// A Share sheet closed while Put Online runs: kept so its end still lands (the window moves to a clean copy),
     /// and shown again, as it is then, by File › Share….
     share_behind: Option<Entity<crate::panels::share::ShareSheet>>,
@@ -184,7 +187,7 @@ impl Shell {
         }
         let info = cx.new(|cx| crate::info::InfoBar::new(doc.clone(), cx));
         if let Some((browser, _, _)) = &panels { Self::feed_plugins(timeline.clone(), browser.read(cx).library(), cx); }
-        let shell = Shell { chrome_move: Rc::default(), timeline, panels, doc, mix, session: None, in_session: false, roll, clip_view, point_view, detail, info, audio: None, sheet: None, export_cancel: None, share_behind: None, review_behind: None, opened: std::time::Instant::now(), loader_done: false, missing_closed: false, missing_list: false, conform_ask, win: None };
+        let shell = Shell { chrome_move: Rc::default(), timeline, panels, doc, mix, session: None, in_session: false, roll, clip_view, point_view, detail, info, audio: None, sheet: None, export_cancel: None, editor_pic: None, share_behind: None, review_behind: None, opened: std::time::Instant::now(), loader_done: false, missing_closed: false, missing_list: false, conform_ask, win: None };
         shell.claim_sign_in(cx);
         shell
     }
@@ -547,7 +550,8 @@ impl Shell {
                 (None, Err(e)) => return status.update(cx, |s, cx| s.set(Status::Failed(e), cx)),
             }
         } else { None };
-        let editor = matches!(share, Some(crate::mix_render::Video::Editor(_)));
+        self.editor_pic = match &share { Some(crate::mix_render::Video::Editor(p)) => Some(p.clone()), _ => None };
+        let editor = self.editor_pic.is_some();
         let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
         self.export_cancel = Some(cancel.clone());
         let printed = o.printed;
@@ -567,7 +571,8 @@ impl Shell {
                     Ok(d) if measure => status.update(cx, |s, cx| s.set(Status::Measured(crate::export_job::loudness_rows(&d)), cx)),
                     // A 16 or 24-bit file would clip: ask before keeping it (the files wait in Bounced Files). To Share's
                     // sound is AAC, so it has no such question; For the Editor's PCM has, without 32-bit Float.
-                    Ok(d) => match crate::export_job::clip_question(&d, kept_job.format).filter(|_| !is_video || editor) {
+                    // For the Editor's mix is 24-bit PCM even when 32-bit Float is picked (to_share::editor_body).
+                    Ok(d) => match crate::export_job::clip_question(&d, if editor && kept_job.format == editor_core::export::Format::Float32 { editor_core::export::Format::Int24 } else { kept_job.format }).filter(|_| !is_video || editor) {
                         Some((title, lines, note)) => status.update(cx, |s, cx| {
                             s.held = Some((o, kept_job, d, quick.clone()));
                             s.set(Status::Clipped { title, lines, note: note.into(), float: !editor }, cx);
@@ -631,7 +636,7 @@ impl Shell {
         use crate::panels::export::Status;
         let (Some(doc), Some(live)) = (self.doc.clone(), self.timeline.read(cx).live()) else { return };
         let song = doc.read(cx).song.clone();
-        let editor = o.for_editor && editor_core::to_share::cut_of(&song).is_none();
+        let editor = self.editor_pic.is_some();
         // What the sheet says once the file is there.
         let shown = {
             let (o, job, d, quick, status) = (o.clone(), job.clone(), d.clone(), quick.clone(), status.clone());
@@ -659,11 +664,10 @@ impl Shell {
         };
         if !editor {
             let (name, token) = d.video.clone().map_or((String::new(), None), |(n, t)| (n, Some(t)));
-            let size = std::path::Path::new(&d.dir).join(&name).metadata().map_or(0.0, |m| m.len() as f64);
-            return shown(name, size, token, cx);
+            return shown(name, d.video_size, token, cx);
         }
         // For the Editor: the original in the project folder's Picture, copied as it is, with the mix as PCM.
-        let pic = match editor_core::to_share::picture_of(&song) { Ok(p) => p, Err(e) => return status.update(cx, |s, cx| s.set(Status::Failed(e), cx)) };
+        let Some(pic) = self.editor_pic.clone() else { return };
         let src = doc.read(cx).edit.path.parent().map(|f| f.join("Picture").join(&pic.name));
         let wav = crate::export_job::mix_path(d);
         let tokens = crate::export_job::tokens(d);

@@ -427,6 +427,9 @@ impl Timeline {
                 let made = live.clone().picture_read(body, move |p| p2.store(p.to_bits(), Ordering::Relaxed), Arc::new(AtomicBool::new(false))).await?;
                 let file = made.files.into_iter().next().ok_or("the app made no copy")?;
                 let (hash, path) = (file.hash.clone().ok_or("the copy has no hash")?, file.path.clone().ok_or("this version of Togeda doesn't say where the copy is")?);
+                // A switch of cuts meanwhile: nothing of the cut before goes up (checked again before it's named).
+                let still = this.update(cx, |t, cx| t.facts(cx).is_some_and(|f| f.video["id"].as_str() == Some(id.as_str()))).unwrap_or(false);
+                if !still { live.discard(vec![file.token.clone()]); return Err("the picture changed while its copy was made".to_string()); }
                 *step.lock().unwrap() = "Uploading the picture's copy…".into();
                 let (st, client, site, proj, h2) = (step.clone(), live.client.clone(), editor_core::share::Site::from_env(), project.clone(), hash.clone());
                 let up = live.handle.spawn(async move { upload_copy(&client, &site, &proj, &h2, std::path::Path::new(&path), &st).await });
