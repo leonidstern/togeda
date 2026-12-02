@@ -254,38 +254,17 @@ jobs:
       - name: Plug-in slots merge (two people editing one chain)
         run: node scripts/fx-merge-test.mjs
         working-directory: web
-      - name: A collaborator's bad values are skipped
-        run: node scripts/peer-test.mjs
-        working-directory: web
       - name: Plug-in pictures (EQ, compressor, delay, reverb)
         run: node scripts/plugin-picture-test.mjs
-        working-directory: web
-      - name: Redo keeps a track's id
-        run: node scripts/undo-test.mjs
         working-directory: web
       - name: Menus keep their rules (keys from the key set, no choice-naming labels)
         run: node scripts/menu-rules-test.mjs
         working-directory: web
-      - name: Project Audio files and folders merge
-        run: node scripts/folders-test.mjs
-        working-directory: web
-      - name: Session View data (scenes, slots, two people in one slot)
-        run: node scripts/session-test.mjs
-        working-directory: web
       - name: Chrome's "Apps on device" permission and finding Togeda Bridge
         run: node scripts/local-access-test.mjs
         working-directory: web
-      - name: Launching Session clips (boundaries, loops, stops, arrangement cuts)
-        run: node scripts/launcher-test.mjs
-        working-directory: web
-      - name: MIDI clips in Session slots, scenes onto the timeline
-        run: node scripts/session-midi-test.mjs
-        working-directory: web
       - name: Waveform levels (peaks and loudness over any range)
         run: node scripts/peaks-test.mjs
-        working-directory: web
-      - name: Ruler numbers (at every zoom, bars.beats.sixteenths zoomed in)
-        run: node scripts/ruler-test.mjs
         working-directory: web
       - name: Gliding playhead (steady moves from a stepping engine)
         run: node scripts/playhead-smooth-test.mjs
@@ -301,40 +280,8 @@ jobs:
         working-directory: web
       - run: node scripts/dawproject-test.mjs
         working-directory: web
-      - run: node scripts/song-file-test.mjs
-        working-directory: web
-      - run: node scripts/claim-comments-test.mjs
-        working-directory: web
-      - run: node scripts/track-copy-test.mjs
-        working-directory: web
-      - run: node scripts/clean-copy-test.mjs
-        working-directory: web
       - name: AAF import (editor sequences with embedded audio)
         run: node scripts/aaf-test.mjs
-        working-directory: web
-      - name: Tempo guesses for warping (names, ACID chunks, loop lengths)
-        run: node scripts/tempo-test.mjs
-        working-directory: web
-      - name: Track timebase and locked sections across a tempo change
-        run: node scripts/timebase-test.mjs
-        working-directory: web
-      - name: Takes edited like Live's and Pro Tools' keep the comp
-        run: node scripts/takes-edit-test.mjs
-        working-directory: web
-      - name: MIDI clips and notes (model)
-        run: node scripts/midi-notes-test.mjs
-        working-directory: web
-      - name: Tempo map (ramps, signature changes, bar 500 within a frame)
-        run: node scripts/tempo-map-test.mjs
-        working-directory: web
-      - name: Quantize Audio's plan (lead track, sensitivity, strength, swing)
-        run: node scripts/quantize-test.mjs
-        working-directory: web
-      - name: Warp markers (map, edits, merges, DAWproject maps)
-        run: node scripts/warp-markers-test.mjs
-        working-directory: web
-      - name: Timecode (rates, drop frame, the picture's frames)
-        run: node scripts/timecode-test.mjs
         working-directory: web
       - name: BWF time stamps (bext chunk read and written)
         run: node scripts/bwf-test.mjs

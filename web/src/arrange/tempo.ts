@@ -21,29 +21,8 @@ export function bpmFromName(name: string): number | null {
 }
 
 /**
- * The tempo in a WAV file's ACID chunk (Acidized loops from sample packs).
- * Layout: flags u32 (bit 0: one-shot), root note u16, 2 + 4 bytes unused,
- * beats u32, meter u16 + u16, tempo f32. One-shots have no tempo.
- */
-export function bpmFromAcid(bytes: ArrayBuffer): number | null {
-  const v = new DataView(bytes);
-  const tag = (at: number) => String.fromCharCode(v.getUint8(at), v.getUint8(at + 1), v.getUint8(at + 2), v.getUint8(at + 3));
-  if (bytes.byteLength < 12 || tag(0) !== "RIFF" || tag(8) !== "WAVE") return null;
-  for (let at = 12; at + 8 <= bytes.byteLength;) {
-    const size = v.getUint32(at + 4, true);
-    if (tag(at) === "acid" && size >= 24 && at + 8 + 24 <= bytes.byteLength) {
-      if (v.getUint32(at + 8, true) & 1) return null;
-      const bpm = v.getFloat32(at + 8 + 20, true);
-      return bpm >= 20 && bpm <= 999 ? Math.round(bpm * 100) / 100 : null;
-    }
-    at += 8 + size + (size & 1);
-  }
-  return null;
-}
-
-/**
- * The same from a WAV file, reading only the chunk headers and the acid
- * chunk (stress X4: reading whole files held up a big import).
+ * The tempo in a WAV file's ACID chunk (Acidized loops from sample packs; one-shots have none), reading only the
+ * chunk headers and the acid chunk (stress X4: reading whole files held up a big import).
  */
 export async function bpmFromAcidFile(f: Blob): Promise<number | null> {
   const read = async (at: number, n: number) => new DataView(await f.slice(at, at + n).arrayBuffer());

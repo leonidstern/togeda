@@ -540,11 +540,7 @@ impl Timeline {
     /// The picture's timecode at the playhead (web ToolbarTimecode).
     fn picture_tc(&self, cx: &gpui::App) -> Option<String> {
         let f = self.facts(cx)?;
-        let m = f.song.tempo.clone()?;
-        let rate = if f.song.rate > 0.0 { f.song.rate } else { 48000.0 };
-        let secs = |t: f64| crate::timefmt::secs(&m, rate, t);
-        let frames = f.tc + (secs(self.position() * PPQ) - secs(f.at)) * f.rate.fps;
-        Some(editor_core::panels::timecode::frames_to_tc(frames.max(0.0), f.rate))
+        Some(editor_core::picture_edit::tc_at_beat(&f.song, f.rate, f.tc, self.position()))
     }
 }
 

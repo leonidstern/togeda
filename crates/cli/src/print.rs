@@ -382,7 +382,8 @@ fn print_now(o: &Open, s: &Song, from: f64, to: f64, main: bool, only: Option<&[
             keys.push(k);
             match hit.filter(|h| h.exists()) { Some(h) => { std::fs::copy(h, &j.output)?; } None => queue.push(i) }
         }
-        if queue.is_empty() { continue; }
+        if let Some(d) = dump_dir() { for (j, _) in &list { dump_in(&d, j); } }
+        if queue.is_empty() { if let Some(d) = dump_dir() { for (j, _) in &list { dump_out(&d, j, true); } } continue; }
         // The host only when a chain isn't in the print cache.
         if opened.is_none() { *opened = Some(Host::open(false)?); }
         let h = opened.as_mut().unwrap();
@@ -398,6 +399,7 @@ fn print_now(o: &Open, s: &Song, from: f64, to: f64, main: bool, only: Option<&[
             }
             let refs: Vec<&Job> = batch.iter().map(|i| &list[*i].0).collect();
             print_batch(&mut h.ws, &refs, &mut |j| {
+                if let Some(d) = dump_dir() { dump_out(&d, j, false); }
                 let k = list.iter().position(|(x, _)| std::ptr::eq(x, j)).and_then(|p| keys[p].clone());
                 if let Some(k) = k { let _ = std::fs::create_dir_all(&cache); let _ = std::fs::copy(&j.output, cache.join(format!("{k}.f32"))); }
             })?;
@@ -406,6 +408,45 @@ fn print_now(o: &Open, s: &Song, from: f64, to: f64, main: bool, only: Option<&[
     let _ = std::fs::remove_file(dir.join("input.f32"));
     trim_cache(&cache);
     Ok(Printed { dir, at, scratch: tmp })
+}
+
+// ---------- TOGEDA_PRINT_DUMP=<folder>: what each chain was sent and gave back, to compare two prints ----------
+
+fn dump_dir() -> Option<PathBuf> { std::env::var_os("TOGEDA_PRINT_DUMP").filter(|v| !v.is_empty()).map(PathBuf::from) }
+fn dump_name(d: &Path, j: &Job) -> PathBuf { d.join(format!("{}.txt", safe_file(&j.name))) }
+fn safe_file(n: &str) -> String { n.chars().map(|c| if c.is_alphanumeric() || c == ' ' || c == '-' { c } else { '_' }).collect() }
+fn level(b: &[u8], frames: usize) -> String {
+    let x: Vec<f32> = b.chunks_exact(4).map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect();
+    let peak = x.iter().fold(0f32, |a, v| a.max(v.abs()));
+    let rms = (x.iter().map(|v| (*v as f64) * (*v as f64)).sum::<f64>() / x.len().max(1) as f64).sqrt();
+    format!("{} frames ({} expected), peak {:.1} dBFS, rms {:.1} dBFS", x.len() / 2, frames, 20.0 * (peak as f64).max(1e-9).log10(), 20.0 * rms.max(1e-9).log10())
+}
+fn dump_in(d: &Path, j: &Job) {
+    let _ = std::fs::create_dir_all(d);
+    let slots: Vec<Value> = j.slots.iter().map(|s| {
+        let mut v = jv(s);
+        if let Some(st) = v.get("state").and_then(Value::as_str).map(str::to_string) {
+            let h: String = Sha256::digest(st.as_bytes()).iter().take(8).map(|b| format!("{b:02x}")).collect();
+            v["state"] = json!(format!("{} chars, sha256 {h}", st.len()));
+        }
+        v
+    }).collect();
+    let mut t = format!("{}\nat {} bpm {} sig {}/{}\nslots {}\n", j.name, j.at, j.bpm, j.sig.0, j.sig.1, serde_json::to_string_pretty(&slots).unwrap_or_default());
+    match std::fs::read(&j.input) { Ok(b) => t += &format!("input: {}\n", level(&b, j.frames)), Err(e) => t += &format!("input: {e}\n") }
+    match j.events.as_ref().map(std::fs::read) {
+        Some(Ok(b)) => {
+            let ev: Vec<String> = b.chunks_exact(8).map(|c| format!("{} {:02x} {} {}", i32::from_le_bytes([c[0], c[1], c[2], c[3]]), c[4], c[5], c[6])).collect();
+            t += &format!("events: {} (frame status data1 data2), first 40:\n{}\n", ev.len(), ev.iter().take(40).cloned().collect::<Vec<_>>().join("\n"));
+        }
+        Some(Err(_)) => t += "events: no file\n",
+        None => t += "events: none (not an instrument track)\n",
+    }
+    let _ = std::fs::write(dump_name(d, j), t);
+}
+fn dump_out(d: &Path, j: &Job, cached: bool) {
+    let line = match std::fs::read(&j.output) { Ok(b) => format!("output{}: {}\n", if cached { " (print cache)" } else { "" }, level(&b, j.frames)), Err(e) => format!("output: {e}\n") };
+    let p = dump_name(d, j);
+    let _ = std::fs::write(&p, std::fs::read_to_string(&p).unwrap_or_default() + &line);
 }
 
 /// `execFileSync(tool, args)`: its stdout, or "Command failed: ..." with its stderr.

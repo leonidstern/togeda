@@ -159,6 +159,8 @@ pub struct Overlay {
     pub loud: Option<[f64; 4]>,
     /// The picture's cut marks, in beats (yellow lines in the ruler).
     pub cuts: Vec<f64>,
+    /// The song, for the ruler's and grid's bars (its signature changes) and the times at the deepest zoom.
+    pub song: Option<std::rc::Rc<project::Song>>,
     /// Dropouts heard while playing, in beats (yellow marks in the play strip; the Audio panel lists them).
     pub drops: Vec<f64>,
     /// Selected time: start and end in beats, the rows it covers.

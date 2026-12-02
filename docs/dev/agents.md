@@ -291,7 +291,7 @@ where it sat (`--no-check` skips it). Hits come from findHits
 percussive layer of a harmonic-percussive split finds (sharp rises over both
 the loudest and the quietest of the 27 ms before). `togeda loop`'s chroma keeps
 only what each bin has over its neighbours' median (the tonal part). Tests:
-web/scripts/sampler-test.mjs (state, pads), drum-sort-test.mjs (names,
+web/scripts/sampler-test.mjs (state, pads), crates/project/tests/drum_sort.rs (names,
 alike pads, velocities, crossfades), cutting-test's kit section,
 engine media_test (layers, soft hats), and hits-bench:
 made-up drums with known hits and names, and your own multitracks listed in
@@ -529,7 +529,7 @@ tracks' notes as a step grid (a row per pitch, `X`/`x`/`o` starts by loudness,
 Several agents may run `togeda` on one project at once: each write takes a
 lock file next to the .togeda (`.togeda.lock`, taken over after 60 s) and
 merges in whatever another run saved since it read the file, so no run's
-edits are lost (scripts/midi-torture-test.mjs checks 16 at once).
+edits are lost.
 `togeda cc <project> <#clip> [<lane> --points '[[beat, value], …]' | <lane> --clear]`
 reads or writes a MIDI clip's controller lanes (pitch bend −1..1 with 0 the
 middle, the rest 0..127; lanes by name, `mod`, `sustain`, `cc74`…), beats

@@ -13,7 +13,7 @@
 #
 #   web/scripts/local-tests.sh                 everything, about 20 to 25 min
 #   web/scripts/local-tests.sh --e2e           only the browser tests
-#   E2E_ONLY="review-e2e presets-e2e" web/scripts/local-tests.sh --e2e   only those
+#   E2E_ONLY="review-e2e album-e2e" web/scripts/local-tests.sh --e2e   only those
 #   web/scripts/local-tests.sh --native        only the native app's workflow scripts (crates/app/scenarios, about 1 min
 #                                              after the build; part of every full run, before the browser tests)
 #   web/scripts/local-tests.sh --perf          only the performance numbers, about 10 min
@@ -279,7 +279,7 @@ E2E_RESULTS=()
 E2E_SKIPPED=""
 run_e2e() { # name, then env assignments
   local name="$1"; shift
-  # E2E_ONLY="review-e2e presets-e2e": only the browser tests named (a change that touches a few).
+  # E2E_ONLY="review-e2e album-e2e": only the browser tests named (a change that touches a few).
   if [ -n "${E2E_ONLY:-}" ] && [[ " $E2E_ONLY " != *" $name "* ]]; then return 0; fi
   local t=$(date +%s)
   # In a process group of its own: what a test leaves behind (wrangler's
@@ -300,45 +300,30 @@ if [ "$MODE" = all ] || [ "$MODE" = e2e ]; then
   step "Browser tests"
   R="RELAY_BIN=$S/relay"; M="MEDIA_JOBS_BIN=$S/media-jobs"; D="DAW_MEDIA=$ROOT/build/daw-media"
   run_e2e waitlist-e2e "API_BIN=$S/api"
-  run_e2e share-picture-e2e "$R" "$M" "$D"
-  run_e2e voice-e2e "$R" "$M"
   run_e2e jam-e2e "$M" "$D"
-  run_e2e collab-e2e
-  run_e2e qol-together-e2e
-  run_e2e tracks-copy-e2e
   run_e2e share-links-e2e "API_BIN=$S/api" "EDGE_PORT=$EDGE"
   # Reviews and albums: each starts its own media edge on $EDGE; the api writes covers through it.
   api_up "MEDIA_EDGE_URL=http://localhost:$EDGE" || true
-  run_e2e review-e2e "$R" "$M" "$D" "MEDIA_PORT=$EDGE"
-  run_e2e album-e2e "$R" "$M" "$D" "MEDIA_PORT=$EDGE"
-  run_e2e local-review-e2e "$M" "$D" "MEDIA_PORT=$EDGE"
+  run_e2e review-e2e "$M" "$D" "MEDIA_PORT=$EDGE"
+  run_e2e album-e2e "$M" "$D" "MEDIA_PORT=$EDGE"
   api_up || true
-  run_e2e solo-sync-e2e
-  run_e2e offline-history-e2e
-  run_e2e share-copy-e2e
-  # Presets through the headless plug-in host (built above unless the app holds 47800).
-  if [ -n "$BRIDGE_BIN" ]; then
-    B="BRIDGE_BIN=$BRIDGE_BIN"
-    # The project keeps each plug-in's settings in storage: the api with the media edge for
-    # this one, then as before. Last, since share-links starts its own edge on $EDGE.
-    edge_up
-    api_up "MEDIA_EDGE_URL=http://localhost:$EDGE" || true
-    run_e2e presets-e2e "$R" "$B"
-    api_up || true
-  else
-    E2E_SKIPPED="the presets test (port 47800 is in use or the Bridge didn't build)"
-  fi
+  # The api's and relay's rules as the native app meets them (people and roles, voice notes, versions, presets,
+  # Stop Sharing): crates/sync/tests/stack.rs, against this stack.
+  t=$(date +%s); r=Pass
+  (cd "$ROOT" && TOGEDA_STACK_API=http://localhost:8081 TOGEDA_STACK_RELAY="ws://localhost:$RELAY/v1" DATABASE_URL="$DATABASE_URL" \
+    cargo test -q -p togeda-sync --test stack) >"$OUT/e2e/stack.log" 2>&1 || r=Fail
+  line="$r    stack ($(( $(date +%s) - t )) s)"
+  [ "$r" = Fail ] && line="$line: $(grep -m1 -E 'panicked|error' "$OUT/e2e/stack.log" | cut -c1-140)"
+  E2E_RESULTS+=("$line"); say "  $line"
 fi
 
 # ---------- Model tests with no browser or server ----------
 # The agents' command line is the Rust `togeda` (crates/cli): its tests are `cargo test -p togeda-cli`.
 
 if [ "$MODE" = all ] || [ "$MODE" = e2e ]; then
-  # MIDI torture (Leo 2026-11-28): random edits by the thousand, merges, aliases, big clips, .mid fuzz; no browser
-  # or server (about 30 s).
-  run_e2e midi-torture-test
+  # MIDI torture is Rust now: crates/project/tests/midi_torture.rs, the note tools in crates/cli/src/midi.rs and
+  # .mid fuzz in editor_core menu_verbs (cargo test).
   run_e2e sampler-test
-  run_e2e drum-sort-test
 fi
 
 # ---------- The native engine's local tests (native/tests, docs/dev/bridge.md "Local engine tests") ----------

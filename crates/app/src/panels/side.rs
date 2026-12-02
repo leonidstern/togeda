@@ -354,8 +354,8 @@ impl SidePanel {
         let doc = self.doc.clone();
         let act = |a: fn() -> Box<dyn gpui::Action>| move |w: &mut Window, cx: &mut App| w.dispatch_action(a(), cx);
         vec![
-            MenuItem::new("Go to Previous Comment", act(|| Box::new(crate::commands::PreviousComment))).key("Control+Option+,"),
-            MenuItem::new("Go to Next Comment", act(|| Box::new(crate::commands::NextComment))).key("Control+Option+."),
+            MenuItem::new("Go to Previous Comment", act(|| Box::new(crate::commands::PreviousComment))).command_key("Go to Previous Comment"),
+            MenuItem::new("Go to Next Comment", act(|| Box::new(crate::commands::NextComment))).command_key("Go to Next Comment"),
             MenuItem::new(if unread > 0 { format!("Mark All Read ({unread} New)") } else { "Mark All Read".into() }, move |_, cx| doc.update(cx, |d, cx| d.mark_all_read(cx))).disabled(unread == 0),
             MenuItem::Divider,
             MenuItem::Heading(if open == 1 { "Export the Open Comment".into() } else { format!("Export the {open} Open Comments").into() }),

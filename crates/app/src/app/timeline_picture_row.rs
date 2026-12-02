@@ -251,8 +251,7 @@ impl Timeline {
         let Some(f) = self.facts(cx) else { return String::new() };
         let beat = (self.view.x_beats + (x - self.view.lanes_x()) as f64 / self.view.ppb).max(0.0);
         let secs = pm::secs_of_beat(&f.song, beat);
-        let frame = ((secs - f.at) * f.rate.fps).floor();
-        format!("Picture {}: click to see this frame · right-click for the picture track's menu", crate::panels::timecode::frames_to_tc((f.tc + frame).max(0.0), f.rate))
+        format!("Picture {}: click to see this frame · right-click for the picture track's menu", crate::panels::timecode::tc_at(f.tc, f.at, f.rate, secs))
     }
 
     fn pop_menu(&mut self, cut: bool, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
@@ -302,11 +301,11 @@ impl Timeline {
         let m3 = me.clone();
         let m4 = me.clone();
         vec![
-            MenuItem::new(if shown { "Hide Picture Window" } else { "Show Picture Window" }, move |_, cx| { m1.update(cx, |t, cx| t.toggle_picture(cx)).ok(); }).key("⌥V"),
+            MenuItem::new(if shown { "Hide Picture Window" } else { "Show Picture Window" }, move |_, cx| { m1.update(cx, |t, cx| t.toggle_picture(cx)).ok(); }).command_key("Show Picture Window"),
             MenuItem::new(if docked { "Float Picture Window" } else { "Dock in Detail View" }, move |_, cx| { m2.update(cx, |t, cx| t.dock_picture(!docked, cx)).ok(); }),
             MenuItem::Divider,
-            MenuItem::new("Go to Next Cut Mark", move |_, cx| { m3.update(cx, |t, cx| t.go_to_cut(true, cx)).ok(); }).key("⌥⇧."),
-            MenuItem::new("Go to Previous Cut Mark", move |_, cx| { m4.update(cx, |t, cx| t.go_to_cut(false, cx)).ok(); }).key("⌥⇧,"),
+            MenuItem::new("Go to Next Cut Mark", move |_, cx| { m3.update(cx, |t, cx| t.go_to_cut(true, cx)).ok(); }).command_key("Next Cut Mark"),
+            MenuItem::new("Go to Previous Cut Mark", move |_, cx| { m4.update(cx, |t, cx| t.go_to_cut(false, cx)).ok(); }).command_key("Previous Cut Mark"),
             MenuItem::Divider,
             MenuItem::sub("Picture Cut", self.cut_items(cx)),
             MenuItem::new("Compare with Earlier Cut and Conform…", dispatch(|| Box::new(commands::CompareCuts))).disabled(self.picture_cuts(cx).len() < 2),

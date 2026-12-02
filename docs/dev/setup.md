@@ -51,14 +51,6 @@ RELAY_BIN=services/target/debug/relay node web/scripts/sync-e2e.mjs http://local
 # removed 2026-12-02, the editor is tested in crates/app: native.md)
 #   http://localhost:5173/arrange.html?dev_user=anna
 
-# Rack and plug-in presets: saving a rack and a plug-in to the account,
-# Compare, a plug-in card's Load Preset menu, the browser's Racks group, loading onto
-# another track, racks dragged between tracks' inserts (relay on :8107; needs
-# the api with MEDIA_EDGE_URL and the media edge above). Optional screenshot
-# folder (the guide's presets-*.png).
-DATABASE_URL=... RELAY_BIN=services/target/debug/relay BRIDGE_BIN=build-bridge/daw-bridge-headless \
-  node web/scripts/presets-e2e.mjs http://localhost:4173/
-
 # How the picture fixtures in web/scripts/fixtures were made (the CLI's and the sharing tests still use them).
 # fixtures/picture-v13.mp4 is the same picture with a tone from 2 s to 2.5 s (AAC):
 #   ffmpeg -i web/scripts/fixtures/picture.mp4 -f lavfi -i "sine=frequency=1000:sample_rate=48000:duration=7.007,volume='if(between(t,2,2.5),4,0)':eval=frame" \
@@ -81,18 +73,8 @@ DATABASE_URL=... RELAY_BIN=services/target/debug/relay BRIDGE_BIN=build-bridge/d
 #   EXTRA="" cat_ conform-v1.mp4 lead1 flash lead2 A B C D E
 #   EXTRA=",eq=brightness=0.03:contrast=1.05" cat_ conform-v2.mp4 lead1 flash lead2 A2 X E C D
 
-# Share Copy: the copy made in the browser, uploaded, checked by media-jobs,
-# and played by a second person on the same frames (its own relay :8101,
-# media-jobs :8102 and the media edge on :8787). Optional screenshot folder.
-RELAY_BIN=services/target/debug/relay MEDIA_JOBS_BIN=services/target/debug/media-jobs \
-  DATABASE_URL=... MEDIA_TOKEN_SECRET=dev node web/scripts/share-picture-e2e.mjs http://localhost:4173/
-# The guide's share pictures use a 1080p clip, so they show a 720p copy:
-#   ffmpeg -i web/scripts/fixtures/picture.mp4 -vf scale=1920:1080:flags=neighbor \
-#     -c:v libvpx-vp9 -b:v 2M -timecode 01:00:00:00 /tmp/picture-1080.mp4
-#   PICTURE_VIDEO=/tmp/picture-1080.mp4 ... share-picture-e2e.mjs http://localhost:4173/ docs/guide/images
-
-# Share links: /p/<song-name>/<code>, its preview card, a visitor joining,
-# an older link, Make New Link. With API_BIN it starts its own media edge,
+# Share links: /p/<song-name>/<code>, its preview card, a visitor opening the
+# listen view, an older link, Make New Link (set up through the api). With API_BIN it starts its own media edge,
 # api (:8093) and the built app behind the Pages Functions (wrangler pages dev
 # web/dist --cwd edge/pages, :8798), so the preview tags are checked too.
 API_BIN=services/target/debug/api DATABASE_URL=... MEDIA_TOKEN_SECRET=dev \
@@ -277,11 +259,10 @@ minutes. Each script writes its numbers to `perf.json` in the run's folder,
 with the load average and the busiest processes at that moment (Ableton Live
 or a browser left open slows everything; the summary names them):
 
-- `perf-collab.mjs`: what Anna's edits cost Ben's page in a 1,920-clip song:
-  busy ms per remote mute, and a plug-in window sending 100 knob messages
-  (her commits a second, his busy %).
 - `perf-relay.mjs`: edit and presence latency (p50, max) at 20 edits a
-  second with Postgres 10 ms away (a TCP proxy that delays each packet).
+  second with Postgres 10 ms away (a TCP proxy that delays each packet),
+  between two windows of the app's sync client (crates/sync
+  examples/relay_perf.rs).
 - `perf-native.mjs`: the native editor.
 
 `perf-compare.mjs` then compares `perf.json` with the previous run's (normally

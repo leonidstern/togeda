@@ -232,6 +232,8 @@ impl Doc {
     pub fn edit_remote_changed(&mut self) {
         self.remote_edits += 1;
         self.edit.ed.remote_changed();
+        // Two people filled one Session slot at once: my clip that lost it moves to the next free slot (CD-35).
+        if !self.read_only && self.preview.is_none() { self.edit.ed.settle_slots(); }
         self.edit.dirty = true;
     }
     /// Agents' edits still open (not kept, not reverted), newest first.
