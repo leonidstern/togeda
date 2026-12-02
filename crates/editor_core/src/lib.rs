@@ -25,6 +25,7 @@ pub mod looping;
 pub mod menu_verbs;
 pub mod midi;
 pub mod midimap;
+pub mod migrate;
 pub mod midimap_targets;
 pub mod overview;
 pub mod chat;
