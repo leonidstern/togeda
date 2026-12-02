@@ -69,7 +69,7 @@ pub fn find_plugin(q: &str) -> Result<PluginInfo> {
     if let Some(rest) = q.strip_prefix("Test:Bridge:") {
         if let Some((name, n)) = rest.rsplit_once(':') {
             if !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') && !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()) {
-                return Ok(PluginInfo { id: q.into(), format: "Test".into(), name: format!("Test {name}"), vendor: "DAW Bridge".into(), category: None });
+                return Ok(PluginInfo { id: q.into(), format: "Test".into(), name: format!("Test {name}"), vendor: "DAW Bridge".into(), category: (name == "Synth").then(|| "Instrument".into()) });
             }
         }
     }
