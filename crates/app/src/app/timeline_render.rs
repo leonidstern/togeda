@@ -29,7 +29,13 @@ impl Timeline {
             Some(d) if self.in_shell && editor_core::quick::online_id(d.read(cx).edit.project_id()).is_some() => editor_core::quick::used_hashes(&d.read(cx).song, only),
             _ => vec![],
         };
-        if hashes.is_empty() { return then(self, cx); }
+        self.originals_of(what, verb, hashes, cx, then)
+    }
+    /// The same for exactly these files (Render with Plug-in reads one source, muted clips or not).
+    pub(crate) fn originals_of(&mut self, what: &'static str, verb: &'static str, hashes: Vec<String>, cx: &mut Context<Self>,
+        then: impl FnOnce(&mut Self, &mut Context<Self>) + 'static) {
+        let online = self.doc.as_ref().is_some_and(|d| self.in_shell && editor_core::quick::online_id(d.read(cx).edit.project_id()).is_some());
+        if hashes.is_empty() || !online { return then(self, cx); }
         cx.emit(super::timeline::OriginalsAsk { what, verb, hashes, then: Rc::new(RefCell::new(Some(Box::new(then)))) });
     }
 

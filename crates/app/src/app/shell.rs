@@ -474,6 +474,7 @@ impl Shell {
             let st = status.clone();
             let done = crate::mix_render::render_in_app(live.clone(), song, job, print, measure, cancel, Rc::new(move |p| { let _ = st.update(&mut *tell.borrow_mut(), |s, cx| s.set(Status::Running(p), cx)); }), cx).await;
             let _ = this.update(cx, |this, _| this.export_cancel = None);
+            let mut note_err: Option<String> = None;
             // Stems get Session info.txt beside them (the project's Notes, quick copies used, warnings).
             let done = match done {
                 Ok(d) if stems_kind && !measure => {
@@ -487,14 +488,14 @@ impl Shell {
                     let l = live.clone();
                     // A note that can't be written doesn't undo the export; the line says so.
                     let wrote = live.handle.spawn(async move { l.export_note(&folder, "Session info.txt", &text).await }).await;
-                    let _ = wrote;
+                    note_err = match wrote { Ok(Ok(())) => None, Ok(Err(e)) => Some(e), Err(e) => Some(format!("Session info.txt couldn't be written: {e}.")) };
                     Ok(d)
                 }
                 other => other,
             };
             status.update(cx, |s, cx| s.set(match done {
                 Ok(d) if measure => Status::Measured(crate::export_job::loudness_rows(&d)),
-                Ok(d) => Status::Done { line: crate::export_job::done_line(&d, stems_kind), token: d.files.first().map(|f| f.token.clone()) },
+                Ok(d) => Status::Done { line: match &note_err { Some(w) => format!("{} {w}", crate::export_job::done_line(&d, stems_kind)), None => crate::export_job::done_line(&d, stems_kind) }, token: d.files.first().map(|f| f.token.clone()) },
                 Err(e) if e.starts_with("cancel") => Status::Failed(if measure { "Measure canceled." } else { "Export canceled. Nothing was kept." }.into()),
                 Err(e) => Status::Failed(e),
             }, cx));

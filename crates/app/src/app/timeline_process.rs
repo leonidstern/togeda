@@ -93,8 +93,8 @@ impl Timeline {
 
     /// Render: the app renders the clip through the picked plug-in, then the new version goes in as one Undo step.
     fn process_render(&mut self, cx: &mut Context<Self>) {
-        let tracks: Option<Vec<String>> = self.process_plan(cx).ok().map(|j| vec![j.track]);
-        self.originals_first("Render with Plug-in", "Render", tracks.as_deref(), cx, |t, cx| t.process_render_run(cx));
+        let hashes = self.process_plan(cx).ok().map(|j| editor_core::quick::process_hashes(&j)).unwrap_or_default();
+        self.originals_of("Render with Plug-in", "Render", hashes, cx, |t, cx| t.process_render_run(cx));
     }
     fn process_render_run(&mut self, cx: &mut Context<Self>) {
         let Some(doc) = self.doc.clone() else { return };

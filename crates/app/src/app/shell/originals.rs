@@ -17,10 +17,14 @@ impl Shell {
         let (Some(project), Some(live)) = (project, live) else { return go(self, vec![], window, cx) };
         if hashes.is_empty() { return go(self, vec![], window, cx); }
         let (site, h2, p2) = (Site::from_env(), hashes.clone(), project.clone());
+        // The sheet this came from (Export's); if it's gone or another one is up when the answer comes, the person canceled.
+        let from = self.sheet.as_ref().map(|s| s.entity_id());
         cx.spawn_in(window, async move |this, cx| {
             let l = live.clone();
-            let left = live.handle.spawn(async move { quick::still_quick(&l.client, &site, &p2, &h2).await }).await.unwrap_or_default();
+            // A check that can't be made (offline, signed out) lets the work go ahead.
+            let left = live.handle.spawn(async move { quick::still_quick(&l.client, &site, &p2, &h2).await }).await.ok().and_then(|r| r.ok()).unwrap_or_default();
             let _ = this.update_in(cx, |this, window, cx| {
+                if this.sheet.as_ref().map(|s| s.entity_id()) != from { return; }
                 if left.is_empty() { return go(this, vec![], window, cx); }
                 this.ask_quick(what, verb, project, left, window, cx, go);
             });

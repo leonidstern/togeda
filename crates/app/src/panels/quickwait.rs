@@ -20,6 +20,8 @@ pub struct QuickWait {
     hashes: Vec<String>,
     left: usize,
     waiting: bool,
+    /// The last check failed (offline, signed out): still waiting, trying again.
+    unsure: bool,
     live: LiveOf,
     site: Site,
     project: String,
@@ -29,7 +31,7 @@ impl EventEmitter<QuickEvent> for QuickWait {}
 
 impl QuickWait {
     pub fn new(what: &str, verb: &str, project: String, hashes: Vec<String>, live: LiveOf, cx: &mut Context<Self>) -> Self {
-        QuickWait { what: what.into(), verb: verb.into(), left: hashes.len(), hashes, waiting: false, live, site: Site::from_env(), project, focus: cx.focus_handle() }
+        QuickWait { what: what.into(), verb: verb.into(), left: hashes.len(), hashes, waiting: false, unsure: false, live, site: Site::from_env(), project, focus: cx.focus_handle() }
     }
     pub fn focus_handle(&self) -> &FocusHandle { &self.focus }
     /// The files still quick (what Session info.txt names after With Quick Copies).
@@ -43,11 +45,16 @@ impl QuickWait {
         cx.spawn(async move |this, cx| loop {
             let Ok(Some((live, site, project, hashes))) = this.update(cx, |s, cx| (s.live)(cx).map(|l| (l, s.site.clone(), s.project.clone(), s.hashes.clone()))) else { return };
             let l = live.clone();
-            let left = live.handle.spawn(async move { quick::still_quick(&l.client, &site, &project, &hashes).await }).await.unwrap_or_default();
+            let polled = live.handle.spawn(async move { quick::still_quick(&l.client, &site, &project, &hashes).await }).await
+                .unwrap_or_else(|e| Err(e.to_string()));
             let Ok(done) = this.update(cx, |s, cx| {
-                s.left = left.len();
-                if left.is_empty() { cx.emit(QuickEvent::Done(Choice::WhenReady)); }
-                else { s.hashes = left; cx.notify(); }
+                s.unsure = false;
+                match quick::poll(polled) {
+                    quick::Poll::Ready => { s.left = 0; cx.emit(QuickEvent::Done(Choice::WhenReady)); }
+                    quick::Poll::Left(left) => { s.left = left.len(); s.hashes = left; }
+                    quick::Poll::Unknown => s.unsure = true,
+                }
+                cx.notify();
                 s.left == 0
             }) else { return };
             if done { return; }
@@ -61,6 +68,7 @@ impl Render for QuickWait {
         let title = quick::still_line(self.left);
         let body = div().flex().flex_col().gap(theme::sp(3.))
             .child(div().text_size(px(theme::T_SM)).text_color(theme::c(theme::FG_2)).child(quick::body(&self.what, &self.verb, self.left, self.waiting)))
+            .children(self.unsure.then(|| div().text_size(px(theme::T_SM)).text_color(theme::c(theme::FG_2)).child("Couldn't check the originals just now. Trying again.")))
             .child(div().flex().justify_end().gap(theme::sp(2.))
                 .child(Push::new("cancel", "Cancel").on_click(cx.listener(|_, _, _, cx| cx.emit(QuickEvent::Done(Choice::Cancel)))))
                 .child(Push::new("quick", format!("{} with Quick Copies", self.verb)).on_click(cx.listener(|_, _, _, cx| cx.emit(QuickEvent::Done(Choice::WithQuick)))))

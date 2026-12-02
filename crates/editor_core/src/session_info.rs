@@ -48,6 +48,14 @@ fn clock(seconds: f64) -> String {
 fn fmt_pan(p: f64) -> String {
     if p.abs() < 0.005 { "C".into() } else { format!("{}{}", if p < 0.0 { "L" } else { "R" }, (p.abs() * 100.0).round() as i64) }
 }
+/// A file's samples at the output rate: the exporter's resampler rounds up (`Resampler::outFrames`), 48 kHz passes as is.
+pub fn out_frames(frames_48k: i64, rate: u32) -> i64 {
+    if rate == 48000 || rate == 0 { return frames_48k; }
+    let g = gcd(48000, rate as i64);
+    let (up, down) = (rate as i64 / g, 48000 / g);
+    (frames_48k * up + down - 1) / down
+}
+fn gcd(a: i64, b: i64) -> i64 { if b == 0 { a } else { gcd(b, a % b) } }
 fn khz(rate: f64) -> String { if rate % 1000.0 == 0.0 { format!("{}", rate / 1000.0) } else { format!("{:.1}", rate / 1000.0) } }
 fn letter(i: usize) -> String { ((b'A' + (i % 26) as u8) as char).to_string() }
 
@@ -123,7 +131,7 @@ pub fn session_info(cx: &Context, job: &Job, done: &Done) -> String {
         Some((s, _)) => row(&mut l, "Start", format!("bar {} of the project (the selection), from {}, for every file", (bar_of(s) + 1e-9).floor() as i64 + 1, clock(tick_time(s)))),
         None => row(&mut l, "Start", "bar 1 (0:00.000) for every file".into()),
     }
-    row(&mut l, "Length", format!("{} ({} samples) for every file", clock(done.frames / 48000.0), done.frames as i64));
+    row(&mut l, "Length", format!("{} ({} samples at {} kHz) for every file", clock(done.frames / 48000.0), out_frames(done.frames as i64, job.rate), khz(job.rate as f64)));
     row(&mut l, "Tail", if job.prints.is_empty() || job.tail <= 0.0 { "none: every file stops at the end".into() }
         else { format!("up to {:.1} s after the end, where the printed plug-ins ring out, in every file", job.tail / 48000.0) });
 
@@ -276,11 +284,19 @@ mod tests {
         assert!(text.contains("Exported:     1970-01-01 00:00 UTC by Leo"));
         assert!(text.contains("16-bit integer WAV, triangular (TPDF) dither"));
         assert!(text.contains("44.1 kHz, resampled from Togeda's 48 kHz"));
+        assert!(text.contains("(88,200 samples at 44.1 kHz)") || text.contains("(88200 samples at 44.1 kHz)"));
         assert!(text.contains("Integrated:   −14.0 LUFS"));
         assert!(text.contains("01 A.wav: CLIPPED, 1,200 samples at full scale (peak +0.5 dBFS before clipping)."));
         assert!(text.contains("Quick copy, not the original: Pad.wav (Opus, 80 kbps a channel), exported before its original was here.\r\n"));
         assert!(text.ends_with("\r\n") && !text.contains("\n\n\r"));
         let _ = json!(null);
+    }
+
+    #[test]
+    fn length_counts_at_the_output_rate() {
+        assert_eq!(out_frames(96000, 48000), 96000);
+        assert_eq!(out_frames(96000, 44100), 88200);
+        assert_eq!(out_frames(48001, 44100), 44101); // rounds up like the resampler
     }
 
     #[test]
