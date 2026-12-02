@@ -79,6 +79,37 @@ pub fn capture<E: InteractiveElement>(root: E) -> E {
     every_action!(hook)
 }
 
+/// The root checks each command before whoever handles it (editor_core::canrun, web main.tsx `canRun`): one that
+/// can't run now (a drag in its middle, no clip, no selected time, nothing to undo...) stops there, whether a key,
+/// the menu bar or a button sent it. Put it before `capture`, so the trace logs only what ran.
+pub(super) fn gate<E: InteractiveElement>(root: E, tl: gpui::WeakEntity<super::timeline::Timeline>) -> E {
+    macro_rules! hook {
+        ($($a:ident),* $(,)?) => {{
+            let mut root = root;
+            $( { let tl = tl.clone(); root = root.capture_action(move |_: &crate::commands::$a, _, cx| allow(std::any::TypeId::of::<crate::commands::$a>(), &tl, cx)); } )*
+            root
+        }};
+    }
+    every_action!(hook)
+}
+
+/// The table's command an action runs, by the action's type.
+fn command_of(t: std::any::TypeId) -> Option<&'static str> {
+    static BY_TYPE: std::sync::OnceLock<std::collections::HashMap<std::any::TypeId, &'static str>> = std::sync::OnceLock::new();
+    BY_TYPE.get_or_init(|| crate::commands::COMMANDS.iter().map(|c| ((c.action)().as_any().type_id(), c.name)).collect()).get(&t).copied()
+}
+
+/// Whether the command can run now: the timeline's state and the drags. One that can't goes no further.
+fn allow(t: std::any::TypeId, tl: &gpui::WeakEntity<super::timeline::Timeline>, cx: &mut App) {
+    let Some(name) = command_of(t) else { return };
+    let mut now = tl.upgrade().map(|t| t.read(cx).can_now(cx)).unwrap_or_default();
+    now.dragging = crate::drags::active(cx);
+    if !editor_core::canrun::can_run(name, &now) {
+        trace::log("cmd-off", name);
+        cx.stop_propagation();
+    }
+}
+
 /// The type of each action `capture` watches (a test checks the table's are all there).
 #[cfg(test)]
 fn watched() -> Vec<TypeId> {

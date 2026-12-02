@@ -32,6 +32,8 @@ mod tabs;
 mod click_tests;
 #[cfg(test)]
 mod presence_tests;
+#[cfg(test)]
+mod canrun_tests;
 
 pub use run::run;
 #[cfg(feature = "shots")]

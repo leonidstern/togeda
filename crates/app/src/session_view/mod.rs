@@ -143,6 +143,7 @@ impl SessionView {
     pub fn new(doc: Entity<Doc>, mix: Entity<Mix>, cx: &mut Context<Self>) -> SessionView {
         cx.subscribe(&doc, |_, _, _: &DocEvent, cx| cx.notify()).detach();
         cx.observe(&mix, |_, _, cx| cx.notify()).detach();
+        crate::drags::watch(cx, |s: &SessionView, _| s.drag.is_some(), SessionView::cancel_drag);
         SessionView {
             doc, mix, focus: cx.focus_handle(), scroll: (0.0, 0.0), mixer_h: crate::prefs::get_f64("sessionMixer").map_or(MIXER_DEFAULT, |h| (h as f32).max(MIXER_MIN)), sel: vec![], slot: None,
             drag: None, drop: None, placed: Rc::new(RefCell::new((Layout::default(), (0.0, 0.0)))), info: String::new(), said: String::new(), hover: String::new(),
@@ -1023,6 +1024,15 @@ impl SessionView {
             }
         }
         cx.notify();
+    }
+
+    /// Esc in a drag's middle: a clip stays in its slot, a fader, pan or send goes back to where it was.
+    fn cancel_drag(&mut self, cx: &mut Context<Self>) {
+        self.drop = None;
+        if let Some(Drag::Value { key, with, .. }) = self.drag.take() {
+            let song = self.song(cx);
+            self.mix.update(cx, |m, cx| { m.auto_drop(&song, &key); m.set_live(&key, None, cx); for (x, _) in &with { m.set_live(x, None, cx); } });
+        }
     }
 
     fn mouse_up(&mut self, ev: &MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) {
