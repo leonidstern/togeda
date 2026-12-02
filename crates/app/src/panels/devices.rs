@@ -570,6 +570,11 @@ impl DevicePanel {
             [] => return,
             _ => format!("Delete {} Plug-ins", units.len()),
         };
+        // The last plug-in in a rack takes its rack with it (a rack with nothing in it can't be seen or opened).
+        let units: Vec<String> = units.into_iter().map(|u| match t.fx.iter().find(|s| s.key == u).and_then(|s| s.rack.clone()) {
+            Some(r) if t.fx.iter().filter(|s| s.rack.as_deref() == Some(r.as_str())).count() == 1 => format!("rack:{r}"),
+            _ => u,
+        }).collect();
         self.write(&what, cx, |e, t| e.remove_units(t, &units));
         self.sel.clear();
     }
@@ -794,7 +799,7 @@ impl DevicePanel {
             .child(self.search.clone())
             .child(div().id("fx-picker-list").role(gpui::Role::ListBox).aria_label("Plug-ins").flex_1().min_h_0().overflow_y_scroll().flex().flex_col().gap(px(theme::LINE_W)).children(rows))
             .when(nk + nr > 0, |d| d.child(div().px(theme::sp(1.5)).text_size(px(theme::T_MICRO)).line_height(px(13.5)).text_color(theme::c(theme::FG_3)) // ds-ok: the web's own leading and offsets here
-                .child("Down to pick from the list. 1-5 put a plug-in in a collection, 0 takes it out.")))
+                .child("Return adds the first plug-in in the list.")))
     }
 
     /// Wraps a unit (a card, a strip, a rack, a rack's card) with what every unit does: a drop lands before it, a press
