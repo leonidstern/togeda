@@ -905,7 +905,7 @@ impl DevicePanel {
             window.focus(&h, cx);
         }
         let midi = self.track(cx).is_some_and(|t| t.midi);
-        let el = div().occlude().w(px(PICKER_W)).h(px(POP_H)).child(self.picker(midi, true, cx));
+        let el = div().occlude().w(px(PICKER_W)).h(px(POP_H)).text_color(theme::c(theme::FG)).child(self.picker(midi, true, cx));
         Some(deferred(anchored().position(point(px(x), px(y) + theme::sp(1.))).snap_to_window_with_margin(theme::sp(2.)).child(el)).with_priority(2).into_any_element())
     }
 }
