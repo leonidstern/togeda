@@ -1,0 +1,476 @@
+//! The user guide's pictures (docs/guide/images), shot from the native editor with no screen (`Shooter`): the old
+//! web/scripts/guide-shots.mjs and the e2e scripts' shots, moved here when the web editor went (Leo 2026-12-02).
+//!   cargo build --release -p gpui-timeline --bin guide-shots --features shots
+//!   target/release/guide-shots [--out docs/guide/images] [--only arrangement,inserts] [--full] [--list]
+//! Each picture is a fresh copy of "Night Drive" (the Demo Song with plug-ins on its tracks, as the old script made
+//! it), set up by its own edits, opened in a 1440x860 window (2x), driven by `Shooter` steps (keys, commands, clicks,
+//! drags, typing) and cropped. A crop keeps the picture's size when the guide already has it (its width and height
+//! in pixels), so a page's layout stays; `at` is the crop's top-left corner in points. `--full` saves whole windows
+//! (to find a crop), `--list` names the pictures and what they show.
+use super::*;
+use super::shots::Shooter;
+use anyhow::Result;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::time::Instant;
+use editor_core::demo;
+use image::{codecs::png, ImageEncoder, RgbaImage};
+use project::edit::NewFx;
+use project::{PeakLevel, Peaks};
+use serde_json::json;
+
+/// One picture of the guide.
+struct Shot {
+    name: &'static str,
+    /// What it shows (`--list`).
+    what: &'static str,
+    /// The window in points.
+    size: (f32, f32),
+    /// The crop's top-left corner in points; None: the whole window.
+    at: Option<(f32, f32)>,
+    /// The crop's size in pixels when the guide has no picture by this name yet.
+    crop: (u32, u32),
+    /// Edits to the project before it opens.
+    setup: fn(&mut Prep) -> Result<()>,
+    /// Work on the open window before the steps (others in the room, as the relay would hand them over).
+    live: fn(&mut Shooter, &Ids) -> Result<()>,
+    /// `Shooter` steps (src/app/shots.rs), then the picture is taken.
+    steps: &'static [&'static str],
+    /// Work on the window after the steps (what no key or click reaches with no Togeda app).
+    after: fn(&mut Shooter, &Ids) -> Result<()>,
+    /// The message at the bottom stays in the picture.
+    toast: bool,
+}
+impl Shot {
+    #[allow(dead_code)]
+    fn toast(mut self) -> Self { self.toast = true; self }
+    #[allow(dead_code)]
+    fn size(mut self, w: f32, h: f32) -> Self { self.size = (w, h); self }
+    /// The crop's size in pixels, for a picture the native editor draws at another size than the old one.
+    fn crop(mut self, w: u32, h: u32) -> Self { self.crop = (w, h); self }
+    fn setup(mut self, f: fn(&mut Prep) -> Result<()>) -> Self { self.setup = f; self }
+    fn after(mut self, f: fn(&mut Shooter, &Ids) -> Result<()>) -> Self { self.after = f; self }
+    fn live(mut self, f: fn(&mut Shooter, &Ids) -> Result<()>) -> Self { self.live = f; self }
+}
+/// A picture of the whole window (`at` None) or of a part of it.
+fn shot(name: &'static str, what: &'static str, at: Option<(f32, f32)>, steps: &'static [&'static str]) -> Shot {
+    Shot { name, what, size: W, at, crop: (0, 0), setup: none, live: |_, _| Ok(()), steps, after: |_, _| Ok(()), toast: false }
+}
+
+const W: (f32, f32) = (1440.0, 860.0);
+
+/// The project a shot opens, being set up: edits go in as `anna` (the window's person) unless `as_user` says.
+pub(crate) struct Prep {
+    file: PathBuf,
+}
+impl Prep {
+    /// Opens the project as `user`, runs `f` and saves it.
+    fn edit(&mut self, user: &str, f: impl FnOnce(&mut EditDoc, &Ids)) -> Result<()> {
+        let mut d = EditDoc::open_with(&self.file, user, project::edit::Env::real())?;
+        let ids = Ids::of(&d);
+        f(&mut d, &ids);
+        d.save()
+    }
+}
+
+/// Track and clip ids by name.
+struct Ids {
+    tracks: Vec<(String, String)>,
+    clips: Vec<(String, String, String)>,
+    main: Option<String>,
+}
+impl Ids {
+    fn of(d: &EditDoc) -> Ids {
+        let s = d.song();
+        let tracks = s.tracks.iter().chain(s.returns.iter()).map(|t| (t.name.clone(), t.id.clone())).collect();
+        let clips = s.clips.iter().filter(|c| c.lane.is_none()).map(|c| (c.span.t.clone(), c.name.clone(), c.id.clone())).collect();
+        Ids { tracks, clips, main: s.main.as_ref().map(|m| m.id.clone()).or_else(|| s.master_id.clone()) }
+    }
+    fn track(&self, name: &str) -> String { self.tracks.iter().find(|t| t.0 == name).map(|t| t.1.clone()).unwrap_or_default() }
+    /// The first clip on a track (not in a take lane).
+    fn clip(&self, track: &str) -> String {
+        let t = self.track(track);
+        self.clips.iter().find(|c| c.0 == t).map(|c| c.2.clone()).unwrap_or_default()
+    }
+}
+
+const PPQ: f64 = 960.0;
+const BAR: f64 = PPQ * 4.0;
+fn bar(n: f64) -> f64 { (n - 1.0) * BAR }
+
+fn fx(key: &str, name: &str, vendor: &str) -> NewFx {
+    NewFx { key: key.into(), plugin: format!("guide.{key}"), name: name.into(), vendor: vendor.into(), format: "VST3".into(), inst: false }
+}
+
+/// Night Drive: the Demo Song with plug-ins on the tracks and Main (the old script's), CLA-76 bypassed.
+fn night_drive(root: &Path) -> Result<(PathBuf, HashMap<String, Peaks>)> {
+    let file = editor_core::projects::create(root, Some("Night Drive"))?;
+    let dir = file.parent().unwrap().to_path_buf();
+    let mut d = EditDoc::open_with(&file, "anna", project::edit::Env::real())?;
+    let bpm = if d.song().bpm > 0.0 { d.song().bpm } else { 120.0 };
+    let sounds = demo::write_stems(&dir.join("Audio Files"), bpm)?;
+    demo::write(&mut d.ed, &sounds, "");
+    let ids = Ids::of(&d);
+    let add = |d: &mut EditDoc, t: &str, list: &[(&str, &str)]| {
+        let id = if t == "Main" { ids.main.clone().unwrap_or_default() } else { ids.track(t) };
+        for (i, (n, v)) in list.iter().enumerate() { d.ed.add_fx(&id, &fx(&format!("{}x{i}", t.to_lowercase()), n, v), true); }
+    };
+    add(&mut d, "Drums", &[("Pro-Q 4", "FabFilter"), ("Decapitator", "Soundtoys")]);
+    add(&mut d, "Bass", &[("Pro-Q 4", "FabFilter"), ("CLA-76", "Waves")]);
+    add(&mut d, "Keys", &[("ValhallaRoom", "Valhalla DSP")]);
+    add(&mut d, "Vocals", &[("Pro-Q 4", "FabFilter"), ("CLA-2A", "Waves"), ("EchoBoy", "Soundtoys"), ("ValhallaRoom", "Valhalla DSP")]);
+    add(&mut d, "Main", &[("Ozone 11 Maximizer", "iZotope")]);
+    d.ed.set_fx_bypass(&ids.track("Bass"), "bassx1", true);
+    d.save()?;
+    // The waveforms the Togeda app would hand the window, made from the same stems.
+    let mut peaks = HashMap::new();
+    for (s, (hash, _)) in demo::stems().iter().zip(&sounds) {
+        peaks.insert(hash.clone(), peaks_of(&demo::synthesize(s.kind, bpm, s.bars, s.seed)));
+    }
+    Ok((file, peaks))
+}
+
+/// Mono peaks at a few zooms, coarse to fine (peaks-v1's levels).
+fn peaks_of(pcm: &[f32]) -> Peaks {
+    let levels = [65536u32, 16384, 4096, 1024, 256, 64]
+        .iter()
+        .map(|&fpp| {
+            let data: Vec<(i8, i8)> = pcm
+                .chunks(fpp as usize)
+                .map(|c| {
+                    let (lo, hi) = c.iter().fold((0f32, 0f32), |(a, b), &x| (a.min(x), b.max(x)));
+                    ((lo.clamp(-1.0, 1.0) * 127.0) as i8, (hi.clamp(-1.0, 1.0) * 127.0) as i8)
+                })
+                .collect();
+            PeakLevel { frames_per_peak: fpp, count: data.len() as u32, data }
+        })
+        .collect();
+    Peaks { rate: demo::RATE as u32, channels: 1, frames: pcm.len() as u64, levels }
+}
+
+fn copy_dir(from: &Path, to: &Path) -> Result<()> {
+    std::fs::create_dir_all(to)?;
+    for e in std::fs::read_dir(from)? {
+        let e = e?;
+        let p = to.join(e.file_name());
+        if e.file_type()?.is_dir() { copy_dir(&e.path(), &p)? } else { std::fs::copy(e.path(), p)?; }
+    }
+    Ok(())
+}
+
+/// The PNG, small (best compression, adaptive filters).
+fn save_png(img: &RgbaImage, path: &Path) -> Result<()> {
+    let f = std::io::BufWriter::new(std::fs::File::create(path)?);
+    png::PngEncoder::new_with_quality(f, png::CompressionType::Best, png::FilterType::Adaptive)
+        .write_image(img.as_raw(), img.width(), img.height(), image::ExtendedColorType::Rgba8)?;
+    Ok(())
+}
+
+/// A PNG's width and height from its header.
+fn png_size(path: &Path) -> Option<(u32, u32)> {
+    let b = std::fs::read(path).ok()?;
+    if b.len() < 24 || &b[1..4] != b"PNG" { return None; }
+    Some((u32::from_be_bytes(b[16..20].try_into().ok()?), u32::from_be_bytes(b[20..24].try_into().ok()?)))
+}
+
+fn none(_: &mut Prep) -> Result<()> { Ok(()) }
+
+/// The `guide-shots` binary.
+pub fn guide_shots() -> Result<()> {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let (mut out, mut only, mut full, mut list) = (PathBuf::from("docs/guide/images"), None::<Vec<String>>, false, false);
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--out" => out = it.next().map(PathBuf::from).unwrap_or(out),
+            "--only" => only = it.next().map(|s| s.split(',').map(str::to_string).collect()),
+            "--full" => full = true,
+            "--list" => list = true,
+            _ => {
+                println!("guide-shots [--out docs/guide/images] [--only name,name] [--full] [--list]");
+                return Ok(());
+            }
+        }
+    }
+    let shots = shots();
+    if list {
+        for s in &shots { println!("{}.png  {}", s.name, s.what); }
+        return Ok(());
+    }
+    // A home of its own: no person's settings, panels or recent projects in the pictures.
+    let work = std::env::temp_dir().join(format!("togeda-guide-shots-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&work);
+    std::fs::create_dir_all(work.join("home"))?;
+    // SAFETY: before any other thread starts (the editor and its readers start below).
+    unsafe {
+        std::env::set_var("HOME", work.join("home"));
+        std::env::set_var("XDG_DATA_HOME", work.join("home/.local/share"));
+        std::env::set_var("XDG_CONFIG_HOME", work.join("home/.config"));
+    }
+    let (base, peaks) = night_drive(&work.join("base"))?;
+    let base_dir = base.parent().unwrap().to_path_buf();
+    std::fs::create_dir_all(&out)?;
+    let mut done = 0;
+    for s in shots.iter().filter(|s| only.as_ref().is_none_or(|o| o.iter().any(|n| n == s.name))) {
+        let t0 = Instant::now();
+        // What the last picture's window kept (the browser hidden, a panel open) doesn't carry over.
+        let _ = std::fs::remove_dir_all(work.join("home"));
+        std::fs::create_dir_all(work.join("home"))?;
+        let dir = work.join("shots").join(s.name).join("Night Drive");
+        copy_dir(&base_dir, &dir)?;
+        let file = dir.join(base.file_name().unwrap());
+        (s.setup)(&mut Prep { file: file.clone() })?;
+        let mut sh = Shooter::open_as(&file.to_string_lossy(), s.size.0, s.size.1, "anna")?;
+        let got: Vec<(String, Option<Peaks>)> = peaks.iter().map(|(h, p)| (h.clone(), Some(p.clone()))).collect();
+        sh.with_timeline(move |t, cx| t.took_files(got, cx))?;
+        sh.settle(50);
+        let ids = Ids::of(&EditDoc::open_with(&file, "anna", project::edit::Env::real())?);
+        (s.live)(&mut sh, &ids)?;
+        for st in s.steps { sh.step(st, &work)?; }
+        (s.after)(&mut sh, &ids)?;
+        sh.settle(50);
+        // A message at the bottom (the saves' "Edit") isn't part of what a picture shows unless it asks for one.
+        if !s.toast { sh.with_timeline(|t, cx| { t.tb.toast = None; t.tb.toast_next.clear(); cx.notify(); })?; }
+        let img = sh.shot()?;
+        let path = out.join(format!("{}.png", s.name));
+        let img = match (s.at, full) {
+            (Some((x, y)), false) => {
+                let (w, h) = png_size(&path).filter(|_| s.crop.0 == 0).unwrap_or(s.crop);
+                let (x, y) = ((x * 2.0) as u32, (y * 2.0) as u32);
+                let (w, h) = (w.min(img.width().saturating_sub(x)), h.min(img.height().saturating_sub(y)));
+                image::imageops::crop_imm(&img, x, y, w, h).to_image()
+            }
+            _ => img,
+        };
+        save_png(&img, &path)?;
+        done += 1;
+        println!("{}.png {}x{} {} ms", s.name, img.width(), img.height(), t0.elapsed().as_millis());
+    }
+    let _ = std::fs::remove_dir_all(&work);
+    println!("{done} pictures in {}", out.display());
+    Ok(())
+}
+
+/// Ben in the room: his pointer on the Vocals.
+fn ben(sh: &mut Shooter, ids: &Ids) -> Result<()> {
+    use crate::presence::Person;
+    let ben = Person {
+        key: "2".into(), user: "ben".into(), color: 1, play: None, view: None, sel: vec![], session: false,
+        cursor: Some((26.0, ids.track("Vocals"))), range: None, drag: None, track: None, slot: None,
+    };
+    sh.people(vec![ben])
+}
+
+/// Ben's comments: a range on the Bass naming Anna, one on the whole project, and Anna's answer to it.
+fn comments_setup(p: &mut Prep) -> Result<()> {
+    let mut whole = None;
+    p.edit("ben", |d, ids| {
+        d.ed.add_comment(&json!({"k": "time", "s": bar(6.0) + 2.0 * PPQ, "e": bar(9.0) + PPQ, "track": ids.track("Bass")}),
+            "The bass gets muddy under the vocal here. @anna can you try a cut around 250 Hz?", &["anna".into()], None);
+        whole = d.ed.add_comment(&json!({"k": "song"}), "Great mix overall. The chorus finally lifts.", &[], None);
+    })?;
+    p.edit("anna", |d, _| { if let Some(id) = whole { d.ed.reply(&id, "Thanks! The new bridge helps too.", &[]); } })
+}
+
+fn notes_setup(p: &mut Prep) -> Result<()> {
+    p.edit("anna", |d, _| {
+        editor_core::notes::write(&mut d.ed, "Delivery: −14 LUFS, true peak −1 dBTP, 48 kHz 24-bit WAV\nMics: SM7B on the vocal, a pair of 414s on the guitar\nLyrics v3 are in the Vocals comment\n\nTo do\n- Ben: the bass at bar 13\n- Anna: comp the second verse");
+    })
+}
+
+fn version_setup(p: &mut Prep) -> Result<()> {
+    p.edit("anna", |d, _| {
+        let v = editor_core::versions::new_version(&mut d.ed, "auto", None);
+        d.versions.push(v);
+        let v = editor_core::versions::new_version(&mut d.ed, "named", Some("Mix for Carl".into()));
+        d.versions.push(v);
+    })
+}
+
+/// A return, and a scene from each section.
+fn session_setup(p: &mut Prep) -> Result<()> {
+    p.edit("anna", |d, _| { d.ed.add_return("Return"); d.ed.scenes_from_sections(); })
+}
+
+/// Projects in Music › Togeda beside the open one, for the Projects list.
+fn projects_setup(_: &mut Prep) -> Result<()> {
+    let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
+    let root = home.join("Music").join("Togeda");
+    std::fs::create_dir_all(&root)?;
+    for n in ["Late Show Cue 3", "Ambient Sketch", "Bass Ideas", "Wedding Edit"] { editor_core::projects::create(&root, Some(n))?; }
+    demo::create(&root)?;
+    Ok(())
+}
+
+/// A ramp up into the Chorus, a step down after it, two bars of 7/8 (tempo-shots.mjs).
+fn tempo_setup(p: &mut Prep) -> Result<()> {
+    use project::edit::TempoPut;
+    p.edit("anna", |d, _| {
+        let _ = d.ed.edit_tempo(&[TempoPut { id: None, tick: Some(8.0 * BAR), bpm: Some(132.0), ramp: Some(true) }, TempoPut { id: None, tick: Some(16.0 * BAR), bpm: Some(100.0), ramp: None }], &[]);
+        d.ed.edit_sigs(&[(None, 12.0, 7.0, 8), (None, 14.0, 4.0, 4)], &[]);
+    })
+}
+
+/// The Vocals on Time and the Verse locked to time (tempo-shots.mjs).
+fn timebase_setup(p: &mut Prep) -> Result<()> {
+    p.edit("anna", |d, ids| {
+        d.ed.set_timebase(&[ids.track("Vocals")], "time");
+        let song = d.ed.song();
+        let verse: Vec<String> = song.markers.iter().filter(|m| m.name == "Verse").map(|m| m.id.clone()).collect();
+        d.ed.set_marker_lock(&verse, true);
+    })
+}
+
+/// A plan: vibe words on the sections, marks, a lock, the heard tension line (plan-shots.mjs).
+fn plan_setup(p: &mut Prep) -> Result<()> {
+    p.edit("anna", |d, _| {
+        let song = d.ed.song();
+        let words = ["dark, dry, close", "lifts, wider", "bright, full", "drops away, sparse", "big, everything"];
+        let vibes: serde_json::Map<String, serde_json::Value> = song.markers.iter().enumerate().map(|(i, m)| (m.id.clone(), json!(words[i % words.len()]))).collect();
+        let tension: Vec<u32> = (0..64).map(|i| if i < 8 { 2 } else if i < 16 { 4 } else if i < 24 { 5 } else if i < 32 { 8 } else if i < 40 { 3 } else { 7 }).collect();
+        let at = d.ed.now();
+        d.ed.set_meta("scorePlan", Some(&json!({
+            "chords": [], "cues": [],
+            "energy": [{"from": 1, "level": 2}, {"from": 9, "level": 4}, {"from": 17, "level": "build"}, {"from": 25, "level": 8}, {"from": 33, "level": 3}, {"from": 41, "level": 7}],
+            "vibes": vibes, "phrase": 8,
+            "marks": [{"bar": 9, "text": "hats in"}, {"bar": 17, "text": "bass doubles"}, {"bar": 25, "text": "everything in"}, {"bar": 33, "text": "kick out"}],
+            "locks": [{"from": 25, "to": 28}],
+            "heard": {"tension": tension, "marks": {"9": true, "17": false, "25": true}, "at": at},
+        })));
+    })
+}
+
+/// Volume lines on the Drums, Bass and Keys; a pan move on the Bass.
+fn auto_setup(p: &mut Prep) -> Result<()> {
+    use project::edit::auto::AutoPut;
+    let pt = |bar_n: f64, v: f64| AutoPut { id: None, tick: bar(bar_n), v, sub: None };
+    p.edit("anna", |d, ids| {
+        d.ed.edit_auto(&ids.track("Drums"), "vol", &[], &[pt(1.0, -12.0), pt(5.0, 0.0), pt(12.0, 0.0), pt(13.0, 3.0), pt(20.0, 3.0), pt(21.0, -2.0)]);
+        d.ed.edit_auto(&ids.track("Bass"), "vol", &[], &[pt(5.0, -6.0), pt(9.0, -3.0), pt(13.0, 0.0), pt(21.0, -4.0)]);
+        d.ed.edit_auto(&ids.track("Bass"), "pan", &[], &[pt(5.0, 0.0), pt(9.0, -0.5), pt(13.0, 0.5), pt(17.0, 0.0)]);
+        d.ed.edit_auto(&ids.track("Keys"), "vol", &[], &[pt(1.0, 0.0), pt(12.0, -2.0), pt(13.0, -8.0), pt(20.0, -8.0), pt(21.0, 0.0)]);
+    })
+}
+
+/// A MIDI project: the Drums kept, then MIDI tracks: a kick build, hats looping every bar, a bass line, chords.
+fn midi_setup(p: &mut Prep) -> Result<()> {
+    p.edit("anna", |d, ids| {
+        for t in ["Bass", "Keys", "Vocals", "Guitar"] { d.ed.delete_track(&ids.track(t)); }
+        let drums = ids.track("Drums");
+        let kick = d.ed.add_midi_track("Build kick", Some(5), Some(&drums));
+        let hats = d.ed.add_midi_track("Hats", Some(6), Some(&kick));
+        let bass = d.ed.add_midi_track("Bass", Some(1), Some(&hats));
+        let keys = d.ed.add_midi_track("Keys", Some(2), Some(&bass));
+        let q = PPQ;
+        // Eighths, then sixteenths, louder as they go.
+        let build: Vec<(i64, f64, f64, i64)> = (0..8).map(|i| (36, i as f64 * q / 2.0, q / 4.0, 50 + i * 4))
+            .chain((0..16).map(|i| (36, 4.0 * q + i as f64 * q / 4.0, q / 8.0, 82 + i * 2))).collect();
+        d.ed.add_midi_clip(&kick, bar(11.0), 2.0 * BAR, Some("Build kick"), &build, None, true);
+        let roll: Vec<(i64, f64, f64, i64)> = (0..16).map(|i| (38, i as f64 * q / 4.0, q / 8.0, 40 + i * 5)).collect();
+        d.ed.add_midi_clip(&kick, bar(12.0), BAR, Some("Build roll"), &roll, None, true);
+        let hat: Vec<(i64, f64, f64, i64)> = (0..8).map(|i| (if i % 2 == 0 { 42 } else { 46 }, i as f64 * q / 2.0, q / 4.0, if i % 2 == 0 { 100 } else { 70 })).collect();
+        if let Some(c) = d.ed.add_midi_clip(&hats, bar(5.0), 8.0 * BAR, Some("Hats"), &hat, None, true) { d.ed.set_midi_loop(&c, Some((0.0, BAR)), true); }
+        let line = [(0.0, 45), (1.5, 45), (2.0, 48), (3.0, 47), (4.0, 41), (5.5, 41), (6.0, 43), (7.0, 45), (8.0, 48), (9.5, 48), (10.0, 50), (11.0, 52), (12.0, 43), (13.5, 43), (14.0, 47), (15.0, 50)];
+        let notes: Vec<(i64, f64, f64, i64)> = line.iter().map(|&(b, p)| (p, b * q, q * 0.9, 96)).collect();
+        d.ed.add_midi_clip(&bass, bar(5.0), 4.0 * BAR, Some("Bass line"), &notes, None, true);
+        d.ed.add_midi_clip(&bass, bar(9.0), 4.0 * BAR, Some("Bass line 2"), &notes, None, true);
+        let chords = [[57, 60, 64], [53, 57, 60], [55, 60, 64], [55, 59, 62]];
+        let pad: Vec<(i64, f64, f64, i64)> = chords.iter().enumerate().flat_map(|(i, c)| c.iter().map(move |&p| (p, i as f64 * 4.0 * q, 4.0 * q - 10.0, 80))).collect();
+        d.ed.add_midi_clip(&keys, bar(5.0), 4.0 * BAR, Some("Chords"), &pad, None, true);
+        d.ed.add_midi_clip(&keys, bar(9.0), 4.0 * BAR, Some("Chords 2"), &pad, None, true);
+    })
+}
+
+/// The Bass cut at bar 9 with a crossfade across the edit.
+fn crossfade_setup(p: &mut Prep) -> Result<()> {
+    p.edit("anna", |d, ids| {
+        let bass = ids.clip("Bass");
+        d.ed.split(&[bass], bar(9.0));
+        let song = d.ed.song();
+        let t = [ids.track("Bass")];
+        let xf = editor_core::clipverbs::crossfade(&song, Some((bar(9.0) - PPQ, bar(9.0) + PPQ, &t)), &[]);
+        let edits: Vec<_> = xf.into_iter().map(|(id, f, x)| (id, f, Some(x), None)).collect();
+        d.ed.set_fades(&edits);
+    })
+}
+
+/// Drums and Bass in a mix group, Keys and Vocals following a VCA.
+fn mix_setup(p: &mut Prep) -> Result<()> {
+    p.edit("anna", |d, ids| {
+        d.ed.add_mix_group(&[ids.track("Drums"), ids.track("Bass")], "Rhythm");
+        d.ed.add_vca(&[ids.track("Keys"), ids.track("Vocals")], "Music VCA");
+    })
+}
+
+/// The Vocals' Pro-Q 4 and CLA-2A in a rack.
+fn rack_setup(p: &mut Prep) -> Result<()> {
+    p.edit("anna", |d, ids| { d.ed.group_fx(&ids.track("Vocals"), &["vocalsx0".into(), "vocalsx1".into()]); })
+}
+fn rack_fold_setup(p: &mut Prep) -> Result<()> {
+    rack_setup(p)?;
+    p.edit("anna", |d, ids| { d.ed.set_fx_folded(&ids.track("Vocals"), "vocalsx1", true); })
+}
+
+fn group_closed_setup(p: &mut Prep) -> Result<()> {
+    p.edit("anna", |d, ids| { d.ed.group_tracks(&[ids.track("Drums"), ids.track("Bass")], "Rhythm", true); })
+}
+
+fn shots() -> Vec<Shot> {
+    // Points in the 1440x860 window with Night Drive open: the browser 0-280, headers 280-540, lanes from 540 (a bar
+    // is 48 points from bar 1 at 545), the ruler at 121; rows: Drums 148-226, Bass 230-308, Keys 312-370, Vocals
+    // 374-455, Main 460-530; the Detail View from 533. `click:27,25` hides the browser (the lanes then start at 260).
+    vec![
+        shot("arrangement", "Arrangement View, the Bass clip selected, Ben's pointer on the Vocals", None, &["click:900,240", "move:1100,700"]).live(ben),
+        shot("inserts", "Track headers with inserts", Some((280.0, 104.0)), &[]),
+        shot("clip-view", "Clip View of the Bass clip", Some((0.0, 533.0)), &["click:27,25", "click:800,240", "move:1100,400"]),
+        shot("export", "Export over the Drums clip", None, &["click:700,180", "do:Export", "move:700,700"]),
+        shot("comments", "Comments: Ben's pin on the Bass with its card open, the Chat", None, &["do:ShowComments", "click:809,236", "move:700,820"]).setup(comments_setup),
+        shot("new-comment", "New Comment with the Bass clip selected: the box at the Chat's foot", Some((880.0, 380.0)), &["click:900,240", "do:ShowComments"]).after(|sh, _| {
+            sh.with_timeline(|t, cx| t.new_comment(editor_core::chat::Where::Clip, cx))?;
+            sh.settle(50);
+            sh.shot()?;
+            sh.type_text("Could we double this bass line an octave up?")
+        }),
+        shot("session-view", "Session View with a return and scenes from the sections", Some((0.0, 0.0)), &["do:ToggleSessionView", "move:700,820"]).setup(session_setup),
+        shot("mixer", "Session View's mixer strips", Some((280.0, 238.0)), &["do:ToggleSessionView", "move:700,820"]).setup(session_setup),
+        shot("undo-history", "Undo History after edits on the Bass, two undone", None,
+            &["click:900,240", "do:Duplicate", "do:NudgeRight", "do:NudgeRight", "do:MuteClip", "do:Undo", "do:Undo", "do:ShowUndoHistory", "move:1300,200"]),
+        shot("notes-tab", "The Notes tab", Some((1140.0, 66.0)), &["do:ShowNotes", "move:700,820"]).setup(notes_setup),
+        shot("version-menu", "A version's menu", Some((1140.0, 66.0)), &["do:ShowVersionHistory", "click:1416,226"]).setup(version_setup),
+        shot("add-tracks", "+ Audio and + MIDI, a MIDI track under Drums", Some((280.0, 104.0)), &["click:315,158", "do:NewMidiTrack", "key:enter", "move:700,820"]),
+        shot("projects", "The Projects section", Some((0.0, 50.0)), &["click:63,127", "move:700,820"]).crop(560, 1620).setup(projects_setup),
+        shot("feedback", "Send Feedback", Some((480.0, 72.0)), &["do:SendFeedback"]).crop(960, 888),
+        shot("update-bar", "The update bar", Some((0.0, 8.0)), &["update:ready"]),
+        shot("app-alternatives", "The Alternatives window with Main and Claude cut", Some((508.0, 70.0)), &["do:Alternatives"]).crop(848, 400).setup(|p| p.edit("anna", |d, _| { let _ = editor_core::alternatives::create(d, "Claude cut"); })),
+        shot("project-settings", "Project Settings", Some((490.0, 66.0)), &["do:ProjectSettings"]).crop(900, 548),
+        shot("overview", "The overview", Some((540.0, 52.0)), &[]).crop(1800, 76),
+        shot("fades-dialog", "The Fades dialog", Some((950.0, 150.0)), &["click:900,240", "do:FadesDialog"]),
+        shot("quantize-audio", "Quantize Audio on the Drums", None, &["click:700,180", "do:QuantizeAudio"]),
+        shot("clip-gain-steps", "Clip View's Gain with its steps", Some((280.0, 575.0)), &["click:900,240"]),
+        shot("inactive-track", "An inactive Drums track", Some((0.0, 140.0)), &["click:315,158", "do:MakeInactive", "move:700,820"]),
+        shot("protected-track", "A protected Drums track", Some((282.0, 148.0)), &["click:315,158", "do:ProtectTrack", "move:700,820"]).crop(518, 160),
+        shot("warping", "Warp in the Clip View", Some((0.0, 533.0)), &["click:27,25", "click:900,340"]),
+        shot("tracks-selected", "Three tracks selected", Some((0.0, 72.0)), &["click:500,215", "shift:500,297", "shift:500,362", "move:700,820"]),
+        shot("main-checks", "Main with Mono, Bypass and loudness", Some((280.0, 460.0)), &[]),
+        shot("group-tracks", "A group track, open", Some((0.0, 72.0)), &["click:315,158", "shift:310,240", "do:GroupTracks", "move:700,820"]),
+        shot("range", "A range over Bass and Keys", Some((0.0, 60.0)), &["drag:1000,260,1200,330"]),
+        shot("process-clip", "The Clip FX column in the Clip View", None, &["click:900,240", "move:1100,700"]),
+        shot("export-plugins", "Export: Plug-ins Printed or Left Out", Some((330.0, 62.0)), &["click:700,180", "do:Export", "move:700,820"]),
+        shot("aaf-export", "Export as AAF", Some((330.0, 62.0)), &["click:700,180", "do:Export", "click:663,127", "move:700,820"]),
+        shot("midi-map", "MIDI Map mode", None, &["do:MidiMapMode"]),
+        shot("clip-launcher", "The clip launcher beside the timeline", Some((280.0, 60.0)), &["do:ShowClipLauncher"]).setup(session_setup),
+        shot("rack", "Track View of the Vocals with a rack", Some((0.0, 533.0)), &["click:27,25", "click:55,387"]).setup(rack_setup),
+        shot("rack-fold", "A folded plug-in in a rack", Some((0.0, 533.0)), &["click:27,25", "click:55,387"]).setup(rack_fold_setup),
+        shot("commit-track", "Commit Track in the track menu", Some((318.0, 236.0)), &["right:310,240"]),
+        shot("tempo-track", "The tempo track with a ramp, a step and a 7/8 bar", Some((0.0, 0.0)), &[]).setup(tempo_setup),
+        shot("timebase", "The track menu's Timebase, the Vocals on Time, the Verse locked", Some((0.0, 0.0)), &["right:335,387", "move:398,456", "wait:400"]).setup(timebase_setup),
+        shot("plan-row", "The Plan row", Some((0.0, 0.0)), &["do:FitProject"]).setup(plan_setup),
+        shot("automation", "Automation on the tracks", None, &["do:FitProject", "key:a", "move:700,820"]).setup(auto_setup),
+        shot("piano-roll", "A bass line in the piano roll", None, &["do:FitProject", "click:685,380", "move:700,880"]).setup(midi_setup).size(1440.0, 900.0),
+        shot("midi-clips", "MIDI clips on the timeline", Some((280.0, 140.0)), &["do:FitProject"]).setup(midi_setup),
+        shot("mix-groups", "A mix group and a VCA", Some((280.0, 90.0)), &["move:700,820"]).setup(mix_setup),
+        shot("vca-strip", "A VCA's strip in Session View", Some((560.0, 60.0)), &["do:ToggleSessionView", "move:700,820"]).setup(mix_setup),
+        shot("group-closed", "A group track, closed", Some((0.0, 72.0)), &["move:700,820"]).setup(group_closed_setup),
+        shot("crossfade", "A crossfade across an edit on Bass", Some((280.0, 135.0)), &["click:929,121", "do:ZoomIn", "do:ZoomIn", "do:ZoomIn", "move:700,820"]).setup(crossfade_setup),
+    ]
+}

@@ -441,9 +441,9 @@ pnpm build && pnpm preview --port 4173
 # open http://localhost:4173/p/00000000-0000-4000-8000-00000000da00?dev_user=anna
 ```
 
-`node scripts/guide-shots.mjs http://localhost:4173/` retakes the guide's
-Arrangement, Clip View and Mixer pictures into docs/guide/images (a user guide
-change ships with its pictures). `scripts/tempo-shots.mjs` (timebase.png,
+The guide's pictures now come from the native editor (`guide-shots`, docs/dev/native.md "Guide pictures");
+`node scripts/guide-shots.mjs http://localhost:4173/` is the old web app's tool, kept only for the pictures the
+native one can't take yet. `scripts/tempo-shots.mjs` (timebase.png,
 tempo-track.png) and `scripts/plan-shots.mjs` (plan-row.png, plan-ask.png,
 plan-menu.png) retake their chapters' pictures the same way.
 
