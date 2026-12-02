@@ -328,7 +328,8 @@ impl Drop for Session {
 
 fn query(url: &str, name: &str) -> Option<String> {
     let q = url.split_once('?')?.1;
-    q.split('&').find_map(|kv| kv.strip_prefix(&format!("{name}=")).map(String::from))
+    // Values are percent-encoded by the client (relay.rs `enc`), as the real relay decodes them.
+    q.split('&').find_map(|kv| kv.strip_prefix(&format!("{name}=")).map(|v| percent_encoding::percent_decode_str(v).decode_utf8_lossy().into_owned()))
 }
 
 #[async_trait]

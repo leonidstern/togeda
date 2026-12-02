@@ -360,7 +360,7 @@ mod room_tests {
             let (weak, log) = (who.downgrade(), if user == "u-ben" { Some(said.clone()) } else { None });
             cx.spawn(async move |mut cx| {
                 let say = move |_: &App, line: String| { if let Some(l) = &log { l.lock().unwrap().push(line); } };
-                let presence = Presence { mine: Box::new(|_| None), crowd: Box::new(|_, _| ()) };
+                let presence = Presence { mine: Box::new(|_| None), crowd: Box::new(|_, _| ()), visible: Box::new(|_| true) };
                 run(weak, PROJECT.into(), joined, &mut cx, &say, &presence).await;
             }).detach();
         }

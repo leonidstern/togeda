@@ -629,13 +629,13 @@ mod tests {
         plan(&mut c, &s);
         assert!(c.on_status(KICK, vec![ok("9@eq")]));
         let live = c.live_links();
-        assert!(c.print(&s, &BTreeMap::new(), "nope", "p", "P").is_none(), "a track with no plug-ins has nothing to print");
-        let (id, msg) = c.print(&s, &BTreeMap::new(), KICK, "p", "P").unwrap();
+        assert!(c.print(&s, &BTreeMap::new(), &BTreeMap::new(), "nope", "p", "P").is_none(), "a track with no plug-ins has nothing to print");
+        let (id, msg) = c.print(&s, &BTreeMap::new(), &BTreeMap::new(), KICK, "p", "P").unwrap();
         assert_eq!(id, format!("render:0:{KICK}"));
         let ClientMsg::Chain { track, rate, slots, track_name, .. } = msg else { panic!("a Chain") };
         assert_eq!((track.as_str(), rate, slots.len()), (id.as_str(), 48000.0, 3));
         assert!(track_name.ends_with("(render)"));
-        assert_eq!(c.print(&s, &BTreeMap::new(), KICK, "p", "P").unwrap().0, format!("render:1:{KICK}"), "each print has its own number");
+        assert_eq!(c.print(&s, &BTreeMap::new(), &BTreeMap::new(), KICK, "p", "P").unwrap().0, format!("render:1:{KICK}"), "each print has its own number");
         assert_eq!(c.print_ready(&id), None, "no answer yet");
         assert!(!c.on_status(&id, vec![st("9@eq", "loading", "EQ", None)]), "a print answer changes no live link");
         assert_eq!(c.live_links(), live);
