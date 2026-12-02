@@ -179,6 +179,13 @@ through the host and measure it; they say "togeda library map <plug-in> first" a
 search, `patch --like`. Parity: library steps run against made-up `.db` files under a fixture HOME; the steps that load a
 patch into a live plug-in run with `TOGEDA_PARITY_HOST`.
 
+only with `TOGEDA_PARITY_HOST`. Not ported (refused with "isn't ported to the Rust CLI yet"): `fx patch|fxrack|effect|omni|map|tweak`
+(Omnisphere's library files and parameter map), a drum kit slot's settings (`togeda-audio:` sounds put in), `kit`
+and `tidy` making a kit (they need the kit's AUSampler state with the sounds put in).
+`process` (src/process.rs: Render with Plug-in, the print cache keyed like Node's, a 32-bit float WAV with a bext chunk) and `warm` are ported;
+parity runs them against the stand-in host, with `parity/freeze-date.cjs` and `TOGEDA_PARITY_NOW` fixing the WAV's time stamp on both sides.
+`offer` for a plug-in: `--now`, `--state <file>`, `--preset <name>` (through the host) and `--keep`; not `--patch`, kit pads, Freesound.
+
 `watch` (src/live.rs): `watch <project> [--once] [--timeout s] [--json]` (the file's changes with who made them) and `--window`
 (the window's .togeda-events.jsonl, one line per event, local times). `serve` (src/serve.rs): the same local server as
 the Node one, with its guardrails kept exactly (a 0600 note with the key, X-Togeda-Key, 403 for an Origin or Referer or
@@ -188,6 +195,8 @@ idle, rebuilt or replaced). Every other command first hands itself to a live ser
 background (`TOGEDA_AUTOSERVE=0` and `TOGEDA_NO_SERVE=1` stop that), as client.mjs does for Node. Not ported of serve:
 projects kept open between requests (a Rust open is a few ms, so each request opens its project) and the warm-up of plug-in
 chains (needs `warm`, which isn't ported). `serve` and `tui` refuse a run with TOGEDA_GUARD set (see the guard below). Tests: tests/serve_watch.rs
+
+chains (needs `warm`). `serve` and `tui` refuse a run with TOGEDA_GUARD set. Tests: tests/serve_watch.rs
 starts the Node CLI beside the Rust one (TOGEDA_NODE names its togeda.mjs) and compares watch's lines and serve's answers.
 
 `tui` (src/tui.rs): the Arrangement, Mix and Comments views, help, mute/fader/pan keys, comment/reply/ask Claude, redraw when the

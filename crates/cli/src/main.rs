@@ -38,6 +38,7 @@ mod loops;
 mod ops_offer;
 mod ops_render;
 mod print;
+mod process;
 mod render;
 mod plan;
 mod check;
@@ -266,7 +267,7 @@ pub(crate) fn run(mut argv: Vec<String>) -> Result<String> {
         return Ok(match ops_loop::loop_file(&rest, as_json, &agent, dry)? { Out::Json(j) => wrap(j, None), Out::Text(t) => t });
     }
     let Some(op) = find_op(&cmd) else {
-        if ["listen", "taste", "picture", "process", "warm", "auto", "warp", "send", "kit"].contains(&cmd.as_str()) {
+        if ["listen", "taste", "picture", "auto", "warp", "send", "kit"].contains(&cmd.as_str()) {
             bail!("togeda {cmd} isn't ported to the Rust CLI yet (see crates/cli/README.md)");
         }
         bail!("no command \"{cmd}\": togeda help");

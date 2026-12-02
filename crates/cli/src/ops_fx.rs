@@ -55,7 +55,7 @@ pub fn installed_plugins() -> Vec<PluginInfo> {
     out
 }
 
-fn is_instrument(p: &PluginInfo) -> bool {
+pub fn is_instrument(p: &PluginInfo) -> bool {
     let c = p.category.as_deref().unwrap_or("");
     let has = |w: &str| c.split('|').any(|x| x == w);
     c == "Instrument" || (p.format == "VST3" && has("Instrument") && !c.split('|').any(|x| x.starts_with("Fx"))) || (p.format == "CLAP" && has("instrument"))

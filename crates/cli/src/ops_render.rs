@@ -286,6 +286,8 @@ fn export(o: &mut Open, a: &Args) -> Result<Out> {
 }
 
 pub const OPS_RENDER: &[Op] = &[
+    Op { name: "warm", usage: "warm <project>", write: false,
+        help: "the project's plug-ins printed now, silently, into the print cache (and kept loaded under serve), so the next bounce is quick; serve does it by itself for a project it opens", run: warm },
     Op { name: "heal", usage: "heal <project> <#clip|track…>", write: true, help: "Heal (Pro Tools' Heal Separation): joins pieces of one clip that still sit end to end with the same gain", run: heal },
     Op { name: "cut", usage: "cut <project> <track…> --from <bar> --to <bar> [--close]", write: true,
         help: "Delete on a range: the audio between the bars goes from those tracks only, clips cut at its edges; --close also moves their later clips up (Delete and Close Gap, Pro Tools' Shuffle). For the whole project: time delete", run: cut },
@@ -302,3 +304,20 @@ pub const OPS_RENDER: &[Op] = &[
     Op { name: "bounce", usage: "bounce <project> [<out>] [--from <bar>] [--to <bar>] [--track <track> | --stems] [--heard] [--tail s] [--dry]",
         help: "the mix (or a track's stem, or every track's) as 24-bit WAV in Bounced Files/, with LUFS and true peak; a range with --from/--to", write: false, run: bounce_op },
 ];
+
+/// togeda.ts `warmUp`: the chains printed into the print cache over a plain bounce's range, so the next bounce is quick.
+fn warm(o: &mut Open, _a: &Args) -> Result<Out> {
+    if crate::host::host_bin().is_none() { return text("nothing to warm: no plug-in host built".into()); }
+    let sg = song(o);
+    let n = crate::render::playing_plugins(&sg, None).len();
+    if n == 0 { return text("nothing to warm: no plug-ins play".into()); }
+    let t0 = std::time::Instant::now();
+    match crate::print::print_plugins(o, &sg, 0.0, crate::render::song_end(&sg) + 10.0 * RATE, true, None, true) {
+        Ok(pr) => {
+            let _ = std::fs::remove_dir_all(&pr.scratch);
+            text(format!("warm: {n} plug-ins printed and kept in the print cache ({} s)", to_fixed(t0.elapsed().as_secs_f64(), 1)))
+        }
+        Err(e) if e.downcast_ref::<crate::print::HostTaken>().is_some() => text("not warmed: the Omnisphere host is taken (the first bounce waits for it)".into()),
+        Err(e) => Err(e),
+    }
+}

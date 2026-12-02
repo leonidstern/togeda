@@ -63,6 +63,8 @@ function norm(text, dirs) {
   t = t.replace(/^(linked \d+: )(.*)$/gm, (m, w, l) => w + l.split(", ").map((id) => { if (!ids.has(id)) ids.set(id, `<id${ids.size + 1}>`); return ids.get(id); }).join(", "));
   t = t.replace(/\b(comment|replied to|progress on) ([a-z0-9]{16})\b/g, (m, w, id) => { if (!ids.has(id)) ids.set(id, `<id${ids.size + 1}>`); return `${w} ${ids.get(id)}`; });
   return t.replace(/files, \d+\.\d s\)/g, "files, <T> s)").replace(/"at":\s*\d{13}/g, '"at":<TIME>').replace(/\d{4}-\d\d-\d\d[ T]\d\d:\d\d(:\d\d)?(\.\d+Z?)?/g, "<TIME>").replace(/mapped \d{4}-\d\d-\d\d/g, "mapped <TIME>").replace(/in \d+ ms:/g, "in <T> ms:").replace(/"ms":\s*\d+/g, '"ms":<T>').replace(/\d+ KB/g, "<K> KB").replace(/\(no time\) +/g, "<TIME>").replace(/^ *<TIME> +\(edit\)\n/gm, ""); // Node leaves one unnamed commit inside `midi --loop` (an implicit commit between its two writes); this CLI makes one named commit
+
+  return t.replace(/Test Gain [0-9a-f]{6}\b/g, "Test Gain <U>").replace(/files, \d+\.\d s\)/g, "files, <T> s)").replace(/cache \(\d+\.\d s\)/g, "cache (<T> s)").replace(/"at":\s*\d{13}/g, '"at":<TIME>').replace(/\d{4}-\d\d-\d\d[ T]\d\d:\d\d(:\d\d)?(\.\d+Z?)?/g, "<TIME>").replace(/\(no time\) +/g, "<TIME>").replace(/^ *<TIME> +\(edit\)\n/gm, ""); // Node leaves one unnamed commit inside `midi --loop` (an implicit commit between its two writes); this CLI makes one named commit
 }
 
 // The documents as Loro holds them (hidden `__dump` of the Rust CLI), ids masked and siblings put in a canonical
@@ -77,7 +79,7 @@ function canonDump(text) {
       e.sort((a, b) => (a[0] + JSON.stringify(a[1])).localeCompare(b[0] + JSON.stringify(b[1])));
       return Object.fromEntries(e);
     }
-    if (typeof v === "string") return /^\d{15,}$/.test(v) ? "<PEER>" : ID16.test(v) || /^[0-9a-f]{8}$/.test(v) ? "ID" : maskId(v);
+    if (typeof v === "string") return /^\d{15,}$/.test(v) ? "<PEER>" : ID16.test(v) || /^[0-9a-f]{8}$/.test(v) ? "ID" : maskId(v).replace(/Test Gain [0-9a-f]{6}\b/g, "Test Gain <U>");
     if (typeof v === "number" && v > 1e12 && v < 1e14) return "<TIME>";
     return v;
   };
@@ -1021,6 +1023,15 @@ const script = [
       B(["{P}"]), B(["{P}"]), B(["{P}", "--json"]), B(["{P}", "--tail", "1"]), B(["{P}", "{R}/out/p.wav", "--from", "2", "--to", "5"]),
       B(["{P}", "--track", "kick"]), B(["{P}", "--stems"]), B(["{P}", "{R}/pstems", "--stems", "--from", "1", "--to", "3", "--json"]), B(["{P}", "--dry"]), B(["{P}", "--app"], { gap: true }), // the Togeda app printing with no window isn't ported
       B(["{P}", "--track", "Sub Bass"]),
+      ...(() => {
+        const P = (args, o = {}) => W("process", args, { env: { ...env, TOGEDA_PARITY_NOW: "1700000000", NODE_OPTIONS: `--require ${join(HERE, "freeze-date.cjs")}` }, rdump: false, ...o });
+        return [
+          P(["{P}", "#{pad}", T]), P(["{P}", "#{pad}", T, "--param", "gain=0.25"]), P(["{P}", "#{snare}", "--like", "kick/1", "--json"]),
+          P(["{P}", "#{kick1}", "#{kick2}", T]), P(["{P}", T]), P(["{P}", "#{pad}"]), P(["{P}", "#{keys}", T]), P(["{P}", "#{pad}", T, "--param", "x"]),
+          P(["{P}", "#{pad}", "--like", "nosuch"]), P(["{P}", "#nosuch", T]),
+        ];
+      })(),
+      S("warm", ["warm", "{P}"], { env, prep, rdump: rd, hdump: hd }), S("warm", ["warm"]),
       W("commit", ["{P}", "kick"]), W("commit", ["{P}", "snare", "--json"]), W("commit", ["{P}", "Keys"]), W("commit", ["{P}", "kick"]),
       // a host that fails: the words are the same (what it was asked before it did depends on how fast each CLI opens its chains)
       ...["load", "chain", "few", "skip", "pair"].map((f, k) => B(["{P}", "--from", String(k + 1)], { env: { ...env, FAKE_HOST_FAIL: f }, hdump: false })),
