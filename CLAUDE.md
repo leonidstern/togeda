@@ -243,7 +243,9 @@ follow, add one line here in the same PR.
   Share, Export, Import) right. Audio, MIDI Map and the view switch are info
   bar icons. Track headers keep a colored line on the left; Leo rejected
   tinting the whole header (2026-10-28).
-- Zoom speed 1.28x per wheel notch, 1.5x for keys: don't slow it.
+- Zoom speed 1.28x per wheel notch, 1.5x for keys: don't slow it. Zoom stays on the project (Leo 2026-12-02, Z2 + Z3
+  on the lab): out no further than the whole project, the view never past half a screen before its end, and a pointer
+  past the clips zooms round the project's end (nav::limit, anchor_on_project).
 - Main's row (and its automation lanes) stays at the bottom of Arrangement
   View when the tracks don't all fit; with few tracks it sits under the last
   one (Leo 2026-10-28).
@@ -419,7 +421,7 @@ follow, add one line here in the same PR.
   Piano roll layout (Leo 2026-11-29, "do recs" 71-76 on the Live/Bitwig page): rows 6-24 px (Option+scroll
   or a sideways drag on the keys; every white key named from 14 px), a drag down or up on the roll's ruler zooms
   (Live), a click on a key selects that pitch's notes (a drag down the keys a range), a bar over the lanes with
-  Velocity, Chance, Pitch Bend, Mod Wheel and More (at most two lanes; its free part sizes them), the selected
+  Velocity, Chance, Pitch Bend, Mod Wheel and More (one lane at a time since Leo 2026-12-02, "one at a time picked at top"; its free part sizes it), the selected
   notes' Pitch, Start, Length, Velocity and Chance typed or dragged in the Notes tab (Bitwig's Inspector), and
   Expand (Option+Shift+E, View › Expand Clip View): the Clip View takes the tracks' room. Row height, lanes and
   Expand are per person (localStorage `togeda.roll`, arrange/rollPrefs.ts).

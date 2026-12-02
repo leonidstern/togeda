@@ -119,7 +119,8 @@ impl Timeline {
         let p = self.position();
         let anchor = if (z.x_beats..=z.x_beats + span).contains(&p) { p } else { z.x_beats + span / 2.0 };
         self.tb.hist.note(z);
-        let n = nav::zoom_at(z, anchor, factor, MIN_PPB, self.max_ppb());
+        let n = nav::zoom_at(z, nav::anchor_on_project(anchor, self.end_of_project()), factor, MIN_PPB, self.max_ppb());
+        let n = nav::limit(n, self.end_of_project(), self.lanes_width(), MIN_PPB, self.max_ppb());
         self.show_zoom(n, cx);
     }
     pub(super) fn fit_project_in_window(&mut self, cx: &mut Context<Self>) {

@@ -84,6 +84,14 @@ fn parts() -> Vec<Part> {
             cell("Crossfade across an edit", LANES, &["click:929,121", "do:ZoomIn", "do:ZoomIn", "do:ZoomIn", "move:700,820"]).setup(crossfade_setup),
             cell("Whole project", LANES, &["do:FitProject", "move:700,820"]),
         ] },
+        Part { name: "Grid at zoom levels", about: "The arrangement's grid as you zoom: bar lines, beat lines once there is room, the zebra every other bar (or every few bars far out).", cells: vec![
+            cell("Whole project", LANES, &["do:FitProject", "move:700,820"]),
+            cell("Default zoom", LANES, &["move:700,820"]),
+            cell("Zoomed in once", LANES, &["do:ZoomIn", "move:700,820"]),
+            cell("Zoomed in twice: beat lines", LANES, &["do:ZoomIn", "do:ZoomIn", "move:700,820"]),
+            cell("Zoomed in four times", LANES, &["do:ZoomIn", "do:ZoomIn", "do:ZoomIn", "do:ZoomIn", "move:700,820"]),
+            cell("Zoomed out twice", LANES, &["do:ZoomOut", "do:ZoomOut", "move:700,820"]),
+        ] },
         Part { name: "MIDI clips", about: "Notes in the track color on a dark shade, as strong as their velocity, loop notches.", cells: vec![
             cell("Kick build, hats, bass, chords", TRACKS, &["do:FitProject", "move:700,820"]).setup(midi_setup),
             cell("A MIDI clip selected", TRACKS, &["do:FitProject", "click:685,380", "move:700,820"]).setup(midi_setup),

@@ -163,21 +163,22 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
                 window.paint_quad(fill(rect(x0, top(i), (x1 - x0).max(1.0), th(i) - 1.0), hex(theme::SEL_TIME)));
             }
         }
-        // Grid: bar lines (and beat lines when there is room).
+        // Grid: bar lines (and beat lines when there is room), one device pixel wide.
+        let hair = 1.0 / window.scale_factor();
         let bar_px = ppb * BEATS_PER_BAR as f32;
         let bar_step = if bar_px >= 8.0 { 1.0 } else { (8.0 / bar_px).ceil() as f64 };
         let step = BEATS_PER_BAR * bar_step;
         let mut b = (left / step).floor() * step;
         while b <= right {
             let x = x_of(b);
-            window.paint_quad(fill(rect(x, ay, 1.0, ah), theme::ca(theme::EDGE, 0.25)));
+            window.paint_quad(fill(rect(x, ay, hair, ah), theme::ca(theme::EDGE, 0.15))); // thinner and fainter (Leo 2026-12-02)
             b += step;
         }
         if ppb >= 18.0 {
             let mut b = left.floor();
             while b <= right {
                 if (b % BEATS_PER_BAR).abs() > 1e-9 {
-                    window.paint_quad(fill(rect(x_of(b), ay, 1.0, ah), theme::ca(theme::EDGE, 0.1)));
+                    window.paint_quad(fill(rect(x_of(b), ay, hair, ah), theme::ca(theme::EDGE, 0.06)));
                 }
                 b += 1.0;
             }
@@ -356,7 +357,9 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
             if rows.hidden(i) { continue; } // inside a closed group
             let y = top(i);
             for c in &tracks[i].clips {
-                if ov.sel.contains(&c.id) && c.start_beats < right && c.start_beats + c.len_beats > left {
+                // An audio clip's selection is its fade handles, no outline (Leo 2026-12-02, "just select clip, fade
+                // is enough"); a MIDI clip, which has none, keeps the outline.
+                if tracks[i].midi && ov.sel.contains(&c.id) && c.start_beats < right && c.start_beats + c.len_beats > left {
                     outline(window, x_of(c.start_beats) + 1.0, y + 1.0, (c.len_beats * v.ppb) as f32 - 1.0, th(i) - 2.0, accent);
                 }
             }

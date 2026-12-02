@@ -932,11 +932,10 @@ In the piano roll, **Z** zooms to the selected notes (or all of them) and
 
 **Show the lanes you need.** The bar under the grid names the lanes:
 **Velocity**, **Chance**, **Pitch Bend**, **Mod Wheel** and **More** for the
-other controllers. Click a name to show that lane, or to hide it; two show at
-once, one above the other, such as Velocity over Mod Wheel. Drag the bar's
-empty part up or down to make the lanes taller or shorter (double-click it
-for the standard height), and hide them all to give the rows the room. A
-lane's name at the left also picks what that lane shows.
+other controllers. Click a name to show that lane; one lane shows at a time.
+Drag the bar's empty part up or down to make the lane taller or shorter
+(double-click it for the standard height). The lane's name at the left also
+picks what it shows.
 
 **Chance and velocity range.** Show the **Chance** lane, then drag a note's
 stem down so it plays only some of the time. In the velocity lane, **Cmd**-drag a stem to give the note a range: it
@@ -1164,7 +1163,7 @@ with them.
 | Go to the start | **Return** or **Home**, or click Stop again (or double-click it) |
 | One bar back or forward | **,** and **.** |
 | Go to section 1 to 9 | **1** to **9** |
-| Zoom | **Cmd+scroll**, pinch, or **=** and **-** |
+| Zoom (stays on the project: out no further than all of it, never past its end) | **Cmd+scroll**, pinch, or **=** and **-** |
 | Zoom to the selection, and back | **Z**, then **X** (each **X** goes back one zoom) |
 | Zoom the waveforms, not the tracks | **Cmd+Option+]** and **Cmd+Option+[**, or **Option+Shift+scroll** |
 | Fit the project in the window | **W** |

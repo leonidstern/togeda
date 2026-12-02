@@ -1434,9 +1434,18 @@ impl Timeline {
     fn zoom_at_pointer(&mut self, x: f32, f: f64) {
         let mx = (x - self.view.lanes_x()).max(0.0) as f64;
         self.stop_following();
-        let at = self.view.x_beats + mx / self.view.ppb;
-        self.view.ppb = (self.view.ppb * f).clamp(MIN_PPB, crate::samples::max_ppb(self.data.project.bpm));
-        self.view.x_beats = at - mx / self.view.ppb;
+        let end = self.end_beats();
+        let at = crate::nav::anchor_on_project(self.view.x_beats + mx / self.view.ppb, end);
+        let max = crate::samples::max_ppb(self.data.project.bpm);
+        let ppb = (self.view.ppb * f).clamp(MIN_PPB, max);
+        let width = (self.area.get().2 - self.view.lanes_x()).max(1.0) as f64;
+        let ax = (at - self.view.x_beats) * self.view.ppb; // where the anchor sits on screen
+        let z = crate::nav::limit(crate::nav::Zoom { x_beats: at - ax / ppb, ppb }, end, width, MIN_PPB, max);
+        (self.view.x_beats, self.view.ppb) = (z.x_beats, z.ppb);
+    }
+    /// The project's last clip end, in beats.
+    pub(super) fn end_beats(&self) -> f64 {
+        self.data.project.tracks.iter().flat_map(|t| t.clips.iter()).map(|c| c.start_beats + c.len_beats).fold(0.0, f64::max)
     }
     /// Shows or hides a track's take lanes (its header's arrow, U, the header's menu): the rows are laid out again.
     pub(super) fn toggle_takes(&mut self, id: &str, cx: &mut Context<Self>) {
@@ -1502,8 +1511,11 @@ impl Timeline {
     fn clamp(&mut self, h: f32) {
         let max_y = crate::rows::main_scroll_max(self.total_h(), (h - self.view.top()).max(0.0), self.data.rows.main_block_h());
         self.view.y_px = self.view.y_px.clamp(0.0, max_y);
-        self.view.x_beats = self.view.x_beats.max(-BEATS_PER_BAR);
         self.view.ppb = self.view.ppb.clamp(MIN_PPB, crate::samples::max_ppb(self.data.project.bpm));
+        // Scrolling stops half a screen before the project's end (Z2).
+        let span = ((self.area.get().2 - self.view.lanes_x()).max(1.0) as f64) / self.view.ppb;
+        let last = (self.end_beats().max(16.0) - span * 0.5).max(0.0);
+        self.view.x_beats = self.view.x_beats.max(-BEATS_PER_BAR).min(last);
     }
 }
 
