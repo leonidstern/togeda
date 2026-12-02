@@ -21,6 +21,7 @@
 #include <nlohmann/json.hpp>
 
 #include "Scan.h"
+#include "daw/sanitize.h"
 #include "Util.h"
 
 #ifdef __APPLE__
@@ -350,6 +351,9 @@ public:
         p.audio_outputs_count = uint32_t(outs.size());
         p.in_events = &inEvents;
         p.out_events = &outEvents;
+        // What it doesn't write comes back as silence, not the last block's output (daw/sanitize.h, recs 22).
+        daw::markUnwritten(out_[0].data(), size_t(frames));
+        daw::markUnwritten(out_[1].data(), size_t(frames));
         const clap_process_status r = plugin_->process(plugin_, &p);
         steady_ += frames;
         if (r == CLAP_PROCESS_ERROR) {

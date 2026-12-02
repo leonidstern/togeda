@@ -11,6 +11,7 @@
 #include <nlohmann/json.hpp>
 
 #include "Scan.h"
+#include "daw/sanitize.h"
 #include "Util.h"
 #include "pluginterfaces/base/funknownimpl.h"
 #include "pluginterfaces/gui/iplugview.h"
@@ -392,6 +393,9 @@ public:
         context_.timeSigDenominator = t.sigDen;
 
         data_.numSamples = frames;
+        // What it doesn't write comes back as silence, not the last block's output (daw/sanitize.h, recs 22).
+        daw::markUnwritten(data_.outputs[0].channelBuffers32[0], size_t(frames));
+        daw::markUnwritten(data_.outputs[0].channelBuffers32[1], size_t(frames));
         const tresult r = processor_->process(data_);
         inEvents_.clear();
         sampleTime_ += frames;

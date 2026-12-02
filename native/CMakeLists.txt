@@ -414,6 +414,9 @@ if(TOGEDA_TESTS)
   endforeach()
   add_executable(remote-host-test tests/remote-host-test.cpp)
   target_link_libraries(remote-host-test PRIVATE daw_plugin_host)
+  # A plug-in's output made safe (NaN, unwritten) and the slowest plug-in named (recs 19 and 22).
+  add_executable(chain-safety-test tests/chain-safety-test.cpp)
+  target_link_libraries(chain-safety-test PRIVATE daw_plugin_host)
   # Not in CI. native-load-bench: Native playback under load, old priorities vs real time and workgroups (takes
   # the whole machine). chain-handoff-bench: a block into a plug-in chain and back, time and heap allocations.
   # native-edit-bench: the engine while the person edits, a snapshot every 30 ms on a 5,000-clip project.

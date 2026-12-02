@@ -1,5 +1,7 @@
 #include "Chain.h"
 
+#include "daw/sanitize.h"
+
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
@@ -222,6 +224,15 @@ Chain::Stats Chain::takeStats() {
         st.slots.push_back({s->key, audio > 0 ? b / audio : 0, s->asleep.load(std::memory_order_relaxed)});
     }
     return st;
+}
+
+std::pair<std::string, double> Chain::slowest() {
+    std::pair<std::string, double> out{{}, 0.0};
+    for (auto& s : slots()) {
+        const double w = s->worstMs.exchange(0, std::memory_order_relaxed);
+        if (w > out.second) out = {s->name.empty() ? s->pluginId : s->name, w};
+    }
+    return out;
 }
 
 std::vector<std::pair<std::shared_ptr<Slot>, std::vector<Slot::Level>>> Chain::takeLevels() {
@@ -578,9 +589,26 @@ void Chain::processBlock(const BlockHeader& h, float* left, float* right, bool l
                     s->asleep.store(true, std::memory_order_relaxed);
                 } else {
                     s->asleep.store(false, std::memory_order_relaxed);
-                    const double p0 = threadCpuMs();
+                    const double p0 = threadCpuMs(), w0 = nowMs();
                     const bool ok = processSlot(*s, left, right, h.frames, time, ev, nev);
                     addMs(s->busyMs, threadCpuMs() - p0);
+                    // Wall time: a plug-in in a helper process spends its time there, not on this thread.
+                    const double took = nowMs() - w0;
+                    if (took > s->worstMs.load(std::memory_order_relaxed)) s->worstMs.store(took, std::memory_order_relaxed);
+                    // NaN, infinity, denormals and what it didn't write: 0 (recs 22).
+                    const daw::Sanitized clean = daw::sanitize(left, right, size_t(h.frames));
+                    if (clean.unwritten) s->unwrittenBlocks.fetch_add(1, std::memory_order_relaxed);
+                    if (clean.bad) {
+                        s->nanBlocks.fetch_add(1, std::memory_order_relaxed);
+                        if (ok && ++s->nanRun >= Slot::kNanBlocksToStop && !s->stopped.load(std::memory_order_relaxed)) {
+                            std::snprintf(s->why, sizeof s->why, "%s", "its output wasn't numbers (NaN) block after block");
+                            s->stopped.store(true, std::memory_order_release);
+                            stopped = true;
+                            ++stops_;
+                        }
+                    } else {
+                        s->nanRun = 0;
+                    }
                     if (!ok) {
                         // Its output isn't used: the dry signal, lined up as bypass has it.
                         for (int c = 0; c < 2; ++c) std::memcpy(ch[c], s->dry[c].data(), size_t(h.frames) * sizeof(float));

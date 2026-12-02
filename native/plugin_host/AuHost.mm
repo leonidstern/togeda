@@ -24,6 +24,7 @@
 #include "Front.h"
 #include "Host.h"
 #include "RemoteHost.h"
+#include "daw/sanitize.h"
 #include "Util.h"
 
 namespace bridge {
@@ -216,6 +217,8 @@ public:
             abl_->mBuffers[c].mNumberChannels = 1;
             abl_->mBuffers[c].mDataByteSize = UInt32(frames) * sizeof(float);
             abl_->mBuffers[c].mData = out_[c].data();
+            // What it doesn't write comes back as silence, not the last block's output (daw/sanitize.h, recs 22).
+            daw::markUnwritten(out_[c].data(), size_t(frames));
         }
         AudioTimeStamp ts = {};
         ts.mSampleTime = sampleTime_;
