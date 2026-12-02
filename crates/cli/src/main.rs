@@ -35,6 +35,7 @@ mod ops_loop;
 mod ops_spectrum;
 mod ops_measure;
 mod ops_compare;
+mod ops_compare_deep;
 mod ops_freq;
 mod readbounce;
 mod spectrum;

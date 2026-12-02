@@ -1,7 +1,7 @@
 #![allow(clippy::type_complexity, dead_code, clippy::manual_range_contains, clippy::needless_range_loop, clippy::redundant_closure, clippy::assigning_clones, clippy::useless_asref, clippy::unnecessary_to_owned)]
 //! `compare` and `match` (web/scripts/headless/togeda.ts `compare`, `streaming`, `eqMatch`): the mix next to references,
-//! to itself before the last run or to another project, and the EQ that follows from the gaps. `compare --deep` and
-//! `compare --taste` need a project heard as music (`listen`, `taste check`) and stay Node only.
+//! to itself before the last run or to another project, and the EQ that follows from the gaps. `compare --deep` is
+//! ops_compare_deep.rs; `compare --taste` (a taste check of the project) stays Node only.
 use crate::args::Args;
 use crate::json::*;
 use crate::ops_core::Out;
@@ -54,7 +54,7 @@ pub fn compare(o: &Open, refs: &[String], a: &Args) -> Result<J> {
     // --taste <profile>: where the project falls outside a taste profile's ranges (taste check: not ported).
     if truthy("taste") { bail!("togeda compare --taste (a taste check of the project) isn't ported to the Rust CLI yet (see crates/cli/README.md)"); }
     let mine = analyze(o, from.as_deref(), to.as_deref())?;
-    if deep && !refs.is_empty() { bail!("togeda compare --deep (the arrangement, groove and low end heard as music) isn't ported to the Rust CLI yet (see crates/cli/README.md)"); }
+    let deep = if deep && !refs.is_empty() { Some(crate::ops_compare_deep::compare_deep(o, &home(&refs[0]))?) } else { None };
     let (theirs, label): (Vec<J>, String);
     if before_flag || runs.is_some() || since.is_some() {
         let was = match &since {
@@ -145,8 +145,10 @@ pub fn compare(o: &Open, refs: &[String], a: &Args) -> Result<J> {
     out.push(("key", obj(vec![("mix", at(&mine, &["key"]).cloned().unwrap_or(J::Null)), ("reference", arr(theirs.iter().map(|l| at(l, &["key"]).cloned().unwrap_or(J::Null)).collect()))])));
     out.push(("summary", arr(if say.is_empty() { vec![s(format!("close to {label}"))] } else { say.into_iter().map(J::Str).collect() })));
     out.push(("streaming", streaming(&mine)));
+    if let Some(d) = &deep { moves.extend(d.1.iter().cloned()); }
     out.push(("suggested", arr(moves.into_iter().map(J::Str).collect())));
     out.push(("plugins", s(sf(&mine, &["plugins"]))));
+    if let Some(d) = deep { out.push(("deep", d.0)); }
     Ok(J::Obj(out.into_iter().map(|(k, v)| (k.to_string(), v)).collect()))
 }
 
