@@ -201,6 +201,50 @@ pub fn spot_shift(starts: &[f64], to: f64) -> f64 {
     to.max(0.0) - first
 }
 
+// ---------- Spot to Original Time Stamp ----------
+
+/// Where a clip's first sample was recorded, seconds since midnight: its file's BWF time stamp plus where in the file
+/// it starts (web main.tsx `stampOf`). None for a clip whose file has no stamp.
+pub fn stamp_of(song: &Song, c: &Clip) -> Option<f64> {
+    let h = c.blob.as_ref()?;
+    let f = song.files.iter().find(|f| &f.hash == h)?;
+    Some(f.stamp? + c.span.o / song.rate.max(1.0))
+}
+
+/// The project's Start Timecode as Project Settings shows it (hh:mm:ss:ff), for the lines below.
+fn start_tc_text(song: &Song, start: f64) -> String {
+    let fps = song.picture.start_tc.as_ref().or_else(|| song.meta_extra.get("startTc")).and_then(|v| v.get(1)?.as_f64()).unwrap_or(25.0);
+    let rate = crate::picture_edit::nearest_rate(fps, false);
+    crate::panels::timecode::frames_to_tc((start * rate.fps).round(), rate)
+}
+
+/// Pro Tools' Spot to Original Time Stamp (web main.tsx `spotToStamp`): each of `clips` back at its recorded time,
+/// counted from the project's Start Timecode (`start`, seconds since midnight). The moves (same track, new start in
+/// ticks) and the line the info bar shows: how many went, and why the others didn't (recorded before the project's
+/// start, or no time stamp).
+pub fn spot_to_stamp(song: &Song, clips: &[Clip], start: f64) -> (Vec<project::edit::Move>, String) {
+    let Some(map) = song.tempo.as_ref() else { return (vec![], String::new()) };
+    let (mut moves, mut before, mut none) = (vec![], 0, 0);
+    for c in clips {
+        let Some(at) = stamp_of(song, c) else { none += 1; continue };
+        if at < start - 1e-6 { before += 1; continue; }
+        let s = map.tick_at((at - start) * song.rate).round();
+        moves.push(project::edit::Move { id: c.id.clone(), span: Span { s, ..c.span.clone() }, lane: None });
+    }
+    let n = moves.len();
+    let done = match n { 0 => String::new(), 1 => "Spotted 1 clip to the time it was recorded.".into(), n => format!("Spotted {n} clips to the time they were recorded.") };
+    let mut why = vec![];
+    if before > 0 {
+        let who = if before == 1 { "1 clip was".to_string() } else { format!("{before} clips were") };
+        why.push(format!("{who} recorded before the project's start ({}): set an earlier Start Timecode in Project Settings", start_tc_text(song, start)));
+    }
+    if none > 0 { why.push(if none == 1 { "1 clip has no time stamp".to_string() } else { format!("{none} clips have no time stamp") }); }
+    let why = why.join("; ");
+    let why = if why.is_empty() { why } else { format!("{}{}.", why[..1].to_uppercase(), &why[1..]) };
+    let line = [done, why].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join(" ");
+    (moves, line)
+}
+
 // ---------- Insert MIDI Clip ----------
 
 /// Where Insert MIDI Clip puts its clips: over the selected time on each selected MIDI track, else one bar at the
@@ -379,6 +423,35 @@ mod tests {
         assert!(sb.o > cb.span.o && sb.n < cb.span.n);
         // Far past B's end: nothing is left of B, so it doesn't go.
         assert!(roll_spans(&song, &b, &a, true, join * 10.0).is_none());
+    }
+
+    #[test]
+    fn spot_to_original_time_stamp_puts_stamped_clips_at_their_recorded_time() {
+        let (_d, mut d) = editor();
+        let ed = &mut d.ed;
+        let (_t, a, b, _join) = pair(ed);
+        let song = ed.song();
+        let blob = song.clips.iter().find(|c| c.id == a).unwrap().blob.clone().unwrap();
+        // Recorded at 10:00:00, the project starting at 09:59:58: A (1 s into the file) belongs 3 s in.
+        ed.add_file(&blob, "Take", 48000.0 * 60.0, None, true);
+        ed.set_file_stamp(&blob, 36000.0, true);
+        let song = ed.song();
+        let clips: Vec<Clip> = song.clips.iter().filter(|c| c.id == a || c.id == b).map(|c| (**c).clone()).collect();
+        let (moves, line) = spot_to_stamp(&song, &clips, 35998.0);
+        assert_eq!(moves.len(), 2);
+        let map = song.tempo.as_ref().unwrap();
+        let ma = moves.iter().find(|m| m.id == a).unwrap();
+        assert_eq!(ma.span.s, map.tick_at(3.0 * song.rate).round());
+        let mb = moves.iter().find(|m| m.id == b).unwrap();
+        assert_eq!(mb.span.s, map.tick_at(6.0 * song.rate).round(), "B is 4 s into the file");
+        assert_eq!(line, "Spotted 2 clips to the time they were recorded.");
+        // A start after the recording: nothing moves and the line says why.
+        let (moves, line) = spot_to_stamp(&song, &clips[..1], 36005.0);
+        assert!(moves.is_empty());
+        assert!(line.starts_with("1 clip was recorded before the project's start (10:00:05:00)"), "{line}");
+        // A clip with no stamp.
+        let other: Vec<Clip> = song.clips.iter().filter(|c| c.blob.as_deref() != Some(blob.as_str()) && c.blob.is_some()).take(1).map(|c| (**c).clone()).collect();
+        if !other.is_empty() { assert_eq!(spot_to_stamp(&song, &other, 0.0).1, "1 clip has no time stamp."); }
     }
 
     #[test]

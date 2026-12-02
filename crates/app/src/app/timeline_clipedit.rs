@@ -113,6 +113,22 @@ impl Timeline {
         Ok(())
     }
 
+    /// Spot to Original Time Stamp (Pro Tools): the selected clips back at the time they were recorded, counted from
+    /// the project's Start Timecode, as one step; the info bar says how many went and why the others didn't.
+    pub(super) fn spot_to_stamp(&mut self, cx: &mut Context<Self>) {
+        let Some(song) = self.song_now(cx) else { return };
+        let clips: Vec<_> = self.verb_clips(cx).into_iter().filter(|c| c.lane.is_none()).collect();
+        if clips.is_empty() { return self.tell("Select a clip first: Spot to Original Time Stamp moves it to the time it was recorded."); }
+        let (moves, line) = ce::spot_to_stamp(&song, &clips, editor_core::export::start_seconds(&song));
+        if !moves.is_empty() {
+            let Some(placed) = self.write("Spot to Original Time Stamp", cx, |e| e.place_clips(moves, false)) else { return };
+            self.sel.replace(placed);
+            self.share_sel(cx);
+        }
+        self.tell(line);
+        cx.notify();
+    }
+
     /// Insert MIDI Clip (Cmd+Shift+M, Live's): an empty MIDI clip over the selected time on each selected MIDI track,
     /// else one bar at the insert line, else at the playhead on the selected track. The new clips are selected.
     pub(super) fn insert_midi_clip(&mut self, cx: &mut Context<Self>) {

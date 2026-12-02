@@ -25,6 +25,10 @@ pub struct Info {
     pub session: bool,
     /// MIDI Map mode is on (its button in the bar is lit).
     pub midi_map: bool,
+    /// "Loading audio: 3 of 12 files" while the app reads the project's sounds, and "Uploading 2 files, 40%" while
+    /// the app sends the project's audio up ("" when there is none).
+    pub loading: String,
+    pub uploading: String,
     /// "?" turned the left side's words off (kept per person).
     hidden: bool,
 }
@@ -57,6 +61,8 @@ pub fn dom(cx: &mut App, t: &str) { put(cx, |i| swap(&mut i.dom, t)) }
 pub fn drag(cx: &mut App, t: &str) { put(cx, |i| swap(&mut i.drag, t)) }
 pub fn pointer(cx: &mut App, t: &str) { put(cx, |i| swap(&mut i.pointer, t)) }
 pub fn audio(cx: &mut App, t: &str) { put(cx, |i| swap(&mut i.audio, t)) }
+/// The loading and upload lines (web InfoBar.tsx `AudioLoadInfo`).
+pub fn loads(cx: &mut App, loading: &str, uploading: &str) { put(cx, |i| swap(&mut i.loading, loading) | swap(&mut i.uploading, uploading)) }
 pub fn midi_map(cx: &mut App, on: bool) { put(cx, |i| { let c = i.midi_map != on; i.midi_map = on; c }) }
 pub fn session(cx: &mut App, on: bool) { put(cx, |i| { let c = i.session != on; i.session = on; c }) }
 /// "?": the left side's words on or off.
@@ -273,6 +279,7 @@ impl Render for InfoBar {
         let (editing, err) = (self.edit.clone(), self.err.clone());
         let info = cx.global::<Info>();
         let (pointer, audio, in_session, help, midi_map) = (info.pointer.clone(), info.audio.clone(), info.session, info.help(), info.midi_map);
+        let (loading, uploading) = (info.loading.clone(), info.uploading.clone());
         let text = if help {
             let t = info.text().to_string();
             if !t.is_empty() { t } else { "Point at anything to see what it does. Click ? to hide this help.".into() }
@@ -325,6 +332,10 @@ impl Render for InfoBar {
                     .child(format!("(Duration: {dur})"))
                     .children(err.map(|e| div().text_color(theme::c(theme::WARNING)).child(e))),
             ))
+            .when(!uploading.is_empty(), |d| d.child(tip(div().id("info-upload").flex_none().whitespace_nowrap().child(uploading),
+                "Your audio is still uploading: collaborators can't hear it until it's up. Keep Togeda open until it's done.")))
+            .when(!loading.is_empty(), |d| d.child(tip(div().id("info-loading").flex_none().whitespace_nowrap().child(loading),
+                "The project's audio still coming in: Togeda reads each sound in Audio Files before it plays.")))
             .when(!audio.is_empty(), |d| d.child(part(audio)))
             .when_some(saved, |d, s| d.child(part(s)))
             .child(tip(

@@ -17,6 +17,7 @@ impl Timeline {
     /// Opens the picture window on the project's video (or closes it when the project has none): after Add Video,
     /// Replace with New Cut, a switch of cuts, Make Playable Copy and Delete Picture Track.
     pub(in crate::app) fn remount_picture(&mut self, show: bool, cx: &mut Context<Self>) {
+        self.close_picture_top(cx);
         self.picture = None;
         self.picture_sub = None;
         self.picture_path = None;
@@ -68,6 +69,49 @@ impl Timeline {
         self.toggle_picture_open(cx);
         if let Some(pv) = self.picture.clone() { pv.update(cx, |v, cx| { let on = !v.full(); v.set_full(on, cx) }); }
         cx.notify();
+    }
+
+    /// View › Keep Picture on Top (the web's Keep on Top of Other Apps): the picture moves to a window of its own that
+    /// stays above the other windows, other apps' too, at the picture's shape; again (or closing that window) docks
+    /// it back over the tracks.
+    pub(in crate::app) fn keep_picture_on_top(&mut self, cx: &mut Context<Self>) {
+        if self.picture_top.is_some() { self.close_picture_top(cx); return cx.notify(); }
+        if self.doc.as_ref().is_some_and(|d| d.read(cx).song.picture.video.is_none()) { return self.status("This project has no picture: Import Video… adds one"); }
+        if !self.picture_on { self.toggle_picture(cx); }
+        let Some(pv) = self.picture.clone() else { return };
+        let name = self.doc.as_ref().and_then(|d| d.read(cx).song.picture.video.as_ref().and_then(|v| v["name"].as_str().map(str::to_string))).unwrap_or_default();
+        let title = if name.is_empty() { "Picture".to_string() } else { format!("Picture · {name}") };
+        let (w, h) = { let i = pv.read(cx).model().info(); (i.width.max(16) as f32, i.height.max(9) as f32) };
+        // Half the picture's own size, at most 640 wide (the web's picture-in-picture window).
+        let wide = (w / 2.0).clamp(320.0, 640.0);
+        let size = gpui::size(px(wide), px(wide * h / w));
+        let me = cx.entity().downgrade();
+        let opts = gpui::WindowOptions {
+            titlebar: Some(gpui::TitlebarOptions { title: Some(title.clone().into()), ..Default::default() }),
+            kind: gpui::WindowKind::Floating,
+            window_bounds: Some(gpui::WindowBounds::Windowed(gpui::Bounds::centered(None, size, cx))),
+            ..Default::default()
+        };
+        let opened = cx.open_window(opts, |window, cx| {
+            window.on_window_should_close(cx, move |_, cx| {
+                let _ = me.update(cx, |t, cx| { t.picture_top = None; cx.notify() });
+                true
+            });
+            cx.new(|_| PictureTop { pv })
+        });
+        match opened {
+            Ok(h) => {
+                self.picture_top = Some(h.into());
+                // Panels hide when Togeda isn't the app in front: this one stays above other apps too.
+                #[cfg(feature = "native")]
+                macshell::mac::keep_on_top(&title);
+            }
+            Err(e) => self.status(format!("Couldn't open the picture's window: {e}")),
+        }
+        cx.notify();
+    }
+    pub(in crate::app) fn close_picture_top(&mut self, cx: &mut Context<Self>) {
+        if let Some(h) = self.picture_top.take() { let _ = h.update(cx, |_, window, _| window.remove_window()); }
     }
 
     /// The docked picture's height in pixels: the window's size setting (a share of the picture's own height), or
@@ -471,5 +515,13 @@ fn same_bytes(a: &std::path::Path, b: &std::path::Path) -> bool {
         let n = match x.read(&mut p) { Ok(n) => n, Err(_) => return false };
         if n == 0 { return true; }
         if y.read_exact(&mut q[..n]).is_err() || p[..n] != q[..n] { return false; }
+    }
+}
+
+/// The picture's own window (Keep Picture on Top): the same view the dock shows, filling it.
+struct PictureTop { pv: Entity<crate::picture::PictureView> }
+impl Render for PictureTop {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div().size_full().flex().justify_center().bg(theme::c(theme::EDGE)).child(self.pv.clone())
     }
 }

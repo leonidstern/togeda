@@ -395,6 +395,7 @@ impl Timeline {
         if self.tb.nav.stop_returns { st.checked.push("Stop Returns to Play Start"); }
         if doc.read(cx).song.picture.locked { st.checked.push("Lock Picture"); }
         if self.picture.as_ref().map_or_else(|| editor_core::picture_edit::Person::load().overlay.on, |p| p.read(cx).person().overlay.on) { st.checked.push("Timecode Overlay"); }
+        if self.picture_top.is_some() { st.checked.push("Keep Picture on Top"); }
         if !clips.is_empty() {
             if clips.iter().all(|c| c.mute) { st.checked.push("Mute Clip"); }
             if clips.iter().all(|c| c.lock) { st.checked.push("Lock Clip"); }

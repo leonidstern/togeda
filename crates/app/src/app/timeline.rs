@@ -144,6 +144,8 @@ pub(super) struct Timeline {
     /// The picture window (View › Picture): the project's video in its Picture folder, under the playhead.
     pub(super) picture: Option<Entity<crate::picture::PictureView>>,
     pub(super) picture_on: bool,
+    /// View › Keep Picture on Top: the picture in a window of its own that floats above the others (else docked).
+    pub(super) picture_top: Option<gpui::AnyWindowHandle>,
     /// The picture file it plays (the 2-pop check opens its own reader on it) and its event subscription.
     pub(super) picture_path: Option<std::path::PathBuf>,
     pub(super) picture_sub: Option<Subscription>,
@@ -1300,6 +1302,11 @@ impl Render for Timeline {
         let status = self.shared.status.lock().unwrap().clone();
         editor_core::trace::status(&status); // the feedback trace keeps the status line when it changes
         crate::info::audio(cx, if live.is_some() { "Audio ready" } else if status.starts_with("Connecting") { "Starting audio…" } else { "No audio" });
+        // Audio still coming in while the app reads the project's sounds, and this project's files going up.
+        let loading = if live.is_none() && status.starts_with("Connecting") { let (h, t) = *self.shared.loading.lock().unwrap(); editor_core::audio::loading_line(h, t) } else { None };
+        let uploading = live.as_ref().and_then(|l| editor_core::audio::upload_line(&l.audio.lock().unwrap().uploads, &l.project));
+        crate::info::loads(cx, loading.as_deref().unwrap_or(""), uploading.as_deref().unwrap_or(""));
+        if loading.is_some() { window.request_animation_frame(); }
         if live.is_some() {
             self.feed_mix(false, cx);
         }
@@ -1384,6 +1391,7 @@ impl Render for Timeline {
             .on_action(cx.listener(|this, _: &commands::ExtendSelectionUp, _, cx| this.range_track(-1, true, cx)))
             .on_action(cx.listener(|this, _: &commands::ExtendSelectionDown, _, cx| this.range_track(1, true, cx)))
             .on_action(cx.listener(|this, _: &commands::SpotClip, window, cx| this.spot_open(window, cx)))
+            .on_action(cx.listener(|this, _: &commands::SpotToTimeStamp, _, cx| this.spot_to_stamp(cx)))
             .on_action(cx.listener(|this, _: &commands::InsertMidiClip, _, cx| this.insert_midi_clip(cx)))
             .on_action(cx.listener(|this, _: &commands::MoveClipEndToPlayhead, _, cx| { this.move_clips_to_playhead(false, cx); cx.notify() }))
             .on_action(cx.listener(|this, _: &commands::SaveAsMidiFile, _, cx| { this.save_as_midi(cx); cx.notify() }))
@@ -1632,7 +1640,7 @@ impl Render for Timeline {
                     .children(tb_strip)
                     )
             )
-            .when_some(self.picture.clone().filter(|_| self.picture_on), |d, pv| {
+            .when_some(self.picture.clone().filter(|_| self.picture_on && self.picture_top.is_none()), |d, pv| {
                 d.child(div().h(px(self.picture_px(vh, cx))).flex_none().border_b_1().border_color(theme::c(theme::EDGE)).child(pv))
             })
             .children(self.overview_element(cx))

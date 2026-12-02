@@ -253,6 +253,8 @@ struct Shared {
     looped: Mutex<crate::looping::Loop>,
     /// Ends the app thread's link (`start_app`) when dropped.
     link: Mutex<Option<tokio::sync::oneshot::Sender<()>>>,
+    /// While connecting: the project's sound files the app has read, of how many (the info bar's loading line).
+    loading: Mutex<(usize, usize)>,
 }
 
 impl Shared {

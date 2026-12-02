@@ -773,6 +773,7 @@ impl Render for Shell {
             .on_action(cx.listener(|this, _: &commands::GuideAudio, _, cx| this.timeline.update(cx, |t, cx| t.add_guide(cx))))
             .on_action(cx.listener(|this, _: &commands::ShowPictureWindow, _, cx| this.timeline.update(cx, |t, cx| t.show_picture_window(cx))))
             .on_action(cx.listener(|this, _: &commands::PictureFullScreen, _, cx| this.timeline.update(cx, |t, cx| t.picture_full_screen(cx))))
+            .on_action(cx.listener(|this, _: &commands::PictureOnTop, _, cx| this.timeline.update(cx, |t, cx| t.keep_picture_on_top(cx))))
             .on_action(cx.listener(|this, _: &commands::PictureOverlay, _, cx| this.timeline.update(cx, |t, cx| t.change_person(|p| p.overlay.on = !p.overlay.on, cx))))
             .on_action(cx.listener(|this, _: &commands::PictureQuarter, _, cx| this.timeline.update(cx, |t, cx| t.picture_size(0.25, cx))))
             .on_action(cx.listener(|this, _: &commands::PictureHalf, _, cx| this.timeline.update(cx, |t, cx| t.picture_size(0.5, cx))))
