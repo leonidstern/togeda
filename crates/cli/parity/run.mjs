@@ -1297,6 +1297,7 @@ const script = [
       ...(() => {
         const AT = (args, o = {}) => S("analyze", ["analyze", "{P}", ...args], { env: { ...env, FAKE_ANALYZE: "1" }, prep, rdump: rd, hdump: hd, tree: true, ...o });
         return [
+          AT([]), AT(["--json", "--from", "2", "--to", "4"]), S("spectrum", ["spectrum", "{P}"], { env: { ...env, FAKE_ANALYZE: "1" }, prep, rdump: rd, hdump: hd, tree: true }),
           AT(["--at", "snare/1"]), AT(["--at", "kick/1", "--json"]), AT(["--at", "Keys/Test Gain"]), AT(["--at", "main/1"]), AT(["--at", "kick/1", "--from", "2", "--to", "4"]),
           AT(["--at", "kick/2"]), AT(["--at", "nosuch/1"]), AT(["--at", "kick/1", "--from", "5", "--to", "2"]),
         ];
