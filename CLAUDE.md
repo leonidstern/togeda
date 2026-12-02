@@ -246,7 +246,8 @@ follow, add one line here in the same PR.
 - Zoom speed 1.28x per wheel notch, 1.5x for keys: don't slow it. Zoom stays on the project (Leo 2026-12-02, Z2 + Z3
   on the lab): out no further than the whole project, the view never past half a screen before its end, and a pointer
   past the clips zooms round the project's end (nav::limit, anchor_on_project). The grid shows faintly over clips too
-  (Live, Logic) and the line between tracks is a half-strength device pixel (Leo 2026-12-02).
+  (Live, Logic), bar lines debossed, the line between tracks a half-strength device pixel, the playhead's triangle 7 x 5
+  (T2), a clip's loop mark ∞ or its count ×N (LC6) (Leo 2026-12-02).
 - Main's row (and its automation lanes) stays at the bottom of Arrangement
   View when the tracks don't all fit; with few tracks it sits under the last
   one (Leo 2026-10-28).

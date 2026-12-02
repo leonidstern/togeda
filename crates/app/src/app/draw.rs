@@ -598,9 +598,10 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
         let px_ = on_px(x_of(v.playhead));
         let top = oy + crate::looping::MARKERS_H;
         let mut pb = gpui::PathBuilder::fill();
-        pb.move_to(gpui::point(px(px_ - 4.5), px(top)));
-        pb.line_to(gpui::point(px(px_ + 5.5), px(top)));
-        pb.line_to(gpui::point(px(px_ + 0.5), px(top + 7.0)));
+        // 7 x 5 (Leo 2026-12-02, T2 on the lab's playhead options).
+        pb.move_to(gpui::point(px(px_ - 3.0), px(top)));
+        pb.line_to(gpui::point(px(px_ + 4.0), px(top)));
+        pb.line_to(gpui::point(px(px_ + 0.5), px(top + 5.0)));
         pb.close();
         if let Ok(p) = pb.build() { window.paint_path(p, hex(theme::WHITE)); }
         window.paint_quad(fill(rect(px_, top, 1.0, RULER_H - crate::looping::MARKERS_H), hex(theme::WHITE)));
@@ -1081,7 +1082,11 @@ fn paint_clip(
         // The loop corner (Logic's loop pointer): always drawn, so it can be found without hovering.
         let x1 = x0 + cw;
         if !dim && !midi && c.hash.is_some() && cw >= editor_core::edit::LOOP_MIN && x1 <= ax + aw && !names.is_empty() {
-            paint_loop_corner(window, x1, y0, ink);
+            // LC6 (Leo 2026-12-02 on the lab): ∞ on a clip that can loop, the count (×2) on a looped one, in the name's
+            // ink a little stronger; the corner still drags the loop out.
+            let words = if c.repeats.is_empty() { "∞".to_string() } else { format!("×{}", c.repeats.len() + 1) };
+            let w = text_width(window, &words, T_MICRO);
+            text(window, cx, &words, x1 - w - 4.0, y0 + 2.0, T_MICRO, Hsla { a: 0.6, ..hex(ink) });
         }
         let by = y0 + head;
         let bh = ch - head;
