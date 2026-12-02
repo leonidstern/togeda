@@ -84,8 +84,8 @@ API_BIN=services/target/debug/api DATABASE_URL=... MEDIA_TOKEN_SECRET=dev \
 # version.json turn away; no services needed. Optional screenshot folder.
 cd web && node scripts/update-e2e.mjs http://localhost:4173/
 
-# DAWproject import and export: reader and writer on their own
-cd web && node scripts/dawproject-test.mjs
+# DAWproject import and export: `cargo test -p togeda-editor-core --lib dawproject` (the reader)
+# and `cargo test -p togeda-cli --bin togeda dawproject` (an export read back by the import)
 # AAF import and export: `cargo test -p togeda-editor-core --lib aaf` (fixtures from aaf-fixtures-write.mjs);
 # aaf-dump.mjs prints a real file's objects when one doesn't come in right.
 # BWF time stamps and Tail Until Silent: native-export-test (the bext chunk written, ringOut)

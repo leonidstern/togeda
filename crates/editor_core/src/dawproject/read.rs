@@ -357,7 +357,10 @@ impl<'a> Reader<'a> {
         let mut out = RawAuto { param: param.to_string(), unit: points.a("unit").map(str::to_string), points: vec![] };
         for e in &points.children {
             let Some(time) = e.n("time") else { continue };
-            let Some(value) = e.n("value").or(match e.a("value") { Some("true") => Some(1.0), Some("false") => Some(0.0), _ => None }) else { continue };
+            // "-inf" dB is silence (CD-4): the lane's dB clamp makes it -200.
+            let Some(value) = e.n("value").or(match e.a("value").map(str::trim) {
+                Some("true") => Some(1.0), Some("false") => Some(0.0), Some("inf") => Some(f64::INFINITY), Some("-inf") => Some(f64::NEG_INFINITY), _ => None,
+            }) else { continue };
             out.points.push(((ctx.abs)(time, ctx.unit), value, e.a("interpolation") != Some("linear")));
         }
         out.points.sort_by(|x, y| x.0.total_cmp(&y.0));

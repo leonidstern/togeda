@@ -269,8 +269,6 @@ jobs:
       - name: Every app answer reaches its request
         run: node scripts/bridge-replies-test.mjs
         working-directory: web
-      - run: node scripts/dawproject-test.mjs
-        working-directory: web
       - name: M4A copy (AudioSpecificConfig, priming edit list)
         run: node scripts/m4a-test.mjs
         working-directory: web
