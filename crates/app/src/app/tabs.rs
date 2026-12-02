@@ -274,7 +274,7 @@ impl Tabs {
     }
 
     pub(super) fn new_project(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        match editor_core::projects::create(&crate::panels::state::Library::projects_root(), None) {
+        match editor_core::templates::create_new(&crate::panels::state::Library::projects_root()) {
             Ok(file) => {
                 #[cfg(feature = "native")]
                 { macshell::mac::note_recent(&file); native_menus::refresh(cx); }

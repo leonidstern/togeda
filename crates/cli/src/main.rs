@@ -146,26 +146,13 @@ fn new_project(a: &Args, agent: &str) -> Result<String> {
     let file = dir.join(format!("{}.togeda", basename(&dir)));
     let ed = Editor::new(doc, None, "agent", Env::real());
     let mut o = Open { file, dir: dir.clone(), own: dir, ed, project: uuid(), name: name.clone(), plugins: Default::default(), versions: vec![], read: None, agent: agent.into(), what: String::new(), read_only: false, comments_changed: false, parts_changed: false };
-    // --from <project>: a template: its tracks, returns, groups, faders, pans, routing, Main's level, tempo and
-    // signature; no clips, audio or automation. --sections brings its sections too.
+    // --from <project>: a template (as File › Save as Template… makes): its tracks, groups and returns with their
+    // plug-ins and settings, sends, routing, faders, pans, Main's level and plug-ins, tempo and signature; no clips,
+    // audio or automation past the start. --sections brings its sections too.
     if let Some(from) = a.flags.get("from") {
         let from = from.clone().unwrap_or_else(|| "true".into());
         let src = open(&from)?;
-        let sg = src.ed.song();
-        let busy = |t: &togeda_project::types::Track| !t.fx.is_empty() || !t.racks.is_empty();
-        if sg.returns.iter().any(busy) || sg.main.as_ref().is_some_and(busy) { bail!("new --from: a template with plug-ins isn't ported to the Rust CLI yet"); }
-        o.ed.set_tempo(sg.bpm, 0.0);
-        if (sg.sig.0, sg.sig.1) != (4, 4) { o.ed.set_sig(sg.sig.0 as u32, sg.sig.1 as u32); }
-        if !sg.tracks.is_empty() { let ids: Vec<String> = o.ed.song().tracks.iter().map(|t| t.id.clone()).collect(); for id in ids { o.ed.delete_track(&id); } }
-        for r in &sg.returns {
-            let Some(id) = o.ed.add_return(&r.name) else { continue };
-            o.ed.set_track(&id, togeda_project::edit::TrackFields { volume_db: Some(r.volume_db), pan: Some(r.pan), mute: Some(r.mute), color: Some(r.color), ..Default::default() });
-        }
-        if !sg.tracks.is_empty() { o.ed.copy_template_tracks(&src.ed)?; }
-        let files: Vec<String> = o.ed.song().files.iter().filter(|f| !f.deleted).map(|f| f.hash.clone()).collect();
-        if !files.is_empty() { o.ed.delete_files(&files); }
-        if let Some(m) = &sg.main { o.ed.set_master_volume(m.volume_db); }
-        if a.has("sections") { for k in &sg.markers { o.ed.add_marker(k.tick, &k.name); } }
+        o.ed.make_template_from(&src.ed, false, a.has("sections"));
         o.plugins = src.plugins.clone();
         o.ed.commit();
     }

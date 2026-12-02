@@ -155,6 +155,9 @@ actions!(
         ImportAudio,
         /// File › Save as New Project… (and a track header's menu): the selected tracks as a project of their own.
         SaveAsNewProject,
+        /// File › Save as Template…: the project's tracks, returns, plug-ins and their settings, without clips unless
+        /// asked, in Music › Togeda › Templates (editor_core::templates).
+        SaveAsTemplate,
         /// File › Show in Finder: the project's folder in Music › Togeda.
         ShowInFinder,
         /// File › Reopen with Plug-ins Off: the project plays without its plug-ins for this session (safe mode; nothing
@@ -430,6 +433,7 @@ pub static COMMANDS: &[Command] = &[
     Command { name: "Import Audio…", menu: "File", place: Place::Editor, keys: same(&["cmd-shift-i"]), action: || Box::new(ImportAudio), line: true },
     Command { name: "Import Tracks…", menu: "File", place: Place::Editor, keys: same(&["alt-shift-i"]), action: || Box::new(ImportTracks), line: false },
     Command { name: "Save as New Project…", menu: "File", place: Place::Editor, keys: same(&[]), action: || Box::new(SaveAsNewProject), line: false },
+    Command { name: "Save as Template…", menu: "File", place: Place::Editor, keys: same(&[]), action: || Box::new(SaveAsTemplate), line: false },
     Command { name: "Show in Finder", menu: "File", place: Place::Editor, keys: same(&[]), action: || Box::new(ShowInFinder), line: false },
     Command { name: "Reopen with Plug-ins Off", menu: "File", place: Place::Editor, keys: same(&[]), action: || Box::new(ReopenPluginsOff), line: false },
     Command { name: "Close Tab", menu: "File", place: Place::Editor, keys: same(&["cmd-w"]), action: || Box::new(CloseTab), line: true },

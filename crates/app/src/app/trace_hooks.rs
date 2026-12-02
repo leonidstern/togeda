@@ -295,7 +295,7 @@ macro_rules! every_action {
     AddVideo, NewCut, CompareCuts, SpotVideo, PictureOffset, PictureTimecode, LockPicture, AddPops, CheckPops, CutSections, GuideAudio,
     PlayableCopy, VideoFromLink, SharePicture, StopSharingPicture, DeletePicture, ShowPictureWindow, PictureFullScreen, PictureOverlay, PictureOnTop, PictureQuarter, PictureHalf, PictureActual,
     PictureDouble,
-    ProjectSettings, SaveVersion, ImportTracks, ImportAudio, SaveAsNewProject, ShowInFinder, ReopenPluginsOff, CloseWindow,
+    ProjectSettings, SaveVersion, ImportTracks, ImportAudio, SaveAsNewProject, SaveAsTemplate, ShowInFinder, ReopenPluginsOff, CloseWindow,
     Alternatives, NewAlternative, UseAsMain, BringTracksToMain, LockToThisMac, UnlockFromThisMac,
     CopyLinkForAgent, RenameAlternative, DeleteAlternative, Consolidate, RenderWithPlugin, NewMidiTrack,
     NewReturnTrack, Panic, MonoCheck, BypassAll, MeasureLoudness, AppSettings, ShowAudio, ExpandClipView, SnapToggle,
