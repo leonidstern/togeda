@@ -1,6 +1,7 @@
 togeda new <folder> [--name <name>] [--from <project> [--sections]] [--force]   a new project folder (Audio 1, 120 BPM), or a template's tracks, plug-ins and mix with no audio; refuses a name like an existing project's (a variant is an alternative: togeda alt)
 togeda alt <project> [list | new "<name>" | rename "<name>" "<new name>"]   the project's alternatives: variants inside its folder (Alternatives/<name>/) sharing its audio; --alt "<name>" on any command works in one
 togeda fold <main project> <other project>… [--dry]   copies of a project folded in as its alternatives (sounds moved in once, old folders to the Trash); --dry says what it would do and moves nothing
+togeda find-audio <project> <folder> [--dry]   the project's files missing from Audio Files, found under the folder by their bytes (SHA-256) whatever they're called now, and copied in; --dry lists what is missing and copies nothing
 togeda batch <project> [<file> | - | --lines '<line>\n<line>…']   many commands in one open and save: lines of "<command> <args…>" without the project
 togeda guide [<section> | --sections]   how to work as an agent: notation, commands, checking a bounce (the repo's togeda skill); one section by a word of its heading
 togeda help [<command>]   every command, or one command's usage and what it does

@@ -416,7 +416,11 @@ unit at 48 kHz float (Core Audio converts to the device's rate):
   page: decoded once into `<data>/Native Cache/<sha256>.f32` (interleaved
   float32 at 48 kHz, kept for next time) and paged by a pager thread into a
   96 MB pool (`daw::kPageFrames` pages, `Source::pages`/`pool`), 8 s ahead
-  of the playhead (and the loop's start when it wraps inside that); late
+  of the playhead (and, in a loop, its start and the `kDeclick` frames past its
+  end that fade out under the wrap, whatever the window's length; nothing
+  further past the end; a Play while playing keeps the old place's next
+  pages wanted until 150 ms after the switch, for its fade-out; Mac check
+  2026-12-02, `native-loop-pages-test`); late
   pages fade (`pageFades`). As in the page's streamer, pages are read a page
   at a time across files, heard first first, and with many files the window
   shortens until it asks for at most 60% of the pool (`kWindowPages`: 8 s
@@ -506,6 +510,7 @@ summary); each also runs alone (`build-bridge/<name>`). They live in `native/tes
 |---|---|---|
 | `native-stuck-notes-test [--seed N] [--steps N]` | two MIDI tracks into recording instruments in chains, random note edits, new and deleted clips, loops, jumps, tempo changes, mutes, stop/play and the controllers' track while playing: no pitch stacked, nothing held once every note is deleted, nothing heard after Stop, a live key while stopped sounds alone | 17 s |
 | `native-dropout-test [seconds] [buffer]` | 17 tracks (Test Delay chains, a synth, Main through Test Gain, a file streamed from disk) at 64 frames on the null clock while clips move and come, faders, knobs and the focus change every 20-60 ms: 0 overloads, late returns and disk misses; each cycle's render time | 12 s |
+| `native-loop-pages-test [seconds] [tracks]` | 32 tracks over 8 files played from disk at 64 frames: loops of 0.25-8 s (off page lines, ending where a clip ends) with edits every 250 ms, then loops moved and played from while playing: no page late at a wrap (the fade past the loop's end) or at a Play while playing (the old place's fade-out); each loop sounds | 40 s |
 | `native-rates-test` | at 44.1, 48, 88.2 and 96 kHz: playback equals the export sample for sample, files at other rates resampled to their pitch, a volume step lands on its block, a note's first sample on its frame (playback and print) | 8 s |
 | `native-export-edge-test` | zero-length, past-the-end and one-sample ranges, every Engine Rate into every file rate, Tail Until Silent with an endless and a decaying echo, muted/inactive/soloed tracks, a missing file on a muted track, an empty project, 1000 clips, As Heard stems of groups, a VCA and a return summing to the mix, the same export twice | 2 s |
 | `native-device-test` | the output unplugged, another plugged in (64, then 512 frames) and asleep (`tests/fake-out.h`), while playing, recording and exporting: playhead, song and take kept, every frame heard once as the export has it, the export during sleep the same to the bit | 6 s |

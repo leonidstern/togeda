@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "Host.h"
+#include "KeepAwake.h"
 #include "NativeEngine.h"
 #include "NativeOut.h"
 #include "daw/player.h"
@@ -128,7 +129,9 @@ int main() {
     // Files decode side by side: the missing one can be reported before the other is in.
     for (int i = 0; i < 400 && engine.held() < 1; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(5));
     engine.setLoop(true, 100000, 150000);
+    expect(!KeepAwake::held(), "nothing keeps the Mac awake before Play");
     engine.play(0);
+    expect(KeepAwake::held(), "Play keeps the Mac from idle sleep (deeper recs 13)");
 
     // The reference: the same snapshot, the same samples, straight into daw::Player.
     daw::Snapshot ref;
@@ -214,6 +217,7 @@ int main() {
     expect(st.peaks.size() == 2 && st.peaks[0] > 0 && st.peaks[1] > 0, "track and Main meters move");
 
     engine.stop();
+    expect(!KeepAwake::held(), "and Stop lets it sleep again");
     float l[128], r[128];
     engine.render(l, r, 128);
     engine.render(l, r, 128);
@@ -702,7 +706,7 @@ int main() {
         {  // recs 17: written to disk as it recorded, the same frames
             std::error_code ec;
             const auto size = take.file.empty() ? 0 : fs::file_size(take.file, ec);
-            expect(!take.file.empty() && !take.full && size == 44 + take.pcm.size() * 4,
+            expect(!take.file.empty() && !take.full && size == TakeFile::kHeader + take.pcm.size() * 4,
                    "the take is on disk as it recorded, every frame (" + take.file.filename().string() + ", " + std::to_string(size) + " bytes)");
             fs::remove_all(takes, ec);
         }

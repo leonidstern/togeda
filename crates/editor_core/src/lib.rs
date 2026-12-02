@@ -70,6 +70,7 @@ pub mod shortcuts;
 pub mod header;
 pub mod export;
 pub mod quick;
+pub mod find_audio;
 pub mod fixture;
 pub mod demo;
 pub mod import;
@@ -116,6 +117,7 @@ pub mod warp_view;
 pub mod warp_plan;
 pub mod versions;
 pub mod trackcopy;
+pub mod templates;
 pub mod lanes {
     pub mod geo;
     pub mod plan;

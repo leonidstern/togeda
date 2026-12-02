@@ -406,6 +406,38 @@ try {
     const fromBrowser = await ask(browser, { t: "songParts", project: "p10", plugins: [] });
     ok(fromBrowser.t === "error", "a browser can't write it");
   }
+  // Two copies of one project open in place in two tabs (the native app's songOpen `dir`), the copy in a folder not
+  // named like its file (a Finder copy): each tab's exports and heartbeat land beside its own file, not in the folder
+  // the project's id keeps.
+  {
+    const first = path.join(tmp, "Elsewhere", "Twins"), second = path.join(tmp, "Elsewhere", "Twins copy");
+    for (const d of [first, second]) fs.mkdirSync(d, { recursive: true });
+    fs.writeFileSync(path.join(first, "Twins.togeda"), "first");
+    fs.writeFileSync(path.join(second, "Twins.togeda"), "the copy");
+    // A sound the CLI put in Audio Files before the app ever saw the project.
+    const cliSound = Buffer.concat([Buffer.from("RIFF"), crypto.randomBytes(3000)]);
+    fs.mkdirSync(path.join(first, "Audio Files"));
+    fs.writeFileSync(path.join(first, "Audio Files", "Kick.wav"), cliSound);
+    const tabA = await paired(APP, CODE), tabB = await paired(APP, CODE);
+    const a = await ask(tabA, { t: "songOpen", project: "p-twin", name: "Twins", dir: first });
+    const b = await ask(tabB, { t: "songOpen", project: "p-twin", name: "Twins", dir: second });
+    ok(a.t === "song" && b.t === "song" && b.folder === fs.realpathSync(second), `the copy's tab is told its own folder (${b.folder})`);
+    const found = await ask(tabA, { t: "exportCopy", project: "p-twin", hash: crypto.createHash("sha256").update(cliSound).digest("hex") });
+    ok(found.t === "exportCopied", `a sound the CLI put in Audio Files is known at open (${found.message ?? found.name})`);
+    const save = (tab, name) => ask(tab, { t: "exportSave", project: "p-twin", name, offset: 0, size: 1, data: "AA==" });
+    const sa = await save(tabA, "A.aaf"), sb = await save(tabB, "B.aaf");
+    ok(sa.done && sb.done && fs.existsSync(path.join(first, "Bounced Files", "A.aaf")) && fs.existsSync(path.join(second, "Bounced Files", "B.aaf")) &&
+      !fs.existsSync(path.join(first, "Bounced Files", "B.aaf")), "each copy's export lands in its own Bounced Files");
+    await ask(tabB, { t: "songCheck", project: "p-twin", inbox: true });
+    await ask(tabA, { t: "songCheck", project: "p-twin", inbox: true });
+    await new Promise((r) => setTimeout(r, 1300));
+    ok(fs.existsSync(path.join(first, ".togeda-window")) && fs.existsSync(path.join(second, ".togeda-window")), "…and each has its heartbeat");
+    tabB.close();
+    await new Promise((r) => setTimeout(r, 300));
+    await ask(tabA, { t: "songCheck", project: "p-twin", inbox: true });
+    ok(!fs.existsSync(path.join(second, ".togeda-window")) && fs.existsSync(path.join(first, ".togeda-window")), "the copy's tab closed: only its heartbeat goes");
+    tabA.close();
+  }
   app.close();
   browser.close();
 } catch (e) {

@@ -405,6 +405,13 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
                 window.paint_quad(fill(rect(x, ay, 1.0, (bottom - ay).max(0.0)), Hsla { a: 0.9, ..hex(theme::EDGE) }));
             }
         }
+        // Punch In/Out while on: a red line down the tracks at each end (Pro Tools' red punch markers).
+        if let Some((s0, e0)) = ov.punch {
+            let bottom = (ay + data.rows.total() - v.y_px).min(ay + ah);
+            for x in [x_of(s0).round(), x_of(e0).round() - 1.0] {
+                window.paint_quad(fill(rect(x, ay, 1.0, (bottom - ay).max(0.0)), Hsla { a: 0.7, ..hex(theme::DANGER) }));
+            }
+        }
         // Others' playheads: thin lines in their color.
         for &(beat, rgb) in &ov.people {
             let x = on_px(x_of(beat));
@@ -473,6 +480,11 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
         }
         if ov.looped.has() {
             paint_brace(window, cx, &ov.looped, x_of(ov.looped.s), x_of(ov.looped.e), oy);
+        }
+        // The punch range: a red bar along the ruler's bottom edge.
+        if let Some((s0, e0)) = ov.punch {
+            let (a, b) = (x_of(s0).round(), x_of(e0).round());
+            window.paint_quad(fill(rect(a, oy + RULER_H - 3.0, (b - a).max(1.0), 2.0), hex(theme::DANGER)));
         }
         // Bar numbers as Live draws them (canvas.ts): a numbered place gets a short hooked tick, the other bars a notch
         // at the bottom; beats and sixteenths get numbers only when the zoom has room for them.

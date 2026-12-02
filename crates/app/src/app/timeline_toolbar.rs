@@ -334,8 +334,15 @@ impl Timeline {
             .child(info::tip(
                 gpui::div().id("project-name").flex_shrink(1.).min_w(px(72.)).max_w(px(320.)).font_weight(gpui::FontWeight::MEDIUM).line_height(gpui::relative(1.2)).line_clamp(2).child(name.clone()), // ds-ok: the web name is 72-320 px wide
                 format!("{name}: this project."),
-            ))
-            .child(gpui::div().flex_1());
+            ));
+        // A project whose file can't be written where it is (deeper recs 9): said here, File › Save a Copy… keeps it.
+        if let Some(why) = self.doc.as_ref().and_then(|d| d.read(cx).edit.read_only().map(str::to_string)) {
+            left = left.child(info::tip(
+                gpui::div().id("read-only").flex_none().text_size(px(theme::T_SM)).text_color(theme::c(theme::FG_2)).child("Read-only"),
+                format!("Read-only: {why}. Edits aren't saved; File › Save a Copy… keeps them."),
+            ));
+        }
+        let mut left = left.child(gpui::div().flex_1());
         if has_doc && session { // Session View always offers Launch Quantize (web toolbar)
             if let Some(doc) = self.doc.clone() {
                 let lq = doc.read(cx).song.session.launch_q.clone();

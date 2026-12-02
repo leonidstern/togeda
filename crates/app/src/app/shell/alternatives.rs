@@ -16,10 +16,15 @@ pub(super) fn open_project(file: &Path, cx: &App) -> bool {
 }
 
 impl Shell {
-    fn alt_file(&self, cx: &App) -> Option<PathBuf> { self.doc.as_ref().map(|d| d.read(cx).edit.path.clone()) }
+    pub(super) fn alt_file(&self, cx: &App) -> Option<PathBuf> { self.doc.as_ref().map(|d| d.read(cx).edit.path.clone()) }
 
     pub(super) fn show_alt(&mut self, shape: Shape, window: &mut Window, cx: &mut Context<Self>, on: impl Fn(&mut Self, Entity<AltSheet>, &AltEvent, &mut Window, &mut Context<Self>) + 'static) {
-        let v = cx.new(|cx| AltSheet::new(shape, cx));
+        self.show_alt_ticks(shape, &[], window, cx, on)
+    }
+
+    /// `show_alt` with tickboxes under a name (`AltSheet::ticked`).
+    pub(super) fn show_alt_ticks(&mut self, shape: Shape, ticks: &[&str], window: &mut Window, cx: &mut Context<Self>, on: impl Fn(&mut Self, Entity<AltSheet>, &AltEvent, &mut Window, &mut Context<Self>) + 'static) {
+        let v = cx.new(|cx| AltSheet::new(shape, cx).with_ticks(ticks));
         cx.subscribe_in(&v, window, move |this, v, ev: &AltEvent, window, cx| match ev {
             AltEvent::Cancel => this.close_sheet(window, cx),
             ev => on(this, v.clone(), ev, window, cx),
