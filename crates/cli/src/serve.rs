@@ -71,20 +71,25 @@ pub fn via_serve(argv: &[String]) -> Option<(i32, String)> {
     let b = bundle();
     let s = live_serve(&b)?;
     if s.env.is_some_and(|e| e != env_key()) { return None; }
+    // Connect first: stdin is read only for a server that is there, so a failed connect leaves it for the run here.
+    let mut sock = TcpStream::connect(("127.0.0.1", s.port)).ok()?;
     let stdin = (wants_stdin(argv) && unsafe { libc::isatty(0) } == 0).then(|| { let mut t = String::new(); let _ = std::io::stdin().read_to_string(&mut t); t });
     let env: Vec<(&str, J)> = HANDED.iter().filter(|k| set_in_env(k)).map(|k| (*k, s_of(std::env::var(k).unwrap_or_default()))).collect();
     let mut body = vec![("args", arr(argv.iter().cloned().map(J::Str).collect())), ("cwd", s_of(std::env::current_dir().unwrap_or_default().to_string_lossy().to_string())), ("env", obj(env))];
     if let Some(t) = stdin { body.push(("stdin", J::Str(t))); }
     let body = obj(body).compact();
-    let mut sock = TcpStream::connect(("127.0.0.1", s.port)).ok()?;
     // write, not shutdown: a half-closed socket can drop a long command's answer
     sock.write_all(format!("POST / HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\nX-Togeda-Key: {}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", s.key, body.len()).as_bytes()).ok()?;
+    // From here the server may have run the command (an edit saved, the answer lost): never run it a second time here.
+    let lost = || Some((1, "togeda: the server's answer was lost; the command may have run: check the project before running it again".to_string()));
     let mut raw = vec![];
-    sock.read_to_end(&mut raw).ok()?;
-    let cut = raw.windows(4).position(|w| w == b"\r\n\r\n")?;
+    if sock.read_to_end(&mut raw).is_err() { return lost(); }
+    let Some(cut) = raw.windows(4).position(|w| w == b"\r\n\r\n") else { return lost() };
     let head = String::from_utf8_lossy(&raw[..cut]).to_string();
-    let status: u32 = head.get(9..12)?.parse().ok()?;
-    let exit = if status == 200 { 0 } else { head.lines().find_map(|l| l.to_lowercase().strip_prefix("x-togeda-exit:").map(|v| v.trim().to_string())).and_then(|v| v.parse().ok()).unwrap_or(1) };
+    let Some(status) = head.get(9..12).and_then(|x| x.parse::<u32>().ok()) else { return lost() };
+    let header = |name: &str| head.lines().find_map(|l| l.to_lowercase().strip_prefix(name).map(|v| v.trim().to_string()));
+    if header("content-length:").and_then(|v| v.parse::<usize>().ok()).is_some_and(|n| raw.len() - cut - 4 < n) { return lost(); }
+    let exit = if status == 200 { 0 } else { header("x-togeda-exit:").and_then(|v| v.parse().ok()).unwrap_or(1) };
     Some((exit, String::from_utf8_lossy(&raw[cut + 4..]).to_string()))
 }
 fn s_of(t: String) -> J { J::Str(t) }
@@ -188,6 +193,7 @@ fn handle(mut s: TcpStream, st: &State) {
     let _admitted = Admitted::new(st);
     if st.stopping.load(Ordering::SeqCst) { return reply(&mut s, "503 Service Unavailable", "", "togeda serve is stopping\n"); }
     let want: usize = headers.iter().find(|(k, _)| k == "content-length").and_then(|(_, v)| v.parse().ok()).unwrap_or(0);
+    if want > 256 << 20 { return reply(&mut s, "413 Payload Too Large", "", "togeda serve: that request is too big\n"); }
     // One that keeps a request open without finishing it is cut off after 10 s, so it can't hold the serve up.
     let mut body: Vec<u8> = buf[cut + 4..].to_vec();
     while body.len() < want {
@@ -201,6 +207,8 @@ fn handle(mut s: TcpStream, st: &State) {
     if st.stopping.load(Ordering::SeqCst) { return reply(&mut s, "503 Service Unavailable", "", "togeda serve is stopping\n"); }
     let (status, text, exit) = {
         let _turn = st.queue.lock().unwrap_or_else(|e| e.into_inner());
+        // (a stop that came while this waited its turn: not started, so the 503 is true)
+        if st.stopping.load(Ordering::SeqCst) { drop(_turn); return reply(&mut s, "503 Service Unavailable", "", "togeda serve is stopping\n"); }
         answer(&String::from_utf8_lossy(&body))
     };
     if status == 200 { reply(&mut s, "200 OK", "", &format!("{text}\n")); } else { reply(&mut s, "400 Bad Request", &format!("x-togeda-exit: {exit}\r\n"), &format!("{text}\n")); }

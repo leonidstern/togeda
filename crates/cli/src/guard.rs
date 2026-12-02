@@ -93,10 +93,13 @@ fn is_link(v: &str) -> bool { let l = v.to_lowercase(); l.starts_with("http://")
 fn norm(u: &str) -> String {
     let t = u.trim_end_matches(['.', ',', ';', ':', '!', '?']);
     let t = t.split('#').next().unwrap_or("");
-    t.strip_suffix('/').unwrap_or(t).to_lowercase()
+    let t = t.strip_suffix('/').unwrap_or(t);
+    // Scheme and host are case-blind; a path and query can be case-sensitive, so they stay as written.
+    let host_end = t.find("://").map_or(0, |i| t[i + 3..].find('/').map_or(t.len(), |j| i + 3 + j));
+    format!("{}{}", t[..host_end].to_lowercase(), &t[host_end..])
 }
 fn ask_links(ask: &str) -> Vec<String> {
-    let low = ask.to_lowercase();
+    let low = ask.to_ascii_lowercase(); // (same byte offsets as `ask`: a letter like İ must not shift them)
     let mut out = vec![];
     let mut at = 0;
     while at < low.len() {
@@ -120,6 +123,15 @@ fn pathish(v: &str) -> bool {
 /// Checks one command line of a guarded run before it runs (links already turned into folders: `linked` maps each
 /// such folder to its project id). Errors with what to do instead.
 pub fn check_run(g: &Guard, argv: &[String], read_roots: &[PathBuf], linked: &[(String, String)]) -> Result<()> {
+    // The command is the first word once `run`'s own options are gone: `togeda --json library forget` is `library forget`.
+    let mut words: Vec<String> = vec![];
+    let mut it = argv.iter();
+    while let Some(w) = it.next() {
+        if w == "--json" || w == "--dry-run" { continue; }
+        if w == "--agent" { it.next(); continue; }
+        words.push(w.clone());
+    }
+    let argv = &words[..];
     let Some(cmd) = argv.first() else { return Ok(()) };
     let rest = &argv[1..];
     if cmd == "serve" || cmd == "tui" || cmd == "new" { bail!("{GUARD_HELP}: `togeda {cmd}` isn't available here."); }
@@ -197,6 +209,8 @@ mod tests {
         assert!(check_run(&guard("do it"), &argv(&["taste", "remove", "x"]), &roots, &[]).is_err());
         assert!(check_run(&guard("Picked B: Yes"), &argv(&["taste", "remove", "x"]), &roots, &[]).is_ok());
         assert!(check_run(&guard("x"), &argv(&["serve"]), &roots, &[]).is_err());
+        assert!(check_run(&guard("do it"), &argv(&["--json", "taste", "remove", "x"]), &roots, &[]).is_err());
+        assert!(check_run(&guard("x"), &argv(&["--agent", "a", "serve"]), &roots, &[]).is_err());
         assert!(check_run(&guard("x"), &argv(&["reply", "/anywhere/else", "text"]), &roots, &[]).is_ok());
         assert!(check_run(&guard("x"), &argv(&["info", "/proj/Song"]), &roots, &[]).is_ok());
         assert!(check_run(&guard("x"), &argv(&["info", "/proj/Other"]), &roots, &[]).is_err());

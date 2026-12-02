@@ -435,7 +435,8 @@ pub fn execute(argv: Vec<String>) -> serve::Done {
             let text = if as_json { obj(vec![("ok", J::Bool(false)), ("command", command.map_or(J::Null, J::Str)), ("error", J::Str(msg)), ("code", J::Str(code.into()))]).compact() } else { msg };
             serve::Done { ok: false, text, exit }
         }
-        Err(_) => serve::Done { ok: false, text: "togeda: internal error".into(), exit: 1 },
+        // (a panic under --json answers in the envelope too, so a caller that parses it can read the failure)
+        Err(_) => serve::Done { ok: false, text: if as_json { obj(vec![("ok", J::Bool(false)), ("command", command.map_or(J::Null, J::Str)), ("error", s("togeda: internal error")), ("code", s("failed"))]).compact() } else { "togeda: internal error".into() }, exit: 1 },
     }
 }
 
@@ -451,7 +452,9 @@ fn main() {
     if let Some(c) = argv.first().filter(|c| ["watch", "serve", "tui"].contains(&c.as_str())) {
         // serve and tui start programs of their own: not from a run asked from a comment (TOGEDA_GUARD).
         let guarded = std::env::var("TOGEDA_GUARD").is_ok_and(|g| !g.is_empty());
-        let r = if guarded && c != "watch" { Err(anyhow::anyhow!("This run was asked from a comment, so it keeps to the asked project: `togeda {c}` isn't available here.")) } else {
+        // (`watch` too keeps to the asked project's places: the same path check as any other command)
+        let watch_ok = if guarded && c == "watch" { guard::guard_of().map_or(Ok(()), |g| guard::check_run(&g, &argv, &guard::read_roots(), &[])) } else { Ok(()) };
+        let r = if let Err(e) = watch_ok { Err(e) } else if guarded && c != "watch" { Err(anyhow::anyhow!("This run was asked from a comment, so it keeps to the asked project: `togeda {c}` isn't available here.")) } else {
             match c.as_str() { "watch" => live::watch_cmd(&argv[1..]), "serve" => serve::serve_cmd(&argv[1..]), _ => tui::tui_cmd(&argv[1..]) }
         };
         match r {
