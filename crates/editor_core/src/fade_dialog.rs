@@ -269,9 +269,9 @@ mod tests {
         s.xf.place = "center".into();
         let (w, said) = apply(&song, &t, &s).unwrap();
         assert!(said.starts_with("Crossfaded ") && said.contains(" edit"), "{said}");
-        let b = w.iter().find(|x| x.2.is_some()).unwrap();
+        let b = w.iter().find(|x| x.2.is_some_and(|v| v > 0.0)).expect("the clip after the edit crossfades before it");
         assert_eq!(b.3, Some(Some("lin".into())));
-        assert!(b.2.unwrap() > 0.0 && b.1[0].as_f64().unwrap() > 0.0, "centered: some before and some after the edit");
+        assert!(b.2.unwrap() > 0.0 && b.1[0].as_f64().unwrap() > 0.0, "centered: some before and some after the edit: {w:?}");
     }
 
     #[test]

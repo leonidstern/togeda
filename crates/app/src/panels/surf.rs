@@ -307,7 +307,7 @@ impl DevicePanel {
         let (this3, t3, k3) = (this.clone(), track.clone(), key.clone());
         let (this4, t4, k4) = (this.clone(), track.clone(), key.clone());
         use crate::kit::glyph::{self, Glyph};
-        use super::devices::{arrow, tiny};
+        use super::devices::{arrow, tiny_said};
         let _ = ready;
         div().flex().flex_col().flex_none().border_b_1().border_color(theme::c(theme::EDGE)).bg(theme::ca(theme::WHITE, 0.04))
             .child(div().flex().flex_wrap().items_center().gap_x(theme::sp(0.5)).pr(theme::sp(0.5)).min_h(theme::sp(5.))
@@ -330,10 +330,9 @@ impl DevicePanel {
                         .child(glyph::icon(Glyph::Chevron, 0.0, theme::c(theme::FG_2))))
                     .child(arrow(format!("surf-next-{key}"), Glyph::Chevron, -90.0, &format!("Next sound for {}", s.name), !ready).when(ready, |d| d.on_click(step(1)))))
                 .when(sf.is_some(), |d| d.child(div().ml_auto().flex().flex_none().min_h(theme::sp(5.)).items_center().gap(theme::sp(0.5))
-                    .child(crate::info::tip(tiny(format!("surf-keep-{key}"), "Keep", false, !keep), "Keep: the sound playing goes into the project, for everyone, as one Undo step")
+                    .child(tiny_said(format!("surf-keep-{key}"), "Keep", false, !keep, "Keep: the sound playing goes into the project, for everyone, as one Undo step")
                         .when(keep, |d| d.on_click(move |_, _, cx| { let (t, k) = (t3.clone(), k3.clone()); let _ = this3.update(cx, |p, cx| p.surf_keep(&t, &k, cx)); })))
-                    .child(crate::info::tip(tiny(format!("surf-back-{key}"), "Back", false, false),
-                        format!("Back: {} plays again; the project didn't change", sf.as_ref().and_then(|f| f.start.name.clone()).unwrap_or_else(|| "the sound from before".into())))
+                    .child(tiny_said(format!("surf-back-{key}"), "Back", false, false, format!("Back: {} plays again; the project didn't change", sf.as_ref().and_then(|f| f.start.name.clone()).unwrap_or_else(|| "the sound from before".into())))
                         .on_click(move |_, _, cx| { let (t, k) = (t4.clone(), k4.clone()); let _ = this4.update(cx, |p, cx| p.surf_back(&t, &k, cx)); })))))
             .children(said.map(|w| div().px(theme::sp(2.)).pb(theme::sp(0.5)).text_size(px(theme::T_XS)).text_color(theme::c(theme::WARNING)).child(w)))
             .into_any_element()

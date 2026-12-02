@@ -39,7 +39,11 @@ pub fn arrow(id: impl Into<SharedString>, g: Glyph, turn: f32, label: &str, disa
 }
 /// The web's `tiny` button: 18 px, words in 11 px, a 1 px corner.
 pub fn tiny(id: impl Into<SharedString>, label: &str, lit: bool, disabled: bool) -> gpui::Stateful<gpui::Div> {
-    crate::info::tip(div().id(gpui::ElementId::Name(id.into())), label).role(gpui::Role::Button).aria_label(SharedString::from(label.to_string()))
+    tiny_said(id, label, lit, disabled, label)
+}
+/// `tiny` with its own words for the info bar.
+pub fn tiny_said(id: impl Into<SharedString>, label: &str, lit: bool, disabled: bool, words: impl Into<String>) -> gpui::Stateful<gpui::Div> {
+    crate::info::tip(div().id(gpui::ElementId::Name(id.into())), words).role(gpui::Role::Button).aria_label(SharedString::from(label.to_string()))
         .flex().flex_none().items_center().h(px(theme::H_CTL_XS)).px(theme::sp(1.5)).rounded(px(theme::R1))
         .text_size(px(theme::T_XS)).line_height(px(theme::T_XS))
         .bg(theme::c(if lit { theme::ACCENT } else { theme::FILL_3 })).text_color(theme::c(if lit { theme::WHITE } else { theme::FG }))

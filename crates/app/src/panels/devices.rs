@@ -28,7 +28,7 @@ mod hw;
 mod look;
 #[path = "devices_card.rs"]
 mod card;
-pub(crate) use card::{arrow, tiny, LEAD_XS, VIEW_W};
+pub(crate) use card::{arrow, tiny, tiny_said, LEAD_XS, VIEW_W};
 
 pub const HEIGHT: f32 = 304.0; // Detail View: a fixed 304 px (Leo 2026-10-28)
 const PICKER_W: f32 = 240.0; // ds-ok: the web's picker card

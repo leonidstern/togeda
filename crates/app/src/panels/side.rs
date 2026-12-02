@@ -540,7 +540,7 @@ impl SidePanel {
     /// The Chat's box at the panel's foot (web ChatBox): the words wrap in a two-line box, a pin button for Pin a
     /// Comment…, then Send and Ask Agent (Answer Claude while the agent's answer is the newest message).
     fn composer(&self, ask_label: Option<String>, review_ask: Option<String>, review_note: Option<SharedString>, window: &mut Window, cx: &mut Context<Self>) -> gpui::AnyElement {
-        use crate::kit::icon::{button, Icon};
+        use crate::kit::icon::{button_said, Icon};
         let empty = self.field.read(cx).text().is_empty();
         let focused = self.field.read(cx).focus_handle_is(window, cx);
         let answer = review_ask.as_ref().or(ask_label.as_ref().filter(|l| l.starts_with("Answer ")));
@@ -560,9 +560,8 @@ impl SidePanel {
                 // The box's words, wrapped, while it is empty (a one-line field would cut them).
                 .when(empty, |d| d.child(div().absolute().top_0().left_0().right_0().px(theme::sp(2.)).py(theme::sp(1.5)).text_size(px(theme::T_BASE)).text_color(theme::c(theme::FG_3)).child(words))))
             .child(div().flex().items_center().gap(theme::sp(1.5))
-                .child(crate::info::tip(button("pin", Icon::Pin, "Pin a Comment…", self.picker, false)
-                    .on_click(cx.listener(|this, _, _, cx| { this.picker = !this.picker; cx.notify(); })),
-                    "Pin a Comment…: on the selection, a clip or the playhead"))
+                .child(button_said("pin", Icon::Pin, "Pin a Comment…", self.picker, false, "Pin a Comment…: on the selection, a clip or the playhead")
+                    .on_click(cx.listener(|this, _, _, cx| { this.picker = !this.picker; cx.notify(); })))
                 .child(div().flex_1())
                 .child(Push::new("send", "Send").small().info("Send: posts it in the Chat for everyone in the project").tone(if ask_label.is_some() || review_ask.is_some() { Tone::Plain } else { Tone::Main }).disabled(empty).on_click(cx.listener(|this, _, _, cx| this.send(false, cx))))
                 .when_some(ask_label, |d, l| d.child(Push::new("ask-agent", l.clone()).small().info(if l.starts_with("Answer") { format!("{l}: sends it to the agent, who goes on where it was") } else { "Ask Agent: sends it and starts Claude Code on this project to answer (its edits come in here, to Revert or Keep)".into() }).tone(if review_ask.is_some() { Tone::Plain } else { Tone::Main }).disabled(empty).on_click(cx.listener(|this, _, _, cx| this.send(true, cx)))))
