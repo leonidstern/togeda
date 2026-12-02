@@ -114,6 +114,8 @@ impl DevicePanel {
                 other => other,
             };
             let Some(seq) = this.update(cx, |p, cx| {
+                // A sound the person picked on the card while the list loaded wins: nothing is played or kept.
+                if p.surf.surfs.get(&track, &key).is_some() { return None; }
                 let (t, s) = p.slot_of(&track, &key, cx)?;
                 p.surf_play(&t, &s, item, cx);
                 p.surf.surfs.get(&track, &key).map(|f| f.seq)
