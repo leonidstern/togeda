@@ -168,7 +168,7 @@ impl Timeline {
                     let tname = on.tracks.iter().find(|t| &t.id == id).map_or("A source".to_string(), |t| t.name.clone());
                     let index = order.iter().position(|t| t == id).ok_or_else(|| format!("{tname} isn't in the project's sound yet. Try again in a moment."))?;
                     let print = super::timeline_render::print_copy(&live, &on, id, cx).await.map_err(|e| format!("{tname}: {e}"))?;
-                    let body = crate::export_job::sound_body(&on, &live.project, &built.bytes, &built.sources, &|x| order.iter().position(|t| t == x),
+                    let body = crate::export_job::sound_body(&on, &live.project, &built.bytes, &built.sources, &editor_core::session::renders_of(&built), &|x| order.iter().position(|t| t == x),
                         &[(id.clone(), format!("{tname} Kit Source.wav"))], plan.s, plan.e, &[(index as i64, print.clone())], plan.tail);
                     let done = match body {
                         Err(e) => Err(e),

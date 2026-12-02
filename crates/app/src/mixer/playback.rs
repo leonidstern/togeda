@@ -39,8 +39,8 @@ pub struct Patch {
 
 impl Patch {
     pub fn of(mix: &mut Mix, song: &Song) -> Patch {
-        let warped: std::collections::HashSet<String> = song.session.clips.iter()
-            .filter(|c| !c.midi && c.warp.as_ref().is_some_and(|w| w.on)).map(|c| c.id.clone()).collect();
+        let warped: HashMap<&str, &project::types::SessionClip> = song.session.clips.iter()
+            .filter(|c| !c.midi && c.warp.as_ref().is_some_and(|w| w.on)).map(|c| (c.id.as_str(), c)).collect();
         let midi: HashMap<&str, &project::types::SessionClip> = song.session.clips.iter().filter(|c| c.midi).map(|c| (c.id.as_str(), c)).collect();
         let rate = if song.rate > 0.0 { song.rate } else { 48000.0 };
         let tick_at = |f: f64| song.tempo.as_ref().map_or(f * song.bpm.max(1.0) * PPQ / (60.0 * rate), |m| m.tick_at(f));
@@ -57,8 +57,11 @@ impl Patch {
                         id: n.id, p: n.p as f64, t: n.t, d: n.d, v: n.v as f64, c: n.c, r: n.r, off: n.off,
                     }).collect()
                 }).unwrap_or_default();
+                let w = warped.get(p.id.as_str());
                 LaunchPiece {
-                    warped: warped.contains(&p.id), midi: mc.is_some(), src_tick, notes, track: p.track, start: p.start, length: p.length,
+                    warped: w.is_some(),
+                    warp: w.and_then(|c| c.warp.as_ref()).map(|w| snapshot::warp::WarpIn { on: w.on, mode: w.mode.clone(), transpose: w.transpose, formants: w.formants }),
+                    wb: w.and_then(|c| c.wb), wm: w.map(|c| c.wm.iter().map(|m| (m.f, m.b)).collect()).unwrap_or_default(), midi: mc.is_some(), src_tick, notes, track: p.track, start: p.start, length: p.length,
                     blob: p.blob, offset: p.offset, ch: p.ch.map(|c| c as i32), gain_db: p.gain_db, order: 0.0,
                 }
             }).collect(),

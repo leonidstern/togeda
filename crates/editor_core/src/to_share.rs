@@ -148,7 +148,7 @@ pub fn video_json(song: &Song, project: &str, pic: &Pic, o: &Opts, f: Frames, to
 /// The whole `exportRun` body: the mix for the picture's stretch (no tail, 48 kHz 32-bit float, the app names the
 /// temporary file) with `video`. `project` is the project's id, `job.project` its name; `snap`, `sources`, `index_of`
 /// as `run_body`; prints in `job`.
-pub fn body(song: &Song, job: &Job, project: &str, snap: &[u8], sources: &[(u32, String)], index_of: &dyn Fn(&str) -> Option<usize>,
+pub fn body(song: &Song, job: &Job, project: &str, snap: &[u8], sources: &[(u32, String)], renders: &[applink::msg::RenderSpec], index_of: &dyn Fn(&str) -> Option<usize>,
     pic: &Pic, o: &Opts, token: &str) -> Result<Value, String> {
     let f = frames(song, pic, o.range).ok_or("The picture isn't inside the range.")?;
     let mut job = job.clone();
@@ -158,7 +158,7 @@ pub fn body(song: &Song, job: &Job, project: &str, snap: &[u8], sources: &[(u32,
     job.until_silent = false;
     // run_body takes the pass and the settings; the picture's stretch replaces its range.
     job.range = Some((0.0, PPQ));
-    let mut b = run_body(song, &job, project, snap, sources, index_of, &[], PPQ)?;
+    let mut b = run_body(song, &job, project, snap, sources, renders, index_of, &[], PPQ)?;
     let (start, end) = span(pic, f);
     b["start"] = start.into();
     b["end"] = end.into();
@@ -286,7 +286,7 @@ mod tests {
         let p = pic();
         let job = Job { stems: true, range: None, heard: false, format: crate::export::Format::Int24, rate: 44100, m4a: true, name: "x".into(), tracks: vec![],
             project: "Ep 3".into(), prints: vec![], tail: 96000.0, until_silent: true, gain_db: vec![] };
-        let b = body(&s, &job, "pid", &[0u8; 4], &[], &|_| None, &p, &Opts::default(), "tok").unwrap();
+        let b = body(&s, &job, "pid", &[0u8; 4], &[], &[], &|_| None, &p, &Opts::default(), "tok").unwrap();
         assert_eq!((b["start"].as_f64(), b["end"].as_f64()), (Some(96000.0), Some(96000.0 + 60.0 * 48000.0)));
         assert_eq!(b["passes"].as_array().unwrap().len(), 1);
         assert_eq!(b["passes"][0]["name"], "mix.wav");
