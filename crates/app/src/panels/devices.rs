@@ -353,6 +353,13 @@ impl DevicePanel {
         self.knob = Some(self.drag_of(track, s, k, y));
         cx.notify();
     }
+    /// A key or VoiceOver's up and down on a focused knob: one step of the value, written like a finished drag (one Undo step).
+    fn knob_key(&mut self, track: &str, s: &FxSlot, k: &KnobView, n: crate::kit::access::Nudge, fine: bool, cx: &mut Context<Self>) {
+        if self.knob.is_some() || crate::midimap_link::on() { return; }
+        self.knob = Some(self.drag_of(track, s, k, 0.0));
+        self.knob_to(knob::key_step(k.v, n, fine, k.steps), cx);
+        self.knob_end(cx);
+    }
     fn drag_of(&self, track: &str, s: &FxSlot, k: &KnobView, y: f32) -> KnobDrag {
         KnobDrag { track: track.into(), key: s.key.clone(), plugin: shown_name(s), name: k.name.clone(), id: k.id.clone(), i: k.i, steps: k.steps, v0: k.v, y0: y, v: k.v, rec: false }
     }
@@ -772,8 +779,16 @@ impl DevicePanel {
             let (tid, slot2, k2) = (t.id.clone(), slot.clone(), k.clone());
             let face = div().id(SharedString::from(format!("fx-knob-{}-{}", key, k.i))).role(gpui::Role::Slider)
                 .aria_label(SharedString::from(format!("{} {}", k.name, k.text)))
+                .aria_value(SharedString::from(k.text.clone())).aria_numeric_value(v as f64).aria_min_numeric_value(0.0).aria_max_numeric_value(1.0)
                 .size(px(KNOB_SIZE)).flex_none()
                 .child(gpui::canvas(|_, _, _| (), move |b, _, window, _| knob::paint(window, b, v, 0.0, !running)).size_full())
+                // The keyboard: arrows step, Shift finer (what the old sliders did); VoiceOver's up and down too.
+                .when(running, |d| d.focusable()
+                    .on_key_down(cx.listener({ let (t, s, k) = (t.id.clone(), slot.clone(), k.clone()); move |p, ev: &gpui::KeyDownEvent, _, cx| {
+                        if let Some((n, fine)) = crate::kit::access::nudge(ev) { cx.stop_propagation(); p.knob_key(&t, &s, &k, n, fine, cx); }
+                    } }))
+                    .on_a11y_action(gpui::AccessibleAction::Increment, { let (me, t, s, k) = (cx.entity().downgrade(), t.id.clone(), slot.clone(), k.clone()); move |_: Option<&gpui::accesskit::ActionData>, _: &mut Window, cx: &mut gpui::App| { me.update(cx, |p, cx| p.knob_key(&t, &s, &k, crate::kit::access::Nudge::Up, false, cx)).ok(); } })
+                    .on_a11y_action(gpui::AccessibleAction::Decrement, { let (me, t, s, k) = (cx.entity().downgrade(), t.id.clone(), slot.clone(), k.clone()); move |_: Option<&gpui::accesskit::ActionData>, _: &mut Window, cx: &mut gpui::App| { me.update(cx, |p, cx| p.knob_key(&t, &s, &k, crate::kit::access::Nudge::Down, false, cx)).ok(); } }))
                 .when(running, |d| d.on_mouse_down(MouseButton::Left, cx.listener(move |p, ev: &MouseDownEvent, _, cx| {
                     cx.stop_propagation();
                     p.knob_down(&tid, &slot2, &k2, f32::from(ev.position.y), ev.modifiers.alt, cx)

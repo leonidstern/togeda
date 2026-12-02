@@ -194,3 +194,64 @@ fn send_for_review_names_the_review_and_asks_for_a_person(cx: &mut TestAppContex
     assert_eq!(view.read_with(cx, |v, _| v.seen()), ("form", Some("Add an email address, or make a link.".into())));
     assert_eq!(view.read_with(cx, |v, cx| v.name_text(cx)), "Night Drive v1");
 }
+
+/// A header's accessible controls (what VoiceOver reads over the painted ones): the name, Mute, Solo and Record
+/// Enable as named switches, the volume and pan as sliders with their words; Main has its volume only; a short
+/// header has no boxes.
+#[test]
+fn a_track_header_offers_named_controls() {
+    use crate::app::timeline::timeline_header::{head_spots, Act};
+    use crate::header::Head;
+    use crate::kit::access::Kind;
+    let head = Head { mute: true, solo: false, armed: true, can_arm: true, ..Head::default() };
+    let spots = head_spots("t1", "Bass", &head, -6.0, -0.5, 100.0, 60.0);
+    let find = |id: &str| spots.iter().find(|(s, _)| s.id == id).unwrap_or_else(|| panic!("no {id}"));
+    assert_eq!(find("header-name-t1").0.label, "Bass");
+    let (mute, act) = find("header-mute-t1");
+    assert_eq!((mute.label.as_str(), &mute.kind, act), ("Mute Bass", &Kind::Toggle(true), &Act::Mute("t1".into())));
+    assert_eq!(find("header-solo-t1").0.kind, Kind::Toggle(false));
+    assert_eq!(find("header-arm-t1").0.label, "Record Enable Bass");
+    let Kind::Slider { text, now, .. } = &find("header-volume-t1").0.kind else { panic!("volume is a slider") };
+    assert_eq!((text.as_str(), *now), ("−6.0 dB", -6.0));
+    let Kind::Slider { text, .. } = &find("header-pan-t1").0.kind else { panic!("pan is a slider") };
+    assert_eq!(text, "Left 25");
+    assert_eq!(find("header-mute-t1").0.r.1, 104.0, "over the painted box: the header's top plus the box's offset");
+    // A track that can't arm has no Record Enable; a short header no volume or pan; Main only a volume.
+    let plain = head_spots("t2", "Keys", &Head::default(), 0.0, 0.0, 0.0, 30.0);
+    assert!(plain.iter().all(|(s, _)| !s.id.contains("arm") && !s.id.contains("volume") && !s.id.contains("pan")));
+    let main = head_spots(crate::mixer::MAIN_ID, "Main", &Head::default(), 0.0, 0.0, 0.0, 60.0);
+    assert_eq!(main.iter().map(|(s, _)| s.label.as_str()).collect::<Vec<_>>(), ["Main", "Main volume"]);
+}
+
+/// Session View's controls for VoiceOver, from a real project: slots and strips are named, and a focused volume
+/// slider takes the arrow keys (Shift finer) as one Undo step each.
+#[gpui::test]
+fn session_view_controls_are_named_and_a_slider_takes_arrow_keys(cx: &mut TestAppContext) {
+    use crate::kit::access::Kind;
+    use crate::session_view::SessionView;
+    cx.update(|cx| { crate::kit::init(cx); crate::commands::init(cx); });
+    let dir = tempfile::tempdir().unwrap();
+    let file = crate::fixture::make_project(dir.path(), "Night Drive").unwrap().togeda;
+    let doc = cx.new(|_| crate::panels::Doc::open(&file, "anna").unwrap());
+    doc.update(cx, |d, cx| { d.write("Add Scene", cx, |e| { e.add_scene("", None, true); }); });
+    let mix = cx.new(|_| crate::mixer::Mix::new());
+    let (d2, m2) = (doc.clone(), mix.clone());
+    let (view, cx) = cx.add_window_view(move |_, cx| SessionView::new(d2, m2, cx));
+    cx.run_until_parked();
+    view.update(cx, |_, cx| cx.notify()); // the second frame lays the elements over the first's layout
+    cx.run_until_parked();
+    let spots = view.read_with(cx, |v, cx| v.a11y_spots(cx));
+    assert!(spots.iter().any(|(s, _)| s.id.starts_with("session-head-")), "column heads are named");
+    assert!(spots.iter().any(|(s, _)| s.label.starts_with("Empty slot on ") || s.label.contains(" on ")), "slots say their track and scene");
+    assert!(spots.iter().any(|(s, _)| matches!(s.kind, Kind::Toggle(_)) && s.label.starts_with("Mute ")), "Mute is a switch");
+    let (vol, _) = spots.iter().find(|(s, _)| s.id.starts_with("session-volume-") && s.label.ends_with(" volume") && !s.id.ends_with("main")).expect("a track's volume slider").clone();
+    let v0 = doc.read_with(cx, |d, _| d.song.tracks[0].volume_db);
+    // The keys step the slider whether it has the keyboard or VoiceOver asks (Increment).
+    let first = doc.read_with(cx, |d, _| d.song.tracks[0].id.clone());
+    assert!(vol.id.ends_with(&first), "the first track's strip comes first");
+    // What the arrow keys and VoiceOver's Increment and Decrement run: a dB up, a tenth down with Shift.
+    use crate::kit::access::Nudge;
+    view.update(cx, |v, cx| { v.step(Some(0), &crate::session_view::layout::Part::Volume, Nudge::Up, false, cx); v.step(Some(0), &crate::session_view::layout::Part::Volume, Nudge::Down, true, cx); });
+    let v1 = doc.read_with(cx, |d, _| d.song.tracks[0].volume_db);
+    assert!((v1 - (v0 + 1.0 - 0.1)).abs() < 1e-6, "a step is a dB, a fine step a tenth: {v0} -> {v1}");
+}

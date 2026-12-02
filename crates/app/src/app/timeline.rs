@@ -89,7 +89,7 @@ mod timeline_import;
 mod timeline_warp;
 // Track actions on the headers: rename, protect, inactive, timebase, Record Enable.
 #[path = "timeline_header.rs"]
-mod timeline_header;
+pub(crate) mod timeline_header;
 // The corner's "+ Audio" / "+ MIDI" buttons and the inserts in the track headers.
 #[path = "timeline_inserts.rs"]
 pub(super) mod timeline_inserts;
@@ -1420,6 +1420,7 @@ impl Render for Timeline {
         let (deep_live, me) = (live.clone(), cx.entity().downgrade());
         let lane_menu = self.doc.as_ref().and_then(|doc| { let song = doc.read(cx).song.clone(); let mode = self.lanes.read(cx).menu_track().map_or_else(Default::default, |t| self.mix.read(cx).auto_mode(t)); { let fx = self.lanes.read(cx).menu_track().map(|t| self.fx_lanes(&song, t)).unwrap_or_default(); self.lanes.read(cx).menu_element(&self.lanes, doc, &self.mix, mode, &song, &fx) } });
         let ctx_menu = self.context_menu(cx);
+        let head_a11y = self.head_a11y_elements(cx);
 
         div()
             .size_full()
@@ -1701,6 +1702,7 @@ impl Render for Timeline {
                 div()
                     .id("timeline-area")
                     .flex_1()
+                    .relative()
                     .on_hover(cx.listener(|this, over: &bool, _, cx| if !*over { this.pointer = None; crate::info::canvas(cx, ""); crate::info::pointer(cx, ""); }))
                     // Audio files from the Finder: onto the track under the drop, or new tracks (timeline_import.rs).
                     // A card from the device chain or a plug-in from the browser onto a track header (timeline_inserts.rs).
@@ -2006,7 +2008,9 @@ impl Render for Timeline {
                             },
                         )
                         .size_full(),
-                    ),
+                    )
+                    // VoiceOver's view of the painted headers: names, Mute, Solo, Record Enable, volume and pan.
+                    .children(head_a11y),
             )
             .children(strip_panel)
             .children(pin_card)

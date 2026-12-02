@@ -1,6 +1,7 @@
 //! Togeda's own controls for the GPUI editor (web/src/ui/kit.tsx in GPUI). Square and compact like Live: 2 px corners
 //! on controls, 1 px on small parts, Regular and Medium only, full-text labels (nothing depends on hover), no native
 //! controls. Owners: this kit (panels thread); knob.rs, meter.rs and toggle.rs (M/S boxes) belong to the mixer thread.
+pub mod access;
 pub mod button;
 pub mod check;
 pub mod field;
