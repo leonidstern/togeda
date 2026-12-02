@@ -498,6 +498,35 @@ unit at 48 kHz float (Core Audio converts to the device's rate):
   included.
   `NATIVE_OUT_DEVICE=1 native-engine-test` also opens the Mac's output.
 
+### Local engine tests (not in CI)
+
+`web/scripts/local-tests.sh` builds these in `build-bridge/` and runs them (step "Native engine", a line each in the
+summary); each also runs alone (`build-bridge/<name>`). They live in `native/tests/` and share `native-test-util.h`
+(expect, a recording instrument, a WAV reader) and `esn1.h` (an ESN1 writer).
+
+| Test | What it checks | Time |
+|---|---|---|
+| `native-stuck-notes-test [--seed N] [--steps N]` | two MIDI tracks into recording instruments in chains, random note edits, new and deleted clips, loops, jumps, tempo changes, mutes, stop/play and the controllers' track while playing: no pitch stacked, nothing held once every note is deleted, nothing heard after Stop, a live key while stopped sounds alone | 17 s |
+| `native-dropout-test [seconds] [buffer]` | 17 tracks (Test Delay chains, a synth, Main through Test Gain, a file streamed from disk) at 64 frames on the null clock while clips move and come, faders, knobs and the focus change every 20-60 ms: 0 overloads, late returns and disk misses; each cycle's render time | 12 s |
+| `native-rates-test` | at 44.1, 48, 88.2 and 96 kHz: playback equals the export sample for sample, files at other rates resampled to their pitch, a volume step lands on its block, a note's first sample on its frame (playback and print) | 8 s |
+| `native-export-edge-test` | zero-length, past-the-end and one-sample ranges, every Engine Rate into every file rate, Tail Until Silent with an endless and a decaying echo, muted/inactive/soloed tracks, a missing file on a muted track, an empty project, 1000 clips, As Heard stems of groups, a VCA and a return summing to the mix, the same export twice | 2 s |
+| `native-device-test` | the output unplugged, another plugged in (64, then 512 frames) and asleep (`tests/fake-out.h`), while playing, recording and exporting: playhead, song and take kept, every frame heard once as the export has it, the export during sleep the same to the bit | 6 s |
+| `media-corpus-test [--keep]` | 246 made-up audio files (8 to 64-bit, float, 1 to 6 channels, 8 to 192 kHz, extensible, odd chunk orders, BWF, RF64, AIFF/AIFC, FLAC, cut and flipped copies, MP3 and M4A junk) through MediaStore's import, a process each: good ones import right, the rest import or fail with words, no crash or hang, all in a row still take every good one | 8 s |
+| `plugin-reopen-test [--all] [--only text]` | every plug-in the host finds: parameters moved, 2 s played, saved, made again in a new process from its settings (and as the app does, settings then values) and compared: parameters within 1e-4, sound to the bit or within its own run-to-run difference. Linux: the test plug-ins and CLAP/VST3 from `DAW_BRIDGE_CLAP_PATH`/`DAW_BRIDGE_VST3_PATH`; Mac: Apple's AUs, `--all` every scanned AU, VST3 and CLAP (licence windows can show) | 1 s a plug-in |
+
+The dropout test's number that counts is on the Mac Studio (a shared Linux container's scheduler makes a 1.33 ms
+cycle late by itself; the test says so and fails only when the render's own CPU time is over): log in as yourself
+(not `togeda-ci`), quit the Togeda app, `cmake -S native -B build-bridge -G Ninja -DCMAKE_BUILD_TYPE=Release &&
+cmake --build build-bridge --target native-dropout-test`, then `build-bridge/native-dropout-test 60` (a minute of
+edits) and `NATIVE_OUT_DEVICE=1 build-bridge/native-dropout-test 60` (through the real output: its overloads are
+Core Audio's).
+
+The device test drives `NativeOut::setEvents` (Lost, Back, Sleep, Wake): a real output reports through it (Core
+Audio's device-alive and current-device listeners, the Mac's sleep and wake notices), and the engine's own
+handling hooks in where the test's handler says so. Until then the engine just waits for the output, which keeps
+the playhead, the song and the take. The editor's readers have a corpus of their own in
+`crates/editor_core/tests/corpus.rs` (MIDI fuzz, damaged .dawproject, .aaf, .togeda and WAV headers; `cargo test`).
+
 ### Mac app basics and reliability (Leo 2026-11-08, best practices)
 
 Now in `crates/macshell` (Quit question, recent projects, hang watchdog) and the editor:

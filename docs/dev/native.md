@@ -440,6 +440,11 @@ cargo build --release -p gpui-timeline --features native   # the app with the en
 crates/app/macos/bundle.sh                          # Togeda.app, with helpers and Sparkle
 ```
 
+`crates/editor_core/tests/corpus.rs` (3 s, in `cargo test`) fuzzes the editor's readers: random and damaged .mid
+files, cut and flipped .dawproject, .aaf, .togeda and WAV headers, each read within a time limit and without a panic
+(`TOGEDA_CORPUS_ROUNDS`, `TOGEDA_CORPUS_SEED` for longer runs). The engine's local tests are in
+[bridge.md](bridge.md) "Local engine tests".
+
 `cargo test` needs no Node: the TypeScript model's answers are checked in under `crates/fixtures/` (parity
 projects, golden dumps, edit, merge and undo results; [crates/fixtures/README.md](../../crates/fixtures/README.md)).
 CI runs the `editor` job when `crates/**`, `tooling/**`, `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml` or

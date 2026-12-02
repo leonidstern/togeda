@@ -1,6 +1,7 @@
 // Decoders for ENG-54's R1 list: WAV (incl. RF64, extensible, float), AIFF
 // and AIFC (uncompressed), FLAC, MP3. dr_libs does the format work; this file
 // sniffs the format, applies the ENG-57 limits and reads BWF time (ENG-55).
+#include <cmath>
 #include <algorithm>
 #include <cstring>
 #include <vector>
@@ -81,7 +82,13 @@ public:
         return true;
     }
     size_t read(float* out, size_t frames) override {
-        return size_t(drwav_read_pcm_frames_f32(&wav_, frames, out));
+        const size_t n = size_t(drwav_read_pcm_frames_f32(&wav_, frames, out));
+        // A damaged float file can hold NaN or infinity, which would silence or blow up everything mixed with it
+        // (media-corpus-test): those samples play as silence. Finite values stay exactly as they are.
+        if (info_.floatSamples)
+            for (size_t i = 0, k = n * info_.channels; i < k; ++i)
+                if (!std::isfinite(out[i])) out[i] = 0.0f;
+        return n;
     }
     bool seekFrame(uint64_t frame) override { return drwav_seek_to_pcm_frame(&wav_, frame) == DRWAV_TRUE; }
 
