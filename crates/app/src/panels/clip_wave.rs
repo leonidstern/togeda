@@ -590,11 +590,14 @@ fn paint(f: &Frame, b: Bounds<Pixels>, window: &mut Window, cx: &mut gpui::App) 
             let k = pk.rate as f64 / f.rate;
             // Columns tied to the clip's start (samples::Grid), so a scroll or a zoom around the pointer doesn't cut
             // the audio somewhere new each frame (the shimmer).
-            let cg = editor_core::samples::Grid::new(g.x_of_beat(whole.b0) as f64, 0.0, w as f64, COL_STEP as f64, window.scale_factor() as f64);
+            let anchor = g.x_of_beat(whole.b0) as f64;
+            let cg = editor_core::samples::Grid::new(anchor, 0.0, w as f64, COL_STEP as f64, window.scale_factor() as f64);
             for i in 0..cg.n {
                 let x = cg.x(i) as f32;
                 if x >= w { break; }
-                let (a, z) = (g.frame_at(&map, x), g.frame_at(&map, x + COL_STEP));
+                // The audio from the unsnapped anchor (the same frames whatever the scroll); the snap only places it.
+                let xs = (anchor + (cg.first + i as i64) as f64 * COL_STEP as f64) as f32;
+                let (a, z) = (g.frame_at(&map, xs), g.frame_at(&map, xs + COL_STEP));
                 let gain = 10f64.powf(ge::line_db(f.gain_db, &f.gp, (a + z) * 0.5) / 20.0) as f32;
                 let (lo, hi) = (a.min(z).max(0.0), a.max(z).max(0.0));
                 let (mn, mx) = pk.columns_at(lo * k, ((hi - lo) * k).max(1.0), 1)[0];
