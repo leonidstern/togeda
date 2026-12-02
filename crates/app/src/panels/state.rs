@@ -42,9 +42,10 @@ pub enum DocEvent {
     Version { clip: String, k: usize, edit: bool },
     /// Update Kit on a kit card: the timeline prints the kit's source tracks again through the app.
     UpdateKit(String),
-    /// A header's "+" under its inserts (or Swap… in an insert's menu): the device chain opens its plug-in picker on
-    /// the selected track, to add at the end or to swap that slot (`Some(key)`); the detail view shows Track View.
-    PickPlugin(Option<String>),
+    /// A header's "+" under its inserts (or Swap… in an insert's menu): the device chain's plug-in picker opens on the
+    /// selected track, to add at the end or to swap that slot (`swap`), as a pop-up under that line (`at`, in the
+    /// window, as Inserts.tsx's Popover), or in Track View when there is no line to open it at.
+    PickPlugin { swap: Option<String>, at: Option<(f32, f32)> },
     /// A plug-in from the browser dropped on a track header: the selected track gets it at `index` of its chain.
     AddPlugin { id: String, index: usize },
     /// Show in Track View (an insert's menu): the detail view shows the selected track's devices.
