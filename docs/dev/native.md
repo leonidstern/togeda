@@ -166,8 +166,12 @@ Formants (Complex) and the markers with Remove All while warped; the render job 
 engine (`snapshot::warp`). The waveform zooms (Cmd or Option+scroll, a drag on the bar numbers, double-click for the
 whole clip), scrolls, and a drag across it selects time on the clip (`warp_view::View`, `zoom_at`, `ruler_drag`).
 A Project Audio file drags from the browser onto a track at the drop's grid line (`browser::FileDrag`,
-`Timeline::drop_project_file`, a 1 px accent drop mark). Not here: My Library and a Place's files (the browser doesn't
-list them yet).
+`Timeline::drop_project_file`, a 1 px accent drop mark). A Place's file (listed folder by folder through the engine's
+`list` and read with `read`) and a My Library file (`GET /v1/library`, downloaded from the project it came in and checked
+by its SHA-256) drag and add the same way once fetched (`Timeline::fetch_then_import`). A click on a file of Project
+Audio, a Place or My Library previews it to this person only: `nativePreview` decodes it in the engine, which adds it
+after Main at about -3 dB on the next beat while playing (`NativeEngine::preview`); the panel's foot is the preview bar
+with Preview on Click (`editor_core::browse`).
 
 ## Loop Playback
 

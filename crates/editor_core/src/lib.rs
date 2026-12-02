@@ -6,6 +6,7 @@
 pub mod alternatives;
 pub mod autosave;
 pub mod bringin;
+pub mod browse;
 pub mod aaf;
 pub mod dawproject;
 pub mod audio;

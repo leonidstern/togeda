@@ -79,9 +79,9 @@ impl Shell {
     pub(super) fn new(timeline: Entity<Timeline>, doc: Option<Entity<Doc>>, side: Option<Entity<SidePanel>>, mix: Entity<Mix>, cx: &mut Context<Self>) -> Self {
         let panels = doc.clone().zip(side).map(|(doc, side)| {
             let lib = cx.new(|_| Library::with_projects());
-            let browser = cx.new(|cx| BrowserPanel::new(doc.clone(), lib.clone(), cx));
             let tl = timeline.clone();
             let live: crate::panels::audio::LiveOf = Rc::new(move |cx: &App| tl.read(cx).live());
+            let browser = cx.new(|cx| BrowserPanel::new(doc.clone(), lib.clone(), cx).with_live(live.clone()));
             let devices = cx.new(|cx| DevicePanel::new(doc, cx).with_mix(mix.clone()).with_library(lib.clone(), cx).with_live(live, cx));
             // Plug-ins in the browser: a double-click puts one on the selected track, as Add Plug-in does.
             let dv = devices.clone();
@@ -100,7 +100,9 @@ impl Shell {
                     B::AddFile(hash) => tl2.update(cx, |t, cx| t.add_project_file(hash, cx)),
                     // A section dragged in the Sections list: its time moves (or is copied) there.
                     B::MoveSection { key, onto, after, copy } => tl2.update(cx, |t, cx| t.drop_section(key, onto, *after, *copy, cx)),
-                    B::OpenPlace(_) => tl2.update(cx, |t, _| t.status("Browsing a Place's files isn't built yet: drag audio from the Finder onto a track.")),
+                    // A Place's or My Library's file: fetched, then as a Project Audio file is added.
+                    B::AddFetched { name, from } => tl2.update(cx, |t, cx| t.add_fetched_file(name, from, cx)),
+                    B::Say(line) => tl2.update(cx, |t, cx| { t.status(line.clone()); cx.notify() }),
                     // Projects: the sheets and the window need `window`, which the active window has.
                     B::OpenProject(_) | B::NewProject | B::RenameProject(_) | B::RevealProject(_) | B::TrashProjects(_) | B::DeleteProjects(_)
                     | B::CopyAgentLink(_) | B::LockProject(..) | B::ImportTracksFrom(_) | B::Combine(_) => {
@@ -586,6 +588,12 @@ impl Shell {
             loop {
                 cx.background_executor().timer(Duration::from_millis(500)).await;
                 let Ok(list) = timeline.read_with(cx, |t, _| t.live().map(|l| l.plugins.lock().unwrap().clone())) else { return };
+                // The app's Places (Settings › Places, the browser's Add Folder…), as they change.
+                let places = timeline.read_with(cx, |t, _| t.live().map(|l| l.audio.lock().unwrap().places.clone())).ok().flatten();
+                if let Some(places) = places {
+                    let changed = lib.read_with(cx, |l, _| l.places != places).unwrap_or(false);
+                    if changed && lib.update(cx, |l, cx| { l.places = places; cx.notify() }).is_err() { return; }
+                }
                 let Some(list) = list.filter(|l| l.count != seen) else { continue };
                 seen = list.count;
                 if lib.update(cx, |l, cx| { l.plugins = list.list; l.scanning = list.scanning; l.app = true; cx.notify() }).is_err() { return; }

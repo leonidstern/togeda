@@ -8,6 +8,7 @@ use crate::import as imp;
 use editor_core::project_import as pi;
 use project::PPQ;
 use std::path::PathBuf;
+use crate::panels::browser::FileFrom;
 
 /// Where audio goes: the track it was put on (None: new tracks after `after`, else at the end) and the time.
 #[derive(Clone, Debug, Default)]
@@ -173,6 +174,44 @@ impl Timeline {
         self.place_sounds(items, vec![tick; 1], w, HashMap::new(), vec![], cx);
     }
 
+    /// A Place's or My Library's file put on the selected audio track at the playhead, else on a new track
+    /// (double-click), as a Project Audio file is.
+    pub(in crate::app) fn add_fetched_file(&mut self, name: &str, from: &FileFrom, cx: &mut Context<Self>) {
+        let Some(doc) = self.doc.clone() else { return };
+        let sel = doc.read(cx).selected_track.clone().filter(|t| self.rows().contains(t));
+        let tick = edit::snap(self.position(), self.grid_step()) * PPQ;
+        let w = Where { onto: sel.clone(), after: sel.or_else(|| self.rows().last().cloned()), tick, paste: false };
+        self.fetch_then_import(name.to_string(), from.clone(), w, cx);
+    }
+    /// Reads a Place's file through the app, or downloads a My Library file from the project it came in (checked by
+    /// its SHA-256), into a scratch folder; then it goes in as a dropped file does (kept in Audio Files, one Undo step).
+    fn fetch_then_import(&mut self, name: String, from: FileFrom, w: Where, cx: &mut Context<Self>) {
+        let Some(live) = self.live() else { return self.status("Adding files from Places and My Library needs the Togeda app, which isn't connected.") };
+        self.status(format!("Getting {name}…"));
+        let dir = crate::panels::browser::scratch_dir();
+        cx.spawn(async move |this, cx| {
+            let got: anyhow::Result<PathBuf> = match from {
+                FileFrom::Place { place, path } => match live.clone().read_place(place, path).await {
+                    Ok(bytes) => (|| { std::fs::create_dir_all(&dir)?; let p = dir.join(&name); std::fs::write(&p, bytes)?; anyhow::Ok(p) })(),
+                    Err(e) => Err(e),
+                },
+                FileFrom::Library(f) => {
+                    let site = editor_core::share::Site::from_env();
+                    let l = live.clone();
+                    live.handle.spawn(async move {
+                        let api = sync::Api::new(site.api.clone(), editor_core::share::credentials(&l.client, &site));
+                        editor_core::browse::fetch_library_file(&api, &sync::Edge::new(site.media.clone()), &f, &dir).await
+                    }).await.unwrap_or_else(|e| Err(anyhow::anyhow!("{e}")))
+                }
+                FileFrom::Project => return,
+            };
+            let _ = this.update(cx, |this, cx| match got {
+                Ok(p) => this.import_audio(vec![p], w, cx),
+                Err(e) => { this.status(format!("Couldn't add {name}: {e}")); cx.notify(); }
+            });
+        }).detach();
+    }
+
     /// Where a file dragged from Project Audio would land: the track row under the pointer and the grid line, drawn
     /// as a drop mark 1 px of the accent wide (cleared off the tracks).
     pub(in crate::app) fn file_over(&mut self, ev: &gpui::DragMoveEvent<crate::panels::browser::FileDrag>, cx: &mut Context<Self>) {
@@ -192,6 +231,15 @@ impl Timeline {
     pub(in crate::app) fn drop_project_file(&mut self, d: &crate::panels::browser::FileDrag, at: gpui::Point<gpui::Pixels>, cx: &mut Context<Self>) {
         self.file_drop = None;
         let Some(doc) = self.doc.clone() else { return };
+        if d.from != FileFrom::Project {
+            // A Place's or My Library's file: fetched, then in as a file from the Finder goes in at the drop.
+            let (ox, oy, _, _) = self.area.get();
+            let (x, y) = (f32::from(at.x) - ox, f32::from(at.y) - oy);
+            let onto = self.track_at_xy(x, y);
+            let after = if onto.is_none() { self.rows().last().cloned() } else { None };
+            let w = Where { onto, after, tick: self.drop_tick(x, cx), paste: false };
+            return self.fetch_then_import(d.name.clone(), d.from.clone(), w, cx);
+        }
         let Some(f) = doc.read(cx).song.files.iter().find(|f| f.hash == d.hash && !f.deleted).cloned() else { return self.status("That file is gone from the project.") };
         let (ox, oy, _, _) = self.area.get();
         let (x, y) = (f32::from(at.x) - ox, f32::from(at.y) - oy);

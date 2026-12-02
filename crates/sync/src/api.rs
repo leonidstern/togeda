@@ -245,6 +245,24 @@ pub struct BlobStatus {
     pub size: Option<i64>,
 }
 
+/// One file of the caller's library (`GET /v1/library`): audio they brought into any of their projects, and the
+/// project it first came in (while they can still open it).
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct LibraryFile {
+    pub hash: String,
+    pub name: String,
+    pub size: i64,
+    #[serde(default)]
+    pub seconds: Option<f64>,
+    #[serde(default)]
+    pub project: Option<String>,
+    #[serde(default)]
+    pub project_name: Option<String>,
+    /// When it came in (ms since 1970).
+    pub added: f64,
+}
+
 #[derive(Debug, Clone, Deserialize, PartialEq)]
 pub struct DownloadTokens {
     pub expires: u64,
@@ -384,6 +402,16 @@ impl Api {
 
     pub async fn me(&self) -> Result<Me> {
         self.json(Method::GET, "/v1/me", None, None).await
+    }
+
+    /// The caller's library, newest first (My Library in the browser).
+    pub async fn library(&self) -> Result<Vec<LibraryFile>> {
+        #[derive(Deserialize)]
+        struct R {
+            files: Vec<LibraryFile>,
+        }
+        let r: R = self.json(Method::GET, "/v1/library", None, None).await?;
+        Ok(r.files)
     }
 
     // ----- projects -----
