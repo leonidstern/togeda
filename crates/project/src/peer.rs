@@ -120,7 +120,7 @@ fn build() -> Peer {
         auto_wr: S::Tuple(vec![str_(), finite(), finite(), arr(str_(), usize::MAX)]),
         auto_meta: S::Obj(vec![("read", opt(S::Bool))]),
         protection: S::Obj(vec![("by", str_()), ("name", str_()), ("at", finite())]),
-        marker: S::Obj(vec![("tick", finite()), ("name", str_()), ("lock", opt(S::Bool)), ("color", opt(num()))]),
+        marker: S::Obj(vec![("tick", finite()), ("name", str_()), ("lock", opt(S::Bool)), ("color", opt(num())), ("about", opt(str_())), ("noAgent", opt(S::Bool))]),
         file: S::Obj(vec![
             ("name", str_()), ("frames", ge0()), ("folder", nullable(str_())), ("by", str_()), ("at", num()),
             ("deleted", opt(S::Bool)), ("stamp", opt(num_r(Some(0.0), Some(86400.0 * 2.0)))),

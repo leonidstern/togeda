@@ -20,8 +20,8 @@ pub fn hex(h: impl theme::Tok) -> Hsla {
     theme::c(h)
 }
 
-#[path = "draw_plan.rs"]
-mod draw_plan;
+#[path = "draw_notes.rs"]
+mod draw_notes;
 #[path = "draw_picture.rs"]
 mod draw_picture;
 #[path = "draw_header.rs"]
@@ -622,11 +622,11 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
         }
         paint_launcher(l, tracks, rows, v, ox, oy, ah_tr, first, last, window, cx);
     }
-    if let Some(p) = &ov.plan { draw_plan::paint_plan_locks(window, p, v, ox, oy, oy + v.top(), w, h); }
+    if let Some(p) = &ov.notes { draw_notes::paint_note_locks(window, p, v, ox, oy, oy + v.top(), w, h); }
     let pic_h = ov.picture.as_ref().map_or(0.0, |p| p.h);
     if let Some(p) = &ov.picture { draw_picture::paint_picture(window, cx, p, v, ox, oy + RULER_H, w); }
     if let Some(t) = &ov.tempo { paint_tempo(window, cx, t, v, ox, oy + RULER_H + pic_h, w); }
-    if let Some(p) = &ov.plan { draw_plan::paint_plan(window, cx, p, v, ox, oy + RULER_H + p.y, w); }
+    if let Some(p) = &ov.notes { draw_notes::paint_notes(window, cx, p, v, ox, oy + RULER_H + p.y, w); }
 
     // Comment pins: the author's dot at its start on its track, or on the ruler.
     let mask = rect(ax, oy, aw, h);
@@ -892,7 +892,7 @@ fn tri(window: &mut Window, x: f32, y: f32, s: f32, color: Hsla) {
 }
 /// `s` in lines of at most `w` px, broken between words, at most `most` lines (the last takes the rest; a single word
 /// wider than `w` stays whole and the clip's edge cuts it).
-fn wrap_lines(window: &mut Window, s: &str, size: f32, w: f32, most: usize) -> Vec<String> {
+pub(super) fn wrap_lines(window: &mut Window, s: &str, size: f32, w: f32, most: usize) -> Vec<String> {
     let mut out: Vec<String> = vec![];
     let mut cur = String::new();
     for word in s.split(' ') {

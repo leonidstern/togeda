@@ -1,7 +1,7 @@
 //! The Detail View's bar (web ui/Bottom.tsx): Clip | Track, the open clip's color square, editable name and
-//! "on <track>" (Track View: the track's name and plug-in count), and on the right Mute, Reverse, Zoom to Clip, Expand and
-//! Hide with their keys. The bar owns the person's Clip/Track switch and whether the Detail View is hidden (both
-//! kept per person); the shell mounts what it chooses under it. Reverse is for audio clips (greyed on a MIDI clip).
+//! "on <track>" (Track View: the track's name and plug-in count), and on the right Mute, Reverse, Zoom to Clip and Hide
+//! with their keys. The bar owns the person's Clip/Track switch, whether the Detail View is hidden (both kept per
+//! person) and how tall it is (this person's, per project: its top edge drags); the shell mounts what it chooses under it. Reverse is for audio clips (greyed on a MIDI clip).
 use super::state::Doc;
 use crate::commands::key_label;
 use crate::kit::{theme, FieldEvent, Push, Seg, TextField, Tone};
@@ -11,7 +11,7 @@ use project::edit::ClipFields;
 
 /// What the bar asks of the shell.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub enum BarEvent { Expand, Zoom, Hide, Reverse }
+pub enum BarEvent { Zoom, Hide, Reverse }
 
 pub struct DetailBar {
     doc: Entity<Doc>,
@@ -19,7 +19,9 @@ pub struct DetailBar {
     view: View,
     hidden: bool,
     picks: Picks,
-    expanded: bool,
+    /// The height for the project open now (prefs key `detailH:<project>`, read once per project), else the last one
+    /// set in any project, else 304.
+    height: editor_core::detail::HeightCache,
     /// What the name field last showed (clip id, name), so a rename elsewhere refreshes it.
     shown: Option<(String, String)>,
     _subs: Vec<Subscription>,
@@ -39,7 +41,7 @@ impl DetailBar {
         ];
         let view = crate::prefs::get("detail").and_then(|v| v.as_str().map(View::from_code)).unwrap_or(View::Track);
         let hidden = crate::prefs::get_bool("detailHidden") == Some(true);
-        DetailBar { doc, name, view, hidden, picks: Picks::default(), expanded: false, shown: None, _subs: subs }
+        DetailBar { doc, name, view, hidden, picks: Picks::default(), height: Default::default(), shown: None, _subs: subs }
     }
     pub fn view(&self) -> View { self.view }
     pub fn hidden(&self) -> bool { self.hidden }
@@ -64,8 +66,38 @@ impl DetailBar {
         crate::prefs::set("detail", v.code().into());
         cx.notify();
     }
-    /// The shell's picks: the open clip and Expand's state. A new pick shows its side.
-    pub fn set_context(&mut self, clip: Option<String>, expanded: bool, cx: &mut Context<Self>) {
+    fn height_key(&self, cx: &gpui::App) -> String {
+        let e = &self.doc.read(cx).edit;
+        crate::prefs::project_key("detailH", e.project_id(), &e.path)
+    }
+    /// How tall this person wants the Detail View in this project (the shell fits it to the window).
+    pub fn height(&mut self, cx: &gpui::App) -> f32 {
+        let key = self.height_key(cx);
+        if let Some(h) = self.height.get(&key) { return h; }
+        let h = crate::prefs::get_f64(&key).or_else(|| crate::prefs::get_f64("detailH")).map_or(editor_core::detail::HEIGHT, |v| v as f32);
+        self.height.fill(&key, h);
+        h
+    }
+    /// A drag on the top edge; `keep` (on letting go) saves it for this project and as the next new project's.
+    pub fn set_height(&mut self, h: f32, keep: bool, cx: &mut Context<Self>) {
+        let key = self.height_key(cx);
+        if keep {
+            crate::prefs::set(&key, h.into());
+            crate::prefs::set("detailH", h.into());
+            self.height.keep(&key, h);
+        } else {
+            self.height.show(&key, h);
+        }
+        cx.notify();
+    }
+    /// Drops a height shown but not kept: back to the one from before the drag (another project's kept height since
+    /// then doesn't change this one).
+    pub fn forget_height(&mut self, cx: &mut Context<Self>) {
+        self.height.forget();
+        cx.notify();
+    }
+    /// The shell's pick: the open clip. A new pick shows its side.
+    pub fn set_context(&mut self, clip: Option<String>, cx: &mut Context<Self>) {
         let track = self.doc.read(cx).selected_track.clone();
         let now = Picks { clip, track };
         if now != self.picks {
@@ -73,7 +105,6 @@ impl DetailBar {
             self.picks = now;
             self.set_view(v, cx);
         }
-        if self.expanded != expanded { self.expanded = expanded; cx.notify(); }
     }
     fn clip(&self, cx: &gpui::App) -> Option<std::sync::Arc<project::types::Clip>> {
         let id = self.picks.clip.as_ref()?;
@@ -145,18 +176,14 @@ impl Render for DetailBar {
         }
         bar = bar.child(div().flex_1());
         let ev = |e: BarEvent| { let me = me.clone(); move |_: &gpui::ClickEvent, _: &mut Window, cx: &mut gpui::App| { let _ = me.update(cx, |_, cx| cx.emit(e)); } };
-        if self.view == View::Clip {
-            if let Some(c) = &clip {
-                let m = me.clone();
-                bar = bar
-                    .child(Push::new("detail-mute", if c.mute { "Muted" } else { "Mute" }).small().tone(if c.mute { Tone::Lit } else { Tone::Plain })
-                        .on_click(move |_, _, cx| { let _ = m.update(cx, |b, cx| b.mute(cx)); }))
-                    // As the web's bar: Mute and Reverse boxed, Zoom to Clip a plain word (their keys are in the menus).
-                    .child(Push::new("detail-reverse", "Reverse").small().disabled(c.notes.is_some()).on_click(ev(BarEvent::Reverse)))
-                    .child(Push::new("detail-zoom", "Zoom to Clip").quiet().on_click(ev(BarEvent::Zoom)));
-            }
-            bar = bar.child(Push::new("detail-expand", format!("{}{}", if self.expanded { "Collapse" } else { "Expand" }, key("Expand Clip View")))
-                .small().tone(if self.expanded { Tone::Main } else { Tone::Plain }).on_click(ev(BarEvent::Expand)));
+        if let (View::Clip, Some(c)) = (self.view, &clip) {
+            let m = me.clone();
+            bar = bar
+                .child(Push::new("detail-mute", if c.mute { "Muted" } else { "Mute" }).small().tone(if c.mute { Tone::Lit } else { Tone::Plain })
+                    .on_click(move |_, _, cx| { let _ = m.update(cx, |b, cx| b.mute(cx)); }))
+                // As the web's bar: Mute and Reverse boxed, Zoom to Clip a plain word (their keys are in the menus).
+                .child(Push::new("detail-reverse", "Reverse").small().disabled(c.notes.is_some()).on_click(ev(BarEvent::Reverse)))
+                .child(Push::new("detail-zoom", "Zoom to Clip").quiet().on_click(ev(BarEvent::Zoom)));
         }
         bar.child(Push::new("detail-hide", format!("Hide{}", key("Show or Hide Detail View"))).quiet().on_click(ev(BarEvent::Hide)))
     }

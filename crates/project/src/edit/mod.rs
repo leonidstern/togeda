@@ -18,7 +18,7 @@ pub mod notes;
 pub mod roll;
 pub mod auto;
 mod time;
-pub use time::map_hash;
+pub use time::{map_hash, split_note, NOTE_MAX};
 pub mod script;
 mod tracks;
 mod session;

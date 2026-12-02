@@ -89,7 +89,6 @@ actions!(
         /// Cmd+Option+O: the overview above the ruler on or off (per person).
         ShowOverview,
         ShowTempoTrack,
-        ShowPlanRow,
         /// Shift+Option+↑: the selection on a take lane plays on its track (Pro Tools' Copy Selection to Target Playlist).
         CopyToMain,
         /// L (Cmd+Shift+L): the selected time becomes the loop, else the loop goes on or off (timeline_loop.rs).
@@ -227,8 +226,6 @@ actions!(
         ShowAudio,
         /// The info bar's MIDI: the MIDI menu (Controllers, Map), or closes it.
         ShowMidi,
-        /// Option+Shift+E: the Clip View takes the tracks' room, and back (Bitwig's Edit view, pick 72).
-        ExpandClipView,
         /// Option+4: Snap on and off. Option+1 and 2: a narrower or wider grid. Option+3: triplets on and off.
         SnapToggle,
         NarrowGrid,
@@ -583,7 +580,6 @@ pub static COMMANDS: &[Command] = &[
     Command { name: "Session View", menu: "View", place: Place::Editor, keys: [&["tab", "cmd-="], &["tab"], &["alt-v", "x", "tab"]], action: || Box::new(ToggleSessionView), line: false },
     Command { name: "Show or Hide Overview", menu: "View", place: Place::Timeline, keys: same(&["cmd-alt-o"]), action: || Box::new(ShowOverview), line: false },
     Command { name: "Show or Hide Tempo Track", menu: "View", place: Place::Timeline, keys: same(&[]), action: || Box::new(ShowTempoTrack), line: false },
-    Command { name: "Show or Hide Plan", menu: "View", place: Place::Timeline, keys: same(&[]), action: || Box::new(ShowPlanRow), line: false },
     Command { name: "Show or Hide Takes", menu: "Track", place: Place::Timeline, keys: [&["u"], &["u"], &["alt-f"]], action: || Box::new(ShowTakes), line: false },
     // Snap and grid (docs/guide/11-shortcuts.md "Narrow Grid / Widen Grid", "Triplet Grid", "Snap On or Off"): Option+1 to 4 in every set.
     Command { name: "Snap On or Off", menu: "View", place: Place::Timeline, keys: same(&["alt-4"]), action: || Box::new(SnapToggle), line: true },
@@ -613,7 +609,6 @@ pub static COMMANDS: &[Command] = &[
     Command { name: "Show Notes", menu: "View", place: Place::Editor, keys: same(&[]), action: || Box::new(ShowNotes), line: false },
     Command { name: "Show Version History", menu: "View", place: Place::Editor, keys: same(&[]), action: || Box::new(ShowVersionHistory), line: false },
     Command { name: "Show Undo History", menu: "View", place: Place::Editor, keys: same(&["alt-h"]), action: || Box::new(ShowUndoHistory), line: false },
-    Command { name: "Expand Clip View", menu: "View", place: Place::Editor, keys: same(&["alt-shift-e"]), action: || Box::new(ExpandClipView), line: false },
     // The info bar's Audio and MIDI buttons as menu items.
     Command { name: "Audio Settings", menu: "Audio", place: Place::Editor, keys: same(&[]), action: || Box::new(ShowAudio), line: false },
     Command { name: "MIDI Settings", menu: "Audio", place: Place::Editor, keys: same(&[]), action: || Box::new(ShowMidi), line: false },

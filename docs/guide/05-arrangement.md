@@ -28,7 +28,9 @@ tracks share a line, so every track still shows.
 **Find your way around.** The ruler has three rows:
 
 - **Sections** (top): named parts of the project such as Intro or Chorus.
-  Double-click the strip to add or rename one. Right-click a section to play
+  Double-click the strip to add or rename one. Type **@** after the name for
+  a note to Claude, such as "Verse @dark, sparse" ([Togeda
+  Notes](02-working-together.md#togeda-notes)). Right-click a section to play
   or loop from it. The first nine are numbered: press **1** to **9** to jump
   to one. **Keypad Enter** adds one at the playhead and opens its name. While
   the project plays, it adds one without the name, so you can keep marking.
@@ -857,11 +859,14 @@ In the piano roll:
 
 **Room for every note.** Make the rows taller or shorter: drag **sideways on
 the keys**, or **Option+scroll** over the roll. Rows go from 6 to 24 pixels,
-and from 14 pixels up every white key shows its name. Click **Expand** in
-the Clip View's title bar (**Option+Shift+E**, or **View › Expand Clip
-View**) and the Clip View takes the tracks' room, leaving a strip of them on
-top; the piano roll then shows three times the rows. Click **Collapse** to
-go back. The row height and Expand stay as you left them, for you only.
+and from 14 pixels up every white key shows its name. For more of the roll,
+**drag the Detail View's top edge** (the line above its Clip | Track bar) up,
+as in Live; drag it down for more tracks. Double-click the edge and the
+Detail View takes all the room there is, leaving the ruler and a track above
+it; double-click again for its starting height. Its height stays as you left it in each
+project, and the row height everywhere, for you only.
+
+![The piano roll made taller by dragging the Detail View's top edge up](images/piano-roll-tall.png)
 
 **Type exact values.** Select notes and the **Notes** tab shows their
 **Pitch**, **Start**, **Length**, **Velocity** and **Chance**, as Bitwig's

@@ -101,7 +101,12 @@ pub struct AutoLane {
 
 #[derive(Debug, Clone, Serialize)]
 pub struct Marker {
-    pub id: String, pub tick: f64, pub name: String, pub time: bool, pub color: Option<f64>, pub extra: Extra,
+    pub id: String, pub tick: f64, pub name: String, pub time: bool, pub color: Option<f64>,
+    /// The section's note for agents (marker key `about`): written after "@" in its name ("Verse @dark, sparse").
+    #[serde(skip_serializing_if = "Option::is_none")] pub about: Option<String>,
+    /// Locked from Claude (marker key `noAgent`): `togeda` refuses an agent's run that changes this section's bars.
+    #[serde(skip_serializing_if = "std::ops::Not::not", rename = "noAgent")] pub no_agent: bool,
+    pub extra: Extra,
 }
 #[derive(Debug, Clone, Serialize)]
 pub struct Section { pub key: String, pub start: f64, pub end: Option<f64>, pub name: String }

@@ -19,7 +19,7 @@
 //! of them (`=` equal, `~` contains, `<` and `>` numbers; `expect:selected_clips=2`, `expect:info~Split`,
 //! `expect:frame.quads<4000`). A failed expect stops the run with its step and what the window showed.
 //! `shots --test a.test [b.test …]` runs saved scripts: one step a line, `#` comments, `open: <project>` and
-//! `size: WxH` lines first; every script opens its own window, the run fails (exit 1) when any expect fails.
+//! `size: WxH` lines first (`resize:WxH` changes it mid-script); every script opens its own window, the run fails (exit 1) when any expect fails.
 use super::*;
 use gpui::{AnyWindowHandle, HeadlessAppContext, Keystroke, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PlatformInput, ScrollDelta, ScrollEvent, ScrollSource, TouchPhase};
 use image::RgbaImage;
@@ -324,6 +324,13 @@ impl Shooter {
                 self.scroll(n[0], n[1], n[2], n[3])?
             }
             "type" => self.type_text(v)?,
+            // `resize:WxH`: the window's new size in points, as a person dragging its corner.
+            "resize" => {
+                let (w, h) = v.split_once('x').ok_or_else(|| anyhow::anyhow!("step {step}: write WxH"))?;
+                let to = size(px(w.trim().parse()?), px(h.trim().parse()?));
+                self.cx.update_window(self.win, |_, window, cx| { window.resize(to); window.bounds_changed(cx); })?;
+                self.cx.run_until_parked();
+            }
             "settle" => self.settle(v.parse()?),
             // `reopen:project`, the project as the next launch opens it: the view kept now, the timeline's own marks gone, the kept view read.
             "reopen" => self.with_timeline(|t, cx| {
