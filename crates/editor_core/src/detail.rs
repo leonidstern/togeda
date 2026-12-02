@@ -47,9 +47,45 @@ pub fn zoom_range(start: f64, end: f64) -> (f64, f64) {
     ((start - pad).max(0.0), end.max(start + 1.0) + pad)
 }
 
+/// The Detail View's height as this window holds it, per project key: what was read or kept, and while a drag shows a
+/// height not kept yet, the one from before it, so letting go without keeping goes back to exactly that (never a
+/// shared fallback another project changed meanwhile).
+#[derive(Clone, Debug, Default)]
+pub struct HeightCache { now: Option<(String, f32)>, before: Option<Option<(String, f32)>> }
+
+impl HeightCache {
+    /// The height held for `key`, if any (else the caller reads the saved one and `fill`s it).
+    pub fn get(&self, key: &str) -> Option<f32> { self.now.as_ref().filter(|(k, _)| k == key).map(|(_, h)| *h) }
+    /// A height read from the saved settings.
+    pub fn fill(&mut self, key: &str, h: f32) { self.now = Some((key.to_string(), h)); }
+    /// A drag shows `h`; the first one remembers what was there.
+    pub fn show(&mut self, key: &str, h: f32) {
+        if self.before.is_none() { self.before = Some(self.now.clone()); }
+        self.now = Some((key.to_string(), h));
+    }
+    /// A drag let go and kept.
+    pub fn keep(&mut self, key: &str, h: f32) { self.before = None; self.now = Some((key.to_string(), h)); }
+    /// A drag let go without keeping: back to the height from before it.
+    pub fn forget(&mut self) { if let Some(was) = self.before.take() { self.now = was; } }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_drag_not_kept_goes_back_to_the_height_from_before_it() {
+        let mut c = HeightCache::default();
+        c.fill("p", 304.0); // read from the shared fallback, which another project may change later
+        c.show("p", 380.0);
+        c.show("p", 420.0);
+        assert_eq!(c.get("p"), Some(420.0));
+        c.forget();
+        assert_eq!(c.get("p"), Some(304.0), "held, not read again from a fallback that moved");
+        c.show("p", 500.0);
+        c.keep("p", 500.0);
+        c.forget();
+        assert_eq!(c.get("p"), Some(500.0), "a kept drag stays");
+    }
     fn p(c: Option<&str>, t: Option<&str>) -> Picks { Picks { clip: c.map(Into::into), track: t.map(Into::into) } }
     #[test]
     fn a_drag_keeps_the_detail_view_between_its_least_and_the_timelines_room() {
