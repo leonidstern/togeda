@@ -19,6 +19,40 @@ pub fn save_buffer(frames: u32) {
     crate::prefs::set("buffer", frames.into());
 }
 
+/// The Output Device this Mac keeps (prefs "outputDevice", a Core Audio UID); None follows System Settings.
+pub fn saved_device() -> Option<String> {
+    crate::prefs::get_str("outputDevice").filter(|u| !u.is_empty())
+}
+/// The kept Output Device's name, for when it isn't connected.
+pub fn saved_device_name() -> String {
+    crate::prefs::get_str("outputDeviceName").unwrap_or_default()
+}
+pub fn save_device(uid: &str, name: &str) {
+    crate::prefs::set("outputDevice", uid.into());
+    crate::prefs::set("outputDeviceName", name.into());
+}
+
+/// The Output Device menu's choices: "" (System Output, naming what it plays now) first, then every output; a kept
+/// device that isn't connected stays listed so the pick still reads.
+pub fn device_options(out: &NativeOutInfo) -> Vec<(String, String)> {
+    let system = if out.picked.is_empty() && !out.device.is_empty() { format!("System Output ({})", out.device) } else { "System Output".to_string() };
+    let mut v = vec![(String::new(), system)];
+    v.extend(out.devices.iter().map(|d| (d.uid.clone(), d.name.clone())));
+    if !out.picked.is_empty() && !out.devices.iter().any(|d| d.uid == out.picked) {
+        let name = saved_device_name();
+        v.push((out.picked.clone(), if name.is_empty() { "Picked output".into() } else { name }));
+    }
+    v
+}
+
+/// Said under the Output Device menu when the picked one isn't the one playing (unplugged).
+pub fn device_line(out: &NativeOutInfo) -> Option<String> {
+    if out.picked.is_empty() || out.uid == out.picked || out.devices.is_empty() { return None; }
+    let name = out.devices.iter().find(|d| d.uid == out.picked).map(|d| d.name.clone()).unwrap_or_else(saved_device_name);
+    let name = if name.is_empty() { "The picked output".to_string() } else { name };
+    Some(format!("{name} isn't connected: playing {}.", if out.device.is_empty() { "the system's output" } else { &out.device }))
+}
+
 /// The Engine Rate choices (Leo 2026-12-02, Ableton's way: a setting of this Mac, not of the project). The engine,
 /// plug-ins and interface run at it; files and the project's own frames are converted to it.
 pub const ENGINE_RATES: [u32; 4] = [44100, 48000, 88200, 96000];
@@ -421,7 +455,7 @@ mod tests {
     }
 
     fn out(buffer: i64) -> NativeOutInfo {
-        NativeOutInfo { buffer, min: 64, max: 2048, rate: 48000.0, device_ms: 4.5, device: "MacBook Pro Speakers".into(), can_exclusive: None, exclusive: None, note: None }
+        NativeOutInfo { buffer, min: 64, max: 2048, rate: 48000.0, device_ms: 4.5, device: "MacBook Pro Speakers".into(), can_exclusive: None, exclusive: None, note: None, devices: vec![], uid: String::new(), picked: String::new() }
     }
 
     #[test]

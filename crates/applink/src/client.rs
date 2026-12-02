@@ -409,8 +409,13 @@ impl Client {
     }
     /// `native_on` with the engine at `rate` (the answer's rate is the one it runs at).
     pub async fn native_on_at(&self, project: &str, buffer: Option<u32>, exclusive: bool, rate: Option<u32>) -> Result<(i64, Option<NativeOutInfo>)> {
+        self.native_on_with(project, buffer, exclusive, rate, None).await
+    }
+
+    /// `native_on_at` on the output with this Core Audio UID (Output Device); the system's output when `None`.
+    pub async fn native_on_with(&self, project: &str, buffer: Option<u32>, exclusive: bool, rate: Option<u32>, device: Option<String>) -> Result<(i64, Option<NativeOutInfo>)> {
         let mut rx = self.events();
-        self.send(&ClientMsg::NativeOn { project: project.into(), buffer, exclusive, rate })?;
+        self.send(&ClientMsg::NativeOn { project: project.into(), buffer, exclusive, rate, device })?;
         Client::wait_for(&mut rx, "nativeOn", Duration::from_secs(15), |m| match m {
             ServerMsg::Native { on: true, rate, out } => Some((*rate, out.clone())),
             _ => None,
@@ -427,6 +432,17 @@ impl Client {
         let mut rx = self.events();
         self.send(&ClientMsg::NativeBuffer { frames })?;
         Client::wait_for(&mut rx, "nativeBuffer", REQUEST_TIMEOUT, |m| match m {
+            ServerMsg::NativeOut { out } => Some(out.clone()),
+            _ => None,
+        })
+        .await
+    }
+
+    /// Output Device: an output's UID, "" to follow System Settings; the app answers `nativeOut`.
+    pub async fn native_device(&self, uid: &str) -> Result<NativeOutInfo> {
+        let mut rx = self.events();
+        self.send(&ClientMsg::NativeDevice { uid: uid.into() })?;
+        Client::wait_for(&mut rx, "nativeDevice", REQUEST_TIMEOUT, |m| match m {
             ServerMsg::NativeOut { out } => Some(out.clone()),
             _ => None,
         })

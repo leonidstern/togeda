@@ -829,7 +829,7 @@ follow, add one line here in the same PR.
   recs 1-6 and 8): Togeda is a normal
   Mac app (Dock icon always, closing the window keeps it running, Window ›
   Togeda Cmd+0); no Bridge menu; the menu bar icon only when Settings ›
-  General asks; one Togeda Settings window (General, Plug-ins, MIDI, Places);
+  General asks; one Togeda Settings window (General, Plug-ins, Places; MIDI controllers are the MIDI menu's since 2026-12-02);
   no pairing in the app's UI since B3 (no Browsers tab or notice; its panel
   says "Plug-ins ready" and shows a code only while a dev user's page waits);
   inside the window the page says "Plug-ins" (info bar "Plug-ins ·
@@ -1342,6 +1342,12 @@ follow, add one line here in the same PR.
   (window buttons inside it). Plug-in windows float above the editor, hide behind other apps and hand Togeda's keys
   back (app/native.rs PLUGIN_KEYS). GPUI needs gpui_platform's `font-kit` feature on a Mac, else no text draws. A Mac
   output with inputs (an interface) makes macOS ask for the microphone once: expected.
+- Audio and MIDI menus (Leo 2026-12-02, "midi and audio menu do same style"): the info bar's Audio and MIDI icons open
+  menus in one frame at the same spot (panels/audio.rs `pop`, `tab_row`): Audio has Output, Input and Plug-ins tabs (the
+  last one comes back), MIDI has Controllers and Map; Map mode is on exactly while the Map tab shows (Option+M opens it),
+  no floating MIDI Map panel. Recs 1-3 ("recs"): Output Device picked in Togeda (System Output follows System Settings;
+  a Core Audio UID kept per Mac, prefs `outputDevice`, NativeOut::setDevice on the HAL unit, the system's output while
+  it's gone), an activity dot per controller, no MIDI tab in Settings.
 - Right-click menus in the native Mac app are the Mac's own NSMenus (Leo 2026-12-01, "yes"): items built as
   `kit::menu::MenuItem`, shown by `kit::menu::pop` through the Swift shell; Linux and tests draw the kit's Menu.
   Colors in those menus (Leo 2026-12-01, "put track colors compact inside first menu just colors no names"): Clip,
