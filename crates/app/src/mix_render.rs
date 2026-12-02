@@ -7,8 +7,28 @@ use std::time::Duration;
 /// The app renders `job` of `song` into the project's Bounced Files (or only measures it): with plug-ins printed,
 /// each chain's print copy loads first, one after another, and unloads at the end. `progress` hears 0..1.
 /// `Err` is the sentence, or "cancel…" after a Cancel (nativeExport.ts renderInApp).
-pub async fn render_in_app(live: Arc<Live>, song: Rc<project::Song>, mut job: crate::export_job::Job, printed: bool, measure: bool,
+pub async fn render_in_app(live: Arc<Live>, song: Rc<project::Song>, job: crate::export_job::Job, printed: bool, measure: bool,
     cancel: Arc<std::sync::atomic::AtomicBool>, progress: Rc<dyn Fn(f64)>, cx: &mut gpui::AsyncApp) -> Result<crate::export_job::Done, String> {
+    render_with(live, song, job, printed, measure, None, cancel, progress, cx).await
+}
+
+/// Export Video › To Share: the same render, then the app writes the picture with the mix as its sound into one .mp4
+/// (editor_core to_share). The picture is the file in the project folder's Picture; the app offers it as a token first.
+pub async fn render_share_in_app(live: Arc<Live>, song: Rc<project::Song>, job: crate::export_job::Job, printed: bool,
+    video: (editor_core::to_share::Pic, editor_core::to_share::Opts), cancel: Arc<std::sync::atomic::AtomicBool>, progress: Rc<dyn Fn(f64)>,
+    cx: &mut gpui::AsyncApp) -> Result<crate::export_job::Done, String> {
+    render_with(live, song, job, printed, false, Some(video), cancel, progress, cx).await
+}
+
+async fn render_with(live: Arc<Live>, song: Rc<project::Song>, mut job: crate::export_job::Job, printed: bool, measure: bool,
+    video: Option<(editor_core::to_share::Pic, editor_core::to_share::Opts)>,
+    cancel: Arc<std::sync::atomic::AtomicBool>, progress: Rc<dyn Fn(f64)>, cx: &mut gpui::AsyncApp) -> Result<crate::export_job::Done, String> {
+    // The picture's token first: without the file in Picture there is nothing to make.
+    let token = match &video {
+        Some((pic, _)) => Some(live.clone().song_picture(&pic.name).await?
+            .ok_or_else(|| format!("{} isn't in the project's Picture folder.", pic.name))?),
+        None => None,
+    };
     let tl = song.timeline();
     let built = crate::session::build_snapshot(&song, &tl, live.rate, &live.frames.lock().unwrap());
     let ids = crate::session::snapshot_track_ids(&song, &tl);
@@ -42,8 +62,12 @@ pub async fn render_in_app(live: Arc<Live>, song: Rc<project::Song>, mut job: cr
     }
     let body = match failed {
         Some(e) => Err(e),
-        None => crate::export_job::run_body(&song, &job, &live.project, &built.bytes, &built.sources,
-            &|id| ids.iter().position(|t| t == id), &stems, end),
+        None => match (&video, &token) {
+            (Some((pic, o)), Some(token)) => editor_core::to_share::body(&song, &job, &live.project, &built.bytes, &built.sources,
+                &|id| ids.iter().position(|t| t == id), pic, o, token),
+            _ => crate::export_job::run_body(&song, &job, &live.project, &built.bytes, &built.sources,
+                &|id| ids.iter().position(|t| t == id), &stems, end),
+        },
     };
     let done = match body {
         Err(e) => Err(e),

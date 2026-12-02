@@ -75,6 +75,7 @@ pub mod samples;
 pub mod session;
 pub mod review;
 pub mod share;
+pub mod to_share;
 pub mod share_copy;
 pub mod stop_sharing;
 pub mod timefmt;

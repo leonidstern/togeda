@@ -420,7 +420,9 @@ impl Shell {
         let Some(doc) = self.doc.clone() else { return };
         if self.export_cancel.is_some() { return; } // one at a time; its status shows
         let has_sel = doc.read(cx).range.is_some();
-        let v = cx.new(|cx| crate::panels::export::ExportSheet::new(doc, false, has_sel, cx));
+        // To Share needs the app to have an encoder for it (the Mac's AVFoundation).
+        let can_video = self.timeline.read(cx).live().is_some_and(|l| l.can_share_video());
+        let v = cx.new(|cx| crate::panels::export::ExportSheet::new(doc, false, has_sel, can_video, cx));
         cx.subscribe_in(&v, window, |this, _, ev: &crate::panels::export::ExportEvent, window, cx| match ev {
             crate::panels::export::ExportEvent::Cancel => this.close_sheet(window, cx),
             crate::panels::export::ExportEvent::Run(o) => this.export_originals(o.clone(), window, cx),
@@ -470,6 +472,13 @@ impl Shell {
         let song = d.song.clone();
         let range = match o.range { Range::Selection => d.range.as_ref().map(|r| (r.s, r.e)), _ => None };
         let job = o.job(d.name(), range);
+        // Export Video › To Share: the picture and options (the frames follow the same range).
+        let share = if o.kind == crate::panels::export::Kind::Video {
+            match editor_core::to_share::picture_of(&song) {
+                Ok(p) => Some((p, o.share(range))),
+                Err(e) => return status.update(cx, |s, cx| s.set(Status::Failed(e), cx)),
+            }
+        } else { None };
         let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
         self.export_cancel = Some(cancel.clone());
         let (stems_kind, print) = (job.stems, o.printed);
@@ -480,7 +489,11 @@ impl Shell {
         cx.spawn(async move |this, cx| {
             let tell = RefCell::new(cx.clone());
             let st = status.clone();
-            let done = crate::mix_render::render_in_app(live.clone(), song, job, print, measure, cancel, Rc::new(move |p| { let _ = st.update(&mut *tell.borrow_mut(), |s, cx| s.set(Status::Running(p), cx)); }), cx).await;
+            let progress = Rc::new(move |p| { let _ = st.update(&mut *tell.borrow_mut(), |s, cx| s.set(Status::Running(p), cx)); });
+            let done = match share {
+                Some(video) => crate::mix_render::render_share_in_app(live.clone(), song, job, print, video, cancel, progress, cx).await,
+                None => crate::mix_render::render_in_app(live.clone(), song, job, print, measure, cancel, progress, cx).await,
+            };
             let _ = this.update(cx, |this, _| this.export_cancel = None);
             let mut note_err: Option<String> = None;
             // Stems get Session info.txt beside them (the project's Notes, quick copies used, warnings).
@@ -503,7 +516,7 @@ impl Shell {
             };
             status.update(cx, |s, cx| s.set(match done {
                 Ok(d) if measure => Status::Measured(crate::export_job::loudness_rows(&d)),
-                Ok(d) => Status::Done { line: match &note_err { Some(w) => format!("{} {w}", crate::export_job::done_line(&d, stems_kind)), None => crate::export_job::done_line(&d, stems_kind) }, token: d.files.first().map(|f| f.token.clone()) },
+                Ok(d) => Status::Done { line: match &note_err { Some(w) => format!("{} {w}", crate::export_job::done_line(&d, stems_kind)), None => crate::export_job::done_line(&d, stems_kind) }, token: d.video.as_ref().map(|v| v.1.clone()).or_else(|| d.files.first().map(|f| f.token.clone())) },
                 Err(e) if e.starts_with("cancel") => Status::Failed(if measure { "Measure canceled." } else { "Export canceled. Nothing was kept." }.into()),
                 Err(e) => Status::Failed(e),
             }, cx));

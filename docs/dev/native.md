@@ -464,3 +464,19 @@ ask the api (`/v1/blobs/status`, `editor_core::quick`) which of the files they p
 projects only); if any, `panels/quickwait.rs` asks When Ready (waits, polling every 3 s) or With Quick Copies
 (`shell/originals.rs`; Timeline jobs ask the window through `OriginalsAsk`). Export Video › To Share is not built: the
 engine and the app link have no picture export call yet. When Ready only waits; it does not download originals.
+
+## Export Video › To Share
+
+The Export sheet's Video is To Share (web ExportDialog, nativeExport.ts): a smaller .mp4 of the project's picture with
+the mix as its sound, for a director or client. `editor_core::to_share` decides everything that draws nothing: the
+picture (meta `video`, `videoRate`, `videoAt`; a linked video file, not an animated page or cut list), its frames for
+the range (Whole Project or Selection, whole frames only), the size (1080 or 720 lines, never more than the file) and
+bit rate, the file name ("Project - bars 5-13 - Picture.mp4") and the `video` object of `exportRun` (burn-in: the
+first frame's timecode, bottom, medium, as the native picture draws it). `mix_render::render_share_in_app` asks the app
+for the picture first (`songPicture`, `Live::song_picture`: the file in the project folder's Picture, offered as a
+token), then runs the same export with `to_share::body` (the mix of the picture's stretch, no tail, 48 kHz float, one
+pass). The app writes the .mp4 into Bounced Files with AVFoundation (`native/services/ShareVideo.mm`, already wired
+into the app by `EngineMac.mm`); `exportDone` carries `video {name, token}` and the status sheet's Show in Finder
+reveals it. The sheet offers it only when the app lists `exportVideo` (`Live::can_share_video`, the Mac); elsewhere it
+says To Share is made in the Togeda app on a Mac. Not here yet: For the Editor, a cut list as the picture, and the
+per-person timecode overlay's place and size (the native picture has none, so the burn-in is bottom and medium).
