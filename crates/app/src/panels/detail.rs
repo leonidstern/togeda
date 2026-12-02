@@ -22,6 +22,8 @@ pub struct DetailBar {
     /// The height for the project open now (prefs key `detailH:<project>`, read once per project), else the last one
     /// set in any project, else 304.
     height: Option<(String, f32)>,
+    /// The height from before a drag that isn't kept yet, for `forget_height`.
+    before: Option<Option<(String, f32)>>,
     /// What the name field last showed (clip id, name), so a rename elsewhere refreshes it.
     shown: Option<(String, String)>,
     _subs: Vec<Subscription>,
@@ -41,7 +43,7 @@ impl DetailBar {
         ];
         let view = crate::prefs::get("detail").and_then(|v| v.as_str().map(View::from_code)).unwrap_or(View::Track);
         let hidden = crate::prefs::get_bool("detailHidden") == Some(true);
-        DetailBar { doc, name, view, hidden, picks: Picks::default(), height: None, shown: None, _subs: subs }
+        DetailBar { doc, name, view, hidden, picks: Picks::default(), height: None, before: None, shown: None, _subs: subs }
     }
     pub fn view(&self) -> View { self.view }
     pub fn hidden(&self) -> bool { self.hidden }
@@ -88,13 +90,17 @@ impl DetailBar {
         if keep {
             crate::prefs::set(&key, h.into());
             crate::prefs::set("detailH", h.into());
+            self.before = None;
+        } else if self.before.is_none() {
+            self.before = Some(self.height.clone());
         }
         self.height = Some((key, h));
         cx.notify();
     }
-    /// Drops a height shown but not kept, so the next read is the saved one.
+    /// Drops a height shown but not kept: back to the one from before the drag (another project's kept height since
+    /// then doesn't change this one).
     pub fn forget_height(&mut self, cx: &mut Context<Self>) {
-        self.height = None;
+        if let Some(was) = self.before.take() { self.height = was; }
         cx.notify();
     }
     /// The shell's pick: the open clip. A new pick shows its side.

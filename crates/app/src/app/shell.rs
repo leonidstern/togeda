@@ -298,6 +298,8 @@ impl Shell {
     fn detail_drag_layer(&self, cx: &Context<Self>) -> Option<impl IntoElement + use<>> {
         self.detail_grab?;
         Some(div().id("detail-drag").absolute().top_0().left_0().size_full().occlude().cursor(gpui::CursorStyle::ResizeUpDown)
+            // A new press while a drag is still held means its release was missed: that drag ends, keeping nothing.
+            .on_mouse_down(gpui::MouseButton::Left, cx.listener(|this, _: &gpui::MouseDownEvent, _, cx| { this.detail_grab = None; this.forget_detail_h(cx); }))
             .on_mouse_move(cx.listener(|this, ev: &gpui::MouseMoveEvent, window, cx| this.detail_moved(ev, window, cx)))
             .on_mouse_up(gpui::MouseButton::Left, cx.listener(|this, ev: &gpui::MouseUpEvent, window, cx| this.detail_follow(ev.position.y, true, window, cx))))
     }
