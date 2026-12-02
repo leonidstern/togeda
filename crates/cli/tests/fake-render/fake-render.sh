@@ -1,5 +1,5 @@
 #!/bin/sh
-# A stand-in togeda-render for the parity run: `music` answers a recorded read (the file is only looked at for its
+# A stand-in togeda-render for the CLI's tests (ear.rs, tui_pty.rs): `music` answers a recorded read (the file is only looked at for its
 # name); anything else fails like a missing tool.
 if [ "$1" = features ]; then
   # a made-up fingerprint from the file's name (the same name, the same numbers); a name with "bad" isn't audio

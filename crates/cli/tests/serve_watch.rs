@@ -1,7 +1,6 @@
-//! `togeda serve` and `togeda watch` (the long-running commands), run through the built `togeda`, and against the Node
-//! CLI where one runs here. Node's is found at TOGEDA_NODE (a togeda.mjs), else web/scripts/headless/togeda.mjs of this
-//! checkout; with none that runs (no `vite` beside it, no `node`), the comparisons say so and pass, and the Rust-only
-//! checks still run. The real tools are never needed: serve's warm-up is not ported, so no plug-in host is started.
+//! `togeda serve` and `togeda watch` (the long-running commands), run through the built `togeda`. The Node CLI these
+//! were ported from is deleted (2026-12-02); TOGEDA_NODE can still name an old checkout's togeda.mjs to compare
+//! against, and without it the Rust checks run alone. The real tools are never needed: serve's warm-up is not ported, so no plug-in host is started.
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
 use std::path::{Path, PathBuf};
@@ -19,7 +18,7 @@ fn scratch(name: &str) -> PathBuf {
 }
 
 fn node_cli() -> Option<PathBuf> {
-    let p = std::env::var("TOGEDA_NODE").map(PathBuf::from).unwrap_or_else(|_| Path::new(env!("CARGO_MANIFEST_DIR")).join("../../web/scripts/headless/togeda.mjs"));
+    let p = PathBuf::from(std::env::var("TOGEDA_NODE").ok()?);
     if !p.exists() { return None; }
     let h = scratch("probe");
     let ok = Command::new("node").arg(&p).arg("help").env("HOME", &h).env("TOGEDA_AUTOSERVE", "0").env("TOGEDA_NO_SERVE", "1").output().is_ok_and(|o| o.status.success());

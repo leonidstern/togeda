@@ -1,20 +1,16 @@
 name: Optimize check
 
 # Could this PR be lighter? (Leo 2026-11-28, .github/optimize/): togeda-render's
-# size and which functions grew, and the headless togeda's speed as
-# instruction counts under valgrind (the same on every run within ~0.1%,
-# where a shared runner's time varies 10 to 20%), against main's last run, in
-# the same PR comment as CI's web and services parts. Advice only: the job
-# never fails on it. Runs only when the native engine, the app's core or the
-# headless CLI changed; togeda-render comes from the cache while native/ is
-# unchanged. It also lists C++ functions nothing links (rec 8).
+# size and which functions grew, against main's last run, in the same PR
+# comment as CI's web and services parts. Advice only: the job never fails on
+# it. Runs only when the native engine changed; togeda-render comes from the
+# cache while native/ is unchanged. It also lists C++ functions nothing links
+# (rec 8).
 on:
   push:
     branches: [main]
     paths:
       - "native/**"
-      - "web/scripts/headless/**"
-      - "web/generative/**"
       - ".github/optimize/**"
       - ".github/workflows/optimize.yml"
       - "!**/*.md"
@@ -22,8 +18,6 @@ on:
     types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - "native/**"
-      - "web/scripts/headless/**"
-      - "web/generative/**"
       - ".github/optimize/**"
       - ".github/workflows/optimize.yml"
       - "!**/*.md"
@@ -45,7 +39,7 @@ jobs:
       issues: write
     steps:
       - uses: actions/checkout@v4
-      - run: sudo apt-get install -y ninja-build valgrind
+      - run: sudo apt-get install -y ninja-build
       - id: cache
         uses: actions/cache@v4
         with:
@@ -53,19 +47,10 @@ jobs:
           key: togeda-render-${{ hashFiles('native/**', '!**/*.md') }}
       - if: steps.cache.outputs.cache-hit != 'true'
         run: cmake -S native -B build -G Ninja -DCMAKE_BUILD_TYPE=Release && cmake --build build --target togeda-render
-      # On the Mac Studio each runner copy installs pnpm and keeps its store in its own folders: copies
-      # sharing ~/setup-pnpm and one store replaced pnpm under each other's jobs (2026-12-01).
-      - if: runner.environment == 'self-hosted'
-        run: echo "npm_config_store_dir=$HOME/.pnpm-store-${TOGEDA_CI_SLOT:-0}" >> "$GITHUB_ENV"
-      - uses: pnpm/action-setup@v4
-        with:
-          dest: ~/setup-pnpm-${{ runner.environment == 'self-hosted' && runner.name || 'gh' }}
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      - name: Measure (size, instruction counts)
+      - name: Measure (size)
         continue-on-error: true
         run: node .github/optimize/optimize.mjs native optimize/native.json build/togeda-render
       # Unused C++ (rec 8): an -O0 build of native/ whose links print what they keep. It

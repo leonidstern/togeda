@@ -1,13 +1,19 @@
 # togeda (Rust CLI)
 
-The headless `togeda` command line on the project crate (`../project`, `togeda_project::edit::Editor`), the first
-slice of the CLI port in the GPUI migration plan. It opens a project folder or `.togeda`, edits it and saves it the way
-`web/scripts/headless/togeda.ts` does, with the same words, flags and `--json` shapes. No Node, no Wasm: `info` on the
-100-track, 5,000-clip fixture is about 90 ms against about 600 ms for the Node CLI (without its serve).
+The headless `togeda` command line on the project crate (`../project`, `togeda_project::edit::Editor`): it opens a
+project folder or `.togeda`, edits it and saves it. No Node, no Wasm: `info` on the 100-track, 5,000-clip fixture is
+about 90 ms. It is the only `togeda`: the Togeda app carries it (`Contents/Helpers/cli`, `~/.togeda/bin/togeda`) and
+the npm package `@leonidstern/togeda` ships it (`npm/pack.mjs`, docs/dev/agents.md).
 
-    cargo build --release          # target/release/togeda
-    cargo test --release
-    node parity/run.mjs            # the Node CLI against this one (needs `pnpm install` at the repo root)
+    cargo build --release -p togeda-cli   # target/release/togeda
+    cargo test -p togeda-cli
+
+It was ported from the Node CLI (`web/scripts/headless/togeda.ts`, deleted 2026-12-02 with `web/generative`, its tests
+and benches) with the same words, flags and `--json` shapes. Where this page says "as Node does", "parity" or names a
+`.ts` file, it records what each command was checked against during the port: the parity harness (`parity/run.mjs`,
+1539 steps, the Node CLI on one copy of a project and this one on the other; on the Mac Studio with the real tools
+too) passed before the Node CLI was deleted and went with it. What stays are this crate's own tests; the stand-in
+togeda-render two of them use is `tests/fake-render/`.
 
 ## What works
 
@@ -95,21 +101,6 @@ Writes behave as in `togeda.ts`:
 ## Audio cutting (src/ops_audio.rs)
 
 `hits`, `strip` and `quantize-audio` read each clip's samples here (48 kHz WAVs; anything else through `togeda-render decode`) and the hits from `togeda-render onsets` (same lookup as `split --hits`), then cut with the project crate's `cutting`, `strip` and `quantize` (slices, or warp markers with `--warp`). Parity steps use `TOGEDA_PARITY_RENDER` (default `parity/fake-render.sh`, which now also answers `onsets` with fixed hits) and a `gap.wav` the fixture imports for Strip Silence.
-
-## Parity
-
-`parity/run.mjs` makes a fixture with the Node CLI (tracks, audio clips, a tempo map with ramps and a 3/4 bar,
-sections, a MIDI clip, comments with replies and choices, a version), copies it twice, runs one script of about 375 steps
-through the Node CLI on one copy and this CLI on the other, and checks per step: exit code, stdout, stderr (or the
-`--json` envelope) with ids, paths and times normalized; after each write the project as `json` gives it, read by
-both readers from both files (so the Node reader reads this CLI's files and the other way round); `diff --runs 1`
-(same changes, same named commit); the Loro documents themselves through the hidden `__dump` command (ids masked, siblings sorted, empty containers dropped), so the two CLIs must write the same document, not just the same `json`; the backup count; no lock files left. It prints a table per command and exits 1
-on any failure. Steps marked as known gaps (below) are listed, not counted.
-
-Here the native tools are stand-ins (`parity/fake-render.sh`): steps reach togeda-render, togeda-picture and the
-plug-in host only through `RENDER`, `PICTURE` and `HOST` in run.mjs. The manual workflow **CLI parity on a Mac**
-(`.github/workflows/cli-parity-mac.yml`, on the Mac Studio runner) builds the real tools and runs the same steps with
-`TOGEDA_PARITY_RENDER`, `TOGEDA_PARITY_PICTURE` and `TOGEDA_PARITY_HOST` set to them.
 
 ## Picture and video
 
@@ -211,8 +202,8 @@ between requests as in Node (src/kept.rs: a project's single-project commands re
 time and size are as that document last read or saved it; a failed run, `--dry-run` or unsaved edits drop it; at most 8).
 An idle serve warms a project it saw into the print cache once its plug-ins change (`TOGEDA_NO_WARM=1` leaves it out; a
 warm-up that failed or found the host taken is tried again next time); prints take turns in one process. `serve` and
-`tui` refuse a run with TOGEDA_GUARD set (see the guard below). Tests: tests/serve_watch.rs starts the Node CLI beside
-the Rust one (TOGEDA_NODE names its togeda.mjs) and compares watch's lines and serve's answers.
+`tui` refuse a run with TOGEDA_GUARD set (see the guard below). Tests: tests/serve_watch.rs (with TOGEDA_NODE naming an old
+checkout's togeda.mjs it also compares watch's lines and serve's answers with the Node CLI's).
 
 `tui` (src/tui.rs): all five views (Arrangement, Mix, Comments, Notes through `grid`, Plug-ins through `plugins` and `fx`),
 help, play and pause (Space bounces the mix through `bounce`, then plays it from the first bar in view with afplay, as Node

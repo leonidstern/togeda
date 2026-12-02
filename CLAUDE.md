@@ -111,7 +111,7 @@ follow, add one line here in the same PR.
   run with `web/scripts/local-tests.sh`, optionally nightly. A new e2e test
   goes into that script, not ci.yml. The web editor's own browser tests, benches and the 43 browser scenarios
   were deleted (Leo 2026-12-01, "recs" on the web removal page, step 5; 2026-12-02): what stays in `web/scripts`
-  tests the services, the pages browsers still open (listen, review, share, waitlist) and the Node CLI.
+  tests the services and the pages browsers still open (listen, review, share, waitlist); the Node CLI's tests and benches went with it (2026-12-02, below).
   The native app's own workflow tests are `shots --test` scripts in
   `crates/app/scenarios/` (`local-tests.sh --native`, migration gaps T1/T2, 2026-12-02); its numbers are
   `perf-native.mjs` in perf.json. The Bridge's browser tests are in it
@@ -1008,9 +1008,13 @@ follow, add one line here in the same PR.
   AI design check) is its own public MIT repo, LeonidStern/census (Leo 2026-11-13, "lets move it as a
   separate thing there", "Public, MIT licence"): it is not in Togeda; the trace keeps layoutLines.
 - Headless for agents (Leo 2026-11-28, "to run headless with agents",
-  "trully headless fast access", "no mcp"): `togeda` (`web/scripts/headless/`)
-  edits a project folder's .togeda in Node with the page's model and bounces
-  through the native engine (`togeda-render`), no app or window; no MCP.
+  "trully headless fast access", "no mcp"): `togeda` (`crates/cli`, Rust)
+  edits a project folder's .togeda with the project crate and bounces
+  through the native engine (`togeda-render`), no app, window or Node; no MCP. It was the Node CLI in
+  `web/scripts/headless/` until 2026-12-02 (web removal step 4): that, `web/generative/`, its tests and benches
+  (headless-e2e, cli-gaps-test, the torture tests of renders and plug-ins, the `-bench` scripts) and the parity
+  harnesses against it are deleted; notes below that name those files describe the design the Rust modules follow
+  and numbers measured then.
   `togeda-agent` (the Mac app hidden, `DAW_HEADLESS`) stays for screen
   checks (Leo "keep 2"). The open window brings in agents' edits to its
   project folder live, without asking for a project only on this Mac
@@ -1239,7 +1243,7 @@ follow, add one line here in the same PR.
 - Where `togeda` comes from (Leo 2026-12-02, "Both" on the card, web removal step 4): the Togeda app carries the Rust
   command and its tools (`Contents/Helpers/cli/`) and points `~/.togeda/bin/togeda` at them when it starts
   (`editor_core::cli_shim`), and the npm package ships the Rust build for Linux and Macs without the app; the Node
-  CLI is deleted once both are out.
+  CLI was deleted the same day.
 - togeda on npm (Leo 2026-11-28, "2 a, 3 same as on labit"): the package
   `@leonidstern/togeda` (command `togeda`) holds only the built CLI (the Rust build since 2026-12-02, `crates/cli/npm/pack.mjs`) and the Mac and Linux tools, in the public repo
   leonidstern/togeda-cli under labit's licence (PolyForm Small Business);
