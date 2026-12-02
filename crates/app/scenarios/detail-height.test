@@ -21,7 +21,12 @@ expect:detail_h=620
 drag:700,256,700,372
 frame
 expect:detail_h=504
-click:700,372  # a press that never moves keeps the height
-move:700,600
+# A short window squeezes it; a press on the edge that never moves keeps the saved height for when the window grows.
+resize:1440x600
+frame
+expect:detail_h=320
+click:700,256
+move:700,500
+resize:1440x900
 frame
 expect:detail_h=504
