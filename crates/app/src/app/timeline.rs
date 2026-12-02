@@ -59,6 +59,9 @@ mod timeline_midi_rec;
 // MIDI Map mode: controllers mapped to faders, buttons and plug-in knobs.
 #[path = "timeline_midimap.rs"]
 mod timeline_midimap;
+// Controller surfaces: a controller's own layout from its file (the o11's built in).
+#[path = "timeline_surface.rs"]
+mod timeline_surface;
 // Consolidate and Commit Track: sounds the app renders into Audio Files, placed as new clips.
 #[path = "timeline_render.rs"]
 mod timeline_render;
@@ -253,6 +256,8 @@ pub(super) struct Timeline {
     pub(super) native_focus: Vec<String>,
     /// MIDI Map mode (timeline_midimap.rs).
     pub(super) midimap: timeline_midimap::MapUi,
+    /// Controllers with a file (timeline_surface.rs).
+    pub(super) surface: timeline_surface::SurfaceUi,
     /// Strip Silence's open panel (timeline_strip.rs).
     pub(super) strip: Option<timeline_strip::Strip>,
     /// Quantize Audio's open panel (timeline_quantize.rs).

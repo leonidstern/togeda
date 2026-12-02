@@ -54,6 +54,8 @@ pub struct MidiIn {
     /// The controls MIDI Map has mapped (or all of them in Map mode): they move things, they are not played.
     mapped: Vec<crate::midimap::Src>,
     map_on: bool,
+    /// Ports a controller file drives (surface): their messages move things and are never played or recorded.
+    surfaces: Vec<String>,
     /// Notes played (not taken by MIDI Map) and still held: their release is played even when the filter changed meanwhile.
     held: std::collections::HashSet<(String, u8, u8)>,
 }
@@ -72,6 +74,8 @@ impl MidiIn {
     /// A message from `port`: kept for MIDI Map to read, and for playing unless it is a mapped control's.
     pub fn add_from(&mut self, port: &str, p: Played) {
         if self.pending.len() < PENDING_MAX { self.pending.push((port.to_string(), p.d.clone())); }
+        let key0 = (port.to_string(), p.d.first().map_or(0, |b| b & 0x0f), p.d.get(1).copied().unwrap_or(0));
+        if self.surfaces.iter().any(|s| s == port) && !(is_off(&p.d) && self.held.contains(&key0)) { return; }
         let moves_something = self.map_on || crate::midimap::decode(&p.d).is_some_and(|m| self.mapped.iter().any(|s| s.same(port, m.kind, m.ch, m.n) || (m.kind == crate::midimap::Kind::Cc && s.hi && s.kind == m.kind && s.port == port && s.ch == m.ch && s.n + 32 == m.n)));
         let key = (port.to_string(), p.d.first().map_or(0, |b| b & 0x0f), p.d.get(1).copied().unwrap_or(0));
         // A note-off of a note that was played goes through even if Map mode began (or the control got mapped) while it was held.
@@ -84,6 +88,8 @@ impl MidiIn {
     /// What came in since last asked, for MIDI Map.
     pub fn take_pending(&mut self) -> Vec<(String, Vec<u8>)> { std::mem::take(&mut self.pending) }
     /// MIDI Map tells which controls it uses now, and whether Map mode is on (then nothing is played).
+    /// The ports controller files drive now.
+    pub fn set_surfaces(&mut self, ports: Vec<String>) { self.surfaces = ports; }
     pub fn set_mapped(&mut self, srcs: Vec<crate::midimap::Src>, map_on: bool) { self.mapped = srcs; self.map_on = map_on; }
     pub fn clear(&mut self) { self.buf.clear(); }
     pub fn len(&self) -> usize { self.buf.len() }
@@ -358,5 +364,17 @@ mod tests {
         m.set_mapped(vec![], true);
         m.add_from("K", Played { at: 3.0, pos: None, d: vec![0x90, 61, 90] });
         assert_eq!(m.len(), 1, "in Map mode nothing is played");
+    }
+
+    #[test]
+    fn a_controller_files_port_is_never_played() {
+        let mut m = MidiIn::default();
+        m.add_from("o11", Played { at: 1.0, pos: None, d: vec![0x9e, 36, 100] });
+        m.set_surfaces(vec!["o11".into()]);
+        m.add_from("o11", Played { at: 2.0, pos: None, d: vec![0x9e, 37, 100] });
+        m.add_from("o11", Played { at: 3.0, pos: None, d: vec![0x8e, 36, 0] });
+        m.add_from("Keys", Played { at: 4.0, pos: None, d: vec![0x90, 60, 90] });
+        assert_eq!(m.len(), 3, "the note held from before lets go; the surface's own key isn't played");
+        assert_eq!(m.take_pending().len(), 4, "the surface sees them all");
     }
 }

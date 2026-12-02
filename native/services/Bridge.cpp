@@ -331,6 +331,7 @@ struct Bridge::Session {
     std::map<std::tuple<std::string, std::string, uint64_t>, std::set<int>> changed;
     bool midi = false;             // the page takes MIDI controllers ("midiOn")
     std::string thru;              // the track whose instrument plays what the controllers play ("midiThru")
+    std::set<std::string> surfaces;  // ports a controller file drives ("midiSurface"): never played on `thru`
     bool hardware = false;         // the page asked about outboard gear ("hwStatus"): changes go to it
     bool media = false;            // a window page's media connection (MediaStore.h): only "media" requests
 };
@@ -4193,7 +4194,7 @@ void Bridge::flushMidi() {
         auto tr = s.tracks.find(s.thru);
         if (tr != s.tracks.end() && tr->second.chain)
             for (auto& [port, d] : q)
-                if (!d.empty() && d[0] >= 0x80 && d[0] < 0xF0) tr->second.chain->liveMidi(d.data(), d.size());
+                if (!d.empty() && d[0] >= 0x80 && d[0] < 0xF0 && !s.surfaces.count(port)) tr->second.chain->liveMidi(d.data(), d.size());
     }
     json ev = json::array();
     for (auto& [port, d] : q) ev.push_back({port, d});
@@ -4215,7 +4216,7 @@ void Bridge::flushMidi() {
     send(s, m);
 }
 
-// "midiOn", "midiFocus", "midiSet", "midiOut" and "midiTest"; false for anything else.
+// "midiOn", "midiFocus", "midiSurface", "midiSet", "midiOut" and "midiTest"; false for anything else.
 bool Bridge::handleMidi(const SessionPtr& sp, const std::string& t, const json& msg) {
     Session& s = *sp;
     if (t.rfind("midi", 0) != 0) return false;
@@ -4231,6 +4232,13 @@ bool Bridge::handleMidi(const SessionPtr& sp, const std::string& t, const json& 
         auto tr = msg.find("track");
         s.thru = tr != msg.end() && tr->is_string() ? tr->get<std::string>() : std::string();
         thruNative(s);
+        return true;
+    }
+    if (t == "midiSurface") {  // {ports: [...]}: the window's controller files drive them, so they play nothing
+        s.surfaces.clear();
+        if (auto ps = msg.find("ports"); ps != msg.end() && ps->is_array())
+            for (const auto& p : *ps)
+                if (p.is_string() && s.surfaces.size() < 64) s.surfaces.insert(p.get<std::string>().substr(0, 300));
         return true;
     }
     if (t == "midiFocus") {

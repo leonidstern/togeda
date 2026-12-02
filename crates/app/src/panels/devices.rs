@@ -577,6 +577,11 @@ impl DevicePanel {
     fn select(&mut self, unit: &str, add: bool, window: &mut Window, cx: &mut Context<Self>) {
         if add { if let Some(i) = self.sel.iter().position(|u| u == unit) { self.sel.remove(i); } else { self.sel.push(unit.to_string()); } }
         else { self.sel = vec![unit.to_string()]; }
+        // A controller's knobs show the plug-in picked last (timeline_surface.rs).
+        if let Some(t) = self.track(cx) && t.fx.iter().any(|s| s.key == unit) {
+            let pick = Some((t.id.clone(), unit.to_string()));
+            self.doc.update(cx, |d, _| d.device_pick = pick);
+        }
         window.focus(&self.focus, cx);
         cx.notify();
     }
