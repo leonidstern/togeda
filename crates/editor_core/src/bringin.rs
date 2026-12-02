@@ -8,6 +8,7 @@ use crate::edit::EditDoc;
 use crate::versions;
 use anyhow::{anyhow, Result};
 use project::edit::{Editor, Env};
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 /// The project in `root` (`<root>/<name>/<name>.togeda`, and its alternatives) that has the same project id as the
@@ -40,21 +41,76 @@ pub fn has_new_edits(ours: &EditDoc, theirs: &Path) -> Result<bool> {
     Ok(fork.doc.oplog_vv() != before)
 }
 
+/// Peers in the file's song and comments that this project's docs don't hold yet and that aren't in `mine`. An online
+/// project takes only this account's edits (CD-55): `mine` is the peers known to be this account's, besides the
+/// doc's own. Empty: nothing foreign.
+pub fn foreign_peers(ours: &EditDoc, theirs: &Path, mine: &HashSet<loro::PeerID>) -> Result<Vec<loro::PeerID>> {
+    let parts = project::read_parts(theirs)?;
+    let mut out: Vec<loro::PeerID> = vec![];
+    let mut scan = |doc: &loro::LoroDoc, bytes: &[u8]| -> Result<()> {
+        let have = doc.oplog_vv();
+        let f = doc.fork();
+        f.import(bytes).map_err(|e| anyhow!("{e}"))?;
+        for (p, end) in f.oplog_vv().iter() {
+            let had = have.get(p).copied().unwrap_or(0);
+            if *end > had && !mine.contains(p) && !have.contains_key(p) && !out.contains(p) { out.push(*p); }
+        }
+        Ok(())
+    };
+    scan(&ours.ed.doc, &parts.song)?;
+    if let Some(b) = &parts.comments { scan(&ours.ed.comments.clone().unwrap_or_default(), b)?; }
+    Ok(out)
+}
+
+/// The sounds the project's clips use that `theirs`' Audio Files holds and ours lacks, copied (by SHA-256) into ours.
+/// Returns how many came.
+fn bring_sounds(dest: &EditDoc, theirs: &Path) -> usize {
+    let (Some(mine), Ok(file)) = (dest.path.parent(), crate::session::find_togeda(theirs)) else { return 0 };
+    let Some(from) = file.parent().map(|d| d.join("Audio Files")) else { return 0 };
+    let Ok(rd) = std::fs::read_dir(&from) else { return 0 };
+    let used: HashSet<String> = dest.song().clips.iter().filter_map(|c| c.blob.clone()).collect();
+    let mut have: HashSet<String> = std::fs::read_dir(mine.join("Audio Files")).into_iter().flatten().filter_map(|e| e.ok())
+        .filter_map(|e| std::fs::read(e.path()).ok()).map(|b| crate::import::sha256(&b)).collect();
+    let mut n = 0;
+    for p in rd.filter_map(|e| e.ok().map(|e| e.path())).filter(|p| p.is_file() && crate::import::is_sound(p)) {
+        let Ok(bytes) = std::fs::read(&p) else { continue };
+        let h = crate::import::sha256(&bytes);
+        if used.contains(&h) && !have.contains(&h) && crate::import::keep(mine, &p, &bytes).is_ok() { have.insert(h); n += 1; }
+    }
+    n
+}
+
 /// Bring In: a version of the project as it is now ("Before bringing in “<name>”"), then the file's edits merged
-/// in (history never rewinds). Returns the sentence for the status line.
-pub fn bring_in(dest: &mut EditDoc, theirs: &Path) -> Result<String> {
+/// in (history never rewinds), its comments, versions and plug-in settings, and the sounds its clips use. Returns
+/// the sentence for the status line.
+pub fn bring_in(dest: &mut EditDoc, theirs: &Path) -> Result<String> { bring_in_as(dest, theirs, None) }
+
+/// `bring_in` for an online project: `Some(mine)` takes only this account's edits (CD-55) and refuses the file
+/// (nothing changes) when it holds anyone else's; the caller then offers to open it as a new project.
+pub fn bring_in_as(dest: &mut EditDoc, theirs: &Path, online_mine: Option<&HashSet<loro::PeerID>>) -> Result<String> {
     let name = project::read_parts(theirs).ok().and_then(|p| p.name).unwrap_or_else(|| "the other copy".into());
+    if let Some(mine) = online_mine
+        && !foreign_peers(dest, theirs, mine)?.is_empty() {
+        return Err(anyhow!("“{name}” has edits by other people. Only their own Togeda can send those to this project. Open it as a new project instead."));
+    }
     let before = versions::new_version(&mut dest.ed, "restore", Some(format!("Before bringing in “{name}”")));
     versions::put_version(dest, before);
     let parts = project::read_parts(theirs)?;
     let n0 = dest.ed.doc.oplog_vv();
     dest.ed.doc.import(&parts.song).map_err(|e| anyhow!("song.loro: {e}"))?;
-    if let (Some(c), Some(b)) = (&dest.ed.comments, &parts.comments) { c.import(b).map_err(|e| anyhow!("comments.loro: {e}"))?; }
-    let changed = dest.ed.doc.oplog_vv() != n0;
+    let mut changed = dest.ed.doc.oplog_vv() != n0;
+    if let (Some(c), Some(b)) = (&dest.ed.comments, &parts.comments) {
+        let v = c.oplog_vv();
+        c.import(b).map_err(|e| anyhow!("comments.loro: {e}"))?;
+        changed |= c.oplog_vv() != v;
+    }
+    changed |= dest.take_comments(&parts)?;
+    changed |= dest.take_versions(&parts);
     if changed { dest.ed.remote_changed(); }
     dest.add_plugin_states(parts.plugins);
+    let sounds = bring_sounds(dest, theirs);
     dest.dirty = true;
-    Ok(if changed { format!("Brought in the new edits from “{name}”. The project as it was is a version.") } else { format!("“{name}” had nothing new.") })
+    Ok(if changed { format!("Brought in the new edits from “{name}”{}. The project as it was is a version.", if sounds > 0 { format!(" and {sounds} sound{}", if sounds == 1 { "" } else { "s" }) } else { String::new() }) } else { format!("“{name}” had nothing new.") })
 }
 
 #[cfg(test)]
@@ -91,5 +147,40 @@ mod tests {
         assert!(mine.versions.iter().any(|v| v.name.as_deref() == Some("Before bringing in “Night Drive”")), "a version first");
         // Nothing new the second time.
         assert!(!has_new_edits(&mine, &copy).unwrap());
+    }
+
+    #[test]
+    fn bring_in_takes_sounds_versions_and_refuses_foreign_peers_for_an_online_project() {
+        let root = tempfile::tempdir().unwrap();
+        let other = tempfile::tempdir().unwrap();
+        let ours = crate::projects::create(root.path(), Some("Night Drive")).unwrap();
+        let copy_dir = other.path().join("Night Drive");
+        std::fs::create_dir_all(&copy_dir).unwrap();
+        let copy = copy_dir.join("Night Drive.togeda");
+        std::fs::copy(&ours, &copy).unwrap();
+        // The copy adds a clip on a new sound in its own Audio Files, and a named version.
+        let wav: Vec<u8> = (0..4800u32).map(|i| (i % 97) as u8).collect();
+        let hash = crate::import::sha256(&wav);
+        std::fs::create_dir_all(copy_dir.join("Audio Files")).unwrap();
+        std::fs::write(copy_dir.join("Audio Files/Kick.wav"), &wav).unwrap();
+        let mut theirs = EditDoc::open(&copy, "t").unwrap();
+        theirs.ed.tx("Add Clip", |e| { crate::import::place_audio(e, &[(hash.clone(), 4800.0, "Kick".into())], None, None, 0.0, false); });
+        let v = versions::new_version(&mut theirs.ed, "named", Some("Their mix".into()));
+        versions::put_version(&mut theirs, v);
+        theirs.dirty = true;
+        theirs.save().unwrap();
+        // An online project takes only its account's peers: this copy's are nobody's here.
+        let mut online = EditDoc::open(&ours, "me").unwrap();
+        let err = bring_in_as(&mut online, &copy, Some(&HashSet::new())).unwrap_err().to_string();
+        assert!(err.contains("other people"), "{err}");
+        assert!(online.song().clips.is_empty() && online.versions.is_empty(), "nothing changed");
+        // A local project takes all of it.
+        let mut mine = EditDoc::open(&ours, "me").unwrap();
+        let line = bring_in(&mut mine, &copy).unwrap();
+        assert!(line.contains("1 sound"), "{line}");
+        let kept = std::fs::read_dir(root.path().join("Night Drive/Audio Files")).unwrap().filter_map(|e| e.ok()).any(|e| crate::import::sha256(&std::fs::read(e.path()).unwrap()) == hash);
+        assert!(kept, "the sound came");
+        assert!(mine.versions.iter().any(|v| v.name.as_deref() == Some("Their mix")));
+        assert!(mine.versions.iter().any(|v| v.name.as_deref() == Some("Before bringing in “Night Drive”")));
     }
 }

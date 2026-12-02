@@ -987,6 +987,22 @@ pub fn own_peers(doc: &LoroDoc) -> Vec<loro::PeerID> {
     sync::relay::peers_of(doc).into_iter().filter(|p| *p != doc.peer_id()).collect()
 }
 
+/// The peers the old web window (and a browser's kv) wrote this project with: `peers`, `retired` and `adopted` in
+/// `<data>/Docs/<doc>/kv.json` (docs/dev/doc-store.md). `doc` is the project's id, or `<id>-comments`. Empty when
+/// there is no such file.
+pub fn kv_peers(data_dir: &Path, doc: &str) -> Vec<loro::PeerID> {
+    if doc.is_empty() || !doc.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_') { return vec![]; }
+    let Some(v) = std::fs::read(data_dir.join("Docs").join(doc).join("kv.json")).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok()) else { return vec![] };
+    let mut out: Vec<loro::PeerID> = vec![];
+    for key in ["peers", "retired", "adopted"] {
+        for p in v.get(key).and_then(Value::as_array).into_iter().flatten() {
+            let id = p.as_str().and_then(|s| s.parse().ok()).or_else(|| p.as_u64());
+            if let Some(id) = id && !out.contains(&id) { out.push(id); }
+        }
+    }
+    out
+}
+
 /// When `project` is online under its own id and this person can open it: its rooms. None when signed out, only on
 /// this computer, shared as a clean copy (the copy is another project), offline or refused.
 pub async fn rooms(client: &applink::Client, site: &Site, project: &str) -> Option<Rooms> {

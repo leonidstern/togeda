@@ -482,3 +482,14 @@ async fn a_window_in_its_room_sends_earlier_sessions_and_takes_others_edits() {
     ben.flush(Duration::from_secs(5)).await.unwrap();
     tokio::time::timeout(Duration::from_secs(5), async { while deep(&doc)["meta"]["name"] != json!("Night Drive II") { tokio::time::sleep(Duration::from_millis(20)).await; } }).await.unwrap();
 }
+
+#[test]
+fn kv_peers_reads_the_old_windows_peer_lists() {
+    let dir = tempfile::tempdir().unwrap();
+    let d = dir.path().join("Docs/proj-1");
+    std::fs::create_dir_all(&d).unwrap();
+    std::fs::write(d.join("kv.json"), r#"{"peers":["7","9"],"retired":["3"],"adopted":["9","12"],"meta:7":{"ackedOwn":4}}"#).unwrap();
+    assert_eq!(kv_peers(dir.path(), "proj-1"), vec![7, 9, 3, 12]);
+    assert!(kv_peers(dir.path(), "proj-2").is_empty());
+    assert!(kv_peers(dir.path(), "../x").is_empty());
+}

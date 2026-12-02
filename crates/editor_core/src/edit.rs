@@ -507,13 +507,36 @@ impl EditDoc {
     pub fn bring_in_parts(&mut self, parts: &project::Parts) -> Result<bool> {
         let before = (self.ed.doc.oplog_vv(), self.ed.comments.as_ref().map(|c| c.oplog_vv()));
         self.ed.doc.import(&parts.song).map_err(|e| anyhow::anyhow!("song.loro: {e}"))?;
-        if let (Some(c), Some(b)) = (&self.ed.comments, &parts.comments) { c.import(b).map_err(|e| anyhow::anyhow!("comments.loro: {e}"))?; }
+        let mut changed = self.take_comments(parts)?;
         let after = (self.ed.doc.oplog_vv(), self.ed.comments.as_ref().map(|c| c.oplog_vv()));
-        let changed = before != after;
+        changed |= before != after;
+        changed |= self.take_versions(parts);
         // The plug-in settings its new slots point at come along, so the next save keeps them.
         if parts.plugins.keys().any(|h| !self.plugins.contains_key(h)) { self.add_plugin_states(parts.plugins.clone()); }
         if changed { self.ed.remote_changed(); self.dirty = true; }
         Ok(changed)
+    }
+    /// The file's comments into ours. A project with no comments doc yet (every new one) makes it from the file's,
+    /// so an agent's first comment isn't lost. True when a comments doc was made here.
+    pub(crate) fn take_comments(&mut self, parts: &project::Parts) -> Result<bool> {
+        let Some(b) = &parts.comments else { return Ok(false) };
+        match &self.ed.comments {
+            Some(c) => { c.import(b).map_err(|e| anyhow::anyhow!("comments.loro: {e}"))?; Ok(false) }
+            None => {
+                let c = loro::LoroDoc::new();
+                c.import(b).map_err(|e| anyhow::anyhow!("comments.loro: {e}"))?;
+                self.ed.comments = Some(c);
+                Ok(true)
+            }
+        }
+    }
+    /// The file's versions into ours (an agent's `togeda version`); the newer mark of a version wins. True when the list changed.
+    pub(crate) fn take_versions(&mut self, parts: &project::Parts) -> bool {
+        if parts.versions.is_empty() { return false; }
+        let key = |l: &[project::types::LocalVersion]| serde_json::to_string(l).unwrap_or_default();
+        let was = key(&self.versions);
+        self.versions = crate::versions::merge(std::mem::take(&mut self.versions), parts.versions.clone());
+        key(&self.versions) != was
     }
 
     /// Writes the `.togeda` (the file next to it is replaced only once the new one is whole).
@@ -780,5 +803,29 @@ mod tests {
         assert_eq!(plan_trim(4.0, 8.0, Zone::EdgeL, -50.0, Some(1.0)), 0.0);
         assert_eq!(plan_trim(4.0, 8.0, Zone::EdgeR, -2.2, Some(1.0)), 10.0);
         assert_eq!(plan_trim(4.0, 8.0, Zone::EdgeR, -50.0, None), 4.0 + MIN_LEN);
+    }
+
+    #[test]
+    fn an_agents_first_comment_and_version_come_in_and_survive_the_next_save() {
+        let root = tempfile::tempdir().unwrap();
+        let file = crate::projects::create(root.path(), Some("Night Drive")).unwrap();
+        let mut win = EditDoc::open(&file, "me").unwrap();
+        assert!(win.ed.comments.is_none(), "a new project has no comments doc");
+        // The agent's run: the same file, a comment and a version, saved.
+        let mut agent = EditDoc::open(&file, "agent").unwrap();
+        agent.ed.add_comment(&serde_json::json!({}), "Louder bass", &[], None).unwrap();
+        let v = crate::versions::new_version(&mut agent.ed, "named", Some("Agent mix".into()));
+        crate::versions::put_version(&mut agent, v);
+        agent.save().unwrap();
+        let parts = project::read_parts(&file).unwrap();
+        assert!(win.bring_in_parts(&parts).unwrap());
+        assert!(win.ed.comments.is_some());
+        assert!(win.versions.iter().any(|v| v.name.as_deref() == Some("Agent mix")));
+        // The window's next save keeps both.
+        win.dirty = true;
+        win.save().unwrap();
+        let saved = project::read_parts(&file).unwrap();
+        assert!(saved.comments.is_some_and(|b| { let d = loro::LoroDoc::new(); d.import(&b).unwrap(); format!("{:?}", d.get_deep_value()).contains("Louder bass") }));
+        assert!(saved.versions.iter().any(|v| v.name.as_deref() == Some("Agent mix")));
     }
 }
