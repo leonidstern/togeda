@@ -870,17 +870,9 @@ fn paint_clip(
         let mid = by + bh * 0.5;
         let dark = if dim { Hsla { a: 0.8, ..hex(color) } } else { mix(color, theme::EDGE.rgb, 0.55) };
         if midi {
-            if c.notes.is_empty() {
-                return;
-            }
-            // canvas.ts: the clip's own pitch range fills the body, rows up to 8 px with a pixel between them, each note
-            // as strong as its velocity; a dotted line with a notch at the top and bottom where its loop starts over.
-            let (lo, hi) = c.notes.iter().fold((127u8, 0u8), |(l, h), n| (l.min(n.0), h.max(n.0)));
-            let rows = (hi - lo) as f32 + 1.0;
-            let (top, bottom) = (by + 3.0, by + bh - 3.0);
-            let rh = ((bottom - top) / rows).clamp(1.0, 8.0);
-            let first = top + (bottom - top - rows * rh) / 2.0;
-            let nh = if rows > 1.0 && rh >= 3.0 { rh - 1.0 } else { rh };
+            // canvas.ts: a dotted line with a notch at the top and bottom where the loop starts over (also over a
+            // stretch with no notes), then the clip's own pitch range filling the body, rows up to 8 px with a pixel
+            // between them, each note as strong as its velocity.
             let x_at = |beat: f64| ax as f64 + (c.start_beats + beat - left) * ppb64;
             if !dim {
                 let ink = theme::WHITE;
@@ -899,6 +891,16 @@ fn paint_clip(
                     }
                 }
             }
+            if c.notes.is_empty() {
+                return;
+            }
+            let (lo, hi) = c.notes.iter().fold((127u8, 0u8), |(l, h), n| (l.min(n.0), h.max(n.0)));
+            let rows = (hi - lo) as f32 + 1.0;
+            let (top, bottom) = (by + 3.0, by + bh - 3.0);
+            // Under 1 px a row when the range is wider than the body, so every note stays inside the clip.
+            let rh = ((bottom - top) / rows).min(8.0);
+            let first = top + (bottom - top - rows * rh) / 2.0;
+            let nh = if rows > 1.0 && rh >= 3.0 { rh - 1.0 } else { rh.max(0.5) };
             let bright = if dim { Hsla { a: 0.4, ..hex(if is_dark(color) { theme::WHITE } else { theme::PAGE }) } } else { mix(color, theme::WHITE.rgb, if is_dark(color) { 0.45 } else { 0.15 }) }; // midiNote
             for (k, &(p, s, l)) in c.notes.iter().enumerate() {
                 // Both ends in f64, kept near the screen before they become f32 (deep in, a note can be huge).
