@@ -168,6 +168,14 @@ follow, add one line here in the same PR.
   types (plugin_host/Keys.h); keys from System Settings › App Shortcuts for Togeda's menu items replace that command's
   keys (`userKeys`). Set Loop Start / Set Loop End are I / O (Live has none; picture editors' in and out).
   Windows keeps the page's keys for now.
+- Live's small details (Leo 2026-12-02, "do recs" 1-12, 16 on the Live feel page 5SAFSwRoevYZBRyoRxscfP): new projects
+  start on Live's adaptive grid (Narrowest..Widest, Medium 24 px, Option+5 swaps with the last fixed grid; grid.rs
+  `Div::Auto`), Cmd during a drag skips the grid or brings it back when Snap is off, Option copies only after 12 px
+  (`COPY_PX`), range drags snap to clip edges, markers and the playhead first. With the Live key set only: Cmd+1..5
+  grid keys (project tabs keep Control+Tab), Option+←/→ to the next clip edge (hits have no key there), Cmd+Shift+J
+  Crop, Cmd+R Rename, Shift-click takes clips in between, Cmd-click toggles one, Shift+Option slides audio or MIDI
+  (not a looping MIDI clip), Shift on an edge stretches, Option+scroll sizes the track, and a click on the loop brace
+  picks it (arrows move it, Cmd+arrows double/halve/lengthen/shorten, Cmd+Shift+L selects its time).
 - Tab switches Arrangement and Session View in every key set (Leo
   2026-11-28, "tab switch to session view"); Pro Tools' Tab to Transients is
   on Option+→ (Option+Tab still goes back). A control someone tabbed to keeps

@@ -219,6 +219,8 @@ pub(super) struct Timeline {
     /// A jump while playing (beats from, to) the launched clips still have to follow (relocate, then the frame).
     pub(super) launch_jump: Option<(f64, f64)>,
     pub(super) loop_drag: Option<timeline_loop::LoopDrag>,
+    /// The loop brace was clicked with Live's keys: the arrows move and size it (Live's brace keys, pick 11).
+    pub(super) brace_picked: bool,
     /// A press on a section's pill, and a section's name being typed.
     pub(super) sec_drag: Option<timeline_sections::SectionDrag>,
     pub(super) naming: Option<timeline_sections::Naming>,
@@ -788,7 +790,8 @@ impl Timeline {
     fn spec(&self, d: &Drag, cx: &App) -> DragSpec {
         let ppb = self.view.ppb;
         // With Snap on, an edge that comes within a few pixels of a cut mark lands on it (guide 04-picture.md Cut marks).
-        let marks = match (&self.doc, d.snap) {
+        let step = self.drag_step(!d.snap);
+        let marks = match (&self.doc, step.is_some()) {
             (Some(doc), true) => {
                 let song = &doc.read(cx).song;
                 let mut m = if song.picture.video.is_some() { cut_beats(song) } else { vec![] };
@@ -805,7 +808,7 @@ impl Timeline {
             grab_len: d.grab_len,
             raw_beats: (d.cur.0 - d.start.0) as f64 / ppb + (self.view.x_beats - d.x0_beats),
             raw_tracks: self.data.rows.moved(d.hit.track, d.start.1 - self.view.top() + self.view.y_px, d.cur.1 - d.start.1),
-            step: d.snap.then(|| self.grid_step()),
+            step,
             marks,
             mark_tol: edit::MARK_PX as f64 / ppb,
             mode: d.mode,
@@ -1083,9 +1086,20 @@ impl Timeline {
             self.curve_click = Some((h.id.clone(), fade_in, std::time::Instant::now()));
             if twice { self.curve_click = None; return self.straighten_fade(&h.id, fade_in, cx); }
         }
-        // Control+Cmd (Ctrl+Shift off a Mac): inside a clip the audio slips under it, on an edge it stretches.
+        // Live's keys (Leo 2026-12-02, Live's small details picks 5 to 8): Shift+Option-drag below the name bar slides
+        // the audio or notes under the clip, Shift-drag on an edge stretches it, Shift+Option on the name bar selects
+        // time, Cmd-click picks clips one by one and Shift-click everything from the first picked to here.
+        let live = crate::commands::KeySet::saved() == crate::commands::KeySet::Live;
+        let edge = matches!(h.zone, Zone::EdgeL | Zone::EdgeR);
+        if live && shift && alt && h.zone == Zone::Name {
+            self.range_down(x, y, false, !snap, cx);
+            return;
+        }
+        let slip = slip || (live && shift && (alt && h.zone == Zone::Body || !alt && edge));
+        // Control+Cmd (Ctrl+Shift off a Mac): inside a clip the audio slips under it (a MIDI clip's notes too), on an
+        // edge an audio clip stretches.
         let can_slip = slip && !matches!(h.zone, Zone::FadeIn | Zone::FadeOut | Zone::CurveIn | Zone::CurveOut)
-            && self.data.project.tracks.get(h.track).is_some_and(|t| !t.midi && t.clips.get(h.clip).is_some_and(|c| c.hash.is_some()));
+            && self.data.project.tracks.get(h.track).is_some_and(|t| t.clips.get(h.clip).is_some_and(|c| if t.midi { !edge } else { c.hash.is_some() }));
         if can_slip {
             if !self.sel.contains(&h.id) { self.sel.replace(vec![h.id.clone()]); self.share_sel(cx); }
             let c = &self.data.project.tracks[h.track].clips[h.clip];
@@ -1095,6 +1109,19 @@ impl Timeline {
                 _ => (editor_core::edit::Mode::Slip, self.sel.ids().to_vec()),
             };
             self.drag = Some(Drag { grab_start: c.start_beats, grab_len: c.len_beats, hit: h, start: (x, y), cur: (x, y), copy: false, snap, moved: false, ids, mode, fine: shift, x0_beats: self.view.x_beats });
+            return;
+        }
+        if live && h.zone == Zone::Name && (shift || !snap) {
+            // Live: Shift-click takes everything from the first picked clip to this one, Cmd-click adds or removes one.
+            let on = if shift {
+                let anchor = self.sel.ids().first().cloned().unwrap_or_else(|| h.id.clone());
+                self.sel.replace(edit::clips_between(&self.data.project, &anchor, &h.id));
+                true
+            } else { self.sel.toggle(&h.id) };
+            self.share_sel(cx);
+            if !on { return; }
+            let c = &self.data.project.tracks[h.track].clips[h.clip];
+            self.drag = Some(Drag { grab_start: c.start_beats, grab_len: c.len_beats, ids: self.sel.ids().to_vec(), hit: h, start: (x, y), cur: (x, y), copy: alt, snap, moved: false, mode: editor_core::edit::Mode::Move, fine: shift, x0_beats: self.view.x_beats });
             return;
         }
         if shift && h.zone == Zone::Body {
@@ -1135,7 +1162,9 @@ impl Timeline {
             d.copy = alt;
             d.snap = snap;
             d.fine = shift;
-            d.moved |= (x - d.start.0).abs() > 3.0 || (y - d.start.1).abs() > 3.0;
+            // An Option-drag copies only after a longer move, so an Option-click never leaves a stray copy (Ardour).
+            let far = if alt && d.mode == editor_core::edit::Mode::Move { edit::COPY_PX } else { 3.0 };
+            d.moved |= (x - d.start.0).abs() > far || (y - d.start.1).abs() > far;
         }
     }
     /// The info bar's words for the pointer at (x, y) in the canvas: the drag in progress, else what is under it,
@@ -1335,7 +1364,7 @@ impl Timeline {
     /// A fade diamond double-clicked: straight again.
     fn straighten_fade(&mut self, id: &str, fade_in: bool, cx: &mut Context<Self>) { self.set_fade_shape(id, fade_in, project::Shape::Lin, cx) }
     fn overlay(&self, cx: &App) -> Overlay {
-        let mut ov = Overlay { sel: self.sel.set(), looped: self.looped, punch: self.punch_ov(), sections: self.sections_ov(cx), pills: self.pills.clone(), tempo: self.tempo_ov(cx), plan: self.plan_ov(cx), ..Default::default() };
+        let mut ov = Overlay { sel: self.sel.set(), looped: self.looped, brace: self.brace_picked, punch: self.punch_ov(), sections: self.sections_ov(cx), pills: self.pills.clone(), tempo: self.tempo_ov(cx), plan: self.plan_ov(cx), ..Default::default() };
         (ov.range, ov.insert) = self.marks_ov(cx);
         ov.insert_alpha = self.insert_alpha();
         ov.take_sel = self.lane_sel.as_ref().and_then(|r| {
@@ -1645,8 +1674,8 @@ impl Render for Timeline {
             .on_action(cx.listener(|this, _: &commands::AddSection, window, cx| { this.add_section_at_playhead(window, cx); cx.notify() }))
             .on_action(cx.listener(|this, _: &commands::PreviousSection, _, cx| { this.section_step(false, cx); cx.notify() }))
             .on_action(cx.listener(|this, _: &commands::NextSection, _, cx| { this.section_step(true, cx); cx.notify() }))
-            .on_action(cx.listener(|this, _: &commands::SelectTrackAbove, _, cx| this.select_track_by(-1, cx)))
-            .on_action(cx.listener(|this, _: &commands::SelectTrackBelow, _, cx| this.select_track_by(1, cx)))
+            .on_action(cx.listener(|this, _: &commands::SelectTrackAbove, _, cx| if !this.brace_arrow(0, 1, cx) { this.select_track_by(-1, cx) }))
+            .on_action(cx.listener(|this, _: &commands::SelectTrackBelow, _, cx| if !this.brace_arrow(0, -1, cx) { this.select_track_by(1, cx) }))
             .on_action(cx.listener(|this, _: &commands::MoveLeftOneFrame, _, cx| this.frame_step(-1.0, cx)))
             .on_action(cx.listener(|this, _: &commands::MoveRightOneFrame, _, cx| this.frame_step(1.0, cx)))
             .on_action(cx.listener(|this, _: &commands::FitTracks, _, cx| this.fit_tracks(cx)))
@@ -1678,6 +1707,7 @@ impl Render for Timeline {
             .on_action(cx.listener(|this, _: &commands::NarrowGrid, _, cx| this.grid_narrower(cx)))
             .on_action(cx.listener(|this, _: &commands::WidenGrid, _, cx| this.grid_wider(cx)))
             .on_action(cx.listener(|this, _: &commands::TripletGrid, _, cx| this.grid_triplet(cx)))
+            .on_action(cx.listener(|this, _: &commands::FixedOrAdaptiveGrid, _, cx| this.grid_adaptive(cx)))
             .on_action(cx.listener(|this, _: &commands::ZoomIn, _, cx| this.zoom_key(crate::nav::ZOOM_KEY, cx)))
             .on_action(cx.listener(|this, _: &commands::ZoomOut, _, cx| this.zoom_key(1.0 / crate::nav::ZOOM_KEY, cx)))
             .on_action(cx.listener(|this, _: &commands::ZoomToSelection, _, cx| { this.zoom_to_selection(cx); }))
@@ -1770,8 +1800,15 @@ impl Render for Timeline {
             .on_action(cx.listener(|this, _: &commands::Copy, _, cx| { this.copy(cx); cx.notify() }))
             .on_action(cx.listener(|this, _: &commands::Paste, _, cx| { this.paste(cx); cx.notify() }))
             .on_action(cx.listener(|this, _: &commands::Duplicate, _, cx| { this.duplicate(cx); cx.notify() }))
-            .on_action(cx.listener(|this, _: &commands::NudgeLeft, _, cx| { this.nudge(-1.0, cx); cx.notify() }))
-            .on_action(cx.listener(|this, _: &commands::NudgeRight, _, cx| { this.nudge(1.0, cx); cx.notify() }))
+            .on_action(cx.listener(|this, _: &commands::NudgeLeft, _, cx| { if !this.brace_arrow(-1, 0, cx) { this.nudge(-1.0, cx); } cx.notify() }))
+            .on_action(cx.listener(|this, _: &commands::NudgeRight, _, cx| { if !this.brace_arrow(1, 0, cx) { this.nudge(1.0, cx); } cx.notify() }))
+            .on_action(cx.listener(|this, _: &commands::InsertToNextEdge, _, cx| this.insert_to_edge(1, cx)))
+            .on_action(cx.listener(|this, _: &commands::InsertToPreviousEdge, _, cx| this.insert_to_edge(-1, cx)))
+            .on_action(cx.listener(|this, _: &commands::DoubleLoop, _, cx| this.resize_loop(timeline_loop::LoopSize::Double, cx)))
+            .on_action(cx.listener(|this, _: &commands::HalveLoop, _, cx| this.resize_loop(timeline_loop::LoopSize::Halve, cx)))
+            .on_action(cx.listener(|this, _: &commands::LengthenLoop, _, cx| this.resize_loop(timeline_loop::LoopSize::Longer, cx)))
+            .on_action(cx.listener(|this, _: &commands::ShortenLoop, _, cx| this.resize_loop(timeline_loop::LoopSize::Shorter, cx)))
+            .on_action(cx.listener(|this, _: &commands::SelectLoopContents, _, cx| { this.select_loop_contents(cx); cx.notify() }))
             .on_action(cx.listener(|this, _: &commands::DeleteTime, _, cx| { this.delete_time(cx); cx.notify() }))
             .on_action(cx.listener(|this, _: &commands::InsertSilence, _, cx| { this.insert_silence(cx); cx.notify() }))
             .on_action(cx.listener(|this, _: &commands::FadeIn, _, cx| { this.fade_to(true, cx); cx.notify() }))
@@ -1870,6 +1907,7 @@ impl Render for Timeline {
                         MouseButton::Left,
                         cx.listener(|this, ev: &MouseDownEvent, window, cx| {
                             this.tb.edit = None; // a toolbar display being typed closes when the timeline is clicked
+                            this.brace_picked = false; // a click anywhere but the brace lets go of it (loop_up picks it again)
                             // A click on the ruler moves the playhead (the app plays on from there while playing).
                             let (ox, oy, _, _) = this.area.get();
                             let (x, y) = (f32::from(ev.position.x) - ox, f32::from(ev.position.y) - oy);
@@ -2134,6 +2172,13 @@ impl Render for Timeline {
                         if ev.modifiers.alt && ev.modifiers.shift {
                             // Option+Shift+wheel: the waveforms taller or shorter (Pro Tools' waveform zoom).
                             this.wave_zoom_by(crate::navgrab::wave_wheel(if dy != 0.0 { dy } else { dx }), cx);
+                            return;
+                        }
+                        if ev.modifiers.alt && !ev.modifiers.platform && !ev.modifiers.control && crate::commands::KeySet::saved() == crate::commands::KeySet::Live {
+                            // Live's Option+wheel: the height of the track under the pointer (or the selected time's tracks).
+                            let (_, oy, _, _) = this.area.get();
+                            let z = match ev.delta { ScrollDelta::Lines(l) => (if l.y != 0.0 { l.y } else { l.x }) * 40.0, _ => if dy != 0.0 { dy } else { dx } };
+                            this.wheel_height(f32::from(ev.position.y) - oy, z, cx);
                             return;
                         }
                         if ev.modifiers.platform || ev.modifiers.control || ev.modifiers.alt {

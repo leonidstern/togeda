@@ -230,10 +230,22 @@ actions!(
         /// Option+Shift+E: the Clip View takes the tracks' room, and back (Bitwig's Edit view, pick 72).
         ExpandClipView,
         /// Option+4: Snap on and off. Option+1 and 2: a narrower or wider grid. Option+3: triplets on and off.
+        /// Option+5: Fixed or Adaptive Grid. Live keys: Cmd+1 to 5 as in Live.
         SnapToggle,
         NarrowGrid,
         WidenGrid,
         TripletGrid,
+        FixedOrAdaptiveGrid,
+        /// Live's Option+← and →: the insert line to the previous or next clip edge or section on the selected tracks.
+        InsertToPreviousEdge,
+        InsertToNextEdge,
+        /// Live's Cmd+↑ / ↓ / → / ←: the loop twice or half as long, a grid step longer or shorter.
+        DoubleLoop,
+        HalveLoop,
+        LengthenLoop,
+        ShortenLoop,
+        /// Live's Cmd+Shift+L: the loop's time on every track is selected.
+        SelectLoopContents,
         /// = and - (Cmd+] and Cmd+[ in Pro Tools): zoom in or out round the playhead.
         ZoomIn,
         ZoomOut,
@@ -509,13 +521,14 @@ pub static COMMANDS: &[Command] = &[
     // F in Pro Tools; Live's Cmd+Option+F and F; Logic's Control+Option+X and Cmd+Option+F.
     Command { name: "Crossfade", menu: "Edit", place: Place::Timeline, keys: [&["f"], &["cmd-alt-f", "f"], &["ctrl-alt-x", "cmd-alt-f"]], action: || Box::new(Crossfade), line: false },
     Command { name: "Remove Crossfade", menu: "Edit", place: Place::Timeline, keys: same(&[]), action: || Box::new(RemoveCrossfade), line: false },
-    Command { name: "Trim to Selection", menu: "Edit", place: Place::Timeline, keys: same(&["alt-shift-t"]), action: || Box::new(TrimToSelection), line: true },
+    // Live's Crop is Cmd+Shift+J.
+    Command { name: "Trim to Selection", menu: "Edit", place: Place::Timeline, keys: [&["alt-shift-t"], &["cmd-shift-j", "alt-shift-t"], &["alt-shift-t"]], action: || Box::new(TrimToSelection), line: true },
     Command { name: "Trim Start to Insert Line", menu: "Edit", place: Place::Timeline, keys: same(&["alt-shift-["]), action: || Box::new(TrimStartToInsertLine), line: false },
     Command { name: "Trim End to Insert Line", menu: "Edit", place: Place::Timeline, keys: same(&["alt-shift-]"]), action: || Box::new(TrimEndToInsertLine), line: false },
     Command { name: "Trim End to Next Clip", menu: "Edit", place: Place::Timeline, keys: same(&[]), action: || Box::new(TrimToNextClip), line: false },
     Command { name: "Trim Start to Previous Clip", menu: "Edit", place: Place::Timeline, keys: same(&[]), action: || Box::new(TrimToPreviousClip), line: false },
     // Rename Clip is Option+Shift+N; Mute Clip Control+M (Live's 0); Lock Clip has no key (Pro Tools' Time Lock).
-    Command { name: "Rename Clip…", menu: "Clip", place: Place::Timeline, keys: same(&["alt-shift-n"]), action: || Box::new(RenameClip), line: false },
+    Command { name: "Rename Clip…", menu: "Clip", place: Place::Timeline, keys: [&["alt-shift-n"], &["cmd-r", "alt-shift-n"], &["alt-shift-n"]], action: || Box::new(RenameClip), line: false },
     Command { name: "Mute Clip", menu: "Clip", place: Place::Timeline, keys: [&["ctrl-m"], &["0"], &["ctrl-m"]], action: || Box::new(MuteClip), line: false },
     Command { name: "Lock Clip", menu: "Clip", place: Place::Timeline, keys: same(&[]), action: || Box::new(LockClip), line: false },
     Command { name: "Clip Gain Up 1 dB", menu: "Clip", place: Place::Timeline, keys: same(&["ctrl-shift-up"]), action: || Box::new(ClipGainUp), line: true },
@@ -563,8 +576,11 @@ pub static COMMANDS: &[Command] = &[
     Command { name: "Select Previous Clip", menu: "Edit", place: Place::Timeline, keys: [&["ctrl-cmd-l"], &["ctrl-cmd-l"], &["left"]], action: || Box::new(SelectPreviousClip), line: false },
     Command { name: "Select Next Clip", menu: "Edit", place: Place::Timeline, keys: [&["ctrl-cmd-'"], &["ctrl-cmd-'"], &["right"]], action: || Box::new(SelectNextClip), line: false },
     // Pro Tools' hit navigation (Logic: Control+. and ,); the Select to keys are the same in every set (docs/guide/11-shortcuts.md).
-    Command { name: "Go to Next Hit", menu: "Edit", place: Place::Timeline, keys: [&["alt-right"], &["alt-right"], &["ctrl-."]], action: || Box::new(GoToNextHit), line: false },
-    Command { name: "Go to Previous Hit", menu: "Edit", place: Place::Timeline, keys: [&["alt-left", "alt-tab"], &["alt-left"], &["ctrl-,"]], action: || Box::new(GoToPreviousHit), line: false },
+    // Live's Option+arrows go to clip edges (pick 10), so hits have no key in the Live set.
+    Command { name: "Go to Next Hit", menu: "Edit", place: Place::Timeline, keys: [&["alt-right"], &[], &["ctrl-."]], action: || Box::new(GoToNextHit), line: false },
+    Command { name: "Go to Previous Hit", menu: "Edit", place: Place::Timeline, keys: [&["alt-left", "alt-tab"], &[], &["ctrl-,"]], action: || Box::new(GoToPreviousHit), line: false },
+    Command { name: "Insert Line to Next Clip Edge", menu: "Edit", place: Place::Timeline, keys: [&[], &["alt-right"], &[]], action: || Box::new(InsertToNextEdge), line: false },
+    Command { name: "Insert Line to Previous Clip Edge", menu: "Edit", place: Place::Timeline, keys: [&[], &["alt-left"], &[]], action: || Box::new(InsertToPreviousEdge), line: false },
     Command { name: "Select to Next Hit", menu: "Edit", place: Place::Timeline, keys: [&["shift-alt-right", "shift-tab"], &["shift-alt-right"], &["shift-alt-right"]], action: || Box::new(SelectToNextHit), line: false },
     Command { name: "Select to Previous Hit", menu: "Edit", place: Place::Timeline, keys: [&["shift-alt-left", "shift-alt-tab"], &["shift-alt-left"], &["shift-alt-left"]], action: || Box::new(SelectToPreviousHit), line: false },
     Command { name: "Move Selection to Track Above", menu: "Edit", place: Place::Timeline, keys: same(&["ctrl-p"]), action: || Box::new(MoveSelectionUp), line: false },
@@ -582,11 +598,13 @@ pub static COMMANDS: &[Command] = &[
     Command { name: "Show or Hide Tempo Track", menu: "View", place: Place::Timeline, keys: same(&[]), action: || Box::new(ShowTempoTrack), line: false },
     Command { name: "Show or Hide Plan", menu: "View", place: Place::Timeline, keys: same(&[]), action: || Box::new(ShowPlanRow), line: false },
     Command { name: "Show or Hide Takes", menu: "Track", place: Place::Timeline, keys: [&["u"], &["u"], &["alt-f"]], action: || Box::new(ShowTakes), line: false },
-    // Snap and grid (docs/guide/11-shortcuts.md "Narrow Grid / Widen Grid", "Triplet Grid", "Snap On or Off"): Option+1 to 4 in every set.
-    Command { name: "Snap On or Off", menu: "View", place: Place::Timeline, keys: same(&["alt-4"]), action: || Box::new(SnapToggle), line: true },
-    Command { name: "Narrow Grid", menu: "View", place: Place::Timeline, keys: same(&["alt-1"]), action: || Box::new(NarrowGrid), line: false },
-    Command { name: "Widen Grid", menu: "View", place: Place::Timeline, keys: same(&["alt-2"]), action: || Box::new(WidenGrid), line: false },
-    Command { name: "Triplet Grid On or Off", menu: "View", place: Place::Timeline, keys: same(&["alt-3"]), action: || Box::new(TripletGrid), line: false },
+    // Snap and grid (docs/guide/11-shortcuts.md "Narrow Grid / Widen Grid", "Triplet Grid", "Snap On or Off"): Option+1 to 5 in every
+    // set; the Live set adds Live's Cmd+1 to 5 (Leo 2026-12-02, Live's small details pick 2), where project tabs keep Control+Tab.
+    Command { name: "Snap On or Off", menu: "View", place: Place::Timeline, keys: [&["alt-4"], &["cmd-4", "alt-4"], &["alt-4"]], action: || Box::new(SnapToggle), line: true },
+    Command { name: "Narrow Grid", menu: "View", place: Place::Timeline, keys: [&["alt-1"], &["cmd-1", "alt-1"], &["alt-1"]], action: || Box::new(NarrowGrid), line: false },
+    Command { name: "Widen Grid", menu: "View", place: Place::Timeline, keys: [&["alt-2"], &["cmd-2", "alt-2"], &["alt-2"]], action: || Box::new(WidenGrid), line: false },
+    Command { name: "Triplet Grid On or Off", menu: "View", place: Place::Timeline, keys: [&["alt-3"], &["cmd-3", "alt-3"], &["alt-3"]], action: || Box::new(TripletGrid), line: false },
+    Command { name: "Fixed or Adaptive Grid", menu: "View", place: Place::Timeline, keys: [&["alt-5"], &["cmd-5", "alt-5"], &["alt-5"]], action: || Box::new(FixedOrAdaptiveGrid), line: false },
     // Zoom (guide 11): Pro Tools Cmd+] / Cmd+[, Live Cmd+= / Cmd+-, Logic Cmd+→ / Cmd+←, and = / - in all.
     Command { name: "Zoom In", menu: "View", place: Place::Timeline, keys: [&["cmd-]", "="], &["cmd-=", "="], &["cmd-right", "="]], action: || Box::new(ZoomIn), line: true },
     Command { name: "Zoom Out", menu: "View", place: Place::Timeline, keys: [&["cmd-[", "-", "cmd--"], &["cmd--", "-"], &["cmd-left", "-"]], action: || Box::new(ZoomOut), line: false },
@@ -647,6 +665,12 @@ pub static COMMANDS: &[Command] = &[
     Command { name: "Loop Playback", menu: "Transport", place: Place::Timeline, keys: [&["cmd-shift-l", "l", "num4"], &["cmd-l", "l", "num4"], &["c", "u", "cmd-u"]], action: || Box::new(LoopPlayback), line: true },
     Command { name: "Set Loop Start", menu: "Transport", place: Place::Timeline, keys: same(&["i"]), action: || Box::new(SetLoopStart), line: false },
     Command { name: "Set Loop End", menu: "Transport", place: Place::Timeline, keys: same(&["o"]), action: || Box::new(SetLoopEnd), line: false },
+    // Live's loop brace keys (pick 11); a click on the brace selects it, then the arrows move it (timeline_loop.rs).
+    Command { name: "Double Loop", menu: "Transport", place: Place::Timeline, keys: [&[], &["cmd-up"], &[]], action: || Box::new(DoubleLoop), line: false },
+    Command { name: "Halve Loop", menu: "Transport", place: Place::Timeline, keys: [&[], &["cmd-down"], &[]], action: || Box::new(HalveLoop), line: false },
+    Command { name: "Lengthen Loop", menu: "Transport", place: Place::Timeline, keys: [&[], &["cmd-right"], &[]], action: || Box::new(LengthenLoop), line: false },
+    Command { name: "Shorten Loop", menu: "Transport", place: Place::Timeline, keys: [&[], &["cmd-left"], &[]], action: || Box::new(ShortenLoop), line: false },
+    Command { name: "Select Loop Contents", menu: "Edit", place: Place::Timeline, keys: [&[], &["cmd-shift-l"], &[]], action: || Box::new(SelectLoopContents), line: false },
     Command { name: "Next Cut Mark", menu: "Transport", place: Place::Editor, keys: same(&["alt-shift-."]), action: || Box::new(NextCut), line: true },
     Command { name: "Previous Cut Mark", menu: "Transport", place: Place::Editor, keys: same(&["alt-shift-,"]), action: || Box::new(PreviousCut), line: false },
     Command { name: "Add Section at Playhead", menu: "Transport", place: Place::Timeline, keys: [&["numenter"], &["numenter"], &["alt-'"]], action: || Box::new(AddSection), line: true },
@@ -717,12 +741,12 @@ pub const SUBMENUS: &[(&str, &str, &[&str])] = &[
     ("Edit", "Trim Clip", &["Trim to Selection", "Trim Start to Insert Line", "Trim End to Insert Line", "Trim End to Next Clip", "Trim Start to Previous Clip"]),
     ("Edit", "Fades", &["Fades…", "Fade In to Insert Line", "Fade Out from Insert Line", "Crossfade", "Remove Crossfade", "Delete Fades"]),
     ("Edit", "Time", &["Insert Silence on These Tracks", "Delete and Close Gap", "Close Gaps"]),
-    ("Edit", "Select", &["Select All After Insert Line", "Select Previous Clip", "Select Next Clip", "Restore Last Selection", "Restore Next Selection"]),
+    ("Edit", "Select", &["Select All After Insert Line", "Select Previous Clip", "Select Next Clip", "Select Loop Contents", "Restore Last Selection", "Restore Next Selection"]),
     ("Edit", "Automation", &["Automation Follows Edit"]),
     ("Clip", "Clip Gain", &["Clip Gain Up 1 dB", "Clip Gain Down 1 dB", "Reset Clip Gain"]),
     ("Track", "Timebase", &["Timebase: Bars", "Timebase: Time", "Set All Tracks to Bars", "Set All Tracks to Time"]),
     ("View", "Track Height", &["Taller Tracks", "Shorter Tracks", "Taller Selected Tracks", "Shorter Selected Tracks", "Standard Track Height"]),
-    ("View", "Grid", &["Snap On or Off", "Triplet Grid On or Off", "Narrow Grid", "Widen Grid"]),
+    ("View", "Grid", &["Snap On or Off", "Triplet Grid On or Off", "Narrow Grid", "Widen Grid", "Fixed or Adaptive Grid"]),
     ("File", "Picture", &["Add New Cut…", "Compare with Earlier Cut…", "Spot Video…", "Offset for You…", "Set Picture Timecode…", "Lock Picture", "Add Head and Tail Pops…", "Check 2-Pop Sync", "Sections from Cut Marks", "Add Guide Audio from Video", "Share Picture Copy…", "Stop Sharing the Picture…", "New Cut from Link…", "Make Playable Copy…", "Delete Picture Track…"]),
     ("View", "Picture Size", &["Quarter Size", "Half Size", "Actual Size", "Double Size"]),
     ("Audio", "Buffer Size", &["64 Samples", "128 Samples", "256 Samples", "512 Samples", "1024 Samples", "2048 Samples"]),
@@ -837,8 +861,9 @@ pub fn use_keys(set: KeySet, cx: &mut App) {
 /// Once at start (after `kit::init`): binds this person's key set.
 pub fn init(cx: &mut App) {
     let mut keys = bindings(KeySet::saved(), cx);
-    // Cmd+1 to Cmd+8 pick a project tab, in every key set.
-    macro_rules! tab_keys { ($($k:literal => $a:ident),*) => {$( keys.push(KeyBinding::new(concat!("cmd-", $k), $a, None)); )*}; }
+    // Cmd+1 to Cmd+8 pick a project tab, except with Live's keys: Cmd+1 to 5 are Live's grid keys there, so tabs keep
+    // Control+Tab (Leo 2026-12-02, Live's small details pick 2).
+    macro_rules! tab_keys { ($($k:literal => $a:ident),*) => {$( if KeySet::saved() != KeySet::Live { keys.push(KeyBinding::new(concat!("cmd-", $k), $a, None)); } )*}; }
     tab_keys!("1" => ShowTab1, "2" => ShowTab2, "3" => ShowTab3, "4" => ShowTab4, "5" => ShowTab5, "6" => ShowTab6, "7" => ShowTab7, "8" => ShowTab8);
     keys.push(KeyBinding::new("cmd-,", AppSettings, None)); // the Mac's own key in every key set, not in the table
     // Help's Keyboard Shortcuts (Cmd+/, PUX-167; Logic also Option+K) and Info Bar Help (?, web InfoBar).

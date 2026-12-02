@@ -243,9 +243,27 @@ signature changes along.
 - **Drag past the edge**: drag a clip, an edge, a range, a fade or an
   automation point to the edge of the window and the view scrolls along,
   faster the further out you go. Clips and ranges also scroll up and down.
-- **Grid**: **Option+1** narrows it, **Option+2** widens it, **Option+3**
-  switches it to triplets and back (1/8 to 1/8T), **Option+4** turns Snap on
-  or off. The **Snap** pop-up in the toolbar has every grid, triplets too.
+- **Grid**: new projects start on Live's **adaptive** grid, which follows the
+  zoom: **Narrowest**, **Narrow**, **Medium**, **Wide** or **Widest** lines
+  apart, whatever the zoom. **Option+1** narrows it, **Option+2** widens it,
+  **Option+3** switches it to triplets and back (1/8 to 1/8T), **Option+4**
+  turns Snap on or off and **Option+5** switches between the adaptive grid
+  and the last fixed one. The **Snap** pop-up in the toolbar has every grid,
+  adaptive and triplets too. With Live keys these are **Cmd+1** to **Cmd+5**.
+- **Snap off for a moment**: hold **Cmd** while you drag and the drag ignores
+  the grid; with Snap off, **Cmd** brings it back for that drag. **Option**
+  copies a clip once you've moved it a few pixels, so a small slip on a click
+  never makes a copy.
+- **Live keys' mouse**: with the Live key set, **Shift+click** on a clip's name
+  bar takes every clip between it and the selected one, **Cmd+click** adds or
+  removes one, **Shift+Option+drag** slides the audio or notes inside a clip
+  (a MIDI clip that loops doesn't slide) or selects time on its name bar,
+  **Shift+drag** an edge stretches the clip, and **Option+scroll** makes the
+  track under the pointer taller or shorter. A click on the loop brace picks
+  it and selects its time: then the arrows move it, **Cmd+↑** / **Cmd+↓**
+  double or halve it, **Cmd+→** / **Cmd+←** add or take off a grid step and
+  **Cmd+Shift+L** selects its time again. **Option+→** / **Option+←** move the
+  insert line to the next or previous clip edge.
 - **Nudge**: the **Nudge** pop-up next to Snap sets how far the arrow keys
   move clips: the grid, a note (1/16, 1/32, 1/64) or a time (1, 10 or 100
   ms, or one frame with a picture track). With nothing selected, the arrows move

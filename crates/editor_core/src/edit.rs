@@ -169,6 +169,9 @@ pub struct DragSpec {
 
 /// How near a cut mark, in pixels, a dragged edge snaps to it.
 pub const MARK_PX: f32 = 8.0;
+/// How far an Option-drag moves before it copies (a plain drag: 3 px). Ardour's 12: an Option-click with a shaky
+/// hand selects, it doesn't copy.
+pub const COPY_PX: f32 = 12.0;
 
 /// The nearest mark within `tol` of `beat`.
 pub fn near_mark(beat: f64, marks: &[f64], tol: f64) -> Option<f64> {
@@ -260,6 +263,15 @@ pub fn plan(tl: &Project, d: &DragSpec) -> Plan {
 pub fn roll_neighbor<'a>(tl: &'a Project, id: &str, start: f64, len: f64, left: bool) -> Option<&'a project::Clip> {
     let t = tl.tracks.iter().find(|t| t.clips.iter().any(|c| c.id == id))?;
     t.clips.iter().find(|c| c.id != id && !c.lock && (if left { c.start_beats + c.len_beats - start } else { c.start_beats - (start + len) }).abs() < 1e-4)
+}
+
+/// Shift-click with Live's keys: every clip from the first picked (`anchor`) to the clicked one (`to`), across the
+/// tracks between them and the time from the earliest start to the latest end of the two, in track order.
+pub fn clips_between(tl: &Project, anchor: &str, to: &str) -> Vec<String> {
+    let at = |id: &str| tl.tracks.iter().enumerate().find_map(|(ti, t)| t.clips.iter().find(|c| c.id == id).map(|c| (ti, c.start_beats, c.start_beats + c.len_beats)));
+    let (Some(a), Some(b)) = (at(anchor), at(to)) else { return vec![to.to_string()] };
+    let (r0, r1, s, e) = (a.0.min(b.0), a.0.max(b.0), a.1.min(b.1), a.2.max(b.2));
+    tl.tracks[r0..=r1].iter().flat_map(|t| t.clips.iter().filter(|c| c.start_beats < e - 1e-9 && c.start_beats + c.len_beats > s + 1e-9).map(|c| c.id.clone())).collect()
 }
 
 /// Where the dragged clips would land: (track row, start, length) in beats.
@@ -880,6 +892,13 @@ mod tests {
         assert!(save_problem(&gone).contains("moved or deleted"));
         assert!(save_problem(&anyhow::anyhow!("x.lock is being written by an agent; try again")).contains("an agent is writing"));
         assert_eq!(save_problem(&anyhow::anyhow!("odd")), "Not saved: odd");
+    }
+    #[test]
+    fn shift_click_with_live_keys_takes_everything_between() {
+        let t = tl();
+        assert_eq!(clips_between(&t, "a2", "b1"), vec!["a1", "a2", "b1"], "a1 overlaps 2..12 too");
+        assert_eq!(clips_between(&t, "a1", "a1"), vec!["a1"]);
+        assert_eq!(clips_between(&t, "gone", "b1"), vec!["b1"]);
     }
     #[test]
     fn hits_zones_and_tracks() {

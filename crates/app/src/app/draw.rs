@@ -477,7 +477,7 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
             }
         }
         if ov.looped.has() {
-            paint_brace(window, cx, &ov.looped, x_of(ov.looped.s), x_of(ov.looped.e), oy);
+            paint_brace(window, cx, &ov.looped, ov.brace, x_of(ov.looped.s), x_of(ov.looped.e), oy);
         }
         // The punch range: a red bar along the ruler's bottom edge.
         if let Some((s0, e0)) = ov.punch {
@@ -850,12 +850,12 @@ fn padlock(window: &mut Window, x: f32, y: f32, c: Hsla) {
 }
 /// The loop brace in the play strip (canvas.ts, Live's): light blue while the loop plays, grey while off, a dark
 /// outline, a hollow triangle at each end and its length in words when it fits.
-fn paint_brace(window: &mut Window, cx: &mut App, l: &crate::looping::Loop, a: f32, b: f32, oy: f32) {
+fn paint_brace(window: &mut Window, cx: &mut App, l: &crate::looping::Loop, picked: bool, a: f32, b: f32, oy: f32) {
     use crate::looping::BARS_END;
     let (top, h) = (oy + BARS_END + 3.0, RULER_H - BARS_END - 7.0);
     let (a, b) = (a.round(), b.round());
     window.paint_quad(fill(rect(a, top, b - a, h), hex(if l.on { theme::SEL_TIME } else { theme::FILL_4_SOLID })));
-    outline(window, a, top, b - a, h, hex(theme::EDGE));
+    outline(window, a, top, b - a, h, hex(if picked { theme::ACCENT } else { theme::EDGE }));
     if b - a >= 2.0 * h {
         let t = h - 4.0;
         for (x0, dir) in [(a + 2.0, 1.0f32), (b - 2.0, -1.0)] {

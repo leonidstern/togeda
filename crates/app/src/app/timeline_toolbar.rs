@@ -72,7 +72,9 @@ impl Timeline {
     /// The grid edits snap to, in beats: the chosen one, or a tick while Snap is off.
     pub(super) fn grid_step(&self) -> f64 { self.tb.grid.snap_step(self.view.ppb, BEATS_PER_BAR) }
     /// The chosen grid in beats, or the zoom's own while Snap is off (for what needs real lines: Separate Clip on Grid, Nudge by Grid).
-    pub(super) fn grid_or_auto(&self) -> f64 { self.tb.grid.step(self.view.ppb, BEATS_PER_BAR).unwrap_or_else(|| edit::grid_step(self.view.ppb)) }
+    pub(super) fn grid_or_auto(&self) -> f64 { self.tb.grid.drag_step(!self.tb.grid.on, self.view.ppb, BEATS_PER_BAR).unwrap_or_else(|| edit::grid_step(self.view.ppb)) }
+    /// What a drag snaps with: `cmd` held skips the grid with Snap on and brings it back with Snap off (Live).
+    pub(super) fn drag_step(&self, cmd: bool) -> Option<f64> { self.tb.grid.drag_step(cmd, self.view.ppb, BEATS_PER_BAR) }
     /// One Nudge in beats.
     pub(super) fn nudge_beats(&self) -> f64 { self.tb.nudge.beats(self.grid_or_auto(), self.data.project.bpm) }
     fn set_grid(&mut self, g: Grid, cx: &mut Context<Self>) {
@@ -85,6 +87,7 @@ impl Timeline {
     pub(super) fn grid_narrower(&mut self, cx: &mut Context<Self>) { let g = self.tb.grid.narrower(); self.set_grid(g, cx) }
     pub(super) fn grid_wider(&mut self, cx: &mut Context<Self>) { let g = self.tb.grid.wider(); self.set_grid(g, cx) }
     pub(super) fn grid_triplet(&mut self, cx: &mut Context<Self>) { let g = self.tb.grid.toggle_triplet(); self.set_grid(g, cx) }
+    pub(super) fn grid_adaptive(&mut self, cx: &mut Context<Self>) { let g = self.tb.grid.toggle_adaptive(); self.set_grid(g, cx) }
     fn set_nudge(&mut self, n: Nudge, cx: &mut Context<Self>) {
         self.tb.nudge = n;
         crate::prefs::set("nudge", n.id().into());
