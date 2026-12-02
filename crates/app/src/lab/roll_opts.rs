@@ -495,6 +495,82 @@ fn fresh_row(lab: &mut Lab, label: &str, d: Fresh) -> AnyElement {
         .into_any_element()
 }
 
+// ---------- The lanes bar (Leo 2026-12-02, on Velocity | Chance | Pitch Bend | Mod Wheel | More: "need this more smart
+// ux"), each under the P2 roll.
+
+#[derive(Clone, Copy)]
+enum Glyph { Vel, Chance, Bend, Mod }
+
+/// A lane's small drawing, 12 x 12: stems, a die's dot, a bend, a wave.
+fn glyph(g: Glyph, ink: theme::Col) -> AnyElement {
+    canvas(|_, _, _| (), move |b, _, window, _| {
+        let (x, y) = (f32::from(b.origin.x), f32::from(b.origin.y));
+        let c = theme::c(ink);
+        match g {
+            Glyph::Vel => for (k, hh) in [6.0f32, 10.0, 4.0].iter().enumerate() { block(window, x + 2.0 + k as f32 * 4.0, y + 12.0 - hh, 1.0, *hh, c); },
+            Glyph::Chance => {
+                window.paint_quad(quad(r(x + 1.0, y + 1.0, 10.0, 10.0), Corners::all(px(theme::R2)), transparent_black(), Edges::all(px(theme::LINE_W)), c, BorderStyle::default()));
+                block(window, x + 5.0, y + 5.0, 2.0, 2.0, c);
+            }
+            Glyph::Bend | Glyph::Mod => {
+                let mut pb = gpui::PathBuilder::stroke(px(theme::LINE_W));
+                pb.move_to(point(px(x + 1.0), px(y + 6.0)));
+                for k in 1..=10 {
+                    let t = k as f32 / 10.0;
+                    let v = if matches!(g, Glyph::Bend) { (t * std::f32::consts::PI).sin() * -4.0 } else { (t * std::f32::consts::TAU * 2.0).sin() * 3.0 };
+                    pb.line_to(point(px(x + 1.0 + t * 10.0), px(y + 6.0 + v)));
+                }
+                if let Ok(p) = pb.build() { window.paint_path(p, c); }
+            }
+        }
+    }).size(theme::sp(3.)).flex_none().into_any_element()
+}
+
+fn lane_bar(look: usize) -> AnyElement {
+    let bar = || div().flex().items_center().gap(theme::sp(1.)).h(px(theme::H_CTL)).px(theme::sp(2.)).bg(theme::c(theme::FILL_1_SOLID)).w(px(theme::H_TRACK * 15.5));
+    let dot = |on: bool| div().size(theme::sp(1.5)).flex_none().rounded(theme::round(6.0)).bg(theme::c(if on { theme::ACCENT } else { theme::FILL_3 }));
+    let item = |g: Glyph, s: &str, lit: bool| div().flex().items_center().gap(theme::sp(1.)).h(px(theme::H_CTL_SM)).px(theme::sp(2.)).rounded(px(theme::R1))
+        .bg(theme::c(if lit { theme::FILL_4 } else { theme::FILL_2 })).child(glyph(g, if lit { theme::FG } else { theme::FG_2 })).child(words(s, theme::FG, theme::T_XS));
+    match look {
+        0 => bar().child(chip("Velocity", true)).child(chip("Chance", false)).child(chip("Pitch Bend", false)).child(chip("Mod Wheel", false)).child(chip("More ▾", false)).into_any_element(),
+        1 => bar().child(div().flex().p(theme::sp(0.5)).gap(theme::sp(0.5)).rounded(px(theme::R2)).bg(theme::c(theme::FILL_2))
+                .child(item(Glyph::Vel, "Vel", true)).child(item(Glyph::Chance, "Chance", false)).child(item(Glyph::Bend, "Bend", false)).child(item(Glyph::Mod, "Mod", false)))
+            .child(chip("+", false)).into_any_element(),
+        2 => bar()
+            .child(div().flex().items_center().gap(theme::sp(1.)).child(dot(true)).child(item(Glyph::Vel, "Vel", true)))
+            .child(div().flex().items_center().gap(theme::sp(1.)).child(dot(true)).child(item(Glyph::Bend, "Bend", false)))
+            .child(div().w(theme::sp(2.)))
+            .child(chip("+ Chance, Mod, CC…", false))
+            .child(words("the lanes with data come first, a dot on each", theme::FG_3, theme::T_MICRO)).into_any_element(),
+        3 => div().flex().items_center().gap(theme::sp(2.)).h(px(theme::H_CTL)).px(theme::sp(2.))
+            .child(words("No bar: the lane's name is a drop-down in its own top-left corner (above, in the lane)", theme::FG_3, theme::T_XS)).into_any_element(),
+        _ => {
+            let lane = |g: Glyph, s: &str| div().flex().h(px(theme::H_TRACK * 0.6)).w(px(theme::H_TRACK * 15.5)).border_t_1().border_color(theme::c(theme::EDGE))
+                .child(div().flex().items_center().gap(theme::sp(1.)).px(theme::sp(1.)).w(theme::sp(11.5)).flex_none().bg(theme::c(theme::PAGE)).child(glyph(g, theme::FG_2)).child(words(s, theme::FG_2, theme::T_MICRO)))
+                .child(div().flex_1().bg(theme::c(theme::SUNK)));
+            div().flex().flex_col().child(lane(Glyph::Bend, "Bend")).child(lane(Glyph::Mod, "Mod"))
+                .child(div().flex().items_center().h(px(theme::H_CTL_SM)).px(theme::sp(1.)).child(words("+ lane", theme::FG_2, theme::T_XS)))
+                .into_any_element()
+        }
+    }
+}
+
+fn lanes_row(lab: &mut Lab, label: &str, look: usize) -> AnyElement {
+    say(lab, format!("Piano roll options · Lanes bar · {label}"));
+    let roll = canvas(|_, _, _| (), move |b, _, window, cx| paint_fresh(Fresh::Heat, b, window, cx)).w(px(theme::H_TRACK * 15.5)).h(px(theme::H_TRACK * 4.0)).flex_none();
+    let mut stack = div().relative().flex().flex_col().child(roll);
+    if look == 3 {
+        // The drop-down over the velocity lane's corner.
+        stack = stack.child(div().absolute().left(theme::sp(11.5)).top(px(theme::H_TRACK * 3.0))
+            .child(div().flex().items_center().h(px(theme::H_CTL_XS)).px(theme::sp(1.5)).rounded(px(theme::R1)).bg(theme::c(theme::FILL_3_SOLID)).child(words("Velocity ▾", theme::FG, theme::T_XS))));
+    }
+    stack = stack.child(lane_bar(look));
+    div().flex().items_start().gap(theme::sp(3.)).border_b_1().border_color(theme::c(theme::FILL_2)).py(theme::sp(1.))
+        .child(div().w(px(theme::H_TRACK * 2.5)).flex_none().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).child(label.to_string()))
+        .child(stack)
+        .into_any_element()
+}
+
 pub fn roll_options(lab: &mut Lab, _: &mut Window, _: &mut Context<Lab>) -> AnyElement {
     let keys = div().flex().flex_col()
         .child(row(lab, "Keys", "K1 · now: grey piano keys, only C named", NOW))
@@ -538,8 +614,15 @@ pub fn roll_options(lab: &mut Lab, _: &mut Window, _: &mut Context<Lab>) -> AnyE
         .child(fresh_row(lab, "P3 · the track's color with a bright left cap and the name; tinted piano keys; velocity bars in the note's color", Fresh::Caps))
         .child(fresh_row(lab, "P4 · dark and quiet, only the selected notes in color (Bitwig); small velocity bars", Fresh::Mono))
         .child(fresh_row(lab, "P5 · bold: a color per note name, thick as it is loud, a shine on top; velocity as circles", Fresh::Bold));
+    let lanes = div().flex().flex_col()
+        .child(lanes_row(lab, "B1 · now: Velocity, Chance, Pitch Bend, Mod Wheel, More", 0))
+        .child(lanes_row(lab, "B2 · one Seg with small drawings and short words, + adds a lane", 1))
+        .child(lanes_row(lab, "B3 · lanes with data first with a dot, the empty ones under + (rec)", 2))
+        .child(lanes_row(lab, "B4 · no bar: the name a drop-down in the lane's corner (Live)", 3))
+        .child(lanes_row(lab, "B5 · two lanes stacked, names in the keys column, + lane under them", 4));
     div().flex().flex_col()
         .child(section("Fresh looks: keys, notes and velocity designed together", fresh))
+        .child(section("The lanes bar (under the P2 roll)", lanes))
         .child(section("Together: today's, then the recommended looks combined", all))
         .child(section("The left panel (Settings, Notes, Tools)", left))
         .child(section("The keys column", keys))
