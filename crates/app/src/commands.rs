@@ -193,6 +193,8 @@ actions!(
         NewMidiTrack,
         /// Cmd+Option+R: a return track (at most four).
         NewReturnTrack,
+        /// Cmd+Shift+. (Pro Tools' All MIDI Notes Off): every instrument lets go of every note, plug-in tails cut.
+        Panic,
         /// Main heard in mono, to check the mix: only I hear it.
         MonoCheck,
         /// Every plug-in bypassed, for a before and after: only I hear it.
@@ -600,6 +602,7 @@ pub static COMMANDS: &[Command] = &[
     // The keypad is Pro Tools' Transport keypad (Logic: Keypad Enter plays too); `keypad` tells its keys apart.
     Command { name: "Play or Stop", menu: "Transport", place: Place::Editor, keys: [&["space", "num0"], &["space", "num0"], &["space", "numenter", "num0"]], action: || Box::new(PlayStop), line: false },
     Command { name: "Record", menu: "Transport", place: Place::Timeline, keys: same(&["r", "f9"]), action: || Box::new(Record), line: false },
+    Command { name: "Panic (All Notes Off)", menu: "Transport", place: Place::Editor, keys: same(&["cmd-shift-."]), action: || Box::new(Panic), line: true },
     Command { name: "Mono (only you hear it)", menu: "Transport", place: Place::Editor, keys: same(&[]), action: || Box::new(MonoCheck), line: false },
     Command { name: "Bypass All Plug-ins (only you hear it)", menu: "Transport", place: Place::Editor, keys: same(&[]), action: || Box::new(BypassAll), line: false },
     Command { name: "Capture MIDI", menu: "Transport", place: Place::Timeline, keys: same(&["cmd-shift-c"]), action: || Box::new(CaptureMidi), line: false },

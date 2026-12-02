@@ -853,6 +853,9 @@ pub enum ClientMsg {
     /// Input monitoring: interface input pair `pair` plays into Main at track `track`'s fader; track -1 is off.
     NativeMonitor { track: i64, pair: i64 },
     NativeLoudReset,
+    /// Panic (recs 28): every chain lets go of every note (CC 120, 123 and Sustain off on all channels) and cuts its
+    /// plug-ins' tails with its next block.
+    Panic,
 }
 
 impl ClientMsg {

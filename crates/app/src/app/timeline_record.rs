@@ -105,6 +105,12 @@ impl Timeline {
         }).detach();
     }
 
+    /// Panic (recs 28): every instrument lets go of every note and every plug-in's tail is cut; playback goes on.
+    pub(in crate::app) fn panic(&mut self, _cx: &mut Context<Self>) {
+        let Some(live) = self.live() else { return self.say("Panic needs the Togeda app") };
+        self.say(if live.panic() { "All notes off" } else { "The Togeda app isn't connected" });
+    }
+
     /// The app ended the take because the disk filled up (recs 17): stop and keep what was recorded, as Stop would.
     pub(in crate::app) fn take_rec_full(&mut self, cx: &mut Context<Self>) {
         let Some(live) = self.live() else { return };

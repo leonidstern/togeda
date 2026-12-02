@@ -999,6 +999,9 @@ impl Live {
     pub fn loudness(&self) -> [f64; 4] { *self.loud.lock().unwrap() }
     /// Starts integrated loudness and the true peak again (a click on the readout).
     pub fn loud_reset(&self) { let _ = self.client.send(&applink::msg::ClientMsg::NativeLoudReset); }
+    /// Panic (recs 28; Pro Tools' All MIDI Notes Off): every instrument lets go of every note, every plug-in's tail
+    /// is cut. False when the app isn't connected.
+    pub fn panic(&self) -> bool { self.client.send(&applink::msg::ClientMsg::Panic).is_ok() }
     pub fn rescan(&self) { let _ = self.client.send(&applink::msg::ClientMsg::Scan); }
     /// A MIDI controller used (`input`) or given feedback, or not.
     pub fn midi_set(&self, port: &str, input: bool, on: bool) {

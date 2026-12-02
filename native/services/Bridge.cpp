@@ -1081,6 +1081,14 @@ void Bridge::handle(const SessionPtr& sp, const json& msg) {
         return;
     }
 
+    if (t == "panic") {
+        // Panic (recs 28; Pro Tools' All MIDI Notes Off): every chain this page plays (prints aside) lets go of every
+        // note and cuts every tail with its next block. No answer.
+        for (auto& [id, tr] : s.tracks)
+            if (tr.chain && id.rfind("render:", 0) != 0) tr.chain->panic();
+        return;
+    }
+
     const std::string track = str(msg, "track", 100);
     if (track.empty()) return fail("bad-request", "missing track");
 

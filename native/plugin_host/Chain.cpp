@@ -434,6 +434,15 @@ void Chain::liveMidi(const uint8_t* d, size_t n) {
     liveQ_[nLive_++] = {0, d[0], d[1], uint8_t(n > 2 ? d[2] : 0), 0};
 }
 
+void Chain::panic() {
+    {
+        std::lock_guard<std::mutex> lock(liveMutex_);
+        nLive_ = 0;  // nothing queued plays after it
+    }
+    panic_.store(true, std::memory_order_release);
+    liveMidiAt_.store(nowMs(), std::memory_order_relaxed);  // stopped in Native: playLive runs the next cycle
+}
+
 bool Chain::playLive(float* left, float* right, int frames, int64_t deadlineNs) DAW_NONBLOCKING {
     if (frames <= 0 || frames > kMaxFrames || cycled_.load(std::memory_order_relaxed)) return false;
     // Only while it's of use (speed fix 1a): from a controller's event until kLiveIdleMs after the last one, and on
@@ -476,6 +485,15 @@ bool Chain::playLive(float* left, float* right, int frames, int64_t deadlineNs) 
 void Chain::processBlock(const BlockHeader& h, float* left, float* right, bool locked, const MidiEvent* events, int nEvents) {
     // Played live (pick 1): at the block's start, ahead of the block's own events.
     MidiEvent merged[kMaxEvents];
+    // Panic (recs 28): All Sound Off, All Notes Off and Sustain off on every channel first, then the block's own.
+    const bool panic = panic_.exchange(false, std::memory_order_acq_rel);
+    if (panic) {
+        int k = 0;
+        for (uint8_t c = 0; c < 16; ++c)
+            for (uint8_t cc : {uint8_t(64), uint8_t(120), uint8_t(123)}) merged[k++] = {0, uint8_t(0xB0 | c), cc, 0, 0};
+        for (int i = 0; i < nEvents && k < kMaxEvents; ++i) merged[k++] = events[i];
+        events = merged, nEvents = k;
+    }
     {
         std::unique_lock<std::mutex> live(liveMutex_, std::try_to_lock);
         // Queued before a long gap with no blocks (stopped): expired, not played at once.
@@ -487,7 +505,7 @@ void Chain::processBlock(const BlockHeader& h, float* left, float* right, bool l
             }
             nLive_ = w;
         }
-        if (live.owns_lock() && nLive_ > 0) {
+        if (live.owns_lock() && nLive_ > 0 && !panic) {
             int k = 0;
             for (int i = 0; i < nLive_ && k < kMaxEvents; ++i) merged[k++] = liveQ_[i];
             for (int i = 0; i < nEvents && k < kMaxEvents; ++i) merged[k++] = events[i];
@@ -553,6 +571,14 @@ void Chain::processBlock(const BlockHeader& h, float* left, float* right, bool l
         } else if (latency_ != epochLatency_) {
             realign = true;
             epochLatency_ = latency_.load();
+        }
+        if (panic) {  // every note let go of and every tail cut; the position and the alignment stay
+            std::fill(&held_[0][0], &held_[0][0] + sizeof held_, uint8_t(0));
+            for (auto& s : slots_) {
+                s->plugin->reset();
+                for (auto& d : s->delay) std::fill(d.begin(), d.end(), 0.0f);
+            }
+            panics_.fetch_add(1, std::memory_order_relaxed);
         }
         // A new instrument in the first slot (a preset of another plug-in, Reload) hears the notes held now
         // (Leo 2026-11-29, live edits): it plays them from the middle instead of waiting for the next hit.

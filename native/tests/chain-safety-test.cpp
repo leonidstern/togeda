@@ -71,6 +71,34 @@ std::shared_ptr<Slot> slotOf(Odd::Kind k, const std::string& name) {
     return s;
 }
 
+// An instrument that counts the controller messages it gets and its resets (Panic, recs 28).
+class Synth final : public Plugin {
+public:
+    std::atomic<int> cc120{0}, cc123{0}, sustainOff{0}, resets{0}, notes{0};
+    bool instrument() const override { return true; }
+    void midi(const MidiEvent* e, int n) override {
+        for (int i = 0; i < n; ++i) {
+            if ((e[i].status & 0xF0) == 0x90 && e[i].data2) notes++;
+            if ((e[i].status & 0xF0) != 0xB0) continue;
+            if (e[i].data1 == 120) cc120++;
+            if (e[i].data1 == 123) cc123++;
+            if (e[i].data1 == 64 && e[i].data2 == 0) sustainOff++;
+        }
+    }
+    int latency() override { return 0; }
+    double tailSeconds() override { return 0; }
+    void reset() override { resets++; }
+    bool process(float*, float*, int, const BlockTime&) override { return true; }
+    std::vector<ParamInfo> params() override { return {}; }
+    void setParam(int, float) override {}
+    bool paramValue(int, float&, std::string&) override { return false; }
+    std::vector<uint8_t> state() override { return {}; }
+    bool setState(const std::vector<uint8_t>&) override { return true; }
+    bool hasEditor() override { return false; }
+    void openEditor(const std::string&) override {}
+    void closeEditor() override {}
+};
+
 // Pushes `blocks` blocks of 0.5 through a live chain and gathers what comes out.
 struct Run {
     std::vector<float> out;
@@ -178,6 +206,29 @@ int main() {
         const auto [name, ms] = c.slowest();
         expect(name == "Heavy Reverb" && ms >= 4.0, "the slowest is named: " + name + " " + std::to_string(ms) + " ms");
         expect(c.slowest().first.empty(), "and the count starts again");
+    }
+    // ---- Panic: every note let go of, every tail cut (recs 28) ----
+    {
+        Chain c(4, 48000, [](std::vector<uint8_t>) {});
+        auto synth = std::make_shared<Synth>();
+        auto s = std::make_shared<Slot>();
+        s->key = s->pluginId = s->name = "Synth";
+        s->plugin = synth;
+        c.setSlots({s});
+        c.refreshLatency();
+        const uint8_t on[3] = {0x90, 60, 100};
+        (void)through(c, 1);
+        c.liveMidi(on, 3);  // played with the next block (blocks came a moment ago)
+        const int before = synth->resets.load();
+        (void)through(c, 1);  // a block from the start again: one reset of its own
+        const int plain = synth->resets.load() - before;
+        c.liveMidi(on, 3);  // queued, then let go of by Panic
+        c.panic();
+        (void)through(c, 1);
+        expect(synth->notes.load() == 1, "a note queued before Panic never plays (" + std::to_string(synth->notes.load()) + " played, the one before it)");
+        expect(synth->cc120.load() == 16 && synth->cc123.load() == 16 && synth->sustainOff.load() == 16,
+               "the instrument gets All Sound Off, All Notes Off and Sustain off on all 16 channels");
+        expect(synth->resets.load() - before - plain == plain + 1 && c.panics() == 1, "and every plug-in is reset once more (tails cut)");
     }
     // ---- which plug-in a dropout names ----
     {
