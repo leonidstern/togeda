@@ -20,7 +20,7 @@
 //! finds a file by its project's folder, and the copy's id has none).
 use loro::{Container, ContainerID, ContainerTrait, ContainerType, LoroCounter, LoroDoc, LoroList, LoroMap, LoroMovableList, LoroResult, LoroText, LoroValue, ToJson, TreeID, TreeParentId, ValueOrContainer};
 use project::edit::lv;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -244,6 +244,9 @@ pub fn invited_line(to: &str, status: &str) -> String {
 pub const LOCAL_KEY: &str = "togeda.localProjects";
 /// The app state's key of the clean copies this editor put online: {"<project id>": "<the online copy's id>"}.
 pub const SHARED_KEY: &str = "togeda.sharedCopies";
+/// The app state's key of the projects that have only a review-only entry on the server (Send for Review from a
+/// project that stays on this Mac): {"<project id>": true}. They are not online: no rooms, no sharing state.
+pub const REVIEW_KEY: &str = "togeda.reviewOnly";
 pub const LOCKED_TEXT: &str = "This project is locked to this Mac, so it can't go online. Unlock it in Projects first. Send for Review still works, and sends only the mix.";
 pub const ALT_TEXT: &str = "Alternatives stay on this Mac. Use it as Main to share it. Send for Review still works, and sends only the mix.";
 
@@ -269,6 +272,53 @@ pub fn with_local(text: Option<&str>, project: &str, name: &str, at: f64) -> Str
 }
 /// `SHARED_KEY`'s value without `project` (it has no online copy any more). None: it wasn't there.
 pub fn without_shared(text: Option<&str>, project: &str) -> Option<String> {
+    let mut v: Value = serde_json::from_str(text?).ok().filter(Value::is_object)?;
+    v.as_object_mut()?.remove(project)?;
+    Some(v.to_string())
+}
+/// The projects only on this Mac as far as the server is concerned: the projects list's ids and the review-only
+/// ones. The outbox holds their calls back (old page's `isLocalProject`).
+pub fn local_ids(list: Option<&str>, review: Option<&str>) -> BTreeSet<String> {
+    let mut out: BTreeSet<String> = BTreeSet::new();
+    let list: Value = list
+        .and_then(|t| serde_json::from_str(t).ok())
+        .unwrap_or(Value::Null);
+    if let Some(a) = list.as_array() {
+        out.extend(
+            a.iter()
+                .filter_map(|p| p.get("id").and_then(Value::as_str).map(String::from)),
+        );
+    }
+    let review: Value = review
+        .and_then(|t| serde_json::from_str(t).ok())
+        .unwrap_or(Value::Null);
+    if let Some(o) = review.as_object() {
+        out.extend(
+            o.iter()
+                .filter(|(_, v)| v.as_bool() == Some(true))
+                .map(|(k, _)| k.clone()),
+        );
+    }
+    out
+}
+/// `project` has a review-only entry on the server (`text`: the value under `REVIEW_KEY`).
+pub fn is_review_only(text: Option<&str>, project: &str) -> bool {
+    let v: Value = text
+        .and_then(|t| serde_json::from_str(t).ok())
+        .unwrap_or(Value::Null);
+    v.get(project).and_then(Value::as_bool) == Some(true)
+}
+/// `REVIEW_KEY`'s value with `project` marked review-only.
+pub fn with_review_only(text: Option<&str>, project: &str) -> String {
+    let mut v: Value = text
+        .and_then(|t| serde_json::from_str(t).ok())
+        .filter(Value::is_object)
+        .unwrap_or_else(|| json!({}));
+    v[project] = json!(true);
+    v.to_string()
+}
+/// `REVIEW_KEY`'s value without `project` (it went online with its history). None: it wasn't marked.
+pub fn without_review_only(text: Option<&str>, project: &str) -> Option<String> {
     let mut v: Value = serde_json::from_str(text?).ok().filter(Value::is_object)?;
     v.as_object_mut()?.remove(project)?;
     Some(v.to_string())
@@ -694,8 +744,12 @@ pub fn clean_comments(src: &LoroDoc, ids: &HashMap<String, String>, me: &str, na
     let (s, d) = (src.get_map("comments"), doc.get_map("comments"));
     let keys: Vec<String> = s.keys().map(|k| k.to_string()).collect();
     for id in keys {
-        let Some(ValueOrContainer::Container(Container::Map(c))) = s.get(&id) else { continue };
-        if field(&c, "deleted").is_some_and(|x| truthy(&x)) { continue; } // a deleted comment stays behind
+        let Some(ValueOrContainer::Container(Container::Map(c))) = s.get(&id) else {
+            continue;
+        };
+        if field(&c, "deleted").is_some_and(|x| truthy(&x)) {
+            continue;
+        } // a deleted comment stays behind
         // Its author first: the copy goes up in pieces, and the relay takes a new comment only with its sender as
         // author, in every piece.
         let m = d.insert_container(&id, LoroMap::new())?;
@@ -965,9 +1019,19 @@ pub async fn standing(client: &applink::Client, site: &Site, project: &str) -> R
     if !signed { return Ok(Standing::SignedOut); }
     let locked = is_locked(state.get(LOCAL_KEY).map(String::as_str), project) || crate::mac_lock::is_locked(&crate::session::default_data_dir(), project);
     let local = Standing::Local { locked };
-    let id = shared_as(state.get(SHARED_KEY).map(String::as_str), project).unwrap_or_else(|| project.to_string());
-    if !is_uuid(&id) { return Ok(local); }
-    match Api::new(site.api.clone(), credentials(client, site)).project(&id).await {
+    // A review-only entry on the server is not the project online: it stays here until Put Online with history.
+    if is_review_only(state.get(REVIEW_KEY).map(String::as_str), project) {
+        return Ok(local);
+    }
+    let id = shared_as(state.get(SHARED_KEY).map(String::as_str), project)
+        .unwrap_or_else(|| project.to_string());
+    if !is_uuid(&id) {
+        return Ok(local);
+    }
+    match Api::new(site.api.clone(), credentials(client, site))
+        .project(&id)
+        .await
+    {
         Ok(info) => Ok(Standing::Online { id, info }),
         Err(sync::Error::Http { status: 401, .. }) => Ok(Standing::SignedOut),
         Err(sync::Error::Http { status: 403 | 404, .. }) => Ok(local),
@@ -1075,7 +1139,12 @@ pub async fn put_online_from_app(client: &applink::Client, site: &Site, song: &L
     let state = match client.app_state().await { Ok(s) => s, Err(_) => match client.app_state().await { Ok(s) => s, Err(_) => return Ok(online) } };
     let get = |k: &str| state.get(k).map(String::as_str);
     if o.history {
-        if let Some(list) = without_local(get(LOCAL_KEY), &o.project) { let _ = client.app_state_set(LOCAL_KEY, Some(list)).await; }
+        if let Some(list) = without_local(get(LOCAL_KEY), &o.project) {
+            let _ = client.app_state_set(LOCAL_KEY, Some(list)).await;
+        }
+        if let Some(list) = without_review_only(get(REVIEW_KEY), &o.project) {
+            let _ = client.app_state_set(REVIEW_KEY, Some(list)).await;
+        }
     } else {
         let _ = client.app_state_set(SHARED_KEY, Some(with_shared(get(SHARED_KEY), &o.project, &online.id))).await;
     }

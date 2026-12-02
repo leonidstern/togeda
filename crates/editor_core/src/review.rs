@@ -11,9 +11,9 @@
 //! Where it stops (the web does these): the picture's copy and timecode, the review card (the link's preview
 //! picture), More People on a review sent before, and `localProjects`' `reviews` note (the new name of a renamed project reaching its review links).
 use crate::export::Done;
-use crate::share::{credentials, slug, Net, PutError};
+use crate::share::{Net, PutError, credentials, slug};
 use project::Song;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
@@ -257,7 +257,7 @@ pub fn version_mix_body(mix: &Mix, info: Value) -> Value { json!({ "mix": mix.ha
 
 /// A square PNG of a picked JPEG or PNG: the middle square, at most 800 px, under the api's 1 MB.
 pub fn square_cover(bytes: &[u8]) -> Result<Vec<u8>, String> {
-    use image::{imageops, ImageFormat};
+    use image::{ImageFormat, imageops};
     let bad = || "That picture didn't open. Choose a JPEG or PNG.".to_string();
     match image::guess_format(bytes) { Ok(ImageFormat::Png | ImageFormat::Jpeg) => {} _ => return Err(bad()) }
     let img = image::load_from_memory(bytes).map_err(|_| bad())?.to_rgba8();
@@ -409,7 +409,14 @@ pub(crate) async fn wait_ready(net: &Net, project: &str, hash: &str) -> Result<(
         let s = net.api.blob_status(project, &hashes).await.map_err(put_error)?;
         match s.get(hash).map(|b| b.state.as_str()) {
             Some("ready") => return Ok(()),
-            Some("invalid" | "failed") => return Err(PutError::Failed(s[hash].error.clone().unwrap_or_else(|| "the server couldn't read the mix".into()))),
+            Some("invalid" | "failed") => {
+                return Err(PutError::Failed(
+                    s[hash]
+                        .error
+                        .clone()
+                        .unwrap_or_else(|| "the server couldn't read the mix".into()),
+                ));
+            }
             _ => {}
         }
         if i < 119 { tokio::time::sleep(Duration::from_millis(500)).await; }
@@ -418,8 +425,31 @@ pub(crate) async fn wait_ready(net: &Net, project: &str, hash: &str) -> Result<(
 }
 
 /// `send` from the app: the api's credentials are the app's session.
-pub async fn send_from_app(client: &applink::Client, site: &crate::share::Site, base: &Value, mix: &Mix, o: &SendOpts, gate: &Gate, say: impl Fn(String)) -> Result<Sent, PutError> {
-    send(&Net::of(site, credentials(client, site)), &site.web, base, mix, o, gate, say).await
+pub async fn send_from_app(
+    client: &applink::Client,
+    site: &crate::share::Site,
+    base: &Value,
+    mix: &Mix,
+    o: &SendOpts,
+    gate: &Gate,
+    say: impl Fn(String),
+) -> Result<Sent, PutError> {
+    let sent = send(
+        &Net::of(site, credentials(client, site)),
+        &site.web,
+        base,
+        mix,
+        o,
+        gate,
+        say,
+    )
+    .await?;
+    // The review-only entry now holds this project's id on the server: remember that it is not online.
+    if let (None, Ok(state)) = (&o.online, client.app_state().await) {
+        let list = crate::share::with_review_only(state.get(crate::share::REVIEW_KEY).map(String::as_str), &o.project);
+        let _ = client.app_state_set(crate::share::REVIEW_KEY, Some(list)).await;
+    }
+    Ok(sent)
 }
 
 #[cfg(test)]

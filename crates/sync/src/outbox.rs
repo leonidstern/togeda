@@ -80,6 +80,61 @@ impl Outbox {
             .collect()
     }
 
+    /// Takes in the calls the old page kept under "outbox:<id>" (the app's `Kept/` folder, one JSON file each: a
+    /// key's ":" is written `%3A`), once: each file's call joins this outbox in its time order and the file goes.
+    /// A call with `bytes` (a preset's body) stays where it is; so does a file that isn't a call. Returns how many
+    /// came in.
+    pub fn import_kept(&mut self, dir: &std::path::Path) -> Result<usize> {
+        let Ok(rd) = std::fs::read_dir(dir) else {
+            return Ok(0);
+        };
+        let mut taken = 0;
+        for e in rd.flatten() {
+            let name = e.file_name().to_string_lossy().into_owned();
+            if !name.starts_with("outbox%3A") || !name.ends_with(".json") {
+                continue;
+            }
+            let Some(v) = std::fs::read(e.path())
+                .ok()
+                .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
+            else {
+                continue;
+            };
+            if v.get("bytes").is_some() {
+                continue;
+            }
+            let text = |k: &str| v.get(k).and_then(Value::as_str).map(String::from);
+            let (Some(id), Some(kind), Some(method), Some(path)) =
+                (text("id"), text("kind"), text("method"), text("path"))
+            else {
+                continue;
+            };
+            if !self.items.iter().any(|i| i.id == id) {
+                self.items.push(OutItem {
+                    id,
+                    at: v.get("at").and_then(Value::as_f64).unwrap_or(0.0) as u64,
+                    kind,
+                    method,
+                    path,
+                    project: text("project"),
+                    body: v.get("body").cloned(),
+                    what: text("what").unwrap_or_default(),
+                    user: text("user"),
+                    waiting_since: v
+                        .get("waitingSince")
+                        .and_then(Value::as_f64)
+                        .map(|t| t as u64),
+                });
+                taken += 1;
+            }
+            // Saved here first, then the file goes: a crash in between sends the call twice at worst (same id).
+            self.items.sort_by_key(|i| i.at);
+            self.save()?;
+            let _ = std::fs::remove_file(e.path());
+        }
+        Ok(taken)
+    }
+
     fn save(&self) -> Result<()> {
         let tmp = self.path.with_extension("tmp");
         std::fs::write(&tmp, serde_json::to_vec(&self.items).unwrap())?;
@@ -116,7 +171,7 @@ impl Outbox {
     /// again (network, 5xx, 401, 408, 429). `me` is the signed-in user id;
     /// `is_local` says a project is only on this computer (its calls wait for
     /// Share). A call someone else made stays.
-    pub async fn flush(&mut self, api: &Api, me: &str, is_local: &dyn Fn(&str) -> bool) -> Result<Vec<Sent>> {
+    pub async fn flush(&mut self, api: &Api, me: &str, is_local: &(dyn Fn(&str) -> bool + Sync)) -> Result<Vec<Sent>> {
         let mut out = vec![];
         // A 409 holds back only the calls of its kind about its project.
         let mut held: HashSet<String> = HashSet::new();

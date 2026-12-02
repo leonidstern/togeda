@@ -90,8 +90,14 @@ fn links_are_named_after_the_project() {
     assert_eq!(invite_url(web, P), format!("{web}/p/{P}"));
     assert_eq!(invite_email("  ben@example.com "), Ok("ben@example.com".into()));
     assert_eq!(invite_email("ben"), Err("Enter an email address.".into()));
-    assert_eq!(invited_line("ben@example.com", "added"), "ben@example.com can open the project now. Send them this link:");
-    assert_eq!(invited_line("ben@example.com", "invited"), "Invited ben@example.com. They join when they sign in with that address. Send them this link:");
+    assert_eq!(
+        invited_line("ben@example.com", "added"),
+        "ben@example.com can open the project now. Send them this link:"
+    );
+    assert_eq!(
+        invited_line("ben@example.com", "invited"),
+        "Invited ben@example.com. They join when they sign in with that address. Send them this link:"
+    );
 }
 
 #[test]
@@ -128,6 +134,30 @@ fn what_this_computer_knows() {
     assert_eq!(shared_as(Some(&shared), P).as_deref(), Some(NEW));
     assert_eq!(shared_as(Some(&with_shared(Some(&shared), "x", "y")), P).as_deref(), Some(NEW));
     assert_eq!(shared_as(None, P), None);
+}
+
+#[test]
+fn a_review_only_mark_is_kept_and_cleared() {
+    let marked = with_review_only(None, P);
+    assert!(
+        is_review_only(Some(&marked), P)
+            && !is_review_only(Some(&marked), NEW)
+            && !is_review_only(None, P)
+    );
+    let both = with_review_only(Some(&marked), NEW);
+    assert!(is_review_only(Some(&both), P) && is_review_only(Some(&both), NEW));
+    let left = without_review_only(Some(&both), P).unwrap();
+    assert!(!is_review_only(Some(&left), P) && is_review_only(Some(&left), NEW));
+    assert_eq!(without_review_only(Some(&left), P), None);
+}
+
+#[test]
+fn projects_only_here_are_the_list_and_the_review_only_ones() {
+    let list = json!([{ "id": P, "name": "Night Drive", "at": 1 }]).to_string();
+    let review = with_review_only(None, NEW);
+    let ids = local_ids(Some(&list), Some(&review));
+    assert!(ids.contains(P) && ids.contains(NEW) && ids.len() == 2);
+    assert!(local_ids(None, None).is_empty());
 }
 
 #[test]
@@ -364,7 +394,13 @@ async fn put_online_sends_a_clean_copy_with_the_audio_it_plays() {
     assert_eq!(up["clips"].as_object().unwrap().len(), 2);
     assert_eq!(up["meta"]["name"], json!("Night Drive"));
     assert!(rooms.song.doc().oplog_vv().get(&7).is_none());
-    assert!(rooms.song.requests().iter().all(|u| u.contains("project=22222222")));
+    assert!(
+        rooms
+            .song
+            .requests()
+            .iter()
+            .all(|u| u.contains("project=22222222"))
+    );
     // Its comments went up as the sharer's.
     assert_eq!(deep(&rooms.comments.doc())["comments"]["k1"]["author"], json!("u-anna"));
     assert_eq!(deep(&rooms.comments.doc())["comments"]["k1"]["orig"]["id"], json!("ben"));
@@ -380,8 +416,16 @@ async fn put_online_sends_a_clean_copy_with_the_audio_it_plays() {
     assert!(calls(&srv, "POST", &format!("/v1/projects/{NEW}/versions")).is_empty());
     // Nothing of the project on this computer changed.
     assert_eq!(doc.oplog_vv(), before);
-    assert_eq!(said.lock().unwrap().first().map(String::as_str), Some("Putting online…"));
-    assert!(said.lock().unwrap().iter().any(|s| s.starts_with("Sending audio: 1 of 2")));
+    assert_eq!(
+        said.lock().unwrap().first().map(String::as_str),
+        Some("Putting online…")
+    );
+    assert!(
+        said.lock()
+            .unwrap()
+            .iter()
+            .any(|s| s.starts_with("Sending audio: 1 of 2"))
+    );
 }
 
 #[tokio::test]
@@ -423,7 +467,13 @@ async fn include_history_puts_the_project_itself_online() {
     assert_eq!(rooms.song.doc().oplog_vv(), doc.oplog_vv());
     assert_eq!(deep(&rooms.song.doc()), deep(&doc));
     let claimed = &calls(&srv, "POST", "/v1/blobs/check")[0].1;
-    assert!(!claimed["files"].as_array().unwrap().iter().any(|f| f["hash"] == json!(bass)));
+    assert!(
+        !claimed["files"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|f| f["hash"] == json!(bass))
+    );
     // The multipart one went up in parts and was completed.
     assert_eq!(srv.staged.lock().unwrap().get(&format!("up-{}", &spare[..8])).map(Vec::as_slice), Some(&b"spare take"[..]));
     assert_eq!(calls(&srv, "POST", &format!("/upload/up-{}/mpu/m%2F1/complete", &spare[..8]))[0].1, json!({ "parts": [{ "part": 1, "etag": "e1" }] }));
@@ -440,15 +490,24 @@ async fn the_waitlist_and_no_connection_say_so_and_send_nothing() {
     *srv.refuse.lock().unwrap() = Some("waitlist".into());
     let e = put_online(&net, &doc, None, &plan, &opts(false, vec![]), |_| {}).await.unwrap_err();
     assert_eq!(e, PutError::Refused("waitlist".into()));
-    assert_eq!(e.text(), "You're on the waitlist, so projects can't go online yet. This one stays on this computer, and you can keep working on it.");
+    assert_eq!(
+        e.text(),
+        "You're on the waitlist, so projects can't go online yet. This one stays on this computer, and you can keep working on it."
+    );
     assert_eq!(rooms.song.joins(), 0);
     assert!(srv.staged.lock().unwrap().is_empty());
     // Nobody listening: offline.
     net.api = Api::new("http://127.0.0.1:9", Credentials::dev("anna")).without_backoff();
     let e = put_online(&net, &doc, None, &plan, &opts(true, vec![]), |_| {}).await.unwrap_err();
     assert_eq!(e, PutError::Offline);
-    assert_eq!(e.text(), "There's no connection now. The project stays on this computer; try Share again when there is.");
-    assert_eq!(PutError::Refused("id taken".into()).text(), "Togeda didn't take the project: id taken.");
+    assert_eq!(
+        e.text(),
+        "There's no connection now. The project stays on this computer; try Share again when there is."
+    );
+    assert_eq!(
+        PutError::Refused("id taken".into()).text(),
+        "Togeda didn't take the project: id taken."
+    );
 }
 
 #[tokio::test]

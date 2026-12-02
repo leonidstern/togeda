@@ -31,7 +31,8 @@ const EVERY: Duration = Duration::from_secs(30);
 /// The window's state of all three (`Doc::online`).
 #[derive(Default)]
 pub struct OnlineState {
-    /// The project is online under its own id and this person edits it: versions get their mix.
+    /// The project is online under its own id and this person edits it: versions get their mix. It stays as it was
+    /// while the look can't tell (offline), so a version saved then still waits for its mix.
     pub edits: bool,
     /// Versions here with a mix on the server: this Mac's id to the server's.
     pub mixes: HashMap<String, String>,
@@ -61,6 +62,37 @@ pub struct OnlineState {
 impl OnlineState {
     /// A named version was saved here: it goes to the server with its mix when the project is online and edited here.
     pub fn saved(&mut self, id: String) { if self.edits { self.want_mix.push(id); } }
+}
+
+/// What a look's answer about the project's standing does to `edits`: an answer of "no connection" or an api error
+/// changes nothing; a standing says whether this person edits the project online under its own id.
+fn edits_after(prev: bool, standing: &Result<Standing, String>, project: &str) -> bool {
+    match standing {
+        Ok(Standing::Online { id, info }) if id == project => matches!(info.role.as_str(), "owner" | "editor"),
+        Ok(_) => false,
+        Err(_) => prev,
+    }
+}
+
+/// The outbox is opened by one round at a time in this process (a window per tab runs `look`).
+static OUTBOX: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// One round of the outbox (`sync::Outbox`): the old page's kept calls come in once, this project's unsent named
+/// versions join (`server` is the server's list, only when this person edits it online), and what waits goes, as the
+/// signed-in account. Returns the sentences for calls the server turned away.
+async fn flush_outbox(client: &applink::Client, net: &Net, project: &str, queue: Option<(&[project::types::LocalVersion], &[sync::api::Version])>) -> Vec<String> {
+    let _one = OUTBOX.lock().await;
+    let dir = editor_core::session::default_data_dir();
+    let Ok(mut ob) = sync::Outbox::open(dir.join("outbox.json")) else { return vec![] };
+    let _ = ob.import_kept(&dir.join("Kept"));
+    let Ok(me) = net.api.me().await else { return vec![] };
+    let state = client.app_state().await.unwrap_or_default();
+    let local = share::local_ids(state.get(share::LOCAL_KEY).map(String::as_str), state.get(share::REVIEW_KEY).map(String::as_str));
+    if let Some((versions, server)) = queue { vm::queue_unsent(&mut ob, project, &me.id, versions, server); }
+    match ob.flush(&net.api, &me.id, &|p| local.contains(p)).await {
+        Ok(sent) => sent.into_iter().filter_map(|s| match s { sync::outbox::Sent::Dropped { message, .. } => Some(message), _ => None }).collect(),
+        Err(_) => vec![],
+    }
 }
 
 /// Projects whose Put Online just ended (their id online): the window that holds one saves a "Put Online" version.
@@ -132,17 +164,23 @@ pub fn follow(doc: &Entity<Doc>, hooks: Hooks, cx: &mut App) {
 async fn look(entity: &Entity<Doc>, live: &Arc<Live>, project: &str, hooks: &Hooks, cx: &mut AsyncApp) {
     let (client, site, p) = (live.client.clone(), Site::from_env(), project.to_string());
     let local: Vec<project::types::LocalVersion> = cx.update(|cx| entity.read(cx).versions().cloned().collect());
+    let local2 = local.clone();
+    let prev = cx.update(|cx| entity.read(cx).online.edits);
     let got = live.handle.spawn(async move {
         let standing = share::standing(&client, &site, &p).await;
         let net = Net::of(&site, share::credentials(&client, &site));
+        let edits = edits_after(prev, &standing, &p);
         let (role, versions) = match &standing {
             Ok(Standing::Online { id, info }) if id == &p => (Some(info.role.clone()), net.api.versions(&p).await.ok()),
             _ => (None, None),
         };
-        (role, versions)
+        // Versions saved here that the server lacks go up through the outbox, whatever happens to their mix.
+        let queue = versions.as_deref().filter(|_| standing.is_ok() && edits).map(|v| (local2.as_slice(), v));
+        let dropped = flush_outbox(&client, &net, &p, queue).await;
+        (role, versions, edits, dropped)
     }).await;
-    let Ok((role, versions)) = got else { return };
-    let edits = matches!(role.as_deref(), Some("owner" | "editor"));
+    let Ok((role, versions, edits, dropped)) = got else { return };
+    if let Some(line) = dropped.into_iter().next() { cx.update(|cx| (hooks.say)(cx, line)); }
     let put_online = edits && cx.update(|cx| cx.default_global::<PutOnline>().0.lock().unwrap().remove(project));
     entity.update(cx, |d, cx| {
         d.online.edits = edits;
@@ -479,6 +517,27 @@ mod tests {
         cx.update(|cx| assert!(originals_bar(&d, none.clone(), cx).is_some(), "coming down: the bar counts"));
         d.update(cx, |d, _| { d.online.bringing = None; d.online.go = false; d.online.not_now = true; });
         cx.update(|cx| assert!(originals_bar(&d, none, cx).is_none(), "Not Now hides it"));
+    }
+
+    #[test]
+    fn a_look_that_cannot_tell_leaves_edits_as_they_were() {
+        let info = |role: &str| sync::api::ProjectInfo { id: "p".into(), name: "x".into(), owner: "o".into(), role: role.into(), me: None, people: vec![], invites: None, link: None };
+        let on = |id: &str, role: &str| Ok(Standing::Online { id: id.into(), info: info(role) });
+        assert!(edits_after(true, &Err("offline".into()), "p"), "offline: still an editor's");
+        assert!(!edits_after(false, &Err("offline".into()), "p"));
+        assert!(edits_after(false, &on("p", "owner"), "p"));
+        assert!(!edits_after(true, &on("p", "commenter"), "p"));
+        assert!(!edits_after(true, &on("copy", "owner"), "p"), "a clean copy is another project");
+        assert!(!edits_after(true, &Ok(Standing::Local { locked: false }), "p"));
+    }
+
+    #[gpui::test]
+    fn a_version_saved_offline_in_an_online_project_still_waits_for_its_mix(cx: &mut TestAppContext) {
+        let (d, _dir) = doc(cx);
+        // The project was seen online (edits true); a look then fails offline and leaves it so.
+        d.update(cx, |d, _| d.online.edits = true);
+        d.update(cx, |d, _| { d.online.edits = edits_after(d.online.edits, &Err("offline".into()), "p"); d.online.saved("v3".into()); });
+        assert_eq!(d.read_with(cx, |d, _| d.online.want_mix.clone()), vec!["v3".to_string()]);
     }
 
     #[gpui::test]
