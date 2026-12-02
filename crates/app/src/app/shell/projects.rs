@@ -160,6 +160,36 @@ impl Shell {
     }
 
     /// File › Show in Finder: the project's folder.
+    /// File › Save a Copy… (deeper recs 9): the whole project into a new folder in Music › Togeda, then opened there.
+    /// A read-only project's edits go with it, so the read-only one is left with nothing unsaved.
+    pub(super) fn save_a_copy(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        let Some(doc) = self.doc.clone() else { return };
+        let root = Library::projects_root();
+        let made = std::fs::create_dir_all(&root).map_err(anyhow::Error::from).and_then(|_| doc.update(cx, |d, _| d.edit.save_copy(&root)));
+        match made {
+            Ok(file) => {
+                doc.update(cx, |d, _| if d.edit.read_only().is_some() { d.edit.dirty = false; });
+                self.reload_projects(cx);
+                let folder = file.parent().map(|p| p.display().to_string()).unwrap_or_default();
+                if !super::alternatives::open_project(&file, cx) { self.say(cx, format!("Saved a copy in {folder}. Open it with File › Open….")); }
+                else { self.say(cx, format!("Saved a copy in {folder}.")); }
+            }
+            Err(e) => self.say(cx, format!("Couldn't save a copy: {e}")),
+        }
+    }
+
+    /// File › Find Missing Audio… (deeper recs 10): the Finder picks a folder to look in.
+    pub(super) fn find_missing_audio(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.doc.is_none() || self.view_only(cx) { return; }
+        let rx = cx.prompt_for_paths(gpui::PathPromptOptions { files: false, directories: true, multiple: false, prompt: Some("Look Here".into()) });
+        let tl = self.timeline.clone();
+        cx.spawn_in(window, async move |_, cx| {
+            let Ok(Ok(Some(paths))) = rx.await else { return };
+            let Some(folder) = paths.into_iter().next() else { return };
+            let _ = tl.update(cx, |t, cx| t.find_missing(folder, cx));
+        }).detach();
+    }
+
     pub(super) fn show_in_finder(&self, cx: &mut Context<Self>) {
         match self.open_file(cx) {
             Some(f) => reveal(&f),

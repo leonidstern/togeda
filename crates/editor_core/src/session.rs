@@ -502,6 +502,10 @@ pub async fn connect_counting(op: &Opened, data_dir: &Path, buffer: u32, loading
                     if !c.safe {
                         if c.all_loaded() { crate::safe::loaded(&pid); }
                         else if let Some((t, p)) = c.loading() { crate::safe::mark_loading(&pid, Some(t), Some(p)); }
+                    } else if !c.safe_on.is_empty() {
+                        // Brought back one at a time: a crash now names this one; done, only the marker goes.
+                        if c.all_loaded() { crate::safe::step_done(&pid); }
+                        else if let Some((t, p)) = c.loading() { crate::safe::mark_loading(&pid, Some(t), Some(p)); }
                     }
                     if changed && let Some(input) = l2.lock().unwrap().clone()
                         && let Err(e) = send_linked(&cl2, &c, input) { e2.lock().unwrap().push(format!("snapshot: {e}")); }
@@ -914,17 +918,58 @@ impl Live {
             let mut c = self.chains.lock().unwrap();
             if c.safe == on { return Ok(()); }
             c.safe = on;
+            c.safe_on.clear();
+            c.safe_quiet = false;
         }
         if on { crate::safe::loaded(&self.project); } else { crate::safe::reset(&self.project); }
         self.resend(song, tl)?;
         Ok(())
     }
+    /// In safe mode, the next track whose plug-ins are off and how many are off counting it (Load Next's words).
+    pub fn safe_next(&self, song: &Song) -> Option<(String, String, usize)> {
+        self.chains.lock().unwrap().safe_next(song).map(|(t, n)| (t.id.clone(), t.name.clone(), n))
+    }
+    /// Load Next (safe mode): the next track's plug-ins load, the rest stay off. With none left, safe mode ends as
+    /// Load Plug-ins does. Returns the track's name.
+    pub fn safe_load_next(&self, song: &Song, tl: &Project) -> Result<Option<String>> {
+        let Some((id, name, _)) = self.safe_next(song) else { return Ok(None) };
+        self.safe_load_track(&id, song, tl)?;
+        Ok(Some(name))
+    }
+    /// A track's Load Plug-ins in safe mode: its chain loads, the rest stay off; the last one ends safe mode.
+    pub fn safe_load_track(&self, id: &str, song: &Song, tl: &Project) -> Result<()> {
+        let all_back = {
+            let mut c = self.chains.lock().unwrap();
+            if !c.safe { return Ok(()); }
+            c.safe_on.insert(id.to_string());
+            c.safe_next(song).is_none()
+        };
+        if all_back { return self.set_safe(false, song, tl); }
+        self.resend(song, tl)?;
+        Ok(())
+    }
+    /// Tracks brought back so far in safe mode (the bar stays while there are any).
+    pub fn safe_stepping(&self) -> bool { let c = self.chains.lock().unwrap(); c.safe && !c.safe_quiet && !c.safe_on.is_empty() }
+    /// Whether a track's plug-ins are off in safe mode (its header's Load Plug-ins shows).
+    pub fn safe_off(&self, id: &str) -> bool { let c = self.chains.lock().unwrap(); c.safe && !c.safe_on.contains(id) }
     /// The bar's Keep Off: plug-ins stay off, the question goes away.
-    pub fn keep_safe(&self) { *self.safe_ask.lock().unwrap() = None; }
+    pub fn keep_safe(&self) { *self.safe_ask.lock().unwrap() = None; self.chains.lock().unwrap().safe_quiet = true; }
     /// Mono (bridge `nativeMono`): the engine folds Main to mono; only this person hears it.
     /// Input Monitoring (main.tsx `syncMonitor`): the armed track's interface pair into Main at its fader (track -1: off).
     pub fn set_sleep(&self, on: bool) { set_sleep_silent(on); let _ = self.client.send(&applink::msg::ClientMsg::Sleep { on }); }
     pub fn set_monitor(&self, track: i64, pair: i64) -> Result<()> { self.client.send(&applink::msg::ClientMsg::NativeMonitor { track, pair })?; Ok(()) }
+    /// Click (recs 1, bridge `nativeClick`): the metronome on the output, as this Mac's settings say.
+    pub fn set_click(&self, c: &crate::record::ClickPrefs) -> Result<()> {
+        self.client.send(&applink::msg::ClientMsg::NativeClick { on: c.on, only_rec: c.only_rec, gain: c.gain(), sound: c.sound })?;
+        Ok(())
+    }
+    /// Low Latency Monitoring (recs 4, bridge `nativeLowLatency`): while a take records with it on, the armed track's
+    /// and Main's plug-ins over the limit go off (`tracks` empty: all back on).
+    pub fn set_low_latency(&self, c: &crate::record::ClickPrefs, tracks: Vec<String>) -> Result<()> {
+        let on = c.low_latency && !tracks.is_empty();
+        self.client.send(&applink::msg::ClientMsg::NativeLowLatency { on, max: c.low_frames(self.rate as f64), tracks })?;
+        Ok(())
+    }
     pub fn set_mono(&self, on: bool) -> Result<()> { self.client.send(&applink::msg::ClientMsg::NativeMono { on })?; Ok(()) }
     /// Bypass All Plug-ins (main.tsx `linkFor`): the snapshot goes out again with no plug-in links, or with them.
     pub fn set_bypass(&self, on: bool) -> Result<()> {
@@ -966,11 +1011,13 @@ impl Live {
         if e > s && base >= s && base < e && f >= e { s + (f - e) % (e - s) } else { f }
     }
     /// Starts playing at `beat`; plug-ins hear the project's tempo and signature there (engine.ts `tempoHere`).
-    pub fn play_from(&self, beat: f64) -> Result<()> {
+    pub fn play_from(&self, beat: f64) -> Result<()> { self.play_counted(beat, 0) }
+    /// Play from `beat` after `count` bars of Countoff (recs 2), counted at the tempo and signature there.
+    pub fn play_counted(&self, beat: f64, count: u32) -> Result<()> {
         self.reroll_notes()?;
         let (bpm, (n, d)) = host_tempo(&self.map.lock().unwrap(), beat);
         crate::crash::set_playing(&self.project, true); // a crash from here opens it with plug-ins off (safe.rs)
-        Ok(self.client.play(self.frame_of_beat(beat), bpm, n, d)?)
+        Ok(self.client.play_counted(self.frame_of_beat(beat), bpm, n, d, count)?)
     }
     /// Chance and velocity range roll again on each play (Engine.reroll): a new seed goes out with the snapshot, but
     /// only when a note has either (else nothing would sound different).

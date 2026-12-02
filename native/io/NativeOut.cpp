@@ -412,8 +412,19 @@ private:
                 info_.devices = outputs();
                 version_.fetch_add(1, std::memory_order_relaxed);
             }
+            relook();
             l.lock();
         }
+    }
+    // The device's rate as Core Audio has it now: follow() asks for the engine's rate, but the device takes it a
+    // moment later, so the numbers read then can still be the old rate's (Mac check 2026-12-02: the Audio menu said
+    // 96 kHz and 2.7 ms for 256 after Engine Rate 96 -> 48 while the device ran at 48). Read again until they agree.
+    void relook() {
+        std::lock_guard<std::recursive_mutex> g(mutex_);
+        if (!unit_ || !device_) return;
+        Float64 rate = 0;
+        if (get(device_, kAudioDevicePropertyNominalSampleRate, kAudioObjectPropertyScopeGlobal, rate) && rate > 0 && rate != info_.rate)
+            applyBuffer(false);  // a new version: Bridge sends the output's numbers again
     }
     // True when the unit plays again.
     bool restart() {
@@ -466,14 +477,15 @@ private:
         }
     }
     // Under mutex_: asks for want_ frames (within the device's range) and reads back what the device does.
-    void applyBuffer() {
+    // `ask`: ask the device for the buffer wanted first (false: only read the numbers again).
+    void applyBuffer(bool ask = true) {
         Info i;
         AudioValueRange range{0, 0};
         if (device_ && get(device_, kAudioDevicePropertyBufferFrameSizeRange, kAudioObjectPropertyScopeGlobal, range)) {
             i.min = int(std::ceil(range.mMinimum));
             i.max = int(range.mMaximum);
         }
-        if (want_ > 0) {
+        if (ask && want_ > 0) {
             UInt32 frames = UInt32(i.max >= i.min && i.max > 0 ? std::clamp(want_, i.min, i.max) : want_);
             AudioUnitSetProperty(unit_, kAudioDevicePropertyBufferFrameSize, kAudioUnitScope_Global, 0, &frames, sizeof frames);
         }

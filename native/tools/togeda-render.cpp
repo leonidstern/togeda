@@ -2341,11 +2341,8 @@ int main(int argc, char** argv) {
         const int channels = track < 0 || heard || printed ? 2 : daw::trackChannels(raw, track);
         daw::Exporter ex(daw::exportView(raw, track, mode, raw.master), channels, from + frames, from, track < 0);
         const int ch = ex.channels();
-        if (uint64_t(frames) * uint64_t(ch) * 3 + 64 > 0xFFFFFFFFull) {  // a WAV's size fields are 32 bits
-            ++failedAt;
-            return "{\"track\":" + std::to_string(track) + ",\"error\":\"too long for a WAV file\"}";
-        }
-        std::vector<uint8_t> wav(64 + size_t(frames) * size_t(ch) * 3);
+        // Past a WAV's 4 GB the header is RF64 (deeper recs 11), so no length is refused.
+        std::vector<uint8_t> wav(size_t(daw::kWavHeaderMax) + size_t(frames) * size_t(ch) * 3 + 1);
         size_t at = size_t(daw::wavHeader(wav.data(), ch, kRate, daw::SampleFormat::Int24, frames));
         daw::LoudnessMeter meter(kRate);
         daw::EncodeStats stats;

@@ -2,7 +2,7 @@
 //! (web main.tsx altItems and its askText/askConfirm sheets). One sheet in three shapes: the list of Main and the
 //! alternatives to open, a name, or a question. It only collects the answer and says it in an event; the shell does the
 //! work (app/shell/alternatives.rs) with `editor_core::alternatives`.
-use crate::kit::{sheet, theme, FieldEvent, ListRow, Push, TextField, Tone};
+use crate::kit::{sheet, theme, Checkbox, FieldEvent, ListRow, Push, TextField, Tone};
 use editor_core::alternatives::Entry;
 use gpui::{Context, Entity, EventEmitter, FocusHandle, Subscription, Window, div, prelude::*, px};
 use std::path::PathBuf;
@@ -23,6 +23,8 @@ pub struct AltSheet {
     shape: Shape,
     name: Option<Entity<TextField>>,
     typed: String,
+    /// Tickboxes under a name (Save as Template…'s Include Audio): label and whether ticked.
+    ticks: Vec<(String, bool)>,
     error: String,
     focus: FocusHandle,
     _sub: Option<Subscription>,
@@ -45,9 +47,13 @@ impl AltSheet {
             }));
             name = Some(f);
         }
-        AltSheet { shape, name, typed, error: String::new(), focus: cx.focus_handle(), _sub: sub }
+        AltSheet { shape, name, typed, ticks: vec![], error: String::new(), focus: cx.focus_handle(), _sub: sub }
     }
     pub fn focus_handle(&self) -> &FocusHandle { &self.focus }
+    /// Tickboxes under the name, each off to start.
+    pub fn with_ticks(mut self, labels: &[&str]) -> Self { self.ticks = labels.iter().map(|l| (l.to_string(), false)).collect(); self }
+    /// Whether tickbox `i` is ticked.
+    pub fn ticked(&self, i: usize) -> bool { self.ticks.get(i).is_some_and(|t| t.1) }
     pub fn name_field(&self) -> Option<Entity<TextField>> { self.name.clone() }
     /// The work failed: the sheet says why and stays.
     pub fn set_error(&mut self, error: &str, cx: &mut Context<Self>) {
@@ -81,8 +87,16 @@ impl Render for AltSheet {
             }
             Shape::Name { title, ok, .. } => {
                 let ok_label = ok.clone();
+                let me = cx.entity().downgrade();
+                let ticks: Vec<_> = self.ticks.iter().enumerate().map(|(i, (label, on))| {
+                    let me = me.clone();
+                    Checkbox::new(("alt-tick", i), label.clone(), *on).on_toggle(move |v, _, cx| {
+                        let _ = me.update(cx, |s, cx| { if let Some(t) = s.ticks.get_mut(i) { t.1 = v; } cx.notify(); });
+                    })
+                }).collect();
                 (title.clone(), div().flex().flex_col().gap(theme::sp(2.5))
                     .child({ let f = self.name.clone().expect("a name field"); sheet::field_row_to("Name", 48.0, &f, div().flex_1().child(f.clone()), None, cx) })
+                    .children(ticks)
                     .children(err)
                     .child(div().flex().items_center().gap(theme::sp(2.)).child(div().flex_1()).child(cancel)
                         .child(Push::new("ok", ok_label).tone(Tone::Main).disabled(self.typed.trim().is_empty()).on_click(cx.listener(|this, _, _, cx| this.go(cx))))))

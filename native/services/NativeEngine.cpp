@@ -9,6 +9,7 @@
 #include <cstring>
 
 #include "AudioPriority.h"
+#include "KeepAwake.h"
 #include "Protocol.h"
 #include "ShmWait.h"
 #include "daw/media.h"
@@ -114,6 +115,7 @@ void NativeEngine::joinWorkers() {
 
 NativeEngine::~NativeEngine() {
     if (recording()) recordStop();
+    KeepAwake::set("play", false);
     monitor(-1, -1, nullptr);
     joinWorkers();
     // The output is stopped before this (NativeOut), so nothing renders any more.
@@ -617,6 +619,10 @@ void NativeEngine::pager() {
     PlanKey lastKey;
     std::shared_ptr<const std::vector<Use>> lastUses;  // held so its address can't be reused by another list
     bool lastIdle = false;                             // the last full pass read nothing and didn't fail
+    // A Play while playing: where the old place was last seen, kept wanted until kOldMs after the audio thread left it
+    // (its fade-out reads on past it for Player::kDeclick frames once the new place plays).
+    int64_t oldPos = -1, oldUntil = 0;
+    constexpr int64_t kOldMs = 150;
     const auto restMs = [&](int playing) { return playingOrAsked() ? playing : 50; };
     while (!linkQuit_.load(std::memory_order_relaxed)) {
         const uint32_t bell = pagerBell_.load(std::memory_order_acquire);
@@ -677,9 +683,29 @@ void NativeEngine::pager() {
         // a clip's offset or a loop's start needn't sit on a page line, and the window's end crosses file pages
         // and the loop's end in the middle of a timeline page.
         const int64_t page0 = (from >> daw::kPageShift) << daw::kPageShift, page1 = page0 + daw::kPageFrames;
+        // Heard besides the window (Mac check 2026-12-02: 128 frames late at a jump, one fade's worth a track):
+        // - a Play while playing cues its new place with the old one playing on (up to kCueMs) and then fades the
+        //   old place out over Player::kDeclick frames, so the old place's next pages stay wanted, first, until a
+        //   little after the switch (the pass that lets the Play go would otherwise give their slots away);
+        // - at a loop's wrap the audio past its end fades out under its start (kDeclick frames from the end), and
+        //   the start plays at once: both stay wanted while the playhead is in the loop, however short the window
+        //   (many files shorten it to fit the pool).
+        if ((cmd == 1 || cmd == 3) && playing_.load(std::memory_order_relaxed) != 0 && (pos < from - daw::kPageFrames || pos > from + kAhead)) {
+            oldPos = pos;  // the old place still plays (cueing), or is about to fade out (the Play is let go)
+            oldUntil = steadyMs() + kOldMs;
+        }
+        const bool oldPlays = oldPos >= 0 && steadyMs() < oldUntil;
+        if (!oldPlays) oldPos = -1;
+        const bool inLoop = loop && le > ls && from < le && from + kAhead > ls;
         const auto plan = [&](int64_t ahead) {
-            std::vector<std::pair<int64_t, int64_t>> windows = {{std::max<int64_t>(0, page0 - daw::kPageFrames), page1 + ahead}};
-            if (loop && le > ls && page0 < le && page1 + ahead > le) windows.push_back({ls, ls + (page1 + ahead - le)});
+            std::vector<std::pair<int64_t, int64_t>> windows;
+            if (oldPlays) windows.push_back({oldPos, oldPos + kCueMs * rate_ / 1000 + daw::kPageFrames});
+            // In a loop nothing past its end (and its fade) is heard: the pool keeps those slots for the start.
+            windows.push_back({std::max<int64_t>(0, page0 - daw::kPageFrames), inLoop ? std::min(page1 + ahead, le + daw::Player::kDeclick) : page1 + ahead});
+            if (inLoop) {
+                windows.push_back({le, le + daw::Player::kDeclick});
+                windows.push_back({ls, ls + std::max<int64_t>(daw::kPageFrames, page1 + ahead - le)});
+            }
             order.clear();
             want.clear();
             for (const auto& [w0, w1] : windows) {
@@ -906,7 +932,9 @@ void NativeEngine::ringWarp() {
     shm::wakeHere(&warpBell_);
 }
 
-void NativeEngine::play(int64_t from) {
+void NativeEngine::play(int64_t from, int countBars) {
+    countReq_.store(std::clamp(countBars, 0, 8), std::memory_order_relaxed);  // published by the command word below
+    KeepAwake::set("play", true);  // no idle sleep while it plays (deeper recs 13)
     // A new request: its place and cue time are written while the word says "being set up", so neither the
     // pager nor the audio thread pairs this place with an older request's pages.
     const uint64_t gen = playGen_.fetch_add(1, std::memory_order_relaxed) + 1;
@@ -936,6 +964,7 @@ void NativeEngine::play(int64_t from) {
     ringWarp();  // live warp streams fill from the new place
 }
 void NativeEngine::stop() {
+    KeepAwake::set("play", false);
     playCmd_.store(cmdMake(2, playGen_.fetch_add(1, std::memory_order_relaxed) + 1), std::memory_order_release);
 }
 bool NativeEngine::playingOrAsked() const {
@@ -1309,6 +1338,34 @@ void NativeEngine::render(float* l, float* r, int frames, uint64_t host) DAW_NON
                     cmd = c;
             }
         }
+        // Countoff: a Play that asks for it counts first, the transport stopped at its place; the song starts on
+        // the block after the count (the count is padded at its start to whole blocks, so its beats keep their time).
+        if (cmd == 2) counting_ = false;
+        if (cmd == 1 && countReq_.load(std::memory_order_relaxed) > 0) {
+            const int bars = countReq_.load(std::memory_order_relaxed);
+            int perBar = 4;
+            countBeat_ = daw::beatFrames(playAt, tempoCur ? &tempoCur->map : nullptr, bpm_.load(std::memory_order_relaxed),
+                                         sigNum_.load(std::memory_order_relaxed), sigDen_.load(std::memory_order_relaxed),
+                                         double(rate_), perBar);
+            countPerBar_ = perBar;
+            countBeats_ = bars * perBar;
+            const int64_t len = int64_t(std::llround(countBeat_ * countBeats_));
+            countPad_ = (B - len % B) % B;
+            countTotal_ = len + countPad_;
+            countDone_ = 0;
+            countFrom_ = playAt;
+            counting_ = true;
+            cmd = 0;
+            transport_.playing = false;
+            transport_.position = playAt;
+        } else if (cmd == 0 && counting_ && countDone_ >= countTotal_) {
+            counting_ = false;
+            cmd = 1;
+            playAt = countFrom_;
+        } else if (cmd == 1) {
+            counting_ = false;
+        }
+        countingNow_.store(counting_ ? 1 : 0, std::memory_order_relaxed);
         switch (cmd) {
             case 1:
                 restart = true;
@@ -1356,7 +1413,10 @@ void NativeEngine::render(float* l, float* r, int frames, uint64_t host) DAW_NON
         const float* ext[daw::kMaxTracks];
         const daw::BridgeTempo tempo{bpm_.load(std::memory_order_relaxed), sigNum_.load(std::memory_order_relaxed),
                                      sigDen_.load(std::memory_order_relaxed), tempoCur ? &tempoCur->map : nullptr};
+        const int64_t blockStart = transport_.position;
+        bool played = false;
         if (streams_->prepare(s, transport_, restart, B, tempo, ext, daw::kMaxTracks)) {
+            played = transport_.playing;
             // Recording: the take starts with the first block that plays,
             // where it is in the song and when it is heard.
             const int64_t at = transport_.position;
@@ -1463,6 +1523,38 @@ void NativeEngine::render(float* l, float* r, int frames, uint64_t host) DAW_NON
         }
         if (mono_.load(std::memory_order_relaxed))
             for (int i = 0; i < B; ++i) outL[i] = outR[i] = 0.5f * (outL[i] + outR[i]);
+        // Click and Countoff, after everything Main measures and records: the output only.
+        {
+            daw::ClickHit hits[16];
+            int nh = 0;
+            if (counting_) {
+                for (int k = 0; k < countBeats_ && nh < 16; ++k) {
+                    const int64_t at = countPad_ + int64_t(std::llround(countBeat_ * k)) - countDone_;
+                    if (at >= 0 && at < B) hits[nh++] = {int(at), k % countPerBar_ == 0};
+                }
+                countDone_ += B;
+            } else if (played && clickOn_.load(std::memory_order_relaxed) &&
+                       (!clickOnlyRec_.load(std::memory_order_relaxed) || rec != 0)) {
+                // The block's own stretch of the timeline (Player::process moved the transport past it), in two
+                // pieces when the loop went back inside it.
+                const daw::TempoMap* map = tempoCur ? &tempoCur->map : nullptr;
+                const double bpm = bpm_.load(std::memory_order_relaxed);
+                const int num = sigNum_.load(std::memory_order_relaxed), den = sigDen_.load(std::memory_order_relaxed);
+                const int64_t end = transport_.position;
+                if (end == blockStart + B || !transport_.loop || transport_.loopEnd <= blockStart) {
+                    nh = daw::clickHits(blockStart, B, map, bpm, num, den, double(rate_), hits, 16);
+                } else {  // went back to the loop's start inside the block
+                    const int first = int(std::clamp<int64_t>(transport_.loopEnd - blockStart, 0, B));
+                    nh = daw::clickHits(blockStart, first, map, bpm, num, den, double(rate_), hits, 16);
+                    daw::ClickHit more[16];
+                    const int m = daw::clickHits(transport_.loopStart, B - first, map, bpm, num, den, double(rate_), more, 16);
+                    for (int i = 0; i < m && nh < 16; ++i) hits[nh++] = {more[i].offset + first, more[i].accent};
+                }
+            }
+            if (nh > 0 || clickVoice_.ringing())
+                clickVoice_.add(outL, outR, B, hits, nh, clickGain_.load(std::memory_order_relaxed),
+                                clickSound_.load(std::memory_order_relaxed), double(rate_));
+        }
         if (want >= B) {
             done += B;
         } else {
@@ -1480,7 +1572,7 @@ void NativeEngine::render(float* l, float* r, int frames, uint64_t host) DAW_NON
             if (peaks[t] > peaks_[t].load(std::memory_order_relaxed)) peaks_[t].store(peaks[t], std::memory_order_relaxed);
         if (master > peaks_[daw::kMaxTracks].load(std::memory_order_relaxed))
             peaks_[daw::kMaxTracks].store(master, std::memory_order_relaxed);
-        playing_.store(transport_.playing ? 1 : 0, std::memory_order_relaxed);
+        playing_.store(transport_.playing || counting_ ? 1 : 0, std::memory_order_relaxed);
         position_.store(transport_.position, std::memory_order_relaxed);
         recAck_.store(recWord, std::memory_order_release);  // this block is done with the take it began under
         monAck_.store(mon->gen, std::memory_order_release);
@@ -1615,6 +1707,7 @@ bool NativeEngine::recordStart(int track, int pair, std::shared_ptr<HardwareHub>
     recQuit_ = false;
     recState_.store((++recGen_ << 2) | 1, std::memory_order_release);  // a new take: a word no older block can match
     recThread_ = std::thread([this] { recorder(); });
+    KeepAwake::set("record", true);  // no idle sleep while a take records (deeper recs 13)
     return true;
 }
 
@@ -1642,6 +1735,7 @@ NativeEngine::Take NativeEngine::recordStop() {
         std::error_code ec;
         if (takeFile_.frames() == 0) fs::remove(takeFile_.path(), ec), t.file.clear();  // nothing played
     }
+    KeepAwake::set("record", false);
     return t;
 }
 

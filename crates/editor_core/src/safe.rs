@@ -83,6 +83,10 @@ pub fn loaded(project: &str) {
     crate::prefs::remove(&crash_key(project));
 }
 
+/// Plug-ins brought back one at a time in safe mode all loaded: the marker goes, the crash count stays (the rest
+/// are still off, so it hasn't been shown to hold).
+pub fn step_done(project: &str) { crate::prefs::remove(&marker_key(project)); }
+
 /// Load Plug-ins: try again from a clean count.
 pub fn reset(project: &str) { loaded(project); }
 
@@ -99,6 +103,15 @@ pub fn bar_text(c: &LoadCrash, track: Option<&str>) -> String {
         (Why::Playing, _) => "Togeda quit unexpectedly while this project played. Its plug-ins are off for now, so it plays without them.".into(),
         (Why::Loading, false) => format!("Togeda quit unexpectedly while loading this project's plug-ins{}. {off}", what.map(|w| format!(", at {w}")).unwrap_or_default()),
         (Why::Loading, true) => format!("Togeda closed twice while loading this project's plug-ins{}. {off}", what.map(|w| format!(", the last time at {w}")).unwrap_or_default()),
+    }
+}
+
+/// The bar's words while plug-ins come back one track at a time (`off`: tracks still off).
+pub fn step_text(off: usize) -> String {
+    match off {
+        0 => "Every track's plug-ins are back.".into(),
+        1 => "Plug-ins come back one track at a time: 1 track is still off.".into(),
+        n => format!("Plug-ins come back one track at a time: {n} tracks are still off."),
     }
 }
 
@@ -141,5 +154,6 @@ mod tests {
         let c = LoadCrash { n: 2, plugin: Some("Omnisphere".into()), track: Some("t".into()), ..Default::default() };
         assert!(bar_text(&c, Some("Keys")).contains("the last time at Omnisphere on Keys."));
         assert!(!bar_text(&LoadCrash { n: 2, ..Default::default() }, None).contains("last time"));
+        assert_eq!(step_text(2), "Plug-ins come back one track at a time: 2 tracks are still off.");
     }
 }

@@ -12,6 +12,7 @@
 #include <mutex>
 #include <vector>
 
+#include "DevicePick.h"
 #include "Hardware.h"
 
 namespace bridge {
@@ -233,12 +234,28 @@ public:
     }
     ~CoreAudioMic() override { stop(); }
 
+    // The Mac's default input, unless it is Bluetooth (rec 20: a headset's microphone drops its sound to call
+    // quality while open): then the first input that isn't. 0 when every input is Bluetooth.
     static AudioObjectID defaultInput() {
         AudioObjectPropertyAddress a{kAudioHardwarePropertyDefaultInputDevice, kAudioObjectPropertyScopeGlobal, kElement};
-        AudioObjectID id = 0;
-        UInt32 size = sizeof id;
-        if (AudioObjectGetPropertyData(kAudioObjectSystemObject, &a, 0, nullptr, &size, &id) != noErr) return 0;
-        return id;
+        AudioObjectID def = 0;
+        UInt32 size = sizeof def;
+        if (AudioObjectGetPropertyData(kAudioObjectSystemObject, &a, 0, nullptr, &size, &def) != noErr) def = 0;
+        std::vector<std::pair<AudioObjectID, bridge::device_pick::Dev>> ins;
+        for (AudioObjectID id : allDevices()) {
+            if (channels(id, true) == 0) continue;
+            AudioObjectPropertyAddress ta{kAudioDevicePropertyTransportType, kAudioObjectPropertyScopeGlobal, kElement};
+            UInt32 transport = 0, ts = sizeof transport;
+            AudioObjectGetPropertyData(id, &ta, 0, nullptr, &ts, &transport);
+            ins.push_back({id, {stringProp(id, kAudioDevicePropertyDeviceUID), stringProp(id, kAudioObjectPropertyName),
+                                transport == kAudioDeviceTransportTypeBluetooth || transport == kAudioDeviceTransportTypeBluetoothLE}});
+        }
+        std::vector<bridge::device_pick::Dev> devs;
+        for (const auto& p : ins) devs.push_back(p.second);
+        const std::string uid = bridge::device_pick::input(devs, def ? stringProp(def, kAudioDevicePropertyDeviceUID) : std::string());
+        for (const auto& p : ins)
+            if (!uid.empty() && p.second.uid == uid) return p.first;
+        return 0;
     }
 
     std::vector<Device> devices() override {
@@ -253,7 +270,7 @@ public:
         const AudioObjectID dev = defaultInput();
         const int ins = dev ? channels(dev, true) : 0;
         if (!dev || !ins) {
-            error = "No microphone is connected.";
+            error = "No microphone is connected. Togeda doesn't open a Bluetooth microphone: it would turn the headset's sound down to call quality.";
             return false;
         }
         Info info{stringProp(dev, kAudioDevicePropertyDeviceUID), stringProp(dev, kAudioObjectPropertyName), ins, 0, 0};

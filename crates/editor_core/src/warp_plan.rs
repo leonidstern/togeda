@@ -59,9 +59,10 @@ pub fn bpm_from_name(name: &str) -> Option<f64> {
 }
 
 /// The tempo in a WAV file's ACID chunk (Acidized loops from sample packs): flags u32 (bit 0 one-shot), root note
-/// u16, 2 + 4 bytes unused, beats u32, meter u16 + u16, tempo f32. One-shots have no tempo.
+/// u16, 2 + 4 bytes unused, beats u32, meter u16 + u16, tempo f32. One-shots have no tempo. RF64 and BW64 files
+/// (past 4 GB, Togeda's own exports among them) are read the same way.
 pub fn bpm_from_acid(b: &[u8]) -> Option<f64> {
-    if b.len() < 12 || &b[..4] != b"RIFF" || &b[8..12] != b"WAVE" { return None; }
+    if b.len() < 12 || !matches!(&b[..4], b"RIFF" | b"RF64" | b"BW64") || &b[8..12] != b"WAVE" { return None; }
     let mut at = 12usize;
     while at + 8 <= b.len() {
         let size = u32::from_le_bytes(b[at + 4..at + 8].try_into().ok()?) as usize;
@@ -276,6 +277,11 @@ mod tests {
         assert_eq!(bpm_from_acid(&acid_wav(128.0, 1)), None);
         assert_eq!(bpm_from_acid(&acid_wav(5.0, 0)), None);
         assert_eq!(bpm_from_acid(b"nope"), None);
+        // An RF64 export past 4 GB (daw/wav.h): ds64 after WAVE, then the same acid chunk.
+        let mut rf = b"RF64\xff\xff\xff\xffWAVEds64".to_vec();
+        rf.extend(28u32.to_le_bytes()); rf.extend([0u8; 28]);
+        rf.extend(&acid_wav(96.0, 6)[12..]);
+        assert_eq!(bpm_from_acid(&rf), Some(96.0));
     }
 
     /// `beats` beats at `bpm`, a kick click on each beat and a softer one on each off-beat.

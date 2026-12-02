@@ -676,6 +676,8 @@ room for less than about ten minutes of recording, the info bar says so as
 the take starts. If the disk fills up mid-take, recording stops there and
 the take up to that moment is kept. If it can't go into Audio Files, the
 info bar says where it is safe, so you can make room and import it.
+A take has no length limit: past 4 GB it turns into an RF64 file by itself,
+and your Mac doesn't go to sleep while you record.
 
 **Loop it, pass after pass.** With Loop Playback on, recording keeps
 looping, as in Pro Tools and Logic. Each pass lands as a take of its own,
@@ -687,6 +689,37 @@ last pass shorter than a second is dropped.
 ![Recording the third pass of a loop](images/loop-record.png)
 
 ![Each loop pass on its own take lane](images/loop-takes.png)
+
+**Play in time.** Turn on **Click** (Transport menu, **Keypad 7**) and
+Togeda ticks on every beat, the first beat of each bar higher, following the
+tempo track's changes and signatures. Only you hear it: it never goes into a
+take, an export or the meters. Under **Recording** in the Audio menu, pick its
+sound (**Beep** or **Wood**), its level, and **Only While Recording** to keep
+it quiet while you just play back.
+
+**Count yourself in.** With **Countoff** on (Transport menu, **Keypad 8**),
+Record first clicks **1 Bar**, **2 Bars** or **4 Bars** (the Audio menu) at
+the tempo where you start, in silence. Then the project plays and the take
+starts on the beat. Stop during the count stops it.
+
+**Replace just the bars you missed.** To punch in:
+
+1. Select the time to replace (drag in a lane or the ruler).
+2. Choose **Transport › Punch In/Out**, or press **Cmd+Shift+P**. A red bar
+   marks the range in the ruler, with red lines down the tracks.
+3. Press **Record**. The project plays from a bar before the punch-in, with
+   Countoff first if it's on, and you play along.
+4. Stop when you like. Only what fell inside the red range lands on the
+   take lane, so the bars around it stay as they were.
+
+Press **Cmd+Shift+P** with no time selected to turn the punch range off or
+on again. Each pass round a loop gets its own punched take.
+
+**Play through your plug-ins without the lag.** With **Low Latency
+Monitoring** on (Audio menu, as in Logic), plug-ins with more than 5 ms of
+latency on the recording track and on Main switch off while a take records,
+so what you play comes straight back. They come back when you stop. The
+Audio menu names the ones it switched off; instruments always stay on.
 
 **Pick what a track records.** A track's **Input**, in its right-click menu
 or on its strip in Session View, is one of:

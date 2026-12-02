@@ -129,6 +129,13 @@ shared with you show once you sign in.
   between the projects you opened.
 - **New Project** starts an empty project with one track, **Audio 1**. In
   the Togeda app, a new project starts on your Mac.
+- **Start from your own setup.** **File › Save as Template…** keeps the open
+  project's tracks, groups and returns with their plug-ins and settings,
+  sends, routing and faders, Main's plug-ins, tempo and signature. Clips stay
+  out unless you tick **Include Audio**; tick **Include Sections** for the
+  sections. Templates are kept in Music › Togeda › Templates.
+  **File › New from Template** starts a project from one, and its
+  **Default for New Projects** makes **New Project** (Cmd+N) start from it.
 - **Rename** a project: double-click its name in the toolbar.
 - **Alternatives** of a project (a different cut, a darker mix) fold under
   it, with a count. Click its arrow to show them. Pick several copies of one

@@ -344,6 +344,11 @@ impl Timeline {
         if !t.group && !t.vca {
             after.push(MenuItem::new("Protect Track", act(me, move |tl, cx| tl.protect_tracks(&i5, cx))).checked(t.protect.is_some()));
         }
+        // Safe mode, one track at a time (REAPER's FX online): this track's plug-ins load, the rest stay off.
+        if !t.fx.is_empty() && self.live().is_some_and(|l| l.safe_off(&t.id)) {
+            let id = t.id.clone();
+            after.push(MenuItem::new("Load Plug-ins on This Track", act(me, move |tl, cx| tl.safe_load(Some(id.clone()), cx))));
+        }
         (before, after)
     }
 

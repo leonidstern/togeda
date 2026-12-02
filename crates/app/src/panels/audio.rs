@@ -20,10 +20,14 @@ pub enum AudioEvent { Close, /// A dropout in the list was clicked: the playhead
     Jump(f64),
     /// Input Monitoring was switched (the pref is written, the window tells the app).
     Monitor,
+    /// Click, Countoff or Low Latency Monitoring changed (the pref is written, the window tells the app).
+    Click,
     /// A line of the Heaviest list: go to that track.
     Track(String),
     /// Safe mode was switched in the menu: the window sends the chains and the snapshot again.
     Safe(bool),
+    /// Load Next Track (safe mode): the next track whose plug-ins are off loads them.
+    SafeNext,
     /// Engine Rate picked (Hz): the pref is written, the window starts the engine again at it.
     Rate(u32) }
 
@@ -308,6 +312,39 @@ impl AudioMenu {
                 editor_core::record::set_monitoring(on);
                 v.update(cx, |_, cx| { cx.emit(AudioEvent::Monitor); cx.notify(); }).ok();
             })).child(line("The armed track plays its input.")))
+            .child(self.click_section(cx))
+    }
+
+    /// Click, Countoff and Low Latency Monitoring (Leo 2026-12-02, recs 1, 2 and 4): this Mac's.
+    fn click_section(&self, cx: &mut Context<Self>) -> gpui::Div {
+        use editor_core::record::{ClickPrefs, CLICK_SOUNDS, COUNT_IN_BARS};
+        let st = &self.status;
+        let c = ClickPrefs::load();
+        let view = cx.entity().downgrade();
+        let change = move |cx: &mut App, f: &dyn Fn(&mut ClickPrefs)| {
+            let mut c = ClickPrefs::load();
+            f(&mut c);
+            c.save();
+            view.update(cx, |_, cx| { cx.emit(AudioEvent::Click); cx.notify(); }).ok();
+        };
+        let (c1, c2, c3, c4, c5, c6, c7) = (change.clone(), change.clone(), change.clone(), change.clone(), change.clone(), change.clone(), change);
+        let mut sounds = Seg::new("audio-click-sound", c.sound.to_string()).fill();
+        for (i, n) in CLICK_SOUNDS.iter().enumerate() { sounds = sounds.item(i.to_string(), *n); }
+        let mut levels = Seg::new("audio-click-level", format!("{}", c.level.round() as i64)).fill();
+        for db in [-18i64, -12, -6, 0] { levels = levels.item(db.to_string(), format!("{db} dB")); }
+        let mut counts = Seg::new("audio-count-bars", c.count_bars.to_string()).fill();
+        for n in COUNT_IN_BARS { counts = counts.item(n.to_string(), if n == 1 { "1 Bar".to_string() } else { format!("{n} Bars") }); }
+        section("Click and Countoff")
+            .child(div().flex().items_center().gap(theme::sp(2.))
+                .child(Checkbox::new("audio-click", "Click", c.on).on_toggle(move |on, _, cx| c1(cx, &|c| c.on = on)))
+                .child(Checkbox::new("audio-click-rec", "Only While Recording", c.only_rec).on_toggle(move |on, _, cx| c2(cx, &|c| c.only_rec = on))))
+            .child(sounds.on_change(move |v: &SharedString, _, cx| { let n = v.parse().unwrap_or(0); c3(cx, &|c| c.sound = n) }))
+            .child(levels.on_change(move |v: &SharedString, _, cx| { let db = v.parse().unwrap_or(-6.0); c4(cx, &|c| c.level = db) }))
+            .child(Checkbox::new("audio-countoff", "Countoff before Record", c.count_in).on_toggle(move |on, _, cx| c5(cx, &|c| c.count_in = on)))
+            .child(counts.on_change(move |v: &SharedString, _, cx| { let n = v.parse().unwrap_or(1); c6(cx, &|c| c.count_bars = n) }))
+            .child(Checkbox::new("audio-low-latency", "Low Latency Monitoring", c.low_latency).on_toggle(move |on, _, cx| c7(cx, &|c| c.low_latency = on)))
+            .when(c.low_latency, |d| d.child(line(format!("Plug-ins over {} ms on the recording track and Main are off while recording.", c.low_ms))))
+            .when(!st.low_off.is_empty(), |d| d.child(line(format!("Off now: {}", st.low_off.join(", ")))))
     }
 
     /// Plug-ins: how many this Mac has, this project's switches, the ones it misses, the heaviest.
@@ -327,6 +364,8 @@ impl AudioMenu {
             body = body.child(section("This Project")
                 .child(Checkbox::new("audio-safe", "Safe mode: plug-ins off", safe)
                     .on_toggle(move |on, _, cx| { v.update(cx, |_, cx| { cx.emit(AudioEvent::Safe(on)); cx.notify(); }).ok(); }))
+                .when(safe, |d| d.child(div().child(Push::new("audio-safe-next", "Load Next Track").small()
+                    .on_click(cx.listener(|_, _, _, cx| { cx.emit(AudioEvent::SafeNext); cx.notify(); })))))
                 .child(Checkbox::new("audio-sleep", "Sleep silent plug-ins", crate::session::sleep_silent())
                     .on_toggle(move |on, _, cx| { v2.update(cx, |m, cx| { m.with_live(cx, |l| l.set_sleep(on)); cx.notify(); }).ok(); })));
         }
