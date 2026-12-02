@@ -319,7 +319,12 @@ impl Trace {
     /// The JSON the api takes as `context`: flags first, then this session's lines, an earlier session if ticked,
     /// the window's layout, and the names table when ticked.
     pub fn bundle(&self, o: &Opts) -> Value {
-        let redact = |s: &str| if o.names { s.to_string() } else { redact(s, &o.known) };
+        let redact = |s: &str| match s.strip_prefix(POPUP) {
+            Some(p) if o.names => p.to_string(),
+            Some(p) => redact(&without_items(p), &o.known),
+            None if o.names => s.to_string(),
+            None => redact(s, &o.known),
+        };
         let evs = &self.cur.events;
         let flags = flags_of(evs);
         let flagged: Vec<String> = evs.iter().zip(&flags).filter(|(_, f)| !f.is_empty())
@@ -371,6 +376,20 @@ pub fn is_problem(text: &str) -> bool {
 }
 
 /// Names swapped for their ids, longest first so "Bass 2" goes before "Bass".
+/// Marks a pop-up's line on its way to the redact pass (`line`).
+const POPUP: &str = "\u{1}popup:";
+
+/// A pop-up's line without its rows' words: `popup_text` puts them last, and only when it counts rows.
+fn without_items(d: &str) -> String {
+    // The row count ("12rows") comes before "cut", where it was pressed and the words; a label may come before it.
+    let Some(at) = d.split(' ').scan(0, |pos, w| { let p = *pos; *pos += w.len() + 1; Some((p, w)) })
+        .find(|(_, w)| w.strip_suffix("rows").is_some_and(|n| n.parse::<u32>().is_ok_and(|n| n > 0)))
+        .map(|(p, w)| p + w.len()) else { return d.to_string() };
+    // The words are one token, the last: quoted (from the first quote after the count) when they have spaces.
+    let cut = if d.ends_with('"') { d[at..].find(" \"").map(|i| at + i) } else { d.rfind(' ').filter(|&i| i >= at) };
+    cut.map_or_else(|| d.to_string(), |i| d[..i].to_string())
+}
+
 pub fn redact(text: &str, known: &[(String, String)]) -> String {
     let mut pairs: Vec<&(String, String)> = known.iter().filter(|(_, n)| n.chars().count() >= 2).collect();
     pairs.sort_by_key(|(_, n)| std::cmp::Reverse(n.chars().count()));
@@ -388,7 +407,10 @@ pub fn clock(t: i64, tz_min: i32) -> String {
 }
 
 fn line(e: &Ev, flags: &[&'static str], tz: i32, redact: &dyn Fn(&str) -> String) -> String {
-    let mut s = format!("{} {} {}", clock(e.t, tz), e.k, redact(&e.d));
+    // A pop-up's rows can be people's own words (presets, projects, files, people): without names only their count goes.
+    // The marker tells the redact pass; with names ticked it hands the line back whole.
+    let d = if e.k == "popup" { redact(&format!("{POPUP}{}", e.d)) } else { redact(&e.d) };
+    let mut s = format!("{} {} {}", clock(e.t, tz), e.k, d);
     for f in flags { s.push_str(" !"); s.push_str(f); }
     s
 }
@@ -721,6 +743,25 @@ mod tests {
         let named = t.bundle(&o);
         assert!(named.to_string().contains("Lead Vocal.wav"));
         assert_eq!(named["names"]["t1"], "Lead Vocal");
+    }
+
+    /// A pop-up's rows can be people's own words (presets, projects, files): without names only how many go.
+    #[test]
+    fn popup_rows_go_only_with_names() {
+        let mut t = Trace::memory(T0);
+        let p = |items: &[&str], label: &str| popup_text(&Popup { role: "menu".into(), label: label.into(), at: Some(300), rows: items.len(),
+            on: "#detail".into(), items: items.iter().map(|s| s.to_string()).collect(), ..Default::default() });
+        t.event(T0, "popup", p(&["Humble Rhodes", "My Pad"], ""));
+        t.event(T0 + 1, "popup", p(&["Secret"], "Presets \"mine\""));
+        t.event(T0 + 2, "popup", p(&[], ""));
+        let o = Opts { known: known(), now: T0 + 1000, ..Default::default() };
+        let ev = t.bundle(&o)["events"].clone();
+        let ev: Vec<&str> = ev.as_array().unwrap().iter().map(|v| v.as_str().unwrap()).collect();
+        assert!(ev[0].ends_with("popup menu 300y-press 2rows #detail"), "{ev:?}");
+        assert!(ev[1].ends_with("1rows #detail") && !ev[1].contains("Secret"), "{ev:?}");
+        assert!(ev[2].ends_with("popup menu 300y-press #detail"), "{ev:?}");
+        let named = t.bundle(&Opts { names: true, ..o }).to_string();
+        assert!(named.contains("Humble Rhodes | My Pad") && named.contains("Secret"), "{named}");
     }
 
     #[test]
