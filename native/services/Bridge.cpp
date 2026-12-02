@@ -1416,8 +1416,9 @@ bool Bridge::handleHardware(const SessionPtr& sp, const std::string& t, const js
         std::thread([weak, onMain = onMain_, hub, out, in, this] {
             int frames = 0;
             std::string error;
-            const bool ok = hub->ping(out, "", 0, in, frames, error);
-            if (ok) hub->setRoundTrip(frames);
+            const int at = hub->rate();
+            bool ok = hub->ping(out, "", 0, in, frames, error);
+            if (ok && !hub->setRoundTrip(frames, at)) ok = false, error = "The engine rate changed while calibrating: calibrate again.";
             hub->release();
             onMain([this, weak, ok, frames, error] {
                 auto s2 = weak.lock();
@@ -1862,7 +1863,7 @@ bool Bridge::handleNative(const SessionPtr& sp, const std::string& t, const json
                                 for (int i = 0; i < kBeep; ++i) c += double(beep[i]) * l[size_t(at + i)];
                                 if (std::fabs(c) > best) best = std::fabs(c), frames = at - quiet;
                             }
-                            mic->setRoundTrip(std::max(0, frames));
+                            if (!mic->setRoundTrip(std::max(0, frames), kRate)) error = "The engine rate changed while calibrating: calibrate again.";
                         }
                     }
                 }

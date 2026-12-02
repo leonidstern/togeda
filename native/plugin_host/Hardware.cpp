@@ -123,7 +123,7 @@ void HardwareHub::setRate(int rate) {
     {
         std::lock_guard<std::mutex> l(mutex_);
         if (rate_.exchange(rate, std::memory_order_relaxed) == rate) return;
-        if (running_) reopen_ = true;  // frames from before mean another rate: ping and calibrations are per rate too
+        reopen_ = true;  // frames from before mean another rate; a failed open is tried again (the keeper still opens only when wanted)
     }
     wake_.notify_all();
 }
@@ -456,17 +456,19 @@ int HardwareHub::roundTrip(bool* measured) {
     return it != roundTrips_.end() ? it->second : 2 * std::max(16, size) + 96;
 }
 
-void HardwareHub::setRoundTrip(int frames) {
+bool HardwareHub::setRoundTrip(int frames, int measuredAt) {
     const AudioDuplex::Info info = duplex_ && running() ? duplex_->info() : AudioDuplex::Info{};
     {
         std::lock_guard<std::mutex> l(mutex_);
+        if (rate() != measuredAt) return false;  // setRate takes mutex_ too: the rate can't change under the save
         roundTrips_[tripKey(info.id, running() ? buffer() : info.buffer)] = std::clamp(frames, 0, kMaxDelay);
         save();
         tripChanged();
-        if (!tellTrip_) return;
+        if (!tellTrip_) return true;
         tellTrip_ = false;
     }
     tellListeners();
+    return true;
 }
 
 void HardwareHub::midi(const std::string& port, const uint8_t* data, size_t n, uint64_t when) {
@@ -1168,7 +1170,9 @@ public:
     void create(const std::string& id, double rate, int maxFrames, std::function<void(std::unique_ptr<Plugin>, std::string)> done) override {
         if (rate != 44100 && rate != 48000 && rate != 88200 && rate != 96000)
             return done(nullptr, "outboard gear runs at 44.1, 48, 88.2 or 96 kHz");
-        hub_->setRate(int(rate));  // the interface follows the engine's rate
+        // The engine owns the interface's rate (Bridge nativeOn sets it); a chain at another rate would play the gear at
+        // the wrong speed, so it is refused rather than allowed to move the interface under the engine.
+        if (int(rate) != hub_->rate()) return done(nullptr, "outboard gear runs at the engine's rate");
         if (id == "Hardware:Insert") return done(std::make_unique<HardwarePlugin>(hub_, HardwarePlugin::kInsert, maxFrames), {});
         if (id == "Hardware:Instrument") return done(std::make_unique<HardwarePlugin>(hub_, HardwarePlugin::kInstrument, maxFrames), {});
         done(nullptr, "no such hardware device");

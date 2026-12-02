@@ -46,6 +46,7 @@ async function run() {
       DAW_BRIDGE_APP_ORIGIN: APP, DAW_BRIDGE_SONGS: songs, DAW_BRIDGE_HW: "loop:2000", DAW_BRIDGE_MIC: "hw" },
     stdio: ["ignore", "pipe", "pipe"],
   });
+  const gone = new Promise((r) => proc.once("exit", r));  // from the start: an early exit isn't missed
   let log = "";
   proc.stdout.on("data", (d) => { log += d; });
   proc.stderr.on("data", (d) => { log += d; });
@@ -198,7 +199,6 @@ async function run() {
     ok(false, `threw: ${e.message}`);
     console.log(log);
   } finally {
-    const gone = new Promise((r) => proc.once("exit", r));
     proc.kill();
     await gone;  // its port is free for the next rate
     fs.rmSync(tmp, { recursive: true, force: true });

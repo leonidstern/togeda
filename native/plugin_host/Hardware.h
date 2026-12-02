@@ -199,7 +199,8 @@ public:
     // Calibrate measured it on this interface at this buffer size, else an
     // estimate (measured: false).
     int roundTrip(bool* measured = nullptr);
-    void setRoundTrip(int frames);
+    // Kept for this interface, buffer and `measuredAt` rate; false (nothing kept) when the rate changed meanwhile.
+    bool setRoundTrip(int frames, int measuredAt);
     // roundTrip() for the interface open now, kept for the I/O thread.
     int trip() const { return trip_.load(std::memory_order_relaxed); }
     // Called (on the hub's or the caller's thread) when trip() changes:
