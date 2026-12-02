@@ -402,6 +402,8 @@ impl Timeline {
         let o = pe::copy_size(vw, vh);
         let body = serde_json::json!({ "project": project, "read": "copy", "w": o.0, "h": o.1, "bitrate": o.2, "fps": f.rate.fps });
         let id = f.video["id"].as_str().unwrap_or("").to_string();
+        // The shared copy as it was: anyone's Share or Stop meanwhile wins over this one.
+        let copy_was = f.song.picture.copy.clone();
         let file_name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         self.sharing_picture = true;
         self.status("Making the picture's copy…");
@@ -445,6 +447,7 @@ impl Timeline {
                     Ok((hash, size, w, h)) => {
                         // A switch of cuts meanwhile: the copy was of the cut before, so it isn't named.
                         if t.facts(cx).is_none_or(|f| f.video["id"].as_str() != Some(id.as_str())) { return t.status("The picture changed while its copy was made: choose Share Picture Copy… again"); }
+                        if t.facts(cx).is_some_and(|f| f.song.picture.copy != copy_was) { return t.status("Someone shared or stopped sharing the picture meanwhile: choose Share Picture Copy… again to share this copy"); }
                         let c = serde_json::json!({ "id": id, "hash": hash, "size": size, "w": w, "h": h, "by": user });
                         t.write("Share Picture Copy", cx, |e| e.set_video_copy(Some(&c)));
                         t.status(format!("The picture is shared: everyone in the project sees a {h}p copy. {name} stays on this computer."));
