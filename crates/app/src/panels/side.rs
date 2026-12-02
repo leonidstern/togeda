@@ -204,7 +204,7 @@ pub struct SidePanel {
     /// The Chat follows the newest message while it is scrolled to the bottom (or the newest is yours); scrolled up,
     /// a Jump to Latest button says new ones came instead (UI SDK's message list).
     chat_scroll: gpui::ScrollHandle,
-    chat_seen: std::rc::Rc<std::cell::Cell<usize>>,
+    chat_seen: std::rc::Rc<std::cell::Cell<(usize, usize)>>,
     chat_behind: std::rc::Rc<std::cell::Cell<bool>>,
     kind: Kind,
     tab: Tab,
@@ -400,12 +400,13 @@ impl SidePanel {
             return hint("No comments yet. Write one below.").into_any_element();
         }
         let doc = self.doc.clone();
-        // Following: at the bottom (within a line) when the last frame was drawn, or the newest message is mine.
+        // Following: at the bottom (within a line) when the last frame was drawn, or a new message is mine (an agent's
+        // edit or status line alone never pulls a reader who scrolled up).
         let count = msgs.len() + edits.len() + status.len();
         let (off, max) = (self.chat_scroll.offset().y, self.chat_scroll.max_offset().y);
         let at_bottom = f32::from(max + off) < 24.0;
-        let mine = msgs.last().is_some_and(|m| m.mine);
-        let seen = self.chat_seen.replace(count);
+        let (seen, seen_msgs) = self.chat_seen.replace((count, msgs.len()));
+        let mine = msgs.len() > seen_msgs && msgs.last().is_some_and(|m| m.mine);
         if count > seen {
             if at_bottom || mine || seen == 0 { self.chat_scroll.scroll_to_bottom(); self.chat_behind.set(false); } else { self.chat_behind.set(true); }
         } else if at_bottom { self.chat_behind.set(false); }
