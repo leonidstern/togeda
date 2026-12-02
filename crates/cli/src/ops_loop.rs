@@ -263,6 +263,9 @@ pub fn loop_file(rest: &[String], as_json: bool, agent: &str, dry: bool) -> Resu
         let project = a.str("import").unwrap_or_else(|| "true".into());
         let mut imp = vec!["import".to_string(), project.clone(), file.to_string_lossy().to_string(), "--track".into(), "new".into(), "--agent".into(), agent.into()];
         if dry { imp.push("--dry-run".into()); }
+        // (the Node CLI's nested `run` keeps the --alt of this one: both calls go to the same alternative)
+        let alt: Vec<String> = crate::project::current_alt().map(|a| vec!["--alt".to_string(), a]).unwrap_or_default();
+        imp.extend(alt.clone());
         let done = crate::run(imp)?;
         let id = done.find('#').and_then(|i| { let r: String = done[i + 1..].chars().take_while(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-').collect(); if r.is_empty() { None } else { Some(r) } });
         let Some(id) = id.filter(|_| !dry) else { return t(done) };
@@ -271,6 +274,7 @@ pub fn loop_file(rest: &[String], as_json: bool, agent: &str, dry: bool) -> Resu
         let mut args = vec!["loop".to_string(), project, format!("#{id}")];
         args.extend(pass);
         args.extend(["--agent".to_string(), agent.to_string()]);
+        args.extend(alt);
         let made = crate::run(args)?;
         return t(format!("{done}\n{made}"));
     }

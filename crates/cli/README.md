@@ -82,15 +82,15 @@ Writes behave as in `togeda.ts`:
   skeleton and the drums are made here, the same words and `--json`. `--drums-to` finds the nearest drummer loop
   (`patterns::nearest_loop`) and runs `pattern` or `score --file` as Node does.
 - `patterns [words] [--kind --fill --bpm --source --all --max --json]`, `patterns sources`, `patterns clean <source>`.
-  `patterns fill|fetch [--source groove-midi|e-gmd|lean]` and `patterns repeats` download with the system `curl` and `unzip`
-  (src/patterns_fetch.rs), same files as Node.
+  `patterns fill <groove-midi|e-gmd|lean>`, `patterns fetch` (Groove MIDI; `--expanded` gives E-GMD) and `patterns repeats` download
+  with the system `curl` and `unzip` (src/patterns_fetch.rs), same files as Node.
 - `similar <audio file> [--in <folder>]… [--by timbre|rhythm|harmony] [--max n] [--json]`: fingerprints from
   `togeda-render features` (cached in ~/.togeda/similar/features-5.json, shared with the Node CLI), ranked as
   similar.ts does. A project as the reference is bounced dry first, as Node does.
 - `sounds <words…> [--in dir] [--bpm n] [--key Am] [--min s] [--max s] [--limit n] [--tempo] [--like <file> [--by …]]`:
   names read for tempo and key, lengths from the WAV header or `togeda-render probe`, `--tempo` by `music` and `beats`.
-  The list is sorted with an ICU-like name order (punctuation, digits, letters), close to but not the same as
-  JavaScript's `localeCompare`. `--import <project>` imports, then Warps at the loop's tempo and in the project's key.
+  The list is sorted by name length first (so `--limit` keeps the shortest names), then with an ICU-like name order (punctuation,
+  digits, letters), close to but not the same as JavaScript's `localeCompare`. `--import <project>` imports, then Warps at the loop's tempo and in the project's key.
 
 ## Audio cutting (src/ops_audio.rs)
 

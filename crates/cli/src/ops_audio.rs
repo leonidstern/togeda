@@ -161,6 +161,9 @@ fn quantize_audio(o: &mut Open, a: &Args) -> Result<Out> {
     let g = gtext.to_lowercase();
     let q = g.strip_prefix("1/").and_then(|r| { let (d, tr) = match r.strip_suffix('t') { Some(d) => (d, true), None => (r, false) }; if !d.is_empty() && d.bytes().all(|b| b.is_ascii_digit()) { Some((d.parse::<f64>().unwrap(), tr)) } else { None } });
     let Some((den, trip)) = q else { bail!("--grid {}: 1/4, 1/8, 1/16, 1/32 or a triplet like 1/16t", gtext) };
+    // (1/0 or 1/99999999: no grid at all, not a very wide or a zero-width one)
+    let grid_ticks = js_round(PPQ * 4.0 / den * if trip { 2.0 / 3.0 } else { 1.0 });
+    if !(grid_ticks.is_finite() && grid_ticks >= 1.0) { bail!("--grid {}: 1/4, 1/8, 1/16, 1/32 or a triplet like 1/16t", gtext) }
     let lead = match a.str("lead") { Some(l) => Some(find_track(&sg, &l)?.id.clone()), None => None };
     let v = quantize::Settings {
         method: if a.has("warp") { quantize::Method::Warp } else { quantize::Method::Slices }, lead,

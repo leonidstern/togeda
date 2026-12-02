@@ -407,8 +407,8 @@ fn music(rest: &[String], agent: &str, dry: bool, as_json: bool, wrap: Wrap) -> 
                 }
             };
             let fp = dir.join("score.json");
-            std::fs::write(&fp, score.to_string())?;
             tidy = Some(Tidy(dir.clone()));
+            std::fs::write(&fp, score.to_string())?;
             args = vec!["score".into(), project.clone(), "--file".into(), fp.to_string_lossy().to_string(), "--keep".into()];
             matched = s("its own rows (no close drummer loop)");
         }
@@ -703,15 +703,18 @@ fn similar(rest: &[String], as_json: bool) -> Result<String> {
     let reference = a.pos.first().map(|p| home(p));
     let Some(mut reference) = reference.filter(|p| p.exists()) else { bail!("usage: togeda similar <audio file | project> [--in <folder>] [--by timbre|rhythm|harmony] [--max n]") };
     let mut rs = reference.to_string_lossy().to_string();
+    let mut tidy_tmp: Option<Tidy> = None;
     // A project: its mix as it plays now (bounced dry, so no plug-in host is needed), against the library.
     if rs.ends_with(".togeda") || (reference.is_dir() && std::fs::read_dir(&reference).is_ok_and(|r| r.flatten().any(|e| e.file_name().to_string_lossy().ends_with(".togeda")))) {
         let tmp = std::env::temp_dir().join(format!("togeda-similar-{}", &crate::util::uuid().replace('-', "")[..6]));
         std::fs::create_dir_all(&tmp)?;
+        tidy_tmp = Some(Tidy(tmp.clone())); // (the bounce is only the reference: gone when the command ends, done or failed)
         let out = tmp.join("mix.wav");
         crate::run(vec!["bounce".into(), rs.clone(), out.to_string_lossy().to_string(), "--dry".into(), "--json".into()])?;
         reference = out;
         rs = reference.to_string_lossy().to_string();
     }
+    let _keep = &tidy_tmp;
     let mut ins: Vec<String> = a.str("in").into_iter().collect();
     for (k, v) in &a.order { if k == "in" { if let Some(v) = v { if !ins.contains(v) { ins.push(v.clone()); } } } }
     let roots: Vec<std::path::PathBuf> = if !ins.is_empty() { ins.iter().map(|x| home(x)).collect() } else { sound_roots(None).into_iter().chain([keep_dir().join("freesound")]).filter(|d| d.exists()).collect() };
@@ -1004,7 +1007,9 @@ fn sounds(rest: &[String], agent: &str, dry: bool, as_json: bool, wrap: Wrap) ->
         let project = a.str("import").unwrap_or_default();
         let pick: Vec<f64> = match a.str("pick").filter(|_| truthy_flag("pick")) { Some(p) => p.split(',').map(|x| crate::util::num_of(x, "pick").map(|v| v - 1.0)).collect::<Result<_>>()?, None => vec![0.0] };
         let at = |i: f64| -> Option<&Sound> { if i >= 0.0 && i.fract() == 0.0 { list.get(i as usize) } else { None } };
-        let files: Vec<String> = pick.iter().filter_map(|i| at(*i).map(|x| x.path.clone())).collect();
+        // (each imported id pairs with its own sound: a pick that matched nothing leaves a gap in neither list)
+        let picked: Vec<&Sound> = pick.iter().filter_map(|i| at(*i)).collect();
+        let files: Vec<String> = picked.iter().map(|x| x.path.clone()).collect();
         if files.is_empty() { bail!("no sound to import: nothing matched"); }
         // (the Node CLI's nested `run` keeps the --alt of this one)
         let alt = crate::project::current_alt().map(|a| vec!["--alt".to_string(), a]).unwrap_or_default();
@@ -1022,7 +1027,7 @@ fn sounds(rest: &[String], agent: &str, dry: bool, as_json: bool, wrap: Wrap) ->
         let ids = hash_ids(&done);
         let mut lines: Vec<String> = vec![done];
         for (i, id) in ids.iter().enumerate() {
-            let x = pick.get(i).and_then(|p| at(*p));
+            let x = picked.get(i).copied();
             let bpm = x.and_then(sound_tempo);
             let mut shift = 0i64;
             if let (Some(ps), Some(x)) = (&proj_scale, x) {
