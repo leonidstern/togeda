@@ -135,7 +135,8 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
         for i in first..last {
             if rows.hidden(i) { continue; } // inside a closed group
             let y = top(i);
-            window.paint_quad(fill(rect(ax, y, aw, th(i)), hex(theme::PAGE)));
+            // A lighter grey canvas, as Logic's (Leo 2026-12-02, C6 on the lab: "try this").
+            window.paint_quad(fill(rect(ax, y, aw, th(i)), hex(theme::FILL_2_TWICE_SOLID)));
         }
         // Selected time: Live's light blue on its tracks, under the grid and the clips (clips turn blue there too).
         if let Some((s0, e0, picked)) = &ov.range {
@@ -151,14 +152,14 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
         let mut b = (left / step).floor() * step;
         while b <= right {
             let x = x_of(b);
-            window.paint_quad(fill(rect(x, ay, 1.0, ah), hex(theme::FILL_2_SOLID)));
+            window.paint_quad(fill(rect(x, ay, 1.0, ah), theme::ca(theme::EDGE, 0.25)));
             b += step;
         }
         if ppb >= 18.0 {
             let mut b = left.floor();
             while b <= right {
                 if (b % BEATS_PER_BAR).abs() > 1e-9 {
-                    window.paint_quad(fill(rect(x_of(b), ay, 1.0, ah), hex(theme::FILL_1_SOLID)));
+                    window.paint_quad(fill(rect(x_of(b), ay, 1.0, ah), theme::ca(theme::EDGE, 0.1)));
                 }
                 b += 1.0;
             }
