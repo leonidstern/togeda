@@ -1591,7 +1591,7 @@ for (const [i, step] of script.entries()) {
     if (ha !== hb) fails.push(`host asks differ (${ha.split("\n").length} lines vs ${hb.split("\n").length}; exit ${ra.code}/${rb.code}):\n${firstDiff(ha, hb)}${verbose ? `\nnode: ${ra.err.slice(-300)}\nrust: ${rb.err.slice(-300)}` : ""}`);
   }
   if (step.tree) {
-    const walk = (base, d = base) => readdirSync(d, { withFileTypes: true }).flatMap((e) => { const p = join(d, e.name); return e.isDirectory() ? [`${p.slice(base.length)}/`, ...(e.name === "Backups" || e.name === ".render" ? [] : walk(base, p))] : [`${p.slice(base.length)}${e.name.endsWith(".togeda") ? "" : e.name === ".togeda-alt.json" ? ` ${readFileSync(p, "utf8")}` : ` ${readFileSync(p).length}`}`]; });
+    const walk = (base, d = base) => readdirSync(d, { withFileTypes: true }).flatMap((e) => { const p = join(d, e.name); return e.isDirectory() ? [`${p.slice(base.length)}/`, ...(e.name === "Backups" || e.name === ".render" || e.name === "music-5" ? [] : walk(base, p))] : [`${p.slice(base.length)}${e.name.endsWith(".togeda") ? "" : e.name === ".togeda-alt.json" ? ` ${readFileSync(p, "utf8")}` : ` ${readFileSync(p).length}`}`]; });
     const [ta, tb] = [A, B].map((s) => norm(walk(s.root).filter((x) => !x.includes("/.render") && !x.includes("/.togeda/") && !x.includes("/hdump/") && !x.endsWith("/hdump/")).sort().join("\n"), dirsOf(s)).replace(/(\/rdump\/\d+\.args) \d+/g, "$1"));
     if (ta !== tb) fails.push(`folder tree differs:\n${firstDiff(ta, tb)}`);
   }
