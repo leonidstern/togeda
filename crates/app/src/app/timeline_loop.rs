@@ -97,12 +97,40 @@ impl Timeline {
             }).detach();
         }
     }
+    /// The loop the engine plays: the person's, except that it waits while a launched clip plays (clips keep their
+    /// own loops; main.tsx `applyLoop`, Leo 2026-11-30).
+    fn heard_loop(&self, cx: &Context<Self>) -> Loop {
+        let l = self.looped;
+        if l.on && self.mix.read(cx).launcher.playing() { Loop { on: false, ..l } } else { l }
+    }
+    /// Every frame: a launch starting or ending turns the arrangement loop off or on again in the app.
+    pub(super) fn loop_wait(&mut self, cx: &mut Context<Self>) {
+        if self.process.as_ref().is_some_and(|p| p.preview.is_some()) { return; } // Render with Plug-in's Preview loops its own
+        let sent = self.loop_sent.unwrap_or(self.looped); // (opening sends the person's loop as it is)
+        let want = self.heard_loop(cx);
+        if want != sent && let Some(live) = self.live() {
+            if live.set_loop(want).is_ok() { self.loop_sent = Some(want); }
+        }
+    }
+    /// Every frame: a jump made while playing moves the launched clips with it (song frames).
+    pub(super) fn launch_follow(&mut self, cx: &mut Context<Self>) {
+        let Some((from, to)) = self.launch_jump.take() else { return };
+        let Some(doc) = self.doc.clone() else { return };
+        let song = doc.read(cx).song.clone();
+        let frame = |b: f64| song.tempo.as_ref().map_or(b * 60.0 / song.bpm.max(1.0) * song.rate, |m| m.frame_at(b * PPQ));
+        let (f, t) = (frame(from), frame(to));
+        self.mix.update(cx, |m, cx| m.jump(f, t, cx));
+    }
     /// The loop changed: drawn, heard, and (when `keep`) remembered.
     pub(super) fn set_loop(&mut self, l: Loop, keep: bool, cx: &mut Context<Self>) {
         self.looped = l;
         *self.shared.looped.lock().unwrap() = l;
+        let want = self.heard_loop(cx);
         if let Some(live) = self.live() {
-            if let Err(e) = live.set_loop(l) { self.status(format!("Loop not sent: {e}")); }
+            match live.set_loop(want) {
+                Ok(()) => self.loop_sent = Some(want),
+                Err(e) => self.status(format!("Loop not sent: {e}")),
+            }
         }
         if keep { if let Some(k) = self.loop_key(cx) { crate::prefs::set(&k, l.to_json()); } }
         cx.notify();

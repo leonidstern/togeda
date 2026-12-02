@@ -192,6 +192,10 @@ pub(super) struct Timeline {
     pub(super) hover_clip: Option<String>,
     /// This person's loop (beats) and a press in the play strip (timeline_loop.rs).
     pub(super) looped: crate::looping::Loop,
+    /// The loop as the app last got it: off while a launched clip plays (loop_wait).
+    pub(super) loop_sent: Option<crate::looping::Loop>,
+    /// A jump while playing (beats from, to) the launched clips still have to follow (relocate, then the frame).
+    pub(super) launch_jump: Option<(f64, f64)>,
     pub(super) loop_drag: Option<timeline_loop::LoopDrag>,
     /// A press on a section's pill, and a section's name being typed.
     pub(super) sec_drag: Option<timeline_sections::SectionDrag>,
@@ -715,6 +719,7 @@ impl Timeline {
             p.resync = true;
             let _ = l.stop();
             let _ = l.set_loop(self.looped);
+            self.loop_sent = None; // loop_wait sends it again if a launch is playing
             return;
         }
         if self.want_playing {
@@ -738,10 +743,14 @@ impl Timeline {
     }
     fn relocate(&mut self, beat: f64) {
         self.play_from = None; // a playhead moved by hand wins until the next click
+        let was = self.view.playhead;
         self.stopped_at = beat;
         self.view.playhead = beat;
         if let (true, Some(l)) = (self.want_playing, self.live()) {
             let _ = l.play_from(beat);
+            // Launched clips play on through the jump (the next frame tells the launcher: it needs a context).
+            let from = self.launch_jump.map_or(was, |(f, _)| f);
+            self.launch_jump = Some((from, beat));
         }
     }
     fn spec(&self, d: &Drag, cx: &App) -> DragSpec {
@@ -1477,6 +1486,8 @@ impl Render for Timeline {
         }
         self.midi_thru(cx);
         self.native_focus(cx);
+        self.launch_follow(cx);
+        self.loop_wait(cx);
         self.midi_map_frame(window, cx);
         if let Some(l) = &live {
             if self.autoplay {

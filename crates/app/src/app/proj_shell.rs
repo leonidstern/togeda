@@ -129,6 +129,8 @@ pub(super) fn make_project(p: ProjectIn, window: &mut Window, cx: &mut App) -> E
             ctx_menu: None,
             hover_clip: None,
             looped: Default::default(),
+            loop_sent: None,
+            launch_jump: None,
             loop_drag: None,
             sec_drag: None,
             naming: None,

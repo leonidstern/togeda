@@ -265,6 +265,14 @@ impl Mix {
         cx.emit(MixEvent::Launch);
         cx.notify();
     }
+    /// The playhead jumped while playing (song frames): launched clips play on through it, at the same place in
+    /// their loops (main.tsx `launcher.jump`).
+    pub fn jump(&mut self, from: f64, to: f64, cx: &mut Context<Self>) {
+        if !self.launcher.active() || from == to { return; }
+        self.launcher.jump(from, to);
+        cx.emit(MixEvent::Launch);
+        cx.notify();
+    }
     pub fn back_to_arrangement(&mut self, cx: &mut Context<Self>) {
         self.launcher.back_to_arrangement(self.transport.pos);
         cx.emit(MixEvent::Launch);
