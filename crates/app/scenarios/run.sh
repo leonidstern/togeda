@@ -21,7 +21,10 @@ for f in "${FILES[@]}"; do
   mkdir -p "$d"
   cp -R "$TMP/made/Demo Song" "$d/"
   cp "$f" "$d/"
-  line="$("$BIN/shots" --test "$d/$(basename "$f")" 2>/dev/null | grep -E '^(ok|FAIL)' | sed "s#$d/##")" || true
+  # A fresh home per script: per-person settings and the kept view (side panel, selection, loop) don't leak in
+  # from another script, an earlier run or the Mac's.
+  mkdir -p "$d/home"
+  line="$(HOME="$d/home" "$BIN/shots" --test "$d/$(basename "$f")" 2>/dev/null | grep -E '^(ok|FAIL)' | sed "s#$d/##")" || true
   echo "${line:-FAIL $(basename "$f")  (no answer from shots)}"
   case "$line" in ok*) ;; *) fails=$((fails + 1)) ;; esac
 done

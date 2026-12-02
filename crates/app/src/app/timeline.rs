@@ -1562,7 +1562,21 @@ impl Render for Timeline {
         let toast = self.toast_element(&status, cx);
         let area = self.area.clone();
         let (deep_live, me) = (live.clone(), cx.entity().downgrade());
-        let lane_menu = self.doc.as_ref().and_then(|doc| { let song = doc.read(cx).song.clone(); let mode = self.lanes.read(cx).menu_track().map_or_else(Default::default, |t| self.mix.read(cx).auto_mode(t)); { let fx = self.lanes.read(cx).menu_track().map(|t| self.fx_lanes(&song, t)).unwrap_or_default(); self.lanes.read(cx).menu_element(&self.lanes, doc, &self.mix, mode, &song, &fx) } });
+        let lane_menu = self.doc.clone().and_then(|doc| {
+            let song = doc.read(cx).song.clone();
+            let mode = self.lanes.read(cx).menu_track().map_or_else(Default::default, |t| self.mix.read(cx).auto_mode(t));
+            let fx = self.lanes.read(cx).menu_track().map(|t| self.fx_lanes(&song, t)).unwrap_or_default();
+            if crate::kit::menu::native(cx) {
+                // The Mac's own menu: shown after this frame, and the picker closes here.
+                let rows = self.lanes.read(cx).menu_rows(&self.lanes, &doc, &self.mix, mode, &song, &fx);
+                if let Some((items, at, w)) = rows {
+                    self.lanes.update(cx, |l, cx| l.close_menu(cx));
+                    crate::kit::menu::pop_after(items, at, w, window, cx);
+                }
+                return None;
+            }
+            self.lanes.read(cx).menu_element(&self.lanes, &doc, &self.mix, mode, &song, &fx)
+        });
         let ctx_menu = self.context_menu(cx);
         let head_a11y = self.head_a11y_elements(cx);
 

@@ -207,12 +207,37 @@ impl Shooter {
         self.cx.capture_screenshot(self.win)
     }
 
-    /// What the window shows, as words (`Shell::glance`), plus the last `frame` step's cost.
+    /// What the window shows, as words (`Shell::glance`), plus the open right-click menu's rows (`menu_items`) and
+    /// the last `frame` step's cost.
     pub fn state(&mut self) -> anyhow::Result<Vec<(&'static str, String)>> {
         let shell = self.shell;
         let mut g = self.cx.update(|cx| shell.read(cx).map(|s| s.glance(cx)))?;
+        let rows = self.menu_rows()?.map(|items| kit::menu::labels(&items).join(", ")).unwrap_or_default();
+        g.push(("menu_items", rows));
         g.extend(self.frame.iter().cloned());
         Ok(g)
+    }
+
+    /// The timeline's open right-click menu's rows (None when no menu is open).
+    fn menu_rows(&mut self) -> anyhow::Result<Option<Vec<kit::MenuItem>>> {
+        let shell = self.shell;
+        let t = self.cx.update(|cx| shell.read(cx).map(|s| s.timeline()))?;
+        Ok(self.cx.update(|cx| t.update(cx, |t, cx| t.open_menu_items(cx))))
+    }
+
+    /// `pick:Ask Agent…` (or `pick:Timebase › Set All Tracks to Bars`): runs that row of the open right-click menu as a
+    /// click on it does, ours or the Mac's (both run the same item); an error when it isn't there or is greyed.
+    pub fn pick(&mut self, path: &str) -> anyhow::Result<()> {
+        let items = self.menu_rows()?.ok_or_else(|| anyhow::anyhow!("pick:{path}: no menu is open"))?;
+        let (grey, act) = kit::menu::find(&items, path)
+            .ok_or_else(|| anyhow::anyhow!("pick:{path}: not in the menu ({})", kit::menu::labels(&items).join(", ")))?;
+        anyhow::ensure!(!grey, "pick:{path}: the row is greyed");
+        self.cx.update_window(self.win, move |_, window, cx| act(window, cx))?;
+        // Then the menu closes, as our Menu's `on_close` does after a row (the Mac's closes by itself).
+        let t = self.cx.update(|cx| self.shell.read(cx).map(|s| s.timeline()))?;
+        self.cx.update(|cx| t.update(cx, |t, cx| { t.ctx_menu = None; cx.notify(); }));
+        self.cx.run_until_parked();
+        Ok(())
     }
 
     /// Draws one frame the way the app does (no forced redraw: views that didn't change are replayed) and keeps
@@ -324,7 +349,8 @@ impl Shooter {
                 self.save(&out.join(format!("{v}.png")))?; return Ok(true);
             }
             "expect" => self.expect(v)?,
-            _ => anyhow::bail!("step {step}: kinds are key, do, click, right, shift, cmd, alt, dbl, drag, hold, move, scroll, type, wait, settle, reopen, update, shot, expect (and state, frame)"),
+            "pick" => self.pick(v)?,
+            _ => anyhow::bail!("step {step}: kinds are key, do, click, right, shift, cmd, alt, dbl, drag, hold, move, scroll, type, wait, settle, reopen, update, shot, expect, pick (and state, frame)"),
         }
         Ok(false)
     }

@@ -149,6 +149,12 @@ impl Timeline {
         Some(deferred(anchored().position(m.at).child(div().occlude().child(Menu::new("timeline-menu", items).min_w(200.).on_close(close)))).with_priority(1).into_any_element())
     }
 
+    /// The open menu's rows, as the menu draws them or the Mac's shows them (shots' `pick:` and `state`).
+    pub(crate) fn open_menu_items(&self, cx: &mut Context<Self>) -> Option<Vec<MenuItem>> {
+        let what = self.ctx_menu.as_ref()?.what.clone();
+        Some(self.menu_items(&what, cx))
+    }
+
     /// The menu's rows, each named like a command greyed when that command can't run now (editor_core::canrun).
     fn menu_items(&self, what: &Ctx, cx: &mut Context<Self>) -> Vec<MenuItem> {
         let now = self.can_now(cx);
