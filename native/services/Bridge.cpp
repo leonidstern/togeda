@@ -424,6 +424,7 @@ bool Bridge::start() {
         }
         chain->push(std::move(data));
     };
+    handlers_ = h;
     server_ = std::make_unique<Server>(std::move(h));
     if (!server_->start(options_.port)) {
         error_ = "Port " + std::to_string(options_.port) +
@@ -835,6 +836,20 @@ void Bridge::send(const Session& s, const json& msg) const {
     s.conn->sendText(msg.dump(-1, ' ', false, json::error_handler_t::replace));  // file names needn't be UTF-8
 }
 
+void Bridge::openLocal(const Connection::Ptr& c) {
+    c->id = nextLocalId_++;
+    if (handlers_.onOpen) handlers_.onOpen(c);
+}
+void Bridge::localText(const Connection::Ptr& c, std::string text) {
+    if (handlers_.onText) handlers_.onText(c, std::move(text));
+}
+void Bridge::localBinary(const Connection::Ptr& c, std::vector<uint8_t> data) {
+    if (handlers_.onBinary) handlers_.onBinary(c, std::move(data));
+}
+void Bridge::closeLocal(const Connection::Ptr& c) {
+    if (handlers_.onClose) handlers_.onClose(c);
+}
+
 void Bridge::onOpen(Connection::Ptr c) {
     auto s = std::make_shared<Session>();
     s->conn = c;
@@ -876,6 +891,12 @@ void Bridge::onOpen(Connection::Ptr c) {
                    if (mic_ && native_) can.push_back("nativeMic");  // the microphone recorded in Native (rec 18)
                    return can;
                }()}});
+    if (c->local && !options_.appOrigin.empty() && c->origin == options_.appOrigin) {
+        // The editor in this process: nothing to prove (no socket, no other program), so it is the window at once.
+        s->authed = true;
+        send(*s, {{"t", "ready"}});
+        send(*s, placesMessage());
+    }
     if (platform_.changed) platform_.changed();
 }
 

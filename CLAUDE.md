@@ -1528,6 +1528,10 @@ auto-numbered split names, and pencil waveform repair.
   `cargo test` needs no Node (Leo 2026-12-01, "do recs" 9 and 11 of the native map); `cargo xtask` lists the chores.
   docs/dev/native.md.
 - Screenshots of the native editor (Leo 2026-12-02, "can u use it now for tests etc?"): `shots` (feature `shots`, src/app/shots.rs) draws it offscreen through GPUI's headless renderer with steps (keys, commands, clicks), ~9 ms a shot on a Mac, no window or permission; prefer it over Xvfb + `import` or `screencapture` (docs/dev/native.md "Shots with no screen"). Check words before pixels (Leo 2026-12-02, "ok" on LoopUI's test ideas): `state`, `expect:`, `frame` (work per frame) and `shots --test` scripts; a new thing a step changes goes into `Shell::glance`.
+- Direct calls between editor and engine (Leo 2026-12-02, web removal step 7, the shell plan's 9c): the editor
+  reaches the engine in its own process through `togeda_engine_connect` (togeda_engine.h), the same messages as the
+  WebSocket with no socket, port or pairing (applink `conn.rs`, docs/dev/native.md); the loopback WebSocket stays only
+  for headless hosts, tools and an editor whose own engine couldn't start.
 - No Node parity checks (Leo 2026-12-02, web removal step 7): the TypeScript model's answers are frozen in
   `crates/fixtures` and `crates/snapshot/parity/out`, and the Rust tests compare with those; there is no TypeScript
   editor left to run against.
