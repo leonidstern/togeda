@@ -280,7 +280,7 @@ fn import_into(made: &Path, folder: &Path, plan: Plan, wants: BTreeMap<String, V
     struct Made { track: usize, tick: f64, hash: String, name: String, frames: f64, offset: f64, fades: Option<serde_json::Value>, xf: Option<f64>, gain_db: f64, gp: Vec<(f64, f64)>, mute: bool, ch: Option<i64> }
     let mut tracks: Vec<(String, f64)> = vec![];
     let mut made_clips: Vec<Made> = vec![];
-    let (mut cut, mut no_audio, mut past_end) = (0, 0, 0);
+    let (mut cut, mut no_audio, mut past_end, mut too_short) = (0, 0, 0, 0);
     for t in &plan.tracks {
         // A clip with more channels than two puts each on a track of its own.
         let width = t.clips.iter().map(|c| layouts(c).len()).max().unwrap_or(1).max(1);
@@ -298,7 +298,7 @@ fn import_into(made: &Path, folder: &Path, plan: Plan, wants: BTreeMap<String, V
                 length = (t1 - t0) / tick_per_sec;
                 let off = (offset * rate).round();
                 let frames = (length * rate).round().min(info.frames - off);
-                if frames <= 0.0 { past_end += 1; continue; }
+                if frames <= 0.0 { if off >= info.frames { past_end += 1; } else { too_short += 1; } continue; }
                 let fi = frames.min((c.fade_in * rate).round());
                 let fo = frames.min((c.fade_out * rate).round());
                 let xf = c.xf.map(|x| off.min((x * rate).round()));
@@ -320,6 +320,7 @@ fn import_into(made: &Path, folder: &Path, plan: Plan, wants: BTreeMap<String, V
     // Clips whose file was missing are named above; these are the others that didn't come in.
     let s = |k: usize| if k == 1 { "" } else { "s" };
     if no_audio > 0 { rep.skipped.push(format!("{no_audio} clip{} whose audio couldn't be brought in (see the audio lines)", s(no_audio))); }
+    if too_short > 0 { rep.skipped.push(format!("{too_short} clip{} too short to place (under one tick after trimming)", s(too_short))); }
     if past_end > 0 { rep.skipped.push(format!("{past_end} clip{} that begin past the end of their audio file, with nothing to play", s(past_end))); }
     if cut > 0 { rep.notes.push(format!("{cut} clip{} started before the project's start and {} trimmed there.", if cut == 1 { "" } else { "s" }, if cut == 1 { "was" } else { "were" })); }
     let tc = plan.tc.map(|f| (f, plan.fps, plan.df));

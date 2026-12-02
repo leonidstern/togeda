@@ -327,9 +327,10 @@ impl PictureView {
         let Some(g) = self.drag.take() else { return };
         match g.id {
             None => {
-                // The frame on screen, which lags the clock while the decoder catches up: its own time then.
+                // The frame on screen, which lags the clock while the decoder catches up: the middle of it, so rounding
+                // to a tick never lands on the frame before.
                 let look = self.model.at(self.pos, false);
-                let secs = self.model.offset + self.model.info().time_of(look.index);
+                let secs = self.model.offset + self.model.info().time_of(look.index) + 0.5 / self.model.info().fps.max(1.0);
                 self.draft = Some((g.now, look.index, secs));
                 window.focus(&self.field.read(cx).focus_handle(cx), cx);
             }

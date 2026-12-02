@@ -95,6 +95,8 @@ struct Reader<'a> {
     plan: Plan,
     notes: Vec<String>,
     depth: usize,
+    /// Clips left out for nesting too deeply (a channel combiner with one of them is left out whole).
+    deep: usize,
 }
 
 pub fn read_aaf(data: Vec<u8>) -> Result<Plan> {
@@ -113,7 +115,7 @@ pub fn read_aaf(data: Vec<u8>) -> Result<Plan> {
     let mut essence = HashMap::new();
     for e in content.list(p::EssenceData) { if let Some(id) = e.mob_id(p::EssenceMobID) { essence.insert(id, e); } }
     let comp = pick_sequence(all.iter().filter(|m| m.is("CompositionMob")).collect()).ok_or_else(|| anyhow!("the AAF file has no sequence"))?;
-    let mut r = Reader { mobs, essence, plan: Plan { app, name: comp.str(p::MobName).unwrap_or_default(), fps: 25.0, ..Default::default() }, notes: vec![], depth: 0 };
+    let mut r = Reader { mobs, essence, plan: Plan { app, name: comp.str(p::MobName).unwrap_or_default(), fps: 25.0, ..Default::default() }, notes: vec![], depth: 0, deep: 0 };
     r.sequence(&comp)?;
     let notes = std::mem::take(&mut r.notes);
     r.plan.changed.extend(notes);
@@ -260,7 +262,7 @@ impl<'a> Reader<'a> {
 
     /// The parts and gain of a segment on a track (a source clip, maybe under gain or channel operations).
     fn resolve(&mut self, seg: &Obj<'a>, rate: Rate, len: f64, ctx: Ctx) -> Option<Resolved> {
-        if self.depth >= MAX_DEPTH { self.note("A clip is nested too deeply to read, so it was left out."); return None; }
+        if self.depth >= MAX_DEPTH { self.deep += 1; self.note("A clip is nested too deeply to read, so it was left out."); return None; }
         self.depth += 1;
         let r = self.resolve_in(seg, rate, len, ctx);
         self.depth -= 1;
@@ -305,9 +307,11 @@ impl<'a> Reader<'a> {
             if op == OP_CHANNELS {
                 let mut parts = vec![];
                 let mut c = ctx;
+                let deep0 = self.deep;
                 for input in &inputs {
                     if let Some(r) = self.resolve(input, rate, len, c.clone()) { parts.extend(r.parts); c = r.ctx; }
                 }
+                if self.deep > deep0 { return None; }
                 return if parts.is_empty() { None } else { Some(Resolved { parts, ctx: c, at: None, length: None }) };
             }
             let mut next = ctx.clone();
