@@ -316,7 +316,7 @@ pub fn build(inp: &SnapshotInput) -> Built {
             let at = ClipIn {
                 id: String::new(), span: Span { t: p.track.clone(), s: map.tick_at(p.start), o: p.offset, n: p.length },
                 lane: None, mute: false, midi: false, warp: p.warp.clone(), wb: p.wb, wm: p.wm.clone(), frame: None, blob: p.blob.clone(),
-                ch: p.ch, gain_db: p.gain_db, fades: None, ct: 0.0, gp: vec![], xf: None, xs: None, length_ticks: None, notes: vec![], cc: vec![],
+                ch: p.ch, gain_db: p.gain_db, fades: None, ct: 0.0, gp: vec![], xf: None, xs: None, length_ticks: None, notes: vec![], cc: vec![], cc_lanes: None, ml: None,
             };
             Job::of(&at, &map, crate::warp::Tempo::Bpm(map.bpm_at(at.span.s)), rate).map(|j| {
                 if !jobs_made.iter().any(|(x, _)| x.key == j.key) { jobs_made.push((j.clone(), blob_frames.unwrap())); }
