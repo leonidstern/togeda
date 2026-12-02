@@ -12,7 +12,11 @@ use std::time::{Duration, Instant};
 const RS: &str = env!("CARGO_BIN_EXE_togeda");
 
 fn scratch(name: &str) -> PathBuf {
-    let d = std::env::temp_dir().join(format!("togeda-live-{name}-{}", std::process::id()));
+    // Tests run side by side in one process and each probes for Node: a counter keeps their folders apart (one
+    // test's remove_dir_all under another's create_dir_all failed "File exists" on the Mac).
+    static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let d = std::env::temp_dir().join(format!("togeda-live-{name}-{}-{n}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
     std::fs::create_dir_all(&d).unwrap();
     d
