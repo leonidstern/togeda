@@ -157,7 +157,12 @@ impl Doc {
         // What the old window kept for this project in it (MIDI mappings, Ask Agent sessions) comes over once.
         let threads: Vec<String> = edit.ed.threads().into_iter().map(|t| t.id).collect();
         editor_core::migrate::run_after_open(&edit.path, &edit.ed.doc, &threads);
-        let hidden = editor_core::track_layout::hidden_of(edit.project_id(), &edit.path);
+        // Hidden tracks came from the browser's Tracks list, which is gone (Leo 2026-12-02): nothing could show them
+        // again, so a project that kept some opens with every track and forgets them.
+        let hidden = BTreeSet::new();
+        if !editor_core::track_layout::hidden_of(edit.project_id(), &edit.path).is_empty() {
+            editor_core::track_layout::keep_hidden(edit.project_id(), &edit.path, &hidden);
+        }
         Doc { edit, song, reads, review_data: vec![], pick_spot: false, user, selected_track: None, device_pick: None, selected_clips: Default::default(), track_sel: vec![], hidden, remote_edits: 0, kept_edits: BTreeSet::new(), hear_before: None, preview: None, proc_preview: None, last_step: None, range: None, insert: None, draft: None, plan_asks: vec![], agent: Default::default(), peers, online: Default::default(), read_only: false }
     }
     /// Opens a project folder or a .togeda.
@@ -413,27 +418,6 @@ impl Doc {
         cx.notify();
     }
     /// Every selected track, in the order they were picked.
-    /// Hides or shows tracks for this person only (Browser.tsx `hideTracks`): kept per project for the next open.
-    pub fn hide_tracks(&mut self, ids: &[String], hide: bool, cx: &mut Context<Self>) {
-        for id in ids { if hide { self.hidden.insert(id.clone()); } else { self.hidden.remove(id); } }
-        self.hidden_changed(Vec::new(), cx);
-    }
-    fn hidden_changed(&mut self, open: Vec<String>, cx: &mut Context<Self>) {
-        editor_core::track_layout::keep_hidden(self.edit.project_id(), &self.edit.path, &self.hidden);
-        cx.emit(DocEvent::Hidden { open });
-        cx.notify();
-    }
-    /// Every track but `keep` and the groups they sit in hides, for this person (Show Only This Track, Only Selected).
-    pub fn show_only(&mut self, keep: &[String], cx: &mut Context<Self>) {
-        let mut kept: BTreeSet<String> = keep.iter().cloned().collect();
-        for t in self.song.tracks.iter().filter(|t| keep.contains(&t.id)) {
-            let mut up = t.parent.clone();
-            while let Some(p) = up.take() { if !kept.insert(p.clone()) { break; } up = self.song.tracks.iter().find(|x| x.id == p).and_then(|x| x.parent.clone()); }
-        }
-        let open: Vec<String> = self.song.tracks.iter().filter(|t| t.group && kept.contains(&t.id)).map(|t| t.id.clone()).collect();
-        self.hidden = self.song.tracks.iter().map(|t| t.id.clone()).filter(|id| !kept.contains(id)).collect();
-        self.hidden_changed(open, cx); // the groups kept open, so what they hold shows
-    }
     pub fn selected_tracks(&self) -> Vec<String> {
         if !self.track_sel.is_empty() { self.track_sel.clone() } else { self.selected_track.iter().cloned().collect() }
     }
