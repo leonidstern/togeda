@@ -1421,6 +1421,9 @@ impl Render for Timeline {
         self.check_follow_scroll();
         self.keep_view(cx); // per project, for the next open
         self.watch_selection(cx);
+        // A name field over the timeline (section, track, Plan, tempo) took the keyboard and is gone: the keys come
+        // back here, so Cmd+Z right after naming a section undoes, as in the old page.
+        if self.naming.is_none() && self.head_naming.is_none() && window.focused(cx).is_none() { window.focus(&self.focus, cx); }
         let vs = window.viewport_size();
         let (vw, vh) = (f32::from(vs.width), f32::from(vs.height));
         // The canvas's size: the window's until it is painted inside the shell.

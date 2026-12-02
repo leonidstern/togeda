@@ -1,0 +1,11 @@
+# LP-04: Delete Time and Insert Silence over a range move every track, section and clip after it.
+open: Demo Song
+drag:733,185,925,185  # bars 5 to 9 on Drums
+expect:range=16.00-32.00 on 1
+do:DeleteTime
+expect:sections=Intro@0.00, Verse@16.00, Chorus@32.00, Verse 2@64.00, Outro@96.00
+do:Undo
+expect:sections=Intro@0.00, Verse@16.00, Chorus@48.00, Verse 2@80.00, Outro@112.00
+drag:733,185,925,185
+do:InsertSilence
+expect:sections=Intro@0.00, Verse@32.00, Chorus@64.00, Verse 2@96.00, Outro@128.00
