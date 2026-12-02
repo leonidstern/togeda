@@ -184,7 +184,7 @@ pub fn fresh<'a>(t: &'a Thread, reads: &Reads, me: &str) -> Vec<(f64, &'a [Strin
     let seen = reads.seen(&t.id);
     std::iter::once((t.at, t.author.as_str(), t.mentions.as_slice()))
         .chain(t.replies.iter().map(|r| (r.at, r.author.as_str(), r.mentions.as_slice())))
-        .filter(|(at, a, _)| *a != me && *at > seen)
+        .filter(|(at, a, _)| !project::comments::is_me(a, me) && *at > seen)
         .map(|(at, _, m)| (at, m))
         .collect()
 }
@@ -198,7 +198,7 @@ pub fn unread_count(threads: &[Thread], reads: &Reads, me: &str) -> usize { thre
 /// Whether one of my messages (at `at`) got an answer: someone else wrote after it, or the thread was resolved with
 /// nothing after it (ui/Collab.tsx ChatMsg).
 pub fn answered(t: &Thread, at: f64, me: &str) -> bool {
-    let later = |a: &str, x: f64| a != me && x > at;
+    let later = |a: &str, x: f64| !project::comments::is_me(a, me) && x > at;
     std::iter::once((t.author.as_str(), t.at)).chain(t.replies.iter().map(|r| (r.author.as_str(), r.at))).any(|(a, x)| later(a, x))
         || (t.resolved.is_some() && !std::iter::once(t.at).chain(t.replies.iter().map(|r| r.at)).any(|x| x > at))
 }
@@ -206,7 +206,7 @@ pub fn answered(t: &Thread, at: f64, me: &str) -> bool {
 /// Which message the New line goes over: the first (oldest) of `msgs` = (thread, author, at) that is someone else's
 /// and newer than its thread's read time.
 pub fn new_line(msgs: &[(&str, &str, f64)], reads: &Reads, me: &str) -> Option<usize> {
-    msgs.iter().position(|(t, a, at)| *a != me && *at > reads.seen(t))
+    msgs.iter().position(|(t, a, at)| !project::comments::is_me(a, me) && *at > reads.seen(t))
 }
 
 #[cfg(test)]

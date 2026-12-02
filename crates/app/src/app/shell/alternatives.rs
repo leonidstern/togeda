@@ -91,7 +91,7 @@ impl Shell {
         self.show_alt(Shape::Ask { title: format!("Use “{name}” as Main?"), message, ok: "Use as Main".into(), danger: false }, window, cx, |this, sheet, ev, window, cx| {
             if !matches!(ev, AltEvent::Yes) { return; }
             let Some(doc) = this.doc.clone() else { return };
-            match doc.update(cx, |d, _| alt::use_as_main(&mut d.edit, "gpui")) {
+            match doc.update(cx, |d, _| { let me = d.user.clone(); alt::use_as_main(&mut d.edit, &me) }) {
                 Ok(used) => {
                     this.say(cx, alt::used_line(&used));
                     this.close_sheet(window, cx);

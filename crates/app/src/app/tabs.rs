@@ -239,7 +239,7 @@ impl Tabs {
         let spec = self.tabs[i].file.to_string_lossy().into_owned();
         let (data, opened, _, _) = load(&spec, None)?;
         let opened = opened.ok_or_else(|| anyhow::anyhow!("that isn't a project"))?;
-        let doc = Doc::new(EditDoc::open(&opened.path, "gpui")?, "gpui".into());
+        let doc = { let me = editor_core::account::id(); Doc::new(EditDoc::open(&opened.path, &me)?, me) };
         let (data, shared) = (Arc::new(data), Arc::new(Shared::default()));
         let shell = proj_shell::make_project(proj_shell::ProjectIn { spec, data: data.clone(), doc: Some(doc), shared: shared.clone(), bench: false, seconds: None, autoplay: false }, window, cx);
         let doc = shell.read(cx).doc();

@@ -64,7 +64,7 @@ pub fn pins_of(song: &Song, threads: &[Thread], info: &Info, offset: f64, me: &s
             let tick = a.get("s")?.as_f64()?;
             let secs = secs_of_beat(song, tick / PPQ) - offset;
             let agent = t.author.starts_with("agent:");
-            Some(Pin { id: t.id.clone(), n: i + 1, frame: info.index_at(secs.max(0.0)), spot: s, mine: !agent && t.author == me })
+            Some(Pin { id: t.id.clone(), n: i + 1, frame: info.index_at(secs.max(0.0)), spot: s, mine: !agent && project::comments::is_me(&t.author, me) })
         })
         .collect()
 }

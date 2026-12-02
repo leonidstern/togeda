@@ -90,6 +90,7 @@ pub mod reviewback;
 pub mod version_mix;
 pub mod originals;
 pub mod share;
+pub mod account;
 pub mod to_share;
 pub mod share_copy;
 pub mod stop_sharing;
