@@ -247,12 +247,19 @@ const script = [
   S("fade", ["fade", "{P}", "#{kick1}", "--shape", "bad"], { write: true }),
   S("fade", ["fade", "{P}", "#{kick1}"], { write: true }),
   S("fade", ["fade", "{P}"], { write: true }),
-  S("fade", ["fade", "{P}", "kick", "--xf", "20"], { write: true }),
+  S("fade", ["fade", "{P}", "kick", "--xf", "20"], { write: true, dump: [["{P}"]] }),
   S("fade", ["fade", "{P}", "Sub Bass", "--xf", "20", "--place", "center", "--link", "lin"], { write: true }),
   S("fade", ["fade", "{P}", "#{bassR}", "--xf", "30", "--in", "0.5", "--out", "9999"], { write: true }),
   S("fade", ["fade", "{P}", "#{bassR}", "--xf", "x"], { write: true }),
   S("fade", ["fade", "{P}", "#{bassR}", "--xf", "5", "--place", "nope"], { write: true }),
   S("fade", ["fade", "{P}", "#{pad}", "--out", "0.3", "--json"], { write: true }),
+  // sliced clips (made by split --every / --hits): crossfades across the cuts, every place and link
+  S("fade", ["fade", "{P}", "pad", "--xf", "10", "--place", "after"], { write: true, dump: [["{P}"]] }),
+  S("fade", ["fade", "{P}", "pad", "--xf", "40", "--place", "center", "--link", "eqp"], { write: true, dump: [["{P}"]] }),
+  S("fade", ["fade", "{P}", "kick", "--xf", "15", "--place", "after", "--link", "lin", "--json"], { write: true, dump: [["{P}"]] }),
+  S("fade", ["fade", "{P}", "kick", "--xf", "500"], { write: true, dump: [["{P}"]] }),
+  S("fade", ["fade", "{P}", "kick", "--xf", "0"], { write: true }),
+  S("fade", ["fade", "{P}", "snare", "keys", "--xf", "20", "--in", "0.01"], { write: true, dump: [["{P}"]] }),
   S("delete", ["delete", "{P}", "#{copyNew}"], { write: true }),
   S("delete", ["delete", "{P}", "#{kick3}", "#{snareNew}"], { write: true }),
   // tempo and sections
@@ -1340,6 +1347,9 @@ const script = [
       S("quantize-audio", ["quantize-audio", "{P}"], { env: R, write: true }), S("quantize-audio", ["quantize-audio", "{P}", "Keys"], { env: R, write: true }),
       S("quantize-audio", ["quantize-audio", "{P}", "kick", "--grid", "nope"], { env: R, write: true }), S("quantize-audio", ["quantize-audio", "{P}", "kick", "--from", "5", "--to", "2"], { env: R, write: true }),
       S("quantize-audio", ["quantize-audio", "{P}", "kick", "--lead", "snare"], { env: R, write: true }), S("quantize-audio", ["quantize-audio", "{P}", "nosuch"], { env: R, write: true }),
+      // crossfades across the cuts hits made (sliced clips)
+      S("fade", ["fade", "{P}", "kick", "--xf", "20"], { env: R, write: true, dump: [["{P}"]] }), S("fade", ["fade", "{P}", "snare", "--xf", "8", "--place", "center", "--link", "eqp"], { env: R, write: true, dump: [["{P}"]] }),
+      S("fade", ["fade", "{P}", "pad", "bass", "--xf", "25", "--place", "after"], { env: R, write: true, dump: [["{P}"]] }), S("fade", ["fade", "{P}", "kick", "--xf", "5", "--in", "0.02", "--out", "0.02"], { env: R, write: true, dump: [["{P}"]] }),
     ];
   })(),
   // loop (crates/cli/src/ops_loop.rs, loops.rs): music and onsets from RENDER, the loops found and made here
@@ -1633,7 +1643,7 @@ for (const [i, step] of script.entries()) {
   }
   if (step.tree) {
     const walk = (base, d = base) => readdirSync(d, { withFileTypes: true }).flatMap((e) => { const p = join(d, e.name); return e.isDirectory() ? [`${p.slice(base.length)}/`, ...(e.name === "Backups" || e.name === ".render" || e.name === "music-5" ? [] : walk(base, p))] : [`${p.slice(base.length)}${e.name.endsWith(".togeda") ? "" : e.name === ".togeda-alt.json" ? ` ${readFileSync(p, "utf8")}` : ` ${readFileSync(p).length}`}`]; });
-    const [ta, tb] = [A, B].map((s) => norm(walk(s.root).filter((x) => !x.includes("/.render") && !x.includes("/.togeda/") && !x.includes("/hdump/") && !x.endsWith("/hdump/")).sort().join("\n"), dirsOf(s)).replace(/(\/rdump\/\d+\.args) \d+/g, "$1"));
+    const [ta, tb] = [A, B].map((s) => norm(walk(s.root).filter((x) => !x.includes("/.render") && !x.includes("/.togeda/") && !x.includes("/hdump/") && !x.endsWith("/hdump/") && x !== "/home/" && !x.startsWith("/home/.togeda/")).sort().join("\n"), dirsOf(s)).replace(/(\/rdump\/\d+\.args) \d+/g, "$1"));
     if (ta !== tb) fails.push(`folder tree differs:\n${firstDiff(ta, tb)}`);
   }
   results.push({ i, cmd: step.cmd, line: pa.map((x) => x.replace(work, "~")).join(" "), ok: !fails.length || !!step.gap, gap: !!step.gap && fails.length > 0, fails });
