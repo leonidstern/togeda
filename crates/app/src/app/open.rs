@@ -25,7 +25,8 @@ pub(super) fn fetch_samples(l: &Arc<Live>, data: &Data, want: Vec<(String, u64)>
 }
 
 /// `takes`: the tracks whose take lanes show (per person).
-pub(super) fn data_of(project: Project, offsets: HashMap<String, f64>, synth: bool, peaks: Arc<Mutex<HashMap<String, Peaks>>>, takes: &HashSet<String>, autos: &[usize], fx: &HashMap<String, usize>) -> Data {
+/// `closed`: the groups folded on this screen (their members take no room; their clips show on the group's row).
+pub(super) fn data_of(project: Project, offsets: HashMap<String, f64>, synth: bool, peaks: Arc<Mutex<HashMap<String, Peaks>>>, takes: &HashSet<String>, closed: &HashSet<String>, autos: &[usize], fx: &HashMap<String, usize>) -> Data {
     let max_len = project
         .tracks
         .iter()
@@ -36,9 +37,16 @@ pub(super) fn data_of(project: Project, offsets: HashMap<String, f64>, synth: bo
         .iter()
         .flat_map(|t| t.clips.iter().map(|c| c.start_beats + c.len_beats))
         .fold(16.0, f64::max);
-    let rows = Arc::new(rows_of(&project, takes, autos, fx));
+    let rows = Arc::new(rows_of(&project, takes, autos, fx).with_hidden(&hidden_of(&project, closed)));
     Data { project, peaks, samples: Arc::default(), offsets, synth, max_len, end_beats, heads: Mutex::new(HashMap::new()), painted: Mutex::default(), rows, autos: autos.to_vec(), fx: fx.clone(), tags: HashMap::new() }
 }
+
+/// Which tracks are inside a closed group (web main.tsx `inClosedGroup`).
+pub(super) fn hidden_of(project: &Project, closed: &HashSet<String>) -> Vec<bool> {
+    project.tracks.iter().map(|t| t.parents.iter().any(|p| closed.contains(p))).collect()
+}
+/// The groups made closed (tidy, Combine into Kit): folded when a screen first sees them.
+pub(super) fn made_closed(project: &Project) -> HashSet<String> { project.tracks.iter().filter(|t| t.group && t.closed).map(|t| t.id.clone()).collect() }
 
 /// The rows of `project` with the take lanes of the tracks in `takes` showing and `autos` automation lanes in their own
 /// rows under each track, then Main's (`Lanes::own_counts`); `fx` is each track's number of inserts (`inserts::counts`, Main's under
@@ -75,9 +83,11 @@ pub(super) fn load(spec: &str, media: Option<PathBuf>) -> anyhow::Result<(Data, 
                 }
             }
         }
-        return Ok((data_of(project, HashMap::new(), true, Arc::new(Mutex::new(peaks)), &HashSet::new(), &[], &HashMap::new()), None, t_open, t0.elapsed() - t_open));
+        return Ok((data_of(project, HashMap::new(), true, Arc::new(Mutex::new(peaks)), &HashSet::new(), &HashSet::new(), &[], &HashMap::new()), None, t_open, t0.elapsed() - t_open));
     }
     let p = Path::new(spec);
+    // The old window's working copy of it comes in first, so the engine and the editor read the same project.
+    if let Some(line) = session::find_togeda(p).ok().and_then(|f| editor_core::migrate::on_open(&f)) { eprintln!("{line}"); }
     let opened = session::open(p)?;
     let t_open = t0.elapsed();
     // Peaks from a media folder (a spike's cache) when asked; the app's own arrive after connecting.
@@ -93,7 +103,7 @@ pub(super) fn load(spec: &str, media: Option<PathBuf>) -> anyhow::Result<(Data, 
             }
         }
     }
-    let mut data = data_of(opened.tl.clone(), opened.offsets.clone(), false, Arc::new(Mutex::new(peaks)), &HashSet::new(), &[], &crate::inserts::counts(&opened.song));
+    let mut data = data_of(opened.tl.clone(), opened.offsets.clone(), false, Arc::new(Mutex::new(peaks)), &HashSet::new(), &made_closed(&opened.tl), &[], &crate::inserts::counts(&opened.song));
     data.tags = crate::offers::tags(&opened.song);
     Ok((data, Some(opened), t_open, t0.elapsed() - t_open))
 }

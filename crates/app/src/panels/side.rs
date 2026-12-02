@@ -240,8 +240,11 @@ impl SidePanel {
                 }
             }),
             cx.subscribe(&field, |this: &mut Self, _, ev: &FieldEvent, cx| {
-                if let FieldEvent::Submit(_) = ev {
-                    this.send(false, cx);
+                match ev {
+                    FieldEvent::Submit(_) => this.send(false, cx),
+                    // Esc in the box closes the ··· and Pin… lists over it.
+                    FieldEvent::Cancel if this.more.is_some() || this.picker => { this.more = None; this.picker = false; cx.notify(); }
+                    _ => {}
                 }
             }),
         ];
@@ -618,6 +621,10 @@ impl Render for SidePanel {
         let composer = chat.then(|| self.composer(ask_label, review_ask, review_note, window, cx));
         div()
             .id("side")
+            // Esc anywhere in the panel closes the ··· and Pin… lists (the old app's menus closed on Esc).
+            .on_key_down(cx.listener(|this, ev: &gpui::KeyDownEvent, _, cx| if ev.keystroke.key == "escape" && (this.more.is_some() || this.picker) {
+                this.more = None; this.picker = false; cx.stop_propagation(); cx.notify();
+            }))
             .flex()
             .flex_col()
             .size_full()
@@ -666,6 +673,23 @@ mod tests {
         let mut r = Reads::default();
         r.mark_all(f64::MAX);
         assert!(!chat(&song, &threads, "Anna", &r)[1].new);
+    }
+
+    /// The ··· and Pin… lists: Esc in the chat box closes them (the old app's menus did).
+    #[gpui::test]
+    fn escape_in_the_chat_box_closes_the_more_and_pin_lists(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let file = editor_core::fixture::make_project(dir.path(), "Night Drive").unwrap().togeda;
+        let doc = cx.new(|_| crate::panels::Doc::open(&file, "anna").unwrap());
+        cx.update(crate::kit::init);
+        let (view, cx) = cx.add_window_view(|_, cx| SidePanel::new(doc, Kind::Comments, cx));
+        cx.run_until_parked();
+        let lists = |cx: &mut gpui::VisualTestContext| view.read_with(cx, |v, _| (v.more.is_some(), v.picker));
+        view.update(cx, |v, _| v.picker = true);
+        view.update(cx, |v, _| v.more = Some((0.0, 0.0)));
+        view.update_in(cx, |v, window, cx| { let h = v.field.read(cx).focus_handle(cx); window.focus(&h, cx) });
+        cx.simulate_keystrokes("escape");
+        assert_eq!(lists(cx), (false, false), "Esc closes both");
     }
 
     #[test]

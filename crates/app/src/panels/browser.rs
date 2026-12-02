@@ -701,10 +701,10 @@ impl BrowserPanel {
             What::Folder { place, path } => { let (p, q) = (place.clone(), path.clone()); self.toggle_folder(&p, &q, cx) }
             What::PlaceFile { place, path, name } => cx.emit(BrowserEvent::AddFetched { name: name.clone(), from: FileFrom::Place { place: place.clone(), path: path.clone() } }),
             What::LibFile(f) => cx.emit(BrowserEvent::AddFetched { name: f.name.clone(), from: FileFrom::Library(f.clone()) }),
-            What::Section(tick) => self.doc.update(cx, |_, cx| cx.emit(super::DocEvent::Show { tick: *tick })),
+            What::Section(tick) => self.doc.update(cx, |_, cx| cx.emit(super::DocEvent::Go { tick: *tick })),
             What::Track(id) => {
                 let id = id.clone();
-                self.doc.update(cx, |d, cx| d.select_track(Some(id), cx));
+                self.doc.update(cx, |d, cx| { d.select_track(Some(id.clone()), cx); cx.emit(super::DocEvent::RevealTrack(id)); });
             }
             What::Clips(ids) => {
                 let ids = ids.clone();
@@ -729,6 +729,8 @@ impl BrowserPanel {
     fn click_row(&mut self, it: &Item, cx: &mut Context<Self>) {
         match &it.what {
             What::Folder { place, path } => { let (p, q) = (place.clone(), path.clone()); self.toggle_folder(&p, &q, cx) }
+            // A track or section row acts on one click, as the old browser's: show the track, go to the section.
+            What::Track(_) | What::Section(_) => self.activate(it, cx),
             w if self.preview_on && Self::sound_of(w).is_some() => self.preview(it, cx),
             _ => {}
         }
@@ -858,7 +860,7 @@ impl BrowserPanel {
                 let doc = self.doc.clone();
                 row.child(
                     Push::new("tracks-show-all", "Show All").small().disabled(!any_hidden).on_click(move |_, _, cx| {
-                        doc.update(cx, |d, cx| { d.hidden.clear(); cx.notify(); });
+                        doc.update(cx, |d, cx| { d.hidden.clear(); editor_core::track_layout::keep_hidden(&d.edit.path, &d.hidden); cx.notify(); });
                     }),
                 )
                 .into_any_element()
@@ -1239,6 +1241,30 @@ fn empty_text(s: Section) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// A Sections or Tracks row acts on one click (the old browser): the playhead goes to the section, the timeline
+    /// shows the track.
+    #[gpui::test]
+    fn a_click_on_a_section_or_track_row_goes_there(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let file = editor_core::fixture::make_project(dir.path(), "Night Drive").unwrap().togeda;
+        let doc = cx.new(|_| crate::panels::Doc::open(&file, "anna").unwrap());
+        let lib = cx.new(|_| Library::default());
+        let seen = std::rc::Rc::new(std::cell::RefCell::new(vec![]));
+        let s = seen.clone();
+        let _sub = cx.update(|cx| cx.subscribe(&doc, move |_, ev: &super::super::DocEvent, _| match ev {
+            super::super::DocEvent::Go { tick } => s.borrow_mut().push(format!("go {tick}")),
+            super::super::DocEvent::RevealTrack(id) => s.borrow_mut().push(format!("reveal {id}")),
+            _ => {}
+        }));
+        let (view, cx) = cx.add_window_view(|_, cx| BrowserPanel::new(doc.clone(), lib, cx));
+        view.update(cx, |b, cx| {
+            b.click_row(&item("s:a", "Verse", What::Section(1920.0)), cx);
+            b.click_row(&item("t:t1", "Drums", What::Track("t1".into())), cx);
+        });
+        cx.run_until_parked();
+        assert_eq!(*seen.borrow(), vec!["go 1920".to_string(), "reveal t1".to_string()]);
+    }
+
     #[test]
     fn lengths_and_matches() {
         assert_eq!(fmt_length(48000.0 * 65.0, 48000.0), "1:05");

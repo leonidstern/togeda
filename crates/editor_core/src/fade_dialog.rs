@@ -193,6 +193,10 @@ pub fn read_presets(v: &Value) -> Vec<Preset> {
         Some(Preset { name: name.into(), v: read_settings(p.get("v")?)? })
     }).take(MAX_PRESETS).collect()).unwrap_or_default()
 }
+/// The web's list (`togeda.fades`, the account's `togedaFades`) as kept here: the valid ones, at most 24 (the settings
+/// migration reads the old window's through this).
+pub fn presets_from_web(v: &Value) -> Vec<Value> { presets_json(&read_presets(v)).as_array().cloned().unwrap_or_default() }
+pub fn presets_in(list: &Value) -> Vec<Preset> { read_presets(list) }
 pub fn presets_json(list: &[Preset]) -> Value { Value::Array(list.iter().map(|p| json!({ "name": p.name, "v": settings_json(&p.v) })).collect()) }
 /// This computer's presets.
 pub fn presets() -> Vec<Preset> { crate::prefs::get(PREF).map(|v| read_presets(&v)).unwrap_or_default() }

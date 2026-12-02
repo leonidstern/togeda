@@ -1,0 +1,197 @@
+//! Shots with no screen (Leo 2026-12-02, "any ways to capture screens of the app much faster?", "yes", "can u use it
+//! now for tests etc?"): the editor is drawn by GPUI's headless app with the platform's offscreen renderer (Metal on
+//! a Mac, wgpu on Linux, software Vulkan in a container) and read back as an image. No window, no Screen Recording
+//! permission, no screen grab; runs where no window can open (the Mac runner, the cloud). About 9 ms a 2880x1800
+//! shot on an M5 Max, 51 ms with software drawing.
+//!
+//! `Shooter` is the API for tests and tools: open a project, run steps (keys, commands, clicks), save shots.
+//! The `shots` binary is the same for agents and scripts:
+//!   shots <project folder | file.togeda | synthetic:TxC> [--size 1440x900] [--out DIR] [--bench N] [step ...]
+//! Steps, run in order: `key:cmd-e` (keystrokes, space-separated inside one step: `key:"cmd-a delete"`),
+//! `do:ShowDetailView` (a command from commands.rs, by its name), `click:600,200` and `right:600,200` (points in the
+//! window), `move:600,200`, `wait:300` (ms of the app's clock: timers, animations), `shot:name` (saves name.png).
+//! With no `shot:` step one `shot.png` is saved at the end. `--bench N` times N more shots of the last state.
+use super::*;
+use gpui::{AnyWindowHandle, HeadlessAppContext, Keystroke, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PlatformInput};
+use image::RgbaImage;
+
+/// The editor on a project, drawn offscreen.
+pub struct Shooter {
+    cx: HeadlessAppContext,
+    win: AnyWindowHandle,
+}
+
+impl Shooter {
+    /// Opens `spec` (a project folder, a .togeda or `synthetic:TxC`) in a window of `w`x`h` points (shots are 2x).
+    pub fn open(spec: &str, w: f32, h: f32) -> anyhow::Result<Self> {
+        let (data, opened, _, _) = load(spec, None)?;
+        let doc = match &opened {
+            Some(o) => Some(Doc::new(EditDoc::open(&o.path, "gpui")?, "gpui".into())),
+            None => None,
+        };
+        let shared = Arc::new(Shared::default());
+        *shared.status.lock().unwrap() = "No app: not connected".into();
+        let data = Arc::new(data);
+        let spec = spec.to_string();
+        let text = gpui_platform::current_platform(true).text_system();
+        let mut cx = HeadlessAppContext::with_platform(text, Arc::new(kit::icon::Assets), gpui_platform::current_headless_renderer);
+        let win = cx.open_window(size(px(w), px(h)), move |window, cx| {
+            kit::init(cx);
+            crate::info::Info::init(cx);
+            commands::init(cx);
+            proj_shell::make_project(proj_shell::ProjectIn { spec, data, doc, shared, bench: false, seconds: None, autoplay: false }, window, cx)
+        })?;
+        cx.run_until_parked();
+        Ok(Self { cx, win: win.into() })
+    }
+
+    /// Keystrokes as GPUI writes them, space-separated: "cmd-e", "tab", "cmd-shift-z".
+    pub fn keys(&mut self, keys: &str) -> anyhow::Result<()> {
+        let os = self.cx.update(|cx| cx.platform_info().os);
+        for k in keys.split(' ').filter(|k| !k.is_empty()) {
+            let ks = Keystroke::parse_with_os(k, os).map_err(|e| anyhow::anyhow!("key {k}: {e}"))?;
+            self.cx.update_window(self.win, |_, window, cx| { window.dispatch_keystroke(ks, cx); })?;
+            self.cx.run_until_parked();
+        }
+        Ok(())
+    }
+
+    /// A command by its name in commands.rs (`ShowDetailView`, or `togeda::ShowDetailView`).
+    pub fn command(&mut self, name: &str) -> anyhow::Result<()> {
+        let full = if name.contains("::") { name.to_string() } else { format!("togeda::{name}") };
+        let action = self.cx.update(|cx| cx.build_action(&full, None)).map_err(|e| anyhow::anyhow!("command {name}: {e}"))?;
+        self.cx.update_window(self.win, |_, window, cx| window.dispatch_action(action, cx))?;
+        self.cx.run_until_parked();
+        Ok(())
+    }
+
+    fn input(&mut self, e: PlatformInput) -> anyhow::Result<()> {
+        self.cx.update_window(self.win, |_, window, cx| { window.dispatch_event(e, cx); })?;
+        self.cx.run_until_parked();
+        Ok(())
+    }
+
+    /// A click at a point of the window (points, not pixels); `right` for a right-click.
+    pub fn click(&mut self, x: f32, y: f32, right: bool) -> anyhow::Result<()> {
+        let (position, modifiers) = (point(px(x), px(y)), Modifiers::default());
+        let button = if right { MouseButton::Right } else { MouseButton::Left };
+        self.input(PlatformInput::MouseMove(MouseMoveEvent { position, modifiers, pressed_button: None }))?;
+        self.input(PlatformInput::MouseDown(MouseDownEvent { position, modifiers, button, click_count: 1, first_mouse: false }))?;
+        self.input(PlatformInput::MouseUp(MouseUpEvent { position, modifiers, button, click_count: 1 }))
+    }
+
+    /// The pointer over a point (what the info bar names).
+    pub fn hover(&mut self, x: f32, y: f32) -> anyhow::Result<()> {
+        self.input(PlatformInput::MouseMove(MouseMoveEvent { position: point(px(x), px(y)), modifiers: Modifiers::default(), pressed_button: None }))
+    }
+
+    /// Moves the app's clock on (timers, delayed work, animations).
+    pub fn wait(&mut self, ms: u64) {
+        self.cx.advance_clock(Duration::from_millis(ms));
+        self.cx.run_until_parked();
+    }
+
+    /// Draws the window as it is now and reads it back.
+    pub fn shot(&mut self) -> anyhow::Result<RgbaImage> {
+        self.cx.update_window(self.win, |_, window, cx| {
+            window.refresh();
+            window.draw(cx).clear(cx);
+        })?;
+        self.cx.capture_screenshot(self.win)
+    }
+
+    /// `shot` saved as a PNG.
+    pub fn save(&mut self, path: &std::path::Path) -> anyhow::Result<()> {
+        let img = self.shot()?;
+        if let Some(d) = path.parent() { std::fs::create_dir_all(d)?; }
+        img.save(path)?;
+        Ok(())
+    }
+
+    /// Runs one step of the command line's form (`key:…`, `do:…`, `click:x,y`, `right:x,y`, `move:x,y`, `wait:ms`,
+    /// `shot:name`); a shot is saved under `out`. Returns whether it was a shot.
+    pub fn step(&mut self, step: &str, out: &std::path::Path) -> anyhow::Result<bool> {
+        let (k, v) = step.split_once(':').ok_or_else(|| anyhow::anyhow!("step {step}: write kind:value"))?;
+        let xy = || -> anyhow::Result<(f32, f32)> {
+            let (x, y) = v.split_once(',').ok_or_else(|| anyhow::anyhow!("step {step}: write x,y"))?;
+            Ok((x.trim().parse()?, y.trim().parse()?))
+        };
+        match k {
+            "key" => self.keys(v)?,
+            "do" => self.command(v)?,
+            "click" => { let (x, y) = xy()?; self.click(x, y, false)? }
+            "right" => { let (x, y) = xy()?; self.click(x, y, true)? }
+            "move" => { let (x, y) = xy()?; self.hover(x, y)? }
+            "wait" => self.wait(v.parse()?),
+            "shot" => { self.save(&out.join(format!("{v}.png")))?; return Ok(true); }
+            _ => anyhow::bail!("step {step}: kinds are key, do, click, right, move, wait, shot"),
+        }
+        Ok(false)
+    }
+}
+
+/// The `shots` binary.
+pub fn shots() -> anyhow::Result<()> {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let (mut spec, mut out, mut bench, mut w, mut h) = (None::<String>, PathBuf::from("shots"), 0usize, 1440.0f32, 900.0f32);
+    let mut steps = Vec::new();
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--out" => out = it.next().map(PathBuf::from).unwrap_or(out),
+            "--bench" => bench = it.next().and_then(|s| s.parse().ok()).unwrap_or(10),
+            "--size" => {
+                if let Some((a, b)) = it.next().and_then(|s| s.split_once('x')) { w = a.parse()?; h = b.parse()?; }
+            }
+            "-h" | "--help" => {
+                println!("shots <project | file.togeda | synthetic:TxC> [--size 1440x900] [--out DIR] [--bench N] [key:cmd-e] [do:Command] [click:x,y] [right:x,y] [move:x,y] [wait:ms] [shot:name]");
+                return Ok(());
+            }
+            s if spec.is_none() && !s.contains(':') || s.starts_with("synthetic:") && spec.is_none() => spec = Some(s.to_string()),
+            s => steps.push(s.to_string()),
+        }
+    }
+    let spec = spec.unwrap_or_else(|| "synthetic:20x10".into());
+    let t0 = Instant::now();
+    let mut s = Shooter::open(&spec, w, h)?;
+    let t_open = t0.elapsed();
+    let mut shots = 0;
+    for st in &steps {
+        if s.step(st, &out)? { shots += 1; }
+    }
+    if shots == 0 { s.save(&out.join("shot.png"))?; }
+    let mut ms = Vec::new();
+    for _ in 0..bench {
+        let t = Instant::now();
+        s.shot()?;
+        ms.push(t.elapsed().as_secs_f64() * 1e3);
+    }
+    ms.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    println!(
+        "{{\"openMs\":{:.0},\"steps\":{},\"totalMs\":{:.0}{},\"out\":\"{}\"}}",
+        t_open.as_secs_f64() * 1e3, steps.len(), t0.elapsed().as_secs_f64() * 1e3,
+        if ms.is_empty() { String::new() } else { format!(",\"benchShots\":{},\"medianShotMs\":{:.1}", ms.len(), ms[ms.len() / 2]) },
+        out.display()
+    );
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    /// The editor opens, takes a click, a command and a key, and draws at 2x. Needs a renderer: a GPU, or software
+    /// Vulkan in a container (mesa-vulkan-drivers); `cargo test -p gpui-timeline --features shots shots`.
+    #[test]
+    fn a_project_is_shot_after_steps_with_no_screen() {
+        let dir = std::env::temp_dir().join("togeda-shots-test");
+        let _ = std::fs::remove_dir_all(&dir);
+        let file = crate::fixture::make_project(&dir, "Shots").unwrap().togeda;
+        let mut s = super::Shooter::open(&file.to_string_lossy(), 1200.0, 800.0).unwrap();
+        let before = s.shot().unwrap();
+        assert_eq!((before.width(), before.height()), (2400, 1600));
+        s.step("do:ToggleSessionView", &dir).unwrap();
+        let after = s.shot().unwrap();
+        assert_ne!(before.as_raw(), after.as_raw(), "Session View draws something else");
+        assert!(s.step("shot:session", &dir).unwrap());
+        assert!(dir.join("session.png").exists());
+    }
+}

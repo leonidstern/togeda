@@ -1,12 +1,13 @@
 //! Fades… (Edit menu, Cmd+F; Pro Tools' Fades dialog; web ui/FadesSheet.tsx): a fade in, a fade out and crossfades for
 //! the selected clips or the selected time. Each fade is on or off with a length in ms and a shape (Linear, Equal
 //! Power, Fast Start, Slow Start); crossfades have a length, a place on the edit and a link. Presets are saved on this
-//! computer and picked from a list or their chips. The logic is editor_core::fade_dialog. One "Fades" Undo step.
+//! computer (prefs "fadePresets", the web's shape) in one row: a button per preset loads it, Save Preset and Delete
+//! Preset use the typed name. The logic is editor_core::fade_dialog. One "Fades" Undo step.
 use super::timeline_float::small;
 use super::Timeline;
 use crate::fade_dialog::{self as fd, Preset, Settings};
 use crate::kit::{theme, Checkbox, FieldEvent, Push, Select, TextField, Tone};
-use gpui::{AnyElement, Bounds, Context, Entity, Focusable, Pixels, PathBuilder, Subscription, Window, canvas, div, point, prelude::*, px};
+use gpui::{AnyElement, Bounds, Context, Entity, Pixels, PathBuilder, Subscription, Window, canvas, div, point, prelude::*, px};
 use project::Shape;
 use std::cell::RefCell;
 
@@ -32,8 +33,8 @@ pub struct Fades {
     fout: Entity<TextField>,
     xf: Entity<TextField>,
     presets: Vec<Preset>,
-    /// Save as Preset…'s name field while it is open.
-    naming: Option<Entity<TextField>>,
+    /// The preset name typed for Save Preset and Delete Preset.
+    name: Entity<TextField>,
     error: String,
     _subs: Vec<Subscription>,
 }
@@ -80,7 +81,8 @@ impl Timeline {
             }
             cx.notify();
         })).collect();
-        self.fades = Some(Fades { v, clips, edits, range, fin, fout, xf, presets: fd::presets(), naming: None, error: String::new(), _subs: subs });
+        let name = cx.new(|cx| TextField::new("Preset name", cx));
+        self.fades = Some(Fades { v, clips, edits, range, fin, fout, xf, presets: fd::presets(), name, error: String::new(), _subs: subs });
         cx.notify();
     }
     pub(super) fn fades_close(&mut self, cx: &mut Context<Self>) { self.fades = None; cx.notify(); }
@@ -106,7 +108,7 @@ impl Timeline {
         f.error.clear();
         cx.notify();
     }
-    /// A preset picked: its settings in the dialog, the ms fields too.
+    /// A preset's click: its settings in the dialog, the ms fields and the name too (Apply still writes them).
     fn fades_pick(&mut self, name: &str, cx: &mut Context<Self>) {
         let Some(f) = self.fades.as_mut() else { return };
         let Some(p) = f.presets.iter().find(|p| p.name == name).cloned() else { return };
@@ -115,35 +117,17 @@ impl Timeline {
             let s = ms_text(*f.ms_of(w));
             f.field(w).update(cx, |e, cx| e.set_text(s, cx));
         }
+        f.name.update(cx, |e, cx| e.set_text(p.name, cx));
         cx.notify();
     }
-    fn fades_naming(&mut self, on: bool, window: &mut Window, cx: &mut Context<Self>) {
-        if !on { if let Some(f) = self.fades.as_mut() { f.naming = None; } cx.notify(); return; }
-        let e = cx.new(|cx| TextField::new("Preset name", cx));
-        let sub = cx.subscribe_in(&e, window, |t: &mut Self, e, ev: &FieldEvent, window, cx| match ev {
-            FieldEvent::Submit(_) => { let s = e.read(cx).text().to_string(); t.fades_save(&s, cx); }
-            FieldEvent::Cancel => t.fades_naming(false, window, cx),
-            FieldEvent::Changed(_) => cx.notify(),
-        });
-        let fh = e.focus_handle(cx);
-        window.focus(&fh, cx);
+    /// Save Preset (`save`) or Delete Preset under the typed name.
+    fn fades_preset(&mut self, save: bool, cx: &mut Context<Self>) {
         let Some(f) = self.fades.as_mut() else { return };
-        f.naming = Some(e);
-        f._subs.push(sub);
-        cx.notify();
-    }
-    fn fades_save(&mut self, name: &str, cx: &mut Context<Self>) {
-        let Some(f) = self.fades.as_mut() else { return };
-        if name.trim().is_empty() { return; }
-        f.presets = fd::with_preset(&f.presets, name, &f.v);
+        let name = f.name.read(cx).text().trim().to_string();
+        if name.is_empty() { return self.status("Type a name for the preset first"); }
+        f.presets = if save { fd::with_preset(&f.presets, &name, &f.v) } else { f.presets.iter().filter(|p| p.name != name).cloned().collect() };
         fd::save_presets(&f.presets);
-        f.naming = None;
-        cx.notify();
-    }
-    fn fades_delete(&mut self, name: &str, cx: &mut Context<Self>) {
-        let Some(f) = self.fades.as_mut() else { return };
-        f.presets.retain(|p| p.name != name);
-        fd::save_presets(&f.presets);
+        self.status(if save { format!("Fade preset “{name}” saved") } else { format!("Fade preset “{name}” deleted") });
         cx.notify();
     }
 
@@ -154,7 +138,7 @@ impl Timeline {
         let (edits, range) = (f.edits, f.range);
         let fields = (f.fin.clone(), f.fout.clone(), f.xf.clone());
         let presets = f.presets.clone();
-        let naming = f.naming.clone();
+        let name_field = f.name.clone();
         let error = f.error.clone();
         let plural = |n: usize, w: &str| if n == 1 { format!("1 {w}") } else { format!("{n} {w}s") };
         let what = [plural(f.clips, "clip"), if edits > 0 { format!("{} where clips meet", plural(edits, "edit")) } else { String::new() }]
@@ -205,35 +189,24 @@ impl Timeline {
             body = body.child(row().child(div().w(px(LABEL_W)).flex_none().child(small("Crossfade place", theme::FG_2))).child(place));
         }
         body = body.child(small(fd::note(edits), theme::FG_2));
-        // Presets: a list, Save as Preset…, and a chip per preset with Delete.
-        let (m1, m2, m3, m4) = (me.clone(), me.clone(), me.clone(), me.clone());
-        let mut prow = div().flex().items_center().gap(theme::sp(2.)).pt(theme::sp(2.5)).border_t_1().border_color(theme::c(theme::EDGE))
-            .child(small("Preset", theme::FG_2));
-        if let Some(field) = naming.clone() {
-            let ok = !field.read(cx).text().trim().is_empty();
-            let fe = field.clone();
-            prow = prow.child(div().flex_1().child(field))
-                .child(Push::new("fades-preset-cancel", "Cancel").small().on_click(move |_, w, cx| { m1.update(cx, |t, cx| t.fades_naming(false, w, cx)).ok(); }))
-                .child(Push::new("fades-preset-ok", "Save").small().tone(Tone::Main).disabled(!ok)
-                    .on_click(move |_, _, cx| { let s = fe.read(cx).text().to_string(); m2.update(cx, |t, cx| t.fades_save(&s, cx)).ok(); }));
-        } else {
-            let mut list = Select::new("fades-preset", "").width(200.).disabled(presets.is_empty())
-                .option("", if presets.is_empty() { "No Presets Yet" } else { "Choose a Preset" });
-            for p in &presets { list = list.option(p.name.clone(), p.name.clone()); }
-            prow = prow.child(div().flex_1().child(list.on_change(move |k, _, cx| { let k = k.to_string(); m3.update(cx, |t, cx| t.fades_pick(&k, cx)).ok(); })))
-                .child(Push::new("fades-save-preset", "Save as Preset…").small().on_click(move |_, w, cx| { m4.update(cx, |t, cx| t.fades_naming(true, w, cx)).ok(); }));
+        // Presets: one button per preset, then the name with Save Preset and Delete Preset.
+        let mut list = div().flex().flex_wrap().items_center().gap(theme::sp(1.5)).pt(theme::sp(2.5)).border_t_1().border_color(theme::c(theme::EDGE))
+            .child(div().w(px(LABEL_W)).flex_none().child(small("Presets", theme::FG_2)));
+        if presets.is_empty() { list = list.child(small("None saved yet", theme::FG_2)); }
+        for (i, p) in presets.iter().enumerate() {
+            let (w, n) = (me.clone(), p.name.clone());
+            list = list.child(Push::new(("fades-preset", i), p.name.clone()).small()
+                .info(format!("{}: puts its fades and crossfade in the dialog (Apply writes them)", p.name))
+                .on_click(move |_, _, cx| { w.update(cx, |t, cx| t.fades_pick(&n, cx)).ok(); }));
         }
-        body = body.child(prow);
-        if !presets.is_empty() && naming.is_none() {
-            body = body.child(div().flex().flex_wrap().gap(theme::sp(1.5)).children(presets.iter().enumerate().map(|(i, p)| {
-                let (a, b) = (me.clone(), me.clone());
-                let (n1, n2) = (p.name.clone(), p.name.clone());
-                div().flex().items_center().h(px(theme::H_CTL_SM)).rounded(px(theme::R2)).bg(theme::c(theme::FILL_3))
-                    .child(Push::new(("fades-chip", i), p.name.clone()).text().on_click(move |_, _, cx| { a.update(cx, |t, cx| t.fades_pick(&n1, cx)).ok(); }))
-                    .child(div().h_full().flex().items_center().border_l_1().border_color(theme::c(theme::EDGE))
-                        .child(Push::new(("fades-chip-del", i), "Delete").text().on_click(move |_, _, cx| { b.update(cx, |t, cx| t.fades_delete(&n2, cx)).ok(); })))
-            })));
-        }
+        let (m1, m2) = (me.clone(), me.clone());
+        body = body.child(list).child(div().flex().flex_wrap().items_center().gap(theme::sp(2.))
+            .child(div().w(px(LABEL_W)).flex_none())
+            .child(div().w(px(SHAPE_W)).flex_none().child(name_field))
+            .child(Push::new("fades-preset-save", "Save Preset").small().info("Save Preset: keeps these settings under the typed name, on this computer")
+                .on_click(move |_, _, cx| { m1.update(cx, |t, cx| t.fades_preset(true, cx)).ok(); }))
+            .child(Push::new("fades-preset-delete", "Delete Preset").small().info("Delete Preset: removes the preset with the typed name")
+                .on_click(move |_, _, cx| { m2.update(cx, |t, cx| t.fades_preset(false, cx)).ok(); })));
         if !error.is_empty() { body = body.child(small(error, theme::DANGER)); }
         let (a, b) = (me.clone(), me);
         body = body.child(div().flex().justify_end().gap(theme::sp(2.))

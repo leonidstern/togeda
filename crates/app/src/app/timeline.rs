@@ -212,6 +212,10 @@ pub(super) struct Timeline {
     pub(super) plan: timeline_plan::PlanState,
     /// Tracks whose take lanes show, for this person (main.tsx `takesShown`): hidden until asked for.
     pub(super) takes_shown: HashSet<String>,
+    /// Groups folded on this screen (main.tsx `closedGroups`), and the made-closed ones already seen: a group made
+    /// closed (tidy, Combine into Kit) starts folded the first time; after that, opening it is the person's own.
+    pub(super) closed_groups: HashSet<String>,
+    pub(super) seen_closed: HashSet<String>,
     /// Selected time on one take lane, and the press that makes it (timeline_takes.rs).
     pub(super) lane_sel: Option<timeline_takes::LaneSel>,
     pub(super) lane_drag: Option<timeline_takes::LaneDrag>,
@@ -592,6 +596,11 @@ impl Timeline {
         let t = &self.data.project.tracks[row];
         let top = self.row_top(row);
         let body = self.data.painted.lock().unwrap().get(&t.id).map_or(crate::header::BODY_X, |p| p.name.0 - 20.0);
+        if t.group && x >= body - 2.0 && x < body + 18.0 && y >= top + 4.0 && y < top + 22.0 {
+            let id = t.id.clone();
+            self.fold_group(&id, cx);
+            return true;
+        }
         if !t.lanes.is_empty() && x >= body - 2.0 && x < body + 18.0 && y >= top + 4.0 && y < top + 22.0 {
             let id = t.id.clone();
             self.toggle_takes(&id, cx);
@@ -776,11 +785,13 @@ impl Timeline {
         if save.is_some() { self.behind.save = save; }
         self.behind.what = what.clone();
         self.takes_shown.retain(|id| tl.tracks.iter().any(|t| &t.id == id && !t.lanes.is_empty()));
+        for id in super::open::made_closed(&tl) { if self.seen_closed.insert(id.clone()) { self.closed_groups.insert(id); } }
+        self.closed_groups.retain(|id| tl.tracks.iter().any(|t| &t.id == id && t.group));
         // A take being dragged ends when its track went or moved (Undo of a track add, a reorder).
         if self.take_edit.as_ref().is_some_and(|d| !tl.tracks.get(d.track).is_some_and(|t| t.lanes.iter().any(|l| l.clips.iter().any(|c| c.id == d.id)))) { self.take_edit = None; }
         if self.lane_sel.as_ref().is_some_and(|r| !tl.tracks.iter().any(|t| t.id == r.track && t.lanes.iter().any(|l| l.id == r.lane))) { self.lane_sel = None; }
         let autos = self.lanes.read(cx).own_counts(&tl, lanes::ops::main_node(&song));
-        let mut data = data_of(tl, session::offsets_of(&song), false, self.data.peaks.clone(), &self.takes_shown, &autos, &crate::inserts::counts(&song));
+        let mut data = data_of(tl, session::offsets_of(&song), false, self.data.peaks.clone(), &self.takes_shown, &self.closed_groups, &autos, &crate::inserts::counts(&song));
         data.samples = self.data.samples.clone(); // the files' samples stay: an edit doesn't change them
         data.tags = crate::offers::tags(&song);
         self.data = Arc::new(data);
@@ -947,6 +958,8 @@ impl Timeline {
         self.share_sel(cx);
         self.edit("Delete", cx, |d| d.delete(&sel));
     }
+    /// The playhead goes to `beat` and the view shows it (a section picked in the browser).
+    pub(super) fn go_to(&mut self, beat: f64, cx: &mut Context<Self>) { self.relocate(beat); self.show(beat); cx.notify(); }
     /// Scrolls so `beat` shows near the left edge (a section or comment picked in a panel).
     pub(super) fn show(&mut self, beat: f64) {
         let (_, _, w, _) = self.area.get();
@@ -1296,11 +1309,28 @@ impl Timeline {
         ov
     }
     fn total_h(&self) -> f32 { self.data.rows.total() }
+    /// Zoom by `f` round canvas x `x`: the beat under the pointer stays put; the person's own zoom ends Follow.
+    fn zoom_at_pointer(&mut self, x: f32, f: f64) {
+        let mx = (x - self.view.lanes_x()).max(0.0) as f64;
+        self.stop_following();
+        let at = self.view.x_beats + mx / self.view.ppb;
+        self.view.ppb = (self.view.ppb * f).clamp(MIN_PPB, crate::samples::max_ppb(self.data.project.bpm));
+        self.view.x_beats = at - mx / self.view.ppb;
+    }
     /// Shows or hides a track's take lanes (its header's arrow, U, the header's menu): the rows are laid out again.
     pub(super) fn toggle_takes(&mut self, id: &str, cx: &mut Context<Self>) {
         if !self.data.project.tracks.iter().any(|t| t.id == id && !t.lanes.is_empty()) { return; }
         if !self.takes_shown.remove(id) { self.takes_shown.insert(id.to_string()); }
         self.relayout(cx);
+    }
+    /// Opens or closes a group (its header's arrow, the header's menu): its members' rows go, their clips show dimmed
+    /// on the group's row (Logic). Per person, as the web's `foldGroup`.
+    pub(super) fn fold_group(&mut self, id: &str, cx: &mut Context<Self>) {
+        if !self.data.project.tracks.iter().any(|t| t.id == id && t.group) { return; }
+        if !self.closed_groups.remove(id) { self.closed_groups.insert(id.to_string()); }
+        self.relayout(cx);
+        let (_, _, _, ah) = self.area.get();
+        if ah > 0.0 { self.clamp(ah); }
     }
     /// Lays the rows out again when the automation lanes in their own rows changed (the picker's Show in Own Lane, A).
     fn sync_autos(&mut self, cx: &mut Context<Self>) {
@@ -1315,7 +1345,7 @@ impl Timeline {
     fn relayout(&mut self, cx: &mut Context<Self>) {
         let d = &self.data;
         let autos = self.lanes.read(cx).own_counts(&d.project, self.main_node(cx).as_deref());
-        let mut data = data_of(d.project.clone(), d.offsets.clone(), d.synth, d.peaks.clone(), &self.takes_shown, &autos, &d.fx);
+        let mut data = data_of(d.project.clone(), d.offsets.clone(), d.synth, d.peaks.clone(), &self.takes_shown, &self.closed_groups, &autos, &d.fx);
         data.samples = d.samples.clone();
         data.tags = d.tags.clone();
         data.heads = Mutex::new(d.heads.lock().unwrap().clone());
@@ -1357,6 +1387,7 @@ impl Render for Timeline {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.sync_autos(cx);
         self.check_follow_scroll();
+        self.keep_view(cx); // per project, for the next open
         self.watch_selection(cx);
         let vs = window.viewport_size();
         let (vw, vh) = (f32::from(vs.width), f32::from(vs.height));
@@ -1484,6 +1515,13 @@ impl Render for Timeline {
             .on_action(cx.listener(|this, _: &commands::AddSection, window, cx| { this.add_section_at_playhead(window, cx); cx.notify() }))
             .on_action(cx.listener(|this, _: &commands::PreviousSection, _, cx| { this.section_step(false, cx); cx.notify() }))
             .on_action(cx.listener(|this, _: &commands::NextSection, _, cx| { this.section_step(true, cx); cx.notify() }))
+            .on_action(cx.listener(|this, _: &commands::SelectTrackAbove, _, cx| this.select_track_by(-1, cx)))
+            .on_action(cx.listener(|this, _: &commands::SelectTrackBelow, _, cx| this.select_track_by(1, cx)))
+            .on_action(cx.listener(|this, _: &commands::MoveLeftOneFrame, _, cx| this.frame_step(-1.0, cx)))
+            .on_action(cx.listener(|this, _: &commands::MoveRightOneFrame, _, cx| this.frame_step(1.0, cx)))
+            .on_action(cx.listener(|this, _: &commands::FitTracks, _, cx| this.fit_tracks(cx)))
+            .on_action(cx.listener(|this, _: &commands::CenterPlayhead, _, cx| this.center_playhead(cx)))
+            .on_action(cx.listener(|this, _: &commands::BarsOrTime, _, cx| this.toggle_clock(cx)))
             .on_action(cx.listener(|this, _: &commands::Buffer64, _, cx| this.set_buffer_menu(64, cx)))
             .on_action(cx.listener(|this, _: &commands::Buffer128, _, cx| this.set_buffer_menu(128, cx)))
             .on_action(cx.listener(|this, _: &commands::Buffer256, _, cx| this.set_buffer_menu(256, cx)))
@@ -1502,7 +1540,7 @@ impl Render for Timeline {
             .on_action(cx.listener(|this, _: &commands::SliceAtTransients, _, cx| this.make_kit(timeline_kit::KitFrom::Transients, cx)))
             .on_action(cx.listener(|this, _: &commands::SliceOnGrid, _, cx| this.make_kit(timeline_kit::KitFrom::Grid, cx)))
             .on_action(cx.listener(|this, _: &commands::DrumKitFromClips, _, cx| this.make_kit(timeline_kit::KitFrom::Clips, cx)))
-            .on_action(cx.listener(|this, _: &commands::GoToStart, _, cx| { this.relocate(0.0); cx.notify() }))
+            .on_action(cx.listener(|this, _: &commands::GoToStart, _, cx| { this.relocate(0.0); this.show(0.0); cx.notify() }))
             .on_action(cx.listener(|this, _: &commands::SnapToggle, _, cx| this.snap_toggle(cx)))
             .on_action(cx.listener(|this, _: &commands::NarrowGrid, _, cx| this.grid_narrower(cx)))
             .on_action(cx.listener(|this, _: &commands::WidenGrid, _, cx| this.grid_wider(cx)))
@@ -1795,7 +1833,8 @@ impl Render for Timeline {
                                 return;
                             }
                             if y >= this.view.top() && x < HEADER_W && (this.head_press(x, y, ev.click_count >= 2, ev.modifiers.alt, ev.modifiers.platform, window, cx) || this.header_down(x, y, ev.click_count >= 2, cx) || this.header_body_down(y, ev.modifiers.shift || ev.modifiers.platform, cx)) {
-                                window.focus(&this.focus, cx);
+                                // A double-click's name field keeps the keys (as the section strip's above).
+                                if this.head_naming.is_some() { window.prevent_default(); } else { window.focus(&this.focus, cx); }
                                 cx.notify();
                                 return;
                             }
@@ -1915,6 +1954,13 @@ impl Render for Timeline {
                         this.mouse_up(cx);
                         cx.notify();
                     }))
+                    .on_pinch(cx.listener(|this, ev: &gpui::PinchEvent, _, cx| {
+                        // A trackpad pinch zooms at the pointer, as Cmd+scroll does.
+                        let (ox, _, _, ch) = this.area.get();
+                        this.zoom_at_pointer(f32::from(ev.position.x) - ox, editor_core::keynav::pinch_zoom(ev.delta));
+                        this.clamp(ch);
+                        cx.notify();
+                    }))
                     .on_scroll(cx.listener(|this, ev: &ScrollEvent, _, cx| {
                         let (ox, _, _, ch) = this.area.get();
                         let d = match ev.delta {
@@ -1922,7 +1968,7 @@ impl Render for Timeline {
                             ScrollDelta::Lines(l) => point(px(l.x * 40.0), px(l.y * 40.0)),
                         };
                         let (dx, dy) = (f32::from(d.x), f32::from(d.y));
-                        if dy != 0.0 && !ev.modifiers.platform && !ev.modifiers.control {
+                        if dy != 0.0 && !ev.modifiers.platform && !ev.modifiers.control && !ev.modifiers.alt {
                             // Over a volume or pan box: the wheel changes it (web ScrubField), Shift finer.
                             let (_, oy, _, _) = this.area.get();
                             let (cx_, cy_) = (f32::from(ev.position.x) - ox, f32::from(ev.position.y) - oy);
@@ -1933,15 +1979,11 @@ impl Render for Timeline {
                             this.wave_zoom_by(crate::navgrab::wave_wheel(if dy != 0.0 { dy } else { dx }), cx);
                             return;
                         }
-                        if ev.modifiers.platform || ev.modifiers.control {
-                            // Zoom around the pointer: the beat under it stays put.
-                            let mx = (f32::from(ev.position.x) - ox - this.view.lanes_x()).max(0.0) as f64;
-                            this.stop_following(); // the person's own zoom ends Follow, playing or not
-                            let notches = dy as f64 / 40.0;
-                            let at = this.view.x_beats + mx / this.view.ppb;
-                            this.view.ppb *= ZOOM_NOTCH.powf(notches);
-                            this.view.ppb = this.view.ppb.clamp(MIN_PPB, crate::samples::max_ppb(this.data.project.bpm));
-                            this.view.x_beats = at - mx / this.view.ppb;
+                        if ev.modifiers.platform || ev.modifiers.control || ev.modifiers.alt {
+                            // Cmd, Control or Option (Logic) + wheel: zoom around the pointer, exp(0.01) a pixel as the
+                            // old app (a mouse notch 1.28x).
+                            let z = match ev.delta { ScrollDelta::Lines(l) => (if l.y != 0.0 { l.y } else { l.x }) as f64 * editor_core::keynav::ZOOM_LINE_PX, _ => (if dy != 0.0 { dy } else { dx }) as f64 };
+                            this.zoom_at_pointer(f32::from(ev.position.x) - ox, editor_core::keynav::wheel_zoom(z));
                         } else if this.launcher_on && (HEADER_W..this.view.lanes_x()).contains(&(f32::from(ev.position.x) - ox)) && (dx.abs() > dy.abs() || ev.modifiers.shift) {
                             // Sideways over the launcher: its scene columns scroll, a column at a time.
                             let d = if ev.modifiers.shift { dy } else { dx };
@@ -1981,7 +2023,7 @@ impl Render for Timeline {
             .children(self.people_menu(cx))
             .children(self.naming_element())
             .children(self.head_naming_element())
-            .children(self.box_typing_element())
+            .children(self.box_typing_element(cx))
             .children(self.file_drop_element())
     }
 }

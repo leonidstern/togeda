@@ -161,7 +161,7 @@ impl DevicePanel {
                     .child(gpui::canvas(|_, _, _| (), move |b, _, window, _| knob::paint(window, b, v, 0.0, !can)).size(px(KNOB_SIZE)))
                     .when(running || mapping, |d| d.on_mouse_down(MouseButton::Left, cx.listener(move |p, ev: &MouseDownEvent, _, cx| {
                         cx.stop_propagation();
-                        p.knob_down(&tid, &slot2, &k2, f32::from(ev.position.y), ev.modifiers.alt, cx)
+                        p.knob_down(&tid, &slot2, &k2, f32::from(ev.position.y), ev.modifiers.alt || ev.click_count >= 2, cx)
                     }))))
                 .child(div().w_full().text_size(px(theme::T_XS)).line_height(px(crate::panels::devices::LEAD_XS)).text_color(theme::c(theme::FG)).text_center().line_clamp(2).child(text))
         };

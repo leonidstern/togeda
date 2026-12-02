@@ -134,6 +134,8 @@ pub(super) struct HeadIn<'a> {
     pub auto: Option<(&'a lanes::paint::RowFrame, &'a str)>,
     pub drop: Option<usize>,
     pub takes_open: bool,
+    /// A group: whether it is open (its members' rows show).
+    pub group_open: bool,
 }
 
 /// A track's header whose top-left is (ox, y), `h` tall; returns what it laid out.
@@ -149,9 +151,10 @@ pub(super) fn paint_track(window: &mut Window, cx: &mut App, t: &project::Track,
     let (sx, sy, sw) = hd::STRIP;
     boxed(window, (ox + indent + sx, y + sy, sw, (h - 2.0 * sy).max(0.0)), hex(t.color));
     let body = indent + hd::BODY_X;
-    // A track with takes: the arrow before its name shows or hides them.
-    let folds = u32::from(!t.lanes.is_empty());
-    if folds > 0 { chevron(window, ox + body + 8.0, y + hd::NAME_DY.0 + 9.0, i.takes_open, hex(theme::FG_2)); }
+    // A group: the arrow before its name opens or closes it. A track with takes: the arrow shows or hides them.
+    let folds = u32::from(t.group) + u32::from(!t.lanes.is_empty());
+    if t.group { chevron(window, ox + body + 8.0, y + hd::NAME_DY.0 + 9.0, i.group_open, hex(theme::FG_2)); }
+    if !t.lanes.is_empty() { chevron(window, ox + body + 8.0 + if t.group { 20.0 } else { 0.0 }, y + hd::NAME_DY.0 + 9.0, i.takes_open, hex(theme::FG_2)); }
     let name_x = hd::name_x(head.groups.len() as u32, folds);
     // The name: 12 px Medium, wrapped to two lines between words, then the chips after it.
     let right = if head.can_arm { hd::ARM.0 - 4.0 } else { hd::BODY_R };

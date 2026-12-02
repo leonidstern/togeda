@@ -40,6 +40,8 @@ impl Entry {
                 "plugins": self.plugins.iter().map(|(n, v, f)| json!({"name": n, "vendor": v, "format": f})).collect::<Vec<_>>(),
                 "body": serde_json::to_value(&self.body).unwrap_or(Value::Null) })
     }
+    /// One of the old window's kept entries (presets.ts PresetEntry with its body): the same shape presets.json keeps.
+    pub fn from_web(v: &Value) -> Option<Entry> { Self::from_json(v) }
     fn from_json(v: &Value) -> Option<Entry> {
         let s = |k: &str| v.get(k).and_then(Value::as_str).map(str::to_string);
         let body: PresetBody = serde_json::from_value(v.get("body")?.clone()).ok()?;

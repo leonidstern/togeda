@@ -15,6 +15,7 @@ pub(super) struct ProjectIn {
 /// The shell of one project (its panels, timeline and document), focused on the timeline.
 pub(super) fn make_project(p: ProjectIn, window: &mut Window, cx: &mut App) -> Entity<Shell> {
     let ProjectIn { spec, data, doc, shared, bench, seconds, autoplay } = p;
+    let made_closed = super::open::made_closed(&data.project);
     let doc = doc.map(|d| cx.new(|_| d));
     if let Some(d) = &doc {
         crate::housekeeping::attach(d, cx);
@@ -32,6 +33,8 @@ pub(super) fn make_project(p: ProjectIn, window: &mut Window, cx: &mut App) -> E
                         this.show(tick / project::PPQ);
                         cx.notify();
                     }
+                    DocEvent::Go { tick } => this.go_to(tick / project::PPQ, cx),
+                    DocEvent::RevealTrack(id) => { this.show_track(id); cx.notify(); }
                     DocEvent::OpenPin(id) => this.open_pin(id, cx),
                     DocEvent::Selected(_) | DocEvent::ClipsSelected => this.sync_menus(cx),
                     DocEvent::Compose | DocEvent::BringBack(_) | DocEvent::PickPlugin(_) | DocEvent::AddPlugin { .. } | DocEvent::TrackView => {}
@@ -91,6 +94,8 @@ pub(super) fn make_project(p: ProjectIn, window: &mut Window, cx: &mut App) -> E
             launch_drag: None,
             range_drag: None,
             takes_shown: HashSet::new(),
+            closed_groups: made_closed.clone(),
+            seen_closed: made_closed,
             lane_sel: None,
             lane_drag: None,
             curve_click: None,
@@ -135,7 +140,7 @@ pub(super) fn make_project(p: ProjectIn, window: &mut Window, cx: &mut App) -> E
             lanes,
         }
     });
-    timeline.update(cx, |t, cx| { t.load_loop(cx); t.refresh_pins(cx); t.watch_plugin_windows(cx); });
+    timeline.update(cx, |t, cx| { t.load_loop(cx); t.load_view(cx); t.refresh_pins(cx); t.watch_plugin_windows(cx); });
     // Agents' edits from the project's folder (in at the next bar while playing, named in the info bar), and their asks
     // through its inbox: selection, show, watch --window.
     if let Some(d) = &doc {

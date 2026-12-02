@@ -23,6 +23,10 @@ pub enum DocEvent {
     ClipsSelected,
     /// A panel asks the timeline to show a place (a section, a comment's bars), in ticks.
     Show { tick: f64 },
+    /// A section clicked in the browser's Sections: the playhead goes there and the view shows it (Browser.tsx "go").
+    Go { tick: f64 },
+    /// A track clicked in the browser's Tracks: the timeline scrolls to it (Browser.tsx showTrack).
+    RevealTrack(String),
     /// A pinned message in the Chat (or Next Comment) asks the timeline to open that comment's card on its pin.
     OpenPin(String),
     /// A menu's Add Comment… or Ask Agent…: the Chat's box takes the keyboard for `Doc::draft`.
@@ -117,7 +121,11 @@ impl Doc {
         let names = peers.clone();
         edit.ed.undo.peer_name = Box::new(move |p| names.name(p));
         let reads = editor_core::chat::Reads::load(&Self::reads_key(&edit));
-        Doc { edit, song, reads, review_data: vec![], pick_spot: false, user, selected_track: None, selected_clips: Default::default(), track_sel: vec![], hidden: BTreeSet::new(), kept_edits: BTreeSet::new(), hear_before: None, preview: None, proc_preview: None, last_step: None, range: None, insert: None, draft: None, plan_asks: vec![], agent: Default::default(), peers, online: Default::default() }
+        // What the old window kept for this project in it (MIDI mappings, Ask Agent sessions) comes over once.
+        let threads: Vec<String> = edit.ed.threads().into_iter().map(|t| t.id).collect();
+        editor_core::migrate::run_after_open(&edit.path, &edit.ed.doc, &threads);
+        let hidden = editor_core::track_layout::hidden_of(&edit.path);
+        Doc { edit, song, reads, review_data: vec![], pick_spot: false, user, selected_track: None, selected_clips: Default::default(), track_sel: vec![], hidden, kept_edits: BTreeSet::new(), hear_before: None, preview: None, proc_preview: None, last_step: None, range: None, insert: None, draft: None, plan_asks: vec![], agent: Default::default(), peers, online: Default::default() }
     }
     /// Opens a project folder or a .togeda.
     pub fn open(path: &Path, user: &str) -> anyhow::Result<Doc> {
@@ -389,17 +397,26 @@ pub enum MyLibrary { #[default] NotLoaded, Loading, Got(Vec<editor_core::browse:
 impl Library {
     /// A fresh library of this Mac's projects (the Projects list and its marks).
     pub fn with_projects() -> Library {
-        Library { projects: Library::scan_projects(&Library::projects_root()), marks: editor_core::projects::Marks::load(), ..Default::default() }
+        Library { projects: Library::scan_all(), marks: editor_core::projects::Marks::load(), ..Default::default() }
     }
     /// Reads the projects folder and this person's marks again (after New Project, Rename, Trash...).
     pub fn reload_projects(&mut self) {
-        self.projects = Library::scan_projects(&Library::projects_root());
+        self.projects = Library::scan_all();
         self.marks = editor_core::projects::Marks::load();
     }
     /// ~/Music/Togeda on a Mac (Music\Togeda on Windows later).
     pub fn projects_root() -> PathBuf {
         let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
         home.join("Music").join("Togeda")
+    }
+    /// Every place projects are kept on this Mac: ~/Music/Togeda, and the others the old window kept them in
+    /// (project::link::song_roots: TOGEDA_SONGS, ~/Togeda when OneDrive synced Music), newest first.
+    pub fn scan_all() -> Vec<ProjectEntry> {
+        let mut roots = vec![Library::projects_root()];
+        for r in project::link::song_roots() { if !roots.contains(&r) { roots.push(r); } }
+        let mut out: Vec<ProjectEntry> = roots.iter().flat_map(|r| Library::scan_projects(r)).collect();
+        out.sort_by(|a, b| b.at.partial_cmp(&a.at).unwrap_or(std::cmp::Ordering::Equal));
+        out
     }
     /// Reads the projects folder: each folder with a .togeda is a project, `<Main>/Alternatives/<name>/` its
     /// alternatives. Newest first.

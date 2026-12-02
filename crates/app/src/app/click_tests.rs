@@ -1,0 +1,96 @@
+//! The timeline's own clicks, driven like a person would in GPUI's test window over the fixture's real project
+//! (the click audit, 2026-12-02): a header's double-clicks and the browser's Go and reveal.
+use super::*;
+use gpui::{Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, TestAppContext, VisualTestContext};
+
+struct Host { shell: Entity<Shell> }
+impl Render for Host {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement { div().size_full().child(self.shell.clone()) }
+}
+
+/// The fixture's project in a shell: its timeline, its doc and the test window.
+fn open(cx: &mut TestAppContext) -> (Entity<Timeline>, Entity<Doc>, &mut VisualTestContext, tempfile::TempDir) {
+    let dir = tempfile::tempdir().unwrap();
+    let file = crate::fixture::make_project(dir.path(), "Night Drive").unwrap().togeda;
+    let spec = file.to_string_lossy().into_owned();
+    let (data, opened, _, _) = load(&spec, None).unwrap();
+    let doc = Doc::new(EditDoc::open(&opened.unwrap().path, "gpui").unwrap(), "gpui".into());
+    let (data, shared) = (Arc::new(data), Arc::new(Shared::default()));
+    *shared.status.lock().unwrap() = "No app".into(); // no engine here: the loader steps aside at once
+    cx.update(|cx| { kit::init(cx); crate::info::Info::init(cx); commands::init(cx); });
+    let (host, cx) = cx.add_window_view(move |window, cx| {
+        let shell = proj_shell::make_project(proj_shell::ProjectIn { spec, data, doc: Some(doc), shared, bench: false, seconds: None, autoplay: false }, window, cx);
+        Host { shell }
+    });
+    cx.run_until_parked();
+    let shell = host.read_with(cx, |h, _| h.shell.clone());
+    let (t, d) = shell.read_with(cx, |s, _| (s.timeline(), s.doc().unwrap()));
+    (t, d, cx, dir)
+}
+
+/// A press and release at window (x, y), `n` the click count (2 for a double-click's second).
+fn click(cx: &mut VisualTestContext, x: f32, y: f32, n: usize) {
+    let position = point(px(x), px(y));
+    cx.simulate_event(MouseDownEvent { button: MouseButton::Left, position, modifiers: Modifiers::default(), click_count: n, first_mouse: false });
+    cx.simulate_event(MouseUpEvent { button: MouseButton::Left, position, modifiers: Modifiers::default(), click_count: n });
+    cx.run_until_parked();
+}
+fn dbl(cx: &mut VisualTestContext, x: f32, y: f32) { click(cx, x, y, 1); click(cx, x, y, 2); }
+
+/// The first track's id and its header's top-left corner in the window.
+fn first_head(t: &Entity<Timeline>, cx: &mut VisualTestContext) -> (String, f32, f32) {
+    t.read_with(cx, |t, _| {
+        let (ox, oy, _, _) = t.area.get();
+        (t.data.project.tracks[0].id.clone(), ox, oy + t.row_top(0))
+    })
+}
+
+#[gpui::test]
+fn a_double_click_on_a_track_name_renames_it_with_the_keys(cx: &mut TestAppContext) {
+    let (t, doc, cx, _dir) = open(cx);
+    let (id, x, y) = first_head(&t, cx);
+    let name_x = t.read_with(cx, |t, _| t.data.painted.lock().unwrap().get(&id).map(|p| p.name.0)).expect("the header was painted");
+    dbl(cx, x + name_x + 4.0, y + 10.0);
+    assert!(t.read_with(cx, |t, _| t.head_naming.is_some()), "the name field opens");
+    cx.simulate_keystrokes("cmd-a");
+    cx.simulate_input("Drumz");
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    let name = doc.read_with(cx, |d, _| d.song.tracks.iter().find(|x| x.id == id).map(|x| x.name.clone()));
+    assert_eq!(name.as_deref(), Some("Drumz"), "the typed name lands: the timeline didn't take the field's keys");
+}
+
+#[gpui::test]
+fn a_double_click_on_a_volume_box_resets_it_to_0_db(cx: &mut TestAppContext) {
+    let (t, doc, cx, _dir) = open(cx);
+    let (id, x, y) = first_head(&t, cx);
+    cx.update(|_, cx| crate::mixer::write_volume(&doc, &id, -6.0, cx));
+    cx.run_until_parked();
+    let v = crate::header::VOL;
+    let (bx, by) = (x + v.0 + v.2 / 2.0, y + v.1 + v.3 / 2.0);
+    dbl(cx, bx, by);
+    let vol = doc.read_with(cx, |d, _| d.song.tracks.iter().find(|x| x.id == id).map(|x| x.volume_db));
+    assert_eq!(vol, Some(0.0), "the first click's typing field doesn't eat the second click");
+    assert!(t.read_with(cx, |t, _| t.box_typing.is_none()), "and the field closes");
+}
+
+#[gpui::test]
+fn go_to_start_and_a_browser_section_scroll_the_view_to_the_playhead(cx: &mut TestAppContext) {
+    let (t, doc, cx, _dir) = open(cx);
+    t.update(cx, |t, _| t.view.x_beats = 400.0);
+    cx.dispatch_action(commands::GoToStart);
+    cx.run_until_parked();
+    assert_eq!(t.read_with(cx, |t, _| (t.view.playhead, t.view.x_beats <= 0.0)), (0.0, true), "Go to Start shows the start");
+    // A section clicked in the browser: the playhead goes there and the view shows it.
+    doc.update(cx, |_, cx| cx.emit(DocEvent::Go { tick: 400.0 * project::PPQ }));
+    cx.run_until_parked();
+    let (ph, x0) = t.read_with(cx, |t, _| (t.view.playhead, t.view.x_beats));
+    assert_eq!(ph, 400.0);
+    assert!(x0 > 300.0 && x0 <= 400.0, "the view follows ({x0})");
+    // A track clicked in the browser: the view scrolls to it.
+    let first = t.read_with(cx, |t, _| t.data.project.tracks[0].id.clone());
+    t.update(cx, |t, _| t.view.y_px = 500.0);
+    doc.update(cx, |_, cx| cx.emit(DocEvent::RevealTrack(first)));
+    cx.run_until_parked();
+    assert_eq!(t.read_with(cx, |t, _| t.view.y_px), 0.0, "the first track shows at the top");
+}
