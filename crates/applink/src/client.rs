@@ -409,8 +409,12 @@ impl Client {
     }
     /// `native_on` with the engine at `rate` (the answer's rate is the one it runs at).
     pub async fn native_on_at(&self, project: &str, buffer: Option<u32>, exclusive: bool, rate: Option<u32>) -> Result<(i64, Option<NativeOutInfo>)> {
+        self.native_on_to(project, buffer, exclusive, rate, None).await
+    }
+    /// `native_on_at` playing to the output with UID `output` while it is connected (else the Mac's default).
+    pub async fn native_on_to(&self, project: &str, buffer: Option<u32>, exclusive: bool, rate: Option<u32>, output: Option<String>) -> Result<(i64, Option<NativeOutInfo>)> {
         let mut rx = self.events();
-        self.send(&ClientMsg::NativeOn { project: project.into(), buffer, exclusive, rate })?;
+        self.send(&ClientMsg::NativeOn { project: project.into(), buffer, exclusive, rate, output })?;
         Client::wait_for(&mut rx, "nativeOn", Duration::from_secs(15), |m| match m {
             ServerMsg::Native { on: true, rate, out } => Some((*rate, out.clone())),
             _ => None,
@@ -427,6 +431,17 @@ impl Client {
         let mut rx = self.events();
         self.send(&ClientMsg::NativeBuffer { frames })?;
         Client::wait_for(&mut rx, "nativeBuffer", REQUEST_TIMEOUT, |m| match m {
+            ServerMsg::NativeOut { out } => Some(out.clone()),
+            _ => None,
+        })
+        .await
+    }
+
+    /// The Audio menu's Output (a device UID, "" the Mac's default); the app answers `nativeOut`.
+    pub async fn native_output(&self, uid: &str) -> Result<NativeOutInfo> {
+        let mut rx = self.events();
+        self.send(&ClientMsg::NativeOutput { uid: uid.into() })?;
+        Client::wait_for(&mut rx, "nativeOutput", REQUEST_TIMEOUT, |m| match m {
             ServerMsg::NativeOut { out } => Some(out.clone()),
             _ => None,
         })

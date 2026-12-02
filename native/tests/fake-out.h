@@ -2,7 +2,8 @@
 // pulling the engine in real time on a thread of its own like the null clock, with NativeOut::Event sent
 // through setEvents as a real output would (Core Audio's device-alive and the Mac's sleep notices). While it is
 // unplugged or asleep render isn't called, as Core Audio stops calling; when it wakes the host clock has
-// not moved (mach time stops while a Mac sleeps). native-device-test drives it.
+// not moved (mach time stops while a Mac sleeps). native-device-test drives it. With devices connected (connect,
+// disconnect) it also plays to the Audio menu's pick or the default as MacOut does (DevicePick.h, device-pick-test).
 #pragma once
 
 #include <algorithm>
@@ -14,6 +15,7 @@
 #include <thread>
 #include <vector>
 
+#include "DevicePick.h"
 #include "NativeOut.h"
 
 namespace ntest {
@@ -49,7 +51,37 @@ public:
         Info i;
         i.buffer = buffer_, i.min = 16, i.max = 4096, i.rate = up_ ? rate_ : 0;
         i.device = up_ ? name_ : "";
+        i.uid = up_ ? uid_ : "";
+        i.fallback = fallback_;
         return i;
+    }
+    void setDevice(const std::string& uid) override {
+        {
+            std::lock_guard<std::mutex> l(m_);
+            picked_ = uid;
+        }
+        repick();
+    }
+    std::vector<Device> devices() const override {
+        std::lock_guard<std::mutex> l(m_);
+        return devs_;
+    }
+    // A device plugged in (the Mac's default when `isDefault`), or pulled out: the output moves as MacOut's keeper does.
+    void connect(Device d, bool isDefault = false) {
+        {
+            std::lock_guard<std::mutex> l(m_);
+            if (isDefault || def_.empty()) def_ = d.uid;
+            devs_.push_back(std::move(d));
+        }
+        repick();
+    }
+    void disconnect(const std::string& uid) {
+        {
+            std::lock_guard<std::mutex> l(m_);
+            devs_.erase(std::remove_if(devs_.begin(), devs_.end(), [&](const Device& d) { return d.uid == uid; }), devs_.end());
+            if (def_ == uid) def_ = devs_.empty() ? "" : devs_.front().uid;
+        }
+        repick();
     }
     long overloads() const override { return 0; }
     int infoVersion() const override { return version_.load(); }
@@ -67,6 +99,33 @@ public:
     long cycles() const { return cycles_.load(); }
 
 private:
+    void repick() {
+        std::vector<bridge::device_pick::Dev> devs;
+        std::string picked, def, now;
+        bool wasUp = false;
+        {
+            std::lock_guard<std::mutex> l(m_);
+            if (devs_.empty() && uid_.empty()) return;  // no devices given: the tests of unplug and sleep
+            for (const auto& d : devs_) devs.push_back({d.uid, d.name, d.bluetooth});
+            picked = picked_, def = def_, now = uid_, wasUp = up_;
+        }
+        const auto ch = bridge::device_pick::output(picked, devs, def);
+        std::string name;
+        for (const auto& d : devs)
+            if (d.uid == ch.uid) name = d.name;
+        {
+            std::lock_guard<std::mutex> l(m_);
+            fallback_ = ch.fallback;
+            ++version_;
+        }
+        if (ch.uid == now && wasUp) return;
+        if (wasUp && !now.empty()) unplug();  // the device it played to goes (or it leaves it for the pick)
+        {
+            std::lock_guard<std::mutex> l(m_);
+            uid_ = ch.uid;
+        }
+        if (!ch.uid.empty()) plugIn(0, name);
+    }
     void change(bool up, bool asleep, Event ev, int buffer, const std::string& name) {
         Events tell;
         {
@@ -118,6 +177,9 @@ private:
 
     const int rate_;
     std::string name_;
+    std::string uid_, picked_, def_;
+    std::vector<Device> devs_;
+    bool fallback_ = false;
     Render render_;
     Events events_;
     mutable std::mutex m_;

@@ -20,6 +20,7 @@
 #endif
 
 #include "AudioPriority.h"
+#include "DevicePick.h"
 #include "NativeEngine.h"
 #include "Realtime.h"
 
@@ -100,10 +101,10 @@ private:
 };
 
 #ifdef __APPLE__
-// The default output unit, fed non-interleaved float at the engine's rate; the device is asked to run at it, and
-// Core Audio converts when it can't. It follows the output picked in
-// System Settings; the buffer size asked for and the overload count follow
-// it there too.
+// Apple's HAL output unit, fed non-interleaved float at the engine's rate; the device is asked to run at it, and
+// Core Audio converts when it can't. It plays to the output picked in the Audio menu while that is connected, else
+// the one picked in System Settings, and moves when either changes or the pick comes back (DevicePick.h, rec 20);
+// the buffer size asked for and the overload count follow it.
 class MacOut : public NativeOut {
 public:
     explicit MacOut(int rate) : rate_(rate) {}
@@ -116,10 +117,17 @@ public:
         target_ = 1.0f;
         AudioComponentDescription d{};
         d.componentType = kAudioUnitType_Output;
-        d.componentSubType = kAudioUnitSubType_DefaultOutput;
+        d.componentSubType = kAudioUnitSubType_HALOutput;
         d.componentManufacturer = kAudioUnitManufacturer_Apple;
         AudioComponent c = AudioComponentFindNext(nullptr, &d);
         if (!c || AudioComponentInstanceNew(c, &unit_) != noErr) return fail("no audio output", error);
+        {
+            std::lock_guard<std::recursive_mutex> l(mutex_);
+            const device_pick::Out ch = choose();
+            const AudioDeviceID dev = idOf(ch.uid);
+            if (!dev || !point(dev)) return fail("no audio output", error);
+            fallback_ = ch.fallback;
+        }
         AudioStreamBasicDescription f{};
         f.mSampleRate = rate_;
         f.mFormatID = kAudioFormatLinearPCM;
@@ -144,6 +152,7 @@ public:
         publishWorkgroup();
         AudioUnitAddPropertyListener(unit_, kAudioOutputUnitProperty_CurrentDevice, &MacOut::deviceChanged, this);
         AudioObjectAddPropertyListener(kAudioObjectSystemObject, &kDefaultOut, &MacOut::defaultChanged, this);
+        AudioObjectAddPropertyListener(kAudioObjectSystemObject, &kDevices, &MacOut::defaultChanged, this);
         lost_ = false, asleep_ = false;
         lastCycle_ = mach_absolute_time();
         keeping_ = true;
@@ -161,6 +170,7 @@ public:
         if (keeper_.joinable()) keeper_.join();
         if (power_.joinable()) power_.join();  // its run loop looks at keeping_ four times a second
         AudioObjectRemovePropertyListener(kAudioObjectSystemObject, &kDefaultOut, &MacOut::defaultChanged, this);
+        AudioObjectRemovePropertyListener(kAudioObjectSystemObject, &kDevices, &MacOut::defaultChanged, this);
         AudioUnitRemovePropertyListenerWithUserData(unit_, kAudioOutputUnitProperty_CurrentDevice, &MacOut::deviceChanged, this);
         {
             std::lock_guard<std::recursive_mutex> l(mutex_);
@@ -188,7 +198,21 @@ public:
     }
     Info info() const override {
         std::lock_guard<std::recursive_mutex> l(mutex_);
-        return info_;
+        Info i = info_;
+        i.fallback = fallback_.load();
+        return i;
+    }
+    void setDevice(const std::string& uid) override {
+        {
+            std::lock_guard<std::recursive_mutex> l(mutex_);
+            picked_ = uid;
+        }
+        poke();  // the keeper moves there (or to the default) on its thread
+    }
+    std::vector<Device> devices() const override {
+        std::vector<Device> out;
+        for (const auto& d : outputs()) out.push_back({d.uid, d.name, d.bluetooth});
+        return out;
     }
     long overloads() const override { return overloads_.load(std::memory_order_relaxed); }
     int infoVersion() const override { return version_.load(std::memory_order_relaxed); }
@@ -208,6 +232,56 @@ private:
         const AudioObjectPropertyAddress a{sel, scope, kAudioObjectPropertyElementMain};
         UInt32 size = sizeof(T);
         return AudioObjectGetPropertyData(o, &a, 0, nullptr, &size, &out) == noErr;
+    }
+    static std::string text(AudioObjectID o, AudioObjectPropertySelector sel) {
+        CFStringRef s = nullptr;
+        std::string out;
+        if (get(o, sel, kAudioObjectPropertyScopeGlobal, s) && s) {
+            char buf[512] = {};
+            if (CFStringGetCString(s, buf, sizeof buf, kCFStringEncodingUTF8)) out = buf;
+            CFRelease(s);
+        }
+        return out;
+    }
+    // Every device with an output stream, with its UID, name and whether it is Bluetooth.
+    static std::vector<std::pair<AudioDeviceID, device_pick::Dev>> outputList() {
+        std::vector<std::pair<AudioDeviceID, device_pick::Dev>> out;
+        UInt32 size = 0;
+        if (AudioObjectGetPropertyDataSize(kAudioObjectSystemObject, &kDevices, 0, nullptr, &size) != noErr) return out;
+        std::vector<AudioDeviceID> ids(size / sizeof(AudioDeviceID));
+        if (ids.empty() || AudioObjectGetPropertyData(kAudioObjectSystemObject, &kDevices, 0, nullptr, &size, ids.data()) != noErr) return out;
+        for (const AudioDeviceID id : ids) {
+            const AudioObjectPropertyAddress sa{kAudioDevicePropertyStreams, kAudioObjectPropertyScopeOutput, kAudioObjectPropertyElementMain};
+            UInt32 ss = 0;
+            if (AudioObjectGetPropertyDataSize(id, &sa, 0, nullptr, &ss) != noErr || ss == 0) continue;
+            UInt32 transport = 0;
+            get(id, kAudioDevicePropertyTransportType, kAudioObjectPropertyScopeGlobal, transport);
+            device_pick::Dev d{text(id, kAudioDevicePropertyDeviceUID), text(id, kAudioObjectPropertyName),
+                               transport == kAudioDeviceTransportTypeBluetooth || transport == kAudioDeviceTransportTypeBluetoothLE};
+            if (!d.uid.empty()) out.emplace_back(id, std::move(d));
+        }
+        return out;
+    }
+    static std::vector<device_pick::Dev> outputs() {
+        std::vector<device_pick::Dev> v;
+        for (auto& p : outputList()) v.push_back(std::move(p.second));
+        return v;
+    }
+    static AudioDeviceID idOf(const std::string& uid) {
+        if (uid.empty()) return 0;
+        for (const auto& p : outputList())
+            if (p.second.uid == uid) return p.first;
+        return 0;
+    }
+    // Under mutex_: where to play now (the pick while it's connected, else the default).
+    device_pick::Out choose() const {
+        AudioDeviceID def = 0;
+        get(kAudioObjectSystemObject, kAudioHardwarePropertyDefaultOutputDevice, kAudioObjectPropertyScopeGlobal, def);
+        return device_pick::output(picked_, outputs(), def ? text(def, kAudioDevicePropertyDeviceUID) : std::string());
+    }
+    // Under mutex_, the unit uninitialized: plays to `dev`.
+    bool point(AudioDeviceID dev) {
+        return AudioUnitSetProperty(unit_, kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global, 0, &dev, sizeof dev) == noErr;
     }
     // Under mutex_: the device the unit plays to now, the buffer asked for, its numbers, and its overloads.
     void follow() {
@@ -240,12 +314,13 @@ private:
     }
 
     // ---- The device going away, another coming, sleep and wake (recs 24) ----
-    // The unit follows the system's default output by itself; when its device dies (unplugged) it stops calling, and
-    // after sleep a device may not come back on its own. The engine just waits while nothing pulls it; here the
+    // The unit plays to one device; when it dies (unplugged) it stops calling, and after sleep a device may not come
+    // back on its own. The engine just waits while nothing pulls it; here the
     // output says what happened (setEvents) and gets itself going again: on the new default output, or the same one
     // after wake, restarted when no cycle came for a while.
     static constexpr AudioObjectPropertyAddress kAlive{kAudioDevicePropertyDeviceIsAlive, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain};
     static constexpr AudioObjectPropertyAddress kDefaultOut{kAudioHardwarePropertyDefaultOutputDevice, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain};
+    static constexpr AudioObjectPropertyAddress kDevices{kAudioHardwarePropertyDevices, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain};
     void tell(Event e) {
         Events f;
         {
@@ -272,11 +347,12 @@ private:
         return noErr;
     }
     static OSStatus defaultChanged(AudioObjectID, UInt32, const AudioObjectPropertyAddress*, void* self) {
-        static_cast<MacOut*>(self)->poke();  // the keeper looks: a new output to play through
+        static_cast<MacOut*>(self)->poke();  // the keeper looks: a new default, or a device came or went
         return noErr;
     }
-    // The keeper's thread: restarts the unit on the default output when its device went away and another is there,
-    // and when no cycle came for 2 s while it should be running (a device that didn't come back after wake).
+    // The keeper's thread: moves the unit to where it should play (the pick, else the default: a new default, a
+    // pick connected again, the device gone), and restarts it when no cycle came for 2 s while it should be running
+    // (a device that didn't come back after wake).
     void keep() {
         audio_priority::utility();
         std::unique_lock<std::mutex> l(keepMutex_);
@@ -289,23 +365,39 @@ private:
             const uint64_t last = lastCycle_.load(std::memory_order_relaxed);  // first: a cycle after it only makes it newer
             const uint64_t now = mach_absolute_time();
             const double quiet = now > last ? double(now - last) / hostRate() : 0.0;
-            AudioDeviceID def = 0;
+            device_pick::Out ch;
+            AudioDeviceID now_dev = 0;
+            {
+                std::lock_guard<std::recursive_mutex> g(mutex_);
+                ch = choose();
+                now_dev = device_;
+            }
+            const AudioDeviceID want = idOf(ch.uid);
             UInt32 alive = 0;
-            const bool there = get(kAudioObjectSystemObject, kAudioHardwarePropertyDefaultOutputDevice, kAudioObjectPropertyScopeGlobal, def) &&
-                               def != 0 && get(def, kAudioDevicePropertyDeviceIsAlive, kAudioObjectPropertyScopeGlobal, alive) && alive;
-            if (there && (lost_.load() || quiet > 2.0) && quiet > 0.2) {
-                if (restart() && lost_.exchange(false)) tell(Event::Back);  // else Lost stands and the next look tries again
+            const bool there = want != 0 && get(want, kAudioDevicePropertyDeviceIsAlive, kAudioObjectPropertyScopeGlobal, alive) && alive;
+            const bool moved = there && want != now_dev;  // the pick (or the default) is another device now
+            const bool fell = ch.fallback != fallback_.load();
+            if (there && (moved || ((lost_.load() || quiet > 2.0) && quiet > 0.2))) {
+                if (restart(want)) {
+                    fallback_ = ch.fallback;
+                    if (lost_.exchange(false)) tell(Event::Back);  // else Lost stands and the next look tries again
+                    else if (moved || fell) version_.fetch_add(1, std::memory_order_relaxed);  // the page shows the new output
+                }
+            } else if (fell) {
+                fallback_ = ch.fallback;
+                version_.fetch_add(1, std::memory_order_relaxed);
             }
             l.lock();
         }
     }
-    // True when the unit plays again.
-    bool restart() {
+    // True when the unit plays again, to `dev`.
+    bool restart(AudioDeviceID dev) {
         std::lock_guard<std::recursive_mutex> l(mutex_);
         if (!unit_ || !running_) return false;
         unwatch();
         AudioOutputUnitStop(unit_);
         AudioUnitUninitialize(unit_);
+        point(dev);
         if (AudioUnitInitialize(unit_) != noErr) return false;
         follow();
         lastCycle_ = mach_absolute_time();  // a restart has 2 s to bring cycles before the next one
@@ -374,12 +466,8 @@ private:
             UInt32 ss = sizeof streams;
             if (AudioObjectGetPropertyData(device_, &sa, 0, nullptr, &ss, streams) == noErr && ss >= sizeof(AudioStreamID))
                 get(streams[0], kAudioStreamPropertyLatency, kAudioObjectPropertyScopeGlobal, stream);
-            CFStringRef name = nullptr;
-            if (get(device_, kAudioObjectPropertyName, kAudioObjectPropertyScopeGlobal, name) && name) {
-                char buf[256] = {};
-                if (CFStringGetCString(name, buf, sizeof buf, kCFStringEncodingUTF8)) i.device = buf;
-                CFRelease(name);
-            }
+            i.device = text(device_, kAudioObjectPropertyName);
+            i.uid = text(device_, kAudioDevicePropertyDeviceUID);
         }
         if (i.rate > 0) i.deviceMs = 1000.0 * double(latency + safety + stream) / i.rate;
         info_ = i;
@@ -389,8 +477,8 @@ private:
         static_cast<MacOut*>(self)->overloads_.fetch_add(1, std::memory_order_relaxed);
         return noErr;
     }
-    // Another output picked in System Settings: the unit moves there by itself (and says so here); the buffer
-    // size asked for and the overload count follow it.
+    // The unit moved to another device (the keeper's restart points it): the buffer size asked for and the overload
+    // count follow it.
     static void deviceChanged(void* self, AudioUnit, AudioUnitPropertyID, AudioUnitScope, AudioUnitElement) {
         auto* me = static_cast<MacOut*>(self);
         bool moved = false;
@@ -459,6 +547,8 @@ private:
     mutable std::recursive_mutex mutex_;  // a property change may call back while it's held
     AudioDeviceID device_ = 0;
     int want_ = 0;  // 0: the device's own until asked
+    std::string picked_;              // the Audio menu's Output ("" follows the Mac's default)
+    std::atomic<bool> fallback_{false};  // picked_ isn't connected: the default plays
     Info info_;
     std::atomic<int> version_{0};
     std::atomic<long> overloads_{0};

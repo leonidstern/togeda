@@ -1392,6 +1392,13 @@ follow, add one line here in the same PR.
   recovery copy (written whenever a save fails) offers Recover (Bring In) / Open Last Saved, and the project that was
   loading plug-ins or playing opens in safe mode for the session (File › Reopen with Plug-ins Off by hand). Anything
   that deletes from Audio Files goes through `project::inuse::unused_audio` (Main, alternatives, backups, whole history).
+- Deeper options 15, 20, 23 (Leo 2026-12-02, "do recs"): safe mode brings plug-ins back a track at a time (Load Next on
+  the bar and in the Audio menu: Main, returns, then tracks; a track's Load Plug-ins on This Track; chains.rs `safe_on`);
+  the Audio menu's Output picks the output by UID per Mac (pref `output`), the Mac's default while it's gone and the pick
+  again when it's back, and a Bluetooth microphone never opens on its own (native io/DevicePick.h, MacOut on Apple's HAL
+  unit); templates (editor_core/templates.rs, `Editor::make_template_from`): File › Save as Template… into
+  ~/Music/Togeda/Templates with plug-ins and settings, no clips unless Include Audio, New from Template ▸ with Default for
+  New Projects (pref `defaultTemplate`), a fresh history and id per project; `togeda new --from` the same.
 - Opus proxies only for shared projects (Leo 2026-10-29, solo server use
   option 4): uploads always get peaks; the proxy is made once a project with
   the file has another member or a share link on (reviews don't count),

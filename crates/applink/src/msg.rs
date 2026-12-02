@@ -35,6 +35,24 @@ pub struct NativeOutInfo {
     pub exclusive: Option<bool>,
     #[serde(default)]
     pub note: Option<String>,
+    /// The device's UID (what the Audio menu's Output remembers).
+    #[serde(default)]
+    pub uid: String,
+    /// The picked output isn't connected: the Mac's default plays until it's back.
+    #[serde(default)]
+    pub fallback: bool,
+    /// The outputs connected now.
+    #[serde(default)]
+    pub devices: Vec<OutDevice>,
+}
+
+/// One output the Audio menu offers (io/NativeOut.h Device).
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+pub struct OutDevice {
+    pub uid: String,
+    pub name: String,
+    #[serde(default)]
+    pub bluetooth: bool,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
@@ -723,8 +741,13 @@ pub enum ClientMsg {
         /// The engine's rate (Audio menu Engine Rate: 44100, 48000, 88200 or 96000); the app's 48 kHz when `None`.
         #[serde(skip_serializing_if = "Option::is_none")]
         rate: Option<u32>,
+        /// The Audio menu's Output (a device UID); the Mac's default when `None` or gone.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        output: Option<String>,
     },
     NativeOff,
+    /// The Audio menu's Output: a device UID, "" the Mac's default; the app answers `nativeOut`.
+    NativeOutput { uid: String },
     NativeBuffer { frames: u32 },
     NativeMode { exclusive: bool },
     /// `snap`: the ESN1 snapshot, base64. `sources`: (engine source id, sha256 or render key). `links`: track id

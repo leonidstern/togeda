@@ -31,6 +31,42 @@ pub fn save_rate(rate: u32) {
     if ENGINE_RATES.contains(&rate) { crate::prefs::set("engineRate", rate.into()); }
 }
 
+/// The Audio menu's Output (Leo 2026-12-02, rec 20): the device's UID this Mac keeps (prefs "output"), "" for the
+/// Mac's default. The app plays to it while it is connected and to the default meanwhile (native io/DevicePick.h).
+pub fn saved_output() -> String {
+    crate::prefs::get("output").and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default()
+}
+pub fn save_output(uid: &str) {
+    if uid.is_empty() { crate::prefs::remove("output") } else { crate::prefs::set("output", uid.into()) }
+}
+
+/// The Output menu's choices: (uid, label, ticked), the Mac's default first ("System Output (<name>)" while it is
+/// what plays), then each output; a pick that isn't connected stays listed, ticked, as "<name> (not connected)".
+pub fn output_options(out: &NativeOutInfo, picked: &str, picked_name: &str) -> Vec<(String, String, bool)> {
+    let following = picked.is_empty();
+    let sys = if following && !out.device.is_empty() { format!("System Output ({})", out.device) } else { "System Output".to_string() };
+    let mut v = vec![(String::new(), sys, following)];
+    for d in &out.devices { v.push((d.uid.clone(), d.name.clone(), d.uid == picked)); }
+    if !following && !out.devices.iter().any(|d| d.uid == picked) {
+        let name = if picked_name.is_empty() { "The picked output" } else { picked_name };
+        v.push((picked.to_string(), format!("{name} (not connected)"), true));
+    }
+    v
+}
+
+/// The line under Output while the pick isn't connected.
+pub fn fallback_line(out: &NativeOutInfo, picked_name: &str) -> Option<String> {
+    out.fallback.then(|| format!("Plays on {} until {} is back.", if out.device.is_empty() { "the Mac's output" } else { &out.device }, if picked_name.is_empty() { "the picked output" } else { picked_name }))
+}
+
+/// The picked output's name, kept beside its UID (prefs "outputName") so the menu can name it while it's gone.
+pub fn saved_output_name() -> String {
+    crate::prefs::get("outputName").and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default()
+}
+pub fn save_output_name(name: &str) {
+    if name.is_empty() { crate::prefs::remove("outputName") } else { crate::prefs::set("outputName", name.into()) }
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Hardware {
     pub devices: Vec<HwDevice>,
@@ -420,8 +456,25 @@ mod tests {
         assert_eq!(loading_line(12, 12), None);
     }
 
+    #[test]
+    fn output_menu_names_the_default_the_outputs_and_a_pick_that_is_gone() {
+        let mut o = out(256);
+        o.devices = vec![applink::msg::OutDevice { uid: "spk".into(), name: "MacBook Pro Speakers".into(), bluetooth: false },
+            applink::msg::OutDevice { uid: "apollo".into(), name: "Apollo Twin".into(), bluetooth: false }];
+        let names = |v: &[(String, String, bool)]| v.iter().map(|x| (x.1.clone(), x.2)).collect::<Vec<_>>();
+        assert_eq!(names(&output_options(&o, "", "")), [("System Output (MacBook Pro Speakers)".into(), true), ("MacBook Pro Speakers".into(), false), ("Apollo Twin".into(), false)]);
+        assert_eq!(output_options(&o, "apollo", "Apollo Twin").iter().filter(|x| x.2).map(|x| x.0.as_str()).collect::<Vec<_>>(), ["apollo"]);
+        o.devices.pop();
+        o.fallback = true;
+        let v = output_options(&o, "apollo", "Apollo Twin");
+        assert_eq!(v.last().unwrap(), &("apollo".to_string(), "Apollo Twin (not connected)".to_string(), true));
+        assert_eq!(fallback_line(&o, "Apollo Twin").as_deref(), Some("Plays on MacBook Pro Speakers until Apollo Twin is back."));
+        o.fallback = false;
+        assert_eq!(fallback_line(&o, "Apollo Twin"), None);
+    }
+
     fn out(buffer: i64) -> NativeOutInfo {
-        NativeOutInfo { buffer, min: 64, max: 2048, rate: 48000.0, device_ms: 4.5, device: "MacBook Pro Speakers".into(), can_exclusive: None, exclusive: None, note: None }
+        NativeOutInfo { buffer, min: 64, max: 2048, rate: 48000.0, device_ms: 4.5, device: "MacBook Pro Speakers".into(), can_exclusive: None, exclusive: None, note: None, uid: String::new(), fallback: false, devices: vec![] }
     }
 
     #[test]
