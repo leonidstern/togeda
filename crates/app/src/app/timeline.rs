@@ -147,6 +147,8 @@ pub(super) struct Timeline {
     pub(super) picture_song: (usize, usize),
     /// The frames of two cuts are being read for Compare with Earlier Cut….
     pub(super) comparing: bool,
+    /// The newest comparison asked for while one runs (the cut's id to compare from, or the one before): it starts next.
+    pub(super) compare_next: Option<Option<String>>,
     /// Counts 2-pop checks, so only the newest one's result shows.
     pub(super) pop_check: u64,
     /// The head pop (seconds) the last check read: a moved pop checks again.

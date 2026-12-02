@@ -75,6 +75,7 @@ pub(super) fn make_project(p: ProjectIn, window: &mut Window, cx: &mut App) -> E
             picture_sub: None,
             picture_song: (0, 0),
             comparing: false,
+            compare_next: None,
             pop_check: 0,
             pop_at: None,
             launch_first: 0,
