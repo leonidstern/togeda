@@ -30,7 +30,7 @@ pub static PAGES: &[Page] = &[
         about: "A list row (title, second line, right words, color, indent, selected, dim) and a group's open or closed head.", draw: rows },
     Page { name: "Sheet", group: Group::Kit, covers: &["sheet"], keys: "Return presses Main, Esc closes, Tab stays inside",
         about: "A dialog over the window: float grey, 2 px corners, the sheet shadow, its title in Title size Medium, labeled rows.", draw: sheet },
-    Page { name: "Knob", group: Group::Kit, covers: &["knob"], keys: "Up and Down step, Shift finer, Home and End",
+    Page { name: "Knob", group: Group::Kit, covers: &["knob"], keys: "Up and Down step, Shift finer, Home and End (on a focused knob in the app; here, drag)",
         about: "The one knob drawing of the mixer and plug-in cards: a 270° arc, the accent from its zero to the value. Drag the live one.", draw: knob },
     Page { name: "Meter", group: Group::Kit, covers: &["meter"], keys: "",
         about: "Two bars in the meter well, green to the level, red above 0 dB, on the fader's scale.", draw: meter },
@@ -330,8 +330,13 @@ fn knob(lab: &mut Lab, _: &mut Window, cx: &mut Context<Lab>) -> AnyElement {
     let v = lab.knob;
     say(lab, format!("Knob · Live · {:.0} %", v * 100.0));
     let live = div().id("lab-knob").flex().items_center().gap(theme::sp(3.)).cursor(gpui::CursorStyle::ResizeUpDown)
+        .on_mouse_down(gpui::MouseButton::Left, cx.listener(|me, ev: &gpui::MouseDownEvent, _, _| me.knob_from = Some((f32::from(ev.position.y), me.knob))))
+        .on_mouse_up(gpui::MouseButton::Left, cx.listener(|me, _: &gpui::MouseUpEvent, _, _| me.knob_from = None))
         .on_mouse_move(cx.listener(|me, ev: &gpui::MouseMoveEvent, _, cx| {
-            if ev.pressed_button == Some(gpui::MouseButton::Left) { me.knob = (1.0 - (f32::from(ev.position.y) % 150.0) / 150.0).clamp(0.0, 1.0); cx.notify(); }
+            // The kit's own drag: from where it was pressed, 150 px the whole travel, Shift finer.
+            if let (Some(gpui::MouseButton::Left), Some((y0, v0))) = (ev.pressed_button, me.knob_from) {
+                me.knob = kit::knob::drag(v0, y0 - f32::from(ev.position.y), ev.modifiers.shift); cx.notify();
+            }
         }))
         .child(canvas(|_, _, _| (), move |b, _, window, _| kit::knob::paint(window, b, v, 0.0, false)).size(px(theme::H_BAR)))
         .child(small(format!("{:.0} %, held and moved up or down", v * 100.0)));

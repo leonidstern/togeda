@@ -130,7 +130,7 @@ fn html(pages: &[(&gpui_timeline::lab::Page, String, Vec<String>)], parts: &[gpu
     // The page's colors are the tokens, written as CSS.
     let css = |c: Col| format!("#{:06x}{:02x}", c.rgb, (c.a * 255.0).round() as u8);
     let (page, fg, fg2, fg3, edge, accent) = (css(theme::PAGE), css(theme::FG), css(theme::FG_2), css(theme::FG_3), css(theme::EDGE), css(theme::ACCENT));
-    let mut s = format!(r#"<title>Togeda component lab</title><meta name="viewport" content="width=device-width,initial-scale=1"><style>
+    let mut s = format!(r#"<meta charset="utf-8"><title>Togeda component lab</title><meta name="viewport" content="width=device-width,initial-scale=1"><style>
 body{{margin:0;background:{page};color:{fg};font:15px/1.45 -apple-system,BlinkMacSystemFont,Inter,sans-serif}}
 main{{max-width:1280px;margin:0 auto;padding:24px 16px 64px}}h1{{font-weight:500;font-size:24px;margin:0 0 4px}}h2{{font-weight:500;font-size:17px;margin:32px 0 4px}}
 p,summary{{color:{fg2};margin:4px 0}}img{{width:100%;height:auto;border:1px solid {edge};border-radius:2px;display:block;margin-top:8px}}
@@ -214,7 +214,7 @@ fn compare(old: &std::path::Path, new: &std::path::Path, out: &std::path::Path) 
     let gone: Vec<String> = std::fs::read_dir(old)?.filter_map(|e| e.ok()?.file_name().into_string().ok()).filter(|n| n.ends_with(".png") && !names.contains(n)).collect();
     for n in &gone { body += &format!("<h2>{}</h2><p>Gone from the new run</p>", esc(n.trim_end_matches(".png"))); }
     let (page, fg, fg2, edge) = { use kit::theme::{self, Col}; let css = |c: Col| format!("#{:06x}{:02x}", c.rgb, (c.a * 255.0).round() as u8); (css(theme::PAGE), css(theme::FG), css(theme::FG_2), css(theme::EDGE)) };
-    let html = format!(r#"<title>Lab before and after</title><meta name="viewport" content="width=device-width,initial-scale=1"><style>
+    let html = format!(r#"<meta charset="utf-8"><title>Lab before and after</title><meta name="viewport" content="width=device-width,initial-scale=1"><style>
 body{{margin:0;background:{page};color:{fg};font:15px/1.45 -apple-system,BlinkMacSystemFont,Inter,sans-serif}}main{{max-width:1280px;margin:0 auto;padding:24px 16px 64px}}
 h1,h2{{font-weight:500}}p{{color:{fg2}}}img{{width:100%;height:auto;border:1px solid {edge};display:block}}</style><main><h1>Before and after</h1>
 <p>{changed} pictures changed, {} gone. The box is where pixels differ.</p>{body}</main>"#, gone.len());

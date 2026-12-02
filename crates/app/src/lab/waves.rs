@@ -140,7 +140,7 @@ pub fn waveforms(lab: &mut Lab, _: &mut Window, _: &mut Context<Lab>) -> AnyElem
     let mut s = base("fo", "Drums"); s.take = true; s.folded = true;
     st = st.child(row(lab, "States", "In a closed group's row", s, th));
     st = st.child(row(lab, "States", "Audio not here yet", shown(clip("n", "Drums", None), track(0), None), th));
-    let mut s = base("long", "Bring Back Tracks from Before Anna's notes, version 3 (the long name)");
+    let s = base("long", "Bring Back Tracks from Before Anna's notes, version 3 (the long name)");
     st = st.child(row(lab, "States", "Long name", s, th));
     let mut midi = shown(clip("midi", "Chords", None), track(1), None);
     midi.midi = true;

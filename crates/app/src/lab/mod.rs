@@ -50,6 +50,8 @@ pub struct Lab {
     pub seg: SharedString,
     pub select: SharedString,
     pub knob: f32,
+    /// Where a drag on the live knob began: (pointer y, value then), so the drag moves from there.
+    pub knob_from: Option<(f32, f32)>,
     /// Drawn for a picture: the page grows instead of scrolling and the keys line is left out (the gallery says them).
     pub fit: bool,
 }
@@ -69,7 +71,7 @@ impl Lab {
             ("Long", field(cx, "Bring Back Tracks from Before Anna's notes, version 3", |_, _| {})),
         ];
         cx.observe_global::<crate::info::Info>(|_, cx| cx.notify()).detach();
-        Lab { page: 0, said: vec![], fields, checks: [false, true, false, true], seg: "16".into(), select: "Bar".into(), knob: 0.35, fit: false }
+        Lab { page: 0, said: vec![], fields, checks: [false, true, false, true], seg: "16".into(), select: "Bar".into(), knob: 0.35, knob_from: None, fit: false }
     }
 
     pub fn open(&mut self, name: &str, cx: &mut Context<Self>) -> bool {
