@@ -3990,6 +3990,9 @@ export class Model {
           m.set("fades", a.fades);
         }
         for (const w of b.wm) m.set(`wm:${w.f}`, w.b);
+        // (the working copy keeps the markers now stored, so a third piece's join measures with them)
+        a.wm = readMarkers([...a.wm.filter((w) => !b.wm.some((x) => x.f === w.f)), ...b.wm].map((w): [string, number] => [`wm:${w.f}`, w.b]));
+        this.maps.delete(a);
         this.clip(b.id)?.set("deleted", { by: this.user, at: Date.now() });
         joined++;
         i++;

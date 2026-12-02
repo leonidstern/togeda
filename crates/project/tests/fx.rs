@@ -286,12 +286,12 @@ fn a_window_read_writes_the_hash_and_moved_values_once() {
     let hash = "a".repeat(64);
     let info = serde_json::json!([{"id": "gain", "name": "Gain", "unit": "dB", "text": "3 dB"}]);
     let moved = BTreeMap::from([("gain".to_string(), 0.75), ("never_kept".to_string(), 0.5)]);
-    assert!(ed.tx("Omni: settings", |e| e.set_fx_state(VOX, "51lim", &plugin, Some(&hash), &info, &moved)));
+    assert!(ed.tx("Omni: settings", |e| e.set_fx_window_state(VOX, "51lim", &plugin, Some(&hash), &info, &moved)));
     let s = track(&ed, VOX).fx.into_iter().find(|s| s.key == "51lim").unwrap();
     assert_eq!((s.state_hash.as_deref(), s.params.get("gain"), s.params.contains_key("never_kept"), s.info.as_ref()), (Some(hash.as_str()), Some(&0.75), false, Some(&info)));
     // The same read again changes nothing; another plug-in's slot is left alone.
-    assert!(!ed.tx("again", |e| e.set_fx_state(VOX, "51lim", &plugin, Some(&hash), &info, &BTreeMap::new())));
-    assert!(!ed.set_fx_state(VOX, "51lim", "AU:other", Some(&"b".repeat(64)), &info, &moved));
+    assert!(!ed.tx("again", |e| e.set_fx_window_state(VOX, "51lim", &plugin, Some(&hash), &info, &BTreeMap::new())));
+    assert!(!ed.set_fx_window_state(VOX, "51lim", "AU:other", Some(&"b".repeat(64)), &info, &moved));
 }
 
 #[test]
@@ -357,8 +357,8 @@ fn two_settings_blobs_leave_one_hash_on_both_sides() {
     let (h1, h2) = ("a".repeat(64), "b".repeat(64));
     let plugin = slot(&a, "51lim").unwrap().plugin;
     // An inline state first: the first hash replaces it (no blob left beside a hash).
-    assert!(a.set_fx_state(VOX, "51lim", &plugin, Some(&h1), &serde_json::Value::Null, &Default::default()));
-    assert!(b.set_fx_state(VOX, "51lim", &plugin, Some(&h2), &serde_json::Value::Null, &Default::default()));
+    assert!(a.set_fx_window_state(VOX, "51lim", &plugin, Some(&h1), &serde_json::Value::Null, &Default::default()));
+    assert!(b.set_fx_window_state(VOX, "51lim", &plugin, Some(&h2), &serde_json::Value::Null, &Default::default()));
     sync(&mut a, &mut b);
     let (sa, sb) = (slot(&a, "51lim").unwrap(), slot(&b, "51lim").unwrap());
     assert_eq!(sa.state_hash, sb.state_hash, "both sides agree");
@@ -370,7 +370,7 @@ fn two_settings_blobs_leave_one_hash_on_both_sides() {
 fn a_hash_that_is_not_one_is_ignored_and_a_hash_replaces_an_inline_state() {
     let mut ed = open(1);
     let plugin = slot(&ed, "51lim").unwrap().plugin;
-    ed.set_fx_state(VOX, "51lim", &plugin, Some(&"c".repeat(64)), &serde_json::Value::Null, &Default::default());
+    ed.set_fx_window_state(VOX, "51lim", &plugin, Some(&"c".repeat(64)), &serde_json::Value::Null, &Default::default());
     // Garbage written under `sh` (a collaborator's malformed update) reads as no hash.
     let d = ed.doc.get_tree("structure").get_meta(loro::TreeID::try_from(VOX).unwrap()).unwrap();
     let m = match d.get("fx:51lim") { Some(loro::ValueOrContainer::Container(loro::Container::Map(m))) => m, _ => panic!("slot map") };

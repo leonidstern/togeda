@@ -304,7 +304,8 @@ export function writeDawproject(model: Model, opts: WriteOptions): WriteResult {
   // it back).
   const play = (t: Track, c: (typeof clips)[number], s: number, e: number) => {
     const skip = model.ticksToSrc(c, s - c.span.s);
-    const length = Math.min(c.span.n - skip, model.ticksToSrc(c, e - s));
+    // (from where the piece starts: a warped clip's speed there, not at the clip's start)
+    const length = Math.min(c.span.n - skip, model.ticksToSrc(c, e - s, c.span.o + skip));
     if (length <= 0 || !c.blob) return;
     const file = fileFor(c.blob, c.ch, c.gainDb, c.name, c.gp);
     if (!file) { missing.push(`${c.name || "Clip"} on ${t.name}`); return; }

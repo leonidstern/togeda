@@ -41,15 +41,63 @@ fn thread_of(what: &str) -> (&str, Option<String>) {
     }
     (what, None)
 }
-/// A command line as a person reads it: `--agent x` / `--by x` dropped, spaces folded.
+/// A command line as a person reads it: notes given as JSON become "3 notes", `--agent x` / `--by x` dropped, spaces
+/// folded (agentEdits.ts `readable`).
 pub fn readable(what: &str) -> String {
-    let mut out: Vec<&str> = vec![];
-    let mut it = what.split_whitespace().peekable();
-    while let Some(w) = it.next() {
-        if w == "--agent" || w == "--by" { it.next(); continue; }
-        out.push(w);
+    let c: Vec<char> = what.chars().collect();
+    let mut out = String::new();
+    let mut i = 0;
+    while i < c.len() {
+        match json_notes_end(&c, i) {
+            Some(end) => {
+                let n = c[i..end].iter().collect::<String>().matches("\"pitch\"").count();
+                if n > 0 { out.push_str(&format!("{n} note{}", if n == 1 { "" } else { "s" })); } else { out.push('…'); }
+                i = end;
+            }
+            None => { out.push(c[i]); i += 1; }
+        }
     }
-    out.join(" ")
+    // \s--(agent|by)\s+\S+ out
+    let c: Vec<char> = out.chars().collect();
+    let mut kept = String::new();
+    let mut i = 0;
+    while i < c.len() {
+        if c[i].is_whitespace() && c[i + 1..].starts_with(&['-', '-']) {
+            let rest: String = c[i + 3..].iter().collect();
+            let word = ["agent", "by"].iter().find(|w| rest.starts_with(**w)).copied();
+            if let Some(w) = word {
+                let mut j = i + 3 + w.len();
+                let ws0 = j;
+                while j < c.len() && c[j].is_whitespace() { j += 1; }
+                let k0 = j;
+                while j < c.len() && !c[j].is_whitespace() { j += 1; }
+                if j > k0 && k0 > ws0 { i = j; continue; }
+            }
+        }
+        kept.push(c[i]);
+        i += 1;
+    }
+    kept.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+/// `'?\[\s*\{[^]*?\}\s*\]'?` at `i`: where the match ends.
+fn json_notes_end(c: &[char], i: usize) -> Option<usize> {
+    let mut j = i;
+    if c.get(j) == Some(&'\'') { j += 1; }
+    if c.get(j) != Some(&'[') { return None; }
+    j += 1;
+    while c.get(j).is_some_and(|x| x.is_whitespace()) { j += 1; }
+    if c.get(j) != Some(&'{') { return None; }
+    j += 1;
+    for k in j..c.len() {
+        if c[k] != '}' { continue; }
+        let mut m = k + 1;
+        while c.get(m).is_some_and(|x| x.is_whitespace()) { m += 1; }
+        if c.get(m) == Some(&']') {
+            let end = m + 1;
+            return Some(if c.get(end) == Some(&'\'') { end + 1 } else { end });
+        }
+    }
+    None
 }
 
 /// Every change in the doc, oldest first per peer.
@@ -122,6 +170,8 @@ impl Editor {
             items.sort_by_key(|(_, d)| matches!(d, Diff::Tree(_))); // values first, then the tracks it made
             for (cid, d) in items {
                 let Some(now) = doc.get_container(cid.clone()) else { continue };
+                // (a container an earlier revert or edit took away: agentEdits.ts skips it)
+                if now.is_deleted() { continue; }
                 match (d, now) {
                     (Diff::Map(m), Container::Map(now)) => {
                         let old = match before.get_container(cid.clone()) { Some(Container::Map(o)) => Some(o), _ => None };
@@ -153,5 +203,18 @@ impl Editor {
         }
         self.fresh();
         Ok(r)
+    }
+}
+
+#[cfg(test)]
+mod readable_tests {
+    use super::readable;
+    #[test]
+    fn notes_json_becomes_a_count() {
+        assert_eq!(readable(r#"midi Keys --at 5 --notes [{"pitch":"D3","at":0},{"pitch":"F3","at":4}] --agent Claude"#), "midi Keys --at 5 --notes 2 notes");
+        assert_eq!(readable(r#"midi Keys --notes '[ {"pitch":"D3"} ]'"#), "midi Keys --notes 1 note");
+        assert_eq!(readable("x [{a}] y"), "x … y");
+        assert_eq!(readable("mix Bass --by Anna  --volume -3"), "mix Bass --volume -3");
+        assert_eq!(readable("keep [ not json"), "keep [ not json");
     }
 }

@@ -284,9 +284,9 @@ pub fn pad_slice(src: &[Vec<f32>], o: f64, n_clip: f64, a: f64, b: f64) -> Vec<V
     let fout = if on { PAD_FADE } else { PAD_FADE.min((b0 - a) / 4) };
     src.iter().map(|ch| {
         let mut r = ch[a..b].to_vec();
-        for k in 0..fin { r[k] *= k as f32 / fin as f32; }
+        for k in 0..fin { r[k] = (r[k] as f64 * (k as f64 / fin as f64)) as f32; }
         let len = r.len();
-        for k in 0..fout { r[len - 1 - k] *= (k + on as usize) as f32 / fout as f32; }
+        for k in 0..fout { r[len - 1 - k] = (r[len - 1 - k] as f64 * ((k + on as usize) as f64 / fout as f64)) as f32; }
         r
     }).collect()
 }
@@ -578,6 +578,154 @@ impl Editor {
         let clip = self.add_midi_clip(&track, b0, b1 - b0, Some(name), &notes, None, false).ok_or_else(|| format!("{name} can't take a MIDI clip"))?;
         self.commit();
         Ok((track, key, clip))
+    }
+}
+
+// ---------- a kit read back and kept (sampler.ts kitZones, model.ts kitSources and setPadSwitch) ----------
+
+/// A pad of a kit made from tracks (Combine into Kit): where it came from, so Update Kit can print it again.
+#[derive(Clone, Debug, PartialEq)]
+pub struct KitSource { pub key: i64, pub track: String, pub tick: f64, pub frames: f64, pub gain_db: f64, pub name: String, pub hash: String }
+
+/// model.ts kitSources: a track's `kitFrom`, the rows that read right.
+pub fn sources_of(t: &Track) -> Vec<KitSource> {
+    t.kit_from.iter().filter_map(|v| Some(KitSource {
+        key: v["key"].as_i64()?, track: v["track"].as_str()?.to_string(), tick: v["tick"].as_f64()?, frames: v["frames"].as_f64()?,
+        gain_db: v["gainDb"].as_f64()?, name: v["name"].as_str()?.to_string(), hash: v["hash"].as_str()?.to_string(),
+    })).collect()
+}
+
+/// Base64 (standard, padding optional) back to bytes; None on anything else.
+pub fn b64_decode(s: &str) -> Option<Vec<u8>> {
+    let mut out = vec![];
+    let (mut acc, mut bits) = (0u32, 0);
+    for c in s.bytes().filter(|c| !c.is_ascii_whitespace() && *c != b'=') {
+        let v = match c { b'A'..=b'Z' => c - b'A', b'a'..=b'z' => c - b'a' + 26, b'0'..=b'9' => c - b'0' + 52, b'+' => 62, b'/' => 63, _ => return None } as u32;
+        acc = acc << 6 | v; bits += 6;
+        if bits >= 8 { bits -= 8; out.push((acc >> bits) as u8); acc &= (1 << bits) - 1; }
+    }
+    Some(out)
+}
+
+/// An XML property list value, as plist.ts reads it (data and dates kept as nothing).
+#[derive(Clone, Debug)]
+enum Pv { S(String), I(f64), R(f64), B(bool), D(Vec<(String, Pv)>), A(Vec<Pv>), Other }
+type Tok = (bool, String, bool, String);
+
+fn plist_text(toks: &[Tok], i: &mut usize) -> Option<String> {
+    let open = toks.get(*i)?.clone();
+    *i += 1;
+    if open.2 { return Some(String::new()); }
+    let close = toks.get(*i)?;
+    *i += 1;
+    if !close.0 || close.1 != open.1 { return None; }
+    Some(open.3.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&apos;", "'").replace("&amp;", "&"))
+}
+fn plist_value(toks: &[Tok], i: &mut usize) -> Option<Pv> {
+    let (close, name, empty, _) = toks.get(*i)?.clone();
+    if close { return None; }
+    match name.as_str() {
+        "plist" => { *i += 1; if empty { return Some(Pv::D(vec![])); } let v = plist_value(toks, i)?; if !toks.get(*i)?.0 { return None; } *i += 1; Some(v) }
+        "dict" => {
+            *i += 1;
+            let mut d = vec![];
+            if empty { return Some(Pv::D(d)); }
+            while !(toks.get(*i)?.0 && toks[*i].1 == "dict") {
+                if toks[*i].1 != "key" { return None; }
+                let k = plist_text(toks, i)?;
+                d.push((k, plist_value(toks, i)?));
+            }
+            *i += 1;
+            Some(Pv::D(d))
+        }
+        "array" => {
+            *i += 1;
+            let mut a = vec![];
+            if empty { return Some(Pv::A(a)); }
+            while !(toks.get(*i)?.0 && toks[*i].1 == "array") { a.push(plist_value(toks, i)?); }
+            *i += 1;
+            Some(Pv::A(a))
+        }
+        "string" => Some(Pv::S(plist_text(toks, i)?)),
+        "integer" => Some(Pv::I(plist_text(toks, i)?.trim().parse::<f64>().unwrap_or(f64::NAN))),
+        "real" => Some(Pv::R(plist_text(toks, i)?.trim().parse::<f64>().unwrap_or(f64::NAN))),
+        "true" => { *i += 1; Some(Pv::B(true)) }
+        "false" => { *i += 1; Some(Pv::B(false)) }
+        "data" | "date" => { plist_text(toks, i)?; Some(Pv::Other) }
+        _ => None,
+    }
+}
+
+/// plist.ts parsePlist: tags, each with the text after it.
+fn parse_plist(xml: &str) -> Option<Pv> {
+    let mut src = xml.to_string();
+    for (open, close) in [("<!--", "-->"), ("<?", "?>")] {
+        while let Some(a) = src.find(open) { let Some(b) = src[a..].find(close) else { break }; src.replace_range(a..a + b + close.len(), ""); }
+    }
+    if let Some(a) = src.to_ascii_lowercase().find("<!doctype") { if let Some(b) = src[a..].find('>') { src.replace_range(a..a + b + 1, ""); } }
+    let mut toks: Vec<Tok> = vec![];
+    let mut k = 0;
+    while let Some(off) = src[k..].find('<') {
+        let at = k + off;
+        let Some(end) = src[at..].find('>') else { break };
+        let inner = &src[at + 1..at + end];
+        let (close, rest) = match inner.strip_prefix('/') { Some(r) => (true, r), None => (false, inner) };
+        let (rest, empty) = match rest.strip_suffix('/') { Some(r) => (r, true), None => (rest, false) };
+        let name = rest.trim();
+        let from = at + end + 1;
+        let to = src[from..].find('<').map_or(src.len(), |x| from + x);
+        if !name.is_empty() && name.bytes().all(|b| b.is_ascii_alphabetic()) { toks.push((close, name.to_string(), empty, src[from..to].to_string())); }
+        k = from;
+    }
+    let mut i = 0;
+    plist_value(&toks, &mut i)
+}
+
+/// sampler.ts kitZones: a kit's zones back from its state (key, file and level, in key order); empty when it isn't one.
+pub fn zones(state: Option<&str>) -> Vec<Zone> {
+    let Some(st) = state.filter(|s| !s.is_empty()) else { return vec![] };
+    let Some(xml) = b64_decode(st).and_then(|b| String::from_utf8(b).ok()) else { return vec![] };
+    let Some(Pv::D(root)) = parse_plist(&xml) else { return vec![] };
+    let get = |d: &[(String, Pv)], k: &str| d.iter().rev().find(|x| x.0 == k).map(|x| x.1.clone());
+    let num_of = |v: Option<Pv>| match v { Some(Pv::I(x)) | Some(Pv::R(x)) => x, _ => 0.0 };
+    let refs = match get(&root, "file-references") { Some(Pv::D(d)) => d, _ => vec![] };
+    let layer = match get(&root, "Instrument") { Some(Pv::D(i)) => match get(&i, "Layers") { Some(Pv::A(l)) => l.into_iter().next(), _ => None }, _ => None };
+    let zs = match layer { Some(Pv::D(l)) => match get(&l, "Zones") { Some(Pv::A(z)) => z, _ => vec![] }, _ => vec![] };
+    let mut out: Vec<Zone> = zs.into_iter().filter_map(|z| {
+        let Pv::D(z) = z else { return None };
+        let name = format!("Sample:{}", num(num_of(get(&z, "waveform"))));
+        let hash = match get(&refs, &name) { Some(Pv::S(r)) if r.starts_with(AUDIO_REF) => r[AUDIO_REF.len()..].to_string(), _ => String::new() };
+        if hash.len() != 64 || !hash.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)) { return None; }
+        Some(Zone { key: num_of(get(&z, "min key")) as i64, hash, gain_db: js_round((num_of(get(&z, "gain")) - KIT_GAIN_DB) * 10.0) / 10.0 })
+    }).collect();
+    out.sort_by_key(|z| z.key);
+    out
+}
+
+impl Editor {
+    /// model.ts setKitSources: where each pad came from (`kitFrom`, a row a pad).
+    pub fn set_kit_sources(&mut self, track: &str, list: &[KitSource], commit: bool) {
+        if self.shut(track) { return; }
+        let Some(n) = self.node(track) else { return };
+        let rows: Vec<LoroValue> = list.iter().map(|k| llist(vec![lnum(k.key as f64), LoroValue::from(k.track.as_str()), lnum(js_round(k.tick)), lnum(js_round(k.frames)),
+            lnum(js_round(k.gain_db * 10.0) / 10.0), LoroValue::from(crate::util::utf16_prefix(&k.name, 64).as_str()), LoroValue::from(k.hash.as_str())])).collect();
+        self.data(n).insert("kitFrom", llist(rows)).unwrap();
+        if commit { self.commit(); } else { self.touch(); }
+    }
+    /// model.ts setPadSwitch: mutes or solos a kit's pad (`key`, a note), or takes that off. False when nothing changed.
+    pub fn set_pad_switch(&mut self, track: &str, slot: &str, key: i64, solo: bool, on: bool) -> bool {
+        if self.shut(track) { return false; }
+        let Some(m) = self.fx_node(track).and_then(|d| Self::fx_map(&d, slot)) else { return false };
+        if !matches!(getv(&m, "kit"), Some(LoroValue::Bool(true))) { return false; }
+        let field = if solo { "padSolo" } else { "padMute" };
+        let mut now: Vec<i64> = match getv(&m, field) { Some(LoroValue::List(l)) => l.iter().filter_map(|v| match v { LoroValue::I64(i) => Some(*i), LoroValue::Double(d) => Some(*d as i64), _ => None }).collect(), _ => vec![] };
+        if on == now.contains(&key) { return false; }
+        if on { now.push(key); } else { now.retain(|k| *k != key); }
+        now.sort_unstable();
+        now.dedup();
+        m.insert(field, llist(now.into_iter().map(|k| lnum(k as f64)).collect())).unwrap();
+        self.commit();
+        true
     }
 }
 

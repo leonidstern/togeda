@@ -51,6 +51,8 @@ impl J {
     pub fn compact(&self) -> String { let mut o = String::new(); self.write(&mut o, None, 0); o }
     /// `JSON.stringify(v, null, 2)`.
     pub fn pretty(&self) -> String { let mut o = String::new(); self.write(&mut o, Some(2), 0); o }
+    /// `JSON.stringify(v, null, n)`.
+    pub fn pretty_n(&self, n: usize) -> String { let mut o = String::new(); self.write(&mut o, Some(n), 0); o }
     fn write(&self, o: &mut String, ind: Option<usize>, depth: usize) {
         let nl = |o: &mut String, d: usize| { if let Some(i) = ind { o.push('\n'); for _ in 0..i * d { o.push(' '); } } };
         match self {
