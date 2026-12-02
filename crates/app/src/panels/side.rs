@@ -5,7 +5,7 @@
 //! Versions lists named and auto versions (name and time only, Leo's rule), Undo lists your undo steps, newest on top.
 //! Agent edits show as cards (agent_cards.rs) and Ask Agent runs the person's Claude Code (agent_state.rs). Not yet here: voice notes.
 use super::state::{Doc, DocEvent};
-use crate::kit::{theme, FieldEvent, Push, Seg, TextField, Tone};
+use crate::kit::{theme, FieldEvent, MenuItem, Push, Seg, TextField, Tone};
 use gpui::{App, Context, Entity, Focusable, FontWeight, SharedString, Subscription, Window, div, prelude::*, px};
 use project::types::Thread;
 use project::Song;
@@ -28,8 +28,9 @@ pub struct Msg {
     pub tick: Option<f64>,
     pub mine: bool,
     pub resolved: bool,
-    /// The reply quotes the message it answers (the one before it in its thread).
-    pub quote: Option<String>,
+    /// The reply quotes the message it answers (who wrote it, its first words): the newest one before it by someone
+    /// else, else the thread's first (web Collab.tsx `answers`).
+    pub quote: Option<(String, String)>,
     /// The message's own id (a reply's, or the thread's), and who it names with "@".
     pub id: String,
     pub mentions: Vec<String>,
@@ -107,64 +108,85 @@ pub fn chat(song: &Song, threads: &[Thread], me: &str, reads: &editor_core::chat
         };
         let resolved = t.resolved.is_some();
         let seen = reads.seen(&t.id);
-        let first: String = t.body.chars().take(80).collect();
         v.push(Msg {
             thread: t.id.clone(), author: t.author.clone(), at: t.at, body: t.body.clone(), place: place.clone(), tick, mine: t.author == me, resolved, quote: None,
             id: t.id.clone(), mentions: t.mentions.clone(), answered: t.author == me && answered(t, t.at, me), new: t.author != me && t.at > seen,
         });
-        let mut before = first;
         for r in &t.replies {
+            let (who, said) = editor_core::chat::answers(t, r.at, &r.author, &r.id);
+            let said: String = said.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(90).collect();
             v.push(Msg {
                 thread: t.id.clone(), author: r.author.clone(), at: r.at, body: r.body.clone(), place: place.clone(), tick,
-                mine: r.author == me, resolved, quote: Some(before.clone()),
+                mine: r.author == me, resolved, quote: Some((author_name(who), said)),
                 id: r.id.clone(), mentions: r.mentions.clone(), answered: r.author == me && answered(t, r.at, me), new: r.author != me && r.at > seen,
             });
-            before = r.body.chars().take(80).collect();
         }
     }
     v.sort_by(|a, b| a.at.partial_cmp(&b.at).unwrap_or(std::cmp::Ordering::Equal));
     v
 }
 
-/// One message as the Chat and a pin's card draw it: who, the words (quoting what it answers), where and when.
+/// A message's time as the web's `chatTime`: "9:25 AM" today, else "Dec 1, 9:25 AM", in this computer's time zone.
+pub fn chat_clock(ms: f64) -> String {
+    #[cfg(unix)]
+    {
+        let local = |ms: f64| {
+            let secs = (ms / 1000.0).floor() as libc::time_t;
+            let mut tm: libc::tm = unsafe { std::mem::zeroed() };
+            unsafe { libc::localtime_r(&secs, &mut tm); }
+            tm
+        };
+        let (t, now) = (local(ms), local(super::now_ms()));
+        let today = t.tm_year == now.tm_year && t.tm_yday == now.tm_yday;
+        return editor_core::chat::chat_time(t.tm_hour as u32, t.tm_min as u32, today, t.tm_mon as u32, t.tm_mday as u32);
+    }
+    #[allow(unreachable_code)]
+    super::ago(ms, super::now_ms())
+}
+
+/// One message as the Chat and a pin's card draw it (web Collab.tsx ChatMsg): a pin's place over it, then who and
+/// when, the quote of what it answers, the words. Yours on the right in fill-3, others on the left in fill-2.
 pub fn message(id: impl Into<gpui::ElementId>, m: &Msg, me: &str) -> gpui::Stateful<gpui::Div> {
+    use crate::kit::icon::{glyph, Icon};
     let named = !m.mine && m.mentions.iter().any(|x| x == me);
     div()
         .id(id)
         .flex()
         .flex_col()
         .gap(theme::sp(0.5))
-        .max_w(theme::sp(65.))
+        .max_w(gpui::relative(0.88))
+        .min_w_0()
+        .px(theme::sp(2.))
+        .py(theme::sp(1.5))
+        .rounded(px(theme::R2))
+        .bg(theme::c(if m.mine { theme::FILL_3 } else { theme::FILL_2 }))
         .when(m.mine, |d| d.self_end())
         .when(!m.mine, |d| d.self_start())
-        .when(!m.mine, |d| d.child(div().text_size(px(theme::T_XS)).font_weight(FontWeight::MEDIUM).text_color(theme::c(theme::FG_2)).child(author_name(&m.author))))
+        .when(m.resolved, |d| d.opacity(0.8))
+        .when(m.tick.is_some(), |d| d.cursor_pointer())
+        // A pin's messages say where it is; a click opens its card on the track.
+        .when_some(m.place.clone().filter(|_| m.tick.is_some()), |d, p| d.child(
+            div().flex().items_start().gap(theme::sp(1.)).text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2))
+                .child(glyph(Icon::Pin, 16).text_color(theme::c(theme::FG_2)))
+                .child(div().flex_1().min_w_0().child(if m.resolved { format!("{p} · Resolved") } else { p })),
+        ))
         .child(
-            div()
-                .flex()
-                .flex_col()
-                .gap(theme::sp(1.))
-                .px(theme::sp(2.))
-                .py(theme::sp(1.5))
-                .rounded(px(theme::R2))
-                .bg(theme::c(theme::FILL_2))
-                .when(m.resolved, |d| d.opacity(0.6))
-                .when_some(m.quote.clone(), |d, q| {
-                    d.child(div().pl(theme::sp(1.5)).border_l_1().border_color(theme::c(theme::FILL_4)).text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).child(q))
-                })
-                .child(div().text_size(px(theme::T_BASE)).child(m.body.clone())),
+            div().flex().items_center().gap(theme::sp(1.5)).min_h(theme::sp(4.))
+                .when(!m.mine, |d| d.child(div().min_w_0().font_weight(FontWeight::MEDIUM).child(author_name(&m.author))))
+                .when(m.mine, |d| d.child(div().flex_1()))
+                .child(div().flex_none().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).child(chat_clock(m.at)))
+                .when(m.answered, |d| d.child(div().id("answered").aria_label("Answered").text_size(px(theme::T_XS)).text_color(theme::c(theme::FG)).child("✓")))
+                .when(named, |d| d.child(div().px(theme::sp(1.)).rounded(px(theme::R1)).bg(theme::c(theme::FILL_3)).text_size(px(theme::T_XS)).child("Mentions You")))
+                // A message with no pin that is resolved says so after its time.
+                .when(m.resolved && m.tick.is_none(), |d| d.child(div().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).child("Resolved"))),
         )
-        .child(
-            div()
-                .flex()
-                .gap(theme::sp(1.5))
-                .text_size(px(theme::T_XS))
-                .text_color(theme::c(theme::FG_3))
-                .when_some(m.place.clone(), |d, p| d.child(p))
-                .child(super::ago(m.at, super::now_ms()))
-                .when(m.resolved, |d| d.child("Resolved"))
-                .when(named, |d| d.child(div().px(theme::sp(1.)).rounded(px(theme::R1)).bg(theme::c(theme::FILL_3)).text_color(theme::c(theme::FG)).child("Mentions You")))
-                .when(m.answered, |d| d.child(div().id("answered").aria_label("Answered").text_color(theme::c(theme::FG)).child("✓"))),
-        )
+        .when_some(m.quote.clone(), |d, (who, q)| {
+            d.child(div().pl(theme::sp(1.5)).border_l_2().border_color(theme::c(theme::FG_3)).text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2))
+                .child(div().flex().flex_wrap().gap_x(theme::sp(1.))
+                    .child(div().font_weight(FontWeight::MEDIUM).text_color(theme::c(theme::FG)).child(who))
+                    .child(q)))
+        })
+        .child(div().text_size(px(theme::T_BASE)).child(m.body.clone()))
 }
 
 /// Add Comment… and Ask Agent… for a right-click menu on one piece (a plug-in, a slot, a scene): the Chat's box opens
@@ -186,9 +208,15 @@ pub struct SidePanel {
     want_focus: bool,
     /// The message the New line sits over: the first one that was new when the Chat opened (the Chat reads them).
     line: Option<String>,
-    /// The New Comment pop-up (Selection, Clip, Playhead, Whole Project, Pick a Spot) and the panel's more list are open.
+    /// The New Comment pop-up (Selection, Clip, Playhead, Whole Project, Pick a Spot) is open; the head's ··· menu, where
+    /// it opened (window px).
     picker: bool,
-    more: bool,
+    more: Option<(f32, f32)>,
+    /// The tab each panel opens on: Comments (Chat or Notes) and History (Undo or Versions), as the web keeps them.
+    comments_tab: Tab,
+    history_tab: Tab,
+    /// When this window opened: Undo's "Opened in this tab" row.
+    opened_at: f64,
     /// The Versions tab: its list, ··· menus and Save/Rename/Restore/Delete questions (versions.rs).
     versions: Entity<super::versions::VersionsPanel>,
     /// Reviewers' comments coming back (review_back.rs).
@@ -199,7 +227,8 @@ pub struct SidePanel {
 
 impl SidePanel {
     pub fn new(doc: Entity<Doc>, kind: Kind, cx: &mut Context<Self>) -> Self {
-        let field = cx.new(|cx| TextField::new("Message the project…", cx));
+        // The box's words show wrapped under it (`composer`), so the field's own placeholder stays empty.
+        let field = cx.new(|cx| { let mut f = TextField::new("", cx); f.bare = true; f });
         let subs = vec![
             cx.observe(&doc, |_, _, cx| cx.notify()),
             cx.subscribe(&doc, |this: &mut Self, _, ev: &DocEvent, cx| {
@@ -218,7 +247,9 @@ impl SidePanel {
         ];
         let versions = cx.new(|cx| super::versions::VersionsPanel::new(doc.clone(), cx));
         let notes = cx.new(|cx| super::notes::NotesEditor::new(doc.clone(), cx));
-        SidePanel { versions, notes, doc, kind, tab: if kind == Kind::Comments { Tab::Chat } else { Tab::Versions }, field, want_focus: false, line: None, picker: false, more: false, back: Default::default(), _subs: subs }
+        let tab = if kind == Kind::Comments { Tab::Chat } else { Tab::Undo };
+        SidePanel { versions, notes, doc, kind, tab, field, want_focus: false, line: None, picker: false, more: None, comments_tab: Tab::Chat, history_tab: Tab::Undo,
+            opened_at: super::now_ms(), back: Default::default(), _subs: subs }
     }
     pub fn kind(&self) -> Kind { self.kind }
     /// File › Save Version…: the Versions tab with its name field focused.
@@ -230,7 +261,7 @@ impl SidePanel {
     }
     pub fn set_kind(&mut self, kind: Kind, cx: &mut Context<Self>) {
         self.kind = kind;
-        self.tab = if kind == Kind::Comments { Tab::Chat } else { Tab::Versions };
+        self.tab = if kind == Kind::Comments { self.comments_tab } else { self.history_tab };
         cx.notify();
     }
     /// Shows a tab by name: "chat", "notes", "versions" or "undo".
@@ -243,6 +274,7 @@ impl SidePanel {
         };
         self.kind = k;
         self.tab = t;
+        if k == Kind::Comments { self.comments_tab = t } else { self.history_tab = t }
         // Opening the Chat asks for the reviewers' comments again.
         if t == Tab::Chat { self.pull_reviews(cx); }
         cx.notify();
@@ -306,23 +338,21 @@ impl SidePanel {
             .into_any_element()
     }
 
-    /// The panel's more list: Mark All Read, Go to Next and Previous Comment, Export Comments.
-    fn more_list(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
+    /// The Comments head's ··· menu (web Collab.tsx "More for comments"): Go to Previous and Next Comment, Mark All
+    /// Read, and Export the Open Comments as markers or a spreadsheet.
+    fn more_items(&self, cx: &mut Context<Self>) -> Vec<MenuItem> {
         let (unread, open) = { let d = self.doc.read(cx); (d.unread(), editor_core::comment_export::count(&d.editor().threads(), false)) };
-        let export = |mid: bool| cx.listener(move |this, _, window, cx| {
-            this.more = false;
-            window.dispatch_action(if mid { Box::new(crate::commands::ExportCommentsMidi) } else { Box::new(crate::commands::ExportCommentsCsv) }, cx);
-            cx.notify();
-        });
-        div().id("more-comments").flex().flex_col().gap(theme::sp(0.5)).px(theme::sp(2.)).pt(theme::sp(2.)).flex_none()
-            .child(Push::new("mark-read", if unread > 0 { format!("Mark All Read ({unread} New)") } else { "Mark All Read".into() }).small().disabled(unread == 0)
-                .on_click(cx.listener(|this, _, _, cx| { this.more = false; this.doc.update(cx, |d, cx| d.mark_all_read(cx)); cx.notify(); })))
-            .child(Push::new("prev-comment", "Go to Previous Comment").small().on_click(cx.listener(|this, _, window, cx| { this.more = false; window.dispatch_action(Box::new(crate::commands::PreviousComment), cx); cx.notify(); })))
-            .child(Push::new("next-comment", "Go to Next Comment").small().on_click(cx.listener(|this, _, window, cx| { this.more = false; window.dispatch_action(Box::new(crate::commands::NextComment), cx); cx.notify(); })))
-            .child(div().pt(theme::sp(1.)).text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).child(if open == 1 { "Export the Open Comment".to_string() } else { format!("Export the {open} Open Comments") }))
-            .child(Push::new("export-mid", "As Markers for Pro Tools, Cubase or Logic (.mid)").small().disabled(open == 0).on_click(export(true)))
-            .child(Push::new("export-csv", "As a Spreadsheet (.csv)").small().disabled(open == 0).on_click(export(false)))
-            .into_any_element()
+        let doc = self.doc.clone();
+        let act = |a: fn() -> Box<dyn gpui::Action>| move |w: &mut Window, cx: &mut App| w.dispatch_action(a(), cx);
+        vec![
+            MenuItem::new("Go to Previous Comment", act(|| Box::new(crate::commands::PreviousComment))).key("Control+Option+,"),
+            MenuItem::new("Go to Next Comment", act(|| Box::new(crate::commands::NextComment))).key("Control+Option+."),
+            MenuItem::new(if unread > 0 { format!("Mark All Read ({unread} New)") } else { "Mark All Read".into() }, move |_, cx| doc.update(cx, |d, cx| d.mark_all_read(cx))).disabled(unread == 0),
+            MenuItem::Divider,
+            MenuItem::Heading(if open == 1 { "Export the Open Comment".into() } else { format!("Export the {open} Open Comments").into() }),
+            MenuItem::new("As Markers for Pro Tools, Cubase or Logic (.mid)", act(|| Box::new(crate::commands::ExportCommentsMidi))).disabled(open == 0),
+            MenuItem::new("As a Spreadsheet (.csv)", act(|| Box::new(crate::commands::ExportCommentsCsv))).disabled(open == 0),
+        ]
     }
 
     /// What the agent is doing now: its progress line and Stop, a failed run's why, and what plays held back.
@@ -395,59 +425,136 @@ impl SidePanel {
             .into_any_element()
     }
 
+    /// The Undo History (web Collab.tsx UndoList, as Pro Tools' window and Logic's list): newest on top, the steps Redo
+    /// can put back greyed above the "Now" line, "Opened in this tab" at the bottom. A click goes back (or forward) to
+    /// just after that step. Name and time only.
     fn undo(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
         let (undos, redos) = self.doc.read(cx).editor().undo_steps();
-        if undos.is_empty() && redos.is_empty() {
-            return hint("Nothing to undo yet.").into_any_element();
-        }
-        let now = super::now_ms();
-        let n_undo = undos.len();
         let doc = self.doc.clone();
-        // Newest on top: the redo steps (greyed), then the undo steps from the newest.
-        let rows: Vec<(String, f64, i64)> = redos
-            .iter()
-            .rev()
-            .enumerate()
-            .map(|(i, s)| (s.name.clone(), s.at, -(redos.len() as i64 - i as i64)))
-            .chain(undos.iter().rev().enumerate().map(|(i, s)| (s.name.clone(), s.at, i as i64)))
-            .collect();
-        div()
-            .id("undo")
-            .flex()
-            .flex_col()
-            .gap(theme::sp(0.25))
-            .p(theme::sp(2.))
-            .overflow_y_scroll()
-            .flex_1()
-            .children(rows.into_iter().enumerate().map(move |(i, (name, at, k))| {
-                let doc = doc.clone();
-                // k < 0: that many redos back to it; k >= 0: k undos (0 is where you are).
-                crate::kit::ListRow::new(i, name)
-                    .right(super::ago(at, now))
-                    .dim(k < 0)
-                    .selected(k == 0)
-                    .on_click(move |_, _, cx| {
-                        doc.update(cx, |d, cx| {
-                            // One step at a time, so each keeps a collaborator's newer values (Undo's rule).
-                            let mut last = None;
-                            if k < 0 {
-                                for _ in 0..(-k) { last = d.edit.redo_done().map(|u| editor_core::edit::undo_line(true, &u)).or(last); }
-                            } else {
-                                for _ in 0..k { last = d.edit.undo_done().map(|u| editor_core::edit::undo_line(false, &u)).or(last); }
-                            }
-                            if last.is_some() { d.last_step = last; }
-                            d.changed(cx);
-                        })
+        #[derive(PartialEq)]
+        enum K { Redo, Now, Back, Start }
+        // k < 0: that many redos back to it; k >= 0: k undos (0 is where you are).
+        let row = |i: usize, name: String, at: f64, kind: K, k: i64| {
+            let doc = doc.clone();
+            div().id(("undo-step", i)).flex().items_start().gap(theme::sp(2.)).px(theme::sp(2.)).py(theme::sp(1.)).rounded(px(theme::R2))
+                .cursor_pointer()
+                .text_size(px(if kind == K::Start { theme::T_SM } else { theme::T_BASE }))
+                .text_color(theme::c(match kind { K::Redo => theme::FG_3, K::Start => theme::FG_2, _ => theme::FG }))
+                .when(matches!(kind, K::Now | K::Back), |d| d.bg(theme::c(theme::FILL_2)))
+                .when(kind == K::Now, |d| d.border_l_2().border_color(theme::c(theme::ACCENT)))
+                .hover(|s| s.bg(theme::ca(theme::WHITE, 0.06)))
+                .child(div().flex_1().min_w_0().child(name))
+                .child(div().flex_none().text_size(px(theme::T_XS)).text_color(theme::c(if kind == K::Redo { theme::FG_3 } else { theme::FG_2 })).child(chat_clock(at)))
+                .on_click(move |_, _, cx| {
+                    doc.update(cx, |d, cx| {
+                        // One step at a time, so each keeps a collaborator's newer values (Undo's rule).
+                        let mut last = None;
+                        if k < 0 {
+                            for _ in 0..(-k) { last = d.edit.redo_done().map(|u| editor_core::edit::undo_line(true, &u)).or(last); }
+                        } else {
+                            for _ in 0..k { last = d.edit.undo_done().map(|u| editor_core::edit::undo_line(false, &u)).or(last); }
+                        }
+                        if last.is_some() { d.last_step = last; }
+                        d.changed(cx);
                     })
-            }))
-            .child(div().h(theme::sp(1.)))
-            .child(div().px(theme::sp(2.)).text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_3)).child(if n_undo == 1 { "1 step".to_string() } else { format!("{n_undo} steps") }))
+                })
+        };
+        let n_redo = redos.len() as i64;
+        let mut list = div().id("undo").flex().flex_col().gap(theme::sp(0.25)).px(theme::sp(2.5)).pt(theme::sp(0.5)).pb(theme::sp(3.)).overflow_y_scroll().flex_1().min_h_0();
+        let mut i = 0;
+        for (j, st) in redos.iter().rev().enumerate() { list = list.child(row(i, st.name.clone(), st.at, K::Redo, -(n_redo - j as i64))); i += 1; }
+        // "Now": where the project is; what's above it, Redo can put back.
+        list = list.child(div().relative().flex_none().h(px(theme::LINE_W)).my(theme::sp(1.)).bg(theme::c(theme::ACCENT))
+            .child(div().absolute().right_0().top(-theme::sp(1.5)).px(theme::sp(1.)).bg(theme::c(theme::FILL_1_SOLID)).text_size(px(theme::T_MICRO)).text_color(theme::c(theme::ACCENT)).child("Now")));
+        for (j, st) in undos.iter().rev().enumerate() { list = list.child(row(i, st.name.clone(), st.at, if j == 0 { K::Now } else { K::Back }, j as i64)); i += 1; }
+        list = list.child(row(i, "Opened in this tab".into(), self.opened_at, K::Start, undos.len() as i64));
+        if undos.is_empty() && redos.is_empty() {
+            list = list.child(div().my(theme::sp(2.)).px(theme::sp(1.)).text_size(px(theme::T_SM)).text_color(theme::c(theme::FG_2)).child("Your edits will show here. Click one to go back to it."));
+        }
+        div().flex().flex_col().flex_1().min_h_0()
+            .child(list)
+            .child(div().flex_none().px(theme::sp(3.)).pb(theme::sp(3.)).text_size(px(theme::T_SM)).text_color(theme::c(theme::FG_2))
+                .child("Your own edits in this tab, up to 200. To go further back, use Versions."))
             .into_any_element()
     }
 }
 
 fn hint(s: &str) -> impl IntoElement {
     div().flex_1().px(theme::sp(4.)).py(theme::sp(3.)).text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_3)).child(s.to_string())
+}
+
+/// Close on a side panel's head (web PanelHead's ✕): the window closes the panel.
+pub struct SideClose;
+impl gpui::EventEmitter<SideClose> for SidePanel {}
+
+impl SidePanel {
+    /// The panel's head (web PanelHead): its title, what it adds (Comments' ···, History's Save Version…), Close.
+    fn head(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
+        use crate::kit::icon::{button, Icon};
+        let title = match (self.kind, self.tab) { (Kind::History, _) => "History", (_, Tab::Notes) => "Notes", _ => "Comments" };
+        let extra = match (self.kind, self.tab) {
+            (Kind::Comments, Tab::Chat) => Some(button("comments-more", Icon::Dots, "More for comments", self.more.is_some(), false)
+                .on_mouse_down(gpui::MouseButton::Left, cx.listener(|this, ev: &gpui::MouseDownEvent, _, cx| {
+                    cx.stop_propagation();
+                    this.more = if this.more.is_some() { None } else { Some((f32::from(ev.position.x), f32::from(ev.position.y))) };
+                    cx.notify();
+                })).into_any_element()),
+            (Kind::History, _) => Some(Push::new("ver-save", "Save Version…").small().on_click(cx.listener(|this, _, window, cx| this.save_version(window, cx))).into_any_element()),
+            _ => None,
+        };
+        div().flex().items_center().gap(theme::sp(1.5)).flex_none().pt(theme::sp(2.5)).pr(theme::sp(2.5)).pb(theme::sp(1.5)).pl(theme::sp(3.))
+            .child(div().flex_1().min_w_0().text_size(px(theme::T_BASE)).font_weight(FontWeight::MEDIUM).child(title))
+            .children(extra)
+            .child(button("side-close", Icon::Close, "Close", false, false).on_click(cx.listener(|_, _, _, cx| cx.emit(SideClose))))
+            .into_any_element()
+    }
+
+    /// The panel's two tabs under its head: Chat · Notes, or Undo · Versions.
+    fn tabs(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let cur = match self.tab { Tab::Chat => "chat", Tab::Notes => "notes", Tab::Versions => "versions", Tab::Undo => "undo" };
+        let view = cx.entity().downgrade();
+        let seg = if self.kind == Kind::Comments { Seg::new("comments-tabs", cur).small().fill().item("chat", "Chat").item("notes", "Notes") }
+            else { Seg::new("history-tabs", cur).small().fill().item("undo", "Undo").item("versions", "Versions") };
+        div().flex_none().px(theme::sp(2.5)).pb(theme::sp(1.5))
+            .child(seg.on_change(move |v: &SharedString, _, cx| {
+                let v = v.to_string();
+                view.update(cx, |this, cx| this.show(&v, cx)).ok();
+            }))
+            .into_any_element()
+    }
+
+    /// The Chat's box at the panel's foot (web ChatBox): the words wrap in a two-line box, a pin button for Pin a
+    /// Comment…, then Send and Ask Agent (Answer Claude while the agent's answer is the newest message).
+    fn composer(&self, ask_label: Option<String>, review_ask: Option<String>, review_note: Option<SharedString>, window: &mut Window, cx: &mut Context<Self>) -> gpui::AnyElement {
+        use crate::kit::icon::{button, Icon};
+        let empty = self.field.read(cx).text().is_empty();
+        let focused = self.field.read(cx).focus_handle_is(window, cx);
+        let answer = review_ask.as_ref().or(ask_label.as_ref().filter(|l| l.starts_with("Answer ")));
+        let words = match (answer, &ask_label) {
+            (Some(a), _) => format!("Message the project, or answer {}…", a.trim_start_matches("Answer ")),
+            (None, Some(_)) => "Message the project, or ask the agent…".to_string(),
+            (None, None) => "Message the project… Type @ to name someone.".to_string(),
+        };
+        let field = self.field.clone();
+        div().id("chat-box").flex().flex_col().gap(theme::sp(1.5)).px(theme::sp(2.5)).py(theme::sp(2.)).flex_none().border_t_1().border_color(theme::c(theme::EDGE))
+            .when_some(review_note, |d, n| d.child(div().text_size(px(theme::T_XS)).text_color(theme::c(theme::DANGER)).child(n)))
+            .child(div().id("chat-field").relative().min_h(theme::sp(12.)).rounded(px(theme::R2)).bg(theme::c(theme::PAGE)).border_1()
+                .border_color(theme::c(if focused { theme::ACCENT } else { theme::FILL_2 }))
+                .cursor_text()
+                .on_click(move |_, window, cx| { let h = field.read(cx).focus_handle(cx); window.focus(&h, cx); })
+                .child(self.field.clone())
+                // The box's words, wrapped, while it is empty (a one-line field would cut them).
+                .when(empty, |d| d.child(div().absolute().top_0().left_0().right_0().px(theme::sp(2.)).py(theme::sp(1.5)).text_size(px(theme::T_BASE)).text_color(theme::c(theme::FG_3)).child(words))))
+            .child(div().flex().items_center().gap(theme::sp(1.5))
+                .child(crate::info::tip(button("pin", Icon::Pin, "Pin a Comment…", self.picker, false)
+                    .on_click(cx.listener(|this, _, _, cx| { this.picker = !this.picker; cx.notify(); })),
+                    "Pin a Comment…: on the selection, a clip or the playhead"))
+                .child(div().flex_1())
+                .child(Push::new("send", "Send").small().tone(if ask_label.is_some() || review_ask.is_some() { Tone::Plain } else { Tone::Main }).disabled(empty).on_click(cx.listener(|this, _, _, cx| this.send(false, cx))))
+                .when_some(ask_label, |d, l| d.child(Push::new("ask-agent", l).small().tone(if review_ask.is_some() { Tone::Plain } else { Tone::Main }).disabled(empty).on_click(cx.listener(|this, _, _, cx| this.send(true, cx)))))
+                .when_some(review_ask, |d, l| d.child(Push::new("answer-review", l).small().tone(Tone::Main).disabled(empty || self.review_sending()).on_click(cx.listener(|this, _, _, cx| this.answer_review(cx))))))
+            .into_any_element()
+    }
 }
 
 impl Render for SidePanel {
@@ -466,6 +573,7 @@ impl Render for SidePanel {
             }
         } else {
             self.line = None;
+            self.more = None;
         }
         self.doc.update(cx, |d, _| d.fill_places());
         let draft = self.doc.read(cx).draft.as_ref().map(|d| d.place.clone());
@@ -480,55 +588,39 @@ impl Render for SidePanel {
                 _ => "Ask Agent".to_string(),
             })
         };
-
         let review_note = self.back.note.clone();
-        // All four tabs in one row (the window has room; nothing hides behind a switch). Kind only picks the start tab.
-        let cur = match self.tab { Tab::Chat => "chat", Tab::Notes => "notes", Tab::Versions => "versions", Tab::Undo => "undo" };
-        let view = cx.entity().downgrade();
+        let head = self.head(cx);
+        let tabs = self.tabs(cx);
         let body = match self.tab {
             Tab::Chat => self.chat_list(cx),
             Tab::Notes => self.notes.clone().into_any_element(),
             Tab::Versions => self.versions.clone().into_any_element(),
             Tab::Undo => self.undo(cx),
         };
+        let more = self.more.map(|at| {
+            let items = self.more_items(cx);
+            let this = cx.entity().downgrade();
+            let close = move |_: &mut Window, cx: &mut App| { let _ = this.update(cx, |p, cx| { p.more = None; cx.notify(); }); };
+            gpui::deferred(gpui::anchored().position(gpui::point(px(at.0), px(at.1))).child(div().occlude().child(crate::kit::Menu::new("more-comments", items).min_w(300.).on_close(close))))
+        });
+        let chat = self.tab == Tab::Chat;
+        let composer = chat.then(|| self.composer(ask_label, review_ask, review_note, window, cx));
         div()
             .id("side")
             .flex()
             .flex_col()
             .size_full()
             .bg(theme::c(theme::FILL_1))
-            .border_l_1()
-            .border_color(theme::c(theme::EDGE))
             .text_color(theme::c(theme::FG))
             .text_size(px(theme::T_BASE))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .h(px(theme::H_BAR))
-                    .px(theme::sp(2.))
-                    .flex_none()
-                    .border_b_1()
-                    .border_color(theme::c(theme::EDGE))
-                    .child(
-                        Seg::new("side-tabs", cur).fill()
-                            .item("chat", "Chat")
-                            .item("notes", "Notes")
-                            .item("versions", "Versions")
-                            .item("undo", "Undo")
-                            .on_change(move |v: &SharedString, _, cx| {
-                                let v = v.to_string();
-                                view.update(cx, |this, cx| this.show(&v, cx)).ok();
-                            }),
-                    ),
-            )
-            .child(body)
-            .when(self.tab == Tab::Chat, |d| {
-                d.when(self.more, |d| d.child(self.more_list(cx)))
-                .when(self.picker, |d| d.child(self.picker_list(cx)))
+            .child(head)
+            .child(tabs)
+            .child(div().flex().flex_col().flex_1().min_h_0().child(body))
+            .when(chat, |d| {
+                d.when(self.picker, |d| d.child(self.picker_list(cx)))
                 .when_some(draft, |d, place| d.child(
                     // Where the comment goes, in full; × sends it to the whole project again.
-                    div().flex().items_center().gap(theme::sp(1.5)).px(theme::sp(2.)).pt(theme::sp(2.)).flex_none()
+                    div().flex().items_center().gap(theme::sp(1.5)).px(theme::sp(2.5)).pt(theme::sp(2.)).flex_none()
                         .text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2))
                         .child(div().flex_1().child(place))
                         .child(div().id("draft-off").px(theme::sp(1.)).rounded(px(theme::R1)).cursor_pointer()
@@ -536,25 +628,9 @@ impl Render for SidePanel {
                             .child("×")
                             .on_click(cx.listener(|this, _, _, cx| this.doc.update(cx, |d, cx| { d.draft = None; cx.notify(); })))),
                 ))
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap(theme::sp(1.5))
-                        .p(theme::sp(2.))
-                        .flex_none()
-                        .border_t_1()
-                        .border_color(theme::c(theme::EDGE))
-                        .when_some(review_note, |d, n| d.child(div().text_size(px(theme::T_XS)).text_color(theme::c(theme::DANGER)).child(n)))
-                        .child(self.field.clone())
-                        .child(div().flex().items_center().justify_end().gap(theme::sp(1.5))
-                            .child(Push::new("more", "···").on_click(cx.listener(|this, _, _, cx| { this.more = !this.more; cx.notify(); })))
-                            .child(Push::new("pin", "Pin…").on_click(cx.listener(|this, _, _, cx| { this.picker = !this.picker; cx.notify(); })))
-                            .child(Push::new("send", "Send").tone(if ask_label.is_some() || review_ask.is_some() { Tone::Plain } else { Tone::Main }).on_click(cx.listener(|this, _, _, cx| this.send(false, cx))))
-                            .when_some(ask_label, |d, l| d.child(Push::new("ask-agent", l).tone(if review_ask.is_some() { Tone::Plain } else { Tone::Main }).on_click(cx.listener(|this, _, _, cx| this.send(true, cx)))))
-                            .when_some(review_ask, |d, l| d.child(Push::new("answer-review", l).tone(Tone::Main).disabled(self.review_sending()).on_click(cx.listener(|this, _, _, cx| this.answer_review(cx)))))),
-                )
             })
+            .children(composer)
+            .children(more)
     }
 }
 
@@ -575,7 +651,7 @@ mod tests {
         let song = doc.ed.song();
         let v = chat(&song, &threads, "Anna", &Reads::default());
         assert!(v[0].answered && !v[0].new && v[0].quote.is_none());
-        assert!(v[1].new && !v[1].mine && v[1].quote.as_deref() == Some("mine"));
+        assert!(v[1].new && !v[1].mine && v[1].quote.as_ref().map(|q| q.1.as_str()) == Some("mine"));
         let mut r = Reads::default();
         r.mark_all(f64::MAX);
         assert!(!chat(&song, &threads, "Anna", &r)[1].new);
