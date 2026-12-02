@@ -537,7 +537,6 @@ pub async fn connect_counting(op: &Opened, data_dir: &Path, buffer: u32, loading
     let _ = client.send(&applink::msg::ClientMsg::MidiOn);
     let _ = client.send(&applink::msg::ClientMsg::MidiFocus); // this window plays and records them
     let _ = client.send(&applink::msg::ClientMsg::Settings); // an older app doesn't answer: Settings shows less
-    let _ = client.send(&applink::msg::ClientMsg::Places);
     // The upload queue (the info bar's "Uploading 2 files, 40%"); the app sends it again whenever an upload moves.
     let _ = client.send(&applink::msg::ClientMsg::SongUploads { req: client.req_id() });
     Ok(Live {
@@ -1097,12 +1096,6 @@ impl Live {
         let _ = self.client.send(&applink::msg::ClientMsg::Plugins);
     }
     pub fn set_in_front(&self, on: bool) { let _ = self.client.send(&applink::msg::ClientMsg::SetInFront { on }); }
-    /// Settings › Places: the system's folder dialog (the app answers with the list), or a place taken off.
-    pub fn add_place(&self) { let _ = self.client.send(&applink::msg::ClientMsg::AddPlace); }
-    pub fn remove_place(&self, id: &str) {
-        let _ = self.client.send(&applink::msg::ClientMsg::RemovePlace { place: id.into() });
-        let _ = self.client.send(&applink::msg::ClientMsg::Places);
-    }
     /// The app's version (its `hello`).
     pub fn version(&self) -> String { self.client.hello().version.clone() }
     /// The Hardware Interface outboard gear plays through ("" automatic); the app answers with its state.

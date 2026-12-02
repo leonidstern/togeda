@@ -72,7 +72,7 @@ Everything works as on studio.togeda.app, and more:
   come in too: the app turns them into FLAC with Apple's decoders as you
   import them.
 - **Imports without the round trip.** A file you drop on the window, pick
-  in Import or play from Places goes into the project's Audio Files straight
+  or pick in Import goes into the project's Audio Files straight
   from where it is on disk.
 - **The app writes your project file.** The .togeda in the project's folder
   is put together by the app, which only reads what changed, so saving a big
@@ -519,14 +519,12 @@ Togeda** (Mac) or **Exit** (Windows).
 ## Settings
 
 **Set it up your way.** On a Mac, choose **Togeda › Settings…** (**Cmd+,**).
-One window, three tabs:
+One window, two tabs:
 
 - **General:** **Open at Login**, the version and **Check for Updates…**.
 - **Plug-ins:** which formats the plug-in picker lists (AU, VST3, CLAP),
   **Keep plug-in windows in front** (on by default), and how many were found,
   with **Rescan**. A project still plays a plug-in in a format you hide.
-- **Places:** the folders Togeda lists under Places, with **Add Folder…** and
-  **Remove**.
 
 ![Togeda Settings on a Mac, the Plug-ins tab](images/togeda-settings.png)
 

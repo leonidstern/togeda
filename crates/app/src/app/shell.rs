@@ -119,7 +119,7 @@ impl Shell {
                     B::AddPreset(id) => dv.update(cx, |d, cx| d.load_preset(id, None, cx)),
                     // A section dragged in the Sections list: its time moves (or is copied) there.
                     B::MoveSection { key, onto, after, copy } => tl2.update(cx, |t, cx| t.drop_section(key, onto, *after, *copy, cx)),
-                    // A Place's or My Library's file: fetched, then on the selected track at the playhead, else a new track.
+                    // A My Library file: fetched, then on the selected track at the playhead, else a new track.
                     B::AddFetched { name, from } => tl2.update(cx, |t, cx| t.add_fetched_file(name, from, cx)),
                     B::Say(line) => tl2.update(cx, |t, cx| { t.status(line.clone()); cx.notify() }),
                     // Projects: the sheets and the window need `window`, which the active window has.
@@ -418,7 +418,7 @@ impl Shell {
         window.focus(&self.timeline.read(cx).focus.clone(), cx);
         cx.notify();
     }
-    /// Togeda › Settings… (Cmd+,): the app's one "Togeda Settings" window (General, Plug-ins, Places), brought to
+    /// Togeda › Settings… (Cmd+,): the app's one "Togeda Settings" window (General, Plug-ins), brought to
     /// the front when it is already open (old app App.mm showSettings).
     fn open_app_settings(&mut self, _: &mut Window, cx: &mut Context<Self>) {
         use crate::panels::app_settings::{AppSettings, AppSettingsEvent, System};
@@ -860,12 +860,6 @@ impl Shell {
             loop {
                 cx.background_executor().timer(Duration::from_millis(500)).await;
                 let Ok(list) = timeline.read_with(cx, |t, _| t.live().map(|l| l.plugins.lock().unwrap().clone())) else { return };
-                // The app's Places (Settings › Places, the browser's Add Folder…), as they change.
-                let places = timeline.read_with(cx, |t, _| t.live().map(|l| l.audio.lock().unwrap().places.clone())).ok().flatten();
-                if let Some(places) = places {
-                    let changed = lib.read_with(cx, |l, _| l.places != places).unwrap_or(false);
-                    if changed && lib.update(cx, |l, cx| { l.places = places; cx.notify() }).is_err() { return; }
-                }
                 let Some(list) = list.filter(|l| l.count != seen) else { continue };
                 seen = list.count;
                 if lib.update(cx, |l, cx| { l.plugins = list.list; l.scanning = list.scanning; l.app = true; cx.notify() }).is_err() { return; }

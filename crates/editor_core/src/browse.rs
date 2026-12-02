@@ -1,117 +1,11 @@
-//! The browser panel's parts that draw nothing (web arrange/browser.ts, ui/Browser.tsx): a Place's folders and audio
-//! files as rows, My Library's rows and words, the preview bar's words and timing, and the app link calls behind them
-//! (list and read a file in Places, play a preview to this person only: Bridge.cpp `nativePreview`).
+//! The browser panel's parts that draw nothing (web arrange/browser.ts, ui/Browser.tsx): My Library's rows and words,
+//! the preview bar's words and timing, and the app link call behind them (play a preview to this person only:
+//! Bridge.cpp `nativePreview`).
 use crate::session::Live;
 use anyhow::{Result, anyhow};
 use applink::msg::{ClientMsg, ServerMsg};
-use base64::Engine as _;
-use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 use std::time::Duration;
-
-// ---------- Places ----------
-
-/// One entry of a Place's folder as the app lists it (Places.cpp: subfolders and audio files only).
-#[derive(Clone, Debug, PartialEq)]
-pub struct Entry { pub name: String, pub dir: bool, pub size: u64 }
-
-/// What is known of a folder: asked, listed, or why not.
-#[derive(Clone, Debug, PartialEq)]
-pub enum Listing { Loading, Got(Vec<Entry>), Failed(String) }
-
-/// The app's `listing` entries, folders first, then by name with numbers in order ("Kick 2" before "Kick 10").
-pub fn parse_listing(v: &serde_json::Value) -> Vec<Entry> {
-    let mut out: Vec<Entry> = v.get("entries").and_then(|e| e.as_array()).map(|a| a.iter().filter_map(|e| Some(Entry {
-        name: e.get("name")?.as_str()?.to_string(),
-        dir: e.get("dir").and_then(|d| d.as_bool()).unwrap_or(false),
-        size: e.get("size").and_then(|s| s.as_u64()).unwrap_or(0),
-    })).filter(|e| !e.name.starts_with('.')).collect()).unwrap_or_default();
-    out.sort_by(|a, b| b.dir.cmp(&a.dir).then_with(|| natural(&a.name, &b.name)));
-    out
-}
-
-/// Names compared as people read them: case-free, runs of digits by their value.
-pub fn natural(a: &str, b: &str) -> std::cmp::Ordering {
-    let (mut x, mut y) = (a.chars().peekable(), b.chars().peekable());
-    loop {
-        match (x.peek().copied(), y.peek().copied()) {
-            (None, None) => return a.cmp(b),
-            (None, _) => return std::cmp::Ordering::Less,
-            (_, None) => return std::cmp::Ordering::Greater,
-            (Some(c), Some(d)) if c.is_ascii_digit() && d.is_ascii_digit() => {
-                let num = |it: &mut std::iter::Peekable<std::str::Chars>| {
-                    let mut s = String::new();
-                    while let Some(c) = it.peek().copied().filter(char::is_ascii_digit) { s.push(c); it.next(); }
-                    s
-                };
-                let (m, n) = (num(&mut x), num(&mut y));
-                let (m2, n2) = (m.trim_start_matches('0'), n.trim_start_matches('0'));
-                let o = m2.len().cmp(&n2.len()).then_with(|| m2.cmp(n2));
-                if o != std::cmp::Ordering::Equal { return o; }
-            }
-            (Some(c), Some(d)) => {
-                let o = c.to_lowercase().cmp(d.to_lowercase());
-                if o != std::cmp::Ordering::Equal { return o; }
-                x.next();
-                y.next();
-            }
-        }
-    }
-}
-
-/// A folder's key in the open set and the listings: "pl:<place>" for its top, "pl:<place>/<path>" inside.
-pub fn folder_key(place: &str, path: &str) -> String {
-    if path.is_empty() { format!("pl:{place}") } else { format!("pl:{place}/{path}") }
-}
-
-/// One row of the Places list.
-#[derive(Clone, Debug, PartialEq)]
-pub struct PlaceRow { pub key: String, pub title: String, pub sub: Option<String>, pub depth: u8, pub kind: PlaceKind }
-
-#[derive(Clone, Debug, PartialEq)]
-pub enum PlaceKind {
-    /// A pinned folder or a folder inside one (a click opens or closes it).
-    Folder { place: String, path: String, open: bool },
-    /// An audio file: previewed on a click, dragged onto the timeline.
-    File { place: String, path: String, name: String },
-    /// A line that only says something ("Loading…", why a folder can't be read, an empty folder).
-    Note,
-}
-
-/// The Places list (web Browser.tsx usePlaces `items`): each pinned folder, closed until clicked, and what is open
-/// inside, folders before files. A file shows its name without the extension and the extension as its second line.
-pub fn place_rows(places: &[(String, String)], open: &BTreeSet<String>, listings: &HashMap<String, Listing>) -> Vec<PlaceRow> {
-    fn walk(out: &mut Vec<PlaceRow>, place: &str, path: &str, depth: u8, open: &BTreeSet<String>, listings: &HashMap<String, Listing>) {
-        let key = folder_key(place, path);
-        let note = |out: &mut Vec<PlaceRow>, t: &str| out.push(PlaceRow { key: format!("{key}/~note"), title: t.into(), sub: None, depth, kind: PlaceKind::Note });
-        match listings.get(&key) {
-            None | Some(Listing::Loading) => note(out, "Loading…"),
-            Some(Listing::Failed(why)) => note(out, why),
-            Some(Listing::Got(list)) if list.is_empty() => note(out, "No audio files here."),
-            Some(Listing::Got(list)) => for e in list {
-                let p = if path.is_empty() { e.name.clone() } else { format!("{path}/{}", e.name) };
-                if e.dir {
-                    let k = folder_key(place, &p);
-                    let o = open.contains(&k);
-                    out.push(PlaceRow { key: k, title: e.name.clone(), sub: None, depth, kind: PlaceKind::Folder { place: place.into(), path: p.clone(), open: o } });
-                    if o { walk(out, place, &p, depth.saturating_add(1), open, listings); }
-                } else {
-                    let (stem, ext) = split_ext(&e.name);
-                    out.push(PlaceRow { key: format!("pf:{place}/{p}"), title: stem.into(), sub: (!ext.is_empty()).then(|| ext.to_uppercase()), depth,
-                        kind: PlaceKind::File { place: place.into(), path: p, name: e.name.clone() } });
-                }
-            },
-        }
-    }
-    let mut out = vec![];
-    for (id, name) in places {
-        let k = folder_key(id, "");
-        let o = open.contains(&k);
-        out.push(PlaceRow { key: k, title: name.clone(), sub: None, depth: 0, kind: PlaceKind::Folder { place: id.clone(), path: String::new(), open: o } });
-        if o { walk(&mut out, id, "", 1, open, listings); }
-    }
-    out
-}
 
 /// "Kick 01.wav" as ("Kick 01", "wav"); a name with no extension keeps it whole.
 pub fn split_ext(name: &str) -> (&str, &str) {
@@ -208,43 +102,11 @@ pub fn to_next_beat(map: &project::tempo::TempoMap, frame: f64) -> f64 {
     (map.frame_at(next) - frame).max(0.0)
 }
 
-/// What a preview plays: a file the project or the app keeps, or a file in Places.
+/// What a preview plays: a file the project or the app keeps.
 #[derive(Clone, Debug, PartialEq)]
-pub enum Sound { Hash(String), Place { place: String, path: String } }
+pub enum Sound { Hash(String) }
 
 impl Live {
-    /// A Place's folder (`path` "" for its top), as the app lists it.
-    pub async fn list_place(self: Arc<Self>, place: String, path: String) -> Result<Vec<Entry>> {
-        let me = self.clone();
-        self.handle.clone().spawn(async move {
-            match me.client.request(|req| ClientMsg::List { req, place, path }).await? {
-                ServerMsg::Unknown(v) if v.get("t").and_then(|t| t.as_str()) == Some("listing") => Ok(parse_listing(&v)),
-                other => Err(anyhow!("expected a listing, got {other:?}")),
-            }
-        }).await.map_err(|e| anyhow!("listing stopped: {e}"))?
-    }
-    /// A file in Places, read a chunk at a time (web client.ts readPlace).
-    pub async fn read_place(self: Arc<Self>, place: String, path: String) -> Result<Vec<u8>> {
-        let me = self.clone();
-        self.handle.clone().spawn(async move {
-            let mut out: Vec<u8> = vec![];
-            let mut size = 1u64;
-            while (out.len() as u64) < size {
-                let offset = out.len() as f64;
-                let (p, q) = (place.clone(), path.clone());
-                let v = match me.client.request_within(Duration::from_secs(60), |req| ClientMsg::Read { req, place: p, path: q, offset }).await? {
-                    ServerMsg::Unknown(v) if v.get("t").and_then(|t| t.as_str()) == Some("file") => v,
-                    other => return Err(anyhow!("expected a file, got {other:?}")),
-                };
-                if v.get("offset").and_then(|o| o.as_f64()) != Some(offset) { return Err(anyhow!("the app sent the wrong part of the file")); }
-                size = v.get("size").and_then(|s| s.as_u64()).unwrap_or(0);
-                let data = base64::engine::general_purpose::STANDARD.decode(v.get("data").and_then(|d| d.as_str()).unwrap_or("")).map_err(|e| anyhow!("{e}"))?;
-                if data.is_empty() && (out.len() as u64) < size { return Err(anyhow!("the app stopped reading the file")); }
-                out.extend_from_slice(&data);
-            }
-            Ok(out)
-        }).await.map_err(|e| anyhow!("reading stopped: {e}"))?
-    }
     /// Plays `sound` to this person only, on the song's next beat while it plays; how long it is (s) and how long
     /// until it starts (s).
     pub async fn preview(self: Arc<Self>, sound: Sound) -> Result<(f64, f64)> {
@@ -252,7 +114,7 @@ impl Live {
         let delay = if t.playing { to_next_beat(&self.map.lock().unwrap(), t.pos) * 48000.0 / self.rate.max(1) as f64 } else { 0.0 };
         let me = self.clone();
         self.handle.clone().spawn(async move {
-            let (hash, place, path) = match sound { Sound::Hash(h) => (Some(h), None, None), Sound::Place { place, path } => (None, Some(place), Some(path)) };
+            let (hash, place, path) = match sound { Sound::Hash(h) => (Some(h), None::<String>, None::<String>) };
             match me.client.request_within(Duration::from_secs(60), |req| ClientMsg::NativePreview { req, hash, place, path, delay: delay.round() }).await? {
                 ServerMsg::Unknown(v) if v.get("t").and_then(|t| t.as_str()) == Some("nativePreview") => {
                     let rate = v.get("rate").and_then(|r| r.as_f64()).filter(|r| *r > 0.0).unwrap_or(48000.0);
@@ -269,38 +131,6 @@ impl Live {
 mod tests {
     use super::*;
     use serde_json::json;
-
-    #[test]
-    fn listings_put_folders_first_and_numbers_in_order() {
-        let v = json!({"t": "listing", "entries": [{"name": "Kick 10.wav", "size": 5}, {"name": "Loops", "dir": true}, {"name": "kick 2.wav", "size": 3}, {"name": ".DS_Store"}, {"name": "Hats", "dir": true}]});
-        let names: Vec<String> = parse_listing(&v).into_iter().map(|e| e.name).collect();
-        assert_eq!(names, ["Hats", "Loops", "kick 2.wav", "Kick 10.wav"]);
-        assert_ne!(natural("a01", "a1"), std::cmp::Ordering::Equal, "same value: decided by the text, never equal");
-    }
-
-    #[test]
-    fn places_open_folder_by_folder() {
-        let places = vec![("p1".to_string(), "Samples".to_string()), ("p2".to_string(), "Stems".to_string())];
-        let mut open = BTreeSet::new();
-        let mut got = HashMap::new();
-        let rows = place_rows(&places, &open, &got);
-        assert_eq!(rows.len(), 2, "closed until clicked");
-        open.insert(folder_key("p1", ""));
-        assert_eq!(place_rows(&places, &open, &got)[1].title, "Loading…");
-        got.insert(folder_key("p1", ""), Listing::Got(vec![Entry { name: "Drums".into(), dir: true, size: 0 }, Entry { name: "Pad.aif".into(), dir: false, size: 9 }]));
-        open.insert(folder_key("p1", "Drums"));
-        got.insert(folder_key("p1", "Drums"), Listing::Got(vec![Entry { name: "Kick.wav".into(), dir: false, size: 9 }]));
-        got.insert(folder_key("p2", ""), Listing::Failed("The Togeda app can't open that folder.".into()));
-        open.insert(folder_key("p2", ""));
-        let rows = place_rows(&places, &open, &got);
-        let shown: Vec<(&str, u8)> = rows.iter().map(|r| (r.title.as_str(), r.depth)).collect();
-        assert_eq!(shown, [("Samples", 0), ("Drums", 1), ("Kick", 2), ("Pad", 1), ("Stems", 0), ("The Togeda app can't open that folder.", 1)]);
-        assert_eq!(rows[2].kind, PlaceKind::File { place: "p1".into(), path: "Drums/Kick.wav".into(), name: "Kick.wav".into() });
-        assert_eq!(rows[3].sub.as_deref(), Some("AIF"));
-        assert_eq!(rows[1].kind, PlaceKind::Folder { place: "p1".into(), path: "Drums".into(), open: true });
-        got.insert(folder_key("p1", "Drums"), Listing::Got(vec![]));
-        assert_eq!(place_rows(&places, &open, &got)[2].title, "No audio files here.");
-    }
 
     #[test]
     fn library_rows_and_words() {

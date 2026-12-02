@@ -177,8 +177,9 @@ shared with you show once you sign in.
   - In a narrow window, the icons on the right move into a **More** menu. In
     a browser, **More** also holds the menus that the Mac app has in its
     menu bar.
-- **Browser** (left): Projects, Tracks, Sections, Recordings, My Library,
-  Plug-ins and Places. Drag anything from here onto a track.
+- **Browser** (left): Projects, Sections, My Library and Plug-ins, with
+  your plug-in Collections always open under them. Drag a file or a
+  plug-in from here onto a track.
 - **Arrangement** (middle): tracks and clips on a timeline. Press **Tab**
   to switch to [Session View](06-session-view.md), which is also the mixer,
   and Tab again to come back. **Cmd+=**, Pro Tools' Mix window key, works too.
@@ -269,8 +270,8 @@ Togeda › Check for Updates… to get the new version.
 - Choose **Import** in the toolbar.
 - Copy files in Finder or Explorer and press **Cmd+V** in Togeda. See
   [Paste audio files](#paste-audio-files).
-- Drag from the browser on the left: **My Library** (audio from all your
-  projects) or **Places** (folders on your computer).
+- Drag from **My Library** in the browser on the left (audio from all your
+  projects), or drag files from the Finder.
 
 Several files come in one at a time, each on its own track. The message at
 the bottom counts them ("Importing 2 of 5"). Files play at once. In an

@@ -840,7 +840,7 @@ follow, add one line here in the same PR.
   recs 1-6 and 8): Togeda is a normal
   Mac app (Dock icon always, closing the window keeps it running, Window ›
   Togeda Cmd+0); no Bridge menu; the menu bar icon only when Settings ›
-  General asks; one Togeda Settings window (General, Plug-ins, Places; MIDI controllers are the MIDI menu's since 2026-12-02);
+  General asks; one Togeda Settings window (General, Plug-ins; MIDI controllers are the MIDI menu's since 2026-12-02);
   no pairing in the app's UI since B3 (no Browsers tab or notice; its panel
   says "Plug-ins ready" and shows a code only while a dev user's page waits);
   inside the window the page says "Plug-ins" (info bar "Plug-ins ·
@@ -1443,6 +1443,9 @@ follow, add one line here in the same PR.
 - No Project Audio list (Leo 2026-12-02, "remove this section and its features", after double-click kept stacking
   clips): the Mac app's browser has no Project Audio section, Unused filter, double-click add, Load Demo Song or Export's
   Add the mix to Project Audio. The files stay in the project (Share's Choose Files… still lists the ones no clip plays).
+  Then (Leo 2026-12-02, "remove tracks, recodings, places, show collections right away"): no Tracks, Recordings or
+  Places sections (nor Settings' Places tab); the browser is Projects, Sections, My Library, Plug-ins, with the five
+  Collections always open.
 - Opus proxies only for shared projects (Leo 2026-10-29, solo server use
   option 4): uploads always get peaks; the proxy is made once a project with
   the file has another member or a share link on (reviews don't count),

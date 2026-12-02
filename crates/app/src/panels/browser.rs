@@ -1,39 +1,33 @@
 //! The browser panel left of the arrangement (web arrange/ui/Browser.tsx, Live's browser): search on top, the
 //! sections as a list (icon, name, count), a head bar naming what the list shows with that section's buttons, then
-//! the list. Sections here: Projects (this Mac's, alternatives folded under their Main), Tracks (show or hide each for
-//! me), Sections, Plug-ins (the app's scan) and Places (the app's pinned folders). No Project Audio list (Leo
-//! 2026-12-02: removed with its Unused filter and double-click add). Typing in search shows every section's matches with counts.
-//! Recordings (jams from the Session app and takes recorded here) and the five plug-in Collections sit with them.
+//! the list. Sections here: Projects (this Mac's, alternatives folded under their Main), Sections, My Library and
+//! Plug-ins (the app's scan), with the five plug-in Collections always open under them. No Project Audio, Tracks,
+//! Recordings or Places (Leo 2026-12-02, removed). Typing in search shows every section's matches with counts.
 //! A section drags above
 //! or below another in the Sections list to move its time there, Option-drag to copy it (timeline_sections.rs).
-//! My Library lists the account's files (`GET /v1/library`, signed in); Places open folder by folder through the app
-//! (Bridge.cpp `list`). A click on a file of a Place or My Library previews it to this person only
+//! My Library lists the account's files (`GET /v1/library`, signed in). A click on one of its files previews it to
+//! this person only
 //! (the preview bar at the foot: Preview on Click, play or stop, what plays); a double-click adds it to the selected
 //! track at the playhead, and it drags onto the timeline (timeline_import.rs fetches it first). The rows' logic is editor_core::browse.
 use super::state::{Doc, Library, ProjectEntry};
-use crate::kit::{theme, FieldEvent, GroupRow, ListRow, Push, Seg, TextField};
+use crate::kit::{theme, FieldEvent, GroupRow, ListRow, Push, TextField};
 use gpui::{
-    App, Context, Entity, FontWeight, SharedString, Subscription, Window, div, prelude::*, px, uniform_list,
+    App, Context, Entity, FontWeight, Subscription, Window, div, prelude::*, px, uniform_list,
 };
 use project::Song;
-use std::collections::BTreeSet;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Section { Projects, Tracks, Sections, Recordings, Library, Plugins, Places }
+pub enum Section { Projects, Sections, Library, Plugins }
 
-pub const SECTIONS: [Section; 7] =
-    [Section::Projects, Section::Tracks, Section::Sections, Section::Recordings, Section::Library, Section::Plugins, Section::Places];
+pub const SECTIONS: [Section; 4] = [Section::Projects, Section::Sections, Section::Library, Section::Plugins];
 
 impl Section {
     pub fn name(self) -> &'static str {
         match self {
             Section::Projects => "Projects",
-            Section::Tracks => "Tracks",
             Section::Sections => "Sections",
-            Section::Recordings => "Recordings",
             Section::Library => "My Library",
             Section::Plugins => "Plug-ins",
-            Section::Places => "Places",
         }
     }
     /// Its 1 px line icon (web Browser.tsx SECTION_ICONS).
@@ -41,12 +35,9 @@ impl Section {
         use crate::kit::icon::Icon;
         match self {
             Section::Projects => Icon::Projects,
-            Section::Tracks => Icon::ViewArrange,
             Section::Sections => Icon::Section,
-            Section::Recordings => Icon::Mic,
             Section::Library => Icon::Library,
             Section::Plugins => Icon::Plug,
-            Section::Places => Icon::Folder,
         }
     }
 }
@@ -54,7 +45,7 @@ impl Section {
 /// One line of the list, built from the song and the library (plain data, so it can be tested without a window).
 /// What the open kit menu (Linux, tests) is for.
 #[derive(Clone)]
-enum MenuOn { Project(std::path::PathBuf), Track(String) }
+enum MenuOn { Project(std::path::PathBuf) }
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Item {
@@ -76,11 +67,9 @@ impl Item {
         let tail = match &self.what {
             What::Project(_) => ". Click to open this project.",
             What::Section(_) => ". Click to go there; drag it above or below another section to move it in the project, Option-drag to copy it.",
-            What::Folder { .. } | What::Header => ". Click the arrow to open or close it.",
-            What::PlaceFile { .. } | What::LibFile(_) => ". Drag it onto a track, or double-click to add it to the selected track.",
+            What::Header => "",
+            What::LibFile(_) => ". Drag it onto a track, or double-click to add it to the selected track.",
             What::Plugin(_) | What::Preset(_) => ". Drag it onto a track, or double-click to add it to the selected track.",
-            What::Track(_) => ". Click to select the track.",
-            What::Clips(_) => ". Click to select its clips.",
             What::EmptyTrash => ": deletes every project in the Trash for good.",
             What::Note => "",
         };
@@ -92,19 +81,12 @@ impl Item {
 pub enum What {
     Header,
     Project(std::path::PathBuf),
-    Track(String),
     Section(f64),
-    /// A jam or take: its clips, picked on a click.
-    Clips(Vec<String>),
     Plugin(String),
     /// A saved rack or plug-in preset (editor_core::presets), by id.
     Preset(String),
     /// A line that only says something (no rack presets yet).
     Note,
-    /// A Place's folder (its top when `path` is empty): a click opens or closes it.
-    Folder { place: String, path: String },
-    /// An audio file in a Place.
-    PlaceFile { place: String, path: String, name: String },
     /// A file of My Library.
     LibFile(editor_core::browse::LibraryFile),
     /// Projects' "Empty Trash…" line.
@@ -184,16 +166,7 @@ pub fn matches(text: &str, q: &str) -> bool {
     q.split_whitespace().all(|w| t.contains(&w.to_lowercase()))
 }
 
-/// Which recordings the list shows.
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
-pub enum Rec { #[default] All, Jams, Takes }
-
-pub fn items(section: Section, song: &Song, open_name: &str, lib: &Library, hidden: &BTreeSet<String>, now: f64) -> Vec<Item> {
-    items_of(section, song, open_name, lib, hidden, Rec::All, now)
-}
-
-#[allow(clippy::too_many_arguments)]
-pub fn items_of(section: Section, song: &Song, open_name: &str, lib: &Library, hidden: &BTreeSet<String>, rec: Rec, now: f64) -> Vec<Item> {
+pub fn items(section: Section, song: &Song, open_name: &str, lib: &Library, now: f64) -> Vec<Item> {
     match section {
         Section::Projects => {
             let mut v = vec![];
@@ -231,18 +204,6 @@ pub fn items_of(section: Section, song: &Song, open_name: &str, lib: &Library, h
             }
             v
         }
-        Section::Tracks => song
-            .tracks
-            .iter()
-            .map(|t| {
-                let mut it = item(format!("t:{}", t.id), &t.name, What::Track(t.id.clone()));
-                it.color = Some(project::PALETTE[t.color.rem_euclid(12) as usize]);
-                it.indent = t.depth.min(4) as u8;
-                it.dim = hidden.contains(&t.id);
-                it.right = Some(if hidden.contains(&t.id) { "Hidden".into() } else if t.midi { "MIDI".into() } else if t.group { "Group".into() } else { String::new() });
-                it
-            })
-            .collect(),
         Section::Sections => {
             let mut s = song.sections.clone();
             s.sort_by(|a, b| a.start.partial_cmp(&b.start).unwrap_or(std::cmp::Ordering::Equal));
@@ -256,34 +217,6 @@ pub fn items_of(section: Section, song: &Song, open_name: &str, lib: &Library, h
                 })
                 .collect()
         }
-        Section::Recordings => {
-            let (jams, takes) = editor_core::recordings::recordings(song);
-            let mut v = vec![];
-            if rec != Rec::Takes && !jams.is_empty() {
-                v.push(header("g:jams", "Jams", jams.len()));
-                for j in &jams {
-                    let mut it = item(format!("j:{}", j.key), format!("Jam {}", super::ago(j.started, now)), What::Clips(j.players.iter().map(|p| p.clip.clone()).collect()));
-                    it.sub = Some(format!("{} player{} · {}", j.players.len(), if j.players.len() == 1 { "" } else { "s" }, fmt_length(j.frames, song.rate)));
-                    v.push(it);
-                    for p in &j.players {
-                        let mut it = item(format!("jp:{}", p.clip), &p.name, What::Clips(vec![p.clip.clone()]));
-                        it.right = Some(fmt_length(p.frames, song.rate));
-                        it.indent = 1;
-                        v.push(it);
-                    }
-                }
-            }
-            if rec != Rec::Jams && !takes.is_empty() {
-                v.push(header("g:takes", "Takes", takes.len()));
-                for t in &takes {
-                    let mut it = item(format!("tk:{}", t.key), &t.name, What::Clips(t.clips.clone()));
-                    it.sub = Some([t.by.clone(), super::ago(t.at, now)].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join(" · "));
-                    it.right = Some(fmt_length(t.frames, song.rate));
-                    v.push(it);
-                }
-            }
-            v
-        }
         Section::Plugins => plugin_rows(&lib.plugins, &editor_core::presets::Store::load().entries),
         Section::Library => match &lib.my_library {
             super::state::MyLibrary::Got(files) => files.iter().map(|f| {
@@ -295,35 +228,16 @@ pub fn items_of(section: Section, song: &Song, open_name: &str, lib: &Library, h
             }).collect(),
             _ => vec![],
         },
-        Section::Places => {
-            use editor_core::browse::{PlaceKind, place_rows};
-            let places: Vec<(String, String)> = lib.places.iter().map(|p| (p.id.clone(), p.name.clone())).collect();
-            place_rows(&places, &lib.place_open, &lib.place_lists).into_iter().map(|r| {
-                let what = match r.kind {
-                    PlaceKind::Folder { place, path, .. } => What::Folder { place, path },
-                    PlaceKind::File { place, path, name } => What::PlaceFile { place, path, name },
-                    PlaceKind::Note => What::Note,
-                };
-                let note = what == What::Note;
-                let mut it = item(r.key, r.title, what);
-                it.sub = r.sub;
-                it.indent = r.depth;
-                it.dim = note;
-                it
-            }).collect()
-        }
     }
 }
 
 /// The collections' colors, as the Save sheet shows them.
 pub(crate) const COLLECTION_COLORS: [u32; 5] = [theme::DANGER.rgb, theme::TRACK[0], theme::WARNING.rgb, theme::LEVEL.rgb, theme::ACCENT.rgb];
 
-/// The number beside a section (web Browser.tsx sectionCount): Tracks with the returns (or
-/// how many are hidden), Plug-ins once the app has listed them, the others only when there are some.
-pub fn count_text(section: Section, n: usize, hidden: usize, returns: usize, app: bool) -> String {
+/// The number beside a section (web Browser.tsx sectionCount): Plug-ins once the app has listed them, the others
+/// only when there are some.
+pub fn count_text(section: Section, n: usize, app: bool) -> String {
     match section {
-        Section::Tracks if hidden > 0 => format!("{hidden} hidden"),
-        Section::Tracks => (n + returns).to_string(),
         Section::Plugins if !app => String::new(),
         Section::Plugins => n.to_string(),
         _ if n == 0 => String::new(),
@@ -334,12 +248,9 @@ pub fn count_text(section: Section, n: usize, hidden: usize, returns: usize, app
 fn count(section: Section, song: &Song, lib: &Library) -> usize {
     match section {
         Section::Projects => lib.projects.iter().filter(|p| !lib.marks.in_trash(&p.file)).count(),
-        Section::Tracks => song.tracks.len(),
         Section::Sections => song.sections.len(),
-        Section::Recordings => { let (j, t) = editor_core::recordings::recordings(song); j.iter().map(|j| j.players.len()).sum::<usize>() + t.len() }
         Section::Library => match &lib.my_library { super::state::MyLibrary::Got(f) => f.len(), _ => 0 },
         Section::Plugins => lib.plugins.len(),
-        Section::Places => lib.places.len(),
     }
 }
 
@@ -349,8 +260,6 @@ pub struct FileDrag { pub hash: String, pub name: String, pub from: FileFrom }
 /// Where a dragged or added file comes from.
 #[derive(Clone, Debug, PartialEq)]
 pub enum FileFrom {
-    /// A file in Places, read through the app.
-    Place { place: String, path: String },
     /// A file of My Library, downloaded from its project.
     Library(editor_core::browse::LibraryFile),
 }
@@ -365,7 +274,7 @@ type Act = Box<dyn Fn(&mut BrowserPanel, &mut Context<BrowserPanel>)>;
 #[derive(Clone, Debug, PartialEq)]
 pub enum BrowserEvent {
     OpenProject(std::path::PathBuf),
-    /// A Place's or My Library's file: on the selected track at the playhead, else a new track (fetched first).
+    /// A My Library file: on the selected track at the playhead, else a new track (fetched first).
     AddFetched { name: String, from: FileFrom },
     AddPlugin(String),
     /// A saved rack or plug-in preset: onto the selected track's chain, at the end.
@@ -399,7 +308,6 @@ pub struct BrowserPanel {
     query: String,
     section: Section,
     selected: Option<String>,
-    rec: Rec,
     /// A collection on show instead of the section (Live's Collections under the sections).
     coll: Option<usize>,
     colls: editor_core::collections::Collections,
@@ -409,13 +317,11 @@ pub struct BrowserPanel {
     menu: Option<(gpui::Point<gpui::Pixels>, MenuOn)>,
     /// A section dragged over another in the list: that one's id and whether the drop goes below it.
     sec_over: Option<(String, bool)>,
-    /// The app (previews, Places' folders, the account for My Library), when connected.
+    /// The app (previews, the account for My Library), when connected.
     live: Option<super::audio::LiveOf>,
     /// The preview that plays, and Preview on Click.
     playing: Option<editor_core::browse::Playing>,
     preview_on: bool,
-    /// Collections folded away (web: folded while none holds anything, else as the person left it).
-    colls_folded: Option<bool>,
     /// Signed in to the account (Projects' Sign Out), once the app has said.
     signed_in: bool,
     _subs: Vec<Subscription>,
@@ -439,10 +345,10 @@ impl BrowserPanel {
                 cx.notify();
             }),
         ];
-        BrowserPanel { doc, lib, search, query: String::new(), section: Section::Tracks, selected: None, rec: Rec::All, coll: None, colls: editor_core::collections::Collections::load(), picked: vec![], menu: None, sec_over: None,
-            live: None, playing: None, preview_on: editor_core::browse::preview_on(), colls_folded: crate::prefs::get_bool("browserCollectionsFolded"), signed_in: false, _subs: subs }
+        BrowserPanel { doc, lib, search, query: String::new(), section: Section::Plugins, selected: None, coll: None, colls: editor_core::collections::Collections::load(), picked: vec![], menu: None, sec_over: None,
+            live: None, playing: None, preview_on: editor_core::browse::preview_on(), signed_in: false, _subs: subs }
     }
-    /// The app link, for previews, Places' folders and My Library.
+    /// The app link, for previews and My Library.
     pub fn with_live(mut self, live: super::audio::LiveOf) -> Self { self.live = Some(live); self }
     pub fn library(&self) -> Entity<Library> { self.lib.clone() }
     pub fn section(&self) -> Section { self.section }
@@ -512,41 +418,12 @@ impl BrowserPanel {
         }).detach();
     }
 
-    // ---------- Places ----------
-
-    /// A click on a Place's folder: opens it (asking the app for what is in it the first time) or closes it.
-    fn toggle_folder(&mut self, place: &str, path: &str, cx: &mut Context<Self>) {
-        let key = editor_core::browse::folder_key(place, path);
-        let (open, known) = { let l = self.lib.read(cx); (l.place_open.contains(&key), matches!(l.place_lists.get(&key), Some(editor_core::browse::Listing::Got(_)))) };
-        self.lib.update(cx, |l, cx| { if open { l.place_open.remove(&key); } else { l.place_open.insert(key.clone()); } cx.notify() });
-        if !open && !known { self.list_folder(place, path, cx); }
-    }
-    fn list_folder(&mut self, place: &str, path: &str, cx: &mut Context<Self>) {
-        use editor_core::browse::Listing;
-        let key = editor_core::browse::folder_key(place, path);
-        let Some(live) = self.live.as_ref().and_then(|l| l(cx)) else {
-            self.lib.update(cx, |l, cx| { l.place_lists.insert(key, Listing::Failed("Places work once the Togeda app is running.".into())); cx.notify() });
-            return;
-        };
-        self.lib.update(cx, |l, cx| { l.place_lists.insert(key.clone(), Listing::Loading); cx.notify() });
-        let (place, path) = (place.to_string(), path.to_string());
-        let lib = self.lib.downgrade();
-        cx.spawn(async move |_, cx| {
-            let got = match live.list_place(place, path).await {
-                Ok(list) => Listing::Got(list),
-                Err(e) => Listing::Failed(app_words(&e.to_string(), "The Togeda app can't open that folder.")),
-            };
-            let _ = lib.update(cx, |l, cx| { l.place_lists.insert(key, got); cx.notify() });
-        }).detach();
-    }
-
     // ---------- Preview ----------
 
     /// What a row previews, if it is a sound.
     fn sound_of(what: &What) -> Option<editor_core::browse::Sound> {
         use editor_core::browse::Sound;
         match what {
-            What::PlaceFile { place, path, .. } => Some(Sound::Place { place: place.clone(), path: path.clone() }),
             What::LibFile(f) => Some(Sound::Hash(f.hash.clone())),
             _ => None,
         }
@@ -622,11 +499,11 @@ impl BrowserPanel {
         let now = super::now_ms();
         if self.query.trim().is_empty() {
             if let Some(i) = self.coll { return self.collection_rows(i, lib); }
-            return items_of(self.section, &doc.song, doc.name(), lib, &doc.hidden, self.rec, now);
+            return items(self.section, &doc.song, doc.name(), lib, now);
         }
         let mut v = vec![];
         for s in SECTIONS {
-            let found: Vec<Item> = items(s, &doc.song, doc.name(), lib, &doc.hidden, now)
+            let found: Vec<Item> = items(s, &doc.song, doc.name(), lib, now)
                 .into_iter()
                 .filter(|i| i.what != What::Header && matches(&i.title, &self.query))
                 .map(|mut i| { i.indent = 0; i })
@@ -682,18 +559,8 @@ impl BrowserPanel {
             What::Project(p) => cx.emit(BrowserEvent::OpenProject(p.clone())),
             What::Plugin(id) => cx.emit(BrowserEvent::AddPlugin(id.clone())),
             What::Preset(id) => cx.emit(BrowserEvent::AddPreset(id.clone())),
-            What::Folder { place, path } => { let (p, q) = (place.clone(), path.clone()); self.toggle_folder(&p, &q, cx) }
-            What::PlaceFile { place, path, name } => cx.emit(BrowserEvent::AddFetched { name: name.clone(), from: FileFrom::Place { place: place.clone(), path: path.clone() } }),
             What::LibFile(f) => cx.emit(BrowserEvent::AddFetched { name: f.name.clone(), from: FileFrom::Library(f.clone()) }),
             What::Section(tick) => self.doc.update(cx, |_, cx| cx.emit(super::DocEvent::Go { tick: *tick })),
-            What::Track(id) => {
-                let id = id.clone();
-                self.doc.update(cx, |d, cx| { d.select_track(Some(id.clone()), cx); cx.emit(super::DocEvent::RevealTrack(id)); });
-            }
-            What::Clips(ids) => {
-                let ids = ids.clone();
-                self.doc.update(cx, |d, cx| { let mut sel = d.selected_clips.clone(); sel.replace(ids); d.select_clips(sel, cx); });
-            }
             What::EmptyTrash => self.empty_trash(cx),
             What::Header | What::Note => {}
         }
@@ -709,12 +576,10 @@ impl BrowserPanel {
         if !gone.is_empty() { cx.emit(BrowserEvent::DeleteProjects(gone)); }
     }
 
-    /// A click on any other row: a Place's folder opens or closes, a sound previews (Preview on Click).
+    /// A click on any other row: a section's goes there, a sound previews (Preview on Click).
     fn click_row(&mut self, it: &Item, cx: &mut Context<Self>) {
         match &it.what {
-            What::Folder { place, path } => { let (p, q) = (place.clone(), path.clone()); self.toggle_folder(&p, &q, cx) }
-            // A track or section row acts on one click, as the old browser's: show the track, go to the section.
-            What::Track(_) | What::Section(_) => self.activate(it, cx),
+            What::Section(_) => self.activate(it, cx),
             w if self.preview_on && Self::sound_of(w).is_some() => self.preview(it, cx),
             _ => {}
         }
@@ -795,33 +660,10 @@ impl BrowserPanel {
     }
 
     /// The open right-click menu as an element (None when closed).
-    /// A track row's menu (Browser.tsx trackItems `menu`): the Mac's own in the Mac app, the kit's elsewhere.
-    fn track_menu(&mut self, id: &str, at: gpui::Point<gpui::Pixels>, window: &mut Window, cx: &mut Context<Self>) {
-        if crate::kit::menu::native(cx) {
-            let items = self.track_menu_items(id, cx);
-            crate::kit::menu::pop(items, at, window, cx, |_, _| {});
-        } else {
-            self.menu = Some((at, MenuOn::Track(id.to_string())));
-            cx.notify();
-        }
-    }
-    fn track_menu_items(&mut self, id: &str, cx: &mut Context<Self>) -> Vec<crate::kit::menu::MenuItem> {
-        use crate::kit::menu::MenuItem;
-        let (hidden, any) = { let d = self.doc.read(cx); (d.hidden.contains(id), !d.hidden.is_empty()) };
-        let doc = self.doc.clone();
-        let run = |f: Box<dyn Fn(&mut Doc, &mut Context<Doc>)>| { let doc = doc.clone(); move |_: &mut Window, cx: &mut App| doc.update(cx, |d, cx| f(d, cx)) };
-        let (a, b) = (id.to_string(), id.to_string());
-        vec![
-            MenuItem::new(if hidden { "Show Track" } else { "Hide Track" }, run(Box::new(move |d, cx| d.hide_tracks(std::slice::from_ref(&a), !hidden, cx)))),
-            MenuItem::new("Show Only This Track", run(Box::new(move |d, cx| d.show_only(std::slice::from_ref(&b), cx)))),
-            MenuItem::new("Show All Tracks", run(Box::new(|d, cx| { let all: Vec<String> = d.hidden.iter().cloned().collect(); d.hide_tracks(&all, false, cx); }))).disabled(!any),
-        ]
-    }
-
     fn menu_layer(&mut self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
         use gpui::{anchored, deferred};
         let (at, on) = self.menu.clone()?;
-        let items = match &on { MenuOn::Project(f) => self.project_menu_items(f, cx), MenuOn::Track(id) => self.track_menu_items(id, cx) };
+        let items = match &on { MenuOn::Project(f) => self.project_menu_items(f, cx) };
         let me = cx.entity().downgrade();
         let close = move |_: &mut Window, cx: &mut App| { me.update(cx, |t, cx| { t.menu = None; cx.notify(); }).ok(); };
         Some(deferred(anchored().position(at).child(div().occlude().child(crate::kit::menu::Menu::new("projects-menu", items).min_w(200.).on_close(close)))).with_priority(1).into_any_element())
@@ -834,52 +676,10 @@ impl BrowserPanel {
                 let loading = self.lib.read(cx).my_library == super::state::MyLibrary::Loading;
                 row.child(Push::new("library-reload", "Reload Library").small().disabled(loading).on_click(cx.listener(|this, _, _, cx| this.load_library(cx)))).into_any_element()
             }
-            Section::Places => {
-                let can = self.live.as_ref().is_some_and(|l| l(cx).is_some());
-                let live = self.live.clone();
-                row.child(Push::new("place-add", "Add Folder…").small().disabled(!can).on_click(move |_, _, cx| {
-                    if let Some(l) = live.as_ref().and_then(|l| l(cx)) { l.add_place(); }
-                })).into_any_element()
-            }
             Section::Projects => row.child(Push::new("project-new", "New Project").small().on_click(cx.listener(|_, _, _, cx| cx.emit(BrowserEvent::NewProject))))
                 .when(self.signed_in, |r| r.child(Push::new("sign-out", "Sign Out").small().on_click(cx.listener(|this, _, _, cx| this.sign_out(cx)))))
                 .into_any_element(),
-            Section::Tracks => {
-                let (any_hidden, any_sel) = { let d = self.doc.read(cx); (!d.hidden.is_empty(), !d.selected_tracks().is_empty()) };
-                let (doc, doc2) = (self.doc.clone(), self.doc.clone());
-                row.child(
-                    Push::new("tracks-show-all", "Show All").small().disabled(!any_hidden).on_click(move |_, _, cx| {
-                        doc.update(cx, |d, cx| { let all: Vec<String> = d.hidden.iter().cloned().collect(); d.hide_tracks(&all, false, cx); });
-                    }),
-                )
-                // Every track but the selected ones (and the groups they sit in) hides, for this person.
-                .child(Push::new("tracks-show-sel", "Only Selected").small().disabled(!any_sel).on_click(move |_, _, cx| {
-                    doc2.update(cx, |d, cx| { let keep = d.selected_tracks(); d.show_only(&keep, cx); });
-                }))
-                .into_any_element()
-            }
-            Section::Recordings => row.child(
-                Seg::new("rec-filter", match self.rec { Rec::All => "all", Rec::Jams => "jams", Rec::Takes => "takes" }).small()
-                    .item("all", "All").item("jams", "Jams").item("takes", "Takes")
-                    .on_change(cx.listener_fn(|this: &mut Self, v: &SharedString, cx| {
-                        this.rec = match v.as_ref() { "jams" => Rec::Jams, "takes" => Rec::Takes, _ => Rec::All };
-                        cx.notify();
-                    })),
-            ).into_any_element(),
             _ => row.into_any_element(),
-        }
-    }
-}
-
-/// `cx.listener` for kit callbacks that take a value and no event.
-trait ListenerFn<V> {
-    fn listener_fn<T: 'static>(&self, f: impl Fn(&mut V, &T, &mut Context<V>) + 'static) -> impl Fn(&T, &mut Window, &mut App) + 'static;
-}
-impl<V: 'static> ListenerFn<V> for Context<'_, V> {
-    fn listener_fn<T: 'static>(&self, f: impl Fn(&mut V, &T, &mut Context<V>) + 'static) -> impl Fn(&T, &mut Window, &mut App) + 'static {
-        let view = self.entity().downgrade();
-        move |v: &T, _: &mut Window, cx: &mut App| {
-            view.update(cx, |this, cx| f(this, v, cx)).ok();
         }
     }
 }
@@ -891,9 +691,8 @@ impl Render for BrowserPanel {
         let (song_counts, head): (Vec<(Section, usize, String)>, String) = {
             let doc = self.doc.read(cx);
             let lib = self.lib.read(cx);
-            let (hidden, returns) = (doc.hidden.len(), doc.song.returns.len());
             (
-                SECTIONS.iter().map(|&s| { let n = count(s, &doc.song, lib); (s, n, count_text(s, n, hidden, returns, lib.app)) }).collect(),
+                SECTIONS.iter().map(|&s| { let n = count(s, &doc.song, lib); (s, n, count_text(s, n, lib.app)) }).collect(),
                 if searching { format!("Results for “{}”", self.query.trim()) } else if let Some(i) = self.coll { self.colls.name(i) } else { self.section.name().to_string() },
             )
         };
@@ -903,7 +702,6 @@ impl Render for BrowserPanel {
                 .map(|i| (i, self.colls.count(i) + store.entries.iter().filter(|e| e.colors & (1 << i) != 0).count(), self.colls.name(i)))
                 .collect()
         };
-        let colls_folded = self.colls_folded.unwrap_or_else(|| coll_counts.iter().all(|c| c.1 == 0));
         let app = self.lib.read(cx).app;
         let scanning = self.lib.read(cx).scanning;
         let n_plugins = self.lib.read(cx).plugins.len();
@@ -917,7 +715,6 @@ impl Render for BrowserPanel {
         let menu = self.menu_layer(cx);
         // uniform_list draws every row at one height: with second lines, headers take that height too.
         let tall = rows.iter().any(|r| r.sub.is_some());
-        let open_keys = self.lib.read(cx).place_open.clone();
 
         div()
             .id("browser")
@@ -957,20 +754,11 @@ impl Render for BrowserPanel {
                         .on_click(cx.listener(move |this, _, _, cx| this.set_section(s, cx)))
                 })),
             )
-                        // Collections, as Live's: five colors, a click shows what is in one.
-            // Folds away so a short window keeps room for the list (folded while no collection holds anything).
+            // Collections, as Live's: five colors, a click shows what is in one. Always open (Leo 2026-12-02).
             .child(div().flex().flex_col().gap_y(theme::sp(0.25)).px(theme::sp(2.)).pb(theme::sp(1.5)).flex_none()
-                .child(div().id("collections-fold").h(theme::sp(6.)).px(theme::sp(1.)).flex().items_center().gap(theme::sp(1.)).cursor_pointer()
-                    .text_size(px(theme::T_XS)).font_weight(FontWeight::MEDIUM).text_color(theme::c(theme::FG_3)).hover(|s| s.text_color(theme::c(theme::FG)))
-                    .child(crate::kit::icon::glyph(crate::kit::icon::Icon::Chevron, 16).text_color(theme::c(theme::FG_3))
-                        .when(colls_folded, |g| g.with_transformation(gpui::Transformation::rotate(gpui::radians(-std::f32::consts::FRAC_PI_2)))))
-                    .child("Collections")
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.colls_folded = Some(!colls_folded);
-                        crate::prefs::set("browserCollectionsFolded", (!colls_folded).into());
-                        cx.notify();
-                    })))
-                .children(coll_counts.into_iter().filter(|_| !colls_folded).map(|(i, n, name)| {
+                .child(div().h(theme::sp(6.)).px(theme::sp(2.)).flex().items_center()
+                    .text_size(px(theme::T_XS)).font_weight(FontWeight::MEDIUM).text_color(theme::c(theme::FG_3)).child("Collections"))
+                .children(coll_counts.into_iter().map(|(i, n, name)| {
                     let on = !searching && self.coll == Some(i);
                     div()
                         .id(("collection", i))
@@ -1036,30 +824,14 @@ impl Render for BrowserPanel {
                             if let Some(s) = &it.sub { r = r.sub(s.clone()); }
                             if let Some(s) = &it.right { if !s.is_empty() { r = r.right(s.clone()); } }
                             if let Some(c) = it.color { r = r.color(c); }
-                            // Places' folders show whether they are open, and files read as sounds.
-                            match &it.what {
-                                What::Folder { .. } => r = r.glyph(if open_keys.contains(&it.key) { "▾" } else { "▸" }),
-                                What::PlaceFile { .. } | What::LibFile(_) => r = r.glyph("∿"),
-                                _ => {}
-                            }
-                            // A track's tickbox: shown or hidden, for this person only (Browser.tsx `shown`).
-                            if let What::Track(id) = &it.what {
-                                let (v7, id, on) = (view.clone(), id.clone(), !it.dim);
-                                r = r.leading(div().flex_none().on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                                    .child(crate::kit::Checkbox::new(SharedString::from(format!("show-{id}")), "", on)
-                                        .name(format!("Show {}", it.title))
-                                        .info(format!("{}: untick to hide it, for you only", it.title))
-                                        .on_toggle(move |on, _, cx| { let id = id.clone(); v7.update(cx, |this, cx| this.doc.update(cx, |d, cx| d.hide_tracks(&[id], !on, cx))).ok(); })));
-                            }
-                            let track_id = if let What::Track(id) = &it.what { Some(id.clone()) } else { None };
-                            let v8 = view.clone();
+                            // My Library's files read as sounds.
+                            if matches!(it.what, What::LibFile(_)) { r = r.glyph("∿"); }
                             let short = tall && it.sub.is_none();
                             let (v1, v2, v3, a, b, c) = (view.clone(), view.clone(), view.clone(), it.clone(), it.clone(), it.clone());
                             // A plug-in drags onto the device chain (Add Plug-in at the drop).
                             let drag = match &it.what { What::Plugin(id) => Some(super::devices::PluginDrag { id: id.clone(), name: it.title.to_string() }), _ => None };
-                            // A Place's or My Library's file drags onto the timeline.
+                            // A My Library file drags onto the timeline.
                             let file = match &it.what {
-                                What::PlaceFile { place, path, name } => Some(FileDrag { hash: String::new(), name: name.clone(), from: FileFrom::Place { place: place.clone(), path: path.clone() } }),
                                 What::LibFile(f) => Some(FileDrag { hash: f.hash.clone(), name: f.name.clone(), from: FileFrom::Library(f.clone()) }),
                                 _ => None,
                             };
@@ -1105,11 +877,6 @@ impl Render for BrowserPanel {
                                 // The drop mark: 1 px of the accent above or below the row.
                                 .when_some(mark, |d, after| d.relative().child(div().absolute().left_0().right_0().h(px(theme::LINE_W)).bg(theme::c(theme::ACCENT))
                                     .when(after, |m| m.bottom_0()).when(!after, |m| m.top_0())))
-                                // A track's menu: Hide or Show Track, Show Only This Track, Show All Tracks.
-                                .when_some(track_id, |d, id| d.on_mouse_down(gpui::MouseButton::Right, move |ev, window, cx| {
-                                    let (id, at) = (id.clone(), ev.position);
-                                    v8.update(cx, |this, cx| this.track_menu(&id, at, window, cx)).ok();
-                                }))
                                 // A project's own menu (right-click), Mac menu in the Mac app.
                                 .when(is_project, |d| d.on_mouse_down(gpui::MouseButton::Right, move |ev, window, cx| {
                                     v3.update(cx, |this, cx| { this.selected = Some(c.key.clone()); this.project_menu(&c, ev.position, window, cx); cx.notify(); }).ok();
@@ -1126,7 +893,7 @@ impl Render for BrowserPanel {
                                     })
                                     .on_double(move |_, _, cx| {
                                         // A project and the Trash's last line already acted on the click.
-                                        if !matches!(b.what, What::Project(_) | What::EmptyTrash | What::Folder { .. }) { v2.update(cx, |this, cx| this.activate(&b, cx)).ok(); }
+                                        if !matches!(b.what, What::Project(_) | What::EmptyTrash) { v2.update(cx, |this, cx| this.activate(&b, cx)).ok(); }
                                     }),
                                 )
                                 .into_any_element()
@@ -1141,7 +908,7 @@ impl Render for BrowserPanel {
 }
 
 impl BrowserPanel {
-    /// What the list says with no rows: My Library's state, Places without the app, else the section's line.
+    /// What the list says with no rows: My Library's state, else the section's line.
     fn empty_line(&self, cx: &App) -> String {
         use super::state::MyLibrary;
         let lib = self.lib.read(cx);
@@ -1151,7 +918,6 @@ impl BrowserPanel {
                 MyLibrary::Loading | MyLibrary::NotLoaded => "Loading…".into(),
                 MyLibrary::Got(_) => editor_core::browse::LIBRARY_EMPTY.into(),
             },
-            Section::Places if self.live.as_ref().is_none_or(|l| l(cx).is_none()) => "Places work once the Togeda app is running.".into(),
             s => empty_text(s).into(),
         }
     }
@@ -1214,7 +980,6 @@ impl BrowserPanel {
 fn hint(s: Section) -> Option<&'static str> {
     match s {
         Section::Library => Some(editor_core::browse::LIBRARY_HINT),
-        Section::Places => Some("Folders on this computer. Only you see them. Files you drag into the project are uploaded and shared with everyone in it."),
         _ => None,
     }
 }
@@ -1233,12 +998,9 @@ pub fn scratch_dir() -> std::path::PathBuf {
 fn empty_text(s: Section) -> &'static str {
     match s {
         Section::Projects => "No projects in Music › Togeda yet.",
-        Section::Tracks => "No tracks.",
         Section::Sections => "No sections. Add one from the ruler's menu.",
-        Section::Recordings => "No recordings yet. Jams from the Session app and takes you record land here.",
         Section::Plugins => "No plug-ins found yet.",
         Section::Library => editor_core::browse::LIBRARY_EMPTY,
-        Section::Places => "Pin a folder of samples or stems to drag from it.",
     }
 }
 
@@ -1246,10 +1008,9 @@ fn empty_text(s: Section) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
-    /// A Sections or Tracks row acts on one click (the old browser): the playhead goes to the section, the timeline
-    /// shows the track.
+    /// A Sections row acts on one click (the old browser): the playhead goes to the section.
     #[gpui::test]
-    fn a_click_on_a_section_or_track_row_goes_there(cx: &mut gpui::TestAppContext) {
+    fn a_click_on_a_section_row_goes_there(cx: &mut gpui::TestAppContext) {
         let dir = tempfile::tempdir().unwrap();
         let file = editor_core::fixture::make_project(dir.path(), "Night Drive").unwrap().togeda;
         let doc = cx.new(|_| crate::panels::Doc::open(&file, "anna").unwrap());
@@ -1264,10 +1025,9 @@ mod tests {
         let (view, cx) = cx.add_window_view(|_, cx| BrowserPanel::new(doc.clone(), lib, cx));
         view.update(cx, |b, cx| {
             b.click_row(&item("s:a", "Verse", What::Section(1920.0)), cx);
-            b.click_row(&item("t:t1", "Drums", What::Track("t1".into())), cx);
         });
         cx.run_until_parked();
-        assert_eq!(*seen.borrow(), vec!["go 1920".to_string(), "reveal t1".to_string()]);
+        assert_eq!(*seen.borrow(), vec!["go 1920".to_string()]);
     }
 
     #[test]
@@ -1285,7 +1045,7 @@ mod tests {
         lib.marks.pin(&lib.projects[1].file.clone(), true);
         lib.marks.trash(&lib.projects[2].file.clone(), true, 5.0);
         let song = project::edit::Editor::new(loro::LoroDoc::new(), None, "t", project::edit::Env::real()).song();
-        let v = items(Section::Projects, &song, "New", &lib, &BTreeSet::new(), 10.0);
+        let v = items(Section::Projects, &song, "New", &lib, 10.0);
         let titles: Vec<&str> = v.iter().map(|i| i.title.as_str()).collect();
         assert_eq!(titles, vec!["", "Old", "", "New", "", "Gone", "Empty Trash…"]);
         let groups: Vec<&str> = v.iter().filter_map(|i| i.group.as_deref()).collect();

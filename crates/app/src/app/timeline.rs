@@ -232,7 +232,7 @@ pub(super) struct Timeline {
     pub(super) head_naming: Option<timeline_header::HeadNaming>,
     /// A volume or pan box being typed in place (a click on it without a drag).
     pub(super) box_typing: Option<timeline_header::BoxTyping>,
-    /// A Place's or My Library's file dragged over a track: the drop mark's x, top and height (canvas px).
+    /// A My Library file dragged over a track: the drop mark's x, top and height (canvas px).
     pub(super) file_drop: Option<(f32, f32, f32)>,
     /// The section pills as drawn last frame (marker id, pill), for the pointer.
     pub(super) pills: Rc<RefCell<Vec<(String, crate::sections::Pill)>>>,
@@ -1877,7 +1877,7 @@ impl Render for Timeline {
                     .on_drag_move::<crate::panels::devices::PluginDrag>(cx.listener(|this, ev: &gpui::DragMoveEvent<crate::panels::devices::PluginDrag>, _, cx| this.card_over(ev.event.position, ev.bounds.contains(&ev.event.position), cx)))
                     .on_drop(cx.listener(|this, d: &crate::panels::devices::FxDrag, window, cx| { let (at, alt) = (window.mouse_position(), window.modifiers().alt); this.card_dropped(d, at, alt, cx) }))
                     .on_drop(cx.listener(|this, d: &crate::panels::devices::PluginDrag, window, cx| { let at = window.mouse_position(); this.plugin_dropped(d, at, cx) }))
-                    // A Place's or My Library's file from the browser: onto the track under the drop at its grid line.
+                    // A My Library file from the browser: onto the track under the drop at its grid line.
                     .on_drag_move::<crate::panels::browser::FileDrag>(cx.listener(|this, ev: &gpui::DragMoveEvent<crate::panels::browser::FileDrag>, _, cx| this.file_over(ev, cx)))
                     .on_drop(cx.listener(|this, d: &crate::panels::browser::FileDrag, window, cx| {
                         this.drop_browser_file(d, window.mouse_position(), cx);

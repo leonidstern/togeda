@@ -1,6 +1,6 @@
 //! Getting audio in (web main.tsx `importAt`, `dropItem`, the Cmd+V rule): File › Import Audio…, files dragged from the
-//! Finder onto the arrangement, Cmd+V with files copied in the Finder, and a file of Places or My Library from the
-//! browser (dragged, or a double-click).
+//! Finder onto the arrangement, Cmd+V with files copied in the Finder, and a My Library file from the browser
+//! (dragged, or a double-click).
 //! Each file is kept in the project's Audio Files and read by the app (WAV only without it), then goes in as one Undo
 //! step: the first onto the track it was put on, every other file on a new track right under it
 //! (editor_core::import::place_audio).
@@ -181,7 +181,7 @@ impl Timeline {
         }).detach();
     }
 
-    /// A Place's or My Library's file put on the selected audio track at the playhead, else on a new track
+    /// A My Library file put on the selected audio track at the playhead, else on a new track
     /// (double-click).
     pub(in crate::app) fn add_fetched_file(&mut self, name: &str, from: &FileFrom, cx: &mut Context<Self>) {
         let Some(doc) = self.doc.clone() else { return };
@@ -190,20 +190,15 @@ impl Timeline {
         let w = Where { onto: sel.clone(), after: sel.or_else(|| self.rows().last().cloned()), tick, paste: false };
         self.fetch_then_import(name.to_string(), from.clone(), w, cx);
     }
-    /// Reads a Place's file through the app, or downloads a My Library file from the project it came in (checked by
-    /// its SHA-256), into a scratch folder; then it goes in as a dropped file does (kept in Audio Files, one Undo step).
+    /// Downloads a My Library file from the project it came in (checked by its SHA-256) into a scratch folder; then it goes in as a dropped file does (kept in Audio Files, one Undo step).
     fn fetch_then_import(&mut self, name: String, from: FileFrom, w: Where, cx: &mut Context<Self>) {
-        let Some(live) = self.live() else { return self.status("Adding files from Places and My Library needs the Togeda app, which isn't connected.") };
+        let Some(live) = self.live() else { return self.status("Adding files from My Library needs the Togeda app, which isn't connected.") };
         self.status(format!("Getting {name}…"));
         let dir = crate::panels::browser::scratch_dir();
         let job = self.shared.job("An import");
         cx.spawn(async move |this, cx| {
             let _job = job;
             let got: anyhow::Result<PathBuf> = match from {
-                FileFrom::Place { place, path } => match live.clone().read_place(place, path).await {
-                    Ok(bytes) => (|| { std::fs::create_dir_all(&dir)?; let p = dir.join(&name); std::fs::write(&p, bytes)?; anyhow::Ok(p) })(),
-                    Err(e) => Err(e),
-                },
                 FileFrom::Library(f) => {
                     let site = editor_core::share::Site::from_env();
                     let l = live.clone();
@@ -234,7 +229,7 @@ impl Timeline {
         });
         if mark != self.file_drop { self.file_drop = mark; cx.notify(); }
     }
-    /// A Place's or My Library's file dropped on the arrangement: fetched, then in as a file from the Finder goes in at
+    /// A My Library file dropped on the arrangement: fetched, then in as a file from the Finder goes in at
     /// the drop (the audio track under it at the grid line, else a new track); loops warp as on import.
     pub(in crate::app) fn drop_browser_file(&mut self, d: &crate::panels::browser::FileDrag, at: gpui::Point<gpui::Pixels>, cx: &mut Context<Self>) {
         self.file_drop = None;

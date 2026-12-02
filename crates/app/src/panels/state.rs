@@ -1,8 +1,8 @@
 //! What the panels and the timeline read and change. `Doc` is the open project: its `EditDoc` (the `Editor` with
 //! writes and undo by name, the file it saves to) and the `Song` read after each write, plus the person's own view state (selected track, hidden tracks). `Library` is what the
-//! computer and the Togeda app offer: Mac projects in ~/Music/Togeda, the app's plug-ins and Places. The root view
+//! computer and the Togeda app offer: Mac projects in ~/Music/Togeda, the app's plug-ins. The root view
 //! owns one of each as a GPUI entity and feeds `Library` from the app link; panels observe them.
-use applink::msg::{Place, PluginDesc};
+use applink::msg::PluginDesc;
 use gpui::{Context, EventEmitter};
 use crate::edit::EditDoc;
 use project::edit::agent_edits::AgentEdit;
@@ -459,12 +459,8 @@ pub struct Library {
     pub marks: editor_core::projects::Marks,
     pub plugins: Vec<PluginDesc>,
     pub scanning: bool,
-    pub places: Vec<Place>,
-    /// Is the Togeda app connected (plug-ins, Places and playback come from it)?
+    /// Is the Togeda app connected (plug-ins and playback come from it)?
     pub app: bool,
-    /// Places' folders open in the browser and what the app listed in them (by `browse::folder_key`).
-    pub place_open: std::collections::BTreeSet<String>,
-    pub place_lists: std::collections::HashMap<String, editor_core::browse::Listing>,
     /// My Library: the account's files, once asked for.
     pub my_library: MyLibrary,
 }

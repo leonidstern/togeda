@@ -221,7 +221,7 @@ actions!(
         BypassAll,
         /// Measure Loudness… (right-click menus, no key): the mix of the selected time, else the whole project.
         MeasureLoudness,
-        /// Togeda › Settings… (Cmd+,): the app's Settings (General, Plug-ins, MIDI, Places).
+        /// Togeda › Settings… (Cmd+,): the app's Settings (General, Plug-ins).
         AppSettings,
         /// The info bar's Audio: the Audio menu (Output, Input, Plug-ins), or closes it.
         ShowAudio,

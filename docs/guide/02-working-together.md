@@ -45,7 +45,6 @@ audition on their own:
 - **Touch** and **Latch** automation modes. Others see the points you write.
 - Your **picture offset** on a picture track.
 - Your **MIDI mappings**. They follow you, not the project.
-- Your **Places**, the folders on your computer.
 - **Following** someone (below). It moves your playhead, not theirs.
 
 Plug-ins play on the listener's own computer, through their own Togeda
@@ -622,18 +621,15 @@ project sooner. You always know which one you hear:
 
 ![A clip playing its quick copy, and the count in the info bar](images/quick-copy.png)
 
-## My Library and Places
+## My Library
 
 **Your sounds, in every project.**
 
 - **My Library** holds audio from all your projects. A file from there needs
   no upload. Its clip is on the track the moment you drop it, and fills in
   as the audio arrives.
-- **Places** shows folders on your computer. Choose **Add Folder…**. In a
-  browser, Chrome and Edge open folders themselves; in Safari and Firefox,
-  use [the Togeda app](03-togeda-app.md). Only you see your Places. A file you drag
-  from Places into the project is uploaded, so everyone in the project can
-  hear it. The file in your folder stays as it is.
+- Files dragged in from the Finder are copied into the project, so everyone
+  in the project can hear them. The file in your folder stays as it is.
 - **Save to Computer…** on a file or clip saves it as a WAV. In the Togeda
   app it goes into the project's **Bounced Files**, and the Finder shows it.
 
@@ -648,5 +644,5 @@ projects](01-getting-started.md#your-projects).
 **Jam on your phone, finish in Togeda.** The host of a jam room in the
 **Session** app on iPhone or iPad can choose **Connect with Togeda** and
 pick a Togeda project. The jam is recorded with one clip per player and
-lands in the project's **Recordings** section. Everyone in the room gets a
+lands in the project. Everyone in the room gets a
 link to view and export it. The owner can make them editors from **Share**.

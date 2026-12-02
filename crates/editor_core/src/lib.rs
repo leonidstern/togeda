@@ -93,7 +93,6 @@ pub mod crash;
 pub mod rack_view;
 pub mod kit_update;
 pub mod ranges;
-pub mod recordings;
 pub mod ruler;
 pub mod record;
 pub mod rows;

@@ -7,8 +7,8 @@ work. This folder's parts:
 | Module | What it is | Web source |
 | --- | --- | --- |
 | `src/kit/` | Togeda's own controls: `theme` (theme.css tokens), `Push`, `Tool`, `Seg`, `Select`, `Checkbox`, `ListRow`, `GroupRow`, `Menu`, `TextField` (IME, selection, copy and paste), `sheet` | `web/src/ui/kit.tsx`, `theme.css` |
-| `src/panels/state.rs` | `Doc` (the open project: its `EditDoc`, `Song`, selected track, hidden tracks, last step's name) and `Library` (Mac projects, the app's plug-ins and Places) | `arrange/ui/ctx.ts` |
-| `src/panels/browser.rs` | Browser: search, sections (Projects, Tracks, Sections, Plug-ins, Places), list | `Browser.tsx` |
+| `src/panels/state.rs` | `Doc` (the open project: its `EditDoc`, `Song`, selected track, hidden tracks, last step's name) and `Library` (Mac projects, the app's plug-ins) | `arrange/ui/ctx.ts` |
+| `src/panels/browser.rs` | Browser: search, sections (Projects, Sections, My Library, Plug-ins; Collections always open), list | `Browser.tsx` |
 | `src/panels/side.rs` | Comments (Chat · Notes) and History (Versions · Undo) | `Collab.tsx`, History |
 | `src/panels/devices.rs` | The selected track's device chain (read only for now) | `TrackView.tsx` |
 | `src/panels/tabs.rs` | Project tab row | `web/src/tabBar.ts` |
@@ -56,7 +56,7 @@ its canvas's place for the mouse (`Timeline::area`), so panels can move around i
 `BrowserPanel::new(doc, lib, cx)`, `SidePanel::new(doc, Kind::Comments, cx)`, `DevicePanel::new(doc, cx)`,
 `TabRow::new(tabs)`, `ExportSheet::new(doc, has_loop, has_selection, can_video, cx)`, `SettingsSheet::new(doc, can_edit, cx)`.
 Call `kit::init(cx)` once at start (text field keys). Panels answer with events the root handles:
-`DocEvent::Show { tick }`, `BrowserEvent` (open a project, add a file or plug-in, open a Place), `TabEvent` (select,
+`DocEvent::Show { tick }`, `BrowserEvent` (open a project, add a file or plug-in), `TabEvent` (select,
 close, new), `ExportEvent::Run(opts)` (ask the app to render) and `SettingsEvent::Close`. Not wired in the window yet:
 `BrowserEvent`, the tab row (one project per window for now), the Export and Settings sheets (no menu to open them).
 
@@ -64,14 +64,14 @@ close, new), `ExportEvent::Run(opts)` (ask the app to render) and `SettingsEvent
 
 `cargo run --bin gpui-timeline -- <project folder> [--no-app]` opens the real window with the panels.
 `cargo run --bin panels` opens every panel around a stand-in for the timeline on a made-up project (the plug-ins,
-Places, versions and the device chain's plug-ins are made up there; comments, files, sections and undo are real
-writes). `--section Projects|Tracks|Sections|Plug-ins|Places`, `--side chat|notes|versions|undo`,
+versions and the device chain's plug-ins are made up there; comments, files, sections and undo are real
+writes). `--section Projects|Sections|My Library|Plug-ins`, `--side chat|notes|versions|undo`,
 `--sheet export|settings`, `--seconds N` to quit. On Linux it needs `libxkbcommon-dev`; screenshots in `shots/` were
 taken under Xvfb with `import -window root`.
 
 ## Not yet
 
-Recordings, My Library and Collections in the browser; drags from the browser onto the timeline; the preview bar;
+My Library in the browser; drags from the browser onto the timeline; the preview bar;
 voice notes, Ask Agent and agent edits in Chat; pins' cards on the timeline; plug-in cards' parameters, bypass and
 reorder (with the mixer's insert edits); Video and To Share in Export; the export's progress; the Togeda guide's
 screenshots move to these panels when the Mac window switches to GPUI.
