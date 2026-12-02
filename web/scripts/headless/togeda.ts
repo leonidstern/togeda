@@ -292,7 +292,9 @@ async function saveLocked(o: Open) {
   // The window has the project open: it brings the edits in and writes the file (one writer).
   if (windowHas(o.own) && basename(dirname(o.file)) !== "Backups" && basename(dirname(o.file)) !== "Agents") {
     const answer = await askWindow(o.own, { song: new Uint8Array(await blob.arrayBuffer()) }, 60_000);
-    if (answer === "ok") { o.read = stamp(o.file); return; }
+    // o.read stays as it was: the window may have written its own unsaved edits too, which this copy doesn't hold,
+    // so a serve opens the file again (saveKept) and a later save merges them in.
+    if (answer === "ok") return;
     throw new Error(answer === null ? "Togeda has this project open and didn't take the edit (waited 60 s): nothing was saved" : `Togeda has this project open and didn't take the edit: ${answer}`);
   }
   const tmp = `${o.file}.${process.pid}.part`;
@@ -746,9 +748,10 @@ async function analyzeAt(o: Open, spec: string, b: { from?: string; to?: string 
     else execFileSync(bin, [...args, "--print-inputs", String(idx), dir]);
     const bpm = m.bpmAt(m.framesToTicks(at)), [sigNum, sigDen] = m.sigAt(m.framesToTicks(at));
     const auto = fxAutomation(m, t.id);
-    const through = async (upto: number, out: string) => {
+    // (`force`: the plug-in looked at plays even when it's off; the ones before it play as the project has them)
+    const through = async (upto: number, force: boolean, out: string) => {
       ws.h ??= await openHost(undefined, { turn: t.fx.some(takesTurns) });
-      const slots = t.fx.map((sl, i) => ({ key: sl.key, plugin: sl.plugin, bypass: i > upto || (i < upto ? fxOff(t, sl) : false), by: sl.by, params: sl.params, auto: auto[sl.key] ?? {}, state: slotState(o, sl) }));
+      const slots = t.fx.map((sl, i) => ({ key: sl.key, plugin: sl.plugin, bypass: i > upto || (i < upto || !force ? fxOff(t, sl) : false), by: sl.by, params: sl.params, auto: auto[sl.key] ?? {}, state: slotState(o, sl) }));
       // printChain deletes its input and events when done: each pass gets its own copies (the input is read again
       // as "before" for the first plug-in, and twice for a later one).
       const ev = join(dir, `ev${idx}.bin`), inCopy = join(dir, `tap-in-${upto}.f32`), evCopy = join(dir, `tap-ev-${upto}.bin`);
@@ -761,12 +764,13 @@ async function analyzeAt(o: Open, spec: string, b: { from?: string; to?: string 
     };
     const look = (f32: string, wav: string) => {
       const buf = readFileSync(f32), x = new Float32Array(buf.buffer, buf.byteOffset, frames * 2);
-      wav24(wav, x.subarray(skip, frames), x.subarray(frames + skip, frames * 2));
+      // (float: a plug-in that goes past full scale is measured as it plays, not clipped)
+      wavF32(wav, x.subarray(skip, frames), x.subarray(frames + skip, frames * 2));
       return lookOf(renderJson<Analysis>(["analyze-wav", wav]), { range: "", project: { bpm: 0 }, plugins: "", silent: [], sections: [], tracks: [] });
     };
     // Before: the chain up to the plug-in (the input itself for the first one); after: with it.
-    const pre = k > 0 ? await through(k - 1, join(dir, "tap-before.f32")) : input;
-    const post = await through(k, join(dir, "tap-after.f32"));
+    const pre = k > 0 ? await through(k - 1, false, join(dir, "tap-before.f32")) : input;
+    const post = await through(k, true, join(dir, "tap-after.f32"));
     const a1 = look(pre, join(dir, "tap-before.wav")), a2 = look(post, join(dir, "tap-after.wav"));
     const barAt = (f: number) => bar(o, m.framesToTicks(f));
     const brief = (l: Look) => ({ lufs: l.lufs, truePeak: l.truePeak, loudnessRange: l.loudnessRange, crestDb: l.dynamics.crestDb, punchDb: l.dynamics.punchDb, balance: l.balance, correlation: l.mono.correlation });
@@ -1184,7 +1188,7 @@ async function stockSounds(o: Open, say: (w: string) => void): Promise<{ track: 
       const cs = o.model.clips().filter((c) => c.span.t === t.id && !c.notes && !c.mute && !c.lane);
       const from = Math.min(...cs.map((c) => c.span.s)), to = Math.max(...cs.map((c) => o.model.clipEnd(c)));
       await bounce(o, { out: stem, track: t.name, from: bar(o, from), to: bar(o, to), tail: 0, tailGiven: true, stems: false, heard: false, dry: true });
-      const feats = await featuresFor([stem, ...lib], renderBin());
+      const feats = await featuresFor([stem, ...lib], renderBin(), undefined, stem);
       const me = feats.get(stem);
       if (!me) continue;
       feats.delete(stem);
@@ -1941,9 +1945,20 @@ async function printPluginsNow(o: Open, from: number, to: number, main: boolean,
       if (serving && keepBudget() > 0) {
         const id = `render:keep:${o.project}:${t.id}`;
         const was = keptChains.get(id);
-        keptChains.set(id, { used: Date.now(), epoch: (was?.epoch ?? 0) + 1 });
-        for (const sl of slots) sl.key = `${sl.key}.${createHash("sha1").update(JSON.stringify([sl.plugin, sl.state, sl.params])).digest("hex").slice(0, 10)}`;
-        return { id, keep: true, epoch: keptChains.get(id)!.epoch, name: t.name, trackName: `${t.name} (render)`, project: o.project, projectName: o.name, slots,
+        // A plug-in whose settings changed since the last print takes them in place ("setState"), so Omnisphere
+        // isn't made again for a new patch or a knob (Leo 2026-12-02, "optimize it so it wont spend so much
+        // time"): its key names only the plug-in and stays, the settings' hash is kept beside it. A plug-in with no
+        // saved state (nothing for setState to take) still loads afresh when its values change.
+        const hashes = new Map<string, string>(), restate: { key: string; state: unknown; params: unknown }[] = [];
+        for (const sl of slots) {
+          const settings = createHash("sha1").update(JSON.stringify([sl.state, sl.params])).digest("hex").slice(0, 10);
+          sl.key = sl.state ? `${sl.key}.${createHash("sha1").update(sl.plugin).digest("hex").slice(0, 10)}` : `${sl.key}.${createHash("sha1").update(JSON.stringify([sl.plugin, settings])).digest("hex").slice(0, 10)}`;
+          hashes.set(sl.key, settings);
+          const before = was?.slots.get(sl.key);
+          if (sl.state && before && before !== settings) restate.push({ key: sl.key, state: sl.state, params: sl.params });
+        }
+        keptChains.set(id, { used: Date.now(), epoch: (was?.epoch ?? 0) + 1, slots: hashes });
+        return { id, keep: true, restate, epoch: keptChains.get(id)!.epoch, name: t.name, trackName: `${t.name} (render)`, project: o.project, projectName: o.name, slots,
           input: join(dir, index < 0 ? "input.f32" : `in${index}.f32`), output: join(dir, index < 0 ? "main.f32" : `t${index}.f32`),
           ...(index >= 0 ? { events: join(dir, `ev${index}.bin`) } : {}), frames, at, bpm, sigNum, sigDen };
       }
@@ -3856,11 +3871,13 @@ async function spectrasonicsLoad(o: Open, t: Track, s: FxSlot, name: string, a: 
     const lib = mappedLibrary(product);
     if (!lib) throw new Error(`togeda library map ${product} first`);
     const role = String(a.flags.role ?? t.role ?? guessRole(t.name) ?? "chords");
-    const cats = PART_CATEGORIES[gateOf(t, role)] ?? PART_CATEGORIES[role] ?? PART_CATEGORIES.chords;
+    // (a --role given says the part itself: the track name's own gate, a kick or a shaker, only when it isn't)
+    const gate = a.flags.role !== undefined ? (role as Gate) : gateOf(t, role);
+    const cats = PART_CATEGORIES[gate] ?? PART_CATEGORIES[role] ?? PART_CATEGORIES.chords;
     // A role's own words in a patch's name come first (a shaker for the top, a rim or clack for the rim…), then the vibe.
     const HINT: Record<string, RegExp> = { top: /shak|hat|tick|maraca|cabasa|tamb|seed|rattle/i, rim: /\brim|clack|stick|click|snap|knock|wood/i, kick: /kick|taiko|strike|boom|thud|low drum|bass drum/i,
       impact: /\bhit|impact|boom|slam|stab|thump/i, sub: /\bsub|808|sine|low end/i, drone: /drone|hum|organ|bowed/i, texture: /texture|noise|air|wind|grain|dust|scape/i };
-    const hint = HINT[gateOf(t, role)];
+    const hint = HINT[gate];
     const ranked0 = libRank(lib.entries.filter((e) => e.kind !== "multi"), cats, words);
     const ranked = hint ? [...ranked0.filter((x) => hint.test(x.e.name)), ...ranked0.filter((x) => !hint.test(x.e.name))] : ranked0;
     if (a.flags.list !== undefined) { o.readOnly = true; const n = a.flags.list === true ? 20 : num(a.flags.list, "list"); return [`${p.name}'s vibe: ${vibeLine(words)}; ${role}: ${cats.join(", ")}`, ...ranked.slice(0, n).map((x, i) => `${i + 1} ${entryLine(x.e)}  (${x.matched.join(", ")})`), `${ranked.length} found`].join("\n"); }
@@ -4057,7 +4074,8 @@ function profileThird(p: Profile): { db: number[]; songs: number } | null {
       const key = `played:${sg.file.replace(/^https?:\/\//, "").replace(/[?#].*$/, (q) => (/[?&]v=/.test(q) ? q.match(/[?&]v=[\w-]+/)![0] : ""))}`, f = linkMusicFile(key);
       if (existsSync(f)) mu = JSON.parse(readFileSync(f, "utf8"));
     } else if (existsSync(sg.file)) mu = JSON.parse(execFileSync(renderBin(), ["music", sg.file], { encoding: "utf8", maxBuffer: 256 << 20 }));
-    if (mu?.ear?.third?.db?.length === THIRD_HZ.length) rows.push(mu.ear.third.db);
+    // (a row with a band missing, null for a silent one, would spoil that band's average: left out)
+    if (mu?.ear?.third?.db?.length === THIRD_HZ.length && mu.ear.third.db.every((x) => typeof x === "number" && Number.isFinite(x))) rows.push(mu.ear.third.db);
   }
   if (!rows.length) return null;
   const pow = THIRD_HZ.map((_, b) => rows.reduce((a, r) => a + 10 ** (r[b] / 10), 0) / rows.length);
@@ -4183,6 +4201,14 @@ function wav24(path: string, l: Float32Array, r: Float32Array) {
   for (let i = 0; i < n; i++) for (const [c, x] of [[0, l[i]], [1, r[i]]] as const) b.writeIntLE(Math.round(Math.max(-1, Math.min(1, x)) * 8388607), 44 + i * 6 + c * 3, 3);
   writeFileSync(path, b);
 }
+/** A WAV (32-bit float stereo, 48 kHz) from planar samples: nothing past full scale is clipped. */
+function wavF32(path: string, l: Float32Array, r: Float32Array) {
+  const n = l.length, b = Buffer.alloc(44 + n * 8);
+  b.write("RIFF", 0); b.writeUInt32LE(36 + n * 8, 4); b.write("WAVEfmt ", 8); b.writeUInt32LE(16, 16); b.writeUInt16LE(3, 20); b.writeUInt16LE(2, 22);
+  b.writeUInt32LE(48000, 24); b.writeUInt32LE(48000 * 8, 28); b.writeUInt16LE(8, 32); b.writeUInt16LE(32, 34); b.write("data", 36); b.writeUInt32LE(n * 8, 40);
+  for (let i = 0; i < n; i++) { b.writeFloatLE(l[i], 44 + i * 8); b.writeFloatLE(r[i], 48 + i * 8); }
+  writeFileSync(path, b);
+}
 /**
  * Level-matched A/B (Leo 2026-11-28, compare 6): the mix's stretch (the bars given, else its loudest
  * --seconds) and the reference's loudest stretch of the same length, each brought to -16 LUFS, then
@@ -4203,14 +4229,17 @@ async function abClips(o: Open, a: Args): Promise<string> {
     for (let i = 0; i + step <= x.l.length; i += step) { let s2 = 0; for (let k = i; k < i + step; k++) s2 += x.l[k] * x.l[k] + x.r[k] * x.r[k]; e.push(s2); }
     const w = Math.max(1, Math.floor(len / step));
     let best = 0, bestE = -1, run2 = e.slice(0, w).reduce((p, q) => p + q, 0);
-    for (let i = 0; i + w <= e.length; i++) { if (i) run2 += e[i + w - 1] - e[i - 1]; if (run2 > bestE) bestE = run2, best = i; }
+    // (only starts where the whole stretch fits: a loud last block can't cut it short)
+    for (let i = 0; i + w <= e.length && (i === 0 || i * step + len <= x.l.length); i++) { if (i) run2 += e[i + w - 1] - e[i - 1]; if (run2 > bestE) bestE = run2, best = i; }
     const at = best * step;
     return { l: x.l.slice(at, at + len), r: x.r.slice(at, at + len) };
   };
   const A = ranged ? { l: A0.l.slice(0, n), r: A0.r.slice(0, n) } : loudest(A0, n), B = loudest(B0, Math.min(n, B0.l.length));
   // Each to -16 LUFS (its integrated loudness from togeda-render).
   const lufsOf = (x: { l: Float32Array; r: Float32Array }, name: string) => { const f = join(dir, name); wav24(f, x.l, x.r); return renderJson<{ lufs: number }>(["analyze-wav", f]).lufs; };
-  const la = lufsOf(A, "a.wav"), lb = lufsOf(B, "b.wav"), ga = 10 ** ((-16 - la) / 20), gb = 10 ** ((-16 - lb) / 20);
+  // (a stretch too quiet to measure stays as it is: its loudness says null)
+  const gain = (l: number | null) => (typeof l === "number" && Number.isFinite(l) ? 10 ** ((-16 - l) / 20) : 1);
+  const la = lufsOf(A, "a.wav"), lb = lufsOf(B, "b.wav"), ga = gain(la), gb = gain(lb);
   const scale = (x: { l: Float32Array; r: Float32Array }, g: number) => ({ l: x.l.map((v) => v * g), r: x.r.map((v) => v * g) });
   const As = scale(A, ga), Bs = scale(B, gb), gap = new Float32Array(24000);
   const seq = [As, Bs, As, Bs], total = seq.reduce((t, x) => t + x.l.length + gap.length, 0), L = new Float32Array(total), R = new Float32Array(total);
@@ -4220,12 +4249,14 @@ async function abClips(o: Open, a: Args): Promise<string> {
   mkdirSync(outDir, { recursive: true });
   const out = a.flags.out ? resolve(String(a.flags.out)) : join(outDir, `${o.name} - AB with ${basename(ref).replace(/\.[^.]+$/, "")}.wav`);
   wav24(out, L, R);
-  wav24(out.replace(/\.wav$/, " - A.wav"), As.l, As.r);
-  wav24(out.replace(/\.wav$/, " - B.wav"), Bs.l, Bs.r);
+  // (A and B beside it: " - A.wav" in place of ".wav", else after the whole name, never the sequence's own path)
+  const apart = (suffix: string) => (out.endsWith(".wav") ? out.slice(0, -4) + suffix : out + suffix);
+  wav24(apart(" - A.wav"), As.l, As.r);
+  wav24(apart(" - B.wav"), Bs.l, Bs.r);
   rmSync(dir, { recursive: true, force: true });
   let clip = 0;
   for (const x of [As.l, As.r, Bs.l, Bs.r]) for (let i = 0; i < x.length; i++) if (Math.abs(x[i]) > clip) clip = Math.abs(x[i]);
-  return JSON.stringify({ file: out, order: "A (yours), B (reference), A, B", seconds: r1(A.l.length / 48000), loudness: { mixWas: la, referenceWas: lb, both: -16 },
+  return JSON.stringify({ file: out, order: "A (yours), B (reference), A, B", seconds: r1(A.l.length / 48000), loudness: { mixWas: la, referenceWas: lb, both: Number.isFinite(la) && Number.isFinite(lb) ? -16 : null },
     ...(clip > 1 ? { note: "a quieter part was raised past full scale and clipped: try --seconds or other bars" } : {}) }, null, 2);
 }
 
@@ -4436,20 +4467,20 @@ async function offerCmd(o: Open, a: Args): Promise<string> {
 }
 
 /** togeda similar's answer: the reference against every audio file under the folders (your sound places by default). */
-async function similarText(ref: string, a: Args, asJson: boolean): Promise<string> {
+async function similarText(ref: string, a: Args, asJson: boolean, given = ref): Promise<string> {
   const ins = a.flags.in ? [String(a.flags.in)] : [];
   for (let i = 0; i < process.argv.length; i++) if (process.argv[i] === "--in" && process.argv[i + 1] && !ins.includes(process.argv[i + 1])) ins.push(process.argv[i + 1]);
   const roots = ins.length ? ins.map((x) => home(x)) : [...soundRoots(), join(KEEP, "freesound")].filter((d) => existsSync(d));
   const files = audioUnder(roots, AUDIO_EXT).filter((f) => f !== ref);
   const t0 = Date.now();
-  const feats = await featuresFor([ref, ...files], renderBin(), (d, n) => { if (n > 50 && d % 50 === 0) process.stderr.write(`\rreading ${d}/${n} files…${d === n ? "\n" : ""}`); });
+  const feats = await featuresFor([ref, ...files], renderBin(), (d, n) => { if (n > 50 && d % 50 === 0) process.stderr.write(`\rreading ${d}/${n} files…${d === n ? "\n" : ""}`); }, given !== ref ? ref : undefined);
   const rf = feats.get(ref);
   if (!rf) throw new Error(`can't read ${ref}`);
   feats.delete(ref);
   const by = String(a.flags.by ?? "all") as By;
   if (!["all", "timbre", "rhythm", "harmony"].includes(by)) throw new Error("--by timbre, rhythm or harmony");
   const ranked = rank(rf, feats, by).slice(0, a.flags.max ? num(a.flags.max, "max") : 20);
-  if (asJson) return JSON.stringify({ reference: ref, compared: feats.size, by, closest: ranked }, null, 2);
+  if (asJson) return JSON.stringify({ reference: given, compared: feats.size, by, closest: ranked }, null, 2);
   return [`closest to ${basename(ref)} by ${by} (of ${feats.size} files, ${((Date.now() - t0) / 1000).toFixed(1)} s):`,
     ...ranked.map((r, i) => `${String(i + 1).padStart(3)}  ${r.distance.toFixed(2)}  ${by === "all" ? `(${Object.entries(r.parts).map(([k, v]) => `${k} ${v}`).join(", ")})  ` : ""}${r.file.replace(homedir(), "~")}`)].join("\n");
 }
@@ -4475,6 +4506,7 @@ async function exportAs(o: Open, a: Args): Promise<string> {
       const names = new Map(o.model.files().map((f) => [f.hash, f.name]));
       const r = writeDawproject(o.model, { title: o.name, audio: (h) => pcm.get(h), audioName: (h) => names.get(h), format: "int24", app: "Togeda (headless)", fxState: (h) => o.parts.plugins.get(h) });
       const out = a.pos[0] ? resolve(a.pos[0]) : join(o.dir, "Bounced Files", `${o.name}.dawproject`);
+      mkdirSync(dirname(out), { recursive: true });
       writeFileSync(out, Buffer.from(await r.blob.arrayBuffer()));
       return JSON.stringify({ file: out, audioFiles: r.files, plugins: r.plugins, automationLanes: r.lanes, report: r.report }, null, 2);
     } finally { rmSync(tmp, { recursive: true, force: true }); }
@@ -4529,11 +4561,12 @@ function autoLike(o: Open, node: string, trackKey: string, t: Track, name: strin
   const st = p.songs.map((x) => x.vibe?.story).find((x) => !!x);
   if (st && st.energy.length >= 3) {
     const put = st.energy.map((e, i) => ({ tick: tick(o, String(Math.round((i / st.energy.length) * end) + 1)), v: Math.round((-8 + 8 * e) * 10) / 10 }));
-    o.model.editAuto(node, "vol", { remove: [], put });
+    if (!o.model.editAuto(node, "vol", { remove: [], put })) throw new Error("the track is protected, or too many points");
     said.push(`its level along ${p.name}'s energy (${st.energy.length} points, −8 to 0 dB)`);
   }
-  // A tremolo at their rate, as a share of a beat.
-  if (lfo) { const beats = Math.max(1 / 16, Math.round(((m.bpm() / 60) / lfo) * 16) / 16); autoShape(o, node, trackKey, "vol", { shape: "sine", from: "1", to: String(end + 1), every: `${beats}`, low: "-6", high: "0" }); said.push(`a tremolo at ${lfo} Hz (every ${beats} beats)`); }
+  // A tremolo at their rate, as a share of a beat (a quarter note: `--every` without a slash counts bars), on top of
+  // the swells and the energy curve.
+  if (lfo) { const beats = Math.max(1 / 16, Math.round(((m.bpm() / 60) / lfo) * 16) / 16); autoShape(o, node, trackKey, "vol", { shape: "sine", from: "1", to: String(end + 1), every: `${beats}/4`, low: "-6", high: "0", add: true }); said.push(`a tremolo at ${lfo} Hz (every ${beats} beats)`); }
   return said.length ? `${t.name}, like ${p.name}'s motion: ${said.join("; ")}` : `${p.name} hardly moves (${med((x) => x.moving?.v) ?? 0} of its bars): nothing written`;
 }
 const r2 = (x: number) => Math.round(x * 100) / 100;
@@ -4555,6 +4588,8 @@ function autoShape(o: Open, node: string, trackKey: string, target: string, f: R
     if (!(a > 0) || (b !== undefined && !(b > 0))) throw new Error(`--every: a note length like 1/4, 1/8, 1 (a bar) or 2 (bars), not ${w}`);
     return (b ? (a / b) * PPQ * 4 : a * m.ticksPerBar());
   })();
+  // (a step under a tick, or more steps than a lane holds points, would never end or never fit)
+  if (!(every >= 1) || (e - s) / every > 10000) throw new Error(`--every ${String(f.every ?? "")}: too short for --from..--to (at most 10000 steps)`);
   const pts: { tick: number; v: number }[] = [];
   const at = (t: number, v: number) => { if (t >= s && t <= e) pts.push({ tick: Math.round(t), v }); };
   if (shape === "ramp") {
@@ -4575,6 +4610,19 @@ function autoShape(o: Open, node: string, trackKey: string, target: string, f: R
   } else throw new Error("--shape duck, ramp, sine, triangle, saw or square");
   pts.sort((x, y) => x.tick - y.tick);
   const lane = m.autoLane(node, target);
+  // `add`: each value goes on top of what the lane plays there (auto --like's tremolo over its swells and energy curve).
+  if (f.add) {
+    const lp = (lane?.pts ?? []).map((p) => ({ tick: p.tick, sub: p.sub ?? 0, v: p.v })).sort((x, y) => x.tick - y.tick || x.sub - y.sub);
+    // What the lane plays at t: the last point at or before it, on a line to the next one.
+    const base = (t: number) => {
+      let i = -1;
+      for (let k = lp.length - 1; k >= 0; k--) if (lp[k].tick <= t) { i = k; break; }
+      if (i < 0) return lp.length ? lp[0].v : 0;
+      const b = lp[i + 1];
+      return b ? lp[i].v + (b.v - lp[i].v) * (t - lp[i].tick) / (b.tick - lp[i].tick) : lp[i].v;
+    };
+    for (const p of pts) p.v += base(p.tick);
+  }
   const remove = (lane?.pts ?? []).filter((p) => p.tick >= s && p.tick <= e).map((p) => p.id);
   // Points at the same tick go in order (sub), so a square's edge is a jump.
   const put = pts.map((p, i) => ({ tick: p.tick, v: p.v, sub: i && pts[i - 1].tick === p.tick ? 1 : 0 }));
@@ -6344,6 +6392,7 @@ export const OPS: Record<string, Op> = {
       // --like <profile> (Leo 2026-11-28, "add 6"): moves shaped by the profile's motion numbers, not copied: swells
       // into its sections at its rate, a slow pan drift when it moves in pan, a tremolo at its rate when it has one.
       if (typeof a.flags.like === "string") return autoLike(o, node, isMain ? "master" : node, t, String(a.flags.like));
+      if (!spec && a.flags.shape) throw new Error("--shape needs a lane: auto <project> <track> vol|pan|<plug-in>/<parameter> --shape …");
       if (!spec) {
         o.readOnly = true;
         return [...m.autoLanes().values()].filter((l) => l.node === node && l.pts.length)
@@ -6407,8 +6456,8 @@ export const OPS: Record<string, Op> = {
     run: (o, a) => tempoEdit(o, a),
   },
   section: {
-    usage: "section <project> <bar> <name> | list | <name|n> duplicate | <name|n> delete | <name|n> move|copy --to <name|n|bar|end>", write: true,
-    help: "sections: add one at a bar; list them; duplicate one (its copy follows it, the rest moves later), delete one with its time, or move or copy it before another, to a bar or to the end: every track's clips and automation go with it",
+    usage: "section <project> <bar> <name> | list | <name|n> rename <new name> | <name|n> remove | <name|n> at <bar> | <name|n> duplicate | <name|n> delete | <name|n> move|copy --to <name|n|bar|end>", write: true,
+    help: "sections: add one at a bar; list them; rename one, remove only its marker or put its marker at another bar (the music stays where it is); duplicate one (its copy follows it, the rest moves later), delete one with its time, or move or copy it before another, to a bar or to the end: every track's clips and automation go with it",
     run: (o, a) => {
       const m = o.model, [first, op, ...rest] = a.pos;
       const list = () => m.sections().filter((x) => x.key !== "all" && x.key !== "start");
@@ -6416,7 +6465,7 @@ export const OPS: Record<string, Op> = {
         o.readOnly = true;
         return list().map((x, i) => { const t = sectionSpan(o, x.key); return `${i + 1} ${x.name}  bars ${bar(o, x.start)}-${t ? bar(o, t.e) : "end"}`; }).join("\n") || "no sections";
       }
-      if (!["duplicate", "delete", "move", "copy"].includes(op ?? "")) {
+      if (!["duplicate", "delete", "move", "copy", "rename", "remove", "at"].includes(op ?? "")) {
         m.addMarker(tick(o, first), [op, ...rest].filter(Boolean).join(" ") || "Section");
         return `section ${[op, ...rest].join(" ")} at ${first}`;
       }
@@ -6425,7 +6474,22 @@ export const OPS: Record<string, Op> = {
         if (!x) throw new Error(`no section ${ref}; there are: ${all.map((y, i) => `${i + 1} ${y.name}`).join(", ") || "none"}`);
         return x;
       };
-      const sec = find(first), t = sectionSpan(o, sec.key);
+      const sec = find(first);
+      // The marker alone: the music under it stays where it is.
+      const listed = () => list().map((x, i) => `${i + 1} ${x.name}  bar ${bar(o, x.start)}`).join("\n") || "no sections";
+      if (op === "rename") {
+        const name = rest.join(" ").trim();
+        if (!name) throw new Error("rename: the new name");
+        m.setMarker(sec.key, { name });
+        return `renamed ${sec.name} to ${name}\n${listed()}`;
+      }
+      if (op === "remove") { m.deleteMarker(sec.key); return `removed the ${sec.name} marker (its music stays)\n${listed()}`; }
+      if (op === "at") {
+        if (!rest[0]) throw new Error("at: the bar to put the marker on");
+        m.setMarker(sec.key, { tick: tick(o, rest[0]) });
+        return `${sec.name} now starts at bar ${rest[0]}\n${listed()}`;
+      }
+      const t = sectionSpan(o, sec.key);
       if (!t) throw new Error(`${sec.name} has no length`);
       if (op === "duplicate") m.copySongRange(t.s, t.e, t.e, t.m);
       else if (op === "delete") m.deleteSongRange(sec.key, t.s, t.e);
@@ -7103,7 +7167,7 @@ let serving = false;
 /** Under `serve`: the plug-in host kept up between bounces (headless speed rec 2). */
 let warmHost: Awaited<ReturnType<typeof openHost>> | null = null;
 /** Chains kept loaded in the warm host between bounces (headless speed rec 4): last use and the epoch of their next print. */
-const keptChains = new Map<string, { used: number; epoch: number }>();
+const keptChains = new Map<string, { used: number; epoch: number; slots: Map<string, string> }>();
 /**
  * How much memory kept plug-ins may hold, in bytes (Leo 2026-11-28, "check 4 if it wont overflow"): a cold print
  * of 11 Omnispheres peaked at 11.5 GB across the host and its plug-in helpers. A quarter of this Mac's memory, at
@@ -7227,7 +7291,8 @@ async function locked<T>(file: string, fn: () => Promise<T>): Promise<T> {
 
 async function saveKept(o: Open) {
   await save(o);
-  if (serving) kept.set(o.file, { o, ...stamp(o.file) });
+  // As this copy last read or wrote the file (not as it is now): after the window wrote it, the next command opens it.
+  if (serving) kept.set(o.file, { o, ...(o.read ?? { mtime: -1, size: -2 }) });
 }
 
 /** One command line (without "togeda"): its output text. `stdin` is batch's "-". */
@@ -7872,13 +7937,15 @@ async function runCommand(argv: string[], stdin?: () => string): Promise<string>
     const a = parse(rest);
     let ref = a.pos[0] ? home(a.pos[0]) : "";
     if (!ref || !existsSync(ref)) throw new Error("usage: togeda similar <audio file | project> [--in <folder>] [--by timbre|rhythm|harmony] [--max n]");
-    // A project: its mix as it plays now (bounced dry, so no plug-in host is needed), against the library.
+    // A project: its mix as it plays now (bounced dry, so no plug-in host is needed), against the library; --json names
+    // the project given as the reference, the bounce is only read (and not kept in the fingerprint cache).
+    const given = ref;
     if (ref.endsWith(".togeda") || (statSync(ref).isDirectory() && readdirSync(ref).some((n) => n.endsWith(".togeda")))) {
       const out = join(mkdtempSync(join(tmpdir(), "togeda-similar-")), "mix.wav");
       await run(["bounce", ref, out, "--dry", "--json"]);
       ref = out;
     }
-    return similarText(ref, a, asJson);
+    return similarText(ref, a, asJson, given);
   }
   if (cmd === "sounds") {
     // togeda sounds <words…> [--in <dir>] [--bpm n] [--key Am] [--min s] [--max s] [--limit n] [--tempo] [--import <project> [--track t] [--at bar] [--pick n]]
@@ -7948,6 +8015,14 @@ async function runCommand(argv: string[], stdin?: () => string): Promise<string>
     const [path, op = "list", ...names] = a.pos;
     if (!path) throw new Error('usage: togeda alt <project> [list | new "<name>" | rename "<name>" "<new name>"]');
     const file = songFileOf(path), main = mainDirOf(dirname(mainFileOf(path)));
+    // new and rename write into the project's folder: a run asked from a comment checks it first, as a save does (the
+    // main file, its Alternatives folder with links followed, and for rename the alternative's own folder)
+    const g = guardOf();
+    if (g && (op === "new" || op === "rename")) {
+      const at = [mainFileOf(path), join(main, "Alternatives", ".x")];
+      if (op === "rename" && names[0]) { try { at.push(altFile(mainFileOf(path), names[0])); } catch { /* not there: rename says so */ } }
+      if (at.some((f) => !canWrite(g, f, guardLinked))) throw new Error(`This run was asked from a comment, so it changes only the asked project: ${basename(main)} is read-only here (a project link in the person's own ask opens it for changes).`);
+    }
     if (op === "list") {
       const all = alternativesIn(main);
       if (asJson) return text(all.map((x) => ({ name: x.name, file: x.file, project: x.note?.project ?? null })));
@@ -8001,6 +8076,9 @@ async function runCommand(argv: string[], stdin?: () => string): Promise<string>
     if (a.flags.from) {
       const src = await open(String(a.flags.from));
       const sm = src.model, m = o.model;
+      // (a rack on a return or Main isn't copied: refused rather than its plug-ins coming loose)
+      const racked = sm.returns().find((t) => t.racks.length)?.name ?? (sm.masterTrack()?.racks.length ? "Main" : undefined);
+      if (racked) throw new Error(`new --from: ${racked} has a rack, which a template doesn't copy yet (ungroup it in the template first)`);
       m.setTempo(sm.bpm());
       const [n, d] = sm.sig();
       if (n !== 4 || d !== 4) m.setSig(n, d);
@@ -8229,8 +8307,9 @@ async function serve(port: number, opts: { idleMin?: number; auto?: boolean } = 
       const [file] = warmSoon; warmSoon.delete(file);
       const k = kept.get(file), key = k ? warmKey(k.o) : "";
       if (k && key && warmed.get(file) !== key && hostBin()) {
-        warmed.set(file, key); warming = true;
-        warmUp(k.o).then((w) => process.stdout.write(`${k.o.name}: ${w}\n`), (e) => process.stderr.write(`${k.o.name}: warm-up failed: ${e?.message ?? e}\n`)).finally(() => { warming = false; dirty = true; last = Date.now(); });
+        warming = true;
+        // (only a warm-up that printed counts: one that failed or found the host taken is tried again next time)
+        warmUp(k.o).then((w) => { if (w.startsWith("warm:")) warmed.set(file, key); process.stdout.write(`${k.o.name}: ${w}\n`); }, (e) => process.stderr.write(`${k.o.name}: warm-up failed: ${e?.message ?? e}\n`)).finally(() => { warming = false; dirty = true; last = Date.now(); });
       }
     }
     // A print's audio (a few hundred MB a long track) is garbage once it's done, but an idle process never collects

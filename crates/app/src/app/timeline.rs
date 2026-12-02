@@ -200,6 +200,10 @@ pub(super) struct Timeline {
     pub(super) clipboard: crate::ranges::Clipboard,
     /// Where Play starts while stopped: the selected time or the insert line, until the playhead is moved by hand.
     pub(super) play_from: Option<f64>,
+    /// Lets go of a held Space when the keyboard leaves the timeline (its key-up goes elsewhere).
+    pub(super) blur_sub: Option<gpui::Subscription>,
+    /// The insert line's pulse has a redraw on its way (insert_keep_pulsing).
+    pub(super) pulsing: bool,
     /// The open right-click menu (timeline_menu.rs).
     pub(super) ctx_menu: Option<timeline_menu::CtxMenu>,
     /// The clip under the pointer (its fade handles show).
@@ -1340,6 +1344,7 @@ impl Timeline {
     fn overlay(&self, cx: &App) -> Overlay {
         let mut ov = Overlay { sel: self.sel.set(), looped: self.looped, sections: self.sections_ov(cx), pills: self.pills.clone(), tempo: self.tempo_ov(cx), plan: self.plan_ov(cx), ..Default::default() };
         (ov.range, ov.insert) = self.marks_ov(cx);
+        ov.insert_alpha = self.insert_alpha();
         ov.take_sel = self.lane_sel.as_ref().and_then(|r| {
             let ti = self.data.project.tracks.iter().position(|t| t.id == r.track)?;
             let k = self.data.project.tracks[ti].lanes.iter().position(|l| l.id == r.lane)?;
@@ -1490,6 +1495,10 @@ impl Render for Timeline {
         if self.doc.as_ref().is_some_and(|d| d.read(cx).hidden != self.hidden_mine) { self.relayout(cx); }
         self.check_follow_scroll();
         self.keep_view(cx); // per project, for the next open
+        if self.blur_sub.is_none() {
+            let focus = self.focus.clone();
+            self.blur_sub = Some(cx.on_blur(&focus, window, |t, _, cx| { if t.tb.nav.space.take().is_some() { cx.notify(); } }));
+        }
         self.watch_selection(cx);
         // A name field over the timeline (section, track, Plan, tempo) took the keyboard and is gone: the keys come
         // back here, so Cmd+Z right after naming a section undoes, as in the old page.
@@ -1519,6 +1528,7 @@ impl Render for Timeline {
         self.plan.on = self.plan_shown(cx);
         self.plan.tempo_h = if self.tempo_shown(cx) { crate::tempo_track::H } else { 0.0 };
         self.plan_keep_ticking(cx);
+        self.insert_keep_pulsing(cx);
         self.dpr = window.scale_factor();
         self.picture_row_frame(window, cx);
         self.picture_window_frame(window, cx);
@@ -1582,7 +1592,21 @@ impl Render for Timeline {
         let toast = self.toast_element(&status, cx);
         let area = self.area.clone();
         let (deep_live, me) = (live.clone(), cx.entity().downgrade());
-        let lane_menu = self.doc.as_ref().and_then(|doc| { let song = doc.read(cx).song.clone(); let mode = self.lanes.read(cx).menu_track().map_or_else(Default::default, |t| self.mix.read(cx).auto_mode(t)); { let fx = self.lanes.read(cx).menu_track().map(|t| self.fx_lanes(&song, t)).unwrap_or_default(); self.lanes.read(cx).menu_element(&self.lanes, doc, &self.mix, mode, &song, &fx) } });
+        let lane_menu = self.doc.clone().and_then(|doc| {
+            let song = doc.read(cx).song.clone();
+            let mode = self.lanes.read(cx).menu_track().map_or_else(Default::default, |t| self.mix.read(cx).auto_mode(t));
+            let fx = self.lanes.read(cx).menu_track().map(|t| self.fx_lanes(&song, t)).unwrap_or_default();
+            if crate::kit::menu::native(cx) {
+                // The Mac's own menu: shown after this frame, and the picker closes here.
+                let rows = self.lanes.read(cx).menu_rows(&self.lanes, &doc, &self.mix, mode, &song, &fx);
+                if let Some((items, at, w)) = rows {
+                    self.lanes.update(cx, |l, cx| l.close_menu(cx));
+                    crate::kit::menu::pop_after(items, at, w, window, cx);
+                }
+                return None;
+            }
+            self.lanes.read(cx).menu_element(&self.lanes, &doc, &self.mix, mode, &song, &fx)
+        });
         let ctx_menu = self.context_menu(cx);
         let picture_win = self.picture_window((vw, vh), cx);
         let head_a11y = self.head_a11y_elements(cx);

@@ -18,6 +18,7 @@ fn truthy(a: &Args, k: &str) -> bool { a.flags.get(k).is_some_and(|v| v.as_ref()
 fn js_str(t: &str) -> String { let mut o = String::new(); quote(t, &mut o); o }
 
 /// `--alt <name>` (anywhere in the line): the command works in that alternative of the project.
+pub fn reset_alt() { crate::project::set_alt(None); }
 pub fn take_alt(argv: &mut Vec<String>) -> Result<()> {
     let Some(i) = argv.iter().position(|x| x == "--alt") else { return Ok(()) };
     let Some(name) = argv.get(i + 1).cloned() else { bail!("--alt: the alternative's name, like --alt \"Claude cut\"") };
@@ -28,9 +29,14 @@ pub fn take_alt(argv: &mut Vec<String>) -> Result<()> {
 
 /// A project link (togeda://project/<id>/<name>, or the project's studio address) wherever a project folder goes:
 /// the folder the Togeda app keeps for that project here.
-pub fn take_links(argv: &mut [String]) -> Result<()> {
-    for x in argv.iter_mut() { if togeda_project::link::parse_agent_link(x).is_some() { *x = togeda_project::link::folder_of_link(x)?.display().to_string(); } }
-    Ok(())
+pub fn take_links(argv: &mut [String]) -> Result<Vec<(String, String)>> {
+    let mut linked: Vec<(String, String)> = vec![];
+    for x in argv.iter_mut() {
+        let Some(l) = togeda_project::link::parse_agent_link(x) else { continue };
+        *x = togeda_project::link::folder_of_link(x)?.display().to_string();
+        if let togeda_project::link::Link::Project(id) = l { linked.retain(|(d, _)| *d != *x); linked.push((x.clone(), id)); }
+    }
+    Ok(linked)
 }
 
 /// togeda alt <project> [list | new "<name>" | rename "<name>" "<new name>"]
@@ -42,6 +48,14 @@ pub fn alt(rest: &[String], as_json: bool, wrap: Wrap) -> Result<String> {
     if path.is_empty() { bail!("usage: togeda alt <project> [list | new \"<name>\" | rename \"<name>\" \"<new name>\"]"); }
     let file = song_file_of(&path)?;
     let main = main_dir_of(main_file_of(&path)?.parent().unwrap_or(Path::new("")));
+    // (new and rename write into the project's folder: a run asked from a comment checks it first, as a save does)
+    // (and its Alternatives folder, with links followed, and for rename the alternative's own folder: a link out of the
+    // project can't take the write elsewhere)
+    if op == "new" || op == "rename" {
+        crate::project::writable(&main_file_of(&path)?, &basename(&main))?;
+        crate::project::writable(&main.join("Alternatives").join(".x"), &basename(&main))?;
+        if op == "rename" { if let Some(n) = names.first() { if let Ok(f) = alt_file(&main_file_of(&path)?, n) { crate::project::writable(&f, &basename(&main))?; } } }
+    }
     match op.as_str() {
         "list" => {
             let all = alternatives_in(&main);
@@ -110,7 +124,7 @@ pub fn new_checks(dir: &Path, a: &Args) -> Result<()> {
 }
 
 /// The Togeda app's data folder (TOGEDA_APP_DATA to point elsewhere).
-fn app_data() -> PathBuf {
+pub(crate) fn app_data() -> PathBuf {
     if let Some(d) = std::env::var("TOGEDA_APP_DATA").ok().filter(|d| !d.is_empty()) { return PathBuf::from(d); }
     let home = PathBuf::from(std::env::var("HOME").unwrap_or_default());
     if cfg!(target_os = "windows") { return std::env::var("LOCALAPPDATA").map_or_else(|_| home.join("AppData").join("Local"), PathBuf::from).join("Togeda Bridge"); }

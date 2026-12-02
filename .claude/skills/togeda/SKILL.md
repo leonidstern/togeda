@@ -114,7 +114,7 @@ headless on their Mac with one tool, this command line, and no web tools.
 | Warp | `warp <p> '#id' on --bpm 92` (the clip follows the project's tempo) · `--mode repitch` · `--transpose -2` |
 | Plug-ins | `plugins eq` (what's on this Mac) · `fx <p> Vocals add "Pro-Q 3"` (reads its parameters) · `fx <p> Vocals show 1` (names and values) · `fx <p> Vocals presets 1 hall` · `fx <p> Vocals preset 1 "Large Hall"` (its own presets) · `fx <p> Vocals` (list) · `bypass 1 on` · `move 2 1` · `param 1 threshold -16dB` (its units: dB, 4:1, ms, a word; or 0-1; prints what the plug-in shows) · `remove 1` |
 | Automation | `auto <p> Bass vol 1=0 9=-6 17=0` · `auto <p> Keys pan 1=-1 5=1` · `auto <p> Bass vol --clear --from 9 --to 17` · any plug-in parameter (0 to 1): `auto <p> Vocals "Pro-Q 3/Gain" 1=0.2 9=0.8` or `"1/gain"` · `auto <p> Bass` (every lane it has) · shapes over bars: `--shape duck --from 9 --to 17` (sidechain pump each beat, `--every 1/8`, `--depth 6`), `--shape ramp --start 0.1 --end 0.9` (a riser, a filter opening), `--shape sine --every 1/2 --low 0.2 --high 0.8` (also triangle, saw, square) |
-| Song | `tempo <p> 96` · `tempo <p> 9=128 17=~90 --sig 13=7/8` (steps, a ramp into bar 17, a signature change; `tempo <p>` lists the map, `--clear`) · `time <p> insert --at 9 --bars 2` (or `--seconds 2.5`) · `time <p> delete --from 9 --to 11` (every track, comments too) · `comments <p> --mid notes.mid` (markers for Pro Tools' memory locations; `--csv` a spreadsheet) · `section <p> 9 Chorus` · `section <p> list` · `section <p> Chorus duplicate` · `section <p> 2 move --to end` (or `--to Verse`, a bar) · `section <p> Bridge copy --to 33` · `section <p> Intro delete` (every track's clips and automation go with it) · `history <p>` |
+| Song | `tempo <p> 96` · `tempo <p> 9=128 17=~90 --sig 13=7/8` (steps, a ramp into bar 17, a signature change; `tempo <p>` lists the map, `--clear`) · `time <p> insert --at 9 --bars 2` (or `--seconds 2.5`) · `time <p> delete --from 9 --to 11` (every track, comments too) · `comments <p> --mid notes.mid` (markers for Pro Tools' memory locations; `--csv` a spreadsheet) · `section <p> 9 Chorus` · `section <p> list` · `section <p> Chorus duplicate` · `section <p> 2 move --to end` (or `--to Verse`, a bar) · `section <p> Bridge copy --to 33` · `section <p> Intro delete` (every track's clips and automation go with it) · `section <p> 2 rename Drop` · `section <p> Tail remove` · `section <p> Logo at 5` (the marker only, the music stays) · `history <p>` |
 | Versions and alternatives | `version <p> "Before drums"` (a named version, kept in the .togeda) · `versions <p>` · `alt <p>` (the alternatives) · `alt <p> new "Darker cut"` · `alt <p> rename "Darker cut" "Dark"` · any command with `--alt "Darker cut"` works on that alternative (`--alt main` the Main) · `fold <p> "../Song v2" --dry` (a copy folded in as an alternative: run `--dry` first and show the person; then without it, the copy's folder goes to the Trash) |
 | Routing | `route <p> Bass --output Drums` (a group, a return or `main`; no flag says where it plays) · `group <p> Drums Kick,Snare` (a summing group; `--ungroup Drums`) · `vca <p> Band Drums,Bass` · `mix-group <p> Rhythm Kick,Bass` (linked volume, mute, solo; `--delete Rhythm`) · `tidy <p> [--dry]` (many similar tracks: one-shots into one AUSampler kit, the rest into closed groups by name, Whoosh A-D → Whooshes) · `kit <p> --tracks "UI Tap,UI Row" --name "UI Kit"` (MIDI tracks printed and cut at their notes into pads, sources kept inactive; `kit <p> "UI Kit" --pad Tap=-3`, `--mute Tap`, `--solo Row`, `--update`) · `commit <p> Vocals` (Commit Track: printed through its plug-ins onto "Vocals Committed", the original muted) · `fx <p> Drums rack 2 3 --name Glue`, then `fx <p> Drums macro Glue 1 0.4 --map 2/threshold --min 0.2 --max 0.8 --name Squash` (a rack's macro mapped and turned) |
 | Clip edits | `strip <p> Dialog --db -45` (Strip Silence; `--separate` cuts only) · `quantize-audio <p> Kick Snare --lead Kick --grid 1/16 --strength 80` (Beat Detective; `--warp` for warp markers; `--add 5.2.3 --remove 6.1.1` fixes hits, as `hits` lists them) · `fade <p> '#id' --in 0.01 --out 0.5 --shape slow` · `fade <p> Dialog --xf 10 --place center` (crossfades where clips meet) · `process <p> '#id' --like Vocals/2` (Render with Plug-in: a track's plug-in with its settings, as a Clip FX step) |
@@ -196,8 +196,7 @@ Or bounce and read the numbers:
 
 With plug-ins on, `bounce` prints them through Togeda's plug-in host (your
 AU, VST3 and CLAP), exactly as the app's Export, Tail Until Silent included:
-well under a second for a few chains. `--dry` leaves them out; `--app` has
-the Togeda app print them instead (slower).
+well under a second for a few chains. `--dry` leaves them out.
 
 ## Making something like a reference
 
@@ -214,6 +213,11 @@ the Togeda app print them instead (slower).
 
 ## Many commands, fast
 
+- **A piece is a few calls, not dozens.** Notes and sounds are just MIDI and presets: write the
+  whole thing first (one `score.json` with every part, plus one `batch` file for the tracks, patches,
+  levels and automation), apply it with `score <p> --file` and one `batch`, then bounce the mix once.
+  Don't build it command by command with thinking in between: a short spot should take about a
+  minute, a few versions a few minutes (Leo 2026-12-02, "should be lighting fast").
 - `togeda batch <p> -` reads lines of commands and saves once: use it for any
   run of more than a few edits.
 - `togeda serve` keeps projects open; send each command as a JSON array:

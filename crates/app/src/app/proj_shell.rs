@@ -138,6 +138,8 @@ pub(super) fn make_project(p: ProjectIn, window: &mut Window, cx: &mut App) -> E
             pointer: None,
             clipboard: Default::default(),
             play_from: None,
+            blur_sub: None,
+            pulsing: false,
             ctx_menu: None,
             hover_clip: None,
             cursor: gpui::CursorStyle::Arrow,

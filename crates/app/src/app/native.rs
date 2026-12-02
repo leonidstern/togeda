@@ -260,7 +260,11 @@ fn handle(r: Req, tx: &Tx, engine: &Arc<Mutex<Option<togeda_engine::Engine>>>, c
         Req::Key(k) => {
             let Ok(ks) = gpui::Keystroke::parse_with_os(&k, gpui::OperatingSystem::Mac) else { return };
             if let Some(w) = cx.windows().into_iter().next() {
-                let _ = w.update(cx, |_, window, cx| window.dispatch_keystroke(ks, cx));
+                // A whole press: the plug-in's window keeps the key-up, and Space waits for one (the hand, timeline_nav.rs).
+                let _ = w.update(cx, |_, window, cx| {
+                    window.dispatch_keystroke(ks.clone(), cx);
+                    window.dispatch_event(gpui::PlatformInput::KeyUp(gpui::KeyUpEvent { keystroke: ks }), cx);
+                });
             }
         }
         Req::Open(path) => {

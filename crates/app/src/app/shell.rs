@@ -202,6 +202,13 @@ impl Shell {
                 if let Some(b) = &s.detail { b.update(cx, |b, cx| b.show_track(cx)); }
             }).detach();
         }
+        // A menu's Add Comment… or Ask Agent… (timeline, plug-ins, notes, slots, scenes): the Chat opens, its box on that
+        // place and taking the keyboard, also when the side panel was closed or on History (the old app's commentOn).
+        if let Some(d) = &doc {
+            cx.subscribe(d, |s: &mut Shell, _, ev: &crate::panels::DocEvent, cx| {
+                if matches!(ev, crate::panels::DocEvent::Compose) { s.show_side("chat", cx); }
+            }).detach();
+        }
         timeline.update(cx, |t, _| t.in_shell = true);
         // The toolbar's Comments and History pick the side panel's tab; a comparison of cuts asks for the Conform sheet.
         let conform_ask: Rc<std::cell::RefCell<Option<editor_core::picture_conform::Report>>> = Rc::default();
@@ -959,7 +966,8 @@ impl Render for Shell {
         let floating = self.floating(cx);
         self.win = Some(window.window_handle());
         // The loader waits for the project's plug-ins (60 s at most), then the whole editor shows.
-        let loading = if self.loader_done { None } else {
+        let shot = cx.try_global::<super::loader::LoaderShot>().map(|s| (s.0.clone(), s.1));
+        let loading = if let Some((p, t)) = shot { Some(super::loader::view(p.as_ref(), t)) } else if self.loader_done { None } else {
             match self.loader_state(cx) {
                 Some((p, false)) => { window.request_animation_frame(); Some(super::loader::view(p.as_ref(), self.opened.elapsed().as_millis() as u64)) }
                 Some((_, true)) => { self.loader_done = true; None }
@@ -1269,9 +1277,15 @@ impl Shell {
             ("browser", yes(tl.browser_open)),
             ("playing", yes(tl.want_playing)),
             ("playhead", format!("{:.2}", tl.view.playhead)),
+            ("insert_pulses", if tl.insert_pulses(cx) { "yes" } else { "no" }.to_string()),
+            ("plays_from", format!("{:.2}", tl.play_from.unwrap_or(tl.stopped_at))), // where Play starts while stopped
             ("zoom", format!("{:.1}", tl.view.ppb)),
             ("cursor", format!("{:?}", tl.cursor)),
             ("info", cx.try_global::<crate::info::Info>().map_or(String::new(), |i| i.text().to_string())),
+            // The status line a step left (shown as the message at the bottom), so a menu item that only explains is seen.
+            ("status", tl.shared.status.lock().unwrap().clone()),
+            // A floating tool open over the timeline: Render with Plug-in, Quantize Audio, Strip Silence.
+            ("panel", if tl.process_shown() { "render with plug-in" } else if tl.quant.is_some() { "quantize audio" } else if tl.strip.is_some() { "strip silence" } else { "" }.to_string()),
         ];
         if let Some(doc) = &self.doc {
             let d = doc.read(cx);
@@ -1281,11 +1295,15 @@ impl Shell {
             g.push(("tracks", s.tracks.len().to_string()));
             g.push(("clips", s.clips.len().to_string()));
             g.push(("selected_track", d.selected_track.as_deref().map_or(String::new(), track)));
+            g.push(("armed_track", tl.mix.read(cx).armed.as_deref().map_or(String::new(), track)));
             g.push(("selected_clips", d.selected_clips.len().to_string()));
             g.push(("selected_clip_names", d.selected_clips.ids().iter().map(|i| clip(i)).collect::<Vec<_>>().join(", ")));
             g.push(("range", d.range.as_ref().map_or(String::new(), |r| format!("{:.2}-{:.2} on {}", r.s / project::PPQ, r.e / project::PPQ, r.tracks.len()))));
             g.push(("insert", d.insert.as_ref().map_or(String::new(), |i| format!("{:.2} on {}", i.tick / project::PPQ, track(&i.track)))));
             g.push(("last_step", d.last_step.clone().unwrap_or_default()));
+            // The comment being written from a menu: its place, and "(ask)" when it goes to the agent; the Chat box's words.
+            g.push(("draft", d.draft.as_ref().map_or(String::new(), |x| format!("{}{}", x.place, if x.ask { " (ask)" } else { "" }))));
+            g.push(("chat_box", self.panels.as_ref().map_or(String::new(), |p| p.2.read(cx).box_text(cx))));
             // The song as words, for scripts that check what an edit did (web scenarios moved over, T2).
             let names = |f: &dyn Fn(&project::types::Track) -> bool| s.tracks.iter().filter(|t| f(t)).map(|t| t.name.clone()).collect::<Vec<_>>().join(", ");
             let sel: Vec<_> = d.selected_clips.ids().iter().filter_map(|i| s.clips.iter().find(|c| &c.id == i)).collect();
@@ -1299,6 +1317,7 @@ impl Shell {
             g.push(("sections", s.sections.iter().map(|x| format!("{}@{:.2}", x.name, x.start / project::PPQ)).collect::<Vec<_>>().join(", ")));
             g.push(("bpm", format!("{}", s.bpm)));
             g.push(("selected_clip_starts", sel.iter().map(|c| format!("{:.2}", c.span.s / project::PPQ)).collect::<Vec<_>>().join(", ")));
+            g.push(("selected_clip_tracks", sel.iter().map(|c| track(&c.span.t)).collect::<Vec<_>>().join(", ")));
             g.push(("selected_clip_gains", sel.iter().map(|c| format!("{}", c.gain_db)).collect::<Vec<_>>().join(", ")));
             g.push(("selected_clip_fades", sel.iter().filter(|c| c.fades.is_some()).count().to_string()));
             g.push(("selected_clip_muted", sel.iter().filter(|c| c.mute).count().to_string()));

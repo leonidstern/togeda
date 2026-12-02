@@ -1,11 +1,11 @@
 //! Time edits on the whole song: Insert Silence, Delete Time, and Ardour's Copy / Delete Section
 //! (model.ts insertTime, deleteTime, copySongRange, deleteSongRange, rangePieces). Clips, automation points,
 //! sections, time comments and take-copy ranges move with the `dt:<id>` counters, as the page does.
-//! Not here: written automation ranges (the window's `autoWr`), which the page settles first; `has_written_auto`
-//! says when a project has any.
+//! Written automation ranges (the window's `autoWr`) are settled first, as model.ts does inside these edits, so a point
+//! a range hides can't move out of it and show; `has_written_auto` says when a project has any.
 use super::clips::{lane_key, Work};
 use super::*;
-use crate::tempo::PPQ;
+use crate::tempo::{WarpMarker, PPQ};
 use std::collections::HashSet;
 
 fn num_of(v: &LoroValue) -> f64 { match v { LoroValue::I64(i) => *i as f64, LoroValue::Double(d) => *d, _ => 0.0 } }
@@ -48,6 +48,20 @@ impl Editor {
         }
         out
     }
+    /// The time comments' ids with where each plays now (stored start and its counter): model.timeComments + commentShift.
+    pub fn time_comment_ticks(&self) -> Vec<(String, f64)> {
+        self.time_comments().into_iter().map(|(id, s, _)| { let t = s + self.shift_of(&id); (id, t) }).collect()
+    }
+    /// model.placeComments: puts time comments at these ticks (Conform). Doesn't commit.
+    pub fn place_comments(&mut self, moves: &[(String, f64)]) {
+        let all = self.time_comments();
+        for (id, tick) in moves {
+            if let Some((_, s, _)) = all.iter().find(|c| &c.0 == id) {
+                let now = s + self.shift_of(id);
+                self.shift_by(id, js_round(*tick).max(0.0) - now);
+            }
+        }
+    }
     fn shift_comments(&mut self, at: &dyn Fn(f64) -> f64, tracks: Option<&[String]>) {
         for (id, s, track) in self.time_comments() {
             if let Some(ts) = tracks { if !track.as_ref().is_some_and(|t| ts.contains(t)) { continue; } }
@@ -87,6 +101,7 @@ impl Editor {
         if self.any_shut() { return; }
         let len = js_round(len);
         if len <= 0.0 { return; }
+        self.settle_auto_all();
         let song = self.song();
         for c in &song.clips {
             let (c0, c1) = (c.span.s, c.span.s + length_ticks(&song, c));
@@ -110,6 +125,7 @@ impl Editor {
         if self.any_shut() { return; }
         let len = js_round(e - s);
         if len <= 0.0 { return; }
+        self.settle_auto_all();
         let song = self.song();
         let mut work = Work::new(&song.clips);
         work.index(&HashSet::new());
@@ -213,6 +229,7 @@ impl Editor {
         if self.any_shut() { return None; }
         let len = js_round(e - s);
         if len <= 0.0 { return None; }
+        self.settle_auto_all();
         let tracks: Vec<String> = self.song().tracks.iter().map(|t| t.id.clone()).collect();
         let pieces = self.pieces_in(&tracks, s, s + len, takes);
         let auto: Vec<RangePoint> = self.auto_points().into_iter().filter(|(_, _, t, _, _)| *t >= s && *t < s + len).map(|(_, r, t, v, sub)| RangePoint { lane: r, tick: t, v, sub }).collect();
@@ -241,6 +258,112 @@ impl Editor {
         if self.any_shut() || js_round(e - s) <= 0.0 { return; }
         if let Some(id) = marker { let _ = self.doc.get_map("markers").delete(id); self.touch(); }
         self.delete_time(s, e);
+    }
+}
+
+/// model.ts tidyGainPts: sorted by frame, one per frame, rounded (frames whole, dB to 0.1), at most 1000.
+pub fn tidy_gain_pts(pts: &[(f64, f64)]) -> Vec<(f64, f64)> {
+    let mut sorted = pts.to_vec();
+    sorted.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+    let mut out: Vec<(f64, f64)> = vec![];
+    for (f, db) in sorted {
+        let p = (js_round(f).max(0.0), js_round(db.clamp(-96.0, 48.0) * 10.0) / 10.0);
+        match out.last_mut() { Some(l) if l.0 == p.0 => *l = p, _ => out.push(p) }
+    }
+    out.truncate(1000);
+    out
+}
+
+/// `String.prototype.localeCompare` for the characters ids are made of: punctuation, then digits, then letters
+/// (case-blind first, lowercase before uppercase on a tie).
+pub fn locale_cmp(a: &str, b: &str) -> std::cmp::Ordering {
+    fn key(c: char) -> (u8, u32) {
+        match c {
+            '_' => (0, 0), '-' => (0, 1), '@' => (0, 2),
+            c if c.is_ascii_digit() => (1, c as u32),
+            c if c.is_alphabetic() => (2, c.to_lowercase().next().unwrap() as u32),
+            c => (0, 10 + c as u32),
+        }
+    }
+    let primary = a.chars().map(key).cmp(b.chars().map(key));
+    if primary != std::cmp::Ordering::Equal { return primary; }
+    // Tertiary: lowercase before uppercase.
+    for (x, y) in a.chars().zip(b.chars()) {
+        if x != y { return if x.is_lowercase() { std::cmp::Ordering::Less } else { std::cmp::Ordering::Greater }; }
+    }
+    std::cmp::Ordering::Equal
+}
+
+impl Editor {
+    /// Pro Tools' Heal Separation: joins clips that are pieces of the same recording lying end to end (same file, the
+    /// second starting where the first stops, same gain and warp). Returns the clips left (none when nothing joined).
+    pub fn heal(&mut self, ids: &[String]) -> Vec<String> {
+        let ids = self.free(ids);
+        let song = self.song();
+        let mut sel: Vec<Clip> = song.clips.iter().filter(|c| ids.contains(&c.id)).map(|c| Clip::clone(c)).collect();
+        sel.sort_by(|a, b| {
+            let (ka, kb) = (format!("{}{}", a.span.t, a.lane.clone().unwrap_or_default()), format!("{}{}", b.span.t, b.lane.clone().unwrap_or_default()));
+            locale_cmp(&ka, &kb).then(a.span.s.partial_cmp(&b.span.s).unwrap_or(std::cmp::Ordering::Equal))
+        });
+        let user = self.user.clone();
+        let (mut out, mut joined, mut i) = (vec![], 0, 0);
+        while i < sel.len() {
+            let mut a = sel[i].clone();
+            out.push(a.id.clone());
+            while i + 1 < sel.len() {
+                let b = &sel[i + 1];
+                let end = a.span.s + length_ticks(&song, &a);
+                let warp_eq = match (&a.warp, &b.warp) { (None, None) => true, (Some(x), Some(y)) => x.on == y.on && x.mode == y.mode && x.transpose == y.transpose && x.formants == y.formants, _ => false };
+                let fits = b.span.t == a.span.t && b.lane == a.lane && b.blob == a.blob && b.ch == a.ch && b.gain_db == a.gain_db && warp_eq && b.wb == a.wb
+                    && (b.span.s - end).abs() <= 1.0 && (b.span.o - (a.span.o + a.span.n)).abs() <= 1.0;
+                if !fits { break; }
+                let Some(m) = self.clip(&a.id) else { break };
+                let cut = a.span.o + a.span.n;
+                if !a.gp.is_empty() || !b.gp.is_empty() {
+                    let mut pts: Vec<(f64, f64)> = a.gp.iter().filter(|p| p.0 < cut).copied().collect();
+                    pts.extend(b.gp.iter().filter(|p| p.0 >= cut).copied());
+                    a.gp = tidy_gain_pts(&pts);
+                    m.insert("gp", llist(a.gp.iter().map(|(x, y)| llist(vec![lnum(*x), lnum(*y)])).collect())).unwrap();
+                }
+                a.span = Span { n: b.span.o + b.span.n - a.span.o, ..a.span.clone() };
+                m.insert("span", self.stored(&a.id, &a.span)).unwrap();
+                if a.fades.is_some() || b.fades.is_some() {
+                    let pick = |c: &Clip, k: usize, d: Value| c.fades.as_ref().and_then(|f| f.get(k)).cloned().unwrap_or(d);
+                    let f = Value::Array(vec![pick(&a, 0, Value::from(0)), pick(b, 1, Value::from(0)), pick(&a, 2, Value::from("lin")), pick(b, 3, Value::from("lin"))]);
+                    m.insert("fades", lv(&f)).unwrap();
+                    a.fades = Some(f);
+                }
+                for w in &b.wm { m.insert(&format!("wm:{}", w.f), lnum(w.b)).unwrap(); }
+                // (the working copy keeps the markers now stored, so a third piece's join measures with them)
+                let keys: Vec<(String, f64)> = a.wm.iter().filter(|w| !b.wm.iter().any(|x| x.f == w.f)).chain(b.wm.iter()).map(|w| (format!("wm:{}", w.f), w.b)).collect();
+                a.wm = crate::tempo::read_markers(keys.iter().map(|(k, v)| (k.as_str(), *v)));
+                if let Some(bm) = self.clip(&b.id) { bm.insert("deleted", lobj(vec![("by", LoroValue::from(user.as_str())), ("at", lnum(self.now()))])).unwrap(); }
+                joined += 1;
+                i += 1;
+            }
+            i += 1;
+        }
+        if joined > 0 { self.commit(); }
+        if joined > 0 { out } else { vec![] }
+    }
+
+    /// Reverse: the clip plays `blob`, its audio backwards, from frame `o` for as long as before. Fades swap ends, the
+    /// gain line and warp markers come mirrored, a crossfade into it is dropped. One commit.
+    pub fn reverse_clip(&mut self, id: &str, blob: &str, o: f64, gp: &[(f64, f64)], wm: &[WarpMarker]) {
+        if self.free(&[id.to_string()]).is_empty() { return; }
+        let song = self.song();
+        let Some(c) = song.clips.iter().find(|c| c.id == id) else { return };
+        let Some(m) = self.clip(id) else { return };
+        m.insert("blob", blob).unwrap();
+        let _ = m.delete("ch");
+        let _ = m.delete("pv");
+        m.insert("span", self.stored(id, &Span { o, ..c.span.clone() })).unwrap();
+        if let Some(Value::Array(f)) = &c.fades { if f.len() == 4 { m.insert("fades", lv(&Value::Array(vec![f[1].clone(), f[0].clone(), f[3].clone(), f[2].clone()]))).unwrap(); } }
+        let _ = m.delete("xf");
+        if !gp.is_empty() { m.insert("gp", llist(gp.iter().map(|(x, y)| llist(vec![lnum(*x), lnum(*y)])).collect())).unwrap(); } else { let _ = m.delete("gp"); }
+        for w in &c.wm { let _ = m.delete(&format!("wm:{}", w.f)); }
+        for w in wm { m.insert(&format!("wm:{}", w.f), lnum(w.b)).unwrap(); }
+        self.commit();
     }
 }
 

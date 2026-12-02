@@ -1,0 +1,479 @@
+//! Plug-ins printed through the headless plug-in host (togeda.ts `printPlugins`, web/scripts/headless/printChain.mjs):
+//! every chain that plays, in the order the audio flows, each fed its input from togeda-render (with the prints made
+//! before it), streamed through the host in blocks and kept as a print (a planar f32 file) for togeda-render's mix.
+//! A chain's print is kept by its input's samples and everything about the chain (the print cache), so after an edit
+//! only the chains that changed print again. Chains of one routing level print side by side on one connection.
+use crate::host::{self, Host, Ws, NO_HOST};
+use crate::json::*;
+use crate::project::Open;
+use crate::render::{prep_render, render_tool};
+use crate::util::*;
+use anyhow::{anyhow, bail, Result};
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use togeda_project::types::{Song, Track};
+
+pub const RATE_N: usize = 48000;
+const RENDER_BLOCK: usize = 4096;
+/// As the page's prints.ts: reverbs and compressors already going.
+pub const PREROLL: f64 = 2.0 * 48000.0;
+/// Below this (-80 dBFS) a print has rung out (ringout.ts).
+const SILENT: f32 = 1e-4;
+
+/// The folder where a bounce says it wants the host (togeda.ts GATE_DIR): the sound map yields to these.
+fn gate_dir() -> PathBuf { host::keep_dir().join("host-wanted") }
+fn map_busy() -> PathBuf { host::keep_dir().join("host-map.busy") }
+fn alive(pid: i64) -> bool {
+    if pid <= 0 { return false; }
+    #[cfg(unix)] { unsafe { libc::kill(pid as i32, 0) == 0 } }
+    #[cfg(not(unix))] { true }
+}
+/// togeda.ts `askForHost`: a song's bounce about to use the host says so, and waits (up to a minute) for a sound map's current item.
+pub fn ask_for_host() {
+    if std::env::var_os("TOGEDA_MAPPER").is_some_and(|v| !v.is_empty()) { return; }
+    let _ = std::fs::create_dir_all(gate_dir());
+    let _ = std::fs::write(gate_dir().join(std::process::id().to_string()), "");
+    for _ in 0..600 {
+        let pid = std::fs::read_to_string(map_busy()).ok().and_then(|t| t.trim().parse::<i64>().ok()).unwrap_or(0);
+        if pid == 0 || !alive(pid) { return; }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+}
+pub fn host_done() {
+    if std::env::var_os("TOGEDA_MAPPER").is_some_and(|v| !v.is_empty()) { return; }
+    let _ = std::fs::remove_file(gate_dir().join(std::process::id().to_string()));
+}
+
+// ---------- one chain ----------
+
+/// One chain to print: its slots as the page sends them for a render, its input and where its print goes.
+pub struct Job {
+    pub id: String,
+    pub name: String,
+    pub track_name: String,
+    pub project: String,
+    pub project_name: String,
+    pub slots: Vec<J>,
+    pub input: PathBuf,
+    pub output: PathBuf,
+    pub events: Option<PathBuf>,
+    pub frames: usize,
+    pub at: f64,
+    pub bpm: f64,
+    pub sig: (i32, i32),
+}
+
+fn jv(j: &J) -> Value { serde_json::from_str(&j.compact()).unwrap_or(Value::Null) }
+
+/// The audio block of wire/Protocol.h: a 64-byte header and the left then right samples.
+#[allow(clippy::too_many_arguments)]
+pub fn block(stream: u16, epoch: i32, pos: i32, l: &[f32], r: &[f32], timeline: f64, bpm: f64, sig: (i32, i32), now_ms: f64) -> Vec<u8> {
+    let frames = l.len();
+    let mut b = vec![0u8; 64 + frames * 8];
+    b[0] = 1; b[1] = 2;
+    b[2..4].copy_from_slice(&stream.to_le_bytes());
+    b[4..8].copy_from_slice(&epoch.to_le_bytes());
+    b[8..12].copy_from_slice(&pos.to_le_bytes());
+    b[12..16].copy_from_slice(&(frames as i32).to_le_bytes());
+    b[16..20].copy_from_slice(&1i32.to_le_bytes());
+    b[20..24].copy_from_slice(&sig.0.to_le_bytes());
+    b[24..28].copy_from_slice(&sig.1.to_le_bytes());
+    b[32..40].copy_from_slice(&timeline.to_le_bytes());
+    b[40..48].copy_from_slice(&bpm.to_le_bytes());
+    b[48..56].copy_from_slice(&now_ms.to_le_bytes());
+    for (i, x) in l.iter().enumerate() { b[64 + i * 4..68 + i * 4].copy_from_slice(&x.to_le_bytes()); }
+    for (i, x) in r.iter().enumerate() { let o = 64 + frames * 4 + i * 4; b[o..o + 4].copy_from_slice(&x.to_le_bytes()); }
+    b
+}
+
+#[allow(dead_code)]
+pub struct Out { pub stream: u16, pub epoch: i32, pub pos: i32, pub frames: usize, pub left: Vec<f32>, pub right: Vec<f32> }
+pub fn parse_out(b: &[u8]) -> Option<Out> {
+    if b.len() < 64 { return None; }
+    let i32_at = |o: usize| i32::from_le_bytes([b[o], b[o + 1], b[o + 2], b[o + 3]]);
+    let frames = i32_at(12).max(0) as usize;
+    if b.len() < 64 + frames * 8 { return None; }
+    let f = |o: usize| f32::from_le_bytes([b[o], b[o + 1], b[o + 2], b[o + 3]]);
+    Some(Out { stream: u16::from_le_bytes([b[2], b[3]]), epoch: i32_at(4), pos: i32_at(8), frames,
+        left: (0..frames).map(|i| f(64 + i * 4)).collect(), right: (0..frames).map(|i| f(64 + frames * 4 + i * 4)).collect() })
+}
+
+/// A chain sent and waited for until every plug-in is loaded (printChain.mjs `openChain`); its answer (stream, latency).
+fn open_chain(ws: &mut Ws, j: &Job) -> Result<Value> {
+    host::open_chain(ws, &j.id, &j.track_name, &j.project, &j.project_name, j.slots.iter().map(jv).collect())?;
+    let chain = loop {
+        let c = ws.next(&|x| (x["t"] == "chain" && x["track"] == j.id.as_str()) || x["t"] == "error", 120_000)?;
+        if c["t"] == "error" {
+            let m = c.get("message").filter(|m| !m.is_null()).or_else(|| c.get("code")).map_or("undefined".to_string(), |m| m.as_str().map_or(m.to_string(), String::from));
+            bail!("{}'s plug-ins: {m}", j.name);
+        }
+        if let Some(bad) = c["slots"].as_array().and_then(|a| a.iter().find(|x| x["status"] != "ok" && x["status"] != "loading")) {
+            let key = bad["key"].as_str().unwrap_or("");
+            let plugin = j.slots.iter().find(|s| s.get("key").is_some_and(|k| *k == J::Str(key.into()))).and_then(|s| match s.get("plugin") { Some(J::Str(p)) => Some(p.clone()), _ => None }).unwrap_or_else(|| key.to_string());
+            let st = bad["status"].as_str().map_or("undefined".to_string(), String::from);
+            bail!("{}: {plugin} didn't load ({st}{})", j.name, match bad.get("error").and_then(Value::as_str).filter(|e| !e.is_empty()) { Some(e) => format!(": {e}"), None => String::new() });
+        }
+        if c["slots"].as_array().is_some_and(|a| a.iter().all(|x| x["status"] == "ok")) { break c; }
+    };
+    // Every plug-in or none: a host that takes fewer than it's sent never drops the rest quietly.
+    let took = chain["slots"].as_array().map_or(0, Vec::len);
+    if took < j.slots.len() { bail!("{}: the plug-in host took {took} of its {} plug-ins", j.name, j.slots.len()); }
+    Ok(chain)
+}
+
+struct Run<'a> {
+    j: &'a Job,
+    stream: u16,
+    epoch: i32,
+    inl: Vec<f32>,
+    inr: Vec<f32>,
+    ev: Vec<u8>,
+    ei: usize,
+    out: Vec<f32>,
+    end: usize,
+    sent: usize,
+    got: usize,
+    done: bool,
+}
+
+fn read_f32(b: &[u8], from: usize, n: usize) -> Vec<f32> {
+    (0..n).map(|i| { let o = from + i * 4; if o + 4 <= b.len() { f32::from_le_bytes([b[o], b[o + 1], b[o + 2], b[o + 3]]) } else { 0.0 } }).collect()
+}
+
+impl<'a> Run<'a> {
+    fn new(j: &'a Job, chain: &Value) -> Result<Run<'a>> {
+        let buf = std::fs::read(&j.input).map_err(|e| anyhow!("ENOENT: {}: {e}", j.input.display()))?;
+        let latency = chain["latency"].as_f64().unwrap_or(0.0).max(0.0) as usize;
+        let ev = j.events.as_ref().filter(|p| p.exists()).map(|p| std::fs::read(p).unwrap_or_default()).unwrap_or_default();
+        Ok(Run {
+            j, stream: chain["stream"].as_u64().unwrap_or(0) as u16, epoch: 1,
+            inl: read_f32(&buf, 0, j.frames), inr: read_f32(&buf, j.frames * 4, j.frames), ev, ei: 0, out: vec![0.0; j.frames * 2],
+            // The input goes on past the end (silence) until every frame came back: a plug-in whose latency grows while it
+            // prints needs more; the cap is 10 s past the end.
+            end: j.frames + latency.max(10 * RATE_N), sent: 0, got: 0, done: false,
+        })
+    }
+    fn n_ev(&self) -> usize { self.ev.len() / 8 }
+    fn ev_at(&self, i: usize) -> i32 { i32::from_le_bytes(self.ev[i * 8..i * 8 + 4].try_into().unwrap()) }
+    /// Blocks out while fewer than 8 are in flight.
+    fn send(&mut self, ws: &mut Ws, t0: std::time::Instant) -> Result<()> {
+        let j = self.j;
+        while self.sent < self.end && self.sent - self.got < 8 * RENDER_BLOCK {
+            let k = RENDER_BLOCK.min(self.end - self.sent);
+            let have = k.min(j.frames.saturating_sub(self.sent));
+            let (mut l, mut r) = (vec![0f32; k], vec![0f32; k]);
+            if have > 0 { l[..have].copy_from_slice(&self.inl[self.sent..self.sent + have]); r[..have].copy_from_slice(&self.inr[self.sent..self.sent + have]); }
+            let mut b = block(self.stream, self.epoch, self.sent as i32, &l, &r, j.at + self.sent as f64, j.bpm, j.sig, t0.elapsed().as_secs_f64() * 1000.0);
+            if self.ei < self.n_ev() && (self.ev_at(self.ei) as i64) < (self.sent + k) as i64 {
+                let from = self.ei;
+                while self.ei < self.n_ev() && (self.ev_at(self.ei) as i64) < (self.sent + k) as i64 && self.ei - from < 1024 { self.ei += 1; }
+                let mut evs = self.ev[from * 8..self.ei * 8].to_vec();
+                for x in 0..self.ei - from {
+                    let f = i32::from_le_bytes(evs[x * 8..x * 8 + 4].try_into().unwrap());
+                    evs[x * 8..x * 8 + 4].copy_from_slice(&(f - self.sent as i32).max(0).to_le_bytes());
+                }
+                b[28..32].copy_from_slice(&((self.ei - from) as i32).to_le_bytes());
+                b.extend(evs);
+            }
+            ws.send_bin(&b)?;
+            self.sent += k;
+        }
+        Ok(())
+    }
+    /// One block back. True when every frame is in.
+    fn take(&mut self, r: Out) -> Result<bool> {
+        let j = self.j;
+        if r.pos as i64 > self.got as i64 { bail!("{}: the plug-in host skipped audio ({} to {})", j.name, self.got, r.pos); }
+        let keep = (r.frames as i64).min(j.frames as i64 - r.pos as i64).max(0) as usize;
+        if keep > 0 {
+            let p = r.pos.max(0) as usize;
+            self.out[p..p + keep].copy_from_slice(&r.left[..keep]);
+            self.out[j.frames + p..j.frames + p + keep].copy_from_slice(&r.right[..keep]);
+        }
+        self.got = (r.pos as i64 + r.frames as i64).max(0) as usize;
+        Ok(self.got >= j.frames)
+    }
+}
+
+/// Chains printed side by side on one connection (printChain.mjs `printChain` for each); `done` is told as each finishes.
+pub fn print_batch(ws: &mut Ws, jobs: &[&Job], done: &mut dyn FnMut(&Job)) -> Result<()> {
+    let t0 = std::time::Instant::now();
+    // The chains open one after another, then their audio goes through together.
+    let mut runs: Vec<Run> = vec![];
+    for j in jobs { let chain = open_chain(ws, j)?; runs.push(Run::new(j, &chain)?); }
+    // A chain with no frames is done as soon as it is open.
+    for r in runs.iter_mut() { if r.j.frames == 0 { r.done = true; } }
+    let mut finished = vec![false; runs.len()];
+    loop {
+        for (i, r) in runs.iter_mut().enumerate() {
+            if r.done && !finished[i] { finish(ws, r, done)?; finished[i] = true; }
+        }
+        if finished.iter().all(|f| *f) { return Ok(()); }
+        for r in runs.iter_mut().filter(|r| !r.done) { r.send(ws, t0)?; }
+        // The next block of any chain's stream.
+        let raw = ws.next_bin(30_000).map_err(|e| if e.to_string().starts_with("timeout") { anyhow!("timeout waiting (binary)") } else { e })?;
+        let Some(out) = parse_out(&raw) else { continue };
+        if let Some(r) = runs.iter_mut().find(|r| r.stream == out.stream && !r.done) {
+            if r.take(out)? { r.done = true; }
+        }
+    }
+}
+
+fn finish(ws: &mut Ws, r: &Run, done: &mut dyn FnMut(&Job)) -> Result<()> {
+    let j = r.j;
+    ws.send(&json!({"t": "unchain", "track": j.id}))?;
+    let mut bytes = Vec::with_capacity(r.out.len() * 4);
+    for x in &r.out { bytes.extend(x.to_le_bytes()); }
+    std::fs::write(&j.output, bytes)?;
+    let _ = std::fs::remove_file(&j.input);
+    if let Some(e) = &j.events { let _ = std::fs::remove_file(e); }
+    done(j);
+    Ok(())
+}
+
+/// One chain on its own: printChain.mjs's whole `printChain`.
+#[allow(dead_code)]
+pub fn print_one(ws: &mut Ws, j: &Job) -> Result<()> { print_batch(ws, &[j], &mut |_| {}) }
+
+// ---------- the plan of a bounce's prints ----------
+
+pub fn fx_off(t: &Track, s: &togeda_project::types::FxSlot) -> bool { t.off || s.bypass || s.rack.as_ref().is_some_and(|r| t.racks.iter().any(|x| &x.id == r && x.bypass)) }
+fn plays(t: &Track) -> bool { t.fx.iter().any(|s| !fx_off(t, s)) }
+
+/// JS's own order of an object's keys: whole-number keys ascending, then the rest as they come.
+pub fn js_key_order<'a>(keys: impl Iterator<Item = &'a String>) -> Vec<&'a String> {
+    let idx = |k: &str| (k == "0" || (!k.starts_with('0') && !k.is_empty() && k.len() <= 10 && k.bytes().all(|c| c.is_ascii_digit()))).then(|| k.parse::<u64>().ok()).flatten().filter(|n| *n < u32::MAX as u64);
+    let all: Vec<&String> = keys.collect();
+    let mut ints: Vec<(u64, &String)> = all.iter().filter_map(|k| idx(k).map(|n| (n, *k))).collect();
+    ints.sort_by_key(|e| e.0);
+    ints.into_iter().map(|e| e.1).chain(all.iter().copied().filter(|k| idx(k).is_none())).collect()
+}
+
+/// `fxAutomation(model, node)`: the plug-in lanes a chain plays (Read, with points), per slot: each parameter's points
+/// as [timeline frame, value]; slots with none are left out.
+pub fn fx_automation(s: &Song, node: &str) -> Vec<(String, Vec<(String, J)>)> {
+    let map = s.tempo.as_ref().expect("tempo map");
+    let mut out: Vec<(String, Vec<(String, J)>)> = vec![];
+    for l in s.auto_lanes.iter().filter(|l| l.node == node && l.read && !l.pts.is_empty()) {
+        let Some(rest) = l.target.strip_prefix("fx:") else { continue };
+        let Some(at) = rest.find(':') else { continue };
+        let (slot, param) = (rest[..at].to_string(), rest[at + 1..].replace("%2F", "/").replace("%25", "%"));
+        let pts = J::Arr(l.pts.iter().map(|p| J::Arr(vec![J::Num(map.frame_at(p.tick)), J::Num(js_round(p.v * 1e5) / 1e5)])).collect());
+        let i = match out.iter().position(|e| e.0 == slot) { Some(i) => i, None => { out.push((slot, vec![])); out.len() - 1 } };
+        match out[i].1.iter_mut().find(|e| e.0 == param) { Some(e) => e.1 = pts, None => out[i].1.push((param, pts)) }
+    }
+    out
+}
+
+/// The chain as the page sends it for a render (bridge render chains: every block processed).
+/// `upto` (analyze --at): only the slots up to it play, each as the project has it; with its `force` the slot `upto`
+/// itself plays even when it's off in the project.
+pub fn slots_of(o: &Open, s: &Song, t: &Track, upto: Option<(usize, bool)>) -> Result<Vec<J>> {
+    let auto = fx_automation(s, &t.id);
+    t.fx.iter().enumerate().map(|(i, sl)| {
+        let bypass = match upto { Some((u, force)) => i > u || ((i < u || !force) && fx_off(t, sl)), None => fx_off(t, sl) };
+        let a = auto.iter().find(|e| e.0 == sl.key).map_or(J::Obj(vec![]), |e| J::Obj(e.1.clone()));
+        let params = J::Obj(js_key_order(sl.params.keys()).into_iter().map(|k| (k.clone(), J::Num(sl.params[k]))).collect());
+        Ok(obj(vec![("key", s_(&sl.key)), ("plugin", s_(&sl.plugin)), ("bypass", J::Bool(bypass)), ("by", s_(&sl.by)), ("params", params), ("auto", a),
+            ("state", crate::ops_fx::slot_state(o, sl)?.map_or(J::Null, J::Str))]))
+    }).collect()
+}
+fn s_(t: &str) -> J { J::Str(t.into()) }
+
+pub struct Printed { pub dir: PathBuf, pub at: f64, pub scratch: PathBuf }
+
+/// The print cache's key: the chain's slots and range, its input's samples, and its MIDI events.
+pub fn key_of(j: &Job) -> Result<String> {
+    let head = J::Arr(vec![J::Arr(j.slots.clone()), n(j.frames as f64), n(j.at), n(j.bpm), n(j.sig.0 as f64), n(j.sig.1 as f64)]).compact();
+    let mut h = Sha256::new();
+    h.update(head.as_bytes());
+    h.update(std::fs::read(&j.input)?);
+    if let Some(e) = j.events.as_ref().filter(|p| p.exists()) { h.update(b"events"); h.update(std::fs::read(e)?); }
+    Ok(h.finalize().iter().map(|b| format!("{b:02x}")).collect())
+}
+
+pub fn fresh_prints() -> bool { std::env::var_os("TOGEDA_FRESH_PRINTS").is_some_and(|v| !v.is_empty()) }
+
+/// The cache keeps its newest prints up to 2 GB.
+pub fn trim_cache(cache: &Path) {
+    let Ok(rd) = std::fs::read_dir(cache) else { return };
+    let mut all: Vec<(PathBuf, std::time::SystemTime, u64)> = rd.filter_map(|e| e.ok()).filter_map(|e| { let m = e.metadata().ok()?; Some((e.path(), m.modified().ok()?, m.len())) }).collect();
+    all.sort_by(|a, b| b.1.cmp(&a.1));
+    let mut sum = 0u64;
+    for (p, _, b) in all { sum += b; if sum > 2 * 1024 * 1024 * 1024 { let _ = std::fs::remove_file(p); } }
+}
+
+/// What happens when the Omnisphere host is taken: a warm-up stops, nothing printed (togeda.ts `HostTaken`).
+#[derive(Debug)]
+pub struct HostTaken;
+impl std::fmt::Display for HostTaken { fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result { f.write_str("the Omnisphere host is taken") } }
+impl std::error::Error for HostTaken {}
+
+/// togeda.ts `printPlugins`: every chain that plays printed, from frame `from` to `to`; the folder of prints and the
+/// frame they start at, for togeda-render's mix. `main`: Main's chain too. `only`: just these tracks' chains.
+pub fn print_plugins(o: &Open, s: &Song, from: f64, to: f64, main: bool, only: Option<&[String]>, warm_up: bool) -> Result<Printed> {
+    if host::host_bin().is_none() { bail!(NO_HOST); }
+    // One print at a time in this process: under serve a warm-up prints beside the commands, and a bounce that comes
+    // meanwhile waits its turn (togeda.ts printPlugins).
+    static PRINTING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _one = PRINTING.lock().unwrap_or_else(|e| e.into_inner());
+    ask_for_host();
+    let mut opened: Option<Host> = None;
+    let r = print_now(o, s, from, to, main, only, warm_up, &mut opened);
+    if let Some(h) = opened { h.close(); }
+    host_done();
+    r
+}
+
+#[allow(clippy::too_many_arguments)]
+fn print_now(o: &Open, s: &Song, from: f64, to: f64, main: bool, only: Option<&[String]>, warm_up: bool, opened: &mut Option<Host>) -> Result<Printed> {
+    let render = render_tool()?;
+    let tmp = prep_render(o, s)?;
+    let map = s.tempo.as_ref().expect("tempo map");
+    let all: Vec<&Track> = s.tracks.iter().chain(s.returns.iter()).collect();
+    let at = (from - PREROLL).max(0.0);
+    let frames = js_round(to - at);
+    let dir = tmp.join("prints");
+    std::fs::create_dir_all(&dir)?;
+    let order: Value = serde_json::from_str(run_render(&render, &[tmp.join("song.esn1").to_string_lossy().into(), tmp.join("sources.tsv").to_string_lossy().into(), "0".into(), "-".into(), "--order".into()])?.trim()).map_err(|e| anyhow!("{e}"))?;
+    let order_list: Vec<i64> = order["order"].as_array().map(|a| a.iter().filter_map(Value::as_i64).collect()).unwrap_or_default();
+    let levels: Option<Vec<f64>> = order["levels"].as_array().map(|a| a.iter().map(|x| x.as_f64().unwrap_or(0.0)).collect());
+    let mut jobs: Vec<(i64, &Track)> = order_list.iter().filter_map(|&i| all.get(i as usize).map(|t| (i, *t))).filter(|(_, t)| plays(t) && only.is_none_or(|ids| ids.contains(&t.id))).collect();
+    if main { if let Some(m) = s.main.as_ref().filter(|m| plays(m)) { jobs.push((-1, m)); } }
+
+    let cache = o.dir.join("Bounced Files").join(".render").join("print-cache");
+    let fresh = fresh_prints();
+    let run = uuid()[..8].to_string();
+    let at_tick = map.tick_at(at);
+    let (bpm, sig) = (map.bpm_at(at_tick), map.sig_at(at_tick));
+    let level_of = |i: i64| if i < 0 { f64::INFINITY } else { levels.as_ref().and_then(|l| l.get(i as usize)).copied().unwrap_or(0.0) };
+    let mut lvs: Vec<f64> = vec![];
+    for (i, _) in &jobs { let l = level_of(*i); if !lvs.contains(&l) { lvs.push(l); } }
+    lvs.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    let max_chains = std::env::var("TOGEDA_MAX_CHAINS").ok().and_then(|v| v.parse::<f64>().ok()).filter(|n| *n >= 1.0).map_or(8, |n| n as usize);
+    const MAX_PLUGINS: usize = 192;
+    let mut n_job = 0usize;
+    for lv in lvs {
+        let group: Vec<&(i64, &Track)> = jobs.iter().filter(|(i, _)| level_of(*i) == lv).collect();
+        let (song, src) = (tmp.join("song.esn1").to_string_lossy().to_string(), tmp.join("sources.tsv").to_string_lossy().to_string());
+        let mut args: Vec<String> = vec![song, src, num(frames), "-".into(), "--from".into(), num(at), "--prints".into(), dir.to_string_lossy().into(), "--prints-at".into(), num(at)];
+        if group[0].0 < 0 { args.extend(["--print-input".into(), "-1".into(), dir.join("input.f32").to_string_lossy().into()]); }
+        else { args.extend(["--print-inputs".into(), group.iter().map(|(i, _)| i.to_string()).collect::<Vec<_>>().join(","), dir.to_string_lossy().into()]); }
+        run_render(&render, &args)?;
+        let mut list: Vec<(Job, bool)> = vec![];
+        for (index, t) in group.iter().map(|g| **g) {
+            let nth = n_job; n_job += 1;
+            let ev = (index >= 0).then(|| dir.join(format!("ev{index}.bin")));
+            list.push((Job {
+                id: format!("render:{run}:{nth}:{}", t.id), name: t.name.clone(), track_name: format!("{} (render)", t.name), project: o.project.clone(), project_name: o.name.clone(),
+                slots: slots_of(o, s, t, None)?,
+                input: dir.join(if index < 0 { "input.f32".to_string() } else { format!("in{index}.f32") }),
+                output: dir.join(if index < 0 { "main.f32".to_string() } else { format!("t{index}.f32") }),
+                events: ev, frames: frames as usize, at, bpm, sig: (sig.0 as i32, sig.1 as i32),
+            }, t.fx.iter().any(|sl| !fx_off(t, sl) && host::takes_turns(&sl.plugin, &sl.name, &sl.vendor))));
+        }
+        let mut keys: Vec<Option<String>> = vec![];
+        let mut queue: Vec<usize> = vec![];
+        for (i, (j, _)) in list.iter().enumerate() {
+            let k = if fresh { None } else { Some(key_of(j)?) };
+            let hit = k.as_ref().map(|k| cache.join(format!("{k}.f32")));
+            keys.push(k);
+            match hit.filter(|h| h.exists()) { Some(h) => { std::fs::copy(h, &j.output)?; } None => queue.push(i) }
+        }
+        if queue.is_empty() { continue; }
+        // The host only when a chain isn't in the print cache.
+        if opened.is_none() { *opened = Some(Host::open(false)?); }
+        let h = opened.as_mut().unwrap();
+        if queue.iter().any(|i| list[*i].1) && !h.claim(!warm_up)? { return Err(HostTaken.into()); }
+        let mut pending: std::collections::VecDeque<usize> = queue.into();
+        while !pending.is_empty() {
+            let (mut batch, mut busy) = (vec![], 0usize);
+            while let Some(&i) = pending.front() {
+                if !(batch.len() < max_chains && (batch.is_empty() || busy + list[i].0.slots.len() <= MAX_PLUGINS)) { break; }
+                busy += list[i].0.slots.len().max(1);
+                batch.push(i);
+                pending.pop_front();
+            }
+            let refs: Vec<&Job> = batch.iter().map(|i| &list[*i].0).collect();
+            print_batch(&mut h.ws, &refs, &mut |j| {
+                let k = list.iter().position(|(x, _)| std::ptr::eq(x, j)).and_then(|p| keys[p].clone());
+                if let Some(k) = k { let _ = std::fs::create_dir_all(&cache); let _ = std::fs::copy(&j.output, cache.join(format!("{k}.f32"))); }
+            })?;
+        }
+    }
+    let _ = std::fs::remove_file(dir.join("input.f32"));
+    trim_cache(&cache);
+    Ok(Printed { dir, at, scratch: tmp })
+}
+
+/// `execFileSync(tool, args)`: its stdout, or "Command failed: ..." with its stderr.
+pub fn run_render(bin: &Path, args: &[String]) -> Result<String> {
+    let out = std::process::Command::new(bin).args(args).output().map_err(|e| anyhow!("spawnSync {} ENOENT: {e}", bin.display()))?;
+    if !out.status.success() {
+        let err = String::from_utf8_lossy(&out.stderr);
+        bail!("Command failed: {} {}{}", bin.display(), args.join(" "), if err.is_empty() { String::new() } else { format!("\n{err}") });
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).to_string())
+}
+
+/// The prints in a folder (t<i>.f32, main.f32 as -1), by track index.
+pub fn read_prints(dir: &Path) -> BTreeMap<i64, Vec<f32>> {
+    let mut m = BTreeMap::new();
+    let Ok(rd) = std::fs::read_dir(dir) else { return m };
+    for e in rd.filter_map(|e| e.ok()) {
+        let name = e.file_name().to_string_lossy().to_string();
+        if !name.ends_with(".f32") { continue; }
+        let idx = if name == "main.f32" { -1 } else { name[1..name.len() - 4].parse::<f64>().map_or(i64::MIN, |x| x as i64) };
+        if idx == i64::MIN { continue; }
+        if let Ok(b) = std::fs::read(e.path()) { m.insert(idx, read_f32(&b, 0, b.len() / 4)); }
+    }
+    m
+}
+
+/// ringout.ts: frames after `end` until every print has fallen silent (at most the tail printed).
+pub fn ring_out(at: f64, frames: usize, prints: &BTreeMap<i64, Vec<f32>>, end: f64) -> f64 {
+    let from = end - at;
+    let mut last = from - 1.0;
+    for p in prints.values() {
+        let mut i = frames as f64 - 1.0;
+        while i > last {
+            let k = i as usize;
+            if p.get(k).is_some_and(|x| x.abs() >= SILENT) || p.get(frames + k).is_some_and(|x| x.abs() >= SILENT) { last = i; break; }
+            i -= 1.0;
+        }
+    }
+    (last + 1.0 - from).max(0.0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn blocks_round_trip() {
+        let b = block(7, 2, 4096, &[0.5, 0.25], &[-0.5, 1.0], 12.0, 120.0, (3, 4), 1.5);
+        assert_eq!(b.len(), 64 + 16);
+        assert_eq!(i32::from_le_bytes(b[20..24].try_into().unwrap()), 3);
+        let o = parse_out(&b).unwrap();
+        assert_eq!((o.stream, o.epoch, o.pos, o.frames), (7, 2, 4096, 2));
+        assert_eq!(o.left, vec![0.5, 0.25]);
+        assert_eq!(o.right, vec![-0.5, 1.0]);
+    }
+    #[test]
+    fn rings_out() {
+        // 100 frames printed from frame 1000; the print is loud until frame 40 of it
+        let mut p = vec![0f32; 200];
+        p[40] = 0.5; p[100 + 10] = 0.3;
+        let m: BTreeMap<i64, Vec<f32>> = [(0, p)].into();
+        assert_eq!(ring_out(1000.0, 100, &m, 1020.0), 21.0); // from = 20; last loud 40 -> 41 - 20
+        assert_eq!(ring_out(1000.0, 100, &m, 1060.0), 0.0);
+        assert_eq!(ring_out(1000.0, 100, &BTreeMap::new(), 1020.0), 0.0);
+    }
+    #[test]
+    fn js_order() {
+        let k: Vec<String> = ["b", "10", "2", "a", "01"].iter().map(|s| s.to_string()).collect();
+        let o: Vec<&str> = js_key_order(k.iter()).into_iter().map(|s| s.as_str()).collect();
+        assert_eq!(o, vec!["2", "10", "b", "a", "01"]);
+    }
+}

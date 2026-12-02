@@ -40,7 +40,6 @@ pub mod import_dp;
 pub mod restore;
 pub mod presets;
 mod offers;
-mod verbs;
 pub mod conform;
 pub mod picture;
 
@@ -59,7 +58,7 @@ pub use tracks::TrackFields;
 pub use scene2::notes_in_range;
 pub use session::{launch_q_label, notes_in, notes_in_max, notes_in_pass, played_in, NewSlotClip, SlotFields, LAUNCH_Q};
 pub use undo::{Done, Step};
-pub use fx::{NewFx, RackFields};
+pub use fx::{FxParam, NewFx, RackFields};
 pub use offers::{OfferAudio, Was};
 
 pub const MAIN_OUT: &str = "master";
@@ -465,6 +464,12 @@ impl Editor {
             Some(last) => now.max(last + 1.0),
             None => self.song().session.clips.iter().map(|c| c.ct + 1.0).fold(now, f64::max),
         };
+        // Also above every other clip's stamp (deleted ones too, and other kinds) and this run's last: this CLI makes clips far
+        // faster than the page does (a few a millisecond), and two clips with one stamp are read in the order of their random ids.
+        // (only while the stamps aren't ahead of this clock: a test's fixed clock keeps the TypeScript model's stamps)
+        let top = self.max_ct();
+        let ct = if top <= now { ct.max(top + 1.0).max(self.last_ct.get() + 1.0) } else { ct };
+        self.last_ct.set(ct);
         self.slot_ct.set(Some(ct));
         ct
     }

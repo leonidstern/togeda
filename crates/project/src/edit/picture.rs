@@ -1,11 +1,12 @@
 //! The picture's keys in the project's meta (model.ts setVideo, addVideoVersion, useVideoVersion, setVideoAt,
-//! setVideoTc, setVideoRate, setVideoLocked, setVideoGuide, setVideoPops, setVideoCuts, setVideoCopy). Every call is
+//! setVideoTc, setVideoRate, setVideoLocked, setVideoGuide, setVideoPops, setVideoCuts, setVideoCopy, updateVideo). Every call is
 //! one commit, so one Undo step inside `tx`; found cut marks go in as `found` would (not an edit of the person's).
 use super::*;
 use serde_json::{json, Value};
 
 const KEYS_OFF: [&str; 9] = ["video", "videoRate", "videoAt", "videoCuts", "videoCopy", "videoVersions", "videoLock", "videoGuide", "videoPops"];
-const MAX_CUTS: usize = 2000;
+/// The most cut marks a picture keeps (model.ts MAX_CUTS).
+pub const MAX_CUTS: usize = 5000;
 
 impl Editor {
     fn meta_put(&mut self, key: &str, v: &Value) { self.doc.get_map("meta").insert(key, lv(v)).unwrap(); }
@@ -45,6 +46,21 @@ impl Editor {
         #[allow(deprecated)]
         let Ok(t) = self.doc.get_map("pictureCode").get_or_create_container(id, loro::LoroText::new()) else { return };
         if t.to_string() != text { let _ = t.update(text, Default::default()); }
+    }
+
+    /// model.ts updateVideo: the same cut with new numbers. Commits.
+    pub fn update_video(&mut self, v: &Value) {
+        if self.song().picture.video.as_ref().and_then(|x| x["id"].as_str()) != v["id"].as_str() { return; }
+        self.meta_put("video", v);
+        self.commit();
+    }
+    /// model.ts setVideoCode on its own: `put_video_code` and a commit when the text changed.
+    pub fn set_video_code(&mut self, id: &str, text: &str) {
+        #[allow(deprecated)]
+        let same = self.doc.get_map("pictureCode").get_or_create_container(id, loro::LoroText::new()).is_ok_and(|t| t.to_string() == text);
+        if same { return; }
+        self.put_video_code(id, text);
+        self.commit();
     }
 
     /// Plays another cut from the list, with its own cut marks and shared copy.
@@ -90,10 +106,12 @@ impl Editor {
     }
     /// The track holding the head and tail pops.
     pub fn set_video_pops(&mut self, track: &str) { self.meta_put("videoPops", &json!({ "track": track })); self.commit(); }
-    /// Cut marks found for the video `id`, seconds of the video, to the microsecond.
+    /// Cut marks found for the video `id`, seconds of the video, to the microsecond (model.ts setVideoCuts: two
+    /// commits, as the window's, so the marks are a step of their own).
     pub fn set_video_cuts(&mut self, id: &str, at: &[f64]) {
         if self.song().picture.video.as_ref().is_none_or(|v| v["id"] != id) { return; }
-        let at: Vec<f64> = at.iter().take(MAX_CUTS).map(|x| (x * 1e6).round() / 1e6).collect();
+        self.commit();
+        let at: Vec<f64> = at.iter().take(MAX_CUTS).map(|x| js_round(x * 1e6) / 1e6).collect();
         self.meta_put("videoCuts", &json!({ "id": id, "at": at }));
         self.commit();
     }

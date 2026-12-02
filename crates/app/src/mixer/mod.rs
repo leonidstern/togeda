@@ -509,7 +509,7 @@ mod tests {
         m.auto_modes.insert("t".into(), AutoMode::Touch);
         m.transport.playing = true;
         assert!(!m.auto_fx_drag(&song, "t", "k", "gain", 0.5), "no lane: nothing records");
-        song.auto_lanes.push(project::types::AutoLane { node: "t".into(), target: target.clone(), read: true, pts: vec![] });
+        song.auto_lanes.push(project::types::AutoLane { node: "t".into(), target: target.clone(), read: true, pts: vec![], keyed: false, steps: None });
         for v in [0.2, 0.4, 0.6] { assert!(m.auto_fx_drag(&song, "t", "k", "gain", v)); }
         assert_eq!(m.auto_fx_drop(&song, "t", "k", "gain"), Some(AutoMode::Touch));
         let done = m.rec.take_done();

@@ -1237,8 +1237,12 @@ follow, add one line here in the same PR.
   (`--auto --idle 30`, only for the same settings; `TOGEDA_AUTOSERVE=0`), serve warms a project's plug-ins when it
   first opens it (`togeda warm`), one Omnisphere host at a time through `hostQueue.ts` (the sound map's
   host-wanted files, `host.busy`), and `music --bars` (docs/dev/agents.md).
+- Where `togeda` comes from (Leo 2026-12-02, "Both" on the card, web removal step 4): the Togeda app carries the Rust
+  command and its tools (`Contents/Helpers/cli/`) and points `~/.togeda/bin/togeda` at them when it starts
+  (`editor_core::cli_shim`), and the npm package ships the Rust build for Linux and Macs without the app; the Node
+  CLI is deleted once both are out.
 - togeda on npm (Leo 2026-11-28, "2 a, 3 same as on labit"): the package
-  `@leonidstern/togeda` (command `togeda`) holds only the built CLI and the Mac and Linux tools, in the public repo
+  `@leonidstern/togeda` (command `togeda`) holds only the built CLI (the Rust build since 2026-12-02, `crates/cli/npm/pack.mjs`) and the Mac and Linux tools, in the public repo
   leonidstern/togeda-cli under labit's licence (PolyForm Small Business);
   this repo stays private (docs/dev/agents.md). Publishing waits for Leo.
 - Agent guardrails (Leo 2026-11-30, "do recs" 1-6; MCP not taken, the CLI stays): serve needs the key in its 0600
@@ -1350,6 +1354,9 @@ follow, add one line here in the same PR.
   Track and Section Color are one row of color squares in the menu itself, no submenu and no names (`MenuItem::colors`).
   Drop-downs (kit Select: Snap, Nudge, Export's pickers and the rest) are NSMenus too (Leo 2026-12-02, "1"): under the
   button, at least its width, a check on the pick (`menu::pop_wide`).
+  Every other menu too (Leo 2026-12-02, "why not native"): one kept in a field and drawn on render goes through
+  `menu::pop_after` in the Mac app (a test fails a drawn `Menu` without it); the plug-in picker and a card's sound list
+  stay drawn panels (search field, arrows audition). A menu's Add Comment… / Ask Agent… opens the Chat even when closed.
 - Qt ideas for the native editor (Leo 2026-12-01, "do recs" on the Qt page = 1-6, then "check 8 and 9 too"): an edit's
   save and engine snapshot run off the window's thread, newest only (`Timeline::run_behind`, `EditDoc::save_job`;
   2, the incremental read, is `ReadCache`); one clip selection shared through the Doc; the browser, Chat and device
