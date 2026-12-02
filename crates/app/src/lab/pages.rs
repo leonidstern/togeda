@@ -303,12 +303,12 @@ fn menu(lab: &mut Lab, _: &mut Window, _: &mut Context<Lab>) -> AnyElement {
     let colors = kit::theme::TRACK.iter().enumerate().filter(|(i, _)| project::KEPT.contains(&(*i as i64))).map(|(i, c)| Swatch::new(Some(*c), i == 0, |_, _| {})).collect();
     let items = vec![
         MenuItem::Heading("Clip".into()),
-        n("Split").key("Cmd+E"),
-        n("Duplicate").key("Cmd+D"),
+        n("Split").local_key("Cmd+E"),
+        n("Duplicate").local_key("Cmd+D"),
         n("Mute Clip").checked(true),
         n("Consolidate").disabled(true),
         MenuItem::Divider,
-        MenuItem::sub("Fades", vec![n("Fade In"), n("Fade Out"), n("Crossfade").key("F")]),
+        MenuItem::sub("Fades", vec![n("Fade In"), n("Fade Out"), n("Crossfade").local_key("F")]),
         MenuItem::colors("Clip Color", colors),
         MenuItem::Divider,
         n("Add Comment…"),

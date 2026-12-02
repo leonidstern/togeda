@@ -201,6 +201,19 @@ impl Doc {
         editor_core::reviewback::merged(own, editor_core::reviewback::threads(&self.song, &self.review_data))
     }
     /// Everything so far is read (the Chat opened, or Mark All Read).
+    /// What the Chat shows is read: everything, or narrowed to a track or the picture only that one's threads.
+    pub fn mark_shown_read(&mut self) {
+        let now = crate::panels::now_ms();
+        match &self.narrow {
+            None => self.reads.mark_all(now),
+            Some((key, _)) => {
+                let ids: Vec<String> = self.chat_threads().into_iter()
+                    .filter(|t| editor_core::chat::chat_key(&self.song, &t.anchor).as_deref() == Some(key.as_str())).map(|t| t.id).collect();
+                self.reads.mark(&ids, now);
+            }
+        }
+        self.reads.save(&Self::reads_key(&self.edit));
+    }
     pub fn mark_all_read(&mut self, cx: &mut Context<Self>) {
         self.reads.mark_all(crate::panels::now_ms());
         self.reads.save(&Self::reads_key(&self.edit));

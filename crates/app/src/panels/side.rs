@@ -314,9 +314,12 @@ impl SidePanel {
             let draft = d.draft.take();
             let ask = ask || draft.as_ref().is_some_and(|x| x.ask);
             let answering = if ask && draft.is_none() && !reviewer_newest && d.narrow.is_none() { d.answering() } else { None };
-            // Narrowed to a track, a message without a place of its own goes on that track (rec 8).
-            let narrow = d.narrow.clone().filter(|n| n.0 != editor_core::chat::PICTURE);
-            let anchor = draft.map_or_else(|| match &narrow {
+            // Narrowed, a message without a place of its own goes where the Chat is narrowed to (rec 8): on that track,
+            // or on the picture as a whole frame where the selected time or the insert line is, so it stays in view.
+            let at = d.range.as_ref().map(|r| r.s).or(d.insert.as_ref().map(|i| i.tick)).unwrap_or(0.0);
+            let anchor = draft.map_or_else(|| match &d.narrow {
+                Some((t, _)) if t == editor_core::chat::PICTURE =>
+                    serde_json::json!({ "k": "time", "s": at, "e": null, "track": null, "piece": { "k": "spot", "x": 0.0, "y": 0.0, "w": 1.0, "h": 1.0 } }),
                 Some((t, _)) => serde_json::json!({ "k": "time", "s": 0, "e": null, "track": t, "piece": { "k": "track" } }),
                 None => serde_json::json!({ "k": "song" }),
             }, |x| x.anchor);
@@ -328,8 +331,8 @@ impl SidePanel {
             };
             d.edit.dirty = true;
             d.last_step = Some(if answering.is_some() { "Reply".into() } else { "Add Comment".into() });
-            // Your own message never counts as new: the chat reads up to it.
-            d.reads.mark_all(super::now_ms());
+            // Your own message never counts as new: the chat reads up to it (narrowed, only what it shows).
+            d.mark_shown_read();
             d.changed(cx);
             let err = match (&id, ask) { (Some(id), true) => d.ask_agent(id, &body, cx).err(), _ => None };
             if let Some(e) = err { d.last_step = Some(format!("Couldn't ask the agent: {e}")); }
@@ -644,10 +647,12 @@ impl Render for SidePanel {
         // Opening the Chat reads it: the New line stays over the first unread message until the Chat is left.
         if self.tab == Tab::Chat {
             let d = self.doc.read(cx);
-            let msgs = chat(&d.song, &d.chat_threads(), &d.user, &d.reads);
+            // Narrowed, only the threads it shows are read: another track's new ones stay new (its count stays blue).
+            let threads = d.chat_threads();
+            let msgs = narrowed(&d.song, chat(&d.song, &threads, &d.user, &d.reads), &threads, d.narrow.as_ref().map(|n| n.0.as_str()));
             if let Some(m) = msgs.iter().find(|m| m.new) {
                 self.line = Some(m.id.clone());
-                self.doc.update(cx, |d, cx| d.mark_all_read(cx));
+                self.doc.update(cx, |d, cx| { d.mark_shown_read(); cx.notify(); });
             }
         } else {
             self.line = None;
@@ -788,6 +793,38 @@ mod tests {
         assert_eq!(on, Some(Some(drums.clone())), "written while narrowed, it goes on the track");
         doc.update(cx, |d, _| d.narrow = None);
         assert_eq!(shown(cx), 3, "× shows everything again");
+    }
+
+    /// Narrowed to the picture, a message written there goes on the picture and stays in that Chat.
+    #[gpui::test]
+    fn a_message_written_in_the_picture_chat_goes_on_the_picture(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let file = editor_core::fixture::make_project(dir.path(), "Night Drive").unwrap().togeda;
+        let doc = cx.new(|_| crate::panels::Doc::open(&file, "anna").unwrap());
+        cx.update(crate::kit::init);
+        let (view, cx) = cx.add_window_view(|_, cx| SidePanel::new(doc.clone(), Kind::Comments, cx));
+        doc.update(cx, |d, cx| d.show_chat_for(editor_core::chat::PICTURE.into(), "Picture".into(), cx));
+        view.update(cx, |v, cx| { v.field.update(cx, |f, cx| f.set_text("cut here", cx)); v.send(false, cx); });
+        let on = doc.read_with(cx, |d, _| d.edit.ed.threads().into_iter().find(|t| t.body == "cut here").map(|t| editor_core::chat::chat_key(&d.song, &t.anchor)));
+        assert_eq!(on, Some(Some(editor_core::chat::PICTURE.to_string())));
+    }
+
+    /// Reading a Chat narrowed to one track leaves another track's threads unread.
+    #[gpui::test]
+    fn a_narrowed_chat_reads_only_the_threads_it_shows(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let file = editor_core::fixture::make_project(dir.path(), "Night Drive").unwrap().togeda;
+        let doc = cx.new(|_| crate::panels::Doc::open(&file, "anna").unwrap());
+        let (drums, bass) = doc.read_with(cx, |d, _| (d.song.tracks[0].id.clone(), d.song.tracks[1].id.clone()));
+        let (on_drums, on_bass) = doc.update(cx, |d, _| (
+            d.edit.ed.add_comment(&serde_json::json!({"k": "time", "s": 0, "e": 3840, "track": drums}), "kick", &[], None).unwrap(),
+            d.edit.ed.add_comment(&serde_json::json!({"k": "time", "s": 0, "e": 3840, "track": bass}), "low end", &[], None).unwrap(),
+        ));
+        doc.update(cx, |d, cx| { d.reads = Default::default(); d.show_chat_for(drums.clone(), "Drums".into(), cx); d.mark_shown_read(); });
+        doc.read_with(cx, |d, _| {
+            assert!(d.reads.seen(&on_drums) > 0.0, "the Drums' thread is read");
+            assert_eq!(d.reads.seen(&on_bass), 0.0, "the Bass's thread stays unread");
+        });
     }
 
     #[test]

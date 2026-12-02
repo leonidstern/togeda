@@ -1122,9 +1122,10 @@ mod tests {
 
     #[test]
     fn no_command_takes_a_key_the_mac_or_the_windows_tabs_keep() {
-        // macOS's own (Quit, Hide, Minimize, Spotlight, app and window switching), the menu bar's New Project and
-        // the tab keys bound beside the table (was web/scripts/keys-test.mjs's reserved and tab checks).
-        let mut kept = vec!["cmd-q", "cmd-h", "cmd-alt-h", "cmd-m", "cmd-space", "cmd-tab", "cmd-`", "cmd-n", "cmd-,"];
+        // macOS's own (Quit, Hide, Spotlight, app and window switching), the menu bar's New Project and the tab keys
+        // bound beside the table (was web/scripts/keys-test.mjs's reserved and tab checks). Cmd+M is MIDI Map Mode, as
+        // in Live: Minimize gave it up (Leo 2026-12-02, MP6).
+        let mut kept = vec!["cmd-q", "cmd-h", "cmd-alt-h", "cmd-space", "cmd-tab", "cmd-`", "cmd-n", "cmd-,"];
         let tabs: Vec<String> = (1..=8).map(|n| format!("cmd-{n}")).collect();
         kept.extend(tabs.iter().map(String::as_str));
         let tab_commands = [("cmd-w", "Close Tab"), ("cmd-shift-w", "Close Window"), ("cmd-shift-t", "Reopen Closed Tab"), ("ctrl-tab", "Next Tab"), ("ctrl-shift-tab", "Previous Tab")];
