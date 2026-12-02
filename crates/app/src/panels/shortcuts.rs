@@ -46,18 +46,18 @@ impl Render for ShortcutsSheet {
         for (menu, rows) in sections {
             let c = (0..3).min_by_key(|i| fill[*i]).unwrap_or(0);
             fill[c] += rows.len() + 2;
-            let rs = rows.into_iter().map(|(n, k)| row(n, k.join(" or "))).collect();
+            let rs = rows.into_iter().map(|(n, k)| row(n, mac_symbols(&k.join(" or ")))).collect();
             cols[c].push(group(menu, rs));
         }
         let mouse = div().flex().flex_col().gap(theme::sp(1.))
             .child(div().pb(theme::sp(1.)).mb(theme::sp(1.)).border_b_1().border_color(theme::c(theme::EDGE)).font_weight(gpui::FontWeight::MEDIUM).child("Mouse"))
             .children(editor_core::shortcuts::GESTURES.iter().map(|(what, how)| div().flex().items_baseline().gap(theme::sp(3.))
                 .child(div().w(theme::sp(70.)).flex_none().child(what.to_string()))
-                .child(div().flex_1().min_w_0().text_color(theme::c(theme::FG_2)).child(how.to_string()))));
+                .child(div().flex_1().min_w_0().text_color(theme::c(theme::FG_2)).child(mac_symbols(how)))));
         let body = div().flex().flex_col().gap(theme::sp(3.))
             .child(div().flex().items_center().gap(theme::sp(3.)).child(div().text_color(theme::c(theme::FG_2)).child("Key set")).child(sets)
                 .child(div().text_color(theme::c(theme::FG_3)).text_size(px(theme::T_XS)).child(format!("Your keys follow {}.", self.set.name()))))
-            .child(div().text_color(theme::c(theme::FG_2)).child(editor_core::shortcuts::set_note(self.set.code())))
+            .child(div().text_color(theme::c(theme::FG_2)).child(mac_symbols(editor_core::shortcuts::set_note(self.set.code()))))
             .child(div().id("shortcuts-list").max_h(theme::sp(150.)).overflow_y_scroll().flex().flex_col().gap(theme::sp(5.))
                 .child(div().flex().gap(theme::sp(8.)).children(cols.into_iter().map(|c| div().flex().flex_col().flex_1().min_w_0().gap(theme::sp(5.)).children(c))))
                 .child(mouse))
@@ -65,5 +65,18 @@ impl Render for ShortcutsSheet {
         div().size_full().track_focus(&self.focus)
             .on_key_down(cx.listener(|_, ev: &KeyDownEvent, _, cx| if ev.keystroke.key == "escape" { cx.emit(ShortcutsEvent::Close) }))
             .child(sheet::sheet("Keyboard Shortcuts", 980.0, body))
+    }
+}
+
+/// Control, Option, Shift and Cmd as the Mac's symbols (Leo 2026-12-02, "control, option cmd as icons pls", "shift too").
+fn mac_symbols(keys: &str) -> String {
+    keys.replace("Control-click", "⌃-click").replace("Option+click", "⌥-click").replace("Control+", "⌃").replace("Option+", "⌥").replace("Shift+", "⇧").replace("Cmd+", "⌘")
+}
+
+#[cfg(test)]
+mod symbol_tests {
+    #[test]
+    fn modifier_words_become_the_macs_symbols() {
+        assert_eq!(super::mac_symbols("Cmd+Shift+Z or Control+Option+."), "⌘⇧Z or ⌃⌥.");
     }
 }
