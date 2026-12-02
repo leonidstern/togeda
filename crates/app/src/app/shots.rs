@@ -67,7 +67,11 @@ impl Shooter {
         let os = self.cx.update(|cx| cx.platform_info().os);
         for k in keys.split(' ').filter(|k| !k.is_empty()) {
             let ks = Keystroke::parse_with_os(k, os).map_err(|e| anyhow::anyhow!("key {k}: {e}"))?;
-            self.cx.update_window(self.win, |_, window, cx| { window.dispatch_keystroke(ks, cx); })?;
+            // Down and up, as a real press: Space plays on its key-up (the hand waits for it, timeline_nav.rs).
+            self.cx.update_window(self.win, |_, window, cx| {
+                window.dispatch_keystroke(ks.clone(), cx);
+                window.dispatch_event(PlatformInput::KeyUp(gpui::KeyUpEvent { keystroke: ks }), cx);
+            })?;
             self.cx.run_until_parked();
         }
         Ok(())
