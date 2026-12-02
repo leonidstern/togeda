@@ -64,14 +64,8 @@ impl Prefs {
                 "quantize": { "strength": self.q.strength, "swing": self.q.swing, "ends": self.q.ends, "groove": self.q.groove, "feel": self.q.feel } })
         .to_string()
     }
-    /// `…/Togeda/roll.json` in the person's config folder.
-    pub fn path() -> Option<PathBuf> {
-        let base = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).filter(|p| p.is_absolute()).or_else(|| {
-            let home = PathBuf::from(std::env::var_os("HOME")?);
-            Some(if cfg!(target_os = "macos") { home.join("Library/Application Support") } else { home.join(".config") })
-        })?;
-        Some(base.join("Togeda").join("roll.json"))
-    }
+    /// `roll.json` in the app's data folder, beside editor-prefs.json (the old `…/Togeda/` copy moves there once).
+    pub fn path() -> Option<PathBuf> { Some(crate::prefs::own_file("roll.json")) }
     pub fn load() -> Prefs { Self::path().and_then(|p| std::fs::read_to_string(p).ok()).map(|t| Prefs::parse(&t)).unwrap_or_default() }
     pub fn save(&self) {
         let Some(p) = Self::path() else { return };
