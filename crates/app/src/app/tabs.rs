@@ -134,6 +134,7 @@ impl Tabs {
         self.tabs.iter().map(|t| TabInfo {
             name: t.body.as_ref().and_then(|b| b.doc.as_ref()).map_or_else(|| t.name.clone(), |d| d.read(cx).edit.name.clone()),
             asleep: t.body.is_none(),
+            playing: t.body.as_ref().is_some_and(|b| b.shell.read(cx).timeline().read(cx).want_playing),
         }).collect()
     }
 
