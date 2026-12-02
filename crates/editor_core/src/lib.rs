@@ -74,6 +74,7 @@ pub mod rows;
 pub mod samples;
 pub mod session;
 pub mod review;
+pub mod reviewback;
 pub mod share;
 pub mod to_share;
 pub mod share_copy;

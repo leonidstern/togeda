@@ -99,6 +99,12 @@ pub fn chat(song: &Song, threads: &[Thread], me: &str, reads: &editor_core::chat
     let mut v = vec![];
     for t in threads {
         let (place, tick) = place_of(song, &t.anchor);
+        // A reviewer's comment says which review it came with ("Review v2 · Bar 9").
+        let place = match (editor_core::reviewback::tag(t), place) {
+            (Some(g), Some(p)) => Some(format!("{g} · {p}")),
+            (Some(g), None) => Some(g),
+            (None, p) => p,
+        };
         let resolved = t.resolved.is_some();
         let seen = reads.seen(&t.id);
         let first: String = t.body.chars().take(80).collect();
@@ -172,10 +178,10 @@ pub fn comment_items(doc: &Entity<Doc>, label: &str, anchor: Value, place: Strin
 }
 
 pub struct SidePanel {
-    doc: Entity<Doc>,
+    pub(super) doc: Entity<Doc>,
     kind: Kind,
     tab: Tab,
-    field: Entity<TextField>,
+    pub(super) field: Entity<TextField>,
     /// A menu asked for the box (Add Comment…, Ask Agent…): it takes the keyboard on the next frame.
     want_focus: bool,
     /// The message the New line sits over: the first one that was new when the Chat opened (the Chat reads them).
@@ -185,6 +191,8 @@ pub struct SidePanel {
     more: bool,
     /// The Versions tab: its list, ··· menus and Save/Rename/Restore/Delete questions (versions.rs).
     versions: Entity<super::versions::VersionsPanel>,
+    /// Reviewers' comments coming back (review_back.rs).
+    pub(super) back: super::review_back::Back,
     _subs: Vec<Subscription>,
 }
 
@@ -208,7 +216,7 @@ impl SidePanel {
             }),
         ];
         let versions = cx.new(|cx| super::versions::VersionsPanel::new(doc.clone(), cx));
-        SidePanel { versions, doc, kind, tab: if kind == Kind::Comments { Tab::Chat } else { Tab::Versions }, field, want_focus: false, line: None, picker: false, more: false, _subs: subs }
+        SidePanel { versions, doc, kind, tab: if kind == Kind::Comments { Tab::Chat } else { Tab::Versions }, field, want_focus: false, line: None, picker: false, more: false, back: Default::default(), _subs: subs }
     }
     pub fn kind(&self) -> Kind { self.kind }
     /// File › Save Version…: the Versions tab with its name field focused.
@@ -233,8 +241,12 @@ impl SidePanel {
         };
         self.kind = k;
         self.tab = t;
+        // Opening the Chat asks for the reviewers' comments again.
+        if t == Tab::Chat { self.pull_reviews(cx); }
         cx.notify();
     }
+    /// The Chat is the tab shown.
+    pub(super) fn chat_open(&self) -> bool { self.kind == Kind::Comments && self.tab == Tab::Chat }
     /// Send: a comment on the project (or the place the menu named). `ask`: it also goes to the agent, as a reply in
     /// the thread whose answer is the newest message (Answer Claude), else as a new message (Ask Agent).
     fn send(&mut self, ask: bool, cx: &mut Context<Self>) {
@@ -335,7 +347,7 @@ impl SidePanel {
 
     fn chat_list(&self, cx: &App) -> gpui::AnyElement {
         let d = self.doc.read(cx);
-        let msgs = chat(&d.song, &d.editor().threads(), &d.user, &d.reads);
+        let msgs = chat(&d.song, &d.chat_threads(), &d.user, &d.reads);
         let me = d.user.clone();
         let line = self.line.clone();
         let edits = d.open_agent_edits();
@@ -360,7 +372,12 @@ impl SidePanel {
                 let pinned = m.tick.is_some();
                 let new_line = line.as_deref() == Some(m.id.as_str());
                 // A pinned message opens its pin's card on the timeline (and the view goes there).
-                let msg = message(i, &m, &me).when(pinned, |d| d.on_click(move |_, _, cx| doc.update(cx, |_, cx| cx.emit(super::DocEvent::OpenPin(thread.clone())))));
+                // A reviewer's comment has no pin of its own: a click shows its time.
+                let tick = m.tick;
+                let msg = message(i, &m, &me).when(pinned, |d| d.on_click(move |_, _, cx| doc.update(cx, |_, cx| match tick {
+                    Some(tick) if editor_core::reviewback::is_review(&thread) => cx.emit(super::DocEvent::Show { tick }),
+                    _ => cx.emit(super::DocEvent::OpenPin(thread.clone())),
+                })));
                 // Over the first message you hadn't read: a line with "New".
                 div().flex().flex_col().gap(theme::sp(2.))
                     .when(new_line, |d| d.child(
@@ -446,7 +463,7 @@ impl Render for SidePanel {
         // Opening the Chat reads it: the New line stays over the first unread message until the Chat is left.
         if self.tab == Tab::Chat {
             let d = self.doc.read(cx);
-            let msgs = chat(&d.song, &d.editor().threads(), &d.user, &d.reads);
+            let msgs = chat(&d.song, &d.chat_threads(), &d.user, &d.reads);
             if let Some(m) = msgs.iter().find(|m| m.new) {
                 self.line = Some(m.id.clone());
                 self.doc.update(cx, |d, cx| d.mark_all_read(cx));
@@ -464,6 +481,9 @@ impl Render for SidePanel {
                 _ => "Ask Agent".to_string(),
             })
         };
+        // A reviewer's comment is the newest message: the box can answer them through the api (Answer Ben).
+        let review_ask = (draft.is_none() && ask_label.is_none()).then(|| self.review_answering(cx).map(|(_, who, _)| format!("Answer {who}"))).flatten();
+        let review_note = self.back.note.clone();
         // All four tabs in one row (the window has room; nothing hides behind a switch). Kind only picks the start tab.
         let cur = match self.tab { Tab::Chat => "chat", Tab::Notes => "notes", Tab::Versions => "versions", Tab::Undo => "undo" };
         let view = cx.entity().downgrade();
@@ -527,12 +547,14 @@ impl Render for SidePanel {
                         .flex_none()
                         .border_t_1()
                         .border_color(theme::c(theme::EDGE))
+                        .when_some(review_note, |d, n| d.child(div().text_size(px(theme::T_XS)).text_color(theme::c(theme::DANGER)).child(n)))
                         .child(self.field.clone())
                         .child(div().flex().items_center().justify_end().gap(theme::sp(1.5))
                             .child(Push::new("more", "···").on_click(cx.listener(|this, _, _, cx| { this.more = !this.more; cx.notify(); })))
                             .child(Push::new("pin", "Pin…").on_click(cx.listener(|this, _, _, cx| { this.picker = !this.picker; cx.notify(); })))
-                            .child(Push::new("send", "Send").tone(if ask_label.is_some() { Tone::Plain } else { Tone::Main }).on_click(cx.listener(|this, _, _, cx| this.send(false, cx))))
-                            .when_some(ask_label, |d, l| d.child(Push::new("ask-agent", l).tone(Tone::Main).on_click(cx.listener(|this, _, _, cx| this.send(true, cx)))))),
+                            .child(Push::new("send", "Send").tone(if ask_label.is_some() || review_ask.is_some() { Tone::Plain } else { Tone::Main }).on_click(cx.listener(|this, _, _, cx| this.send(false, cx))))
+                            .when_some(ask_label, |d, l| d.child(Push::new("ask-agent", l).tone(Tone::Main).on_click(cx.listener(|this, _, _, cx| this.send(true, cx)))))
+                            .when_some(review_ask, |d, l| d.child(Push::new("answer-review", l).tone(Tone::Main).on_click(cx.listener(|this, _, _, cx| this.answer_review(cx)))))),
                 )
             })
     }

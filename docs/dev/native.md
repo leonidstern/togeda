@@ -353,9 +353,20 @@ ready, and `POST /v1/projects/{id}/reviews` with the section names and tempo as 
 gets its review-only entry (`POST /v1/projects {only: "reviews"}`, its own id) and sends nothing else; an online project
 reviews itself (the api saves its named version with the mix). The sheet ends with each person's link and Copy Link;
 the project saves a "Review <name>" version, and the exported files are deleted. Cancel is accepted only until the review's request goes out (`review::Gate`; the sheet then shows no Cancel), and a request that got no answer says the review may exist. A sheet still sending when another opens is kept (`review_behind`) and comes back from File › Send for Review… Not yet: the picture's copy, the
-review's preview card, More People on a review already sent, reviewers' comments coming back into the project, the
+review's preview card, More People on a review already sent, the
 number in the default name for an online project (counted from this Mac's "Review" versions), and the `reviews` note
 that carries a renamed project's name to its links.
+
+Reviewers' comments come back into the Chat (web `collab.ts` `reviewThreads`/`loadReviews`/`reviewReply`;
+`editor_core::reviewback`, `panels/review_back.rs`). The Chat reads `GET /v1/projects/{id}/reviews` (`Api::reviews`) when
+it opens and every 30 seconds while it is open, for an online project (or the online copy it was shared as) and for a
+project only on this Mac (its review-only entry, under its own id); signed out, offline or with no review sent it stays
+as it was. Each reviewer comment is a thread with the id `rv:<comment>`, the reviewer's name as its author, the time
+(seconds into the mix, read through the tempo map; `until` makes a range, none is the whole project), "Review v<n>" in
+its place line and the team's answers as replies; a comment marked done shows Resolved, internal notes stay out, and a
+picture `spot` shows as "Spot on the picture". A click on one shows its time on the timeline. While a reviewer's
+comment is the newest message the box offers "Answer <name>" (`POST /v1/projects/{id}/reviews/{review}/comments`). Not
+here: Resolve on a reviewer's comment, pins on the timeline for them, voice notes, albums.
 
 ## Presence and Follow
 
