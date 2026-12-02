@@ -19,7 +19,7 @@ if [ "$1" = probe ]; then
   case "$2" in *.wav) echo "{\"frames\":$(( (n - 44) / 2 )),\"channels\":1,\"rate\":48000}";; *) echo "{\"frames\":$(( n * 4 )),\"channels\":1,\"rate\":44100}";; esac
   exit 0
 fi
-if [ "$1" = analyze-wav ]; then
+if [ "$1" = analyze-wav ] && [ "$FAKE_DECODE" != measure ]; then
   case "$2" in
     *lowconf*) echo '{"key":{"name":"C major","confidence":0.3}}';;
     *Dm*) echo '{"key":{"name":"D minor","confidence":0.9}}';;
@@ -67,7 +67,7 @@ if [ "$FAKE_MUSIC" = loop ]; then
 JSON
   exit 0
 fi
-cat <<'JSON'
+base=$(cat <<'JSON'
 {"seconds":16,"bpm":120.04,"beatConfidence":5,"bars":8,"barsAreBeats":false,"firstBarAt":0.12,
  "key":[{"fromBar":1,"key":"Am"},{"fromBar":5,"key":"Am"},{"fromBar":7,"key":"C"}],
  "tempo":[{"fromBar":1,"bpm":120.04},{"fromBar":5,"bpm":120.4},{"fromBar":7,"bpm":126}],
@@ -93,3 +93,11 @@ cat <<'JSON'
   {"pitch":69,"at":16,"length":0.5},{"pitch":72,"at":16.5,"length":0.5},{"pitch":71,"at":17,"length":0.5},{"pitch":69,"at":17.5,"length":0.5},{"pitch":67,"at":18,"length":1},{"pitch":65,"at":19,"length":1}],
  "grooveTemplate":{"offsets":[0,0.1,0.05,-0.05,0,0.12,0,-0.1,0,0.1,0,-0.05,0,0.2,0,0],"accents":[1,0.2,0.5,0.2,0.9,0.2,0.5,0.3,1,0.2,0.5,0.2,0.9,0.2,0.5,0.7]}}
 JSON
+)
+if [ "$FAKE_MUSIC" = deep ]; then
+  # with an ear in it too (compare --deep reads the reference's `music` as a heard file)
+  ear=$(node "$(dirname "$0")/fake-render-ear.mjs" music "$2")
+  printf '%s' "$base" | node -e 'const m = JSON.parse(require("fs").readFileSync(0, "utf8")); m.ear = JSON.parse(process.argv[1]).ear; console.log(JSON.stringify(m))' "$ear"
+else
+  printf '%s\n' "$base"
+fi

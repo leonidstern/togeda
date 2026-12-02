@@ -854,7 +854,7 @@ const script = [
           M("compare", ["{P}", "{A}/pad.wav"]), M("compare", ["{P}", "{A}/pad.wav", "--json"]), M("compare", ["{P}", "{A}/pad.wav", "{A}/kick.wav", "--from", "2", "--to", "6"]),
           M("compare", ["{P}", "--before"]), M("compare", ["{P}", "--runs", "2", "--json"]), M("compare", ["{P}", "--since", "10m"]), M("compare", ["{P}", "--with", "{P}", "--from", "1", "--to", "3"]),
           M("compare", ["{P}"]), M("compare", ["{P}", "{A}/nosuch.wav"]), M("compare", ["{P}", "--since", "never"]), M("compare", ["{P}", "{A}/pad.wav", "--taste", "Mine"], { gap: "compare --taste is Node only" }),
-          M("compare", ["{P}", "{A}/pad.wav", "--deep"], { env: { ...D, FAKE_EAR: "" } }), M("compare", ["{P}", "{A}/pad.wav", "--deep", "--json"], { env: { ...D, FAKE_EAR: "" } }), M("compare", ["{P}", "{A}/nosuch.wav", "--deep"]),
+          M("compare", ["{P}", "{A}/pad.wav", "--deep"], { env: { ...D, FAKE_MUSIC: "deep" } }), M("compare", ["{P}", "{A}/pad.wav", "--deep", "--json"], { env: { ...D, FAKE_MUSIC: "deep" } }), M("compare", ["{P}", "{A}/nosuch.wav", "--deep"]),
           M("match", ["{P}", "{A}/pad.wav"], { write: true }), M("match", ["{P}", "--track", "kick", "--cut", "250"], { write: true }),
           M("ab", ["{P}", "{A}/pad.wav"]), M("ab", ["{P}", "{A}/pad.wav", "--json"]), M("ab", ["{P}", "{A}/pad.wav", "--from", "2", "--to", "3", "--out", "{R}/out/ab.wav"]), M("ab", ["{P}", "{A}/kick.wav", "--seconds", "0.5"]), M("ab", ["{P}", "{A}/pad.wav", "--seconds", "x"]),
           M("spectrum", ["{P}"]), M("spectrum", ["{P}", "--from", "2", "--to", "4"]), M("spectrum", ["{P}", "--json"]),
@@ -1559,7 +1559,7 @@ for (const [i, step] of script.entries()) {
         const mask = (b) => { b = Buffer.from(b); for (let i = 0; i + 8 <= b.length; i++) { const v = b.readDoubleLE(i); if (v > 1.5e12 && v < 2.5e12) b.fill(0, i, i + 8); } return b; };
         if (Buffer.compare(mask(readFileSync(fa)), mask(readFileSync(fb)))) fails.push(`snapshot ${f} differs`);
       }
-      else { const cl = (t) => t.replace(/run-\w+/g, "run").replace(/togeda-(consolidate|commit|reverse|ab|masking|level|analyze|compare|match|spectrum)-\w+/g, "togeda-$1"); const [ta, tb] = [norm(readFileSync(fa, "utf8"), dirsOf(A)), norm(readFileSync(fb, "utf8"), dirsOf(B))]; if (cl(ta) !== cl(tb)) fails.push(`${f} differs:\n${firstDiff(ta, tb)}`); }
+      else { const cl = (t) => t.replace(/run-\w+/g, "run").replace(/togeda-(consolidate|commit|reverse|ab|masking|level|analyze|compare|match|spectrum|deep|ear)-[\w-]+/g, "togeda-$1"); const [ta, tb] = [norm(readFileSync(fa, "utf8"), dirsOf(A)), norm(readFileSync(fb, "utf8"), dirsOf(B))]; if (cl(ta) !== cl(tb)) fails.push(`${f} differs:\n${firstDiff(ta, tb)}`); }
     }
     if (!la.length && ra.code === 0) fails.push("the render tool wasn't called");
   }
@@ -1571,7 +1571,7 @@ for (const [i, step] of script.entries()) {
   }
   if (step.tree) {
     const walk = (base, d = base) => readdirSync(d, { withFileTypes: true }).flatMap((e) => { const p = join(d, e.name); return e.isDirectory() ? [`${p.slice(base.length)}/`, ...(e.name === "Backups" || e.name === ".render" ? [] : walk(base, p))] : [`${p.slice(base.length)}${e.name.endsWith(".togeda") ? "" : e.name === ".togeda-alt.json" ? ` ${readFileSync(p, "utf8")}` : ` ${readFileSync(p).length}`}`]; });
-    const [ta, tb] = [A, B].map((s) => norm(walk(s.root).filter((x) => !x.includes("/.render") && !x.includes("/.togeda/") && !x.includes("/hdump/") && !x.endsWith("/hdump/")).sort().join("\n"), dirsOf(s)));
+    const [ta, tb] = [A, B].map((s) => norm(walk(s.root).filter((x) => !x.includes("/.render") && !x.includes("/.togeda/") && !x.includes("/hdump/") && !x.endsWith("/hdump/")).sort().join("\n"), dirsOf(s)).replace(/(\/rdump\/\d+\.args) \d+/g, "$1"));
     if (ta !== tb) fails.push(`folder tree differs:\n${firstDiff(ta, tb)}`);
   }
   results.push({ i, cmd: step.cmd, line: pa.map((x) => x.replace(work, "~")).join(" "), ok: !fails.length || !!step.gap, gap: !!step.gap && fails.length > 0, fails });
