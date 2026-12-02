@@ -70,6 +70,8 @@ pub static PAGES: &[Page] = &[
         about: "Track header redesigns with fewer black lines, to pick from: Drums, Bass (MIDI) and Keys in each, at real size and twice as big. H1 is today's.", draw: super::header_opts::header_options },
     Page { name: "Overview box options", group: Group::Timeline, covers: &[], keys: "",
         about: "Colors for the overview's view box to pick from, each the whole strip at real size. O1 is today's blue.", draw: super::overview_opts::overview_box_options },
+    Page { name: "Browser row options", group: Group::Timeline, covers: &[], keys: "",
+        about: "List rows for the browser to pick from, on Projects (with a short Plug-ins list) and Sections at the panel's real width. R1 is today's.", draw: super::browser_rows::browser_row_options },
 ];
 
 fn ink() -> gpui::Hsla { theme::c(theme::FG_2) }
