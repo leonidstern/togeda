@@ -378,7 +378,8 @@ fn to_db(v: f64, unit: Option<&str>, el: &El) -> f64 {
         u = el.a("unit");
     }
     let db = if u == Some("decibel") { x } else if x <= 0.0 { f64::NEG_INFINITY } else { 20.0 * x.log10() };
-    db.clamp(MIN_DB, 6.0)
+    // NaN (an infinite point over an infinite or empty range) is silence, never a value the lane stores.
+    if db.is_nan() { MIN_DB } else { db.clamp(MIN_DB, 6.0) }
 }
 fn to_pan(v: f64, unit: Option<&str>, el: &El) -> f64 {
     let u = unit.or(el.a("unit"));
@@ -386,14 +387,16 @@ fn to_pan(v: f64, unit: Option<&str>, el: &El) -> f64 {
     if u == Some("normalized") { lo = Some(0.0); hi = Some(1.0); }
     else if u == Some("percent") && (lo.is_none() || hi.is_none()) { lo = Some(-100.0); hi = Some(100.0); }
     let (lo, hi) = match (lo, hi) { (Some(l), Some(h)) if h > l => (l, h), _ => (-1.0, 1.0) };
-    (((v - lo) / (hi - lo)) * 2.0 - 1.0).clamp(-1.0, 1.0)
+    let p = ((v - lo) / (hi - lo)) * 2.0 - 1.0;
+    if p.is_nan() { 0.0 } else { p.clamp(-1.0, 1.0) }
 }
 fn to_norm(v: f64, unit: Option<&str>, el: &El) -> f64 {
     if el.name == "BoolParameter" { return if v >= 0.5 { 1.0 } else { 0.0 }; }
     if el.name == "EnumParameter" { let n = el.n("count").unwrap_or(2.0); return if n > 1.0 { (v.round() / (n - 1.0)).clamp(0.0, 1.0) } else { 0.0 }; }
     if unit.or(el.a("unit")) == Some("normalized") { return v.clamp(0.0, 1.0); }
     let (lo, hi) = (el.n("min").unwrap_or(0.0), el.n("max").unwrap_or(1.0));
-    if hi > lo { ((v - lo) / (hi - lo)).clamp(0.0, 1.0) } else { 0.0 }
+    let n = if hi > lo { (v - lo) / (hi - lo) } else { 0.0 };
+    if n.is_nan() { 0.0 } else { n.clamp(0.0, 1.0) }
 }
 
 // ---------- Plug-in settings ----------
@@ -786,4 +789,25 @@ pub fn build_plan(project: &El, have: &dyn Fn(&str) -> bool, read: &dyn Fn(&str)
     }
     let tempo_out: Vec<(f64, f64, bool)> = if tempo.constant() { vec![] } else { tempo.points().into_iter().filter(|p| (10.0..=1000.0).contains(&p.1)).collect() };
     Plan { app, bpm, sig: (sig.0 as u32, sig.1 as u32), tempo: tempo_out, sigs, tracks, main, markers, scenes: scene_names, changed, skipped }
+}
+
+#[cfg(test)]
+mod finite_tests {
+    use super::*;
+    fn param(unit: &str, min: &str, max: &str) -> El {
+        let attrs = [("unit", unit), ("min", min), ("max", max)].into_iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+        El { name: "RealParameter".into(), attrs, children: vec![], text: String::new() }
+    }
+
+    #[test]
+    fn an_infinite_point_over_an_infinite_or_empty_range_reads_as_a_finite_value() {
+        for v in [f64::INFINITY, f64::NEG_INFINITY, 0.0] {
+            for (min, max) in [("-inf", "6"), ("0", "0"), ("-inf", "inf")] {
+                let el = param("decibel", min, max);
+                assert!(to_db(v, Some("normalized"), &el).is_finite(), "to_db({v}) over {min}..{max}");
+                assert!(to_pan(v, None, &param("linear", min, max)).is_finite(), "to_pan({v}) over {min}..{max}");
+                assert!(to_norm(v, None, &param("linear", min, max)).is_finite(), "to_norm({v}) over {min}..{max}");
+            }
+        }
+    }
 }
