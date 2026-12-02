@@ -740,7 +740,7 @@ const script = [
   })(),
   // level, masking, analyze, compare, match, ab (crates/cli/src/ops_measure.rs): what comes before they hear the project
   ...(() => {
-    const R = { TOGEDA_RENDER: RENDER };
+    const R = { TOGEDA_RENDER: RENDER, FAKE_DECODE: "measure" };
     return [
       S("analyze", ["analyze", "{P}", "--from", "5", "--to", "2"], { env: R }), S("analyze", ["analyze", "{P}", "--from", "x"], { env: R }),
       S("analyze", ["analyze", "{P}", "--to", "nope"], { env: R }), S("analyze", ["analyze", "{P}", "--at", "Kick"], { env: R }),
@@ -752,7 +752,7 @@ const script = [
       // the numbers: togeda-render's `--analyze` and `analyze-wav` are the stand-in's (fake-render-bounce.mjs, fake-render.sh);
       // rdump compares the snapshot and sources each CLI hands it
       ...(() => {
-        const D = { TOGEDA_RENDER: RENDER, FAKE_RENDER_DUMP: "{R}/rdump" }, rd = !process.env.TOGEDA_PARITY_RENDER;
+        const D = { TOGEDA_RENDER: RENDER, FAKE_RENDER_DUMP: "{R}/rdump", FAKE_DECODE: "measure" }, rd = !process.env.TOGEDA_PARITY_RENDER;
         const M = (cmd, args, o = {}) => S(cmd, [cmd, ...args], { env: D, rdump: rd, tree: true, ...o });
         return [
           M("analyze", ["{P}"]), M("analyze", ["{P}", "--json"]), M("analyze", ["{P}", "--from", "2", "--to", "5"]), M("analyze", ["{P}", "--from", "3.2"]), M("analyze", ["{P}", "--to", "4.3.1", "--json"]),
@@ -1150,7 +1150,7 @@ const script = [
   })(),
   // loop (crates/cli/src/ops_loop.rs, loops.rs): music and onsets from RENDER, the loops found and made here
   ...(() => {
-    const R = { TOGEDA_RENDER: RENDER, FAKE_MUSIC: "loop" };
+    const R = { TOGEDA_RENDER: RENDER, FAKE_MUSIC: "loop", FAKE_DECODE: "measure" };
     return [
       S("loop", ["loop", "{P}", "#{bass}"], { env: R, write: true }), S("loop", ["loop", "{P}", "#{bass}", "--json"], { env: R, write: true }),
       S("loop", ["loop", "{P}", "#{bass}", "--bars", "1,2", "--max", "3"], { env: R, write: true }),
@@ -1173,7 +1173,7 @@ const script = [
   })(),
   // spectrum (crates/cli/src/ops_spectrum.rs, spectrum.rs): the DSP of spectrum.ts and hearing.ts on a file
   ...(() => {
-    const T = { TOGEDA_RENDER: RENDER, FAKE_MUSIC: "loop", TOGEDA_TASTE_DIR: "{R}/taste" };
+    const T = { TOGEDA_RENDER: RENDER, FAKE_MUSIC: "loop", FAKE_DECODE: "measure", TOGEDA_TASTE_DIR: "{R}/taste" };
     const prof = (name, songs) => (s) => { mkdirSync(join(s.root, "taste"), { recursive: true }); writeFileSync(join(s.root, "taste", `${name}.json`), JSON.stringify({ name, made: "x", songs: songs.map((f) => ({ file: join(audio, f), title: f, measures: {}, added: "x", via: "file" })) })); };
     const prep = (s) => { prof("Mine", ["kick.wav"])(s); prof("Gone", ["nosuch.wav"])(s); };
     return [

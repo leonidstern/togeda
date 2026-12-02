@@ -4,8 +4,6 @@
 // sources, the arguments) so the parity run can compare what the Node and Rust CLIs hand to the tool.
 import { createHash } from "node:crypto";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
-
-import { copyFileSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 const [snap, tsv, framesArg, mix, ...rest] = process.argv.slice(2);
@@ -29,10 +27,11 @@ if (rest.includes("--print-inputs")) {
   process.exit(0);
 }
 if (rest.includes("--print-input")) { const at = rest.indexOf("--print-input"); writeFileSync(rest[at + 2], input(Number(rest[at + 1]), Number(framesArg))); process.exit(0); }
-let from = 0, prints = null; const stems = [];
+let from = 0, prints = null; const stems = []; const analyze = rest.includes("--analyze"); const secs = [];
 for (let i = 0; i < rest.length; i++) {
   if (rest[i] === "--prints") prints = rest[++i];
   else if (rest[i] === "--from") from = Number(rest[++i]);
+  else if (rest[i] === "--section") { const [a, z, ...nm] = rest[++i].split(":"); secs.push([Number(a), Number(z), nm.join(":")]); }
   else if (rest[i] === "--stem") { const v = rest[++i], k = v.indexOf("="); stems.push([Number(v.slice(0, k)), v.slice(k + 1)]); }
 }
 const frames = Number(framesArg);
@@ -42,13 +41,7 @@ if (prints) {
   const lines = readdirSync(prints).filter((f) => f.endsWith(".f32")).sort().map((f) => { const b = readFileSync(join(prints, f)); printSum += b.length % 997; return `${f} ${b.length} ${createHash("sha256").update(b).digest("hex")}`; });
   if (dump) writeFileSync(join(dump, `${readdirSync(dump).filter((f) => f.endsWith(".esn1")).length - 1}.prints`), lines.join("\n") + "\n");
 
-let from = 0; const stems = []; const analyze = rest.includes("--analyze"); const secs = [];
-for (let i = 0; i < rest.length; i++) {
-  if (rest[i] === "--from") from = Number(rest[++i]);
-  else if (rest[i] === "--section") { const [a, z, ...nm] = rest[++i].split(":"); secs.push([Number(a), Number(z), nm.join(":")]); }
-  else if (rest[i] === "--stem") { const v = rest[++i], k = v.indexOf("="); stems.push([Number(v.slice(0, k)), v.slice(k + 1)]); }
 }
-const frames = Number(framesArg);
 if (analyze) {
   // `--analyze`: one made-up reading of the project's mix, varying with the snapshot's bytes so two states of a project differ.
   const bytes = readFileSync(snap); let h = 7; for (const b of bytes) h = (h * 31 + b) % 100003;

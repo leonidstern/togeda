@@ -19,7 +19,6 @@ if [ "$1" = probe ]; then
   case "$2" in *.wav) echo "{\"frames\":$(( (n - 44) / 2 )),\"channels\":1,\"rate\":48000}";; *) echo "{\"frames\":$(( n * 4 )),\"channels\":1,\"rate\":44100}";; esac
   exit 0
 fi
-if [ "$1" = decode ]; then exec node "$(dirname "$0")/fake-render-decode.mjs" "$2" "$3"; fi
 if [ "$1" = analyze-wav ]; then
   case "$2" in
     *lowconf*) echo '{"key":{"name":"C major","confidence":0.3}}';;
@@ -32,7 +31,11 @@ if [ "$1" = beats ]; then echo '{"bpm":123.96,"confidence":3.5}'; exit 0; fi
 case "$1" in
   *.esn1) exec node "$(dirname "$0")/fake-render-bounce.mjs" "$@" ;;
 esac
-if [ "$1" = decode ]; then exec node "$(dirname "$0")/fake-render-decode.mjs" "$2" "$3"; fi
+if [ "$1" = decode ]; then
+  # the measuring steps (FAKE_DECODE=measure) decode stereo from the bytes; the others a mono sine
+  [ "$FAKE_DECODE" = measure ] && exec node "$(dirname "$0")/fake-render-decode-measure.mjs" "$2" "$3"
+  exec node "$(dirname "$0")/fake-render-decode.mjs" "$2" "$3"
+fi
 if [ "$1" = onsets ]; then
   # `onsets <file>`: fixed hit places (frames) inside the file's 16-bit mono WAV, and its frame count.
   size=$(wc -c < "$2" | tr -d ' ')
