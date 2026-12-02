@@ -246,6 +246,8 @@ impl Editor {
             if let Some(ValueOrContainer::Container(Container::Map(v))) = self.doc.get_map("markers").get(&mid) {
                 if let Some(c) = m.color { v.insert("color", lnum(c)).unwrap(); }
                 if m.time { v.insert("lock", true).unwrap(); }
+                if let Some(a) = &m.about { v.insert("about", a.as_str()).unwrap(); }
+                if m.no_agent { v.insert("noAgent", true).unwrap(); }
             }
             id = Some(mid);
         }

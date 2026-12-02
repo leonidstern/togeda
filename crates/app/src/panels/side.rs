@@ -199,7 +199,7 @@ fn with_mentions(body: &str, names: &[String]) -> gpui::StyledText {
 pub fn comment_items(doc: &Entity<Doc>, label: &str, anchor: Value, place: String) -> Vec<crate::kit::MenuItem> {
     let go = |ask: bool| {
         let (doc, anchor, place) = (doc.clone(), anchor.clone(), place.clone());
-        move |_: &mut Window, cx: &mut App| doc.update(cx, |d, cx| d.compose(super::state::Draft { anchor: anchor.clone(), place: place.clone(), ask, plan: false }, cx))
+        move |_: &mut Window, cx: &mut App| doc.update(cx, |d, cx| d.compose(super::state::Draft { anchor: anchor.clone(), place: place.clone(), ask }, cx))
     };
     vec![crate::kit::MenuItem::new(label.to_string(), go(false)), crate::kit::MenuItem::new("Ask Agent…", go(true))]
 }
@@ -307,7 +307,6 @@ impl SidePanel {
             let draft = d.draft.take();
             let ask = ask || draft.as_ref().is_some_and(|x| x.ask);
             let answering = if ask && draft.is_none() && !reviewer_newest { d.answering() } else { None };
-            let plan = draft.as_ref().is_some_and(|x| x.plan && x.ask);
             let anchor = draft.map_or_else(|| serde_json::json!({ "k": "song" }), |x| x.anchor);
             let people = editor_core::chat::people(&d.edit.ed.threads(), &d.user);
             let mentions = editor_core::chat::mentions_in(&body, &people);
@@ -315,11 +314,6 @@ impl SidePanel {
                 Some(t) => d.edit.ed.reply(t, &body, &mentions).then(|| t.clone()),
                 None => d.edit.ed.add_comment(&anchor, &body, &mentions, None),
             };
-            if let (true, Some(id), Some(s)) = (plan, &id, anchor.get("s").and_then(|v| v.as_f64())) {
-                let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |t| t.as_millis() as f64);
-                d.plan_asks.retain(|a| editor_core::plan_row::working(a, at, false, false));
-                d.plan_asks.push(editor_core::plan_row::PlanAsk { thread: id.clone(), s, e: anchor.get("e").and_then(|v| v.as_f64()).unwrap_or(s), at });
-            }
             d.edit.dirty = true;
             d.last_step = Some(if answering.is_some() { "Reply".into() } else { "Add Comment".into() });
             // Your own message never counts as new: the chat reads up to it.

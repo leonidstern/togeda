@@ -199,8 +199,8 @@ pub struct Overlay {
     pub agents: Vec<(f64, Option<usize>, String)>,
     /// Render with Plug-in's Preview: the clip's track row and where it plays (beats), a line over the clip.
     pub proc_at: Option<(usize, f64)>,
-    /// The Plan row under the tempo track while it shows.
-    pub plan: Option<PlanOv>,
+    /// The section notes band under the tempo track while any section has a note or a lock (timeline_notes.rs).
+    pub notes: Option<NotesOv>,
     /// The picture track's row at the top of the band under the ruler (timeline_picture_row.rs).
     pub picture: Option<PictureOv>,
 }

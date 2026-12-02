@@ -12,7 +12,7 @@ impl Timeline {
         self.drag.is_some() || self.range_drag.is_some() || self.loop_drag.is_some() || self.sec_drag.is_some()
             || self.ov_drag.is_some() || self.tempo_drag.is_some() || self.lane_drag.is_some() || self.take_edit.is_some()
             || self.reorder.is_some() || self.ins_drag.is_some() || self.height_drag.is_some() || self.launch_drag.is_some()
-            || self.knob.as_ref().is_some_and(|k| k.moved) || self.tb.nav.grab.is_some() || self.plan.drag_or_sel()
+            || self.knob.as_ref().is_some_and(|k| k.moved) || self.tb.nav.grab.is_some()
             || self.lanes.read(cx).dragging()
     }
 
@@ -31,7 +31,6 @@ impl Timeline {
             }
         }
         self.height_cancel(cx);
-        self.plan_cancel();
         (self.sec_drag, self.tempo_drag, self.reorder, self.ins_drag, self.launch_drag, self.tb.nav.grab) = (None, None, None, None, None, None);
         self.lanes.update(cx, |l, _| l.cancel());
         self.tell("Drag canceled: nothing changed");
@@ -69,7 +68,7 @@ impl Timeline {
             range: range.is_some(),
             insert: d.insert.is_some(),
             take_sel: self.lane_sel.is_some(),
-            other_sel: self.tempo_sel.is_some() || self.plan.sel.is_some() || self.lanes.read(cx).any_sel(),
+            other_sel: self.tempo_sel.is_some() || self.lanes.read(cx).any_sel(),
             clipboard: !self.clipboard.is_empty() || finder(),
             track,
             tracks_selected: selected.len(),

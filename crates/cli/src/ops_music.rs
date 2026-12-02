@@ -21,12 +21,12 @@ pub const OPS5: &[Op] = &[
         help: "sounds to try in one place, without copies (Leo 2026-11-30, sound options): other audio for a clip (files, Freesound sounds by id, cuts from a take; it keeps its place, length, fades and bars), other files for a kit's pad, or other settings for a plug-in (Omnisphere patches, its own presets, a settings file, --now for what it plays now). Nothing heard changes: the person steps through them with ‹ › while playing (the Clip View, the kit's pad strip, the plug-in card's Claude list) and keeps one. Clip and pad sounds are measured and play at the original's loudness (--no-match: as they are). Up to 8 a place; --name and --why go with the sounds in order; --bars says where to listen. --list shows them, --keep puts one in (as Keep does), --clear takes them off (what plays stays). Use this instead of new tracks, scenes or project copies for a choice of sound", run: crate::ops_offer::offer },
     Op { name: "score", usage: "score <project> --file score.json [--keep] [--no-tidy] | score <project> [--chords \"1=Fmaj9 3=Bbmaj9 4=Am7\" | \"F Bb Am Gm C\"] [--energy \"1=2 3=4 5-8=build 9=9 22=2\"] [--cues 1.75s,4.25s=land | picture] [--add-cues …] [--cue-track] [--clear]", write: true,
         help: "--file: a score file an agent writes as the composer (parts with bar patterns, notes at beats, seconds or cue names, chords voiced by name, swing and velocity per part, rests; generators only where asked: fills, ghosts, vary, feel, takes) rendered into MIDI clips, one per part's track (--keep leaves what's there); a part's group puts its track in that group track (closed), and with no groups asked and 8 or more tracks the tracks that share a name are grouped by themselves (--no-tidy leaves them); its chords, sections and cues become the plan. Without --file, the score plan every generator follows: chords by bar (7ths, 9ths, sus, slash), an energy level 0-10 by bar (or a build between two), and cue hits in seconds (or the picture's cuts); kept in the project; --cue-track writes the cues as notes on a muted Cues track to see on the timeline; check tests the project against it", run: score },
-    Op { name: "plan", usage: "plan <project> [--vibe \"Verse=dark, dry\"] [--mark \"9=hats in\" | \"9=\"] [--tension \"1=2 9=4 17-24=build 25=8\"] [--phrase 4|8|16|32] [--means \"dark=1-8\"] [--lock 33-40]", write: true,
-        help: "the person's plan from the window's Plan row, to read before every ask: key and tempo, the phrase length, each section's vibe words and tension, what changes at which bar (and whether the last check heard it), bars locked from Claude (a run that changes them is refused), the Words list from Notes and bars kept as what a word means. --vibe, --mark, --tension, --phrase and --means write it; --lock locks bars (only the person unlocks them, in the window)", run: plan },
+    Op { name: "plan", usage: "plan <project> [--note \"Verse=dark, dry\"] [--tension \"1=2 9=4 17-24=build 25=8\"] [--means \"dark=1-8\"] [--lock Chorus | 33-40]", write: true,
+        help: "the person's plan, to read before every ask: key and tempo, each section's bars, its note for agents (what they wrote after @ in its name: keep to it) and tension, sections locked from Claude (a run that changes them is refused), the Words list from Notes and bars kept as what a word means. --note writes a section's note (only when the person asks), --tension and --means write the rest; --lock locks a section (or the sections in some bars) from Claude: only the person unlocks it, in the window", run: plan },
     Op { name: "brief", usage: "brief <project> [<text> | --file <f> | --add <line>]", write: true,
         help: "the plan in the project's Notes (what was asked, the reference, mood, length, sections): show it, write it, or add a line", run: brief },
     Op { name: "check", usage: "check <project> [--rules <text>] [--mix <wav>] [--against <project>] [--repeats 8]", write: true,
-        help: "the brief's rules checked against the MIDI (in scale, <part> below/above <note>, no <part> in bars a-b, max n notes a beat, no low voicings) and the score plan: chords by bar, a hit within 30 ms of each cue, each section's energy and its direction at the changes (the MIDI's, and the sound's with --mix, a bounce of the project); with --mix it also writes what it heard to the Plan row (tension per bar on the plan's scale, each mark heard or not)", run: check },
+        help: "the brief's rules checked against the MIDI (in scale, <part> below/above <note>, no <part> in bars a-b, max n notes a beat, no low voicings) and the score plan: chords by bar, a hit within 30 ms of each cue, each section's energy and its direction at the changes (the MIDI's, and the sound's with --mix, a bounce of the project); with --mix it also writes what it heard into the plan (tension per bar on the plan's scale)", run: check },
     Op { name: "vary", usage: "vary <project> <#clip> [--busier 0-1] [--sparser 0-1] [--ghosts 0-1] [--accents beats|offbeats|shift] [--rotate n] [--swing 0.5-0.67] [--bar n] [--seed n]", write: true,
         help: "a MIDI clip made a little different: busier or sparser, ghost notes, accents moved, rotated by 16ths, swung; --bar n changes only that bar (a fill-ish bar 8)", run: vary },
     Op { name: "groove", usage: "groove <project> save <name> --tracks Kick,Snare,Hat [--bars 9-12] | groove <project> list | groove <project> remove <name>", write: true,
@@ -64,37 +64,41 @@ fn bars(v: &str, what: &str) -> Result<(f64, f64)> {
 fn sort_examples(v: &mut [Example]) { v.sort_by(|a, b| a.from.partial_cmp(&b.from).unwrap().then_with(|| a.word.cmp(&b.word))); }
 
 fn plan(o: &mut Open, a: &Args) -> Result<Out> {
-    let (vibe, mark, tension, means, lock, line) = (sp(a, "vibe"), sp(a, "mark"), sp(a, "tension"), sp(a, "means"), sp(a, "lock"), sp(a, "line"));
-    let phrase = crate::ops_midi::fnum(a, "phrase", "phrase")?;
+    let (note, tension, means, lock, line) = (sp(a, "note").or_else(|| sp(a, "vibe")), sp(a, "tension"), sp(a, "means"), sp(a, "lock"), sp(a, "line"));
+    if sp(a, "mark").is_some() { bail!("--mark: marks are gone; leave a comment at the bar instead (togeda comment <project> \"hats in\" --at 9)"); }
+    if a.has("phrase") { bail!("--phrase: phrases are gone"); }
     if line.as_deref().is_some_and(|l| l != "tension") { bail!("--line: tension"); }
-    if phrase.is_some_and(|p| !PHRASES.contains(&p)) { bail!("--phrase: 4, 8, 16, 32"); }
-    if vibe.is_some() || mark.is_some() || tension.is_some() || phrase.is_some() || means.is_some() || lock.is_some() || line.is_some() {
+    if note.is_some() || tension.is_some() || means.is_some() || lock.is_some() || line.is_some() {
         let sg = song(o);
         let p = read_page_plan(&sg);
         let mut q: Vec<(String, J)> = match o.ed.doc.get_map("meta").get("scorePlan").and_then(|v| v.into_value().ok()) { Some(v @ loro::LoroValue::Map(_)) => match loro_j(&v) { J::Obj(x) => x, _ => vec![] }, _ => vec![] };
-        if let Some(v) = &vibe {
-            let (name, words) = eq(v, "vibe")?;
-            let mut ms: Vec<_> = sg.markers.iter().collect();
-            ms.sort_by(|a, b| a.tick.partial_cmp(&b.tick).unwrap());
-            let Some(mk) = ms.iter().find(|x| x.name.to_lowercase() == name.to_lowercase()) else {
-                let names = ms.iter().map(|x| x.name.clone()).collect::<Vec<_>>().join(", ");
-                bail!("--vibe: no section \"{name}\" ({})", if names.is_empty() { "none: togeda sections".into() } else { names });
-            };
-            let mut vb: Vec<(String, J)> = p.vibes.iter().map(|(k, w)| (k.clone(), s(w.clone()))).collect();
-            if !words.is_empty() { let u: Vec<u16> = words.encode_utf16().take(60).collect(); j_set(&mut vb, &mk.id, s(String::from_utf16_lossy(&u))); } else { vb.retain(|x| x.0 != mk.id); }
-            j_set(&mut q, "vibes", J::Obj(vb));
+        let mut ms: Vec<_> = sg.markers.iter().cloned().collect();
+        ms.sort_by(|a, b| a.tick.partial_cmp(&b.tick).unwrap());
+        let section = |name: &str, flag: &str| -> Result<togeda_project::types::Marker> {
+            match ms.iter().find(|x| x.name.to_lowercase() == name.to_lowercase()) {
+                Some(m) => Ok(m.clone()),
+                None => { let names = ms.iter().map(|x| x.name.clone()).collect::<Vec<_>>().join(", "); bail!("--{flag}: no section \"{name}\" ({})", if names.is_empty() { "none: togeda section".into() } else { names }) }
+            }
+        };
+        let mut notes: Vec<(String, String)> = vec![];
+        let mut locks: Vec<String> = vec![];
+        if let Some(v) = &note {
+            let (name, words) = eq(v, "note")?;
+            notes.push((section(&name, "note")?.id, words));
         }
-        if let Some(m) = &mark {
-            let (b, text) = eq(m, "mark")?;
-            let (bar_n, _) = bars(&b, "mark")?;
-            let mut marks: Vec<Mark> = p.marks.iter().filter(|x| x.bar != bar_n).cloned().collect();
-            if !text.is_empty() { let u: Vec<u16> = text.encode_utf16().take(60).collect(); marks.push(Mark { bar: bar_n, text: String::from_utf16_lossy(&u) }); }
-            marks.sort_by(|a, b| a.bar.partial_cmp(&b.bar).unwrap());
-            j_set(&mut q, "marks", arr(marks.iter().map(|x| obj(vec![("bar", n(x.bar)), ("text", s(x.text.clone()))])).collect()));
+        if let Some(l) = &lock {
+            // a section's name, or bars: every section they touch
+            if let Ok(m) = section(l, "lock") { locks.push(m.id); } else {
+                let (f, to) = bars(l, "lock")?;
+                let map = sg.tempo.as_ref().unwrap();
+                let (s0, e0) = (map.tick_of_bar(f - 1.0), map.tick_of_bar(to));
+                for (i, m) in ms.iter().enumerate() { let end = ms.get(i + 1).map_or(f64::INFINITY, |n| n.tick); if m.tick < e0 && end > s0 { locks.push(m.id.clone()); } }
+                if locks.is_empty() { bail!("--lock: no section in bars {l}; lock a section (togeda section <project> <bar> <name> first)"); }
+                // a lock covers whole sections: bars before the first one would be left open, so refuse
+                if ms.first().is_some_and(|m| s0 < m.tick) { bail!("--lock: bars {l} start before the first section; add a section there first (togeda section <project> {} <name>)", f.max(1.0) as i64); }
+            }
         }
         if let Some(tn) = &tension { j_set(&mut q, "energy", energy_j(&parse_energy(tn)?)); }
-        if let Some(ph) = phrase { j_set(&mut q, "phrase", n(ph)); }
-        if let Some(l) = &lock { let (f, to) = bars(l, "lock")?; let mut ls = p.locks.clone(); ls.push(Lock { from: f, to }); j_set(&mut q, "locks", arr(merge_locks(&ls).iter().map(|l| obj(vec![("from", n(l.from)), ("to", n(l.to))])).collect())); }
         if let Some(m) = &means {
             let (w, b) = eq(m, "means")?;
             let (f, to) = bars(&b, "means")?;
@@ -106,7 +110,10 @@ fn plan(o: &mut Open, a: &Args) -> Result<Out> {
             j_set(&mut q, "examples", arr(ex.iter().map(|x| obj(vec![("word", s(x.word.clone())), ("from", n(x.from)), ("to", n(x.to))])).collect()));
         }
         drop(sg);
-        write_plan(o, &J::Obj(q));
+        let changed = tension.is_some() || means.is_some() || line.is_some();
+        for (id, w) in &notes { o.ed.set_marker_about(id, Some(w)); }
+        if !locks.is_empty() { o.ed.set_marker_no_agent(&locks, true); }
+        if changed { write_plan(o, &J::Obj(q)); }
     } else { o.read_only = true; }
     let sg = song(o);
     let v = plan_view(&sg, song_bars(&sg));

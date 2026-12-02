@@ -481,3 +481,35 @@ fn serve_and_tui_refuse_a_guarded_run() {
 
 #[allow(dead_code)]
 fn _unused(_: BufReader<std::io::Empty>) { let _ = std::io::empty().lines(); }
+
+#[test]
+fn a_section_added_inside_a_locked_section_is_refused() {
+    let root = scratch("section-lock");
+    let p = project(&root, "lock");
+    let p = p.to_str().unwrap();
+    for args in [&[p, "1", "Intro"][..], &[p, "9", "Verse"], &[p, "Verse", "lock"]] {
+        let mut a = vec!["section"]; a.extend_from_slice(args);
+        let (code, _, err) = togeda(&a);
+        assert_eq!(code, 0, "{err}");
+    }
+    let (code, _, err) = togeda(&["section", p, "17", "Bridge"]);
+    assert_eq!(code, 4, "a new section would end the Verse's lock at bar 16: {err}");
+    let (code, list, err) = togeda(&["section", p, "list"]);
+    assert_eq!(code, 0, "{err}");
+    assert!(!list.contains("Bridge"), "nothing saved: {list}");
+}
+
+#[test]
+fn a_lock_range_starting_before_the_first_section_is_refused() {
+    let root = scratch("plan-lock-lead");
+    let p = project(&root, "lead");
+    let p = p.to_str().unwrap();
+    let (code, _, err) = togeda(&["section", p, "5", "Verse"]);
+    assert_eq!(code, 0, "{err}");
+    let (code, _, err) = togeda(&["plan", p, "--lock", "1-8"]);
+    assert_ne!(code, 0, "bars 1-4 have no section to lock");
+    assert!(err.contains("before the first section"), "{err}");
+    let (code, list, err) = togeda(&["section", p, "list"]);
+    assert_eq!(code, 0, "{err}");
+    assert!(!list.contains("locked from Claude"), "nothing locked: {list}");
+}
