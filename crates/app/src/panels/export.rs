@@ -374,7 +374,7 @@ impl Render for ExportSheet {
                 .child(div().flex().gap(theme::sp(3.5)).child(left).child(right))
                 .child(
                     div().flex().items_center().gap(theme::sp(2.))
-                        .child(div().flex_1().min_w_0().when(!as_file, |d| d.child(Checkbox::new("add-mix", "Add the mix to Project Audio", o.add_mix)
+                        .child(div().flex_1().min_w_0().when(!as_file && !video, |d| d.child(Checkbox::new("add-mix", "Add the mix to Project Audio", o.add_mix)
                             .on_toggle({ let view = cx.entity().downgrade(); move |on, _, cx| {
                                 editor_core::prefs::set(ADD_MIX, serde_json::Value::Bool(on));
                                 view.update(cx, |this, cx| this.set(|o| o.add_mix = on, cx)).ok();

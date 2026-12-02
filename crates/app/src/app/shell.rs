@@ -594,7 +594,7 @@ impl Shell {
                     }
                 }).detach();
             }
-            if let Some(path) = crate::export_job::mix_path(d).filter(|_| o.add_mix) {
+            if let Some(path) = crate::export_job::mix_path(d).filter(|_| o.add_mix && d.video.is_none()) {
                 self.timeline.update(cx, |t, cx| t.add_mix_to_project(path, cx));
                 line.push_str(" Adding the mix to Project Audio.");
             }

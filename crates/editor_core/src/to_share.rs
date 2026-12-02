@@ -167,6 +167,14 @@ pub fn body(song: &Song, job: &Job, project: &str, snap: &[u8], sources: &[(u32,
     b["m4a"] = false.into();
     b["folder"] = "".into();
     b["stampAt"] = (crate::export::start_seconds(song) + start / 48000.0).into();
+    // Prints take the tempo and meter where the picture starts, not the project's start.
+    if let Some(m) = &song.tempo {
+        let at = m.tick_at(start * if song.rate > 0.0 { song.rate } else { 48000.0 } / 48000.0);
+        let (num, den) = m.sig_at(at);
+        b["bpm"] = m.bpm_at(at).into();
+        b["num"] = num.into();
+        b["den"] = den.into();
+    }
     if let Some(p) = b["passes"].as_array_mut() { p.truncate(1); p[0]["name"] = "mix.wav".into(); p[0]["description"] = "mix".into(); }
     b["video"] = video_json(song, &job.project, pic, o, f, token);
     Ok(b)
