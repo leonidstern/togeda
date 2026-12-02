@@ -123,6 +123,8 @@ pub struct Overlay {
     pub lanes: lanes::Frame,
     /// Each track's insert lines in its header (timeline_header.rs).
     pub inserts: HashMap<String, Vec<crate::inserts::Line>>,
+    /// Where a dragged insert or card would drop: the header's key in `inserts` (Main's `MAIN_ID`) and the place.
+    pub ins_drop: Option<(String, usize)>,
     /// Main's output level (left, right) on the fader's scale, for the meter in its header.
     pub main_meter: (f32, f32),
     /// Main's Mono and Bypass checks, lit while on (mixer::Mix, for me only).

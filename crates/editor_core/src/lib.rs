@@ -60,6 +60,7 @@ pub mod quick;
 pub mod fixture;
 pub mod import;
 pub mod inserts;
+pub mod missing;
 pub mod kitpads;
 pub mod lock;
 pub mod mac_lock;
@@ -88,6 +89,7 @@ pub mod timefmt;
 pub mod trace;
 pub mod toolbar;
 pub mod warp_view;
+pub mod warp_plan;
 pub mod versions;
 pub mod trackcopy;
 pub mod lanes {

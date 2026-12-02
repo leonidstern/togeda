@@ -20,11 +20,41 @@ pub const NAME_X: f32 = 16.0;
 
 /// One thing in the chain: a plug-in, or a rack standing for its plug-ins.
 #[derive(Clone, Debug, PartialEq)]
-pub struct Unit { pub key: String, pub name: String, pub off: bool, pub rack: bool }
+pub struct Unit { pub key: String, pub name: String, pub off: bool, pub rack: bool, pub count: usize }
 
-/// One drawn line: an insert (a rack's key starts with `rack:`).
+/// The key of the "+" line under a track's inserts.
+pub const PLUS: &str = "+";
+
+/// One drawn line: an insert (a rack's key starts with `rack:`), or the "+" line (`plus`) that adds a plug-in.
+/// `tag` is what the app says at the line's right end (Inserts.tsx): its latency in ms, or a rack's plug-in count, or
+/// a status word (`warn`) when the plug-in isn't running.
 #[derive(Clone, Debug, PartialEq)]
-pub struct Line { pub unit: String, pub name: String, pub off: bool, pub rack: bool }
+pub struct Line { pub unit: String, pub name: String, pub off: bool, pub rack: bool, pub plus: bool, pub tag: Option<String>, pub warn: bool }
+
+/// A plug-in's latency as the line says it: `samples` at the engine's 48 kHz (latency.ts fmtLatency).
+pub fn fmt_latency(samples: f64) -> String { format!("{:.1} ms", samples / 48000.0 * 1000.0) }
+
+/// The word for a plug-in the app can't run (Inserts.tsx STATUS); None while it loads or runs.
+pub fn status_word(status: &str) -> Option<&'static str> {
+    match status {
+        "ok" | "loading" | "" => None,
+        "missing" => Some("Missing"),
+        "failed" => Some("Failed"),
+        "limit" => Some("Too many"),
+        "crashed" => Some("Crashed"),
+        _ => Some("Not running"),
+    }
+}
+
+impl Line {
+    /// Says what the app reports of this plug-in: a status word in warning color, else its latency while it is on.
+    /// `status` is the app's word and the plug-in's latency in samples.
+    pub fn report(&mut self, status: Option<(&str, f64)>) {
+        let Some((st, latency)) = status else { return };
+        if let Some(w) = status_word(st) { self.tag = Some(w.to_string()); self.warn = true; }
+        else if st == "ok" && !self.off && latency > 0.0 { self.tag = Some(fmt_latency(latency)); }
+    }
+}
 
 /// The plug-in's name without its maker in front or a format at the end ("FabFilter Pro-Q 4 (Mono)" is Pro-Q 4).
 pub fn insert_name(name: &str, vendor: &str) -> String {
@@ -46,17 +76,59 @@ pub fn units(t: &Track) -> Vec<Unit> {
         match rack {
             Some(r) => {
                 let key = format!("rack:{}", r.id);
-                if out.last().is_none_or(|u| u.key != key) { out.push(Unit { key, name: r.name.clone(), off: r.bypass, rack: true }); }
+                match out.last_mut() {
+                    Some(u) if u.key == key => u.count += 1,
+                    _ => out.push(Unit { key, name: r.name.clone(), off: r.bypass, rack: true, count: 1 }),
+                }
             }
-            None => out.push(Unit { key: s.key.clone(), name: insert_name(&s.name, &s.vendor), off: s.bypass, rack: false }),
+            None => out.push(Unit { key: s.key.clone(), name: insert_name(&s.name, &s.vendor), off: s.bypass, rack: false, count: 1 }),
         }
     }
     out
 }
 
-/// Every insert as a line, in play order.
+/// Every insert as a line, in play order, then the "+" line that adds a plug-in (a track with none shows no lines at
+/// all, so its header keeps its height; a VCA has no plug-ins).
 pub fn lines(t: &Track) -> Vec<Line> {
-    units(t).into_iter().map(|u| Line { unit: u.key, name: u.name, off: u.off, rack: u.rack }).collect()
+    let mut v: Vec<Line> = units(t).into_iter()
+        .map(|u| Line { tag: u.rack.then(|| u.count.to_string()), unit: u.key, name: u.name, off: u.off, rack: u.rack, plus: false, warn: false })
+        .collect();
+    if !v.is_empty() { v.push(Line { unit: PLUS.into(), name: "+".into(), off: false, rack: false, plus: true, tag: None, warn: false }); }
+    v
+}
+
+/// The inserts among the lines (without the "+").
+pub fn inserts_in(lines: &[Line]) -> &[Line] { &lines[..lines.iter().take_while(|l| !l.plus).count()] }
+
+/// Where a dragged insert would go: before the insert whose middle is below `rel_y` (relative to the header's top),
+/// or after the last one. `n` counts the inserts, not the "+" line.
+pub fn place_at(rel_y: f32, n: usize) -> usize {
+    (0..n).filter(|i| Y0 + *i as f32 * (H + GAP) + H / 2.0 < rel_y).count()
+}
+
+/// The y (relative to the header) of the 1 px line that shows `place`: in the gap above that insert, or under the last.
+pub fn place_line_y(place: usize) -> f32 { Y0 + place as f32 * (H + GAP) - GAP / 2.0 }
+
+/// The chain index a drop at `place` (among `track`'s units) goes to: where that unit's first plug-in is, else the end.
+pub fn chain_index(t: &Track, place: usize) -> usize {
+    match units(t).get(place) {
+        Some(u) => t.fx.iter().position(|s| match u.key.strip_prefix("rack:") { Some(r) => s.rack.as_deref() == Some(r), None => s.key == u.key }).unwrap_or(t.fx.len()),
+        None => t.fx.len(),
+    }
+}
+
+/// What one drop of `unit` from `from` onto `to` does: it moves within a chain, moves across, or (Option) copies.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Drop { Within, Move, Copy }
+pub fn drop_kind(from: &str, to: &str, alt: bool) -> Drop {
+    if alt { Drop::Copy } else if from == to { Drop::Within } else { Drop::Move }
+}
+
+/// The chain index to give `Editor::place_unit` for a drop within one chain: the slots of the moving unit that sit
+/// before the drop no longer count (they have left the chain it counts in).
+pub fn within_index(t: &Track, unit: &str, chain_at: usize) -> usize {
+    let moving = |s: &project::types::FxSlot| match unit.strip_prefix("rack:") { Some(r) => s.rack.as_deref() == Some(r), None => s.key == unit };
+    chain_at - t.fx[..chain_at.min(t.fx.len())].iter().filter(|s| moving(s)).count()
 }
 
 /// A header's height for `n` inserts: the default `base`, or what the lines need when that is more.
@@ -67,11 +139,12 @@ pub fn height(base: f32, n: usize) -> f32 {
 /// The key Main's number of inserts goes under in `counts` (the mixer's `MAIN_ID`).
 pub const MAIN_KEY: &str = "master";
 
-/// Each track's number of inserts by id, Main's under `MAIN_KEY`, for the rows' heights (tracks with none are left out).
+/// Each track's number of lines (its inserts and the "+") by id, Main's under `MAIN_KEY`, for the rows' heights (tracks with none are left out).
 pub fn counts(song: &Song) -> HashMap<String, usize> { counts_of(&song.tracks, song.main.as_ref()) }
 fn counts_of(tracks: &[Track], main: Option<&Track>) -> HashMap<String, usize> {
-    let main = main.into_iter().map(|t| (MAIN_KEY.to_string(), units(t).len()));
-    tracks.iter().map(|t| (t.id.clone(), units(t).len())).chain(main).filter(|(_, n)| *n > 0).collect()
+    let lines = |t: &Track| lines(t).len();
+    let main = main.into_iter().map(|t| (MAIN_KEY.to_string(), lines(t)));
+    tracks.iter().map(|t| (t.id.clone(), lines(t))).chain(main).filter(|(_, n)| *n > 0).collect()
 }
 
 /// A line's rectangle (x, y, w, h) in a header whose top-left is (x, y).
@@ -149,7 +222,10 @@ mod tests {
     fn every_insert_is_a_line_and_the_header_grows() {
         let t = track(vec![slot("a", "A", "", None), slot("b", "B", "", None), slot("c", "C", "", None)]);
         let l = lines(&t);
-        assert_eq!(l.iter().map(|l| l.name.as_str()).collect::<Vec<_>>(), ["A", "B", "C"]);
+        assert_eq!(l.iter().map(|l| l.name.as_str()).collect::<Vec<_>>(), ["A", "B", "C", "+"]);
+        assert!(l[3].plus && !l[2].plus);
+        assert_eq!(inserts_in(&l).len(), 3);
+        assert!(lines(&track(vec![])).is_empty(), "no plug-ins, no lines: the header keeps its height");
         assert_eq!(height(64.0, 0), 64.0);
         assert_eq!(height(64.0, 1), 84.0, "one insert already needs more than the default");
         assert_eq!(height(64.0, 3), Y0 + 3.0 * (H + GAP) + PAD);
@@ -164,7 +240,7 @@ mod tests {
         tracks[0].racks.push(FxRack { id: "r".into(), name: "Bus".into(), bypass: false, folded: false, show_macros: false, show_devices: false, macro_count: 0, macros: vec![], preset: None, extra: Default::default() });
         let main = Track { id: "m".into(), fx: vec![slot("x", "X", "", None)], ..Default::default() };
         let c = counts_of(&tracks, Some(&main));
-        assert_eq!((c.get("t1"), c.get("t2"), c.get(MAIN_KEY)), (Some(&2), None, Some(&1)));
+        assert_eq!((c.get("t1"), c.get("t2"), c.get(MAIN_KEY)), (Some(&3), None, Some(&2)), "the \"+\" line counts");
     }
     #[test]
     fn hits_find_the_line_and_the_square() {
@@ -173,5 +249,45 @@ mod tests {
         assert_eq!(hit(X + 40.0, Y0 + H + 1.0, 2), None); // the gap
         assert_eq!(hit(X + 40.0, Y0 + 2.0 * (H + GAP) + 1.0, 2), None);
         assert_eq!(hit(X - 1.0, Y0 + 2.0, 2), None);
+    }
+
+    #[test]
+    fn a_line_says_its_latency_or_why_it_is_not_running() {
+        let mut t = track(vec![slot("a", "A", "", None), slot("b", "B", "", None), slot("c", "C", "", Some("r"))]);
+        t.racks.push(FxRack { id: "r".into(), name: "Bus".into(), bypass: false, folded: false, show_macros: false, show_devices: false, macro_count: 0, macros: vec![], preset: None, extra: Default::default() });
+        let mut l = lines(&t);
+        assert_eq!(l[2].tag.as_deref(), Some("1"), "a rack says how many plug-ins it holds");
+        l[0].report(Some(("ok", 480.0)));
+        assert_eq!((l[0].tag.as_deref(), l[0].warn), (Some("10.0 ms"), false));
+        l[1].report(Some(("ok", 0.0)));
+        assert_eq!(l[1].tag, None, "no latency, nothing said");
+        l[1].report(Some(("missing", 0.0)));
+        assert_eq!((l[1].tag.as_deref(), l[1].warn), (Some("Missing"), true));
+        let mut off = l[0].clone();
+        off.tag = None; off.off = true;
+        off.report(Some(("ok", 480.0)));
+        assert_eq!(off.tag, None, "an insert that is off adds no delay");
+        assert_eq!(status_word("loading"), None);
+        assert_eq!(status_word("stopped"), Some("Not running"));
+    }
+    #[test]
+    fn a_drop_goes_before_the_line_whose_middle_is_below() {
+        assert_eq!(place_at(Y0 + 1.0, 3), 0);
+        assert_eq!(place_at(Y0 + H / 2.0 + 1.0, 3), 1);
+        assert_eq!(place_at(Y0 + 2.0 * (H + GAP) + H, 3), 3);
+        assert_eq!(place_at(0.0, 3), 0);
+        assert!(place_line_y(1) < place_line_y(2));
+    }
+    #[test]
+    fn the_chain_index_follows_racks_and_the_end() {
+        let mut t = track(vec![slot("a", "A", "", None), slot("b", "B", "", Some("r")), slot("c", "C", "", Some("r")), slot("d", "D", "", None)]);
+        t.racks.push(FxRack { id: "r".into(), name: "Bus".into(), bypass: false, folded: false, show_macros: false, show_devices: false, macro_count: 0, macros: vec![], preset: None, extra: Default::default() });
+        assert_eq!((chain_index(&t, 0), chain_index(&t, 1), chain_index(&t, 2), chain_index(&t, 3)), (0, 1, 3, 4));
+        // Dropping A after the rack (before D): A has left the chain, so one slot less counts before it.
+        assert_eq!(within_index(&t, "a", chain_index(&t, 2)), 2);
+        assert_eq!(within_index(&t, "rack:r", chain_index(&t, 2)), 1);
+        assert_eq!(drop_kind("t1", "t1", false), Drop::Within);
+        assert_eq!(drop_kind("t1", "t2", false), Drop::Move);
+        assert_eq!(drop_kind("t1", "t1", true), Drop::Copy);
     }
 }

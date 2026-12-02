@@ -83,6 +83,8 @@ mod timeline_tempo;
 mod timeline_pins;
 #[path = "timeline_import.rs"]
 mod timeline_import;
+#[path = "timeline_warp.rs"]
+mod timeline_warp;
 // Track actions on the headers: rename, protect, inactive, timebase, Record Enable.
 #[path = "timeline_header.rs"]
 mod timeline_header;
@@ -173,6 +175,8 @@ pub(super) struct Timeline {
     pub(super) naming: Option<timeline_sections::Naming>,
     /// A track's name being typed in place over its header.
     pub(super) head_naming: Option<timeline_header::HeadNaming>,
+    /// A Project Audio file dragged over a track: the drop mark's x, top and height (canvas px).
+    pub(super) file_drop: Option<(f32, f32, f32)>,
     /// The section pills as drawn last frame (marker id, pill), for the pointer.
     pub(super) pills: Rc<RefCell<Vec<(String, crate::sections::Pill)>>>,
     /// The overview: shown (per person), a press on it, its length held while dragging, its x and width as drawn.
@@ -197,6 +201,9 @@ pub(super) struct Timeline {
     pub(super) take_edit: Option<timeline_takes::TakeEdit>,
     /// A header pressed (it may move its track), a track's bottom edge pressed (its height), and the selections kept.
     pub(super) reorder: Option<timeline_tracks::ReorderDrag>,
+    /// An insert line pressed on a header (it may be dragged), and where it or a card would drop (timeline_inserts.rs).
+    pub(super) ins_drag: Option<timeline_inserts::InsDrag>,
+    pub(super) ins_over: Option<timeline_inserts::InsOver>,
     /// The frame timer that scrolls a drag held at the edge is running.
     pub(super) scrolling: bool,
     pub(super) height_drag: Option<timeline_tracks::HeightDrag>,
@@ -1151,6 +1158,7 @@ impl Timeline {
         });
         ov.recording = self.recording_ov();
         ov.inserts = self.inserts_ov(cx);
+        ov.ins_drop = self.ins_over.as_ref().map(|o| (o.key.clone(), o.place));
         ov.checks = { let m = self.mix.read(cx); (m.mono, m.bypass) };
         ov.loud = self.live().map(|l| l.loudness());
         if let Some(l) = self.live() { ov.drops = crate::audio::drop_marks(&l.audio.lock().unwrap().drop_log, |f| l.beat_of_frame(f)); }
@@ -1634,6 +1642,17 @@ impl Render for Timeline {
                     .flex_1()
                     .on_hover(cx.listener(|this, over: &bool, _, cx| if !*over { this.pointer = None; crate::info::canvas(cx, ""); crate::info::pointer(cx, ""); }))
                     // Audio files from the Finder: onto the track under the drop, or new tracks (timeline_import.rs).
+                    // A card from the device chain or a plug-in from the browser onto a track header (timeline_inserts.rs).
+                    .on_drag_move::<crate::panels::devices::FxDrag>(cx.listener(|this, ev: &gpui::DragMoveEvent<crate::panels::devices::FxDrag>, _, cx| this.card_over(ev.event.position, ev.bounds.contains(&ev.event.position), cx)))
+                    .on_drag_move::<crate::panels::devices::PluginDrag>(cx.listener(|this, ev: &gpui::DragMoveEvent<crate::panels::devices::PluginDrag>, _, cx| this.card_over(ev.event.position, ev.bounds.contains(&ev.event.position), cx)))
+                    .on_drop(cx.listener(|this, d: &crate::panels::devices::FxDrag, window, cx| { let (at, alt) = (window.mouse_position(), window.modifiers().alt); this.card_dropped(d, at, alt, cx) }))
+                    .on_drop(cx.listener(|this, d: &crate::panels::devices::PluginDrag, window, cx| { let at = window.mouse_position(); this.plugin_dropped(d, at, cx) }))
+                    // A Project Audio file from the browser: onto the track under the drop at its grid line.
+                    .on_drag_move::<crate::panels::browser::FileDrag>(cx.listener(|this, ev: &gpui::DragMoveEvent<crate::panels::browser::FileDrag>, _, cx| this.file_over(ev, cx)))
+                    .on_drop(cx.listener(|this, d: &crate::panels::browser::FileDrag, window, cx| {
+                        this.drop_project_file(d, window.mouse_position(), cx);
+                        window.focus(&this.focus, cx);
+                    }))
                     .on_drop(cx.listener(|this, paths: &gpui::ExternalPaths, window, cx| {
                         let at = window.mouse_position();
                         this.drop_on_arrangement(paths.paths().to_vec(), at, cx);
@@ -1816,6 +1835,7 @@ impl Render for Timeline {
                         if this.tb.nav.ruler.is_some() && ev.pressed_button == Some(MouseButton::Left) { this.ruler_move(lx, ly, cx); }
                         if this.height_drag.is_some() && ev.pressed_button == Some(MouseButton::Left) { this.height_move(ly, cx); }
                         if this.reorder.is_some() && ev.pressed_button == Some(MouseButton::Left) { this.reorder_move(ly, cx); }
+                        if this.ins_drag.is_some() && ev.pressed_button == Some(MouseButton::Left) { this.ins_move(lx, ly, cx); }
                         if this.loop_drag.is_some() && ev.pressed_button == Some(MouseButton::Left) { this.loop_move(lx, cx); }
                         if this.sec_drag.is_some() && ev.pressed_button == Some(MouseButton::Left) { this.section_move(lx, cx); }
                         if this.tempo_drag.is_some() && ev.pressed_button == Some(MouseButton::Left) { this.tempo_move(lx, ly, ev.modifiers.shift, cx); }
@@ -1830,9 +1850,10 @@ impl Render for Timeline {
                         this.plan_hover_at(lx, ly, cx);
                         this.hover(lx, ly, cx);
                     }))
-                    .on_mouse_up(MouseButton::Left, cx.listener(|this, _: &MouseUpEvent, _, cx| {
+                    .on_mouse_up(MouseButton::Left, cx.listener(|this, ev: &MouseUpEvent, _, cx| {
                         this.ruler_up(cx);
                         this.grab_up();
+                        this.ins_up(ev.modifiers.alt, cx);
                         this.loop_up(cx);
                         this.section_up(cx);
                         this.tempo_up(cx);
@@ -1851,6 +1872,8 @@ impl Render for Timeline {
                     .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _: &MouseUpEvent, _, cx| {
                         this.ruler_up(cx);
                         this.grab_up();
+                        this.ins_drag = None; // let go outside: nothing moves
+                        this.ins_over = None;
                         this.loop_up(cx);
                         this.section_up(cx);
                         this.tempo_up(cx);
@@ -1925,6 +1948,7 @@ impl Render for Timeline {
             .children(self.people_menu(cx))
             .children(self.naming_element())
             .children(self.head_naming_element())
+            .children(self.file_drop_element())
     }
 }
 

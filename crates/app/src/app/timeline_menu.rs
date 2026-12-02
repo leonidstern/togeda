@@ -30,6 +30,8 @@ pub enum Ctx {
     Plan { tick: f64, x: f32, y: f32 },
     /// Main's row header: its automation mode (volume lane).
     Main,
+    /// An insert line on a header (timeline_inserts.rs): its track and unit.
+    Insert { track: String, unit: String },
 }
 
 pub struct CtxMenu { pub at: Point<Pixels>, pub what: Ctx }
@@ -85,7 +87,10 @@ impl Timeline {
         let track = (y >= self.view.top()).then(|| self.data.rows.track_at(y - self.view.top() + self.view.y_px)).flatten().and_then(|r| self.data.project.tracks.get(r)).map(|t| t.id.clone());
         let take = (x >= lanes_x).then(|| self.lane_at(y)).flatten();
         if !self.in_tempo(y) { self.tempo_sel = None; }
-        let what = if self.in_main(y) {
+        let what = if let Some((track, unit)) = self.insert_for_menu(x, y, cx) {
+            if let Some(doc) = self.doc.clone() { let t = track.clone(); doc.update(cx, |d, cx| d.select_track(Some(t), cx)); }
+            Ctx::Insert { track, unit }
+        } else if self.in_main(y) {
             Ctx::Main
         } else if let Some((track, lane)) = take {
             if let Some(doc) = self.doc.clone() { let t = track.clone(); doc.update(cx, |d, cx| d.select_track(Some(t), cx)); }
@@ -300,6 +305,7 @@ impl Timeline {
             }
             Ctx::Tempo { tick, x, y } => self.tempo_items(*tick, *x, *y, cx),
             Ctx::Plan { tick, x, y } => self.plan_items(*tick, *x, *y, cx),
+            Ctx::Insert { track, unit } => self.insert_menu(track, unit, cx),
             Ctx::Main => {
                 // Main's volume lane: Off and Read are shared, Touch and Latch are mine (Pro Tools' modes).
                 let Some(node) = song.main.as_ref().map(|m| m.id.clone()) else { return vec![] };

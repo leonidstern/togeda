@@ -44,6 +44,16 @@ pub fn move_to(starts: &[f64], i: usize, later: bool, song_end: f64, bar: f64) -
     if later { time(starts, i + 1, song_end, bar).map(|(_, e)| e) } else { i.checked_sub(1).and_then(|j| starts.get(j).copied()) }
 }
 
+/// Section `i` dragged in the Sections list onto section `j` (web Browser `reorder`, main.tsx `moveSection`): where its
+/// time goes, `j`'s start (dropped above it) or end (below it). A move needs a place outside its own time, a copy
+/// (Option-drag) one not inside it. None when nothing would change.
+pub fn drop_to(starts: &[f64], i: usize, j: usize, after: bool, copy: bool, song_end: f64, bar: f64) -> Option<f64> {
+    let to = if after { time(starts, j, song_end, bar)?.1 } else { *starts.get(j)? };
+    let (s, e) = time(starts, i, song_end, bar)?;
+    let blocked = if copy { to > s && to < e } else { i == j || (to >= s && to <= e) };
+    (!blocked).then_some(to)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -77,5 +87,17 @@ mod tests {
         assert_eq!(move_to(&starts, 1, true, 50.0, 4.0), Some(52.0));
         assert_eq!(move_to(&starts, 0, false, 50.0, 4.0), None);
         assert_eq!(move_to(&starts, 2, true, 50.0, 4.0), None);
+    }
+
+    #[test]
+    fn a_section_dropped_on_another_goes_before_or_after_it() {
+        let starts = [0.0, 16.0, 32.0];
+        assert_eq!(drop_to(&starts, 2, 0, false, false, 48.0, 4.0), Some(0.0), "above the first");
+        assert_eq!(drop_to(&starts, 0, 2, true, false, 48.0, 4.0), Some(48.0), "below the last");
+        assert_eq!(drop_to(&starts, 1, 0, true, false, 48.0, 4.0), None, "where it is already");
+        assert_eq!(drop_to(&starts, 1, 1, false, false, 48.0, 4.0), None);
+        // A copy may go right before or after itself.
+        assert_eq!(drop_to(&starts, 1, 1, true, true, 48.0, 4.0), Some(32.0));
+        assert_eq!(drop_to(&starts, 1, 0, true, true, 48.0, 4.0), Some(16.0));
     }
 }

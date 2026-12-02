@@ -334,6 +334,13 @@ pub enum ServerMsg {
         at: Option<Vec<f64>>,
         #[serde(default)]
         levels: Option<String>,
+        /// For "beats": the tempo, which beat starts the first bar, and how sure (on-beat onsets against the average).
+        #[serde(default)]
+        bpm: Option<f64>,
+        #[serde(default)]
+        downbeat: Option<f64>,
+        #[serde(default)]
+        confidence: Option<f64>,
     },
     /// A piece of the recorded take (`nativeTakeRead`'s answer): float32 little-endian stereo, interleaved, base64.
     NativeTakeData {

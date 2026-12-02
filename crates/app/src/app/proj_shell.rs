@@ -35,10 +35,11 @@ pub(super) fn make_project(p: ProjectIn, window: &mut Window, cx: &mut App) -> E
                     }
                     DocEvent::OpenPin(id) => this.open_pin(id, cx),
                     DocEvent::Selected(_) | DocEvent::ClipsSelected => this.sync_menus(cx),
-                    DocEvent::Compose | DocEvent::BringBack(_) => {}
+                    DocEvent::Compose | DocEvent::BringBack(_) | DocEvent::PickPlugin(_) | DocEvent::AddPlugin { .. } | DocEvent::TrackView => {}
                     DocEvent::NewComment(w) => this.new_comment(*w, cx),
                     DocEvent::Listen { s, e } => this.listen_bars(*s, *e, cx),
                     DocEvent::UpdateKit(track) => this.update_kit(track, cx),
+                    DocEvent::Warp { clip, auto } => if *auto { this.auto_warp(clip, false, cx) } else { this.warp_turn_on(clip, cx) },
                     DocEvent::Version { clip, k, edit } => if *edit { this.process_edit(clip, *k, cx) } else { this.process_delete(clip, *k, cx) },
                 })
             })
@@ -88,6 +89,8 @@ pub(super) fn make_project(p: ProjectIn, window: &mut Window, cx: &mut App) -> E
             lane_drag: None,
             curve_click: None,
             reorder: None,
+            ins_drag: None,
+            ins_over: None,
             take_edit: None,
             scrolling: false,
             height_drag: None,
@@ -116,6 +119,7 @@ pub(super) fn make_project(p: ProjectIn, window: &mut Window, cx: &mut App) -> E
             sec_drag: None,
             naming: None,
             head_naming: None,
+            file_drop: None,
             pills: Default::default(),
             overview_on: crate::prefs::get_bool("overview").unwrap_or(true),
             ov_drag: None,

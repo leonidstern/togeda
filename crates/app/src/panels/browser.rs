@@ -4,7 +4,9 @@
 //! files by folder, Unused filter), Tracks (show or hide each for me), Sections, Plug-ins (the app's scan) and Places
 //! (the app's pinned folders). Typing in search shows every section's matches with counts.
 //! Recordings (jams from the Session app and takes recorded here) and the five plug-in Collections sit with them.
-//! Not yet here: My Library (the account's files), the preview bar and drags onto the timeline.
+//! A Project Audio file drags onto the timeline (a track at the drop time, timeline_import.rs); a section drags above
+//! or below another in the Sections list to move its time there, Option-drag to copy it (timeline_sections.rs).
+//! Not yet here: My Library (the account's files), a Place's files and the preview bar.
 use super::state::{Doc, Library, ProjectEntry};
 use crate::kit::{theme, FieldEvent, GroupRow, ListRow, Push, Seg, TextField};
 use gpui::{
@@ -68,9 +70,63 @@ pub enum What {
     /// A jam or take: its clips, picked on a click.
     Clips(Vec<String>),
     Plugin(String),
+    /// A saved rack or plug-in preset (editor_core::presets), by id.
+    Preset(String),
+    /// A line that only says something (no rack presets yet).
+    Note,
     Place(String),
     /// Projects' "Empty Trash…" line.
     EmptyTrash,
+}
+
+/// The Plug-ins section (web Browser.tsx pluginItems, rackItems): the saved racks on top (Live's browser keeps racks
+/// with their devices), then the plug-ins by maker, each with the person's presets for it under it. A preset whose
+/// plug-ins aren't all here is dimmed and says so.
+pub fn plugin_rows(plugins: &[applink::msg::PluginDesc], presets: &[editor_core::presets::Entry]) -> Vec<Item> {
+    use editor_core::presets::plugin_key;
+    let here = |n: &str, vendor: &str, format: &str| plugins.iter().any(|p| p.format.eq_ignore_ascii_case(format) && plugin_key(&p.vendor, &p.name) == plugin_key(vendor, n));
+    let preset = |e: &editor_core::presets::Entry, indent: u8| {
+        let missing = e.plugins.iter().filter(|(n, v, f)| !here(n, v, f)).count();
+        let mut it = item(format!("pr:{}", e.id), &e.name, What::Preset(e.id.clone()));
+        it.indent = indent;
+        it.dim = missing > 0;
+        let names = e.plugins.iter().map(|p| p.0.as_str()).collect::<Vec<_>>().join(" · ");
+        it.sub = match (e.is_rack(), missing) {
+            (true, 0) => Some(names),
+            (true, n) => Some(format!("{names} · {n} not installed")),
+            (false, 0) => None,
+            (false, _) => Some("Not installed".into()),
+        };
+        it
+    };
+    let racks: Vec<&editor_core::presets::Entry> = presets.iter().filter(|e| e.is_rack()).collect();
+    let mut v = vec![header("rk", "Racks", racks.len())];
+    if racks.is_empty() {
+        let mut it = item("rk:none", "No rack presets yet. Group plug-ins into a rack (Cmd+G), then save it from its preset line.", What::Note);
+        it.indent = 1;
+        it.dim = true;
+        v.push(it);
+    }
+    v.extend(racks.iter().map(|e| preset(e, 1)));
+    let mut by_vendor: std::collections::BTreeMap<String, Vec<&applink::msg::PluginDesc>> = Default::default();
+    for p in plugins {
+        by_vendor.entry(if p.vendor.is_empty() { "Other".into() } else { p.vendor.clone() }).or_default().push(p);
+    }
+    for (vendor, list) in by_vendor {
+        v.push(header(format!("v:{vendor}"), &vendor, list.len()));
+        for p in list {
+            let mut it = item(format!("pl:{}", p.id), &p.name, What::Plugin(p.id.clone()));
+            it.right = Some(p.format.to_uppercase());
+            it.indent = 1;
+            v.push(it);
+            // Plug-in presets load only in their own format.
+            let k = plugin_key(&p.vendor, &p.name);
+            v.extend(presets.iter()
+                .filter(|e| !e.is_rack() && e.plugin.as_deref() == Some(k.as_str()) && e.plugins.first().is_some_and(|x| x.2.eq_ignore_ascii_case(&p.format)))
+                .map(|e| preset(e, 2)));
+        }
+    }
+    v
 }
 
 fn item(key: impl Into<String>, title: impl Into<String>, what: What) -> Item {
@@ -221,23 +277,7 @@ pub fn items_of(section: Section, song: &Song, open_name: &str, lib: &Library, h
             }
             v
         }
-        Section::Plugins => {
-            let mut v = vec![];
-            let mut by_vendor: std::collections::BTreeMap<String, Vec<&applink::msg::PluginDesc>> = Default::default();
-            for p in &lib.plugins {
-                by_vendor.entry(if p.vendor.is_empty() { "Other".into() } else { p.vendor.clone() }).or_default().push(p);
-            }
-            for (vendor, list) in by_vendor {
-                v.push(header(format!("v:{vendor}"), &vendor, list.len()));
-                for p in list {
-                    let mut it = item(format!("pl:{}", p.id), &p.name, What::Plugin(p.id.clone()));
-                    it.right = Some(p.format.to_uppercase());
-                    it.indent = 1;
-                    v.push(it);
-                }
-            }
-            v
-        }
+        Section::Plugins => plugin_rows(&lib.plugins, &editor_core::presets::Store::load().entries),
         Section::Places => lib.places.iter().map(|p| item(format!("pc:{}", p.id), &p.name, What::Place(p.id.clone()))).collect(),
     }
 }
@@ -257,6 +297,13 @@ fn count(section: Section, song: &Song, lib: &Library) -> usize {
     }
 }
 
+/// A Project Audio file being dragged onto the timeline.
+#[derive(Clone, Debug)]
+pub struct FileDrag { pub hash: String, pub name: String }
+/// A section being dragged in the Sections list (its marker's id).
+#[derive(Clone, Debug)]
+pub struct SectionDrag { pub key: String, pub name: String }
+
 /// What a menu row does to the panel.
 type Act = Box<dyn Fn(&mut BrowserPanel, &mut Context<BrowserPanel>)>;
 
@@ -266,6 +313,8 @@ pub enum BrowserEvent {
     OpenProject(std::path::PathBuf),
     AddFile(String),
     AddPlugin(String),
+    /// A saved rack or plug-in preset: onto the selected track's chain, at the end.
+    AddPreset(String),
     OpenPlace(String),
     /// Projects' New Project button.
     NewProject,
@@ -281,6 +330,8 @@ pub enum BrowserEvent {
     LockProject(std::path::PathBuf, bool),
     ImportTracksFrom(std::path::PathBuf),
     Combine(Vec<std::path::PathBuf>),
+    /// Section `key` dropped above (`after` false) or below section `onto` in the Sections list; `copy`: Option held.
+    MoveSection { key: String, onto: String, after: bool, copy: bool },
 }
 
 impl gpui::EventEmitter<BrowserEvent> for BrowserPanel {}
@@ -301,6 +352,8 @@ pub struct BrowserPanel {
     picked: Vec<std::path::PathBuf>,
     /// The open right-click menu where the kit draws it (not the Mac's own): where, and on which project.
     menu: Option<(gpui::Point<gpui::Pixels>, std::path::PathBuf)>,
+    /// A section dragged over another in the list: that one's id and whether the drop goes below it.
+    sec_over: Option<(String, bool)>,
     _subs: Vec<Subscription>,
 }
 
@@ -322,7 +375,7 @@ impl BrowserPanel {
                 cx.notify();
             }),
         ];
-        BrowserPanel { doc, lib, search, query: String::new(), section: Section::Project, selected: None, unused_only: false, rec: Rec::All, coll: None, colls: editor_core::collections::Collections::load(), picked: vec![], menu: None, _subs: subs }
+        BrowserPanel { doc, lib, search, query: String::new(), section: Section::Project, selected: None, unused_only: false, rec: Rec::All, coll: None, colls: editor_core::collections::Collections::load(), picked: vec![], menu: None, sec_over: None, _subs: subs }
     }
     pub fn library(&self) -> Entity<Library> { self.lib.clone() }
     pub fn section(&self) -> Section { self.section }
@@ -366,7 +419,7 @@ impl BrowserPanel {
             v.push(it);
         }
         for e in editor_core::presets::Store::load().entries.iter().filter(|e| e.colors & (1 << i) != 0) {
-            let mut it = item(format!("pr:{}", e.id), &e.name, What::Clips(vec![]));
+            let mut it = item(format!("pr:{}", e.id), &e.name, What::Preset(e.id.clone()));
             it.sub = Some(if e.is_rack() { "Rack preset".to_string() } else { "Preset".to_string() });
             v.push(it);
         }
@@ -399,6 +452,7 @@ impl BrowserPanel {
             What::Project(p) => cx.emit(BrowserEvent::OpenProject(p.clone())),
             What::File(h) => cx.emit(BrowserEvent::AddFile(h.clone())),
             What::Plugin(id) => cx.emit(BrowserEvent::AddPlugin(id.clone())),
+            What::Preset(id) => cx.emit(BrowserEvent::AddPreset(id.clone())),
             What::Place(id) => cx.emit(BrowserEvent::OpenPlace(id.clone())),
             What::Section(tick) => self.doc.update(cx, |_, cx| cx.emit(super::DocEvent::Show { tick: *tick })),
             What::Track(id) => {
@@ -410,7 +464,7 @@ impl BrowserPanel {
                 self.doc.update(cx, |d, cx| { let mut sel = d.selected_clips.clone(); sel.replace(ids); d.select_clips(sel, cx); });
             }
             What::EmptyTrash => self.empty_trash(cx),
-            What::Header => {}
+            What::Header | What::Note => {}
         }
     }
 
@@ -589,6 +643,7 @@ impl Render for BrowserPanel {
         let n_plugins = self.lib.read(cx).plugins.len();
         let selected = self.selected.clone();
         let picked = self.picked.clone();
+        let sec_over = self.sec_over.clone();
         let view = cx.entity().downgrade();
         let empty = rows.is_empty();
         let menu = self.menu_layer(cx);
@@ -659,6 +714,10 @@ impl Render for BrowserPanel {
                     .child(div().flex_1().text_size(px(theme::T_XS)).font_weight(FontWeight::MEDIUM).text_color(theme::c(theme::FG_2)).child(head))
                     .when(!searching && self.coll.is_none(), |d| d.child(self.head_buttons(cx))),
             )
+            .when(!searching && self.coll.is_none() && self.section == Section::Sections && !empty, |d| {
+                d.child(div().px(theme::sp(3.)).pb(theme::sp(1.5)).flex_none().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2))
+                    .child("Click a section to go there. Drag one above or below another to move it with every track's clips and automation; Option-drag to copy it."))
+            })
             .when(!searching && self.coll.is_none() && self.section == Section::Plugins, |d| {
                 d.child(
                     div().flex().items_center().gap(theme::sp(2.)).px(theme::sp(3.)).pb(theme::sp(1.5)).flex_none().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2))
@@ -696,6 +755,12 @@ impl Render for BrowserPanel {
                             let (v1, v2, v3, a, b, c) = (view.clone(), view.clone(), view.clone(), it.clone(), it.clone(), it.clone());
                             // A plug-in drags onto the device chain (Add Plug-in at the drop).
                             let drag = match &it.what { What::Plugin(id) => Some(super::devices::PluginDrag { id: id.clone(), name: it.title.to_string() }), _ => None };
+                            // A Project Audio file drags onto the timeline.
+                            let file = match &it.what { What::File(h) => Some(FileDrag { hash: h.clone(), name: it.title.to_string() }), _ => None };
+                            // A section drags above or below another (its key is the marker's id).
+                            let sec = match &it.what { What::Section(_) => it.key.strip_prefix("s:").map(|k| SectionDrag { key: k.to_string(), name: it.title.to_string() }), _ => None };
+                            let mark = sec.as_ref().and_then(|s| sec_over.as_ref().filter(|o| o.0 == s.key).map(|o| o.1));
+                            let (v5, v6) = (view.clone(), view.clone());
                             let plugin_id = if let What::Plugin(id) = &it.what { Some(id.clone()) } else { None };
                             let v4 = view.clone();
                             div()
@@ -706,6 +771,33 @@ impl Render for BrowserPanel {
                                     v4.update(cx, |this, cx| this.collections_menu(&id, at, window, cx)).ok();
                                 }))
                                 .when_some(drag, |d, p| d.on_drag(p, |p: &super::devices::PluginDrag, _, _, cx| cx.new(|_| super::devices::DragGhost(p.name.clone()))))
+                                .when_some(file, |d, f| d.on_drag(f, |f: &FileDrag, _, _, cx| cx.new(|_| super::devices::DragGhost(f.name.clone()))))
+                                .when_some(sec, |d, s| {
+                                    let key = s.key.clone();
+                                    let k2 = key.clone();
+                                    d.on_drag(s, |s: &SectionDrag, _, _, cx| cx.new(|_| super::devices::DragGhost(s.name.clone())))
+                                        // Over a row: the drop goes above it in its top half, below it in its bottom half.
+                                        .on_drag_move::<SectionDrag>(move |ev, _, cx| {
+                                            let (b, at) = (ev.bounds, ev.event.position);
+                                            let over = b.contains(&at).then(|| (key.clone(), at.y > b.origin.y + b.size.height / 2.0));
+                                            v5.update(cx, |this, cx| {
+                                                let was_ours = this.sec_over.as_ref().is_some_and(|o| o.0 == key);
+                                                if (over.is_some() || was_ours) && this.sec_over != over { this.sec_over = over; cx.notify(); }
+                                            }).ok();
+                                        })
+                                        .on_drop(move |d: &SectionDrag, window, cx| {
+                                            let copy = window.modifiers().alt;
+                                            let (onto, from) = (k2.clone(), d.key.clone());
+                                            v6.update(cx, |this, cx| {
+                                                let after = this.sec_over.take().filter(|o| o.0 == onto).is_some_and(|o| o.1);
+                                                cx.emit(BrowserEvent::MoveSection { key: from, onto, after, copy });
+                                                cx.notify();
+                                            }).ok();
+                                        })
+                                })
+                                // The drop mark: 1 px of the accent above or below the row.
+                                .when_some(mark, |d, after| d.relative().child(div().absolute().left_0().right_0().h(px(theme::LINE_W)).bg(theme::c(theme::ACCENT))
+                                    .when(after, |m| m.bottom_0()).when(!after, |m| m.top_0())))
                                 // A project's own menu (right-click), Mac menu in the Mac app.
                                 .when(is_project, |d| d.on_mouse_down(gpui::MouseButton::Right, move |ev, window, cx| {
                                     v3.update(cx, |this, cx| { this.selected = Some(c.key.clone()); this.project_menu(&c, ev.position, window, cx); cx.notify(); }).ok();
@@ -771,5 +863,32 @@ mod tests {
         assert_eq!(v[0].sub.as_deref().map(|s| s.starts_with("Pinned")), Some(true));
         assert_eq!(v[1].sub.as_deref(), Some("Open now"));
         assert_eq!(count(Section::Projects, &song, &lib), 2);
+    }
+
+    #[test]
+    fn plug_ins_list_racks_first_and_presets_under_their_plug_in() {
+        use editor_core::presets::{plugin_key, Entry};
+        let pd = |id: &str, name: &str, format: &str| applink::msg::PluginDesc { id: id.into(), format: format.into(), name: name.into(), vendor: "Apple".into(), version: "1".into(), category: "Effect".into(), tags: None };
+        let entry = |id: &str, kind: &str, name: &str, plugins: Vec<(&str, &str)>| Entry {
+            id: id.into(), kind: kind.into(), name: name.into(),
+            plugin: (kind == "plugin").then(|| plugin_key("Apple", plugins[0].0)),
+            plugins: plugins.iter().map(|(n, f)| (n.to_string(), "Apple".to_string(), f.to_string())).collect(),
+            colors: 0, updated_at: 0.0, body: project::edit::presets::PresetBody { v: 1, slots: vec![], rack: None },
+        };
+        let plugins = vec![pd("a", "AUDelay", "au"), pd("b", "AUReverb", "au")];
+        let none = plugin_rows(&plugins, &[]);
+        assert_eq!(none[1].what, What::Note, "no racks yet: a line says how to make one");
+        let presets = vec![
+            entry("r1", "rack", "Space", vec![("AUDelay", "au"), ("AUReverb", "au")]),
+            entry("r2", "rack", "Gone", vec![("Pro-Q 4", "au")]),
+            entry("p1", "plugin", "Slap", vec![("AUDelay", "au")]),
+            entry("p2", "plugin", "Slap VST", vec![("AUDelay", "vst3")]),
+        ];
+        let v = plugin_rows(&plugins, &presets);
+        let titles: Vec<&str> = v.iter().map(|i| i.title.as_str()).collect();
+        assert_eq!(titles, ["", "Space", "Gone", "", "AUDelay", "Slap", "AUReverb"]);
+        assert_eq!(v[1].sub.as_deref(), Some("AUDelay · AUReverb"));
+        assert!(v[2].dim && v[2].sub.as_deref() == Some("Pro-Q 4 · 1 not installed"));
+        assert_eq!((v[5].indent, &v[5].what), (2, &What::Preset("p1".into())), "a preset sits under its plug-in, in its format only");
     }
 }

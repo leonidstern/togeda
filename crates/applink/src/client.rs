@@ -430,13 +430,13 @@ impl Client {
     pub async fn analyze(&self, project: &str, hash: &str, what: &str, ch: Option<i32>) -> Result<Analysis> {
         let (project, hash, what) = (project.to_string(), hash.to_string(), what.to_string());
         match self.request_within(Duration::from_secs(300), |req| ClientMsg::Analyze { req, project, hash, what, ch }).await? {
-            ServerMsg::Analyzed { frames, at, levels, .. } => {
+            ServerMsg::Analyzed { frames, at, levels, bpm, downbeat, confidence, .. } => {
                 let levels = match levels {
                     Some(b) => base64::engine::general_purpose::STANDARD.decode(b.as_bytes()).map_err(|e| Error::Other(format!("levels: {e}")))?
                         .chunks_exact(4).map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect(),
                     None => vec![],
                 };
-                Ok(Analysis { frames, at: at.unwrap_or_default(), levels })
+                Ok(Analysis { frames, at: at.unwrap_or_default(), levels, bpm: bpm.unwrap_or(0.0), downbeat: downbeat.unwrap_or(0.0).max(0.0) as usize, confidence: confidence.unwrap_or(0.0) })
             }
             other => Err(Error::Other(format!("expected analyzed, got {other:?}"))),
         }
@@ -486,6 +486,10 @@ pub struct Analysis {
     pub at: Vec<f64>,
     /// The peak of every 128 frames, for "levels".
     pub levels: Vec<f32>,
+    /// "beats" only: the tempo, the index of the beat that starts the first bar, and how sure the tracker is.
+    pub bpm: f64,
+    pub downbeat: usize,
+    pub confidence: f64,
 }
 
 /// Where a take records from.
