@@ -434,7 +434,8 @@ impl Shell {
     /// Export waits for the originals of the files it prints, or goes ahead With Quick Copies (shell/originals.rs).
     fn export_originals(&mut self, o: crate::panels::export::ExportOpts, window: &mut Window, cx: &mut Context<Self>) {
         let Some(doc) = self.doc.clone() else { return };
-        let hashes = editor_core::quick::used_hashes(&doc.read(cx).song, (o.kind == crate::panels::export::Kind::Stems).then_some(o.tracks.as_slice()));
+        // Stems come with a reference mix of the whole project, so every file it plays counts.
+        let hashes = editor_core::quick::used_hashes(&doc.read(cx).song, None);
         self.originals_first("Export", "Export", hashes, window, cx, Box::new(move |this, quick, window, cx| this.run_export(o, false, quick, window, cx)));
     }
     /// Measure Loudness… (right-click on selected time or a lane): the mix of the selection, else the whole
