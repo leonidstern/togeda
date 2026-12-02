@@ -11,6 +11,7 @@ pub mod aaf;
 pub mod dawproject;
 pub mod audio;
 pub mod chains;
+pub mod cli_shim;
 pub mod clipprops;
 pub mod clip_edit;
 pub mod project_import;

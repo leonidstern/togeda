@@ -1275,8 +1275,11 @@ folder, `TOGEDA_AGENT=claude`, sealed (below), 15 minutes at most, and answers `
 session, message}`; the page keeps the thread's session (localStorage
 `togeda.agentSessions`) and the next ask resumes it. The task tells it to
 answer with `togeda reply . <thread>`, which comes into the window as any
-agent's edit. `togeda` on its PATH is `~/.togeda/bin/togeda`, a shim every
-run of togeda.mjs keeps pointing at this checkout and Node. Output in
+agent's edit. `togeda` on its PATH is `~/.togeda/bin/togeda`, a shim the
+Togeda app points at its own copy of the Rust command each time it starts
+(`Togeda.app/Contents/Helpers/cli/togeda`, with togeda-render, the headless
+plug-in host and togeda-picture beside it; `editor_core::cli_shim`; Togeda
+Dev writes it only when none works). No Node or checkout is needed. Output in
 `<app data>/agent-runs/<thread>.json`. Test:
 `native/tests/agent-ask-e2e.mjs` (a stand-in claude). Projects only on the
 Mac now take comments without signing in (sync client role 0 until they go
