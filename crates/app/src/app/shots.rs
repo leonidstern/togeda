@@ -85,6 +85,18 @@ impl Shooter {
         self.input(PlatformInput::MouseMove(MouseMoveEvent { position: point(px(x), px(y)), modifiers: Modifiers::default(), pressed_button: None }))
     }
 
+    /// Others in the room as the relay would hand them over (a fake peer for tests and shots).
+    pub fn people(&mut self, people: Vec<crate::presence::Person>) -> anyhow::Result<()> {
+        self.cx.update_window(self.win, |root, _, cx| {
+            if let Ok(shell) = root.downcast::<Shell>() {
+                let t = shell.read(cx).timeline();
+                t.update(cx, |t, cx| t.set_people(people, cx));
+            }
+        })?;
+        self.cx.run_until_parked();
+        Ok(())
+    }
+
     /// Moves the app's clock on (timers, delayed work, animations).
     pub fn wait(&mut self, ms: u64) {
         self.cx.advance_clock(Duration::from_millis(ms));
@@ -193,5 +205,31 @@ mod tests {
         assert_ne!(before.as_raw(), after.as_raw(), "Session View draws something else");
         assert!(s.step("shot:session", &dir).unwrap());
         assert!(dir.join("session.png").exists());
+    }
+
+    /// A fake peer's pointer, selected clip, selected time and drag, drawn in their color (`TOGEDA_SHOTS_OUT` keeps
+    /// the picture).
+    #[test]
+    fn a_peer_shows_on_the_timeline() {
+        use crate::presence::{Drag, Person};
+        let dir = std::env::temp_dir().join("togeda-shots-people");
+        let _ = std::fs::remove_dir_all(&dir);
+        let file = crate::fixture::make_project(&dir, "People").unwrap().togeda;
+        let song = crate::edit::EditDoc::open(&file, "t").unwrap().song();
+        let tracks: Vec<String> = song.tracks.iter().filter(|t| !t.group && !t.vca).map(|t| t.id.clone()).collect();
+        let clip = song.clips.iter().find(|c| c.lane.is_none() && c.span.t == tracks[0]).unwrap();
+        let mut s = super::Shooter::open(&file.to_string_lossy(), 1440.0, 900.0).unwrap();
+        let before = s.shot().unwrap();
+        let ben = Person {
+            key: "2".into(), user: "Ben".into(), color: 1, play: None, view: None, sel: vec![clip.id.clone()], session: false,
+            cursor: Some((6.0, tracks[1].clone())), range: Some((8.0, 12.0, vec![tracks[1].clone(), tracks[2].clone()])),
+            drag: Some(Drag { target: clip.id.clone(), track: tracks[2].clone(), s: 2.0, o: 0.0, n: 0.0, end: Some(5.0) }),
+            track: None, slot: None,
+        };
+        let anna = Person { key: "3".into(), user: "Anna".into(), color: 4, cursor: Some((14.0, tracks[0].clone())), sel: vec![], range: None, drag: None, ..ben.clone() };
+        s.people(vec![ben, anna]).unwrap();
+        let after = s.shot().unwrap();
+        assert_ne!(before.as_raw(), after.as_raw(), "the peers draw");
+        if let Ok(out) = std::env::var("TOGEDA_SHOTS_OUT") { after.save(std::path::Path::new(&out).join("presence-timeline.png")).unwrap(); }
     }
 }

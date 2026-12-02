@@ -144,6 +144,8 @@ impl Lanes {
         (self.show && !self.sel.ids.is_empty()).then(|| (self.sel.node.clone(), self.sel.target.clone(), self.sel.ids.iter().cloned().collect()))
     }
     pub fn dragging(&self) -> bool { self.drag.is_some() }
+    /// Points or time picked on a lane (Delete takes them).
+    pub fn any_sel(&self) -> bool { self.show && (!self.sel.ids.is_empty() || self.sel.range.is_some()) }
     pub fn cancel(&mut self) { self.drag = None; }
     pub fn menu_open(&self) -> bool { self.menu.is_some() }
     /// The track whose picker menu is open.
