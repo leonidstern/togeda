@@ -281,7 +281,7 @@ fn export(o: &mut Open, a: &Args) -> Result<Out> {
         v.push(("kbps", n(256.0)));
         return text(obj(v).pretty());
     }
-    if a.has("dawproject") { bail!("export --dawproject isn't ported to the Rust CLI yet (use the Node togeda)"); }
+    if a.has("dawproject") { return text(crate::dawproject::export_dawproject(o, a.pos.first().map(String::as_str))?); }
     bail!("export: --m4a or --dawproject")
 }
 

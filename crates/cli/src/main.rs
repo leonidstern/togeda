@@ -2,6 +2,7 @@
 //! Same words, flags and `--json` shapes as web/scripts/headless/togeda.ts; see README.md for what is not ported.
 mod args;
 mod comments;
+mod dawproject;
 mod export;
 mod frames;
 mod hist;

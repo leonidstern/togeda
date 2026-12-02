@@ -1418,6 +1418,21 @@ const script = [
     ];
   })(),
 
+  // export --dawproject (crates/cli/src/dawproject.rs): the zip's entries (names, order, bytes) must match; its time stamps differ.
+  ...(() => {
+    const R = { TOGEDA_RENDER: RENDER };
+    const D = (args, o = {}) => S("export", ["export", "{P}", ...args.filter((x) => x !== "--json"), "--dawproject", ...args.filter((x) => x === "--json")], { env: R, ...o });
+    const set = (a) => S("setup", a, { setup: true });
+    return [
+      D(["{R}/plain.dawproject"], { zip: "plain.dawproject" }),
+      set(["send", "{P}", "kick", "A", "-6"]), set(["send", "{P}", "snare", "B", "-12", "--pre"]), set(["group", "{P}", "Drums", "kick,snare"]),
+      set(["warp", "{P}", "#{pad}", "on", "--bpm", "100"]), set(["auto", "{P}", "pad", "vol", "1=0", "3=-9", "6=-60"]), set(["auto", "{P}", "snare", "pan", "2=-1", "4=1"]),
+      set(["mix", "{P}", "pad", "--volume", "-7.3", "--pan", "0.37"]), set(["gain", "{P}", "#{pad}", "-3.7"]),
+      D(["{R}/rich.dawproject"], { zip: "rich.dawproject" }), D(["{R}/rich.dawproject", "--json"], { zip: "rich.dawproject" }),
+      D([]), D([], { tree: true }), D(["{R}/nosuchdir/x.dawproject"]), D(["{R}"]),
+      S("export", ["export", "{P}"]), S("export", ["export", "{P}", "--nope"]),
+    ];
+  })(),
 ];
 
 // ---------- running ----------
@@ -1496,6 +1511,12 @@ for (const [i, step] of script.entries()) {
       if (missing.length) fails.push(`lines the Node help doesn't have:\n${missing.join("\n")}`);
     } else fails.push(...compare(step, ra, rb, [dirsOf(A), dirsOf(B)]));
     if (step.cmp) { const [fa, fb] = [join(A.root, step.cmp), join(B.root, step.cmp)]; if (!existsSync(fa) || !existsSync(fb)) fails.push(`file ${step.cmp}: ${existsSync(fa)} / ${existsSync(fb)}`); else if (Buffer.compare(readFileSync(fa), readFileSync(fb))) fails.push(`file ${step.cmp} differs`); }
+    if (step.zip) {
+      // A stored zip's entries: names, order and bytes (the time stamps differ).
+      const entries = (f) => { const b = readFileSync(f); const out = []; let at = 0; while (b.readUInt32LE(at) === 0x04034b50) { const size = b.readUInt32LE(at + 18), nl = b.readUInt16LE(at + 26), el = b.readUInt16LE(at + 28); out.push([b.subarray(at + 30, at + 30 + nl).toString(), createHash("sha256").update(b.subarray(at + 30 + nl + el, at + 30 + nl + el + size)).digest("hex")]); at += 30 + nl + el + size; } return out.map((e) => e.join(" ")).join("\n"); };
+      const [fa, fb] = [join(A.root, step.zip), join(B.root, step.zip)];
+      if (!existsSync(fa) || !existsSync(fb)) fails.push(`zip ${step.zip}: ${existsSync(fa)} / ${existsSync(fb)}`); else { const [ea, eb] = [entries(fa), entries(fb)]; if (ea !== eb) fails.push(`zip entries differ:\n${firstDiff(ea, eb)}`); }
+    }
     for (const [k, re] of Object.entries(step.cap ?? {})) { const ma = re.exec(ra.out), mb = re.exec(rb.out); if (ma) A.vars[k] = ma[1]; if (mb) B.vars[k] = mb[1]; }
   }
   if (step.newDir && ra.code === 0 && rb.code === 0) {

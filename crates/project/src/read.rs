@@ -479,7 +479,7 @@ fn auto_clamp(target: &str, v: f64) -> f64 {
 fn read_auto(roots: &Roots, nodes: &[(String, &V)], ctx: &Ctx) -> Vec<AutoLane> {
     let mut out: BTreeMap<String, AutoLane> = BTreeMap::new();
     fn lane<'a>(out: &'a mut BTreeMap<String, AutoLane>, node: &str, target: &str) -> &'a mut AutoLane {
-        out.entry(format!("{node}/{target}")).or_insert_with(|| AutoLane { node: node.into(), target: target.into(), read: true, pts: vec![] })
+        out.entry(format!("{node}/{target}")).or_insert_with(|| AutoLane { node: node.into(), target: target.into(), read: true, pts: vec![], keyed: false, steps: None })
     }
     let live: HashSet<&str> = nodes.iter().map(|(id, _)| id.as_str()).collect();
     for (id, n) in nodes {
@@ -488,7 +488,10 @@ fn read_auto(roots: &Roots, nodes: &[(String, &V)], ctx: &Ctx) -> Vec<AutoLane> 
             let Some(target) = k.strip_prefix("auto:") else { continue };
             let m = or(&PEER.auto_meta, mget(d, k));
             let read = m.as_ref().and_then(|m| m.get("read")).and_then(Value::as_bool) != Some(false);
-            lane(&mut out, id, target).read = read;
+            let l = lane(&mut out, id, target);
+            l.read = read;
+            l.keyed = true;
+            l.steps = mget(d, k).and_then(|raw| json(raw).get("steps").cloned());
         }
     }
     struct Range { id: String, s: f64, e: f64, keep: HashSet<String> }
