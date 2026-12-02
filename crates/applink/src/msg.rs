@@ -616,7 +616,6 @@ pub enum ClientMsg {
     Pair { code: String, name: String },
     /// `mac` = HMAC(token, "client|<app nonce>|<our nonce>").
     Auth { id: String, nonce: String, mac: String },
-    Ping { at: f64 },
     /// On the media connection (second socket) as its first message.
     MediaAuth { key: String },
     MediaKey { req: i64 },
@@ -721,7 +720,6 @@ pub enum ClientMsg {
         #[serde(skip_serializing_if = "Option::is_none")]
         dir: Option<String>,
     },
-    SongClose,
     /// The project's picture from its folder's Picture, offered as a token (To Share reads it): answered by
     /// `songPictured {token?, size?}` (none when it isn't there).
     SongPicture { req: i64, project: String, name: String },
@@ -752,7 +750,6 @@ pub enum ClientMsg {
     NativeBuffer { frames: u32 },
     /// Output Device: an output's UID, "" to follow System Settings; the app answers `nativeOut`.
     NativeDevice { uid: String },
-    NativeMode { exclusive: bool },
     /// `snap`: the ESN1 snapshot, base64. `sources`: (engine source id, sha256 or render key). `links`: track id
     /// to engine link (the tracks the window runs plug-ins for).
     NativeSong {
