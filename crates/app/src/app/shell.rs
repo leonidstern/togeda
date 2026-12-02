@@ -925,7 +925,7 @@ impl Shell {
                 for (id, track) in &m.tracks {
                     let (id, doc) = (id.clone(), self.doc.clone());
                     let by = if m.by.is_empty() { String::new() } else { format!(" · added by {}", m.by.join(", ")) };
-                    rows = rows.child(div().id(("missing", n)).flex().flex_wrap().gap(theme::sp(1.)).px(theme::sp(1.)).rounded(px(theme::R1)).cursor_pointer()
+                    rows = rows.child(div().id(("missing", n)).flex().flex_wrap().gap(theme::sp(1.)).px(theme::sp(1.)).rounded(px(theme::R1))
                         .hover(|s| s.bg(theme::ca(theme::WHITE, 0.06)))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.timeline.update(cx, |t, cx| { t.show_track(&id); cx.notify(); });
@@ -1309,6 +1309,7 @@ impl Shell {
             g.push(("clips", s.clips.len().to_string()));
             g.push(("selected_track", d.selected_track.as_deref().map_or(String::new(), track)));
             g.push(("armed_track", tl.mix.read(cx).armed.as_deref().map_or(String::new(), track)));
+            g.push(("selected_tracks", d.selected_tracks().iter().map(|i| track(i)).collect::<Vec<_>>().join(", ")));
             g.push(("selected_clips", d.selected_clips.len().to_string()));
             g.push(("selected_clip_names", d.selected_clips.ids().iter().map(|i| clip(i)).collect::<Vec<_>>().join(", ")));
             g.push(("range", d.range.as_ref().map_or(String::new(), |r| format!("{:.2}-{:.2} on {}", r.s / project::PPQ, r.e / project::PPQ, r.tracks.len()))));

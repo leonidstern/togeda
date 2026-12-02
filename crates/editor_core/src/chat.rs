@@ -145,6 +145,23 @@ pub fn mentions_in(body: &str, people: &[String]) -> Vec<String> {
     out
 }
 
+/// Where each "@Name" of `names` sits in `body` (byte ranges, the @ included), for drawing them in the accent color
+/// (Collab.tsx withMentions): any case, longest name first, never inside an address ("me@x.com").
+pub fn mention_spans(body: &str, names: &[String]) -> Vec<std::ops::Range<usize>> {
+    let mut list: Vec<String> = names.iter().filter(|n| !n.is_empty() && *n != "Someone").map(|n| n.to_lowercase()).collect();
+    list.sort_by_key(|n| std::cmp::Reverse(n.len()));
+    let mut out = vec![];
+    for (i, _) in body.match_indices('@') {
+        if body[..i].chars().next_back().is_some_and(|c| c.is_alphanumeric()) { continue; }
+        let rest = &body[i + 1..];
+        let hit = list.iter().find(|n| {
+            rest.get(..n.len()).is_some_and(|h| h.to_lowercase() == **n) && !rest[n.len()..].chars().next().is_some_and(|c| c.is_alphanumeric())
+        });
+        if let Some(n) = hit { out.push(i..i + 1 + n.len()); }
+    }
+    out
+}
+
 /// Everyone who wrote in the project (people, never agents), for "@" and for the mentions of a new message.
 pub fn people(threads: &[Thread], me: &str) -> Vec<String> {
     let mut v: Vec<String> = vec![me.to_string()];
@@ -353,3 +370,16 @@ mod tests {
         let _ = Pin { thread: String::new(), track: None, tick: 0.0, end: None, clip: None, author: String::new(), resolved: false, place: String::new() };
     }
 }
+
+#[cfg(test)]
+mod mention_span_tests {
+    use super::mention_spans;
+    #[test]
+    fn finds_names_not_addresses() {
+        let names = vec!["anna".to_string(), "Anna Lee".to_string()];
+        let body = "@Anna Lee can you try it? mail me@anna.com, @annabel no, @anna yes";
+        let got: Vec<&str> = mention_spans(body, &names).into_iter().map(|r| &body[r]).collect();
+        assert_eq!(got, vec!["@Anna Lee", "@anna"]);
+    }
+}
+

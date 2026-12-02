@@ -163,7 +163,6 @@ pub fn message(id: impl Into<gpui::ElementId>, m: &Msg, me: &str) -> gpui::State
         .when(m.mine, |d| d.self_end())
         .when(!m.mine, |d| d.self_start())
         .when(m.resolved, |d| d.opacity(0.8))
-        .when(m.tick.is_some(), |d| d.cursor_pointer())
         // A pin's messages say where it is; a click opens its card on the track.
         .when_some(m.place.clone().filter(|_| m.tick.is_some()), |d, p| d.child(
             div().flex().items_start().gap(theme::sp(1.)).text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2))
@@ -186,7 +185,13 @@ pub fn message(id: impl Into<gpui::ElementId>, m: &Msg, me: &str) -> gpui::State
                     .child(div().font_weight(FontWeight::MEDIUM).text_color(theme::c(theme::FG)).child(who))
                     .child(q)))
         })
-        .child(div().text_size(px(theme::T_BASE)).child(m.body.clone()))
+        .child(div().text_size(px(theme::T_BASE)).child(with_mentions(&m.body, &m.mentions)))
+}
+
+/// A message's words with its "@Name"s in the accent color (Collab.tsx withMentions).
+fn with_mentions(body: &str, names: &[String]) -> gpui::StyledText {
+    let accent = gpui::HighlightStyle { color: Some(theme::c(theme::ACCENT)), ..Default::default() };
+    gpui::StyledText::new(body.to_string()).with_highlights(editor_core::chat::mention_spans(body, names).into_iter().map(|r| (r, accent)))
 }
 
 /// Add Comment… and Ask Agent… for a right-click menu on one piece (a plug-in, a slot, a scene): the Chat's box opens
@@ -451,7 +456,7 @@ impl SidePanel {
                 K::Back => format!("Click to go back to just after “{name}”: undoes {steps}"),
             };
             crate::info::tip(div().id(("undo-step", i)), words).flex().items_start().gap(theme::sp(2.)).px(theme::sp(2.)).py(theme::sp(1.)).rounded(px(theme::R2))
-                .cursor_pointer()
+                
                 .text_size(px(if kind == K::Start { theme::T_SM } else { theme::T_BASE }))
                 .text_color(theme::c(match kind { K::Redo => theme::FG_3, K::Start => theme::FG_2, _ => theme::FG }))
                 .when(matches!(kind, K::Now | K::Back), |d| d.bg(theme::c(theme::FILL_2)))
@@ -644,7 +649,7 @@ impl Render for SidePanel {
                     div().flex().items_center().gap(theme::sp(1.5)).px(theme::sp(2.5)).pt(theme::sp(2.)).flex_none()
                         .text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2))
                         .child(div().flex_1().child(place))
-                        .child(div().id("draft-off").px(theme::sp(1.)).rounded(px(theme::R1)).cursor_pointer()
+                        .child(div().id("draft-off").px(theme::sp(1.)).rounded(px(theme::R1))
                             .hover(|s| s.bg(theme::c(theme::FILL_2)))
                             .child("×")
                             .on_click(cx.listener(|this, _, _, cx| this.doc.update(cx, |d, cx| { d.draft = None; cx.notify(); })))),

@@ -94,6 +94,9 @@ fn fnv(s: &str) -> u32 {
 }
 
 pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
+    // A muted or Inactive track's clips fade as a muted clip does (the web drew them alike).
+    let quiet = |id: &str| ov.heads.get(id).is_some_and(|h| h.mute || h.off);
+    let sel_on = |i: usize| ov.range.as_ref().filter(|r| r.2.contains(&i)).map(|r| (r.0, r.1));
     let t_start = Instant::now();
     // The view's left edge on a whole device pixel: a trackpad scrolls by fractions of a pixel, and drawn at those
     // fractions every clip edge, name, bar number and section label shimmered as it moved. Snapped, everything at a
@@ -131,6 +134,13 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
             if rows.hidden(i) { continue; } // inside a closed group
             let y = top(i);
             window.paint_quad(fill(rect(ax, y, aw, th(i)), hex(theme::PAGE)));
+        }
+        // Selected time: Live's light blue on its tracks, under the grid and the clips (clips turn blue there too).
+        if let Some((s0, e0, picked)) = &ov.range {
+            let (x0, x1) = (x_of(*s0).max(ax - 1.0), x_of(*e0).min(ax + aw + 1.0));
+            for &i in picked.iter().filter(|i| (first..last).contains(*i) && !rows.hidden(**i)) {
+                window.paint_quad(fill(rect(x0, top(i), (x1 - x0).max(1.0), th(i) - 1.0), hex(theme::SEL_TIME)));
+            }
         }
         // Grid: bar lines (and beat lines when there is room).
         let bar_px = ppb * BEATS_PER_BAR as f32;
@@ -178,7 +188,7 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
                         let (e0, e1) = (ex(c.start_beats) + 1.0, ex(c.start_beats + c.len_beats));
                         if e1 - e0 < 0.5 { continue; }
                         let (x0, x1) = (e0.max(ax as f64 - 8.0) as f32, e1.min((ax + aw) as f64 + 8.0) as f32);
-                        paint_clip(data, &peaks, m.color, m.midi, c, x0, y + 1.0, x1 - x0, th(i) - 2.0, ax, aw, v.ppb, left, true, true, window, cx);
+                        paint_clip(data, &peaks, m.color, m.midi, c, x0, y + 1.0, x1 - x0, th(i) - 2.0, ax, aw, v.ppb, left, true, true, quiet(&m.id), None, window, cx);
                     }
                 }
             }
@@ -195,7 +205,7 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
                     continue;
                 }
                 let (x0, x1) = (e0.max(ax as f64 - 8.0) as f32, e1.min((ax + aw) as f64 + 8.0) as f32);
-                paint_clip(data, &peaks, t.color, t.midi, c, x0, y + 1.0, x1 - x0, th(i) - 2.0, ax, aw, v.ppb, left, false, false, window, cx);
+                paint_clip(data, &peaks, t.color, t.midi, c, x0, y + 1.0, x1 - x0, th(i) - 2.0, ax, aw, v.ppb, left, false, false, quiet(&t.id), sel_on(i), window, cx);
                 if !c.gain.is_empty() {
                     let head = data.heads.lock().unwrap().get(&c.id).copied().unwrap_or(NAME_H);
                     let cx0 = ex(c.start_beats) as f32;
@@ -232,7 +242,7 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
                     // A take the track plays from shows its "Used" tags instead of its name (canvas.ts).
                     let unnamed;
                     let shown = if used.is_empty() { c } else { unnamed = project::Clip { name: String::new(), ..c.clone() }; &unnamed };
-                    paint_clip(data, &peaks, t.color, t.midi, shown, x0, cy, x1 - x0, ch, ax, aw, v.ppb, left, true, false, window, cx);
+                    paint_clip(data, &peaks, t.color, t.midi, shown, x0, cy, x1 - x0, ch, ax, aw, v.ppb, left, true, false, quiet(&t.id), None, window, cx);
                     let color = c.color.unwrap_or(t.color);
                     // The take's fades and their corner handles (a take edits like a clip: a corner drag fades it).
                     {
@@ -266,7 +276,7 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
                 if e1 - e0 < 0.5 { continue; }
                 let (x0, x1) = (e0.max(ax as f64 - 8.0) as f32, e1.min((ax + aw) as f64 + 8.0) as f32);
                 let c = project::Clip { id: k.key.clone(), name: k.name.clone(), start_beats: k.start_beats, len_beats: k.len_beats, hash: take.hash.clone(), notes: vec![], vel: vec![], repeats: vec![], color: take.color, mute: take.mute, lock: false, fades: None, gain: vec![] };
-                paint_clip(data, &peaks, t.color, t.midi, &c, x0, y + 1.0, x1 - x0, th(i) - 2.0, ax, aw, v.ppb, left, false, false, window, cx);
+                paint_clip(data, &peaks, t.color, t.midi, &c, x0, y + 1.0, x1 - x0, th(i) - 2.0, ax, aw, v.ppb, left, false, false, quiet(&t.id), sel_on(i), window, cx);
             }
         }
         // Tracks a launched clip plays over: their arrangement clips grey out until Back to Arrangement.
@@ -276,14 +286,7 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
                 window.paint_quad(fill(rect(ax, y, aw, th(i) - 1.0), Hsla { a: 0.6, ..hex(theme::PAGE) }));
             }
         }
-        // Selected time: Live's light blue over its tracks, the clips and grid showing through; the insert line.
-        if let Some((s0, e0, rows)) = &ov.range {
-            let (x0, x1) = (x_of(*s0).max(ax - 1.0), x_of(*e0).min(ax + aw + 1.0));
-            for &i in rows.iter().filter(|i| (first..last).contains(*i)) {
-                let y = top(i);
-                window.paint_quad(fill(rect(x0, y, (x1 - x0).max(1.0), th(i) - 1.0), Hsla { a: 0.3, ..hex(theme::SEL_TIME) }));
-            }
-        }
+        // A range on a take lane (comping), faint light blue.
         if let Some((ti, k, s0, e0)) = ov.take_sel.filter(|(ti, k, _, _)| (first..last).contains(ti) && *k < rows.lanes_of(*ti)) {
             let ly = ay + rows.lane_top(ti, k) - v.y_px;
             let (x0, x1) = (x_of(s0).max(ax - 1.0), x_of(e0).min(ax + aw + 1.0));
@@ -920,6 +923,10 @@ fn paint_clip(
     // A member's clip on its closed group's row (main.tsx `foldedInto`): dim, but with its solid name bar, so clips
     // that overlap there cover each other's names instead of stacking the words (canvas.ts drew a head for them).
     folded: bool,
+    // Its track is muted or Inactive: faded like Clip Mute (main.tsx `muted: t.mute || t.off || c.mute`).
+    quiet: bool,
+    // My selected time over this clip's row, in beats: the body turns Live's light blue there, under the waveform.
+    sel: Option<(f64, f64)>,
     window: &mut Window,
     cx: &mut App,
 ) {
@@ -955,6 +962,13 @@ fn paint_clip(
     if !dim || folded { window.paint_quad(fill(rect(x0, y0, cw, head), hex(color))); }
     if vx1 <= vx0 {
         return;
+    }
+    // Selected time inside the clip: its body solid light blue below the name bar, the waves and notes on top
+    // (canvas.ts drawSelTime; Leo 2026-10-28, "selected time is light blue with the grid through it").
+    if let Some((s0, e0)) = sel.filter(|_| !dim) {
+        let bx = |b: f64| (ax as f64 + (b - left) * ppb64) as f32;
+        let (a, b) = (bx(s0.max(c.start_beats)).max(vx0), bx(e0.min(c.start_beats + c.len_beats)).min(vx1));
+        if b > a { window.paint_quad(fill(rect(a, y0 + head, b - a, ch - head), hex(theme::SEL_TIME))); }
     }
     window.with_content_mask(Some(ContentMask { bounds: clip }), |window| {
         // One label color on every track color (Leo 2026-12-01: the colors that needed white text are retired).
@@ -1079,7 +1093,7 @@ fn paint_clip(
         }
     });
     // Clip Mute: faded as the web's (alpha 0.4 over the track).
-    if c.mute { window.paint_quad(quad(clip, Corners::all(px(theme::R2)), Hsla { a: 0.6, ..hex(theme::PAGE) }, Edges::default(), transparent_black(), BorderStyle::default())); }
+    if c.mute || quiet { window.paint_quad(quad(clip, Corners::all(px(theme::R2)), Hsla { a: 0.6, ..hex(theme::PAGE) }, Edges::default(), transparent_black(), BorderStyle::default())); }
 }
 
 /// A clip's gain line over its waveform when it has points: dashed, flat before the first and after the last, a small
