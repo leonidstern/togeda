@@ -125,7 +125,7 @@ plug-in host only through `RENDER`, `PICTURE` and `HOST` in run.mjs. The manual 
 
 ## Not yet ported
 
-Still Node only: `kit` (and `tidy` making a kit), and the parts listed under each command below (the vibe read, `compare --taste`, `analyze --at`, `bounce --app`, playing a link, kit pads in `offer`,
+Still Node only: the parts listed under each command below (the vibe read, `compare --taste`, `analyze --at`, `bounce --app`, playing a link, kit pads in `offer`,
 `new --from` with plug-ins on returns or Main, serve's warm-up).
 
 Render commands ported (they run `togeda-render` as a subprocess, `TOGEDA_RENDER` names it): `bounce`, `heal`, `cut`,
