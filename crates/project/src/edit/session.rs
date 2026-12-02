@@ -149,7 +149,7 @@ impl Editor {
         Some(id)
     }
     /// A copy of Session clip `c` in another slot, as it is (audio, or MIDI with its notes and loop).
-    fn copy_slot(&mut self, c: &SessionClip, track: &str, scene: &str) -> Option<String> {
+    pub(super) fn copy_slot(&mut self, c: &SessionClip, track: &str, scene: &str) -> Option<String> {
         if !self.slot_fits(c.midi, track) { return None; }
         let id = self.slot_raw(track, scene, c.n, &c.name, c.blob.as_deref(), c.o, c.gain_db);
         let m = self.clip(&id)?;

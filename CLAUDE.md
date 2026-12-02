@@ -111,7 +111,9 @@ follow, add one line here in the same PR.
   keeps only smoke, sync-e2e and media-e2e; the other browser e2e tests and
   the 43 workflow scenarios (`web/scripts/scenarios/`, perf-test personas)
   run with `web/scripts/local-tests.sh`, optionally nightly. A new e2e test
-  goes into that script, not ci.yml. The Bridge's browser tests are in it
+  goes into that script, not ci.yml. The native app's own workflow tests are `shots --test` scripts in
+  `crates/app/scenarios/` (`local-tests.sh --native`, migration gaps T1/T2, 2026-12-02); its numbers are
+  `perf-native.mjs` in perf.json. The Bridge's browser tests are in it
   too and run when 47800 is free (Togeda Bridge app closed); the summary
   says when they were skipped (Leo 2026-10-30).
 - Performance numbers live in local-tests' `perf.json` (nightly and `--perf`,
@@ -1105,6 +1107,10 @@ follow, add one line here in the same PR.
   into Omnisphere's saved state (`fx … patch|fxrack|effect`, filters from
   `library filters`), locally only, never uploaded or shared outside the
   project.
+  Omnisphere for agents (Leo 2026-12-02, "opens as au and read what we had mapped"): `fx add Omnisphere` is always
+  the AU (Spectrasonics ranks AU first whatever formats are hidden; `patch` refuses a VST3), agents pick patches from
+  the measured map (`library sounds`, `patch --map`/`--like`) without rendering candidates, and shape the sound with
+  Omnisphere's own controls (`omni`, `effect`, `omni link` + `auto`), not another plug-in (.claude/skills/togeda).
   The agent composes (Leo 2026-11-28, "yes", then "generators version suck probably lets deprecate
   them", "remove recs"): Togeda has no generators (its rules, rhythm algorithms, `arrange` and
   `arrange --like` were removed after generated takes lost to hand-written ones twice). An agent
@@ -1327,6 +1333,8 @@ follow, add one line here in the same PR.
   `kit::menu::MenuItem`, shown by `kit::menu::pop` through the Swift shell; Linux and tests draw the kit's Menu.
   Colors in those menus (Leo 2026-12-01, "put track colors compact inside first menu just colors no names"): Clip,
   Track and Section Color are one row of color squares in the menu itself, no submenu and no names (`MenuItem::colors`).
+  Drop-downs (kit Select: Snap, Nudge, Export's pickers and the rest) are NSMenus too (Leo 2026-12-02, "1"): under the
+  button, at least its width, a check on the pick (`menu::pop_wide`).
 - Qt ideas for the native editor (Leo 2026-12-01, "do recs" on the Qt page = 1-6, then "check 8 and 9 too"): an edit's
   save and engine snapshot run off the window's thread, newest only (`Timeline::run_behind`, `EditDoc::save_job`;
   2, the incremental read, is `ReadCache`); one clip selection shared through the Doc; the browser, Chat and device

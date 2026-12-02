@@ -114,7 +114,8 @@ ExportOut runExport(const ExportJob& job, const std::function<void(double)>& pro
 struct ProcessJob {
     fs::path file;
     int ch = -1;  // a channel of the file, -1: its first two
-    int64_t from = 0, to = 0;
+    int64_t from = 0, to = 0;  // the file's frames at 48 kHz (the editor's), scaled to the engine's rate here
+    int engineRate = 48000;    // the chain's rate: the file is decoded, rendered and written at it
     bool tail = false;
     std::shared_ptr<Chain> chain;
     double bpm = 120;
@@ -128,7 +129,7 @@ struct ProcessJob {
 struct ProcessOut {
     std::string error;  // empty: done; "cancelled" when it was stopped
     int channels = 0;
-    int64_t frames = 0;
+    int64_t frames = 0;  // the result's length in 48 kHz frames (the editor's), whatever rate the file is at
     uint64_t size = 0;
 };
 ProcessOut runProcess(const ProcessJob& job, const std::function<void(double)>& progress, const std::atomic<bool>& cancel);

@@ -67,6 +67,18 @@ impl DevicePanel {
         self.doc.update(cx, |dc, cx| dc.write(&format!("Pad {pad} Level {}", kp::db_text(0.0)), cx, move |e| { kp::set_pad_level(e, &tr, &s, pad, 0.0); }));
         cx.notify();
     }
+    /// A key on the focused Level knob, or VoiceOver's up and down: one step, one Undo step.
+    fn kit_level_key(&mut self, track: &str, key: &str, pad: i64, n: crate::kit::access::Nudge, fine: bool, cx: &mut Context<Self>) {
+        let Some((t, s)) = self.slot_of(track, key, cx) else { return };
+        let song = self.doc.read(cx).song.clone();
+        let Some(now) = kp::kit_pads(&song, &t, &s).into_iter().find(|p| p.key == pad).map(|p| p.gain_db) else { return };
+        let v = knob::key_step(kp::level_to_v(now) as f32, n, fine, 0);
+        let db = kp::level_from_v(v as f64);
+        if db == now { return; }
+        let tr = track.to_string();
+        self.doc.update(cx, |dc, cx| dc.write(&format!("Pad {pad} Level {}", kp::db_text(db)), cx, move |e| { kp::set_pad_level(e, &tr, &s, pad, db); }));
+        cx.notify();
+    }
     pub(super) fn kit_move(&mut self, ev: &gpui::MouseMoveEvent, cx: &mut Context<Self>) {
         let Some(d) = self.kit.drag.as_mut() else { return };
         d.v = knob::drag(d.v0, d.y0 - f32::from(ev.position.y), ev.modifiers.shift);
@@ -235,8 +247,14 @@ impl DevicePanel {
         let (this, t4, k4) = (cx.entity().downgrade(), track.clone(), key.clone());
         let (th5, t5, k5) = (cx.entity().downgrade(), track.clone(), key.clone());
         let (th6, t6, k6) = (cx.entity().downgrade(), track.clone(), key.clone());
+        let (th7, t7, k7, th8, t8, k8) = (cx.entity().downgrade(), track.clone(), key.clone(), cx.entity().downgrade(), track.clone(), key.clone());
         let face = div().id(SharedString::from(format!("kit-level-{key}"))).role(gpui::Role::Slider)
-            .aria_label(SharedString::from(format!("Level of pad {k} {}", kp::db_text(db))))
+            .aria_label(SharedString::from(format!("Level of pad {k}"))).aria_value(SharedString::from(kp::db_text(db)))
+            .aria_numeric_value(v as f64).aria_min_numeric_value(0.0).aria_max_numeric_value(1.0)
+            .focusable()
+            .on_key_down(move |ev: &gpui::KeyDownEvent, _, cx| {
+                if let Some((n, fine)) = crate::kit::access::nudge(ev) { cx.stop_propagation(); th7.update(cx, |p, cx| p.kit_level_key(&t7, &k7, k, n, fine, cx)).ok(); }
+            })
             .size(px(KNOB_SIZE)).flex_none()
             .child(gpui::canvas(|_, _, _| (), move |b, _, window, _| knob::paint(window, b, v, kp::level_to_v(0.0) as f32, false)).size_full())
             .on_mouse_down(MouseButton::Left, move |ev: &MouseDownEvent, _, cx| {
@@ -247,6 +265,7 @@ impl DevicePanel {
                 if ev.modifiers.alt { let _ = this.update(cx, |p, cx| p.kit_level_reset(&t, &kk, k, cx)); return; }
                 let _ = this.update(cx, |p, cx| p.kit_knob_down(&t, &kk, k, v, y, cx));
             });
+        let face = crate::kit::access::on_step(face, move |n, _, cx| { th8.update(cx, |p, cx| p.kit_level_key(&t8, &k8, k, n, false, cx)).ok(); });
         let face = crate::info::tip(face, format!("{} level: {}. Drag up or down to change it, for everyone.", pad.name, kp::db_text(db)));
         div().flex().flex_col().gap(theme::sp(1.)).pt(theme::sp(1.5)).border_t_1().border_color(theme::c(theme::EDGE))
             .child(div().flex().items_center().gap(theme::sp(1.)).text_size(px(theme::T_XS))

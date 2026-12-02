@@ -58,6 +58,9 @@ pub struct Hooks {
     pub ask: Answer,
     /// What `watch --window` compares (None: nothing to say).
     pub glance: Look<Glance>,
+    /// Before a flush: what open plug-in windows and controllers hold goes into the project (the old page's
+    /// songFolder.ts `readOpenEditors`), so the agent reads it.
+    pub before_flush: Box<dyn Fn(&mut App)>,
 }
 
 /// Waits while playing until a folder edit's landing comes (the info bar names it and its bar meanwhile), keeping the
@@ -118,8 +121,11 @@ async fn answer_inbox(cx: &mut AsyncApp, hooks: &Hooks, doc: &WeakEntity<Doc>, f
     for it in wi::inbox(&dir) {
         let answer = match it.kind {
             // A read: the file must hold what the window has, unsaved edits included.
-            Kind::Flush => match doc.update(cx, |d, _| d.edit.flush()) {
-                Ok(Ok(())) => "ok".into(),
+            // Never waits for the lock on this thread: while it is held, the ask waits for the next look (a quarter
+            // second later; the asking run takes its ask back after 3 s).
+            Kind::Flush => match { cx.update(|cx| (hooks.before_flush)(cx)); doc.update(cx, |d, _| d.edit.try_flush()) } {
+                Ok(Ok(true)) => "ok".into(),
+                Ok(Ok(false)) => continue,
                 Ok(Err(e)) => format!("the window couldn't write the project: {e}"),
                 Err(_) => return,
             },

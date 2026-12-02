@@ -228,7 +228,9 @@ impl Timeline {
         if !crate::audio::ENGINE_RATES.contains(&rate) { return; }
         if self.live().is_some_and(|l| l.rate == rate) { return; }
         crate::audio::save_rate(rate);
-        if let Some(d) = &self.doc { let _ = d.update(cx, |d, _| d.edit.flush()); }
+        // The plug-ins restart with what the project holds: what their windows hold since the last read goes in first.
+        self.keep_before_unlink(cx);
+        if let Some(d) = &self.doc { let _ = d.update(cx, |d, _| d.edit.try_flush()); }
         let k = crate::audio::khz(rate as f64);
         if self.shared.relink(self.data.clone()) { self.tell(format!("Engine rate {k}: starting the engine again")); }
         else { self.tell(format!("Engine rate {k}: the engine starts at it")); }

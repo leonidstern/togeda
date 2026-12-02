@@ -33,6 +33,23 @@ pub fn set(key: &str, v: Value) {
     write(&m);
 }
 
+/// A per-project key (`view`, `loop`, `hidden`): by the project's id when it has one (`<kind>:id:<id>`), so the
+/// person's view stays through a rename, a move or Use as Main; else by its file (`<kind>:<path>`).
+pub fn project_key(kind: &str, id: Option<&str>, file: &std::path::Path) -> String {
+    match id.filter(|i| !i.is_empty()) { Some(i) => format!("{kind}:id:{i}"), None => format!("{kind}:{}", file.display()) }
+}
+/// A per-project value: by id, else the one older builds kept by the file's path, moved to the id's key once read.
+pub fn get_project(kind: &str, id: Option<&str>, file: &std::path::Path) -> Option<Value> {
+    let key = project_key(kind, id, file);
+    if let Some(v) = get(&key) { return Some(v); }
+    let old = format!("{kind}:{}", file.display());
+    if old == key { return None; }
+    let v = get(&old)?;
+    set(&key, v.clone());
+    remove(&old);
+    Some(v)
+}
+
 /// A prefs file of its own (roll.json, midi-map.json) in the same folder as editor-prefs.json and presets.json, so one
 /// folder holds all of this person's settings (a reset or a backup gets them all). Earlier builds kept these two in
 /// `…/Togeda/` of the config folder: the first ask moves the old file here, so nothing is lost.
@@ -81,6 +98,13 @@ mod tests {
         for h in hs { h.join().unwrap(); }
         for i in 0..8 { assert_eq!(get(&format!("k{i}")), Some(Value::from(199)), "k{i}"); }
         assert!(!d.path().join("editor-prefs.json.tmp").exists());
+        // Per project: by id, an older build's key by path read once and moved.
+        let f = std::path::Path::new("/Music/Togeda/Song/Song.togeda");
+        set("view:/Music/Togeda/Song/Song.togeda", Value::from(1));
+        assert_eq!(get_project("view", Some("abc"), f), Some(Value::from(1)));
+        assert_eq!(get("view:/Music/Togeda/Song/Song.togeda"), None, "moved to the id's key");
+        assert_eq!(get_project("view", Some("abc"), std::path::Path::new("/elsewhere/Renamed.togeda")), Some(Value::from(1)), "a renamed project keeps it");
+        assert_eq!(project_key("loop", None, f), "loop:/Music/Togeda/Song/Song.togeda");
     }
 
     #[test]

@@ -148,6 +148,16 @@ impl Timeline {
         if self.midimap.map.settling() { window.request_animation_frame(); }
     }
 
+    /// Every controller move waiting for its commit is written now (the project closes or lets go of the engine).
+    pub(super) fn midi_settle_now(&mut self, cx: &mut Context<Self>) {
+        if !self.midimap.map.settling() { return; }
+        let Some(doc) = self.doc.clone() else { return };
+        let fx = self.midi_run(cx, |map, h| map.flush(h));
+        let changed = !fx.is_empty();
+        for (k, v, c) in fx { self.midi_effect(&k, v, c, cx); }
+        if changed { mixer::flush_auto(&self.mix, &doc, cx); }
+    }
+
     /// The mappings changed (learned, deleted, edited): kept for the person, and the app told which controls they use.
     fn midi_map_changed(&mut self, cx: &mut Context<Self>) {
         self.midimap.filter_dirty = true;
@@ -182,7 +192,7 @@ impl Timeline {
                 let rec = self.mix.update(cx, |m, _| m.auto_drop(&song, &live_key));
                 let hold = rec == Some(crate::lanes::record::AutoMode::Latch); // Latch holds the value until Stop
                 let live_v = self.mix.read(cx).live.get(&live_key).copied().unwrap_or(shown);
-                self.mix.update(cx, |m, cx| if !hold { m.set_live(&live_key, None, cx) });
+                // Written before the live value goes, so the control never shows the old value in between.
                 if rec.is_none() {
                     match k {
                         "vol" => mixer::write_volumes(&doc, &[(a.to_string(), live_v)], &mut **cx),
@@ -193,6 +203,7 @@ impl Timeline {
                         }
                     }
                 }
+                self.mix.update(cx, |m, cx| if !hold { m.set_live(&live_key, None, cx) });
             }
             "mute" => if let Some(t) = song.tracks.iter().chain(song.returns.iter()).find(|t| t.id == a) { mixer::write_mute(&doc, &[a.to_string()], !t.mute, &mut **cx); },
             "solo" => { self.mix.update(cx, |m, cx| m.toggle_solo(a, None, cx)); }

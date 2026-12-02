@@ -26,7 +26,7 @@ impl Timeline {
     pub(crate) fn originals_first(&mut self, what: &'static str, verb: &'static str, only: Option<&[String]>, cx: &mut Context<Self>,
         then: impl FnOnce(&mut Self, &mut Context<Self>) + 'static) {
         let hashes = match self.doc.as_ref() {
-            Some(d) if self.in_shell && editor_core::quick::online_id(d.read(cx).edit.project_id()).is_some() => editor_core::quick::used_hashes(&d.read(cx).song, only),
+            Some(d) if self.in_shell && d.read(cx).online.quick_project(d.read(cx).edit.project_id()).is_some() => editor_core::quick::used_hashes(&d.read(cx).song, only),
             _ => vec![],
         };
         self.originals_of(what, verb, hashes, cx, then)
@@ -34,7 +34,7 @@ impl Timeline {
     /// The same for exactly these files (Render with Plug-in reads one source, muted clips or not).
     pub(crate) fn originals_of(&mut self, what: &'static str, verb: &'static str, hashes: Vec<String>, cx: &mut Context<Self>,
         then: impl FnOnce(&mut Self, &mut Context<Self>) + 'static) {
-        let online = self.doc.as_ref().is_some_and(|d| self.in_shell && editor_core::quick::online_id(d.read(cx).edit.project_id()).is_some());
+        let online = self.doc.as_ref().is_some_and(|d| self.in_shell && d.read(cx).online.quick_project(d.read(cx).edit.project_id()).is_some());
         if hashes.is_empty() || !online { return then(self, cx); }
         cx.emit(super::timeline::OriginalsAsk { what, verb, hashes, then: Rc::new(RefCell::new(Some(Box::new(then)))) });
     }
@@ -66,11 +66,17 @@ impl Timeline {
         cx.notify();
         let (peaks, song_rate) = (self.data.peaks.clone(), if song.rate > 0.0 { song.rate } else { 48000.0 });
         let stamp = crate::export_job::start_seconds(&song) + crate::export_job::frames_at(&song, plan.s).round() / 48000.0;
+        let cancel = self.start_render();
         cx.spawn(async move |this, cx| {
-            let l2 = live.clone();
-            let done = live.handle.spawn(async move { l2.export(body, |_| {}, Default::default()).await }).await
+            let (l2, sh) = (live.clone(), shared.clone());
+            let progress = move |p: f64| *sh.status.lock().unwrap() = format!("Consolidating… {}% (Esc cancels)", (p * 100.0).round() as i64);
+            let done = live.handle.spawn(async move { l2.export(body, progress, cancel).await }).await
                 .unwrap_or_else(|e| Err(format!("Consolidate stopped: {e}")));
-            let done = match done { Ok(d) => d, Err(e) => { *shared.status.lock().unwrap() = e; return; } };
+            let done = match done {
+                Ok(d) => d,
+                Err(e) if e.starts_with("cancel") => { *shared.status.lock().unwrap() = "Consolidate canceled. Nothing changed.".into(); return; }
+                Err(e) => { *shared.status.lock().unwrap() = e; return; }
+            };
             // The new files play and draw at once: their lengths to the snapshot, their waveforms to the lanes.
             let mut made = vec![];
             for f in &done.files {
@@ -92,6 +98,21 @@ impl Timeline {
         }).detach();
     }
 
+    /// A Commit or Consolidate starts: its cancel flag, which Esc sets (`cancel_render`).
+    fn start_render(&mut self) -> std::sync::Arc<std::sync::atomic::AtomicBool> {
+        let c = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        self.render_cancel = Some(c.clone());
+        c
+    }
+    /// Esc while Commit Track or Consolidate renders: it stops, nothing changes. False when none runs.
+    pub(super) fn cancel_render(&mut self) -> bool {
+        let Some(c) = self.render_cancel.take() else { return false };
+        // Only the job's own copy keeps it running: alone here, the job has ended (however it returned).
+        if std::sync::Arc::strong_count(&c) < 2 { return false; }
+        c.store(true, std::sync::atomic::Ordering::Relaxed);
+        true
+    }
+
     /// Commit Track on `ids` (the header's menu: the selected tracks when it was one of them): each printed by the app
     /// through a print copy of its plug-ins, then one Undo step puts the new tracks in.
     pub(crate) fn commit_tracks(&mut self, ids: Vec<String>, cx: &mut Context<Self>) {
@@ -104,6 +125,9 @@ impl Timeline {
         let say = |m: String| *shared.status.lock().unwrap() = m;
         let song = doc.read(cx).song.clone();
         let jobs = match editor_core::commit::plan(&song, &ids) { Ok(j) => j, Err(e) => return say(e) };
+        if !editor_core::hardware::split_gear(&song, jobs.iter().map(|j| j.id.clone()).collect()).0.is_empty() {
+            return say(editor_core::hardware::GEAR_NOT_IN_APP.into());
+        }
         let Some(live) = self.live() else { return say("Commit Track needs the Togeda app: it runs the plug-ins.".into()) };
         let tl = song.timeline();
         let built = crate::session::build_snapshot(&song, &tl, live.rate, &live.frames.lock().unwrap());
@@ -111,37 +135,40 @@ impl Timeline {
         let song_rate = if song.rate > 0.0 { song.rate } else { 48000.0 };
         let peaks = self.data.peaks.clone();
         let job = shared.job("Commit Track");
+        let cancel = self.start_render();
         cx.spawn(async move |this, cx| {
             let _job = job;
             let mut made = vec![];
             let n = jobs.len();
             for (k, j) in jobs.iter().enumerate() {
-                *shared.status.lock().unwrap() = if n == 1 { format!("Committing {}…", j.name.trim_end_matches(" Committed")) } else { format!("Committing {} of {n} tracks…", k + 1) };
+                let what = if n == 1 { format!("Committing {}…", j.name.trim_end_matches(" Committed")) } else { format!("Committing {} of {n} tracks…", k + 1) };
+                *shared.status.lock().unwrap() = what.clone();
                 let Some(index) = order.iter().position(|t| t == &j.id) else {
                     *shared.status.lock().unwrap() = "That track isn't in the project's sound yet. Try again in a moment.".into();
                     return;
                 };
-                let gear = song.tracks.iter().chain(song.returns.iter()).chain(song.main.iter()).any(|t| t.id == j.id && editor_core::hardware::track_prints_gear(t));
                 let start = crate::export_job::frames_at(&song, j.s).round();
-                let mut attempt = 0;
-                let done = loop {
+                let done = {
                     let print = match print_copy(&live, &song, &j.id, cx).await { Ok(id) => id, Err(e) => { *shared.status.lock().unwrap() = e; return; } };
                     let body = crate::export_job::sound_body(&song, &live.project, &built.bytes, &built.sources, &editor_core::session::renders_of(&built), &|id| order.iter().position(|t| t == id),
                         &[(j.id.clone(), format!("{}.wav", j.name))], j.s, j.e, &[(index as i64, print.clone())], editor_core::commit::TAIL);
                     let done = match body {
                         Err(e) => Err(e),
-                        Ok(body) => { let l2 = live.clone(); live.handle.spawn(async move { l2.export(body, |_| {}, Default::default()).await }).await
-                            .unwrap_or_else(|e| Err(format!("Commit Track stopped: {e}"))) }
+                        Ok(body) => {
+                            let (l2, sh, w, c2) = (live.clone(), shared.clone(), what.clone(), cancel.clone());
+                            let progress = move |p: f64| *sh.status.lock().unwrap() = format!("{w} {}% (Esc cancels)", (p * 100.0).round() as i64);
+                            live.handle.spawn(async move { l2.export(body, progress, c2).await }).await
+                                .unwrap_or_else(|e| Err(format!("Commit Track stopped: {e}")))
+                        }
                     };
-                    let late = if gear && done.is_ok() { live.clone().print_late(print.clone()).await } else { 0 };
                     live.unload_print(&print);
-                    match editor_core::hardware::gear_print_outcome(late, attempt > 0) {
-                        Ok(true) => attempt += 1,
-                        Ok(false) => break done,
-                        Err(e) => break Err(e),
-                    }
+                    done
                 };
-                let done = match done { Ok(d) => d, Err(e) => { *shared.status.lock().unwrap() = e; return; } };
+                let done = match done {
+                    Ok(d) => d,
+                    Err(e) if e.starts_with("cancel") => { *shared.status.lock().unwrap() = "Commit Track canceled. Nothing changed.".into(); return; }
+                    Err(e) => { *shared.status.lock().unwrap() = e; return; }
+                };
                 let Some(f) = done.files.iter().find(|f| f.hash.is_some()) else {
                     *shared.status.lock().unwrap() = format!("{} isn't in the project's folder yet. Try again in a moment.", j.name);
                     return;

@@ -102,7 +102,9 @@ impl Shell {
             };
             if let Some(l) = &live {
                 for p in &kept {
-                    let Ok(bytes) = std::fs::read(p) else { continue };
+                    // One file at a time, read off the window's thread.
+                    let at = p.clone();
+                    let Ok(bytes) = cx.background_executor().spawn(async move { std::fs::read(at) }).await else { continue };
                     if let Ok((hash, _, Some(pk))) = l.clone().import(crate::import::name_of(p), bytes, rate).await { peaks.lock().unwrap().insert(hash, pk); }
                 }
             }

@@ -341,9 +341,10 @@ try {
   const k3 = await mixOnce({ prints: [[0, "render:3:t1", "b".repeat(64)]] });
   ok(k3.peak > k1.peak + 0.05 && fs.readdirSync(cacheDir).filter((n) => n.endsWith(".f32")).length === 2, `a new key prints again (${k3.peak.toFixed(3)})`);
   const k4 = await mixOnce({ prints: [[0, "render:3:t1"]] });
-  ok(Math.abs(k4.peak - k3.peak) < 1e-4 && fs.readdirSync(cacheDir).filter((n) => n.endsWith(".f32")).length === 2, "no key: printed, not kept");
+  // No key from the page (the native editor): the app makes the chain's key itself (Bridge::chainPrintKey), so it's kept.
+  ok(Math.abs(k4.peak - k3.peak) < 1e-4 && fs.readdirSync(cacheDir).filter((n) => n.endsWith(".f32")).length === 3, "no key: the app's own key, kept");
   const k5 = await mixOnce({ prints: [[0, "render:1:t1", KEY]], end: RATE });
-  ok(!k5.d.error && fs.readdirSync(cacheDir).filter((n) => n.endsWith(".f32")).length === 3, "another range is another print");
+  ok(!k5.d.error && fs.readdirSync(cacheDir).filter((n) => n.endsWith(".f32")).length === 4, "another range is another print");
   app.send({ t: "unchain", track: "render:3:t1" });
 
   // Measure Loudness (rec 13): the mix measured, nothing written.

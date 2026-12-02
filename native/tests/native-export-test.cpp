@@ -2,7 +2,8 @@
 // from the same snapshot, with the plug-ins printed through Togeda's chains in this process lined up and in
 // the order the audio flows. A track through Test Delay (latency 1000, x1.5) and Main through Test Gain (x0.5)
 // must come out as the same song with those gains on the fader and Main and no plug-ins. Then 44.1 kHz,
-// 24-bit with a BWF stamp, stems in their folder, Turn Down, a missing file and Cancel.
+// 24-bit with a BWF stamp, stems in their folder, Turn Down, a missing file and Cancel. And an Engine Rate other
+// than 48 kHz: the files play at their own pitch, in exports and in Render with Plug-in.
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -285,6 +286,46 @@ int main() {
         int64_t off;
         expect(readWav(out.files[1].path, w) && worst(w, reference(snapshot(clips, -0.3f), 0, 1.0f, 2), off) < 1e-5 && off == 0,
                "a stem is the engine's stem");
+    }
+
+    // ---- Engine Rate 96 kHz: the snapshot's frames and the chains at 96 kHz, the 48 kHz file at its own pitch ----
+    // Rising zero crossings of channel 0 over `n` frames from `from`: a 440 Hz tone gives 440 a second.
+    const auto cycles = [](const Wav& w, int64_t from, int64_t n) {
+        int k = 0;
+        for (int64_t i = from + 1; i < from + n && i < w.frames(); ++i) k += w.at(i - 1, 0) < 0 && w.at(i, 0) >= 0;
+        return k;
+    };
+    {
+        constexpr int kHi = 96000;
+        ExportJob j = job(snapshot({{0, 0, 2.0 * kHi, 0, 0, 0}}, 0.0f), dir / "hi");
+        j.engineRate = kHi, j.rate = kHi, j.end = 2 * kHi;
+        const ExportOut out = runExport(j, [](double) {}, no);
+        Wav w;
+        expect(out.error.empty() && out.files.size() == 1 && readWav(out.files[0].path, w), "exports at a 96 kHz Engine Rate (" + out.error + ")");
+        const int c = cycles(w, kHi / 2, kHi);
+        expect(w.rate == kHi && w.frames() == 2 * kHi && c >= 438 && c <= 442,
+               "the 48 kHz file plays at its own pitch, not an octave up (" + std::to_string(c) + " Hz)");
+    }
+    {
+        // Render with Plug-in through a chain loaded at 96 kHz: the stretch in 48 kHz frames, the file at 96 kHz.
+        constexpr int kHi = 96000;
+        std::shared_ptr<Plugin> gain;
+        host->create("Test:Bridge:Gain:1", kHi, 4096, [&](std::unique_ptr<Plugin> p, std::string) { gain = std::move(p); });
+        auto slot = std::make_shared<Slot>();
+        slot->key = slot->pluginId = slot->name = "Test:Bridge:Gain:1";
+        slot->plugin = gain;
+        if (gain) gain->setParam(0, 0.5f);
+        auto chain = std::make_shared<Chain>(3, kHi, toPage, false);
+        chain->setSlots({slot});
+        chain->refreshLatency();
+        ProcessJob p;
+        p.file = file, p.from = 0, p.to = kRate, p.chain = chain, p.engineRate = kHi, p.out = dir / "process" / "Tone FX.wav";
+        const ProcessOut out = runProcess(p, [](double) {}, no);
+        Wav w;
+        expect(out.error.empty() && readWav(p.out, w), "renders with a plug-in at 96 kHz (" + out.error + ")");
+        const int c = cycles(w, 0, kHi);
+        expect(w.rate == kHi && w.frames() == kHi && out.frames == kRate && c >= 438 && c <= 442,
+               "one second at 96 kHz, said in 48 kHz frames, at its own pitch (" + std::to_string(c) + " Hz, " + std::to_string(out.frames) + ")");
     }
 
     // ---- A file that isn't in the folder, and Cancel ----

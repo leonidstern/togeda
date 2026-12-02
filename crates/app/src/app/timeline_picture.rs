@@ -107,7 +107,7 @@ impl Timeline {
                     cx.background_executor().timer(std::time::Duration::from_millis(20)).await;
                     let on = this.update(cx, |t, cx| {
                         if t.picture_top.is_none() { return false; }
-                        if t.want_playing && let Some(l) = t.live() { t.view.playhead = l.beat_of_frame(l.transport().pos); t.feed_picture(cx); }
+                        if t.want_playing && let Some(l) = t.live() { t.view.playhead = l.beat_of_frame(l.heard_frame()); t.feed_picture(cx); }
                         true
                     });
                     if !matches!(on, Ok(true)) { break; }
@@ -195,7 +195,8 @@ impl Timeline {
         let job = self.shared.job("An import");
         cx.spawn(async move |this, cx| {
             let _job = job;
-            let (sounds, fails) = timeline_import::ingest(&files, &folder, rate, live, peaks).await;
+            let bg = cx.background_executor().clone();
+            let (sounds, fails) = timeline_import::ingest(&files, &folder, rate, live, peaks, &bg).await;
             let _ = this.update(cx, |t, cx| {
                 if let Some(f) = fails.first() { t.status(format!("Couldn't add the sound: {f}")); }
                 if !sounds.is_empty() { then(t, sounds, cx); }

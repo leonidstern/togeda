@@ -53,6 +53,7 @@ pub mod edit;
 pub mod gain_env;
 pub mod drag_modes;
 pub mod fade_dialog;
+pub mod focus;
 pub mod follow;
 pub mod grid;
 pub mod selhist;

@@ -142,7 +142,8 @@ fn settings_come_over_once_and_never_over_newer_ones() {
         ("daw.picture", json!({ "mode": "float", "overlay": { "on": false, "top": true, "size": "large", "box": 50, "bars": true } }).to_string()),
         ("daw.strip", json!({ "db": -40, "silence": 300, "clip": 50, "pre": 10, "post": 80 }).to_string()),
         (&format!("daw.heights.{ID}"), json!([["t1", 120], ["t2", 64]]).to_string()),
-        (&format!("daw.view.{ID}"), json!({ "view": "arrange", "scrollTick": 9600, "pxPerTick": 0.05, "scrollY": 40, "stopTick": 1920 }).to_string()),
+        (&format!("daw.view.{ID}"), json!({ "view": "arrange", "scrollTick": 9600, "pxPerTick": 0.05, "scrollY": 40, "stopTick": 1920, "loop": { "on": true, "s": 3840, "e": 7680 }, "selection": ["c1"], "selectedTrack": "t1" }).to_string()),
+        (&format!("daw.armed.{ID}"), "t2".into()),
         (&format!("daw.hidden.{ID}"), json!(["t2"]).to_string()),
         ("togeda.roll", json!({ "lanes": ["chance"], "laneH": 80, "row": 14, "expanded": true }).to_string()),
         ("daw.midi", json!([{ "id": "m1", "src": { "port": "Keys", "kind": "cc", "ch": 0, "n": 7 }, "target": "vol:master", "min": 0, "max": 1, "takeover": "pickup", "knob": "abs" }]).to_string()),
@@ -162,7 +163,8 @@ fn settings_come_over_once_and_never_over_newer_ones() {
     assert_eq!(prefs["strip"]["db"], json!(-40.0));
     assert_eq!(prefs["track_heights"], json!({ "t1": 90, "t2": 64.0 }), "a height set here stays");
     let key = file.display().to_string();
-    assert_eq!(prefs[&format!("view:{key}")], json!({ "x": 10.0, "y": 40.0, "ppb": 48.0, "playhead": 2.0, "session": false }));
+    assert_eq!(prefs[&format!("view:{key}")], json!({ "x": 10.0, "y": 40.0, "ppb": 48.0, "playhead": 2.0, "session": false, "clips": ["c1"], "track": "t1", "armed": "t2" }));
+    assert_eq!(prefs[&format!("loop:{key}")], json!({ "on": true, "s": 4.0, "e": 8.0 }));
     assert_eq!(prefs[&format!("hidden:{key}")], json!(["t2"]));
     assert_eq!(crate::projects::Marks::from_json(&prefs["projects"]).pins, vec![file.clone()]);
     assert!(!r.settings.contains(&"follow".to_string()));

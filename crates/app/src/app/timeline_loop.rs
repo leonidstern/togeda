@@ -13,62 +13,124 @@ use std::time::Instant;
 pub struct LoopDrag { pub grab: Grab, pub loop0: Loop, pub at: Instant, pub x0: f32, pub moved: bool }
 
 impl Timeline {
-    fn loop_key(&self, cx: &gpui::App) -> Option<String> {
-        self.doc.as_ref().map(|d| format!("loop:{}", d.read(cx).edit.path.display()))
+    /// A per-project prefs key (`prefs::project_key`: by the project's id, so a rename or a move keeps it).
+    fn project_pref(&self, kind: &str, cx: &gpui::App) -> Option<String> {
+        self.doc.as_ref().map(|d| { let e = &d.read(cx).edit; editor_core::prefs::project_key(kind, e.project_id(), &e.path) })
     }
+    /// Reads one, an older build's key by the file's path too (moved to the id's key once read).
+    fn project_pref_get(&self, kind: &str, cx: &gpui::App) -> Option<serde_json::Value> {
+        self.doc.as_ref().and_then(|d| { let e = &d.read(cx).edit; editor_core::prefs::get_project(kind, e.project_id(), &e.path) })
+    }
+    fn loop_key(&self, cx: &gpui::App) -> Option<String> { self.project_pref("loop", cx) }
     /// The loop this person left in this project last time.
     pub(crate) fn load_loop(&mut self, cx: &mut Context<Self>) {
-        let l = self.loop_key(cx).and_then(|k| crate::prefs::get(&k)).and_then(|v| Loop::from_json(&v)).unwrap_or_default();
+        let l = self.project_pref_get("loop", cx).and_then(|v| Loop::from_json(&v)).unwrap_or_default();
         self.set_loop(l, false, cx);
     }
-    /// This person's view of this project last time (prefs `view:<file>`: scroll, zoom, scroll down, the playhead;
-    /// the old window's `daw.view.<project>` comes over as that, editor_core::migrate).
+    /// This person's view of this project last time (prefs `view:id:<id>`: scroll, zoom, scroll down, the playhead,
+    /// Session View, the selected clips and track, the armed track; older builds and the old window's
+    /// `daw.view.<project>` kept `view:<file>`, read once, editor_core::migrate).
     pub(crate) fn load_view(&mut self, cx: &mut Context<Self>) {
-        let Some(v) = self.doc.as_ref().and_then(|d| crate::prefs::get(&format!("view:{}", d.read(cx).edit.path.display()))) else { return };
+        let Some(v) = self.project_pref_get("view", cx) else { return };
         let f = |k: &str| v.get(k).and_then(|x| x.as_f64()).filter(|x| x.is_finite() && *x >= 0.0);
         if let Some(x) = f("x") { self.view.x_beats = x; }
         if let Some(y) = f("y") { self.view.y_px = y as f32; }
         if let Some(p) = f("ppb").filter(|p| *p > 0.0) { self.view.ppb = p; }
         if let Some(p) = f("playhead") { self.view.playhead = p; self.stopped_at = p; }
+        self.open_in_session = v.get("session").and_then(|x| x.as_bool()).unwrap_or(false);
+        let Some(doc) = self.doc.clone() else { return };
+        let song = doc.read(cx).song.clone();
+        let has_track = |id: &str| song.tracks.iter().chain(song.returns.iter()).chain(song.main.iter()).any(|t| t.id == id);
+        let clips: Vec<String> = v.get("clips").and_then(|x| x.as_array()).map(|a| a.iter().filter_map(|x| x.as_str()).filter(|id| song.clips.iter().any(|c| c.id == *id)).map(str::to_string).collect()).unwrap_or_default();
+        let track = v.get("track").and_then(|x| x.as_str()).filter(|id| has_track(id)).map(str::to_string);
+        let armed = v.get("armed").and_then(|x| x.as_str()).filter(|id| song.tracks.iter().any(|t| t.id == *id)).map(str::to_string);
+        if !clips.is_empty() { self.sel.replace(clips); self.share_sel(cx); }
+        if track.is_some() { doc.update(cx, |d, cx| d.select_track(track, cx)); }
+        if armed.is_some() { self.mix.update(cx, |m, cx| m.set_armed(armed, cx)); }
     }
-    /// Keeps the view for the next open: at most every 1.5 s while it moves, and once more after it stops.
+    /// The view as it is kept (`load_view` reads it back).
+    fn view_json(&self, cx: &gpui::App) -> serde_json::Value {
+        let v = &self.view;
+        let track = self.doc.as_ref().and_then(|d| d.read(cx).selected_track.clone());
+        let armed = self.mix.read(cx).armed.clone();
+        serde_json::json!({ "x": v.x_beats, "y": v.y_px, "ppb": v.ppb, "playhead": v.playhead, "session": self.in_session,
+            "clips": self.sel.ids(), "track": track, "armed": armed })
+    }
+    /// Keeps the view now (the tab goes behind or closes, Togeda quits; the old page saved it on pagehide).
+    pub(in crate::app) fn keep_view_now(&self, cx: &gpui::App) {
+        if let Some(key) = self.project_pref("view", cx) { crate::prefs::set(&key, self.view_json(cx)); }
+    }
+    /// Keeps the view for the next open: at most every 1.5 s while it moves (10 s while playing, when it follows the
+    /// playhead), and once more after it stops.
     pub(super) fn keep_view(&mut self, cx: &mut Context<Self>) {
         // Per file: the view last written, when, and whether a look-again is on its way.
-        type Kept = std::collections::HashMap<String, ([u64; 4], Instant, bool)>;
+        type Kept = std::collections::HashMap<String, ([u64; 5], Instant, bool)>;
         thread_local! { static KEPT: std::cell::RefCell<Kept> = Default::default(); }
-        // While playing the view follows the playhead: kept once it stops.
-        if self.want_playing { return; }
-        let Some(d) = self.doc.as_ref() else { return };
-        let key = format!("view:{}", d.read(cx).edit.path.display());
+        let Some(key) = self.project_pref("view", cx) else { return };
+        let every = if self.want_playing { 10.0 } else { 1.5 };
         let v = &self.view;
         let at = v.playhead;
-        let now = [v.x_beats.to_bits(), (v.y_px as f64).to_bits(), v.ppb.to_bits(), at.to_bits()];
+        let picks = {
+            use std::hash::{Hash, Hasher};
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            (self.in_session, self.sel.ids(), self.doc.as_ref().map(|d| d.read(cx).selected_track.clone()), self.mix.read(cx).armed.clone()).hash(&mut h);
+            h.finish()
+        };
+        let now = [v.x_beats.to_bits(), (v.y_px as f64).to_bits(), v.ppb.to_bits(), at.to_bits(), picks];
         // 0: nothing to do, 1: write now, 2: too soon, look again once the 1.5 s are up (so the last move is kept too).
         let due = KEPT.with(|k| {
             let mut k = k.borrow_mut();
             let e = k.entry(key.clone()).or_insert((now, Instant::now(), false));
             if e.0 == now { return 0; }
-            if e.1.elapsed().as_secs_f64() >= 1.5 { *e = (now, Instant::now(), false); return 1; }
+            if e.1.elapsed().as_secs_f64() >= every { *e = (now, Instant::now(), false); return 1; }
             if e.2 { return 0; }
             e.2 = true;
             2
         });
         if due == 1 {
-            crate::prefs::set(&key, serde_json::json!({ "x": v.x_beats, "y": v.y_px, "ppb": v.ppb, "playhead": at }));
+            crate::prefs::set(&key, self.view_json(cx));
         } else if due == 2 {
             cx.spawn(async move |this, cx| {
-                cx.background_executor().timer(std::time::Duration::from_millis(1600)).await;
+                cx.background_executor().timer(std::time::Duration::from_secs_f64(every + 0.1)).await;
                 KEPT.with(|k| if let Some(e) = k.borrow_mut().get_mut(&key) { e.2 = false; });
                 let _ = this.update(cx, |_, cx| cx.notify());
             }).detach();
         }
     }
+    /// The loop the engine plays: the person's, except that it waits while a launched clip plays (clips keep their
+    /// own loops; main.tsx `applyLoop`, Leo 2026-11-30).
+    fn heard_loop(&self, cx: &Context<Self>) -> Loop {
+        let l = self.looped;
+        if l.on && self.mix.read(cx).launcher.playing() { Loop { on: false, ..l } } else { l }
+    }
+    /// Every frame: a launch starting or ending turns the arrangement loop off or on again in the app.
+    pub(super) fn loop_wait(&mut self, cx: &mut Context<Self>) {
+        if self.process.as_ref().is_some_and(|p| p.preview.is_some()) { return; } // Render with Plug-in's Preview loops its own
+        let sent = self.loop_sent.unwrap_or(self.looped); // (opening sends the person's loop as it is)
+        let want = self.heard_loop(cx);
+        if want != sent && let Some(live) = self.live() {
+            if live.set_loop(want).is_ok() { self.loop_sent = Some(want); }
+        }
+    }
+    /// Every frame: a jump made while playing moves the launched clips with it (song frames).
+    pub(super) fn launch_follow(&mut self, cx: &mut Context<Self>) {
+        let Some((from, to)) = self.launch_jump.take() else { return };
+        let Some(doc) = self.doc.clone() else { return };
+        let song = doc.read(cx).song.clone();
+        let frame = |b: f64| song.tempo.as_ref().map_or(b * 60.0 / song.bpm.max(1.0) * song.rate, |m| m.frame_at(b * PPQ));
+        let (f, t) = (frame(from), frame(to));
+        self.mix.update(cx, |m, cx| m.jump(f, t, cx));
+    }
     /// The loop changed: drawn, heard, and (when `keep`) remembered.
     pub(super) fn set_loop(&mut self, l: Loop, keep: bool, cx: &mut Context<Self>) {
         self.looped = l;
         *self.shared.looped.lock().unwrap() = l;
+        let want = self.heard_loop(cx);
         if let Some(live) = self.live() {
-            if let Err(e) = live.set_loop(l) { self.status(format!("Loop not sent: {e}")); }
+            match live.set_loop(want) {
+                Ok(()) => self.loop_sent = Some(want),
+                Err(e) => self.status(format!("Loop not sent: {e}")),
+            }
         }
         if keep { if let Some(k) = self.loop_key(cx) { crate::prefs::set(&k, l.to_json()); } }
         cx.notify();

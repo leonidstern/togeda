@@ -45,6 +45,7 @@ struct ShmTime {
     double sample, bpm, rate;
     int32_t sigNum, sigDen;
     uint8_t playing, looping, pad[6];
+    double beat, beatAt, bar;  // BlockTime's tempo map place (NaN beat: none)
 };
 
 // The chain thread writes `frames`, `time`, `reset` and the audio, then
@@ -595,7 +596,7 @@ public:
         b->frames = frames;
         b->reset = reset_ ? 1 : 0;
         reset_ = false;
-        b->time = {t.sample, t.bpm, t.rate, t.sigNum, t.sigDen, uint8_t(t.playing), uint8_t(t.looping), {}};
+        b->time = {t.sample, t.bpm, t.rate, t.sigNum, t.sigDen, uint8_t(t.playing), uint8_t(t.looping), {}, t.beat, t.beatAt, t.bar};
         std::memcpy(b->auto_, autos_, sizeof(autos_[0]) * size_t(nAutos_));
         b->autos = nAutos_;
         std::memcpy(b->event_, events_, sizeof(MidiEvent) * size_t(nEvents_));
@@ -1058,6 +1059,9 @@ bool runPluginHelper(int argc, const char* const* argv, int& rc, const HelperHoo
             t.sigDen = b->time.sigDen;
             t.playing = b->time.playing != 0;
             t.looping = b->time.looping != 0;
+            t.beat = b->time.beat;
+            t.beatAt = b->time.beatAt;
+            t.bar = b->time.bar;
             const bool ok = in->plugin->process(b->left(), b->right(), b->frames, t);
             b->ok = ok ? 1 : 0;
             if (!ok) std::memcpy(b->failure, in->plugin->failure(), sizeof b->failure);

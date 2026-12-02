@@ -383,24 +383,26 @@ async fn calls_the_old_page_kept_move_into_the_outbox_in_order_and_keep_their_ac
     std::fs::write(kept.join("something-else.json"), b"{}").unwrap();
 
     let mut ob = Outbox::open(dir.join("outbox.json")).unwrap();
-    assert_eq!(ob.import_kept(&kept).unwrap(), 2);
+    assert_eq!(ob.import_kept(&kept).unwrap(), 3);
     let w = ob.waiting(None, None);
     assert_eq!(
         w.iter().map(|i| i.id.as_str()).collect::<Vec<_>>(),
-        vec!["early", "late"]
+        vec!["early", "preset", "late"]
     );
     assert_eq!(
         (
             w[0].user.as_deref(),
-            w[1].user.as_deref(),
-            w[1].waiting_since
+            w[2].user.as_deref(),
+            w[2].waiting_since
         ),
         (None, Some("u1"), Some(9))
     );
-    // The files went (but a call with bytes and other files stay), and a second import finds nothing.
+    // A preset's settings come in with their bytes.
+    assert_eq!(w[1].bytes, Some(vec![0]));
+    // The calls' files went (other files stay), and a second import finds nothing.
     assert!(
         !kept.join("outbox%3Alate.json").exists()
-            && kept.join("outbox%3Apreset.json").exists()
+            && !kept.join("outbox%3Apreset.json").exists()
             && kept.join("something-else.json").exists()
     );
     assert_eq!(ob.import_kept(&kept).unwrap(), 0);
@@ -410,6 +412,6 @@ async fn calls_the_old_page_kept_move_into_the_outbox_in_order_and_keep_their_ac
             .unwrap()
             .waiting(None, None)
             .len(),
-        2
+        3
     );
 }

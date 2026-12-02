@@ -104,11 +104,26 @@ impl Editor {
         }
         self.commit();
     }
+    /// Main's volume. A project with no Main node (masterId missing or its node gone) gets one, so the fader the
+    /// person moved is never dropped while playback still plays the held value.
     pub fn set_master_volume(&mut self, db: f64) {
-        let Some(id) = getstr(&self.doc.get_map("meta"), "masterId") else { return };
-        let Some(n) = self.node(&id) else { return };
+        let n = match self.main_node() { Some(n) => n, None => self.add_main() };
         self.data(n).insert("volumeDb", lnum(db)).unwrap();
         self.commit();
+    }
+    fn main_node(&self) -> Option<TreeID> {
+        let id = getstr(&self.doc.get_map("meta"), "masterId")?;
+        self.node(&id)
+    }
+    /// A Main node at the top of the tree, named by masterId (projects.rs genesis).
+    fn add_main(&mut self) -> TreeID {
+        let n = self.new_node();
+        let _ = self.tree().mov_to(n, TreeParentId::Root, 0);
+        let d = self.data(n);
+        d.insert("kind", "master").unwrap();
+        d.insert("name", "Master").unwrap(); // the code's name for Main
+        self.doc.get_map("meta").insert("masterId", n.to_string()).unwrap();
+        n
     }
     pub fn set_track_role(&mut self, id: &str, role: Option<&str>) {
         let Some(n) = self.node(id) else { return };

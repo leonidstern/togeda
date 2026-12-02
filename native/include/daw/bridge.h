@@ -48,6 +48,7 @@
 
 #include <atomic>
 #include <cstdint>
+#include <vector>
 
 #include "daw/rt.h"
 
@@ -60,10 +61,19 @@ constexpr int kBridgeBlock = 1024;        // frames per send block
 constexpr int kBridgeSlots = 32;          // send ring blocks (0.68 s at 48 kHz)
 constexpr int kBridgeRet = 1 << 16;       // return ring frames (1.37 s at 48 kHz)
 
-constexpr int kBridgeEvents = 128;        // an instrument's notes per send block
+// An instrument's notes and controllers per send block. When a block has more (dense controller lanes at a
+// tempo where a block is long), note offs go first, then note ons, then controllers thinned to each one's latest
+// value; what is left out is counted in BridgeLink::eventDrops.
+constexpr int kBridgeEvents = 512;
+constexpr int kBridgeEvScratch = 2048;  // one piece's events before they are fitted into a block
+// flags: 1 playing, 2 looping, 4 soft (a restart while playing), 8 `beat` and `bar` hold (the tempo map's).
+constexpr int kBridgeHasBeat = 8;
 struct BridgeSendSlot {                   // 64-byte header, then audio, then an instrument's notes
     int32_t epoch, pos, frames, flags, sigNum, sigDen, events, pad1;
-    double timeline, bpm, pad2, pad3;
+    // bpm: the tempo at the block's first frame. beat: quarter notes from the song's start there, bar: quarter
+    // notes from the song's start to the bar it is in (both with flag 8; the tempo map's steps, ramps and
+    // signature changes counted).
+    double timeline, bpm, beat, bar;
     float left[kBridgeBlock];
     float right[kBridgeBlock];
     NoteEvent event[kBridgeEvents];       // `events` of them, frames within the block (Leo 2026-11-28)
@@ -90,16 +100,48 @@ struct BridgeLink {
     // are back (0: one block, as for plug-ins), and the lanes that take its
     // audio (a return, Main) get it in time.
     std::atomic<int32_t> cue;             // [56] worker: frames back before playing, 0 for plug-ins
-    int32_t pad;                          // [60]
+    std::atomic<int32_t> eventDrops;      // [60] audio: an instrument's events left out of full send blocks, ever
     BridgeSendSlot send[kBridgeSlots];    // [64]
     float retLeft[kBridgeRet];
     float retRight[kBridgeRet];
 };
 
+// The song's tempo map at the engine's rate (crates/project tempo.rs, sent as `nativeTempo`): steps and linear
+// ramps (the tempo moves along with the beats, as the editor's map), and signature changes on whole bars. Built
+// on the main thread; the audio thread only reads it.
+struct TempoMap {
+    struct Seg {
+        double frame;   // where it starts
+        double q0, q1;  // quarter notes from the song's start, q1 infinite for the last
+        double b0, b1;  // the tempo at q0 and at q1 (equal: a step)
+    };
+    struct Sig {
+        double q;  // where a signature starts, on a bar line
+        int num, den;
+    };
+    std::vector<Seg> segs;  // in order, the first at frame 0
+    std::vector<Sig> sigs;  // in order, the first at 0
+    double rate = 48000;
+    bool empty() const { return segs.empty(); }
+    // The quarter note heard on `frame`, and the tempo there.
+    double quarterAt(double frame) const DAW_NONBLOCKING;
+    double bpmAt(double quarter) const DAW_NONBLOCKING;
+    // The signature at `quarter` and the quarter its bar starts on.
+    void barAt(double quarter, int& num, int& den, double& barStart) const DAW_NONBLOCKING;
+};
+
 struct BridgeTempo {
     double bpm = 120;
     int sigNum = 4, sigDen = 4;
+    // The song's tempo map (null: the steady bpm and signature above, as before).
+    const TempoMap* map = nullptr;
 };
+
+// Events in time order into a block with `room` left: all when they fit. Else note offs first (a note never
+// hangs), then note ons, then each controller's latest value in the piece, then its other values; the order in
+// time stays. Only note offs may take the last `reserve` of the room. `dropped` counts what was left out. At most
+// kBridgeEvScratch are looked at.
+int fitEvents(const NoteEvent* in, int n, NoteEvent* out, int room, int& dropped, int reserve = 0) DAW_NONBLOCKING;
 
 // Audio-thread side of all links.
 class BridgeStreams {
@@ -204,6 +246,8 @@ private:
     bool playing_ = false;  // the transport played last quantum
     int plays_ = 0;         // plays so far: a link's counts start again in each
     int cued_ = 0;
+    // An instrument's events for one piece before they are fitted into its block (fill).
+    NoteEvent evTmp_[kBridgeEvScratch];
     // Return lanes' scratch: source track audio copied out of the return rings.
     float tmp_[kBridgeLinks][2 * Player::kMaxBlock];
     const float* extTmp_[kMaxTracks] = {};

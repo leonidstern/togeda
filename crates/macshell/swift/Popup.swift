@@ -68,6 +68,8 @@ public func togeda_shell_popup(_ spec: UnsafePointer<CChar>?, _ x: Double, _ y: 
             let f = line.split(separator: "\t", omittingEmptySubsequences: false).map(String.init)
             guard let menu = stack.last, let kind = f.first else { continue }
             switch kind {
+            case "W" where f.count > 1:
+                root.minimumWidth = CGFloat(Double(f[1]) ?? 0)
             case "-":
                 menu.addItem(.separator())
             case "H" where f.count > 1:

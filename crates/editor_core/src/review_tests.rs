@@ -114,7 +114,7 @@ fn a_cover_is_the_middle_square_under_a_megabyte() {
 
 #[test]
 fn what_the_app_made_is_found_in_its_folder() {
-    let mut d = Done { dir: "/b/Bounced Files".into(), files: vec![crate::export::Made { name: "Night Drive - mix.wav".into(), token: "t".into(), peak_db: None, overs: 0.0, key: "mix".into(), hash: None, peaks: None, path: None }], ..Default::default() };
+    let mut d = Done { dir: "/b/Bounced Files".into(), files: vec![crate::export::Made { name: "Night Drive - mix.wav".into(), token: "t".into(), peak_db: None, overs: 0.0, key: "mix".into(), hash: None, peaks: None, path: None, channels: 1 }], ..Default::default() };
     assert!(made_files(&d).unwrap_err().contains("no AAC"));
     d.m4a_error = Some("no encoder".into());
     assert!(made_files(&d).unwrap_err().contains("no encoder"));

@@ -365,6 +365,10 @@ pub enum ServerMsg {
         loud: Option<Loud>,
         #[serde(default)]
         drops: Option<Drops>,
+        /// While it plays: the frame heard as this was sent (the output's latency behind `pos`, which is where
+        /// rendering got to). None from an older app.
+        #[serde(default)]
+        heard: Option<f64>,
     },
     Error {
         #[serde(default)]
@@ -476,6 +480,10 @@ pub enum ServerMsg {
         ev: Vec<(String, Vec<u8>)>,
         #[serde(default)]
         age: Vec<f64>,
+        /// While Native plays: the timeline frame the output played when each came in (the engine's `heardAt`), so
+        /// a recording lands where it was heard. Null for one that came in stopped; empty from an older app.
+        #[serde(default)]
+        pos: Vec<Option<f64>>,
     },
     /// Settings › Plug-ins: the formats this computer hosts, those hidden from the picker, plug-in windows in front.
     Settings {
@@ -659,6 +667,10 @@ pub enum ClientMsg {
         name: String,
         #[serde(skip_serializing_if = "Option::is_none")]
         alt_of: Option<String>,
+        /// The folder the project's .togeda was opened from (the native app opens it in place): it becomes the
+        /// project's folder, so exports and commits land there.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        dir: Option<String>,
     },
     SongClose,
     /// The project's picture from its folder's Picture, offered as a token (To Share reads it): answered by
@@ -799,7 +811,16 @@ pub enum ClientMsg {
     ExportReveal { token: String, folder: bool },
     /// Files an export wrote that weren't kept (a clip warning's): gone, with an emptied stems folder.
     ExportDiscard { tokens: Vec<String> },
+    /// A file only Apple's decoders read (M4A, AAC, ALAC, CAF…), sent a piece at a time (Bridge.cpp audioConvert):
+    /// `project`, `job` (0 first), `name`, `offset`, `size`, `data` (base64), `req` -> `audioConverted {job}`, and after
+    /// the last piece `audioConverted {job, token, size}`: a 24-bit FLAC read with [`ClientMsg::OpenRead`].
+    AudioConvert(serde_json::Map<String, Value>),
+    /// A piece of the file an offer's token names, from `offset` -> `openFile {offset, size, data}`.
+    OpenRead { req: i64, token: String, offset: f64 },
     NativeFocus { tracks: Vec<String> },
+    /// The song's tempo map at the engine's rate, for the plug-ins' beat, tempo and bar: `segs` [frame, quarter,
+    /// end quarter (null: none), bpm there, bpm at the end] (a ramp when they differ), `sigs` [quarter, num, den].
+    NativeTempo { segs: Vec<(f64, f64, Option<f64>, f64, f64)>, sigs: Vec<(f64, u32, u32)> },
     NativeMono { on: bool },
     /// Input monitoring: interface input pair `pair` plays into Main at track `track`'s fader; track -1 is off.
     NativeMonitor { track: i64, pair: i64 },
@@ -838,7 +859,11 @@ mod hw_tests {
     #[test]
     fn midi_messages_come_with_their_age() {
         let m = ServerMsg::parse(r#"{"t":"midi","ev":[["Keys",[144,60,100]],["Keys",[128,60,0]]],"age":[12.5,3.0]}"#).unwrap();
-        assert_eq!(m, ServerMsg::Midi { ev: vec![("Keys".into(), vec![144, 60, 100]), ("Keys".into(), vec![128, 60, 0])], age: vec![12.5, 3.0] });
+        assert_eq!(m, ServerMsg::Midi { ev: vec![("Keys".into(), vec![144, 60, 100]), ("Keys".into(), vec![128, 60, 0])], age: vec![12.5, 3.0], pos: vec![] });
+        let ServerMsg::Midi { pos, .. } = ServerMsg::parse(r#"{"t":"midi","ev":[],"age":[1,2],"pos":[4800.5,null]}"#).unwrap() else { panic!() };
+        assert_eq!(pos, vec![Some(4800.5), None]);
+        assert_eq!(ClientMsg::NativeTempo { segs: vec![(0.0, 0.0, None, 120.0, 120.0)], sigs: vec![(0.0, 6, 8)] }.to_text(),
+                   r#"{"t":"nativeTempo","segs":[[0.0,0.0,null,120.0,120.0]],"sigs":[[0.0,6,8]]}"#);
         // An older app sends no ages.
         let ServerMsg::Midi { age, .. } = ServerMsg::parse(r#"{"t":"midi","ev":[]}"#).unwrap() else { panic!() };
         assert!(age.is_empty());
@@ -867,7 +892,9 @@ mod hw_tests {
         m.insert("req".into(), 4.into());
         assert_eq!(ClientMsg::ExportRun(m.clone()).to_text(), r#"{"t":"exportRun","req":4}"#);
         assert_eq!(ClientMsg::ProcessRun(m.clone()).to_text(), r#"{"t":"processRun","req":4}"#);
-        assert_eq!(ClientMsg::ExportNote(m).to_text(), r#"{"t":"exportNote","req":4}"#);
+        assert_eq!(ClientMsg::ExportNote(m.clone()).to_text(), r#"{"t":"exportNote","req":4}"#);
+        assert_eq!(ClientMsg::AudioConvert(m).to_text(), r#"{"t":"audioConvert","req":4}"#);
+        assert_eq!(ClientMsg::OpenRead { req: 7, token: "ab".into(), offset: 0.0 }.to_text(), r#"{"t":"openRead","req":7,"token":"ab","offset":0.0}"#);
         assert_eq!(ClientMsg::SongPicture { req: 5, project: "p".into(), name: "Ep3.mov".into() }.to_text(), r#"{"t":"songPicture","req":5,"project":"p","name":"Ep3.mov"}"#);
         assert_eq!(ClientMsg::SongDownload { req: 6, project: "p".into(), url: "https://x/a.mov".into(), name: "a.mov".into() }.to_text(),
             r#"{"t":"songDownload","req":6,"project":"p","url":"https://x/a.mov","name":"a.mov"}"#);

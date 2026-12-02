@@ -1,0 +1,61 @@
+// How fast the native editor is (migration gap T3, 2026-12-02): local-tests' performance stage (perf-stage.sh) records
+// it in perf.json beside the web page's numbers, so perf-compare flags a slowdown night to night. On a made-up big
+// project (100 tracks x 50 clips, `mkproject --big`): opening the file (cold and median), one edit as the window does
+// it (write, read again, timeline, save), one tempo change, and the window offscreen (`shots`): open, one frame's cost
+// and a whole frame drawn to pixels. No screen needed; the windowed zoom swing (`gpui-timeline --bench`) needs one and
+// stays a by-hand bench.
+//
+//   PERF_JSON=<file> node web/scripts/perf-native.mjs       (BIG=100x50 for another size)
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { metric, record } from "./perf-lib.mjs";
+
+const ROOT = fileURLToPath(new URL("../..", import.meta.url));
+const BIN = join(ROOT, "target", "release");
+const run = (cmd, args) => execFileSync(cmd, args, { cwd: ROOT, encoding: "utf8", maxBuffer: 1 << 26, stdio: ["ignore", "pipe", "inherit"] });
+/** `key=value` pairs from the line starting with `head` (bench's output). */
+const pairs = (out, head) => {
+  const line = out.split("\n").find((l) => l.startsWith(head)) ?? "";
+  return Object.fromEntries([...line.matchAll(/(\w+)=([\d.]+)/g)].map(([, k, v]) => [k, Number(v)]));
+};
+
+const BIG = process.env.BIG ?? "100x50";
+const tmp = mkdtempSync(join(tmpdir(), "togeda-native-perf-"));
+try {
+  console.log("building the benches (release)…");
+  run("cargo", ["build", "--release", "-q", "-p", "togeda-project", "--bin", "bench"]);
+  run("cargo", ["build", "--release", "-q", "-p", "gpui-timeline", "--features", "shots", "--bin", "mkproject", "--bin", "shots"]);
+  const file = run(join(BIN, "mkproject"), [tmp, "--big", BIG]).trim().split("\n").pop();
+
+  const open = pairs(run(join(BIN, "bench"), [file, "5"]), "rust:");
+  const edit = pairs(run(join(BIN, "bench"), ["--edit", file, "30"]), "edit:");
+  const tempo = pairs(run(join(BIN, "bench"), ["--tempo", file, "30"]), "tempo:");
+  // Offscreen: open, a frame's work (views that didn't change are replayed), then 20 whole frames to pixels.
+  const shot = run(join(BIN, "shots"), [file, "--size", "1440x900", "--out", join(tmp, "shots"), "frame", "do:SelectAll", "frame", "--bench", "20"]);
+  const frames = shot.split("\n").filter((l) => l.startsWith("frame.ms=")).map((l) => pairs(l, "frame.ms="));
+  const json = JSON.parse(shot.split("\n").filter((l) => l.startsWith("{")).pop() ?? "{}");
+
+  const metrics = {
+    "open cold": metric(open.cold_ms, "ms"),
+    "open median": metric(open.median_ms, "ms"),
+    "open peak memory": metric(open.peak_rss_mb, "MB", "lower", 5),
+    "edit total": metric(edit.total_ms, "ms"),
+    "edit write": metric(edit.write_ms, "ms"),
+    "edit read": metric(edit.read_ms, "ms"),
+    "edit timeline": metric(edit.timeline_ms, "ms"),
+    "edit save": metric(edit.save_ms, "ms"),
+    "tempo change": metric((tempo.write_ms ?? NaN) + (tempo.read_ms ?? NaN), "ms"),
+    "window open (offscreen)": metric(json.openMs, "ms", "lower", 20),
+    "first frame work": metric(frames[0]?.ms, "ms"),
+    "frame after Select All": metric(frames[1]?.ms, "ms"),
+    "frame to pixels (median)": metric(json.medianShotMs, "ms", "lower", 1),
+  };
+  for (const [k, m] of Object.entries(metrics)) console.log(`${k}: ${m.v} ${m.unit}`);
+  if (Object.values(metrics).some((m) => m.v === null)) { console.error("FAIL: a native bench gave no number"); process.exitCode = 1; }
+  record("native", metrics, { project: BIG, clips: open.clips, quads: frames[0]?.quads, glyphs: frames[0]?.glyphs });
+} finally {
+  rmSync(tmp, { recursive: true, force: true });
+}

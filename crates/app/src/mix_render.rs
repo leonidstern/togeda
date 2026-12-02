@@ -49,21 +49,17 @@ async fn render_with(live: Arc<Live>, song: Rc<project::Song>, mut job: crate::e
     let stems: Vec<(String, String)> = crate::panels::export::stem_tracks(&song);
     let end = song.clips.iter().map(|c| c.end_tick).fold(0.0, f64::max);
     let main = song.main.as_ref().map(|m| m.id.clone());
-    let to_print: Vec<(i64, String)> = if printed {
-        editor_core::chains::print_tracks(&song).into_iter().filter_map(|t| {
-            if main.as_ref() == Some(&t) { return Some((-1, t)); }
-            ids.iter().position(|x| x == &t).map(|i| (i as i64, t))
-        }).collect()
-    } else { vec![] };
+    // Outboard gear prints only in real time, which the app doesn't do yet: those chains are left out (the tracks play
+    // without their plug-ins) and the line after the export names them; the other plug-ins print.
+    let (gear, to_print) = if printed { editor_core::hardware::split_gear(&song, editor_core::chains::print_tracks(&song)) } else { (vec![], vec![]) };
+    let to_print: Vec<(i64, String)> = to_print.into_iter().filter_map(|t| {
+        if main.as_ref() == Some(&t) { return Some((-1, t)); }
+        ids.iter().position(|x| x == &t).map(|i| (i as i64, t))
+    }).collect();
     let canceled = |c: &std::sync::atomic::AtomicBool| c.load(std::sync::atomic::Ordering::Relaxed);
     let base = if to_print.is_empty() { 0.0 } else { 0.1 };
-    // Outboard gear prints in real time: a late block leaves a gap, so such a print runs once more (client.ts render).
-    let gear: Vec<(i64, String)> = to_print.iter().filter(|(_, t)| {
-        song.main.iter().chain(song.returns.iter()).chain(song.tracks.iter()).any(|x| &x.id == t && editor_core::hardware::track_prints_gear(x))
-    }).cloned().collect();
     let mut done;
-    let mut attempt = 0;
-    loop {
+    {
         job.prints.clear();
         // The print copies, one after another: two copies of a plug-in starting at once can clash.
         let mut loaded: Vec<String> = vec![];
@@ -114,18 +110,8 @@ async fn render_with(live: Arc<Live>, song: Rc<project::Song>, mut job: crate::e
                 }
             }
         };
-        let mut late = 0;
-        if done.is_ok() {
-            for (index, _) in &gear {
-                if let Some((_, id)) = job.prints.iter().find(|(i, _)| i == index) { late += live.clone().print_late(id.clone()).await; }
-            }
-        }
         for id in &loaded { live.unload_print(id); }
-        match editor_core::hardware::gear_print_outcome(late, attempt > 0) {
-            Ok(true) => attempt += 1,
-            Ok(false) => break,
-            Err(e) => { done = Err(e); break }
-        }
     }
+    if let Ok(d) = done.as_mut() { d.gear_left_out = gear.iter().map(|t| editor_core::hardware::track_name(&song, t)).collect(); }
     done
 }

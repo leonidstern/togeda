@@ -20,6 +20,7 @@ async-trait = "0.1"
 tracing = "0.1"
 rand = "0.9"
 percent-encoding = "2"
+base64 = "0.22"
 rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
 
 [dev-dependencies]

@@ -13,6 +13,16 @@ fn rename(ed: &mut Editor, id: &str, name: &str) { ed.set_track(id, TrackFields 
 fn name_of(ed: &Editor, id: &str) -> String { ed.song().tracks.iter().find(|t| t.id == id).unwrap().name.clone() }
 
 #[test]
+fn mains_fader_makes_main_when_the_project_has_none() {
+    let mut ed = Editor::new(loro::LoroDoc::new(), None, "u1", Env::fixed_from(1_700_000_000_000.0, 1000));
+    assert!(ed.song().main.is_none());
+    ed.set_master_volume(-6.0);
+    assert_eq!(ed.song().main.as_ref().map(|m| m.volume_db), Some(-6.0));
+    ed.set_master_volume(-3.0);
+    assert_eq!(ed.song().main.as_ref().map(|m| m.volume_db), Some(-3.0));
+}
+
+#[test]
 fn undo_names_and_redo() {
     let mut ed = open(1);
     let n = ed.song().tracks.len();
