@@ -57,8 +57,8 @@ message says so: "Undo Move Clip. Kept a newer change by Ben."
 
 - Undo brings back what was selected before the step. A clip you deleted
   comes back selected. Redo brings back what was selected when you undid it.
-- Each browser tab keeps its own undo history of the last 200 steps. A
-  reload or another project starts a new one.
+- Each project tab keeps its own undo history of the last 200 steps.
+  Closing the tab starts a new one.
 - To go back further, or to undo everyone's edits, restore a version. See
   [Version history](#version-history).
 

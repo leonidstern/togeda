@@ -194,7 +194,8 @@ Messages appear at the bottom of the window. An error stays until you choose
 **OK**. Undo and Redo name the step, such as "Undo Move Clip: Bass moved".
 See [Undo with others](02-working-together.md#undo-with-others).
 
-When you reload, Togeda brings back the same view, zoom and scroll.
+When you open a project again, Togeda brings back the same view, zoom,
+scroll and playhead.
 
 ### Send feedback
 
