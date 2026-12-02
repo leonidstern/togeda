@@ -28,6 +28,7 @@
 #include "Panel.h"
 #include "Protocol.h"
 #include "Random.h"
+#include "RemoteHost.h"
 #if DAW_BRIDGE_NATIVE
 #include "daw/media.h"
 #include "daw/snapshot_io.h"
@@ -4436,7 +4437,8 @@ void Bridge::applyChain(const SessionPtr& sp, const std::string& track) {
         } else if (!desc) {
             st["status"] = scanning_ ? "loading" : "missing";  // it may not be listed yet
         } else if (auto e = ts.errors.find(key); e != ts.errors.end()) {
-            st["status"] = "failed";
+            // One that hung while it started (its helper was ended, recs 23) stopped working: Reload tries again.
+            st["status"] = startTimedOut(e->second) ? "stopped" : "failed";
             st["error"] = e->second;
         } else if (ts.creating.count(key)) {
             st["status"] = "loading";

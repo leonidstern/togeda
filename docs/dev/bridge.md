@@ -647,6 +647,19 @@ wraps each format's Host: listing and scanning stay as they were, but
   blocks and plays it dry with its latency ("its process ended (the plug-in
   crashed)"). One that doesn't answer a block for 2 s is killed the same
   way. Reload makes a new instance in a new helper; the other helpers go on.
+- Time limits (Leo 2026-12-02, recs 23): making a plug-in with its settings
+  (`create`, a minute: a licence check or a big library can take a while,
+  as long as the project's loader waits) and letting go of it (`destroy`,
+  10 s) are asks with a deadline (`HelperProcess::askWithin`, one watch
+  thread for all). Past it the helper is taken as hung on its main thread,
+  where every instance in it waits, and is ended: a create fails with
+  `kStartTimedOut` ("it didn't start in time"), which Bridge shows as
+  `stopped` (the card's "Stopped working" with Reload), and the other
+  instances there stop working ("its process was ended: a plug-in in it
+  stopped answering"). `DAW_BRIDGE_PLUGIN_START_MS` / `_STOP_MS` set them;
+  `DAW_BRIDGE_TEST_HANG=create|destroy` hangs a helper for remote-host-test.
+  In-process plug-ins (`DAW_BRIDGE_PLUGIN_PROCESS=off`, Windows) can't be
+  ended and have no limit.
 - Cost (`tests/remote-host-test.cpp`, M3 Pro, two plug-ins, blocks of 128):
   a round trip of 0.017 ms median, 0.072 ms worst, against 0.001 ms in
   process; the same samples out as in. Windows' events under Wine (no real

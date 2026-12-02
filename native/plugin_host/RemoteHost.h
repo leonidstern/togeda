@@ -41,6 +41,11 @@ enum class PluginProcess { Off, PerInstance, PerPlugin, Together };
 // the bridge's (VST3 and CLAP hosts read their caches from it).
 std::unique_ptr<Host> makeRemoteHost(std::unique_ptr<Host> inner, std::string helper, fs::path dataDir);
 
+// A plug-in in a helper that wasn't made and set up within its time limit (recs 23, a minute; a hung helper is
+// ended): its create fails with an error starting with this. Bridge shows it as stopped working, with Reload.
+inline constexpr const char* kStartTimedOut = "it didn't start in time";
+inline bool startTimedOut(const std::string& error) { return error.rfind(kStartTimedOut, 0) == 0; }
+
 // The grouping new plug-ins get (existing ones stay where they are). Any
 // thread. DAW_BRIDGE_PLUGIN_PROCESS=off|instance|plugin|together sets the
 // start value; "plugin" when unset.
