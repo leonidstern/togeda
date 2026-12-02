@@ -692,5 +692,7 @@ like Ableton's Performance Impact. Click one to open its track in Track View.
   it off if a plug-in makes sound on its own, like noise or tape hiss.
 - **Safe mode: plug-ins off for this project** opens the project without
   loading its plug-ins. If the Togeda app closes twice in a row while loading a
-  project's plug-ins, Togeda turns this on by itself, and a bar names the
-  plug-in that was loading. Choose **Keep Off** or **Load Plug-ins**.
+  project's plug-ins, or quits unexpectedly once while loading them or
+  playing, Togeda turns this on by itself for this session, and a bar names
+  the plug-in that was loading. Choose **Keep Off** or **Load Plug-ins**.
+  **File › Reopen with Plug-ins Off** turns it on by hand.
