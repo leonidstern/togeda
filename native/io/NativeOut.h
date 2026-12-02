@@ -1,6 +1,6 @@
 // Where the native engine (NativeEngine.h) plays: the Mac's default output
 // through Apple's output unit (it converts the engine's 48 kHz to the
-// device's rate), Windows' default output through WASAPI
+// device's rate when the device can't run at the engine's), Windows' default output through WASAPI
 // (NativeOutWasapi.cpp: shared, or Low Latency (Exclusive) when asked), or,
 // for tests and builds without audio, a clock that pulls the engine in real
 // time into nowhere (DAW_BRIDGE_NATIVE_OUT=null).
@@ -36,7 +36,7 @@ public:
     struct Info {
         int buffer = 0;        // frames per cycle now
         int min = 0, max = 0;  // what the device allows
-        double rate = 0;       // the device's rate (Core Audio converts the engine's 48 kHz to it)
+        double rate = 0;       // the device's rate (Core Audio converts the engine's to it when they differ)
         double deviceMs = 0;   // the device's own latency past the buffer: its latency, safety offset and stream's
         std::string device;    // its name
         bool canExclusive = false;  // Windows: Low Latency (Exclusive) can be asked for
@@ -56,8 +56,9 @@ public:
     // the loop gear standing in for an interface that is also the output.
     using Speaker = std::function<void(const float* l, const float* r, int frames, uint64_t host)>;
     virtual void setTestSpeaker(std::function<uint64_t()> clock, Speaker speaker) { (void)clock, (void)speaker; }
-    // The system output when there is one (Mac), else the real-time null clock.
-    static std::unique_ptr<NativeOut> make(bool null);
+    // The system output when there is one (Mac), else the real-time null clock, fed at `rate` (the engine's).
+    // The Mac's asks the device to run at it (Ableton's way: the interface follows the engine's rate).
+    static std::unique_ptr<NativeOut> make(bool null, int rate = 48000);
 };
 
 }  // namespace bridge

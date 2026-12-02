@@ -347,6 +347,8 @@ actions!(
         NextSection,
         /// Audio › Buffer Size › n Samples, and Rescan Plug-ins.
         Buffer64, Buffer128, Buffer256, Buffer512, Buffer1024, Buffer2048,
+        /// Audio › Engine Rate › 44.1 to 96 kHz (Leo 2026-12-02, Ableton's way: this Mac's rate).
+        Rate44, Rate48, Rate88, Rate96,
         RescanPlugins,
         /// Help › Info Bar Help: the info bar's words on or off.
         InfoBarHelp,
@@ -590,6 +592,10 @@ pub static COMMANDS: &[Command] = &[
     Command { name: "512 Samples", menu: "Audio", place: Place::Editor, keys: same(&[]), action: || Box::new(Buffer512), line: false },
     Command { name: "1024 Samples", menu: "Audio", place: Place::Editor, keys: same(&[]), action: || Box::new(Buffer1024), line: false },
     Command { name: "2048 Samples", menu: "Audio", place: Place::Editor, keys: same(&[]), action: || Box::new(Buffer2048), line: false },
+    Command { name: "44.1 kHz", menu: "Audio", place: Place::Editor, keys: same(&[]), action: || Box::new(Rate44), line: false },
+    Command { name: "48 kHz", menu: "Audio", place: Place::Editor, keys: same(&[]), action: || Box::new(Rate48), line: false },
+    Command { name: "88.2 kHz", menu: "Audio", place: Place::Editor, keys: same(&[]), action: || Box::new(Rate88), line: false },
+    Command { name: "96 kHz", menu: "Audio", place: Place::Editor, keys: same(&[]), action: || Box::new(Rate96), line: false },
     Command { name: "Rescan Plug-ins", menu: "Audio", place: Place::Editor, keys: same(&[]), action: || Box::new(RescanPlugins), line: true },
     // The keypad is Pro Tools' Transport keypad (Logic: Keypad Enter plays too); `keypad` tells its keys apart.
     Command { name: "Play or Stop", menu: "Transport", place: Place::Editor, keys: [&["space", "num0"], &["space", "num0"], &["space", "numenter", "num0"]], action: || Box::new(PlayStop), line: false },
@@ -686,6 +692,7 @@ pub const SUBMENUS: &[(&str, &str, &[&str])] = &[
     ("File", "Picture", &["Add New Cut…", "Compare with Earlier Cut…", "Spot Video…", "Offset for You…", "Set Picture Timecode…", "Lock Picture", "Add Head and Tail Pops…", "Check 2-Pop Sync", "Sections from Cut Marks", "Add Guide Audio from Video", "Share Picture Copy…", "Stop Sharing the Picture…", "New Cut from Link…", "Make Playable Copy…", "Delete Picture Track…"]),
     ("View", "Picture Size", &["Quarter Size", "Half Size", "Actual Size", "Double Size"]),
     ("Audio", "Buffer Size", &["64 Samples", "128 Samples", "256 Samples", "512 Samples", "1024 Samples", "2048 Samples"]),
+    ("Audio", "Engine Rate", &["44.1 kHz", "48 kHz", "88.2 kHz", "96 kHz"]),
 ];
 
 impl Command {

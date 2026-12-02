@@ -29,25 +29,26 @@ namespace {
 // engine's helpers join it as they join a real device's (AudioPriority.h).
 class NullOut : public NativeOut {
 public:
+    explicit NullOut(int rate) : rate_(rate) {}
     ~NullOut() override { stop(); }
     bool start(Render render, std::string&) override {
         stop();
         run_ = true;
         overloads_ = 0;
         thread_ = std::thread([this, render = std::move(render)] {
-            RealtimeThread rt(NativeEngine::kRate);
+            RealtimeThread rt(rate_);
             int frames = buffer_.load();
             rt.begin(frames);
             rt.end();
-            audio_priority::setDevice(rt.workgroup(), double(frames) / NativeEngine::kRate);
+            audio_priority::setDevice(rt.workgroup(), double(frames) / rate_);
             std::vector<float> l(kMax), r(kMax);
             auto next = std::chrono::steady_clock::now();
             while (run_) {
                 if (const int f = buffer_.load(); f != frames) {
                     frames = f;
-                    audio_priority::setDevice(rt.workgroup(), double(frames) / NativeEngine::kRate);
+                    audio_priority::setDevice(rt.workgroup(), double(frames) / rate_);
                 }
-                const auto period = std::chrono::nanoseconds(int64_t(1e9 * frames / NativeEngine::kRate));
+                const auto period = std::chrono::nanoseconds(int64_t(1e9 * frames / rate_));
                 const auto t0 = std::chrono::steady_clock::now();
                 rt.begin(frames);
                 audio_priority::beat();
@@ -76,7 +77,7 @@ public:
         Info i;
         i.buffer = buffer_.load();
         i.min = kMin, i.max = kMax;
-        i.rate = NativeEngine::kRate;
+        i.rate = rate_;
         i.device = "No output (null clock)";
         return i;
     }
@@ -86,6 +87,7 @@ public:
 
 private:
     static constexpr int kMin = 32, kMax = 4096;
+    const int rate_;
     std::atomic<int> buffer_{480};  // 10 ms until asked
     std::atomic<long> overloads_{0};
     std::atomic<bool> run_{false};
@@ -95,12 +97,13 @@ private:
 };
 
 #ifdef __APPLE__
-// The default output unit, fed non-interleaved 48 kHz float: Core Audio
-// converts to whatever the device runs at. It follows the output picked in
+// The default output unit, fed non-interleaved float at the engine's rate; the device is asked to run at it, and
+// Core Audio converts when it can't. It follows the output picked in
 // System Settings; the buffer size asked for and the overload count follow
 // it there too.
 class MacOut : public NativeOut {
 public:
+    explicit MacOut(int rate) : rate_(rate) {}
     ~MacOut() override { stop(); }
     bool start(Render render, std::string& error) override {
         stop();
@@ -115,7 +118,7 @@ public:
         AudioComponent c = AudioComponentFindNext(nullptr, &d);
         if (!c || AudioComponentInstanceNew(c, &unit_) != noErr) return fail("no audio output", error);
         AudioStreamBasicDescription f{};
-        f.mSampleRate = NativeEngine::kRate;
+        f.mSampleRate = rate_;
         f.mFormatID = kAudioFormatLinearPCM;
         f.mFormatFlags = kAudioFormatFlagIsFloat | kAudioFormatFlagIsPacked | kAudioFormatFlagIsNonInterleaved;
         f.mChannelsPerFrame = 2;
@@ -124,7 +127,7 @@ public:
         f.mBytesPerFrame = 4;
         f.mBytesPerPacket = 4;
         if (AudioUnitSetProperty(unit_, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Input, 0, &f, sizeof f) != noErr)
-            return fail("the output refused 48 kHz float", error);
+            return fail("the output refused float audio at the engine's rate", error);
         AURenderCallbackStruct cb{&MacOut::callback, this};
         if (AudioUnitSetProperty(unit_, kAudioUnitProperty_SetRenderCallback, kAudioUnitScope_Input, 0, &cb, sizeof cb) != noErr)
             return fail("couldn't attach to the output", error);
@@ -192,6 +195,14 @@ private:
         UInt32 size = sizeof dev;
         if (AudioUnitGetProperty(unit_, kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global, 0, &dev, &size) != noErr) dev = 0;
         device_ = dev;
+        // The device at the engine's rate when it can (as Ableton and Pro Tools set the interface); else Core Audio
+        // converts. Asked again when another output is picked.
+        Float64 now = 0;
+        if (dev && get(dev, kAudioDevicePropertyNominalSampleRate, kAudioObjectPropertyScopeGlobal, now) && now != Float64(rate_)) {
+            const AudioObjectPropertyAddress ra{kAudioDevicePropertyNominalSampleRate, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain};
+            const Float64 want = rate_;
+            AudioObjectSetPropertyData(dev, &ra, 0, nullptr, sizeof want, &want);
+        }
         if (dev) {
             const AudioObjectPropertyAddress over{kAudioDeviceProcessorOverload, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain};
             AudioObjectAddPropertyListener(dev, &over, &MacOut::overloaded, this);
@@ -265,7 +276,7 @@ private:
         size = sizeof out;
         if (AudioUnitGetProperty(unit_, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Output, 0, &out, &size) == noErr)
             rate = out.mSampleRate;
-        const double period = double(frames ? frames : 512) / (rate > 0 ? rate : NativeEngine::kRate);
+        const double period = double(frames ? frames : 512) / (rate > 0 ? rate : double(rate_));
         os_workgroup_t wg = nullptr;
         if (__builtin_available(macOS 11.0, *)) {
             size = sizeof wg;
@@ -304,6 +315,7 @@ private:
         }
         return noErr;
     }
+    const int rate_;
     AudioUnit unit_ = nullptr;
     Render render_;
     mutable std::recursive_mutex mutex_;  // a property change may call back while it's held
@@ -323,14 +335,15 @@ private:
 std::unique_ptr<NativeOut> makeWasapiOut();  // NativeOutWasapi.cpp
 #endif
 
-std::unique_ptr<NativeOut> NativeOut::make(bool null) {
+std::unique_ptr<NativeOut> NativeOut::make(bool null, int rate) {
+    if (rate <= 0) rate = 48000;
 #ifdef __APPLE__
-    if (!null) return std::make_unique<MacOut>();
+    if (!null) return std::make_unique<MacOut>(rate);
 #elif defined(_WIN32)
     if (!null) return makeWasapiOut();
 #endif
     (void)null;
-    return std::make_unique<NullOut>();
+    return std::make_unique<NullOut>(rate);
 }
 
 }  // namespace bridge

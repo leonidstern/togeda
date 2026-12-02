@@ -5,6 +5,7 @@
 #include <numeric>
 
 #include "daw/media.h"
+#include "daw/simd.h"
 
 namespace daw::media {
 
@@ -98,6 +99,24 @@ void Resampler::run(std::vector<float>& out, bool final) {
                 in[q] = &buf_[size_t(first - bufStart_) * ch];
             }
             if (ch == 2) {
+#if DAW_SIMD_NEON
+                // The same eight sums as below, two outputs (left and right each) a vector: each lane multiplies
+                // then adds in the same tap order, never fused (this file builds with -ffp-contract=off), so the
+                // bits match the plain loop.
+                float32x4_t lo = vdupq_n_f32(0), hi = vdupq_n_f32(0);
+                for (int j = 0; j < T; ++j) {
+                    const float32x4_t t01 = vcombine_f32(vdup_n_f32(tp[0][j]), vdup_n_f32(tp[1][j]));
+                    const float32x4_t t23 = vcombine_f32(vdup_n_f32(tp[2][j]), vdup_n_f32(tp[3][j]));
+                    const float32x4_t x01 = vcombine_f32(vld1_f32(in[0] + 2 * j), vld1_f32(in[1] + 2 * j));
+                    const float32x4_t x23 = vcombine_f32(vld1_f32(in[2] + 2 * j), vld1_f32(in[3] + 2 * j));
+                    lo = vaddq_f32(lo, vmulq_f32(t01, x01));
+                    hi = vaddq_f32(hi, vmulq_f32(t23, x23));
+                }
+                float r[8];
+                vst1q_f32(r, lo);
+                vst1q_f32(r + 4, hi);
+                out.insert(out.end(), r, r + 8);
+#else
                 float a0 = 0, a1 = 0, a2 = 0, a3 = 0, a4 = 0, a5 = 0, a6 = 0, a7 = 0;
                 for (int j = 0; j < T; ++j) {
                     a0 += tp[0][j] * in[0][2 * j], a1 += tp[0][j] * in[0][2 * j + 1];
@@ -107,6 +126,7 @@ void Resampler::run(std::vector<float>& out, bool final) {
                 }
                 const float r[8] = {a0, a1, a2, a3, a4, a5, a6, a7};
                 out.insert(out.end(), r, r + 8);
+#endif
             } else {
                 float acc[4 * 8] = {};
                 for (int j = 0; j < T; ++j)

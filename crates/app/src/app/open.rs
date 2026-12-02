@@ -121,6 +121,7 @@ pub(super) fn why_words(e: &str) -> String {
 /// link ends when `Shared::unlink` is called (a tab sent behind: only the front tab is connected to the engine).
 pub(super) fn start_app(opened: Opened, data: Arc<Data>, shared: Arc<Shared>, app_data: PathBuf) {
     *shared.status.lock().unwrap() = "Connecting to the Togeda app...".into();
+    *shared.linked.lock().unwrap() = Some((opened.path.clone(), app_data.clone()));
     let (end_tx, mut end_rx) = tokio::sync::oneshot::channel::<()>();
     *shared.link.lock().unwrap() = Some(end_tx);
     std::thread::spawn(move || {

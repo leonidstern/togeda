@@ -50,7 +50,7 @@ struct ExportJob {
         daw::media::WarpSettings settings;
     };
     std::vector<Source> sources;
-    int64_t start = 0, end = 0;  // timeline frames at 48 kHz, end > start
+    int64_t start = 0, end = 0;  // timeline frames at the engine rate, end > start (Bridge scales the 48 kHz body)
     // Frames printed past the end so printed plug-ins ring out (0: none); untilSilent cuts the files where
     // every print has fallen silent (ringout.ts), else they run the whole tail.
     int64_t tail = 0;
@@ -79,7 +79,8 @@ struct ExportJob {
     bool heard = false;      // stems As Heard (else For Mixing)
     float masterGain = 1;
     int format = 0;          // 0 24-bit, 1 32-bit float, 2 16-bit (dithered)
-    int rate = 48000;        // 48000 or 44100
+    int rate = 48000;        // the files' rate: 44100, 48000, 88200 or 96000
+    int engineRate = 48000;  // the rate the snapshot's frames and the chains run at (the engine's, Audio menu)
     bool bext = true;        // a BWF time stamp (not in a video's sound)
     double stampAt = 0;      // seconds since midnight at the first sample
     fs::path dir;            // where the files go (made if needed); empty: measured only, no files (Measure Loudness)

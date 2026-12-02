@@ -357,8 +357,8 @@ pub async fn connect_counting(op: &Opened, data_dir: &Path, buffer: u32, loading
             if !wanted.contains(h.as_str()) {
                 continue;
             }
-            // Meta frames are in the file's own rate; the snapshot counts in the device's.
-            frames.insert(h.clone(), got.meta.frames as f64 * 48000.0 / got.meta.rate.max(1) as f64);
+            // Meta frames are in the file's own rate; the snapshot counts in the engine's (set once it answers).
+            frames.insert(h.clone(), got.meta.frames as f64 / got.meta.rate.max(1) as f64);
             if let Ok(pk) = media.peaks(&h).await {
                 std::fs::write(cache.join("cache").join(format!("{h}.peaks-v1")), pk)?;
                 if let Some(p) = project::peaks(&cache, &h) {
@@ -372,8 +372,9 @@ pub async fn connect_counting(op: &Opened, data_dir: &Path, buffer: u32, loading
     let unknown_files: Vec<String> = wanted.iter().filter(|h| !frames.contains_key(**h)).map(|h| h.to_string()).collect();
 
     client.song_open(&op.id, &op.song.name).await?;
-    let (rate, out) = client.native_on(&op.id, Some(buffer), false).await?;
+    let (rate, out) = client.native_on_at(&op.id, Some(buffer), false, Some(crate::audio::saved_rate())).await?;
     let rate = rate as u32;
+    for f in frames.values_mut() { *f *= rate as f64; }  // seconds until now: the engine's frames
 
     let states = Arc::new(project::read_parts(&op.path).map(|p| p.plugins).unwrap_or_default());
     let chains = Arc::new(Mutex::new(Chains::default()));
@@ -844,7 +845,7 @@ impl Live {
     pub fn try_native(self: &Arc<Self>) {
         let me = self.clone();
         self.handle.spawn(async move {
-            match me.client.native_on(&me.project, Some(crate::audio::saved_buffer()), false).await {
+            match me.client.native_on_at(&me.project, Some(crate::audio::saved_buffer()), false, Some(me.rate)).await {
                 Ok((_, Some(out))) => { me.audio.lock().unwrap().take(&ServerMsg::NativeOut { out }); }
                 Ok(_) => {}
                 Err(e) => { me.audio.lock().unwrap().note_error(&e.to_string()); }

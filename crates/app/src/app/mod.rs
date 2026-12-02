@@ -297,6 +297,8 @@ struct Shared {
     why: Mutex<Option<String>>,
     /// The Audio menu's Try Again: the app thread's wait before the next try ends now.
     retry: tokio::sync::Notify,
+    /// What the last `start_app` connected (the project file and the app's data folder), for `relink`.
+    linked: Mutex<Option<(PathBuf, PathBuf)>>,
     /// Long jobs running for this tab (Commit Track, Render with Plug-in, kits, imports): the Quit question lists them,
     /// and a tab sent behind keeps its link to the engine while one runs, so the job finishes.
     jobs: Mutex<Vec<&'static str>>,
@@ -325,6 +327,17 @@ impl Shared {
     fn unlink(&self) {
         drop(self.link.lock().unwrap().take());
         *self.live.lock().unwrap() = None;
+    }
+
+    /// Connects again to what it last connected (Engine Rate: the engine starts again at the new rate, and the
+    /// project's snapshot, sounds and plug-ins follow it). Only a tab that is linked now.
+    fn relink(self: &Arc<Self>, data: Arc<Data>) -> bool {
+        let Some((file, app_data)) = self.linked.lock().unwrap().clone() else { return false };
+        if self.link.lock().unwrap().is_none() { return false; }
+        let Ok(o) = editor_core::session::open(&file) else { return false };
+        self.unlink();
+        open::start_app(o, data, self.clone(), app_data);
+        true
     }
 }
 

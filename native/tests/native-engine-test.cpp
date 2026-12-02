@@ -693,11 +693,17 @@ int main() {
     {
         NativeEngine pv(NativeEngine::Locate([](const std::string&) { return fs::path(); }));
         std::string error;
-        auto p = NativeEngine::decodePreview(file, error);
+        auto p = NativeEngine::decodePreview(file, 48000, error);
         expect(p && int64_t(p->l.size()) == kFrames && std::fabs(p->l[1000] - pcm[2000] / 32768.0f) < 1e-4f &&
                    std::fabs(p->r[1000] - pcm[2001] / 32768.0f) < 1e-4f,
                "a preview decodes the file whole, left and right");
-        expect(!NativeEngine::decodePreview(dir / "none.wav", error), "a file that isn't there can't be previewed");
+        expect(!NativeEngine::decodePreview(dir / "none.wav", 48000, error), "a file that isn't there can't be previewed");
+        // At another engine rate (Engine Rate, Leo 2026-12-02) the same 48 kHz file is converted to it.
+        const auto p96 = NativeEngine::decodePreview(file, 96000, error);
+        expect(p96 && int64_t(p96->l.size()) == 2 * kFrames, "at 96 kHz a 48 kHz file has twice the frames");
+        NativeEngine e96(NativeEngine::Locate([](const std::string&) { return fs::path(); }), {}, 96000);
+        NativeEngine eBad(NativeEngine::Locate([](const std::string&) { return fs::path(); }), {}, 12345);
+        expect(e96.rate() == 96000 && eBad.rate() == 48000, "the engine runs at a rate it can, else 48 kHz");
         p->delay = 100;
         pv.preview(p);
         std::vector<float> a(256), b(256);

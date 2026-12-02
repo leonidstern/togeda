@@ -316,6 +316,7 @@ impl Shell {
             crate::panels::audio::AudioEvent::Monitor => this.timeline.update(cx, |t, cx| t.sync_monitor(cx)),
             crate::panels::audio::AudioEvent::Jump(frame) => this.timeline.update(cx, |t, cx| t.jump_to_frame(*frame, cx)),
             crate::panels::audio::AudioEvent::Safe(on) => { this.timeline.update(cx, |t, cx| t.set_safe(*on, cx)); cx.notify(); }
+            crate::panels::audio::AudioEvent::Rate(r) => { this.timeline.update(cx, |t, cx| t.set_engine_rate(*r, cx)); cx.notify(); }
         }).detach();
         window.focus(&menu.read(cx).focus_handle().clone(), cx);
         self.audio = Some(menu);
@@ -1181,4 +1182,57 @@ fn free_path(dir: &std::path::Path, name: &str) -> std::path::PathBuf {
     let (stem, ext) = name.rsplit_once('.').map_or((name, ""), |(s, e)| (s, e));
     (1..).map(|n| dir.join(if n == 1 { name.to_string() } else if ext.is_empty() { format!("{stem} {n}") } else { format!("{stem} {n}.{ext}") }))
         .find(|p| !p.exists()).unwrap()
+}
+
+#[cfg(feature = "shots")]
+impl Shell {
+    /// What the window shows now, as words a test or an agent can check without pixels (shots.rs `state`,
+    /// `expect:`): the view, what is open over it, the selection, the playhead and the info bar's words. Each key is
+    /// one thing a person would read off the screen; a new thing a step can change goes here.
+    /// What the detail area under the tracks shows, as `render` picks it.
+    fn detail_glance(&self, cx: &App) -> &'static str {
+        let Some(bar) = &self.detail else { return "" };
+        if bar.read(cx).hidden() { return "hidden"; }
+        if bar.read(cx).view() != editor_core::detail::View::Clip { return "track"; }
+        if self.point_view.as_ref().is_some_and(|p| p.read(cx).active(cx)) { return "points"; }
+        let Some(d) = &self.doc else { return "no clip" };
+        let (song, ids) = (&d.read(cx).song, d.read(cx).selected_clips.ids());
+        if roll::first_midi_clip(song, ids).is_some() { "piano roll" }
+        else if crate::panels::clip::first_audio_clip(song, ids).is_some() { "clip" }
+        else { "no clip" } // "Select a clip to see its details."
+    }
+
+    pub(super) fn glance(&self, cx: &App) -> Vec<(&'static str, String)> {
+        let tl = self.timeline.read(cx);
+        let yes = |b: bool| if b { "yes" } else { "no" }.to_string();
+        let mut g = vec![
+            ("view", if self.in_session { "session" } else { "arrangement" }.to_string()),
+            ("sheet", self.sheet.as_ref().map_or("", super::trace_hooks::sheet_name).to_string()),
+            ("menu", yes(tl.ctx_menu.is_some())),
+            ("audio_menu", yes(self.audio.is_some())),
+            ("plugin_picker", yes(self.panels.as_ref().is_some_and(|p| p.1.read(cx).pop_open()) && self.sheet.is_none())), // a sheet hides it
+            ("detail", self.detail_glance(cx).to_string()),
+            ("side", tl.side_open.unwrap_or("").to_string()),
+            ("browser", yes(tl.browser_open)),
+            ("playing", yes(tl.want_playing)),
+            ("playhead", format!("{:.2}", tl.view.playhead)),
+            ("zoom", format!("{:.1}", tl.view.ppb)),
+            ("info", cx.try_global::<crate::info::Info>().map_or(String::new(), |i| i.text().to_string())),
+        ];
+        if let Some(doc) = &self.doc {
+            let d = doc.read(cx);
+            let s = &d.song;
+            let track = |id: &str| project::edit::find_track(s, id).map_or(id.to_string(), |t| t.name.clone());
+            let clip = |id: &str| s.clips.iter().find(|c| c.id == id).map_or(id.to_string(), |c| c.name.clone());
+            g.push(("tracks", s.tracks.len().to_string()));
+            g.push(("clips", s.clips.len().to_string()));
+            g.push(("selected_track", d.selected_track.as_deref().map_or(String::new(), track)));
+            g.push(("selected_clips", d.selected_clips.len().to_string()));
+            g.push(("selected_clip_names", d.selected_clips.ids().iter().map(|i| clip(i)).collect::<Vec<_>>().join(", ")));
+            g.push(("range", d.range.as_ref().map_or(String::new(), |r| format!("{:.2}-{:.2} on {}", r.s / project::PPQ, r.e / project::PPQ, r.tracks.len()))));
+            g.push(("insert", d.insert.as_ref().map_or(String::new(), |i| format!("{:.2} on {}", i.tick / project::PPQ, track(&i.track)))));
+            g.push(("last_step", d.last_step.clone().unwrap_or_default()));
+        }
+        g
+    }
 }
