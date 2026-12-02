@@ -443,16 +443,8 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
             window.paint_quad(fill(rect(ox, y - 1.0, HEADER_W + (aw + v.launch_w), 2.0), accent));
         }
         lanes::paint::paint(window, &ov.lanes, &lanes::Geo::new(v.x_beats, v.y_px, v.ppb, data.rows.clone()), (ax, ay, aw, ah), false); // automation lanes over the clips
-        // Each section starts with a faint line down the tracks, in its color (canvas.ts drawOverlay).
-        {
-            let bottom = (ay + data.rows.total() - v.y_px).min(ay + ah);
-            for m in &ov.sections {
-                let x = x_of(m.beat).round();
-                if x < ax || x > ax + aw { continue; }
-                let c = match m.color { Some(c) => theme::ca(c, 0.45), None => theme::ca(theme::FG_3, 0.3) };
-                window.paint_quad(fill(rect(x + 1.0, ay, 1.0, (bottom - ay).max(0.0)), c));
-            }
-        }
+        // No line down the tracks where a section starts (Leo 2026-12-02, "what is this white line": removed; the
+        // sections strip shows where each starts).
         // The loop while on: a dark line down the tracks at each end, no tint (canvas.ts, as in Live).
         if ov.looped.heard() {
             let bottom = (ay + data.rows.total() - v.y_px).min(ay + ah);
