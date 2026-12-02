@@ -29,12 +29,13 @@ pub fn cell_start(t: f64, step: f64, bar: f64) -> f64 {
 
 fn clamp_v(v: f64) -> i64 { v.round().clamp(1.0, 127.0) as i64 }
 
-/// A new note under the pointer (`x`, `y` in roll px): on the grid unless `free`, `len` ticks long (the last you gave
+/// A new note under the pointer (`x`, `y` in roll px): in the grid cell the pointer is in (Live's and Logic's
+/// double-click, EDT-ROLL-1), not the nearest line, unless `free`; `len` ticks long (the last you gave
 /// one, else a step), in the scale when Snap to Key is on and `free` is not held.
 pub fn new_note(g: &Geom, x: f32, y: f32, step: f64, bar: f64, len: f64, free: bool, scale: Option<&Scale>) -> Note {
     let p = g.pitch_at(y);
     let p = if free { p } else { snap_to_scale(scale, p) };
-    let t = snap_tick(g.tick(x), step, bar, free);
+    let t = if free { g.tick(x).round() } else { cell_start(g.tick(x), step, bar) };
     Note { id: String::new(), p, t: (t - g.shift).max(0.0), d: if len > 0.0 { len } else { step }, v: 100, lk: false, c: None, r: None, off: false, op: None }
 }
 

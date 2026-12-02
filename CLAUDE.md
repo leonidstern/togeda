@@ -1716,6 +1716,8 @@ auto-numbered split names, and pencil waveform repair.
 engine-media (`ENG-n`), collab-data (`CD-n`), automation (`AUT-n`), jams
 (`JAM-n`). Requirement IDs in code comments point there. They predate many
 decisions above: where they disagree, this file and the code win.
+`docs/specs/editor.md` (2026-12-02) is the native editor's behavior spec (`EDT-<area>-<n>`), tested by
+`crates/editor_core/tests/spec_*.rs`; a change to a behavior there updates the rule and its test together.
 
 ## Other DAWs' manuals
 
