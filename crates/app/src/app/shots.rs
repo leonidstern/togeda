@@ -232,7 +232,7 @@ pub fn shots() -> anyhow::Result<()> {
             }
             "-h" | "--help" => {
                 println!("shots <project | file.togeda | synthetic:TxC> [--size 1440x900] [--out DIR] [--bench N] [key:cmd-e] [do:Command] [click:x,y] [right:x,y] [move:x,y] [wait:ms] [shot:name] [state] [frame] [expect:key=value]");
-                println!("shots --test a.test [b.test …]   (one step a line, # comments or "  #" after a step, open: and size: lines first)");
+                println!("shots --test a.test [b.test …]   (one step a line, # comments, or two spaces and # after a step, open: and size: lines first)");
                 return Ok(());
             }
             "state" | "frame" => steps.push(a.clone()),
