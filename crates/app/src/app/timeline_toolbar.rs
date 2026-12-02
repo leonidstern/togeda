@@ -167,7 +167,7 @@ impl Timeline {
 
     // ---------- Going places ----------
 
-    pub(super) fn go_to_end(&mut self, cx: &mut Context<Self>) { self.relocate(self.end_of_project()); cx.notify(); }
+    pub(super) fn go_to_end(&mut self, cx: &mut Context<Self>) { let e = self.end_of_project(); self.relocate(e); self.show(e); cx.notify(); }
     pub(super) fn bar_step(&mut self, forward: bool, cx: &mut Context<Self>) {
         let m = self.doc.as_ref().and_then(|d| d.read(cx).song.tempo.clone());
         let to = nav::bar_step(m.as_ref(), self.position(), forward, BEATS_PER_BAR);
@@ -312,7 +312,7 @@ impl Timeline {
                 format!("{name}: this project."),
             ))
             .child(gpui::div().flex_1());
-        if has_doc && session && self.launcher_on {
+        if has_doc && session { // Session View always offers Launch Quantize (web toolbar)
             if let Some(doc) = self.doc.clone() {
                 let lq = doc.read(cx).song.session.launch_q.clone();
                 let mut sel = kit::Select::new("launch-q", lq).fit().width(84.0).prefix("Launch");

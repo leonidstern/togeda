@@ -59,8 +59,6 @@ enum Pop {
     Clip(String),
     /// Right-click on an empty slot: track, scene.
     Slot(String, String),
-    /// The Launch Quantize menu in Main's head.
-    LaunchQ,
     /// Right-click on a column head: the track's menu (groups, mix groups, VCAs, returns).
     Track(String),
 }
@@ -124,10 +122,10 @@ fn col_of(song: &Song, t: &project::types::Track, label: String, name: String, r
     let input = match t.input.as_deref() { None => "None".to_string(), Some("mic") => "Microphone".into(), Some(i) if i.starts_with("hw:") => format!("In {}", i[3..].parse::<usize>().map_or("1-2".into(), |n| format!("{}-{}", n * 2 + 1, n * 2 + 2))), Some(i) => name_of(i).unwrap_or_else(|| "None".into()) };
     ColView {
         id: t.id.clone(), name, label, color: project::PALETTE[t.color.rem_euclid(12) as usize], ret,
-        holds_clips: !ret && !t.group && !t.vca, can_arm: !ret && !t.group && !t.vca && !t.midi && t.kind == "audio", mute: t.mute, safe: t.safe, off: t.off, vca: t.vca, midi: t.midi,
+        holds_clips: !ret && !t.group && !t.vca, can_arm: !ret && editor_core::header::can_arm(t), mute: t.mute, safe: t.safe, off: t.off, vca: t.vca, midi: t.midi,
         volume: mix.volume(song, &t.id), pan: mix.pan(song, &t.id),
         sends: song.returns.iter().map(|r| mix.send(song, &t.id, &r.id)).collect(),
-        input: if t.midi { "MIDI".into() } else { input }, output,
+        input, output,
         selected: selected.iter().any(|x| x == &t.id),
         fold: None,
     }
@@ -254,7 +252,7 @@ impl SessionView {
             solo: mix.solo.clone(),
             selected: self.sel.iter().cloned().collect(),
             focus, drop: self.drop, overriding: mix.launcher.overriding(),
-            launch_q: song.session.launch_q.clone(), editable: self.editable(cx),
+            editable: self.editable(cx),
             armed: mix.armed.clone(), mono: mix.mono, bypass: mix.bypass,
             t: self.opened.elapsed().as_secs_f32(),
             cols, scenes, clips, play,
@@ -341,11 +339,6 @@ impl SessionView {
             }
             Hit::MainHead => {
                 if self.mix.read(cx).launcher.overriding() { self.mix.update(cx, |m, cx| m.back_to_arrangement(cx)); }
-                else if x >= it.r.x + paint::LAUNCH_Q_X {
-                    let o = self.placed.borrow().1;
-                    self.menu = Some(IoMenu { what: Pop::LaunchQ, at: (it.r.x + paint::LAUNCH_Q_X + o.0, it.r.y + it.r.h + 2.0 + o.1), w: it.r.w - paint::LAUNCH_Q_X });
-                    cx.notify();
-                }
             }
             Hit::Slot(c, Some(si)) if dbl && y < it.r.y + 16.0 => {
                 let key = format!("{}/{}", cols[c].id, song.session.scenes[si].id);
@@ -518,7 +511,6 @@ impl SessionView {
             Pop::Scene(sc) => return self.scene_items(sc.clone(), cx),
             Pop::Clip(c) => return self.clip_items(c.clone(), cx),
             Pop::Slot(_, sc) => return self.slot_items(sc.clone(), cx),
-            Pop::LaunchQ => return self.launch_q_items(cx),
             Pop::Track(t) => return self.track_items(t.clone(), cx),
         };
         let song = self.song(cx);
@@ -658,18 +650,6 @@ impl SessionView {
             items.extend(crate::panels::side::comment_items(&doc, "Add Comment to Scene…", anchor, place));
         }
         items
-    }
-
-    /// Launch Quantize (ENG-30, the web's toolbar select while Session View shows): shared, like the tempo.
-    fn launch_q_items(&self, cx: &mut Context<Self>) -> Vec<MenuItem> {
-        let now = self.song(cx).session.launch_q.clone();
-        let editable = self.editable(cx);
-        project::edit::LAUNCH_Q.iter().map(|q| {
-            let (d, v) = (self.doc.clone(), q.to_string());
-            MenuItem::new(project::edit::launch_q_label(q), move |_: &mut Window, cx: &mut gpui::App| {
-                d.update(cx, |d, cx| { d.write("Launch Quantize", cx, |e| e.set_launch_q(&v)); });
-            }).checked(now == *q).disabled(!editable)
-        }).collect()
     }
 
     /// An empty slot's menu (sessionActions.ts clipMenu): a scene goes in above it, or at the end.
@@ -1182,7 +1162,7 @@ impl Render for SessionView {
             let this = cx.entity().downgrade();
             let close = move |_: &mut Window, cx: &mut gpui::App| { let _ = this.update(cx, |v, cx| { v.menu = None; cx.notify(); }); };
             deferred(anchored().position(point(px(m.at.0), px(m.at.1))).child(
-                div().occlude().child(Menu::new(match m.what { Pop::Input(_) => "session-input", Pop::Output(_) => "session-output", Pop::Scene(_) => "session-scene", Pop::Clip(_) => "session-clip", Pop::Slot(..) => "session-slot", Pop::LaunchQ => "session-launch-q", Pop::Track(_) => "session-track" }, items).min_w(m.w).on_close(close)),
+                div().occlude().child(Menu::new(match m.what { Pop::Input(_) => "session-input", Pop::Output(_) => "session-output", Pop::Scene(_) => "session-scene", Pop::Clip(_) => "session-clip", Pop::Slot(..) => "session-slot", Pop::Track(_) => "session-track" }, items).min_w(m.w).on_close(close)),
             ))
         });
         // VoiceOver's elements come from the layout the last frame painted: the first frame asks for a second.

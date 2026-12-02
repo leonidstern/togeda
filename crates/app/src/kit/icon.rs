@@ -14,6 +14,8 @@ mod svgs;
 pub enum Icon {
     Play, Stop, Record, Loop, Comment, History, Share, Export, Import, Bug, Sidebar, Gauge, Midi, Keyboard,
     ViewArrange, ViewSession, UpDown, Chevron, Headphones,
+    // The browser's sections and the side panels' heads (web Browser.tsx SECTION_ICONS, Collab.tsx).
+    Projects, Wave, Mic, Plug, Section, Library, Folder, Close, Dots, Pin, Search, PlaySm, StopSm,
 }
 
 impl Icon {
@@ -25,6 +27,9 @@ impl Icon {
             Icon::Import => "import", Icon::Bug => "bug", Icon::Sidebar => "sidebar", Icon::Gauge => "gauge",
             Icon::Midi => "midi", Icon::Keyboard => "keyboard", Icon::ViewArrange => "viewArrange",
             Icon::ViewSession => "viewSession", Icon::UpDown => "updown", Icon::Chevron => "chevron", Icon::Headphones => "headphones",
+            Icon::Projects => "projects", Icon::Wave => "wave", Icon::Mic => "mic", Icon::Plug => "plug", Icon::Section => "section",
+            Icon::Library => "library", Icon::Folder => "folder", Icon::Close => "close", Icon::Dots => "dots", Icon::Pin => "pin",
+            Icon::Search => "search", Icon::PlaySm => "playSm", Icon::StopSm => "stopSm",
         }
     }
 }

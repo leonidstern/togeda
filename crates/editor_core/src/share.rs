@@ -118,6 +118,12 @@ pub async fn session(client: &applink::Client, site: &Site) -> Option<Session> {
     Session::parse(client.app_state().await.ok()?.get(&key)?)
 }
 
+/// Projects' Sign Out: the app forgets the session it keeps (web signOut). Projects on this computer stay.
+pub async fn sign_out(client: &applink::Client, site: &Site) -> Result<(), String> {
+    let key = site.session_key().ok_or_else(|| "Couldn't sign out.".to_string())?;
+    client.app_state_set(&key, None).await.map(|_| ()).map_err(|e| format!("Couldn't sign out: {e}"))
+}
+
 /// The web's sentence when the browser didn't come back with a session.
 pub const SIGN_IN_FAILED: &str = "Sign-in didn't finish. The project stays on this computer; try Share again when you're ready.";
 

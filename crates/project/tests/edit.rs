@@ -202,4 +202,16 @@ fn agent_edits_skip_the_persons_own_earlier_sessions() {
     a.import(&b.export_snapshot()).unwrap();
     assert_eq!(agent_edits(&a.doc).len(), 1);
     assert!(agent_edits_for(&a.doc, &[2].into()).is_empty());
+
+fn lock_for_agents_sets_and_clears_a_midi_clips_lock() {
+    let mut ed = open(1);
+    let t = ed.add_midi_track("Lead", None, None);
+    let c = ed.add_midi_clip(&t, 0.0, 3840.0, None, &[(60, 0.0, 480.0, 100)], None, true).unwrap();
+    let nl = |ed: &Editor| ed.song().clips.iter().find(|x| x.id == c).unwrap().nl;
+    ed.tx("Lock for Agents", |e| e.lock_clip_notes(&c, true, false));
+    assert!(nl(&ed));
+    ed.tx("Unlock for Agents", |e| e.lock_clip_notes(&c, false, false));
+    assert!(!nl(&ed));
+    ed.undo().unwrap();
+    assert!(nl(&ed));
 }

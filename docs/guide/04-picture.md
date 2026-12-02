@@ -39,18 +39,21 @@ project's **Picture** folder and uses it. Elsewhere, ask the editor for an H.264
 **No download folder in between.** To use a cut the editor posted online, choose **File** ›
 **Import** › **Video from Link…** (or **New Cut from Link…** in the track's menu) and paste the
 address of the video file. Togeda downloads it once, and everyone in the project can download it
-from the same link: Togeda asks each of them first, naming who added it and the site.
+from the same link: Togeda asks each of them first, naming who added it and the site. In the Togeda
+app the link is in **File** › **Import** and **File** › **Picture**.
 
 - The Togeda app for Mac downloads from any https link into the project's **Picture** folder.
 - A browser downloads only from sites that let other sites read their files. When a site
   doesn't, Togeda says so: download the file and choose **+ Video**.
-- The link has to be the file itself (it ends in .mp4, .mov, .webm or .mkv). YouTube and Vimeo
+- The link has to be the file itself (it ends in .mp4, .mov or .m4v in the Togeda app, and
+  .webm or .mkv too in a browser). YouTube and Vimeo
   play videos but don't hand out the file, so Togeda says so instead. A Dropbox share link works.
 
 ## Sharing the picture
 
 **Everyone sees the same picture.** Adding a video uploads nothing. To let collaborators see the picture, choose
-**Share Picture Copy…** in the track's menu.
+**Share Picture Copy…** in the track's menu (in the Togeda app, **File** › **Picture**). The project
+has to be online first: **Share** › **Put Online and Share**.
 
 ![Share the Picture with Collaborators?](images/share-picture.png)
 
@@ -389,7 +392,8 @@ when you export a video to share.
 
 **Score the motion graphics while they're made.** An animated **.svg** or an **.html** page can be
 the picture: title sequences, lyric videos, UI animations, generative visuals. Choose it with
-**+ Video** like a video file.
+**+ Video** (or **Import Video…** in the Togeda app) like a video file. In the Togeda app it plays
+in a web page of its own, out of sight, that Togeda sets to each frame.
 
 ![An animated SVG as the picture](images/picture-code.png)
 
@@ -404,7 +408,8 @@ the picture: title sequences, lyric videos, UI animations, generative visuals. C
   `togeda.cuts` and `togeda.duration`. Cuts become cut marks.
 - The animation is in the project, so everyone sees it without sharing a copy. It can be up to 2 MB
   of text, with pictures and fonts inside it as data: URLs.
-- Save the file and the picture updates on the same frame (Chrome and Edge, and the Togeda app). An
+- Save the file and the picture updates on the same frame (Chrome and Edge). An edit that reaches the
+  project (an agent's, a collaborator's) shows on the same frame everywhere. An
   agent updates it with `togeda picture title.svg --attach`. **Update from File…** in the track's
   menu reads it again.
 - It plays in a sealed frame: it can't reach Togeda, your account or the internet.
@@ -414,7 +419,8 @@ the picture: title sequences, lyric videos, UI animations, generative visuals. C
 
 **Edit picture as fast as you edit code.** A **.cut** file is the picture as a list: shots from the
 videos in the project's Picture folder, and titles, shapes, logos and effects over them. Togeda plays
-it live from the files, so a change shows on the same frame, with no render. It's made for agents:
+it live from the files, so a change shows on the same frame, with no render. In the Togeda app on a
+Mac the picture window draws it with the Mac's own player and graphics. It's made for agents:
 Claude cuts the picture while it scores it, and you watch it play.
 
 - **Shots:** a file's in and out, crossfades, fit or fill, a slow zoom, speed. A small copy of each

@@ -277,7 +277,7 @@ mod tests {
         let job = Job { gain_db: vec![], stems: true, range: None, heard: false, format: Format::Int16, rate: 44100, m4a: true, name: String::new(),
             tracks: vec![first.id.clone()], project: "Demo".into(), prints: vec![], tail: 0.0, until_silent: false };
         let done = Done { frames: 96000.0, lufs: Some(-14.0), true_peak: Some(-1.0), lra: Some(6.0), sample_peak: Some(-2.0),
-            files: vec![Made { name: "01 A.wav".into(), token: "t".into(), peak_db: Some(0.5), overs: 1200.0, key: first.id.clone(), hash: None, peaks: None }], ..Done::default() };
+            files: vec![Made { name: "01 A.wav".into(), token: "t".into(), peak_db: Some(0.5), overs: 1200.0, key: first.id.clone(), hash: None, peaks: None, path: None }], ..Done::default() };
         let printed = HashSet::new();
         let quick = vec!["Pad.wav".to_string()];
         let text = session_info(&Context { song: &song, project: "Demo", version: None, user: "Leo", now_ms: 0.0, printed: &printed, quick: &quick }, &job, &done);

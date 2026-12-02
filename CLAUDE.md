@@ -686,7 +686,9 @@ follow, add one line here in the same PR.
   any https file link, a browser only with CORS; YouTube/Vimeo refused, no
   players). An animated .svg or .html page is the picture (text in the project,
   sandboxed iframe, Togeda drives its clock, cuts from the code, live reload);
-  no pop-out or filmstrip for it. The window sizes from any edge or corner and
+  no pop-out or filmstrip for it. The native app keeps them (Leo 2026-12-02, "Draw them in a hidden web view"): an
+  off-screen WKWebView runs the page with the same runtime (crates/app/src/picture-frame.js, a copy of
+  web/public/picture-frame.js) and hands each frame back as a snapshot (macshell swift/CodePicture.swift). The window sizes from any edge or corner and
   a title-bar double-click fills the screen. Not taken: tracking (7), stills
   (10), YouTube/Vimeo players (13), rendering code to video (18), Lottie (19).
 - Song and album reviews (Leo 2026-11-08, "lgtm" on recs 1, 2, 3, 7, 8, 10,
@@ -1451,6 +1453,7 @@ auto-numbered split names, and pencil waveform repair.
   permissive licenses only, `cargo xtask licenses`). The TypeScript model's answers are frozen as files in `crates/fixtures`, so
   `cargo test` needs no Node (Leo 2026-12-01, "do recs" 9 and 11 of the native map); `cargo xtask` lists the chores.
   docs/dev/native.md.
+- Screenshots of the native editor (Leo 2026-12-02, "can u use it now for tests etc?"): `shots` (feature `shots`, src/app/shots.rs) draws it offscreen through GPUI's headless renderer with steps (keys, commands, clicks), ~9 ms a shot on a Mac, no window or permission; prefer it over Xvfb + `import` or `screencapture` (docs/dev/native.md "Shots with no screen").
 - Never stretch or scan plug-ins on a real-time or main thread.
 - Real-time code is marked `DAW_NONBLOCKING` (native/include/daw/rt.h, Leo 2026-12-01, "do recs" 1-4 on the
   C++ features page): Clang 20+ builds with `-Wfunction-effects` flag a lock, allocation or wait inside it; a new

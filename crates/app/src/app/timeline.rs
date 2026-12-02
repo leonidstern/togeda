@@ -153,6 +153,13 @@ pub(super) struct Timeline {
     /// The picture window (View › Picture): the project's video in its Picture folder, under the playhead.
     pub(super) picture: Option<Entity<crate::picture::PictureView>>,
     pub(super) picture_on: bool,
+    /// Pictures from a link this session already downloaded (or tried to), so a failed one isn't asked again and again.
+    pub(super) fetched_links: std::collections::HashSet<String>,
+    /// Share Picture Copy… is making or uploading the copy.
+    pub(super) sharing_picture: bool,
+    /// The text of the code picture (.svg, .html or a cut list) the window plays, hashed: an edit to it (an agent's,
+    /// a collaborator's) opens the picture again on the same frame, as the web's live reload did.
+    pub(super) picture_code: u64,
     /// View › Keep Picture on Top: the picture in a window of its own that floats above the others (else docked).
     pub(super) picture_top: Option<gpui::AnyWindowHandle>,
     /// The picture file it plays (the 2-pop check opens its own reader on it) and its event subscription.
@@ -207,6 +214,10 @@ pub(super) struct Timeline {
     pub(super) plan: timeline_plan::PlanState,
     /// Tracks whose take lanes show, for this person (main.tsx `takesShown`): hidden until asked for.
     pub(super) takes_shown: HashSet<String>,
+    /// Groups folded on this screen (main.tsx `closedGroups`), and the made-closed ones already seen: a group made
+    /// closed (tidy, Combine into Kit) starts folded the first time; after that, opening it is the person's own.
+    pub(super) closed_groups: HashSet<String>,
+    pub(super) seen_closed: HashSet<String>,
     /// Selected time on one take lane, and the press that makes it (timeline_takes.rs).
     pub(super) lane_sel: Option<timeline_takes::LaneSel>,
     pub(super) lane_drag: Option<timeline_takes::LaneDrag>,
@@ -322,13 +333,34 @@ impl Timeline {
                 (d.folder(), d.song.picture.video.as_ref().and_then(|v| v["name"].as_str().map(str::to_string)), d.song.picture.at)
             };
             let status = |m: String| *self.shared.status.lock().unwrap() = m;
-            match crate::picture_mount::find_picture(&folder, name.as_deref()) {
-                None => { self.picture_on = false; status("No picture in this project's Picture folder".into()); }
-                Some(path) => match crate::picture_mount::open_source(&path) {
+            // A cut list is drawn by the engine from its text and the Picture folder, not read from a file.
+            let cut = editor_core::to_share::cut_of(&doc.read(cx).song);
+            let code = { let d = doc.read(cx); d.song.picture.video.clone().filter(|v| matches!(v["code"].as_str(), Some("svg" | "html"))).map(|v| {
+                let text = d.song.picture.code_text.get(v["id"].as_str().unwrap_or("")).cloned().unwrap_or_default();
+                (v, text, rate_fps(&d.song.picture))
+            }) };
+            let linked = doc.read(cx).song.picture.video.as_ref().is_some_and(|v| v["src"].is_string());
+            let found = match (&cut, code) {
+                // Text pictures have no file: their path is only a name inside Picture (never a project-given path).
+                (_, Some((v, text, fps))) => Some((folder.join("Picture").join(plain_name(v["name"].as_str().unwrap_or("page.html"))), crate::picture_mount::open_code(&v, &text, fps))),
+                (Some(c), _) => Some((folder.join("Picture").join(plain_name(&c.name)), crate::picture_mount::open_cut(c, &folder))),
+                // A linked picture that isn't here yet is downloaded (below), never stood in for by another video.
+                (None, None) if linked && name.as_deref().is_some_and(|n| !folder.join("Picture").join(n).is_file()) => None,
+                // A name that isn't a plain file name never reaches outside Picture.
+                (None, None) if name.as_deref().is_some_and(|n| n.contains(['/', '\\']) || n == "..") => None,
+                (None, None) => crate::picture_mount::find_picture(&folder, name.as_deref()).map(|p| { let s = crate::picture_mount::open_source(&p); (p, s) }),
+            };
+            match found {
+                None => {
+                    self.picture_on = false;
+                    if !self.fetch_linked_picture(cx) { *self.shared.status.lock().unwrap() = "No picture in this project's Picture folder".into(); }
+                }
+                Some((path, opened)) => match opened {
                     Ok(src) => {
                         let pv = crate::picture::mount(cx, src, at);
                         self.picture_sub = Some(cx.subscribe(&pv, |this, _, ev: &PictureEvent, cx| this.on_picture(ev, cx)));
                         self.picture = Some(pv);
+                        self.picture_code = code_hash(&doc.read(cx).song);
                         self.picture_path = Some(path);
                         self.picture_song = (0, 0);
                     }
@@ -351,6 +383,9 @@ impl Timeline {
             let at = (Rc::as_ptr(&d.song) as usize, d.editor().comments.as_ref().map_or(0, |c| c.len_ops()));
             let pins = (at != self.picture_song).then(|| {
                 self.picture_song = at;
+                if code_hash(&d.song) != self.picture_code {
+                    cx.spawn(async move |this, cx| { let _ = this.update(cx, |t, cx| t.remount_picture(false, cx)); }).detach();
+                }
                 let p = pv.read(cx);
                 (pm::pins_of(&d.song, &d.editor().threads(), p.model().info(), p.model().offset, &d.user), pm::head_pop_secs(&d.song))
             });
@@ -565,6 +600,11 @@ impl Timeline {
         let t = &self.data.project.tracks[row];
         let top = self.row_top(row);
         let body = self.data.painted.lock().unwrap().get(&t.id).map_or(crate::header::BODY_X, |p| p.name.0 - 20.0);
+        if t.group && x >= body - 2.0 && x < body + 18.0 && y >= top + 4.0 && y < top + 22.0 {
+            let id = t.id.clone();
+            self.fold_group(&id, cx);
+            return true;
+        }
         if !t.lanes.is_empty() && x >= body - 2.0 && x < body + 18.0 && y >= top + 4.0 && y < top + 22.0 {
             let id = t.id.clone();
             self.toggle_takes(&id, cx);
@@ -747,11 +787,13 @@ impl Timeline {
         if save.is_some() { self.behind.save = save; }
         self.behind.what = what.clone();
         self.takes_shown.retain(|id| tl.tracks.iter().any(|t| &t.id == id && !t.lanes.is_empty()));
+        for id in super::open::made_closed(&tl) { if self.seen_closed.insert(id.clone()) { self.closed_groups.insert(id); } }
+        self.closed_groups.retain(|id| tl.tracks.iter().any(|t| &t.id == id && t.group));
         // A take being dragged ends when its track went or moved (Undo of a track add, a reorder).
         if self.take_edit.as_ref().is_some_and(|d| !tl.tracks.get(d.track).is_some_and(|t| t.lanes.iter().any(|l| l.clips.iter().any(|c| c.id == d.id)))) { self.take_edit = None; }
         if self.lane_sel.as_ref().is_some_and(|r| !tl.tracks.iter().any(|t| t.id == r.track && t.lanes.iter().any(|l| l.id == r.lane))) { self.lane_sel = None; }
         let autos = self.lanes.read(cx).own_counts(&tl, lanes::ops::main_node(&song));
-        let mut data = data_of(tl, session::offsets_of(&song), false, self.data.peaks.clone(), &self.takes_shown, &autos, &crate::inserts::counts(&song));
+        let mut data = data_of(tl, session::offsets_of(&song), false, self.data.peaks.clone(), &self.takes_shown, &self.closed_groups, &autos, &crate::inserts::counts(&song));
         data.samples = self.data.samples.clone(); // the files' samples stay: an edit doesn't change them
         data.tags = crate::offers::tags(&song);
         self.data = Arc::new(data);
@@ -939,6 +981,8 @@ impl Timeline {
         self.share_sel(cx);
         self.edit("Delete", cx, |d| d.delete(&sel));
     }
+    /// The playhead goes to `beat` and the view shows it (a section picked in the browser).
+    pub(super) fn go_to(&mut self, beat: f64, cx: &mut Context<Self>) { self.relocate(beat); self.show(beat); cx.notify(); }
     /// Scrolls so `beat` shows near the left edge (a section or comment picked in a panel).
     pub(super) fn show(&mut self, beat: f64) {
         let (_, _, w, _) = self.area.get();
@@ -1294,6 +1338,15 @@ impl Timeline {
         if !self.takes_shown.remove(id) { self.takes_shown.insert(id.to_string()); }
         self.relayout(cx);
     }
+    /// Opens or closes a group (its header's arrow, the header's menu): its members' rows go, their clips show dimmed
+    /// on the group's row (Logic). Per person, as the web's `foldGroup`.
+    pub(super) fn fold_group(&mut self, id: &str, cx: &mut Context<Self>) {
+        if !self.data.project.tracks.iter().any(|t| t.id == id && t.group) { return; }
+        if !self.closed_groups.remove(id) { self.closed_groups.insert(id.to_string()); }
+        self.relayout(cx);
+        let (_, _, _, ah) = self.area.get();
+        if ah > 0.0 { self.clamp(ah); }
+    }
     /// Lays the rows out again when the automation lanes in their own rows changed (the picker's Show in Own Lane, A).
     fn sync_autos(&mut self, cx: &mut Context<Self>) {
         if self.lanes.read(cx).own_counts(&self.data.project, self.main_node(cx).as_deref()) != self.data.autos {
@@ -1307,7 +1360,7 @@ impl Timeline {
     fn relayout(&mut self, cx: &mut Context<Self>) {
         let d = &self.data;
         let autos = self.lanes.read(cx).own_counts(&d.project, self.main_node(cx).as_deref());
-        let mut data = data_of(d.project.clone(), d.offsets.clone(), d.synth, d.peaks.clone(), &self.takes_shown, &autos, &d.fx);
+        let mut data = data_of(d.project.clone(), d.offsets.clone(), d.synth, d.peaks.clone(), &self.takes_shown, &self.closed_groups, &autos, &d.fx);
         data.samples = d.samples.clone();
         data.tags = d.tags.clone();
         data.heads = Mutex::new(d.heads.lock().unwrap().clone());
@@ -1495,7 +1548,7 @@ impl Render for Timeline {
             .on_action(cx.listener(|this, _: &commands::SliceAtTransients, _, cx| this.make_kit(timeline_kit::KitFrom::Transients, cx)))
             .on_action(cx.listener(|this, _: &commands::SliceOnGrid, _, cx| this.make_kit(timeline_kit::KitFrom::Grid, cx)))
             .on_action(cx.listener(|this, _: &commands::DrumKitFromClips, _, cx| this.make_kit(timeline_kit::KitFrom::Clips, cx)))
-            .on_action(cx.listener(|this, _: &commands::GoToStart, _, cx| { this.relocate(0.0); cx.notify() }))
+            .on_action(cx.listener(|this, _: &commands::GoToStart, _, cx| { this.relocate(0.0); this.show(0.0); cx.notify() }))
             .on_action(cx.listener(|this, _: &commands::SnapToggle, _, cx| this.snap_toggle(cx)))
             .on_action(cx.listener(|this, _: &commands::NarrowGrid, _, cx| this.grid_narrower(cx)))
             .on_action(cx.listener(|this, _: &commands::WidenGrid, _, cx| this.grid_wider(cx)))
@@ -1618,7 +1671,7 @@ impl Render for Timeline {
             .on_action(cx.listener(|this, _: &commands::ShorterTracks, _, cx| { this.tracks_taller(0.8, false, cx); cx.notify() }))
             .on_action(cx.listener(|this, _: &commands::TallerSelectedTracks, _, cx| { this.tracks_taller(1.25, true, cx); cx.notify() }))
             .on_action(cx.listener(|this, _: &commands::ShorterSelectedTracks, _, cx| { this.tracks_taller(0.8, true, cx); cx.notify() }))
-            .on_action(cx.listener(|this, _: &commands::Deselect, _, cx| { if this.midi_map_escape(cx) {} else if this.cancel_pick(cx) {} else if this.ask.is_some() { this.ask_close(cx) } else if this.strip.is_some() { this.strip_close(cx) } else if this.quant.is_some() { this.quant_close(cx) } else if this.process.is_some() { this.process_close(cx) } else if this.fades.is_some() { this.fades_close(cx) } else if this.pin_open.is_some() { this.close_pin(cx) } else { this.deselect(cx) } cx.notify() }))
+            .on_action(cx.listener(|this, _: &commands::Deselect, _, cx| { if this.midi_map_escape(cx) {} else if this.cancel_pick(cx) {} else if this.ask.is_some() { this.ask_close(cx) } else if this.strip.is_some() { this.strip_close(cx) } else if this.quant.is_some() { this.quant_close(cx) } else if this.process_shown() { this.process_hide(cx) } else if this.fades.is_some() { this.fades_close(cx) } else if this.pin_open.is_some() { this.close_pin(cx) } else { this.deselect(cx) } cx.notify() }))
             .on_action(cx.listener(|this, _: &commands::Delete, _, cx| {
                 // Selected automation points go first, then the selected clips.
                 if !this.tempo_delete_selected(cx) && !this.plan_clear_sel(cx) && !this.clear_take(cx)
@@ -1789,7 +1842,8 @@ impl Render for Timeline {
                                 return;
                             }
                             if y >= this.view.top() && x < HEADER_W && (this.head_press(x, y, ev.click_count >= 2, ev.modifiers.alt, ev.modifiers.platform, window, cx) || this.header_down(x, y, ev.click_count >= 2, cx) || this.header_body_down(y, ev.modifiers.shift || ev.modifiers.platform, cx)) {
-                                window.focus(&this.focus, cx);
+                                // A double-click's name field keeps the keys (as the section strip's above).
+                                if this.head_naming.is_some() { window.prevent_default(); } else { window.focus(&this.focus, cx); }
                                 cx.notify();
                                 return;
                             }
@@ -1977,7 +2031,7 @@ impl Render for Timeline {
             .children(self.people_menu(cx))
             .children(self.naming_element())
             .children(self.head_naming_element())
-            .children(self.box_typing_element())
+            .children(self.box_typing_element(cx))
             .children(self.file_drop_element())
     }
 }
@@ -1990,3 +2044,24 @@ pub(super) fn cut_beats(song: &project::types::Song) -> Vec<f64> {
 
 /// The project's song as of the last write, for the checks that read it.
 fn doc_song(t: &Timeline, cx: &gpui::App) -> Option<std::rc::Rc<project::Song>> { t.doc.as_ref().map(|d| d.read(cx).song.clone()) }
+
+/// The picture's frames a second (meta `videoRate` [fps, drop]), 30 when it has none.
+fn rate_fps(p: &project::types::Picture) -> f64 {
+    p.rate.as_ref().and_then(|v| v.get(0)).and_then(|v| v.as_f64()).filter(|f| *f > 0.0).unwrap_or(30.0)
+}
+
+/// A hash of the code picture's text (0 for a video file): what `picture_code` keeps.
+fn code_hash(song: &project::Song) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let p = &song.picture;
+    let Some(v) = p.video.as_ref().filter(|v| v.get("code").is_some()) else { return 0 };
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    p.code_text.get(v["id"].as_str().unwrap_or("")).hash(&mut h);
+    h.finish().max(1)
+}
+
+/// The last part of a project-given name, so a path built from it stays inside the folder it's joined to.
+fn plain_name(n: &str) -> String {
+    let n = n.rsplit(['/', '\\']).next().unwrap_or("");
+    if n.is_empty() || n == ".." || n == "." { "picture".into() } else { n.into() }
+}
