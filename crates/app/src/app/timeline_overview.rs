@@ -132,7 +132,8 @@ impl Timeline {
 fn paint(p: &Picture, strip: &Rc<Cell<(f32, f32)>>, b: Bounds<Pixels>, window: &mut gpui::Window) {
     let (ox, oy, w, h) = (f32::from(b.origin.x), f32::from(b.origin.y), f32::from(b.size.width), f32::from(b.size.height));
     strip.set((ox, w));
-    let x = |t: f64| ox + (t / p.total) as f32 * w;
+    let dpr = window.scale_factor().max(1.0);
+    let x = |t: f64| ((ox + (t / p.total) as f32 * w) * dpr).round() / dpr; // whole device pixels, never shimmering
     window.paint_quad(fill(b, theme::c(theme::FILL_1_SOLID)));
     // Sections, every other one a little lighter.
     for (i, (s, e)) in p.sections.iter().enumerate() {
