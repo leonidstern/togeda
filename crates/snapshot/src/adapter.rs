@@ -22,7 +22,8 @@ pub fn from_project(p: &Project, rate: f64, frames_of: &dyn Fn(&str) -> Option<f
     let mut files: HashMap<String, f64> = HashMap::new();
     let mut clips = vec![];
     let mut ct = 0.0;
-    let tracks = p.tracks.iter().map(|t| {
+    // Groups and VCAs have rows but no clips: the caller adds them after the tracks (session.rs `mix_of`).
+    let tracks = p.tracks.iter().filter(|t| !t.group && !t.vca).map(|t| {
         // The track's own clips, then each take lane's (they play only where the comp says: SnapshotInput::comps).
         let all = t.clips.iter().map(|c| (c, None)).chain(t.lanes.iter().flat_map(|l| l.clips.iter().map(move |c| (c, Some(l.id.clone())))));
         for (c, lane) in all {

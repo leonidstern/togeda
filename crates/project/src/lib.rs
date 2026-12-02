@@ -34,9 +34,14 @@ pub const PALETTE: [u32; 12] = [
 
 #[derive(Debug, Clone)]
 pub struct Project { pub name: String, pub bpm: f64, pub tracks: Vec<Track> }
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct Track {
     pub id: String, pub name: String, pub color: u32, pub midi: bool,
+    /// A group (Logic's summing stack: its members sit under it) or a VCA (a fader for other tracks): a row with no
+    /// clips of its own. `closed`: the group was made closed (tidy, Combine into Kit), so it starts folded.
+    pub group: bool, pub vca: bool, pub closed: bool,
+    /// The groups it sits in, outermost first.
+    pub parents: Vec<String>,
     /// The track's own clips (not on a take lane), by start.
     pub clips: Vec<Clip>,
     /// Take lanes (Pro Tools' playlists), in their order, each with its clips by start.
@@ -124,12 +129,25 @@ impl Project {
 }
 
 impl Song {
-    /// The timeline's view of the song: tracks that hold clips (not groups or VCAs), their arrangement clips
-    /// with start and length in beats (length under the tempo map and the clip's warp), and MIDI notes.
+    /// The timeline's view of the song: every track's row in the song's order (groups and VCAs too, with no clips of
+    /// their own), their arrangement clips with start and length in beats (length under the tempo map and the clip's
+    /// warp), and MIDI notes.
     pub fn timeline(&self) -> Project {
         let mut tracks: Vec<Track> = vec![];
         let mut index = std::collections::HashMap::new();
-        for t in self.tracks.iter().filter(|t| !t.group && !t.vca) {
+        let by_id: std::collections::HashMap<&str, &types::Track> = self.tracks.iter().map(|t| (t.id.as_str(), t)).collect();
+        for t in &self.tracks {
+            let mut parents = vec![];
+            let mut up = t.parent.as_deref();
+            while let Some(p) = up.and_then(|p| by_id.get(p)) {
+                if parents.len() >= 16 || parents.contains(&p.id) { break; }
+                parents.insert(0, p.id.clone());
+                up = p.parent.as_deref();
+            }
+            if t.group || t.vca {
+                tracks.push(Track { id: t.id.clone(), name: t.name.clone(), color: PALETTE[t.color.rem_euclid(12) as usize], group: t.group, vca: t.vca, closed: t.closed, parents, ..Default::default() });
+                continue;
+            }
             index.insert(t.id.clone(), tracks.len());
             let lanes = t.lanes.iter().map(|l| TakeLane { id: l.id.clone(), name: l.name.clone(), by: l.by.clone(), clips: vec![] }).collect();
             let comp = edit::Editor::comp_pieces(self, t, None).into_iter().map(|(c, s, e)| {
@@ -138,7 +156,7 @@ impl Song {
                 let name = t.lanes.iter().find(|l| l.id == lane).map_or_else(|| c.name.clone(), |l| if l.by.is_empty() { l.name.clone() } else { format!("{} \u{b7} {}", l.name, l.by) });
                 CompPiece { key: comp_key(&c.id, s), clip: c.id.clone(), lane, name, start_beats: s / PPQ, len_beats: (e - s) / PPQ }
             }).collect();
-            tracks.push(Track { id: t.id.clone(), name: t.name.clone(), color: PALETTE[t.color.rem_euclid(12) as usize], midi: t.midi, clips: vec![], lanes, comp });
+            tracks.push(Track { id: t.id.clone(), name: t.name.clone(), color: PALETTE[t.color.rem_euclid(12) as usize], midi: t.midi, clips: vec![], lanes, comp, parents, ..Default::default() });
         }
         for c in &self.clips {
             let Some(&ti) = index.get(&c.span.t) else { continue };
@@ -213,7 +231,7 @@ pub fn synthetic(tracks: usize, clips_per_track: usize) -> Project {
             notes: if midi { (0..16).map(|k| (48 + (rnd() * 24.0) as u8, k as f64 * 0.5, 0.5)).collect() } else { vec![] }, vel: vec![], repeats: vec![],
             color: None, mute: false, lock: false, fades: None, gain: vec![],
         }).collect();
-        Track { id: format!("t{i}"), name: format!("Track {}", i + 1), color: PALETTE[i % 12], midi, clips, lanes: vec![], comp: vec![] }
+        Track { id: format!("t{i}"), name: format!("Track {}", i + 1), color: PALETTE[i % 12], midi, clips, lanes: vec![], comp: vec![], ..Default::default() }
     }).collect();
     Project { name: "Synthetic".into(), bpm: 124.0, tracks }
 }

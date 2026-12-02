@@ -212,6 +212,10 @@ pub(super) struct Timeline {
     pub(super) plan: timeline_plan::PlanState,
     /// Tracks whose take lanes show, for this person (main.tsx `takesShown`): hidden until asked for.
     pub(super) takes_shown: HashSet<String>,
+    /// Groups folded on this screen (main.tsx `closedGroups`), and the made-closed ones already seen: a group made
+    /// closed (tidy, Combine into Kit) starts folded the first time; after that, opening it is the person's own.
+    pub(super) closed_groups: HashSet<String>,
+    pub(super) seen_closed: HashSet<String>,
     /// Selected time on one take lane, and the press that makes it (timeline_takes.rs).
     pub(super) lane_sel: Option<timeline_takes::LaneSel>,
     pub(super) lane_drag: Option<timeline_takes::LaneDrag>,
@@ -592,6 +596,11 @@ impl Timeline {
         let t = &self.data.project.tracks[row];
         let top = self.row_top(row);
         let body = self.data.painted.lock().unwrap().get(&t.id).map_or(crate::header::BODY_X, |p| p.name.0 - 20.0);
+        if t.group && x >= body - 2.0 && x < body + 18.0 && y >= top + 4.0 && y < top + 22.0 {
+            let id = t.id.clone();
+            self.fold_group(&id, cx);
+            return true;
+        }
         if !t.lanes.is_empty() && x >= body - 2.0 && x < body + 18.0 && y >= top + 4.0 && y < top + 22.0 {
             let id = t.id.clone();
             self.toggle_takes(&id, cx);
@@ -776,11 +785,13 @@ impl Timeline {
         if save.is_some() { self.behind.save = save; }
         self.behind.what = what.clone();
         self.takes_shown.retain(|id| tl.tracks.iter().any(|t| &t.id == id && !t.lanes.is_empty()));
+        for id in super::open::made_closed(&tl) { if self.seen_closed.insert(id.clone()) { self.closed_groups.insert(id); } }
+        self.closed_groups.retain(|id| tl.tracks.iter().any(|t| &t.id == id && t.group));
         // A take being dragged ends when its track went or moved (Undo of a track add, a reorder).
         if self.take_edit.as_ref().is_some_and(|d| !tl.tracks.get(d.track).is_some_and(|t| t.lanes.iter().any(|l| l.clips.iter().any(|c| c.id == d.id)))) { self.take_edit = None; }
         if self.lane_sel.as_ref().is_some_and(|r| !tl.tracks.iter().any(|t| t.id == r.track && t.lanes.iter().any(|l| l.id == r.lane))) { self.lane_sel = None; }
         let autos = self.lanes.read(cx).own_counts(&tl, lanes::ops::main_node(&song));
-        let mut data = data_of(tl, session::offsets_of(&song), false, self.data.peaks.clone(), &self.takes_shown, &autos, &crate::inserts::counts(&song));
+        let mut data = data_of(tl, session::offsets_of(&song), false, self.data.peaks.clone(), &self.takes_shown, &self.closed_groups, &autos, &crate::inserts::counts(&song));
         data.samples = self.data.samples.clone(); // the files' samples stay: an edit doesn't change them
         data.tags = crate::offers::tags(&song);
         self.data = Arc::new(data);
@@ -1304,6 +1315,15 @@ impl Timeline {
         if !self.takes_shown.remove(id) { self.takes_shown.insert(id.to_string()); }
         self.relayout(cx);
     }
+    /// Opens or closes a group (its header's arrow, the header's menu): its members' rows go, their clips show dimmed
+    /// on the group's row (Logic). Per person, as the web's `foldGroup`.
+    pub(super) fn fold_group(&mut self, id: &str, cx: &mut Context<Self>) {
+        if !self.data.project.tracks.iter().any(|t| t.id == id && t.group) { return; }
+        if !self.closed_groups.remove(id) { self.closed_groups.insert(id.to_string()); }
+        self.relayout(cx);
+        let (_, _, _, ah) = self.area.get();
+        if ah > 0.0 { self.clamp(ah); }
+    }
     /// Lays the rows out again when the automation lanes in their own rows changed (the picker's Show in Own Lane, A).
     fn sync_autos(&mut self, cx: &mut Context<Self>) {
         if self.lanes.read(cx).own_counts(&self.data.project, self.main_node(cx).as_deref()) != self.data.autos {
@@ -1317,7 +1337,7 @@ impl Timeline {
     fn relayout(&mut self, cx: &mut Context<Self>) {
         let d = &self.data;
         let autos = self.lanes.read(cx).own_counts(&d.project, self.main_node(cx).as_deref());
-        let mut data = data_of(d.project.clone(), d.offsets.clone(), d.synth, d.peaks.clone(), &self.takes_shown, &autos, &d.fx);
+        let mut data = data_of(d.project.clone(), d.offsets.clone(), d.synth, d.peaks.clone(), &self.takes_shown, &self.closed_groups, &autos, &d.fx);
         data.samples = d.samples.clone();
         data.tags = d.tags.clone();
         data.heads = Mutex::new(d.heads.lock().unwrap().clone());
