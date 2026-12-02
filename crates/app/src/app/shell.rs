@@ -196,6 +196,13 @@ impl Shell {
                 if let Some(b) = &s.detail { b.update(cx, |b, cx| b.show_track(cx)); }
             }).detach();
         }
+        // A menu's Add Comment… or Ask Agent… (timeline, plug-ins, notes, slots, scenes): the Chat opens, its box on that
+        // place and taking the keyboard, also when the side panel was closed or on History (the old app's commentOn).
+        if let Some(d) = &doc {
+            cx.subscribe(d, |s: &mut Shell, _, ev: &crate::panels::DocEvent, cx| {
+                if matches!(ev, crate::panels::DocEvent::Compose) { s.show_side("chat", cx); }
+            }).detach();
+        }
         timeline.update(cx, |t, _| t.in_shell = true);
         // The toolbar's Comments and History pick the side panel's tab; a comparison of cuts asks for the Conform sheet.
         let conform_ask: Rc<std::cell::RefCell<Option<editor_core::picture_conform::Report>>> = Rc::default();
@@ -295,6 +302,7 @@ impl Shell {
             window.focus(&self.timeline.read(cx).focus.clone(), cx);
             return cx.notify();
         }
+        self.timeline.update(cx, |t, cx| t.midi_menu_close(cx));
         let tl = self.timeline.clone();
         let live: crate::panels::audio::LiveOf = Rc::new(move |cx: &App| tl.read(cx).live());
         let tl2 = self.timeline.clone();
@@ -327,14 +335,31 @@ impl Shell {
     /// The open Audio menu (shots set its status).
     #[cfg(feature = "shots")]
     pub(crate) fn audio_menu(&self) -> Option<Entity<crate::panels::audio::AudioMenu>> { self.audio.clone() }
-    /// What floats over the window: the Audio menu above the info bar's right end, with a layer that closes it on a
-    /// click anywhere else.
+    /// MIDI in the info bar (no tab) and Option+M (Map): the MIDI menu where the Audio menu opens, one at a time.
+    fn toggle_midi(&mut self, tab: Option<super::timeline::MidiTab>, window: &mut Window, cx: &mut Context<Self>) {
+        if self.audio.take().is_some() { window.focus(&self.timeline.read(cx).focus.clone(), cx); }
+        self.timeline.update(cx, |t, cx| t.midi_menu_toggle(tab, cx));
+        // Map mode maps the arrangement's controls and reads controllers there: Session View gives way to it.
+        if self.in_session && self.timeline.read(cx).midi_menu_tab() == Some(super::timeline::MidiTab::Map) { self.toggle_session(window, cx); }
+        cx.notify();
+    }
+    /// What floats over the window: the Audio or MIDI menu above the info bar's right end, with a layer that closes it
+    /// on a click anywhere else. In MIDI Map mode the MIDI menu has no such layer: a click maps the control under it.
     fn floating(&self, cx: &mut Context<Self>) -> Option<gpui::Div> {
-        let menu = self.audio.clone()?;
+        let at = || div().absolute().right(theme::sp(2.)).bottom(theme::sp(7.)).occlude();
+        if let Some(menu) = self.audio.clone() {
+            return Some(div().absolute().inset_0()
+                .child(div().id("audio-away").absolute().inset_0()
+                    .on_mouse_down(MouseButton::Left, cx.listener(|this, _, window, cx| this.toggle_audio(window, cx))))
+                .child(at().child(menu)));
+        }
+        let tab = self.timeline.read(cx).midi_menu_tab()?;
+        let menu = self.timeline.update(cx, |t, cx| t.midi_menu(cx))?;
+        let mapping = tab == super::timeline::MidiTab::Map;
         Some(div().absolute().inset_0()
-            .child(div().id("audio-away").absolute().inset_0()
-                .on_mouse_down(MouseButton::Left, cx.listener(|this, _, window, cx| this.toggle_audio(window, cx))))
-            .child(div().absolute().right(theme::sp(2.)).bottom(theme::sp(7.)).occlude().child(menu)))
+            .when(!mapping, |d| d.child(div().id("midi-away").absolute().inset_0()
+                .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| this.timeline.update(cx, |t, cx| t.midi_menu_close(cx))))))
+            .child(at().child(menu)))
     }
     /// While a version is previewed it is shown read-only: a layer over the timeline takes the mouse (the wheel still
     /// scrolls), so nothing can be dragged, clicked or dropped on what isn't the project.
@@ -385,7 +410,7 @@ impl Shell {
         window.focus(&self.timeline.read(cx).focus.clone(), cx);
         cx.notify();
     }
-    /// Togeda › Settings… (Cmd+,): the app's one "Togeda Settings" window (General, Plug-ins, MIDI, Places), brought to
+    /// Togeda › Settings… (Cmd+,): the app's one "Togeda Settings" window (General, Plug-ins, Places), brought to
     /// the front when it is already open (old app App.mm showSettings).
     fn open_app_settings(&mut self, _: &mut Window, cx: &mut Context<Self>) {
         use crate::panels::app_settings::{AppSettings, AppSettingsEvent, System};
@@ -860,6 +885,10 @@ impl Shell {
         }
         let view = self.session.clone().unwrap();
         self.in_session = !self.in_session;
+        // Into Session View the MIDI menu leaves Map mode (it maps the arrangement), on its Controllers tab.
+        if self.in_session && self.timeline.read(cx).midi_menu_tab() == Some(super::timeline::MidiTab::Map) {
+            self.timeline.update(cx, |t, cx| t.midi_menu_show(super::timeline::MidiTab::Controllers, cx));
+        }
         crate::info::session(cx, self.in_session);
         let on = self.in_session;
         self.timeline.update(cx, |t, cx| { t.in_session = on; cx.notify(); }); // the toolbar hides Snap, Nudge and the loop
@@ -1040,6 +1069,8 @@ impl Render for Shell {
             .on_action(cx.listener(|this, _: &commands::Undo, _, cx| this.timeline.update(cx, |t, cx| t.undo(false, cx))))
             .on_action(cx.listener(|this, _: &commands::Redo, _, cx| this.timeline.update(cx, |t, cx| t.undo(true, cx))))
             .on_action(cx.listener(|this, _: &commands::ShowAudio, window, cx| this.toggle_audio(window, cx)))
+            .on_action(cx.listener(|this, _: &commands::ShowMidi, window, cx| this.toggle_midi(None, window, cx)))
+            .on_action(cx.listener(|this, _: &commands::MidiMapMode, window, cx| this.toggle_midi(Some(super::timeline::MidiTab::Map), window, cx)))
             .on_action(cx.listener(|this, _: &commands::Export, window, cx| this.open_export(window, cx)))
             .on_action(cx.listener(|this, _: &commands::Share, window, cx| this.open_share(window, cx)))
             .on_action(cx.listener(|this, _: &commands::StopSharing, window, cx| this.open_stop_sharing(window, cx)))
@@ -1268,16 +1299,23 @@ impl Shell {
             ("view", if self.in_session { "session" } else { "arrangement" }.to_string()),
             ("sheet", self.sheet.as_ref().map_or("", super::trace_hooks::sheet_name).to_string()),
             ("menu", yes(tl.ctx_menu.is_some())),
-            ("audio_menu", yes(self.audio.is_some())),
+            ("audio_menu", self.audio.as_ref().map_or("no".to_string(), |m| m.read(cx).tab().name().to_lowercase())),
+            ("midi_menu", tl.midi_menu_tab().map_or("no".to_string(), |t| t.name().to_lowercase())),
             ("plugin_picker", yes(self.panels.as_ref().is_some_and(|p| p.1.read(cx).pop_open()) && self.sheet.is_none())), // a sheet hides it
             ("detail", self.detail_glance(cx).to_string()),
             ("side", tl.side_open.unwrap_or("").to_string()),
             ("browser", yes(tl.browser_open)),
             ("playing", yes(tl.want_playing)),
             ("playhead", format!("{:.2}", tl.view.playhead)),
+            ("insert_pulses", if tl.insert_pulses(cx) { "yes" } else { "no" }.to_string()),
+            ("plays_from", format!("{:.2}", tl.play_from.unwrap_or(tl.stopped_at))), // where Play starts while stopped
             ("zoom", format!("{:.1}", tl.view.ppb)),
             ("cursor", format!("{:?}", tl.cursor)),
             ("info", cx.try_global::<crate::info::Info>().map_or(String::new(), |i| i.text().to_string())),
+            // The status line a step left (shown as the message at the bottom), so a menu item that only explains is seen.
+            ("status", tl.shared.status.lock().unwrap().clone()),
+            // A floating tool open over the timeline: Render with Plug-in, Quantize Audio, Strip Silence.
+            ("panel", if tl.process_shown() { "render with plug-in" } else if tl.quant.is_some() { "quantize audio" } else if tl.strip.is_some() { "strip silence" } else { "" }.to_string()),
         ];
         if let Some(doc) = &self.doc {
             let d = doc.read(cx);
@@ -1287,11 +1325,15 @@ impl Shell {
             g.push(("tracks", s.tracks.len().to_string()));
             g.push(("clips", s.clips.len().to_string()));
             g.push(("selected_track", d.selected_track.as_deref().map_or(String::new(), track)));
+            g.push(("armed_track", tl.mix.read(cx).armed.as_deref().map_or(String::new(), track)));
             g.push(("selected_clips", d.selected_clips.len().to_string()));
             g.push(("selected_clip_names", d.selected_clips.ids().iter().map(|i| clip(i)).collect::<Vec<_>>().join(", ")));
             g.push(("range", d.range.as_ref().map_or(String::new(), |r| format!("{:.2}-{:.2} on {}", r.s / project::PPQ, r.e / project::PPQ, r.tracks.len()))));
             g.push(("insert", d.insert.as_ref().map_or(String::new(), |i| format!("{:.2} on {}", i.tick / project::PPQ, track(&i.track)))));
             g.push(("last_step", d.last_step.clone().unwrap_or_default()));
+            // The comment being written from a menu: its place, and "(ask)" when it goes to the agent; the Chat box's words.
+            g.push(("draft", d.draft.as_ref().map_or(String::new(), |x| format!("{}{}", x.place, if x.ask { " (ask)" } else { "" }))));
+            g.push(("chat_box", self.panels.as_ref().map_or(String::new(), |p| p.2.read(cx).box_text(cx))));
             // The song as words, for scripts that check what an edit did (web scenarios moved over, T2).
             let names = |f: &dyn Fn(&project::types::Track) -> bool| s.tracks.iter().filter(|t| f(t)).map(|t| t.name.clone()).collect::<Vec<_>>().join(", ");
             let sel: Vec<_> = d.selected_clips.ids().iter().filter_map(|i| s.clips.iter().find(|c| &c.id == i)).collect();

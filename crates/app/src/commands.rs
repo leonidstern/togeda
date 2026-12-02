@@ -206,8 +206,10 @@ actions!(
         MeasureLoudness,
         /// Togeda › Settings… (Cmd+,): the app's Settings (General, Plug-ins, MIDI, Places).
         AppSettings,
-        /// The info bar's Audio: the Audio menu (Buffer Size, dropouts, plug-ins, Hardware Interface, MIDI), or closes it.
+        /// The info bar's Audio: the Audio menu (Output, Input, Plug-ins), or closes it.
         ShowAudio,
+        /// The info bar's MIDI: the MIDI menu (Controllers, Map), or closes it.
+        ShowMidi,
         /// Option+Shift+E: the Clip View takes the tracks' room, and back (Bitwig's Edit view, pick 72).
         ExpandClipView,
         /// Option+4: Snap on and off. Option+1 and 2: a narrower or wider grid. Option+3: triplets on and off.
@@ -592,9 +594,10 @@ pub static COMMANDS: &[Command] = &[
     Command { name: "Show Version History", menu: "View", place: Place::Editor, keys: same(&[]), action: || Box::new(ShowVersionHistory), line: false },
     Command { name: "Show Undo History", menu: "View", place: Place::Editor, keys: same(&["alt-h"]), action: || Box::new(ShowUndoHistory), line: false },
     Command { name: "Expand Clip View", menu: "View", place: Place::Editor, keys: same(&["alt-shift-e"]), action: || Box::new(ExpandClipView), line: false },
-    // The info bar's Audio button as a menu item: Buffer Size, dropouts, plug-ins, Hardware Interface, MIDI.
-    Command { name: "MIDI Map", menu: "Audio", place: Place::Timeline, keys: same(&["alt-m"]), action: || Box::new(MidiMapMode), line: false },
+    // The info bar's Audio and MIDI buttons as menu items.
     Command { name: "Audio Settings", menu: "Audio", place: Place::Editor, keys: same(&[]), action: || Box::new(ShowAudio), line: false },
+    Command { name: "MIDI Settings", menu: "Audio", place: Place::Editor, keys: same(&[]), action: || Box::new(ShowMidi), line: false },
+    Command { name: "MIDI Map", menu: "Audio", place: Place::Timeline, keys: same(&["alt-m"]), action: || Box::new(MidiMapMode), line: false },
     Command { name: "64 Samples", menu: "Audio", place: Place::Editor, keys: same(&[]), action: || Box::new(Buffer64), line: true },
     Command { name: "128 Samples", menu: "Audio", place: Place::Editor, keys: same(&[]), action: || Box::new(Buffer128), line: false },
     Command { name: "256 Samples", menu: "Audio", place: Place::Editor, keys: same(&[]), action: || Box::new(Buffer256), line: false },

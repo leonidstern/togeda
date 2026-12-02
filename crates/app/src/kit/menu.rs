@@ -48,6 +48,27 @@ impl MenuItem {
     }
 }
 
+/// The row a path names ("Ask Agent…", or "Timebase › Set All Tracks to Bars" into a submenu), with whether it is
+/// greyed and what it does: shots' `pick:` runs a menu's row the way a click on it (ours or the Mac's) does.
+pub fn find(items: &[MenuItem], path: &str) -> Option<(bool, Rc<dyn Fn(&mut Window, &mut App)>)> {
+    let (head, rest) = match path.split_once('›') { Some((a, b)) => (a.trim(), Some(b.trim())), None => (path.trim(), None) };
+    items.iter().find_map(|it| match (it, rest) {
+        (MenuItem::Item { label, disabled, act, .. }, None) if label.as_ref() == head => Some((*disabled, act.clone())),
+        (MenuItem::Sub { label, items }, Some(r)) if label.as_ref() == head => find(items, r),
+        _ => None,
+    })
+}
+
+/// The rows' words, a submenu's as "Sub › Row", a greyed row with " (grey)" after it (shots' `state`).
+pub fn labels(items: &[MenuItem]) -> Vec<String> {
+    items.iter().flat_map(|it| match it {
+        MenuItem::Item { label, disabled, .. } => vec![if *disabled { format!("{label} (grey)") } else { label.to_string() }],
+        MenuItem::Sub { label, items } => labels(items).into_iter().map(|l| format!("{label} › {l}")).collect(),
+        MenuItem::Colors { label, .. } => vec![label.to_string()],
+        _ => vec![],
+    }).collect()
+}
+
 /// Greys each row whose words `off` names (a command that can't run now), in submenus too; a row grey already stays.
 pub fn grey(items: Vec<MenuItem>, off: &dyn Fn(&str) -> bool) -> Vec<MenuItem> {
     items.into_iter().map(|it| match it {
@@ -295,6 +316,16 @@ pub fn pop_wide(items: Vec<MenuItem>, at: Point<Pixels>, min_w: f32, window: &mu
     .detach();
 }
 
+/// For a menu its owner keeps in a field and draws on render (a ··· menu, a lane's or a routing drop-down): in the Mac
+/// app the owner empties the field and calls this instead of drawing, and the rows show as the Mac's own menu right
+/// after this frame, at `at` (window points), at least `min_w` wide (a drop-down's button width; 0 for a right-click).
+pub fn pop_after(items: Vec<MenuItem>, at: (f32, f32), min_w: f32, window: &mut Window, cx: &mut App) {
+    let handle = window.window_handle();
+    cx.defer(move |cx| {
+        let _ = handle.update(cx, |_, w, cx| pop_wide(items, gpui::point(px(at.0), px(at.1)), min_w, w, cx, |_, _| {}));
+    });
+}
+
 /// One line per row (after an optional `W\t<least width>`): `I\t<checked>\t<disabled>\t<modifier mask>\t<key equivalent>\t<label>`, `-` a divider,
 /// `H\t<label>` a heading, `S\t<label>` … `E` a submenu, `C\t<label>\t<rrggbb or ->:<on>,…` a row of color squares
 /// (one number per square). Items are numbered in order, as `acts`.
@@ -365,5 +396,41 @@ mod tests {
         assert_eq!(spec, "I\t0\t0\t0\t\tSplit Here\n-\nS\tFades\nI\t1\t0\t0\td\tFade In\nE\nI\t0\t1\t1048576\tv\tPaste\nC\tTrack Color\t-:1,f18701:0\n");
         assert_eq!(acts.len(), 5, "a color row takes a number per square");
         assert_eq!(key_equivalent("Option+Shift+←"), ((1 << 19) | (1 << 17), "\u{f702}".into()));
+    }
+
+    #[test]
+    fn a_path_finds_a_row_in_a_submenu_and_labels_name_every_row() {
+        let items = vec![
+            MenuItem::new("Rename Track…", |_, _| {}),
+            MenuItem::sub("Timebase", vec![MenuItem::new("Set All Tracks to Bars", |_, _| {}).disabled(true)]),
+            MenuItem::Divider,
+            MenuItem::new("Ask Agent…", |_, _| {}),
+        ];
+        assert!(find(&items, "Ask Agent…").is_some_and(|(grey, _)| !grey));
+        assert!(find(&items, "Timebase › Set All Tracks to Bars").is_some_and(|(grey, _)| grey));
+        assert!(find(&items, "Set All Tracks to Bars").is_none(), "a submenu's row needs its path");
+        assert!(find(&items, "Timebase").is_none(), "a submenu is not a row to run");
+        assert_eq!(labels(&items), ["Rename Track…", "Timebase › Set All Tracks to Bars (grey)", "Ask Agent…"]);
+    }
+
+    /// Every menu drawn with our `Menu` has the Mac's own in the Mac app too (Leo 2026-12-02, "why not native"): a file
+    /// that builds one also asks `native` (and pops the Mac's) or hands its rows to `pop_after` (the lane picker's go through
+    /// `menu_rows` to the timeline).
+    #[test]
+    fn every_drawn_menu_has_the_macs_own_beside_it() {
+        fn walk(d: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+            for e in std::fs::read_dir(d).unwrap().flatten() {
+                let p = e.path();
+                if p.is_dir() { walk(&p, out) } else if p.extension().is_some_and(|x| x == "rs") { out.push(p) }
+            }
+        }
+        let mut files = vec![];
+        walk(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut files);
+        let missing: Vec<String> = files.iter().filter_map(|f| {
+            let s = std::fs::read_to_string(f).ok()?;
+            if f.ends_with("kit/menu.rs") || f.ends_with("view_tests.rs") { return None; }
+            (s.contains("Menu::new(\"") && !s.contains("menu::native(") && !s.contains("pop_after(") && !s.contains("fn menu_rows(")).then(|| f.display().to_string())
+        }).collect();
+        assert!(missing.is_empty(), "drawn menus with no Mac menu: {missing:?}");
     }
 }

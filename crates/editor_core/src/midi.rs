@@ -58,7 +58,11 @@ pub struct MidiIn {
     surfaces: Vec<String>,
     /// Notes played (not taken by MIDI Map) and still held: their release is played even when the filter changed meanwhile.
     held: std::collections::HashSet<(String, u8, u8)>,
+    /// When each port last sent anything (`now_ms`): the MIDI menu's activity dots.
+    seen: std::collections::HashMap<String, f64>,
 }
+/// A port sent something this recently (ms): its dot is lit.
+pub const LIT_MS: f64 = 400.0;
 const PENDING_MAX: usize = 4096;
 
 impl MidiIn {
@@ -73,6 +77,7 @@ impl MidiIn {
     }
     /// A message from `port`: kept for MIDI Map to read, and for playing unless it is a mapped control's.
     pub fn add_from(&mut self, port: &str, p: Played) {
+        self.seen.insert(port.to_string(), now_ms());
         if self.pending.len() < PENDING_MAX { self.pending.push((port.to_string(), p.d.clone())); }
         let key0 = (port.to_string(), p.d.first().map_or(0, |b| b & 0x0f), p.d.get(1).copied().unwrap_or(0));
         if self.surfaces.iter().any(|s| s == port) && !(is_off(&p.d) && self.held.contains(&key0)) { return; }
@@ -86,6 +91,13 @@ impl MidiIn {
         }
     }
     /// What came in since last asked, for MIDI Map.
+    /// The ports that sent something in the last `LIT_MS`, sorted.
+    pub fn lit(&self) -> Vec<String> {
+        let now = now_ms();
+        let mut v: Vec<String> = self.seen.iter().filter(|(_, t)| now - **t < LIT_MS).map(|(p, _)| p.clone()).collect();
+        v.sort();
+        v
+    }
     pub fn take_pending(&mut self) -> Vec<(String, Vec<u8>)> { std::mem::take(&mut self.pending) }
     /// MIDI Map tells which controls it uses now, and whether Map mode is on (then nothing is played).
     /// The ports controller files drive now.

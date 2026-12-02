@@ -1289,6 +1289,8 @@ impl Render for SessionView {
             let _ = o;
             div().absolute().left(px(r.x)).top(px(r.y)).w(px(r.w)).h(px(r.h)).occlude().child(f.clone())
         });
+        // Input and Output drop-downs: the Mac's own menu under the box in the Mac app (shown after this frame).
+        if crate::kit::menu::native(cx) && let Some(m) = self.menu.take() { let items = self.io_items(&m, cx); crate::kit::menu::pop_after(items, m.at, m.w, window, cx); }
         let menu = self.menu.clone().map(|m| {
             let items = self.io_items(&m, cx);
             let this = cx.entity().downgrade();

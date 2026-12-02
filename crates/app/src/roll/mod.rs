@@ -1137,6 +1137,11 @@ impl Render for RollView {
         // was first painted there is no such place, so it waits a frame instead of flashing at the top.
         let (bar_top, painted) = { let g = &self.placed.borrow().1; (g.grid_bottom(), g.w > 0.0 && g.h > 0.0) };
         let lane_bar = painted.then(|| self.lane_bar(bar_top, cx));
+        // The lanes' menus (a lane's name, More ▾) and the notes' right-click menu: the Mac's own in the Mac app.
+        if crate::kit::menu::native(cx) {
+            if let Some((at, pos)) = self.menu.take() { let items = self.lane_menu(at, &d, cx); crate::kit::menu::pop_after(items, pos, 0., window, cx); }
+            if let Some(pos) = self.notes_menu.take() { let items = self.notes_menu_items(&d, cx); crate::kit::menu::pop_after(items, pos, 0., window, cx); }
+        }
         let menu = self.menu.map(|(at, pos)| {
             let items = self.lane_menu(at, &d, cx);
             let me = cx.entity().downgrade();

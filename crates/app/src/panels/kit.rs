@@ -12,8 +12,9 @@ use project::types::{FxSlot, Track};
 use std::collections::BTreeMap;
 use editor_core::roll::layout::note_name as roll_note;
 
-const KIT_W: f32 = 304.0; // ds-ok: a kit card holds four pads across
-const PAD_H: f32 = 56.0; // ds-ok: a pad: its name, its key and M S
+const KIT_W: f32 = 436.0; // ds-ok: four pads across (292) and the picked pad's column beside them (Leo 2026-12-02, no scrolling cards)
+const GRID_W: f32 = 292.0; // ds-ok: the pad grid's column
+const PAD_H: f32 = 46.0; // ds-ok: a pad: its name, its key and M S; four rows fit the Detail View with no scrolling
 const KNOB_SIZE: f32 = 32.0; // ds-ok: the picked pad's Level knob
 
 /// The Level knob being turned.
@@ -203,19 +204,21 @@ impl DevicePanel {
         }).collect();
         let strip = picked.and_then(|pk| pads.iter().find(|p| p.key == pk)).map(|p| self.kit_strip(t, s, p, cx));
         let (hi, lo) = (view + kp::PAGE - 1, view);
-        div().flex().flex_col().gap(theme::sp(1.5))
+        // Pads on the left, the picked pad and Update Kit on the right: the whole kit fits the card, nothing scrolls.
+        let grid = div().flex().flex_col().flex_none().w(px(GRID_W)).gap(theme::sp(1.))
             .child(div().flex().items_center().gap(theme::sp(1.)).text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2))
                 .child(page(-kp::PAGE, "Previous pads", "‹")).child(crate::info::tip(div().id("kit-pads-view").flex_1().child(format!("Pads {lo}–{hi}")),
                     format!("Pads {} to {} in view. Use ‹ and › to show others.", roll_note(lo), roll_note(hi)))).child(page(kp::PAGE, "Next pads", "›")))
-            .children(rows)
+            .children(rows);
+        let side = div().flex().flex_col().flex_1().min_w_0().gap(theme::sp(1.5)).pl(theme::sp(1.5)).border_l_1().border_color(theme::c(theme::EDGE))
             .children(strip)
             .children((!t.kit_from.is_empty()).then(|| {
                 // A kit made from tracks prints its sources again into the same pads (the timeline does it through the app).
                 let (doc, tid) = (self.doc.clone(), t.id.clone());
                 Push::new(SharedString::from(format!("kit-update-{}", t.id)), "Update Kit").small()
                     .on_click(move |_, _, cx| doc.update(cx, |_, cx| cx.emit(crate::panels::state::DocEvent::UpdateKit(tid.clone()))))
-            }))
-            .into_any_element()
+            }));
+        div().flex().gap(theme::sp(1.5)).child(grid).child(side).into_any_element()
     }
 
     /// The picked pad as Bitwig's strip: its name, M, S, the Level knob and the sounds offered for it.
@@ -238,7 +241,7 @@ impl DevicePanel {
             let (th3, t3, k3) = (cx.entity().downgrade(), track.clone(), key.clone());
             div().flex().flex_wrap().items_center().gap_x(theme::sp(0.5)).text_size(px(theme::T_XS))
                 .child(Tool::new(format!("kit-opt-prev-{key}"), "‹").info("Previous sound offered for this pad").on_click(step(-1)))
-                .child(div().flex_1().min_w(theme::sp(20.)).child(format!("{} ({} of {})", list[at].name, at + 1, list.len())))
+                .child(div().flex_1().min_w_0().child(format!("{} ({} of {})", list[at].name, at + 1, list.len())))
                 .child(Tool::new(format!("kit-opt-next-{key}"), "›").info("Next sound offered for this pad").on_click(step(1)))
                 .children(try_id.map(|_| div().flex().gap(theme::sp(0.5))
                     .child(Push::new(format!("kit-keep-{key}"), "Keep").small().info("Keep: this sound goes into the project, for everyone, as one Undo step").tone(Tone::Main).on_click(move |_, _, cx| { let (t, kk) = (t2.clone(), k2.clone()); let _ = th2.update(cx, |p, cx| p.kit_keep(&t, &kk, cx)); }))
@@ -268,9 +271,9 @@ impl DevicePanel {
             });
         let face = crate::kit::access::on_step(face, move |n, _, cx| { th8.update(cx, |p, cx| p.kit_level_key(&t8, &k8, k, n, false, cx)).ok(); });
         let face = crate::info::tip(face, format!("{} level: {}. Drag up or down to change it, for everyone.", pad.name, kp::db_text(db)));
-        div().flex().flex_col().gap(theme::sp(1.)).pt(theme::sp(1.5)).border_t_1().border_color(theme::c(theme::EDGE))
+        div().flex().flex_col().gap(theme::sp(1.))
+            .child(div().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG)).child(format!("{} · {k}", pad.name)))
             .child(div().flex().items_center().gap(theme::sp(1.)).text_size(px(theme::T_XS))
-                .child(div().flex_1().min_w_0().text_color(theme::c(theme::FG)).child(format!("{} · {k}", pad.name)))
                 .child(Tool::new(format!("kit-strip-m-{key}"), "M").on(muted).info(format!("Mute {}: its notes don't play, for everyone", pad.name))
                     .on_click(move |_, _, cx| { let (t, kk) = (t5.clone(), k5.clone()); let _ = th5.update(cx, |p, cx| p.kit_switch(&t, &kk, k, false, cx)); }))
                 .child(Tool::new(format!("kit-strip-s-{key}"), "S").on(soloed).info(format!("Solo {}: only soloed pads play, for everyone", pad.name))
