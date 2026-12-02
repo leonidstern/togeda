@@ -389,11 +389,7 @@ std::vector<uint8_t> bextChunk(const std::string& description, double at, int ra
     ascii(8 + 256, "Togeda", 32);
     if (!now) now = std::time(nullptr);
     std::tm tm{};
-#ifdef _WIN32
-    localtime_s(&tm, &now);
-#else
     localtime_r(&now, &tm);
-#endif
     char date[16], clock[16];
     std::snprintf(date, sizeof date, "%04d-%02d-%02d", tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday);
     std::snprintf(clock, sizeof clock, "%02d:%02d:%02d", tm.tm_hour, tm.tm_min, tm.tm_sec);

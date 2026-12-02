@@ -23,17 +23,9 @@ public:
     size_t read(void* dst, size_t n) override { return std::fread(dst, 1, n, f_); }
     bool seek(int64_t off, int origin) override {
         const int whence = origin == 0 ? SEEK_SET : origin == 1 ? SEEK_CUR : SEEK_END;
-#ifdef _WIN32
-        return _fseeki64(f_, off, whence) == 0;
-#else
         return fseeko(f_, off, whence) == 0;
-#endif
     }
-#ifdef _WIN32
-    int64_t tell() override { return _ftelli64(f_); }
-#else
     int64_t tell() override { return ftello(f_); }
-#endif
 
 private:
     std::FILE* f_;
@@ -51,11 +43,7 @@ struct Decoded {
 };
 
 inline bool decode(const std::filesystem::path& path, Decoded& d, int kRate = 48000) {
-#ifdef _WIN32
-    std::FILE* f = _wfopen(path.c_str(), L"rb");  // path.string() loses names outside the code page
-#else
     std::FILE* f = std::fopen(path.c_str(), "rb");
-#endif
     if (!f) return false;
     const std::unique_ptr<std::FILE, int (*)(std::FILE*)> owner(f, &std::fclose);  // closed after the decoder, a throw too
     FileReader reader(f);
@@ -109,11 +97,7 @@ inline bool decode(const std::filesystem::path& path, Decoded& d, int kRate = 48
 // Frames are at `rate`: a file at that rate seeks to `from`; another is resampled from its start (the resampler's
 // phase) up to `to` only.
 inline bool decodeRange(const std::filesystem::path& path, Decoded& d, int64_t from, int64_t to, int kRate = 48000) {
-#ifdef _WIN32
-    std::FILE* f = _wfopen(path.c_str(), L"rb");
-#else
     std::FILE* f = std::fopen(path.c_str(), "rb");
-#endif
     if (!f) return false;
     const std::unique_ptr<std::FILE, int (*)(std::FILE*)> owner(f, &std::fclose);
     FileReader reader(f);
@@ -170,11 +154,7 @@ inline bool decodeRange(const std::filesystem::path& path, Decoded& d, int64_t f
 // A file's waveform overview (peaks-v1, ENG-59), as the page's media worker builds it on import: the window takes
 // it with a file the app made, instead of reading the file back to build it (Leo 2026-11-30, rec 1). Empty: unreadable.
 inline std::vector<uint8_t> peaksOf(const std::filesystem::path& path) {
-#ifdef _WIN32
-    std::FILE* f = _wfopen(path.c_str(), L"rb");
-#else
     std::FILE* f = std::fopen(path.c_str(), "rb");
-#endif
     if (!f) return {};
     const std::unique_ptr<std::FILE, int (*)(std::FILE*)> owner(f, &std::fclose);
     FileReader reader(f);
