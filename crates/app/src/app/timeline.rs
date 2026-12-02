@@ -1596,7 +1596,7 @@ impl Render for Timeline {
             .on_action(cx.listener(|this, _: &commands::ShorterTracks, _, cx| { this.tracks_taller(0.8, false, cx); cx.notify() }))
             .on_action(cx.listener(|this, _: &commands::TallerSelectedTracks, _, cx| { this.tracks_taller(1.25, true, cx); cx.notify() }))
             .on_action(cx.listener(|this, _: &commands::ShorterSelectedTracks, _, cx| { this.tracks_taller(0.8, true, cx); cx.notify() }))
-            .on_action(cx.listener(|this, _: &commands::Deselect, _, cx| { if this.midi_map_escape(cx) {} else if this.cancel_pick(cx) {} else if this.ask.is_some() { this.ask_close(cx) } else if this.strip.is_some() { this.strip_close(cx) } else if this.quant.is_some() { this.quant_close(cx) } else if this.process.is_some() { this.process_close(cx) } else if this.fades.is_some() { this.fades_close(cx) } else if this.pin_open.is_some() { this.close_pin(cx) } else { this.deselect(cx) } cx.notify() }))
+            .on_action(cx.listener(|this, _: &commands::Deselect, _, cx| { if this.midi_map_escape(cx) {} else if this.cancel_pick(cx) {} else if this.ask.is_some() { this.ask_close(cx) } else if this.strip.is_some() { this.strip_close(cx) } else if this.quant.is_some() { this.quant_close(cx) } else if this.process_shown() { this.process_hide(cx) } else if this.fades.is_some() { this.fades_close(cx) } else if this.pin_open.is_some() { this.close_pin(cx) } else { this.deselect(cx) } cx.notify() }))
             .on_action(cx.listener(|this, _: &commands::Delete, _, cx| {
                 // Selected automation points go first, then the selected clips.
                 if !this.tempo_delete_selected(cx) && !this.plan_clear_sel(cx) && !this.clear_take(cx)

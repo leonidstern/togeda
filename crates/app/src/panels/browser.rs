@@ -325,7 +325,7 @@ pub fn items_of(section: Section, song: &Song, open_name: &str, lib: &Library, h
 }
 
 /// The collections' colors, as the Save sheet shows them.
-const COLLECTION_COLORS: [u32; 5] = [theme::DANGER.rgb, theme::TRACK[0], theme::WARNING.rgb, theme::LEVEL.rgb, theme::ACCENT.rgb];
+pub(crate) const COLLECTION_COLORS: [u32; 5] = [theme::DANGER.rgb, theme::TRACK[0], theme::WARNING.rgb, theme::LEVEL.rgb, theme::ACCENT.rgb];
 
 /// The number beside a section (web Browser.tsx sectionCount): Project Audio always, Tracks with the returns (or
 /// how many are hidden), Plug-ins once the app has listed them, the others only when there are some.

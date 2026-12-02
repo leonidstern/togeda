@@ -48,7 +48,6 @@ pub struct Frame {
     pub focus: Option<(Option<usize>, usize)>,
     pub drop: Option<(usize, Option<usize>)>,
     pub overriding: bool,
-    pub launch_q: String,
     pub editable: bool,
     /// Record Enable's track, and Main's Mono and Bypass, for me.
     pub armed: Option<String>, pub mono: bool, pub bypass: bool,
@@ -168,9 +167,8 @@ fn paint_item(f: &Frame, l: &Layout, it: &Item, ox: f32, oy: f32, window: &mut W
                 label(window, cx, "Back to Arrangement", r.inset(16.0, 0.0, 0.0, 0.0), ox, oy, theme::T_BASE, theme::FG, TextAlign::Left, false);
             } else {
                 toggle::boxed(window, bnd, theme::c(theme::FILL_2_SOLID), None);
+                // Launch Quantize is in the toolbar, as the web's (it stays over Session View).
                 label(window, cx, "Main", r.inset(4.0, 0.0, 0.0, 0.0), ox, oy, theme::T_BASE, theme::FG, TextAlign::Left, false);
-                let q = R::new(r.x + LAUNCH_Q_X, r.y + 2.0, r.w - LAUNCH_Q_X - 2.0, r.h - 4.0);
-                menu_box(window, cx, q, ox, oy, project::edit::launch_q_label(&f.launch_q), "Launch");
             }
         }
         Hit::Blank(_) => {}
@@ -284,9 +282,6 @@ fn value_box(window: &mut Window, cx: &mut App, b: R, ox: f32, oy: f32, text: &s
     label(window, cx, text, vb, ox, oy, theme::T_XS, color, TextAlign::Center, false);
 }
 
-/// Where Launch Quantize's menu button starts in Main's head.
-pub const LAUNCH_Q_X: f32 = 44.0;
-
 /// In and Out: a menu button as the web kit's Select (the prefix, the pick, a chevron at the right).
 fn menu_box(window: &mut Window, cx: &mut App, b: R, ox: f32, oy: f32, text: &str, prefix: &str) {
     toggle::boxed(window, rb(b, ox, oy), theme::c(theme::FILL_3_SOLID), None);
@@ -349,6 +344,8 @@ fn paint_strip(f: &Frame, _l: &Layout, c: Option<usize>, compact: bool, r: R, ox
                 toggle::boxed(window, rb(b, ox, oy), theme::c(if on { theme::ACCENT } else { theme::FILL_3_SOLID }), None);
                 label(window, cx, txt, b, ox, oy, theme::T_XS, if on { theme::WHITE } else { theme::FG }, TextAlign::Center, true);
             }
+            // A MIDI track has no Input (its notes come from controllers through the app): its place stays empty.
+            Part::Input if col.is_some_and(|c| c.midi) => {}
             Part::Input => menu_box(window, cx, b, ox, oy, &col.unwrap().input, "In"),
             Part::Output => menu_box(window, cx, b, ox, oy, &col.unwrap().output, "Out"),
             Part::Send(i) => {

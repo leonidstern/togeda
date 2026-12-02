@@ -33,7 +33,7 @@ impl Timeline {
         if clips.is_empty() { return self.status("Fades: select audio clips, or a range of time on them, first"); }
         if self.strip.is_some() { self.strip_close(cx); }
         if self.quant.is_some() { self.quant_close(cx); }
-        if self.process.is_some() { self.process_close(cx); }
+        if self.process_shown() { self.process_hide(cx); }
         let v = fade_dialog::start(&song, &clips);
         let mk = |ms: f64, cx: &mut Context<Self>| cx.new(|cx| { let mut t = TextField::new("", cx); t.set_text(ms_text(ms), cx); t });
         let (fin, fout) = (mk(v.fin.ms, cx), mk(v.fout.ms, cx));

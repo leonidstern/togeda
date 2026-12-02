@@ -18,12 +18,13 @@ pub struct Push {
     disabled: bool,
     full: bool,
     text: bool,
+    quiet: bool,
     on_click: Option<OnClick>,
 }
 
 impl Push {
     pub fn new(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Self {
-        Push { id: id.into(), label: label.into(), tone: Tone::Plain, small: false, disabled: false, full: false, text: false, on_click: None }
+        Push { id: id.into(), label: label.into(), tone: Tone::Plain, small: false, disabled: false, full: false, text: false, quiet: false, on_click: None }
     }
     pub fn tone(mut self, t: Tone) -> Self { self.tone = t; self }
     /// h-ctl-sm (22 px) instead of h-ctl.
@@ -31,6 +32,9 @@ impl Push {
     pub fn disabled(mut self, d: bool) -> Self { self.disabled = d; self }
     /// Just its word, no fill (the web's text buttons: All, None, Selected Tracks over a list).
     pub fn text(mut self) -> Self { self.text = true; self }
+    /// No fill, its word in the secondary grey, the small button's size: a bar's lesser actions beside boxed ones
+    /// (the Detail View's Zoom to Clip and Hide, as the web's plain text buttons there).
+    pub fn quiet(mut self) -> Self { self.quiet = true; self.small = true; self }
     /// Takes the row's width.
     pub fn full(mut self) -> Self { self.full = true; self }
     pub fn on_click(mut self, f: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static) -> Self {
@@ -73,8 +77,8 @@ impl RenderOnce for Push {
             .h(px(h))
             .px(px(if self.small { 8. } else { 12. }))
             .rounded(px(theme::R2))
-            .bg(theme::c(bg))
-            .text_color(theme::c(fg))
+            .when(!self.quiet, |d| d.bg(theme::c(bg)))
+            .text_color(theme::c(if self.quiet { theme::FG_2 } else { fg }))
             .text_size(px(if self.small { theme::T_SM } else { theme::T_BASE }))
             .font_weight(FontWeight::NORMAL)
             .when(self.full, |d| d.w_full())
@@ -82,6 +86,7 @@ impl RenderOnce for Push {
         if self.disabled {
             return el.opacity(0.4);
         }
+        if self.quiet { return el.hover(|s| s.bg(theme::ca(theme::WHITE, 0.06))).when_some(self.on_click, |d, f| d.on_click(move |e, w, cx| f(e, w, cx))); }
         el.hover(|s| s.opacity(0.9)).when_some(self.on_click, |d, f| d.on_click(move |e, w, cx| f(e, w, cx)))
     }
 }

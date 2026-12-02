@@ -35,6 +35,13 @@ impl Editor {
         if commit { self.commit(); }
         Some((ids, locked))
     }
+    /// Lock for Agents on a MIDI clip (model.ts lockClipNotes): agents leave its notes alone; people still edit them.
+    pub fn lock_clip_notes(&mut self, clip: &str, on: bool, commit: bool) {
+        let Some(m) = self.clip(clip) else { return };
+        if !is_true(&m, "midi") || self.free(&[clip.to_string()]).is_empty() { return; }
+        if on { m.insert("nl", true).unwrap(); } else if m.get("nl").is_some() { m.delete("nl").unwrap(); }
+        if commit { self.commit(); }
+    }
     /// A MIDI clip's loop `[start, length]` in source ticks (None clears it).
     pub fn set_midi_loop(&mut self, clip: &str, lp: Option<(f64, f64)>, commit: bool) {
         let Some(m) = self.clip(clip) else { return };

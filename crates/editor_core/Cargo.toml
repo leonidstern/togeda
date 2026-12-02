@@ -20,6 +20,7 @@ base64 = "0.22"
 sha2 = "0.10"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 serde_json = "1"
+regex = "1" # plug-in pictures read parameter names (picture.rs)
 libc = "0.2" # the local time zone for the feedback trace
 project = { path = "../project", package = "togeda-project" }
 applink = { path = "../applink", package = "togeda-applink" }
