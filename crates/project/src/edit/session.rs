@@ -379,21 +379,26 @@ fn slot_ticks_to_src(s: &Song, c: &SessionClip, ticks: f64) -> f64 {
 fn midi_fpt(rate: f64) -> f64 { 60.0 / 120.0 / PPQ * rate }
 
 /// A clip's notes in source ticks [a, b), its loop (`ml`) repeated (model.ts notesIn, without the pass).
-pub fn notes_in(notes: &[Note], ml: Option<(f64, f64)>, a: f64, b: f64) -> Vec<Note> {
-    let Some((ls, ll)) = ml else { return notes.iter().filter(|n| n.t < b && n.t + n.d > a).cloned().collect() };
+pub fn notes_in(notes: &[Note], ml: Option<(f64, f64)>, a: f64, b: f64) -> Vec<Note> { notes_in_max(notes, ml, a, b, usize::MAX) }
+
+/// `notes_in`, stopping at `max` notes (drawing keeps a budget; playback takes them all).
+pub fn notes_in_max(notes: &[Note], ml: Option<(f64, f64)>, a: f64, b: f64, max: usize) -> Vec<Note> {
+    let Some((ls, ll)) = ml else { return notes.iter().filter(|n| n.t < b && n.t + n.d > a).take(max).cloned().collect() };
     let mut out = vec![];
     if ll <= 0.0 { return out; }
     let inside: Vec<&Note> = notes.iter().filter(|n| n.t >= ls && n.t < ls + ll).collect();
     if inside.is_empty() { return out; }
     let mut k = ((a - ls) / ll).floor() - 1.0;
     // A project file can hold a tiny loop over a long clip: at most 65,536 passes (a 16th over 1,024 bars is 16,384).
-    let last = k + 65_536.0;
-    while ls + k * ll < b && k < last {
+    // Counted apart from k: past 2^53 a float k stops moving.
+    let mut passes = 0;
+    while ls + k * ll < b && passes < 65_536 && out.len() < max {
         for n in &inside {
             let (t, d) = (n.t + k * ll, n.d.min(ls + ll - n.t));
-            if t < b && t + d > a && t >= 0.0 { out.push(Note { t, d, ..(*n).clone() }); }
+            if t < b && t + d > a && t >= 0.0 && out.len() < max { out.push(Note { t, d, ..(*n).clone() }); }
         }
         k += 1.0;
+        passes += 1;
     }
     out
 }

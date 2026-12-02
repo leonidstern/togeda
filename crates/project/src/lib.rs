@@ -148,7 +148,7 @@ impl Song {
                     let fpt = 60.0 / 120.0 / PPQ * self.rate;
                     let (o, end) = (c.span.o / fpt, (c.span.o + c.span.n) / fpt);
                     // At most 20,000 drawn notes a clip: a long loop of a dense pattern stays cheap to read and draw.
-                    let played: Vec<_> = edit::notes_in(ns, c.ml, o, end).into_iter().filter(|n| !n.off).take(20_000).collect();
+                    let played: Vec<_> = edit::notes_in_max(ns, c.ml, o, end, 20_000).into_iter().filter(|n| !n.off).collect();
                     let notes = played.iter().map(|n| (n.p.clamp(0, 127) as u8, (n.t.max(o) - o) / PPQ, ((n.t + n.d).min(end) - n.t.max(o)) / PPQ)).collect();
                     let vel = played.iter().map(|n| n.v.clamp(1, 127) as u8).collect();
                     let mut repeats = vec![];
