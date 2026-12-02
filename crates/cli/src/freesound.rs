@@ -24,10 +24,16 @@ pub fn license_words(l: &str) -> String {
 
 /// GET with the person's token: the status and the body (to `to` when given, else returned).
 fn get(url: &str, key: &str, to: Option<&Path>) -> Result<(u32, Vec<u8>)> {
+    use std::io::Write;
+    use std::process::Stdio;
+    // The token goes in through curl's config on stdin, never in the argument list (ps shows that).
     let mut c = Command::new("curl");
-    c.args(["-sS", "-L", "-H"]).arg(format!("Authorization: Token {key}")).args(["-w", "\n%{http_code}"]);
+    c.args(["-sS", "-L", "-K", "-", "-w", "\n%{http_code}"]);
     if let Some(p) = to { c.arg("-o").arg(p); }
-    let out = c.arg(url).output().map_err(|_| anyhow!("fetch failed"))?;
+    let mut child = c.arg(url).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().map_err(|_| anyhow!("fetch failed"))?;
+    let q = format!("Authorization: Token {key}").replace('\\', "\\\\").replace('"', "\\\"").replace(['\n', '\r'], "");
+    if let Some(mut i) = child.stdin.take() { let _ = writeln!(i, "header = \"{q}\""); }
+    let out = child.wait_with_output().map_err(|_| anyhow!("fetch failed"))?;
     if !out.status.success() { bail!("fetch failed"); }
     let mut body = out.stdout;
     let at = body.iter().rposition(|b| *b == b'\n').unwrap_or(0);
@@ -63,8 +69,13 @@ pub fn by_id(id: &str) -> Result<Fetched> {
     let file = dir.join(format!("{} {}.mp3", s("id"), strip_audio_ext(&clean)));
     if !file.exists() {
         let Some(url) = x["previews"]["preview-hq-mp3"].as_str().filter(|u| !u.is_empty()) else { bail!("{}: no preview to download", s("name")) };
-        let (code, _) = get(url, &key, Some(&file))?;
-        if !(200..300).contains(&code) { let _ = std::fs::remove_file(&file); bail!("{}: download failed ({code})", s("name")); }
+        // Download beside the final name and rename after a 2xx: a failed transfer leaves no half file for the next run.
+        let tmp = dir.join(format!(".part-{}-{}", std::process::id(), s("id")));
+        match get(url, &key, Some(&tmp)) {
+            Ok((code, _)) if (200..300).contains(&code) => std::fs::rename(&tmp, &file)?,
+            Ok((code, _)) => { let _ = std::fs::remove_file(&tmp); bail!("{}: download failed ({code})", s("name")); }
+            Err(e) => { let _ = std::fs::remove_file(&tmp); return Err(e); }
+        }
     }
     let name = s("name");
     let (license, user, url) = (s("license"), s("username"), s("url"));

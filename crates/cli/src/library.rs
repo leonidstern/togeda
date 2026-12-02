@@ -803,7 +803,7 @@ fn find_drum(w: &str) -> Option<String> {
     let alts = ["kick", "snare", "clap", "hat", "hihat", "hi-hat", "cymbal", "tom", "shaker"];
     let wordc = |c: u8| c.is_ascii_alphanumeric() || c == b'_';
     for i in 0..b.len() {
-        if i > 0 && wordc(b[i - 1]) { continue; }
+        if !w.is_char_boundary(i) || (i > 0 && wordc(b[i - 1])) { continue; }
         for al in alts {
             if w[i..].starts_with(al) {
                 let e = i + al.len();
@@ -823,7 +823,7 @@ fn find_role(w: &str) -> Option<String> {
     let b = w.as_bytes();
     let wordc = |c: u8| c.is_ascii_alphanumeric() || c == b'_';
     for i in 0..b.len() {
-        if i > 0 && wordc(b[i - 1]) { continue; }
+        if !w.is_char_boundary(i) || (i > 0 && wordc(b[i - 1])) { continue; }
         for al in ["pad", "bass", "pluck", "keys", "lead", "percussion", "texture"] {
             if w[i..].starts_with(al) { let e = i + al.len(); if e >= b.len() || !wordc(b[e]) { return Some(al.to_string()); } }
         }
@@ -1088,8 +1088,15 @@ fn freesound(words: &[String], a: &Args) -> Result<String> {
     let key_file = host::keep_dir().join("freesound.json");
     if let (Some(k), true) = (flag_str(a, "key"), words.is_empty()) {
         if let Some(d) = key_file.parent() { std::fs::create_dir_all(d)?; }
-        std::fs::write(&key_file, obj(vec![("key", s(k))]).compact())?;
-        #[cfg(unix)] { use std::os::unix::fs::PermissionsExt; let _ = std::fs::set_permissions(&key_file, std::fs::Permissions::from_mode(0o600)); }
+        // Mode 0600 from the first byte: the key is never readable by others, even for an instant.
+        #[cfg(unix)] {
+            use std::io::Write;
+            use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+            let mut f = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(&key_file)?;
+            f.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+            f.write_all(obj(vec![("key", s(k))]).compact().as_bytes())?;
+        }
+        #[cfg(not(unix))] { std::fs::write(&key_file, obj(vec![("key", s(k))]).compact())?; }
         return Ok("Freesound key saved (only this computer has it)".into());
     }
     let key = match std::env::var("FREESOUND_API_KEY") {
