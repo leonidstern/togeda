@@ -131,8 +131,14 @@ impl Editor {
         const OLD: [&str; 4] = ["vibes", "marks", "locks", "phrase"];
         let song = self.song();
         let Some(Value::Object(plan)) = song.score_plan.clone() else { return false };
-        if !OLD[..3].iter().any(|k| plan.contains_key(*k)) { return false; }
         let Some(map) = song.tempo.clone() else { return false };
+        // Locked bars before the first section (or with no sections) have no section to carry them: they stay in the
+        // plan, cut to end before the first section, so a later open finds nothing more to fold.
+        let locks = crate::locks::read_locks(Some(&Value::Object(plan.clone())));
+        let first = song.markers.first().map_or(i64::MAX, |m| map.bar_at(m.tick).floor() as i64 + 1);
+        let stay: Vec<(i64, i64)> = locks.iter().filter(|l| l.0 < first).map(|&(f, t)| (f, t.min(first - 1))).collect();
+        let moving = locks.iter().any(|l| l.1 >= first);
+        if !["vibes", "marks", "phrase"].iter().any(|k| plan.contains_key(*k)) && !moving && stay == locks { return false; }
         if let Some(Value::Object(vb)) = plan.get("vibes") {
             for (id, w) in vb {
                 let Some(w) = w.as_str().map(str::trim).filter(|w| !w.is_empty()) else { continue };
@@ -150,8 +156,7 @@ impl Editor {
                 self.add_comment(&anchor, t.trim(), &[], None);
             }
         }
-        let locks = crate::locks::read_locks(Some(&Value::Object(plan.clone())));
-        if !locks.is_empty() {
+        if moving {
             let ranges: Vec<(f64, f64)> = locks.iter().map(|&(f, t)| (bar_tick((f - 1) as f64), bar_tick(t as f64))).collect();
             let ids: Vec<String> = song.markers.iter().enumerate().filter(|(i, m)| {
                 let end = song.markers.get(i + 1).map_or(f64::INFINITY, |n| n.tick);
@@ -163,6 +168,7 @@ impl Editor {
         }
         let mut keep = plan.clone();
         for k in OLD { keep.remove(k); }
+        if !stay.is_empty() { keep.insert("locks".into(), Value::Array(stay.iter().map(|&(f, t)| serde_json::json!({ "from": f, "to": t })).collect())); }
         self.set_meta("scorePlan", (!keep.is_empty()).then(|| Value::Object(keep)).as_ref());
         self.commit();
         true

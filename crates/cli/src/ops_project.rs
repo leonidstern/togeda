@@ -30,7 +30,11 @@ pub fn lock_guard(o: &Open) -> Option<LockGuard> {
 }
 impl LockGuard {
     pub fn check(&self, o: &Open) -> Result<()> {
-        if togeda_project::locks::locked_print(&o.ed.song(), &self.locks) == self.before { return Ok(()); }
+        let after = o.ed.song();
+        // Every bar locked before stays locked: a section added, moved or deleted can't shorten a lock either.
+        let still = togeda_project::locks::song_locks(&after);
+        let kept = self.locks.iter().all(|l| still.iter().any(|a| a.0 <= l.0 && a.1 >= l.1));
+        if kept && togeda_project::locks::locked_print(&after, &self.locks) == self.before { return Ok(()); }
         let bars = self.locks.iter().map(|l| if l.1 >= togeda_project::locks::LAST_BAR { format!("{} to the end", l.0) } else { format!("{}-{}", l.0, l.1) }).collect::<Vec<_>>().join(", ");
         Err(CliError("locked", format!("bars {bars} are locked from Claude (Lock from Claude on their sections): leave them as they are (edit around them, or ask the person to unlock them); nothing saved")).into())
     }

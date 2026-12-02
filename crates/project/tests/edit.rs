@@ -288,6 +288,39 @@ fn an_old_plan_folds_into_section_notes_comments_and_locks() {
 }
 
 #[test]
+fn locked_bars_before_any_section_stay_locked_after_the_fold() {
+    let mut ed = open(1);
+    let bar = 4.0 * 960.0;
+    for m in ed.song().markers.clone() { ed.delete_marker(&m.id); }
+    ed.set_meta("scorePlan", Some(&serde_json::json!({ "locks": [{ "from": 10, "to": 12 }], "vibes": {} })));
+    ed.commit();
+    assert!(ed.fold_plan());
+    assert_eq!(togeda_project::locks::song_locks(&ed.song()), vec![(10, 12)], "no section to carry it: the lock stays");
+    assert!(!ed.fold_plan(), "nothing more to fold");
+    ed.add_marker(8.0 * bar, "Verse");
+    ed.set_meta("scorePlan", Some(&serde_json::json!({ "locks": [{ "from": 3, "to": 12 }] })));
+    ed.commit();
+    assert!(ed.fold_plan());
+    assert_eq!(togeda_project::locks::song_locks(&ed.song()), vec![(3, togeda_project::locks::LAST_BAR)], "bars 3-8 stay, the Verse takes the rest");
+    assert!(!ed.fold_plan());
+}
+
+#[test]
+fn a_copied_section_keeps_its_note_and_its_lock_from_claude() {
+    let mut ed = open(1);
+    let bar = 4.0 * 960.0;
+    for m in ed.song().markers.clone() { ed.delete_marker(&m.id); }
+    let a = ed.add_marker(0.0, "Verse");
+    ed.add_marker(8.0 * bar, "Chorus");
+    ed.set_marker_about(&a, Some("dark, sparse"));
+    ed.set_marker_no_agent(&[a.clone()], true);
+    let m = ed.song().markers.iter().find(|m| m.id == a).cloned().unwrap();
+    let id = ed.copy_song_range(0.0, 8.0 * bar, 16.0 * bar, Some(&m)).unwrap();
+    let c = ed.song().markers.iter().find(|m| m.id == id).cloned().unwrap();
+    assert_eq!((c.about.as_deref(), c.no_agent), (Some("dark, sparse"), true));
+}
+
+#[test]
 fn a_held_key_is_one_undo_step() {
     let mut ed = open(1);
     let id = ed.song().tracks[0].id.clone();
