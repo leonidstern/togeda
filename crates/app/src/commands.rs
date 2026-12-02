@@ -288,6 +288,22 @@ actions!(
         SelectAfterInsertLine,
         /// Clip › Move Clip Start / End to Playhead: the selected clips move so their start (or end) is at the playhead.
         MoveClipStartToPlayhead,
+        /// Option+→ and ←: the playhead to the next or previous hit in the selected tracks' audio (Pro Tools' Tab to Transients).
+        GoToNextHit,
+        GoToPreviousHit,
+        /// Shift+Option+→ and ←: the selected time grown to the next or previous hit.
+        SelectToNextHit,
+        SelectToPreviousHit,
+        /// Control+P and Control+;: the selected time (or the insert line) to the track above or below.
+        MoveSelectionUp,
+        MoveSelectionDown,
+        /// Control+Shift+P and Control+Shift+;: the selected time takes in the track above or below.
+        ExtendSelectionUp,
+        ExtendSelectionDown,
+        /// Option+P: the selected clips move to a start you type (a position, a time or the picture's timecode).
+        SpotClip,
+        /// Cmd+Shift+M: an empty MIDI clip over the selected time on a MIDI track, else one bar at the insert line.
+        InsertMidiClip,
         MoveClipEndToPlayhead,
         /// Clip › Save as MIDI File…: the selected MIDI clips as a .mid, a part per track.
         SaveAsMidiFile,
@@ -475,8 +491,8 @@ pub static COMMANDS: &[Command] = &[
     Command { name: "New Return Track", menu: "Track", place: Place::Editor, keys: same(&["cmd-alt-r"]), action: || Box::new(NewReturnTrack), line: false },
     Command { name: "Group Tracks", menu: "Track", place: Place::Timeline, keys: same(&["cmd-g"]), action: || Box::new(GroupTracks), line: false },
     Command { name: "Ungroup Tracks", menu: "Track", place: Place::Timeline, keys: same(&["cmd-shift-g"]), action: || Box::new(UngroupTracks), line: false },
-    Command { name: "Duplicate Track", menu: "Track", place: Place::Timeline, keys: same(&[]), action: || Box::new(DuplicateTrack), line: false },
-    Command { name: "Delete Track", menu: "Track", place: Place::Timeline, keys: same(&[]), action: || Box::new(DeleteTrack), line: false },
+    Command { name: "Duplicate Track", menu: "Track", place: Place::Timeline, keys: same(&["alt-shift-d"]), action: || Box::new(DuplicateTrack), line: false },
+    Command { name: "Delete Track", menu: "Track", place: Place::Timeline, keys: same(&["cmd-backspace"]), action: || Box::new(DeleteTrack), line: false },
     Command { name: "Find Track…", menu: "Track", place: Place::Timeline, keys: [&["cmd-alt-f"], &[], &[]], action: || Box::new(FindTrack), line: true },
     Command { name: "Move Selected Tracks Up", menu: "Track", place: Place::Timeline, keys: same(&["cmd-alt-up"]), action: || Box::new(MoveTracksUp), line: false },
     Command { name: "Move Selected Tracks Down", menu: "Track", place: Place::Timeline, keys: same(&["cmd-alt-down"]), action: || Box::new(MoveTracksDown), line: false },
@@ -487,6 +503,17 @@ pub static COMMANDS: &[Command] = &[
     Command { name: "Restore Next Selection", menu: "Edit", place: Place::Timeline, keys: same(&["cmd-alt-shift-z"]), action: || Box::new(RestoreNextSelection), line: false },
     Command { name: "Select Previous Clip", menu: "Edit", place: Place::Timeline, keys: [&["ctrl-cmd-l"], &[], &["left"]], action: || Box::new(SelectPreviousClip), line: false },
     Command { name: "Select Next Clip", menu: "Edit", place: Place::Timeline, keys: [&["ctrl-cmd-'"], &[], &["right"]], action: || Box::new(SelectNextClip), line: false },
+    // Pro Tools' hit navigation (Logic: Control+. and ,); the Select to keys are the same in every set (docs/guide/11-shortcuts.md).
+    Command { name: "Go to Next Hit", menu: "Edit", place: Place::Timeline, keys: [&["alt-right"], &["alt-right"], &["ctrl-."]], action: || Box::new(GoToNextHit), line: false },
+    Command { name: "Go to Previous Hit", menu: "Edit", place: Place::Timeline, keys: [&["alt-left", "alt-tab"], &["alt-left"], &["ctrl-,"]], action: || Box::new(GoToPreviousHit), line: false },
+    Command { name: "Select to Next Hit", menu: "Edit", place: Place::Timeline, keys: [&["shift-alt-right", "shift-tab"], &["shift-alt-right"], &["shift-alt-right"]], action: || Box::new(SelectToNextHit), line: false },
+    Command { name: "Select to Previous Hit", menu: "Edit", place: Place::Timeline, keys: [&["shift-alt-left", "shift-alt-tab"], &["shift-alt-left"], &["shift-alt-left"]], action: || Box::new(SelectToPreviousHit), line: false },
+    Command { name: "Move Selection to Track Above", menu: "Edit", place: Place::Timeline, keys: same(&["ctrl-p"]), action: || Box::new(MoveSelectionUp), line: false },
+    Command { name: "Move Selection to Track Below", menu: "Edit", place: Place::Timeline, keys: same(&["ctrl-;"]), action: || Box::new(MoveSelectionDown), line: false },
+    Command { name: "Extend Selection to Track Above", menu: "Edit", place: Place::Timeline, keys: same(&["ctrl-shift-p"]), action: || Box::new(ExtendSelectionUp), line: false },
+    Command { name: "Extend Selection to Track Below", menu: "Edit", place: Place::Timeline, keys: same(&["ctrl-shift-;"]), action: || Box::new(ExtendSelectionDown), line: false },
+    Command { name: "Spot Clip…", menu: "Clip", place: Place::Timeline, keys: same(&["alt-p"]), action: || Box::new(SpotClip), line: false },
+    Command { name: "Insert MIDI Clip", menu: "Clip", place: Place::Timeline, keys: same(&["cmd-shift-m"]), action: || Box::new(InsertMidiClip), line: false },
     Command { name: "Select All After Insert Line", menu: "Edit", place: Place::Timeline, keys: same(&[]), action: || Box::new(SelectAfterInsertLine), line: false },
     Command { name: "Session View", menu: "View", place: Place::Editor, keys: same(&["tab"]), action: || Box::new(ToggleSessionView), line: false },
     Command { name: "Show or Hide Overview", menu: "View", place: Place::Timeline, keys: same(&["cmd-alt-o"]), action: || Box::new(ShowOverview), line: false },

@@ -13,7 +13,7 @@ use project::types::Clip;
 
 /// What a panel asks.
 #[derive(Clone, Debug, PartialEq)]
-pub enum AskKind { Repeat, Normalize, RenameClip(String), FindTrack }
+pub enum AskKind { Repeat, Normalize, RenameClip(String), FindTrack, Spot }
 
 /// The open panel: one text field, Return or the main button goes.
 pub struct Ask {
@@ -291,6 +291,7 @@ impl Timeline {
             AskKind::Normalize => (crate::prefs::get(PREF_PEAK).and_then(|v| v.as_str().map(String::from)).unwrap_or_else(|| "-1".into()), "Peak level in dBFS"),
             AskKind::RenameClip(id) => (self.song_now(cx).and_then(|s| s.clips.iter().find(|c| &c.id == id).map(|c| c.name.clone())).unwrap_or_default(), "Clip name"),
             AskKind::FindTrack => (String::new(), "Track name"),
+            AskKind::Spot => (self.spot_clip_default(cx), "Start"),
         };
         if self.ask.is_some() { self.ask_close(cx); }
         if self.strip.is_some() { self.strip_close(cx); }
@@ -325,6 +326,10 @@ impl Timeline {
                 if text.is_empty() { return fail(self, "Type part of a track's name", cx); }
                 if self.find_track_go(&text, cx) { cx.notify(); } else { fail(self, "No track has that in its name", cx); }
             }
+            AskKind::Spot => match self.spot_go(&text, cx) {
+                Ok(()) => self.ask_close(cx),
+                Err(m) => fail(self, &m, cx),
+            },
             AskKind::RenameClip(id) => {
                 if text.is_empty() { return fail(self, "Type a name", cx); }
                 self.ask_close(cx);
@@ -358,6 +363,7 @@ impl Timeline {
             AskKind::Normalize => ("Normalize", "Peak level (dBFS)", "Normalize"),
             AskKind::RenameClip(_) => ("Rename Clip", "Name", "Rename"),
             AskKind::FindTrack => ("Find Track", "Track name (Return again finds the next)", "Find"),
+            AskKind::Spot => ("Spot Clip", "Start (a bar position, a time, or the picture's timecode)", "Spot"),
         };
         let me = cx.entity().downgrade();
         let (m1, m2, m3) = (me.clone(), me.clone(), me);

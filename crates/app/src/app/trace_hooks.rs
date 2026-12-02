@@ -55,6 +55,8 @@ macro_rules! every_action {
     GroupTracks, RestoreNextSelection, RestoreSelection, SelectNextClip, SelectPreviousClip, ShorterSelectedTracks,
     ShorterTracks, TallerSelectedTracks, TallerTracks, UngroupTracks, SendForReview, StopSharing,
     PasteAndFill, ShuffleDelete, InsertSilenceHere, CloseGaps, SelectAfterInsertLine, MoveClipStartToPlayhead,
+    GoToNextHit, GoToPreviousHit, SelectToNextHit, SelectToPreviousHit, MoveSelectionUp, MoveSelectionDown,
+    ExtendSelectionUp, ExtendSelectionDown, SpotClip, InsertMidiClip,
     MoveClipEndToPlayhead, SaveAsMidiFile, DuplicateAsAlias, LinkAsAliases, UnlinkAlias, MuteTrack, SoloTrack, SoloSafe,
     FindTrack, MoveTracksUp, MoveTracksDown, AllTracksBars, AllTracksTime, TrackHeightStandard, ShowComments, ShowNotes,
     ShowVersionHistory, ShowUndoHistory, AddSection, PreviousSection, NextSection, Buffer64, Buffer128, Buffer256,

@@ -37,6 +37,8 @@ mod timeline_kit;
 // Crossfade, Trim Clip, Heal, Repeat, Normalize, Reverse, Mute and Lock Clip, Rename Clip.
 #[path = "timeline_verbs.rs"]
 mod timeline_verbs;
+#[path = "timeline_clipedit.rs"]
+mod timeline_clipedit;
 // The menu bar's own verbs: Paste and Fill, Time ▸, Move to Playhead, aliases, Find Track…, Buffer Size ▸...
 #[path = "timeline_menubar.rs"]
 mod timeline_menubar;
@@ -916,7 +918,10 @@ impl Timeline {
         }
         let c = &self.data.project.tracks[h.track].clips[h.clip];
         let ids = if matches!(h.zone, Zone::Name) { self.sel.ids().to_vec() } else { vec![h.id.clone()] };
-        self.drag = Some(Drag { grab_start: c.start_beats, grab_len: c.len_beats, hit: h, start: (x, y), cur: (x, y), copy: alt, snap, moved: false, ids, mode: editor_core::edit::Mode::Move, fine: shift, x0_beats: self.view.x_beats });
+        // Option on an edge where two clips meet: both edges move together (Pro Tools' rolling edit).
+        let roll = alt && matches!(h.zone, Zone::EdgeL | Zone::EdgeR) && edit::roll_neighbor(&self.data.project, &h.id, c.start_beats, c.len_beats, h.zone == Zone::EdgeL).is_some();
+        let mode = if roll { editor_core::edit::Mode::Roll } else { editor_core::edit::Mode::Move };
+        self.drag = Some(Drag { grab_start: c.start_beats, grab_len: c.len_beats, hit: h, start: (x, y), cur: (x, y), copy: alt, snap, moved: false, ids, mode, fine: shift, x0_beats: self.view.x_beats });
     }
     fn mouse_move(&mut self, x: f32, y: f32, alt: bool, snap: bool, shift: bool) {
         if let Some(d) = self.drag.as_mut() {
@@ -1076,6 +1081,22 @@ impl Timeline {
                     return self.status(editor_core::clipverbs::locked_words(1));
                 }
                 self.edit("Stretch", cx, |e| e.stretch(&d.hit.id, left, edge));
+            }
+            Plan::Roll { left, edge } => {
+                if doc_song(self, cx).is_some_and(|s| editor_core::clipverbs::movable(&s, &[d.hit.id.clone()]).1 > 0) {
+                    return self.status(editor_core::clipverbs::locked_words(1));
+                }
+                if self.edit("Rolling Edit", cx, |e| e.roll(&d.hit.id, left, edge)) == Some(false) {
+                    self.status("The edit can't roll there: one of the clips has no more audio that way");
+                }
+            }
+            Plan::Repeat { end } => {
+                if doc_song(self, cx).is_some_and(|s| editor_core::clipverbs::movable(&s, &[d.hit.id.clone()]).1 > 0) {
+                    return self.status(editor_core::clipverbs::locked_words(1));
+                }
+                if let Some(made) = self.edit("Repeat Clip", cx, |e| e.loop_clip(&d.hit.id, end)) {
+                    self.status(if made.is_empty() { "No repeats: drag the loop corner past the clip's end".to_string() } else { format!("Repeated the clip: {} more", made.len()) });
+                }
             }
         }
     }
@@ -1333,6 +1354,16 @@ impl Render for Timeline {
             .on_action(cx.listener(|this, _: &commands::CloseGaps, _, cx| { this.close_gaps(cx); cx.notify() }))
             .on_action(cx.listener(|this, _: &commands::SelectAfterInsertLine, _, cx| { this.select_after_insert(cx); cx.notify() }))
             .on_action(cx.listener(|this, _: &commands::MoveClipStartToPlayhead, _, cx| { this.move_clips_to_playhead(true, cx); cx.notify() }))
+            .on_action(cx.listener(|this, _: &commands::GoToNextHit, _, cx| this.go_to_hit(1, false, cx)))
+            .on_action(cx.listener(|this, _: &commands::GoToPreviousHit, _, cx| this.go_to_hit(-1, false, cx)))
+            .on_action(cx.listener(|this, _: &commands::SelectToNextHit, _, cx| this.go_to_hit(1, true, cx)))
+            .on_action(cx.listener(|this, _: &commands::SelectToPreviousHit, _, cx| this.go_to_hit(-1, true, cx)))
+            .on_action(cx.listener(|this, _: &commands::MoveSelectionUp, _, cx| this.range_track(-1, false, cx)))
+            .on_action(cx.listener(|this, _: &commands::MoveSelectionDown, _, cx| this.range_track(1, false, cx)))
+            .on_action(cx.listener(|this, _: &commands::ExtendSelectionUp, _, cx| this.range_track(-1, true, cx)))
+            .on_action(cx.listener(|this, _: &commands::ExtendSelectionDown, _, cx| this.range_track(1, true, cx)))
+            .on_action(cx.listener(|this, _: &commands::SpotClip, window, cx| this.spot_open(window, cx)))
+            .on_action(cx.listener(|this, _: &commands::InsertMidiClip, _, cx| this.insert_midi_clip(cx)))
             .on_action(cx.listener(|this, _: &commands::MoveClipEndToPlayhead, _, cx| { this.move_clips_to_playhead(false, cx); cx.notify() }))
             .on_action(cx.listener(|this, _: &commands::SaveAsMidiFile, _, cx| { this.save_as_midi(cx); cx.notify() }))
             .on_action(cx.listener(|this, _: &commands::DuplicateAsAlias, _, cx| { this.duplicate_as_alias(cx); cx.notify() }))
@@ -1710,6 +1741,11 @@ impl Render for Timeline {
                                 cx.notify();
                                 return;
                             }
+                            if y >= this.view.top() && x >= this.view.lanes_x() && ev.click_count >= 2 && this.midi_double_click(x, y, cx) {
+                                window.focus(&this.focus, cx);
+                                cx.notify();
+                                return;
+                            }
                             if y >= this.view.top() && x >= this.view.lanes_x() {
                                 this.mouse_down(x, y, ev.modifiers.shift, ev.modifiers.alt, !ev.modifiers.platform, editor_core::drag_modes::slip_keys(ev.modifiers.control, ev.modifiers.platform, ev.modifiers.shift, ev.modifiers.alt), cx);
                                 if this.drag.is_some() { this.autoscroll(cx); }
@@ -1753,7 +1789,7 @@ impl Render for Timeline {
                             cx.notify();
                         }
                         if this.take_edit.is_some() && ev.pressed_button == Some(MouseButton::Left) {
-                            this.take_edit_move(lx, ly, ev.modifiers.platform);
+                            this.take_edit_move(lx, ly, ev.modifiers.platform, ev.modifiers.alt);
                             cx.notify();
                         }
                         if this.lane_drag.is_some() && ev.pressed_button == Some(MouseButton::Left) && this.take_move(lx) {
