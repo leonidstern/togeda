@@ -40,7 +40,7 @@ pub fn from_project(p: &Project, rate: f64, frames_of: &dyn Fn(&str) -> Option<f
                 length_ticks: midi.then(|| n / ((60.0 / 120.0 / PPQ) * rate)),
                 notes: if midi {
                     c.notes.iter().enumerate().map(|(k, &(pitch, start, len))| NoteIn {
-                        id: format!("n{k}"), p: pitch as f64, t: js_round(start * PPQ), d: js_round(len * PPQ), v: 100.0, c: None, r: None, off: false,
+                        id: format!("n{k}"), p: pitch as f64, t: js_round(start * PPQ), d: js_round(len * PPQ), v: c.vel.get(k).map_or(100.0, |&v| v as f64), c: None, r: None, off: false,
                     }).collect()
                 } else { vec![] },
                 cc: vec![],
