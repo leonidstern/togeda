@@ -1,22 +1,27 @@
 //! A track's inserts in its header (web ui/Inserts.tsx, Pro Tools' Edit window): one line per plug-in or rack, in the
-//! order they play, each with its on/off square and its full name. They sit under the knobs and the automation picker,
-//! across the header, and the header grows to fit them all (web main.tsx `autoHeight`): no "+N", no summary.
+//! order they play, each with its on/off square and its full name, under the name line and left of the number, S and
+//! the volume and pan boxes. Then "+ Add Plug-in" (or "+" under plug-ins), and the lines saying where the sound goes
+//! next (Output, a feedback loop, the mix group, the VCA, Input, Protected by). The header grows to fit its plug-ins
+//! and those lines (web main.tsx `autoHeight`); a header made shorter shows "N more in Track View" (`fit`).
 //! Geometry is relative to the header's top-left.
 use project::types::{Song, Track};
 use std::collections::HashMap;
 
-/// Left edge and width of the lines, first line's top, line height and the gap between lines (px). The first line sits
-/// under the picker (it ends at 62 px).
-pub const X: f32 = 10.0;
-pub const W: f32 = 240.0;
-pub const Y0: f32 = 64.0;
-pub const H: f32 = 16.0;
+/// Left edge and width of the lines (the header's body), the first line's top under the name line, a line's height
+/// and the gap between lines: 18 + 2, level with the boxes on the right (Leo 2026-10-28).
+pub const X: f32 = crate::header::BODY_X;
+pub const W: f32 = crate::header::BODY_R - crate::header::BODY_X;
+pub const Y0: f32 = 24.0;
+pub const H: f32 = 18.0;
 pub const GAP: f32 = 2.0;
-/// Room under the last line.
-pub const PAD: f32 = 2.0;
-/// The on/off square at a line's left, and where the name starts.
+pub const STEP: f32 = H + GAP;
+/// Main's first line sits under its loudness line; automation's pickers under the name take a line.
+pub const MAIN_EXTRA: f32 = 13.0;
+pub const AUTO_EXTRA: f32 = STEP;
+/// The on/off square at a line's left (in a 14 px button 2 px in), and where the name starts.
 pub const SQUARE: f32 = 8.0;
-pub const NAME_X: f32 = 16.0;
+pub const SQUARE_X: f32 = 5.0;
+pub const NAME_X: f32 = 20.0;
 
 /// One thing in the chain: a plug-in, or a rack standing for its plug-ins.
 #[derive(Clone, Debug, PartialEq)]
@@ -25,11 +30,19 @@ pub struct Unit { pub key: String, pub name: String, pub off: bool, pub rack: bo
 /// The key of the "+" line under a track's inserts.
 pub const PLUS: &str = "+";
 
-/// One drawn line: an insert (a rack's key starts with `rack:`), or the "+" line (`plus`) that adds a plug-in.
-/// `tag` is what the app says at the line's right end (Inserts.tsx): its latency in ms, or a rack's plug-in count, or
-/// a status word (`warn`) when the plug-in isn't running.
+/// What a line is: an insert, "N more in Track View", the "+" that adds a plug-in, or a line after them (`Tail`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind { Insert, More, Plus, Tail }
+
+/// One drawn line: an insert (a rack's key starts with `rack:`), the "+" line (`plus`), "N more" or a tail line.
+/// `tag` is what the app says at an insert's right end (Inserts.tsx): its latency in ms, or a rack's plug-in count, or
+/// a status word (`warn`) when the plug-in isn't running. A tail line's `warn` is red (a feedback loop), `off` grey (a
+/// mix group that is off); its `unit` names what it is (`to`, `loop`, `mix`, `vca`, `from`, `protect`).
 #[derive(Clone, Debug, PartialEq)]
-pub struct Line { pub unit: String, pub name: String, pub off: bool, pub rack: bool, pub plus: bool, pub tag: Option<String>, pub warn: bool }
+pub struct Line { pub unit: String, pub name: String, pub off: bool, pub rack: bool, pub plus: bool, pub tag: Option<String>, pub warn: bool, pub kind: Kind }
+impl Line {
+    fn new(kind: Kind, unit: &str, name: String) -> Line { Line { unit: unit.into(), name, off: false, rack: false, plus: kind == Kind::Plus, tag: None, warn: false, kind } }
+}
 
 /// A plug-in's latency as the line says it: `samples` at the engine's 48 kHz (latency.ts fmtLatency).
 pub fn fmt_latency(samples: f64) -> String { format!("{:.1} ms", samples / 48000.0 * 1000.0) }
@@ -87,27 +100,78 @@ pub fn units(t: &Track) -> Vec<Unit> {
     out
 }
 
-/// Every insert as a line, in play order, then the "+" line that adds a plug-in (a track with none shows no lines at
-/// all, so its header keeps its height; a VCA has no plug-ins).
+/// Every insert as a line, in play order (what the app reports of each is added with `Line::report`).
 pub fn lines(t: &Track) -> Vec<Line> {
-    let mut v: Vec<Line> = units(t).into_iter()
-        .map(|u| Line { tag: u.rack.then(|| u.count.to_string()), unit: u.key, name: u.name, off: u.off, rack: u.rack, plus: false, warn: false })
-        .collect();
-    if !v.is_empty() { v.push(Line { unit: PLUS.into(), name: "+".into(), off: false, rack: false, plus: true, tag: None, warn: false }); }
+    units(t).into_iter()
+        .map(|u| Line { tag: u.rack.then(|| u.count.to_string()), unit: u.key, name: u.name, off: u.off, rack: u.rack, plus: false, warn: false, kind: Kind::Insert })
+        .collect()
+}
+
+/// The lines after the inserts (Headers.tsx `tail`), in the web's order: where it plays when that isn't Main (a member
+/// playing into its own group needs none), a feedback loop, its mix group, its VCA, what it records from, Protected by.
+pub fn tail(song: &Song, t: &Track) -> Vec<Line> {
+    let mut v = vec![];
+    let name_of = |id: &str| song.tracks.iter().chain(&song.returns).find(|x| x.id == id).map(|x| x.name.clone());
+    let route = song.routes.iter().find(|(id, _)| id == &t.id).map(|(_, r)| r);
+    if let Some(to) = route.and_then(|r| r.to.as_deref()).filter(|to| Some(*to) != t.parent.as_deref()).and_then(name_of) {
+        v.push(Line::new(Kind::Tail, "to", format!("→ {to}")));
+    }
+    if route.is_some_and(|r| r.problem.as_deref() == Some("loop")) {
+        v.push(Line { warn: true, ..Line::new(Kind::Tail, "loop", "Loop: plays to Main".into()) });
+    }
+    if let Some(g) = t.mix.as_ref().and_then(|m| song.mix_groups.iter().find(|g| &g.id == m)) {
+        v.push(Line { off: !g.on, ..Line::new(Kind::Tail, "mix", format!("Mix group: {}{}", g.name, if g.on { "" } else { " (off)" })) });
+    }
+    if let Some(vca) = t.vca_of.as_ref().and_then(|id| song.tracks.iter().find(|x| &x.id == id && x.vca)) {
+        v.push(Line::new(Kind::Tail, "vca", format!("VCA: {}", vca.name)));
+    }
+    if let Some(from) = input_name(song, t) { v.push(Line::new(Kind::Tail, "from", format!("← {from}"))); }
+    if let Some(by) = t.protect.as_ref().and_then(|p| p["name"].as_str()) { v.push(Line::new(Kind::Tail, "protect", format!("Protected by {by}"))); }
+    v
+}
+/// What a track records from, as its tail line names it: an interface pair, the microphone, or another track.
+fn input_name(song: &Song, t: &Track) -> Option<String> {
+    let i = t.input.as_deref()?;
+    if let Some(p) = i.strip_prefix("hw:").and_then(|p| p.parse::<u32>().ok()) { return Some(crate::record::pair_name(p)); }
+    if i == "mic" { return Some("Mic".into()); }
+    song.tracks.iter().chain(&song.returns).find(|x| x.id == i && x.id != t.id).map(|x| x.name.clone())
+}
+/// The tail lines a header grows for (web `autoHeight`): Output, a loop and Input; the others show when there is room.
+fn tail_grows(song: &Song, t: &Track) -> usize {
+    tail(song, t).iter().filter(|l| matches!(l.unit.as_str(), "to" | "loop" | "from")).count()
+}
+
+/// How many lines fit in a header `h` px tall whose first line is `y0` down (Inserts.tsx `insertLines`).
+pub fn room(h: f32, y0: f32) -> usize { ((h - y0 + GAP) / STEP).floor().max(0.0) as usize }
+
+/// The lines a header shows in `room` lines (Inserts.tsx): the inserts, then the "+" when there is a line left for it
+/// ("+ Add Plug-in" with none), then the tail. When the inserts don't all fit, the last line says how many more and
+/// opens Track View. `edit`: the person can edit (no "+" otherwise); a VCA has no plug-ins and no "+".
+pub fn fit(inserts: &[Line], tail: &[Line], room: usize, edit: bool, vca: bool) -> Vec<Line> {
+    let ins = room.saturating_sub(tail.len());
+    let fits = inserts.len() <= ins;
+    let shown = if fits { inserts.len() } else { ins.saturating_sub(1) };
+    let more = inserts.len() - shown;
+    let plus = edit && fits && inserts.len() < ins && !vca;
+    let keep = room.saturating_sub(shown + usize::from(more > 0) + usize::from(plus));
+    let mut v: Vec<Line> = inserts[..shown].to_vec();
+    if more > 0 { v.push(Line::new(Kind::More, "more", format!("{more} more in Track View"))); }
+    if plus { v.push(Line::new(Kind::Plus, PLUS, if inserts.is_empty() { "+ Add Plug-in".into() } else { "+".into() })); }
+    v.extend(tail.iter().take(keep).cloned());
     v
 }
 
 /// The inserts among the lines (without the "+").
-pub fn inserts_in(lines: &[Line]) -> &[Line] { &lines[..lines.iter().take_while(|l| !l.plus).count()] }
+pub fn inserts_in(lines: &[Line]) -> &[Line] { &lines[..lines.iter().take_while(|l| l.kind == Kind::Insert).count()] }
 
 /// Where a dragged insert would go: before the insert whose middle is below `rel_y` (relative to the header's top),
-/// or after the last one. `n` counts the inserts, not the "+" line.
-pub fn place_at(rel_y: f32, n: usize) -> usize {
-    (0..n).filter(|i| Y0 + *i as f32 * (H + GAP) + H / 2.0 < rel_y).count()
+/// or after the last one. `n` counts the inserts shown, not the "+" line; `y0` is where the first line is.
+pub fn place_at(rel_y: f32, y0: f32, n: usize) -> usize {
+    (0..n).filter(|i| y0 + *i as f32 * STEP + H / 2.0 < rel_y).count()
 }
 
 /// The y (relative to the header) of the 1 px line that shows `place`: in the gap above that insert, or under the last.
-pub fn place_line_y(place: usize) -> f32 { Y0 + place as f32 * (H + GAP) - GAP / 2.0 }
+pub fn place_line_y(y0: f32, place: usize) -> f32 { y0 + place as f32 * STEP - GAP / 2.0 }
 
 /// The chain index a drop at `place` (among `track`'s units) goes to: where that unit's first plug-in is, else the end.
 pub fn chain_index(t: &Track, place: usize) -> usize {
@@ -141,58 +205,68 @@ pub fn refused(from: &Track, unit: &str, to: &Track) -> Option<String> {
     None
 }
 
-/// A header's height for `n` inserts: the default `base`, or what the lines need when that is more.
-pub fn height(base: f32, n: usize) -> f32 {
-    if n == 0 { base } else { base.max(Y0 + n as f32 * (H + GAP) + PAD) }
+/// A header's height for `n` lines (inserts, the "+" and the tail lines it grows for): the default `base`, or what
+/// the name line and the lines need when that is more (web `autoHeight`; Main has its loudness line too).
+pub fn height(base: f32, n: usize, main: bool) -> f32 {
+    base.max(Y0 - GAP + if main { MAIN_EXTRA } else { 0.0 } + n as f32 * STEP)
 }
 
 /// The key Main's number of inserts goes under in `counts` (the mixer's `MAIN_ID`).
 pub const MAIN_KEY: &str = "master";
 
-/// Each track's number of lines (its inserts and the "+") by id, Main's under `MAIN_KEY`, for the rows' heights (tracks with none are left out).
-pub fn counts(song: &Song) -> HashMap<String, usize> { counts_of(&song.tracks, song.main.as_ref()) }
-fn counts_of(tracks: &[Track], main: Option<&Track>) -> HashMap<String, usize> {
-    let lines = |t: &Track| lines(t).len();
-    let main = main.into_iter().map(|t| (MAIN_KEY.to_string(), lines(t)));
-    tracks.iter().map(|t| (t.id.clone(), lines(t))).chain(main).filter(|(_, n)| *n > 0).collect()
+/// Each track's number of lines for its height (its inserts, the "+" and the tail lines it grows for) by id, Main's
+/// under `MAIN_KEY`.
+pub fn counts(song: &Song) -> HashMap<String, usize> {
+    let n = |t: &Track| units(t).len() + 1 + tail_grows(song, t);
+    let main = song.main.iter().map(|t| (MAIN_KEY.to_string(), units(t).len() + 1));
+    song.tracks.iter().map(|t| (t.id.clone(), n(t))).chain(main).collect()
 }
 
-/// A line's rectangle (x, y, w, h) in a header whose top-left is (x, y).
-pub fn rect(x: f32, y: f32, i: usize) -> (f32, f32, f32, f32) { (x + X, y + Y0 + i as f32 * (H + GAP), W, H) }
+/// A line's rectangle (x, y, w, h) in a header whose top-left is (x, y) and whose first line is `y0` down.
+/// `indent` is a group member's (12 px a group it sits in): its lines move right and narrow, as the web's body does.
+pub fn rect(x: f32, y: f32, y0: f32, i: usize, indent: f32) -> (f32, f32, f32, f32) { (x + X + indent, y + y0 + i as f32 * STEP, W - indent, H) }
 
 /// What a press at (px, py), relative to the header's top-left, lands on: the line, and whether it was the square.
-pub fn hit(px: f32, py: f32, n: usize) -> Option<(usize, bool)> {
-    if px < X || px >= X + W || py < Y0 { return None; }
-    let i = ((py - Y0) / (H + GAP)).floor() as usize;
-    if i >= n || (py - Y0) - i as f32 * (H + GAP) >= H { return None; }
-    Some((i, px - X < NAME_X))
+pub fn hit(px: f32, py: f32, y0: f32, n: usize, indent: f32) -> Option<(usize, bool)> {
+    let px = px - indent;
+    if px < X || px >= X + W - indent || py < y0 { return None; }
+    let i = ((py - y0) / STEP).floor() as usize;
+    if i >= n || (py - y0) - i as f32 * STEP >= H { return None; }
+    Some((i, px - X < NAME_X - 2.0))
 }
 
-/// The buttons above the headers (Headers.tsx `topButton`): "+ Audio", "+ MIDI" and "+ Video" in the corner left of the ruler.
+/// The buttons above the headers (Headers.tsx `topButton`): "+ Audio", "+ MIDI", Automation (lit while automation is
+/// shown, A) and "+ Video" (the track count instead once the project has a picture), sized to their words.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Add { Audio, Midi, Video }
+pub enum Add { Audio, Midi, Automation, Video }
 pub const ADD_X: f32 = 10.0;
-pub const ADD_Y: f32 = 10.0;
-pub const ADD_W: f32 = 56.0;
 pub const ADD_H: f32 = 22.0;
 pub const ADD_GAP: f32 = 4.0;
-pub const ADD: [(Add, &str); 3] = [(Add::Audio, "+ Audio"), (Add::Midi, "+ MIDI"), (Add::Video, "+ Video")];
+pub const ADD: [(Add, &str, f32); 4] = [(Add::Audio, "+ Audio", 52.0), (Add::Midi, "+ MIDI", 46.0), (Add::Automation, "Automation", 71.0), (Add::Video, "+ Video", 53.0)];
+/// The buttons' top in a corner `h` tall (centered, as the web's column).
+pub fn add_y(h: f32) -> f32 { ((h - ADD_H) / 2.0).floor() }
 
-/// A button's rectangle (x, y, w, h) in a corner whose top-left is (x, y).
-pub fn add_rect(x: f32, y: f32, i: usize) -> (f32, f32, f32, f32) { (x + ADD_X + i as f32 * (ADD_W + ADD_GAP), y + ADD_Y, ADD_W, ADD_H) }
+/// A button's rectangle (x, y, w, h) in a corner whose top-left is (x, y) and which is `h` tall.
+pub fn add_rect(x: f32, y: f32, h: f32, i: usize) -> (f32, f32, f32, f32) {
+    let left: f32 = ADD[..i].iter().map(|b| b.2 + ADD_GAP).sum();
+    (x + ADD_X + left, y + add_y(h), ADD[i].2, ADD_H)
+}
 
 /// The info bar's words for a button (web data-info).
 pub fn add_words(a: Add) -> &'static str {
     match a {
         Add::Audio => "New Audio Track: for recordings and audio files",
         Add::Midi => "New MIDI Track: for notes, the piano roll and an instrument plug-in (Cmd+Option+Shift+T)",
+        Add::Automation => "Show automation on the tracks; no track changes height (A)",
         Add::Video => "Add Video: the cut to score to (.mp4, .mov, .m4v), played in the picture window",
     }
 }
 
-/// The button under (px, py), relative to the corner's top-left.
-pub fn add_at(px: f32, py: f32) -> Option<Add> {
-    ADD.iter().enumerate().find(|(i, _)| { let r = add_rect(0.0, 0.0, *i); px >= r.0 && px < r.0 + r.2 && py >= r.1 && py < r.1 + r.3 }).map(|(_, (a, _))| *a)
+/// The button under (px, py), relative to the corner's top-left, in a corner `h` tall. `video`: the project has a
+/// picture, so the last place is the track count.
+pub fn add_at(px: f32, py: f32, h: f32, video: bool) -> Option<Add> {
+    ADD.iter().enumerate().filter(|(_, b)| !(video && b.0 == Add::Video))
+        .find(|(i, _)| { let r = add_rect(0.0, 0.0, h, *i); px >= r.0 && px < r.0 + r.2 && py >= r.1 && py < r.1 + r.3 }).map(|(_, b)| b.0)
 }
 
 #[cfg(test)]
@@ -200,11 +274,34 @@ mod tests {
     #[test]
     fn the_corner_buttons_are_found() {
         use super::*;
-        assert_eq!(add_at(ADD_X + 3.0, ADD_Y + 3.0), Some(Add::Audio));
-        assert_eq!(add_at(ADD_X + ADD_W + ADD_GAP + 3.0, ADD_Y + 3.0), Some(Add::Midi));
-        assert_eq!(add_at(ADD_X + 2.0 * (ADD_W + ADD_GAP) + 3.0, ADD_Y + 3.0), Some(Add::Video));
-        assert_eq!(add_at(ADD_X + ADD_W + 1.0, ADD_Y + 3.0), None); // the gap
-        assert_eq!(add_at(ADD_X + 3.0, 2.0), None);
+        let (h, y) = (56.0, add_y(56.0) + 3.0);
+        assert_eq!(add_at(ADD_X + 3.0, y, h, false), Some(Add::Audio));
+        assert_eq!(add_at(ADD_X + 52.0 + ADD_GAP + 3.0, y, h, false), Some(Add::Midi));
+        assert_eq!(add_at(ADD_X + 102.0 + 2.0 * ADD_GAP + 3.0, y, h, false), Some(Add::Automation));
+        let v = add_rect(0.0, 0.0, h, 3);
+        assert_eq!(add_at(v.0 + 3.0, y, h, false), Some(Add::Video));
+        assert_eq!(add_at(v.0 + 3.0, y, h, true), None, "the track count, once there is a picture");
+        assert_eq!(add_at(ADD_X + 52.0 + 1.0, y, h, false), None); // the gap
+        assert_eq!(add_at(ADD_X + 3.0, 2.0, h, false), None);
+        assert!(v.0 + v.2 <= crate::header::W, "all four fit in the corner");
+    }
+    #[test]
+    fn a_header_fits_its_lines_as_the_web() {
+        use super::*;
+        let ins = |n: usize| (0..n).map(|i| Line::new(Kind::Insert, &format!("p{i}"), format!("P{i}"))).collect::<Vec<_>>();
+        let kinds = |v: Vec<Line>| v.into_iter().map(|l| (l.kind, l.name)).collect::<Vec<_>>();
+        assert_eq!(room(64.0, Y0), 2, "a 64 px track has two lines");
+        assert_eq!(kinds(fit(&[], &[], 2, true, false)), [(Kind::Plus, "+ Add Plug-in".to_string())]);
+        assert_eq!(kinds(fit(&ins(1), &[], 2, true, false)), [(Kind::Insert, "P0".into()), (Kind::Plus, "+".into())]);
+        assert_eq!(kinds(fit(&ins(2), &[], 2, true, false)), [(Kind::Insert, "P0".into()), (Kind::Insert, "P1".into())], "no room for the +");
+        assert_eq!(kinds(fit(&ins(4), &[], 2, true, false)), [(Kind::Insert, "P0".into()), (Kind::More, "3 more in Track View".into())]);
+        assert!(fit(&[], &[], 2, false, false).is_empty(), "no + for someone who can't edit");
+        assert!(fit(&[], &[], 2, true, true).is_empty(), "a VCA has no plug-ins");
+        let to = vec![Line::new(Kind::Tail, "to", "→ Drums".into())];
+        assert_eq!(kinds(fit(&[], &to, 2, true, false)), [(Kind::Plus, "+ Add Plug-in".into()), (Kind::Tail, "→ Drums".into())]);
+        assert_eq!(height(64.0, 1, false), 64.0);
+        assert_eq!(height(64.0, 3, false), 82.0, "two plug-ins and the +: as the guide's Drums");
+        assert_eq!(height(64.0, 3, true), 95.0);
     }
     use super::*;
     use project::types::{FxRack, FxSlot};
@@ -248,33 +345,38 @@ mod tests {
     fn every_insert_is_a_line_and_the_header_grows() {
         let t = track(vec![slot("a", "A", "", None), slot("b", "B", "", None), slot("c", "C", "", None)]);
         let l = lines(&t);
-        assert_eq!(l.iter().map(|l| l.name.as_str()).collect::<Vec<_>>(), ["A", "B", "C", "+"]);
-        assert!(l[3].plus && !l[2].plus);
-        assert_eq!(inserts_in(&l).len(), 3);
-        assert!(lines(&track(vec![])).is_empty(), "no plug-ins, no lines: the header keeps its height");
-        assert_eq!(height(64.0, 0), 64.0);
-        assert_eq!(height(64.0, 1), 84.0, "one insert already needs more than the default");
-        assert_eq!(height(64.0, 3), Y0 + 3.0 * (H + GAP) + PAD);
-        assert!(height(64.0, 3) > height(64.0, 2));
+        assert_eq!(l.iter().map(|l| l.name.as_str()).collect::<Vec<_>>(), ["A", "B", "C"]);
+        assert_eq!(inserts_in(&fit(&l, &[], 4, true, false)).len(), 3);
+        assert_eq!(height(64.0, 1, false), 64.0, "an empty track keeps the default: its \"+ Add Plug-in\" fits");
+        assert_eq!(height(64.0, 4, false), Y0 - GAP + 4.0 * STEP);
         // the last line ends inside the header
-        let r = rect(0.0, 0.0, 2);
-        assert!(r.1 + r.3 <= height(64.0, 3));
+        let r = rect(0.0, 0.0, Y0, 3, 0.0);
+        assert!(r.1 + r.3 <= height(64.0, 4, false));
+        assert_eq!(room(height(64.0, 4, false), Y0), 4);
     }
     #[test]
-    fn counts_include_main_and_skip_empty_chains() {
-        let mut tracks = vec![Track { id: "t1".into(), fx: vec![slot("a", "A", "", None), slot("b", "B", "", Some("r"))], ..Default::default() }, Track { id: "t2".into(), ..Default::default() }];
-        tracks[0].racks.push(FxRack { id: "r".into(), name: "Bus".into(), bypass: false, folded: false, show_macros: false, show_devices: false, macro_count: 0, macros: vec![], preset: None, extra: Default::default() });
-        let main = Track { id: "m".into(), fx: vec![slot("x", "X", "", None)], ..Default::default() };
-        let c = counts_of(&tracks, Some(&main));
-        assert_eq!((c.get("t1"), c.get("t2"), c.get(MAIN_KEY)), (Some(&3), None, Some(&2)), "the \"+\" line counts");
+    fn counts_include_main_the_plus_and_where_it_plays() {
+        let mut song = project::open_song(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../fixtures/parity/mix.togeda")).unwrap();
+        song.routes.clear();
+        song.mix_groups.clear();
+        song.tracks = vec![Track { id: "t1".into(), fx: vec![slot("a", "A", "", None), slot("b", "B", "", Some("r"))], ..Default::default() }, Track { id: "t2".into(), name: "Bus".into(), ..Default::default() }];
+        song.tracks[0].racks.push(FxRack { id: "r".into(), name: "Bus".into(), bypass: false, folded: false, show_macros: false, show_devices: false, macro_count: 0, macros: vec![], preset: None, extra: Default::default() });
+        song.routes.push(("t1".into(), project::types::Route { to: Some("t2".into()), wanted: None, problem: None }));
+        song.main = Some(Track { id: "m".into(), fx: vec![slot("x", "X", "", None)], ..Default::default() });
+        let c = counts(&song);
+        assert_eq!((c.get("t1"), c.get("t2"), c.get(MAIN_KEY)), (Some(&4), Some(&1), Some(&2)), "the \"+\" and → Bus count");
+        assert_eq!(tail(&song, &song.tracks[0])[0].name, "→ Bus");
     }
     #[test]
     fn hits_find_the_line_and_the_square() {
-        assert_eq!(hit(X + 3.0, Y0 + 2.0, 2), Some((0, true)));
-        assert_eq!(hit(X + 40.0, Y0 + H + GAP + 2.0, 2), Some((1, false)));
-        assert_eq!(hit(X + 40.0, Y0 + H + 1.0, 2), None); // the gap
-        assert_eq!(hit(X + 40.0, Y0 + 2.0 * (H + GAP) + 1.0, 2), None);
-        assert_eq!(hit(X - 1.0, Y0 + 2.0, 2), None);
+        assert_eq!(hit(X + 3.0, Y0 + 2.0, Y0, 2, 0.0), Some((0, true)));
+        assert_eq!(hit(X + 40.0, Y0 + STEP + 2.0, Y0, 2, 0.0), Some((1, false)));
+        assert_eq!(hit(X + 40.0, Y0 + H + 1.0, Y0, 2, 0.0), None); // the gap
+        assert_eq!(hit(X + 40.0, Y0 + 2.0 * STEP + 1.0, Y0, 2, 0.0), None);
+        assert_eq!(hit(X - 1.0, Y0 + 2.0, Y0, 2, 0.0), None);
+        assert_eq!(hit(X + 3.0, Y0 + 2.0, Y0, 2, 12.0), None, "a member's lines start 12 px further in");
+        assert_eq!(hit(X + 15.0, Y0 + 2.0, Y0, 2, 12.0), Some((0, true)));
+        assert_eq!(rect(0.0, 0.0, Y0, 0, 12.0).2, W - 12.0);
     }
 
     #[test]
@@ -298,11 +400,11 @@ mod tests {
     }
     #[test]
     fn a_drop_goes_before_the_line_whose_middle_is_below() {
-        assert_eq!(place_at(Y0 + 1.0, 3), 0);
-        assert_eq!(place_at(Y0 + H / 2.0 + 1.0, 3), 1);
-        assert_eq!(place_at(Y0 + 2.0 * (H + GAP) + H, 3), 3);
-        assert_eq!(place_at(0.0, 3), 0);
-        assert!(place_line_y(1) < place_line_y(2));
+        assert_eq!(place_at(Y0 + 1.0, Y0, 3), 0);
+        assert_eq!(place_at(Y0 + H / 2.0 + 1.0, Y0, 3), 1);
+        assert_eq!(place_at(Y0 + 2.0 * STEP + H, Y0, 3), 3);
+        assert_eq!(place_at(0.0, Y0, 3), 0);
+        assert!(place_line_y(Y0, 1) < place_line_y(Y0, 2));
     }
     #[test]
     fn the_chain_index_follows_racks_and_the_end() {
