@@ -65,14 +65,17 @@ pub fn attach(doc: &Entity<Doc>, cx: &mut App, playing: impl Fn(&App) -> Option<
             // The window's own save: nothing to bring in (and no file read on the window's thread after every edit).
             if doc.read_with(cx, |d, _| d.edit.wrote_it()).unwrap_or(false) { continue; }
             let news = match doc.read_with(cx, |d, _| fe::news_in_file(&d.edit)) { Ok(n) => n.ok().flatten(), Err(_) => break };
-            if let (Some(n), Some(p)) = (&news, cx.update(|cx| playing(cx))) {
-                let (target, bar, wraps) = fe::landing(&p.map, p.now, n.structural, &p.sections, p.looped);
-                let text = fe::waiting_line(&n.label, bar);
+            if let (Some((n, _)), Some(p)) = (&news, cx.update(|cx| playing(cx))) {
+                let mut wait = fe::Wait::new(&p, n.structural);
+                let mut text = fe::waiting_line(&n.label, wait.bar);
                 cx.update(|cx| crate::info::drag(cx, &text));
-                let mut last = p.now;
                 while let Some(q) = cx.update(|cx| playing(cx)) {
-                    if fe::landed(target, wraps, last, q.now) { break; }
-                    last = q.now;
+                    match wait.step(&q) {
+                        fe::Step::Landed => break,
+                        // The loop changed: the edit lands somewhere else now.
+                        fe::Step::Moved => { text = fe::waiting_line(&n.label, wait.bar); cx.update(|cx| crate::info::drag(cx, &text)); }
+                        fe::Step::Waiting => {}
+                    }
                     cx.background_executor().timer(Duration::from_millis(4)).await;
                 }
                 // The line stays a moment after it landed.
@@ -82,9 +85,13 @@ pub fn attach(doc: &Entity<Doc>, cx: &mut App, playing: impl Fn(&App) -> Option<
                     cx.update(|cx| if cx.try_global::<crate::info::Info>().is_some_and(|i| i.text() == t2) { crate::info::drag(cx, "") });
                 }).detach();
             }
-            let r = doc.update(cx, |d, cx| d.bring_in(cx));
+            // The revision the landing was worked out for comes in; a newer save is news of its own (the stamp moved).
+            let r = match &news {
+                Some((_, parts)) => doc.update(cx, |d, cx| d.bring_in_parts(parts, cx)),
+                None => doc.update(cx, |d, cx| d.bring_in(cx)),
+            };
             match r {
-                Ok(Ok(true)) => cx.update(|cx| on_brought_in(cx, format!("Brought in {} from the project's folder.", news.map_or_else(|| "an agent's edits".to_string(), |n| n.label)))),
+                Ok(Ok(true)) => cx.update(|cx| on_brought_in(cx, format!("Brought in {} from the project's folder.", news.map_or_else(|| "an agent's edits".to_string(), |(n, _)| n.label)))),
                 Ok(Ok(false)) => {}
                 Ok(Err(e)) => cx.update(|cx| on_brought_in(cx, format!("Couldn't read the file: {e}"))),
                 Err(_) => break,

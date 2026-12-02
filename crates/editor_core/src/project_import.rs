@@ -38,8 +38,19 @@ pub struct Incoming {
     _scratch: Scratch,
 }
 
-/// Reads `file` (off the window's thread: it reads and writes audio).
-pub fn read(file: &Path) -> Result<Incoming> {
+/// The file read into a scratch project, not opened yet: everything here can cross threads, so the slow part (parsing,
+/// writing its audio, planning and copying the audio into the project) runs off the window's thread, and only
+/// `open` (reading the small scratch project) runs on it.
+pub struct Prepared {
+    pub kind: Kind,
+    pub file: String,
+    made: PathBuf,
+    pub skipped: Vec<String>,
+    scratch: Scratch,
+}
+
+/// Reads `file` into a scratch project (slow: it reads and writes audio; off the window's thread).
+pub fn prepare(file: &Path) -> Result<Prepared> {
     let kind = Kind::of(file).ok_or_else(|| anyhow!("That isn't an AAF or DAWproject file."))?;
     let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
     let scratch = Scratch(std::env::temp_dir().join(format!("togeda-import-{}-{nanos}", std::process::id())));
@@ -48,23 +59,49 @@ pub fn read(file: &Path) -> Result<Incoming> {
         Kind::Aaf => { let r = crate::aaf::import_new(file, &scratch.0)?; (r.file, r.skipped) }
         Kind::Dawproject => { let r = crate::dawproject::import_new(file, &scratch.0)?; (r.file, r.skipped) }
     };
-    let src = Source::open(&made)?;
     let name = file.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-    Ok(Incoming { kind, file: name, src, skipped, _scratch: scratch })
+    Ok(Prepared { kind, file: name, made, skipped, scratch })
 }
+
+impl Prepared {
+    /// What `Incoming::plan` will say, read here so the audio can be copied before the window opens the project.
+    pub fn plan(&self) -> Result<(tc::Plan, Vec<PathBuf>)> {
+        let src = Source::open(&self.made)?;
+        Ok((plan_of(&src.song()), src.dirs()))
+    }
+    /// Opens the scratch project to copy from.
+    pub fn open(self) -> Result<Incoming> {
+        let src = Source::open(&self.made)?;
+        Ok(Incoming { kind: self.kind, file: self.file, src, skipped: self.skipped, _scratch: self.scratch })
+    }
+}
+
+/// Reads `file` and opens it (both steps on one thread: tests and callers that don't mind waiting).
+pub fn read(file: &Path) -> Result<Incoming> { prepare(file)?.open() }
 
 impl Incoming {
     /// Every track that holds clips, and the audio files they need (copied into the project with `tc::copy_files`).
-    pub fn plan(&self) -> tc::Plan {
-        let song = self.src.song();
-        let ids: Vec<String> = song.tracks.iter().filter(|t| holds_clips(Some(t))).map(|t| t.id.clone()).collect();
-        tc::Plan { need: tc::needs(&song, &ids), ids, shift: 0.0 }
-    }
+    pub fn plan(&self) -> tc::Plan { plan_of(&self.src.song()) }
     pub fn dirs(&self) -> Vec<PathBuf> { self.src.dirs() }
 }
 
+/// The tick here that is heard at the same second as `tick` there (each map counts frames at its own project's rate).
+fn heard_at(there: &project::tempo::TempoMap, there_rate: f64, here: &project::tempo::TempoMap, here_rate: f64, tick: f64) -> f64 {
+    let secs = there.frame_at(tick) / there_rate.max(1.0);
+    here.tick_at(secs * here_rate)
+}
+
+fn plan_of(song: &project::types::Song) -> tc::Plan {
+    let ids: Vec<String> = song.tracks.iter().filter(|t| holds_clips(Some(t))).map(|t| t.id.clone()).collect();
+    tc::Plan { need: tc::needs(song, &ids), ids, shift: 0.0 }
+}
+
 /// What the import did, for the line after it.
-pub struct Done { pub got: Imported, pub markers: usize, pub took_tempo: bool }
+pub struct Done {
+    pub got: Imported, pub markers: usize, pub took_tempo: bool,
+    /// Audio files the app couldn't read (their clips are in, silent): named in the line so nobody thinks it's whole.
+    pub unread: Vec<String>,
+}
 
 /// Writes the file's tracks into `dest` as one Undo step (the audio is in its folder by now: `kept`, `missing`).
 pub fn place(dest: &mut EditDoc, inc: &mut Incoming, plan: &tc::Plan, after: Option<&str>, kept: Vec<PathBuf>, missing: usize) -> Done {
@@ -80,7 +117,7 @@ pub fn place(dest: &mut EditDoc, inc: &mut Incoming, plan: &tc::Plan, after: Opt
     } else { vec![] };
     let opts = CopyOpts { ids: plan.ids.clone(), after: after.filter(|a| !starters.iter().any(|s| s == a)).map(str::to_string), ..Default::default() };
     let src = &inc.src;
-    let markers: Vec<(f64, String)> = there.markers.iter().map(|m| ((if empty { m.tick } else { dm.tick_at(sm.frame_at(m.tick)) }).round().max(0.0), m.name.clone())).collect();
+    let markers: Vec<(f64, String)> = there.markers.iter().map(|m| ((if empty { m.tick } else { heard_at(&sm, there.rate, &dm, here.rate, m.tick) }).round().max(0.0), m.name.clone())).collect();
     let copied = dest.ed.tx(inc.kind.step(), |e| {
         if empty {
             e.set_tempo(there.bpm, 0.0);
@@ -93,7 +130,7 @@ pub fn place(dest: &mut EditDoc, inc: &mut Incoming, plan: &tc::Plan, after: Opt
         c
     });
     dest.dirty = true;
-    Done { got: Imported { tracks: copied.tracks, lost_sends: copied.lost_sends, missing, kept }, markers: markers.len(), took_tempo: empty }
+    Done { got: Imported { tracks: copied.tracks, lost_sends: copied.lost_sends, missing, kept }, markers: markers.len(), took_tempo: empty, unread: vec![] }
 }
 
 /// The line after it (web "Imported Reel 1.aaf" with its report): what came, then what was left out.
@@ -104,6 +141,9 @@ pub fn done_line(inc: &Incoming, d: &Done) -> String {
     let mut left = inc.skipped.clone();
     if d.got.missing > 0 { left.push(n(d.got.missing, "audio file")); }
     if !left.is_empty() { s += &format!(" Left out: {}.", left.join("; ")); }
+    if !d.unread.is_empty() {
+        s += &format!(" The app couldn't read {}: {}; {} silent.", n(d.unread.len(), "audio file"), d.unread.join(", "), if d.unread.len() == 1 { "its clips play" } else { "their clips play" });
+    }
     s + " Cmd+Z takes it away."
 }
 
@@ -128,6 +168,17 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let file = crate::fixture::make_project(dir.path(), "Into").unwrap().togeda;
         (dir, EditDoc::open(&file, "t").unwrap())
+    }
+
+    #[test]
+    fn a_marker_keeps_its_second_when_the_rates_differ() {
+        use project::tempo::TempoMap;
+        let (a, b) = (TempoMap::new(120.0, &[], 48000.0, (4, 4), &[]), TempoMap::new(120.0, &[], 96000.0, (4, 4), &[]));
+        let t = project::PPQ * 2.0; // 1 s at 120 BPM
+        assert!((heard_at(&a, 48000.0, &b, 96000.0, t) - t).abs() < 1e-6);
+        assert!((heard_at(&a, 48000.0, &a, 48000.0, t) - t).abs() < 1e-6);
+        let slow = TempoMap::new(60.0, &[], 96000.0, (4, 4), &[]);
+        assert!((heard_at(&a, 48000.0, &slow, 96000.0, t) - project::PPQ).abs() < 1e-6, "1 s is one beat at 60 BPM");
     }
 
     fn run(d: &mut EditDoc, f: &Path) -> (Incoming, Done) {
@@ -204,6 +255,8 @@ mod tests {
         assert_eq!(s.clips.iter().find(|c| c.name == "Beat").unwrap().span.s, 4.0 * 960.0);
         assert_eq!(d.ed.undo_steps().0.last().unwrap().name, "Import DAWproject");
         assert!(!done_line(&inc, &done).contains("keeps its tempo"));
+        let unread = Done { unread: vec!["A.wav".into()], ..done };
+        assert!(done_line(&inc, &unread).contains(" The app couldn't read 1 audio file: A.wav; its clips play silent. Cmd+Z"), "{}", done_line(&inc, &unread));
     }
 
     #[test]

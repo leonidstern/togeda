@@ -222,10 +222,14 @@ fn start_tc_text(song: &Song, start: f64) -> String {
 /// counted from the project's Start Timecode (`start`, seconds since midnight). The moves (same track, new start in
 /// ticks) and the line the info bar shows: how many went, and why the others didn't (recorded before the project's
 /// start, or no time stamp).
+/// Whether Spot to Original Time Stamp can move any of `clips` (the menu item's state for the whole selection).
+pub fn any_stamped(song: &Song, clips: &[&Clip]) -> bool { clips.iter().any(|c| c.lane.is_none() && !c.lock && stamp_of(song, c).is_some()) }
+
 pub fn spot_to_stamp(song: &Song, clips: &[Clip], start: f64) -> (Vec<project::edit::Move>, String) {
     let Some(map) = song.tempo.as_ref() else { return (vec![], String::new()) };
-    let (mut moves, mut before, mut none) = (vec![], 0, 0);
+    let (mut moves, mut before, mut none, mut locked) = (vec![], 0, 0, 0);
     for c in clips {
+        if c.lock && stamp_of(song, c).is_some() { locked += 1; continue; }
         let Some(at) = stamp_of(song, c) else { none += 1; continue };
         if at < start - 1e-6 { before += 1; continue; }
         let s = map.tick_at((at - start) * song.rate).round();
@@ -239,6 +243,7 @@ pub fn spot_to_stamp(song: &Song, clips: &[Clip], start: f64) -> (Vec<project::e
         why.push(format!("{who} recorded before the project's start ({}): set an earlier Start Timecode in Project Settings", start_tc_text(song, start)));
     }
     if none > 0 { why.push(if none == 1 { "1 clip has no time stamp".to_string() } else { format!("{none} clips have no time stamp") }); }
+    if locked > 0 { why.push(crate::clipverbs::locked_words(locked)); }
     let why = why.join("; ");
     let why = if why.is_empty() { why } else { format!("{}{}.", why[..1].to_uppercase(), &why[1..]) };
     let line = [done, why].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join(" ");
@@ -452,6 +457,17 @@ mod tests {
         // A clip with no stamp.
         let other: Vec<Clip> = song.clips.iter().filter(|c| c.blob.as_deref() != Some(blob.as_str()) && c.blob.is_some()).take(1).map(|c| (**c).clone()).collect();
         if !other.is_empty() { assert_eq!(spot_to_stamp(&song, &other, 0.0).1, "1 clip has no time stamp."); }
+        // The menu item is on when any picked clip has a stamp, not only the clicked one.
+        let refs: Vec<&Clip> = clips.iter().chain(&other).collect();
+        assert!(any_stamped(&song, &refs));
+        assert!(!any_stamped(&song, &other.iter().collect::<Vec<_>>()));
+        // A locked clip stays where it is, and the line says so.
+        let mut locked = clips.clone();
+        locked[0].lock = true;
+        assert!(!any_stamped(&song, &[&locked[0]]));
+        let (moves, line) = spot_to_stamp(&song, &locked, 35998.0);
+        assert_eq!(moves.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), [b.as_str()]);
+        assert_eq!(line, "Spotted 1 clip to the time it was recorded. 1 locked clip stayed: Lock Clip in the Clip menu unlocks it.");
     }
 
     #[test]

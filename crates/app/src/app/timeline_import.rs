@@ -96,36 +96,57 @@ impl Timeline {
 
     /// An .aaf or a .dawproject (web main.tsx `importProjectFile`): its tracks join this project as one Undo step
     /// ("Import AAF", "Import DAWproject"), its audio in Audio Files, and the status line says what came and what was
-    /// left out. The file is read here (as opening it does); the app learns the new sounds before they go in.
+    /// left out. The file is read (as opening it does) and its audio copied off the window's thread; the app learns the
+    /// new sounds before they go in.
     pub(in crate::app) fn import_project_file(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         use std::sync::atomic::{AtomicBool, Ordering};
         static IMPORTING: AtomicBool = AtomicBool::new(false);
         let Some(doc) = self.doc.clone() else { return };
         if IMPORTING.swap(true, Ordering::SeqCst) { return self.status("Another import is still running. Try again when it finishes."); }
         let (folder, rate, after) = { let d = doc.read(cx); (d.folder(), if d.song.rate > 0.0 { d.song.rate } else { 48000.0 }, d.selected_track.clone()) };
-        let read = pi::read(&path).and_then(|inc| {
-            let plan = inc.plan();
-            let (kept, missing) = editor_core::trackcopy::copy_files(&inc.dirs(), &plan.need.blobs, &folder)?;
-            Ok((inc, plan, kept, missing))
-        });
-        let (mut inc, plan, kept, missing) = match read {
-            Ok(r) => r,
-            Err(e) => { IMPORTING.store(false, Ordering::SeqCst); return self.status(pi::fail_line(&path, &e)); }
-        };
-        self.status(format!("Adding the tracks of {}…", inc.file));
+        let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+        self.status(format!("Adding the tracks of {name}…"));
         let (live, peaks) = (self.live(), self.data.peaks.clone());
         cx.spawn(async move |this, cx| {
-            // The engine learns each new file, as for a dropped one.
+            // Reading the file (its audio too) and copying the audio into Audio Files: off the window's thread.
+            let at = path.clone();
+            let read = cx.background_executor().spawn(async move {
+                let prep = pi::prepare(&at)?;
+                let (plan, dirs) = prep.plan()?;
+                let (kept, missing) = editor_core::trackcopy::copy_files(&dirs, &plan.need.blobs, &folder)?;
+                anyhow::Ok((prep, plan, kept, missing))
+            }).await;
+            // Only opening the small scratch project happens here.
+            let read = read.and_then(|(prep, plan, kept, missing)| Ok((prep.open()?, plan, kept, missing)));
+            let (mut inc, plan, kept, missing) = match read {
+                Ok(r) => r,
+                Err(e) => {
+                    let _ = this.update(cx, |this, cx| { this.status(pi::fail_line(&path, &e)); cx.notify(); });
+                    IMPORTING.store(false, Ordering::SeqCst);
+                    return;
+                }
+            };
+            // The engine learns each new file, as for a dropped one; a file it can't read is named in the line after
+            // (its clips still go in, silent, so the import stays whole and Cmd+Z takes it all away).
+            let mut unread = vec![];
             if let Some(l) = &live {
                 for p in &kept {
-                    let Ok(bytes) = std::fs::read(p) else { continue };
-                    if let Ok((hash, _, Some(pk))) = l.clone().import(imp::name_of(p), bytes, rate).await { peaks.lock().unwrap().insert(hash, pk); }
+                    let got = match std::fs::read(p) {
+                        Ok(bytes) => l.clone().import(imp::name_of(p), bytes, rate).await.map_err(|e| e.to_string()),
+                        Err(e) => Err(e.to_string()),
+                    };
+                    match got {
+                        Ok((hash, _, Some(pk))) => { peaks.lock().unwrap().insert(hash, pk); }
+                        Ok(_) => {}
+                        Err(_) => unread.push(imp::name_of(p)),
+                    }
                 }
             }
             let _ = this.update(cx, |this, cx| {
                 let step = inc.kind.step();
                 let after = after.filter(|t| this.rows().contains(t));
-                let done = doc.update(cx, |d, cx| d.with_edit(cx, |ed| pi::place(ed, &mut inc, &plan, after.as_deref(), kept, missing)));
+                let mut done = doc.update(cx, |d, cx| d.with_edit(cx, |ed| pi::place(ed, &mut inc, &plan, after.as_deref(), kept, missing)));
+                done.unread = unread;
                 if let Some(first) = done.got.tracks.first().cloned() {
                     let all = done.got.tracks.clone();
                     doc.update(cx, |d, cx| { d.last_step = Some(step.into()); d.select_tracks(all, cx) });

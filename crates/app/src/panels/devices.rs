@@ -584,6 +584,15 @@ impl DevicePanel {
     /// track's chain moves to this one (Option: a copy), as a drop on a track header's inserts does (timeline_inserts.rs).
     fn dropped(&mut self, d: &FxDrag, target: Option<String>, alt: bool, cx: &mut Context<Self>) {
         let Some(t) = self.track(cx) else { return };
+        // An instrument keeps the rules of adding one: only onto a MIDI track that has none (a copy in its own chain too).
+        if t.id != d.track || alt {
+            let song = self.doc.read(cx).song.clone();
+            let from = song.tracks.iter().chain(&song.returns).chain(&song.main).find(|x| x.id == d.track);
+            if let Some(why) = from.and_then(|f| editor_core::inserts::refused(f, &d.unit, &t)) {
+                self.doc.update(cx, |d, _| d.last_step = Some(why));
+                return cx.notify();
+            }
+        }
         if t.id != d.track {
             let at = target.as_deref().and_then(|u| first_index(&t, u)).unwrap_or(t.fx.len());
             let (from, unit, mut made) = (d.track.clone(), d.unit.clone(), None);
