@@ -147,7 +147,6 @@ fn hi(d: f64) -> i32 { (d.to_bits() >> 32) as i32 }
 fn lo(d: f64) -> u32 { d.to_bits() as u32 }
 fn set_lo(d: f64, l: u32) -> f64 { f64::from_bits((d.to_bits() & 0xFFFF_FFFF_0000_0000) | l as u64) }
 fn set_hi(d: f64, h: i32) -> f64 { f64::from_bits((d.to_bits() & 0xFFFF_FFFF) | ((h as u32 as u64) << 32)) }
-fn from_words(h: i32, l: u32) -> f64 { f64::from_bits(((h as u32 as u64) << 32) | l as u64) }
 fn scalbn(x: f64, n: i32) -> f64 { x * 2f64.powi(n.clamp(-1100, 1100) / 2) * 2f64.powi(n.clamp(-1100, 1100) - n.clamp(-1100, 1100) / 2) }
 
 /// JavaScript's `x ** y` / `Math.pow(x, y)` as Node 22 computes it.

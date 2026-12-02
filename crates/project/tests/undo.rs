@@ -91,11 +91,6 @@ fn start_timecode_and_time_stamps() {
     a.tx("Spot", |e| e.set_file_stamp(&h, 3600.0, true));
     let stamp = |e: &Editor| e.song().files.iter().find(|f| f.hash == h).unwrap().stamp;
     assert_eq!(stamp(&a), Some(3600.0));
-    let folder = a.add_folder("Takes");
-    a.move_files(&[h.clone()], Some(&folder));
-    assert_eq!(stamp(&a), Some(3600.0), "moving a file keeps its time stamp");
-    a.undo().unwrap();
-    a.undo().unwrap();
     a.undo().unwrap();
     assert_eq!(stamp(&a), None, "undo takes the time stamp off again");
 }

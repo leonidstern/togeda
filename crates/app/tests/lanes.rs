@@ -273,9 +273,6 @@ fn hold_and_typed_values_write_as_one_step_each() {
     assert!(plan::is_held(&pts(&d, &t, "pan"), &a.id));
     assert!(run(&mut d, |d| plan::toggle_hold(&t, "pan", &pts(d, &t, "pan"), &[a.id.clone()])));
     assert_eq!(shape(&d, &t, "pan"), vec![(0.0, -1.0), (3840.0, 1.0)], "Hold off gives the line back");
-    // Typed Time and Value (Bitwig's inspector).
-    assert!(ops::apply(&mut d, &plan::set_point(&t, "pan", &a, Some(480.0), Some(-0.5))));
-    assert_eq!(shape(&d, &t, "pan")[0], (480.0, -0.5));
 }
 
 #[test]

@@ -65,7 +65,6 @@ pub fn or_sha(v: Option<&V>) -> Option<String> {
     schema::is_sha(&s).then_some(s)
 }
 pub fn peer() -> &'static crate::peer::Peer { &PEER }
-pub fn vnum(v: &Value) -> Option<f64> { v.as_f64() }
 pub fn utf16_prefix(s: &str, n: usize) -> String {
     if s.encode_utf16().count() <= n { return s.to_string(); }
     let units: Vec<u16> = s.encode_utf16().take(n).collect();
@@ -79,6 +78,33 @@ pub fn uuid_v4() -> String {
     getrandom::getrandom(&mut b).expect("random");
     b[6] = b[6] & 0x0f | 0x40;
     b[8] = b[8] & 0x3f | 0x80;
-    let h: String = b.iter().map(|x| format!("{x:02x}")).collect();
+    let h = hex(&b);
     format!("{}-{}-{}-{}-{}", &h[0..8], &h[8..12], &h[12..16], &h[16..20], &h[20..32])
+}
+
+/// Milliseconds since the Unix epoch (the clock a project's `at` times use).
+pub fn now_ms() -> f64 { std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| d.as_millis() as f64) }
+/// Lowercase hex of bytes.
+pub fn hex(b: &[u8]) -> String { b.iter().map(|x| format!("{x:02x}")).collect() }
+/// Base64 (standard, padded).
+pub fn b64_encode(b: &[u8]) -> String {
+    const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut o = String::new();
+    for c in b.chunks(3) {
+        let v = (c[0] as u32) << 16 | (*c.get(1).unwrap_or(&0) as u32) << 8 | *c.get(2).unwrap_or(&0) as u32;
+        for i in 0..4 { if i <= c.len() { o.push(T[(v >> (18 - 6 * i) & 63) as usize] as char); } else { o.push('='); } }
+    }
+    o
+}
+/// Base64 (standard, padding optional) back to bytes; None on anything else.
+pub fn b64_decode(s: &str) -> Option<Vec<u8>> {
+    let mut out = vec![];
+    let (mut acc, mut bits) = (0u32, 0);
+    // Stops at the first '=' (padding ends the data), as the CLI's own decoder did.
+    for c in s.bytes().filter(|c| !c.is_ascii_whitespace()) {
+        let v = match c { b'A'..=b'Z' => c - b'A', b'a'..=b'z' => c - b'a' + 26, b'0'..=b'9' => c - b'0' + 52, b'+' => 62, b'/' => 63, b'=' => break, _ => return None } as u32;
+        acc = acc << 6 | v; bits += 6;
+        if bits >= 8 { bits -= 8; out.push((acc >> bits) as u8); acc &= (1 << bits) - 1; }
+    }
+    Some(out)
 }

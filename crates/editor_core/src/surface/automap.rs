@@ -170,19 +170,7 @@ const INSTANCE: i32 = 2;
 const ENVELOPE_ELSEWHERE: i32 = 2;
 /// With more than fit, an instrument's parts keep their best this many first, in this order.
 const QUOTAS: [(u8, usize); 5] = [(FILTER, 3), (SOURCE, 5), (AMP, 4), (MOD, 2), (ENV, 1)];
-/// The same for the best 8 and the best 4 of the proposal (AutoMap clicked
-/// again), as Live's 8-knob banks keep them: the filter, the oscillators'
-/// pitch and shape, the amp envelope's attack and release.
-const QUOTAS_8: [(u8, usize); 3] = [(FILTER, 2), (SOURCE, 3), (AMP, 2)];
-const QUOTAS_4: [(u8, usize); 3] = [(FILTER, 1), (SOURCE, 1), (AMP, 1)];
 
-fn quotas(size: usize) -> &'static [(u8, usize)] {
-    if size >= 8 {
-        &QUOTAS_8
-    } else {
-        &QUOTAS_4
-    }
-}
 /// Words in a setting that routes a modulation rather than being one: "Shape Mod Src", "LP Mod Amt 1".
 const ROUTING: [&str; 6] = ["src", "source", "dst", "dest", "destination", "target"];
 /// What moves a setting, as a word beside "Amt" or "Amount": Analog's MPE "Press Amt A" and "Slide Amt A".
@@ -509,23 +497,6 @@ pub fn propose(params: &[Param], shape: &Shape) -> Map {
         keys[k] = Some(i);
     }
     Map::new(knobs, keys)
-}
-
-/// AutoMap clicked again: of its proposal, only the best `size` (8, then 4)
-/// stay, each on the knob it has there, with the others empty between them:
-/// knob 16 (the volume or dry/wet) and key 16 (Device On) stay, and of knobs
-/// 1-15 the `size` - 1 reached for most, with smaller shares for the parts as
-/// Live's own 8-knob banks keep; a key stays where its knob does.
-pub fn propose_fewer(params: &[Param], shape: &Shape, size: usize) -> Map {
-    let full = propose(params, shape);
-    if size >= SLOTS {
-        return full;
-    }
-    let (ws, _, sections) = prepare(params);
-    let on: Vec<usize> = full.knobs[..SLOTS - 1].iter().flatten().copied().collect();
-    let kept = select(params, &ws, &sections, &on, size.saturating_sub(1), quotas(size), shape.effect || shape.macros.is_some());
-    let stays = |k: usize| k == SLOTS - 1 || full.knobs[k].is_some_and(|i| kept.contains(&i));
-    Map::new((0..SLOTS).map(|k| full.knobs[k].filter(|_| stays(k))).collect(), (0..SLOTS).map(|k| full.keys[k].filter(|_| stays(k))).collect())
 }
 
 /// Every setting AutoMap would put on a knob, and every switch it would put

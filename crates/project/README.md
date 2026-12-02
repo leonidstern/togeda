@@ -29,7 +29,6 @@ relative, everything else exactly. The known-key lists are the `*_KEYS` constant
 ## Bench
 
     cargo run --release --bin bench -- ../fixtures/big.togeda 5
-    node bench-js.mjs ../fixtures/big.togeda
     cargo run --release --bin bench -- --edit ../fixtures/big.togeda 300   # one edit: write, read, timeline, save, memory
 
 ## Reading after an edit

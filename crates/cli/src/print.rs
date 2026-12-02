@@ -88,15 +88,14 @@ pub fn block(stream: u16, epoch: i32, pos: i32, l: &[f32], r: &[f32], timeline: 
     b
 }
 
-#[allow(dead_code)]
-pub struct Out { pub stream: u16, pub epoch: i32, pub pos: i32, pub frames: usize, pub left: Vec<f32>, pub right: Vec<f32> }
+pub struct Out { pub stream: u16, pub pos: i32, pub frames: usize, pub left: Vec<f32>, pub right: Vec<f32> }
 pub fn parse_out(b: &[u8]) -> Option<Out> {
     if b.len() < 64 { return None; }
     let i32_at = |o: usize| i32::from_le_bytes([b[o], b[o + 1], b[o + 2], b[o + 3]]);
     let frames = i32_at(12).max(0) as usize;
     if b.len() < 64 + frames * 8 { return None; }
     let f = |o: usize| f32::from_le_bytes([b[o], b[o + 1], b[o + 2], b[o + 3]]);
-    Some(Out { stream: u16::from_le_bytes([b[2], b[3]]), epoch: i32_at(4), pos: i32_at(8), frames,
+    Some(Out { stream: u16::from_le_bytes([b[2], b[3]]), pos: i32_at(8), frames,
         left: (0..frames).map(|i| f(64 + i * 4)).collect(), right: (0..frames).map(|i| f(64 + frames * 4 + i * 4)).collect() })
 }
 
@@ -234,7 +233,6 @@ fn finish(ws: &mut Ws, r: &Run, done: &mut dyn FnMut(&Job)) -> Result<()> {
 }
 
 /// One chain on its own: printChain.mjs's whole `printChain`.
-#[allow(dead_code)]
 pub fn print_one(ws: &mut Ws, j: &Job) -> Result<()> { print_batch(ws, &[j], &mut |_| {}) }
 
 // ---------- the plan of a bounce's prints ----------
@@ -497,7 +495,7 @@ mod tests {
         assert_eq!(b.len(), 64 + 16);
         assert_eq!(i32::from_le_bytes(b[20..24].try_into().unwrap()), 3);
         let o = parse_out(&b).unwrap();
-        assert_eq!((o.stream, o.epoch, o.pos, o.frames), (7, 2, 4096, 2));
+        assert_eq!((o.stream, o.pos, o.frames), (7, 4096, 2));
         assert_eq!(o.left, vec![0.5, 0.25]);
         assert_eq!(o.right, vec![-0.5, 1.0]);
     }

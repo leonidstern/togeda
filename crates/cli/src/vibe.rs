@@ -61,10 +61,9 @@ fn r(x: f64, d: i32) -> f64 { let k = 10f64.powi(d); js_round(x * k) / k }
 fn jmax(a: f64, b: f64) -> f64 { if a.is_nan() || b.is_nan() { f64::NAN } else if a > b { a } else { b } }
 fn jmin(a: f64, b: f64) -> f64 { if a.is_nan() || b.is_nan() { f64::NAN } else if a < b { a } else { b } }
 fn clamp(x: f64) -> f64 { jmax(0.0, jmin(1.0, x)) }
-fn ok<T>(v: T, sure: f64) -> Sure<(T)> { if sure > 0.0 { Some((v, r(clamp(sure), 2))) } else { None } }
+fn ok<T>(v: T, sure: f64) -> Sure<T> { if sure > 0.0 { Some((v, r(clamp(sure), 2))) } else { None } }
 fn sign(x: f64) -> f64 { if x.is_nan() { x } else if x > 0.0 { 1.0 } else if x < 0.0 { -1.0 } else { 0.0 } }
 fn sum(v: &[f64]) -> f64 { v.iter().fold(0.0, |a, x| a + x) }
-fn mean(v: &[f64]) -> f64 { sum(v) / v.len() as f64 }
 fn at(v: &[f64], i: usize) -> f64 { v.get(i).copied().unwrap_or(f64::NAN) }
 /// vibe.ts `median`: the finite ones sorted, the middle one, NaN with none.
 fn median(v: &[f64]) -> f64 {
@@ -235,7 +234,8 @@ fn harmony_colour(m: &In) -> Harmony {
         let rel = |c: &str| (((pc_of(c) - tonic) % 12) + 12) % 12;
         let is_min = |c: &str| c.ends_with('m') && !c.contains("maj");
         let has = |iv: i64, min: bool| named.iter().filter(|c| rel(c) == iv && is_min(c) == min).count() as f64 / named.len() as f64;
-        let (mut name, mut ev) = (if minor { "Aeolian" } else { "Ionian" }, 0.0);
+        let mut name = if minor { "Aeolian" } else { "Ionian" };
+        let ev;
         if minor && has(5, false) > 0.05 { name = "Dorian"; ev = has(5, false); }
         else if minor && has(1, false) > 0.05 { name = "Phrygian"; ev = has(1, false); }
         else if !minor && has(10, false) > 0.05 { name = "Mixolydian"; ev = has(10, false); }
@@ -270,7 +270,7 @@ fn motion_of(m: &In, bpm: f64) -> Motion {
     let w: Vec<f64> = bars.iter().map(|b| b.width.unwrap_or(0.0)).collect();
     let p: Vec<f64> = bars.iter().map(|b| b.pan.unwrap_or(0.0)).collect();
     let mut moved = vec![false; n];
-    let mut runs = |v: &[f64], need: f64, okf: &dyn Fn(usize, usize) -> bool, moved: &mut Vec<bool>| -> (f64, f64) {
+    let runs = |v: &[f64], need: f64, okf: &dyn Fn(usize, usize) -> bool, moved: &mut Vec<bool>| -> (f64, f64) {
         let (mut up, mut down) = (0.0, 0.0);
         let mut i = 0;
         while i + 1 < n {

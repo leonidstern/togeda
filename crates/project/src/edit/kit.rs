@@ -595,21 +595,9 @@ pub fn sources_of(t: &Track) -> Vec<KitSource> {
     })).collect()
 }
 
-/// Base64 (standard, padding optional) back to bytes; None on anything else.
-pub fn b64_decode(s: &str) -> Option<Vec<u8>> {
-    let mut out = vec![];
-    let (mut acc, mut bits) = (0u32, 0);
-    for c in s.bytes().filter(|c| !c.is_ascii_whitespace() && *c != b'=') {
-        let v = match c { b'A'..=b'Z' => c - b'A', b'a'..=b'z' => c - b'a' + 26, b'0'..=b'9' => c - b'0' + 52, b'+' => 62, b'/' => 63, _ => return None } as u32;
-        acc = acc << 6 | v; bits += 6;
-        if bits >= 8 { bits -= 8; out.push((acc >> bits) as u8); acc &= (1 << bits) - 1; }
-    }
-    Some(out)
-}
-
 /// An XML property list value, as plist.ts reads it (data and dates kept as nothing).
 #[derive(Clone, Debug)]
-enum Pv { S(String), I(f64), R(f64), B(bool), D(Vec<(String, Pv)>), A(Vec<Pv>), Other }
+enum Pv { S(String), I(f64), R(f64), B, D(Vec<(String, Pv)>), A(Vec<Pv>), Other }
 type Tok = (bool, String, bool, String);
 
 fn plist_text(toks: &[Tok], i: &mut usize) -> Option<String> {
@@ -649,8 +637,7 @@ fn plist_value(toks: &[Tok], i: &mut usize) -> Option<Pv> {
         "string" => Some(Pv::S(plist_text(toks, i)?)),
         "integer" => Some(Pv::I(plist_text(toks, i)?.trim().parse::<f64>().unwrap_or(f64::NAN))),
         "real" => Some(Pv::R(plist_text(toks, i)?.trim().parse::<f64>().unwrap_or(f64::NAN))),
-        "true" => { *i += 1; Some(Pv::B(true)) }
-        "false" => { *i += 1; Some(Pv::B(false)) }
+        "true" | "false" => { *i += 1; Some(Pv::B) }
         "data" | "date" => { plist_text(toks, i)?; Some(Pv::Other) }
         _ => None,
     }
@@ -684,7 +671,7 @@ fn parse_plist(xml: &str) -> Option<Pv> {
 /// sampler.ts kitZones: a kit's zones back from its state (key, file and level, in key order); empty when it isn't one.
 pub fn zones(state: Option<&str>) -> Vec<Zone> {
     let Some(st) = state.filter(|s| !s.is_empty()) else { return vec![] };
-    let Some(xml) = b64_decode(st).and_then(|b| String::from_utf8(b).ok()) else { return vec![] };
+    let Some(xml) = crate::util::b64_decode(st).and_then(|b| String::from_utf8(b).ok()) else { return vec![] };
     let Some(Pv::D(root)) = parse_plist(&xml) else { return vec![] };
     let get = |d: &[(String, Pv)], k: &str| d.iter().rev().find(|x| x.0 == k).map(|x| x.1.clone());
     let num_of = |v: Option<Pv>| match v { Some(Pv::I(x)) | Some(Pv::R(x)) => x, _ => 0.0 };

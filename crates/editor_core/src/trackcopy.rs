@@ -9,7 +9,7 @@
 //! sample files don't come along. A Time track keeps its time when the two tempo maps differ; the rest keep their bar.
 use crate::edit::EditDoc;
 use anyhow::{anyhow, Result};
-use loro::{LoroDoc, LoroValue, TreeParentId};
+use loro::LoroDoc;
 use project::edit::trackcopy::{CopyOpts, Copied};
 use project::edit::{holds_clips, Editor, Env};
 use project::types::{Song, Track};
@@ -227,26 +227,6 @@ pub fn folder_name(name: &str) -> String {
     if n.is_empty() { "Untitled".into() } else { n }
 }
 
-/// The empty project, as the relay and the window make one (localProjects.ts startSong), with no starter track.
-fn genesis(doc: &LoroDoc, name: &str) -> Result<()> {
-    let meta = doc.get_map("meta");
-    meta.insert("schema", LoroValue::I64(1))?;
-    meta.insert("ppq", LoroValue::I64(960))?;
-    meta.insert("rate", LoroValue::I64(48000))?;
-    meta.insert("bpm", LoroValue::I64(120))?;
-    meta.insert("sig", LoroValue::from(vec![LoroValue::I64(4), LoroValue::I64(4)]))?;
-    let master = doc.get_tree("structure").create(TreeParentId::Root)?;
-    let m = doc.get_tree("structure").get_meta(master)?;
-    m.insert("kind", "master")?;
-    m.insert("name", "Master")?;
-    meta.insert("masterId", master.to_string())?;
-    doc.set_next_commit_origin("sys:genesis");
-    doc.commit();
-    meta.insert("name", name)?;
-    doc.commit();
-    Ok(())
-}
-
 /// What Save as New Project made: the new project's file and folder, and the audio files it still needs copied from
 /// `dirs` (`copy_files`: the app does that off its window's thread; `save_as_new` does it at once).
 #[derive(Clone, Debug)]
@@ -266,7 +246,7 @@ pub fn save_song(src: &EditDoc, ids: &[String], range: Option<(f64, f64)>, name:
     for sub in ["Audio Files", "Bounced Files", "Backups"] { std::fs::create_dir_all(folder.join(sub))?; }
     let made = (|| -> Result<Saved> {
         let doc = LoroDoc::new();
-        genesis(&doc, name)?;
+        project::edit::genesis(&doc, name, false)?;
         // The new project takes the song's time from this one: tempo, signature and their changes, rate, start timecode.
         let (from, to) = (src.ed.doc.get_map("meta"), doc.get_map("meta"));
         for k in ["bpm", "sig", "rate", "startTc"] {

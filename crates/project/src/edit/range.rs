@@ -5,7 +5,7 @@
 //! a range hides can't move out of it and show; `has_written_auto` says when a project has any.
 use super::clips::{lane_key, Work};
 use super::*;
-use crate::tempo::{WarpMarker, PPQ};
+use crate::tempo::WarpMarker;
 use std::collections::HashSet;
 
 fn num_of(v: &LoroValue) -> f64 { match v { LoroValue::I64(i) => *i as f64, LoroValue::Double(d) => *d, _ => 0.0 } }
@@ -368,6 +368,3 @@ impl Editor {
         self.commit();
     }
 }
-
-#[allow(dead_code)]
-const _PPQ: f64 = PPQ;
