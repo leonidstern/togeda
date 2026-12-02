@@ -148,6 +148,14 @@ pub fn snapshot_input(song: &Song, tl: &Project, rate: u32, frames: &HashMap<Str
         }
         if c.midi {
             c.length_ticks = Some(c.span.n / fpt);
+            // The notes in source ticks, its loop repeated over the span (model.ts notesIn): the timeline's notes are
+            // already on the timeline (drawing), the engine places these after the clip's offset itself.
+            if let Some(ns) = &sc.notes {
+                let o = c.span.o / fpt;
+                c.notes = project::edit::notes_in(ns, sc.ml, o, o + c.span.n / fpt).into_iter().map(|n| snapshot::input::NoteIn {
+                    id: n.id, p: n.p as f64, t: n.t, d: n.d, v: n.v as f64, c: n.c, r: n.r, off: n.off,
+                }).collect();
+            }
             // Controller lanes over the clip's whole range, at most one change a lane every 2 ms.
             if let Some(cc) = &sc.cc {
                 let o = c.span.o / fpt;
