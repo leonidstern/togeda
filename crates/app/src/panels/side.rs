@@ -199,7 +199,7 @@ pub struct SidePanel {
 
 impl SidePanel {
     pub fn new(doc: Entity<Doc>, kind: Kind, cx: &mut Context<Self>) -> Self {
-        let field = cx.new(|cx| TextField::new("Message the project…", cx));
+        let field = cx.new(|cx| { let mut f = TextField::new("Message the project…", cx); f.breaks = crate::kit::Breaks::Keep; f });
         let subs = vec![
             cx.observe(&doc, |_, _, cx| cx.notify()),
             cx.subscribe(&doc, |this: &mut Self, _, ev: &DocEvent, cx| {

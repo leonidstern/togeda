@@ -189,6 +189,10 @@ async fn run(doc: WeakEntity<Doc>, project: String, j: Joined, cx: &mut AsyncApp
         if old {
             cx.update(|cx| say(cx, "This Togeda is older than its services. Update Togeda to keep working together.".into()));
         } else if status || remote {
+            // A commenter or viewer may only comment: the window refuses edits (and says "View only").
+            let may = j.song.status();
+            let read_only = may.joined && !may.can_edit;
+            if doc.update(cx, |d, cx| if d.read_only != read_only { d.read_only = read_only; cx.notify(); }).is_err() { break; }
             cx.update(|cx| say(cx, line(&j.song)));
         }
     }

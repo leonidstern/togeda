@@ -15,6 +15,22 @@ use unicode_segmentation::*;
 #[derive(Clone, Debug, PartialEq)]
 pub enum FieldEvent { Changed(String), Submit(String), Cancel }
 
+/// What a field does with line breaks in pasted text (it shows one line, so a break shows as a space either way).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Breaks {
+    /// Each break becomes a space (a name, a number).
+    #[default]
+    Flatten,
+    /// The breaks stay in the text (the Chat's message; Return still sends).
+    Keep,
+    /// The field inserts nothing: `PastedLines` carries the text to whoever stacks lines (the Notes).
+    Lines,
+}
+
+/// Emitted instead of inserting when a `Breaks::Lines` field gets text with line breaks (already `\n` only).
+#[derive(Clone, Debug, PartialEq)]
+pub struct PastedLines(pub String);
+
 actions!(
     togeda_field,
     [
@@ -33,6 +49,8 @@ actions!(
         Copy,
         Submit,
         Cancel,
+        Undo,
+        Redo,
     ]
 );
 
@@ -44,6 +62,13 @@ pub struct TextField {
     pub lead: Option<SharedString>,
     /// No well and no edge until focused (a line of the Notes, which reads as one text).
     pub bare: bool,
+    /// What a paste does with line breaks.
+    pub breaks: Breaks,
+    /// Read-only: the text can be selected and copied, never changed (a commenter's Notes).
+    pub locked: bool,
+    /// Earlier texts (and where the selection was) for Undo, and the ones Undo stepped back from for Redo.
+    undo: Vec<(SharedString, Range<usize>)>,
+    redo: Vec<(SharedString, Range<usize>)>,
     selected_range: Range<usize>,
     selection_reversed: bool,
     marked_range: Option<Range<usize>>,
@@ -155,9 +180,29 @@ impl TextField {
     }
 
     fn paste(&mut self, _: &Paste, window: &mut Window, cx: &mut Context<Self>) {
+        if self.locked { return window.play_system_bell(); }
         if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
-            self.replace_text_in_range(None, &text.replace("\n", " "), window, cx);
+            let text = editor_core::notes::normalize_breaks(&text);
+            match self.breaks {
+                Breaks::Keep => self.replace_text_in_range(None, &text, window, cx),
+                Breaks::Lines if text.contains('\n') => cx.emit(PastedLines(text)),
+                _ => self.replace_text_in_range(None, &text.replace('\n', " "), window, cx),
+            }
         }
+    }
+    /// Edit › Undo and Cmd+Z with this field typed in: the field's own last change, never the project's.
+    fn undo(&mut self, _: &Undo, window: &mut Window, cx: &mut Context<Self>) { self.step_history(false, window, cx) }
+    fn redo(&mut self, _: &Redo, window: &mut Window, cx: &mut Context<Self>) { self.step_history(true, window, cx) }
+    fn step_history(&mut self, redo: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if self.locked { return window.play_system_bell(); }
+        let Some((text, sel)) = (if redo { self.redo.pop() } else { self.undo.pop() }) else { return window.play_system_bell() };
+        let now = (std::mem::replace(&mut self.content, text), std::mem::replace(&mut self.selected_range, sel));
+        (if redo { &mut self.undo } else { &mut self.redo }).push(now);
+        self.selection_reversed = false;
+        self.marked_range = None;
+        window.notify_text_input_changed(&self.focus_handle);
+        cx.emit(FieldEvent::Changed(self.content.to_string()));
+        cx.notify();
     }
 
     fn copy(&mut self, _: &Copy, _: &mut Window, cx: &mut Context<Self>) {
@@ -278,6 +323,8 @@ impl TextField {
 
     pub fn reset(&mut self, window: &Window, cx: &mut Context<Self>) {
         self.content = "".into();
+        self.undo.clear();
+        self.redo.clear();
         self.selected_range = 0..0;
         self.selection_reversed = false;
         self.marked_range = None;
@@ -357,12 +404,16 @@ impl EntityInputHandler for TextField {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.locked { return window.play_system_bell(); }
         let range = range_utf16
             .as_ref()
             .map(|range_utf16| self.range_from_utf16(range_utf16))
             .or(self.marked_range.clone())
             .unwrap_or(self.selected_range.clone());
 
+        if self.undo.len() >= 200 { self.undo.remove(0); }
+        self.undo.push((self.content.clone(), self.selected_range.clone()));
+        self.redo.clear();
         self.content =
             (self.content[0..range.start].to_owned() + new_text + &self.content[range.end..])
                 .into();
@@ -382,6 +433,7 @@ impl EntityInputHandler for TextField {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.locked { return; }
         let range = range_utf16
             .as_ref()
             .map(|range_utf16| self.range_from_utf16(range_utf16))
@@ -517,6 +569,9 @@ impl Element for TextElement {
 
         let (display_text, text_color) = if content.is_empty() {
             (input.placeholder.clone(), theme::c(theme::FG_3))
+        } else if content.contains(['\n', '\r']) {
+            // One line on screen: a break shows as a space (the same byte, so every offset stays right).
+            (SharedString::from(content.replace(['\n', '\r'], " ")), style.color)
         } else {
             (content, style.color)
         };
@@ -649,6 +704,10 @@ impl TextField {
             placeholder: placeholder.into(),
             lead: None,
             bare: false,
+            breaks: Breaks::Flatten,
+            locked: false,
+            undo: vec![],
+            redo: vec![],
             selected_range: 0..0,
             selection_reversed: false,
             marked_range: None,
@@ -670,8 +729,12 @@ impl TextField {
     pub fn focus_handle_is(&self, window: &Window, _cx: &App) -> bool { self.focus_handle.is_focused(window) }
     /// Whether the text is selected as a whole range (a selection is more than a caret).
     pub fn has_selection(&self) -> bool { !self.selected_range.is_empty() }
+    /// The selected byte range (empty: the caret).
+    pub fn selection(&self) -> Range<usize> { self.selected_range.clone() }
     pub fn set_text(&mut self, s: impl Into<SharedString>, cx: &mut Context<Self>) {
         self.content = s.into();
+        self.undo.clear();
+        self.redo.clear();
         let n = self.content.len();
         self.selected_range = n..n;
         cx.notify();
@@ -691,6 +754,7 @@ impl TextField {
 }
 
 impl EventEmitter<FieldEvent> for TextField {}
+impl EventEmitter<PastedLines> for TextField {}
 
 /// The field's keys; call once when the app starts.
 pub fn bind_keys(cx: &mut App) {
@@ -710,6 +774,10 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("ctrl-v", Paste, k),
         KeyBinding::new("ctrl-c", Copy, k),
         KeyBinding::new("ctrl-x", Cut, k),
+        KeyBinding::new("cmd-z", Undo, k),
+        KeyBinding::new("cmd-shift-z", Redo, k),
+        KeyBinding::new("ctrl-z", Undo, k),
+        KeyBinding::new("ctrl-shift-z", Redo, k),
         KeyBinding::new("home", Home, k),
         KeyBinding::new("end", End, k),
         KeyBinding::new("enter", Submit, k),
@@ -747,6 +815,15 @@ impl Render for TextField {
             .on_action(cx.listener(Self::copy))
             .on_action(cx.listener(Self::submit))
             .on_action(cx.listener(Self::cancel))
+            .on_action(cx.listener(Self::undo))
+            .on_action(cx.listener(Self::redo))
+            // Edit's items reach the field that has the keyboard, not the project behind it.
+            .on_action(cx.listener(|f, _: &crate::commands::Undo, w, cx| f.step_history(false, w, cx)))
+            .on_action(cx.listener(|f, _: &crate::commands::Redo, w, cx| f.step_history(true, w, cx)))
+            .on_action(cx.listener(|f, _: &crate::commands::Cut, w, cx| f.cut(&Cut, w, cx)))
+            .on_action(cx.listener(|f, _: &crate::commands::Copy, w, cx| f.copy(&Copy, w, cx)))
+            .on_action(cx.listener(|f, _: &crate::commands::Paste, w, cx| f.paste(&Paste, w, cx)))
+            .on_action(cx.listener(|f, _: &crate::commands::SelectAll, w, cx| f.select_all(&SelectAll, w, cx)))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_mouse_up))

@@ -12,9 +12,17 @@ impl Shell {
         *self.timeline.read(cx).shared.status.lock().unwrap() = line.into();
     }
 
+    /// Whether this person may only comment here; says so when they asked for an edit.
+    pub(super) fn view_only(&self, cx: &App) -> bool {
+        let on = self.doc.as_ref().is_some_and(|d| d.read(cx).read_only);
+        if on { self.say(cx, crate::panels::state::VIEW_ONLY); }
+        on
+    }
+
     /// File › Import Audio…: the Finder picks audio files; they go on new tracks at the insert line.
     pub(super) fn open_import_audio(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.doc.is_none() || self.export_cancel.is_some() { return; }
+        if self.view_only(cx) { return; }
         let rx = cx.prompt_for_paths(gpui::PathPromptOptions { files: true, directories: false, multiple: true, prompt: Some("Import Audio".into()) });
         let tl = self.timeline.clone();
         cx.spawn_in(window, async move |_, cx| {
@@ -26,6 +34,7 @@ impl Shell {
     /// File › Import Tracks…: the Finder picks the other project (its folder or its .togeda), then its tracks show.
     pub(super) fn open_import_tracks(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.doc.is_none() || self.export_cancel.is_some() { return; }
+        if self.view_only(cx) { return; }
         let rx = cx.prompt_for_paths(gpui::PathPromptOptions { files: true, directories: true, multiple: false, prompt: Some("Import Tracks".into()) });
         cx.spawn_in(window, async move |this, cx| {
             let Ok(Ok(Some(paths))) = rx.await else { return };
@@ -45,7 +54,7 @@ impl Shell {
     /// Bring Back Tracks… (a version's menu, the Preview banner): the tracks of the version, the ones deleted since ticked.
     pub(super) fn bring_back(&mut self, version: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Some(doc) = self.doc.clone() else { return };
-        if self.export_cancel.is_some() { return; }
+        if self.export_cancel.is_some() || self.view_only(cx) { return; }
         // Back from a preview first: the tracks come into the project, not into the version being looked at.
         doc.update(cx, |d, cx| if d.preview.is_some() { d.preview = None; d.changed(cx); });
         match tc::Source::from_version(&doc.read(cx).edit, version) {

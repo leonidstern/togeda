@@ -884,6 +884,7 @@ impl Timeline {
     }
     pub(super) fn undo(&mut self, redo: bool, cx: &mut Context<Self>) {
         let Some(doc) = self.doc.clone() else { return };
+        if doc.read(cx).read_only { self.status(crate::panels::state::VIEW_ONLY); return; }
         if doc.update(cx, |d, cx| if redo { d.redo(cx) } else { d.undo(cx) }).is_none() {
             *self.shared.status.lock().unwrap() = format!("Nothing to {}", if redo { "redo" } else { "undo" });
         }
@@ -891,6 +892,7 @@ impl Timeline {
     /// Runs one of the timeline's edits on the shared doc; the doc's Changed event then refreshes and saves.
     fn edit<R>(&mut self, name: &str, cx: &mut Context<Self>, f: impl FnOnce(&mut EditDoc) -> R) -> Option<R> {
         let doc = self.doc.clone()?;
+        if doc.read(cx).read_only { self.status(crate::panels::state::VIEW_ONLY); return None; }
         editor_core::trace::log("edit", name);
         Some(doc.update(cx, |d, cx| {
             d.last_step = Some(name.to_string());
@@ -1013,7 +1015,8 @@ impl Timeline {
         let under = (ax >= 0.0 && !self.in_main(y)).then(|| edit::hit(&self.data.project, ax, ay, self.view.x_beats, self.view.y_px, self.view.ppb, &self.data.rows)).flatten().map(|h| h.id);
         if under != self.hover_clip { self.hover_clip = under; cx.notify(); }
         let over = self.over_at(x, y, &song, cx);
-        info::canvas(cx, &info::words(&over, &song, true));
+        let can_edit = !self.doc.as_ref().is_some_and(|d| d.read(cx).read_only);
+        info::canvas(cx, &info::words(&over, &song, can_edit));
         let pointer = (x >= self.view.lanes_x() && y >= 0.0).then(|| {
             let beat = self.view.x_beats + (x - self.view.lanes_x()) as f64 / self.view.ppb;
             let beat = edit::snap(beat.max(0.0), self.grid_step());

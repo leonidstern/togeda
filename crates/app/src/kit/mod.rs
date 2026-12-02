@@ -14,7 +14,7 @@ pub mod theme;
 
 pub use button::{Push, Tone, Tool};
 pub use check::Checkbox;
-pub use field::{FieldEvent, TextField};
+pub use field::{Breaks, FieldEvent, PastedLines, TextField};
 pub use menu::{Menu, MenuItem};
 pub use row::{GroupRow, ListRow};
 pub use seg::Seg;

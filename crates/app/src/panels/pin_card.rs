@@ -21,7 +21,7 @@ impl EventEmitter<PinEvent> for PinCard {}
 
 impl PinCard {
     pub fn new(doc: Entity<Doc>, thread: String, cx: &mut Context<Self>) -> Self {
-        let field = cx.new(|cx| TextField::new("Reply…", cx));
+        let field = cx.new(|cx| { let mut f = TextField::new("Reply…", cx); f.breaks = crate::kit::Breaks::Keep; f });
         let subs = vec![
             cx.observe(&doc, |_, _, cx| cx.notify()),
             cx.subscribe(&field, |this: &mut Self, _, ev: &FieldEvent, cx| match ev {
