@@ -17,7 +17,8 @@ tracks share a line, so every track still shows.
 
 - The **blue box** is what you see below. Drag it to scroll; it keeps its
   size. Drag one of its ends to set the zoom.
-- **Click** anywhere outside it to go there.
+- **Click** anywhere outside it to go there. **Double-click** zooms the
+  window, as a double-click on the toolbar does.
 - **Cmd+Option+O** (Windows: **Ctrl+Alt+O**) hides or shows it.
 
 ![The overview](images/overview.png)

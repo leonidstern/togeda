@@ -1,7 +1,7 @@
 //! The overview above the ruler (M5 of the native parity audit; web overview.ts): the whole project, one thin line per
 //! track with its clips, the sections, the loop along the top, the playhead, and a blue box for what the timeline
-//! shows. Drag the box to scroll (it keeps its size), an end of it to zoom, click elsewhere to go there (a double-click
-//! doesn't zoom). Cmd+Option+O shows or hides it (per person, prefs `overview`).
+//! shows. Drag the box to scroll (it keeps its size), an end of it to zoom, click elsewhere to go there, double-click to
+//! zoom the window as on the title bar (Leo 2026-12-02). Cmd+Option+O shows or hides it (per person, prefs `overview`).
 use super::{Timeline, BEATS_PER_BAR, MIN_PPB};
 use crate::kit::theme;
 use crate::overview::{self, Grab};
@@ -48,7 +48,7 @@ impl Timeline {
     }
     fn strip_total(&self) -> f64 { overview::total(self.project_end(), self.view_range().1, self.ov_held) }
 
-    /// A press on the strip; a double-click is two clicks, it doesn't zoom (Leo 2026-12-02).
+    /// A press on the strip (a double-click zooms the window instead, as the title bar does).
     fn ov_down(&mut self, x: f32, cx: &mut Context<Self>) {
         let (sx, w) = (self.ov_strip.get().0, self.ov_strip.get().1);
         let total = self.strip_total();
@@ -109,10 +109,14 @@ impl Timeline {
                     .id("overview-strip")
                     .flex_1()
                     .h_full()
-                    .on_mouse_down(MouseButton::Left, cx.listener(|this, ev: &MouseDownEvent, _, cx| this.ov_down(f32::from(ev.position.x), cx)))
+                    .on_mouse_down(MouseButton::Left, cx.listener(|this, ev: &MouseDownEvent, window, cx| {
+                        // A double-click zooms the window, as on the toolbar (the Mac's title bar; Leo 2026-12-02).
+                        if ev.click_count == 2 { this.ov_drag = None; window.titlebar_double_click(); return; }
+                        this.ov_down(f32::from(ev.position.x), cx)
+                    }))
                     .on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, _, cx| {
                         if ev.pressed_button == Some(MouseButton::Left) { this.ov_move(f32::from(ev.position.x), cx); }
-                        let words = if this.ov_drag.is_some() { "" } else { "Overview: drag the blue box to scroll, an end of it to zoom · click elsewhere to go there · Cmd+Option+O hides it" };
+                        let words = if this.ov_drag.is_some() { "" } else { "Overview: drag the blue box to scroll, an end of it to zoom · click elsewhere to go there · double-click zooms the window · Cmd+Option+O hides it" };
                         crate::info::canvas(cx, words);
                     }))
                     .on_mouse_up(MouseButton::Left, cx.listener(|this, _: &MouseUpEvent, _, cx| this.ov_up(cx)))
