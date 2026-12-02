@@ -258,7 +258,7 @@ Togeda › Check for Updates… to get the new version.
 **Bring in your sounds.** There are four ways to add audio:
 
 - Drag audio files from the desktop onto a track, or onto empty space below
-  the tracks. Togeda reads WAV, AIFF, FLAC, MP3, OGG and M4A.
+  the tracks. Togeda reads WAV, AIFF, FLAC, MP3, M4A and CAF.
 - Choose **Import** in the toolbar.
 - Copy files in Finder or Explorer and press **Cmd+V** in Togeda. See
   [Paste audio files](#paste-audio-files).

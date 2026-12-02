@@ -232,6 +232,8 @@ pub struct Live {
     /// Sounds the app took from Audio Files, and the clips' files it doesn't have.
     pub imported: usize,
     pub unknown_files: Vec<String>,
+    /// Files in Audio Files the app couldn't read ("<file>: <why>"), skipped so the project still opens.
+    pub unreadable: Vec<String>,
     /// What the snapshot writer says it can't carry yet (kept for display).
     pub gaps: Vec<String>,
     pub snapshot_bytes: usize,
@@ -311,8 +313,7 @@ fn send_linked(client: &Client, chains: &Chains, mut input: snapshot::SnapshotIn
 }
 
 fn is_sound(p: &Path) -> bool {
-    let ext = p.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
-    p.is_file() && matches!(ext.as_str(), "wav" | "flac" | "aif" | "aiff" | "mp3" | "m4a" | "caf" | "ogg" | "opus")
+    p.is_file() && crate::import::is_sound(p)
         && !p.file_name().is_some_and(|n| n.to_string_lossy().starts_with('.'))
 }
 
@@ -333,6 +334,7 @@ pub async fn connect_counting(op: &Opened, data_dir: &Path, buffer: u32, loading
     let mut frames: HashMap<String, f64> = HashMap::new();
     let mut peaks = HashMap::new();
     let mut imported = 0;
+    let mut unreadable: Vec<String> = vec![];
     let mut here: std::collections::HashSet<String> = Default::default();
     static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let cache = std::env::temp_dir().join(format!("togeda-gpui-peaks-{}-{}", std::process::id(), N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
@@ -348,9 +350,17 @@ pub async fn connect_counting(op: &Opened, data_dir: &Path, buffer: u32, loading
         let total = files.len();
         for (i, f) in files.into_iter().enumerate() {
             loading(i, total);
-            let bytes = std::fs::read(&f)?;
-            let name = f.file_name().unwrap().to_string_lossy().to_string();
-            let got = media.import(&name, 48000, &bytes, None, false).await.with_context(|| format!("keep {name}"))?;
+            // A file that can't be read (empty, damaged, over 2 GB, a format nothing here decodes) is skipped and named:
+            // its clips show as missing, and the project still opens and plays the rest.
+            let name = f.file_name().unwrap_or_default().to_string_lossy().to_string();
+            let bytes = match crate::import::read_sound(&f) { Ok(b) => b, Err(e) => { unreadable.push(format!("{e:#}")); continue; } };
+            let got = match media.import(&name, 48000, &bytes, None, false).await {
+                Ok(g) => g,
+                Err(applink::Error::App { message, .. }) => { unreadable.push(format!("{name}: {message}")); continue; }
+                Err(e @ (applink::Error::Closed | applink::Error::Timeout(_) | applink::Error::Ws(_))) => return Err(anyhow!("keep {name}: {e}")),
+                Err(e) => { unreadable.push(format!("{name}: {e}")); continue; }
+            };
+            drop(bytes);
             imported += 1;
             let h = got.meta.hash.clone();
             here.insert(h.clone());
@@ -360,7 +370,7 @@ pub async fn connect_counting(op: &Opened, data_dir: &Path, buffer: u32, loading
             // Meta frames are in the file's own rate; the snapshot counts in the engine's (set once it answers).
             frames.insert(h.clone(), got.meta.frames as f64 / got.meta.rate.max(1) as f64);
             if let Ok(pk) = media.peaks(&h).await {
-                std::fs::write(cache.join("cache").join(format!("{h}.peaks-v1")), pk)?;
+                if std::fs::write(cache.join("cache").join(format!("{h}.peaks-v1")), pk).is_err() { continue; }
                 if let Some(p) = project::peaks(&cache, &h) {
                     peaks.insert(h, p);
                 }
@@ -405,6 +415,7 @@ pub async fn connect_counting(op: &Opened, data_dir: &Path, buffer: u32, loading
         if let Some(out) = &out { a.take(&ServerMsg::NativeOut { out: out.clone() }); }
         // Clips whose files the app doesn't have play silent: said once after connecting.
         a.note_missing(&unknown_files);
+        if !unreadable.is_empty() { a.notes.push(format!("Togeda couldn't read {} in Audio Files, so {} clips play silent: {}.", if unreadable.len() == 1 { "1 file".to_string() } else { format!("{} files", unreadable.len()) }, if unreadable.len() == 1 { "its" } else { "their" }, unreadable.join("; "))); }
     }
     let plugins = Arc::new(Mutex::new(PluginList::default()));
     let midi = Arc::new(Mutex::new(crate::midi::MidiIn::default()));
@@ -499,6 +510,7 @@ pub async fn connect_counting(op: &Opened, data_dir: &Path, buffer: u32, loading
         peaks,
         imported,
         unknown_files,
+        unreadable,
         gaps: built.gaps.clone(),
         snapshot_bytes: built.bytes.len(),
         frames: Mutex::new(frames),
@@ -532,10 +544,16 @@ impl Live {
     }
     /// A dropped file through the app (hashed, kept, decoded, peaks made), on the connection's runtime: its hash,
     /// frames at `song_rate` and peaks. The snapshot learns its length from here on.
-    pub async fn import(self: Arc<Self>, name: String, bytes: Vec<u8>, song_rate: f64) -> Result<(String, f64, Option<project::Peaks>)> {
+    /// An error says the file and the app's reason ("Pad.m4a: unsupported format"); `imp::needs_apple` tells the
+    /// formats `convert_audio` turns into FLAC.
+    pub async fn import(self: Arc<Self>, name: String, bytes: impl Into<Arc<Vec<u8>>>, song_rate: f64) -> Result<(String, f64, Option<project::Peaks>)> {
         let me = self.clone();
+        let bytes: Arc<Vec<u8>> = bytes.into();
         self.handle.clone().spawn(async move {
-            let got = me.media.import(&name, 48000, &bytes, None, false).await.with_context(|| format!("keep {name}"))?;
+            let got = me.media.import(&name, 48000, &bytes, None, false).await.map_err(|e| match e {
+                applink::Error::App { message, .. } => anyhow!("{name}: {message}"),
+                e => anyhow!("{name}: {e}"),
+            })?;
             let h = got.meta.hash.clone();
             let r = got.meta.rate.max(1) as f64;
             me.kit_files.lock().unwrap().insert(h.clone());
@@ -543,6 +561,63 @@ impl Live {
             let peaks = me.media.peaks(&h).await.ok().and_then(|pk| project::peaks_from(&pk));
             Ok((h, got.meta.frames as f64 * song_rate / r, peaks))
         }).await.map_err(|e| anyhow!("import stopped: {e}"))?
+    }
+    /// A file only Apple's decoders read (M4A, AAC, ALAC, CAF…) turned into 24-bit FLAC by the app (Bridge.cpp
+    /// audioConvert; web client.ts convertAudio): sent a piece at a time, the FLAC read back, the app's copy discarded.
+    /// `file` is the file's name with its extension.
+    pub async fn convert_audio(self: Arc<Self>, file: String, bytes: Arc<Vec<u8>>) -> Result<Vec<u8>> {
+        use base64::Engine as _;
+        use applink::msg::ClientMsg;
+        const PIECE: usize = 4 << 20;
+        if bytes.len() as u64 > crate::import::MAX_BYTES { return Err(anyhow!("{file} is larger than 2 GB")); }
+        let (me, project) = (self.clone(), self.project.clone());
+        let b64 = base64::engine::general_purpose::STANDARD;
+        self.handle.clone().spawn(async move {
+            let name: String = file.chars().take(200).collect();
+            let size = bytes.len();
+            let (mut job, mut offset) = (0i64, 0usize);
+            let token = loop {
+                let piece = &bytes[offset..(offset + PIECE).min(size)];
+                let mut m = serde_json::Map::new();
+                m.insert("project".into(), project.clone().into());
+                m.insert("job".into(), job.into());
+                m.insert("name".into(), name.clone().into());
+                m.insert("offset".into(), offset.into());
+                m.insert("size".into(), size.into());
+                m.insert("data".into(), b64.encode(piece).into());
+                let v = match me.client.request_within(Duration::from_secs(300), move |req| { m.insert("req".into(), req.into()); ClientMsg::AudioConvert(m) }).await {
+                    Ok(ServerMsg::Unknown(v)) if v.get("t").and_then(|t| t.as_str()) == Some("audioConverted") => v,
+                    Ok(other) => return Err(anyhow!("{file}: the app answered {other:?}")),
+                    Err(applink::Error::App { message, .. }) => return Err(anyhow!("{file}: {message}")),
+                    Err(e) => return Err(anyhow!("{file}: {e}")),
+                };
+                job = v.get("job").and_then(|j| j.as_i64()).unwrap_or(0);
+                offset += piece.len();
+                if let Some(t) = v.get("token").and_then(|t| t.as_str()) { break t.to_string(); }
+                if offset >= size { return Err(anyhow!("{file}: the app didn't convert it")); }
+            };
+            let mut out: Vec<u8> = vec![];
+            let mut total = 1u64;
+            let read = async {
+                while (out.len() as u64) < total {
+                    let at = out.len() as f64;
+                    let t = token.clone();
+                    let v = match me.client.request_within(Duration::from_secs(30), |req| ClientMsg::OpenRead { req, token: t, offset: at }).await? {
+                        ServerMsg::Unknown(v) if v.get("t").and_then(|t| t.as_str()) == Some("openFile") => v,
+                        other => return Err(anyhow!("expected a file, got {other:?}")),
+                    };
+                    if v.get("offset").and_then(|o| o.as_f64()) != Some(at) { return Err(anyhow!("the app sent the wrong part of the file")); }
+                    total = v.get("size").and_then(|s| s.as_u64()).unwrap_or(0);
+                    let data = b64.decode(v.get("data").and_then(|d| d.as_str()).unwrap_or("")).map_err(|e| anyhow!("{e}"))?;
+                    if data.is_empty() && (out.len() as u64) < total { return Err(anyhow!("the app stopped reading the file")); }
+                    out.extend_from_slice(&data);
+                }
+                anyhow::Ok(())
+            }.await;
+            let _ = me.client.send(&ClientMsg::ExportDiscard { tokens: vec![token] });
+            read.with_context(|| format!("{file}: reading its FLAC"))?;
+            Ok(out)
+        }).await.map_err(|e| anyhow!("converting stopped: {e}"))?
     }
     /// A file's samples at `rate` (the song's: clips count source frames at it), the whole file, a Vec a channel.
     pub async fn pcm(self: Arc<Self>, hash: String, rate: u32) -> Result<Vec<Vec<f32>>> {

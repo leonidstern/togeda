@@ -303,7 +303,8 @@ impl Timeline {
         let job = shared.job("An import");
         cx.spawn(async move |this, cx| {
             let _job = job;
-            let (sounds, fails) = timeline_import::ingest(&paths, &folder, song_rate, live, peaks).await;
+            let bg = cx.background_executor().clone();
+            let (sounds, fails) = timeline_import::ingest(&paths, &folder, song_rate, live, peaks, &bg).await;
             let _ = this.update(cx, |_, cx| {
                 let items: Vec<(String, f64, String)> = sounds.iter().map(|s| (s.hash.clone(), s.frames, s.name.clone())).collect();
                 // Each stamped WAV's file keeps its time stamp, as on import (Spot to Original Time Stamp later).
@@ -316,11 +317,12 @@ impl Timeline {
                         made
                     }))
                 };
-                *shared.status.lock().unwrap() = match (made.len(), fails.first()) {
-                    (_, Some(f)) => format!("Couldn't add {} file{}: {f}", fails.len(), if fails.len() == 1 { "" } else { "s" }),
-                    (0, None) => "Nothing added: a protected track keeps its slots".into(),
-                    (n, None) => format!("Added {n} clip{}", if n == 1 { "" } else { "s" }),
+                let added = match made.len() {
+                    0 if !items.is_empty() => "Nothing added: a protected track keeps its slots.".to_string(),
+                    0 => String::new(),
+                    n => format!("Added {n} clip{}.", if n == 1 { "" } else { "s" }),
                 };
+                *shared.status.lock().unwrap() = [added, timeline_import::fails_line(&fails)].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" ");
                 cx.notify();
             });
         }).detach();

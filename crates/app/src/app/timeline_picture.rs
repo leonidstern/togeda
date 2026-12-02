@@ -195,7 +195,8 @@ impl Timeline {
         let job = self.shared.job("An import");
         cx.spawn(async move |this, cx| {
             let _job = job;
-            let (sounds, fails) = timeline_import::ingest(&files, &folder, rate, live, peaks).await;
+            let bg = cx.background_executor().clone();
+            let (sounds, fails) = timeline_import::ingest(&files, &folder, rate, live, peaks, &bg).await;
             let _ = this.update(cx, |t, cx| {
                 if let Some(f) = fails.first() { t.status(format!("Couldn't add the sound: {f}")); }
                 if !sounds.is_empty() { then(t, sounds, cx); }

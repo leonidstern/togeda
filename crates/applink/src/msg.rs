@@ -803,6 +803,12 @@ pub enum ClientMsg {
     ExportReveal { token: String, folder: bool },
     /// Files an export wrote that weren't kept (a clip warning's): gone, with an emptied stems folder.
     ExportDiscard { tokens: Vec<String> },
+    /// A file only Apple's decoders read (M4A, AAC, ALAC, CAF…), sent a piece at a time (Bridge.cpp audioConvert):
+    /// `project`, `job` (0 first), `name`, `offset`, `size`, `data` (base64), `req` -> `audioConverted {job}`, and after
+    /// the last piece `audioConverted {job, token, size}`: a 24-bit FLAC read with [`ClientMsg::OpenRead`].
+    AudioConvert(serde_json::Map<String, Value>),
+    /// A piece of the file an offer's token names, from `offset` -> `openFile {offset, size, data}`.
+    OpenRead { req: i64, token: String, offset: f64 },
     NativeFocus { tracks: Vec<String> },
     NativeMono { on: bool },
     /// Input monitoring: interface input pair `pair` plays into Main at track `track`'s fader; track -1 is off.
@@ -871,7 +877,9 @@ mod hw_tests {
         m.insert("req".into(), 4.into());
         assert_eq!(ClientMsg::ExportRun(m.clone()).to_text(), r#"{"t":"exportRun","req":4}"#);
         assert_eq!(ClientMsg::ProcessRun(m.clone()).to_text(), r#"{"t":"processRun","req":4}"#);
-        assert_eq!(ClientMsg::ExportNote(m).to_text(), r#"{"t":"exportNote","req":4}"#);
+        assert_eq!(ClientMsg::ExportNote(m.clone()).to_text(), r#"{"t":"exportNote","req":4}"#);
+        assert_eq!(ClientMsg::AudioConvert(m).to_text(), r#"{"t":"audioConvert","req":4}"#);
+        assert_eq!(ClientMsg::OpenRead { req: 7, token: "ab".into(), offset: 0.0 }.to_text(), r#"{"t":"openRead","req":7,"token":"ab","offset":0.0}"#);
         assert_eq!(ClientMsg::SongPicture { req: 5, project: "p".into(), name: "Ep3.mov".into() }.to_text(), r#"{"t":"songPicture","req":5,"project":"p","name":"Ep3.mov"}"#);
         assert_eq!(ClientMsg::SongDownload { req: 6, project: "p".into(), url: "https://x/a.mov".into(), name: "a.mov".into() }.to_text(),
             r#"{"t":"songDownload","req":6,"project":"p","url":"https://x/a.mov","name":"a.mov"}"#);
