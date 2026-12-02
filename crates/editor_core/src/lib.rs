@@ -73,6 +73,7 @@ pub mod agent_hold;
 pub mod agent_places;
 pub mod agent_ask;
 pub mod prefs;
+pub mod tab_policy;
 pub mod presets;
 pub mod safe;
 pub mod rack_view;

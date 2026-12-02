@@ -288,9 +288,13 @@ pub fn loudness_rows(d: &Done) -> Vec<(&'static str, String)> {
     ]
 }
 
-/// What is running that Quit would cut off, in the words of macshell's question ("Playback", "Recording", "An export").
-pub fn busy_words(playing: bool, recording: bool, exporting: bool) -> Vec<String> {
-    [(playing, "Playback"), (recording, "Recording"), (exporting, "An export")].into_iter().filter(|(on, _)| *on).map(|(_, w)| w.to_string()).collect()
+/// What is running that Quit would cut off, in the words of macshell's question ("Playback", "Recording", "An export",
+/// then each running job once: "Commit Track", "Render with Plug-in", "Combine into Kit", "Update Kit", "Import
+/// Tracks", "An import").
+pub fn busy_words(playing: bool, recording: bool, exporting: bool, jobs: &[&str]) -> Vec<String> {
+    let mut out: Vec<String> = [(playing, "Playback"), (recording, "Recording"), (exporting, "An export")].into_iter().filter(|(on, _)| *on).map(|(_, w)| w.to_string()).collect();
+    for j in jobs { if !out.iter().any(|o| o == j) { out.push(j.to_string()); } }
+    out
 }
 
 /// The files that clip in a 16 or 24-bit export (a float file keeps its overs): the question before keeping them.
@@ -501,9 +505,10 @@ mod tests {
 
     #[test]
     fn quit_lists_what_runs() {
-        assert!(busy_words(false, false, false).is_empty());
-        assert_eq!(busy_words(true, false, true), ["Playback", "An export"]);
-        assert_eq!(busy_words(true, true, true), ["Playback", "Recording", "An export"]);
+        assert!(busy_words(false, false, false, &[]).is_empty());
+        assert_eq!(busy_words(true, false, true, &[]), ["Playback", "An export"]);
+        assert_eq!(busy_words(true, true, true, &[]), ["Playback", "Recording", "An export"]);
+        assert_eq!(busy_words(false, false, false, &["Commit Track", "Commit Track", "Update Kit"]), ["Commit Track", "Update Kit"]);
     }
 
     #[test]

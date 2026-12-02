@@ -108,7 +108,9 @@ impl Timeline {
         let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
         self.status(format!("Adding the tracks of {name}…"));
         let (live, peaks) = (self.live(), self.data.peaks.clone());
+        let job = self.shared.job("An import");
         cx.spawn(async move |this, cx| {
+            let _job = job;
             // Reading the file (its audio too) and copying the audio into Audio Files: off the window's thread.
             let at = path.clone();
             let read = cx.background_executor().spawn(async move {
@@ -189,7 +191,9 @@ impl Timeline {
         let Some(live) = self.live() else { return self.status("Adding files from Places and My Library needs the Togeda app, which isn't connected.") };
         self.status(format!("Getting {name}…"));
         let dir = crate::panels::browser::scratch_dir();
+        let job = self.shared.job("An import");
         cx.spawn(async move |this, cx| {
+            let _job = job;
             let got: anyhow::Result<PathBuf> = match from {
                 FileFrom::Place { place, path } => match live.clone().read_place(place, path).await {
                     Ok(bytes) => (|| { std::fs::create_dir_all(&dir)?; let p = dir.join(&name); std::fs::write(&p, bytes)?; anyhow::Ok(p) })(),
@@ -263,7 +267,9 @@ impl Timeline {
         let Some(doc) = self.doc.clone() else { return };
         let (folder, rate) = { let d = doc.read(cx); (d.folder(), if d.song.rate > 0.0 { d.song.rate } else { 48000.0 }) };
         let (live, peaks, shared) = (self.live(), self.data.peaks.clone(), self.shared.clone());
+        let job = shared.job("An import");
         cx.spawn(async move |this, cx| {
+            let _job = job;
             let (sounds, fails) = ingest(&[path], &folder, rate, live, peaks).await;
             let _ = this.update(cx, |this, cx| {
                 let Some(s) = sounds.first() else {
@@ -294,7 +300,9 @@ impl Timeline {
         let (folder, rate, song) = { let d = doc.read(cx); (d.folder(), if d.song.rate > 0.0 { d.song.rate } else { 48000.0 }, d.song.clone()) };
         let (live, peaks, shared) = (self.live(), self.data.peaks.clone(), self.shared.clone());
         self.status(format!("Adding {} file{}...", paths.len(), if paths.len() == 1 { "" } else { "s" }));
+        let job = shared.job("An import");
         cx.spawn(async move |this, cx| {
+            let _job = job;
             let (sounds, fails) = ingest(&paths, &folder, rate, live, peaks).await;
             let _ = this.update(cx, |this, cx| {
                 if let Some(f) = fails.first() { *shared.status.lock().unwrap() = format!("Couldn't add {} file{}: {f}", fails.len(), if fails.len() == 1 { "" } else { "s" }); }

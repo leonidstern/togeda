@@ -272,9 +272,30 @@ struct Shared {
     why: Mutex<Option<String>>,
     /// The Audio menu's Try Again: the app thread's wait before the next try ends now.
     retry: tokio::sync::Notify,
+    /// Long jobs running for this tab (Commit Track, Render with Plug-in, kits, imports): the Quit question lists them,
+    /// and a tab sent behind keeps its link to the engine while one runs, so the job finishes.
+    jobs: Mutex<Vec<&'static str>>,
+}
+
+/// A running job (`Shared::job`): it is listed until this drops, wherever the job's task ends.
+struct JobGuard { shared: Arc<Shared>, name: &'static str }
+impl Drop for JobGuard {
+    fn drop(&mut self) {
+        let mut j = self.shared.jobs.lock().unwrap();
+        if let Some(i) = j.iter().position(|n| *n == self.name) { j.remove(i); }
+    }
 }
 
 impl Shared {
+    /// Starts listing a job named `name` (the Quit question's words); move the guard into the job's task.
+    fn job(self: &Arc<Self>, name: &'static str) -> JobGuard {
+        self.jobs.lock().unwrap().push(name);
+        JobGuard { shared: self.clone(), name }
+    }
+
+    /// The names of the jobs running now.
+    fn running_jobs(&self) -> Vec<&'static str> { self.jobs.lock().unwrap().clone() }
+
     /// A tab sent behind lets go of the engine: its connection ends, the engine plays the front tab's project.
     fn unlink(&self) {
         drop(self.link.lock().unwrap().take());
