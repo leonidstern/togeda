@@ -132,7 +132,9 @@ pub fn session_info(cx: &Context, job: &Job, done: &Done) -> String {
         None => row(&mut l, "Start", "bar 1 (0:00.000) for every file".into()),
     }
     row(&mut l, "Length", format!("{} ({} samples at {} kHz) for every file", clock(done.frames / 48000.0), out_frames(done.frames as i64, job.rate), khz(job.rate as f64)));
-    row(&mut l, "Tail", if job.prints.is_empty() || job.tail <= 0.0 { "none: every file stops at the end".into() }
+    // `job` is the one asked for: its prints are filled in only while the app renders, so the shell's `printed` set says.
+    let any_printed = !cx.printed.is_empty();
+    row(&mut l, "Tail", if !any_printed || job.tail <= 0.0 { "none: every file stops at the end".into() }
         else { format!("up to {:.1} s after the end, where the printed plug-ins ring out, in every file", job.tail / 48000.0) });
 
     h(&mut l, "Reference mix (00 Reference Mix.wav)");
@@ -142,7 +144,7 @@ pub fn session_info(cx: &Context, job: &Job, done: &Done) -> String {
     row(&mut l, "True peak", fmt_db(done.true_peak.unwrap_or(nan), "dBTP"));
     row(&mut l, "Range (LRA)", format!("{:.1} LU", done.lra.unwrap_or(0.0)));
     row(&mut l, "Sample peak", fmt_db(done.sample_peak.unwrap_or(nan), "dBFS"));
-    if job.m4a { l.push("00 Reference Mix.m4a is the same mix as AAC at 256 kbps, for listening only.".into()); }
+    if done.m4a.is_some() { l.push("00 Reference Mix.m4a is the same mix as AAC at 256 kbps, for listening only.".into()); }
 
     h(&mut l, "Tracks");
     let tracks = all_tracks(song);
@@ -172,13 +174,13 @@ pub fn session_info(cx: &Context, job: &Job, done: &Done) -> String {
     let fx = with_plugins(song);
     if !fx.is_empty() {
         h(&mut l, "Plug-ins");
-        if job.prints.is_empty() {
+        if !any_printed {
             l.push("Left out at export. These play through plug-ins in Togeda but export without them:".into());
         } else {
             l.push("Printed through the Togeda app, as they play in Togeda:".into());
         }
         l.extend(fx.iter().cloned());
-        if !job.prints.is_empty() && fx.iter().any(|n| n.starts_with("Main:")) { l.push("Main's plug-ins are in the reference mix only; the stems leave them out.".into()); }
+        if any_printed && fx.iter().any(|n| n.starts_with("Main:")) { l.push("Main's plug-ins are in the reference mix only; the stems leave them out.".into()); }
     }
     if !song.returns.is_empty() {
         h(&mut l, "Sends and returns");
@@ -230,6 +232,7 @@ pub fn session_info(cx: &Context, job: &Job, done: &Done) -> String {
             }
         }
     }
+    if job.m4a { if let Some(e) = &done.m4a_error { warn.push(format!("The AAC copy of the reference mix couldn't be made: {e}")); } }
     for n in cx.quick { warn.push(format!("Quick copy, not the original: {n} (Opus, 80 kbps a channel), exported before its original was here.")); }
     if warn.is_empty() { l.push("None.".into()); } else { l.extend(warn); }
     l.join("\r\n") + "\r\n"
@@ -290,6 +293,24 @@ mod tests {
         assert!(text.contains("Quick copy, not the original: Pad.wav (Opus, 80 kbps a channel), exported before its original was here.\r\n"));
         assert!(text.ends_with("\r\n") && !text.contains("\n\n\r"));
         let _ = json!(null);
+    }
+
+    #[test]
+    fn the_m4a_line_follows_what_was_made_and_printing_follows_the_shell() {
+        let song = fixture();
+        let job = Job { stems: true, range: None, heard: true, format: Format::Int24, rate: 48000, m4a: true, name: String::new(),
+            tracks: vec![], project: "Demo".into(), prints: vec![], tail: 4800.0, until_silent: false };
+        let none = HashSet::new();
+        let failed = Done { m4a_error: Some("encoder busy".into()), ..Done::default() };
+        let t = session_info(&Context { song: &song, project: "Demo", version: None, user: "Leo", now_ms: 0.0, printed: &none, quick: &[] }, &job, &failed);
+        assert!(!t.contains("Reference Mix.m4a"));
+        assert!(t.contains("The AAC copy of the reference mix couldn't be made: encoder busy"));
+        assert!(t.contains("Tail:         none"));
+        let ok = Done { m4a: Some("tok".into()), ..Done::default() };
+        let printed: HashSet<String> = ["x".to_string()].into();
+        let t = session_info(&Context { song: &song, project: "Demo", version: None, user: "Leo", now_ms: 0.0, printed: &printed, quick: &[] }, &job, &ok);
+        assert!(t.contains("00 Reference Mix.m4a is the same mix as AAC"));
+        assert!(t.contains("up to 0.1 s after the end"));
     }
 
     #[test]

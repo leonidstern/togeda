@@ -40,23 +40,21 @@ impl Timeline {
     }
 
     pub(crate) fn consolidate(&mut self, cx: &mut Context<Self>) {
-        let tracks: Option<Vec<String>> = self.doc.as_ref().and_then(|doc| {
-            let d = doc.read(cx);
-            let range = d.range.as_ref().map(|r| (r.s, r.e, r.tracks.as_slice()));
-            editor_core::export::consolidate_plan(&d.song, range, d.selected_clips.ids()).ok().map(|p| p.tracks.iter().map(|t| t.id.clone()).collect())
-        });
-        self.originals_first("Consolidate", "Consolidate", tracks.as_deref(), cx, |t, cx| t.consolidate_run(cx));
-    }
-    fn consolidate_run(&mut self, cx: &mut Context<Self>) {
         let Some(doc) = self.doc.clone() else { return };
-        let shared = self.shared.clone();
-        let say = |m: String| *shared.status.lock().unwrap() = m;
+        // The plan is made now and run as it is, whatever the selection becomes while the sheet waits.
         let (song, plan) = {
             let d = doc.read(cx);
             let range = d.range.as_ref().map(|r| (r.s, r.e, r.tracks.as_slice()));
             (d.song.clone(), crate::export_job::consolidate_plan(&d.song, range, d.selected_clips.ids()))
         };
-        let plan = match plan { Ok(p) => p, Err(e) => return say(e) };
+        let plan = match plan { Ok(p) => p, Err(e) => { *self.shared.status.lock().unwrap() = e; return } };
+        let tracks: Vec<String> = plan.tracks.iter().map(|t| t.id.clone()).collect();
+        self.originals_first("Consolidate", "Consolidate", Some(&tracks), cx, move |t, cx| t.consolidate_run(song, plan, cx));
+    }
+    fn consolidate_run(&mut self, song: Rc<project::Song>, plan: editor_core::export::Consolidate, cx: &mut Context<Self>) {
+        let Some(doc) = self.doc.clone() else { return };
+        let shared = self.shared.clone();
+        let say = |m: String| *shared.status.lock().unwrap() = m;
         let Some(live) = self.live() else { return say("Consolidate needs the Togeda app, which isn't connected.".into()) };
         let tl = song.timeline();
         let built = crate::session::build_snapshot(&song, &tl, live.rate, &live.frames.lock().unwrap());

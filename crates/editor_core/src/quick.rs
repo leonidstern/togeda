@@ -13,12 +13,28 @@ use sync::api::BlobStatus;
 pub enum Choice { Cancel, WithQuick, WhenReady }
 
 /// The audio files the project plays on its timeline (the web's `quickAudio`): non-take clips with a file, once each,
-/// and the clips of the tracks in `only` when given (Commit Track, Consolidate).
+/// and the clips of the tracks in `only` when given (Commit Track, Consolidate) and of every track that plays into
+/// them (a return's stem holds what is sent to it, a group's or Main's what is routed into it).
 pub fn used_hashes(song: &Song, only: Option<&[String]>) -> Vec<String> {
     let mut out: Vec<String> = vec![];
+    let tracks = only.map(|o| feeding(song, o));
     for c in song.clips.iter().filter(|c| c.lane.is_none() && !c.midi && !c.mute) {
-        if only.is_some_and(|t| !t.contains(&c.span.t)) { continue; }
+        if tracks.as_ref().is_some_and(|t| !t.contains(&c.span.t)) { continue; }
         if let Some(h) = &c.blob { if !out.contains(h) { out.push(h.clone()); } }
+    }
+    out
+}
+
+/// `ids` and, transitively, every track whose Output is one of them or that sends (above -60 dB) to one of them.
+pub fn feeding(song: &Song, ids: &[String]) -> Vec<String> {
+    let mut out: Vec<String> = ids.to_vec();
+    let mut i = 0;
+    while i < out.len() {
+        let target = out[i].clone();
+        i += 1;
+        let routed = song.routes.iter().filter(|(_, r)| r.to.as_deref() == Some(target.as_str())).map(|(id, _)| id.clone());
+        let sent = song.tracks.iter().chain(song.returns.iter()).filter(|t| t.sends.get(&target).is_some_and(|s| s.0 > -60.0)).map(|t| t.id.clone());
+        for id in routed.chain(sent).collect::<Vec<_>>() { if !out.contains(&id) { out.push(id); } }
     }
     out
 }
@@ -125,6 +141,29 @@ mod tests {
         assert!(used_hashes(&song, Some(&[t])).len() <= all.len());
         assert!(used_hashes(&song, Some(&["nope".to_string()])).is_empty());
         assert!(!file_name(&song, &all[0]).is_empty());
+    }
+
+    #[test]
+    fn a_stem_holds_what_plays_into_it() {
+        use project::types::Route;
+        let dir = tempfile::tempdir().unwrap();
+        let file = crate::fixture::make_project(dir.path(), "Viewer: Demo").unwrap().togeda;
+        let mut song = (*crate::edit::EditDoc::open(&file, "t").unwrap().song()).clone();
+        let ids: Vec<String> = song.tracks.iter().map(|t| t.id.clone()).collect();
+        assert!(ids.len() >= 3);
+        let (a, b, c) = (ids[0].clone(), ids[1].clone(), ids[2].clone());
+        song.routes.clear();
+        for t in song.tracks.iter_mut() { t.sends.clear(); }
+        assert_eq!(feeding(&song, &[a.clone()]), vec![a.clone()]);
+        // b plays into a, c sends to b (a stand-in for a return): both feed a.
+        song.routes.push((b.clone(), Route { to: Some(a.clone()), wanted: None, problem: None }));
+        song.tracks[2].sends.insert(b.clone(), (-6.0, false));
+        let got = feeding(&song, &[a.clone()]);
+        assert!(got.contains(&b) && got.contains(&c) && got.len() == 3);
+        song.tracks[2].sends.insert(b.clone(), (-80.0, false));
+        assert!(!feeding(&song, &[a.clone()]).contains(&c));
+        let all = used_hashes(&song, None);
+        assert!(used_hashes(&song, Some(&[a])).len() <= all.len());
     }
 
     #[test]
