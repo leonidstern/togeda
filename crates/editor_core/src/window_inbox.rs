@@ -230,7 +230,10 @@ mod tests {
         event(d.path(), 1000.4, &json!({ "t": "play", "bar": "3" }));
         event(d.path(), 2000.0, &json!({ "t": "stop", "bar": "4" }));
         let text = fs::read_to_string(d.path().join(EVENTS)).unwrap();
-        assert_eq!(text, "{\"at\":1000,\"bar\":\"3\",\"t\":\"play\"}\n{\"at\":2000,\"bar\":\"4\",\"t\":\"stop\"}\n");
+        // Compared as values: key order depends on serde_json's `preserve_order`, which other crates turn on.
+        let lines: Vec<serde_json::Value> = text.lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+        assert!(text.ends_with('\n'));
+        assert_eq!(lines, vec![json!({"at":1000,"bar":"3","t":"play"}), json!({"at":2000,"bar":"4","t":"stop"})]);
     }
 
     #[test]
@@ -250,7 +253,7 @@ mod tests {
         let p = Picked { tracks: vec!["Bass".into()], range: Some((0.0, PPQ * 8.0, vec!["Bass".into()])),
             clips: vec![PickedClip { id: "c1".into(), name: "Riff".into(), track: "Bass".into(), from: 0.0, to: PPQ * 4.0 }], notes: None, playhead: PPQ * 4.0, playing: false };
         let v = p.to_json(&map());
-        assert_eq!(v.to_string(), r#"{"clips":[{"from":"1.1.1","id":"c1","name":"Riff","to":"2.1.1","track":"Bass"}],"notes":null,"playhead":"2.1.1","playing":false,"range":{"from":"1.1.1","to":"3.1.1","tracks":["Bass"]},"tracks":["Bass"]}"#);
+        assert_eq!(v, serde_json::from_str::<serde_json::Value>(r#"{"clips":[{"from":"1.1.1","id":"c1","name":"Riff","to":"2.1.1","track":"Bass"}],"notes":null,"playhead":"2.1.1","playing":false,"range":{"from":"1.1.1","to":"3.1.1","tracks":["Bass"]},"tracks":["Bass"]}"#).unwrap());
     }
 
     #[test]
