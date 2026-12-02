@@ -301,11 +301,7 @@ if [ "$MODE" = all ] || [ "$MODE" = e2e ]; then
   R="RELAY_BIN=$S/relay"; M="MEDIA_JOBS_BIN=$S/media-jobs"; D="DAW_MEDIA=$ROOT/build/daw-media"
   run_e2e waitlist-e2e "API_BIN=$S/api"
   run_e2e share-picture-e2e "$R" "$M" "$D"
-  run_e2e voice-e2e "$R" "$M"
   run_e2e jam-e2e "$M" "$D"
-  run_e2e collab-e2e
-  run_e2e qol-together-e2e
-  run_e2e tracks-copy-e2e
   run_e2e share-links-e2e "API_BIN=$S/api" "EDGE_PORT=$EDGE"
   # Reviews and albums: each starts its own media edge on $EDGE; the api writes covers through it.
   api_up "MEDIA_EDGE_URL=http://localhost:$EDGE" || true
@@ -313,21 +309,14 @@ if [ "$MODE" = all ] || [ "$MODE" = e2e ]; then
   run_e2e album-e2e "$R" "$M" "$D" "MEDIA_PORT=$EDGE"
   run_e2e local-review-e2e "$M" "$D" "MEDIA_PORT=$EDGE"
   api_up || true
-  run_e2e solo-sync-e2e
-  run_e2e offline-history-e2e
-  run_e2e share-copy-e2e
-  # Presets through the headless plug-in host (built above unless the app holds 47800).
-  if [ -n "$BRIDGE_BIN" ]; then
-    B="BRIDGE_BIN=$BRIDGE_BIN"
-    # The project keeps each plug-in's settings in storage: the api with the media edge for
-    # this one, then as before. Last, since share-links starts its own edge on $EDGE.
-    edge_up
-    api_up "MEDIA_EDGE_URL=http://localhost:$EDGE" || true
-    run_e2e presets-e2e "$R" "$B"
-    api_up || true
-  else
-    E2E_SKIPPED="the presets test (port 47800 is in use or the Bridge didn't build)"
-  fi
+  # The api's and relay's rules as the native app meets them (people and roles, voice notes, versions, presets,
+  # Stop Sharing): crates/sync/tests/stack.rs, against this stack.
+  t=$(date +%s); r=Pass
+  (cd "$ROOT" && TOGEDA_STACK_API=http://localhost:8081 TOGEDA_STACK_RELAY="ws://localhost:$RELAY/v1" DATABASE_URL="$DATABASE_URL" \
+    cargo test -q -p togeda-sync --test stack) >"$OUT/e2e/stack.log" 2>&1 || r=Fail
+  line="$r    stack ($(( $(date +%s) - t )) s)"
+  [ "$r" = Fail ] && line="$line: $(grep -m1 -E 'panicked|error' "$OUT/e2e/stack.log" | cut -c1-140)"
+  E2E_RESULTS+=("$line"); say "  $line"
 fi
 
 # ---------- Model tests with no browser or server ----------

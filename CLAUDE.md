@@ -1637,7 +1637,7 @@ auto-numbered split names, and pencil waveform repair.
   refuses songUpload and songQuick for it). The window holds a shared
   project's originals when more than 2 GB aren't here (`askAbove` in
   MediaPipeline, sizes from `/v1/blobs/status`) until Download Originals;
-  test `web/scripts/stop-sharing-e2e.mjs`.
+  the api's side is tested in `crates/sync/tests/stack.rs`.
 - React and React Aria stay for the panels (Leo 2026-11-30, "do recs" on the
   React review: no Preact, Svelte, Solid or web components rewrite; the
   timeline, piano roll and meters already draw outside React). Panels keep

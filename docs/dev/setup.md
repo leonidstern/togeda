@@ -51,14 +51,6 @@ RELAY_BIN=services/target/debug/relay node web/scripts/sync-e2e.mjs http://local
 # removed 2026-12-02, the editor is tested in crates/app: native.md)
 #   http://localhost:5173/arrange.html?dev_user=anna
 
-# Rack and plug-in presets: saving a rack and a plug-in to the account,
-# Compare, a plug-in card's Load Preset menu, the browser's Racks group, loading onto
-# another track, racks dragged between tracks' inserts (relay on :8107; needs
-# the api with MEDIA_EDGE_URL and the media edge above). Optional screenshot
-# folder (the guide's presets-*.png).
-DATABASE_URL=... RELAY_BIN=services/target/debug/relay BRIDGE_BIN=build-bridge/daw-bridge-headless \
-  node web/scripts/presets-e2e.mjs http://localhost:4173/
-
 # How the picture fixtures in web/scripts/fixtures were made (the CLI's and the sharing tests still use them).
 # fixtures/picture-v13.mp4 is the same picture with a tone from 2 s to 2.5 s (AAC):
 #   ffmpeg -i web/scripts/fixtures/picture.mp4 -f lavfi -i "sine=frequency=1000:sample_rate=48000:duration=7.007,volume='if(between(t,2,2.5),4,0)':eval=frame" \
@@ -277,9 +269,6 @@ minutes. Each script writes its numbers to `perf.json` in the run's folder,
 with the load average and the busiest processes at that moment (Ableton Live
 or a browser left open slows everything; the summary names them):
 
-- `perf-collab.mjs`: what Anna's edits cost Ben's page in a 1,920-clip song:
-  busy ms per remote mute, and a plug-in window sending 100 knob messages
-  (her commits a second, his busy %).
 - `perf-relay.mjs`: edit and presence latency (p50, max) at 20 edits a
   second with Postgres 10 ms away (a TCP proxy that delays each packet).
 - `perf-native.mjs`: the native editor.
