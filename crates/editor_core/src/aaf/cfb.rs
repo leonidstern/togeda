@@ -47,6 +47,7 @@ impl Cfb {
         let shift = u16_at(&data, 0x1e) as u32;
         let mini_shift = u16_at(&data, 0x20) as u32;
         if shift != 9 && shift != 12 { bail!("unknown sector size"); }
+        if mini_shift != 6 { bail!("unknown mini-sector size"); }
         let mut c = Cfb { data, shift, mini_shift, cutoff: 0, fat: vec![], mini_fat: vec![], mini: vec![], entries: vec![] };
         c.cutoff = u32_at(&c.data, 0x38);
         c.load()?;
@@ -74,6 +75,7 @@ impl Cfb {
         let size = 1usize << self.shift;
         let per = size / 4;
         let fat_count = u32_at(&self.data, 0x2c) as usize;
+        if fat_count > self.data.len() / size { bail!("the file's sector table is broken"); } // more FAT sectors than the file has sectors
         let mut fat_sectors: Vec<u32> = vec![];
         for i in 0..109 { if fat_sectors.len() >= fat_count { break; } fat_sectors.push(u32_at(&self.data, 0x4c + i * 4)); }
         let mut difat = u32_at(&self.data, 0x44);

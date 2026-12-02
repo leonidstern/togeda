@@ -2,7 +2,7 @@
 //! AIFF made into WAV (the project keeps WAV), and mono files joined into one interleaved WAV, so a stereo clip
 //! Premiere or Media Composer keeps as one file per channel plays as one stereo clip.
 
-pub struct Pcm { pub channels: u16, pub rate: u32, pub bits: u16, pub float: bool, pub big: bool, pub start: usize, pub bytes: usize }
+pub struct Pcm { pub channels: u16, pub rate: u32, pub bits: u16, pub float: bool, pub big: bool, pub aiff: bool, pub start: usize, pub bytes: usize }
 
 fn tag(b: &[u8], o: usize) -> &[u8] { b.get(o..o + 4).unwrap_or(&[]) }
 fn u32le(b: &[u8], o: usize) -> usize { b.get(o..o + 4).map_or(0, |x| u32::from_le_bytes([x[0], x[1], x[2], x[3]]) as usize) }
@@ -36,7 +36,7 @@ pub fn pcm_of(b: &[u8]) -> Option<Pcm> {
             } else if id == b"data" {
                 let (channels, rate, bits, float) = fmt?;
                 let len = if size == 0xffff_ffff || o + 8 + size > b.len() { b.len() - o - 8 } else { size };
-                return Some(Pcm { channels, rate, bits, float, big: false, start: o + 8, bytes: len });
+                return Some(Pcm { channels, rate, bits, float, big: false, aiff: false, start: o + 8, bytes: len });
             }
             o += 8 + size + (size & 1);
         }
@@ -58,7 +58,7 @@ pub fn pcm_of(b: &[u8]) -> Option<Pcm> {
                 let skip = u32be(b, o + 8);
                 let start = o + 16 + skip;
                 if start > b.len() { return None; }
-                return Some(Pcm { channels, rate, bits, float, big, start, bytes: size.saturating_sub(8 + skip).min(b.len() - start) });
+                return Some(Pcm { channels, rate, bits, float, big, aiff: true, start, bytes: size.saturating_sub(8 + skip).min(b.len() - start) });
             }
             o += 8 + size + (size & 1);
         }
@@ -85,6 +85,7 @@ pub fn to_wav(b: &[u8]) -> Option<Vec<u8>> {
     let data = &b[p.start..p.start + p.bytes / size * size];
     let mut out = wav_header(data.len(), p.channels, p.rate, p.bits, p.float);
     if p.big { for s in data.chunks_exact(size) { out.extend(s.iter().rev()); } } else { out.extend(data); }
+    if p.aiff && p.bits <= 8 { for b in &mut out[44..] { *b ^= 0x80; } } // AIFF's 8-bit samples are signed, WAV's unsigned
     Some(out)
 }
 
@@ -101,6 +102,7 @@ pub fn interleave(files: &[&[u8]]) -> Option<Vec<u8>> {
         for (i, p) in pcms.iter().enumerate() {
             let s = &files[i][p.start + f * size..p.start + (f + 1) * size];
             if p.big { out.extend(s.iter().rev()); } else { out.extend(s); }
+            if p.aiff && p.bits <= 8 { let n = out.len(); out[n - 1] ^= 0x80; }
         }
     }
     Some(out)
@@ -141,6 +143,14 @@ pub mod tests {
         assert_eq!((p.channels, p.rate, p.bits, p.big, p.bytes), (1, 44100, 24, true, 150));
         let w = to_wav(&a).unwrap();
         assert_eq!(w, { let mut x = wav_header(150, 1, 44100, 24, false); for i in 0..50i32 { x.extend(&(i * 1000 - 20000).to_le_bytes()[..3]); } x });
+    }
+
+    #[test]
+    fn an_8_bit_aiff_gets_wavs_unsigned_samples() {
+        let a = aiff_of(4, 8000, 8, |i| [0, 1, -1, -128][i] & 0xff);
+        assert_eq!(&to_wav(&a).unwrap()[44..], [0x80, 0x81, 0x7f, 0x00], "silence is 0x80 in a WAV");
+        let w = wav_of(4, 8000, 8, |i| [0x80, 0x90, 0x70, 0x00][i]);
+        assert_eq!(&interleave(&[&a, &w]).unwrap()[44..], [0x80, 0x80, 0x81, 0x90, 0x7f, 0x70, 0x00, 0x00]);
     }
 
     #[test]

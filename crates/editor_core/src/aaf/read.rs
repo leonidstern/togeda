@@ -94,6 +94,7 @@ struct Reader<'a> {
     essence: HashMap<String, Obj<'a>>,
     plan: Plan,
     notes: Vec<String>,
+    depth: usize,
 }
 
 pub fn read_aaf(data: Vec<u8>) -> Result<Plan> {
@@ -112,7 +113,7 @@ pub fn read_aaf(data: Vec<u8>) -> Result<Plan> {
     let mut essence = HashMap::new();
     for e in content.list(p::EssenceData) { if let Some(id) = e.mob_id(p::EssenceMobID) { essence.insert(id, e); } }
     let comp = pick_sequence(all.iter().filter(|m| m.is("CompositionMob")).collect()).ok_or_else(|| anyhow!("the AAF file has no sequence"))?;
-    let mut r = Reader { mobs, essence, plan: Plan { app, name: comp.str(p::MobName).unwrap_or_default(), fps: 25.0, ..Default::default() }, notes: vec![] };
+    let mut r = Reader { mobs, essence, plan: Plan { app, name: comp.str(p::MobName).unwrap_or_default(), fps: 25.0, ..Default::default() }, notes: vec![], depth: 0 };
     r.sequence(&comp)?;
     let notes = std::mem::take(&mut r.notes);
     r.plan.changed.extend(notes);
@@ -133,11 +134,14 @@ fn pick_sequence<'a>(comps: Vec<&Obj<'a>>) -> Option<Obj<'a>> {
 }
 
 /// A segment's data kind (its DataDefinition AUID), looking inside nested scopes.
-fn data_kind(seg: &Obj) -> String {
+fn data_kind(seg: &Obj) -> String { data_kind_in(seg, 0) }
+fn data_kind_in(seg: &Obj, depth: usize) -> String {
     if let Some(k) = seg.auid(p::DataDefinition) { return k; }
-    if seg.is("NestedScope") { if let Some(s) = seg.list(p::NestedSlots).pop() { return data_kind(&s); } }
+    if depth < MAX_DEPTH && seg.is("NestedScope") { if let Some(s) = seg.list(p::NestedSlots).pop() { return data_kind_in(&s, depth + 1); } }
     String::new()
 }
+/// How deep segments may nest (scopes, selectors, sequences, operations) before a file counts as malformed.
+const MAX_DEPTH: usize = 64;
 
 /// Channels, rate and bits from a WAVE descriptor's summary (the file's RIFF header).
 fn wave_format(b: &[u8]) -> Option<(u32, f64, u32)> {
@@ -256,6 +260,13 @@ impl<'a> Reader<'a> {
 
     /// The parts and gain of a segment on a track (a source clip, maybe under gain or channel operations).
     fn resolve(&mut self, seg: &Obj<'a>, rate: Rate, len: f64, ctx: Ctx) -> Option<Resolved> {
+        if self.depth >= MAX_DEPTH { self.note("A clip is nested too deeply to read, so it was left out."); return None; }
+        self.depth += 1;
+        let r = self.resolve_in(seg, rate, len, ctx);
+        self.depth -= 1;
+        r
+    }
+    fn resolve_in(&mut self, seg: &Obj<'a>, rate: Rate, len: f64, ctx: Ctx) -> Option<Resolved> {
         if seg.is("SourceClip") {
             let hit = self.chase(seg, 0.0, rate, 0)?;
             let key = self.source(&hit.mob, hit.name.as_deref())?;
@@ -390,6 +401,7 @@ impl<'a> Reader<'a> {
             for c in &comps {
                 let len = secs(c.i64(p::Length).unwrap_or(0), rate);
                 if c.is("Transition") {
+                    if len < 0.0 { continue; } // a malformed length would put the cut point out of range
                     pos -= len;
                     let mut lin = false;
                     if let Some(op) = c.reference(p::TransitionOperation) {
@@ -410,7 +422,7 @@ impl<'a> Reader<'a> {
                     }
                     None => {
                         items.push(Item::Gap);
-                        if c.is("SourceClip") || c.is("OperationGroup") { self.plan.skipped.push(format!("A clip on {name} at {} plays audio the file doesn't describe, so it was left out.", clock(pos))); }
+                        self.plan.skipped.push(format!("A clip on {name} at {} plays audio the file doesn't describe, so it was left out.", clock(pos)));
                     }
                 }
                 pos += len;
