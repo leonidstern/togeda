@@ -498,3 +498,18 @@ fn a_section_added_inside_a_locked_section_is_refused() {
     assert_eq!(code, 0, "{err}");
     assert!(!list.contains("Bridge"), "nothing saved: {list}");
 }
+
+#[test]
+fn a_lock_range_starting_before_the_first_section_is_refused() {
+    let root = scratch("plan-lock-lead");
+    let p = project(&root, "lead");
+    let p = p.to_str().unwrap();
+    let (code, _, err) = togeda(&["section", p, "5", "Verse"]);
+    assert_eq!(code, 0, "{err}");
+    let (code, _, err) = togeda(&["plan", p, "--lock", "1-8"]);
+    assert_ne!(code, 0, "bars 1-4 have no section to lock");
+    assert!(err.contains("before the first section"), "{err}");
+    let (code, list, err) = togeda(&["section", p, "list"]);
+    assert_eq!(code, 0, "{err}");
+    assert!(!list.contains("locked from Claude"), "nothing locked: {list}");
+}

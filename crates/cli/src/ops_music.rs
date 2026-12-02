@@ -94,6 +94,8 @@ fn plan(o: &mut Open, a: &Args) -> Result<Out> {
                 let (s0, e0) = (map.tick_of_bar(f - 1.0), map.tick_of_bar(to));
                 for (i, m) in ms.iter().enumerate() { let end = ms.get(i + 1).map_or(f64::INFINITY, |n| n.tick); if m.tick < e0 && end > s0 { locks.push(m.id.clone()); } }
                 if locks.is_empty() { bail!("--lock: no section in bars {l}; lock a section (togeda section <project> <bar> <name> first)"); }
+                // a lock covers whole sections: bars before the first one would be left open, so refuse
+                if ms.first().is_some_and(|m| s0 < m.tick) { bail!("--lock: bars {l} start before the first section; add a section there first (togeda section <project> {} <name>)", f.max(1.0) as i64); }
             }
         }
         if let Some(tn) = &tension { j_set(&mut q, "energy", energy_j(&parse_energy(tn)?)); }
