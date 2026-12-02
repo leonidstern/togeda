@@ -443,7 +443,7 @@ export async function openProject<P extends { colorIdx: number }>(
     if (stale || (asleep && document.hidden)) return;
     asleep = false;
     if (retryTimer !== null) { clearTimeout(retryTimer); retryTimer = null; }
-    if (ws || !navigator.onLine) { if (!navigator.onLine) netState = "offline"; changed(); return; }
+    if (ws || !navigator.onLine) { if (!navigator.onLine) { netState = "offline"; prepared = false; } changed(); return; }
     if (opts.prepare && !prepared) {
       if (preparing) return;
       preparing = true;
