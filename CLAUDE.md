@@ -407,6 +407,9 @@ follow, add one line here in the same PR.
   (ui/StepSeq.tsx; Notes › View switches to the roll, per person): a hit is
   a note starting inside the step, a step long; the clip's loop or whole
   clip, 64 steps a page; 1/8, 1/16, 1/32.
+  Native piano roll look (Leo 2026-12-02, P2 and L10 on the component lab): notes colored by velocity cool to warm,
+  soft rounded keys, the velocity lane a filled curve with dots; the clip's fields on one line above the roll (Live 12),
+  Notes and Tools as buttons that open the old panel beside it.
   Piano roll layout (Leo 2026-11-29, "do recs" 71-76 on the Live/Bitwig page): rows 6-24 px (Option+scroll
   or a sideways drag on the keys; every white key named from 14 px), a drag down or up on the roll's ruler zooms
   (Live), a click on a key selects that pitch's notes (a drag down the keys a range), a bar over the lanes with

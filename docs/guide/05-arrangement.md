@@ -866,16 +866,20 @@ View**) and the Clip View takes the tracks' room, leaving a strip of them on
 top; the piano roll then shows three times the rows. Click **Collapse** to
 go back. The row height and Expand stay as you left them, for you only.
 
-**Type exact values.** Select notes and the **Notes** tab shows their
+**Type exact values.** Select notes and the **Notes** panel shows their
 **Pitch**, **Start**, **Length**, **Velocity** and **Chance**, as Bitwig's
 Inspector does. Type a value and every selected note takes it, or drag a
 field up or down (or press **↑ ↓** in it) to move them all by the same
 amount. **Start** moves the selection so its first note starts there. A field
 says **Mixed** when the notes differ.
 
-**Play in key, shape fast.** A MIDI clip's panel beside the piano roll has
-three tabs: **Settings** (Start, End, Length, Loop, Lock for Agents),
-**Notes** (Scale, Fold, Draw, Pitch and Time) and **Tools**:
+**Play in key, shape fast.** One line above the piano roll holds the clip:
+its name, **Start** and **End** (with **Set** to the playhead), **Length**,
+**Loop**, **Lock for Agents** and the note count, as in Live 12. Its
+**Notes** and **Tools** buttons open a panel beside the roll (click again to
+close it): **Notes** (Scale, Fold, Draw, Pitch and Time) and **Tools**. Notes
+are colored by velocity, cool when soft and warm when loud, and the velocity
+lane draws the values as one curve with a dot per note:
 
 - **Scale**: pick the project's key and scale (A Minor, F♯ Dorian…). Rows
   outside it are darker, **↑ ↓** move notes a step in key, and agents are told
