@@ -196,9 +196,11 @@ pub fn session_options(lab: &mut Lab, _: &mut Window, _: &mut Context<Lab>) -> A
             .child(canvas(|_, _, _| (), move |b, _, window, cx| paint(look, b, window, cx)).w(px(theme::H_TRACK * 11.0)).h(px(h)).flex_none()));
     }
     let more = more_s5(lab);
+    let scenes = scenes_column(lab);
     div().flex().flex_col()
         .child(section("Session View: slot size, lines and heads (4 tracks, 5 scenes; the Bass plays, the Keys are queued)", col))
         .child(section("More of S5: each row adds one change to the one above", more))
+        .child(section("The scenes column, on S5c", scenes))
         .into_any_element()
 }
 
@@ -207,16 +209,23 @@ pub fn session_options(lab: &mut Lab, _: &mut Window, _: &mut Context<Lab>) -> A
 /// S5 with its variations stacked: 1 heads underlined in the track color, 2 slots 18 pt, 3 clips as color bars with
 /// names at 10 px 45 %, 4 empty slots drawn as nothing and a narrower scene column with numbers, 5 the playing clip
 /// marked only by a thin progress line and the queued one by a dashed outline.
-fn paint_s5(level: u8, b: Bounds<Pixels>, window: &mut Window, cx: &mut gpui::App) {
+/// How the scenes column is drawn (Leo on S5c's scene column: "doesnt fit well"). `Auto` is the More-of-S5 rows' own.
+#[derive(Clone, Copy, PartialEq)]
+enum Sc { Auto, Now, Narrow, Labels, Chips, Track, Color }
+
+fn paint_s5(level: u8, b: Bounds<Pixels>, window: &mut Window, cx: &mut gpui::App) { paint_s5_sc(level, Sc::Auto, b, window, cx) }
+
+fn paint_s5_sc(level: u8, sc: Sc, b: Bounds<Pixels>, window: &mut Window, cx: &mut gpui::App) {
     let (x0, y0, w) = (f32::from(b.origin.x), f32::from(b.origin.y), f32::from(b.size.width));
     window.paint_quad(fill(b, theme::c(theme::PAGE)));
     let col = 124.0;
     let slot = if level >= 2 { 18.0 } else { 24.0 };
     let head = 22.0;
-    let scene_w = if level >= 4 { 96.0 } else { 120.0 };
+    let scene_w = match sc { Sc::Auto => if level >= 4 { 96.0 } else { 120.0 }, Sc::Now => 120.0, Sc::Narrow => 84.0, Sc::Labels => 24.0, Sc::Chips => 0.0, Sc::Track | Sc::Color => col };
     let line = theme::c(theme::FILL_2_SOLID);
-    let left = x0 + 8.0;
-    let scene_x = x0 + w - scene_w - 8.0;
+    // Labels: the scenes' names in a row-label column left of the tracks, the play triangles on the right.
+    let left = x0 + 8.0 + if sc == Sc::Labels { 56.0 } else { 0.0 };
+    let scene_x = match sc { Sc::Track | Sc::Color => left + TRACKS.len() as f32 * col, _ => x0 + w - scene_w - 8.0 };
     for (k, (name, c)) in TRACKS.iter().enumerate() {
         let x = left + k as f32 * col;
         if level >= 1 {
@@ -224,7 +233,14 @@ fn paint_s5(level: u8, b: Bounds<Pixels>, window: &mut Window, cx: &mut gpui::Ap
             window.paint_quad(fill(rr(x + 1.0, y0 + head - 3.0, col - 2.0, 2.0), theme::c(track(*c))));
         }
     }
-    text(window, cx, "Main", scene_x + 6.0, y0 + 3.0, theme::T_SM, theme::c(theme::FG));
+    match sc {
+        Sc::Track | Sc::Color => {
+            text(window, cx, "Scenes", scene_x + 6.0, y0 + 3.0, theme::T_SM, theme::c(theme::FG));
+            window.paint_quad(fill(rr(scene_x + 1.0, y0 + head - 3.0, col - 2.0, 2.0), theme::c(theme::FG_3)));
+        }
+        Sc::Chips | Sc::Labels => {}
+        _ => text(window, cx, "Main", scene_x + 6.0, y0 + 3.0, theme::T_SM, theme::c(theme::FG)),
+    }
     let top = y0 + head;
     let ncols = TRACKS.len();
     let grid_w = ncols as f32 * col;
@@ -262,10 +278,43 @@ fn paint_s5(level: u8, b: Bounds<Pixels>, window: &mut Window, cx: &mut gpui::Ap
                 }
             }
         }
-        window.paint_quad(fill(rr(scene_x, top + s as f32 * slot, scene_w, 1.0), line));
-        tri(window, scene_x + 6.0, y + (sh - 7.0) / 2.0, 7.0, theme::c(theme::FG_2));
-        let label = if level >= 4 { format!("{}  {}", s + 1, scene) } else { scene.to_string() };
-        text(window, cx, &label, scene_x + 17.0, y + (sh - theme::T_XS) / 2.0 - 2.0, theme::T_XS, theme::c(theme::FG));
+        match sc {
+            Sc::Auto | Sc::Now => {
+                window.paint_quad(fill(rr(scene_x, top + s as f32 * slot, scene_w, 1.0), line));
+                tri(window, scene_x + 6.0, y + (sh - 7.0) / 2.0, 7.0, theme::c(theme::FG_2));
+                let label = if sc == Sc::Auto && level >= 4 { format!("{}  {}", s + 1, scene) } else { scene.to_string() };
+                text(window, cx, &label, scene_x + 17.0, y + (sh - theme::T_XS) / 2.0 - 2.0, theme::T_XS, theme::c(theme::FG));
+            }
+            Sc::Narrow => {
+                window.paint_quad(fill(rr(scene_x, top + s as f32 * slot, scene_w, 1.0), line));
+                tri(window, scene_x + 4.0, y + (sh - 7.0) / 2.0, 7.0, theme::c(theme::FG_2));
+                text(window, cx, &format!("{} {}", s + 1, scene), scene_x + 15.0, y + (sh - theme::T_MICRO) / 2.0 - 2.0, theme::T_MICRO, theme::ca(theme::FG, 0.45));
+            }
+            Sc::Labels => {
+                text(window, cx, scene, x0 + 8.0, y + (sh - theme::T_MICRO) / 2.0 - 2.0, theme::T_MICRO, theme::ca(theme::FG, 0.6));
+                tri(window, scene_x + 8.0, y + (sh - 7.0) / 2.0, 7.0, theme::c(theme::FG_2));
+            }
+            Sc::Chips => {
+                // A chip over the last column's right edge: the triangle and the name, on the float grey.
+                let cw2 = 6.5 * scene.len() as f32 + 22.0;
+                let cx0 = left + TRACKS.len() as f32 * col - cw2 / 2.0;
+                window.paint_quad(fill(rr(cx0, y + 2.0, cw2, sh - 4.0), theme::c(theme::FILL_3_SOLID)));
+                tri(window, cx0 + 5.0, y + (sh - 6.0) / 2.0, 6.0, theme::c(theme::FG_2));
+                text(window, cx, scene, cx0 + 14.0, y + (sh - theme::T_MICRO) / 2.0 - 2.0, theme::T_MICRO, theme::c(theme::FG));
+            }
+            Sc::Track | Sc::Color => {
+                let (x, cw) = (scene_x + 1.0, col - 1.0);
+                window.paint_quad(fill(rr(scene_x, top + s as f32 * slot, col, 1.0), line));
+                window.paint_quad(fill(rr(scene_x + col, top + s as f32 * slot, 1.0, slot), line));
+                let ink = if sc == Sc::Color {
+                    // Each scene in a section color, as a clip.
+                    window.paint_quad(fill(rr(x, y, cw, sh), theme::c(track(4 + s))));
+                    theme::ca(theme::PAGE, 0.45)
+                } else { theme::ca(theme::FG, 0.6) };
+                tri(window, x + 5.0, y + (sh - 7.0) / 2.0, 7.0, if sc == Sc::Color { theme::ca(theme::PAGE, 0.6) } else { theme::c(theme::FG_2) });
+                text(window, cx, scene, x + 16.0, y + (sh - theme::T_MICRO) / 2.0 - 2.0, theme::T_MICRO, ink);
+            }
+        }
     }
     let stop_y = top + SCENES.len() as f32 * slot + 4.0;
     for k in 0..ncols {
@@ -292,6 +341,26 @@ fn more_s5(lab: &mut Lab) -> AnyElement {
         col = col.child(div().flex().items_start().gap(theme::sp(3.)).border_b_1().border_color(theme::c(theme::FILL_2)).py(theme::sp(2.))
             .child(div().w(px(theme::H_TRACK * 3.0)).flex_none().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).child(label))
             .child(canvas(|_, _, _| (), move |b, _, window, cx| paint_s5(level, b, window, cx)).w(px(theme::H_TRACK * 11.0)).h(px(h)).flex_none()));
+    }
+    col.into_any_element()
+}
+
+fn scenes_column(lab: &mut Lab) -> AnyElement {
+    let rows: [(Sc, &str); 6] = [
+        (Sc::Now, "SC1 · now: Main over play and the name, a column of its own"),
+        (Sc::Narrow, "SC2 · narrower, number and name at 10 px 45 % like clip names"),
+        (Sc::Labels, "SC3 · the names as row labels on the left, only the play triangles on the right"),
+        (Sc::Chips, "SC4 · no column: a chip per scene over the grid's right edge"),
+        (Sc::Track, "SC5 · a column like a track's: head \"Scenes\" with a thin line, same width and lines (rec)"),
+        (Sc::Color, "SC6 · C5 with each scene a color bar, as clips (section colors)"),
+    ];
+    let mut col = div().flex().flex_col();
+    for (sc, label) in rows {
+        say(lab, format!("Session View options · Scenes column · {label}"));
+        let h = 22.0 + SCENES.len() as f32 * 18.0 + 4.0 + 18.0 + 6.0;
+        col = col.child(div().flex().items_start().gap(theme::sp(3.)).border_b_1().border_color(theme::c(theme::FILL_2)).py(theme::sp(2.))
+            .child(div().w(px(theme::H_TRACK * 3.0)).flex_none().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).child(label))
+            .child(canvas(|_, _, _| (), move |b, _, window, cx| paint_s5_sc(3, sc, b, window, cx)).w(px(theme::H_TRACK * 11.0)).h(px(h)).flex_none()));
     }
     col.into_any_element()
 }
