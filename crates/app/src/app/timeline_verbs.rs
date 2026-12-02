@@ -431,7 +431,7 @@ impl Timeline {
         let Some(doc) = self.doc.clone() else { return };
         let (undos, redos) = doc.read(cx).editor().undo_steps();
         let clips = self.verb_clips(cx);
-        let mut st = crate::commands::MenuState { undo: undos.last().map(|s| s.name.clone()), redo: redos.first().map(|s| s.name.clone()), ..Default::default() };
+        let mut st = crate::commands::MenuState { undo: undos.last().map(|s| s.name.clone()), redo: redos.first().map(|s| s.name.clone()), key_set: crate::commands::KeySet::saved(), ..Default::default() };
         if editor_core::follow::on() { st.checked.push("Automation Follows Edit"); }
         if self.tb.nav.stop_returns { st.checked.push("Stop Returns to Play Start"); }
         if self.click.on { st.checked.push("Click"); }

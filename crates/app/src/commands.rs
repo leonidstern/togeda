@@ -757,6 +757,12 @@ pub const OFF_BAR: &[&str] = &[
     "Save as New Project…",
 ];
 
+/// Pick 1's part of `OFF_BAR` (keys that move, select or zoom): the names before "Stop Sharing…". The rest have
+/// their home in another menu or sheet, so they leave the bar whatever the keys.
+fn keys_only(name: &str) -> bool {
+    OFF_BAR.iter().take_while(|n| **n != "Stop Sharing…").any(|n| *n == name)
+}
+
 /// An item's words inside its submenu: the submenu's name isn't said twice ("Separate Clip ▸ At Transients").
 pub fn sub_label(sub: &str, name: &str) -> String {
     if name == "Alternatives…" { return "Switch Alternative…".into(); }
@@ -883,6 +889,7 @@ pub fn use_keys(set: KeySet, cx: &mut App) {
     #[cfg(feature = "native")]
     crate::app::native_menus::bind_keys(cx);
     init(cx);
+    if let Some(st) = STATE.lock().unwrap().as_mut() { st.key_set = set; }
     #[cfg(feature = "native")]
     crate::app::native_menus::refresh(cx);
 }
@@ -965,6 +972,8 @@ pub struct MenuState {
     pub disabled: Vec<&'static str>,
     /// Names of the commands left out of the bar now: Find Missing Audio… while no audio is missing.
     pub hidden: Vec<&'static str>,
+    /// The person's key set: a keys-only command (`OFF_BAR`) keeps its bar line in a set that gives it no key.
+    pub key_set: KeySet,
 }
 
 static STATE: std::sync::Mutex<Option<MenuState>> = std::sync::Mutex::new(None);
@@ -1009,7 +1018,8 @@ pub fn menus_for(st: &MenuState) -> Vec<Menu> {
         // A line before an item left out goes before the next one shown.
         let mut line = false;
         for c in COMMANDS.iter().filter(|c| c.menu == name) {
-            if OFF_BAR.contains(&c.name) || st.hidden.contains(&c.name) { line |= c.line; continue; }
+            let keyed_elsewhere = OFF_BAR.contains(&c.name) && (!keys_only(c.name) || !c.keys_in(st.key_set).is_empty());
+            if keyed_elsewhere || st.hidden.contains(&c.name) { line |= c.line; continue; }
             let group = SUBMENUS.iter().find(|(m, _, names)| *m == name && names.contains(&c.name));
             let first = group.is_some_and(|(_, sub, _)| !groups.iter().any(|g| g.1 == *sub));
             if (c.line || line) && (group.is_none() || first) && !items.is_empty() { items.push(MenuItem::separator()); }
@@ -1117,7 +1127,8 @@ mod tests {
         fn count(items: &[MenuItem]) -> usize { items.iter().map(|i| match i { MenuItem::Action { .. } => 1, MenuItem::Submenu(m) => count(&m.items), _ => 0 }).sum() }
         // Clip Color and Track Color's colors are actions of their own, outside the table.
         let items: usize = bar.iter().map(|m| count(&m.items)).sum::<usize>() - 13 - 12;
-        assert_eq!(items, COMMANDS.len() - OFF_BAR.len());
+        let off = COMMANDS.iter().filter(|c| OFF_BAR.contains(&c.name) && (!keys_only(c.name) || !c.keys_in(KeySet::ProTools).is_empty())).count();
+        assert_eq!(items, COMMANDS.len() - off);
         for n in OFF_BAR { assert!(COMMANDS.iter().any(|c| c.name == *n), "{n} is off the bar but not a command"); }
         for (menu, sub, names) in SUBMENUS { for n in *names { assert!(COMMANDS.iter().any(|c| c.menu == *menu && c.name == *n), "{sub}: {n} is not a {menu} command"); } }
     }
@@ -1142,13 +1153,13 @@ mod tests {
     }
 
     #[test]
-    fn every_keys_only_command_has_a_key_to_reach_it() {
-        // Pick 1's lines come before "Stop Sharing…"; the rest have their home in another menu or sheet.
-        let keys_only = &OFF_BAR[..OFF_BAR.iter().position(|n| *n == "Stop Sharing…").unwrap()];
-        for name in keys_only {
-            let c = COMMANDS.iter().find(|c| c.name == *name).unwrap();
-            let keyed = KeySet::ALL.iter().any(|k| !c.keys_in(*k).is_empty());
-            assert!(keyed, "{name} has no key in any key set, so it needs its menu bar line");
+    fn a_keys_only_command_keeps_its_bar_line_in_a_key_set_without_its_key() {
+        for set in KeySet::ALL {
+            let bar = menus_for(&MenuState { key_set: set, ..Default::default() });
+            for c in COMMANDS.iter().filter(|c| keys_only(c.name)) {
+                let shown = bar.iter().any(|m| find_in(&m.items, c.name).is_some());
+                assert_eq!(shown, c.keys_in(set).is_empty(), "{} in {}", c.name, set.name());
+            }
         }
     }
 
