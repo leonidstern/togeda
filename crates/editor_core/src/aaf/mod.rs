@@ -45,19 +45,34 @@ impl Report {
     }
 }
 
-/// Writes the sequence as `path` (through a temporary file, so a half-written .aaf is never left); its size in bytes.
-pub fn write_file(seq: &sequence::Sequence, path: &Path) -> Result<u64> {
-    let tmp = path.with_extension("aaf.part");
+/// Writes the sequence as `path` through a staging file of its own beside it (so a half-written .aaf is never left and
+/// two exports to one name never write into each other's); its size in bytes. `canceled` is asked last, before the
+/// file takes its name: a late Cancel keeps nothing.
+pub fn write_file(seq: &sequence::Sequence, path: &Path, canceled: &dyn Fn() -> bool) -> Result<u64> {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let (mut tmp, mut f) = (PathBuf::new(), None);
+    for _ in 0..100 {
+        let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        tmp = path.with_extension(format!("aaf.{}-{n}.part", std::process::id()));
+        match std::fs::OpenOptions::new().write(true).create_new(true).open(&tmp) {
+            Ok(file) => { f = Some(file); break; }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e.into()),
+        }
+    }
+    let f = f.ok_or_else(|| anyhow!("no free name for the staging file beside {}", path.display()))?;
     let result = (|| -> Result<u64> {
-        let mut w = std::io::BufWriter::with_capacity(1 << 20, std::fs::File::create(&tmp)?);
+        let mut w = std::io::BufWriter::with_capacity(1 << 20, f);
         write::write_aaf(&seq.out, &mut w)?;
         std::io::Write::flush(&mut w)?;
-        Ok(std::fs::metadata(&tmp)?.len())
+        drop(w);
+        if canceled() { bail!("cancel"); }
+        let n = std::fs::metadata(&tmp)?.len();
+        std::fs::rename(&tmp, path)?;
+        Ok(n)
     })();
-    match result {
-        Ok(n) => { std::fs::rename(&tmp, path)?; Ok(n) }
-        Err(e) => { let _ = std::fs::remove_file(&tmp); Err(e) }
-    }
+    if result.is_err() { let _ = std::fs::remove_file(&tmp); }
+    result
 }
 
 /// The status line after an export (ExportDialog.tsx goAaf): where it is, what it holds and what stayed behind.

@@ -513,11 +513,12 @@ impl Live {
     }
     /// A warped clip's render for Export > AAF: the app renders the file `source` along `map` (render frame, source frame
     /// pairs, flat; web warp.ts mapPoints) and the samples of that render come back, a Vec a channel.
-    pub async fn warp_pcm(self: Arc<Self>, source: String, name: String, rate: u32, map: Vec<f64>) -> Result<Vec<Vec<f32>>> {
+    /// `settings`: the clip's warp mode, transpose and formants, so the render sounds as it plays.
+    pub async fn warp_pcm(self: Arc<Self>, source: String, name: String, rate: u32, map: Vec<f64>, settings: (u8, f64, bool)) -> Result<Vec<Vec<f32>>> {
         let me = self.clone();
         self.handle.clone().spawn(async move {
             let bytes = me.media.original(&source).await.with_context(|| format!("read {source}"))?;
-            let made = me.media.warp(&name, rate, &map, &bytes).await.with_context(|| format!("warp {name}"))?;
+            let made = me.media.warp(&name, rate, &map, Some(settings), &bytes).await.with_context(|| format!("warp {name}"))?;
             let got = me.media.pcm(&made.meta.hash, rate, 0, u32::MAX as u64).await.with_context(|| format!("samples of the warp of {name}"))?;
             Ok(got.channels)
         }).await.map_err(|e| anyhow!("warping stopped: {e}"))?

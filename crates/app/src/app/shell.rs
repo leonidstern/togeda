@@ -617,7 +617,9 @@ impl Shell {
 
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let asked = self.conform_ask.borrow_mut().take();
+        // A comparison that finishes while an export's status (its progress, Cancel or result) is up waits until it closes.
+        let export_up = self.export_cancel.is_some() || self.sheet.clone().is_some_and(|s| s.downcast::<crate::panels::export::ExportStatus>().is_ok());
+        let asked = if export_up { None } else { self.conform_ask.borrow_mut().take() };
         if let Some(r) = asked { self.open_conform(r, window, cx); }
         let floating = self.floating(cx);
         self.win = Some(window.window_handle());

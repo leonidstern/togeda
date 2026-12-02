@@ -92,20 +92,23 @@ fn walk(a: &Frames, b: &Frames, mid: i64, delta: i64, from: i64, to: i64) -> (i6
     (s, e, d / k)
 }
 
-/// Nothing matched around `mid`: one frame each side is new picture, and the rest is looked at again (in halves
-/// first, so one new shot in a long stretch doesn't make all of it new).
+/// Nothing matched around `mid`: it is new picture (one frame each side too in a long stretch), and the rest is looked
+/// at again, so one new frame (a flash) in a short stretch doesn't make the frames around it new. New stretches side by
+/// side are joined at the end.
 fn split_added(added: &mut Vec<(i64, i64)>, todo: &mut Vec<(i64, i64)>, f0: i64, f1: i64, m: i64) {
-    if f1 - f0 > 8 {
-        let (a, b) = ((m - 1).max(f0), (m + 2).min(f1));
-        added.push((a, b - a));
-        if a > f0 { todo.push((f0, a)); }
-        if b < f1 { todo.push((b, f1)); }
-    } else { added.push((f0, f1 - f0)); }
+    let (a, b) = if f1 - f0 > 8 { ((m - 1).max(f0), (m + 2).min(f1)) } else { (m, m + 1) };
+    added.push((a, b - a));
+    if a > f0 { todo.push((f0, a)); }
+    if b < f1 { todo.push((b, f1)); }
 }
 
+/// How many stretches a comparison looks at before it gives up (two cuts with nothing in common).
+const BUDGET: usize = 20000;
+
 /// Compares the cut the audio follows (`old`) with a new one. `new_cuts` (cut marks of the new cut, seconds of its
-/// picture) only decide where to start looking.
-pub fn compare_cuts(old: &Prints, new: &Prints, fps: f64, new_cuts: &[f64]) -> Comparison {
+/// picture) only decide where to start looking. Err when the cuts differ in too many places to finish: a comparison
+/// that left frames unchecked must not decide what Conform takes out.
+pub fn compare_cuts(old: &Prints, new: &Prints, fps: f64, new_cuts: &[f64]) -> Result<Comparison, String> {
     let (a, b) = (frames(new), frames(old));
     struct R { n0: i64, o0: i64, len: i64 }
     let mut runs: Vec<R> = vec![];
@@ -124,7 +127,9 @@ pub fn compare_cuts(old: &Prints, new: &Prints, fps: f64, new_cuts: &[f64]) -> C
         best.map_or(0, |b| b.0)
     };
     let mut guard = 0;
-    while !todo.is_empty() && { guard += 1; guard - 1 < 20000 } {
+    while !todo.is_empty() {
+        guard += 1;
+        if guard > BUDGET { return Err("the cuts differ in too many places to compare them frame by frame".into()); }
         todo.sort_by_key(|t| t.0);
         let (from, to) = todo.remove(0);
         let mid = (from + to) / 2;
@@ -157,8 +162,6 @@ pub fn compare_cuts(old: &Prints, new: &Prints, fps: f64, new_cuts: &[f64]) -> C
         if pick.s > from { todo.push((from, pick.s)); }
         if pick.e < to { todo.push((pick.e, to)); }
     }
-    // Past the cap, what's left is looked at no more: it counts as new picture, so every frame of the new cut is a run or added.
-    for (f0, f1) in &todo { if f1 > f0 { added.push((*f0, f1 - f0)); } }
     runs.sort_by_key(|r| r.n0);
     // Within a shot the shift can't change: runs a frame or two apart with shifts a frame or two apart (a compressed
     // copy of a slow shot) are one run at the longest one's shift; the few frames between them aren't new picture.
@@ -170,6 +173,9 @@ pub fn compare_cuts(old: &Prints, new: &Prints, fps: f64, new_cuts: &[f64]) -> C
             if r.n0 - (last.n0 + last.len) > 4 || (d - (last.o0 - last.n0)).abs() > 2 { return false; }
             // The frames between must still look like the old ones at the shift that wins: a flash between two matches is a change.
             let use_d = if r.len > last.best { d } else { last.o0 - last.n0 };
+            // The joined run must still show frames of the old cut, from its first to its last.
+            let (o0, end) = (last.n0 + use_d, r.n0 + r.len + use_d);
+            if o0 < 0 || end > b.n { return false; }
             (last.n0 + last.len..r.n0).all(|f| dist(&a, f, &b, f + use_d) < SAME)
         });
         if join {
@@ -184,7 +190,7 @@ pub fn compare_cuts(old: &Prints, new: &Prints, fps: f64, new_cuts: &[f64]) -> C
     let cut_at = |fr: &Frames, f: i64| f <= 0 || f >= fr.n || dist(fr, f, fr, f - 1) >= SAME;
     for r in &mut merged {
         let score = |k: i64| -> i32 {
-            if r.o0 + k < 0 { return -1; }
+            if r.o0 + k < 0 || r.o0 + k + r.len > b.n { return -1; }
             (cut_at(&a, r.n0) && cut_at(&b, r.o0 + k)) as i32 + (cut_at(&a, r.n0 + r.len) && cut_at(&b, r.o0 + k + r.len)) as i32
         };
         let (mut shift, mut top) = (0, score(0));
@@ -226,7 +232,7 @@ pub fn compare_cuts(old: &Prints, new: &Prints, fps: f64, new_cuts: &[f64]) -> C
         while f < shown.len() && !shown[f] { f += 1; }
         removed.push((s as i64, (f - s) as i64));
     }
-    Comparison { runs: out, added: adds, removed, old_frames: b.n, new_frames: a.n }
+    Ok(Comparison { runs: out, added: adds, removed, old_frames: b.n, new_frames: a.n })
 }
 
 /// One line of the Conform sheet: what changed, where in the new cut it is (`at`, frames), and what kind.
@@ -254,7 +260,7 @@ pub fn changes_of(c: &Comparison, rate: crate::panels::timecode::Rate, tc_old: f
     for run in c.runs.iter().filter(|r| !r.moved) {
         let by = run.n0 - run.o0;
         if by != was {
-            out.push(Change { kind: Kind::Shift, at: run.n0, text: format!("From {} the picture is {} {} than in {from_label}", new_tc(run.n0), fmt_len(by.abs(), fps), if by > 0 { "later" } else { "earlier" }) });
+            out.push(Change { kind: Kind::Shift, at: run.n0, text: format!("From {} the picture is {} {} than in {from_label}, where it was at {}", new_tc(run.n0), fmt_len(by.abs(), fps), if by > 0 { "later" } else { "earlier" }, old_tc(run.o0)) });
         }
         was = by;
     }
@@ -271,9 +277,10 @@ pub fn changes_of(c: &Comparison, rate: crate::panels::timecode::Rate, tc_old: f
     out
 }
 
-/// What the Conform sheet shows and what Conform applies: the cuts' names, the picture's rate, the comparison and its lines.
+/// What the Conform sheet shows and what Conform applies: the cuts' names, the picture's rate and where it played
+/// (`at`, seconds: Spot Video after the comparison makes it stale), the comparison and its lines.
 #[derive(Clone, Debug, PartialEq)]
-pub struct Report { pub from_label: String, pub to_label: String, pub to_id: String, pub fps: f64, pub comparison: Comparison, pub changes: Vec<Change> }
+pub struct Report { pub from_label: String, pub to_label: String, pub to_id: String, pub fps: f64, pub at: f64, pub comparison: Comparison, pub changes: Vec<Change> }
 
 /// A cut's name in the list of cuts (model.ts versionLabel): "v3" when its file name says so ("Reel 1 v3.mov", "cut_ver02"),
 /// else "Cut n" by its place in the list (`i` from 0).
@@ -320,7 +327,7 @@ mod tests {
         for (seed, len) in shots { for i in 0..*len { out.push((n, frame(*seed, i))); n += 1; } }
         out
     }
-    fn go(old: &[(u32, u32)], new: &[(u32, u32)]) -> Comparison { compare_cuts(&cut(old), &cut(new), 24.0, &[]) }
+    fn go(old: &[(u32, u32)], new: &[(u32, u32)]) -> Comparison { compare_cuts(&cut(old), &cut(new), 24.0, &[]).unwrap() }
 
     #[test]
     fn a_cut_is_named_by_its_file() {
@@ -372,7 +379,7 @@ mod tests {
         let old = cut(&[(1, 40), (2, 40)]);
         // The whole new cut is 20 levels brighter: brightness is evened out first.
         let new: Vec<_> = old.iter().map(|(i, p)| (*i, p.map(|v| (v + 20.0).min(255.0)))).collect();
-        let c = compare_cuts(&old, &new, 24.0, &[]);
+        let c = compare_cuts(&old, &new, 24.0, &[]).unwrap();
         assert!(c.unchanged(), "{c:?}");
     }
 
@@ -395,8 +402,24 @@ mod tests {
         let mut a = cut(&[(1, 30)]);
         a[15].1 = [255.0; PRINT];
         let b = cut(&[(1, 30)]);
-        let c = compare_cuts(&b, &a, 24.0, &[]);
+        let c = compare_cuts(&b, &a, 24.0, &[]).unwrap();
         assert!(!c.unchanged(), "{c:?}");
         assert!(c.added.iter().any(|(n0, len)| *n0 <= 15 && 15 < n0 + len && *len <= 4), "{c:?}");
+    }
+
+    #[test]
+    fn a_flash_in_a_short_stretch_is_the_only_new_frame() {
+        // Cut marks around frames 12..19 make it a stretch of its own; only the flash at 15 is new, not all seven.
+        let mut a = cut(&[(1, 30)]);
+        a[15].1 = [255.0; PRINT];
+        let c = compare_cuts(&cut(&[(1, 30)]), &a, 24.0, &[12.0 / 24.0, 19.0 / 24.0]).unwrap();
+        assert_eq!(c.added, vec![(15, 1)], "{c:?}");
+    }
+
+    #[test]
+    fn runs_never_point_past_the_old_picture() {
+        let flat = |levels: &[f32]| -> Vec<(i64, [f32; PRINT])> { levels.iter().enumerate().map(|(i, v)| (i as i64, [*v; PRINT])).collect() };
+        let c = compare_cuts(&flat(&[128.0, 0.0, 0.0, 255.0, 255.0]), &flat(&[0.0, 0.0, 255.0]), 24.0, &[]).unwrap();
+        assert!(c.runs.iter().all(|r| r.o0 >= 0 && r.o0 + r.len <= c.old_frames), "{c:?}");
     }
 }

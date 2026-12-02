@@ -197,6 +197,7 @@ impl AafWriter {
         }
         let mut stream = vec![0x4c, 0x20];
         stream.extend(le(entries.len() as i128, 2));
+        if entries.iter().any(|e| e.2.len() > 0xffff) { bail!("a property of {} is too big", o.cls); }
         for (pid, f, d) in &entries { stream.extend(le(*pid as i128, 2)); stream.extend(le(*f as i128, 2)); stream.extend(le(d.len() as i128, 2)); }
         for (_, _, d) in &entries { stream.extend(d); }
         if stream.len() > 0xffff * 4 { bail!("{}'s properties are too big", o.cls); }
