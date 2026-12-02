@@ -51,6 +51,9 @@ fn utc_clock() -> String {
     format!("{:02}:{:02}:{:02}", d / 3600, d % 3600 / 60, d % 60)
 }
 
+/// `secs` from now; None (no deadline) when it is too long to be a time (no panic on 1e100).
+fn deadline(secs: f64) -> Option<Instant> { Duration::try_from_secs_f64(secs).ok().and_then(|d| Instant::now().checked_add(d)) }
+
 fn watch(path: &str, json: bool, once: bool, timeout: f64) -> Result<()> {
     let file = main_file_of(path)?;
     let fs = file.to_string_lossy().to_string();
@@ -59,7 +62,7 @@ fn watch(path: &str, json: bool, once: bool, timeout: f64) -> Result<()> {
     let mut prev = look(&fs)?;
     let mut seen = first;
     let mut known: HashSet<Key> = prev.changes.iter().map(|c| c.0).collect();
-    let end = if timeout > 0.0 { Some(Instant::now() + Duration::from_secs_f64(timeout)) } else { None };
+    let end = if timeout > 0.0 { deadline(timeout) } else { None };
     if !json && !once { say(&format!("watching {fs}\n")); }
     loop {
         std::thread::sleep(Duration::from_millis(300));
@@ -148,7 +151,7 @@ fn watch_window(path: &str, once: bool, timeout: f64, json: bool) -> Result<()> 
     let file: PathBuf = dir.join(".togeda-events.jsonl");
     if !window_has(&dir) { eprintln!("the project isn't open in the Togeda app here yet: events start when it is"); }
     let mut pos = std::fs::metadata(&file).map_or(0, |m| m.len());
-    let until = if timeout != 0.0 && !timeout.is_nan() { Some(Instant::now() + Duration::from_secs_f64(timeout.max(0.0))) } else { None };
+    let until = if timeout != 0.0 && !timeout.is_nan() { deadline(timeout.max(0.0)) } else { None };
     while until.is_none_or(|u| Instant::now() < u) {
         if let Ok(m) = std::fs::metadata(&file) {
             let size = m.len();

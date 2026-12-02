@@ -75,11 +75,13 @@ pub fn frame(payload: &[u8], binary: bool) -> Vec<u8> {
 pub fn parse_frame(buf: &[u8]) -> Option<(u8, Vec<u8>, usize)> {
     if buf.len() < 2 { return None; }
     let op = buf[0] & 15;
-    let (mut len, mut hl) = ((buf[1] & 127) as usize, 2);
+    let (mut len, mut hl) = ((buf[1] & 127) as usize, 2usize);
     if len == 126 { if buf.len() < 4 { return None; } len = u16::from_be_bytes([buf[2], buf[3]]) as usize; hl = 4; }
-    else if len == 127 { if buf.len() < 10 { return None; } len = u64::from_be_bytes(buf[2..10].try_into().ok()?) as usize; hl = 10; }
-    if buf.len() < hl + len { return None; }
-    Some((op, buf[hl..hl + len].to_vec(), hl + len))
+    else if len == 127 { if buf.len() < 10 { return None; } len = usize::try_from(u64::from_be_bytes(buf[2..10].try_into().ok()?)).ok()?; hl = 10; }
+    // (a length that can't be a frame is just never complete: no overflow, no slice panic)
+    let end = hl.checked_add(len)?;
+    if buf.len() < end { return None; }
+    Some((op, buf[hl..end].to_vec(), end))
 }
 
 /// SHA-1 (for the WebSocket handshake's accept value only).
@@ -121,7 +123,12 @@ impl Ws {
         let mut head = Vec::new();
         let mut one = [0u8; 1];
         sock.set_read_timeout(Some(Duration::from_secs(10)))?;
-        while !head.ends_with(b"\r\n\r\n") { if sock.read(&mut one)? == 0 { bail!("the plug-in host refused: closed"); } head.push(one[0]); }
+        let by = Instant::now() + Duration::from_secs(10);
+        while !head.ends_with(b"\r\n\r\n") {
+            if head.len() > 16384 || Instant::now() > by { bail!("the plug-in host refused: no complete answer"); }
+            if sock.read(&mut one)? == 0 { bail!("the plug-in host refused: closed"); }
+            head.push(one[0]);
+        }
         let line = String::from_utf8_lossy(&head).lines().next().unwrap_or("").to_string();
         if !line.starts_with("HTTP/1.1 101") { bail!("the plug-in host refused: {line}"); }
         // The upgrade's answer must carry the accept value of the key sent (RFC 6455 4.2.2), as a WebSocket library checks.

@@ -195,6 +195,8 @@ fn rough_with(x: &[f32], rate: f64, asper: f64) -> Vec<f64> {
     const B: usize = 2048;
     const ENV: usize = 1024;
     let hop = n_fft / B;
+    // A rate this low gives no hop, one this high a buffer of gigabytes: nothing to measure (not a crash).
+    if hop == 0 || n_fft > 1 << 22 { return vec![]; }
     let mut out: Vec<f64> = vec![];
     let (lo, hi) = (erb_number(50.0), erb_number(12000f64.min(rate * 0.45)));
     let mut fcs: Vec<f64> = vec![];

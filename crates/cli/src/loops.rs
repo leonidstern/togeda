@@ -116,7 +116,7 @@ impl Dsp {
         let mut frames = 0usize;
         let mut at = a;
         loop {
-            let len = N.min(b - at);
+            let len = N.min(b.saturating_sub(at)); // at can pass b after a hop: JS sees a negative length and stops
             if len < 64 || (frames > 0 && len < N / 2) { break; }
             self.re.iter_mut().for_each(|x| *x = 0.0);
             self.im.iter_mut().for_each(|x| *x = 0.0);
@@ -378,6 +378,7 @@ fn choose_downbeat(d: &mut Dsp, mid: &[f32], rate: f64, beats: &[f64], bpb: usiz
 pub fn find_loops(inp: &LoopInput) -> Vec<Loop> {
     let (ch, rate, bpb) = (inp.ch, inp.rate, inp.beats_per_bar);
     let lengths: Vec<usize> = inp.lengths.clone().unwrap_or_else(|| LOOPS_LENGTHS.to_vec());
+    if ch.is_empty() { return vec![]; }
     let frames = ch.first().map_or(0, Vec::len) as f64;
     let mid = mid_of(ch);
     let rms_db = levels_of(&mid);

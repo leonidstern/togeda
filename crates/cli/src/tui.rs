@@ -220,7 +220,9 @@ impl Tui {
             let names = ["C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"];
             format!(" {} {} {}", dim("·"), names.get(sc.root as usize).copied().unwrap_or(""), sc.mode)
         }).unwrap_or_default();
-        let left = format!(" {} {} {} {} {} BPM {} {}/{}{sc}", bold("togeda"), dim("·"), self.o.name, dim("·"), num(s.bpm), dim("·"), s.sig.0, s.sig.1);
+        // (a project's name is its own text: no escape sequence from it reaches the terminal)
+        let name: String = self.o.name.chars().filter(|c| !c.is_control()).collect();
+        let left = format!(" {} {} {} {} {} BPM {} {}/{}{sc}", bold("togeda"), dim("·"), name, dim("·"), num(s.bpm), dim("·"), s.sig.0, s.sig.1);
         let dot = |t: &str| format!("{}●{RESET} {t}", self.st.fg("#34c759"));
         let bar = (self.play_tick / self.tpb(s)).floor() as i64 + 1;
         let right = format!("{}{}{} ",
@@ -970,7 +972,14 @@ pub fn tui_cmd(rest: &[String]) -> Result<()> {
             if got <= 0 { break; }
             pending.extend_from_slice(&buf[..got as usize]);
             // keep an unfinished UTF-8 character for the next read
-            let valid = match std::str::from_utf8(&pending) { Ok(_) => pending.len(), Err(e) => e.valid_up_to() };
+            // (a malformed byte is consumed, as U+FFFD; only an incomplete tail waits: else one 0xff would block every later key)
+            let mut valid = 0;
+            loop {
+                match std::str::from_utf8(&pending[valid..]) {
+                    Ok(_) => { valid = pending.len(); break; }
+                    Err(e) => match e.error_len() { Some(n) => valid += e.valid_up_to() + n, None => { valid += e.valid_up_to(); break; } },
+                }
+            }
             let text = String::from_utf8_lossy(&pending[..valid]).to_string();
             pending.drain(..valid);
             for k in keys_of(&text) { if !t.on_key(&k) { break 'run; } }
