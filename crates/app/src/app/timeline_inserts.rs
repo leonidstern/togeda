@@ -245,6 +245,8 @@ impl Timeline {
                 self.write(&format!("Move {name}"), cx, |e| e.place_unit(&to_id, &unit_s, i));
             }
             kind => {
+                let refused = song.tracks.iter().chain(&song.returns).chain(&song.main).find(|x| x.id == from).and_then(|f| inserts::refused(f, unit, t));
+                if let Some(why) = refused { return self.status(why); }
                 let from = from.to_string();
                 let what = if kind == inserts::Drop::Copy { format!("Copy {name}") } else { format!("Move {name}") };
                 self.write(&what, cx, |e| e.copy_unit_to(&from, &unit_s, &to_id, at, kind == inserts::Drop::Move));

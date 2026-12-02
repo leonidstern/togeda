@@ -39,10 +39,12 @@ pub fn news(doc: &LoroDoc, song: &Song, file_song: &[u8]) -> Result<Option<News>
     Ok(Some(News { label: label(&messages), structural: structural(song, &after) }))
 }
 
-/// What the open project's file holds that its doc doesn't (read from disk; nothing is imported).
-pub fn news_in_file(ed: &crate::edit::EditDoc) -> Result<Option<News>> {
+/// What the open project's file holds that its doc doesn't (read from disk; nothing is imported), with the file as it
+/// was read: a waiting edit imports exactly that revision (`EditDoc::bring_in_parts`), so a later save can't ride in
+/// on an earlier edit's landing.
+pub fn news_in_file(ed: &crate::edit::EditDoc) -> Result<Option<(News, project::Parts)>> {
     let parts = project::read_parts(&ed.path)?;
-    news(&ed.ed.doc, &ed.song(), &parts.song)
+    Ok(news(&ed.ed.doc, &ed.song(), &parts.song)?.map(|n| (n, parts)))
 }
 
 /// Where playback is, for an edit waiting for its bar: the tempo map, the playhead (ticks), the sections' starts and
@@ -93,6 +95,32 @@ pub fn landing(map: &TempoMap, now: f64, structural: bool, sections: &[f64], loo
 /// Whether the playhead reached the landing: past it, or (waiting for the loop) gone back to the loop's start.
 pub fn landed(target: f64, wraps: bool, last: f64, now: f64) -> bool { if wraps { now < last } else { now >= target } }
 
+/// An edit waiting for its landing while playing. The landing is worked out again when the loop is turned on, off or
+/// moved, so an edit that waited for a wrap that won't come still lands at the next bar (or section).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Wait { pub target: f64, pub bar: u32, pub wraps: bool, structural: bool, looped: Option<(f64, f64)>, last: f64 }
+
+/// What one look at playback says about a waiting edit.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Step { Waiting, Landed, Moved }
+
+impl Wait {
+    pub fn new(p: &Playing, structural: bool) -> Wait {
+        let (target, bar, wraps) = landing(&p.map, p.now, structural, &p.sections, p.looped);
+        Wait { target, bar, wraps, structural, looped: p.looped, last: p.now }
+    }
+    /// Looks at playback now: landed, still waiting, or waiting for a new landing (`Moved`: show its bar).
+    pub fn step(&mut self, q: &Playing) -> Step {
+        if q.looped != self.looped {
+            *self = Wait::new(q, self.structural);
+            return Step::Moved;
+        }
+        if landed(self.target, self.wraps, self.last, q.now) { return Step::Landed; }
+        self.last = q.now;
+        Step::Waiting
+    }
+}
+
 /// The info bar's line while it waits.
 pub fn waiting_line(label: &str, bar: u32) -> String { format!("{label}, from bar {bar}") }
 
@@ -127,6 +155,26 @@ mod tests {
         assert!(landed(t, wraps, bar * 15.9, bar * 8.01));
         assert!(landed(bar * 16.0, false, 0.0, bar * 16.0));
         assert_eq!(waiting_line("Claude: Bass −6 dB", 17), "Claude: Bass −6 dB, from bar 17");
+    }
+
+    #[test]
+    fn a_wait_for_the_loop_lands_at_the_next_bar_once_the_loop_is_off() {
+        let map = TempoMap::new(120.0, &[], 48000.0, (4, 4), &[]);
+        let bar = PPQ * 4.0;
+        let at = |now: f64, looped| Playing { map: map.clone(), now, sections: vec![], looped };
+        let lp = Some((bar * 8.0, bar * 16.0));
+        let mut w = Wait::new(&at(bar * 15.5, lp), false);
+        assert!(w.wraps);
+        assert_eq!(w.step(&at(bar * 15.6, lp)), Step::Waiting);
+        // Loop turned off before the wrap: it lands at the next bar line instead of never.
+        assert_eq!(w.step(&at(bar * 15.7, None)), Step::Moved);
+        assert_eq!((w.target, w.bar, w.wraps), (bar * 16.0, 17, false));
+        assert_eq!(w.step(&at(bar * 15.9, None)), Step::Waiting);
+        assert_eq!(w.step(&at(bar * 16.01, None)), Step::Landed);
+        // The loop kept as it is: the wrap still lands it.
+        let mut w = Wait::new(&at(bar * 15.5, lp), false);
+        assert_eq!(w.step(&at(bar * 15.9, lp)), Step::Waiting);
+        assert_eq!(w.step(&at(bar * 8.01, lp)), Step::Landed);
     }
 
     #[test]

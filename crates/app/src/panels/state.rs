@@ -246,8 +246,17 @@ impl Doc {
     /// An agent saved the file: merge what it holds into the open song and tell everyone.
     pub fn bring_in(&mut self, cx: &mut Context<Self>) -> anyhow::Result<bool> {
         let r = self.edit.bring_in()?;
-        if r { self.last_step = Some("Brought in an agent's edits".into()); self.changed(cx); self.note_agent_edits(cx); }
+        self.brought_in(r, cx);
         Ok(r)
+    }
+    /// The same for a file revision already read (an agent's edit that waited for its bar).
+    pub fn bring_in_parts(&mut self, parts: &project::Parts, cx: &mut Context<Self>) -> anyhow::Result<bool> {
+        let r = self.edit.bring_in_parts(parts)?;
+        self.brought_in(r, cx);
+        Ok(r)
+    }
+    fn brought_in(&mut self, r: bool, cx: &mut Context<Self>) {
+        if r { self.last_step = Some("Brought in an agent's edits".into()); self.changed(cx); self.note_agent_edits(cx); }
     }
     pub fn changed(&mut self, cx: &mut Context<Self>) {
         self.song = self.edit.song();

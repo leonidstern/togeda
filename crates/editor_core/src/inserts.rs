@@ -131,6 +131,16 @@ pub fn within_index(t: &Track, unit: &str, chain_at: usize) -> usize {
     chain_at - t.fx[..chain_at.min(t.fx.len())].iter().filter(|s| moving(s)).count()
 }
 
+/// Why `unit` of `from`'s chain can't go onto `to` across tracks or as a copy (the rules of adding an instrument): an
+/// instrument goes only on a MIDI track, and one at most. None when it may go (effects always may).
+pub fn refused(from: &Track, unit: &str, to: &Track) -> Option<String> {
+    let moving = |s: &project::types::FxSlot| match unit.strip_prefix("rack:") { Some(r) => s.rack.as_deref() == Some(r), None => s.key == unit };
+    let inst = from.fx.iter().find(|s| s.inst && moving(s))?;
+    if !to.midi { return Some(format!("{} is an instrument: put it on a MIDI track.", inst.name)); }
+    if to.fx.iter().any(|s| s.inst) { return Some(format!("{} has an instrument already: swap it, or add another MIDI track.", to.name)); }
+    None
+}
+
 /// A header's height for `n` inserts: the default `base`, or what the lines need when that is more.
 pub fn height(base: f32, n: usize) -> f32 {
     if n == 0 { base } else { base.max(Y0 + n as f32 * (H + GAP) + PAD) }
@@ -204,6 +214,22 @@ mod tests {
     }
     fn track(fx: Vec<FxSlot>) -> Track { Track { fx, ..Default::default() } }
 
+    #[test]
+    fn an_instrument_moves_only_to_a_midi_track_without_one() {
+        let inst = |k: &str| FxSlot { inst: true, ..slot(k, "Omnisphere", "", None) };
+        let keys = Track { id: "k".into(), name: "Keys".into(), midi: true, fx: vec![inst("o"), slot("e", "EQ", "", None)], ..Default::default() };
+        let bass = Track { id: "b".into(), name: "Bass".into(), midi: true, fx: vec![inst("p")], ..Default::default() };
+        let empty = Track { id: "m".into(), name: "Pad".into(), midi: true, ..Default::default() };
+        let audio = Track { id: "a".into(), name: "Vox".into(), ..Default::default() };
+        assert_eq!(refused(&keys, "o", &audio).as_deref(), Some("Omnisphere is an instrument: put it on a MIDI track."));
+        assert_eq!(refused(&keys, "o", &bass).as_deref(), Some("Bass has an instrument already: swap it, or add another MIDI track."));
+        assert_eq!(refused(&keys, "o", &keys).as_deref(), Some("Keys has an instrument already: swap it, or add another MIDI track."), "a copy in its own chain");
+        assert_eq!(refused(&keys, "o", &empty), None);
+        assert_eq!(refused(&keys, "e", &audio), None, "effects go anywhere");
+        let mut racked = keys.clone();
+        racked.fx[0].rack = Some("r".into());
+        assert!(refused(&racked, "rack:r", &audio).is_some(), "a rack holding the instrument");
+    }
     #[test]
     fn names_lose_the_maker_and_format() {
         assert_eq!(insert_name("FabFilter Pro-Q 4 (Mono)", "FabFilter"), "Pro-Q 4");

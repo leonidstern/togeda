@@ -188,7 +188,7 @@ impl Timeline {
                     MenuItem::Divider,
                     keyed(MenuItem::new("Consolidate", act(&me, |t, cx| t.consolidate(cx))), "Consolidate"),
                     process_item(&me),
-                    MenuItem::new("Spot to Original Time Stamp", act(&me, |t, cx| t.spot_to_stamp(cx))).disabled(editor_core::clip_edit::stamp_of(&song, &c).is_none()),
+                    MenuItem::new("Spot to Original Time Stamp", act(&me, |t, cx| t.spot_to_stamp(cx))).disabled(!editor_core::clip_edit::any_stamped(&song, &song.clips.iter().filter(|x| x.id == c.id || ids.contains(&x.id)).map(|x| &**x).collect::<Vec<_>>())),
                     MenuItem::Divider,
                 ];
                 // Pro Tools' Fades and Clip Gain (the page's clip menu): fades at the press, the gain nudges and reset.

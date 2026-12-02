@@ -102,6 +102,16 @@ impl Timeline {
         match opened {
             Ok(h) => {
                 self.picture_top = Some(h.into());
+                // Its own clock: the project window may be minimized and draw nothing, and the picture still plays.
+                cx.spawn(async move |this, cx| loop {
+                    cx.background_executor().timer(std::time::Duration::from_millis(20)).await;
+                    let on = this.update(cx, |t, cx| {
+                        if t.picture_top.is_none() { return false; }
+                        if t.want_playing && let Some(l) = t.live() { t.view.playhead = l.beat_of_frame(l.transport().pos); t.feed_picture(cx); }
+                        true
+                    });
+                    if !matches!(on, Ok(true)) { break; }
+                }).detach();
                 // Panels hide when Togeda isn't the app in front: this one stays above other apps too.
                 #[cfg(feature = "native")]
                 macshell::mac::keep_on_top(&title);

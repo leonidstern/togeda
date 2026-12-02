@@ -501,6 +501,10 @@ impl EditDoc {
     /// True when the song or the comments gained edits.
     pub fn bring_in(&mut self) -> Result<bool> {
         let parts = project::read_parts(&self.path)?;
+        self.bring_in_parts(&parts)
+    }
+    /// The same for a file already read (the revision a waiting agent edit was judged by).
+    pub fn bring_in_parts(&mut self, parts: &project::Parts) -> Result<bool> {
         let before = (self.ed.doc.oplog_vv(), self.ed.comments.as_ref().map(|c| c.oplog_vv()));
         self.ed.doc.import(&parts.song).map_err(|e| anyhow::anyhow!("song.loro: {e}"))?;
         if let (Some(c), Some(b)) = (&self.ed.comments, &parts.comments) { c.import(b).map_err(|e| anyhow::anyhow!("comments.loro: {e}"))?; }

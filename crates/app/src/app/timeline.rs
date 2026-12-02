@@ -277,8 +277,15 @@ impl Timeline {
             let (sounds, fails) = timeline_import::ingest(&paths, &folder, song_rate, live, peaks).await;
             let _ = this.update(cx, |_, cx| {
                 let items: Vec<(String, f64, String)> = sounds.iter().map(|s| (s.hash.clone(), s.frames, s.name.clone())).collect();
+                // Each stamped WAV's file keeps its time stamp, as on import (Spot to Original Time Stamp later).
+                let stamped: Vec<(String, f64)> = sounds.iter().filter_map(|s| s.stamp.map(|x| (s.hash.clone(), x))).collect();
                 let made = if items.is_empty() { vec![] } else {
-                    doc.update(cx, |d, cx| d.write("Add Audio", cx, |e| e.place_files(&track, scene.as_deref(), &items)))
+                    doc.update(cx, |d, cx| d.write("Add Audio", cx, |e| {
+                        let made = e.place_files(&track, scene.as_deref(), &items);
+                        for (h, s) in &stamped { e.set_file_stamp(h, *s, false); }
+                        if !stamped.is_empty() { e.commit(); }
+                        made
+                    }))
                 };
                 *shared.status.lock().unwrap() = match (made.len(), fails.first()) {
                     (_, Some(f)) => format!("Couldn't add {} file{}: {f}", fails.len(), if fails.len() == 1 { "" } else { "s" }),
@@ -315,7 +322,7 @@ impl Timeline {
             }
         }
         // The 2-pop line each time the picture shows (pictureEdit.ts checks after Add Pops).
-        if self.picture_on { self.check_pop(cx); }
+        if self.picture_on { self.check_pop(cx); } else { self.close_picture_top(cx); } // hidden: its own window goes too
         cx.notify();
     }
     /// Feeds the picture the clock, and its pins when the doc changed (called each render while it shows).
