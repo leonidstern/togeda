@@ -58,6 +58,21 @@ impl Shell {
         }).detach();
     }
 
+    /// Video from Link… / New Cut from Link…: an https address of a video file, downloaded by the app.
+    pub(super) fn ask_video_link(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.doc.is_none() || self.export_cancel.is_some() { return; }
+        let cut = self.timeline.read(cx).facts(cx).is_some();
+        let ask = Ask {
+            title: if cut { "New cut from a link" } else { "Video from a link" }.into(),
+            message: "The address of an .mp4, .mov or .m4v file (https). Togeda downloads it into the project's Picture folder; everyone else in the project downloads it from the same link.".into(),
+            fields: vec![("Address".into(), String::new())],
+            ok: "Download".into(), ..Default::default()
+        };
+        self.pic_ask(ask, window, cx, Box::new(|this, a, sheet, window, cx| {
+            let r = this.timeline.update(cx, |t, cx| t.video_from_link(&a[0], cx));
+            this.answered(r, sheet, window, cx);
+        }));
+    }
     pub(super) fn ask_spot_video(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.has_picture(cx) { return; }
         let Some(now) = self.timeline.read(cx).spot_default(cx) else { return };

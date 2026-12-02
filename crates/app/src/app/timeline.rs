@@ -144,6 +144,8 @@ pub(super) struct Timeline {
     /// The picture window (View › Picture): the project's video in its Picture folder, under the playhead.
     pub(super) picture: Option<Entity<crate::picture::PictureView>>,
     pub(super) picture_on: bool,
+    /// Pictures from a link this session already downloaded (or tried to), so a failed one isn't asked again and again.
+    pub(super) fetched_links: std::collections::HashSet<String>,
     /// View › Keep Picture on Top: the picture in a window of its own that floats above the others (else docked).
     pub(super) picture_top: Option<gpui::AnyWindowHandle>,
     /// The picture file it plays (the 2-pop check opens its own reader on it) and its event subscription.
@@ -308,7 +310,10 @@ impl Timeline {
             };
             let status = |m: String| *self.shared.status.lock().unwrap() = m;
             match crate::picture_mount::find_picture(&folder, name.as_deref()) {
-                None => { self.picture_on = false; status("No picture in this project's Picture folder".into()); }
+                None => {
+                    self.picture_on = false;
+                    if !self.fetch_linked_picture(cx) { *self.shared.status.lock().unwrap() = "No picture in this project's Picture folder".into(); }
+                }
                 Some(path) => match crate::picture_mount::open_source(&path) {
                     Ok(src) => {
                         let pv = crate::picture::mount(cx, src, at);

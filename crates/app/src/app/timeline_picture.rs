@@ -204,7 +204,10 @@ impl Timeline {
     /// Import Video… / Add New Cut… with a file the Finder gave: it is copied into the project's Picture folder (where
     /// agents' `togeda picture --attach` puts it), read for its size, rate and timecode, and becomes the picture, or
     /// a new cut when the project has one. Then its cut marks are found.
-    pub(in crate::app) fn take_video(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+    pub(in crate::app) fn take_video(&mut self, path: PathBuf, cx: &mut Context<Self>) { self.take_video_from(path, None, cx) }
+    /// [`Self::take_video`] for a file downloaded from `src` (Video from Link…): the address goes in the project, so
+    /// everyone else's Togeda downloads it from there.
+    fn take_video_from(&mut self, path: PathBuf, src: Option<String>, cx: &mut Context<Self>) {
         let Some(doc) = self.doc.clone() else { return };
         if !pe::is_video_name(&path.to_string_lossy()) { return self.status("Import Video: pick an .mp4, .mov or .m4v file"); }
         if self.facts(cx).is_some() && self.picture_locked("a new cut", cx) { return; }
@@ -236,18 +239,19 @@ impl Timeline {
         cx.spawn(async move |this, cx| {
             let r = job.await;
             let _ = this.update(cx, |t, cx| match r {
-                Ok((dest, info, size)) => t.video_ready(dest, info, size, cx),
+                Ok((dest, info, size)) => t.video_ready(dest, info, size, src, cx),
                 Err(e) => t.status(format!("Couldn't use {name}: {e}")),
             });
         }).detach();
     }
 
-    fn video_ready(&mut self, dest: PathBuf, info: togeda_video::Info, size: u64, cx: &mut Context<Self>) {
+    fn video_ready(&mut self, dest: PathBuf, info: togeda_video::Info, size: u64, src: Option<String>, cx: &mut Context<Self>) {
         let Some(doc) = self.doc.clone() else { return };
         let (user, name) = (doc.read(cx).user.clone(), dest.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default());
         let id = format!("{:x}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos()));
         let d = pe::describe(&id, &name, size, info.duration, info.width, info.height, info.fps, info.drop_frame, info.start_frame, &user);
-        let (video, rate) = (d.video.clone(), (d.rate.fps, d.rate.df));
+        let (mut video, rate) = (d.video.clone(), (d.rate.fps, d.rate.df));
+        if let Some(u) = &src { video["src"] = u.clone().into(); }
         let before = self.facts(cx).map(|f| f.video["id"].as_str().unwrap_or("").to_string());
         let was = before.is_some();
         // The picture may have been locked while the file was copied; the copy stays in Picture/ for a later try.
@@ -258,7 +262,7 @@ impl Timeline {
         }) else { return };
         self.remount_picture(true, cx);
         let tc = frames_to_tc(info.start_frame as f64, d.rate);
-        self.status(format!("{name} is the picture, {}, starting {tc}. {}", editor_core::panels::timecode::rate_label(d.rate), if label == "New cut" { "The cut before it stays in the list of cuts." } else { "Your original stays where it is; Togeda keeps a copy in the project's Picture folder." }));
+        self.status(format!("{name} is the picture, {}, starting {tc}. {}", editor_core::panels::timecode::rate_label(d.rate), if label == "New cut" { "The cut before it stays in the list of cuts." } else if src.is_some() { "Everyone in the project downloads it from the link." } else { "Your original stays where it is; Togeda keeps a copy in the project's Picture folder." }));
         self.find_cut_marks(dest, id, before, cx);
     }
 
@@ -290,6 +294,50 @@ impl Timeline {
                 cx.notify();
             });
         }).detach();
+    }
+
+    /// Video from Link… and New Cut from Link… (web pictureEdit.ts addFromLink): the app downloads an https video file
+    /// into the project's Picture folder, then it becomes the picture (or a new cut) with its address kept as `src`.
+    /// Err is what the sheet says under the field.
+    pub(in crate::app) fn video_from_link(&mut self, text: &str, cx: &mut Context<Self>) -> Result<(), String> {
+        let Some(doc) = self.doc.clone() else { return Err("No project is open.".into()) };
+        let (url, name) = pe::link_video(text)?;
+        if self.facts(cx).is_some_and(|f| f.locked) { return Err("The picture is locked: unlock it in File › Picture first.".into()); }
+        let Some(live) = self.live().filter(|l| l.can("songDownload")) else { return Err("This version of Togeda can't download videos.".into()) };
+        let dir = doc.read(cx).folder().join("Picture");
+        let name = free_name(&dir, &name);
+        self.status(format!("Downloading {name}…"));
+        cx.spawn(async move |this, cx| {
+            let r = live.song_download(&url, &name).await;
+            let _ = this.update(cx, |t, cx| match r {
+                Ok(()) => t.take_video_from(dir.join(&name), Some(url), cx),
+                Err(e) => t.status(format!("Couldn't download {name}: {e}.")),
+            });
+        }).detach();
+        Ok(())
+    }
+    /// The picture isn't in this Mac's Picture folder but came from a link: Togeda downloads it there, once a session.
+    pub(in crate::app) fn fetch_linked_picture(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(doc) = self.doc.clone() else { return false };
+        let (src, name) = {
+            let d = doc.read(cx);
+            let v = d.song.picture.video.as_ref();
+            (v.and_then(|v| v["src"].as_str().map(str::to_string)), v.and_then(|v| v["name"].as_str().map(str::to_string)))
+        };
+        let (Some(src), Some(name)) = (src, name) else { return false };
+        let Ok((url, _)) = pe::link_video(&src) else { return false };
+        if !self.fetched_links.insert(url.clone()) { return false; }
+        let Some(live) = self.live().filter(|l| l.can("songDownload")) else { return false };
+        let name = name.replace(['/', '\\', ':'], "_");
+        self.status(format!("Downloading the picture, {name}, from its link…"));
+        cx.spawn(async move |this, cx| {
+            let r = live.song_download(&url, &name).await;
+            let _ = this.update(cx, |t, cx| match r {
+                Ok(()) => t.remount_picture(true, cx),
+                Err(e) => t.status(format!("Couldn't download the picture from its link: {e}.")),
+            });
+        }).detach();
+        true
     }
 
     /// Make Playable Copy…: an H.264 copy of a video this Mac can read but the picture can't use as it is.
@@ -534,4 +582,16 @@ impl Render for PictureTop {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         div().size_full().flex().justify_center().bg(theme::c(theme::EDGE)).child(self.pv.clone())
     }
+}
+
+/// `name` in `dir`, or "stem 2.ext", "stem 3.ext"… when a file already has it (the app never writes over one).
+fn free_name(dir: &std::path::Path, name: &str) -> String {
+    let (stem, ext) = name.rsplit_once('.').map_or((name, ""), |(s, e)| (s, e));
+    let mut n = 1;
+    let mut out = name.to_string();
+    while dir.join(&out).exists() {
+        n += 1;
+        out = if ext.is_empty() { format!("{stem} {n}") } else { format!("{stem} {n}.{ext}") };
+    }
+    out
 }

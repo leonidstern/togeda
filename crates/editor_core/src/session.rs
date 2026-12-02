@@ -870,6 +870,23 @@ impl Live {
             }
         }).await.map_err(|e| format!("The picture lookup stopped: {e}"))?
     }
+    /// Video from Link…: the app downloads the https file `url` into the project folder's Picture as `name` (a name
+    /// not there yet); Ok once the whole file is there, however long that takes.
+    pub async fn song_download(self: Arc<Self>, url: &str, name: &str) -> std::result::Result<(), String> {
+        let (project, url, name) = (self.project.clone(), url.to_string(), name.to_string());
+        let me = self.clone();
+        self.handle.clone().spawn(async move {
+            let within = Duration::from_secs(6 * 3600);
+            match me.client.request_within(within, move |req| applink::msg::ClientMsg::SongDownload { req, project, url, name }).await {
+                Ok(ServerMsg::Unknown(v)) => match v.get("error").and_then(|e| e.as_str()) {
+                    Some(e) => Err(e.to_string()),
+                    None => Ok(()),
+                },
+                Ok(other) => Err(format!("Togeda sent something else: {other:?}")),
+                Err(e) => Err(e.to_string()),
+            }
+        }).await.map_err(|e| format!("the download stopped: {e}"))?
+    }
     /// Writes a text file into the export's folder in Bounced Files (Session info.txt, beside stems).
     pub async fn export_note(self: Arc<Self>, folder: &str, name: &str, text: &str) -> std::result::Result<(), String> {
         let (project, folder, name, text) = (self.project.clone(), folder.to_string(), name.to_string(), text.to_string());

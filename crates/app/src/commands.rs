@@ -115,6 +115,8 @@ actions!(
         CutSections,
         GuideAudio,
         PlayableCopy,
+        /// File › Video from Link… and File › Picture ▸ New Cut from Link…: the app downloads an https video file.
+        VideoFromLink,
         DeletePicture,
         /// View: Cmd+9 / Option+V the picture window, its size, full screen and the timecode overlay.
         ShowPictureWindow,
@@ -588,6 +590,8 @@ pub static COMMANDS: &[Command] = &[
     Command { name: "Go to Next Section", menu: "Transport", place: Place::Timeline, keys: same(&[]), action: || Box::new(NextSection), line: false },
     // The picture (web pictureEdit.ts): File › Import Video… and File › Picture, View's picture window and its sizes.
     Command { name: "Import Video…", menu: "File", place: Place::Editor, keys: same(&[]), action: || Box::new(AddVideo), line: false },
+    Command { name: "Video from Link…", menu: "File", place: Place::Editor, keys: same(&[]), action: || Box::new(VideoFromLink), line: false },
+    Command { name: "New Cut from Link…", menu: "File", place: Place::Editor, keys: same(&[]), action: || Box::new(VideoFromLink), line: false },
     Command { name: "Add New Cut…", menu: "File", place: Place::Editor, keys: same(&[]), action: || Box::new(NewCut), line: false },
     Command { name: "Compare with Earlier Cut…", menu: "File", place: Place::Editor, keys: same(&[]), action: || Box::new(CompareCuts), line: false },
     Command { name: "Spot Video…", menu: "File", place: Place::Editor, keys: same(&[]), action: || Box::new(SpotVideo), line: false },
@@ -634,7 +638,7 @@ pub const SUBMENUS: &[(&str, &str, &[&str])] = &[
     ("Track", "Timebase", &["Timebase: Bars", "Timebase: Time", "Set All Tracks to Bars", "Set All Tracks to Time"]),
     ("View", "Track Height", &["Taller Tracks", "Shorter Tracks", "Taller Selected Tracks", "Shorter Selected Tracks", "Standard Track Height"]),
     ("View", "Grid", &["Snap On or Off", "Triplet Grid On or Off", "Narrow Grid", "Widen Grid"]),
-    ("File", "Picture", &["Add New Cut…", "Compare with Earlier Cut…", "Spot Video…", "Offset for You…", "Set Picture Timecode…", "Lock Picture", "Add Head and Tail Pops…", "Check 2-Pop Sync", "Sections from Cut Marks", "Add Guide Audio from Video", "Make Playable Copy…", "Delete Picture Track…"]),
+    ("File", "Picture", &["Add New Cut…", "Compare with Earlier Cut…", "Spot Video…", "Offset for You…", "Set Picture Timecode…", "Lock Picture", "Add Head and Tail Pops…", "Check 2-Pop Sync", "Sections from Cut Marks", "Add Guide Audio from Video", "New Cut from Link…", "Make Playable Copy…", "Delete Picture Track…"]),
     ("View", "Picture Size", &["Quarter Size", "Half Size", "Actual Size", "Double Size"]),
     ("Audio", "Buffer Size", &["64 Samples", "128 Samples", "256 Samples", "512 Samples", "1024 Samples", "2048 Samples"]),
 ];
