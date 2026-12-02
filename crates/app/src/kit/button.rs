@@ -43,7 +43,7 @@ impl Push {
     pub fn on_click(mut self, f: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static) -> Self {
         // The feedback trace keeps which control was pressed (its id, never its words).
         let id = self.id.to_string();
-        self.on_click = Some(Rc::new(move |e, w, cx| { editor_core::trace::log("press", id.as_str()); f(e, w, cx) })); self
+        self.on_click = Some(Rc::new(move |e, w, cx| { editor_core::trace::press(id.as_str()); f(e, w, cx) })); self
     }
 }
 
@@ -116,7 +116,7 @@ impl Tool {
     pub fn on(mut self, on: bool) -> Self { self.on = on; self }
     pub fn on_click(mut self, f: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static) -> Self {
         let id = self.id.to_string();
-        self.on_click = Some(Rc::new(move |e, w, cx| { editor_core::trace::log("press", id.as_str()); f(e, w, cx) })); self
+        self.on_click = Some(Rc::new(move |e, w, cx| { editor_core::trace::press(id.as_str()); f(e, w, cx) })); self
     }
 }
 
