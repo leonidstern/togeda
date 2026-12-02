@@ -308,8 +308,32 @@ impl Timeline {
                 }
                 Err(e) => format!("Couldn't copy the audio into Audio Files: {e}"),
             };
-            let _ = this.update(cx, |this, cx| { this.status(line); cx.notify(); });
+            *MISSING.lock().unwrap() = None; // look again: the menu bar's Find Missing Audio… may go
+            let _ = this.update(cx, |this, cx| { this.status(line); this.sync_menus(cx); cx.notify(); });
         }).detach();
+    }
+
+    /// Whether some of the project's audio isn't in its Audio Files, for the menu bar: File › Find Missing Audio…
+    /// shows only then (menu bar trim, pick 8). The answer is kept per project and number of files; a new one is
+    /// looked for off the window's thread and the bar follows when it comes. False until the first answer.
+    pub(crate) fn audio_missing(&self, cx: &mut Context<Self>) -> bool {
+        let Some(doc) = self.doc.clone() else { return false };
+        let key = { let d = doc.read(cx); (d.edit.path.clone(), d.song.files.len()) };
+        let mut m = MISSING.lock().unwrap();
+        if let Some((k, v)) = m.as_ref() { if *k == key { return v.unwrap_or(false); } }
+        let before = m.as_ref().and_then(|(_, v)| *v).unwrap_or(false);
+        *m = Some((key.clone(), None));
+        drop(m);
+        let (wants, dirs) = { let d = doc.read(cx); (editor_core::find_audio::wanted(&d.song), editor_core::trackcopy::audio_dirs(&d.edit.path)) };
+        cx.spawn(async move |this, cx| {
+            let gone = cx.background_executor().spawn(async move { !editor_core::find_audio::not_in(wants, &dirs).is_empty() }).await;
+            {
+                let mut m = MISSING.lock().unwrap();
+                if m.as_ref().is_some_and(|(k, _)| *k == key) { *m = Some((key, Some(gone))); } else { return; }
+            }
+            if gone != before { let _ = this.update(cx, |this, cx| this.sync_menus(cx)); }
+        }).detach();
+        before
     }
 
     /// Export's Add the mix to Project Audio: the mix just written into Bounced Files is kept in Audio Files and listed
@@ -492,3 +516,6 @@ pub(super) fn fails_line(fails: &[String]) -> String {
     if fails.is_empty() { return String::new(); }
     format!("Couldn't add {} file{}: {}.", fails.len(), if fails.len() == 1 { "" } else { "s" }, fails.join("; "))
 }
+
+/// `Timeline::audio_missing`'s answer: (project file, number of files) and whether some are missing (None: looking).
+static MISSING: std::sync::Mutex<Option<((PathBuf, usize), Option<bool>)>> = std::sync::Mutex::new(None);

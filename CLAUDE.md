@@ -1378,6 +1378,14 @@ follow, add one line here in the same PR.
   Every other menu too (Leo 2026-12-02, "why not native"): one kept in a field and drawn on render goes through
   `menu::pop_after` in the Mac app (a test fails a drawn `Menu` without it); the plug-in picker and a card's sound list
   stay drawn panels (search field, arrows audition). A menu's Add Comment… / Ask Agent… opens the Chat even when closed.
+- Menu bar trim (Leo 2026-12-02, "do recs" 1-8 on the menu bar trim page 2YVqaGEetErfNuNuNdGuut): keys that move,
+  select or zoom keep their keys and Keyboard Shortcuts line but have no menu bar line (`commands::OFF_BAR`, as Logic
+  and Pro Tools), and neither do items whose home is the Share sheet, Projects list, Chat menu, picture window menu or
+  track header menu; File › Import ▸ and Alternatives ▸, Clip's Separate Clip ▸, Slice to MIDI Track ▸, Alias ▸ and
+  Spot ▸ (items named without the submenu's words, `sub_label`); Mono, Bypass All Plug-ins and Reopen with Plug-ins Off
+  in Audio; Find Missing Audio… only while audio is missing (`MenuState::hidden`). Not taken: one Show Chat (9), no
+  Clip menu (10), a Navigate menu (11), hiding what can't run (12). A new command with only a moving/selecting key
+  goes in OFF_BAR.
 - Qt ideas for the native editor (Leo 2026-12-01, "do recs" on the Qt page = 1-6, then "check 8 and 9 too"): an edit's
   save and engine snapshot run off the window's thread, newest only (`Timeline::run_behind`, `EditDoc::save_job`;
   2, the incremental read, is `ReadCache`); one clip selection shared through the Doc; the browser, Chat and device

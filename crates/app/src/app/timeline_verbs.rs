@@ -457,6 +457,7 @@ impl Timeline {
             if self.mix.read(cx).solo.contains(&t.id) { st.checked.push("Solo"); }
         }
         st.disabled = self.menu_disabled(cx);
+        if !self.audio_missing(cx) { st.hidden.push("Find Missing Audio…"); }
         let changed = crate::commands::set_menu_state(st);
         #[cfg(feature = "native")]
         if changed { crate::app::native_menus::refresh(cx); }
