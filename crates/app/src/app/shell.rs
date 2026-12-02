@@ -1008,8 +1008,14 @@ impl Render for Shell {
             .on_action(cx.listener(|this, _: &commands::ToggleSessionView, window, cx| this.toggle_session(window, cx)))
             .on_action(cx.listener(|this, _: &commands::PlayStop, _, cx| this.timeline.update(cx, |t, cx| { t.play_stop(cx); cx.notify() })))
             .on_action(cx.listener(|this, _: &commands::NewReturnTrack, _, cx| this.timeline.update(cx, |t, cx| { t.new_return(cx); cx.notify() })))
+            .on_action(cx.listener(|this, _: &commands::Panic, _, cx| this.timeline.update(cx, |t, cx| { t.panic(cx); cx.notify() })))
             .on_action(cx.listener(|this, _: &commands::MonoCheck, _, cx| this.mix.update(cx, |m, cx| m.toggle_mono(cx))))
             .on_action(cx.listener(|this, _: &commands::BypassAll, _, cx| this.mix.update(cx, |m, cx| m.toggle_bypass(cx))))
+            .on_action(cx.listener(|this, _: &commands::ReopenPluginsOff, _, cx| {
+                this.timeline.update(cx, |t, cx| t.set_safe(true, cx));
+                this.say(cx, "Plug-ins are off for this session. Load them again in the Audio menu.");
+                cx.notify();
+            }))
             .on_action(cx.listener(|this, _: &commands::Undo, _, cx| this.timeline.update(cx, |t, cx| t.undo(false, cx))))
             .on_action(cx.listener(|this, _: &commands::Redo, _, cx| this.timeline.update(cx, |t, cx| t.undo(true, cx))))
             .on_action(cx.listener(|this, _: &commands::ShowAudio, window, cx| this.toggle_audio(window, cx)))
@@ -1102,6 +1108,7 @@ impl Render for Shell {
                         crate::online::originals_bar(d, Rc::new(move |cx| tl.read(cx).live()), cx)
                     }))
                     .children(update_bar(cx))
+                    .children(self.recover_bar(cx))
                     .children(self.safe_bar(cx))
                     .children(self.missing_bar(cx))
                     .child(self.preview_guard(div().flex_1().min_h_0().relative()
@@ -1137,6 +1144,37 @@ impl Render for Shell {
 }
 
 impl Shell {
+    /// After a launch that didn't quit cleanly: the project's recovery copy holds edits from after its last save
+    /// (editor_core::crash). Recover brings them in as Bring In does (a version of the project first, then a merge,
+    /// plug-in settings included); Open Last Saved keeps the copy in Backups and goes on with the file as saved.
+    fn recover_bar(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+        use crate::kit::{Push, Tone};
+        let doc = self.doc.clone()?;
+        let file = doc.read(cx).edit.path.clone();
+        let copy = editor_core::crash::offer(&file)?;
+        let now = || std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64() * 1000.0);
+        let (f1, f2, me) = (file.clone(), file, cx.entity().downgrade());
+        Some(div().id("recover-bar").role(gpui::Role::Status).flex().flex_none().items_center().gap(theme::sp(2.)).min_h(px(theme::H_BAR)).px(theme::sp(3.)).py(theme::sp(1.))
+            .bg(theme::c(theme::FILL_2)).border_b_1().border_color(theme::c(theme::EDGE))
+            .text_size(px(theme::T_BASE)).text_color(theme::c(theme::FG))
+            .child(div().flex_1().min_w_0().child(editor_core::crash::RECOVER_TEXT))
+            .child(Push::new("recover-no", "Open Last Saved").small().on_click(move |_, _, cx| { editor_core::crash::answered(&f1, false, now()); cx.refresh_windows(); }))
+            .child(Push::new("recover-yes", "Recover").small().tone(Tone::Main).on_click(move |_, _, cx| {
+                let r = doc.update(cx, |d, cx| {
+                    let r = editor_core::bringin::bring_in(&mut d.edit, &copy);
+                    if r.is_ok() { d.last_step = Some("Recover".into()); d.changed(cx); }
+                    r
+                });
+                let line = match r {
+                    Ok(_) => { editor_core::crash::answered(&f2, true, now()); "Recovered the edits from after the last save. The project as it was is a version.".to_string() }
+                    Err(e) => format!("Couldn't recover the edits: {e}"),
+                };
+                let _ = me.update(cx, |s, cx| s.say(cx, line));
+                cx.refresh_windows();
+            }))
+            .into_any_element())
+    }
+
     /// Safe mode's question (web ui/SafeBar.tsx): the project opened with its plug-ins off after two crashes in a row.
     fn safe_bar(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
         use crate::kit::{Push, Tone};

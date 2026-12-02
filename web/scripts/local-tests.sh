@@ -463,6 +463,35 @@ if [ "$MODE" = all ] || [ "$MODE" = e2e ]; then
   [ "$HEADLESS_OK" = 1 ] && run_e2e plugin-torture-test
 fi
 
+# ---------- The native engine's local tests (native/tests, docs/dev/bridge.md "Local engine tests") ----------
+
+run_native() { # a test program in build-bridge, then its arguments; a line in the summary as the browser tests'
+  local name="$1"; shift
+  if [ -n "${E2E_ONLY:-}" ] && [[ " $E2E_ONLY " != *" $name "* ]]; then return 0; fi
+  local t=$(date +%s) r=Pass
+  env DAW_BRIDGE_CLAP_PATH="$ROOT/build-bridge/test-clap" "$ROOT/build-bridge/$name" "$@" >"$OUT/e2e/$name.log" 2>&1 || r=Fail
+  local line="$r    $name ($(( $(date +%s) - t )) s)"
+  [ "$r" = Fail ] && line="$line: $(grep -m1 -E '^FAIL' "$OUT/e2e/$name.log" | cut -c1-140)"
+  E2E_RESULTS+=("$line"); say "  $line"
+}
+if [ "$MODE" = all ] || [ "$MODE" = e2e ]; then
+  step "Native engine"
+  NATIVE_TESTS="native-stuck-notes-test native-dropout-test native-rates-test native-export-edge-test native-device-test media-corpus-test plugin-reopen-test"
+  # shellcheck disable=SC2086
+  if (cd "$ROOT" && cmake -S native -B build-bridge -G Ninja -DCMAKE_BUILD_TYPE=Release >>"$LOG" 2>&1 \
+      && cmake --build build-bridge --target $NATIVE_TESTS test-clap-delay >>"$LOG" 2>&1); then
+    run_native native-stuck-notes-test   # stuck-note fuzz: edits, loops, jumps, tempo, mutes, stop and thru while playing (about 17 s)
+    run_native native-dropout-test       # edits while playing at 64 frames on the null clock: 0 overloads, late returns, disk misses (about 12 s)
+    run_native native-rates-test         # 44.1/48/88.2/96 kHz: playback = export, resampled files, automation and note timing (about 8 s)
+    run_native native-export-edge-test   # export edges: ranges, every rate, endless tails, mutes, empty, 1000 clips, routed stems, twice (about 2 s)
+    run_native native-device-test        # the output unplugged, changed and asleep while playing, recording and exporting (about 6 s)
+    run_native media-corpus-test         # 246 odd, cut and damaged audio files through the app's import (about 8 s)
+    run_native plugin-reopen-test        # every plug-in's settings and sound through save and reopen (test, CLAP; Apple's AUs on a Mac)
+  else
+    E2E_SKIPPED="${E2E_SKIPPED:+$E2E_SKIPPED; }the native engine's tests (they didn't build, see run.log)"
+  fi
+fi
+
 # ---------- The scenarios, with the media edge, media-jobs and the headless Bridge ----------
 
 if [ "$MODE" = all ] || [ "$MODE" = scenarios ]; then

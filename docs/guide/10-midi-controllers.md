@@ -115,6 +115,11 @@ plays, it sounds a moment behind your keys, because plug-ins work a little
 ahead of what you hear: about 0.1 s for the track you play. The take is still placed where you
 played it.
 
+**Stop a stuck note.** A note that keeps sounding, or a tail that won't end?
+Choose **Transport › Panic (All Notes Off)** (Cmd+Shift+., as Pro Tools' All
+MIDI Notes Off). Every instrument lets go of every note and every plug-in's
+tail is cut at once; the project keeps playing.
+
 ## Coming next
 
 **More controllers on the way.** Mackie Control and HUI controllers (Avid S1, Icon, X-Touch and others) with

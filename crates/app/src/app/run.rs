@@ -43,6 +43,11 @@ pub fn run() -> anyhow::Result<()> {
             s => spec = s.to_string(),
         }
     }
+    // Whether the last launch quit cleanly (a crash or a forced quit leaves its marker): what was open and playing
+    // then decides Recover and safe mode at open (editor_core::crash). This launch's marker goes at a clean quit.
+    if !bench && !check_only && !no_app {
+        if let Some(last) = editor_core::crash::start(&app_data) { eprintln!("the last launch didn't quit cleanly: {} projects open, playing {:?}", last.open.len(), last.playing); }
+    }
     // The first start after the update from the old window: what it kept for this person comes over, once.
     let old_last = (!bench && !check_only).then(|| editor_core::migrate::run_launch(&app_data)).flatten();
     #[cfg(feature = "native")]
@@ -158,6 +163,10 @@ pub fn run() -> anyhow::Result<()> {
                 #[cfg(feature = "native")]
                 native_menus::set_editor_menus(cx, std::sync::Arc::new(commands::menus));
                 let shell = proj_shell::make_project(proj_shell::ProjectIn { spec: spec.clone(), data: data.clone(), doc, shared: shared.clone(), bench, seconds, autoplay }, window, cx);
+                if tab_file.is_none() {
+                    // No tab bar: the window buttons sit in the toolbar's row (traffic_light_position above).
+                    shell.read(cx).timeline().update(cx, |t, _| t.buttons_here = true);
+                }
                 #[cfg(feature = "native")]
                 native::set_open(opened_path.clone(), shell.read(cx).doc(), cx); // the save question and Open know it
                 #[cfg(feature = "native")]
@@ -218,6 +227,7 @@ pub fn run() -> anyhow::Result<()> {
         .unwrap();
         cx.activate(true);
     });
+    editor_core::crash::clean_quit(); // where the run loop returns (not on a Mac, whose quit ends the process)
     Ok(())
 }
 

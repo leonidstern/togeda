@@ -1,5 +1,7 @@
 #include "Chain.h"
 
+#include "daw/sanitize.h"
+
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
@@ -70,7 +72,7 @@ void Chain::setSlots(SlotList slots) {
     for (auto& s : slots)
         for (auto& d : s->dry)
             if (d.size() < size_t(kMaxFrames)) d.assign(size_t(kMaxFrames), 0.0f);
-    SlotList old;
+    SlotList old, names;
     {
         // The list and its delays and total latency appear together: a block must never meet a new
         // slot whose delay line is still the wrong size, or the old total.
@@ -100,8 +102,13 @@ void Chain::setSlots(SlotList slots) {
         pacers_.store(pacers, std::memory_order_relaxed);
         updateCycledLocked();
         refreshLatencyLocked();
+        names = slots_;
     }
-    // `old` is released here, on the main thread, after the swap: a plug-in
+    {
+        std::lock_guard<std::mutex> lock(namesMutex_);
+        named_.swap(names);
+    }
+    // `old` and the names before are released here, on the main thread, after the swap: a plug-in
     // the chain no longer uses is never destroyed mid-block.
 }
 
@@ -120,12 +127,17 @@ Chain::SlotList Chain::slots() const {
 }
 
 void Chain::sweep() {
-    SlotList gone;
+    SlotList gone, names;
     {
         std::lock_guard<std::mutex> lock(slotsMutex_);
         for (auto it = slots_.begin(); it != slots_.end();)
             if ((*it)->leaving && (*it)->mix <= 0) gone.push_back(*it), it = slots_.erase(it);
             else ++it;
+        if (!gone.empty()) names = slots_;
+    }
+    if (!gone.empty()) {
+        std::lock_guard<std::mutex> lock(namesMutex_);
+        named_.swap(names);
     }
     // released here, outside the lock and off the chain thread
 }
@@ -222,6 +234,40 @@ Chain::Stats Chain::takeStats() {
         st.slots.push_back({s->key, audio > 0 ? b / audio : 0, s->asleep.load(std::memory_order_relaxed)});
     }
     return st;
+}
+
+std::pair<std::string, double> Chain::slowest() {
+    std::pair<std::string, double> out{{}, 0.0};
+    std::lock_guard<std::mutex> lock(namesMutex_);  // not slots(): a plug-in stuck in its block holds slotsMutex_
+    for (auto& s : named_) {
+        const double w = s->worstMs.exchange(0, std::memory_order_relaxed);
+        if (w > out.second) out = {s->name.empty() ? s->pluginId : s->name, w};
+    }
+    return out;
+}
+
+std::shared_ptr<Slot> Chain::busySlot() {
+    const Slot* b = busy_.load(std::memory_order_acquire);
+    if (!b) return {};
+    std::lock_guard<std::mutex> lock(namesMutex_);  // not slotsMutex_: the chain's thread holds that through the block
+    for (auto& s : named_)
+        if (s.get() == b) return s;
+    return {};
+}
+
+std::string Chain::busyName() {
+    const auto s = busySlot();
+    return !s ? std::string() : s->name.empty() ? s->pluginId : s->name;
+}
+
+std::string Chain::stopBusy(const char* why) {
+    const auto s = busySlot();
+    if (!s) return {};
+    if (!s->stopped.exchange(true, std::memory_order_acq_rel)) {
+        std::snprintf(s->why, sizeof s->why, "%s", why);
+        stops_.fetch_add(1, std::memory_order_relaxed);
+    }
+    return s->name.empty() ? s->pluginId : s->name;
 }
 
 std::vector<std::pair<std::shared_ptr<Slot>, std::vector<Slot::Level>>> Chain::takeLevels() {
@@ -389,6 +435,15 @@ void Chain::liveMidi(const uint8_t* d, size_t n) {
     liveQ_[nLive_++] = {0, d[0], d[1], uint8_t(n > 2 ? d[2] : 0), 0};
 }
 
+void Chain::panic() {
+    {
+        std::lock_guard<std::mutex> lock(liveMutex_);
+        nLive_ = 0;  // nothing queued plays after it
+    }
+    panic_.store(true, std::memory_order_release);
+    liveMidiAt_.store(nowMs(), std::memory_order_relaxed);  // stopped in Native: playLive runs the next cycle
+}
+
 bool Chain::playLive(float* left, float* right, int frames, int64_t deadlineNs) DAW_NONBLOCKING {
     if (frames <= 0 || frames > kMaxFrames || cycled_.load(std::memory_order_relaxed)) return false;
     // Only while it's of use (speed fix 1a): from a controller's event until kLiveIdleMs after the last one, and on
@@ -431,6 +486,15 @@ bool Chain::playLive(float* left, float* right, int frames, int64_t deadlineNs) 
 void Chain::processBlock(const BlockHeader& h, float* left, float* right, bool locked, const MidiEvent* events, int nEvents) {
     // Played live (pick 1): at the block's start, ahead of the block's own events.
     MidiEvent merged[kMaxEvents];
+    // Panic (recs 28): All Sound Off, All Notes Off and Sustain off on every channel first, then the block's own.
+    const bool panic = panic_.exchange(false, std::memory_order_acq_rel);
+    if (panic) {
+        int k = 0;
+        for (uint8_t c = 0; c < 16; ++c)
+            for (uint8_t cc : {uint8_t(64), uint8_t(120), uint8_t(123)}) merged[k++] = {0, uint8_t(0xB0 | c), cc, 0, 0};
+        for (int i = 0; i < nEvents && k < kMaxEvents; ++i) merged[k++] = events[i];
+        events = merged, nEvents = k;
+    }
     {
         std::unique_lock<std::mutex> live(liveMutex_, std::try_to_lock);
         // Queued before a long gap with no blocks (stopped): expired, not played at once.
@@ -442,7 +506,7 @@ void Chain::processBlock(const BlockHeader& h, float* left, float* right, bool l
             }
             nLive_ = w;
         }
-        if (live.owns_lock() && nLive_ > 0) {
+        if (live.owns_lock() && nLive_ > 0 && !panic) {
             int k = 0;
             for (int i = 0; i < nLive_ && k < kMaxEvents; ++i) merged[k++] = liveQ_[i];
             for (int i = 0; i < nEvents && k < kMaxEvents; ++i) merged[k++] = events[i];
@@ -508,6 +572,14 @@ void Chain::processBlock(const BlockHeader& h, float* left, float* right, bool l
         } else if (latency_ != epochLatency_) {
             realign = true;
             epochLatency_ = latency_.load();
+        }
+        if (panic) {  // every note let go of and every tail cut; the position and the alignment stay
+            std::fill(&held_[0][0], &held_[0][0] + sizeof held_, uint8_t(0));
+            for (auto& s : slots_) {
+                s->plugin->reset();
+                for (auto& d : s->delay) std::fill(d.begin(), d.end(), 0.0f);
+            }
+            panics_.fetch_add(1, std::memory_order_relaxed);
         }
         // A new instrument in the first slot (a preset of another plug-in, Reload) hears the notes held now
         // (Leo 2026-11-29, live edits): it plays them from the middle instead of waiting for the next hit.
@@ -578,9 +650,28 @@ void Chain::processBlock(const BlockHeader& h, float* left, float* right, bool l
                     s->asleep.store(true, std::memory_order_relaxed);
                 } else {
                     s->asleep.store(false, std::memory_order_relaxed);
-                    const double p0 = threadCpuMs();
+                    const double p0 = threadCpuMs(), w0 = nowMs();
+                    busy_.store(s.get(), std::memory_order_release);
                     const bool ok = processSlot(*s, left, right, h.frames, time, ev, nev);
+                    busy_.store(nullptr, std::memory_order_release);
                     addMs(s->busyMs, threadCpuMs() - p0);
+                    // Wall time: a plug-in in a helper process spends its time there, not on this thread.
+                    const double took = nowMs() - w0;
+                    if (took > s->worstMs.load(std::memory_order_relaxed)) s->worstMs.store(took, std::memory_order_relaxed);
+                    // NaN, infinity, denormals and what it didn't write: 0 (recs 22).
+                    const daw::Sanitized clean = daw::sanitize(left, right, size_t(h.frames));
+                    if (clean.unwritten) s->unwrittenBlocks.fetch_add(1, std::memory_order_relaxed);
+                    if (clean.bad) {
+                        s->nanBlocks.fetch_add(1, std::memory_order_relaxed);
+                        if (ok && ++s->nanRun >= Slot::kNanBlocksToStop && !s->stopped.load(std::memory_order_relaxed)) {
+                            std::snprintf(s->why, sizeof s->why, "%s", "its output wasn't numbers (NaN) block after block");
+                            s->stopped.store(true, std::memory_order_release);
+                            stopped = true;
+                            ++stops_;
+                        }
+                    } else {
+                        s->nanRun = 0;
+                    }
                     if (!ok) {
                         // Its output isn't used: the dry signal, lined up as bypass has it.
                         for (int c = 0; c < 2; ++c) std::memcpy(ch[c], s->dry[c].data(), size_t(h.frames) * sizeof(float));

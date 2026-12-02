@@ -20,6 +20,7 @@
 #include <nlohmann/json.hpp>
 
 #include "Chain.h"
+#include "DropBlame.h"
 #include "Hardware.h"
 #include "Host.h"
 #include "Midi.h"
@@ -406,6 +407,8 @@ private:
     int nativeOutVersion_ = 0;             // the output's info last sent
     long nativeOver_ = 0;                  // the output's overloads, and the engine's late plug-in blocks, last seen
     int nativeLate_ = 0;
+    int nativeLinkLate_[64] = {};  // each engine link's late blocks, last seen (daw::kBridgeLinks of them)
+    DropBlame nativeBlame_;        // which plug-in a dropout comes from (recs 19)
     bool handleNative(const SessionPtr& s, const std::string& t, const nlohmann::json& msg);
     std::map<std::string, int> nativeLinks_;  // track id -> engine link, as the page last said
     void wireNative(const Session& s);
@@ -416,6 +419,9 @@ private:
     void nativeOff();
     nlohmann::json nativeOutJson() const;
     void flushNative();
+    // The output went away or came back, or the Mac slept or woke (NativeOut::Event, recs 24): main thread.
+    void nativeOutEvent(int event, int generation);
+    int nativeOutGen_ = 0;
 
     // MIDI (Midi.h). Ports are open while a paired page wants them; input
     // goes to one page only, the one last clicked in (midiFocus).

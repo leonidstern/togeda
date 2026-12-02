@@ -321,7 +321,8 @@ pub fn read_smf(b: &[u8]) -> Result<Vec<SmfPart>, String> {
                 status = 0;
             } else if status == 0xf0 || status == 0xf7 { let n = vlq(&mut o) as usize; o = o.saturating_add(n); status = 0; }
             else if ty == 0x90 || ty == 0x80 {
-                let (p, vel) = (byte(o) as usize, byte(o + 1) as i64);
+                // Data bytes are 7-bit: a damaged file's byte of 0x80 or more doesn't become pitch 200 or velocity 234.
+                let (p, vel) = ((byte(o) & 0x7f) as usize, (byte(o + 1) & 0x7f) as i64);
                 o += 2;
                 let k = ch * 128 + p;
                 if ty == 0x90 && vel != 0 { open.entry(k).or_default().push((tick, vel)); }

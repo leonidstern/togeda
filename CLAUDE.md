@@ -1375,6 +1375,14 @@ follow, add one line here in the same PR.
   once, the rest to the Trash). `togeda alt`, `version`, `versions`, `--alt`; `new` refuses look-alike names
   (`--force`); the skill tells agents never to copy a project. The app no longer makes "<name> 2" folders for a
   project it already keeps, and an empty window opens the newest project in the folder instead of a new Demo Song.
+- Project safety (Leo 2026-12-02, recs 2, 3, 4, 5, 10 from the release-notes list): a damaged .togeda opens with what
+  reads (`project::check`, editor_core/repair.rs), the original copied untouched to Backups as "<name> (damaged
+  <date>).togeda" before the repaired file is written; a file of an older `format` is copied as "<name> (before format
+  N).togeda" first; Backups' pruning never drops these (`is_kept_copy`). `running.json` in the app's data folder marks
+  a launch until a clean quit (editor_core/crash.rs): after a crash or forced quit, a project with newer edits in its
+  recovery copy (written whenever a save fails) offers Recover (Bring In) / Open Last Saved, and the project that was
+  loading plug-ins or playing opens in safe mode for the session (File › Reopen with Plug-ins Off by hand). Anything
+  that deletes from Audio Files goes through `project::inuse::unused_audio` (Main, alternatives, backups, whole history).
 - Opus proxies only for shared projects (Leo 2026-10-29, solo server use
   option 4): uploads always get peaks; the proxy is made once a project with
   the file has another member or a share link on (reviews don't count),

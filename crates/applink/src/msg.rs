@@ -132,6 +132,25 @@ pub struct Drops {
     pub plugins: f64,
     #[serde(deserialize_with = "num0")]
     pub disk: f64,
+    /// The plug-in behind them, when the app could tell (DropBlame.h): one per late track, and one for an overload.
+    #[serde(default)]
+    pub who: Vec<DropWho>,
+}
+
+/// A plug-in a dropout comes from: why ("plugins" late, "over" the Mac's overload), its track and the plug-in's name.
+#[derive(Clone, Debug, Deserialize, PartialEq, Default)]
+pub struct DropWho {
+    #[serde(default)]
+    pub cause: String,
+    #[serde(default)]
+    pub track: String,
+    /// The track's name as the editor sent it with its chain (its id when it didn't).
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub plugin: String,
+    #[serde(default, deserialize_with = "num0")]
+    pub ms: f64,
 }
 
 /// An audio interface the app sees (messages.ts hwDevice).
@@ -322,6 +341,12 @@ pub enum ServerMsg {
         #[serde(deserialize_with = "num0")]
         frames: f64,
         lost: bool,
+        /// The disk filled up: the take ended there (recs 17).
+        #[serde(default)]
+        full: bool,
+        /// The take as it was written to disk while recording (a WAV in the app's Takes folder); "" with none.
+        #[serde(default)]
+        file: String,
         #[serde(default)]
         req: Option<i64>,
     },
@@ -369,6 +394,9 @@ pub enum ServerMsg {
         /// rendering got to). None from an older app.
         #[serde(default)]
         heard: Option<f64>,
+        /// Once, when a take ended because the disk filled up (recs 17).
+        #[serde(default, rename = "recFull")]
+        rec_full: bool,
     },
     Error {
         #[serde(default)]
@@ -825,6 +853,9 @@ pub enum ClientMsg {
     /// Input monitoring: interface input pair `pair` plays into Main at track `track`'s fader; track -1 is off.
     NativeMonitor { track: i64, pair: i64 },
     NativeLoudReset,
+    /// Panic (recs 28): every chain lets go of every note (CC 120, 123 and Sustain off on all channels) and cuts its
+    /// plug-ins' tails with its next block.
+    Panic,
 }
 
 impl ClientMsg {

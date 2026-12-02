@@ -94,10 +94,66 @@ pub fn channels(pcm: Vec<f32>, mic: bool) -> (Vec<f32>, u32) {
     if mic { (pcm.chunks_exact(2).map(|f| f[0]).collect(), 1) } else { (pcm, 2) }
 }
 
+/// Bytes a second of recording takes on disk: the take as it records (float stereo, the app's Takes folder) and its
+/// FLAC twice at most (the app's copy and Audio Files'), 24-bit.
+fn bytes_per_second(rate: f64, channels: u32) -> f64 { rate * (8.0 + 2.0 * 3.0 * channels.max(1) as f64) }
+
+/// Before a take starts (recs 17): a line when the disk holds less than about 10 minutes of it, None with room.
+pub fn space_warning(free: u64, rate: f64, channels: u32) -> Option<String> {
+    let minutes = free as f64 / bytes_per_second(rate, channels) / 60.0;
+    if minutes >= 10.0 { return None; }
+    Some(if minutes < 1.0 { "The disk is almost full: less than a minute of recording fits".into() }
+         else { format!("The disk is almost full: about {} minute{} of recording fit{}", minutes.floor(), if minutes < 2.0 { "" } else { "s" }, if minutes < 2.0 { "s" } else { "" }) })
+}
+
+/// The free bytes on the disk holding `path` (None where it can't be read).
+pub fn free_bytes(path: &std::path::Path) -> Option<u64> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        let mut p = path;
+        while !p.exists() { p = p.parent()?; }
+        let c = std::ffi::CString::new(p.as_os_str().as_bytes()).ok()?;
+        let mut st: libc::statvfs = unsafe { std::mem::zeroed() };
+        // SAFETY: `c` is a NUL-terminated path and `st` a zeroed statvfs the call fills.
+        if unsafe { libc::statvfs(c.as_ptr(), &mut st) } != 0 { return None; }
+        Some(st.f_bavail as u64 * st.f_frsize as u64)
+    }
+    #[cfg(not(unix))]
+    { let _ = path; None }
+}
+
+/// Why a take didn't reach Audio Files (after "Recording not saved: "), and where it is safe meanwhile: the app wrote
+/// it to disk as it recorded (`file`, "" with none), `seconds` long.
+pub fn not_kept(error: &str, file: &str, seconds: f64) -> String {
+    let full = error.contains("No space left") || error.contains("os error 28") || error.contains("disk is full");
+    let why = if full { "the disk is full".to_string() } else { error.to_string() };
+    if file.is_empty() { return why; }
+    let s = seconds.max(0.0).round() as u64;
+    format!("{why}. The take ({}:{:02}) is safe in {file}: make room, then import it", s / 60, s % 60)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     const R: f64 = 48000.0;
+    #[test]
+    fn a_disk_with_less_than_ten_minutes_of_room_is_said_before_recording() {
+        let per_minute = (bytes_per_second(R, 2) * 60.0) as u64;
+        assert_eq!(space_warning(per_minute * 11, R, 2), None);
+        assert_eq!(space_warning(per_minute * 4 + 5, R, 2).as_deref(), Some("The disk is almost full: about 4 minutes of recording fit"));
+        assert_eq!(space_warning(per_minute + 5, R, 2).as_deref(), Some("The disk is almost full: about 1 minute of recording fits"));
+        assert_eq!(space_warning(per_minute / 2, R, 2).as_deref(), Some("The disk is almost full: less than a minute of recording fits"));
+        // A mono microphone take fits longer in the same room.
+        assert!(space_warning(per_minute * 9, R, 1).is_none());
+        assert!(free_bytes(&std::env::temp_dir()).is_some_and(|b| b > 0));
+    }
+    #[test]
+    fn a_take_that_isnt_kept_says_where_it_is_safe() {
+        assert_eq!(not_kept("keep Bass take 1: No space left on device (os error 28)", "/T/Takes/Take 1.wav", 133.0),
+                   "the disk is full. The take (2:13) is safe in /T/Takes/Take 1.wav: make room, then import it");
+        assert_eq!(not_kept("the project's folder is closed", "", 3.0), "the project's folder is closed");
+    }
     #[test]
     fn a_take_without_a_loop_is_one_pass() {
         assert_eq!(passes(R, 5.0 * R, None, R), vec![Pass { frame: R, offset: 0.0, frames: 5.0 * R, whole: true }]);

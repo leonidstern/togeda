@@ -498,6 +498,41 @@ unit at 48 kHz float (Core Audio converts to the device's rate):
   included.
   `NATIVE_OUT_DEVICE=1 native-engine-test` also opens the Mac's output.
 
+### Local engine tests (not in CI)
+
+`web/scripts/local-tests.sh` builds these in `build-bridge/` and runs them (step "Native engine", a line each in the
+summary); each also runs alone (`build-bridge/<name>`). They live in `native/tests/` and share `native-test-util.h`
+(expect, a recording instrument, a WAV reader) and `esn1.h` (an ESN1 writer).
+
+| Test | What it checks | Time |
+|---|---|---|
+| `native-stuck-notes-test [--seed N] [--steps N]` | two MIDI tracks into recording instruments in chains, random note edits, new and deleted clips, loops, jumps, tempo changes, mutes, stop/play and the controllers' track while playing: no pitch stacked, nothing held once every note is deleted, nothing heard after Stop, a live key while stopped sounds alone | 17 s |
+| `native-dropout-test [seconds] [buffer]` | 17 tracks (Test Delay chains, a synth, Main through Test Gain, a file streamed from disk) at 64 frames on the null clock while clips move and come, faders, knobs and the focus change every 20-60 ms: 0 overloads, late returns and disk misses; each cycle's render time | 12 s |
+| `native-rates-test` | at 44.1, 48, 88.2 and 96 kHz: playback equals the export sample for sample, files at other rates resampled to their pitch, a volume step lands on its block, a note's first sample on its frame (playback and print) | 8 s |
+| `native-export-edge-test` | zero-length, past-the-end and one-sample ranges, every Engine Rate into every file rate, Tail Until Silent with an endless and a decaying echo, muted/inactive/soloed tracks, a missing file on a muted track, an empty project, 1000 clips, As Heard stems of groups, a VCA and a return summing to the mix, the same export twice | 2 s |
+| `native-device-test` | the output unplugged, another plugged in (64, then 512 frames) and asleep (`tests/fake-out.h`), while playing, recording and exporting: playhead, song and take kept, every frame heard once as the export has it, the export during sleep the same to the bit | 6 s |
+| `media-corpus-test [--keep]` | 246 made-up audio files (8 to 64-bit, float, 1 to 6 channels, 8 to 192 kHz, extensible, odd chunk orders, BWF, RF64, AIFF/AIFC, FLAC, cut and flipped copies, MP3 and M4A junk) through MediaStore's import, a process each: good ones import right, the rest import or fail with words, no crash or hang, all in a row still take every good one | 8 s |
+| `plugin-reopen-test [--all] [--only text]` | every plug-in the host finds: parameters moved, 2 s played, saved, made again in a new process from its settings (and as the app does, settings then values) and compared: parameters within 1e-4, sound to the bit or within its own run-to-run difference. Linux: the test plug-ins and CLAP/VST3 from `DAW_BRIDGE_CLAP_PATH`/`DAW_BRIDGE_VST3_PATH`; Mac: Apple's AUs, `--all` every scanned AU, VST3 and CLAP (license windows can show) | 1 s a plug-in |
+
+The dropout test's number that counts is on the Mac Studio (a shared Linux container's scheduler makes a 1.33 ms
+cycle late by itself; the test says so and fails only when the render's own CPU time is over): log in as yourself
+(not `togeda-ci`), quit the Togeda app, `cmake -S native -B build-bridge -G Ninja -DCMAKE_BUILD_TYPE=Release &&
+cmake --build build-bridge --target native-dropout-test`, then `build-bridge/native-dropout-test 60` (a minute of
+edits) and `NATIVE_OUT_DEVICE=1 build-bridge/native-dropout-test 60` (through the real output: its overloads are
+Core Audio's).
+
+The device test drives `NativeOut::setEvents` (Lost, Back, Sleep, Wake). The Mac's output (`MacOut`, recs 24) says
+them from Core Audio's device-alive listener on its device (Lost), its current-device listener and the system's
+default-output listener (Back, once it plays through the new default output), and IOKit's system power notices
+(Sleep, Wake: `IORegisterForSystemPower` on a thread with its own run loop). A keeper thread restarts the output
+unit on the default output when its device died and another is there, and whenever no cycle came for 2 s while
+it should be running (a device that didn't come back after wake). The engine just waits while nothing pulls it,
+which keeps the playhead, the song and a take recording; Bridge (`nativeOutEvent`) tells the page "The sound
+output went away. Togeda waits where it was" on Lost and sends `nativeOut` on Back and Wake, and the editor says
+"Now playing through <device>". Exports never touch the output. Mac only and not run on a Mac yet: the Linux
+build checks the engine's side with the fake output. The editor's readers have a corpus of their own in
+`crates/editor_core/tests/corpus.rs` (MIDI fuzz, damaged .dawproject, .aaf, .togeda and WAV headers; `cargo test`).
+
 ### Mac app basics and reliability (Leo 2026-11-08, best practices)
 
 Now in `crates/macshell` (Quit question, recent projects, hang watchdog) and the editor:
@@ -647,6 +682,19 @@ wraps each format's Host: listing and scanning stay as they were, but
   blocks and plays it dry with its latency ("its process ended (the plug-in
   crashed)"). One that doesn't answer a block for 2 s is killed the same
   way. Reload makes a new instance in a new helper; the other helpers go on.
+- Time limits (Leo 2026-12-02, recs 23): making a plug-in with its settings
+  (`create`, a minute: a license check or a big library can take a while,
+  as long as the project's loader waits) and letting go of it (`destroy`,
+  10 s) are asks with a deadline (`HelperProcess::askWithin`, one watch
+  thread for all). Past it the helper is taken as hung on its main thread,
+  where every instance in it waits, and is ended: a create fails with
+  `kStartTimedOut` ("it didn't start in time"), which Bridge shows as
+  `stopped` (the card's "Stopped working" with Reload), and the other
+  instances there stop working ("its process was ended: a plug-in in it
+  stopped answering"). `DAW_BRIDGE_PLUGIN_START_MS` / `_STOP_MS` set them;
+  `DAW_BRIDGE_TEST_HANG=create|destroy` hangs a helper for remote-host-test.
+  In-process plug-ins (`DAW_BRIDGE_PLUGIN_PROCESS=off`, Windows) can't be
+  ended and have no limit.
 - Cost (`tests/remote-host-test.cpp`, M3 Pro, two plug-ins, blocks of 128):
   a round trip of 0.017 ms median, 0.072 ms worst, against 0.001 ms in
   process; the same samples out as in. Windows' events under Wine (no real
@@ -658,8 +706,19 @@ wraps each format's Host: listing and scanning stay as they were, but
   (`DAW_BRIDGE_TEST_CRASH=n[:file]` makes a Test Delay abort its process
   after n blocks: the slot stops, the bridge and the track go on in time,
   Reload works).
-- Not yet: the helper's threads don't join the output device's workgroup
-  (they run in their own real-time interval); a plug-in window asking to
+- The device's workgroup (Leo 2026-12-02, recs 18): a live helper's instance
+  threads join the output device's audio workgroup, as the app's chain threads
+  do. The app offers it as a Mach send right through its own rendezvous
+  service (`com.togeda.workgroup.<pid>`, `plugin_host/Workgroup.cpp`, as
+  Chromium's MachPortRendezvousServer); a helper is told
+  `{"t":"workgroup","service":…}` when it starts and at every device change
+  (`audio_priority::setDeviceListener`), makes its own workgroup from the port
+  (`os_workgroup_create_with_port`) and publishes it locally, so
+  `RealtimeThread::begin` follows it each block. An export's, Commit's or
+  Render's own helpers (Start `group`) start with `DAW_BRIDGE_RT=background`
+  and are never told. Mac only, macOS 11+; elsewhere helpers keep their own
+  interval.
+- Not yet: a plug-in window asking to
   come in front over Togeda may be refused by macOS 14's cooperative
   activation (it's still ordered front).
 

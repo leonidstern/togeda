@@ -19,6 +19,7 @@
 #include <cmath>
 #include <condition_variable>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <map>
 #include <mutex>
@@ -26,8 +27,10 @@
 
 #include <nlohmann/json.hpp>
 
+#include "AudioPriority.h"
 #include "Realtime.h"
 #include "ShmWait.h"
+#include "Workgroup.h"
 
 #ifndef _WIN32
 extern char** environ;
@@ -333,12 +336,61 @@ std::wstring quoteArg(const std::wstring& a) {
 
 class RemotePlugin;
 
+// Time limits (recs 23): one thread for every helper's deadlines, started with the first. `fire` runs on it once
+// `at` has passed; it does nothing when the answer came first.
+void watch(std::chrono::steady_clock::time_point at, std::function<void()> fire) {
+    struct Watch {
+        std::mutex m;
+        std::condition_variable cv;
+        std::multimap<std::chrono::steady_clock::time_point, std::function<void()>> due;
+    };
+    static Watch* w = [] {
+        auto* x = new Watch;  // lives as long as the process (helpers' callbacks may come at exit)
+        std::thread([x] {
+            std::unique_lock<std::mutex> lock(x->m);
+            for (;;) {
+                if (x->due.empty()) {
+                    x->cv.wait(lock);
+                    continue;
+                }
+                const auto first = x->due.begin()->first;
+                if (std::chrono::steady_clock::now() < first) {
+                    x->cv.wait_until(lock, first);
+                    continue;
+                }
+                auto f = std::move(x->due.begin()->second);
+                x->due.erase(x->due.begin());
+                lock.unlock();
+                f();
+                lock.lock();
+            }
+        }).detach();
+        return x;
+    }();
+    {
+        std::lock_guard<std::mutex> lock(w->m);
+        w->due.emplace(at, std::move(fire));
+    }
+    w->cv.notify_one();
+}
+
+// How long a plug-in may take (recs 23), in ms: to be made and set up with its settings (a licence check or a big
+// sample library can take a while: a minute, as long as the project's loader waits), and to be let go.
+// DAW_BRIDGE_PLUGIN_START_MS and DAW_BRIDGE_PLUGIN_STOP_MS set them (tests).
+int limitMs(const char* env, int def) {
+    const char* v = std::getenv(env);
+    const int n = v ? std::atoi(v) : 0;
+    return n > 0 ? n : def;
+}
+int startLimitMs() { return limitMs("DAW_BRIDGE_PLUGIN_START_MS", 60000); }
+int stopLimitMs() { return limitMs("DAW_BRIDGE_PLUGIN_STOP_MS", 10000); }
+
 // One helper process: its socket, the requests waiting for answers, the
 // instances living in it.
 class HelperProcess {
 public:
     static std::shared_ptr<HelperProcess> start(const std::string& program, const std::string& format,
-                                                const fs::path& dataDir, std::string& error) {
+                                                const fs::path& dataDir, std::string& error, bool print = false) {
 #ifdef _WIN32
         SECURITY_ATTRIBUTES sa{sizeof sa, nullptr, TRUE};
         HANDLE toR = nullptr, toW = nullptr, fromR = nullptr, fromW = nullptr;
@@ -402,8 +454,19 @@ public:
 #endif
         const std::string data = dataDir.string();
         const char* argv[] = {program.c_str(), "--plugins", format.c_str(), data.c_str(), nullptr};
+        // A print's helper (exports, Commit, Render: recs 18) runs at background priority, never in the device's
+        // workgroup: DAW_BRIDGE_RT=background, as the CLI's headless prints.
+        std::vector<std::string> envs;
+        std::vector<char*> env;
+        if (print) {
+            for (char** e = environ; *e; ++e)
+                if (std::strncmp(*e, "DAW_BRIDGE_RT=", 14) != 0) envs.emplace_back(*e);
+            envs.emplace_back("DAW_BRIDGE_RT=background");
+            for (auto& e : envs) env.push_back(e.data());
+            env.push_back(nullptr);
+        }
         pid_t pid = 0;
-        const int rc = posix_spawn(&pid, program.c_str(), &actions, &attr, const_cast<char* const*>(argv), environ);
+        const int rc = posix_spawn(&pid, program.c_str(), &actions, &attr, const_cast<char* const*>(argv), print ? env.data() : environ);
         posix_spawn_file_actions_destroy(&actions);
         posix_spawnattr_destroy(&attr);
         ::close(sv[1]);
@@ -414,6 +477,8 @@ public:
         }
         auto h = std::shared_ptr<HelperProcess>(new HelperProcess(Conn{sv[0]}, pid));
 #endif
+        h->self_ = h;
+        h->print_ = print;
         // The reader keeps the process object until the helper has ended and is reaped.
         std::thread([h] { h->read(); }).detach();
         {
@@ -422,6 +487,7 @@ public:
             gLive.push_back(h);
             for (const auto& [name, on] : gSettings) h->tell({{"t", "setting"}, {"name", name}, {"on", on}});
             if (!gKeys.empty()) h->tell({{"t", "keys"}, {"keys", gKeys}});
+            if (!print && audio_priority::devicePeriod() > 0) h->tellWorkgroup();
         }
         return h;
     }
@@ -459,17 +525,24 @@ public:
 #endif
 
     bool dead() const { return dead_.load(std::memory_order_acquire); }
+    bool print() const { return print_; }
+    // A live helper fetches the device's workgroup from the app's rendezvous service (Workgroup.h, recs 18).
+    void tellWorkgroup() {
+        const std::string service = workgroup::serve();
+        if (!print_ && !service.empty()) tell({{"t", "workgroup"}, {"service", service}});
+    }
 
     void tell(const json& msg) {
         if (!dead()) sendMessage(conn_, sendMutex_, msg);
     }
     // Answer on the reader thread (or at once, with ok false, when the helper is gone).
-    void ask(json msg, std::function<void(const json& reply)> done) {
+    // Its request id, or -1 when it was answered at once (the helper is gone).
+    int ask(json msg, std::function<void(const json& reply)> done) {
         const int id = nextId_++;
         msg["id"] = id;
         {
             std::lock_guard<std::mutex> lock(mutex_);
-            if (dead()) return done(json{{"ok", false}, {"error", "the plug-in's process ended"}});
+            if (dead()) return done(json{{"ok", false}, {"error", "the plug-in's process ended"}}), -1;
             waiting_[id] = std::move(done);
         }
         if (!sendMessage(conn_, sendMutex_, msg)) {
@@ -479,8 +552,54 @@ public:
                 if (auto it = waiting_.find(id); it != waiting_.end()) d = std::move(it->second), waiting_.erase(it);
             }
             if (d) d(json{{"ok", false}, {"error", "the plug-in's process ended"}});
+            return -1;
         }
+        return id;
     }
+    // The same with a time limit (Leo 2026-12-02, recs 23: making, setting up and letting go of a plug-in): no
+    // answer within `ms` and the helper is taken as hung on its main thread, where every instance in it waits. It is
+    // ended (its instances stop working: "Stopped working · Reload") and `done` gets {ok false, error late,
+    // timedOut true}. The window never waits on it for ever.
+    void askWithin(json msg, int ms, std::string late, std::function<void(const json& reply)> done) {
+        // `done` is held here, not by the watcher: whichever comes first takes it, so an answered ask lets go of what
+        // it holds (a helper's lease) at once, not at its deadline.
+        struct Once {
+            std::mutex m;
+            std::function<void(const json&)> done;
+        };
+        auto once = std::make_shared<Once>();
+        once->done = std::move(done);
+        auto claim = [once](const json& r) {
+            std::function<void(const json&)> d;
+            {
+                std::lock_guard<std::mutex> l(once->m);
+                d.swap(once->done);
+            }
+            if (d) d(r);
+        };
+        const int asked = ask(std::move(msg), claim);
+        if (asked < 0) return;
+        std::weak_ptr<HelperProcess> weak = self_;
+        watch(std::chrono::steady_clock::now() + std::chrono::milliseconds(ms), [weak, asked, late, once, claim] {
+            auto h = weak.lock();
+            if (!h) return;
+            {
+                std::lock_guard<std::mutex> l(once->m);
+                if (!once->done) return;  // answered
+            }
+            std::function<void(const json&)> d;
+            {
+                std::lock_guard<std::mutex> lock(h->mutex_);
+                if (auto it = h->waiting_.find(asked); it != h->waiting_.end()) d = std::move(it->second), h->waiting_.erase(it);
+            }
+            if (!d) return;  // answered meanwhile
+            h->hung_.store(true, std::memory_order_release);
+            h->kill();
+            claim(json{{"ok", false}, {"error", late}, {"timedOut", true}});
+        });
+    }
+    // Ended because something in it took longer than its time limit (askWithin).
+    bool hung() const { return hung_.load(std::memory_order_acquire); }
     // Waits up to timeoutMs (main thread: parameters, state, presets).
     json askNow(const json& msg, int timeoutMs) {
         struct Wait {
@@ -534,7 +653,21 @@ private:
     std::map<int, RemotePlugin*> instances_;
     std::atomic<int> nextId_{1};
     std::atomic<bool> dead_{false};
+    std::atomic<bool> hung_{false};
+    std::weak_ptr<HelperProcess> self_;  // for the time limits' watch
+    bool print_ = false;                 // an export's own helper: background priority, no workgroup
 };
+
+// Each time NativeOut publishes a device (or takes it away), live helpers fetch it again (recs 18).
+void deviceChanged() {
+    std::vector<std::shared_ptr<HelperProcess>> live;
+    {
+        std::lock_guard<std::mutex> lock(gLiveMutex);
+        for (const auto& w : gLive)
+            if (auto h = w.lock(); h && !h->print()) live.push_back(std::move(h));
+    }
+    for (const auto& h : live) h->tellWorkgroup();
+}
 
 // Who still needs a helper: its instances and a create on the way. When the
 // last lease goes, the helper is told to end (its socket closes).
@@ -557,7 +690,9 @@ public:
     }
     ~RemotePlugin() override {
         helper_->detach(inst_);
-        helper_->tell({{"t", "destroy"}, {"inst", inst_}});
+        // Let go of within a time limit (recs 23): a plug-in that hangs in its teardown ends its helper, so the other
+        // instances there stop working (Reload) instead of waiting behind it for ever.
+        helper_->askWithin({{"t", "destroy"}, {"inst", inst_}}, stopLimitMs(), "it didn't let go in time", [](const json&) {});
     }
 
     int latency() override { return latency_.load(); }
@@ -576,7 +711,9 @@ public:
     bool process(float* left, float* right, int frames, const BlockTime& t) override {
         ShmBlock* b = shm_.block;
         if (dead_.load(std::memory_order_acquire) || helper_->dead()) {
-            std::snprintf(failure_, sizeof failure_, "its process ended (the plug-in crashed)");
+            std::snprintf(failure_, sizeof failure_, "%s",
+                          helper_->hung() ? "its process was ended: a plug-in in it stopped answering"
+                                          : "its process ended (the plug-in crashed)");
             return false;
         }
         if (hung_) {
@@ -724,7 +861,9 @@ private:
             const uint32_t out = b->out.load(std::memory_order_acquire);
             if (out == n) return Wait::ok;
             if (dead_.load(std::memory_order_acquire) || helper_->dead()) {
-                std::snprintf(failure_, sizeof failure_, "its process ended (the plug-in crashed)");
+                std::snprintf(failure_, sizeof failure_, "%s",
+                              helper_->hung() ? "its process was ended: a plug-in in it stopped answering"
+                                              : "its process ended (the plug-in crashed)");
                 return Wait::failed;
             }
             const auto now = clock::now();
@@ -830,7 +969,9 @@ std::atomic<int> gNextShm{1};
 class RemoteHost final : public Host {
 public:
     RemoteHost(std::unique_ptr<Host> inner, std::string program, fs::path dataDir)
-        : inner_(std::move(inner)), program_(std::move(program)), dataDir_(std::move(dataDir)) {}
+        : inner_(std::move(inner)), program_(std::move(program)), dataDir_(std::move(dataDir)) {
+        audio_priority::setDeviceListener(&deviceChanged);  // live helpers follow the output's workgroup (recs 18)
+    }
 
     std::string format() const override { return inner_->format(); }
     std::vector<PluginDesc> list(const std::atomic<bool>& cancel) override { return inner_->list(cancel); }
@@ -891,7 +1032,7 @@ private:
             if (lease && lease->p->dead()) lease.reset();
             if (!lease) {
                 std::string error;
-                auto started = HelperProcess::start(program_, inner_->format(), dataDir_, error);
+                auto started = HelperProcess::start(program_, inner_->format(), dataDir_, error, !group.empty());
                 if (!started) return done(nullptr, error, json());
                 lease = std::make_shared<HelperLease>(std::move(started));
                 if (mode != PluginProcess::PerInstance) helpers_[key] = lease;
@@ -910,7 +1051,9 @@ private:
         json req = {{"t", "create"}, {"inst", inst}, {"plugin", id}, {"recipe", inner_->recipe(id)}, {"rate", rate},
                     {"maxFrames", maxFrames}, {"shm", name}};
         if (extra.is_object()) req["start"] = extra;
-        helper->ask(req, [lease, inst, box, name, done = std::move(done)](const json& r) {
+        const int limit = startLimitMs();
+        helper->askWithin(req, limit, std::string(kStartTimedOut) + " (" + std::to_string((limit + 500) / 1000) + " s)",
+                          [lease, inst, box, name, done = std::move(done)](const json& r) {
             ShmMap::unlink(name);  // both sides have it mapped (or never will)
             if (!r.value("ok", false)) {
                 const std::string e = str(r, "error");
@@ -1074,6 +1217,11 @@ bool runPluginHelper(int argc, const char* const* argv, int& rc, const HelperHoo
         }
     };
 
+    // Tests of the time limits (recs 23): DAW_BRIDGE_TEST_HANG=create or destroy hangs this helper's main thread there.
+    const auto hangsAt = [](const char* where) {
+        const char* v = std::getenv("DAW_BRIDGE_TEST_HANG");
+        if (v && std::strcmp(v, where) == 0) std::this_thread::sleep_for(std::chrono::hours(1));
+    };
     std::function<void()> quit;
     const auto handle = [&](json req) {
         const std::string t = str(req, "t");
@@ -1081,6 +1229,7 @@ bool runPluginHelper(int argc, const char* const* argv, int& rc, const HelperHoo
         Plugin* p = nullptr;
         if (auto it = instances.find(inst); it != instances.end()) p = it->second->plugin.get();
         if (t == "create") {
+            hangsAt("create");
             const std::string id = str(req, "plugin"), shmName = str(req, "shm");
             const double rate = num(req, "rate", 48000);
             const int maxFrames = int(num(req, "maxFrames", 4096));
@@ -1134,7 +1283,16 @@ bool runPluginHelper(int argc, const char* const* argv, int& rc, const HelperHoo
             else host->create(id, rate, maxFrames, [made](std::unique_ptr<Plugin> p, std::string err) { made(std::move(p), std::move(err), nullptr); });
             return;
         }
-        if (t == "destroy") return stop(inst);
+        if (t == "destroy") {
+            hangsAt("destroy");
+            stop(inst);
+            if (req.contains("id")) reply(req, {});  // let go of in time (recs 23)
+            return;
+        }
+        if (t == "workgroup") {  // the app's device changed (recs 18): instance threads follow it next block
+            if (!RealtimeThread::background()) workgroup::fetch(str(req, "service"));
+            return;
+        }
         if (t == "setting") {
             if (hooks.setting) hooks.setting(str(req, "name"), req.value("on", false));
             return;

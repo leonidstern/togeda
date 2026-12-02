@@ -28,6 +28,7 @@
 #include "Panel.h"
 #include "Protocol.h"
 #include "Random.h"
+#include "RemoteHost.h"
 #if DAW_BRIDGE_NATIVE
 #include "daw/media.h"
 #include "daw/snapshot_io.h"
@@ -1080,6 +1081,14 @@ void Bridge::handle(const SessionPtr& sp, const json& msg) {
         return;
     }
 
+    if (t == "panic") {
+        // Panic (recs 28; Pro Tools' All MIDI Notes Off): every chain this page plays (prints aside) lets go of every
+        // note and cuts every tail with its next block. No answer.
+        for (auto& [id, tr] : s.tracks)
+            if (tr.chain && id.rfind("render:", 0) != 0) tr.chain->panic();
+        return;
+    }
+
     const std::string track = str(msg, "track", 100);
     if (track.empty()) return fail("bad-request", "missing track");
 
@@ -1549,8 +1558,10 @@ bool Bridge::handlePlaces(const SessionPtr& sp, const std::string& t, const json
 //   nativePlay {from}, nativeStop, nativeLoop {on, start, end}
 //   nativeLive {i, what, v}       a fader (0), pan (1) or send (2 + r) dragged; i -1 Main
 // to the page: nativeState {playing, pos, peaks: [tracks..., Main], missing: [sha256...],
-//   drops: {over, plugins, disk}}: dropouts heard since the last state while playing: the Mac's
-//   overloads (cycles out of time), plug-in blocks back late, frames of long files not read in time
+//   drops: {over, plugins, disk, who?}}: dropouts heard since the last state while playing: the Mac's
+//   overloads (cycles out of time), plug-in blocks back late, frames of long files not read in time; who
+//   [{cause "plugins"|"over", track, name, plugin, ms}] names the plug-in behind them (DropBlame.h, recs 19)
+//   recFull: true once when a take ended because the disk filled up (recs 17; nativeTake then has full and file)
 
 #if DAW_BRIDGE_NATIVE
 bool Bridge::keyStop(int64_t& at) {
@@ -1578,6 +1589,7 @@ bool Bridge::handleNative(const SessionPtr& sp, const std::string& t, const json
 }
 void Bridge::nativeOff() {}
 void Bridge::flushNative() {}
+void Bridge::nativeOutEvent(int, int) {}
 #else
 bool Bridge::handleNative(const SessionPtr& sp, const std::string& t, const json& msg) {
     if (t.rfind("native", 0) != 0) return false;
@@ -1603,6 +1615,7 @@ bool Bridge::handleNative(const SessionPtr& sp, const std::string& t, const json
             f = media_->original(hash);  // not in Audio Files yet: the window's own copy
             return f.empty() ? media_->quickCopy(hash) : f;  // only its quick copy here: that plays meanwhile
         }, options_.dataDir / "Native Cache", rate);  // long files play from their decoded copy there
+        native_->setTakeFolder(options_.dataDir / "Takes");  // takes written as they record (recs 17)
         nativeOut_ = NativeOut::make(options_.nativeNullOut, rate);
         nativeOut_->setBuffer(int(std::clamp(num(msg, "buffer", NativeOut::kDefaultBuffer), 16.0, 8192.0)));
         nativeOut_->setExclusive(flag(msg, "exclusive"));
@@ -1628,6 +1641,11 @@ bool Bridge::handleNative(const SessionPtr& sp, const std::string& t, const json
                 });
         }
         native_->setHostRate(nativeOut_->hostRate());
+        {  // recs 24: an output unplugged, another plugged in, sleep and wake; said once each, on the main thread
+            const int gen = ++nativeOutGen_;
+            auto onMain = onMain_;
+            nativeOut_->setEvents([this, onMain, gen](NativeOut::Event e) { onMain([this, e, gen] { nativeOutEvent(int(e), gen); }); });
+        }
         if (!nativeOut_->start([engine](float* l, float* r, int n, uint64_t host) { engine->render(l, r, n, host); }, error)) {
             nativeOff();
             return fail("native", "The Togeda app couldn't open the sound output: " + error + ".");
@@ -1754,8 +1772,9 @@ bool Bridge::handleNative(const SessionPtr& sp, const std::string& t, const json
     if (t == "nativeRecStop") {
         nativeTake_ = native_->recordStop();
         const int64_t frames = int64_t(nativeTake_.pcm.size() / 2);
+        // `file`: the take on disk as it recorded (recs 17), whole even when the disk filled up (`full`).
         return send(s, {{"t", "nativeTake"}, {"start", double(nativeTake_.start)}, {"frames", double(frames)},
-                        {"lost", nativeTake_.lost}, {"req", req}}), true;
+                        {"lost", nativeTake_.lost}, {"full", nativeTake_.full}, {"file", u8(nativeTake_.file)}, {"req", req}}), true;
     }
     if (t == "nativeTakeRead") {
         // The take as float32 little-endian stereo, interleaved, a piece at a time.
@@ -1937,11 +1956,37 @@ void Bridge::nativeOff() {
     nativeSpeaker_.reset();
     nativeTake_ = NativeEngine::Take{};
     nativeLinks_.clear();
+    nativeBlame_.clear();
+    std::fill(std::begin(nativeLinkLate_), std::end(nativeLinkLate_), 0);
     nativeOut_.reset();
     native_.reset();
     nativeConn_ = 0;
     nativeProject_.clear();
     nativeMissing_.clear();
+}
+
+// The engine just waits while its output is gone or the Mac sleeps (the output stops pulling it): the playhead, the song
+// and a take recording stay where they were, and exports never touch the output. The page is told in one line, and
+// what it plays through once an output is back.
+void Bridge::nativeOutEvent(int event, int generation) {
+    if (!native_ || !nativeOut_ || generation != nativeOutGen_) return;  // a stopped output's late word
+    const auto it = sessions_.find(nativeConn_);
+    if (it == sessions_.end()) return;
+    switch (NativeOut::Event(event)) {
+        case NativeOut::Event::Lost:
+            send(*it->second, {{"t", "error"}, {"code", "native"}, {"for", "nativeOut"},
+                               {"message", std::string("The sound output went away. Togeda waits where it was") +
+                                               (native_->recording() ? ", the take still recording" : "") + "."}});
+            break;
+        case NativeOut::Event::Back:
+        case NativeOut::Event::Wake:
+            nativeOutVersion_ = nativeOut_->infoVersion();
+            latencyNative();
+            send(*it->second, {{"t", "nativeOut"}, {"out", nativeOutJson()}});
+            break;
+        case NativeOut::Event::Sleep:
+            break;  // nothing to say: everything waits, and Wake says where it plays
+    }
 }
 
 void Bridge::flushNative() {
@@ -1967,13 +2012,47 @@ void Bridge::flushNative() {
     const uint32_t disk = daw::Player::takeDiskMisses();
     json drops = nullptr;
     const bool heard = st.playing || sounding || nativeSounded_;
-    if (heard && (over > nativeOver_ || late != nativeLate_ || disk))
+    // Which plug-in (recs 19): each played chain's slowest slot since the last look, and the links that were late.
+    static_assert(sizeof nativeLinkLate_ / sizeof nativeLinkLate_[0] == daw::kBridgeLinks, "one per engine link");
+    json who = json::array();
+    {
+        std::vector<std::string> played;
+        std::vector<std::string> lateTracks;
+        std::map<std::string, std::string> blameNames;  // track id -> its name, as the editor sent it
+        const auto named = [&](const std::string& track) { const auto n = blameNames.find(track); return n == blameNames.end() ? track : n->second; };
+        for (const auto& [track, k] : nativeLinks_) {
+            const auto tr = it->second->tracks.find(track);
+            if (tr == it->second->tracks.end() || !tr->second.chain || k < 0 || k >= daw::kBridgeLinks) continue;
+            played.push_back(track);
+            if (const std::string tn = str(tr->second.spec, "trackName", 80); !tn.empty()) blameNames[track] = tn;
+            const auto [plugin, ms] = tr->second.chain->slowest();
+            nativeBlame_.look(track, plugin, ms);
+            const int n = native_->linkDropouts(k);
+            if (n < nativeLinkLate_[k]) nativeLinkLate_[k] = 0;  // the link's count started again with play
+            if (n > nativeLinkLate_[k]) lateTracks.push_back(track);
+            nativeLinkLate_[k] = n;
+        }
+        nativeBlame_.keepOnly(played);
+        for (const auto& track : lateTracks)
+            if (const DropBlame::Who w = nativeBlame_.of(track); !w.plugin.empty())
+                who.push_back({{"cause", "plugins"}, {"track", w.track}, {"name", named(w.track)}, {"plugin", w.plugin}, {"ms", std::round(w.ms * 10) / 10}});
+        if (over > nativeOver_ && nativeOut_) {
+            const NativeOut::Info oi = nativeOut_->info();
+            const double cycleMs = oi.buffer > 0 && oi.rate > 0 ? 1000.0 * oi.buffer / oi.rate : 1000.0 * 256 / native_->rate();
+            if (const DropBlame::Who w = nativeBlame_.overload(cycleMs); !w.plugin.empty())
+                who.push_back({{"cause", "over"}, {"track", w.track}, {"name", named(w.track)}, {"plugin", w.plugin}, {"ms", std::round(w.ms * 10) / 10}});
+        }
+    }
+    if (heard && (over > nativeOver_ || late != nativeLate_ || disk)) {
         drops = {{"over", std::max(0L, over - nativeOver_)}, {"plugins", late >= nativeLate_ ? late - nativeLate_ : late}, {"disk", disk}};
+        if (!who.empty()) drops["who"] = who;
+    }
     nativeOver_ = over;
     nativeLate_ = late;
     // Quiet while stopped: one state when it stops, then only news, and the meters while an instrument plays
     // live (live edits 5) and once more when it went quiet.
-    if (!st.playing && !nativePlayed_ && !sounding && !nativeSounded_ && missing.empty() && drops.is_null()) return;
+    const bool recFull = native_->takeFull();
+    if (!st.playing && !nativePlayed_ && !sounding && !nativeSounded_ && missing.empty() && drops.is_null() && !recFull) return;
     nativePlayed_ = st.playing;
     nativeSounded_ = sounding;
     json loud = json::array();  // null for -inf (none yet)
@@ -1985,6 +2064,7 @@ void Bridge::flushNative() {
     double heardFrame = 0;
     if (native_->heardAt(nowMs(), heardFrame) && st.playing) state["heard"] = heardFrame;
     if (!drops.is_null()) state["drops"] = drops;
+    if (recFull) state["recFull"] = true;  // the disk filled up: the take ended there (recs 17)
     send(*it->second, state);
 }
 #endif
@@ -3435,14 +3515,15 @@ bool Bridge::handleExport(const SessionPtr& sp, const std::string& t, const json
             const auto it = s.tracks.find(track);
             if (index < -1 || index >= daw::kMaxTracks || track.rfind("render:", 0) != 0 || it == s.tracks.end() || !it->second.chain)
                 return fail("bad-request", "A plug-in chain to print isn't loaded.");
-            if (!it->second.creating.empty() || !it->second.errors.empty())
-                return fail("plugins", "The plug-ins to print aren't all loaded.");
+            if (!it->second.creating.empty()) return fail("plugins", "The plug-ins to print aren't all loaded yet. Try again in a moment.");
+            if (!it->second.errors.empty())
+                return fail("plugins", "A plug-in to print didn't load (" + it->second.errors.begin()->second + "). Reload it or turn it off.");
             // The print plays the snapshot's frames: a copy loaded at another rate would sound at the wrong speed.
             if (int(std::lround(it->second.chain->rate())) != job->engineRate)
                 return fail("plugins", "The plug-ins to print were loaded at another Engine Rate. Export again.");
             for (const auto& slot : it->second.chain->slots()) {
                 if (dynamic_cast<HardwareControl*>(slot->plugin.get())) return fail("gear", "Outboard gear prints only in real time, which the Togeda app can't do yet.");
-                if (slot->stopped.load(std::memory_order_acquire)) return fail("plugins", slot->name + " stopped working.");
+                if (!slot->bypass.load(std::memory_order_acquire) && slot->stopped.load(std::memory_order_acquire)) return fail("plugins", slot->name + " stopped working.");
             }
             // No key from the editor: the chain's own, from what it was loaded with (the cache adds what goes in).
             job->prints.push_back({int(index), it->second.chain, key.empty() ? chainPrintKey(it->second.spec) : key});
@@ -3581,6 +3662,12 @@ bool Bridge::handleExport(const SessionPtr& sp, const std::string& t, const json
             if (p.name.empty()) return fail("write", "Bounced Files has no free name for the export.");
             taken.insert(foldCase(p.name));
         }
+    }
+    // What would fail, said before it starts (recs 14): a plug-in, the folder, the room on the disk.
+    if (std::string why = exportPreflight(*job); !why.empty()) {
+        fs::remove_all(options_.dataDir / "export-tmp" / std::to_string(id), ec);
+        why[0] = char(std::toupper(static_cast<unsigned char>(why[0])));
+        return fail("preflight", why + ".");
     }
     auto cancel = std::make_shared<std::atomic<bool>>(false);
     exports_[id] = {s.conn->id, cancel, false, toAudio};
@@ -3726,7 +3813,7 @@ bool Bridge::processRun(const SessionPtr& sp, const json& msg, const json& req, 
     if (!it->second.creating.empty() || !it->second.errors.empty()) return fail("plugins", "The plug-in to render with isn't loaded.");
     for (const auto& slot : it->second.chain->slots()) {
         if (dynamic_cast<HardwareControl*>(slot->plugin.get())) return fail("gear", "Outboard gear renders only in real time, which the Togeda app can't do yet.");
-        if (slot->stopped.load(std::memory_order_acquire)) return fail("plugins", slot->name + " stopped working.");
+        if (!slot->bypass.load(std::memory_order_acquire) && slot->stopped.load(std::memory_order_acquire)) return fail("plugins", slot->name + " stopped working.");
     }
     job->chain = it->second.chain;
     job->ch = int(whole(msg, "ch", -1, -1, 64));
@@ -3755,6 +3842,11 @@ bool Bridge::processRun(const SessionPtr& sp, const json& msg, const json& req, 
     std::error_code ec;
     fs::remove_all(dir, ec);
     job->out = dir / fs::u8path(name);
+    if (std::string why = processPreflight(*job); !why.empty()) {  // recs 14
+        fs::remove_all(dir, ec);
+        why[0] = char(std::toupper(static_cast<unsigned char>(why[0])));
+        return fail("preflight", why + ".");
+    }
     auto cancel = std::make_shared<std::atomic<bool>>(false);
     exports_[id] = {s.conn->id, cancel};
     send(s, {{"t", "exportStarted"}, {"req", req}, {"job", id}, {"dir", u8(dir)}});
@@ -4401,7 +4493,8 @@ void Bridge::applyChain(const SessionPtr& sp, const std::string& track) {
         } else if (!desc) {
             st["status"] = scanning_ ? "loading" : "missing";  // it may not be listed yet
         } else if (auto e = ts.errors.find(key); e != ts.errors.end()) {
-            st["status"] = "failed";
+            // One that hung while it started (its helper was ended, recs 23) stopped working: Reload tries again.
+            st["status"] = startTimedOut(e->second) ? "stopped" : "failed";
             st["error"] = e->second;
         } else if (ts.creating.count(key)) {
             st["status"] = "loading";
