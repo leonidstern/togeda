@@ -40,7 +40,7 @@ impl Timeline {
         self.stopped_at = s;
         self.view.playhead = s;
         if self.want_playing {
-            if let Some(l) = self.live() { let sig = *self.shared.sig.lock().unwrap(); let _ = l.play_from(s, sig); }
+            if let Some(l) = self.live() { let _ = l.play_from(s); }
         } else {
             self.toggle_play();
         }

@@ -101,7 +101,6 @@ pub(super) fn load(spec: &str, media: Option<PathBuf>) -> anyhow::Result<(Data, 
 /// The app thread: connects, keeps the sounds, sends the snapshot; the window picks the result up from `shared`. The
 /// link ends when `Shared::unlink` is called (a tab sent behind: only the front tab is connected to the engine).
 pub(super) fn start_app(opened: Opened, data: Arc<Data>, shared: Arc<Shared>, app_data: PathBuf) {
-    *shared.sig.lock().unwrap() = opened.song.sig;
     *shared.status.lock().unwrap() = "Connecting to the Togeda app...".into();
     let (end_tx, mut end_rx) = tokio::sync::oneshot::channel::<()>();
     *shared.link.lock().unwrap() = Some(end_tx);
@@ -139,7 +138,7 @@ pub(super) fn check(path: &str, app_data: &Path, seconds: f64) -> anyhow::Result
     rt.block_on(async {
         let live = session::connect(&opened, app_data, 256).await?;
         println!("connected: {} sounds, {} with peaks, snapshot {} bytes, gaps: {}", live.imported, live.peaks.len(), live.snapshot_bytes, live.gaps.len());
-        live.play_from(0.0, opened.song.sig)?;
+        live.play_from(0.0)?;
         tokio::time::sleep(Duration::from_secs_f64(seconds)).await;
         let (t, m) = (live.transport(), live.meters.lock().unwrap().clone());
         live.stop()?;

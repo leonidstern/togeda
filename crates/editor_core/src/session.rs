@@ -221,7 +221,6 @@ pub fn default_data_dir() -> PathBuf {
 pub struct Live {
     pub client: Client,
     pub rate: u32,
-    pub bpm: f64,
     pub peaks: HashMap<String, Peaks>,
     /// Sounds the app took from Audio Files, and the clips' files it doesn't have.
     pub imported: usize,
@@ -280,8 +279,14 @@ pub fn sleep_silent() -> bool { crate::prefs::get_bool("sleepSilent").unwrap_or(
 pub fn set_sleep_silent(on: bool) { crate::prefs::set("sleepSilent", serde_json::Value::Bool(on)); }
 
 /// The song's tempo map at `rate` frames a second (steady at its tempo when it has none).
+/// The tempo and signature plug-ins hear at `beat` (the tempo map's, so steps, ramps and signature changes count).
+pub fn host_tempo(map: &project::tempo::TempoMap, beat: f64) -> (f64, (u32, u32)) {
+    let tick = beat.max(0.0) * project::PPQ;
+    (map.bpm_at(tick), map.sig_at(tick))
+}
+
 fn map_at(song: &Song, rate: u32) -> project::tempo::TempoMap {
-    match &song.tempo { Some(m) => project::tempo::TempoMap::new(m.bpm0, &m.points, rate as f64, m.sig0, &m.sigs), None => project::tempo::TempoMap::new(song.bpm, &[], rate as f64, (4, 4), &[]) }
+    match &song.tempo { Some(m) => project::tempo::TempoMap::new(m.bpm0, &m.points, rate as f64, m.sig0, &m.sigs), None => project::tempo::TempoMap::new(song.bpm, &[], rate as f64, song.sig, &[]) }
 }
 
 /// The input with the links that play now (Main's as its own record), built and handed to the app.
@@ -463,7 +468,6 @@ pub async fn connect_counting(op: &Opened, data_dir: &Path, buffer: u32, loading
     Ok(Live {
         client,
         rate,
-        bpm: op.song.bpm,
         map: Mutex::new(map_at(&op.song, rate)),
         looped: Mutex::new(Default::default()),
         peaks,
@@ -736,8 +740,10 @@ impl Live {
     pub fn transport(&self) -> Transport {
         self.client.transport()
     }
-    pub fn play_from(&self, beat: f64, sig: (u32, u32)) -> Result<()> {
-        Ok(self.client.play(self.frame_of_beat(beat), self.bpm, sig.0, sig.1)?)
+    /// Starts playing at `beat`; plug-ins hear the project's tempo and signature there (engine.ts `tempoHere`).
+    pub fn play_from(&self, beat: f64) -> Result<()> {
+        let (bpm, (n, d)) = host_tempo(&self.map.lock().unwrap(), beat);
+        Ok(self.client.play(self.frame_of_beat(beat), bpm, n, d)?)
     }
     pub fn stop(&self) -> Result<()> {
         Ok(self.client.stop()?)
@@ -904,5 +910,21 @@ impl Live {
     /// The Main meter (the last peak the app sent; 0 when nothing came yet).
     pub fn main_peak(&self) -> f64 {
         self.meters.lock().unwrap().last().copied().unwrap_or(0.0)
+    }
+}
+
+#[cfg(test)]
+mod host_tempo_tests {
+    use project::tempo::{SigChange, TempoMap, TempoPoint};
+    /// Plug-ins hear the tempo and signature at the playing bar, not the opening ones.
+    #[test]
+    fn host_tempo_follows_the_map() {
+        let pts = [TempoPoint { id: "t".into(), tick: project::PPQ * 8.0, bpm: 140.0, ramp: false }];
+        let sigs = [SigChange { id: "s".into(), bar: 4.0, n: 7, d: 8 }];
+        let m = TempoMap::new(120.0, &pts, 48000.0, (4, 4), &sigs);
+        assert_eq!(super::host_tempo(&m, 0.0), (120.0, (4, 4)));
+        assert_eq!(super::host_tempo(&m, 20.0), (140.0, (7, 8)));
+        let m2 = TempoMap::new(100.0, &[], 48000.0, (4, 4), &[]);
+        assert_eq!(super::host_tempo(&m2, 20.0).0, 100.0);
     }
 }
