@@ -53,6 +53,7 @@ pub mod grid;
 pub mod selhist;
 pub mod track_layout;
 pub mod nav;
+pub mod keynav;
 pub mod navgrab;
 pub mod notes;
 pub mod session_info;

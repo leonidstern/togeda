@@ -60,7 +60,8 @@ macro_rules! every_action {
     MoveClipEndToPlayhead, SaveAsMidiFile, DuplicateAsAlias, LinkAsAliases, UnlinkAlias, MuteTrack, SoloTrack, SoloSafe,
     FindTrack, MoveTracksUp, MoveTracksDown, AllTracksBars, AllTracksTime, TrackHeightStandard, ShowComments, ShowNotes,
     ShowVersionHistory, ShowUndoHistory, AddSection, PreviousSection, NextSection, Buffer64, Buffer128, Buffer256,
-    Buffer512, Buffer1024, Buffer2048, RescanPlugins, InfoBarHelp
+    Buffer512, Buffer1024, Buffer2048, RescanPlugins, InfoBarHelp,
+    SelectTrackAbove, SelectTrackBelow, MoveLeftOneFrame, MoveRightOneFrame, FitTracks, CenterPlayhead, BarsOrTime, ClipOrTrackView
         )
     };
 }

@@ -38,6 +38,8 @@ pub struct Tb {
     /// Toasts made so far (each timer clears only its own) and the message waiting behind an error's OK.
     pub toast_n: u64,
     pub toast_next: std::collections::VecDeque<String>,
+    /// Position in minutes and seconds instead of bars (Keypad =, per person; web `st.clock`).
+    pub clock_time: bool,
 }
 
 impl Default for Tb { fn default() -> Tb { Tb::load() } }
@@ -58,6 +60,7 @@ impl Tb {
             toast: None,
             toast_n: 0,
             toast_next: Default::default(),
+            clock_time: crate::prefs::get("clock").and_then(|v| v.as_str().map(|c| c == "time")).unwrap_or(false),
         }
     }
 }
@@ -194,6 +197,13 @@ impl Timeline {
             self.relocate(s);
         }
     }
+    /// Bars or Time in Position (Keypad =): the toolbar's Position in bars and beats or in minutes and seconds.
+    pub(super) fn toggle_clock(&mut self, cx: &mut Context<Self>) {
+        self.tb.clock_time = !self.tb.clock_time;
+        crate::prefs::set("clock", if self.tb.clock_time { "time" } else { "bars" }.into());
+        self.status(if self.tb.clock_time { "Position in minutes and seconds" } else { "Position in bars and beats" });
+        cx.notify();
+    }
     /// The Stop button: stops; stopped already, goes back to the start.
     fn stop_button(&mut self, cx: &mut Context<Self>) {
         if self.want_playing || self.rec.is_some() || self.midi_rec.is_some() { self.play_stop(cx); } else { self.relocate(0.0); }
@@ -207,6 +217,10 @@ impl Timeline {
     fn tb_text(&self, f: Field, cx: &gpui::App) -> String {
         let Some(m) = self.map(cx) else { return String::new() };
         match f {
+            Field::Position if self.tb.clock_time => {
+                let rate = self.doc.as_ref().map_or(48000.0, |d| d.read(cx).song.rate);
+                timefmt::time(timefmt::secs(&m, rate, self.position() * PPQ))
+            }
             Field::Position => timefmt::pos(&m, self.position() * PPQ),
             Field::Bpm => format!("{} BPM", crate::tempo_track::fmt_bpm(m.bpm_at(self.position() * PPQ))),
             Field::Sig => { let (n, d) = m.sig_at(self.position() * PPQ); format!("{n}/{d}") }
@@ -238,7 +252,17 @@ impl Timeline {
         if s.trim().is_empty() { return; }
         let Some(m) = self.map(cx) else { return };
         match f {
-            Field::Position => match timefmt::parse_pos(&m, s) { Some(t) => self.relocate(t / PPQ), None => self.status("Type a position as bars.beats.sixteenths, like 17.2.3") },
+            Field::Position => {
+                // A bar position, else a time (minutes:seconds) or the picture's timecode, as Spot takes them.
+                let song = self.doc.as_ref().map(|d| d.read(cx).song.clone());
+                // Position's own time words (1:04:500, minutes:seconds:milliseconds) read as 1:04.500.
+                let parts: Vec<&str> = s.trim().split(':').collect();
+                let own = (parts.len() == 3 && parts[2].len() == 3 && parts.iter().all(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_digit())))
+                    .then(|| format!("{}:{}.{}", parts[0], parts[1], parts[2]));
+                let s = own.as_deref().unwrap_or(s);
+                let t = timefmt::parse_pos(&m, s).or_else(|| song.as_ref().and_then(|g| editor_core::clip_edit::parse_spot_start(g, s)));
+                match t { Some(t) => self.relocate(t / PPQ), None => self.status("Type a position as bars.beats.sixteenths, like 17.2.3, or a time, like 1:04.5") }
+            }
             Field::Bpm => match crate::tempo_track::parse_bpm(s) {
                 Ok(b) => { self.write("Tempo", cx, |e| e.set_tempo(b, 0.0)); }
                 Err(e) => self.status(e),

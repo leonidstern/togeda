@@ -37,6 +37,8 @@ mod sys {
         pub fn togeda_shell_keep_on_top(title: *const c_char);
         pub fn togeda_shell_open_at_login() -> i32;
         pub fn togeda_shell_set_open_at_login(on: i32) -> i32;
+        pub fn togeda_shell_watch_keys();
+        pub fn togeda_shell_last_key_code() -> i32;
     }
 }
 
@@ -376,4 +378,24 @@ pub fn set_open_at_login(on: bool) -> bool {
         let _ = on;
         false
     }
+}
+
+/// From now on each key's Mac key code is noted before GPUI sees it (swift/Keys.swift), for `last_key_code`.
+pub fn watch_keys() {
+    #[cfg(target_os = "macos")]
+    unsafe {
+        sys::togeda_shell_watch_keys()
+    }
+}
+
+/// The Mac key code of the key being handled now, taken once (the keypad's keys type the same characters as the
+/// main keys). None without a Mac or a key.
+pub fn last_key_code() -> Option<u16> {
+    #[cfg(target_os = "macos")]
+    unsafe {
+        let c = sys::togeda_shell_last_key_code();
+        return (c >= 0).then_some(c as u16);
+    }
+    #[allow(unreachable_code)]
+    None
 }

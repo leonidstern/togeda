@@ -574,7 +574,9 @@ impl RollView {
         let (px_, _) = self.local(ev.position);
         let m = ev.modifiers;
         if m.platform || m.control {
-            let (v0, ppt) = view::zoom_at(g.v0, g.ppt, px_.max(KEYS), view::ZOOM_NOTCH.powf(dy as f64 / 40.0));
+            // As the timeline: exp(0.01) a pixel, a mouse notch (a line counts 33 px) 1.28x.
+            let z = match ev.delta { ScrollDelta::Lines(l) => l.y as f64 * editor_core::keynav::ZOOM_LINE_PX, _ => dy as f64 };
+            let (v0, ppt) = view::zoom_at(g.v0, g.ppt, px_.max(KEYS), editor_core::keynav::wheel_zoom(z));
             self.view.borrow_mut().x = Some((v0, ppt));
         } else if m.alt {
             self.prefs.row = view::row_after(self.prefs.row, dy);
@@ -589,6 +591,16 @@ impl RollView {
             self.view.borrow_mut().top_p = Some(g.list.get(top).copied().unwrap_or(127) as i64);
         }
         let _ = d;
+        cx.notify();
+    }
+
+    /// A trackpad pinch zooms the notes at the pointer, as Cmd+scroll does.
+    fn pinch(&mut self, ev: &gpui::PinchEvent, cx: &mut Context<Self>) {
+        if self.data(cx).is_none() { return; }
+        let g = self.geom_now();
+        let (px_, _) = self.local(ev.position);
+        let (v0, ppt) = view::zoom_at(g.v0, g.ppt, px_.max(KEYS), editor_core::keynav::pinch_zoom(ev.delta));
+        self.view.borrow_mut().x = Some((v0, ppt));
         cx.notify();
     }
 
@@ -618,6 +630,25 @@ impl RollView {
             "a" if cmd => self.sel = d.notes.iter().map(|n| n.id.clone()).collect(),
             "u" if cmd => self.quantize(cx),
             "b" if !cmd => { self.draw = !self.draw; self.info = if self.draw { "Draw mode".into() } else { "Select mode".into() }; }
+            // Duplicate Notes (pick 37): copies right after the selection, selected.
+            "d" if cmd && !m.shift => {
+                let picked = self.selected_notes(&d);
+                if picked.is_empty() { return; }
+                let ids = self.write("Duplicate Notes", editor_core::keynav::duplicate_notes(&picked, step), vec![], cx);
+                self.sel = ids.into_iter().collect();
+            }
+            "0" if !cmd && !m.alt => {
+                let picked = self.selected_notes(&d);
+                if picked.is_empty() { return; }
+                let (name, put) = editor_core::keynav::toggle_active(&picked);
+                self.write(name, put, vec![], cx);
+            }
+            // Length from the keyboard (pick 36): a grid step, Option a 1/16 of one.
+            "left" | "right" if !cmd && m.shift => {
+                let picked = self.selected_notes(&d);
+                if picked.is_empty() { return; }
+                self.write("Change Note Length", editor_core::keynav::note_lengths(&picked, step, ev.keystroke.key == "right", m.alt), vec![], cx);
+            }
             "delete" | "backspace" if !cmd => self.delete_selected(cx),
             "escape" => { self.sel.clear(); }
             "up" if !cmd => nudge_sel(self, 0.0, if m.shift { 12 } else { 1 }, cx),
@@ -1031,6 +1062,7 @@ impl Render for RollView {
                     .on_mouse_down(MouseButton::Left, cx.listener(Self::mouse_down))
                     .on_mouse_down(MouseButton::Right, cx.listener(Self::right_down))
                     .on_scroll(cx.listener(|this, ev: &ScrollEvent, _, cx| this.scroll(ev, cx)))
+                    .on_pinch(cx.listener(|this, ev: &gpui::PinchEvent, _, cx| this.pinch(ev, cx)))
                     .child(
                         canvas(
                             move |b: Bounds<Pixels>, window, cx| {

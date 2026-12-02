@@ -159,13 +159,24 @@ impl WavePane {
         let whole = Geo::of(&map, &c.clip.span, self.width());
         let (x, _) = self.local(ev.position);
         let v = if ev.modifiers.platform || ev.modifiers.control || ev.modifiers.alt {
-            let notches = (if dy != 0.0 { dy } else { dx }) as f64 / 40.0;
-            wv::zoom_at(&whole, &g, x, 1.28f64.powf(notches.clamp(-3.0, 3.0)), self.least(&c))
+            // As the timeline: exp(0.01) a pixel, a mouse notch (a line counts 33 px) 1.28x.
+            let z = match ev.delta { ScrollDelta::Lines(l) => (if l.y != 0.0 { l.y } else { l.x }) as f64 * editor_core::keynav::ZOOM_LINE_PX, _ => (if dy != 0.0 { dy } else { dx }) as f64 };
+            wv::zoom_at(&whole, &g, x, editor_core::keynav::wheel_zoom(z), self.least(&c))
         } else {
             if self.view_of(&c).is_none() { return; }
             let along = if ev.modifiers.shift || dx == 0.0 { dy } else { dx };
             wv::scroll_by(&whole, &g, -along, self.least(&c))
         };
+        self.set_view(&c, v, cx);
+        cx.stop_propagation();
+    }
+    /// A trackpad pinch over the waveform zooms at the pointer, as Cmd+scroll does.
+    fn pinch(&mut self, ev: &gpui::PinchEvent, _: &mut Window, cx: &mut Context<Self>) {
+        let Some(c) = self.ctx(cx) else { return };
+        let (map, g, ..) = self.lay(&c);
+        let whole = Geo::of(&map, &c.clip.span, self.width());
+        let (x, _) = self.local(ev.position);
+        let v = wv::zoom_at(&whole, &g, x, editor_core::keynav::pinch_zoom(ev.delta), self.least(&c));
         self.set_view(&c, v, cx);
         cx.stop_propagation();
     }
@@ -694,6 +705,7 @@ impl Render for WavePane {
             .on_mouse_down(MouseButton::Right, cx.listener(Self::context))
             .on_mouse_move(cx.listener(Self::mouse_move))
             .on_scroll(cx.listener(Self::wheel))
+            .on_pinch(cx.listener(Self::pinch))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::mouse_up))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::mouse_up))
             .when(self.drag.is_some() || self.grab.is_some() || self.over, |d| d.cursor_ew_resize())

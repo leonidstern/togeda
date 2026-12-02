@@ -345,6 +345,20 @@ actions!(
         RescanPlugins,
         /// Help › Info Bar Help: the info bar's words on or off.
         InfoBarHelp,
+        /// ↑ and ↓: the track above or below the selected one is selected (and shown).
+        SelectTrackAbove,
+        SelectTrackBelow,
+        /// Shift+, and Shift+.: a frame back or on (the selected clips a frame, with a picture).
+        MoveLeftOneFrame,
+        MoveRightOneFrame,
+        /// H: every track's height so they all fit in the window.
+        FitTracks,
+        /// Option+C: the playhead to the middle of the view.
+        CenterPlayhead,
+        /// Keypad =: the toolbar's Position in bars or in minutes and seconds.
+        BarsOrTime,
+        /// Live's Shift+Tab, Logic's Option+Shift+D: the Detail View's Clip View or Track View.
+        ClipOrTrackView,
     ]
 );
 
@@ -432,7 +446,7 @@ pub static COMMANDS: &[Command] = &[
     Command { name: "Slice to MIDI Track at Transients", menu: "Clip", place: Place::Timeline, keys: same(&[]), action: || Box::new(SliceAtTransients), line: false },
     Command { name: "Slice to MIDI Track on Grid", menu: "Clip", place: Place::Timeline, keys: same(&[]), action: || Box::new(SliceOnGrid), line: false },
     Command { name: "New Drum Kit from Clips", menu: "Clip", place: Place::Timeline, keys: same(&[]), action: || Box::new(DrumKitFromClips), line: false },
-    Command { name: "Delete", menu: "Edit", place: Place::Timeline, keys: same(&["backspace", "delete"]), action: || Box::new(Delete), line: false },
+    Command { name: "Delete", menu: "Edit", place: Place::Timeline, keys: [&["backspace", "delete", "cmd-b"], &["backspace", "delete", "cmd-b"], &["backspace", "delete"]], action: || Box::new(Delete), line: false },
     Command { name: "Cut", menu: "Edit", place: Place::Timeline, keys: same(&["cmd-x"]), action: || Box::new(Cut), line: true },
     Command { name: "Copy", menu: "Edit", place: Place::Timeline, keys: same(&["cmd-c"]), action: || Box::new(Copy), line: false },
     Command { name: "Paste", menu: "Edit", place: Place::Timeline, keys: same(&["cmd-v"]), action: || Box::new(Paste), line: false },
@@ -443,8 +457,8 @@ pub static COMMANDS: &[Command] = &[
     // Cmd+J is Heal Separation in Pro Tools and Logic; Live's Cmd+J consolidates.
     Command { name: "Heal", menu: "Edit", place: Place::Timeline, keys: [&["cmd-j"], &[], &["cmd-j"]], action: || Box::new(Heal), line: false },
     // Pro Tools and Live nudge on the arrows (and Keypad − +), Logic on Option+arrows (its arrows pick clips).
-    Command { name: "Nudge Left", menu: "Edit", place: Place::Timeline, keys: [&["left"], &["left"], &["alt-left"]], action: || Box::new(NudgeLeft), line: true },
-    Command { name: "Nudge Right", menu: "Edit", place: Place::Timeline, keys: [&["right"], &["right"], &["alt-right"]], action: || Box::new(NudgeRight), line: false },
+    Command { name: "Nudge Left", menu: "Edit", place: Place::Timeline, keys: [&["left", "numsub"], &["left", "numsub"], &["alt-left"]], action: || Box::new(NudgeLeft), line: true },
+    Command { name: "Nudge Right", menu: "Edit", place: Place::Timeline, keys: [&["right", "numadd"], &["right", "numadd"], &["alt-right"]], action: || Box::new(NudgeRight), line: false },
     Command { name: "Delete Time", menu: "Edit", place: Place::Timeline, keys: [&["cmd-shift-backspace"], &["cmd-shift-backspace"], &["ctrl-cmd-x", "cmd-shift-backspace"]], action: || Box::new(DeleteTime), line: true },
     Command { name: "Insert Silence", menu: "Edit", place: Place::Timeline, keys: [&["cmd-shift-e", "cmd-i"], &["cmd-i"], &["ctrl-cmd-i", "cmd-i"]], action: || Box::new(InsertSilence), line: false },
     Command { name: "Insert Silence on These Tracks", menu: "Edit", place: Place::Timeline, keys: same(&[]), action: || Box::new(InsertSilenceHere), line: false },
@@ -483,8 +497,9 @@ pub static COMMANDS: &[Command] = &[
     Command { name: "Unlink Alias", menu: "Clip", place: Place::Timeline, keys: same(&[]), action: || Box::new(UnlinkAlias), line: false },
     Command { name: "Copy Selection to Main", menu: "Track", place: Place::Timeline, keys: same(&["alt-shift-up"]), action: || Box::new(CopyToMain), line: false },
     Command { name: "Rename Track…", menu: "Track", place: Place::Timeline, keys: same(&[]), action: || Box::new(RenameTrack), line: true },
-    Command { name: "Mute", menu: "Track", place: Place::Timeline, keys: same(&[]), action: || Box::new(MuteTrack), line: false },
-    Command { name: "Solo", menu: "Track", place: Place::Timeline, keys: same(&[]), action: || Box::new(SoloTrack), line: false },
+    // Pro Tools' Shift+M, M and 0 (Live's M, Logic's M); Shift+S and S (Logic's S): the selected tracks.
+    Command { name: "Mute", menu: "Track", place: Place::Timeline, keys: [&["shift-m", "m", "0"], &["m", "shift-m"], &["m"]], action: || Box::new(MuteTrack), line: false },
+    Command { name: "Solo", menu: "Track", place: Place::Timeline, keys: [&["shift-s", "s"], &["s", "shift-s"], &["s"]], action: || Box::new(SoloTrack), line: false },
     Command { name: "Solo Safe", menu: "Track", place: Place::Timeline, keys: same(&[]), action: || Box::new(SoloSafe), line: false },
     Command { name: "Timebase: Bars", menu: "Track", place: Place::Timeline, keys: same(&[]), action: || Box::new(TimebaseBars), line: false },
     Command { name: "Timebase: Time", menu: "Track", place: Place::Timeline, keys: same(&[]), action: || Box::new(TimebaseTime), line: false },
@@ -492,12 +507,13 @@ pub static COMMANDS: &[Command] = &[
     Command { name: "Set All Tracks to Time", menu: "Track", place: Place::Timeline, keys: same(&[]), action: || Box::new(AllTracksTime), line: false },
     Command { name: "Protect Track", menu: "Track", place: Place::Timeline, keys: same(&[]), action: || Box::new(ProtectTrack), line: false },
     Command { name: "Make Inactive", menu: "Track", place: Place::Timeline, keys: same(&[]), action: || Box::new(MakeInactive), line: false },
-    Command { name: "New Audio Track", menu: "Track", place: Place::Timeline, keys: same(&[]), action: || Box::new(NewAudioTrack), line: true },
+    Command { name: "New Audio Track", menu: "Track", place: Place::Timeline, keys: [&["cmd-alt-t"], &["cmd-alt-t"], &["cmd-alt-a"]], action: || Box::new(NewAudioTrack), line: true },
     Command { name: "New MIDI Track", menu: "Track", place: Place::Timeline, keys: same(&["cmd-alt-shift-t"]), action: || Box::new(NewMidiTrack), line: false },
     Command { name: "New Return Track", menu: "Track", place: Place::Editor, keys: same(&["cmd-alt-r"]), action: || Box::new(NewReturnTrack), line: false },
     Command { name: "Group Tracks", menu: "Track", place: Place::Timeline, keys: same(&["cmd-g"]), action: || Box::new(GroupTracks), line: false },
     Command { name: "Ungroup Tracks", menu: "Track", place: Place::Timeline, keys: same(&["cmd-shift-g"]), action: || Box::new(UngroupTracks), line: false },
-    Command { name: "Duplicate Track", menu: "Track", place: Place::Timeline, keys: same(&["alt-shift-d"]), action: || Box::new(DuplicateTrack), line: false },
+    // Logic's Option+Shift+D is Clip View or Track View: Duplicate Track has no key there.
+    Command { name: "Duplicate Track", menu: "Track", place: Place::Timeline, keys: [&["alt-shift-d"], &["alt-shift-d"], &[]], action: || Box::new(DuplicateTrack), line: false },
     Command { name: "Delete Track", menu: "Track", place: Place::Timeline, keys: same(&["cmd-backspace"]), action: || Box::new(DeleteTrack), line: false },
     Command { name: "Find Track…", menu: "Track", place: Place::Timeline, keys: [&["cmd-alt-f"], &[], &[]], action: || Box::new(FindTrack), line: true },
     Command { name: "Move Selected Tracks Up", menu: "Track", place: Place::Timeline, keys: same(&["cmd-alt-up"]), action: || Box::new(MoveTracksUp), line: false },
@@ -507,8 +523,8 @@ pub static COMMANDS: &[Command] = &[
     Command { name: "Deselect", menu: "Edit", place: Place::Timeline, keys: same(&["escape"]), action: || Box::new(Deselect), line: false },
     Command { name: "Restore Last Selection", menu: "Edit", place: Place::Timeline, keys: same(&["cmd-alt-z"]), action: || Box::new(RestoreSelection), line: false },
     Command { name: "Restore Next Selection", menu: "Edit", place: Place::Timeline, keys: same(&["cmd-alt-shift-z"]), action: || Box::new(RestoreNextSelection), line: false },
-    Command { name: "Select Previous Clip", menu: "Edit", place: Place::Timeline, keys: [&["ctrl-cmd-l"], &[], &["left"]], action: || Box::new(SelectPreviousClip), line: false },
-    Command { name: "Select Next Clip", menu: "Edit", place: Place::Timeline, keys: [&["ctrl-cmd-'"], &[], &["right"]], action: || Box::new(SelectNextClip), line: false },
+    Command { name: "Select Previous Clip", menu: "Edit", place: Place::Timeline, keys: [&["ctrl-cmd-l"], &["ctrl-cmd-l"], &["left"]], action: || Box::new(SelectPreviousClip), line: false },
+    Command { name: "Select Next Clip", menu: "Edit", place: Place::Timeline, keys: [&["ctrl-cmd-'"], &["ctrl-cmd-'"], &["right"]], action: || Box::new(SelectNextClip), line: false },
     // Pro Tools' hit navigation (Logic: Control+. and ,); the Select to keys are the same in every set (docs/guide/11-shortcuts.md).
     Command { name: "Go to Next Hit", menu: "Edit", place: Place::Timeline, keys: [&["alt-right"], &["alt-right"], &["ctrl-."]], action: || Box::new(GoToNextHit), line: false },
     Command { name: "Go to Previous Hit", menu: "Edit", place: Place::Timeline, keys: [&["alt-left", "alt-tab"], &["alt-left"], &["ctrl-,"]], action: || Box::new(GoToPreviousHit), line: false },
@@ -523,7 +539,8 @@ pub static COMMANDS: &[Command] = &[
     Command { name: "Spot to Original Time Stamp", menu: "Clip", place: Place::Timeline, keys: same(&[]), action: || Box::new(SpotToTimeStamp), line: false },
     Command { name: "Insert MIDI Clip", menu: "Clip", place: Place::Timeline, keys: same(&["cmd-shift-m"]), action: || Box::new(InsertMidiClip), line: false },
     Command { name: "Select All After Insert Line", menu: "Edit", place: Place::Timeline, keys: same(&[]), action: || Box::new(SelectAfterInsertLine), line: false },
-    Command { name: "Session View", menu: "View", place: Place::Editor, keys: same(&["tab"]), action: || Box::new(ToggleSessionView), line: false },
+    // Pro Tools' Mix/Edit key Cmd+= too; Logic's Option+V and X.
+    Command { name: "Session View", menu: "View", place: Place::Editor, keys: [&["tab", "cmd-="], &["tab"], &["alt-v", "x", "tab"]], action: || Box::new(ToggleSessionView), line: false },
     Command { name: "Show or Hide Overview", menu: "View", place: Place::Timeline, keys: same(&["cmd-alt-o"]), action: || Box::new(ShowOverview), line: false },
     Command { name: "Show or Hide Tempo Track", menu: "View", place: Place::Timeline, keys: same(&[]), action: || Box::new(ShowTempoTrack), line: false },
     Command { name: "Show or Hide Plan", menu: "View", place: Place::Timeline, keys: same(&[]), action: || Box::new(ShowPlanRow), line: false },
@@ -535,16 +552,16 @@ pub static COMMANDS: &[Command] = &[
     Command { name: "Triplet Grid On or Off", menu: "View", place: Place::Timeline, keys: same(&["alt-3"]), action: || Box::new(TripletGrid), line: false },
     // Zoom (guide 11): Pro Tools Cmd+] / Cmd+[, Live Cmd+= / Cmd+-, Logic Cmd+→ / Cmd+←, and = / - in all.
     Command { name: "Zoom In", menu: "View", place: Place::Timeline, keys: [&["cmd-]", "="], &["cmd-=", "="], &["cmd-right", "="]], action: || Box::new(ZoomIn), line: true },
-    Command { name: "Zoom Out", menu: "View", place: Place::Timeline, keys: [&["cmd-[", "-"], &["cmd--", "-"], &["cmd-left", "-"]], action: || Box::new(ZoomOut), line: false },
-    Command { name: "Taller Tracks", menu: "View", place: Place::Timeline, keys: [&["alt-="], &["alt-="], &["alt-="]], action: || Box::new(TallerTracks), line: true },
-    Command { name: "Shorter Tracks", menu: "View", place: Place::Timeline, keys: same(&["alt--"]), action: || Box::new(ShorterTracks), line: false },
+    Command { name: "Zoom Out", menu: "View", place: Place::Timeline, keys: [&["cmd-[", "-", "cmd--"], &["cmd--", "-"], &["cmd-left", "-"]], action: || Box::new(ZoomOut), line: false },
+    Command { name: "Taller Tracks", menu: "View", place: Place::Timeline, keys: [&["alt-="], &["alt-="], &["cmd-down", "alt-="]], action: || Box::new(TallerTracks), line: true },
+    Command { name: "Shorter Tracks", menu: "View", place: Place::Timeline, keys: [&["alt--"], &["alt--"], &["cmd-up", "alt--"]], action: || Box::new(ShorterTracks), line: false },
     Command { name: "Taller Selected Tracks", menu: "View", place: Place::Timeline, keys: same(&["cmd-alt-="]), action: || Box::new(TallerSelectedTracks), line: false },
     Command { name: "Shorter Selected Tracks", menu: "View", place: Place::Timeline, keys: same(&["cmd-alt--"]), action: || Box::new(ShorterSelectedTracks), line: false },
     Command { name: "Standard Track Height", menu: "View", place: Place::Timeline, keys: same(&[]), action: || Box::new(TrackHeightStandard), line: false },
-    Command { name: "Zoom to Selection", menu: "View", place: Place::Timeline, keys: [&["ctrl-cmd-]", "z"], &["z"], &[]], action: || Box::new(ZoomToSelection), line: false },
-    Command { name: "Zoom Back", menu: "View", place: Place::Timeline, keys: [&["x"], &["x"], &[]], action: || Box::new(ZoomBack), line: false },
+    Command { name: "Zoom to Selection", menu: "View", place: Place::Timeline, keys: [&["ctrl-cmd-]", "z", "alt-f"], &["z"], &[]], action: || Box::new(ZoomToSelection), line: false },
+    Command { name: "Zoom Back", menu: "View", place: Place::Timeline, keys: [&["x", "cmd-alt-e"], &["x", "cmd-alt-e"], &[]], action: || Box::new(ZoomBack), line: false },
     Command { name: "Zoom Toggle", menu: "View", place: Place::Timeline, keys: [&["ctrl-e"], &[], &["z"]], action: || Box::new(ZoomToggle), line: false },
-    Command { name: "Fit Project in Window", menu: "View", place: Place::Timeline, keys: [&["ctrl-cmd-[", "w"], &["w"], &["w"]], action: || Box::new(FitProject), line: false },
+    Command { name: "Fit Project in Window", menu: "View", place: Place::Timeline, keys: [&["ctrl-cmd-[", "w"], &["w"], &["ctrl-cmd-[", "w"]], action: || Box::new(FitProject), line: false },
     Command { name: "Follow Playback", menu: "View", place: Place::Timeline, keys: same(&["cmd-shift-f"]), action: || Box::new(FollowPlayback), line: false },
     Command { name: "Waveform Zoom In", menu: "View", place: Place::Timeline, keys: same(&["cmd-alt-]"]), action: || Box::new(WaveformZoomIn), line: false },
     Command { name: "Waveform Zoom Out", menu: "View", place: Place::Timeline, keys: same(&["cmd-alt-["]), action: || Box::new(WaveformZoomOut), line: false },
@@ -567,25 +584,27 @@ pub static COMMANDS: &[Command] = &[
     Command { name: "1024 Samples", menu: "Audio", place: Place::Editor, keys: same(&[]), action: || Box::new(Buffer1024), line: false },
     Command { name: "2048 Samples", menu: "Audio", place: Place::Editor, keys: same(&[]), action: || Box::new(Buffer2048), line: false },
     Command { name: "Rescan Plug-ins", menu: "Audio", place: Place::Editor, keys: same(&[]), action: || Box::new(RescanPlugins), line: true },
-    Command { name: "Play or Stop", menu: "Transport", place: Place::Editor, keys: same(&["space"]), action: || Box::new(PlayStop), line: false },
+    // The keypad is Pro Tools' Transport keypad (Logic: Keypad Enter plays too); `keypad` tells its keys apart.
+    Command { name: "Play or Stop", menu: "Transport", place: Place::Editor, keys: [&["space", "num0"], &["space", "num0"], &["space", "numenter", "num0"]], action: || Box::new(PlayStop), line: false },
     Command { name: "Record", menu: "Transport", place: Place::Timeline, keys: same(&["r", "f9"]), action: || Box::new(Record), line: false },
     Command { name: "Mono (only you hear it)", menu: "Transport", place: Place::Editor, keys: same(&[]), action: || Box::new(MonoCheck), line: false },
     Command { name: "Bypass All Plug-ins (only you hear it)", menu: "Transport", place: Place::Editor, keys: same(&[]), action: || Box::new(BypassAll), line: false },
     Command { name: "Capture MIDI", menu: "Transport", place: Place::Timeline, keys: same(&["cmd-shift-c"]), action: || Box::new(CaptureMidi), line: false },
     Command { name: "Go to Start", menu: "Transport", place: Place::Timeline, keys: same(&["enter", "home"]), action: || Box::new(GoToStart), line: false },
     Command { name: "Go to End", menu: "Transport", place: Place::Timeline, keys: same(&["alt-enter", "end"]), action: || Box::new(GoToEnd), line: false },
-    Command { name: "Back One Bar", menu: "Transport", place: Place::Timeline, keys: same(&[","]), action: || Box::new(BackOneBar), line: false },
-    Command { name: "Forward One Bar", menu: "Transport", place: Place::Timeline, keys: same(&["."]), action: || Box::new(ForwardOneBar), line: false },
-    Command { name: "Go to Position…", menu: "Transport", place: Place::Timeline, keys: same(&["alt-g", "/"]), action: || Box::new(GoToPosition), line: false },
+    Command { name: "Back One Bar", menu: "Transport", place: Place::Timeline, keys: [&[",", "num1"], &[",", "num1"], &[","]], action: || Box::new(BackOneBar), line: false },
+    Command { name: "Forward One Bar", menu: "Transport", place: Place::Timeline, keys: [&[".", "num2"], &[".", "num2"], &["."]], action: || Box::new(ForwardOneBar), line: false },
+    Command { name: "Go to Position…", menu: "Transport", place: Place::Timeline, keys: same(&["alt-g", "/", "nummul"]), action: || Box::new(GoToPosition), line: false },
     Command { name: "Play Selection", menu: "Transport", place: Place::Timeline, keys: same(&["alt-["]), action: || Box::new(PlaySelection), line: false },
-    Command { name: "Loop Playback", menu: "Transport", place: Place::Timeline, keys: same(&["cmd-shift-l", "l"]), action: || Box::new(LoopPlayback), line: true },
+    // Live's Cmd+L; Logic's Cycle keys C, U and Cmd+U.
+    Command { name: "Loop Playback", menu: "Transport", place: Place::Timeline, keys: [&["cmd-shift-l", "l", "num4"], &["cmd-l", "l", "num4"], &["c", "u", "cmd-u"]], action: || Box::new(LoopPlayback), line: true },
     Command { name: "Set Loop Start", menu: "Transport", place: Place::Timeline, keys: same(&["i"]), action: || Box::new(SetLoopStart), line: false },
     Command { name: "Set Loop End", menu: "Transport", place: Place::Timeline, keys: same(&["o"]), action: || Box::new(SetLoopEnd), line: false },
     Command { name: "Next Cut Mark", menu: "Transport", place: Place::Editor, keys: same(&["alt-shift-."]), action: || Box::new(NextCut), line: true },
     Command { name: "Previous Cut Mark", menu: "Transport", place: Place::Editor, keys: same(&["alt-shift-,"]), action: || Box::new(PreviousCut), line: false },
-    Command { name: "Add Section at Playhead", menu: "Transport", place: Place::Timeline, keys: same(&[]), action: || Box::new(AddSection), line: true },
-    Command { name: "Go to Previous Section", menu: "Transport", place: Place::Timeline, keys: same(&[]), action: || Box::new(PreviousSection), line: false },
-    Command { name: "Go to Next Section", menu: "Transport", place: Place::Timeline, keys: same(&[]), action: || Box::new(NextSection), line: false },
+    Command { name: "Add Section at Playhead", menu: "Transport", place: Place::Timeline, keys: [&["numenter"], &["numenter"], &["alt-'"]], action: || Box::new(AddSection), line: true },
+    Command { name: "Go to Previous Section", menu: "Transport", place: Place::Timeline, keys: same(&["alt-,"]), action: || Box::new(PreviousSection), line: false },
+    Command { name: "Go to Next Section", menu: "Transport", place: Place::Timeline, keys: same(&["alt-."]), action: || Box::new(NextSection), line: false },
     // The picture (web pictureEdit.ts): File › Import Video… and File › Picture, View's picture window and its sizes.
     Command { name: "Import Video…", menu: "File", place: Place::Editor, keys: same(&[]), action: || Box::new(AddVideo), line: false },
     Command { name: "Add New Cut…", menu: "File", place: Place::Editor, keys: same(&[]), action: || Box::new(NewCut), line: false },
@@ -617,7 +636,26 @@ pub static COMMANDS: &[Command] = &[
     Command { name: "Go to Previous Comment", menu: "Transport", place: Place::Editor, keys: same(&["ctrl-alt-,"]), action: || Box::new(PreviousComment), line: false },
     // No key (web: Edit, keys []): the mix of the selected time, else the whole project, measured by the app.
     Command { name: "Measure Loudness…", menu: "Edit", place: Place::Editor, keys: same(&[]), action: || Box::new(MeasureLoudness), line: false },
+    Command { name: "Select Track Above", menu: "Track", place: Place::Timeline, keys: same(&["up"]), action: || Box::new(SelectTrackAbove), line: true },
+    Command { name: "Select Track Below", menu: "Track", place: Place::Timeline, keys: same(&["down"]), action: || Box::new(SelectTrackBelow), line: false },
+    // With a picture: the selected clips (else the playhead) a frame back or on (web pictureEdit.ts nudgeFrame).
+    Command { name: "Move Left One Frame", menu: "Edit", place: Place::Timeline, keys: same(&["shift-,"]), action: || Box::new(MoveLeftOneFrame), line: false },
+    Command { name: "Move Right One Frame", menu: "Edit", place: Place::Timeline, keys: same(&["shift-."]), action: || Box::new(MoveRightOneFrame), line: false },
+    Command { name: "Fit Tracks in Window", menu: "View", place: Place::Timeline, keys: same(&["h"]), action: || Box::new(FitTracks), line: false },
+    Command { name: "Center Playhead", menu: "View", place: Place::Timeline, keys: same(&["alt-c"]), action: || Box::new(CenterPlayhead), line: false },
+    Command { name: "Bars or Time in Position", menu: "Transport", place: Place::Timeline, keys: same(&["numeq"]), action: || Box::new(BarsOrTime), line: false },
+    // Pro Tools clicks Clip or Track (its Option+Shift+D is Duplicate Track).
+    Command { name: "Clip View or Track View", menu: "View", place: Place::Editor, keys: [&[], &["shift-tab"], &["alt-shift-d"]], action: || Box::new(ClipOrTrackView), line: false },
 ];
+
+/// The Help menu's two items with keys (the shell builds that menu; web main.tsx "shortcuts", "info-help"): bound
+/// beside the table and listed in the Keyboard Shortcuts sheet under Help. `None`: anywhere in the window.
+pub struct HelpKey { pub name: &'static str, pub place: Option<Place>, pub keys: [&'static [&'static str]; 3], pub action: fn() -> Box<dyn Action> }
+pub static HELP_KEYS: &[HelpKey] = &[
+    HelpKey { name: "Keyboard Shortcuts", place: None, keys: [&["cmd-/"], &["cmd-/"], &["cmd-/", "alt-k"]], action: || Box::new(KeyboardShortcuts) },
+    HelpKey { name: "Show or Hide Info Bar Help", place: Some(Place::Timeline), keys: same(&["?"]), action: || Box::new(InfoBarHelp) },
+];
+impl HelpKey { pub fn keys_in(&self, set: KeySet) -> &'static [&'static str] { self.keys[set as usize] } }
 
 /// The menus in the bar's order (the shell's own Togeda, Window and Help go around them).
 pub const MENUS: [&str; 7] = ["File", "Edit", "Clip", "Track", "View", "Transport", "Audio"];
@@ -654,6 +692,10 @@ pub fn label(k: &str) -> String {
     let (mods, key) = if k == "-" { ("", "-") } else if let Some(m) = k.strip_suffix("--") { (m, "-") } else { k.rsplit_once('-').unwrap_or(("", k)) };
     let parts: Vec<&str> = mods.split('-').filter(|m| !m.is_empty()).collect();
     let mut out: Vec<String> = parts.iter().map(|m| match *m { "cmd" => "Cmd", "shift" => "Shift", "alt" => "Option", "ctrl" => "Control", x => x }.to_string()).collect();
+    if let Some(n) = key.strip_prefix("num") {
+        out.push(format!("Keypad {}", match n { "enter" => "Enter", "sub" => "−", "add" => "+", "mul" => "*", "eq" => "=", "div" => "/", "dec" => ".", d => d }));
+        return out.join("+");
+    }
     out.push(match key {
         "backspace" => "Delete".into(),
         "delete" => "Forward Delete".into(),
@@ -681,20 +723,47 @@ pub type ShortcutSection = (&'static str, Vec<(&'static str, Vec<String>)>);
 /// bar's order, each with the commands that have keys in this set, as (name, keys in Mac words). The undo and redo
 /// words stay plain ("Undo"), colors and the bar's own Help items aren't commands here.
 pub fn shortcut_sections(set: KeySet) -> Vec<ShortcutSection> {
-    MENUS.iter().filter_map(|&menu| {
+    let mut out: Vec<ShortcutSection> = MENUS.iter().filter_map(|&menu| {
         let rows: Vec<_> = COMMANDS.iter().filter(|c| c.menu == menu && !c.keys_in(set).is_empty())
             .map(|c| (c.name, c.keys_in(set).iter().map(|k| label(k)).collect::<Vec<_>>())).collect();
         (!rows.is_empty()).then_some((menu, rows))
-    }).collect()
+    }).collect();
+    out.push(("Help", HELP_KEYS.iter().map(|h| (h.name, h.keys_in(set).iter().map(|k| label(k)).collect())).collect()));
+    out
 }
+
+/// What a Mac reports for a key typed with Shift on a US layout: Shift+, arrives as "<" (GPUI keeps the typed
+/// character and drops the Shift), so a binding written "shift-," also gets "<". The other way for a binding written
+/// as the typed character ("?" is also "shift-/", as Linux reports it).
+pub fn shifted_alias(k: &str) -> Option<String> {
+    const PAIRS: [(&str, &str); 21] = [(",", "<"), (".", ">"), ("/", "?"), (";", ":"), ("'", "\""), ("[", "{"), ("]", "}"), ("=", "+"), ("-", "_"),
+        ("`", "~"), ("\\", "|"), ("1", "!"), ("2", "@"), ("3", "#"), ("4", "$"), ("5", "%"), ("6", "^"), ("7", "&"), ("8", "*"), ("9", "("), ("0", ")")];
+    let (mods, key) = if k == "-" { ("", "-") } else if let Some(m) = k.strip_suffix("--") { (m, "-") } else { k.rsplit_once('-').map(|(m, k)| (m, k)).unwrap_or(("", k)) };
+    let mut parts: Vec<&str> = mods.split('-').filter(|m| !m.is_empty()).collect();
+    if let Some(i) = parts.iter().position(|m| *m == "shift") {
+        let to = PAIRS.iter().find(|(a, _)| *a == key)?.1;
+        parts.remove(i);
+        parts.push(to);
+        return Some(parts.join("-"));
+    }
+    let from = PAIRS.iter().find(|(_, b)| *b == key)?.0;
+    parts.push("shift");
+    parts.push(from);
+    Some(parts.join("-"))
+}
+
+/// The command a key of the numeric keypad runs in this key set ("num0" is Play or Stop in every set), if any.
+pub fn keypad_command(set: KeySet, key: &str) -> Option<&'static Command> { COMMANDS.iter().find(|c| c.keys_in(set).contains(&key)) }
 
 /// The key bindings of a key set. Later ones win in GPUI, so a command's first key (the one its menu shows) goes last.
 pub fn bindings(set: KeySet, cx: &App) -> Vec<KeyBinding> {
     let mut out = vec![];
     for c in COMMANDS {
         for k in c.keys_in(set).iter().rev() {
-            let when = KeyBindingContextPredicate::parse(&c.place.predicate()).expect("a place's predicate parses");
-            out.push(KeyBinding::load(k, (c.action)(), Some(Rc::new(when)), false, None, cx).expect("a key in COMMANDS parses"));
+            let when = Rc::new(KeyBindingContextPredicate::parse(&c.place.predicate()).expect("a place's predicate parses"));
+            // The typed character first, so the key as written (the one menus show) wins.
+            if let Some(a) = shifted_alias(k) { out.push(KeyBinding::load(&a, (c.action)(), Some(when.clone()), false, None, cx).expect("an alias parses")); }
+            out.push(KeyBinding::load(k, (c.action)(), Some(when), false, None, cx).expect("a key in COMMANDS parses"));
         }
     }
     out
@@ -707,10 +776,41 @@ pub fn init(cx: &mut App) {
     macro_rules! tab_keys { ($($k:literal => $a:ident),*) => {$( keys.push(KeyBinding::new(concat!("cmd-", $k), $a, None)); )*}; }
     tab_keys!("1" => ShowTab1, "2" => ShowTab2, "3" => ShowTab3, "4" => ShowTab4, "5" => ShowTab5, "6" => ShowTab6, "7" => ShowTab7, "8" => ShowTab8);
     keys.push(KeyBinding::new("cmd-,", AppSettings, None)); // the Mac's own key in every key set, not in the table
-    keys.push(KeyBinding::new("cmd-/", KeyboardShortcuts, None)); // the web's shortcut sheet key (PUX-167), every key set
-    // ? hides the info bar's help words (web InfoBar): GPUI names the typed "?"; some layouts report shift-/.
-    for k in ["?", "shift-/"] { keys.push(KeyBinding::new(k, InfoBarHelp, Some("Timeline && !TextField"))); }
+    // Help's Keyboard Shortcuts (Cmd+/, PUX-167; Logic also Option+K) and Info Bar Help (?, web InfoBar).
+    let set = KeySet::saved();
+    for h in HELP_KEYS {
+        let when = h.place.map(|p| Rc::new(KeyBindingContextPredicate::parse(&p.predicate()).expect("a place's predicate parses")));
+        for k in h.keys_in(set).iter().rev() {
+            if let Some(a) = shifted_alias(k) { keys.push(KeyBinding::load(&a, (h.action)(), when.clone(), false, None, cx).expect("an alias parses")); }
+            keys.push(KeyBinding::load(k, (h.action)(), when.clone(), false, None, cx).expect("a Help key parses"));
+        }
+    }
     cx.bind_keys(keys);
+    watch_keypad(set, cx);
+}
+
+/// The numeric keypad (Pro Tools' Transport keypad, Logic's keypad): a Mac reports its keys with the main keys'
+/// characters (Keypad 0 is "0", Keypad Enter "enter"), so the Mac shell notes each key's code and this runs the
+/// keypad key's command before the main key's binding would. A keypad key with no command in the set types as its
+/// main key (Logic's Keypad 1 to 9 go to sections, as 1 to 9). Text fields keep every key.
+fn watch_keypad(set: KeySet, cx: &mut App) {
+    #[cfg(feature = "native")]
+    {
+        macshell::mac::watch_keys();
+        cx.intercept_keystrokes(move |ev, window, cx| {
+            let Some(code) = macshell::mac::last_key_code() else { return };
+            let m = ev.keystroke.modifiers;
+            if m.platform || m.control || m.alt { return; }
+            let Some(key) = editor_core::keynav::keypad_key(code) else { return };
+            if ev.context_stack.iter().any(|c| c.contains("TextField")) { return; }
+            let Some(c) = keypad_command(set, key) else { return };
+            if !ev.context_stack.iter().any(|x| x.contains(c.place.context())) { return; }
+            window.dispatch_action((c.action)(), cx);
+            cx.stop_propagation();
+        }).detach();
+    }
+    #[cfg(not(feature = "native"))]
+    let _ = (set, cx);
 }
 
 /// What the bar shows besides the table: the Undo and Redo steps' names ("Undo Split"), the check marks of property
@@ -821,13 +921,19 @@ mod tests {
     fn every_key_parses_and_no_key_runs_two_commands_in_one_place() {
         for set in KeySet::ALL {
             let mut seen: HashMap<(&str, &str), &str> = HashMap::new();
-            for c in COMMANDS {
-                for k in c.keys_in(set) {
-                    assert!(gpui::Keystroke::parse(k).is_ok(), "{k} ({})", c.name);
-                    // A key bound for the whole editor also counts inside the timeline.
-                    for place in if c.place == Place::Editor { vec!["Editor", "Timeline"] } else { vec!["Timeline"] } {
-                        if let Some(other) = seen.insert((place, k), c.name) {
-                            panic!("{k} runs both {other} and {} in {} ({})", c.name, place, set.name());
+            let help = HELP_KEYS.iter().map(|h| (h.name, h.place.unwrap_or(Place::Editor), h.keys_in(set)));
+            for (name, at, keys) in COMMANDS.iter().map(|c| (c.name, c.place, c.keys_in(set))).chain(help) {
+                for k in keys {
+                    assert!(gpui::Keystroke::parse(k).is_ok(), "{k} ({name})");
+                    let alias = shifted_alias(k);
+                    if let Some(a) = &alias { assert!(gpui::Keystroke::parse(a).is_ok(), "{a} ({name})"); }
+                    // A key bound for the whole editor also counts inside the timeline; so does a Shift key's typed character.
+                    for k in std::iter::once(k.to_string()).chain(alias) {
+                        let k: &'static str = Box::leak(k.into_boxed_str());
+                        for place in if at == Place::Editor { vec!["Editor", "Timeline"] } else { vec!["Timeline"] } {
+                            if let Some(other) = seen.insert((place, k), name) {
+                                panic!("{k} runs both {other} and {name} in {place} ({})", set.name());
+                            }
                         }
                     }
                 }
@@ -889,8 +995,122 @@ mod tests {
         assert_eq!((label("alt--"), label("cmd-alt-="), label("home"), label("cmd-shift-delete")), ("Option+-".into(), "Cmd+Option+=".into(), "Home".into(), "Cmd+Shift+Forward Delete".into()));
         // Every command with a key anywhere is listed once in its menu's group.
         let n = |set| shortcut_sections(set).iter().map(|(_, r)| r.len()).sum::<usize>();
-        assert_eq!(n(KeySet::ProTools), COMMANDS.iter().filter(|c| !c.keys_in(KeySet::ProTools).is_empty()).count());
+        assert_eq!(n(KeySet::ProTools), COMMANDS.iter().filter(|c| !c.keys_in(KeySet::ProTools).is_empty()).count() + HELP_KEYS.len());
+        assert_eq!(find(KeySet::Logic, "Keyboard Shortcuts"), Some(vec!["Cmd+/".to_string(), "Option+K".to_string()]));
+        assert_eq!(find(KeySet::ProTools, "Play or Stop"), Some(vec!["Space".to_string(), "Keypad 0".to_string()]));
         assert!(shortcut_sections(KeySet::Logic).iter().all(|(_, r)| r.iter().all(|(_, k)| !k.is_empty())));
+    }
+
+    #[test]
+    fn shift_keys_also_bind_the_typed_character() {
+        assert_eq!(shifted_alias("shift-,").as_deref(), Some("<"));
+        assert_eq!(shifted_alias("alt-shift-3").as_deref(), Some("alt-#"));
+        assert_eq!(shifted_alias("ctrl-shift-;").as_deref(), Some("ctrl-:"));
+        assert_eq!(shifted_alias("?").as_deref(), Some("shift-/"));
+        assert_eq!((shifted_alias("shift-m"), shifted_alias("alt--")), (None, None));
+        assert_eq!(label("numenter"), "Keypad Enter");
+        assert_eq!(keypad_command(KeySet::Logic, "numenter").map(|c| c.name), Some("Play or Stop"));
+        assert_eq!(keypad_command(KeySet::ProTools, "numenter").map(|c| c.name), Some("Add Section at Playhead"));
+        assert!(keypad_command(KeySet::Logic, "num3").is_none(), "Logic's Keypad 3 goes to section 3, as 3 does");
+    }
+
+    // ---------- the guide's key tables (docs/guide/11-shortcuts.md) and the bindings, so they can't drift ----------
+
+    /// A key as a comparable thing: its modifiers sorted and its key, in the guide's words.
+    fn norm(label: &str) -> String {
+        let label = label.trim().replace("Ctrl+", "Control+").replace("Alt+", "Option+");
+        if let Some(k) = label.strip_prefix("Keypad ") { return format!("Keypad {}", k.replace('-', "−")); }
+        let mut parts: Vec<&str> = label.split('+').collect();
+        // "Cmd+=" and "Option++" end in the key itself.
+        let key = if label.ends_with("++") { parts.truncate(parts.len() - 2); "+".to_string() } else { parts.pop().unwrap_or("").to_string() };
+        let key = match key.as_str() { "Enter" => "Return".to_string(), "Escape" => "Esc".to_string(), k if k.chars().count() == 1 => k.to_uppercase(), k => k.to_string() };
+        let mut mods: Vec<&str> = parts.into_iter().filter(|p| !p.is_empty()).collect();
+        mods.sort();
+        mods.push(&key);
+        mods.join("+")
+    }
+    /// Whether a word of the guide is a key ("Cmd+E", "Keypad 0", "?", "F9"), not a word of a sentence.
+    fn is_key(w: &str) -> bool {
+        const NAMED: [&str; 16] = ["Space", "Return", "Enter", "Esc", "Tab", "Delete", "Home", "End", "F9", "←", "→", "↑", "↓", "Forward Delete", "Page Up", "Page Down"];
+        if w.starts_with("Keypad ") { return true; }
+        let last = if w.ends_with("++") { "+" } else { w.rsplit('+').next().unwrap_or(w) };
+        let mods_ok = w.strip_suffix(last).unwrap_or("").split('+').filter(|m| !m.is_empty()).all(|m| ["Cmd", "Option", "Shift", "Control", "Alt", "Ctrl"].contains(&m));
+        mods_ok && (NAMED.contains(&last) || (last.chars().count() == 1 && !last.chars().next().unwrap().is_lowercase()))
+    }
+    /// The keys a cell of the guide promises: Windows notes and asides in brackets left out, "1 to 9" too.
+    fn cell_keys(cell: &str) -> Vec<String> {
+        let mut text = String::new();
+        let mut depth = 0;
+        for ch in cell.chars() { match ch { '(' => depth += 1, ')' => depth -= 1, c if depth == 0 => text.push(c), _ => {} } }
+        let text = text.replace("**", "");
+        let mut out = vec![];
+        for piece in text.split([',', ';']).flat_map(|p| p.split(" / ")).flat_map(|p| p.split(" or ")) {
+            let piece = piece.trim().trim_start_matches("or ").trim();
+            if piece.contains(" to ") || piece == "none" { continue; }
+            let words: Vec<&str> = piece.split_whitespace().collect();
+            let mut i = 0;
+            while i < words.len() {
+                let w = if ["Keypad", "Forward", "Page"].contains(&words[i]) && i + 1 < words.len() { i += 1; format!("{} {}", words[i - 1], words[i]) } else { words[i].to_string() };
+                if is_key(&w) { out.push(w); }
+                i += 1;
+            }
+        }
+        out
+    }
+    /// Words of a row or a command, for matching one to the other.
+    fn stems(s: &str) -> Vec<String> {
+        const SKIP: [&str; 14] = ["the", "and", "show", "hide", "selected", "with", "from", "for", "into", "only", "one", "its", "all", "selection"];
+        s.split(|c: char| !c.is_alphanumeric()).map(|w| w.to_lowercase()).filter(|w| w.len() >= 3 && !SKIP.contains(&w.as_str()))
+            .map(|w| w.chars().take(5).collect()).collect()
+    }
+
+    #[test]
+    fn the_guides_keys_are_the_bindings() {
+        // Keys the timeline reads itself rather than through the table: A (automation), 1 to 9 (sections).
+        const RAW: [&str; 1] = ["A"];
+        // Rows the editor handles outside the table, each with why.
+        const ELSEWHERE: [&str; 6] = [
+            "in the piano roll", // the roll's own keys (roll/mod.rs)
+            "Go to Section", // 1 to 9, read by the timeline
+            "Solo Safe", // Cmd-click S
+            "Import Tracks", // listed with Tracks but the File menu's
+            "Duplicate Track", // "Cmd+D on a selected track": the Duplicate command does it
+            "Next / Previous Tab", // the tab row's own keys
+        ];
+        let guide = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/guide/11-shortcuts.md")).unwrap();
+        let bound = |set: KeySet| -> Vec<(String, &'static str)> {
+            let mut v: Vec<(String, &'static str)> = COMMANDS.iter().flat_map(|c| c.keys_in(set).iter().map(move |k| (norm(&label(k)), c.name))).collect();
+            v.extend(HELP_KEYS.iter().flat_map(|h| h.keys_in(set).iter().map(move |k| (norm(&label(k)), h.name))));
+            v
+        };
+        let mut seen_pt: Vec<String> = vec![];
+        let mut wrong = vec![];
+        let mut section = String::new();
+        for line in guide.lines() {
+            if let Some(h) = line.strip_prefix("## ") { section = h.to_string(); continue; }
+            if section == "Mouse" || !line.starts_with('|') || line.starts_with("|---") || line.starts_with("| ---") { continue; }
+            let cells: Vec<&str> = line.trim().trim_matches('|').split('|').map(str::trim).collect();
+            if ["Action", "Command"].contains(&cells[0]) { continue; }
+            let action = cells[0];
+            if ELSEWHERE.iter().any(|e| action.contains(e)) { continue; }
+            let sets: Vec<(KeySet, &str)> = if cells.len() >= 4 { vec![(KeySet::ProTools, cells[1]), (KeySet::Live, cells[2]), (KeySet::Logic, cells[3])] } else { vec![(KeySet::ProTools, cells[1])] };
+            for (set, cell) in sets {
+                let b = bound(set);
+                for k in cell_keys(cell) {
+                    let n = norm(&k);
+                    if set == KeySet::ProTools { seen_pt.push(n.clone()); }
+                    if RAW.contains(&k.as_str()) { continue; }
+                    let names: Vec<&str> = b.iter().filter(|(x, _)| *x == n).map(|(_, c)| *c).collect();
+                    let fits = names.iter().any(|c| stems(c).iter().any(|w| stems(action).contains(w)));
+                    if !fits { wrong.push(format!("{} keys: “{action}” says {k}, bound to {names:?}", set.name())); }
+                }
+            }
+        }
+        // And the other way: every Pro Tools key of the table is in the guide.
+        for (n, c) in bound(KeySet::ProTools) {
+            if !seen_pt.contains(&n) { wrong.push(format!("{c}: {n} is not in docs/guide/11-shortcuts.md")); }
+        }
+        assert!(wrong.is_empty(), "the guide and the keys disagree:\n{}", wrong.join("\n"));
     }
 
     #[test]
