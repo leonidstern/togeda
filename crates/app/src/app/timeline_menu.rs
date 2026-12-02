@@ -362,6 +362,12 @@ impl Timeline {
                         tl.mix.update(cx, |m, cx| m.set_armed(to, cx));
                     })).checked(on).disabled(self.rec.is_some()));
                 }
+                // A group's fold (main.tsx track menu "fold-group"), for this person.
+                if t.group {
+                    let id = t.id.clone();
+                    let word = if self.closed_groups.contains(&t.id) { "Open Group" } else { "Close Group" };
+                    items.push(MenuItem::new(word, act(&me, move |tl, cx| tl.fold_group(&id, cx))));
+                }
                 if !t.lanes.is_empty() {
                     let id = t.id.clone();
                     let word = if self.takes_shown.contains(&t.id) { "Hide Takes" } else { "Show Takes" };

@@ -131,6 +131,7 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
     window.with_content_mask(Some(ContentMask { bounds: arr }), |window| {
         // Lanes
         for i in first..last {
+            if rows.hidden(i) { continue; } // inside a closed group
             let y = top(i);
             window.paint_quad(fill(rect(ax, y, aw, th(i)), hex(theme::PAGE)));
         }
@@ -154,6 +155,7 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
             }
         }
         for i in first..last {
+            if rows.hidden(i) { continue; } // inside a closed group
             let y = top(i);
             window.paint_quad(fill(rect(ax, y + th(i) - 1.0, aw, 1.0), hex(theme::EDGE)));
             for k in 0..rows.lanes_of(i) {
@@ -167,8 +169,22 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
         }
         // Clips
         for i in first..last {
+            if rows.hidden(i) { continue; } // inside a closed group
             let t = &tracks[i];
             let y = top(i);
+            // A closed group shows its members' clips on its own row, dimmed (Logic; main.tsx `foldedInto`).
+            if t.group {
+                for (j, m) in tracks.iter().enumerate().skip(i + 1).take_while(|(_, m)| m.parents.contains(&t.id)) {
+                    if !rows.hidden(j) { continue; }
+                    for c in m.clips.iter().filter(|c| c.start_beats <= right && c.start_beats + c.len_beats >= left) {
+                        let ex = |beat: f64| ax as f64 + (beat - left) * v.ppb;
+                        let (e0, e1) = (ex(c.start_beats) + 1.0, ex(c.start_beats + c.len_beats));
+                        if e1 - e0 < 0.5 { continue; }
+                        let (x0, x1) = (e0.max(ax as f64 - 8.0) as f32, e1.min((ax + aw) as f64 + 8.0) as f32);
+                        paint_clip(data, &peaks, m.color, m.midi, c, x0, y + 1.0, x1 - x0, th(i) - 2.0, ax, aw, v.ppb, left, true, window, cx);
+                    }
+                }
+            }
             let from = t.clips.partition_point(|c| c.start_beats + data.max_len[i] < left);
             for c in &t.clips[from..] {
                 if c.start_beats > right {
@@ -314,6 +330,7 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
         // Selection outlines and the drag's ghosts
         let accent = hex(theme::ACCENT);
         for i in first..last {
+            if rows.hidden(i) { continue; } // inside a closed group
             let y = top(i);
             for c in &tracks[i].clips {
                 if ov.sel.contains(&c.id) && c.start_beats < right && c.start_beats + c.len_beats > left {
@@ -453,6 +470,7 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
     // Headers
     window.with_content_mask(Some(ContentMask { bounds: rect(ox, ay, HEADER_W, ah_tr) }), |window| {
         for i in first..last {
+            if rows.hidden(i) { continue; } // inside a closed group
             let t = &tracks[i];
             let y = top(i);
             let head = ov.heads.get(&t.id).cloned().unwrap_or_default();
@@ -463,6 +481,7 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
                 head: &head, vol, pan, meter: ov.meters.get(&t.id).copied().unwrap_or((0.0, 0.0)),
                 inserts: ov.inserts.get(&t.id).unwrap_or(&none), tail: ov.tails.get(&t.id).unwrap_or(&none),
                 auto, drop: ov.ins_drop.as_ref().filter(|(k, _)| k == &t.id).map(|(_, p)| *p), takes_open: rows.lanes_of(i) > 0,
+                group_open: !tracks.get(i + 1).is_some_and(|m| m.parents.contains(&t.id) && rows.hidden(i + 1)),
             };
             let painted = draw_header::paint_track(window, cx, t, &hin, ox, y, th(i));
             window.paint_quad(fill(rect(ox, y + th(i) - 1.0, HEADER_W, 1.0), hex(theme::EDGE)));
@@ -510,7 +529,7 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
         let hin = draw_header::HeadIn {
             head: &head, vol: ov.mix.get(crate::mixer::MAIN_ID).map_or(0.0, |m| m.0), pan: 0.0, meter: ov.main_meter,
             inserts: ov.inserts.get(crate::mixer::MAIN_ID).unwrap_or(&none), tail: &none, auto,
-            drop: ov.ins_drop.as_ref().filter(|(k, _)| k == crate::mixer::MAIN_ID).map(|(_, p)| *p), takes_open: false,
+            drop: ov.ins_drop.as_ref().filter(|(k, _)| k == crate::mixer::MAIN_ID).map(|(_, p)| *p), takes_open: false, group_open: true,
         };
         let painted = draw_header::paint_main(window, cx, &hin, ov.checks, ov.loud, ox, y, main_h);
         data.painted.lock().unwrap().insert(crate::mixer::MAIN_ID.to_string(), painted);
@@ -681,6 +700,7 @@ fn paint_launcher(l: &LauncherOv, tracks: &[project::Track], rows: &crate::rows:
     window.paint_quad(fill(rect(lx, oy + RULER_H - 1.0, lw, 1.0), hex(theme::EDGE)));
     window.with_content_mask(Some(ContentMask { bounds: rect(lx, ay, lw, ah) }), |window| {
         for i in first..last {
+            if rows.hidden(i) { continue; } // inside a closed group
             let y = ay + rows.top(i) - v.y_px;
             window.paint_quad(fill(rect(lx, y + rows.track_h_of(i) - 1.0, lw, 1.0), hex(theme::EDGE)));
             for c in 0..l.scenes.len() {

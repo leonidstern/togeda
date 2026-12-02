@@ -15,6 +15,7 @@ pub(super) struct ProjectIn {
 /// The shell of one project (its panels, timeline and document), focused on the timeline.
 pub(super) fn make_project(p: ProjectIn, window: &mut Window, cx: &mut App) -> Entity<Shell> {
     let ProjectIn { spec, data, doc, shared, bench, seconds, autoplay } = p;
+    let made_closed = super::open::made_closed(&data.project);
     let doc = doc.map(|d| cx.new(|_| d));
     if let Some(d) = &doc {
         crate::housekeeping::attach(d, cx);
@@ -88,6 +89,8 @@ pub(super) fn make_project(p: ProjectIn, window: &mut Window, cx: &mut App) -> E
             launch_drag: None,
             range_drag: None,
             takes_shown: HashSet::new(),
+            closed_groups: made_closed.clone(),
+            seen_closed: made_closed,
             lane_sel: None,
             lane_drag: None,
             curve_click: None,

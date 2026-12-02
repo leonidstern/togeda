@@ -211,7 +211,7 @@ fn mix_of(song: &Song, input: &mut snapshot::SnapshotInput) {
 
 /// The snapshot's tracks in its order (the app's meters come in this order, then Main).
 pub fn snapshot_track_ids(song: &Song, tl: &Project) -> Vec<String> {
-    tl.tracks.iter().map(|t| t.id.clone())
+    tl.tracks.iter().filter(|t| !t.group && !t.vca).map(|t| t.id.clone())
         .chain(song.tracks.iter().filter(|t| t.group || t.vca).map(|t| t.id.clone()))
         .chain(song.returns.iter().map(|r| r.id.clone()))
         .collect()
