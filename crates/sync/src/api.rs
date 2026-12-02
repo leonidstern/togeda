@@ -291,6 +291,24 @@ pub struct BlobStatus {
     pub size: Option<i64>,
 }
 
+/// One file of the caller's library (`GET /v1/library`): audio they brought into any of their projects, and the
+/// project it first came in (while they can still open it).
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct LibraryFile {
+    pub hash: String,
+    pub name: String,
+    pub size: i64,
+    #[serde(default)]
+    pub seconds: Option<f64>,
+    #[serde(default)]
+    pub project: Option<String>,
+    #[serde(default)]
+    pub project_name: Option<String>,
+    /// When it came in (ms since 1970).
+    pub added: f64,
+}
+
 #[derive(Debug, Clone, Deserialize, PartialEq)]
 pub struct DownloadTokens {
     pub expires: u64,
@@ -430,6 +448,16 @@ impl Api {
 
     pub async fn me(&self) -> Result<Me> {
         self.json(Method::GET, "/v1/me", None, None).await
+    }
+
+    /// The caller's library, newest first (My Library in the browser).
+    pub async fn library(&self) -> Result<Vec<LibraryFile>> {
+        #[derive(Deserialize)]
+        struct R {
+            files: Vec<LibraryFile>,
+        }
+        let r: R = self.json(Method::GET, "/v1/library", None, None).await?;
+        Ok(r.files)
     }
 
     // ----- projects -----
@@ -615,6 +643,18 @@ impl Api {
     /// `PUT /v1/projects/{id}/versions/{v}/mix`: a named version's mix (B4).
     pub async fn put_version_mix(&self, project: &str, version: &str, body: &Value) -> Result<()> {
         self.nothing(Method::PUT, &format!("/v1/projects/{project}/versions/{version}/mix"), Some(body.clone()), Some(project)).await
+    }
+
+    /// `GET /v1/projects/{id}/mix[?version=]`: the newest mix of a review or a named version, or that version's (B4);
+    /// None when there is none.
+    pub async fn mix(&self, project: &str, version: Option<&str>) -> Result<Option<Value>> {
+        #[derive(Deserialize)]
+        struct R {
+            mix: Option<Value>,
+        }
+        let q = version.map(|v| format!("?version={v}")).unwrap_or_default();
+        let r: R = self.json(Method::GET, &format!("/v1/projects/{project}/mix{q}"), None, Some(project)).await?;
+        Ok(r.mix.filter(|m| !m.is_null()))
     }
 
     /// Any call by path, for what the typed ones don't cover yet (the outbox sends through this).

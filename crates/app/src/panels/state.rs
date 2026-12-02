@@ -82,6 +82,8 @@ pub struct Doc {
     /// The version this person is previewing (Versions › Preview): the timeline draws it and the engine plays it,
     /// read-only; the doc, the file and everyone else stay as they are. Back or Restore ends it.
     pub preview: Option<editor_core::versions::Preview>,
+    /// Render with Plug-in's open panel: the clip through the picked plug-in, on a track only this window hears.
+    pub proc_preview: Option<editor_core::process::Preview>,
     /// The name of the last step written, undone or redone (the timeline's status line).
     pub last_step: Option<String>,
     /// Selected time (ranges.rs): the timeline draws it, the info bar types it, the menus act on it.
@@ -102,6 +104,8 @@ pub struct Doc {
     pub agent: super::agent_state::AgentState,
     /// Who is who in the room, for Undo's "Kept a newer change by Ben".
     pub peers: editor_core::presence::PeerNames,
+    /// Versions' mixes and Download Originals (online.rs).
+    pub online: crate::online::OnlineState,
 }
 
 impl EventEmitter<DocEvent> for Doc {}
@@ -113,7 +117,7 @@ impl Doc {
         let names = peers.clone();
         edit.ed.undo.peer_name = Box::new(move |p| names.name(p));
         let reads = editor_core::chat::Reads::load(&Self::reads_key(&edit));
-        Doc { edit, song, reads, review_data: vec![], pick_spot: false, user, selected_track: None, selected_clips: Default::default(), track_sel: vec![], hidden: BTreeSet::new(), kept_edits: BTreeSet::new(), hear_before: None, preview: None, last_step: None, range: None, insert: None, draft: None, plan_asks: vec![], agent: Default::default(), peers }
+        Doc { edit, song, reads, review_data: vec![], pick_spot: false, user, selected_track: None, selected_clips: Default::default(), track_sel: vec![], hidden: BTreeSet::new(), kept_edits: BTreeSet::new(), hear_before: None, preview: None, proc_preview: None, last_step: None, range: None, insert: None, draft: None, plan_asks: vec![], agent: Default::default(), peers, online: Default::default() }
     }
     /// Opens a project folder or a .togeda.
     pub fn open(path: &Path, user: &str) -> anyhow::Result<Doc> {
@@ -213,6 +217,16 @@ impl Doc {
     pub fn heard(&self) -> (Rc<Song>, project::Project) {
         if let Some(p) = &self.preview { return (p.song.clone(), p.tl.clone()); }
         if let Some(h) = self.heard_without() { return h; }
+        // Render with Plug-in's preview track (heard here only).
+        if let Some(p) = &self.proc_preview {
+            let base = self.apply_held(&self.song).unwrap_or_else(|| self.song.clone());
+            if let Some(song) = editor_core::process::preview_song(&base, p) {
+                let song = Rc::new(song);
+                let mut tl = song.timeline();
+                tl.name = self.edit.name.clone();
+                return (song, tl);
+            }
+        }
         // New tracks and plug-ins play held back while their agent is still at work (for this person only).
         if let Some(song) = self.apply_held(&self.song) {
             let mut tl = song.timeline();
@@ -304,6 +318,11 @@ impl Doc {
         cx.emit(DocEvent::Compose);
         cx.notify();
     }
+    /// Render with Plug-in's preview track changes (a plug-in picked, Preview on or off, the panel closed): the engine
+    /// hears it with the next send.
+    pub fn set_proc_preview(&mut self, p: Option<editor_core::process::Preview>, cx: &mut Context<Self>) {
+        if self.proc_preview != p { self.proc_preview = p; self.changed(cx); }
+    }
     pub fn set_insert(&mut self, i: Option<crate::ranges::Insert>, cx: &mut Context<Self>) {
         if self.insert != i { self.insert = i; cx.notify(); }
     }
@@ -356,7 +375,16 @@ pub struct Library {
     pub places: Vec<Place>,
     /// Is the Togeda app connected (plug-ins, Places and playback come from it)?
     pub app: bool,
+    /// Places' folders open in the browser and what the app listed in them (by `browse::folder_key`).
+    pub place_open: std::collections::BTreeSet<String>,
+    pub place_lists: std::collections::HashMap<String, editor_core::browse::Listing>,
+    /// My Library: the account's files, once asked for.
+    pub my_library: MyLibrary,
 }
+
+/// My Library's list (web main.tsx `library`): not asked yet, on its way, here, or why not.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub enum MyLibrary { #[default] NotLoaded, Loading, Got(Vec<editor_core::browse::LibraryFile>), Failed(String) }
 
 impl Library {
     /// A fresh library of this Mac's projects (the Projects list and its marks).

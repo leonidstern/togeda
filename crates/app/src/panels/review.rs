@@ -4,7 +4,8 @@
 //! makes the review (`editor_core::review`); the sheet ends with each person's link and Copy Link. Signed out, it
 //! signs in the way the Share sheet does (`share::sign_in`). A project that stays on this Mac sends only the mix, its
 //! cover and the section names; it never goes online.
-//! Not here: the picture's copy, More People on a review already sent, reviewers' comments coming back.
+//! Reviewers' comments come back into the Chat (crates/app/src/online.rs). Not here: the picture's copy, More People
+//! on a review already sent.
 use crate::kit::{sheet, theme, Checkbox, FieldEvent, Push, Select, TextField, Tone};
 use crate::panels::audio::LiveOf;
 use crate::panels::Doc;
@@ -248,6 +249,7 @@ impl ReviewSheet {
                         // The project as it was sent, kept in its history (the web keeps it for a project that stays here).
                         s.doc.update(cx, |d, cx| { let _ = logic::save_named(&mut d.edit, &format!("Review {sent_name}")); d.changed(cx); });
                         let note = sent.cover_failed.then(|| "The cover didn't go up, so the review was sent without it.".to_string());
+                        crate::collab::recheck(cx); // the window reads the new review's comments from now on
                         s.stage = Stage::Sent(Made { n: sent.n, links: sent.links, note });
                     }
                     Err(e) => s.stage = Stage::Form { error: Some(e) },

@@ -510,6 +510,8 @@ impl EditDoc {
         if let (Some(c), Some(b)) = (&self.ed.comments, &parts.comments) { c.import(b).map_err(|e| anyhow::anyhow!("comments.loro: {e}"))?; }
         let after = (self.ed.doc.oplog_vv(), self.ed.comments.as_ref().map(|c| c.oplog_vv()));
         let changed = before != after;
+        // The plug-in settings its new slots point at come along, so the next save keeps them.
+        if parts.plugins.keys().any(|h| !self.plugins.contains_key(h)) { self.add_plugin_states(parts.plugins.clone()); }
         if changed { self.ed.remote_changed(); self.dirty = true; }
         Ok(changed)
     }

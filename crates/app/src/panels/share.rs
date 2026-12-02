@@ -224,11 +224,14 @@ impl ShareSheet {
         }).detach();
         self.run(cx, move |client, site| async move {
             share::put_online_from_app(&client, &site, &song, comments.as_ref(), &plan, &o, move |s| *said.lock().unwrap() = s).await
-        }, |this, got: Result<Online, PutError>, cx| match got {
+        }, |this, got: Result<Online, PutError>, cx| {
+            // The project that went up saves a "Put Online" version with its mix once its window sees it online.
+            if let Ok(online) = &got { crate::online::put_online(cx, &online.id); }
+            match got {
             Ok(online) if online.copy.song.is_some() => this.move_to_copy(online, cx),
             Ok(online) => { crate::collab::recheck(cx); this.stage = Stage::Loading; this.load(Some(online.line()), cx); }
             Err(e) => if let Stage::Local(l) = &mut this.stage { l.going = None; l.error = Some(e.text()); },
-        });
+        }});
         cx.notify();
     }
 

@@ -246,16 +246,7 @@ impl Stopped {
     }
 }
 
-fn clean_name(name: &str, hash: &str) -> String {
-    let n: String = name.chars().filter(|c| !matches!(c, '/' | '\\' | ':' | '\0') && !c.is_control()).collect();
-    let n = n.trim().trim_start_matches('.').to_string();
-    if n.is_empty() { hash[..12].to_string() } else { n }
-}
-/// A free file name in `dir` for `name` ("kick.wav", then "kick 2.wav").
-fn free_name(dir: &Path, name: &str) -> PathBuf {
-    let (stem, ext) = match name.rsplit_once('.') { Some((s, e)) if !s.is_empty() => (s.to_string(), format!(".{e}")), _ => (name.to_string(), String::new()) };
-    (1..).map(|k| dir.join(if k == 1 { name.to_string() } else { format!("{stem} {k}{ext}") })).find(|p| !p.exists()).expect("a free name")
-}
+use crate::originals::{clean_name, free_name};
 
 struct Run<'a> {
     net: &'a Net,
@@ -267,20 +258,7 @@ struct Run<'a> {
 
 impl Run<'_> {
     /// The file `hash` into `dest` (a temporary name first), checked against its hash.
-    async fn fetch(&self, hash: &str, dest: &Path) -> Result<(), String> {
-        let tokens = self.net.api.download_tokens(&self.o.project, &[hash.to_string()]).await.map_err(|e| e.to_string())?;
-        let token = tokens.tokens.get(hash).ok_or("the server has no copy")?;
-        let part = dest.with_file_name(format!(".{hash}.part"));
-        let got = self.net.edge.download(hash, token, &part).await;
-        let checked = match got {
-            Ok(_) => { let p = part.clone(); tokio::task::spawn_blocking(move || project::audio::sha256_file(&p)).await.map_err(|e| e.to_string()).and_then(|r| r.map_err(|e| e.to_string())) }
-            Err(e) => Err(e.to_string()),
-        };
-        match checked {
-            Ok((h, _)) if h == hash => std::fs::rename(&part, dest).map_err(|e| e.to_string()),
-            other => { let _ = std::fs::remove_file(&part); Err(other.err().unwrap_or_else(|| "the file didn't arrive whole".into())) }
-        }
-    }
+    async fn fetch(&self, hash: &str, dest: &Path) -> Result<(), String> { crate::originals::fetch(self.net, &self.o.project, hash, dest).await }
 
     /// Brings down whatever `need` has that wasn't looked at yet. Failures go to `missing`.
     async fn gather(&mut self, need: &Need, say: &impl Fn(String)) -> Result<(), StopError> {

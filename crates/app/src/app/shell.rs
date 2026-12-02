@@ -79,10 +79,10 @@ impl Shell {
     pub(super) fn new(timeline: Entity<Timeline>, doc: Option<Entity<Doc>>, side: Option<Entity<SidePanel>>, mix: Entity<Mix>, cx: &mut Context<Self>) -> Self {
         let panels = doc.clone().zip(side).map(|(doc, side)| {
             let lib = cx.new(|_| Library::with_projects());
-            let browser = cx.new(|cx| BrowserPanel::new(doc.clone(), lib.clone(), cx));
             let tl = timeline.clone();
             let live: crate::panels::audio::LiveOf = Rc::new(move |cx: &App| tl.read(cx).live());
             side.update(cx, |s, cx| s.set_live(live.clone(), cx));
+            let browser = cx.new(|cx| BrowserPanel::new(doc.clone(), lib.clone(), cx).with_live(live.clone()));
             let devices = cx.new(|cx| DevicePanel::new(doc, cx).with_mix(mix.clone()).with_library(lib.clone(), cx).with_live(live, cx));
             // Plug-ins in the browser: a double-click puts one on the selected track, as Add Plug-in does.
             let dv = devices.clone();
@@ -101,7 +101,9 @@ impl Shell {
                     B::AddFile(hash) => tl2.update(cx, |t, cx| t.add_project_file(hash, cx)),
                     // A section dragged in the Sections list: its time moves (or is copied) there.
                     B::MoveSection { key, onto, after, copy } => tl2.update(cx, |t, cx| t.drop_section(key, onto, *after, *copy, cx)),
-                    B::OpenPlace(_) => tl2.update(cx, |t, _| t.status("Browsing a Place's files isn't built yet: drag audio from the Finder onto a track.")),
+                    // A Place's or My Library's file: fetched, then as a Project Audio file is added.
+                    B::AddFetched { name, from } => tl2.update(cx, |t, cx| t.add_fetched_file(name, from, cx)),
+                    B::Say(line) => tl2.update(cx, |t, cx| { t.status(line.clone()); cx.notify() }),
                     // Projects: the sheets and the window need `window`, which the active window has.
                     B::OpenProject(_) | B::NewProject | B::RenameProject(_) | B::RevealProject(_) | B::TrashProjects(_) | B::DeleteProjects(_)
                     | B::CopyAgentLink(_) | B::LockProject(..) | B::ImportTracksFrom(_) | B::Combine(_) => {
@@ -181,6 +183,13 @@ impl Shell {
                 crowd: Box::new(move |cx, people| { crowd.update(cx, |t, cx| t.set_people(people, cx)).ok(); }),
             };
             crate::collab::follow(d, move |cx| tl.read(cx).live(), cx, move |_, line| *sh.status.lock().unwrap() = line, presence);
+            // Reviewers' comments, versions' mixes and Download Originals (online.rs).
+            let (t1, t2, sh) = (timeline.clone(), timeline.downgrade(), timeline.read(cx).shared.clone());
+            crate::online::follow(d, crate::online::Hooks {
+                live: Rc::new(move |cx| t1.read(cx).live()),
+                say: Rc::new(move |_, line| *sh.status.lock().unwrap() = line),
+                took: Rc::new(move |cx, got| { t2.update(cx, |t, cx| t.took_files(got, cx)).ok(); }),
+            }, cx);
         }
         let info = cx.new(|cx| crate::info::InfoBar::new(doc.clone(), cx));
         if let Some((browser, _, _)) = &panels { Self::feed_plugins(timeline.clone(), browser.read(cx).library(), cx); }
@@ -610,6 +619,12 @@ impl Shell {
             loop {
                 cx.background_executor().timer(Duration::from_millis(500)).await;
                 let Ok(list) = timeline.read_with(cx, |t, _| t.live().map(|l| l.plugins.lock().unwrap().clone())) else { return };
+                // The app's Places (Settings › Places, the browser's Add Folder…), as they change.
+                let places = timeline.read_with(cx, |t, _| t.live().map(|l| l.audio.lock().unwrap().places.clone())).ok().flatten();
+                if let Some(places) = places {
+                    let changed = lib.read_with(cx, |l, _| l.places != places).unwrap_or(false);
+                    if changed && lib.update(cx, |l, cx| { l.places = places; cx.notify() }).is_err() { return; }
+                }
                 let Some(list) = list.filter(|l| l.count != seen) else { continue };
                 seen = list.count;
                 if lib.update(cx, |l, cx| { l.plugins = list.list; l.scanning = list.scanning; l.app = true; cx.notify() }).is_err() { return; }
@@ -860,6 +875,10 @@ impl Render for Shell {
                     .flex()
                     .flex_col()
                     .children(self.doc.as_ref().and_then(|d| crate::panels::versions::banner(d, cx)))
+                    .children(self.doc.as_ref().and_then(|d| {
+                        let tl = self.timeline.clone();
+                        crate::online::originals_bar(d, Rc::new(move |cx| tl.read(cx).live()), cx)
+                    }))
                     .children(self.safe_bar(cx))
                     .children(self.missing_bar(cx))
                     .child(self.preview_guard(div().flex_1().min_h_0().relative().child(main), cx))

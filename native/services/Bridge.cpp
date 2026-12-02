@@ -1721,6 +1721,45 @@ bool Bridge::handleNative(const SessionPtr& sp, const std::string& t, const json
         return true;
     }
     if (t == "nativeLoudReset") return native_->resetLoudness(), true;
+    // The browser panel's preview (web arrange/browser.ts Preview), heard only here: a project's or the app's file
+    // by `hash`, or a file in Places (`place`, `path`), decoded off the main thread, from `delay` frames on.
+    //   nativePreview {req, hash | place+path, delay}  ->  nativePreview {req, frames}
+    //   nativePreviewStop
+    if (t == "nativePreviewStop") return native_->preview(nullptr), true;
+    if (t == "nativePreview") {
+        const auto refuse = [&](const std::string& text) {
+            return send(s, {{"t", "error"}, {"code", "preview"}, {"for", t}, {"message", text}, {"req", req}}), true;
+        };
+        fs::path file;
+        const std::string hash = str(msg, "hash", 64), placeId = str(msg, "place", 40);
+        if (!hash.empty()) {
+            file = songs_->audioFile(nativeProject_, hash);
+            if (file.empty() && media_) file = media_->original(hash);
+        } else {
+            const auto place = std::find_if(places_.begin(), places_.end(), [&](const Place& p) { return p.id == placeId; });
+            if (place == places_.end()) return refuse("That folder isn't in " + kApp + "'s Places any more.");
+            file = resolveInPlace(place->path, str(msg, "path", 4096));
+            if (!file.empty() && (fs::is_directory(file) || !isAudioFile(file))) file.clear();
+        }
+        if (file.empty()) return refuse(kAppStart + " can't find that file.");
+        const int64_t delay = int64_t(std::clamp(num(msg, "delay", 0), 0.0, double(NativeEngine::kRate) * 10));
+        std::weak_ptr<Session> weak = sp;
+        std::thread([weak, onMain = onMain_, file, delay, req, this] {
+            std::string error;
+            auto p = NativeEngine::decodePreview(file, error);
+            if (p) p->delay = delay;
+            onMain([this, weak, p, error, req] {
+                auto s2 = weak.lock();
+                if (!s2) return;
+                if (!p || !native_)
+                    return send(*s2, {{"t", "error"}, {"code", "preview"}, {"for", "nativePreview"}, {"message", p ? "Native playback isn't on." : kAppStart + " can't play that file (" + error + ")."}, {"req", req}});
+                const double frames = double(p->l.size());
+                native_->preview(p);
+                send(*s2, {{"t", "nativePreview"}, {"req", req}, {"frames", frames}, {"rate", NativeEngine::kRate}});
+            });
+        }).detach();
+        return true;
+    }
     // Calibrate for the microphone in Native (rec 18): a beep out of the Mac's output (Native plays it) into the
     // microphone, its round trip kept for that input and buffer size, as Calibrate keeps the interface's.
     //   nativeMicCalibrate  ->  nativeMicCalibrated {ok, frames, error?}
