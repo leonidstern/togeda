@@ -15,7 +15,7 @@ mod cfbw;
 mod metamodel;
 mod objects;
 mod objw;
-mod pcm;
+pub(crate) mod pcm;
 pub mod read;
 pub mod sequence;
 pub mod write;
