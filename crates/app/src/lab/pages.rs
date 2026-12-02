@@ -58,6 +58,8 @@ pub static PAGES: &[Page] = &[
         about: "The Session View smaller and with thin lines, to pick from. S1 is today's.", draw: super::sess_opts::session_options },
     Page { name: "Canvas options", group: Group::Timeline, covers: &[], keys: "",
         about: "The arrangement's canvas (lanes, lines, grid) to pick from, behind the same clips. C1 is today's.", draw: super::canvas_opts::canvas_options },
+    Page { name: "MIDI Map options", group: Group::Timeline, covers: &[], keys: "",
+        about: "The MIDI menu's Map tab packed tighter, to pick from. MP1 is today's.", draw: super::map_opts::map_options },
 ];
 
 fn ink() -> gpui::Hsla { theme::c(theme::FG_2) }
