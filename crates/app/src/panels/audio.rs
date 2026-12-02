@@ -20,6 +20,8 @@ pub enum AudioEvent { Close, /// A dropout in the list was clicked: the playhead
     Track(String),
     /// Safe mode was switched in the menu: the window sends the chains and the snapshot again.
     Safe(bool),
+    /// Load Next Track (safe mode): the next track whose plug-ins are off loads them.
+    SafeNext,
     /// Engine Rate picked (Hz): the pref is written, the window starts the engine again at it.
     Rate(u32) }
 
@@ -243,6 +245,8 @@ impl Render for AudioMenu {
             body = body.child(div().flex().flex_col().gap(theme::sp(1.5))
                 .child(Checkbox::new("audio-safe", "Safe mode: plug-ins off for this project", safe)
                     .on_toggle(move |on, _, cx| { v.update(cx, |_, cx| { cx.emit(AudioEvent::Safe(on)); cx.notify(); }).ok(); }))
+                .when(safe, |d| d.child(div().child(Push::new("audio-safe-next", "Load Next Track").small()
+                    .on_click(cx.listener(|_, _, _, cx| { cx.emit(AudioEvent::SafeNext); cx.notify(); })))))
                 .child(Checkbox::new("audio-sleep", "Sleep silent plug-ins", crate::session::sleep_silent())
                     .on_toggle(move |on, _, cx| { v2.update(cx, |m, cx| { m.with_live(cx, |l| l.set_sleep(on)); cx.notify(); }).ok(); })));
         }
