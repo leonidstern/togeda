@@ -1,5 +1,6 @@
 //! Getting audio in (web main.tsx `importAt`, `dropItem`, the Cmd+V rule): File › Import Audio…, files dragged from the
-//! Finder onto the arrangement, Cmd+V with files copied in the Finder, and a double-click on a file in Project Audio.
+//! Finder onto the arrangement, Cmd+V with files copied in the Finder, and a My Library file from the browser
+//! (dragged, or a double-click).
 //! Each file is kept in the project's Audio Files and read by the app (WAV only without it), then goes in as one Undo
 //! step: the first onto the track it was put on, every other file on a new track right under it
 //! (editor_core::import::place_audio).
@@ -180,19 +181,8 @@ impl Timeline {
         }).detach();
     }
 
-    /// A file of Project Audio put on the selected audio track at the playhead, else on a new track (double-click).
-    pub(in crate::app) fn add_project_file(&mut self, hash: &str, cx: &mut Context<Self>) {
-        let Some(doc) = self.doc.clone() else { return };
-        let Some(f) = doc.read(cx).song.files.iter().find(|f| f.hash == hash && !f.deleted).cloned() else { return self.status("That file is gone from the project.") };
-        let sel = doc.read(cx).selected_track.clone().filter(|t| self.rows().contains(t));
-        let tick = edit::snap(self.position(), self.grid_step()) * PPQ;
-        let items = vec![(f.hash.clone(), f.frames, f.name.clone())];
-        let w = Where { onto: sel.clone(), after: sel, tick, paste: false };
-        self.place_sounds(items, vec![tick; 1], w, HashMap::new(), vec![], "", cx);
-    }
-
-    /// A Place's or My Library's file put on the selected audio track at the playhead, else on a new track
-    /// (double-click), as a Project Audio file is.
+    /// A My Library file put on the selected audio track at the playhead, else on a new track
+    /// (double-click).
     pub(in crate::app) fn add_fetched_file(&mut self, name: &str, from: &FileFrom, cx: &mut Context<Self>) {
         let Some(doc) = self.doc.clone() else { return };
         let sel = doc.read(cx).selected_track.clone().filter(|t| self.rows().contains(t));
@@ -200,20 +190,15 @@ impl Timeline {
         let w = Where { onto: sel.clone(), after: sel.or_else(|| self.rows().last().cloned()), tick, paste: false };
         self.fetch_then_import(name.to_string(), from.clone(), w, cx);
     }
-    /// Reads a Place's file through the app, or downloads a My Library file from the project it came in (checked by
-    /// its SHA-256), into a scratch folder; then it goes in as a dropped file does (kept in Audio Files, one Undo step).
+    /// Downloads a My Library file from the project it came in (checked by its SHA-256) into a scratch folder; then it goes in as a dropped file does (kept in Audio Files, one Undo step).
     fn fetch_then_import(&mut self, name: String, from: FileFrom, w: Where, cx: &mut Context<Self>) {
-        let Some(live) = self.live() else { return self.status("Adding files from Places and My Library needs the Togeda app, which isn't connected.") };
+        let Some(live) = self.live() else { return self.status("Adding files from My Library needs the Togeda app, which isn't connected.") };
         self.status(format!("Getting {name}…"));
         let dir = crate::panels::browser::scratch_dir();
         let job = self.shared.job("An import");
         cx.spawn(async move |this, cx| {
             let _job = job;
             let got: anyhow::Result<PathBuf> = match from {
-                FileFrom::Place { place, path } => match live.clone().read_place(place, path).await {
-                    Ok(bytes) => (|| { std::fs::create_dir_all(&dir)?; let p = dir.join(&name); std::fs::write(&p, bytes)?; anyhow::Ok(p) })(),
-                    Err(e) => Err(e),
-                },
                 FileFrom::Library(f) => {
                     let site = editor_core::share::Site::from_env();
                     let l = live.clone();
@@ -222,7 +207,6 @@ impl Timeline {
                         editor_core::browse::fetch_library_file(&api, &sync::Edge::new(site.media.clone()), &f, &dir).await
                     }).await.unwrap_or_else(|e| Err(anyhow::anyhow!("{e}")))
                 }
-                FileFrom::Project => return,
             };
             let _ = this.update(cx, |this, cx| match got {
                 Ok(p) => this.import_audio(vec![p], w, cx),
@@ -231,7 +215,7 @@ impl Timeline {
         }).detach();
     }
 
-    /// Where a file dragged from Project Audio would land: the track row under the pointer and the grid line, drawn
+    /// Where a file dragged from the browser would land: the track row under the pointer and the grid line, drawn
     /// as a drop mark 1 px of the accent wide (cleared off the tracks).
     pub(in crate::app) fn file_over(&mut self, ev: &gpui::DragMoveEvent<crate::panels::browser::FileDrag>, cx: &mut Context<Self>) {
         let (ox, oy, _, _) = self.area.get();
@@ -245,28 +229,17 @@ impl Timeline {
         });
         if mark != self.file_drop { self.file_drop = mark; cx.notify(); }
     }
-    /// A Project Audio file dropped on the arrangement: on the audio track under the drop at the grid line, else
-    /// (below the tracks, on Main, on a MIDI track) on a new track; loops warp as on import.
-    pub(in crate::app) fn drop_project_file(&mut self, d: &crate::panels::browser::FileDrag, at: gpui::Point<gpui::Pixels>, cx: &mut Context<Self>) {
+    /// A My Library file dropped on the arrangement: fetched, then in as a file from the Finder goes in at
+    /// the drop (the audio track under it at the grid line, else a new track); loops warp as on import.
+    pub(in crate::app) fn drop_browser_file(&mut self, d: &crate::panels::browser::FileDrag, at: gpui::Point<gpui::Pixels>, cx: &mut Context<Self>) {
         self.file_drop = None;
-        let Some(doc) = self.doc.clone() else { return };
-        if d.from != FileFrom::Project {
-            // A Place's or My Library's file: fetched, then in as a file from the Finder goes in at the drop.
-            let (ox, oy, _, _) = self.area.get();
-            let (x, y) = (f32::from(at.x) - ox, f32::from(at.y) - oy);
-            let onto = self.track_at_xy(x, y);
-            let after = if onto.is_none() { self.rows().last().cloned() } else { None };
-            let w = Where { onto, after, tick: self.drop_tick(x, cx), paste: false };
-            return self.fetch_then_import(d.name.clone(), d.from.clone(), w, cx);
-        }
-        let Some(f) = doc.read(cx).song.files.iter().find(|f| f.hash == d.hash && !f.deleted).cloned() else { return self.status("That file is gone from the project.") };
+        if self.doc.is_none() { return; }
         let (ox, oy, _, _) = self.area.get();
         let (x, y) = (f32::from(at.x) - ox, f32::from(at.y) - oy);
         let onto = self.track_at_xy(x, y);
         let after = if onto.is_none() { self.rows().last().cloned() } else { None };
-        let tick = self.drop_tick(x, cx);
-        let items = vec![(f.hash.clone(), f.frames, f.name.clone())];
-        self.place_sounds(items, vec![tick], Where { onto, after, tick, paste: false }, HashMap::new(), vec![], "", cx);
+        let w = Where { onto, after, tick: self.drop_tick(x, cx), paste: false };
+        self.fetch_then_import(d.name.clone(), d.from.clone(), w, cx);
     }
     pub(in crate::app) fn file_drop_element(&self) -> Option<gpui::AnyElement> {
         let (x, y, h) = self.file_drop?;
@@ -344,63 +317,6 @@ impl Timeline {
             let _ = this.update(cx, |this, cx| this.sync_menus(cx));
         }).detach();
         answer
-    }
-
-    /// Export's Add the mix to Project Audio: the mix just written into Bounced Files is kept in Audio Files and listed
-    /// in Project Audio as one Undo step, on no track (ExportDialog.tsx addToProject).
-    pub(in crate::app) fn add_mix_to_project(&mut self, path: PathBuf, cx: &mut Context<Self>) {
-        let Some(doc) = self.doc.clone() else { return };
-        let (folder, rate) = { let d = doc.read(cx); (d.folder(), if d.song.rate > 0.0 { d.song.rate } else { 48000.0 }) };
-        let (live, peaks, shared) = (self.live(), self.data.peaks.clone(), self.shared.clone());
-        let job = shared.job("An import");
-        cx.spawn(async move |this, cx| {
-            let _job = job;
-            let (sounds, fails) = { let bg = cx.background_executor().clone(); ingest(&[path], &folder, rate, live, peaks, &bg).await };
-            let _ = this.update(cx, |this, cx| {
-                let Some(s) = sounds.first() else {
-                    *shared.status.lock().unwrap() = format!("Couldn't add the mix to Project Audio: {}", fails.first().cloned().unwrap_or_default());
-                    return;
-                };
-                let (hash, name, frames) = (s.hash.clone(), s.name.clone(), s.frames);
-                this.write("Add Mix to Project Audio", cx, |e| e.add_file(&hash, &name, frames, None, false));
-                this.status("Added the mix to Project Audio.");
-                cx.notify();
-            });
-        }).detach();
-    }
-
-    /// Load Demo Song (Project Audio, an empty project; old main.tsx loadDemo): the demo's stems are made, kept in
-    /// Audio Files and read by the app like dropped files, then its tracks, sections, clips and comped vocal takes go
-    /// in as one Undo step.
-    pub(in crate::app) fn load_demo(&mut self, cx: &mut Context<Self>) {
-        let Some(doc) = self.doc.clone() else { return };
-        let (folder, rate, bpm, empty) = { let d = doc.read(cx); (d.folder(), if d.song.rate > 0.0 { d.song.rate } else { 48000.0 }, if d.song.bpm > 0.0 { d.song.bpm } else { 120.0 }, d.song.clips.is_empty()) };
-        if !empty { return self.status("Load Demo Song works in an empty project: make a New Project first"); }
-        let (live, peaks, shared) = (self.live(), self.data.peaks.clone(), self.shared.clone());
-        self.status("Making the Demo Song…");
-        cx.spawn(async move |this, cx| {
-            let scratch = crate::panels::browser::scratch_dir();
-            let made = cx.background_executor().spawn({
-                let scratch = scratch.clone();
-                async move {
-                    editor_core::demo::write_stems(&scratch, bpm)?;
-                    Ok::<_, anyhow::Error>(editor_core::demo::stems().iter().map(|s| scratch.join(editor_core::demo::file_name(s))).collect::<Vec<_>>())
-                }
-            }).await;
-            let paths = match made { Ok(p) => p, Err(e) => { *shared.status.lock().unwrap() = format!("Couldn't make the Demo Song: {e}"); return; } };
-            let (sounds, fails) = { let bg = cx.background_executor().clone(); ingest(&paths, &folder, rate, live, peaks, &bg).await };
-            let _ = std::fs::remove_dir_all(&scratch);
-            let _ = this.update(cx, |this, cx| {
-                if let Some(f) = fails.first() { return this.status(format!("Couldn't make the Demo Song: {f}")); }
-                let got: Vec<(String, f64)> = sounds.iter().map(|s| (s.hash.clone(), s.frames)).collect();
-                let by = doc.read(cx).user.clone();
-                match this.write("Load Demo Song", cx, |e| editor_core::demo::write(e, &got, &by)) {
-                    Some(true) => this.status("Loaded the Demo Song"),
-                    _ => this.status("Load Demo Song works in an empty project: make a New Project first"),
-                }
-                cx.notify();
-            });
-        }).detach();
     }
 
     /// Files that came into the app by themselves (originals downloaded, a version's mix for Listen, online.rs): their

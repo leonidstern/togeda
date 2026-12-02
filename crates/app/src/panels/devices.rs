@@ -148,9 +148,7 @@ pub fn drop_index(t: &Track, unit: &str, target: Option<&str>) -> usize {
 }
 
 /// An instrument plays a MIDI track's notes from its first slot (client.ts isInstrument).
-pub fn is_instrument(p: &PluginDesc) -> bool {
-    p.category == "Instrument" || (p.format.eq_ignore_ascii_case("clap") && p.tags.as_deref().unwrap_or("").split('|').any(|t| t == "instrument"))
-}
+pub fn is_instrument(p: &PluginDesc) -> bool { editor_core::plugin_filters::is_instrument(p) }
 
 /// The picker's list: what matches `q` (name, maker, category), a MIDI track's instruments first; instruments only on
 /// a MIDI track. Sorted by name.
@@ -180,9 +178,9 @@ enum Pick { Add, Swap(String) }
 #[derive(Clone, Debug)]
 pub struct FxDrag { pub track: String, pub unit: String, pub name: String }
 
-/// A plug-in dragged from the browser's Plug-ins.
+/// A plug-in dragged from the browser's Plug-ins, or one of its sounds from inside its row (`sound`).
 #[derive(Clone, Debug)]
-pub struct PluginDrag { pub id: String, pub name: String }
+pub struct PluginDrag { pub id: String, pub name: String, pub sound: Option<editor_core::surf::Item> }
 
 pub struct DragGhost(pub String);
 impl Render for DragGhost {
@@ -537,10 +535,10 @@ impl DevicePanel {
                 self.focus_search = true;
                 cx.notify();
             }
-            super::DocEvent::AddPlugin { id, index } => {
+            super::DocEvent::AddPlugin { id, index, sound } => {
                 self.sel_track = self.doc.read(cx).selected_track.clone();
                 let Some(p) = self.lib.as_ref().and_then(|l| l.read(cx).plugins.iter().find(|p| &p.id == id).cloned()) else { return };
-                if let Err(why) = self.add_at(&p, Some(*index), cx) { self.doc.update(cx, |d, _| d.last_step = Some(why)); }
+                if let Err(why) = self.add_with_sound(&p, Some(*index), sound.clone(), cx) { self.doc.update(cx, |d, _| d.last_step = Some(why)); }
                 cx.notify();
             }
             _ => {}
@@ -678,7 +676,7 @@ impl DevicePanel {
         let Some(t) = self.track(cx) else { return };
         let Some(p) = self.lib.as_ref().and_then(|l| l.read(cx).plugins.iter().find(|p| p.id == d.id).cloned()) else { return };
         let i = target.as_deref().and_then(|u| first_index(&t, u));
-        if let Err(why) = self.add_at(&p, i, cx) { self.doc.update(cx, |d, _| d.last_step = Some(why)); }
+        if let Err(why) = self.add_with_sound(&p, i, d.sound.clone(), cx) { self.doc.update(cx, |d, _| d.last_step = Some(why)); }
         cx.notify();
     }
     fn rename(&mut self, rack: &str, window: &mut Window, cx: &mut Context<Self>) {

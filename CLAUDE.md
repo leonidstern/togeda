@@ -846,7 +846,7 @@ follow, add one line here in the same PR.
   recs 1-6 and 8): Togeda is a normal
   Mac app (Dock icon always, closing the window keeps it running, Window ›
   Togeda Cmd+0); no Bridge menu; the menu bar icon only when Settings ›
-  General asks; one Togeda Settings window (General, Plug-ins, Places; MIDI controllers are the MIDI menu's since 2026-12-02);
+  General asks; one Togeda Settings window (General, Plug-ins; MIDI controllers are the MIDI menu's since 2026-12-02);
   no pairing in the app's UI since B3 (no Browsers tab or notice; its panel
   says "Plug-ins ready" and shows a code only while a dev user's page waits);
   inside the window the page says "Plug-ins" (info bar "Plug-ins ·
@@ -1441,6 +1441,17 @@ follow, add one line here in the same PR.
   (native io/DevicePick.h); templates (editor_core/templates.rs, `Editor::make_template_from`): File › Save as Template… into
   ~/Music/Togeda/Templates with plug-ins and settings, no clips unless Include Audio, New from Template ▸ with Default for
   New Projects (pref `defaultTemplate`), a fresh history and id per project; `togeda new --from` the same.
+- No Project Audio list (Leo 2026-12-02, "remove this section and its features", after double-click kept stacking
+  clips): the Mac app's browser has no Project Audio section, Unused filter, double-click add, Load Demo Song or Export's
+  Add the mix to Project Audio. The files stay in the project (Share's Choose Files… still lists the ones no clip plays).
+  Then (Leo 2026-12-02, "remove tracks, recodings, places, show collections right away"): no Tracks, Recordings or
+  Places sections (nor Settings' Places tab); the browser is Projects, Sections, My Library, Plug-ins, with the five
+  Collections always open.
+  Bitwig-style browser (Leo 2026-12-02, pins "like this" on option 1 and "go" on option 5 of the browser variants page):
+  a source icon row on top (Projects, Sections, My Library, Plug-ins, then the five Collections as color squares), search
+  under it, Kind/Vendor/Category/Format filters on the plug-in list (editor_core plugin_filters.rs), one line a result;
+  a plug-in's › lists its sounds in the list (Library, Its Presets: preset files on disk, Mine), ‹ goes back, and a drag
+  or double-click adds the plug-in with that sound (`AddPlugin.sound`, surf.rs `add_with_sound`).
 - Opus proxies only for shared projects (Leo 2026-10-29, solo server use
   option 4): uploads always get peaks; the proxy is made once a project with
   the file has another member or a share link on (reviews don't count),

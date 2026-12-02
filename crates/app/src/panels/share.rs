@@ -36,7 +36,7 @@ impl Global for SignInLink {}
 struct Local {
     plan: Option<SharePlan>,
     history: bool,
-    /// Unused Project Audio files ticked to go along.
+    /// Files no clip plays, ticked to go along.
     keep: Vec<String>,
     choosing: bool,
     /// Put Online is running: its step in words.
@@ -429,7 +429,7 @@ impl ShareSheet {
                 if plan.sent_bytes(&l.keep) > 5_000_000_000 { body = body.child(grey(share::BIG_TEXT)); }
                 if !plan.unused.is_empty() {
                     body = body.child(div().flex().items_center().gap(theme::sp(2.))
-                        .child(div().flex_1().min_w_0().text_size(px(theme::T_SM)).child(plan.not_sent_line(&l.keep).unwrap_or_else(|| "Every file in Project Audio is sent.".into())))
+                        .child(div().flex_1().min_w_0().text_size(px(theme::T_SM)).child(plan.not_sent_line(&l.keep).unwrap_or_else(|| "Every file in the project is sent.".into())))
                         .child(Push::new("choose", if l.choosing { "Done Choosing" } else { "Choose Files…" }).small().disabled(going.is_some())
                             .on_click(cx.listener(|this, _, _, cx| { if let Stage::Local(l) = &mut this.stage { l.choosing = !l.choosing; } cx.notify(); }))));
                 }
