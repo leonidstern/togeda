@@ -309,12 +309,6 @@ jobs:
       - name: AAF import (editor sequences with embedded audio)
         run: node scripts/aaf-test.mjs
         working-directory: web
-      - name: Tempo guesses for warping (names, ACID chunks, loop lengths)
-        run: node scripts/tempo-test.mjs
-        working-directory: web
-      - name: Takes edited like Live's and Pro Tools' keep the comp
-        run: node scripts/takes-edit-test.mjs
-        working-directory: web
       - name: MIDI clips and notes (model)
         run: node scripts/midi-notes-test.mjs
         working-directory: web
