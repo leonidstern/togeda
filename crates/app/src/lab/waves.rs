@@ -84,7 +84,7 @@ fn peaks(s: Sound) -> Peaks {
         .iter().find(|(k, _)| *k == s).map(|(_, p)| p.clone()).unwrap()
 }
 
-fn clip(id: &str, name: &str, sound: Option<Sound>) -> Clip {
+pub(super) fn clip(id: &str, name: &str, sound: Option<Sound>) -> Clip {
     Clip {
         id: id.into(), name: name.into(), start_beats: 0.0, len_beats: BEATS, hash: sound.map(|_| format!("lab-{id}")),
         notes: vec![], vel: vec![], repeats: vec![], color: None, mute: false, lock: false, fades: None, gain: vec![],
@@ -93,11 +93,11 @@ fn clip(id: &str, name: &str, sound: Option<Sound>) -> Clip {
 
 /// What a row draws: the clip, its track's color, and how it sits.
 #[derive(Clone)]
-struct Shown { c: Clip, color: u32, midi: bool, sound: Option<Sound>, take: bool, folded: bool, handles: bool }
+pub(super) struct Shown { c: Clip, color: u32, midi: bool, sound: Option<Sound>, take: bool, folded: bool, handles: bool }
 
-fn shown(c: Clip, color: u32, sound: Option<Sound>) -> Shown { Shown { c, color, midi: false, sound, take: false, folded: false, handles: false } }
+pub(super) fn shown(c: Clip, color: u32, sound: Option<Sound>) -> Shown { Shown { c, color, midi: false, sound, take: false, folded: false, handles: false } }
 
-fn draw(s: Shown, w: f32, h: f32) -> AnyElement {
+pub(super) fn draw(s: Shown, w: f32, h: f32) -> AnyElement {
     canvas(|_, _, _| (), move |b, _, window, cx| {
         crate::app::paint_lab_clip(&s.c, s.color, s.midi, s.sound.map(peaks), s.take, s.folded, s.handles, b, window, cx)
     }).w(px(w)).h(px(h)).flex_none().into_any_element()

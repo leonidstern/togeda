@@ -8,10 +8,11 @@
 //! one line on what it is, the keys it takes, and `draw`. `draw` lays its states out with `Grid`, which also writes
 //! each cell's words ("Push · Main · Off") for `--words` and for agents that check without pixels.
 mod pages;
-mod waves;
+pub(super) mod waves;
 mod ruler_opts;
 mod line_opts;
 mod bar_opts;
+mod color_opts;
 
 use crate::kit::{self, theme};
 use gpui::{AnyElement, Context, Entity, FontWeight, IntoElement, Render, SharedString, Window, div, prelude::*, px};

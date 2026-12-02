@@ -50,6 +50,8 @@ pub static PAGES: &[Page] = &[
         about: "Proposals to pick from: fades (F), clip gain and automation lines (G) and the tempo track's line (T), each with today's look first.", draw: super::line_opts::line_options },
     Page { name: "Toolbar options", group: Group::Timeline, covers: &[], keys: "",
         about: "Proposals to pick from: the toolbar's displays (D) and an icon for Automation (A). D1 and A1 are today's.", draw: super::bar_opts::toolbar_options },
+    Page { name: "Track color options", group: Group::Timeline, covers: &[], keys: "",
+        about: "Track palettes to pick from, as swatches and as clips with their waveforms. P1 is today's.", draw: super::color_opts::color_options },
 ];
 
 fn ink() -> gpui::Hsla { theme::c(theme::FG_2) }

@@ -52,7 +52,44 @@ pub fn toolbar_options(lab: &mut Lab, _: &mut Window, _: &mut Context<Lab>) -> A
     a = a.child(row(lab, "Automation", "A4 · lit while lanes show (on)", header_row(div().flex().items_center().justify_center().w(px(theme::H_CTL_SM + 6.0)).h(px(theme::H_CTL_SM)).rounded(px(theme::R2)).bg(theme::c(theme::FILL_4)).child(auto_glyph()).into_any_element())));
     a = a.child(row(lab, "Automation", "A5 · in the info bar's icon row, beside Audio and MIDI", div().flex().items_center().gap(theme::sp(2.)).h(px(theme::H_CTL_SM)).px(theme::sp(2.)).bg(theme::c(theme::FILL_1_SOLID))
         .child(small("Saved")).child(icon::glyph(Icon::Gauge, 16).text_color(theme::c(theme::FG_2))).child(icon::glyph(Icon::Midi, 16).text_color(theme::c(theme::FG_2))).child(auto_glyph()).child(icon::glyph(Icon::Keyboard, 16).text_color(theme::c(theme::FG_2)))));
+    // The toolbar's middle lined up (Leo 2026-12-02, "now feels a bit off alltogether, propose options how to align
+    // it better"): the same parts, heights and groups changed.
+    let seg = |_id: &str| div().flex().flex_none().items_center().p(theme::sp(0.5)).gap(theme::sp(0.5)).rounded(px(theme::R2)).bg(theme::c(theme::FILL_2));
+    let item = |s: &str, w: f32| div().flex().items_center().justify_center().w(px(w)).h(theme::sp(6.)).rounded(px(theme::R1)).text_size(px(theme::T_BASE)).text_color(theme::c(theme::FG)).child(s.to_string());
+    let field = |s: &str, h: f32| div().flex().items_center().h(px(h)).px(theme::sp(2.)).rounded(px(theme::R2)).bg(theme::c(theme::FILL_2)).text_size(px(theme::T_SM)).text_color(theme::c(theme::FG)).child(s.to_string());
+    let transport = || seg("tr").child(item("▶", 36.0)).child(item("■", 36.0)).child(div().text_color(theme::c(theme::DANGER)).child(item("●", 36.0)));
+    let looping = || seg("lp").child(item("1.1.1", 56.0)).child(item("⟳", 36.0)).child(item("4.0.0", 56.0));
+    let gap = |n: f32| div().w(theme::sp(n)).flex_none();
+    let mut m = div().flex().flex_col();
+    m = m.child(row(lab, "Toolbar middle", "M1 · now: 22 px fields beside 28 px groups, gaps uneven",
+        div().flex().items_center().gap(theme::sp(2.)).child(field("Snap 1/16", 22.0)).child(field("Nudge Grid", 22.0)).child(transport()).child(looping())
+            .child(field("120 BPM", 22.0)).child(field("4 / 4", 22.0)).child(gap(2.)).child(field("1.1.1", 22.0))));
+    m = m.child(row(lab, "Toolbar middle", "M2 · one height: every field 28 px, as the groups",
+        div().flex().items_center().gap(theme::sp(2.)).child(field("Snap 1/16", 28.0)).child(field("Nudge Grid", 28.0)).child(transport()).child(looping())
+            .child(field("120 BPM", 28.0)).child(field("4 / 4", 28.0)).child(field("1.1.1", 28.0))));
+    m = m.child(row(lab, "Toolbar middle", "M3 · the displays in one group, like the transport",
+        div().flex().items_center().gap(theme::sp(2.)).child(field("Snap 1/16", 28.0)).child(field("Nudge Grid", 28.0)).child(transport()).child(looping())
+            .child(seg("ds").child(item("120 BPM", 72.0)).child(item("4 / 4", 44.0)).child(item("1.1.1", 56.0)))));
+    m = m.child(row(lab, "Toolbar middle", "M4 · M3, and Snap with Nudge as one group too",
+        div().flex().items_center().gap(theme::sp(2.)).child(seg("sn").child(item("Snap 1/16", 80.0)).child(item("Nudge Grid", 84.0))).child(transport()).child(looping())
+            .child(seg("ds").child(item("120 BPM", 72.0)).child(item("4 / 4", 44.0)).child(item("1.1.1", 56.0)))));
+    m = m.child(row(lab, "Toolbar middle", "M5 · M4 with wider, equal gaps between the groups",
+        div().flex().items_center().gap(theme::sp(4.)).child(seg("sn").child(item("Snap 1/16", 80.0)).child(item("Nudge Grid", 84.0))).child(transport()).child(looping())
+            .child(seg("ds").child(item("120 BPM", 72.0)).child(item("4 / 4", 44.0)).child(item("1.1.1", 56.0)))));
+    // The transport in color (Leo, "maybe add color to these"): Play, Stop and Record's glyphs.
+    let colored = |play: theme::Col, stop: theme::Col, rec: theme::Col| seg("tc")
+        .child(div().text_color(theme::c(play)).child(item("▶", 36.0)))
+        .child(div().text_color(theme::c(stop)).child(item("■", 36.0)))
+        .child(div().text_color(theme::c(rec)).child(item("●", 36.0)));
+    let mut t = div().flex().flex_col();
+    t = t.child(row(lab, "Transport", "C1 · now: white, Record red", div().flex().items_center().gap(theme::sp(2.)).child(colored(theme::FG, theme::FG, theme::DANGER))));
+    t = t.child(row(lab, "Transport", "C2 · Play green, Stop white, Record red (Logic, Pro Tools)", div().flex().items_center().gap(theme::sp(2.)).child(colored(theme::LEVEL, theme::FG, theme::DANGER))));
+    t = t.child(row(lab, "Transport", "C3 · Play green, Stop grey, Record red", div().flex().items_center().gap(theme::sp(2.)).child(colored(theme::LEVEL, theme::FG_2, theme::DANGER))));
+    t = t.child(row(lab, "Transport", "C4 · all grey until on: Play lit green while playing, Record red while recording (Live)", div().flex().items_center().gap(theme::sp(2.))
+        .child(colored(theme::FG_2, theme::FG_2, theme::FG_2)).child(small("stopped")).child(colored(theme::LEVEL, theme::FG_2, theme::FG_2)).child(small("playing"))));
     div().flex().flex_col()
+        .child(section("The toolbar's middle, lined up", m))
+        .child(section("The transport's colors", t))
         .child(section("The displays (counter, tempo, signature)", d))
         .child(section("Automation: the button above the track headers", a))
         .into_any_element()

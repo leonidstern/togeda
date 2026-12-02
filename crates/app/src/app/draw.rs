@@ -1167,7 +1167,7 @@ fn paint_gain(window: &mut Window, seen: (f32, f32), top: f32, bottom: f32, pts:
             }
         }
         for p in pts {
-            window.paint_quad(fill(rect(p.0 - 2.0, y(p.1) - 2.0, 5.0, 5.0), ink));
+            window.paint_quad(fill(rect(p.0 - 2.5, y(p.1) - 2.5, 5.0, 5.0), ink)); // centred on the line (Leo 2026-12-02)
         }
     });
 }
