@@ -976,11 +976,13 @@ bool NativeEngine::heardAt(double ms, double& frame) const {
         std::atomic_thread_fence(std::memory_order_acquire);
         if (heardSeq_.load(std::memory_order_relaxed) != a) continue;
         const int lat = outLatency_.load(std::memory_order_relaxed);
-        if (playing && ms >= fromMs && (ms - fromMs) * rate_ / 1000.0 < lat) {  // the Play's first sound isn't out yet
+        double f = double(pos) + (ms - at) * rate_ / 1000.0 - lat;
+        // The Play's first sound isn't out yet: held at where it started (only before that place, so a render that
+        // ran ahead of the clock, as in tests, still reads its own frames).
+        if (playing && ms >= fromMs && (ms - fromMs) * rate_ / 1000.0 < lat && f < double(from)) {
             frame = double(from);
             return true;
         }
-        double f = double(pos) + (ms - at) * rate_ / 1000.0 - lat;
         bool on = false;
         int64_t ls = 0, le = 0;
         // Within the loop: a moment just after a wrap is heard at the loop's end, not before its start.
