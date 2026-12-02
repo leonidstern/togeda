@@ -1031,6 +1031,7 @@ mod tests {
         let own = third.own_peer_set();
         assert!(own.contains(&p1) && !own.contains(&ap), "{own:?}");
         assert!(third.agent_edits().iter().any(|e| e.by == "Claude"), "the agent's run still shows as an agent's");
+    }
 
     /// Groups and VCAs are rows of the timeline (no clips), each track names the groups it sits in, a move passes
     /// over a group's row, and the engine's tracks stay the clip tracks then the groups and VCAs.

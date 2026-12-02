@@ -202,7 +202,9 @@ fn agent_edits_skip_the_persons_own_earlier_sessions() {
     a.import(&b.export_snapshot()).unwrap();
     assert_eq!(agent_edits(&a.doc).len(), 1);
     assert!(agent_edits_for(&a.doc, &[2].into()).is_empty());
+}
 
+#[test]
 fn lock_for_agents_sets_and_clears_a_midi_clips_lock() {
     let mut ed = open(1);
     let t = ed.add_midi_track("Lead", None, None);
