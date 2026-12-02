@@ -200,7 +200,7 @@ impl Trace {
 
     /// What a key or click since `t` ran: the newest command, press or edit's first word ("" for none).
     pub fn cause_since(&self, t: i64) -> String {
-        self.cur.events.iter().rev().take_while(|e| e.t >= t)
+        self.cur.events.iter().rev().filter(|e| e.t >= t)
             .find(|e| matches!(e.k.as_str(), "cmd" | "press" | "edit"))
             .and_then(|e| e.d.split(' ').next()).unwrap_or("").to_string()
     }
@@ -210,7 +210,7 @@ impl Trace {
 
     /// Ends the open probe: its line gets "→ " and what changed between the glances (and the lines it caused), or
     /// "→ nothing changed" (", N times in a row" when the same thing did nothing again).
-    pub fn finish(&mut self, _now: i64, after: Glance) {
+    pub fn finish(&mut self, now: i64, after: Glance) {
         let Some(p) = self.probe.take() else { return };
         let Some((seq, _)) = p.ev else { return };
         let Some(i) = seq.checked_sub(self.base).map(|i| i as usize).filter(|&i| i < self.cur.events.len()) else { return };
@@ -218,7 +218,7 @@ impl Trace {
         if e.d.contains(" → ") { return; }
         let mut parts = changes(&p.state, &after, 6);
         // An edit says it wrote by itself (its edit line), so its own count of edits isn't news.
-        let wrote = e.k == "edit" || p.also.iter().any(|a| a == "then edit") || parts.iter().any(|x| x.starts_with("edits "));
+        let wrote = e.k == "edit" || p.also.iter().any(|a| a == "then edit");
         if wrote { parts.retain(|x| !x.starts_with("edits ")); }
         let told: Vec<String> = parts.iter().filter_map(|x| x.split(' ').next().map(String::from)).collect();
         for a in &p.also {
@@ -230,7 +230,7 @@ impl Trace {
         }
         if parts.is_empty() && wrote { self.dead = (String::new(), 0, 0); return; }
         let did = if parts.is_empty() {
-            let name = format!("{} {}", e.k, e.d.split(' ').next().unwrap_or(""));
+            let name = format!("{} {}", e.k, e.d);
             self.dead = if self.dead.0 == name && p.at - self.dead.1 < AGAIN_MS { (name, p.at, self.dead.2 + 1) } else { (name, p.at, 1) };
             if self.dead.2 > 1 { format!("nothing changed, {} times in a row", self.dead.2) } else { "nothing changed".into() }
         } else {
@@ -238,13 +238,15 @@ impl Trace {
             cut(&parts.iter().take(6).cloned().collect::<Vec<_>>().join("; "), 240)
         };
         self.cur.events[i].d.push_str(&format!(" → {did}"));
+        if now - self.wrote > WRITE_EVERY_MS { self.flush(now); }
     }
 
     /// The open probe takes the first key, press, command or edit line after it began as its own; other lines it
     /// caused are said on that line ("sheet Share opened", "menu opened", "then play").
     fn watch(&mut self, seq: u64, now: i64, kind: &str, d: &str) {
         let Some(p) = self.probe.as_mut() else { return };
-        let until = if kind == "edit" && p.ev.is_none() && p.press { DRAG_MS } else { PROBE_MS };
+        // A press held (a drag) may take its line when it lets go, as long as probe_wants waits for it.
+        let until = if p.ev.is_none() && p.press { DRAG_MS } else { PROBE_MS };
         if now < p.at - 50 || now > p.at + until { return; }
         if p.ev.is_none() && matches!(kind, "key" | "press" | "cmd" | "edit") {
             p.ev = Some((seq, now));
@@ -272,8 +274,9 @@ impl Trace {
         let mut fresh = 0;
         for l in problems {
             if self.looks.seen.contains(l) { continue; }
-            self.looks.seen.insert(l.clone());
+            // Kept back when over the limits: it is said at a later check if it still shows.
             if fresh < 3 && self.looks.total < 40 {
+                self.looks.seen.insert(l.clone());
                 fresh += 1;
                 self.looks.total += 1;
                 self.event(now, "looks", cut(l, 240));
@@ -404,9 +407,12 @@ pub fn flags_of(evs: &[Ev]) -> Vec<Vec<&'static str>> {
         if (e.k == "lag" && ms >= 500) || e.k == "stutter" || (e.k == "slow" && ms >= 1000) { out[i].push("lag"); }
         if again_count(&e.d) >= 3 { out[i].push("again"); }
         if e.k == "cmd" {
-            let same = evs[..i].iter().rev().take_while(|p| e.t - p.t <= 10_000).filter(|p| p.k == "cmd" && p.d == e.d).count();
+            // A command's name is its line before " → " (what it did comes later and differs).
+            let name = |d: &str| d.split(" → ").next().unwrap_or("").to_string();
+            let me = name(&e.d);
+            let same = evs[..i].iter().rev().take_while(|p| e.t - p.t <= 10_000).filter(|p| p.k == "cmd" && name(&p.d) == me).count();
             if same >= 2 { out[i].push("retry"); }
-            if e.d == "Undo" && evs[..i].iter().rev().take_while(|p| e.t - p.t <= 5_000).any(|p| p.k == "edit") { out[i].push("quick-undo"); }
+            if me == "Undo" && evs[..i].iter().rev().take_while(|p| e.t - p.t <= 5_000).any(|p| p.k == "edit") { out[i].push("quick-undo"); }
         }
     }
     out
@@ -476,14 +482,21 @@ fn cut(s: &str, n: usize) -> String { s.chars().take(n).collect() }
 /// What differs between two glances, as "track t2→t3" (a value that came or went shows as "none"); at most `max`,
 /// then "+N more" (trace.ts `changes`).
 pub fn changes(before: &Glance, after: &Glance, max: usize) -> Vec<String> {
-    let show = |v: Option<&String>| match v { Some(v) if !v.is_empty() => cut(v, 48), _ => "none".to_string() };
+    let show = |v: Option<&String>, other: Option<&String>| match v {
+        // Two long values alike in their first 48 characters add a short hash of the whole, so the change still shows.
+        Some(v) if !v.is_empty() => if v.chars().count() > 48 && other.is_some_and(|o| cut(o, 48) == cut(v, 48)) {
+            format!("{}…#{}", cut(v, 48), &names_hash([v.as_str()])[..4])
+        } else { cut(v, 48) },
+        _ => "none".to_string(),
+    };
     let get = |g: &Glance, k: &str| g.iter().find(|(x, _)| x == k).map(|(_, v)| v.clone());
     let mut keys: Vec<&String> = before.iter().map(|(k, _)| k).collect();
     for (k, _) in after { if !keys.contains(&k) { keys.push(k); } }
     let mut out = vec![];
     for k in keys {
-        let (a, b) = (show(get(before, k).as_ref()), show(get(after, k).as_ref()));
-        if a != b { out.push(format!("{k} {a}→{b}")); }
+        let (x, y) = (get(before, k), get(after, k));
+        let (a, b) = (show(x.as_ref(), y.as_ref()), show(y.as_ref(), x.as_ref()));
+        if x.filter(|v| !v.is_empty()) != y.filter(|v| !v.is_empty()) { out.push(format!("{k} {a}→{b}")); }
     }
     if out.len() > max { let n = out.len() - max; out.truncate(max); out.push(format!("+{n} more")); }
     out
@@ -491,7 +504,8 @@ pub fn changes(before: &Glance, after: &Glance, max: usize) -> Vec<String> {
 
 /// Ids as a glance value: "c1,c2,c3 +4", or "" for none.
 pub fn some_ids(ids: &[String]) -> String {
-    if ids.len() > 3 { format!("{} +{}", ids[..3].join(","), ids.len() - 3) } else { ids.join(",") }
+    // Over 3, a hash of all of them, so another set of the same size still reads as a change.
+    if ids.len() > 3 { format!("{} +{} #{}", ids[..3].join(","), ids.len() - 3, &names_hash(ids.iter().map(String::as_str))[..4]) } else { ids.join(",") }
 }
 
 /// A track's fader, pan and mute as a glance value: "-3.5dB L20 M" (main.tsx `mixGlance`).
@@ -755,6 +769,16 @@ mod tests {
         t.event(T0 + 2000, "cmd", "Undo");
         let b = t.bundle(&Opts { now: T0 + 3000, ..Default::default() });
         assert!(b["flags"][0].as_str().unwrap().contains("!quick-undo"));
+        // What the Undo did comes after its name and keeps the flag; so does a retry whose outcomes differ.
+        let mut t = Trace::memory(T0);
+        t.event(T0, "edit", "Split");
+        t.begin(T0 + 1000, g(&[("clips", "c2")]), false);
+        t.event(T0 + 1001, "cmd", "Undo");
+        t.finish(T0 + 1400, g(&[("clips", "c1")]));
+        for i in 0..2 { t.event(T0 + 2000 + i, "cmd", format!("Undo → clips c{i}→c9")); }
+        let f = flags_of(t.events());
+        assert!(f[1].contains(&"quick-undo"), "{f:?}");
+        assert!(f[3].contains(&"retry"), "{f:?}");
     }
 
     #[test]
@@ -828,7 +852,14 @@ mod tests {
     #[test]
     fn glance_values() {
         assert_eq!(some_ids(&["a".into(), "b".into()]), "a,b");
-        assert_eq!(some_ids(&["a".into(), "b".into(), "c".into(), "d".into(), "e".into()]), "a,b,c +2");
+        let five = some_ids(&["a".into(), "b".into(), "c".into(), "d".into(), "e".into()]);
+        assert!(five.starts_with("a,b,c +2 #"), "{five}");
+        assert_ne!(five, some_ids(&["a".into(), "b".into(), "c".into(), "d".into(), "f".into()]));
+        // Long values alike at the start still show a change.
+        let long = |end: &str| vec![("clips".to_string(), format!("{}{end}", "x".repeat(60)))];
+        let c = changes(&long("1"), &long("2"), 6);
+        assert_eq!(c.len(), 1);
+        assert!(c[0].contains("…#"), "{c:?}");
         assert_eq!(mix_word(-3.54, -0.2, true), "-3.5dB L20 M");
         assert_eq!(mix_word(0.0, 0.0, false), "0dB C");
         assert_eq!(mix_word(1.0, 0.35, false), "1dB R35");
@@ -954,5 +985,10 @@ mod tests {
         t.looks(T0 + 5000, &p);
         assert_eq!(t.events().len(), 2, "each problem once");
         assert_eq!(flags_of(t.events())[0], ["layout"]);
+        // Over 3 new in one check: the rest wait for the next check.
+        let many: Vec<String> = (0..5).map(|i| format!("cut-off #x{i}")).collect();
+        t.looks(T0 + 10_000, &many);
+        t.looks(T0 + 15_000, &many);
+        assert_eq!(t.events().len(), 7, "3 then the other 2");
     }
 }

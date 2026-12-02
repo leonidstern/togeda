@@ -148,9 +148,10 @@ fn measure(on: String, window: &Window, cx: &mut App) {
     cx.defer(move |_| r.set(Some(Instant::now())));
     window.on_next_frame(move |_, _| {
         let end = Instant::now();
-        WAITED.with(|w| { let mut w = w.borrow_mut(); w.push((t0, end)); if w.len() > 30 { w.remove(0); } });
         let total = (end - t0).as_millis() as i64;
         if total < 200 { return; }
+        // Only a wait that has its lag line covers a freeze.
+        WAITED.with(|w| { let mut w = w.borrow_mut(); w.push((t0, end)); if w.len() > 30 { w.remove(0); } });
         let run = (ran.get().unwrap_or(end).max(t0) - t0).as_millis() as i64;
         let cause = trace::global().lock().map(|t| t.cause_since(t0_ms)).unwrap_or_default();
         trace::log_at(t0_ms, "lag", trace::lag_text(&on, total, run, (total - run).max(0), &cause));
@@ -185,12 +186,25 @@ thread_local! {
     static DRAG: RefCell<Option<Drag>> = const { RefCell::new(None) };
     static ROLL: RefCell<Option<Roll>> = const { RefCell::new(None) };
     static ROLLS: Cell<u64> = const { Cell::new(0) };
+    /// The window's size last frame and its changes so far: a resize is checked for layout once it rests.
+    static SIZE: Cell<(i32, i32)> = const { Cell::new((0, 0)) };
+    static RESIZES: Cell<u64> = const { Cell::new(0) };
 }
 
 /// Listens to the pointer before anything else in the window handles it (a paint-time listener of the window, so
 /// sheets and pop-ups that cover the rest are seen too). Drawn once per frame inside the Shell.
 pub(crate) fn senses() -> impl IntoElement {
-    gpui::canvas(|_, _, _| {}, |_, _, window, _| {
+    gpui::canvas(|_, _, _| {}, |_, _, window, cx| {
+        // A resize squeezes parts with no key or press to check after: check once it has rested half a second.
+        let vp = window.viewport_size();
+        let size = (f32::from(vp.width).round() as i32, f32::from(vp.height).round() as i32);
+        if SIZE.with(|s| s.replace(size)) != size {
+            let n = RESIZES.with(|r| { r.set(r.get() + 1); r.get() });
+            cx.spawn(async move |cx| {
+                cx.background_executor().timer(Duration::from_millis(500)).await;
+                if RESIZES.with(Cell::get) == n { cx.update(look); }
+            }).detach();
+        }
         window.on_mouse_event(|ev: &gpui::MouseDownEvent, phase, window, cx| {
             if phase != DispatchPhase::Capture { return; }
             let (x, y) = (f32::from(ev.position.x), f32::from(ev.position.y));
@@ -205,9 +219,11 @@ pub(crate) fn senses() -> impl IntoElement {
             let go = DRAG.with(|d| d.borrow_mut().as_mut().is_some_and(|d| !std::mem::replace(&mut d.waiting, true)));
             if !go { return; }
             let t = Instant::now();
+            let of = DRAG.with(|d| d.borrow().as_ref().map(|d| d.t0));
             window.on_next_frame(move |_, _| {
                 let ms = t.elapsed().as_millis() as i64;
-                DRAG.with(|d| if let Some(d) = d.borrow_mut().as_mut() {
+                // Only for the drag that asked: a frame after its release isn't the next drag's.
+                DRAG.with(|d| if let Some(d) = d.borrow_mut().as_mut().filter(|d| Some(d.t0) == of) {
                     d.waiting = false;
                     if ms > 50 { d.n += 1; d.worst = d.worst.max(ms); }
                 });

@@ -260,9 +260,9 @@ pub fn pop(items: Vec<MenuItem>, at: Point<Pixels>, window: &mut Window, cx: &mu
     flatten(items, &mut spec, &mut acts);
     // The system's menu fits itself: the trace says only where it was asked for and its rows.
     let on = editor_core::trace::pointer().filter(|p| editor_core::trace::now_ms() - p.at < 1500).map(|p| p.on).unwrap_or_default();
-    editor_core::trace::popup(&editor_core::trace::Popup { role: "menu".into(), at: Some(f32::from(at.y).round() as i64), rows: rows.len(), on, items: rows, ..Default::default() });
     let (tx, rx) = tokio::sync::oneshot::channel();
     if !hook(&spec, f32::from(at.x) as f64, f32::from(at.y) as f64, Box::new(move |p| { let _ = tx.send(p); })) { return; }
+    editor_core::trace::popup(&editor_core::trace::Popup { role: "menu".into(), at: Some(f32::from(at.y).round() as i64), rows: rows.len(), on, items: rows, ..Default::default() });
     let handle = window.window_handle();
     // The menu answers from AppKit's run loop, outside any GPUI update: the pick runs in a task of its own.
     cx.spawn(async move |cx| {
