@@ -22,6 +22,14 @@ pub fn nearest_rate(fps: f64, df: bool) -> Rate {
     Rate { fps: best.fps, df: df && dropable }
 }
 
+/// The project's picture rate (model.ts videoRate): the stored one nearest a listed rate, else 23.976.
+pub fn picture_rate(p: &project::types::Picture) -> Rate {
+    match p.rate.as_ref().and_then(Value::as_array) {
+        Some(a) if !a.is_empty() => nearest_rate(a[0].as_f64().unwrap_or(24.0), a.get(1).and_then(Value::as_bool).unwrap_or(false)),
+        _ => RATES[0].2,
+    }
+}
+
 /// What a video file is to the project: the `video` key and the rate (video.ts describe).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Described { pub video: Value, pub rate: Rate }

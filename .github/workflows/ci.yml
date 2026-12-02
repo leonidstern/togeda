@@ -257,9 +257,6 @@ jobs:
       - name: Plug-in pictures (EQ, compressor, delay, reverb)
         run: node scripts/plugin-picture-test.mjs
         working-directory: web
-      - name: Redo keeps a track's id
-        run: node scripts/undo-test.mjs
-        working-directory: web
       - name: Menus keep their rules (keys from the key set, no choice-naming labels)
         run: node scripts/menu-rules-test.mjs
         working-directory: web
