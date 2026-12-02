@@ -154,12 +154,18 @@ impl Shell {
             let _ = this.update_in(cx, |this, window, cx| {
                 match copied {
                     Ok((_, missing)) => {
+                        let file = saved.file.clone();
                         let line = tc::saved_line(&name, &tc::Saved { missing, ..saved });
                         // The browser's Projects list shows it.
                         if let Some((browser, _, _)) = &this.panels {
                             browser.read(cx).library().update(cx, |l, cx| { l.reload_projects(); cx.notify(); });
                         }
-                        this.say(cx, line);
+                        // The new project opens in its own tab, as File › Open… does (the save question first).
+                        #[cfg(feature = "native")]
+                        let opened = super::super::native_menus::open_project(cx, file);
+                        #[cfg(not(feature = "native"))]
+                        let opened = { let _ = file; false };
+                        this.say(cx, if opened { line.replace(" Open it with File › Open….", " Opening it in a new tab.") } else { line });
                         this.close_sheet(window, cx);
                     }
                     Err(e) => {

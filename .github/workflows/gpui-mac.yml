@@ -43,12 +43,14 @@ jobs:
       - name: Build (release bins and examples)
         working-directory: crates/app
         run: . "$HOME/.cargo/env" 2>/dev/null || true; cargo build --release --bins --examples
-      - name: Parity fixtures
-        run: pnpm install --frozen-lockfile && node crates/project/parity/make-projects.mjs
+      # The tests read the frozen fixtures in crates/fixtures (their ids are fixed), so they run before the
+      # fixtures are made again for the parity scripts below.
       - name: Tests (app, project, snapshot)
         run: |
           . "$HOME/.cargo/env" 2>/dev/null || true
           cargo test --release -p gpui-timeline -p togeda-project -p togeda-snapshot
+      - name: Parity fixtures
+        run: pnpm install --frozen-lockfile && node crates/project/parity/make-projects.mjs
       - name: Edit parity with the TypeScript
         run: |
           . "$HOME/.cargo/env" 2>/dev/null || true
