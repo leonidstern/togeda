@@ -1,12 +1,4 @@
-// Bytes as text: base64 for the api's JSON, Bridge messages and song files, hex for hashes. One copy for the page,
-// its workers and the headless CLI (no imports, so any of them can take it).
-
-/** Bytes as base64, 32 KB at a time: String.fromCharCode takes only so many arguments. */
-export function toBase64(b: Uint8Array): string {
-  let s = "";
-  for (let i = 0; i < b.length; i += 0x8000) s += String.fromCharCode(...b.subarray(i, i + 0x8000));
-  return btoa(s);
-}
+// Bytes as text: base64 from the api's JSON and plug-in states, hex for hashes (no imports, so any page can take it).
 
 /** Base64 to bytes (atob's: whitespace skipped, anything else not base64 throws). */
 export function fromBase64(s: string): Uint8Array {
