@@ -135,6 +135,8 @@ that play is printed through the plug-in host (src/print.rs: routing levels side
 `Bounced Files/.render/print-cache` keyed like Node's), so `bounce`, `consolidate` and `commit` work with plug-ins; parity runs
 them against a stand-in host (parity/fake-host.mjs). Printing with the Togeda app (`bounce --app`) isn't ported. `export --dawproject` is ported (dawproject.rs; the 10 ** (db / 20) gains use V8's own pow, `togeda_snapshot::pow::js_pow`, bit for bit; plug-in settings files are not covered by parity here, as the fixture has no plug-ins). `conform` (the picture tool) is not ported.
 
+them against a stand-in host (parity/fake-host.mjs). `bounce --app` drives the Togeda app through web/scripts/agent/togeda-agent.mjs (node, as Node does); parity covers its refusals (no app here), not a real export. `export --dawproject` and `conform` (the picture tool) are not ported.
+
 `loop` is ported, `--in <folder> --save <folder>` (the loop library of WAVs) too. `spectrum`, `level`, `masking`, `ab`,
 `analyze` (plain, `--vs` and `--at`, the last through the plug-in host: parity against the stand-in host), `compare` and `match` are ported (`ops_measure.rs`, `ops_freq.rs`, `ops_compare.rs`,
 `spectrum.rs`); each asks togeda-render through the one function `readbounce::bounce` (the same snapshot path as `bounce`).

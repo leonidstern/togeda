@@ -1273,7 +1273,7 @@ const script = [
     return [
       fx(["kick", "add", T]), fx(["snare", "add", T]), fx(["Keys", "add", T]), fx(["main", "add", T]),
       B(["{P}"]), B(["{P}"]), B(["{P}", "--json"]), B(["{P}", "--tail", "1"]), B(["{P}", "{R}/out/p.wav", "--from", "2", "--to", "5"]),
-      B(["{P}", "--track", "kick"]), B(["{P}", "--stems"]), B(["{P}", "{R}/pstems", "--stems", "--from", "1", "--to", "3", "--json"]), B(["{P}", "--dry"]), B(["{P}", "--app"], { gap: true }), // the Togeda app printing with no window isn't ported
+      B(["{P}", "--track", "kick"]), B(["{P}", "--stems"]), B(["{P}", "{R}/pstems", "--stems", "--from", "1", "--to", "3", "--json"]), B(["{P}", "--dry"]), B(["{P}", "--app"], { hdump: false }), B(["{P}", "--app", "--track", "kick"], { hdump: false }), B(["{P}", "--app", "--dry"]), B(["{P}", "--app", "--from", "2"], { env: { ...env, TOGEDA_PACKAGED: "1" }, hdump: false }), // the Togeda app is driven through togeda-agent.mjs (fails the same on both without the app)
       B(["{P}", "--track", "Sub Bass"]),
       ...(() => {
         const P = (args, o = {}) => W("process", args, { env: { ...env, TOGEDA_PARITY_NOW: "1700000000", NODE_OPTIONS: `--require ${join(HERE, "freeze-date.cjs")}` }, rdump: false, ...o });
