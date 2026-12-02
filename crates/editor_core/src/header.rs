@@ -67,6 +67,8 @@ pub struct Head {
 /// Whether a track's header and menu offer Record Enable: any track that takes clips, MIDI tracks too (pick 1: an
 /// armed MIDI track records and plays what a controller plays); not groups, VCAs or returns.
 pub fn can_arm(t: &project::types::Track) -> bool { project::edit::holds_clips(Some(t)) }
+/// The track menu's Role ▸ (web TRACK_ROLES): (menu word, role kept in the track; None takes it away).
+pub const ROLES: [(&str, Option<&str>); 6] = [("None", None), ("Drums", Some("drums")), ("Bass", Some("bass")), ("Chords", Some("chords")), ("Lead", Some("lead")), ("Pad", Some("pad"))];
 
 impl Head {
     /// The chips after the name in the web's order, each with its label (Protected by is a line under the inserts).
