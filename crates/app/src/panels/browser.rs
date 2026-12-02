@@ -234,6 +234,10 @@ pub fn items(section: Section, song: &Song, open_name: &str, lib: &Library, now:
                     let bar = (x.start / project::PPQ / num.max(1) as f64).floor() as i64 + 1;
                     let mut it = item(format!("s:{}", x.key), if x.name.is_empty() { "Section" } else { &x.name }, What::Section(x.start));
                     it.right = Some(format!("Bar {bar}"));
+                    // Its note for agents ("Verse @…") and a lock from Claude, in full under the name.
+                    let m = song.markers.iter().find(|m| m.id == x.key);
+                    let note = crate::sections::note_text(m.and_then(|m| m.about.as_deref()), m.is_some_and(|m| m.no_agent));
+                    if !note.is_empty() { it.sub = Some(note); }
                     it
                 })
                 .collect()
@@ -1171,7 +1175,7 @@ impl BrowserPanel {
         let has_target = target.is_some();
         let on = self.preview_on;
         let (v1, v2) = (cx.entity().downgrade(), cx.entity().downgrade());
-        let square = |id: &'static str, name: &'static str| div().id(id).role(gpui::Role::Button).aria_label(name).size(px(theme::H_CTL)).flex_none().flex().items_center().justify_center().rounded(px(theme::R2)).cursor_pointer();
+        let square = |id: &'static str, name: &'static str| div().id(id).role(gpui::Role::Button).aria_label(name).size(px(theme::H_CTL)).flex_none().flex().items_center().justify_center().rounded(px(theme::R2));
         // Preview on Click: the headphones, lit blue while on (web PreviewBar).
         let phones = crate::info::tip(square("preview-on-click", "Preview on Click"), if on { "Preview on click is on" } else { "Preview on click is off" })
             .aria_toggled(if on { gpui::Toggled::True } else { gpui::Toggled::False })

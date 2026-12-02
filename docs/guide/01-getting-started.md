@@ -186,7 +186,8 @@ shared with you show once you sign in.
   and Tab again to come back. **Cmd+=**, Pro Tools' Mix window key, works too.
 - **Detail View** (bottom): **Clip View** shows the selected clip, and
   **Track View** the selected track's plug-ins. Click **Clip** or **Track**
-  at its top left to switch. **Option+D** or **Hide** hides it. In Clip
+  at its top left to switch, and drag its top edge up or down to make it
+  taller or shorter. **Option+D** or **Hide** hides it. In Clip
   View, **Clip FX** renders a plug-in onto the clip (**Option+Shift+P**, or
   **Option+R** with the other key sets).
 - **Info bar** (bottom edge): tells you what the thing under the pointer

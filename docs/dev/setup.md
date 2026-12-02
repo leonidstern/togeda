@@ -36,10 +36,8 @@ cd edge/media && pnpm install && pnpm exec wrangler dev --local --port 8787 \
   --var APP_ORIGIN:http://localhost:5173 --var MEDIA_TOKEN_SECRET:dev
 cd services && MEDIA_TOKEN_SECRET=dev MEDIA_EDGE_URL=http://localhost:8787 \
   DAW_MEDIA=../build/daw-media PORT=8082 cargo run -p media-jobs
-# (start the api with MEDIA_TOKEN_SECRET=dev too), then
-# or run the end-to-end test (starts its own edge and media-jobs):
-MEDIA_JOBS_BIN=services/target/debug/media-jobs DAW_MEDIA=build/daw-media \
-  DATABASE_URL=... MEDIA_TOKEN_SECRET=dev node web/scripts/media-e2e.mjs http://localhost:4173/
+# (start the api with MEDIA_TOKEN_SECRET=dev too); the app's media path is tested by
+# native/tests/media-e2e.mjs (bridge.md).
 
 # Live sync: open these in two browsers, then
 #   http://localhost:5173/sync.html?dev_user=anna
@@ -47,52 +45,27 @@ MEDIA_JOBS_BIN=services/target/debug/media-jobs DAW_MEDIA=build/daw-media \
 # or run the two-browser test (starts and kills its own relay on :8090)
 RELAY_BIN=services/target/debug/relay node web/scripts/sync-e2e.mjs http://localhost:4173/
 
-# Arrangement view, then "Load Demo Song" (a dev user on localhost only; the web editor's own tests were
-# removed 2026-12-02, the editor is tested in crates/app: native.md)
-#   http://localhost:5173/arrange.html?dev_user=anna
-
-# Rack and plug-in presets: saving a rack and a plug-in to the account,
-# Compare, a plug-in card's Load Preset menu, the browser's Racks group, loading onto
-# another track, racks dragged between tracks' inserts (relay on :8107; needs
-# the api with MEDIA_EDGE_URL and the media edge above). Optional screenshot
-# folder (the guide's presets-*.png).
-DATABASE_URL=... RELAY_BIN=services/target/debug/relay BRIDGE_BIN=build-bridge/daw-bridge-headless \
-  node web/scripts/presets-e2e.mjs http://localhost:4173/
+# The listen view of the dev project (the editor is the native app: native.md)
+#   http://localhost:5173/p/00000000-0000-4000-8000-00000000da00?dev_user=anna
 
 # How the picture fixtures in web/scripts/fixtures were made (the CLI's and the sharing tests still use them).
-# fixtures/picture-v13.mp4 is the same picture with a tone from 2 s to 2.5 s (AAC):
-#   ffmpeg -i web/scripts/fixtures/picture.mp4 -f lavfi -i "sine=frequency=1000:sample_rate=48000:duration=7.007,volume='if(between(t,2,2.5),4,0)':eval=frame" \
-#     -map 0:v -map 1:a -c:v copy -c:a aac -b:a 64k -ac 2 -timecode 01:00:00:00 web/scripts/fixtures/picture-v13.mp4
 # fixtures/picture-h264-pcm.mov is an editor's .mov: H.264 with B-frames, the tone as 24-bit little-endian PCM (left only):
 #   ffmpeg -i web/scripts/fixtures/picture.mp4 -f lavfi -i "sine=frequency=1000:sample_rate=8000:duration=7.007,volume='if(between(t,2,2.5),4,0)':eval=frame" \
 #     -filter_complex "[1:a]pan=stereo|c0=c0|c1=0*c0[a]" -map 0:v -map "[a]" -c:v libx264 -preset slow -crf 34 -bf 2 -pix_fmt yuv420p \
 #     -c:a pcm_s24le -timecode 01:00:00:00 web/scripts/fixtures/picture-h264-pcm.mov
-# fixtures/conform-v1.mp4 and conform-v2.mp4: 160×90 VP9 from 00:59:57:00, a leader with a flash on frame 24,
-# then shots A to E; v2 trims A, adds X, moves E up, takes B out and is regraded a little:
+# fixtures/conform-v1.mp4: 160×90 VP9 from 00:59:57:00, a leader with a flash on frame 24, then shots A to E:
 #   R=24000/1001; S=160x90
 #   gen(){ ffmpeg -v error -y -f lavfi -i "$1" -frames:v $2 -r $R -pix_fmt yuv420p -c:v ffv1 $3.mkv; }
 #   gen "color=black:s=$S:r=$R" 24 lead1; gen "color=white:s=$S:r=$R" 1 flash; gen "color=black:s=$S:r=$R" 47 lead2
 #   gen "testsrc2=s=$S:r=$R" 48 A; gen "mandelbrot=s=$S:r=$R" 72 B; gen "cellauto=s=$S:r=$R:seed=7:rule=110" 48 C
-#   gen "life=s=$S:r=$R:seed=3:mold=10" 48 D; gen "gradients=s=$S:r=$R:speed=0.05:seed=5" 72 E; gen "zoneplate=s=$S:r=$R:kt2=1:kx2=3:ky2=3" 36 X
-#   ffmpeg -v error -y -i A.mkv -vf "trim=start_frame=12,setpts=PTS-STARTPTS" -c:v ffv1 A2.mkv
+#   gen "life=s=$S:r=$R:seed=3:mold=10" 48 D; gen "gradients=s=$S:r=$R:speed=0.05:seed=5" 72 E
 #   cat_(){ out=$1; shift; n=$#; inputs=""; f=""; i=0; for x in "$@"; do inputs="$inputs -i $x.mkv"; f="$f[$i:v]"; i=$((i+1)); done
 #     ffmpeg -v error -y $inputs -filter_complex "${f}concat=n=$n:v=1:a=0,format=yuv420p$EXTRA[v]" -map "[v]" -r $R \
 #       -c:v libvpx-vp9 -crf 48 -b:v 0 -row-mt 1 -g 48 -timecode 00:59:57:00 $out; }
 #   EXTRA="" cat_ conform-v1.mp4 lead1 flash lead2 A B C D E
-#   EXTRA=",eq=brightness=0.03:contrast=1.05" cat_ conform-v2.mp4 lead1 flash lead2 A2 X E C D
 
-# Share Copy: the copy made in the browser, uploaded, checked by media-jobs,
-# and played by a second person on the same frames (its own relay :8101,
-# media-jobs :8102 and the media edge on :8787). Optional screenshot folder.
-RELAY_BIN=services/target/debug/relay MEDIA_JOBS_BIN=services/target/debug/media-jobs \
-  DATABASE_URL=... MEDIA_TOKEN_SECRET=dev node web/scripts/share-picture-e2e.mjs http://localhost:4173/
-# The guide's share pictures use a 1080p clip, so they show a 720p copy:
-#   ffmpeg -i web/scripts/fixtures/picture.mp4 -vf scale=1920:1080:flags=neighbor \
-#     -c:v libvpx-vp9 -b:v 2M -timecode 01:00:00:00 /tmp/picture-1080.mp4
-#   PICTURE_VIDEO=/tmp/picture-1080.mp4 ... share-picture-e2e.mjs http://localhost:4173/ docs/guide/images
-
-# Share links: /p/<song-name>/<code>, its preview card, a visitor joining,
-# an older link, Make New Link. With API_BIN it starts its own media edge,
+# Share links: /p/<song-name>/<code>, its preview card, a visitor opening the
+# listen view, an older link, Make New Link (set up through the api). With API_BIN it starts its own media edge,
 # api (:8093) and the built app behind the Pages Functions (wrangler pages dev
 # web/dist --cwd edge/pages, :8798), so the preview tags are checked too.
 API_BIN=services/target/debug/api DATABASE_URL=... MEDIA_TOKEN_SECRET=dev \
@@ -102,14 +75,11 @@ API_BIN=services/target/debug/api DATABASE_URL=... MEDIA_TOKEN_SECRET=dev \
 # version.json turn away; no services needed. Optional screenshot folder.
 cd web && node scripts/update-e2e.mjs http://localhost:4173/
 
-# DAWproject import and export: reader and writer on their own
-cd web && node scripts/dawproject-test.mjs
-# AAF import and export: the reader and the import on built files (aaf-fixtures.mjs),
-# the writer read back and a project out and back in.
-# aaf-dump.mjs prints a real file's objects when one doesn't come in right.
-cd web && node scripts/aaf-test.mjs
-# BWF time stamps (bwf.ts): the bext chunk read and written
-cd web && node scripts/bwf-test.mjs
+# DAWproject import and export: `cargo test -p togeda-editor-core --lib dawproject` (the reader)
+# and `cargo test -p togeda-cli --bin togeda dawproject` (an export read back by the import)
+# AAF import and export: `cargo test -p togeda-editor-core --lib aaf` (fixtures from aaf-fixtures-write.mjs).
+# BWF time stamps and Tail Until Silent: native-export-test (the bext chunk written, ringOut)
+# and `cargo test -p togeda-editor-core --lib import` (the time stamp read back)
 ```
 
 ## Native editor
@@ -277,11 +247,10 @@ minutes. Each script writes its numbers to `perf.json` in the run's folder,
 with the load average and the busiest processes at that moment (Ableton Live
 or a browser left open slows everything; the summary names them):
 
-- `perf-collab.mjs`: what Anna's edits cost Ben's page in a 1,920-clip song:
-  busy ms per remote mute, and a plug-in window sending 100 knob messages
-  (her commits a second, his busy %).
 - `perf-relay.mjs`: edit and presence latency (p50, max) at 20 edits a
-  second with Postgres 10 ms away (a TCP proxy that delays each packet).
+  second with Postgres 10 ms away (a TCP proxy that delays each packet),
+  between two windows of the app's sync client (crates/sync
+  examples/relay_perf.rs).
 - `perf-native.mjs`: the native editor.
 
 `perf-compare.mjs` then compares `perf.json` with the previous run's (normally
@@ -309,13 +278,9 @@ pnpm build && pnpm preview --port 4173
 The guide's pictures come from the native editor (`guide-shots`, docs/dev/native.md "Guide pictures"); the old
 web app's picture tools are gone.
 
-`node scripts/guide-videos.mjs http://localhost:4173/ [clip ...]` records the
-guide's videos into docs/guide/videos: silent 2x 60 fps loops (H.264 .mp4 with a
-.jpg poster), all of them or the named ones. The pages run in slow time while
-recording (SLOW, default 3) because the screencast only manages 20-30 frames a
-second, so a run takes about half an hour. It needs ffmpeg; `review` also needs the
-media edge and media-jobs above, with the api started with
-`MEDIA_TOKEN_SECRET=dev`. A user guide change ships with its videos too.
+The guide's videos in docs/guide/videos (silent 2x 60 fps loops, H.264 .mp4 with a
+.jpg poster) were recorded from the web editor, whose recorder went with it
+(2026-12-02); new ones wait for a native recorder.
 
 For Track View with plug-ins, run the bridge's headless build with its test
 plug-ins (see [bridge.md](bridge.md)):

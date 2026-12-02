@@ -214,6 +214,16 @@ mod tests {
         assert_eq!(super::stamp_of(&stamped_wav(48000 * 90, 48000)), Some(90.0));
         assert_eq!(super::stamp_of(&stamped_wav(48000 * 3600 * 5, 48000)), Some(18000.0), "past 32 bits too");
         assert_eq!(super::stamp_of(b"RIFF\0\0\0\0WAVEfmt "), None);
+        assert_eq!(super::stamp_of(b"ID3 not a wave file at all"), None, "not a WAV");
+        // Another app's WAV: an odd-sized chunk (padded) before fmt, at 44.1 kHz.
+        let other = stamped_wav(44100 * 7200, 44100);
+        let mut padded = other[..12].to_vec();
+        padded.extend(b"JUNK"); padded.extend(3u32.to_le_bytes()); padded.extend([1u8, 2, 3, 0]);
+        padded.extend(&other[12..]);
+        assert_eq!(super::stamp_of(&padded), Some(7200.0), "a padded chunk before fmt");
+        let mut plain = other[..36].to_vec();
+        plain.extend(&other[36 + 8 + 602..]);
+        assert_eq!(super::stamp_of(&plain), None, "a WAV without bext");
         let tick_of = |s: f64| s * 2.0 * 960.0; // 120 BPM
         // In the song (start 00:00:00): at their time, unstamped ones at the drop.
         let (at, note) = super::stamped_places(&[Some(10.0), None, Some(20.0)], 0.0, 480.0, &tick_of);

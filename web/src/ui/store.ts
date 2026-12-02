@@ -26,10 +26,6 @@ export function panelSignal(): PanelSignal {
   let shared = 0;
   return { ...s, shared() { shared++; s.bump(); }, local: () => s.get() - shared };
 }
-/** Re-renders on my own changes, and on shared ones only when `part()` (a stamp of what the view reads) changed. */
-export function useShared(s: PanelSignal, part: () => string): string {
-  return useSyncExternalStore(s.subscribe, () => `${s.local()}|${part()}`);
-}
 
 export function useSignal(s: Signal): number {
   return useSyncExternalStore(s.subscribe, s.get);

@@ -18,7 +18,7 @@ pub mod notes;
 pub mod roll;
 pub mod auto;
 mod time;
-pub use time::map_hash;
+pub use time::{map_hash, split_note, NOTE_MAX};
 pub mod script;
 mod tracks;
 mod session;
@@ -51,6 +51,38 @@ use loro::{Container, LoroDoc, LoroMap, LoroTree, LoroValue, TreeID, TreeParentI
 use serde_json::Value;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
+
+/// The empty project, as the relay and the window make one (localProjects.ts startSong): Main (the code's "Master"),
+/// and with `first_track` an "Audio 1" to start on. The one place a new project's first change is written.
+pub fn genesis(doc: &LoroDoc, name: &str, first_track: bool) -> Result<()> {
+    let meta = doc.get_map("meta");
+    meta.insert("schema", LoroValue::I64(1))?;
+    meta.insert("ppq", LoroValue::I64(960))?;
+    meta.insert("rate", LoroValue::I64(48000))?;
+    meta.insert("bpm", LoroValue::I64(120))?;
+    meta.insert("sig", LoroValue::from(vec![LoroValue::I64(4), LoroValue::I64(4)]))?;
+    let tree = doc.get_tree("structure");
+    let master = tree.create(TreeParentId::Root)?;
+    let m = tree.get_meta(master)?;
+    m.insert("kind", "master")?;
+    m.insert("name", "Master")?;
+    meta.insert("masterId", master.to_string())?;
+    if first_track {
+        let track = tree.create(TreeParentId::Root)?;
+        let d = tree.get_meta(track)?;
+        d.insert("kind", "audio")?;
+        d.insert("name", "Audio 1")?;
+        d.insert("color", LoroValue::I64(0))?;
+        d.insert("volumeDb", LoroValue::I64(0))?;
+        d.insert("pan", LoroValue::I64(0))?;
+        d.insert("mute", false)?;
+    }
+    doc.set_next_commit_origin("sys:genesis");
+    doc.commit();
+    meta.insert("name", name)?;
+    doc.commit();
+    Ok(())
+}
 
 pub use clips::{ClipFields, Move, NewClip, TakePass};
 pub use time::TempoPut;
@@ -229,7 +261,7 @@ pub fn lv(v: &Value) -> LoroValue {
 }
 pub fn lobj(pairs: Vec<(&str, LoroValue)>) -> LoroValue { LoroValue::Map(pairs.into_iter().map(|(k, v)| (k.to_string(), v)).collect::<Vec<_>>().into()) }
 pub fn llist(items: Vec<LoroValue>) -> LoroValue { LoroValue::List(items.into()) }
-pub fn js_round(x: f64) -> f64 { (x + 0.5).floor() }
+pub use crate::util::js_round;
 
 pub fn getv(m: &LoroMap, k: &str) -> Option<LoroValue> {
     Some(m.get(k)?.get_deep_value())
@@ -370,7 +402,6 @@ impl Editor {
         self.fresh();
         Ok(())
     }
-    pub fn export_updates(&self, from: &loro::VersionVector) -> Vec<u8> { self.doc.export(loro::ExportMode::updates(from)).unwrap_or_default() }
     pub fn export_snapshot(&self) -> Vec<u8> { self.doc.commit(); self.doc.export(loro::ExportMode::Snapshot).unwrap_or_default() }
 
     // ---------- tree and maps ----------
@@ -409,7 +440,6 @@ impl Editor {
         go(self, self.tree().roots(), 0)
     }
     pub(crate) fn index_of(&self, n: TreeID) -> usize { self.siblings(n).iter().position(|x| *x == n).unwrap_or(0) }
-    pub fn tree_id_string(t: TreeID) -> String { t.to_string() }
 
     // ---------- protection (Protect Track) ----------
 

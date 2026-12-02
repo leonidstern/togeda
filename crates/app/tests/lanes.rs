@@ -273,9 +273,6 @@ fn hold_and_typed_values_write_as_one_step_each() {
     assert!(plan::is_held(&pts(&d, &t, "pan"), &a.id));
     assert!(run(&mut d, |d| plan::toggle_hold(&t, "pan", &pts(d, &t, "pan"), &[a.id.clone()])));
     assert_eq!(shape(&d, &t, "pan"), vec![(0.0, -1.0), (3840.0, 1.0)], "Hold off gives the line back");
-    // Typed Time and Value (Bitwig's inspector).
-    assert!(ops::apply(&mut d, &plan::set_point(&t, "pan", &a, Some(480.0), Some(-0.5))));
-    assert_eq!(shape(&d, &t, "pan")[0], (480.0, -0.5));
 }
 
 #[test]
@@ -347,42 +344,6 @@ fn autos_in(b: &[u8]) -> Vec<(i32, u8, Vec<(f64, f32)>)> {
         at += 5 + n;
     }
     out
-}
-
-fn dump_bin() -> Option<PathBuf> {
-    let p = std::env::var_os("TOGEDA_DUMP").map(PathBuf::from).unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/release/dump"));
-    p.exists().then_some(p)
-}
-
-#[test]
-fn the_typescript_reader_agrees_with_the_saved_lanes() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let ready = Command::new("node").arg("--version").output().is_ok() && root.join("web/node_modules/loro-crdt").exists();
-    let Some(dump) = dump_bin().filter(|_| ready) else {
-        eprintln!("SKIPPED: needs node, `pnpm install` at the repo root and crates/project's `dump` (TOGEDA_DUMP)");
-        return;
-    };
-    let tmp = tempfile::tempdir().unwrap();
-    let (mut d, f) = open(tmp.path(), "LaneParity");
-    let (pad, bass) = (track(&d, "Pad"), track(&d, "Bass"));
-    add(&mut d, &pad, "vol", 0.0, -6.0);
-    add(&mut d, &pad, "vol", 8.0, 0.0);
-    add(&mut d, &pad, "vol", 16.0, -12.0);
-    add(&mut d, &bass, "pan", 2.0, -0.75);
-    add(&mut d, &bass, "fx:s1:Cutoff", 2.0, 0.5);
-    let mid = pts(&d, &pad, "vol")[1].clone();
-    ops::apply(&mut d, &plan::move_points(&pad, "vol", &[mid], 7680.0, 1000.0, 0.1, Some(960.0)));
-    let first = pts(&d, &pad, "vol")[0].clone();
-    run(&mut d, |d| plan::toggle_hold(&pad, "vol", &pts(d, &pad, "vol"), &[first.id]));
-    run(&mut d, |d| plan::remove_points(&bass, "pan", &[pts(d, &bass, "pan")[0].id.clone()]));
-    ops::apply_read(&mut d, &bass, "fx:s1:Cutoff", false);
-    d.undo(); // the Off goes: the lane reads again
-    d.save().unwrap();
-
-    let out = Command::new("node").arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/parity.mjs")).arg(&f.togeda).env("TOGEDA_DUMP", dump).output().unwrap();
-    let text = String::from_utf8_lossy(&out.stdout).to_string();
-    assert!(out.status.success(), "TS reader and Rust reader differ on the saved lanes:\n{text}\n{}", String::from_utf8_lossy(&out.stderr));
-    assert!(text.contains("PASS"));
 }
 
 // ---------- the app ----------

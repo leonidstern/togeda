@@ -61,6 +61,15 @@ pub fn is_instrument(p: &PluginInfo) -> bool {
     c == "Instrument" || (p.format == "VST3" && has("Instrument") && !c.split('|').any(|x| x.starts_with("Fx"))) || (p.format == "CLAP" && has("instrument"))
 }
 
+/// Where a format ranks when one name has several: AU, VST3, CLAP, the person's hidden formats last. Spectrasonics'
+/// plug-ins are always the AU first, whatever is hidden: their patches, maps and parameter links are the AU's (Leo
+/// 2026-12-02, "opens as au and read what we had mapped").
+pub fn format_rank(format: &str, vendor: &str, hidden: &[String]) -> usize {
+    let at = ["AU", "VST3", "CLAP"].iter().position(|x| *x == format).unwrap_or(3);
+    if vendor.eq_ignore_ascii_case("Spectrasonics") { return at; }
+    at + if hidden.iter().any(|h| h == format) { 4 } else { 0 }
+}
+
 /// A plug-in by id, or by name ("Pro-Q 3", "FabFilter Pro-Q 3", "Pro-Q 3 VST3"): AU first, as the app's picker.
 pub fn find_plugin(q: &str) -> Result<PluginInfo> {
     let all = installed_plugins();
@@ -69,7 +78,7 @@ pub fn find_plugin(q: &str) -> Result<PluginInfo> {
     if let Some(rest) = q.strip_prefix("Test:Bridge:") {
         if let Some((name, n)) = rest.rsplit_once(':') {
             if !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') && !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()) {
-                return Ok(PluginInfo { id: q.into(), format: "Test".into(), name: format!("Test {name}"), vendor: "DAW Bridge".into(), category: None });
+                return Ok(PluginInfo { id: q.into(), format: "Test".into(), name: format!("Test {name}"), vendor: "DAW Bridge".into(), category: (name == "Synth").then(|| "Instrument".into()) });
             }
         }
     }
@@ -79,11 +88,15 @@ pub fn find_plugin(q: &str) -> Result<PluginInfo> {
     let hit = |p: &PluginInfo| p.name.to_lowercase() == base || format!("{} {}", p.vendor, p.name).to_lowercase() == base;
     let hidden: Vec<String> = std::fs::read_to_string(host::app_data().join("settings.json")).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok())
         .and_then(|v| v.get("hiddenFormats").and_then(Value::as_array).map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect())).unwrap_or_default();
-    let mut order = vec!["AU", "VST3", "CLAP"];
-    order.sort_by_key(|x| hidden.iter().any(|h| h == x) as u8);
     let mut found: Vec<&PluginInfo> = all.iter().filter(|p| hit(p) && fmt.as_ref().is_none_or(|f| &p.format == f)).collect();
-    found.sort_by_key(|p| order.iter().position(|x| *x == p.format).map_or(usize::MAX, |i| i));
-    if let Some(p) = found.first() { return Ok((*p).clone()); }
+    found.sort_by_key(|p| format_rank(&p.format, &p.vendor, &hidden));
+    if let Some(p) = found.first() {
+        // Never fall back to Spectrasonics' VST3 by itself: patches and maps are the AU's, so a missing AU is an error.
+        if fmt.is_none() && p.vendor.eq_ignore_ascii_case("Spectrasonics") && p.format != "AU" {
+            bail!("{}'s AU wasn't found (the AU list comes from togeda-render au); add \"{} VST3\" to take the VST3 anyway", p.name, p.name);
+        }
+        return Ok((*p).clone());
+    }
     let near: Vec<String> = all.iter().filter(|p| format!("{} {}", p.vendor, p.name).to_lowercase().contains(&base)).take(8).map(|p| format!("{} ({}, {})", p.name, p.vendor, p.format)).collect();
     bail!("no plug-in \"{q}\"{}", if near.is_empty() { ": togeda plugins lists them".to_string() } else { format!("; close: {}", near.join(", ")) })
 }
@@ -629,6 +642,16 @@ pub const OPS_FX: &[Op] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn spectrasonics_is_always_the_au_first() {
+        let hidden = vec!["AU".to_string()];
+        let mut f = vec![("VST3", "Spectrasonics"), ("AU", "Spectrasonics")];
+        f.sort_by_key(|(fmt, v)| format_rank(fmt, v, &hidden));
+        assert_eq!(f[0].0, "AU");
+        let mut g = vec![("AU", "Valhalla"), ("VST3", "Valhalla")];
+        g.sort_by_key(|(fmt, v)| format_rank(fmt, v, &hidden));
+        assert_eq!(g[0].0, "VST3", "another vendor's hidden format goes last");
+    }
     #[test]
     fn units() {
         assert_eq!(unit_value("-16.0 dB"), Some((-16.0, "db".into())));

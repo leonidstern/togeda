@@ -69,8 +69,6 @@ impl PresetUi {
             cx.notify();
         })
     }
-    /// Another store (tests, the guide's screenshots): never written when `Store::memory`.
-    pub fn with_store(mut self, s: Store) -> Self { self.store = s; self }
 }
 
 /// A click handler on the panel.

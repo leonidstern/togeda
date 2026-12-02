@@ -10,12 +10,7 @@
 #include <sstream>
 #include <thread>
 
-#ifdef _WIN32
-#include <windows.h>
-#include <objbase.h>
-#else
 #include <unistd.h>
-#endif
 
 #ifdef DAW_BRIDGE_VST3
 #include "Vst3Host.h"
@@ -53,9 +48,7 @@ fs::path sharedCacheFile(const std::string& format) {
     name += "-scan.json";
     if (const char* v = std::getenv("DAW_BRIDGE_SCAN_SHARED"); v && *v)
         return std::string(v) == "off" ? fs::path() : fs::u8path(v).parent_path() / name;
-#ifdef _WIN32
-    if (const char* l = std::getenv("LOCALAPPDATA"); l && *l) return fs::u8path(l) / "Togeda" / "Plug-in Scan" / name;
-#elif defined(__APPLE__)
+#if defined(__APPLE__)
     if (const char* h = std::getenv("HOME"); h && *h) return fs::u8path(h) / "Library" / "Caches" / "Togeda" / name;
 #else
     if (const char* x = std::getenv("XDG_CACHE_HOME"); x && *x) return fs::u8path(x) / "togeda" / name;
@@ -183,11 +176,7 @@ ScanResult scanInHelpers(const ScanSpec& spec, const std::vector<std::string>& p
         if (next == now) return;
         // Its own temporary file: several Togedas may write at once, the last rename wins.
         fs::path tmp = sharedFile;
-#ifdef _WIN32
-        tmp += "." + std::to_string(GetCurrentProcessId()) + ".tmp";
-#else
         tmp += "." + std::to_string(getpid()) + ".tmp";
-#endif
         std::error_code e;
         if (writeFile(tmp, next.dump(1))) fs::rename(tmp, sharedFile, e);
         if (e) fs::remove(tmp, e);
@@ -284,19 +273,12 @@ std::vector<std::string> fileNames(const std::vector<std::string>& paths) {
 
 bool runScanHelper(int argc, const char* const* argv, int& rc) {
     if (argc != 5 || std::string(argv[1]) != "--scan") return false;
-#ifdef _WIN32
-    // A plug-in that crashes ends the helper quietly, without Windows' error dialog.
-    SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX | SEM_NOOPENFILEERRORBOX);
-    CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);  // as on the bridge's main thread
-#endif
-#ifndef _WIN32
     // The bridge was killed: stop too. A plug-in's licence window (iLok) would
     // otherwise keep this helper, and the window, up with nobody waiting.
     std::thread([parent = getppid()] {
         while (getppid() == parent) std::this_thread::sleep_for(std::chrono::milliseconds(500));
         std::_Exit(3);
     }).detach();
-#endif
     const std::string format = argv[2];
     std::istringstream list(readFile(argv[3]));
     std::ofstream out(fs::path(argv[4]), std::ios::app);

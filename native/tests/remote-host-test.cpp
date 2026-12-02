@@ -28,11 +28,6 @@
 
 using namespace bridge;
 
-#ifdef _WIN32
-// The helper started next reads its environment from this process's.
-static int setenv(const char* k, const char* v, int) { return _putenv_s(k, v); }
-static int unsetenv(const char* k) { return _putenv_s(k, ""); }
-#endif
 
 namespace {
 

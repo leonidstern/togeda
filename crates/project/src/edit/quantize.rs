@@ -241,4 +241,23 @@ mod tests {
         // Two hits to the same line: the second is left out.
         assert_eq!(moves(&[230.0, 250.0, 500.0], |_| 0.0, &s), vec![Move { from: 230.0, to: 240.0 }, Move { from: 500.0, to: 480.0 }]);
     }
+
+    // The rest of web/scripts/quantize-test.mjs.
+    #[test]
+    fn the_grid_counts_from_the_bar_and_swing_moves_only_off_beats() {
+        let (s16, bar) = (PPQ / 4.0, 4.0 * PPQ);
+        let hard = Settings { grid: s16, strength: 1.0, swing: 0.0, ..Settings::default() };
+        assert_eq!(target(s16 * 5.0 + 30.0, 0.0, &hard), s16 * 5.0);
+        assert_eq!(target(s16 * 5.0 - 30.0, 0.0, &hard), s16 * 5.0);
+        assert_eq!(target(s16 * 5.0 + 40.0, 0.0, &Settings { strength: 0.0, ..hard.clone() }), s16 * 5.0 + 40.0, "0% leaves it");
+        assert_eq!(target(bar + 110.0, bar + 100.0, &Settings { grid: PPQ, ..hard.clone() }), bar + 100.0, "a 7/8 bar off the quarter grid");
+        let sw = Settings { grid: PPQ / 2.0, swing: 1.0, ..hard.clone() };
+        assert_eq!(target(PPQ / 2.0 + 5.0, 0.0, &sw), PPQ / 2.0 + PPQ / 6.0, "full swing puts the off-beat 8th on the triplet");
+        assert_eq!(target(PPQ + 5.0, 0.0, &sw), PPQ, "swing leaves the on-beat 8th");
+        assert_eq!(target(PPQ / 2.0 + PPQ / 6.0 + 3.0, 0.0, &sw), PPQ / 2.0 + PPQ / 6.0);
+        let crowd = moves(&[100.0, 130.0], |_| 0.0, &Settings { grid: PPQ, ..hard.clone() });
+        assert_eq!(crowd, vec![Move { from: 100.0, to: 0.0 }], "the second of two cuts on one line is left out");
+        let mv = moves(&[10.0, 500.0, 990.0, 1500.0, 2000.0], |_| 0.0, &hard);
+        assert!(mv.windows(2).all(|w| w[1].to > w[0].to), "moves are in order");
+    }
 }

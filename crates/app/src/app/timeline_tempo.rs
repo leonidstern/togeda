@@ -50,9 +50,9 @@ impl Timeline {
         cx.notify();
     }
     /// The row's top: under the ruler and the picture track.
-    pub(super) fn tempo_top(&self) -> f32 { RULER_H + self.plan.pic_h }
+    pub(super) fn tempo_top(&self) -> f32 { RULER_H + self.notes.pic_h }
     /// The row: under the ruler, from the headers' edge to the lanes' end.
-    pub(super) fn in_tempo(&self, y: f32) -> bool { self.plan.tempo_h > 0.0 && (self.tempo_top()..self.tempo_top() + H).contains(&y) }
+    pub(super) fn in_tempo(&self, y: f32) -> bool { self.notes.tempo_h > 0.0 && (self.tempo_top()..self.tempo_top() + H).contains(&y) }
 
     /// The map as drawn: a drag's change where the drag has it.
     fn shown_map(&self, cx: &gpui::App) -> Option<TempoMap> {
@@ -64,8 +64,8 @@ impl Timeline {
     fn tempo_range(&self, m: &TempoMap) -> (f64, f64) {
         self.tempo_drag.as_ref().map_or_else(|| tt::range(std::iter::once(m.bpm0).chain(m.points.iter().map(|p| p.bpm))), |d| d.range)
     }
-    fn x_of_tick(&self, t: f64) -> f32 { self.view.lanes_x() + ((t / PPQ - self.view.x_beats) * self.view.ppb) as f32 }
-    fn tick_at_x(&self, x: f32) -> f64 { (self.view.x_beats + (x - self.view.lanes_x()) as f64 / self.view.ppb).max(0.0) * PPQ }
+    pub(super) fn x_of_tick(&self, t: f64) -> f32 { self.view.lanes_x() + ((t / PPQ - self.view.x_beats) * self.view.ppb) as f32 }
+    pub(super) fn tick_at_x(&self, x: f32) -> f64 { (self.view.x_beats + (x - self.view.lanes_x()) as f64 / self.view.ppb).max(0.0) * PPQ }
     fn tempo_snap(&self, t: f64, free: bool) -> f64 { if free { t.round() } else { edit::snap(t / PPQ, self.grid_step()) * PPQ } }
     pub(super) fn tempo_point_at(&self, m: &TempoMap, x: f32, y: f32) -> Option<TempoPoint> {
         let r = self.tempo_range(m);
@@ -174,7 +174,7 @@ impl Timeline {
         let x = self.x_of_tick(tick).max(self.view.lanes_x());
         let h = gpui::Focusable::focus_handle(f.read(cx), cx);
         window.focus(&h, cx);
-        self.naming = Some(super::timeline_sections::Naming { x, y: self.tempo_top(), field: f });
+        self.naming = Some(super::timeline_sections::Naming { x, y: self.tempo_top(), w: crate::kit::theme::W_HEADER * 0.6, field: f });
         cx.notify();
     }
     fn tempo_typed(&mut self, ask: &Ask, s: &str, cx: &mut Context<Self>) {
@@ -257,7 +257,7 @@ impl Timeline {
 
     /// The row for the overlay (None while hidden).
     pub(super) fn tempo_ov(&self, cx: &gpui::App) -> Option<TempoOv> {
-        if self.plan.tempo_h <= 0.0 { return None; }
+        if self.notes.tempo_h <= 0.0 { return None; }
         let m = self.shown_map(cx)?;
         let range = self.tempo_range(&m);
         let at = self.view.playhead * PPQ;

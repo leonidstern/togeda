@@ -748,4 +748,132 @@ mod tests {
         let verb = Picture::Reverb { decay: 1e12, pre: 1e9, damp: 0.5, mix: 1.0, knobs: vec![] };
         for p in [delay, verb] { assert!(draw(&p, 0, 300.0, 80.0).len() < 400, "{p:?}"); }
     }
+
+    // Parameter lists shaped like real plug-ins' (was web/scripts/plugin-picture-test.mjs).
+    fn pv(name: &str, text: &str, v: f64, steps: i64) -> Param { Param { v, steps, ..p(name, text) } }
+    fn near(a: f64, b: f64, e: f64) -> bool { (a - b).abs() <= e * b.abs().max(1.0) }
+    fn names(ps: &[Param]) -> Vec<&str> { ps.iter().map(|p| p.name.as_str()).collect() }
+
+    #[test]
+    fn a_parameters_own_unit_counts_when_the_text_has_none() { assert_eq!(parse("440", "Hz"), Some((440.0, "hz".into()))); }
+
+    #[test]
+    fn kinds_from_vst3_au_and_clap_tags() {
+        assert_eq!(kind_of("Equalizer", "AUNBandEQ"), Some(Kind::Eq));
+        assert_eq!(kind_of("audio-effect|reverb|stereo", "X"), Some(Kind::Reverb));
+        assert_eq!(kind_of("", "Bus Comp"), Some(Kind::Dyn));
+        assert_eq!(kind_of("Fx", "Grit Box"), None);
+        assert_eq!(kind_of("audio-effect|stereo", "Grit Box"), None, "CLAP's stereo feature isn't a width plug-in");
+    }
+
+    #[test]
+    fn dialogue_tools_go_by_name_before_dynamics_tags() {
+        assert_eq!(kind_of("Fx", "DePlosive: Dialogue"), Some(Kind::Deess));
+        assert_eq!(kind_of("Fx|Dynamics", "RX 11 Voice De-noise"), Some(Kind::Denoise));
+        assert_eq!(kind_of("Fx|Restoration", "Something"), Some(Kind::Denoise));
+        assert_eq!(kind_of("", "DNS One"), Some(Kind::Denoise));
+        assert_eq!(kind_of("", "Noise Gate"), Some(Kind::Dyn));
+    }
+
+    #[test]
+    fn a_pro_q_like_eq_reads_its_numbered_bands() {
+        let ps = [pv("Band 1 Used", "Used", 1.0, 2), p("Band 1 Frequency", "80.0 Hz"), p("Band 1 Gain", "0.0 dB"), p("Band 1 Q", "0.71"),
+            p("Band 1 Shape", "Low Cut"), pv("Band 2 Used", "Used", 1.0, 2), p("Band 2 Frequency", "1.20 kHz"), p("Band 2 Gain", "+4.0 dB"),
+            p("Band 2 Q", "1.00"), p("Band 2 Shape", "Bell"), pv("Band 3 Used", "Not Used", 0.0, 2), p("Band 3 Frequency", "8.00 kHz"),
+            p("Band 3 Gain", "0.0 dB"), p("Band 3 Shape", "High Shelf"), p("Output Level", "0.0 dB")];
+        let Some(Picture::Eq { bands, out, .. }) = picture(Some(Kind::Eq), &ps, "Pro-Q 3", 120.0) else { panic!("an EQ picture") };
+        assert_eq!(bands.iter().map(|b| b.shape).collect::<Vec<_>>(), [Shape::LCut, Shape::Bell, Shape::HShelf]);
+        assert_eq!(bands.iter().map(|b| b.on).collect::<Vec<_>>(), [true, true, false]);
+        assert!(near(eq_at(&bands, 1200.0), 4.0, 0.05), "{}", eq_at(&bands, 1200.0));
+        assert_eq!(out.map(|p| p.name), Some("Output Level".into()));
+        assert_eq!(names(&bands[1].knobs), ["Band 2 Frequency", "Band 2 Gain", "Band 2 Q", "Band 2 Shape"]);
+    }
+
+    #[test]
+    fn apples_n_band_eq_has_bandwidth_in_octaves() {
+        let ps = [p("Frequency 1", "100 Hz"), p("Gain 1", "-6 dB"), p("Bandwidth 1", "1 oct"), p("Filter Type 1", "Parametric"),
+            p("Frequency 2", "5000 Hz"), p("Gain 2", "3 dB"), p("Bandwidth 2", "2 oct"), p("Filter Type 2", "2nd Order Butterworth Low Pass")];
+        let Some(Picture::Eq { bands, .. }) = picture(kind_of("Equalizer", "AUNBandEQ"), &ps, "AUNBandEQ", 120.0) else { panic!("an EQ picture") };
+        assert_eq!(bands.iter().map(|b| b.shape).collect::<Vec<_>>(), [Shape::Bell, Shape::HCut]);
+        assert!(near(bands[0].q, 1.41, 0.02), "{}", bands[0].q);
+    }
+
+    #[test]
+    fn filters_take_their_type_from_the_name_or_mode() {
+        let lp = picture(kind_of("Filter", "AULowpass"), &[p("Cutoff Frequency", "6900 Hz"), p("Resonance", "0 dB")], "AULowpass", 120.0);
+        let Some(Picture::Filter { f, q, ty, slope, .. }) = lp else { panic!("a filter picture") };
+        assert_eq!((ty, f), (FilterType::Lp, 6900.0));
+        assert!(near(q, 0.71, 0.01));
+        assert!(near(filter_at(f, q, ty, slope, 6900.0), -3.0, 0.05) && near(filter_at(f, q, ty, slope, 27600.0), -24.0, 0.05));
+        let hp = picture(kind_of("Fx|Filter", "Some Filter"), &[p("Cutoff", "200 Hz"), p("Resonance", "50 %"), p("Mode", "HP 24")], "Some Filter", 120.0);
+        let Some(Picture::Filter { f, q, ty, slope, .. }) = hp else { panic!("a filter picture") };
+        assert_eq!((ty, slope), (FilterType::Hp, 24.0));
+        assert!(filter_at(f, q, ty, slope, 200.0) > 0.0 && filter_at(f, q, ty, slope, 50.0) < -40.0);
+    }
+
+    #[test]
+    fn saturation_modulation_crush_and_width() {
+        let s = picture(kind_of("Fx|Distortion", "Decapitator"), &[p("Drive", "6.5 dB"), p("Style", "A"), p("Output", "-3 dB"), p("Mix", "100 %")], "Decapitator", 120.0);
+        assert!(matches!(&s, Some(Picture::Sat { drive, hard: false, knobs }) if *drive == 6.5 && knobs.len() == 4), "{s:?}");
+        assert!(matches!(picture(Some(Kind::Sat), &[p("Drive", "50 %")], "Hard Clipper", 120.0), Some(Picture::Sat { drive, hard: true, .. }) if drive == 12.0));
+        let ch = picture(kind_of("", "Chorus"), &[p("Rate", "0.50 Hz"), p("Depth", "70 %"), p("Feedback", "35 %"), p("Mix", "50 %")], "Chorus", 120.0);
+        assert!(matches!(ch, Some(Picture::Lfo { what: Lfo::Mod, hz: Some(hz), depth, approx: false, .. }) if hz == 0.5 && near(depth, 0.7, 0.01)));
+        let pan = picture(kind_of("", "PanMan Auto-Pan"), &[p("Rate", "1/8"), p("Depth", "80 %")], "PanMan Auto-Pan", 120.0);
+        assert!(matches!(pan, Some(Picture::Lfo { what: Lfo::Pan, hz: None, beats: Some(b), .. }) if b == 0.5), "{pan:?}");
+        assert!(matches!(picture(kind_of("", "Tremolo"), &[p("Speed", "4.0 Hz"), p("Depth", "50 %")], "Tremolo", 120.0), Some(Picture::Lfo { what: Lfo::Trem, .. })));
+        let cr = picture(kind_of("", "Bitcrusher"), &[p("Bits", "3"), p("Downsample", "3400 Hz"), p("Mix", "60 %")], "Bitcrusher", 120.0);
+        assert!(matches!(cr, Some(Picture::Crush { bits: Some(b), hz: Some(hz), .. }) if b == 3.0 && hz == 3400.0), "{cr:?}");
+        let wd = picture(kind_of("", "Stereo Imager"), &[p("Width", "140 %"), p("Bass Mono", "120 Hz")], "Stereo Imager", 120.0);
+        assert!(matches!(wd, Some(Picture::Width { width, approx: false, .. }) if near(width, 1.4, 0.01)), "{wd:?}");
+    }
+
+    #[test]
+    fn compressors_and_gates_show_their_main_knobs() {
+        let ps = [p("Threshold", "-20.0 dB"), p("Ratio", "4.0:1"), p("Attack", "10 ms"), p("Release", "100 ms"), p("Makeup", "3.0 dB")];
+        let Some(Picture::Dyn { th, ratio, approx, knobs, gate, mk }) = picture(kind_of("", "Bus Comp"), &ps, "Bus Comp", 120.0) else { panic!("a curve") };
+        assert_eq!((th, ratio, approx, gate, mk), (-20.0, 4.0, false, false, 3.0));
+        assert_eq!(names(&knobs), ["Threshold", "Ratio", "Attack", "Release"]);
+        let no_ratio = picture(Some(Kind::Dyn), &[p("Threshold", "-30 dB"), p("Head Room", "5 dB"), p("Master Gain", "0 dB")], "", 120.0);
+        assert!(matches!(no_ratio, Some(Picture::Dyn { approx: true, ratio, .. }) if ratio == 4.0));
+        let ps = [p("Threshold", "-40 dB"), p("Attack", "0.5 ms"), p("Hold", "20 ms"), p("Release", "120 ms")];
+        let Some(Picture::Dyn { gate, approx, knobs, .. }) = picture(kind_of("", "Noise Gate"), &ps, "Noise Gate", 120.0) else { panic!("a curve") };
+        assert!(gate && !approx);
+        assert_eq!(names(&knobs), ["Threshold", "Attack", "Hold", "Release"]);
+        assert!(matches!(picture(None, &[p("Threshold", "-10 dB"), p("Attack", "5 ms")], "", 120.0), Some(Picture::Dyn { .. })));
+    }
+
+    #[test]
+    fn delays_in_seconds_or_synced_beats_and_reverb_tails() {
+        let clap = picture(kind_of("audio-effect|delay|stereo", "Test CLAP Delay"), &[p("Delay", "1.000 s")], "", 120.0);
+        assert!(matches!(clap, Some(Picture::Delay { seconds: Some(s), beats: None, .. }) if s == 1.0), "{clap:?}");
+        let ps = [pv("Sync", "On", 1.0, 2), p("Time", "1/8 D"), p("Feedback", "45 %"), p("Mix", "30 %")];
+        let sync = picture(Some(Kind::Delay), &ps, "", 120.0);
+        assert!(matches!(sync, Some(Picture::Delay { beats: Some(b), fb, mix, .. }) if b == 0.75 && near(fb, 0.45, 0.01) && near(mix, 0.3, 0.01)), "{sync:?}");
+        let ps = [p("Dry/Wet Mix", "30 %"), p("Small Size", "0.05 s"), p("Pre-Delay", "25 ms"), p("Decay Time at 0 Hz", "2.5 s")];
+        let verb = picture(kind_of("Reverb", "AUMatrixReverb"), &ps, "", 120.0).unwrap();
+        assert!(matches!(verb, Picture::Reverb { decay, pre, .. } if decay == 2.5 && near(pre, 0.025, 0.01)) && verb.approx(), "{verb:?}");
+    }
+
+    #[test]
+    fn plug_ins_the_pictures_dont_describe_keep_their_knobs() {
+        assert!(picture(kind_of("Fx", "Grit Box"), &[p("Drive", "40 %"), p("Tone", "55 %")], "Grit Box", 120.0).is_none());
+        assert!(picture(Some(Kind::Eq), &[p("Low", "+2 dB"), p("High", "-1 dB")], "", 120.0).is_none());
+    }
+
+    #[test]
+    fn de_essers_and_de_noisers() {
+        let ds = picture(Some(Kind::Deess), &[p("Threshold", "-30.0 dB"), p("Frequency", "6.5 kHz"), p("Range", "6 dB")], "DeEsser", 120.0);
+        assert!(matches!(ds, Some(Picture::Deess { f, lo, hi, th: Some(th), approx: false, .. }) if near(f, 6500.0, 0.01) && lo < 6500.0 && hi == 20000.0 && th == -30.0), "{ds:?}");
+        let dp = picture(Some(Kind::Deess), &[p("Sensitivity", "50 %")], "DePlosive: Dialogue", 120.0);
+        assert!(matches!(dp, Some(Picture::Deess { plosive: true, f, lo, approx: true, .. }) if f == 150.0 && lo == 20.0), "{dp:?}");
+        let dn = picture(Some(Kind::Denoise), &[p("Reduction", "12 dB"), p("Threshold", "-3 dB"), p("Ambience", "20 %")], "Voice De-noise", 120.0);
+        assert!(matches!(&dn, Some(Picture::Denoise { amount: Some(a), knobs }) if a == "Reduce 12 dB" && knobs.len() == 3), "{dn:?}");
+        assert!(matches!(picture(Some(Kind::Denoise), &[p("Strength", "5")], "dxRevive", 120.0), Some(Picture::Denoise { .. })));
+    }
+
+    #[test]
+    fn knob_labels_are_short_and_drop_the_band() {
+        let s: Vec<String> = ["Band 2 Frequency", "Band 2 Gain", "Band 2 Q", "Threshold", "Dry/Wet Mix", "Decay Time at 0 Hz", "Output Level"].map(short_name).into();
+        assert_eq!(s, ["Freq", "Gain", "Q", "Thresh", "Mix", "Decay", "Output"]);
+    }
 }

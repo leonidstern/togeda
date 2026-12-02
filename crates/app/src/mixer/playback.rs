@@ -213,4 +213,27 @@ mod tests {
         assert_eq!(main, Some(0.0)); // a doc without a Main node plays Main at 0 dB
         assert_eq!(crate::session::snapshot_track_ids(&song, &tl), vec![a, r]);
     }
+    /// A launched MIDI slot clip plays its notes in every loop pass, and its track leaves the arrangement.
+    #[test]
+    fn launched_midi_pieces_carry_the_notes() {
+        let doc = loro::LoroDoc::new();
+        let meta = doc.get_map("meta");
+        meta.insert("bpm", 120).unwrap();
+        meta.insert("rate", 48000).unwrap();
+        doc.commit();
+        let mut e = project::edit::Editor::new(doc, None, "t", project::edit::Env::real());
+        let keys = e.add_midi_track("Keys", None, None);
+        let sc = e.add_scene("A", None, true);
+        let n = |p: i64, t: f64| project::types::Note { id: String::new(), p, t, d: 960.0, v: 100, lk: false, c: None, r: None, off: false, op: None };
+        let id = e.add_slot_midi(&keys, &sc, 2.0 * 3840.0, "Chords", &[n(60, 0.0), n(64, 960.0), n(67, 1920.0)], None, true).unwrap();
+        let song = e.song();
+        let c = song.session.clips.iter().find(|c| c.id == id).unwrap();
+        let mut mix = super::super::Mix::new();
+        mix.launcher.launch(&keys, super::super::Mix::launch_clip(&song, c), 0.0);
+        let ps = super::Patch::of(&mut mix, &song).launch;
+        assert!(ps.len() > 3, "{}", ps.len());
+        assert!(ps.iter().all(|p| p.midi && p.notes.len() == 3));
+        assert_eq!(ps[1].start, 192_000.0, "a pass is two bars");
+        assert!(mix.launcher.overridden(&keys));
+    }
 }

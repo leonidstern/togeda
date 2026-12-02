@@ -4,7 +4,7 @@
 
 /** The api's own words in paths; any other part (ids, hashes, emails, link codes, review tokens) becomes ":id". */
 const ROUTE = new Set(("v1 apps code blobs adopt check status tokens complete feedback done library me plugins presets states projects waitlist "
-  + "let-in remove links card comment-reads fx-states invites link reset members restore-lock review-comments reviewers reviews comments "
+  + "let-in remove links card comment-reads fx-states invites link reset members review-comments reviewers reviews comments "
   + "snapshot versions review voice").split(" "));
 
 /** An api path as a template: nothing but the api's own words, the query left out. */

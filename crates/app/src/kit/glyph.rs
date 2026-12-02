@@ -62,7 +62,7 @@ pub fn wrap(s: &str, room: f32, mut width: impl FnMut(&str) -> f32) -> Vec<Strin
 pub fn paint_vertical(window: &mut Window, cx: &mut App, b: Bounds<Pixels>, lines: &[String], size: f32, lead: f32, medium: bool, color: Hsla) {
     if lines.is_empty() { return; }
     let (w, h) = (f32::from(b.size.width), f32::from(b.size.height));
-    let family = esc(&format!("{}, -apple-system, Helvetica Neue, Inter, sans-serif", theme::font_family()));
+    let family = esc(&format!("{}, sans-serif", theme::font_family())); // Inter, served to GPUI's SVG text by icon::Assets
     let weight = if medium { 500 } else { 400 };
     let mut texts = String::new();
     for (i, l) in lines.iter().enumerate() {

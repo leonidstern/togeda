@@ -97,3 +97,104 @@ fn a_left_trimmed_gain_line_starts_at_the_lines_value() {
     c.span.o = 0.0;
     assert_eq!(togeda_project::clip_gain_points(&song, &c).iter().map(|p| p.1).collect::<Vec<_>>(), vec![0.0, 6.0]);
 }
+
+// Takes edit like Live's and Pro Tools' (model.ts keepComp, Leo 2026-11-08; was web/scripts/takes-edit-test.mjs): a take
+// moved, trimmed, given gain, deleted, dragged to another lane or onto the track, and the comp sounds the same. What it
+// plays is "which file, which frame" at each beat along the track.
+mod keep_comp {
+    use super::*;
+    use togeda_project::edit::clips::{ClipFields, Move};
+    use togeda_project::edit::ticks_to_src;
+    use togeda_project::types::Span;
+    const PPQ: f64 = 960.0;
+
+    struct Setup { ed: Editor, tr: String, l2: String, t1: String, t2: String, t3: String }
+    fn setup() -> Setup {
+        let mut ed = fresh();
+        let tr = ed.add_track("Vocals", None, None);
+        let l1 = ed.add_lane(&tr, "Take 1", "anna", "", true);
+        let l2 = ed.add_lane(&tr, "Take 2", "anna", "", true);
+        let l3 = ed.add_lane(&tr, "Take 3", "anna", "", true);
+        let fr = 48000.0 * 32.0;
+        let mk = |ed: &mut Editor, lane: &str, tick: f64, blob: &str, frames: f64| ed.add_clip(NewClip { lane: Some(lane.into()), ..NewClip::audio(&tr, tick, &blob.repeat(64), frames, lane) }, true);
+        let t1 = mk(&mut ed, &l1, 0.0, "a", fr);
+        let t2 = mk(&mut ed, &l2, 0.0, "b", fr);
+        let t3 = mk(&mut ed, &l3, 2.0 * BAR, "c", fr / 4.0);
+        ed.copy_to_main(&tr, 2.0 * BAR, 5.0 * BAR, &l2, true);
+        ed.copy_to_main(&tr, 3.0 * BAR, 4.0 * BAR, &l3, true);
+        Setup { ed, tr, l2, t1, t2, t3 }
+    }
+    fn heard(ed: &Editor, track: &str) -> Vec<String> {
+        let song = ed.song();
+        let t = song.tracks.iter().find(|x| x.id == track).unwrap().clone();
+        let pieces = Editor::comp_pieces(&song, &t, None);
+        let own: Vec<&togeda_project::types::Clip> = song.clips.iter().filter(|c| c.span.t == track && c.lane.is_none()).map(|c| &**c).collect();
+        let mut out = vec![];
+        let mut tick = PPQ / 2.0;
+        while tick < 16.0 * BAR {
+            let mut at: Vec<String> = pieces.iter().filter(|(_, s, e)| tick >= *s && tick < *e).map(|(c, _, _)| *c)
+                .chain(own.iter().copied().filter(|c| tick >= c.span.s && tick < c.end_tick))
+                .map(|c| format!("{}@{}:{}", &c.blob.as_deref().unwrap_or("-")[..1], c.span.o + ticks_to_src(&song, c, tick - c.span.s, c.span.o), c.gain_db)).collect();
+            at.sort();
+            out.push(if at.is_empty() { "-".into() } else { at.join("+") });
+            tick += PPQ;
+        }
+        out
+    }
+    fn span(ed: &Editor, id: &str) -> Span { ed.song().clips.iter().find(|c| c.id == id).unwrap().span.clone() }
+
+    #[test]
+    fn moving_trimming_gain_and_deleting_a_used_take_keep_the_comp() {
+        let mut s = setup();
+        let before = heard(&s.ed, &s.tr);
+        assert_eq!(before.iter().map(|x| &x[..1]).collect::<std::collections::BTreeSet<_>>().len(), 3, "the comp plays three takes: {before:?}");
+        let c = span(&s.ed, &s.t2);
+        s.ed.place_clips(vec![Move { id: s.t2.clone(), span: Span { s: c.s + 2.0 * BAR, ..c }, lane: None }], false);
+        assert_eq!(heard(&s.ed, &s.tr), before, "moving a used take keeps the comp");
+        assert_eq!(span(&s.ed, &s.t2).s, 2.0 * BAR);
+
+        let mut s = setup();
+        let c = span(&s.ed, &s.t2);
+        let cut = { let song = s.ed.song(); let cl = song.clips.iter().find(|x| x.id == s.t2).unwrap().clone(); ticks_to_src(&song, &cl, 3.0 * BAR, cl.span.o) };
+        s.ed.set_span(&s.t2, Span { s: c.s + 3.0 * BAR, o: c.o + cut, n: c.n - cut, ..c }, true);
+        assert_eq!(heard(&s.ed, &s.tr), before, "trimming a used take keeps the comp");
+
+        let mut s = setup();
+        s.ed.set_clip(&s.t2, ClipFields { gain_db: Some(-6.0), ..Default::default() });
+        assert_eq!(heard(&s.ed, &s.tr), before, "gain on a used take keeps the comp");
+        let own = s.ed.song().clips.iter().filter(|c| c.lane.is_none()).count();
+        s.ed.set_clip(&s.t2, ClipFields { name: Some("Lead".into()), ..Default::default() });
+        assert_eq!(s.ed.song().clips.iter().filter(|c| c.lane.is_none()).count(), own, "a rename doesn't copy anything");
+
+        let mut s = setup();
+        s.ed.soft_delete(&[s.t2.clone()]);
+        assert_eq!(heard(&s.ed, &s.tr), before, "deleting a used take keeps the comp");
+    }
+
+    #[test]
+    fn a_take_dragged_to_another_lane_or_onto_the_track_keeps_the_rest() {
+        let mut s = setup();
+        let before = heard(&s.ed, &s.tr);
+        let c = span(&s.ed, &s.t1);
+        s.ed.place_clips(vec![Move { id: s.t1.clone(), span: Span { s: 6.0 * BAR, ..c }, lane: Some(Some(s.l2.clone())) }], false);
+        assert_eq!(heard(&s.ed, &s.tr), before, "a take dragged to another lane keeps the comp");
+        assert_eq!(s.ed.song().clips.iter().find(|x| x.id == s.t1).unwrap().lane.as_deref(), Some(s.l2.as_str()));
+
+        let mut s = setup();
+        let cl = s.ed.song().clips.iter().find(|x| x.id == s.t3).unwrap().clone();
+        let (at, e) = (10.0 * BAR, 10.0 * BAR + cl.end_tick - cl.span.s);
+        s.ed.silence_takes(&s.tr, at, e);
+        s.ed.place_clips(vec![Move { id: s.t3.clone(), span: Span { s: at, ..cl.span.clone() }, lane: Some(None) }], false);
+        let now = heard(&s.ed, &s.tr);
+        let idx = |tick: f64| ((tick - PPQ / 2.0) / PPQ).floor() as usize + 1;
+        assert!(now[idx(at)..idx(e)].iter().all(|x| x.starts_with("c@") && !x.contains('+')), "a take dropped onto the track plays there alone: {:?}", &now[idx(at)..idx(e)]);
+        assert_eq!(now[..idx(at)], before[..idx(at)], "and the rest sounds as before");
+    }
+
+    #[test]
+    fn copy_to_main_over_the_tracks_own_clips_replaces_them() {
+        let mut s = setup();
+        s.ed.copy_to_main(&s.tr, 0.0, 16.0 * BAR, &s.l2, true);
+        assert!(heard(&s.ed, &s.tr).iter().all(|x| x.starts_with("b@") && !x.contains('+')));
+    }
+}

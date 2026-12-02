@@ -3,7 +3,6 @@ use std::path::{Path, PathBuf};
 use std::process::{exit, Command};
 
 const CHORES: &[(&str, &str)] = &[
-    ("fixtures", "regenerate crates/fixtures (the TypeScript model's frozen answers) with Node"),
     ("tokens [--check]", "write design/tokens.json into theme.rs and theme.css, or fail if either was edited by hand"),
     ("licenses", "cargo deny check licenses bans, for the app workspace and services/"),
     ("bundle [--dev]", "build Togeda.app (macOS only), crates/app/macos/bundle.sh"),
@@ -46,15 +45,6 @@ fn main() {
     let rest: Vec<&str> = args.iter().skip(1).map(String::as_str).collect();
     match args.first().map(String::as_str) {
         None | Some("help") | Some("--help") | Some("-h") => usage(),
-        Some("fixtures") => {
-            need("node", "Install Node 22 (https://nodejs.org).");
-            need("pnpm", "Install pnpm (`corepack enable`).");
-            run(&root, "pnpm", &["install", "--frozen-lockfile"]);
-            run(&root, "node", &["crates/project/parity/make-projects.mjs"]);
-            run(&root, "node", &["crates/project/parity/golden.mjs"]);
-            eprintln!("xtask: fixtures and goldens written to crates/fixtures/parity; review the diff and commit it.");
-            eprintln!("       (the snapshot goldens are separate: node crates/snapshot/parity/run.mjs)");
-        }
         Some("tokens") => {
             need("node", "Install Node 22 (https://nodejs.org).");
             let check = rest.contains(&"--check");

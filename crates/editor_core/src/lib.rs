@@ -41,7 +41,6 @@ pub mod picture_conform;
 pub mod picture_edit;
 pub mod pins;
 pub mod presence;
-pub mod plan_row;
 pub mod projects;
 pub mod process;
 pub mod hardware;

@@ -148,7 +148,6 @@ Duplicate in every set where the DAW's own key can't be used.
 | Duplicate the selected notes (in the piano roll) | Cmd+D |
 | Deactivate or activate notes (in the piano roll) | 0 |
 | Zoom to the selected notes / back (in the piano roll) | Z / X |
-| Expand or Collapse Clip View | Option+Shift+E |
 | Go to Next or Previous Hit | Option+→ / Option+←, or Option+Tab for the one before (Windows: Alt+→ / Alt+←) |
 | Select to Next or Previous Hit | Shift+Tab / Shift+Option+Tab, or Shift+Option+→ / Shift+Option+← |
 

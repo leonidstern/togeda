@@ -24,6 +24,21 @@ pub fn map_hash(m: &TempoMap) -> String {
     String::from_utf8(s).unwrap()
 }
 
+/// The longest note kept (characters).
+pub const NOTE_MAX: usize = 300;
+fn clip_note(s: &str) -> String { s.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(NOTE_MAX).collect() }
+/// A section name as typed: (the name, if any before "@"; the note: Some(Some) to set, Some(None) to clear, None when
+/// there was no "@").
+pub fn split_note(typed: &str) -> (Option<String>, Option<Option<String>>) {
+    match typed.split_once('@') {
+        None => { let n = typed.trim(); ((!n.is_empty()).then(|| n.to_string()), None) }
+        Some((a, b)) => {
+            let (n, note) = (a.trim(), clip_note(b));
+            ((!n.is_empty()).then(|| n.to_string()), Some((!note.is_empty()).then_some(note)))
+        }
+    }
+}
+
 impl Editor {
     pub fn put_marker(&mut self, id: &str, tick: f64, name: &str) -> LoroMap {
         let m = self.doc.get_map("markers").insert_container(id, LoroMap::new()).unwrap();
@@ -71,6 +86,94 @@ impl Editor {
         if let Some(n) = name { v.insert("name", n).unwrap(); }
         match color { Some(None) => v.delete("color").unwrap(), Some(Some(c)) => v.insert("color", lnum(c)).unwrap(), None => {} }
         self.commit();
+    }
+    /// What was typed in a section's name field: the name, and after "@" its note for agents ("Verse @dark, sparse").
+    /// A name of only "@…" keeps the name; "Verse @" clears the note; no "@" leaves the note as it was.
+    pub fn rename_marker_typed(&mut self, id: &str, typed: &str) {
+        let (name, note) = split_note(typed);
+        let Some(m) = self.song().markers.iter().find(|x| x.id == id).cloned() else { return };
+        let v = match self.doc.get_map("markers").get(id) {
+            Some(ValueOrContainer::Container(Container::Map(v))) => v,
+            _ => self.put_marker(id, m.tick, &m.name),
+        };
+        if let Some(n) = name { if n != m.name { v.insert("name", n.as_str()).unwrap(); } }
+        match note { Some(Some(a)) => { v.insert("about", a.as_str()).unwrap(); } Some(None) => { let _ = v.delete("about"); } None => {} }
+        self.commit();
+    }
+    /// A section's note for agents (None or blank: no note).
+    pub fn set_marker_about(&mut self, id: &str, about: Option<&str>) {
+        let Some(m) = self.song().markers.iter().find(|x| x.id == id).cloned() else { return };
+        let v = match self.doc.get_map("markers").get(id) {
+            Some(ValueOrContainer::Container(Container::Map(v))) => v,
+            _ => self.put_marker(id, m.tick, &m.name),
+        };
+        match about.map(clip_note).filter(|a| !a.is_empty()) { Some(a) => { v.insert("about", a.as_str()).unwrap(); } None => { let _ = v.delete("about"); } }
+        self.commit();
+    }
+    /// Locks sections from Claude, or lets agents edit them again.
+    pub fn set_marker_no_agent(&mut self, ids: &[String], lock: bool) {
+        let song = self.song();
+        for id in ids {
+            let Some(m) = song.markers.iter().find(|x| &x.id == id) else { continue };
+            let v = match self.doc.get_map("markers").get(id) {
+                Some(ValueOrContainer::Container(Container::Map(v))) => v,
+                _ => self.put_marker(id, m.tick, &m.name),
+            };
+            if lock { v.insert("noAgent", true).unwrap(); } else { let _ = v.delete("noAgent"); }
+        }
+        self.commit();
+    }
+    /// An older project's Plan row folded into its sections, once (Leo 2026-12-02, section notes): vibe words become
+    /// the sections' notes (where they have none), marks become comments at their bar, locked bars lock the sections
+    /// they touch; the plan keeps what agents write there (chords, energy, cues, what a check heard). True when anything
+    /// changed.
+    pub fn fold_plan(&mut self) -> bool {
+        const OLD: [&str; 4] = ["vibes", "marks", "locks", "phrase"];
+        // Most projects have no plan: say so without reading the song (opening stays as cheap as before).
+        if self.doc.get_map("meta").get("scorePlan").is_none() { return false; }
+        let song = self.song();
+        let Some(Value::Object(plan)) = song.score_plan.clone() else { return false };
+        let Some(map) = song.tempo.clone() else { return false };
+        // Locked bars before the first section (or with no sections) have no section to carry them: they stay in the
+        // plan, cut to end before the first section, so a later open finds nothing more to fold.
+        let locks = crate::locks::read_locks(Some(&Value::Object(plan.clone())));
+        let first = song.markers.first().map_or(i64::MAX, |m| map.bar_at(m.tick).floor() as i64 + 1);
+        let stay: Vec<(i64, i64)> = locks.iter().filter(|l| l.0 < first).map(|&(f, t)| (f, t.min(first - 1))).collect();
+        let moving = locks.iter().any(|l| l.1 >= first);
+        if !["vibes", "marks", "phrase"].iter().any(|k| plan.contains_key(*k)) && !moving && stay == locks { return false; }
+        if let Some(Value::Object(vb)) = plan.get("vibes") {
+            for (id, w) in vb {
+                let Some(w) = w.as_str().map(str::trim).filter(|w| !w.is_empty()) else { continue };
+                if song.markers.iter().any(|m| &m.id == id && m.about.is_none()) {
+                    if let Some(ValueOrContainer::Container(Container::Map(v))) = self.doc.get_map("markers").get(id) { v.insert("about", clip_note(w).as_str()).unwrap(); }
+                }
+            }
+        }
+        let bar_tick = |b: f64| js_round(map.tick_of_bar(b));
+        if let Some(Value::Array(ms)) = plan.get("marks") {
+            for x in ms {
+                let (Some(bar), Some(t)) = (x.get("bar").and_then(Value::as_f64), x.get("text").and_then(Value::as_str)) else { continue };
+                if bar < 1.0 || t.trim().is_empty() { continue; }
+                let anchor = serde_json::json!({ "k": "time", "s": bar_tick(bar - 1.0), "e": null, "track": null });
+                self.add_comment(&anchor, t.trim(), &[], None);
+            }
+        }
+        if moving {
+            let ranges: Vec<(f64, f64)> = locks.iter().map(|&(f, t)| (bar_tick((f - 1) as f64), bar_tick(t as f64))).collect();
+            let ids: Vec<String> = song.markers.iter().enumerate().filter(|(i, m)| {
+                let end = song.markers.get(i + 1).map_or(f64::INFINITY, |n| n.tick);
+                ranges.iter().any(|r| m.tick < r.1 && end > r.0)
+            }).map(|(_, m)| m.id.clone()).collect();
+            for id in &ids {
+                if let Some(ValueOrContainer::Container(Container::Map(v))) = self.doc.get_map("markers").get(id) { v.insert("noAgent", true).unwrap(); }
+            }
+        }
+        let mut keep = plan.clone();
+        for k in OLD { keep.remove(k); }
+        if !stay.is_empty() { keep.insert("locks".into(), Value::Array(stay.iter().map(|&(f, t)| serde_json::json!({ "from": f, "to": t })).collect())); }
+        self.set_meta("scorePlan", (!keep.is_empty()).then(|| Value::Object(keep)).as_ref());
+        self.commit();
+        true
     }
     pub(super) fn move_marker(&mut self, id: &str, tick: f64, name: &str) {
         match self.doc.get_map("markers").get(id) {
@@ -147,8 +250,8 @@ impl Editor {
         if map_text(&next) != map_text(&old) { self.keep_times(&old, &next); }
         self.commit();
     }
-    /// After a tempo change: moves what keeps its time (Time tracks' clips and take copies, spotted clips, locked sections).
-    /// Automation points and time comments are not moved yet.
+    /// After a tempo change: moves what keeps its time (Time tracks' clips, take copies and automation, spotted clips,
+    /// locked sections, and comments on a Time track or, with a picture, all of them; model.ts keepTimes).
     fn keep_times(&mut self, old: &TempoMap, next: &TempoMap) {
         let song = self.song();
         let to = |t: f64| js_round(next.tick_at(old.frame_at(t))).max(0.0);
@@ -171,6 +274,24 @@ impl Editor {
                 self.data(n).insert(&format!("cmp:{}", c.id), lobj(vec![("s", lnum(to(c.s))), ("e", lnum(to(c.e))), ("lane", LoroValue::from(c.lane.as_str())), ("at", lnum(c.at))])).unwrap();
             }
         }
+        // Written ranges are settled against the old timeline first: moved points must not land inside a range that
+        // never covered them.
+        if !timed.is_empty() {
+            self.settle_auto_all();
+            let pts = self.doc.get_map("autoPts");
+            for id in pts.keys().map(|k| k.to_string()).collect::<Vec<_>>() {
+                let Some(ValueOrContainer::Value(LoroValue::List(p))) = pts.get(&id) else { continue };
+                let (Some(LoroValue::String(lane)), Some(at)) = (p.first(), p.get(1).and_then(|x| match x { LoroValue::I64(i) => Some(*i as f64), LoroValue::Double(d) => Some(*d), _ => None })) else { continue };
+                if !lane.rfind('/').is_some_and(|i| timed.contains(&lane[..i])) { continue; }
+                let d = self.shift_of(&id);
+                let mut v: Vec<LoroValue> = p.iter().cloned().collect();
+                v[1] = lnum(to(at + d) - d);
+                if v.len() < 4 { v.resize(4, lnum(0.0)); }
+                pts.insert(&id, llist(v)).unwrap();
+            }
+        }
         for m in &song.markers { if m.time { self.move_marker(&m.id, to(m.tick), &m.name); } }
+        if song.picture.video.is_some() { self.shift_comments(&to, None); }
+        else { let ts: Vec<String> = timed.into_iter().collect(); self.shift_comments(&to, Some(&ts)); }
     }
 }

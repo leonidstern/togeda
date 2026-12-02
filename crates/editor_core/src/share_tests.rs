@@ -235,6 +235,52 @@ fn the_clean_copy_is_the_project_as_it_is_now_with_no_history() {
     assert!(copy.len_changes() < 5);
 }
 
+/// Built through the editor: the copy plays the same mix (a return with its send, a group, a mix group, markers, a
+/// clip Delete Time moved) and leaves a deleted track's clips and lanes behind.
+#[test]
+fn the_clean_copy_plays_the_same_mix() {
+    use project::edit::{auto::AutoPut, Editor, Env, NewClip};
+    let doc = LoroDoc::new();
+    doc.set_peer_id(3).unwrap();
+    let meta = doc.get_map("meta");
+    meta.insert("bpm", 120).unwrap();
+    meta.insert("rate", 48000).unwrap();
+    doc.commit();
+    let mut ed = Editor::new(doc, None, "anna", Env::fixed(1_700_000_000_000.0));
+    let bar = 3840.0;
+    let drums = ed.add_track("Drums", None, None);
+    let bass = ed.add_track("Bass", None, None);
+    let gone = ed.add_track("Scratch", None, None);
+    let verb = ed.add_return("Verb").unwrap();
+    ed.set_send(&drums, &verb, -6.0, false);
+    let group = ed.group_tracks(&[drums.clone(), bass.clone()], "Rhythm", false).unwrap();
+    ed.add_mix_group(&[drums.clone(), bass.clone()], "Band").unwrap();
+    ed.add_clip(NewClip::audio(&drums, 8.0 * bar, &hash('a'), 48000.0, "Fill"), true);
+    ed.add_clip(NewClip::audio(&bass, 0.0, &hash('b'), 48000.0, "Bass Line"), true);
+    ed.add_clip(NewClip::audio(&gone, 0.0, &hash('d'), 48000.0, "Scratch Vox"), true);
+    let put = |v: f64, tick: f64| AutoPut { id: None, tick, v, sub: None };
+    ed.edit_auto(&gone, "vol", &[], &[put(-9.0, 0.0)]);
+    ed.add_marker(4.0 * bar, "Chorus");
+    ed.delete_track(&gone);
+    ed.delete_time(2.0 * bar, 4.0 * bar);
+    let (copy, ids) = clean_song(&ed.doc, |_| true).unwrap();
+    let out = Editor::new(copy, None, "anna", Env::fixed(0.0));
+    let s = out.song();
+    let names: Vec<&str> = s.tracks.iter().filter(|t| t.kind == "audio").map(|t| t.name.as_str()).collect();
+    assert_eq!(names, ["Rhythm", "Drums", "Bass"], "a deleted track stays behind");
+    let t = |n: &str| s.tracks.iter().find(|t| t.name == n).unwrap();
+    assert_eq!(t("Drums").id, ids[&drums]);
+    assert_ne!(t("Drums").id, drums);
+    assert_eq!(t("Drums").sends.keys().collect::<Vec<_>>(), vec![&ids[&verb]], "the send goes to the copy's return");
+    assert_eq!(t("Drums").parent.as_ref(), Some(&ids[&group]), "still in its group");
+    assert!(t("Drums").mix.is_some() && t("Drums").mix == t("Bass").mix, "one mix group");
+    let at: Vec<(&str, f64)> = s.clips.iter().map(|c| (c.name.as_str(), c.span.s / bar)).collect();
+    assert_eq!(at.len(), 2);
+    assert!(at.contains(&("Fill", 6.0)), "Delete Time's move comes along: {at:?}");
+    assert_eq!(s.markers.iter().map(|m| m.name.as_str()).collect::<Vec<_>>(), ["Chorus"]);
+    assert!(s.auto_lanes.is_empty(), "a deleted track's lane stays behind");
+}
+
 #[test]
 fn the_copys_comments_are_the_sharers() {
     let c = LoroDoc::new();
@@ -246,6 +292,7 @@ fn the_copys_comments_are_the_sharers() {
     let r = m.insert_container("replies", LoroMap::new()).unwrap();
     r.insert("r1", lv(&json!({ "author": "anna", "body": "ok" }))).unwrap();
     r.insert("r2", lv(&json!({ "author": "ben", "body": "gone", "deleted": { "by": "ben" } }))).unwrap();
+    m.insert_container("reactions", LoroMap::new()).unwrap().insert("👍|ben", 1).unwrap(); // likes were removed
     let d = c.get_map("comments").insert_container("k2", LoroMap::new()).unwrap();
     d.insert("author", "anna").unwrap();
     d.insert("deleted", lv(&json!({ "by": "anna" }))).unwrap();

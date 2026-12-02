@@ -169,16 +169,6 @@ pub(crate) fn app_data() -> PathBuf {
 
 // ---------- --icon ----------
 
-fn base64(b: &[u8]) -> String {
-    const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut o = String::new();
-    for c in b.chunks(3) {
-        let v = (c[0] as u32) << 16 | (*c.get(1).unwrap_or(&0) as u32) << 8 | *c.get(2).unwrap_or(&0) as u32;
-        for i in 0..4 { if i <= c.len() { o.push(T[(v >> (18 - 6 * i) & 63) as usize] as char); } else { o.push('='); } }
-    }
-    o
-}
-
 /// `--icon <file>` or TOGEDA_AGENT_ICON: an agent's icon file as a data: URL for the window's toolbar (SVG, PNG, JPEG or WebP, up to 16 KB).
 pub fn take_icon(argv: &mut Vec<String>) -> Result<Option<String>> {
     let file = match argv.iter().position(|x| x == "--icon") {
@@ -192,7 +182,7 @@ pub fn take_icon(argv: &mut Vec<String>) -> Result<Option<String>> {
     let Some(kind) = [(".svg", "image/svg+xml"), (".png", "image/png"), (".jpg", "image/jpeg"), (".jpeg", "image/jpeg"), (".webp", "image/webp")].iter().find(|(e, _)| *e == ext).map(|x| x.1) else { bail!("--icon: an .svg, .png, .jpg or .webp file") };
     let bytes = std::fs::read(&p).map_err(|e| if e.kind() == std::io::ErrorKind::NotFound { anyhow::anyhow!("ENOENT: no such file or directory, open '{}'", p.display()) } else { e.into() })?;
     if bytes.len() > 16 * 1024 { bail!("--icon: {} KB; keep it under 16 KB (it travels in the project)", (bytes.len() as f64 / 1024.0).round()); }
-    Ok(Some(format!("data:{kind};base64,{}", base64(&bytes))))
+    Ok(Some(format!("data:{kind};base64,{}", togeda_project::util::b64_encode(&bytes))))
 }
 
 /// Puts the agent's icon in the project when it's new or changed (part of the run's own edits).

@@ -453,7 +453,7 @@ pub struct CodePage(*mut c_void);
 unsafe impl Send for CodePage {}
 
 impl CodePage {
-    /// `runtime`: web/public/picture-frame.js's text; `kind` "svg" or "html"; the page's own size. None off a Mac.
+    /// `runtime`: crates/app/src/picture-frame.js's text; `kind` "svg" or "html"; the page's own size. None off a Mac.
     pub fn open(runtime: &str, kind: &str, code: &str, w: u32, h: u32) -> Option<CodePage> {
         #[cfg(target_os = "macos")]
         unsafe {

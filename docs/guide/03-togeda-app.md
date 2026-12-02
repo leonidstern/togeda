@@ -206,7 +206,7 @@ alternative, any backup or any saved version still uses.
 - **Plug-ins off after a crash.** If Togeda quits unexpectedly or stops
   answering while a project loads its plug-ins or plays, that project opens
   with its plug-ins off for this session. Choose **Keep Off** or **Load
-  Plug-ins**. To open a project that way yourself, choose **File › Reopen
+  Plug-ins**. To open a project that way yourself, choose **Audio › Reopen
   with Plug-ins Off**. Nothing about it is saved in the project.
 
 ### Locked projects and moved files
@@ -220,7 +220,8 @@ alternative, any backup or any saved version still uses.
   **File › Save a Copy…**: Togeda saves the project with its whole history
   and its audio in **Music › Togeda** and opens the copy.
 - **Find moved audio by its sound.** When sounds are missing because a folder
-  was moved or renamed, choose **File › Find Missing Audio…** and pick the
+  was moved or renamed, choose **File › Find Missing Audio…** (it's in the File menu while
+  audio is missing) and pick the
   folder to look in. Togeda checks every audio file there by its bytes, not
   its name, so a renamed file is found too, copies each match into the
   project's **Audio Files** and says how many it found. Agents do the same
@@ -237,10 +238,10 @@ another project beside it.
 
 ![The Alternatives window with Main and Claude cut](images/app-alternatives.png)
 
-- **New Alternative…:** choose **File › New Alternative…** and name it. It starts as the project is now.
+- **New Alternative…:** choose **File › Alternatives › New Alternative…** and name it. It starts as the project is now.
   Edits there leave the Main as it was. The toolbar names the Main above the
   alternative's name.
-- **Switch:** choose **File › Alternatives…** and open Main or another
+- **Switch:** choose **File › Alternatives › Switch Alternative…** and open Main or another
   alternative. The
   playhead, the view and the loop stay where they are, and playback goes on,
   so you hear the difference at the same spot.
@@ -295,30 +296,34 @@ a browser.
 left. Drag its empty space to move the window, and double-click it to zoom.
 
 The Mac's menu bar has Togeda's menus, with things where Pro Tools keeps
-them:
+them. It stays short: keys that move, select or zoom (nudge, the next hit,
+the next section, track heights and the like) have no line of their own, and
+**Help › Keyboard Shortcuts** lists every one of them.
 
-- **File:** New Project, New from Template, Open…, Open Recent, Close Tab, Close Window,
-  Reopen Closed Tab, Save Version…, **Import**
-  (audio, DAWproject or AAF, tracks from another project, video),
-  **Picture** (the picture track's tools), Export…, Share…, Send for
-  Review…, New Album…, Save as Template…, Project Settings… and Show in Finder.
+- **File:** New Project, New from Template, Open…, Open Recent, Save, Save
+  Version…, Save a Copy…, Save as Template…, **Import** (audio, tracks from
+  another project, video, video from a link), Export…, Share…, Send for
+  Review…, Project Settings…, Show in Finder, **Alternatives**, **Picture**
+  (the picture track's tools), Close Tab, Close Window and Reopen Closed Tab.
+  **Find Missing Audio…** shows up here while some of the project's audio
+  isn't in its Audio Files.
 - **Edit:** Undo and Redo, named for the step (**Undo Split**), cut, copy,
-  paste, split, **Separate Clip**, heal, consolidate, **Trim Clip**, **Fades**, Insert Silence,
-  Delete Time, **Select** and **Automation**.
-- **Clip:** rename, color, Mute Clip, Lock Clip, Clip Gain, Spot, quantize,
-  Nudge, Reverse, **Slice to MIDI Track**, Render with Plug-in… and Save to Computer….
-- **Track:** new tracks, groups, rename, color, timebase, Solo Safe, Make
+  paste, split, heal, **Trim Clip**, **Fades**, Delete Time, Insert Silence,
+  **Time**, Select All, Select All After Insert Line and Measure Loudness….
+- **Clip:** **Separate Clip**, **Slice to MIDI Track**, rename, Mute Clip,
+  Lock Clip, **Clip Gain**, Reverse, Consolidate, Render with Plug-in…,
+  **Alias**, **Spot** and color.
+- **Track:** new tracks, groups, rename, color, **Timebase**, Solo Safe, Make
   Inactive, Protect Track, takes and Commit Track.
-- **View:** Session View, Detail View, the Browser, Comments, Notes, Version
-  History, Undo History, Automation, zoom, Track Height, **Grid** and
-  **Position**.
-- **Transport:** play, go to, sections (Go to Section lists them by name),
-  comments, cut marks and Loop Playback.
-- **Audio:** Buffer Size, Engine Rate, Mono, Bypass
-  All Plug-ins, Rescan Plug-ins, Missing Plug-ins…, MIDI Controllers… and MIDI Map Mode.
-- **Window:** Show Next Tab and Show Previous Tab, Togeda (**Cmd+0**),
-  Picture Window and Keep Plug-in Windows in Front.
-- **Help:** Togeda Guide, Keyboard Shortcuts and Send Feedback….
+- **View:** Session View, the Overview, the Tempo Track, **Grid**, zoom,
+  Follow Playback, the Clip Launcher, Detail View, Comments, Notes, Version
+  History, Undo History and Show Picture Window.
+- **Transport:** play, record, Click, Countoff, Punch In/Out, Go to
+  Position…, Loop Playback, sections and comments.
+- **Audio:** Buffer Size, Engine Rate, Low Latency Monitoring, Mono, Bypass
+  All Plug-ins, Rescan Plug-ins and Reopen with Plug-ins Off.
+- **Window:** Minimize, Zoom, Enter Full Screen and Togeda (**Cmd+0**).
+- **Help:** Togeda Help, Info Bar Help, Keyboard Shortcuts and Send Feedback….
 
 A check mark shows a setting that's on, such as Snap to Grid or Mute Clip.
 An item that can't run now is grey. Shortcuts follow your key set: Cmd
@@ -369,7 +374,7 @@ plug-ins, comments and history, exactly as it was when you left it.
 - **An alternative** opened on its own gets a tab named after the project
   and the alternative ("o11 Spot · Garage"), so two tabs of one project read
   apart. To switch alternatives in one tab, use the project's name in the
-  toolbar or **File › Alternatives**.
+  toolbar or **File › Alternatives › Switch Alternative…**.
 - **+** at the end of the row, or **Cmd+N**, makes a new project in a new
   tab.
 - **Switch** with a click, **Control+Tab** and **Control+Shift+Tab**, or
@@ -422,8 +427,8 @@ selects those bars in your window, scrolls there and plays them. While you
 work, agents can follow along: your edits, comments, playing and stopping, as
 they happen.
 
-**Send a project to any agent.** Choose **Copy Link for Agent** (File menu,
-the Share window's **For agents** line, or a project's menu in **Projects**)
+**Send a project to any agent.** Choose **Copy Link for Agent** (a project's menu in **Projects**, or the
+Share window's **For agents** line)
 and paste it into Claude Code, the Claude app or any agent on this Mac. It
 copies the project's link and one line on what to run, so the agent finds
 that exact project and works on it with `togeda`. The link opens nothing

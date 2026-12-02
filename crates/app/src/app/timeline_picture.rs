@@ -139,7 +139,7 @@ impl Timeline {
 // ---------- adding, replacing and removing the video ----------
 
 use crate::import as imp;
-use editor_core::panels::timecode::{frames_to_tc, nominal, tc_to_frames, Rate, RATES};
+use editor_core::panels::timecode::{frames_to_tc, nominal, tc_to_frames, Rate};
 use project::edit::NewClip;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -147,12 +147,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 /// What the picture is to the project right now: its key, rate, place and what hangs off it.
 pub(in crate::app) struct Facts { pub video: serde_json::Value, pub rate: Rate, pub at: f64, pub locked: bool, pub tc: f64, pub song: std::rc::Rc<project::Song> }
 
-fn rate_of(p: &project::types::Picture) -> Rate {
-    match p.rate.as_ref().and_then(|v| v.as_array()) {
-        Some(a) if a.len() >= 2 => pe::nearest_rate(a[0].as_f64().unwrap_or(24.0), a[1].as_bool().unwrap_or(false)),
-        _ => RATES[1].2,
-    }
-}
+fn rate_of(p: &project::types::Picture) -> Rate { pe::picture_rate(p) }
 /// The first whole tick at or after `secs` (pictureEdit.ts tickAt): an edit put on a frame never lands just before it.
 fn tick_at(song: &project::Song, secs: f64) -> f64 { (pm::beat_of_secs(song, secs) * project::PPQ - 1e-6).ceil() }
 
