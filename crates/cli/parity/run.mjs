@@ -1687,7 +1687,7 @@ for (const [i, step] of script.entries()) {
       if (f.endsWith(".esn1")) {
         // A clip made during the step carries its wall-clock creation stamp (f64 ms); mask those.
         const mask = (b) => { b = Buffer.from(b); for (let i = 0; i + 8 <= b.length; i++) { const v = b.readDoubleLE(i); if (v > 1.5e12 && v < 2.5e12) b.fill(0, i, i + 8); } return b; };
-        if (Buffer.compare(mask(readFileSync(fa)), mask(readFileSync(fb)))) fails.push(`snapshot ${f} differs`);
+        if (Buffer.compare(mask(readFileSync(fa)), mask(readFileSync(fb)))) { fails.push(`snapshot ${f} differs (copies in ${work}/snap-${i}-*.esn1)`); copyFileSync(fa, join(work, `snap-${i}-node.esn1`)); copyFileSync(fb, join(work, `snap-${i}-rust.esn1`)); }
       }
       else { const cl = (t) => t.replace(/run-\w+/g, "run").replace(/togeda-(consolidate|commit|reverse|ab|masking|level|analyze|compare|match|spectrum|deep|ear)-[\w-]+/g, "togeda-$1"); const [ta, tb] = [norm(readFileSync(fa, "utf8"), dirsOf(A)), norm(readFileSync(fb, "utf8"), dirsOf(B))]; if (cl(ta) !== cl(tb)) fails.push(`${f} differs:\n${firstDiff(ta, tb)}`); }
     }

@@ -456,6 +456,10 @@ impl Editor {
             Some(last) => now.max(last + 1.0),
             None => self.song().session.clips.iter().map(|c| c.ct + 1.0).fold(now, f64::max),
         };
+        // Also above every other clip's stamp (deleted ones too, and other kinds) and this run's last: this CLI makes clips far
+        // faster than the page does (a few a millisecond), and two clips with one stamp are read in the order of their random ids.
+        let ct = ct.max(self.max_ct() + 1.0).max(self.last_ct.get() + 1.0);
+        self.last_ct.set(ct);
         self.slot_ct.set(Some(ct));
         ct
     }
