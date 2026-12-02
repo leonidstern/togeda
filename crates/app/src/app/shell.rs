@@ -348,6 +348,18 @@ impl Shell {
         self.set_sheet(v.into(), cx);
         cx.notify();
     }
+    /// Help › Keyboard Shortcuts (Cmd+/): every command with its keys, and the mouse.
+    fn open_shortcuts(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        use crate::panels::shortcuts::{ShortcutsEvent, ShortcutsSheet};
+        if self.sheet.clone().is_some_and(|s| s.downcast::<ShortcutsSheet>().is_ok()) { return self.close_sheet(window, cx); }
+        if self.export_cancel.is_some() { return; } // an export's status keeps the sheet
+        let v = cx.new(ShortcutsSheet::new);
+        cx.subscribe_in(&v, window, |this, _, _: &ShortcutsEvent, window, cx| this.close_sheet(window, cx)).detach();
+        let f = v.read(cx).focus_handle().clone();
+        window.focus(&f, cx);
+        self.set_sheet(v.into(), cx);
+        cx.notify();
+    }
     /// Where the person is, for the feedback trace: names for the ids in its lines, the view's ids, and the window as
     /// text (which panels show and how big), read before the sheet covers it.
     fn feedback_where(&self, window: &Window, cx: &App) -> crate::panels::feedback::Where {
@@ -442,10 +454,20 @@ impl Shell {
         let Some(doc) = self.doc.clone() else { return };
         let status = cx.new(|cx| ExportStatus::new(measure, cx));
         let live = self.timeline.read(cx).live();
-        cx.subscribe_in(&status, window, |this, _, ev: &StatusEvent, window, cx| match ev {
+        cx.subscribe_in(&status, window, |this, st, ev: &StatusEvent, window, cx| match ev {
             StatusEvent::Cancel => if let Some(c) = &this.export_cancel { c.store(true, std::sync::atomic::Ordering::Relaxed) },
-            StatusEvent::Close => this.close_sheet(window, cx),
+            StatusEvent::Close => {
+                // A clip question closed unanswered: its files go (ExportDialog.tsx dropClipped).
+                if let (Some((_, _, d)), Some(l)) = (st.update(cx, |s, _| s.held.take()), this.timeline.read(cx).live()) { l.discard(crate::export_job::tokens(&d)); }
+                this.close_sheet(window, cx)
+            }
             StatusEvent::Reveal(t) => if let Some(l) = this.timeline.read(cx).live() { l.reveal(t, false) },
+            StatusEvent::KeepClipped => if let Some((o, job, d)) = st.update(cx, |s, _| s.held.take()) { this.export_finished(&o, &job, &d, st.clone(), cx) },
+            StatusEvent::TurnDown | StatusEvent::Float => if let Some((mut o, _, d)) = st.update(cx, |s, _| s.held.take()) {
+                if let Some(l) = this.timeline.read(cx).live() { l.discard(crate::export_job::tokens(&d)); }
+                if *ev == StatusEvent::Float { o.format = crate::panels::export::Format::Float32; } else { o.gain_db = crate::export_job::turned_down(&o.gain_db, &d); }
+                this.run_export(o, false, window, cx);
+            },
         }).detach();
         window.focus(&status.read(cx).focus_handle().clone(), cx);
         self.set_sheet(status.clone().into(), cx);
@@ -461,19 +483,58 @@ impl Shell {
         let job = o.job(d.name(), range);
         let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
         self.export_cancel = Some(cancel.clone());
-        let (stems_kind, printed) = (job.stems, o.printed);
+        let printed = o.printed;
+        let kept_job = job.clone();
         cx.spawn(async move |this, cx| {
             let tell = RefCell::new(cx.clone());
             let st = status.clone();
             let done = crate::mix_render::render_in_app(live, song, job, printed, measure, cancel, Rc::new(move |p| { let _ = st.update(&mut *tell.borrow_mut(), |s, cx| s.set(Status::Running(p), cx)); }), cx).await;
-            let _ = this.update(cx, |this, _| this.export_cancel = None);
-            status.update(cx, |s, cx| s.set(match done {
-                Ok(d) if measure => Status::Measured(crate::export_job::loudness_rows(&d)),
-                Ok(d) => Status::Done { line: crate::export_job::done_line(&d, stems_kind), token: d.files.first().map(|f| f.token.clone()) },
-                Err(e) if e.starts_with("cancel") => Status::Failed(if measure { "Measure canceled." } else { "Export canceled. Nothing was kept." }.into()),
-                Err(e) => Status::Failed(e),
-            }, cx));
+            let _ = this.update(cx, |this, cx| {
+                this.export_cancel = None;
+                match done {
+                    Ok(d) if measure => status.update(cx, |s, cx| s.set(Status::Measured(crate::export_job::loudness_rows(&d)), cx)),
+                    // A 16 or 24-bit file would clip: ask before keeping it (the files wait in Bounced Files).
+                    Ok(d) => match crate::export_job::clip_question(&d, kept_job.format) {
+                        Some((title, lines, note)) => status.update(cx, |s, cx| {
+                            s.held = Some((o, kept_job, d));
+                            s.set(Status::Clipped { title, lines, note: note.into(), float: true }, cx);
+                        }),
+                        None => this.export_finished(&o, &kept_job, &d, status.clone(), cx),
+                    },
+                    Err(e) => {
+                        let why = if !e.starts_with("cancel") { e } else if measure { "Measure canceled.".into() } else { "Export canceled. Nothing was kept.".into() };
+                        status.update(cx, |s, cx| s.set(Status::Failed(why), cx));
+                    }
+                }
+            });
         }).detach();
+    }
+    /// An export kept: a stems folder gets its Session info.txt (with the project's Notes), the mix goes into Project
+    /// Audio when asked (ExportDialog.tsx finishInApp), and the sheet says where it went.
+    fn export_finished(&mut self, o: &crate::panels::export::ExportOpts, job: &crate::export_job::Job, d: &crate::export_job::Done,
+        status: Entity<crate::panels::export::ExportStatus>, cx: &mut Context<Self>) {
+        use crate::panels::export::Status;
+        let mut line = crate::export_job::done_line(d, job.stems);
+        if let (Some(doc), Some(live)) = (self.doc.clone(), self.timeline.read(cx).live()) {
+            if let Some(folder) = crate::export_job::stems_folder(d).filter(|_| job.stems) {
+                let dr = doc.read(cx);
+                let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |t| t.as_millis() as f64);
+                let text = editor_core::session_info::session_info(&dr.song, job, d, dr.name(), &dr.user, now);
+                let st = status.downgrade();
+                cx.spawn(async move |_, cx| {
+                    if let Err(e) = live.export_note(folder, "Session info.txt".into(), text).await {
+                        let _ = st.update(cx, |s, cx| if let Status::Done { line, token } = s.status.clone() {
+                            s.set(Status::Done { line: format!("{line} Session info.txt wasn't written: {e}."), token }, cx);
+                        });
+                    }
+                }).detach();
+            }
+            if let Some(path) = crate::export_job::mix_path(d).filter(|_| o.add_mix) {
+                self.timeline.update(cx, |t, cx| t.add_mix_to_project(path, cx));
+                line.push_str(" Adding the mix to Project Audio.");
+            }
+        }
+        status.update(cx, |s, cx| s.set(Status::Done { line, token: d.files.first().map(|f| f.token.clone()) }, cx));
     }
     /// The app's plug-in list into the Library (the browser's Plug-ins, the chain's picker), whenever it sends one.
     fn feed_plugins(timeline: Entity<Timeline>, lib: Entity<Library>, cx: &mut Context<Self>) {
@@ -557,6 +618,7 @@ impl Render for Shell {
             }))
             .on_action(cx.listener(|this, _: &commands::AppSettings, window, cx| this.open_app_settings(window, cx)))
             .on_action(cx.listener(|this, _: &commands::SendFeedback, window, cx| this.open_feedback(window, cx)))
+            .on_action(cx.listener(|this, _: &commands::KeyboardShortcuts, window, cx| this.open_shortcuts(window, cx)))
                 .child(div().flex_1().min_h_0().child(self.timeline.clone())).child(self.info.clone())
                 .children(floating)
                 .children(self.sheet.clone().map(|v| div().absolute().inset_0().occlude().child(v)));
@@ -645,6 +707,7 @@ impl Render for Shell {
             .on_action(cx.listener(|this, _: &commands::DeleteAlternative, window, cx| this.delete_alternative(window, cx)))
             .on_action(cx.listener(|this, _: &commands::AppSettings, window, cx| this.open_app_settings(window, cx)))
             .on_action(cx.listener(|this, _: &commands::SendFeedback, window, cx| this.open_feedback(window, cx)))
+            .on_action(cx.listener(|this, _: &commands::KeyboardShortcuts, window, cx| this.open_shortcuts(window, cx)))
             .on_action(cx.listener(|this, _: &commands::ShowComments, _, cx| this.show_side("chat", cx)))
             .on_action(cx.listener(|this, _: &commands::ShowNotes, _, cx| this.show_side("notes", cx)))
             .on_action(cx.listener(|this, _: &commands::ShowVersionHistory, _, cx| this.show_side("versions", cx)))

@@ -802,6 +802,18 @@ impl Live {
     pub fn reveal(&self, token: &str, folder: bool) {
         let _ = self.client.send(&applink::msg::ClientMsg::ExportReveal { token: token.into(), folder });
     }
+    /// A text file beside an export (Session info.txt into a stems folder, `folder` its name in Bounced Files).
+    pub async fn export_note(self: Arc<Self>, folder: String, name: String, text: String) -> std::result::Result<(), String> {
+        let me = self.clone();
+        self.handle.clone().spawn(async move {
+            let project = me.project.clone();
+            me.client.request(move |req| applink::msg::ClientMsg::ExportNote { req, project, folder, name, text }).await.map(|_| ()).map_err(|e| e.to_string())
+        }).await.map_err(|e| e.to_string())?
+    }
+    /// Files an export wrote that weren't kept (Turn Down and Export, 32-bit Float makes them again).
+    pub fn discard(&self, tokens: Vec<String>) {
+        if !tokens.is_empty() { let _ = self.client.send(&applink::msg::ClientMsg::ExportDiscard { tokens }); }
+    }
     /// A copy of what the Audio menu shows.
     pub fn audio(&self) -> crate::audio::AudioStatus { self.audio.lock().unwrap().clone() }
     /// The Main meter (the last peak the app sent; 0 when nothing came yet).

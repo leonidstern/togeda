@@ -79,6 +79,21 @@ pub(super) fn close_path(cx: &mut App, path: PathBuf) {
     });
 }
 
+/// What Quit would cut off: playback and recording of the tab in front (only it plays) and an export in any tab.
+#[cfg(feature = "native")]
+pub(super) fn running(cx: &App) -> Vec<String> {
+    let Some(tabs) = cx.try_global::<Handle>().and_then(|h| h.tabs.upgrade()) else { return vec![] };
+    let t = tabs.read(cx);
+    let (mut playing, mut recording) = (false, false);
+    if let Some(b) = t.tabs.get(t.front).and_then(|t| t.body.as_ref()) {
+        let tl = b.shell.read(cx).timeline().read(cx);
+        playing = tl.want_playing;
+        recording = tl.rec.is_some() || tl.midi_rec.is_some();
+    }
+    let exporting = t.tabs.iter().any(|t| t.body.as_ref().is_some_and(|b| b.shell.read(cx).exporting()));
+    editor_core::export::busy_words(playing, recording, exporting)
+}
+
 fn run(cx: &mut App, f: impl FnOnce(&mut Tabs, &mut Window, &mut Context<Tabs>) + 'static) -> bool {
     let Some((tabs, window)) = cx.try_global::<Handle>().map(|h| (h.tabs.clone(), h.window)) else { return false };
     if tabs.upgrade().is_none() { return false; }

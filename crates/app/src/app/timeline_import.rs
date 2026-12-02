@@ -81,6 +81,27 @@ impl Timeline {
         self.place_sounds(items, vec![tick; 1], w, cx);
     }
 
+    /// Export's Add the mix to Project Audio: the mix just written into Bounced Files is kept in Audio Files and listed
+    /// in Project Audio as one Undo step, on no track (ExportDialog.tsx addToProject).
+    pub(in crate::app) fn add_mix_to_project(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        let Some(doc) = self.doc.clone() else { return };
+        let (folder, rate) = { let d = doc.read(cx); (d.folder(), if d.song.rate > 0.0 { d.song.rate } else { 48000.0 }) };
+        let (live, peaks, shared) = (self.live(), self.data.peaks.clone(), self.shared.clone());
+        cx.spawn(async move |this, cx| {
+            let (sounds, fails) = ingest(&[path], &folder, rate, live, peaks).await;
+            let _ = this.update(cx, |this, cx| {
+                let Some(s) = sounds.first() else {
+                    *shared.status.lock().unwrap() = format!("Couldn't add the mix to Project Audio: {}", fails.first().cloned().unwrap_or_default());
+                    return;
+                };
+                let (hash, name, frames) = (s.hash.clone(), s.name.clone(), s.frames);
+                this.write("Add Mix to Project Audio", cx, |e| e.add_file(&hash, &name, frames, None, false));
+                this.status("Added the mix to Project Audio.");
+                cx.notify();
+            });
+        }).detach();
+    }
+
     /// Reads and keeps the files, then places them (`place_sounds`).
     pub(in crate::app) fn import_audio(&mut self, paths: Vec<PathBuf>, w: Where, cx: &mut Context<Self>) {
         let Some(doc) = self.doc.clone() else { return };

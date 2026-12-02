@@ -44,6 +44,19 @@ fn undo_keeps_a_collaborators_newer_change() {
 }
 
 #[test]
+fn undo_says_who_changed_it_since() {
+    let mut a = open(1);
+    let mut b = open(2);
+    let t = a.song().tracks[0].id.clone();
+    a.undo.peer_name = Box::new(|p| (p == "2").then(|| "Ben".to_string()));
+    a.tx("Rename Track", |e| rename(e, &t, "A"));
+    rename(&mut b, &t, "B");
+    a.import(&b.export_snapshot()).unwrap();
+    let d = a.undo().unwrap();
+    assert_eq!((d.kept >= 1, d.by.clone()), (true, vec!["Ben".to_string()]));
+}
+
+#[test]
 fn undo_takes_back_only_own_steps() {
     let mut a = open(1);
     let mut b = open(2);

@@ -27,4 +27,4 @@ pub use editor_core::lanes::values;
 pub use geo::Geo;
 pub use paint::{Frame, RowFrame};
 pub use plan::LaneEdit;
-pub use state::{Env, FxLanes, Lanes, Mods};
+pub use state::{Env, FxLanes, LaneSpot, Lanes, Mods};

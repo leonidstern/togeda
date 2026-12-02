@@ -310,6 +310,25 @@ pub fn stamp(file: &Path) -> Stamp {
     Some((m.modified().ok()?, m.len()))
 }
 
+/// What an Undo or Redo did: the step's name, the newer values of others it left alone and who they were by.
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct Undone { pub name: String, pub kept: usize, pub by: Vec<String> }
+
+/// "Anna", "Anna and Ben", "Anna, Ben and Cy" (main.tsx listNames).
+pub fn list_names(names: &[String]) -> String {
+    match names.len() { 0..=2 => names.join(" and "), n => format!("{} and {}", names[..n - 1].join(", "), names[n - 1]) }
+}
+
+/// The line for an Undo or Redo: "Undo Split", and when a collaborator's newer change stayed, "Undo Split. Kept a
+/// newer change by Ben." (main.tsx undo toast).
+pub fn undo_line(redo: bool, u: &Undone) -> String {
+    let head = format!("{} {}", if redo { "Redo" } else { "Undo" }, u.name).trim_end().to_string();
+    if u.kept == 0 { return head; }
+    let what = if u.kept == 1 { "a newer change".to_string() } else { format!("{} newer changes", u.kept) };
+    let who = if u.by.is_empty() { "a collaborator".to_string() } else { list_names(&u.by) };
+    format!("{head}. Kept {what} by {who}.")
+}
+
 /// A save to finish off the window's thread: `EditDoc::save_job` takes it (the small update since the last save),
 /// `run` builds the file and writes it. A newer job holds everything an older one did.
 pub struct SaveJob {
@@ -451,15 +470,18 @@ impl EditDoc {
         r
     }
     /// Cmd+Z: the name of the step undone.
-    pub fn undo(&mut self) -> Option<String> {
+    pub fn undo(&mut self) -> Option<String> { self.undo_done().map(|u| u.name) }
+    pub fn redo(&mut self) -> Option<String> { self.redo_done().map(|u| u.name) }
+    /// Cmd+Z with what it kept: values a collaborator changed since the step stay as they are.
+    pub fn undo_done(&mut self) -> Option<Undone> {
         let d = self.ed.undo()?;
         self.dirty = true;
-        Some(d.name.unwrap_or_default())
+        Some(Undone { name: d.name.unwrap_or_default(), kept: d.kept, by: d.by })
     }
-    pub fn redo(&mut self) -> Option<String> {
+    pub fn redo_done(&mut self) -> Option<Undone> {
         let d = self.ed.redo()?;
         self.dirty = true;
-        Some(d.name.unwrap_or_default())
+        Some(Undone { name: d.name.unwrap_or_default(), kept: d.kept, by: d.by })
     }
 
     /// Imports what another writer (an agent's `togeda` run) saved into the file since: merges, never replaces.
