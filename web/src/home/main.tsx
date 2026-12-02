@@ -10,17 +10,14 @@ import { createRoot } from "react-dom/client";
 import { api, ApiError, displayName, lastProject, projectUrl, signedIn, type Me } from "../account";
 import { createdReply, meReply, projectsReply } from "../replies";
 import { Bar, OnWaitlist, Opening, Waitlist } from "./Home";
-import { registerServiceWorker } from "../offline";
 import { blockNativeMenu } from "../ui/nativeMenu";
-import { localProjects } from "../localProjects";
 
-registerServiceWorker();
 blockNativeMenu();
 const root = createRoot(document.getElementById("root")!);
 
 async function open(me: Me) {
   root.render(<Opening me={me} problem="" onRetry={() => void open(me)} />);
-  const here = lastProject() ?? [...localProjects()].filter((p) => !p.trashed).sort((a, b) => b.at - a.at)[0]?.id ?? null;
+  const here = lastProject();
   try {
     const get = async (f: string) => (await api(`/v1/projects?filter=${f}`, { schema: projectsReply })).projects;
     const all = [...(await get("mine")), ...(await get("shared"))].filter((p) => !p.trashedAt);
@@ -32,7 +29,7 @@ async function open(me: Me) {
     location.replace(projectUrl(made.id, { demo: "1" }));
   } catch (e) {
     if (e instanceof ApiError && e.status === 403 && e.message === "waitlist") { root.render(<OnWaitlist me={me} />); return; }
-    // No network: the last song still opens, from this computer.
+    // No network: the last project still opens (its page may be cached by the browser).
     if (!(e instanceof ApiError) && here) { location.replace(projectUrl(here)); return; }
     const problem = e instanceof ApiError && e.status === 401
       ? "The server did not accept your sign-in. Sign out and sign in again."

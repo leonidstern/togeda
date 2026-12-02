@@ -89,11 +89,6 @@ export const blobStatusReply = z.object({
 });
 export const blobTokensReply = z.object({ expires: z.number(), tokens: z.record(z.string(), z.string()) });
 
-/** A BLOB frame from the relay: media-jobs finished with a hash. */
-export const blobFrame = z.object({
-  hash: z.string(), state: z.enum(["ready", "invalid", "failed"]), error: z.optional(z.nullable(z.string())),
-});
-
 /** Parses a reply, or throws with what didn't match. */
 export function checked<S extends z.ZodMiniType>(schema: S, value: unknown, what: string): z.output<S> {
   const r = schema.safeParse(value);

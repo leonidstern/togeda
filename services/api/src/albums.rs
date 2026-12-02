@@ -28,14 +28,13 @@
 
 use axum::body::Bytes;
 use axum::extract::{Path, Query, State};
-use axum::http::{header, HeaderMap, StatusCode};
-use axum::response::{IntoResponse, Response};
+use axum::http::{HeaderMap, StatusCode};
+use axum::response::Response;
 use axum::Json;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
 use common::auth::{is_code, is_uuid, link_code, link_hash};
-use common::store::card_path;
 
 use crate::blobs::ApiError;
 use crate::projects::{access, link_secret, user, DISPLAY};
@@ -464,43 +463,6 @@ pub async fn patch_comment(
 
 // ---------- The cover ----------
 
-fn cover_path(album: &str, ar: &str) -> String {
-    card_path(album, &format!("{ar}.cover"))
-}
-
-async fn read_cover(state: &AppState, album: &str, ar: &str) -> Result<Response> {
-    let kind: Option<String> = sqlx::query_scalar(
-        "select cover from album_reviews where id = $1::uuid and album = $2::uuid",
-    )
-    .bind(ar)
-    .bind(album)
-    .fetch_optional(state.db()?)
-    .await?
-    .flatten();
-    let kind = kind.ok_or(not_found("no cover"))?;
-    let bytes = state
-        .store()?
-        .get(&cover_path(album, ar))
-        .await
-        .map_err(|e| {
-            tracing::error!("album cover get: {e}");
-            ApiError(StatusCode::BAD_GATEWAY, "storage")
-        })?
-        .ok_or(not_found("no cover"))?;
-    Ok((
-        [
-            (header::CONTENT_TYPE, kind),
-            (header::CACHE_CONTROL, "private, max-age=300".to_string()),
-            (
-                header::HeaderName::from_static("cross-origin-resource-policy"),
-                "cross-origin".to_string(),
-            ),
-        ],
-        bytes,
-    )
-        .into_response())
-}
-
 pub async fn team_cover(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -510,7 +472,7 @@ pub async fn team_cover(
     if !is_uuid(&ar) {
         return Err(bad("bad review"));
     }
-    read_cover(&state, &album, &ar).await
+    crate::links::read_cover(&state, "album_reviews", "album", &album, &ar).await
 }
 
 pub async fn put_cover(
@@ -537,7 +499,7 @@ pub async fn put_cover(
     found.ok_or(not_found("no such review"))?;
     state
         .store()?
-        .put(&cover_path(&album, &ar), body.to_vec())
+        .put(&crate::links::cover_path(&album, &ar), body.to_vec())
         .await
         .map_err(|e| {
             tracing::error!("album cover put: {e}");
@@ -697,7 +659,7 @@ pub async fn cover(State(state): State<AppState>, Path(code): Path<String>) -> R
             .bind(&ar)
             .fetch_one(state.db()?)
             .await?;
-    read_cover(&state, &album, &ar).await
+    crate::links::read_cover(&state, "album_reviews", "album", &album, &ar).await
 }
 
 #[cfg(test)]

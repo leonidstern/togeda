@@ -91,23 +91,14 @@ jobs:
               - native/tests/engine/snapshot_v1.bin
             smoke:
               - *all
-              - native/CMakeLists.txt
-              - native/rt/**
-              - native/media/**
-              - native/include/daw/**
-              - native/third_party/**
-              - native/tests/engine/**
-              - native/tools/daw_media.cpp
               - services/**
               - crates/wire/**
               - db/**
               - web/**
               - edge/**
 
-  # The engine's tests, and daw-media for the smoke job. Runs only when the engine
-  # changed; the build is saved in the cache only when the tests pass, and the
-  # smoke job takes daw-media from there (no job, no artifact for an
-  # unchanged engine).
+  # The engine's tests. Runs only when the engine changed; the build is saved in the
+  # cache only when the tests pass (Deploy staging takes daw-media from there).
   engine-native:
     needs: changes
     if: needs.changes.outputs.engine == 'true'
@@ -299,12 +290,8 @@ jobs:
   # Whole stack on one runner: Postgres, relay, api, the built web app,
   # checked in headless Chromium by the same script staging uses.
   smoke:
-    needs: [changes, engine-native]
-    # The engine job is skipped when the engine is unchanged; then daw-media
-    # comes straight from the cache.
-    if: >-
-      !cancelled() && needs.changes.outputs.smoke == 'true' &&
-      !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled')
+    needs: changes
+    if: needs.changes.outputs.smoke == 'true'
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     # On the Mac Studio (CI_RUNNER set) there is no Docker: the runner's own
     # Postgres stands in (.github/runner/postgres.sh), and an empty image
@@ -339,27 +326,7 @@ jobs:
         with:
           node-version: 22
           cache: pnpm
-      # Same key as engine-native. A cache GitHub dropped
-      # (7 days unused, or the 10 GB limit) is built here instead.
-      - id: native
-        uses: actions/cache/restore@v4
-        with:
-          path: build/daw-media
-          key: engine-native-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('native/CMakeLists.txt', 'native/rt/**', 'native/media/**', 'native/include/daw/**', 'native/third_party/**', 'native/tests/engine/**', 'native/tools/daw_media.cpp') }}
-      - if: steps.native.outputs.cache-hit != 'true'
-        run: command -v ninja >/dev/null || sudo apt-get install -y ninja-build
-      - if: steps.native.outputs.cache-hit != 'true'
-        run: cmake -S native -DTOGEDA_ENGINE_ONLY=ON -B build -G Ninja -DCMAKE_BUILD_TYPE=Release && cmake --build build --target daw-media
-      # Kept for the next runs. A miss here means the engine is unchanged (else
-      # the engine job ran first and saved), so this engine already passed
-      # its tests and the native build may go under the same key.
-      - if: steps.native.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
-        with:
-          path: build/daw-media
-          key: ${{ steps.native.outputs.cache-primary-key }}
-      - run: chmod +x build/daw-media
-      - run: cargo build --locked -p relay -p api -p media-jobs
+      - run: cargo build --locked -p relay -p api
         working-directory: services
       - name: Start api (migrations), seed dev data, start relay
         working-directory: services

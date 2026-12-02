@@ -51,10 +51,10 @@ function groupOf(f) {
   if (f.endsWith(".wasm")) return "wasm";
   if (/\.(woff2?|ttf|otf)$/.test(f)) return "fonts";
   if (f.endsWith(".css")) return "css";
-  if (/\.m?js$/.test(f)) return /worker|worklet/i.test(f) ? "workers" : "js";
+  if (/\.m?js$/.test(f)) return "js";
   return "other";
 }
-const GROUPS = { js: "JavaScript", workers: "Workers", wasm: "Wasm", css: "CSS", fonts: "Fonts", other: "Other files" };
+const GROUPS = { js: "JavaScript", wasm: "Wasm", css: "CSS", fonts: "Fonts", other: "Other files" };
 
 function web(out) {
   const dist = join(ROOT, "web/dist");

@@ -13,8 +13,7 @@ follows, and `node .github/ds-check.mjs` (run in CI's `changes` job) fails a cha
 | Track colors | `--color-track-*` | `project::PALETTE` (re-exported as `theme::TRACK`) |
 
 `design/tokens.json` is the source: the only place a token's value is written. Primitives are its raw values; the
-names are semantic (what a value is for). `design/rename-tokens.mjs` moves a branch from before the rename (2026-12-01)
-to the new names. `node design/tokens.mjs` writes the
+names are semantic (what a value is for). `node design/tokens.mjs` writes the
 token block of theme.css and of theme.rs from it (between the `tokens.json: begin` and `end` lines); the check fails
 when either block was edited by hand, and still compares every color, size, corner and height of the two.
 

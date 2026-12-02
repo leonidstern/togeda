@@ -53,7 +53,7 @@ export function ListenBar() {
       {/* The panel's ✕ closes it; these bring it back (Chat, Pins and Notes; Versions). */}
       {c && <ToolToggle id="comments-toggle" isSelected={c.panel === "comments"} onChange={() => c.togglePanel("comments")}>Comments</ToolToggle>}
       {c && <ToolToggle id="history-toggle" className="max-[699px]:hidden" isSelected={c.panel === "history"} onChange={() => c.togglePanel("history")}>Versions</ToolToggle>}
-      {c && !c.preview && <Push id="share" className="max-[699px]:hidden" onPress={() => c.openShare()}>Share</Push>}
+      {c && <Push id="share" className="max-[699px]:hidden" onPress={() => c.openShare()}>Share</Push>}
       <a id="open-in-togeda" href={appLink(project())} data-info="Open in Togeda: this project in the Togeda app, where you make music with your plug-ins"
         className="h-ctl px-3 rounded-2 bg-accent text-white inline-flex items-center whitespace-nowrap no-underline hover:brightness-110">Open in Togeda</a>
     </header>

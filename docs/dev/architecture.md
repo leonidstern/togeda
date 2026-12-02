@@ -12,12 +12,12 @@
 | `web/` | The pages browsers open: listen, review, album, waitlist, sign-in (React with React Aria, styled with Tailwind 4; colours in `src/theme.css`) | TypeScript, Vite |
 | `edge/media/` | The only door to R2: token-checked downloads (CD-83), uploads to staging (CD-78), internal routes for media-jobs, the relay and the api | TypeScript, Cloudflare Worker |
 | `edge/pages/` | Pages Functions for the web app: a pasted `/p/…` or `/r/…` link gets preview tags (project name, who shared it, the card the sharer's page drew, `web/src/shareCard.ts`) from the api (`services/api/src/links.rs`) | TypeScript, Cloudflare Pages Functions |
-| `web/src/arrange/` | What the listen and review pages read of a project: `model.ts` (the shared document), `collab.ts` (comments), `undo.ts`, `ui/` (the Chat panel, menus, toasts) | TypeScript |
+| `web/src/arrange/` | What the listen and review pages read of a project: `model.ts` (the shared document), `collab.ts` (comments), `ui/` (the Chat panel, menus, toasts) | TypeScript |
 | `web/src/media/` | The listen and review pages' media client: the mix stream, voice notes and their uploads | TypeScript |
 | `web/src/arrange/dawproject/` | DAWproject (.dawproject) import, and export for `togeda export --dawproject` (not in the page since 2026-12-01): reader, writer, plug-in presets, import report; stretched clips render with Signalsmith Stretch (MIT, vendored in `native/third_party/signalsmith`) | TypeScript, C++ |
 | `web/src/arrange/aaf/` | AAF import and export (Premiere Pro, Media Composer, Resolve, Pro Tools): compound file and AAF object reader and writer (the object model and MetaDictionary from pyaaf2's model, MIT), the sequence as a plan, embedded audio as WAV, placement by timecode; export writes the project as a sequence with mono 24-bit WAVs inside | TypeScript |
 | `db/migrations/` | Postgres schema, in schema `daw` | SQL |
-| `web/src/app.ts`, `localProjects.ts`, `outbox.ts`, `kept.ts` | The page inside the Togeda window: the Mac menu bar, projects only on this computer until Share puts them online, api calls kept until online, presets kept on the Mac | TypeScript |
+| `web/src/app.ts` | The page inside the Togeda window: the Mac menu bar | TypeScript |
 | `deploy/` | Staging setup and Railway service configs | |
 | `docs/guide/` | The user guide, published at https://togeda.app/docs by `docs/site/build.mjs` | Markdown |
 

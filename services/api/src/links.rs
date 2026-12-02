@@ -263,11 +263,11 @@ pub async fn put_review_card(
 /// A cover is a square JPEG the page made at most 1,000 px wide: well under this.
 pub const COVER_MAX: usize = 1 << 20;
 
-fn cover_path(project: &str, review: &str) -> String {
-    card_path(project, &format!("{review}.cover"))
+pub(crate) fn cover_path(parent: &str, review: &str) -> String {
+    card_path(parent, &format!("{review}.cover"))
 }
 
-fn image(kind: String, bytes: Vec<u8>) -> Response {
+pub(crate) fn image(kind: String, bytes: Vec<u8>) -> Response {
     (
         [
             (header::CONTENT_TYPE, kind),
@@ -283,18 +283,27 @@ fn image(kind: String, bytes: Vec<u8>) -> Response {
         .into_response()
 }
 
-async fn read_cover(state: &AppState, project: &str, review: &str) -> Result<Response> {
-    let kind: Option<String> =
-        sqlx::query_scalar("select cover from reviews where id = $1::uuid and project = $2::uuid")
-            .bind(review)
-            .bind(project)
-            .fetch_optional(state.db()?)
-            .await?
-            .flatten();
+/// A stored cover as an image: `table` is `reviews` (by `project`) or `album_reviews` (by `album`), `parent` the
+/// column that names it, `id` the review's. 404 when it has none.
+pub(crate) async fn read_cover(
+    state: &AppState,
+    table: &'static str,
+    parent_col: &'static str,
+    parent: &str,
+    id: &str,
+) -> Result<Response> {
+    let kind: Option<String> = sqlx::query_scalar(&format!(
+        "select cover from {table} where id = $1::uuid and {parent_col} = $2::uuid"
+    ))
+    .bind(id)
+    .bind(parent)
+    .fetch_optional(state.db()?)
+    .await?
+    .flatten();
     let kind = kind.ok_or(ApiError(StatusCode::NOT_FOUND, "no cover"))?;
     let bytes = state
         .store()?
-        .get(&cover_path(project, review))
+        .get(&cover_path(parent, id))
         .await
         .map_err(|e| {
             tracing::error!("cover get: {e}");
@@ -315,7 +324,7 @@ pub async fn review_cover(
             .bind(&review)
             .fetch_one(state.db()?)
             .await?;
-    read_cover(&state, &project, &review).await
+    read_cover(&state, "reviews", "project", &project, &review).await
 }
 
 /// The review's cover, for the team (the Review tab's picture).
@@ -331,7 +340,7 @@ pub async fn team_cover(
     if !is_uuid(&review) {
         return Err(ApiError(StatusCode::BAD_REQUEST, "bad review"));
     }
-    read_cover(&state, &project, &review).await
+    read_cover(&state, "reviews", "project", &project, &review).await
 }
 
 #[derive(Deserialize)]

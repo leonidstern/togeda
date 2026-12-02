@@ -11,10 +11,9 @@ import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import type * as z from "zod/mini";
 import { PROTOCOL } from "./protocol";
 import { codeIn } from "./links";
-import { checked, linkOpenReply, meReply } from "./replies";
+import { checked, linkOpenReply } from "./replies";
 import { needReload } from "./update";
 import { pathTemplate, trace } from "./traced";
-import { isLocalProject, localProjects } from "./localProjects";
 import { appState } from "./appState";
 
 const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL as string | undefined;
@@ -75,27 +74,6 @@ async function refreshedToken(): Promise<string> {
   return data.session?.access_token ?? "";
 }
 
-let meId: Promise<string | null> | null = null;
-const ME_KEY = "togeda.me";
-/** The id `myUserId` last found, at once and offline too (null once signed out). */
-export function knownUserId(): string | null {
-  try { return appState.getItem(ME_KEY); } catch { return null; }
-}
-/**
- * The signed-in person's id as the relay and api know it (`GET /v1/me`), or
- * null when no one is signed in or the api can't be reached (asked again
- * next time). The relay takes a new comment only with this as its author.
- */
-export function myUserId(): Promise<string | null> {
-  meId ??= signedIn().then((yes) => (yes ? api("/v1/me", { schema: meReply }).then((r) => r.id) : null)).catch(() => null)
-    .then((id) => {
-      if (!id) meId = null;
-      else try { appState.setItem(ME_KEY, id); } catch { /* storage blocked */ }
-      return id;
-    });
-  return meId;
-}
-
 export async function signedIn(): Promise<boolean> {
   return Boolean(devUser() || (await accessToken()));
 }
@@ -138,8 +116,7 @@ export async function signInWithGoogle(): Promise<string | null> {
 
 export async function signOut(): Promise<void> {
   store("session")?.removeItem("dev_user");
-  meId = null;
-  try { appState.removeItem(ME_KEY); } catch { /* storage blocked */ }
+  try { appState.removeItem("togeda.me"); } catch { /* storage blocked */ }
   await supabase()?.auth.signOut();
 }
 
@@ -149,7 +126,6 @@ export class ApiError extends Error {
   }
 }
 
-const REVIEW_PATH = /^\/v1\/projects\/[^/]+\/(reviews|reviewers|review-comments)(\/|\?|$)/;
 /** JSON api call as the signed-in user (or a link visitor for `project`). */
 type ApiInit = { method?: string; body?: unknown; project?: string; bytes?: Uint8Array };
 /** A JSON reply, checked against `schema` (./replies.ts). */
@@ -159,13 +135,6 @@ export async function api(path: string, init: ApiInit & { raw: true }): Promise<
 /** A call whose reply the page doesn't read. */
 export async function api(path: string, init?: ApiInit): Promise<void>;
 export async function api(path: string, init: ApiInit & { schema?: z.ZodMiniType; raw?: boolean } = {}): Promise<unknown> {
-  // A song that's only on this computer has nothing on the server to ask about
-  // (./localProjects.ts): its calls answer at once, and writes wait in the outbox.
-  // Its reviews are the exception once it sends mixes for review from here (localProjects.ts reviewOnly).
-  if (init.project && path.startsWith(`/v1/projects/${init.project}`) && isLocalProject(init.project)
-    && !(REVIEW_PATH.test(path) && localProjects().find((p) => p.id === init.project)?.reviews)) {
-    throw new ApiError(409, { error: "only on this computer" });
-  }
   // X-Daw is the CSRF header (CD-103) and carries this page's protocol.
   const headers: Record<string, string> = { "X-Daw": String(PROTOCOL) };
   const token = await accessToken();
