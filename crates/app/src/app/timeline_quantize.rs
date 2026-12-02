@@ -67,7 +67,7 @@ impl Timeline {
         if self.strip.is_some() { self.strip_close(cx); }
         let mut v = last();
         if !GRIDS.iter().any(|g| g.0 == v.grid) { v.grid = PPQ / 4.0; }
-        let fields: Vec<(F, Entity<TextField>)> = FIELDS.iter().map(|&f| (f, cx.new(|cx| { let mut t = TextField::new("", cx); t.set_text(text(get(&v, f)), cx); t }))).collect();
+        let fields: Vec<(F, Entity<TextField>)> = FIELDS.iter().map(|&f| (f, cx.new(|cx| { let mut t = TextField::number(cx); t.set_text(text(get(&v, f)), cx); t }))).collect();
         let subs = fields.iter().map(|(f, e)| { let f = *f; cx.subscribe(e, move |t: &mut Self, e, ev: &FieldEvent, cx| {
             let Some(q) = t.quant.as_mut() else { return };
             match ev {

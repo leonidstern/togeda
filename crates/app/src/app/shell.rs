@@ -74,6 +74,8 @@ pub(super) struct Shell {
     /// When the project began opening, and whether the loader over the window is done.
     pub(super) opened: std::time::Instant,
     loader_done: bool,
+    /// The loader shows only past 150 ms and then stays 400 ms at least, so a quick open never flashes it.
+    loader_wait: crate::kit::wait::Wait,
     /// The window, once it has drawn (a Timeline job asks for a sheet through it).
     win: Option<gpui::AnyWindowHandle>,
     /// The layer a sheet sits on takes the keyboard when the sheet opens, so Esc closes it (web Sheet).
@@ -241,7 +243,7 @@ impl Shell {
         // The side panel opens on the tab it was closed on.
         if let (Some(tab), Some((_, _, side))) = (side_open, &panels) { side.update(cx, |s, cx| s.show(tab, cx)); }
         let plugin_pop = panels.as_ref().map(|p| { let d = p.1.clone(); cx.new(|cx| crate::panels::devices::PluginPop::new(d, cx)) });
-        let shell = Shell { plugin_pop, toolbar, browser_open, side_open, timeline, panels, doc, mix, session: None, in_session: false, roll, clip_view, point_view, detail, info, audio: None, sheet: None, export_cancel: None, editor_pic: None, share_behind: None, review_behind: None, opened: std::time::Instant::now(), loader_done: false, missing_closed: false, missing_list: false, conform_ask, win: None, sheet_focus: cx.focus_handle(), sheet_new: false };
+        let shell = Shell { plugin_pop, toolbar, browser_open, side_open, timeline, panels, doc, mix, session: None, in_session: false, roll, clip_view, point_view, detail, info, audio: None, sheet: None, export_cancel: None, editor_pic: None, share_behind: None, review_behind: None, opened: std::time::Instant::now(), loader_done: false, loader_wait: Default::default(), missing_closed: false, missing_list: false, conform_ask, win: None, sheet_focus: cx.focus_handle(), sheet_new: false };
         shell.claim_sign_in(cx);
         shell
     }
@@ -367,9 +369,13 @@ impl Shell {
                 if this.sheet.is_some() && !this.sheet_focus.contains_focused(window, cx) { window.focus(&this.sheet_focus, cx); }
             });
         }
-        div().absolute().inset_0().occlude().track_focus(&self.sheet_focus)
+        crate::kit::focus::set_trap(cx, Some(self.sheet_focus.clone()));
+        crate::kit::focus::tabbing(div().absolute().inset_0().occlude().track_focus(&self.sheet_focus).key_context("Sheet"))
             .on_key_down(cx.listener(|this, ev: &gpui::KeyDownEvent, window, cx| {
+                let m = ev.keystroke.modifiers;
                 if ev.keystroke.key == "escape" && this.export_cancel.is_none() && this.sheet.is_some() { cx.stop_propagation(); this.close_sheet(window, cx); }
+                // Return with no field or button taking it: the sheet's Main (blue) button, as the Mac's default button.
+                else if ev.keystroke.key == "enter" && !m.modified() && crate::kit::focus::press_default(window, cx) { cx.stop_propagation(); }
             }))
             .child(v)
     }
@@ -950,12 +956,23 @@ impl Render for Shell {
         if let Some(r) = asked { self.open_conform(r, window, cx); }
         let floating = self.floating(cx);
         self.win = Some(window.window_handle());
+        // Tab and Return go back to the window once no sheet is up; a sheet's Main button says again what Return does.
+        crate::kit::focus::clear_default();
+        crate::kit::focus::keep_focus_near(window, cx);
+        if self.sheet.is_none() { crate::kit::focus::set_trap(cx, None); }
         // The loader waits for the project's plug-ins (60 s at most), then the whole editor shows.
         let shot = cx.try_global::<super::loader::LoaderShot>().map(|s| (s.0.clone(), s.1));
-        let loading = if let Some((p, t)) = shot { Some(super::loader::view(p.as_ref(), t)) } else if self.loader_done { None } else {
+        let still = cx.reduce_motion();
+        let loading = if let Some((p, t)) = shot { Some(super::loader::view(p.as_ref(), t, still)) } else if self.loader_done { None } else {
             match self.loader_state(cx) {
-                Some((p, false)) => { window.request_animation_frame(); Some(super::loader::view(p.as_ref(), self.opened.elapsed().as_millis() as u64)) }
-                Some((_, true)) => { self.loader_done = true; None }
+                Some((p, done)) => {
+                    let shown = self.loader_wait.show(!done, std::time::Instant::now());
+                    if done && !shown { self.loader_done = true; None } else {
+                        window.request_animation_frame();
+                        // Before 150 ms: the page's color only, so the half-open editor doesn't show either.
+                        Some(if shown { super::loader::view(p.as_ref(), self.opened.elapsed().as_millis() as u64, still) } else { super::loader::cover() })
+                    }
+                }
                 None => None,
             }
         };

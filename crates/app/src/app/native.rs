@@ -35,6 +35,8 @@ enum Req {
     Quit,
     /// The Mac's memory is short (true: critical): tabs behind go to sleep.
     Memory(bool),
+    /// Reduce Motion and Keyboard Navigation, as the Mac's settings say now.
+    Access(bool, bool),
     /// File › Close Window: the save question, then the window closes and Togeda keeps running.
     CloseWindow,
     /// The save question's answer, and what was waiting on it.
@@ -238,6 +240,8 @@ pub fn in_app(native: &Native, cx: &mut App) {
     }
     let tx = native.tx.clone();
     mac::on_memory_pressure(move |critical| { let _ = tx.send(Req::Memory(critical)); });
+    let tx = native.tx.clone();
+    mac::on_access_options(move |reduce, keys| { let _ = tx.send(Req::Access(reduce, keys)); });
     // Quit: unsaved changes first (Apple's save question), then what's still running and files still uploading.
     let tx = native.tx.clone();
     // An update Sparkle downloaded waits for the update bar's Restart (Swift Updates.swift).
@@ -306,6 +310,11 @@ fn handle(r: Req, tx: &Tx, engine: &Arc<Mutex<Option<togeda_engine::Engine>>>, c
             }
         }
         Req::Memory(critical) => super::tabs::memory_pressure(cx, critical),
+        Req::Access(reduce, keys) => {
+            cx.set_reduce_motion(reduce || crate::kit::focus::reduce_motion_env());
+            crate::kit::focus::set_full_keyboard(cx, keys);
+            cx.refresh_windows();
+        }
         Req::UpdateReady => {
             cx.set_global(super::shell::UpdateReady);
             cx.refresh_windows();

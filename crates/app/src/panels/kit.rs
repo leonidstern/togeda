@@ -252,6 +252,7 @@ impl DevicePanel {
             .aria_label(SharedString::from(format!("Level of pad {k}"))).aria_value(SharedString::from(kp::db_text(db)))
             .aria_numeric_value(v as f64).aria_min_numeric_value(0.0).aria_max_numeric_value(1.0)
             .focusable()
+            .map(|d| crate::panels::state::held_steps(d, Some(self.doc.downgrade())))
             .on_key_down(move |ev: &gpui::KeyDownEvent, _, cx| {
                 if let Some((n, fine)) = crate::kit::access::nudge(ev) { cx.stop_propagation(); th7.update(cx, |p, cx| p.kit_level_key(&t7, &k7, k, n, fine, cx)).ok(); }
             })

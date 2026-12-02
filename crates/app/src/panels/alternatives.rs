@@ -82,7 +82,7 @@ impl Render for AltSheet {
             Shape::Name { title, ok, .. } => {
                 let ok_label = ok.clone();
                 (title.clone(), div().flex().flex_col().gap(theme::sp(2.5))
-                    .child(sheet::field_row("Name", 48.0, div().flex_1().child(self.name.clone().expect("a name field")), None))
+                    .child({ let f = self.name.clone().expect("a name field"); sheet::field_row_to("Name", 48.0, &f, div().flex_1().child(f.clone()), None, cx) })
                     .children(err)
                     .child(div().flex().items_center().gap(theme::sp(2.)).child(div().flex_1()).child(cancel)
                         .child(Push::new("ok", ok_label).tone(Tone::Main).disabled(self.typed.trim().is_empty()).on_click(cx.listener(|this, _, _, cx| this.go(cx))))))

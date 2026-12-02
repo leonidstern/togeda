@@ -73,7 +73,7 @@ pub struct ClipPanel {
 impl ClipPanel {
     pub fn new(doc: Entity<Doc>, mix: Entity<Mix>, cx: &mut Context<Self>) -> Self {
         let mut subs = vec![cx.observe(&doc, |_, _, cx| cx.notify())];
-        let fields: Vec<_> = ALL.iter().map(|&f| (f, cx.new(|cx| TextField::new("", cx)))).collect();
+        let fields: Vec<_> = ALL.iter().map(|&f| (f, cx.new(|cx| TextField::number(cx)))).collect();
         for (f, e) in &fields {
             let f = *f;
             subs.push(cx.subscribe(e, move |this: &mut Self, _, ev: &FieldEvent, cx| match ev {

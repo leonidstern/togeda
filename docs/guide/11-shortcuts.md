@@ -136,6 +136,7 @@ Duplicate in every set where the DAW's own key can't be used.
 | Nudge Left or Right (by the Nudge amount) | ← → or Keypad − + |
 | Spot Clip… (type where it starts) | Option+P |
 | Rename Clip… | Option+Shift+N |
+| Show Menu (the selected clip's or track's right-click menu) | Shift+F10 |
 | Insert MIDI Clip (on a MIDI track) | Cmd+Shift+M |
 | Draw mode on or off (in the piano roll) | B |
 | Shorter / longer notes (in the piano roll; Option: a fine step) | Shift+← / Shift+→ |

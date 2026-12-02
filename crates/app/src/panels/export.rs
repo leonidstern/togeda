@@ -188,7 +188,7 @@ impl ExportSheet {
         let name = cx.new(|cx| TextField::new(auto, cx));
         // Bars starts as the whole project's bars.
         let last = ((editor_core::export::bar_at(&doc.read(cx).song, editor_core::export::song_end_tick(&doc.read(cx).song)) - 1e-9).ceil() as i64).max(1);
-        let bar_field = |n: i64, cx: &mut Context<Self>| cx.new(|cx| { let mut f = TextField::new("", cx); f.set_text(n.to_string(), cx); f });
+        let bar_field = |n: i64, cx: &mut Context<Self>| cx.new(|cx| { let mut f = TextField::number(cx); f.set_text(n.to_string(), cx); f });
         let bar_fields = (bar_field(1, cx), bar_field(last, cx));
         let mut subs = vec![cx.subscribe(&name, |this: &mut Self, _, ev: &FieldEvent, cx| {
             match ev {

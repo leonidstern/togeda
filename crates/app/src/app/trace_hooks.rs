@@ -303,7 +303,7 @@ macro_rules! every_action {
     FollowPlayback, StopReturns, WaveformZoomIn, WaveformZoomOut, ResetWaveformZoom, GoToEnd, BackOneBar, ForwardOneBar, PlaySelection, GoToPosition, ShowClipLauncher,
     ShowDetailView, CaptureMidi, Repeat, Heal, Crossfade, RemoveCrossfade, TrimToSelection,
     TrimStartToInsertLine, TrimEndToInsertLine, TrimToNextClip, TrimToPreviousClip, RevertLastAgentEdit,
-    RenameClip, MuteClip, LockClip, ResetClipGain, NormalizeClips, ReverseClips, ClipColorTrack, ClipColor0,
+    RenameClip, ShowMenu, MuteClip, LockClip, ResetClipGain, NormalizeClips, ReverseClips, ClipColorTrack, ClipColor0,
     ClipColor1, ClipColor2, ClipColor3, ClipColor4, ClipColor5, ClipColor6, ClipColor7, ClipColor8,
     ClipColor9, ClipColor10, ClipColor11, RenameTrack, TrackColor0, TrackColor1, TrackColor2, TrackColor3,
     TrackColor4, TrackColor5, TrackColor6, TrackColor7, TrackColor8, TrackColor9, TrackColor10, TrackColor11,

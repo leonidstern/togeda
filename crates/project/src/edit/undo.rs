@@ -54,6 +54,8 @@ pub struct Step { pub id: i64, pub name: String, pub at: f64 }
 #[derive(Default)]
 struct State {
     depth: usize,
+    /// A held key's step is open (`hold`): each write in it is committed at once, all one Undo step.
+    held: bool,
     name: Option<String>,
     open_id: Option<i64>,
     replay: Option<i64>,
@@ -195,6 +197,8 @@ impl Undo {
         let mut s = self.st.lock().unwrap();
         if s.depth == 0 { return; }
         s.depth -= 1;
+        // Inside a held step each write is seen at once (the song reads committed changes), still in the one step.
+        if s.depth == 1 && s.held { drop(s); doc.commit(); return; }
         if s.depth > 0 { return; }
         drop(s);
         doc.commit();
@@ -205,6 +209,20 @@ impl Undo {
         s.name = None;
         s.open_id = None;
     }
+
+    /// A held key (an arrow on a knob or fader): every step until `release` is one Undo step, named by the first
+    /// (UI SDK's slider commits once, on key release). Opening one that is open does nothing.
+    pub fn hold(&mut self, doc: &LoroDoc) {
+        if self.st.lock().unwrap().held { return; }
+        self.open(doc, None);
+        self.st.lock().unwrap().held = true;
+    }
+    /// The key is up: the held step closes.
+    pub fn release(&mut self, doc: &LoroDoc) {
+        if !std::mem::take(&mut self.st.lock().unwrap().held) { return; }
+        self.close(doc);
+    }
+    pub fn holding(&self) -> bool { self.st.lock().unwrap().held }
 
     /// Writes Undo skips: pending writes are saved first, so they stay undoable.
     pub fn quiet<R>(&mut self, doc: &LoroDoc, origin: &str, f: impl FnOnce() -> R) -> R {

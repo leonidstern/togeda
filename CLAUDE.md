@@ -1480,6 +1480,15 @@ auto-numbered split names, and pencil waveform repair.
   docs/dev/native.md.
 - Screenshots of the native editor (Leo 2026-12-02, "can u use it now for tests etc?"): `shots` (feature `shots`, src/app/shots.rs) draws it offscreen through GPUI's headless renderer with steps (keys, commands, clicks), ~9 ms a shot on a Mac, no window or permission; prefer it over Xvfb + `import` or `screencapture` (docs/dev/native.md "Shots with no screen"). Check words before pixels (Leo 2026-12-02, "ok" on LoopUI's test ideas): `state`, `expect:`, `frame` (work per frame) and `shots --test` scripts; a new thing a step changes goes into `Shell::glance`.
 - Never stretch or scan plug-ins on a real-time or main thread.
+- Code rules from Vercel's UI SDK (Leo 2026-12-02, G1 and G2 of the Vercel UI page HU5BLoKhwHvfSMhevBEU1P): a fix comes with
+  a test that fails without it (one behavior per test, titled as a sentence, waiting on real conditions, never a
+  sleep; view tests or `shots --test`); nothing allocates on hot UI paths (pointer move, scroll, drag, each frame: no
+  allocation, no re-read of the song, no layout read after a write; the UI thread's twin of `DAW_NONBLOCKING`).
+- Kit behaviors (Leo 2026-12-02, Vercel UI recs 1-22): kit controls take the keyboard only from Tab (with the Mac's
+  Keyboard Navigation on; fields always), the 1 px accent ring shows only then, Space/Return press them; a sheet keeps
+  Tab inside and Return presses its Main button; renames are fields in the words' own place and size
+  (`TextField::inline`), with the Mac's text keys; a held arrow on a knob or fader is one Undo step
+  (`panels::state::held_steps`, `Undo::hold`); waits show after 150 ms and stay 400 ms (`kit::wait`).
 - Engine Rate (Leo 2026-12-02, "do it this way" after "live not per project and logic?"): Ableton's way, a setting of
   this Mac (Audio menu and Audio › Engine Rate: 44.1/48/88.2/96 kHz, pref `engineRate`), not of the project; the native
   engine, plug-ins and output run at it, files are decoded and resampled to it, the editor scales song frames to it

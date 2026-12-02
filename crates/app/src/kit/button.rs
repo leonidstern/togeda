@@ -16,6 +16,7 @@ pub struct Push {
     tone: Tone,
     small: bool,
     disabled: bool,
+    pending: bool,
     full: bool,
     text: bool,
     quiet: bool,
@@ -25,7 +26,7 @@ pub struct Push {
 
 impl Push {
     pub fn new(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Self {
-        Push { id: id.into(), label: label.into(), tone: Tone::Plain, small: false, disabled: false, full: false, text: false, quiet: false, info: None, on_click: None }
+        Push { id: id.into(), label: label.into(), tone: Tone::Plain, small: false, disabled: false, pending: false, full: false, text: false, quiet: false, info: None, on_click: None }
     }
     /// What the info bar says while the pointer is over it (else its word).
     pub fn info(mut self, w: impl Into<SharedString>) -> Self { self.info = Some(w.into()); self }
@@ -33,6 +34,9 @@ impl Push {
     /// h-ctl-sm (22 px) instead of h-ctl.
     pub fn small(mut self) -> Self { self.small = true; self }
     pub fn disabled(mut self, d: bool) -> Self { self.disabled = d; self }
+    /// Its action is still running (UI SDK Button's pending): the word stays, a press does nothing more, it shows
+    /// it's working, and VoiceOver hears "working" once it has run a second.
+    pub fn pending(mut self, p: bool) -> Self { self.pending = p; self }
     /// Just its word, no fill (the web's text buttons: All, None, Selected Tracks over a list).
     pub fn text(mut self) -> Self { self.text = true; self }
     /// No fill, its word in the secondary grey, the small button's size: a bar's lesser actions beside boxed ones
@@ -57,22 +61,36 @@ pub(crate) fn tone_colors(t: Tone) -> (theme::Col, theme::Col) {
 }
 
 impl RenderOnce for Push {
-    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let (bg, fg) = tone_colors(self.tone);
+        let fh = super::focus::handle(&self.id, window, cx);
+        let wait_id = gpui::ElementId::Name(format!("{}-wait", self.id).into());
+        // A pending button counts as pressed already: nothing more happens until it is done.
+        let live = !self.disabled && !self.pending;
+        let press: Option<Rc<dyn Fn(&mut Window, &mut App)>> = self.on_click.clone().filter(|_| live)
+            .map(|f| Rc::new(move |w: &mut Window, cx: &mut App| f(&gpui::ClickEvent::default(), w, cx)) as Rc<dyn Fn(&mut Window, &mut App)>);
+        // The Main button of a sheet: Return presses it (dimmed or working: nothing).
+        if self.tone == Tone::Main && super::focus::in_sheet(window) { super::focus::set_default(press.clone()); }
+        let on_click = self.on_click.clone().filter(|_| live);
         let h = if self.small { theme::H_CTL_SM } else { theme::H_CTL };
         let (info, word) = (self.info.clone(), self.label.clone());
         if self.text {
-            let el = super::said(div().id(self.id), info, &word).role(Role::Button).aria_label(self.label.clone()).flex().flex_none().items_center().px(px(4.)).rounded(px(theme::R2))
+            let el = super::said(div().id(self.id), info, &word).role(Role::Button).aria_label(self.label.clone())
+                .when(self.disabled, |d| d.aria_description("dimmed")).flex().flex_none().items_center().px(px(4.)).rounded(px(theme::R2))
                 .text_size(px(theme::T_XS)).text_color(theme::c(if self.disabled { theme::FG_3 } else { theme::FG }))
                 .child(self.label);
             if self.disabled { return el; }
-            return el.hover(|s| s.bg(theme::ca(theme::WHITE, 0.06))).when_some(self.on_click, |d, f| d.on_click(move |e, w, cx| f(e, w, cx)));
+            return super::focus::control(el, &fh, cx, press).hover(|s| s.bg(theme::ca(theme::WHITE, 0.06))).active(|s| s.bg(theme::ca(theme::WHITE, 0.12)))
+                .when_some(on_click, |d, f| d.on_click(move |e, w, cx| f(e, w, cx)));
         }
         let el = super::said(div().id(self.id), info, &word)
             // VoiceOver: a button by its word; a lit one (a toggle that is on) says it is pressed.
             .role(Role::Button)
             .aria_label(self.label.clone())
             .when(self.tone == Tone::Lit, |d| d.aria_toggled(Toggled::True))
+            // GPUI has no disabled or busy flag for VoiceOver yet: the words say it.
+            .when(self.disabled, |d| d.aria_description("dimmed"))
+            .when(self.pending, |d| d.aria_description("working"))
             .flex()
             .flex_none()
             .items_center()
@@ -89,8 +107,19 @@ impl RenderOnce for Push {
         if self.disabled {
             return el.opacity(0.4);
         }
-        if self.quiet { return el.hover(|s| s.bg(theme::ca(theme::WHITE, 0.06))).when_some(self.on_click, |d, f| d.on_click(move |e, w, cx| f(e, w, cx))); }
-        el.hover(|s| s.opacity(0.9)).when_some(self.on_click, |d, f| d.on_click(move |e, w, cx| f(e, w, cx)))
+        if self.pending {
+            // Working: a dot runs along the bottom edge; the word and the fill stay (UI SDK keeps the label).
+            return el.relative().child(super::wait::bar(wait_id, window));
+        }
+        let el = super::focus::control(el, &fh, cx, press);
+        // Hover lightens and a press lightens more (Vercel: interactions raise contrast, nothing fades).
+        if self.quiet { return el.hover(|s| s.bg(theme::ca(theme::WHITE, 0.06))).active(|s| s.bg(theme::ca(theme::WHITE, 0.12))).when_some(on_click, |d, f| d.on_click(move |e, w, cx| f(e, w, cx))); }
+        // A white veil over the fill, whatever its tone: lighter on hover, lighter still while pressed.
+        el.relative().group("kit-push")
+            .child(div().id("veil").absolute().inset_0().rounded(px(theme::R2))
+                .group_hover("kit-push", |s| s.bg(theme::ca(theme::WHITE, 0.08)))
+                .group_active("kit-push", |s| s.bg(theme::ca(theme::WHITE, 0.16))))
+            .when_some(on_click, |d, f| d.on_click(move |e, w, cx| f(e, w, cx)))
     }
 }
 
@@ -121,9 +150,13 @@ impl Tool {
 }
 
 impl RenderOnce for Tool {
-    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let word = self.name.clone().unwrap_or_default();
-        super::said(div().id(self.id), self.info.clone(), &word)
+        let fh = super::focus::handle(&self.id, window, cx);
+        let press: Option<Rc<dyn Fn(&mut Window, &mut App)>> = self.on_click.clone()
+            .map(|f| Rc::new(move |w: &mut Window, cx: &mut App| f(&gpui::ClickEvent::default(), w, cx)) as Rc<dyn Fn(&mut Window, &mut App)>);
+        let el = super::said(div().id(self.id), self.info.clone(), &word);
+        super::focus::control(el, &fh, cx, press)
             // VoiceOver reads the tool's full name when it has one, else its glyph.
             .role(Role::Button)
             .aria_label(self.name.clone().unwrap_or_else(|| self.glyph.clone()))
@@ -140,6 +173,7 @@ impl RenderOnce for Tool {
             .text_color(theme::c(if self.on { theme::WHITE } else { theme::FG_2 }))
             .text_size(px(theme::T_SM))
             .hover(|s| s.bg(theme::ca(theme::WHITE, 0.06)))
+            .active(|s| s.bg(theme::ca(theme::WHITE, 0.12)))
             .child(div().flex().justify_center().min_w(px(12.)).child(self.glyph))
             .when_some(self.name, |d, n| d.child(n))
             .when_some(self.on_click, |d, f| d.on_click(move |e, w, cx| f(e, w, cx)))

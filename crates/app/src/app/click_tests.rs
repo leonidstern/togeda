@@ -61,6 +61,22 @@ fn a_double_click_on_a_track_name_renames_it_with_the_keys(cx: &mut TestAppConte
 }
 
 #[gpui::test]
+fn rename_clip_opens_on_the_clips_name_bar_and_keeps_the_typed_name(cx: &mut TestAppContext) {
+    let (t, doc, cx, _dir) = open(cx);
+    let id = t.read_with(cx, |t, _| t.data.project.tracks.iter().flat_map(|t| t.clips.iter()).next().map(|c| c.id.clone())).expect("a clip");
+    t.update_in(cx, |t, window, cx| { t.sel.replace(vec![id.clone()]); t.rename_clip(window, cx) });
+    cx.run_until_parked();
+    assert!(t.read_with(cx, |t, _| t.head_naming.as_ref().is_some_and(|n| n.clip.as_ref().is_some_and(|c| c.0 == id))), "the field is on the clip, not a panel");
+    assert!(t.read_with(cx, |t, _| t.ask.is_none()), "no Rename Clip panel");
+    cx.simulate_input("Low End");
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    let name = doc.read_with(cx, |d, _| d.song.clips.iter().find(|c| c.id == id).map(|c| c.name.clone()));
+    assert_eq!(name.as_deref(), Some("Low End"));
+    assert!(t.read_with(cx, |t, _| t.head_naming.is_none()), "and the field closes");
+}
+
+#[gpui::test]
 fn a_double_click_on_a_volume_box_resets_it_to_0_db(cx: &mut TestAppContext) {
     let (t, doc, cx, _dir) = open(cx);
     let (id, x, y) = first_head(&t, cx);

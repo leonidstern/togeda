@@ -198,7 +198,9 @@ signature changes along.
   clips there. With a picture track, it asks for a timecode. See
   [Spot](04-picture.md#spot). The menu also has **Move Clip Start to
   Playhead** and **Move Clip End to Playhead**.
-- **Rename**: **Option+Shift+N**, or click the name in Clip View.
+- **Rename**: **Option+Shift+N** opens the name right on the clip's name bar,
+  in its own size. Type and press **Return**, or **Esc** to leave it. You can
+  also click the name in Clip View.
 - **Loop**: drag the **loop corner** (the circular arrow at the right end of
   the name bar) to the right. The clip repeats end to end up to where you let
   go, and the last repeat is cut short there, as with Logic's loop pointer.

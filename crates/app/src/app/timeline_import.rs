@@ -307,7 +307,7 @@ impl Timeline {
         let (folder, rate, bpm, empty) = { let d = doc.read(cx); (d.folder(), if d.song.rate > 0.0 { d.song.rate } else { 48000.0 }, if d.song.bpm > 0.0 { d.song.bpm } else { 120.0 }, d.song.clips.is_empty()) };
         if !empty { return self.status("Load Demo Song works in an empty project: make a New Project first"); }
         let (live, peaks, shared) = (self.live(), self.data.peaks.clone(), self.shared.clone());
-        self.status("Making the Demo Song...");
+        self.status("Making the Demo Song…");
         cx.spawn(async move |this, cx| {
             let scratch = crate::panels::browser::scratch_dir();
             let made = cx.background_executor().spawn({
@@ -348,7 +348,7 @@ impl Timeline {
         let Some(doc) = self.doc.clone() else { return };
         let (folder, rate, song) = { let d = doc.read(cx); (d.folder(), if d.song.rate > 0.0 { d.song.rate } else { 48000.0 }, d.song.clone()) };
         let (live, peaks, shared) = (self.live(), self.data.peaks.clone(), self.shared.clone());
-        self.status(format!("Adding {} file{}...", paths.len(), if paths.len() == 1 { "" } else { "s" }));
+        self.status(format!("Adding {} file{}…", paths.len(), if paths.len() == 1 { "" } else { "s" }));
         let job = shared.job("An import");
         cx.spawn(async move |this, cx| {
             let _job = job;

@@ -29,9 +29,12 @@ impl Checkbox {
 }
 
 impl RenderOnce for Checkbox {
-    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let on = self.on;
-        super::said(div().id(self.id), self.info.clone(), &self.label)
+        let fh = super::focus::handle(&self.id, window, cx);
+        let press: Option<Rc<dyn Fn(&mut Window, &mut App)>> = self.on_toggle.clone()
+            .map(|f| Rc::new(move |w: &mut Window, cx: &mut App| f(!on, w, cx)) as Rc<dyn Fn(&mut Window, &mut App)>);
+        super::focus::control(super::said(div().id(self.id), self.info.clone(), &self.label), &fh, cx, press)
             .role(Role::CheckBox)
             .aria_label(self.name.clone().unwrap_or_else(|| self.label.clone()))
             .aria_toggled(if on { Toggled::True } else { Toggled::False })

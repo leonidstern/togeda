@@ -79,6 +79,20 @@ fn keyed(item: MenuItem, command: &str) -> MenuItem { match key_label(command) {
 impl Timeline {
     /// A right press in the canvas (x, y) at `at` in the window: opens the menu for what is there. False where there
     /// is no menu (the launcher, past the last track's header).
+    /// Show Menu (Shift+F10): the right-click menu of the selected clip, else of the selected track's header, opened
+    /// where a click on it would open it.
+    pub(super) fn menu_by_key(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(doc) = self.doc.clone() else { return };
+        let song = doc.read(cx).song.clone();
+        let clip = self.picked_clips(cx).first().and_then(|id| song.clips.iter().find(|c| &c.id == id)).map(|c| (c.span.t.clone(), Some(c.span.s)));
+        let Some((track, tick)) = clip.or_else(|| doc.read(cx).selected_track.clone().map(|t| (t, None))) else { return };
+        let Some(row) = self.data.project.tracks.iter().position(|t| t.id == track) else { return };
+        let lanes_x = self.view.lanes_x();
+        let y = self.row_top(row) + 8.0;
+        let x = match tick { Some(t) => (lanes_x + ((t / PPQ - self.view.x_beats) * self.view.ppb) as f32 + 6.0).max(lanes_x + 1.0), None => crate::header::BODY_X + 2.0 };
+        let (ox, oy, _, _) = self.area.get();
+        self.context_down(x, y, gpui::point(gpui::px(ox + x), gpui::px(oy + y)), window, cx);
+    }
     pub(crate) fn context_down(&mut self, x: f32, y: f32, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) -> bool {
         if self.in_main(y) && x >= HEADER_W { return false; } // Main's lane has no menu yet
         let lanes_x = self.view.lanes_x();

@@ -39,11 +39,13 @@
   --radius-1: 1px;
   --radius-2: 2px;
 
-  /* A menu or pop-up, a sheet (a chosen segment has none: it is lighter, Leo
-     2026-12-01). GPUI draws the light inset edge as the owner's border. */
+  /* A menu or pop-up, a sheet with a tight shadow near it under its wide one
+     (two layers, so its edge reads), a chosen segment has none: it is lighter
+     (Leo 2026-12-01). GPUI draws the light inset edge as the owner's border. */
   --shadow-*: initial;
   --shadow-pop: 0 10px 30px rgba(0, 0, 0, 0.55), inset 0 0 0 1px rgba(255, 255, 255, 0.1);
   --shadow-sheet: 0 20px 60px rgba(0, 0, 0, 0.6), inset 0 0 0 1px rgba(255, 255, 255, 0.08);
+  --shadow-sheet-near: 0 2px 6px rgba(0, 0, 0, 0.35);
 
   /* On the 4 px grid. Controls h-ctl-xs to h-ctl; a segmented control is h-ctl
      outside with items 2 px in (24); bars are the panel tops; the ruler and the

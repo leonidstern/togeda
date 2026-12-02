@@ -45,11 +45,42 @@ impl Seg {
 /// An item sits 2 px inside the control: 24 px in a 28 px Seg.
 pub const SEG_ITEM: f32 = theme::H_CTL - 4.0;
 
+/// The item an arrow key picks from `at` (a step of -1 or 1), skipping items that can't be picked; None at an end.
+pub fn step(off: &[bool], at: usize, by: i32) -> Option<usize> {
+    let mut i = at as i32 + by;
+    while i >= 0 && (i as usize) < off.len() {
+        if !off[i as usize] { return Some(i as usize); }
+        i += by;
+    }
+    None
+}
+
 impl RenderOnce for Seg {
-    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let item_h = if self.small { theme::H_CTL_XS } else { SEG_ITEM };
-        div()
-            .id(self.id)
+        // One Tab stop for the whole control; ← and → pick the neighbor, Home and End the ends (UI SDK roving focus,
+        // the Mac's segmented control).
+        let fh = super::focus::handle(&self.id, window, cx);
+        let values: Vec<SharedString> = self.items.iter().map(|it| it.0.clone()).collect();
+        let off: Vec<bool> = self.items.iter().map(|it| it.2).collect();
+        let at = values.iter().position(|v| *v == self.value).unwrap_or(0);
+        let keys_cb = self.on_change.clone();
+        let n = values.len();
+        let el = div().id(self.id);
+        super::focus::control(el, &fh, cx, None)
+            .on_key_down(move |ev: &gpui::KeyDownEvent, w, cx| {
+                let m = ev.keystroke.modifiers;
+                if m.platform || m.control || m.alt { return; }
+                let to = match ev.keystroke.key.as_str() {
+                    "left" | "up" => step(&off, at, -1),
+                    "right" | "down" => step(&off, at, 1),
+                    "home" => (0..off.len()).find(|&i| !off[i]),
+                    "end" => (0..off.len()).rev().find(|&i| !off[i]),
+                    _ => return,
+                };
+                cx.stop_propagation();
+                if let (Some(i), Some(f)) = (to, &keys_cb) { if i != at { f(&values[i], w, cx); } }
+            })
             .role(Role::RadioGroup) // one of N: VoiceOver reads each item as a radio button, the chosen one on
             .flex()
             .when(self.fill, |d| d.w_full())
@@ -65,6 +96,8 @@ impl RenderOnce for Seg {
                     .role(Role::RadioButton)
                     .aria_label(label.clone())
                     .aria_toggled(if on { Toggled::True } else { Toggled::False })
+                    .aria_position_in_set(i + 1).aria_size_of_set(n)
+                    .when(off, |d| d.aria_description("dimmed"))
                     .flex()
                     .items_center()
                     .justify_center()
@@ -79,5 +112,16 @@ impl RenderOnce for Seg {
                     .child(label)
                     .when_some(cb, |d, f| d.on_click(move |_, w, cx| f(&v, w, cx)))
             }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn arrows_skip_items_that_cant_be_picked() {
+        let off = [false, true, false];
+        assert_eq!(super::step(&off, 0, 1), Some(2));
+        assert_eq!(super::step(&off, 2, -1), Some(0));
+        assert_eq!(super::step(&off, 2, 1), None);
     }
 }

@@ -136,7 +136,7 @@ impl Render for SaveSheet {
         let view = cx.entity().downgrade();
         sheet::sheet(format!("New Project from {n} {}", if n == 1 { "Track" } else { "Tracks" }), 420.0,
             div().flex().flex_col().gap(theme::sp(2.5))
-                .child(sheet::field_row("Name", 48.0, div().flex_1().child(self.name.clone()), None))
+                .child(sheet::field_row_to("Name", 48.0, &self.name, div().flex_1().child(self.name.clone()), None, cx))
                 .when_some(self.range_text.clone(), |d, t| d.child(Checkbox::new("only-range", format!("Only {t} (the selection)"), self.only_range).on_toggle(move |on, _, cx| {
                     view.update(cx, |s, cx| { s.only_range = on; cx.notify(); }).ok();
                 })))

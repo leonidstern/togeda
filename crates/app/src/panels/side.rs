@@ -201,6 +201,11 @@ pub fn comment_items(doc: &Entity<Doc>, label: &str, anchor: Value, place: Strin
 
 pub struct SidePanel {
     pub(super) doc: Entity<Doc>,
+    /// The Chat follows the newest message while it is scrolled to the bottom (or the newest is yours); scrolled up,
+    /// a Jump to Latest button says new ones came instead (UI SDK's message list).
+    chat_scroll: gpui::ScrollHandle,
+    chat_seen: std::rc::Rc<std::cell::Cell<usize>>,
+    chat_behind: std::rc::Rc<std::cell::Cell<bool>>,
     kind: Kind,
     tab: Tab,
     pub(super) field: Entity<TextField>,
@@ -251,7 +256,7 @@ impl SidePanel {
         let versions = cx.new(|cx| super::versions::VersionsPanel::new(doc.clone(), cx));
         let notes = cx.new(|cx| super::notes::NotesEditor::new(doc.clone(), cx));
         let tab = if kind == Kind::Comments { Tab::Chat } else { Tab::Undo };
-        SidePanel { versions, notes, doc, kind, tab, field, want_focus: false, line: None, picker: false, more: None, comments_tab: Tab::Chat, history_tab: Tab::Undo,
+        SidePanel { chat_scroll: gpui::ScrollHandle::new(), chat_seen: Default::default(), chat_behind: Default::default(), versions, notes, doc, kind, tab, field, want_focus: false, line: None, picker: false, more: None, comments_tab: Tab::Chat, history_tab: Tab::Undo,
             opened_at: super::now_ms(), back: Default::default(), _subs: subs }
     }
     pub fn kind(&self) -> Kind { self.kind }
@@ -393,8 +398,23 @@ impl SidePanel {
             return hint("No comments yet. Write one below.").into_any_element();
         }
         let doc = self.doc.clone();
-        div()
+        // Following: at the bottom (within a line) when the last frame was drawn, or the newest message is mine.
+        let count = msgs.len() + edits.len() + status.len();
+        let (off, max) = (self.chat_scroll.offset().y, self.chat_scroll.max_offset().y);
+        let at_bottom = f32::from(max + off) < 24.0;
+        let mine = msgs.last().is_some_and(|m| m.mine);
+        let seen = self.chat_seen.replace(count);
+        if count > seen {
+            if at_bottom || mine || seen == 0 { self.chat_scroll.scroll_to_bottom(); self.chat_behind.set(false); } else { self.chat_behind.set(true); }
+        } else if at_bottom { self.chat_behind.set(false); }
+        let jump = self.chat_behind.get().then(|| {
+            let (h, behind) = (self.chat_scroll.clone(), self.chat_behind.clone());
+            div().absolute().bottom(theme::sp(2.)).left_0().right_0().flex().justify_center()
+                .child(crate::kit::Push::new("chat-latest", "Jump to Latest").small().on_click(move |_, _, cx| { h.scroll_to_bottom(); behind.set(false); cx.refresh_windows(); }))
+        });
+        div().flex_1().min_h_0().relative().flex().flex_col().child(div()
             .id("chat")
+            .track_scroll(&self.chat_scroll)
             .flex()
             .flex_col()
             .gap(theme::sp(2.))
@@ -425,7 +445,8 @@ impl SidePanel {
                             .child(div().flex_1().h(theme::sp(0.25)).bg(theme::c(theme::FILL_4))),
                     ))
                     .child(div().flex().flex_col().child(msg))
-            }))
+            })))
+            .children(jump)
             .into_any_element()
     }
 

@@ -325,7 +325,7 @@ impl Timeline {
         let (folder, song_rate) = { let d = doc.read(cx); (d.folder(), if d.song.rate > 0.0 { d.song.rate } else { 48000.0 }) };
         let live = self.live();
         let (peaks, shared) = (self.data.peaks.clone(), self.shared.clone());
-        *shared.status.lock().unwrap() = format!("Adding {} file{}...", paths.len(), if paths.len() == 1 { "" } else { "s" });
+        *shared.status.lock().unwrap() = format!("Adding {} file{}…", paths.len(), if paths.len() == 1 { "" } else { "s" });
         let job = shared.job("An import");
         cx.spawn(async move |this, cx| {
             let _job = job;
@@ -1555,7 +1555,7 @@ impl Render for Timeline {
         // Alone in the window (a made-up project) the timeline draws its own toolbar; in the shell the shell puts it
         // over the whole window (ToolbarView).
         let toolbar = (!self.in_shell).then(|| self.toolbar(window, cx));
-        let toast = self.toast_element(&status, cx);
+        let toast = self.toast_element(&status, window, cx);
         let area = self.area.clone();
         let (deep_live, me) = (live.clone(), cx.entity().downgrade());
         let lane_menu = self.doc.as_ref().and_then(|doc| { let song = doc.read(cx).song.clone(); let mode = self.lanes.read(cx).menu_track().map_or_else(Default::default, |t| self.mix.read(cx).auto_mode(t)); { let fx = self.lanes.read(cx).menu_track().map(|t| self.fx_lanes(&song, t)).unwrap_or_default(); self.lanes.read(cx).menu_element(&self.lanes, doc, &self.mix, mode, &song, &fx) } });
@@ -1687,6 +1687,7 @@ impl Render for Timeline {
             .on_action(cx.listener(|this, _: &commands::TrimToPreviousClip, _, cx| { this.trim_to_neighbor(false, cx); cx.notify() }))
             .on_action(cx.listener(|this, _: &commands::RevertLastAgentEdit, _, cx| { this.revert_last_agent_edit(cx); cx.notify() }))
             .on_action(cx.listener(|this, _: &commands::RenameClip, window, cx| this.rename_clip(window, cx)))
+            .on_action(cx.listener(|this, _: &commands::ShowMenu, window, cx| this.menu_by_key(window, cx)))
             .on_action(cx.listener(|this, _: &commands::MuteClip, _, cx| { this.mute_clips(cx); cx.notify() }))
             .on_action(cx.listener(|this, _: &commands::LockClip, _, cx| { this.lock_clips(cx); cx.notify() }))
             .on_action(cx.listener(|this, _: &commands::ResetClipGain, _, cx| { this.reset_gain(cx); cx.notify() }))

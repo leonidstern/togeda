@@ -369,7 +369,7 @@ impl Timeline {
             }
         };
         let had = matches!(&ask, Ask::Mark(b) if p.marks.iter().any(|k| k.0 == *b));
-        let f = cx.new(|cx| { let mut f = TextField::new(label, cx); f.set_text(value, cx); f.select_whole(cx); f });
+        let f = cx.new(|cx| { let mut f = TextField::new(label, cx); f.inline(crate::kit::theme::T_XS, crate::kit::theme::H_CTL_XS, false); f.set_text(value, cx); f.select_whole(cx); f });
         self._subs.push(cx.subscribe(&f, move |this: &mut Self, _, ev: &FieldEvent, cx| {
             match ev {
                 FieldEvent::Submit(s) => {

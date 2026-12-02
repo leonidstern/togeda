@@ -20,13 +20,16 @@ pub struct ListRow {
     trailing: Vec<AnyElement>,
     on_click: Option<OnClick>,
     on_double: Option<OnClick>,
+    pos: Option<(usize, usize)>,
 }
 
 impl ListRow {
     pub fn new(id: impl Into<ElementId>, title: impl Into<SharedString>) -> Self {
         ListRow { id: id.into(), title: title.into(), sub: None, right: None, color: None, glyph: None, indent: 0,
-            selected: false, dim: false, leading: vec![], trailing: vec![], on_click: None, on_double: None }
+            selected: false, dim: false, leading: vec![], trailing: vec![], on_click: None, on_double: None, pos: None }
     }
+    /// Its place in the list, `i` from 0 of `n` (VoiceOver says "3 of 12", UI SDK's aria-posinset).
+    pub fn pos(mut self, i: usize, n: usize) -> Self { self.pos = Some((i, n)); self }
     pub fn sub(mut self, s: impl Into<SharedString>) -> Self { self.sub = Some(s.into()); self }
     /// Short text on the right: a length, a time, a count.
     pub fn right(mut self, s: impl Into<SharedString>) -> Self { self.right = Some(s.into()); self }
@@ -49,15 +52,20 @@ impl ListRow {
 }
 
 impl RenderOnce for ListRow {
-    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let (one, two) = (self.on_click, self.on_double);
-        div()
-            .id(self.id)
+        let fh = super::focus::handle(&self.id, window, cx);
+        // From the keyboard, Space or Return does what a double-click does (open or add), else what a click does.
+        let press: Option<Rc<dyn Fn(&mut Window, &mut App)>> = two.clone().or(one.clone())
+            .map(|f| Rc::new(move |w: &mut Window, cx: &mut App| f(&gpui::ClickEvent::default(), w, cx)) as Rc<dyn Fn(&mut Window, &mut App)>);
+        let el = div().id(self.id);
+        super::focus::control(el, &fh, cx, press)
             // VoiceOver: a list row by its title (its second line as the description), selected or not.
             .role(gpui::Role::ListItem)
             .aria_label(self.title.clone())
             .when_some(self.sub.clone(), |d, s| d.aria_description(s))
             .aria_selected(self.selected)
+            .when_some(self.pos, |d, (i, n)| d.aria_position_in_set(i + 1).aria_size_of_set(n))
             .flex()
             .flex_none()
             .items_center()
@@ -118,9 +126,11 @@ impl GroupRow {
 }
 
 impl RenderOnce for GroupRow {
-    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
-        div()
-            .id(self.id)
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let fh = super::focus::handle(&self.id, window, cx);
+        let press: Option<Rc<dyn Fn(&mut Window, &mut App)>> = self.on_toggle.clone()
+            .map(|f| Rc::new(move |w: &mut Window, cx: &mut App| f(&gpui::ClickEvent::default(), w, cx)) as Rc<dyn Fn(&mut Window, &mut App)>);
+        super::focus::control(div().id(self.id), &fh, cx, press)
             .role(gpui::Role::Button) // a section header: opens and closes its rows
             .aria_label(self.title.clone())
             .aria_expanded(self.open)

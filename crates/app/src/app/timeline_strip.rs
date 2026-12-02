@@ -51,7 +51,7 @@ impl Timeline {
         if self.strip.is_some() { return self.strip_close(cx); }
         if self.quant.is_some() { self.quant_close(cx); } // one floating panel at a time
         let v: Settings = crate::prefs::get(PREF).and_then(|j| serde_json::from_value(j).ok()).unwrap_or_default();
-        let fields: Vec<Entity<TextField>> = (0..FIELDS.len()).map(|i| cx.new(|cx| { let mut f = TextField::new("", cx); f.set_text(text(get(&v, i)), cx); f })).collect();
+        let fields: Vec<Entity<TextField>> = (0..FIELDS.len()).map(|i| cx.new(|cx| { let mut f = TextField::number(cx); f.set_text(text(get(&v, i)), cx); f })).collect();
         let subs = fields.iter().enumerate().map(|(i, f)| cx.subscribe(f, move |t: &mut Self, f, ev: &FieldEvent, cx| {
             let Some(s) = t.strip.as_mut() else { return };
             match ev {

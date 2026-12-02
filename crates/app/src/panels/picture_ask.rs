@@ -41,7 +41,13 @@ impl AskSheet {
         self.fields.first().map(|f| f.read(cx).focus_handle(cx)).unwrap_or_else(|| self.focus.clone())
     }
     /// A line in red under the fields (the shell says what it couldn't read); the sheet stays open.
-    pub fn fail(&mut self, line: impl Into<String>, cx: &mut Context<Self>) { self.error = Some(line.into()); cx.notify(); }
+    pub fn fail(&mut self, line: impl Into<String>, cx: &mut Context<Self>) {
+        let line = line.into();
+        // The first field carries the refusal (its edge and VoiceOver), the line shows under the fields.
+        if let Some(f) = self.fields.first() { let l = line.clone(); f.update(cx, |f, cx| f.set_error(Some(l), cx)); }
+        self.error = Some(line);
+        cx.notify();
+    }
     fn submit(&mut self, cx: &mut Context<Self>) {
         let v = self.fields.iter().map(|f| f.read(cx).text().to_string()).collect();
         cx.emit(AskEvent::Submit(v));
@@ -56,7 +62,7 @@ impl Render for AskSheet {
             body = body.child(div().text_size(px(theme::T_SM)).text_color(theme::c(theme::FG_2)).child(SharedString::from(self.ask.message.clone())));
         }
         for ((label, _), f) in self.ask.fields.iter().zip(&self.fields) {
-            body = body.child(sheet::field_row(label, lw, div().w(theme::sp(40.)).child(f.clone()), None));
+            body = body.child(sheet::field_row_to(label, lw, f, div().w(theme::sp(40.)).child(f.clone()), None, cx));
         }
         body = body
             .when_some(self.error.clone(), |d, e| d.child(div().text_size(px(theme::T_SM)).text_color(theme::c(theme::DANGER)).child(SharedString::from(e))))
