@@ -1043,7 +1043,7 @@ impl Render for Shell {
             .when(self.side_open.is_some(), |d| d.child(div().w(px(theme::W_SIDE)).flex_none().h_full().border_l_1().border_color(theme::c(theme::EDGE)).child(side.cached(kept())))))
             .child(self.info.clone())
             .children(floating)
-            .children(self.plugin_pop.clone())
+            .children(self.plugin_pop.clone().filter(|_| self.sheet.is_none())) // a sheet (Project Settings…) sits over it
             .children(self.sheet.clone().map(|v| div().absolute().inset_0().occlude().child(v)))
             .children(loading)
     }
