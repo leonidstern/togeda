@@ -115,6 +115,26 @@ fn a_key_runs_its_command_but_never_while_a_text_field_is_typed_in(cx: &mut Test
     assert_eq!(view.read_with(cx, |v, _| v.ran.len()), 5, "no command ran from the field");
 }
 
+/// Picking a key set puts the keyboard on it at once: Pro Tools' B splits, Live's doesn't.
+#[gpui::test]
+fn picking_a_key_set_rebinds_the_keyboard(cx: &mut TestAppContext) {
+    let _g = crate::commands::PREFS_TEST.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = std::env::temp_dir().join(format!("togeda-keys-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    unsafe { std::env::set_var("DAW_BRIDGE_DATA", &dir); }
+    cx.update(|cx| { crate::kit::init(cx); crate::commands::init(cx); });
+    let (view, cx) = cx.add_window_view(|_, cx| Keys { focus: cx.focus_handle(), field: cx.new(|cx| crate::kit::field::TextField::new("Name", cx)), ran: vec![], loose: vec![] });
+    view.update_in(cx, |v, window, cx| window.focus(&v.focus, cx));
+    cx.run_until_parked();
+    cx.simulate_keystrokes("b");
+    assert_eq!(view.read_with(cx, |v, _| v.ran.clone()), ["split"], "Pro Tools' B");
+    cx.update(|_, cx| crate::commands::use_keys(crate::commands::KeySet::Live, cx));
+    cx.simulate_keystrokes("b cmd-e");
+    assert_eq!(view.read_with(cx, |v, _| v.ran.clone()), ["split", "split"], "Live has no B; Cmd+E still splits");
+    assert_eq!(view.read_with(cx, |v, _| v.loose.clone()), ["b"], "Live's B reaches the view");
+    assert_eq!(crate::commands::KeySet::saved(), crate::commands::KeySet::Live);
+}
+
 /// File › Share… with no Togeda app connected says so and Esc closes it; with the fixture's real project behind it.
 #[gpui::test]
 fn share_without_the_app_says_so_and_escape_closes_it(cx: &mut TestAppContext) {

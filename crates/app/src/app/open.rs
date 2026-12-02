@@ -98,6 +98,15 @@ pub(super) fn load(spec: &str, media: Option<PathBuf>) -> anyhow::Result<(Data, 
     Ok((data, Some(opened), t_open, t0.elapsed() - t_open))
 }
 
+/// How long to wait before each new try to reach the app (ms; the last repeats).
+const RETRY_WAITS: [u64; 4] = [500, 2_000, 5_000, 10_000];
+
+/// The Audio menu's line for a failed connect: the app's own words, or what a refused connection means.
+pub(super) fn why_words(e: &str) -> String {
+    let e = e.trim();
+    if e.is_empty() { "the Togeda app didn't answer".into() } else { e.to_string() }
+}
+
 /// The app thread: connects, keeps the sounds, sends the snapshot; the window picks the result up from `shared`. The
 /// link ends when `Shared::unlink` is called (a tab sent behind: only the front tab is connected to the engine).
 pub(super) fn start_app(opened: Opened, data: Arc<Data>, shared: Arc<Shared>, app_data: PathBuf) {
@@ -110,20 +119,34 @@ pub(super) fn start_app(opened: Opened, data: Arc<Data>, shared: Arc<Shared>, ap
         rt.block_on(async move {
             let counts = shared.clone();
             let counting = move |here: usize, total: usize| *counts.loading.lock().unwrap() = (here, total);
-            let connecting = session::connect_counting(&opened, &app_data, crate::audio::saved_buffer(), &counting);
-            tokio::select! {
-                _ = &mut end_rx => return,
-                got = connecting => match got {
+            // The app may not be ready yet (the old window tried every 500 ms): try again, a little slower each time,
+            // until it answers or the tab lets go.
+            let mut waits = RETRY_WAITS.iter().copied().chain(std::iter::repeat(*RETRY_WAITS.last().unwrap_or(&10_000)));
+            loop {
+                let connecting = session::connect_counting(&opened, &app_data, crate::audio::saved_buffer(), &counting);
+                let got = tokio::select! { _ = &mut end_rx => return, got = connecting => got };
+                match got {
                     Ok(live) => {
                         let msg = format!("Connected: {} sounds, snapshot {} bytes", live.imported, live.snapshot_bytes);
                         *data.peaks.lock().unwrap() = live.peaks.clone();
                         let l = *shared.looped.lock().unwrap();
                         if l.has() { let _ = live.set_loop(l); }
                         *shared.live.lock().unwrap() = Some(Arc::new(live));
+                        *shared.why.lock().unwrap() = None;
                         *shared.status.lock().unwrap() = msg;
+                        break;
                     }
-                    Err(e) => *shared.status.lock().unwrap() = format!("No app: {e}"),
-                },
+                    Err(e) => {
+                        *shared.status.lock().unwrap() = format!("No app: {e}");
+                        *shared.why.lock().unwrap() = Some(why_words(&e.to_string()));
+                        let wait = std::time::Duration::from_millis(waits.next().unwrap_or(10_000));
+                        tokio::select! {
+                            _ = &mut end_rx => return,
+                            _ = tokio::time::sleep(wait) => {}
+                            _ = shared.retry.notified() => {}
+                        }
+                    }
+                }
             }
             let _ = end_rx.await;
             *shared.live.lock().unwrap() = None;

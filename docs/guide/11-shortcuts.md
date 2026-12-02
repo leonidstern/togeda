@@ -17,8 +17,9 @@ System Settings (see [Keys that answer at once](03-togeda-app.md#keys-that-answe
 ## Key sets: Pro Tools, Live or Logic
 
 **Bring your muscle memory.** Coming from another DAW? Open the shortcut
-list (**Cmd+/**) and pick your DAW next to **Keys**. Togeda remembers the
-choice in your account, so it follows you to any browser.
+list (**Cmd+/**) and pick your DAW next to **Key set**. The keyboard and the
+menus switch at once. Togeda remembers the choice on your Mac and, when you're
+signed in, in your account, so it follows you to your other Macs.
 
 The tables further down are the Pro Tools keys. With Live or Logic keys,
 these change and everything else stays the same:

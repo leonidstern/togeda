@@ -359,6 +359,8 @@ impl KeySet {
     /// A saved code; anything else (a set removed since) reads as Pro Tools.
     pub fn from_code(c: &str) -> KeySet { KeySet::ALL.into_iter().find(|k| k.code() == c).unwrap_or_default() }
     pub fn saved() -> KeySet { crate::prefs::get("keys").and_then(|v| v.as_str().map(KeySet::from_code)).unwrap_or_default() }
+    /// Remembers this person's key set on this computer.
+    pub fn save(self) { crate::prefs::set("keys", serde_json::Value::from(self.code())); }
 }
 
 /// Where a command's keys work. `Editor` is the whole window (the shell and a timeline alone both carry it),
@@ -700,6 +702,19 @@ pub fn bindings(set: KeySet, cx: &App) -> Vec<KeyBinding> {
     out
 }
 
+/// Switches the keyboard and the menus to a key set and remembers it (the web's `setKeySet`): the bindings are made
+/// again from the table, so the old set's keys stop working.
+pub fn use_keys(set: KeySet, cx: &mut App) {
+    set.save();
+    cx.clear_key_bindings();
+    crate::kit::field::bind_keys(cx);
+    #[cfg(feature = "native")]
+    crate::app::native_menus::bind_keys(cx);
+    init(cx);
+    #[cfg(feature = "native")]
+    crate::app::native_menus::refresh(cx);
+}
+
 /// Once at start (after `kit::init`): binds this person's key set.
 pub fn init(cx: &mut App) {
     let mut keys = bindings(KeySet::saved(), cx);
@@ -805,8 +820,29 @@ pub fn menus_for(st: &MenuState) -> Vec<Menu> {
 }
 
 #[cfg(test)]
+pub(crate) static PREFS_TEST: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+#[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_picked_key_set_is_remembered_and_its_keys_are_the_ones_bound() {
+        let _g = PREFS_TEST.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = std::env::temp_dir().join(format!("togeda-keys-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        // The only test that reads or writes the prefs file in this crate's unit tests.
+        unsafe { std::env::set_var("DAW_BRIDGE_DATA", &dir); }
+        assert_eq!(KeySet::saved(), KeySet::ProTools, "Pro Tools until a pick");
+        KeySet::Live.save();
+        assert_eq!(KeySet::saved(), KeySet::Live);
+        let live_keys = |set: KeySet| COMMANDS.iter().flat_map(|c| c.keys_in(set).iter().copied()).collect::<Vec<_>>();
+        assert!(live_keys(KeySet::Live).contains(&"cmd-shift-e"), "Live's Export Audio");
+        assert!(!live_keys(KeySet::Live).contains(&"cmd-alt-b"), "not Pro Tools' Bounce Mix");
+        KeySet::Logic.save();
+        assert_eq!(KeySet::saved(), KeySet::Logic);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn key_labels_read_as_on_a_mac() {
         assert_eq!(label("cmd-shift-backspace"), "Cmd+Shift+Delete");

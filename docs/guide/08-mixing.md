@@ -548,7 +548,8 @@ plays your project in the app itself, straight to your computer's sound
 output: Core Audio on a Mac. There's nothing to set up.
 
 - If Native can't start (no sound output, say), the Audio menu says why, with
-  **Try Native**.
+  **Try Native**, and the info bar says it too. Togeda keeps trying on its own
+  until the app answers.
 - The microphone records in Native too: the app takes it straight from your
   Mac's input, and **Calibrate** beeps out of your speakers into it.
 
