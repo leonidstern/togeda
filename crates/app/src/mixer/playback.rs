@@ -35,18 +35,22 @@ pub struct Patch {
     pub audition: Option<(String, Vec<snapshot::input::CompIn>)>,
     /// Offered sounds this person tries on clips: the clip and the audio it plays instead (sound options).
     pub tries: Vec<(String, project::edit::OfferAudio)>,
+    /// Faders, pans and sends held under a drag (the Mix's live values: "id", "pan:id", "send:id:ret", MAIN_ID). The
+    /// hand plays instead of a lane in Read (engine.ts `auto(..., held)`) and survives a resend mid-drag.
+    pub live: HashMap<String, f64>,
 }
 
 impl Patch {
     pub fn of(mix: &mut Mix, song: &Song) -> Patch {
-        let warped: std::collections::HashSet<String> = song.session.clips.iter()
-            .filter(|c| !c.midi && c.warp.as_ref().is_some_and(|w| w.on)).map(|c| c.id.clone()).collect();
+        let warped: HashMap<&str, &project::types::SessionClip> = song.session.clips.iter()
+            .filter(|c| !c.midi && c.warp.as_ref().is_some_and(|w| w.on)).map(|c| (c.id.as_str(), c)).collect();
         let midi: HashMap<&str, &project::types::SessionClip> = song.session.clips.iter().filter(|c| c.midi).map(|c| (c.id.as_str(), c)).collect();
         let rate = if song.rate > 0.0 { song.rate } else { 48000.0 };
         let tick_at = |f: f64| song.tempo.as_ref().map_or(f * song.bpm.max(1.0) * PPQ / (60.0 * rate), |m| m.tick_at(f));
         let mfpt = 60.0 / 120.0 / PPQ * rate; // a MIDI clip's source frames per tick
         let pos = mix.transport.pos;
         Patch {
+            live: mix.live.clone(),
             solo: mix.solo.iter().cloned().collect(),
             launch: mix.launcher.pieces(pos).into_iter().map(|p| {
                 let mc = midi.get(p.id.as_str());
@@ -57,8 +61,11 @@ impl Patch {
                         id: n.id, p: n.p as f64, t: n.t, d: n.d, v: n.v as f64, c: n.c, r: n.r, off: n.off,
                     }).collect()
                 }).unwrap_or_default();
+                let w = warped.get(p.id.as_str());
                 LaunchPiece {
-                    warped: warped.contains(&p.id), midi: mc.is_some(), src_tick, notes, track: p.track, start: p.start, length: p.length,
+                    warped: w.is_some(),
+                    warp: w.and_then(|c| c.warp.as_ref()).map(|w| snapshot::warp::WarpIn { on: w.on, mode: w.mode.clone(), transpose: w.transpose, formants: w.formants }),
+                    wb: w.and_then(|c| c.wb), wm: w.map(|c| c.wm.iter().map(|m| (m.f, m.b)).collect()).unwrap_or_default(), midi: mc.is_some(), src_tick, notes, track: p.track, start: p.start, length: p.length,
                     blob: p.blob, offset: p.offset, ch: p.ch.map(|c| c as i32), gain_db: p.gain_db, order: 0.0,
                 }
             }).collect(),
@@ -73,6 +80,24 @@ impl Patch {
             }),
         }
     }
+    /// Held controls: their value is the gain, pan or send, and their lane is left out while held.
+    fn apply_live(&self, input: &mut SnapshotInput) {
+        if self.live.is_empty() { return; }
+        let main = input.main_id.clone();
+        for t in input.tracks.iter_mut().chain(input.returns.iter_mut()) {
+            if let Some(v) = self.live.get(&t.id) { t.volume_db = *v; }
+            if let Some(v) = self.live.get(&format!("pan:{}", t.id)) { t.pan = *v; }
+            for (ret, db, _) in t.sends.iter_mut() {
+                if let Some(v) = self.live.get(&format!("send:{}:{}", t.id, ret)) { *db = *v; }
+            }
+        }
+        if let Some(v) = self.live.get(MAIN_ID).or_else(|| main.as_ref().and_then(|m| self.live.get(m))) { input.master_db = Some(*v); }
+        let held = |node: &str, target: &str| {
+            if node == MAIN_ID || main.as_deref() == Some(node) { target == "vol" && (self.live.contains_key(MAIN_ID) || self.live.contains_key(node)) }
+            else if target == "pan" { self.live.contains_key(&format!("pan:{node}")) } else { self.live.contains_key(node) }
+        };
+        input.autos.retain(|a| !held(&a.node, &a.target));
+    }
     /// Puts it into a snapshot input before `snapshot::build`, scaled from the song's rate to the input's.
     pub fn apply(&self, input: &mut SnapshotInput) {
         let k = input.rate / self.song_rate.max(1.0);
@@ -80,6 +105,7 @@ impl Patch {
         input.launch = self.launch.iter().cloned().map(|p| LaunchPiece { start: (p.start * k).round(), length: (p.length * k).round(), ..p }).collect();
         input.cuts = self.cuts.iter().map(|(t, (a, b))| (t.clone(), (a * k, if b.is_finite() { b * k } else { f64::INFINITY }))).collect();
         editor_core::offers::apply_tries(input, self.song_rate, &self.tries);
+        self.apply_live(input);
         if let Some((t, pieces)) = &self.audition {
             input.comps.retain(|c| &c.track != t);
             for c in input.clips.iter_mut().filter(|c| &c.span.t == t && c.lane.is_none()) { c.mute = true; } // the track's own clips give way too
@@ -128,6 +154,39 @@ mod tests {
         assert_eq!(comps(&mut mix), vec![c1.clone()], "no audition: the comp plays Take 1");
         mix.audition = Some((a.clone(), l2.clone()));
         assert_eq!(comps(&mut mix), vec![c2.clone()]);
+    }
+    /// A held fader plays instead of its lane in Read; with nothing held the lane plays.
+    #[test]
+    fn held_control_replaces_its_lane() {
+        let doc = loro::LoroDoc::new();
+        let meta = doc.get_map("meta");
+        meta.insert("bpm", 120).unwrap();
+        meta.insert("rate", 48000).unwrap();
+        doc.commit();
+        let mut e = project::edit::Editor::new(doc, None, "t", project::edit::Env::real());
+        let a = e.add_track("A", None, None);
+        let b = e.add_track("B", None, None);
+        let song = e.song();
+        let tl = song.timeline();
+        let lane = |n: &str, t: &str| snapshot::input::AutoIn { node: n.into(), target: t.into(), pts: vec![(0.0, -6.0), (960.0, 0.0)] };
+        let run = |live: &[(&str, f64)]| {
+            let patch = super::Patch { live: live.iter().map(|(k, v)| (k.to_string(), *v)).collect(), song_rate: 48000.0, ..Default::default() };
+            let mut seen = None;
+            crate::session::build_snapshot_with(&song, &tl, 48000, &Default::default(), |i| {
+                i.autos = vec![lane(&a, "vol"), lane(&a, "pan"), lane(&b, "vol")];
+                patch.apply(i);
+                seen = Some((i.autos.iter().map(|x| (x.node.clone(), x.target.clone())).collect::<Vec<_>>(), i.tracks[0].volume_db, i.tracks[0].pan));
+            });
+            seen.unwrap()
+        };
+        let (autos, ..) = run(&[]);
+        assert_eq!(autos.len(), 3, "nothing held: every lane plays");
+        let (autos, vol, pan) = run(&[(&a, -12.0)]);
+        assert_eq!(autos, vec![(a.clone(), "pan".into()), (b.clone(), "vol".into())]);
+        assert_eq!((vol, pan), (-12.0, 0.0));
+        let (autos, _, pan) = run(&[(&format!("pan:{a}"), 0.5)]);
+        assert_eq!(autos.len(), 2);
+        assert_eq!(pan, 0.5);
     }
     /// Returns, sends and Main's volume reach the snapshot input (the timeline's Project carries none of them).
     #[test]

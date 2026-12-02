@@ -155,7 +155,7 @@ pub fn video_json(song: &Song, project: &str, pic: &Pic, o: &Opts, f: Frames, to
 
 /// The mix for the picture's frames `f` alone (no tail, 48 kHz, one pass, no M4A, straight into Bounced Files):
 /// `exportRun`'s body without `video`. Prints take the tempo and meter where the picture starts.
-fn mix_body(song: &Song, job: &Job, project: &str, snap: &[u8], sources: &[(u32, String)], index_of: &dyn Fn(&str) -> Option<usize>,
+fn mix_body(song: &Song, job: &Job, project: &str, snap: &[u8], sources: &[(u32, String)], renders: &[applink::msg::RenderSpec], index_of: &dyn Fn(&str) -> Option<usize>,
     (start, end): (f64, f64)) -> Result<Value, String> {
     let mut job = job.clone();
     job.stems = false;
@@ -165,7 +165,7 @@ fn mix_body(song: &Song, job: &Job, project: &str, snap: &[u8], sources: &[(u32,
     job.rate = 48000;
     // run_body takes the pass and the settings; the picture's stretch replaces its range.
     job.range = Some((0.0, PPQ));
-    let mut b = run_body(song, &job, project, snap, sources, index_of, &[], PPQ)?;
+    let mut b = run_body(song, &job, project, snap, sources, renders, index_of, &[], PPQ)?;
     b["start"] = start.into();
     b["end"] = end.into();
     b["tail"] = 0.0.into();
@@ -187,22 +187,22 @@ fn mix_body(song: &Song, job: &Job, project: &str, snap: &[u8], sources: &[(u32,
 /// The whole `exportRun` body: the mix for the picture's stretch (no tail, 48 kHz 32-bit float, the app names the
 /// temporary file) with `video`. `project` is the project's id, `job.project` its name; `snap`, `sources`, `index_of`
 /// as `run_body`; prints in `job`.
-pub fn body(song: &Song, job: &Job, project: &str, snap: &[u8], sources: &[(u32, String)], index_of: &dyn Fn(&str) -> Option<usize>,
+pub fn body(song: &Song, job: &Job, project: &str, snap: &[u8], sources: &[(u32, String)], renders: &[applink::msg::RenderSpec], index_of: &dyn Fn(&str) -> Option<usize>,
     pic: &Pic, o: &Opts, token: &str) -> Result<Value, String> {
     let f = frames(song, pic, o.range).ok_or("The picture isn't inside the range.")?;
-    let mut b = mix_body(song, job, project, snap, sources, index_of, span(pic, f))?;
+    let mut b = mix_body(song, job, project, snap, sources, renders, index_of, span(pic, f))?;
     b["video"] = video_json(song, &job.project, pic, o, f, token);
     Ok(b)
 }
 
 /// For the Editor's mix: the picture's whole length, from its first frame, 24 or 16-bit as `job.format` (never float;
 /// the editor's .mov takes PCM), named "<the .mov's name>.wav" so a file left behind says what it was for.
-pub fn editor_body(song: &Song, job: &Job, project: &str, snap: &[u8], sources: &[(u32, String)], index_of: &dyn Fn(&str) -> Option<usize>,
+pub fn editor_body(song: &Song, job: &Job, project: &str, snap: &[u8], sources: &[(u32, String)], renders: &[applink::msg::RenderSpec], index_of: &dyn Fn(&str) -> Option<usize>,
     pic: &Pic) -> Result<Value, String> {
     let f = frames(song, pic, None).ok_or("The picture has no frames.")?;
     let mut job = job.clone();
     if job.format == crate::export::Format::Float32 { job.format = crate::export::Format::Int24; }
-    let mut b = mix_body(song, &job, project, snap, sources, index_of, span(pic, f))?;
+    let mut b = mix_body(song, &job, project, snap, sources, renders, index_of, span(pic, f))?;
     if let Some(p) = b["passes"].as_array_mut() { p[0]["name"] = format!("{}.wav", editor_name(song, &job.project, pic, &job.name).trim_end_matches(".mov")).into(); }
     Ok(b)
 }
@@ -266,13 +266,13 @@ pub fn cut_name(song: &Song, project: &str, c: &CutPic, typed: &str) -> String {
 
 /// A cut list's To Share: the mix for its whole length and `video` with the list's own text (the app places it, draws
 /// each stretch on the GPU and keeps it in Picture/Render Cache). No burn-in: a cut list has no timecode.
-pub fn cut_body(song: &Song, job: &Job, project: &str, snap: &[u8], sources: &[(u32, String)], index_of: &dyn Fn(&str) -> Option<usize>,
+pub fn cut_body(song: &Song, job: &Job, project: &str, snap: &[u8], sources: &[(u32, String)], renders: &[applink::msg::RenderSpec], index_of: &dyn Fn(&str) -> Option<usize>,
     c: &CutPic) -> Result<Value, String> {
     let count = (c.dur * c.fps).round() as i64;
     if count <= 0 { return Err("The cut list is empty.".into()); }
     let pic = Pic { name: c.name.clone(), w: c.w, h: c.h, dur: c.dur, size: 0.0, tc: 0, fps: c.fps, df: false, at: c.at };
     let f = Frames { first: 0, count };
-    let mut b = mix_body(song, job, project, snap, sources, index_of, span(&pic, f))?;
+    let mut b = mix_body(song, job, project, snap, sources, renders, index_of, span(&pic, f))?;
     b["video"] = json!({ "cut": { "list": c.list }, "name": cut_name(song, &job.project, c, &job.name), "first": 0, "count": count,
         "fps": c.fps, "w": c.w, "h": c.h, "bitrate": 0 });
     Ok(b)
@@ -387,7 +387,7 @@ mod tests {
         let p = pic();
         let job = Job { stems: true, range: None, heard: false, format: crate::export::Format::Int24, rate: 44100, m4a: true, name: "x".into(), tracks: vec![],
             project: "Ep 3".into(), prints: vec![], tail: 96000.0, until_silent: true, gain_db: vec![] };
-        let b = body(&s, &job, "pid", &[0u8; 4], &[], &|_| None, &p, &Opts::default(), "tok").unwrap();
+        let b = body(&s, &job, "pid", &[0u8; 4], &[], &[], &|_| None, &p, &Opts::default(), "tok").unwrap();
         assert_eq!((b["start"].as_f64(), b["end"].as_f64()), (Some(96000.0), Some(96000.0 + 60.0 * 48000.0)));
         assert_eq!(b["passes"].as_array().unwrap().len(), 1);
         assert_eq!(b["passes"][0]["name"], "mix.wav");
@@ -404,7 +404,7 @@ mod tests {
     fn for_the_editor_is_the_whole_picture_in_pcm() {
         let s = song();
         let p = pic();
-        let b = editor_body(&s, &job(), "pid", &[0u8; 4], &[], &|_| None, &p).unwrap();
+        let b = editor_body(&s, &job(), "pid", &[0u8; 4], &[], &[], &|_| None, &p).unwrap();
         assert_eq!((b["start"].as_f64(), b["end"].as_f64()), (Some(96000.0), Some(96000.0 + 60.0 * 48000.0)));
         // float asked: 24-bit, 48 kHz, no tail, no M4A, no video object (the .mov is written beside it)
         assert_eq!((b["format"].as_u64(), b["rate"].as_u64(), b["m4a"].as_bool(), b["tail"].as_f64()), (Some(0), Some(48000), Some(false), Some(0.0)));
@@ -413,7 +413,7 @@ mod tests {
         assert_eq!(editor_name(&s, "Ep 3", &p, ""), "Ep 3 - Ep3_v12.mov");
         assert_eq!(editor_name(&s, "Ep 3", &p, "To Anna.mov"), "To Anna.mov");
         let j16 = Job { format: crate::export::Format::Int16, ..job() };
-        assert_eq!(editor_body(&s, &j16, "pid", &[0u8; 4], &[], &|_| None, &p).unwrap()["format"].as_u64(), Some(2));
+        assert_eq!(editor_body(&s, &j16, "pid", &[0u8; 4], &[], &[], &|_| None, &p).unwrap()["format"].as_u64(), Some(2));
     }
 
     #[test]
@@ -425,7 +425,7 @@ mod tests {
         assert!(picture_of(&s).is_err());
         let c = cut_of(&s).unwrap();
         assert_eq!((c.w, c.h, c.fps, c.dur, c.at), (1280, 720, 30.0, 4.0, 2.0));
-        let b = cut_body(&s, &job(), "pid", &[0u8; 4], &[], &|_| None, &c).unwrap();
+        let b = cut_body(&s, &job(), "pid", &[0u8; 4], &[], &[], &|_| None, &c).unwrap();
         assert_eq!(b["video"]["cut"]["list"].as_str(), Some(list));
         assert_eq!((b["video"]["count"].as_i64(), b["video"]["name"].as_str()), (Some(120), Some("Ep 3 - Teaser.mov")));
         assert!(b["video"].get("tc").is_none());

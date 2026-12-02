@@ -237,6 +237,10 @@ impl FakeRelay {
                         return;
                     }
                 }
+                if s.kind_comments && !comment_authors_ok(&s.doc, f.body, &user) {
+                    reject(&s, Reason::Forbidden);
+                    return;
+                }
                 for peer in meta.partial_end_vv.keys() {
                     if s.owners.get(peer).is_some_and(|o| *o != user) {
                         reject(&s, Reason::BadPeer);
@@ -324,7 +328,8 @@ impl Drop for Session {
 
 fn query(url: &str, name: &str) -> Option<String> {
     let q = url.split_once('?')?.1;
-    q.split('&').find_map(|kv| kv.strip_prefix(&format!("{name}=")).map(String::from))
+    // Values are percent-encoded by the client (relay.rs `enc`), as the real relay decodes them.
+    q.split('&').find_map(|kv| kv.strip_prefix(&format!("{name}=")).map(|v| percent_encoding::percent_decode_str(v).decode_utf8_lossy().into_owned()))
 }
 
 #[async_trait]
@@ -363,4 +368,33 @@ impl Connection for MemConn {
         }
     }
     async fn close(&mut self) {}
+}
+
+/// The relay's `comment_rules_ok` for new things: a thread or reply that the update adds is written by the sender's
+/// account (services/relay/src/room.rs).
+fn comment_authors_ok(doc: &LoroDoc, update: &[u8], user: &str) -> bool {
+    use loro::LoroValue;
+    type Thread = (String, LoroValue, Vec<(String, LoroValue)>);
+    fn threads(d: &LoroDoc) -> Vec<Thread> {
+        let LoroValue::Map(all) = d.get_map("comments").get_deep_value() else { return vec![] };
+        all.iter().map(|(id, t)| {
+            let rs = match t { LoroValue::Map(m) => match m.get("replies") { Some(LoroValue::Map(r)) => r.iter().map(|(k, v)| (k.clone(), v.clone())).collect(), _ => vec![] }, _ => vec![] };
+            (id.clone(), t.clone(), rs)
+        }).collect()
+    }
+    fn author(v: &LoroValue) -> Option<String> {
+        match v { LoroValue::Map(m) => match m.get("author") { Some(LoroValue::String(a)) => Some(a.to_string()), _ => None }, _ => None }
+    }
+    let before = threads(doc);
+    let fork = doc.fork();
+    if fork.import(update).is_err() { return true; } // the import check answers Invalid
+    for (id, t, replies) in threads(&fork) {
+        let old = before.iter().find(|(i, _, _)| *i == id);
+        if old.is_none() && author(&t).as_deref() != Some(user) { return false; }
+        for (rid, r) in replies {
+            let seen = old.is_some_and(|(_, _, rs)| rs.iter().any(|(k, _)| *k == rid));
+            if !seen && author(&r).as_deref() != Some(user) { return false; }
+        }
+    }
+    true
 }

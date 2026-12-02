@@ -192,7 +192,9 @@ impl Timeline {
         let Some(doc) = self.doc.clone() else { return };
         let (folder, rate) = { let d = doc.read(cx); (d.folder(), if d.song.rate > 0.0 { d.song.rate } else { 48000.0 }) };
         let (live, peaks) = (self.live(), self.data.peaks.clone());
+        let job = self.shared.job("An import");
         cx.spawn(async move |this, cx| {
+            let _job = job;
             let (sounds, fails) = timeline_import::ingest(&files, &folder, rate, live, peaks).await;
             let _ = this.update(cx, |t, cx| {
                 if let Some(f) = fails.first() { t.status(format!("Couldn't add the sound: {f}")); }

@@ -3,6 +3,13 @@
 use applink::msg::{Param, ServerMsg};
 use std::collections::{BTreeMap, BTreeSet};
 
+/// A knob moved by hand in a plug-in's own window.
+#[derive(Clone, Debug, PartialEq)]
+pub struct WindowMove { pub track: String, pub key: String, pub id: String, pub v: f64 }
+
+/// How long a window knob is still "held" after its last move (main.tsx fxAutoMove).
+pub const MOVE_QUIET_MS: u64 = 400;
+
 #[derive(Default, Debug)]
 pub struct PlugParams {
     /// (track, slot key) → the plug-in's parameters.
@@ -15,6 +22,11 @@ pub struct PlugParams {
     pub hw: BTreeMap<(String, String), crate::hardware::GearHere>,
     /// Ping on a hardware plug-in: running, or how it went.
     pub pings: BTreeMap<(String, String), crate::hardware::Ping>,
+    /// Knob moves made in a plug-in's own window (not echoes of this side's own), waiting for the timeline: Touch and
+    /// Latch record them (client.ts onAutoParam → fxAutoMove).
+    pub moves: Vec<WindowMove>,
+    /// Parameters a window move is recording: (track, slot key, parameter id) → when it last moved (ms).
+    recording: BTreeMap<(String, String, String), u64>,
     /// Counts what a card shows: the panel draws again when it moves.
     pub ticks: u64,
 }
@@ -26,7 +38,12 @@ impl PlugParams {
             ServerMsg::Params { track, key, list } => {
                 self.lists.insert((track.clone(), key.clone()), list.clone());
             }
-            ServerMsg::Param { track, key, i, v, text, .. } => {
+            ServerMsg::Param { track, key, i, v, text, id, echo } => {
+                // A move made in the plug-in's own window (the app echoes this side's own sets): the project's slots only.
+                if *echo != Some(true) && !track.starts_with("render:") && !track.starts_with("preview:") {
+                    let id = id.clone().or_else(|| self.lists.get(&(track.clone(), key.clone())).and_then(|l| l.iter().find(|p| p.i == *i)).map(|p| p.id.clone()));
+                    if let Some(id) = id { self.moves.push(WindowMove { track: track.clone(), key: key.clone(), id, v: *v }); }
+                }
                 let Some(p) = self.lists.get_mut(&(track.clone(), key.clone())).and_then(|l| l.iter_mut().find(|p| p.i == *i)) else { return false };
                 if p.v == *v && &p.text == text { return false; }
                 p.v = *v;
@@ -58,6 +75,19 @@ impl PlugParams {
         }
         self.ticks += 1;
         true
+    }
+
+    /// The window moves that came, oldest first.
+    pub fn take_moves(&mut self) -> Vec<WindowMove> { std::mem::take(&mut self.moves) }
+    /// A window move went to the recorder at `now` (ms).
+    pub fn recorded(&mut self, track: &str, key: &str, id: &str, now: u64) {
+        self.recording.insert((track.into(), key.into(), id.into()), now);
+    }
+    /// The window knobs that haven't moved for MOVE_QUIET_MS: let go (they leave the list).
+    pub fn quiet(&mut self, now: u64) -> Vec<(String, String, String)> {
+        let done: Vec<_> = self.recording.iter().filter(|(_, at)| now.saturating_sub(**at) >= MOVE_QUIET_MS).map(|(k, _)| k.clone()).collect();
+        for k in &done { self.recording.remove(k); }
+        done
     }
 
     /// This side moved a knob: what the card shows follows at once, the app's echo brings the text.
@@ -139,5 +169,30 @@ mod tests {
         assert_eq!(v.iter().map(|h| h.name.as_str()).collect::<Vec<_>>(), ["Reverb", "EQ", "Comp"], "Idle is under 0.1 %");
         assert!(v[2].asleep);
         assert_eq!(c.heaviest(&song, 1).len(), 1);
+    }
+
+    fn param(track: &str, id: Option<&str>, echo: Option<bool>, v: f64) -> ServerMsg {
+        ServerMsg::Param { track: track.into(), key: "k".into(), i: 3, id: id.map(Into::into), v, text: String::new(), echo }
+    }
+    #[test]
+    fn a_move_in_the_plug_ins_window_is_queued_but_not_an_echo_or_a_print() {
+        let mut p = PlugParams::default();
+        p.lists.insert(("t".into(), "k".into()), vec![Param { i: 3, id: "gain".into(), name: "Gain".into(), unit: String::new(), v: 0.0, text: String::new(), steps: 0, def: None }]);
+        p.take(&param("t", None, None, 0.5));
+        p.take(&param("t", Some("gain"), Some(true), 0.6));
+        p.take(&param("render:1:t", Some("gain"), None, 0.7));
+        p.take(&param("preview:t", Some("gain"), None, 0.8));
+        assert_eq!(p.take_moves(), vec![WindowMove { track: "t".into(), key: "k".into(), id: "gain".into(), v: 0.5 }]);
+        assert!(p.take_moves().is_empty());
+    }
+    #[test]
+    fn a_window_knob_lets_go_400_ms_after_its_last_move() {
+        let mut p = PlugParams::default();
+        p.recorded("t", "k", "gain", 1000);
+        assert!(p.quiet(1399).is_empty());
+        p.recorded("t", "k", "gain", 1300);
+        assert!(p.quiet(1600).is_empty());
+        assert_eq!(p.quiet(1700), vec![("t".to_string(), "k".to_string(), "gain".to_string())]);
+        assert!(p.quiet(9000).is_empty());
     }
 }

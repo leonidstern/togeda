@@ -115,6 +115,26 @@ fn a_key_runs_its_command_but_never_while_a_text_field_is_typed_in(cx: &mut Test
     assert_eq!(view.read_with(cx, |v, _| v.ran.len()), 5, "no command ran from the field");
 }
 
+/// Picking a key set puts the keyboard on it at once: Pro Tools' B splits, Live's doesn't.
+#[gpui::test]
+fn picking_a_key_set_rebinds_the_keyboard(cx: &mut TestAppContext) {
+    let _g = crate::commands::PREFS_TEST.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = std::env::temp_dir().join(format!("togeda-keys-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    unsafe { std::env::set_var("DAW_BRIDGE_DATA", &dir); }
+    cx.update(|cx| { crate::kit::init(cx); crate::commands::init(cx); });
+    let (view, cx) = cx.add_window_view(|_, cx| Keys { focus: cx.focus_handle(), field: cx.new(|cx| crate::kit::field::TextField::new("Name", cx)), ran: vec![], loose: vec![] });
+    view.update_in(cx, |v, window, cx| window.focus(&v.focus, cx));
+    cx.run_until_parked();
+    cx.simulate_keystrokes("b");
+    assert_eq!(view.read_with(cx, |v, _| v.ran.clone()), ["split"], "Pro Tools' B");
+    cx.update(|_, cx| crate::commands::use_keys(crate::commands::KeySet::Live, cx));
+    cx.simulate_keystrokes("b cmd-e");
+    assert_eq!(view.read_with(cx, |v, _| v.ran.clone()), ["split", "split"], "Live has no B; Cmd+E still splits");
+    assert_eq!(view.read_with(cx, |v, _| v.loose.clone()), ["b"], "Live's B reaches the view");
+    assert_eq!(crate::commands::KeySet::saved(), crate::commands::KeySet::Live);
+}
+
 /// File › Share… with no Togeda app connected says so and Esc closes it; with the fixture's real project behind it.
 #[gpui::test]
 fn share_without_the_app_says_so_and_escape_closes_it(cx: &mut TestAppContext) {
@@ -195,3 +215,159 @@ fn send_for_review_names_the_review_and_asks_for_a_person(cx: &mut TestAppContex
     assert_eq!(view.read_with(cx, |v, cx| v.name_text(cx)), "Night Drive v1");
 }
 
+/// A header's accessible controls (what VoiceOver reads over the painted ones): the name, Mute, Solo and Record
+/// Enable as named switches, the volume and pan as sliders with their words; Main has its volume only; a short
+/// header has no boxes.
+#[test]
+fn a_track_header_offers_named_controls() {
+    use crate::app::timeline::timeline_header::{head_spots, Act};
+    use crate::header::Head;
+    use crate::kit::access::Kind;
+    let head = Head { mute: true, solo: false, armed: true, can_arm: true, ..Head::default() };
+    let spots = head_spots("t1", "Bass", &head, -6.0, -0.5, 100.0, 60.0);
+    let find = |id: &str| spots.iter().find(|(s, _)| s.id == id).unwrap_or_else(|| panic!("no {id}"));
+    assert_eq!(find("header-name-t1").0.label, "Bass");
+    let (mute, act) = find("header-mute-t1");
+    assert_eq!((mute.label.as_str(), &mute.kind, act), ("Mute Bass", &Kind::Toggle(true), &Act::Mute("t1".into())));
+    assert_eq!(find("header-solo-t1").0.kind, Kind::Toggle(false));
+    assert_eq!(find("header-arm-t1").0.label, "Record Enable Bass");
+    let Kind::Slider { text, now, .. } = &find("header-volume-t1").0.kind else { panic!("volume is a slider") };
+    assert_eq!((text.as_str(), *now), ("−6.0 dB", -6.0));
+    let Kind::Slider { text, .. } = &find("header-pan-t1").0.kind else { panic!("pan is a slider") };
+    assert_eq!(text, "Left 25");
+    assert_eq!(find("header-mute-t1").0.r.1, 104.0, "over the painted box: the header's top plus the box's offset");
+    // A track that can't arm has no Record Enable; a short header no volume or pan; Main only a volume.
+    let plain = head_spots("t2", "Keys", &Head::default(), 0.0, 0.0, 0.0, 30.0);
+    assert!(plain.iter().all(|(s, _)| !s.id.contains("arm") && !s.id.contains("volume") && !s.id.contains("pan")));
+    let main = head_spots(crate::mixer::MAIN_ID, "Main", &Head::default(), 0.0, 0.0, 0.0, 60.0);
+    assert_eq!(main.iter().map(|(s, _)| s.label.as_str()).collect::<Vec<_>>(), ["Main", "Main volume"]);
+}
+
+/// Session View's controls for VoiceOver, from a real project: slots and strips are named, and a focused volume
+/// slider takes the arrow keys (Shift finer) as one Undo step each.
+#[gpui::test]
+fn session_view_controls_are_named_and_a_slider_takes_arrow_keys(cx: &mut TestAppContext) {
+    use crate::kit::access::Kind;
+    use crate::session_view::SessionView;
+    cx.update(|cx| { crate::kit::init(cx); crate::commands::init(cx); });
+    let dir = tempfile::tempdir().unwrap();
+    let file = crate::fixture::make_project(dir.path(), "Night Drive").unwrap().togeda;
+    let doc = cx.new(|_| crate::panels::Doc::open(&file, "anna").unwrap());
+    doc.update(cx, |d, cx| { d.write("Add Scene", cx, |e| { e.add_scene("", None, true); }); });
+    let mix = cx.new(|_| crate::mixer::Mix::new());
+    let (d2, m2) = (doc.clone(), mix.clone());
+    let (view, cx) = cx.add_window_view(move |_, cx| SessionView::new(d2, m2, cx));
+    cx.run_until_parked();
+    view.update(cx, |_, cx| cx.notify()); // the second frame lays the elements over the first's layout
+    cx.run_until_parked();
+    let spots = view.read_with(cx, |v, cx| v.a11y_spots(cx));
+    assert!(spots.iter().any(|(s, _)| s.id.starts_with("session-head-")), "column heads are named");
+    assert!(spots.iter().any(|(s, _)| s.label.starts_with("Empty slot on ") || s.label.contains(" on ")), "slots say their track and scene");
+    assert!(spots.iter().any(|(s, _)| matches!(s.kind, Kind::Toggle(_)) && s.label.starts_with("Mute ")), "Mute is a switch");
+    let (vol, _) = spots.iter().find(|(s, _)| s.id.starts_with("session-volume-") && s.label.ends_with(" volume") && !s.id.ends_with("main")).expect("a track's volume slider").clone();
+    let v0 = doc.read_with(cx, |d, _| d.song.tracks[0].volume_db);
+    // The keys step the slider whether it has the keyboard or VoiceOver asks (Increment).
+    let first = doc.read_with(cx, |d, _| d.song.tracks[0].id.clone());
+    assert!(vol.id.ends_with(&first), "the first track's strip comes first");
+    // What the arrow keys and VoiceOver's Increment and Decrement run: a dB up, a tenth down with Shift.
+    use crate::kit::access::Nudge;
+    view.update(cx, |v, cx| { v.step(Some(0), &crate::session_view::layout::Part::Volume, Nudge::Up, false, cx); v.step(Some(0), &crate::session_view::layout::Part::Volume, Nudge::Down, true, cx); });
+    let v1 = doc.read_with(cx, |d, _| d.song.tracks[0].volume_db);
+    assert!((v1 - (v0 + 1.0 - 0.1)).abs() < 1e-6, "a step is a dB, a fine step a tenth: {v0} -> {v1}");
+}
+
+/// A stand-in for the window: the timeline's Edit commands (counting what reaches it) over a focused text field.
+struct EditHost { focus: gpui::FocusHandle, field: Entity<crate::kit::field::TextField>, project: Vec<&'static str> }
+impl Render for EditHost {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        use crate::commands as c;
+        div().size_full().track_focus(&self.focus).key_context("Editor Timeline")
+            .on_action(cx.listener(|v, _: &c::Undo, _, _| v.project.push("undo")))
+            .on_action(cx.listener(|v, _: &c::Paste, _, _| v.project.push("paste")))
+            .on_action(cx.listener(|v, _: &c::SelectAll, _, _| v.project.push("select all")))
+            .on_action(cx.listener(|v, _: &c::Copy, _, _| v.project.push("copy")))
+            .on_action(cx.listener(|v, _: &c::Cut, _, _| v.project.push("cut")))
+            .child(self.field.clone())
+    }
+}
+
+/// Edit › Undo, Cut, Copy, Paste and Select All (and Cmd+Z) with a text field typed in act on the field, never on the
+/// project behind it; with nothing typed in they reach the project.
+#[gpui::test]
+fn edit_menu_items_go_to_a_field_that_has_the_keyboard(cx: &mut TestAppContext) {
+    use crate::commands as c;
+    cx.update(|cx| { crate::kit::init(cx); crate::commands::init(cx); });
+    let (view, cx) = cx.add_window_view(|_, cx| EditHost { focus: cx.focus_handle(), field: cx.new(|cx| crate::kit::field::TextField::new("Name", cx)), project: vec![] });
+    view.update_in(cx, |v, window, cx| window.focus(&v.focus, cx));
+    cx.run_until_parked();
+    cx.dispatch_action(c::Paste);
+    assert_eq!(view.read_with(cx, |v, _| v.project.clone()), ["paste"], "no field typed in: the project gets it");
+
+    view.update_in(cx, |v, window, cx| { let f = gpui::Focusable::focus_handle(v.field.read(cx), cx); window.focus(&f, cx) });
+    cx.run_until_parked();
+    cx.write_to_clipboard(gpui::ClipboardItem::new_string("one\r\ntwo".into()));
+    cx.dispatch_action(c::Paste);
+    assert_eq!(view.read_with(cx, |v, cx| v.field.read(cx).text().to_string()), "one two", "a one-line field flattens the break");
+    cx.dispatch_action(c::SelectAll);
+    cx.dispatch_action(c::Copy);
+    cx.dispatch_action(c::Cut);
+    assert_eq!(view.read_with(cx, |v, cx| v.field.read(cx).text().to_string()), "");
+    cx.dispatch_action(c::Undo); // the field's own Undo brings the text back
+    assert_eq!(view.read_with(cx, |v, cx| v.field.read(cx).text().to_string()), "one two");
+    cx.simulate_keystrokes("cmd-z"); // typed Cmd+Z too: back to the empty field before the paste
+    assert_eq!(view.read_with(cx, |v, cx| v.field.read(cx).text().to_string()), "");
+    assert_eq!(view.read_with(cx, |v, _| v.project.clone()), ["paste"], "the project saw none of it");
+}
+
+/// The Notes keep a pasted text's lines; Select All and Copy take every line; a commenter's Notes don't change.
+#[gpui::test]
+fn notes_keep_pasted_lines_and_select_all_takes_every_line(cx: &mut TestAppContext) {
+    use crate::commands as c;
+    cx.update(|cx| { crate::kit::init(cx); crate::commands::init(cx); });
+    let dir = tempfile::tempdir().unwrap();
+    let file = crate::fixture::make_project(dir.path(), "Notes").unwrap().togeda;
+    let doc = cx.new(|_| crate::panels::Doc::open(&file, "anna").unwrap());
+    let d2 = doc.clone();
+    let (view, cx) = cx.add_window_view(move |_, cx| crate::panels::notes::NotesEditor::new(d2, cx));
+    view.update_in(cx, |_, _, cx| doc.update(cx, |d, cx| d.write_notes("a", cx)));
+    cx.run_until_parked();
+    // Focus the one line, caret at its end, and paste three lines.
+    view.update_in(cx, |v, window, cx| { v.focus_line(0, 1, window, cx) });
+    cx.run_until_parked();
+    cx.write_to_clipboard(gpui::ClipboardItem::new_string("x\r\ny\nz".into()));
+    cx.dispatch_action(c::Paste);
+    cx.run_until_parked();
+    assert_eq!(doc.read_with(cx, |d, _| d.song.notes.clone()), "ax\ny\nz");
+    assert_eq!(view.read_with(cx, |v, cx| v.line_texts(cx)), ["ax", "y", "z"]);
+
+    cx.dispatch_action(c::SelectAll);
+    cx.dispatch_action(c::Copy);
+    assert_eq!(cx.read_from_clipboard().and_then(|c| c.text()).as_deref(), Some("ax\ny\nz"), "Copy takes every line");
+
+    // A commenter reads and copies, but typing and pasting change nothing.
+    doc.update(cx, |d, _| d.read_only = true);
+    cx.run_until_parked();
+    cx.simulate_keystrokes("backspace");
+    cx.write_to_clipboard(gpui::ClipboardItem::new_string("nope".into()));
+    cx.dispatch_action(c::Paste);
+    cx.run_until_parked();
+    assert_eq!(doc.read_with(cx, |d, _| d.song.notes.clone()), "ax\ny\nz");
+}
+
+/// A commenter or viewer's edits are refused: nothing is written and the edit commands are greyed.
+#[gpui::test]
+fn a_view_only_project_refuses_edits(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let file = crate::fixture::make_project(dir.path(), "Viewer").unwrap().togeda;
+    let doc = cx.new(|_| crate::panels::Doc::open(&file, "ben").unwrap());
+    doc.update(cx, |d, cx| { d.read_only = true; d.write("Add Track", cx, |e| e.add_track("Zed Track", None, None)); });
+    assert!(doc.read_with(cx, |d, _| d.editor().song().tracks.iter().all(|t| t.name != "Zed Track")), "the write landed on a throwaway copy");
+    assert_eq!(doc.update(cx, |d, cx| d.undo(cx)), None);
+    doc.update(cx, |d, cx| d.write_notes("hello", cx));
+    assert_eq!(doc.read_with(cx, |d, _| d.song.notes.clone()), "");
+    doc.update(cx, |d, cx| { d.read_only = false; d.write("Add Track", cx, |e| e.add_track("Zed Track", None, None)); });
+    assert!(doc.read_with(cx, |d, _| d.editor().song().tracks.iter().any(|t| t.name == "Zed Track")));
+    let off = crate::commands::edit_commands();
+    assert!(["Cut", "Paste", "Delete", "Split", "Undo"].iter().all(|n| off.contains(n)));
+    assert!(!off.contains(&"Copy") && !off.contains(&"Select All"));
+}

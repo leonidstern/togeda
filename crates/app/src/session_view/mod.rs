@@ -8,6 +8,7 @@
 //! view feeds them to playback on `MixEvent`s. Mount: `SessionView::new(doc, mix, cx)` from the view switch.
 pub use editor_core::session_view::launcher;
 pub use editor_core::session_view::layout;
+pub mod access;
 pub use editor_core::session_view::words;
 pub mod paint;
 
@@ -1151,6 +1152,87 @@ impl SessionView {
     }
 }
 
+impl SessionView {
+    /// The accessible controls of the last painted frame (for VoiceOver and tests).
+    pub fn a11y_spots(&self, cx: &gpui::App) -> Vec<(crate::kit::access::Spot, access::Act)> { access::spots(&self.frame(cx), &self.placed.borrow().0) }
+    /// The controls in view as invisible named elements over the painted ones (`access::spots`), with the actions the
+    /// painted controls have: a click, and for sliders VoiceOver's up and down and the arrow keys (Shift finer).
+    fn a11y_elements(&self, frame: &Frame, cx: &mut Context<Self>) -> Vec<gpui::AnyElement> {
+        use crate::kit::access as ax;
+        let layout = self.placed.borrow().0.clone();
+        access::spots(frame, &layout).into_iter().map(|(spot, act)| {
+            let me = cx.entity().downgrade();
+            let el = spot.element();
+            let (x, y) = (spot.r.0 + 2.0, spot.r.1 + 2.0);
+            let el = match act {
+                access::Act::Strip { c, compact, strip, part, b } if matches!(part, Part::Volume | Part::Pan | Part::Send(_)) => {
+                    let (m2, p2) = (me.clone(), part.clone());
+                    let _ = (compact, strip, b);
+                    ax::on_step(el, move |n, _, cx| { m2.update(cx, |v, cx| v.step(c, &p2, n, false, cx)).ok(); })
+                        .on_key_down(move |ev, _, cx| {
+                            if let Some((n, fine)) = ax::nudge(ev) { cx.stop_propagation(); me.update(cx, |v, cx| v.step(c, &part, n, fine, cx)).ok(); }
+                        })
+                }
+                access::Act::Strip { c, compact, strip, part, b } => {
+                    if matches!(part, Part::Fader) { el } else {
+                        ax::on_click(el, move |_, cx| { me.update(cx, |v, cx| { let (song, cols) = (v.song(cx), v.cols(cx)); v.strip_down(&song, &cols, c, compact, strip, b.x + 2.0, b.y + 2.0, Modifiers::default(), false, cx); cx.notify(); }).ok(); })
+                    }
+                }
+                access::Act::Head(c) => ax::on_click(el, move |_, cx| { me.update(cx, |v, cx| { let (song, cols) = (v.song(cx), v.cols(cx)); v.head_down(&song, &cols, c, Modifiers::default(), cx); cx.notify(); }).ok(); }),
+                access::Act::Slot(c, si) => ax::on_click(el, move |_, cx| { me.update(cx, |v, cx| {
+                    let (song, cols) = (v.song(cx), v.cols(cx));
+                    // The launch triangle's corner: a click on a slot with a clip launches it.
+                    let r = R::new(x - 2.0, y - 2.0, COL, SLOT_H);
+                    v.slot_down(&song, &cols, c, Some(si), r, x, y, Modifiers::default(), cx);
+                    cx.notify();
+                }).ok(); }),
+                access::Act::Scene(i) => ax::on_click(el, move |_, cx| { me.update(cx, |v, cx| {
+                    let song = v.song(cx);
+                    let Some(sc) = song.session.scenes.get(i).map(|s| s.id.clone()) else { return };
+                    v.slot = Some(("main".into(), sc.clone()));
+                    v.mix.update(cx, |mx, cx| mx.launch_scene(&song, &sc, cx));
+                    v.info = format!("Scene {} launched.", i + 1);
+                    cx.notify();
+                }).ok(); }),
+                access::Act::Stop(c) => ax::on_click(el, move |_, cx| { me.update(cx, |v, cx| {
+                    let (song, cols) = (v.song(cx), v.cols(cx));
+                    if let Some(k) = cols.get(c) { let t = k.id.clone(); v.mix.update(cx, |mx, cx| mx.stop_track(&song, &t, cx)); }
+                }).ok(); }),
+                access::Act::StopAll => ax::on_click(el, move |_, cx| { me.update(cx, |v, cx| { let song = v.song(cx); v.mix.update(cx, |mx, cx| mx.stop_all(&song, cx)); }).ok(); }),
+            };
+            el.into_any_element()
+        }).collect()
+    }
+    /// A key or VoiceOver's up and down on a strip's volume, pan or send: one step (Shift finer), one Undo step;
+    /// the volume moves the selection's and the mix group's faders by the same dB, as a drag does.
+    pub fn step(&mut self, c: Option<usize>, part: &Part, n: crate::kit::access::Nudge, fine: bool, cx: &mut Context<Self>) {
+        use crate::kit::access::Nudge;
+        let (song, cols) = (self.song(cx), self.cols(cx));
+        let id = c.and_then(|c| cols.get(c)).map_or(mixer::MAIN_ID.to_string(), |k| k.id.clone());
+        let up = match n { Nudge::Up => true, Nudge::Down => false, Nudge::Home | Nudge::End => false };
+        let reset = n == Nudge::Home;
+        let mix = self.mix.read(cx);
+        match part {
+            Part::Volume => {
+                let v0 = mix.volume(&song, &id);
+                let v1 = if reset { 0.0 } else { notch(false, v0, up, fine) };
+                let ids = if c.is_some() { mixer::targets(&song, &id, &self.doc.read(cx).selected_tracks(), true) } else { vec![id.clone()] };
+                let moves: Vec<(String, f64)> = ids.into_iter().map(|x| { let w = if x == id { v1 } else { mix.volume(&song, &x) + (v1 - v0) }; (x, w) }).collect();
+                mixer::write_volumes(&self.doc, &moves, cx);
+            }
+            Part::Pan => { let p = if reset { 0.0 } else { notch(true, mix.pan(&song, &id), up, fine) }; mixer::write_pan(&self.doc, &id, p, cx); }
+            Part::Send(i) => {
+                let Some(ret) = song.returns.get(*i).map(|r| r.id.clone()) else { return };
+                let (db, pre) = mix.send(&song, &id, &ret);
+                let k = if reset { 0.0 } else { knob::key_step(send_to_knob(db) as f32, n, fine, 0) };
+                mixer::write_send(&self.doc, &id, &ret, knob_to_send(k as f64), pre, cx);
+            }
+            _ => {}
+        }
+        cx.notify();
+    }
+}
+
 impl Render for SessionView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if self.info != self.said {
@@ -1189,6 +1271,9 @@ impl Render for SessionView {
                 div().occlude().child(Menu::new(match m.what { Pop::Input(_) => "session-input", Pop::Output(_) => "session-output", Pop::Scene(_) => "session-scene", Pop::Clip(_) => "session-clip", Pop::Slot(..) => "session-slot", Pop::Track(_) => "session-track" }, items).min_w(m.w).on_close(close)),
             ))
         });
+        // VoiceOver's elements come from the layout the last frame painted: the first frame asks for a second.
+        if self.placed.borrow().0.items.is_empty() { cx.notify(); }
+        let a11y = self.a11y_elements(&frame, cx);
         div()
             .id("session-view")
             .size_full()
@@ -1225,6 +1310,7 @@ impl Render for SessionView {
                 )
                 .size_full(),
             )
+            .children(a11y)
             .children(naming)
             .children(menu)
     }

@@ -33,6 +33,8 @@ enum Req {
     SignInBack(String),
     /// Quit was chosen: the save question, then what's still running.
     Quit,
+    /// The Mac's memory is short (true: critical): tabs behind go to sleep.
+    Memory(bool),
     /// File › Close Window: the save question, then the window closes and Togeda keeps running.
     CloseWindow,
     /// The save question's answer, and what was waiting on it.
@@ -234,6 +236,8 @@ pub fn in_app(native: &Native, cx: &mut App) {
     if let Some(dir) = std::env::var_os("HOME").map(|h| Path::new(&h).join("Library/Application Support/DAW Bridge")) {
         mac::start_watchdog(&dir, 4.0);
     }
+    let tx = native.tx.clone();
+    mac::on_memory_pressure(move |critical| { let _ = tx.send(Req::Memory(critical)); });
     // Quit: unsaved changes first (Apple's save question), then what's still running and files still uploading.
     let tx = native.tx.clone();
     // An update Sparkle downloaded waits for the update bar's Restart (Swift Updates.swift).
@@ -296,6 +300,7 @@ fn handle(r: Req, tx: &Tx, engine: &Arc<Mutex<Option<togeda_engine::Engine>>>, c
                 None => eprintln!("sign-in link received before the window was ready"),
             }
         }
+        Req::Memory(critical) => super::tabs::memory_pressure(cx, critical),
         Req::UpdateReady => {
             cx.set_global(super::shell::UpdateReady);
             cx.refresh_windows();

@@ -50,6 +50,8 @@ use timeline_verbs::TrackCmd;
 #[path = "timeline_record.rs"]
 mod timeline_record;
 
+#[path = "timeline_keys.rs"]
+mod timeline_keys;
 #[path = "timeline_window_settings.rs"]
 mod timeline_window_settings;
 #[path = "timeline_midi_rec.rs"]
@@ -92,7 +94,7 @@ mod timeline_import;
 mod timeline_warp;
 // Track actions on the headers: rename, protect, inactive, timebase, Record Enable.
 #[path = "timeline_header.rs"]
-mod timeline_header;
+pub(crate) mod timeline_header;
 // The corner's "+ Audio" / "+ MIDI" buttons and the inserts in the track headers.
 #[path = "timeline_inserts.rs"]
 pub(super) mod timeline_inserts;
@@ -298,7 +300,9 @@ impl Timeline {
         let live = self.live();
         let (peaks, shared) = (self.data.peaks.clone(), self.shared.clone());
         *shared.status.lock().unwrap() = format!("Adding {} file{}...", paths.len(), if paths.len() == 1 { "" } else { "s" });
+        let job = shared.job("An import");
         cx.spawn(async move |this, cx| {
+            let _job = job;
             let (sounds, fails) = timeline_import::ingest(&paths, &folder, song_rate, live, peaks).await;
             let _ = this.update(cx, |_, cx| {
                 let items: Vec<(String, f64, String)> = sounds.iter().map(|s| (s.hash.clone(), s.frames, s.name.clone())).collect();
@@ -712,9 +716,8 @@ impl Timeline {
             self.want_playing = false;
             editor_core::trace::log("play", format!("stop at beat {:.2}", self.stopped_at));
         } else {
-            let sig = *self.shared.sig.lock().unwrap();
             let from = self.play_from.unwrap_or(self.stopped_at);
-            if l.play_from(from, sig).is_ok() {
+            if l.play_from(from).is_ok() {
                 self.stopped_at = from;
                 self.tb.nav.play_start = Some(from);
                 self.want_playing = true;
@@ -729,8 +732,7 @@ impl Timeline {
         self.stopped_at = beat;
         self.view.playhead = beat;
         if let (true, Some(l)) = (self.want_playing, self.live()) {
-            let sig = *self.shared.sig.lock().unwrap();
-            let _ = l.play_from(beat, sig);
+            let _ = l.play_from(beat);
         }
     }
     fn spec(&self, d: &Drag, cx: &App) -> DragSpec {
@@ -837,11 +839,19 @@ impl Timeline {
         // like internals and covered the edit's own words.
         let mut problems = vec![];
         if let (Some((job, r)), Some(doc)) = (saved, self.doc.clone()) {
+            // Never waits for the agents' lock here (this is the window's thread): a busy file stays unsaved and the
+            // agents' watcher tries again each second.
             let r = doc.update(cx, |d, _| match r {
-                Ok(true) => { d.edit.saved_behind(&job); Ok(()) }
-                _ => d.edit.save(),
+                Ok(true) => { d.edit.saved_behind(&job); Ok(true) }
+                Ok(false) => d.edit.try_save(),
+                Err(e) if e.downcast_ref::<project::file::LockBusy>().is_some() => { d.edit.dirty = true; Ok(false) }
+                Err(e) => Err(e),
             });
-            if let Err(e) = r { problems.push(format!("{what}: {}", edit::save_problem(&e))); }
+            match r {
+                Err(e) => problems.push(format!("{what}: {}", edit::save_problem(&e))),
+                Ok(false) => problems.push(format!("{what}: waiting for an agent to finish writing the file")),
+                Ok(true) => {}
+            }
         }
         if let Some(Err(e)) = sent { problems.push(format!("Playback didn't get the change: {e}")); }
         if !problems.is_empty() { *self.shared.status.lock().unwrap() = problems.join(" · "); }
@@ -850,6 +860,21 @@ impl Timeline {
     /// Solo or launches changed: send the snapshot with this person's mix (nothing is saved: none of it is shared).
     pub(super) fn on_mix(&mut self, mix: Entity<Mix>, ev: &MixEvent, cx: &mut Context<Self>) {
         if let MixEvent::Live { id } = ev {
+            // A control picked up or let go changes which lanes play: send the snapshot then (not on every move).
+            let now = mix.read(cx).live.clone();
+            let changed = now.len() != self.patch.live.len() || now.keys().any(|k| !self.patch.live.contains_key(k));
+            self.patch.live = now;
+            if changed {
+                if let (Some(doc), Some(l)) = (self.doc.clone(), self.live()) {
+                    let (song, tl) = { let d = doc.read(cx); d.heard() };
+                    let patch = self.patch.clone();
+                    self.behind.send = None;
+                    let turn = self.shared.sends.next();
+                    if let Some(Err(e)) = self.shared.sends.send(turn, || l.resend_with(&song, &tl, |i| patch.apply(i))) {
+                        *self.shared.status.lock().unwrap() = format!("Snapshot not sent: {e}");
+                    }
+                }
+            }
             self.live_to_app(&mix, id, cx); // heard from the next block; the doc write on release resends
             return;
         }
@@ -934,6 +959,7 @@ impl Timeline {
     }
     pub(super) fn undo(&mut self, redo: bool, cx: &mut Context<Self>) {
         let Some(doc) = self.doc.clone() else { return };
+        if doc.read(cx).read_only { self.status(crate::panels::state::VIEW_ONLY); return; }
         if doc.update(cx, |d, cx| if redo { d.redo(cx) } else { d.undo(cx) }).is_none() {
             *self.shared.status.lock().unwrap() = format!("Nothing to {}", if redo { "redo" } else { "undo" });
         }
@@ -941,6 +967,7 @@ impl Timeline {
     /// Runs one of the timeline's edits on the shared doc; the doc's Changed event then refreshes and saves.
     fn edit<R>(&mut self, name: &str, cx: &mut Context<Self>, f: impl FnOnce(&mut EditDoc) -> R) -> Option<R> {
         let doc = self.doc.clone()?;
+        if doc.read(cx).read_only { self.status(crate::panels::state::VIEW_ONLY); return None; }
         editor_core::trace::log("edit", name);
         Some(doc.update(cx, |d, cx| {
             d.last_step = Some(name.to_string());
@@ -1065,7 +1092,8 @@ impl Timeline {
         let under = (ax >= 0.0 && !self.in_main(y)).then(|| edit::hit(&self.data.project, ax, ay, self.view.x_beats, self.view.y_px, self.view.ppb, &self.data.rows)).flatten().map(|h| h.id);
         if under != self.hover_clip { self.hover_clip = under; cx.notify(); }
         let over = self.over_at(x, y, &song, cx);
-        info::canvas(cx, &info::words(&over, &song, true));
+        let can_edit = !self.doc.as_ref().is_some_and(|d| d.read(cx).read_only);
+        info::canvas(cx, &info::words(&over, &song, can_edit));
         let pointer = (x >= self.view.lanes_x() && y >= 0.0).then(|| {
             let beat = self.view.x_beats + (x - self.view.lanes_x()) as f64 / self.view.ppb;
             let beat = edit::snap(beat.max(0.0), self.grid_step());
@@ -1473,6 +1501,7 @@ impl Render for Timeline {
         let (deep_live, me) = (live.clone(), cx.entity().downgrade());
         let lane_menu = self.doc.as_ref().and_then(|doc| { let song = doc.read(cx).song.clone(); let mode = self.lanes.read(cx).menu_track().map_or_else(Default::default, |t| self.mix.read(cx).auto_mode(t)); { let fx = self.lanes.read(cx).menu_track().map(|t| self.fx_lanes(&song, t)).unwrap_or_default(); self.lanes.read(cx).menu_element(&self.lanes, doc, &self.mix, mode, &song, &fx) } });
         let ctx_menu = self.context_menu(cx);
+        let head_a11y = self.head_a11y_elements(cx);
 
         div()
             .size_full()
@@ -1708,6 +1737,7 @@ impl Render for Timeline {
                 div()
                     .id("timeline-area")
                     .flex_1()
+                    .relative()
                     .on_hover(cx.listener(|this, over: &bool, _, cx| if !*over { this.pointer = None; crate::info::canvas(cx, ""); crate::info::pointer(cx, ""); }))
                     // Audio files from the Finder: onto the track under the drop, or new tracks (timeline_import.rs).
                     // A card from the device chain or a plug-in from the browser onto a track header (timeline_inserts.rs).
@@ -2018,7 +2048,9 @@ impl Render for Timeline {
                             },
                         )
                         .size_full(),
-                    ),
+                    )
+                    // VoiceOver's view of the painted headers: names, Mute, Solo, Record Enable, volume and pan.
+                    .children(head_a11y),
             )
             .children(strip_panel)
             .children(toast)

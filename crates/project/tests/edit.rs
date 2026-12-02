@@ -178,6 +178,33 @@ fn shuffle_delete_and_insert_work_on_the_picked_tracks_only() {
 }
 
 #[test]
+fn undo_does_not_name_the_persons_own_earlier_session_as_someone_else() {
+    let mut a = open(1);
+    let mut b = open(2); // an earlier session of the same person
+    let t = a.song().tracks[0].id.clone();
+    a.undo.peer_name = Box::new(|p| (p == "2").then(|| "Ben".to_string()));
+    a.undo.own_peers = [2].into();
+    a.tx("Rename Track", |e| rename(e, &t, "A"));
+    rename(&mut b, &t, "B");
+    a.import(&b.export_snapshot()).unwrap();
+    let d = a.undo().unwrap();
+    assert_eq!((d.kept >= 1, d.by.clone()), (true, Vec::<String>::new()), "kept the newer value, said nobody");
+}
+
+#[test]
+fn agent_edits_skip_the_persons_own_earlier_sessions() {
+    use togeda_project::edit::agent_edits::{agent_edits, agent_edits_for};
+    let mut a = open(1);
+    let mut b = open(2); // an earlier session whose commits read like a run
+    let t = a.song().tracks[0].id.clone();
+    b.doc.set_next_commit_message("Claude: mix --volume -6");
+    rename(&mut b, &t, "B");
+    a.import(&b.export_snapshot()).unwrap();
+    assert_eq!(agent_edits(&a.doc).len(), 1);
+    assert!(agent_edits_for(&a.doc, &[2].into()).is_empty());
+}
+
+#[test]
 fn lock_for_agents_sets_and_clears_a_midi_clips_lock() {
     let mut ed = open(1);
     let t = ed.add_midi_track("Lead", None, None);

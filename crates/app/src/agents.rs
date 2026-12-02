@@ -155,6 +155,8 @@ pub fn attach(doc: &Entity<Doc>, cx: &mut App, hooks: Hooks) {
             }
             // What is held back while an agent works ends 10 s after its last run: look again every second.
             if beat.is_multiple_of(4) && doc.update(cx, |d, cx| d.held_refresh(cx)).is_err() { break; }
+            // A save that found the file locked by an agent is tried again (never waiting on this thread).
+            if beat.is_multiple_of(4) && doc.update(cx, |d, _| if d.edit.dirty && d.edit.held().is_none() { let _ = d.edit.try_save(); }).is_err() { break; }
             beat = beat.wrapping_add(1);
             // The person's edits, comments, play and selection, for `togeda watch --window`.
             if let Some(g) = cx.update(|cx| (hooks.glance)(cx)) {
