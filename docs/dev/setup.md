@@ -90,8 +90,8 @@ cd web && node scripts/dawproject-test.mjs
 # the writer read back and a project out and back in.
 # aaf-dump.mjs prints a real file's objects when one doesn't come in right.
 cd web && node scripts/aaf-test.mjs
-# BWF time stamps (bwf.ts): the bext chunk read and written
-cd web && node scripts/bwf-test.mjs
+# BWF time stamps and Tail Until Silent: native-export-test (the bext chunk written, ringOut)
+# and `cargo test -p togeda-editor-core --lib import` (the time stamp read back)
 ```
 
 ## Native editor

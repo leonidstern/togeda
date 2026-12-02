@@ -48,7 +48,7 @@ constexpr int kBlock = 4096;       // frames per block into a chain (the page's 
 constexpr int kAhead = 16;         // blocks in flight per chain (RENDER_AHEAD)
 constexpr int kPrintAtOnce = 4;    // chains of one level printing side by side (prints.ts PRINT_AT_ONCE)
 constexpr uint64_t kMaxPrintBytes = 4ull << 30;  // prints.ts MAX_PRINT_BYTES
-constexpr float kSilent = 1e-4f;   // ringout.ts SILENT
+
 
 // A print that gets nothing back for this long has a plug-in that stopped answering (recs 14);
 // DAW_EXPORT_STALL_MS sets it for tests.
@@ -333,7 +333,8 @@ std::vector<float> printChain(Chain& chain, const std::string& chainKey, const f
                        at, frames, rate, bpm, sigNum, sigDen, cancel, done);
 }
 
-// Frames after `end` until every print has fallen silent (ringout.ts ringOut), at most the tail printed.
+}  // namespace
+
 int64_t ringOut(const std::map<int, std::vector<float>>& prints, int64_t at, int64_t frames, int64_t end) {
     const int64_t from = end - at;
     int64_t last = from - 1;
@@ -345,8 +346,6 @@ int64_t ringOut(const std::map<int, std::vector<float>>& prints, int64_t at, int
             }
     return std::max<int64_t>(0, last + 1 - from);
 }
-
-}  // namespace
 
 void trimPrintCache(const fs::path& dir) {
     std::error_code ec;
@@ -373,7 +372,7 @@ void trimPrintCache(const fs::path& dir) {
         if ((sum += k.b) > kCacheBytes) fs::remove(k.p, ec);
 }
 
-std::vector<uint8_t> bextChunk(const std::string& description, double at, int rate, int channels, int bits, bool isFloat) {
+std::vector<uint8_t> bextChunk(const std::string& description, double at, int rate, int channels, int bits, bool isFloat, std::time_t now) {
     const std::string history = std::string("A=") + (isFloat ? "PCM_FLOAT" : "PCM") + ",F=" + std::to_string(rate) + ",W=" +
                                 std::to_string(bits) + ",M=" + (channels == 1 ? "mono" : channels == 2 ? "stereo" : "multi") + ",T=Togeda\r\n";
     const size_t size = 602 + history.size() + (history.size() % 2);
@@ -388,7 +387,7 @@ std::vector<uint8_t> bextChunk(const std::string& description, double at, int ra
     u32(4, uint32_t(size));
     ascii(8, description, 256);
     ascii(8 + 256, "Togeda", 32);
-    const std::time_t now = std::time(nullptr);
+    if (!now) now = std::time(nullptr);
     std::tm tm{};
 #ifdef _WIN32
     localtime_s(&tm, &now);

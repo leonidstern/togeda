@@ -10,6 +10,9 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
+#include <map>
+#include <tuple>
 #include <fstream>
 #include <thread>
 #include <vector>
@@ -138,7 +141,47 @@ bool readWav(const fs::path& p, Wav& w) {
 
 }  // namespace
 
+// Tail Until Silent and the BWF chunk, with no engine: where the tail ends and what the bext chunk holds.
+void ringOutAndBext() {
+    // Prints from timeline frame 200 (preroll), the end at 1000, 1000 frames of tail; planar, left then right.
+    const int64_t at = 200, end = 1000, frames = end - at + 1000;
+    const auto print = [&](std::initializer_list<std::tuple<int64_t, int, float>> ring) {
+        std::vector<float> p(size_t(frames * 2), 0.0f);
+        for (const auto& [i, ch, v] : ring) p[size_t(ch * frames + i)] = v;
+        return p;
+    };
+    const auto tail = [&](std::map<int, std::vector<float>> ps) { return ringOut(ps, at, frames, end); };
+    expect(tail({{0, print({{100, 0, 0.5f}})}}) == 0, "ring out: nothing after the end, no tail");
+    expect(tail({{0, print({{end - at, 0, 0.5f}})}}) == 1, "ring out: a sound right at the end counts");
+    expect(tail({{0, print({{end - at + 300, 0, 0.2f}, {end - at + 50, 0, 0.9f}})}}) == 301, "ring out: the last loud sample ends the tail");
+    expect(tail({{0, print({{end - at + 420, 1, 0.01f}})}}) == 421, "ring out: the right channel counts too");
+    expect(tail({{0, print({{end - at + 600, 0, kSilent / 2}})}}) == 0, "ring out: below -80 dBFS is silence");
+    expect(tail({{0, print({{end - at + 10, 0, 0.5f}})}, {1, print({{end - at + 900, 1, 0.5f}})}}) == 901,
+           "ring out: the longest print sets the tail for every file");
+    expect(tail({{0, print({{frames - 1, 0, 0.5f}})}}) == 1000, "ring out: still ringing at the print's end, the whole tail");
+
+    std::tm when{};
+    when.tm_year = 2026 - 1900, when.tm_mon = 9, when.tm_mday = 28, when.tm_hour = 21, when.tm_min = 5, when.tm_sec = 9, when.tm_isdst = -1;
+    const std::time_t now = std::mktime(&when);
+    const auto c = bextChunk("Drums Committed", 3603.6, 48000, 2, 24, false, now);
+    const auto u32 = [](const std::vector<uint8_t>& b, size_t o) { return uint32_t(b[o]) | uint32_t(b[o + 1]) << 8 | uint32_t(b[o + 2]) << 16 | uint32_t(b[o + 3]) << 24; };
+    const auto text = [](const std::vector<uint8_t>& b, size_t o, size_t n) { return std::string(reinterpret_cast<const char*>(b.data() + o), strnlen(reinterpret_cast<const char*>(b.data() + o), n)); };
+    expect(text(c, 0, 4) == "bext" && u32(c, 4) == c.size() - 8 && c.size() % 2 == 0, "bext: the chunk is bext, even-sized");
+    expect(text(c, 8, 256) == "Drums Committed" && text(c, 8 + 256, 32) == "Togeda", "bext: description and originator");
+    expect(text(c, 8 + 320, 10) == "2026-10-28" && text(c, 8 + 330, 8) == "21:05:09", "bext: origination date and time");
+    expect(u32(c, 8 + 338) + uint64_t(u32(c, 8 + 342)) * 4294967296ull == uint64_t(std::llround(3603.6 * 48000)), "bext: time reference in samples since midnight");
+    expect(c[8 + 346] == 1 && c[8 + 347] == 0, "bext: version 1");
+    expect(text(c, 8 + 602, c.size() - 610).rfind("A=PCM,F=48000,W=24,M=stereo,T=Togeda", 0) == 0, "bext: coding history");
+    const auto late = bextChunk("", 86399.5, 192000, 1, 32, true, now);
+    expect(u32(late, 8 + 342) == 3 && u32(late, 8 + 338) + 3 * 4294967296ull == uint64_t(86399.5 * 192000), "bext: past 2^32 samples the high word counts");
+    std::string name = "a";
+    for (int i = 0; i < 200; ++i) name += "\xc3\xa9";
+    const auto cut = bextChunk(name, 0, 48000, 2, 24, false, now);
+    expect(cut[8 + 255] == 0 && cut[8 + 254] == 0xa9, "bext: a long name is cut at a whole character");
+}
+
 int main() {
+    ringOutAndBext();
     constexpr int kRate = 48000, kFrames = 3 * kRate;
     std::vector<int16_t> pcm(std::size_t(kFrames) * 2);
     for (int i = 0; i < kFrames; ++i) {
