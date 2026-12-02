@@ -120,7 +120,7 @@ impl DevicePanel {
         crate::info::tip(div().id(SharedString::from(format!("fx-picture-{}", s.key))), words).role(gpui::Role::Image).aria_label(SharedString::from(pic::describe(p, sel)))
             .w_full().h(px(PIC_H)).flex_none().bg(theme::c(theme::PAGE)).overflow_hidden()
             .child(canvas)
-            .when(eq, |d| d.cursor_pointer().on_mouse_down(MouseButton::Left, cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
+            .when(eq, |d| d.on_mouse_down(MouseButton::Left, cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
                 cx.stop_propagation();
                 let (ox, w) = bounds.get();
                 let i = pic::band_at(&bands, (f32::from(ev.position.x) - ox) / w);

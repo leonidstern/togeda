@@ -72,7 +72,6 @@ pub fn button_said(id: impl Into<gpui::ElementId>, icon: Icon, name: &'static st
         .when(on, |d| d.bg(theme::c(theme::FILL_4)))
         .when(danger, |d| d.bg(theme::c(theme::DANGER)))
         .hover(|s| s.bg(theme::ca(theme::WHITE, 0.06)))
-        .cursor_pointer()
         .child(glyph(icon, 16).text_color(color))
 }
 

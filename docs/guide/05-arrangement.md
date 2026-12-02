@@ -531,6 +531,8 @@ track. A MIDI track's header says **MIDI**.
   name and press **Return**, or just press **Return** to keep "Audio N". A
   line in the track's color runs down the left of each header. Drag a header
   to reorder. Right-click a header to rename, color or delete the track.
+  Click a header to select its track, **Shift**-click another to select every
+  track between them, and **Cmd**-click to add or remove one.
   Dropping files on an empty "Audio N" track names it after the first file,
   and the whole drop is one **Cmd+Z**. Audio dropped or pasted onto a MIDI
   track gets a new audio track of its own, as in Live.
