@@ -29,6 +29,52 @@ pub struct Api {
 
 // ---------- types ----------
 
+#[derive(Debug, Clone, Deserialize, PartialEq, Default)]
+pub struct TeamReviews {
+    #[serde(default)]
+    pub reviews: Vec<TeamReview>,
+}
+
+/// One review of `GET /v1/projects/{id}/reviews` (the parts the editor reads).
+#[derive(Debug, Clone, Deserialize, PartialEq, Default)]
+#[serde(default)]
+pub struct TeamReview {
+    pub id: String,
+    pub n: i64,
+    pub label: Option<String>,
+    /// The named version the review was made on (None for a project that only has its mix here).
+    pub version: Option<String>,
+    pub reviewers: Vec<TeamReviewer>,
+    pub comments: Vec<TeamComment>,
+}
+
+#[derive(Debug, Clone, Deserialize, PartialEq, Default)]
+#[serde(default)]
+pub struct TeamReviewer {
+    pub id: String,
+    pub name: String,
+}
+
+/// A comment of a review: a reviewer's (`reviewer` set) or the team's answer (`author` set). `at` and `until` are
+/// seconds into the mix; `spot` is a pin on the picture's frame.
+#[derive(Debug, Clone, Deserialize, PartialEq, Default)]
+#[serde(default)]
+pub struct TeamComment {
+    pub id: String,
+    pub parent: Option<String>,
+    pub reviewer: Option<String>,
+    pub author: Option<String>,
+    pub at: Option<f64>,
+    pub until: Option<f64>,
+    pub body: String,
+    pub internal: bool,
+    pub spot: Option<Value>,
+    pub voice: Option<Value>,
+    pub done: bool,
+    /// Seconds since the epoch.
+    pub created: f64,
+}
+
 #[derive(Debug, Clone, Deserialize, PartialEq)]
 pub struct Me {
     pub id: String,
@@ -552,20 +598,23 @@ impl Api {
         self.call(Method::PUT, &format!("/v1/projects/{project}/reviews/{review}/cover"), None, Some(bytes), Some(project), &[]).await.map(|_| ())
     }
 
+    /// `GET /v1/projects/{id}/reviews`: the project's reviews (newest first, at most 50) with their people and every
+    /// comment, as people who can comment see them (replies.ts `reviewsReply`; no emails or links unless an editor).
+    pub async fn reviews(&self, project: &str) -> Result<Vec<TeamReview>> {
+        let r: TeamReviews = self.json(Method::GET, &format!("/v1/projects/{project}/reviews"), None, Some(project)).await?;
+        Ok(r.reviews)
+    }
+
+    /// `POST /v1/projects/{id}/reviews/{review}/comments`: the team's answer to a reviewer's comment (`parent` is that
+    /// comment's id). `internal` keeps it from the reviewers.
+    pub async fn reply_to_review(&self, project: &str, review: &str, parent: &str, body: &str) -> Result<String> {
+        let v: Value = self.json(Method::POST, &format!("/v1/projects/{project}/reviews/{review}/comments"), Some(serde_json::json!({ "parent": parent, "body": body })), Some(project)).await?;
+        Ok(v.get("id").and_then(Value::as_str).unwrap_or_default().to_string())
+    }
+
     /// `PUT /v1/projects/{id}/versions/{v}/mix`: a named version's mix (B4).
     pub async fn put_version_mix(&self, project: &str, version: &str, body: &Value) -> Result<()> {
         self.nothing(Method::PUT, &format!("/v1/projects/{project}/versions/{version}/mix"), Some(body.clone()), Some(project)).await
-    }
-
-    /// `GET /v1/projects/{id}/reviews`: the project's reviews with their reviewers and comments, as the api sends them
-    /// (reviews.rs `list`; people who comment get them, editors also each reviewer's link).
-    pub async fn reviews(&self, project: &str) -> Result<Value> {
-        #[derive(Deserialize)]
-        struct R {
-            reviews: Value,
-        }
-        let r: R = self.json(Method::GET, &format!("/v1/projects/{project}/reviews"), None, Some(project)).await?;
-        Ok(r.reviews)
     }
 
     /// `GET /v1/projects/{id}/mix[?version=]`: the newest mix of a review or a named version, or that version's (B4);

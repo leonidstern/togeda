@@ -12,7 +12,7 @@ use sync::api::BlobStatus;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Choice { Cancel, WithQuick, WhenReady }
 
-/// The audio files the project plays on its timeline (the web's `quickAudio`): non-take clips with a file, once each,
+/// The audio files the project plays on its timeline (the web's `quickAudio`): non-take clips and comp pieces with a file, once each,
 /// and the clips of the tracks in `only` when given (Commit Track, Consolidate) and of every track that plays into
 /// them (a return's stem holds what is sent to it, a group's or Main's what is routed into it).
 pub fn used_hashes(song: &Song, only: Option<&[String]>) -> Vec<String> {
@@ -21,6 +21,13 @@ pub fn used_hashes(song: &Song, only: Option<&[String]>) -> Vec<String> {
     for c in song.clips.iter().filter(|c| c.lane.is_none() && !c.midi && !c.mute) {
         if tracks.as_ref().is_some_and(|t| !t.contains(&c.span.t)) { continue; }
         if let Some(h) = &c.blob { if !out.contains(h) { out.push(h.clone()); } }
+    }
+    // A track's comp plays pieces of its take lanes.
+    for t in song.tracks.iter().filter(|t| tracks.as_ref().is_none_or(|o| o.contains(&t.id))) {
+        for (c, _, _) in project::edit::Editor::comp_pieces(song, t, None) {
+            if c.midi || c.mute { continue; }
+            if let Some(h) = &c.blob { if !out.contains(h) { out.push(h.clone()); } }
+        }
     }
     out
 }
@@ -141,6 +148,25 @@ mod tests {
         assert!(used_hashes(&song, Some(&[t])).len() <= all.len());
         assert!(used_hashes(&song, Some(&["nope".to_string()])).is_empty());
         assert!(!file_name(&song, &all[0]).is_empty());
+    }
+
+    #[test]
+    fn a_comp_take_counts() {
+        use project::types::Lane;
+        let dir = tempfile::tempdir().unwrap();
+        let file = crate::fixture::make_project(dir.path(), "Viewer: Demo").unwrap().togeda;
+        let mut song = (*crate::edit::EditDoc::open(&file, "t").unwrap().song()).clone();
+        let i = song.clips.iter().position(|c| c.blob.is_some() && c.lane.is_none() && !c.midi).unwrap();
+        let t = song.clips[i].span.t.clone();
+        let mut take = (*song.clips[i]).clone();
+        take.lane = Some("L1".into());
+        take.blob = Some("take-only".into());
+        take.mute = false;
+        song.clips.push(std::sync::Arc::new(take));
+        song.tracks.iter_mut().find(|x| x.id == t).unwrap().lanes = vec![Lane { id: "L1".into(), name: "Take 1".into(), by: String::new(), src: String::new(), n: 1.0 }];
+        assert!(used_hashes(&song, None).contains(&"take-only".to_string()));
+        assert!(used_hashes(&song, Some(&[t])).contains(&"take-only".to_string()));
+        assert!(!used_hashes(&song, Some(&["nope".to_string()])).contains(&"take-only".to_string()));
     }
 
     #[test]

@@ -1,7 +1,5 @@
 //! What a window does with Togeda's services besides its rooms (collab.rs), once the app is connected:
 //!
-//! - **Reviewers' comments** (web collab.ts `loadReviews`): read every 30 s for the open project (online, or only here
-//!   with reviews sent), and shown in the Chat among the project's own (`editor_core::review_back`).
 //! - **A mix with every named version** (B4, web main.tsx `versionMix`): a named version saved in an online project
 //!   this person edits goes to the server and gets its mix, made by the app as Send for Review's is
 //!   (`editor_core::version_mix`); Put Online saves one called "Put Online" in the project that went up. The Versions
@@ -15,27 +13,23 @@ use crate::kit::{theme, Push, Tone};
 use crate::panels::audio::LiveOf;
 use crate::panels::Doc;
 use editor_core::originals::{self as orig, Weighed};
-use editor_core::review_back;
 use editor_core::session::Live;
 use editor_core::share::{self, Net, Site, Standing};
 use editor_core::version_mix as vm;
 use editor_core::versions as logic;
 use gpui::{div, prelude::*, px, App, AsyncApp, Entity, Global, SharedString};
-use project::types::Thread;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-/// How often reviews and the server's versions are read again.
+/// How often the server's versions and the originals are looked at again.
 const EVERY: Duration = Duration::from_secs(30);
 
 /// The window's state of all three (`Doc::online`).
 #[derive(Default)]
 pub struct OnlineState {
-    /// Reviewers' comments as threads (`rv:` ids), newest read.
-    pub reviews: Vec<Thread>,
     /// The project is online under its own id and this person edits it: versions get their mix.
     pub edits: bool,
     /// Versions here with a mix on the server: this Mac's id to the server's.
@@ -70,13 +64,6 @@ impl Global for PutOnline {}
 pub fn put_online(cx: &mut App, online: &str) {
     cx.default_global::<PutOnline>().0.lock().unwrap().insert(online.to_string());
     crate::collab::recheck(cx);
-}
-
-/// The project's threads for the Chat: its comments, then reviewers' comments.
-pub fn threads(d: &Doc) -> Vec<Thread> {
-    let mut t = d.editor().threads();
-    t.extend(d.online.reviews.iter().cloned());
-    t
 }
 
 /// What the window gives `follow`.
@@ -131,12 +118,10 @@ pub fn follow(doc: &Entity<Doc>, hooks: Hooks, cx: &mut App) {
     .detach();
 }
 
-/// One look: where the project stands, its reviews, the server's versions with a mix, and the originals not here.
+/// One look: where the project stands, the server's versions with a mix, and the originals not here.
 async fn look(entity: &Entity<Doc>, live: &Arc<Live>, project: &str, missing_seen: &mut Option<Vec<String>>, hooks: &Hooks, cx: &mut AsyncApp) {
     let (client, site, p) = (live.client.clone(), Site::from_env(), project.to_string());
     let local: Vec<project::types::LocalVersion> = cx.update(|cx| entity.read(cx).versions().cloned().collect());
-    // A project only here has reviews only once one was sent from it (its "Review …" versions).
-    let sent = local.iter().any(|v| v.name.as_deref().is_some_and(|n| n.starts_with("Review ")));
     let got = live.handle.spawn(async move {
         let standing = share::standing(&client, &site, &p).await;
         let net = Net::of(&site, share::credentials(&client, &site));
@@ -144,15 +129,12 @@ async fn look(entity: &Entity<Doc>, live: &Arc<Live>, project: &str, missing_see
             Ok(Standing::Online { id, info }) if id == &p => (Some(info.role.clone()), net.api.versions(&p).await.ok()),
             _ => (None, None),
         };
-        let reviews = if role.is_some() || (sent && !matches!(standing, Ok(Standing::SignedOut))) { review_back::load(&net, &p).await } else { Err(String::new()) };
-        (role, reviews, versions)
+        (role, versions)
     }).await;
-    let Ok((role, reviews, versions)) = got else { return };
+    let Ok((role, versions)) = got else { return };
     let edits = matches!(role.as_deref(), Some("owner" | "editor"));
     let put_online = edits && cx.update(|cx| cx.default_global::<PutOnline>().0.lock().unwrap().remove(project));
     entity.update(cx, |d, cx| {
-        let song = d.song.clone();
-        if let Ok(r) = &reviews { d.online.reviews = review_back::threads(r, &song); }
         d.online.edits = edits;
         if let Some(v) = &versions { d.online.mixes = vm::with_mix(&local, v); }
         if put_online {
@@ -394,17 +376,10 @@ pub fn originals_bar(doc: &Entity<Doc>, live: LiveOf, cx: &App) -> Option<gpui::
     )
 }
 
-/// `TOGEDA_FAKE_ONLINE`: what the services would bring, made up, for screen checks with no app or services (a
-/// reviewer's comment and reply, 2.4 GB of originals held, the newest named version with a mix).
+/// `TOGEDA_FAKE_ONLINE`: what the services would bring, made up, for screen checks with no app or services (2.4 GB
+/// of originals held, the newest named version with a mix).
 fn fake(doc: &Entity<Doc>, cx: &mut App) {
     doc.update(cx, |d, cx| {
-        let now = crate::panels::now_ms() / 1000.0;
-        let reviews = serde_json::json!([{ "id": "r1", "n": 2, "reviewers": [{ "id": "p1", "name": "Ben" }], "comments": [
-            { "id": "c1", "parent": null, "reviewer": "p1", "at": 4.0, "until": 8.0, "body": "The kick is too loud in the second bar.", "done": false, "created": now - 600.0 },
-            { "id": "c2", "parent": "c1", "reviewer": null, "author": "Anna", "at": null, "body": "Turned it down, have a listen.", "done": false, "created": now - 300.0 },
-        ]}]);
-        let song = d.song.clone();
-        d.online.reviews = review_back::threads(&reviews, &song);
         d.online.held = Some((vec!["a".repeat(64), "b".repeat(64), "c".repeat(64)], 2_400_000_000));
         d.online.edits = true;
         if d.versions().all(|v| v.kind != "named") { let _ = logic::save_named(&mut d.edit, "Verse done"); }
@@ -441,22 +416,6 @@ mod tests {
         cx.update(|cx| assert!(originals_bar(&d, none.clone(), cx).is_some(), "coming down: the bar counts"));
         d.update(cx, |d, _| { d.online.bringing = None; d.online.go = false; d.online.not_now = true; });
         cx.update(|cx| assert!(originals_bar(&d, none, cx).is_none(), "Not Now hides it"));
-    }
-
-    #[gpui::test]
-    fn reviewers_comments_join_the_chat_with_their_review(cx: &mut TestAppContext) {
-        let (d, _dir) = doc(cx);
-        d.update(cx, |d, _| {
-            let reviews = serde_json::json!([{ "id": "r1", "n": 2, "reviewers": [{ "id": "p1", "name": "Ben" }],
-                "comments": [{ "id": "c1", "parent": null, "reviewer": "p1", "at": 0.0, "until": null, "body": "Nice start", "done": false, "created": 50.0 }] }]);
-            let song = d.song.clone();
-            d.online.reviews = review_back::threads(&reviews, &song);
-        });
-        let msgs = d.read_with(cx, |d, _| crate::panels::side::chat(&d.song, &threads(d), &d.user, &d.reads));
-        let m = msgs.iter().find(|m| m.body == "Nice start").expect("the reviewer's comment is in the Chat");
-        assert_eq!((m.author.as_str(), m.place.as_deref()), ("Ben", Some("Review v2 · Bar 1")));
-        assert!(m.new && !m.mine);
-        assert_eq!(d.read_with(cx, |d, _| d.unread()), 1);
     }
 
     #[gpui::test]

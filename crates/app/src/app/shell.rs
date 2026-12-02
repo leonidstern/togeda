@@ -82,6 +82,7 @@ impl Shell {
             let browser = cx.new(|cx| BrowserPanel::new(doc.clone(), lib.clone(), cx));
             let tl = timeline.clone();
             let live: crate::panels::audio::LiveOf = Rc::new(move |cx: &App| tl.read(cx).live());
+            side.update(cx, |s, cx| s.set_live(live.clone(), cx));
             let devices = cx.new(|cx| DevicePanel::new(doc, cx).with_mix(mix.clone()).with_library(lib.clone(), cx).with_live(live, cx));
             // Plug-ins in the browser: a double-click puts one on the selected track, as Add Plug-in does.
             let dv = devices.clone();
@@ -463,7 +464,9 @@ impl Shell {
         let Some(doc) = self.doc.clone() else { return };
         if self.export_cancel.is_some() { return; } // one at a time; its status shows
         let has_sel = doc.read(cx).range.is_some();
-        let v = cx.new(|cx| crate::panels::export::ExportSheet::new(doc, false, has_sel, cx));
+        // To Share needs the app to have an encoder for it (the Mac's AVFoundation).
+        let can_video = self.timeline.read(cx).live().is_some_and(|l| l.can_share_video());
+        let v = cx.new(|cx| crate::panels::export::ExportSheet::new(doc, false, has_sel, can_video, cx));
         cx.subscribe_in(&v, window, |this, _, ev: &crate::panels::export::ExportEvent, window, cx| match ev {
             crate::panels::export::ExportEvent::Cancel => this.close_sheet(window, cx),
             crate::panels::export::ExportEvent::Run(o) => this.export_originals(o.clone(), window, cx),
@@ -474,7 +477,8 @@ impl Shell {
     /// Export waits for the originals of the files it prints, or goes ahead With Quick Copies (shell/originals.rs).
     fn export_originals(&mut self, o: crate::panels::export::ExportOpts, window: &mut Window, cx: &mut Context<Self>) {
         let Some(doc) = self.doc.clone() else { return };
-        let hashes = editor_core::quick::used_hashes(&doc.read(cx).song, (o.kind == crate::panels::export::Kind::Stems).then_some(o.tracks.as_slice()));
+        // Stems come with a reference mix of the whole project, so every file it plays counts.
+        let hashes = editor_core::quick::used_hashes(&doc.read(cx).song, None);
         self.originals_first("Export", "Export", hashes, window, cx, Box::new(move |this, quick, window, cx| this.run_export(o, false, quick, window, cx)));
     }
     /// Measure Loudness… (right-click on selected time or a lane): the mix of the selection, else the whole
@@ -523,6 +527,13 @@ impl Shell {
         let song = d.song.clone();
         let range = match o.range { Range::Selection => d.range.as_ref().map(|r| (r.s, r.e)), _ => None };
         let job = o.job(d.name(), range);
+        // Export Video › To Share: the picture and options (the frames follow the same range).
+        let share = if o.kind == crate::panels::export::Kind::Video {
+            match editor_core::to_share::picture_of(&song) {
+                Ok(p) => Some((p, o.share(range))),
+                Err(e) => return status.update(cx, |s, cx| s.set(Status::Failed(e), cx)),
+            }
+        } else { None };
         let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
         self.export_cancel = Some(cancel.clone());
         let printed = o.printed;
@@ -530,13 +541,19 @@ impl Shell {
         cx.spawn(async move |this, cx| {
             let tell = RefCell::new(cx.clone());
             let st = status.clone();
-            let done = crate::mix_render::render_in_app(live, song, job, printed, measure, cancel, Rc::new(move |p| { let _ = st.update(&mut *tell.borrow_mut(), |s, cx| s.set(Status::Running(p), cx)); }), cx).await;
+            let progress = Rc::new(move |p| { let _ = st.update(&mut *tell.borrow_mut(), |s, cx| s.set(Status::Running(p), cx)); });
+            let is_video = share.is_some();
+            let done = match share {
+                Some(video) => crate::mix_render::render_share_in_app(live, song, job, printed, video, cancel, progress, cx).await,
+                None => crate::mix_render::render_in_app(live, song, job, printed, measure, cancel, progress, cx).await,
+            };
             let _ = this.update(cx, |this, cx| {
                 this.export_cancel = None;
                 match done {
                     Ok(d) if measure => status.update(cx, |s, cx| s.set(Status::Measured(crate::export_job::loudness_rows(&d)), cx)),
-                    // A 16 or 24-bit file would clip: ask before keeping it (the files wait in Bounced Files).
-                    Ok(d) => match crate::export_job::clip_question(&d, kept_job.format) {
+                    // A 16 or 24-bit file would clip: ask before keeping it (the files wait in Bounced Files). A video's
+                    // sound is AAC, so it has no such question.
+                    Ok(d) => match crate::export_job::clip_question(&d, kept_job.format).filter(|_| !is_video) {
                         Some((title, lines, note)) => status.update(cx, |s, cx| {
                             s.held = Some((o, kept_job, d, quick.clone()));
                             s.set(Status::Clipped { title, lines, note: note.into(), float: true }, cx);
@@ -567,23 +584,30 @@ impl Shell {
                 let st = status.downgrade();
                 cx.spawn(async move |_, cx| {
                     let site = editor_core::share::Site::from_env();
-                    let user = match editor_core::share::session(&live.client, &site).await { Some(s) => s.who(), None => "Togeda".to_string() };
+                    // The lookup's timeout needs the link's Tokio runtime, not this GPUI task.
+                    let sl = live.clone();
+                    let user = match live.handle.spawn(async move { editor_core::share::session(&sl.client, &site).await }).await { Ok(Some(s)) => s.who(), _ => "Togeda".to_string() };
                     let text = editor_core::session_info::session_info(&editor_core::session_info::Context {
                         song: &song, project: &project, version: None, user: &user, now_ms: crate::panels::now_ms(), printed: &printed, quick: &quick,
                     }, &job, &d);
-                    if let Err(e) = live.export_note(&folder, "Session info.txt", &text).await {
+                    let l = live.clone();
+                    // A note that can't be written doesn't undo the export; the line says so.
+                    let wrote = live.handle.spawn(async move { l.export_note(&folder, "Session info.txt", &text).await }).await;
+                    let err = match wrote { Ok(Ok(())) => None, Ok(Err(e)) => Some(e), Err(e) => Some(e.to_string()) };
+                    if let Some(e) = err {
                         let _ = st.update(cx, |s, cx| if let Status::Done { line, token } = s.status.clone() {
                             s.set(Status::Done { line: format!("{line} Session info.txt wasn't written: {e}."), token }, cx);
                         });
                     }
                 }).detach();
             }
-            if let Some(path) = crate::export_job::mix_path(d).filter(|_| o.add_mix) {
+            if let Some(path) = crate::export_job::mix_path(d).filter(|_| o.add_mix && d.video.is_none()) {
                 self.timeline.update(cx, |t, cx| t.add_mix_to_project(path, cx));
                 line.push_str(" Adding the mix to Project Audio.");
             }
         }
-        status.update(cx, |s, cx| s.set(Status::Done { line, token: d.files.first().map(|f| f.token.clone()) }, cx));
+        let token = d.video.as_ref().map(|v| v.1.clone()).or_else(|| d.files.first().map(|f| f.token.clone()));
+        status.update(cx, |s, cx| s.set(Status::Done { line, token }, cx));
     }
     /// The app's plug-in list into the Library (the browser's Plug-ins, the chain's picker), whenever it sends one.
     fn feed_plugins(timeline: Entity<Timeline>, lib: Entity<Library>, cx: &mut Context<Self>) {

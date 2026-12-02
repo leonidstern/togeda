@@ -7,7 +7,7 @@
 //! {only: "reviews"}`, the project's own id); only the mix, the cover and the section names go up, never the project.
 //! An online project gets the review on itself, and the api saves its named version with the mix on it.
 //!
-//! Reviewers' comments come back into the project's Chat (`review_back`); a named version's own mix is `version_mix`.
+//! A named version's own mix is `version_mix`.
 //! Where it stops (the web does these): the picture's copy and timecode, the review card (the link's preview
 //! picture), More People on a review sent before, and `localProjects`' `reviews` note (the new name of a renamed project reaching its review links).
 use crate::export::Done;
