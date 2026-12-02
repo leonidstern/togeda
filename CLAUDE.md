@@ -857,7 +857,7 @@ follow, add one line here in the same PR.
   update's restart ask when playback, recording or an export would stop,
   About lists the bundled libraries, the window's place per screen setup,
   the song comes back after the page's process ends, and a hang watchdog
-  writes `hangs.log` in Bridge's data folder (`native/old_app/mac/AppBasics.mm`).
+  writes `hangs.log` in Bridge's data folder (now `crates/macshell`).
   Files of 30 s or more stream from disk (OPFS, a 192 MB page cache, see
   docs/dev/architecture.md); warped and Session View clips stay in memory.
 - Togeda for Windows (Leo 2026-11-10, Windows spec page 1xmZ2NTWVfCHM7XthLX9kn):
@@ -1415,16 +1415,16 @@ auto-numbered split names, and pencil waveform repair.
   exactly where to click.
 - "Deploys have been paused temporarily" in Railway logs is a Railway-wide
   pause: wait, don't change code.
-- The Togeda app: Mac build (Togeda.app, with the web build from
-  bridge.yml's web job inside) signed and notarized in CI, Sparkle auto-update;
-  Windows unsigned for now (SmartScreen "Run anyway"), own updater. The app's
+- The Togeda app: the Mac build is the native GPUI app (`crates/app/macos/bundle.sh`), universal, signed and
+  notarized in the manual Bridge run, Sparkle auto-update (same bundle id and feed, so installed copies update in
+  place); Windows unsigned for now (SmartScreen "Run anyway"), own updater. The app's
   plug-in server lets in only the window's own page (127.0.0.1:47801), the
   Vite dev server in local builds and `DAW_BRIDGE_ORIGINS` (the CLI, tests):
   no site's origin, so a new DAW domain needs no Bridge change (2026-11-30).
 - Pages are not cross-origin isolated (Leo 2026-12-01, "recs" on the web removal page, step 2): no
   `Cross-Origin-Embedder-Policy` from Pages, the share-link Function or the dev server, since only the Wasm engine
-  needed SharedArrayBuffer. COOP `same-origin` and CORP `same-origin` stay; the old app's AppServer keeps its
-  headers until it is deleted with the web view.
+  needed SharedArrayBuffer. COOP `same-origin` and CORP `same-origin` stay (the old app's AppServer is deleted).
+- The old web-view Mac app is deleted (Leo 2026-12-01, "recs" on the web removal page, step 3): releases are the native app; `togeda-agent` and the app e2e tests went with it; the web build still writes `app-files.json` and `app-csp.txt` for installed old copies until the web editor is removed.
 - Chrome needs Local Network Access ("Apps on device") granted for a page
   to reach Bridge on 127.0.0.1: since B3 only the local stack's dev users do.
 
@@ -1440,7 +1440,7 @@ auto-numbered split names, and pencil waveform repair.
   `web/src/arrange/bridge/messages.ts` or the page drops it.
 - All C++ is `native/`, one CMake tree with a library per folder (Leo 2026-12-01, options 4 and 7 of the native map; once `engine/` and
   `bridge/`): rt, media, io, plugin_host, services, wire, base, capi (`include/togeda_engine.h`, all the Rust app sees),
-  helpers, tools, tests, and old_app (the web-view app until it is deleted). `-DTOGEDA_ENGINE_ONLY=ON` builds just the
+  helpers, tools, tests. `-DTOGEDA_ENGINE_ONLY=ON` builds just the
   engine and daw-media. The Windows app is parked on the `park/windows` branch: nothing on main builds or publishes it
   (the site keeps its last build), and Windows notes in this file describe that branch. docs/dev/bridge.md.
 - Repo layout (Leo 2026-12-01, "do recs" on the native map): the app side is one Cargo workspace at the root

@@ -107,6 +107,27 @@ int main() {
             AppState s(file, store);
             check(*s.get("sb-ref-auth-token") == "tok-2" && vault["sb-ref-auth-token"] == "tok-2", "the store's session wins over a stale file");
         }
+        {
+            // A store that can't answer for one launch (a locked Keychain) doesn't sign the person out.
+            { AppState s(file, store); s.set("resaved", "1"); }
+            SecretStore locked = store;
+            locked.read = [](const std::string&) -> std::optional<std::string> { return std::nullopt; };
+            {
+                AppState s(file, locked);
+                check(!s.get("sb-ref-auth-token"), "a store that can't answer gives no session");
+                s.set("other", "3");
+                check(fileHas("sb-ref-auth-token") && fileHas("keychain"), "and a save keeps the marker");
+            }
+            {
+                AppState s(file, store);
+                check(s.get("sb-ref-auth-token") && *s.get("sb-ref-auth-token") == "tok-2", "the session is back at the next launch");
+            }
+            {
+                AppState s(file, locked);
+                check(s.remove("sb-ref-auth-token") && !fileHas("sb-ref-auth-token") && !vault.count("sb-ref-auth-token"),
+                      "signing out while it can't answer clears the marker and the store");
+            }
+        }
     }
     fs::remove_all(dir);
     std::printf(failures ? "%d failed\n" : "all passed\n", failures);

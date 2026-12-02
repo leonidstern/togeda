@@ -29,11 +29,6 @@ bool tabWaiting(const BridgeStatus& st) {
                        [](const BridgeStatus::Client& c) { return !c.app && !c.authed && c.ageMs > 1500; });
 }
 
-int pairedCount(const BridgeStatus& st) {
-    return int(std::count_if(st.clients.begin(), st.clients.end(),
-                             [](const BridgeStatus::Client& c) { return !c.app && c.authed; }));
-}
-
 std::string skippedReport(const BridgeStatus& st) {
     std::string out;
     for (const auto& s : st.skipped) {

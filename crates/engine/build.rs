@@ -7,6 +7,7 @@ use std::{env, path::PathBuf};
 
 fn main() {
     println!("cargo:rerun-if-env-changed=TOGEDA_ENGINE_LIB");
+    println!("cargo:rerun-if-env-changed=TOGEDA_BUILD");
     let lib_dir = match env::var("TOGEDA_ENGINE_LIB") {
         Ok(dir) => PathBuf::from(dir),
         Err(_) => build(),
@@ -34,6 +35,10 @@ fn build() -> PathBuf {
         // FetchContent unpacks archives with UTF-8 names (FLAC's): a C locale can't.
         .env("LC_ALL", "C.UTF-8")
         .env("LANG", "C.UTF-8");
+    // A release's build number (crates/app/macos/bundle.sh): the engine and the helper apps carry it.
+    if let Ok(build) = env::var("TOGEDA_BUILD") {
+        cfg.define("DAW_BRIDGE_BUILD", build);
+    }
     if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
         cfg.define("CMAKE_OSX_DEPLOYMENT_TARGET", env::var("MACOSX_DEPLOYMENT_TARGET").unwrap_or_else(|_| "12.0".into()));
         let arch = match env::var("CARGO_CFG_TARGET_ARCH").unwrap().as_str() {

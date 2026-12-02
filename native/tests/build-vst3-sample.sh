@@ -3,8 +3,9 @@
 # for the end-to-end test. Same SDK version as native/CMakeLists.txt.
 set -eu
 out="$1"
-work="${TMPDIR:-/tmp}/vst3-sample"
-rm -rf "$work"
+# Its own folder each run: the Mac Studio's runner copies share one TMPDIR and build side by side.
+work="$(mktemp -d "${TMPDIR:-/tmp}/vst3-sample.XXXXXX")"
+trap 'rm -rf "$work"' EXIT
 git clone -q --depth 1 --branch v3.8.1_build_84 https://github.com/steinbergmedia/vst3sdk "$work/sdk"
 git -C "$work/sdk" submodule update -q --init --depth 1 base cmake pluginterfaces public.sdk
 cmake -S "$work/sdk" -B "$work/build" -G "${CMAKE_GENERATOR:-Ninja}" -DCMAKE_BUILD_TYPE=Release \

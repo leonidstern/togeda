@@ -20,8 +20,12 @@ AppState::AppState(fs::path file, SecretStore secrets) : file_(std::move(file)),
                 if (auto kept = secrets_.read ? secrets_.read(k) : std::nullopt) values_[k] = *kept;
                 else if (!secrets_.write(k, &values_[k])) plain_.insert(k);
             }
-        } else if (v.is_object() && secrets_.read)
-            if (auto s = secrets_.read(k)) values_[k] = *s;  // gone from the Keychain: signed out
+        } else if (v.is_object() && secrets_.read) {
+            // Nothing read: signed out, or the Keychain can't answer now (locked, no interaction allowed). The
+            // marker stays in the file either way, so a later launch that can read it is still signed in.
+            if (auto s = secrets_.read(k)) values_[k] = *s;
+            else unread_.insert(k);
+        }
     }
 }
 
@@ -33,6 +37,7 @@ bool AppState::keepSecret(const std::string& key, const std::string* value) {
     if (!secretKey(key) || !secrets_.write) return true;
     if (!secrets_.write(key, value)) return false;
     plain_.erase(key);
+    unread_.erase(key);
     return true;
 }
 
@@ -73,11 +78,12 @@ bool AppState::set(const std::string& key, const std::string& value) {
 }
 
 bool AppState::remove(const std::string& key) {
-    if (!values_.count(key)) return validKey(key);
+    if (!values_.count(key) && !unread_.count(key)) return validKey(key);
     // Signing out always works: if the store won't delete its copy, the file still loses the session and its
     // marker, and a copy with no marker is never read again.
     keepSecret(key, nullptr);
     plain_.erase(key);
+    unread_.erase(key);
     values_.erase(key);
     return save();
 }
@@ -99,6 +105,8 @@ bool AppState::save() {
     nlohmann::json j = nlohmann::json::object();
     for (const auto& [k, v] : values_)
         j[k] = secretKey(k) && secrets_.write && !plain_.count(k) ? nlohmann::json{{"keychain", true}} : nlohmann::json(v);
+    for (const auto& k : unread_)
+        if (!values_.count(k)) j[k] = nlohmann::json{{"keychain", true}};
     // Written next to it and moved over it: never half a file.
     return writeFile(file_, j.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace), true);
 }

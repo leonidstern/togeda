@@ -1,9 +1,9 @@
-// Updates (step 3 of the shell plan): Sparkle 2's standard updater, as the old Togeda.app has it (App.mm): checked
+// Updates (step 3 of the shell plan): Sparkle 2's standard updater: checked
 // hourly, downloaded quietly, Sparkle's own window for Togeda > Check for Updates… (Apple's guidelines: the standard
 // update flow). A downloaded update is never installed or restarted into by itself while Togeda runs: the delegate
 // tells the editor (`togeda_shell_on_update_ready`), whose bar says "New version is ready" with Restart, and Restart
-// calls `togeda_shell_install_update` (CLAUDE.md: Update bar, never auto-reload). Quitting Togeda installs it too,
-// as the old app did. Sparkle.framework is loaded at run time from the bundle's Contents/Frameworks, so the shell
+// calls `togeda_shell_install_update` (CLAUDE.md: Update bar, never auto-reload). Quitting Togeda installs it too.
+// Sparkle.framework is loaded at run time from the bundle's Contents/Frameworks, so the shell
 // links nothing of it: a development build (no framework, or no SUPublicEDKey) simply has no updater.
 //
 // The framework is loaded and the updater started a moment after launch, not inside it: loading a framework and

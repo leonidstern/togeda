@@ -5,12 +5,12 @@ name: CI
 on:
   push:
     branches: [main]
-    paths-ignore: ["native/base/**", "native/wire/**", "native/io/**", "native/plugin_host/**", "native/services/**", "native/capi/**", "native/helpers/**", "native/old_app/**", "**/*.md"]
+    paths-ignore: ["native/base/**", "native/wire/**", "native/io/**", "native/plugin_host/**", "native/services/**", "native/capi/**", "native/helpers/**", "native/site/**", "**/*.md"]
   # A draft pull request runs nothing: push to it freely, then mark it ready
   # (Leo 2026-11-29, "cut it to smallest possible").
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
-    paths-ignore: ["native/base/**", "native/wire/**", "native/io/**", "native/plugin_host/**", "native/services/**", "native/capi/**", "native/helpers/**", "native/old_app/**", "**/*.md"]
+    paths-ignore: ["native/base/**", "native/wire/**", "native/io/**", "native/plugin_host/**", "native/services/**", "native/capi/**", "native/helpers/**", "native/site/**", "**/*.md"]
   workflow_dispatch:
 
 # A new push cancels a pull request's older run; on main a run finishes (the

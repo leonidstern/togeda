@@ -1,17 +1,15 @@
 # Togeda for agents (headless)
 
 Agents use Togeda with no screen (Leo 2026-11-28, "to run headless with
-agents", "trully headless fast access", "no mcp"). Two ways:
+agents", "trully headless fast access", "no mcp"):
 
-- **`togeda`** (`web/scripts/headless/`): no app, no window, no web view. It
+- **`togeda`** (`web/scripts/headless/`): no app, no window. It
   opens a project folder's `.togeda` in Node with the page's own project code
   (`src/arrange/model.ts` on Loro), edits it, writes it back (the old file
   goes to `Backups/`, the newest 10), and bounces the mix through the native
   engine (`native/tools/togeda-render.cpp`, `NativeEngine` faster than
   real time). About 60 ms a command, 0.3 s to bounce 8 s; any number at once.
-  A project it makes opens in the Togeda window as any .togeda does.
-- **`togeda-agent`** (`web/scripts/agent/`, below): the real Mac app with its
-  window hidden, for checks that need the screen (plug-in UIs, layout).
+  A project it makes opens in the Togeda app as any .togeda does.
 
 ## togeda
 
@@ -380,7 +378,7 @@ whose name changed is a named commit ("Rhodes: Omnisphere preset → Humble
 Rhodes", `presetName` in presetName.ts, also in `diff`, `info` and `fx`). A
 .togeda opened from a folder under the songs root that no project keeps stays
 there (`SongFolders::adopt`; its file takes the folder's name) instead of a new
-"<name> 2". Checked: headless-e2e with TOGEDA_APP, song-folders-e2e.
+"<name> 2". Checked: song-folders-e2e.
 
 **Speed with the window open** (Leo 2026-11-29, "do recs" 1-5): the app tells the
 window the moment an ask lands (`songInboxWaiting`, looked at every 100 ms in
@@ -452,9 +450,8 @@ chain's input from `togeda-render --print-input` with the prints made before
 it, the chain as a `render:` chain, then `togeda-render --prints` plays the
 prints (`daw::Prints`). Tail is Export's Until Silent (`ringOut`) unless
 `--tail`/`--to`. The result equals the app's Export byte for byte, tail
-included; about 0.7 s where the app took 12 s. `--app` prints in the Togeda
-app itself with no window instead (`togeda-agent togeda-bounce`, also used
-when the host isn't built); `--dry` leaves plug-ins out.
+included; about 0.7 s where the app took 12 s. `--dry` leaves plug-ins out. (`--app`, which printed in the hidden Mac
+app through `togeda-agent`, went with the old web-view app, 2026-12-01.)
 
 Comments (piano roll stage 2): `togeda comments <project>` lists the open
 comments with their place (track, bars), `togeda reply <project> <id> <words>
@@ -601,73 +598,6 @@ in Audio Files become the song's (`adoptAudio`) and are imported. The app
 refuses to write the song file over an outside change (`song-changed`)
 until the page has brought it in, so nothing is lost; both sides' edits
 merge as collaborators' do. Tested in `native/tests/song-folders-e2e.mjs`.
-
-## togeda-agent (the hidden app)
-
-It is driven through the app's test driver (`native/old_app/mac/TestControl.mm`,
-`web/scripts/app/`), so it needs a **local build** (release builds never open
-the driver). Mac only. A cloud/Linux version (headless Bridge plus headless
-Chromium) would need the headless Bridge to serve the page and keep local
-projects; not built.
-
-## Build once
-
-```sh
-(cd web && npx vite build --mode staging)
-cmake -S native -B build-bridge -G Ninja -DCMAKE_BUILD_TYPE=Release
-cmake --build build-bridge --target DawBridge
-```
-
-`togeda-agent` uses `build-bridge/Togeda.app` and `web/dist` of this checkout
-(`TOGEDA_APP`, `DAW_BRIDGE_WEB_DIR` to point elsewhere).
-
-## The command line
-
-```sh
-pnpm agent start --name a1 --plugins au,vst3,clap   # test (default): the built-in Test Gain and Test Delay only
-pnpm agent new --name a1
-pnpm agent import ~/loops/drums.wav ~/loops/bass.wav --name a1
-pnpm agent do "Track/New Audio Track" --name a1
-pnpm agent click "Add Plug-in" --name a1 && pnpm agent type AUDelay --name a1 && pnpm agent key Enter --name a1
-pnpm agent project --name a1
-pnpm agent bounce ~/Desktop/a1/ --name a1            # the mix as WAV, with its LUFS and true peak
-pnpm agent quit --name a1
-```
-
-`pnpm agent help` lists every op. Without `--name` an agent is `default`
-(`TOGEDA_AGENT` sets it too). Each agent's folder is `~/.togeda-agents/<name>`
-(`TOGEDA_AGENTS` to move them): `data` (its Bridge data), `Music/Togeda` (its
-project folders, or `--songs <dir>`), `Downloads` (exports), `agent.log`.
-Sound goes nowhere unless `--sound` (a silent clock, `DAW_BRIDGE_NATIVE_OUT=null`).
-
-| Op | What it does |
-|---|---|
-| `status` | the page, the project's name, whether it plays, an open dialog |
-| `menus [--all]` | every menu command that can run now, as `File/Export…` paths |
-| `do <path>` | runs a menu command (any of the ten menus) |
-| `click <label or CSS>`, `type <text>`, `key <combo>` | what a person does; `key` takes Playwright combos (`Meta+z`) |
-| `play`, `stop` | the transport |
-| `project` | the open project as JSON: tracks, clips, plug-ins, playhead, loop, selection |
-| `text` | the words on the page, an open dialog first |
-| `screen` | the window's layout as text and what the timeline draws (the trace's `layoutLines` and draw sense) |
-| `state`, `events` | the feedback trace's state and its recent lines |
-| `open <path>`, `new`, `import <files…>` | projects and audio |
-| `bounce [out] [--kind stems]` | Export (whole project) and its loudness report |
-| `shot <png>` | a picture, only when one is needed |
-| `eval <js>` | JavaScript in the page |
-
-`start` runs `togeda-agent serve` in the background: it holds the app and
-answers the other commands over HTTP on 127.0.0.1, one at a time, only with the token in `agent.json` (owner-only, with its port).
-
-## In the code
-
-- `native/TestControl.{h,mm}` `tbHeadless()`; `App.mm` (Accessory
-  app, no menu bar icon); `Studio.mm` (`show` puts the window off every
-  screen behind everything; `TBTestWindow` isn't pulled back on;
-  `window.__togedaHeadless` for the page).
-- `web/src/traced.ts` `window.togedaAgent` (screen, state, events, project),
-  filled in by `arrange/main.tsx` `agentHook.project`. Only in headless runs.
-- `web/scripts/agent/ops.mjs` (the ops), `togeda-agent.mjs` (CLI and its server).
 
 **Melodies, rhythm, electronic** (Leo 2026-11-28, "do recs" 1, 2, 4, 5, 7, 8):
 `togeda music` follows the top line as one voice (frames of 4096 every 1024,
@@ -1320,9 +1250,8 @@ width, novelty, copies, transition events, the mix's LUFS, notes changed), into
 scaled by their spread, a small ridge; takes as Bradley-Terry pairs, both ways
 round, no bias) says the weights in words; `taste rank` scores candidates by
 it (versions of some bars, `#clip --a … --b …`, or other .togeda files); Keep
-Take rows learned before 2026-11-29 still count as Bradley-Terry pairs. Below 10 decisions it says how many it has and ranks nothing. Checked in the real
-app (2026-11-28, `web/scripts/taste-app-e2e.mjs`, local-tests, the hidden app with no
-sound): Keep on an agent's run, Revert on another (taken back with Edit › Undo: its
+Take rows learned before 2026-11-29 still count as Bradley-Terry pairs. Below 10 decisions it says how many it has and ranks nothing. Checked once in the old
+Mac app (2026-11-28, with the hidden app and no sound; that test went with the app): Keep on an agent's run, Revert on another (taken back with Edit › Undo: its
 record goes too) and Revert again are saved in the song, and `taste
 learn` reads them. Checked: 13
 decisions on an arranged house project (busier kept, sparser reverted) learned
@@ -1497,7 +1426,7 @@ parameters.
 and labit's licence): `web/scripts/headless/pack.mjs <version>` writes the
 package `@leonidstern/togeda`, command `togeda` (as labit; the bundle built with `TOGEDA_PACKAGED=1`, so its paths
 are the package's: bin/ for togeda-render, the plug-in host and
-togeda-picture, SKILL.md for `guide`; `bounce --app` needs the repo),
+togeda-picture, SKILL.md for `guide`),
 loro-crdt's Node build in vendor/ (no npm dependencies; Leo "ok": 26 → 8.4 MB installed), PolyForm Small Business 1.0.0 (as labit),
 Mac (Apple Silicon only, Leo "no need intel") and Linux x64 and arm64 (Leo, "linux build for ci machines
 or claude cloud"), each platform's tools in their own package @leonidstern/togeda-<platform> (darwin-arm64, linux-x64, linux-arm64; Leo "go"), optionalDependencies with os and cpu so npm installs only this computer's. About 2 MB a

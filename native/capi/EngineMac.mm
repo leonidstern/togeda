@@ -1,5 +1,5 @@
-// The Mac's own parts of the engine inside the GPUI app (togeda_engine.h): what App.mm gives its bridge, without the
-// web window or the app delegate. Kept in step with App.mm's Platform set-up until the old app goes.
+// The Mac's own parts of the engine inside the GPUI app (togeda_engine.h): what the bridge needs from the Mac (the Platform set-up), without a window or an app delegate.
+
 #import <AppKit/AppKit.h>
 #import <SystemConfiguration/SystemConfiguration.h>
 
@@ -108,7 +108,7 @@ void fillMacPlatform(Platform& p) {
 }
 
 
-// Plug-in windows as App.mm keeps them (step 7 of the Mac shell plan): above the editor while Togeda or one of its
+// Plug-in windows (step 7 of the Mac shell plan): above the editor while Togeda or one of its
 // helpers is the app in front, hidden while another app is (Logic, Live), and Togeda's keys pressed in a plug-in's
 // window come back to the editor (`key`, on the main thread).
 static id gFrontObserver = nil;

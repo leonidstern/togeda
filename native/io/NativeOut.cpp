@@ -51,7 +51,6 @@ public:
                 const auto period = std::chrono::nanoseconds(int64_t(1e9 * frames / rate_));
                 const auto t0 = std::chrono::steady_clock::now();
                 rt.begin(frames);
-                audio_priority::beat();
                 const uint64_t host = clock_ ? clock_() : uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(t0.time_since_epoch()).count());
                 render(l.data(), r.data(), frames, host);
                 if (speaker_) speaker_(l.data(), r.data(), frames, host);
@@ -294,7 +293,6 @@ private:
     static OSStatus callback(void* self, AudioUnitRenderActionFlags*, const AudioTimeStamp* ts, UInt32, UInt32 frames,
                              AudioBufferList* io) DAW_NONBLOCKING {
         auto* me = static_cast<MacOut*>(self);
-        audio_priority::beat();  // the hang watchdog's heartbeat
         if (io->mNumberBuffers < 2) return noErr;
         auto* l = static_cast<float*>(io->mBuffers[0].mData);
         auto* r = static_cast<float*>(io->mBuffers[1].mData);

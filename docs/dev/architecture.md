@@ -2,7 +2,7 @@
 
 | Path | What | Language |
 |---|---|---|
-| `native/` | All the C++ in one CMake tree, a library per folder (see [bridge.md](bridge.md)): `rt` the audio engine, `media`, `io`, `plugin_host`, `services`, `wire`, `base`, `capi` (the GPUI app's C interface), `helpers`, `tools`, `tests`, and `old_app` (the web-view app until it goes) | C++20, Objective-C++, CMake |
+| `native/` | All the C++ in one CMake tree, a library per folder (see [bridge.md](bridge.md)): `rt` the audio engine, `media`, `io`, `plugin_host`, `services`, `wire`, `base`, `capi` (the GPUI app's C interface), `helpers`, `tools`, `tests` | C++20, Objective-C++, CMake |
 | `native/media`, `native/tools/daw_media.cpp` | Media library (decode, SHA-256, peaks, Opus proxies, FLAC takes, latency calibration): in the Togeda app's media connection, `daw-media` for media-jobs | C++20; dr_libs (MIT-0), libopus and libFLAC (BSD) |
 | `crates/` | The native Mac editor and its tools: the GPUI editor, the project reader and writer, the Rust `togeda` command line, the engine and Swift shell glue; one Cargo workspace at the root, see [native.md](native.md) | Rust, Swift |
 | `services/relay` | Sync relay: WebSocket rooms (section 6 of collab-data) | Rust |
@@ -17,9 +17,7 @@
 | `web/src/arrange/dawproject/` | DAWproject (.dawproject) import, and export for `togeda export --dawproject` (not in the page since 2026-12-01): reader, writer, plug-in presets, import report; stretched clips render with Signalsmith Stretch (MIT, vendored in `native/third_party/signalsmith`) | TypeScript, C++ |
 | `web/src/arrange/aaf/` | AAF import and export (Premiere Pro, Media Composer, Resolve, Pro Tools): compound file and AAF object reader and writer (the object model and MetaDictionary from pyaaf2's model, MIT), the sequence as a plan, embedded audio as WAV, placement by timecode; export writes the project as a sequence with mono 24-bit WAVs inside | TypeScript |
 | `db/migrations/` | Postgres schema, in schema `daw` | SQL |
-| `native/old_app/` | The old Togeda.app: the Togeda window in Apple's web view and its page server, on the same services (see [bridge.md](bridge.md)); goes when the GPUI app covers it | Objective-C++ |
 | `web/src/app.ts`, `localProjects.ts`, `outbox.ts`, `kept.ts` | The page inside the Togeda window: the Mac menu bar, projects only on this computer until Share puts them online, api calls kept until online, presets kept on the Mac | TypeScript |
-| `web/scripts/agent/` | Togeda for agents: `togeda-agent` (CLI) runs the Mac app headless, see [agents.md](agents.md) | JavaScript |
 | `deploy/` | Staging setup and Railway service configs | |
 | `docs/guide/` | The user guide, published at https://togeda.app/docs by `docs/site/build.mjs` | Markdown |
 

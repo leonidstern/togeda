@@ -5,8 +5,6 @@
 // - bounce: one track at unity is its file, sample for sample; -6 dB is half;
 //   a mute is silence; a range is its length; stems; a warped clip's length;
 // - analyze, compare, level, serve, watch;
-// - with TOGEDA_APP (the Mac app, a local build): the open window brings an
-//   agent's edit in and shows the agent.
 //
 //   node web/scripts/headless-e2e.mjs        (togeda-render built in build-bridge/ or build/)
 import { execFileSync, spawn, spawnSync } from "node:child_process";
@@ -588,30 +586,6 @@ echo "{\\"title\\":\\"Track \${url: -1}\\",\\"seconds\\":32,\\"speed\\":2,\\"sil
     const share = viaLink("info", "https://studio.togeda.app/p/night-drive/ABCDEFGHabcdefgh");
     ok(share.status !== 0 && /Copy Link for Agent/.test(share.stderr + share.stdout), "a share link says to use Copy Link for Agent");
   }
-
-  // The open window (Mac app, local build): an agent's edit comes in, with a version and the agent shown.
-  if (process.env.TOGEDA_APP) {
-    const A = join(HERE, "agent", "togeda-agent.mjs"), name = `e2e-${process.pid}`;
-    const agent = (...args) => execFileSync(process.execPath, [A, ...args, "--name", name], { encoding: "utf8" }).trim();
-    try {
-      agent("start");
-      const home = process.env.TOGEDA_AGENTS ?? join((await import("node:os")).homedir(), ".togeda-agents");
-      const W = join(home, name, "Music", "Togeda", "Demo Song");
-      for (let i = 0; i < 60 && !existsSync(join(W, "Demo Song.togeda")); i++) await new Promise((ok2) => setTimeout(ok2, 500));
-      await new Promise((ok2) => setTimeout(ok2, 1500));
-      togeda("tempo", W, "101", "--agent", "Claude");
-      let bpm = 0;
-      for (let i = 0; i < 40 && bpm !== 101; i++) { await new Promise((ok2) => setTimeout(ok2, 250)); bpm = JSON.parse(agent("eval", "window.togedaAgent.project().bpm")); }
-      ok(bpm === 101, "the open window brings an agent's edit in");
-      const shown = JSON.parse(agent("eval", "!!document.querySelector('#agent-Claude')"));
-      ok(shown, "…and shows the agent in the toolbar");
-      // Through the inbox (one writer): the window wrote the file itself.
-      ok(!existsSync(join(W, ".togeda-inbox")) || readdirSync(join(W, ".togeda-inbox")).length === 0, "…through the window's inbox, nothing left in it");
-      // An edit in the window an agent reads at once, before the window's own save (4 s after edits stop).
-      agent("eval", "(__arrange.model.setTempo(97), __arrange.model.doc.commit(), true)");
-      ok(/\b97 BPM\b/.test(togeda("info", W)), "an agent reads the window's unsaved edit");
-    } finally { try { agent("quit"); } catch { /* gone */ } rmSync(join((await import("node:os")).homedir(), ".togeda-agents", name), { recursive: true, force: true }); }
-  } else console.log("skip the open window (no TOGEDA_APP)");
 } catch (e) {
   ok(false, `threw: ${e.message}`);
 } finally {

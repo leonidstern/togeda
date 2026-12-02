@@ -14,7 +14,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { chromium } from "./app/playwright.mjs";
+import { chromium } from "playwright";
 const APP = process.argv[2], SHOTS = process.argv[3];
 const FILE = process.env.SCORE ?? join(homedir(), "Music/Togeda/labit demo score/labit demo score.togeda");
 if (!APP || !process.env.RELAY_BIN) throw new Error("usage: RELAY_BIN=... [SCORE=<.togeda>] scenes-arrange-e2e.mjs <app url> [screenshot dir]");

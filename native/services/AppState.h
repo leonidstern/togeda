@@ -10,8 +10,7 @@
 // Keys are the page's old localStorage keys ("togeda.localProjects",
 // "sb-<ref>-auth-token"); values are the same strings the page stored there.
 //
-// Reached by the window's page at load (Studio.mm hands it the whole object)
-// and through the window's socket (Bridge: appState, appStateSet, and
+// Reached by the editor through the window's socket (Bridge: appState, appStateSet, and
 // appStateChanged to every other window connection).
 #pragma once
 
@@ -28,7 +27,7 @@ namespace bridge {
 constexpr size_t kAppStateKeyMax = 200;
 constexpr size_t kAppStateMax = 16u << 20;  // all values together; localStorage itself stops at 5 MB
 
-// Where the sign-in session goes instead of the file (the Mac's Keychain, old_app/mac/Keychain.mm). Unset: the file.
+// Where the sign-in session goes instead of the file (the Mac's Keychain). Unset: the file.
 struct SecretStore {
     std::function<std::optional<std::string>(const std::string& key)> read;
     std::function<bool(const std::string& key, const std::string* value)> write;  // null value: delete
@@ -67,6 +66,7 @@ private:
     SecretStore secrets_;
     std::map<std::string, std::string> values_;
     std::set<std::string> plain_;  // secret keys the SecretStore refused on load: they stay in the file
+    std::set<std::string> unread_;  // markers whose secret the SecretStore didn't give on load: kept in the file
 };
 
 }  // namespace bridge

@@ -1,7 +1,7 @@
 // The Togeda engine inside another program (step 9 of the Mac shell plan, Leo 2026-12-01 "do it"): the GPUI editor
-// (editor/engine, Rust) runs the bridge in its own process instead of next to the old Togeda.app. Everything the
+// (editor/engine, Rust) runs the bridge in its own process. Everything the
 // app does stays the bridge's (plug-ins in their helpers, the native engine, media, exports, uploads, the
-// session): this only starts it, as App.mm and tools/daw-bridge-headless.cpp do, behind a plain C interface.
+// session): this only starts it, as tools/daw-bridge-headless.cpp does, behind a plain C interface.
 //
 // The editor still talks to it over the loopback WebSocket and app-link.json (editor/applink), so nothing on that
 // side changes; direct calls for the hot paths come later (9c).

@@ -5,13 +5,12 @@
 "Bridge" stays the code's name for the part that hosts plug-ins for the
 browser: the folder, class names, `togeda-bridge://`, bridge.togeda.app, the
 Windows registry key and data folder `Togeda Bridge` (so settings carry over). The
-page talks to it over a plain WebSocket on `127.0.0.1:47800` (no TLS: the
-Togeda window's page is served from 127.0.0.1 too). A page pairs once with a
+page talks to it over a plain WebSocket on `127.0.0.1:47800` (no TLS, loopback only). A page pairs once with a
 six-digit code and then authenticates with an HMAC of a shared token.
 
 Pairing is the only trust step, so it is guarded: a code lasts 5 minutes,
 and after 3 wrong codes Bridge stops pairing ("Pairing paused") until someone
-chooses New Pairing Code in its window. Only the Togeda window's own page
+chooses New Pairing Code in its window. Only the editor's origin
 (`http://127.0.0.1:47801`, `appOrigin`) may connect, plus the origins in
 `DAW_BRIDGE_ORIGINS` (the `togeda` CLI's plug-in host, tests). Local builds
 (no CI run number) also let in the Vite dev server and preview
@@ -33,7 +32,7 @@ wrong type reads as its default and never ends the process.
 | The C interface for the GPUI app (`include/togeda_engine.h`) | `native/capi` |
 | The plug-in and scan helper processes | `native/helpers` |
 | togeda-render, togeda-picture, togeda-listen, daw-media, daw-bridge-headless | `native/tools` |
-| The old web-view Togeda.app (page server, window, menus), until the GPUI app replaces it | `native/old_app` |
+| The download page published to bridge.togeda.app | `native/site` |
 | Tests and benches (`engine/` for the core's) | `native/tests` |
 
 One CMake tree (`native/CMakeLists.txt`): each folder is a library that links only the ones under it, so a tool or
@@ -134,33 +133,18 @@ Bridge).
 
 ## The Togeda window (Mac)
 
-The Mac app is **Togeda** (Leo 2026-11-08: one app, the window inside Bridge,
-on Apple's web view; Electron was turned down for its LGPL FFmpeg). It opens
-Togeda's web build in a `WKWebView` window (`old_app/mac/Studio.mm`). On a plain
-launch or Open in Togeda's project link the window and its page are made at
-once, hidden (`TBStudio prepare`), and shown 0.3 s later as before; at login
-or for other launches nothing is made until it's shown. A newer web build
-that arrives once a page runs waits for the bar's Restart (`webReady`).
+The Mac app is **Togeda**: the GPUI editor and this engine in one process (docs/dev/native.md). The old web-view
+window (a `WKWebView` served from `127.0.0.1:47801`, with its page server, menus and web updater) was deleted
+(Leo 2026-12-01, "recs" on the web removal page, step 3). The editor reaches the services over the socket as the
+window's page did, so what follows still holds for the services it calls.
 
-- `old_app/core/AppServer.cpp` serves `Contents/Resources/web` on
-  `http://127.0.0.1:47801` with `web/public/_headers`' isolation headers and
-  `_redirects`' pages, GET/HEAD only, Host checked. A loopback address, not a
-  custom URL scheme: WebKit gives a custom scheme no `SharedArrayBuffer`. The
-  fixed port keeps one origin, so the page's IndexedDB and OPFS stay put.
-  `tests/app-server-test.cpp` checks it (Linux CI).
-- The window's page is let in like the DAW's sites (`BridgeOptions::appOrigin`)
-  and paired once by Bridge itself (`Bridge::appPairing`, "Togeda window",
-  kept by Forget Paired Browsers); a user script puts the pairing where the page
-  keeps a browser's (`daw.bridge`), so the page never shows a code.
-- `web/src/app.ts` is the page's side: Google sign-in on the web (`signInOnWeb`: the app
+- Sign-in and kept state: Google sign-in on the web (`signInOnWeb`: the app
   makes the PKCE verifier, opens Supabase's authorize in the person's browser, studio.togeda.app/signed-in
   hands the code back as `togeda-bridge://auth`, and the app trades it: services/SignIn.h; the app is the session's
-  only holder and refreshes it on `sessionRefresh`, kept in the Keychain, old_app/mac/Keychain.mm, the rest of the app's
+  only holder and refreshes it on `sessionRefresh`, kept in the Keychain, the rest of the app's
   state in app-state.json, services/AppState.h; each project's docs handed over as working copies in Docs/,
   services/DocStore.h, docs/dev/doc-store.md; what the page kept in IndexedDB to work offline (presets, settings,
-  voice notes, the outbox, pending uploads: web/src/kept.ts) in Kept/, services/KeptStore.h), links to other
-  sites in the browser, the update bar's Restart (Sparkle's install), and the
-  page's flush before the window closes or the app quits. Shared links use
+  voice notes, the outbox, pending uploads: web/src/kept.ts) in Kept/, services/KeptStore.h). Shared links use
   `WEB_ORIGIN` (studio.togeda.app), never the local address.
 - The services allow the origin (`ORIGINS` in deploy-staging.yml); Supabase
   must list `togeda://auth` under Authentication → URL Configuration →
@@ -269,43 +253,20 @@ that arrives once a page runs waits for the bar's Restart (`webReady`).
   `POST /v1/presets` with `id`). Presets, their bodies and settings are kept
   per account in `web/src/kept.ts` for loading offline.
   `web/scripts/offline-history-e2e.mjs` (local-tests).
-- Newer Togeda without an app release (`old_app/mac/WebUpdate.mm`): every web
-  build writes `/app-files.json` (every file with size and SHA-256, the build
-  time; `web/vite.config.ts`). While online the app checks
-  studio.togeda.app's a little after start, every hour and when the window
-  opens; files the served build has are copied, the rest downloaded and
-  checked, into `<data>/Web/<build>/` (`current.json` names it). The newest
-  by build time wins against the app's own copy. With the window closed the
-  app switches at once; with it open the bar says New version is ready and
-  Restart reloads the window on the new build (`AppServer::setRoot`). An app
-  update (Sparkle) still restarts the app. `DAW_BRIDGE_WEB_SOURCE` points the
-  check elsewhere (tests).
-- `DAW_BRIDGE_WEB_DIR` (CMake and the app's environment) points at a web
-  build; `DAW_BRIDGE_STUDIO_PATH=/check` opens another page first;
-  `DAW_BRIDGE_STUDIO_SHOT=<png>` writes a picture of the page and a `.json` of
-  what it reports.
-
-```sh
-# The Mac app with the window: web build first (engine from staging)
-(cd web && npx vite build --mode staging)
-cmake -S native -B build -G Ninja -DCMAKE_BUILD_TYPE=Release "-DDAW_BRIDGE_WEB_DIR=$PWD/web/dist"
-cmake --build build --target DawBridge && open build/Togeda.app
-```
-
 ## The Togeda window (Windows)
 
 Leo 2026-11-10, "go recs" on the Windows spec (W1: recs 1a, 2a, 3a, 8a,
 10a, 11a; 9c unsigned). Togeda in a WebView2 window (`src/win/Studio.cpp`),
-the Mac window's twin:
+the Mac window's twin (this section describes the parked `park/windows` branch; `DAW_BRIDGE_WEB_DIR`, `pack-web.py`
+and the page server exist only there now):
 
 - **Page.** The web build (web/dist) is packed by `tools/pack-web.py` into
   one file (`core/WebPack.h`: "TGWP1\0", then u32 path length, path, u64
   size, bytes) that CMake puts in Togeda.exe as RCDATA 2 when
   `-DDAW_BRIDGE_WEB_DIR` is set. First start unpacks it into
-  `<data>/Web/app-<build>/`; `old_app/core/WebUpdate.h` downloads newer builds from
-  studio.togeda.app (app-files.json, SHA-256 each) as `old_app/mac/WebUpdate.mm`
-  does. AppServer (`old_app/core/AppServer.cpp`, Winsock and POSIX) serves it on
-  127.0.0.1:47801. `DAW_BRIDGE_WEB_DIR` at run time serves a local web/dist.
+  `<data>/Web/app-<build>/`; the parked `park/windows` branch keeps its own copy of the page server
+  (AppServer, Winsock) and updater (WebUpdate: newer builds from studio.togeda.app's app-files.json, SHA-256 each),
+  which serve it on 127.0.0.1:47801.
 - **WebView2.** The SDK nupkg (BSD-3) comes through FetchContent and its
   loader is linked statically, so Togeda.exe stays one file; the runtime
   ships with Windows 10 and 11. The working copy (IndexedDB, OPFS) is in
@@ -537,29 +498,9 @@ unit at 48 kHz float (Core Audio converts to the device's rate):
   included.
   `NATIVE_OUT_DEVICE=1 native-engine-test` also opens the Mac's output.
 
-### Security of the window (Leo 2026-11-08, best practices)
-
-- Every page the window loads carries the build's Content-Security-Policy:
-  `web/vite.config.ts` writes `app-csp.txt` into each web build with only
-  that build's services (api, relay, media, Supabase) plus the Togeda app on
-  the loopback, `'wasm-unsafe-eval'` for CanvasKit's and Loro's Wasm and `blob:` for
-  workers and worklets; `AppServer` reads it from the folder it serves
-  (bundled or downloaded) and sends it. A build without the file sends none.
-  Checked in Chromium: /check renders the engine, home and a song page open,
-  no violations.
-- Safari's Develop menu reaches the window only in local builds or with
-  `defaults write com.leonidstern.dawbridge TogedaInspector -bool YES`.
-- WebKit's own right-click menu keeps only text editing items (Cut, Copy,
-  Paste, spelling, Look Up, Translate, Share); never Reload, Back, Forward,
-  Open in New Window, Download or Inspect (`TBWebView willOpenMenu:`).
-- Unchanged and checked: no page zoom (no magnification, no zoom keys), main
-  frame navigation stays on the window's origin (other sites open in the
-  browser), new windows open outside, downloads go through the save sheet,
-  and the window's message handler answers only its own origin.
-
 ### Mac app basics and reliability (Leo 2026-11-08, best practices)
 
-`src/mac/AppBasics.{h,mm}` (the app delegate only calls in):
+Now in `crates/macshell` (Quit question, recent projects, hang watchdog) and the editor:
 
 - **Recent songs**: every song file opened (double-click, Open…, Dock drop)
   and each song folder's `.togeda` go into the Mac's recent documents list;
@@ -646,10 +587,8 @@ Sound gets the CPU before anything else (`rt/AudioPriority.h`):
   chains keep their own intervals.
 - Everything else steps aside: the decoder, renders and the Native Cache at
   utility QoS, the disk pager at user-initiated, plug-in scans at background,
-  the page server's threads at user-initiated.
-- The window's web view never slows down when hidden, covered or minimized
-  (`WKInactiveSchedulingPolicyNone`, macOS 14+); App Nap is off for the app
-  (the latency-critical activity in `App.mm`).
+  the engine's own server threads at user-initiated.
+- App Nap is off for the app (a latency-critical activity held by the shell).
 - `DAW_BRIDGE_RT=0` turns it all off and `DAW_BRIDGE_CHAIN_OWN=1` keeps chains
   in their own intervals, for comparisons with `native-load-bench`
   (`tests/native-load-bench.cpp`, not in CI: it takes the whole machine;
@@ -886,7 +825,7 @@ page checks and a fallback to the page's own way:
 ### More in the app, part 3 (Leo 2026-11-30, "17,18,19,21,22")
 
 - **Imports from disk** (17): the app remembers every file the window was
-  handed (Import's picker, a drop on the web view through `TBWebView.dropped`,
+  handed (Import's picker, a drop on the window,
   folders 2 levels and 2000 entries deep, Places reads) by name and size
   (`seenLocal`, newest 500). `songAdopt {project, hash, name, size}`
   (`songAdopt`) copies a match into `.adopt-<hex>.part` in the folder,
@@ -926,28 +865,13 @@ page checks and a fallback to the page's own way:
 
 ## Keys in the app (Leo 2026-11-30, "make shortcuts desktop native as well", recs 1, 2, 3 and 5)
 
-The page keeps its keys (main.tsx "Keyboard"); the Mac app gets a copy so it can act without waiting for it.
+In the GPUI app the editor owns the keys (`crates/app/src/commands.rs`); the plug-in windows hand Togeda's keys back to it.
 
-- **The page's side** (`web/src/arrange/appKeys.ts`, `web/src/app.ts` `setKeyMap`/`setKeyState`): `keyMap
-  {keys: [[combo, id], ...]}` for the key set in use, combos in the app's words (modifiers Mod, Ctl, Alt, Shift in
-  that order; `?` is `Shift+/`, `=` both ways), sent with the menus; `keyState {take, free, cue}` four times a
-  second and on focus, pointer and key changes: `take` (Native, no recording, preview, listen view or drag),
-  `free` (Play's keys no field, list, roll, Session View or the Space hand needs now), `cue` (where Play starts,
-  as playFromCursor: `{from, bpm, num, den}`, null while playing). Only the front tab's count (Studio.mm).
-- **Play and Stop** (App.mm `keyDown:`, `keyTransport`): a local key monitor in the app sees Play's keys in the
-  Togeda window first; with `take` and the key `free` it calls `Bridge::keyStop` (stops Native, gives the frame
-  it had played to) or `keyPlay` (cue's place and tempo) and sends the page `event {t: "transport", did, at}`;
-  the page then does the rest of togglePlay without the engine (`appTransport`, `Engine.appDid`): Stop's place
-  is where `at` was heard. Otherwise the key goes to the page as before.
-- **Plug-in windows**: in the app's own plug-in windows the monitor runs Togeda's keys (`pluginKey:`) unless a
-  text field there types, Cmd chords go to the menu bar as before, and arrows, Tab, Esc and Delete stay the
+- **Plug-in windows**: in the app's own plug-in windows Togeda's keys run unless a
+  text field there types, Cmd chords go to the menu bar, and arrows, Tab, Esc and Delete stay the
   plug-in's (`Keys.h pluginKeepsKey`). Helpers get the keys to hand back (`setPluginHelperKeys`, message
   `keys`; not Cut, Copy, Paste, Select All or Cmd+W) and send `{t: "key", combo, repeat}` (no `inst`) to the
   app's reader, which calls `onPluginHelperKey`.
-- **App Shortcuts** (`readUserKeys`): NSUserKeyEquivalents' entries for the page's menu items (by name or menu
-  path) go to the page as `event {t: "userKeys", keys: {id: combo}}`; `withUserKeys` makes that the command's
-  only key and takes it from any other. Read when the menus change and when the app comes to the front. A
-  rebound key without Cmd goes straight to the window (`sendEvent:`), never through the menu, so fields type.
 - `Keys.h` names a key press as the page does (US key places, keypad as Num0…NumEnter, Delete for both deletes).
 
 ## Drum kits in AUSampler (Leo 2026-11-30, sample cutting pick 5)
@@ -1083,7 +1007,7 @@ manual run on `main` (Actions › Bridge › Run workflow): the macOS
 job, then the publish job (Leo 2026-11-29: macOS minutes count 10x, and a
 build on every merge was most of the repo's Actions use). The publish job keeps the last published Windows build and feed on the site:
 
-- **Mac:** signed with Developer ID, notarized and stapled when the secrets
+- **Mac:** the native GPUI app (`crates/app/macos/bundle.sh`), universal; the download page is `native/site/index.html`. Signed with Developer ID, notarized and stapled when the secrets
   `MACOS_CERT_P12`, `MACOS_CERT_PASSWORD`, `APPLE_ID`, `APPLE_TEAM_ID` and
   `APPLE_APP_PASSWORD` are set; ad hoc signed otherwise.
 - **Windows:** not code signed yet.

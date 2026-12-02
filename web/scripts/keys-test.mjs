@@ -139,7 +139,7 @@ for (const isMac of [true, false]) {
       : ["Mod+N", "Mod+T", "Mod+W", "Mod+Tab", "Alt+Tab", "Mod+Shift+N", "Mod+Shift+T", "Alt+F4", "Shift+Alt+Tab", "Alt+Shift+Tab", "Mod+PageUp", "Mod+PageDown", "F5", "Mod+R", "Mod+Shift+R"];
     const taken = reserved.filter((k) => owner.has(norm(k)));
     ok(`${os} ${set}: no key the browser or the system keeps`, !taken.length, taken.join(", "));
-    // The Togeda window's project tabs on a Mac (native/old_app/mac/App.mm, Leo 2026-11-30): its menu bar runs these.
+    // The Togeda window's project tabs on a Mac (Leo 2026-11-30): its menu bar runs these.
     if (isMac) {
       const tabKeys = ["Mod+Shift+W", "Ctl+Tab", "Ctl+Shift+Tab", ...[1, 2, 3, 4, 5, 6, 7, 8].map((n) => `Mod+${n}`)];
       const tabTaken = tabKeys.filter((k) => owner.has(norm(k)));

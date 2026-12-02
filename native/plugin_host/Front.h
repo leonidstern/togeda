@@ -27,7 +27,7 @@ inline void levelPluginWindow(NSWindow* window) {
 // Plug-in windows show only while Togeda is the app in front, as in Logic and
 // Live: switching to another app hides them and coming back brings them back
 // where they were. The app decides
-// (App.mm showPluginWindowsForFront) and tells its plug-in helpers
+// (the engine's front handling in capi/EngineMac.mm) and tells its plug-in helpers
 // ("shown"); each process hides and shows its own windows. Main thread.
 inline NSHashTable<NSWindow*>* pluginWindowsHidden() {
     static NSHashTable<NSWindow*>* hidden = [NSHashTable weakObjectsHashTable];

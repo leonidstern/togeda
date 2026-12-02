@@ -557,60 +557,11 @@ function snapshot(o: Open): { bytes: Uint8Array; sources: [number, string][]; re
   return { bytes: w.bytes().slice(), sources: [...ids].map(([h, i]) => [i, h]), renders };
 }
 
-type BounceOpts = { out?: string; tail: number; tailGiven?: boolean; from?: string; to?: string; fromTick?: number; toTick?: number; track?: string; tracks?: string[]; printOnly?: string[]; stems?: boolean; heard?: boolean; dry?: boolean; app?: boolean };
+type BounceOpts = { out?: string; tail: number; tailGiven?: boolean; from?: string; to?: string; fromTick?: number; toTick?: number; track?: string; tracks?: string[]; printOnly?: string[]; stems?: boolean; heard?: boolean; dry?: boolean };
 
 /** Plug-ins that play (not bypassed) on a track, a return or Main: then a bounce prints them as the app does. */
 function playingPlugins(o: Open, only?: string[]): string[] {
   return o.model.fxTracks().filter((t) => !only || only.includes(t.id)).flatMap((t) => t.fx.filter((f) => !f.bypass && !t.off).map((f) => `${f.name} on ${t.name}`));
-}
-
-/**
- * A bounce with plug-ins (Leo 2026-11-28, rec 1): the Togeda app itself, with
- * no window (togeda-agent, DAW_HEADLESS), opens the file and exports it with
- * every plug-in printed, as Export does, on your AU, VST3 and CLAP. Its first
- * use starts that app (about 10 s); it stays for the next bounce, which
- * brings the file's new edits into its copy (about 1 s), and quits after 20
- * minutes unused (`togeda-agent quit --name togeda-bounce` ends it now).
- */
-function bounceInApp(o: Open, b: BounceOpts) {
-  if (PACKAGED) throw new Error("bounce --app drives the Togeda app from Togeda's repo; from npm, bounce prints plug-ins with the headless plug-in host (no --app)");
-  const cli = join(ROOT, "web/scripts/agent/togeda-agent.mjs");
-  const agent = (args: string[], timeout = 15 * 60_000) => execFileSync(process.execPath, [cli, ...args, "--name", "togeda-bounce"], { encoding: "utf8", timeout });
-  const live = (() => { try { return JSON.parse(readFileSync(join(homedir(), ".togeda-agents", "togeda-bounce", "agent.json"), "utf8")); } catch { return null; } })();
-  let running = false;
-  if (live) { try { process.kill(live.pid, 0); running = true; } catch { /* gone */ } }
-  if (!running) agent(["start", "--plugins", "au,vst3,clap", "--idle", "20"], 120_000);
-  // The first bounce opens the file there; later ones bring its new edits into that copy (about a second).
-  agent(["sync", o.file], 600_000);
-  const fromBar = b.from ? Math.floor(Number(String(b.from).split(".")[0])) : undefined;
-  // The Export window takes whole bars, the last one in: to 17 (17.1.1) is up to bar 16, to 17.3 takes bar 17.
-  const toBar = b.to ? (() => { const [n, beat = "1", six = "1"] = String(b.to).split("."); return Math.max(1, beat === "1" && six === "1" ? Number(n) - 1 : Number(n)); })() : undefined;
-  const stems = !!(b.stems || b.track || b.tracks);
-  const tmp = mkdtempSync(join(tmpdir(), "togeda-bounce-"));
-  const r = JSON.parse(agent(["bounce", `${tmp}/`, "--kind", stems ? "stems" : "mix", ...(fromBar ? ["--firstBar", String(fromBar)] : []), ...(toBar ? ["--lastBar", String(toBar)] : [])]));
-  const loud = (t: string) => { const x = t.match(/Integrated\n(−?[\d.]+) LUFS[\s\S]*?True peak\n(−?[\d.]+) dBTP/); return x ? { lufs: Number(x[1].replace("−", "-")), truePeak: Number(x[2].replace("−", "-")) } : {}; };
-  const range = b.from || b.to ? ` ${b.from ?? 1}-${b.to ?? "end"}` : "";
-  if (!stems) {
-    const to = resolve(b.out ?? join(o.dir, "Bounced Files", `${o.name}${range} - mix.wav`));
-    mkdirSync(dirname(to), { recursive: true });
-    copyFileSync(r.file, to);
-    rmSync(tmp, { recursive: true, force: true });
-    return { file: to, ...loud(r.report), plugins: "printed by the Togeda app", printed: playingPlugins(o) };
-  }
-  const dir = b.out && !b.track ? resolve(b.out) : join(o.dir, "Bounced Files", `${o.name}${range} stems`);
-  mkdirSync(dir, { recursive: true });
-  execFileSync("unzip", ["-o", "-q", r.file, "-d", dir]);
-  rmSync(tmp, { recursive: true, force: true });
-  const files = readdirSync(dir).filter((n) => n.endsWith(".wav"));
-  if (b.track) {
-    const t = track(o, b.track);
-    const hit = files.find((n) => n.replace(/^\d+ /, "").replace(/\.wav$/, "") === t.name);
-    if (!hit) throw new Error(`no stem for ${t.name} in the export (${files.join(", ")})`);
-    const to = resolve(b.out ?? join(o.dir, "Bounced Files", `${o.name} - ${t.name}.wav`));
-    copyFileSync(join(dir, hit), to);
-    return { track: t.name, file: to, plugins: "printed by the Togeda app" };
-  }
-  return { files: files.map((n) => join(dir, n)), ...loud(r.report), plugins: "printed by the Togeda app" };
 }
 
 /**
@@ -955,7 +906,7 @@ async function compareDeep(o: Open, ref: string) {
   // seven calls in a row, 3.2 s).
   const theirs = Promise.all([music(ref), feat(ref)]);
   theirs.catch(() => {}); // awaited below
-  await bounce(o, { out: mix, tail: 0, tailGiven: false, stems: false, heard: false, dry: true, app: false });
+  await bounce(o, { out: mix, tail: 0, tailGiven: false, stems: false, heard: false, dry: true });
   const [[mm, mf], [rm, rf]] = await Promise.all([Promise.all([music(mix), feat(mix)]), theirs]);
   rmSync(dir, { recursive: true, force: true });
   const P = JSON.stringify(o.own), suggested: string[] = [], say: string[] = [];
@@ -1098,7 +1049,7 @@ async function hearProject(o: Open, full = true, given?: Music): Promise<Heard &
   try {
     // Dry (fast) unless an instrument plays a MIDI track: then its sound is the music, so the plug-ins are printed.
     const instruments = o.model.tracks().some((t) => !t.mute && t.fx.some((f) => !fxOff(t, f) && f.inst));
-    const b = (await bounce(o, { out: mix, tail: 0, tailGiven: true, stems: false, heard: false, dry: !instruments, app: false })) as { lufs?: number | null };
+    const b = (await bounce(o, { out: mix, tail: 0, tailGiven: true, stems: false, heard: false, dry: !instruments })) as { lufs?: number | null };
     const lines = barLines(o, end);
     const ear = JSON.parse(execFileSync(renderBin(), ["ear", mix, "--bars", lines.join(",")], { encoding: "utf8", maxBuffer: 64 << 20 })) as Ear;
     // music (about 8 s for a song) for chords, swing and, without markers, sections; left out when only the ear counts (taste learn).
@@ -1232,7 +1183,7 @@ async function stockSounds(o: Open, say: (w: string) => void): Promise<{ track: 
       // Only where it plays (a stem padded with silence to the song's end reads as another sound).
       const cs = o.model.clips().filter((c) => c.span.t === t.id && !c.notes && !c.mute && !c.lane);
       const from = Math.min(...cs.map((c) => c.span.s)), to = Math.max(...cs.map((c) => o.model.clipEnd(c)));
-      await bounce(o, { out: stem, track: t.name, from: bar(o, from), to: bar(o, to), tail: 0, tailGiven: true, stems: false, heard: false, dry: true, app: false });
+      await bounce(o, { out: stem, track: t.name, from: bar(o, from), to: bar(o, to), tail: 0, tailGiven: true, stems: false, heard: false, dry: true });
       const feats = await featuresFor([stem, ...lib], renderBin());
       const me = feats.get(stem);
       if (!me) continue;
@@ -2075,11 +2026,10 @@ async function printPluginsNow(o: Open, from: number, to: number, main: boolean,
  * play their renders, made by togeda-render as the app makes them.
  */
 async function bounce(o: Open, b: BounceOpts) {
-  // Plug-ins that play are printed: by the headless plug-in host (rec 7, fast), or with --app by the Togeda
-  // app itself with no window (also when the host isn't built). --dry leaves them out.
+  // Plug-ins that play are printed by the headless plug-in host (rec 7, fast). --dry leaves them out.
   // `printOnly`: stems of these tracks need only their own chains printed (a MIDI track has no audio in).
   const usePrints = !b.dry && playingPlugins(o, b.printOnly).length > 0;
-  if (usePrints && (b.app || !hostBin())) return bounceInApp(o, b);
+  if (usePrints && !hostBin()) throw new Error("this bounce prints plug-ins, which needs the headless plug-in host (daw-bridge-headless): build it, or bounce with --dry");
   const bin = renderBin();
   const m = o.model;
   const tmp = prepRender(o);
@@ -2594,7 +2544,7 @@ async function fxVibes(product: string, a: Args): Promise<string> {
         for (let i = jobs.length; i < K; i++) { fo.model.setTrack(tracks[i].id, { mute: true }); fo.model.setFxBypass(tracks[i].id, tracks[i].fx[0].key, true); }
         const outDir = join(work, "stems");
         rmSync(outDir, { recursive: true, force: true }); mkdirSync(outDir, { recursive: true });
-        const one = jobs.length === 1, b = (await bounce(fo, { ...(one ? { track: names[0], out: join(outDir, "one.wav") } : { stems: true, out: outDir }), tail: 4, tailGiven: true, heard: true, dry: false, app: false })) as { lufs?: number; files?: { track?: string; lufs?: number }[] };
+        const one = jobs.length === 1, b = (await bounce(fo, { ...(one ? { track: names[0], out: join(outDir, "one.wav") } : { stems: true, out: outDir }), tail: 4, tailGiven: true, heard: true, dry: false })) as { lufs?: number; files?: { track?: string; lufs?: number }[] };
         rmSync(join(proj, "Bounced Files", ".render", "print-cache"), { recursive: true, force: true });
         return jobs.map((_, i) => readWavFile(one ? join(outDir, "one.wav") : join(outDir, `${src} - ${names[i]}.wav`), one ? b.lufs ?? null : b.files?.find((x) => x.track === names[i])?.lufs ?? null));
       };
@@ -2923,7 +2873,7 @@ async function soundMap(product: string, a: Args): Promise<string> {
       rmSync(outDir, { recursive: true, force: true }); mkdirSync(outDir, { recursive: true });
       const picked = jobs.length === 1 ? { track: names[0], out: join(outDir, "one.wav") } : { stems: true, out: outDir };
       printExtraEvents = EXTRA ? EXTRA_CC : null;
-      const b = (await bounce(fo, { ...picked, tail: 1, tailGiven: true, from: "1", to: LONG ? "17" : EXTRA ? "10" : "5", heard: true, dry: false, app: false }).finally(() => { printExtraEvents = null; })) as { lufs?: number; files?: { track?: string; lufs?: number }[] };
+      const b = (await bounce(fo, { ...picked, tail: 1, tailGiven: true, from: "1", to: LONG ? "17" : EXTRA ? "10" : "5", heard: true, dry: false }).finally(() => { printExtraEvents = null; })) as { lufs?: number; files?: { track?: string; lufs?: number }[] };
       rmSync(join(proj, "Bounced Files", ".render", "print-cache"), { recursive: true, force: true });
       if (EXTRA) {
         const file = (dir: string, i: number) => (jobs.length === 1 ? join(dir, "one.wav") : join(dir, `take - ${names[i]}.wav`));
@@ -2933,7 +2883,7 @@ async function soundMap(product: string, a: Args): Promise<string> {
         if (pulses.some(Boolean)) {
           pulses.forEach((p, i) => { if (!p) { fo.model.setTrack(tracks[i].id, { mute: true }); fo.model.setFxBypass(tracks[i].id, tracks[i].fx[0].key, true); } });
           fo.model.setTempo(90);
-          await bounce(fo, { ...(jobs.length === 1 ? { track: names[0], out: join(d90, "one.wav") } : { stems: true, out: d90 }), tail: 0.5, tailGiven: true, from: "8", to: "10", heard: true, dry: false, app: false }).catch(() => null);
+          await bounce(fo, { ...(jobs.length === 1 ? { track: names[0], out: join(d90, "one.wav") } : { stems: true, out: d90 }), tail: 0.5, tailGiven: true, from: "8", to: "10", heard: true, dry: false }).catch(() => null);
           rmSync(join(proj, "Bounced Files", ".render", "print-cache"), { recursive: true, force: true });
         }
         return jobs.map((j, i) => ({ ...(rowsNow.get(`${j.e.folder}|${j.e.name}`) as Record<string, number | string | null>), extra: measureExtra(file(outDir, i), existsSync(file(d90, i)) ? file(d90, i) : null) as unknown as string }));
@@ -3517,7 +3467,7 @@ async function auditionPatches(o: Open, t: Track, s: FxSlot, product: string, p:
       else {
         const out = join(dir, `${key}.wav`);
         // As heard (stereo, after its fader and pan): a For Mixing stem of a MIDI track is mono, with no width to read.
-        await bounce(f, { out, tail: 1, tailGiven: true, track: t.name, from: String(fromBar), to: String(toBar), heard: true, dry: false, app: false });
+        await bounce(f, { out, tail: 1, tailGiven: true, track: t.name, from: String(fromBar), to: String(toBar), heard: true, dry: false });
         const mu = JSON.parse(execFileSync(renderBin(), ["music", out], { encoding: "utf8", maxBuffer: 256 << 20 })) as Music, vb = vibeOf(mu as never);
         const v = (x: { v: number; sure: number } | null) => (x ? x.v : null);
         // Its own bars' worst second (spikes, harshness, roughness of a held part): the probe below can't say, its
@@ -3542,7 +3492,7 @@ async function auditionPatches(o: Open, t: Track, s: FxSlot, product: string, p:
         pm.softDelete(pm.clips().filter((x) => x.span.t === t.id).map((x) => x.id));
         midiClip(pm, t.id, 0, holds ? 16 : 10, notes, { name: "probe", by: "audition" });
         const out = join(dir, `${pk}.wav`);
-        await bounce(f, { out, tail: 1, tailGiven: true, track: t.name, from: "1", to: String(holds ? 17 : 11), heard: true, dry: false, app: false });
+        await bounce(f, { out, tail: 1, tailGiven: true, track: t.name, from: "1", to: String(holds ? 17 : 11), heard: true, dry: false });
         const w = readWav(out), x = monoOf(w.ch), seg = (b0: number, b1: number) => { const a = Math.floor(b0 * barS * w.rate), z = Math.min(x.length, Math.floor(b1 * barS * w.rate)); let e = 0; for (let i = a; i < z; i++) e += x[i] * x[i]; return 10 * Math.log10(e / Math.max(1, z - a) + 1e-14); };
         const lv = regs.map((_, i) => vels.map((_, k) => seg(i * 3 + k, i * 3 + k + 1)));
         const secs = seconds(x, w.rate, undefined, { rough: false }), th = average(thirdsPerSecond(x, w.rate)), rel = relative(th);
@@ -3616,7 +3566,7 @@ async function auditionPatches(o: Open, t: Track, s: FxSlot, product: string, p:
         editSpectrasonicsState(f, ft, fs, state, (xml) => withPatch(xml, part, spectrasonicsPatch(product, r.name)!.engine));
         for (const x of f.model.tracks()) if (x.id !== t.id && !others.some((q) => q.id === x.id)) f.model.setTrack(x.id, { mute: true });
         const sd = join(dir, `ctx-${rows.indexOf(r)}`);
-        const stems = stemsOf(await bounce(f, { out: sd, tail: 1, tailGiven: true, stems: true, from: String(fromBar), to: String(toBar), heard: true, dry: false, app: false })).filter((x) => [t.name, ...others.map((q) => q.name)].includes(x.name));
+        const stems = stemsOf(await bounce(f, { out: sd, tail: 1, tailGiven: true, stems: true, from: String(fromBar), to: String(toBar), heard: true, dry: false })).filter((x) => [t.name, ...others.map((q) => q.name)].includes(x.name));
         if (!stems.some((x) => x.name === t.name)) continue;
         const partsDb = stems.map((x) => ({ name: x.name, db: average(thirdsPerSecond(monoOf(x.w.ch), x.w.rate)) }));
         const mm = maskingMap(partsDb), me = mm.hidden.find((x) => x.name === t.name)!, hides = mm.hides.find((x) => x.name === t.name)!;
@@ -3654,7 +3604,7 @@ const candStates = new Map<string, string>();
 async function readTrack(o: Open, t: Track, fromBar: number, toBar: number): Promise<Record<string, number | null>> {
   const dir = mkdtempSync(join(tmpdir(), "togeda-read-")), out = join(dir, "t.wav");
   try {
-    const b = (await bounce(o, { out, tail: 1, tailGiven: true, track: t.name, from: String(fromBar), to: String(toBar), heard: true, dry: false, app: false })) as { lufs?: number | null };
+    const b = (await bounce(o, { out, tail: 1, tailGiven: true, track: t.name, from: String(fromBar), to: String(toBar), heard: true, dry: false })) as { lufs?: number | null };
     const mu = JSON.parse(execFileSync(renderBin(), ["music", out], { encoding: "utf8", maxBuffer: 256 << 20 })) as Music, vb = vibeOf(mu as never);
     const v = (x: { v: number } | null) => (x ? x.v : null), sp = mu.ear as unknown as { space?: { decay: number[]; sustain: number[] } };
     return { cen: v(vb.character.centroid), attack: v(vb.character.attackMs), sustain: sp.space && sp.space.sustain[1] > 0 ? sp.space.sustain[1] : null, decay: sp.space && sp.space.decay[1] > 0 ? sp.space.decay[1] : null,
@@ -4129,7 +4079,7 @@ async function spectrumCmd(o: Open | null, file: string | null, a: Args): Promis
   let wav = file;
   const tmp = mkdtempSync(join(tmpdir(), "togeda-spectrum-"));
   try {
-    if (!wav && o) { const mixF = join(tmp, "mix.wav"); wav = mixF; await bounce(o, { out: mixF, tail: 1, tailGiven: true, ...rangeOf(a), heard: true, dry: false, app: false }); }
+    if (!wav && o) { const mixF = join(tmp, "mix.wav"); wav = mixF; await bounce(o, { out: mixF, tail: 1, tailGiven: true, ...rangeOf(a), heard: true, dry: false }); }
     const w = readWav(wav!), rel = relative(average(thirdsPerSecond(monoOf(w.ch), w.rate)));
     const p = typeof a.flags.like === "string" ? loadProfile(a.flags.like) : null;
     if (a.flags.like && !p) throw new Error(`no taste profile "${a.flags.like}"`);
@@ -4160,7 +4110,7 @@ async function maskingCmd(o: Open, a: Args): Promise<string> {
   const tmp = mkdtempSync(join(tmpdir(), "togeda-masking-"));
   try {
     const names = new Set([...o.model.tracks()].filter((t) => !t.mute).map((t) => t.name));
-    const stems = stemsOf(await bounce(o, { out: tmp, tail: 1, tailGiven: true, stems: true, ...rangeOf(a), heard: true, dry: false, app: false })).filter((x) => names.has(x.name));
+    const stems = stemsOf(await bounce(o, { out: tmp, tail: 1, tailGiven: true, stems: true, ...rangeOf(a), heard: true, dry: false })).filter((x) => names.has(x.name));
     const live = stems.filter((x) => x.w.ch[0].some((v) => Math.abs(v) > 1e-4));
     if (live.length < 2) throw new Error("masking: two tracks or more that play in these bars");
     const rate = live[0].w.rate, len = Math.max(...live.map((x) => x.w.ch[0].length));
@@ -4239,7 +4189,7 @@ async function abClips(o: Open, a: Args): Promise<string> {
   if (!ref || !existsSync(ref)) throw new Error("ab <project> <reference.wav>");
   const dir = mkdtempSync(join(tmpdir(), "togeda-ab-")), mix = join(dir, "mix.wav");
   const ranged = !!(a.flags.from || a.flags.to);
-  await bounce(o, { out: mix, tail: 0, tailGiven: ranged, ...rangeOf(a), stems: false, heard: false, dry: false, app: false });
+  await bounce(o, { out: mix, tail: 0, tailGiven: ranged, ...rangeOf(a), stems: false, heard: false, dry: false });
   const read = (f: string) => { const { channels: [l, r = l] } = decodeF32(f, join(dir, `${basename(f)}.f32`)); return { l, r }; };
   const A0 = read(mix), B0 = read(ref);
   const secs = a.flags.seconds ? num(a.flags.seconds, "seconds") : 10, n = ranged ? A0.l.length : Math.min(A0.l.length, Math.round(secs * 48000));
@@ -4505,7 +4455,7 @@ async function exportAs(o: Open, a: Args): Promise<string> {
   if (a.flags.m4a) {
     if (process.platform !== "darwin") throw new Error("export --m4a uses the Mac's own AAC encoder (afconvert); on this computer bounce a WAV instead");
     const wav = join(o.dir, "Bounced Files", ".render", "for-m4a.wav");
-    const r = await bounce(o, { out: wav, tail: 0, tailGiven: false, ...rangeOf(a), stems: false, heard: false, dry: false, app: false });
+    const r = await bounce(o, { out: wav, tail: 0, tailGiven: false, ...rangeOf(a), stems: false, heard: false, dry: false });
     const out = a.pos[0] ? resolve(a.pos[0]) : join(o.dir, "Bounced Files", `${o.name} - mix.m4a`);
     execFileSync("/usr/bin/afconvert", ["-f", "m4af", "-d", "aac", "-b", "256000", wav, out]);
     rmSync(wav, { force: true });
@@ -6236,7 +6186,7 @@ export const OPS: Record<string, Op> = {
     run: (o, a) => bounce(o, {
       out: a.pos[0], tail: a.flags.tail ? num(a.flags.tail, "tail") : 0, tailGiven: a.flags.tail !== undefined || !!a.flags.to,
       ...rangeOf(a),
-      track: typeof a.flags.track === "string" ? a.flags.track : undefined, stems: !!a.flags.stems, heard: !!a.flags.heard, dry: !!a.flags.dry, app: !!a.flags.app,
+      track: typeof a.flags.track === "string" ? a.flags.track : undefined, stems: !!a.flags.stems, heard: !!a.flags.heard, dry: !!a.flags.dry,
     }),
   },
   // Agent video at code speed (Leo 2026-12-01, "do recs" on the video page and the After Effects list): ./cut.ts.

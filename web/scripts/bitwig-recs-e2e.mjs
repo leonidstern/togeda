@@ -10,7 +10,7 @@ import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { chromium } from "./app/playwright.mjs"; // the Togeda window too, with APP_DRIVER=1 (./app/)
+import { chromium } from "playwright";
 
 const APP = process.argv[2], SHOTS = process.argv[3];
 if (!APP || !process.env.RELAY_BIN) throw new Error("usage: RELAY_BIN=... bitwig-recs-e2e.mjs <app url> [screenshot dir]");

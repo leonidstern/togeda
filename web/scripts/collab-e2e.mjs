@@ -4,7 +4,7 @@
 // sign-in, so both run without SUPABASE_URL).
 // Usage: node web/scripts/collab-e2e.mjs http://localhost:4173/ [screenshot dir]
 
-import { chromium } from "./app/playwright.mjs"; // the Togeda window too, with APP_DRIVER=1 (./app/)
+import { chromium } from "playwright";
 
 // Other projects are in the browser's Projects section (no "‹ Projects" link since 2026-10-28).
 async function openProjects(p) {

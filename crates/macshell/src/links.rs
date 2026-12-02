@@ -1,6 +1,6 @@
 //! What reaches the app from outside: the Finder (double-click, Open With, a drop on the Dock icon) and
 //! togeda-bridge:// links (a browser's Open in Togeda, the sign-in page coming back). GPUI hands them over as
-//! URL strings (`cx.on_open_urls`); this sorts them. The ports of App.mm `openLink:` and `openFiles:`.
+//! URL strings (`cx.on_open_urls`); `parse` sorts them.
 use std::path::PathBuf;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
