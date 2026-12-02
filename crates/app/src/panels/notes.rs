@@ -108,16 +108,33 @@ impl Render for NotesEditor {
             let h = gpui::Focusable::focus_handle(l.read(cx), cx);
             window.focus(&h, cx);
         }
-        let alone = self.lines.len() == 1;
+        // The hint shows wrapped over the empty box (a one-line field would cut it), so the fields keep no placeholder.
+        let empty = self.lines.len() == 1 && self.lines[0].read(cx).text().is_empty();
+        let focused = self.lines.iter().any(|l| l.read(cx).focus_handle_is(window, cx));
         let rows = self.lines.iter().enumerate().map(|(i, l)| {
-            l.update(cx, |f, _| { let want = if alone { HINT } else { "" }; if f.placeholder.as_ref() != want { f.placeholder = want.into(); } });
             div().id(("note-line", i)).w_full()
                 .capture_key_down(cx.listener(move |this, ev: &KeyDownEvent, _, cx| if this.key(i, ev, cx) { cx.stop_propagation() }))
                 .child(l.clone())
         }).collect::<Vec<_>>();
-        div().flex().flex_col().flex_1().min_h_0()
-            .child(div().id("notes").flex_1().min_h_0().p(theme::sp(2.)).overflow_y_scroll().text_size(px(theme::T_BASE)).children(rows))
-            .child(div().px(theme::sp(3.)).py(theme::sp(2.)).flex_none().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_3))
+        let last = self.lines.last().cloned();
+        // A box like the web's text area: the page's dark field with an edge, the accent while you type in it.
+        div().flex().flex_col().flex_1().min_h_0().gap(theme::sp(1.5)).px(theme::sp(2.5)).pb(theme::sp(3.))
+            .child(div().id("notes").relative().flex_1().min_h_0().py(theme::sp(1.)).overflow_y_scroll()
+                .rounded(px(theme::R2)).bg(theme::c(theme::PAGE)).border_1().border_color(theme::c(if focused { theme::ACCENT } else { theme::FILL_2 }))
+                .text_size(px(theme::T_BASE)).cursor_text()
+                // A click under the last line puts the caret at its end.
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    if let Some(l) = &last {
+                        if this.lines.iter().any(|x| x.read(cx).focus_handle_is(window, cx)) { return; }
+                        let at = l.read(cx).text().len();
+                        l.update(cx, |f, cx| f.set_caret(at, cx));
+                        let h = gpui::Focusable::focus_handle(l.read(cx), cx);
+                        window.focus(&h, cx);
+                    }
+                }))
+                .children(rows)
+                .when(empty, |d| d.child(div().absolute().top_0().left_0().right_0().px(theme::sp(2.)).py(theme::sp(2.5)).text_color(theme::c(theme::FG_3)).child(HINT))))
+            .child(div().flex_none().text_size(px(theme::T_SM)).text_color(theme::c(theme::FG_2))
                 .child("Everyone in the project sees this as you type. Stems exports put it in Session info.txt."))
     }
 }

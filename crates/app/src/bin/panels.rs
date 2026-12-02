@@ -224,7 +224,7 @@ fn main() -> anyhow::Result<()> {
             ]));
             let _ = (Section::Projects, devices::HEIGHT);
             let sheet: Option<gpui::AnyView> = match sheet.as_str() {
-                "export" => Some(cx.new(|cx| ExportSheet::new(doc.clone(), true, false, false, cx)).into()),
+                "export" => Some(cx.new(|cx| ExportSheet::new(doc.clone(), Some((0.0, 16.0 * project::PPQ)), false, false, cx)).into()),
                 "settings" => Some(cx.new(|cx| SettingsSheet::new(doc.clone(), true, cx)).into()),
                 _ => None,
             };

@@ -38,16 +38,18 @@ impl Section {
             Section::Places => "Places",
         }
     }
-    fn glyph(self) -> &'static str {
+    /// Its 1 px line icon (web Browser.tsx SECTION_ICONS).
+    fn icon(self) -> crate::kit::icon::Icon {
+        use crate::kit::icon::Icon;
         match self {
-            Section::Projects => "▤",
-            Section::Project => "∿",
-            Section::Tracks => "≡",
-            Section::Sections => "▭",
-            Section::Recordings => "●",
-            Section::Library => "♫",
-            Section::Plugins => "⏚",
-            Section::Places => "▱",
+            Section::Projects => Icon::Projects,
+            Section::Project => Icon::Wave,
+            Section::Tracks => Icon::ViewArrange,
+            Section::Sections => Icon::Section,
+            Section::Recordings => Icon::Mic,
+            Section::Library => Icon::Library,
+            Section::Plugins => Icon::Plug,
+            Section::Places => Icon::Folder,
         }
     }
 }
@@ -178,19 +180,23 @@ pub fn items_of(section: Section, song: &Song, open_name: &str, lib: &Library, h
             let mut v = vec![];
             let (trash, live): (Vec<&ProjectEntry>, Vec<&ProjectEntry>) = lib.projects.iter().partition(|p| lib.marks.in_trash(&p.file));
             // Pinned projects first, in the order they were pinned (Pin to Top).
-            let mut shown: Vec<&ProjectEntry> = lib.marks.pins.iter().filter_map(|f| live.iter().copied().find(|p| &p.file == f)).collect();
-            shown.extend(live.iter().copied().filter(|p| !lib.marks.pinned(&p.file)));
-            for p in shown {
-                let mut it = item(format!("p:{}", p.file.display()), &p.name, What::Project(p.file.clone()));
-                // The web's second line: "Open now", else when it was last edited.
-                let edited = if p.name == open_name { "Open now".to_string() } else { format!("Edited {}", super::ago(p.at, now)) };
-                it.sub = Some(if lib.marks.pinned(&p.file) { format!("Pinned · {edited}") } else { edited });
-                v.push(it);
-                for a in &p.alternatives {
-                    let mut it = item(format!("p:{}", a.file.display()), &a.name, What::Project(a.file.clone()));
-                    it.indent = 1;
-                    it.sub = Some(format!("Alternative · edited {}", super::ago(a.at, now)));
+            // In groups as the web's: Pinned (in the order they were pinned), then My Projects.
+            let pinned: Vec<&ProjectEntry> = lib.marks.pins.iter().filter_map(|f| live.iter().copied().find(|p| &p.file == f)).collect();
+            let mine: Vec<&ProjectEntry> = live.iter().copied().filter(|p| !lib.marks.pinned(&p.file)).collect();
+            for (name, list) in [("Pinned", pinned), ("My Projects", mine)] {
+                if list.is_empty() { continue; }
+                v.push(header(format!("g:{name}"), name, list.len()));
+                for p in list {
+                    let mut it = item(format!("p:{}", p.file.display()), &p.name, What::Project(p.file.clone()));
+                    // The web's second line: "Open now", else when it was last edited.
+                    it.sub = Some(if p.name == open_name { "Open now".to_string() } else { format!("Edited {}", super::ago(p.at, now)) });
                     v.push(it);
+                    for a in &p.alternatives {
+                        let mut it = item(format!("p:{}", a.file.display()), &a.name, What::Project(a.file.clone()));
+                        it.indent = 1;
+                        it.sub = Some(format!("Alternative · edited {}", super::ago(a.at, now)));
+                        v.push(it);
+                    }
                 }
             }
             if !trash.is_empty() {
@@ -322,6 +328,20 @@ pub fn items_of(section: Section, song: &Song, open_name: &str, lib: &Library, h
 /// The collections' colors, as the Save sheet shows them.
 const COLLECTION_COLORS: [u32; 5] = [theme::DANGER.rgb, theme::TRACK[0], theme::WARNING.rgb, theme::LEVEL.rgb, theme::ACCENT.rgb];
 
+/// The number beside a section (web Browser.tsx sectionCount): Project Audio always, Tracks with the returns (or
+/// how many are hidden), Plug-ins once the app has listed them, the others only when there are some.
+pub fn count_text(section: Section, n: usize, hidden: usize, returns: usize, app: bool) -> String {
+    match section {
+        Section::Project => n.to_string(),
+        Section::Tracks if hidden > 0 => format!("{hidden} hidden"),
+        Section::Tracks => (n + returns).to_string(),
+        Section::Plugins if !app => String::new(),
+        Section::Plugins => n.to_string(),
+        _ if n == 0 => String::new(),
+        _ => n.to_string(),
+    }
+}
+
 fn count(section: Section, song: &Song, lib: &Library) -> usize {
     match section {
         Section::Projects => lib.projects.iter().filter(|p| !lib.marks.in_trash(&p.file)).count(),
@@ -409,12 +429,16 @@ pub struct BrowserPanel {
     /// The preview that plays, and Preview on Click.
     playing: Option<editor_core::browse::Playing>,
     preview_on: bool,
+    /// Collections folded away (web: folded while none holds anything, else as the person left it).
+    colls_folded: Option<bool>,
+    /// Signed in to the account (Projects' Sign Out), once the app has said.
+    signed_in: bool,
     _subs: Vec<Subscription>,
 }
 
 impl BrowserPanel {
     pub fn new(doc: Entity<Doc>, lib: Entity<Library>, cx: &mut Context<Self>) -> Self {
-        let search = cx.new(|cx| { let mut f = TextField::new("Search", cx); f.lead = Some("⌕".into()); f });
+        let search = cx.new(|cx| { let mut f = TextField::new("Search", cx); f.lead_icon = Some(crate::kit::icon::Icon::Search); f });
         let subs = vec![
             cx.observe(&doc, |_, _, cx| cx.notify()),
             cx.observe(&lib, |_, _, cx| cx.notify()),
@@ -431,7 +455,7 @@ impl BrowserPanel {
             }),
         ];
         BrowserPanel { doc, lib, search, query: String::new(), section: Section::Project, selected: None, unused_only: false, rec: Rec::All, coll: None, colls: editor_core::collections::Collections::load(), picked: vec![], menu: None, sec_over: None,
-            live: None, playing: None, preview_on: editor_core::browse::preview_on(), _subs: subs }
+            live: None, playing: None, preview_on: editor_core::browse::preview_on(), colls_folded: crate::prefs::get_bool("browserCollectionsFolded"), signed_in: false, _subs: subs }
     }
     /// The app link, for previews, Places' folders and My Library.
     pub fn with_live(mut self, live: super::audio::LiveOf) -> Self { self.live = Some(live); self }
@@ -442,7 +466,40 @@ impl BrowserPanel {
         self.coll = None;
         self.selected = None;
         if s == Section::Library && self.lib.read(cx).my_library == super::state::MyLibrary::NotLoaded { self.load_library(cx); }
+        if s == Section::Projects { self.check_signed_in(cx); }
         cx.notify();
+    }
+
+    /// Whether the app keeps a sign-in (Projects shows Sign Out then).
+    fn check_signed_in(&mut self, cx: &mut Context<Self>) {
+        let Some(live) = self.live.as_ref().and_then(|l| l(cx)) else { return };
+        let site = editor_core::share::Site::from_env();
+        let handle = live.handle.clone();
+        let job = handle.spawn(async move { editor_core::share::session(&live.client, &site).await.is_some() });
+        cx.spawn(async move |this, cx| {
+            if let Ok(on) = job.await { let _ = this.update(cx, |b, cx| { if b.signed_in != on { b.signed_in = on; cx.notify(); } }); }
+        }).detach();
+    }
+    /// Projects' Sign Out: the app forgets the account's session (sharing and My Library ask to sign in again).
+    fn sign_out(&mut self, cx: &mut Context<Self>) {
+        let Some(live) = self.live.as_ref().and_then(|l| l(cx)) else { return };
+        let site = editor_core::share::Site::from_env();
+        let handle = live.handle.clone();
+        let job = handle.spawn(async move { editor_core::share::sign_out(&live.client, &site).await });
+        cx.spawn(async move |this, cx| {
+            let r = job.await.unwrap_or_else(|_| Err("Couldn't sign out.".into()));
+            let _ = this.update(cx, |b, cx| {
+                match r {
+                    Ok(()) => {
+                        b.signed_in = false;
+                        b.lib.update(cx, |l, cx| { l.my_library = super::state::MyLibrary::NotLoaded; cx.notify() });
+                        b.say("Signed out. Projects on this Mac stay here.", cx);
+                    }
+                    Err(e) => b.say(&e, cx),
+                }
+                cx.notify();
+            });
+        }).detach();
     }
 
     // ---------- My Library ----------
@@ -794,7 +851,9 @@ impl BrowserPanel {
                     if let Some(l) = live.as_ref().and_then(|l| l(cx)) { l.add_place(); }
                 })).into_any_element()
             }
-            Section::Projects => row.child(Push::new("project-new", "New Project").small().on_click(cx.listener(|_, _, _, cx| cx.emit(BrowserEvent::NewProject)))).into_any_element(),
+            Section::Projects => row.child(Push::new("project-new", "New Project").small().on_click(cx.listener(|_, _, _, cx| cx.emit(BrowserEvent::NewProject))))
+                .when(self.signed_in, |r| r.child(Push::new("sign-out", "Sign Out").small().on_click(cx.listener(|this, _, _, cx| this.sign_out(cx)))))
+                .into_any_element(),
             Section::Tracks => {
                 let any_hidden = !self.doc.read(cx).hidden.is_empty();
                 let doc = self.doc.clone();
@@ -835,11 +894,12 @@ impl Render for BrowserPanel {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let searching = !self.query.trim().is_empty();
         let rows = self.rows(cx);
-        let (song_counts, head): (Vec<(Section, usize)>, String) = {
+        let (song_counts, head): (Vec<(Section, usize, String)>, String) = {
             let doc = self.doc.read(cx);
             let lib = self.lib.read(cx);
+            let (hidden, returns) = (doc.hidden.len(), doc.song.returns.len());
             (
-                SECTIONS.iter().map(|&s| (s, count(s, &doc.song, lib))).collect(),
+                SECTIONS.iter().map(|&s| { let n = count(s, &doc.song, lib); (s, n, count_text(s, n, hidden, returns, lib.app)) }).collect(),
                 if searching { format!("Results for “{}”", self.query.trim()) } else if let Some(i) = self.coll { self.colls.name(i) } else { self.section.name().to_string() },
             )
         };
@@ -849,6 +909,7 @@ impl Render for BrowserPanel {
                 .map(|i| (i, self.colls.count(i) + store.entries.iter().filter(|e| e.colors & (1 << i) != 0).count(), self.colls.name(i)))
                 .collect()
         };
+        let colls_folded = self.colls_folded.unwrap_or_else(|| coll_counts.iter().all(|c| c.1 == 0));
         let app = self.lib.read(cx).app;
         let scanning = self.lib.read(cx).scanning;
         let n_plugins = self.lib.read(cx).plugins.len();
@@ -880,8 +941,10 @@ impl Render for BrowserPanel {
             // Sections.
             .child(
                 // Two columns, as the web's: Projects and Project Audio, Tracks and Sections, Plug-ins and Places.
-                div().flex().flex_wrap().gap_y(theme::sp(0.25)).px(theme::sp(2.)).pb(theme::sp(1.5)).flex_none().children(song_counts.into_iter().map(|(s, n)| {
+                div().flex().flex_wrap().gap_y(theme::sp(0.25)).px(theme::sp(2.)).py(theme::sp(1.5)).flex_none().children(song_counts.into_iter().map(|(s, n, shown)| {
                     let on = !searching && self.coll.is_none() && s == self.section;
+                    // Searching, a section with nothing found greys its icon.
+                    let none = searching && n == 0;
                     div()
                         .id(s.name())
                         .w(gpui::relative(0.5))
@@ -891,26 +954,36 @@ impl Render for BrowserPanel {
                         .h(px(theme::H_CTL))
                         .px(theme::sp(2.))
                         .rounded(px(theme::R2))
-                        .when(on, |d| d.bg(theme::c(theme::FILL_3)).text_color(theme::c(theme::WHITE)))
+                        .when(on, |d| d.bg(theme::c(theme::FILL_3)).text_color(theme::c(theme::WHITE)).font_weight(FontWeight::MEDIUM))
                         .when(!on, |d| d.hover(|st| st.bg(theme::ca(theme::WHITE, 0.06))))
-                        .text_size(px(theme::T_BASE))
-                        .child(div().w(theme::sp(3.5)).text_color(theme::c(if n == 0 { theme::FILL_4 } else { theme::ACCENT })).child(s.glyph()))
+                        .text_size(px(theme::T_SM))
+                        .child(crate::kit::icon::glyph(s.icon(), 16).text_color(theme::c(if none { theme::FILL_4 } else { theme::ACCENT })))
                         .child(div().flex_1().child(s.name()))
-                        .child(div().text_size(px(theme::T_XS)).text_color(theme::c(if on { theme::FG_2 } else { theme::FG_3 })).child(if n > 0 { n.to_string() } else { String::new() }))
+                        .child(div().text_size(px(theme::T_XS)).text_color(theme::c(if on { theme::FG_2 } else { theme::FG_3 })).child(shown))
                         .on_click(cx.listener(move |this, _, _, cx| this.set_section(s, cx)))
                 })),
             )
                         // Collections, as Live's: five colors, a click shows what is in one.
+            // Folds away so a short window keeps room for the list (folded while no collection holds anything).
             .child(div().flex().flex_col().gap_y(theme::sp(0.25)).px(theme::sp(2.)).pb(theme::sp(1.5)).flex_none()
-                .child(div().h(theme::sp(6.)).px(theme::sp(2.)).flex().items_center().text_size(px(theme::T_XS)).font_weight(FontWeight::MEDIUM).text_color(theme::c(theme::FG_3)).child("Collections"))
-                .children(coll_counts.into_iter().map(|(i, n, name)| {
+                .child(div().id("collections-fold").h(theme::sp(6.)).px(theme::sp(1.)).flex().items_center().gap(theme::sp(1.)).cursor_pointer()
+                    .text_size(px(theme::T_XS)).font_weight(FontWeight::MEDIUM).text_color(theme::c(theme::FG_3)).hover(|s| s.text_color(theme::c(theme::FG)))
+                    .child(crate::kit::icon::glyph(crate::kit::icon::Icon::Chevron, 16).text_color(theme::c(theme::FG_3))
+                        .when(colls_folded, |g| g.with_transformation(gpui::Transformation::rotate(gpui::radians(-std::f32::consts::FRAC_PI_2)))))
+                    .child("Collections")
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.colls_folded = Some(!colls_folded);
+                        crate::prefs::set("browserCollectionsFolded", (!colls_folded).into());
+                        cx.notify();
+                    })))
+                .children(coll_counts.into_iter().filter(|_| !colls_folded).map(|(i, n, name)| {
                     let on = !searching && self.coll == Some(i);
                     div()
                         .id(("collection", i))
-                        .flex().items_center().gap(theme::sp(2.)).h(px(theme::H_CTL)).px(theme::sp(2.)).rounded(px(theme::R2))
-                        .when(on, |d| d.bg(theme::c(theme::FILL_3)).text_color(theme::c(theme::WHITE)))
+                        .flex().items_center().gap(theme::sp(2.)).h(px(theme::H_CTL)).px(theme::sp(2.)).rounded(px(theme::R2)).text_size(px(theme::T_SM))
+                        .when(on, |d| d.bg(theme::c(theme::FILL_3)).text_color(theme::c(theme::WHITE)).font_weight(FontWeight::MEDIUM))
                         .when(!on, |d| d.hover(|st| st.bg(theme::ca(theme::WHITE, 0.06))))
-                        .child(div().w(theme::sp(3.5)).flex().justify_center().child(div().size(theme::sp(2.)).rounded(px(theme::R1)).bg(theme::c(COLLECTION_COLORS[i]))))
+                        .child(div().w(theme::sp(4.)).flex().justify_center().child(div().size(theme::sp(2.)).rounded(px(theme::R1)).bg(theme::c(COLLECTION_COLORS[i]))))
                         .child(div().flex_1().child(name))
                         .child(div().text_size(px(theme::T_XS)).text_color(theme::c(if on { theme::FG_2 } else { theme::FG_3 })).child(if n > 0 { n.to_string() } else { String::new() }))
                         .on_click(cx.listener(move |this, _, _, cx| { this.coll = Some(i); this.selected = None; cx.notify(); }))

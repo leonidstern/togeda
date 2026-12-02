@@ -66,6 +66,9 @@ pub(super) struct Shell {
     loader_done: bool,
     /// The window, once it has drawn (a Timeline job asks for a sheet through it).
     win: Option<gpui::AnyWindowHandle>,
+    /// The layer a sheet sits on takes the keyboard when the sheet opens, so Esc closes it (web Sheet).
+    sheet_focus: gpui::FocusHandle,
+    sheet_new: bool,
     /// The missing plug-ins bar: closed for this visit, and its list shown.
     missing_closed: bool,
     missing_list: bool,
@@ -179,6 +182,10 @@ impl Shell {
                 super::timeline::ToolbarEvent::Conform(r) => { *ask.borrow_mut() = Some((**r).clone()); cx.notify(); }
             }).detach();
         }
+        // The side panel's Close (its head's ✕).
+        if let Some((_, _, side)) = &panels {
+            cx.subscribe(side, |this: &mut Shell, _, _: &crate::panels::side::SideClose, cx| this.set_side(None, cx)).detach();
+        }
         // Consolidate, Commit Track and Render with Plug-in check for quick copies through the window.
         cx.subscribe(&timeline, |this, _, ask: &super::timeline::OriginalsAsk, cx| this.timeline_originals(ask, cx)).detach();
         // An online project's window joins its rooms once the app is connected (and again after Put Online).
@@ -206,7 +213,7 @@ impl Shell {
         timeline.update(cx, |t, _| { t.browser_open = browser_open; t.side_open = side_open; });
         // The side panel opens on the tab it was closed on.
         if let (Some(tab), Some((_, _, side))) = (side_open, &panels) { side.update(cx, |s, cx| s.show(tab, cx)); }
-        let shell = Shell { toolbar, browser_open, side_open, timeline, panels, doc, mix, session: None, in_session: false, roll, clip_view, point_view, detail, info, audio: None, sheet: None, export_cancel: None, share_behind: None, review_behind: None, opened: std::time::Instant::now(), loader_done: false, missing_closed: false, missing_list: false, conform_ask, win: None };
+        let shell = Shell { toolbar, browser_open, side_open, timeline, panels, doc, mix, session: None, in_session: false, roll, clip_view, point_view, detail, info, audio: None, sheet: None, export_cancel: None, share_behind: None, review_behind: None, opened: std::time::Instant::now(), loader_done: false, missing_closed: false, missing_list: false, conform_ask, win: None, sheet_focus: cx.focus_handle(), sheet_new: false };
         shell.claim_sign_in(cx);
         shell
     }
@@ -313,6 +320,17 @@ impl Shell {
         editor_core::trace::log("sheet", super::trace_hooks::sheet_name(&v));
         self.put_away_sheet(cx);
         self.sheet = Some(v);
+        self.sheet_new = true;
+    }
+    /// The dimmed layer under a sheet: it holds the keyboard unless the sheet focused something of its own, and Esc
+    /// closes the sheet (a field or a pop-up in it answers Esc first). An export's status keeps its own Esc.
+    fn sheet_layer(&mut self, v: gpui::AnyView, window: &mut Window, cx: &mut Context<Self>) -> gpui::Div {
+        if std::mem::take(&mut self.sheet_new) && !self.sheet_focus.contains_focused(window, cx) { window.focus(&self.sheet_focus, cx); }
+        div().absolute().inset_0().occlude().track_focus(&self.sheet_focus)
+            .on_key_down(cx.listener(|this, ev: &gpui::KeyDownEvent, window, cx| {
+                if ev.keystroke.key == "escape" && this.export_cancel.is_none() && this.sheet.is_some() { cx.stop_propagation(); this.close_sheet(window, cx); }
+            }))
+            .child(v)
     }
     fn close_sheet(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(v) = &self.sheet { editor_core::trace::log("sheet", format!("{} closed", super::trace_hooks::sheet_name(v))); }
@@ -481,7 +499,9 @@ impl Shell {
         let has_sel = doc.read(cx).range.is_some();
         // To Share needs the app to have an encoder for it (the Mac's AVFoundation).
         let can_video = self.timeline.read(cx).live().is_some_and(|l| l.can_share_video());
-        let v = cx.new(|cx| crate::panels::export::ExportSheet::new(doc, false, has_sel, can_video, cx));
+        // The loop, while Loop Playback is on (the sheet's Loop range).
+        let looped = { let l = self.timeline.read(cx).looped; l.heard().then(|| (l.s * project::PPQ, l.e * project::PPQ)) };
+        let v = cx.new(|cx| crate::panels::export::ExportSheet::new(doc, looped, has_sel, can_video, cx));
         cx.subscribe_in(&v, window, |this, _, ev: &crate::panels::export::ExportEvent, window, cx| match ev {
             crate::panels::export::ExportEvent::Cancel => this.close_sheet(window, cx),
             crate::panels::export::ExportEvent::Run(o) => this.export_originals(o.clone(), window, cx),
@@ -540,7 +560,7 @@ impl Shell {
         if o.kind == crate::panels::export::Kind::Aaf && !measure { return self.run_aaf(o, status, live, cx); }
         let d = doc.read(cx);
         let song = d.song.clone();
-        let range = match o.range { Range::Selection => d.range.as_ref().map(|r| (r.s, r.e)), _ => None };
+        let range = match o.range { Range::Selection => d.range.as_ref().map(|r| (r.s, r.e)), Range::Loop | Range::Bars => o.span, Range::Song => None };
         let job = o.job(d.name(), range);
         // Export Video › To Share: the picture and options (the frames follow the same range).
         let share = if o.kind == crate::panels::export::Kind::Video {
@@ -776,7 +796,7 @@ impl Render for Shell {
                 .child(self.toolbar.clone())
                 .child(div().flex_1().min_h_0().child(self.timeline.clone())).child(self.info.clone())
                 .children(floating)
-                .children(self.sheet.clone().map(|v| div().absolute().inset_0().occlude().child(v)));
+                .children(self.sheet.clone().map(|v| self.sheet_layer(v, window, cx)));
         };
         // The timeline isn't drawn while the Session View shows: feed the mix its transport and meters from here.
         let main: gpui::AnyView = match (&self.session, self.in_session) {
@@ -868,6 +888,11 @@ impl Render for Shell {
             .on_action(cx.listener(|this, _: &commands::ShowNotes, _, cx| this.show_side("notes", cx)))
             .on_action(cx.listener(|this, _: &commands::ShowVersionHistory, _, cx| this.show_side("versions", cx)))
             .on_action(cx.listener(|this, _: &commands::ShowUndoHistory, _, cx| this.show_side("undo", cx)))
+            // File › Save Version…: History opens on Versions with its name field.
+            .on_action(cx.listener(|this, _: &commands::SaveVersion, window, cx| {
+                this.set_side(Some("versions"), cx);
+                if let Some((_, _, side)) = this.panels.clone() { side.update(cx, |s, cx| s.save_version(window, cx)); }
+            }))
             .on_action(cx.listener(|this, _: &commands::MeasureLoudness, window, cx| this.measure_loudness(window, cx)))
             .on_action(cx.listener(|this, _: &commands::ExpandClipView, _, cx| this.expand_clip_view(cx)))
             .on_action(cx.listener(|this, _: &commands::ShowDetailView, _, cx| this.toggle_detail(cx)))
@@ -913,7 +938,7 @@ impl Render for Shell {
             .when(self.side_open.is_some(), |d| d.child(div().w(px(theme::W_SIDE)).flex_none().h_full().border_l_1().border_color(theme::c(theme::EDGE)).child(side.cached(kept())))))
             .child(self.info.clone())
             .children(floating)
-            .children(self.sheet.clone().map(|v| div().absolute().inset_0().occlude().child(v)))
+            .children(self.sheet.clone().map(|v| self.sheet_layer(v, window, cx)))
             .children(loading)
     }
 }
