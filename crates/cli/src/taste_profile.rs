@@ -1,3 +1,4 @@
+#![allow(dead_code, clippy::unnecessary_sort_by, clippy::manual_map, clippy::manual_is_multiple_of, clippy::manual_memcpy, clippy::unnecessary_unwrap)]
 //! Taste profiles, the model learned from Keep and Revert and the words (taste.ts, second half): ranges, `check`,
 //! `showProfile`, the decisions file, the logistic fit and the taught words.
 use crate::json::*;

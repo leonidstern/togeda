@@ -1,3 +1,4 @@
+#![allow(dead_code, clippy::unnecessary_sort_by, clippy::manual_map, clippy::manual_is_multiple_of, clippy::manual_memcpy, clippy::unnecessary_unwrap)]
 //! `togeda listen` and `togeda taste` (togeda.ts "The taste ear" and "Taste profiles, decisions, ranking"): a file or
 //! a project as heard (togeda-render `music`, `ear`), listening notes, monotony and transitions, named taste profiles
 //! in ~/.togeda/taste, decisions and the fit learned from them. The measuring itself is taste.rs and taste_profile.rs.
@@ -6,7 +7,6 @@ use crate::args::Args;
 use crate::json::*;
 use crate::ops_midi::{fnum, home};
 use crate::taste::*;
-use crate::taste_profile::*;
 use crate::util::{basename, js_round, sha1_hex};
 use anyhow::{anyhow, bail, Result};
 use serde_json::Value;

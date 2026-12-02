@@ -67,10 +67,9 @@ Writes behave as in `togeda.ts`:
   different) runs in Rust. `--like` reads the taste folder's profile (`TOGEDA_TASTE_DIR`, else ~/.togeda/taste), a
   played link's kept numbers (sha1 of its `played:` key) or `music` of a file; `--keep` saves the groove template
   into the project (meta `grooves`, newest 32). Nothing is kept in ~/.togeda/cache/analysis.
-- `words <project>`: the examples, the sections' vibe words and the taste folder's words.json are read here and
-  the "nothing new to hear" answers match Node. When an example is new or a section's vibe word has examples, Node
-  bounces the project dry and measures it (`ear`, transitions, region features): that step is not ported, the
-  command stops with "isn't ported" and writes nothing (it needs `bounce`).
+- `words <project>`: the examples, the sections' vibe words and the taste folder's words.json are read here; a new example or a
+  section whose vibe word has examples bounces the project dry, runs `togeda-render ear` on its bars and measures the
+  regions (`ops_taste::hear_project`, `taste_profile::region_features`), as Node does.
 - Tests: parity steps `match-groove` and `words` use `parity/fake-render.sh` (a stand-in togeda-render, since
   togeda-render needs a CMake build that fetches libraries); tests/ear.rs runs the same stand-in (or a real one
   named by `TOGEDA_RENDER_REAL`).
@@ -166,6 +165,10 @@ clip from files or `--cut <file>@<from>-<to>` with `--no-match` (the same option
 `togeda-render probe`/`decode`), Freesound ids (src/freesound.rs, the person's key; credits to Credits.txt) and Main's plug-ins
 work. Refused with "isn't ported to the Rust CLI yet": kit pads.
 
+clip from files or `--cut <file>@<from>-<to>`, with each option's level matched to the clip's (`loudDb`) and a warped clip's
+option tempo measured (`togeda-render beats`), or `--no-match`. Refused with "isn't ported to the Rust CLI yet": Freesound
+ids, a plug-in's `--patch`, kit pads and Main's plug-ins.
+
 Plug-ins (src/ops_fx.rs, src/host.rs): `plugins [<search>]` (AU from `togeda-render au`, VST3 and CLAP from the app's scan
 caches in `TOGEDA_APP_DATA`) and `fx` with list, `add` (by name or id, `--at`, instruments only on MIDI tracks), `rack`,
 `macro` (list, name, map/unmap with `--min/--max`, value), `remove`, `bypass`, `move`, `param`, `show`, `presets` and
@@ -218,6 +221,25 @@ the bars an open agent edit changed (`editPlaces`); those keys say so on the mes
 that exist.
 
 Next in line: `words` hearing the project (needs `bounce` and the ear analysis), the rest of `tui`.
+
+Next in line: the rest of `tui`, the vibe read (below).
+
+`listen` and `taste` (src/ops_taste.rs, ops_taste_cmd.rs, taste.rs, taste_profile.rs): `listen <project | file> [--every n] [--stock] [--json]`
+and `taste add | list | show | remove | check | decide | learn | words | rank`, the profiles, `decisions.jsonl` and `words.json` in
+`TOGEDA_TASTE_DIR` (else ~/.togeda/taste), and the links' kept numbers and daily cap (`links/links.json`). A file is read by
+`togeda-render music` (cached in `music-5/` by path, size and time), a project is bounced dry, read by `togeda-render ear` on its own
+bar lines and by `music` for chords and swing (`hearProject`). Links are only ever played and only with `--on-request`; the
+rules around playing are ported (the gate, a kept track measured again from its kept numbers, the per-site cap, the failure
+lines when `TOGEDA_LISTEN_OFF` is set or togeda-listen isn't there). Not ported, each stops with a plain message:
+- the vibe read (vibe.ts: space, character, felt tempo, layers, harmony colour, motion, story, the browser's words): a music read
+  whose ear has `space` (togeda-render always sends it) makes `taste add` and `taste check` stop, so no profile is written without
+  the vibe Node would write; `listen` and `words` don't use it (src/vibe.rs is the place for it);
+- playing a link (togeda-listen's hidden muted player) and reading an album's or playlist's track list;
+- `taste learn` measuring a decision (the edit's places and the project before and after it; decisions already measured and
+  the "nothing new" answer work), and `taste rank <project> #clip --a … --b …` (takes on a MIDI clip; other `.togeda` files rank);
+- a project with a playing instrument in `listen` / `taste check` (printing needs the plug-in host: `bounce` says so).
+Tests: parity steps `listen`, `taste` and `words` use `parity/fake-render-ear.mjs` (a made-up `ear` and, with `FAKE_EAR=1`, `music`
+with an ear of 6 to 35 bars).
 
 Inside the ported commands:
 

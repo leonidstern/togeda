@@ -1,3 +1,4 @@
+#![allow(dead_code, clippy::unnecessary_sort_by, clippy::manual_map, clippy::manual_is_multiple_of, clippy::manual_memcpy, clippy::unnecessary_unwrap)]
 //! The taste ear (web/scripts/headless/taste.ts): what an agent should hear before it judges a song. togeda-render's
 //! `music` and `ear` measure each bar; this turns that into listening notes, monotony, transitions, a song's measures
 //! for a taste profile, the profile's ranges and the model learned from Keep and Revert. Every function follows its

@@ -1,3 +1,4 @@
+#![allow(dead_code, clippy::unnecessary_sort_by, clippy::manual_map, clippy::manual_is_multiple_of, clippy::manual_memcpy, clippy::unnecessary_unwrap)]
 //! `togeda taste …` (togeda.ts `taste`, `tasteCheck`, `tasteDecide`, `learnDecisions`, `tasteRank`, `playQueue`):
 //! profiles (add, list, show, remove, check), decisions (decide, learn), what the words learned (words) and rank.
 //! Not ported: playing a link (togeda-listen is a Mac tool the Node CLI starts; the rules around it are), measuring an

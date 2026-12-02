@@ -279,28 +279,52 @@ fn match_groove(o: &mut Open, a: &Args) -> Result<Out> {
 // ---------- words ----------
 
 fn words(o: &mut Open, _a: &Args) -> Result<Out> {
+    use crate::taste::transitions;
+    use crate::taste_profile::region_features;
+    use crate::taste_profile::{against_word, save_word_examples, word_examples, word_sound, WordExample};
     o.read_only = true;
     let sg = o.ed.song();
     let p = read_page_plan(&sg);
     // taste.ts wordExamples: words.json in the taste folder.
-    let all: Vec<Value> = std::fs::read_to_string(taste_dir().join("words.json")).ok().and_then(|x| serde_json::from_str::<Value>(&x).ok()).and_then(|v| v.as_array().cloned()).unwrap_or_default();
-    let ex = |e: &Value| (e.get("word").and_then(Value::as_str).unwrap_or("").to_string(), e.get("from").and_then(Value::as_f64), e.get("to").and_then(Value::as_f64));
-    let here = |e: &Value| e.get("project").and_then(Value::as_str) == Some(o.project.as_str());
-    let same = |w: &Example, e: &Value| { let (word, f, to) = ex(e); w.word == word && Some(w.from) == f && Some(w.to) == to };
-    let keep: Vec<&Value> = all.iter().filter(|e| !here(e) || p.examples.iter().any(|w| same(w, e))).collect();
+    let all = word_examples();
+    let here = |e: &WordExample| e.project == o.project;
+    let same = |w: &Example, e: &WordExample| w.word == e.word && w.from == e.from && w.to == e.to;
+    let keep: Vec<&WordExample> = all.iter().filter(|e| !here(e) || p.examples.iter().any(|w| same(w, e))).collect();
     let fresh: Vec<&Example> = p.examples.iter().filter(|w| !keep.iter().any(|e| here(e) && same(w, e))).collect();
-    let mut known: Vec<String> = keep.iter().map(|e| ex(e).0).collect();
+    let map = map(&sg);
+    let bar_of = |t: f64| (map.bar_at(t) + 1e-9).floor() + 1.0;
+    let end = crate::ops_taste::bar_lines(&sg, crate::render::song_end(&sg)).len() as f64 - 1.0;
+    struct Sec { name: String, a: f64, z: f64, words: Vec<String> }
+    let secs: Vec<Sec> = sg.markers.iter().enumerate().map(|(i, x)| Sec {
+        name: x.name.clone(), a: bar_of(x.tick),
+        z: bar_of(x.tick).max(sg.markers.get(i + 1).map_or(end, |n| bar_of(n.tick) - 1.0)),
+        words: p.vibes.iter().find(|(id, _)| *id == x.id).map_or("", |v| v.1.as_str()).split([',', '·']).map(word_of).filter(|w| !w.is_empty()).collect(),
+    }).collect();
+    let mut known: Vec<String> = keep.iter().map(|e| e.word.clone()).collect();
     known.extend(fresh.iter().map(|f| f.word.clone()));
-    let asked = sg.markers.iter().any(|x| {
-        let v = p.vibes.iter().find(|(id, _)| *id == x.id).map_or("", |v| v.1.as_str());
-        v.split([',', '·']).map(word_of).filter(|w| !w.is_empty()).any(|w| known.contains(&w))
-    });
-    if fresh.is_empty() && !asked {
+    let asked: Vec<&Sec> = secs.iter().filter(|x| x.words.iter().any(|w| known.contains(w))).collect();
+    if fresh.is_empty() && asked.is_empty() {
         let mut names: Vec<String> = vec![];
-        for e in &keep { let w = ex(e).0; if !names.contains(&w) { names.push(w); } }
+        for e in &keep { if !names.contains(&e.word) { names.push(e.word.clone()); } }
         return t(if !names.is_empty() { format!("no new examples here, and no section's vibe words have examples ({} word{} known: {})", names.len(), if names.len() == 1 { "" } else { "s" }, names.join(", ")) }
             else { "no words shown by example yet: togeda plan <project> --means \"dark=1-8\" keeps bars as one".to_string() });
     }
-    // Hearing the project (a dry bounce, togeda-render `ear`, the section features) isn't ported yet.
-    bail!("words: hearing the project (a dry bounce measured by togeda-render ear) isn't ported to the Rust CLI yet")
+    // Hearing the project: a dry bounce, togeda-render ear on its bars, the features of each region.
+    let h = crate::ops_taste::hear_project(o, &sg, false, None, false)?;
+    let tr = transitions(&h.heard);
+    let at = |a: f64, z: f64| region_features(&h.heard.ear, a, z, h.lufs.unwrap_or(-70.0), 0.0, &tr);
+    let added: Vec<WordExample> = fresh.iter().map(|w| WordExample::make(&w.word, &o.project, w.from, w.to, &at(w.from, w.to), crate::util::now_ms())).collect();
+    let mut list: Vec<WordExample> = keep.iter().map(|e| (*e).clone()).collect();
+    list.extend(added.iter().cloned());
+    if !added.is_empty() || keep.len() != all.len() { save_word_examples(&list)?; }
+    let mut lines: Vec<String> = added.iter().map(|e| format!("measured \"{}\" from bars {}-{}", e.word, crate::taste::js(e.from), crate::taste::js(e.to))).collect();
+    for x in &asked {
+        for w in &x.words {
+            let Some((wx, n)) = word_sound(w, &list) else { continue };
+            let d = against_word(&at(x.a, x.z), &wx);
+            lines.push(format!("{} (bars {}-{}), \"{w}\": {} ({n} example{})", x.name, crate::taste::js(x.a), crate::taste::js(x.z),
+                match d { Some(d) => format!("{d} next to your \"{w}\""), None => format!("sounds like your \"{w}\"") }, if n == 1 { "" } else { "s" }));
+        }
+    }
+    t(lines.join("\n"))
 }

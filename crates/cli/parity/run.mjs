@@ -598,10 +598,12 @@ const script = [
     };
     const T = (args, o = {}) => S("taste", ["taste", ...args], { env: t, prep: files, ...o });
     const T2 = (args, o = {}) => S("taste", ["taste", ...args], { env: t2, prep: files, ...o });
+    const T3 = (args, o = {}) => S("words", ["words", ...args], { env: { ...t, TOGEDA_TASTE_DIR: "{R}/taste3" }, after: [["taste", "words", "--json"]], ...o });
     const prof = (name) => (s) => { files(s); mkdirSync(join(s.root, "taste"), { recursive: true }); writeFileSync(join(s.root, "taste", `${name}.json`), JSON.stringify({ name, made: "2026-11-01T00:00:00.000Z", songs: [] })); };
     const su = (...args) => S("setup", args, { setup: true });
     return [
-      su("new", "{R}/rk1"), su("import", "{R}/rk1", "{A}/kick.wav", "--at", "1"), su("new", "{R}/dec"),
+      su("new", "{R}/rk1"), su("import", "{R}/rk1", "{A}/kick.wav", "--at", "1"), su("import", "{R}/rk1", "{A}/bass.wav", "--at", "1"), su("section", "{R}/rk1", "1", "Intro"), su("section", "{R}/rk1", "2", "Verse"),
+      su("plan", "{R}/rk1", "--vibe", "Intro=dark, bright"), su("plan", "{R}/rk1", "--means", "dark=1-2"), su("new", "{R}/dec"),
       su("import", "{R}/dec", "{A}/kick.wav", "--at", "1", "--agent", "Claude"), su("mix", "{R}/dec", "kick", "--volume", "-3", "--agent", "Claude"), su("rename", "{R}/dec", "kick", "Drum", "--agent", "Claude"),
       T([]), T(["list", "--json"]), T(["add"]), T(["add", "Mine"]), T(["add", "Mine", "{R}/nosuch"]), T(["nonsense"]),
       T(["show", "Mine"]), T(["show"]), T(["remove", "Mine"]), T(["remove"]), T(["remove", "Mine", "x"]), T(["check", "{R}/ear/Alpha.wav", "Mine"]), T(["check"]),
@@ -632,6 +634,8 @@ const script = [
       T2(["rank"]), T2(["rank", "{P}"]), T2(["rank", "{P}", "{R}/nosuch"]), T2(["rank", "{P}", "#abc", "--a", "[]", "--b", "[]"], { gap: true }),
       T2(["rank", "{P}", "{R}/rk1", "{P}"]), T2(["rank", "{P}", "{R}/rk1", "{P}", "--json"]), T2(["rank", "{P}", "{R}/rk1"], { env: t }),
       T2(["learn", "{R}/dec"], { gap: true }),
+      // words (ops_ear.rs): the bars kept as what a word means, bounced dry and measured; each section held to its words
+      T3(["{R}/rk1"]), T3(["{R}/rk1"]), T3(["{R}/rk1", "--json"]), T3(["{R}/nosuchproject"]),
     ];
   })(),
   // score --file: parts rendered into clips, the plan, sections; groups by name family; tidy
@@ -711,6 +715,13 @@ const script = [
   S("warp", ["warp", "{P}", "#{kick2}", "maybe"], { write: true }),
   S("warp", ["warp", "{P}", "#{kick2}", "on", "--mode", "wobble"], { write: true }),
   S("warp", ["warp", "{P}", "#{kick2}", "on", "--bpm", "x"], { write: true }),
+  // offer with the loudness matched (a clip's own sound measured, each option brought to it) and for a warped clip (the option's tempo measured)
+  S("offer", ["offer", "{P}", "#{kick2}", "{A}/snare.wav", "--cut", "{A}/bass.wav@0.5-1.25", "--name", "Snare", "--name", "Bass bit"], { write: true }),
+  S("offer", ["offer", "{P}", "#{kick2}", "--list"]),
+  S("offer", ["offer", "{P}", "#{pad}", "{A}/kick.wav", "{A}/pad.wav", "--replace"], { write: true }),
+  S("offer", ["offer", "{P}", "#{pad}", "--list", "--json"]),
+  S("offer", ["offer", "{P}", "#{snare}", "--cut", "{A}/bass.wav@1-2.5", "--no-match"], { write: true }),
+  S("offer", ["offer", "{P}", "#{kick1}", "{A}/snare.wav", "--agent", "Claude", "--dry-run", "--json"], { write: true, dry: true }),
   // versions
   S("version", ["version", "{P}", "after edits"], { write: true }),
   S("version", ["version", "{P}"], { write: true }),
