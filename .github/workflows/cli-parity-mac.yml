@@ -65,7 +65,7 @@ jobs:
           TOGEDA_RENDER_REAL: ${{ github.workspace }}/build-parity/togeda-render
         run: |
           set -o pipefail
-          cargo test --release -p togeda-cli 2>&1 | tee tests.txt
+          cargo test --release --no-fail-fast -p togeda-cli 2>&1 | tee tests.txt
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: cli-parity-mac, path: "*.txt", retention-days: 1 }

@@ -387,7 +387,8 @@ fn serve_runs_one_command_at_a_time_and_keeps_options_apart() {
 
 #[test]
 fn launcher_hands_commands_to_a_serve_and_a_stopped_one_is_left_alone() {
-    let root = scratch("launcher");
+    // (the real path: on macOS /var is /private/var, and a relative path is read from the working folder's real path)
+    let root = std::fs::canonicalize(scratch("launcher")).unwrap();
     let side = ("rust", RS.to_string(), vec![]);
     let dir = project(&root, "rust");
     let d = dir.to_str().unwrap();
