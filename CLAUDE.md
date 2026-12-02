@@ -1532,6 +1532,10 @@ auto-numbered split names, and pencil waveform repair.
   a test that fails without it (one behavior per test, titled as a sentence, waiting on real conditions, never a
   sleep; view tests or `shots --test`); nothing allocates on hot UI paths (pointer move, scroll, drag, each frame: no
   allocation, no re-read of the song, no layout read after a write; the UI thread's twin of `DAW_NONBLOCKING`).
+- Component lab (Leo 2026-12-02, "outline lab with our current components", "lets build our \"storybook like\" for ds"):
+  `lab` (src/lab) shows every design-system token and kit control on its own page in all its states, as a window, as
+  pictures (`lab --shots`) and as words (`--words`); every file in `src/kit/` needs a page (a test fails without one).
+  Steps B (timeline parts) and C (panels and sheets) follow; docs/dev/native.md "Component lab".
 - Kit behaviors (Leo 2026-12-02, Vercel UI recs 1-22): kit controls take the keyboard only from Tab (with the Mac's
   Keyboard Navigation on; fields always), the 1 px accent ring shows only then, Space/Return press them; a sheet keeps
   Tab inside and Return presses its Main button; renames are fields in the words' own place and size

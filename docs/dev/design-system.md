@@ -63,6 +63,12 @@ when either block was edited by hand, and still compares every color, size, corn
 10. **One for one.** A GPUI screen ported from the web keeps the web's sizes, words and order; where it differs on
     purpose, a comment says why. The two editors are checked side by side when a screen lands.
 
+## The lab
+
+`lab` (docs/dev/native.md "Component lab") shows every token and kit control in all its states, in a window or as
+pictures and words. A control added to the kit gets a page there (a test fails without one); check a kit change on its
+page before and after.
+
 ## The check
 
 `node .github/ds-check.mjs` reads the files (no build, about a second) and fails on:

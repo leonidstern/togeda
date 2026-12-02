@@ -22,5 +22,6 @@ pub mod mix_render;
 pub mod agents;
 pub mod housekeeping;
 pub mod app;
+pub mod lab;
 #[cfg(test)]
 mod view_tests;
