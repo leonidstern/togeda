@@ -376,7 +376,9 @@ impl Timeline {
                     .child(sep())
                     .child(info::tip(gpui::div().id("bpm-cap").flex_none().flex().items_baseline().gap(theme::sp(1.)).px(theme::sp(2.))
                         .child(self.lcd_field(Field::Bpm, 54.0, theme::T_BASE, "Tempo: click to type BPM", cx))
-                        .child(gpui::div().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).child("BPM")), "Tempo in BPM"))
+                        // The word opens the field too (Live: the whole box is the tempo).
+                        .child(gpui::div().id("bpm-word").text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).cursor_text().child("BPM")
+                            .on_click(cx.listener(|this, _, window, cx| this.tb_open(Field::Bpm, window, cx)))), "Tempo in BPM: click to type it"))
                     .child(sep())
                     .child(gpui::div().flex_none().px(theme::sp(1.5)).child(self.lcd_field(Field::Sig, 44.0, theme::T_BASE, "Time signature: click to type, as 7/8", cx))),
             );
