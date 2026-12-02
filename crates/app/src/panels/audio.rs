@@ -45,6 +45,8 @@ pub struct AudioMenu {
     start: Option<(WhyOf, RetryFn)>,
     start_why: Option<String>,
     status: AudioStatus,
+    /// A status set by `show_status` (pictures): the app's answers don't replace it.
+    held: bool,
     focus: FocusHandle,
 }
 
@@ -62,15 +64,19 @@ impl AudioMenu {
         cx.spawn(async move |this, cx| loop {
             cx.background_executor().timer(Duration::from_millis(250)).await;
             let alive = this.update(cx, |m, cx| {
+                if m.held { return; }
                 let now = (m.live)(cx).map(|l| l.audio()).unwrap_or_default();
                 let why = m.start.as_ref().and_then(|(w, _)| w(cx));
                 if now.stamp != m.status.stamp || now.out != m.status.out || why != m.start_why { m.status = now; m.start_why = why; cx.notify(); }
             });
             if alive.is_err() { break; }
         }).detach();
-        AudioMenu { live, heavy: None, missing: None, start: None, start_why: None, status, focus: cx.focus_handle() }
+        AudioMenu { live, heavy: None, missing: None, start: None, start_why: None, status, held: false, focus: cx.focus_handle() }
     }
     pub fn focus_handle(&self) -> &FocusHandle { &self.focus }
+    /// The menu as an app with this status would show it (guide pictures, which have no Togeda app).
+    #[cfg(feature = "shots")]
+    pub fn show_status(&mut self, st: AudioStatus, cx: &mut Context<Self>) { self.status = st; self.held = true; cx.notify(); }
     fn with_live(&self, cx: &App, f: impl FnOnce(&Arc<Live>)) {
         if let Some(l) = (self.live)(cx) { f(&l); }
     }

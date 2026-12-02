@@ -539,7 +539,7 @@ the Audio menu: **Buffer Size** and the latency it makes, dropouts and your
 device's sample rate. Dropouts while nothing
 plays don't count.
 
-![Audio menu with dropouts and plug-ins](images/audio-menu.png)
+![The Audio menu: Engine Rate, Buffer Size and the output](images/audio-menu.png)
 
 ### Native playback (Togeda app)
 
