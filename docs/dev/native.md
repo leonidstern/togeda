@@ -297,8 +297,10 @@ lanes or automation rows needs no song). Everything that was uniform asks `track
 hit tests (`edit::hit`, `Geo::range`), the launcher's strips, scrolling and pins. Rows past the last still count in the
 default `track_h`. A click selects the track (the device chain follows it), the square turns a plug-in on or off
 (`set_fx_bypass`, one Undo step). Only a name wider than the line (about 35 letters) is cut with "…" (the web wraps it;
-a native measure for the height is not built). Not yet: each insert's latency in ms, drag to reorder, the insert menu,
-the "+" line that adds one.
+a native measure for the height is not built). Not yet: each insert's latency in ms, drag to reorder, the insert menu.
+The "+" line and an insert's Swap… open the device chain's picker as a pop-up under that line, 240 by 260 px, as the
+web's Inserts.tsx Popover (`DocEvent::PickPlugin { at }` from `Timeline::pick_plugin`, drawn by `devices::PluginPop`
+over the window whether Track View shows or not); Track View's own Add Plug-in keeps it in the chain.
 
 Main's header takes the same inserts (Main's own chain, `song.main`, the same lines, bypass square and height) and a
 level meter at its right edge: the engine's output level (`Mix::meters` under `MAIN_ID`, the Session View strip's source;

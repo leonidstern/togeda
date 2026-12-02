@@ -9,6 +9,7 @@
 pub use editor_core::session_view::launcher;
 pub use editor_core::session_view::layout;
 pub mod access;
+pub use editor_core::session_view::words;
 pub mod paint;
 
 use crate::kit::menu::{Menu, MenuItem};
@@ -67,6 +68,8 @@ enum Pop {
 pub enum SessionEvent {
     /// Audio files dropped from the Finder on `track`'s slot in `scene` (None: below the last scene).
     Files { paths: Vec<std::path::PathBuf>, track: String, scene: Option<String> },
+    /// What the view says about the last thing done ("Scene 2 launched.", "Bass is armed …"), for the status line.
+    Said(String),
 }
 
 pub struct SessionView {
@@ -82,8 +85,12 @@ pub struct SessionView {
     drop: Option<(usize, Option<usize>)>,
     /// The last layout and where the canvas sat, for clicks.
     placed: Rc<RefCell<(Layout, (f32, f32))>>,
-    /// What the info line says about the last thing touched (no hover-only information: Leo).
+    /// What the info line says about the last thing touched (no hover-only information: Leo); shown in the window's
+    /// status line (`SessionEvent::Said`) when it changes.
     pub info: String,
+    said: String,
+    /// The info bar's words this view last put there for what the pointer is over.
+    hover: String,
     opened: Instant,
     menu: Option<IoMenu>,
     /// A rename in progress: what, where (view px) and its text field.
@@ -137,7 +144,7 @@ impl SessionView {
         cx.observe(&mix, |_, _, cx| cx.notify()).detach();
         SessionView {
             doc, mix, focus: cx.focus_handle(), scroll: (0.0, 0.0), mixer_h: crate::prefs::get_f64("sessionMixer").map_or(MIXER_DEFAULT, |h| (h as f32).max(MIXER_MIN)), sel: vec![], slot: None,
-            drag: None, drop: None, placed: Rc::new(RefCell::new((Layout::default(), (0.0, 0.0)))), info: String::new(),
+            drag: None, drop: None, placed: Rc::new(RefCell::new((Layout::default(), (0.0, 0.0)))), info: String::new(), said: String::new(), hover: String::new(),
             opened: Instant::now(),
             menu: None,
             naming: None,
@@ -257,6 +264,65 @@ impl SessionView {
             t: self.opened.elapsed().as_secs_f32(),
             cols, scenes, clips, play,
         }
+    }
+
+    // ---------- the info bar's words ----------
+
+    /// A strip's words as `words::strip` needs them (None: Main).
+    fn strip_info(&self, song: &Song, col: Option<&ColView>, cx: &gpui::App) -> words::Strip {
+        let mix = self.mix.read(cx);
+        let id = col.map_or(mixer::MAIN_ID.to_string(), |c| c.id.clone());
+        match col {
+            None => words::Strip { name: "Main".into(), main: true, volume: mix.volume(song, mixer::MAIN_ID), pan: mix.pan(song, mixer::MAIN_ID), mono: mix.mono, bypass: mix.bypass, ..Default::default() },
+            Some(c) => words::Strip {
+                name: c.name.clone(), label: c.label.clone(), main: false, mute: c.mute, soloed: mix.solo.contains(&id), safe: c.safe,
+                armed: mix.armed.as_deref() == Some(id.as_str()), volume: c.volume, pan: c.pan,
+                sends: song.returns.iter().enumerate().zip(&c.sends).map(|((i, r), (db, pre))| (return_letter(i), r.name.clone(), *db, *pre)).collect(),
+                input: c.input.clone(), output: c.output.clone(), mono: false, bypass: false,
+            },
+        }
+    }
+    /// The words for what is under (x, y) in the view (web Session.tsx `data-info` and its controls' labels).
+    fn hover_words(&self, x: f32, y: f32, cx: &gpui::App) -> String {
+        let Some(it) = self.hit_at(x, y) else { return String::new() };
+        let song = self.song(cx);
+        let cols = self.cols(cx);
+        let name = |c: usize| cols.get(c).map_or("", |c| c.name.as_str());
+        match it.hit {
+            Hit::Strip(c, compact) => {
+                let col = c.and_then(|c| cols.get(c));
+                let io = col.is_some_and(|c| !c.ret && !c.vca);
+                let sends = if io { song.returns.len() } else { 0 };
+                let parts = strip_parts(it.r, compact, col.is_some(), io, sends, col.is_some_and(|c| !c.vca), col.is_some_and(|c| c.can_arm));
+                let Some((_, part)) = parts.into_iter().find(|(b, _)| b.contains(x, y)) else {
+                    return col.map_or("Main's strip".into(), |c| format!("{}'s strip", c.name));
+                };
+                if part == Part::Input && col.is_some_and(|c| c.midi) { return format!("{} is a MIDI track: its notes come from controllers, no Input", name(c.unwrap_or(0))); }
+                words::strip(part, &self.strip_info(&song, col, cx))
+            }
+            Hit::Head(c) => words::grid(&words::Spot::Head { name: name(c), group: cols.get(c).is_some_and(|c| c.fold.is_some()) }),
+            Hit::AddReturn => words::grid(&words::Spot::AddReturn),
+            Hit::MainHead => words::grid(&words::Spot::MainHead { overriding: self.mix.read(cx).launcher.overriding() }),
+            Hit::Slot(c, Some(si)) => {
+                let key = format!("{}/{}", cols.get(c).map_or("", |c| c.id.as_str()), song.session.scenes.get(si).map_or("", |s| s.id.as_str()));
+                let clip = song.session.slots.get(&key).and_then(|id| song.session.clips.iter().find(|k| &k.id == id)).map(|k| k.name.as_str());
+                words::grid(&words::Spot::Slot { track: name(c), clip, midi: cols.get(c).is_some_and(|c| c.midi) })
+            }
+            Hit::Slot(c, None) => words::grid(&words::Spot::NewSceneSlot { track: name(c) }),
+            Hit::Fill(c) => words::grid(&words::Spot::Slot { track: name(c), clip: None, midi: cols.get(c).is_some_and(|c| c.midi) }),
+            Hit::Blank(c) => words::grid(&words::Spot::Blank { track: name(c) }),
+            Hit::Scene(i) => words::grid(&words::Spot::Scene { name: song.session.scenes.get(i).map_or("", |s| s.name.as_str()) }),
+            Hit::AddScene => words::grid(&words::Spot::AddScene),
+            Hit::Stop(c) => words::grid(&words::Spot::Stop { track: name(c) }),
+            Hit::StopAll => words::grid(&words::Spot::StopAll),
+            Hit::Grip => words::grid(&words::Spot::Grip),
+        }
+    }
+    /// The name a value drag reads out: the track's, or Main's (`key` as in `Mix::live`).
+    fn drag_name(&self, key: &str, cx: &gpui::App) -> String {
+        let id = key.strip_prefix("pan:").or_else(|| key.strip_prefix("send:").and_then(|k| k.split(':').next())).unwrap_or(key);
+        if id == mixer::MAIN_ID { return "Main".into(); }
+        self.cols(cx).into_iter().find(|c| c.id == id).map_or_else(String::new, |c| c.name)
     }
 
     // ---------- pointer ----------
@@ -899,7 +965,11 @@ impl SessionView {
 
     fn mouse_move(&mut self, ev: &MouseMoveEvent, _: &mut Window, cx: &mut Context<Self>) {
         let (x, y) = self.local(ev.position);
-        let Some(d) = self.drag.clone() else { return };
+        let Some(d) = self.drag.clone() else {
+            let w = self.hover_words(x, y, cx);
+            if w != self.hover { crate::info::dom(cx, &w); self.hover = w; }
+            return;
+        };
         match d {
             Drag::Grip { y0, h0 } => { self.mixer_h = (h0 + (y0 - y)).max(MIXER_MIN); }
             Drag::Clip { id, x0, y0, moved } => {
@@ -925,11 +995,10 @@ impl SessionView {
                     let song = self.song(cx);
                     self.mix.update(cx, |m, _| m.auto_drag(&song, &key, shown)); // Touch or Latch records it while playing
                 }
-                self.info = match kind {
-                    Kind::Volume => format!("Volume: {} dB", fmt_vol(shown)),
-                    Kind::Pan => format!("Pan: {}", fmt_pan(shown)),
-                    Kind::Send => format!("Send: {}", if shown <= -60.0 { "off".into() } else { format!("{} dB", fmt_vol(shown)) }),
-                };
+                // The drag's readout goes to the info bar (web info.drag), not the status line.
+                let name = self.drag_name(&key, cx);
+                let part = match kind { Kind::Volume => Part::Volume, Kind::Pan => Part::Pan, Kind::Send => Part::Send(0) };
+                crate::info::drag(cx, &words::dragging(part, &name, shown));
             }
         }
         cx.notify();
@@ -937,6 +1006,7 @@ impl SessionView {
 
     fn mouse_up(&mut self, ev: &MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) {
         let Some(d) = self.drag.take() else { return };
+        crate::info::drag(cx, "");
         if matches!(d, Drag::Grip { .. }) { crate::prefs::set("sessionMixer", (self.mixer_h as f64).into()); } // per person (daw.sessionMixer)
         match d {
             Drag::Clip { id, moved: true, .. } => {
@@ -1133,6 +1203,10 @@ impl SessionView {
 
 impl Render for SessionView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.info != self.said {
+            self.said = self.info.clone();
+            if !self.said.is_empty() { cx.emit(SessionEvent::Said(self.said.clone())); }
+        }
         let frame = Rc::new(self.frame(cx));
         let cols: Vec<Col> = frame.cols.iter().map(|c| Col { id: c.id.clone(), ret: c.ret, holds_clips: c.holds_clips }).collect();
         let scenes = frame.scenes.len();
@@ -1169,9 +1243,15 @@ impl Render for SessionView {
         if self.placed.borrow().0.items.is_empty() { cx.notify(); }
         let a11y = self.a11y_elements(&frame, cx);
         div()
+            .id("session-view")
             .size_full()
             .relative()
             .track_focus(&self.focus)
+            // The pointer left the view: its words leave the info bar.
+            .on_hover(cx.listener(|this, over: &bool, _, cx| if !*over && !this.hover.is_empty() {
+                if cx.global::<crate::info::Info>().text() == this.hover { crate::info::dom(cx, ""); }
+                this.hover.clear();
+            }))
             .bg(theme::c(theme::PAGE))
             .text_color(theme::c(theme::FG))
             .on_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| this.key(ev, window, cx)))

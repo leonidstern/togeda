@@ -1,0 +1,130 @@
+//! The info bar's words for what the pointer is over in the Session View (web Session.tsx `data-info` and its
+//! controls' labels, Launcher.tsx): every strip control, slot, scene, head and button names itself and what a click,
+//! a drag and the modifier keys do. Mac key names (Option, Cmd). Nothing here draws.
+use super::layout::Part;
+
+/// What a strip shows, as the words need it (Main: name "Main", no label).
+#[derive(Clone, Debug, Default)]
+pub struct Strip {
+    pub name: String,
+    /// The column's number or return letter ("" on Main).
+    pub label: String,
+    pub main: bool,
+    pub mute: bool, pub soloed: bool, pub safe: bool, pub armed: bool,
+    pub volume: f64, pub pan: f64,
+    /// Each send: (return letter, return name, dB, pre-fader).
+    pub sends: Vec<(String, String, f64, bool)>,
+    pub input: String, pub output: String,
+    /// Main's checks (only I hear them).
+    pub mono: bool, pub bypass: bool,
+}
+
+fn db(v: f64) -> String { if v <= -60.0 { "off (−inf dB)".into() } else { format!("{v:.1} dB") } }
+fn pan(v: f64) -> String { if v.abs() < 0.005 { "center".into() } else { format!("{} {}", (v.abs() * 50.0).round(), if v < 0.0 { "left" } else { "right" }) } }
+
+/// A strip part's words.
+pub fn strip(part: Part, s: &Strip) -> String {
+    let n = &s.name;
+    match part {
+        Part::Activator => format!("{} Option-click: every track.",
+            if s.mute { format!("{n} is off (muted). Click to turn it on.") } else { format!("{n} is on (track {}). Click to turn it off.", s.label) }),
+        Part::Solo => format!("{} Option-click: {}. Cmd-click: {}.",
+            if s.soloed { format!("{n} is soloed, for you only. Click to unsolo it.") } else { format!("Solo {n}: only you hear it.") },
+            if s.soloed { "unsolo every track" } else { "solo every track" },
+            if s.safe { "solo safe is on (other solos never mute it), turn it off" } else { "solo safe, so other solos never mute it" }),
+        Part::Volume | Part::Fader => format!("{n} volume: {}. Drag to change it (Shift: fine), double-click or Option-click for 0 dB.", db(s.volume)),
+        Part::Pan => format!("{n} pan: {}. Drag to change it (Shift: fine), double-click or Option-click to center.", pan(s.pan)),
+        Part::Peak => "Peak level: the loudest since the last reset. Click to reset.".into(),
+        Part::Send(i) => match s.sends.get(i) {
+            Some((l, r, d, _)) => format!("Send {l} ({r}) of {n}: {}. Drag to change it, double-click or Option-click to turn it off.", if *d <= -60.0 { "off".to_string() } else { format!("{d:.1} dB") }),
+            None => String::new(),
+        },
+        Part::SendPre(i) => match s.sends.get(i) {
+            Some((l, _, _, pre)) => format!("Send {l} is {}. Click to switch.", if *pre { "pre-fader: it doesn't follow the volume" } else { "post-fader: it follows the volume" }),
+            None => String::new(),
+        },
+        Part::Input => format!("{n}'s Input: {}. Click to choose where it records from.", s.input),
+        Part::Output => format!("{n}'s Output: {}. Click to choose where it plays.", s.output),
+        Part::Arm => if s.armed { format!("{n} is armed: Record records on it. Click to disarm it.") } else { format!("Arm {n}: Record records on it (one track at a time).") },
+        Part::Mono => if s.mono { "Mono is on: you hear Main in mono, to check the mix. Only you hear it.".into() } else { "Mono: hear Main in mono, to check the mix. Only you hear it.".into() },
+        Part::Bypass => if s.bypass { "Every plug-in is bypassed: you hear the project dry. Only you hear it.".into() } else { "Bypass all plug-ins: hear the project dry for a before and after. Only you hear it.".into() },
+        Part::Name => "Main: the project's output.".into(),
+    }
+}
+
+/// The grid's words (heads, slots, scenes, Stop buttons).
+pub enum Spot<'a> {
+    /// A column head: the track's name, whether it is a group (its chevron folds it).
+    Head { name: &'a str, group: bool },
+    AddReturn,
+    /// Main's head: `overriding` while launched clips play over the arrangement.
+    MainHead { overriding: bool },
+    /// A slot on `track`: its clip's name, or empty; `midi`: the track's slots hold MIDI clips.
+    Slot { track: &'a str, clip: Option<&'a str>, midi: bool },
+    /// The slot under the last scene (makes a scene).
+    NewSceneSlot { track: &'a str },
+    /// A column that holds no clips (a return, a group, a VCA).
+    Blank { track: &'a str },
+    Scene { name: &'a str },
+    AddScene,
+    Stop { track: &'a str },
+    StopAll,
+    Grip,
+}
+
+pub fn grid(s: &Spot) -> String {
+    match s {
+        Spot::Head { name, group } => format!("{name}: click to select the track (Shift or Cmd: more) · double-click to rename · right-click for its menu{}",
+            if *group { " · the arrow opens or closes the group, for you" } else { "" }),
+        Spot::AddReturn => "New return track (up to 4)".into(),
+        Spot::MainHead { overriding: true } => "Main · launched clips play over the arrangement: click for Back to Arrangement".into(),
+        Spot::MainHead { .. } => "Main: scenes are in this column, Main's strip under them".into(),
+        Spot::Slot { track, clip: Some(c), .. } => format!("{c}, {track}: ▶ launches it over the arrangement · drag it to another slot to move it, Option-drag to copy · double-click the name to rename · right-click for more"),
+        Spot::Slot { track, clip: None, midi } => format!("Empty slot, {track}: the square stops {track}'s launched clip · {} · right-click for more",
+            if *midi { "MIDI clips go here" } else { "drop audio files or a clip here" }),
+        Spot::NewSceneSlot { track } => format!("Below the scenes, {track}: drop a clip or audio files here for a new scene"),
+        Spot::Blank { track } => format!("{track} holds no clips"),
+        Spot::Scene { name } => format!("Scene {name}: ▶ launches it on its tracks over the arrangement · double-click to rename · right-click for more"),
+        Spot::AddScene => "Add Scene: a new empty row of slots".into(),
+        Spot::Stop { track } => format!("Stop {track}: its launched clip stops, the arrangement plays again"),
+        Spot::StopAll => "Stop All Clips: every launched clip stops".into(),
+        Spot::Grip => "Resize the mixer: drag up or down · double-click: compact or full".into(),
+    }
+}
+
+/// The drag readout while a strip value moves.
+pub fn dragging(part: Part, name: &str, v: f64) -> String {
+    match part {
+        Part::Pan => format!("{name} pan: {} · Shift: fine", pan(v)),
+        Part::Send(_) => format!("{name} send: {} · Shift: fine", if v <= -60.0 { "off".to_string() } else { format!("{v:.1} dB") }),
+        _ => format!("{name} volume: {} · Shift: fine", db(v)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn strip_words_say_state_and_keys() {
+        let s = Strip { name: "Bass".into(), label: "2".into(), volume: -6.0, pan: -0.5, sends: vec![("A".into(), "Reverb".into(), -60.0, true)], ..Default::default() };
+        assert_eq!(strip(Part::Activator, &s), "Bass is on (track 2). Click to turn it off. Option-click: every track.");
+        assert!(strip(Part::Solo, &s).starts_with("Solo Bass: only you hear it."));
+        assert!(strip(Part::Volume, &s).contains("-6.0 dB"));
+        assert!(strip(Part::Pan, &s).contains("25 left"));
+        assert!(strip(Part::Send(0), &s).starts_with("Send A (Reverb) of Bass: off."));
+        assert!(strip(Part::SendPre(0), &s).contains("pre-fader"));
+        assert_eq!(strip(Part::Send(3), &s), "");
+        let muted = Strip { mute: true, armed: true, ..s };
+        assert!(strip(Part::Activator, &muted).starts_with("Bass is off (muted)."));
+        assert!(strip(Part::Arm, &muted).contains("Click to disarm"));
+    }
+
+    #[test]
+    fn grid_words_name_the_slot() {
+        assert!(grid(&Spot::Slot { track: "Keys", clip: Some("Riff"), midi: true }).starts_with("Riff, Keys: ▶ launches it"));
+        assert!(grid(&Spot::Slot { track: "Keys", clip: None, midi: true }).contains("MIDI clips go here"));
+        assert!(grid(&Spot::Head { name: "Drums", group: true }).contains("opens or closes the group"));
+        assert_eq!(dragging(Part::Fader, "Bass", -70.0), "Bass volume: off (−inf dB) · Shift: fine");
+    }
+}

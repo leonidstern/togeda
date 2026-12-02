@@ -278,6 +278,7 @@ impl DevicePanel {
                     .flex().flex_1().min_w_0().min_h(theme::sp(5.)).items_center().gap(theme::sp(1.)).px(theme::sp(1.)).py(px(theme::LINE_W))
                     .text_size(px(theme::T_XS)).line_height(px(crate::panels::devices::LEAD_XS))
                     .hover(|s| s.bg(theme::ca(theme::WHITE, 0.06)))
+                    .on_hover(crate::info::hover("Rack presets: ‹ and › step through them, the name lists them, Compare plays the preset as loaded, the arrow saves."))
                     .on_mouse_down(MouseButton::Left, move |ev: &MouseDownEvent, _, cx| {
                         cx.stop_propagation();
                         let at = (f32::from(ev.position.x), f32::from(ev.position.y));

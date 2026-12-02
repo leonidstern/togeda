@@ -129,6 +129,57 @@ pub fn drag_by(f: Field, dy: f32) -> f64 {
     ((-dy as f64) * per / step).round() * step
 }
 
+/// What a drag in the roll is doing, for its readout.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Dragging { Move { copy: bool }, Length, Start, Velocity, Chance }
+
+/// The info bar's readout while notes are dragged (web PianoRoll info.drag): the grabbed note's place, length or value.
+pub fn drag_line(what: Dragging, n: &Note, b: Bars) -> String {
+    let one = std::slice::from_ref(n);
+    match what {
+        Dragging::Move { copy } => format!("{}{} · {}", if copy { "Copy " } else { "" }, note_name(n.p), shown(Field::Start, one, b).0),
+        Dragging::Length => format!("Length {}", shown(Field::Length, one, b).0),
+        Dragging::Start => format!("Start {}", shown(Field::Start, one, b).0),
+        Dragging::Velocity => match n.r.map(|r| r.round() as i64).filter(|r| *r > 0) {
+            Some(r) => format!("Velocity {} to {}", (n.v - r).max(1), n.v),
+            None => format!("Velocity {}", n.v),
+        },
+        Dragging::Chance => format!("Chance {}%", (n.c.unwrap_or(1.0) * 100.0).round()),
+    }
+}
+
+/// What the pointer is over in the roll, as its hover words need it.
+pub enum Over<'a> {
+    Note(&'a Note),
+    /// A key on the keyboard (its pitch).
+    Key(i64),
+    /// A lane's name under the keys.
+    LaneName(String),
+    Ruler,
+    /// A Velocity or Chance lane.
+    Stems { chance: bool },
+    /// A controller lane: its name, its value there as shown, and that place in bars.
+    Cc { name: String, value: String, at: String },
+    LaneBar,
+    Grid { draw: bool },
+}
+
+/// The roll's hover words (web PianoRoll onMove's info.dom).
+pub fn hover_line(o: &Over, b: Bars) -> String {
+    match o {
+        Over::Note(n) => format!("{} · velocity {} · {}{}", note_name(n.p), n.v, shown(Field::Start, std::slice::from_ref(*n), b).0, if n.lk { " · locked for agents" } else { "" }),
+        Over::Key(p) => format!("{} · click to select its notes (Shift adds), drag sideways or Option-scroll for taller rows", note_name((*p).clamp(0, 127))),
+        Over::LaneName(l) => format!("{l}: click to show another lane here"),
+        Over::Ruler => "Click to move the playhead · drag down or up to zoom, sideways to scroll".into(),
+        Over::Stems { chance: true } => "Drag a stem to set its note's chance".into(),
+        Over::Stems { chance: false } => "Drag a stem to set its note's velocity".into(),
+        Over::Cc { name, value, at } => format!("{name} {value} at {at} · drag to draw, drag a point to move it"),
+        Over::LaneBar => "Lanes under the notes: click a name to show or hide it, drag here to make them taller or shorter".into(),
+        Over::Grid { draw: true } => "Draw mode (B): drag to draw notes, click a note to delete it".into(),
+        Over::Grid { draw: false } => "Double-click to add a note, drag to select".into(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -158,6 +209,22 @@ mod tests {
         assert!(out.iter().all(|x| x.c == Some(0.5)));
         assert!(typed(Field::Pitch, &ns, "H2", B).is_none());
         assert!(typed(Field::Velocity, &[n("a", 1, 0.0, 1.0, 127)], "127", B).is_none(), "nothing changes");
+    }
+
+    #[test]
+    fn drag_lines_read_like_the_old_roll() {
+        let x = n("a", 60, 960.0, 480.0, 100);
+        assert_eq!(drag_line(Dragging::Move { copy: true }, &x, B), "Copy C3 · 2.2.1");
+        assert_eq!(drag_line(Dragging::Length, &x, B), "Length 0.0.2");
+        assert_eq!(drag_line(Dragging::Velocity, &Note { r: Some(20.0), ..x.clone() }, B), "Velocity 80 to 100");
+        assert_eq!(drag_line(Dragging::Chance, &Note { c: Some(0.25), ..x }, B), "Chance 25%");
+    }
+
+    #[test]
+    fn hover_lines_name_the_note() {
+        let x = Note { lk: true, ..n("a", 60, 960.0, 480.0, 100) };
+        assert_eq!(hover_line(&Over::Note(&x), B), "C3 · velocity 100 · 2.2.1 · locked for agents");
+        assert!(hover_line(&Over::Key(62), B).starts_with("D3 · click"));
     }
 
     #[test]

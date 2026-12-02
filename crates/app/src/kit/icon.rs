@@ -56,9 +56,13 @@ pub fn glyph(icon: Icon, size: u8) -> Svg {
 /// A square tool button with an icon. `on` lights it grey (a toggle that is on); `danger` makes it red (Record while
 /// a take records). `name` is what VoiceOver reads.
 pub fn button(id: impl Into<gpui::ElementId>, icon: Icon, name: &'static str, on: bool, danger: bool) -> Stateful<Div> {
+    button_said(id, icon, name, on, danger, name)
+}
+/// `button` with its own words for the info bar (else its name). An element takes one hover listener, so words go
+/// in here rather than through a second `info::tip`.
+pub fn button_said(id: impl Into<gpui::ElementId>, icon: Icon, name: &'static str, on: bool, danger: bool, words: impl Into<String>) -> Stateful<Div> {
     let color = if danger || on { theme::c(theme::WHITE) } else { theme::c(theme::FG_2) };
-    div()
-        .id(id)
+    crate::info::tip(div().id(id), words)
         .role(Role::Button)
         .aria_label(name)
         .aria_toggled(if on || danger { Toggled::True } else { Toggled::False })
@@ -80,8 +84,11 @@ pub fn seg(id: impl Into<gpui::ElementId>) -> Stateful<Div> {
 /// One icon button in a `seg` (web `segBtn`: w-9 h-6, 1 px corners, text color fg): `bg` is its fill while on
 /// (fill-4 for a lit toggle, the accent for Loop, red while recording).
 pub fn seg_button(id: impl Into<gpui::ElementId>, icon: Icon, name: &'static str, on: Option<theme::Col>, color: theme::Col) -> Stateful<Div> {
-    div()
-        .id(id)
+    seg_button_said(id, icon, name, on, color, name)
+}
+/// `seg_button` with its own words for the info bar.
+pub fn seg_button_said(id: impl Into<gpui::ElementId>, icon: Icon, name: &'static str, on: Option<theme::Col>, color: theme::Col, words: impl Into<String>) -> Stateful<Div> {
+    crate::info::tip(div().id(id), words)
         .role(Role::Button)
         .aria_label(name)
         .aria_toggled(if on.is_some() { Toggled::True } else { Toggled::False })

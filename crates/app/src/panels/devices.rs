@@ -28,10 +28,11 @@ mod hw;
 mod look;
 #[path = "devices_card.rs"]
 mod card;
-pub(crate) use card::{arrow, tiny, LEAD_XS, VIEW_W};
+pub(crate) use card::{arrow, tiny, tiny_said, LEAD_XS, VIEW_W};
 
 pub const HEIGHT: f32 = 304.0; // Detail View: a fixed 304 px (Leo 2026-10-28)
 const PICKER_W: f32 = 240.0; // ds-ok: the web's picker card
+const POP_H: f32 = 260.0; // ds-ok: the web's picker pop-up (Inserts.tsx h-[260px])
 const ADD_W: f32 = 180.0; // ds-ok: the web's Add Plug-in card
 /// The picker lists at most this many plug-ins that match.
 const LIST_MAX: usize = 60;
@@ -203,6 +204,8 @@ pub struct DevicePanel {
     /// The ··· menu: which unit, where (window px).
     pub(super) menu: Option<(String, (f32, f32))>,
     pick: Option<Pick>,
+    /// Where the picker opens as a pop-up (a header's "+" or Swap…, in the window); None: in the chain.
+    pop_at: Option<(f32, f32)>,
     search: Entity<TextField>,
     query: String,
     /// Rename Rack…: which rack, and its name field.
@@ -263,7 +266,7 @@ impl DevicePanel {
         let surf = super::surf::SurfUi::new(cx);
         subs.push(surf.subscribe(cx));
         let sel_track = doc.read(cx).selected_track.clone();
-        DevicePanel { configuring: None, doc, lib: None, focus: cx.focus_handle(), sel: vec![], sel_track, menu: None, pick: None, search, query: String::new(), naming: None, scroll: gpui::ScrollHandle::new(), reveal: false, live: None, asked: Default::default(), asked_on: None, knob: None, mix: None, presets, surf, kit: Default::default(), focus_search: false, bands: Default::default(), colls: Default::default(), _subs: subs }
+        DevicePanel { configuring: None, doc, lib: None, focus: cx.focus_handle(), sel: vec![], sel_track, menu: None, pick: None, pop_at: None, search, query: String::new(), naming: None, scroll: gpui::ScrollHandle::new(), reveal: false, live: None, asked: Default::default(), asked_on: None, knob: None, mix: None, presets, surf, kit: Default::default(), focus_search: false, bands: Default::default(), colls: Default::default(), _subs: subs }
     }
     /// The app's plug-ins, for the picker (without one, Add Plug-in says none are listed).
     pub fn with_library(mut self, lib: Entity<Library>, cx: &mut Context<Self>) -> Self {
@@ -386,6 +389,12 @@ impl DevicePanel {
             let _ = live.client.send(&ClientMsg::Set { track: t, key: k, i: Some(i), id: None, v: v as f64 });
         }
         self.record_move(v, cx);
+        // The drag's readout in the info bar (web info.drag): the plug-in, the knob and its value as the plug-in says it.
+        if let Some(d) = self.knob.as_ref() {
+            let (pl, name, t, key, i) = (d.plugin.clone(), d.name.clone(), d.track.clone(), d.key.clone(), d.i);
+            let val = self.track(cx).and_then(|tr| (tr.id == t).then(|| self.knob_text(&tr, &key, i, cx)).flatten()).unwrap_or_else(|| format!("{:.0} %", v * 100.0));
+            crate::info::drag(cx, &format!("{pl} · {name}: {val} · Shift: fine"));
+        }
         cx.notify();
     }
     /// While playing in Touch or Latch the held knob's value goes to the recorder (when the parameter has a lane).
@@ -418,6 +427,7 @@ impl DevicePanel {
     }
     /// A drag ends: what it ended on is one Undo step ("Gain 6.0 dB" in the plug-in's name).
     fn knob_end(&mut self, cx: &mut Context<Self>) {
+        crate::info::drag(cx, "");
         let Some(d) = self.knob.take() else { return };
         cx.notify();
         if d.id.is_empty() { return; }
@@ -511,7 +521,8 @@ impl DevicePanel {
     /// A track header asks (its "+" line, an insert's Swap…, a plug-in dropped on it): the selected track is that one.
     fn doc_event(&mut self, ev: &super::DocEvent, cx: &mut Context<Self>) {
         match ev {
-            super::DocEvent::PickPlugin(swap) => {
+            super::DocEvent::PickPlugin { swap, at } => {
+                self.pop_at = *at;
                 self.sel_track = self.doc.read(cx).selected_track.clone();
                 self.sel = swap.iter().cloned().collect();
                 self.reveal = true;
@@ -533,6 +544,7 @@ impl DevicePanel {
     }
     fn open_picker(&mut self, pick: Pick, window: &mut Window, cx: &mut Context<Self>) {
         self.reveal = true;
+        self.pop_at = None;
         self.colls = editor_core::collections::Collections::load();
         self.pick = Some(pick);
         self.query.clear();
@@ -766,7 +778,7 @@ impl DevicePanel {
     }
     /// The picker (TrackView.tsx PluginPicker): the search, then with it empty the plug-ins in a collection first, each
     /// with its collections' squares, and a line on the keys. A press outside closes it.
-    fn picker(&self, midi: bool, cx: &mut Context<Self>) -> impl IntoElement {
+    fn picker(&self, midi: bool, pop: bool, cx: &mut Context<Self>) -> impl IntoElement {
         let total = self.lib.as_ref().map_or(0, |l| l.read(cx).plugins.len());
         let (kept, rest) = self.offered(cx);
         let inn = |p: &PluginDesc| (0..editor_core::presets::COLLECTIONS.len()).filter(|i| self.colls.has(&p.vendor, &p.name, *i)).collect::<Vec<_>>();
@@ -801,7 +813,9 @@ impl DevicePanel {
             .role(gpui::Role::Dialog)
             .aria_label(match &self.pick { Some(Pick::Swap(_)) => "Swap for", _ => if midi { "Add Plug-in or Instrument" } else { "Add Plug-in" } })
             .flex().flex_col().flex_none().w(px(PICKER_W)).h_full().gap(theme::sp(1.5)).p(theme::sp(2.))
-            .rounded(px(theme::R2)).bg(theme::c(theme::FILL_2)).border_1().border_color(theme::c(theme::FILL_2))
+            .rounded(px(theme::R2)).border_1()
+            .when(!pop, |d| d.bg(theme::c(theme::FILL_2)).border_color(theme::c(theme::FILL_2)))
+            .when(pop, |d| d.bg(theme::c(theme::FLOAT)).border_color(theme::ca(theme::WHITE, 0.1)).shadow(theme::shadow_pop()))
             .on_mouse_down_out(cx.listener(|p, _, _, cx| { if p.pick.is_some() { p.pick = None; cx.notify(); } }))
             .child(self.search.clone())
             .child(div().id("fx-picker-list").role(gpui::Role::ListBox).aria_label("Plug-ins").flex_1().min_h_0().overflow_y_scroll().flex().flex_col().gap(px(theme::LINE_W)).children(rows))
@@ -895,6 +909,35 @@ impl DevicePanel {
     }
 }
 
+impl DevicePanel {
+    /// The picker as a pop-up under a header's line (Inserts.tsx: 240 by 260 px, 4 px under it, kept on screen), drawn
+    /// by the window over everything, whether Track View shows or not.
+    pub fn pop(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+        let (x, y) = self.pop_at.filter(|_| self.pick.is_some())?;
+        if std::mem::take(&mut self.focus_search) {
+            let h = gpui::Focusable::focus_handle(self.search.read(cx), cx);
+            window.focus(&h, cx);
+        }
+        let midi = self.track(cx).is_some_and(|t| t.midi);
+        let el = div().occlude().w(px(PICKER_W)).h(px(POP_H)).text_color(theme::c(theme::FG)).child(self.picker(midi, true, cx));
+        Some(deferred(anchored().position(point(px(x), px(y) + theme::sp(1.))).snap_to_window_with_margin(theme::sp(2.)).child(el)).with_priority(2).into_any_element())
+    }
+}
+
+/// The window's holder for the picker's pop-up: it draws what `DevicePanel::pop` gives, and nothing while it is shut.
+pub struct PluginPop { devices: Entity<DevicePanel>, _sub: gpui::Subscription }
+impl PluginPop {
+    pub fn new(devices: Entity<DevicePanel>, cx: &mut Context<Self>) -> Self {
+        let _sub = cx.observe(&devices, |_, _, cx| cx.notify());
+        PluginPop { devices, _sub }
+    }
+}
+impl Render for PluginPop {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        div().children(self.devices.update(cx, |d, cx| d.pop(window, cx)))
+    }
+}
+
 fn glyph_dots() -> crate::kit::glyph::Glyph { crate::kit::glyph::Glyph::Dots }
 fn glyph_chevron() -> crate::kit::glyph::Glyph { crate::kit::glyph::Glyph::Chevron }
 
@@ -946,7 +989,7 @@ impl Render for DevicePanel {
             row.push(el);
         }
         let midi = t.midi;
-        let picker = self.pick.is_some().then(|| self.picker(midi, cx).into_any_element());
+        let picker = (self.pick.is_some() && self.pop_at.is_none()).then(|| self.picker(midi, false, cx).into_any_element());
         let add = div().id("fx-add")
             .drag_over::<FxDrag>(|s, _, _, _| s.border_color(theme::c(theme::ACCENT)))
             .drag_over::<PluginDrag>(|s, _, _, _| s.border_color(theme::c(theme::ACCENT)))
