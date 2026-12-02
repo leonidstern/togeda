@@ -250,11 +250,18 @@ impl Peaks {
     /// Picks the coarsest level still at least as fine as `frames_per_px` and returns
     /// `(min, max)` in -1..1 for channel 0 across `[from_frame, from_frame + px * frames_per_px)`, one per pixel.
     pub fn columns(&self, from_frame: u64, frames_per_px: f64, px: usize) -> Vec<(f32, f32)> {
+        self.columns_at(from_frame as f64, frames_per_px, px)
+    }
+    /// As `columns`, from a frame that may be fractional or before the file (those columns are silent): the timeline
+    /// asks for columns tied to the file's frame 0 (editor_core::samples::Grid), so scrolling never re-cuts them.
+    pub fn columns_at(&self, from_frame: f64, frames_per_px: f64, px: usize) -> Vec<(f32, f32)> {
         let lv = self.levels.iter().rev().find(|l| l.frames_per_peak as f64 <= frames_per_px.max(1.0)).unwrap_or(&self.levels[0]);
         let per = lv.frames_per_peak as f64;
         (0..px).map(|i| {
-            let a = ((from_frame as f64 + i as f64 * frames_per_px) / per) as usize;
-            let b = (((from_frame as f64 + (i + 1) as f64 * frames_per_px) / per).ceil() as usize).max(a + 1);
+            let (fa, fb) = (from_frame + i as f64 * frames_per_px, from_frame + (i + 1) as f64 * frames_per_px);
+            if fb <= 0.0 { return (0.0, 0.0); }
+            let a = (fa.max(0.0) / per) as usize;
+            let b = ((fb / per).ceil() as usize).max(a + 1);
             let (mut lo, mut hi) = (127i16, -127i16);
             for p in a..b.min(lv.count as usize) {
                 let (l, h) = lv.data[p * self.channels as usize];

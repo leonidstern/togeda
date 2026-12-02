@@ -104,6 +104,34 @@ pub fn sample_at(data: &[f32], t: f64) -> f32 {
     v as f32
 }
 
+/// Waveform columns tied to the audio, not to the window's edge. Column `j` covers the file's frames from `j` columns'
+/// worth after its frame 0 and is drawn at `x(j)`, where `origin` (the screen x of the file's frame 0) is snapped to a
+/// device pixel. Scrolling then slides the same columns along, whole device pixels at a time, instead of cutting the
+/// audio into new columns at every sub-pixel scroll (which made the waveforms shimmer: "wobbly").
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Grid {
+    /// The file's frame 0 on screen, on a device pixel.
+    pub origin: f64,
+    /// Columns a step wide from `origin`.
+    pub step: f64,
+    /// The first column on show (negative before the file's start) and how many cover `[from, to)`, one past the end.
+    pub first: i64,
+    pub n: usize,
+}
+impl Grid {
+    pub fn new(origin: f64, from: f64, to: f64, step: f64, dpr: f64) -> Grid {
+        let dpr = dpr.max(1.0);
+        let origin = (origin * dpr).round() / dpr;
+        let first = ((from - origin) / step).floor() as i64;
+        let last = ((to - origin) / step).ceil() as i64;
+        Grid { origin, step, first, n: (last - first + 1).max(1) as usize }
+    }
+    /// Screen x of the `k`th column on show.
+    pub fn x(&self, k: usize) -> f64 {
+        self.origin + (self.first + k as i64) as f64 * self.step
+    }
+}
+
 /// What a deep-zoomed waveform draws, `n` pixel columns from source frame `f0` at `fpp` frames a pixel, from `data`
 /// (starting at source frame `off`): a column's lowest and highest sample while it holds `CURVE` frames or more, else
 /// the curve the samples make, one point a column. None where the column is outside the samples.
@@ -128,6 +156,25 @@ pub fn columns(data: &[f32], off: u64, f0: f64, fpp: f64, n: usize) -> Vec<Optio
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn grid_columns_stay_on_the_audio_while_scrolling() {
+        // Scrolled by a third of a pixel, then by 10.25 px: the same columns of audio, moved along (dpr 2).
+        let a = Grid::new(100.0, 40.0, 400.0, 2.0, 2.0);
+        for d in [0.33, 10.25, -7.9] {
+            let b = Grid::new(100.0 + d, 40.0, 400.0, 2.0, 2.0);
+            let shift = b.origin - a.origin;
+            assert!((shift * 2.0 - (shift * 2.0).round()).abs() < 1e-9, "moves whole device pixels");
+            // A column of audio keeps its index, so the same frames: only where it is drawn moves.
+            let j = 60;
+            let xa = a.x((j - a.first) as usize);
+            let xb = b.x((j - b.first) as usize);
+            assert!(((xb - xa) - shift).abs() < 1e-9);
+        }
+        // The columns cover the whole visible stretch.
+        let g = Grid::new(13.37, 40.0, 400.0, 2.0, 1.0);
+        assert!(g.x(0) <= 40.0 && g.x(g.n - 1) >= 400.0);
+    }
 
     #[test]
     fn zoom_limit_is_16_px_a_sample() {
