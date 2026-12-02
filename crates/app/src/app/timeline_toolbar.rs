@@ -35,6 +35,9 @@ pub struct Tb {
     /// The status line as last seen, and the message showing at the bottom (web Toast.tsx) with its number.
     pub seen: String,
     pub toast: Option<(String, u64)>,
+    /// Toasts made so far (each timer clears only its own) and the message waiting behind an error's OK.
+    pub toast_n: u64,
+    pub toast_next: Option<String>,
 }
 
 impl Default for Tb { fn default() -> Tb { Tb::load() } }
@@ -53,6 +56,8 @@ impl Tb {
             nav: super::timeline_nav::Nav::load(),
             seen: String::new(),
             toast: None,
+            toast_n: 0,
+            toast_next: None,
         }
     }
 }
@@ -265,6 +270,8 @@ impl Timeline {
     /// Import and Export, the loop fields, then the people.
     pub(in crate::app) fn toolbar(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let w = f32::from(window.viewport_size().width);
+        // The playhead from the transport: the Session View hides the timeline, whose render refreshes it.
+        if self.want_playing { if let Some(l) = self.live() { self.view.playhead = l.beat_of_frame(l.transport().pos); } }
         let pad_l = if !window.is_fullscreen() && !self.in_shell { CHROME_W } else { 0.0 };
         let has_doc = self.doc.is_some();
         let picture = self.doc.as_ref().is_some_and(|d| d.read(cx).song.picture.video.is_some());
@@ -275,15 +282,18 @@ impl Timeline {
         let wide = w >= 1360.0;
         let name_w = (self.data.project.name.chars().count() as f32 * 7.5).clamp(72.0, 320.0);
         let people = self.crowd.people.len().min(5) as f32;
-        let centre = 116.0 + 148.0 + 250.0 + if picture { 130.0 } else { 0.0 } + 16.0;
-        let half = (w - pad_l - 24.0 - centre) / 2.0;
+        // Without a system menu for More (Linux), Import and Export stay in the strip.
+        let more = kit::menu::native(cx);
         let need = |fold: usize| {
-            let left = 32.0 + name_w + if self.in_session { 0.0 } else if fold < 1 { 200.0 } else if fold < 2 { 140.0 } else { 70.0 } + 24.0;
+            // The centre loses the loop fields at 4; both views reserve the same room, so Tab never moves the position.
+            let centre = 116.0 + if fold < 4 { 148.0 } else { 44.0 } + 250.0 + if picture { 130.0 } else { 0.0 } + 16.0;
+            let half = (w - pad_l - 24.0 - centre) / 2.0;
+            let left = 32.0 + 72.0f32.max(name_w.min(half - 130.0)) + if fold < 1 { 200.0 } else if fold < 2 { 140.0 } else { 70.0 } + 24.0;
             let ppl = if fold >= 6 || people == 0.0 { 0.0 } else if fold >= 2 { 24.0 } else { people * 18.0 + 6.0 };
-            let right = ppl + if fold < 3 { 196.0 } else { 120.0 + 50.0 } + if picture { 90.0 } else { 0.0 } + 16.0;
-            left.max(right)
+            let right = ppl + if fold < 3 || !more { 196.0 } else { 120.0 + 50.0 } + if picture { 90.0 } else { 0.0 } + 16.0;
+            left.max(right) <= half
         };
-        let fold = [0usize, 1, 2, 3, 4, 6].into_iter().find(|f| need(*f) <= half).unwrap_or(6);
+        let fold = [0usize, 1, 2, 3, 4, 6].into_iter().find(|f| need(*f)).unwrap_or(6);
         let gap = px(if wide { 8.0 } else { 6.0 });
         let name = self.data.project.name.clone();
         let session = self.in_session;
@@ -298,7 +308,7 @@ impl Timeline {
                 "Show or Hide Browser",
             ))
             .child(info::tip(
-                gpui::div().id("project-name").flex_none().min_w(px(72.)).max_w(px(320.)).font_weight(gpui::FontWeight::MEDIUM).line_height(gpui::relative(1.2)).line_clamp(2).child(name.clone()), // ds-ok: the web name is 72-320 px wide
+                gpui::div().id("project-name").flex_shrink(1.).min_w(px(72.)).max_w(px(320.)).font_weight(gpui::FontWeight::MEDIUM).line_height(gpui::relative(1.2)).line_clamp(2).child(name.clone()), // ds-ok: the web name is 72-320 px wide
                 format!("{name}: this project."),
             ))
             .child(gpui::div().flex_1());
@@ -410,7 +420,7 @@ impl Timeline {
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(ToolbarEvent::Side("versions")))))
                 .child(info::tip(icon::seg_button("share", Icon::Share, "Share", None, theme::FG), "Share: invite people, set who can edit, or send the mix for review.")
                     .on_click(|_, window, cx| window.dispatch_action(Box::new(commands::Share), cx)));
-            if fold < 3 {
+            if fold < 3 || !more {
                 strip = strip
                     .child(info::tip(icon::seg_button("export", Icon::Export, "Export", None, theme::FG), "Export (Cmd+Shift+R): the mix, stems, an AAF or video.")
                         .on_click(|_, window, cx| window.dispatch_action(Box::new(commands::Export), cx)))
@@ -418,7 +428,7 @@ impl Timeline {
                         .on_click(|_, window, cx| window.dispatch_action(Box::new(commands::ImportAudio), cx)));
             }
             right = right.child(strip);
-            if fold >= 3 {
+            if fold >= 3 && more {
                 // What folded goes in More (Toolbar.tsx `toolbar-more`).
                 right = right.child(kit::Tool::new("toolbar-more", "More").on_click(cx.listener(|_, ev: &gpui::ClickEvent, window, cx| {
                     let items = vec![
@@ -511,14 +521,9 @@ impl Timeline {
             // The app's connection isn't a message: the info bar says whether audio is ready.
             let quiet = status.is_empty() || ["Connecting", "Connected", "No app"].iter().any(|p| status.starts_with(p));
             if !quiet {
-                let n = self.tb.toast.as_ref().map_or(0, |t| t.1) + 1;
-                self.tb.toast = Some((status.to_string(), n));
-                if !is_error(status) {
-                    cx.spawn(async move |this, cx| {
-                        cx.background_executor().timer(std::time::Duration::from_secs(6)).await;
-                        let _ = this.update(cx, |t, cx| { if t.tb.toast.as_ref().is_some_and(|x| x.1 == n) { t.tb.toast = None; cx.notify(); } });
-                    }).detach();
-                }
+                // An error stays until OK: a newer message waits behind it.
+                if self.tb.toast.as_ref().is_some_and(|t| is_error(&t.0)) { self.tb.toast_next = Some(status.to_string()); }
+                else { self.show_toast(status.to_string(), cx); }
             }
         }
         let (text, _) = self.tb.toast.clone()?;
@@ -531,10 +536,29 @@ impl Timeline {
                         .shadow(theme::shadow_pop()).text_size(px(theme::T_SM)).text_color(theme::c(theme::FG)).occlude()
                         .when(err, |d| d.child(gpui::div().flex_none().size(theme::sp(2.)).rounded_full().bg(theme::c(theme::DANGER))))
                         .child(gpui::div().min_w_0().child(text))
-                        .when(err, |d| d.child(kit::Push::new("toast-ok", "OK").small().on_click(cx.listener(|t, _, _, cx| { t.tb.toast = None; cx.notify(); })))),
+                        .when(err, |d| d.child(kit::Push::new("toast-ok", "OK").small().on_click(cx.listener(|t, _, _, cx| {
+                            t.tb.toast = None;
+                            if let Some(next) = t.tb.toast_next.take() { t.show_toast(next, cx); }
+                            cx.notify();
+                        })))),
                 )
                 .into_any_element(),
         )
+    }
+}
+
+impl Timeline {
+    fn show_toast(&mut self, text: String, cx: &mut Context<Self>) {
+        self.tb.toast_n += 1;
+        let n = self.tb.toast_n;
+        let err = is_error(&text);
+        self.tb.toast = Some((text, n));
+        if !err {
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(std::time::Duration::from_secs(6)).await;
+                let _ = this.update(cx, |t, cx| { if t.tb.toast.as_ref().is_some_and(|x| x.1 == n) { t.tb.toast = None; cx.notify(); } });
+            }).detach();
+        }
     }
 }
 

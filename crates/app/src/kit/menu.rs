@@ -56,6 +56,8 @@ pub struct Menu {
     on_close: Option<Rc<dyn Fn(&mut Window, &mut App)>>,
     /// A submenu: its parent closes it on a click outside both.
     nested: bool,
+    /// The rows' text size: a small Select's menu is as small as its button (web `smallItem`).
+    size: f32,
 }
 
 /// The open submenu (by row) and where it was drawn, so a click in it isn't a click outside its parent.
@@ -63,10 +65,11 @@ struct SubState { open: Option<usize>, area: Rc<Cell<Option<Bounds<Pixels>>>> }
 
 impl Menu {
     pub fn new(id: impl Into<ElementId>, items: Vec<MenuItem>) -> Self {
-        Menu { id: id.into(), items, min_w: 160., on_close: None, nested: false }
+        Menu { id: id.into(), items, min_w: 160., on_close: None, nested: false, size: theme::T_BASE }
     }
     /// At least as wide as the button that opened it.
     pub fn min_w(mut self, w: f32) -> Self { self.min_w = w; self }
+    pub fn text_size(mut self, size: f32) -> Self { self.size = size; self }
     /// Called after an item runs and on a click outside.
     pub fn on_close(mut self, f: impl Fn(&mut Window, &mut App) + 'static) -> Self { self.on_close = Some(Rc::new(f)); self }
 }
@@ -80,6 +83,7 @@ impl RenderOnce for Menu {
         if shown.is_none() { area.set(None); }
         let id = self.id.clone();
         let min_w = self.min_w;
+        let size = self.size;
         div()
             .id(self.id)
             .role(gpui::Role::Menu)
@@ -92,7 +96,7 @@ impl RenderOnce for Menu {
             .border_1()
             .border_color(theme::ca(theme::WHITE, 0.1))
             .shadow(theme::shadow_pop())
-            .text_size(px(theme::T_BASE))
+            .text_size(px(self.size))
             .text_color(theme::c(theme::FG))
             .when_some(close.clone().filter(|_| !self.nested), |d, f| {
                 let area = area.clone();
@@ -135,7 +139,7 @@ impl RenderOnce for Menu {
                     .child(t).into_any_element(),
                 MenuItem::Sub { label, items } => {
                     let o = open.clone();
-                    let mut sub = Menu::new(ElementId::NamedChild(std::sync::Arc::new(id.clone()), format!("sub-{i}").into()), items).min_w(min_w);
+                    let mut sub = Menu::new(ElementId::NamedChild(std::sync::Arc::new(id.clone()), format!("sub-{i}").into()), items).min_w(min_w).text_size(size);
                     sub.on_close = close.clone();
                     sub.nested = true;
                     let area = area.clone();

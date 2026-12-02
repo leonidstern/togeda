@@ -60,7 +60,8 @@ impl Render for TabRow {
             .border_color(theme::c(theme::EDGE))
             .text_size(px(theme::T_SM))
             .text_color(theme::c(theme::FG_2))
-            .children(self.tabs.iter().enumerate().map(|(i, t)| {
+            // More tabs than fit scroll sideways; + and the empty title bar stay in view.
+            .child(div().id("tab-list").flex().items_stretch().min_w_0().flex_shrink(1.).overflow_x_scroll().children(self.tabs.iter().enumerate().map(|(i, t)| {
                 let on = i == front;
                 div()
                     .id(i)
@@ -101,7 +102,7 @@ impl Render for TabRow {
                                 cx.emit(TabEvent::Close(i))
                             })),
                     )
-            }))
+            })))
             .child(
                 div()
                     .id("new-tab")

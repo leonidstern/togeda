@@ -103,6 +103,7 @@ impl RenderOnce for Select {
                             .child(
                                 Menu::new("select-menu", items)
                                     .min_w(self.width)
+                                    .text_size(if self.small { theme::T_MICRO } else { theme::T_BASE })
                                     .on_close(move |w, cx| c2(w, cx)),
                             ),
                     ),

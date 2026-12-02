@@ -195,6 +195,8 @@ impl Shell {
         let browser_open = crate::prefs::get_bool("browser").unwrap_or(true);
         let side_open = crate::prefs::get("side").and_then(|v| match v.as_str() { Some("chat") => Some("chat"), Some("versions") => Some("versions"), _ => None });
         timeline.update(cx, |t, _| { t.browser_open = browser_open; t.side_open = side_open; });
+        // The side panel opens on the tab it was closed on.
+        if let (Some(tab), Some((_, _, side))) = (side_open, &panels) { side.update(cx, |s, cx| s.show(tab, cx)); }
         let shell = Shell { toolbar, browser_open, side_open, timeline, panels, doc, mix, session: None, in_session: false, roll, clip_view, point_view, detail, info, audio: None, sheet: None, export_cancel: None, share_behind: None, review_behind: None, opened: std::time::Instant::now(), loader_done: false, missing_closed: false, missing_list: false, conform_ask, win: None };
         shell.claim_sign_in(cx);
         shell
@@ -756,6 +758,7 @@ impl Render for Shell {
             .on_action(cx.listener(|this, _: &commands::AppSettings, window, cx| this.open_app_settings(window, cx)))
             .on_action(cx.listener(|this, _: &commands::SendFeedback, window, cx| this.open_feedback(window, cx)))
             .on_action(cx.listener(|this, _: &commands::KeyboardShortcuts, window, cx| this.open_shortcuts(window, cx)))
+                .child(self.toolbar.clone())
                 .child(div().flex_1().min_h_0().child(self.timeline.clone())).child(self.info.clone())
                 .children(floating)
                 .children(self.sheet.clone().map(|v| div().absolute().inset_0().occlude().child(v)));
