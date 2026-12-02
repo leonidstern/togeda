@@ -100,6 +100,8 @@ impl Render for Keys {
 /// every key it is typed.
 #[gpui::test]
 fn a_key_runs_its_command_but_never_while_a_text_field_is_typed_in(cx: &mut TestAppContext) {
+    // The keyboard binds the saved key set: not while another test has Live or Logic saved.
+    let _g = crate::commands::PREFS_TEST.lock().unwrap_or_else(|e| e.into_inner());
     cx.update(|cx| { crate::kit::init(cx); crate::commands::init(cx); });
     let (view, cx) = cx.add_window_view(|_, cx| Keys { focus: cx.focus_handle(), field: cx.new(|cx| crate::kit::field::TextField::new("Name", cx)), ran: vec![], loose: vec![] });
     view.update_in(cx, |v, window, cx| window.focus(&v.focus, cx));
@@ -120,6 +122,7 @@ fn a_key_runs_its_command_but_never_while_a_text_field_is_typed_in(cx: &mut Test
 fn picking_a_key_set_rebinds_the_keyboard(cx: &mut TestAppContext) {
     let _g = crate::commands::PREFS_TEST.lock().unwrap_or_else(|e| e.into_inner());
     let dir = std::env::temp_dir().join(format!("togeda-keys-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir); // a run before this one with the same process id (the Mac runner keeps temp)
     std::fs::create_dir_all(&dir).unwrap();
     unsafe { std::env::set_var("DAW_BRIDGE_DATA", &dir); }
     cx.update(|cx| { crate::kit::init(cx); crate::commands::init(cx); });
@@ -134,6 +137,8 @@ fn picking_a_key_set_rebinds_the_keyboard(cx: &mut TestAppContext) {
     assert_eq!(view.read_with(cx, |v, _| v.ran.clone()), ["split", "split"], "Live has no B; Cmd+E still splits");
     assert_eq!(view.read_with(cx, |v, _| v.loose.clone()), ["b"], "Live's B reaches the view");
     assert_eq!(crate::commands::KeySet::saved(), crate::commands::KeySet::Live);
+    crate::commands::KeySet::ProTools.save(); // the next test that binds keys starts on the default again
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// File › Share… with no Togeda app connected says so and Esc closes it; with the fixture's real project behind it.
@@ -239,9 +244,10 @@ fn the_trace_names_presses_and_says_what_they_did(cx: &mut TestAppContext) {
     cx.simulate_click(point(px(20.), px(10.)), Modifiers::default()); // on the button // ds-ok: a test's own layout
     cx.run_until_parked();
     assert!(lines().iter().any(|l| l == "press trace-push #panel"), "{:?}", lines());
-    // The trace is the process's own, so another test running beside this one can end the probe early: try a few times.
+    // The trace is the process's own, so another test running beside this one can end the probe early: try again until
+    // the others are done (the whole library runs in a few seconds; on the Mac runner 5 tries weren't enough).
     let mut did = false;
-    for _ in 0..5 {
+    for _ in 0..40 {
         cx.simulate_click(point(px(300.), px(200.)), Modifiers::default()); // nothing there // ds-ok: a test's own layout
         cx.run_until_parked();
         assert!(lines().iter().any(|l| l.starts_with("press #panel at 300,200")), "{:?}", lines());

@@ -58,14 +58,6 @@ pub fn remove_points(node: &str, target: &str, ids: &[String]) -> LaneEdit {
     e
 }
 
-/// Typed Time and Value of one point (Bitwig's Inspector): either may be left as it is.
-pub fn set_point(node: &str, target: &str, p: &AutoPt, tick: Option<f64>, v: Option<f64>) -> LaneEdit {
-    let mut e = LaneEdit::new("Edit Automation Point", node, target);
-    let (t, v) = (tick.map_or(p.tick, |t| t.round().max(0.0)), v.map_or(p.v, |v| clamp(target, v)));
-    if t != p.tick || v != p.v { e.put.push(put_of(p, t, v)); }
-    e
-}
-
 /// The picked points moved together by `dt` ticks (typed Time: the first one lands on the typed tick, the others keep
 /// their spacing; nothing goes before tick 0).
 pub fn shift_points(node: &str, target: &str, picked: &[AutoPt], dt: f64) -> LaneEdit {
@@ -243,13 +235,6 @@ mod tests {
         let e = remove_points("t", "vol", &["a".into(), "b".into()]);
         assert_eq!((e.name, e.remove.len()), ("Delete Automation Points", 2));
         assert_eq!(remove_points("t", "vol", &["a".into()]).name, "Delete Automation Point");
-    }
-    #[test]
-    fn typed_time_and_value() {
-        let a = p("a", 960.0, 0.0, 0);
-        let e = set_point("t", "vol", &a, Some(1920.4), Some(-200.0));
-        assert_eq!(at(&e, "a"), (1920.0, -60.0));
-        assert!(set_point("t", "vol", &a, None, None).is_empty());
     }
     #[test]
     fn preview_shows_the_lane_after_the_edit() {

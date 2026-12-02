@@ -24,16 +24,6 @@ pub fn track_name(song: &project::Song, id: &str) -> String {
 /// Commit Track on a track with outboard gear: the app can't print it, so nothing starts.
 pub const GEAR_NOT_IN_APP: &str = "Outboard gear prints in real time, which the Togeda app can't do yet. Bypass the Hardware Insert or Instrument to commit the rest.";
 
-/// What a gear print's late blocks mean: `Ok(true)` print again (the first one missed), `Ok(false)` it is fine, `Err`
-/// the sentence when the second one missed too (client.ts render).
-pub fn gear_print_outcome(late: i64, second: bool) -> Result<bool, String> {
-    match (late > 0, second) {
-        (false, _) => Ok(false),
-        (true, false) => Ok(true),
-        (true, true) => Err("The outboard gear print missed its timing twice (the computer was too busy). Close other apps or raise Buffer Size in the Audio menu, then try again.".into()),
-    }
-}
-
 /// Hardware Instrument (else Hardware Insert).
 pub fn is_instrument(plugin: &str) -> bool { plugin == "Hardware:Instrument" }
 
@@ -107,13 +97,6 @@ mod tests {
         assert_eq!(step_of(&l, "out"), 2);
         assert_eq!(value_of_step(&l[0], 4), 1.0);
         assert_eq!(step_of(&l, "none"), 0);
-    }
-    #[test]
-    fn a_late_gear_print_runs_once_more_then_fails() {
-        assert_eq!(gear_print_outcome(0, false), Ok(false));
-        assert_eq!(gear_print_outcome(3, false), Ok(true));
-        assert_eq!(gear_print_outcome(0, true), Ok(false));
-        assert!(gear_print_outcome(1, true).unwrap_err().starts_with("The outboard gear print missed its timing twice"));
     }
     #[test]
     fn only_gear_that_is_on_makes_a_print_real_time() {

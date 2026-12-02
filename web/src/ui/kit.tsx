@@ -82,7 +82,6 @@ export function ToolToggle({ className, children, ...p }: ToggleButtonProps & { 
 export function Seg({ className, children, ...p }: { className?: string; children: ReactNode; role?: string; "aria-label"?: string; "data-group"?: string }) {
   return <div {...p} className={cx("flex gap-0.5 p-0.5 rounded-2 bg-fill-2", className)}>{children}</div>;
 }
-export const segItem = "h-6 px-3 border-0 rounded-1 bg-transparent text-fg-2 inline-flex items-center justify-center whitespace-nowrap disabled:opacity-40";
 export const segItemSm = "h-ctl-xs px-2 border-0 rounded-1 bg-transparent text-sm text-fg-2 inline-flex items-center justify-center whitespace-nowrap disabled:opacity-40";
 export const segOn = "!bg-fill-4 !text-fg";
 
@@ -146,58 +145,12 @@ export const sheetBody = "px-5 pt-4.5 pb-4 flex flex-col gap-3.5";
 export const sheetH2 = "m-0 text-title font-medium";
 export const sheetH3 = "m-0 mb-1.5 text-xs font-medium text-fg-2";
 
-/** Words for the info bar about the control inside (arrange/info.ts). No tooltip: Leo wants full text, not hovers (2026-10-27). */
-export function Tip({ text, children }: { text: string; children: ReactElement }) {
-  return <span className="contents" data-info={text}>{children}</span>;
-}
-
 // ---------- Menus, pop-up buttons, check boxes (Leo 2026-10-27: our own
 // controls only, never the browser's) ----------
 
 /** A menu row's check column: the check by the current choice, else the same room. */
 export const MenuCheck = ({ on, small }: { on?: boolean; small?: boolean }) =>
   <span className={cx(small ? "w-2.5 [&_svg]:size-2.5" : "w-4", "flex-none inline-flex")} aria-hidden="true">{on && <Icon name="check" />}</span>;
-
-/**
- * A text field that opens for typing keeps the keyboard: it takes focus on
- * mount and again over the next frames, because a menu or dialog closing
- * around it puts focus back where it was, and the typed name then ran as
- * shortcuts (scenario run, 2026-10-28). `early()` is true while that can
- * happen, so a blur then isn't the user leaving the field. A key or pointer
- * press ends the hold.
- */
-export function useTypingFocus<T extends HTMLElement>() {
-  const ref = useRef<T>(null);
-  const born = useRef(0);
-  useEffect(() => {
-    born.current = performance.now();
-    let n = 0, raf = 0;
-    // Once the user presses a key or the pointer, focus is theirs: Down from
-    // a plug-in search into its list stays in the list.
-    const mine = () => { n = 4; cancelAnimationFrame(raf); };
-    const hold = () => {
-      const el = ref.current;
-      if (el && document.activeElement !== el) el.focus();
-      if (++n < 4) raf = requestAnimationFrame(hold);
-    };
-    hold();
-    addEventListener("keydown", mine, true);
-    addEventListener("pointerdown", mine, true);
-    return () => { mine(); removeEventListener("keydown", mine, true); removeEventListener("pointerdown", mine, true); };
-  }, []);
-  const early = () => performance.now() - born.current < 300;
-  return { ref, early };
-}
-
-/**
- * A name that may wrap onto a second line breaks where a word would: between
- * camel-case parts and after - _ . / (AUMatrix|Reverb, Pro-|Q 4), and only
- * mid-word when one part alone is wider than the line (Leo 2026-10-28).
- */
-export function nameBreaks(name: string): ReactNode {
-  const parts = name.split(/(?<=[a-z\d])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z]{2})|(?<=[-_./])(?=\S)/);
-  return parts.length < 2 ? name : parts.flatMap((p, i) => (i ? [<wbr key={i} />, p] : [p]));
-}
 
 /** A menu's panel and its rows, as in the right-click menus (ContextMenu.tsx). */
 /** Anything that pops up over the page: menus, pop-overs, the Picture window, toasts. */

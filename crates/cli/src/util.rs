@@ -1,7 +1,7 @@
 //! Small helpers shared by the commands: JavaScript-flavored numbers and dates, paths, ids.
 use std::path::{Component, Path, PathBuf};
 
-pub fn now_ms() -> f64 { std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| d.as_millis() as f64) }
+pub use togeda_project::util::now_ms;
 pub use togeda_project::util::js_round;
 
 /// `x.toFixed(d)`: the exact binary value rounded half up (Rust's `{:.d}` rounds half to even), "-0.0" never.
@@ -105,15 +105,8 @@ pub fn resolve(p: &str) -> PathBuf {
 }
 pub fn basename(p: &Path) -> String { p.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default() }
 pub fn stem(p: &Path) -> String { p.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default() }
-pub fn uuid() -> String {
-    let mut b = [0u8; 16];
-    getrandom::getrandom(&mut b).expect("random");
-    b[6] = b[6] & 0x0f | 0x40;
-    b[8] = b[8] & 0x3f | 0x80;
-    let h: String = b.iter().map(|x| format!("{x:02x}")).collect();
-    format!("{}-{}-{}-{}-{}", &h[0..8], &h[8..12], &h[12..16], &h[16..20], &h[20..32])
-}
-pub fn hex(b: &[u8]) -> String { b.iter().map(|x| format!("{x:02x}")).collect() }
+pub use togeda_project::util::uuid_v4 as uuid;
+pub use togeda_project::util::hex;
 pub use togeda_project::audio::sha256_hex;
 
 /// JavaScript's `Number(text)`: trimmed, "" is 0, 0x/0o/0b prefixes, else a decimal; NaN when it isn't a number.

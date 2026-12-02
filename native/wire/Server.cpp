@@ -1,10 +1,6 @@
 #include "Server.h"
 #include "Util.h"
 
-#ifdef _WIN32
-#include <winsock2.h>
-#include <ws2tcpip.h>
-#else
 #include <arpa/inet.h>
 #include <cerrno>
 #include <fcntl.h>
@@ -13,7 +9,6 @@
 #include <poll.h>
 #include <sys/socket.h>
 #include <unistd.h>
-#endif
 
 #include <mbedtls/base64.h>
 #include <mbedtls/sha1.h>
@@ -33,27 +28,12 @@ namespace bridge {
 namespace {
 
 // The few socket calls that differ between Winsock and POSIX.
-#ifdef _WIN32
-using pollfd_t = WSAPOLLFD;
-int pollSockets(pollfd_t* fds, unsigned n, int ms) { return WSAPoll(fds, ULONG(n), ms); }
-void closeSocket(Sock s) { ::closesocket(s); }
-bool wouldBlock() {
-    const int e = WSAGetLastError();
-    return e == WSAEWOULDBLOCK || e == WSAEINTR;
-}
-void setNonBlocking(Sock s) {
-    u_long one = 1;
-    ::ioctlsocket(s, FIONBIO, &one);
-}
-constexpr int kShutBoth = SD_BOTH;
-#else
 using pollfd_t = pollfd;
 int pollSockets(pollfd_t* fds, unsigned n, int ms) { return ::poll(fds, nfds_t(n), ms); }
 void closeSocket(Sock s) { ::close(s); }
 bool wouldBlock() { return errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR; }
 void setNonBlocking(Sock s) { fcntl(s, F_SETFL, fcntl(s, F_GETFL) | O_NONBLOCK); }
 constexpr int kShutBoth = SHUT_RDWR;
-#endif
 
 // Wakes a connection's poll from other threads: a loopback UDP socket
 // connected to itself (Windows can't poll pipes, so both platforms use it).
@@ -412,22 +392,10 @@ Server::Server(ServerHandlers handlers) : handlers_(std::move(handlers)) {}
 Server::~Server() { stop(); }
 
 bool Server::start(int port) {
-#ifdef _WIN32
-    static const bool wsa = [] {
-        WSADATA d;
-        return WSAStartup(MAKEWORD(2, 2), &d) == 0;
-    }();
-    if (!wsa) return false;
-#endif
     listenFd_ = ::socket(AF_INET, SOCK_STREAM, 0);
     if (listenFd_ == kNoSocket) return false;
     int one = 1;
-#ifdef _WIN32
-    // Windows' SO_REUSEADDR would let a second bridge take the port; this refuses it.
-    ::setsockopt(listenFd_, SOL_SOCKET, SO_EXCLUSIVEADDRUSE, reinterpret_cast<const char*>(&one), sizeof one);
-#else
     ::setsockopt(listenFd_, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
-#endif
     sockaddr_in a{};
     a.sin_family = AF_INET;
     a.sin_port = htons(uint16_t(port));

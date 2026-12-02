@@ -197,7 +197,7 @@ impl Timeline {
             MenuItem::new("Keep Picture on Top", dispatch(|| Box::new(commands::PictureOnTop))).checked(self.picture_top.is_some()),
             MenuItem::Divider,
             MenuItem::new(if docked { "Float Picture Window" } else { "Dock in Detail View" }, move |_, cx| { m2.update(cx, |t, cx| t.dock_picture(!docked, cx)).ok(); }),
-            MenuItem::new("Hide Picture Window", move |_, cx| { m3.update(cx, |t, cx| if t.picture_on { t.toggle_picture(cx) }).ok(); }).key("⌥V"),
+            MenuItem::new("Hide Picture Window", move |_, cx| { m3.update(cx, |t, cx| if t.picture_on { t.toggle_picture(cx) }).ok(); }).command_key("Show Picture Window"),
         ]
     }
 

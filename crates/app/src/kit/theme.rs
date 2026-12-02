@@ -106,14 +106,10 @@ pub use project::PALETTE as TRACK;
 pub use project::PALETTE as PERSON;
 
 // Type: one font, six sizes, two weights (Regular and Medium), the web's line height.
-/// The UI font (Leo 2026-12-01, "i like display more"): SF Pro Display at every size on a Mac, as the web's
-/// `--font-sans`. Where SF Pro Display isn't installed, the Mac's system font (SF Pro, Text at small sizes); off a Mac,
-/// Inter (bundled, fonts/; the web ships the same Inter). `load_fonts` picks it once at start.
-pub const FONT_DISPLAY: &str = "SF Pro Display";
-#[cfg(target_os = "macos")]
-const FONT_FALLBACK: &str = ".SystemUIFont";
-#[cfg(not(target_os = "macos"))]
-const FONT_FALLBACK: &str = "Inter";
+/// The UI font (Leo 2026-12-02, "i like chromium inter best", over SF Pro Display): Inter on every system, bundled
+/// (fonts/; the web ships the same Inter). `load_fonts` loads it once at start.
+pub const FONT_INTER: &str = "Inter";
+const FONT_FALLBACK: &str = FONT_INTER;
 static FONT_FAMILY: std::sync::OnceLock<&'static str> = std::sync::OnceLock::new();
 /// The family every text uses: the root's `font_family(theme::font_family())` and `ui_font()` for painted text.
 pub fn font_family() -> &'static str {
@@ -137,17 +133,15 @@ pub fn ui_font_tnum() -> Font {
     f.features = tnum();
     f
 }
-/// Loads the bundled Inter off a Mac and picks the family. kit::init calls it.
+/// Loads the bundled Inter and picks the family. kit::init calls it.
 pub fn load_fonts(cx: &mut App) {
-    #[cfg(not(target_os = "macos"))]
     cx.text_system()
         .add_fonts(vec![
             std::borrow::Cow::Borrowed(include_bytes!("../../fonts/Inter-Regular.ttf").as_slice()),
             std::borrow::Cow::Borrowed(include_bytes!("../../fonts/Inter-Medium.otf").as_slice()),
         ])
         .expect("bundled Inter");
-    let has_display = cx.text_system().all_font_names().iter().any(|n| n == FONT_DISPLAY);
-    let _ = FONT_FAMILY.set(if has_display { FONT_DISPLAY } else { FONT_FALLBACK });
+    let _ = FONT_FAMILY.set(FONT_INTER);
 }
 
 pub const H_ROW: f32 = H_CTL; // a one-line list row

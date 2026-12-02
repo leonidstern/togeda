@@ -3,8 +3,9 @@
 // app does stays the bridge's (plug-ins in their helpers, the native engine, media, exports, uploads, the
 // session): this only starts it, as tools/daw-bridge-headless.cpp does, behind a plain C interface.
 //
-// The editor still talks to it over the loopback WebSocket and app-link.json (editor/applink), so nothing on that
-// side changes; direct calls for the hot paths come later (9c).
+// The editor talks to it through direct connections (togeda_engine_connect, step 9c): the same messages the loopback
+// WebSocket carries, handed over in this process with no socket, port or pairing. The WebSocket stays for the tests'
+// and tools' headless hosts and for an editor whose own engine couldn't start (another Togeda has the data folder).
 #pragma once
 
 #include <stddef.h>
@@ -52,6 +53,21 @@ int togeda_engine_uploads_pending(TogedaEngine* engine);
 // Togeda's keys ("Mod+Z", "Space": native/plugin_host/Keys.h's words) that a plug-in's window hands back: each comes
 // as an event "key" (or "keyRepeat") with the combo as its text, on the main thread. Others stay the plug-in's.
 void togeda_engine_set_plugin_keys(TogedaEngine* engine, const char* const* combos, int count);
+// A connection to the engine in this process. `fn` gets each message the engine sends on it: kind 0 text (UTF-8, not
+// NUL-terminated), 1 bytes, 2 the engine closed it (data NULL). It runs on the engine's threads (the main thread, the
+// media and audio threads), so it should only hand the message on. After togeda_engine_conn_close returns, or once
+// the engine stopped, it is never called again.
+typedef void (*TogedaConnFn)(void* ctx, int kind, const unsigned char* data, size_t len);
+typedef struct TogedaConn TogedaConn;
+// window 1: the editor's main connection, let in as the window at once (the engine sends hello, then ready). window 0:
+// a plain one, as a socket from the window's origin (hello only; the media connection says its key). NULL when the
+// engine is NULL.
+TogedaConn* togeda_engine_connect(TogedaEngine* engine, int window, TogedaConnFn fn, void* ctx);
+// Sends text (kind 0) or bytes (kind 1). Any thread; does nothing once the engine stopped.
+void togeda_engine_conn_send(TogedaConn* conn, int kind, const unsigned char* data, size_t len);
+// Closes it (the engine hears it closed, as a socket's close) and frees it. Any thread, before or after the engine
+// stopped.
+void togeda_engine_conn_close(TogedaConn* conn);
 // Stops it and frees it. With the host's own post (or the Mac's main queue), call it on that thread; with the
 // engine's own thread (Linux, no post), from any thread.
 void togeda_engine_stop(TogedaEngine* engine);

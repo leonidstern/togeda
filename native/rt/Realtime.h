@@ -51,7 +51,6 @@ private:
     unsigned long long deviceGen_ = ~0ull;
     void* device_ = nullptr;
     alignas(8) unsigned char deviceToken_[64] = {};
-    void* mmcss_ = nullptr;
     unsigned long long period_ = 0;  // mach absolute time units
 };
 

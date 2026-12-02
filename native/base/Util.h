@@ -53,20 +53,11 @@ inline bool systemPluginFolders() {
 }
 
 // Between folders in a path list variable ($CLAP_PATH, DAW_BRIDGE_VST3_PATH).
-#ifdef _WIN32
-constexpr char kPathListSeparator = ';';
-#else
 constexpr char kPathListSeparator = ':';
-#endif
 
 // This executable's full path.
 std::string selfPath();
 
-#ifdef _WIN32
-// UTF-8 (all strings in the bridge) to and from Windows' UTF-16.
-std::wstring toWide(const std::string& s);
-std::string toUtf8(const std::wstring& w);
-#endif
 
 // Preset files for one plug-in in a format's standard folders: files with
 // extension `ext` (".vstpreset") under <root>/<vendor>/<plug-in name>/ in

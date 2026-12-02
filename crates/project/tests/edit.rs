@@ -1,5 +1,5 @@
 //! Editor tests that need no Node: undo (own steps only, a collaborator's newer change stays), the 200-step cap, protection
-//! and two Rust replicas converging. The TypeScript parity is parity/edit-parity.mjs and parity/edit-merge.mjs.
+//! and two Rust replicas converging. The TypeScript model's answers are in tests/golden.rs.
 use std::path::Path;
 use togeda_project::edit::{Editor, Env, TrackFields};
 
@@ -226,6 +226,98 @@ fn lock_for_agents_sets_and_clears_a_midi_clips_lock() {
     assert!(!nl(&ed));
     ed.undo().unwrap();
     assert!(nl(&ed));
+}
+
+#[test]
+fn a_section_name_typed_with_at_keeps_a_note_for_agents() {
+    let mut ed = open(1);
+    let id = ed.add_marker(0.0, "Intro");
+    ed.rename_marker_typed(&id, "Verse @dark,  sparse, hats from bar 9");
+    let m = ed.song().markers.iter().find(|m| m.id == id).cloned().unwrap();
+    assert_eq!((m.name.as_str(), m.about.as_deref()), ("Verse", Some("dark, sparse, hats from bar 9")));
+    ed.rename_marker_typed(&id, "Verse 1");
+    let m = ed.song().markers.iter().find(|m| m.id == id).cloned().unwrap();
+    assert_eq!((m.name.as_str(), m.about.as_deref()), ("Verse 1", Some("dark, sparse, hats from bar 9")), "no @ keeps the note");
+    ed.rename_marker_typed(&id, "@wider now");
+    let m = ed.song().markers.iter().find(|m| m.id == id).cloned().unwrap();
+    assert_eq!((m.name.as_str(), m.about.as_deref()), ("Verse 1", Some("wider now")), "only @ keeps the name");
+    ed.rename_marker_typed(&id, "Verse @");
+    assert_eq!(ed.song().markers.iter().find(|m| m.id == id).cloned().unwrap().about, None, "an empty @ clears it");
+}
+
+#[test]
+fn a_section_locked_from_claude_locks_its_bars() {
+    let mut ed = open(1);
+    let bar = 4.0 * 960.0;
+    for m in ed.song().markers.clone() { ed.delete_marker(&m.id); }
+    let a = ed.add_marker(0.0, "Intro");
+    let b = ed.add_marker(8.0 * bar, "Verse");
+    ed.add_marker(16.0 * bar, "Chorus");
+    ed.set_marker_no_agent(&[b.clone()], true);
+    assert_eq!(togeda_project::locks::song_locks(&ed.song()), vec![(9, 16)]);
+    ed.set_marker_no_agent(&[a], true);
+    assert_eq!(togeda_project::locks::song_locks(&ed.song()), vec![(1, 16)], "touching locks join");
+    ed.set_marker_no_agent(&[b], false);
+    assert_eq!(togeda_project::locks::song_locks(&ed.song()), vec![(1, 8)]);
+}
+
+#[test]
+fn an_old_plan_folds_into_section_notes_comments_and_locks() {
+    let mut ed = open(1);
+    let bar = 4.0 * 960.0;
+    for m in ed.song().markers.clone() { ed.delete_marker(&m.id); }
+    let a = ed.add_marker(0.0, "Intro");
+    let b = ed.add_marker(8.0 * bar, "Verse");
+    let before = ed.threads().len();
+    ed.set_meta("scorePlan", Some(&serde_json::json!({
+        "vibes": { a.clone(): "dark, dry", b.clone(): "lifts" },
+        "marks": [{ "bar": 5, "text": "hats in" }],
+        "locks": [{ "from": 10, "to": 12 }],
+        "phrase": 8,
+        "energy": [{ "from": 1, "level": 3 }],
+    })));
+    ed.commit();
+    assert!(ed.fold_plan());
+    let s = ed.song();
+    assert_eq!(s.markers.iter().map(|m| m.about.clone()).collect::<Vec<_>>(), vec![Some("dark, dry".into()), Some("lifts".into())]);
+    assert!(s.markers.iter().find(|m| m.id == b).unwrap().no_agent && !s.markers.iter().find(|m| m.id == a).unwrap().no_agent);
+    assert_eq!(s.score_plan, Some(serde_json::json!({ "energy": [{ "from": 1, "level": 3 }] })), "agents' energy stays");
+    let th = ed.threads();
+    assert_eq!(th.len(), before + 1);
+    assert!(!ed.fold_plan(), "only once");
+}
+
+#[test]
+fn locked_bars_before_any_section_stay_locked_after_the_fold() {
+    let mut ed = open(1);
+    let bar = 4.0 * 960.0;
+    for m in ed.song().markers.clone() { ed.delete_marker(&m.id); }
+    ed.set_meta("scorePlan", Some(&serde_json::json!({ "locks": [{ "from": 10, "to": 12 }], "vibes": {} })));
+    ed.commit();
+    assert!(ed.fold_plan());
+    assert_eq!(togeda_project::locks::song_locks(&ed.song()), vec![(10, 12)], "no section to carry it: the lock stays");
+    assert!(!ed.fold_plan(), "nothing more to fold");
+    ed.add_marker(8.0 * bar, "Verse");
+    ed.set_meta("scorePlan", Some(&serde_json::json!({ "locks": [{ "from": 3, "to": 12 }] })));
+    ed.commit();
+    assert!(ed.fold_plan());
+    assert_eq!(togeda_project::locks::song_locks(&ed.song()), vec![(3, togeda_project::locks::LAST_BAR)], "bars 3-8 stay, the Verse takes the rest");
+    assert!(!ed.fold_plan());
+}
+
+#[test]
+fn a_copied_section_keeps_its_note_and_its_lock_from_claude() {
+    let mut ed = open(1);
+    let bar = 4.0 * 960.0;
+    for m in ed.song().markers.clone() { ed.delete_marker(&m.id); }
+    let a = ed.add_marker(0.0, "Verse");
+    ed.add_marker(8.0 * bar, "Chorus");
+    ed.set_marker_about(&a, Some("dark, sparse"));
+    ed.set_marker_no_agent(&[a.clone()], true);
+    let m = ed.song().markers.iter().find(|m| m.id == a).cloned().unwrap();
+    let id = ed.copy_song_range(0.0, 8.0 * bar, 16.0 * bar, Some(&m)).unwrap();
+    let c = ed.song().markers.iter().find(|m| m.id == id).cloned().unwrap();
+    assert_eq!((c.about.as_deref(), c.no_agent), (Some("dark, sparse"), true));
 }
 
 #[test]

@@ -29,19 +29,8 @@ export type SyncOptions = {
   doc?: "project" | "comments";
   /** Whether nobody else has the project open, for a client without presence: the project's own client knows. */
   alone?: () => boolean;
-  /**
-   * A song made on this computer and not on the server yet (../localProjects.ts):
-   * `start` makes the empty song when there's none here, and nothing goes to
-   * the relay until `publish` says the server has the project.
-   */
-  local?: { start?: (doc: LoroDoc) => void; publish: () => Promise<boolean> };
-  /**
-   * Runs before each connection, before anything goes up: comments made in
-   * a song only on this computer before sign-in get their author here
-   * (../arrange/claimComments.ts). `adopted`: peers that came from another
-   * person's .togeda, never this person's own.
-   */
-  prepare?: (doc: LoroDoc, adopted: ReadonlySet<string>) => Promise<void> | void;
+  /** Runs before each connection, before anything goes up (comments made signed out get their author here). */
+  prepare?: (doc: LoroDoc) => Promise<void> | void;
 };
 
 export type NetState = "connecting" | "online" | "offline";
@@ -85,20 +74,6 @@ export interface SyncClient<P extends { colorIdx: number }> {
   flush(): Promise<void>;
   /** Nobody else has the project open (no one else's presence). */
   alone(): boolean;
-  /**
-   * Peers whose edits came in from a file (../arrange/songMerge.ts): sent
-   * up like this browser's other peers' edits from now on, never used as
-   * this tab's own.
-   */
-  adoptPeers(ids: string[]): Promise<void>;
-  /**
-   * Edits from a file (../arrange/songMerge.ts: an agent's run in the project's
-   * folder, a .togeda brought in): imported and kept in this browser's storage,
-   * as a collaborator's are, so a reload still has them.
-   */
-  take(bytes: Uint8Array): void;
-  /** This browser's own peers for this project (its tabs, now and before). */
-  ownPeers(): string[];
   /** Headers for the REST api: X-Dev-User in dev, else a fresh Supabase bearer token. */
   auth(): Promise<Record<string, string>>;
   connect(): void;
@@ -109,7 +84,6 @@ export interface SyncClient<P extends { colorIdx: number }> {
    */
   close(): Promise<void>;
 }
-
 
 // ---------- IndexedDB (CD-61, CD-62) ----------
 
@@ -135,50 +109,11 @@ type Meta = { ackedOwn: number };
  */
 let loroInit: Promise<unknown> | null = null;
 /**
- * Loro's WebAssembly, fetched and compiled once: arrange/main.tsx starts it at the page's start, beside the
+ * Loro's WebAssembly, fetched and compiled once: listen/main.tsx starts it at the page's start, beside the
  * project's own loading, and the docs below wait for it. (Two inits at once would make two instances.)
  */
 export function loroReady(): Promise<unknown> {
   return (loroInit ??= init({ module_or_path: wasmUrl }).catch((e: unknown) => { loroInit = null; throw e; }));
-}
-
-export async function readStored(project: string, comments = false): Promise<LoroDoc | null> {
-  const db = await new Promise<IDBDatabase>((ok, err) => {
-    const r = indexedDB.open(`daw-${project}${comments ? "-comments" : ""}`, 1);
-    r.onupgradeneeded = () => { r.result.createObjectStore("kv"); r.result.createObjectStore("log", { autoIncrement: true }); };
-    r.onsuccess = () => ok(r.result);
-    r.onerror = () => err(r.error);
-  });
-  try {
-    const tx = db.transaction(["kv", "log"], "readonly");
-    const snap: Uint8Array | undefined = await req(tx.objectStore("kv").get("snap"));
-    const log = entries(await req(tx.objectStore("log").getAll()));
-    const blobs = [...(snap ? [snap] : []), ...log.map((e) => e.u)];
-    if (!blobs.length) return null;
-    const doc = new LoroDoc();
-    doc.importBatch(blobs);
-    return doc;
-  } finally { db.close(); }
-}
-
-/**
- * The doc's kv store as JSON (peers, retired, adopted, meta:<peer> acks; not the snapshot), for the app's working
- * copy (bridge core/DocStore.h, docs/dev/doc-store.md). "{}" when the project has none.
- */
-export async function readStoredKv(project: string, comments = false): Promise<string> {
-  const db = await new Promise<IDBDatabase>((ok, err) => {
-    const r = indexedDB.open(`daw-${project}${comments ? "-comments" : ""}`, 1);
-    r.onupgradeneeded = () => { r.result.createObjectStore("kv"); r.result.createObjectStore("log", { autoIncrement: true }); };
-    r.onsuccess = () => ok(r.result);
-    r.onerror = () => err(r.error);
-  });
-  try {
-    const store = db.transaction("kv", "readonly").objectStore("kv");
-    const [keys, values] = await Promise.all([req(store.getAllKeys()), req(store.getAll())]);
-    const out: Record<string, unknown> = {};
-    keys.forEach((k, i) => { if (typeof k === "string" && k !== "snap" && k !== "meta") out[k] = values[i]; });
-    return JSON.stringify(out);
-  } finally { db.close(); }
 }
 
 /**
@@ -225,14 +160,11 @@ export async function openProject<P extends { colorIdx: number }>(
   // only its unsaved edits sent. A tab still on the old build uses it without
   // a lock, so a tab on the new one would share it (test 2026-10-28).
   let retired: string[] = [];
-  // Peers taken in from another person's .togeda (../arrange/openFile.ts, songMerge.ts): retired, and never this person's.
-  let adopted: string[] = [];
   {
     const tx = idb.transaction("kv", "readwrite");
     const kv = tx.objectStore("kv");
     peers = (await req(kv.get("peers"))) ?? [];
     retired = (await req(kv.get("retired"))) ?? [];
-    adopted = (await req(kv.get("adopted"))) ?? [];
     if (!peers.length) {
       const legacy: { peer: string; ackedOwn: number } | undefined = await req(kv.get("meta"));
       if (legacy) {
@@ -420,10 +352,11 @@ export async function openProject<P extends { colorIdx: number }>(
   const sentTo = new Map<string, number>(); // peer → counter the relay has or was sent
   let attempt = 0;
   let retryTimer: number | null = null;
+  let preparing = false, prepared = false;
   let syncProblem = "";
   let stale = false; // the relay turned this page away: no more tries until a reload
   let canEdit = true;
-  let role = opts.local ? 0 : -1; // a song only on this computer is its person's (offline first): theirs to edit and comment on until it goes up
+  let role = -1;
   let asleep = false; // a hidden tab let go of its socket (SLEEP_MS)
   let sleepTimer: number | null = null;
   let batchTimer: number | null = null;
@@ -506,33 +439,15 @@ export async function openProject<P extends { colorIdx: number }>(
     saveMeta();
   }
 
-  // A song made here goes up first (SyncOptions.local); tried again every 30 s and when back online.
-  let published = !opts.local;
-  let publishing = false;
-  let preparing = false, prepared = false;
-  // Share put the song online (../localProjects.ts putOnline): go now, not at the next try.
-  addEventListener("togeda:online", (e) => { if ((e as CustomEvent).detail === opts.project && !published) { if (retryTimer !== null) { clearTimeout(retryTimer); retryTimer = null; } connect(); } }, on);
   function connect() {
     if (stale || (asleep && document.hidden)) return;
-    if (!published) {
-      if (!navigator.onLine) { netState = "offline"; changed(); return; }
-      if (publishing) return;
-      publishing = true;
-      void opts.local!.publish().catch(() => false).then((ok) => {
-        publishing = false;
-        if (ok) { published = true; connect(); return; }
-        changed();
-        if (retryTimer === null) retryTimer = window.setTimeout(() => { retryTimer = null; connect(); }, 30_000);
-      });
-      return;
-    }
     asleep = false;
     if (retryTimer !== null) { clearTimeout(retryTimer); retryTimer = null; }
-    if (ws || !navigator.onLine) { if (!navigator.onLine) netState = "offline"; changed(); return; }
+    if (ws || !navigator.onLine) { if (!navigator.onLine) { netState = "offline"; prepared = false; } changed(); return; }
     if (opts.prepare && !prepared) {
       if (preparing) return;
       preparing = true;
-      void Promise.resolve(opts.prepare(doc, new Set(adopted))).catch(() => {}).then(() => { preparing = false; prepared = true; connect(); });
+      void Promise.resolve(opts.prepare(doc)).catch(() => {}).then(() => { preparing = false; prepared = true; connect(); });
       return;
     }
     prepared = false; // again before the next connection
@@ -696,14 +611,11 @@ export async function openProject<P extends { colorIdx: number }>(
     changed("doc");
   });
   doc.subscribe(() => changed("doc"));
-  // A song made here with nothing on this computer yet: its empty start, as the relay makes one.
-  if (opts.local?.start && doc.getMap("meta").get("masterId") === undefined) opts.local.start(doc);
 
   const unacked = () => pendingEnds.length;
   function statusText(): string {
     const n = unacked();
     if (syncProblem) return syncProblem;
-    if (!published) return "Only on this computer";
     // Short enough to show in full under the project name.
     // Offline stays said after an edit (I6): the changes wait in this browser.
     // After two failed tries the server is down rather than slow: say so, and that edits stay here (Leo 2026-10-28).
@@ -746,31 +658,6 @@ export async function openProject<P extends { colorIdx: number }>(
       return t ? { ...h, Authorization: `Bearer ${t}` } : h;
     },
     connect,
-    take(bytes: Uint8Array) {
-      const before = doc.oplogVersion();
-      doc.import(bytes);
-      const added = doc.export({ mode: "update", from: before });
-      if (added.length) void persist(added, null);
-    },
-    async adoptPeers(ids: string[]) {
-      const add = ids.filter((p) => p !== me && /^\d+$/.test(p));
-      if (!add.length) return;
-      const tx = idb.transaction("kv", "readwrite"), kv = tx.objectStore("kv");
-      const nowPeers: string[] = (await req(kv.get("peers"))) ?? [];
-      const nowRetired: string[] = (await req(kv.get("retired"))) ?? [];
-      kv.put([...new Set([...nowPeers, ...add])], "peers");
-      kv.put([...new Set([...nowRetired, ...add])], "retired");
-      const nowAdopted: string[] = (await req(kv.get("adopted"))) ?? [];
-      kv.put([...new Set([...nowAdopted, ...add])], "adopted");
-      await done(tx);
-      peers = [...new Set([...peers, ...add])];
-      retired = [...new Set([...retired, ...add])];
-      adopted = [...new Set([...adopted, ...add])];
-      for (const p of add) if (!sentTo.has(p)) sentTo.set(p, 0);
-      pushOwn();
-      changed();
-    },
-    ownPeers: () => [...new Set([...peers, me])],
     async close() {
       stale = true; // no reconnect
       life.abort();
@@ -806,44 +693,3 @@ export async function openProject<P extends { colorIdx: number }>(
   };
 }
 
-/** A read-only doc from a version snapshot (CD-71): same shape, no network. */
-export async function openSnapshot<P extends { colorIdx: number }>(
-  project: string, devUser: string | null, bytes: Uint8Array | ((doc: LoroDoc) => void), initial: Omit<P, "colorIdx" | "user">,
-  status = "Earlier version, read-only",
-): Promise<SyncClient<P>> {
-  await loroReady();
-  const doc = new LoroDoc();
-  // Bytes of a saved version, or a doc made here (a review: ../review/doc.ts).
-  if (typeof bytes === "function") bytes(doc); else doc.import(bytes);
-  const local = { user: "", ...initial, colorIdx: 0 } as unknown as P;
-  return {
-    doc, me: "0", user: "", undo: new UndoManager(doc, {}), presence: new EphemeralStore<Record<string, P>>(30_000), loadMs: 0,
-    local: () => local,
-    setPresence: () => {},
-    colorIdx: () => 0,
-    canEdit: () => false,
-    role: () => 3,
-    joined: () => true,
-    net: () => "online",
-    unacked: () => 0,
-    alone: () => true,
-    statusText: () => status,
-    statusState: () => "saved",
-    onChange: () => {},
-    onBlob: () => {},
-    sendSlowly: () => {},
-    flush: async () => {},
-    auth: async () => {
-      const link = linkToken(project);
-      const h: Record<string, string> = link ? { "X-Share-Link": link } : {};
-      if (devUser) return { ...h, "X-Dev-User": devUser };
-      const t = await accessToken();
-      return t ? { ...h, Authorization: `Bearer ${t}` } : h;
-    },
-    connect: () => {},
-    adoptPeers: async () => {},
-    take: (b) => { doc.import(b); },
-    ownPeers: () => [],
-    close: async () => {},
-  };
-}

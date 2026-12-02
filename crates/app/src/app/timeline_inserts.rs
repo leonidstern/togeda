@@ -401,15 +401,15 @@ impl Timeline {
             v.push(MenuItem::new("Group Plug-ins", act(Box::new(move |t, cx| {
                 let (tid, k) = (tid2.clone(), k2.clone());
                 t.write("Group Plug-ins", cx, move |e| { e.group_fx(&tid, &[k]); });
-            }))).key("Cmd+G"));
+            }))).command_key("Group Tracks"));
             if let Some(r) = s.rack.clone() {
                 let tid = tid.clone();
-                v.push(MenuItem::new("Ungroup Plug-ins", act(Box::new(move |t, cx| { let (tid, r) = (tid.clone(), r.clone()); t.write("Ungroup Plug-ins", cx, move |e| e.ungroup_fx(&tid, &r)); }))).key("Cmd+Shift+G"));
+                v.push(MenuItem::new("Ungroup Plug-ins", act(Box::new(move |t, cx| { let (tid, r) = (tid.clone(), r.clone()); t.write("Ungroup Plug-ins", cx, move |e| e.ungroup_fx(&tid, &r)); }))).command_key("Ungroup Tracks"));
             }
         }
         if let Some(r) = rack_id.clone() {
             let tid = tid.clone();
-            v.push(MenuItem::new("Ungroup Plug-ins", act(Box::new(move |t, cx| { let (tid, r) = (tid.clone(), r.clone()); t.write("Ungroup Plug-ins", cx, move |e| e.ungroup_fx(&tid, &r)); }))).key("Cmd+Shift+G"));
+            v.push(MenuItem::new("Ungroup Plug-ins", act(Box::new(move |t, cx| { let (tid, r) = (tid.clone(), r.clone()); t.write("Ungroup Plug-ins", cx, move |e| e.ungroup_fx(&tid, &r)); }))).command_key("Ungroup Tracks"));
         }
         v.push(MenuItem::Divider);
         let label = if rack_id.is_some() { format!("Delete {} and Its Plug-ins", u.name) } else { format!("Delete {}", u.name) };

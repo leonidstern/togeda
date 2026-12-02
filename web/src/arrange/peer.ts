@@ -25,28 +25,10 @@ export const send = z.tuple([finite, z.optional(z.unknown())]);
 export const warp = z.tuple([z.boolean(), z.string(), z.number().check(z.gte(-48), z.lte(48)), z.boolean()]);
 /** A clip's gain line points (Pro Tools' clip gain): [source frame, dB on top of the clip's gain], at most 1,000. */
 export const gainPts = z.array(z.tuple([z.number().check(z.gte(0)), z.number().check(z.gte(-96), z.lte(48))])).check(z.maxLength(1000));
-/** An automation point in the root `autoPts` (automation.md AUT-11): [laneRef, tick, value, sub]. The tick is less its Delete Time shift (model.ts shifts), so it can be below 0. */
-export const autoPt = z.tuple([z.string(), z.int(), finite, z.optional(z.int().check(z.gte(0), z.lte(3)))]);
-/**
- * A written range in the root `autoWr` (a Touch or Latch pass, Write to
- * Selection): [laneRef, from tick, to tick, its point ids]. Points someone
- * else wrote in it at the same time are hidden; the next edit of the lane
- * deletes them and the range (model.ts settleAuto).
- */
-export const autoWr = z.tuple([z.string(), finite, finite, z.array(z.string())]);
-export const autoMeta = z.object({ read: z.optional(z.boolean()) });
 /** Protect Track's key (model.ts Protection). */
 export const protection = z.object({ by: z.string(), name: z.string(), at: finite });
 /** A section marker; its tick is less its Delete Time shift (model.ts shifts), so it can be below 0. `lock`: kept at its time (model.ts Marker.time). */
 export const marker = z.object({ tick: finite, name: z.string(), lock: z.optional(z.boolean()), color: z.optional(z.number()) });
-/** A Project Audio file everyone in the project sees, and the folders they sit in (Leo 2026-10-27). */
-export const file = z.object({
-  name: z.string(), frames: z.number().check(z.gte(0)), folder: z.nullable(z.string()),
-  by: z.string(), at: z.number(), deleted: z.optional(z.boolean()),
-  /** Its BWF time stamp, seconds since midnight (bwf.ts). */
-  stamp: z.optional(z.number().check(z.gte(0), z.lte(86400 * 2))),
-});
-export const folder = z.object({ name: z.string(), pos: z.number() });
 /** The picture track's video (model.ts Video): the file each person links on their own computer. */
 export const video = z.object({
   id: z.string(), name: z.string().check(z.maxLength(255)), size: z.number().check(z.gte(0)),
@@ -57,23 +39,13 @@ export const video = z.object({
 });
 /** Its frame rate: [frames per second, drop frame]. */
 export const videoRate = z.tuple([z.number().check(z.gte(10), z.lte(120)), z.boolean()]);
-/** The song's start timecode with no picture (model.ts startTc): frames at its rate, and the rate. */
-export const startTc = z.tuple([z.number().check(z.gte(0), z.lte(120 * 86400)), z.number().check(z.gte(10), z.lte(120)), z.boolean()]);
-/** Where cuts in the picture are, in seconds of the video, at most 5,000. */
-export const videoCuts = z.object({ id: z.string(), at: z.array(z.number().check(z.gte(0))).check(z.maxLength(5000)) });
 /** The shared 720p copy of a video (model.ts VideoCopy): stored by its SHA-256 like audio. */
 export const videoCopy = z.object({
   id: z.string(), hash: z.string().check(z.regex(/^[0-9a-f]{64}$/)), size: z.number().check(z.gt(0), z.lte(2e9)),
   w: z.int().check(z.gt(0), z.lte(4096)), h: z.int().check(z.gt(0), z.lte(4096)), by: z.string(),
 });
-/** The picture's cuts kept side by side (model.ts videoVersions), at most 50, each with its marks and copy. */
-export const videoVersions = z.array(z.object({
-  v: video, cuts: z.nullable(z.array(z.number().check(z.gte(0))).check(z.maxLength(5000))), copy: z.nullable(videoCopy),
-})).check(z.maxLength(50));
 /** The audio track holding a video's own sound (model.ts videoGuide). */
 export const videoGuide = z.object({ id: z.string(), track: z.string() });
-/** The track with the head and tail pops (model.ts videoPops). */
-export const videoPops = z.object({ track: z.string() });
 export const paramInfo = z.array(z.object({ id: z.string(), name: z.string(), unit: z.string(), text: z.string(), steps: z.optional(z.int().check(z.gte(2), z.lte(1 << 20))) }));
 /** A macro mapping's range: [min, max], 0..1 each (model.ts MacroMap). */
 export const range = z.tuple([z.number().check(z.gte(0), z.lte(1)), z.number().check(z.gte(0), z.lte(1))]);
@@ -144,7 +116,6 @@ export const knobs = z.array(z.string()).check(z.maxLength(16));
 /** A kit's muted or soloed pads (model.ts FxSlot `pads`): keys. */
 export const keys = z.array(z.int().check(z.gte(0), z.lte(127))).check(z.maxLength(128));
 export const num = finite;
-export const bool = z.boolean();
 export const int = z.int();
 export const unit = z.number().check(z.gte(0), z.lte(1));
 export const pan = z.number().check(z.gte(-1), z.lte(1));

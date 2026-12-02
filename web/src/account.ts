@@ -11,11 +11,9 @@ import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import type * as z from "zod/mini";
 import { PROTOCOL } from "./protocol";
 import { codeIn } from "./links";
-import { checked, linkOpenReply, meReply } from "./replies";
+import { checked, linkOpenReply } from "./replies";
 import { needReload } from "./update";
 import { pathTemplate, trace } from "./traced";
-import { WEB_ORIGIN, inApp, inWinApp, signInOnWeb, signInSheet } from "./app";
-import { isLocalProject, localProjects } from "./localProjects";
 import { appState } from "./appState";
 
 const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL as string | undefined;
@@ -28,7 +26,7 @@ export function supabase(): SupabaseClient | null {
   // The Togeda window signs in with a code it trades for the session (PKCE): the
   // sign-in sheet hands back only the address it ended on (./app.ts).
   // Its session is kept by the app there (./appState.ts), so the native editor is signed in too.
-  client ??= createClient(SUPABASE_URL, SUPABASE_KEY, inApp ? { auth: { flowType: "pkce", storage: appState } } : undefined);
+  client ??= createClient(SUPABASE_URL, SUPABASE_KEY);
   return client;
 }
 
@@ -41,11 +39,6 @@ function store(kind: "session" | "local"): Pick<Storage, "getItem" | "setItem" |
 /** Where Supabase keeps the signed-in session (its own key), or null without Supabase. */
 export function sessionKey(): string | null {
   return SUPABASE_URL ? `sb-${new URL(SUPABASE_URL).hostname.split(".")[0]}-auth-token` : null;
-}
-/** A session is kept here (signed in once, maybe expired). */
-export function keptSession(): boolean {
-  const k = sessionKey();
-  try { return !!k && store("local")?.getItem(k) != null; } catch { return false; }
 }
 
 /** Dev sign-in name, from ?dev_user= or earlier in this tab. */
@@ -81,27 +74,6 @@ async function refreshedToken(): Promise<string> {
   return data.session?.access_token ?? "";
 }
 
-let meId: Promise<string | null> | null = null;
-const ME_KEY = "togeda.me";
-/** The id `myUserId` last found, at once and offline too (null once signed out). */
-export function knownUserId(): string | null {
-  try { return appState.getItem(ME_KEY); } catch { return null; }
-}
-/**
- * The signed-in person's id as the relay and api know it (`GET /v1/me`), or
- * null when no one is signed in or the api can't be reached (asked again
- * next time). The relay takes a new comment only with this as its author.
- */
-export function myUserId(): Promise<string | null> {
-  meId ??= signedIn().then((yes) => (yes ? api("/v1/me", { schema: meReply }).then((r) => r.id) : null)).catch(() => null)
-    .then((id) => {
-      if (!id) meId = null;
-      else try { appState.setItem(ME_KEY, id); } catch { /* storage blocked */ }
-      return id;
-    });
-  return meId;
-}
-
 export async function signedIn(): Promise<boolean> {
   return Boolean(devUser() || (await accessToken()));
 }
@@ -134,50 +106,17 @@ export function knownDisplayName(): string | null {
   } catch { return null; }
 }
 
-/**
- * Back to the same page after sign-in (PUX-35). In the Togeda window,
- * `stay` keeps the page as it is (Share signs in and then goes on).
- */
-export async function signInWithGoogle(stay = false): Promise<string | null> {
+/** Back to the same page after sign-in (PUX-35). */
+export async function signInWithGoogle(): Promise<string | null> {
   const sb = supabase();
   if (!sb) return "Sign-in is not set up here.";
-  if (inApp) return signInInApp(sb, stay);
   const { error } = await sb.auth.signInWithOAuth({ provider: "google", options: { redirectTo: location.href } });
   return error?.message ?? null;
 }
 
-/**
- * In the Togeda window. On a Mac, sign-in is on the web: the app opens it in the person's browser and keeps the
- * session it gets back (./app.ts signInOnWeb). On Windows, the browser hands back the code and this page trades it.
- * Then the same page again.
- */
-async function signInInApp(sb: SupabaseClient, stay: boolean): Promise<string | null> {
-  if (!inWinApp) {
-    const r = await signInOnWeb(SUPABASE_URL ?? "", SUPABASE_KEY ?? "", `${WEB_ORIGIN}/signed-in`);
-    if (r === "canceled") return null;
-    if (r) return r;
-    if (!stay) location.reload();
-    return null;
-  }
-  const { data, error } = await sb.auth.signInWithOAuth({
-    provider: "google", options: { redirectTo: "togeda://auth", skipBrowserRedirect: true },
-  });
-  if (error || !data.url) return error?.message ?? "Couldn't start sign-in.";
-  let back: string | null;
-  try { back = await signInSheet(data.url); } catch (e) { return (e as Error).message; }
-  if (!back) return null; // closed the sheet
-  const url = new URL(back), code = url.searchParams.get("code");
-  if (!code) return url.searchParams.get("error_description") ?? "Sign-in didn't finish.";
-  const done = await sb.auth.exchangeCodeForSession(code);
-  if (done.error) return done.error.message;
-  if (!stay) location.reload();
-  return null;
-}
-
 export async function signOut(): Promise<void> {
   store("session")?.removeItem("dev_user");
-  meId = null;
-  try { appState.removeItem(ME_KEY); } catch { /* storage blocked */ }
+  try { appState.removeItem("togeda.me"); } catch { /* storage blocked */ }
   await supabase()?.auth.signOut();
 }
 
@@ -187,7 +126,6 @@ export class ApiError extends Error {
   }
 }
 
-const REVIEW_PATH = /^\/v1\/projects\/[^/]+\/(reviews|reviewers|review-comments)(\/|\?|$)/;
 /** JSON api call as the signed-in user (or a link visitor for `project`). */
 type ApiInit = { method?: string; body?: unknown; project?: string; bytes?: Uint8Array };
 /** A JSON reply, checked against `schema` (./replies.ts). */
@@ -197,13 +135,6 @@ export async function api(path: string, init: ApiInit & { raw: true }): Promise<
 /** A call whose reply the page doesn't read. */
 export async function api(path: string, init?: ApiInit): Promise<void>;
 export async function api(path: string, init: ApiInit & { schema?: z.ZodMiniType; raw?: boolean } = {}): Promise<unknown> {
-  // A song that's only on this computer has nothing on the server to ask about
-  // (./localProjects.ts): its calls answer at once, and writes wait in the outbox.
-  // Its reviews are the exception once it sends mixes for review from here (localProjects.ts reviewOnly).
-  if (init.project && path.startsWith(`/v1/projects/${init.project}`) && isLocalProject(init.project)
-    && !(REVIEW_PATH.test(path) && localProjects().find((p) => p.id === init.project)?.reviews)) {
-    throw new ApiError(409, { error: "only on this computer" });
-  }
   // X-Daw is the CSRF header (CD-103) and carries this page's protocol.
   const headers: Record<string, string> = { "X-Daw": String(PROTOCOL) };
   const token = await accessToken();
@@ -299,10 +230,6 @@ export function cameByLink(): boolean {
 
 const LAST_PROJECT = "togeda.lastProject";
 
-/** The project this browser had open last: studio.togeda.app opens it again. */
-export function rememberProject(id: string) {
-  try { store("local")?.setItem(LAST_PROJECT, id); } catch { /* full or blocked: start from the newest project */ }
-}
 export function lastProject(): string | null {
   return store("local")?.getItem(LAST_PROJECT) ?? null;
 }

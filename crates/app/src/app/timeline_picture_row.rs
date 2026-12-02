@@ -62,13 +62,13 @@ pub struct StripState {
 
 impl Timeline {
     /// Whether (x, y) of the canvas is on the picture track's row.
-    pub(super) fn in_picture(&self, y: f32) -> bool { self.plan.pic_h > 0.0 && (RULER_H..RULER_H + self.plan.pic_h).contains(&y) }
+    pub(super) fn in_picture(&self, y: f32) -> bool { self.notes.pic_h > 0.0 && (RULER_H..RULER_H + self.notes.pic_h).contains(&y) }
 
     /// Each frame: the row's height, the filmstrip's reader for the project's video (opened again for a new cut, a
     /// file linked later), pictures let go dropped from the GPU, and another frame while pictures are being made.
     pub(super) fn picture_row_frame(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let facts = self.facts(cx);
-        self.plan.pic_h = facts.as_ref().map_or(0.0, |_| pr::height(self.picture_lines(cx).len()));
+        self.notes.pic_h = facts.as_ref().map_or(0.0, |_| pr::height(self.picture_lines(cx).len()));
         let key = facts.as_ref().map_or_else(String::new, |f| format!("{}|{}|{}", f.video["id"], f.video["name"], self.picture_path.as_ref().map_or(String::new(), |p| p.display().to_string())));
         if key != self.film.key {
             if let Some(s) = self.film.strip.take() { self.film.gone.extend(s.take_all()); }
@@ -261,8 +261,7 @@ impl Timeline {
         let Some(f) = self.facts(cx) else { return String::new() };
         let beat = (self.view.x_beats + (x - self.view.lanes_x()) as f64 / self.view.ppb).max(0.0);
         let secs = pm::secs_of_beat(&f.song, beat);
-        let frame = ((secs - f.at) * f.rate.fps).floor();
-        format!("Picture {}: click to see this frame · right-click for the picture track's menu", crate::panels::timecode::frames_to_tc((f.tc + frame).max(0.0), f.rate))
+        format!("Picture {}: click to see this frame · right-click for the picture track's menu", crate::panels::timecode::tc_at(f.tc, f.at, f.rate, secs))
     }
 
     fn pop_menu(&mut self, cut: bool, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
@@ -337,11 +336,11 @@ impl Timeline {
         let m3 = me.clone();
         let m4 = me.clone();
         vec![
-            MenuItem::new(if shown { "Hide Picture Window" } else { "Show Picture Window" }, move |_, cx| { m1.update(cx, |t, cx| t.toggle_picture(cx)).ok(); }).key("⌥V"),
+            MenuItem::new(if shown { "Hide Picture Window" } else { "Show Picture Window" }, move |_, cx| { m1.update(cx, |t, cx| t.toggle_picture(cx)).ok(); }).command_key("Show Picture Window"),
             MenuItem::new(if docked { "Float Picture Window" } else { "Dock in Detail View" }, move |_, cx| { m2.update(cx, |t, cx| t.dock_picture(!docked, cx)).ok(); }),
             MenuItem::Divider,
-            MenuItem::new("Go to Next Cut Mark", move |_, cx| { m3.update(cx, |t, cx| t.go_to_cut(true, cx)).ok(); }).key("⌥⇧."),
-            MenuItem::new("Go to Previous Cut Mark", move |_, cx| { m4.update(cx, |t, cx| t.go_to_cut(false, cx)).ok(); }).key("⌥⇧,"),
+            MenuItem::new("Go to Next Cut Mark", move |_, cx| { m3.update(cx, |t, cx| t.go_to_cut(true, cx)).ok(); }).command_key("Next Cut Mark"),
+            MenuItem::new("Go to Previous Cut Mark", move |_, cx| { m4.update(cx, |t, cx| t.go_to_cut(false, cx)).ok(); }).command_key("Previous Cut Mark"),
             MenuItem::Divider,
             MenuItem::sub("Picture Cut", self.cut_items(cx)),
             MenuItem::sub("Frame Rate", self.rate_items(cx)),

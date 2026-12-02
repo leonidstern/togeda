@@ -20,8 +20,8 @@ pub fn hex(h: impl theme::Tok) -> Hsla {
     theme::c(h)
 }
 
-#[path = "draw_plan.rs"]
-mod draw_plan;
+#[path = "draw_notes.rs"]
+mod draw_notes;
 #[path = "draw_picture.rs"]
 mod draw_picture;
 #[path = "draw_header.rs"]
@@ -182,26 +182,24 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
                 window.paint_quad(fill(rect(x0, top(i), (x1 - x0).max(1.0), th(i) - 1.0), hex(theme::SEL_TIME)));
             }
         }
-        // Grid: bar lines (and beat lines when there is room), one device pixel wide.
+        // Grid: bar lines (and beat lines when there is room) by the project's signatures, one device pixel wide.
         let hair = 1.0 / window.scale_factor();
-        let bar_px = ppb * BEATS_PER_BAR as f32;
-        let bar_step = if bar_px >= 8.0 { 1.0 } else { (8.0 / bar_px).ceil() as f64 };
-        let step = BEATS_PER_BAR * bar_step;
-        let mut b = (left / step).floor() * step;
-        while b <= right {
+        let bars = ruler_bars(ov);
+        let shortest = bars.runs.iter().map(|r| r.len).fold(f64::INFINITY, f64::min);
+        let bar_px = ppb * shortest as f32;
+        let bar_step = if bar_px >= 8.0 { 1 } else { (8.0 / bar_px).ceil() as i64 };
+        for (b, bar) in bars.bar_lines(left, right) {
+            if bar.rem_euclid(bar_step) != 0 { continue; }
             let x = x_of(b);
             // Debossed (Leo 2026-12-02, "can this line be like dembossed?"): a dark hairline with a light one after it.
             window.paint_quad(fill(rect(x, ay, hair, ah), theme::ca(theme::EDGE, 0.3)));
             window.paint_quad(fill(rect(x + hair, ay, hair, ah), theme::ca(theme::WHITE, 0.06)));
-            b += step;
         }
         if ppb >= 18.0 {
-            let mut b = left.floor();
-            while b <= right {
-                if (b % BEATS_PER_BAR).abs() > 1e-9 {
+            for (b, _, in_bar, step) in bars.beats(left.floor(), right) {
+                if in_bar != 0 && ppb as f64 * step >= 18.0 {
                     window.paint_quad(fill(rect(x_of(b), ay, hair, ah), theme::ca(theme::EDGE, 0.06)));
                 }
-                b += 1.0;
             }
         }
         for i in first..last {
@@ -514,7 +512,8 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
         window.paint_quad(fill(rect(ax, oy + MARKERS_H, aw, BARS_END - MARKERS_H), hex(theme::FILL_3_SOLID)));
         // The play strip under the bar numbers (canvas.ts): the loop brace, and a click plays from there.
         window.paint_quad(fill(rect(ax, oy + BARS_END, aw, RULER_H - BARS_END), hex(theme::FILL_2_TWICE_SOLID)));
-        for m in crate::ruler::marks(left, right, v.ppb, data.project.bpm, BEATS_PER_BAR).iter().filter(|m| m.tick == crate::ruler::Tick::Bar) {
+        let marks = ruler_marks(ov, left, right, v.ppb, data.project.bpm);
+        for m in marks.iter().filter(|m| m.tick == crate::ruler::Tick::Bar) {
             window.paint_quad(fill(rect(x_of(m.beat).round(), oy + BARS_END, 1.0, RULER_H - BARS_END), hex(theme::FILL_2_SOLID)));
         }
         window.paint_quad(fill(rect(ax, oy + RULER_H - 1.0, aw, 1.0), hex(theme::EDGE)));
@@ -546,7 +545,6 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
         // Bar numbers as Live writes them (Leo 2026-12-02, R7 on the lab's ruler options): a numbered place gets a line
         // the numbers' strip high and its number beside it, small (N5), bars bright and beats (1.2, 1.3) quieter; other
         // bars a short notch at the foot. Beats and sixteenths get numbers only when the zoom has room for them.
-        let marks = crate::ruler::marks(left, right, v.ppb, data.project.bpm, BEATS_PER_BAR);
         for m in &marks {
             let x = x_of(m.beat).round();
             if let Some(label) = &m.label {
@@ -702,11 +700,11 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
         }
         paint_launcher(l, tracks, rows, v, ox, oy, ah_tr, first, last, window, cx);
     }
-    if let Some(p) = &ov.plan { draw_plan::paint_plan_locks(window, p, v, ox, oy, oy + v.top(), w, h); }
+    if let Some(p) = &ov.notes { draw_notes::paint_note_locks(window, p, v, ox, oy, oy + v.top(), w, h); }
     let pic_h = ov.picture.as_ref().map_or(0.0, |p| p.h);
     if let Some(p) = &ov.picture { draw_picture::paint_picture(window, cx, p, v, ox, oy + RULER_H, w); }
     if let Some(t) = &ov.tempo { paint_tempo(window, cx, t, v, ox, oy + RULER_H + pic_h, w); }
-    if let Some(p) = &ov.plan { draw_plan::paint_plan(window, cx, p, v, ox, oy + RULER_H + p.y, w); }
+    if let Some(p) = &ov.notes { draw_notes::paint_notes(window, cx, p, v, ox, oy + RULER_H + p.y, w); }
 
     // Comment pins: the author's dot at its start on its track, or on the ruler.
     let mask = rect(ax, oy, aw, h);
@@ -973,7 +971,7 @@ fn tri(window: &mut Window, x: f32, y: f32, s: f32, color: Hsla) {
 }
 /// `s` in lines of at most `w` px, broken between words, at most `most` lines (the last takes the rest; a single word
 /// wider than `w` stays whole and the clip's edge cuts it).
-fn wrap_lines(window: &mut Window, s: &str, size: f32, w: f32, most: usize) -> Vec<String> {
+pub(super) fn wrap_lines(window: &mut Window, s: &str, size: f32, w: f32, most: usize) -> Vec<String> {
     let mut out: Vec<String> = vec![];
     let mut cur = String::new();
     for word in s.split(' ') {
@@ -1442,4 +1440,16 @@ pub fn with_lab_look(ink: f32, zoom: f32, f: impl FnOnce()) {
     f();
     LAB_INK.store(ink0, Relaxed);
     crate::navgrab::set_wave_zoom(zoom0);
+}
+
+/// The project's bars (its signature changes), or 4/4 without a song.
+fn ruler_bars(ov: &Overlay) -> crate::ruler::Bars {
+    match ov.song.as_ref().and_then(|s| s.tempo.as_ref()) { Some(m) => crate::ruler::Bars::of_map(m), None => crate::ruler::Bars::steady(BEATS_PER_BAR) }
+}
+/// The ruler's marks by the project's tempo map, or 4/4 at the first tempo without one.
+fn ruler_marks(ov: &Overlay, left: f64, right: f64, ppb: f64, bpm: f64) -> Vec<crate::ruler::Mark> {
+    match ov.song.as_ref().and_then(|s| s.tempo.as_ref().map(|m| (m, s.rate))) {
+        Some((m, rate)) => crate::ruler::marks_map(left, right, ppb, m, rate),
+        None => crate::ruler::marks(left, right, ppb, bpm, BEATS_PER_BAR),
+    }
 }

@@ -37,29 +37,7 @@ pub fn app_data() -> PathBuf {
 
 // ---------- WebSocket ----------
 
-pub fn b64_decode(s: &str) -> Option<Vec<u8>> {
-    let mut out = vec![];
-    let (mut acc, mut bits) = (0u32, 0);
-    for c in s.bytes() {
-        let v = match c { b'A'..=b'Z' => c - b'A', b'a'..=b'z' => c - b'a' + 26, b'0'..=b'9' => c - b'0' + 52, b'+' => 62, b'/' => 63, b'=' => break, b'\n' | b'\r' | b' ' => continue, _ => return None };
-        acc = acc << 6 | v as u32; bits += 6;
-        if bits >= 8 { bits -= 8; out.push((acc >> bits) as u8); acc &= (1 << bits) - 1; }
-    }
-    Some(out)
-}
-
-pub fn base64(b: &[u8]) -> String {
-    const T: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut o = String::new();
-    for c in b.chunks(3) {
-        let n = (c[0] as u32) << 16 | (*c.get(1).unwrap_or(&0) as u32) << 8 | *c.get(2).unwrap_or(&0) as u32;
-        o.push(T[(n >> 18) as usize & 63] as char);
-        o.push(T[(n >> 12) as usize & 63] as char);
-        o.push(if c.len() > 1 { T[(n >> 6) as usize & 63] as char } else { '=' });
-        o.push(if c.len() > 2 { T[n as usize & 63] as char } else { '=' });
-    }
-    o
-}
+pub use togeda_project::util::{b64_decode, b64_encode as base64};
 
 /// A client frame with a zero mask (allowed: a mask only guards proxies).
 pub fn frame(payload: &[u8], binary: bool) -> Vec<u8> {

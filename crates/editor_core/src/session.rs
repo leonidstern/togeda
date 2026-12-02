@@ -1,7 +1,7 @@
 //! Open a project, hand it to the Togeda app, play it. No window in here (the GPUI view and the tests both use it).
 //!
 //! Open: the `project` crate's full reader (`open_song`, the whole `Song`); the timeline's own view of it is
-//! `Song::timeline()`. Connect: `app-link.json` in the app's data folder (applink), the project's sounds from its
+//! `Song::timeline()`. Connect: the engine in this process, else `app-link.json` in the app's data folder (applink), the project's sounds from its
 //! `Audio Files` folder go to the app's media store (peaks come back for drawing), the ESN1 snapshot is built by
 //! crates/snapshot and handed over with `song`, Native is switched on for the project. Play and stop are messages;
 //! the position arrives as `nativeState` about 20 times a second.
@@ -343,10 +343,10 @@ pub async fn connect(op: &Opened, data_dir: &Path, buffer: u32) -> Result<Live> 
 /// `connect`, telling `loading` how many of the project's sound files the app has read so far, of how many (the info
 /// bar's "Loading audio: 3 of 12 files").
 pub async fn connect_counting(op: &Opened, data_dir: &Path, buffer: u32, loading: &(dyn Fn(usize, usize) + Send + Sync)) -> Result<Live> {
-    let link = AppLink::wait(data_dir, Duration::from_secs(15))
+    // The engine in this process (direct calls), else a Togeda running beside the editor (its app-link.json).
+    let client = Client::open(data_dir, Duration::from_secs(15))
         .await
-        .map_err(|e| anyhow!("no app-link.json in {} ({e}); is the Togeda app running?", data_dir.display()))?;
-    let client = Client::connect(&link).await?;
+        .map_err(|e| anyhow!("no engine to connect to ({e}); is the Togeda app running?"))?;
     let media = Media::connect_via(&client).await?;
     media.set_project(&op.id);
 
@@ -895,7 +895,10 @@ impl Live {
         let changed = map.engine_map() != self.map.lock().unwrap().engine_map();
         // While playing, a tempo change keeps the playhead on its beat (Logic, Live; main.tsx setTempo's locate):
         // the tick heard now under the old map, at its frame under the new one.
-        let relocate = (changed && self.client.transport().playing).then(|| self.map.lock().unwrap().tick_at(self.heard_frame()));
+        // The heard frame and its tick under one lock of the old map: `map.lock().tick_at(self.heard_frame())` locked
+        // it twice while a loop played (heard_frame folds into the loop through the map), and froze the app (Leo
+        // 2026-12-02, "changed bpm and it crushed project").
+        let relocate = (changed && self.client.transport().playing).then(|| self.heard_tick_now());
         if changed { send_tempo(&self.client, &map); }
         *self.map.lock().unwrap() = map;
         *self.last.lock().unwrap() = Some(input.clone());
@@ -1001,14 +1004,14 @@ impl Live {
     /// The frame heard now while playing (the playhead): the app's heard frame moved on by the clock since its
     /// last state, inside the loop; stopped, where play starts (web native.ts `position`, main.tsx `heardTick`).
     pub fn heard_frame(&self) -> f64 {
-        let t = self.client.transport();
-        if !t.playing { return t.pos; }
-        let f = t.heard_at(std::time::Instant::now(), self.rate as f64);
-        let l = *self.looped.lock().unwrap();
-        if !l.heard() { return f; }
-        let (s, e) = (self.frame_of_beat(l.s) as f64, self.frame_of_beat(l.e) as f64);
-        let base = t.heard.unwrap_or(t.pos);
-        if e > s && base >= s && base < e && f >= e { s + (f - e) % (e - s) } else { f }
+        let (t, l) = (self.client.transport(), *self.looped.lock().unwrap());
+        heard_in(&t, std::time::Instant::now(), self.rate as f64, l, &self.map.lock().unwrap())
+    }
+    /// The tick heard now (`heard_frame` read through the map it was heard with), taking the map's lock once.
+    fn heard_tick_now(&self) -> f64 {
+        let (t, l) = (self.client.transport(), *self.looped.lock().unwrap());
+        let map = self.map.lock().unwrap();
+        map.tick_at(heard_in(&t, std::time::Instant::now(), self.rate as f64, l, &map))
     }
     /// Starts playing at `beat`; plug-ins hear the project's tempo and signature there (engine.ts `tempoHere`).
     pub fn play_from(&self, beat: f64) -> Result<()> { self.play_counted(beat, 0) }
@@ -1261,6 +1264,43 @@ impl Live {
     /// The Main meter (the last peak the app sent; 0 when nothing came yet).
     pub fn main_peak(&self) -> f64 {
         self.meters.lock().unwrap().last().copied().unwrap_or(0.0)
+    }
+}
+
+/// The frame heard at `now` (the app's heard frame moved on by the clock), folded into the loop when the engine loops
+/// it; stopped, where play starts. Takes the map, not its lock: callers hold it already.
+fn heard_in(t: &Transport, now: std::time::Instant, rate: f64, l: crate::looping::Loop, map: &project::tempo::TempoMap) -> f64 {
+    if !t.playing { return t.pos; }
+    let f = t.heard_at(now, rate);
+    if !l.heard() { return f; }
+    let frame = |beat: f64| map.frame_at(beat.max(0.0) * project::PPQ).round();
+    let (s, e) = (frame(l.s), frame(l.e));
+    let base = t.heard.unwrap_or(t.pos);
+    if e > s && base >= s && base < e && f >= e { s + (f - e) % (e - s) } else { f }
+}
+
+#[cfg(test)]
+mod heard_tests {
+    use applink::client::Transport;
+    use project::tempo::TempoMap;
+    use std::time::Instant;
+    /// Past the loop's end the heard frame comes round to its start; with the loop off it runs on.
+    #[test]
+    fn the_heard_frame_folds_into_the_loop() {
+        let map = TempoMap::new(120.0, &[], 48000.0, (4, 4), &[]);
+        let now = Instant::now();
+        // A 2-beat loop at 120 BPM is 48,000 frames; heard 60,000 frames in: 12,000 into the second time round.
+        let t = Transport { playing: true, pos: 70_000.0, heard: Some(30_000.0), at: Some(now) };
+        let on = crate::looping::Loop { on: true, s: 0.0, e: 2.0 };
+        let mut later = t;
+        later.heard = Some(60_000.0);
+        assert_eq!(super::heard_in(&t, now, 48000.0, on, &map), 30_000.0);
+        assert_eq!(super::heard_in(&later, now, 48000.0, on, &map), 60_000.0, "heard from outside the loop: runs on");
+        let inside = Transport { heard: Some(40_000.0), at: Some(now - std::time::Duration::from_millis(250)), ..t };
+        assert_eq!(super::heard_in(&inside, now, 48000.0, on, &map), 4_000.0);
+        assert_eq!(super::heard_in(&inside, now, 48000.0, crate::looping::Loop { on: false, ..on }, &map), 52_000.0);
+        let stopped = Transport { playing: false, ..t };
+        assert_eq!(super::heard_in(&stopped, now, 48000.0, on, &map), 70_000.0);
     }
 }
 

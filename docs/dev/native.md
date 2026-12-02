@@ -50,7 +50,7 @@ One Cargo workspace at the root (`Cargo.toml`, one `Cargo.lock`, one `rust-toolc
 | `crates/snapshot` | `togeda-snapshot` | Writes the engine's ESN1 snapshot from a project | project, applink |
 | `crates/wire` | `togeda-wire` | The relay protocol defined once: PROTOCOL, frame types, refusal reasons, frame layout; no dependencies; also a path dependency of `services/` (its Dockerfile copies it) | none |
 | `crates/sync` | `togeda-sync` | Sync with the relay and the api | wire |
-| `crates/applink` | `togeda-applink` | Client of the engine's loopback WebSocket | none of ours |
+| `crates/applink` | `togeda-applink` | Client of the engine: direct connections in this process, or its loopback WebSocket | none of ours |
 | `crates/cli` | `togeda-cli` | The Rust `togeda` command line (binary `togeda`) | project |
 | `crates/video` | `togeda-video` | Picture decoding with AVFoundation, frame cache, a fake source for tests | none of ours |
 | `crates/engine` | `togeda-engine` | Builds `native/` with CMake and links `libtogeda_engine` | none of ours |
@@ -61,12 +61,21 @@ they come with the app's `native` feature.
 
 ## How the editor reaches the engine
 
-Today the direct calls only start, feed and stop it. `native/include/togeda_engine.h` has seven C functions:
-`togeda_engine_run_helper`, `_start`, `_port`, `_offer_file`, `_uploads_pending`, `_set_plugin_keys` and `_stop`.
-Everything else goes over the loopback WebSocket on
-`127.0.0.1:47800`. The editor finds it through `<data>/app-link.json` (`{port, origin, id, token}`, mode 0600) and
-opens it with an HMAC hello: the pairing the old window used (`crates/applink/README.md`). Direct calls for the
-hot paths are planned, not built.
+Through direct connections (step 9c of the Mac shell plan): `togeda_engine_connect` in
+`native/include/togeda_engine.h` opens one, `togeda_engine_conn_send` hands it a message and `togeda_engine_conn_close`
+ends it; what the engine sends comes back through a callback. They carry the same messages the loopback WebSocket
+carries (crates/applink `msg.rs`), so nothing above the transport changed, but there is no socket, port, pairing or
+`app-link.json` read: the editor's main connection is let in as the window when it opens. On the C++ side a
+`LocalConnection` (capi/Engine.cpp) is a `Connection` with no socket, handed to `Bridge::openLocal`, `localText`,
+`localBinary` and `closeLocal`, the same handlers the server calls. When the engine stops, every direct connection
+hears it closed and nothing reaches the bridge after that.
+
+The app registers the opener once its engine started (`app/native.rs` `opener`, `applink::conn::set_local`), and
+`Client::open` waits for it. The loopback WebSocket on `127.0.0.1:47800` stays for the tests' and tools' headless
+hosts and for an editor whose own engine couldn't start (another Togeda holds the port): then it finds that one
+through `<data>/app-link.json` (`{port, origin, id, token}`, mode 0600) and its HMAC hello (`crates/applink/README.md`).
+The other direct calls only start, feed and stop the engine: `togeda_engine_run_helper`, `_start`, `_port`,
+`_offer_file`, `_uploads_pending`, `_set_plugin_keys` and `_stop`.
 
 ## The Swift boundary
 
@@ -229,28 +238,19 @@ tempo or signature, hides the row and clears the changes. It shows when the proj
 chooses (View › Show or Hide Tempo Track, prefs `tempoTrack`). Rows that stay put under the ruler add to
 `View::band_h`; `View::top()` is where the tracks start.
 
-## Plan row
+## Section notes
 
-A row under the ruler, below the tempo track (`crates/editor_core/src/plan_row.rs` its reading, writing and geometry,
-`app/timeline_plan.rs` the pointer and edits, `draw_plan.rs` the painting): the person's intent for the song in words,
-kept in meta `scorePlan` beside what agents write there (anything it doesn't know stays as it was). The header is "Plan"
-in Claude's color and the project's key. Along the top the sections (the markers) with their vibe words, under them the
-marks written on phrase lines ("hats in"), then one tension line. Drag a point up or down (Shift: fine) or sideways
-onto another phrase line (Shift: any bar); double-click adds a point, or removes the one under it, Option-click removes
-it; double-click a section for its vibe words, the marks strip for a mark. A drag across the row selects bars on phrase
-lines; the right-click menu asks Claude about them (a comment on those bars sent to the agent) or locks them from
-Claude (shaded down every track, a padlock in the ruler). It shows when the project has a plan until the person chooses
-(View › Show or Hide Plan, prefs `planRow`). Tension only, no Line or Phrase picker (the web's simpler row B).
-The heard line: meta `scorePlan.heard` (`plan_row::Heard`: tension per bar, marks heard or not, `at`) draws as a dashed
-faint line under the plan and a mark the mix missed in the warning color with "· not heard"; it shows only until the
-next edit of the project (`heard_fresh`: the doc's frontiers when the reading first showed, kept in `PlanState`), and
-there is no miss shading. Claude working: Ask Claude about Bars… composes an ask with `Draft.plan`; sending it records a
-`PlanAsk` (thread, bars as ticks, time) in `Doc::plan_asks`. The row glows in Claude's color over those bars, with the
-landing line (the next phrase line after the 25 s estimate, only while playing) and "Claude working · lands at bar N ·
-about S s" (else seconds so far) while `plan_asks_working` says so: no reply from an `agent:` author in the thread, no
-agent edit named for it (`AgentEdit.thread`), and under 10 minutes. The native editor starts no agent itself (an ask is a
-comment starting @Claude, as in a browser): a terminal agent's or a run from `togeda serve` is what answers it, and its
-reply or edit ends the glow. The timeline repaints once a second while one is working (`plan_keep_ticking`).
+Togeda Notes, notes for agents on sections (Leo 2026-12-02, in place of the Plan row; named Togeda Notes in the app): what the person types after "@" in a
+section's name ("Verse @dark, sparse") is kept apart as the marker's `about` (`project::edit::split_note`,
+`Editor::rename_marker_typed`; the name stays "Verse" in exports, scenes and AAF markers), and Lock from Claude is the
+marker's `noAgent` (`set_marker_no_agent`; `project::locks::song_locks` turns locked sections into bars for the CLI's
+guard). `app/timeline_notes.rs` is the band under the ruler (below the tempo track) that shows each note in full, wrapped
+to the section's width (up to 3 lines; the band grows by lines), with "Locked from Claude" first on a locked section;
+`draw_notes.rs` paints it and shades locked sections down every track. A double-click there edits the note; its
+right-click menu is the section's (Add/Edit Togeda Note…, Lock from Claude). The band shows while any section has a
+note or a lock. The Sections list shows the same text under each name (`sections::note_text`). An older project's Plan
+row is folded in once on open (`Editor::fold_plan`: vibe words become notes, marks comments at their bar, locked bars
+lock the sections they touch; the score plan keeps chords, energy, cues, examples and what a check heard).
 
 ## Main's row
 
@@ -480,7 +480,7 @@ target/release/shots "<project>.togeda" --size 1440x900 --out shots \
 ```
 
 Steps run in order: `key:cmd-e` (GPUI keystrokes), `do:<Command>` (a name from `commands.rs`), `click:x,y`,
-`right:x,y`, `shift:x,y` / `cmd:x,y` / `alt:x,y` (a click with that key held), `dbl:x,y`, `move:x,y` (points), `scroll:x,y,dx,dy` (a trackpad scroll, fractions too),
+`right:x,y`, `shift:x,y` / `cmd:x,y` / `alt:x,y` (a click with that key held), `dbl:x,y`, `move:x,y` (points), `resize:WxH` (the window, mid-script), `scroll:x,y,dx,dy` (a trackpad scroll, fractions too),
 `drag:x1,y1,x2,y2` (released) and `hold:x1,y1,x2,y2` (still held), `type:text` (keystrokes), `wait:ms` (the app's
 clock), `settle:ms` (real time, for work off the window's thread), `reopen:project` (the view kept and read back, as the next
 launch opens it), `update:ready` (the update bar shows), `loader:<ms>` (the project loader at that moment of its motions, 2 of 12 plug-ins; `loader:off`), `pick:Ask Agent…` (runs a row of the open right-click menu as a click on it does, ours or the Mac's NSMenu: they run the same items; `pick:Timebase › Set All Tracks to Bars` for a submenu's), `shot:name`; `--bench N` times N more shots. Tests use
@@ -605,7 +605,6 @@ Three benches print one line per measure, so a change is timed before and after 
 
 | Command | What |
 |---|---|
-| `cargo xtask fixtures` | `pnpm install`, then the Node generators: parity projects and the golden files. Review and commit the diff |
 | `cargo xtask tokens [--check]` | `node design/tokens.mjs`; `--check` fails when theme.rs or theme.css was edited by hand |
 | `cargo xtask licenses` | `cargo deny check licenses bans` with `deny.toml`, for the app workspace and `services/` |
 | `cargo xtask bundle [--dev]` | `crates/app/macos/bundle.sh` (macOS only) |
@@ -630,8 +629,8 @@ the logic. The View menu has Show Clip Launcher (no toolbar button).
 
 ## What is still web or Node
 
-- The parity generators in `crates/*/parity` (Node): they run the page's own code and write the frozen answers in
-  `crates/fixtures` and `crates/snapshot/parity/out`. Tests only read those files; Node is needed to regenerate them.
+- Nothing of the editor: the TypeScript model and its parity generators are deleted (2026-12-02); their answers stay
+  frozen in `crates/fixtures` and `crates/snapshot/parity/out`.
 - The browser's listen and review pages in `web/`.
 - The engine in `native/` stays C++ and Objective-C++ (plug-in hosting, media, exports, uploads).
 

@@ -616,16 +616,11 @@ private:
 
 }  // namespace
 
-#ifdef _WIN32
-std::unique_ptr<NativeOut> makeWasapiOut();  // NativeOutWasapi.cpp
-#endif
 
 std::unique_ptr<NativeOut> NativeOut::make(bool null, int rate) {
     if (rate <= 0) rate = 48000;
 #ifdef __APPLE__
     if (!null) return std::make_unique<MacOut>(rate);
-#elif defined(_WIN32)
-    if (!null) return makeWasapiOut();
 #endif
     (void)null;
     return std::make_unique<NullOut>(rate);

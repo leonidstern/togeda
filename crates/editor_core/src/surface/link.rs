@@ -35,7 +35,7 @@ pub fn hmac(key: &[u8], msg: &[u8]) -> [u8; 32] {
     let inner = Sha256::new().chain_update(pad(0x36)).chain_update(msg).finalize();
     Sha256::new().chain_update(pad(0x5c)).chain_update(inner).finalize().into()
 }
-pub fn hex(b: &[u8]) -> String { b.iter().map(|x| format!("{x:02x}")).collect() }
+pub use project::util::hex;
 fn unhex(s: &str) -> Option<Vec<u8>> {
     let s = s.trim();
     if s.len() % 2 != 0 { return None; }

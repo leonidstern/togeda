@@ -520,10 +520,13 @@ impl EditDoc {
     }
     pub fn open_with(path: &Path, user: &str, env: Env) -> Result<EditDoc> {
         let parts = project::read_parts(path)?;
-        let ed = Editor::open(path, user, env)?;
+        let mut ed = Editor::open(path, user, env)?;
+        let read_only = project::file::read_only(path);
+        // An older project's Plan row becomes section notes, comments and section locks, once (Leo 2026-12-02).
+        let folded = read_only.is_none() && ed.fold_plan();
         let roots = roots_of(&ed.doc);
         let stem = path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
-        Ok(EditDoc { ed, path: path.to_path_buf(), name: parts.name.clone().unwrap_or(stem), project: parts.project, plugins: Arc::new(parts.plugins), versions: parts.versions, peer_dir: None, peers_done: Default::default(), dirty: false, behind: false, wrote: Arc::new(Mutex::new(stamp(path))), saves: Arc::default(), roots, held: None, was: vec![], version_plugins: Default::default(), recovered: None, read_only: project::file::read_only(path) })
+        Ok(EditDoc { ed, path: path.to_path_buf(), name: parts.name.clone().unwrap_or(stem), project: parts.project, plugins: Arc::new(parts.plugins), versions: parts.versions, peer_dir: None, peers_done: Default::default(), dirty: folded, behind: false, wrote: Arc::new(Mutex::new(stamp(path))), saves: Arc::default(), roots, held: None, was: vec![], version_plugins: Default::default(), recovered: None, read_only })
     }
     pub fn song(&self) -> Rc<Song> { self.ed.song() }
     /// Records this session's peers (the song's and the comments') as this computer's in `data_dir`'s doc store, now

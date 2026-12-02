@@ -51,9 +51,6 @@ pub fn keypad_key(code: u16) -> Option<&'static str> {
         _ => return None,
     })
 }
-/// The digit the main keys type for a keypad key ("num4" is "4"), for a key set where the keypad's digit has no
-/// command of its own (Logic's Keypad 1 to 9 go to sections, as 1 to 9 do).
-pub fn keypad_digit(name: &str) -> Option<usize> { name.strip_prefix("num")?.parse().ok() }
 
 /// Shift+← and Shift+→ in the piano roll: each note a grid `step` shorter or longer (Option: a 1/16 of a step), never
 /// shorter than a quarter step (Option: one tick).
@@ -128,7 +125,6 @@ mod tests {
     #[test]
     fn the_keypad_has_its_own_names() {
         assert_eq!((keypad_key(82), keypad_key(76), keypad_key(81), keypad_key(29)), (Some("num0"), Some("numenter"), Some("numeq"), None));
-        assert_eq!((keypad_digit("num7"), keypad_digit("numenter")), (Some(7), None));
     }
 
     #[test]

@@ -42,7 +42,6 @@ run_perf() {
 }
 
 T0=$(date +%s)
-run_perf perf-collab 360 "RELAY_PORT=$((P + 2))"
 run_perf perf-relay 180 "RELAY_PORT=$((P + 3))" "PROXY_PORT=$((P + 4))"
 # The native editor on a 100x50 project: open, one edit, a tempo change, the window offscreen (perf-native; builds
 # its release benches first, so the first night takes longer).

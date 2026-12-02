@@ -1,5 +1,5 @@
-//! A tiny JSON script of edits, run by the parity harness (parity/apply-ts.mjs runs the same script with the
-//! TypeScript model). A step is `{op, ...args, as?}`; strings like `"$t1"` or `"$ids.0"` name earlier results.
+//! A tiny JSON script of edits, run by tests/golden.rs (the TypeScript harness that ran the same script with the
+//! TypeScript model is deleted). A step is `{op, ...args, as?}`; strings like `"$t1"` or `"$ids.0"` name earlier results.
 //! `{op:"tx", name, ops:[...]}` is one undo step; `{op:"undo"}` and `{op:"redo"}` run Undo.
 use super::*;
 use serde_json::json;

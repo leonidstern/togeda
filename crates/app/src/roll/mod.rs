@@ -230,9 +230,6 @@ impl RollView {
     fn data(&self, cx: &gpui::App) -> Option<ClipData> { clip_data(&self.doc.read(cx).song, self.clip.as_deref()?) }
     fn step(&self) -> f64 { grid_ticks(&self.prefs.grid) }
     fn keep(&self) { self.prefs.save(); }
-    /// Expand: the shell gives the Clip View the tracks' room while this is on.
-    pub fn expanded(&self) -> bool { self.prefs.expanded }
-    pub fn toggle_expanded(&mut self, cx: &mut Context<Self>) { self.prefs.expanded = !self.prefs.expanded; self.keep(); cx.notify(); }
 
     /// The geometry of a frame `w` x `h` px for this clip, fitting the view the first time.
     fn geom(&self, d: &ClipData, w: f32, h: f32) -> Geom {
@@ -348,10 +345,10 @@ impl RollView {
         let off = n > 0 && chosen.iter().all(|x| x.off);
         let lock = if locked { if n > 1 { "Unlock Notes for Agents" } else { "Unlock Note for Agents" } } else if n > 1 { "Lock Notes for Agents" } else { "Lock Note for Agents" };
         let mut v = vec![
-            MenuItem::new("Select All Notes", go(|t, cx| if let Some(d) = t.data(cx) { t.sel = d.notes.iter().map(|n| n.id.clone()).collect(); })).key("Cmd+A"),
-            MenuItem::new("Quantize Notes to Grid", go(|t, cx| t.quantize(cx))).key("Cmd+U").disabled(n == 0),
+            MenuItem::new("Select All Notes", go(|t, cx| if let Some(d) = t.data(cx) { t.sel = d.notes.iter().map(|n| n.id.clone()).collect(); })).command_key("Select All"),
+            MenuItem::new("Quantize Notes to Grid", go(|t, cx| t.quantize(cx))).local_key("Cmd+U").disabled(n == 0),
             MenuItem::new(lock, go(|t, cx| t.lock_notes(cx))).disabled(n == 0),
-            MenuItem::new(if off { "Activate Notes" } else { "Deactivate Notes" }, go(|t, cx| t.deactivate_selected(cx))).key("0").disabled(n == 0),
+            MenuItem::new(if off { "Activate Notes" } else { "Deactivate Notes" }, go(|t, cx| t.deactivate_selected(cx))).local_key("0").disabled(n == 0),
             MenuItem::new(if n > 1 { "Delete Notes" } else { "Delete Note" }, go(|t, cx| t.delete_selected(cx))).disabled(n == 0),
             MenuItem::Divider,
         ];

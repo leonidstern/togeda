@@ -566,7 +566,7 @@ impl Timeline {
     }
 }
 
-fn now_ms() -> f64 { std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| d.as_millis() as f64) }
+use project::util::now_ms;
 fn plural(n: usize) -> String { if n == 1 { "1 version".into() } else { format!("{n} versions") } }
 
 /// Waits until the print copy's plug-in is ready (timeline_render.rs print_copy, for one plug-in).

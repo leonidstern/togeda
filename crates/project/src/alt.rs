@@ -107,16 +107,7 @@ pub fn free_name(main: &Path, want: &str) -> String {
 }
 
 fn project_id_of(file: &Path) -> Option<String> { read_parts(file).ok().and_then(|p| p.project) }
-fn uuid() -> String {
-    let mut b = [0u8; 16];
-    getrandom::getrandom(&mut b).expect("random");
-    b[6] = b[6] & 0x0f | 0x40;
-    b[8] = b[8] & 0x3f | 0x80;
-    let h: String = b.iter().map(|x| format!("{x:02x}")).collect();
-    format!("{}-{}-{}-{}-{}", &h[0..8], &h[8..12], &h[12..16], &h[16..20], &h[20..32])
-}
 fn no_id(main: &Path) -> anyhow::Error { anyhow!("{} has no project id (an old .togeda): open it in Togeda once, then try again", base(main)) }
-fn now_ms() -> f64 { std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| d.as_millis() as f64) }
 
 /// togeda alt <project> new "<name>": the project as it is now (the Main, or the alternative `from_file`) as a new
 /// alternative with its history and comments; its versions start empty. Returns its name and file.
@@ -129,13 +120,13 @@ pub fn new_alternative(from_file: &Path, want: &str) -> Result<(String, PathBuf)
     let name = free_name(&main, want);
     let dir = main.join("Alternatives").join(&name);
     fs::create_dir_all(dir.join("Backups"))?;
-    let id = uuid();
+    let id = crate::util::uuid_v4();
     let doc = loro::LoroDoc::new();
     doc.import(&parts.song).map_err(|e| anyhow!("song.loro: {e}"))?;
     let file = dir.join(format!("{name}.togeda"));
     let song = doc.export(loro::ExportMode::Snapshot).map_err(|e| anyhow!("export: {e}"))?;
     let part = PathBuf::from(format!("{}.part", file.display()));
-    write_parts(&part, &Parts { project: Some(id.clone()), name: Some(name.clone()), song, comments: parts.comments, plugins: parts.plugins, versions: vec![] }, now_ms())?;
+    write_parts(&part, &Parts { project: Some(id.clone()), name: Some(name.clone()), song, comments: parts.comments, plugins: parts.plugins, versions: vec![] }, crate::util::now_ms())?;
     fs::rename(&part, &file)?;
     write_note(&dir, &AltNote { project: id, alt_of: main_id, name: name.clone() })?;
     Ok((name, file))
@@ -258,7 +249,7 @@ pub fn fold(main_path: &Path, others: &[PathBuf], dry: bool, open: &dyn Fn(&Path
             let to = main.join("Alternatives").join(&an);
             fs::rename(&a.dir, &to)?;
             if base(&a.file) != format!("{an}.togeda") { fs::rename(to.join(base(&a.file)), to.join(format!("{an}.togeda")))?; }
-            let project = a.note.as_ref().map(|x| x.project.clone()).or_else(|| project_id_of(&to.join(format!("{an}.togeda")))).unwrap_or_else(uuid);
+            let project = a.note.as_ref().map(|x| x.project.clone()).or_else(|| project_id_of(&to.join(format!("{an}.togeda")))).unwrap_or_else(crate::util::uuid_v4);
             write_note(&to, &AltNote { project, alt_of: main_id.clone(), name: an })?;
         }
         step.trash = to_trash(d)?.display().to_string();

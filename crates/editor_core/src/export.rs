@@ -329,13 +329,25 @@ pub fn tempo_note(song: &Song, s: f64, e: f64) -> String {
 /// What the files say, and the export after them, when the tempo or signature changes in the range.
 pub const TEMPO_CHANGES: &str = "The tempo changes in this range, so the files carry no tempo.";
 
-/// The project's Start Timecode in seconds (File › Set Start Timecode…), for the files' BWF stamp.
+/// Seconds since midnight at the project's start, for the files' BWF stamp (model.ts startSeconds): with a picture,
+/// its first frame's timecode less where it plays in the project, else the Start Timecode (File › Set Start Timecode…).
+/// Rates are the listed ones (29.97 is 30000/1001: timecode there runs slow, as Pro Tools counts it), wrapped at a day.
 pub fn start_seconds(song: &Song) -> f64 {
-    let v = song.picture.start_tc.as_ref().or_else(|| song.meta_extra.get("startTc"));
-    match v.and_then(Value::as_array) {
-        Some(a) if a.len() >= 2 => a[0].as_f64().unwrap_or(0.0) / a[1].as_f64().unwrap_or(25.0).max(1.0),
-        _ => 0.0,
-    }
+    let nearest = |want: f64| {
+        let rates = [24000.0 / 1001.0, 24.0, 25.0, 30000.0 / 1001.0, 30.0, 48.0, 50.0, 60000.0 / 1001.0, 60.0];
+        rates.into_iter().fold(24.0, |best: f64, r: f64| if (r - want).abs() < (best - want).abs() - 1e-9 { r } else { best })
+    };
+    let (frames, fps) = if let Some(v) = &song.picture.video {
+        let fps = crate::picture_edit::picture_rate(&song.picture).fps;
+        (v.get("tc").and_then(Value::as_f64).unwrap_or(0.0) - song.picture.at.max(0.0) * fps, fps)
+    } else {
+        match song.picture.start_tc.as_ref().or_else(|| song.meta_extra.get("startTc")).and_then(Value::as_array) {
+            Some(a) if !a.is_empty() => (a[0].as_f64().unwrap_or(0.0), nearest(a.get(1).and_then(Value::as_f64).unwrap_or(25.0))),
+            _ => (0.0, 25.0),
+        }
+    };
+    let day = fps.round() * 86400.0;
+    (((frames % day) + day) % day) / fps
 }
 
 /// A file the app wrote, as `exportDone` names it.
@@ -606,6 +618,22 @@ mod tests {
     }
 
     use super::*;
+
+    /// BWF stamps count from the project's start as Pro Tools does: 01:00:00:00 at 29.97 is 3603.6 s from midnight,
+    /// and a picture sets the start (its first frame 01:00:01:00 at 24 fps, 3 s into the project: 00:59:58:00).
+    #[test]
+    fn the_start_in_seconds_follows_the_rate_and_the_picture() {
+        let doc = loro::LoroDoc::new();
+        let mut e = project::edit::Editor::new(doc, None, "t", project::edit::Env::fixed(0.0));
+        assert_eq!(start_seconds(&e.song()), 0.0);
+        e.set_start_tc(108_000.0, 29.97, false);
+        assert!((start_seconds(&e.song()) - 3603.6).abs() < 1e-9, "{}", start_seconds(&e.song()));
+        e.set_start_tc(25.0 * 86_400.0 + 25.0, 25.0, false);
+        assert!((start_seconds(&e.song()) - 1.0).abs() < 1e-9, "a day wraps");
+        e.add_video_version(&json!({ "id": "v1", "name": "film.mp4", "size": 1, "dur": 120, "w": 1920, "h": 1080, "tc": 86424, "by": "t" }), Some((24.0, false)));
+        e.set_video_at(3.0);
+        assert!((start_seconds(&e.song()) - 3598.0).abs() < 1e-9, "{}", start_seconds(&e.song()));
+    }
 
     #[test]
     fn consolidate_body() {

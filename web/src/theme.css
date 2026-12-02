@@ -1,17 +1,14 @@
 /* One palette for the panels (Tailwind utilities such as bg-fill-2 or
-   text-fg-2) and the CanvasKit timeline (../palette.ts reads the same
-   variables). macOS dark look (Apple HIG, Leo 2026-10-26).
+   text-fg-2) and drawn parts (../palette.ts reads the same variables). macOS dark look (Apple HIG, Leo 2026-10-26).
    Design board: https://claude.ai/artifact/Cbx4bVXe1CdE556RwaRtdR */
 @import "tailwindcss";
 
 /* Leave the dev pages (sync, media, check) out. */
 @source not "../public";
 
-/* SF Pro Display at every size (Leo 2026-12-01, "i like display more") where
-   it is installed, else the Mac's own font (SF Pro) on Apple devices;
-   everywhere else Inter, which ships with the app (SIL OFL,
-   fonts/Inter-LICENSE.txt). Browsers only fetch it when the system font is
-   missing. The native editor picks the same (editor/app/src/kit/theme.rs). */
+/* Inter on every system (Leo 2026-12-02, "i like chromium inter best"),
+   shipped with the app (SIL OFL, fonts/Inter-LICENSE.txt). The native
+   editor draws the same (crates/app/src/kit/theme.rs). */
 @font-face {
   font-family: Inter;
   font-style: normal;
@@ -21,7 +18,7 @@
 }
 
 @theme static {
-  --font-sans: "SF Pro Display", -apple-system, BlinkMacSystemFont, Inter, sans-serif;
+  --font-sans: Inter, sans-serif;
 
   /* tokens.json: begin (made by design/tokens.mjs, don't edit by hand) */
   /* Six sizes (design audit, Leo 2026-10-28), Regular and Medium only. */
@@ -167,84 +164,3 @@
 /* The insert line in the grid (Live's insert marker), breathing softly instead of blinking. */
 @keyframes micro-pulse { 50% { opacity: 0.55; } }
 
-/* The Togeda window in the Mac app (native/old_app/mac/Studio.mm, Leo 2026-11-08
-   "reuse topnav for app"): the page's toolbar is the window's title bar. The
-   app marks the page `in-app` before it paints; the three window buttons sit
-   at the toolbar's left, so its content starts after them (not in full
-   screen, where they're gone). Dragging the toolbar's empty space moves the
-   window (app.ts). */
-html.in-app:not(.in-win):not(.in-tabs):not(.full-screen) :is(#toolbar, #bar) { padding-left: 84px; }
-
-/* Project tabs in the Togeda window on a Mac (Leo 2026-11-30, src/tabBar.ts): a
-   32 px row above the toolbar, the window buttons at its left, one tab per open
-   project. Names in full (two lines at most, never "…"), a close button on
-   every tab, the front tab raised to the toolbar's grey. */
-html.in-tabs body { display: flex; flex-direction: column; }
-html.in-tabs #root { flex: 1 1 auto; min-height: 0; height: auto; }
-#tabbar {
-  flex: none; height: 32px; display: flex; align-items: stretch; position: relative; z-index: 101; /* over the loader (#boot): tabs switch and close while a project opens */
-  background: var(--color-sunk); border-bottom: 1px solid var(--color-edge); color: var(--color-fg-2);
-  font-size: var(--text-sm); user-select: none; padding-left: 78px;
-}
-html.full-screen #tabbar { padding-left: 8px; }
-#tabbar .tabbar-tabs { display: flex; min-width: 0; overflow-x: auto; scrollbar-width: none; }
-#tabbar .tabbar-tabs::-webkit-scrollbar { display: none; }
-#tabbar .tab {
-  flex: 0 1 auto; min-width: 120px; max-width: 220px; display: flex; align-items: center; gap: 6px;
-  padding: 0 4px 0 10px; border-right: 1px solid var(--color-edge); cursor: default; position: relative;
-}
-#tabbar .tab:first-child { border-left: 1px solid var(--color-edge); }
-#tabbar .tab:hover { background: var(--color-fill-1); }
-#tabbar .tab.front { background: var(--color-fill-2); color: var(--color-fg); }
-#tabbar .tab.front::after { content: ""; position: absolute; left: 0; right: 0; bottom: -1px; height: 1px; background: var(--color-fill-2); }
-#tabbar .tab-name {
-  flex: 1 1 auto; min-width: 0; line-height: 13px; max-height: 26px; overflow: hidden;
-  overflow-wrap: anywhere; word-break: normal;
-}
-#tabbar .tab-play { flex: none; color: var(--color-level); display: grid; }
-#tabbar .tab-state { flex: none; font-size: var(--text-xs); color: var(--color-fg-3); }
-#tabbar .tab-dot { flex: none; width: 6px; height: 6px; border-radius: 50%; }
-#tabbar .tab-x {
-  flex: none; width: 18px; height: 18px; display: grid; place-items: center; border-radius: 1px;
-  color: var(--color-fg-3); background: transparent;
-}
-#tabbar .tab.front .tab-x { color: var(--color-fg-2); }
-#tabbar .tab-x:hover { background: var(--color-fill-2); color: var(--color-fg); }
-#tabbar .tabbar-new { flex: none; width: 32px; display: grid; place-items: center; color: var(--color-fg-2); background: transparent; border-radius: 0; }
-#tabbar .tabbar-new:hover { background: var(--color-fill-1); color: var(--color-fg); }
-#tabbar .tabbar-more {
-  flex: none; margin-left: auto; padding: 0 10px; border-left: 1px solid var(--color-edge); color: var(--color-fg);
-  background: transparent; border-radius: 0; white-space: nowrap;
-}
-#tabbar .tabbar-more:hover { background: var(--color-fill-1); }
-#tabbar .tabbar-mark { position: absolute; top: 4px; bottom: 4px; width: 1px; background: var(--color-accent); pointer-events: none; }
-
-/* The Togeda window on Windows (win/Studio.cpp on the park/windows branch, Leo 2026-11-10
-   rec 2a): no Windows title bar; the menu row on top is it (src/winBar.ts).
-   Its empty space drags the window (WebView2's app-region); the menus, the
-   project's name and the window's buttons keep their clicks. Windows' own
-   sizes: a 30 px row, 46 px window buttons, red behind Close when pointed at. */
-html.in-win body { display: flex; flex-direction: column; }
-html.in-win #root { flex: 1 1 auto; min-height: 0; height: auto; }
-#winbar {
-  flex: none; height: 30px; display: grid; grid-template-columns: auto auto 1fr auto; align-items: stretch;
-  background: var(--color-sunk); border-bottom: 1px solid var(--color-edge); color: var(--color-fg-2);
-  font-size: var(--text-sm); app-region: drag; -webkit-app-region: drag; user-select: none; position: relative; z-index: 101; /* over the loader (#boot), so the window moves and closes while a project opens */
-}
-html.full-screen #winbar { display: none; }
-#winbar .winbar-mark { width: 16px; height: 16px; align-self: center; margin: 0 6px 0 10px; }
-#winbar .winbar-menus { display: flex; app-region: no-drag; -webkit-app-region: no-drag; }
-#winbar .winbar-menus button {
-  padding: 0 8px; color: var(--color-fg); border-radius: 0; background: transparent;
-}
-#winbar .winbar-menus button:hover { background: var(--color-fill-2); }
-#winbar .winbar-menus button.on { background: var(--color-fill-2); }
-#winbar .winbar-title {
-  align-self: center; justify-self: center; overflow: hidden; white-space: nowrap; padding: 0 12px; color: var(--color-fg-2);
-}
-#winbar .winbar-caption { display: flex; app-region: no-drag; -webkit-app-region: no-drag; }
-#winbar .winbar-caption button {
-  width: 46px; display: grid; place-items: center; color: var(--color-fg); background: transparent; border-radius: 0;
-}
-#winbar .winbar-caption button:hover { background: var(--color-fill-2); }
-#winbar .winbar-caption [data-cap=close]:hover { background: var(--color-danger); color: var(--color-white); }

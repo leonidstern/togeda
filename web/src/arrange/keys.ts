@@ -8,30 +8,7 @@
 export const isMac = /Mac|iPhone|iPad/.test(navigator.platform);
 /** Go to Next / Previous Comment (Leo 2026-10-29): Control+Option on a Mac, Ctrl+Alt on Windows. */
 export const COMMENT_NEXT = isMac ? "Ctl+Alt+." : "Mod+Alt+.";
-/** Import Tracks… (Pro Tools' Import Session Data, Option+Shift+I): tracks from another project. */
-export const IMPORT_TRACKS = "Alt+Shift+I";
 export const COMMENT_PREV = isMac ? "Ctl+Alt+," : "Mod+Alt+,";
-
-export type Command = {
-  id: string;
-  label: string;
-  group: "Transport" | "Edit" | "Tracks" | "View";
-  keys: string[];
-  run: () => void;
-  enabled?: () => boolean;
-  /** How the shortcut sheet writes the keys, when listing them all is too long ("1 to 9"). */
-  keyText?: string;
-  /** Also runs while the user can only view (zoom, transport, selection). */
-  viewer?: boolean;
-  /** What Undo calls the step the command makes, when the label won't do ("Paste at Playhead": "Paste"). */
-  step?: string;
-  /** The label in menus, when `label` names a choice ("Snap On or Off" is "Snap to Grid"); a function when it flips (Show/Hide). */
-  menuLabel?: string | (() => string);
-  /** A setting's state, for a check mark in menus (property words and one-of-N picks; never a verb). */
-  checked?: () => boolean;
-};
-/** A command's words in a menu. */
-export const menuLabel = (c: Command): string => (typeof c.menuLabel === "function" ? c.menuLabel() : c.menuLabel) ?? c.label;
 
 const CODES: Record<string, string[]> = {
   Delete: ["Delete", "Backspace"], Return: ["Enter"], Space: ["Space"],
@@ -70,11 +47,6 @@ const WORDS: Record<string, string> = {
   "[": "Left Bracket", "]": "Right Bracket", "\\": "Backslash", "`": "Backtick",
 };
 
-/** The modifier's name in prose: "Option-drag" on a Mac, "Alt-drag" elsewhere. */
-export const ALT = isMac ? "Option" : "Alt";
-/** How to open a context menu, in prose. */
-export const RIGHT_CLICK = isMac ? "Control-click" : "right-click";
-
 /** How a combo is shown in menus and the shortcut sheet: ⌘⇧E on a Mac, Ctrl+Shift+E elsewhere.
  *  words spells out punctuation, for the sheet. */
 export function keyLabel(combo: string, words = false): string {
@@ -86,8 +58,3 @@ export function keyLabel(combo: string, words = false): string {
   return [parts.includes("Mod") && "Ctrl", parts.includes("Alt") && "Alt", parts.includes("Shift") && "Shift", name].filter(Boolean).join("+");
 }
 
-/** A command's first key as the menus write it, in the key set in use ("" when it has none). */
-export const keyOf = (commands: Command[], id: string) => {
-  const k = commands.find((c) => c.id === id)?.keys[0];
-  return k ? keyLabel(k) : "";
-};

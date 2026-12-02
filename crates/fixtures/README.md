@@ -1,8 +1,8 @@
 # Fixtures: the TypeScript model's frozen answers
 
 Everything under `parity/` is checked in and was written by the page's own code (`web/src/arrange`, run in Node).
-The Rust crates are tested against these files, so `cargo test` needs no Node, and the TypeScript model can be deleted
-later without losing the oracle. Treat the files as the answers the TypeScript model gave; change them only on purpose.
+The Rust crates are tested against these files, so `cargo test` needs no Node, and the TypeScript model (now deleted) stays the
+oracle. Treat the files as the answers the TypeScript model gave; change them only on purpose.
 
 | File | What |
 |---|---|
@@ -18,14 +18,6 @@ The snapshot goldens (`crates/snapshot/parity/out/*.bin`, `.json`) are checked i
 
 ## Regenerating
 
-The generators are not deterministic (ids and times), so a regeneration changes every `.togeda`. Run all of it, never one
-file, and review the diff: a golden that changes without a reason is a parity break.
-
-```sh
-cargo xtask fixtures                      # pnpm install, make-projects.mjs, golden.mjs
-node crates/snapshot/parity/run.mjs       # the snapshot goldens (separate)
-cargo test -p togeda-project -p togeda-snapshot
-```
-
-The Node harnesses (`crates/project/parity/*.mjs`: `compare.mjs`, `edit-parity.mjs`, `edit-merge.mjs`) stay as they
-were; they compare the two implementations live and need `cargo build --release` first.
+They can't be regenerated any more: the TypeScript model and its generators were deleted with the web editor
+(2026-12-02). They are the frozen answers. A change to the Rust model that needs a golden changed edits that golden by
+hand, in the same PR, saying why.

@@ -194,8 +194,7 @@ window's page did, so what follows still holds for the services it calls.
   failures try again up to 5 minutes apart; a refused token is `failed` and
   the window claims it again. `uploads` messages tell the window how each
   goes; `songUploadsPause` holds new ones while the window exports; Quit says
-  how many are left. Tests: `tests/uploads-test.cpp` (Linux CI),
-  `web/scripts/app-upload-e2e.mjs` (local).
+  how many are left. Test: `tests/uploads-test.cpp` (Linux CI).
 - The song file (`web/src/arrange/songFile.ts`): `<Song>.togeda` is a zip
   (the DAWproject exporter's writer, stored) of `togeda.json` (format,
   project id, name), `song.loro` (the song with its history), `comments.loro`
@@ -217,7 +216,7 @@ window's page did, so what follows still holds for the services it calls.
   this browser's other tabs'). A song still only here takes any file's edits
   (they go up at Share and the relay binds the unknown peers then). An online
   song takes only edits whose peers the server already binds to this person
-  (`GET /v1/projects/{id}/peers`) or that are this browser's own peers: CD-55
+  (the removed `GET /v1/projects/{id}/peers`) or that are this browser's own peers: CD-55
   refuses another account's peers (`bad_peer`, and the song could never sync
   past them) and would bind a never-sent peer to this account for good, so
   its real author is refused later; such a file opens as a new song instead. Any other `.togeda`
@@ -226,7 +225,7 @@ window's page did, so what follows still holds for the services it calls.
   shared; plug-in settings into `kept` and, through `storeFxState`, the
   outbox). A `.dawproject` becomes a new local song through the importer.
   `tests/open-file-e2e.mjs` (Linux CI, headless `DAW_BRIDGE_OFFER`) and
-  `web/scripts/song-file-test.mjs` (CI).
+  the file and bring-in tests in `crates/project/src/file.rs` and `crates/editor_core/src/bringin.rs`.
 - Songs only on this computer (`web/src/localProjects.ts`; Leo 2026-11-08
   "online only after sharing"): in the window every New Project starts here,
   with its id made here; the sync client makes the empty song itself
@@ -247,7 +246,7 @@ window's page did, so what follows still holds for the services it calls.
   exactly and answers 409 "not here yet" until the server has those edits;
   `POST /v1/presets` with `id`). Presets, their bodies and settings are kept
   per account in `web/src/kept.ts` for loading offline.
-  `web/scripts/offline-history-e2e.mjs` (local-tests).
+  The api's side: `crates/sync/tests/stack.rs` (`tools/stack.sh`).
 ## The Togeda window (Windows)
 
 Leo 2026-11-10, "go recs" on the Windows spec (W1: recs 1a, 2a, 3a, 8a,
@@ -739,8 +738,8 @@ clips from the renders the window made), prints a routing level's chains side
 by side with the chains tapped (`Chain::setTap`: no block crosses the
 connection), and renders the passes with the engine's own export code, so a
 mix is the page's export sample for sample. Every answer from the app
-that carries a request number needs a case in BridgeClient's reply switch, or
-the page waits out the request's time (`web/scripts/bridge-replies-test.mjs`).
+that carries a request number needs a case in the client's reply switch, or
+the caller waits out the request's time.
 
 - `exportRun {project, snap (base64), sources [[id, sha]], renders, start,
   end, tail, untilSilent, prints [[index, render id]], bpm, num, den, passes

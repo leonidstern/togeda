@@ -137,7 +137,7 @@ pub fn bring_in(old: &Old, prefs: &mut dyn Prefs, file: &Path) -> Result<Merge> 
     Ok(out)
 }
 
-fn now_ms() -> f64 { std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| d.as_millis() as f64) }
+use project::util::now_ms;
 
 /// The plug-in settings a project's slots point at.
 pub fn state_hashes(doc: &LoroDoc) -> Vec<String> {

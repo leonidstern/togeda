@@ -69,7 +69,6 @@ jobs:
               - .github/optimize/**
               - knip.json
               - edge/**
-              - native/tests/engine/snapshot_v1.bin
             engine:
               - *all
               - native/CMakeLists.txt
@@ -92,23 +91,14 @@ jobs:
               - native/tests/engine/snapshot_v1.bin
             smoke:
               - *all
-              - native/CMakeLists.txt
-              - native/rt/**
-              - native/media/**
-              - native/include/daw/**
-              - native/third_party/**
-              - native/tests/engine/**
-              - native/tools/daw_media.cpp
               - services/**
               - crates/wire/**
               - db/**
               - web/**
               - edge/**
 
-  # The engine's tests, and daw-media for the smoke job. Runs only when the engine
-  # changed; the build is saved in the cache only when the tests pass, and the
-  # smoke job takes daw-media from there (no job, no artifact for an
-  # unchanged engine).
+  # The engine's tests. Runs only when the engine changed; the build is saved in the
+  # cache only when the tests pass (Deploy staging takes daw-media from there).
   engine-native:
     needs: changes
     if: needs.changes.outputs.engine == 'true'
@@ -251,102 +241,8 @@ jobs:
         working-directory: web
         env:
           TOGEDA_SIZES: ${{ runner.temp }}/modules.json
-      - name: Plug-in slots merge (two people editing one chain)
-        run: node scripts/fx-merge-test.mjs
-        working-directory: web
-      - name: A collaborator's bad values are skipped
-        run: node scripts/peer-test.mjs
-        working-directory: web
-      - name: Plug-in pictures (EQ, compressor, delay, reverb)
-        run: node scripts/plugin-picture-test.mjs
-        working-directory: web
-      - name: Redo keeps a track's id
-        run: node scripts/undo-test.mjs
-        working-directory: web
-      - name: Menus keep their rules (keys from the key set, no choice-naming labels)
-        run: node scripts/menu-rules-test.mjs
-        working-directory: web
-      - name: Project Audio files and folders merge
-        run: node scripts/folders-test.mjs
-        working-directory: web
-      - name: Session View data (scenes, slots, two people in one slot)
-        run: node scripts/session-test.mjs
-        working-directory: web
-      - name: Chrome's "Apps on device" permission and finding Togeda Bridge
-        run: node scripts/local-access-test.mjs
-        working-directory: web
-      - name: Launching Session clips (boundaries, loops, stops, arrangement cuts)
-        run: node scripts/launcher-test.mjs
-        working-directory: web
-      - name: MIDI clips in Session slots, scenes onto the timeline
-        run: node scripts/session-midi-test.mjs
-        working-directory: web
-      - name: Waveform levels (peaks and loudness over any range)
-        run: node scripts/peaks-test.mjs
-        working-directory: web
-      - name: Ruler numbers (at every zoom, bars.beats.sixteenths zoomed in)
-        run: node scripts/ruler-test.mjs
-        working-directory: web
-      - name: Gliding playhead (steady moves from a stepping engine)
-        run: node scripts/playhead-smooth-test.mjs
-        working-directory: web
       - name: Feedback trace (lines, flags, compaction, fingerprint)
         run: node scripts/trace-test.mjs
-        working-directory: web
-      - name: Engine snapshot bytes (same as the engine's fixture)
-        run: node scripts/snapshot-test.mjs
-        working-directory: web
-      - name: Every app answer reaches its request
-        run: node scripts/bridge-replies-test.mjs
-        working-directory: web
-      - run: node scripts/dawproject-test.mjs
-        working-directory: web
-      - run: node scripts/song-file-test.mjs
-        working-directory: web
-      - run: node scripts/claim-comments-test.mjs
-        working-directory: web
-      - run: node scripts/track-copy-test.mjs
-        working-directory: web
-      - run: node scripts/clean-copy-test.mjs
-        working-directory: web
-      - name: AAF import (editor sequences with embedded audio)
-        run: node scripts/aaf-test.mjs
-        working-directory: web
-      - name: Tempo guesses for warping (names, ACID chunks, loop lengths)
-        run: node scripts/tempo-test.mjs
-        working-directory: web
-      - name: Track timebase and locked sections across a tempo change
-        run: node scripts/timebase-test.mjs
-        working-directory: web
-      - name: Takes edited like Live's and Pro Tools' keep the comp
-        run: node scripts/takes-edit-test.mjs
-        working-directory: web
-      - name: MIDI clips and notes (model)
-        run: node scripts/midi-notes-test.mjs
-        working-directory: web
-      - name: Tempo map (ramps, signature changes, bar 500 within a frame)
-        run: node scripts/tempo-map-test.mjs
-        working-directory: web
-      - name: Quantize Audio's plan (lead track, sensitivity, strength, swing)
-        run: node scripts/quantize-test.mjs
-        working-directory: web
-      - name: Warp markers (map, edits, merges, DAWproject maps)
-        run: node scripts/warp-markers-test.mjs
-        working-directory: web
-      - name: Timecode (rates, drop frame, the picture's frames)
-        run: node scripts/timecode-test.mjs
-        working-directory: web
-      - name: BWF time stamps (bext chunk read and written)
-        run: node scripts/bwf-test.mjs
-        working-directory: web
-      - name: M4A copy (AudioSpecificConfig, priming edit list)
-        run: node scripts/m4a-test.mjs
-        working-directory: web
-      - name: Export tail ends where the printed plug-ins fall silent
-        run: node scripts/ringout-test.mjs
-        working-directory: web
-      - name: Keyboard shortcuts (no clashes, Mac Control, keypad, labels)
-        run: node scripts/keys-test.mjs
         working-directory: web
       - run: pnpm typecheck
         working-directory: edge/media
@@ -394,12 +290,8 @@ jobs:
   # Whole stack on one runner: Postgres, relay, api, the built web app,
   # checked in headless Chromium by the same script staging uses.
   smoke:
-    needs: [changes, engine-native]
-    # The engine job is skipped when the engine is unchanged; then daw-media
-    # comes straight from the cache.
-    if: >-
-      !cancelled() && needs.changes.outputs.smoke == 'true' &&
-      !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled')
+    needs: changes
+    if: needs.changes.outputs.smoke == 'true'
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     # On the Mac Studio (CI_RUNNER set) there is no Docker: the runner's own
     # Postgres stands in (.github/runner/postgres.sh), and an empty image
@@ -434,27 +326,7 @@ jobs:
         with:
           node-version: 22
           cache: pnpm
-      # Same key as engine-native. A cache GitHub dropped
-      # (7 days unused, or the 10 GB limit) is built here instead.
-      - id: native
-        uses: actions/cache/restore@v4
-        with:
-          path: build/daw-media
-          key: engine-native-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('native/CMakeLists.txt', 'native/rt/**', 'native/media/**', 'native/include/daw/**', 'native/third_party/**', 'native/tests/engine/**', 'native/tools/daw_media.cpp') }}
-      - if: steps.native.outputs.cache-hit != 'true'
-        run: command -v ninja >/dev/null || sudo apt-get install -y ninja-build
-      - if: steps.native.outputs.cache-hit != 'true'
-        run: cmake -S native -DTOGEDA_ENGINE_ONLY=ON -B build -G Ninja -DCMAKE_BUILD_TYPE=Release && cmake --build build --target daw-media
-      # Kept for the next runs. A miss here means the engine is unchanged (else
-      # the engine job ran first and saved), so this engine already passed
-      # its tests and the native build may go under the same key.
-      - if: steps.native.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
-        with:
-          path: build/daw-media
-          key: ${{ steps.native.outputs.cache-primary-key }}
-      - run: chmod +x build/daw-media
-      - run: cargo build --locked -p relay -p api -p media-jobs
+      - run: cargo build --locked -p relay -p api
         working-directory: services
       - name: Start api (migrations), seed dev data, start relay
         working-directory: services
@@ -482,7 +354,6 @@ jobs:
           # Two browsers co-editing; starts and kills its own relay on :8090.
           RELAY_BIN=../services/target/debug/relay \
           node scripts/sync-e2e.mjs "http://localhost:$PREVIEW_PORT/"
-          # media-e2e (the old media worker) is gone with the Wasm; native/tests/media-e2e.mjs covers the app.
           # The other 17 browser tests and the 36 workflow scenarios run on our own computers,
           # not here (Leo 2026-10-29): web/scripts/local-tests.sh, docs/dev/setup.md.
       - if: failure()

@@ -5,7 +5,7 @@
 //! a range hides can't move out of it and show; `has_written_auto` says when a project has any.
 use super::clips::{lane_key, Work};
 use super::*;
-use crate::tempo::{WarpMarker, PPQ};
+use crate::tempo::WarpMarker;
 use std::collections::HashSet;
 
 fn num_of(v: &LoroValue) -> f64 { match v { LoroValue::I64(i) => *i as f64, LoroValue::Double(d) => *d, _ => 0.0 } }
@@ -62,7 +62,7 @@ impl Editor {
             }
         }
     }
-    fn shift_comments(&mut self, at: &dyn Fn(f64) -> f64, tracks: Option<&[String]>) {
+    pub(super) fn shift_comments(&mut self, at: &dyn Fn(f64) -> f64, tracks: Option<&[String]>) {
         for (id, s, track) in self.time_comments() {
             if let Some(ts) = tracks { if !track.as_ref().is_some_and(|t| ts.contains(t)) { continue; } }
             let now = s + self.shift_of(&id);
@@ -246,6 +246,8 @@ impl Editor {
             if let Some(ValueOrContainer::Container(Container::Map(v))) = self.doc.get_map("markers").get(&mid) {
                 if let Some(c) = m.color { v.insert("color", lnum(c)).unwrap(); }
                 if m.time { v.insert("lock", true).unwrap(); }
+                if let Some(a) = &m.about { v.insert("about", a.as_str()).unwrap(); }
+                if m.no_agent { v.insert("noAgent", true).unwrap(); }
             }
             id = Some(mid);
         }
@@ -366,6 +368,3 @@ impl Editor {
         self.commit();
     }
 }
-
-#[allow(dead_code)]
-const _PPQ: f64 = PPQ;
