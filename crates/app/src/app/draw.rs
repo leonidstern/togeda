@@ -171,7 +171,9 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
         let mut b = (left / step).floor() * step;
         while b <= right {
             let x = x_of(b);
-            window.paint_quad(fill(rect(x, ay, hair, ah), theme::ca(theme::EDGE, 0.15))); // thinner and fainter (Leo 2026-12-02)
+            // Debossed (Leo 2026-12-02, "can this line be like dembossed?"): a dark hairline with a light one after it.
+            window.paint_quad(fill(rect(x, ay, hair, ah), theme::ca(theme::EDGE, 0.3)));
+            window.paint_quad(fill(rect(x + hair, ay, hair, ah), theme::ca(theme::WHITE, 0.06)));
             b += step;
         }
         if ppb >= 18.0 {
