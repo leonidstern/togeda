@@ -477,9 +477,15 @@ ExportOut runExport(const ExportJob& job, const std::function<void(double)>& pro
             }
         }
         // Per source id: the frames the range plays from it [first, last), or none.
+        // A muted (or inactive) track is heard only in its own stem: its files aren't needed otherwise, so one
+        // missing from the folder doesn't stop the mix (native-export-edge-test).
+        std::vector<char> ownStem(snap.tracks.size(), 0);
+        for (const auto& p : job.passes)
+            if (p.track >= 0 && size_t(p.track) < ownStem.size()) ownStem[size_t(p.track)] = 1;
         std::map<int, std::pair<int64_t, int64_t>> spans;
         for (const auto& c : snap.clips) {
             if (c.source < 0 || c.track < 0 || size_t(c.track) >= hears.size() || !hears[size_t(c.track)]) continue;
+            if (size_t(c.track) < snap.tracks.size() && snap.tracks[size_t(c.track)].mute && !ownStem[size_t(c.track)]) continue;
             const int64_t a = std::max(c.start, lo), b = std::min(c.start + c.length, hi);
             if (b <= a) continue;
             const int64_t first = c.offset + (a - c.start), last = c.offset + (b - c.start);

@@ -424,6 +424,22 @@ if(TOGEDA_TESTS)
     add_executable(${t} tests/${t}.cpp)
     target_link_libraries(${t} PRIVATE daw_bridge_core)
   endforeach()
+  # Local tests (web/scripts/local-tests.sh, docs/dev/bridge.md "Local engine tests"), not in CI: stuck notes under
+  # random edits while playing, edits at a 64-frame buffer, the Engine Rates, export edges, device loss and sleep.
+  foreach(t native-stuck-notes-test native-dropout-test native-rates-test native-export-edge-test native-device-test
+      media-corpus-test)
+    add_executable(${t} tests/${t}.cpp)
+    target_link_libraries(${t} PRIVATE daw_bridge_core)
+  endforeach()
+  # plugin-reopen-test: every plug-in's settings and sound through save and reopen (AU on a Mac, as the headless host).
+  add_executable(plugin-reopen-test tests/plugin-reopen-test.cpp)
+  target_link_libraries(plugin-reopen-test PRIVATE daw_bridge_core)
+  if(APPLE)
+    target_sources(plugin-reopen-test PRIVATE ${MAC_PLUGIN_SOURCES})
+    target_compile_definitions(plugin-reopen-test PRIVATE DAW_BRIDGE_AU=1)
+    target_compile_options(plugin-reopen-test PRIVATE $<$<COMPILE_LANGUAGE:OBJCXX>:-fobjc-arc>)
+    target_link_libraries(plugin-reopen-test PRIVATE ${MAC_FRAMEWORKS})
+  endif()
 endif()
 
 if(APPLE)
