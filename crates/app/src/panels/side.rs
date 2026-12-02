@@ -185,6 +185,7 @@ pub struct SidePanel {
     more: bool,
     /// The Versions tab: its list, ··· menus and Save/Rename/Restore/Delete questions (versions.rs).
     versions: Entity<super::versions::VersionsPanel>,
+    notes: Entity<super::notes::NotesEditor>,
     _subs: Vec<Subscription>,
 }
 
@@ -208,7 +209,8 @@ impl SidePanel {
             }),
         ];
         let versions = cx.new(|cx| super::versions::VersionsPanel::new(doc.clone(), cx));
-        SidePanel { versions, doc, kind, tab: if kind == Kind::Comments { Tab::Chat } else { Tab::Versions }, field, want_focus: false, line: None, picker: false, more: false, _subs: subs }
+        let notes = cx.new(|cx| super::notes::NotesEditor::new(doc.clone(), cx));
+        SidePanel { versions, notes, doc, kind, tab: if kind == Kind::Comments { Tab::Chat } else { Tab::Versions }, field, want_focus: false, line: None, picker: false, more: false, _subs: subs }
     }
     pub fn kind(&self) -> Kind { self.kind }
     /// File › Save Version…: the Versions tab with its name field focused.
@@ -374,14 +376,6 @@ impl SidePanel {
             .into_any_element()
     }
 
-    fn notes(&self, cx: &App) -> gpui::AnyElement {
-        let notes = self.doc.read(cx).song.notes.clone();
-        if notes.trim().is_empty() {
-            return hint("No notes yet. Everyone in the project shares these notes.").into_any_element();
-        }
-        div().id("notes").flex_1().p(theme::sp(3.)).overflow_y_scroll().text_size(px(theme::T_BASE)).child(notes).into_any_element()
-    }
-
     fn undo(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
         let (undos, redos) = self.doc.read(cx).editor().undo_steps();
         if undos.is_empty() && redos.is_empty() {
@@ -418,9 +412,9 @@ impl SidePanel {
                             // One step at a time, so each keeps a collaborator's newer values (Undo's rule).
                             let mut last = None;
                             if k < 0 {
-                                for _ in 0..(-k) { last = d.edit.redo().map(|n| format!("Redo {n}")).or(last); }
+                                for _ in 0..(-k) { last = d.edit.redo_done().map(|u| editor_core::edit::undo_line(true, &u)).or(last); }
                             } else {
-                                for _ in 0..k { last = d.edit.undo().map(|n| format!("Undo {n}")).or(last); }
+                                for _ in 0..k { last = d.edit.undo_done().map(|u| editor_core::edit::undo_line(false, &u)).or(last); }
                             }
                             if last.is_some() { d.last_step = last; }
                             d.changed(cx);
@@ -469,7 +463,7 @@ impl Render for SidePanel {
         let view = cx.entity().downgrade();
         let body = match self.tab {
             Tab::Chat => self.chat_list(cx),
-            Tab::Notes => self.notes(cx),
+            Tab::Notes => self.notes.clone().into_any_element(),
             Tab::Versions => self.versions.clone().into_any_element(),
             Tab::Undo => self.undo(cx),
         };

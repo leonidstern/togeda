@@ -203,7 +203,7 @@ fn export(a: &[String]) -> Result<()> {
         let end = song.clips.iter().filter(|c| !c.mute && c.lane.is_none()).map(|c| c.end_tick).fold(0.0, f64::max);
         let stem_list: Vec<(String, String)> = song.tracks.iter().chain(song.returns.iter()).filter(|t| !t.vca && !t.off).map(|t| (t.id.clone(), t.name.clone())).collect();
         let mut job = Job { stems, range: None, heard, format: Format::Int24, rate: 48000, m4a: false, name: "flow".into(),
-            tracks: stem_list.iter().map(|(i, _)| i.clone()).collect(), project: op.song.name.clone(), prints: vec![], tail: 0.0, until_silent: false };
+            tracks: stem_list.iter().map(|(i, _)| i.clone()).collect(), project: op.song.name.clone(), prints: vec![], tail: 0.0, until_silent: false, gain_db: vec![] };
         let main = song.main.as_ref().map(|m| m.id.clone());
         let mut loaded = vec![];
         for t in editor_core::chains::print_tracks(&song) {

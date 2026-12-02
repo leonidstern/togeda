@@ -42,6 +42,8 @@ pub struct TextField {
     pub placeholder: SharedString,
     /// A glyph before the text (the search field's magnifier).
     pub lead: Option<SharedString>,
+    /// No well and no edge until focused (a line of the Notes, which reads as one text).
+    pub bare: bool,
     selected_range: Range<usize>,
     selection_reversed: bool,
     marked_range: Option<Range<usize>>,
@@ -646,6 +648,7 @@ impl TextField {
             content: "".into(),
             placeholder: placeholder.into(),
             lead: None,
+            bare: false,
             selected_range: 0..0,
             selection_reversed: false,
             marked_range: None,
@@ -655,6 +658,18 @@ impl TextField {
         }
     }
     pub fn text(&self) -> &str { &self.content }
+    /// The caret's byte offset, and where it goes (a line of the Notes taking the caret after Return or Backspace).
+    pub fn caret(&self) -> usize { self.cursor_offset() }
+    pub fn set_caret(&mut self, at: usize, cx: &mut Context<Self>) {
+        let at = at.min(self.content.len());
+        self.selected_range = at..at;
+        self.selection_reversed = false;
+        cx.notify();
+    }
+    /// Whether this field has the keyboard.
+    pub fn focus_handle_is(&self, window: &Window, _cx: &App) -> bool { self.focus_handle.is_focused(window) }
+    /// Whether the text is selected as a whole range (a selection is more than a caret).
+    pub fn has_selection(&self) -> bool { !self.selected_range.is_empty() }
     pub fn set_text(&mut self, s: impl Into<SharedString>, cx: &mut Context<Self>) {
         self.content = s.into();
         let n = self.content.len();
@@ -740,9 +755,9 @@ impl Render for TextField {
             .w_full()
             .px(px(8.))
             .rounded(px(theme::R2))
-            .bg(theme::c(theme::PAGE))
+            .when(!self.bare, |d| d.bg(theme::c(theme::PAGE)))
             .border_1()
-            .border_color(theme::c(if focused { theme::ACCENT } else { theme::FILL_2 }))
+            .border_color(if self.bare && !focused { gpui::transparent_black() } else { theme::c(if focused { theme::ACCENT } else { theme::FILL_2 }) })
             .text_color(theme::c(theme::FG))
             .text_size(px(theme::T_BASE))
             .line_height(px(18.))

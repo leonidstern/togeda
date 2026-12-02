@@ -495,7 +495,7 @@ impl Timeline {
         ov.launcher = Some(l);
     }
     /// Runs `f` on the lanes with the timeline's view of now (lanes/).
-    fn lane_call<R>(&self, cx: &mut Context<Self>, f: impl FnOnce(&mut Lanes, &lanes::Env, &Entity<Doc>, &mut Context<Lanes>) -> R) -> Option<R> {
+    pub(super) fn lane_call<R>(&self, cx: &mut Context<Self>, f: impl FnOnce(&mut Lanes, &lanes::Env, &Entity<Doc>, &mut Context<Lanes>) -> R) -> Option<R> {
         let doc = self.doc.clone()?;
         let song = doc.read(cx).song.clone();
         let (ox, oy, _, _) = self.area.get();

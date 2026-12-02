@@ -276,6 +276,8 @@ actions!(
         CommitTrack,
         /// Help › Send Feedback… and the info bar's bug icon: the Send Feedback sheet.
         SendFeedback,
+        /// Help › Keyboard Shortcuts (Cmd+/): every command with its keys in this person's key set, and the mouse.
+        KeyboardShortcuts,
         /// Edit › Paste and Fill (Cmd+Option+V): the copy repeated across the selected time (Pro Tools' Paste to Fill Selection).
         PasteAndFill,
         /// Edit › Time › Delete and Close Gap (Shift+Delete): the selected time out of the selected tracks only, their later clips move up.
@@ -639,9 +641,10 @@ pub fn key_label(name: &str) -> Option<String> {
     let c = COMMANDS.iter().find(|c| c.name == name)?;
     Some(label(c.keys_in(KeySet::saved()).first()?))
 }
-fn label(k: &str) -> String {
-    let mut parts: Vec<&str> = k.split('-').collect();
-    let key = parts.pop().unwrap_or("");
+pub fn label(k: &str) -> String {
+    // The minus key itself ("alt--") is the last part, not a separator.
+    let (mods, key) = if k == "-" { ("", "-") } else if let Some(m) = k.strip_suffix("--") { (m, "-") } else { k.rsplit_once('-').unwrap_or(("", k)) };
+    let parts: Vec<&str> = mods.split('-').filter(|m| !m.is_empty()).collect();
     let mut out: Vec<String> = parts.iter().map(|m| match *m { "cmd" => "Cmd", "shift" => "Shift", "alt" => "Option", "ctrl" => "Control", x => x }.to_string()).collect();
     out.push(match key {
         "backspace" => "Delete".into(),
@@ -654,9 +657,27 @@ fn label(k: &str) -> String {
         "enter" => "Return".into(),
         "space" => "Space".into(),
         "tab" => "Tab".into(),
+        "home" => "Home".into(),
+        "end" => "End".into(),
+        "pageup" => "Page Up".into(),
+        "pagedown" => "Page Down".into(),
         x => x.to_uppercase(),
     });
     out.join("+")
+}
+
+/// One menu's rows in the Keyboard Shortcuts sheet: (menu, [(command, its keys)]).
+pub type ShortcutSection = (&'static str, Vec<(&'static str, Vec<String>)>);
+
+/// What the Keyboard Shortcuts sheet lists for a key set (web Shortcuts.tsx, built from the table): the menus in the
+/// bar's order, each with the commands that have keys in this set, as (name, keys in Mac words). The undo and redo
+/// words stay plain ("Undo"), colors and the bar's own Help items aren't commands here.
+pub fn shortcut_sections(set: KeySet) -> Vec<ShortcutSection> {
+    MENUS.iter().filter_map(|&menu| {
+        let rows: Vec<_> = COMMANDS.iter().filter(|c| c.menu == menu && !c.keys_in(set).is_empty())
+            .map(|c| (c.name, c.keys_in(set).iter().map(|k| label(k)).collect::<Vec<_>>())).collect();
+        (!rows.is_empty()).then_some((menu, rows))
+    }).collect()
 }
 
 /// The key bindings of a key set. Later ones win in GPUI, so a command's first key (the one its menu shows) goes last.
@@ -678,6 +699,7 @@ pub fn init(cx: &mut App) {
     macro_rules! tab_keys { ($($k:literal => $a:ident),*) => {$( keys.push(KeyBinding::new(concat!("cmd-", $k), $a, None)); )*}; }
     tab_keys!("1" => ShowTab1, "2" => ShowTab2, "3" => ShowTab3, "4" => ShowTab4, "5" => ShowTab5, "6" => ShowTab6, "7" => ShowTab7, "8" => ShowTab8);
     keys.push(KeyBinding::new("cmd-,", AppSettings, None)); // the Mac's own key in every key set, not in the table
+    keys.push(KeyBinding::new("cmd-/", KeyboardShortcuts, None)); // the web's shortcut sheet key (PUX-167), every key set
     cx.bind_keys(keys);
 }
 
@@ -845,6 +867,20 @@ mod tests {
         assert_eq!(key("Render with Plug-in…", KeySet::ProTools), Some("alt-shift-p"));
         assert_eq!(key("Mute Clip", KeySet::Live), Some("0"));
         assert_eq!(key("Heal", KeySet::Live), None, "Cmd+J consolidates in Live");
+    }
+
+    #[test]
+    fn the_shortcut_list_follows_the_key_set() {
+        let rows = |set| shortcut_sections(set).into_iter().flat_map(|(_, r)| r).collect::<Vec<_>>();
+        let find = |set, n: &str| rows(set).into_iter().find(|r| r.0 == n).map(|r| r.1);
+        assert_eq!(find(KeySet::ProTools, "Split"), Some(vec!["Cmd+E".to_string(), "B".to_string()]));
+        assert_eq!(find(KeySet::Live, "Split"), Some(vec!["Cmd+E".to_string()]));
+        assert_eq!(find(KeySet::Live, "Heal"), None, "no key in Live's set: not listed");
+        assert_eq!((label("alt--"), label("cmd-alt-="), label("home"), label("cmd-shift-delete")), ("Option+-".into(), "Cmd+Option+=".into(), "Home".into(), "Cmd+Shift+Forward Delete".into()));
+        // Every command with a key anywhere is listed once in its menu's group.
+        let n = |set| shortcut_sections(set).iter().map(|(_, r)| r.len()).sum::<usize>();
+        assert_eq!(n(KeySet::ProTools), COMMANDS.iter().filter(|c| !c.keys_in(KeySet::ProTools).is_empty()).count());
+        assert!(shortcut_sections(KeySet::Logic).iter().all(|(_, r)| r.iter().all(|(_, k)| !k.is_empty())));
     }
 
     #[test]

@@ -176,6 +176,7 @@ async fn run(doc: WeakEntity<Doc>, project: String, j: Joined, cx: &mut AsyncApp
         }
         if std::mem::take(&mut crowd) {
             let people = presence::people(&j.song.presence(), &j.song.me());
+            let _ = doc.read_with(cx, |d, _| d.peers.remember(&people));
             cx.update(|cx| (presence.crowd)(cx, people));
         }
         if old {

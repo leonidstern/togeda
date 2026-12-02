@@ -1,0 +1,68 @@
+//! Help › Keyboard Shortcuts (Cmd+/; web arrange/ui/Shortcuts.tsx, PUX-167): every command with its keys, from the
+//! same table the keyboard and the menu bar use (commands.rs), in a key set the person picks to look at, then the
+//! mouse gestures. Menus are the groups (File, Edit, Clip, Track, View, Transport, Audio); a command with no key in
+//! the set isn't listed. The keys the keyboard follows are the saved key set's.
+use crate::commands::{shortcut_sections, KeySet};
+use crate::kit::{sheet, theme, Push, Seg, Tone};
+use gpui::{App, Context, EventEmitter, FocusHandle, KeyDownEvent, SharedString, Window, div, prelude::*, px};
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum ShortcutsEvent { Close }
+
+pub struct ShortcutsSheet {
+    set: KeySet,
+    focus: FocusHandle,
+}
+
+impl EventEmitter<ShortcutsEvent> for ShortcutsSheet {}
+
+impl ShortcutsSheet {
+    pub fn new(cx: &mut Context<Self>) -> Self { ShortcutsSheet { set: KeySet::saved(), focus: cx.focus_handle() } }
+    pub fn focus_handle(&self) -> &FocusHandle { &self.focus }
+}
+
+impl Render for ShortcutsSheet {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let view = cx.entity().downgrade();
+        let mut sets = Seg::new("key-set", self.set.code());
+        for k in KeySet::ALL { sets = sets.item(k.code(), k.name()); }
+        let sets = sets.on_change(move |v: &SharedString, _, cx: &mut App| {
+            let k = KeySet::from_code(v);
+            view.update(cx, |m, cx| { m.set = k; cx.notify(); }).ok();
+        });
+        let row = |name: &str, keys: String| div().flex().items_start().gap(theme::sp(3.))
+            .child(div().flex_1().min_w_0().child(name.to_string()))
+            .child(div().flex_none().max_w(theme::sp(48.)).text_color(theme::c(theme::FG_2)).text_right().child(keys));
+        let group = |title: &str, rows: Vec<gpui::Div>| div().flex().flex_col().gap(theme::sp(1.))
+            .child(div().pb(theme::sp(1.)).mb(theme::sp(1.)).border_b_1().border_color(theme::c(theme::EDGE)).font_weight(gpui::FontWeight::MEDIUM).child(title.to_string()))
+            .children(rows);
+        // Three columns by length: the longer groups first so none runs far past the others.
+        let mut cols: [Vec<gpui::Div>; 3] = Default::default();
+        let mut fill = [0usize; 3];
+        let mut sections = shortcut_sections(self.set);
+        sections.sort_by_key(|(_, r)| std::cmp::Reverse(r.len()));
+        for (menu, rows) in sections {
+            let c = (0..3).min_by_key(|i| fill[*i]).unwrap_or(0);
+            fill[c] += rows.len() + 2;
+            let rs = rows.into_iter().map(|(n, k)| row(n, k.join(" or "))).collect();
+            cols[c].push(group(menu, rs));
+        }
+        let mouse = div().flex().flex_col().gap(theme::sp(1.))
+            .child(div().pb(theme::sp(1.)).mb(theme::sp(1.)).border_b_1().border_color(theme::c(theme::EDGE)).font_weight(gpui::FontWeight::MEDIUM).child("Mouse"))
+            .children(editor_core::shortcuts::GESTURES.iter().map(|(what, how)| div().flex().items_baseline().gap(theme::sp(3.))
+                .child(div().w(theme::sp(70.)).flex_none().child(what.to_string()))
+                .child(div().flex_1().min_w_0().text_color(theme::c(theme::FG_2)).child(how.to_string()))));
+        let body = div().flex().flex_col().gap(theme::sp(3.))
+            .child(div().flex().items_center().gap(theme::sp(3.)).child(div().text_color(theme::c(theme::FG_2)).child("Key set")).child(sets)
+                .child(div().text_color(theme::c(theme::FG_3)).text_size(px(theme::T_XS))
+                    .child(if self.set == KeySet::saved() { "In use.".to_string() } else { format!("Your keys follow {}.", KeySet::saved().name()) })))
+            .child(div().text_color(theme::c(theme::FG_2)).child(editor_core::shortcuts::set_note(self.set.code())))
+            .child(div().id("shortcuts-list").max_h(theme::sp(150.)).overflow_y_scroll().flex().flex_col().gap(theme::sp(5.))
+                .child(div().flex().gap(theme::sp(8.)).children(cols.into_iter().map(|c| div().flex().flex_col().flex_1().min_w_0().gap(theme::sp(5.)).children(c))))
+                .child(mouse))
+            .child(div().flex().justify_end().child(Push::new("shortcuts-done", "Done").tone(Tone::Main).on_click(cx.listener(|_, _, _, cx| cx.emit(ShortcutsEvent::Close)))));
+        div().size_full().track_focus(&self.focus)
+            .on_key_down(cx.listener(|_, ev: &KeyDownEvent, _, cx| if ev.keystroke.key == "escape" { cx.emit(ShortcutsEvent::Close) }))
+            .child(sheet::sheet("Keyboard Shortcuts", 980.0, body))
+    }
+}

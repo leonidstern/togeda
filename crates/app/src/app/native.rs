@@ -343,7 +343,7 @@ fn finish(then: Then, engine: &Arc<Mutex<Option<togeda_engine::Engine>>>, cx: &m
     match then {
         Then::Quit => {
             let uploads = engine.lock().unwrap().as_ref().map_or(0, |e| e.uploads_pending());
-            let busy: Vec<String> = Vec::new(); // exports and recordings join this as the editor gets them
+            let busy = super::tabs::running(cx);
             mac::confirm_stopping(&busy, uploads, "Quit Togeda?", "Quit", |go| {
                 if !go {
                     ANSWERED.store(false, Ordering::Relaxed);
