@@ -86,16 +86,7 @@ pub fn linked_path(url: &str) -> Option<PathBuf> {
     if let Some(rest) = u.strip_prefix("file://") {
         let rest = rest.strip_prefix("localhost").unwrap_or(rest);
         if !rest.starts_with('/') { return None; }
-        let b = rest.as_bytes();
-        let (mut out, mut i) = (vec![], 0);
-        while i < b.len() {
-            if b[i] == b'%' && i + 2 < b.len() {
-                if let Some(v) = rest.get(i + 1..i + 3).and_then(|h| u8::from_str_radix(h, 16).ok()) { out.push(v); i += 3; continue; }
-            }
-            out.push(b[i]);
-            i += 1;
-        }
-        u = String::from_utf8_lossy(&out).to_string();
+        u = unescape(rest);
     }
     if u.is_empty() || u.contains('\0') { return None; }
     let p = PathBuf::from(&u);
@@ -103,15 +94,43 @@ pub fn linked_path(url: &str) -> Option<PathBuf> {
     Some(p)
 }
 
-fn name_in(url: &str) -> Option<String> {
-    let n = url.rsplit(['/', '\\']).next()?;
-    let n = n.replace("%20", " ");
-    if n.is_empty() || n == "." || n == ".." || n.contains('\0') { None } else { Some(n) }
+/// `%C3%A9` and the like as the characters they stand for.
+fn unescape(s: &str) -> String {
+    let b = s.as_bytes();
+    let (mut out, mut i) = (vec![], 0);
+    while i < b.len() {
+        if b[i] == b'%' && i + 2 < b.len() {
+            if let Some(v) = s.get(i + 1..i + 3).and_then(|h| u8::from_str_radix(h, 16).ok()) { out.push(v); i += 3; continue; }
+        }
+        out.push(b[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).to_string()
 }
 
-/// A file that starts like audio an AAF links: WAV/BWF (RIFF), RF64, BW64, AIFF (FORM) or MXF.
+/// The file name a link ends in, to look for beside the AAF: one plain name (a file: URL's %-escapes decoded).
+fn name_in(url: &str) -> Option<String> {
+    let n = url.rsplit(['/', '\\']).next()?;
+    let n = if url.starts_with("file:") { unescape(n) } else { n.to_string() };
+    if n.is_empty() || n == "." || n == ".." || n.contains(['\0', '/', '\\']) { None } else { Some(n) }
+}
+
+/// The first 12 bytes of a WAV (RIFF, RF64, BW64) or AIFF (FORM): the only kinds of file that are read whole.
 fn audio_header(b: &[u8]) -> bool {
-    b.len() >= 4 && (&b[..4] == b"RIFF" || &b[..4] == b"RF64" || &b[..4] == b"BW64" || &b[..4] == b"FORM" || b[..4] == [0x06, 0x0e, 0x2b, 0x34])
+    b.len() >= 12 && matches!((&b[..4], &b[8..12]), (b"RIFF" | b"RF64" | b"BW64", b"WAVE") | (b"FORM", b"AIFF" | b"AIFC"))
+}
+
+/// A link's file, read only when its header says WAV or AIFF and the audio is one this import can bring in.
+fn read_audio(f: &Path) -> std::result::Result<Vec<u8>, String> {
+    use std::io::Read;
+    let name = || f.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+    let mut head = [0u8; 12];
+    let mut file = std::fs::File::open(f).map_err(|e| e.to_string())?;
+    if file.read_exact(&mut head).is_err() || !audio_header(&head) { return Err(format!("{} isn't an audio file Togeda reads", name())); }
+    let mut b = head.to_vec();
+    file.read_to_end(&mut b).map_err(|e| e.to_string())?;
+    if pcm::pcm_of(&b).is_none() { return Err(format!("{} isn't WAV or AIFF audio Togeda reads (compressed audio isn't)", name())); }
+    Ok(b)
 }
 
 /// The linked files of the plan read from disk: at the path the AAF names, then by name beside the AAF.
@@ -125,10 +144,9 @@ fn find_linked(plan: &mut Plan, beside: &Path) -> Vec<String> {
         let mut why = "the file isn't on this Mac where the AAF says".to_string();
         for f in look {
             if !f.is_file() { continue; }
-            match std::fs::read(&f) {
-                Ok(b) if audio_header(&b) => { src.blob = Some(b); break; }
-                Ok(_) => why = format!("{} isn't an audio file Togeda reads", f.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default()),
-                Err(e) => why = e.to_string(),
+            match read_audio(&f) {
+                Ok(b) => { src.blob = Some(b); break; }
+                Err(e) => why = e, // the next place (beside the AAF) may hold a usable copy
             }
         }
         if src.blob.is_none() { not_found.push(format!("{}: {why}", src.name)); }
@@ -209,17 +227,26 @@ pub fn import_new(file: &Path, root: &Path) -> Result<Report> {
     let want = projects::free_name(root, &rep.name);
     let made = match projects::create(root, Some(&want)) {
         Ok(f) => f,
-        Err(_) => { let f = projects::create(root, None)?; projects::rename(&f, &want)? }
+        Err(_) => {
+            let f = projects::create(root, None)?;
+            let mut half = HalfMade(Some(f.parent().map(Path::to_path_buf).unwrap_or_default()));
+            let m = projects::rename(&f, &want)?;
+            half.0 = None;
+            m
+        }
     };
     let folder = made.parent().map(Path::to_path_buf).unwrap_or_default();
-    let done = import_into(&made, &folder, plan, wants, &mut rep);
-    if let Err(e) = done {
-        let _ = std::fs::remove_dir_all(&folder);
-        return Err(e);
-    }
+    // Whatever ends the import early (an error, a panic) takes the unfinished project with it.
+    let mut half = HalfMade(Some(folder.clone()));
+    import_into(&made, &folder, plan, wants, &mut rep)?;
+    half.0 = None;
     rep.file = made;
     Ok(rep)
 }
+
+/// The folder of a project the import has begun and not finished: removed when this goes out of scope.
+struct HalfMade(Option<PathBuf>);
+impl Drop for HalfMade { fn drop(&mut self) { if let Some(f) = self.0.take() { let _ = std::fs::remove_dir_all(f); } } }
 
 fn import_into(made: &Path, folder: &Path, plan: Plan, wants: BTreeMap<String, Vec<Part>>, rep: &mut Report) -> Result<()> {
     let mut ed = EditDoc::open(made, "aaf")?;
@@ -253,7 +280,7 @@ fn import_into(made: &Path, folder: &Path, plan: Plan, wants: BTreeMap<String, V
     struct Made { track: usize, tick: f64, hash: String, name: String, frames: f64, offset: f64, fades: Option<serde_json::Value>, xf: Option<f64>, gain_db: f64, gp: Vec<(f64, f64)>, mute: bool, ch: Option<i64> }
     let mut tracks: Vec<(String, f64)> = vec![];
     let mut made_clips: Vec<Made> = vec![];
-    let mut cut = 0;
+    let (mut cut, mut no_audio, mut past_end) = (0, 0, 0);
     for t in &plan.tracks {
         // A clip with more channels than two puts each on a track of its own.
         let width = t.clips.iter().map(|c| layouts(c).len()).max().unwrap_or(1).max(1);
@@ -261,7 +288,7 @@ fn import_into(made: &Path, folder: &Path, plan: Plan, wants: BTreeMap<String, V
             let mut here = vec![];
             for c in &t.clips {
                 let Some(parts) = layouts(c).into_iter().nth(k) else { continue };
-                let Some(info) = sounds.get(&key_of(&parts)) else { continue };
+                let Some(info) = sounds.get(&key_of(&parts)) else { if wants.contains_key(&key_of(&parts)) { no_audio += 1; } continue };
                 let (mut start, mut offset, mut length) = (c.start, parts[0].offset, c.length);
                 let (off0, len0) = (offset, length); // gain keyframes are fractions of the clip as read, before any trimming below
                 if start < 0.0 { offset -= start; length += start; start = 0.0; cut += 1; } // before the project's start
@@ -271,7 +298,7 @@ fn import_into(made: &Path, folder: &Path, plan: Plan, wants: BTreeMap<String, V
                 length = (t1 - t0) / tick_per_sec;
                 let off = (offset * rate).round();
                 let frames = (length * rate).round().min(info.frames - off);
-                if frames <= 0.0 { continue; }
+                if frames <= 0.0 { past_end += 1; continue; }
                 let fi = frames.min((c.fade_in * rate).round());
                 let fo = frames.min((c.fade_out * rate).round());
                 let xf = c.xf.map(|x| off.min((x * rate).round()));
@@ -290,6 +317,10 @@ fn import_into(made: &Path, folder: &Path, plan: Plan, wants: BTreeMap<String, V
         }
     }
     if tracks.is_empty() || made_clips.is_empty() { bail!("none of its clips have audio inside the file. Ask the editor to export it again with the audio embedded."); }
+    // Clips whose file was missing are named above; these are the others that didn't come in.
+    let s = |k: usize| if k == 1 { "" } else { "s" };
+    if no_audio > 0 { rep.skipped.push(format!("{no_audio} clip{} whose audio couldn't be brought in (see the audio lines)", s(no_audio))); }
+    if past_end > 0 { rep.skipped.push(format!("{past_end} clip{} that begin past the end of their audio file, with nothing to play", s(past_end))); }
     if cut > 0 { rep.notes.push(format!("{cut} clip{} started before the project's start and {} trimmed there.", if cut == 1 { "" } else { "s" }, if cut == 1 { "was" } else { "were" })); }
     let tc = plan.tc.map(|f| (f, plan.fps, plan.df));
     rep.start_tc = tc_text(&plan);
@@ -413,6 +444,40 @@ mod tests {
         assert_eq!(import_new(&f, &root).unwrap().clips, 1);
         std::fs::write(dir.path().join("Linked Dialog.wav"), b"hello, not audio").unwrap();
         assert!(import_new(&f, &root).unwrap_err().to_string().contains("isn't an audio file"));
+    }
+
+    #[test]
+    fn a_link_reads_only_wav_or_aiff_headers_and_the_next_place_is_tried_when_a_file_is_not_usable_audio() {
+        let dir = tempfile::tempdir().unwrap();
+        let (riff, wav) = (dir.path().join("a.wav"), dir.path().join("b.wav"));
+        std::fs::write(&riff, b"RIFF\0\0\0\0AVI LIST....").unwrap(); // starts like RIFF, is not WAVE
+        std::fs::write(&wav, wav_of(100, 8000, 16, |i| i as i32)).unwrap();
+        assert!(read_audio(&riff).unwrap_err().contains("isn't an audio file"));
+        assert!(read_audio(&wav).is_ok());
+        std::fs::write(dir.path().join("c.wav"), b"RIFF\0\0\0\0WAVEjunk").unwrap(); // WAVE without a fmt/data: not readable audio
+        assert!(read_audio(&dir.path().join("c.wav")).unwrap_err().contains("isn't WAV or AIFF audio"));
+        assert!(read_audio(&dir.path().join("none.wav")).is_err());
+    }
+
+    #[test]
+    fn a_file_urls_name_is_decoded_to_one_plain_file_name() {
+        assert_eq!(name_in("file:///old/Caf%C3%A9%20Take.wav").as_deref(), Some("Café Take.wav"));
+        assert_eq!(name_in("file:///old/a%2Fb.wav"), None, "a decoded separator is no file name");
+        assert_eq!(name_in("/old/100%.wav").as_deref(), Some("100%.wav"), "a plain path keeps its name literally");
+        assert_eq!(name_in("file:///old/%2E%2E"), None);
+    }
+
+    #[test]
+    fn a_failed_import_leaves_no_half_made_project() {
+        let (_dir, f, root) = setup("Linked.aaf", LINKED);
+        {
+            let made = projects::create(&root, Some("Half")).unwrap();
+            let _guard = HalfMade(made.parent().map(Path::to_path_buf));
+            assert!(root.join("Half").is_dir());
+        }
+        assert!(!root.join("Half").exists(), "dropped with the import unfinished");
+        assert!(import_new(&f, &root).is_err());
+        assert!(std::fs::read_dir(&root).unwrap().next().is_none());
     }
 
     #[test]
