@@ -480,4 +480,106 @@ mod tests {
         assert_eq!(pitch_of(&Value::from("G#9")), None);
         assert_eq!(pitch_of(&Value::from(128)), None);
     }
+
+    // ---------- the tools on known notes (midi-notes-test.mjs) ----------
+
+    fn n(p: i64, t: f64, d: f64) -> Note { Note { id: format!("{p}@{t}"), p, t, d, v: 100, lk: false, c: None, r: None, off: false, op: None } }
+    fn set() -> Set { Set::default() }
+
+    #[test]
+    fn pitch_names_and_scales() {
+        assert_eq!(pitch_of(&Value::from("F#2")), Some(54));
+        assert_eq!(pitch_of(&Value::from("Bb1")), Some(46));
+        assert_eq!(pitch_of(&Value::from(64)), Some(64));
+        assert_eq!(pitch_of(&Value::from("H2")), None);
+        assert_eq!((pitch_name(60), pitch_name(54)), ("C3".to_string(), "F#2".to_string()));
+        assert_eq!(name_on(true, 36), "kick");
+        assert_eq!(name_on(false, 36), "C1");
+        let am = parse_scale("A minor").unwrap();
+        assert_eq!((am.root, am.mode.as_str()), (9, "minor"));
+        assert_eq!(parse_scale("F# dorian").map(|s| s.root), Some(6));
+        assert!(parse_scale("H minor").is_none());
+        assert_eq!(parse_scale("Am").map(|s| s.mode), Some("minor".into()));
+        let eb = parse_scale("Eb").unwrap();
+        assert_eq!((eb.root, eb.mode.as_str()), (3, "major"));
+        assert!(in_scale(Some(&am), 60) && !in_scale(Some(&am), 61));
+        assert_eq!(grid_of("1/16").unwrap(), PPQ / 4.0);
+        assert_eq!(grid_of("1/8t").unwrap(), PPQ / 3.0);
+        assert_eq!(grid_of("0.5").unwrap(), PPQ / 2.0);
+    }
+
+    #[test]
+    fn quantize_strength_swing_and_velocity() {
+        let q = transform("quantize", &[n(60, 30.0, PPQ), n(62, PPQ + 50.0, PPQ)], &Set { grid: Some(PPQ), strength: Some(1.0), swing: Some(0.0), ..set() }, None, 0.0);
+        assert_eq!((q[0].t, q[1].t, q[0].d), (0.0, PPQ, PPQ), "starts on the grid, lengths kept");
+        let q = transform("quantize", &[n(60, 40.0, PPQ)], &Set { grid: Some(PPQ), strength: Some(0.5), ..set() }, None, 0.0);
+        assert_eq!(q[0].t, 20.0, "50% moves half way");
+        let q = transform("quantize", &[n(60, PPQ / 2.0 + 5.0, PPQ)], &Set { grid: Some(PPQ / 2.0), strength: Some(1.0), swing: Some(1.0), ..set() }, None, 0.0);
+        assert!((q[0].t - (PPQ / 2.0 + PPQ / 6.0)).abs() <= 1.0, "full swing puts the off-beat 8th on the triplet: {}", q[0].t);
+        let v = transform("velocity", &[n(60, 0.0, PPQ), n(60, PPQ, PPQ), n(60, 2.0 * PPQ, PPQ)], &Set { from: Some(40.0), to: Some(120.0), ..set() }, None, 0.0);
+        assert_eq!(v.iter().map(|x| x.v).collect::<Vec<_>>(), [40.0, 80.0, 120.0]);
+        assert_eq!(roll(7, "a", 0), roll(7, "a", 0));
+        assert_ne!(roll(7, "a", 0), roll(8, "a", 0));
+    }
+
+    #[test]
+    fn pitch_and_time_tools() {
+        let am = parse_scale("A minor").unwrap();
+        assert_eq!(transform("fit", &[n(61, 0.0, PPQ)], &set(), Some(&am), 0.0)[0].p, 60.0, "C# to C in A minor");
+        let r = transform("reverse", &[n(60, 0.0, PPQ), n(64, 2.0 * PPQ, PPQ)], &set(), None, 0.0);
+        assert_eq!(r.iter().map(|x| x.t).collect::<Vec<_>>(), [2.0 * PPQ, 0.0]);
+        let i = transform("invert", &[n(60, 0.0, PPQ), n(67, PPQ, PPQ), n(64, 2.0 * PPQ, PPQ)], &set(), None, 0.0);
+        assert_eq!(i.iter().map(|x| x.p).collect::<Vec<_>>(), [67.0, 60.0, 63.0]);
+        let x2 = transform("stretch", &[n(60, PPQ, PPQ), n(62, 2.0 * PPQ, PPQ)], &Set { factor: Some(2.0), ..set() }, None, 0.0);
+        assert_eq!(x2.iter().map(|x| (x.t, x.d)).collect::<Vec<_>>(), [(PPQ, 2.0 * PPQ), (3.0 * PPQ, 2.0 * PPQ)]);
+        let l = transform("length", &[n(60, 0.0, 50.0), n(62, PPQ, 900.0)], &Set { length: Some(PPQ / 4.0), ..set() }, None, 0.0);
+        assert!(l.iter().all(|x| x.d == PPQ / 4.0));
+        let h = transform("humanize", &[n(60, PPQ, PPQ)], &set(), None, 0.0);
+        assert!((h[0].t - PPQ).abs() <= PPQ / 32.0);
+        let again = transform("humanize", &[n(60, PPQ, PPQ)], &set(), None, 0.0);
+        assert_eq!((h[0].t, h[0].v), (again[0].t, again[0].v), "the same every time");
+    }
+
+    #[test]
+    fn spread_squeezes_widens_and_scatters() {
+        let mut ns = vec![n(60, 0.0, PPQ), n(62, PPQ, PPQ), n(64, 2.0 * PPQ, PPQ)];
+        for (x, v) in ns.iter_mut().zip([40, 80, 120]) { x.v = v; }
+        let half = transform("spread", &ns, &Set { width: Some(50.0), ..set() }, None, 0.0);
+        assert_eq!(half.iter().map(|x| x.v).collect::<Vec<_>>(), [60.0, 80.0, 100.0]);
+        let wide = transform("spread", &ns, &Set { width: Some(200.0), shift: Some(10.0), ..set() }, None, 0.0);
+        assert_eq!(wide.iter().map(|x| x.v).collect::<Vec<_>>(), [10.0, 90.0, 127.0], "kept 1-127, then shifted");
+        let sc = transform("spread", &ns, &Set { scatter: Some(5.0), ..set() }, None, 0.0);
+        assert!(sc.iter().zip(&ns).all(|(a, b)| (a.v - b.v as f64).abs() <= 5.0));
+        assert_eq!(sc.iter().map(|x| x.v).collect::<Vec<_>>(), transform("spread", &ns, &Set { scatter: Some(5.0), ..set() }, None, 0.0).iter().map(|x| x.v).collect::<Vec<_>>());
+        for (x, c) in ns.iter_mut().zip([0.2, 0.5, 0.8]) { x.c = Some(c); }
+        let ch = transform("spread", &ns, &Set { of_chance: Some(true), width: Some(0.0), shift: Some(10.0), ..set() }, None, 0.0);
+        assert!(ch.iter().all(|x| x.c == Some(Some(0.6))), "0% puts every chance at the middle, then the shift");
+    }
+
+    #[test]
+    fn quantize_to_a_groove() {
+        let s16 = PPQ / 4.0;
+        let (mut off, mut acc) = (vec![0.0; 16], vec![0.0; 16]);
+        off[2] = 0.25; acc[2] = 1.0; acc[0] = 0.5;
+        let g = Groove { name: "Ref".into(), offsets: off, accents: acc };
+        let mut ns = vec![n(36, 2.0 * s16 + 10.0, 100.0), n(36, 5.0, 100.0), n(36, 5.0 * s16, 100.0)];
+        for x in &mut ns { x.v = 64; }
+        let q = transform("quantize", &ns, &Set { groove: Some(g), strength: Some(1.0), feel: Some(1.0), ..set() }, None, 0.0);
+        assert_eq!((q[0].t, q[0].v), (2.0 * s16 + s16 / 4.0, 127.0), "a quarter 16th late and strong");
+        assert_eq!((q[1].t, q[1].v), (0.0, (30.0 + 97.0f64 * 0.5).round()), "the downbeat on the grid, medium");
+        assert_eq!((q[2].t, q[2].v), (5.0 * s16, 64.0), "where nothing hit keeps its velocity");
+    }
+
+    #[test]
+    fn standard_midi_files_and_chords() {
+        let bytes = write_smf(&[SmfTrack { name: "Bass".into(), notes: vec![SmfNote { p: 45, t: 0.0, d: 1.0, v: 100, ch: 0 }, SmfNote { p: 52, t: 1.5, d: 0.5, v: 80, ch: 0 }] }], 96.0, (4, 4));
+        let back = read_smf(&bytes).unwrap();
+        assert_eq!(back[0].name, "Bass");
+        assert_eq!(back[0].notes.iter().map(|n| (n.p, n.t, n.d, n.v)).collect::<Vec<_>>(), [(45, 0.0, 1.0, 100), (52, 1.5, 0.5, 80)]);
+        assert!(read_smf(&[1, 2, 3]).err().unwrap().to_string().contains("not a MIDI file"));
+        let w = |ps: &[usize]| { let mut a = [0.0; 12]; for p in ps { a[p % 12] += 1.0; } a };
+        assert_eq!(chord_of(&w(&[57, 60, 64])), "Am");
+        assert_eq!(chord_of(&w(&[53, 57, 60])), "F");
+        assert_eq!(chord_of(&w(&[55, 59, 62, 65])), "G7");
+    }
 }

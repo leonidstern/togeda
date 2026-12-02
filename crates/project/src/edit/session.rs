@@ -447,7 +447,9 @@ pub fn played_in(notes: &[Note], ml: Option<(f64, f64)>, a: f64, b: f64) -> Vec<
         if oc == Some("first") && pass > 0 { continue; }
         if oc == Some("later") && pass == 0 { continue; }
         if let Some(rec) = op.and_then(|o| o.get("rec")).and_then(Value::as_array) {
-            let (k, bits) = (rec.first().and_then(Value::as_i64).unwrap_or(1).max(1), rec.get(1).and_then(Value::as_i64).unwrap_or(0));
+            // Read as numbers: the note's read keeps them as floats (2.0), which as_i64 refuses.
+            let int = |v: Option<&Value>| v.and_then(Value::as_f64).map(|x| x as i64);
+            let (k, bits) = (int(rec.first()).unwrap_or(1).max(1), int(rec.get(1)).unwrap_or(0));
             if (bits >> (pass as i64 % k)) & 1 == 0 { continue; }
         }
         let rp = op.and_then(|o| o.get("rp")).and_then(Value::as_f64).unwrap_or(0.0);

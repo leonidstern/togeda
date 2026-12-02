@@ -283,9 +283,6 @@ jobs:
       - name: AAF import (editor sequences with embedded audio)
         run: node scripts/aaf-test.mjs
         working-directory: web
-      - name: MIDI clips and notes (model)
-        run: node scripts/midi-notes-test.mjs
-        working-directory: web
       - name: BWF time stamps (bext chunk read and written)
         run: node scripts/bwf-test.mjs
         working-directory: web
