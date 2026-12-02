@@ -259,6 +259,10 @@ impl DevicePanel {
             }),
         ];
         subs.push(cx.subscribe(&doc, |this: &mut Self, _, ev: &super::DocEvent, cx| this.doc_event(ev, cx)));
+        // A knob turned: no command in its middle; Esc turns it back (web Knob.tsx cancel).
+        crate::drags::watch(cx, |d: &Self, _| d.knob.as_ref().is_some_and(|k| k.v != k.v0), |d, cx| {
+            if let Some(v0) = d.knob.as_ref().map(|k| k.v0) { d.knob_to(v0, cx); d.knob_end(cx); }
+        });
         subs.push(presets.subscribe(cx));
         let surf = super::surf::SurfUi::new(cx);
         subs.push(surf.subscribe(cx));

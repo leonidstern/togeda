@@ -4,6 +4,7 @@
 pub use editor_core::navgrab;
 pub use editor_core::{chat, comment_export, alternatives, audio, clipprops, drag_modes, edit, kitpads, offers, surf, fade_dialog, follow, gain_env, selhist, track_layout, grid, nav, export as export_job, fixture, header, import, inserts, missing, looping, overview, pins, plan_row, presence, prefs, projects, ranges, record, rows, ruler, safe, samples, sections, session, tempo_track, timefmt, toolbar, warp_view};
 pub mod commands;
+pub mod drags;
 pub mod kit;
 pub mod panels;
 pub mod mixer;

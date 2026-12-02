@@ -9,7 +9,7 @@ impl Render for Host {
 }
 
 /// The fixture's project in a shell: its timeline, its doc and the test window.
-fn open(cx: &mut TestAppContext) -> (Entity<Timeline>, Entity<Doc>, &mut VisualTestContext, tempfile::TempDir) {
+pub(super) fn open(cx: &mut TestAppContext) -> (Entity<Timeline>, Entity<Doc>, &mut VisualTestContext, tempfile::TempDir) {
     let dir = tempfile::tempdir().unwrap();
     let file = crate::fixture::make_project(dir.path(), "Night Drive").unwrap().togeda;
     let spec = file.to_string_lossy().into_owned();
@@ -29,7 +29,7 @@ fn open(cx: &mut TestAppContext) -> (Entity<Timeline>, Entity<Doc>, &mut VisualT
 }
 
 /// A press and release at window (x, y), `n` the click count (2 for a double-click's second).
-fn click(cx: &mut VisualTestContext, x: f32, y: f32, n: usize) {
+pub(super) fn click(cx: &mut VisualTestContext, x: f32, y: f32, n: usize) {
     let position = point(px(x), px(y));
     cx.simulate_event(MouseDownEvent { button: MouseButton::Left, position, modifiers: Modifiers::default(), click_count: n, first_mouse: false });
     cx.simulate_event(MouseUpEvent { button: MouseButton::Left, position, modifiers: Modifiers::default(), click_count: n });
