@@ -209,7 +209,8 @@ impl Timeline {
     /// everyone else's Togeda downloads it from there.
     fn take_video_from(&mut self, path: PathBuf, src: Option<String>, cx: &mut Context<Self>) {
         let Some(doc) = self.doc.clone() else { return };
-        if !pe::is_video_name(&path.to_string_lossy()) { return self.status("Import Video: pick an .mp4, .mov or .m4v file"); }
+        if editor_core::code_picture::is_code_name(&path.to_string_lossy()) { return self.take_code(path, cx); }
+        if !pe::is_video_name(&path.to_string_lossy()) { return self.status("Import Video: pick an .mp4, .mov or .m4v file, or an animated .svg or .html page"); }
         if self.facts(cx).is_some() && self.picture_locked("a new cut", cx) { return; }
         let folder = doc.read(cx).folder();
         let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
@@ -243,6 +244,36 @@ impl Timeline {
                 Err(e) => t.status(format!("Couldn't use {name}: {e}")),
             });
         }).detach();
+    }
+
+    /// An animated .svg or an .html page as the picture (web pictureEdit.ts addCode): its text goes into the project, so
+    /// everyone has it, and it plays in a web view off screen at each frame's time. A new cut when there is a picture.
+    fn take_code(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let text = match std::fs::read(&path) {
+            Ok(b) => match String::from_utf8(b) { Ok(t) => t, Err(_) => return self.status(format!("Can't use {name}: it isn't text")) },
+            Err(e) => return self.status(format!("Can't use {name}: {e}")),
+        };
+        let r = match editor_core::code_picture::read_code(&name, &text) { Ok(r) => r, Err(e) => return self.status(format!("Can't use {name}: {e}.")) };
+        let was = self.facts(cx).is_some();
+        if was && self.picture_locked("a new cut", cx) { return; }
+        let user = self.doc.as_ref().map(|d| d.read(cx).user.clone()).unwrap_or_default();
+        let id = format!("{:x}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos()));
+        let short: String = name.chars().take(255).collect();
+        let video = serde_json::json!({ "id": id, "name": short, "size": text.len(), "dur": r.dur, "w": r.w, "h": r.h, "tc": 0, "by": user, "code": r.kind });
+        let rate = pe::nearest_rate(r.fps, false);
+        let cuts = r.cuts.clone();
+        if self.write(if was { "Add New Cut" } else { "Add Video" }, cx, |e| {
+            e.put_video_code(&id, &text);
+            if was { e.add_video_version(&video, Some((rate.fps, rate.df))); } else { e.set_video(Some(&video), Some((rate.fps, rate.df))); }
+        }).is_none() { return; }
+        if !cuts.is_empty() && let Some(doc) = self.doc.clone() {
+            doc.update(cx, |d, cx| { d.edit.ed.quiet(project::edit::undo::quiet::FOUND, |e| e.set_video_cuts(&id, &cuts)); d.edit.dirty = true; d.changed(cx); });
+        }
+        self.remount_picture(true, cx);
+        let what = if r.kind == "svg" { "animation" } else { "page" };
+        let long = if r.dur < 90.0 { format!("{} seconds", (r.dur * 10.0).round() / 10.0) } else { format!("{} minutes", (r.dur / 60.0).round()) };
+        self.status(format!("{short} is on the picture track, {}, {long}. The {what} is in the project, so everyone sees it.", editor_core::panels::timecode::rate_label(rate)));
     }
 
     fn video_ready(&mut self, dest: PathBuf, info: togeda_video::Info, size: u64, src: Option<String>, cx: &mut Context<Self>) {

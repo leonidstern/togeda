@@ -38,6 +38,15 @@ impl Editor {
         self.commit();
     }
 
+    /// model.ts setVideoCode: an .svg or .html picture's text, kept in the project (`pictureCode`, a text per cut). No
+    /// commit: it goes in with the `set_video` or `add_video_version` that names it.
+    pub fn put_video_code(&mut self, id: &str, text: &str) {
+        // As the web makes it (model.ts getOrCreateContainer), so both read the same text.
+        #[allow(deprecated)]
+        let Ok(t) = self.doc.get_map("pictureCode").get_or_create_container(id, loro::LoroText::new()) else { return };
+        if t.to_string() != text { let _ = t.update(text, Default::default()); }
+    }
+
     /// Plays another cut from the list, with its own cut marks and shared copy.
     pub fn use_video_version(&mut self, id: &str) {
         let p = self.song().picture.clone();
@@ -118,6 +127,14 @@ mod tests {
         Editor::new(doc, None, "u1", Env::fixed(1_700_000_000_000.0))
     }
     fn vid(id: &str) -> Value { json!({ "id": id, "name": format!("{id}.mov"), "size": 10, "dur": 60.0, "w": 1920, "h": 1080, "tc": 86400, "by": "u1" }) }
+
+    #[test]
+    fn a_page_keeps_its_text_in_the_project() {
+        let mut e = fresh();
+        let v = json!({ "id": "p", "name": "t.svg", "size": 20, "dur": 4.0, "w": 640, "h": 360, "tc": 0, "by": "u1", "code": "svg" });
+        e.tx("Add Video", |e| { e.put_video_code("p", "<svg></svg>"); e.set_video(Some(&v), Some((30.0, false))) });
+        assert_eq!(e.song().picture.code_text.get("p").map(String::as_str), Some("<svg></svg>"));
+    }
 
     #[test]
     fn a_video_is_added_spotted_and_removed() {

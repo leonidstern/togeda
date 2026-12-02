@@ -24,6 +24,7 @@ pub mod looping;
 pub mod menu_verbs;
 pub mod midi;
 pub mod movwrite;
+pub mod code_picture;
 pub mod midimap;
 pub mod midimap_targets;
 pub mod overview;

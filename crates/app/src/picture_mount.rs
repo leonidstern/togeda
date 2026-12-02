@@ -42,6 +42,51 @@ pub fn open_cut(c: &editor_core::to_share::CutPic, folder: &Path) -> togeda_vide
     }
 }
 
+/// An animated .svg or .html picture (Leo 2026-12-02, "Draw them in a hidden web view"): its text from the project,
+/// played in a web view off screen that Togeda sets to each frame's time. `video` is the project's video key (its
+/// kind, size, length, rate). Opened on the main thread. Mac app only.
+pub fn open_code(video: &serde_json::Value, text: &str, fps: f64) -> togeda_video::Result<Box<dyn FrameSource>> {
+    let kind = video["code"].as_str().unwrap_or("html");
+    let (w, h) = (video["w"].as_u64().unwrap_or(1920).clamp(2, 4096) as u32 & !1, video["h"].as_u64().unwrap_or(1080).clamp(2, 4096) as u32 & !1);
+    let info = Info { width: w, height: h, duration: video["dur"].as_f64().unwrap_or(30.0).max(0.1), fps: fps.max(1.0), drop_frame: false, start_frame: 0 };
+    #[cfg(feature = "native")]
+    {
+        let page = macshell::mac::CodePage::open(include_str!("picture-frame.js"), kind, text, w, h)
+            .ok_or(togeda_video::Error::Unsupported("an .svg or .html picture plays in the Togeda app for Mac"))?;
+        Ok(Box::new(CodeSource { page, info }))
+    }
+    #[cfg(not(feature = "native"))]
+    {
+        let _ = (kind, text);
+        #[cfg(not(target_os = "macos"))]
+        if std::env::var("TOGEDA_FAKE_PICTURE").is_ok() {
+            return Ok(Box::new(togeda_video::FakeSource::new(info.width, info.height, info.fps, info.frames())));
+        }
+        Err(togeda_video::Error::Unsupported("an .svg or .html picture plays in the Togeda app for Mac"))
+    }
+}
+
+#[cfg(feature = "native")]
+struct CodeSource { page: macshell::mac::CodePage, info: Info }
+
+#[cfg(feature = "native")]
+impl FrameSource for CodeSource {
+    fn open(_: &Path) -> togeda_video::Result<Self> { Err(togeda_video::Error::Unsupported("open a code picture with open_code")) }
+    fn info(&self) -> &Info { &self.info }
+    fn seek(&mut self, _: f64) -> togeda_video::Result<()> { Ok(()) }
+    fn frame_at(&mut self, t: f64) -> togeda_video::Result<Frame> {
+        let t = t.clamp(0.0, self.info.duration);
+        // At most 1920 wide: the window shows it smaller, and every frame is a snapshot of the page.
+        let (w, h) = if self.info.width > 1920 { (1920, (self.info.height as u64 * 1920 / self.info.width as u64) as u32 & !1) } else { (self.info.width, self.info.height) };
+        // The page loads and runs its scripts first: wait for it a little.
+        for _ in 0..50 {
+            if let Some(rgba) = self.page.frame(t, w, h) { return Ok(Frame { index: self.info.index_at(t), width: w, height: h, rgba }); }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        Err(togeda_video::Error::Decode("the page didn't draw".into()))
+    }
+}
+
 /// Inter for a cut list's titles: the app bundle's Resources/fonts, else the repository's (a development run).
 #[cfg(all(feature = "native", target_os = "macos"))]
 fn fonts() -> PathBuf {

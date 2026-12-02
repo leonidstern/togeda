@@ -75,6 +75,7 @@ pub(super) fn make_project(p: ProjectIn, window: &mut Window, cx: &mut App) -> E
             picture_on: false,
             fetched_links: Default::default(),
             sharing_picture: false,
+            picture_code: 0,
             picture_top: None,
             picture_path: None,
             picture_sub: None,
