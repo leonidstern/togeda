@@ -743,9 +743,9 @@ pub const OFF_BAR: &[&str] = &[
     "Select Previous Clip", "Select Next Clip", "Go to Next Hit", "Go to Previous Hit", "Select to Next Hit", "Select to Previous Hit",
     "Move Selection to Track Above", "Move Selection to Track Below", "Extend Selection to Track Above", "Extend Selection to Track Below",
     "Move Left One Frame", "Move Right One Frame", "Select Track Above", "Select Track Below", "Move Selected Tracks Up", "Move Selected Tracks Down",
-    "Next Tab", "Previous Tab", "Zoom Toggle", "Zoom Back", "Waveform Zoom In", "Waveform Zoom Out", "Reset Waveform Zoom",
+    "Next Tab", "Previous Tab", "Zoom Toggle", "Zoom Back", "Waveform Zoom In", "Waveform Zoom Out",
     "Fit Tracks in Window", "Center Playhead", "Clip View or Track View",
-    "Taller Tracks", "Shorter Tracks", "Taller Selected Tracks", "Shorter Selected Tracks", "Standard Track Height",
+    "Taller Tracks", "Shorter Tracks", "Taller Selected Tracks", "Shorter Selected Tracks",
     "Back One Bar", "Forward One Bar", "Go to Start", "Go to End", "Go to Previous Section", "Go to Next Section",
     "Go to Next Comment", "Go to Previous Comment", "Next Cut Mark", "Previous Cut Mark", "Bars or Time in Position", "Play Selection",
     // Pick 4: the Share sheet (Stop Sharing…), the Projects list (Lock, Unlock, Copy Link for Agent), the Chat's menu.
@@ -1139,6 +1139,17 @@ mod tests {
         assert!(!nudge.keys_in(KeySet::ProTools).is_empty(), "the key stays");
         let listed = shortcut_sections(KeySet::ProTools).into_iter().flat_map(|(_, r)| r).any(|(n, _)| n == "Nudge Left");
         assert!(listed, "Keyboard Shortcuts still lists it");
+    }
+
+    #[test]
+    fn every_keys_only_command_has_a_key_to_reach_it() {
+        // Pick 1's lines come before "Stop Sharing…"; the rest have their home in another menu or sheet.
+        let keys_only = &OFF_BAR[..OFF_BAR.iter().position(|n| *n == "Stop Sharing…").unwrap()];
+        for name in keys_only {
+            let c = COMMANDS.iter().find(|c| c.name == *name).unwrap();
+            let keyed = KeySet::ALL.iter().any(|k| !c.keys_in(*k).is_empty());
+            assert!(keyed, "{name} has no key in any key set, so it needs its menu bar line");
+        }
     }
 
     #[test]
