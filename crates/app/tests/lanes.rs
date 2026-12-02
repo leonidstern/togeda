@@ -425,9 +425,8 @@ async fn an_automated_volume_lane_changes_the_level_that_plays() {
     let live = session::connect(&op, &app.data, 256).await.unwrap();
     let mut doc = EditDoc::open_with(&f.togeda, "u1", Env::fixed(1_700_000_000_000.0)).unwrap();
     let chords = track(&doc, "Chords");
-    let sig = op.song.sig;
     let level = |i: usize| live.meters.lock().unwrap().get(i).copied().unwrap_or(0.0); // peaks per snapshot track
-    let play = |beat: f64, ms: u64| { live.play_from(beat, sig).unwrap(); async move { tokio::time::sleep(Duration::from_millis(ms)).await } };
+    let play = |beat: f64, ms: u64| { live.play_from(beat).unwrap(); async move { tokio::time::sleep(Duration::from_millis(ms)).await } };
 
     // Before: the fader's own level.
     play(0.0, 900).await;
