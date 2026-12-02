@@ -333,6 +333,41 @@ pub struct EditDoc {
     wrote: Arc<Mutex<Stamp>>,
     /// Counts this window's saves from the doc: a job made before one of them would write an older song over it.
     saves: Arc<AtomicU64>,
+    /// The project's first changes (those with nothing before them): a file that doesn't hold one is another project's.
+    roots: Vec<loro::ID>,
+    /// Set when the file at the path isn't this project's (or can't be read): nothing is written over it until it is.
+    held: Option<String>,
+}
+
+/// The file at a project's path holds another project (or nothing readable). Togeda leaves it as it is and stops
+/// saving there (web songMerge.ts `sameProject`, songFolder.ts `held`).
+#[derive(Debug)]
+pub struct NotThisProject(pub String);
+impl std::fmt::Display for NotThisProject { fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { f.write_str(&self.0) } }
+impl std::error::Error for NotThisProject {}
+
+/// The changes of `doc` with nothing before them.
+fn roots_of(doc: &loro::LoroDoc) -> Vec<loro::ID> {
+    let tips: Vec<loro::ID> = doc.oplog_frontiers().iter().collect();
+    let mut roots = vec![];
+    let _ = doc.travel_change_ancestors(&tips, &mut |c| { if c.deps.is_empty() { roots.push(c.id); } std::ops::ControlFlow::Continue(()) });
+    roots
+}
+
+/// The song file is this project: its history has the project's start. A doc with no history takes any file.
+pub fn same_project(roots: &[loro::ID], song: &[u8]) -> bool {
+    if roots.is_empty() { return true; }
+    let Ok(meta) = loro::LoroDoc::decode_import_blob_meta(song, false) else { return false };
+    roots.iter().any(|r| meta.partial_end_vv.get(&r.peer).is_some_and(|&n| n > r.counter))
+}
+
+/// The plug-in settings the project uses: those its tracks', returns' and Main's inserts point at. The file keeps
+/// only these (songFolder.ts writes `trackCopyNeeds(all).states`): older settings a plug-in window or surfing passed
+/// through stay in memory, so Undo still reaches them, and never grow the file.
+pub fn used_plugins(song: &project::Song, all: &BTreeMap<String, Vec<u8>>) -> BTreeMap<String, Vec<u8>> {
+    let used: HashSet<&str> = song.tracks.iter().chain(song.returns.iter()).chain(song.main.iter())
+        .flat_map(|t| t.fx.iter()).filter_map(|s| s.state_hash.as_deref()).collect();
+    all.iter().filter(|(h, _)| used.contains(h.as_str())).map(|(h, b)| (h.clone(), b.clone())).collect()
 }
 
 /// A file's modified time and size.
@@ -379,11 +414,12 @@ pub struct SaveJob {
 impl SaveJob {
     /// The song's version this save holds.
     pub fn version(&self) -> &loro::VersionVector { self.save.version() }
-    /// Writes the file. False when another writer (an agent) changed it since this window's last write, or this
+    /// Writes the file; a busy lock is the error `project::file::LockBusy` (nothing waits). False when another writer (an agent) changed it since this window's last write, or this
     /// window saved from the doc after the job was made (the file may hold newer edits than the job): the window
     /// then saves from the doc, which brings those edits in first.
     pub fn run(&self) -> Result<bool> {
-        let _lock = crate::lock::lock(&self.path)?;
+        // Never waits: this runs for the window, and an agent's run can hold the lock while it waits for the window.
+        let _lock = crate::lock::try_lock(&self.path)?;
         let mut wrote = self.wrote.lock().unwrap();
         if self.saves.load(Ordering::SeqCst) != self.seen || stamp(&self.path) != *wrote { return Ok(false); }
         let tmp = self.path.with_extension("togeda.tmp");
@@ -399,8 +435,9 @@ impl EditDoc {
     pub fn open_with(path: &Path, user: &str, env: Env) -> Result<EditDoc> {
         let parts = project::read_parts(path)?;
         let ed = Editor::open(path, user, env)?;
+        let roots = roots_of(&ed.doc);
         let stem = path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
-        Ok(EditDoc { ed, path: path.to_path_buf(), name: parts.name.clone().unwrap_or(stem), project: parts.project, plugins: Arc::new(parts.plugins), versions: parts.versions, dirty: false, behind: false, wrote: Arc::new(Mutex::new(stamp(path))), saves: Arc::default() })
+        Ok(EditDoc { ed, path: path.to_path_buf(), name: parts.name.clone().unwrap_or(stem), project: parts.project, plugins: Arc::new(parts.plugins), versions: parts.versions, dirty: false, behind: false, wrote: Arc::new(Mutex::new(stamp(path))), saves: Arc::default(), roots, held: None })
     }
     pub fn song(&self) -> Rc<Song> { self.ed.song() }
     /// The project's id, when the file has one.
@@ -500,11 +537,30 @@ impl EditDoc {
     /// Imports what another writer (an agent's `togeda` run) saved into the file since: merges, never replaces.
     /// True when the song or the comments gained edits.
     pub fn bring_in(&mut self) -> Result<bool> {
-        let parts = project::read_parts(&self.path)?;
+        let parts = match project::read_parts(&self.path) {
+            Ok(p) => p,
+            Err(e) if self.path.exists() => {
+                let m = format!("{} can't be read ({e}), so Togeda left it as it is and stopped saving there", self.file_name());
+                self.held = Some(m.clone());
+                return Err(NotThisProject(m).into());
+            }
+            Err(e) => return Err(e),
+        };
         self.bring_in_parts(&parts)
     }
+    fn file_name(&self) -> String { self.path.file_name().map_or_else(String::new, |n| n.to_string_lossy().to_string()) }
+    /// Why nothing is written to the file: it is another project's (or unreadable). None when saving is fine.
+    pub fn held(&self) -> Option<&str> { self.held.as_deref() }
     /// The same for a file already read (the revision a waiting agent edit was judged by).
     pub fn bring_in_parts(&mut self, parts: &project::Parts) -> Result<bool> {
+        let other = match (&self.project, &parts.project) { (Some(a), Some(b)) => a != b, _ => false };
+        if other || !same_project(&self.roots, &parts.song) {
+            let name = parts.name.clone().unwrap_or_else(|| self.file_name());
+            let m = format!("{} is a different project (“{name}”), so Togeda left it as it is and stopped saving there", self.file_name());
+            self.held = Some(m.clone());
+            return Err(NotThisProject(m).into());
+        }
+        self.held = None;
         let before = (self.ed.doc.oplog_vv(), self.ed.comments.as_ref().map(|c| c.oplog_vv()));
         self.ed.doc.import(&parts.song).map_err(|e| anyhow::anyhow!("song.loro: {e}"))?;
         if let (Some(c), Some(b)) = (&self.ed.comments, &parts.comments) { c.import(b).map_err(|e| anyhow::anyhow!("comments.loro: {e}"))?; }
@@ -519,12 +575,24 @@ impl EditDoc {
     /// Writes the `.togeda` (the file next to it is replaced only once the new one is whole).
     pub fn save(&mut self) -> Result<()> {
         // One writer at a time (agents' `togeda` takes the same lock), and what an agent saved meanwhile comes in first.
-        let _lock = crate::lock::lock(&self.path)?;
+        let lock = crate::lock::lock(&self.path)?;
+        self.save_locked(lock)
+    }
+    /// The same save for the window's thread: never waits for the lock. Ok(false) when an agent holds it (nothing
+    /// was written, `dirty` stays: try again soon).
+    pub fn try_save(&mut self) -> Result<bool> {
+        match crate::lock::try_lock(&self.path) {
+            Ok(lock) => self.save_locked(lock).map(|()| true),
+            Err(e) if e.downcast_ref::<project::file::LockBusy>().is_some() => { self.dirty = true; Ok(false) }
+            Err(e) => Err(e),
+        }
+    }
+    fn save_locked(&mut self, _lock: project::file::FileLock) -> Result<()> {
         self.saves.fetch_add(1, Ordering::SeqCst); // under the lock: a job checks it there
         self.bring_in()?;
         let tmp = self.path.with_extension("togeda.tmp");
         let at = self.ed.now();
-        self.ed.save(&tmp, self.project.as_deref(), &self.name, at, (*self.plugins).clone(), self.versions.clone())?;
+        self.ed.save(&tmp, self.project.as_deref(), &self.name, at, used_plugins(&self.song(), &self.plugins), self.versions.clone())?;
         std::fs::rename(&tmp, &self.path)?;
         *self.wrote.lock().unwrap() = stamp(&self.path);
         self.dirty = false;
@@ -534,10 +602,11 @@ impl EditDoc {
     /// The same save for another thread to finish (`SaveJob::run`), so an edit never waits for the disk. None when
     /// it can't be made beside the doc: save here then.
     pub fn save_job(&mut self) -> Option<SaveJob> {
+        if self.held.is_some() { return None; }
         let save = self.ed.save_behind()?;
         self.dirty = false;
         self.behind = true;
-        Some(SaveJob { save, path: self.path.clone(), project: self.project.clone(), name: self.name.clone(), at: self.ed.now(), plugins: self.plugins.clone(), versions: self.versions.clone(), wrote: self.wrote.clone(), saves: self.saves.clone(), seen: self.saves.load(Ordering::SeqCst) })
+        Some(SaveJob { save, path: self.path.clone(), project: self.project.clone(), name: self.name.clone(), at: self.ed.now(), plugins: Arc::new(used_plugins(&self.song(), &self.plugins)), versions: self.versions.clone(), wrote: self.wrote.clone(), saves: self.saves.clone(), seen: self.saves.load(Ordering::SeqCst) })
     }
     /// A job ran: the file holds the doc when nothing was written since the job was taken.
     pub fn saved_behind(&mut self, job: &SaveJob) {
@@ -712,6 +781,66 @@ mod tests {
         doc.save().unwrap();
         assert!(!stale.run().unwrap(), "a save from the doc ran after the job was made");
         assert_eq!(EditDoc::open(&file, "u4").unwrap().timeline().tracks[0].clips.len(), before - 2);
+    }
+
+    #[test]
+    fn the_file_keeps_only_the_plug_in_settings_the_project_uses() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = crate::projects::create(dir.path(), Some("Settings")).unwrap();
+        let mut doc = EditDoc::open(&file, "u").unwrap();
+        let t = doc.song().tracks[0].id.clone();
+        let (a, b) = ("a".repeat(64), "b".repeat(64));
+        doc.ed.tx("Add Plug-in", |e| { e.add_fx(&t, &project::edit::fx::NewFx { key: "k".into(), plugin: "p".into(), name: "P".into(), vendor: "v".into(), format: "AU".into(), inst: false }, false) });
+        for h in [&a, &b] {
+            doc.add_plugin_states([(h.clone(), vec![1, 2, 3])]);
+            doc.ed.tx("Settings", |e| { e.set_fx_state(&t, "k", "p", Some(h), &serde_json::Value::Null, &Default::default()) });
+        }
+        doc.dirty = true;
+        doc.save().unwrap();
+        let kept: Vec<String> = project::read_parts(&file).unwrap().plugins.into_keys().collect();
+        assert_eq!(kept, vec![b.clone()], "only the setting in use is written");
+        assert_eq!(doc.plugin_states().len(), 2, "the older one stays in memory for Undo");
+    }
+
+    #[test]
+    fn another_projects_file_is_never_written_over() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = crate::projects::create(dir.path(), Some("Mine")).unwrap();
+        let other = crate::projects::create(dir.path(), Some("Other")).unwrap();
+        let mut doc = EditDoc::open(&file, "u").unwrap();
+        let tracks = doc.song().tracks.len();
+        std::fs::copy(&other, &file).unwrap(); // a different project's file lands on the path
+        let theirs = std::fs::read(&file).unwrap();
+        assert!(doc.bring_in().unwrap_err().downcast_ref::<NotThisProject>().is_some());
+        doc.dirty = true;
+        let e = doc.save().unwrap_err();
+        assert!(e.to_string().contains("a different project") && e.to_string().contains("stopped saving"), "{e}");
+        assert_eq!(std::fs::read(&file).unwrap(), theirs, "the file is left as it is");
+        assert!(doc.held().is_some() && doc.save_job().is_none());
+        assert_eq!(doc.song().tracks.len(), tracks, "nothing of it merged in");
+        // An unreadable file is held too.
+        std::fs::write(&file, b"not a zip").unwrap();
+        assert!(doc.save().is_err() && doc.held().is_some());
+        assert_eq!(std::fs::read(&file).unwrap(), b"not a zip");
+    }
+
+    #[test]
+    fn the_windows_save_never_waits_for_the_agents_lock() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = crate::projects::create(dir.path(), Some("Busy")).unwrap();
+        let mut doc = EditDoc::open(&file, "u").unwrap();
+        doc.ed.tx("Add Track", |e| { e.add_track("Bass", None, None); });
+        doc.dirty = true;
+        let job = doc.save_job().unwrap();
+        let agents = project::file::lock(&file, |_, _| "busy".into()).unwrap();
+        let t = std::time::Instant::now();
+        assert!(job.run().unwrap_err().downcast_ref::<project::file::LockBusy>().is_some());
+        doc.dirty = true;
+        assert!(!doc.try_save().unwrap(), "busy, nothing written");
+        assert!(doc.dirty && t.elapsed() < std::time::Duration::from_secs(2), "took {:?}", t.elapsed());
+        drop(agents);
+        assert!(doc.try_save().unwrap() && !doc.dirty);
+        assert_eq!(EditDoc::open(&file, "u2").unwrap().song().tracks.len(), doc.song().tracks.len());
     }
 
     #[test]

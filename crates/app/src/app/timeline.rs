@@ -783,11 +783,15 @@ impl Timeline {
     fn after_behind(&mut self, what: String, sent: Option<anyhow::Result<usize>>, saved: Option<(edit::SaveJob, anyhow::Result<bool>)>, cx: &mut Context<Self>) {
         let mut line = what;
         if let (Some((job, r)), Some(doc)) = (saved, self.doc.clone()) {
+            // Never waits for the agents' lock here (this is the window's thread): a busy file stays unsaved and the
+            // agents' watcher tries again each second.
             let r = doc.update(cx, |d, _| match r {
-                Ok(true) => { d.edit.saved_behind(&job); Ok(()) }
-                _ => d.edit.save(),
+                Ok(true) => { d.edit.saved_behind(&job); Ok(true) }
+                Ok(false) => d.edit.try_save(),
+                Err(e) if e.downcast_ref::<project::file::LockBusy>().is_some() => { d.edit.dirty = true; Ok(false) }
+                Err(e) => Err(e),
             });
-            line += &match r { Ok(()) => ": saved".to_string(), Err(e) => format!(": not saved: {e}") };
+            line += &match r { Ok(true) => ": saved".to_string(), Ok(false) => ": waiting for an agent to finish writing the file".to_string(), Err(e) => format!(": not saved: {e}") };
         }
         match sent {
             Some(Ok(n)) => line += &format!(", snapshot {n} bytes sent"),
