@@ -1,5 +1,6 @@
 #include "TakeFile.h"
 
+#include <algorithm>
 #include <cerrno>
 #include <cstring>
 #include <vector>
@@ -7,9 +8,15 @@
 #ifdef _WIN32
 #include <io.h>
 #define ftruncateFile(f, n) _chsize_s(_fileno(f), (long long)(n))
+#define fileBytes(f) uint64_t(std::max<long long>(0, _filelengthi64(_fileno(f))))
 #else
+#include <sys/stat.h>
 #include <unistd.h>
 #define ftruncateFile(f, n) ftruncate(fileno(f), off_t(n))
+static uint64_t fileBytes(std::FILE* f) {
+    struct stat st {};
+    return fstat(fileno(f), &st) == 0 && st.st_size > 0 ? uint64_t(st.st_size) : 0;
+}
 #endif
 
 namespace bridge {
@@ -30,7 +37,7 @@ void put16(uint8_t* p, uint16_t v) { p[0] = uint8_t(v), p[1] = uint8_t(v >> 8); 
 // A plain 44-byte header: format 3 (IEEE float), 32 bits.
 void header(uint8_t* h, int channels, int rate, uint64_t frames) {
     const uint64_t data = frames * uint64_t(channels) * 4;
-    const uint32_t d = data > 0xFFFFFFFFull - 36 ? uint32_t(0xFFFFFFFFull - 36) : uint32_t(data);
+    const uint32_t d = data > TakeFile::kMaxData ? uint32_t(TakeFile::kMaxData) : uint32_t(data);  // append stops before
     std::memcpy(h, "RIFF", 4);
     put32(h + 4, 36 + d);
     std::memcpy(h + 8, "WAVEfmt ", 8);
@@ -84,49 +91,64 @@ bool TakeFile::append(const float* interleaved, uint64_t frames) {
     const uint64_t frameBytes = uint64_t(channels_) * 4;
     uint64_t take = frames;
     bool cut = false;
+    int err = 0;
+    // A plain WAV's sizes are 32 bits: the file stops at the last whole frame that fits (about 93 minutes of 96 kHz
+    // stereo); the take goes on in memory (not full(): NativeEngine::keepTake).
+    const uint64_t fits = maxData / frameBytes;
+    if (frames_ + take > fits) take = fits > frames_ ? fits - frames_ : 0, cut = true, err = EFBIG;
     if (limitBytes) {  // tests: a disk this size
         const uint64_t room = limitBytes > kHeader + frames_ * frameBytes ? limitBytes - kHeader - frames_ * frameBytes : 0;
-        if (room < frames * frameBytes) take = room / frameBytes, cut = true;
+        if (room < take * frameBytes) take = room / frameBytes, cut = true, err = 0;
     }
     const size_t bytes = size_t(take * frameBytes);
     const size_t wrote = bytes ? std::fwrite(interleaved, 1, bytes, f_) : 0;
-    int err = wrote < bytes ? errno : 0;
+    if (wrote < bytes) err = errno;
     if (wrote == bytes && !cut && std::fflush(f_) != 0) err = errno, cut = true;  // a full disk often shows here
     if (wrote < bytes || cut) {
-        // Back to whole frames of what is surely on disk, and a header that says so.
-        const uint64_t whole = wrote < bytes ? uint64_t(wrote) / frameBytes : take;
+        // Back to whole frames of what is surely in the file (not what stdio took: a failed flush may have kept
+        // some), and a header that says so.
+        std::fflush(f_);
+        const uint64_t onDisk = fileBytes(f_);
+        const uint64_t inFile = onDisk > uint64_t(kHeader) ? (onDisk - kHeader) / frameBytes : 0;
+        const uint64_t whole = std::min(take, inFile > frames_ ? inFile - frames_ : 0);
         frames_ += whole;
         failed_ = true;
         error_ = err ? err : ENOSPC;
-        std::fflush(f_);
-        (void)!ftruncateFile(f_, kHeader + frames_ * frameBytes);  // shrinking needs no room
+        // Shrinking needs no room; if it fails anyway, the bytes past the header's data stay and WAV readers stop at
+        // its size, so the file still reads as frames().
+        (void)!ftruncateFile(f_, kHeader + frames_ * frameBytes);
         patch();
         return false;
     }
     frames_ += take;
     sincePatch_ += take;
-    if (sincePatch_ >= uint64_t(rate_)) patch();  // about once a second
+    if (sincePatch_ >= uint64_t(rate_) && !patch()) return false;  // about once a second
     return true;
 }
 
-void TakeFile::patch() {
-    if (!f_) return;
+bool TakeFile::patch() {
+    if (!f_) return false;
     sincePatch_ = 0;
     uint8_t h[kHeader];
     header(h, channels_, rate_, frames_);
     std::fflush(f_);
-    if (std::fseek(f_, 0, SEEK_SET) == 0) {
-        std::fwrite(h, 1, kHeader, f_);  // overwrites bytes already there: needs no room
-        std::fflush(f_);
+    bool ok = std::fseek(f_, 0, SEEK_SET) == 0 && std::fwrite(h, 1, kHeader, f_) == size_t(kHeader) && std::fflush(f_) == 0;  // overwrites bytes already there: needs no room
+    const int err = errno;
+    ok = std::fseek(f_, 0, SEEK_END) == 0 && ok;
+    if (!ok) {  // the header may say fewer frames than the file has: nothing more is written, failed() says so
+        if (!failed_) error_ = err ? err : EIO;
+        failed_ = true;
     }
-    std::fseek(f_, 0, SEEK_END);
+    return ok;
 }
 
-void TakeFile::close() {
-    if (!f_) return;
-    patch();
-    std::fclose(f_);
+bool TakeFile::close() {
+    if (!f_) return !failed_;
+    const bool patched = patch();
+    const bool closed = std::fclose(f_) == 0;
+    if (!closed && !failed_) failed_ = true, error_ = errno ? errno : EIO;
     f_ = nullptr;
+    return patched && closed && !failed_;
 }
 
 }  // namespace bridge

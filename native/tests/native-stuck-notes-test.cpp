@@ -114,9 +114,10 @@ int main(int argc, char** argv) {
         const auto period = std::chrono::microseconds(128 * 1000000 / kRate);
         while (go) {
             engine.render(l, r, 128);
-            float pk = outPeak.load(std::memory_order_relaxed);
+            float pk = 0;  // this block's only: a clear meanwhile is never written over with an older peak
             for (int i = 0; i < 128; ++i) pk = std::max(pk, std::max(std::fabs(l[i]), std::fabs(r[i])));
-            outPeak.store(pk, std::memory_order_relaxed);
+            float was = outPeak.load(std::memory_order_relaxed);
+            while (pk > was && !outPeak.compare_exchange_weak(was, pk, std::memory_order_relaxed)) {}
             next += period;
             std::this_thread::sleep_until(next);
         }

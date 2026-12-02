@@ -134,7 +134,8 @@ std::vector<float> printWith(Chain& chain, const ChainInput& input, int64_t at, 
         Chain& c;
         bool stalled = false;
         ~Untap() {
-            if (!stalled) c.setTap(std::make_shared<const Chain::Tap>([](std::vector<uint8_t>&) {}));
+            // A plug-in still in its call (another print's stall cancelled this one) holds the slots too: leave it.
+            if (!stalled && c.busyName().empty()) c.setTap(std::make_shared<const Chain::Tap>([](std::vector<uint8_t>&) {}));
         }
     } untap{chain};
 

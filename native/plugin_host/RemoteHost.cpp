@@ -561,16 +561,32 @@ public:
     // ended (its instances stop working: "Stopped working · Reload") and `done` gets {ok false, error late,
     // timedOut true}. The window never waits on it for ever.
     void askWithin(json msg, int ms, std::string late, std::function<void(const json& reply)> done) {
-        auto fired = std::make_shared<std::atomic<bool>>(false);
-        auto wrapped = [fired, done = std::move(done)](const json& r) {
-            if (!fired->exchange(true)) done(r);
+        // `done` is held here, not by the watcher: whichever comes first takes it, so an answered ask lets go of what
+        // it holds (a helper's lease) at once, not at its deadline.
+        struct Once {
+            std::mutex m;
+            std::function<void(const json&)> done;
         };
-        const int asked = ask(std::move(msg), wrapped);
+        auto once = std::make_shared<Once>();
+        once->done = std::move(done);
+        auto claim = [once](const json& r) {
+            std::function<void(const json&)> d;
+            {
+                std::lock_guard<std::mutex> l(once->m);
+                d.swap(once->done);
+            }
+            if (d) d(r);
+        };
+        const int asked = ask(std::move(msg), claim);
         if (asked < 0) return;
         std::weak_ptr<HelperProcess> weak = self_;
-        watch(std::chrono::steady_clock::now() + std::chrono::milliseconds(ms), [weak, asked, late, fired, wrapped] {
+        watch(std::chrono::steady_clock::now() + std::chrono::milliseconds(ms), [weak, asked, late, once, claim] {
             auto h = weak.lock();
-            if (!h || fired->load()) return;
+            if (!h) return;
+            {
+                std::lock_guard<std::mutex> l(once->m);
+                if (!once->done) return;  // answered
+            }
             std::function<void(const json&)> d;
             {
                 std::lock_guard<std::mutex> lock(h->mutex_);
@@ -579,7 +595,7 @@ public:
             if (!d) return;  // answered meanwhile
             h->hung_.store(true, std::memory_order_release);
             h->kill();
-            wrapped(json{{"ok", false}, {"error", late}, {"timedOut", true}});
+            claim(json{{"ok", false}, {"error", late}, {"timedOut", true}});
         });
     }
     // Ended because something in it took longer than its time limit (askWithin).

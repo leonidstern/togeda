@@ -654,10 +654,11 @@ std::vector<std::string> SongFolders::have(const std::string& project) const {
 
 namespace {
 // A copy in Backups that is the person's to keep (project::check::is_kept_copy): a recovery copy, a damaged
-// original, a copy from before a newer format. Never pruned with the timed backups.
+// original, a copy from before a newer format, a recovery copy declined. Never pruned with the timed backups.
 bool keptCopy(const std::string& name) {
     const auto ends = [&](const std::string& t) { return name.size() >= t.size() && name.compare(name.size() - t.size(), t.size(), t) == 0; };
-    return ends(" (recovered).togeda") || name.find(" (damaged ") != std::string::npos || name.find(" (before format ") != std::string::npos;
+    return ends(" (recovered).togeda") || name.find(" (damaged ") != std::string::npos || name.find(" (before format ") != std::string::npos ||
+           name.find(" (not recovered ") != std::string::npos;
 }
 }  // namespace
 

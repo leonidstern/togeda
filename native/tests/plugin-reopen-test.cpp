@@ -134,17 +134,23 @@ bool waitFor(F done, int ms) {
 }
 
 std::unique_ptr<Plugin> make(Host& h, const std::string& id, std::string& error) {
-    std::mutex m;
-    std::unique_ptr<Plugin> got;
-    bool done = false;
-    h.create(id, kRate, kBlock, [&](std::unique_ptr<Plugin> p, std::string e) {
-        std::lock_guard<std::mutex> l(m);
-        got = std::move(p), error = std::move(e), done = true;
+    // Shared with the callback: a plug-in that loads after the minute is up finds it still there (and is dropped).
+    struct Made {
+        std::mutex m;
+        std::unique_ptr<Plugin> got;
+        std::string error;
+        bool done = false;
+    };
+    auto made = std::make_shared<Made>();
+    h.create(id, kRate, kBlock, [made](std::unique_ptr<Plugin> p, std::string e) {
+        std::lock_guard<std::mutex> l(made->m);
+        made->got = std::move(p), made->error = std::move(e), made->done = true;
     });
-    if (!waitFor([&] { std::lock_guard<std::mutex> l(m); return done; }, 60000)) error = "it didn't load within a minute";
-    std::lock_guard<std::mutex> l(m);
-    if (!got && error.empty()) error = "it didn't load";
-    return std::move(got);
+    const bool done = waitFor([&] { std::lock_guard<std::mutex> l(made->m); return made->done; }, 60000);
+    std::lock_guard<std::mutex> l(made->m);
+    error = done ? made->error : "it didn't load within a minute";
+    if (!made->got && error.empty()) error = "it didn't load";
+    return done ? std::move(made->got) : nullptr;
 }
 
 // 2 s through the plug-in after a reset and a quarter second of silence: a test signal (a sine and soft noise
@@ -193,7 +199,9 @@ double diff(const std::vector<float>& a, const std::vector<float>& b, long& off)
     double d = 0;
     off = 0;
     for (size_t i = 0; i < a.size() && i < b.size(); ++i) {
-        const double e = std::isfinite(a[i]) && std::isfinite(b[i]) ? std::fabs(double(a[i]) - b[i]) : (std::isnan(a[i]) == std::isnan(b[i]) ? 0 : 1e9);
+        const double e = std::isfinite(a[i]) && std::isfinite(b[i]) ? std::fabs(double(a[i]) - b[i])
+                         : (std::isnan(a[i]) && std::isnan(b[i])) || a[i] == b[i] ? 0  // the same NaN or infinity
+                                                                                   : 1e9;
         if (e > 0) ++off;
         d = std::max(d, e);
     }
@@ -402,7 +410,8 @@ int main(int argc, char** argv) {
     }
     std::printf("     %d plug-ins, %d pass, %d not deterministic, %d whose settings alone miss parameters, %.1f s\n", tried, passed,
                 notDeterministic, stateMisses, std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count());
-    expect(tried >= 3, "the test plug-ins at least were tried");
+    if (only.empty()) expect(tried >= 3, "the test plug-ins at least were tried");
+    else expect(tried >= 1, "a plug-in matching \"" + only + "\" was tried");
     fs::remove_all(root);
     std::printf(bad ? "%d failed\n" : "all passed\n", bad);
     return bad ? 1 : 0;

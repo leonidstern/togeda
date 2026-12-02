@@ -285,28 +285,32 @@ private:
             poked_ = false;
             if (asleep_.load()) continue;
             l.unlock();
-            const double quiet = double(mach_absolute_time() - lastCycle_.load(std::memory_order_relaxed)) / hostRate();
+            const uint64_t last = lastCycle_.load(std::memory_order_relaxed);  // first: a cycle after it only makes it newer
+            const uint64_t now = mach_absolute_time();
+            const double quiet = now > last ? double(now - last) / hostRate() : 0.0;
             AudioDeviceID def = 0;
             UInt32 alive = 0;
             const bool there = get(kAudioObjectSystemObject, kAudioHardwarePropertyDefaultOutputDevice, kAudioObjectPropertyScopeGlobal, def) &&
                                def != 0 && get(def, kAudioDevicePropertyDeviceIsAlive, kAudioObjectPropertyScopeGlobal, alive) && alive;
             if (there && (lost_.load() || quiet > 2.0) && quiet > 0.2) {
-                restart();
-                if (lost_.exchange(false)) tell(Event::Back);
+                if (restart() && lost_.exchange(false)) tell(Event::Back);  // else Lost stands and the next look tries again
             }
             l.lock();
         }
     }
-    void restart() {
+    // True when the unit plays again.
+    bool restart() {
         std::lock_guard<std::recursive_mutex> l(mutex_);
-        if (!unit_ || !running_) return;
+        if (!unit_ || !running_) return false;
         unwatch();
         AudioOutputUnitStop(unit_);
         AudioUnitUninitialize(unit_);
-        if (AudioUnitInitialize(unit_) != noErr) return;
+        if (AudioUnitInitialize(unit_) != noErr) return false;
         follow();
         lastCycle_ = mach_absolute_time();  // a restart has 2 s to bring cycles before the next one
-        if (AudioOutputUnitStart(unit_) == noErr) publishWorkgroup();
+        if (AudioOutputUnitStart(unit_) != noErr) return false;
+        publishWorkgroup();
+        return true;
     }
     // Sleep and wake (IOKit's system power notices) on a thread with a run loop of its own.
     void watchPower() {
@@ -388,13 +392,15 @@ private:
     // size asked for and the overload count follow it.
     static void deviceChanged(void* self, AudioUnit, AudioUnitPropertyID, AudioUnitScope, AudioUnitElement) {
         auto* me = static_cast<MacOut*>(self);
+        bool moved = false;
         {
             std::lock_guard<std::recursive_mutex> l(me->mutex_);
             if (!me->unit_ || !me->running_) return;
             me->follow();
             me->publishWorkgroup();
+            moved = me->device_ != 0;  // read here: the keeper's restart writes it under mutex_
         }
-        if (me->device_ && me->lost_.exchange(false)) me->tell(Event::Back);  // it moved to another output by itself
+        if (moved && me->lost_.exchange(false)) me->tell(Event::Back);  // it moved to another output by itself
     }
     // The device's I/O workgroup and buffer period, for the engine's helper
     // threads to join (AudioPriority.h). macOS 11+; without it they keep their

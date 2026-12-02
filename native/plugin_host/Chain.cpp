@@ -238,7 +238,8 @@ Chain::Stats Chain::takeStats() {
 
 std::pair<std::string, double> Chain::slowest() {
     std::pair<std::string, double> out{{}, 0.0};
-    for (auto& s : slots()) {
+    std::lock_guard<std::mutex> lock(namesMutex_);  // not slots(): a plug-in stuck in its block holds slotsMutex_
+    for (auto& s : named_) {
         const double w = s->worstMs.exchange(0, std::memory_order_relaxed);
         if (w > out.second) out = {s->name.empty() ? s->pluginId : s->name, w};
     }

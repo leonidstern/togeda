@@ -68,6 +68,18 @@ int main() {
     }
     {
         TakeFile t;
+        t.maxData = 10000 * 8;  // a WAV's 4 GB, made small
+        t.open(dir / "Take 3.wav", 48000);
+        bool ok = true;
+        int calls = 0;
+        while (ok && calls < 10) ok = t.append(block.data(), 4800), ++calls;
+        expect(!ok && calls == 3 && !t.full() && t.failed() && t.frames() == 10000, "a take past a WAV's size limit stops its file at the last frame that fits, not as a full disk");
+        t.close();
+        const std::string got = slurp(dir / "Take 3.wav");
+        expect(got.size() == 44 + 10000 * 8 && u32(got, 40) == 10000u * 8, "and the header covers every byte written");
+    }
+    {
+        TakeFile t;
         expect(!t.open(dir / "Take 1.wav" / "under a file.wav", 48000) && t.failed(), "a folder that can't be made: no file, said");
     }
     std::error_code ec;

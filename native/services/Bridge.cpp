@@ -2028,6 +2028,7 @@ void Bridge::flushNative() {
             const auto [plugin, ms] = tr->second.chain->slowest();
             nativeBlame_.look(track, plugin, ms);
             const int n = native_->linkDropouts(k);
+            if (n < nativeLinkLate_[k]) nativeLinkLate_[k] = 0;  // the link's count started again with play
             if (n > nativeLinkLate_[k]) lateTracks.push_back(track);
             nativeLinkLate_[k] = n;
         }
