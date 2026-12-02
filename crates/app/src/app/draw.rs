@@ -426,8 +426,16 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
             pb.close();
             if let Ok(p) = pb.build() { window.paint_path(p, hex(theme::WARNING)); }
         }
+        // My playhead (canvas.ts): a white triangle under the markers strip and its line down the ruler.
         let px_ = x_of(v.playhead);
-        window.paint_quad(fill(rect(px_ - 3.0, oy + RULER_H - 6.0, 7.0, 5.0), hex(theme::FG)));
+        let top = oy + crate::looping::MARKERS_H;
+        let mut pb = gpui::PathBuilder::fill();
+        pb.move_to(gpui::point(px(px_ - 4.5), px(top)));
+        pb.line_to(gpui::point(px(px_ + 5.5), px(top)));
+        pb.line_to(gpui::point(px(px_ + 0.5), px(top + 7.0)));
+        pb.close();
+        if let Ok(p) = pb.build() { window.paint_path(p, hex(theme::WHITE)); }
+        window.paint_quad(fill(rect(px_, top, 1.0, RULER_H - crate::looping::MARKERS_H), hex(theme::WHITE)));
     });
 
     // Headers
