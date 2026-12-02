@@ -441,11 +441,7 @@ impl EditDoc {
         let ed = Editor::open(path, user, env)?;
         let roots = roots_of(&ed.doc);
         let stem = path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
-<<<<<<< HEAD
-        Ok(EditDoc { ed, path: path.to_path_buf(), name: parts.name.clone().unwrap_or(stem), project: parts.project, plugins: Arc::new(parts.plugins), versions: parts.versions, dirty: false, behind: false, wrote: Arc::new(Mutex::new(stamp(path))), saves: Arc::default(), roots, held: None })
-=======
-        Ok(EditDoc { ed, path: path.to_path_buf(), name: parts.name.clone().unwrap_or(stem), project: parts.project, plugins: Arc::new(parts.plugins), versions: parts.versions, peer_dir: None, peers_done: Default::default(), dirty: false, behind: false, wrote: Arc::new(Mutex::new(stamp(path))), saves: Arc::default() })
->>>>>>> wt/filea
+        Ok(EditDoc { ed, path: path.to_path_buf(), name: parts.name.clone().unwrap_or(stem), project: parts.project, plugins: Arc::new(parts.plugins), versions: parts.versions, peer_dir: None, peers_done: Default::default(), dirty: false, behind: false, wrote: Arc::new(Mutex::new(stamp(path))), saves: Arc::default(), roots, held: None })
     }
     pub fn song(&self) -> Rc<Song> { self.ed.song() }
     /// Records this session's peers (the song's and the comments') as this computer's in `data_dir`'s doc store, now
@@ -668,11 +664,8 @@ impl EditDoc {
     /// The same save for another thread to finish (`SaveJob::run`), so an edit never waits for the disk. None when
     /// it can't be made beside the doc: save here then.
     pub fn save_job(&mut self) -> Option<SaveJob> {
-<<<<<<< HEAD
         if self.held.is_some() { return None; }
-=======
         self.record_peers();
->>>>>>> wt/filea
         let save = self.ed.save_behind()?;
         self.dirty = false;
         self.behind = true;

@@ -30,10 +30,8 @@ pub fn twin_of(theirs: &Path, root: &Path) -> Option<PathBuf> {
     dirs.sort();
     dirs.into_iter().filter_map(|d| crate::session::find_togeda(&d).ok())
         .find(|f| project::file::read_parts(f).ok().and_then(|p| p.project).as_deref() == Some(id.as_str()))
-<<<<<<< HEAD
         // The very same file (a link to this folder) is not another copy.
         .filter(|f| canon(f) != mine)
-=======
 }
 
 /// What the file would add: true when it holds edits (of the song) this project doesn't.
@@ -137,7 +135,6 @@ pub fn open_as_new(theirs: &Path, root: &Path) -> Result<PathBuf> {
     doc.set_project_id(project::util::uuid_v4());
     doc.save()?;
     Ok(dest)
->>>>>>> wt/filea
 }
 
 #[cfg(test)]
