@@ -1,0 +1,20 @@
+# The Detail View's top edge sizes it (Live's splitter): a drag up gives the piano roll more room, a double-click
+# fills the room and back.
+open: Demo Song
+size: 1440x900
+click:900,219  # Bass's name bar
+frame
+expect:detail=clip
+expect:detail_h=304
+drag:700,572,700,372
+frame
+expect:detail_h=504
+drag:700,372,700,40
+frame
+expect:detail_h=620  # the ruler and a track stay above it
+dbl:700,256
+frame
+expect:detail_h=304
+dbl:700,572
+frame
+expect:detail_h=620

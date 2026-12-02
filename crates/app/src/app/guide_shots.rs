@@ -548,6 +548,7 @@ fn shots() -> Vec<Shot> {
         shot("plan-row", "The Plan row", Some((0.0, 0.0)), &["do:FitProject"]).setup(plan_setup),
         shot("automation", "Automation on the tracks", None, &["do:FitProject", "key:a", "move:700,820"]).setup(auto_setup),
         shot("piano-roll", "A bass line in the piano roll", None, &["do:FitProject", "click:685,380", "move:700,880"]).setup(midi_setup).size(1440.0, 900.0),
+        shot("piano-roll-tall", "The piano roll made taller by dragging the Detail View's top edge up", None, &["do:FitProject", "click:685,380", "drag:1000,572,1000,330", "move:700,880"]).setup(midi_setup).size(1440.0, 900.0),
         shot("midi-clips", "MIDI clips on the timeline", Some((280.0, 140.0)), &["do:FitProject"]).setup(midi_setup),
         shot("mix-groups", "A mix group and a VCA", Some((280.0, 90.0)), &["move:700,820"]).setup(mix_setup),
         shot("vca-strip", "A VCA's strip in Session View", Some((560.0, 60.0)), &["do:ToggleSessionView", "move:700,820"]).setup(mix_setup),

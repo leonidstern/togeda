@@ -214,9 +214,6 @@ impl RollView {
     fn data(&self, cx: &gpui::App) -> Option<ClipData> { clip_data(&self.doc.read(cx).song, self.clip.as_deref()?) }
     fn step(&self) -> f64 { grid_ticks(&self.prefs.grid) }
     fn keep(&self) { self.prefs.save(); }
-    /// Expand: the shell gives the Clip View the tracks' room while this is on.
-    pub fn expanded(&self) -> bool { self.prefs.expanded }
-    pub fn toggle_expanded(&mut self, cx: &mut Context<Self>) { self.prefs.expanded = !self.prefs.expanded; self.keep(); cx.notify(); }
 
     /// The geometry of a frame `w` x `h` px for this clip, fitting the view the first time.
     fn geom(&self, d: &ClipData, w: f32, h: f32) -> Geom {

@@ -409,8 +409,8 @@ follow, add one line here in the same PR.
   (Live), a click on a key selects that pitch's notes (a drag down the keys a range), a bar over the lanes with
   Velocity, Chance, Pitch Bend, Mod Wheel and More (at most two lanes; its free part sizes them), the selected
   notes' Pitch, Start, Length, Velocity and Chance typed or dragged in the Notes tab (Bitwig's Inspector), and
-  Expand (Option+Shift+E, View › Expand Clip View): the Clip View takes the tracks' room. Row height, lanes and
-  Expand are per person (localStorage `togeda.roll`, arrange/rollPrefs.ts).
+  Expand (Option+Shift+E; in the native app replaced by dragging the Detail View's edge, 2026-12-02). Row height
+  and lanes are per person (localStorage `togeda.roll`, arrange/rollPrefs.ts; roll.json in the app).
   MIDI recording and Capture (pick 1): controllers through the app reach the
   armed MIDI track (else the selected one) twice: the app hands them to its
   chain's first plug-in with the next block (`midiThru`, Chain::liveMidi),
@@ -910,8 +910,10 @@ follow, add one line here in the same PR.
   chain with gear runs inside the interface's own I/O cycle, so the insert's
   latency is just the round trip (Delay from Ping, else Calibrate's or an
   estimate of two cycles); Browser keeps the ~0.1 s pipe on top.
-- Detail View (Clip/Track View) is a fixed 304 px, with no resize
-  (Leo 2026-10-28); Expand (pick 72, 2026-11-29) is the one exception.
+- Detail View (Clip/Track View) starts at 304 px and its top edge drags it taller or shorter, as Live's (Leo
+  2026-12-02, "piano roll expanding by dragging", "not by button"): no Expand button or key; a double-click on the
+  edge fills the room and back; the height is the person's, per project (prefs `detailH:<project>`, the last one
+  for a new project), clamped to 140 px and the window less 280 (editor_core/detail.rs `clamp_height`).
 - The plug-in picker keeps favorites only: no Recent or By Type lists
   (Leo 2026-10-29).
 - Plug-ins: Togeda Bridge only *runs* plug-ins (AU via Apple APIs, VST3 on
