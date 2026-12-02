@@ -198,7 +198,11 @@ impl Shooter {
             "right" => { let (x, y) = xy()?; self.click(x, y, true)? }
             "move" => { let (x, y) = xy()?; self.hover(x, y)? }
             "wait" => self.wait(v.parse()?),
-            "shot" => { self.save(&out.join(format!("{v}.png")))?; return Ok(true); }
+            "shot" => {
+                // A plain name: a saved script's shot stays in its own folder.
+                anyhow::ensure!(!v.is_empty() && !v.contains(['/', '\\']) && v != "." && v != "..", "shot:{v}: use a plain name");
+                self.save(&out.join(format!("{v}.png")))?; return Ok(true);
+            }
             "expect" => self.expect(v)?,
             _ => anyhow::bail!("step {step}: kinds are key, do, click, right, move, wait, shot, expect (and state, frame)"),
         }
