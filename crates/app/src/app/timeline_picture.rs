@@ -355,15 +355,17 @@ impl Timeline {
         std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
         let wav = dir.join("2-Pop.wav");
         std::fs::write(&wav, pe::pop_wav(if f.song.rate > 0.0 { f.song.rate } else { 48000.0 }, f.rate.fps)).map_err(|e| e.to_string())?;
-        let (song, at0) = (f.song.clone(), f.at);
+        let (at0, tc0, fps0, video0) = (f.at, f.tc, f.rate.fps, f.video.clone());
         self.ingest_files(vec![wav], move |t, sounds, cx| {
             let s = sounds[0].clone();
             // Another request, or Spot Video, may have finished while the sound was read.
             let Some(cur) = t.facts(cx) else { return t.status("The picture was removed while the pops were made: choose Add Head and Tail Pops again") };
             if cur.song.picture.pops.is_some() { return t.status("The project has pops already: delete their track first."); }
-            if cur.at != at0 { return t.status("The picture moved while the pops were made: choose Add Head and Tail Pops again"); }
-            let (head, tail) = (tick_at(&song, plan.head), tick_at(&song, plan.tail));
-            let marks = [(tick_at(&song, plan.ffoa), "FFOA"), (tick_at(&song, plan.lfoa), "LFOA")];
+            // The plan was made from this cut, timecode and frame rate: any of them changed means other frames.
+            if cur.at != at0 || cur.tc != tc0 || cur.rate.fps != fps0 || cur.video != video0 { return t.status("The picture changed while the pops were made: choose Add Head and Tail Pops again"); }
+            // Seconds to ticks on the tempo map as it is now.
+            let (head, tail) = (tick_at(&cur.song, plan.head), tick_at(&cur.song, plan.tail));
+            let marks = [(tick_at(&cur.song, plan.ffoa), "FFOA"), (tick_at(&cur.song, plan.lfoa), "LFOA")];
             t.write("Add Head and Tail Pops", cx, |e| {
                 let now = e.song();
                 let guide = now.picture.guide.clone();

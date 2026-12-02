@@ -123,6 +123,8 @@ pub struct Overlay {
     pub lanes: lanes::Frame,
     /// Each track's insert lines in its header (timeline_header.rs).
     pub inserts: HashMap<String, Vec<crate::inserts::Line>>,
+    /// Where a dragged insert or card would drop: the header's key in `inserts` (Main's `MAIN_ID`) and the place.
+    pub ins_drop: Option<(String, usize)>,
     /// Main's output level (left, right) on the fader's scale, for the meter in its header.
     pub main_meter: (f32, f32),
     /// Main's Mono and Bypass checks, lit while on (mixer::Mix, for me only).
@@ -131,6 +133,8 @@ pub struct Overlay {
     pub loud: Option<[f64; 4]>,
     /// The picture's cut marks, in beats (yellow lines in the ruler).
     pub cuts: Vec<f64>,
+    /// Dropouts heard while playing, in beats (yellow marks in the play strip; the Audio panel lists them).
+    pub drops: Vec<f64>,
     /// Selected time: start and end in beats, the rows it covers.
     pub range: Option<(f64, f64, Vec<usize>)>,
     /// The insert line: beat and row.

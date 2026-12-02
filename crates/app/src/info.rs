@@ -100,7 +100,7 @@ pub fn words(o: &Over, song: &Song, can_edit: bool) -> String {
     let at = |t: f64| timefmt::pos(map, t);
     use crate::edit::Zone;
     match o {
-        Over::Ruler { tick } => format!("Bar numbers at {}: click to move the playhead there", at(*tick)),
+        Over::Ruler { tick } => format!("Bar numbers at {}: click to move the playhead there · drag down to zoom in, up to zoom out, sideways to scroll · double-click fits the project", at(*tick)),
         Over::Section { i: usize::MAX, .. } => if can_edit { "Section strip: double-click to add a section here".into() } else { "Sections".into() },
         Over::Section { i, name, tick, lock } => format!("Section {} “{name}” at {}: click to go there{}{}", i + 1, at(*tick),
             if can_edit { " · drag to move it · double-click to rename · Option-click to delete · right-click: color and Lock to Time" } else { "" },
@@ -119,7 +119,8 @@ pub fn words(o: &Over, song: &Song, can_edit: bool) -> String {
             match zone {
                 Zone::CurveIn | Zone::CurveOut => format!("{where_} · fade curve: drag up or down to bend it · double-click: straight"),
                 Zone::FadeIn | Zone::FadeOut => format!("{where_} · drag to set its fade {}", if *zone == Zone::FadeIn { "in" } else { "out" }),
-                Zone::EdgeL | Zone::EdgeR => format!("{where_} · drag to trim the {} · Cmd: off the grid", if *zone == Zone::EdgeL { "start" } else { "end" }),
+                Zone::EdgeL | Zone::EdgeR => format!("{where_} · drag to trim the {} · Option-drag where two clips meet: roll the edit · Cmd: off the grid", if *zone == Zone::EdgeL { "start" } else { "end" }),
+                Zone::Loop => format!("{where_} · loop corner: drag right to repeat the clip end to end, the last repeat cut short · Cmd: off the grid"),
                 Zone::Name => format!("{where_} · name bar: drag to move · Option-drag to copy · Cmd: off the grid · right-click for more"),
                 Zone::Body if *midi => format!("{where_} · click to select it and edit its notes below · right-click for more"),
                 Zone::Body => format!("{where_} · click to select it · the name bar moves it · right-click for more"),
@@ -148,6 +149,8 @@ pub fn drag_words(song: &Song, plan: &crate::edit::Plan, n: usize, copy: bool) -
             format!("Fade {} curve: {} · Shift: finer · double-click: straight", if *fade_in { "in" } else { "out" }, if b == 0.0 { "straight".to_string() } else { format!("{} start ({}{:.2})", if b > 0.0 { "fast" } else { "slow" }, if b > 0.0 { "+" } else { "" }, b) })
         }
         crate::edit::Plan::Slip { dbeats } => format!("Audio {} by {} inside the clip: its edges and fades stay", if *dbeats >= 0.0 { "later" } else { "earlier" }, timefmt::length(map, 0.0, (dbeats.abs() * PPQ).round())),
+        crate::edit::Plan::Roll { left, edge } => format!("Rolling the edit to {}: the clip {} follows · Cmd: off the grid", timefmt::pos(map, edge * PPQ), if *left { "before it" } else { "after it" }),
+        crate::edit::Plan::Repeat { end } => format!("Repeating the clip up to {} · Cmd: off the grid", timefmt::pos(map, end * PPQ)),
         crate::edit::Plan::Stretch { left, edge } => format!("Stretching the {} to {} · Cmd: off the grid", if *left { "start" } else { "end" }, timefmt::pos(map, edge * PPQ)),
         crate::edit::Plan::Fade { fade_in, beats } => format!("Fade {} {} ms", if *fade_in { "In" } else { "Out" }, (beats * 60_000.0 / map.bpm_at(0.0)).round()),
     }
@@ -182,13 +185,82 @@ pub fn time_selection(song: &Song, s: f64, e: f64) -> Option<(String, String, St
 
 pub struct InfoBar {
     doc: Option<Entity<Doc>>,
+    /// The selected time's Start, End or Length being typed (Pro Tools): the field, and why the last try failed.
+    edit: Option<(crate::navgrab::RangeEdit, Entity<crate::kit::field::TextField>)>,
+    err: Option<String>,
 }
 
 impl InfoBar {
     pub fn new(doc: Option<Entity<Doc>>, cx: &mut Context<Self>) -> Self {
         cx.observe_global::<Info>(|_, cx| cx.notify()).detach();
         if let Some(d) = &doc { cx.observe(d, |_, _, cx| cx.notify()).detach(); }
-        InfoBar { doc }
+        InfoBar { doc, edit: None, err: None }
+    }
+
+    /// A click on Start, End or Length of selected time: it turns into a field with the number in it.
+    fn open_edit(&mut self, which: crate::navgrab::RangeEdit, window: &mut Window, cx: &mut Context<Self>) {
+        use crate::kit::field::{FieldEvent, TextField};
+        let Some(doc) = self.doc.clone() else { return };
+        let (label, text) = {
+            let d = doc.read(cx);
+            let (Some(r), Some(map)) = (&d.range, &d.song.tempo) else { return };
+            match which {
+                crate::navgrab::RangeEdit::Start => ("Start", timefmt::pos(map, r.s)),
+                crate::navgrab::RangeEdit::End => ("End", timefmt::pos(map, r.e)),
+                crate::navgrab::RangeEdit::Length => ("Length", timefmt::length(map, r.s, r.e - r.s)),
+            }
+        };
+        let field = cx.new(|cx| { let mut t = TextField::new(label, cx); t.set_text(text, cx); t.select_whole(cx); t });
+        cx.subscribe(&field, move |this: &mut Self, _, ev: &FieldEvent, cx| {
+            match ev {
+                FieldEvent::Submit(s) => { if this.apply_edit(which, s, cx) { this.edit = None; } }
+                FieldEvent::Cancel => { this.edit = None; this.err = None; }
+                FieldEvent::Changed(_) => return,
+            }
+            cx.notify();
+        }).detach();
+        window.focus(&gpui::Focusable::focus_handle(field.read(cx), cx), cx);
+        self.err = None;
+        self.edit = Some((which, field));
+        cx.notify();
+    }
+    /// "Start: 17.2.1": with selected time a click types it (the clips' own are read only).
+    fn typed_part(&self, which: crate::navgrab::RangeEdit, label: &'static str, value: &str, typing: bool, editing: &Option<(crate::navgrab::RangeEdit, Entity<crate::kit::field::TextField>)>, cx: &mut Context<Self>) -> gpui::AnyElement {
+        if let Some((_, field)) = editing.as_ref().filter(|(w, _)| *w == which && typing) {
+            return div().flex_none().flex().items_center().gap(theme::sp(1.)).child(format!("{label}:")).child(div().w(theme::sp(24.)).child(field.clone())).into_any_element();
+        }
+        let text = format!("{label}: {value}");
+        if !typing { return div().child(text).into_any_element(); }
+        let id: &'static str = match which { crate::navgrab::RangeEdit::Start => "info-start", crate::navgrab::RangeEdit::End => "info-end", crate::navgrab::RangeEdit::Length => "info-length" };
+        let words = match which {
+            crate::navgrab::RangeEdit::Start => "Where the time selection starts: click to type a new start",
+            crate::navgrab::RangeEdit::End => "Where the time selection ends: click to type a new end",
+            crate::navgrab::RangeEdit::Length => "How long the time selection is, in bars.beats.sixteenths: click to type a new length",
+        };
+        tip(div().id(id).cursor_pointer().child(text).on_click(cx.listener(move |this, _, window, cx| this.open_edit(which, window, cx))), words).into_any_element()
+    }
+    /// Typed words become the selected time's new ends. False (with the reason shown) when they don't read.
+    fn apply_edit(&mut self, which: crate::navgrab::RangeEdit, s: &str, cx: &mut Context<Self>) -> bool {
+        use crate::navgrab::{typed_range, RangeEdit};
+        let Some(doc) = self.doc.clone() else { return true };
+        let (r, map) = { let d = doc.read(cx); (d.range.clone(), d.song.tempo.clone()) };
+        let (Some(r), Some(map)) = (r, map) else { return true };
+        let t = match which {
+            RangeEdit::Length => timefmt::parse_bars(s, map.ticks_per_bar_at(r.s), map.beat_ticks_at(r.s), true).filter(|l| *l > 0.0),
+            _ => timefmt::parse_pos(&map, s),
+        };
+        let Some(t) = t else {
+            self.err = Some(format!("Couldn't read “{}”: type bars.beats.sixteenths, such as {}.", s.trim(), if which == RangeEdit::Length { "2.0.0" } else { "17.2.3" }));
+            return false;
+        };
+        match typed_range(r.s, r.e, which, t) {
+            Ok((s0, e0)) => {
+                doc.update(cx, |d, cx| d.set_range(Some(crate::ranges::TimeRange { s: s0, e: e0, tracks: r.tracks.clone() }), cx));
+                self.err = None;
+                true
+            }
+            Err(e) => { self.err = Some(e.to_string()); false }
+        }
     }
 }
 
@@ -197,6 +269,8 @@ fn part(s: impl Into<gpui::SharedString>) -> gpui::Div { div().flex_none().white
 
 impl Render for InfoBar {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let typing = self.doc.as_ref().is_some_and(|d| d.read(cx).range.is_some());
+        let (editing, err) = (self.edit.clone(), self.err.clone());
         let info = cx.global::<Info>();
         let (pointer, audio, in_session, help, midi_map) = (info.pointer.clone(), info.audio.clone(), info.session, info.help(), info.midi_map);
         let text = if help {
@@ -210,6 +284,13 @@ impl Render for InfoBar {
                 (sel, Some(if d.dirty() { "Saving…" } else { "Saved" }))
             }
             None => (None, None),
+        };
+        let typed: Vec<gpui::AnyElement> = match &sel {
+            Some((_, s, e, len, _)) => {
+                use crate::navgrab::RangeEdit::{End, Length, Start};
+                vec![self.typed_part(Start, "Start", s, typing, &editing, cx), self.typed_part(End, "End", e, typing, &editing, cx), self.typed_part(Length, "Length", len, typing, &editing, cx)]
+            }
+            None => vec![],
         };
         let sw = |id: &'static str, label: &'static str, on: bool, words: &'static str| {
             let b = div().id(id).flex_none().px(theme::sp(1.5)).rounded(px(theme::R1)).cursor_pointer().whitespace_nowrap()
@@ -237,10 +318,12 @@ impl Render for InfoBar {
             // Its own words wrap to a second line only when there is no room at all; the right side never shrinks.
             .child(div().id("info-text").flex_1().min_w_0().overflow_hidden().whitespace_nowrap().child(text))
             .when(!pointer.is_empty(), |d| d.child(part(pointer)))
-            .when_some(sel, |d, (what, s, e, len, dur)| d.child(
+            .when_some(sel, |d, (what, _, _, _, dur)| d.child(
                 div().id("info-sel").flex_none().flex().gap(theme::sp(3.)).whitespace_nowrap()
                     .child(div().text_color(theme::c(theme::FG)).child(what))
-                    .child(format!("Start: {s}")).child(format!("End: {e}")).child(format!("Length: {len}")).child(format!("(Duration: {dur})")),
+                    .children(typed)
+                    .child(format!("(Duration: {dur})"))
+                    .children(err.map(|e| div().text_color(theme::c(theme::WARNING)).child(e))),
             ))
             .when(!audio.is_empty(), |d| d.child(part(audio)))
             .when_some(saved, |d, s| d.child(part(s)))
@@ -292,7 +375,7 @@ mod tests {
         let s = song();
         let w = words(&Over::Clip { name: "Bass".into(), s: 0.0, e: PPQ * 8.0, zone: Zone::Name, midi: false }, &s, true);
         assert!(w.starts_with("“Bass” 1.1.1 to 3.1.1 · name bar: drag to move"), "{w}");
-        assert_eq!(words(&Over::Ruler { tick: PPQ * 4.0 }, &s, true), "Bar numbers at 2.1.1: click to move the playhead there");
+        assert_eq!(words(&Over::Ruler { tick: PPQ * 4.0 }, &s, true), "Bar numbers at 2.1.1: click to move the playhead there · drag down to zoom in, up to zoom out, sideways to scroll · double-click fits the project");
         let w = words(&Over::Section { i: 0, name: "Verse".into(), tick: PPQ * 4.0, lock: true }, &s, true);
         assert!(w.starts_with("Section 1 “Verse” at 2.1.1: click to go there · drag to move it") && w.ends_with("a tempo change doesn't move it"), "{w}");
         assert_eq!(words(&Over::Clip { name: "Bass".into(), s: 0.0, e: PPQ, zone: Zone::EdgeL, midi: false }, &s, false), "“Bass” 1.1.1 to 1.2.1");

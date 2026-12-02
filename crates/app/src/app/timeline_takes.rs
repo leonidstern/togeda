@@ -12,9 +12,9 @@ use project::PPQ;
 #[derive(Clone, Debug, PartialEq)]
 pub struct LaneSel { pub track: String, pub lane: String, pub s: f64, pub e: f64 }
 
-/// A take pressed on its name bar (move it) or an edge (trim it), as a clip is: a name bar moves it to another take lane
-/// or onto the track, an edge trims it.
-pub struct TakeEdit { pub id: String, pub track: usize, pub left: Option<bool>, pub fade: Option<bool>, x0: f32, y0: f32, cur: (f32, f32), grab_start: f64, grab_len: f64, grab_fades: [f64; 2], pub moved: bool, snap: bool }
+/// A take pressed on its name bar (move it, Option: copy it) or an edge (trim it), as a clip is: a name bar moves it to
+/// another take lane or onto the track, an edge trims it.
+pub struct TakeEdit { pub id: String, pub track: usize, pub left: Option<bool>, pub fade: Option<bool>, x0: f32, y0: f32, cur: (f32, f32), grab_start: f64, grab_len: f64, grab_fades: [f64; 2], pub moved: bool, snap: bool, copy: bool }
 
 /// A press on a take lane that becomes its selection once it moves.
 pub struct LaneDrag { track: String, lane: String, tick0: f64, x0: f32, moved: bool, free: bool }
@@ -96,16 +96,18 @@ impl Timeline {
         if self.doc_song(cx).is_some_and(|s| editor_core::clipverbs::movable(&s, std::slice::from_ref(&c.id)).1 > 0) { self.status(editor_core::clipverbs::locked_words(1)); return true; }
         if let Some(doc) = self.doc.clone() { let t = self.data.project.tracks[ti].id.clone(); doc.update(cx, |d, cx| d.select_track(Some(t), cx)); }
         self.lane_sel = None;
-        self.sel.clear();
+        // The take is selected, as a clip is: the Clip View opens on it.
+        self.sel.replace(vec![c.id.clone()]);
         self.share_sel(cx);
-        self.take_edit = Some(TakeEdit { id: c.id.clone(), track: ti, left, fade, x0: x, y0: y, cur: (x, y), grab_start: c.start_beats, grab_len: c.len_beats, grab_fades: [fin, fout], moved: false, snap: !free });
+        self.take_edit = Some(TakeEdit { id: c.id.clone(), track: ti, left, fade, x0: x, y0: y, cur: (x, y), grab_start: c.start_beats, grab_len: c.len_beats, grab_fades: [fin, fout], moved: false, snap: !free, copy: false });
         true
     }
     fn doc_song(&self, cx: &gpui::App) -> Option<std::rc::Rc<project::Song>> { self.doc.as_ref().map(|d| d.read(cx).song.clone()) }
-    pub(super) fn take_edit_move(&mut self, x: f32, y: f32, free: bool) {
+    pub(super) fn take_edit_move(&mut self, x: f32, y: f32, free: bool, alt: bool) {
         if let Some(d) = self.take_edit.as_mut() {
             d.cur = (x, y);
             d.snap = !free;
+            d.copy = alt;
             d.moved |= (x - d.x0).abs() > 3.0 || (y - d.y0).abs() > 3.0;
         }
     }
@@ -163,7 +165,9 @@ impl Timeline {
                 let Some(c) = song.clips.iter().find(|c| c.id == d.id) else { return };
                 let span = project::types::Span { s: (s * PPQ).round(), ..c.span.clone() };
                 let mv = project::edit::Move { id: d.id.clone(), span, lane };
-                self.write("Move Take", cx, |e| e.place_clips(vec![mv], false));
+                // Option: a copy goes there and the take stays (as Option-dragging a clip).
+                let made = self.write(if d.copy { "Copy Take" } else { "Move Take" }, cx, |e| e.place_clips(vec![mv], d.copy));
+                if let Some(id) = made.filter(|_| d.copy).and_then(|m| m.into_iter().next()) { self.sel.replace(vec![id]); self.share_sel(cx); }
             }
         }
     }

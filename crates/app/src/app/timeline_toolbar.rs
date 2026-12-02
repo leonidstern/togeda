@@ -29,6 +29,8 @@ pub struct Tb {
     pub edit: Option<(Field, Entity<TextField>)>,
     /// Play Selection: where the selected time starts and ends (beats), while it plays once.
     pub play_sel: Option<(f64, f64)>,
+    /// The mouse's moving around, Stop Returns (timeline_nav.rs).
+    pub nav: super::timeline_nav::Nav,
 }
 
 impl Default for Tb { fn default() -> Tb { Tb::load() } }
@@ -44,6 +46,7 @@ impl Tb {
             toggled: None,
             edit: None,
             play_sel: None,
+            nav: super::timeline_nav::Nav::load(),
         }
     }
 }

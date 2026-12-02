@@ -436,15 +436,18 @@ impl Editor {
     pub(super) fn work_values(work: &Work<'_>) -> Vec<std::sync::Arc<Clip>> { work.clips.iter().flatten().cloned().collect() }
 
     /// Pieces as new clips at their spans, what lay under them cleared, one commit (model.ts pasteClips).
-    pub(crate) fn paste_pieces(&mut self, items: Vec<(Clip, Span)>) -> Vec<String> {
+    pub(crate) fn paste_pieces(&mut self, items: Vec<(Clip, Span)>) -> Vec<String> { self.paste_pieces_in(items, false) }
+    /// The same; with `keep_lanes` a take lane's clip goes back into its lane, else everything lands in the arrangement.
+    pub(crate) fn paste_pieces_in(&mut self, items: Vec<(Clip, Span)>, keep_lanes: bool) -> Vec<String> {
         let song = self.song();
         let items: Vec<(Clip, Span)> = items.into_iter().filter(|(c, sp)| !self.shut(&sp.t) && fits_track(c, find_track(&song, &sp.t))).collect();
         let mut work = Work::new(&song.clips);
         let mut placed = vec![];
         for (c, span) in items {
-            let id = self.add_clip(NewClip { track: span.t.clone(), tick: span.s, blob: c.blob.clone(), frames: span.n, name: c.name.clone(), offset: span.o, lane: None, ch: c.ch }, false);
+            let lane = if keep_lanes { c.lane.clone().filter(|l| !l.is_empty()) } else { None };
+            let id = self.add_clip(NewClip { track: span.t.clone(), tick: span.s, blob: c.blob.clone(), frames: span.n, name: c.name.clone(), offset: span.o, lane: lane.clone(), ch: c.ch }, false);
             self.copy_sound(&id, &c, true);
-            work.set(Clip { id: id.clone(), span: span.clone(), lane: None, lg: None, ..c });
+            work.set(Clip { id: id.clone(), span: span.clone(), lane, lg: None, ..c });
             placed.push(id);
         }
         let keep: HashSet<String> = placed.iter().cloned().collect();

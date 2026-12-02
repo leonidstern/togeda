@@ -3,7 +3,7 @@
 //! (`project::Project`, what is drawn); `EditDoc` wraps `project::edit::Editor` (named undo steps, per-user undo) and saves
 //! back to the `.togeda`. Behavior follows web/src/arrange: the clip's name bar moves it, its edges trim, a click selects.
 use anyhow::Result;
-use project::edit::{src_to_ticks, ticks_to_src, Editor, Env, Move};
+use project::edit::{Editor, Env, Move};
 use project::types::{Song, Span};
 use project::{Project, PPQ};
 use crate::rows::{Rows, Slot};
@@ -21,6 +21,10 @@ pub const NAME_LINE: f32 = 13.0;
 /// A clip's name bar for a name in `lines` lines.
 pub fn name_head(lines: usize) -> f32 { NAME_H + lines.saturating_sub(1) as f32 * NAME_LINE }
 pub const EDGE_PX: f32 = 6.0;
+/// The loop corner's width at the right end of an audio clip's name bar, in px, and the narrowest clip that has one
+/// (canvas.ts LOOP_GRAB, LOOP_MIN).
+pub const LOOP_GRAB: f32 = 17.0;
+pub const LOOP_MIN: f32 = 48.0;
 /// How near a fade handle, in px, a press grabs it (canvas.ts FADE_GRAB).
 pub const FADE_GRAB: f32 = 7.0;
 /// A fade handle's center under the clip's name bar (canvas.ts `handleY`): `head` is the name bar's height.
@@ -43,7 +47,7 @@ pub fn diamond_at(a: f32, b: f32, shape: &project::Shape, top: f32, bottom: f32)
 pub const MIN_LEN: f64 = 1.0 / 16.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Zone { Name, Body, EdgeL, EdgeR, FadeIn, FadeOut, CurveIn, CurveOut }
+pub enum Zone { Name, Body, EdgeL, EdgeR, FadeIn, FadeOut, CurveIn, CurveOut, /** The loop corner at a name bar's right end: drag to repeat the clip. */ Loop }
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Hit { pub track: usize, pub clip: usize, pub id: String, pub zone: Zone }
@@ -82,7 +86,10 @@ pub fn hit_with(tl: &Project, x: f32, y: f32, x_beats: f64, y_px: f32, ppb: f64,
             }
         }
         let edge = EDGE_PX.min(w / 3.0);
-        let zone = if x < x0 + edge { Zone::EdgeL } else if x > x0 + w - edge { Zone::EdgeR } else if ty < 1.0 + head(&c.id) { Zone::Name } else { Zone::Body };
+        let in_name = ty < 1.0 + head(&c.id);
+        // The loop corner: an audio clip with room for it, left of the trim edge.
+        let loopable = c.hash.is_some() && !t.midi && w >= LOOP_MIN;
+        let zone = if x < x0 + edge { Zone::EdgeL } else if x > x0 + w - edge { Zone::EdgeR } else if loopable && in_name && x > x0 + w - LOOP_GRAB { Zone::Loop } else if in_name { Zone::Name } else { Zone::Body };
         return Some(Hit { track: ti, clip: ci, id: c.id.clone(), zone });
     }
     None
@@ -180,11 +187,24 @@ pub enum Plan {
     Slip { dbeats: f64 },
     /// Stretch (TCE Trim): the new start or end of the grabbed clip, its audio warped to fit.
     Stretch { left: bool, edge: f64 },
+    /// Rolling edit: the edge the grabbed clip and its neighbor share, in beats.
+    Roll { left: bool, edge: f64 },
+    /// The loop corner: the clip repeats end to end up to this beat.
+    Repeat { end: f64 },
 }
 
 pub fn plan(tl: &Project, d: &DragSpec) -> Plan {
     match (d.mode, d.zone) {
         (Mode::Slip, _) => return Plan::Slip { dbeats: d.raw_beats },
+        (Mode::Roll, Zone::EdgeL | Zone::EdgeR) => {
+            let left = d.zone == Zone::EdgeL;
+            let mut edge = plan_trim(d.grab_start, d.grab_len, d.zone, d.raw_beats, d.step);
+            // The neighbor keeps a sliver too.
+            if let Some(n) = roll_neighbor(tl, &d.grab_id, d.grab_start, d.grab_len, left) {
+                edge = if left { edge.max(n.start_beats + MIN_LEN) } else { edge.min(n.start_beats + n.len_beats - MIN_LEN) };
+            }
+            return Plan::Roll { left, edge };
+        }
         (Mode::StretchL | Mode::StretchR, _) => {
             let left = d.mode == Mode::StretchL;
             let raw = if left { d.grab_start } else { d.grab_start + d.grab_len } + d.raw_beats;
@@ -211,6 +231,7 @@ pub fn plan(tl: &Project, d: &DragSpec) -> Plan {
             let beats = (now + if fade_in { d.raw_beats } else { -d.raw_beats }).clamp(0.0, (d.grab_len - other).max(0.0));
             Plan::Fade { fade_in, beats }
         }
+        Zone::Loop => Plan::Repeat { end: crate::clip_edit::repeat_end(d.grab_start, d.grab_len, d.raw_beats, d.step) },
         Zone::EdgeL | Zone::EdgeR => {
             let left = d.zone == Zone::EdgeL;
             let raw = if left { d.grab_start } else { d.grab_start + d.grab_len } + d.raw_beats;
@@ -234,6 +255,12 @@ pub fn plan(tl: &Project, d: &DragSpec) -> Plan {
     }
 }
 
+/// The clip whose end meets the grabbed clip's start (`left`) or whose start meets its end, on the same track.
+pub fn roll_neighbor<'a>(tl: &'a Project, id: &str, start: f64, len: f64, left: bool) -> Option<&'a project::Clip> {
+    let t = tl.tracks.iter().find(|t| t.clips.iter().any(|c| c.id == id))?;
+    t.clips.iter().find(|c| c.id != id && !c.lock && (if left { c.start_beats + c.len_beats - start } else { c.start_beats - (start + len) }).abs() < 1e-4)
+}
+
 /// Where the dragged clips would land: (track row, start, length) in beats.
 pub fn ghosts(tl: &Project, d: &DragSpec, p: &Plan) -> Vec<(usize, f64, f64)> {
     let mut out = vec![];
@@ -242,6 +269,11 @@ pub fn ghosts(tl: &Project, d: &DragSpec, p: &Plan) -> Vec<(usize, f64, f64)> {
         for c in &t.clips {
             match p {
                 Plan::Move { dbeats, dtracks } if ids.contains(c.id.as_str()) => out.push(((ti as isize + dtracks) as usize, c.start_beats + dbeats, c.len_beats)),
+                Plan::Roll { left, edge } if c.id == d.grab_id => out.push(if *left { (ti, *edge, c.start_beats + c.len_beats - edge) } else { (ti, c.start_beats, edge - c.start_beats) }),
+                Plan::Roll { left, edge } if roll_neighbor(tl, &d.grab_id, d.grab_start, d.grab_len, *left).is_some_and(|n| n.id == c.id) => {
+                    out.push(if *left { (ti, c.start_beats, edge - c.start_beats) } else { (ti, *edge, c.start_beats + c.len_beats - edge) })
+                }
+                Plan::Repeat { end } if c.id == d.grab_id => out.extend(crate::clip_edit::repeat_places(c.start_beats, c.len_beats, *end).into_iter().map(|(s, l)| (ti, s, l))),
                 Plan::Trim { left: true, edge } | Plan::Stretch { left: true, edge } if c.id == d.grab_id => out.push((ti, *edge, c.start_beats + c.len_beats - edge)),
                 Plan::Trim { left: false, edge } | Plan::Stretch { left: false, edge } if c.id == d.grab_id => out.push((ti, c.start_beats, edge - c.start_beats)),
                 _ => {}
@@ -308,6 +340,25 @@ pub type Stamp = Option<(std::time::SystemTime, u64)>;
 pub fn stamp(file: &Path) -> Stamp {
     let m = std::fs::metadata(file).ok()?;
     Some((m.modified().ok()?, m.len()))
+}
+
+/// What an Undo or Redo did: the step's name, the newer values of others it left alone and who they were by.
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct Undone { pub name: String, pub kept: usize, pub by: Vec<String> }
+
+/// "Anna", "Anna and Ben", "Anna, Ben and Cy" (main.tsx listNames).
+pub fn list_names(names: &[String]) -> String {
+    match names.len() { 0..=2 => names.join(" and "), n => format!("{} and {}", names[..n - 1].join(", "), names[n - 1]) }
+}
+
+/// The line for an Undo or Redo: "Undo Split", and when a collaborator's newer change stayed, "Undo Split. Kept a
+/// newer change by Ben." (main.tsx undo toast).
+pub fn undo_line(redo: bool, u: &Undone) -> String {
+    let head = format!("{} {}", if redo { "Redo" } else { "Undo" }, u.name).trim_end().to_string();
+    if u.kept == 0 { return head; }
+    let what = if u.kept == 1 { "a newer change".to_string() } else { format!("{} newer changes", u.kept) };
+    let who = if u.by.is_empty() { "a collaborator".to_string() } else { list_names(&u.by) };
+    format!("{head}. Kept {what} by {who}.")
 }
 
 /// A save to finish off the window's thread: `EditDoc::save_job` takes it (the small update since the last save),
@@ -409,26 +460,7 @@ impl EditDoc {
         let song = self.song();
         let Some(c) = song.clips.iter().find(|c| c.id == id) else { return false };
         if c.lock { return false; } // Lock Clip: no trimming
-        let edge = Self::tick_of(edge_beats);
-        let new = if left {
-            let dt = edge - c.span.s;
-            if dt == 0.0 { return false; }
-            let sgn = dt.signum();
-            let mut cut = sgn * ticks_to_src(&song, c, dt.abs(), c.span.o);
-            if c.span.o + cut < 0.0 { cut = -c.span.o; } // not before the sound's start
-            if cut >= c.span.n { return false; }
-            let ticks = if cut == 0.0 { 0.0 } else { cut.signum() * src_to_ticks(&song, c, cut.abs(), c.span.o) };
-            Span { t: c.span.t.clone(), s: c.span.s + ticks, o: c.span.o + cut, n: c.span.n - cut }
-        } else {
-            let len = edge - c.span.s;
-            if len <= 0.0 { return false; }
-            let mut n = ticks_to_src(&song, c, len, c.span.o);
-            if let (Some(h), false) = (&c.blob, c.midi) { // not past the sound's end
-                if let Some(f) = song.files.iter().find(|f| &f.hash == h) { n = n.min((f.frames - c.span.o).max(1.0)); }
-            }
-            if n == c.span.n { return false; }
-            Span { n: n.round(), ..c.span.clone() }
-        };
+        let Some(new) = crate::clip_edit::trimmed_span(&song, c, left, Self::tick_of(edge_beats)) else { return false };
         self.ed.tx("Trim Clip", |e| e.set_span(id, new, true));
         self.dirty = true;
         true
@@ -451,15 +483,18 @@ impl EditDoc {
         r
     }
     /// Cmd+Z: the name of the step undone.
-    pub fn undo(&mut self) -> Option<String> {
+    pub fn undo(&mut self) -> Option<String> { self.undo_done().map(|u| u.name) }
+    pub fn redo(&mut self) -> Option<String> { self.redo_done().map(|u| u.name) }
+    /// Cmd+Z with what it kept: values a collaborator changed since the step stay as they are.
+    pub fn undo_done(&mut self) -> Option<Undone> {
         let d = self.ed.undo()?;
         self.dirty = true;
-        Some(d.name.unwrap_or_default())
+        Some(Undone { name: d.name.unwrap_or_default(), kept: d.kept, by: d.by })
     }
-    pub fn redo(&mut self) -> Option<String> {
+    pub fn redo_done(&mut self) -> Option<Undone> {
         let d = self.ed.redo()?;
         self.dirty = true;
-        Some(d.name.unwrap_or_default())
+        Some(Undone { name: d.name.unwrap_or_default(), kept: d.kept, by: d.by })
     }
 
     /// Imports what another writer (an agent's `togeda` run) saved into the file since: merges, never replaces.

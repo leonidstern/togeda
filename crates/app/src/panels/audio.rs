@@ -17,7 +17,9 @@ pub enum AudioEvent { Close, /// A dropout in the list was clicked: the playhead
     /// Input Monitoring was switched (the pref is written, the window tells the app).
     Monitor,
     /// A line of the Heaviest list: go to that track.
-    Track(String) }
+    Track(String),
+    /// Safe mode was switched in the menu: the window sends the chains and the snapshot again.
+    Safe(bool) }
 
 /// How the menu reaches the app's connection (the window's; None until it connected, or with --no-app).
 pub type LiveOf = Rc<dyn Fn(&App) -> Option<Arc<Live>>>;
@@ -25,11 +27,15 @@ pub type LiveOf = Rc<dyn Fn(&App) -> Option<Arc<Live>>>;
 /// The plug-ins taking the most of one core, from the open project.
 pub type HeavyOf = Rc<dyn Fn(&App) -> Vec<editor_core::plugparams::Heavy>>;
 
+/// The project's plug-ins this Mac doesn't have (editor_core::missing; None while the app can't say).
+pub type MissingOf = Rc<dyn Fn(&App) -> Option<Vec<editor_core::missing::Missing>>>;
+
 pub const WIDTH: f32 = 340.0;
 
 pub struct AudioMenu {
     live: LiveOf,
     heavy: Option<HeavyOf>,
+    missing: Option<MissingOf>,
     status: AudioStatus,
     focus: FocusHandle,
 }
@@ -38,6 +44,7 @@ impl EventEmitter<AudioEvent> for AudioMenu {}
 
 impl AudioMenu {
     pub fn with_heavy(mut self, h: HeavyOf) -> Self { self.heavy = Some(h); self }
+    pub fn with_missing(mut self, m: MissingOf) -> Self { self.missing = Some(m); self }
 
     pub fn new(live: LiveOf, cx: &mut Context<Self>) -> Self {
         let status = live(cx).map(|l| l.audio()).unwrap_or_default();
@@ -50,7 +57,7 @@ impl AudioMenu {
             });
             if alive.is_err() { break; }
         }).detach();
-        AudioMenu { live, heavy: None, status, focus: cx.focus_handle() }
+        AudioMenu { live, heavy: None, missing: None, status, focus: cx.focus_handle() }
     }
     pub fn focus_handle(&self) -> &FocusHandle { &self.focus }
     fn with_live(&self, cx: &App, f: impl FnOnce(&Arc<Live>)) {
@@ -184,6 +191,36 @@ impl Render for AudioMenu {
             .child(div().flex_1().text_color(theme::c(theme::FG_2)).child(if !live { "The plug-in host isn't running.".to_string() }
                 else if st.scanning { format!("{} found, looking for more", st.plugins) } else { format!("{} found", st.plugins) }))
             .when(live, |d| d.child(Push::new("audio-rescan", "Rescan").small().on_click(cx.listener(|m, _, _, cx| m.with_live(cx, |l| l.rescan())))))));
+        // Safe mode (plug-ins off for this project) and sleeping on silence.
+        if live {
+            let safe = (self.live)(cx).is_some_and(|l| l.safe());
+            let (v, v2) = (view.clone(), view.clone());
+            body = body.child(div().flex().flex_col().gap(theme::sp(1.5))
+                .child(Checkbox::new("audio-safe", "Safe mode: plug-ins off for this project", safe)
+                    .on_toggle(move |on, _, cx| { v.update(cx, |_, cx| { cx.emit(AudioEvent::Safe(on)); cx.notify(); }).ok(); }))
+                .child(Checkbox::new("audio-sleep", "Sleep silent plug-ins", crate::session::sleep_silent())
+                    .on_toggle(move |on, _, cx| { v2.update(cx, |m, cx| { m.with_live(cx, |l| l.set_sleep(on)); cx.notify(); }).ok(); })));
+        }
+        // The project's plug-ins this Mac doesn't have (information only): a click opens that track in Track View.
+        let missing = self.missing.as_ref().and_then(|m| m(cx)).unwrap_or_default();
+        if !missing.is_empty() {
+            let mut list = div().id("audio-missing").flex().flex_col();
+            let mut n = 0usize;
+            for m in &missing {
+                for (id, track) in &m.tracks {
+                    let id = id.clone();
+                    let by = if m.by.is_empty() { String::new() } else { format!(" · added by {}", m.by.join(", ")) };
+                    list = list.child(div().id(("audio-missing", n)).flex().flex_wrap().gap(theme::sp(1.)).px(theme::sp(1.)).rounded(px(theme::R1)).cursor_pointer()
+                        .hover(|s| s.bg(theme::ca(theme::WHITE, 0.06)))
+                        .on_click(cx.listener(move |_, _, _, cx| cx.emit(AudioEvent::Track(id.clone()))))
+                        .child(div().text_color(theme::c(theme::WARNING)).child("Missing"))
+                        .child(div().child(m.name.clone()))
+                        .child(div().text_color(theme::c(theme::FG_3)).child(format!("· {track}{by}"))));
+                    n += 1;
+                }
+            }
+            body = body.child(list);
+        }
         // Heaviest: the plug-ins taking the most of one core while playing; a click goes to the track.
         let top = self.heavy.as_ref().map(|h| h(cx)).unwrap_or_default();
         if !top.is_empty() {

@@ -30,18 +30,19 @@ impl Shell {
             let warps = aaf::sequence::needs_warps(&song, &frames_of);
             for (i, w) in warps.iter().enumerate() {
                 if canceled() { break; }
-                if let Ok(pcm) = live.clone().warp_pcm(w.blob.clone(), w.name.clone(), rate, w.map.clone()).await { media.pcm.insert(w.key.clone(), Arc::new(pcm)); }
+                if let Ok(pcm) = live.clone().warp_pcm(w.blob.clone(), w.name.clone(), rate, w.map.clone(), (w.mode, w.transpose, w.formants)).await { media.pcm.insert(w.key.clone(), Arc::new(pcm)); }
                 progress(0.6 + 0.1 * (i + 1) as f64 / warps.len().max(1) as f64, cx);
             }
             let done: Result<String, String> = if canceled() { Err("cancel".into()) } else {
                 progress(0.7, cx);
                 // The WAVs and the file are made off the window's thread.
-                let (title, file2, dir) = (project.clone(), file.clone(), folder.join("Bounced Files"));
+                let (title, file2, dir, cancel) = (project.clone(), file.clone(), folder.join("Bounced Files"), cancel.clone());
                 cx.background_executor().spawn(async move {
                     let seq = aaf::sequence::sequence(&song, &media, &title);
                     if seq.out.tracks.is_empty() { return Err("There is no audio to export.".to_string()); }
                     std::fs::create_dir_all(&dir).map_err(|e| format!("Couldn't write the AAF: {e}"))?;
-                    let size = aaf::write_file(&seq, &dir.join(&file2)).map_err(|e| format!("Couldn't write the AAF: {e}"))?;
+                    let size = aaf::write_file(&seq, &dir.join(&file2), &|| cancel.load(Ordering::Relaxed))
+                        .map_err(|e| if e.to_string() == "cancel" { "cancel".to_string() } else { format!("Couldn't write the AAF: {e}") })?;
                     Ok(aaf::export_line(&seq, &file2, size))
                 }).await
             };

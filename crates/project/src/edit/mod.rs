@@ -10,6 +10,7 @@
 //! comments alone (only matters with Time tracks or a picture).
 pub mod undo;
 pub mod clips;
+pub mod loopclip;
 mod collab;
 pub mod agent;
 pub mod agent_edits;

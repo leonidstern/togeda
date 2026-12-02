@@ -45,19 +45,34 @@ impl Report {
     }
 }
 
-/// Writes the sequence as `path` (through a temporary file, so a half-written .aaf is never left); its size in bytes.
-pub fn write_file(seq: &sequence::Sequence, path: &Path) -> Result<u64> {
-    let tmp = path.with_extension("aaf.part");
+/// Writes the sequence as `path` through a staging file of its own beside it (so a half-written .aaf is never left and
+/// two exports to one name never write into each other's); its size in bytes. `canceled` is asked last, before the
+/// file takes its name: a late Cancel keeps nothing.
+pub fn write_file(seq: &sequence::Sequence, path: &Path, canceled: &dyn Fn() -> bool) -> Result<u64> {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let (mut tmp, mut f) = (PathBuf::new(), None);
+    for _ in 0..100 {
+        let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        tmp = path.with_extension(format!("aaf.{}-{n}.part", std::process::id()));
+        match std::fs::OpenOptions::new().write(true).create_new(true).open(&tmp) {
+            Ok(file) => { f = Some(file); break; }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e.into()),
+        }
+    }
+    let f = f.ok_or_else(|| anyhow!("no free name for the staging file beside {}", path.display()))?;
     let result = (|| -> Result<u64> {
-        let mut w = std::io::BufWriter::with_capacity(1 << 20, std::fs::File::create(&tmp)?);
+        let mut w = std::io::BufWriter::with_capacity(1 << 20, f);
         write::write_aaf(&seq.out, &mut w)?;
         std::io::Write::flush(&mut w)?;
-        Ok(std::fs::metadata(&tmp)?.len())
+        drop(w);
+        if canceled() { bail!("cancel"); }
+        let n = std::fs::metadata(&tmp)?.len();
+        std::fs::rename(&tmp, path)?;
+        Ok(n)
     })();
-    match result {
-        Ok(n) => { std::fs::rename(&tmp, path)?; Ok(n) }
-        Err(e) => { let _ = std::fs::remove_file(&tmp); Err(e) }
-    }
+    if result.is_err() { let _ = std::fs::remove_file(&tmp); }
+    result
 }
 
 /// The status line after an export (ExportDialog.tsx goAaf): where it is, what it holds and what stayed behind.
@@ -280,7 +295,7 @@ fn import_into(made: &Path, folder: &Path, plan: Plan, wants: BTreeMap<String, V
     struct Made { track: usize, tick: f64, hash: String, name: String, frames: f64, offset: f64, fades: Option<serde_json::Value>, xf: Option<f64>, gain_db: f64, gp: Vec<(f64, f64)>, mute: bool, ch: Option<i64> }
     let mut tracks: Vec<(String, f64)> = vec![];
     let mut made_clips: Vec<Made> = vec![];
-    let (mut cut, mut no_audio, mut past_end) = (0, 0, 0);
+    let (mut cut, mut no_audio, mut past_end, mut too_short) = (0, 0, 0, 0);
     for t in &plan.tracks {
         // A clip with more channels than two puts each on a track of its own.
         let width = t.clips.iter().map(|c| layouts(c).len()).max().unwrap_or(1).max(1);
@@ -298,7 +313,7 @@ fn import_into(made: &Path, folder: &Path, plan: Plan, wants: BTreeMap<String, V
                 length = (t1 - t0) / tick_per_sec;
                 let off = (offset * rate).round();
                 let frames = (length * rate).round().min(info.frames - off);
-                if frames <= 0.0 { past_end += 1; continue; }
+                if frames <= 0.0 { if off >= info.frames { past_end += 1; } else { too_short += 1; } continue; }
                 let fi = frames.min((c.fade_in * rate).round());
                 let fo = frames.min((c.fade_out * rate).round());
                 let xf = c.xf.map(|x| off.min((x * rate).round()));
@@ -320,6 +335,7 @@ fn import_into(made: &Path, folder: &Path, plan: Plan, wants: BTreeMap<String, V
     // Clips whose file was missing are named above; these are the others that didn't come in.
     let s = |k: usize| if k == 1 { "" } else { "s" };
     if no_audio > 0 { rep.skipped.push(format!("{no_audio} clip{} whose audio couldn't be brought in (see the audio lines)", s(no_audio))); }
+    if too_short > 0 { rep.skipped.push(format!("{too_short} clip{} too short to place (under one tick after trimming)", s(too_short))); }
     if past_end > 0 { rep.skipped.push(format!("{past_end} clip{} that begin past the end of their audio file, with nothing to play", s(past_end))); }
     if cut > 0 { rep.notes.push(format!("{cut} clip{} started before the project's start and {} trimmed there.", if cut == 1 { "" } else { "s" }, if cut == 1 { "was" } else { "were" })); }
     let tc = plan.tc.map(|f| (f, plan.fps, plan.df));

@@ -115,6 +115,17 @@ pub fn piece_anchor(kind: &str, a: &str, b: &str, name: &str) -> (Value, String)
     }
 }
 
+/// The piano roll's Add Comment… (PianoRoll.tsx pieceItems): on exactly the picked notes (anchor piece `notes`, the
+/// agent reads them by id), else on the whole clip (`len` ticks long).
+pub fn notes_anchor(clip: &str, clip_name: &str, ids: &[String], len: f64) -> (Value, String) {
+    if ids.is_empty() {
+        return (json!({ "k": "clip", "clip": clip, "dt": 0, "dl": len.round() }), format!("On {clip_name}"));
+    }
+    let n = ids.len();
+    (json!({ "k": "clip", "clip": clip, "dt": 0, "dl": null, "piece": { "k": "notes", "ids": ids } }),
+        format!("On {n} note{} in {clip_name}", if n == 1 { "" } else { "s" }))
+}
+
 /// The names in `body` after an "@" that belong to `people`, longest name first ("@Anna Lee" over "@Anna"), each once.
 pub fn mentions_in(body: &str, people: &[String]) -> Vec<String> {
     let lower = body.to_lowercase();
@@ -279,6 +290,11 @@ mod tests {
         assert_eq!(piece_text(&song, &json!({"k":"song"})), None);
         assert_eq!(piece_text(&song, &json!({"k":"time","s":0,"e":null,"track":null,"piece":{"k":"track"}})).as_deref(), Some("Whole track"));
         assert_eq!(piece_text(&song, &json!({"k":"clip","clip":"x","dt":0,"piece":{"k":"notes","ids":["a","b"]}})).as_deref(), Some("2 notes"));
+        let (a, w) = notes_anchor("c1", "Bass", &["n1".into(), "n2".into()], 960.0);
+        assert_eq!((a["piece"]["ids"].clone(), a["dl"].clone(), w.as_str()), (json!(["n1", "n2"]), Value::Null, "On 2 notes in Bass"));
+        let (a, w) = notes_anchor("c1", "Bass", &[], 960.0);
+        assert_eq!((a.get("piece"), a["dl"].clone(), w.as_str()), (None, json!(960.0), "On Bass"));
+        assert_eq!(piece_text(&song, &json!({"k":"time","s":0,"e":null,"track":"t","piece":{"k":"lane","target":"vol","name":"Volume"}})).as_deref(), Some("Volume automation"));
     }
 
     #[test]

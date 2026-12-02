@@ -43,7 +43,7 @@ macro_rules! every_action {
     CopyLinkForAgent, RenameAlternative, DeleteAlternative, Consolidate, RenderWithPlugin, NewMidiTrack,
     NewReturnTrack, MonoCheck, BypassAll, MeasureLoudness, AppSettings, ShowAudio, ExpandClipView, SnapToggle,
     NarrowGrid, WidenGrid, TripletGrid, ZoomIn, ZoomOut, ZoomToSelection, ZoomBack, ZoomToggle, FitProject,
-    FollowPlayback, GoToEnd, BackOneBar, ForwardOneBar, PlaySelection, GoToPosition, ShowClipLauncher,
+    FollowPlayback, StopReturns, WaveformZoomIn, WaveformZoomOut, ResetWaveformZoom, GoToEnd, BackOneBar, ForwardOneBar, PlaySelection, GoToPosition, ShowClipLauncher,
     ShowDetailView, CaptureMidi, Repeat, Heal, Crossfade, RemoveCrossfade, TrimToSelection,
     TrimStartToInsertLine, TrimEndToInsertLine, TrimToNextClip, TrimToPreviousClip, RevertLastAgentEdit,
     RenameClip, MuteClip, LockClip, ResetClipGain, NormalizeClips, ReverseClips, ClipColorTrack, ClipColor0,
@@ -51,10 +51,12 @@ macro_rules! every_action {
     ClipColor9, ClipColor10, ClipColor11, RenameTrack, TrackColor0, TrackColor1, TrackColor2, TrackColor3,
     TrackColor4, TrackColor5, TrackColor6, TrackColor7, TrackColor8, TrackColor9, TrackColor10, TrackColor11,
     TimebaseBars, TimebaseTime, ProtectTrack, MakeInactive, DuplicateTrack, DeleteTrack, NewAudioTrack,
-    CommitTrack, SendFeedback, CloseTab, ReopenClosedTab, NextTab, PreviousTab,
+    CommitTrack, SendFeedback, KeyboardShortcuts, CloseTab, ReopenClosedTab, NextTab, PreviousTab,
     GroupTracks, RestoreNextSelection, RestoreSelection, SelectNextClip, SelectPreviousClip, ShorterSelectedTracks,
     ShorterTracks, TallerSelectedTracks, TallerTracks, UngroupTracks, SendForReview, StopSharing,
     PasteAndFill, ShuffleDelete, InsertSilenceHere, CloseGaps, SelectAfterInsertLine, MoveClipStartToPlayhead,
+    GoToNextHit, GoToPreviousHit, SelectToNextHit, SelectToPreviousHit, MoveSelectionUp, MoveSelectionDown,
+    ExtendSelectionUp, ExtendSelectionDown, SpotClip, InsertMidiClip,
     MoveClipEndToPlayhead, SaveAsMidiFile, DuplicateAsAlias, LinkAsAliases, UnlinkAlias, MuteTrack, SoloTrack, SoloSafe,
     FindTrack, MoveTracksUp, MoveTracksDown, AllTracksBars, AllTracksTime, TrackHeightStandard, ShowComments, ShowNotes,
     ShowVersionHistory, ShowUndoHistory, AddSection, PreviousSection, NextSection, Buffer64, Buffer128, Buffer256,
@@ -96,6 +98,7 @@ pub fn sheet_name(v: &gpui::AnyView) -> &'static str {
     else if v.clone().downcast::<crate::panels::review::ReviewSheet>().is_ok() { "Send for Review" }
     else if v.clone().downcast::<crate::panels::conform::ConformSheet>().is_ok() { "Conform" }
     else if v.clone().downcast::<crate::panels::app_settings::AppSettings>().is_ok() { "Settings" }
+    else if v.clone().downcast::<crate::panels::shortcuts::ShortcutsSheet>().is_ok() { "Keyboard Shortcuts" }
     else { "sheet" }
 }
 

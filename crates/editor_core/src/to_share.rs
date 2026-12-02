@@ -277,7 +277,7 @@ mod tests {
         let s = song();
         let p = pic();
         let job = Job { stems: true, range: None, heard: false, format: crate::export::Format::Int24, rate: 44100, m4a: true, name: "x".into(), tracks: vec![],
-            project: "Ep 3".into(), prints: vec![], tail: 96000.0, until_silent: true };
+            project: "Ep 3".into(), prints: vec![], tail: 96000.0, until_silent: true, gain_db: vec![] };
         let b = body(&s, &job, "pid", &[0u8; 4], &[], &|_| None, &p, &Opts::default(), "tok").unwrap();
         assert_eq!((b["start"].as_f64(), b["end"].as_f64()), (Some(96000.0), Some(96000.0 + 60.0 * 48000.0)));
         assert_eq!(b["passes"].as_array().unwrap().len(), 1);

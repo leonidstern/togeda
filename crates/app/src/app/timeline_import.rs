@@ -38,8 +38,14 @@ impl Timeline {
     pub(in crate::app) fn drop_on_arrangement(&mut self, paths: Vec<PathBuf>, at: gpui::Point<gpui::Pixels>, cx: &mut Context<Self>) {
         let (ox, oy, _, _) = self.area.get();
         let (x, y) = (f32::from(at.x) - ox, f32::from(at.y) - oy);
+        let (mids, paths): (Vec<PathBuf>, Vec<PathBuf>) = paths.into_iter().partition(|p| editor_core::clip_edit::is_midi_file(p));
+        let had_mids = !mids.is_empty();
+        if had_mids { let (onto, tick) = (self.track_at_xy(x, y), self.drop_tick(x, cx)); self.import_mids(mids, onto, tick, cx); }
         let files: Vec<PathBuf> = paths.into_iter().filter(|p| imp::is_sound(p)).collect();
-        if files.is_empty() { return self.status("Only audio files go on the timeline."); }
+        if files.is_empty() {
+            if !had_mids { self.status("Only audio and MIDI files go on the timeline."); }
+            return;
+        }
         let onto = self.track_at_xy(x, y);
         let after = if onto.is_none() { self.rows().last().cloned() } else { None };
         let w = Where { onto, after, tick: self.drop_tick(x, cx), paste: false };
@@ -63,8 +69,18 @@ impl Timeline {
 
     /// File › Import Audio…: new tracks under the selected one (else at the end) at the insert line, else the playhead.
     pub(in crate::app) fn import_picked(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
+        let (mids, paths): (Vec<PathBuf>, Vec<PathBuf>) = paths.into_iter().partition(|p| editor_core::clip_edit::is_midi_file(p));
+        let had_mids = !mids.is_empty();
+        if had_mids {
+            let onto = self.doc.as_ref().and_then(|d| d.read(cx).selected_track.clone());
+            let tick = self.default_tick(cx);
+            self.import_mids(mids, onto, tick, cx);
+        }
         let files: Vec<PathBuf> = paths.into_iter().filter(|p| imp::is_sound(p)).collect();
-        if files.is_empty() { return self.status("Import Audio: pick audio files (WAV, FLAC, AIFF, MP3, M4A, CAF, Ogg or Opus)."); }
+        if files.is_empty() {
+            if had_mids { return; }
+            return self.status("Import Audio: pick audio or MIDI files (WAV, FLAC, AIFF, MP3, M4A, CAF, Ogg, Opus or .mid).");
+        }
         let after = self.doc.as_ref().and_then(|d| d.read(cx).selected_track.clone()).filter(|t| self.rows().contains(t)).or_else(|| self.rows().last().cloned());
         let w = Where { onto: None, after, tick: self.default_tick(cx), paste: false };
         self.import_audio(files, w, cx);
@@ -78,7 +94,64 @@ impl Timeline {
         let tick = edit::snap(self.position(), self.grid_step()) * PPQ;
         let items = vec![(f.hash.clone(), f.frames, f.name.clone())];
         let w = Where { onto: sel.clone(), after: sel, tick, paste: false };
-        self.place_sounds(items, vec![tick; 1], w, cx);
+        self.place_sounds(items, vec![tick; 1], w, HashMap::new(), cx);
+    }
+
+    /// Where a file dragged from Project Audio would land: the track row under the pointer and the grid line, drawn
+    /// as a drop mark 1 px of the accent wide (cleared off the tracks).
+    pub(in crate::app) fn file_over(&mut self, ev: &gpui::DragMoveEvent<crate::panels::browser::FileDrag>, cx: &mut Context<Self>) {
+        let (ox, oy, _, _) = self.area.get();
+        let (x, y) = (f32::from(ev.event.position.x) - ox, f32::from(ev.event.position.y) - oy);
+        let inside = ev.bounds.contains(&ev.event.position);
+        let mark = (inside && x >= self.view.lanes_x()).then(|| self.track_at_xy(x, y)).flatten().and_then(|t| {
+            let ti = self.data.project.tracks.iter().position(|x| x.id == t)?;
+            let top = self.view.top() + self.data.rows.top(ti) - self.view.y_px;
+            let mx = self.view.lanes_x() + ((self.drop_tick(x, cx) / PPQ - self.view.x_beats) * self.view.ppb) as f32;
+            Some((mx, top, self.data.rows.track_h_of(ti)))
+        });
+        if mark != self.file_drop { self.file_drop = mark; cx.notify(); }
+    }
+    /// A Project Audio file dropped on the arrangement: on the audio track under the drop at the grid line, else
+    /// (below the tracks, on Main, on a MIDI track) on a new track; loops warp as on import.
+    pub(in crate::app) fn drop_project_file(&mut self, d: &crate::panels::browser::FileDrag, at: gpui::Point<gpui::Pixels>, cx: &mut Context<Self>) {
+        self.file_drop = None;
+        let Some(doc) = self.doc.clone() else { return };
+        let Some(f) = doc.read(cx).song.files.iter().find(|f| f.hash == d.hash && !f.deleted).cloned() else { return self.status("That file is gone from the project.") };
+        let (ox, oy, _, _) = self.area.get();
+        let (x, y) = (f32::from(at.x) - ox, f32::from(at.y) - oy);
+        let onto = self.track_at_xy(x, y);
+        let after = if onto.is_none() { self.rows().last().cloned() } else { None };
+        let tick = self.drop_tick(x, cx);
+        let items = vec![(f.hash.clone(), f.frames, f.name.clone())];
+        self.place_sounds(items, vec![tick], Where { onto, after, tick, paste: false }, HashMap::new(), cx);
+    }
+    pub(in crate::app) fn file_drop_element(&self) -> Option<gpui::AnyElement> {
+        let (x, y, h) = self.file_drop?;
+        let (ox, oy, _, _) = self.area.get();
+        Some(gpui::deferred(gpui::anchored().position(gpui::point(gpui::px(ox + x), gpui::px(oy + y))).child(
+            gpui::div().w(gpui::px(crate::kit::theme::LINE_W)).h(gpui::px(h)).bg(crate::kit::theme::c(crate::kit::theme::ACCENT)),
+        )).with_priority(1).into_any_element())
+    }
+
+    /// Export's Add the mix to Project Audio: the mix just written into Bounced Files is kept in Audio Files and listed
+    /// in Project Audio as one Undo step, on no track (ExportDialog.tsx addToProject).
+    pub(in crate::app) fn add_mix_to_project(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        let Some(doc) = self.doc.clone() else { return };
+        let (folder, rate) = { let d = doc.read(cx); (d.folder(), if d.song.rate > 0.0 { d.song.rate } else { 48000.0 }) };
+        let (live, peaks, shared) = (self.live(), self.data.peaks.clone(), self.shared.clone());
+        cx.spawn(async move |this, cx| {
+            let (sounds, fails) = ingest(&[path], &folder, rate, live, peaks).await;
+            let _ = this.update(cx, |this, cx| {
+                let Some(s) = sounds.first() else {
+                    *shared.status.lock().unwrap() = format!("Couldn't add the mix to Project Audio: {}", fails.first().cloned().unwrap_or_default());
+                    return;
+                };
+                let (hash, name, frames) = (s.hash.clone(), s.name.clone(), s.frames);
+                this.write("Add Mix to Project Audio", cx, |e| e.add_file(&hash, &name, frames, None, false));
+                this.status("Added the mix to Project Audio.");
+                cx.notify();
+            });
+        }).detach();
     }
 
     /// Reads and keeps the files, then places them (`place_sounds`).
@@ -92,19 +165,21 @@ impl Timeline {
             let _ = this.update(cx, |this, cx| {
                 if let Some(f) = fails.first() { *shared.status.lock().unwrap() = format!("Couldn't add {} file{}: {f}", fails.len(), if fails.len() == 1 { "" } else { "s" }); }
                 let items: Vec<(String, f64, String)> = sounds.iter().map(|s| (s.hash.clone(), s.frames, s.name.clone())).collect();
+                let acid: HashMap<String, f64> = sounds.iter().filter_map(|s| s.acid.map(|b| (s.hash.clone(), b))).collect();
                 // A WAV with a BWF time stamp lands at its recorded time (ENG-55), counted from the project's Start Timecode.
                 let stamps: Vec<Option<f64>> = sounds.iter().map(|s| s.stamp).collect();
                 let map = project::edit::map_of(&song);
                 let tick_of = |sec: f64| map.tick_at(sec * song.rate);
                 let (ticks, note) = imp::stamped_places(&stamps, editor_core::export::start_seconds(&song), w.tick, &tick_of);
-                if !items.is_empty() { this.place_sounds(items, ticks, w, cx); }
+                if !items.is_empty() { this.place_sounds(items, ticks, w, acid, cx); }
                 if !note.is_empty() { *shared.status.lock().unwrap() = note; }
             });
         }).detach();
     }
 
     /// Puts kept sounds on the timeline as one Undo step, selects what came in and brings it into view.
-    fn place_sounds(&mut self, items: Vec<(String, f64, String)>, ticks: Vec<f64>, w: Where, cx: &mut Context<Self>) {
+    /// Loops among them warp to the project's tempo right after, as a step of their own (`warp_new_loops`).
+    fn place_sounds(&mut self, items: Vec<(String, f64, String)>, ticks: Vec<f64>, w: Where, acid: HashMap<String, f64>, cx: &mut Context<Self>) {
         let n = items.len();
         let name = if n == 1 { if w.paste { "Paste Audio".to_string() } else { "Import Audio".to_string() } } else { format!("{} {n} Files", if w.paste { "Paste" } else { "Import" }) };
         let Some(got) = self.write(&name, cx, |e| imp::place_audio_at(e, &items, w.onto.as_deref(), w.after.as_deref(), &ticks, w.paste)) else { return };
@@ -116,6 +191,7 @@ impl Timeline {
         if let Some(t) = first { self.show_track(&t); }
         self.status(format!("{} {} clip{}", if w.paste { "Pasted" } else { "Added" }, got.clips.len(), if got.clips.len() == 1 { "" } else { "s" }));
         cx.notify();
+        self.warp_new_loops(got.clips, acid, cx);
     }
 }
 
@@ -130,7 +206,7 @@ pub(super) async fn ingest(paths: &[PathBuf], folder: &std::path::Path, rate: f6
                 Some(l) => {
                     let (hash, frames, pk) = l.clone().import(imp::name_of(p), bytes.clone(), rate).await?;
                     if let Some(pk) = pk { peaks.lock().unwrap().insert(hash.clone(), pk); }
-                    imp::Sound { hash, frames: frames.round(), name: imp::name_of(p), stamp: imp::stamp_of(&bytes) }
+                    imp::Sound { hash, frames: frames.round(), name: imp::name_of(p), stamp: imp::stamp_of(&bytes), acid: editor_core::warp_plan::bpm_from_acid(&bytes) }
                 }
                 None => imp::local(p, &bytes, rate)?,
             };

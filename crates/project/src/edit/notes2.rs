@@ -154,6 +154,27 @@ impl Editor {
         }
         self.touch();
     }
+    /// model.ts spliceNotes: one person's typing, `del` UTF-16 units at `at` replaced by `ins`. Only that part changes,
+    /// so a collaborator's text that arrived since the field was drawn stays. At most 20,000 units. No commit.
+    pub fn splice_song_notes(&mut self, at: usize, del: usize, ins: &str) {
+        let t = self.doc.get_text("notes");
+        let cur = t.to_string();
+        let len16: usize = cur.chars().map(char::len_utf16).sum();
+        let (a, b) = (at.min(len16), (at + del).min(len16));
+        // Loro counts characters; the page counts UTF-16 units.
+        let (mut ua, mut ub, mut u16s) = (0, 0, 0usize);
+        for (i, c) in cur.chars().enumerate() {
+            if u16s < a { ua = i + 1; }
+            if u16s < b { ub = i + 1; }
+            u16s += c.len_utf16();
+        }
+        if ub > ua { let _ = t.delete(ua, ub - ua); }
+        let room = 20_000usize.saturating_sub(len16 - (b - a));
+        let mut kept = 0usize;
+        let ins: String = ins.chars().take_while(|c| { kept += c.len_utf16(); kept <= room }).collect();
+        if !ins.is_empty() { let _ = t.insert(ua, &ins); }
+        self.touch();
+    }
     /// model.ts setNotes: the project's Notes text (at most 20,000 characters). No commit.
     pub fn set_song_notes(&mut self, next: &str) {
         let t = self.doc.get_text("notes");

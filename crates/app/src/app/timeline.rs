@@ -37,6 +37,8 @@ mod timeline_kit;
 // Crossfade, Trim Clip, Heal, Repeat, Normalize, Reverse, Mute and Lock Clip, Rename Clip.
 #[path = "timeline_verbs.rs"]
 mod timeline_verbs;
+#[path = "timeline_clipedit.rs"]
+mod timeline_clipedit;
 // The menu bar's own verbs: Paste and Fill, Time ▸, Move to Playhead, aliases, Find Track…, Buffer Size ▸...
 #[path = "timeline_menubar.rs"]
 mod timeline_menubar;
@@ -81,6 +83,8 @@ mod timeline_tempo;
 mod timeline_pins;
 #[path = "timeline_import.rs"]
 mod timeline_import;
+#[path = "timeline_warp.rs"]
+mod timeline_warp;
 // Track actions on the headers: rename, protect, inactive, timebase, Record Enable.
 #[path = "timeline_header.rs"]
 mod timeline_header;
@@ -93,6 +97,10 @@ mod timeline_picture;
 // Compare with Earlier Cut… and Conform.
 #[path = "timeline_conform.rs"]
 mod timeline_conform;
+
+// The bar numbers' drag zoom, the hand, Waveform Zoom, Stop Returns, the selection's flags, snap targets.
+#[path = "timeline_nav.rs"]
+pub(super) mod timeline_nav;
 
 // Collaborators' avatars and playheads, and Follow.
 #[path = "timeline_people.rs"]
@@ -143,6 +151,8 @@ pub(super) struct Timeline {
     pub(super) picture_song: (usize, usize),
     /// The frames of two cuts are being read for Compare with Earlier Cut….
     pub(super) comparing: bool,
+    /// The newest comparison asked for while one runs (the cut's id to compare from, or the one before): it starts next.
+    pub(super) compare_next: Option<Option<String>>,
     /// Counts 2-pop checks, so only the newest one's result shows.
     pub(super) pop_check: u64,
     /// The head pop (seconds) the last check read: a moved pop checks again.
@@ -165,6 +175,8 @@ pub(super) struct Timeline {
     pub(super) naming: Option<timeline_sections::Naming>,
     /// A track's name being typed in place over its header.
     pub(super) head_naming: Option<timeline_header::HeadNaming>,
+    /// A Project Audio file dragged over a track: the drop mark's x, top and height (canvas px).
+    pub(super) file_drop: Option<(f32, f32, f32)>,
     /// The section pills as drawn last frame (marker id, pill), for the pointer.
     pub(super) pills: Rc<RefCell<Vec<(String, crate::sections::Pill)>>>,
     /// The overview: shown (per person), a press on it, its length held while dragging, its x and width as drawn.
@@ -189,6 +201,9 @@ pub(super) struct Timeline {
     pub(super) take_edit: Option<timeline_takes::TakeEdit>,
     /// A header pressed (it may move its track), a track's bottom edge pressed (its height), and the selections kept.
     pub(super) reorder: Option<timeline_tracks::ReorderDrag>,
+    /// An insert line pressed on a header (it may be dragged), and where it or a card would drop (timeline_inserts.rs).
+    pub(super) ins_drag: Option<timeline_inserts::InsDrag>,
+    pub(super) ins_over: Option<timeline_inserts::InsOver>,
     /// The frame timer that scrolls a drag held at the edge is running.
     pub(super) scrolling: bool,
     pub(super) height_drag: Option<timeline_tracks::HeightDrag>,
@@ -499,7 +514,7 @@ impl Timeline {
         ov.launcher = Some(l);
     }
     /// Runs `f` on the lanes with the timeline's view of now (lanes/).
-    fn lane_call<R>(&self, cx: &mut Context<Self>, f: impl FnOnce(&mut Lanes, &lanes::Env, &Entity<Doc>, &mut Context<Lanes>) -> R) -> Option<R> {
+    pub(super) fn lane_call<R>(&self, cx: &mut Context<Self>, f: impl FnOnce(&mut Lanes, &lanes::Env, &Entity<Doc>, &mut Context<Lanes>) -> R) -> Option<R> {
         let doc = self.doc.clone()?;
         let song = doc.read(cx).song.clone();
         let (ox, oy, _, _) = self.area.get();
@@ -596,7 +611,8 @@ impl Timeline {
         let Some(l) = self.live() else { return };
         if self.want_playing {
             let _ = l.stop();
-            self.stopped_at = l.beat_of_frame(l.transport().pos);
+            self.stopped_at = self.stop_spot(l.beat_of_frame(l.transport().pos)); // Control+N: back to where play started
+            self.view.playhead = self.stopped_at;
             self.want_playing = false;
             editor_core::trace::log("play", format!("stop at beat {:.2}", self.stopped_at));
         } else {
@@ -604,6 +620,7 @@ impl Timeline {
             let from = self.play_from.unwrap_or(self.stopped_at);
             if l.play_from(from, sig).is_ok() {
                 self.stopped_at = from;
+                self.tb.nav.play_start = Some(from);
                 self.want_playing = true;
                 editor_core::trace::log("play", format!("start at beat {from:.2}"));
             } else {
@@ -624,7 +641,12 @@ impl Timeline {
         let ppb = self.view.ppb;
         // With Snap on, an edge that comes within a few pixels of a cut mark lands on it (guide 04-picture.md Cut marks).
         let marks = match (&self.doc, d.snap) {
-            (Some(doc), true) => { let song = &doc.read(cx).song; if song.picture.video.is_some() { cut_beats(song) } else { vec![] } }
+            (Some(doc), true) => {
+                let song = &doc.read(cx).song;
+                let mut m = if song.picture.video.is_some() { cut_beats(song) } else { vec![] };
+                m.extend(self.snap_marks(&d.ids, cx)); // other clips' edges, sections, the loop and the playhead (timeline_nav.rs)
+                m
+            }
             _ => vec![],
         };
         DragSpec {
@@ -915,7 +937,10 @@ impl Timeline {
         }
         let c = &self.data.project.tracks[h.track].clips[h.clip];
         let ids = if matches!(h.zone, Zone::Name) { self.sel.ids().to_vec() } else { vec![h.id.clone()] };
-        self.drag = Some(Drag { grab_start: c.start_beats, grab_len: c.len_beats, hit: h, start: (x, y), cur: (x, y), copy: alt, snap, moved: false, ids, mode: editor_core::edit::Mode::Move, fine: shift, x0_beats: self.view.x_beats });
+        // Option on an edge where two clips meet: both edges move together (Pro Tools' rolling edit).
+        let roll = alt && matches!(h.zone, Zone::EdgeL | Zone::EdgeR) && edit::roll_neighbor(&self.data.project, &h.id, c.start_beats, c.len_beats, h.zone == Zone::EdgeL).is_some();
+        let mode = if roll { editor_core::edit::Mode::Roll } else { editor_core::edit::Mode::Move };
+        self.drag = Some(Drag { grab_start: c.start_beats, grab_len: c.len_beats, hit: h, start: (x, y), cur: (x, y), copy: alt, snap, moved: false, ids, mode, fine: shift, x0_beats: self.view.x_beats });
     }
     fn mouse_move(&mut self, x: f32, y: f32, alt: bool, snap: bool, shift: bool) {
         if let Some(d) = self.drag.as_mut() {
@@ -1076,6 +1101,22 @@ impl Timeline {
                 }
                 self.edit("Stretch", cx, |e| e.stretch(&d.hit.id, left, edge));
             }
+            Plan::Roll { left, edge } => {
+                if doc_song(self, cx).is_some_and(|s| editor_core::clipverbs::movable(&s, &[d.hit.id.clone()]).1 > 0) {
+                    return self.status(editor_core::clipverbs::locked_words(1));
+                }
+                if self.edit("Rolling Edit", cx, |e| e.roll(&d.hit.id, left, edge)) == Some(false) {
+                    self.status("The edit can't roll there: one of the clips has no more audio that way");
+                }
+            }
+            Plan::Repeat { end } => {
+                if doc_song(self, cx).is_some_and(|s| editor_core::clipverbs::movable(&s, &[d.hit.id.clone()]).1 > 0) {
+                    return self.status(editor_core::clipverbs::locked_words(1));
+                }
+                if let Some(made) = self.edit("Repeat Clip", cx, |e| e.loop_clip(&d.hit.id, end)) {
+                    self.status(if made.is_empty() { "No repeats: drag the loop corner past the clip's end".to_string() } else { format!("Repeated the clip: {} more", made.len()) });
+                }
+            }
         }
     }
     /// A fade handle let go: the fade's new length (beats) in the clip's source frames, one Undo step.
@@ -1117,8 +1158,10 @@ impl Timeline {
         });
         ov.recording = self.recording_ov();
         ov.inserts = self.inserts_ov(cx);
+        ov.ins_drop = self.ins_over.as_ref().map(|o| (o.key.clone(), o.place));
         ov.checks = { let m = self.mix.read(cx); (m.mono, m.bypass) };
         ov.loud = self.live().map(|l| l.loudness());
+        if let Some(l) = self.live() { ov.drops = crate::audio::drop_marks(&l.audio.lock().unwrap().drop_log, |f| l.beat_of_frame(f)); }
         ov.main_meter = self.mix.read(cx).meters.get(mixer::MAIN_ID).map_or((0.0, 0.0), |(l, r)| (crate::kit::meter::level(*l), crate::kit::meter::level(*r)));
         if let Some(doc) = &self.doc {
             let song = doc.read(cx).song.clone();
@@ -1332,6 +1375,16 @@ impl Render for Timeline {
             .on_action(cx.listener(|this, _: &commands::CloseGaps, _, cx| { this.close_gaps(cx); cx.notify() }))
             .on_action(cx.listener(|this, _: &commands::SelectAfterInsertLine, _, cx| { this.select_after_insert(cx); cx.notify() }))
             .on_action(cx.listener(|this, _: &commands::MoveClipStartToPlayhead, _, cx| { this.move_clips_to_playhead(true, cx); cx.notify() }))
+            .on_action(cx.listener(|this, _: &commands::GoToNextHit, _, cx| this.go_to_hit(1, false, cx)))
+            .on_action(cx.listener(|this, _: &commands::GoToPreviousHit, _, cx| this.go_to_hit(-1, false, cx)))
+            .on_action(cx.listener(|this, _: &commands::SelectToNextHit, _, cx| this.go_to_hit(1, true, cx)))
+            .on_action(cx.listener(|this, _: &commands::SelectToPreviousHit, _, cx| this.go_to_hit(-1, true, cx)))
+            .on_action(cx.listener(|this, _: &commands::MoveSelectionUp, _, cx| this.range_track(-1, false, cx)))
+            .on_action(cx.listener(|this, _: &commands::MoveSelectionDown, _, cx| this.range_track(1, false, cx)))
+            .on_action(cx.listener(|this, _: &commands::ExtendSelectionUp, _, cx| this.range_track(-1, true, cx)))
+            .on_action(cx.listener(|this, _: &commands::ExtendSelectionDown, _, cx| this.range_track(1, true, cx)))
+            .on_action(cx.listener(|this, _: &commands::SpotClip, window, cx| this.spot_open(window, cx)))
+            .on_action(cx.listener(|this, _: &commands::InsertMidiClip, _, cx| this.insert_midi_clip(cx)))
             .on_action(cx.listener(|this, _: &commands::MoveClipEndToPlayhead, _, cx| { this.move_clips_to_playhead(false, cx); cx.notify() }))
             .on_action(cx.listener(|this, _: &commands::SaveAsMidiFile, _, cx| { this.save_as_midi(cx); cx.notify() }))
             .on_action(cx.listener(|this, _: &commands::DuplicateAsAlias, _, cx| { this.duplicate_as_alias(cx); cx.notify() }))
@@ -1379,6 +1432,10 @@ impl Render for Timeline {
             .on_action(cx.listener(|this, _: &commands::ZoomToggle, _, cx| this.zoom_toggle(cx)))
             .on_action(cx.listener(|this, _: &commands::FitProject, _, cx| this.fit_project_in_window(cx)))
             .on_action(cx.listener(|this, _: &commands::FollowPlayback, _, cx| this.follow_toggle(cx)))
+            .on_action(cx.listener(|this, _: &commands::StopReturns, _, cx| this.stop_returns_toggle(cx)))
+            .on_action(cx.listener(|this, _: &commands::WaveformZoomIn, _, cx| this.wave_zoom_by(crate::navgrab::WAVE_KEY, cx)))
+            .on_action(cx.listener(|this, _: &commands::WaveformZoomOut, _, cx| this.wave_zoom_by(1.0 / crate::navgrab::WAVE_KEY, cx)))
+            .on_action(cx.listener(|this, _: &commands::ResetWaveformZoom, _, cx| this.wave_zoom_by(0.0, cx)))
             .on_action(cx.listener(|this, _: &commands::GoToEnd, _, cx| this.go_to_end(cx)))
             .on_action(cx.listener(|this, _: &commands::BackOneBar, _, cx| this.bar_step(false, cx)))
             .on_action(cx.listener(|this, _: &commands::ForwardOneBar, _, cx| this.bar_step(true, cx)))
@@ -1497,6 +1554,12 @@ impl Render for Timeline {
                 }
                 cx.notify();
             }))
+            .on_key_up(cx.listener(|this, ev: &gpui::KeyUpEvent, window, cx| {
+                // Space let go without a drag plays (or stops) as it always did.
+                if ev.keystroke.key == "space" && this.tb.nav.space.take() == Some(false) {
+                    window.dispatch_action(Box::new(commands::PlayStop), cx);
+                }
+            }))
             .on_key_down(cx.listener(|this, ev: &KeyDownEvent, _, cx| {
                 let k = &ev.keystroke;
                 let cmd = k.modifiers.platform || k.modifiers.control;
@@ -1579,6 +1642,17 @@ impl Render for Timeline {
                     .flex_1()
                     .on_hover(cx.listener(|this, over: &bool, _, cx| if !*over { this.pointer = None; crate::info::canvas(cx, ""); crate::info::pointer(cx, ""); }))
                     // Audio files from the Finder: onto the track under the drop, or new tracks (timeline_import.rs).
+                    // A card from the device chain or a plug-in from the browser onto a track header (timeline_inserts.rs).
+                    .on_drag_move::<crate::panels::devices::FxDrag>(cx.listener(|this, ev: &gpui::DragMoveEvent<crate::panels::devices::FxDrag>, _, cx| this.card_over(ev.event.position, ev.bounds.contains(&ev.event.position), cx)))
+                    .on_drag_move::<crate::panels::devices::PluginDrag>(cx.listener(|this, ev: &gpui::DragMoveEvent<crate::panels::devices::PluginDrag>, _, cx| this.card_over(ev.event.position, ev.bounds.contains(&ev.event.position), cx)))
+                    .on_drop(cx.listener(|this, d: &crate::panels::devices::FxDrag, window, cx| { let (at, alt) = (window.mouse_position(), window.modifiers().alt); this.card_dropped(d, at, alt, cx) }))
+                    .on_drop(cx.listener(|this, d: &crate::panels::devices::PluginDrag, window, cx| { let at = window.mouse_position(); this.plugin_dropped(d, at, cx) }))
+                    // A Project Audio file from the browser: onto the track under the drop at its grid line.
+                    .on_drag_move::<crate::panels::browser::FileDrag>(cx.listener(|this, ev: &gpui::DragMoveEvent<crate::panels::browser::FileDrag>, _, cx| this.file_over(ev, cx)))
+                    .on_drop(cx.listener(|this, d: &crate::panels::browser::FileDrag, window, cx| {
+                        this.drop_project_file(d, window.mouse_position(), cx);
+                        window.focus(&this.focus, cx);
+                    }))
                     .on_drop(cx.listener(|this, paths: &gpui::ExternalPaths, window, cx| {
                         let at = window.mouse_position();
                         this.drop_on_arrangement(paths.paths().to_vec(), at, cx);
@@ -1592,6 +1666,12 @@ impl Render for Timeline {
                             // A click on the ruler moves the playhead (the app plays on from there while playing).
                             let (ox, oy, _, _) = this.area.get();
                             let (x, y) = (f32::from(ev.position.x) - ox, f32::from(ev.position.y) - oy);
+                            if this.hand_ready(&ev.modifiers) {
+                                // The hand: Space held (or Cmd+Option) and a drag grabs the view.
+                                this.grab_down(x, y);
+                                window.focus(&this.focus, cx);
+                                return;
+                            }
                             if y < RULER_H && x < HEADER_W && this.launcher_on && this.mix.read(cx).launcher.overriding() {
                                 this.mix.update(cx, |m, cx| m.back_to_arrangement(cx)); // the corner's Back to Arrangement
                                 cx.notify();
@@ -1646,8 +1726,11 @@ impl Render for Timeline {
                                 return;
                             }
                             if (0.0..RULER_H).contains(&y) && x >= this.view.lanes_x() {
-                                let beat = this.view.x_beats + ((x - this.view.lanes_x()) as f64) / this.view.ppb;
-                                this.relocate(beat.max(0.0));
+                                // The bar numbers: a click moves the playhead, a drag zooms and scrolls, a double-click fits.
+                                this.ruler_down(x, y, ev.modifiers.shift, ev.click_count, cx);
+                                window.focus(&this.focus, cx);
+                                cx.notify();
+                                return;
                             }
                             let lm = Self::lane_mods(&ev.modifiers);
                             if this.in_main(y) {
@@ -1690,6 +1773,11 @@ impl Render for Timeline {
                                 cx.notify();
                                 return;
                             }
+                            if y >= this.view.top() && x >= this.view.lanes_x() && ev.click_count >= 2 && this.midi_double_click(x, y, cx) {
+                                window.focus(&this.focus, cx);
+                                cx.notify();
+                                return;
+                            }
                             if y >= this.view.top() && x >= this.view.lanes_x() {
                                 this.mouse_down(x, y, ev.modifiers.shift, ev.modifiers.alt, !ev.modifiers.platform, editor_core::drag_modes::slip_keys(ev.modifiers.control, ev.modifiers.platform, ev.modifiers.shift, ev.modifiers.alt), cx);
                                 if this.drag.is_some() { this.autoscroll(cx); }
@@ -1708,6 +1796,14 @@ impl Render for Timeline {
                             if this.context_down(x, y, ev.position, window, cx) { window.focus(&this.focus, cx); }
                         }),
                     )
+                    .on_mouse_down(MouseButton::Middle, cx.listener(|this, ev: &MouseDownEvent, window, cx| {
+                        // The middle button grabs the view, as Space-drag does.
+                        let (ox, oy, _, _) = this.area.get();
+                        this.grab_down(f32::from(ev.position.x) - ox, f32::from(ev.position.y) - oy);
+                        window.focus(&this.focus, cx);
+                    }))
+                    .on_mouse_up(MouseButton::Middle, cx.listener(|this, _: &MouseUpEvent, _, _| this.grab_up()))
+                    .on_mouse_up_out(MouseButton::Middle, cx.listener(|this, _: &MouseUpEvent, _, _| this.grab_up()))
                     .on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, _, cx| {
                         if this.launch_drag.is_some() && ev.pressed_button == Some(MouseButton::Left) {
                             let (ox, oy, _, _) = this.area.get();
@@ -1725,7 +1821,7 @@ impl Render for Timeline {
                             cx.notify();
                         }
                         if this.take_edit.is_some() && ev.pressed_button == Some(MouseButton::Left) {
-                            this.take_edit_move(lx, ly, ev.modifiers.platform);
+                            this.take_edit_move(lx, ly, ev.modifiers.platform, ev.modifiers.alt);
                             cx.notify();
                         }
                         if this.lane_drag.is_some() && ev.pressed_button == Some(MouseButton::Left) && this.take_move(lx) {
@@ -1735,8 +1831,11 @@ impl Render for Timeline {
                             this.range_move(lx, ly, cx);
                             cx.notify();
                         }
+                        if this.tb.nav.grab.is_some() && ev.pressed_button.is_some() { let (_, _, _, ch) = this.area.get(); this.grab_move(lx, ly, ch, cx); return; }
+                        if this.tb.nav.ruler.is_some() && ev.pressed_button == Some(MouseButton::Left) { this.ruler_move(lx, ly, cx); }
                         if this.height_drag.is_some() && ev.pressed_button == Some(MouseButton::Left) { this.height_move(ly, cx); }
                         if this.reorder.is_some() && ev.pressed_button == Some(MouseButton::Left) { this.reorder_move(ly, cx); }
+                        if this.ins_drag.is_some() && ev.pressed_button == Some(MouseButton::Left) { this.ins_move(lx, ly, cx); }
                         if this.loop_drag.is_some() && ev.pressed_button == Some(MouseButton::Left) { this.loop_move(lx, cx); }
                         if this.sec_drag.is_some() && ev.pressed_button == Some(MouseButton::Left) { this.section_move(lx, cx); }
                         if this.tempo_drag.is_some() && ev.pressed_button == Some(MouseButton::Left) { this.tempo_move(lx, ly, ev.modifiers.shift, cx); }
@@ -1751,7 +1850,10 @@ impl Render for Timeline {
                         this.plan_hover_at(lx, ly, cx);
                         this.hover(lx, ly, cx);
                     }))
-                    .on_mouse_up(MouseButton::Left, cx.listener(|this, _: &MouseUpEvent, _, cx| {
+                    .on_mouse_up(MouseButton::Left, cx.listener(|this, ev: &MouseUpEvent, _, cx| {
+                        this.ruler_up(cx);
+                        this.grab_up();
+                        this.ins_up(ev.modifiers.alt, cx);
                         this.loop_up(cx);
                         this.section_up(cx);
                         this.tempo_up(cx);
@@ -1768,6 +1870,10 @@ impl Render for Timeline {
                         cx.notify();
                     }))
                     .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _: &MouseUpEvent, _, cx| {
+                        this.ruler_up(cx);
+                        this.grab_up();
+                        this.ins_drag = None; // let go outside: nothing moves
+                        this.ins_over = None;
                         this.loop_up(cx);
                         this.section_up(cx);
                         this.tempo_up(cx);
@@ -1790,6 +1896,11 @@ impl Render for Timeline {
                             ScrollDelta::Lines(l) => point(px(l.x * 40.0), px(l.y * 40.0)),
                         };
                         let (dx, dy) = (f32::from(d.x), f32::from(d.y));
+                        if ev.modifiers.alt && ev.modifiers.shift {
+                            // Option+Shift+wheel: the waveforms taller or shorter (Pro Tools' waveform zoom).
+                            this.wave_zoom_by(crate::navgrab::wave_wheel(if dy != 0.0 { dy } else { dx }), cx);
+                            return;
+                        }
                         if ev.modifiers.platform || ev.modifiers.control {
                             // Zoom around the pointer: the beat under it stays put.
                             let mx = (f32::from(ev.position.x) - ox - this.view.lanes_x()).max(0.0) as f64;
@@ -1837,6 +1948,7 @@ impl Render for Timeline {
             .children(self.people_menu(cx))
             .children(self.naming_element())
             .children(self.head_naming_element())
+            .children(self.file_drop_element())
     }
 }
 
