@@ -24,9 +24,12 @@ pub fn sha256_file(path: &std::path::Path) -> std::io::Result<(String, u64)> {
 /// `strict` also checks the format (PCM or float, also inside WAVE_FORMAT_EXTENSIBLE) and that the block size is
 /// channels times whole bytes of a sample; otherwise any `fmt ` chunk is taken as it stands.
 pub fn wav_info(b: &[u8], strict: bool) -> Option<(f64, f64)> {
-    if b.len() < 12 || &b[0..4] != b"RIFF" || &b[8..12] != b"WAVE" { return None; }
+    // RF64 and BW64 (a WAV past 4 GB, deeper recs 11): the data's size is the ds64 chunk's, right after WAVE.
+    let rf64 = b.len() >= 12 && matches!(&b[0..4], b"RF64" | b"BW64");
+    if b.len() < 12 || !(rf64 || &b[0..4] == b"RIFF") || &b[8..12] != b"WAVE" { return None; }
     let u16 = |o: usize| u16::from_le_bytes([b[o], b[o + 1]]) as usize;
     let u32 = |o: usize| u32::from_le_bytes([b[o], b[o + 1], b[o + 2], b[o + 3]]) as usize;
+    let ds64_data = (rf64 && b.len() >= 36 && &b[12..16] == b"ds64").then(|| u64::from_le_bytes(b[28..36].try_into().unwrap_or([0; 8])));
     let (mut at, mut rate, mut block) = (12usize, 0usize, 0usize);
     while at + 8 <= b.len() {
         let (id, size) = (&b[at..at + 4], u32(at + 4));
@@ -44,6 +47,8 @@ pub fn wav_info(b: &[u8], strict: bool) -> Option<(f64, f64)> {
             }
         } else if id == b"data" {
             if rate == 0 || block == 0 { return None; }
+            // A header alone (a big file's first bytes) says the whole size; a whole file is cut to what's there.
+            if let Some(d) = ds64_data.filter(|_| size == 0xFFFF_FFFF) { return Some(((d / block as u64) as f64, rate as f64)); }
             return Some(((size.min(b.len() - body) / block) as f64, rate as f64));
         }
         at = body + size + (size & 1);
@@ -72,6 +77,13 @@ mod tests {
         // Another format tag: read as it stands, refused when strict.
         assert_eq!(wav_info(&wav(2), false), Some((100.0, 44100.0)));
         assert_eq!(wav_info(&wav(2), true), None);
+        // An RF64 header past 4 GB (daw/wav.h): the frames come from its ds64, not the all-ones data size.
+        let data = 6_000_000_000u64;
+        let mut rf = b"RF64\xff\xff\xff\xffWAVEds64".to_vec();
+        rf.extend(28u32.to_le_bytes()); rf.extend((data + 72).to_le_bytes()); rf.extend(data.to_le_bytes()); rf.extend((data / 4).to_le_bytes()); rf.extend(0u32.to_le_bytes());
+        let plain = wav(1);
+        rf.extend(&plain[12..36]); rf.extend(b"data"); rf.extend(u32::MAX.to_le_bytes());
+        assert_eq!(wav_info(&rf, true), Some(((data / 4) as f64, 44100.0)));
     }
 
     #[test]

@@ -3548,6 +3548,13 @@ bool Bridge::handleExport(const SessionPtr& sp, const std::string& t, const json
     }
     job->bext = flag(msg, "bext");
     job->stampAt = std::max(0.0, finite(num(msg, "stampAt", 0), 0));
+    if (msg.contains("acid") && msg["acid"].is_object()) {  // the one tempo over the range (deeper recs 12)
+        const auto& a = msg["acid"];
+        job->acidBpm = std::clamp(finite(num(a, "bpm", 0), 0), 0.0, 999.0);
+        job->acidNum = int(whole(a, "num", 4, 1, 64));
+        job->acidDen = int(whole(a, "den", 4, 1, 64));
+    }
+    job->tempoNote = str(msg, "tempoNote", 200);
     if (msg.contains("prints") && msg["prints"].is_array())
         for (const auto& e : msg["prints"]) {
             // [index, chain, key?]: the key keeps the print in the project's Print Cache (rec 12).

@@ -288,7 +288,7 @@ target_link_libraries(daw_base PUBLIC mbedcrypto daw_media)
 daw_native_library(daw_wire wire/Server.cpp)
 target_link_libraries(daw_wire PUBLIC daw_base)
 # io/: MIDI and the sound output (Core Audio on a Mac, none elsewhere).
-daw_native_library(daw_io io/Midi.cpp io/NativeOut.cpp)
+daw_native_library(daw_io io/Midi.cpp io/NativeOut.cpp io/KeepAwake.cpp)
 target_link_libraries(daw_io PUBLIC daw_realtime)
 if(APPLE)
   target_link_libraries(daw_io PUBLIC "-framework IOKit" "-framework CoreFoundation")  # sleep and wake (NativeOut, recs 24)
@@ -410,7 +410,7 @@ endif()
 # ---------- tests/ ----------
 if(TOGEDA_TESTS)
   foreach(t panel-test uploads-test app-state-test sign-in-test doc-store-test kept-store-test library-test
-      native-engine-test native-export-test take-file-test native-click-test
+      native-engine-test native-export-test take-file-test native-click-test wav-test
       native-out-test)  # the real sound output; passes with none (CI)
     add_executable(${t} tests/${t}.cpp)
     target_link_libraries(${t} PRIVATE daw_bridge_core)

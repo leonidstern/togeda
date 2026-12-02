@@ -1400,6 +1400,12 @@ follow, add one line here in the same PR.
   Monitoring (Logic's) turns off plug-ins over 5 ms on the armed track and Main while recording (`Chain::setLowLatency`,
   instruments stay). Click, Countoff and Low Latency are this Mac's settings (prefs `click`, Audio menu); keys Keypad 7
   and 8 (Pro Tools), K and Shift+K (Logic).
+  File safety (Leo 2026-12-02, "do recs" 9-13 of the deeper list): a project locked, on a read-only disk or in an
+  unwritable folder opens Read-only (`project::file::read_only`, EditDoc `read_only`: edits stay in memory, saves
+  refused) with File › Save a Copy… into Music/Togeda; File › Find Missing Audio… and `togeda find-audio` match by
+  bytes (`project::find_audio`); every WAV writer turns RF64 past 4 GB (`daw/wav.h`; dr_wav needs decode.cpp's Guard
+  to read one); exports and commits carry an ACID chunk and iXML note only when the tempo holds over the range
+  (editor_core export.rs `fixed_tempo`); the Mac stays awake while playing, recording or exporting (io/KeepAwake).
 - Opus proxies only for shared projects (Leo 2026-10-29, solo server use
   option 4): uploads always get peaks; the proxy is made once a project with
   the file has another member or a share link on (reviews don't count),

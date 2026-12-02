@@ -10,6 +10,7 @@ pub mod check;
 pub mod comments;
 pub mod edit;
 pub mod file;
+pub mod find_audio;
 pub mod inbox;
 pub mod inuse;
 pub mod link;

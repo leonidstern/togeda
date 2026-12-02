@@ -695,6 +695,11 @@ impl Shell {
         use crate::panels::export::Status;
         if o.kind == crate::panels::export::Kind::Video { return self.video_finished(o, job, d, quick, status, cx); }
         let mut line = crate::export_job::done_line(d, job.stems);
+        if let Some(doc) = &self.doc {  // no tempo in the files when it changes in the range (deeper recs 12)
+            let song = doc.read(cx).song.clone();
+            let (s, e) = job.range.unwrap_or((0.0, editor_core::export::song_end_tick(&song)));
+            if editor_core::export::fixed_tempo(&song, s, e).is_none() { line = format!("{line} {}", editor_core::export::TEMPO_CHANGES); }
+        }
         if let (Some(doc), Some(live)) = (self.doc.clone(), self.timeline.read(cx).live()) {
             if let Some(folder) = crate::export_job::stems_folder(d).filter(|_| job.stems) {
                 let dr = doc.read(cx);
@@ -1065,6 +1070,8 @@ impl Render for Shell {
             .on_action(cx.listener(|this, _: &commands::PictureDouble, _, cx| this.timeline.update(cx, |t, cx| t.picture_size(2.0, cx))))
             .on_action(cx.listener(|this, _: &commands::ImportTracks, window, cx| this.open_import_tracks(window, cx)))
             .on_action(cx.listener(|this, _: &commands::SaveAsNewProject, window, cx| this.open_save_as_new(window, cx)))
+            .on_action(cx.listener(|this, _: &commands::SaveACopy, window, cx| this.save_a_copy(window, cx)))
+            .on_action(cx.listener(|this, _: &commands::FindMissingAudio, window, cx| this.find_missing_audio(window, cx)))
             .on_action(cx.listener(|this, _: &commands::Alternatives, window, cx| this.open_alternatives(window, cx)))
             .on_action(cx.listener(|this, _: &commands::ShowInFinder, _, cx| this.show_in_finder(cx)))
             .on_action(cx.listener(|this, _: &commands::LockToThisMac, _, cx| this.lock_to_this_mac(true, cx)))

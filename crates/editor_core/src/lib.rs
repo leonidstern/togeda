@@ -68,6 +68,7 @@ pub mod shortcuts;
 pub mod header;
 pub mod export;
 pub mod quick;
+pub mod find_audio;
 pub mod fixture;
 pub mod demo;
 pub mod import;

@@ -66,14 +66,22 @@ pub fn pcm_of(b: &[u8]) -> Option<Pcm> {
     None
 }
 
-/// A WAV header for `bytes` of little-endian PCM (`float`: IEEE float samples).
+/// A WAV header for `bytes` of little-endian PCM (`float`: IEEE float samples); RF64 past a WAV's 4 GB (deeper recs 11).
 pub fn wav_header(bytes: usize, channels: u16, rate: u32, bits: u16, float: bool) -> Vec<u8> {
     let block = channels as u32 * (bits as u32).div_ceil(8);
-    let mut h = Vec::with_capacity(44);
-    h.extend(b"RIFF"); h.extend((36 + bytes as u64).min(u32::MAX as u64).to_le_bytes()[..4].to_vec()); h.extend(b"WAVEfmt ");
+    let riff = 36 + bytes as u64;
+    let big = riff > u32::MAX as u64;
+    let mut h = Vec::with_capacity(80);
+    let size = |v: u64| (if big { u32::MAX } else { v as u32 }).to_le_bytes();
+    h.extend(if big { b"RF64" } else { b"RIFF" }); h.extend(size(riff)); h.extend(b"WAVE");
+    if big {
+        h.extend(b"ds64"); h.extend(28u32.to_le_bytes()); h.extend((riff + 36).to_le_bytes()); h.extend((bytes as u64).to_le_bytes());
+        h.extend((bytes as u64 / block.max(1) as u64).to_le_bytes()); h.extend(0u32.to_le_bytes());
+    }
+    h.extend(b"fmt ");
     h.extend(16u32.to_le_bytes()); h.extend((if float { 3u16 } else { 1u16 }).to_le_bytes()); h.extend(channels.to_le_bytes()); h.extend(rate.to_le_bytes());
     h.extend((rate * block).to_le_bytes()); h.extend((block as u16).to_le_bytes()); h.extend(bits.to_le_bytes());
-    h.extend(b"data"); h.extend((bytes as u64).min(u32::MAX as u64).to_le_bytes()[..4].to_vec());
+    h.extend(b"data"); h.extend(size(bytes as u64));
     h
 }
 
@@ -84,8 +92,9 @@ pub fn to_wav(b: &[u8]) -> Option<Vec<u8>> {
     let size = (p.bits as usize).div_ceil(8).max(1);
     let data = &b[p.start..p.start + p.bytes / size * size];
     let mut out = wav_header(data.len(), p.channels, p.rate, p.bits, p.float);
+    let head = out.len();
     if p.big { for s in data.chunks_exact(size) { out.extend(s.iter().rev()); } } else { out.extend(data); }
-    if p.aiff && p.bits <= 8 { for b in &mut out[44..] { *b ^= 0x80; } } // AIFF's 8-bit samples are signed, WAV's unsigned
+    if p.aiff && p.bits <= 8 { for b in &mut out[head..] { *b ^= 0x80; } } // AIFF's 8-bit samples are signed, WAV's unsigned
     Some(out)
 }
 
@@ -142,6 +151,9 @@ pub mod tests {
         let p = pcm_of(&a).unwrap();
         assert_eq!((p.channels, p.rate, p.bits, p.big, p.bytes), (1, 44100, 24, true, 150));
         let w = to_wav(&a).unwrap();
+        let big = wav_header(5_000_000_001, 2, 48000, 24, false);
+        assert_eq!((&big[..4], &big[12..16], big.len(), &big[76..80]), (&b"RF64"[..], &b"ds64"[..], 80, &u32::MAX.to_le_bytes()[..]), "past 4 GB: RF64");
+        assert_eq!(wav_header(150, 1, 44100, 24, false).len(), 44, "under it: the plain header");
         assert_eq!(w, { let mut x = wav_header(150, 1, 44100, 24, false); for i in 0..50i32 { x.extend(&(i * 1000 - 20000).to_le_bytes()[..3]); } x });
     }
 
