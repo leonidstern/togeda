@@ -76,7 +76,8 @@ fn head(s: &'static str) -> gpui::Div { div().font_weight(gpui::FontWeight::MEDI
 impl FeedbackSheet {
     pub fn new(live: LiveOf, at: Where, cx: &mut Context<Self>) -> Self {
         trace::global().lock().unwrap().keep_layout(trace::now_ms(), at.layout.clone());
-        let text = cx.new(|cx| TextField::new("I'd like…", cx));
+        let mut body = String::new();
+        let text = cx.new(|cx| { let mut t = TextField::new("I'd like…", cx); body = t.keep_draft("feedback", cx).chars().take(BODY_MAX).collect(); t });
         let sub = cx.subscribe(&text, |this: &mut Self, _, ev: &FieldEvent, cx| {
             match ev {
                 FieldEvent::Changed(s) => { this.body = s.chars().take(BODY_MAX).collect(); this.shown = None; }
@@ -87,7 +88,7 @@ impl FeedbackSheet {
         });
         let sessions = trace::global().lock().unwrap().earlier();
         let pick = sessions.first().map(|s| s.id.clone());
-        FeedbackSheet { live, site: Site::from_env(), at, text, body: String::new(), here: true, with_session: false, names: false, sessions, pick, shown: None, busy: false, msg: None, sent: false, focus: cx.focus_handle(), _sub: sub }
+        FeedbackSheet { live, site: Site::from_env(), at, text, body, here: true, with_session: false, names: false, sessions, pick, shown: None, busy: false, msg: None, sent: false, focus: cx.focus_handle(), _sub: sub }
     }
     /// The words box takes the keyboard when the sheet opens.
     pub fn focus_handle(&self, cx: &App) -> FocusHandle { gpui::Focusable::focus_handle(self.text.read(cx), cx) }
@@ -133,6 +134,8 @@ impl FeedbackSheet {
         });
         cx.spawn(async move |this, cx| {
             let got = job.await;
+            // Sent: the draft goes even when the sheet was closed meanwhile, so it never comes back to send twice.
+            if matches!(got, Ok(Ok(()))) { crate::kit::field::forget_draft("feedback"); }
             let _ = this.update(cx, |s, cx| {
                 s.busy = false;
                 s.msg = Some(match got {

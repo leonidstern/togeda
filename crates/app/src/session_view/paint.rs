@@ -62,11 +62,6 @@ fn mix(a: u32, b: u32, t: f32) -> Hsla {
     let ch = |s: u32| ((a >> s) & 255) as f32 * (1.0 - t) + ((b >> s) & 255) as f32 * t;
     theme::c(((ch(16) as u32) << 16) | ((ch(8) as u32) << 8) | ch(0) as u32)
 }
-/// Dark or light text on a fill, whichever reads (palette.ts inkOn).
-fn ink_on(c: u32) -> theme::Col {
-    let (r, g, b) = (((c >> 16) & 255) as f32, ((c >> 8) & 255) as f32, (c & 255) as f32);
-    if 0.299 * r + 0.587 * g + 0.114 * b > 150.0 { theme::PAGE } else { theme::WHITE }
-}
 fn tri(window: &mut Window, x: f32, y: f32, s: f32, color: Hsla) {
     let mut pb = PathBuilder::fill();
     pb.move_to(point(px(x), px(y)));
@@ -237,7 +232,7 @@ fn paint_slot(f: &Frame, c: usize, scene: Option<usize>, r: R, ox: f32, oy: f32,
     let lines = wrap(window, &k.name, theme::T_XS, true, r.w - 24.0, 2);
     let bar_h = 16.0 + (lines.len() as f32 - 1.0) * lh(theme::T_XS);
     window.paint_quad(fill(rb(R::new(r.x, r.y, r.w, bar_h), ox, oy), theme::c(col.color)));
-    let ink = ink_on(col.color);
+    let ink = theme::PAGE; // every track color takes the page's dark text (design/tokens.json)
     let ts = f.play.get(&c).cloned().unwrap_or_default();
     let mine = ts.playing.as_deref() == Some(k.id.as_str());
     let waiting = ts.pending.as_deref() == Some(k.id.as_str());
@@ -285,7 +280,7 @@ fn name_tag(window: &mut Window, cx: &mut App, r: R, ox: f32, oy: f32, color: u3
     let w = (toggle::text_w(window, name, theme::T_MICRO, true) + 10.0).min(r.w);
     let b = R::new(r.x + r.w - w, r.y + r.h - h, w, h);
     window.paint_quad(gpui::quad(rb(b, ox, oy), gpui::Corners::all(px(theme::R2)), theme::c(color), gpui::Edges::default(), gpui::transparent_black(), gpui::BorderStyle::Solid));
-    toggle::text(window, cx, name, b.x + ox + 5.0, b.y + oy + 1.0, theme::T_MICRO, theme::c(ink_on(color)), TextAlign::Left, true);
+    toggle::text(window, cx, name, b.x + ox + 5.0, b.y + oy + 1.0, theme::T_MICRO, theme::c(theme::PAGE), TextAlign::Left, true);
 }
 
 fn value_box(window: &mut Window, cx: &mut App, b: R, ox: f32, oy: f32, text: &str, prefix: Option<&str>, color: impl theme::Tok + Copy) {

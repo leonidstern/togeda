@@ -126,8 +126,8 @@ int main() {
     engine.play(0);
     until(kRate / 2);
     std::string recError;
+    const int64_t recFrom = engine.position();  // before the take starts: the engine moves on meanwhile
     const bool recording = engine.recordStart(1, -1, nullptr, 0, recError);
-    const int64_t recFrom = engine.position();
     expect(recording, "a take of track 2's output starts (" + recError + ")");
 
     // ---- Unplugged while playing and recording ----
@@ -169,7 +169,9 @@ int main() {
     until(4 * kRate);
     const int64_t recTo = engine.position();
     const NativeEngine::Take take = engine.recordStop();
-    until(5 * kRate);
+    // Past 5 s by more than a block: position() counts the leftover of the last block, not heard yet, so stopping
+    // right at 5 s could leave a 64-frame piece before it unheard (1 run in 8 at 512 frames).
+    until(5 * kRate + 1024);
     engine.stop();
     out.stop();
 

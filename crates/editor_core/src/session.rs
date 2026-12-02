@@ -1,7 +1,7 @@
 //! Open a project, hand it to the Togeda app, play it. No window in here (the GPUI view and the tests both use it).
 //!
 //! Open: the `project` crate's full reader (`open_song`, the whole `Song`); the timeline's own view of it is
-//! `Song::timeline()`. Connect: `app-link.json` in the app's data folder (applink), the project's sounds from its
+//! `Song::timeline()`. Connect: the engine in this process, else `app-link.json` in the app's data folder (applink), the project's sounds from its
 //! `Audio Files` folder go to the app's media store (peaks come back for drawing), the ESN1 snapshot is built by
 //! crates/snapshot and handed over with `song`, Native is switched on for the project. Play and stop are messages;
 //! the position arrives as `nativeState` about 20 times a second.
@@ -280,6 +280,9 @@ pub struct Live {
     chain_project: (String, String),
     /// Sounds (by sha256) the app has from this project's folder: a drum kit is sent again once its are all here.
     kit_files: Mutex<std::collections::HashSet<String>>,
+    /// Output Device picks go to the app one at a time, and only the newest: what plays is what's saved.
+    device_want: Mutex<String>,
+    device_turn: tokio::sync::Mutex<()>,
     /// Safe mode's question: set when the project opened with its plug-ins off after two crashes in a row; Keep Off
     /// or Load Plug-ins takes it away (ui/SafeBar.tsx).
     pub safe_ask: Mutex<Option<crate::safe::LoadCrash>>,
@@ -340,10 +343,10 @@ pub async fn connect(op: &Opened, data_dir: &Path, buffer: u32) -> Result<Live> 
 /// `connect`, telling `loading` how many of the project's sound files the app has read so far, of how many (the info
 /// bar's "Loading audio: 3 of 12 files").
 pub async fn connect_counting(op: &Opened, data_dir: &Path, buffer: u32, loading: &(dyn Fn(usize, usize) + Send + Sync)) -> Result<Live> {
-    let link = AppLink::wait(data_dir, Duration::from_secs(15))
+    // The engine in this process (direct calls), else a Togeda running beside the editor (its app-link.json).
+    let client = Client::open(data_dir, Duration::from_secs(15))
         .await
-        .map_err(|e| anyhow!("no app-link.json in {} ({e}); is the Togeda app running?", data_dir.display()))?;
-    let client = Client::connect(&link).await?;
+        .map_err(|e| anyhow!("no engine to connect to ({e}); is the Togeda app running?"))?;
     let media = Media::connect_via(&client).await?;
     media.set_project(&op.id);
 
@@ -405,7 +408,7 @@ pub async fn connect_counting(op: &Opened, data_dir: &Path, buffer: u32, loading
     // The folder the file was opened from is the project's (exports, commits and sounds go there, not a copy in
     // ~/Music/Togeda).
     client.song_open_in(&op.id, &op.song.name, &op.folder).await?;
-    let (rate, out) = client.native_on_at(&op.id, Some(buffer), false, Some(crate::audio::saved_rate())).await?;
+    let (rate, out) = client.native_on_with(&op.id, Some(buffer), false, Some(crate::audio::saved_rate()), crate::audio::saved_device()).await?;
     let rate = rate as u32;
     for f in frames.values_mut() { *f *= rate as f64; }  // seconds until now: the engine's frames
 
@@ -499,6 +502,10 @@ pub async fn connect_counting(op: &Opened, data_dir: &Path, buffer: u32, loading
                     if !c.safe {
                         if c.all_loaded() { crate::safe::loaded(&pid); }
                         else if let Some((t, p)) = c.loading() { crate::safe::mark_loading(&pid, Some(t), Some(p)); }
+                    } else if !c.safe_on.is_empty() {
+                        // Brought back one at a time: a crash now names this one; done, only the marker goes.
+                        if c.all_loaded() { crate::safe::step_done(&pid); }
+                        else if let Some((t, p)) = c.loading() { crate::safe::mark_loading(&pid, Some(t), Some(p)); }
                     }
                     if changed && let Some(input) = l2.lock().unwrap().clone()
                         && let Err(e) = send_linked(&cl2, &c, input) { e2.lock().unwrap().push(format!("snapshot: {e}")); }
@@ -560,6 +567,8 @@ pub async fn connect_counting(op: &Opened, data_dir: &Path, buffer: u32, loading
         states: Mutex::new(states),
         chain_project: (op.id.clone(), op.song.name.clone()),
         kit_files: Mutex::new(here),
+        device_want: Mutex::new(String::new()),
+        device_turn: tokio::sync::Mutex::new(()),
         safe_ask: Mutex::new(safe_ask),
         last,
         found: Mutex::new(HashMap::new()),
@@ -886,7 +895,10 @@ impl Live {
         let changed = map.engine_map() != self.map.lock().unwrap().engine_map();
         // While playing, a tempo change keeps the playhead on its beat (Logic, Live; main.tsx setTempo's locate):
         // the tick heard now under the old map, at its frame under the new one.
-        let relocate = (changed && self.client.transport().playing).then(|| self.map.lock().unwrap().tick_at(self.heard_frame()));
+        // The heard frame and its tick under one lock of the old map: `map.lock().tick_at(self.heard_frame())` locked
+        // it twice while a loop played (heard_frame folds into the loop through the map), and froze the app (Leo
+        // 2026-12-02, "changed bpm and it crushed project").
+        let relocate = (changed && self.client.transport().playing).then(|| self.heard_tick_now());
         if changed { send_tempo(&self.client, &map); }
         *self.map.lock().unwrap() = map;
         *self.last.lock().unwrap() = Some(input.clone());
@@ -909,17 +921,58 @@ impl Live {
             let mut c = self.chains.lock().unwrap();
             if c.safe == on { return Ok(()); }
             c.safe = on;
+            c.safe_on.clear();
+            c.safe_quiet = false;
         }
         if on { crate::safe::loaded(&self.project); } else { crate::safe::reset(&self.project); }
         self.resend(song, tl)?;
         Ok(())
     }
+    /// In safe mode, the next track whose plug-ins are off and how many are off counting it (Load Next's words).
+    pub fn safe_next(&self, song: &Song) -> Option<(String, String, usize)> {
+        self.chains.lock().unwrap().safe_next(song).map(|(t, n)| (t.id.clone(), t.name.clone(), n))
+    }
+    /// Load Next (safe mode): the next track's plug-ins load, the rest stay off. With none left, safe mode ends as
+    /// Load Plug-ins does. Returns the track's name.
+    pub fn safe_load_next(&self, song: &Song, tl: &Project) -> Result<Option<String>> {
+        let Some((id, name, _)) = self.safe_next(song) else { return Ok(None) };
+        self.safe_load_track(&id, song, tl)?;
+        Ok(Some(name))
+    }
+    /// A track's Load Plug-ins in safe mode: its chain loads, the rest stay off; the last one ends safe mode.
+    pub fn safe_load_track(&self, id: &str, song: &Song, tl: &Project) -> Result<()> {
+        let all_back = {
+            let mut c = self.chains.lock().unwrap();
+            if !c.safe { return Ok(()); }
+            c.safe_on.insert(id.to_string());
+            c.safe_next(song).is_none()
+        };
+        if all_back { return self.set_safe(false, song, tl); }
+        self.resend(song, tl)?;
+        Ok(())
+    }
+    /// Tracks brought back so far in safe mode (the bar stays while there are any).
+    pub fn safe_stepping(&self) -> bool { let c = self.chains.lock().unwrap(); c.safe && !c.safe_quiet && !c.safe_on.is_empty() }
+    /// Whether a track's plug-ins are off in safe mode (its header's Load Plug-ins shows).
+    pub fn safe_off(&self, id: &str) -> bool { let c = self.chains.lock().unwrap(); c.safe && !c.safe_on.contains(id) }
     /// The bar's Keep Off: plug-ins stay off, the question goes away.
-    pub fn keep_safe(&self) { *self.safe_ask.lock().unwrap() = None; }
+    pub fn keep_safe(&self) { *self.safe_ask.lock().unwrap() = None; self.chains.lock().unwrap().safe_quiet = true; }
     /// Mono (bridge `nativeMono`): the engine folds Main to mono; only this person hears it.
     /// Input Monitoring (main.tsx `syncMonitor`): the armed track's interface pair into Main at its fader (track -1: off).
     pub fn set_sleep(&self, on: bool) { set_sleep_silent(on); let _ = self.client.send(&applink::msg::ClientMsg::Sleep { on }); }
     pub fn set_monitor(&self, track: i64, pair: i64) -> Result<()> { self.client.send(&applink::msg::ClientMsg::NativeMonitor { track, pair })?; Ok(()) }
+    /// Click (recs 1, bridge `nativeClick`): the metronome on the output, as this Mac's settings say.
+    pub fn set_click(&self, c: &crate::record::ClickPrefs) -> Result<()> {
+        self.client.send(&applink::msg::ClientMsg::NativeClick { on: c.on, only_rec: c.only_rec, gain: c.gain(), sound: c.sound })?;
+        Ok(())
+    }
+    /// Low Latency Monitoring (recs 4, bridge `nativeLowLatency`): while a take records with it on, the armed track's
+    /// and Main's plug-ins over the limit go off (`tracks` empty: all back on).
+    pub fn set_low_latency(&self, c: &crate::record::ClickPrefs, tracks: Vec<String>) -> Result<()> {
+        let on = c.low_latency && !tracks.is_empty();
+        self.client.send(&applink::msg::ClientMsg::NativeLowLatency { on, max: c.low_frames(self.rate as f64), tracks })?;
+        Ok(())
+    }
     pub fn set_mono(&self, on: bool) -> Result<()> { self.client.send(&applink::msg::ClientMsg::NativeMono { on })?; Ok(()) }
     /// Bypass All Plug-ins (main.tsx `linkFor`): the snapshot goes out again with no plug-in links, or with them.
     pub fn set_bypass(&self, on: bool) -> Result<()> {
@@ -951,21 +1004,23 @@ impl Live {
     /// The frame heard now while playing (the playhead): the app's heard frame moved on by the clock since its
     /// last state, inside the loop; stopped, where play starts (web native.ts `position`, main.tsx `heardTick`).
     pub fn heard_frame(&self) -> f64 {
-        let t = self.client.transport();
-        if !t.playing { return t.pos; }
-        let f = t.heard_at(std::time::Instant::now(), self.rate as f64);
-        let l = *self.looped.lock().unwrap();
-        if !l.heard() { return f; }
-        let (s, e) = (self.frame_of_beat(l.s) as f64, self.frame_of_beat(l.e) as f64);
-        let base = t.heard.unwrap_or(t.pos);
-        if e > s && base >= s && base < e && f >= e { s + (f - e) % (e - s) } else { f }
+        let (t, l) = (self.client.transport(), *self.looped.lock().unwrap());
+        heard_in(&t, std::time::Instant::now(), self.rate as f64, l, &self.map.lock().unwrap())
+    }
+    /// The tick heard now (`heard_frame` read through the map it was heard with), taking the map's lock once.
+    fn heard_tick_now(&self) -> f64 {
+        let (t, l) = (self.client.transport(), *self.looped.lock().unwrap());
+        let map = self.map.lock().unwrap();
+        map.tick_at(heard_in(&t, std::time::Instant::now(), self.rate as f64, l, &map))
     }
     /// Starts playing at `beat`; plug-ins hear the project's tempo and signature there (engine.ts `tempoHere`).
-    pub fn play_from(&self, beat: f64) -> Result<()> {
+    pub fn play_from(&self, beat: f64) -> Result<()> { self.play_counted(beat, 0) }
+    /// Play from `beat` after `count` bars of Countoff (recs 2), counted at the tempo and signature there.
+    pub fn play_counted(&self, beat: f64, count: u32) -> Result<()> {
         self.reroll_notes()?;
         let (bpm, (n, d)) = host_tempo(&self.map.lock().unwrap(), beat);
         crate::crash::set_playing(&self.project, true); // a crash from here opens it with plug-ins off (safe.rs)
-        Ok(self.client.play(self.frame_of_beat(beat), bpm, n, d)?)
+        Ok(self.client.play_counted(self.frame_of_beat(beat), bpm, n, d, count)?)
     }
     /// Chance and velocity range roll again on each play (Engine.reroll): a new seed goes out with the snapshot, but
     /// only when a note has either (else nothing would sound different).
@@ -998,11 +1053,26 @@ impl Live {
             }
         });
     }
+    /// Output Device: an output's UID, "" to follow System Settings; kept for this Mac, the app moves the output.
+    pub fn set_device(self: &Arc<Self>, uid: &str, name: &str) {
+        crate::audio::save_device(uid, name);
+        *self.device_want.lock().unwrap() = uid.to_string();
+        let me = self.clone();
+        let uid = uid.to_string();
+        self.handle.spawn(async move {
+            let _turn = me.device_turn.lock().await;
+            if *me.device_want.lock().unwrap() != uid { return; } // a newer pick follows
+            match me.client.native_device(&uid).await {
+                Ok(out) => { me.audio.lock().unwrap().take(&ServerMsg::NativeOut { out }); }
+                Err(e) => { me.audio.lock().unwrap().note_error(&format!("Output Device: {e}")); }
+            }
+        });
+    }
     /// Try Native again after an error (the Audio menu's Try Again): the output starts, or the why says what's wrong.
     pub fn try_native(self: &Arc<Self>) {
         let me = self.clone();
         self.handle.spawn(async move {
-            match me.client.native_on_at(&me.project, Some(crate::audio::saved_buffer()), false, Some(me.rate)).await {
+            match me.client.native_on_with(&me.project, Some(crate::audio::saved_buffer()), false, Some(me.rate), crate::audio::saved_device()).await {
                 Ok((_, Some(out))) => { me.audio.lock().unwrap().take(&ServerMsg::NativeOut { out }); }
                 Ok(_) => {}
                 Err(e) => { me.audio.lock().unwrap().note_error(&e.to_string()); }
@@ -1194,6 +1264,43 @@ impl Live {
     /// The Main meter (the last peak the app sent; 0 when nothing came yet).
     pub fn main_peak(&self) -> f64 {
         self.meters.lock().unwrap().last().copied().unwrap_or(0.0)
+    }
+}
+
+/// The frame heard at `now` (the app's heard frame moved on by the clock), folded into the loop when the engine loops
+/// it; stopped, where play starts. Takes the map, not its lock: callers hold it already.
+fn heard_in(t: &Transport, now: std::time::Instant, rate: f64, l: crate::looping::Loop, map: &project::tempo::TempoMap) -> f64 {
+    if !t.playing { return t.pos; }
+    let f = t.heard_at(now, rate);
+    if !l.heard() { return f; }
+    let frame = |beat: f64| map.frame_at(beat.max(0.0) * project::PPQ).round();
+    let (s, e) = (frame(l.s), frame(l.e));
+    let base = t.heard.unwrap_or(t.pos);
+    if e > s && base >= s && base < e && f >= e { s + (f - e) % (e - s) } else { f }
+}
+
+#[cfg(test)]
+mod heard_tests {
+    use applink::client::Transport;
+    use project::tempo::TempoMap;
+    use std::time::Instant;
+    /// Past the loop's end the heard frame comes round to its start; with the loop off it runs on.
+    #[test]
+    fn the_heard_frame_folds_into_the_loop() {
+        let map = TempoMap::new(120.0, &[], 48000.0, (4, 4), &[]);
+        let now = Instant::now();
+        // A 2-beat loop at 120 BPM is 48,000 frames; heard 60,000 frames in: 12,000 into the second time round.
+        let t = Transport { playing: true, pos: 70_000.0, heard: Some(30_000.0), at: Some(now) };
+        let on = crate::looping::Loop { on: true, s: 0.0, e: 2.0 };
+        let mut later = t;
+        later.heard = Some(60_000.0);
+        assert_eq!(super::heard_in(&t, now, 48000.0, on, &map), 30_000.0);
+        assert_eq!(super::heard_in(&later, now, 48000.0, on, &map), 60_000.0, "heard from outside the loop: runs on");
+        let inside = Transport { heard: Some(40_000.0), at: Some(now - std::time::Duration::from_millis(250)), ..t };
+        assert_eq!(super::heard_in(&inside, now, 48000.0, on, &map), 4_000.0);
+        assert_eq!(super::heard_in(&inside, now, 48000.0, crate::looping::Loop { on: false, ..on }, &map), 52_000.0);
+        let stopped = Transport { playing: false, ..t };
+        assert_eq!(super::heard_in(&stopped, now, 48000.0, on, &map), 70_000.0);
     }
 }
 

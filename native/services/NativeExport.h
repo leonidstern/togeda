@@ -27,7 +27,9 @@
 #include <atomic>
 #include <cmath>
 #include <cstdint>
+#include <ctime>
 #include <functional>
+#include <map>
 #include <memory>
 #include <string>
 #include <vector>
@@ -83,6 +85,11 @@ struct ExportJob {
     int engineRate = 48000;  // the rate the snapshot's frames and the chains run at (the engine's, Audio menu)
     bool bext = true;        // a BWF time stamp (not in a video's sound)
     double stampAt = 0;      // seconds since midnight at the first sample
+    // The tempo in each file (deeper recs 12): an acid chunk at acidBpm (0: none, the tempo changes in the range) with
+    // the file's beats and acidNum/acidDen, and tempoNote as an iXML NOTE (empty: none).
+    double acidBpm = 0;
+    int acidNum = 4, acidDen = 4;
+    std::string tempoNote;
     fs::path dir;            // where the files go (made if needed); empty: measured only, no files (Measure Loudness)
 };
 
@@ -148,8 +155,16 @@ std::string sizeWords(uint64_t bytes);
 // The newest 2 GB of a Print Cache folder kept, the rest removed (after a print is kept there).
 void trimPrintCache(const fs::path& dir);
 
+// Below this a print is silent (-80 dBFS): where an export's Tail Until Silent ends.
+constexpr float kSilent = 1e-4f;
+// Frames after `end` (timeline frames) until every print has fallen silent in either channel, at most the tail
+// printed. Prints are planar (left then right), `frames` long from timeline frame `at`.
+int64_t ringOut(const std::map<int, std::vector<float>>& prints, int64_t at, int64_t frames, int64_t end);
+
 // A WAV's BWF chunk (bext, version 1: description, originator Togeda, the date and time now, the time
-// reference and a coding history line), as web/src/arrange/bwf.ts bextChunk writes it.
-std::vector<uint8_t> bextChunk(const std::string& description, double at, int rate, int channels, int bits, bool isFloat);
+// reference and a coding history line), the time reference in samples since midnight
+// (high word past 2^32) and a description cut at a whole character. `now` stands in for the clock in tests.
+std::vector<uint8_t> bextChunk(const std::string& description, double at, int rate, int channels, int bits, bool isFloat,
+                               std::time_t now = 0);
 
 }  // namespace bridge

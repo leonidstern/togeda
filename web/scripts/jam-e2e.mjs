@@ -3,17 +3,18 @@
 // token with the verifier), uploads each player's file with the app's token
 // through the media edge, and sends the jam; the project then has a track
 // and a clip per player, which a signed-out visitor with the room's link
-// sees. Starts and kills media-jobs and the edge (wrangler dev, local R2);
+// opens (the listen view) and reads (the project crate's reader). Starts and kills media-jobs and the edge (wrangler dev, local R2);
 // expects the api and relay the app was built for.
 // Usage: MEDIA_JOBS_BIN=services/target/debug/media-jobs DAW_MEDIA=build/daw-media \
 //        DATABASE_URL=... MEDIA_TOKEN_SECRET=... API_URL=http://localhost:8081 \
 //        node web/scripts/jam-e2e.mjs http://localhost:4173/
 
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
 const MEDIA_PORT = process.env.MEDIA_PORT ?? "8787"; // the media edge (local-tests.sh may move it)
 
@@ -133,22 +134,34 @@ ok("the jam is taken", r.status === 202, JSON.stringify(r.json));
 r = await call("/v1/apps/jam", jam, app);
 ok("sending it again is fine", r.status === 202);
 
-// 3. Someone from the room opens the link, signed out: the jam is there.
+// 3. Someone from the room opens the link, signed out: the listen view, and the jam is in the project, read with
+// the Togeda app's own reader (the project crate) from what the link may read.
 browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH });
 const page = await (await browser.newContext()).newPage();
 page.on("pageerror", (e) => { failed++; console.log("[visitor] error", e.message); });
 await page.goto(`${APP}p/${project}?link=${linked.link}`);
-const until = async (fn, arg, ms = 20000) => {
-  try { await page.waitForFunction(fn, arg, { timeout: ms }); return true; } catch { return false; }
-};
-ok("the visitor sees a track per player", await until(() => window.__arrange?.model.tracks().map((t) => t.name).join() === "Leo,Anna"),
-  await page.evaluate(() => window.__arrange?.model.tracks().map((t) => t.name).join() ?? "no arrangement"));
-const clips = await page.evaluate(() => window.__arrange?.model.clips().map((c) => ({ name: c.name, blob: c.blob, s: c.span.s, n: c.span.n })) ?? []);
+ok("the visitor opens the project in the listen view", await page.waitForSelector("#listen", { timeout: 20000 }).then(() => true, () => false)
+  && await page.evaluate(() => !window.__arrange));
+// The relay brings the jam in behind the 202: read until it's there (at most 20 s).
+const file = join(dir, "jam.loro");
+let snap, song = { tracks: [], clips: [], bpm: 0 };
+for (let i = 0; i < 40 && song.tracks.length < 2; i++) {
+  if (i) await sleep(500);
+  snap = await fetch(`${API}/v1/projects/${project}/snapshot`, { headers: { "X-Share-Link": linked.link } });
+  if (!snap.ok) continue;
+  writeFileSync(file, Buffer.from(await snap.arrayBuffer()));
+  song = JSON.parse(execFileSync("cargo", ["run", "-q", "-p", "togeda-project", "--example", "song_json", "--", file],
+    { cwd: fileURLToPath(new URL("../../", import.meta.url)), encoding: "utf8" }).trim().split("\n").pop());
+}
+ok("the link reads the project", snap.ok, String(snap.status));
+ok("a track per player", song.tracks.map((t) => t.name).join() === "Leo,Anna", JSON.stringify(song.tracks));
+const clips = song.clips;
 ok("each player's clip plays their file where it started", clips.length === 2
   && clips.some((c) => c.name === "Anna" && c.blob === files[1].hash && c.s === 800 && c.n === files[1].frames)
   && clips.some((c) => c.name === "Leo" && c.blob === files[0].hash && c.s === 0), JSON.stringify(clips));
-ok("the project takes the jam's tempo", (await page.evaluate(() => window.__arrange?.model.bpm())) === 100);
-ok("the visitor can view, not edit", (await page.evaluate(() => window.__arrange?.sync.role())) === 3);
+ok("the project takes the jam's tempo", song.bpm === 100, String(song.bpm));
+const write = await fetch(`${API}/v1/projects/${project}/versions`, { method: "POST", headers: { "X-Share-Link": linked.link, "Content-Type": "application/json" }, body: JSON.stringify({ name: "x" }) });
+ok("the visitor can view, not edit", write.status === 401 || write.status === 403, String(write.status));
 
 } catch (e) {
   failed++;

@@ -151,6 +151,44 @@ mod tests {
         assert_eq!(find_track(&t, "xyz", None), None);
     }
 
+    /// The .mid checks of the TypeScript torture test (web removal step 5): random parts go out and come back with the
+    /// same notes (two overlapping notes of one pitch can't be told apart in a .mid: their lengths may swap), and broken
+    /// files fail with a plain error, never a panic.
+    #[test]
+    fn mid_files_of_random_parts_come_back_and_broken_ones_fail_plainly() {
+        let mut seed = 20261131u32;
+        let mut r = move |lo: i64, hi: i64| { seed = seed.wrapping_mul(1664525).wrapping_add(1013904223); lo + ((seed >> 8) as i64 % (hi - lo + 1)) };
+        for round in 0..200 {
+            let parts: Vec<(String, Vec<Note>)> = (0..r(1, 5)).map(|i| (format!("P{i}"), (0..r(0, 300)).map(|_| Note { p: r(0, 127), t: r(0, 2000) as f64 / 8.0, d: r(1, 64) as f64 / 8.0, v: r(1, 127) }).collect())).collect();
+            let file = write_smf(&parts, r(40, 240) as f64, ([3, 4, 5, 7][r(0, 3) as usize], [4, 8][r(0, 1) as usize]));
+            if parts.iter().all(|(_, ns)| ns.is_empty()) {
+                assert!(crate::clip_edit::read_smf(&file).is_err(), "round {round}: a file with no notes says so");
+                continue;
+            }
+            let back = crate::clip_edit::read_smf(&file).unwrap_or_else(|e| panic!("round {round}: {e}"));
+            let overlap = |ns: &[(i64, f64, f64, i64)], n: &(i64, f64, f64, i64)| ns.iter().filter(|m| m.0 == n.0 && m.1 < n.1 + n.2 && n.1 < m.1 + m.2).count() > 1;
+            let flat = |ns: Vec<(i64, f64, f64, i64)>| {
+                let mut v: Vec<String> = ns.iter().map(|n| format!("{},{},{},{}", n.0, n.1, if overlap(&ns, n) { "~".into() } else { n.2.to_string() }, n.3)).collect();
+                v.sort();
+                v
+            };
+            let want = flat(parts.iter().flat_map(|(_, ns)| ns.iter().map(|n| (n.p, n.t, n.d, n.v))).collect());
+            let got = flat(back.iter().flat_map(|p| p.notes.iter().map(|n| (n.p, n.t, n.d, n.v))).collect());
+            assert_eq!(want, got, "round {round}: the notes come back");
+        }
+        let good = write_smf(&[("x".into(), vec![Note { p: 60, t: 0.0, d: 1.0, v: 100 }])], 120.0, (4, 4));
+        let mut read = 0;
+        for k in 0..3000 {
+            let mut b = good.clone();
+            for _ in 0..r(1, 8) { let at = r(0, b.len() as i64 - 1) as usize; b[at] = r(0, 255) as u8; }
+            if r(0, 9) < 3 { let n = r(0, b.len() as i64) as usize; b.truncate(n); }
+            let got = std::panic::catch_unwind(|| crate::clip_edit::read_smf(&b));
+            assert!(got.is_ok(), "broken file {k} panicked: {b:?}");
+            if got.unwrap().is_ok() { read += 1; }
+        }
+        assert!(read > 0, "some broken files still read");
+    }
+
     #[test]
     fn a_tracks_vlq_and_chunk_lengths_are_right() {
         assert_eq!(vlq(0), vec![0]);

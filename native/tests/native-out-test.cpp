@@ -28,9 +28,8 @@ void expect(bool ok, const std::string& what) {
 
 void show(const NativeOut& out, const char* when) {
     const NativeOut::Info i = out.info();
-    std::printf("     %s: %s, %d samples (%d to %d) at %.0f Hz, %.1f ms device%s%s%s\n", when, i.device.c_str(), i.buffer, i.min,
-                i.max, i.rate, i.deviceMs, i.exclusive ? ", exclusive" : ", shared", i.note.empty() ? "" : ": ",
-                i.note.c_str());
+    std::printf("     %s: %s, %d samples (%d to %d) at %.0f Hz, %.1f ms device\n", when, i.device.c_str(), i.buffer, i.min,
+                i.max, i.rate, i.deviceMs);
 }
 
 }  // namespace
@@ -73,31 +72,6 @@ int main() {
         auto n = NativeOut::make(true, 44100);
         expect(n->info().rate == 44100, "the null clock runs at the rate asked");
     }
-    if (!out->info().canExclusive) {  // the Mac's output, or the null clock: nothing more to switch here
-        std::printf(bad ? "%d failed\n" : "all passed\n", bad);
-        return bad ? 1 : 0;
-    }
-
-    if (!out->start(render, error)) return 1;
-    out->setExclusive(true);
-    frames = 0;
-    std::this_thread::sleep_for(std::chrono::seconds(1));
-    show(*out, "Low Latency asked");
-    const NativeOut::Info x = out->info();
-    expect(x.exclusive || !x.note.empty(), "Low Latency runs, or says why not");
-    expect(frames.load() > NativeEngine::kDefaultRate / 2, "still playing (" + std::to_string(frames.load()) + " frames in 1 s)");
-
-    const int before = out->infoVersion();
-    out->setBuffer(512);
-    std::this_thread::sleep_for(std::chrono::milliseconds(500));
-    show(*out, "512 asked");
-    expect(out->infoVersion() != before, "a Buffer Size change opens the output again");
-    out->setExclusive(false);
-    std::this_thread::sleep_for(std::chrono::milliseconds(500));
-    show(*out, "shared again");
-    expect(!out->info().exclusive, "back to shared");
-    std::printf("     overloads: %ld\n", out->overloads());
-    out->stop();
     std::printf(bad ? "%d failed\n" : "all passed\n", bad);
     return bad ? 1 : 0;
 }

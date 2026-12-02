@@ -1,0 +1,50 @@
+name: Native shots on a Mac
+
+# Draws the native editor offscreen on a Mac (`guide-shots`, GPUI's headless app through Metal: no window, no Screen
+# Recording permission, docs/dev/native.md "Shots with no screen") and keeps the PNGs as the run's artifact for a day.
+# The pictures use the Mac's own font, as Leo sees the app; the cloud's Linux shots fall back to Inter. Manual only;
+# the Mac Studio's heavy runner while the repo variable CI_RUNNER is `togeda-mac`, else GitHub's.
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Branch to draw
+        default: main
+      only:
+        description: Guide pictures to draw, comma separated (guide-shots --list); empty for all
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  shots:
+    runs-on: ${{ vars.CI_RUNNER && format('{0}-heavy', vars.CI_RUNNER) || 'macos-14' }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: "${{ inputs.ref }}" }
+      - name: Rust
+        run: |
+          if ! command -v rustup >/dev/null && [ ! -x "$HOME/.cargo/bin/rustup" ]; then
+            curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain stable
+          fi
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: native-shots-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: |
+            native-shots-${{ runner.os }}-
+            gpui-mac-${{ runner.os }}-
+      - name: Build guide-shots
+        run: cargo build --release -p gpui-timeline --bin guide-shots --features shots
+      - name: Draw
+        env:
+          ONLY: ${{ inputs.only }}
+        run: target/release/guide-shots ${ONLY:+--only "$ONLY"} --out native-shots
+      - uses: actions/upload-artifact@v4
+        with: { name: native-shots, path: native-shots, retention-days: 1 }

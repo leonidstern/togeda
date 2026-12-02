@@ -92,10 +92,11 @@ pub const H_TRACK: f32 = 64.0;
 pub const R1: f32 = 1.0;
 pub const R2: f32 = 2.0;
 
-// A menu or pop-up, a sheet (a chosen segment has none: it is lighter, Leo 2026-12-01). GPUI draws the light inset
-// edge as the owner's border.
+// A menu or pop-up, a sheet with a tight shadow near it under its wide one (two layers, so its edge reads), a
+// chosen segment has none: it is lighter (Leo 2026-12-01). GPUI draws the light inset edge as the owner's border.
 pub const SHADOW_POP: (f32, f32, f32) = (10.0, 30.0, 0.55); // y, blur, alpha
 pub const SHADOW_SHEET: (f32, f32, f32) = (20.0, 60.0, 0.6); // y, blur, alpha
+pub const SHADOW_SHEET_NEAR: (f32, f32, f32) = (2.0, 6.0, 0.35); // y, blur, alpha
 // tokens.json: end
 
 /// Track colors are `project::PALETTE` (Leo's palette); re-exported so panels need only the kit.
@@ -104,14 +105,10 @@ pub use project::PALETTE as TRACK;
 pub use project::PALETTE as PERSON;
 
 // Type: one font, six sizes, two weights (Regular and Medium), the web's line height.
-/// The UI font (Leo 2026-12-01, "i like display more"): SF Pro Display at every size on a Mac, as the web's
-/// `--font-sans`. Where SF Pro Display isn't installed, the Mac's system font (SF Pro, Text at small sizes); off a Mac,
-/// Inter (bundled, fonts/; the web ships the same Inter). `load_fonts` picks it once at start.
-pub const FONT_DISPLAY: &str = "SF Pro Display";
-#[cfg(target_os = "macos")]
-const FONT_FALLBACK: &str = ".SystemUIFont";
-#[cfg(not(target_os = "macos"))]
-const FONT_FALLBACK: &str = "Inter";
+/// The UI font (Leo 2026-12-02, "i like chromium inter best", over SF Pro Display): Inter on every system, bundled
+/// (fonts/; the web ships the same Inter). `load_fonts` loads it once at start.
+pub const FONT_INTER: &str = "Inter";
+const FONT_FALLBACK: &str = FONT_INTER;
 static FONT_FAMILY: std::sync::OnceLock<&'static str> = std::sync::OnceLock::new();
 /// The family every text uses: the root's `font_family(theme::font_family())` and `ui_font()` for painted text.
 pub fn font_family() -> &'static str {
@@ -123,17 +120,27 @@ pub const LEADING: f32 = 1.35;
 pub fn ui_font() -> Font {
     font(font_family())
 }
-/// Loads the bundled Inter off a Mac and picks the family. kit::init calls it.
+/// Inter's tabular digits (`tnum`): every digit the same width, so a changing number (the counter, dB, pan, BPM)
+/// doesn't shake. Shared, so asking for it each frame allocates nothing.
+pub fn tnum() -> gpui::FontFeatures {
+    static T: std::sync::LazyLock<gpui::FontFeatures> = std::sync::LazyLock::new(|| gpui::FontFeatures(std::sync::Arc::new(vec![("tnum".into(), 1)])));
+    T.clone()
+}
+/// The UI font with tabular digits, for painted numbers.
+pub fn ui_font_tnum() -> Font {
+    let mut f = ui_font();
+    f.features = tnum();
+    f
+}
+/// Loads the bundled Inter and picks the family. kit::init calls it.
 pub fn load_fonts(cx: &mut App) {
-    #[cfg(not(target_os = "macos"))]
     cx.text_system()
         .add_fonts(vec![
             std::borrow::Cow::Borrowed(include_bytes!("../../fonts/Inter-Regular.ttf").as_slice()),
             std::borrow::Cow::Borrowed(include_bytes!("../../fonts/Inter-Medium.otf").as_slice()),
         ])
         .expect("bundled Inter");
-    let has_display = cx.text_system().all_font_names().iter().any(|n| n == FONT_DISPLAY);
-    let _ = FONT_FAMILY.set(if has_display { FONT_DISPLAY } else { FONT_FALLBACK });
+    let _ = FONT_FAMILY.set(FONT_INTER);
 }
 
 pub const H_ROW: f32 = H_CTL; // a one-line list row
@@ -172,7 +179,7 @@ fn shadow((y, blur, a): (f32, f32, f32)) -> BoxShadow {
 pub fn shadow_pop() -> Vec<BoxShadow> {
     vec![shadow(SHADOW_POP)]
 }
-/// --shadow-sheet: a sheet.
+/// --shadow-sheet plus --shadow-sheet-near: a sheet, its wide soft shadow and a tight one at its edge.
 pub fn shadow_sheet() -> Vec<BoxShadow> {
-    vec![shadow(SHADOW_SHEET)]
+    vec![shadow(SHADOW_SHEET_NEAR), shadow(SHADOW_SHEET)]
 }

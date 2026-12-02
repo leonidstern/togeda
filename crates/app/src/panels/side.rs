@@ -163,7 +163,6 @@ pub fn message(id: impl Into<gpui::ElementId>, m: &Msg, me: &str) -> gpui::State
         .when(m.mine, |d| d.self_end())
         .when(!m.mine, |d| d.self_start())
         .when(m.resolved, |d| d.opacity(0.8))
-        .when(m.tick.is_some(), |d| d.cursor_pointer())
         // A pin's messages say where it is; a click opens its card on the track.
         .when_some(m.place.clone().filter(|_| m.tick.is_some()), |d, p| d.child(
             div().flex().items_start().gap(theme::sp(1.)).text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2))
@@ -186,7 +185,13 @@ pub fn message(id: impl Into<gpui::ElementId>, m: &Msg, me: &str) -> gpui::State
                     .child(div().font_weight(FontWeight::MEDIUM).text_color(theme::c(theme::FG)).child(who))
                     .child(q)))
         })
-        .child(div().text_size(px(theme::T_BASE)).child(m.body.clone()))
+        .child(div().text_size(px(theme::T_BASE)).child(with_mentions(&m.body, &m.mentions)))
+}
+
+/// A message's words with its "@Name"s in the accent color (Collab.tsx withMentions).
+fn with_mentions(body: &str, names: &[String]) -> gpui::StyledText {
+    let accent = gpui::HighlightStyle { color: Some(theme::c(theme::ACCENT)), ..Default::default() };
+    gpui::StyledText::new(body.to_string()).with_highlights(editor_core::chat::mention_spans(body, names).into_iter().map(|r| (r, accent)))
 }
 
 /// Add Comment… and Ask Agent… for a right-click menu on one piece (a plug-in, a slot, a scene): the Chat's box opens
@@ -194,13 +199,18 @@ pub fn message(id: impl Into<gpui::ElementId>, m: &Msg, me: &str) -> gpui::State
 pub fn comment_items(doc: &Entity<Doc>, label: &str, anchor: Value, place: String) -> Vec<crate::kit::MenuItem> {
     let go = |ask: bool| {
         let (doc, anchor, place) = (doc.clone(), anchor.clone(), place.clone());
-        move |_: &mut Window, cx: &mut App| doc.update(cx, |d, cx| d.compose(super::state::Draft { anchor: anchor.clone(), place: place.clone(), ask, plan: false }, cx))
+        move |_: &mut Window, cx: &mut App| doc.update(cx, |d, cx| d.compose(super::state::Draft { anchor: anchor.clone(), place: place.clone(), ask }, cx))
     };
     vec![crate::kit::MenuItem::new(label.to_string(), go(false)), crate::kit::MenuItem::new("Ask Agent…", go(true))]
 }
 
 pub struct SidePanel {
     pub(super) doc: Entity<Doc>,
+    /// The Chat follows the newest message while it is scrolled to the bottom (or the newest is yours); scrolled up,
+    /// a Jump to Latest button says new ones came instead (UI SDK's message list).
+    chat_scroll: gpui::ScrollHandle,
+    chat_seen: std::rc::Rc<std::cell::Cell<(usize, usize)>>,
+    chat_behind: std::rc::Rc<std::cell::Cell<bool>>,
     kind: Kind,
     tab: Tab,
     pub(super) field: Entity<TextField>,
@@ -251,10 +261,12 @@ impl SidePanel {
         let versions = cx.new(|cx| super::versions::VersionsPanel::new(doc.clone(), cx));
         let notes = cx.new(|cx| super::notes::NotesEditor::new(doc.clone(), cx));
         let tab = if kind == Kind::Comments { Tab::Chat } else { Tab::Undo };
-        SidePanel { versions, notes, doc, kind, tab, field, want_focus: false, line: None, picker: false, more: None, comments_tab: Tab::Chat, history_tab: Tab::Undo,
+        SidePanel { chat_scroll: gpui::ScrollHandle::new(), chat_seen: Default::default(), chat_behind: Default::default(), versions, notes, doc, kind, tab, field, want_focus: false, line: None, picker: false, more: None, comments_tab: Tab::Chat, history_tab: Tab::Undo,
             opened_at: super::now_ms(), back: Default::default(), _subs: subs }
     }
     pub fn kind(&self) -> Kind { self.kind }
+    /// The Chat box's words (shots' `chat_box`).
+    pub fn box_text(&self, cx: &App) -> String { self.field.read(cx).text().to_string() }
     /// File › Save Version…: the Versions tab with its name field focused.
     pub fn save_version(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.show("versions", cx);
@@ -295,7 +307,6 @@ impl SidePanel {
             let draft = d.draft.take();
             let ask = ask || draft.as_ref().is_some_and(|x| x.ask);
             let answering = if ask && draft.is_none() && !reviewer_newest { d.answering() } else { None };
-            let plan = draft.as_ref().is_some_and(|x| x.plan && x.ask);
             let anchor = draft.map_or_else(|| serde_json::json!({ "k": "song" }), |x| x.anchor);
             let people = editor_core::chat::people(&d.edit.ed.threads(), &d.user);
             let mentions = editor_core::chat::mentions_in(&body, &people);
@@ -303,11 +314,6 @@ impl SidePanel {
                 Some(t) => d.edit.ed.reply(t, &body, &mentions).then(|| t.clone()),
                 None => d.edit.ed.add_comment(&anchor, &body, &mentions, None),
             };
-            if let (true, Some(id), Some(s)) = (plan, &id, anchor.get("s").and_then(|v| v.as_f64())) {
-                let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |t| t.as_millis() as f64);
-                d.plan_asks.retain(|a| editor_core::plan_row::working(a, at, false, false));
-                d.plan_asks.push(editor_core::plan_row::PlanAsk { thread: id.clone(), s, e: anchor.get("e").and_then(|v| v.as_f64()).unwrap_or(s), at });
-            }
             d.edit.dirty = true;
             d.last_step = Some(if answering.is_some() { "Reply".into() } else { "Add Comment".into() });
             // Your own message never counts as new: the chat reads up to it.
@@ -348,8 +354,8 @@ impl SidePanel {
         let doc = self.doc.clone();
         let act = |a: fn() -> Box<dyn gpui::Action>| move |w: &mut Window, cx: &mut App| w.dispatch_action(a(), cx);
         vec![
-            MenuItem::new("Go to Previous Comment", act(|| Box::new(crate::commands::PreviousComment))).key("Control+Option+,"),
-            MenuItem::new("Go to Next Comment", act(|| Box::new(crate::commands::NextComment))).key("Control+Option+."),
+            MenuItem::new("Go to Previous Comment", act(|| Box::new(crate::commands::PreviousComment))).command_key("Go to Previous Comment"),
+            MenuItem::new("Go to Next Comment", act(|| Box::new(crate::commands::NextComment))).command_key("Go to Next Comment"),
             MenuItem::new(if unread > 0 { format!("Mark All Read ({unread} New)") } else { "Mark All Read".into() }, move |_, cx| doc.update(cx, |d, cx| d.mark_all_read(cx))).disabled(unread == 0),
             MenuItem::Divider,
             MenuItem::Heading(if open == 1 { "Export the Open Comment".into() } else { format!("Export the {open} Open Comments").into() }),
@@ -393,8 +399,25 @@ impl SidePanel {
             return hint("No comments yet. Write one below.").into_any_element();
         }
         let doc = self.doc.clone();
-        div()
+        // Following: at the bottom (within a line) when the last frame was drawn, or a new message is mine (an agent's
+        // edit or status line alone never pulls a reader who scrolled up).
+        // Counted without the status lines, so a working line that clears as the reply comes doesn't hide the reply.
+        let count = msgs.len() + edits.len();
+        let (off, max) = (self.chat_scroll.offset().y, self.chat_scroll.max_offset().y);
+        let at_bottom = f32::from(max + off) < 24.0;
+        let (seen, seen_msgs) = self.chat_seen.replace((count, msgs.len()));
+        let mine = msgs.len() > seen_msgs && msgs.last().is_some_and(|m| m.mine);
+        if count > seen || (seen == 0 && !status.is_empty()) {
+            if at_bottom || mine || seen == 0 { self.chat_scroll.scroll_to_bottom(); self.chat_behind.set(false); } else { self.chat_behind.set(true); }
+        } else if at_bottom { self.chat_behind.set(false); }
+        let jump = self.chat_behind.get().then(|| {
+            let (h, behind) = (self.chat_scroll.clone(), self.chat_behind.clone());
+            div().absolute().bottom(theme::sp(2.)).left_0().right_0().flex().justify_center()
+                .child(crate::kit::Push::new("chat-latest", "Jump to Latest").small().on_click(move |_, _, cx| { h.scroll_to_bottom(); behind.set(false); cx.refresh_windows(); }))
+        });
+        div().flex_1().min_h_0().relative().flex().flex_col().child(div()
             .id("chat")
+            .track_scroll(&self.chat_scroll)
             .flex()
             .flex_col()
             .gap(theme::sp(2.))
@@ -425,7 +448,8 @@ impl SidePanel {
                             .child(div().flex_1().h(theme::sp(0.25)).bg(theme::c(theme::FILL_4))),
                     ))
                     .child(div().flex().flex_col().child(msg))
-            }))
+            })))
+            .children(jump)
             .into_any_element()
     }
 
@@ -449,7 +473,7 @@ impl SidePanel {
                 K::Back => format!("Click to go back to just after “{name}”: undoes {steps}"),
             };
             crate::info::tip(div().id(("undo-step", i)), words).flex().items_start().gap(theme::sp(2.)).px(theme::sp(2.)).py(theme::sp(1.)).rounded(px(theme::R2))
-                .cursor_pointer()
+                
                 .text_size(px(if kind == K::Start { theme::T_SM } else { theme::T_BASE }))
                 .text_color(theme::c(match kind { K::Redo => theme::FG_3, K::Start => theme::FG_2, _ => theme::FG }))
                 .when(matches!(kind, K::Now | K::Back), |d| d.bg(theme::c(theme::FILL_2)))
@@ -610,6 +634,8 @@ impl Render for SidePanel {
             Tab::Versions => self.versions.clone().into_any_element(),
             Tab::Undo => self.undo(cx),
         };
+        // The ··· menu: the Mac's own in the Mac app (shown after this frame).
+        if crate::kit::menu::native(cx) && let Some(at) = self.more.take() { let items = self.more_items(cx); crate::kit::menu::pop_after(items, at, 0., window, cx); }
         let more = self.more.map(|at| {
             let items = self.more_items(cx);
             let this = cx.entity().downgrade();
@@ -640,7 +666,7 @@ impl Render for SidePanel {
                     div().flex().items_center().gap(theme::sp(1.5)).px(theme::sp(2.5)).pt(theme::sp(2.)).flex_none()
                         .text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2))
                         .child(div().flex_1().child(place))
-                        .child(div().id("draft-off").px(theme::sp(1.)).rounded(px(theme::R1)).cursor_pointer()
+                        .child(div().id("draft-off").px(theme::sp(1.)).rounded(px(theme::R1))
                             .hover(|s| s.bg(theme::c(theme::FILL_2)))
                             .child("×")
                             .on_click(cx.listener(|this, _, _, cx| this.doc.update(cx, |d, cx| { d.draft = None; cx.notify(); })))),

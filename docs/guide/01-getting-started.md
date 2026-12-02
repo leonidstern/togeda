@@ -129,6 +129,13 @@ shared with you show once you sign in.
   between the projects you opened.
 - **New Project** starts an empty project with one track, **Audio 1**. In
   the Togeda app, a new project starts on your Mac.
+- **Start from your own setup.** **File › Save as Template…** keeps the open
+  project's tracks, groups and returns with their plug-ins and settings,
+  sends, routing and faders, Main's plug-ins, tempo and signature. Clips stay
+  out unless you tick **Include Audio**; tick **Include Sections** for the
+  sections. Templates are kept in Music › Togeda › Templates.
+  **File › New from Template** starts a project from one, and its
+  **Default for New Projects** makes **New Project** (Cmd+N) start from it.
 - **Rename** a project: double-click its name in the toolbar.
 - **Alternatives** of a project (a different cut, a darker mix) fold under
   it, with a count. Click its arrow to show them. Pick several copies of one
@@ -177,7 +184,8 @@ shared with you show once you sign in.
   and Tab again to come back. **Cmd+=**, Pro Tools' Mix window key, works too.
 - **Detail View** (bottom): **Clip View** shows the selected clip, and
   **Track View** the selected track's plug-ins. Click **Clip** or **Track**
-  at its top left to switch. **Option+D** or **Hide** hides it. In Clip
+  at its top left to switch, and drag its top edge up or down to make it
+  taller or shorter. **Option+D** or **Hide** hides it. In Clip
   View, **Clip FX** renders a plug-in onto the clip (**Option+Shift+P**, or
   **Option+R** with the other key sets).
 - **Info bar** (bottom edge): tells you what the thing under the pointer
@@ -185,8 +193,8 @@ shared with you show once you sign in.
   - With a time selection or selected clips, it shows their start, end,
     length and duration, as Live does. With a picture track, it also shows
     the timecode.
-  - On its right: **Audio** opens the Audio menu, the socket icon turns
-    **MIDI Map Mode** on and off (**Option+M**), the bug icon sends us
+  - On its right: **Audio** opens the Audio menu, the socket icon opens the
+    **MIDI** menu (your controllers, and **MIDI Map** on **Option+M**), the bug icon sends us
     feedback, the keyboard icon opens **Keyboard Shortcuts** (**Cmd+/**),
     and the last icon switches between the Arrangement and Session View.
 

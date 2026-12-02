@@ -288,8 +288,8 @@ impl ReviewSheet {
         let lw = 96.0;
         div().flex().flex_col().gap(theme::sp(2.5))
             .child(grey(if self.online.is_some() { review::ONLINE_TEXT } else { review::LOCAL_TEXT }))
-            .child(sheet::field_row("Name", lw, div().flex_1().min_w_0().child(self.name.clone()), None))
-            .child(sheet::field_row("To", lw, div().flex_1().min_w_0().child(self.to.clone()), Some("Togeda doesn't email reviewers yet. Copy each link and send it yourself.".into())))
+            .child(sheet::field_row_to("Name", lw, &self.name, div().flex_1().min_w_0().child(self.name.clone()), None, cx))
+            .child(sheet::field_row_to("To", lw, &self.to, div().flex_1().min_w_0().child(self.to.clone()), Some("Togeda doesn't email reviewers yet. Copy each link and send it yourself.".into()), cx))
             .child(div().pl(px(lw + 10.)).child(Checkbox::new("review-link", "Also make a link for anyone", self.link).on_toggle(move |on, _, cx| {
                 view.update(cx, |s, cx| { s.link = on; cx.notify(); }).ok();
             })))

@@ -1,10 +1,11 @@
 # The npm package `@leonidstern/togeda`, command `togeda` (Leo 2026-11-28, "github and npm for headless
 # togeda"; picks 2a, 4a, 5a, labit's licence, then "linux build for ci machines or claude cloud"): a tag
-# cli-vX.Y.Z builds the tools for the Mac (Apple Silicon, signed, notarized) and Linux (x64 and arm64), packs the
-# main package and a tools package per platform (npm installs only this computer's; Leo "go"), tries them installed, hands it to the public repo leonidstern/togeda-cli (with a release
-# vX.Y.Z) and publishes it to npm with NPM_TOKEN. This repo stays private: the public one gets only the built
-# package (web/scripts/headless/pack.mjs). "Run workflow" with a version builds and tries it without
-# publishing.
+# cli-vX.Y.Z builds the Rust command (crates/cli; Leo 2026-12-02, "Both") and its tools for the Mac (Apple Silicon,
+# signed, notarized) and Linux (x64 and arm64), packs the main package (a launcher) and a package per platform
+# (npm installs only this computer's; Leo "go"), tries them installed, hands it to the public repo
+# leonidstern/togeda-cli (with a release vX.Y.Z) and publishes it to npm with NPM_TOKEN. This repo stays private:
+# the public one gets only the built package (crates/cli/npm/pack.mjs). "Run workflow" with a version builds and
+# tries it without publishing.
 #
 # One-time setup (Leo), as this repo's Actions secrets: NPM_TOKEN (an npm automation token of the leonidstern
 # account) and CLI_REPO_TOKEN (a fine-grained GitHub token with Contents: write on leonidstern/togeda-cli).
@@ -35,7 +36,8 @@ jobs:
       - uses: actions/checkout@v4
       - run: sudo apt-get install -y ninja-build
       - run: cmake -S native -B build -G Ninja -DCMAKE_BUILD_TYPE=Release && cmake --build build --target togeda-render daw-bridge-headless
-      - run: mkdir -p out && cp build/togeda-render build/daw-bridge-headless out/
+      - run: cargo build --release -p togeda-cli
+      - run: mkdir -p out && cp build/togeda-render build/daw-bridge-headless target/release/togeda out/ && strip out/togeda
       - uses: actions/upload-artifact@v4
         with:
           name: tools-${{ matrix.platform }}
@@ -51,22 +53,23 @@ jobs:
         run: echo "VERSION=${VERSION#cli-v}" >> "$GITHUB_ENV"
       - uses: actions/checkout@v4
       - run: command -v ninja >/dev/null || brew install ninja
-      # On the Mac Studio each runner copy installs pnpm and keeps its store in its own folders: copies
-      # sharing ~/setup-pnpm and one store replaced pnpm under each other's jobs (2026-12-01).
-      - if: runner.environment == 'self-hosted'
-        run: echo "npm_config_store_dir=$HOME/.pnpm-store-${TOGEDA_CI_SLOT:-0}" >> "$GITHUB_ENV"
-      - uses: pnpm/action-setup@v4
-        with:
-          dest: ~/setup-pnpm-${{ runner.environment == 'self-hosted' && runner.name || 'gh' }}
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
       - name: The Mac tools (Apple Silicon, macOS 12 and later)
         run: >-
           cmake -S native -B build -G Ninja -DCMAKE_BUILD_TYPE=Release "-DCMAKE_OSX_ARCHITECTURES=arm64" -DCMAKE_OSX_DEPLOYMENT_TARGET=12.0
           && cmake --build build --target togeda-render daw-bridge-headless togeda-picture
+      - run: bash .github/runner/slot.sh ${{ runner.environment }}
+      - name: Rust toolchain
+        run: |
+          command -v rustup >/dev/null || curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+          . "$HOME/.cargo/env" 2>/dev/null || true
+          rustup show active-toolchain
+          rustup target add aarch64-apple-darwin
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+      - name: The command
+        run: cargo build --release -p togeda-cli --target aarch64-apple-darwin && cp target/aarch64-apple-darwin/release/togeda build/togeda && strip build/togeda
       - name: Sign with Developer ID and notarize
         env:
           MACOS_CERT_P12: ${{ secrets.MACOS_CERT_P12 }}
@@ -88,15 +91,19 @@ jobs:
           IDENTITY=$(security find-identity -v -p codesigning "$KEYCHAIN" | grep "Developer ID Application" | head -1 | sed -E 's/.*"(.*)".*/\1/')
           if [ -z "$IDENTITY" ]; then echo "MACOS_CERT_P12 has no Developer ID Application certificate"; exit 1; fi
           # The plug-in host loads people's plug-ins: the app's entitlements.
-          codesign --force --options runtime --timestamp --entitlements crates/app/macos/DawBridge.entitlements --sign "$IDENTITY" build/daw-bridge-headless
-          codesign --force --options runtime --timestamp --sign "$IDENTITY" build/togeda-render build/togeda-picture
-          mkdir -p "$RUNNER_TEMP/notarize" && cp build/togeda-render build/daw-bridge-headless build/togeda-picture "$RUNNER_TEMP/notarize/"
+          # --keychain: the Mac Studio runner's user has no login keychain (as in bridge.yml).
+          codesign --force --options runtime --timestamp --keychain "$KEYCHAIN" --entitlements crates/app/macos/DawBridge.entitlements --sign "$IDENTITY" build/daw-bridge-headless
+          codesign --force --options runtime --timestamp --keychain "$KEYCHAIN" --sign "$IDENTITY" build/togeda build/togeda-render build/togeda-picture
+          mkdir -p "$RUNNER_TEMP/notarize" && cp build/togeda build/togeda-render build/daw-bridge-headless build/togeda-picture "$RUNNER_TEMP/notarize/"
           ditto -c -k --keepParent "$RUNNER_TEMP/notarize" "$RUNNER_TEMP/notarize.zip"
           xcrun notarytool submit "$RUNNER_TEMP/notarize.zip" --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" \
             --password "$APPLE_APP_PASSWORD" --wait --output-format json > "$RUNNER_TEMP/notarize.json" || true
           cat "$RUNNER_TEMP/notarize.json"
           STATUS=$(plutil -extract status raw "$RUNNER_TEMP/notarize.json" 2>/dev/null || echo unknown)
           if [ "$STATUS" != "Accepted" ]; then echo "Notarization: $STATUS"; exit 1; fi
+      - name: Remove the signing keychain
+        if: always()
+        run: security delete-keychain "$RUNNER_TEMP/signing.keychain-db" || true
       - uses: actions/download-artifact@v4
         with:
           name: tools-linux-x64
@@ -107,7 +114,7 @@ jobs:
           path: linux-arm64
       - name: Pack
         run: >-
-          node web/scripts/headless/pack.mjs "$VERSION" --out "$RUNNER_TEMP/togeda-cli"
+          node crates/cli/npm/pack.mjs "$VERSION" --out "$RUNNER_TEMP/togeda-cli"
           --bin darwin-arm64=build --bin linux-x64=linux-x64 --bin linux-arm64=linux-arm64
       - name: Try it installed on the Mac, outside the repo
         run: |
@@ -117,7 +124,7 @@ jobs:
           ls -la "$RUNNER_TEMP/tgz"
           npm i -g --prefix "$RUNNER_TEMP/try" "$RUNNER_TEMP/tgz/leonidstern-togeda-darwin-arm64-$VERSION.tgz" "$RUNNER_TEMP/tgz/leonidstern-togeda-$VERSION.tgz"
           cd "$RUNNER_TEMP" && T="$RUNNER_TEMP/try/bin/togeda"
-          "$T" new "$RUNNER_TEMP/P" && "$T" pattern "$RUNNER_TEMP/P" techno --bars 4 && "$T" bounce "$RUNNER_TEMP/P" && "$T" analyze "$RUNNER_TEMP/P" | head -5
+          "$T" new "$RUNNER_TEMP/P" && "$T" midi-track "$RUNNER_TEMP/P" Bass && "$T" midi "$RUNNER_TEMP/P" Bass --at 1 --bars 2 --notes '[{"pitch":"A1","at":0,"length":1},{"pitch":"E2","at":2,"length":1}]' && "$T" bounce "$RUNNER_TEMP/P" && "$T" analyze "$RUNNER_TEMP/P" | head -5
       - uses: actions/upload-artifact@v4
         with:
           name: package
@@ -148,7 +155,7 @@ jobs:
           A=$([ "$(uname -m)" = aarch64 ] && echo arm64 || echo x64)
           npm i -g --prefix "$RUNNER_TEMP/try" "pkg/tgz/leonidstern-togeda-linux-$A-$VERSION.tgz" "pkg/tgz/leonidstern-togeda-$VERSION.tgz"
           T="$RUNNER_TEMP/try/bin/togeda"
-          "$T" new "$RUNNER_TEMP/P" && "$T" pattern "$RUNNER_TEMP/P" techno --bars 4 && "$T" bounce "$RUNNER_TEMP/P" && "$T" analyze "$RUNNER_TEMP/P" | head -5
+          "$T" new "$RUNNER_TEMP/P" && "$T" midi-track "$RUNNER_TEMP/P" Bass && "$T" midi "$RUNNER_TEMP/P" Bass --at 1 --bars 2 --notes '[{"pitch":"A1","at":0,"length":1},{"pitch":"E2","at":2,"length":1}]' && "$T" bounce "$RUNNER_TEMP/P" && "$T" analyze "$RUNNER_TEMP/P" | head -5
           "$T" guide | head -3
 
   release:
@@ -177,6 +184,10 @@ jobs:
           chmod +x platforms/*/bin/*
           git config user.name "togeda-cli bot"
           git config user.email "noreply@togeda.app"
+          # The tools are tens of MB a platform: a push that size over HTTP/2 with git's default 1 MB post buffer
+          # fails with "RPC failed; HTTP 400" (cli-v0.2.0, 2026-12-02).
+          git config http.postBuffer 524288000
+          git config http.version HTTP/1.1
           git add -A
           git commit -m "togeda $VERSION"
           git push origin HEAD:main

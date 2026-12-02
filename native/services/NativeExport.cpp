@@ -14,8 +14,10 @@
 #include <thread>
 
 #include "Decode.h"
+#include "KeepAwake.h"
 #include "Protocol.h"
 #include "daw/export.h"
+#include "daw/wav.h"
 #include "daw/player.h"
 #include "daw/snapshot_io.h"
 
@@ -46,7 +48,7 @@ constexpr int kBlock = 4096;       // frames per block into a chain (the page's 
 constexpr int kAhead = 16;         // blocks in flight per chain (RENDER_AHEAD)
 constexpr int kPrintAtOnce = 4;    // chains of one level printing side by side (prints.ts PRINT_AT_ONCE)
 constexpr uint64_t kMaxPrintBytes = 4ull << 30;  // prints.ts MAX_PRINT_BYTES
-constexpr float kSilent = 1e-4f;   // ringout.ts SILENT
+
 
 // A print that gets nothing back for this long has a plug-in that stopped answering (recs 14);
 // DAW_EXPORT_STALL_MS sets it for tests.
@@ -331,7 +333,8 @@ std::vector<float> printChain(Chain& chain, const std::string& chainKey, const f
                        at, frames, rate, bpm, sigNum, sigDen, cancel, done);
 }
 
-// Frames after `end` until every print has fallen silent (ringout.ts ringOut), at most the tail printed.
+}  // namespace
+
 int64_t ringOut(const std::map<int, std::vector<float>>& prints, int64_t at, int64_t frames, int64_t end) {
     const int64_t from = end - at;
     int64_t last = from - 1;
@@ -343,21 +346,6 @@ int64_t ringOut(const std::map<int, std::vector<float>>& prints, int64_t at, int
             }
     return std::max<int64_t>(0, last + 1 - from);
 }
-
-// The data chunk's offset in a canonical header from daw::wavHeader: the bext chunk goes in before it.
-std::vector<uint8_t> withChunk(const uint8_t* head, int n, const std::vector<uint8_t>& chunk) {
-    std::vector<uint8_t> out(head, head + n);
-    int at = 12;
-    const auto u32 = [&](int o) { return uint32_t(out[o]) | uint32_t(out[o + 1]) << 8 | uint32_t(out[o + 2]) << 16 | uint32_t(out[o + 3]) << 24; };
-    while (at + 8 <= n && std::memcmp(out.data() + at, "data", 4) != 0) at += 8 + int(u32(at + 4)) + int(u32(at + 4) & 1);
-    if (at + 8 > n || std::memcmp(out.data(), "RIFF", 4) != 0) return out;
-    out.insert(out.begin() + at, chunk.begin(), chunk.end());
-    const uint32_t riff = u32(4) + uint32_t(chunk.size());
-    for (int b = 0; b < 4; ++b) out[size_t(4 + b)] = uint8_t(riff >> (8 * b));
-    return out;
-}
-
-}  // namespace
 
 void trimPrintCache(const fs::path& dir) {
     std::error_code ec;
@@ -384,7 +372,7 @@ void trimPrintCache(const fs::path& dir) {
         if ((sum += k.b) > kCacheBytes) fs::remove(k.p, ec);
 }
 
-std::vector<uint8_t> bextChunk(const std::string& description, double at, int rate, int channels, int bits, bool isFloat) {
+std::vector<uint8_t> bextChunk(const std::string& description, double at, int rate, int channels, int bits, bool isFloat, std::time_t now) {
     const std::string history = std::string("A=") + (isFloat ? "PCM_FLOAT" : "PCM") + ",F=" + std::to_string(rate) + ",W=" +
                                 std::to_string(bits) + ",M=" + (channels == 1 ? "mono" : channels == 2 ? "stereo" : "multi") + ",T=Togeda\r\n";
     const size_t size = 602 + history.size() + (history.size() % 2);
@@ -399,13 +387,9 @@ std::vector<uint8_t> bextChunk(const std::string& description, double at, int ra
     u32(4, uint32_t(size));
     ascii(8, description, 256);
     ascii(8 + 256, "Togeda", 32);
-    const std::time_t now = std::time(nullptr);
+    if (!now) now = std::time(nullptr);
     std::tm tm{};
-#ifdef _WIN32
-    localtime_s(&tm, &now);
-#else
     localtime_r(&now, &tm);
-#endif
     char date[16], clock[16];
     std::snprintf(date, sizeof date, "%04d-%02d-%02d", tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday);
     std::snprintf(clock, sizeof clock, "%02d:%02d:%02d", tm.tm_hour, tm.tm_min, tm.tm_sec);
@@ -453,6 +437,7 @@ std::string processPreflight(const ProcessJob& job) {
 
 ExportOut runExport(const ExportJob& job, const std::function<void(double)>& progress, const std::atomic<bool>& cancel) {
     ExportOut res;
+    const KeepAwake::Scope awake("export");  // no idle sleep while it renders (deeper recs 13)
     try {
         if (job.end <= job.start) throw std::runtime_error("there is no audio to export");
         if (std::string why = exportPreflight(job); !why.empty()) throw std::runtime_error(why);
@@ -630,8 +615,6 @@ ExportOut runExport(const ExportJob& job, const std::function<void(double)>& pro
         res.frames = rate == er ? length : daw::Resampler::outFrames(length, er, rate);
         const auto fmt = job.format == 1 ? daw::SampleFormat::Float32 : job.format == 2 ? daw::SampleFormat::Int16 : daw::SampleFormat::Int24;
         const int bytesPer = job.format == 1 ? 4 : job.format == 2 ? 2 : 3;
-        if (uint64_t(res.frames) * 2 * uint64_t(bytesPer) + 4096 > 0xFFFFFFFFull)
-            throw std::runtime_error("the project is too long for one WAV file (4 GB). Export stems or a shorter loop");
         std::error_code ec;
         const bool files = !job.dir.empty();  // else measured only (Measure Loudness): nothing is written
         if (files) fs::create_directories(job.dir, ec);
@@ -662,8 +645,13 @@ ExportOut runExport(const ExportJob& job, const std::function<void(double)>& pro
             std::unique_ptr<daw::LoudnessMeter> meter = p.measure && ch == 2 ? std::make_unique<daw::LoudnessMeter>(rate) : nullptr;
             uint8_t head[daw::kWavHeaderMax];
             const int hn = daw::wavHeader(head, ch, rate, fmt, res.frames);
-            const std::vector<uint8_t> h = job.bext ? withChunk(head, hn, bextChunk(p.description, job.stampAt, rate, ch, bytesPer * 8, fmt == daw::SampleFormat::Float32))
-                                                    : std::vector<uint8_t>(head, head + hn);
+            std::vector<uint8_t> h(head, head + hn);  // past 4 GB an RF64 (deeper recs 11)
+            if (job.bext) h = daw::wav::withChunk(h.data(), int(h.size()), bextChunk(p.description, job.stampAt, rate, ch, bytesPer * 8, fmt == daw::SampleFormat::Float32));
+            if (job.acidBpm > 0) {  // the tempo, for Live, Logic and Togeda (deeper recs 12)
+                const auto beats = uint32_t(std::llround(double(res.frames) / rate * job.acidBpm / 60.0));
+                h = daw::wav::withChunk(h.data(), int(h.size()), daw::wav::acidChunk(job.acidBpm, beats, job.acidNum, job.acidDen));
+            }
+            if (!job.tempoNote.empty()) h = daw::wav::withChunk(h.data(), int(h.size()), daw::wav::ixmlChunk(job.tempoNote));
             std::ofstream file;
             if (files) {
                 file.open(f.path, std::ios::binary | std::ios::trunc);
@@ -766,6 +754,7 @@ ExportOut runExport(const ExportJob& job, const std::function<void(double)>& pro
 
 ProcessOut runProcess(const ProcessJob& job, const std::function<void(double)>& progress, const std::atomic<bool>& cancel) {
     ProcessOut res;
+    const KeepAwake::Scope awake("export");
     try {
         if (!job.chain) throw std::runtime_error("the plug-in isn't loaded");
         if (std::string why = processPreflight(job); !why.empty()) throw std::runtime_error(why);
@@ -829,11 +818,10 @@ ProcessOut runProcess(const ProcessJob& job, const std::function<void(double)>& 
         if (mono)
             for (int64_t i = 0; i < n; ++i) l[i] = (l[i] + r[i]) / 2;
         const int ch = mono ? 1 : 2;
-        if (uint64_t(n) * uint64_t(ch) * 4 + 4096 > 0xFFFFFFFFull) throw std::runtime_error("the result is too long for one WAV file (4 GB)");
         uint8_t head[daw::kWavHeaderMax];
         // Written at the chain's rate (the engine resamples a file to its own rate when it plays it).
         const int hn = daw::wavHeader(head, ch, er, daw::SampleFormat::Float32, n);
-        const std::vector<uint8_t> h = withChunk(head, hn, bextChunk(job.description, job.stampAt, er, ch, 32, true));
+        const std::vector<uint8_t> h = daw::wav::withChunk(head, hn, bextChunk(job.description, job.stampAt, er, ch, 32, true));
         std::error_code ec;
         fs::create_directories(job.out.parent_path(), ec);
         std::ofstream file(job.out, std::ios::binary | std::ios::trunc);

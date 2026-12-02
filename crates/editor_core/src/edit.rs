@@ -362,7 +362,18 @@ pub struct EditDoc {
     version_plugins: std::cell::RefCell<std::collections::HashMap<String, Rc<BTreeSet<String>>>>,
     /// Where the edits were last written while the file was held (`recovery_path`).
     pub recovered: Option<PathBuf>,
+    /// Why the file can't be written where it is (deeper recs 9: a locked file, a read-only disk): edits stay in the
+    /// window, nothing is written there, and Save a Copy… (`save_copy`) keeps them somewhere Togeda can write.
+    read_only: Option<String>,
 }
+
+/// Saving a read-only project (deeper recs 9): its file is left as it is.
+#[derive(Debug)]
+pub struct ReadOnly(pub String);
+impl std::fmt::Display for ReadOnly {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { write!(f, "Not saved: the project is read-only ({}). Use File › Save a Copy… to keep your edits", self.0) }
+}
+impl std::error::Error for ReadOnly {}
 
 /// The file at a project's path holds another project (or nothing readable). Togeda leaves it as it is and stops
 /// saving there (web songMerge.ts `sameProject`, songFolder.ts `held`).
@@ -507,10 +518,13 @@ impl EditDoc {
     }
     pub fn open_with(path: &Path, user: &str, env: Env) -> Result<EditDoc> {
         let parts = project::read_parts(path)?;
-        let ed = Editor::open(path, user, env)?;
+        let mut ed = Editor::open(path, user, env)?;
+        let read_only = project::file::read_only(path);
+        // An older project's Plan row becomes section notes, comments and section locks, once (Leo 2026-12-02).
+        let folded = read_only.is_none() && ed.fold_plan();
         let roots = roots_of(&ed.doc);
         let stem = path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
-        Ok(EditDoc { ed, path: path.to_path_buf(), name: parts.name.clone().unwrap_or(stem), project: parts.project, plugins: Arc::new(parts.plugins), versions: parts.versions, peer_dir: None, peers_done: Default::default(), dirty: false, behind: false, wrote: Arc::new(Mutex::new(stamp(path))), saves: Arc::default(), roots, held: None, was: vec![], version_plugins: Default::default(), recovered: None })
+        Ok(EditDoc { ed, path: path.to_path_buf(), name: parts.name.clone().unwrap_or(stem), project: parts.project, plugins: Arc::new(parts.plugins), versions: parts.versions, peer_dir: None, peers_done: Default::default(), dirty: folded, behind: false, wrote: Arc::new(Mutex::new(stamp(path))), saves: Arc::default(), roots, held: None, was: vec![], version_plugins: Default::default(), recovered: None, read_only })
     }
     pub fn song(&self) -> Rc<Song> { self.ed.song() }
     /// Records this session's peers (the song's and the comments') as this computer's in `data_dir`'s doc store, now
@@ -665,6 +679,37 @@ impl EditDoc {
     fn file_name(&self) -> String { self.path.file_name().map_or_else(String::new, |n| n.to_string_lossy().to_string()) }
     /// Why nothing is written to the file: it is another project's (or unreadable). None when saving is fine.
     pub fn held(&self) -> Option<&str> { self.held.as_deref() }
+    /// Why the project's file can't be written where it is (None: it can).
+    pub fn read_only(&self) -> Option<&str> { self.read_only.as_deref() }
+    /// Tests: a project opened as if its place were read-only.
+    pub fn set_read_only(&mut self, why: Option<String>) { self.read_only = why; }
+    /// Save a Copy… (deeper recs 9): the project with its whole history, versions and plug-in settings into a new
+    /// folder `<root>/<name>` (" 2" and on when it exists), with every file of its Audio Files copied beside it. The
+    /// copy is the same project (one project, one folder: Projects lists it there). Returns the copy's .togeda.
+    pub fn save_copy(&mut self, root: &Path) -> Result<PathBuf> {
+        let base = crate::trackcopy::folder_name(&self.name);
+        let folder = (1..).map(|k| root.join(if k == 1 { base.clone() } else { format!("{base} {k}") })).find(|p| !p.exists()).expect("a free name");
+        let made = (|| -> Result<PathBuf> {
+            for sub in ["Audio Files", "Bounced Files", "Backups"] { std::fs::create_dir_all(folder.join(sub))?; }
+            let file = folder.join(format!("{}.togeda", folder.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default()));
+            let tmp = file.with_extension("togeda.tmp");
+            let at = self.ed.now();
+            self.ed.save(&tmp, self.project.as_deref(), &self.name, at, self.kept_plugins(), self.versions.clone())?;
+            std::fs::rename(&tmp, &file)?;
+            for dir in crate::trackcopy::audio_dirs(&self.path) {
+                let Ok(rd) = std::fs::read_dir(&dir) else { continue };
+                for e in rd.flatten() {
+                    let (p, n) = (e.path(), e.file_name());
+                    let to = folder.join("Audio Files").join(&n);
+                    if p.is_file() && !n.to_string_lossy().starts_with('.') && !to.exists() { std::fs::copy(&p, &to)?; }
+                }
+            }
+            project::file::sync_dir(&file);
+            Ok(file)
+        })();
+        if made.is_err() { let _ = std::fs::remove_dir_all(&folder); }
+        made
+    }
     /// The same for a file already read (the revision a waiting agent edit was judged by).
     pub fn bring_in_parts(&mut self, parts: &project::Parts) -> Result<bool> {
         let other = match (&self.project, &parts.project) { (Some(a), Some(b)) => a != b && !self.was.contains(b), _ => false };
@@ -711,6 +756,7 @@ impl EditDoc {
 
     /// Writes the `.togeda` (the file next to it is replaced only once the new one is whole).
     pub fn save(&mut self) -> Result<()> {
+        if let Some(why) = &self.read_only { return Err(ReadOnly(why.clone()).into()); }
         // One writer at a time (agents' `togeda` takes the same lock), and what an agent saved meanwhile comes in first.
         let lock = crate::lock::lock(&self.path)?;
         self.save_locked(lock)
@@ -718,6 +764,8 @@ impl EditDoc {
     /// The same save for the window's thread: never waits for the lock. Ok(false) when an agent holds it (nothing
     /// was written, `dirty` stays: try again soon).
     pub fn try_save(&mut self) -> Result<bool> {
+        // Read-only: nothing to try again (no lock, no recovery copy); the edits wait for Save a Copy….
+        if self.read_only.is_some() { self.dirty = true; return Ok(true); }
         match crate::lock::try_lock(&self.path) {
             Ok(lock) => self.save_locked(lock).map(|()| true),
             Err(e) if e.downcast_ref::<project::file::LockBusy>().is_some() => { self.dirty = true; Ok(false) }
@@ -788,7 +836,7 @@ impl EditDoc {
     /// The same save for another thread to finish (`SaveJob::run`), so an edit never waits for the disk. None when
     /// it can't be made beside the doc: save here then.
     pub fn save_job(&mut self) -> Option<SaveJob> {
-        if self.held.is_some() { return None; }
+        if self.held.is_some() || self.read_only.is_some() { return None; }
         self.record_peers();
         let save = self.ed.save_behind()?;
         self.dirty = false;
@@ -940,6 +988,41 @@ mod tests {
         let g = ghosts(&t, &d, &p);
         assert_eq!(g.len(), 5000);
         assert!(t0.elapsed().as_millis() < 30, "took {:?}", t0.elapsed());
+    }
+
+    /// A read-only project (deeper recs 9): found at open, its file never written, saves say so once, and Save a
+    /// Copy… keeps every edit, its history and its audio in a new folder.
+    #[test]
+    fn a_read_only_project_keeps_its_file_and_saves_a_copy() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = crate::fixture::make_project(dir.path(), "Locked").unwrap().togeda;
+        let mut p = std::fs::metadata(&file).unwrap().permissions();
+        p.set_readonly(true);
+        std::fs::set_permissions(&file, p.clone()).unwrap();
+        let mut doc = EditDoc::open(&file, "u1").unwrap();
+        assert_eq!(doc.read_only(), Some("the file is locked"), "found when it opens");
+        let bytes = std::fs::read(&file).unwrap();
+        let ids: Vec<String> = doc.timeline().tracks[0].clips.iter().take(1).map(|c| c.id.clone()).collect();
+        let before = doc.timeline().tracks[0].clips.len();
+        doc.delete(&ids);
+        assert!(doc.save_job().is_none(), "no save job");
+        assert!(doc.try_save().unwrap() && doc.dirty, "the window's save does nothing and isn't retried as a problem");
+        let e = doc.save().unwrap_err();
+        assert!(e.downcast_ref::<ReadOnly>().is_some() && format!("{e}").contains("Save a Copy"), "{e}");
+        assert_eq!(std::fs::read(&file).unwrap(), bytes, "the file is as it was");
+        assert!(!dir.path().join("Locked").join("Backups").read_dir().map(|mut d| d.next().is_some()).unwrap_or(false), "and no recovery copy");
+
+        let to = tempfile::tempdir().unwrap();
+        let copy = doc.save_copy(to.path()).unwrap();
+        assert_eq!(copy, to.path().join("Locked").join("Locked.togeda"));
+        let again = EditDoc::open(&copy, "u1").unwrap();
+        assert_eq!(again.timeline().tracks[0].clips.len(), before - 1, "the copy has the edit");
+        assert!(again.read_only().is_none(), "and can be written");
+        let audio = |f: &Path| std::fs::read_dir(f.parent().unwrap().join("Audio Files")).unwrap().count();
+        assert_eq!(audio(&copy), audio(&file), "with every audio file");
+        assert_eq!(doc.save_copy(to.path()).unwrap(), to.path().join("Locked 2").join("Locked 2.togeda"), "a second copy takes a free name");
+        p.set_readonly(false);
+        std::fs::set_permissions(&file, p).unwrap();
     }
 
     /// A save handed to another thread writes the same project the doc holds; the newest job alone is enough; and

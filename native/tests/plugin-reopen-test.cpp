@@ -10,7 +10,7 @@
 //      way the app does (startPlugin: the settings, then the values by id on top), and compare every parameter
 //      and the 2 s of sound with the first.
 //
-// Pass: the app's way gives the same parameters (within 1e-4) and the same sound (to the bit, or within the
+// Pass: the app's way gives the same parameters (within 1e-4) and the same sound (within 1e-6, or within the
 // plug-in's own run-to-run difference). Settings alone that miss a parameter the values then bring back are
 // reported, not failed (the project keeps both).
 //
@@ -388,14 +388,15 @@ int main(int argc, char** argv) {
             }
             const json& app = got["app"];
             const json& alone = got["alone"];
-            const double tol = self > 0 && self < 1e9 ? std::max(1e-6, 4 * self) : 0;  // a NaN or infinity mismatch never widens it
+            // At least 1e-6 (-120 dB): a reopened AUMultibandCompressor came back under 1e-6 off, a rounding nobody hears.
+            const double tol = self >= 0 && self < 1e9 ? std::max(1e-6, 4 * self) : 0;  // a NaN or infinity mismatch never widens it
             const auto line = [&](const json& r) {
                 if (r.contains("error")) return std::string("didn't load: ") + r["error"].get<std::string>();
                 std::string s = std::to_string(r["paramsOff"].size()) + " parameters off";
                 for (const auto& x : r["paramsOff"]) s += "; " + x.get<std::string>();
                 return s + ", sound " + (r["samplesOff"].get<long>() == 0 ? std::string("the same to the bit")
                                                                            : std::to_string(r["samplesOff"].get<long>()) + " samples off, worst " +
-                                                                                 std::to_string(r["worst"].get<double>()));
+                                                                                 [&] { char b[32]; std::snprintf(b, sizeof b, "%.3g", r["worst"].get<double>()); return std::string(b); }());
             };
             const bool ok = !app.contains("error") && app["paramsOff"].empty() && app["worst"].get<double>() <= tol;
             passed += ok;

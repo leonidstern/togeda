@@ -69,8 +69,6 @@ impl PresetUi {
             cx.notify();
         })
     }
-    /// Another store (tests, the guide's screenshots): never written when `Store::memory`.
-    pub fn with_store(mut self, s: Store) -> Self { self.store = s; self }
 }
 
 /// A click handler on the panel.
@@ -383,7 +381,7 @@ impl DevicePanel {
                 .child(div().flex().items_center().gap(theme::sp(1.5)).w_full()
                     .child(macro_keys(div().id(SharedString::from(format!("fx-macro-knob-{rid}-{n}"))).role(gpui::Role::Slider)
                         .aria_label(SharedString::from(format!("Macro {}: {name}", n + 1))).aria_value(SharedString::from(text.clone()))
-                        .aria_numeric_value(v as f64).aria_min_numeric_value(0.0).aria_max_numeric_value(1.0), this.clone(), &tid2, &r2, n as i64)
+                        .aria_numeric_value(v as f64).aria_min_numeric_value(0.0).aria_max_numeric_value(1.0), this.clone(), self.doc.downgrade(), &tid2, &r2, n as i64)
                         .size(px(KNOB_BOX)).flex().flex_none().items_center().justify_center()
                         .on_mouse_down(MouseButton::Left, move |ev: &MouseDownEvent, _, cx| {
                             cx.stop_propagation();
@@ -450,7 +448,7 @@ impl DevicePanel {
     fn macro_rename(&mut self, rack: &str, n: i64, window: &mut Window, cx: &mut Context<Self>) {
         let Some(t) = self.track(cx) else { return };
         let now = t.racks.iter().find(|r| r.id == rack).and_then(|r| r.macros.get(n as usize)).and_then(|m| m.name.clone()).unwrap_or_default();
-        let f = cx.new(|cx| { let mut f = TextField::new("Macro name", cx); f.set_text(now, cx); f.select_whole(cx); f });
+        let f = cx.new(|cx| { let mut f = TextField::new("Macro name", cx); f.inline(theme::T_XS, 20.0, false); f.set_text(now, cx); f.select_whole(cx); f });
         let r = rack.to_string();
         self._subs.push(cx.subscribe(&f, move |this: &mut Self, _, ev: &FieldEvent, cx| {
             match ev {
@@ -617,6 +615,11 @@ impl DevicePanel {
     /// What floats over the chain: the rack preset menu or a macro's, and the sheet over the whole window.
     pub(super) fn preset_overlay(&mut self, t: &Track, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let mut out = vec![];
+        // The Mac's own menu in the Mac app (shown after this frame); ours elsewhere.
+        if crate::kit::menu::native(cx) && let Some((m, at)) = self.presets.menu.take() {
+            let items = match &m { PMenu::Rack(r) => self.rack_preset_menu(t, r, cx), PMenu::Macro(r, n) => self.macro_menu(t, r, *n, cx) };
+            crate::kit::menu::pop_after(items, at, 0., window, cx);
+        }
         if let Some((m, at)) = self.presets.menu.clone() {
             let items = match &m { PMenu::Rack(r) => self.rack_preset_menu(t, r, cx), PMenu::Macro(r, n) => self.macro_menu(t, r, *n, cx) };
             let this = cx.entity().downgrade();
@@ -636,7 +639,7 @@ impl DevicePanel {
             let body = div().flex().flex_col().gap(theme::sp(2.5))
                 .children(delete_name.map(|n| div().text_size(px(theme::T_SM)).text_color(theme::c(theme::FG_2))
                     .child(format!("\"{n}\" goes from your presets. Racks and plug-ins already loaded with it keep their settings."))))
-                .when(!matches!(ask, Ask::Delete(_)), |d| d.child(sheet::field_row("Name", 90., div().w(theme::sp(60.)).child(self.presets.name.clone()), None)))
+                .when(!matches!(ask, Ask::Delete(_)), |d| d.child(sheet::field_row_to("Name", 90., &self.presets.name, div().w(theme::sp(60.)).child(self.presets.name.clone()), None, cx)))
                 .when(matches!(ask, Ask::Save(_)), |d| d.child(sheet::field_row("Collections", 90., self.collections(cx), Some("Kept on this Mac, for every project.".into()))))
                 .child(div().flex().justify_end().gap(theme::sp(2.))
                     .child(Push::new("preset-cancel", "Cancel").on_click(on(&this, |p, _, cx| { p.presets.ask = None; cx.notify() })))
@@ -668,11 +671,11 @@ fn on_toggle(this: &WeakEntity<DevicePanel>, i: usize) -> impl Fn(&gpui::ClickEv
 
 /// A macro knob takes the arrow keys (Shift finer, Home and End) and VoiceOver's Increment and Decrement, as the old
 /// React Aria slider did.
-fn macro_keys(el: gpui::Stateful<gpui::Div>, me: gpui::WeakEntity<DevicePanel>, track: &str, rack: &str, n: i64) -> gpui::Stateful<gpui::Div> {
+fn macro_keys(el: gpui::Stateful<gpui::Div>, me: gpui::WeakEntity<DevicePanel>, doc: gpui::WeakEntity<crate::panels::state::Doc>, track: &str, rack: &str, n: i64) -> gpui::Stateful<gpui::Div> {
     use crate::kit::access::{self, Nudge};
     let (m1, t1, r1) = (me.clone(), track.to_string(), rack.to_string());
     let (t2, r2) = (track.to_string(), rack.to_string());
-    let el = el.focusable().on_key_down(move |ev: &gpui::KeyDownEvent, _, cx| {
+    let el = crate::panels::state::held_steps(el.focusable(), Some(doc)).on_key_down(move |ev: &gpui::KeyDownEvent, _, cx| {
         if let Some((step, fine)) = access::nudge(ev) { cx.stop_propagation(); m1.update(cx, |p, cx| p.macro_key(&t1, &r1, n, step, fine, cx)).ok(); }
     });
     access::on_step(el, move |step: Nudge, _, cx| { me.update(cx, |p, cx| p.macro_key(&t2, &r2, n, step, false, cx)).ok(); })

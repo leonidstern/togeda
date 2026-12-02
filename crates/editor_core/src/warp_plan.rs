@@ -59,9 +59,10 @@ pub fn bpm_from_name(name: &str) -> Option<f64> {
 }
 
 /// The tempo in a WAV file's ACID chunk (Acidized loops from sample packs): flags u32 (bit 0 one-shot), root note
-/// u16, 2 + 4 bytes unused, beats u32, meter u16 + u16, tempo f32. One-shots have no tempo.
+/// u16, 2 + 4 bytes unused, beats u32, meter u16 + u16, tempo f32. One-shots have no tempo. RF64 and BW64 files
+/// (past 4 GB, Togeda's own exports among them) are read the same way.
 pub fn bpm_from_acid(b: &[u8]) -> Option<f64> {
-    if b.len() < 12 || &b[..4] != b"RIFF" || &b[8..12] != b"WAVE" { return None; }
+    if b.len() < 12 || !matches!(&b[..4], b"RIFF" | b"RF64" | b"BW64") || &b[8..12] != b"WAVE" { return None; }
     let mut at = 12usize;
     while at + 8 <= b.len() {
         let size = u32::from_le_bytes(b[at + 4..at + 8].try_into().ok()?) as usize;
@@ -276,6 +277,11 @@ mod tests {
         assert_eq!(bpm_from_acid(&acid_wav(128.0, 1)), None);
         assert_eq!(bpm_from_acid(&acid_wav(5.0, 0)), None);
         assert_eq!(bpm_from_acid(b"nope"), None);
+        // An RF64 export past 4 GB (daw/wav.h): ds64 after WAVE, then the same acid chunk.
+        let mut rf = b"RF64\xff\xff\xff\xffWAVEds64".to_vec();
+        rf.extend(28u32.to_le_bytes()); rf.extend([0u8; 28]);
+        rf.extend(&acid_wav(96.0, 6)[12..]);
+        assert_eq!(bpm_from_acid(&rf), Some(96.0));
     }
 
     /// `beats` beats at `bpm`, a kick click on each beat and a softer one on each off-beat.
@@ -423,5 +429,79 @@ mod tests {
         let c = d.song().clips.iter().find(|c| c.id == id).unwrap().clone();
         assert!(c.warp.is_none() || !c.warp.as_ref().unwrap().on);
         assert!(c.wm.is_empty());
+    }
+
+    // The rest of web/scripts/tempo-test.mjs: made-up drum loops, sounds with no pulse, and Auto-Warp's settled beats.
+    struct Lcg(u64);
+    impl Lcg { fn next(&mut self) -> f32 { self.0 = self.0 * 16807 % 2147483647; (self.0 as f64 / 2147483647.0 * 2.0 - 1.0) as f32 } }
+    const RATE: f64 = 48000.0;
+    /// Kick on 1 and 3, snare on 2 and 4, hats on eighths (or sixteenths).
+    fn drums(r: &mut Lcg, bpm: f64, bars: usize, sixteenths: bool, extra: usize, swing: f64, hats: f32) -> Vec<Vec<f32>> {
+        let beat = 60.0 / bpm * RATE;
+        let frames = (bars as f64 * 4.0 * beat).round() as usize + extra;
+        let mut x = vec![0f32; frames];
+        let mut hit = |x: &mut Vec<f32>, at: usize, len: usize, f: &mut dyn FnMut(usize) -> f32| { for i in 0..len { if at + i < frames { x[at + i] += f(i); } } };
+        for b in 0..bars * 4 {
+            let at = (b as f64 * beat).round() as usize;
+            if b % 2 == 0 { hit(&mut x, at, 9000, &mut |i| 0.9 * (2.0 * std::f32::consts::PI * 55.0 * i as f32 / RATE as f32).sin() * (-(i as f32) / 2500.0).exp()); }
+            else { hit(&mut x, at, 6000, &mut |i| 0.6 * r.next() * (-(i as f32) / 1500.0).exp()); }
+            let subs = if sixteenths { 4 } else { 2 };
+            for sub in 0..subs {
+                let off = (at as f64 + sub as f64 * beat / subs as f64 + if sub % 2 == 1 { swing * beat / subs as f64 } else { 0.0 }).round() as usize;
+                if hats > 0.0 { hit(&mut x, off, 1500, &mut |i| hats * r.next() * (-(i as f32) / 300.0).exp()); }
+            }
+        }
+        vec![x]
+    }
+
+    #[test]
+    fn drum_loops_read_their_tempo_and_steady_sounds_have_none() {
+        let mut r = Lcg(1);
+        let g = |x: &[Vec<f32>]| bpm_from_loop(x, RATE);
+        assert_eq!(g(&drums(&mut r, 92.0, 4, false, 0, 0.0, 0.25)), Some(92.0));
+        assert_eq!(g(&drums(&mut r, 140.0, 2, false, 0, 0.0, 0.25)), Some(140.0));
+        assert_eq!(g(&drums(&mut r, 120.0, 1, false, 0, 0.0, 0.25)), Some(120.0));
+        assert_eq!(g(&drums(&mut r, 87.5, 8, false, 0, 0.0, 0.25)), Some(87.5), "8 bars at 87.5 keeps the fraction");
+        assert_eq!(g(&drums(&mut r, 100.0, 2, false, 0, 0.3, 0.25)), Some(100.0), "swing");
+        assert_eq!(g(&drums(&mut r, 120.0, 4, true, 0, 0.0, 0.25)), Some(120.0), "sixteenth hats");
+        for bpm in [100.0, 120.0, 128.0, 140.0] { assert_eq!(g(&drums(&mut r, bpm, 4, false, 0, 0.0, 0.0)), Some(bpm), "kick and snare only at {bpm}"); }
+        let mut five = vec![0f32; (2.5 * RATE) as usize];
+        for b in 0..5 { let at = (b as f64 * 0.5 * RATE) as usize; for i in 0..9000 { if at + i < five.len() { five[at + i] += 0.9 * (2.0 * std::f32::consts::PI * 55.0 * i as f32 / 48000.0).sin() * (-(i as f32) / 2500.0).exp(); } } }
+        assert_eq!(g(&[five]), Some(120.0), "five beats in 2.5 s");
+        let dnb = g(&drums(&mut r, 174.0, 8, true, 0, 0.0, 0.25));
+        assert!(dnb == Some(174.0) || dnb == Some(87.0), "174 or its half time: {dnb:?}");
+        assert_eq!(g(&drums(&mut r, 92.0, 4, false, 1105, 0.0, 0.25)), Some(92.0), "MP3 padding");
+
+        let one_shot: Vec<f32> = (0..72000).map(|i| 0.9 * (2.0 * std::f32::consts::PI * 55.0 * i as f32 / 48000.0).sin() * (-(i as f32) / 4000.0).exp()).collect();
+        assert_eq!(g(&[one_shot]), None, "a one-shot");
+        let pad: Vec<f32> = (0..384000).map(|i| 0.3 * (2.0 * std::f32::consts::PI * 220.0 * i as f32 / 48000.0).sin() * (0.8 + 0.2 * (i as f32 / 30000.0).sin())).collect();
+        assert_eq!(g(&[pad]), None, "a pad");
+        let mut scattered = vec![0f32; (RATE * 9.3).round() as usize];
+        for _ in 0..14 { let at = (((r.next() + 1.0) / 2.0) * (scattered.len() - 5000) as f32) as usize; for i in 0..4000 { scattered[at + i] += 0.5 * r.next() * (-(i as f32) / 800.0).exp(); } }
+        assert_eq!(g(&[scattered]), None, "scattered hits");
+        for secs in [2usize, 5, 10, 30] {
+            let n = 48000 * secs;
+            let sine: Vec<f32> = (0..n).map(|i| 0.5 * (2.0 * std::f32::consts::PI * 1000.0 * i as f32 / 48000.0).sin()).collect();
+            assert_eq!(g(&[sine]), None, "a {secs} s 1 kHz sine");
+            let tone: Vec<f32> = (0..n).map(|i| 0.5 * (2.0 * std::f32::consts::PI * 441.0 * i as f32 / 48000.0).sin()).collect();
+            assert_eq!(g(&[tone]), None, "a {secs} s 441 Hz tone");
+            for k in 0..5 { let noise: Vec<f32> = (0..n).map(|_| 0.3 * r.next()).collect(); assert_eq!(g(&[noise]), None, "{secs} s of white noise ({k})"); }
+        }
+        assert_eq!(g(&drums(&mut r, 120.0, 20, false, 0, 0.0, 0.25)), None, "over 30 s is not a loop");
+        assert_eq!(bpm_from_name("Mix 2024 final"), None);
+        assert_eq!(bpm_from_name("Groove_87.5_BPM"), Some(87.5));
+    }
+
+    #[test]
+    fn found_beats_settle_by_octaves_toward_the_project_and_round_to_whole_bpm() {
+        let grid = |bpm: f64, n: usize, from: f64| -> Vec<f64> { (0..n).map(|i| (from + i as f64 * 60.0 * RATE / bpm).round()).collect() };
+        let kick = settle_beats(&Beats { beats: grid(199.34, 64, 1000.0), bpm: 199.34, downbeat: 3 }, 100.0);
+        assert_eq!((kick.bpm, kick.beats.len(), kick.beats[kick.downbeat]), (100.0, 32, grid(199.34, 64, 1000.0)[3]));
+        assert_eq!(settle_beats(&Beats { beats: grid(199.34, 64, 0.0), bpm: 199.34, downbeat: 0 }, 120.0).bpm, 100.0);
+        let slow = settle_beats(&Beats { beats: grid(60.0, 20, 0.0), bpm: 60.0, downbeat: 1 }, 120.0);
+        assert_eq!((slow.bpm, slow.beats.len(), slow.downbeat, slow.beats[1]), (120.0, 39, 2, 24000.0), "half time is doubled");
+        assert_eq!(settle_beats(&Beats { beats: grid(119.84, 32, 0.0), bpm: 119.84, downbeat: 0 }, 120.0).bpm, 120.0);
+        assert_eq!(settle_beats(&Beats { beats: grid(97.4, 32, 0.0), bpm: 97.4, downbeat: 0 }, 100.0).bpm, 97.0);
+        assert_eq!(settle_beats(&Beats { beats: grid(150.0, 32, 0.0), bpm: 150.0, downbeat: 0 }, 100.0).bpm, 150.0, "a real tempo isn't folded");
     }
 }

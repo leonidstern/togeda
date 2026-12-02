@@ -11,8 +11,6 @@ export type WarpMarker = { f: number; b: number };
 
 /** At most this many markers per clip (a marker on every beat of a 6-minute song at 160 BPM is 960). */
 export const MAX_MARKERS = 1000;
-/** Markers closer than this (in beats) can't be dragged past each other. */
-export const MIN_MARKER_BEATS = 1 / 64;
 
 export class WarpMap {
   /** Source frames per beat outside the markers. */

@@ -116,8 +116,9 @@ try {
   const folder = opened.folder;
   const FRAMES = 3 * RATE;
   const audio = wav(FRAMES), sha = crypto.createHash("sha256").update(audio).digest("hex");
-  const put = await ask(app, { t: "songWrite", project: "px", kind: "audio", hash: sha, name: "tone.wav", offset: 0, size: audio.length, data: audio.toString("base64") });
-  ok(put.t === "songWritten" && put.done, "the audio is in the project's folder");
+  fs.writeFileSync(path.join(folder, "Audio Files", "tone.wav"), audio);  // as the app's own import does
+  const put = await ask(app, { t: "songOpen", project: "px", name: "Export Test" });  // takes the file in by its hash
+  ok(put.t === "song" && put.have.includes(sha), "the audio is in the project's folder");
 
   // The track's plug-in, printed: a render chain the page loads first (Test Gain at x0.5).
   app.send({ t: "chain", track: "render:1:t1", project: "px", projectName: "Export Test", rate: 48000,
@@ -191,8 +192,8 @@ try {
   ok(cw.bits === 32 && cw.bext && Math.abs(cw.peak - 0.25) < 0.01, `float, stamped, the plug-in printed (peak ${cw.peak?.toFixed(3)})`);
   ok(cf?.hash === crypto.createHash("sha256").update(fs.readFileSync(cPath)).digest("hex"), "with its hash");
   const again2 = fs.readFileSync(cPath);
-  const skip = await ask(app, { t: "songWrite", project: "px", kind: "audio", hash: cf.hash, name: "Tone Committed.wav", offset: 0, size: again2.length, data: again2.subarray(0, 1024).toString("base64") });
-  ok(skip.t === "songWritten" && skip.skipped, "the window's own copy of it is skipped");
+  const reopened = await ask(app, { t: "songOpen", project: "px", name: "Export Test" });
+  ok(reopened.t === "song" && reopened.have.includes(cf.hash), "it is kept as the project's own sound");
   const cRead = await ask(app, { t: "openRead", token: cf.token, offset: 0 });
   ok(cRead.t === "openFile" && cRead.size === again2.length, "a token reads it");
   const cDiscard = fs.readdirSync(path.join(folder, "Audio Files")).length;
@@ -200,25 +201,6 @@ try {
   await ask(app, { t: "exportNote", project: "px", folder: "", name: "after.txt", text: "x" });
   fs.rmSync(path.join(folder, "Bounced Files", "after.txt"));
   ok(fs.readdirSync(path.join(folder, "Audio Files")).length === cDiscard, "Discard never deletes a project's sound");
-
-  // The page's own exports straight into Bounced Files (exportSave, rec 5): in pieces, under a free name; stems in a new folder.
-  const one = Buffer.from("aaf bytes here");
-  const s1 = await ask(app, { t: "exportSave", project: "px", name: "Song.aaf", offset: 0, size: one.length, data: one.toString("base64") });
-  ok(s1.t === "exportSaved" && s1.done && s1.name === "Song.aaf" && fs.readFileSync(path.join(folder, "Bounced Files", "Song.aaf")).equals(one) && !!s1.token,
-    `a page-made file goes into Bounced Files (${s1.message ?? s1.name})`);
-  const big = Buffer.alloc(10), half = big.subarray(0, 4);
-  const p1 = await ask(app, { t: "exportSave", project: "px", folder: "Song stems", fresh: true, name: "01 Kick.wav", offset: 0, size: 10, data: half.toString("base64") });
-  const p2 = await ask(app, { t: "exportSave", project: "px", folder: p1.folder, name: "01 Kick.wav", offset: 4, size: 10, data: big.subarray(4).toString("base64") });
-  ok(p1.folder === "Song stems" && !p1.done && p2.done && fs.statSync(path.join(folder, "Bounced Files", "Song stems", "01 Kick.wav")).size === 10,
-    "in pieces, into a new stems folder");
-  const s2 = await ask(app, { t: "exportSave", project: "px", name: "Song.aaf", offset: 0, size: one.length, data: one.toString("base64") });
-  ok(s2.name === "Song 2.aaf", `nothing replaced (${s2.name})`);
-  const p3 = await ask(app, { t: "exportSave", project: "px", folder: "Song stems", fresh: true, name: "x.wav", offset: 0, size: 1, data: "AA==" });
-  ok(p3.folder === "Song stems 2", `a second stems folder gets its own name (${p3.folder})`);
-  const gap = await ask(app, { t: "exportSave", project: "px", name: "gap.wav", offset: 4, size: 10, data: "AA==" });
-  ok(gap.t === "error", "a piece out of order is refused");
-  const bsave = await ask(browser, { t: "exportSave", project: "px", name: "b.aaf", offset: 0, size: 1, data: "AA==" });
-  ok(bsave.t === "error", "a browser can't write there");
 
   // Render with Plug-in in the app (processRun): a stretch of the file through a chain loaded for it.
   app.send({ t: "chain", track: "render:2:proc", project: "px", projectName: "Export Test", rate: 48000,
@@ -304,14 +286,6 @@ try {
   const part = await read({ picture: pic1.token, read: "prints", from: 3, to: 5 });
   const pp = await prints(part.files?.[0]?.token);
   ok(!part.error && pp.n === 48 && Math.abs(pp.at[0] - 72 * 1001 / 24000) < 1e-3 && part.cuts === undefined, `a stretch's fingerprints only (${pp.n}, from ${pp.at[0]?.toFixed(3)})`);
-  const g = await read({ picture: pic2.token, read: "sound", name: "Cut 2 Guide.wav" });
-  const gf = g.files?.[0], gpath = path.join(folder, "Audio Files", gf?.name ?? "-");
-  const gw = fs.existsSync(gpath) ? readWav(gpath) : null;
-  ok(!g.error && gf?.name === "Cut 2 Guide.wav" && gf.rate === 8000 && gf.channels === 2 && gw && Math.abs(gw.frames - 7.007 * 8000) < 80,
-    `the guide track goes into Audio Files (${g.error ?? JSON.stringify(gf)})`);
-  ok(gf?.hash === crypto.createHash("sha256").update(fs.readFileSync(gpath)).digest("hex"), "with its hash");
-  const none = await read({ picture: pic1.token, read: "sound", name: "Cut 1 Guide.wav" });
-  ok(none.error === "none" && !fs.existsSync(path.join(folder, "Audio Files", "Cut 1 Guide.wav")), "a picture with no sound says so");
   const odd = await ask(app, { t: "pictureRead", project: "px", picture: "f".repeat(24), read: "cuts" });
   ok(odd.t === "error", "a picture not offered is refused");
 
@@ -349,7 +323,8 @@ try {
 
   // Measure Loudness (rec 13): the mix measured, nothing written.
   ok(hello.can?.includes("exportMeasure"), "the app says it measures");
-  await ask(app, { t: "exportCopy", project: "px", hash: "c".repeat(64) });  // the discards above are done by its answer
+  await ask(app, { t: "exportNote", project: "px", folder: "", name: "sync.txt", text: "x" });  // the discards above are done by its answer
+  fs.rmSync(path.join(folder, "Bounced Files", "sync.txt"));
   const beforeM = fs.readdirSync(path.join(folder, "Bounced Files")).join("|");
   const ms = await ask(app, body({ to: "measure", m4a: true }));
   const md = await app.next((m) => m.t === "exportDone" && m.job === ms.job, false, 30000);
@@ -369,34 +344,6 @@ try {
   ok(beats.t === "analyzed" && Array.isArray(beats.at) && typeof beats.bpm === "number", `beats (${beats.at?.length}, ${beats.bpm})`);
   const anMiss = await ask(app, { t: "analyze", project: "px", hash: "c".repeat(64), what: "hits" });
   ok(anMiss.t === "error" && anMiss.code === "missing", "a file not in the folder: missing");
-
-  // Save to Computer (rec 14): the project's sound copied into Bounced Files as it came in, nothing replaced.
-  const cp1 = await ask(app, { t: "exportCopy", project: "px", hash: sha, name: "tone.wav" });
-  const cp2 = await ask(app, { t: "exportCopy", project: "px", hash: sha, name: "tone.wav" });
-  ok(cp1.t === "exportCopied" && fs.readFileSync(path.join(folder, "Bounced Files", cp1.name)).equals(audio) && cp2.name === "tone 2.wav",
-    `Save to Computer copies it into Bounced Files (${cp1.name}, ${cp2.name})`);
-  const cpBad = await ask(app, { t: "exportCopy", project: "px", hash: sha, name: "../x.wav" });
-  ok(cpBad.t === "exportCopied" && cpBad.name === "tone 3.wav", `a name with a folder in it takes the file's own (${cpBad.name})`);
-
-  // AAF linked media (rec 15): read from the path the AAF names, only audio, else by name in Audio Files.
-  const media = path.join(tmp, "Editor Media");
-  fs.mkdirSync(media);
-  fs.writeFileSync(path.join(media, "A01 Dialog.wav"), audio);
-  fs.writeFileSync(path.join(media, "secret.txt"), "not audio");
-  const url = `file://${encodeURI(path.join(media, "A01 Dialog.wav")).replace(/#/g, "%23")}`;
-  const lr = await ask(app, { t: "linkedRead", project: "px", url });
-  const lback = lr.token ? await ask(app, { t: "openRead", token: lr.token, offset: 0 }) : {};
-  ok(lr.t === "linkedFile" && lr.name === "A01 Dialog.wav" && lback.size === audio.length, `a linked file is read from its path (${lr.message ?? lr.name})`);
-  const lt = await ask(app, { t: "linkedRead", project: "px", url: `file://${path.join(media, "secret.txt")}` });
-  ok(lt.t === "error" && lt.code === "unreadable", "a file that isn't audio is refused");
-  const lm = await ask(app, { t: "linkedRead", project: "px", url: "file:///Volumes/Nowhere/tone.wav" });
-  ok(lm.t === "linkedFile" && lm.name === "tone.wav", "not at its path: found by name in Audio Files");
-  const ln = await ask(app, { t: "linkedRead", project: "px", url: "file:///Volumes/Nowhere/none.wav" });
-  ok(ln.t === "error" && ln.code === "missing", "nowhere: missing");
-  const lw = await ask(app, { t: "linkedRead", project: "px", url: "https://example.com/a.wav" });
-  ok(lw.t === "error", "only files on this computer");
-  const lb = await ask(browser, { t: "linkedRead", project: "px", url });
-  ok(lb.t === "error", "a browser can't read files from disk");
 
   // Apple's decoders and voice notes are the Mac app's (io/AppAudio.mm): the headless app doesn't offer them.
   ok(!hello.can?.includes("audioConvert") && !hello.can?.includes("voiceRecord"), "no Apple decoders or voice notes off a Mac");

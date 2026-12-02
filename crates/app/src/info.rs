@@ -221,7 +221,7 @@ impl InfoBar {
                 crate::navgrab::RangeEdit::Length => ("Length", timefmt::length(map, r.s, r.e - r.s)),
             }
         };
-        let field = cx.new(|cx| { let mut t = TextField::new(label, cx); t.set_text(text, cx); t.select_whole(cx); t });
+        let field = cx.new(|cx| { let mut t = TextField::new(label, cx); t.inline(crate::kit::theme::T_XS, 18.0, false); t.digits = true; t.set_text(text, cx); t.select_whole(cx); t });
         cx.subscribe(&field, move |this: &mut Self, _, ev: &FieldEvent, cx| {
             match ev {
                 FieldEvent::Submit(s) => { if this.apply_edit(which, s, cx) { this.edit = None; } }
@@ -248,7 +248,7 @@ impl InfoBar {
             crate::navgrab::RangeEdit::End => "Where the time selection ends: click to type a new end",
             crate::navgrab::RangeEdit::Length => "How long the time selection is, in bars.beats.sixteenths: click to type a new length",
         };
-        tip(div().id(id).cursor_pointer().child(text).on_click(cx.listener(move |this, _, window, cx| this.open_edit(which, window, cx))), words).into_any_element()
+        tip(div().id(id).child(text).on_click(cx.listener(move |this, _, window, cx| this.open_edit(which, window, cx))), words).into_any_element()
     }
     /// Typed words become the selected time's new ends. False (with the reason shown) when they don't read.
     fn apply_edit(&mut self, which: crate::navgrab::RangeEdit, s: &str, cx: &mut Context<Self>) -> bool {
@@ -294,7 +294,7 @@ impl Render for InfoBar {
             Some(d) => {
                 let d = d.read(cx);
                 let sel = match &d.range { Some(r) => time_selection(&d.song, r.s, r.e), None => selection(&d.song, d.selected_clips.ids()) };
-                (sel, Some(if d.edit.held().is_some() { "Not saved: another project’s file is in the way" } else if d.dirty() { "Saving…" } else { "Saved" }))
+                (sel, Some(if d.edit.read_only().is_some() { "Read-only: edits aren’t saved. File › Save a Copy…" } else if d.edit.held().is_some() { "Not saved: another project’s file is in the way" } else if d.dirty() { "Saving…" } else { "Saved" }))
             }
             None => (None, None),
         };
@@ -336,12 +336,12 @@ impl Render for InfoBar {
                 "The project's audio still coming in: Togeda reads each sound in Audio Files before it plays.")))
             // The app's state and Saved with their dots (web BridgeState and SyncStatus): green when ready and saved.
             .when(!audio.is_empty(), |d| { let ready = audio == "Audio ready"; d.child(dotted("info-bridge", ready.then_some(theme::LEVEL), audio)) })
-            .child(icon_button("audio-toggle", Icon::Gauge, false, "Audio: latency, output device, plug-ins, Hardware Interface and MIDI controllers")
+            .child(icon_button("audio-toggle", Icon::Gauge, false, "Audio: output, buffer and latency, inputs and calibration, plug-ins")
                 .on_click(|_, w, cx| w.dispatch_action(Box::new(crate::commands::ShowAudio), cx)))
             .when_some(saved, |d, s| d.child(dotted("sync", (s == "Saved").then_some(theme::LEVEL), s)))
             .child(div().flex_none().flex().items_center().gap(theme::sp(1.))
-                .child(icon_button("midi-toggle", Icon::Midi, midi_map, "MIDI Map Mode (Option+M): map your controller's knobs, faders and buttons.")
-                    .on_click(|_, w, cx| w.dispatch_action(Box::new(crate::commands::MidiMapMode), cx)))
+                .child(icon_button("midi-toggle", Icon::Midi, midi_map, "MIDI: your controllers, and MIDI Map mode (Option+M) to map their knobs, faders and buttons")
+                    .on_click(|_, w, cx| w.dispatch_action(Box::new(crate::commands::ShowMidi), cx)))
                 .child(icon_button("info-feedback", Icon::Bug, false, "Send Feedback: tell the Togeda team which features you'd like and what should work better")
                     .on_click(|_, w, cx| w.dispatch_action(Box::new(crate::commands::SendFeedback), cx)))
                 .child(icon_button("open-shortcuts", Icon::Keyboard, false, "Keyboard Shortcuts (Cmd+/): every key in Togeda.")

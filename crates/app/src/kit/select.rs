@@ -74,8 +74,28 @@ impl RenderOnce for Select {
         };
         let items = if is_open { make() } else { vec![] };
         let (area2, min_w) = (area.clone(), self.width);
+        // Opening it, by a click or by Space or Return while the keyboard is on it.
+        let opener: Rc<dyn Fn(&mut Window, &mut App)> = {
+            let (make, area2, o1, w1) = (make.clone(), area2, o1, w1);
+            Rc::new(move |w: &mut Window, cx: &mut App| {
+                if menu::native(cx) {
+                    // The Mac's menu, under the button's left edge, at least as wide as the button.
+                    let Some(b) = area2.get() else { return };
+                    let at = gpui::point(b.left(), b.bottom() + px(4.));
+                    menu::pop_wide(make(), at, f32::from(b.size.width).max(min_w), w, cx, |_, _| {});
+                    return;
+                }
+                let opening = !*o1.read(cx);
+                if opening { let f = w.focused(cx); w1.update(cx, |p, _| *p = f); }
+                o1.update(cx, |o, cx| { *o = opening; cx.notify(); });
+            })
+        };
+        let opener2 = opener.clone();
         let word: SharedString = match &self.prefix { Some(p) => format!("{p}: {label}").into(), None => label.clone() };
-        super::said(div().id(self.id.clone()), self.info.clone(), &word)
+        let fh_btn = super::focus::handle(&self.id, window, cx);
+        let el = super::said(div().id(self.id.clone()), self.info.clone(), &word);
+        let el = if self.disabled { el } else { super::focus::control(el, &fh_btn, window, cx, None) };
+        el
             // VoiceOver: a pop-up button that says the chosen option and whether its list is open.
             .role(gpui::Role::ComboBox)
             .aria_value(label.clone())
@@ -100,18 +120,8 @@ impl RenderOnce for Select {
             .child(div().flex_1().when(!self.small, |d| d.font_weight(gpui::FontWeight::MEDIUM)).child(label))
             .child(super::icon::glyph(super::icon::Icon::UpDown, 16).size(px(if self.small { 12. } else { 16. })).text_color(theme::c(theme::FG_2)))
             .child(gpui::canvas(move |b, _, _| area.set(Some(b)), |_, _, _, _| {}).absolute().top_0().left_0().size_full())
-            .when(!self.disabled, |d| d.on_click(move |_, w, cx| {
-                if menu::native(cx) {
-                    // The Mac's menu, under the button's left edge, at least as wide as the button.
-                    let Some(b) = area2.get() else { return };
-                    let at = gpui::point(b.left(), b.bottom() + px(4.));
-                    menu::pop_wide(make(), at, f32::from(b.size.width).max(min_w), w, cx, |_, _| {});
-                    return;
-                }
-                let opening = !*o1.read(cx);
-                if opening { let f = w.focused(cx); w1.update(cx, |p, _| *p = f); }
-                o1.update(cx, |o, cx| { *o = opening; cx.notify(); });
-            }))
+            .when(!self.disabled, |d| d.on_action(move |_: &super::focus::Press, w, cx| opener(w, cx)))
+            .when(!self.disabled, |d| d.on_click(move |_, w, cx| opener2(w, cx)))
             .when(is_open, |d| {
                 d.child(deferred(
                     anchored().anchor(Anchor::TopLeft).snap_to_window_with_margin(px(8.)).child(

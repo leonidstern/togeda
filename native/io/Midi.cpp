@@ -145,7 +145,7 @@ private:
 
 std::unique_ptr<MidiPorts> makeTestMidi() { return std::make_unique<TestMidi>(); }
 
-#if !defined(__APPLE__) && !defined(_WIN32)
+#if !defined(__APPLE__)
 std::unique_ptr<MidiPorts> makeSystemMidi() { return nullptr; }
 #endif
 

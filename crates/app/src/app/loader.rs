@@ -30,8 +30,11 @@ fn slab(window: &mut Window, b: Bounds<Pixels>, t_ms: u64, still: bool) {
 }
 
 /// The loader over the whole window; it takes the mouse.
-pub(super) fn view(p: Option<&ld::Progress>, t_ms: u64) -> gpui::Div {
-    let still = std::env::var_os("TOGEDA_REDUCED_MOTION").is_some();
+/// What covers the window in the loader's first 150 ms: the page's color, no logo yet.
+pub(super) fn cover() -> gpui::Div { div().absolute().inset_0().occlude().bg(theme::c(theme::PAGE)) }
+
+/// `still`: Reduce Motion (the Mac's setting, or `TOGEDA_REDUCED_MOTION`): the logo stands still.
+pub(super) fn view(p: Option<&ld::Progress>, t_ms: u64, still: bool) -> gpui::Div {
     let line = ld::text(p);
     // web: grid place-content-center justify-items-center gap-2.5; text-sm, then text-xs, both fg-3.
     div().absolute().inset_0().occlude().bg(theme::c(theme::PAGE))

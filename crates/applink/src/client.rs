@@ -13,6 +13,7 @@ use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 use tokio_tungstenite::tungstenite::Message;
 
+use crate::conn::Dialer;
 use crate::link::{hmac_hex, nonce, AppLink};
 use crate::msg::{ClientMsg, NativeOutInfo, ParamInfo, PresetEntry, RenderSpec, ServerMsg};
 use crate::{Error, Result};
@@ -83,7 +84,7 @@ struct Inner {
     cmd: Mutex<Option<Cmd>>,
     /// The loop as last sent (on, start, end), for which states settle a Play.
     looped: Mutex<(bool, f64, f64)>,
-    link: AppLink,
+    dialer: Dialer,
     hello: Hello,
 }
 
@@ -98,7 +99,7 @@ pub(crate) fn ws_config() -> WebSocketConfig {
 }
 
 /// Opens a connection to the app with the window's origin and `Host: 127.0.0.1:<port>`.
-pub(crate) async fn open(
+pub(crate) async fn open_ws(
     link: &AppLink,
 ) -> Result<tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>> {
     let mut req = link.url().into_client_request()?;
@@ -129,27 +130,42 @@ where
 }
 
 impl Client {
-    /// Connects as the Togeda window: `hello`, then `auth` with the pairing from the app's link file, and
-    /// checks the app's `mac` (it holds our token: not some other program on the port).
+    /// Connects as the Togeda window over a running Togeda's loopback WebSocket.
     pub async fn connect(link: &AppLink) -> Result<Client> {
-        let mut ws = open(link).await?;
+        Self::connect_with(&Dialer::Socket(link.clone())).await
+    }
+
+    /// Connects as the Togeda window: the engine in this process when it's there (no handshake: it lets its own
+    /// editor in at once), else a running Togeda's socket, waiting up to `within` for either (`Dialer::find`).
+    pub async fn open(data_dir: impl AsRef<std::path::Path>, within: Duration) -> Result<Client> {
+        Self::connect_with(&Dialer::find(data_dir, within).await?).await
+    }
+
+    /// Connects as the Togeda window. Over a socket: `hello`, then `auth` with the pairing from the app's link file,
+    /// and checks the app's `mac` (it holds our token: not some other program on the port). Direct: `hello`, `ready`.
+    pub async fn connect_with(dialer: &Dialer) -> Result<Client> {
+        let mut ws = dialer.open(true).await?;
         let hello = match ServerMsg::parse(&next_text(&mut ws, "hello").await?)? {
             ServerMsg::Hello { nonce, version, formats, can } => (nonce, Hello { version: version.unwrap_or_default(), formats, can }),
             other => return Err(Error::Other(format!("expected hello, got {other:?}"))),
         };
+        let link = match dialer { Dialer::Socket(l) => Some(l), Dialer::Local(_) => None };
         let mine = nonce();
-        let mac = hmac_hex(&link.token, &format!("client|{}|{}", hello.0, mine))?;
-        ws.send(Message::text(ClientMsg::Auth { id: link.id.clone(), nonce: mine.clone(), mac }.to_text())).await?;
-        match ServerMsg::parse(&next_text(&mut ws, "ready").await?)? {
-            ServerMsg::Ready { mac: Some(m) } => {
+        if let Some(link) = link {
+            let mac = hmac_hex(&link.token, &format!("client|{}|{}", hello.0, mine))?;
+            ws.send(Message::text(ClientMsg::Auth { id: link.id.clone(), nonce: mine.clone(), mac }.to_text())).await?;
+        }
+        match (ServerMsg::parse(&next_text(&mut ws, "ready").await?)?, link) {
+            (ServerMsg::Ready { mac: Some(m) }, Some(link)) => {
                 if m != hmac_hex(&link.token, &format!("bridge|{}|{}", mine, hello.0))? {
                     return Err(Error::BadMac);
                 }
             }
-            ServerMsg::Error { code, message, .. } => {
+            (ServerMsg::Ready { mac: None }, None) => {}
+            (ServerMsg::Error { code, message, .. }, _) => {
                 return Err(Error::App { code: code.unwrap_or_default(), message: message.unwrap_or_default() })
             }
-            other => return Err(Error::Other(format!("expected ready, got {other:?}"))),
+            (other, _) => return Err(Error::Other(format!("expected ready, got {other:?}"))),
         }
 
         let (mut sink, mut stream) = ws.split();
@@ -163,7 +179,7 @@ impl Client {
             transport: Mutex::new(Transport::default()),
             cmd: Mutex::new(None),
             looped: Mutex::new((false, 0.0, 0.0)),
-            link: link.clone(),
+            dialer: dialer.clone(),
             hello: hello.1,
         });
         tokio::spawn(async move {
@@ -212,8 +228,9 @@ impl Client {
     pub fn hello(&self) -> &Hello {
         &self.inner.hello
     }
-    pub fn link(&self) -> &AppLink {
-        &self.inner.link
+    /// How this connection reached the app (a media connection goes the same way).
+    pub fn dialer(&self) -> &Dialer {
+        &self.inner.dialer
     }
     /// Every message from now on.
     pub fn events(&self) -> Events {
@@ -409,8 +426,13 @@ impl Client {
     }
     /// `native_on` with the engine at `rate` (the answer's rate is the one it runs at).
     pub async fn native_on_at(&self, project: &str, buffer: Option<u32>, exclusive: bool, rate: Option<u32>) -> Result<(i64, Option<NativeOutInfo>)> {
+        self.native_on_with(project, buffer, exclusive, rate, None).await
+    }
+
+    /// `native_on_at` on the output with this Core Audio UID (Output Device); the system's output when `None`.
+    pub async fn native_on_with(&self, project: &str, buffer: Option<u32>, exclusive: bool, rate: Option<u32>, device: Option<String>) -> Result<(i64, Option<NativeOutInfo>)> {
         let mut rx = self.events();
-        self.send(&ClientMsg::NativeOn { project: project.into(), buffer, exclusive, rate })?;
+        self.send(&ClientMsg::NativeOn { project: project.into(), buffer, exclusive, rate, device })?;
         Client::wait_for(&mut rx, "nativeOn", Duration::from_secs(15), |m| match m {
             ServerMsg::Native { on: true, rate, out } => Some((*rate, out.clone())),
             _ => None,
@@ -427,6 +449,17 @@ impl Client {
         let mut rx = self.events();
         self.send(&ClientMsg::NativeBuffer { frames })?;
         Client::wait_for(&mut rx, "nativeBuffer", REQUEST_TIMEOUT, |m| match m {
+            ServerMsg::NativeOut { out } => Some(out.clone()),
+            _ => None,
+        })
+        .await
+    }
+
+    /// Output Device: an output's UID, "" to follow System Settings; the app answers `nativeOut`.
+    pub async fn native_device(&self, uid: &str) -> Result<NativeOutInfo> {
+        let mut rx = self.events();
+        self.send(&ClientMsg::NativeDevice { uid: uid.into() })?;
+        Client::wait_for(&mut rx, "nativeDevice", REQUEST_TIMEOUT, |m| match m {
             ServerMsg::NativeOut { out } => Some(out.clone()),
             _ => None,
         })
@@ -453,10 +486,12 @@ impl Client {
     }
 
     /// Play from a frame (48 kHz) at a tempo and signature (the plug-ins' host tempo).
-    pub fn play(&self, from: i64, bpm: f64, num: u32, den: u32) -> Result<()> {
+    pub fn play(&self, from: i64, bpm: f64, num: u32, den: u32) -> Result<()> { self.play_counted(from, bpm, num, den, 0) }
+    /// Play after `count` bars of Countoff (recs 2): the app says playing at `from` while it counts.
+    pub fn play_counted(&self, from: i64, bpm: f64, num: u32, den: u32, count: u32) -> Result<()> {
         *self.inner.cmd.lock().unwrap() = Some(Cmd { playing: true, from: from as f64, at: Instant::now() });
         *self.inner.transport.lock().unwrap() = Transport { playing: true, pos: from as f64, heard: Some(from as f64), at: None };
-        self.send(&ClientMsg::NativePlay { from, bpm, num, den })
+        self.send(&ClientMsg::NativePlay { from, bpm, num, den, count: (count > 0).then_some(count) })
     }
     pub fn stop(&self) -> Result<()> {
         let mut t = self.inner.transport.lock().unwrap();

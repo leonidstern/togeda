@@ -12,6 +12,12 @@ impl Render for Host {
 pub(super) fn open(cx: &mut TestAppContext) -> (Entity<Timeline>, Entity<Doc>, &mut VisualTestContext, tempfile::TempDir) {
     let dir = tempfile::tempdir().unwrap();
     let file = crate::fixture::make_project(dir.path(), "Night Drive").unwrap().togeda;
+    // Each test's project gets its own id: this person's view of a project (selected time, scroll) is kept in the
+    // editor's prefs by id, so one fixed id let a test see the selected time another test kept.
+    let mut e = EditDoc::open(&file, "gpui").unwrap();
+    e.set_project_id(editor_core::share::new_id());
+    e.save().unwrap();
+    drop(e);
     let spec = file.to_string_lossy().into_owned();
     let (data, opened, _, _) = load(&spec, None).unwrap();
     let doc = Doc::new(EditDoc::open(&opened.unwrap().path, "gpui").unwrap(), "gpui".into());
@@ -61,6 +67,22 @@ fn a_double_click_on_a_track_name_renames_it_with_the_keys(cx: &mut TestAppConte
 }
 
 #[gpui::test]
+fn rename_clip_opens_on_the_clips_name_bar_and_keeps_the_typed_name(cx: &mut TestAppContext) {
+    let (t, doc, cx, _dir) = open(cx);
+    let id = t.read_with(cx, |t, _| t.data.project.tracks.iter().flat_map(|t| t.clips.iter()).next().map(|c| c.id.clone())).expect("a clip");
+    t.update_in(cx, |t, window, cx| { t.view.x_beats = 0.0; t.sel.replace(vec![id.clone()]); t.rename_clip(window, cx) });
+    cx.run_until_parked();
+    assert!(t.read_with(cx, |t, _| t.head_naming.as_ref().is_some_and(|n| n.clip.as_ref().is_some_and(|c| c.0 == id))), "the field is on the clip, not a panel");
+    assert!(t.read_with(cx, |t, _| t.ask.is_none()), "no Rename Clip panel");
+    cx.simulate_input("Low End");
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    let name = doc.read_with(cx, |d, _| d.song.clips.iter().find(|c| c.id == id).map(|c| c.name.clone()));
+    assert_eq!(name.as_deref(), Some("Low End"));
+    assert!(t.read_with(cx, |t, _| t.head_naming.is_none()), "and the field closes");
+}
+
+#[gpui::test]
 fn a_double_click_on_a_volume_box_resets_it_to_0_db(cx: &mut TestAppContext) {
     let (t, doc, cx, _dir) = open(cx);
     let (id, x, y) = first_head(&t, cx);
@@ -93,4 +115,46 @@ fn go_to_start_and_a_browser_section_scroll_the_view_to_the_playhead(cx: &mut Te
     doc.update(cx, |_, cx| cx.emit(DocEvent::RevealTrack(first)));
     cx.run_until_parked();
     assert_eq!(t.read_with(cx, |t, _| t.view.y_px), 0.0, "the first track shows at the top");
+}
+
+#[gpui::test]
+fn a_tab_that_comes_back_keeps_its_view_selected_time_and_insert_line(cx: &mut TestAppContext) {
+    let (t, doc, cx, _dir) = open(cx);
+    let (a, b) = t.read_with(cx, |t, _| (t.data.project.tracks[0].id.clone(), t.data.project.tracks[1].id.clone()));
+    let range = crate::ranges::TimeRange { s: 8.0 * project::PPQ, e: 16.0 * project::PPQ, tracks: vec![a.clone(), b.clone()] };
+    let insert = crate::ranges::Insert { tick: 12.0 * project::PPQ, track: b.clone() };
+    t.update(cx, |t, cx| {
+        t.view.x_beats = 37.0;
+        t.view.ppb = 20.0;
+        t.set_marks(Some(range.clone()), Some(insert.clone()), cx);
+    });
+    cx.run_until_parked();
+    // The tab goes behind (or to sleep): what it shows is kept; the same project made again reads it back.
+    t.read_with(cx, |t, cx| t.keep_view_now(cx));
+    let file = doc.read_with(cx, |d, _| d.edit.path.clone());
+    let (data, opened, _, _) = load(&file.to_string_lossy(), None).unwrap();
+    let doc2 = Doc::new(EditDoc::open(&opened.unwrap().path, "gpui").unwrap(), "gpui".into());
+    let shared = Arc::new(Shared::default());
+    *shared.status.lock().unwrap() = "No app".into();
+    let spec = file.to_string_lossy().into_owned();
+    let shell = cx.update(|window, cx| proj_shell::make_project(proj_shell::ProjectIn { spec, data: Arc::new(data), doc: Some(doc2), shared, bench: false, seconds: None, autoplay: false }, window, cx));
+    cx.run_until_parked();
+    let (t2, d2) = shell.read_with(cx, |s, _| (s.timeline(), s.doc().unwrap()));
+    assert_eq!(t2.read_with(cx, |t, _| (t.view.x_beats, t.view.ppb)), (37.0, 20.0), "the scroll and zoom come back");
+    assert_eq!(d2.read_with(cx, |d, _| (d.range.clone(), d.insert.clone())), (Some(range), Some(insert)), "the selected time and insert line come back");
+}
+
+#[gpui::test]
+fn show_menu_opens_the_selected_clips_menu_when_it_is_scrolled_away(cx: &mut TestAppContext) {
+    let (t, _doc, cx, _dir) = open(cx);
+    let (id, end) = t.read_with(cx, |t, _| {
+        let c = t.data.project.tracks.iter().flat_map(|x| x.clips.iter()).next().unwrap();
+        (c.id.clone(), c.start_beats + c.len_beats)
+    });
+    // The clip ends left of the view: Shift+F10 must not press whatever lies at the view's left edge.
+    t.update_in(cx, |t, window, cx| { t.view.x_beats = end + 64.0; t.sel.replace(vec![id.clone()]); t.menu_by_key(window, cx) });
+    cx.run_until_parked();
+    let (what, picked) = t.read_with(cx, |t, cx| (t.ctx_menu.as_ref().map(|m| m.what.clone()), t.picked_clips(cx)));
+    assert!(matches!(what, Some(super::timeline::timeline_menu::Ctx::Clip { id: ref m, .. }) if *m == id), "{what:?}");
+    assert_eq!(picked, vec![id]);
 }

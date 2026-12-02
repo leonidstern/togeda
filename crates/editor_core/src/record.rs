@@ -133,6 +133,67 @@ pub fn not_kept(error: &str, file: &str, seconds: f64) -> String {
     format!("{why}. The take ({}:{:02}) is safe in {file}: make room, then import it", s / 60, s % 60)
 }
 
+
+/// Punch In/Out (Leo 2026-12-02, rec 3; Pro Tools' QuickPunch, Logic's Autopunch): only what fell between `inp`
+/// and `out` (the engine's frames) is kept of each pass; a pass wholly outside it goes.
+pub fn punch_passes(ps: &[Pass], inp: f64, out: f64) -> Vec<Pass> {
+    ps.iter().filter_map(|p| {
+        let a = p.frame.max(inp);
+        let b = (p.frame + p.frames).min(out);
+        (b > a).then(|| Pass { frame: a, offset: p.offset + (a - p.frame), frames: b - a, whole: p.whole })
+    }).collect()
+}
+
+/// Where a punched take starts playing, in beats: one bar before the punch-in (Pro Tools' pre-roll), not before the
+/// song's start.
+pub fn punch_preroll(punch_in: f64, bar_beats: f64) -> f64 { (punch_in - bar_beats.max(0.0)).max(0.0) }
+
+/// The click and recording settings this Mac keeps (prefs `click`): Click (Pro Tools' word for the metronome) on
+/// and its level and sound, only while recording, Countoff bars (0 off), Low Latency Monitoring and its limit.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct ClickPrefs {
+    pub on: bool,
+    pub only_rec: bool,
+    /// dB, -40 to +6.
+    pub level: f64,
+    /// 0 Beep, 1 Wood.
+    pub sound: u32,
+    /// Countoff before Record (Pro Tools' word), `count_bars` long (1 to 8).
+    pub count_in: bool,
+    pub count_bars: u32,
+    pub low_latency: bool,
+    /// Plug-ins with more latency than this (ms) go off while recording with Low Latency Monitoring on.
+    pub low_ms: f64,
+}
+
+impl Default for ClickPrefs {
+    fn default() -> Self { Self { on: false, only_rec: false, level: -6.0, sound: 0, count_in: false, count_bars: 1, low_latency: false, low_ms: 5.0 } }
+}
+
+pub const CLICK_SOUNDS: [&str; 2] = ["Beep", "Wood"];
+pub const COUNT_IN_BARS: [u32; 3] = [1, 2, 4];
+
+impl ClickPrefs {
+    pub fn load() -> Self {
+        crate::prefs::get("click").and_then(|v| serde_json::from_value::<Self>(v).ok()).map(Self::clean).unwrap_or_default()
+    }
+    pub fn save(&self) { crate::prefs::set("click", serde_json::to_value(self.clone().clean()).unwrap_or_default()); }
+    fn clean(mut self) -> Self {
+        self.level = if self.level.is_finite() { self.level.clamp(-40.0, 6.0) } else { -6.0 };
+        self.sound = self.sound.min(CLICK_SOUNDS.len() as u32 - 1);
+        self.count_bars = self.count_bars.clamp(1, 8);
+        self.low_ms = if self.low_ms.is_finite() { self.low_ms.clamp(0.0, 100.0) } else { 5.0 };
+        self
+    }
+    /// Countoff bars to send with a Play that records (0: none).
+    pub fn count(&self) -> u32 { if self.count_in { self.count_bars } else { 0 } }
+    /// The level as a linear gain for the engine.
+    pub fn gain(&self) -> f32 { 10f64.powf(self.level / 20.0) as f32 }
+    /// The Low Latency limit in the engine's frames.
+    pub fn low_frames(&self, rate: f64) -> i64 { (self.low_ms / 1000.0 * rate).round() as i64 }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -177,6 +238,34 @@ mod tests {
     fn a_head_before_the_song_is_trimmed() {
         let t = take_passes(&[Pass { frame: -100.0, offset: 0.0, frames: 1000.0, whole: true }], 1.0, |f| f);
         assert_eq!(t, vec![TakePass { tick: 0.0, offset: 100.0, frames: 900.0, whole: true }]);
+    }
+    #[test]
+    fn a_punch_keeps_only_its_range() {
+        // A take from 2 s to 10 s, punched 4-6 s: 2 s of it, from 2 s into the take.
+        let p = punch_passes(&passes(2.0 * R, 8.0 * R, None, R), 4.0 * R, 6.0 * R);
+        assert_eq!(p, vec![Pass { frame: 4.0 * R, offset: 2.0 * R, frames: 2.0 * R, whole: true }]);
+        // Stopped before the punch-in: nothing.
+        assert!(punch_passes(&passes(0.0, 3.0 * R, None, R), 4.0 * R, 6.0 * R).is_empty());
+        // Stopped inside it: up to the stop.
+        assert_eq!(punch_passes(&passes(0.0, 5.0 * R, None, R), 4.0 * R, 6.0 * R)[0].frames, R);
+        // Over a loop 0-8 s punched 2-3 s: each pass keeps its own second, at its own place in the take.
+        let p = punch_passes(&passes(0.0, 20.0 * R, Some((0.0, 8.0 * R)), R), 2.0 * R, 3.0 * R);
+        assert_eq!(p.iter().map(|x| (x.frame / R, x.offset / R, x.frames / R)).collect::<Vec<_>>(),
+                   vec![(2.0, 2.0, 1.0), (2.0, 10.0, 1.0), (2.0, 18.0, 1.0)]);
+        // Pre-roll: a bar before, never before the start.
+        assert_eq!(punch_preroll(9.0, 4.0), 5.0);
+        assert_eq!(punch_preroll(2.0, 4.0), 0.0);
+    }
+    #[test]
+    fn click_prefs_clean_what_they_read() {
+        let c = ClickPrefs { level: 99.0, sound: 7, count_bars: 50, low_ms: f64::NAN, ..Default::default() }.clean();
+        assert_eq!((c.level, c.sound, c.count_bars, c.low_ms), (6.0, 1, 8, 5.0));
+        assert_eq!(c.count(), 0);
+        assert_eq!(ClickPrefs { count_in: true, count_bars: 2, ..Default::default() }.count(), 2);
+        assert!((ClickPrefs::default().gain() - 0.501).abs() < 0.01);
+        assert_eq!(ClickPrefs::default().low_frames(48000.0), 240);
+        let back: ClickPrefs = serde_json::from_value(serde_json::json!({"on": true, "countIn": true})).unwrap();
+        assert!(back.on && back.count() == 1 && back.level == -6.0);
     }
     #[test]
     fn inputs_name_pairs() {

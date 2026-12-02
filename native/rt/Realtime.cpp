@@ -15,9 +15,6 @@
 #include <os/workgroup.h>
 #include <pthread.h>
 #include <pthread/qos.h>
-#elif defined(_WIN32)
-#include <windows.h>
-#include <avrt.h>
 #endif
 #if defined(__x86_64__) || defined(_M_X64)
 #include <xmmintrin.h>
@@ -81,31 +78,6 @@ RealtimeThread::RealtimeThread(double rate) : rate_(rate > 0 ? rate : 48000) {
             os_release(wg);
         }
     }
-#elif defined(_WIN32)
-    if (!enabled()) {
-        SetThreadPriority(GetCurrentThread(), background() ? THREAD_PRIORITY_BELOW_NORMAL : THREAD_PRIORITY_HIGHEST);
-        return;
-    }
-    static std::once_flag process;
-    std::call_once(process, [] {
-        PROCESS_POWER_THROTTLING_STATE p{};
-        p.Version = PROCESS_POWER_THROTTLING_CURRENT_VERSION;
-        p.ControlMask = PROCESS_POWER_THROTTLING_EXECUTION_SPEED;
-        p.StateMask = 0;  // opted out: full speed
-        SetProcessInformation(GetCurrentProcess(), ProcessPowerThrottling, &p, sizeof p);
-    });
-    THREAD_POWER_THROTTLING_STATE t{};
-    t.Version = THREAD_POWER_THROTTLING_CURRENT_VERSION;
-    t.ControlMask = THREAD_POWER_THROTTLING_EXECUTION_SPEED;
-    t.StateMask = 0;
-    SetThreadInformation(GetCurrentThread(), ThreadPowerThrottling, &t, sizeof t);
-    DWORD task = 0;
-    if (HANDLE h = AvSetMmThreadCharacteristicsW(L"Pro Audio", &task)) {
-        AvSetMmThreadPriority(h, AVRT_PRIORITY_HIGH);
-        mmcss_ = h;
-    } else {
-        SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL);
-    }
 #endif
 }
 
@@ -123,8 +95,6 @@ RealtimeThread::~RealtimeThread() {
     } else if (workgroup_) {
         os_release(static_cast<os_workgroup_t>(workgroup_));  // left when it joined the device's
     }
-#elif defined(_WIN32)
-    if (mmcss_) AvRevertMmThreadCharacteristics(static_cast<HANDLE>(mmcss_));
 #endif
 }
 

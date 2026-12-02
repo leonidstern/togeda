@@ -253,6 +253,7 @@ pub fn run_body(song: &Song, job: &Job, project: &str, snap: &[u8], sources: &[(
         "rate": job.rate,
         "bext": true,
         "stampAt": start_seconds(song) + start / 48000.0,
+        "acid": acid(song, s, e), "tempoNote": tempo_note(song, s, e),
         "folder": if job.stems { out } else { String::new() },
         "m4a": job.m4a,
     }))
@@ -288,16 +289,65 @@ pub fn sound_body(song: &Song, project: &str, snap: &[u8], sources: &[(u32, Stri
         "bpm": song.tempo.as_ref().map_or(song.bpm, |m| m.bpm_at(s)), "num": num, "den": den,
         "passes": passes, "heard": false, "master": 1.0, "format": Format::Float32.code(), "rate": 48000, "bext": true,
         "stampAt": start_seconds(song) + start / 48000.0, "folder": "", "m4a": false,
+        "acid": acid(song, s, e), "tempoNote": tempo_note(song, s, e),
     }))
 }
 
-/// The project's Start Timecode in seconds (Project Settings), for the files' BWF stamp.
-pub fn start_seconds(song: &Song) -> f64 {
-    let v = song.picture.start_tc.as_ref().or_else(|| song.meta_extra.get("startTc"));
-    match v.and_then(Value::as_array) {
-        Some(a) if a.len() >= 2 => a[0].as_f64().unwrap_or(0.0) / a[1].as_f64().unwrap_or(25.0).max(1.0),
-        _ => 0.0,
+/// The one tempo and signature over ticks `s`..`e` (deeper recs 12): None when either changes there (a step, a
+/// ramp, a new signature), so the files carry no tempo of their own.
+pub fn fixed_tempo(song: &Song, s: f64, e: f64) -> Option<(f64, u32, u32)> {
+    let Some(m) = song.tempo.as_ref() else { return Some((song.bpm, song.sig.0, song.sig.1)) };
+    const EPS: f64 = 1e-6;
+    let last = (e - EPS).max(s);
+    let bpm = m.bpm_at(s);
+    let same = |t: f64| (m.bpm_at(t) - bpm).abs() < 1e-9;
+    if !same(last) || m.points.iter().any(|p| p.tick > s && p.tick < e && (!same(p.tick) || !same(p.tick - EPS))) { return None; }
+    let sig = m.sig_at(s);
+    let changes = m.sigs.iter().flat_map(|c| [m.tick_of_bar(c.bar), m.tick_of_bar(c.bar - 1.0)]);
+    if m.sig_at(last) != sig || changes.into_iter().any(|t| t > s && t < e && m.sig_at(t) != sig) { return None; }
+    Some((bpm, sig.0, sig.1))
+}
+
+/// The files' acid chunk (Live, Logic and Togeda read its tempo), only with one tempo over the range.
+pub fn acid(song: &Song, s: f64, e: f64) -> Value {
+    fixed_tempo(song, s, e).map_or(Value::Null, |(bpm, num, den)| json!({"bpm": bpm, "num": num, "den": den}))
+}
+
+/// The files' iXML note on the tempo and where they start on the grid, and the line the export says when there is none to write.
+pub fn tempo_note(song: &Song, s: f64, e: f64) -> String {
+    match fixed_tempo(song, s, e) {
+        Some((bpm, num, den)) => {
+            // Where the file starts on the grid, so a file dropped back in can land on its bar.
+            let bar = bar_at(song, s);
+            let on = (bar - bar.round()).abs() < 1e-6;
+            let at = if on { format!("starts on bar {}", bar.round() as i64 + 1) } else { format!("starts in bar {}", bar.floor() as i64 + 1) };
+            format!("Tempo {} BPM, {num}/{den}, {at}", (bpm * 100.0).round() / 100.0)
+        }
+        None => TEMPO_CHANGES.to_string(),
     }
+}
+/// What the files say, and the export after them, when the tempo or signature changes in the range.
+pub const TEMPO_CHANGES: &str = "The tempo changes in this range, so the files carry no tempo.";
+
+/// Seconds since midnight at the project's start, for the files' BWF stamp (model.ts startSeconds): with a picture,
+/// its first frame's timecode less where it plays in the project, else Project Settings' Start Timecode. Rates are the
+/// listed ones (29.97 is 30000/1001: timecode there runs slow, as Pro Tools counts it), wrapped at a day.
+pub fn start_seconds(song: &Song) -> f64 {
+    let nearest = |want: f64| {
+        let rates = [24000.0 / 1001.0, 24.0, 25.0, 30000.0 / 1001.0, 30.0, 48.0, 50.0, 60000.0 / 1001.0, 60.0];
+        rates.into_iter().fold(24.0, |best: f64, r: f64| if (r - want).abs() < (best - want).abs() - 1e-9 { r } else { best })
+    };
+    let (frames, fps) = if let Some(v) = &song.picture.video {
+        let fps = crate::picture_edit::picture_rate(&song.picture).fps;
+        (v.get("tc").and_then(Value::as_f64).unwrap_or(0.0) - song.picture.at.max(0.0) * fps, fps)
+    } else {
+        match song.picture.start_tc.as_ref().or_else(|| song.meta_extra.get("startTc")).and_then(Value::as_array) {
+            Some(a) if !a.is_empty() => (a[0].as_f64().unwrap_or(0.0), nearest(a.get(1).and_then(Value::as_f64).unwrap_or(25.0))),
+            _ => (0.0, 25.0),
+        }
+    };
+    let day = fps.round() * 86400.0;
+    (((frames % day) + day) % day) / fps
 }
 
 /// A file the app wrote, as `exportDone` names it.
@@ -569,6 +619,22 @@ mod tests {
 
     use super::*;
 
+    /// BWF stamps count from the project's start as Pro Tools does: 01:00:00:00 at 29.97 is 3603.6 s from midnight,
+    /// and a picture sets the start (its first frame 01:00:01:00 at 24 fps, 3 s into the project: 00:59:58:00).
+    #[test]
+    fn the_start_in_seconds_follows_the_rate_and_the_picture() {
+        let doc = loro::LoroDoc::new();
+        let mut e = project::edit::Editor::new(doc, None, "t", project::edit::Env::fixed(0.0));
+        assert_eq!(start_seconds(&e.song()), 0.0);
+        e.set_start_tc(108_000.0, 29.97, false);
+        assert!((start_seconds(&e.song()) - 3603.6).abs() < 1e-9, "{}", start_seconds(&e.song()));
+        e.set_start_tc(25.0 * 86_400.0 + 25.0, 25.0, false);
+        assert!((start_seconds(&e.song()) - 1.0).abs() < 1e-9, "a day wraps");
+        e.add_video_version(&json!({ "id": "v1", "name": "film.mp4", "size": 1, "dur": 120, "w": 1920, "h": 1080, "tc": 86424, "by": "t" }), Some((24.0, false)));
+        e.set_video_at(3.0);
+        assert!((start_seconds(&e.song()) - 3598.0).abs() < 1e-9, "{}", start_seconds(&e.song()));
+    }
+
     #[test]
     fn consolidate_body() {
         let s = song();
@@ -699,6 +765,39 @@ mod tests {
         assert!((tick_at_frames(&s, frames_at(&s, PPQ * 16.0) - PREROLL_FRAMES) - PPQ * 12.0).abs() < 1e-6);
         let b = run_body(&s, &j, "p1", b"ESN1", &[], &[], &|_| None, &[], PPQ * 32.0).unwrap();
         assert_eq!((b["bpm"].clone(), b["start"].clone()), (json!(120.0), json!(384000.0)));
+    }
+
+    #[test]
+    fn the_tempo_goes_into_the_files_only_when_it_holds() {
+        use project::tempo::{SigChange, TempoMap, TempoPoint};
+        let mut s = song();
+        let m = std::rc::Rc::make_mut(&mut s);
+        m.bpm = 120.0;
+        m.sig = (4, 4);
+        m.tempo = None;
+        assert_eq!(acid(&s, 0.0, PPQ * 16.0), json!({"bpm": 120.0, "num": 4, "den": 4}));
+        assert_eq!(tempo_note(&s, 0.0, PPQ * 16.0), "Tempo 120 BPM, 4/4, starts on bar 1");
+        assert_eq!(tempo_note(&s, PPQ * 6.0, PPQ * 16.0), "Tempo 120 BPM, 4/4, starts in bar 2");
+        // A step to 90 at bar 5 and 6/8 from bar 9 (0-based 8).
+        let pt = |id: &str, tick: f64, bpm: f64, ramp: bool| TempoPoint { id: id.into(), tick, bpm, ramp };
+        let sigs = [SigChange { id: "s".into(), bar: 8.0, n: 6, d: 8 }];
+        let m = std::rc::Rc::make_mut(&mut s);
+        m.tempo = Some(TempoMap::new(120.0, &[pt("a", PPQ * 16.0, 90.0, false)], 48000.0, (4, 4), &sigs));
+        assert_eq!(fixed_tempo(&s, 0.0, PPQ * 16.0), Some((120.0, 4, 4)), "up to the step");
+        assert_eq!(fixed_tempo(&s, PPQ * 16.0, PPQ * 32.0), Some((90.0, 4, 4)), "after it, to the new signature");
+        assert_eq!(fixed_tempo(&s, PPQ * 8.0, PPQ * 24.0), None, "across the step");
+        assert_eq!(fixed_tempo(&s, PPQ * 24.0, PPQ * 40.0), None, "across the signature");
+        assert!(acid(&s, PPQ * 8.0, PPQ * 24.0).is_null());
+        assert_eq!(tempo_note(&s, PPQ * 8.0, PPQ * 24.0), TEMPO_CHANGES);
+        // A ramp from bar 1 to bar 5 (the ramp is on the point it ends at): no one tempo anywhere along it.
+        let m = std::rc::Rc::make_mut(&mut s);
+        m.tempo = Some(TempoMap::new(100.0, &[pt("b", PPQ * 16.0, 140.0, true)], 48000.0, (4, 4), &[]));
+        assert_eq!(fixed_tempo(&s, PPQ * 4.0, PPQ * 8.0), None);
+        assert_eq!(fixed_tempo(&s, PPQ * 16.0, PPQ * 20.0), Some((140.0, 4, 4)));
+        let j = Job { stems: false, range: Some((PPQ * 16.0, PPQ * 20.0)), heard: false, format: Format::Int24, rate: 48000, m4a: false, name: String::new(),
+            tracks: vec![], project: String::new(), prints: vec![], tail: 0.0, until_silent: false, gain_db: vec![] };
+        let b = run_body(&s, &j, "p1", b"ESN1", &[], &[], &|_| None, &[], PPQ * 32.0).unwrap();
+        assert_eq!((b["acid"]["bpm"].clone(), b["tempoNote"].clone()), (json!(140.0), json!("Tempo 140 BPM, 4/4, starts on bar 5")));
     }
 
     #[test]

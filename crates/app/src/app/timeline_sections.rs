@@ -13,7 +13,7 @@ use project::PPQ;
 pub struct SectionDrag { pub id: String, pub x0: f32, pub beat0: f64, pub at: f64, pub moved: bool }
 
 /// A name or value typed in place: a section's over its pill, a tempo or signature over the tempo track.
-pub struct Naming { pub x: f32, pub y: f32, pub field: Entity<TextField> }
+pub struct Naming { pub x: f32, pub y: f32, pub w: f32, pub field: Entity<TextField> }
 
 /// A section as the overlay draws it (beats; `color` a palette index).
 #[derive(Clone, Debug, Default)]
@@ -102,16 +102,21 @@ impl Timeline {
         let Some(id) = self.write("Add Section", cx, |e| e.add_marker(beat * PPQ, super::timeline_menu::SECTION_NAMES[n % super::timeline_menu::SECTION_NAMES.len()])) else { return };
         if !self.want_playing { self.rename_section(&id, window, cx); }
     }
-    /// The section's name in a field over its pill: Return keeps it, Esc leaves it.
+    /// The section's name in a field over its pill: Return keeps it, Esc leaves it. What comes after "@" is the section's
+    /// note for agents ("Verse @dark, sparse"); the name stays "Verse".
     pub(super) fn rename_section(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Some(m) = self.doc.as_ref().and_then(|d| d.read(cx).song.markers.iter().find(|m| m.id == id).cloned()) else { return };
-        let f = cx.new(|cx| { let mut f = TextField::new("Section name", cx); f.set_text(m.name.clone(), cx); f.select_whole(cx); f });
+        let f = cx.new(|cx| { let mut f = TextField::new("Name @Togeda note", cx); f.inline(crate::kit::theme::T_MICRO, 14.0, false); f.set_text(m.name.clone(), cx); f.select_whole(cx); f });
         let key = id.to_string();
         self._subs.push(cx.subscribe(&f, move |this: &mut Self, _, ev: &FieldEvent, cx| {
             match ev {
                 FieldEvent::Submit(s) => {
                     let s = s.trim().to_string();
-                    if !s.is_empty() { let k = key.clone(); this.write("Rename Section", cx, |e| e.set_marker(&k, None, Some(&s), None)); }
+                    if !s.is_empty() {
+                        let k = key.clone();
+                        let name = if s.contains('@') { "Rename Section and Note" } else { "Rename Section" };
+                        this.write(name, cx, |e| e.rename_marker_typed(&k, &s));
+                    }
                     this.naming = None;
                 }
                 FieldEvent::Cancel => this.naming = None,
@@ -122,7 +127,7 @@ impl Timeline {
         let x = (self.view.lanes_x() + ((m.tick / PPQ - self.view.x_beats) * self.view.ppb) as f32).max(self.view.lanes_x());
         let h = gpui::Focusable::focus_handle(f.read(cx), cx);
         window.focus(&h, cx);
-        self.naming = Some(Naming { x, y: 0.0, field: f });
+        self.naming = Some(Naming { x: x + 4.0, y: 2.0, w: crate::kit::theme::W_HEADER, field: f });
         cx.notify();
     }
     /// The name field, placed over the section strip (window coordinates from the timeline's area).
@@ -130,12 +135,12 @@ impl Timeline {
         let n = self.naming.as_ref()?;
         let (ox, oy, _, _) = self.area.get();
         Some(gpui::deferred(gpui::anchored().position(gpui::point(px(ox + n.x), px(oy + n.y))).child(
-            gpui::div().occlude().w(px(crate::kit::theme::W_HEADER * 0.6)).child(n.field.clone()),
+            gpui::div().occlude().w(px(n.w)).child(n.field.clone()),
         )).with_priority(1).into_any_element())
     }
 
     /// Duplicate Section, Move Section Earlier/Later, Delete Section and Its Time: every track's clips and automation.
-    fn section_time(&self, id: &str, cx: &gpui::App) -> Option<(f64, f64)> {
+    pub(super) fn section_time(&self, id: &str, cx: &gpui::App) -> Option<(f64, f64)> {
         let (starts, i) = self.starts(id, cx)?;
         sections::time(&starts, i, self.song_end(), super::BEATS_PER_BAR)
     }
@@ -205,22 +210,27 @@ impl Timeline {
             let id = id.clone();
             Swatch::new(None, m.color.is_none(), act(Box::new(move |t, _, cx| { t.write("Section Color", cx, |e| e.set_marker(&id, None, None, Some(None))); })))
         }];
-        for (i, rgb) in project::PALETTE.iter().enumerate() {
+        for (i, rgb) in project::KEPT.iter().map(|&i| (i as usize, &project::PALETTE[i as usize])) {
             let id = id.clone();
             colors.push(Swatch::new(Some(*rgb), m.color.is_some_and(|c| c as usize == i),
                 act(Box::new(move |t, _, cx| { t.write("Section Color", cx, |e| e.set_marker(&id, None, None, Some(Some(i as f64)))); }))));
         }
         let (i1, i2, i3, i4, i5, i6, i7) = (id.clone(), id.clone(), id.clone(), id.clone(), id.clone(), id.clone(), id.clone());
+        let (i8, i9) = (id.clone(), id.clone());
         let lock = m.time;
+        let no_agent = m.no_agent;
         vec![
             MenuItem::Divider,
             MenuItem::new(format!("Play from “{}”", m.name), act(Box::new(move |t, _, _| { t.relocate(s); if !t.want_playing { t.toggle_play(); } }))),
             MenuItem::new(format!("Loop “{}”", m.name), act(Box::new(move |t, _, cx| t.set_loop(crate::looping::Loop { on: true, s, e }, true, cx)))),
             MenuItem::Divider,
             MenuItem::new("Rename Section…", act(Box::new(move |t, w, cx| t.rename_section(&i1, w, cx)))),
+            MenuItem::new(if m.about.is_some() { "Edit Togeda Note…" } else { "Add Togeda Note…" }, act(Box::new(move |t, w, cx| t.edit_note(&i8, w, cx)))),
             MenuItem::colors("Section Color", colors),
             // Logic's Lock SMPTE Position: the section keeps its time when the tempo changes.
             MenuItem::new("Lock to Time", act(Box::new(move |t, _, cx| { t.write(if lock { "Unlock Section" } else { "Lock Section to Time" }, cx, |e| e.set_marker_lock(&[i2.clone()], !lock)); }))).checked(lock),
+            // Agents leave this section's bars as they are (`togeda` refuses a run that changes them).
+            MenuItem::new("Lock from Claude", act(Box::new(move |t, _, cx| { t.write(if no_agent { "Unlock Section for Claude" } else { "Lock Section from Claude" }, cx, |e| e.set_marker_no_agent(&[i9.clone()], !no_agent)); }))).checked(no_agent),
             MenuItem::new("Duplicate Section", act(Box::new(move |t, _, cx| t.duplicate_section(&i3, cx)))),
             MenuItem::new("Move Section Earlier", act(Box::new(move |t, _, cx| t.move_section(&i4, false, cx)))).disabled(first),
             MenuItem::new("Move Section Later", act(Box::new(move |t, _, cx| t.move_section(&i5, true, cx)))).disabled(last),

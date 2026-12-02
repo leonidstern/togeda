@@ -108,7 +108,7 @@ compressors are already going.
   closing the window keeps it running; Window › Togeda (Cmd+0).
 - No Bridge menu. The menu bar icon (`_item.visible`) shows only with
   Settings › General › Show in the menu bar (`ShowInMenuBar` default).
-- One Togeda Settings window (Cmd+,) with tabs General, Plug-ins, MIDI,
+- One Togeda Settings window (Cmd+,) with tabs General, Plug-ins,
   Places (`fillSettings`, rebuilt only when what the tab lists changes; the
   CPU line updates in place).
 - No pairing in the app's UI (Leo 2026-11-30, B3: browsers never reach the
@@ -194,8 +194,7 @@ window's page did, so what follows still holds for the services it calls.
   failures try again up to 5 minutes apart; a refused token is `failed` and
   the window claims it again. `uploads` messages tell the window how each
   goes; `songUploadsPause` holds new ones while the window exports; Quit says
-  how many are left. Tests: `tests/uploads-test.cpp` (Linux CI),
-  `web/scripts/app-upload-e2e.mjs` (local).
+  how many are left. Test: `tests/uploads-test.cpp` (Linux CI).
 - The song file (`web/src/arrange/songFile.ts`): `<Song>.togeda` is a zip
   (the DAWproject exporter's writer, stored) of `togeda.json` (format,
   project id, name), `song.loro` (the song with its history), `comments.loro`
@@ -217,7 +216,7 @@ window's page did, so what follows still holds for the services it calls.
   this browser's other tabs'). A song still only here takes any file's edits
   (they go up at Share and the relay binds the unknown peers then). An online
   song takes only edits whose peers the server already binds to this person
-  (`GET /v1/projects/{id}/peers`) or that are this browser's own peers: CD-55
+  (the removed `GET /v1/projects/{id}/peers`) or that are this browser's own peers: CD-55
   refuses another account's peers (`bad_peer`, and the song could never sync
   past them) and would bind a never-sent peer to this account for good, so
   its real author is refused later; such a file opens as a new song instead. Any other `.togeda`
@@ -226,7 +225,7 @@ window's page did, so what follows still holds for the services it calls.
   shared; plug-in settings into `kept` and, through `storeFxState`, the
   outbox). A `.dawproject` becomes a new local song through the importer.
   `tests/open-file-e2e.mjs` (Linux CI, headless `DAW_BRIDGE_OFFER`) and
-  `web/scripts/song-file-test.mjs` (CI).
+  the file and bring-in tests in `crates/project/src/file.rs` and `crates/editor_core/src/bringin.rs`.
 - Songs only on this computer (`web/src/localProjects.ts`; Leo 2026-11-08
   "online only after sharing"): in the window every New Project starts here,
   with its id made here; the sync client makes the empty song itself
@@ -247,7 +246,7 @@ window's page did, so what follows still holds for the services it calls.
   exactly and answers 409 "not here yet" until the server has those edits;
   `POST /v1/presets` with `id`). Presets, their bodies and settings are kept
   per account in `web/src/kept.ts` for loading offline.
-  `web/scripts/offline-history-e2e.mjs` (local-tests).
+  The api's side: `crates/sync/tests/stack.rs` (`tools/stack.sh`).
 ## The Togeda window (Windows)
 
 Leo 2026-11-10, "go recs" on the Windows spec (W1: recs 1a, 2a, 3a, 8a,
@@ -416,7 +415,11 @@ unit at 48 kHz float (Core Audio converts to the device's rate):
   page: decoded once into `<data>/Native Cache/<sha256>.f32` (interleaved
   float32 at 48 kHz, kept for next time) and paged by a pager thread into a
   96 MB pool (`daw::kPageFrames` pages, `Source::pages`/`pool`), 8 s ahead
-  of the playhead (and the loop's start when it wraps inside that); late
+  of the playhead (and, in a loop, its start and the `kDeclick` frames past its
+  end that fade out under the wrap, whatever the window's length; nothing
+  further past the end; a Play while playing keeps the old place's next
+  pages wanted until 150 ms after the switch, for its fade-out; Mac check
+  2026-12-02, `native-loop-pages-test`); late
   pages fade (`pageFades`). As in the page's streamer, pages are read a page
   at a time across files, heard first first, and with many files the window
   shortens until it asks for at most 60% of the pool (`kWindowPages`: 8 s
@@ -506,6 +509,7 @@ summary); each also runs alone (`build-bridge/<name>`). They live in `native/tes
 |---|---|---|
 | `native-stuck-notes-test [--seed N] [--steps N]` | two MIDI tracks into recording instruments in chains, random note edits, new and deleted clips, loops, jumps, tempo changes, mutes, stop/play and the controllers' track while playing: no pitch stacked, nothing held once every note is deleted, nothing heard after Stop, a live key while stopped sounds alone | 17 s |
 | `native-dropout-test [seconds] [buffer]` | 17 tracks (Test Delay chains, a synth, Main through Test Gain, a file streamed from disk) at 64 frames on the null clock while clips move and come, faders, knobs and the focus change every 20-60 ms: 0 overloads, late returns and disk misses; each cycle's render time | 12 s |
+| `native-loop-pages-test [seconds] [tracks]` | 32 tracks over 8 files played from disk at 64 frames: loops of 0.25-8 s (off page lines, ending where a clip ends) with edits every 250 ms, then loops moved and played from while playing: no page late at a wrap (the fade past the loop's end) or at a Play while playing (the old place's fade-out); each loop sounds | 40 s |
 | `native-rates-test` | at 44.1, 48, 88.2 and 96 kHz: playback equals the export sample for sample, files at other rates resampled to their pitch, a volume step lands on its block, a note's first sample on its frame (playback and print) | 8 s |
 | `native-export-edge-test` | zero-length, past-the-end and one-sample ranges, every Engine Rate into every file rate, Tail Until Silent with an endless and a decaying echo, muted/inactive/soloed tracks, a missing file on a muted track, an empty project, 1000 clips, As Heard stems of groups, a VCA and a return summing to the mix, the same export twice | 2 s |
 | `native-device-test` | the output unplugged, another plugged in (64, then 512 frames) and asleep (`tests/fake-out.h`), while playing, recording and exporting: playhead, song and take kept, every frame heard once as the export has it, the export during sleep the same to the bit | 6 s |
@@ -734,8 +738,8 @@ clips from the renders the window made), prints a routing level's chains side
 by side with the chains tapped (`Chain::setTap`: no block crosses the
 connection), and renders the passes with the engine's own export code, so a
 mix is the page's export sample for sample. Every answer from the app
-that carries a request number needs a case in BridgeClient's reply switch, or
-the page waits out the request's time (`web/scripts/bridge-replies-test.mjs`).
+that carries a request number needs a case in the client's reply switch, or
+the caller waits out the request's time.
 
 - `exportRun {project, snap (base64), sources [[id, sha]], renders, start,
   end, tail, untilSilent, prints [[index, render id]], bpm, num, den, passes

@@ -1,7 +1,6 @@
-//! `togeda serve` and `togeda watch` (the long-running commands), run through the built `togeda`, and against the Node
-//! CLI where one runs here. Node's is found at TOGEDA_NODE (a togeda.mjs), else web/scripts/headless/togeda.mjs of this
-//! checkout; with none that runs (no `vite` beside it, no `node`), the comparisons say so and pass, and the Rust-only
-//! checks still run. The real tools are never needed: serve's warm-up is not ported, so no plug-in host is started.
+//! `togeda serve` and `togeda watch` (the long-running commands), run through the built `togeda`. The Node CLI these
+//! were ported from is deleted (2026-12-02); TOGEDA_NODE can still name an old checkout's togeda.mjs to compare
+//! against, and without it the Rust checks run alone. The real tools are never needed: serve's warm-up is not ported, so no plug-in host is started.
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
 use std::path::{Path, PathBuf};
@@ -12,10 +11,10 @@ use std::time::{Duration, Instant};
 const RS: &str = env!("CARGO_BIN_EXE_togeda");
 
 fn scratch(name: &str) -> PathBuf {
-    // One folder per call: tests run side by side and several make a "probe" folder at once (one's remove_dir_all
-    // under another's create_dir_all failed with "File exists").
-    static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    // Tests run side by side in one process and each probes for Node: a counter keeps their folders apart (one
+    // test's remove_dir_all under another's create_dir_all failed "File exists" on the Mac).
+    static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let d = std::env::temp_dir().join(format!("togeda-live-{name}-{}-{n}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
     std::fs::create_dir_all(&d).unwrap();
@@ -23,7 +22,7 @@ fn scratch(name: &str) -> PathBuf {
 }
 
 fn node_cli() -> Option<PathBuf> {
-    let p = std::env::var("TOGEDA_NODE").map(PathBuf::from).unwrap_or_else(|_| Path::new(env!("CARGO_MANIFEST_DIR")).join("../../web/scripts/headless/togeda.mjs"));
+    let p = PathBuf::from(std::env::var("TOGEDA_NODE").ok()?);
     if !p.exists() { return None; }
     let h = scratch("probe");
     let ok = Command::new("node").arg(&p).arg("help").env("HOME", &h).env("TOGEDA_AUTOSERVE", "0").env("TOGEDA_NO_SERVE", "1").output().is_ok_and(|o| o.status.success());
@@ -482,3 +481,35 @@ fn serve_and_tui_refuse_a_guarded_run() {
 
 #[allow(dead_code)]
 fn _unused(_: BufReader<std::io::Empty>) { let _ = std::io::empty().lines(); }
+
+#[test]
+fn a_section_added_inside_a_locked_section_is_refused() {
+    let root = scratch("section-lock");
+    let p = project(&root, "lock");
+    let p = p.to_str().unwrap();
+    for args in [&[p, "1", "Intro"][..], &[p, "9", "Verse"], &[p, "Verse", "lock"]] {
+        let mut a = vec!["section"]; a.extend_from_slice(args);
+        let (code, _, err) = togeda(&a);
+        assert_eq!(code, 0, "{err}");
+    }
+    let (code, _, err) = togeda(&["section", p, "17", "Bridge"]);
+    assert_eq!(code, 4, "a new section would end the Verse's lock at bar 16: {err}");
+    let (code, list, err) = togeda(&["section", p, "list"]);
+    assert_eq!(code, 0, "{err}");
+    assert!(!list.contains("Bridge"), "nothing saved: {list}");
+}
+
+#[test]
+fn a_lock_range_starting_before_the_first_section_is_refused() {
+    let root = scratch("plan-lock-lead");
+    let p = project(&root, "lead");
+    let p = p.to_str().unwrap();
+    let (code, _, err) = togeda(&["section", p, "5", "Verse"]);
+    assert_eq!(code, 0, "{err}");
+    let (code, _, err) = togeda(&["plan", p, "--lock", "1-8"]);
+    assert_ne!(code, 0, "bars 1-4 have no section to lock");
+    assert!(err.contains("before the first section"), "{err}");
+    let (code, list, err) = togeda(&["section", p, "list"]);
+    assert_eq!(code, 0, "{err}");
+    assert!(!list.contains("locked from Claude"), "nothing locked: {list}");
+}

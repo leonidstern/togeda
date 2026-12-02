@@ -19,6 +19,40 @@ pub fn save_buffer(frames: u32) {
     crate::prefs::set("buffer", frames.into());
 }
 
+/// The Output Device this Mac keeps (prefs "outputDevice", a Core Audio UID); None follows System Settings.
+pub fn saved_device() -> Option<String> {
+    crate::prefs::get_str("outputDevice").filter(|u| !u.is_empty())
+}
+/// The kept Output Device's name, for when it isn't connected.
+pub fn saved_device_name() -> String {
+    crate::prefs::get_str("outputDeviceName").unwrap_or_default()
+}
+pub fn save_device(uid: &str, name: &str) {
+    crate::prefs::set("outputDevice", uid.into());
+    crate::prefs::set("outputDeviceName", name.into());
+}
+
+/// The Output Device menu's choices: "" (System Output, naming what it plays now) first, then every output; a kept
+/// device that isn't connected stays listed so the pick still reads.
+pub fn device_options(out: &NativeOutInfo) -> Vec<(String, String)> {
+    let system = if out.picked.is_empty() && !out.device.is_empty() { format!("System Output ({})", out.device) } else { "System Output".to_string() };
+    let mut v = vec![(String::new(), system)];
+    v.extend(out.devices.iter().map(|d| (d.uid.clone(), d.name.clone())));
+    if !out.picked.is_empty() && !out.devices.iter().any(|d| d.uid == out.picked) {
+        let name = saved_device_name();
+        v.push((out.picked.clone(), if name.is_empty() { "Picked output".into() } else { name }));
+    }
+    v
+}
+
+/// Said under the Output Device menu when the picked one isn't the one playing (unplugged).
+pub fn device_line(out: &NativeOutInfo) -> Option<String> {
+    if out.picked.is_empty() || out.uid == out.picked || out.devices.is_empty() { return None; }
+    let name = out.devices.iter().find(|d| d.uid == out.picked).map(|d| d.name.clone()).unwrap_or_else(saved_device_name);
+    let name = if name.is_empty() { "The picked output".to_string() } else { name };
+    Some(format!("{name} isn't connected: playing {}.", if out.device.is_empty() { "the system's output" } else { &out.device }))
+}
+
 /// The Engine Rate choices (Leo 2026-12-02, Ableton's way: a setting of this Mac, not of the project). The engine,
 /// plug-ins and interface run at it; files and the project's own frames are converted to it.
 pub const ENGINE_RATES: [u32; 4] = [44100, 48000, 88200, 96000];
@@ -100,6 +134,10 @@ pub struct AudioStatus {
     pub notes: Vec<String>,
     /// Files the app said it doesn't have, so each is said once.
     pub said_missing: Vec<String>,
+    /// Of those, the ones not said yet: one line for all of them at `take_notes` (states come 20 times a second).
+    pub missing_new: usize,
+    /// The plug-ins Low Latency Monitoring has switched off now (recs 4; the app's `nativeLowLatency` answer).
+    pub low_off: Vec<String>,
     /// Counts every change, so a view redraws only when something it shows moved.
     pub stamp: u64,
 }
@@ -147,6 +185,12 @@ impl AudioStatus {
             if *rec_full { self.rec_full = true; self.stamp += 1; }
         }
         let changed = match msg {
+            ServerMsg::NativeLowLatency { off } => {
+                if *off == self.low_off { return false; }
+                if !off.is_empty() { self.notes.push(format!("Low Latency Monitoring: {} off while recording", off.join(", "))); }
+                self.low_off = off.clone();
+                true
+            }
             ServerMsg::Native { out: Some(out), .. } | ServerMsg::NativeOut { out } => {
                 let c = self.out.as_ref() != Some(out) || self.why.is_some();
                 // Back after the output went away (recs 24): where it plays now, once.
@@ -231,11 +275,16 @@ impl AudioStatus {
     pub fn note_missing(&mut self, hashes: &[String]) {
         let fresh: Vec<&String> = hashes.iter().filter(|h| !self.said_missing.contains(h)).collect();
         if fresh.is_empty() { return; }
-        self.notes.push(missing_line(fresh.len()));
+        self.missing_new += fresh.len();
         self.said_missing.extend(fresh.into_iter().cloned());
     }
-    /// The lines waiting for the info bar, oldest first.
-    pub fn take_notes(&mut self) -> Vec<String> { std::mem::take(&mut self.notes) }
+    /// The lines waiting for the info bar, oldest first, each said once (the same error again, files counted together).
+    pub fn take_notes(&mut self) -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        for l in std::mem::take(&mut self.notes) { if !out.contains(&l) { out.push(l); } }
+        if self.missing_new > 0 { out.push(missing_line(std::mem::take(&mut self.missing_new))); }
+        out
+    }
     /// Calibrate starts (false when one already runs).
     pub fn calibrate_begin(&mut self) -> bool {
         if self.calibration == Calibration::Running { return false; }
@@ -400,6 +449,11 @@ mod tests {
         assert_eq!(st.take_notes(), vec!["A file of this project isn't in its folder yet, so it plays silent in Native. Togeda copies them there within a minute.".to_string()]);
         st.take(&state(&["h1", "h2", "h3"]));
         assert_eq!(st.take_notes(), vec!["2 files of this project aren't in its folder yet, so they play silent in Native. Togeda copies them there within a minute.".to_string()]);
+        // Files coming in one state at a time, and an error said again after another: one line each.
+        for h in ["h4", "h5", "h6", "h7"] { st.take(&state(&[h])); }
+        st.notes.extend(["Gone".to_string(), "Back".to_string(), "Gone".to_string()]);
+        assert_eq!(st.take_notes(), vec!["Gone".to_string(), "Back".to_string(),
+            "4 files of this project aren't in its folder yet, so they play silent in Native. Togeda copies them there within a minute.".to_string()]);
     }
 
     #[test]
@@ -421,7 +475,7 @@ mod tests {
     }
 
     fn out(buffer: i64) -> NativeOutInfo {
-        NativeOutInfo { buffer, min: 64, max: 2048, rate: 48000.0, device_ms: 4.5, device: "MacBook Pro Speakers".into(), can_exclusive: None, exclusive: None, note: None }
+        NativeOutInfo { buffer, min: 64, max: 2048, rate: 48000.0, device_ms: 4.5, device: "MacBook Pro Speakers".into(), can_exclusive: None, exclusive: None, note: None, devices: vec![], uid: String::new(), picked: String::new() }
     }
 
     #[test]

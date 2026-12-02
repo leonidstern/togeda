@@ -1,5 +1,4 @@
-# The GPUI editor's benches on the Mac Studio (Leo 2026-12-01, "run"): native Loro vs loro-crdt Wasm opening the
-# same big project, and the GPUI timeline's frame times on a real GPU. Manual only, on the self-hosted Mac.
+# The GPUI editor's benches on the Mac Studio (Leo 2026-12-01, "run"): native Loro opening a big project, and the GPUI timeline's frame times on a real GPU. Manual only, on the self-hosted Mac.
 name: GPUI bench
 
 on:
@@ -27,17 +26,17 @@ jobs:
       - name: Machine
         run: |
           { sysctl -n machdep.cpu.brand_string; sysctl -n hw.memsize; sw_vers; } | tee machine.txt
-      - name: Fixture
-        working-directory: crates/project
-        run: npm i --no-audit --no-fund && node make-fixture.mjs
-      - name: Open, native vs Wasm
-        working-directory: crates/project
-        run: |
-          cargo build --release --bin bench
-          ../../target/release/bench ../fixtures/big.togeda 10 2>&1 | tee ../../open-native.txt
-          node bench-js.mjs ../fixtures/big.togeda 10 2>&1 | tee ../../open-wasm.txt
       - name: Metal toolchain (GPUI's shaders)
         run: xcrun -sdk macosx metal --version >/dev/null 2>&1 || xcodebuild -downloadComponent MetalToolchain
+      - name: Fixture
+        shell: bash
+        run: cargo run --release -p gpui-timeline --bin mkproject -- "$RUNNER_TEMP/big" --big 100x50 | tail -1 | tee big-path.txt
+      - name: Open
+        working-directory: crates/project
+        shell: bash
+        run: |
+          cargo build --release --bin bench
+          ../../target/release/bench "$(cat ../../big-path.txt)" 10 2>&1 | tee ../../open-native.txt
       - name: GPUI timeline
         # Needs a window and a GPU: under the hidden CI user there may be no window server, so each run gets 90 s
         # and the step never fails the job (the open numbers above still upload). "no frames" in timeline.txt says so.
@@ -47,7 +46,7 @@ jobs:
         run: |
           cargo build --release
           for i in 1 2 3; do
-            perl -e 'alarm 90; exec @ARGV' ../../target/release/gpui-timeline --bench ../fixtures/big.togeda 2>&1 | tee -a ../../timeline.txt
+            perl -e 'alarm 90; exec @ARGV' ../../target/release/gpui-timeline --bench "$(cat ../../big-path.txt)" 2>&1 | tee -a ../../timeline.txt
             echo "run $i exit ${PIPESTATUS[0]} (142 = no frames in 90 s: no window server for this user)" | tee -a ../../timeline.txt
           done
       - uses: actions/upload-artifact@v4

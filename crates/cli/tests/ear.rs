@@ -1,6 +1,5 @@
 //! `match-groove` and `words` through the built `togeda`, with a stand-in togeda-render that answers `music` with a
-//! recorded groove (parity/fake-render.sh, always: its numbers are asserted; the real togeda-render is checked by
-//! the parity run on a Mac, .github/workflows/cli-parity-mac.yml).
+//! recorded groove (tests/fake-render/fake-render.sh, always: its numbers are asserted).
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -18,7 +17,7 @@ fn scratch(name: &str) -> PathBuf {
     d
 }
 fn render() -> String {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("parity/fake-render.sh").to_string_lossy().to_string()
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fake-render/fake-render.sh").to_string_lossy().to_string()
 }
 
 #[cfg(unix)]
@@ -63,6 +62,11 @@ fn match_groove_reads_music_and_keeps_a_profile_groove() {
     std::fs::write(taste.join("words.json"), r#"[{"word":"dark","project":"other","from":1,"to":2,"x":{},"at":1}]"#).unwrap();
     let (ok, out) = togeda(&["words", &p], &env);
     assert!(ok && out == "no new examples here, and no section's vibe words have examples (1 word known: dark)", "{out}");
+    // A section's note is its vibe words: "Verse @dark" is compared with dark's examples.
+    let (ok, out) = togeda(&["section", &p, "1", "Verse @dark"], &env);
+    assert!(ok, "{out}");
+    let (ok, out) = togeda(&["words", &p], &env);
+    assert!(ok && out.contains("Verse (bars 1-2), \"dark\": sounds like your \"dark\""), "{out}");
     // A bar range marked as a word's example is heard (a dry bounce, then the ear).
     assert!(togeda(&["plan", &p, "--means", "dark=1-2"], &env).0);
     let (ok, out) = togeda(&["words", &p], &env);

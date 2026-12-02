@@ -115,6 +115,7 @@ fn help_lines() -> Vec<String> {
     l.push(ops_alt::ALT_LINE.into());
     l.push(ops_alt::FOLD_LINE.into());
     l.push(PLUGINS_LINE.into());
+    l.push(ops_alt::FIND_AUDIO_LINE.into());
     l.extend(OPS.iter().chain(ops_mix::OPS2.iter()).chain(ops_edit::OPS3.iter()).chain(ops_project::OPS_PROJECT.iter()).chain(ops_midi::OPS4.iter()).chain(ops_music::OPS5.iter()).chain(ops_ear::OPS_EAR.iter()).chain(ops_fx::OPS_FX.iter()).chain(ops_render::OPS_RENDER.iter()).chain(ops_audio::OPS_AUDIO.iter()).chain(ops_loop::OPS_LOOP.iter()).chain(ops_spectrum::OPS_SPECTRUM.iter()).chain(ops_measure::OPS_MEASURE.iter()).chain(process::OPS_PROCESS.iter()).chain(ops_video::OPS_VIDEO.iter()).chain(ops_conform::OPS_CONFORM.iter()).chain(ops_kit::OPS_KIT.iter()).filter(|o| o.name != "color").map(|o| format!("togeda {:<62} {}", o.usage, o.help)));
     l.push("togeda batch <project> [<file> | - | --lines '<line>\\n<line>…']   many commands in one open and save: lines of \"<command> <args…>\" without the project".into());
     l.push("togeda guide [<section> | --sections]   how to work as an agent: notation, commands, checking a bounce (the repo's togeda skill); one section by a word of its heading".into());
@@ -146,36 +147,6 @@ fn what_of(cmd: &str, args: &[String]) -> String {
     std::iter::once(cmd.to_string()).chain(args.iter().map(|x| if x.chars().any(char::is_whitespace) && !x.contains(['"', '\'']) { format!("\"{x}\"") } else { x.clone() })).collect::<Vec<_>>().join(" ")
 }
 
-/// The empty project, as the relay and the window make one (localProjects.ts startSong).
-fn genesis(doc: &loro::LoroDoc, name: &str) -> Result<()> {
-    use loro::{LoroValue, TreeParentId};
-    let meta = doc.get_map("meta");
-    meta.insert("schema", LoroValue::I64(1))?;
-    meta.insert("ppq", LoroValue::I64(960))?;
-    meta.insert("rate", LoroValue::I64(48000))?;
-    meta.insert("bpm", LoroValue::I64(120))?;
-    meta.insert("sig", LoroValue::from(vec![LoroValue::I64(4), LoroValue::I64(4)]))?;
-    let tree = doc.get_tree("structure");
-    let master = tree.create(TreeParentId::Root)?;
-    let m = tree.get_meta(master)?;
-    m.insert("kind", "master")?;
-    m.insert("name", "Master")?;
-    meta.insert("masterId", master.to_string())?;
-    let track = tree.create(TreeParentId::Root)?;
-    let d = tree.get_meta(track)?;
-    d.insert("kind", "audio")?;
-    d.insert("name", "Audio 1")?;
-    d.insert("color", LoroValue::I64(0))?;
-    d.insert("volumeDb", LoroValue::I64(0))?;
-    d.insert("pan", LoroValue::I64(0))?;
-    d.insert("mute", false)?;
-    doc.set_next_commit_origin("sys:genesis");
-    doc.commit();
-    meta.insert("name", name)?;
-    doc.commit();
-    Ok(())
-}
-
 fn new_project(a: &Args, agent: &str) -> Result<String> {
     use togeda_project::edit::{Editor, Env};
     let dir = resolve(a.pos.first().map_or("", |s| s));
@@ -184,49 +155,17 @@ fn new_project(a: &Args, agent: &str) -> Result<String> {
     ops_alt::new_checks(&dir, a)?;
     for sub in ["Audio Files", "Bounced Files", "Backups"] { std::fs::create_dir_all(dir.join(sub))?; }
     let doc = loro::LoroDoc::new();
-    genesis(&doc, &name)?;
+    togeda_project::edit::genesis(&doc, &name, true)?;
     let file = dir.join(format!("{}.togeda", basename(&dir)));
     let ed = Editor::new(doc, None, "agent", Env::real());
     let mut o = Open { file, dir: dir.clone(), own: dir, ed, project: uuid(), name: name.clone(), plugins: Default::default(), versions: vec![], read: None, agent: agent.into(), what: String::new(), read_only: false, comments_changed: false, parts_changed: false };
-    // --from <project>: a template: its tracks, returns, groups, faders, pans, routing, Main's level, tempo and
-    // signature; no clips, audio or automation. --sections brings its sections too.
+    // --from <project>: a template (as File › Save as Template… makes): its tracks, groups and returns with their
+    // plug-ins and settings, sends, routing, faders, pans, Main's level and plug-ins, tempo and signature; no clips,
+    // audio or automation past the start. --sections brings its sections too.
     if let Some(from) = a.flags.get("from") {
         let from = from.clone().unwrap_or_else(|| "true".into());
         let src = open(&from)?;
-        let sg = src.ed.song();
-        // (a rack on a return or Main isn't copied: refused rather than its plug-ins coming loose)
-        let racked = sg.returns.iter().find(|t| !t.racks.is_empty()).map(|t| t.name.clone()).or_else(|| sg.main.as_ref().filter(|m| !m.racks.is_empty()).map(|_| "Main".to_string()));
-        if let Some(name) = racked { bail!("new --from: {name} has a rack, which a template doesn't copy yet (ungroup it in the template first)"); }
-        // Plug-ins on returns and Main come with their settings (a track's own are copyTracksFrom's: not ported).
-        let copy_fx = |ed: &mut Editor, from: &togeda_project::types::Track, to: &str| {
-            for f in &from.fx {
-                ed.add_fx(to, &togeda_project::edit::NewFx { key: f.key.clone(), plugin: f.plugin.clone(), name: f.name.clone(), vendor: f.vendor.clone(), format: f.format.clone(), inst: false }, true);
-                for pid in print::js_key_order(f.params.keys()) { ed.set_fx_param(to, &f.key, pid, f.params[pid], true); }
-                if f.bypass { ed.set_fx_bypass(to, &f.key, true); }
-                if let Some(st) = ops_fx::stored_state(&src, f).filter(|x| !x.is_empty()) {
-                    let ps: Vec<togeda_project::edit::FxParam> = f.info.as_ref().and_then(|i| i.as_array()).map(|a| a.iter().map(|x| togeda_project::edit::FxParam {
-                        id: x["id"].as_str().unwrap_or("").into(), name: x["name"].as_str().unwrap_or("").into(), unit: x["unit"].as_str().unwrap_or("").into(), text: x["text"].as_str().unwrap_or("").into(),
-                        steps: x["steps"].as_i64().unwrap_or(0), v: f.params.get(x["id"].as_str().unwrap_or("")).copied().unwrap_or(0.0) }).collect()).unwrap_or_default();
-                    ed.set_fx_state(to, &f.key, &f.plugin, &st, &ps);
-                }
-            }
-        };
-        o.ed.set_tempo(sg.bpm, 0.0);
-        if (sg.sig.0, sg.sig.1) != (4, 4) { o.ed.set_sig(sg.sig.0 as u32, sg.sig.1 as u32); }
-        if !sg.tracks.is_empty() { let ids: Vec<String> = o.ed.song().tracks.iter().map(|t| t.id.clone()).collect(); for id in ids { o.ed.delete_track(&id); } }
-        for r in &sg.returns {
-            let Some(id) = o.ed.add_return(&r.name) else { continue };
-            o.ed.set_track(&id, togeda_project::edit::TrackFields { volume_db: Some(r.volume_db), pan: Some(r.pan), mute: Some(r.mute), color: Some(r.color), ..Default::default() });
-            copy_fx(&mut o.ed, r, &id);
-        }
-        if !sg.tracks.is_empty() { o.ed.copy_template_tracks(&src.ed)?; }
-        let files: Vec<String> = o.ed.song().files.iter().filter(|f| !f.deleted).map(|f| f.hash.clone()).collect();
-        if !files.is_empty() { o.ed.delete_files(&files); }
-        if let Some(m) = &sg.main {
-            o.ed.set_master_volume(m.volume_db);
-            if let Some(dm) = o.ed.song().main.as_ref().map(|d| d.id.clone()) { copy_fx(&mut o.ed, m, &dm); }
-        }
-        if a.has("sections") { for k in &sg.markers { o.ed.add_marker(k.tick, &k.name); } }
+        o.ed.make_template_from(&src.ed, false, a.has("sections"));
         o.plugins = src.plugins.clone();
         o.ed.commit();
     }
@@ -294,8 +233,9 @@ pub(crate) fn run(mut argv: Vec<String>) -> Result<String> {
     if cmd == "library" { return library::library(&rest, as_json, &agent); }
     if cmd == "alt" { return ops_alt::alt(&rest, as_json, &wrap); }
     if cmd == "fold" { return ops_alt::fold_cmd(&rest, as_json, &wrap); }
+    if cmd == "find-audio" { return ops_alt::find_audio_cmd(&rest, as_json, &wrap); }
     if cmd == "__dump" {
-        // Hidden, for parity/run.mjs: the project's documents as Loro holds them (song and comments), as JSON.
+        // Hidden, for tests: the project's documents as Loro holds them (song and comments), as JSON.
         let o = open(rest.first().map_or("", |x| x))?;
         let v = serde_json::json!({ "song": serde_json::to_value(o.ed.doc.get_deep_value())?, "comments": o.ed.comments.as_ref().map(|c| serde_json::to_value(c.get_deep_value())).transpose()? });
         return Ok(v.to_string());
@@ -336,7 +276,7 @@ pub(crate) fn run(mut argv: Vec<String>) -> Result<String> {
     o.ed.doc.commit();
     let before = o.ed.doc.oplog_vv();
     let look = if op.write && (dry || as_json) { let sg = o.ed.song(); Some(data(&o, &sg)) } else { None };
-    // Bars locked from Claude in the Plan row: a write run that changes them is refused, nothing saved.
+    // Sections locked from Claude: a write run that changes them is refused, nothing saved.
     let guard = if op.write { ops_project::lock_guard(&o) } else { None };
     if op.write { ops_alt::set_icon(&mut o, &agent, &icon); }
     let r = (op.run)(&mut o, &a)?;

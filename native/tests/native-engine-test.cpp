@@ -14,8 +14,10 @@
 #include <vector>
 
 #include "Host.h"
+#include "KeepAwake.h"
 #include "NativeEngine.h"
 #include "NativeOut.h"
+#include "test-wav.h"
 #include "daw/player.h"
 #include "daw/snapshot_io.h"
 
@@ -95,20 +97,7 @@ int main() {
     const fs::path dir = fs::temp_directory_path() / ("native-engine-test-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
     fs::create_directories(dir);
     const fs::path file = dir / "tone.wav";
-    {
-        Bytes w;
-        const uint32_t bytes = uint32_t(pcm.size() * 2);
-        w.b = {'R', 'I', 'F', 'F'};
-        w.put(uint32_t(36 + bytes));
-        for (char c : std::string("WAVEfmt ")) w.put(c);
-        w.put(uint32_t(16)), w.put(uint16_t(1)), w.put(uint16_t(2)), w.put(uint32_t(kRate)), w.put(uint32_t(kRate * 4));
-        w.put(uint16_t(4)), w.put(uint16_t(16));
-        for (char c : std::string("data")) w.put(c);
-        w.put(bytes);
-        const auto* p = reinterpret_cast<const uint8_t*>(pcm.data());
-        w.b.insert(w.b.end(), p, p + bytes);
-        writeFile(file, std::string(w.b.begin(), w.b.end()));
-    }
+    twav::writePcm16(file, pcm, kRate, 2);
     const std::string kHash(64, 'a'), kGone(64, 'b');
 
     const std::vector<Clip> clips = {{0, 1000, 60000, 0, 4800, 9600}, {0, 70000, 50000, 24000, 0, 2400}, {1, 130000, 20000, 0, 0, 0}};
@@ -128,7 +117,9 @@ int main() {
     // Files decode side by side: the missing one can be reported before the other is in.
     for (int i = 0; i < 400 && engine.held() < 1; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(5));
     engine.setLoop(true, 100000, 150000);
+    expect(!KeepAwake::held(), "nothing keeps the Mac awake before Play");
     engine.play(0);
+    expect(KeepAwake::held(), "Play keeps the Mac from idle sleep (deeper recs 13)");
 
     // The reference: the same snapshot, the same samples, straight into daw::Player.
     daw::Snapshot ref;
@@ -214,6 +205,7 @@ int main() {
     expect(st.peaks.size() == 2 && st.peaks[0] > 0 && st.peaks[1] > 0, "track and Main meters move");
 
     engine.stop();
+    expect(!KeepAwake::held(), "and Stop lets it sleep again");
     float l[128], r[128];
     engine.render(l, r, 128);
     engine.render(l, r, 128);
@@ -281,20 +273,7 @@ int main() {
             wp[std::size_t(i) * 2 + 1] = int16_t(std::lround(9000 * std::sin(2 * 3.14159265358979323846 * 330 * i / kRate)));
         }
         const fs::path wfile = dir / "warp.wav";
-        {
-            Bytes wv;
-            const uint32_t bytes = uint32_t(wp.size() * 2);
-            wv.b = {'R', 'I', 'F', 'F'};
-            wv.put(uint32_t(36 + bytes));
-            for (char c : std::string("WAVEfmt ")) wv.put(c);
-            wv.put(uint32_t(16)), wv.put(uint16_t(1)), wv.put(uint16_t(2)), wv.put(uint32_t(kRate)), wv.put(uint32_t(kRate * 4));
-            wv.put(uint16_t(4)), wv.put(uint16_t(16));
-            for (char c : std::string("data")) wv.put(c);
-            wv.put(bytes);
-            const auto* p = reinterpret_cast<const uint8_t*>(wp.data());
-            wv.b.insert(wv.b.end(), p, p + bytes);
-            writeFile(wfile, std::string(wv.b.begin(), wv.b.end()));
-        }
+        twav::writePcm16(wfile, wp, kRate, 2);
         const std::string kWarpHash(64, 'c');
         NativeEngine w(NativeEngine::Locate([&](const std::string& h) -> fs::path { return h == kWarpHash ? wfile : fs::path(); }));
         NativeEngine::Render r;
@@ -396,20 +375,7 @@ int main() {
             lp[std::size_t(i) * 2 + 1] = int16_t(std::lround(7000 * std::sin(2 * 3.14159265358979323846 * 97 * i / kSrcRate)));
         }
         const fs::path longFile = dir / "long.wav";
-        {
-            Bytes w;
-            const uint32_t bytes = uint32_t(lp.size() * 2);
-            w.b = {'R', 'I', 'F', 'F'};
-            w.put(uint32_t(36 + bytes));
-            for (char c : std::string("WAVEfmt ")) w.put(c);
-            w.put(uint32_t(16)), w.put(uint16_t(1)), w.put(uint16_t(2)), w.put(uint32_t(kSrcRate)), w.put(uint32_t(kSrcRate * 4));
-            w.put(uint16_t(4)), w.put(uint16_t(16));
-            for (char c : std::string("data")) w.put(c);
-            w.put(bytes);
-            const auto* p = reinterpret_cast<const uint8_t*>(lp.data());
-            w.b.insert(w.b.end(), p, p + bytes);
-            writeFile(longFile, std::string(w.b.begin(), w.b.end()));
-        }
+        twav::writePcm16(longFile, lp, kSrcRate, 2);
         const std::string kLongHash(64, 'c');
         const auto locate = NativeEngine::Locate([&](const std::string& h) -> fs::path { return h == kLongHash ? longFile : fs::path(); });
         NativeEngine mem(locate), disk(locate, dir / "cache");
@@ -493,20 +459,7 @@ int main() {
         std::vector<int16_t> mp(std::size_t(kSecs) * kSrcRate);
         for (std::size_t i = 0; i < mp.size(); ++i) mp[i] = int16_t(std::lround(9000 * std::sin(2 * 3.14159265358979323846 * 210 * double(i) / kSrcRate)));
         const fs::path manyFile = dir / "many.wav";
-        {
-            Bytes w;
-            const uint32_t bytes = uint32_t(mp.size() * 2);
-            w.b = {'R', 'I', 'F', 'F'};
-            w.put(uint32_t(36 + bytes));
-            for (char c : std::string("WAVEfmt ")) w.put(c);
-            w.put(uint32_t(16)), w.put(uint16_t(1)), w.put(uint16_t(1)), w.put(uint32_t(kSrcRate)), w.put(uint32_t(kSrcRate * 2));
-            w.put(uint16_t(2)), w.put(uint16_t(16));
-            for (char c : std::string("data")) w.put(c);
-            w.put(bytes);
-            const auto* p = reinterpret_cast<const uint8_t*>(mp.data());
-            w.b.insert(w.b.end(), p, p + bytes);
-            writeFile(manyFile, std::string(w.b.begin(), w.b.end()));
-        }
+        twav::writePcm16(manyFile, mp, kSrcRate, 1);
         Bytes s;
         s.b = {'E', 'S', 'N', '1'};
         s.put(uint16_t(1)), s.put(uint16_t(0));
@@ -702,7 +655,7 @@ int main() {
         {  // recs 17: written to disk as it recorded, the same frames
             std::error_code ec;
             const auto size = take.file.empty() ? 0 : fs::file_size(take.file, ec);
-            expect(!take.file.empty() && !take.full && size == 44 + take.pcm.size() * 4,
+            expect(!take.file.empty() && !take.full && size == TakeFile::kHeader + take.pcm.size() * 4,
                    "the take is on disk as it recorded, every frame (" + take.file.filename().string() + ", " + std::to_string(size) + " bytes)");
             fs::remove_all(takes, ec);
         }

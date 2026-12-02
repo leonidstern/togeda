@@ -228,4 +228,105 @@ mod tests {
         l.stopped();
         assert_eq!(l.cuts().get("t"), Some(&Over { from: 0.0, to: f64::INFINITY }));
     }
+
+    // The rest of web/scripts/launcher-test.mjs, one for one.
+    fn clip(id: &str, o: f64, n: f64, len: f64) -> LaunchClip { LaunchClip::plain(id, Some(&id.repeat(64)[..64]), o, n, len, true) }
+    fn ends(ps: &[Piece]) -> f64 { ps.iter().map(|p| p.start + p.length).fold(f64::MIN, f64::max) }
+
+    #[test]
+    fn a_launch_lands_on_the_bar_after_and_quantize_off_starts_right_there() {
+        let (ppq, bpm, rate) = (960.0, 120.0, 48000.0);
+        let tt = |f: f64| f / rate * (bpm / 60.0) * ppq;
+        let tf = |t: f64| (t / ppq * (60.0 / bpm) * rate).round();
+        assert_eq!(boundary(100000.0, 4.0 * ppq, tt, tf), 192000.0);
+        assert_eq!(boundary(96000.0, 4.0 * ppq, tt, tf), 96000.0);
+        assert_eq!(boundary(30000.0, ppq, tt, tf), 48000.0);
+        assert_eq!(boundary(12345.0, 0.0, tt, tf), 12345.0);
+    }
+
+    #[test]
+    fn switching_and_stopping_cut_on_the_same_frame() {
+        let mut l = Launcher::default();
+        l.launch("t1", clip("a", 0.0, 400.0, 400.0), 1000.0);
+        let ps = l.pieces(0.0);
+        assert_eq!((ps[0].start, ps[0].offset, ps[0].length), (1000.0, 0.0, 400.0));
+        assert_eq!(ps[..4].iter().map(|p| p.start).collect::<Vec<_>>(), [1000.0, 1400.0, 1800.0, 2200.0]);
+        assert!(l.overridden("t1") && l.cuts()["t1"].from == 1000.0);
+        assert_eq!(l.state("t1", 500.0).pending.as_deref(), Some("a"));
+        assert_eq!(l.state("t1", 1100.0).playing.as_deref(), Some("a"));
+        assert!((l.state("t1", 1500.0).phase - 0.25).abs() < 1e-9);
+        l.launch("t1", clip("b", 50.0, 1000.0, 800.0), 2100.0);
+        let ps = l.pieces(1900.0);
+        let (a, b): (Vec<_>, Vec<_>) = ps.into_iter().partition(|p| p.id == "a");
+        assert_eq!((ends(&a), b[0].start), (2100.0, 2100.0), "the old clip stops on the frame the new one starts");
+        assert_eq!((b[0].offset, b[0].length, b[1].start), (50.0, 800.0, 2900.0));
+        l.stop_track("t1", 3300.0);
+        assert_eq!(ends(&l.pieces(2000.0)), 3300.0);
+        assert!(l.overridden("t1") && l.state("t1", 3400.0).playing.is_none());
+    }
+
+    #[test]
+    fn a_jump_keeps_the_loops_place_also_when_warped() {
+        let mut j = Launcher::default();
+        j.launch("t2", clip("c", 0.0, 400.0, 400.0), 0.0);
+        j.jump(500.0, 10000.0);
+        let ps = j.pieces(10000.0);
+        assert_eq!((ps[0].start, ps[0].offset, ps[1].start), (9900.0, 0.0, 10300.0));
+        // 800 source frames at twice the speed fill a 400-frame loop.
+        let mut w = LaunchClip::plain("w", Some("w"), 0.0, 800.0, 400.0, true);
+        w.out = 400.0;
+        w.src_at = Arc::new(|i| i * 2.0);
+        let mut wl = Launcher::default();
+        wl.launch("t7", w, 0.0);
+        let ps = wl.pieces(0.0);
+        assert_eq!((ps[0].length, ps[1].start, ps[0].offset), (400.0, 400.0, 0.0));
+        wl.jump(100.0, 1100.0);
+        let ps = wl.pieces(1100.0);
+        assert_eq!((ps[0].offset, ps[0].start), (0.0, 1000.0));
+    }
+
+    #[test]
+    fn short_audio_leaves_silence_a_one_shot_plays_once_and_pieces_are_made_ahead() {
+        let mut g = Launcher::default();
+        g.launch("t3", clip("d", 0.0, 300.0, 400.0), 0.0);
+        let mut e = clip("e", 0.0, 400.0, 400.0);
+        e.r#loop = false;
+        g.launch("t4", e, 0.0);
+        let ps = g.pieces(0.0);
+        let t3: Vec<_> = ps.iter().filter(|p| p.track == "t3").collect();
+        assert_eq!((t3[0].start, t3[0].length, t3[1].start, t3[1].length), (0.0, 300.0, 400.0, 300.0));
+        assert_eq!(ps.iter().filter(|p| p.track == "t4").count(), 1);
+        assert!(g.state("t4", 450.0).playing.is_none());
+        assert!(t3.iter().all(|p| p.start < 90.0 * 48000.0) && t3.len() > 1000);
+        assert!(!g.needs_more(0.0) && g.needs_more(70.0 * 48000.0));
+        g.stopped();
+        assert!(g.pieces(0.0).is_empty() && g.cuts()["t3"].from == 0.0 && g.overriding());
+        assert!(!g.playing() && g.active(), "tracks left off the arrangement don't hold the loop");
+        g.back_to_arrangement(0.0);
+        assert!(!g.overriding() && !g.active());
+    }
+
+    #[test]
+    fn back_to_arrangement_while_playing_and_a_stopped_clip_holds_the_loop_until_it_ends() {
+        let mut h = Launcher::default();
+        h.launch("t5", clip("f", 0.0, 400.0, 400.0), 1000.0);
+        h.back_to_arrangement(5000.0);
+        assert!(!h.overriding() && h.cuts()["t5"].to == 5000.0);
+        assert_eq!(ends(&h.pieces(0.0)), 5000.0);
+        h.prune(6000.0);
+        assert!(!h.active(), "ended cuts are forgotten");
+        let mut lp = Launcher::default();
+        lp.launch("t7", clip("l", 0.0, 400.0, 400.0), 50000.0);
+        assert!(lp.playing());
+        lp.stop_track("t7", 60000.0);
+        assert!(lp.playing());
+        lp.prune(70000.0);
+        assert!(!lp.playing() && lp.overridden("t7"));
+        assert_eq!(lp.cuts()["t7"], Over { from: 0.0, to: f64::INFINITY });
+        let cut = |from, to| Some(Over { from, to });
+        assert_eq!(uncut(0.0, 100.0, cut(200.0, f64::INFINITY)), vec![(0.0, 100.0)]);
+        assert_eq!(uncut(100.0, 200.0, cut(200.0, f64::INFINITY)), vec![(100.0, 200.0)]);
+        assert_eq!(uncut(0.0, 1000.0, cut(200.0, 600.0)), vec![(0.0, 200.0), (600.0, 1000.0)]);
+        assert!(uncut(300.0, 100.0, cut(200.0, 600.0)).is_empty());
+    }
 }

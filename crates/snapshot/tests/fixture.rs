@@ -1,7 +1,7 @@
 //! The writer makes exactly native/tests/engine/snapshot_v1.bin, which the C++ reader's snapshot_test.cpp reads back
 //! field by field. To change the layout (a new field or record): change the song below, run
 //! `TOGEDA_WRITE_FIXTURE=1 cargo test -p togeda-snapshot --test fixture` to rewrite the file, and extend
-//! snapshot_test.cpp (and native/rt/snapshot_io.cpp) to match. (This replaces web/scripts/snapshot-test.mjs --write.)
+//! snapshot_test.cpp (and native/rt/snapshot_io.cpp) to match.
 use togeda_snapshot::SnapshotWriter;
 
 const FILE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../native/tests/engine/snapshot_v1.bin");

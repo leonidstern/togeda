@@ -52,12 +52,10 @@
 #include <vector>
 #include <cstring>
 #include <memory>
-#ifndef _WIN32
 #include <fcntl.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <unistd.h>
-#endif
 
 #ifdef __APPLE__
 #include <AudioToolbox/AudioToolbox.h>
@@ -109,18 +107,6 @@ std::string decodedKey(const fs::path& path, const std::string& extra) {
     return name;
 }
 bool keptDecode(const fs::path& file, Decoded& d) {
-#ifdef _WIN32
-    std::ifstream in(file, std::ios::binary);
-    char head[16];
-    if (!in.read(head, 16) || std::memcmp(head, kDecodedMagic, 4) != 0) return false;
-    int32_t ch;
-    int64_t frames;
-    std::memcpy(&ch, head + 4, 4), std::memcpy(&frames, head + 8, 8);
-    d.planar.resize(size_t(ch) * size_t(frames));
-    if (!in.read(reinterpret_cast<char*>(d.planar.data()), std::streamsize(d.planar.size() * sizeof(float)))) return false;
-    d.channels = ch, d.frames = frames, d.view = nullptr;
-    return true;
-#else
     const int fd = ::open(file.c_str(), O_RDONLY);
     if (fd < 0) return false;
     struct stat st{};
@@ -139,7 +125,6 @@ bool keptDecode(const fs::path& file, Decoded& d) {
     d.view = reinterpret_cast<const float*>(p + 16);
     d.channels = ch, d.frames = frames;
     return true;
-#endif
 }
 void keepDecode(const fs::path& file, const Decoded& d) {
     std::error_code ec;
@@ -2341,11 +2326,8 @@ int main(int argc, char** argv) {
         const int channels = track < 0 || heard || printed ? 2 : daw::trackChannels(raw, track);
         daw::Exporter ex(daw::exportView(raw, track, mode, raw.master), channels, from + frames, from, track < 0);
         const int ch = ex.channels();
-        if (uint64_t(frames) * uint64_t(ch) * 3 + 64 > 0xFFFFFFFFull) {  // a WAV's size fields are 32 bits
-            ++failedAt;
-            return "{\"track\":" + std::to_string(track) + ",\"error\":\"too long for a WAV file\"}";
-        }
-        std::vector<uint8_t> wav(64 + size_t(frames) * size_t(ch) * 3);
+        // Past a WAV's 4 GB the header is RF64 (deeper recs 11), so no length is refused.
+        std::vector<uint8_t> wav(size_t(daw::kWavHeaderMax) + size_t(frames) * size_t(ch) * 3 + 1);
         size_t at = size_t(daw::wavHeader(wav.data(), ch, kRate, daw::SampleFormat::Int24, frames));
         daw::LoudnessMeter meter(kRate);
         daw::EncodeStats stats;

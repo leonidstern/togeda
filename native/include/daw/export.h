@@ -194,8 +194,9 @@ private:
 };
 
 // Canonical WAV header: PCM 16 or 24-bit (44 bytes) or IEEE float with a
-// fact chunk (58 bytes). Returns the bytes written into out (>= kWavHeaderMax).
-constexpr int kWavHeaderMax = 58;
+// fact chunk (58 bytes); past 4 GB of data an RF64 header with a ds64 chunk
+// (36 bytes more, daw/wav.h). Returns the bytes written into out (<= kWavHeaderMax).
+constexpr int kWavHeaderMax = 58 + 36;
 int wavHeader(uint8_t* out, int channels, int rate, SampleFormat fmt, int64_t frames);
 
 struct EncodeStats {

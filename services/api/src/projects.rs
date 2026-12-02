@@ -18,7 +18,7 @@
 //! - `POST .../stop-sharing {delete}` (owner): nobody else keeps access and
 //!   the online copy goes to Trash, or is deleted at the next cleanup.
 //! - `GET`/`POST .../versions`, `GET .../versions/{v}/snapshot` (CD-69 to
-//!   CD-74), `POST`/`DELETE .../restore-lock` (CD-72).
+//!   CD-74).
 //! - `GET .../comment-reads`, `PUT .../comment-reads {threads, at}`: what
 //!   I've read in the comments doc (unread dots); thread `*` is all.
 //!
@@ -1367,102 +1367,4 @@ async fn snapshot_of(
         bytes,
     )
         .into_response())
-}
-
-/// Takes the restore lock for 30 s (CD-72). 409 names who holds it.
-pub async fn lock_restore(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Path(project): Path<String>,
-) -> Result<Response> {
-    let (me, role) = access(&state, &headers, &project).await?;
-    if !role.edits() {
-        return Err(forbidden("editors only"));
-    }
-    let db = state.db()?;
-    let got: Option<String> = sqlx::query_scalar(
-        "insert into restore_locks (project, \"user\", until) values ($1::uuid, $2::uuid, now() + interval '30 seconds')
-         on conflict (project) do update set \"user\" = excluded.\"user\", until = excluded.until
-           where restore_locks.until < now() or restore_locks.\"user\" = excluded.\"user\"
-         returning \"user\"::text",
-    )
-    .bind(&project)
-    .bind(me.as_deref())
-    .fetch_optional(db)
-    .await?;
-    if got.is_some() {
-        return Ok(StatusCode::NO_CONTENT.into_response());
-    }
-    let by: String = sqlx::query_scalar(&format!(
-        "select {DISPLAY} from restore_locks l join users u on u.id = l.\"user\" where l.project = $1::uuid"
-    ))
-    .bind(&project)
-    .fetch_one(db)
-    .await?;
-    Ok((
-        StatusCode::CONFLICT,
-        Json(json!({ "error": "busy", "by": by })),
-    )
-        .into_response())
-}
-
-pub async fn unlock_restore(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Path(project): Path<String>,
-) -> Result<StatusCode> {
-    let (me, _) = access(&state, &headers, &project).await?;
-    sqlx::query("delete from restore_locks where project = $1::uuid and \"user\" = $2::uuid")
-        .bind(&project)
-        .bind(me.as_deref())
-        .execute(state.db()?)
-        .await?;
-    Ok(StatusCode::NO_CONTENT)
-}
-
-#[derive(Deserialize)]
-pub struct PeersQuery {
-    #[serde(default)]
-    ids: String,
-}
-
-/// Who a song's peers belong to (CD-55: a peer is the first user who sent
-/// it), for bringing a .togeda's edits into an online song
-/// (web/src/arrange/songMerge.ts): only edits by the person's own peers can
-/// go up from their account. `ids` are Loro peer ids as decimal u64, comma
-/// separated (at most 200); peers nobody has sent yet are left out.
-pub async fn peers(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Path(project): Path<String>,
-    Query(q): Query<PeersQuery>,
-) -> Result<Json<Value>> {
-    let (me, role) = access(&state, &headers, &project).await?;
-    if !role.edits() {
-        return Err(forbidden("editors only"));
-    }
-    let ids: Vec<i64> = q
-        .ids
-        .split(',')
-        .filter(|s| !s.is_empty())
-        .take(200)
-        .map(|s| s.trim().parse::<u64>().map(|v| v as i64))
-        .collect::<std::result::Result<_, _>>()
-        .map_err(|_| bad("bad ids"))?;
-    let rows: Vec<(i64, String, String)> = sqlx::query_as(&format!(
-        "select p.peer, p.\"user\"::text, {DISPLAY} from peers p join users u on u.id = p.\"user\"
-         where p.project = $1::uuid and p.peer = any($2)"
-    ))
-    .bind(&project)
-    .bind(&ids)
-    .fetch_all(state.db()?)
-    .await?;
-    let mut out = serde_json::Map::new();
-    for (peer, user, name) in rows {
-        out.insert(
-            (peer as u64).to_string(),
-            json!({ "mine": me.as_deref() == Some(user.as_str()), "name": name }),
-        );
-    }
-    Ok(Json(json!({ "peers": out })))
 }

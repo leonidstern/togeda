@@ -19,9 +19,9 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use tokio::sync::{oneshot, Mutex};
 use tokio_tungstenite::tungstenite::Message;
-use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
 
-use crate::client::{next_text, open};
+use crate::client::next_text;
+use crate::conn::{Conn, Dialer};
 use crate::link::AppLink;
 use crate::msg::{ClientMsg, ServerMsg};
 use crate::{Error, Result};
@@ -89,7 +89,7 @@ struct Call {
     parts: Vec<Vec<u8>>,
 }
 
-type Sink = SplitSink<WebSocketStream<MaybeTlsStream<tokio::net::TcpStream>>, Message>;
+type Sink = SplitSink<Conn, Message>;
 
 pub struct Media {
     sink: Mutex<Sink>,
@@ -102,7 +102,12 @@ pub struct Media {
 impl Media {
     /// Connects the media socket with `key` (from [`crate::Client::media_key`]).
     pub async fn connect(link: &AppLink, key: &str) -> Result<Media> {
-        let mut ws = open(link).await?;
+        Self::connect_with(&Dialer::Socket(link.clone()), key).await
+    }
+
+    /// Connects the media connection the way `dialer` goes, with `key`.
+    pub async fn connect_with(dialer: &Dialer, key: &str) -> Result<Media> {
+        let mut ws = dialer.open(false).await?;
         match ServerMsg::parse(&next_text(&mut ws, "hello").await?)? {
             ServerMsg::Hello { .. } => {}
             other => return Err(Error::Other(format!("expected hello, got {other:?}"))),
@@ -147,7 +152,7 @@ impl Media {
     /// Connects through a main connection: asks it for the media key first.
     pub async fn connect_via(client: &crate::Client) -> Result<Media> {
         let key = client.media_key().await?;
-        Media::connect(client.link(), &key).await
+        Media::connect_with(client.dialer(), &key).await
     }
 
     /// Which project's Audio Files to look in for a file the app hasn't kept yet.

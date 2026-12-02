@@ -35,7 +35,7 @@ pub const OPS: &[Op] = &[
         write: false, help: "open comments (--all: resolved too) with their place: track and bars, and a pin on the picture's frame and spot; --csv or --mid writes them as Export Comments does (a spreadsheet, or markers for Pro Tools' memory locations, Logic and Cubase); --frames saves each pinned frame with its pin drawn on it (Mac), to look at what a comment means", run: comments },
     Op { name: "rename", usage: "rename <project> <track|#clip> <new name>", write: true, help: "renames a track, a clip (#id) or, with --project, the project", run: rename },
     Op { name: "delete", usage: "delete <project> <track|#clip…>", write: true, help: "deletes a track or clips (#id)", run: delete },
-    Op { name: "mix", usage: "mix <project> <track|main> [--volume dB] [--pan -1..1] [--mute on|off]", write: true, help: "a track's (or Main's) fader, pan and mute", run: mix },
+    Op { name: "mix", usage: "mix <project> <track|main> [--volume dB] [--pan -1..1] [--mute on|off] [--active on|off]", write: true, help: "a track's (or Main's) fader, pan and mute; --active off makes a track inactive (Make Inactive: no playback, plug-ins or solo), on makes it active again", run: mix },
     Op { name: "move", usage: "move <project> <#clip…> [--at <bar>] [--track <track>]", write: true, help: "moves clips to a bar and/or another track", run: move_op },
     Op { name: "copy", usage: "copy <project> <#clip> --at <bar> [--track <track>]", write: true, help: "a copy of a clip at a bar (and track)", run: copy },
     Op { name: "split", usage: "split <project> <#clip|track…> (--at <bar>[,<bar>…] | --hits [--sensitivity 50] [--lead <track>] [--add <bar,…>] [--remove <bar,…>] | --every 1/16|1/8t|beat|bar) [--from <bar> --to <bar>]", write: true,
@@ -47,8 +47,8 @@ pub const OPS: &[Op] = &[
     Op { name: "history", usage: "history <project> [--all]", write: false, help: "the named edits, newest first (agents' runs: \"<agent>: <what>\"); --all adds the window's own", run: history },
     Op { name: "tempo", usage: "tempo <project> <bpm> | tempo <project> [<bar>=<bpm> | <bar>=~<bpm>…] [--sig <bar>=<n>/<d>…] [--clear]", write: true,
         help: "the project's tempo, or its tempo map: a step at a bar (17=128) or a ramp that glides there from the point before (33=~90); --sig changes the time signature on whole bars (25=7/8, comma-separated for several); --clear takes every change out; no values lists the map", run: tempo },
-    Op { name: "section", usage: "section <project> <bar> <name> | list | <name|n> duplicate | <name|n> delete | <name|n> move|copy --to <name|n|bar|end>", write: true,
-        help: "sections: add one at a bar; list them; duplicate one (its copy follows it, the rest moves later), delete one with its time, or move or copy it before another, to a bar or to the end: every track's clips and automation go with it", run: section },
+    Op { name: "section", usage: "section <project> <bar> <name> [@note] | list | <name|n> note [text] | <name|n> lock | <name|n> duplicate | <name|n> delete | <name|n> move|copy --to <name|n|bar|end>", write: true,
+        help: "sections: add one at a bar (\"Verse @dark, sparse\": after @ is its note for agents); list them with their notes and locks (read the notes before editing a section); write a section's note only when the person asks (no text clears it); lock one from Claude (only the person unlocks it, in the window); duplicate one (its copy follows it, the rest moves later), delete one with its time, or move or copy it before another, to a bar or to the end: every track's clips and automation go with it", run: section },
     // Rust only (the Node CLI has no command for it): a track's color, 0-11.
     Op { name: "color", usage: "color <project> <track> <0-11>", write: true, help: "a track's color by index (Rust CLI only: the Node CLI has no color command)", run: color },
 ];
@@ -243,7 +243,13 @@ fn delete(o: &mut Open, a: &Args) -> Result<Out> {
 fn mix(o: &mut Open, a: &Args) -> Result<Out> {
     let name = a.pos.join(" ");
     let numf = |k: &str| -> Result<Option<f64>> { a.str(k).map(|v| v.parse::<f64>().ok().filter(|x| x.is_finite()).ok_or_else(|| anyhow!("{k}: a number, not \"{v}\""))).transpose() };
+    let active = match a.has("active").then(|| a.str("active")) {
+        None => None,
+        Some(None) => Some(true),
+        Some(Some(v)) => match v.as_str() { "on" | "true" => Some(true), "off" | "false" => Some(false), _ => bail!("active: on or off, not \"{v}\"") },
+    };
     if name.to_lowercase() == "main" {
+        if active.is_some() { bail!("--active is for tracks; Main is always active"); }
         if let Some(v) = numf("volume")? { o.ed.set_master_volume(v); }
         return t(format!("Main {} dB", num(song(o).main.as_ref().map_or(0.0, |m| m.volume_db))));
     }
@@ -253,9 +259,10 @@ fn mix(o: &mut Open, a: &Args) -> Result<Out> {
     if let Some(v) = numf("pan")? { f.pan = Some(v.clamp(-1.0, 1.0)); }
     if a.has("mute") { f.mute = Some(a.str("mute").is_some_and(|m| m == "true" || m == "on")); }
     o.ed.set_track(&id, f);
+    if let Some(on) = active { o.ed.set_inactive(std::slice::from_ref(&id), !on); }
     let sg = song(o);
     let nt = track_by_id(&sg, &id).ok_or_else(|| anyhow!("no track \"{name}\""))?;
-    t(format!("{}  {} dB  pan {}{}", nt.name, num(nt.volume_db), num(nt.pan), if nt.mute { "  muted" } else { "" }))
+    t(format!("{}  {} dB  pan {}{}{}", nt.name, num(nt.volume_db), num(nt.pan), if nt.mute { "  muted" } else { "" }, if nt.off { "  inactive" } else { "" }))
 }
 
 // ---------- clips ----------
@@ -432,15 +439,23 @@ fn section(o: &mut Open, a: &Args) -> Result<Out> {
     if first.as_deref() == Some("list") || first.is_none() {
         o.read_only = true;
         let sg = song(o);
-        let l: Vec<String> = list(o).iter().enumerate().map(|(i, x)| format!("{} {}  bars {}-{}", i + 1, x.name, bar(&sg, x.start), section_span(&sg, &x.key).map_or("end".to_string(), |(_, e)| bar(&sg, e)))).collect();
+        let l: Vec<String> = list(o).iter().enumerate().map(|(i, x)| {
+            let m = sg.markers.iter().find(|m| m.id == x.key);
+            let note = m.and_then(|m| m.about.as_ref()).map_or(String::new(), |a| format!("  @{a}"));
+            let lock = if m.is_some_and(|m| m.no_agent) { "  (locked from Claude)" } else { "" };
+            format!("{} {}  bars {}-{}{note}{lock}", i + 1, x.name, bar(&sg, x.start), section_span(&sg, &x.key).map_or("end".to_string(), |(_, e)| bar(&sg, e)))
+        }).collect();
         return t(if l.is_empty() { "no sections".to_string() } else { l.join("\n") });
     }
     let first = first.unwrap();
     let op = a.pos.get(1).cloned();
-    if !matches!(op.as_deref(), Some("duplicate" | "delete" | "move" | "copy")) {
+    if !matches!(op.as_deref(), Some("duplicate" | "delete" | "move" | "copy" | "note" | "lock" | "unlock")) {
         let words: Vec<String> = a.pos[1..].iter().filter(|x| !x.is_empty()).cloned().collect();
         let tk = tick_of(o, &first)?;
-        o.ed.add_marker(tk, &if words.is_empty() { "Section".to_string() } else { words.join(" ") });
+        let typed = words.join(" ");
+        let (name, note) = togeda_project::edit::split_note(&typed);
+        let id = o.ed.add_marker(tk, &name.unwrap_or_else(|| "Section".to_string()));
+        if let Some(Some(n)) = note { o.ed.set_marker_about(&id, Some(&n)); }
         // JavaScript joins [op, ...rest] with undefined as an empty word.
         return t(format!("section {} at {first}", a.pos[1..].join(" ")).replace("section  at", "section  at"));
     }
@@ -454,6 +469,14 @@ fn section(o: &mut Open, a: &Args) -> Result<Out> {
     let sec = find(&sg, &first)?;
     let Some((ts, te)) = section_span(&sg, &sec.key) else { bail!("{} has no length", sec.name) };
     let mk = sg.markers.iter().find(|m| m.id == sec.key).cloned().unwrap();
+    if op == "note" {
+        let text = a.pos[2..].join(" ");
+        o.ed.set_marker_about(&mk.id, Some(&text));
+        let now = song(o).markers.iter().find(|m| m.id == mk.id).and_then(|m| m.about.clone());
+        return t(match now { Some(n) => format!("{} @{n}", mk.name), None => format!("{}: no note", mk.name) });
+    }
+    if op == "lock" { o.ed.set_marker_no_agent(&[mk.id.clone()], true); return t(format!("{} is locked from Claude", mk.name)); }
+    if op == "unlock" { return Err(crate::ops_project::CliError("locked", format!("{} is locked by the person: only they unlock it (Lock from Claude in the section's menu)", mk.name)).into()); }
     o.ed.settle_auto_all();
     if op == "duplicate" { o.ed.copy_song_range(ts, te, te, Some(&mk)); }
     else if op == "delete" { o.ed.delete_song_range(Some(&sec.key), ts, te); }

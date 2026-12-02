@@ -28,7 +28,9 @@ tracks share a line, so every track still shows.
 **Find your way around.** The ruler has three rows:
 
 - **Sections** (top): named parts of the project such as Intro or Chorus.
-  Double-click the strip to add or rename one. Right-click a section to play
+  Double-click the strip to add or rename one. Type **@** after the name for
+  a note to Claude, such as "Verse @dark, sparse" ([Togeda
+  Notes](02-working-together.md#togeda-notes)). Right-click a section to play
   or loop from it. The first nine are numbered: press **1** to **9** to jump
   to one. **Keypad Enter** adds one at the playhead and opens its name. While
   the project plays, it adds one without the name, so you can keep marking.
@@ -199,7 +201,9 @@ signature changes along.
   clips there. With a picture track, it asks for a timecode. See
   [Spot](04-picture.md#spot). The menu also has **Move Clip Start to
   Playhead** and **Move Clip End to Playhead**.
-- **Rename**: **Option+Shift+N**, or click the name in Clip View.
+- **Rename**: **Option+Shift+N** opens the name right on the clip's name bar,
+  in its own size. Type and press **Return**, or **Esc** to leave it. You can
+  also click the name in Clip View.
 - **Loop**: drag the **loop corner** (the circular arrow at the right end of
   the name bar) to the right. The clip repeats end to end up to where you let
   go, and the last repeat is cut short there, as with Logic's loop pointer.
@@ -529,6 +533,8 @@ track. A MIDI track's header says **MIDI**.
   name and press **Return**, or just press **Return** to keep "Audio N". A
   line in the track's color runs down the left of each header. Drag a header
   to reorder. Right-click a header to rename, color or delete the track.
+  Click a header to select its track, **Shift**-click another to select every
+  track between them, and **Cmd**-click to add or remove one.
   Dropping files on an empty "Audio N" track names it after the first file,
   and the whole drop is one **Cmd+Z**. Audio dropped or pasted onto a MIDI
   track gets a new audio track of its own, as in Live.
@@ -674,6 +680,8 @@ room for less than about ten minutes of recording, the info bar says so as
 the take starts. If the disk fills up mid-take, recording stops there and
 the take up to that moment is kept. If it can't go into Audio Files, the
 info bar says where it is safe, so you can make room and import it.
+A take has no length limit: past 4 GB it turns into an RF64 file by itself,
+and your Mac doesn't go to sleep while you record.
 
 **Loop it, pass after pass.** With Loop Playback on, recording keeps
 looping, as in Pro Tools and Logic. Each pass lands as a take of its own,
@@ -685,6 +693,37 @@ last pass shorter than a second is dropped.
 ![Recording the third pass of a loop](images/loop-record.png)
 
 ![Each loop pass on its own take lane](images/loop-takes.png)
+
+**Play in time.** Turn on **Click** (Transport menu, **Keypad 7**) and
+Togeda ticks on every beat, the first beat of each bar higher, following the
+tempo track's changes and signatures. Only you hear it: it never goes into a
+take, an export or the meters. Under **Recording** in the Audio menu, pick its
+sound (**Beep** or **Wood**), its level, and **Only While Recording** to keep
+it quiet while you just play back.
+
+**Count yourself in.** With **Countoff** on (Transport menu, **Keypad 8**),
+Record first clicks **1 Bar**, **2 Bars** or **4 Bars** (the Audio menu) at
+the tempo where you start, in silence. Then the project plays and the take
+starts on the beat. Stop during the count stops it.
+
+**Replace just the bars you missed.** To punch in:
+
+1. Select the time to replace (drag in a lane or the ruler).
+2. Choose **Transport › Punch In/Out**, or press **Cmd+Shift+P**. A red bar
+   marks the range in the ruler, with red lines down the tracks.
+3. Press **Record**. The project plays from a bar before the punch-in, with
+   Countoff first if it's on, and you play along.
+4. Stop when you like. Only what fell inside the red range lands on the
+   take lane, so the bars around it stay as they were.
+
+Press **Cmd+Shift+P** with no time selected to turn the punch range off or
+on again. Each pass round a loop gets its own punched take.
+
+**Play through your plug-ins without the lag.** With **Low Latency
+Monitoring** on (Audio menu, as in Logic), plug-ins with more than 5 ms of
+latency on the recording track and on Main switch off while a take records,
+so what you play comes straight back. They come back when you stop. The
+Audio menu names the ones it switched off; instruments always stay on.
 
 **Pick what a track records.** A track's **Input**, in its right-click menu
 or on its strip in Session View, is one of:
@@ -700,7 +739,7 @@ or on its strip in Session View, is one of:
   [Record from your interface](08-mixing.md#record-from-your-interface)).
   They show once the Audio menu's Hardware Interface has an interface.
 
-**Land every take on time.** Under **Recording** in the Audio menu,
+**Land every take on time.** On the Audio menu's **Input** tab,
 **Calibrate** measures how late a take arrives:
 
 1. Connect an output of your interface to an input with a cable, and turn
@@ -820,11 +859,14 @@ In the piano roll:
 
 **Room for every note.** Make the rows taller or shorter: drag **sideways on
 the keys**, or **Option+scroll** over the roll. Rows go from 6 to 24 pixels,
-and from 14 pixels up every white key shows its name. Click **Expand** in
-the Clip View's title bar (**Option+Shift+E**, or **View › Expand Clip
-View**) and the Clip View takes the tracks' room, leaving a strip of them on
-top; the piano roll then shows three times the rows. Click **Collapse** to
-go back. The row height and Expand stay as you left them, for you only.
+and from 14 pixels up every white key shows its name. For more of the roll,
+**drag the Detail View's top edge** (the line above its Clip | Track bar) up,
+as in Live; drag it down for more tracks. Double-click the edge and the
+Detail View takes all the room there is, leaving the ruler and a track above
+it; double-click again for its starting height. Its height stays as you left it in each
+project, and the row height everywhere, for you only.
+
+![The piano roll made taller by dragging the Detail View's top edge up](images/piano-roll-tall.png)
 
 **Type exact values.** Select notes and the **Notes** tab shows their
 **Pitch**, **Start**, **Length**, **Velocity** and **Chance**, as Bitwig's

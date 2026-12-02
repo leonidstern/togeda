@@ -31,7 +31,7 @@ pub struct Now {
     pub insert: bool,
     /// Time selected on a take lane (Copy to Main).
     pub take_sel: bool,
-    /// Something else Delete takes: a tempo change, automation points or time on a lane, bars of the Plan row.
+    /// Something else Delete takes: a tempo change, automation points or time on a lane.
     pub other_sel: bool,
     /// Clips copied here, or files copied in the Finder.
     pub clipboard: bool,

@@ -13,7 +13,6 @@ mod blobs;
 mod feedback;
 mod fxstates;
 mod links;
-mod plugins;
 mod presets;
 mod projects;
 mod reviews;
@@ -186,7 +185,6 @@ async fn main() -> std::io::Result<()> {
         .route("/v1/blobs/status", post(blobs::status))
         .route("/v1/blobs/adopt", post(blobs::adopt))
         .route("/v1/library", get(blobs::library))
-        .route("/v1/plugins", post(plugins::add))
         .route("/v1/presets", get(presets::list).post(presets::create))
         .route(
             "/v1/presets/{id}",
@@ -240,7 +238,6 @@ async fn main() -> std::io::Result<()> {
             "/v1/projects/{id}/comment-reads",
             get(projects::comment_reads).put(projects::put_comment_reads),
         )
-        .route("/v1/projects/{id}/peers", get(projects::peers))
         .route(
             "/v1/projects/{id}/versions",
             get(projects::versions).post(projects::create_version),
@@ -343,10 +340,6 @@ async fn main() -> std::io::Result<()> {
         .route(
             "/v1/review/{token}/voice/{hash}/complete",
             post(reviews::voice_complete),
-        )
-        .route(
-            "/v1/projects/{id}/restore-lock",
-            post(projects::lock_restore).delete(projects::unlock_restore),
         )
         .with_state(state)
         .layer(axum::middleware::from_fn(page_version))

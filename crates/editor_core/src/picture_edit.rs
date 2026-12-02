@@ -5,6 +5,13 @@ use crate::panels::timecode::{frames_to_tc, nominal, tc_to_frames, Rate, RATES};
 use project::tempo::TempoMap;
 use serde_json::{json, Value};
 
+/// The picture's timecode with the song at `beat` (web ToolbarTimecode): the picture's first frame, timecode `tc` (in
+/// frames), plays at the song's `videoAt` seconds.
+pub fn tc_at_beat(song: &project::Song, rate: Rate, tc: f64, beat: f64) -> String {
+    let secs = match &song.tempo { Some(m) => m.frame_at(beat * project::PPQ) / song.rate.max(1.0), None => beat * 60.0 / song.bpm.max(1.0) };
+    crate::panels::timecode::tc_at(tc, song.picture.at, rate, secs)
+}
+
 /// The listed rate nearest `fps` (23.976 for 23.98, 25 for 25.0...), drop frame only where it can be.
 pub fn nearest_rate(fps: f64, df: bool) -> Rate {
     let mut best = RATES[1].2;
@@ -13,6 +20,14 @@ pub fn nearest_rate(fps: f64, df: bool) -> Rate {
     }
     let dropable = nominal(best.fps) % 30 == 0 && (best.fps - nominal(best.fps) as f64).abs() > 0.01;
     Rate { fps: best.fps, df: df && dropable }
+}
+
+/// The project's picture rate (model.ts videoRate): the stored one nearest a listed rate, else 23.976.
+pub fn picture_rate(p: &project::types::Picture) -> Rate {
+    match p.rate.as_ref().and_then(Value::as_array) {
+        Some(a) if !a.is_empty() => nearest_rate(a[0].as_f64().unwrap_or(24.0), a.get(1).and_then(Value::as_bool).unwrap_or(false)),
+        _ => RATES[0].2,
+    }
 }
 
 /// What a video file is to the project: the `video` key and the rate (video.ts describe).
@@ -191,9 +206,10 @@ impl Size {
 }
 impl Default for Overlay { fn default() -> Self { Overlay { on: true, top: false, size: Size::Medium, box_pct: 65.0, bars: false } } }
 
-/// This person's picture window: offset in frames, the overlay, the window's size and whether it fills the editor.
+/// This person's picture window: offset in frames, the overlay, the window's size, whether it sits in the Detail View
+/// (`dock`) or floats over the timeline, and the floating window's place (`win`: x, y, width; x below 0 is the right edge).
 #[derive(Clone, Debug, PartialEq, Default)]
-pub struct Person { pub offset: f64, pub overlay: Overlay, pub scale: Option<f64> }
+pub struct Person { pub offset: f64, pub overlay: Overlay, pub scale: Option<f64>, pub dock: bool, pub win: Option<(f32, f32, f32)> }
 const KEY: &str = "picture";
 impl Person {
     pub fn from_json(v: &Value) -> Person {
@@ -207,24 +223,32 @@ impl Person {
             if let Some(b) = o.get("bars").and_then(Value::as_bool) { p.overlay.bars = b; }
         }
         p.scale = v.get("scale").and_then(Value::as_f64).filter(|s| *s > 0.0);
+        p.dock = v.get("dock").and_then(Value::as_bool).unwrap_or(false);
+        p.win = v.get("win").and_then(Value::as_array).filter(|a| a.len() == 3)
+            .and_then(|a| Some((a[0].as_f64()? as f32, a[1].as_f64()? as f32, a[2].as_f64()? as f32)));
         p
     }
     pub fn to_json(&self) -> Value {
         let o = &self.overlay;
-        json!({ "offset": self.offset, "scale": self.scale, "overlay": { "on": o.on, "top": o.top, "size": o.size.name(), "box": o.box_pct, "bars": o.bars } })
+        json!({ "offset": self.offset, "scale": self.scale, "dock": self.dock, "win": self.win.map(|(x, y, w)| [x, y, w]), "overlay": { "on": o.on, "top": o.top, "size": o.size.name(), "box": o.box_pct, "bars": o.bars } })
     }
     pub fn load() -> Person { crate::prefs::get(KEY).map(|v| Person::from_json(&v)).unwrap_or_default() }
     pub fn save(&self) { crate::prefs::set(KEY, self.to_json()); }
 }
 
-/// The picture window's sizes (Quarter, Half, Actual, Double): a share of the picture's own width.
-pub const SIZES: [(&str, f64); 4] = [("Quarter Size", 0.25), ("Half Size", 0.5), ("Actual Size", 1.0), ("Double Size", 2.0)];
-/// The docked picture's height for a size: the picture's own height times the scale, kept between 120 px and what's
-/// left of the window (`room`).
-pub fn dock_height(pic_h: u32, scale: f64, room: f32) -> f32 { ((pic_h as f64 * scale) as f32).clamp(120.0, room.max(120.0)) }
-
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_toolbars_timecode_counts_from_where_the_picture_starts_in_seconds() {
+        let mut ed = project::edit::Editor::new(loro::LoroDoc::new(), None, "anna", project::edit::Env::fixed(1_700_000_000_000.0));
+        ed.set_meta("videoAt", Some(&serde_json::json!(2.0)));
+        let song = ed.song();
+        let r = super::RATES[2].2; // 25 fps, 120 BPM: a beat is half a second
+        assert_eq!(super::tc_at_beat(&song, r, 25.0 * 3600.0, 4.0), "01:00:00:00", "the picture starts 2 s in");
+        assert_eq!(super::tc_at_beat(&song, r, 25.0 * 3600.0, 6.0), "01:00:01:00");
+        assert_eq!(super::tc_at_beat(&song, r, 25.0 * 3600.0, 4.0 + 1.5 / 12.5), "01:00:00:01", "half way through a frame is that frame");
+    }
+
     use super::*;
 
     const R24: Rate = Rate { fps: 24.0, df: false };
@@ -311,8 +335,6 @@ mod tests {
         p.scale = Some(0.5);
         assert_eq!(Person::from_json(&p.to_json()), p);
         assert_eq!(Person::from_json(&json!({ "offset": 99999 })).offset, 0.0);
-        assert_eq!(dock_height(1080, 0.25, 800.0), 270.0);
-        assert_eq!(dock_height(1080, 2.0, 800.0), 800.0);
     }
 
     #[test]

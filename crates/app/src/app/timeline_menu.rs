@@ -26,12 +26,16 @@ pub enum Ctx {
     Header { track: String },
     /// The tempo track (timeline_tempo.rs): the tick, and where in the canvas.
     Tempo { tick: f64, x: f32, y: f32 },
-    /// The Plan row (timeline_plan.rs): the tick, and where in the canvas.
-    Plan { tick: f64, x: f32, y: f32 },
+    /// The section notes band (timeline_notes.rs): the tick.
+    Notes { tick: f64 },
     /// Main's row header: its automation mode (volume lane).
     Main,
     /// An insert line on a header (timeline_inserts.rs): its track and unit.
     Insert { track: String, unit: String },
+    /// The picture track's row (timeline_picture_row.rs): its menu, or the cut chip's.
+    Picture { cut: bool },
+    /// The picture window's own menu (timeline_picture_win.rs).
+    PictureWindow,
 }
 
 pub struct CtxMenu { pub at: Point<Pixels>, pub what: Ctx }
@@ -79,6 +83,41 @@ fn keyed(item: MenuItem, command: &str) -> MenuItem { match key_label(command) {
 impl Timeline {
     /// A right press in the canvas (x, y) at `at` in the window: opens the menu for what is there. False where there
     /// is no menu (the launcher, past the last track's header).
+    /// Show Menu (Shift+F10): the right-click menu of the selected clip, else of the selected track's header, opened
+    /// where a click on it would open it.
+    pub(crate) fn menu_by_key(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(doc) = self.doc.clone() else { return };
+        let song = doc.read(cx).song.clone();
+        // The clip's place as drawn (beats), its track's id from the song.
+        let clip = self.picked_clips(cx).first().and_then(|id| {
+            let t = song.clips.iter().find(|c| &c.id == id)?.span.t.clone();
+            let c = self.data.project.tracks.iter().flat_map(|t| t.clips.iter()).find(|c| &c.id == id)?;
+            Some((t, Some((c.start_beats, c.start_beats + c.len_beats))))
+        });
+        let Some((track, span)) = clip.or_else(|| doc.read(cx).selected_track.clone().map(|t| (t, None))) else { return };
+        let Some(row) = self.data.project.tracks.iter().position(|t| t.id == track) else { return };
+        self.reveal_row(row);
+        let lanes_x = self.view.lanes_x();
+        let y = self.row_top(row) + 8.0;
+        let x = match span {
+            Some((s, n)) => {
+                // Inside the selected clip's part in view (brought into view when it is off to a side), never past
+                // its end, so the press lands on that clip and not on a neighbor.
+                let (_, _, aw, _) = self.area.get();
+                let (b0, b1) = (s, n);
+                let span_px = ((b1 - b0) * self.view.ppb) as f32;
+                let room = (aw - lanes_x) as f64 / self.view.ppb;
+                if b1 <= self.view.x_beats || b0 >= self.view.x_beats + room { self.view.x_beats = (b0 - room * 0.1).max(0.0); }
+                let ex = |b: f64| lanes_x + ((b - self.view.x_beats) * self.view.ppb) as f32;
+                let (v0, v1) = (ex(b0).max(lanes_x + 1.0), ex(b1).min(aw - 1.0));
+                if span_px <= 0.0 || v1 <= v0 { return; }
+                v0 + 6.0f32.min((v1 - v0) / 2.0)
+            }
+            None => crate::header::BODY_X + 2.0,
+        };
+        let (ox, oy, _, _) = self.area.get();
+        self.context_down(x, y, gpui::point(gpui::px(ox + x), gpui::px(oy + y)), window, cx);
+    }
     pub(crate) fn context_down(&mut self, x: f32, y: f32, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) -> bool {
         if self.in_main(y) && x >= HEADER_W { return false; } // Main's lane has no menu yet
         let lanes_x = self.view.lanes_x();
@@ -87,6 +126,7 @@ impl Timeline {
         let track = (y >= self.view.top()).then(|| self.data.rows.track_at(y - self.view.top() + self.view.y_px)).flatten().and_then(|r| self.data.project.tracks.get(r)).map(|t| t.id.clone());
         let take = (x >= lanes_x).then(|| self.lane_at(y)).flatten();
         if !self.in_tempo(y) { self.tempo_sel = None; }
+        if self.in_picture(y) { self.picture_context(at, window, cx); return true; }
         let what = if let Some((track, unit)) = self.insert_for_menu(x, y, cx) {
             if let Some(doc) = self.doc.clone() { let t = track.clone(); doc.update(cx, |d, cx| d.select_track(Some(t), cx)); }
             Ctx::Insert { track, unit }
@@ -99,8 +139,8 @@ impl Timeline {
             // A right press on a change picks it, so Delete then removes it.
             self.tempo_sel = (x >= lanes_x).then(|| self.tempo_map(cx).and_then(|m| self.tempo_point_at(&m, x, y))).flatten().map(|p| p.id);
             Ctx::Tempo { tick: (self.view.x_beats + (x - lanes_x) as f64 / self.view.ppb).max(0.0) * PPQ, x, y }
-        } else if self.in_plan(y) {
-            Ctx::Plan { tick: (self.view.x_beats + (x.max(lanes_x) - lanes_x) as f64 / self.view.ppb).max(0.0) * PPQ, x, y }
+        } else if self.in_notes(y) {
+            Ctx::Notes { tick: (self.view.x_beats + (x.max(lanes_x) - lanes_x) as f64 / self.view.ppb).max(0.0) * PPQ }
         } else if y < RULER_H && x >= lanes_x {
             Ctx::Ruler { tick: beat(self) * PPQ }
         } else if x < HEADER_W && y >= self.view.top() {
@@ -149,6 +189,12 @@ impl Timeline {
         Some(deferred(anchored().position(m.at).child(div().occlude().child(Menu::new("timeline-menu", items).min_w(200.).on_close(close)))).with_priority(1).into_any_element())
     }
 
+    /// The open menu's rows, as the menu draws them or the Mac's shows them (shots' `pick:` and `state`).
+    pub(crate) fn open_menu_items(&self, cx: &mut Context<Self>) -> Option<Vec<MenuItem>> {
+        let what = self.ctx_menu.as_ref()?.what.clone();
+        Some(self.menu_items(&what, cx))
+    }
+
     /// The menu's rows, each named like a command greyed when that command can't run now (editor_core::canrun).
     fn menu_items(&self, what: &Ctx, cx: &mut Context<Self>) -> Vec<MenuItem> {
         let now = self.can_now(cx);
@@ -160,7 +206,7 @@ impl Timeline {
         let Some(doc) = self.doc.clone() else { return vec![] };
         let song = doc.read(cx).song.clone();
         let comment = |label: &str, anchor: serde_json::Value, place: String| -> Vec<MenuItem> {
-            let ask = |a: bool| { let (doc, anchor, place) = (doc.clone(), anchor.clone(), place.clone()); move |_: &mut Window, cx: &mut App| doc.update(cx, |d, cx| d.compose(Draft { anchor: anchor.clone(), place: place.clone(), ask: a, plan: false }, cx)) };
+            let ask = |a: bool| { let (doc, anchor, place) = (doc.clone(), anchor.clone(), place.clone()); move |_: &mut Window, cx: &mut App| doc.update(cx, |d, cx| d.compose(Draft { anchor: anchor.clone(), place: place.clone(), ask: a }, cx)) };
             vec![MenuItem::new(label.to_string(), ask(false)), MenuItem::new("Ask Agent…", ask(true))]
         };
         let at = |t: f64| song.tempo.as_ref().map_or_else(|| format!("{:.0}", t / PPQ), |m| timefmt::pos(m, t));
@@ -225,7 +271,7 @@ impl Timeline {
                 // Clip Color: the track's (hollow), then the palette, as squares in the menu itself.
                 let g = ids.clone();
                 let mut colors = vec![Swatch::new(None, c.color.is_none(), act(&me, move |t, cx| { t.write("Clip Color", cx, |e| e.set_clip_look(&g, None, Some(None), None)); }))];
-                for (i, rgb) in project::PALETTE.iter().enumerate() {
+                for (i, rgb) in project::KEPT.iter().map(|&i| (i as usize, &project::PALETTE[i as usize])) {
                     let g = ids.clone();
                     colors.push(Swatch::new(Some(*rgb), c.color == Some(i as i64), act(&me, move |t, cx| { t.write("Clip Color", cx, |e| e.set_clip_look(&g, None, Some(Some(i as i64)), None)); })));
                 }
@@ -311,7 +357,9 @@ impl Timeline {
                 items
             }
             Ctx::Tempo { tick, x, y } => self.tempo_items(*tick, *x, *y, cx),
-            Ctx::Plan { tick, x, y } => self.plan_items(*tick, *x, *y, cx),
+            Ctx::Notes { tick } => self.section_items(*tick, cx).into_iter().skip_while(|i| matches!(i, MenuItem::Divider)).collect(),
+            Ctx::Picture { cut } => if *cut { self.cut_items(cx) } else { self.picture_menu(cx) },
+            Ctx::PictureWindow => self.picture_window_menu(cx),
             Ctx::Insert { track, unit } => self.insert_menu(track, unit, cx),
             Ctx::Main => {
                 // Main's volume lane: Off and Read are shared, Touch and Latch are mine (Pro Tools' modes).
@@ -345,7 +393,7 @@ impl Timeline {
             }
             Ctx::Header { track } => {
                 let Some(t) = song.tracks.iter().find(|t| &t.id == track).cloned() else { return vec![] };
-                let colors = project::PALETTE.iter().enumerate().map(|(i, rgb)| {
+                let colors = project::KEPT.iter().map(|&i| (i as usize, &project::PALETTE[i as usize])).map(|(i, rgb)| {
                     let id = t.id.clone();
                     Swatch::new(Some(*rgb), t.color == i as i64, act(&me, move |tl, cx| {
                         tl.write("Track Color", cx, |e| e.set_track(&id, project::edit::TrackFields { color: Some(i as i64), ..Default::default() }));

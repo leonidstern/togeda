@@ -109,7 +109,7 @@ fn night_drive(root: &Path) -> Result<(PathBuf, HashMap<String, Peaks>)> {
     let mut d = EditDoc::open_with(&file, "anna", project::edit::Env::real())?;
     let bpm = if d.song().bpm > 0.0 { d.song().bpm } else { 120.0 };
     let sounds = demo::write_stems(&dir.join("Audio Files"), bpm)?;
-    demo::write(&mut d.ed, &sounds, "");
+    demo::write(&mut d.ed, &sounds, "Anna"); // the takes say who recorded them ("Take 2 · Anna")
     let ids = Ids::of(&d);
     let add = |d: &mut EditDoc, t: &str, list: &[(&str, &str)]| {
         let id = if t == "Main" { ids.main.clone().unwrap_or_default() } else { ids.track(t) };
@@ -195,6 +195,7 @@ pub fn guide_shots() -> Result<()> {
     let shots = shots();
     if list {
         for s in &shots { println!("{}.png  {}", s.name, s.what); }
+        println!("togeda-settings.png  Togeda Settings on its Plug-ins tab (its own window)");
         return Ok(());
     }
     // A home of its own: no person's settings, panels or recent projects in the pictures.
@@ -204,6 +205,8 @@ pub fn guide_shots() -> Result<()> {
     // SAFETY: before any other thread starts (the editor and its readers start below).
     unsafe {
         std::env::set_var("HOME", work.join("home"));
+        // The picture shots' frames (no AVFoundation here): 40 s of 1080p at 23.976.
+        if std::env::var_os("TOGEDA_FAKE_PICTURE").is_none() { std::env::set_var("TOGEDA_FAKE_PICTURE", "1920x1080@23.976x959"); }
         std::env::set_var("XDG_DATA_HOME", work.join("home/.local/share"));
         std::env::set_var("XDG_CONFIG_HOME", work.join("home/.config"));
     }
@@ -246,23 +249,74 @@ pub fn guide_shots() -> Result<()> {
         done += 1;
         println!("{}.png {}x{} {} ms", s.name, img.width(), img.height(), t0.elapsed().as_millis());
     }
+    if only.as_ref().is_none_or(|o| o.iter().any(|n| n == "togeda-settings")) {
+        settings_picture(&out)?;
+        done += 1;
+    }
     let _ = std::fs::remove_dir_all(&work);
     println!("{done} pictures in {}", out.display());
     Ok(())
 }
 
-/// The Audio menu as a Mac's output answers it (the pictures have no Togeda app): 48 kHz, 256 samples, no dropouts.
-fn audio_out(sh: &mut Shooter, _: &Ids) -> Result<()> {
-    sh.command("ShowAudio")?;
-    let st = editor_core::audio::AudioStatus {
-        out: Some(applink::msg::NativeOutInfo { buffer: 256, min: 32, max: 4096, rate: 48000.0, device_ms: 1.4, device: "Mac Studio Speakers".into(),
-            can_exclusive: None, exclusive: None, note: None }),
-        plugins: 214,
-        ..Default::default()
-    };
-    sh.with_audio_menu(|m, cx| m.show_status(st, cx))?;
+/// Togeda › Settings… on its Plug-ins tab: its own 460x400 window, drawn with no app from `mac_status`.
+fn settings_picture(out: &Path) -> Result<()> {
+    use crate::panels::app_settings::{AppSettings, Tab};
+    let t0 = Instant::now();
+    let mut status = mac_status();
+    status.settings = Some(editor_core::audio::PluginSettings { formats: vec!["AU".into(), "VST3".into(), "CLAP".into()], hidden: vec![], in_front: true });
+    let text = gpui_platform::current_platform(true).text_system();
+    let mut cx = gpui::HeadlessAppContext::with_platform(text, std::sync::Arc::new(crate::kit::icon::Assets), gpui_platform::current_headless_renderer);
+    let win = cx.open_window(gpui::size(gpui::px(460.), gpui::px(400.)), move |_, cx| { // ds-ok: the Settings window's size (shell.rs)
+        crate::kit::init(cx);
+        cx.new(|cx| AppSettings::picture(status, Tab::Plugins, cx))
+    })?;
+    cx.run_until_parked();
+    let any: gpui::AnyWindowHandle = win.into();
+    cx.update_window(any, |_, window, cx| { window.refresh(); window.draw(cx).clear(cx); })?;
+    let img = cx.capture_screenshot(any)?;
+    save_png(&img, &out.join("togeda-settings.png"))?;
+    println!("togeda-settings.png {}x{} {} ms", img.width(), img.height(), t0.elapsed().as_millis());
     Ok(())
 }
+
+/// The status a Mac's output, an interface and two controllers answer (the pictures have no Togeda app): 48 kHz,
+/// 256 samples, no dropouts.
+fn mac_status() -> editor_core::audio::AudioStatus {
+    use applink::msg::MidiPort;
+    use applink::msg::{HwDevice, OutDevice};
+    use editor_core::audio::Hardware;
+    let port = |name: &str, on: bool| MidiPort { name: name.into(), on, open: on, error: None };
+    let uad = HwDevice { id: "uad".into(), name: "Apollo Twin".into(), ins: 10, outs: 6, buffer: Some(256) };
+    editor_core::audio::AudioStatus {
+        out: Some(applink::msg::NativeOutInfo { buffer: 256, min: 32, max: 4096, rate: 48000.0, device_ms: 1.4, device: "Mac Studio Speakers".into(),
+            can_exclusive: None, exclusive: None, note: None, uid: "spk".into(), picked: String::new(),
+            devices: vec![OutDevice { uid: "spk".into(), name: "Mac Studio Speakers".into() }, OutDevice { uid: "uad".into(), name: "Apollo Twin".into() }] }),
+        plugins: 214,
+        hardware: Some(Hardware { devices: vec![uad.clone()], picked: "uad".into(), open: true, device: Some(uad), round_trip: Some(298.0), measured: true, ..Default::default() }),
+        midi_ins: vec![port("Launchkey Mini MK3", true), port("X-Touch One", true)],
+        midi_outs: vec![port("X-Touch One", true)],
+        ..Default::default()
+    }
+}
+/// The Audio menu on a tab.
+fn audio_tab(sh: &mut Shooter, tab: crate::panels::audio::Tab) -> Result<()> {
+    sh.command("ShowAudio")?;
+    sh.with_audio_menu(|m, cx| { m.show_status(mac_status(), cx); m.set_tab(tab, cx); })?;
+    Ok(())
+}
+fn audio_out(sh: &mut Shooter, _: &Ids) -> Result<()> { audio_tab(sh, crate::panels::audio::Tab::Output) }
+fn audio_in(sh: &mut Shooter, _: &Ids) -> Result<()> { audio_tab(sh, crate::panels::audio::Tab::Input) }
+/// The MIDI menu on a tab, two controllers connected.
+fn midi_tab(sh: &mut Shooter, tab: super::timeline::MidiTab) -> Result<()> {
+    sh.with_timeline(move |t, cx| { t.midimap.shown_status = Some(mac_status()); t.midi_menu_show(tab, cx); })?;
+    Ok(())
+}
+fn midi_controllers(sh: &mut Shooter, _: &Ids) -> Result<()> {
+    midi_tab(sh, super::timeline::MidiTab::Controllers)?;
+    sh.with_timeline(|t, _| t.midimap.lit = vec!["Launchkey Mini MK3".into()])?;  // a key just played: its dot lights
+    Ok(())
+}
+fn midi_map(sh: &mut Shooter, _: &Ids) -> Result<()> { midi_tab(sh, super::timeline::MidiTab::Map) }
 
 /// Ben in the room: his pointer on the Vocals.
 fn ben(sh: &mut Shooter, ids: &Ids) -> Result<()> {
@@ -315,6 +369,19 @@ fn projects_setup(_: &mut Prep) -> Result<()> {
     Ok(())
 }
 
+/// Ep3_v12.mp4 as the picture: 1920x1080 at 23.976 starting 01:00:00:00, four cut marks, the guide audio on the
+/// Keys (the pictures have no AVFoundation: `TOGEDA_FAKE_PICTURE` draws the frames, set in `guide_shots`).
+fn picture_setup(p: &mut Prep) -> Result<()> {
+    let dir = p.file.parent().unwrap().join("Picture");
+    std::fs::create_dir_all(&dir)?;
+    std::fs::write(dir.join("Ep3_v12.mp4"), b"guide picture")?;
+    p.edit("anna", |d, _| {
+        let v = json!({"id": "v12", "name": "Ep3_v12.mp4", "size": 13, "dur": 40.0, "w": 1920, "h": 1080, "tc": 86400, "by": "anna"});
+        d.ed.set_video(Some(&v), Some((24000.0 / 1001.0, false)));
+        d.ed.set_video_cuts("v12", &[3.2, 7.9, 12.4, 19.0, 27.5]);
+    })
+}
+
 /// A ramp up into the Chorus, a step down after it, two bars of 7/8 (tempo-shots.mjs).
 fn tempo_setup(p: &mut Prep) -> Result<()> {
     use project::edit::TempoPut;
@@ -334,22 +401,15 @@ fn timebase_setup(p: &mut Prep) -> Result<()> {
     })
 }
 
-/// A plan: vibe words on the sections, marks, a lock, the heard tension line (plan-shots.mjs).
-fn plan_setup(p: &mut Prep) -> Result<()> {
+/// Notes for agents on the sections, written as "Verse @…" in their names; the Chorus locked from Claude.
+fn section_notes_setup(p: &mut Prep) -> Result<()> {
     p.edit("anna", |d, _| {
         let song = d.ed.song();
-        let words = ["dark, dry, close", "lifts, wider", "bright, full", "drops away, sparse", "big, everything"];
-        let vibes: serde_json::Map<String, serde_json::Value> = song.markers.iter().enumerate().map(|(i, m)| (m.id.clone(), json!(words[i % words.len()]))).collect();
-        let tension: Vec<u32> = (0..64).map(|i| if i < 8 { 2 } else if i < 16 { 4 } else if i < 24 { 5 } else if i < 32 { 8 } else if i < 40 { 3 } else { 7 }).collect();
-        let at = d.ed.now();
-        d.ed.set_meta("scorePlan", Some(&json!({
-            "chords": [], "cues": [],
-            "energy": [{"from": 1, "level": 2}, {"from": 9, "level": 4}, {"from": 17, "level": "build"}, {"from": 25, "level": 8}, {"from": 33, "level": 3}, {"from": 41, "level": 7}],
-            "vibes": vibes, "phrase": 8,
-            "marks": [{"bar": 9, "text": "hats in"}, {"bar": 17, "text": "bass doubles"}, {"bar": 25, "text": "everything in"}, {"bar": 33, "text": "kick out"}],
-            "locks": [{"from": 25, "to": 28}],
-            "heard": {"tension": tension, "marks": {"9": true, "17": false, "25": true}, "at": at},
-        })));
+        let notes = ["dark, dry, close: just the kick and a filtered pad", "lifts and gets wider, hats from the second half", "bright and full, the bass doubles an octave up", "drops away, sparse", "big, everything in, then a long tail"];
+        for (i, m) in song.markers.iter().enumerate() {
+            d.ed.set_marker_about(&m.id, Some(notes[i % notes.len()]));
+            if i == 2 { d.ed.set_marker_no_agent(&[m.id.clone()], true); }
+        }
     })
 }
 
@@ -470,21 +530,27 @@ fn shots() -> Vec<Shot> {
         shot("process-clip", "The Clip FX column in the Clip View", None, &["click:900,240", "move:1100,700"]),
         shot("export-plugins", "Export: Plug-ins Printed or Left Out", Some((330.0, 62.0)), &["click:700,180", "do:Export", "move:700,820"]),
         shot("aaf-export", "Export as AAF", Some((330.0, 62.0)), &["click:700,180", "do:Export", "click:663,127", "move:700,820"]),
-        shot("midi-map", "MIDI Map mode", None, &["do:MidiMapMode"]),
+        shot("midi-map", "MIDI Map mode: the MIDI menu's Map tab", None, &[]).live(midi_map),
+        shot("midi-menu", "The MIDI menu: two controllers with Use and Feedback, the Launchkey sending", Some((1006.0, 664.0)), &[]).live(midi_controllers).crop(852, 340),
         shot("clip-launcher", "The clip launcher beside the timeline", Some((280.0, 60.0)), &["do:ShowClipLauncher"]).setup(session_setup),
         shot("rack", "Track View of the Vocals with a rack", Some((0.0, 533.0)), &["click:27,25", "click:55,387"]).setup(rack_setup),
         shot("rack-fold", "A folded plug-in in a rack", Some((0.0, 533.0)), &["click:27,25", "click:55,387"]).setup(rack_fold_setup),
         shot("commit-track", "Commit Track in the track menu", Some((318.0, 236.0)), &["right:310,240"]),
         shot("tempo-track", "The tempo track with a ramp, a step and a 7/8 bar", Some((0.0, 0.0)), &[]).setup(tempo_setup),
         shot("timebase", "The track menu's Timebase, the Vocals on Time, the Verse locked", Some((0.0, 0.0)), &["right:335,387", "move:398,456", "wait:400"]).setup(timebase_setup),
-        shot("plan-row", "The Plan row", Some((0.0, 0.0)), &["do:FitProject"]).setup(plan_setup),
+        shot("section-notes", "Togeda Notes on the sections, the Chorus locked from Claude", Some((0.0, 0.0)), &["do:FitProject", "move:700,820"]).crop(2880, 760).setup(section_notes_setup),
+        shot("section-menu", "A section's menu: Edit Togeda Note…, Lock from Claude", Some((540.0, 95.0)), &["do:FitProject", "right:700,166"]).crop(1000, 800).setup(section_notes_setup),
         shot("automation", "Automation on the tracks", None, &["do:FitProject", "key:a", "move:700,820"]).setup(auto_setup),
         shot("piano-roll", "A bass line in the piano roll", None, &["do:FitProject", "click:685,380", "move:700,880"]).setup(midi_setup).size(1440.0, 900.0),
+        shot("piano-roll-tall", "The piano roll made taller by dragging the Detail View's top edge up", None, &["do:FitProject", "click:685,380", "drag:1000,572,1000,330", "move:700,880"]).setup(midi_setup).size(1440.0, 900.0),
         shot("midi-clips", "MIDI clips on the timeline", Some((280.0, 140.0)), &["do:FitProject"]).setup(midi_setup),
         shot("mix-groups", "A mix group and a VCA", Some((280.0, 90.0)), &["move:700,820"]).setup(mix_setup),
         shot("vca-strip", "A VCA's strip in Session View", Some((560.0, 60.0)), &["do:ToggleSessionView", "move:700,820"]).setup(mix_setup),
         shot("group-closed", "A group track, closed", Some((0.0, 72.0)), &["move:700,820"]).setup(group_closed_setup),
-        shot("audio-menu", "The Audio menu: Engine Rate at 48 kHz, Buffer Size, latency, the output", Some((1092.0, 332.0)), &[]).live(audio_out).crop(680, 428),
+        shot("audio-menu", "The Audio menu's Output tab: Output Device, Engine Rate at 48 kHz, Buffer Size, latency", Some((1090.0, 466.0)), &[]).live(audio_out).crop(684, 736),
+        shot("audio-input", "The Audio menu's Input tab: the interface, Calibrate, Input Monitoring", Some((1090.0, 494.0)), &[]).live(audio_in).crop(684, 680),
+        shot("picture-track", "The picture track at the top with its window", None, &["do:ShowPictureWindow", "settle:1500", "move:700,820"]).setup(picture_setup),
+        shot("picture-header", "The picture track's header and filmstrip", Some((280.0, 120.0)), &["settle:1500", "move:700,820"]).crop(1240, 336).setup(picture_setup),
         shot("crossfade", "A crossfade across an edit on Bass", Some((280.0, 135.0)), &["click:929,121", "do:ZoomIn", "do:ZoomIn", "do:ZoomIn", "move:700,820"]).setup(crossfade_setup),
     ]
 }

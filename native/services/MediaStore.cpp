@@ -1,5 +1,7 @@
 #include "MediaStore.h"
 
+#include "daw/wav.h"
+
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
@@ -32,12 +34,7 @@ double number(const json& j, const char* key, double def) {
 }
 
 std::FILE* mediaOpen(const fs::path& p, const char* mode) {
-#ifdef _WIN32
-    std::wstring m(mode, mode + std::strlen(mode));
-    return _wfopen(p.c_str(), m.c_str());
-#else
     return std::fopen(p.c_str(), mode);
-#endif
 }
 
 std::vector<uint8_t> readBytes(const fs::path& p, uint64_t start = 0, uint64_t length = UINT64_MAX) {
@@ -367,13 +364,9 @@ fs::path MediaStore::quickCopy(const std::string& hash) const {
     const uint16_t ch = uint16_t(std::max(1, meta.value("channels", 1)));
     const auto pcm = readBytes(pxy);
     // A 32-bit float WAV at 48 kHz over the decoded quick copy: Native plays it as any file until the original comes.
-    std::vector<uint8_t> out(44 + pcm.size());
-    auto u32 = [&](size_t o, uint32_t v) { std::memcpy(out.data() + o, &v, 4); };
-    auto u16 = [&](size_t o, uint16_t v) { std::memcpy(out.data() + o, &v, 2); };
-    std::memcpy(out.data(), "RIFF", 4); u32(4, uint32_t(36 + pcm.size())); std::memcpy(out.data() + 8, "WAVEfmt ", 8);
-    u32(16, 16); u16(20, 3); u16(22, ch); u32(24, 48000); u32(28, 48000u * 4u * ch); u16(32, uint16_t(4 * ch)); u16(34, 32);
-    std::memcpy(out.data() + 36, "data", 4); u32(40, uint32_t(pcm.size()));
-    std::memcpy(out.data() + 44, pcm.data(), pcm.size());
+    std::vector<uint8_t> out(daw::wav::kStreamHeader + pcm.size());  // past 4 GB an RF64 (deeper recs 11)
+    daw::wav::streamHeader(out.data(), true, ch, 48000, 32, pcm.size());
+    std::memcpy(out.data() + daw::wav::kStreamHeader, pcm.data(), pcm.size());
     const fs::path tmp = wav.string() + ".part";
     if (!writeBytes(tmp, out.data(), out.size())) return {};
     std::error_code ec;

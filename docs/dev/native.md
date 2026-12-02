@@ -50,7 +50,7 @@ One Cargo workspace at the root (`Cargo.toml`, one `Cargo.lock`, one `rust-toolc
 | `crates/snapshot` | `togeda-snapshot` | Writes the engine's ESN1 snapshot from a project | project, applink |
 | `crates/wire` | `togeda-wire` | The relay protocol defined once: PROTOCOL, frame types, refusal reasons, frame layout; no dependencies; also a path dependency of `services/` (its Dockerfile copies it) | none |
 | `crates/sync` | `togeda-sync` | Sync with the relay and the api | wire |
-| `crates/applink` | `togeda-applink` | Client of the engine's loopback WebSocket | none of ours |
+| `crates/applink` | `togeda-applink` | Client of the engine: direct connections in this process, or its loopback WebSocket | none of ours |
 | `crates/cli` | `togeda-cli` | The Rust `togeda` command line (binary `togeda`) | project |
 | `crates/video` | `togeda-video` | Picture decoding with AVFoundation, frame cache, a fake source for tests | none of ours |
 | `crates/engine` | `togeda-engine` | Builds `native/` with CMake and links `libtogeda_engine` | none of ours |
@@ -61,12 +61,21 @@ they come with the app's `native` feature.
 
 ## How the editor reaches the engine
 
-Today the direct calls only start, feed and stop it. `native/include/togeda_engine.h` has seven C functions:
-`togeda_engine_run_helper`, `_start`, `_port`, `_offer_file`, `_uploads_pending`, `_set_plugin_keys` and `_stop`.
-Everything else goes over the loopback WebSocket on
-`127.0.0.1:47800`. The editor finds it through `<data>/app-link.json` (`{port, origin, id, token}`, mode 0600) and
-opens it with an HMAC hello: the pairing the old window used (`crates/applink/README.md`). Direct calls for the
-hot paths are planned, not built.
+Through direct connections (step 9c of the Mac shell plan): `togeda_engine_connect` in
+`native/include/togeda_engine.h` opens one, `togeda_engine_conn_send` hands it a message and `togeda_engine_conn_close`
+ends it; what the engine sends comes back through a callback. They carry the same messages the loopback WebSocket
+carries (crates/applink `msg.rs`), so nothing above the transport changed, but there is no socket, port, pairing or
+`app-link.json` read: the editor's main connection is let in as the window when it opens. On the C++ side a
+`LocalConnection` (capi/Engine.cpp) is a `Connection` with no socket, handed to `Bridge::openLocal`, `localText`,
+`localBinary` and `closeLocal`, the same handlers the server calls. When the engine stops, every direct connection
+hears it closed and nothing reaches the bridge after that.
+
+The app registers the opener once its engine started (`app/native.rs` `opener`, `applink::conn::set_local`), and
+`Client::open` waits for it. The loopback WebSocket on `127.0.0.1:47800` stays for the tests' and tools' headless
+hosts and for an editor whose own engine couldn't start (another Togeda holds the port): then it finds that one
+through `<data>/app-link.json` (`{port, origin, id, token}`, mode 0600) and its HMAC hello (`crates/applink/README.md`).
+The other direct calls only start, feed and stop the engine: `togeda_engine_run_helper`, `_start`, `_port`,
+`_offer_file`, `_uploads_pending`, `_set_plugin_keys` and `_stop`.
 
 ## The Swift boundary
 
@@ -84,8 +93,22 @@ decodes on its own thread, and a fake source for tests. Cut lists (the picture m
 
 In the editor (`crates/app/src/picture.rs`, `picture_mount.rs`), as the guide's [picture chapter](../guide/04-picture.md):
 
-- **Picture** in the info bar shows it over the timeline: the frame under the playhead, the timecode chip, and a bar
-  over it with **Pin** and the 2-pop line.
+- **The picture track** (`editor_core::picture_row`, `app/timeline_picture_row.rs`, `app/draw_picture.rs`; web
+  `Picture.tsx` PictureRow and `canvas.ts` drawPicture) is the band's top row under the ruler while the project has a
+  picture: a header laid out like a track's (Picture and the cut playing ▾, the file's name opening the track's menu,
+  rate and size, Starts, the last play's late frames, the 2-pop line, Guide or + Guide Audio; Show and Lock over this
+  person's offset and the Sync box) and a filmstrip from the picture's first frame, tiles as wide as the picture is at
+  the strip's height. The strip has its own reader (`filmstrip.rs`, a thread of its own: tiles at their size in device
+  pixels, 16 M pixels kept, least recently drawn go first), never the window's. A click on the strip shows that frame
+  (snapped); a right-click anywhere on the row opens the track's menu. The picture's timecode runs along the ruler's
+  play strip (`ruler_tc`).
+- **The picture window** (`picture.rs`, `app/timeline_picture_win.rs`; web PictureWindow and PictureDock) floats over
+  the timeline: at first at its right edge, 560 wide. Its title (Picture and the sync chip) drags it, any edge or
+  corner sizes it with the picture's shape kept (at least 200 wide), a double-click on the title fills the window and
+  back (Full Screen Picture). The title bar has the offset, Set Offset…, Pin, Dock, Window ▾ and Hide; Dock puts the
+  picture in the Detail View right of the clip or track (at most 45 % of it), with Float. The place, width and dock are
+  this person's (`Person::win`, `dock`); the View menu's sizes set the width. Moving or trimming a clip shows the frame
+  at the dragged edge.
 - **Cut marks**: the project's `videoCuts` (found once by the app, shared) are 2 px yellow (`warning`) lines down the
   ruler. With Snap on, a dragged clip's start or end, or a trimmed edge, lands on a cut within 8 px (`edit::MARK_PX`)
   before the grid. **Option+Shift+.** and **Option+Shift+,** go to the next or previous cut, and to the picture's first
@@ -215,28 +238,19 @@ tempo or signature, hides the row and clears the changes. It shows when the proj
 chooses (View › Show or Hide Tempo Track, prefs `tempoTrack`). Rows that stay put under the ruler add to
 `View::band_h`; `View::top()` is where the tracks start.
 
-## Plan row
+## Section notes
 
-A row under the ruler, below the tempo track (`crates/editor_core/src/plan_row.rs` its reading, writing and geometry,
-`app/timeline_plan.rs` the pointer and edits, `draw_plan.rs` the painting): the person's intent for the song in words,
-kept in meta `scorePlan` beside what agents write there (anything it doesn't know stays as it was). The header is "Plan"
-in Claude's color and the project's key. Along the top the sections (the markers) with their vibe words, under them the
-marks written on phrase lines ("hats in"), then one tension line. Drag a point up or down (Shift: fine) or sideways
-onto another phrase line (Shift: any bar); double-click adds a point, or removes the one under it, Option-click removes
-it; double-click a section for its vibe words, the marks strip for a mark. A drag across the row selects bars on phrase
-lines; the right-click menu asks Claude about them (a comment on those bars sent to the agent) or locks them from
-Claude (shaded down every track, a padlock in the ruler). It shows when the project has a plan until the person chooses
-(View › Show or Hide Plan, prefs `planRow`). Tension only, no Line or Phrase picker (the web's simpler row B).
-The heard line: meta `scorePlan.heard` (`plan_row::Heard`: tension per bar, marks heard or not, `at`) draws as a dashed
-faint line under the plan and a mark the mix missed in the warning color with "· not heard"; it shows only until the
-next edit of the project (`heard_fresh`: the doc's frontiers when the reading first showed, kept in `PlanState`), and
-there is no miss shading. Claude working: Ask Claude about Bars… composes an ask with `Draft.plan`; sending it records a
-`PlanAsk` (thread, bars as ticks, time) in `Doc::plan_asks`. The row glows in Claude's color over those bars, with the
-landing line (the next phrase line after the 25 s estimate, only while playing) and "Claude working · lands at bar N ·
-about S s" (else seconds so far) while `plan_asks_working` says so: no reply from an `agent:` author in the thread, no
-agent edit named for it (`AgentEdit.thread`), and under 10 minutes. The native editor starts no agent itself (an ask is a
-comment starting @Claude, as in a browser): a terminal agent's or a run from `togeda serve` is what answers it, and its
-reply or edit ends the glow. The timeline repaints once a second while one is working (`plan_keep_ticking`).
+Togeda Notes, notes for agents on sections (Leo 2026-12-02, in place of the Plan row; named Togeda Notes in the app): what the person types after "@" in a
+section's name ("Verse @dark, sparse") is kept apart as the marker's `about` (`project::edit::split_note`,
+`Editor::rename_marker_typed`; the name stays "Verse" in exports, scenes and AAF markers), and Lock from Claude is the
+marker's `noAgent` (`set_marker_no_agent`; `project::locks::song_locks` turns locked sections into bars for the CLI's
+guard). `app/timeline_notes.rs` is the band under the ruler (below the tempo track) that shows each note in full, wrapped
+to the section's width (up to 3 lines; the band grows by lines), with "Locked from Claude" first on a locked section;
+`draw_notes.rs` paints it and shades locked sections down every track. A double-click there edits the note; its
+right-click menu is the section's (Add/Edit Togeda Note…, Lock from Claude). The band shows while any section has a
+note or a lock. The Sections list shows the same text under each name (`sections::note_text`). An older project's Plan
+row is folded in once on open (`Editor::fold_plan`: vibe words become notes, marks comments at their bar, locked bars
+lock the sections they touch; the score plan keeps chords, energy, cues, examples and what a check heard).
 
 ## Main's row
 
@@ -466,22 +480,25 @@ target/release/shots "<project>.togeda" --size 1440x900 --out shots \
 ```
 
 Steps run in order: `key:cmd-e` (GPUI keystrokes), `do:<Command>` (a name from `commands.rs`), `click:x,y`,
-`right:x,y`, `shift:x,y` / `cmd:x,y` / `alt:x,y` (a click with that key held), `dbl:x,y`, `move:x,y` (points), `scroll:x,y,dx,dy` (a trackpad scroll, fractions too),
+`right:x,y`, `shift:x,y` / `cmd:x,y` / `alt:x,y` (a click with that key held), `dbl:x,y`, `move:x,y` (points), `resize:WxH` (the window, mid-script), `scroll:x,y,dx,dy` (a trackpad scroll, fractions too),
 `drag:x1,y1,x2,y2` (released) and `hold:x1,y1,x2,y2` (still held), `type:text` (keystrokes), `wait:ms` (the app's
 clock), `settle:ms` (real time, for work off the window's thread), `reopen:project` (the view kept and read back, as the next
-launch opens it), `update:ready` (the update bar shows), `loader:<ms>` (the project loader at that moment of its motions, 2 of 12 plug-ins; `loader:off`), `shot:name`; `--bench N` times N more shots. Tests use
+launch opens it), `update:ready` (the update bar shows), `loader:<ms>` (the project loader at that moment of its motions, 2 of 12 plug-ins; `loader:off`), `pick:Ask Agent…` (runs a row of the open right-click menu as a click on it does, ours or the Mac's NSMenu: they run the same items; `pick:Timebase › Set All Tracks to Bars` for a submenu's), `shot:name`; `--bench N` times N more shots. Tests use
 `app::Shooter` (src/app/shots.rs) the same way. The editor runs with no Togeda app connected and draws GPUI's own menus,
 not the Mac's NSMenus.
+
+On a Mac from GitHub: the manual **Native shots on a Mac** run (native-shots.yml, inputs `ref` and `only`) draws the
+guide pictures on the Mac Studio with the Mac's own font and keeps them as its artifact for a day (Linux falls back to Inter).
 
 ### Checks without pixels
 
 Most checks don't need a picture (Leo 2026-12-02, after LoopUI's agent CLI). `state` prints what the window shows as
 words (`Shell::glance` in shell.rs): `view`, `sheet`, `menu`, `audio_menu`, `plugin_picker`, `detail`, `side`,
-`browser`, `playing`, `playhead`, `zoom`, `cursor` (the pointer's look), `info` (the info bar's words), `tracks`, `clips`, `selected_track`,
+`browser`, `panel` (Render with Plug-in, Quantize Audio or Strip Silence open), `menu_items` (the open right-click menu's rows, greyed ones marked), `status` (the message at the bottom), `playing`, `playhead`, `zoom`, `cursor` (the pointer's look), `info` (the info bar's words), `tracks`, `clips`, `selected_track`,
 `selected_clips`, `selected_clip_names`, `range`, `insert`, `insert_pulses` (the insert line pulses: there is one and nothing plays), `plays_from` (where Play starts
 while stopped), `last_step`, and the song as words: `track_names`,
 `muted_tracks`, `hidden_tracks`, `protected_tracks`, `group_tracks`, `vca_tracks`, `mix_groups`, `sections` ("Verse@16.00", in beats), `bpm`,
-`selected_clip_starts`, `selected_clip_tracks`, `selected_clip_gains`, `selected_clip_fades`, `selected_clip_muted`, `comments`, `comps` (the
+`selected_clip_starts`, `selected_clip_tracks`, `selected_clip_gains`, `selected_clip_fades`, `selected_clip_muted`, `comments`, `draft` (where a menu's Add Comment… or Ask Agent… comments, "(ask)" for the agent), `chat_box` (the Chat box's words), `armed_track`, `comps` (the
 selected track's comp: "16.00-32.00 Take 3"). `frame` draws one frame the way the app does
 (views that didn't change are replayed) and keeps its cost: `frame.ms`, `frame.quads`, `frame.paths`, `frame.glyphs`,
 `frame.images`, `frame.shadows`. `expect:` checks one of them: `=` equal, `~` contains, `<` and `>` numbers. A failed
@@ -506,7 +523,7 @@ expect:frame.quads<4000
 
 `crates/app/scenarios/*.test` are the web scenarios' editing steps moved to the native app (clip gain, nudge, fades,
 Split, copy and paste, sections, Delete Time and Insert Silence, takes and comps, groups, Protect Track, track moves,
-Tab and the Detail View). `crates/app/scenarios/run.sh` runs each on a fresh Demo Song (a script's edits are saved);
+Tab and the Detail View, every right-click menu row in menus.test). `crates/app/scenarios/run.sh` runs each on a fresh Demo Song and a fresh home (a script's edits are saved);
 `web/scripts/local-tests.sh --native` runs them, and every full run does too. Sound stays with the Rust flow tests in
 `crates/app/tests`. A new workflow test is a script here; points are the 1440x900 window's (the Demo Song's bar 1 is at
 x 541, 12 points a beat; track rows 64 points from y 146).
@@ -536,18 +553,13 @@ settings don't leak between them. The list is in src/app/guide_shots.rs: a new p
 The Audio menu's picture is given an output's status (`audio_out`). Pictures that need the Togeda app (sharing, plug-in hosting, picture files) or a browser (listen and
 review pages) stay as the old tools made them.
 
-## Flows against the old app
+## Flows
 
-User-flow tests show the native editor gives the old app's results before the old app is deleted. `node
-crates/project/parity/flows.mjs` (needs `pnpm install`, `cargo build --release -p togeda-project --bins -p togeda-cli -p
-togeda-editor-core --examples`, and for sound `TOGEDA_RENDER=<togeda-render>`, `TOGEDA_HOST=<daw-bridge-headless>`) makes a
-project with the Node CLI and real audio, copies it, runs each flow's steps on both copies (old: the Node CLI or the page's
-model through apply-ts.mjs, bounced with its own snapshot; new: the Rust CLI, `EditDoc` gestures, record, clean copy,
-Share's plan, and the snapshot and export the app hands the engine, all in `crates/editor_core/examples/flow_tool.rs`),
-then compares the project (ids masked) and the rendered mix and every stem WAV (bit-identical or a null of -100 dB).
-Flows: open, mix, edit, fades, warp, automation, tempo, gestures, record, share, plugins. `cargo test -p
-togeda-editor-core --test flows` holds the Node-free part (fades and warp renders reach the snapshot as the old app's do). The manual workflow `.github/workflows/gpui-flows.yml` runs all of it on the Mac Studio (plus Apple's AUDelay and
-AULowpass, the headless engine playing the Rust snapshot, and GPUI's view tests) and uploads a short report.
+`cargo test -p togeda-editor-core --test flows` runs user flows of the native editor with no window and no sound (open,
+edit, fades and warp renders reaching the snapshot, the file round trip). The comparison with the old app (the Node CLI
+and the page's model on one copy of a project, the native editor on the other, mixes and stems compared sample by
+sample: `flows.mjs`, `flow_tool.rs`, the GPUI user flows workflow) passed before the Node CLI was deleted (2026-12-02)
+and went with it.
 
 ## Measuring
 
@@ -571,7 +583,6 @@ Three benches print one line per measure, so a change is timed before and after 
 
 | Command | What |
 |---|---|
-| `cargo xtask fixtures` | `pnpm install`, then the Node generators: parity projects and the golden files. Review and commit the diff |
 | `cargo xtask tokens [--check]` | `node design/tokens.mjs`; `--check` fails when theme.rs or theme.css was edited by hand |
 | `cargo xtask licenses` | `cargo deny check licenses bans` with `deny.toml`, for the app workspace and `services/` |
 | `cargo xtask bundle [--dev]` | `crates/app/macos/bundle.sh` (macOS only) |
@@ -596,10 +607,8 @@ the logic. The View menu has Show Clip Launcher (no toolbar button).
 
 ## What is still web or Node
 
-- The parity generators in `crates/*/parity` (Node): they run the page's own code and write the frozen answers in
-  `crates/fixtures` and `crates/snapshot/parity/out`. Tests only read those files; Node is needed to regenerate them.
-- The Node `togeda` command line in `web/scripts/headless` (104 commands in its help) against 43 in `crates/cli`. Agents use the
-  Node one until the Rust one catches up (`crates/cli/README.md` lists what works).
+- Nothing of the editor: the TypeScript model and its parity generators are deleted (2026-12-02); their answers stay
+  frozen in `crates/fixtures` and `crates/snapshot/parity/out`.
 - The browser's listen and review pages in `web/`.
 - The engine in `native/` stays C++ and Objective-C++ (plug-in hosting, media, exports, uploads).
 

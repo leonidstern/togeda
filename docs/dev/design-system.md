@@ -8,13 +8,12 @@ follows, and `node .github/ds-check.mjs` (run in CI's `changes` job) fails a cha
 
 | | Web | Native editor (GPUI) |
 | --- | --- | --- |
-| Tokens | `design/tokens.json`, written into `web/src/theme.css` (`@theme`), read by the canvas through `palette.ts` and `ui/sizes.ts` | `crates/app/src/kit/theme.rs`, one for one with theme.css |
+| Tokens | `design/tokens.json`, written into `web/src/theme.css` (`@theme`), read by code through `palette.ts` | `crates/app/src/kit/theme.rs`, one for one with theme.css |
 | Controls | `web/src/ui/kit.tsx` (Push, Tool, ToolToggle, Seg, Select, Checkbox, Radio, Sheet, menus, Avatar) and `ui/Icon.tsx` | `crates/app/src/kit/` (Push, Tool, Seg, Select, Checkbox, Menu, TextField, ListRow, GroupRow, sheet, knob, meter, M/S toggles) |
 | Track colors | `--color-track-*` | `project::PALETTE` (re-exported as `theme::TRACK`) |
 
 `design/tokens.json` is the source: the only place a token's value is written. Primitives are its raw values; the
-names are semantic (what a value is for). `design/rename-tokens.mjs` moves a branch from before the rename (2026-12-01)
-to the new names. `node design/tokens.mjs` writes the
+names are semantic (what a value is for). `node design/tokens.mjs` writes the
 token block of theme.css and of theme.rs from it (between the `tokens.json: begin` and `end` lines); the check fails
 when either block was edited by hand, and still compares every color, size, corner and height of the two.
 
@@ -38,15 +37,16 @@ when either block was edited by hand, and still compares every color, size, corn
    Blue (`accent`) means on or selected, nothing else. `level` (green) for meters, `warning` (amber) for problems and
    the squash meter, `danger` (red) for problems and End/Leave/Stop Hosting on Session. A track's color on its own
    things; people take the track colors by their color index (no palette of their own). Leo's track palette stays:
-   Apple's system colors were rejected.
+   Apple's system colors were rejected. Every track color carries the same dark label (the page color) at 4.5:1 or
+   better: indigo velvet and amethyst, which needed white text, are retired slots that show as medium slate blue
+   (Leo 2026-12-01). A new track color must pass that too.
 4. **Square and compact, like Ableton Live.** Corners 1 px for small parts (20 px tall and under) and 2 px for
    controls, menus, sheets, cards and clips; round only avatars, dots and radios (`theme::round(d)` in GPUI). Control
    heights from the tokens: 18, 22, 28, 32; segments 24; bars 40; toolbar 52; ruler and the bars level with it 56;
    timeline rows 64.
-5. **Type.** One font: SF Pro Display at every size (Leo 2026-12-01, "i like display more"), where it is installed
-   (Apple's SF Pro download); otherwise the Mac's system font (SF Pro, which macOS draws as SF Pro Text below 20 px),
-   and Inter off Apple devices and on the web's timeline canvas (bundled on both). The web's `--font-sans` and the
-   native `theme::font_family()` pick the same; never name another font. Six sizes: 10, 11, 12, 13 (body), 15
+5. **Type.** One font: Inter on every system (Leo 2026-12-02, "i like chromium inter best", replacing SF Pro
+   Display), bundled with the app and the web. The web's `--font-sans` and the native `theme::font_family()` pick the
+   same; never name another font. Six sizes: 10, 11, 12, 13 (body), 15
    (titles), 22. Line height 1.35 (GPUI's own default, 1.618, is too loose: the root sets `theme::LEADING`). Regular
    (400) and Medium (500) only, never Semibold or Bold.
 6. **Lines.** Edges, icons (`svg.icon.stroke`) and drop marks are 1 px; the accent outline round a selected Session
@@ -73,7 +73,8 @@ when either block was edited by hand, and still compares every color, size, corn
   `border-radius: 4px`); a hex color in a class (`bg-[#123456]`) or in a string in .ts/.tsx; `<select>` or
   `<progress>`.
 - Tokens: a token block in theme.css or theme.rs that differs from design/tokens.json, and any GPUI color, size,
-  corner, height, person or track color that differs from theme.css.
+  corner, height, person or track color that differs from theme.css; a track color the page's dark text reads on at
+  under 4.5:1; a `KEPT` list in palette.ts or the project crate that differs from tokens.json's kept slots.
 
 A line that has to break a rule says why on the same line with `ds-ok: <reason>` (a window's first size, a Google
 logo's own colors), or on the line before with `ds-ok-next: <reason>` where a comment can't go. Keep these rare: a

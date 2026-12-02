@@ -1,10 +1,10 @@
 //! Togeda › Settings… (Cmd+,): the app's one "Togeda Settings" window (web guide 03-togeda-app.md "Settings", the old
-//! app's App.mm showSettings), its own window beside the projects with four tabs as a row of buttons, the chosen one
+//! app's App.mm showSettings), its own window beside the projects with three tabs as a row of buttons, the chosen one
 //! blue. General: Open at Login, the version and Check for Updates…. Plug-ins: the
-//! formats the picker lists, Keep plug-in windows in front, how many were found with Rescan. MIDI: the
-//! controllers (Use, Feedback). Places: the folders listed under Places, Add Folder… and Remove. Short settings
+//! formats the picker lists, Keep plug-in windows in front, how many were found with Rescan. Places: the folders
+//! listed under Places, Add Folder… and Remove. MIDI controllers are the MIDI menu's (Leo 2026-12-02). Short settings
 //! text (Leo 2026-11-10): settings and numbers, a line only where something needs doing.
-use super::audio::{controllers, LiveOf};
+use super::audio::LiveOf;
 use crate::audio::AudioStatus;
 use crate::kit::{theme, Checkbox, Push, Tone};
 use gpui::{Context, EventEmitter, FocusHandle, KeyDownEvent, SharedString, Window, div, prelude::*, px};
@@ -15,11 +15,11 @@ use std::time::Duration;
 pub enum AppSettingsEvent { Close }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
-pub enum Tab { #[default] General, Plugins, Midi, Places }
+pub enum Tab { #[default] General, Plugins, Places }
 
 impl Tab {
-    const ALL: [(Tab, &'static str, &'static str); 4] =
-        [(Tab::General, "general", "General"), (Tab::Plugins, "plugins", "Plug-ins"), (Tab::Midi, "midi", "MIDI"), (Tab::Places, "places", "Places")];
+    const ALL: [(Tab, &'static str, &'static str); 3] =
+        [(Tab::General, "general", "General"), (Tab::Plugins, "plugins", "Plug-ins"), (Tab::Places, "places", "Places")];
     #[cfg(test)]
     fn code(self) -> &'static str { Self::ALL.iter().find(|t| t.0 == self).map_or("general", |t| t.1) }
     #[cfg(test)]
@@ -41,6 +41,8 @@ pub struct AppSettings {
     tab: Tab,
     status: AudioStatus,
     focus: FocusHandle,
+    /// A guide picture: `status` stands for the app (guide-shots, no app running).
+    picture: bool,
 }
 
 impl EventEmitter<AppSettingsEvent> for AppSettings {}
@@ -57,7 +59,12 @@ impl AppSettings {
             });
             if alive.is_err() { break; }
         }).detach();
-        AppSettings { live, system, tab: Tab::default(), status, focus: cx.focus_handle() }
+        AppSettings { live, system, tab: Tab::default(), status, focus: cx.focus_handle(), picture: false }
+    }
+    /// A tab as `status` shows it, for the guide's picture (guide-shots draws it with no app).
+    #[cfg(feature = "shots")]
+    pub fn picture(status: AudioStatus, tab: Tab, cx: &mut Context<Self>) -> Self {
+        AppSettings { live: Rc::new(|_| None), system: System::default(), tab, status, focus: cx.focus_handle(), picture: true }
     }
     pub fn focus_handle(&self) -> &FocusHandle { &self.focus }
 
@@ -132,7 +139,7 @@ impl Render for AppSettings {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let live = (self.live)(cx);
         let version = live.as_ref().map(|l| l.version());
-        let has_live = live.is_some();
+        let has_live = live.is_some() || self.picture;
         // The tabs: a row of buttons, the chosen one blue (on or selected, nothing else).
         let tabs = div().flex().gap(theme::sp(0.5)).children(Tab::ALL.iter().map(|&(t, code, label)| {
             Push::new(SharedString::from(format!("settings-{code}")), label).small().tone(if t == self.tab { Tone::Main } else { Tone::Plain })
@@ -141,8 +148,6 @@ impl Render for AppSettings {
         let page = match self.tab {
             Tab::General => self.general(version, cx),
             Tab::Plugins => self.plugins(has_live),
-            Tab::Midi => controllers(&self.status, has_live, &self.live)
-                .child(grey("Turn controllers on or off here or in Togeda's Audio menu, and map them in MIDI Map mode.")),
             Tab::Places => self.places(has_live),
         };
         div()

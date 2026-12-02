@@ -54,17 +54,16 @@ jobs:
       - run: command -v ninja >/dev/null || sudo apt-get install -y ninja-build
       - run: cmake -S native -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
       - run: cmake --build build
-      - run: build/panel-test
       - run: build/uploads-test
       - run: build/app-state-test
       - run: build/sign-in-test
-      - run: build/doc-store-test
-      - run: build/kept-store-test
       - run: build/library-test
       - run: build/remote-host-test
       - run: build/native-engine-test
       - run: build/native-export-test
+      - run: build/native-click-test
       - run: build/take-file-test
+      - run: build/wav-test
       - run: build/chain-safety-test
       - run: native/tests/build-vst3-sample.sh "$RUNNER_TEMP/vst3"
       - run: node native/tests/bridge-e2e.mjs build/daw-bridge-headless vst3,clap,test
@@ -78,13 +77,7 @@ jobs:
       - run: node native/tests/hardware-e2e.mjs build/daw-bridge-headless
       - run: node native/tests/native-e2e.mjs build/daw-bridge-headless
       - run: node native/tests/native-record-e2e.mjs build/daw-bridge-headless
-      - run: node native/tests/song-folders-e2e.mjs build/daw-bridge-headless
-      - run: node native/tests/alternatives-e2e.mjs build/daw-bridge-headless
       - run: node native/tests/native-export-e2e.mjs build/daw-bridge-headless
-      - run: |
-          command -v zsh >/dev/null || sudo apt-get install -y zsh
-          node native/tests/agent-ask-e2e.mjs build/daw-bridge-headless
-      - run: node native/tests/open-file-e2e.mjs build/daw-bridge-headless
 
   # The update key's public half (Sparkle's SUPublicEDKey) from the secret,
   # which is the base64 32-byte Ed25519 seed `generate_keys -x` exports.
