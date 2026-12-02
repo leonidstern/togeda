@@ -722,9 +722,9 @@ fn paint_tempo(window: &mut Window, cx: &mut App, t: &super::TempoOv, v: View, o
     let (lx, lw) = (ox + v.lanes_x(), (w - v.lanes_x()).max(0.0));
     let x_of = |tick: f64| lx + ((tick / project::PPQ - v.x_beats) * v.ppb) as f32;
     let yb = |b: f64| y_of(b, t.range, y);
-    // The header: the accent line, the name, the tempo and signature at the playhead, how to add changes.
+    // The header: a white line (T2), the name, the tempo and signature at the playhead, how to add changes.
     window.paint_quad(fill(rect(ox, y, v.lanes_x(), H), hex(theme::FILL_1_SOLID)));
-    window.paint_quad(fill(rect(ox, y, 3.0, H), hex(theme::ACCENT)));
+    window.paint_quad(fill(rect(ox, y, 3.0, H), hex(theme::FG)));
     text(window, cx, "Tempo", ox + 12.0, y + 6.0, T_SM, hex(theme::FG));
     let nw = text_width(window, "Tempo", T_SM);
     text(window, cx, &t.here, ox + 12.0 + nw + 8.0, y + 7.0, T_XS, hex(theme::FG_2));
@@ -746,7 +746,8 @@ fn paint_tempo(window: &mut Window, cx: &mut App, t: &super::TempoOv, v: View, o
             text(window, cx, label, at + 5.0, y + 4.0, T_XS, hex(theme::FG));
             if i > 0 { window.paint_quad(fill(rect(x.round(), y + 3.0, 1.0, H - 6.0), theme::ca(theme::FG_2, 0.5))); }
         }
-        // The line and a faint fill under it: from the project's tempo through each change.
+        // The line and a faint fill under it, white (Leo 2026-12-02, T2 on the lab: "maybe not blue line"): from the
+        // project's tempo through each change.
         let (left, right) = (lx.min(x_of(0.0)), (lx + lw).max(t.pts.last().map_or(lx, |p| x_of(p.0))));
         let bottom = y + H - BOTTOM;
         let mut line = vec![point(px(left), px(yb(t.bpm0)))];
@@ -763,10 +764,10 @@ fn paint_tempo(window: &mut Window, cx: &mut App, t: &super::TempoOv, v: View, o
         for p in &line { shade.line_to(*p); }
         shade.line_to(point(px(right), px(bottom)));
         shade.close();
-        if let Ok(p) = shade.build() { window.paint_path(p, theme::ca(theme::ACCENT, 0.12)); }
+        if let Ok(p) = shade.build() { window.paint_path(p, theme::ca(theme::WHITE, 0.08)); }
         let mut stroke = gpui::PathBuilder::stroke(px(theme::RING_W));
         for (i, p) in line.iter().enumerate() { if i == 0 { stroke.move_to(*p) } else { stroke.line_to(*p) } }
-        if let Ok(p) = stroke.build() { window.paint_path(p, hex(theme::ACCENT)); }
+        if let Ok(p) = stroke.build() { window.paint_path(p, hex(theme::FG)); }
         // The tempo at the left edge, then each change's square and BPM, unless they would crowd.
         let label = |window: &mut Window, cx: &mut App, b: f64, x: f32| {
             let ty = (yb(b) - 15.0).clamp(y + SIG_H - 2.0, bottom - 13.0);
@@ -779,7 +780,7 @@ fn paint_tempo(window: &mut Window, cx: &mut App, t: &super::TempoOv, v: View, o
             if x < lx - 40.0 || x > lx + lw + 4.0 { continue; }
             let s = if sel || hov { 7.0 } else { 5.0 };
             let sq = rect((x - s / 2.0).round(), (yb(bpm) - s / 2.0).round(), s, s);
-            window.paint_quad(fill(sq, hex(if sel { theme::FG } else { theme::ACCENT })));
+            window.paint_quad(fill(sq, hex(theme::FG)));
             if sel { window.paint_quad(gpui::outline(sq.dilate(px(theme::LINE_W)), hex(theme::ACCENT), BorderStyle::default())); }
             if x - last_x > 36.0 { label(window, cx, bpm, x + 5.0); last_x = x; }
         }
@@ -1169,35 +1170,35 @@ fn paint_clip(
     if c.mute || quiet { window.paint_quad(quad(clip, Corners::all(px(theme::R2)), Hsla { a: 0.6, ..hex(theme::PAGE) }, Edges::default(), transparent_black(), BorderStyle::default())); }
 }
 
-/// A clip's gain line over its waveform when it has points: dashed, flat before the first and after the last, a small
-/// square on each point. dB runs from the waveform's bottom (the scale's floor) to its top, as in Clip View.
+/// A clip's gain line over its waveform when it has points, drawn as an automation line (Leo 2026-12-02, G7 on the
+/// lab): 1.5 px with a dark edge, flat before the first point and after the last, a square on each point. dB runs from
+/// the waveform's bottom (the scale's floor) to its top, as in Clip View.
 fn paint_gain(window: &mut Window, seen: (f32, f32), top: f32, bottom: f32, pts: &[(f32, f64)]) {
     let y = |db: f64| editor_core::gain_env::y_of(db, top, bottom).round();
     let (Some(first), Some(last)) = (pts.first(), pts.last()) else { return };
     let mut line: Vec<(f32, f32)> = vec![(seen.0, y(first.1))];
     line.extend(pts.iter().map(|p| (p.0, y(p.1))));
     line.push((seen.1, y(last.1)));
-    let ink = Hsla { a: 0.8, ..hex(theme::WHITE) };
+    // Only the part on screen: a clip can be millions of px wide when zoomed deep, so each segment is cut to `seen`.
+    let mut on: Vec<(f32, f32)> = Vec::with_capacity(line.len());
+    for w in line.windows(2) {
+        let ((x1, y1), (x2, y2)) = (w[0], w[1]);
+        if x2 < seen.0 || x1 > seen.1 { continue; }
+        let at = |x: f32| if (x2 - x1).abs() < 1e-3 { y1 } else { y1 + (y2 - y1) * (x - x1) / (x2 - x1) };
+        let (a, b) = (x1.max(seen.0), x2.min(seen.1));
+        if on.last() != Some(&(a, at(a))) { on.push((a, at(a))); }
+        on.push((b, at(b)));
+    }
+    let ink = hex(theme::FG);
     window.with_content_mask(Some(ContentMask { bounds: rect(seen.0, top, (seen.1 - seen.0).max(0.0), (bottom - top).max(0.0)) }), |window| {
-        for w in line.windows(2) {
-            let ((x1, y1), (x2, y2)) = (w[0], w[1]);
-            let len = ((x2 - x1).powi(2) + (y2 - y1).powi(2)).sqrt();
-            // Only the part on screen: a clip can be millions of px wide when zoomed deep.
-            let dx = x2 - x1;
-            let (t0, t1) = if dx.abs() < 1e-3 { (0.0, 1.0) } else { let (a, b) = ((seen.0 - x1) / dx, (seen.1 - x1) / dx); (a.min(b).clamp(0.0, 1.0), a.max(b).clamp(0.0, 1.0)) };
-            // An integer dash index, so every pass advances even when positions are huge (f32 `d += 7` stalls past 2^27).
-            let (k0, k1) = ((t0 as f64 * len as f64 / 7.0).floor() as i64, (t1 as f64 * len as f64 / 7.0).ceil() as i64);
-            for k in k0..k1.min(k0 + 4000) {
-                let d = (k as f64 * 7.0) as f32;
-                let (a, b) = (d / len, (d + 4.0).min(len) / len);
-                let mut p = gpui::PathBuilder::stroke(px(theme::LINE_W));
-                p.move_to(point(px(x1 + (x2 - x1) * a), px(y1 + (y2 - y1) * a)));
-                p.line_to(point(px(x1 + (x2 - x1) * b), px(y1 + (y2 - y1) * b)));
-                if let Ok(p) = p.build() { window.paint_path(p, ink); }
-            }
+        for (wd, c) in [(3.5, theme::ca(theme::EDGE, 0.5)), (theme::RING_W, ink)] {
+            let mut p = gpui::PathBuilder::stroke(px(wd));
+            for (i, &(x, yy)) in on.iter().enumerate() { if i == 0 { p.move_to(point(px(x), px(yy))) } else { p.line_to(point(px(x), px(yy))) } }
+            if on.len() > 1 { if let Ok(p) = p.build() { window.paint_path(p, c); } }
         }
-        for p in pts {
-            window.paint_quad(fill(rect(p.0 - 2.5, y(p.1) - 2.5, 5.0, 5.0), ink)); // centred on the line (Leo 2026-12-02)
+        for p in pts.iter().filter(|p| p.0 >= seen.0 - 4.0 && p.0 <= seen.1 + 4.0) {
+            window.paint_quad(fill(rect(p.0 - 3.5, y(p.1) - 3.5, 7.0, 7.0), hex(theme::EDGE)));
+            window.paint_quad(fill(rect(p.0 - 2.5, y(p.1) - 2.5, 5.0, 5.0), ink));
         }
     });
 }
