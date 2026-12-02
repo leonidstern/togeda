@@ -67,7 +67,9 @@
 #include "daw/fft.h"
 #include "daw/media.h"
 #include "daw/player.h"
+#include "daw/median.h"
 #include "daw/snapshot_io.h"
+#include "daw/vecmath.h"
 
 #include "Decode.h"
 
@@ -479,7 +481,7 @@ std::string earOf(const std::vector<float>& mono, const float* chL, const float*
         constexpr size_t kChunk = 128;
         const size_t nChunks = (nF + kChunk - 1) / kChunk;
         parallelFor(nChunks, [&](size_t ci) {
-            std::vector<double> re(M), im(M), prev(M / 2, std::log10(floor));
+            std::vector<double> re(M), im(M), prev(M / 2, std::log10(floor)), qv(M / 2), lgv(M / 2), lnv(M / 2);
             const auto spectrum = [&](size_t f) {
                 for (size_t i = 0; i < M; ++i) re[i] = mono[f * HM + i] * w[i], im[i] = 0;
                 fft(re, im);
@@ -495,22 +497,29 @@ std::string earOf(const std::vector<float>& mono, const float* chL, const float*
                 double lsum = 0, asum = 0, n = 0, cw = 0, cs = 0, h25 = 0, m25 = 0, qmax = 0, hl = 0, ha = 0, hn = 0, vw = 0, vs = 0;
                 for (size_t k = 1; k < M / 2; ++k) if (bin[k].in & kDens) qmax = std::max(qmax, re[k] * re[k] + im[k] * im[k]);
                 size_t dn = 0, dall = 0;
+                // Every bin's power and its logs first, all at once (vForce on a Mac), then the sums in bin order.
+                for (size_t k = 1; k < M / 2; ++k) {
+                    const double q = re[k] * re[k] + im[k] * im[k];
+                    qv[k] = q, lgv[k] = q + floor, lnv[k] = q + 1e-12;
+                }
+                daw::vec::log10d(lgv.data() + 1, M / 2 - 1);
+                daw::vec::lnd(lnv.data() + 1, M / 2 - 1);
                 for (size_t k = 1; k < M / 2; ++k) {
                     const unsigned in = bin[k].in;
-                    const double hz = bin[k].hz, q = re[k] * re[k] + im[k] * im[k];
+                    const double hz = bin[k].hz, q = qv[k];
                     if (in & kCen) cw += hz * q, cs += q;
                     if (in & kHarsh) h25 += q;
                     if (in & kMud) m25 += q;
                     if (in & kDens) { dall++; if (q > qmax * 1e-4) dn++; }
                     if (in & kVoice) vw += hz * q, vs += q;
                     if (in & kFlux) {
-                        const double lg = std::log10(q + floor);
+                        const double lg = lgv[k];
                         p[size_t(bin[k].band)] += q;
                         if (lg - prev[k] > 0) d[size_t(bin[k].band)] += lg - prev[k];
                         prev[k] = lg;
                     }
                     if (in & (kHi | kFlat)) {
-                        const double lq = std::log(q + 1e-12);
+                        const double lq = lnv[k];
                         if (in & kHi) hl += lq, ha += q, hn += 1;
                         if (in & kFlat) lsum += lq, asum += q, n += 1;
                     }
@@ -1106,20 +1115,11 @@ std::string musicOf(const Decoded& d, bool barsOnly = false) {
         const size_t nF = gFrames >= (long long)M ? size_t((gFrames - (long long)M) / (long long)HM + 1) : 0, nB = M / 2;
         constexpr int HW = 8;  // 17-wide medians
         std::vector<float> perc(nF * nB);
-        // The medians over a sliding window kept sorted (one value out, one in a step; the same values as
-        // sorting each window). Frames in chunks on all cores; each chunk works out its frames' spectra as it
-        // goes, kept for the 18 frames its time window spans, so the whole spectrogram is never held.
-        struct Sorted {
-            std::array<float, 2 * HW + 1> v;
-            int n = 0;
-            void add(float x) { int i = n++; for (; i > 0 && v[size_t(i - 1)] > x; --i) v[size_t(i)] = v[size_t(i - 1)]; v[size_t(i)] = x; }
-            void drop(float x) {
-                int i = 0;
-                while (i < n - 1 && !(v[size_t(i)] == x || (x != x && v[size_t(i)] != v[size_t(i)]))) ++i;
-                for (--n; i < n; ++i) v[size_t(i)] = v[size_t(i + 1)];
-            }
-            float median() const { return v[size_t(n / 2)]; }
-        };
+        // The medians of the 17 around each value (fewer at the file's and the spectrum's edges): a min/max network
+        // for 4 bins at a time (daw/median.h), nth_element at the edges; the same values as sorting each window.
+        // Frames in chunks on all cores; each chunk works out its frames' spectra as it goes, kept for the 18 frames
+        // its time window spans, so the whole spectrogram is never held.
+        const auto middle = [](float* v, size_t n) { std::nth_element(v, v + n / 2, v + n); return v[n / 2]; };
         constexpr size_t RING = 2 * HW + 2;
         const size_t nChunks = std::max<size_t>(1, std::min<size_t>(nF / 256, 64));
         parallelFor(nChunks, [&](size_t ci) {
@@ -1133,33 +1133,40 @@ std::string musicOf(const Decoded& d, bool barsOnly = false) {
                 float* m = row(t);
                 for (size_t k = 0; k < nB; ++k) m[k] = float(std::sqrt(r2[k] * r2[k] + i2[k] * i2[k]));
             };
-            std::vector<Sorted> w(nB);
             const size_t first = f0 >= size_t(HW) ? f0 - HW : 0;
-            for (size_t t = first; t < std::min<size_t>(f0 + HW, nF); ++t) {
-                spectrum(t);
-                for (size_t k = 0; k < nB; ++k) w[k].add(row(t)[k]);
-            }
-            std::vector<float> harm(nB);
+            for (size_t t = first; t < std::min<size_t>(f0 + HW, nF); ++t) spectrum(t);
+            std::vector<float> harm(nB), hit(nB);
+            const float* rows[2 * HW + 1];
+            float win[2 * HW + 1];
             for (size_t fi = f0; fi < f1; ++fi) {
-                // Across time per bin: frame fi - HW - 1 out (if this chunk took it in), fi + HW in.
-                // (18 rows: fi - HW - 1 to fi + HW, each in its own slot.)
-                if (fi >= size_t(HW) + 1 && fi - HW - 1 >= first)
-                    for (size_t k = 0; k < nB; ++k) w[k].drop(row(fi - HW - 1)[k]);
-                if (fi + HW < nF) {
-                    spectrum(fi + HW);
-                    for (size_t k = 0; k < nB; ++k) w[k].add(row(fi + HW)[k]);
+                if (fi + HW < nF) spectrum(fi + HW);
+                // Across time per bin: frames fi - HW to fi + HW that the file has.
+                const size_t t0 = fi >= size_t(HW) ? fi - HW : 0, t1 = std::min<size_t>(nF, fi + HW + 1);
+                if (t1 - t0 == 2 * HW + 1) {
+                    for (size_t d = 0; d < 2 * HW + 1; ++d) rows[d] = row(t0 + d);
+                    daw::vec::median17(rows, nB, harm.data());
+                } else {
+                    for (size_t k = 0; k < nB; ++k) {
+                        for (size_t t = t0; t < t1; ++t) win[t - t0] = row(t)[k];
+                        harm[k] = middle(win, t1 - t0);
+                    }
                 }
-                for (size_t k = 0; k < nB; ++k) harm[k] = w[k].median();
                 // Across frequency in frame fi.
                 const float* m = row(fi);
                 float* o = &perc[fi * nB];
-                Sorted s;
-                for (size_t q = 0; q < std::min<size_t>(HW, nB); ++q) s.add(m[q]);
+                if (nB >= 2 * HW + 1) {
+                    for (size_t d = 0; d < 2 * HW + 1; ++d) rows[d] = m + d;
+                    daw::vec::median17(rows, nB - 2 * HW, hit.data() + HW);
+                }
                 for (size_t k = 0; k < nB; ++k) {
-                    if (k >= size_t(HW) + 1) s.drop(m[k - HW - 1]);
-                    if (k + HW < nB) s.add(m[k + HW]);
-                    const float hm = harm[k], hit = s.median();
-                    const float h2 = hm * hm, p2 = hit * hit;
+                    if (k >= size_t(HW) && k + HW < nB) continue;
+                    const size_t q0 = k >= size_t(HW) ? k - HW : 0, q1 = std::min<size_t>(nB, k + HW + 1);
+                    std::copy(m + q0, m + q1, win);
+                    hit[k] = middle(win, q1 - q0);
+                }
+                for (size_t k = 0; k < nB; ++k) {
+                    const float hm = harm[k], ht = hit[k];
+                    const float h2 = hm * hm, p2 = ht * ht;
                     o[k] = m[k] * (p2 + h2 > 0 ? p2 / (p2 + h2) : 0.0f);
                 }
             }
@@ -1168,11 +1175,20 @@ std::string musicOf(const Decoded& d, bool barsOnly = false) {
         const auto bandOf = [](double f) { return f >= 30 && f < 150 ? 0 : f >= 1500 && f < 5000 ? 1 : f >= 6000 ? 2 : f >= 150 && f < 1000 ? 3 : -1; };
         // Each frame on its own (a bin's rise is against its log in the frame before, worked out again): all cores.
         for (int bd = 0; bd < 4; ++bd) flux[size_t(bd)].assign(nF, 0.0), spread[size_t(bd)].assign(nF, 0.0);
+        // log10(p² + eps) of frame fi's bins 1 .. nB - 1, all at once.
+        const auto logRow = [&](size_t fi, double eps, double* out) {
+            for (size_t k = 1; k < nB; ++k) out[k] = double(perc[fi * nB + k]) * perc[fi * nB + k] + eps;
+            daw::vec::log10d(out + 1, nB - 1);
+        };
         parallelFor(nF, [&](size_t fi) {
             double fl[4] = {}, up[4] = {}, cnt[4] = {};
+            thread_local std::vector<double> cur, before;
+            cur.resize(nB), before.resize(nB);
+            logRow(fi, 1e-12, cur.data());
+            if (fi) logRow(fi - 1, 1e-12, before.data());
             for (size_t k = 1; k < nB; ++k) {
-                const double f = double(k) * kRate / double(M), lg = std::log10(double(perc[fi * nB + k]) * perc[fi * nB + k] + 1e-12);
-                const double prev = fi ? std::log10(double(perc[(fi - 1) * nB + k]) * perc[(fi - 1) * nB + k] + 1e-12) : -30.0;
+                const double f = double(k) * kRate / double(M), lg = cur[k];
+                const double prev = fi ? before[k] : -30.0;
                 const int bd = bandOf(f);
                 if (bd >= 0) {
                     const double d = lg - prev;
@@ -1216,13 +1232,17 @@ std::string musicOf(const Decoded& d, bool barsOnly = false) {
             const double lgEps = std::log10(eps);
             parallelFor(nF, [&](size_t fi) {
                 double en[4] = {};
+                thread_local std::vector<double> cur, before;
+                cur.resize(nB), before.resize(nB);
+                logRow(fi, eps, cur.data());
+                if (fi) logRow(fi - 1, eps, before.data());
                 for (size_t k = 1; k < nB; ++k) {
                     const double f = double(k) * kRate / double(M), p2 = double(perc[fi * nB + k]) * perc[fi * nB + k];
                     const int bd = f >= 30 && f < 150 ? 0 : f >= 150 && f < 1000 ? 1 : f >= 1500 && f < 5000 ? 2 : f >= 6000 ? 3 : -1;
                     if (bd >= 0) en[bd] += p2;
                     if (f < 30) continue;  // its rise isn't counted
-                    const double prev = fi ? std::log10(double(perc[(fi - 1) * nB + k]) * perc[(fi - 1) * nB + k] + eps) : lgEps;
-                    const double d = std::log10(p2 + eps) - prev;
+                    const double prev = fi ? before[k] : lgEps;
+                    const double d = cur[k] - prev;
                     if (d > 0) total[fi] += d;
                 }
                 for (int bd = 0; bd < 4; ++bd) E[size_t(bd)][fi] = 10 * std::log10(en[bd] + 1e-12);
@@ -1755,35 +1775,61 @@ std::string featuresOf(const Decoded& d, double seconds = -1) {
     // Spectral flatness 100 Hz-5 kHz (0 a pure tone, 1 noise): how much the file has notes, not hits and hiss.
     double flatLog = 0, flatLin = 0, flatness = 0;
     int flatN = 0, flatFrames = 0;
+    // What each bin adds to, worked out once (the same values each frame gave).
+    struct Bin { int8_t band = -1, chroma = -1, onset = 0; bool flat = false; double div = 1; };
+    std::vector<Bin> bin(N / 2);
+    for (size_t k = 1; k < N / 2; ++k) {
+        const double f = double(k) * kRate / double(N);
+        auto& b = bin[k];
+        if (f >= 31 && f < 22000) b.band = int8_t(std::min(9.0, std::floor(std::log2(f / 31.25))));
+        if (f >= 55 && f < 4000) b.chroma = int8_t(((int(std::lround(12 * std::log2(f / 440.0) + 69)) % 12) + 12) % 12);
+        b.onset = int8_t(f < 200 ? 0 : f < 4000 ? 1 : 2), b.div = f < 200 ? 8.0 : f < 4000 ? 162.0 : 853.0;
+        b.flat = f >= 100 && f < 5000;
+    }
+    struct MelW { uint16_t m, k; double w; };
+    std::vector<MelW> melW;
+    for (size_t m = 0; m < MEL; ++m)
+        for (size_t k = size_t(edges[m] * N / kRate); k <= size_t(edges[m + 2] * N / kRate) && k < N / 2; ++k) {
+            const double f = double(k) * kRate / double(N);
+            const double wgt = f < edges[m + 1] ? (f - edges[m]) / (edges[m + 1] - edges[m]) : (edges[m + 2] - f) / (edges[m + 2] - edges[m + 1]);
+            if (wgt > 0) melW.push_back({uint16_t(m), uint16_t(k), wgt});
+        }
+    std::array<std::array<double, MEL>, NC> dct{};
+    for (size_t c = 0; c < NC; ++c)
+        for (size_t m = 0; m < MEL; ++m) dct[c][m] = std::cos(M_PI * double(c) * (double(m) + 0.5) / double(MEL));
+    std::vector<double> lg(N / 2), ln(N / 2);
     for (long long at = 0; at + (long long)N <= len; at += H) {
         for (size_t i = 0; i < N; ++i) re[i] = mono[size_t(at) + i] * w[i], im[i] = 0;
         fft(re, im);
         double fl = 0;
         for (size_t k = 1; k < N / 2; ++k) {
             mag[k] = std::sqrt(re[k] * re[k] + im[k] * im[k]);
-            const double f = double(k) * kRate / double(N), p2 = mag[k] * mag[k];
-            if (f >= 31 && f < 22000) bands[size_t(std::min(9.0, std::floor(std::log2(f / 31.25))))] += p2;
-            if (f >= 55 && f < 4000) chroma[size_t(((int(std::lround(12 * std::log2(f / 440.0) + 69)) % 12) + 12) % 12)] += mag[k];
-            const double lg = std::log10(p2 + 1e-9), dd = lg - prev[k];
+            const double p2 = mag[k] * mag[k];  // its own statement, as before: no fused multiply-add
+            lg[k] = p2 + 1e-9, ln[k] = mag[k] + 1e-9;
+        }
+        daw::vec::logs(lg.data() + 1, ln.data() + 1, N / 2 - 1);  // log10 and ln, all bins at once
+        for (size_t k = 1; k < N / 2; ++k) {
+            const Bin& b = bin[k];
+            const double p2 = mag[k] * mag[k];
+            if (b.band >= 0) bands[size_t(b.band)] += p2;
+            if (b.chroma >= 0) chroma[size_t(b.chroma)] += mag[k];
+            const double dd = lg[k] - prev[k];
             // Each band's rises per bin, so the many high bins don't outweigh the few low ones.
-            if (dd > 0) { fl += dd; onsetBand[f < 200 ? 0 : f < 4000 ? 1 : 2] += dd / (f < 200 ? 8.0 : f < 4000 ? 162.0 : 853.0); }
-            prev[k] = lg;
-            if (f >= 100 && f < 5000) { flatLog += std::log(mag[k] + 1e-9); flatLin += mag[k]; ++flatN; }
+            if (dd > 0) { fl += dd; onsetBand[size_t(b.onset)] += dd / b.div; }
+            prev[k] = lg[k];
+            if (b.flat) { flatLog += ln[k]; flatLin += mag[k]; ++flatN; }
         }
         flux.push_back(fl);
         // Silent frames say nothing about it.
         if (flatN && flatLin / flatN > 1e-4) { flatness += std::min(1.0, std::exp(flatLog / flatN) / (flatLin / flatN)); ++flatFrames; }
         flatLog = flatLin = 0, flatN = 0;
         std::array<double, MEL> melE{};
-        for (size_t m = 0; m < MEL; ++m)
-            for (size_t k = size_t(edges[m] * N / kRate); k <= size_t(edges[m + 2] * N / kRate) && k < N / 2; ++k) {
-                const double f = double(k) * kRate / double(N);
-                const double wgt = f < edges[m + 1] ? (f - edges[m]) / (edges[m + 1] - edges[m]) : (edges[m + 2] - f) / (edges[m + 2] - edges[m + 1]);
-                if (wgt > 0) melE[m] += wgt * mag[k] * mag[k];
-            }
+        for (const MelW& x : melW) melE[x.m] += x.w * mag[x.k] * mag[x.k];
+        std::array<double, MEL> melLog{};
+        for (size_t m = 0; m < MEL; ++m) melLog[m] = std::log(melE[m] + 1e-10);
         for (size_t c = 0; c < NC; ++c) {
             double v = 0;
-            for (size_t m = 0; m < MEL; ++m) v += std::log(melE[m] + 1e-10) * std::cos(M_PI * double(c) * (double(m) + 0.5) / double(MEL));
+            for (size_t m = 0; m < MEL; ++m) v += melLog[m] * dct[c][m];
             mSum[c] += v, mSq[c] += v * v;
         }
         ++frames;

@@ -6,6 +6,7 @@
 #include <cstring>
 
 #include "daw/media.h"
+#include "daw/simd.h"
 
 namespace daw::media {
 
@@ -43,14 +44,24 @@ void PeakBuilder::close() {
 }
 
 void PeakBuilder::add(const float* in, size_t frames) {
-    for (size_t f = 0; f < frames; ++f, in += channels_) {
-        for (uint32_t c = 0; c < channels_; ++c) {
-            lo_[c] = std::min(lo_[c], in[c]);
-            hi_[c] = std::max(hi_[c], in[c]);
-        }
-        if (++inPeak_ == kPeakLevels[0]) close();
-    }
     frames_ += frames;
+    while (frames > 0) {
+        // Up to the end of the peak being built, a channel at a time (NEON for mono and stereo).
+        const size_t run = std::min<size_t>(frames, kPeakLevels[0] - inPeak_);
+        if (channels_ == 1) simd::minMax(in, run, lo_[0], hi_[0]);
+        else if (channels_ == 2) simd::minMaxStereo(in, run, lo_.data(), hi_.data());
+        else
+            for (size_t f = 0; f < run; ++f)
+                for (uint32_t c = 0; c < channels_; ++c) {
+                    const float x = in[f * channels_ + c];
+                    lo_[c] = x < lo_[c] ? x : lo_[c];
+                    hi_[c] = hi_[c] < x ? x : hi_[c];
+                }
+        in += run * channels_;
+        frames -= run;
+        inPeak_ += uint32_t(run);
+        if (inPeak_ == kPeakLevels[0]) close();
+    }
 }
 
 std::vector<uint8_t> PeakBuilder::finish(uint32_t rate) {

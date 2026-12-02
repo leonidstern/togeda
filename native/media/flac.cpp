@@ -9,6 +9,7 @@
 #include <cstring>
 
 #include "daw/media.h"
+#include "daw/simd.h"
 
 namespace daw::media {
 
@@ -62,8 +63,15 @@ FlacEncoder::~FlacEncoder() {
 
 bool FlacEncoder::add(const float* in, size_t frames) {
     if (!ok_) return false;
-    scratch_.resize(frames * channels_);
-    for (size_t i = 0; i < scratch_.size(); ++i) scratch_[i] = toPcm24(in[i]);
+    // toPcm24 of each sample, NEON on a Mac (simd.h): a NaN as 0, then rounded and clamped four at a time.
+    const size_t n = frames * channels_;
+    scratch_.resize(n);
+    float run[1024];
+    for (size_t at = 0; at < n; at += 1024) {
+        const size_t m = std::min<size_t>(1024, n - at);
+        for (size_t i = 0; i < m; ++i) run[i] = std::isnan(in[at + i]) ? 0.0f : in[at + i];
+        simd::toInt24(run, m, scratch_.data() + at);
+    }
     ok_ = FLAC__stream_encoder_process_interleaved(static_cast<FLAC__StreamEncoder*>(enc_),
                                                    scratch_.data(), uint32_t(frames));
     return ok_;

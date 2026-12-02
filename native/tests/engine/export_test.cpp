@@ -257,6 +257,62 @@ int main() {
     std::memcpy(&back, buf + 4, 4);
     check(back == 0.75f && sf.overs == 0, "float keeps the value, gain applied");
 
+    {  // encode (runs, NEON for 24-bit) gives the bytes, peak and overs one sample at a time gave, every format.
+        auto plain = [](const float* l, const float* r, int ch, int frames, daw::SampleFormat fmt, float gain,
+                        std::vector<uint8_t>& o, daw::EncodeStats& st) {
+            for (int i = 0; i < frames; ++i)
+                for (int c = 0; c < ch; ++c) {
+                    float v = (c == 0 ? l[i] : r[i]) * gain;
+                    if (std::isnan(v)) v = 0.0f;
+                    st.peak = std::max(st.peak, std::fabs(v));
+                    if (fmt == daw::SampleFormat::Float32) {
+                        if (std::fabs(v) > 1.0f) ++st.overs;
+                        uint8_t b[4];
+                        std::memcpy(b, &v, 4);
+                        o.insert(o.end(), b, b + 4);
+                        continue;
+                    }
+                    if (fmt == daw::SampleFormat::Int16) {
+                        auto uni = [&] {
+                            uint32_t& x = st.noise;
+                            x ^= x << 13, x ^= x >> 17, x ^= x << 5;
+                            return double(x) / 4294967296.0 - 0.5;
+                        };
+                        double q = std::nearbyint(double(v) * 32768.0 + uni() + uni());
+                        if (q > 32767.0) q = 32767.0, ++st.overs;
+                        if (q < -32768.0) q = -32768.0, ++st.overs;
+                        const int32_t x = int32_t(q);
+                        o.push_back(uint8_t(x)), o.push_back(uint8_t(x >> 8));
+                        continue;
+                    }
+                    double q = std::nearbyint(double(v) * 8388608.0);
+                    if (q > 8388607.0) q = 8388607.0, ++st.overs;
+                    if (q < -8388608.0) q = -8388608.0, ++st.overs;
+                    const int32_t x = int32_t(q);
+                    o.push_back(uint8_t(x)), o.push_back(uint8_t(x >> 8)), o.push_back(uint8_t(x >> 16));
+                }
+        };
+        const int n = 1000;
+        std::vector<float> l(n), r(n);
+        uint32_t x = 12345;
+        for (int i = 0; i < n; ++i) {
+            x ^= x << 13, x ^= x >> 17, x ^= x << 5;
+            const float u = float(int32_t(x)) / 2147483648.0f;
+            l[i] = i % 97 == 3 ? NAN : i % 50 == 7 ? 1e30f : i % 31 == 2 ? (float(i) + 0.5f) / 8388608.0f : 1.4f * u;
+            r[i] = i % 89 == 1 ? -INFINITY : i % 43 == 5 ? -(float(i) + 0.5f) / 8388608.0f : -1.1f * u;
+        }
+        for (auto fmt : {daw::SampleFormat::Int24, daw::SampleFormat::Int16, daw::SampleFormat::Float32})
+            for (int ch : {1, 2})
+            for (float gain : {1.0f, 0.9f}) {  // 1: the halfway values tie
+                std::vector<uint8_t> want, got(std::size_t(n) * 8);
+                daw::EncodeStats a, b;
+                plain(l.data(), r.data(), ch, n, fmt, gain, want, a);
+                got.resize(daw::encode(l.data(), ch == 2 ? r.data() : nullptr, ch, n, fmt, gain, got.data(), b));
+                check(got == want && a.peak == b.peak && a.overs == b.overs && a.noise == b.noise,
+                      "encode: same bytes, peak and overs as one sample at a time");
+            }
+    }
+
     // Loudness (EBU Tech 3341 / 3342 cases).
     for (int rate : {48000, 44100}) {
         const std::vector<float> a = sine(1000, std::pow(10.0, -23.0 / 20.0), rate, 20);
