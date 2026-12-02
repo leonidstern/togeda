@@ -71,7 +71,9 @@ impl Timeline {
         }).collect();
         let (rate, song_rate) = (song.rate as u32, song.rate);
         say(self, "Reading the audio…");
+        let job = self.shared.job("Combine into Kit");
         cx.spawn(async move |this, cx| {
+            let _job = job;
             let mut files = HashMap::new();
             for h in blobs {
                 match live.clone().pcm(h.clone(), rate).await {
@@ -160,7 +162,9 @@ impl Timeline {
         say(self, format!("Printing {n} source{} of {}…", if n == 1 { "" } else { "s" }, plan.name));
         cx.notify();
         let key = track.to_string();
+        let job = self.shared.job("Update Kit");
         cx.spawn(async move |this, cx| {
+            let _job = job;
             let r = async {
                 let at = crate::export_job::frames_at(&on, plan.s).round();
                 let mut made: Vec<(i64, String)> = vec![];

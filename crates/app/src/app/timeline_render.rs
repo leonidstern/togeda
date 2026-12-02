@@ -110,7 +110,9 @@ impl Timeline {
         let order = crate::session::snapshot_track_ids(&song, &tl);
         let song_rate = if song.rate > 0.0 { song.rate } else { 48000.0 };
         let peaks = self.data.peaks.clone();
+        let job = shared.job("Commit Track");
         cx.spawn(async move |this, cx| {
+            let _job = job;
             let mut made = vec![];
             let n = jobs.len();
             for (k, j) in jobs.iter().enumerate() {

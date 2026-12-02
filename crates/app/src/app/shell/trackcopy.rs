@@ -82,7 +82,9 @@ impl Shell {
         // A version's sounds are in this project's folder already.
         let back = src.back.is_some();
         let (dirs, blobs) = (src.dirs(), if back { vec![] } else { plan.need.blobs.clone() });
+        let job = self.timeline.read(cx).shared.job("Import Tracks");
         cx.spawn_in(window, async move |this, cx| {
+            let _job = job;
             // The audio copies off the window's thread; the engine then learns each file, as for a dropped one.
             let copied = cx.background_executor().spawn(async move { tc::copy_files(&dirs, &blobs, &folder) }).await;
             let (kept, missing) = match copied {

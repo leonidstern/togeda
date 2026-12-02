@@ -46,9 +46,18 @@ pub fn run() -> anyhow::Result<()> {
     #[cfg(feature = "native")]
     // The engine starts after the window's first frame (see below); `--check` has no window, so it starts at once.
     let native = (!no_app && !bench).then(|| if check_only { native::start_engine(&app_data, true) } else { native::prepare() });
+    // The tabs the last launch had open: the front one opens now, the rest wait asleep beside it.
+    #[allow(unused_mut)]
+    let mut around: (Vec<PathBuf>, Vec<PathBuf>) = (vec![], vec![]);
     #[cfg(feature = "native")]
     if native.is_some() && !check_only && spec == "synthetic:100x50" {
-        if let Some(p) = native::last_project() {
+        let saved = editor_core::prefs::get("tabs").and_then(|v| editor_core::tab_policy::restore(&v, |p| p.exists()));
+        if let Some((mut files, front)) = saved {
+            let after = files.split_off(front + 1);
+            let at = files.pop().unwrap();
+            spec = at.to_string_lossy().into_owned();
+            around = (files, after);
+        } else if let Some(p) = native::last_project() {
             spec = p; // state restoration: the project that was open last
         }
     }
@@ -130,6 +139,7 @@ pub fn run() -> anyhow::Result<()> {
                     appears_transparent: true,
                     traffic_light_position: Some(point(px(CHROME_X), px(((if tab_file.is_some() { crate::panels::tabs::HEIGHT } else { TOOLBAR_H }) - 16.0) / 2.0))), // ds-ok: AppKit's 16 px window buttons
                 }),
+                window_min_size: Some(min_window_size()),
                 ..Default::default()
             },
             move |window, cx| {
@@ -194,11 +204,44 @@ pub fn run() -> anyhow::Result<()> {
                     .detach();
                 }
                 let (tab_data, tab_shared) = (data.clone(), shared.clone());
-                cx.new(|cx| tabs::Tabs::new(shell, tab_file, tab_shared, tab_data, tab_link && !no_app, app_data.clone(), window, cx))
+                cx.new(|cx| tabs::Tabs::new(shell, tab_file, tab_shared, tab_data, tab_link && !no_app, app_data.clone(), around, window, cx))
             },
         )
         .unwrap();
         cx.activate(true);
     });
     Ok(())
+}
+
+/// The smallest the window goes (the old Togeda window's `minSize`): under it the toolbar, the Detail View and the
+/// headers would overlap or be cut off.
+pub(super) fn min_window_size() -> gpui::Size<gpui::Pixels> {
+    size(px(960.0), px(600.0)) // ds-ok: window size
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_window_has_a_minimum_size() {
+        let s = min_window_size();
+        assert_eq!((f32::from(s.width), f32::from(s.height)), (960.0, 600.0));
+    }
+
+    #[test]
+    fn a_job_is_listed_until_its_task_ends() {
+        let shared = Arc::new(Shared::default());
+        assert!(shared.running_jobs().is_empty());
+        let a = shared.job("Commit Track");
+        let b = shared.job("Commit Track");
+        assert_eq!(shared.running_jobs(), ["Commit Track", "Commit Track"]);
+        drop(a);
+        assert_eq!(shared.running_jobs(), ["Commit Track"]);
+        drop(b);
+        assert!(shared.running_jobs().is_empty());
+        // What Quit asks about while it runs.
+        let _k = shared.job("Update Kit");
+        assert_eq!(editor_core::export::busy_words(false, false, false, &shared.running_jobs()), ["Update Kit"]);
+    }
 }

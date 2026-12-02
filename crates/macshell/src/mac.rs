@@ -18,6 +18,7 @@ mod sys {
         pub fn togeda_shell_launched_at_login() -> i32;
         pub fn togeda_shell_on_should_quit(ctx: *mut c_void, f: Void);
         pub fn togeda_shell_reply_quit(go: i32);
+        pub fn togeda_shell_on_memory_pressure(ctx: *mut c_void, f: Bool);
         pub fn togeda_shell_confirm(title: *const c_char, text: *const c_char, ok: *const c_char, cancel: *const c_char, ctx: *mut c_void, done: Bool);
         pub fn togeda_shell_ask_save(name: *const c_char, ctx: *mut c_void, done: Bool);
         pub fn togeda_shell_note_recent(path: *const c_char);
@@ -108,6 +109,21 @@ pub fn on_should_quit(ask: impl FnMut() + 'static) {
     }
     #[cfg(not(target_os = "macos"))]
     drop(ask);
+}
+
+/// The Mac's memory is short: `f(true)` when critical, `f(false)` on a warning. Never called without a Mac.
+pub fn on_memory_pressure(f: impl FnMut(bool) + 'static) {
+    #[cfg(target_os = "macos")]
+    {
+        unsafe extern "C" fn tramp(ctx: *mut c_void, critical: i32) {
+            let f = &mut *(ctx as *mut Box<dyn FnMut(bool)>);
+            f(critical != 0);
+        }
+        let boxed: Box<Box<dyn FnMut(bool)>> = Box::new(Box::new(f));
+        unsafe { sys::togeda_shell_on_memory_pressure(Box::into_raw(boxed) as *mut c_void, Some(tramp)) }
+    }
+    #[cfg(not(target_os = "macos"))]
+    drop(f);
 }
 
 pub fn reply_quit(go: bool) {

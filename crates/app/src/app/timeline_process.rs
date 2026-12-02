@@ -259,7 +259,9 @@ impl Timeline {
         say(format!("Rendering {what}…"));
         let (peaks, song_rate) = (self.data.peaks.clone(), if song.rate > 0.0 { song.rate } else { 48000.0 });
         cx.notify();
+        let running = self.shared.job("Render with Plug-in");
         cx.spawn(async move |this, cx| {
+            let _running = running;
             let s = Self::tweaked(&live, s, window).await;
             let print = match live.load_print_plugin(&s.plug.name, &s.plug.id, s.state.clone(), s.params.clone()) {
                 Ok(id) => id,

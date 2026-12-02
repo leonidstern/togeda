@@ -277,7 +277,9 @@ impl Timeline {
         let live = self.live();
         let (peaks, shared) = (self.data.peaks.clone(), self.shared.clone());
         *shared.status.lock().unwrap() = format!("Adding {} file{}...", paths.len(), if paths.len() == 1 { "" } else { "s" });
+        let job = shared.job("An import");
         cx.spawn(async move |this, cx| {
+            let _job = job;
             let (sounds, fails) = timeline_import::ingest(&paths, &folder, song_rate, live, peaks).await;
             let _ = this.update(cx, |_, cx| {
                 let items: Vec<(String, f64, String)> = sounds.iter().map(|s| (s.hash.clone(), s.frames, s.name.clone())).collect();
