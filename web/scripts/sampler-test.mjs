@@ -1,13 +1,13 @@
 // Drum kits' AUSampler state (Leo 2026-11-30, sample cutting pick 5; web/src/arrange/sampler.ts, plist.ts): the XML
 // is AUSampler's own default (read on a Mac) with one zone a pad, files kept as togeda-audio:<sha256>, each made
 // this computer's path only when sent, and the plist reader and writer giving back what they read. No Mac needed
-// (the sound itself: a bounce through AUSampler on a Mac, cutting-test's kit and docs/dev/bridge.md).
+// (the sound itself: a bounce through AUSampler on a Mac, docs/dev/bridge.md).
 //
 //   node web/scripts/sampler-test.mjs
 import { rmSync } from "node:fs";
 import { createRequire } from "node:module";
 
-// esbuild as vite carries it (as headless/togeda.mjs finds it).
+// esbuild as vite carries it.
 const req = createRequire(new URL("../package.json", import.meta.url));
 const { build } = createRequire(req.resolve("vite"))("esbuild");
 

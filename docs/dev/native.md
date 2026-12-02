@@ -536,18 +536,13 @@ settings don't leak between them. The list is in src/app/guide_shots.rs: a new p
 The Audio menu's picture is given an output's status (`audio_out`). Pictures that need the Togeda app (sharing, plug-in hosting, picture files) or a browser (listen and
 review pages) stay as the old tools made them.
 
-## Flows against the old app
+## Flows
 
-User-flow tests show the native editor gives the old app's results before the old app is deleted. `node
-crates/project/parity/flows.mjs` (needs `pnpm install`, `cargo build --release -p togeda-project --bins -p togeda-cli -p
-togeda-editor-core --examples`, and for sound `TOGEDA_RENDER=<togeda-render>`, `TOGEDA_HOST=<daw-bridge-headless>`) makes a
-project with the Node CLI and real audio, copies it, runs each flow's steps on both copies (old: the Node CLI or the page's
-model through apply-ts.mjs, bounced with its own snapshot; new: the Rust CLI, `EditDoc` gestures, record, clean copy,
-Share's plan, and the snapshot and export the app hands the engine, all in `crates/editor_core/examples/flow_tool.rs`),
-then compares the project (ids masked) and the rendered mix and every stem WAV (bit-identical or a null of -100 dB).
-Flows: open, mix, edit, fades, warp, automation, tempo, gestures, record, share, plugins. `cargo test -p
-togeda-editor-core --test flows` holds the Node-free part (fades and warp renders reach the snapshot as the old app's do). The manual workflow `.github/workflows/gpui-flows.yml` runs all of it on the Mac Studio (plus Apple's AUDelay and
-AULowpass, the headless engine playing the Rust snapshot, and GPUI's view tests) and uploads a short report.
+`cargo test -p togeda-editor-core --test flows` runs user flows of the native editor with no window and no sound (open,
+edit, fades and warp renders reaching the snapshot, the file round trip). The comparison with the old app (the Node CLI
+and the page's model on one copy of a project, the native editor on the other, mixes and stems compared sample by
+sample: `flows.mjs`, `flow_tool.rs`, the GPUI user flows workflow) passed before the Node CLI was deleted (2026-12-02)
+and went with it.
 
 ## Measuring
 
@@ -598,8 +593,6 @@ the logic. The View menu has Show Clip Launcher (no toolbar button).
 
 - The parity generators in `crates/*/parity` (Node): they run the page's own code and write the frozen answers in
   `crates/fixtures` and `crates/snapshot/parity/out`. Tests only read those files; Node is needed to regenerate them.
-- The Node `togeda` command line in `web/scripts/headless` (104 commands in its help) against 43 in `crates/cli`. Agents use the
-  Node one until the Rust one catches up (`crates/cli/README.md` lists what works).
 - The browser's listen and review pages in `web/`.
 - The engine in `native/` stays C++ and Objective-C++ (plug-in hosting, media, exports, uploads).
 

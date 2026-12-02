@@ -4,11 +4,11 @@
 // run of the same part and writes that part's section of one PR comment,
 // edited on every push. Advice only: CI never fails on it.
 //
-//   node .github/optimize/optimize.mjs web <out.json>       web/dist sizes (after TOGEDA_SIZES=… pnpm build), the togeda CLI bundle
+//   node .github/optimize/optimize.mjs web <out.json>       web/dist sizes (after TOGEDA_SIZES=… pnpm build)
 //   node .github/optimize/optimize.mjs unused <out.json>    unused files, exports and packages in TypeScript (knip, knip.json)
 //   node .github/optimize/optimize.mjs rust <out.json>      unused Rust crates (cargo machete, in services/)
 //   node .github/optimize/optimize.mjs native <out.json> <togeda-render>
-//                                                           togeda-render's size and the headless togeda's instruction counts (valgrind)
+//                                                           togeda-render's size and which functions grew
 //   node .github/optimize/optimize.mjs cpp <out.json>      C++ functions in native/ that no Linux build links (Linux only)
 //   node .github/optimize/optimize.mjs baseline <part> <out.json>   main's last <part>.json (artifact optimize-<part>), if any
 //   node .github/optimize/optimize.mjs report <part> <pr.json> [<main.json>]
@@ -25,7 +25,7 @@ import { gzipSync } from "node:zlib";
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const MARK = "<!-- togeda-optimize -->";
 // Sections in the comment, in this order.
-const PARTS = { web: "Web app size", native: "togeda-render and headless speed", unused: "Unused TypeScript", rust: "Unused Rust crates", cpp: "Unused C++" };
+const PARTS = { web: "Web app size", native: "togeda-render", unused: "Unused TypeScript", rust: "Unused Rust crates", cpp: "Unused C++" };
 // What counts as worth a line: sizes from 1 KB (and 0.5%), instruction counts from 1%; over 2% is flagged.
 const MIN_BYTES = 1024;
 const MIN_SHARE = 0.005;
@@ -77,17 +77,6 @@ function web(out) {
   rows.push({ key: "total", label: "Whole build (gzip)", value: Object.values(files).reduce((s, x) => s + x.gz, 0), unit: "bytes", main: true });
   for (const [f, x] of Object.entries(files)) rows.push({ key: `file:${f}`, label: f, value: x.gz, unit: "bytes" });
 
-  // The headless togeda CLI: its bundle (built as togeda.mjs builds it) and the Loro it loads in Node.
-  const cli = join(ROOT, "web/scripts/headless");
-  if (existsSync(join(cli, "togeda.mjs"))) {
-    spawnSync(process.execPath, [join(cli, "togeda.mjs"), "help"], { cwd: ROOT, stdio: "ignore" });
-    const bundle = join(cli, ".build/togeda.mjs");
-    if (existsSync(bundle)) rows.push({ key: "cli:bundle", label: "togeda CLI bundle", value: statSync(bundle).size, unit: "bytes", main: true });
-    try {
-      const loro = join(dirname(execFileSync(process.execPath, ["-p", "require.resolve('loro-crdt/package.json')"], { cwd: join(ROOT, "web"), encoding: "utf8" }).trim()), "nodejs");
-      if (existsSync(loro)) rows.push({ key: "cli:loro", label: "togeda CLI: Loro for Node", value: sizeOf(loro), unit: "bytes", main: true });
-    } catch {}
-  }
   // Which source files make the chunks (TOGEDA_SIZES from web/vite.config.ts), before minifying.
   const modules = process.env.TOGEDA_SIZES && existsSync(process.env.TOGEDA_SIZES) ? JSON.parse(readFileSync(process.env.TOGEDA_SIZES, "utf8")) : {};
   write(out, { part: "web", sha, rows, modules });
@@ -131,34 +120,7 @@ function rust(out) {
   write(out, { part: "rust", sha, items });
 }
 
-// ---------- native: togeda-render's size, the headless togeda counted ----------
-
-// Instructions a run takes, under valgrind (no cache model): the same on every run within about 0.01%,
-// where a shared runner's time varies 10 to 20%.
-function counted(bin, argv, env = {}) {
-  const outFile = join(tmpdir(), `cg-${process.pid}-${Math.random().toString(36).slice(2)}`);
-  const r = spawnSync("valgrind", ["--tool=cachegrind", "--cache-sim=no", "--smc-check=all-non-file", `--cachegrind-out-file=${outFile}`, bin, ...argv], { encoding: "utf8", env: { ...process.env, ...env }, maxBuffer: 64 << 20 });
-  if (r.status !== 0) throw new Error(`${basename(bin)} ${argv.join(" ")} failed under valgrind:\n${(r.stderr ?? "").slice(-3000)}`);
-  const summary = readFileSync(outFile, "utf8").match(/^summary:\s+(\d+)/m);
-  rmSync(outFile, { force: true });
-  if (!summary) throw new Error("no cachegrind summary");
-  return { instr: Number(summary[1]), stdout: r.stdout };
-}
-
-// A WAV of seeded noise under a slow sine: the same bytes on every run.
-function wav(path, seconds, seed) {
-  const rate = 48000, n = rate * seconds, data = Buffer.alloc(n * 4);
-  let s = seed >>> 0;
-  for (let i = 0; i < n; i++) {
-    s = (Math.imul(s, 1664525) + 1013904223) >>> 0;
-    const v = Math.round(((s / 2 ** 32 - 0.5) * 0.2 + 0.4 * Math.sin((2 * Math.PI * (110 + seed * 7) * i) / rate)) * 32767);
-    data.writeInt16LE(v, i * 4), data.writeInt16LE(v, i * 4 + 2);
-  }
-  const h = Buffer.alloc(44);
-  h.write("RIFF", 0), h.writeUInt32LE(36 + data.length, 4), h.write("WAVEfmt ", 8), h.writeUInt32LE(16, 16), h.writeUInt16LE(1, 20), h.writeUInt16LE(2, 22);
-  h.writeUInt32LE(rate, 24), h.writeUInt32LE(rate * 4, 28), h.writeUInt16LE(4, 32), h.writeUInt16LE(16, 34), h.write("data", 36), h.writeUInt32LE(data.length, 40);
-  writeFileSync(path, Buffer.concat([h, data]));
-}
+// ---------- native: togeda-render's size ----------
 
 function native(out, renderBin) {
   const render = resolve(renderBin ?? join(ROOT, "build-bridge/togeda-render"));
@@ -178,46 +140,6 @@ function native(out, renderBin) {
     if (m) symbols[name] = (symbols[name] ?? 0) + parseInt(m[1], 16);
   }
   rmSync(stripped, { force: true });
-
-  // The headless togeda on a fixed project: 8 tracks × 20 s, then a few edits and a bounce, each counted.
-  const togeda = join(ROOT, "web/scripts/headless/togeda.mjs");
-  if (existsSync(togeda)) {
-    // Each command counted in its own process: no serve started by itself to hand them to (client.mjs).
-    process.env.TOGEDA_AUTOSERVE = "0";
-    process.env.TOGEDA_NO_SERVE = "1";
-    const work = mkdtempSync(join(tmpdir(), "togeda-bench-"));
-    const proj = join(work, "Bench");
-    const sounds = [];
-    for (let i = 0; i < 8; i++) { const f = join(work, `track ${i + 1}.wav`); wav(f, 20, i + 1); sounds.push(f); }
-    const run = (a) => execFileSync(process.execPath, [togeda, ...a], { cwd: ROOT, encoding: "utf8", env: { ...process.env, TOGEDA_RENDER: render } });
-    run(["help"]); // bundles once, outside the counts
-    run(["new", proj, "--name", "Bench"]);
-    run(["import", proj, ...sounds]);
-    const clips = [...run(["info", proj]).matchAll(/#(\S+)/g)].map((m) => `#${m[1]}`);
-    // V8 in predictable mode (one thread, fixed seeds): without it, background compiling and GC make
-    // a run's count vary by up to 8%; with it, by under 0.001%.
-    const node = process.execPath;
-    const v8 = ["--predictable", "--random-seed=1", "--hash-seed=1"];
-    const steps = [
-      ["info", "togeda info (8 tracks)", ["info", proj]],
-      ["mix", "togeda mix", ["mix", proj, "2", "--volume", "-4", "--pan", "0.2"]],
-      ["split", "togeda split 8 clips", ["split", proj, ...clips, "--at", "3"]],
-      ["fade", "togeda fade", ["fade", proj, clips[0], "--in", "0.5", "--out", "1"]],
-    ];
-    // Starting Node and loading the bundle is most of each run (about 1 G): counted once on its own,
-    // and each command without it, so a slower edit shows as its own change.
-    const start = counted(node, [...v8, togeda, "help"]).instr;
-    rows.push({ key: "instr:start", label: "togeda start (Node + bundle load)", value: start, unit: "instr", main: true });
-    for (const [key, label, a] of steps) rows.push({ key: `instr:${key}`, label: `${label}, after start`, value: counted(node, [...v8, togeda, ...a], { TOGEDA_RENDER: render }).instr - start, unit: "instr", main: true });
-    // The bounce: togeda-render itself counted (the Node side is the same as info's), through a stand-in that runs it under valgrind.
-    const wrap = join(work, "render-counted.sh");
-    const countFile = join(work, "render.count");
-    writeFileSync(wrap, `#!/bin/sh\nexec valgrind --tool=cachegrind --cache-sim=no --cachegrind-out-file="${countFile}" "${render}" "$@" 2>/dev/null\n`, { mode: 0o755 });
-    execFileSync(process.execPath, [togeda, "bounce", proj], { cwd: ROOT, encoding: "utf8", env: { ...process.env, TOGEDA_RENDER: wrap } });
-    const bounceInstr = Number(readFileSync(countFile, "utf8").match(/^summary:\s+(\d+)/m)?.[1]);
-    if (bounceInstr) rows.push({ key: "instr:bounce", label: "togeda-render: bounce 8 tracks × 20 s", value: bounceInstr, unit: "instr", main: true });
-    rmSync(work, { recursive: true, force: true });
-  }
   write(out, { part: "native", sha, rows, symbols });
 }
 

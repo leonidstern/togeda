@@ -18,8 +18,7 @@
       ],
       "project": [
         "src/**/*.{ts,tsx}",
-        "scripts/**/*.{mjs,ts}",
-        "generative/**/*.ts"
+        "scripts/**/*.{mjs,ts}"
       ]
     },
     "edge/media": {

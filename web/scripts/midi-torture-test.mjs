@@ -1,17 +1,12 @@
 // Torture tests for MIDI (Leo 2026-11-28, "write some torture tests and run
 // them headless"): random edits by the thousand against the model's rules,
 // two people's edits merging, aliases, every note tool on odd inputs, big
-// clips against the clock, garbage notes, and the agents' `togeda` command
-// line run as many processes at once on one project. No browser, no server.
+// clips against the clock and garbage notes. No browser, no server. (The
+// agents' `togeda` command line is tested in crates/cli.)
 // Usage: node web/scripts/midi-torture-test.mjs [--seed n] [--rounds n] [--quick]
-//   --quick: fewer rounds and no command line part (a few seconds).
+//   --quick: fewer rounds (a few seconds).
 
-import { execFile } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync, readdirSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { promisify } from "node:util";
-import { fileURLToPath } from "node:url";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { transformWithEsbuild } from "vite";
 
 const args = process.argv.slice(2);
@@ -21,7 +16,7 @@ const SEED = opt("--seed", 20261128);
 const ROUNDS = opt("--rounds", QUICK ? 500 : 2500);
 
 // ---------- the page's modules, loaded in Node (as midi-notes-test.mjs) ----------
-const mods = ["peer", "warpmap", "values", "timecode", "tempomap", "ccLanes", "model"];
+const mods = ["peer", "warpmap", "values", "timecode", "tempomap", "ccLanes", "consonance", "model"];
 const tmps = [];
 const strip = async (name, edit = (c) => c) => {
   const src = readFileSync(new URL(`../src/arrange/${name}.ts`, import.meta.url), "utf8");
@@ -324,64 +319,6 @@ function model0len(m, c) { return Math.max(2, Math.round(m.clipEnd(c) - c.span.s
   }
   ok(`broken .mid files fail with a plain error, never a crash (${n} still read)`, !crash, crash);
 }
-
-// ---------- 6. The command line: many agents at once on one project ----------
-if (!QUICK) {
-  const run = promisify(execFile);
-  const CLI = fileURLToPath(new URL("./headless/togeda.mjs", import.meta.url));
-  const dir = mkdtempSync(join(tmpdir(), "togeda-torture-"));
-  const proj = join(dir, "Torture");
-  const tg = (...a) => run(process.execPath, [CLI, ...a], { maxBuffer: 64 << 20, timeout: 120_000 }).then((x) => x.stdout.trim());
-  try {
-    await tg("new", proj);
-    await tg("midi-track", proj, "Bass");
-    const made = await tg("midi", proj, "Bass", "--at", "1", "--bars", "4", "--notes", JSON.stringify([{ pitch: "A1", at: 0, length: 1 }]));
-    const clipId = made.match(/#(\S+)/)[1];
-    // Garbage in: each must fail with a message, not a stack trace, and leave the file as it was.
-    const before = readFileSync(join(proj, "Torture.togeda"));
-    const garbage = [
-      ["notes", proj, `#${clipId}`, "--add", "{not json"], ["notes", proj, `#${clipId}`, "--add", JSON.stringify([{ pitch: "Q9", at: 0, length: 1 }])],
-      ["notes", proj, "#nope", "--add", "[]"], ["transform", proj, `#${clipId}`, "explode"], ["scale", proj, "C wrong"],
-      ["midi", proj, "No Such Track", "--at", "1"], ["alias", proj, `#${clipId}`], ["bars", proj, "Bass", "9-1"],
-      ["copy-bars", proj, "Bass", "1-2", "--to", "-4"], ["midi-import", proj, join(dir, "missing.mid")],
-    ];
-    let stack = "", changed = "";
-    for (const g of garbage) {
-      try { await tg(...g); } catch (e) { const err = String(e.stderr ?? e.message); if (/\n\s+at .*\(.*:\d+:\d+\)/.test(err)) stack = `${g[0]}: ${err.split("\n").slice(0, 2).join(" ")}`; }
-      if (!readFileSync(join(proj, "Torture.togeda")).equals(before)) changed ||= g.slice(0, 2).join(" ");
-    }
-    ok("bad agent input fails with a message, never a stack trace", !stack, stack);
-    ok("…and leaves the project file as it was", !changed, changed);
-    // 16 agents at once, each adding its own note to the same clip.
-    const N = 16;
-    const res = await Promise.allSettled(Array.from({ length: N }, (_, i) => tg("notes", proj, `#${clipId}`, "--agent", `A${i}`, "--add", JSON.stringify([{ pitch: 40 + i, at: i / 4, length: 0.25 }]))));
-    const failures = res.filter((x) => x.status === "rejected").length;
-    let after = null, readErr = "";
-    try { after = JSON.parse(await tg("notes", proj, `#${clipId}`, "--json")).result; } catch (e) { readErr = String(e.stderr ?? e.message).split("\n")[0]; }
-    ok("the project file is never left broken by agents writing at once", !readErr, readErr);
-    const kept = Array.isArray(after) ? after.length - 1 : -1;
-    ok(`all ${N} agents' notes are kept when they write at once (${kept} of ${N}, ${failures} commands failed)`, kept === N, `lost ${N - kept}`);
-    const left = readdirSync(proj).filter((n) => n.endsWith(".part"));
-    ok("no half-written files left behind", left.length === 0, left.join(", "));
-    // A long run of agent commands one after another: still one readable file, all commits named.
-    let wrote = 0;
-    for (let i = 0; i < 25; i++) {
-      try { await tg(r2(i), proj, `#${clipId}`, "--agent", "Loop", ...(i % 2 ? ["--add", JSON.stringify([{ pitch: "C3", at: (i % 16) / 4, length: 0.25 }])] : ["spread", "--width", "50", "--scatter", "20"])); wrote++; }
-      catch (e) { if (!/nothing changed/.test(String(e.stderr))) throw e; }
-    }
-    const hist = await tg("history", proj);
-    ok(`${wrote} agent commands in a row are each a named step in history`, (hist.match(/Loop:/g) ?? []).length >= wrote, hist.split("\n").slice(0, 3).join(" | "));
-    // Bounce what all of that made (the native engine), when togeda-render is built.
-    const render = fileURLToPath(new URL("../../build-bridge/togeda-render", import.meta.url));
-    if (existsSync(render)) {
-      let out = "";
-      try { out = await tg("bounce", proj, "--json"); } catch (e) { out = `failed: ${String(e.stderr ?? e.message).split("\n")[0]}`; }
-      const j = (() => { try { return JSON.parse(out).result; } catch { return null; } })();
-      ok("the tortured project still bounces with sound in it", j && Number.isFinite(j.lufs) && j.lufs > -70, out.slice(0, 200));
-    } else console.log("  (togeda-render isn't built: the bounce check is skipped)");
-  } finally { rmSync(dir, { recursive: true, force: true }); }
-}
-function r2(i) { return i % 2 ? "notes" : "transform"; }
 
 cleanup();
 console.log(failed ? `${failed} failed` : "all passed");
