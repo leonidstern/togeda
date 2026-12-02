@@ -202,6 +202,17 @@ impl Frame {
 fn vlines(f: &Frame, window: &mut Window, ox: f32, oy: f32, y0: f32, y1: f32) {
     let g = &f.geom;
     let (a, z) = (g.tick(KEYS), g.tick(g.w));
+    // Zebra, as the arrangement (Leo 2026-12-02, "maybe also grid as zebra"): every other bar a step lighter.
+    if f.bar * g.ppt >= 6.0 {
+        let mut k = (a / f.bar).floor() as i64;
+        while (k as f64) * f.bar <= z {
+            if k.rem_euclid(2) == 1 {
+                let (x0, x1) = (g.x(k as f64 * f.bar).max(KEYS), g.x((k + 1) as f64 * f.bar));
+                if x1 > x0 { block(window, ox, oy, x0, y0, x1 - x0, y1 - y0, theme::ca(theme::WHITE, 0.05)); }
+            }
+            k += 1;
+        }
+    }
     let mut each = |step: f64, col: Hsla| {
         if step * g.ppt < 6.0 { return; }
         let mut t = (a / step).floor() * step;
