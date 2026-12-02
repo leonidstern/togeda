@@ -168,7 +168,7 @@ impl Timeline {
                 // The same file again is reused; another one with the same name becomes "name 2".
                 let (stem, ext) = (path.file_stem().unwrap_or_default().to_string_lossy().into_owned(), path.extension().map(|e| e.to_string_lossy().into_owned()).unwrap_or_default());
                 let mut n = 2;
-                while dest.exists() && std::fs::metadata(&dest).map(|m| m.len()).ok() != Some(size) {
+                while dest.exists() && !same_bytes(&path, &dest) {
                     dest = dir.join(format!("{stem} {n}.{ext}"));
                     n += 1;
                 }
@@ -196,6 +196,8 @@ impl Timeline {
         let (video, rate) = (d.video.clone(), (d.rate.fps, d.rate.df));
         let before = self.facts(cx).map(|f| f.video["id"].as_str().unwrap_or("").to_string());
         let was = before.is_some();
+        // The picture may have been locked while the file was copied; the copy stays in Picture/ for a later try.
+        if was && self.picture_locked("a new cut", cx) { return; }
         let Some(label) = self.write(if was { "Add New Cut" } else { "Add Video" }, cx, |e| {
             if was { e.add_video_version(&video, Some(rate)); } else { e.set_video(Some(&video), Some(rate)); }
             if was { "New cut" } else { "Video" }
@@ -353,9 +355,13 @@ impl Timeline {
         std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
         let wav = dir.join("2-Pop.wav");
         std::fs::write(&wav, pe::pop_wav(if f.song.rate > 0.0 { f.song.rate } else { 48000.0 }, f.rate.fps)).map_err(|e| e.to_string())?;
-        let song = f.song.clone();
+        let (song, at0) = (f.song.clone(), f.at);
         self.ingest_files(vec![wav], move |t, sounds, cx| {
             let s = sounds[0].clone();
+            // Another request, or Spot Video, may have finished while the sound was read.
+            let Some(cur) = t.facts(cx) else { return t.status("The picture was removed while the pops were made: choose Add Head and Tail Pops again") };
+            if cur.song.picture.pops.is_some() { return t.status("The project has pops already: delete their track first."); }
+            if cur.at != at0 { return t.status("The picture moved while the pops were made: choose Add Head and Tail Pops again"); }
             let (head, tail) = (tick_at(&song, plan.head), tick_at(&song, plan.tail));
             let marks = [(tick_at(&song, plan.ffoa), "FFOA"), (tick_at(&song, plan.lfoa), "LFOA")];
             t.write("Add Head and Tail Pops", cx, |e| {
@@ -421,7 +427,7 @@ impl Timeline {
             let wav = wav.clone();
             async move { std::fs::create_dir_all(wav.parent().unwrap()).map_err(|e| e.to_string())?; togeda_video::export_sound(&path, &wav).map_err(|e| e.to_string()) }
         });
-        let (id, song) = (f.video["id"].clone(), f.song.clone());
+        let id = f.video["id"].clone();
         cx.spawn(async move |this, cx| {
             let r = job.await;
             let _ = this.update(cx, |t, cx| match r {
@@ -429,8 +435,9 @@ impl Timeline {
                 Ok(()) => t.ingest_files(vec![wav], move |t, sounds, cx| {
                     let s = sounds[0].clone();
                     // The picture may have changed cuts while the sound was read.
-                    if t.facts(cx).is_none_or(|f| f.video["id"] != id) { return t.status("The picture changed while its sound was read: choose Add Guide Audio from Video again"); }
-                    let tick = tick_at(&song, song.picture.at);
+                    let Some(cur) = t.facts(cx).filter(|f| f.video["id"] == id) else { return t.status("The picture changed while its sound was read: choose Add Guide Audio from Video again") };
+                    if cur.song.picture.guide.is_some() { return t.status("This cut's sound is on a track already"); }
+                    let tick = tick_at(&cur.song, cur.at); // where the picture is now, not where it was when the sound was asked for
                     t.write("Add Guide Audio from Video", cx, |e| {
                         let first = e.song().tracks.first().map(|x| x.id.clone());
                         let track = e.add_track(&s.name, None, None);
@@ -450,4 +457,17 @@ impl Timeline {
     /// The nominal frames a second of the picture (Go to Timecode, nudging by a frame).
     #[allow(dead_code)]
     pub(in crate::app) fn picture_nominal(&self, cx: &App) -> Option<i64> { self.facts(cx).map(|f| nominal(f.rate.fps)) }
+}
+
+/// The two files hold the same bytes (read in blocks, so a long video isn't held in memory).
+fn same_bytes(a: &std::path::Path, b: &std::path::Path) -> bool {
+    use std::io::Read;
+    let (Ok(mut x), Ok(mut y)) = (std::fs::File::open(a), std::fs::File::open(b)) else { return false };
+    if x.metadata().map(|m| m.len()).ok() != y.metadata().map(|m| m.len()).ok() { return false; }
+    let (mut p, mut q) = (vec![0u8; 1 << 20], vec![0u8; 1 << 20]);
+    loop {
+        let n = match x.read(&mut p) { Ok(n) => n, Err(_) => return false };
+        if n == 0 { return true; }
+        if y.read_exact(&mut q[..n]).is_err() || p[..n] != q[..n] { return false; }
+    }
 }

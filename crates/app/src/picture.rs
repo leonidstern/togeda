@@ -329,7 +329,7 @@ impl PictureView {
             None => {
                 // The frame on screen, which lags the clock while the decoder catches up: its own time then.
                 let look = self.model.at(self.pos, false);
-                let secs = if look.exact { self.pos } else { self.model.offset + self.model.info().time_of(look.index) };
+                let secs = self.model.offset + self.model.info().time_of(look.index);
                 self.draft = Some((g.now, look.index, secs));
                 window.focus(&self.field.read(cx).focus_handle(cx), cx);
             }

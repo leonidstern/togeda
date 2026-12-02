@@ -16,6 +16,7 @@ impl Shell {
 
     /// A sheet with `ask`; its answer goes to `on`, which closes it (`close_sheet`) or says what to type again (`fail`).
     fn pic_ask(&mut self, ask: Ask, window: &mut Window, cx: &mut Context<Self>, on: OnAsk) {
+        if self.exporting() { return; } // an export's status keeps the sheet
         let v = cx.new(|cx| AskSheet::new(ask, cx));
         cx.subscribe_in(&v, window, move |this, v, ev: &AskEvent, window, cx| match ev {
             AskEvent::Close => this.close_sheet(window, cx),
