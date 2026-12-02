@@ -213,7 +213,7 @@ impl ClipPanel {
         let song = self.doc.read(cx).song.clone();
         let res = std::cell::RefCell::new(Ok(()));
         let id = c.id.clone();
-        self.write("Delete Unused Versions", cx, |e| *res.borrow_mut() = editor_core::process::remove_unused(e, &song, &id));
+        self.write("Remove Later Versions", cx, |e| *res.borrow_mut() = editor_core::process::remove_unused(e, &song, &id));
         self.note = res.into_inner().err();
         cx.notify();
     }
