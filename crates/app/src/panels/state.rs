@@ -23,6 +23,10 @@ pub enum DocEvent {
     ClipsSelected,
     /// A panel asks the timeline to show a place (a section, a comment's bars), in ticks.
     Show { tick: f64 },
+    /// A section clicked in the browser's Sections: the playhead goes there and the view shows it (Browser.tsx "go").
+    Go { tick: f64 },
+    /// A track clicked in the browser's Tracks: the timeline scrolls to it (Browser.tsx showTrack).
+    RevealTrack(String),
     /// A pinned message in the Chat (or Next Comment) asks the timeline to open that comment's card on its pin.
     OpenPin(String),
     /// A menu's Add Comment… or Ask Agent…: the Chat's box takes the keyboard for `Doc::draft`.

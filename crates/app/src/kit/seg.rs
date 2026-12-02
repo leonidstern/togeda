@@ -9,7 +9,7 @@ use std::rc::Rc;
 #[derive(IntoElement)]
 pub struct Seg {
     id: ElementId,
-    items: Vec<(SharedString, SharedString)>, // (value, label)
+    items: Vec<(SharedString, SharedString, bool)>, // (value, label, off)
     value: SharedString,
     small: bool,
     fill: bool,
@@ -21,7 +21,11 @@ impl Seg {
         Seg { id: id.into(), items: vec![], value: value.into(), small: false, fill: false, on_change: None }
     }
     pub fn item(mut self, value: impl Into<SharedString>, label: impl Into<SharedString>) -> Self {
-        self.items.push((value.into(), label.into())); self
+        self.items.push((value.into(), label.into(), false)); self
+    }
+    /// An item that can't be picked now: grey, as the web's disabled segment (Export's Loop with no loop).
+    pub fn item_off(mut self, value: impl Into<SharedString>, label: impl Into<SharedString>, off: bool) -> Self {
+        self.items.push((value.into(), label.into(), off)); self
     }
     pub fn small(mut self) -> Self { self.small = true; self }
     /// As wide as its column, the items sharing it equally (the web's Seg with `flex-1` items, as in Export).
@@ -47,9 +51,9 @@ impl RenderOnce for Seg {
             .gap(px(2.))
             .rounded(px(theme::R2))
             .bg(theme::c(theme::FILL_2))
-            .children(self.items.into_iter().enumerate().map(|(i, (v, label))| {
+            .children(self.items.into_iter().enumerate().map(|(i, (v, label, off))| {
                 let on = v == self.value;
-                let cb = self.on_change.clone();
+                let cb = self.on_change.clone().filter(|_| !off);
                 div()
                     .id(i)
                     .role(Role::RadioButton)
@@ -63,9 +67,9 @@ impl RenderOnce for Seg {
                     .px(px(if self.small { 8. } else { 12. })) // segItemSm px-2, segItem px-3
                     .rounded(px(theme::R1))
                     .text_size(px(if self.small { theme::T_SM } else { theme::T_BASE }))
-                    .text_color(theme::c(if on { theme::FG } else { theme::FG_2 }))
+                    .text_color(theme::c(if off { theme::FG_3 } else if on { theme::FG } else { theme::FG_2 }))
                     .when(on, |d| d.bg(theme::c(theme::FILL_4)))
-                    .when(!on, |d| d.hover(|s| s.bg(theme::ca(theme::WHITE, 0.05))))
+                    .when(!on && !off, |d| d.hover(|s| s.bg(theme::ca(theme::WHITE, 0.05))))
                     .child(label)
                     .when_some(cb, |d, f| d.on_click(move |_, w, cx| f(&v, w, cx)))
             }))

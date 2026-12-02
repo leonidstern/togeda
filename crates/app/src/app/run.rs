@@ -97,7 +97,7 @@ pub fn run() -> anyhow::Result<()> {
         start_app(o, connect_with.0, connect_with.1, connect_with.2);
     }
 
-    let app = application();
+    let app = application().with_assets(kit::icon::Assets); // the icons (kit/icon.rs)
     #[cfg(feature = "native")]
     if let Some(n) = &native {
         app.on_open_urls(native::open_urls(n));

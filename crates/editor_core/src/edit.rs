@@ -124,7 +124,8 @@ pub fn plan_move(tl: &Project, sel: &[String], grab: f64, raw_beats: f64, raw_tr
     let lo = rows.iter().map(|r| r.0 as isize).min().unwrap();
     let hi = rows.iter().map(|r| r.0 as isize).max().unwrap();
     let mut dt = raw_tracks.clamp(-lo, n - 1 - hi);
-    let fits = |dt: isize| rows.iter().all(|&(ti, midi)| tl.tracks[(ti as isize + dt) as usize].midi == midi);
+    // A group's or VCA's row holds no clips: a move passes over it only.
+    let fits = |dt: isize| rows.iter().all(|&(ti, midi)| { let t = &tl.tracks[(ti as isize + dt) as usize]; t.midi == midi && !t.group && !t.vca });
     while dt != 0 && !fits(dt) { dt -= dt.signum(); }
     (d, dt)
 }
@@ -560,12 +561,12 @@ mod tests {
     use super::*;
     use project::{Clip, Track};
 
-    fn clip(id: &str, s: f64, l: f64) -> Clip { Clip { id: id.into(), name: id.into(), start_beats: s, len_beats: l, hash: None, notes: vec![], color: None, mute: false, lock: false, fades: None, gain: vec![] } }
+    fn clip(id: &str, s: f64, l: f64) -> Clip { Clip { id: id.into(), name: id.into(), start_beats: s, len_beats: l, hash: None, notes: vec![], vel: vec![], repeats: vec![], color: None, mute: false, lock: false, fades: None, gain: vec![] } }
     fn tl() -> Project {
         Project { name: "t".into(), bpm: 120.0, tracks: vec![
-            Track { id: "a".into(), name: "A".into(), color: 0, midi: false, lanes: vec![], comp: vec![], clips: vec![clip("a1", 0.0, 8.0), clip("a2", 8.0, 4.0)] },
-            Track { id: "b".into(), name: "B".into(), color: 0, midi: false, lanes: vec![], comp: vec![], clips: vec![clip("b1", 2.0, 4.0)] },
-            Track { id: "m".into(), name: "M".into(), color: 0, midi: true, lanes: vec![], comp: vec![], clips: vec![clip("m1", 0.0, 4.0)] },
+            Track { id: "a".into(), name: "A".into(), color: 0, midi: false, lanes: vec![], comp: vec![], clips: vec![clip("a1", 0.0, 8.0), clip("a2", 8.0, 4.0)], ..Default::default() },
+            Track { id: "b".into(), name: "B".into(), color: 0, midi: false, lanes: vec![], comp: vec![], clips: vec![clip("b1", 2.0, 4.0)], ..Default::default() },
+            Track { id: "m".into(), name: "M".into(), color: 0, midi: true, lanes: vec![], comp: vec![], clips: vec![clip("m1", 0.0, 4.0)], ..Default::default() },
         ] }
     }
 
@@ -784,5 +785,29 @@ mod tests {
         assert_eq!(plan_trim(4.0, 8.0, Zone::EdgeL, -50.0, Some(1.0)), 0.0);
         assert_eq!(plan_trim(4.0, 8.0, Zone::EdgeR, -2.2, Some(1.0)), 10.0);
         assert_eq!(plan_trim(4.0, 8.0, Zone::EdgeR, -50.0, None), 4.0 + MIN_LEN);
+    }
+
+    /// Groups and VCAs are rows of the timeline (no clips), each track names the groups it sits in, a move passes
+    /// over a group's row, and the engine's tracks stay the clip tracks then the groups and VCAs.
+    #[test]
+    fn groups_and_vcas_are_rows_with_their_members_under_them() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = crate::fixture::make_project(dir.path(), "Groups").unwrap().togeda;
+        let mut doc = EditDoc::open(&file, "u1").unwrap();
+        let ids: Vec<String> = doc.timeline().tracks.iter().map(|t| t.id.clone()).collect();
+        assert!(ids.len() >= 2);
+        let g = doc.ed.group_tracks(&ids[..2], "Band", true).unwrap();
+        let tl = doc.timeline();
+        assert_eq!(tl.tracks[0].id, g, "the group's row comes first, where its first member was");
+        assert!(tl.tracks[0].group && tl.tracks[0].closed && tl.tracks[0].clips.is_empty());
+        assert_eq!((tl.tracks[1].parents.clone(), tl.tracks[2].parents.clone()), (vec![g.clone()], vec![g.clone()]));
+        let song = doc.ed.song();
+        let engine = crate::session::snapshot_track_ids(&song, &tl);
+        assert_eq!(engine.iter().filter(|x| **x == g).count(), 1, "a group is one engine track");
+        assert_eq!(engine.last(), Some(&g), "after the tracks with clips");
+        // A clip of the second member dragged up two rows lands nowhere: the group's row takes no clips.
+        let c = tl.tracks[2].clips[0].id.clone();
+        assert_eq!(plan_move(&tl, &[c.clone()], 0.0, 0.0, -2, None).1, -1);
+        if let Ok(keep) = std::env::var("TOGEDA_KEEP_GROUPS") { doc.save().unwrap(); std::fs::copy(&file, keep).unwrap(); }
     }
 }

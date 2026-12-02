@@ -103,6 +103,53 @@ pub fn thousands(n: i64) -> String {
     if n < 0 { format!("-{out}") } else { out }
 }
 
+/// The project's end in ticks: the end of the last clip (the Export sheet's Whole Project).
+pub fn song_end_tick(song: &Song) -> f64 { song.clips.iter().map(|c| c.end_tick).fold(0.0, f64::max) }
+
+/// The bar (0-based, fractional) a tick is in.
+pub fn bar_at(song: &Song, tick: f64) -> f64 {
+    match &song.tempo { Some(m) => m.bar_at(tick), None => tick / project::tempo::ticks_per_bar(song.sig.0, song.sig.1) }
+}
+/// Where bar `bar` (0-based) starts, in ticks.
+pub fn tick_of_bar(song: &Song, bar: f64) -> f64 {
+    match &song.tempo { Some(m) => m.tick_of_bar(bar), None => bar * project::tempo::ticks_per_bar(song.sig.0, song.sig.1) }
+}
+
+/// "1:04.0" (the Export sheet's lengths, web ExportDialog `clock`).
+pub fn clock(sec: f64) -> String {
+    let m = (sec / 60.0).floor();
+    format!("{}:{:0>4}", m as i64, format!("{:.1}", sec - m * 60.0))
+}
+
+/// "bars 5–13" (export.ts rangeLabel): the bar each end is in; an end on a bar line is the bar before.
+pub fn bars_label(song: &Song, (s, e): (f64, f64)) -> String {
+    let a = (bar_at(song, s) + 1e-9).floor() as i64 + 1;
+    let b = a.max((bar_at(song, e) - 1e-9).ceil() as i64);
+    if a == b { format!("bar {a}") } else { format!("bars {a}–{b}") }
+}
+
+/// Bars `first` to `last` (1-based, typed in the Export sheet) as ticks, at least one bar long.
+pub fn bars_span(song: &Song, first: i64, last: i64) -> (f64, f64) {
+    let first = first.max(1);
+    let last = last.max(first);
+    (tick_of_bar(song, (first - 1) as f64), tick_of_bar(song, last as f64))
+}
+
+/// The line under the Export sheet's Range (web ExportDialog `rangeText`): what is exported, how long, and why a
+/// choice is off. `which` is "song", "loop", "selection" or "bars"; `span` the loop's, selection's or bars' ticks.
+pub fn range_line(song: &Song, which: &str, span: Option<(f64, f64)>, loop_ok: bool, sel_ok: bool) -> String {
+    let (s, e) = match (which, span) { ("song", _) | (_, None) => (0.0, song_end_tick(song)), (_, Some(r)) => r };
+    let seconds = (frames_at(song, e) - frames_at(song, s)).max(0.0) / 48000.0;
+    if which == "bars" { return clock(seconds); }
+    let why = match which { "loop" => "the loop", "selection" => "the selection", _ => "from bar 1 to the end of the last clip" };
+    let mut off = vec![];
+    if !loop_ok { off.push("Loop is off: set a loop to use it."); }
+    if !sel_ok { off.push("Selection needs selected clips or a range."); }
+    let what = if which == "song" || span.is_none() { format!("Bars 1–{}", ((bar_at(song, e) - 1e-9).ceil() as i64).max(1)) } else { bars_label(song, (s, e)) };
+    let off = if off.is_empty() { String::new() } else { format!(" {}", off.join(" ")) };
+    format!("{what}, {}: {why}.{off}", clock(seconds))
+}
+
 /// Frames at 48 kHz (the app's rate) of a tick.
 pub fn frames_at(song: &Song, tick: f64) -> f64 {
     match &song.tempo {
@@ -214,6 +261,8 @@ pub struct Made {
     pub key: String,
     pub hash: Option<String>,
     pub peaks: Option<Vec<u8>>,
+    /// The file on this Mac, when the app says (Share Copy's copy, which the native app uploads itself).
+    pub path: Option<String>,
 }
 
 /// How an export ended: the folder it wrote into, its files, and Main's loudness when measured.
@@ -236,6 +285,8 @@ pub struct Done {
     pub video: Option<(String, String)>,
     /// Samples over 0 dB in the mix the .mp4 carries (its WAV is gone, so `files` is empty).
     pub video_overs: f64,
+    /// The video's size in bytes (`video.size`): its export folder is gone by the time it's read.
+    pub video_size: f64,
 }
 
 /// Reads `exportDone` (an error comes back as Err with the app's sentence; "cancelled" for a Cancel).
@@ -255,6 +306,7 @@ pub fn read_done(v: &Value) -> Result<Done, String> {
         key: f.get("key").and_then(Value::as_str).unwrap_or("").into(),
         hash: f.get("hash").and_then(Value::as_str).map(Into::into),
         peaks: f.get("peaks").and_then(Value::as_str).and_then(|b| { use base64::Engine as _; base64::engine::general_purpose::STANDARD.decode(b).ok() }),
+        path: f.get("path").and_then(Value::as_str).map(Into::into),
     }).collect()).unwrap_or_default();
     let l = v.get("loudness");
     Ok(Done {
@@ -273,6 +325,7 @@ pub fn read_done(v: &Value) -> Result<Done, String> {
         video: v.get("video").filter(|m| m.is_object()).map(|m| (
             m.get("name").and_then(Value::as_str).unwrap_or("").to_string(), m.get("token").and_then(Value::as_str).unwrap_or("").to_string())),
         video_overs: v.get("video").and_then(|m| m.get("overs")).and_then(Value::as_f64).unwrap_or(0.0),
+        video_size: v.get("video").and_then(|m| m.get("size")).and_then(Value::as_f64).unwrap_or(0.0),
     })
 }
 
@@ -414,6 +467,19 @@ pub fn place_consolidated(ed: &mut project::edit::Editor, plan: &Consolidate, ma
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn range_lines_read_as_the_web() {
+        assert_eq!(super::clock(64.0), "1:04.0");
+        assert_eq!(super::clock(8.04), "0:08.0");
+        let s = song();
+        let whole = super::range_line(&s, "song", None, false, true);
+        assert!(whole.starts_with("Bars 1–") && whole.contains(": from bar 1 to the end of the last clip. Loop is off: set a loop to use it."), "{whole}");
+        let bars = super::bars_span(&s, 5, 8);
+        assert_eq!(super::bars_label(&s, bars), "bars 5–8");
+        assert!(super::range_line(&s, "loop", Some(bars), true, true).starts_with("bars 5–8, "));
+        assert!(!super::range_line(&s, "bars", Some(bars), true, true).contains("bars"));
+    }
+
     use super::*;
 
     #[test]
@@ -513,6 +579,7 @@ mod tests {
         assert_eq!(read_done(&json!({"error":"cancelled"})), Err("cancelled".into()));
         let v = read_done(&json!({"files": [], "video": {"name": "Ep 3 - Cut.mp4", "token": "t9", "size": 5}})).unwrap();
         assert_eq!(v.video, Some(("Ep 3 - Cut.mp4".into(), "t9".into())));
+        assert_eq!(v.video_size, 5.0);
         assert_eq!(done_line(&v, false), "Ep 3 - Cut.mp4 in Bounced Files.");
         let hot = read_done(&json!({"files": [], "video": {"name": "Ep 3 - Cut.mp4", "token": "t9", "overs": 12}})).unwrap();
         assert_eq!(done_line(&hot, false), "Ep 3 - Cut.mp4 in Bounced Files. 1 file clips above 0 dB.");

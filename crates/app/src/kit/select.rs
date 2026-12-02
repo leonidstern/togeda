@@ -1,5 +1,7 @@
 //! A pop-up button (the web kit's Select, no native <select>): the picked option's full name and a chevron; a click
-//! opens our Menu under it, at least as wide as the button, with a check on the picked one.
+//! opens our Menu under it, at least as wide as the button, with a check on the picked one. `small()` is the web's
+//! `Select small` (18 px, 10 px text, a caption inside before the value: the toolbar's Snap and Nudge); `fit()` sizes
+//! the button to its words instead of a fixed width.
 use super::{menu::{Menu, MenuItem}, theme};
 use gpui::{App, Anchor, ElementId, FocusHandle, KeyDownEvent, SharedString, Window, anchored, deferred, div, prelude::*, px};
 use std::rc::Rc;
@@ -10,19 +12,27 @@ pub struct Select {
     options: Vec<(SharedString, SharedString)>,
     value: SharedString,
     width: f32,
+    fit: bool,
+    small: bool,
+    prefix: Option<SharedString>,
     disabled: bool,
     on_change: Option<Rc<dyn Fn(&SharedString, &mut Window, &mut App)>>,
 }
 
 impl Select {
     pub fn new(id: impl Into<ElementId>, value: impl Into<SharedString>) -> Self {
-        Select { id: id.into(), options: vec![], value: value.into(), width: 160., disabled: false, on_change: None }
+        Select { id: id.into(), options: vec![], value: value.into(), width: 160., fit: false, small: false, prefix: None, disabled: false, on_change: None }
     }
     pub fn option(mut self, value: impl Into<SharedString>, label: impl Into<SharedString>) -> Self {
         self.options.push((value.into(), label.into())); self
     }
     pub fn width(mut self, w: f32) -> Self { self.width = w; self }
     pub fn disabled(mut self, d: bool) -> Self { self.disabled = d; self }
+    /// As wide as its words (the web's Select in a flex row); `width` is then only the menu's least width.
+    pub fn fit(mut self) -> Self { self.fit = true; self }
+    pub fn small(mut self) -> Self { self.small = true; self }
+    /// A caption in the button before the value, in the secondary color ("Snap", "Nudge").
+    pub fn prefix(mut self, p: impl Into<SharedString>) -> Self { self.prefix = Some(p.into()); self }
     pub fn on_change(mut self, f: impl Fn(&SharedString, &mut Window, &mut App) + 'static) -> Self {
         self.on_change = Some(Rc::new(f)); self
     }
@@ -62,18 +72,23 @@ impl RenderOnce for Select {
             .aria_expanded(is_open)
             .relative()
             .flex()
+            .flex_none()
             .items_center()
-            .gap(px(6.))
-            .w(px(self.width))
-            .h(px(theme::H_CTL))
-            .px(px(8.))
-            .rounded(px(theme::R2))
+            .when(!self.fit, |d| d.w(px(self.width)))
+            .map(|d| if self.small {
+                // web: h-ctl-xs rounded-1 gap-1 pl-1 pr-0.5 text-micro
+                d.h(px(theme::H_CTL_XS)).gap(px(4.)).pl(px(4.)).pr(px(2.)).rounded(px(theme::R1)).text_size(px(theme::T_MICRO))
+            } else {
+                // web: h-ctl rounded-2 gap-1.5 pl-2 pr-1, the value Medium
+                d.h(px(theme::H_CTL)).gap(px(6.)).pl(px(8.)).pr(px(4.)).rounded(px(theme::R2)).text_size(px(theme::T_BASE))
+            })
             .bg(theme::c(theme::FILL_3))
-            .text_size(px(theme::T_BASE))
             .text_color(theme::c(theme::FG))
+            .whitespace_nowrap()
             .when(self.disabled, |d| d.opacity(0.4))
-            .child(div().flex_1().child(label))
-            .child(div().text_color(theme::c(theme::FG_2)).child("⌄"))
+            .when_some(self.prefix.clone(), |d, p| d.child(div().flex_none().text_color(theme::c(theme::FG_2)).child(p)))
+            .child(div().flex_1().when(!self.small, |d| d.font_weight(gpui::FontWeight::MEDIUM)).child(label))
+            .child(super::icon::glyph(super::icon::Icon::UpDown, 16).size(px(if self.small { 12. } else { 16. })).text_color(theme::c(theme::FG_2)))
             .when(!self.disabled, |d| d.on_click(move |_, w, cx| {
                 let opening = !*o1.read(cx);
                 if opening { let f = w.focused(cx); w1.update(cx, |p, _| *p = f); }
@@ -83,11 +98,12 @@ impl RenderOnce for Select {
                 d.child(deferred(
                     anchored().anchor(Anchor::TopLeft).snap_to_window_with_margin(px(8.)).child(
                         // occlude: a click on the menu never reaches what lies under it (the side panel's tabs).
-                        div().mt(px(theme::H_CTL + 2.)).occlude().track_focus(&fh)
+                        div().mt(px(if self.small { theme::H_CTL_XS } else { theme::H_CTL } + 4.)).occlude().track_focus(&fh)
                             .on_key_down(move |ev: &KeyDownEvent, w, cx| if ev.keystroke.key == "escape" { c1(w, cx); cx.stop_propagation(); })
                             .child(
                                 Menu::new("select-menu", items)
                                     .min_w(self.width)
+                                    .text_size(if self.small { theme::T_MICRO } else { theme::T_BASE })
                                     .on_close(move |w, cx| c2(w, cx)),
                             ),
                     ),

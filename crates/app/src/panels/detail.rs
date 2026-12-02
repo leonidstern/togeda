@@ -1,7 +1,7 @@
 //! The Detail View's bar (web ui/Bottom.tsx): Clip | Track, the open clip's color square, editable name and
 //! "on <track>" (Track View: the track's name and plug-in count), and on the right Mute, Reverse, Zoom to Clip, Expand and
 //! Hide with their keys. The bar owns the person's Clip/Track switch and whether the Detail View is hidden (both
-//! kept per person); the shell mounts what it chooses under it. Reverse is left out until a Reverse command exists.
+//! kept per person); the shell mounts what it chooses under it. Reverse is for audio clips (greyed on a MIDI clip).
 use super::state::Doc;
 use crate::commands::key_label;
 use crate::kit::{theme, FieldEvent, Push, Seg, TextField, Tone};
@@ -107,7 +107,7 @@ impl Render for DetailBar {
                 .on_change(move |v, _, cx| { let v = View::from_code(v); let _ = me.update(cx, |b, cx| b.set_view(v, cx)); })
         };
         let mut bar = div()
-            .flex().flex_none().items_center().gap(theme::sp(2.)).px(theme::sp(2.)).min_h(px(theme::H_BAR))
+            .flex().flex_none().items_center().gap(theme::sp(3.)).px(theme::sp(3.)).min_h(px(theme::H_BAR))
             .bg(theme::c(theme::FILL_2)).border_t_1().border_b_1().border_color(theme::c(theme::EDGE))
             .text_size(px(theme::T_SM)).flex_wrap()
             .child(seg);
@@ -128,10 +128,12 @@ impl Render for DetailBar {
             }
             (View::Clip, None) => bar = bar.child(words("No clip selected")),
             (View::Track, _) => {
-                let t = self.doc.read(cx).selected_track.clone().and_then(|id| track_of(&id));
+                // Returns and Main have plug-ins too (Main is named "Main" in all text).
+                let t = self.doc.read(cx).selected_track.clone().and_then(|id| song.tracks.iter().chain(&song.returns).chain(&song.main).find(|t| t.id == id).cloned());
                 if let Some(t) = t {
                     let n = t.fx.len();
-                    bar = bar.child(dot(color_of(t.color))).child(div().text_size(px(theme::T_BASE)).text_color(theme::c(theme::FG)).child(t.name.clone()))
+                    let main = song.main.iter().any(|m| m.id == t.id);
+                    bar = bar.child(dot(color_of(t.color))).child(div().text_size(px(theme::T_BASE)).font_weight(gpui::FontWeight::MEDIUM).text_color(theme::c(theme::FG)).child(if main { "Main".to_string() } else { t.name.clone() }))
                         .child(words(format!("{n} plug-in{}", if n == 1 { "" } else { "s" })));
                 } else { bar = bar.child(words("No track selected")); }
             }
@@ -144,12 +146,13 @@ impl Render for DetailBar {
                 bar = bar
                     .child(Push::new("detail-mute", if c.mute { "Muted" } else { "Mute" }).small().tone(if c.mute { Tone::Lit } else { Tone::Plain })
                         .on_click(move |_, _, cx| { let _ = m.update(cx, |b, cx| b.mute(cx)); }))
-                    .child(Push::new("detail-reverse", format!("Reverse{}", key("Reverse"))).small().on_click(ev(BarEvent::Reverse)))
-                    .child(Push::new("detail-zoom", format!("Zoom to Clip{}", key("Zoom to Selection"))).small().on_click(ev(BarEvent::Zoom)));
+                    // As the web's bar: Mute and Reverse boxed, Zoom to Clip a plain word (their keys are in the menus).
+                    .child(Push::new("detail-reverse", "Reverse").small().disabled(c.notes.is_some()).on_click(ev(BarEvent::Reverse)))
+                    .child(Push::new("detail-zoom", "Zoom to Clip").quiet().on_click(ev(BarEvent::Zoom)));
             }
             bar = bar.child(Push::new("detail-expand", format!("{}{}", if self.expanded { "Collapse" } else { "Expand" }, key("Expand Clip View")))
                 .small().tone(if self.expanded { Tone::Main } else { Tone::Plain }).on_click(ev(BarEvent::Expand)));
         }
-        bar.child(Push::new("detail-hide", format!("Hide{}", key("Show or Hide Detail View"))).small().on_click(ev(BarEvent::Hide)))
+        bar.child(Push::new("detail-hide", format!("Hide{}", key("Show or Hide Detail View"))).quiet().on_click(ev(BarEvent::Hide)))
     }
 }

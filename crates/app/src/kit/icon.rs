@@ -1,77 +1,56 @@
-//! The icon set for toolbars (web `svg.icon.stroke`: 1 px line drawings): transport, loop and the right-hand strip.
-//! Each icon is a few polylines in a unit square, stroked at 1 px in the control's text color; `button` wraps one in
-//! the kit's square tool button (lit grey when on, red while recording) with a VoiceOver name. A name for the info bar
-//! goes on with `info::tip`; nothing depends on it.
+//! The icon set (web `ui/Icon.tsx`: 1 px line drawings, or filled shapes for the transport), drawn from the old app's
+//! own SVGs (icon_svgs.rs) so both apps look the same. `glyph` is one icon in the control's text color; `button` wraps
+//! one in a square tool button (lit grey when on, red while recording); `seg` and `seg_button` are the web's `Seg` of
+//! icons (the transport, the loop and the toolbar's strip): a fill-2 track, 2 px inside it 36 × 24 buttons. A name for
+//! the info bar goes on with `info::tip`; nothing depends on it.
 use super::theme;
-use gpui::{Bounds, Div, PathBuilder, Pixels, Role, Stateful, Toggled, Window, canvas, div, point, prelude::*, px};
+use gpui::{AssetSource, Div, Role, SharedString, Stateful, Svg, Toggled, div, prelude::*, px, svg};
+use std::borrow::Cow;
+
+#[path = "icon_svgs.rs"]
+mod svgs;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Icon { Play, Stop, Record, Loop, Comment, History, Share, Export, Import, Bug }
-
-type Line = (&'static [(f32, f32)], bool);
-
-/// Polylines in 0..1 (the bool closes the line).
-fn lines(i: Icon) -> &'static [Line] {
-    match i {
-        Icon::Play => &[(&[(0.32, 0.2), (0.8, 0.5), (0.32, 0.8)], true)],
-        Icon::Stop => &[(&[(0.25, 0.25), (0.75, 0.25), (0.75, 0.75), (0.25, 0.75)], true)],
-        Icon::Record => &[],
-        Icon::Loop => &[
-            (&[(0.18, 0.4), (0.18, 0.3), (0.82, 0.3)], false), (&[(0.72, 0.2), (0.82, 0.3), (0.72, 0.4)], false),
-            (&[(0.82, 0.6), (0.82, 0.7), (0.18, 0.7)], false), (&[(0.28, 0.6), (0.18, 0.7), (0.28, 0.8)], false),
-        ],
-        Icon::Comment => &[(&[(0.15, 0.2), (0.85, 0.2), (0.85, 0.65), (0.5, 0.65), (0.3, 0.85), (0.3, 0.65), (0.15, 0.65)], true)],
-        Icon::History => &[(&[(0.5, 0.28), (0.5, 0.5), (0.66, 0.6)], false)],
-        Icon::Share => &[
-            (&[(0.32, 0.4), (0.2, 0.4), (0.2, 0.85), (0.8, 0.85), (0.8, 0.4), (0.68, 0.4)], false),
-            (&[(0.5, 0.62), (0.5, 0.14)], false), (&[(0.34, 0.3), (0.5, 0.14), (0.66, 0.3)], false),
-        ],
-        Icon::Export => &[
-            (&[(0.5, 0.2), (0.2, 0.2), (0.2, 0.8), (0.8, 0.8), (0.8, 0.5)], false),
-            (&[(0.45, 0.55), (0.85, 0.15)], false), (&[(0.6, 0.15), (0.85, 0.15), (0.85, 0.4)], false),
-        ],
-        // The bug's legs and feelers; its body and head are circles (paint).
-        Icon::Bug => &[
-            (&[(0.3, 0.5), (0.14, 0.42)], false), (&[(0.7, 0.5), (0.86, 0.42)], false),
-            (&[(0.29, 0.62), (0.12, 0.62)], false), (&[(0.71, 0.62), (0.88, 0.62)], false),
-            (&[(0.32, 0.76), (0.16, 0.86)], false), (&[(0.68, 0.76), (0.84, 0.86)], false),
-            (&[(0.44, 0.2), (0.36, 0.1)], false), (&[(0.56, 0.2), (0.64, 0.1)], false),
-        ],
-        Icon::Import => &[
-            (&[(0.2, 0.55), (0.2, 0.8), (0.8, 0.8), (0.8, 0.55)], false),
-            (&[(0.5, 0.15), (0.5, 0.62)], false), (&[(0.33, 0.45), (0.5, 0.62), (0.67, 0.45)], false),
-        ],
-    }
+pub enum Icon {
+    Play, Stop, Record, Loop, Comment, History, Share, Export, Import, Bug, Sidebar, Gauge, Midi, Keyboard,
+    ViewArrange, ViewSession, UpDown, Chevron, Headphones,
+    // The browser's sections and the side panels' heads (web Browser.tsx SECTION_ICONS, Collab.tsx).
+    Projects, Wave, Mic, Plug, Section, Library, Folder, Close, Dots, Pin, Search, PlaySm, StopSm,
 }
 
-/// A circle (centre, radius in 0..1) as a closed polyline.
-fn circle(cx: f32, cy: f32, r: f32) -> Vec<(f32, f32)> {
-    (0..24).map(|k| { let a = k as f32 / 24.0 * std::f32::consts::TAU; (cx + r * a.cos(), cy + r * a.sin()) }).collect()
-}
-
-/// Paints `i` in the square `b` with a 1 px line (a filled disc for Record when `solid`).
-pub fn paint(window: &mut Window, b: Bounds<Pixels>, i: Icon, color: gpui::Hsla, solid: bool) {
-    let size = f32::from(b.size.width).min(f32::from(b.size.height));
-    let (ox, oy) = (f32::from(b.origin.x) + (f32::from(b.size.width) - size) / 2.0, f32::from(b.origin.y) + (f32::from(b.size.height) - size) / 2.0);
-    let at = |(x, y): (f32, f32)| point(px(ox + x * size), px(oy + y * size));
-    let mut stroke = |pts: &[(f32, f32)], close: bool, fill: bool| {
-        let mut pb = if fill { PathBuilder::fill() } else { PathBuilder::stroke(px(1.0)) };
-        let Some(first) = pts.first() else { return };
-        pb.move_to(at(*first));
-        for p in &pts[1..] { pb.line_to(at(*p)); }
-        if close { pb.close(); }
-        if let Ok(p) = pb.build() { window.paint_path(p, color); }
-    };
-    match i {
-        Icon::Record => { let c = circle(0.5, 0.5, 0.3); stroke(&c, true, solid); }
-        Icon::History => { let c = circle(0.5, 0.5, 0.36); stroke(&c, true, false); for (pts, close) in lines(i) { stroke(pts, *close, false); } }
-        Icon::Bug => {
-            let (body, head) = (circle(0.5, 0.58, 0.24), circle(0.5, 0.3, 0.1));
-            stroke(&body, true, false); stroke(&head, true, false);
-            for (pts, close) in lines(i) { stroke(pts, *close, false); }
+impl Icon {
+    /// The old app's name for it (GLYPHS' key).
+    pub fn name(self) -> &'static str {
+        match self {
+            Icon::Play => "play", Icon::Stop => "stop", Icon::Record => "record", Icon::Loop => "loop",
+            Icon::Comment => "comment", Icon::History => "history", Icon::Share => "share", Icon::Export => "export",
+            Icon::Import => "import", Icon::Bug => "bug", Icon::Sidebar => "sidebar", Icon::Gauge => "gauge",
+            Icon::Midi => "midi", Icon::Keyboard => "keyboard", Icon::ViewArrange => "viewArrange",
+            Icon::ViewSession => "viewSession", Icon::UpDown => "updown", Icon::Chevron => "chevron", Icon::Headphones => "headphones",
+            Icon::Projects => "projects", Icon::Wave => "wave", Icon::Mic => "mic", Icon::Plug => "plug", Icon::Section => "section",
+            Icon::Library => "library", Icon::Folder => "folder", Icon::Close => "close", Icon::Dots => "dots", Icon::Pin => "pin",
+            Icon::Search => "search", Icon::PlaySm => "playSm", Icon::StopSm => "stopSm",
         }
-        _ => for (pts, close) in lines(i) { stroke(pts, *close, false); },
     }
+}
+
+/// Serves `icons/<name>-<size>.svg` to GPUI's `svg()` (Application::with_assets).
+pub struct Assets;
+
+impl AssetSource for Assets {
+    fn load(&self, path: &str) -> anyhow::Result<Option<Cow<'static, [u8]>>> {
+        let name = path.strip_prefix("icons/").and_then(|p| p.strip_suffix(".svg"));
+        Ok(name.and_then(|n| svgs::SVGS.iter().find(|(k, _)| *k == n)).map(|(_, s)| Cow::Borrowed(s.as_bytes())))
+    }
+    fn list(&self, _: &str) -> anyhow::Result<Vec<SharedString>> {
+        Ok(svgs::SVGS.iter().map(|(k, _)| SharedString::from(format!("icons/{k}.svg"))).collect())
+    }
+}
+
+/// One icon, `size` 16 or 20 px, in the color given with `.text_color`.
+pub fn glyph(icon: Icon, size: u8) -> Svg {
+    let size = if size >= 20 { 20 } else { 16 };
+    svg().path(format!("icons/{}-{size}.svg", icon.name())).flex_none().size(px(size as f32))
 }
 
 /// A square tool button with an icon. `on` lights it grey (a toggle that is on); `danger` makes it red (Record while
@@ -90,5 +69,27 @@ pub fn button(id: impl Into<gpui::ElementId>, icon: Icon, name: &'static str, on
         .when(danger, |d| d.bg(theme::c(theme::DANGER)))
         .hover(|s| s.bg(theme::ca(theme::WHITE, 0.06)))
         .cursor_pointer()
-        .child(canvas(|_, _, _| (), move |b, _, window, _| paint(window, b, icon, color, danger)).size(px(14.0)))
+        .child(glyph(icon, 16).text_color(color))
+}
+
+/// The web's `Seg`: a fill-2 track with its items 2 px apart and 2 px inside (h-ctl outside with 24 px items).
+pub fn seg(id: impl Into<gpui::ElementId>) -> Stateful<Div> {
+    div().id(id).flex_none().flex().items_center().p(px(2.)).gap(px(2.)).rounded(px(theme::R2)).bg(theme::c(theme::FILL_2))
+}
+
+/// One icon button in a `seg` (web `segBtn`: w-9 h-6, 1 px corners, text color fg): `bg` is its fill while on
+/// (fill-4 for a lit toggle, the accent for Loop, red while recording).
+pub fn seg_button(id: impl Into<gpui::ElementId>, icon: Icon, name: &'static str, on: Option<theme::Col>, color: theme::Col) -> Stateful<Div> {
+    div()
+        .id(id)
+        .role(Role::Button)
+        .aria_label(name)
+        .aria_toggled(if on.is_some() { Toggled::True } else { Toggled::False })
+        .relative()
+        .flex().flex_none().items_center().justify_center()
+        .w(theme::sp(9.)).h(theme::sp(6.))
+        .rounded(px(theme::R1))
+        .when_some(on, |d, bg| d.bg(theme::c(bg)))
+        .when(on.is_none(), |d| d.hover(|s| s.bg(theme::ca(theme::WHITE, 0.06))))
+        .child(glyph(icon, 16).text_color(theme::c(color)))
 }

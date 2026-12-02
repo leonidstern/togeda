@@ -148,6 +148,14 @@ pub fn snapshot_input(song: &Song, tl: &Project, rate: u32, frames: &HashMap<Str
         }
         if c.midi {
             c.length_ticks = Some(c.span.n / fpt);
+            // The notes in source ticks, its loop repeated over the span (model.ts notesIn): the timeline's notes are
+            // already on the timeline (drawing), the engine places these after the clip's offset itself.
+            if let Some(ns) = &sc.notes {
+                let o = c.span.o / fpt;
+                c.notes = project::edit::notes_in(ns, sc.ml, o, o + c.span.n / fpt).into_iter().map(|n| snapshot::input::NoteIn {
+                    id: n.id, p: n.p as f64, t: n.t, d: n.d, v: n.v as f64, c: n.c, r: n.r, off: n.off,
+                }).collect();
+            }
             // Controller lanes over the clip's whole range, at most one change a lane every 2 ms.
             if let Some(cc) = &sc.cc {
                 let o = c.span.o / fpt;
@@ -203,7 +211,7 @@ fn mix_of(song: &Song, input: &mut snapshot::SnapshotInput) {
 
 /// The snapshot's tracks in its order (the app's meters come in this order, then Main).
 pub fn snapshot_track_ids(song: &Song, tl: &Project) -> Vec<String> {
-    tl.tracks.iter().map(|t| t.id.clone())
+    tl.tracks.iter().filter(|t| !t.group && !t.vca).map(|t| t.id.clone())
         .chain(song.tracks.iter().filter(|t| t.group || t.vca).map(|t| t.id.clone()))
         .chain(song.returns.iter().map(|r| r.id.clone()))
         .collect()
@@ -824,14 +832,20 @@ impl Live {
     /// hears 0..1. `cancel` set to true stops it ("cancelled").
     pub async fn export(self: Arc<Self>, body: serde_json::Value, progress: impl Fn(f64) + Send + 'static,
         cancel: Arc<std::sync::atomic::AtomicBool>) -> std::result::Result<crate::export::Done, String> {
-        self.run_job(body, false, progress, cancel).await
+        self.run_job(body, applink::msg::ClientMsg::ExportRun, progress, cancel).await
     }
     /// Render with Plug-in made by the app (`processRun`): answered like an export, the file in Audio Files.
     pub async fn process(self: Arc<Self>, body: serde_json::Value, progress: impl Fn(f64) + Send + 'static,
         cancel: Arc<std::sync::atomic::AtomicBool>) -> std::result::Result<crate::export::Done, String> {
-        self.run_job(body, true, progress, cancel).await
+        self.run_job(body, applink::msg::ClientMsg::ProcessRun, progress, cancel).await
     }
-    async fn run_job(self: Arc<Self>, body: serde_json::Value, process: bool, progress: impl Fn(f64) + Send + 'static,
+    /// The picture read in the app (`pictureRead`, Bridge.cpp): Share Copy's 720p copy is `read: "copy"`, answered
+    /// like an export with the file's path.
+    pub async fn picture_read(self: Arc<Self>, body: serde_json::Value, progress: impl Fn(f64) + Send + 'static,
+        cancel: Arc<std::sync::atomic::AtomicBool>) -> std::result::Result<crate::export::Done, String> {
+        self.run_job(body, applink::msg::ClientMsg::PictureRead, progress, cancel).await
+    }
+    async fn run_job(self: Arc<Self>, body: serde_json::Value, make: fn(serde_json::Map<String, serde_json::Value>) -> applink::msg::ClientMsg, progress: impl Fn(f64) + Send + 'static,
         cancel: Arc<std::sync::atomic::AtomicBool>) -> std::result::Result<crate::export::Done, String> {
         let me = self.clone();
         self.handle.clone().spawn(async move {
@@ -839,7 +853,7 @@ impl Live {
             let serde_json::Value::Object(map) = body else { return Err("bad export".to_string()) };
             // Listen first: a short export can end before the answer to the request is read.
             let mut rx = me.client.events();
-            let first = me.client.request(move |req| { let mut m = map; m.insert("req".into(), req.into()); if process { ClientMsg::ProcessRun(m) } else { ClientMsg::ExportRun(m) } }).await
+            let first = me.client.request(move |req| { let mut m = map; m.insert("req".into(), req.into()); make(m) }).await
                 .map_err(|e| format!("Togeda couldn't export: {e}."))?;
             let raw = match first { ServerMsg::Unknown(v) => v, other => return Err(format!("Togeda sent something else: {other:?}")) };
             if raw.get("t").and_then(|t| t.as_str()) == Some("exportDone") { return crate::export::read_done(&raw); }
@@ -867,7 +881,9 @@ impl Live {
         }).await.map_err(|e| format!("The export stopped: {e}"))?
     }
     /// The app can make To Share (Export Video): it has an encoder for it (the Mac's AVFoundation).
-    pub fn can_share_video(&self) -> bool { self.client.hello().can.iter().any(|c| c == "exportVideo") }
+    pub fn can_share_video(&self) -> bool { self.can("exportVideo") }
+    /// The app does `what` (its hello's `can`: "exportCutList", "songDownload"...).
+    pub fn can(&self, what: &str) -> bool { self.client.hello().can.iter().any(|c| c == what) }
     /// The picture file `name` in the project folder's Picture, offered by the app as a token To Share reads
     /// (`songPicture`); None when it isn't there.
     pub async fn song_picture(self: Arc<Self>, name: &str) -> std::result::Result<Option<String>, String> {
@@ -879,6 +895,23 @@ impl Live {
                 other => Err(format!("Togeda sent something else: {other:?}")),
             }
         }).await.map_err(|e| format!("The picture lookup stopped: {e}"))?
+    }
+    /// Video from Link…: the app downloads the https file `url` into the project folder's Picture as `name` (a name
+    /// not there yet); Ok once the whole file is there, however long that takes.
+    pub async fn song_download(self: Arc<Self>, url: &str, name: &str) -> std::result::Result<(), String> {
+        let (project, url, name) = (self.project.clone(), url.to_string(), name.to_string());
+        let me = self.clone();
+        self.handle.clone().spawn(async move {
+            let within = Duration::from_secs(6 * 3600);
+            match me.client.request_within(within, move |req| applink::msg::ClientMsg::SongDownload { req, project, url, name }).await {
+                Ok(ServerMsg::Unknown(v)) => match v.get("error").and_then(|e| e.as_str()) {
+                    Some(e) => Err(e.to_string()),
+                    None => Ok(()),
+                },
+                Ok(other) => Err(format!("Togeda sent something else: {other:?}")),
+                Err(e) => Err(e.to_string()),
+            }
+        }).await.map_err(|e| format!("the download stopped: {e}"))?
     }
     /// Writes a text file into the export's folder in Bounced Files (Session info.txt, beside stems).
     pub async fn export_note(self: Arc<Self>, folder: &str, name: &str, text: &str) -> std::result::Result<(), String> {

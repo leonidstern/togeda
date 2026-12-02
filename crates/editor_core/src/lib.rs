@@ -24,6 +24,8 @@ pub mod offers;
 pub mod looping;
 pub mod menu_verbs;
 pub mod midi;
+pub mod movwrite;
+pub mod code_picture;
 pub mod midimap;
 pub mod open_online;
 pub mod migrate;
@@ -113,6 +115,7 @@ pub mod roll {
     pub mod layout;
     pub mod ops;
     pub mod prefs;
+    pub mod settings;
     pub mod view;
 }
 pub mod mixer {

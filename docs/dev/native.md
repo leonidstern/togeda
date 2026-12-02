@@ -439,6 +439,25 @@ CI runs the `editor` job when `crates/**`, `tooling/**`, `Cargo.toml`, `Cargo.lo
 `design/tokens.json` change. It tests every default member but the app, and the app's library on a Mac only (GPUI
 needs system libraries on Linux).
 
+## Shots with no screen
+
+`shots` draws the editor offscreen through GPUI's headless app and the platform's own renderer (Metal on a Mac, wgpu
+on Linux; in a container with no GPU, software Vulkan from `mesa-vulkan-drivers`) and saves PNGs at 2x. No window, no
+Screen Recording permission, no screen grab, so it runs on the Mac runner and in the cloud: about 9 ms a 2880x1800
+shot on an M5 Max, 51 ms with software drawing. Use it for the guide's and pages' screenshots, for tests that look at
+pixels, and for agents that need to see a state:
+
+```sh
+cargo build --release -p gpui-timeline --bin shots --features shots
+target/release/shots "<project>.togeda" --size 1440x900 --out shots \
+  shot:start click:640,175 shot:clip do:ToggleSessionView shot:session key:tab right:640,175 shot:menu
+```
+
+Steps run in order: `key:cmd-e` (GPUI keystrokes), `do:<Command>` (a name from `commands.rs`), `click:x,y`,
+`right:x,y`, `move:x,y` (points), `wait:ms` (the app's clock), `shot:name`; `--bench N` times N more shots. Tests use
+`app::Shooter` (src/app/shots.rs) the same way. The editor runs with no Togeda app connected and draws GPUI's own menus,
+not the Mac's NSMenus.
+
 ## Flows against the old app
 
 User-flow tests show the native editor gives the old app's results before the old app is deleted. `node

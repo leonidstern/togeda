@@ -508,7 +508,7 @@ impl Lanes {
         // Main's lanes last (its block sits under the tracks), then the tracks in view.
         let main_node = env.main.and(ops::main_node(env.song)).map(str::to_string);
         let nodes = rows.start..rows.end.min(env.tl.tracks.len());
-        let todo = nodes.map(|ti| (ti, self.lane_of(env, ti))).chain(main_node.map(|n| { let t = self.shown(env.song, &n); (MAIN, Some((n, t))) }));
+        let todo = nodes.filter(|&ti| !env.geo.rows.hidden(ti)).map(|ti| (ti, self.lane_of(env, ti))).chain(main_node.map(|n| { let t = self.shown(env.song, &n); (MAIN, Some((n, t))) }));
         for (ti, lane) in todo {
             let Some((node, first)) = lane else { continue };
             let own = self.own_of(&node);
