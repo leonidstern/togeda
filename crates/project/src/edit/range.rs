@@ -1,8 +1,8 @@
 //! Time edits on the whole song: Insert Silence, Delete Time, and Ardour's Copy / Delete Section
 //! (model.ts insertTime, deleteTime, copySongRange, deleteSongRange, rangePieces). Clips, automation points,
 //! sections, time comments and take-copy ranges move with the `dt:<id>` counters, as the page does.
-//! Not here: written automation ranges (the window's `autoWr`), which the page settles first; `has_written_auto`
-//! says when a project has any.
+//! Written automation ranges (the window's `autoWr`) are settled first, as model.ts does inside these edits, so a point
+//! a range hides can't move out of it and show; `has_written_auto` says when a project has any.
 use super::clips::{lane_key, Work};
 use super::*;
 use crate::tempo::{WarpMarker, PPQ};
@@ -100,6 +100,7 @@ impl Editor {
         if self.any_shut() { return; }
         let len = js_round(len);
         if len <= 0.0 { return; }
+        self.settle_auto_all();
         let song = self.song();
         for c in &song.clips {
             let (c0, c1) = (c.span.s, c.span.s + length_ticks(&song, c));
@@ -123,6 +124,7 @@ impl Editor {
         if self.any_shut() { return; }
         let len = js_round(e - s);
         if len <= 0.0 { return; }
+        self.settle_auto_all();
         let song = self.song();
         let mut work = Work::new(&song.clips);
         work.index(&HashSet::new());
@@ -179,6 +181,7 @@ impl Editor {
         if self.any_shut() { return None; }
         let len = js_round(e - s);
         if len <= 0.0 { return None; }
+        self.settle_auto_all();
         let tracks: Vec<String> = self.song().tracks.iter().map(|t| t.id.clone()).collect();
         let pieces = self.range_pieces(&tracks, s, s + len);
         let auto: Vec<RangePoint> = self.auto_points().into_iter().filter(|(_, _, t, _, _)| *t >= s && *t < s + len).map(|(_, r, t, v, sub)| RangePoint { lane: r, tick: t, v, sub }).collect();

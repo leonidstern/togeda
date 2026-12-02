@@ -414,7 +414,8 @@ fn notes(o: &mut Open, a: &Args) -> Result<Out> {
 // ---------- automation and warp ----------
 
 /// The flags of `auto --shape` (autoShape's `f`), as the text they were given as.
-struct ShapeArgs { shape: String, from: Option<String>, to: Option<String>, every: Option<String>, low: Option<String>, high: Option<String>, depth: Option<String>, start: Option<String>, end: Option<String> }
+/// `add`: each value goes on top of what the lane plays there (auto --like's tremolo over its swells and energy curve).
+struct ShapeArgs { shape: String, from: Option<String>, to: Option<String>, every: Option<String>, low: Option<String>, high: Option<String>, depth: Option<String>, start: Option<String>, end: Option<String>, add: bool }
 
 /// Ready-made automation shapes over `--from..--to` (bars), in one edit, replacing what the lane had there.
 fn auto_shape(o: &mut Open, node: &str, target: &str, f: &ShapeArgs) -> Result<()> {
@@ -437,6 +438,8 @@ fn auto_shape(o: &mut Open, node: &str, target: &str, f: &ShapeArgs) -> Result<(
         if !(a0 > 0.0) || b0.is_some_and(|b| !(b > 0.0)) { bail!("--every: a note length like 1/4, 1/8, 1 (a bar) or 2 (bars), not {w}"); }
         match b0 { Some(b) => (a0 / b) * PPQ * 4.0, None => a0 * tpb }
     };
+    // (a step under a tick, or more steps than a lane holds points, would never end or never fit)
+    if !(every >= 1.0) || (e - s) / every > 10000.0 { bail!("--every {}: too short for --from..--to (at most 10000 steps)", f.every.clone().unwrap_or_default()); }
     let mut pts: Vec<(f64, f64)> = vec![];
     let mut at = |t: f64, v: f64| { if t >= s && t <= e { pts.push((js_round(t), v)); } };
     match f.shape.as_str() {
@@ -467,6 +470,16 @@ fn auto_shape(o: &mut Open, node: &str, target: &str, f: &ShapeArgs) -> Result<(
         _ => bail!("--shape duck, ramp, sine, triangle, saw or square"),
     }
     pts.sort_by(|x, y| x.0.partial_cmp(&y.0).unwrap_or(std::cmp::Ordering::Equal));
+    if f.add {
+        let mut lp: Vec<(f64, i64, f64)> = sg.auto_lanes.iter().find(|l| l.node == node && l.target == target).map_or(vec![], |l| l.pts.iter().map(|p| (p.tick, p.sub, p.v)).collect());
+        lp.sort_by(|x, y| x.0.partial_cmp(&y.0).unwrap_or(std::cmp::Ordering::Equal).then(x.1.cmp(&y.1)));
+        // What the lane plays at t: the last point at or before it, on a line to the next one.
+        let base = |t: f64| -> f64 {
+            let Some(i) = lp.iter().rposition(|p| p.0 <= t) else { return lp.first().map_or(0.0, |p| p.2) };
+            match lp.get(i + 1) { Some(b) => lp[i].2 + (b.2 - lp[i].2) * (t - lp[i].0) / (b.0 - lp[i].0), None => lp[i].2 }
+        };
+        for p in pts.iter_mut() { p.1 += base(p.0); }
+    }
     let remove: Vec<String> = sg.auto_lanes.iter().find(|l| l.node == node && l.target == target).map_or(vec![], |l| l.pts.iter().filter(|p| p.tick >= s && p.tick <= e).map(|p| p.id.clone()).collect());
     let put: Vec<AutoPut> = pts.iter().enumerate().map(|(i, p)| AutoPut { id: None, tick: p.0, v: p.1, sub: Some(if i > 0 && pts[i - 1].0 == p.0 { 1.0 } else { 0.0 }) }).collect();
     drop(sg);
@@ -500,7 +513,7 @@ fn auto_like(o: &mut Open, node: &str, tr: &togeda_project::types::Track, name: 
     let bpm = sg.bpm;
     drop(sg);
     let n_swell = js_round(swells * end / 16.0);
-    let sh = |from: String, to: String, every: Option<String>, low: String, high: String, shape: &str| ShapeArgs { shape: shape.to_string(), from: Some(from), to: Some(to), every, low: Some(low), high: Some(high), depth: None, start: None, end: None };
+    let sh = |from: String, to: String, every: Option<String>, low: String, high: String, shape: &str| ShapeArgs { shape: shape.to_string(), from: Some(from), to: Some(to), every, low: Some(low), high: Some(high), depth: None, start: None, end: None, add: false };
     for b in starts.iter().take(n_swell.max(0.0) as usize) { auto_shape(o, node, "vol", &sh(js(*b - 2.0), js(*b), None, "-12".into(), "0".into(), "ramp"))?; }
     if n_swell != 0.0 { said.push(format!("{} swell{} into sections (theirs: {} in 16 bars)", js(n_swell.min(starts.len() as f64)), if n_swell == 1.0 { "" } else { "s" }, js(swells))); }
     if pans >= 1.0 {
@@ -519,13 +532,14 @@ fn auto_like(o: &mut Open, node: &str, tr: &togeda_project::types::Track, name: 
                 put.push(AutoPut { id: None, tick: tick(&sg, &js(js_round(i as f64 / energy.len() as f64 * end) + 1.0))?, v: js_round((-8.0 + 8.0 * ev) * 10.0) / 10.0, sub: None });
             }
             drop(sg);
-            o.ed.edit_auto_range(node, "vol", &[], &put, None);
+            if !o.ed.edit_auto_range(node, "vol", &[], &put, None) { bail!("the track is protected, or too many points"); }
             said.push(format!("its level along {}'s energy ({} points, \u{2212}8 to 0 dB)", p.name, energy.len()));
         }
     }
     if let Some(l) = lfo.filter(|l| *l != 0.0) {
         let beats = (1.0f64 / 16.0).max(js_round(((bpm / 60.0) / l) * 16.0) / 16.0);
-        auto_shape(o, node, "vol", &sh("1".into(), js(end + 1.0), Some(js(beats)), "-6".into(), "0".into(), "sine"))?;
+        // (a beat is a quarter note: `--every` without a slash counts bars; on top of the swells and the energy curve)
+        auto_shape(o, node, "vol", &ShapeArgs { add: true, ..sh("1".into(), js(end + 1.0), Some(format!("{}/4", js(beats))), "-6".into(), "0".into(), "sine") })?;
         said.push(format!("a tremolo at {} Hz (every {} beats)", js(l), js(beats)));
     }
     Ok(if !said.is_empty() { format!("{}, like {}'s motion: {}", tr.name, p.name, said.join("; ")) }
@@ -548,6 +562,7 @@ fn auto(o: &mut Open, a: &Args) -> Result<Out> {
         return t(auto_like(o, &node, &tr, like)?);
     }
     let Some(spec) = a.pos.get(1) else {
+        if a.has("shape") { bail!("--shape needs a lane: auto <project> <track> vol|pan|<plug-in>/<parameter> --shape …"); }
         o.read_only = true;
         let l: Vec<String> = sg.auto_lanes.iter().filter(|l| l.node == node && !l.pts.is_empty()).map(|l| {
             let name = match l.target.strip_prefix("fx:").and_then(|r| r.split_once(':')) {
@@ -566,7 +581,7 @@ fn auto(o: &mut Open, a: &Args) -> Result<Out> {
     if a.has("shape") {
         let fl = |k: &str| -> Option<String> { match a.flags.get(k) { Some(Some(v)) => Some(v.clone()), Some(None) => Some("true".to_string()), None => None } };
         drop(sg);
-        let f = ShapeArgs { shape: fl("shape").unwrap_or_default(), from: fl("from"), to: fl("to"), every: fl("every"), low: fl("low"), high: fl("high"), depth: fl("depth"), start: fl("start"), end: fl("end") };
+        let f = ShapeArgs { shape: fl("shape").unwrap_or_default(), from: fl("from"), to: fl("to"), every: fl("every"), low: fl("low"), high: fl("high"), depth: fl("depth"), start: fl("start"), end: fl("end"), add: false };
         auto_shape(o, &node, &target, &f)?;
         return t(show(o));
     }

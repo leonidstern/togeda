@@ -23,12 +23,12 @@ impl Editor {
         let wr = self.doc.get_map("autoWr");
         let num = |v: Option<&LoroValue>| -> f64 { match v { Some(LoroValue::I64(i)) => *i as f64, Some(LoroValue::Double(d)) => *d, _ => f64::NAN } };
         // Each lane's written ranges (id, from, to, the points they keep).
-        let mut ranges: std::collections::BTreeMap<String, Vec<(String, f64, f64, Vec<String>)>> = Default::default();
+        let mut ranges: std::collections::BTreeMap<String, Vec<(String, f64, f64, std::collections::HashSet<String>)>> = Default::default();
         for k in wr.keys() {
             if let Some(LoroValue::List(l)) = getv(&wr, &k) {
                 let Some(LoroValue::String(r)) = l.first() else { continue };
                 if lane.is_some_and(|x| x != r.as_str()) { continue; }
-                let keep = match l.get(3) { Some(LoroValue::List(ks)) => ks.iter().filter_map(|x| if let LoroValue::String(s) = x { Some(s.to_string()) } else { None }).collect(), _ => vec![] };
+                let keep = match l.get(3) { Some(LoroValue::List(ks)) => ks.iter().filter_map(|x| if let LoroValue::String(s) = x { Some(s.to_string()) } else { None }).collect(), _ => Default::default() };
                 ranges.entry(r.to_string()).or_default().push((k.to_string(), num(l.get(1)), num(l.get(2)), keep));
             }
         }

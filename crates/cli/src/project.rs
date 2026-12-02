@@ -270,7 +270,9 @@ pub fn save(o: &mut Open) -> Result<()> {
         let _ = fs::remove_file(&tmp);
         use togeda_project::inbox::Answer;
         match ask_window_full(&o.own, &Ask::Song(bytes?), 60_000)? {
-            Answer::Said(a) if a == "ok" => { o.read = Some(stamp(&o.file)); return Ok(()); }
+            // `read` stays as it was: the window may have written its own unsaved edits too, which this copy doesn't
+            // hold, so a serve opens the file again (kept.rs) and a later save merges them in.
+            Answer::Said(a) if a == "ok" => return Ok(()),
             Answer::Said(a) => bail!("Togeda has this project open and didn't take the edit: {a}"),
             // The window reads an ask before it takes the file away, so even an ask taken back may have been read:
             // say only what is known.

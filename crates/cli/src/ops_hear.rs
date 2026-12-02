@@ -623,7 +623,7 @@ pub(crate) fn features_for(files: &[String], temp: Option<&str>) -> Result<Vec<(
     let cores = std::thread::available_parallelism().map_or(2, |n| n.get());
     let workers = cores.saturating_sub(2).clamp(2, 12).min(todo.len());
     let next = std::sync::atomic::AtomicUsize::new(0);
-    let done = std::sync::Mutex::new((0usize, Vec::<(String, Option<Value>)>::new(), cache));
+    let done = std::sync::Mutex::new((0usize, Vec::<(String, Option<Value>)>::new(), cache, false));
     let all = todo.len();
     // (written beside the cache and moved into place, so a stopped scan never leaves half a file)
     let save = |c: &serde_json::Map<String, Value>| {
@@ -643,7 +643,7 @@ pub(crate) fn features_for(files: &[String], temp: Option<&str>) -> Result<Vec<(
                 let mut d = done.lock().unwrap();
                 // (kept only when the renderer ran and the file stayed the one it read; `temp`, a bounce made for this
                 // command and gone after it, isn't kept)
-                if let (true, Some((size, mtime)), true, false) = (spawned, stat_of(f), before == stat_of(f), temp == Some(f.as_str())) { d.2.insert(f.clone(), serde_json::json!({ "size": size, "mtime": mtime, "f": feat })); }
+                if let (true, Some((size, mtime)), true, false) = (spawned, stat_of(f), before == stat_of(f), temp == Some(f.as_str())) { d.2.insert(f.clone(), serde_json::json!({ "size": size, "mtime": mtime, "f": feat })); d.3 = true; }
                 d.1.push((f.clone(), feat));
                 d.0 += 1;
                 if all > 50 && d.0.is_multiple_of(50) { eprint!("\rreading {}/{} files…{}", d.0, all, if d.0 == all { "\n" } else { "" }); }
@@ -651,8 +651,9 @@ pub(crate) fn features_for(files: &[String], temp: Option<&str>) -> Result<Vec<(
             });
         }
     });
-    let (_, got, cache) = done.into_inner().unwrap();
-    save(&cache);
+    let (_, got, cache, changed) = done.into_inner().unwrap();
+    // (nothing new kept, as when only `temp` was read: the cache file stays as it is)
+    if changed { save(&cache); }
     let got: std::collections::HashMap<String, Option<Value>> = got.into_iter().collect();
     // (the Node CLI lists cached files first, then the new ones as they finish)
     for f in &todo { if let Some(Some(x)) = got.get(f) { out.push((f.clone(), x.clone())); } }

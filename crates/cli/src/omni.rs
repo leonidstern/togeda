@@ -215,7 +215,8 @@ pub fn patch(o: &mut Open, tid: &str, tr: &Track, s: &FxSlot, name: &str, a: &Ar
         let words = crate::vibe::words_from_j(&wj);
         let Some(lib) = mapped_library(product)? else { bail!("togeda library map {product} first") };
         let role = match a.flags.get("role") { Some(Some(r)) => r.clone(), Some(None) => "true".to_string(), None => tr.role.clone().or_else(|| crate::ops_mix::guess_role(&tr.name).map(str::to_string)).unwrap_or_else(|| "chords".to_string()) };
-        let gate = crate::ops_freq::gate_of(&tr.name, &role);
+        // (a --role given says the part itself: the track name's own gate, a kick or a shaker, only when it isn't)
+        let gate = if a.flags.contains_key("role") { role.clone() } else { crate::ops_freq::gate_of(&tr.name, &role) };
         let cats = part_categories(&gate).or_else(|| part_categories(&role)).unwrap_or_else(|| part_categories("chords").unwrap());
         // A role's own words in a patch's name come first, then the vibe.
         let hint = |g: &str, n: &str| -> bool {

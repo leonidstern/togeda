@@ -292,7 +292,9 @@ async function saveLocked(o: Open) {
   // The window has the project open: it brings the edits in and writes the file (one writer).
   if (windowHas(o.own) && basename(dirname(o.file)) !== "Backups" && basename(dirname(o.file)) !== "Agents") {
     const answer = await askWindow(o.own, { song: new Uint8Array(await blob.arrayBuffer()) }, 60_000);
-    if (answer === "ok") { o.read = stamp(o.file); return; }
+    // o.read stays as it was: the window may have written its own unsaved edits too, which this copy doesn't hold,
+    // so a serve opens the file again (saveKept) and a later save merges them in.
+    if (answer === "ok") return;
     throw new Error(answer === null ? "Togeda has this project open and didn't take the edit (waited 60 s): nothing was saved" : `Togeda has this project open and didn't take the edit: ${answer}`);
   }
   const tmp = `${o.file}.${process.pid}.part`;
@@ -3907,11 +3909,13 @@ async function spectrasonicsLoad(o: Open, t: Track, s: FxSlot, name: string, a: 
     const lib = mappedLibrary(product);
     if (!lib) throw new Error(`togeda library map ${product} first`);
     const role = String(a.flags.role ?? t.role ?? guessRole(t.name) ?? "chords");
-    const cats = PART_CATEGORIES[gateOf(t, role)] ?? PART_CATEGORIES[role] ?? PART_CATEGORIES.chords;
+    // (a --role given says the part itself: the track name's own gate, a kick or a shaker, only when it isn't)
+    const gate = a.flags.role !== undefined ? (role as Gate) : gateOf(t, role);
+    const cats = PART_CATEGORIES[gate] ?? PART_CATEGORIES[role] ?? PART_CATEGORIES.chords;
     // A role's own words in a patch's name come first (a shaker for the top, a rim or clack for the rim…), then the vibe.
     const HINT: Record<string, RegExp> = { top: /shak|hat|tick|maraca|cabasa|tamb|seed|rattle/i, rim: /\brim|clack|stick|click|snap|knock|wood/i, kick: /kick|taiko|strike|boom|thud|low drum|bass drum/i,
       impact: /\bhit|impact|boom|slam|stab|thump/i, sub: /\bsub|808|sine|low end/i, drone: /drone|hum|organ|bowed/i, texture: /texture|noise|air|wind|grain|dust|scape/i };
-    const hint = HINT[gateOf(t, role)];
+    const hint = HINT[gate];
     const ranked0 = libRank(lib.entries.filter((e) => e.kind !== "multi"), cats, words);
     const ranked = hint ? [...ranked0.filter((x) => hint.test(x.e.name)), ...ranked0.filter((x) => !hint.test(x.e.name))] : ranked0;
     if (a.flags.list !== undefined) { o.readOnly = true; const n = a.flags.list === true ? 20 : num(a.flags.list, "list"); return [`${p.name}'s vibe: ${vibeLine(words)}; ${role}: ${cats.join(", ")}`, ...ranked.slice(0, n).map((x, i) => `${i + 1} ${entryLine(x.e)}  (${x.matched.join(", ")})`), `${ranked.length} found`].join("\n"); }
@@ -4290,7 +4294,7 @@ async function abClips(o: Open, a: Args): Promise<string> {
   rmSync(dir, { recursive: true, force: true });
   let clip = 0;
   for (const x of [As.l, As.r, Bs.l, Bs.r]) for (let i = 0; i < x.length; i++) if (Math.abs(x[i]) > clip) clip = Math.abs(x[i]);
-  return JSON.stringify({ file: out, order: "A (yours), B (reference), A, B", seconds: r1(A.l.length / 48000), loudness: { mixWas: la, referenceWas: lb, both: -16 },
+  return JSON.stringify({ file: out, order: "A (yours), B (reference), A, B", seconds: r1(A.l.length / 48000), loudness: { mixWas: la, referenceWas: lb, both: Number.isFinite(la) && Number.isFinite(lb) ? -16 : null },
     ...(clip > 1 ? { note: "a quieter part was raised past full scale and clipped: try --seconds or other bars" } : {}) }, null, 2);
 }
 
@@ -4595,11 +4599,12 @@ function autoLike(o: Open, node: string, trackKey: string, t: Track, name: strin
   const st = p.songs.map((x) => x.vibe?.story).find((x) => !!x);
   if (st && st.energy.length >= 3) {
     const put = st.energy.map((e, i) => ({ tick: tick(o, String(Math.round((i / st.energy.length) * end) + 1)), v: Math.round((-8 + 8 * e) * 10) / 10 }));
-    o.model.editAuto(node, "vol", { remove: [], put });
+    if (!o.model.editAuto(node, "vol", { remove: [], put })) throw new Error("the track is protected, or too many points");
     said.push(`its level along ${p.name}'s energy (${st.energy.length} points, −8 to 0 dB)`);
   }
-  // A tremolo at their rate, as a share of a beat.
-  if (lfo) { const beats = Math.max(1 / 16, Math.round(((m.bpm() / 60) / lfo) * 16) / 16); autoShape(o, node, trackKey, "vol", { shape: "sine", from: "1", to: String(end + 1), every: `${beats}`, low: "-6", high: "0" }); said.push(`a tremolo at ${lfo} Hz (every ${beats} beats)`); }
+  // A tremolo at their rate, as a share of a beat (a quarter note: `--every` without a slash counts bars), on top of
+  // the swells and the energy curve.
+  if (lfo) { const beats = Math.max(1 / 16, Math.round(((m.bpm() / 60) / lfo) * 16) / 16); autoShape(o, node, trackKey, "vol", { shape: "sine", from: "1", to: String(end + 1), every: `${beats}/4`, low: "-6", high: "0", add: true }); said.push(`a tremolo at ${lfo} Hz (every ${beats} beats)`); }
   return said.length ? `${t.name}, like ${p.name}'s motion: ${said.join("; ")}` : `${p.name} hardly moves (${med((x) => x.moving?.v) ?? 0} of its bars): nothing written`;
 }
 const r2 = (x: number) => Math.round(x * 100) / 100;
@@ -4621,6 +4626,8 @@ function autoShape(o: Open, node: string, trackKey: string, target: string, f: R
     if (!(a > 0) || (b !== undefined && !(b > 0))) throw new Error(`--every: a note length like 1/4, 1/8, 1 (a bar) or 2 (bars), not ${w}`);
     return (b ? (a / b) * PPQ * 4 : a * m.ticksPerBar());
   })();
+  // (a step under a tick, or more steps than a lane holds points, would never end or never fit)
+  if (!(every >= 1) || (e - s) / every > 10000) throw new Error(`--every ${String(f.every ?? "")}: too short for --from..--to (at most 10000 steps)`);
   const pts: { tick: number; v: number }[] = [];
   const at = (t: number, v: number) => { if (t >= s && t <= e) pts.push({ tick: Math.round(t), v }); };
   if (shape === "ramp") {
@@ -4641,6 +4648,19 @@ function autoShape(o: Open, node: string, trackKey: string, target: string, f: R
   } else throw new Error("--shape duck, ramp, sine, triangle, saw or square");
   pts.sort((x, y) => x.tick - y.tick);
   const lane = m.autoLane(node, target);
+  // `add`: each value goes on top of what the lane plays there (auto --like's tremolo over its swells and energy curve).
+  if (f.add) {
+    const lp = (lane?.pts ?? []).map((p) => ({ tick: p.tick, sub: p.sub ?? 0, v: p.v })).sort((x, y) => x.tick - y.tick || x.sub - y.sub);
+    // What the lane plays at t: the last point at or before it, on a line to the next one.
+    const base = (t: number) => {
+      let i = -1;
+      for (let k = lp.length - 1; k >= 0; k--) if (lp[k].tick <= t) { i = k; break; }
+      if (i < 0) return lp.length ? lp[0].v : 0;
+      const b = lp[i + 1];
+      return b ? lp[i].v + (b.v - lp[i].v) * (t - lp[i].tick) / (b.tick - lp[i].tick) : lp[i].v;
+    };
+    for (const p of pts) p.v += base(p.tick);
+  }
   const remove = (lane?.pts ?? []).filter((p) => p.tick >= s && p.tick <= e).map((p) => p.id);
   // Points at the same tick go in order (sub), so a square's edge is a jump.
   const put = pts.map((p, i) => ({ tick: p.tick, v: p.v, sub: i && pts[i - 1].tick === p.tick ? 1 : 0 }));
@@ -6410,6 +6430,7 @@ export const OPS: Record<string, Op> = {
       // --like <profile> (Leo 2026-11-28, "add 6"): moves shaped by the profile's motion numbers, not copied: swells
       // into its sections at its rate, a slow pan drift when it moves in pan, a tremolo at its rate when it has one.
       if (typeof a.flags.like === "string") return autoLike(o, node, isMain ? "master" : node, t, String(a.flags.like));
+      if (!spec && a.flags.shape) throw new Error("--shape needs a lane: auto <project> <track> vol|pan|<plug-in>/<parameter> --shape …");
       if (!spec) {
         o.readOnly = true;
         return [...m.autoLanes().values()].filter((l) => l.node === node && l.pts.length)
@@ -7293,7 +7314,8 @@ async function locked<T>(file: string, fn: () => Promise<T>): Promise<T> {
 
 async function saveKept(o: Open) {
   await save(o);
-  if (serving) kept.set(o.file, { o, ...stamp(o.file) });
+  // As this copy last read or wrote the file (not as it is now): after the window wrote it, the next command opens it.
+  if (serving) kept.set(o.file, { o, ...(o.read ?? { mtime: -1, size: -2 }) });
 }
 
 /** One command line (without "togeda"): its output text. `stdin` is batch's "-". */
@@ -8016,6 +8038,14 @@ async function runCommand(argv: string[], stdin?: () => string): Promise<string>
     const [path, op = "list", ...names] = a.pos;
     if (!path) throw new Error('usage: togeda alt <project> [list | new "<name>" | rename "<name>" "<new name>"]');
     const file = songFileOf(path), main = mainDirOf(dirname(mainFileOf(path)));
+    // new and rename write into the project's folder: a run asked from a comment checks it first, as a save does (the
+    // main file, its Alternatives folder with links followed, and for rename the alternative's own folder)
+    const g = guardOf();
+    if (g && (op === "new" || op === "rename")) {
+      const at = [mainFileOf(path), join(main, "Alternatives", ".x")];
+      if (op === "rename" && names[0]) { try { at.push(altFile(mainFileOf(path), names[0])); } catch { /* not there: rename says so */ } }
+      if (at.some((f) => !canWrite(g, f, guardLinked))) throw new Error(`This run was asked from a comment, so it changes only the asked project: ${basename(main)} is read-only here (a project link in the person's own ask opens it for changes).`);
+    }
     if (op === "list") {
       const all = alternativesIn(main);
       if (asJson) return text(all.map((x) => ({ name: x.name, file: x.file, project: x.note?.project ?? null })));

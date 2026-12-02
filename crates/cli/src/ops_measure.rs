@@ -477,7 +477,7 @@ fn ab_op(o: &mut Open, a: &Args) -> Result<Out> {
         wav24(std::path::Path::new(&apart(" - B.wav")), &bs.0, &bs.1)?;
         let clip = [&as_.0, &as_.1, &bs.0, &bs.1].iter().flat_map(|x| x.iter()).fold(0f64, |m, v| m.max((*v as f64).abs()));
         let mut v = vec![("file", s(out_s)), ("order", s("A (yours), B (reference), A, B")), ("seconds", n_f(r1(aa.0.len() as f64 / 48000.0))),
-            ("loudness", obj(vec![("mixWas", n_f(la)), ("referenceWas", n_f(lb)), ("both", J::Num(-16.0))]))];
+            ("loudness", obj(vec![("mixWas", n_f(la)), ("referenceWas", n_f(lb)), ("both", if la.is_finite() && lb.is_finite() { J::Num(-16.0) } else { J::Null })]))];
         if clip > 1.0 { v.push(("note", s("a quieter part was raised past full scale and clipped: try --seconds or other bars"))); }
         Ok(Out::Text(obj(v).pretty()))
     })();

@@ -399,13 +399,17 @@ impl StoryView {
 /// Two stories' shapes compared: the gaps, in words, from the curves' shapes, not their levels.
 pub fn story_gaps(mine: &StoryView, theirs: &StoryView) -> Vec<String> {
     use crate::taste::js;
+    // (a story without an energy curve, as an old or hand-made profile may keep it: nothing to compare)
+    if mine.energy.is_empty() || theirs.energy.is_empty() { return vec![]; }
     let res = |v: &[f64]| -> Vec<f64> { (0..16).map(|i| v[((v.len() - 1) as f64).min(((i as f64 / 16.0) * v.len() as f64).floor()) as usize]).collect() };
     let (a, b) = (res(&mine.energy), res(&theirs.energy));
     let mu = |v: &[f64]| sum(v) / v.len() as f64;
     let (ma, mb) = (mu(&a), mu(&b));
     let cov = a.iter().enumerate().fold(0.0, |x, (i, v)| x + (v - ma) * (b[i] - mb));
-    let sd = (a.iter().fold(0.0, |x, v| x + (v - ma).powi(2)) * b.iter().fold(0.0, |x, v| x + (v - mb).powi(2))).sqrt();
-    let corr = if sd > 0.0 { cov / sd } else { 0.0 };
+    let (va, vb) = (a.iter().fold(0.0, |x, v| x + (v - ma).powi(2)), b.iter().fold(0.0, |x, v| x + (v - mb).powi(2)));
+    let sd = (va * vb).sqrt();
+    // (two flat curves are the same shape; a flat one against one that moves is not)
+    let corr = if sd > 0.0 { cov / sd } else if va == 0.0 && vb == 0.0 { 1.0 } else { 0.0 };
     let mut out = vec![];
     let dp = js_round((mine.peak_at - theirs.peak_at) * 100.0);
     if dp.abs() >= 15.0 { out.push(format!("peak {}% {} than theirs ({}% against {}%)", js(dp.abs()), if dp < 0.0 { "earlier" } else { "later" }, js(js_round(mine.peak_at * 100.0)), js(js_round(theirs.peak_at * 100.0)))); }

@@ -636,6 +636,7 @@ const script = [
       S("auto", ["auto", "{P}", "kick", "vol", "--shape", "ramp"], { env: t, write: true }), S("auto", ["auto", "{P}", "kick", "vol", "--shape", "ramp", "--from", "5", "--to", "2"], { env: t, write: true }),
       S("auto", ["auto", "{P}", "kick", "vol", "--shape", "wobble", "--from", "1", "--to", "2"], { env: t, write: true }), S("auto", ["auto", "{P}", "kick", "vol", "--shape", "sine", "--from", "1", "--to", "2", "--every", "0"], { env: t, write: true }),
       S("auto", ["auto", "{P}", "kick", "vol", "--shape", "sine", "--from", "1", "--to", "2", "--depth", "x"], { env: t, write: true }),
+      S("auto", ["auto", "{P}", "kick", "vol", "--shape", "sine", "--from", "1", "--to", "2", "--every", "1/100000000"], { env: t, write: true }), S("auto", ["auto", "{P}", "kick", "--shape", "sine", "--from", "1", "--to", "2"], { env: t, write: true }),
       T(["check", "{R}/ear/nosuch.wav", "Mine"]), T(["check", "{R}/ear/Alpha.wav", "Nope"]),
       T(["check", "{R}/ear/Alpha.wav", "Empty"], { prep: prof("Empty") }),
       T(["add", "Bad", "{R}/badonly"], { prep: solo }), T(["add", "Bad", "{R}/badonly/bad two.wav", "{R}/ear/short one.wav"]),

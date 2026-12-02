@@ -49,7 +49,13 @@ pub fn alt(rest: &[String], as_json: bool, wrap: Wrap) -> Result<String> {
     let file = song_file_of(&path)?;
     let main = main_dir_of(main_file_of(&path)?.parent().unwrap_or(Path::new("")));
     // (new and rename write into the project's folder: a run asked from a comment checks it first, as a save does)
-    if op == "new" || op == "rename" { crate::project::writable(&main_file_of(&path)?, &basename(&main))?; }
+    // (and its Alternatives folder, with links followed, and for rename the alternative's own folder: a link out of the
+    // project can't take the write elsewhere)
+    if op == "new" || op == "rename" {
+        crate::project::writable(&main_file_of(&path)?, &basename(&main))?;
+        crate::project::writable(&main.join("Alternatives").join(".x"), &basename(&main))?;
+        if op == "rename" { if let Some(n) = names.first() { if let Ok(f) = alt_file(&main_file_of(&path)?, n) { crate::project::writable(&f, &basename(&main))?; } } }
+    }
     match op.as_str() {
         "list" => {
             let all = alternatives_in(&main);
