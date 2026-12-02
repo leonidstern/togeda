@@ -1,10 +1,12 @@
-// Prettier links (Leo 2026-10-29, picks 1, 3 and 6): the Share window's link
-// is /p/<song-name>/<code>; it draws the link's preview card; a signed-out
-// visitor opens the link and the address stays as it is; the older
-// /p/<id>?link=<token> form still works; Make New Link ends the old code
-// with a message; a pasted link's preview tags name the song and its card
+// Prettier links (Leo 2026-10-29, picks 1, 3 and 6): a project's link is
+// /p/<song-name>/<code>; its preview card is kept with the link; a signed-out
+// visitor opens the link in the listen view and the address stays as it is;
+// the older /p/<id>?link=<token> form still works; Make New Link ends the old
+// code with a message; a pasted link's preview tags name the song and its card
 // (only behind the Pages Functions: `wrangler pages dev web/dist --cwd
 // edge/pages`, see docs/dev/setup.md; skipped on `pnpm preview`).
+// Set up through the api, as the Togeda app's Share does (the web editor that
+// drew the card is gone: the test puts a card the way it did).
 // Needs the api with the media edge (MEDIA_EDGE_URL), which keeps the cards.
 // Usage: node web/scripts/share-links-e2e.mjs http://localhost:8788/ [screenshot dir]
 // With API_BIN (local-tests.sh) it starts and kills its own media edge
@@ -14,9 +16,8 @@
 //   node web/scripts/share-links-e2e.mjs http://localhost:4173/
 
 import { spawn } from "node:child_process";
-import { randomUUID } from "node:crypto";
 import { mkdtempSync } from "node:fs";
-import { readFile, writeFile } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -59,69 +60,53 @@ const api = (user, path, method = "GET", body) => fetch(`${API}${path}`, {
   method, headers: { ...(user ? { "X-Dev-User": user } : {}), "X-Daw": PROTOCOL, "Content-Type": "application/json" }, body: body && JSON.stringify(body),
 });
 const browser = await chromium.launch();
-async function context(user) {
+async function context(who) {
   const ctx = await browser.newContext({ viewport: { width: 1440, height: 860 }, deviceScaleFactor: 2 });
   if (OWN) await ctx.route(`${PAGE_API}/**`, (r) => r.continue({ url: r.request().url().replace(PAGE_API, API) }));
   const page = await ctx.newPage();
-  page.on("pageerror", (e) => { failed++; console.log(`[${user}] error`, e.message); });
+  page.on("pageerror", (e) => { failed++; console.log(`[${who}] error`, e.message); });
   return page;
 }
 const until = async (page, fn, arg, ms = 10000) => {
   try { await page.waitForFunction(fn, arg, { timeout: ms }); return true; } catch { return false; }
 };
-const joined = (page) => until(page, () => window.__arrange?.status().joined, null, 20000);
-const pick = async (page, trigger, label) => {
-  await page.click(trigger);
-  await page.getByRole("option", { name: label, exact: true }).click();
-};
+// The listen view, named for the project, and never the editor.
+const listening = (page) => until(page, () => /Night Drive/.test(document.querySelector("#project-name")?.textContent ?? "") && !window.__arrange, null, 20000);
 
-// Anna's demo song, named Night Drive.
-const project = randomUUID();
-const A = await context("anna");
-await A.goto(`${APP}arrange.html?project=${project}&dev_user=anna`);
-await A.waitForFunction(() => window.__arrange?.status().text === "Saved", null, { timeout: 20000 });
-await A.click("#demo");
-await A.waitForFunction(() => __arrange.model.tracks().length >= 5);
-await api("anna", `/v1/projects/${project}`, "PATCH", { name: "Night Drive" });
-await A.reload();
-await A.waitForFunction(() => window.__arrange?.status().text === "Saved", null, { timeout: 20000 });
-// The waveforms, so the card has them (a card drawn before they're in is drawn again once they are).
-await A.waitForFunction(() => __arrange.scene().clips.every((c) => c.dim || c.wave), null, { timeout: 20000 });
+// Anna's project Night Drive, its link on for comments.
+const made = await (await api("anna", "/v1/projects", "POST", { name: "Night Drive" })).json();
+const project = made.id;
+ok("Anna makes the project", !!project, JSON.stringify(made));
+ok("Anna turns its link on", (await api("anna", `/v1/projects/${project}/link`, "PUT", { mode: "comment" })).ok);
 
-// 1. The link names the song.
-await A.click("#share");
-await pick(A, "[role=dialog] [data-name=link]", "Anyone with the link can comment");
-const LINK = /\/p\/night-drive\/([0-9A-Za-z]{16})$/;
-ok("the link is /p/night-drive/<code>", await until(A, (re) => new RegExp(re).test(document.querySelector("[role=dialog] [data-link-url]")?.textContent ?? ""), LINK.source),
-  await A.textContent("[role=dialog] [data-link-url]"));
-const link = (await A.textContent("[role=dialog] [data-link-url]")).trim();
-const code = LINK.exec(link)[1];
-if (SHOTS) await A.screenshot({ path: `${SHOTS}/share-link.png` });
+// 1. The link names the project.
+const LINK = /^\/p\/night-drive\/([0-9A-Za-z]{16})$/;
+const info0 = (await (await api("anna", `/v1/projects/${project}`)).json()).link;
+const code = info0?.code;
+const link = new URL(`p/night-drive/${code}`, APP).href;
+ok("the link is /p/night-drive/<code>", LINK.test(new URL(link).pathname), JSON.stringify(info0));
 
-// 2. Its card is drawn and kept with the link.
-let info = null;
-for (let i = 0; i < 40 && !info?.card; i++) {
-  info = await (await api(null, `/v1/links/${code}`)).json();
-  if (!info?.card) await new Promise((r) => setTimeout(r, 250));
-}
+// 2. Its card is kept with the link.
+const CARD = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
+const put = await fetch(`${API}/v1/projects/${project}/card?secs=95&tracks=5&bpm=120`, {
+  method: "PUT", headers: { "X-Dev-User": "anna", "X-Daw": PROTOCOL, "Content-Type": "image/png" }, body: CARD,
+});
+ok("an editor puts the card", put.ok, String(put.status));
+ok("a stranger can't", (await fetch(`${API}/v1/projects/${project}/card?secs=1&tracks=1&bpm=1`, {
+  method: "PUT", headers: { "X-Dev-User": "carl", "X-Daw": PROTOCOL, "Content-Type": "image/png" }, body: CARD,
+})).status === 403);
+const info = await (await api(null, `/v1/links/${code}`)).json();
 ok("the link says which project it is", info?.project === project && info?.name === "Night Drive" && info?.mode === "comment", JSON.stringify(info));
-ok("the card's text: who shared it, length, tracks, tempo", info?.card?.by === "anna" && info.card.tracks >= 5 && info.card.secs > 10 && info.card.bpm > 0, JSON.stringify(info?.card));
+ok("the card's text: who shared it, length, tracks, tempo", info?.card?.by === "anna" && info.card.tracks === 5 && info.card.secs === 95 && info.card.bpm === 120, JSON.stringify(info?.card));
 const png = await api(null, `/v1/links/${code}/card.png`);
 const bytes = Buffer.from(await png.arrayBuffer());
-ok("the card is a PNG", png.ok && png.headers.get("content-type") === "image/png" && bytes.subarray(1, 4).toString() === "PNG", `${png.status} ${bytes.length} bytes`);
-if (SHOTS) await writeFile(`${SHOTS}/share-card.png`, bytes);
-// Copying again with nothing changed doesn't draw it again.
-const at = info.card.at;
-await A.click("[role=dialog] [data-copy]");
-await A.waitForTimeout(1500);
-ok("Copy Link with no change keeps the card", (await (await api(null, `/v1/links/${code}`)).json()).card?.at === at);
-await A.keyboard.press("Escape");
+ok("the card is the PNG", png.ok && png.headers.get("content-type") === "image/png" && bytes.equals(CARD), `${png.status} ${bytes.length} bytes`);
 
-// 3. What a chat app reads: the song, what the link lets people do, the card.
+// 3. What a chat app reads: the project, what the link lets people do, the card.
 const html = await (await fetch(link)).text();
 if (/property="og:title"/.test(html)) {
-  ok("preview title is the song", html.includes('property="og:title" content="Night Drive"'));
-  ok("preview says who shared it and what the link does", /og:description" content="anna shared a project · \d+:\d\d · \d+ tracks · \d+ BPM · Anyone with the link can comment"/.test(html),
+  ok("preview title is the project", html.includes('property="og:title" content="Night Drive"'));
+  ok("preview says who shared it and what the link does", /og:description" content="anna shared a project · 1:35 · 5 tracks · 120 BPM · Anyone with the link can comment"/.test(html),
     html.match(/og:description" content="[^"]*"/)?.[0]);
   const image = html.match(/og:image" content="([^"]+)"/)?.[1] ?? "";
   const img = await fetch(image.replace(/^https?:\/\/[^/]+\//, APP));
@@ -130,32 +115,29 @@ if (/property="og:title"/.test(html)) {
   ok("the page keeps its own headers, without cross-origin isolation", pageHeaders.get("cross-origin-opener-policy") === "same-origin" && pageHeaders.get("cross-origin-embedder-policy") === null);
 } else console.log("SKIP preview tags: the app isn't served through edge/pages");
 
-// 4. A signed-out visitor opens it: the song, view only, the address as it was.
+// 4. A signed-out visitor opens it: the listen view, the address as it was, nothing to comment with.
 const V = await context("visitor");
 await V.goto(link);
-ok("visitor joins through the named link", await joined(V));
-ok("visitor's role is the link's (signed out: view)", (await V.evaluate(() => __arrange.sync.role())) === 3);
+ok("visitor opens the project in the listen view", await listening(V));
 ok("the address stays the named link", new URL(V.url()).pathname === new URL(link).pathname, V.url());
-ok("the page is the song", await until(V, () => __arrange.model.tracks().length >= 5));
+ok("signed out, the link only lets them listen", (await V.locator("#listen-comment").count()) === 0);
+if (SHOTS) await V.screenshot({ path: `${SHOTS}/share-link-visitor.png` });
 
 // 5. The older form of the same link still works.
-const token = (await (await api("anna", `/v1/projects/${project}`)).json()).link?.token;
 const O = await context("old link");
-await O.goto(`${APP}p/${project}?link=${token}`);
-ok("an older /p/<id>?link= link still opens the song", await joined(O) && (await O.evaluate(() => __arrange.sync.role())) === 3);
+await O.goto(`${APP}p/${project}?link=${info0.token}`);
+ok("an older /p/<id>?link= link still opens the project", await listening(O));
 
 // 6. Make New Link: the old code ends, with a message.
-await A.click("#share");
-await A.click("[role=dialog] [data-reset]");
-ok("Make New Link gives a new code", await until(A, (old) => {
-  const t = document.querySelector("[role=dialog] [data-link-url]")?.textContent ?? "";
-  return /\/p\/night-drive\/[0-9A-Za-z]{16}$/.test(t) && !t.endsWith(old);
-}, code));
+const reset = await (await api("anna", `/v1/projects/${project}/link/reset`, "POST")).json();
+const fresh = (await (await api("anna", `/v1/projects/${project}`)).json()).link?.code;
+ok("Make New Link gives a new code", /^[0-9A-Za-z]{16}$/.test(fresh ?? "") && fresh !== code, JSON.stringify(reset));
 const E = await context("ended");
 await E.goto(link);
-ok("the old link says it's off", await until(E, () => /This link is off/.test(document.querySelector("#review-ended")?.textContent ?? "")));
+ok("the old link says it's off", await until(E, () => /This link is off/.test(document.body.textContent ?? "")));
 if (SHOTS) await E.screenshot({ path: `${SHOTS}/link-off.png` });
 ok("the api no longer knows the old code", (await api(null, `/v1/links/${code}`)).status === 404);
+ok("the new code opens", (await api(null, `/v1/links/${fresh}`)).ok);
 
 await browser.close();
 console.log(failed ? `${failed} FAILED` : "all passed");
