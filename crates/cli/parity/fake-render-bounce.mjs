@@ -44,7 +44,8 @@ if (prints) {
 }
 if (analyze) {
   // `--analyze`: one made-up reading of the project's mix, varying with the snapshot's bytes so two states of a project differ.
-  const bytes = readFileSync(snap); let h = 7; for (const b of bytes) h = (h * 31 + b) % 100003;
+  const bytes = Buffer.from(readFileSync(snap)); for (let i = 0; i + 8 <= bytes.length; i++) { const v = bytes.readDoubleLE(i); if (v > 1.5e12 && v < 2.5e12) bytes.fill(0, i, i + 8); } let h = 7; // (clips made this run carry a wall-clock creation stamp: masked, as run.mjs does for the dump)
+   for (const b of bytes) h = (h * 31 + b) % 100003;
   const x = (k, m = 100) => ((h * (k + 3)) % m) / 10;
   const lufs = Math.round((-24 + x(1) * 0.8) * 10) / 10;
   const num1 = (v) => (v === null ? "null" : String(Math.round(v * 10) / 10));
