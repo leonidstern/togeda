@@ -295,7 +295,13 @@ impl Client {
 
     /// Opens the project's folder in the app's songs folder; answers `song`.
     pub async fn song_open(&self, project: &str, name: &str) -> Result<ServerMsg> {
-        self.request(|req| ClientMsg::SongOpen { req, project: project.into(), name: name.into(), alt_of: None }).await
+        self.request(|req| ClientMsg::SongOpen { req, project: project.into(), name: name.into(), alt_of: None, dir: None }).await
+    }
+
+    /// Opens the project in the folder its .togeda is in (`dir`), wherever that is; answers `song`.
+    pub async fn song_open_in(&self, project: &str, name: &str, dir: &std::path::Path) -> Result<ServerMsg> {
+        let dir = Some(dir.to_string_lossy().into_owned());
+        self.request(|req| ClientMsg::SongOpen { req, project: project.into(), name: name.into(), alt_of: None, dir }).await
     }
 
     /// Lock to This Mac on or off (the app keeps it in song-folders.json); the answer says what it is now.

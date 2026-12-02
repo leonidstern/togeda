@@ -659,6 +659,10 @@ pub enum ClientMsg {
         name: String,
         #[serde(skip_serializing_if = "Option::is_none")]
         alt_of: Option<String>,
+        /// The folder the project's .togeda was opened from (the native app opens it in place): it becomes the
+        /// project's folder, so exports and commits land there.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        dir: Option<String>,
     },
     SongClose,
     /// The project's picture from its folder's Picture, offered as a token (To Share reads it): answered by

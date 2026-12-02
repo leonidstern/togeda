@@ -133,8 +133,10 @@ void SongFolders::load() {
         const json j = json::parse(readFile(index_));
         for (const auto& [project, v] : j.items()) {
             Song s;
-            s.folder = storedName(v.value("folder", ""), "");
-            s.name = v.value("name", s.folder);
+            // A folder outside the root (a project opened in place by the native app) is kept as its whole path.
+            const std::string f = v.value("folder", "");
+            s.folder = fs::path(f).is_absolute() && f.find("/..") == std::string::npos ? f : storedName(f, "");
+            s.name = v.value("name", fs::path(s.folder).filename().string());
             s.lastBackup = v.value("lastBackup", 0.0);
             s.locked = v.value("locked", false);
             s.seenTime = v.value("seenTime", int64_t(0));
@@ -429,7 +431,7 @@ bool SongFolders::fold(const std::string& project, const std::string& into, cons
     markSeen(s);
     save();
     // What's left of the old folder (events, an empty Audio Files): to the Trash, so it can still be looked at.
-    toTrash(root_ / oldFolder);
+    if (!fs::path(oldFolder).is_absolute()) toTrash(root_ / oldFolder);
     return true;
 }
 
@@ -476,7 +478,9 @@ fs::path SongFolders::audioFile(const std::string& project, const std::string& h
 }
 
 // The song's file (web/src/arrange/songFile.ts): the song, its comments and its plug-in settings.
-fs::path SongFolders::songFile(const Song& s) const { return dirOf(s) / ((s.alt.empty() ? s.folder : s.alt) + ".togeda"); }
+std::string SongFolders::stem(const Song& s) const { return s.alt.empty() ? fs::path(s.folder).filename().string() : s.alt; }
+
+fs::path SongFolders::songFile(const Song& s) const { return dirOf(s) / (stem(s) + ".togeda"); }
 
 std::string SongFolders::projectAt(const fs::path& dir) const {
     for (const auto& [project, s] : songs_) {
@@ -486,12 +490,12 @@ std::string SongFolders::projectAt(const fs::path& dir) const {
     return "";
 }
 
-bool SongFolders::relink(const std::string& project, const fs::path& dir) {
+bool SongFolders::relink(const std::string& project, const fs::path& dir, bool anywhere) {
     const auto it = songs_.find(project);
     if (it == songs_.end() || !it->second.alt.empty() || !projectAt(dir).empty()) return false;
     const Song keep = it->second;
     songs_.erase(it);
-    if (!adopt(project, dir, keep.name)) {
+    if (!adopt(project, dir, keep.name, anywhere)) {
         songs_.emplace(project, keep);
         return false;
     }
@@ -502,10 +506,13 @@ bool SongFolders::relink(const std::string& project, const fs::path& dir) {
     return true;
 }
 
-bool SongFolders::adopt(const std::string& project, const fs::path& dir, const std::string& name) {
+bool SongFolders::adopt(const std::string& project, const fs::path& dir, const std::string& name, bool anywhere) {
     if (project.empty() || songs_.count(project) || !projectAt(dir).empty()) return false;
     std::error_code ec;
-    if (!fs::is_directory(dir, ec) || !fs::equivalent(dir.parent_path(), root_, ec) || ec) return false;
+    if (!fs::is_directory(dir, ec) || fs::is_symlink(fs::symlink_status(dir, ec))) return false;
+    const bool under = fs::equivalent(dir.parent_path(), root_, ec) && !ec;
+    ec.clear();
+    if (!under && !(anywhere && dir.is_absolute())) return false;
     const std::string folder = dir.filename().string();
     if (folder.empty() || folder[0] == '.') return false;
     // Its song file takes the folder's name (one .togeda in it; more than one: leave it alone).
@@ -519,7 +526,8 @@ bool SongFolders::adopt(const std::string& project, const fs::path& dir, const s
         if (ec) return false;
     }
     Song s;
-    s.folder = folder;
+    s.folder = under ? folder : fs::weakly_canonical(dir, ec).string();
+    if (s.folder.empty()) s.folder = dir.lexically_normal().string();
     s.name = safeName(name, "Untitled");
     auto it = songs_.emplace(project, std::move(s)).first;
     markSeen(it->second);
@@ -603,7 +611,8 @@ fs::path SongFolders::open(const std::string& project, const std::string& name, 
         // Both moves or neither: a failed song-file move puts the folder back and keeps the old name,
         // so the next open tries again.
         Song& s = it->second;
-        const std::string folder = freeFolderName(want, project);
+        // A folder outside the root (opened in place) keeps its name: it's the person's, not ours to rename.
+        const std::string folder = fs::path(s.folder).is_absolute() ? s.folder : freeFolderName(want, project);
         if (folder.empty()) {
             s.name = want;
         } else if (folder == s.folder) {
@@ -649,7 +658,7 @@ void SongFolders::backup(Song& s) {
     std::error_code ec;
     const fs::path dir = dirOf(s) / "Backups";
     fs::create_directories(dir, ec);
-    fs::copy_file(songFile(s), dir / ((s.alt.empty() ? s.folder : s.alt) + " " + stamp(t) + ".togeda"), fs::copy_options::overwrite_existing, ec);
+    fs::copy_file(songFile(s), dir / (stem(s) + " " + stamp(t) + ".togeda"), fs::copy_options::overwrite_existing, ec);
     if (ec) return;
     s.lastBackup = t;
     // The newest kBackupsKept stay.
@@ -708,7 +717,7 @@ bool SongFolders::write(const Chunk& c, bool& done, bool& skipped, std::string& 
 
     if (c.kind == "song") {
         fs::create_directories(dirOf(s), ec);
-        const fs::path part = dirOf(s) / ("." + (s.alt.empty() ? s.folder : s.alt) + ".togeda.part");
+        const fs::path part = dirOf(s) / ("." + stem(s) + ".togeda.part");
         if (!appendTo(part, c.offset, c.data)) return error = "Togeda can't write the project file.", false;
         if (c.offset + c.data.size() < c.size) return true;
         fs::rename(part, songFile(s), ec);
@@ -848,7 +857,7 @@ bool SongFolders::startAssemble(const std::string& project, const std::string& n
     a.project = project;
     a.parts = dir / ".togeda-parts";
     a.old = songFile(s);
-    a.part = dir / ("." + (s.alt.empty() ? s.folder : s.alt) + ".togeda.part");
+    a.part = dir / ("." + stem(s) + ".togeda.part");
     a.comments = comments;
     a.plugins = plugins;
     a.kept = s.kept;

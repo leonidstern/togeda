@@ -2262,6 +2262,20 @@ bool Bridge::handleSongs(const SessionPtr& sp, const std::string& t, const json&
         if (!openedDir_.empty() && double(nowMs()) / 1000 - openedAt_ < 600 && songs_->folder(project).empty() &&
             (named == openedName_ || dirName.rfind(named, 0) == 0) && songs_->adopt(project, openedDir_, named))
             openedDir_.clear();
+        // The native app opens a .togeda in place (`dir`, its folder): that folder is the project's, wherever it is,
+        // so exports, commits and sounds land beside the file it reads (Leo 2026-12-02, "fix and look for more").
+        if (const std::string in = str(msg, "dir", 4096); !in.empty()) {
+            const fs::path dir(in);
+            std::error_code ec;
+            if (dir.is_absolute() && fs::is_directory(dir, ec) && fs::is_regular_file(dir / (dir.filename().string() + ".togeda"), ec)) {
+                const fs::path now = songs_->folder(project);
+                const bool same = !now.empty() && fs::equivalent(songs_->songDir(project), dir, ec) && !ec;
+                if (!same && songs_->projectAt(dir).empty()) {
+                    if (!now.empty()) songs_->heartbeatEnd(project);
+                    now.empty() ? songs_->adopt(project, dir, named, true) : songs_->relink(project, dir, true);
+                }
+            }
+        }
         // An alternative (Leo 2026-11-30, version control recs): kept in its song's folder, Alternatives/<name>/.
         const fs::path dir = songs_->open(project, str(msg, "name", 500), error, str(msg, "altOf", 100));
         if (dir.empty()) return fail("song-folder", error);

@@ -121,11 +121,14 @@ public:
     // has no folder for yet takes that folder, instead of a new "<name> 2" beside it (Leo 2026-11-28: opening a
     // folder an agent made gave "labit demo score 2" … "8", so edits went where the agent wasn't looking). Its
     // song file is named after the folder, as every project's here. False when it can't.
-    bool adopt(const std::string& project, const fs::path& dir, const std::string& name);
+    // `anywhere` (the native app, which opens a .togeda in place, Leo 2026-12-02 "fix and look for more"): a folder
+    // outside the root is kept too, by its whole path, and never renamed, so exports, commits and sounds land in the
+    // folder the project was opened from.
+    bool adopt(const std::string& project, const fs::path& dir, const std::string& name, bool anywhere = false);
     // A project this app keeps, opened from another folder no project keeps (an agent's copy of its folder):
     // that folder becomes the project's, so one project stays one folder (Leo 2026-11-28, "it should not open
     // tons of scores projects"). Its sounds are copied in again as needed. False when it can't.
-    bool relink(const std::string& project, const fs::path& dir);
+    bool relink(const std::string& project, const fs::path& dir, bool anywhere = false);
     // The song whose folder `dir` is (a .togeda opened from the Finder), "" for none.
     std::string projectAt(const fs::path& dir) const;
     const fs::path& root() const { return root_; }
@@ -213,7 +216,7 @@ public:
 
 private:
     struct Song {
-        std::string folder;                        // its folder's name under the root
+        std::string folder;                        // its folder's name under the root, or a whole path (adopt anywhere)
         std::string name;                          // the song's name (cleaned) when the folder was named
         std::map<std::string, std::string> audio;  // hash -> file name in Audio Files
         double lastBackup = 0;
@@ -242,6 +245,7 @@ private:
     bool findAlt(const std::string& project);
     bool toTrash(const fs::path& p);
     fs::path songFile(const Song& s) const;
+    std::string stem(const Song& s) const;  // its song file's name without .togeda
     void backup(Song& s);
     void markSeen(Song& s) const;
     std::string freeFolderName(const std::string& want, const std::string& project) const;

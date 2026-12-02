@@ -371,7 +371,9 @@ pub async fn connect_counting(op: &Opened, data_dir: &Path, buffer: u32, loading
     let _ = std::fs::remove_dir_all(&cache);
     let unknown_files: Vec<String> = wanted.iter().filter(|h| !frames.contains_key(**h)).map(|h| h.to_string()).collect();
 
-    client.song_open(&op.id, &op.song.name).await?;
+    // The folder the file was opened from is the project's (exports, commits and sounds go there, not a copy in
+    // ~/Music/Togeda).
+    client.song_open_in(&op.id, &op.song.name, &op.folder).await?;
     let (rate, out) = client.native_on_at(&op.id, Some(buffer), false, Some(crate::audio::saved_rate())).await?;
     let rate = rate as u32;
     for f in frames.values_mut() { *f *= rate as f64; }  // seconds until now: the engine's frames
