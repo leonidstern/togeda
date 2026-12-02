@@ -66,6 +66,7 @@ function norm(text, dirs) {
   });
   t = t.replace(/^(linked \d+: )(.*)$/gm, (m, w, l) => w + l.split(", ").map((id) => { if (!ids.has(id)) ids.set(id, `<id${ids.size + 1}>`); return ids.get(id); }).join(", "));
   t = t.replace(/\b(comment|replied to|progress on) ([a-z0-9]{16})\b/g, (m, w, id) => { if (!ids.has(id)) ids.set(id, `<id${ids.size + 1}>`); return `${w} ${ids.get(id)}`; });
+  t = t.replace(/Test Gain [0-9a-f]{6}\b/g, "Test Gain <U>").replace(/cache \(\d+\.\d s\)/g, "cache (<T> s)");
   return t.replace(/files, \d+\.\d s\)/g, "files, <T> s)").replace(/"at":\s*\d{13}/g, '"at":<TIME>').replace(/\d{4}-\d\d-\d\d[ T]\d\d:\d\d(:\d\d)?(\.\d+Z?)?/g, "<TIME>").replace(/mapped \d{4}-\d\d-\d\d/g, "mapped <TIME>").replace(/in \d+ ms:/g, "in <T> ms:").replace(/"ms":\s*\d+/g, '"ms":<T>').replace(/\d+ KB/g, "<K> KB").replace(/\(no time\) +/g, "<TIME>").replace(/^ *<TIME> +\(edit\)\n/gm, ""); // Node leaves one unnamed commit inside `midi --loop` (an implicit commit between its two writes); this CLI makes one named commit
 
   return t.replace(/Test Gain [0-9a-f]{6}\b/g, "Test Gain <U>").replace(/files, \d+\.\d s\)/g, "files, <T> s)").replace(/cache \(\d+\.\d s\)/g, "cache (<T> s)").replace(/"at":\s*\d{13}/g, '"at":<TIME>').replace(/\d{4}-\d\d-\d\d[ T]\d\d:\d\d(:\d\d)?(\.\d+Z?)?/g, "<TIME>").replace(/\(no time\) +/g, "<TIME>").replace(/^ *<TIME> +\(edit\)\n/gm, ""); // Node leaves one unnamed commit inside `midi --loop` (an implicit commit between its two writes); this CLI makes one named commit
@@ -1281,8 +1282,17 @@ const script = [
           P(["{P}", "#{pad}", T]), P(["{P}", "#{pad}", T, "--param", "gain=0.25"]), P(["{P}", "#{snare}", "--like", "kick/1", "--json"]),
           P(["{P}", "#{kick1}", "#{kick2}", T]), P(["{P}", T]), P(["{P}", "#{pad}"]), P(["{P}", "#{keys}", T]), P(["{P}", "#{pad}", T, "--param", "x"]),
           P(["{P}", "#{pad}", "--like", "nosuch"]), P(["{P}", "#nosuch", T]),
+          // a project with a picture: its first frame's timecode (less where it plays) sets the time stamp
+          S("process", ["picture", "{A}/pic.mov", "--to", "{P}", "--attach"], { write: true, env: { TOGEDA_PICTURE: PICTURE }, prep: () => writeFileSync(join(audio, "pic.mov"), JSON.stringify({ w: 1920, h: 1080, fps: 29.97, dur: 12.5, tc: 107892, cuts: [3.5] })) }),
+          P(["{P}", "#{pad}", T]), P(["{P}", "#{snare}", "--like", "kick/1"]),
         ];
       })(),
+      // new --from a template with plug-ins on a return and on Main (their settings and bypass come along)
+      S("setup", ["new", "{R}/Base"], { setup: true, env: app }), S("setup", ["return", "{R}/Base"], { setup: true, env: app }),
+      S("setup", ["fx", "{R}/Base", "Return", "add", T], { setup: true, env: app }), S("setup", ["fx", "{R}/Base", "main", "add", T], { setup: true, env: app }),
+      S("setup", ["fx", "{R}/Base", "main", "add", T], { setup: true, env: app }),
+      S("new", ["new", "{R}/Tpl4", "--from", "{R}/Base"], { newDir: "Tpl4", env: app }), S("new", ["new", "{R}/Tpl5", "--from", "{R}/Base", "--sections", "--json"], { newDir: "Tpl5", env: app }),
+      S("new", ["new", "{R}/Tpl6", "--from", "{P}"], { newDir: "Tpl6", env: app, gap: "tracks with plug-ins in a template (copyTracksFrom) are Node only" }),
       // analyze --at: the chain up to a plug-in and with it, through the host (a track on the first level, a bus fed by prints, Main)
       ...(() => {
         const AT = (args, o = {}) => S("analyze", ["analyze", "{P}", ...args], { env: { ...env, FAKE_ANALYZE: "1" }, prep, rdump: rd, hdump: hd, tree: true, ...o });

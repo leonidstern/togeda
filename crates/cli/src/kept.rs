@@ -36,6 +36,18 @@ pub fn take(path: &str, file: &Path) -> Result<Open> {
     open_with(path, false)
 }
 
+/// Projects this serve has seen since their plug-ins were last looked at for a warm-up (togeda.ts `warmSoon`).
+static WARM_SOON: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+/// Every kept project is looked at for a warm-up again: an edit through serve (fx add) may change what plays.
+pub fn warm_all() {
+    let files: Vec<PathBuf> = KEPT.lock().unwrap_or_else(|e| e.into_inner()).iter().map(|(f, _, _)| f.clone()).collect();
+    let mut w = WARM_SOON.lock().unwrap_or_else(|e| e.into_inner());
+    for f in files { if !w.contains(&f) { w.push(f); } }
+}
+/// The next project to look at for a warm-up.
+pub fn next_warm() -> Option<PathBuf> { let mut w = WARM_SOON.lock().unwrap_or_else(|e| e.into_inner()); if w.is_empty() { None } else { Some(w.remove(0)) } }
+pub fn warm_pending() -> bool { !WARM_SOON.lock().unwrap_or_else(|e| e.into_inner()).is_empty() }
+
 /// Keeps the project for the next command (under a serve; anywhere else it is just dropped by the caller).
 pub fn put(o: Open) {
     if !SERVING.load(Ordering::Relaxed) { return; }
@@ -43,5 +55,9 @@ pub fn put(o: Open) {
     let mut k = KEPT.lock().unwrap_or_else(|e| e.into_inner());
     k.retain(|(f, _, _)| *f != o.file);
     if k.len() >= MAX { k.remove(0); }
-    k.push((o.file.clone(), at, Slot(o)));
+    let f = o.file.clone();
+    k.push((f.clone(), at, Slot(o)));
+    drop(k);
+    let mut w = WARM_SOON.lock().unwrap_or_else(|e| e.into_inner());
+    if !w.contains(&f) { w.push(f); }
 }

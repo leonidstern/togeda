@@ -69,17 +69,22 @@ fn float_wav(chs: &[Vec<f32>], chunk: &[u8]) -> Vec<u8> {
 
 /// model.ts `startSeconds`: seconds since midnight at the project's start (a BWF time stamp's clock).
 fn start_seconds(s: &togeda_project::types::Song) -> Result<f64> {
-    if s.picture.video.is_some() { bail!("process: a project with a picture (its timecode sets the time stamp) isn't ported to the Rust CLI yet"); }
-    let (frames, fps) = match s.picture.start_tc.as_ref().and_then(Value::as_array) {
-        Some(v) => {
-            let f = v.first().and_then(Value::as_f64).unwrap_or(0.0);
-            let want = v.get(1).and_then(Value::as_f64).unwrap_or(25.0);
-            let rates = [24000.0 / 1001.0, 24.0, 25.0, 30000.0 / 1001.0, 30.0, 50.0, 60000.0 / 1001.0, 60.0];
-            let mut best = 24.0;
-            for r in rates { if (r - want).abs() < (best - want).abs() - 1e-9 { best = r; } }
-            (f, best)
+    // timecode.ts nearestRate: the listed rate nearest to `want`
+    let nearest = |want: f64| {
+        let rates = [24000.0 / 1001.0, 24.0, 25.0, 30000.0 / 1001.0, 30.0, 50.0, 60000.0 / 1001.0, 60.0];
+        let mut best = 24.0;
+        for r in rates { if (r - want).abs() < (best - want).abs() - 1e-9 { best = r; } }
+        best
+    };
+    let (frames, fps) = if let Some(v) = &s.picture.video {
+        // With a picture: its first frame's timecode, less where it plays in the project (model.ts startTc).
+        let fps = s.picture.rate.as_ref().and_then(Value::as_array).and_then(|r| r.first()).and_then(Value::as_f64).map_or(24000.0 / 1001.0, nearest);
+        (v.get("tc").and_then(Value::as_f64).unwrap_or(f64::NAN) - s.picture.at.max(0.0) * fps, fps)
+    } else {
+        match s.picture.start_tc.as_ref().and_then(Value::as_array) {
+            Some(v) => (v.first().and_then(Value::as_f64).unwrap_or(0.0), nearest(v.get(1).and_then(Value::as_f64).unwrap_or(25.0))),
+            None => (0.0, 25.0),
         }
-        None => (0.0, 25.0),
     };
     let day = fps.round() * 86400.0;
     Ok((((frames % day) + day) % day) / fps)

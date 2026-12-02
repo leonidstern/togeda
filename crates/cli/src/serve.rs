@@ -138,6 +138,8 @@ struct State {
     stopping: AtomicBool,
     /// When the last request came or went (the idle minutes), and when the last one started.
     last_command: Mutex<Instant>,
+    /// When anything last happened (a request, or a warm-up ending): a warm-up waits 300 ms after it.
+    last: Mutex<Instant>,
     /// One command at a time, as from a shell.
     queue: Mutex<()>,
 }
@@ -164,9 +166,9 @@ fn reply(s: &mut TcpStream, status: &str, extra: &str, body: &str) {
 /// A request being served: counted busy until it is dropped (after its reply), the idle minutes counted from then.
 struct Admitted<'a>(&'a State);
 impl<'a> Admitted<'a> {
-    fn new(st: &'a State) -> Self { st.busy.fetch_add(1, Ordering::SeqCst); *st.last_command.lock().unwrap_or_else(|e| e.into_inner()) = Instant::now(); Admitted(st) }
+    fn new(st: &'a State) -> Self { st.busy.fetch_add(1, Ordering::SeqCst); *st.last_command.lock().unwrap_or_else(|e| e.into_inner()) = Instant::now(); *st.last.lock().unwrap_or_else(|e| e.into_inner()) = Instant::now(); Admitted(st) }
 }
-impl Drop for Admitted<'_> { fn drop(&mut self) { *self.0.last_command.lock().unwrap_or_else(|e| e.into_inner()) = Instant::now(); self.0.busy.fetch_sub(1, Ordering::SeqCst); } }
+impl Drop for Admitted<'_> { fn drop(&mut self) { *self.0.last_command.lock().unwrap_or_else(|e| e.into_inner()) = Instant::now(); *self.0.last.lock().unwrap_or_else(|e| e.into_inner()) = Instant::now(); self.0.busy.fetch_sub(1, Ordering::SeqCst); } }
 
 /// Connections served at once at most (more are dropped before a thread is made for them).
 const MAX_CONNECTIONS: usize = 64;
@@ -209,7 +211,10 @@ fn handle(mut s: TcpStream, st: &State) {
         let _turn = st.queue.lock().unwrap_or_else(|e| e.into_inner());
         // (a stop that came while this waited its turn: not started, so the 503 is true)
         if st.stopping.load(Ordering::SeqCst) { drop(_turn); return reply(&mut s, "503 Service Unavailable", "", "togeda serve is stopping\n"); }
-        answer(&String::from_utf8_lossy(&body))
+        let r = answer(&String::from_utf8_lossy(&body));
+        // An edit through serve (fx add) may change what plays: those projects are looked at for a warm-up again.
+        crate::kept::warm_all();
+        r
     };
     if status == 200 { reply(&mut s, "200 OK", "", &format!("{text}\n")); } else { reply(&mut s, "400 Bad Request", &format!("x-togeda-exit: {exit}\r\n"), &format!("{text}\n")); }
 }
@@ -246,6 +251,25 @@ fn answer(body: &str) -> (u16, String, i32) {
     if d.ok { (200, d.text, 0) } else { (400, d.text, d.exit) }
 }
 
+static WARMING: AtomicBool = AtomicBool::new(false);
+/// Per project, the plug-ins (by track) its last warm-up printed: it warms again only when they change.
+static WARMED: Mutex<Vec<(PathBuf, String)>> = Mutex::new(Vec::new());
+
+/// A project's chains printed into the print cache; what it did is said in the server's log.
+fn warm_one(file: &std::path::Path) {
+    let Ok(o) = crate::project::open_with(&file.to_string_lossy(), false) else { return };
+    let key = crate::render::playing_plugins(&o.ed.song(), None).join("\n");
+    if key.is_empty() || crate::host::host_bin().is_none() { return; }
+    {
+        let mut w = WARMED.lock().unwrap_or_else(|e| e.into_inner());
+        match w.iter_mut().find(|e| e.0 == file) { Some(e) if e.1 == key => return, Some(e) => e.1 = key.clone(), None => w.push((file.to_path_buf(), key)) }
+    }
+    match crate::ops_render::warm_text(&o) {
+        Ok(w) => { println!("{}: {w}", o.name); let _ = std::io::stdout().flush(); }
+        Err(e) => eprintln!("{}: warm-up failed: {e}", o.name),
+    }
+}
+
 /// `togeda serve [--port <n>] [--idle <minutes>] [--auto]`.
 pub fn serve_cmd(rest: &[String]) -> Result<()> {
     let a = Args::parse(rest);
@@ -266,7 +290,7 @@ pub fn serve_cmd(rest: &[String]) -> Result<()> {
     let mut kb = [0u8; 24];
     getrandom::getrandom(&mut kb).map_err(|e| anyhow::anyhow!("random: {e}"))?;
     let key: String = kb.iter().map(|x| format!("{x:02x}")).collect();
-    let st = Arc::new(State { key: key.clone(), port: at, busy: AtomicUsize::new(0), stopping: AtomicBool::new(false), last_command: Mutex::new(Instant::now()), queue: Mutex::new(()) });
+    let st = Arc::new(State { key: key.clone(), port: at, busy: AtomicUsize::new(0), stopping: AtomicBool::new(false), last_command: Mutex::new(Instant::now()), last: Mutex::new(Instant::now()), queue: Mutex::new(()) });
     unsafe { libc::signal(libc::SIGTERM, on_signal as *const () as usize); libc::signal(libc::SIGINT, on_signal as *const () as usize); }
     // The bundle it runs and the settings it runs with: launchers on the same bundle and settings hand their commands over.
     let me = obj(vec![("port", n(at as f64)), ("pid", n(std::process::id() as f64)), ("bundle", s(b.0.clone())), ("mtime", n(b.1)), ("env", s(env_key())), ("auto", J::Bool(auto)), ("key", s(key.clone()))]).compact();
@@ -303,6 +327,16 @@ pub fn serve_cmd(rest: &[String]) -> Result<()> {
         std::thread::sleep(Duration::from_millis(50));
         let busy = st.busy.load(Ordering::SeqCst);
         let mut stop = SIGNALED.load(Ordering::SeqCst);
+        // An idle serve prints the plug-in chains of a project it saw (togeda.ts warmUp): once nothing ran for 300 ms, one
+        // project at a time, only when its plug-ins changed since its last warm-up. TOGEDA_NO_WARM=1 leaves it out.
+        if busy == 0 && !WARMING.load(Ordering::SeqCst) && !stop && crate::kept::warm_pending() && st.last.lock().unwrap_or_else(|e| e.into_inner()).elapsed() > Duration::from_millis(300) && !set_in_env("TOGEDA_NO_WARM") {
+            if let Some(file) = crate::kept::next_warm() {
+                WARMING.store(true, Ordering::SeqCst);
+                let st2 = st.clone();
+                let made = std::thread::Builder::new().spawn(move || { warm_one(&file); *st2.last.lock().unwrap_or_else(|e| e.into_inner()) = Instant::now(); WARMING.store(false, Ordering::SeqCst); });
+                if made.is_err() { WARMING.store(false, Ordering::SeqCst); }
+            }
+        }
         if Instant::now() >= next_look {
             next_look += Duration::from_secs(1);
             // A started-by-itself serve ends once no launcher can reach it: its binary was rebuilt, another serve's

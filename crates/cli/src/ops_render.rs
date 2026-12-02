@@ -306,18 +306,21 @@ pub const OPS_RENDER: &[Op] = &[
 ];
 
 /// togeda.ts `warmUp`: the chains printed into the print cache over a plain bounce's range, so the next bounce is quick.
-fn warm(o: &mut Open, _a: &Args) -> Result<Out> {
-    if crate::host::host_bin().is_none() { return text("nothing to warm: no plug-in host built".into()); }
+fn warm(o: &mut Open, _a: &Args) -> Result<Out> { text(warm_text(o)?) }
+
+/// The line `warm` says (and a serve's warm-up logs).
+pub fn warm_text(o: &Open) -> Result<String> {
+    if crate::host::host_bin().is_none() { return Ok("nothing to warm: no plug-in host built".into()); }
     let sg = song(o);
     let n = crate::render::playing_plugins(&sg, None).len();
-    if n == 0 { return text("nothing to warm: no plug-ins play".into()); }
+    if n == 0 { return Ok("nothing to warm: no plug-ins play".into()); }
     let t0 = std::time::Instant::now();
     match crate::print::print_plugins(o, &sg, 0.0, crate::render::song_end(&sg) + 10.0 * RATE, true, None, true) {
         Ok(pr) => {
             let _ = std::fs::remove_dir_all(&pr.scratch);
-            text(format!("warm: {n} plug-ins printed and kept in the print cache ({} s)", to_fixed(t0.elapsed().as_secs_f64(), 1)))
+            Ok(format!("warm: {n} plug-ins printed and kept in the print cache ({} s)", to_fixed(t0.elapsed().as_secs_f64(), 1)))
         }
-        Err(e) if e.downcast_ref::<crate::print::HostTaken>().is_some() => text("not warmed: the Omnisphere host is taken (the first bounce waits for it)".into()),
+        Err(e) if e.downcast_ref::<crate::print::HostTaken>().is_some() => Ok("not warmed: the Omnisphere host is taken (the first bounce waits for it)".into()),
         Err(e) => Err(e),
     }
 }

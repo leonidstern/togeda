@@ -194,19 +194,35 @@ fn new_project(a: &Args, agent: &str) -> Result<String> {
         let from = from.clone().unwrap_or_else(|| "true".into());
         let src = open(&from)?;
         let sg = src.ed.song();
-        let busy = |t: &togeda_project::types::Track| !t.fx.is_empty() || !t.racks.is_empty();
-        if sg.returns.iter().any(busy) || sg.main.as_ref().is_some_and(busy) { bail!("new --from: a template with plug-ins isn't ported to the Rust CLI yet"); }
+        // Plug-ins on returns and Main come with their settings (a track's own are copyTracksFrom's: not ported).
+        let copy_fx = |ed: &mut Editor, from: &togeda_project::types::Track, to: &str| {
+            for f in &from.fx {
+                ed.add_fx(to, &togeda_project::edit::NewFx { key: f.key.clone(), plugin: f.plugin.clone(), name: f.name.clone(), vendor: f.vendor.clone(), format: f.format.clone(), inst: false }, true);
+                for pid in print::js_key_order(f.params.keys()) { ed.set_fx_param(to, &f.key, pid, f.params[pid], true); }
+                if f.bypass { ed.set_fx_bypass(to, &f.key, true); }
+                if let Some(st) = ops_fx::stored_state(&src, f).filter(|x| !x.is_empty()) {
+                    let ps: Vec<togeda_project::edit::FxParam> = f.info.as_ref().and_then(|i| i.as_array()).map(|a| a.iter().map(|x| togeda_project::edit::FxParam {
+                        id: x["id"].as_str().unwrap_or("").into(), name: x["name"].as_str().unwrap_or("").into(), unit: x["unit"].as_str().unwrap_or("").into(), text: x["text"].as_str().unwrap_or("").into(),
+                        steps: x["steps"].as_i64().unwrap_or(0), v: f.params.get(x["id"].as_str().unwrap_or("")).copied().unwrap_or(0.0) }).collect()).unwrap_or_default();
+                    ed.set_fx_state(to, &f.key, &f.plugin, &st, &ps);
+                }
+            }
+        };
         o.ed.set_tempo(sg.bpm, 0.0);
         if (sg.sig.0, sg.sig.1) != (4, 4) { o.ed.set_sig(sg.sig.0 as u32, sg.sig.1 as u32); }
         if !sg.tracks.is_empty() { let ids: Vec<String> = o.ed.song().tracks.iter().map(|t| t.id.clone()).collect(); for id in ids { o.ed.delete_track(&id); } }
         for r in &sg.returns {
             let Some(id) = o.ed.add_return(&r.name) else { continue };
             o.ed.set_track(&id, togeda_project::edit::TrackFields { volume_db: Some(r.volume_db), pan: Some(r.pan), mute: Some(r.mute), color: Some(r.color), ..Default::default() });
+            copy_fx(&mut o.ed, r, &id);
         }
         if !sg.tracks.is_empty() { o.ed.copy_template_tracks(&src.ed)?; }
         let files: Vec<String> = o.ed.song().files.iter().filter(|f| !f.deleted).map(|f| f.hash.clone()).collect();
         if !files.is_empty() { o.ed.delete_files(&files); }
-        if let Some(m) = &sg.main { o.ed.set_master_volume(m.volume_db); }
+        if let Some(m) = &sg.main {
+            o.ed.set_master_volume(m.volume_db);
+            if let Some(dm) = o.ed.song().main.as_ref().map(|d| d.id.clone()) { copy_fx(&mut o.ed, m, &dm); }
+        }
         if a.has("sections") { for k in &sg.markers { o.ed.add_marker(k.tick, &k.name); } }
         o.plugins = src.plugins.clone();
         o.ed.commit();

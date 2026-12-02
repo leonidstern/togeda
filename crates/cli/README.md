@@ -209,15 +209,14 @@ another Host, 503 while stopping, `x-togeda-exit` on a 400, one command at a tim
 idle, rebuilt or replaced). Every other command first hands itself to a live serve of this same binary (path and time in
 `~/.togeda/serve-<hash>.json`, same settings: `TOGEDA_*`/`DAW_*` except the passed ones) and, finding none, starts one in the
 background (`TOGEDA_AUTOSERVE=0` and `TOGEDA_NO_SERVE=1` stop that), as client.mjs does for Node. Not ported of serve:
-projects kept open between requests (a Rust open is a few ms, so each request opens its project) and the warm-up of plug-in
-chains (needs `warm`, which isn't ported). `serve` and `tui` refuse a run with TOGEDA_GUARD set (see the guard below). Tests: tests/serve_watch.rs
+projects kept open between requests (a Rust open is a few ms, so each request opens its project). `serve` and `tui` refuse a run with TOGEDA_GUARD set (see the guard below). Tests: tests/serve_watch.rs
 
 chains (needs `warm`). `serve` and `tui` refuse a run with TOGEDA_GUARD set. Tests: tests/serve_watch.rs
 
 background (`TOGEDA_AUTOSERVE=0` and `TOGEDA_NO_SERVE=1` stop that), as client.mjs does for Node. Projects stay open
 between requests as in Node (src/kept.rs: a project's single-project commands reuse the opened documents while its file's
 time and size are as the last command left them; a failed run, `--dry-run` or unsaved edits drop it; at most 8). Not ported of
-serve: the warm-up of plug-in chains (needs `warm`, which isn't ported). `serve` and `tui` refuse a run with TOGEDA_GUARD set. Tests: tests/serve_watch.rs
+serve: chains kept loaded between bounces (an idle serve does warm a project it saw into the print cache, `TOGEDA_NO_WARM=1` leaves it out; prints take turns in one process). `serve` and `tui` refuse a run with TOGEDA_GUARD set. Tests: tests/serve_watch.rs
 starts the Node CLI beside the Rust one (TOGEDA_NODE names its togeda.mjs) and compares watch's lines and serve's answers.
 
 `tui` (src/tui.rs): all five views (Arrangement, Mix, Comments, Notes through `grid`, Plug-ins through `plugins` and `fx`),
@@ -256,8 +255,8 @@ Next in line: `words` hearing the project (needs `bounce` and the ear analysis),
 
 Inside the ported commands:
 
-- `new --from` refuses a source with plug-ins
-  (tracks, returns or Main) or take lanes, which it doesn't copy yet (tempo, signature, returns, tracks, groups, mixer,
+- `new --from` copies plug-ins on returns and Main (settings, bypass, state) but refuses a source with plug-ins on its tracks
+  or take lanes, which it doesn't copy yet (tempo, signature, returns, tracks, groups, mixer,
   routing, sends and the automation lanes' start values do);
 - `import` of mp3 and other non-WAV files goes through `togeda-render probe` (length only);
 - `scene from-sections` on tracks with take lanes; `section ... duplicate|delete|move|copy` and `scene` need no

@@ -313,6 +313,10 @@ impl std::error::Error for HostTaken {}
 /// frame they start at, for togeda-render's mix. `main`: Main's chain too. `only`: just these tracks' chains.
 pub fn print_plugins(o: &Open, s: &Song, from: f64, to: f64, main: bool, only: Option<&[String]>, warm_up: bool) -> Result<Printed> {
     if host::host_bin().is_none() { bail!(NO_HOST); }
+    // One print at a time in this process: under serve a warm-up prints beside the commands, and a bounce that comes
+    // meanwhile waits its turn (togeda.ts printPlugins).
+    static PRINTING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _one = PRINTING.lock().unwrap_or_else(|e| e.into_inner());
     ask_for_host();
     let mut opened: Option<Host> = None;
     let r = print_now(o, s, from, to, main, only, warm_up, &mut opened);
