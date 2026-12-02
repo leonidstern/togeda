@@ -19,15 +19,16 @@ column stay on the right.
 **Load up your ideas.**
 
 - Drop audio from the browser, or a clip from the arrangement, on a slot.
-  A MIDI track's slots hold MIDI clips, with their notes drawn in the slot;
-  audio goes on audio tracks.
+  A MIDI track's slots hold MIDI clips; audio goes on audio tracks. Each clip
+  is a thin bar in its track's color with its name, so many scenes fit.
 - **Make Scenes from Sections** builds one scene per section of the
   arrangement, so you can jam over the parts of your song.
 - **Add Scene** adds an empty row. Double-click a scene or clip name to rename
   it.
 - Click a clip to see it in **Clip View** at the bottom. This also brings the
   Detail View back if you hid it.
-- Each track is one column from its name down to its fader. Empty slots fill
+- Each track is one column from its name, over a thin line in its color, down
+  to its fader. Empty slots fill
   the grid down to the mixer. Drop audio or a clip on the empty slots below
   the last scene to add a scene for it.
 - Drag a clip to another slot to move it. Drop it on another clip and the two

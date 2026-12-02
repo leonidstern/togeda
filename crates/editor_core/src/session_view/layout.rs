@@ -4,13 +4,14 @@
 //! so the two never disagree. Only what is in view is laid out (a 100-track set lays out ~100 items, not 3,000).
 
 pub const COL: f32 = 124.0; // a track's column, its slots and its strip
-pub const MAIN: f32 = 156.0; // the Main column: scene names, Main's strip
-pub const GAP: f32 = 4.0; // between columns and between rows
+pub const MAIN: f32 = 120.0; // the Main column: scene names, Main's strip (compact, S5c)
+pub const GAP: f32 = 1.0; // between columns and between rows: a 1 px grid (Leo 2026-12-02, S5c on the lab)
 pub const PAD: f32 = 8.0; // the grid's left and right padding
 pub const ADD_RETURN: f32 = 72.0;
-pub const SLOT_H: f32 = 40.0;
-pub const HEAD_H: f32 = 35.0; // the heads' row: 6 above, 26 tall, 3 below
-pub const HEAD_BOX: f32 = 26.0;
+pub const SLOT_H: f32 = 18.0; // a slot is a thin bar with its name (S5c)
+pub const HEAD_H: f32 = 24.0; // the heads' row: 2 above, 20 tall, 2 below
+pub const HEAD_BOX: f32 = 20.0; // a compact head: the name over a thin line in the track's color
+pub const STOP_BOX: f32 = 26.0;
 pub const STOP_H: f32 = 29.0; // the Stop row: 3 above, 26 tall
 pub const GRIP_H: f32 = 5.0;
 pub const MIXER_MIN: f32 = 84.0;
@@ -128,13 +129,13 @@ pub fn layout(i: &Input) -> Layout {
     // Heads.
     for (c, _) in i.cols.iter().enumerate() {
         let x = col_x(c);
-        if visible(x, COL) { push(&mut out, R::new(x, 6.0, COL, HEAD_BOX), Hit::Head(c), Region::Heads); }
+        if visible(x, COL) { push(&mut out, R::new(x, 2.0, COL, HEAD_BOX), Hit::Head(c), Region::Heads); }
     }
     if i.add_return {
         let x = col_x(i.cols.len());
-        if visible(x, ADD_RETURN) { push(&mut out, R::new(x, 6.0, ADD_RETURN, HEAD_BOX), Hit::AddReturn, Region::Heads); }
+        if visible(x, ADD_RETURN) { push(&mut out, R::new(x, 2.0, ADD_RETURN, HEAD_BOX), Hit::AddReturn, Region::Heads); }
     }
-    push(&mut out, R::new(main_x, 6.0, MAIN, HEAD_BOX), Hit::MainHead, Region::MainHead);
+    push(&mut out, R::new(main_x, 2.0, MAIN, HEAD_BOX), Hit::MainHead, Region::MainHead);
 
     // Slots, scenes, the Add Scene row, and the fill below it.
     for r in 0..=i.scenes {
@@ -165,9 +166,9 @@ pub fn layout(i: &Input) -> Layout {
     if i.scenes > 0 {
         for (c, col) in i.cols.iter().enumerate() {
             let x = col_x(c);
-            if visible(x, COL) && col.holds_clips && !col.ret { push(&mut out, R::new(x, y + 3.0, COL, HEAD_BOX), Hit::Stop(c), Region::Mixer); }
+            if visible(x, COL) && col.holds_clips && !col.ret { push(&mut out, R::new(x, y + 3.0, COL, STOP_BOX), Hit::Stop(c), Region::Mixer); }
         }
-        push(&mut out, R::new(main_x, y + 3.0, MAIN, HEAD_BOX), Hit::StopAll, Region::MainMixer);
+        push(&mut out, R::new(main_x, y + 3.0, MAIN, STOP_BOX), Hit::StopAll, Region::MainMixer);
         y += STOP_H;
     }
     push(&mut out, R::new(0.0, y, i.w, GRIP_H), Hit::Grip, Region::MainMixer);
@@ -272,10 +273,10 @@ mod tests {
     #[test]
     fn only_whats_in_view() {
         let c = cols(100);
-        let l = layout(&Input { w: 1280.0, h: 800.0, cols: &c, scenes: 40, add_return: true, scroll: (0.0, 0.0), mixer_h: MIXER_DEFAULT });
+        let l = layout(&Input { w: 1280.0, h: 800.0, cols: &c, scenes: 80, add_return: true, scroll: (0.0, 0.0), mixer_h: MIXER_DEFAULT });
         let heads = l.items.iter().filter(|i| matches!(i.hit, Hit::Head(_))).count();
         assert!(heads < 12, "{heads} heads laid out");
-        assert!(l.items.len() < 200, "{} items", l.items.len());
+        assert!(l.items.len() < 400, "{} items", l.items.len()); // 18 pt rows: more of them in view, still not 8,000
         assert!(l.max_scroll.0 > 10_000.0 && l.max_scroll.1 > 1000.0);
     }
 
@@ -294,7 +295,7 @@ mod tests {
         assert!(l.region(Region::Mixer).unwrap().x + l.region(Region::Mixer).unwrap().w <= main_strip.r.x);
         assert!(l.hit(main_strip.r.x + 10.0, main_strip.r.y + 10.0).is_some_and(|i| i.hit == Hit::Strip(None, false)));
         // A short window: the mixer gives way, then turns compact.
-        let l = layout(&Input { w: 1000.0, h: 330.0, cols: &c, scenes: 2, add_return: false, scroll: (0.0, 0.0), mixer_h: MIXER_DEFAULT });
+        let l = layout(&Input { w: 1000.0, h: 280.0, cols: &c, scenes: 2, add_return: false, scroll: (0.0, 0.0), mixer_h: MIXER_DEFAULT });
         assert!(l.compact && l.mixer_h >= MIXER_MIN);
     }
 

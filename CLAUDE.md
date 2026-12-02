@@ -257,6 +257,8 @@ follow, add one line here in the same PR.
   "Demo Song". Projects are managed in the left browser panel.
 - New projects start with one empty "Audio 1" track and **no default
   returns** (up to 4 returns, added by users).
+- Session View looks (Leo 2026-12-02, S5c on the lab): compact heads (the name over a thin line in the track color),
+  18 pt slots on a 1 px grid, clips as color bars with their names at 10 px 45 %, a compact scenes column.
 - **Session View (Tab) is the mixer.** There is no separate Mixer panel and
   no Alt+M. Clip launches are personal (each person hears their own). The
   arrows scroll the grid to the slot they select, clear of the column heads,
