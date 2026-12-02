@@ -38,6 +38,11 @@ pub struct Tb {
     /// Toasts made so far (each timer clears only its own) and the message waiting behind an error's OK.
     pub toast_n: u64,
     pub toast_next: std::collections::VecDeque<String>,
+    /// What is left of the showing message's 6 s (ms). It counts down only while nobody could be reading it held: not
+    /// while the pointer is over it or the window is behind another app (UI SDK Toast's pause).
+    pub toast_left: u32,
+    pub toast_over: bool,
+    pub toast_away: bool,
     /// Position in minutes and seconds instead of bars (Keypad =, per person; web `st.clock`).
     pub clock_time: bool,
 }
@@ -60,6 +65,9 @@ impl Tb {
             toast: None,
             toast_n: 0,
             toast_next: Default::default(),
+            toast_left: 0,
+            toast_over: false,
+            toast_away: false,
             clock_time: crate::prefs::get("clock").and_then(|v| v.as_str().map(|c| c == "time")).unwrap_or(false),
         }
     }
@@ -234,7 +242,8 @@ impl Timeline {
     fn tb_value(&self, f: Field, cx: &gpui::App) -> String { self.tb_text(f, cx).trim_end_matches(" BPM").to_string() }
     pub(super) fn tb_open(&mut self, f: Field, window: &mut Window, cx: &mut Context<Self>) {
         let (label, value) = (match f { Field::Position => "Position", Field::Bpm => "Tempo in BPM", Field::Sig => "Signature, as 7/8", Field::LoopStart => "Loop start", Field::LoopLen => "Loop length" }, self.tb_value(f, cx));
-        let field = cx.new(|cx| { let mut t = TextField::new(label, cx); t.set_text(value, cx); t.select_whole(cx); t });
+        let size = match f { Field::Position => theme::T_TITLE, Field::Bpm | Field::Sig => theme::T_BASE, _ => theme::T_SM };
+        let field = cx.new(|cx| { let mut t = TextField::new(label, cx); t.inline(size, 24.0, true); t.digits = true; t.set_text(value, cx); t.select_whole(cx); t });
         self._subs.push(cx.subscribe(&field, move |this: &mut Self, _, ev: &FieldEvent, cx| {
             match ev {
                 FieldEvent::Submit(s) => { this.tb.edit = None; this.tb_apply(f, s, cx); }
@@ -384,17 +393,17 @@ impl Timeline {
             let rec_on = self.rec.is_some() || self.midi_rec.is_some();
             centre = centre.child(
                 icon::seg("transport")
-                    .child(icon::seg_button_said("play", Icon::Play, "Play", self.want_playing.then_some(theme::FILL_4), theme::FG, "Play (Space)")
+                    .child(commands::keys_said(icon::seg_button_said("play", Icon::Play, "Play", self.want_playing.then_some(theme::FILL_4), theme::FG, "Play (Space)"), "Play or Stop")
                         .on_click(cx.listener(|this, _, _, cx| { if !this.want_playing { this.play_stop(cx); } cx.notify() })))
                     .child(icon::seg_button_said("stop", Icon::Stop, "Stop", None, theme::FG, "Stop. Click again (or double-click) to go back to the start.")
                         .on_click(cx.listener(|this, _, _, cx| this.stop_button(cx))))
-                    .child(icon::seg_button_said("record", Icon::Record, "Record", rec_on.then_some(theme::DANGER), if rec_on { theme::WHITE } else { theme::DANGER }, "Record a take on the armed track, or on a new track (R)")
+                    .child(commands::keys_said(icon::seg_button_said("record", Icon::Record, "Record", rec_on.then_some(theme::DANGER), if rec_on { theme::WHITE } else { theme::DANGER }, "Record a take on the armed track, or on a new track (R)"), "Record")
                         .on_click(cx.listener(|this, _, _, cx| { this.record(cx); cx.notify() }))),
             );
             // The loop is the arrangement's: the Session View hides it but keeps its room, so the position doesn't jump on Tab.
             let mut lp = icon::seg("loop").when(session, |d| d.invisible());
             if fold < 4 { lp = lp.child(self.loop_field(Field::LoopStart, cx)); }
-            lp = lp.child(icon::seg_button_said("loop-toggle", Icon::Loop, "Loop", self.looped.heard().then_some(theme::ACCENT), if self.looped.heard() { theme::WHITE } else { theme::FG }, "Loop On or Off (L)")
+            lp = lp.child(commands::keys_said(icon::seg_button_said("loop-toggle", Icon::Loop, "Loop", self.looped.heard().then_some(theme::ACCENT), if self.looped.heard() { theme::WHITE } else { theme::FG }, "Loop On or Off (L)"), "Loop Playback")
                 .on_click(cx.listener(|this, _, _, cx| this.loop_selection(cx))));
             if fold < 4 { lp = lp.child(self.loop_field(Field::LoopLen, cx)); }
             centre = centre.child(lp);
@@ -443,18 +452,18 @@ impl Timeline {
             let unread = self.doc.as_ref().map_or(0, |d| d.read(cx).unread());
             let panel = self.side_open;
             let mut strip = icon::seg("project-strip")
-                .child(icon::seg_button_said("comments-toggle", Icon::Comment, "Comments", (panel == Some("chat")).then_some(theme::FILL_4), theme::FG, if unread > 0 { format!("Comments: {unread} new") } else { "Comments: the project's chat and pins".to_string() })
+                .child(commands::keys_said(icon::seg_button_said("comments-toggle", Icon::Comment, "Comments", (panel == Some("chat")).then_some(theme::FILL_4), theme::FG, if unread > 0 { format!("Comments: {unread} new") } else { "Comments: the project's chat and pins".to_string() }), "Show Comments")
                     .when(unread > 0, |d| d.child(
                         gpui::div().absolute().top(px(0.)).right(px(2.)).min_w(px(14.)).h(px(14.)).px(px(2.)).rounded_full().bg(theme::c(theme::ACCENT)) // ds-ok: the web unread badge
                             .flex().items_center().justify_center().text_size(px(theme::T_MICRO)).font_weight(gpui::FontWeight::MEDIUM).text_color(theme::c(theme::WHITE)).child(unread.to_string())))
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(ToolbarEvent::Side("chat")))))
-                .child(icon::seg_button_said("history-toggle", Icon::History, "History", (panel == Some("versions")).then_some(theme::FILL_4), theme::FG, "History (Option+H): your undo steps, and every saved version.")
+                .child(commands::keys_said(icon::seg_button_said("history-toggle", Icon::History, "History", (panel == Some("versions")).then_some(theme::FILL_4), theme::FG, "History (Option+H): your undo steps, and every saved version."), "Show Version History")
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(ToolbarEvent::Side("versions")))))
                 .child(icon::seg_button_said("share", Icon::Share, "Share", None, theme::FG, "Share: invite people, set who can edit, or send the mix for review.")
                     .on_click(|_, window, cx| window.dispatch_action(Box::new(commands::Share), cx)));
             if fold < 3 || !more {
                 strip = strip
-                    .child(icon::seg_button_said("export", Icon::Export, "Export", None, theme::FG, "Export (Cmd+Shift+R): the mix, stems, an AAF or video.")
+                    .child(commands::keys_said(icon::seg_button_said("export", Icon::Export, "Export", None, theme::FG, "Export (Cmd+Shift+R): the mix, stems, an AAF or video."), "Export…")
                         .on_click(|_, window, cx| window.dispatch_action(Box::new(commands::Export), cx)))
                     .child(icon::seg_button_said("import", Icon::Import, "Import", None, theme::FG, "Import: audio files, a whole project from another DAW as a .dawproject file, or a video editor's sequence as an .aaf file.")
                         .on_click(|_, window, cx| window.dispatch_action(Box::new(commands::ImportAudio), cx)));
@@ -498,11 +507,11 @@ impl Timeline {
     fn loop_field(&self, f: Field, cx: &mut Context<Self>) -> AnyElement {
         let (idx, words) = if f == Field::LoopStart { (3usize, "Loop Start: where the loop begins, in bars.beats.sixteenths. Click to type. Set Loop Start I · Set Loop End O") }
             else { (4, "Loop Length: how long the loop is, in bars.beats.sixteenths. Click to type. Set Loop Start I · Set Loop End O") };
-        if let Some((_, field)) = self.tb.edit.as_ref().filter(|(o, _)| *o == f) { return div_w(50.0).child(field.clone()).into_any_element(); }
+        if let Some((_, field)) = self.tb.edit.as_ref().filter(|(o, _)| *o == f) { return div_w(50.0).font_features(theme::tnum()).child(field.clone()).into_any_element(); }
         let text = self.tb_text(f, cx);
         info::tip(
             gpui::div().id(("tb-field", idx)).flex_none().flex().items_center().justify_center().w(px(50.)).h(theme::sp(6.)).rounded(px(theme::R1)) // ds-ok: the web loop field is 50 px
-                .text_size(px(theme::T_SM)).font_weight(gpui::FontWeight::MEDIUM).whitespace_nowrap().cursor_text()
+                .text_size(px(theme::T_SM)).font_weight(gpui::FontWeight::MEDIUM).font_features(theme::tnum()).whitespace_nowrap().cursor_text()
                 .text_color(theme::c(if self.looped.on { theme::FG } else { theme::FG_2 })).child(text)
                 .on_click(cx.listener(move |this, _, window, cx| this.tb_open(f, window, cx))),
             words,
@@ -512,11 +521,11 @@ impl Timeline {
     /// A display in the LCD box: transparent on the page's black, Medium, click to type.
     fn lcd_field(&self, f: Field, w: f32, size: f32, words: &'static str, cx: &mut Context<Self>) -> AnyElement {
         let idx: usize = match f { Field::Position => 0, Field::Bpm => 1, _ => 2 };
-        if let Some((_, field)) = self.tb.edit.as_ref().filter(|(o, _)| *o == f) { return div_w(w).child(field.clone()).into_any_element(); }
+        if let Some((_, field)) = self.tb.edit.as_ref().filter(|(o, _)| *o == f) { return div_w(w).font_features(theme::tnum()).child(field.clone()).into_any_element(); }
         let text = self.tb_text(f, cx);
         let text = if f == Field::Bpm { text.trim_end_matches(" BPM").to_string() } else { text };
         let d = gpui::div().id(("tb-field", idx)).flex_none().flex().items_center().min_w(px(w)).h(theme::sp(6.))
-            .text_size(px(size)).font_weight(gpui::FontWeight::MEDIUM).whitespace_nowrap().cursor_text()
+            .text_size(px(size)).font_weight(gpui::FontWeight::MEDIUM).font_features(theme::tnum()).whitespace_nowrap().cursor_text()
             // The signature as "4 / 4", the slash in the secondary grey (web ToolbarSig).
             .map(|d| match (f, text.split_once('/')) {
                 (Field::Sig, Some((n, den))) => d.gap(theme::sp(1.)).child(n.to_string())
@@ -539,6 +548,12 @@ impl Timeline {
     }
 }
 
+/// How long an ordinary message shows, counted only while it can be read, in steps of `TOAST_TICK`.
+const TOAST_MS: u32 = 6000;
+const TOAST_TICK: u32 = 250;
+/// Whether the message's time runs: not while the pointer rests on it, nor while the window is behind another app.
+fn toast_counts(over: bool, away: bool) -> bool { !over && !away }
+
 /// A message that says something went wrong stays until OK (web Toast.tsx `isError`).
 fn is_error(t: &str) -> bool {
     ["Couldn't", "Could not", "Can't", "Cannot", "That did not work"].iter().any(|p| t.starts_with(p))
@@ -547,7 +562,8 @@ fn is_error(t: &str) -> bool {
 impl Timeline {
     /// The status line as the old app's toast: each new message shows at the bottom middle for 6 s, an error until
     /// OK. The app's connecting lines aren't messages (the info bar says whether audio is ready).
-    pub(super) fn toast_element(&mut self, status: &str, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(super) fn toast_element(&mut self, status: &str, window: &gpui::Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        self.tb.toast_away = !window.is_window_active();
         if status != self.tb.seen {
             self.tb.seen = status.to_string();
             // The app's connection isn't a message: the info bar says whether audio is ready.
@@ -568,7 +584,10 @@ impl Timeline {
         Some(
             gpui::div().absolute().left_0().right_0().bottom(theme::sp(6.)).flex().justify_center()
                 .child(
-                    gpui::div().id("toast").max_w(px(560.)).flex().items_center().gap(theme::sp(3.)).px(theme::sp(3.5)).py(theme::sp(2.)) // ds-ok: the web toast is at most 560 px
+                    // VoiceOver reads it as it comes without moving the focus: a status, an error as an alert.
+                    gpui::div().id("toast").role(if err { gpui::Role::Alert } else { gpui::Role::Status }).aria_label(text.clone())
+                        .on_hover(cx.listener(|t, over: &bool, _, _| t.tb.toast_over = *over))
+                        .max_w(px(560.)).flex().items_center().gap(theme::sp(3.)).px(theme::sp(3.5)).py(theme::sp(2.)) // ds-ok: the web toast is at most 560 px
                         .rounded(px(theme::R2)).bg(theme::c(theme::FILL_2_SOLID)).border_1().border_color(theme::c(if err { theme::DANGER } else { theme::FILL_2 }))
                         .shadow(theme::shadow_pop()).text_size(px(theme::T_SM)).text_color(theme::c(theme::FG)).occlude()
                         .when(err, |d| d.child(gpui::div().flex_none().size(theme::sp(2.)).rounded_full().bg(theme::c(theme::DANGER))))
@@ -590,20 +609,35 @@ impl Timeline {
         let n = self.tb.toast_n;
         let err = is_error(&text);
         self.tb.toast = Some((text, n));
+        self.tb.toast_left = TOAST_MS;
         if !err {
-            cx.spawn(async move |this, cx| {
-                cx.background_executor().timer(std::time::Duration::from_secs(6)).await;
-                let _ = this.update(cx, |t, cx| {
-                    if t.tb.toast.as_ref().is_some_and(|x| x.1 == n) {
-                        t.tb.toast = None;
-                        // What waited behind it (an error after OK) shows next.
-                        if let Some(next) = t.tb.toast_next.pop_front() { t.show_toast(next, cx); }
-                        cx.notify();
-                    }
+            cx.spawn(async move |this, cx| loop {
+                cx.background_executor().timer(std::time::Duration::from_millis(TOAST_TICK as u64)).await;
+                let done = this.update(cx, |t, cx| {
+                    if !t.tb.toast.as_ref().is_some_and(|x| x.1 == n) { return true; } // another message took its place
+                    if !toast_counts(t.tb.toast_over, t.tb.toast_away) { return false; }
+                    t.tb.toast_left = t.tb.toast_left.saturating_sub(TOAST_TICK);
+                    if t.tb.toast_left > 0 { return false; }
+                    t.tb.toast = None;
+                    // What waited behind it (an error after OK) shows next.
+                    if let Some(next) = t.tb.toast_next.pop_front() { t.show_toast(next, cx); }
+                    cx.notify();
+                    true
                 });
+                if done.unwrap_or(true) { break; }
             }).detach();
         }
     }
 }
 
 fn div_w(w: f32) -> gpui::Div { gpui::div().flex_none().w(px(w)) }
+
+#[cfg(test)]
+mod toast_tests {
+    #[test]
+    fn a_message_waits_while_pointed_at_or_behind() {
+        assert!(super::toast_counts(false, false));
+        assert!(!super::toast_counts(true, false));
+        assert!(!super::toast_counts(false, true));
+    }
+}

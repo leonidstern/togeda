@@ -91,7 +91,22 @@ pub struct Menu {
 }
 
 /// The open submenu (by row) and where it was drawn, so a click in it isn't a click outside its parent.
-struct SubState { open: Option<usize>, area: Rc<Cell<Option<Bounds<Pixels>>>> }
+struct SubState { open: Option<usize>, want: Option<usize>, ask: u32, area: Rc<Cell<Option<Bounds<Pixels>>>> }
+
+/// A submenu opens 100 ms after the pointer rests on its row, and an open one waits 250 ms before another row closes
+/// or replaces it, so a pointer crossing a row on its way into the submenu (the diagonal) doesn't lose it (the Mac's
+/// NSMenu does the same; this is the drawn menu of Linux and the tests). Only the newest wish counts: an older timer
+/// finds its ask number gone and does nothing.
+fn want_sub(o: &gpui::Entity<SubState>, want: Option<usize>, cx: &mut App) {
+    if o.read(cx).want == want { return; } // already wished for: its timer is running, or it is open
+    let ask = o.update(cx, |s, _| { s.want = want; s.ask = s.ask.wrapping_add(1); s.ask });
+    let wait = if want.is_some() && o.read(cx).open.is_none() { 100 } else { 250 };
+    let o = o.downgrade();
+    cx.spawn(async move |cx| {
+        cx.background_executor().timer(std::time::Duration::from_millis(wait)).await;
+        let _ = o.update(cx, |s, cx| if s.ask == ask && s.open != want { s.open = want; cx.notify(); });
+    }).detach();
+}
 
 impl Menu {
     pub fn new(id: impl Into<ElementId>, items: Vec<MenuItem>) -> Self {
@@ -108,7 +123,7 @@ impl RenderOnce for Menu {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let close = self.on_close.clone();
         // Which submenu is open: the one whose row the pointer last went over.
-        let open = window.use_keyed_state(ElementId::NamedChild(std::sync::Arc::new(self.id.clone()), "open".into()), cx, |_, _| SubState { open: None, area: Rc::new(Cell::new(None)) });
+        let open = window.use_keyed_state(ElementId::NamedChild(std::sync::Arc::new(self.id.clone()), "open".into()), cx, |_, _| SubState { open: None, want: None, ask: 0, area: Rc::new(Cell::new(None)) });
         let (shown, area) = { let s = open.read(cx); (s.open, s.area.clone()) };
         if shown.is_none() { area.set(None); }
         let id = self.id.clone();
@@ -195,12 +210,13 @@ impl RenderOnce for Menu {
                         .px(px(8.))
                         .rounded(px(theme::R1))
                         .when(shown == Some(i), |d| d.bg(theme::c(theme::ACCENT)).text_color(theme::c(theme::WHITE)))
-                        .on_hover(move |over, _, cx| if *over { o.update(cx, |s, cx| { if s.open != Some(i) { s.open = Some(i); cx.notify(); } }) })
+                        .on_hover({ let o = o.clone(); move |over, _, cx| if *over { want_sub(&o, Some(i), cx) } })
                         .child(div().w(px(12.)))
                         .child(div().flex_1().child(label))
                         .child(div().child("›"))
                         .when(shown == Some(i), |d| d.child(
-                            div().absolute().left_full().top(px(-4.)).pl(px(2.))
+                            div().id("sub-area").absolute().left_full().top(px(-4.)).pl(px(2.))
+                                .on_hover(move |over, _, cx| if *over { want_sub(&o, Some(i), cx) })
                                 .child(canvas(move |b, _, _| area.set(Some(b)), |_, _, _, _| {}).absolute().size_full())
                                 .child(sub),
                         ))
@@ -211,11 +227,11 @@ impl RenderOnce for Menu {
                     let o = open.clone();
                     div()
                         .id(i)
-                        .on_hover(move |over, _, cx| if *over { o.update(cx, |s, cx| { if s.open.is_some() { s.open = None; cx.notify(); } }) })
+                        .on_hover(move |over, _, cx| if *over { want_sub(&o, None, cx) })
                         .role(if checked { gpui::Role::MenuItemCheckBox } else { gpui::Role::MenuItem })
                         .aria_label(label.clone())
                         .when(checked, |d| d.aria_toggled(gpui::Toggled::True))
-                        .when_some(key.clone(), |d, k| d.aria_keyshortcuts(k))
+                        .when_some(key.clone(), |d, k| d.aria_keyshortcuts(crate::commands::aria_keys(&k)))
                         .flex()
                         .items_center()
                         .gap(px(8.))

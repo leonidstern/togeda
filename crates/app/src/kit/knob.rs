@@ -55,7 +55,11 @@ pub fn drag(v0: f32, dy: f32, fine: bool) -> f32 {
 pub fn key_step(v: f32, n: super::access::Nudge, fine: bool, steps: i64) -> f32 {
     use super::access::Nudge;
     let d = if steps > 2 { 1.0 / (steps - 1) as f32 } else if fine { 0.01 } else { 0.05 };
-    match n { Nudge::Up => (v + d).clamp(0.0, 1.0), Nudge::Down => (v - d).clamp(0.0, 1.0), Nudge::Home => 0.0, Nudge::End => 1.0 }
+    match n {
+        Nudge::Up => (v + d).clamp(0.0, 1.0), Nudge::Down => (v - d).clamp(0.0, 1.0),
+        Nudge::PageUp => (v + 10.0 * d).clamp(0.0, 1.0), Nudge::PageDown => (v - 10.0 * d).clamp(0.0, 1.0),
+        Nudge::Home => 0.0, Nudge::End => 1.0,
+    }
 }
 
 #[cfg(test)]

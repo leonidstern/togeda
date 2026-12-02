@@ -312,7 +312,10 @@ impl Timeline {
     fn ask_go(&mut self, cx: &mut Context<Self>) {
         let Some(a) = self.ask.as_ref() else { return };
         let (kind, text, each) = (a.kind.clone(), a.field.read(cx).text().trim().to_string(), a.each);
-        let fail = |t: &mut Self, m: &str, cx: &mut Context<Self>| { if let Some(a) = t.ask.as_mut() { a.error = Some(m.into()); } cx.notify(); };
+        let fail = |t: &mut Self, m: &str, cx: &mut Context<Self>| {
+            if let Some(a) = t.ask.as_mut() { a.error = Some(m.into()); let m = m.to_string(); a.field.update(cx, |f, cx| f.set_error(Some(m), cx)); }
+            cx.notify();
+        };
         match kind {
             AskKind::Repeat => match text.parse::<f64>() {
                 Ok(n) if n >= 1.0 => { self.ask_close(cx); self.repeat_now(n.floor().min(99.0) as usize, cx); }
@@ -348,9 +351,47 @@ impl Timeline {
         self.ask_open(AskKind::Normalize, window, cx);
     }
     /// Rename Clip… (Option+Shift+N): the first picked clip's name.
-    pub(super) fn rename_clip(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn rename_clip(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(c) = self.verb_clips(cx).into_iter().next() else { return self.tell("Select a clip first") };
-        self.ask_open(AskKind::RenameClip(c.id), window, cx);
+        if !self.rename_clip_in_place(&c.id, &c.name, window, cx) { self.ask_open(AskKind::RenameClip(c.id), window, cx); }
+    }
+    /// Rename Clip… on the clip's own name bar (Live's Cmd+R, Finder): the name's words in a field just round them.
+    /// False when the clip isn't on its track's row in view (a take lane, scrolled away): the panel asks instead.
+    fn rename_clip_in_place(&mut self, id: &str, name: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some((row, c)) = self.data.project.tracks.iter().enumerate().find_map(|(i, t)| t.clips.iter().find(|c| c.id == id).map(|c| (i, c))) else { return false };
+        let (_, _, aw, ah) = self.area.get();
+        let top = self.row_top(row);
+        if top < self.view.top() || top + editor_core::edit::NAME_H > ah { return false; }
+        let ax = self.view.lanes_x();
+        let ex = |b: f64| ax + ((b - self.view.x_beats) * self.view.ppb) as f32;
+        let (vx0, vx1) = ((ex(c.start_beats) + 1.0).max(ax), ex(c.start_beats + c.len_beats).min(aw));
+        if vx1 - vx0 < 28.0 { return false; }
+        // The words are at the bar's left + 4 (draw.rs paint_clip); the field's edge and padding are 3.
+        let w = (vx1 - vx0 - 2.0).max(120.0).min(aw - vx0 - 1.0);
+        let f = cx.new(|cx| { let mut f = TextField::new("Clip name", cx); f.inline(theme::T_XS, editor_core::edit::NAME_H - 2.0, false); f.set_text(name.to_string(), cx); f.select_whole(cx); f });
+        let key = id.to_string();
+        self._subs.push(cx.subscribe(&f, move |this: &mut Self, _, ev: &FieldEvent, cx| {
+            match ev {
+                FieldEvent::Submit(s) => {
+                    let s = s.trim().to_string();
+                    this.head_naming = None;
+                    let now = this.data.project.tracks.iter().flat_map(|t| t.clips.iter()).find(|c| c.id == key).map(|c| c.name.clone());
+                    if !s.is_empty() && now.as_deref() != Some(s.as_str()) {
+                        let k = key.clone();
+                        this.write("Rename Clip", cx, move |e| e.set_clip(&k, ClipFields { name: Some(s), ..Default::default() }));
+                    }
+                }
+                FieldEvent::Cancel => this.head_naming = None,
+                FieldEvent::Changed(_) => return,
+            }
+            cx.notify();
+        }));
+        let track = self.data.project.tracks[row].id.clone();
+        let h = gpui::Focusable::focus_handle(f.read(cx), cx);
+        window.focus(&h, cx);
+        self.head_naming = Some(super::timeline_header::HeadNaming { track, x: vx0 + 1.0, field: f, clip: Some((id.to_string(), w)) });
+        cx.notify();
+        true
     }
 
     /// The panel (timeline_float.rs).

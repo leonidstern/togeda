@@ -176,7 +176,19 @@ impl SessionView {
     // ---------- renaming (Live: double-click or Cmd+R) ----------
 
     fn start_naming(&mut self, what: Naming, r: R, text: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let f = cx.new(|cx| { let mut f = TextField::new("Name", cx); f.set_text(text.to_string(), cx); f });
+        use crate::kit::theme::{T_BASE, T_SM, T_XS};
+        // The field sits on the name's own words (paint.rs `label` and `paint_slot`): same place, size and weight.
+        let (lead, size, h, medium) = match &what {
+            Naming::Track(id) => {
+                let fold = self.cols(cx).iter().find(|c| &c.id == id).is_some_and(|c| c.fold.is_some());
+                (if fold { 3.0 + paint::FOLD_W } else { 4.0 } + 6.0, T_BASE, r.h, false)
+            }
+            Naming::Scene(_) => (24.0, T_SM, r.h, false),
+            Naming::Clip(_) => (18.0, T_XS, 16.0_f32.min(r.h), true),
+        };
+        // Words at r.x + lead; the field's edge and padding are 3 px.
+        let r = R::new(r.x + lead - 3.0, r.y, (r.w - lead + 1.0).max(24.0), h);
+        let f = cx.new(|cx| { let mut f = TextField::new("Name", cx); f.inline(size, h, medium); f.set_text(text.to_string(), cx); f });
         cx.subscribe(&f, |this: &mut Self, _, ev: &FieldEvent, cx| match ev {
             FieldEvent::Submit(t) => { let t = t.clone(); this.finish_naming(Some(t), cx) }
             FieldEvent::Cancel => this.finish_naming(None, cx),
@@ -184,7 +196,7 @@ impl SessionView {
         }).detach();
         let _ = window;
         self.typed = false;
-        self.naming = Some((what, R::new(r.x, r.y, r.w, 22.0_f32.min(r.h)), f));
+        self.naming = Some((what, r, f));
         cx.notify();
     }
     /// Writes the typed name (None: Esc, nothing changes) and gives the keyboard back to the view.
@@ -1181,7 +1193,7 @@ impl SessionView {
                 access::Act::Strip { c, compact, strip, part, b } if matches!(part, Part::Volume | Part::Pan | Part::Send(_)) => {
                     let (m2, p2) = (me.clone(), part.clone());
                     let _ = (compact, strip, b);
-                    ax::on_step(el, move |n, _, cx| { m2.update(cx, |v, cx| v.step(c, &p2, n, false, cx)).ok(); })
+                    crate::panels::state::held_steps(ax::on_step(el, move |n, _, cx| { m2.update(cx, |v, cx| v.step(c, &p2, n, false, cx)).ok(); }), Some(self.doc.downgrade()))
                         .on_key_down(move |ev, _, cx| {
                             if let Some((n, fine)) = ax::nudge(ev) { cx.stop_propagation(); me.update(cx, |v, cx| v.step(c, &part, n, fine, cx)).ok(); }
                         })
@@ -1222,18 +1234,19 @@ impl SessionView {
         use crate::kit::access::Nudge;
         let (song, cols) = (self.song(cx), self.cols(cx));
         let id = c.and_then(|c| cols.get(c)).map_or(mixer::MAIN_ID.to_string(), |k| k.id.clone());
-        let up = match n { Nudge::Up => true, Nudge::Down => false, Nudge::Home | Nudge::End => false };
+        let up = matches!(n, Nudge::Up | Nudge::PageUp);
+        let times = if matches!(n, Nudge::PageUp | Nudge::PageDown) { 10 } else { 1 };
         let reset = n == Nudge::Home;
         let mix = self.mix.read(cx);
         match part {
             Part::Volume => {
                 let v0 = mix.volume(&song, &id);
-                let v1 = if reset { 0.0 } else { notch(false, v0, up, fine) };
+                let v1 = if reset { 0.0 } else { (0..times).fold(v0, |v, _| notch(false, v, up, fine)) };
                 let ids = if c.is_some() { mixer::targets(&song, &id, &self.doc.read(cx).selected_tracks(), true) } else { vec![id.clone()] };
                 let moves: Vec<(String, f64)> = ids.into_iter().map(|x| { let w = if x == id { v1 } else { mix.volume(&song, &x) + (v1 - v0) }; (x, w) }).collect();
                 mixer::write_volumes(&self.doc, &moves, cx);
             }
-            Part::Pan => { let p = if reset { 0.0 } else { notch(true, mix.pan(&song, &id), up, fine) }; mixer::write_pan(&self.doc, &id, p, cx); }
+            Part::Pan => { let p = if reset { 0.0 } else { (0..times).fold(mix.pan(&song, &id), |v, _| notch(true, v, up, fine)) }; mixer::write_pan(&self.doc, &id, p, cx); }
             Part::Send(i) => {
                 let Some(ret) = song.returns.get(*i).map(|r| r.id.clone()) else { return };
                 let (db, pre) = mix.send(&song, &id, &ret);
