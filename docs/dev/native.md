@@ -526,7 +526,7 @@ folder, and for each picture copies it, runs the picture's setup (comments, note
 tracks…) as Anna or Ben through `EditDoc`, opens the 1440x860 window, runs its steps and crops the 2x image to the
 size of the picture already in `--out` (`--full` keeps the whole window). Each picture gets a fresh HOME, so per-person
 settings don't leak between them. The list is in src/app/guide_shots.rs: a new picture is one `shot(...)` line there.
-Pictures that need the Togeda app (sharing, plug-in hosting, the Audio menu, picture files) or a browser (listen and
+The Audio menu's picture is given an output's status (`audio_out`). Pictures that need the Togeda app (sharing, plug-in hosting, picture files) or a browser (listen and
 review pages) stay as the old tools made them.
 
 ## Flows against the old app
