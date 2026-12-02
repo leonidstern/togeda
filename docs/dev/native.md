@@ -369,9 +369,34 @@ ready, and `POST /v1/projects/{id}/reviews` with the section names and tempo as 
 gets its review-only entry (`POST /v1/projects {only: "reviews"}`, its own id) and sends nothing else; an online project
 reviews itself (the api saves its named version with the mix). The sheet ends with each person's link and Copy Link;
 the project saves a "Review <name>" version, and the exported files are deleted. Cancel is accepted only until the review's request goes out (`review::Gate`; the sheet then shows no Cancel), and a request that got no answer says the review may exist. A sheet still sending when another opens is kept (`review_behind`) and comes back from File › Send for Review… Not yet: the picture's copy, the
-review's preview card, More People on a review already sent, reviewers' comments coming back into the project, the
+review's preview card, More People on a review already sent, the
 number in the default name for an online project (counted from this Mac's "Review" versions), and the `reviews` note
 that carries a renamed project's name to its links.
+
+### Reviews back, version mixes and Download Originals
+
+`crates/app/src/online.rs` runs beside the rooms once the app is connected (the logic is `editor_core::review_back`,
+`version_mix` and `originals`):
+
+- **Reviewers' comments** (web collab.ts `reviewThreads`): `GET /v1/projects/{id}/reviews` every 30 s (and after each
+  recheck) for an online project, or a project only here that sent a review; each reviewer's top comment and its
+  replies are a thread (`rv:<id>`) in the Chat at its time in the mix, named "Review v3 · Bar 9"; internal notes stay
+  out. A click shows its bars. Replying to a reviewer and Resolve are the browser's still.
+- **A mix with every named version** (B4, web `versionMix`): Save Version… in an online project this person edits
+  sends the version to the server (a new UUID, its time and version vector; "not here yet" is tried again for 30 s),
+  then the app makes the mix as Send for Review's (`mix_render`), it is uploaded and kept on the version (`PUT
+  …/versions/{v}/mix`); the Versions tab says how far it is. Put Online saves a "Put Online" version in the project
+  that went up (the clean copy's window once it sees it online). Versions with a mix (matched with the server's by
+  name and time) have **Listen**: the mix comes into the app's data folder (`Mixes/<hash>.m4a`), into the app, and
+  plays to this person as a one-track project in Preview's place (the banner has Back only).
+- **Download Originals** (web `askAbove`, OriginalsBar.tsx): the audio the project plays that the app doesn't have is
+  weighed by `/v1/blobs/status`; up to 2 GB comes down by itself into Audio Files (checked against its hash), more
+  waits for the bar's **Download Originals** (kept per project in the app's state `togeda.originalsOk`) or **Not
+  Now** (this visit). Each file goes into the app as it lands and plays at once. Files the server has no ready copy of
+  wait for the next look.
+- `TOGEDA_FAKE_ONLINE=1` fills all three with made-up state (a reviewer's comment and reply, 2.4 GB held, the newest
+  named version with a mix) for screen checks with no app or services. Untested on a Mac: decoding the AAC mix for Listen (Apple's decoder), and the downloads
+  against the real media edge.
 
 ## Presence and Follow
 

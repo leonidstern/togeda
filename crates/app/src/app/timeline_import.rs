@@ -230,6 +230,16 @@ impl Timeline {
         }).detach();
     }
 
+    /// Files that came into the app by themselves (originals downloaded, a version's mix for Listen, online.rs): their
+    /// peaks are drawn and the engine gets them with the next snapshot.
+    pub(in crate::app) fn took_files(&mut self, got: Vec<(String, Option<project::Peaks>)>, cx: &mut Context<Self>) {
+        {
+            let mut p = self.data.peaks.lock().unwrap();
+            for (h, pk) in got { if let Some(pk) = pk { p.insert(h, pk); } }
+        }
+        self.refresh(cx);
+    }
+
     /// Reads and keeps the files, then places them (`place_sounds`).
     pub(in crate::app) fn import_audio(&mut self, paths: Vec<PathBuf>, w: Where, cx: &mut Context<Self>) {
         let Some(doc) = self.doc.clone() else { return };

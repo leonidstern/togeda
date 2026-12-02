@@ -100,6 +100,8 @@ pub struct Doc {
     pub agent: super::agent_state::AgentState,
     /// Who is who in the room, for Undo's "Kept a newer change by Ben".
     pub peers: editor_core::presence::PeerNames,
+    /// Reviewers' comments, versions' mixes and Download Originals (online.rs).
+    pub online: crate::online::OnlineState,
 }
 
 impl EventEmitter<DocEvent> for Doc {}
@@ -111,7 +113,7 @@ impl Doc {
         let names = peers.clone();
         edit.ed.undo.peer_name = Box::new(move |p| names.name(p));
         let reads = editor_core::chat::Reads::load(&Self::reads_key(&edit));
-        Doc { edit, song, reads, pick_spot: false, user, selected_track: None, selected_clips: Default::default(), track_sel: vec![], hidden: BTreeSet::new(), kept_edits: BTreeSet::new(), hear_before: None, preview: None, last_step: None, range: None, insert: None, draft: None, plan_asks: vec![], agent: Default::default(), peers }
+        Doc { edit, song, reads, pick_spot: false, user, selected_track: None, selected_clips: Default::default(), track_sel: vec![], hidden: BTreeSet::new(), kept_edits: BTreeSet::new(), hear_before: None, preview: None, last_step: None, range: None, insert: None, draft: None, plan_asks: vec![], agent: Default::default(), peers, online: Default::default() }
     }
     /// Opens a project folder or a .togeda.
     pub fn open(path: &Path, user: &str) -> anyhow::Result<Doc> {
@@ -120,7 +122,7 @@ impl Doc {
     }
     fn reads_key(edit: &EditDoc) -> String { edit.project_id().map_or_else(|| edit.name.clone(), str::to_string) }
     /// Comments with something new for this person.
-    pub fn unread(&self) -> usize { editor_core::chat::unread_count(&self.edit.ed.threads(), &self.reads, &self.user) }
+    pub fn unread(&self) -> usize { editor_core::chat::unread_count(&crate::online::threads(self), &self.reads, &self.user) }
     /// Everything so far is read (the Chat opened, or Mark All Read).
     pub fn mark_all_read(&mut self, cx: &mut Context<Self>) {
         self.reads.mark_all(crate::panels::now_ms());

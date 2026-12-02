@@ -557,6 +557,29 @@ impl Api {
         self.nothing(Method::PUT, &format!("/v1/projects/{project}/versions/{version}/mix"), Some(body.clone()), Some(project)).await
     }
 
+    /// `GET /v1/projects/{id}/reviews`: the project's reviews with their reviewers and comments, as the api sends them
+    /// (reviews.rs `list`; people who comment get them, editors also each reviewer's link).
+    pub async fn reviews(&self, project: &str) -> Result<Value> {
+        #[derive(Deserialize)]
+        struct R {
+            reviews: Value,
+        }
+        let r: R = self.json(Method::GET, &format!("/v1/projects/{project}/reviews"), None, Some(project)).await?;
+        Ok(r.reviews)
+    }
+
+    /// `GET /v1/projects/{id}/mix[?version=]`: the newest mix of a review or a named version, or that version's (B4);
+    /// None when there is none.
+    pub async fn mix(&self, project: &str, version: Option<&str>) -> Result<Option<Value>> {
+        #[derive(Deserialize)]
+        struct R {
+            mix: Option<Value>,
+        }
+        let q = version.map(|v| format!("?version={v}")).unwrap_or_default();
+        let r: R = self.json(Method::GET, &format!("/v1/projects/{project}/mix{q}"), None, Some(project)).await?;
+        Ok(r.mix.filter(|m| !m.is_null()))
+    }
+
     /// Any call by path, for what the typed ones don't cover yet (the outbox sends through this).
     pub async fn raw(&self, method: &str, path: &str, body: Option<Value>, bytes: Option<Vec<u8>>, project: Option<&str>) -> Result<()> {
         let m = Method::from_bytes(method.as_bytes()).map_err(|_| Error::Protocol(format!("method {method}")))?;

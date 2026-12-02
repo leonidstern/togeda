@@ -1,7 +1,8 @@
 //! The right-hand panels (web arrange/ui/Collab.tsx and the History panel): Comments with Chat · Notes, and History
 //! with Versions · Undo. Chat lists every comment and reply on its own in time order (yours on the right, others on
 //! the left with their name), each saying where it is ("Bar 9 to Bar 13 · Bass"); a click on one shows that place on
-//! the timeline. The box at the foot sends a comment on the whole project. Notes shows the project's shared notes.
+//! the timeline. Reviewers' comments on reviews sent from the project come in among them ("Review v3 · Bar 9";
+//! online.rs reads them; replying to a reviewer is the browser's still). The box at the foot sends a comment on the whole project. Notes shows the project's shared notes.
 //! Versions lists named and auto versions (name and time only, Leo's rule), Undo lists your undo steps, newest on top.
 //! Agent edits show as cards (agent_cards.rs) and Ask Agent runs the person's Claude Code (agent_state.rs). Not yet here: voice notes.
 use super::state::{Doc, DocEvent};
@@ -99,6 +100,8 @@ pub fn chat(song: &Song, threads: &[Thread], me: &str, reads: &editor_core::chat
     let mut v = vec![];
     for t in threads {
         let (place, tick) = place_of(song, &t.anchor);
+        // A reviewer's comment says which review it came from ("Review v3 · Bar 9").
+        let place = match editor_core::review_back::review_label(t) { Some(r) => Some(place.map_or(r.clone(), |p| format!("{r} · {p}"))), None => place };
         let resolved = t.resolved.is_some();
         let seen = reads.seen(&t.id);
         let first: String = t.body.chars().take(80).collect();
@@ -337,7 +340,7 @@ impl SidePanel {
 
     fn chat_list(&self, cx: &App) -> gpui::AnyElement {
         let d = self.doc.read(cx);
-        let msgs = chat(&d.song, &d.editor().threads(), &d.user, &d.reads);
+        let msgs = chat(&d.song, &crate::online::threads(d), &d.user, &d.reads);
         let me = d.user.clone();
         let line = self.line.clone();
         let edits = d.open_agent_edits();
@@ -361,8 +364,13 @@ impl SidePanel {
                 let thread = m.thread.clone();
                 let pinned = m.tick.is_some();
                 let new_line = line.as_deref() == Some(m.id.as_str());
-                // A pinned message opens its pin's card on the timeline (and the view goes there).
-                let msg = message(i, &m, &me).when(pinned, |d| d.on_click(move |_, _, cx| doc.update(cx, |_, cx| cx.emit(super::DocEvent::OpenPin(thread.clone())))));
+                // A pinned message opens its pin's card on the timeline (and the view goes there); a reviewer's
+                // comment has no pin here, so the view goes to its time.
+                let review = editor_core::review_back::is_review(&thread).then_some(m.tick).flatten();
+                let msg = message(i, &m, &me).when(pinned, |d| d.on_click(move |_, _, cx| doc.update(cx, |_, cx| match review {
+                    Some(tick) => cx.emit(super::DocEvent::Show { tick }),
+                    None => cx.emit(super::DocEvent::OpenPin(thread.clone())),
+                })));
                 // Over the first message you hadn't read: a line with "New".
                 div().flex().flex_col().gap(theme::sp(2.))
                     .when(new_line, |d| d.child(
@@ -440,7 +448,7 @@ impl Render for SidePanel {
         // Opening the Chat reads it: the New line stays over the first unread message until the Chat is left.
         if self.tab == Tab::Chat {
             let d = self.doc.read(cx);
-            let msgs = chat(&d.song, &d.editor().threads(), &d.user, &d.reads);
+            let msgs = chat(&d.song, &crate::online::threads(d), &d.user, &d.reads);
             if let Some(m) = msgs.iter().find(|m| m.new) {
                 self.line = Some(m.id.clone());
                 self.doc.update(cx, |d, cx| d.mark_all_read(cx));

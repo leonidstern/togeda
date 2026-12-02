@@ -13,6 +13,7 @@ pub mod picture;
 pub mod picture_mount;
 pub mod roll;
 pub mod collab;
+pub mod online;
 pub mod info;
 pub mod midimap_link;
 pub mod mix_render;

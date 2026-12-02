@@ -1,0 +1,470 @@
+//! What a window does with Togeda's services besides its rooms (collab.rs), once the app is connected:
+//!
+//! - **Reviewers' comments** (web collab.ts `loadReviews`): read every 30 s for the open project (online, or only here
+//!   with reviews sent), and shown in the Chat among the project's own (`editor_core::review_back`).
+//! - **A mix with every named version** (B4, web main.tsx `versionMix`): a named version saved in an online project
+//!   this person edits goes to the server and gets its mix, made by the app as Send for Review's is
+//!   (`editor_core::version_mix`); Put Online saves one called "Put Online" in the project that went up. The Versions
+//!   tab's Listen plays a version's mix to this person, read-only, as Preview does.
+//! - **Download Originals** (web media/index.ts `askAbove`, OriginalsBar.tsx): the project's audio that isn't on this
+//!   Mac comes down into its Audio Files; more than 2 GB waits for Download Originals on the bar over the timeline.
+//!
+//! The work runs on the app connection's runtime (the api's tokens come from the app); this module keeps the state in
+//! `Doc::online` and the window's bar.
+use crate::kit::{theme, Push, Tone};
+use crate::panels::audio::LiveOf;
+use crate::panels::Doc;
+use editor_core::originals::{self as orig, Weighed};
+use editor_core::review_back;
+use editor_core::session::Live;
+use editor_core::share::{self, Net, Site, Standing};
+use editor_core::version_mix as vm;
+use editor_core::versions as logic;
+use gpui::{div, prelude::*, px, App, AsyncApp, Entity, Global, SharedString};
+use project::types::Thread;
+use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+/// How often reviews and the server's versions are read again.
+const EVERY: Duration = Duration::from_secs(30);
+
+/// The window's state of all three (`Doc::online`).
+#[derive(Default)]
+pub struct OnlineState {
+    /// Reviewers' comments as threads (`rv:` ids), newest read.
+    pub reviews: Vec<Thread>,
+    /// The project is online under its own id and this person edits it: versions get their mix.
+    pub edits: bool,
+    /// Versions here with a mix on the server: this Mac's id to the server's.
+    pub mixes: HashMap<String, String>,
+    /// Named versions saved here that still go to the server with their mix (this Mac's ids).
+    pub want_mix: Vec<String>,
+    /// A version's mix being made: the line in words ("“Verse done”: Uploading the mix…").
+    pub making: Option<Arc<Mutex<String>>>,
+    /// Listen asked on a version (this Mac's id); `listening` while its mix comes in.
+    pub listen: Option<String>,
+    pub listening: bool,
+    /// Originals waiting for Download Originals: their hashes and size in bytes.
+    pub held: Option<(Vec<String>, u64)>,
+    /// Not Now: the bar stays away for this visit.
+    pub not_now: bool,
+    /// Download Originals was pressed; `bringing` how many came of how many.
+    pub go: bool,
+    pub bringing: Option<(usize, usize)>,
+}
+
+impl OnlineState {
+    /// A named version was saved here: it goes to the server with its mix when the project is online and edited here.
+    pub fn saved(&mut self, id: String) { if self.edits { self.want_mix.push(id); } }
+}
+
+/// Projects whose Put Online just ended (their id online): the window that holds one saves a "Put Online" version.
+#[derive(Default)]
+struct PutOnline(Mutex<HashSet<String>>);
+impl Global for PutOnline {}
+
+/// Put Online and Share went through for `online` (the project itself, or its clean copy).
+pub fn put_online(cx: &mut App, online: &str) {
+    cx.default_global::<PutOnline>().0.lock().unwrap().insert(online.to_string());
+    crate::collab::recheck(cx);
+}
+
+/// The project's threads for the Chat: its comments, then reviewers' comments.
+pub fn threads(d: &Doc) -> Vec<Thread> {
+    let mut t = d.editor().threads();
+    t.extend(d.online.reviews.iter().cloned());
+    t
+}
+
+/// What the window gives `follow`.
+#[derive(Clone)]
+pub struct Hooks {
+    pub live: LiveOf,
+    /// The status line.
+    pub say: Say,
+    /// Files came into the app (their peaks, when it read them): the timeline draws and plays them.
+    pub took: Took,
+}
+pub type Say = Rc<dyn Fn(&App, String)>;
+pub type Took = Rc<dyn Fn(&mut App, Vec<(String, Option<project::Peaks>)>)>;
+
+/// Runs the three for the window's doc until it is gone.
+pub fn follow(doc: &Entity<Doc>, hooks: Hooks, cx: &mut App) {
+    if std::env::var_os("TOGEDA_FAKE_ONLINE").is_some() { return fake(doc, cx); }
+    let again = crate::collab::watch_rechecks(cx);
+    let doc = doc.downgrade();
+    cx.spawn(async move |cx| {
+        let mut due = Instant::now();
+        // The project these were read for (the window may move to a clean copy, or Stop Sharing gives it a new id).
+        let mut was: Option<String> = None;
+        let mut missing_seen: Option<Vec<String>> = None;
+        loop {
+            cx.background_executor().timer(Duration::from_millis(500)).await;
+            let Some(entity) = doc.upgrade() else { return };
+            let Some(live) = cx.update(|cx| (hooks.live)(cx)) else { continue };
+            let project = cx.update(|cx| entity.read(cx).edit.project_id().map(String::from)).filter(|p| share::is_uuid(p));
+            let Some(project) = project else { continue };
+            if was.as_deref() != Some(project.as_str()) {
+                was = Some(project.clone());
+                missing_seen = None;
+                entity.update(cx, |d, _| d.online = OnlineState::default());
+                due = Instant::now();
+            }
+            if again.swap(false, Ordering::SeqCst) { due = Instant::now(); }
+            if Instant::now() >= due {
+                due = Instant::now() + EVERY;
+                look(&entity, &live, &project, &mut missing_seen, &hooks, cx).await;
+            }
+            // Asks from the window: a version's mix, Listen, Download Originals.
+            let (want, listen, go) = cx.update(|cx| {
+                let o = &entity.read(cx).online;
+                (o.want_mix.first().cloned().filter(|_| o.making.is_none() && o.edits), o.listen.clone().filter(|_| !o.listening), o.go && o.bringing.is_none())
+            });
+            if let Some(id) = want { make_mix(&entity, &live, &project, id, &hooks, cx); }
+            if let Some(id) = listen { listen_to(&entity, &live, &project, id, &hooks, cx); }
+            if go { bring(&entity, &live, &project, &hooks, cx); }
+        }
+    })
+    .detach();
+}
+
+/// One look: where the project stands, its reviews, the server's versions with a mix, and the originals not here.
+async fn look(entity: &Entity<Doc>, live: &Arc<Live>, project: &str, missing_seen: &mut Option<Vec<String>>, hooks: &Hooks, cx: &mut AsyncApp) {
+    let (client, site, p) = (live.client.clone(), Site::from_env(), project.to_string());
+    let local: Vec<project::types::LocalVersion> = cx.update(|cx| entity.read(cx).versions().cloned().collect());
+    // A project only here has reviews only once one was sent from it (its "Review …" versions).
+    let sent = local.iter().any(|v| v.name.as_deref().is_some_and(|n| n.starts_with("Review ")));
+    let got = live.handle.spawn(async move {
+        let standing = share::standing(&client, &site, &p).await;
+        let net = Net::of(&site, share::credentials(&client, &site));
+        let (role, versions) = match &standing {
+            Ok(Standing::Online { id, info }) if id == &p => (Some(info.role.clone()), net.api.versions(&p).await.ok()),
+            _ => (None, None),
+        };
+        let reviews = if role.is_some() || (sent && !matches!(standing, Ok(Standing::SignedOut))) { review_back::load(&net, &p).await } else { Err(String::new()) };
+        (role, reviews, versions)
+    }).await;
+    let Ok((role, reviews, versions)) = got else { return };
+    let edits = matches!(role.as_deref(), Some("owner" | "editor"));
+    let put_online = edits && cx.update(|cx| cx.default_global::<PutOnline>().0.lock().unwrap().remove(project));
+    entity.update(cx, |d, cx| {
+        let song = d.song.clone();
+        if let Ok(r) = &reviews { d.online.reviews = review_back::threads(r, &song); }
+        d.online.edits = edits;
+        if let Some(v) = &versions { d.online.mixes = vm::with_mix(&local, v); }
+        if put_online {
+            // The project that went up gets its first mix with a named version, so its link plays something.
+            if logic::save_named(&mut d.edit, vm::PUT_ONLINE).is_ok() {
+                if let Some(v) = d.versions().filter(|v| v.name.as_deref() == Some(vm::PUT_ONLINE)).max_by(|a, b| a.at.total_cmp(&b.at)) { let id = v.id.clone(); d.online.saved(id); }
+                d.changed(cx);
+            }
+        }
+        cx.notify();
+    });
+    if role.is_some() { originals(entity, live, project, missing_seen, hooks, cx).await; }
+}
+
+/// The files the project plays that the app doesn't have, weighed by the api's status: small enough, or said yes to
+/// before, they come down now; else the bar asks.
+async fn originals(entity: &Entity<Doc>, live: &Arc<Live>, project: &str, missing_seen: &mut Option<Vec<String>>, hooks: &Hooks, cx: &mut AsyncApp) {
+    let (song, folder) = cx.update(|cx| { let d = entity.read(cx); (d.song.clone(), d.folder()) });
+    let have: HashSet<String> = live.frames.lock().unwrap().keys().cloned().collect();
+    let mut missing: Vec<String> = song.clips.iter().filter_map(|c| c.blob.clone()).chain(song.session.clips.iter().filter_map(|c| c.blob.clone()))
+        .filter(|h| h.len() == 64 && !have.contains(h)).collect();
+    missing.sort();
+    missing.dedup();
+    if missing.is_empty() || missing_seen.as_ref() == Some(&missing) { return; }
+    *missing_seen = Some(missing.clone());
+    // Files in Audio Files the app wasn't told about (they came after the window opened) aren't fetched again.
+    let dirs = vec![folder.join("Audio Files")];
+    let here = cx.background_executor().spawn(async move { share::audio_index(&dirs) }).await;
+    let missing: Vec<String> = missing.into_iter().filter(|h| !here.contains_key(h)).collect();
+    let wanted = missing_seen.clone().unwrap_or_default();
+    let already: Vec<std::path::PathBuf> = here.iter().filter(|(h, _)| wanted.contains(*h)).map(|(_, (p, _))| p.clone()).collect();
+    if !already.is_empty() { take_in(live, already, song.rate, hooks, cx).await; }
+    if missing.is_empty() { return; }
+    let (client, site, p, hs) = (live.client.clone(), Site::from_env(), project.to_string(), missing.clone());
+    let got = live.handle.spawn(async move {
+        let api = sync::Api::new(site.api.clone(), share::credentials(&client, &site));
+        let status = api.blob_status(&p, &hs).await;
+        let yes = client.app_state().await.ok().map(|s| orig::ok_has(s.get(orig::OK_KEY).map(String::as_str), &p)).unwrap_or(false);
+        status.map(|s| (s, yes))
+    }).await;
+    let Ok(Ok((status, yes))) = got else { *missing_seen = None; return }; // asked again next look
+    match orig::weigh(&missing, &status, yes) {
+        Weighed::Nothing => {}
+        Weighed::Go(hashes) => entity.update(cx, |d, cx| { d.online.held = Some((hashes, 0)); d.online.go = true; cx.notify(); }),
+        Weighed::Ask { hashes, bytes } => entity.update(cx, |d, cx| { d.online.held = Some((hashes, bytes)); cx.notify(); }),
+    }
+}
+
+/// Files now in Audio Files go into the app (as an import does), then the timeline plays and draws them.
+async fn take_in(live: &Arc<Live>, paths: Vec<std::path::PathBuf>, rate: f64, hooks: &Hooks, cx: &mut AsyncApp) {
+    let mut peaks = vec![];
+    for p in paths {
+        let at = p.clone();
+        let Ok(bytes) = cx.background_executor().spawn(async move { std::fs::read(at) }).await else { continue };
+        let name = p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+        if let Ok((h, _, pk)) = live.clone().import(name, bytes, if rate > 0.0 { rate } else { 48000.0 }).await { peaks.push((h, pk)); }
+    }
+    cx.update(|cx| (hooks.took)(cx, peaks));
+}
+
+/// Download Originals (or a small enough set): each held file into Audio Files, into the app, onto the timeline.
+fn bring(entity: &Entity<Doc>, live: &Arc<Live>, project: &str, hooks: &Hooks, cx: &mut AsyncApp) {
+    let Some((hashes, _)) = cx.update(|cx| entity.read(cx).online.held.clone()) else { return entity.update(cx, |d, _| d.online.go = false) };
+    let (song, folder) = cx.update(|cx| { let d = entity.read(cx); (d.song.clone(), d.folder()) });
+    let total = hashes.len();
+    entity.update(cx, |d, cx| { d.online.bringing = Some((0, total)); cx.notify(); });
+    let names: HashMap<String, String> = hashes.iter().map(|h| (h.clone(), editor_core::quick::file_name(&song, h))).collect();
+    let (client, site, p, dir) = (live.client.clone(), Site::from_env(), project.to_string(), folder.join("Audio Files"));
+    let came: Arc<Mutex<Vec<std::path::PathBuf>>> = Arc::default();
+    let c2 = came.clone();
+    let job = live.handle.spawn(async move {
+        let net = Net::of(&site, share::credentials(&client, &site));
+        orig::bring(&net, &p, &hashes, &names, &dir, move |_, path| c2.lock().unwrap().push(path.to_path_buf())).await
+    });
+    let (weak, live, hooks, rate) = (entity.downgrade(), live.clone(), hooks.clone(), song.rate);
+    cx.spawn(async move |cx| {
+        // Each file goes into the app as it lands, so the project plays it at once.
+        let mut done = 0;
+        loop {
+            let finished = job.is_finished();
+            let landed: Vec<std::path::PathBuf> = std::mem::take(&mut *came.lock().unwrap());
+            if !landed.is_empty() {
+                done += landed.len();
+                take_in(&live, landed, rate, &hooks, cx).await;
+                if weak.update(cx, |d, cx| { d.online.bringing = Some((done, total)); cx.notify(); }).is_err() { return; }
+            }
+            if finished { break; }
+            cx.background_executor().timer(Duration::from_millis(400)).await;
+        }
+        let failed = job.await.unwrap_or_default();
+        let line = if failed.is_empty() { format!("Downloaded the originals: {}.", files(done)) }
+            else { format!("Downloaded {} of the originals. Couldn't download {}.", files(done), failed.join(", ")) };
+        let _ = weak.update(cx, |d, cx| { d.online.bringing = None; d.online.go = false; d.online.held = None; cx.notify(); });
+        cx.update(|cx| (hooks.say)(cx, line));
+    }).detach();
+}
+
+/// The person's yes on the bar: kept for this project in the app's state, then the originals come down.
+pub fn download(doc: &Entity<Doc>, live: Option<Arc<Live>>, cx: &mut App) {
+    let project = doc.read(cx).edit.project_id().map(String::from);
+    doc.update(cx, |d, cx| { d.online.go = true; cx.notify(); });
+    if let (Some(l), Some(p)) = (live, project) {
+        let c = l.client.clone();
+        l.handle.spawn(async move {
+            let now = c.app_state().await.ok().and_then(|s| s.get(orig::OK_KEY).cloned());
+            let _ = c.app_state_set(orig::OK_KEY, Some(orig::ok_with(now.as_deref(), &p))).await;
+        });
+    }
+}
+
+/// A named version's mix: the version goes to the server, the app makes the mix, it goes up onto the version.
+fn make_mix(entity: &Entity<Doc>, live: &Arc<Live>, project: &str, id: String, hooks: &Hooks, cx: &mut AsyncApp) {
+    let line = Arc::new(Mutex::new(String::new()));
+    let (v, song, name) = cx.update(|cx| {
+        let d = entity.read(cx);
+        (d.versions().find(|v| v.id == id).cloned(), d.song.clone(), d.name().to_string())
+    });
+    entity.update(cx, |d, cx| { d.online.want_mix.retain(|x| x != &id); if v.is_some() { d.online.making = Some(line.clone()); } cx.notify(); });
+    let Some(v) = v else { return };
+    let vname = v.name.clone().unwrap_or_default();
+    if song.clips.is_empty() { return entity.update(cx, |d, _| d.online.making = None); }
+    let (weak, live, hooks, project) = (entity.downgrade(), live.clone(), hooks.clone(), project.to_string());
+    cx.spawn(async move |cx| {
+        let set = |t: String| *line.lock().unwrap() = format!("“{vname}”: {t}");
+        set("Making the mix…".into());
+        // The mix: a float WAV for the levels and the AAC copy for listening, made by the app (Send for Review's).
+        let mut eo = crate::panels::export::ExportOpts::new(&song);
+        eo.kind = crate::panels::export::Kind::Mix;
+        eo.format = crate::panels::export::Format::Float32;
+        eo.m4a = true;
+        let job = eo.job(&name, None);
+        let l2 = line.clone();
+        let vn = vname.clone();
+        let progress = Rc::new(move |p: f64| *l2.lock().unwrap() = format!("“{vn}”: Making the mix… {:.0}%", p * 100.0));
+        let cancel = Arc::new(AtomicBool::new(false));
+        let done = crate::mix_render::render_in_app(live.clone(), song.clone(), job, eo.printed, false, cancel, progress, cx).await;
+        let made = done.and_then(|d| { let m = editor_core::review::made_files(&d); if m.is_err() { editor_core::review::clean_files(&d); } m });
+        let result: Result<String, String> = match made {
+            Err(e) => Err(e),
+            Ok((wav, m4a)) => {
+                set("Reading the mix…".into());
+                let (w2, m2) = (wav.clone(), m4a.clone());
+                let mix = cx.background_executor().spawn(async move { editor_core::review::prepare(&w2, &m2) }).await;
+                let r = match mix {
+                    Err(e) => Err(e),
+                    Ok(mix) => {
+                        let (client, site, base, st) = (live.client.clone(), Site::from_env(), editor_core::review::base_info(&song), line.clone());
+                        let vn = vname.clone();
+                        let job = live.handle.spawn(async move {
+                            let net = Net::of(&site, share::credentials(&client, &site));
+                            let server = vm::save_on_server(&net, &project, &v).await?;
+                            vm::send(&net, &project, &server, &mix, &base, move |t| *st.lock().unwrap() = format!("“{vn}”: {t}")).await.map(|_| server)
+                        });
+                        job.await.map_err(|e| e.to_string()).and_then(|r| r.map_err(|e| e.text()))
+                    }
+                };
+                // A version's mix isn't an export: the files go once the server has it.
+                for f in [&wav, &m4a] { let _ = std::fs::remove_file(f); }
+                r
+            }
+        };
+        let said = match &result { Ok(_) => format!("“{vname}” has its mix for listening."), Err(e) => vm::failed_line(&vname, e.trim_end_matches('.')) };
+        let _ = weak.update(cx, |d, cx| {
+            d.online.making = None;
+            if let Ok(server) = result { d.online.mixes.insert(id.clone(), server); }
+            cx.notify();
+        });
+        cx.update(|cx| (hooks.say)(cx, said));
+    }).detach();
+}
+
+/// Listen: the version's mix comes in (kept by its hash in the app's data folder), into the app, and plays to this
+/// person as a one-track project in the place of the version's Preview.
+fn listen_to(entity: &Entity<Doc>, live: &Arc<Live>, project: &str, id: String, hooks: &Hooks, cx: &mut AsyncApp) {
+    let (server, name, bpm) = cx.update(|cx| {
+        let d = entity.read(cx);
+        (d.online.mixes.get(&id).cloned(), d.versions().find(|v| v.id == id).and_then(|v| v.name.clone()).unwrap_or_default(), d.song.bpm)
+    });
+    let Some(server) = server else { return entity.update(cx, |d, _| d.online.listen = None) };
+    entity.update(cx, |d, cx| { d.online.listening = true; cx.notify(); });
+    let (weak, live, hooks) = (entity.downgrade(), live.clone(), hooks.clone());
+    let (client, site, p, dir) = (live.client.clone(), Site::from_env(), project.to_string(), editor_core::session::default_data_dir().join("Mixes"));
+    cx.spawn(async move |cx| {
+        let job = live.handle.spawn(async move {
+            let net = Net::of(&site, share::credentials(&client, &site));
+            vm::fetch_mix(&net, &p, &server, &dir).await
+        });
+        let got = job.await.map_err(|e| e.to_string()).and_then(|r| r);
+        let got = match got {
+            Ok((path, hash, _)) => {
+                let bytes = cx.background_executor().spawn(async move { std::fs::read(path) }).await.map_err(|e| e.to_string());
+                match bytes {
+                    Ok(b) => live.clone().import(format!("{name}.m4a"), b, 48000.0).await.map_err(|e| e.to_string()).map(|(h, frames, pk)| (h, frames, pk, hash)),
+                    Err(e) => Err(e),
+                }
+            }
+            Err(e) => Err(e),
+        };
+        let line = match got {
+            Ok((h, frames, pk, _)) => {
+                cx.update(|cx| (hooks.took)(cx, vec![(h.clone(), pk)]));
+                let (song, tl) = vm::listen_song(&h, frames, bpm);
+                let _ = weak.update(cx, |d, cx| {
+                    d.hear_before = None;
+                    d.preview = Some(logic::Preview { id: format!("{LISTEN}{id}"), name: format!("the mix of “{name}”"), song, tl });
+                    d.last_step = Some(format!("Listening to the mix of “{name}”"));
+                    d.changed(cx);
+                });
+                None
+            }
+            Err(e) => Some(format!("Couldn't play the mix of “{name}”: {e}.")),
+        };
+        let _ = weak.update(cx, |d, cx| { d.online.listen = None; d.online.listening = false; cx.notify(); });
+        if let Some(l) = line { cx.update(|cx| (hooks.say)(cx, l)); }
+    }).detach();
+}
+
+/// A Preview's id when it is Listen's (the banner shows Back only).
+pub const LISTEN: &str = "listen:";
+
+/// The bar over the timeline while originals wait for Download Originals, or come down.
+pub fn originals_bar(doc: &Entity<Doc>, live: LiveOf, cx: &App) -> Option<gpui::AnyElement> {
+    let o = &doc.read(cx).online;
+    let text: SharedString = match (o.bringing, &o.held) {
+        (Some((n, total)), _) => format!("Downloading the originals: {n} of {}…", files(total)).into(),
+        (None, Some((hashes, bytes))) if !o.go && !o.not_now => orig::bar_text(*bytes, hashes.len()).into(),
+        _ => return None,
+    };
+    let asking = o.bringing.is_none();
+    let (d1, d2) = (doc.clone(), doc.clone());
+    Some(
+        div().id("originals-bar").flex().flex_none().flex_wrap().items_center().gap(theme::sp(2.5)).px(theme::sp(3.)).py(theme::sp(1.5))
+            .bg(theme::c(theme::FILL_2)).border_b_1().border_color(theme::c(theme::EDGE)).text_size(px(theme::T_BASE)).text_color(theme::c(theme::FG))
+            .child(div().flex_1().min_w_0().child(text))
+            .when(asking, |d| d
+                .child(Push::new("originals-download", "Download Originals").small().tone(Tone::Main).on_click(move |_, _, cx| { let l = live(cx); download(&d1, l, cx); }))
+                .child(Push::new("originals-later", "Not Now").small().on_click(move |_, _, cx| d2.update(cx, |d, cx| { d.online.not_now = true; cx.notify(); }))))
+            .into_any_element(),
+    )
+}
+
+/// `TOGEDA_FAKE_ONLINE`: what the services would bring, made up, for screen checks with no app or services (a
+/// reviewer's comment and reply, 2.4 GB of originals held, the newest named version with a mix).
+fn fake(doc: &Entity<Doc>, cx: &mut App) {
+    doc.update(cx, |d, cx| {
+        let now = crate::panels::now_ms() / 1000.0;
+        let reviews = serde_json::json!([{ "id": "r1", "n": 2, "reviewers": [{ "id": "p1", "name": "Ben" }], "comments": [
+            { "id": "c1", "parent": null, "reviewer": "p1", "at": 4.0, "until": 8.0, "body": "The kick is too loud in the second bar.", "done": false, "created": now - 600.0 },
+            { "id": "c2", "parent": "c1", "reviewer": null, "author": "Anna", "at": null, "body": "Turned it down, have a listen.", "done": false, "created": now - 300.0 },
+        ]}]);
+        let song = d.song.clone();
+        d.online.reviews = review_back::threads(&reviews, &song);
+        d.online.held = Some((vec!["a".repeat(64), "b".repeat(64), "c".repeat(64)], 2_400_000_000));
+        d.online.edits = true;
+        if d.versions().all(|v| v.kind != "named") { let _ = logic::save_named(&mut d.edit, "Verse done"); }
+        let newest = d.versions().rfind(|v| v.kind == "named").map(|v| v.id.clone());
+        if let Some(id) = newest { d.online.mixes.insert(id, "fake".into()); }
+        cx.notify();
+    });
+}
+
+fn files(n: usize) -> String { if n == 1 { "1 file".into() } else { format!("{n} files") } }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui::TestAppContext;
+
+    fn doc(cx: &mut TestAppContext) -> (Entity<Doc>, tempfile::TempDir) {
+        let dir = tempfile::tempdir().unwrap();
+        let file = crate::fixture::make_project(dir.path(), "Night Drive").unwrap().togeda;
+        (cx.new(|_| Doc::open(&file, "anna").unwrap()), dir)
+    }
+
+    #[gpui::test]
+    fn the_bar_asks_until_download_or_not_now(cx: &mut TestAppContext) {
+        let (d, _dir) = doc(cx);
+        let none: LiveOf = Rc::new(|_| None);
+        cx.update(|cx| assert!(originals_bar(&d, none.clone(), cx).is_none(), "nothing held, no bar"));
+        d.update(cx, |d, _| d.online.held = Some((vec!["a".repeat(64)], 3_000_000_000)));
+        cx.update(|cx| assert!(originals_bar(&d, none.clone(), cx).is_some(), "held: the bar asks"));
+        cx.update(|cx| download(&d, None, cx));
+        assert!(d.read_with(cx, |d, _| d.online.go));
+        cx.update(|cx| assert!(originals_bar(&d, none.clone(), cx).is_none(), "going: no question"));
+        d.update(cx, |d, _| { d.online.bringing = Some((1, 3)); });
+        cx.update(|cx| assert!(originals_bar(&d, none.clone(), cx).is_some(), "coming down: the bar counts"));
+        d.update(cx, |d, _| { d.online.bringing = None; d.online.go = false; d.online.not_now = true; });
+        cx.update(|cx| assert!(originals_bar(&d, none, cx).is_none(), "Not Now hides it"));
+    }
+
+    #[gpui::test]
+    fn reviewers_comments_join_the_chat_with_their_review(cx: &mut TestAppContext) {
+        let (d, _dir) = doc(cx);
+        d.update(cx, |d, _| {
+            let reviews = serde_json::json!([{ "id": "r1", "n": 2, "reviewers": [{ "id": "p1", "name": "Ben" }],
+                "comments": [{ "id": "c1", "parent": null, "reviewer": "p1", "at": 0.0, "until": null, "body": "Nice start", "done": false, "created": 50.0 }] }]);
+            let song = d.song.clone();
+            d.online.reviews = review_back::threads(&reviews, &song);
+        });
+        let msgs = d.read_with(cx, |d, _| crate::panels::side::chat(&d.song, &threads(d), &d.user, &d.reads));
+        let m = msgs.iter().find(|m| m.body == "Nice start").expect("the reviewer's comment is in the Chat");
+        assert_eq!((m.author.as_str(), m.place.as_deref()), ("Ben", Some("Review v2 · Bar 1")));
+        assert!(m.new && !m.mine);
+        assert_eq!(d.read_with(cx, |d, _| d.unread()), 1);
+    }
+
+    #[gpui::test]
+    fn a_named_version_waits_for_its_mix_only_when_the_project_is_online(cx: &mut TestAppContext) {
+        let (d, _dir) = doc(cx);
+        d.update(cx, |d, _| d.online.saved("v1".into()));
+        assert!(d.read_with(cx, |d, _| d.online.want_mix.is_empty()), "only here: no mix");
+        d.update(cx, |d, _| { d.online.edits = true; d.online.saved("v2".into()); });
+        assert_eq!(d.read_with(cx, |d, _| d.online.want_mix.clone()), vec!["v2".to_string()]);
+    }
+}
