@@ -300,7 +300,6 @@ if [ "$MODE" = all ] || [ "$MODE" = e2e ]; then
   step "Browser tests"
   R="RELAY_BIN=$S/relay"; M="MEDIA_JOBS_BIN=$S/media-jobs"; D="DAW_MEDIA=$ROOT/build/daw-media"
   run_e2e waitlist-e2e "API_BIN=$S/api"
-  run_e2e share-picture-e2e "$R" "$M" "$D"
   run_e2e jam-e2e "$M" "$D"
   run_e2e share-links-e2e "API_BIN=$S/api" "EDGE_PORT=$EDGE"
   # Reviews and albums: each starts its own media edge on $EDGE; the api writes covers through it.

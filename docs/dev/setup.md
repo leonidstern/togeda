@@ -73,18 +73,8 @@ RELAY_BIN=services/target/debug/relay node web/scripts/sync-e2e.mjs http://local
 #   EXTRA="" cat_ conform-v1.mp4 lead1 flash lead2 A B C D E
 #   EXTRA=",eq=brightness=0.03:contrast=1.05" cat_ conform-v2.mp4 lead1 flash lead2 A2 X E C D
 
-# Share Copy: the copy made in the browser, uploaded, checked by media-jobs,
-# and played by a second person on the same frames (its own relay :8101,
-# media-jobs :8102 and the media edge on :8787). Optional screenshot folder.
-RELAY_BIN=services/target/debug/relay MEDIA_JOBS_BIN=services/target/debug/media-jobs \
-  DATABASE_URL=... MEDIA_TOKEN_SECRET=dev node web/scripts/share-picture-e2e.mjs http://localhost:4173/
-# The guide's share pictures use a 1080p clip, so they show a 720p copy:
-#   ffmpeg -i web/scripts/fixtures/picture.mp4 -vf scale=1920:1080:flags=neighbor \
-#     -c:v libvpx-vp9 -b:v 2M -timecode 01:00:00:00 /tmp/picture-1080.mp4
-#   PICTURE_VIDEO=/tmp/picture-1080.mp4 ... share-picture-e2e.mjs http://localhost:4173/ docs/guide/images
-
-# Share links: /p/<song-name>/<code>, its preview card, a visitor joining,
-# an older link, Make New Link. With API_BIN it starts its own media edge,
+# Share links: /p/<song-name>/<code>, its preview card, a visitor opening the
+# listen view, an older link, Make New Link (set up through the api). With API_BIN it starts its own media edge,
 # api (:8093) and the built app behind the Pages Functions (wrangler pages dev
 # web/dist --cwd edge/pages, :8798), so the preview tags are checked too.
 API_BIN=services/target/debug/api DATABASE_URL=... MEDIA_TOKEN_SECRET=dev \
@@ -270,7 +260,9 @@ with the load average and the busiest processes at that moment (Ableton Live
 or a browser left open slows everything; the summary names them):
 
 - `perf-relay.mjs`: edit and presence latency (p50, max) at 20 edits a
-  second with Postgres 10 ms away (a TCP proxy that delays each packet).
+  second with Postgres 10 ms away (a TCP proxy that delays each packet),
+  between two windows of the app's sync client (crates/sync
+  examples/relay_perf.rs).
 - `perf-native.mjs`: the native editor.
 
 `perf-compare.mjs` then compares `perf.json` with the previous run's (normally
