@@ -731,10 +731,10 @@ const script = [
   // automation and warp
   S("auto", ["auto", "{P}", "kick"]),
   S("auto", ["auto", "{P}", "kick", "vol", "1.1.4=0", "5=-6", "9.3=-12"], { write: true }),
-  S("auto", ["auto", "{P}", "kick", "pan", "2=-1", "6=0.5", "8=3"], { write: true }),
+  S("auto", ["auto", "{P}", "kick", "pan", "2.1.2=-1", "6.1.2=0.5", "8.1.2=3"], { write: true }),
   S("auto", ["auto", "{P}", "kick"]), S("auto", ["auto", "{P}", "kick", "vol"]),
   S("auto", ["auto", "{P}", "kick", "vol", "--clear", "--from", "4", "--to", "6"], { write: true }),
-  S("auto", ["auto", "{P}", "main", "vol", "3=-2", "7=-9.55"], { write: true }),
+  S("auto", ["auto", "{P}", "main", "vol", "3.1.2=-2", "7.1.2=-9.55"], { write: true }),
   S("auto", ["auto", "{P}", "main"]),
   S("auto", ["auto", "{P}", "snare", "vol", "oops"], { write: true }),
   S("auto", ["auto", "{P}", "snare", "vol", "3=abc"], { write: true }),

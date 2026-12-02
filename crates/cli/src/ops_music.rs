@@ -218,7 +218,7 @@ fn brief(o: &mut Open, a: &Args) -> Result<Out> {
 
 fn time(o: &mut Open, a: &Args) -> Result<Out> {
     let op = a.pos.first().map(String::as_str);
-    if matches!(op, Some("insert") | Some("delete")) && o.ed.has_written_auto() { bail!("time {}: this project has written automation ranges (from the window), which the Rust CLI doesn't settle yet", op.unwrap()); }
+    if matches!(op, Some("insert") | Some("delete")) { o.ed.settle_auto_all(); }
     let sg = song(o);
     match op {
         Some("insert") => {

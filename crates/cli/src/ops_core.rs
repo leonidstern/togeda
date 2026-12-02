@@ -454,7 +454,7 @@ fn section(o: &mut Open, a: &Args) -> Result<Out> {
     let sec = find(&sg, &first)?;
     let Some((ts, te)) = section_span(&sg, &sec.key) else { bail!("{} has no length", sec.name) };
     let mk = sg.markers.iter().find(|m| m.id == sec.key).cloned().unwrap();
-    if o.ed.has_written_auto() { bail!("section {op}: this project has written automation ranges (from the window), which the Rust CLI doesn't settle yet"); }
+    o.ed.settle_auto_all();
     if op == "duplicate" { o.ed.copy_song_range(ts, te, te, Some(&mk)); }
     else if op == "delete" { o.ed.delete_song_range(Some(&sec.key), ts, te); }
     else {

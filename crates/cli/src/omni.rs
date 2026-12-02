@@ -221,7 +221,7 @@ pub fn patch(o: &mut Open, tid: &str, tr: &Track, s: &FxSlot, name: &str, a: &Ar
         let hint = |g: &str, n: &str| -> bool {
             let n = n.to_lowercase();
             let any = |w: &[&str]| w.iter().any(|x| n.contains(x));
-            let word = |w: &str| n.match_indices(w).any(|(i, _)| { let b = n.as_bytes(); (i == 0 || !(b[i - 1].is_ascii_alphanumeric() || b[i - 1] == b'_')) });
+            let word = |w: &str| n.match_indices(w).any(|(i, _)| { let b = n.as_bytes(); i == 0 || !(b[i - 1].is_ascii_alphanumeric() || b[i - 1] == b'_') });
             match g {
                 "top" => any(&["shak", "hat", "tick", "maraca", "cabasa", "tamb", "seed", "rattle"]),
                 "rim" => word("rim") || any(&["clack", "stick", "click", "snap", "knock", "wood"]),
