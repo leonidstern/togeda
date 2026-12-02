@@ -300,7 +300,9 @@ pub fn waveform_options(lab: &mut Lab, _: &mut Window, _: &mut Context<Lab>) -> 
     let drawing = waveform_drawing(lab);
     let names = clip_names(lab);
     let midi = midi_looks(lab);
+    let marks = loop_marks(lab);
     div().flex().flex_col()
+        .child(section("Clip loop mark: what the mark at a clip's top right looks like (Bass, then Drums looped twice)", marks))
         .child(section("MIDI clips on the timeline", midi))
         .child(section("Clip names: where and how the name sits (today's filled waveform)", names))
         .child(section("How the waveform is drawn: whole project · default zoom · one beat close up (Drums, then Vocal)", drawing))
@@ -620,6 +622,140 @@ pub(super) fn midi_looks(lab: &mut Lab) -> AnyElement {
             r = r.child(canvas(|_, _, _| (), move |b, _, window, cx| paint_midi_try(color, look, b, window, cx)).w(px(theme::H_TRACK * 3.5)).h(px(h)).flex_none());
         }
         col = col.child(r);
+    }
+    col.into_any_element()
+}
+
+// ---------- The clip's loop mark (Leo 2026-12-02, on the little circular arrow at a clip's top right: "did we change
+// this loop designs? show options"). Real clips from the arrangement's painter (`paint_real`); LC1 is what it draws
+// today (app/draw.rs `paint_loop_corner`). The older "loop corner" section (L1-L6) tried where the mark sits and when
+// it shows; these try what it looks like.
+
+/// A real clip as the arrangement paints it, with this waveform ink (0.75 today), for options drawn over or round it.
+pub(super) fn paint_real(c: &Clip, color: u32, sound: Sound, ink: f32, b: gpui::Bounds<gpui::Pixels>, window: &mut Window, cx: &mut gpui::App) {
+    crate::app::with_lab_look(ink, 1.0, || crate::app::paint_lab_clip(c, color, false, Some(peaks(sound)), false, false, false, b, window, cx));
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Mark { Now, Cycle, Arrows, Notch, Hover, Count }
+
+fn rect(x: f32, y: f32, w: f32, h: f32) -> gpui::Bounds<gpui::Pixels> { gpui::Bounds::new(gpui::point(px(x), px(y)), gpui::size(px(w), px(h))) }
+
+/// Paints today's mark over with the name bar's color, so another can go in its place.
+fn hide_mark(window: &mut Window, x1: f32, y0: f32, color: u32) {
+    use editor_core::edit::{LOOP_GRAB, NAME_H};
+    window.paint_quad(gpui::fill(rect(x1 - LOOP_GRAB - 1.0, y0 + 1.0, LOOP_GRAB - 1.0, NAME_H - 2.0), theme::c(color))); // ds-ok: inside the clip's 2 px corner
+}
+
+/// A stroked line through `pts`.
+fn stroke(window: &mut Window, pts: &[(f32, f32)], ink: gpui::Hsla) {
+    let mut pb = gpui::PathBuilder::stroke(px(theme::LINE_W));
+    for (i, (x, y)) in pts.iter().enumerate() { let p = gpui::point(px(*x), px(*y)); if i == 0 { pb.move_to(p) } else { pb.line_to(p) } }
+    if let Ok(p) = pb.build() { window.paint_path(p, ink); }
+}
+
+/// The mark at a clip's right end `x1` (top `y0`): the hairline and the drawing, as `paint_loop_corner` places them.
+fn paint_mark(m: Mark, window: &mut Window, cx: &mut gpui::App, x1: f32, y0: f32, color: u32, looped: bool) {
+    use editor_core::edit::{LOOP_GRAB, NAME_H};
+    let ink = theme::ca(theme::PAGE, 0.85); // ds-ok: today's arrow ink
+    let (mx, my) = (x1 - LOOP_GRAB / 2.0, y0 + NAME_H / 2.0);
+    let hairline = |window: &mut Window| window.paint_quad(gpui::fill(rect(x1 - LOOP_GRAB, y0 + 3.0, theme::LINE_W, NAME_H - 6.0), theme::ca(theme::PAGE, 0.25))); // ds-ok: today's hairline
+    match m {
+        Mark::Now => {}
+        Mark::Cycle => {
+            // Logic's Cycle (the toolbar's loop-16): a rounded loop with a chevron on its top line, 10 x 6 here.
+            hide_mark(window, x1, y0, color);
+            hairline(window);
+            let (hw, rad) = (5.0f32, 3.0f32); // ds-ok: Cycle at the name bar's size
+            let (l, r) = (mx - hw + rad, mx + hw - rad);
+            let mut pts = vec![(l, my - rad), (r, my - rad)];
+            for i in 1..=12 { let a = (-90.0 + i as f32 * 15.0f32).to_radians(); pts.push((r + rad * a.cos(), my + rad * a.sin())); } // ds-ok: a half circle in 12 steps
+            pts.push((l, my + rad));
+            for i in 1..=12 { let a = (90.0 + i as f32 * 15.0f32).to_radians(); pts.push((l + rad * a.cos(), my + rad * a.sin())); } // ds-ok: a half circle in 12 steps
+            stroke(window, &pts, ink);
+            stroke(window, &[(mx - 0.5, my - rad - 1.5), (mx + 1.0, my - rad), (mx - 0.5, my - rad + 1.5)], ink); // ds-ok: the icon's chevron, scaled
+        }
+        Mark::Arrows => {
+            // Two small arrows, one each way (the common repeat sign).
+            hide_mark(window, x1, y0, color);
+            hairline(window);
+            let (a, b) = (mx - 4.0, mx + 4.0); // ds-ok: 8 px arrows
+            stroke(window, &[(a, my - 2.0), (b, my - 2.0)], ink); // ds-ok: 2 px above the middle
+            stroke(window, &[(b - 2.0, my - 4.0), (b, my - 2.0), (b - 2.0, my)], ink); // ds-ok: a 2 px head
+            stroke(window, &[(b, my + 2.0), (a, my + 2.0)], ink); // ds-ok: 2 px below the middle
+            stroke(window, &[(a + 2.0, my), (a, my + 2.0), (a + 2.0, my + 4.0)], ink); // ds-ok: a 2 px head
+        }
+        Mark::Notch => {
+            // No corner drawing: a notch in the top edge where the loop starts over (at the end, and at each repeat).
+            hide_mark(window, x1, y0, color);
+            let notch = |window: &mut Window, x: f32| {
+                let mut pb = gpui::PathBuilder::fill();
+                pb.move_to(gpui::point(px(x - 3.0), px(y0))); // ds-ok: a notch 6 px wide, 4 deep
+                pb.line_to(gpui::point(px(x + 3.0), px(y0))); // ds-ok: a notch 6 px wide
+                pb.line_to(gpui::point(px(x), px(y0 + 4.0))); // ds-ok: 4 px deep
+                pb.close();
+                if let Ok(p) = pb.build() { window.paint_path(p, ink); }
+            };
+            notch(window, x1 - 4.0); // ds-ok: clear of the 2 px corner
+        }
+        Mark::Hover => if !looped { hide_mark(window, x1, y0, color) },
+        Mark::Count => {
+            hide_mark(window, x1, y0, color);
+            let words = if looped { "×2" } else { "∞" };
+            let w = if looped { 12.0 } else { 9.0 }; // ds-ok: the words' width at 10 px
+            crate::app::lab_text(window, cx, words, x1 - w - 4.0, y0 + 2.0, theme::T_MICRO, theme::ca(theme::PAGE, 0.6)); // ds-ok: as the name, a little stronger
+        }
+    }
+}
+
+/// One option: the Bass as one clip, then the Drums looped twice (two passes, one clip).
+fn paint_marked(m: Mark, window: &mut Window, cx: &mut gpui::App, b: gpui::Bounds<gpui::Pixels>, gap: f32, plain_w: f32) {
+    let track = |k: usize| theme::TRACK[project::KEPT[k % project::KEPT.len()] as usize];
+    let (x0, y0, w, h) = (f32::from(b.origin.x), f32::from(b.origin.y), f32::from(b.size.width), f32::from(b.size.height));
+    let (bass, drums) = (track(1), track(5));
+    paint_real(&clip("lm-b", "Bass", Some(Sound::Bass)), bass, Sound::Bass, 0.75, rect(x0, y0, plain_w, h), window, cx); // ds-ok: today's ink
+    paint_mark(m, window, cx, x0 + plain_w, y0, bass, false);
+    // The looped clip: the same 8 beats twice; the seam's gap and the second pass's name painted over, as one clip.
+    let (lx, lw) = (x0 + plain_w + gap, w - plain_w - gap);
+    let half = (lw / 2.0).floor();
+    let name = if m == Mark::Hover { "Drums · looped · pointer over it" } else { "Drums · looped" };
+    let c = clip("lm-d", name, Some(Sound::Drums));
+    paint_real(&c, drums, Sound::Drums, 0.75, rect(lx, y0, half, h), window, cx); // ds-ok: today's ink
+    paint_real(&c, drums, Sound::Drums, 0.75, rect(lx + half, y0, lw - half, h), window, cx); // ds-ok: today's ink
+    let seam = lx + half;
+    hide_mark(window, seam, y0, drums); // the first pass's end is no clip end
+    let head = editor_core::edit::NAME_H;
+    window.paint_quad(gpui::fill(rect(seam - 2.0, y0, lw - half - editor_core::edit::LOOP_GRAB, head), theme::c(drums))); // ds-ok: over the 2 px corners
+    window.paint_quad(gpui::fill(rect(seam, y0, 1.0, h), theme::c(drums))); // ds-ok: the 1 px gap between clips
+    window.paint_quad(gpui::fill(rect(seam - 2.0, y0 + h - 2.0, 4.0, 2.0), theme::c(drums))); // ds-ok: the 2 px corners
+    if m == Mark::Notch {
+        let mut pb = gpui::PathBuilder::fill();
+        pb.move_to(gpui::point(px(seam - 3.0), px(y0))); // ds-ok: the same notch at the repeat
+        pb.line_to(gpui::point(px(seam + 3.0), px(y0))); // ds-ok: 6 px wide
+        pb.line_to(gpui::point(px(seam), px(y0 + 4.0))); // ds-ok: 4 px deep
+        pb.close();
+        if let Ok(p) = pb.build() { window.paint_path(p, theme::ca(theme::PAGE, 0.85)); } // ds-ok: today's arrow ink
+    }
+    paint_mark(m, window, cx, x0 + w, y0, drums, true);
+}
+
+fn loop_marks(lab: &mut Lab) -> AnyElement {
+    let opts = [
+        (Mark::Now, "LC1 · now: a hairline and a circular arrow"),
+        (Mark::Cycle, "LC2 · Logic's Cycle, as the toolbar's loop button (rec)"),
+        (Mark::Arrows, "LC3 · two small arrows, one each way"),
+        (Mark::Notch, "LC4 · no icon: a notch in the top edge where the loop starts over"),
+        (Mark::Hover, "LC5 · the mark only while the pointer is over the clip or it is selected"),
+        (Mark::Count, "LC6 · ∞ on a clip that can loop, the count (×2) on a looped one"),
+    ];
+    let mut col = div().flex().flex_col();
+    for (m, label) in opts {
+        say(lab, format!("Waveform options · Clip loop mark · {label}"));
+        let (plain_w, gap) = (theme::H_TRACK * 3.75, theme::H_TRACK * 0.25);
+        let w = plain_w + gap + theme::H_TRACK * 6.0;
+        col = col.child(div().flex().items_center().gap(theme::sp(2.)).border_b_1().border_color(theme::c(theme::FILL_2)).py(theme::sp(0.5))
+            .child(div().w(px(theme::H_TRACK * 4.0)).flex_none().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).child(label))
+            .child(canvas(|_, _, _| (), move |b, _, window, cx| paint_marked(m, window, cx, b, gap, plain_w)).w(px(w)).h(px(theme::H_TRACK - 2.0)).flex_none()));
     }
     col.into_any_element()
 }
