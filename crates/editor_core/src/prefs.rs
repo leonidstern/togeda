@@ -82,10 +82,7 @@ mod tests {
         for i in 0..8 { assert_eq!(get(&format!("k{i}")), Some(Value::from(199)), "k{i}"); }
         assert!(!d.path().join("editor-prefs.json.tmp").exists());
     }
-}
 
-#[cfg(test)]
-mod tests {
     #[test]
     fn an_old_prefs_file_moves_into_the_one_folder() {
         let old = std::path::PathBuf::from("/tmp").join(format!("togeda-oldprefs-{}", std::process::id()));
