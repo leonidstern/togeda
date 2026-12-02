@@ -561,7 +561,12 @@ impl DevicePanel {
         let Some(t) = self.track(cx) else { return };
         let cs = cards(&t);
         let what = match units.as_slice() {
-            [u] => match cs.iter().find(|c| &c.unit() == u) { Some(c @ Card::Rack { .. }) => format!("Delete {} and Its Plug-ins", c.name()), Some(c) => format!("Delete {}", c.name()), None => return },
+            [u] => match cs.iter().find(|c| &c.unit() == u) {
+                Some(c @ Card::Rack { .. }) => format!("Delete {} and Its Plug-ins", c.name()),
+                Some(c) => format!("Delete {}", c.name()),
+                // A plug-in inside a rack.
+                None => match t.fx.iter().find(|s| &s.key == u) { Some(s) => format!("Delete {}", slot_card(s).name()), None => return },
+            },
             [] => return,
             _ => format!("Delete {} Plug-ins", units.len()),
         };
@@ -570,7 +575,9 @@ impl DevicePanel {
     }
     /// Cmd+G: the picked plug-ins (or the one a menu was opened on) into a new rack. Racks don't nest.
     fn group(&mut self, units: Vec<String>, cx: &mut Context<Self>) {
-        let keys: Vec<String> = units.into_iter().filter(|u| !u.starts_with("rack:")).collect();
+        let Some(tr) = self.track(cx) else { return };
+        // Racks don't nest, and a plug-in already in a rack stays there (its rack would be left empty).
+        let keys: Vec<String> = units.into_iter().filter(|u| tr.fx.iter().any(|s| &s.key == u && s.rack.is_none())).collect();
         if keys.is_empty() { return; }
         let mut made = None;
         self.write("Group Plug-ins", cx, |e, t| made = e.group_fx(t, &keys));
@@ -706,7 +713,7 @@ impl DevicePanel {
         v.push(MenuItem::new("Move Left", run(|p, c, _, cx| p.move_by(c, -1, cx))).disabled(first));
         v.push(MenuItem::new("Move Right", run(|p, c, _, cx| p.move_by(c, 1, cx))).disabled(last));
         v.push(MenuItem::Divider);
-        if let Card::Slot { .. } = card {
+        if matches!(card, Card::Slot { .. }) && !in_rack {
             let (this, u) = (this.clone(), units.clone());
             v.push(MenuItem::new(if several { "Group Selected Plug-ins" } else { "Group Plug-ins" }, move |_, cx| {
                 let _ = this.update(cx, |p, cx| { p.menu = None; p.group(u.clone(), cx) });
