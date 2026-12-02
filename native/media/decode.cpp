@@ -66,9 +66,18 @@ public:
         if (open_) drwav_uninit(&wav_);
     }
     bool open(Reader& r) {
-        if (!drwav_init_with_metadata(&wav_, onRead, onSeek<drwav_seek_origin>,
-                                      onTell<drwav_int64>, &r, 0, nullptr))
-            return false;
+        // RF64 past 4 GB (deeper recs 11): dr_wav, reading metadata, skips the data chunk by its 32-bit size
+        // (0xFFFFFFFF), lands inside the samples and reads them as chunks until it gives up. While it opens, a
+        // forward seek of 2 GB or more (only ever that skip) fails here, so it stops at the data chunk as it does
+        // for a smaller file; RF64's own chunks (ds64, fmt, bext) come before the data.
+        uint8_t head[4] = {};
+        const size_t got = r.read(head, 4);
+        if (!r.seek(0, 0)) return false;
+        guard_.inner = &r;
+        guard_.on = got == 4 && (!std::memcmp(head, "RF64", 4) || !std::memcmp(head, "BW64", 4));
+        const bool ok = drwav_init_with_metadata(&wav_, onRead, onSeek<drwav_seek_origin>, onTell<drwav_int64>, &guard_, 0, nullptr);
+        guard_.on = false;
+        if (!ok) return false;
         open_ = true;
         info_.format = wav_.container == drwav_container_aiff ? Format::Aiff : Format::Wav;
         info_.rate = wav_.sampleRate;
@@ -93,6 +102,15 @@ public:
     bool seekFrame(uint64_t frame) override { return drwav_seek_to_pcm_frame(&wav_, frame) == DRWAV_TRUE; }
 
 private:
+    // The reader dr_wav reads through (it keeps a pointer to it): `on` only while it opens.
+    struct Guard : Reader {
+        Reader* inner = nullptr;
+        bool on = false;
+        size_t read(void* dst, size_t n) override { return inner->read(dst, n); }
+        bool seek(int64_t offset, int origin) override { return !(on && origin == 1 && offset >= 0x7FFFFFFF) && inner->seek(offset, origin); }
+        int64_t tell() override { return inner->tell(); }
+    };
+    Guard guard_;
     drwav wav_{};
     bool open_ = false;
 };

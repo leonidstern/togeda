@@ -1,5 +1,6 @@
 #include "daw/export.h"
 #include "daw/simd.h"
+#include "daw/wav.h"
 #if defined(__aarch64__)
 #include <arm_neon.h>
 #elif defined(__SSE__)
@@ -555,29 +556,33 @@ uint8_t* tag(uint8_t* p, const char* t) {
 
 int wavHeader(uint8_t* out, int channels, int rate, SampleFormat fmt, int64_t frames) {
     const bool flt = fmt == SampleFormat::Float32;
-    const uint32_t bytes = flt ? 4 : fmt == SampleFormat::Int16 ? 2 : 3;
-    const uint32_t data = uint32_t(frames) * uint32_t(channels) * bytes;
-    const uint32_t pad = data & 1;  // the caller appends one zero byte
+    const uint64_t bytes = flt ? 4 : fmt == SampleFormat::Int16 ? 2 : 3;
+    const uint64_t data = uint64_t(std::max<int64_t>(0, frames)) * uint64_t(channels) * bytes;
+    const uint64_t pad = data & 1;  // the caller appends one zero byte
+    const uint64_t riff = (flt ? 50 : 36) + data + pad;
+    // Past a WAV's 4 GB: RF64 (EBU 3306), the 64-bit sizes in a ds64 chunk after WAVE (deeper recs 11).
+    const bool big = riff > wav::kRiffLimit;
     uint8_t* p = out;
-    p = tag(p, "RIFF");
-    p = put32(p, (flt ? 50 : 36) + data + pad);
+    p = tag(p, big ? "RF64" : "RIFF");
+    p = put32(p, big ? 0xFFFFFFFFu : uint32_t(riff));
     p = tag(p, "WAVE");
+    if (big) p = wav::ds64(p, riff + wav::kDs64, data, uint64_t(frames));
     p = tag(p, "fmt ");
     p = put32(p, flt ? 18 : 16);
     p = put16(p, flt ? 3 : 1);
     p = put16(p, uint32_t(channels));
     p = put32(p, uint32_t(rate));
-    p = put32(p, uint32_t(rate) * uint32_t(channels) * bytes);
-    p = put16(p, uint32_t(channels) * bytes);
-    p = put16(p, bytes * 8);
+    p = put32(p, uint32_t(rate) * uint32_t(channels) * uint32_t(bytes));
+    p = put16(p, uint32_t(channels) * uint32_t(bytes));
+    p = put16(p, uint32_t(bytes) * 8);
     if (flt) {
         p = put16(p, 0);
         p = tag(p, "fact");
         p = put32(p, 4);
-        p = put32(p, uint32_t(frames));
+        p = put32(p, big ? 0xFFFFFFFFu : uint32_t(frames));
     }
     p = tag(p, "data");
-    p = put32(p, data);
+    p = put32(p, big ? 0xFFFFFFFFu : uint32_t(data));
     return int(p - out);
 }
 

@@ -144,17 +144,15 @@ without Supabase. `?record=1` shows the hidden recording controls.
 
 Every pull request gets one comment, edited on each push, that compares it
 with main's last build of each part: the web app's size (gzip, by kind and by
-built file, and the source files that grew), the togeda CLI's bundle and
-Loro, togeda-render's size and the functions that grew, the headless
-`togeda`'s instruction counts (valgrind, Node in V8's predictable mode: the
-same on every run within about 0.01%, so a 2% change is real), and unused
+built file, and the source files that grew), togeda-render's size and the
+functions that grew, and unused
 TypeScript (knip, `knip.json`), Rust crates (cargo machete) and C++ functions
 that the PR adds. The C++ list comes from an -O0 Linux build of
 native/ whose links print what they keep; a function whose name is written
 more than twice in native/ is left out, since a Mac or
 Windows build may call it. It only advises: CI never fails
 on it. The web and services jobs in ci.yml write their parts, optimize.yml
-the native one (only when native/ or the headless CLI changed); main
+the native one (only when native/ changed); main
 keeps its numbers 90 days as `optimize-<part>` artifacts. `/review` adds a
 Claude read of those numbers and the diff. Locally:
 
@@ -284,7 +282,7 @@ or a browser left open slows everything; the summary names them):
   (her commits a second, his busy %).
 - `perf-relay.mjs`: edit and presence latency (p50, max) at 20 edits a
   second with Postgres 10 ms away (a TCP proxy that delays each packet).
-- `perf-headless.mjs`, `perf-native.mjs`: the agents' command line and the native editor.
+- `perf-native.mjs`: the native editor.
 
 `perf-compare.mjs` then compares `perf.json` with the previous run's (normally
 last night's) and writes `perf.txt`, also the last part of `summary.txt`:

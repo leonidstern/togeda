@@ -221,7 +221,7 @@ impl InfoBar {
                 crate::navgrab::RangeEdit::Length => ("Length", timefmt::length(map, r.s, r.e - r.s)),
             }
         };
-        let field = cx.new(|cx| { let mut t = TextField::new(label, cx); t.set_text(text, cx); t.select_whole(cx); t });
+        let field = cx.new(|cx| { let mut t = TextField::new(label, cx); t.inline(crate::kit::theme::T_XS, 18.0, false); t.digits = true; t.set_text(text, cx); t.select_whole(cx); t });
         cx.subscribe(&field, move |this: &mut Self, _, ev: &FieldEvent, cx| {
             match ev {
                 FieldEvent::Submit(s) => { if this.apply_edit(which, s, cx) { this.edit = None; } }
@@ -294,7 +294,7 @@ impl Render for InfoBar {
             Some(d) => {
                 let d = d.read(cx);
                 let sel = match &d.range { Some(r) => time_selection(&d.song, r.s, r.e), None => selection(&d.song, d.selected_clips.ids()) };
-                (sel, Some(if d.edit.held().is_some() { "Not saved: another project’s file is in the way" } else if d.dirty() { "Saving…" } else { "Saved" }))
+                (sel, Some(if d.edit.read_only().is_some() { "Read-only: edits aren’t saved. File › Save a Copy…" } else if d.edit.held().is_some() { "Not saved: another project’s file is in the way" } else if d.dirty() { "Saving…" } else { "Saved" }))
             }
             None => (None, None),
         };

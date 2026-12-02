@@ -10,7 +10,9 @@ your plug-ins, or leave them out.
 Export window. Or press **Cmd+Option+B**, Bounce Mix in Pro Tools
 (**Cmd+Shift+E** with Live keys, **Cmd+B** with Logic keys). The settings
 are on the left. On the right are the files you'll get, with their names,
-mono or stereo, and the plug-ins in each.
+mono or stereo, and the plug-ins in each. The window opens with the choices
+you made last time in this project: what, range, tail, format and the tracks
+you left out.
 
 ![Export](images/export.png)
 
@@ -94,6 +96,16 @@ counted from the project's Start Timecode (see [Start timecode and time
 stamps](04-picture.md#start-timecode-and-time-stamps)). In Pro Tools,
 **Spot to Original Time Stamp** puts the files where they were in the project,
 also when you export from bar 9 rather than bar 1.
+
+**Tempo in the file**: when the tempo holds over the whole range, every WAV
+also carries it, with its beats and time signature (an ACID chunk, and a note
+in iXML). Drop a stem into Ableton Live, Logic or another Togeda project and
+it plays at its tempo, no warping by hand. When the tempo changes in the range
+the files carry none, and the export says so.
+
+**As long as it takes.** A WAV over 4 GB, such as a long film mix at 96 kHz or
+a night of stems, is written as RF64 (BW64), which Pro Tools, Logic, Nuendo,
+Reaper and every broadcast tool read. Shorter files stay plain WAV.
 
 **File name**: Togeda names the file from the project, the bars, the tempo
 and the format. Type your own name to use that instead.

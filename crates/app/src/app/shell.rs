@@ -10,6 +10,7 @@ mod originals;
 mod picture;
 mod projects;
 mod trackcopy;
+mod templates;
 
 /// The Mac's window buttons in the toolbar: their left edge, and the toolbar's left padding that keeps them clear
 /// (three 14 px buttons 20 px apart, then the toolbar's own gap), as the web window's `html.in-app`.
@@ -74,6 +75,8 @@ pub(super) struct Shell {
     /// When the project began opening, and whether the loader over the window is done.
     pub(super) opened: std::time::Instant,
     loader_done: bool,
+    /// The loader shows only past 150 ms and then stays 400 ms at least, so a quick open never flashes it.
+    loader_wait: crate::kit::wait::Wait,
     /// The window, once it has drawn (a Timeline job asks for a sheet through it).
     win: Option<gpui::AnyWindowHandle>,
     /// The layer a sheet sits on takes the keyboard when the sheet opens, so Esc closes it (web Sheet).
@@ -248,7 +251,7 @@ impl Shell {
         // The side panel opens on the tab it was closed on.
         if let (Some(tab), Some((_, _, side))) = (side_open, &panels) { side.update(cx, |s, cx| s.show(tab, cx)); }
         let plugin_pop = panels.as_ref().map(|p| { let d = p.1.clone(); cx.new(|cx| crate::panels::devices::PluginPop::new(d, cx)) });
-        let shell = Shell { plugin_pop, toolbar, browser_open, side_open, timeline, panels, doc, mix, session: None, in_session: false, roll, clip_view, point_view, detail, info, audio: None, sheet: None, export_cancel: None, editor_pic: None, share_behind: None, review_behind: None, opened: std::time::Instant::now(), loader_done: false, missing_closed: false, missing_list: false, conform_ask, win: None, sheet_focus: cx.focus_handle(), sheet_new: false };
+        let shell = Shell { plugin_pop, toolbar, browser_open, side_open, timeline, panels, doc, mix, session: None, in_session: false, roll, clip_view, point_view, detail, info, audio: None, sheet: None, export_cancel: None, editor_pic: None, share_behind: None, review_behind: None, opened: std::time::Instant::now(), loader_done: false, loader_wait: Default::default(), missing_closed: false, missing_list: false, conform_ask, win: None, sheet_focus: cx.focus_handle(), sheet_new: false };
         shell.claim_sign_in(cx);
         shell
     }
@@ -322,8 +325,10 @@ impl Shell {
                 if let Some(d) = &this.doc { let id = id.clone(); d.update(cx, |d, cx| { d.select_track(Some(id), cx); cx.emit(crate::panels::DocEvent::TrackView); }); }
             }
             crate::panels::audio::AudioEvent::Monitor => this.timeline.update(cx, |t, cx| t.sync_monitor(cx)),
+            crate::panels::audio::AudioEvent::Click => this.timeline.update(cx, |t, cx| t.click_changed(cx)),
             crate::panels::audio::AudioEvent::Jump(frame) => this.timeline.update(cx, |t, cx| t.jump_to_frame(*frame, cx)),
             crate::panels::audio::AudioEvent::Safe(on) => { this.timeline.update(cx, |t, cx| t.set_safe(*on, cx)); cx.notify(); }
+            crate::panels::audio::AudioEvent::SafeNext => { this.timeline.update(cx, |t, cx| t.safe_load(None, cx)); cx.notify(); }
             crate::panels::audio::AudioEvent::Rate(r) => { this.timeline.update(cx, |t, cx| t.set_engine_rate(*r, cx)); cx.notify(); }
         }).detach();
         window.focus(&menu.read(cx).focus_handle().clone(), cx);
@@ -392,9 +397,13 @@ impl Shell {
                 if this.sheet.is_some() && !this.sheet_focus.contains_focused(window, cx) { window.focus(&this.sheet_focus, cx); }
             });
         }
-        div().absolute().inset_0().occlude().track_focus(&self.sheet_focus)
+        crate::kit::focus::set_trap(window, Some(self.sheet_focus.clone()));
+        crate::kit::focus::tabbing(div().absolute().inset_0().occlude().track_focus(&self.sheet_focus).key_context("Sheet"))
             .on_key_down(cx.listener(|this, ev: &gpui::KeyDownEvent, window, cx| {
+                let m = ev.keystroke.modifiers;
                 if ev.keystroke.key == "escape" && this.export_cancel.is_none() && this.sheet.is_some() { cx.stop_propagation(); this.close_sheet(window, cx); }
+                // Return with no field or button taking it: the sheet's Main (blue) button, as the Mac's default button.
+                else if ev.keystroke.key == "enter" && !m.modified() && crate::kit::focus::press_default(window, cx) { cx.stop_propagation(); }
             }))
             .child(v)
     }
@@ -719,6 +728,11 @@ impl Shell {
         use crate::panels::export::Status;
         if o.kind == crate::panels::export::Kind::Video { return self.video_finished(o, job, d, quick, status, cx); }
         let mut line = crate::export_job::done_line(d, job.stems);
+        if let Some(doc) = &self.doc {  // no tempo in the files when it changes in the range (deeper recs 12)
+            let song = doc.read(cx).song.clone();
+            let (s, e) = job.range.unwrap_or((0.0, editor_core::export::song_end_tick(&song)));
+            if editor_core::export::fixed_tempo(&song, s, e).is_none() { line = format!("{line} {}", editor_core::export::TEMPO_CHANGES); }
+        }
         if let (Some(doc), Some(live)) = (self.doc.clone(), self.timeline.read(cx).live()) {
             if let Some(folder) = crate::export_job::stems_folder(d).filter(|_| job.stems) {
                 let dr = doc.read(cx);
@@ -979,12 +993,25 @@ impl Render for Shell {
         if let Some(r) = asked { self.open_conform(r, window, cx); }
         let floating = self.floating(cx);
         self.win = Some(window.window_handle());
+        // Tab and Return go back to the window once no sheet is up; a sheet's Main button says again what Return does.
+        crate::kit::focus::clear_default(window);
+        // A knob's held arrow whose key-up went to another app still ends its Undo step.
+        if !window.is_window_active() { if let Some(d) = &self.doc { d.update(cx, |d, _| d.let_go()); } }
+        crate::kit::focus::keep_focus_near(window, cx);
+        if self.sheet.is_none() { crate::kit::focus::set_trap(window, None); }
         // The loader waits for the project's plug-ins (60 s at most), then the whole editor shows.
         let shot = cx.try_global::<super::loader::LoaderShot>().map(|s| (s.0.clone(), s.1));
-        let loading = if let Some((p, t)) = shot { Some(super::loader::view(p.as_ref(), t)) } else if self.loader_done { None } else {
+        let still = cx.reduce_motion();
+        let loading = if let Some((p, t)) = shot { Some(super::loader::view(p.as_ref(), t, still)) } else if self.loader_done { None } else {
             match self.loader_state(cx) {
-                Some((p, false)) => { window.request_animation_frame(); Some(super::loader::view(p.as_ref(), self.opened.elapsed().as_millis() as u64)) }
-                Some((_, true)) => { self.loader_done = true; None }
+                Some((p, done)) => {
+                    let shown = self.loader_wait.show(!done, std::time::Instant::now());
+                    if done && !shown { self.loader_done = true; None } else {
+                        window.request_animation_frame();
+                        // Before 150 ms: the page's color only, so the half-open editor doesn't show either.
+                        Some(if shown { super::loader::view(p.as_ref(), self.opened.elapsed().as_millis() as u64, still) } else { super::loader::cover() })
+                    }
+                }
                 None => None,
             }
         };
@@ -1042,6 +1069,9 @@ impl Render for Shell {
             .on_action(cx.listener(|this, _: &commands::PlayStop, _, cx| this.timeline.update(cx, |t, cx| { t.play_stop(cx); cx.notify() })))
             .on_action(cx.listener(|this, _: &commands::NewReturnTrack, _, cx| this.timeline.update(cx, |t, cx| { t.new_return(cx); cx.notify() })))
             .on_action(cx.listener(|this, _: &commands::Panic, _, cx| this.timeline.update(cx, |t, cx| { t.panic(cx); cx.notify() })))
+            .on_action(cx.listener(|this, _: &commands::ClickToggle, _, cx| this.timeline.update(cx, |t, cx| t.toggle_click(cx))))
+            .on_action(cx.listener(|this, _: &commands::CountoffToggle, _, cx| this.timeline.update(cx, |t, cx| t.toggle_countoff(cx))))
+            .on_action(cx.listener(|this, _: &commands::LowLatencyMonitoring, _, cx| this.timeline.update(cx, |t, cx| t.toggle_low_latency(cx))))
             .on_action(cx.listener(|this, _: &commands::MonoCheck, _, cx| this.mix.update(cx, |m, cx| m.toggle_mono(cx))))
             .on_action(cx.listener(|this, _: &commands::BypassAll, _, cx| this.mix.update(cx, |m, cx| m.toggle_bypass(cx))))
             .on_action(cx.listener(|this, _: &commands::ReopenPluginsOff, _, cx| {
@@ -1092,6 +1122,9 @@ impl Render for Shell {
             .on_action(cx.listener(|this, _: &commands::PictureDouble, _, cx| this.timeline.update(cx, |t, cx| t.picture_size(2.0, cx))))
             .on_action(cx.listener(|this, _: &commands::ImportTracks, window, cx| this.open_import_tracks(window, cx)))
             .on_action(cx.listener(|this, _: &commands::SaveAsNewProject, window, cx| this.open_save_as_new(window, cx)))
+            .on_action(cx.listener(|this, _: &commands::SaveACopy, window, cx| this.save_a_copy(window, cx)))
+            .on_action(cx.listener(|this, _: &commands::FindMissingAudio, window, cx| this.find_missing_audio(window, cx)))
+            .on_action(cx.listener(|this, _: &commands::SaveAsTemplate, window, cx| this.save_as_template(window, cx)))
             .on_action(cx.listener(|this, _: &commands::Alternatives, window, cx| this.open_alternatives(window, cx)))
             .on_action(cx.listener(|this, _: &commands::ShowInFinder, _, cx| this.show_in_finder(cx)))
             .on_action(cx.listener(|this, _: &commands::LockToThisMac, _, cx| this.lock_to_this_mac(true, cx)))
@@ -1214,14 +1247,26 @@ impl Shell {
     fn safe_bar(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
         use crate::kit::{Push, Tone};
         let live = self.timeline.read(cx).live()?;
-        let ask = live.safe_ask.lock().unwrap().clone()?;
-        let track = ask.track.as_ref().and_then(|id| self.doc.as_ref().and_then(|d| project::edit::find_track(&d.read(cx).song, id).map(|t| t.name.clone())));
-        let (l1, tl) = (live.clone(), self.timeline.clone());
+        let ask = live.safe_ask.lock().unwrap().clone();
+        // Brought back one at a time (Load Next): the bar stays until they're all back or it's kept off.
+        if ask.is_none() && !live.safe_stepping() { return None; }
+        let song = self.doc.as_ref().map(|d| d.read(cx).song.clone());
+        let name_of = |id: &str| song.as_ref().and_then(|s| project::edit::find_track(s, id).map(|t| t.name.clone()));
+        let next = song.as_ref().and_then(|s| live.safe_next(s));
+        let words = match &ask {
+            Some(a) => editor_core::safe::bar_text(a, a.track.as_deref().and_then(name_of).as_deref()),
+            None => editor_core::safe::step_text(next.as_ref().map(|n| n.2).unwrap_or(0)),
+        };
+        let (l1, tl, tl2) = (live.clone(), self.timeline.clone(), self.timeline.clone());
         Some(div().id("safe-bar").flex().flex_none().items_center().gap(theme::sp(2.)).min_h(px(theme::H_BAR)).px(theme::sp(3.)).py(theme::sp(1.))
             .bg(theme::c(theme::FILL_2)).border_b_1().border_color(theme::c(theme::EDGE))
             .text_size(px(theme::T_BASE)).text_color(theme::c(theme::FG))
-            .child(div().flex_1().min_w_0().child(editor_core::safe::bar_text(&ask, track.as_deref())))
+            .child(div().flex_1().min_w_0().child(words))
             .child(Push::new("safe-keep", "Keep Off").small().on_click(move |_, _, cx| { l1.keep_safe(); cx.refresh_windows(); }))
+            .when_some(next.map(|n| n.1), |d, name| d.child(Push::new("safe-next", format!("Load Next: {name}")).small().on_click(move |_, _, cx| {
+                tl2.update(cx, |t, cx| t.safe_load(None, cx));
+                cx.refresh_windows();
+            })))
             .child(Push::new("safe-load", "Load Plug-ins").small().tone(Tone::Main).on_click(move |_, _, cx| {
                 tl.update(cx, |t, cx| t.set_safe(false, cx));
                 cx.refresh_windows();

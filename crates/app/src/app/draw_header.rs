@@ -44,7 +44,12 @@ fn at(ox: f32, y: f32, r: (f32, f32, f32, f32)) -> (f32, f32, f32, f32) { (ox + 
 fn value_box(window: &mut Window, cx: &mut App, r: (f32, f32, f32, f32), s: &str, automated: bool) {
     boxed(window, r, hex(theme::PAGE));
     framed(window, r, hex(theme::FILL_2));
-    centered(window, cx, s, r, T_XS, hex(if automated { theme::ACCENT } else { theme::FG }), false);
+    // Tabular digits: the value keeps its place while a fader moves (the counter and toolbar do the same).
+    if s.is_empty() { return; }
+    let run = TextRun { len: s.len(), font: theme::ui_font_tnum(), color: hex(if automated { theme::ACCENT } else { theme::FG }), background_color: None, underline: None, strikethrough: None };
+    let line = window.text_system().shape_line(s.to_string().into(), px(T_XS), &[run], None);
+    let (x, y) = (r.0 + (r.2 - f32::from(line.width)) / 2.0, r.1 + (r.3 - T_XS - 4.0) / 2.0);
+    line.paint(point(px(x), px(y)), px(T_XS + 4.0), TextAlign::Left, None, window, cx).ok();
 }
 
 /// Live's activator (the number, yellow while it plays) and S (blue while soloed for me; Solo Safe framed).

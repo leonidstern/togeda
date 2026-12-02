@@ -684,7 +684,7 @@ impl DevicePanel {
     fn rename(&mut self, rack: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Some(t) = self.track(cx) else { return };
         let now = t.racks.iter().find(|r| r.id == rack).map(|r| r.name.clone()).unwrap_or_default();
-        let f = cx.new(|cx| { let mut f = TextField::new("Rack name", cx); f.set_text(now, cx); f });
+        let f = cx.new(|cx| { let mut f = TextField::new("Rack name", cx); f.inline(theme::T_XS, 20.0, true); f.set_text(now, cx); f.select_whole(cx); f });
         let id = rack.to_string();
         self._subs.push(cx.subscribe(&f, move |this: &mut Self, _, ev: &FieldEvent, cx| {
             match ev {

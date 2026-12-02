@@ -144,6 +144,38 @@ pub fn sync_dir(file: &Path) {
     let _ = file;
 }
 
+/// Why a project file can't be written where it is (deeper recs 9), or None: a locked file (Finder's Locked or no
+/// write permission), a read-only disk (a disk image, a shared volume) or a folder Togeda can't write in. Checked
+/// when the project opens, so it opens read-only instead of failing every save.
+pub fn read_only(file: &Path) -> Option<String> {
+    let meta = std::fs::metadata(file).ok()?;
+    #[cfg(target_os = "macos")]
+    {
+        use std::os::macos::fs::MetadataExt;
+        const UF_IMMUTABLE: u32 = 0x2; // Finder's Locked
+        if meta.st_flags() & UF_IMMUTABLE != 0 { return Some("the file is locked in the Finder".into()); }
+    }
+    if meta.permissions().readonly() { return Some("the file is locked".into()); }
+    let dir = file.parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or(Path::new("."));
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        if let Ok(c) = std::ffi::CString::new(dir.as_os_str().as_bytes()) {
+            let mut st: libc::statvfs = unsafe { std::mem::zeroed() };
+            if unsafe { libc::statvfs(c.as_ptr(), &mut st) } == 0 && st.f_flag & libc::ST_RDONLY != 0 {
+                return Some("it is on a read-only disk".into());
+            }
+        }
+    }
+    // The folder: saves write a new file beside the project and rename it over (and keep a lock file there).
+    let probe = dir.join(format!(".togeda-write-check-{}", std::process::id()));
+    match std::fs::OpenOptions::new().write(true).create_new(true).open(&probe) {
+        Ok(_) => { let _ = std::fs::remove_file(&probe); None }
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => None,
+        Err(_) => Some("Togeda can't write in its folder".into()),
+    }
+}
+
 /// A lock file held until dropped. The file holds this holder's token (`<pid>:<nanos>`), and drop removes it only
 /// while it still does: a lock taken over by another holder meanwhile is theirs, never deleted by a late drop.
 #[derive(Debug)]
@@ -218,6 +250,25 @@ pub fn lock_for(file: &Path, busy: impl Fn(&Path, &Path) -> String, wait: Durati
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_locked_file_is_read_only() {
+        let dir = std::env::temp_dir().join(format!("togeda-ro-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let f = dir.join("P.togeda");
+        std::fs::write(&f, b"x").unwrap();
+        use super::read_only;
+        assert_eq!(read_only(&f), None, "a file in a folder Togeda writes");
+        let mut p = std::fs::metadata(&f).unwrap().permissions();
+        p.set_readonly(true);
+        std::fs::set_permissions(&f, p.clone()).unwrap();
+        assert_eq!(read_only(&f).as_deref(), Some("the file is locked"));
+        #[allow(clippy::permissions_set_readonly_false)]
+        p.set_readonly(false);
+        std::fs::set_permissions(&f, p).unwrap();
+        assert!(std::fs::read_dir(&dir).unwrap().count() == 1, "the check leaves nothing behind");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     use super::*;
 
     #[test]

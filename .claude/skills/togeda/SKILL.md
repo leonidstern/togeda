@@ -17,9 +17,11 @@ or as variant scenes, and save a version first when you're about to change a
 lot (`togeda version <p> "Before drums"`). `new` refuses a name that looks
 like an existing project's copy.
 
-Run it from the repo: `pnpm togeda <command> …` (or
-`node web/scripts/headless/togeda.mjs …`). `pnpm togeda help` lists every
-command; `pnpm togeda guide` prints this page.
+Run `togeda <command> …`: the Togeda app sets the command up when it starts
+(`~/.togeda/bin/togeda`; add that folder to your PATH or call it by its path),
+and `npm install -g @leonidstern/togeda` gives it on Linux and on Macs without
+the app. In the repo: `cargo run --release -p togeda-cli -- <command> …`.
+`togeda help` lists every command; `togeda guide` prints this page.
 
 **A project link** the person pastes (`togeda://project/<id>/<name>`, from
 Copy Link for Agent, or the project's `https://studio.togeda.app/p/<id>`)
@@ -80,7 +82,7 @@ headless on their Mac with one tool, this command line, and no web tools.
   work; your initial otherwise. Only use a picture you may use.
 - **Which project:** a project folder or its `.togeda`. The person's projects
   are in `~/Music/Togeda/<project name>/` (the folder the window keeps; File ›
-  Show in Finder). A new one: `pnpm togeda new <folder> --name "<name>"`; from
+  Show in Finder). A new one: `togeda new <folder> --name "<name>"`; from
   a template (its tracks, plug-ins and mix, no audio): `--from <project>`
   (`--sections` for its sections too).
 - **Look first:** `togeda info <project>` lists tracks (numbered), clips with
@@ -221,7 +223,7 @@ well under a second for a few chains. `--dry` leaves them out.
 - `togeda batch <p> -` reads lines of commands and saves once: use it for any
   run of more than a few edits.
 - `togeda serve` keeps projects open; send each command as a JSON array:
-  `curl -s 127.0.0.1:47870 -H "X-Togeda-Key: $(node -p 'require(os.homedir()+"/.togeda/serve.json").key')" -d '["mix","<p>","Bass","--volume","-4","--agent","Claude"]'`
+  `curl -s 127.0.0.1:47870 -H "X-Togeda-Key: $(python3 -c 'import json,os;print(json.load(open(os.path.expanduser("~/.togeda/serve.json")))["key"])')" -d '["mix","<p>","Bass","--volume","-4","--agent","Claude"]'`
   (about 2 ms an edit). Your first `togeda` command starts one by itself in the
   background, so plain `togeda …` commands go through it after that, and it loads a
   project's plug-ins as soon as it first opens the project (`togeda warm <p>` does it now).

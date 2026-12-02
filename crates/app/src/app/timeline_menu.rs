@@ -79,6 +79,41 @@ fn keyed(item: MenuItem, command: &str) -> MenuItem { match key_label(command) {
 impl Timeline {
     /// A right press in the canvas (x, y) at `at` in the window: opens the menu for what is there. False where there
     /// is no menu (the launcher, past the last track's header).
+    /// Show Menu (Shift+F10): the right-click menu of the selected clip, else of the selected track's header, opened
+    /// where a click on it would open it.
+    pub(crate) fn menu_by_key(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(doc) = self.doc.clone() else { return };
+        let song = doc.read(cx).song.clone();
+        // The clip's place as drawn (beats), its track's id from the song.
+        let clip = self.picked_clips(cx).first().and_then(|id| {
+            let t = song.clips.iter().find(|c| &c.id == id)?.span.t.clone();
+            let c = self.data.project.tracks.iter().flat_map(|t| t.clips.iter()).find(|c| &c.id == id)?;
+            Some((t, Some((c.start_beats, c.start_beats + c.len_beats))))
+        });
+        let Some((track, span)) = clip.or_else(|| doc.read(cx).selected_track.clone().map(|t| (t, None))) else { return };
+        let Some(row) = self.data.project.tracks.iter().position(|t| t.id == track) else { return };
+        self.reveal_row(row);
+        let lanes_x = self.view.lanes_x();
+        let y = self.row_top(row) + 8.0;
+        let x = match span {
+            Some((s, n)) => {
+                // Inside the selected clip's part in view (brought into view when it is off to a side), never past
+                // its end, so the press lands on that clip and not on a neighbor.
+                let (_, _, aw, _) = self.area.get();
+                let (b0, b1) = (s, n);
+                let span_px = ((b1 - b0) * self.view.ppb) as f32;
+                let room = (aw - lanes_x) as f64 / self.view.ppb;
+                if b1 <= self.view.x_beats || b0 >= self.view.x_beats + room { self.view.x_beats = (b0 - room * 0.1).max(0.0); }
+                let ex = |b: f64| lanes_x + ((b - self.view.x_beats) * self.view.ppb) as f32;
+                let (v0, v1) = (ex(b0).max(lanes_x + 1.0), ex(b1).min(aw - 1.0));
+                if span_px <= 0.0 || v1 <= v0 { return; }
+                v0 + 6.0f32.min((v1 - v0) / 2.0)
+            }
+            None => crate::header::BODY_X + 2.0,
+        };
+        let (ox, oy, _, _) = self.area.get();
+        self.context_down(x, y, gpui::point(gpui::px(ox + x), gpui::px(oy + y)), window, cx);
+    }
     pub(crate) fn context_down(&mut self, x: f32, y: f32, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) -> bool {
         if self.in_main(y) && x >= HEADER_W { return false; } // Main's lane has no menu yet
         let lanes_x = self.view.lanes_x();

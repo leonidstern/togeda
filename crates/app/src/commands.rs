@@ -155,6 +155,15 @@ actions!(
         ImportAudio,
         /// File › Save as New Project… (and a track header's menu): the selected tracks as a project of their own.
         SaveAsNewProject,
+        /// File › Save a Copy…: the whole project (history, versions, audio) into a new folder in Music › Togeda, opened
+        /// there; for a read-only project (deeper recs 9).
+        SaveACopy,
+        /// File › Find Missing Audio…: the Finder picks a folder; files missing from Audio Files are found in it by
+        /// their bytes and copied in (deeper recs 10).
+        FindMissingAudio,
+        /// File › Save as Template…: the project's tracks, returns, plug-ins and their settings, without clips unless
+        /// asked, in Music › Togeda › Templates (editor_core::templates).
+        SaveAsTemplate,
         /// File › Show in Finder: the project's folder in Music › Togeda.
         ShowInFinder,
         /// File › Reopen with Plug-ins Off: the project plays without its plug-ins for this session (safe mode; nothing
@@ -198,6 +207,14 @@ actions!(
         NewReturnTrack,
         /// Cmd+Shift+. (Pro Tools' All MIDI Notes Off): every instrument lets go of every note, plug-in tails cut.
         Panic,
+        /// Keypad 7 (Pro Tools), K (Logic): the click on every beat, heard only here (recs 1).
+        ClickToggle,
+        /// Keypad 8 (Pro Tools), Shift+K (Logic): Record counts in first (recs 2).
+        CountoffToggle,
+        /// Cmd+Shift+P (Pro Tools' QuickPunch): Record keeps only the punch range, set from the selected time (recs 3).
+        PunchInOut,
+        /// The Audio menu's Low Latency Monitoring (Logic's): plug-ins with latency go off while recording (recs 4).
+        LowLatencyMonitoring,
         /// Main heard in mono, to check the mix: only I hear it.
         MonoCheck,
         /// Every plug-in bypassed, for a before and after: only I hear it.
@@ -268,6 +285,8 @@ actions!(
         RevertLastAgentEdit,
         /// Clip: Option+Shift+N renames, Control+M (Live: 0) mutes, Lock Clip is Pro Tools' Time Lock.
         RenameClip,
+        /// Shift+F10 (the UI SDK's key; the Mac has none): the selection's right-click menu, for the keyboard and VoiceOver.
+        ShowMenu,
         MuteClip,
         LockClip,
         ResetClipGain,
@@ -432,6 +451,9 @@ pub static COMMANDS: &[Command] = &[
     Command { name: "Import Audio…", menu: "File", place: Place::Editor, keys: same(&["cmd-shift-i"]), action: || Box::new(ImportAudio), line: true },
     Command { name: "Import Tracks…", menu: "File", place: Place::Editor, keys: same(&["alt-shift-i"]), action: || Box::new(ImportTracks), line: false },
     Command { name: "Save as New Project…", menu: "File", place: Place::Editor, keys: same(&[]), action: || Box::new(SaveAsNewProject), line: false },
+    Command { name: "Save a Copy…", menu: "File", place: Place::Editor, keys: same(&[]), action: || Box::new(SaveACopy), line: false },
+    Command { name: "Find Missing Audio…", menu: "File", place: Place::Editor, keys: same(&[]), action: || Box::new(FindMissingAudio), line: false },
+    Command { name: "Save as Template…", menu: "File", place: Place::Editor, keys: same(&[]), action: || Box::new(SaveAsTemplate), line: false },
     Command { name: "Show in Finder", menu: "File", place: Place::Editor, keys: same(&[]), action: || Box::new(ShowInFinder), line: false },
     Command { name: "Reopen with Plug-ins Off", menu: "File", place: Place::Editor, keys: same(&[]), action: || Box::new(ReopenPluginsOff), line: false },
     Command { name: "Close Tab", menu: "File", place: Place::Editor, keys: same(&["cmd-w"]), action: || Box::new(CloseTab), line: true },
@@ -496,6 +518,7 @@ pub static COMMANDS: &[Command] = &[
     Command { name: "Trim Start to Previous Clip", menu: "Edit", place: Place::Timeline, keys: same(&[]), action: || Box::new(TrimToPreviousClip), line: false },
     // Rename Clip is Option+Shift+N; Mute Clip Control+M (Live's 0); Lock Clip has no key (Pro Tools' Time Lock).
     Command { name: "Rename Clip…", menu: "Clip", place: Place::Timeline, keys: same(&["alt-shift-n"]), action: || Box::new(RenameClip), line: false },
+    Command { name: "Show Menu", menu: "Edit", place: Place::Timeline, keys: same(&["shift-f10"]), action: || Box::new(ShowMenu), line: false },
     Command { name: "Mute Clip", menu: "Clip", place: Place::Timeline, keys: [&["ctrl-m"], &["0"], &["ctrl-m"]], action: || Box::new(MuteClip), line: false },
     Command { name: "Lock Clip", menu: "Clip", place: Place::Timeline, keys: same(&[]), action: || Box::new(LockClip), line: false },
     Command { name: "Clip Gain Up 1 dB", menu: "Clip", place: Place::Timeline, keys: same(&["ctrl-shift-up"]), action: || Box::new(ClipGainUp), line: true },
@@ -605,10 +628,14 @@ pub static COMMANDS: &[Command] = &[
     Command { name: "48 kHz", menu: "Audio", place: Place::Editor, keys: same(&[]), action: || Box::new(Rate48), line: false },
     Command { name: "88.2 kHz", menu: "Audio", place: Place::Editor, keys: same(&[]), action: || Box::new(Rate88), line: false },
     Command { name: "96 kHz", menu: "Audio", place: Place::Editor, keys: same(&[]), action: || Box::new(Rate96), line: false },
+    Command { name: "Low Latency Monitoring", menu: "Audio", place: Place::Editor, keys: same(&[]), action: || Box::new(LowLatencyMonitoring), line: true },
     Command { name: "Rescan Plug-ins", menu: "Audio", place: Place::Editor, keys: same(&[]), action: || Box::new(RescanPlugins), line: true },
     // The keypad is Pro Tools' Transport keypad (Logic: Keypad Enter plays too); `keypad` tells its keys apart.
     Command { name: "Play or Stop", menu: "Transport", place: Place::Editor, keys: [&["space", "num0"], &["space", "num0"], &["space", "numenter", "num0"]], action: || Box::new(PlayStop), line: false },
     Command { name: "Record", menu: "Transport", place: Place::Timeline, keys: same(&["r", "f9"]), action: || Box::new(Record), line: false },
+    Command { name: "Click", menu: "Transport", place: Place::Editor, keys: [&["num7"], &["num7"], &["k"]], action: || Box::new(ClickToggle), line: true },
+    Command { name: "Countoff", menu: "Transport", place: Place::Editor, keys: [&["num8"], &["num8"], &["shift-k"]], action: || Box::new(CountoffToggle), line: false },
+    Command { name: "Punch In/Out", menu: "Transport", place: Place::Timeline, keys: same(&["cmd-shift-p"]), action: || Box::new(PunchInOut), line: false },
     Command { name: "Panic (All Notes Off)", menu: "Transport", place: Place::Editor, keys: same(&["cmd-shift-."]), action: || Box::new(Panic), line: true },
     Command { name: "Mono (only you hear it)", menu: "Transport", place: Place::Editor, keys: same(&[]), action: || Box::new(MonoCheck), line: false },
     Command { name: "Bypass All Plug-ins (only you hear it)", menu: "Transport", place: Place::Editor, keys: same(&[]), action: || Box::new(BypassAll), line: false },
@@ -715,6 +742,18 @@ pub fn key_label(name: &str) -> Option<String> {
     let c = COMMANDS.iter().find(|c| c.name == name)?;
     Some(label(c.keys_in(KeySet::saved()).first()?))
 }
+/// The keys VoiceOver says for a button that runs `name` ("Cmd+Shift+R"; aria-keyshortcuts).
+pub fn keys_said<E: gpui::StatefulInteractiveElement>(el: E, name: &str) -> E {
+    match key_label(name) { Some(k) => el.aria_keyshortcuts(aria_keys(&k)), None => el }
+}
+/// A shown key ("Cmd+Option+S", "Cmd++") in aria-keyshortcuts' words, the UI Events key names ("Meta+Alt+S").
+pub fn aria_keys(shown: &str) -> String {
+    let (mods, key) = match shown.strip_suffix("++") { Some(m) => (m, "+"), None => shown.rsplit_once('+').unwrap_or(("", shown)) };
+    let mut out: Vec<&str> = mods.split('+').filter(|m| !m.is_empty())
+        .map(|m| match m { "Cmd" => "Meta", "Option" => "Alt", x => x }).collect();
+    out.push(key);
+    out.join("+")
+}
 pub fn label(k: &str) -> String {
     // The minus key itself ("alt--") is the last part, not a separator.
     let (mods, key) = if k == "-" { ("", "-") } else if let Some(m) = k.strip_suffix("--") { (m, "-") } else { k.rsplit_once('-').unwrap_or(("", k)) };
@@ -803,6 +842,7 @@ pub fn use_keys(set: KeySet, cx: &mut App) {
     set.save();
     cx.clear_key_bindings();
     crate::kit::field::bind_keys(cx);
+    crate::kit::focus::bind_keys(cx);
     #[cfg(feature = "native")]
     crate::app::native_menus::bind_keys(cx);
     init(cx);
@@ -1114,7 +1154,7 @@ mod tests {
     }
     /// Whether a word of the guide is a key ("Cmd+E", "Keypad 0", "?", "F9"), not a word of a sentence.
     fn is_key(w: &str) -> bool {
-        const NAMED: [&str; 16] = ["Space", "Return", "Enter", "Esc", "Tab", "Delete", "Home", "End", "F9", "←", "→", "↑", "↓", "Forward Delete", "Page Up", "Page Down"];
+        const NAMED: [&str; 17] = ["Space", "Return", "Enter", "Esc", "Tab", "Delete", "Home", "End", "F9", "F10", "←", "→", "↑", "↓", "Forward Delete", "Page Up", "Page Down"];
         if w.starts_with("Keypad ") { return true; }
         let last = if w.ends_with("++") { "+" } else { w.rsplit('+').next().unwrap_or(w) };
         let mods_ok = w.strip_suffix(last).unwrap_or("").split('+').filter(|m| !m.is_empty()).all(|m| ["Cmd", "Option", "Shift", "Control", "Alt", "Ctrl"].contains(&m));
@@ -1221,5 +1261,16 @@ mod tests {
     fn a_removed_key_set_reads_as_pro_tools() {
         assert_eq!(KeySet::from_code("live"), KeySet::Live);
         assert_eq!(KeySet::from_code("cubase"), KeySet::ProTools);
+    }
+}
+
+#[cfg(test)]
+mod aria_tests {
+    #[test]
+    fn shortcuts_are_said_in_ui_events_key_names() {
+        assert_eq!(super::aria_keys("Cmd+Option+S"), "Meta+Alt+S");
+        assert_eq!(super::aria_keys("Cmd++"), "Meta++");
+        assert_eq!(super::aria_keys("Control+Shift+Tab"), "Control+Shift+Tab");
+        assert_eq!(super::aria_keys("B"), "B");
     }
 }

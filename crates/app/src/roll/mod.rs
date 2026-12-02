@@ -164,7 +164,7 @@ pub struct RollView {
 impl RollView {
     pub fn new(doc: Entity<Doc>, cx: &mut Context<Self>) -> RollView {
         cx.subscribe(&doc, |_, _, _: &DocEvent, cx| cx.notify()).detach();
-        let fields: Vec<(Field, Entity<TextField>)> = FIELDS.iter().map(|f| (*f, cx.new(|cx| TextField::new("", cx)))).collect();
+        let fields: Vec<(Field, Entity<TextField>)> = FIELDS.iter().map(|f| (*f, cx.new(|cx| TextField::number(cx)))).collect();
         for (f, e) in &fields {
             let f = *f;
             cx.subscribe(e, move |this: &mut RollView, _, ev: &FieldEvent, cx| {
@@ -172,7 +172,7 @@ impl RollView {
                 cx.notify();
             }).detach();
         }
-        let cfields: Vec<(CF, Entity<TextField>)> = CF_ALL.iter().map(|f| (*f, cx.new(|cx| TextField::new("", cx)))).collect();
+        let cfields: Vec<(CF, Entity<TextField>)> = CF_ALL.iter().map(|f| (*f, cx.new(|cx| TextField::number(cx)))).collect();
         for (f, e) in &cfields {
             let f = *f;
             cx.subscribe(e, move |this: &mut RollView, _, ev: &FieldEvent, cx| {

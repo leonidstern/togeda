@@ -49,14 +49,16 @@ pub fn pan_words(p: f64) -> String {
 
 /// A step a key asks of a slider.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Nudge { Up, Down, Home, End }
+pub enum Nudge { Up, Down, Home, End, PageUp, PageDown }
 
-/// The arrow keys step (Up and Right raise, Down and Left lower), Home and End go to the ends; Shift makes it fine
+/// The arrow keys step (Up and Right raise, Down and Left lower), Page Up and Page Down ten steps, Home and End go to
+/// the ends; Shift makes it fine
 /// (the old React Aria sliders). None for any other key or one with Cmd or Control (those are commands).
 pub fn nudge(ev: &KeyDownEvent) -> Option<(Nudge, bool)> {
     let m = ev.keystroke.modifiers;
     if m.platform || m.control || m.alt { return None; }
-    let n = match ev.keystroke.key.as_str() { "up" | "right" => Nudge::Up, "down" | "left" => Nudge::Down, "home" => Nudge::Home, "end" => Nudge::End, _ => return None };
+    let n = match ev.keystroke.key.as_str() { "up" | "right" => Nudge::Up, "down" | "left" => Nudge::Down, "home" => Nudge::Home, "end" => Nudge::End,
+        "pageup" => Nudge::PageUp, "pagedown" => Nudge::PageDown, _ => return None };
     Some((n, m.shift))
 }
 

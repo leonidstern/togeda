@@ -34,6 +34,8 @@ these change and everything else stays the same:
 | Go to Section 1 to 9 | 1 to 9 | 1 to 9 | 1 to 9 or Keypad 1 to 9 |
 | Add Section at Playhead | Keypad Enter | Keypad Enter | Option+' |
 | Loop Selection / Loop On or Off | Cmd+Shift+L, L or Keypad 4 | Cmd+L, L or Keypad 4 | C, U or Cmd+U |
+| Click On or Off | Keypad 7 | Keypad 7 | K |
+| Countoff On or Off | Keypad 8 | Keypad 8 | Shift+K |
 | Show or Hide Takes | U | U | Option+F |
 | Add Comment | C | C | Shift+C |
 | Go to Next or Previous Hit | Option+→ / Option+← or Option+Tab | Option+→ / Option+← | Control+. / Control+, (Windows: Ctrl+. / Ctrl+,) |
@@ -83,6 +85,9 @@ Duplicate in every set where the DAW's own key can't be used.
 | Play Selection | Option+[ |
 | Record (on the track with Record Enable, else the selected track; a MIDI track records what your controller plays) | R or F9 |
 | Capture MIDI (what you just played on a controller, without Record) | Cmd+Shift+C |
+| Click On or Off (a tick on every beat, only you hear it) | Keypad 7 |
+| Countoff On or Off (Record counts in first) | Keypad 8 |
+| Punch In/Out (the selected time becomes the punch range; with none, on or off) | Cmd+Shift+P |
 | Panic: All Notes Off (every instrument lets go of every note, plug-in tails cut) | Cmd+Shift+. |
 | Stop Returns to Play Start On or Off | Control+N (Mac) |
 | Go to Section 1 to 9 | 1 to 9 |
@@ -136,6 +141,7 @@ Duplicate in every set where the DAW's own key can't be used.
 | Nudge Left or Right (by the Nudge amount) | ← → or Keypad − + |
 | Spot Clip… (type where it starts) | Option+P |
 | Rename Clip… | Option+Shift+N |
+| Show Menu (the selected clip's or track's right-click menu) | Shift+F10 |
 | Insert MIDI Clip (on a MIDI track) | Cmd+Shift+M |
 | Draw mode on or off (in the piano roll) | B |
 | Shorter / longer notes (in the piano roll; Option: a fine step) | Shift+← / Shift+→ |

@@ -3,7 +3,7 @@
 # 2026-10-29): the native app's workflow scripts, the browser end-to-end tests
 # of what still runs in a browser or on the services (sharing, reviews, albums,
 # sync, the waitlist; with the Togeda app closed, presets through the headless
-# plug-in host), the agents' command line and the native engine's tests. The
+# plug-in host) and the native engine's tests. The
 # web editor's own tests and the 43 browser scenarios were removed with the
 # move to the native app (2026-12-02): the editor is tested in crates/app.
 # Builds what it needs, starts its own services, stops them at
@@ -35,9 +35,6 @@ if ! command -v node >/dev/null && [ -s "${NVM_DIR:-$HOME/.nvm}/nvm.sh" ]; then 
 export PATH
 
 set -eo pipefail
-# The tests' togeda commands don't start a serve of their own settings that would outlive them (and take the
-# person's commands for 30 minutes): headless-speed-test checks that in a HOME of its own.
-export TOGEDA_AUTOSERVE=0
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 WEB="$ROOT/web"
 MODE=all
@@ -239,11 +236,6 @@ if [ "$BRIDGE_FREE" = 0 ]; then
 elif say "headless Togeda Bridge (its test plug-ins)" && cmake -S native -B build-bridge -G Ninja -DCMAKE_BUILD_TYPE=Release >>"$LOG" 2>&1 && cmake --build build-bridge --target daw-bridge-headless >>"$LOG" 2>&1; then
   BRIDGE_BIN="$ROOT/build-bridge/daw-bridge-headless"
 else say "  the Bridge didn't build: its tests are skipped (see run.log)"; fi
-# togeda-render: the headless command line's bounce and analysis (scripts/headless-e2e.mjs).
-HEADLESS_OK=0
-if say "togeda-render (agents' headless bounce)" && cmake -S native -B build-bridge -G Ninja -DCMAKE_BUILD_TYPE=Release >>"$LOG" 2>&1 && cmake --build build-bridge --target togeda-render daw-bridge-headless >>"$LOG" 2>&1; then
-  HEADLESS_OK=1
-else say "  togeda-render didn't build: the headless test is skipped (see run.log)"; fi
 say "services (api, relay, media-jobs)"
 (cd services && cargo build --locked -p relay -p api -p media-jobs >>"$LOG" 2>&1)
 say "web app"
@@ -338,58 +330,15 @@ if [ "$MODE" = all ] || [ "$MODE" = e2e ]; then
   fi
 fi
 
-# ---------- Agents' headless command line (scripts/headless/, docs/dev/agents.md) ----------
+# ---------- Model tests with no browser or server ----------
+# The agents' command line is the Rust `togeda` (crates/cli): its tests are `cargo test -p togeda-cli`.
 
 if [ "$MODE" = all ] || [ "$MODE" = e2e ]; then
-  if [ "$HEADLESS_OK" = 1 ]; then
-    step "Headless (agents)"
-    run_e2e headless-e2e
-    run_e2e groove-bench  # togeda music's drum groove on songs with a known answer
-    run_e2e tempo-bench   # the tempo finder on made-up takes (slips, swing, a change, drift) and ~/.togeda/tempo-takes.json
-    run_e2e hits-bench    # hits and drum names on made-up drums (ghosts, a chord, soft hats, toms) and ~/.togeda/hits-takes.json
-    run_e2e melody-bench  # togeda music's top line and motifs on tunes with a known answer
-    run_e2e hearing-bench # the measures that follow the ear (roughness in asper, tilt and bumps, loudness heard, consonance from notes) on sounds with a known answer
-    run_e2e techno-bench  # repetitive electronic music: changes on the phrase lines, breakdown, build and drop, the low end's timing, club level and very low bass
-    run_e2e vibe-bench    # the vibe read (space, character, tempo, layers, texture, harmony, words) on songs with a known answer
-    run_e2e ear-bench     # togeda listen's transitions, monotony and onsets on a song with a known form
-    run_e2e section-bench # section cuts found from the sound alone, on songs with known sections
-  else
-    E2E_SKIPPED="${E2E_SKIPPED:+$E2E_SKIPPED; }the headless test (togeda-render didn't build)"
-  fi
-  # MIDI torture (Leo 2026-11-28): random edits by the thousand, merges, aliases, big clips, .mid fuzz, 16 agents
-  # writing one project at once; no browser or server (about 40 s).
+  # MIDI torture (Leo 2026-11-28): random edits by the thousand, merges, aliases, big clips, .mid fuzz; no browser
+  # or server (about 30 s).
   run_e2e midi-torture-test
-  # CLI gaps (Leo 2026-11-29): route, group, VCA, mix groups, tempo map, Insert/Delete Time, conform; commit where
-  # togeda-render and the plug-in host are built (about 10 s).
-  run_e2e cli-gaps-test
-  # Headless speed recs 1-4 (Leo 2026-11-29): serve starting by itself, the warm-up, the Omnisphere host queue,
-  # music --bars, in a HOME of its own (about 20 s).
-  run_e2e headless-speed-test
-  # Agent guardrails (Leo 2026-11-30, recs 1-6): serve's key, a run asked from a comment kept to its project,
-  # links and lasting steps on the person's word, comments as data (about 60 s).
-  run_e2e agent-guard-test
-  # Comments on pieces for agents (Leo 2026-11-29, comment menu recs 1-4): notes, plug-ins, the version heard,
-  # an asked agent's thread on its commits (about 5 s).
-  run_e2e comment-pieces-test
-  # Loops from recordings (Leo 2026-11-29): a made-up jam's bars and seams, a picked loop bounced and its seams
-  # checked (never played), copy keeping warp, sounds hearing a loop's tempo over its name (about 6 s).
-  [ "$HEADLESS_OK" = 1 ] && run_e2e loop-test
-  # Sample cutting for agents (Leo 2026-11-30): split --hits/--every/--at, hits, trim and slip, heal, cut, normalize,
-  # reverse, consolidate where togeda-render is built (about 8 s, silent).
-  run_e2e cutting-test
   run_e2e sampler-test
   run_e2e drum-sort-test
-  # Sound groups (Leo 2026-11-30, "do recs" 1, 2, 4): score groups, tidy, kit --tracks/--pad/--update (kit parts
-  # where togeda-render is built; about 15 s, silent).
-  run_e2e sound-groups-test
-  # Sound options (Leo 2026-11-30, "do recs" 1-6): `offer` on a clip and a kit's pad, matched levels, keep, replace,
-  # clear, refusals (about 10 s, silent).
-  run_e2e sound-offers-test
-  # Render torture: extreme MIDI projects bounced through togeda-render, each WAV checked (about 20 s).
-  [ "$HEADLESS_OK" = 1 ] && run_e2e render-torture-test
-  [ "$HEADLESS_OK" = 1 ] && run_e2e sound-map-test   # kept Omnisphere chains read as new copies do (Mac with Omnisphere, about 1 min)
-  # Plug-in torture: real AUs (Apple's, plus free ones if installed) through the headless host (about 1 min).
-  [ "$HEADLESS_OK" = 1 ] && run_e2e plugin-torture-test
 fi
 
 # ---------- The native engine's local tests (native/tests, docs/dev/bridge.md "Local engine tests") ----------
@@ -405,12 +354,13 @@ run_native() { # a test program in build-bridge, then its arguments; a line in t
 }
 if [ "$MODE" = all ] || [ "$MODE" = e2e ]; then
   step "Native engine"
-  NATIVE_TESTS="native-stuck-notes-test native-dropout-test native-rates-test native-export-edge-test native-device-test media-corpus-test plugin-reopen-test"
+  NATIVE_TESTS="native-stuck-notes-test native-dropout-test native-loop-pages-test native-rates-test native-export-edge-test native-device-test media-corpus-test plugin-reopen-test"
   # shellcheck disable=SC2086
   if (cd "$ROOT" && cmake -S native -B build-bridge -G Ninja -DCMAKE_BUILD_TYPE=Release >>"$LOG" 2>&1 \
       && cmake --build build-bridge --target $NATIVE_TESTS test-clap-delay >>"$LOG" 2>&1); then
     run_native native-stuck-notes-test   # stuck-note fuzz: edits, loops, jumps, tempo, mutes, stop and thru while playing (about 17 s)
     run_native native-dropout-test       # edits while playing at 64 frames on the null clock: 0 overloads, late returns, disk misses (about 12 s)
+    run_native native-loop-pages-test    # short loops and Plays while playing over 32 paged tracks at 64 frames: no page late (about 40 s)
     run_native native-rates-test         # 44.1/48/88.2/96 kHz: playback = export, resampled files, automation and note timing (about 8 s)
     run_native native-export-edge-test   # export edges: ranges, every rate, endless tails, mutes, empty, 1000 clips, routed stems, twice (about 2 s)
     run_native native-device-test        # the output unplugged, changed and asleep while playing, recording and exporting (about 6 s)

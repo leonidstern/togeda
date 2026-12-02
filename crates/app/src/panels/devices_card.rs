@@ -133,6 +133,7 @@ impl DevicePanel {
     /// One knob cell (Knob.tsx): its name above (two lines at most), the knob, its value below. A two-step parameter is
     /// an on/off button instead. In a rack's Map mode the cell maps the knob to the chosen macro.
     pub(super) fn knob_cell(&self, t: &Track, slot: &FxSlot, k: &KnobView, short: bool, running: bool, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let held_doc = self.doc.downgrade();
         let key = &slot.key;
         let turning = self.knob.as_ref().filter(|d| d.track == t.id && d.key == *key && d.i == k.i).map(|d| d.v);
         let v = turning.unwrap_or(k.v);
@@ -163,7 +164,7 @@ impl DevicePanel {
                     .aria_label(SharedString::from(format!("{} {}", k.name, text)))
                     .aria_value(SharedString::from(text.clone())).aria_numeric_value(v as f64).aria_min_numeric_value(0.0).aria_max_numeric_value(1.0)
                     // The keyboard: arrows step, Shift finer (what the old sliders did); VoiceOver's up and down too.
-                    .when(running, |d| d.focusable()
+                    .when(running, |d| crate::panels::state::held_steps(d.focusable(), Some(held_doc.clone()))
                         .on_key_down(cx.listener({ let (t, s, k) = (t.id.clone(), slot.clone(), k.clone()); move |p, ev: &gpui::KeyDownEvent, _, cx| {
                             if let Some((n, fine)) = crate::kit::access::nudge(ev) { cx.stop_propagation(); p.knob_key(&t, &s, &k, n, fine, cx); }
                         } }))

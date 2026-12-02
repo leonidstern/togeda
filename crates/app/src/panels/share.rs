@@ -101,7 +101,8 @@ fn linkbox(s: impl Into<SharedString>) -> gpui::Div { div().flex_1().min_w_0().t
 
 impl ShareSheet {
     pub fn new(doc: Entity<Doc>, live: LiveOf, cx: &mut Context<Self>) -> Self {
-        let email = cx.new(|cx| TextField::new("Email address", cx));
+        let mut typed = String::new();
+        let email = cx.new(|cx| { let mut t = TextField::new("Email address", cx); typed = t.keep_draft("share-email", cx); t });
         let sub = cx.subscribe(&email, |this: &mut Self, _, ev: &FieldEvent, cx| {
             match ev {
                 FieldEvent::Changed(s) => this.typed = s.clone(),
@@ -110,7 +111,7 @@ impl ShareSheet {
             }
             cx.notify();
         });
-        let mut s = ShareSheet { doc, live, site: Site::from_env(), stage: Stage::Loading, email, typed: String::new(), role: "editor".into(), msg: None, invited: false, copied: None, linking: false, stop: Stop::default(), stop_when_ready: false, focus: cx.focus_handle(), _sub: sub };
+        let mut s = ShareSheet { doc, live, site: Site::from_env(), stage: Stage::Loading, email, typed, role: "editor".into(), msg: None, invited: false, copied: None, linking: false, stop: Stop::default(), stop_when_ready: false, focus: cx.focus_handle(), _sub: sub };
         s.load(None, cx);
         s
     }
@@ -343,7 +344,7 @@ impl ShareSheet {
         self.invited = false;
         let to = match share::invite_email(&self.typed) {
             Ok(to) => to,
-            Err(e) => { self.msg = Some(("invite", e, true)); return cx.notify(); }
+            Err(e) => { let l = e.clone(); self.email.update(cx, |f, cx| f.set_error(Some(l), cx)); self.msg = Some(("invite", e, true)); return cx.notify(); }
         };
         let (id, role, sent) = (id.clone(), self.role.to_string(), to.clone());
         self.run(cx, move |client, site| async move {

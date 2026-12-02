@@ -160,7 +160,7 @@ impl Timeline {
             Ask::Edit(id) => { let Some(p) = m.points.iter().find(|p| &p.id == id) else { return }; ("Tempo in BPM", tt::fmt_bpm(p.bpm), p.tick) }
             Ask::Sig(bar) => { let (n, d) = m.sigs.iter().find(|s| s.bar == *bar).map_or_else(|| m.sig_at(m.tick_of_bar(*bar)), |s| (s.n, s.d)); ("Signature, as 7/8", format!("{n}/{d}"), m.tick_of_bar(*bar)) }
         };
-        let f = cx.new(|cx| { let mut f = TextField::new(label, cx); f.set_text(value, cx); f.select_whole(cx); f });
+        let f = cx.new(|cx| { let mut f = TextField::new(label, cx); f.inline(crate::kit::theme::T_XS, crate::kit::theme::H_CTL_XS, false); f.set_text(value, cx); f.select_whole(cx); f });
         self._subs.push(cx.subscribe(&f, move |this: &mut Self, _, ev: &FieldEvent, cx| {
             match ev {
                 FieldEvent::Submit(s) => { this.naming = None; this.tempo_typed(&ask, s, cx); }
