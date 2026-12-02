@@ -535,11 +535,20 @@ plays dry.
 ## Audio settings
 
 **Low latency, no surprises.** **Audio** in the info bar opens
-the Audio menu: **Buffer Size** and the latency it makes, dropouts and your
-device's sample rate. Dropouts while nothing
-plays don't count.
+the Audio menu, in three tabs, as in Live, Logic and Bitwig:
 
-![The Audio menu: Engine Rate, Buffer Size and the output](images/audio-menu.png)
+- **Output**: your output device, **Engine Rate**, **Buffer Size** and the
+  latency they make, and the dropouts heard while playing. Dropouts while
+  nothing plays don't count.
+- **Input**: the **Hardware Interface**, **Calibrate** and **Input
+  Monitoring**.
+- **Plug-ins**: how many Togeda found, **Rescan**, this project's switches,
+  the plug-ins it misses and the heaviest ones.
+
+The menu opens on the tab you used last. MIDI has its own menu, the socket
+icon next to it (see [MIDI controllers](10-midi-controllers.md)).
+
+![The Audio menu's Output tab: the device, Engine Rate and Buffer Size](images/audio-menu.png)
 
 ### Native playback (Togeda app)
 
@@ -643,12 +652,13 @@ clock, so a take lands where you played it, to the sample.
 
 To record from your interface:
 
-1. Pick the interface under **Hardware Interface** in the Audio menu, and
+1. Pick the interface under **Hardware Interface** on the Audio menu's
+   **Input** tab, and
    set your Mac's sound output to it too.
 2. Set a track's **Input** to the pair your mic or gear is plugged into.
 3. Click its red dot (**Record Enable**), then **Record**.
 
-**Calibrate once.** Under **Recording** in the Audio menu, in Native, **Calibrate** measures your
+**Calibrate once.** Under **Recording Latency** on the Audio menu's **Input** tab, in Native, **Calibrate** measures your
 interface's round trip, from a sound going out to it coming back in:
 
 1. Connect a cable from **Out 1-2** to **In 1-2**.
@@ -667,6 +677,8 @@ interface's direct monitoring.
 - The microphone (your computer's own input) records too, in Native, on
   your Mac's own clock. Its **Calibrate** beeps once out of your speakers and
   listens for it, so turn them up a little and keep the room quiet.
+
+![The Audio menu's Input tab](images/audio-input.png)
 
 ![In 1-2 to In 7-8 in a track's Input](images/input-pairs.png)
 
@@ -693,15 +705,15 @@ They stay in your tab, not in the project.
 
 ### Plug-ins
 
-**See what's using your CPU.** With the Togeda app running, the Audio menu
-also lists the **heaviest plug-ins** while playing, as a share of one core,
+**See what's using your CPU.** With the Togeda app running, the Audio menu's
+**Plug-ins** tab lists the **heaviest plug-ins** while playing, as a share of one core,
 like Ableton's Performance Impact. Click one to open its track in Track View.
 
 - **Sleep silent plug-ins** (on): a plug-in with a second of silence going in
   and coming out rests until sound comes, as with Pro Tools' Dynamic Plug-in
   Processing. A reverb or delay stays awake until its tail dies away. Turn
   it off if a plug-in makes sound on its own, like noise or tape hiss.
-- **Safe mode: plug-ins off for this project** opens the project without
+- **Safe mode: plug-ins off** (under **This Project**) opens the project without
   loading its plug-ins. If the Togeda app closes twice in a row while loading a
   project's plug-ins, or quits unexpectedly once while loading them or
   playing, Togeda turns this on by itself for this session, and a bar names

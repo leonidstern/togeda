@@ -1337,6 +1337,10 @@ follow, add one line here in the same PR.
   (window buttons inside it). Plug-in windows float above the editor, hide behind other apps and hand Togeda's keys
   back (app/native.rs PLUGIN_KEYS). GPUI needs gpui_platform's `font-kit` feature on a Mac, else no text draws. A Mac
   output with inputs (an interface) makes macOS ask for the microphone once: expected.
+- Audio and MIDI menus (Leo 2026-12-02, "midi and audio menu do same style"): the info bar's Audio and MIDI icons open
+  menus in one frame at the same spot (panels/audio.rs `pop`, `tab_row`): Audio has Output, Input and Plug-ins tabs (the
+  last one comes back), MIDI has Controllers and Map; Map mode is on exactly while the Map tab shows (Option+M opens it),
+  no floating MIDI Map panel.
 - Right-click menus in the native Mac app are the Mac's own NSMenus (Leo 2026-12-01, "yes"): items built as
   `kit::menu::MenuItem`, shown by `kit::menu::pop` through the Swift shell; Linux and tests draw the kit's Menu.
   Colors in those menus (Leo 2026-12-01, "put track colors compact inside first menu just colors no names"): Clip,

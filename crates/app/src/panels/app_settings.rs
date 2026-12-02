@@ -142,7 +142,7 @@ impl Render for AppSettings {
             Tab::General => self.general(version, cx),
             Tab::Plugins => self.plugins(has_live),
             Tab::Midi => controllers(&self.status, has_live, &self.live)
-                .child(grey("Turn controllers on or off here or in Togeda's Audio menu, and map them in MIDI Map mode.")),
+                .child(grey("Also in the MIDI menu (MIDI in the info bar), where its Map tab maps them.")),
             Tab::Places => self.places(has_live),
         };
         div()

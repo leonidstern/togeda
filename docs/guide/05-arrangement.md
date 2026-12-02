@@ -699,7 +699,7 @@ or on its strip in Session View, is one of:
   [Record from your interface](08-mixing.md#record-from-your-interface)).
   They show once the Audio menu's Hardware Interface has an interface.
 
-**Land every take on time.** Under **Recording** in the Audio menu,
+**Land every take on time.** On the Audio menu's **Input** tab,
 **Calibrate** measures how late a take arrives:
 
 1. Connect an output of your interface to an input with a cable, and turn

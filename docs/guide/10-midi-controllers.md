@@ -11,12 +11,14 @@ light up and motor faders move to match the screen. Controllers work in
 **Plug in and play.**
 
 1. Open your project in the Togeda app. See [The Togeda app](03-togeda-app.md).
-2. Plug in your controller. It shows up by itself under **MIDI Controllers**
-   in the **Audio** menu at the top right.
+2. Plug in your controller. It shows up by itself on the **Controllers** tab
+   of the **MIDI** menu: click the 5-pin socket icon in the info bar, at the
+   bottom right.
 
 Each controller has two switches there:
 
-- **Use**: Togeda listens to its knobs, faders and buttons.
+- **Use**: Togeda listens to its knobs, faders, buttons and keys. Notes play
+  the armed MIDI track.
 - **Feedback**: Togeda lights its buttons and moves its motor faders to
   match the screen. For example, the Play button lights while playing.
 
@@ -24,19 +26,19 @@ Turn **Use** off for a controller you play instruments with in another app.
 On Windows, a controller another app already has open says **In use by
 another app**. Close that app, or turn the controller off there.
 
-![MIDI Controllers in the Audio menu](images/midi-ports.png)
+![The MIDI menu's Controllers tab](images/midi-menu.png)
 
 ## Map a knob, fader or button
 
 **Map anything in three moves.**
 
-1. Click the **MIDI Map Mode** icon, a 5-pin socket, in the info bar, or
-   press **Option+M**. Everything you can map gets a blue tint, and the MIDI
-   Map panel opens on the right.
+1. Open the **MIDI** menu and click its **Map** tab, or press **Option+M**.
+   Everything you can map gets a blue tint. The menu stays open while you
+   click the controls behind it.
 2. Click a control in Togeda, for example a track's volume.
 3. Move a knob, fader or button on your controller. The control now shows
    what it's mapped to, such as **CC 7** or **C3**.
-4. Map more, or press **Esc** or click the icon again to finish.
+4. Map more, then press **Esc** or close the menu to finish.
 
 Mapping a control again replaces its old mapping. Each knob, fader or button
 on the controller moves one thing.
@@ -66,7 +68,7 @@ clicked in.
 
 ## Mapping settings
 
-**Fine-tune every mapping.** The panel lists every mapping, like Live's
+**Fine-tune every mapping.** The Map tab lists every mapping, like Live's
 mapping browser: **Control** (what
 it moves, with the controller's name under it), **MIDI** (the CC or note and
 its channel), **Min** and **Max**, and **Delete** to remove it. For knobs and
