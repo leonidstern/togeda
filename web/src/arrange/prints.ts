@@ -21,5 +21,3 @@ export function chains(model: Model): Track[] {
   return model.fxTracks().filter((t) => t.fx.some((s) => !fxOff(t, s)));
 }
 
-/** Prints by engine track index, -1 for Main: planar (left, then right), `frames` each, from timeline frame `at`. */
-export type PrintSet = { at: number; frames: number; prints: Map<number, Float32Array> };
