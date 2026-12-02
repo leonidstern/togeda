@@ -261,6 +261,14 @@ pub enum ServerMsg {
         #[serde(default)]
         req: Option<i64>,
     },
+    /// A Spectrasonics product's patches as (folder, name), read from the person's own library files.
+    Library {
+        product: String,
+        #[serde(default)]
+        list: Vec<(String, String)>,
+        #[serde(default)]
+        req: Option<i64>,
+    },
     StateSet {
         track: String,
         key: String,
@@ -326,6 +334,13 @@ pub enum ServerMsg {
         at: Option<Vec<f64>>,
         #[serde(default)]
         levels: Option<String>,
+        /// For "beats": the tempo, which beat starts the first bar, and how sure (on-beat onsets against the average).
+        #[serde(default)]
+        bpm: Option<f64>,
+        #[serde(default)]
+        downbeat: Option<f64>,
+        #[serde(default)]
+        confidence: Option<f64>,
     },
     /// A piece of the recorded take (`nativeTakeRead`'s answer): float32 little-endian stereo, interleaved, base64.
     NativeTakeData {
@@ -398,6 +413,34 @@ pub enum ServerMsg {
         /// Whether `round_trip` was measured by Calibrate, else estimated.
         #[serde(default)]
         measured: bool,
+        /// This Mac's name (where the gear is).
+        #[serde(default)]
+        mac: String,
+        /// The MIDI output ports a Hardware Instrument can pick.
+        #[serde(default)]
+        midi: Vec<String>,
+    },
+    /// A hardware plug-in's own state: on this Mac or where the gear is, and its MIDI port (`hw` without `op`).
+    Hw {
+        track: String,
+        key: String,
+        here: bool,
+        #[serde(default)]
+        mac: String,
+        #[serde(default)]
+        instrument: bool,
+        #[serde(default)]
+        port: String,
+    },
+    /// A Ping's round trip through the gear in frames (the Delay is set), or why it didn't work.
+    HwPing {
+        track: String,
+        key: String,
+        ok: bool,
+        #[serde(default, deserialize_with = "num0")]
+        frames: f64,
+        #[serde(default)]
+        error: Option<String>,
     },
     /// Calibrate through the interface is done (`hwCalibrate`): the round trip in frames, or why not.
     HwCalibrated {
@@ -467,6 +510,7 @@ impl ServerMsg {
             ServerMsg::State { req, .. }
             | ServerMsg::Presets { req, .. }
             | ServerMsg::PresetLoaded { req, .. }
+            | ServerMsg::Library { req, .. }
             | ServerMsg::NativeRec { req, .. }
             | ServerMsg::NativeTake { req, .. }
             | ServerMsg::NativeMicCalibrated { req, .. }
@@ -584,6 +628,18 @@ pub enum ClientMsg {
         #[serde(skip_serializing_if = "Option::is_none")]
         req: Option<i64>,
     },
+    /// A product's library patches -> `library` (needs `can` "library").
+    Library { product: String, #[serde(skip_serializing_if = "Option::is_none")] req: Option<i64> },
+    /// A library patch into the plug-in that plays (part 1) -> `presetLoaded`, or an `error` for `libraryPatch`.
+    LibraryPatch {
+        track: String,
+        key: String,
+        product: String,
+        folder: String,
+        name: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        req: Option<i64>,
+    },
     LoadPreset {
         track: String,
         key: String,
@@ -603,8 +659,13 @@ pub enum ClientMsg {
         alt_of: Option<String>,
     },
     SongClose,
+    /// The project's picture from its folder's Picture, offered as a token (To Share reads it): answered by
+    /// `songPictured {token?, size?}` (none when it isn't there).
+    SongPicture { req: i64, project: String, name: String },
     /// Lock to This Mac on or off for a project that has a folder; answers `songLocked`.
     SongLock { req: i64, project: String, on: bool },
+    /// The app's upload queue -> `uploads {req, items}`; the app also sends it whenever an upload moves.
+    SongUploads { req: i64 },
 
     // ---- the native engine (services/NativeEngine.h; web/src/arrange/native.ts) ----
     NativeOn {
@@ -633,6 +694,16 @@ pub enum ClientMsg {
     HwStatus,
     /// The Hardware Interface outboard gear plays through ("" automatic).
     HwPick { id: String },
+    /// A hardware plug-in: no `op` asks where its gear is (`hw`), "here" takes the gear to this Mac, "port" sets a
+    /// Hardware Instrument's MIDI port, "ping" measures the round trip (`hwPing`).
+    Hw {
+        track: String,
+        key: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        op: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        port: Option<String>,
+    },
     /// Calibrate through the interface: a click out of pair `out` into pair `in` (0 is 1-2) through a cable; the app
     /// keeps the round trip for this interface and buffer and answers `hwCalibrated`, then `hwStatus`.
     HwCalibrate { out: u32, #[serde(rename = "in")] inp: u32 },
@@ -685,6 +756,24 @@ pub enum ClientMsg {
     /// The system's folder dialog; its folder becomes a place (answered by `places` with `added`).
     AddPlace,
     RemovePlace { place: String },
+    /// A folder in Places: its subfolders and audio files (`path` relative to the place, "" its top); answers
+    /// `listing {entries: [{name, dir?, size?}]}`.
+    List { req: i64, place: String, path: String },
+    /// A file in Places, one chunk (4 MB) from byte `offset`; answers `file {offset, size, data (base64)}`.
+    Read { req: i64, place: String, path: String, offset: f64 },
+    /// The browser's preview, heard only here (NativeEngine::preview): a file by `hash` (the project's, or one the
+    /// app keeps), or a file in Places, from `delay` frames on (48 kHz). Answers `nativePreview {frames, rate}`.
+    NativePreview {
+        req: i64,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        hash: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        place: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        path: Option<String>,
+        delay: f64,
+    },
+    NativePreviewStop,
 
     // ---- exports the app makes (Bridge.cpp handleExport) ----
     /// The whole body as the editor builds it (editor_core export.rs `run_body`), with `req`: answered by
@@ -692,11 +781,18 @@ pub enum ClientMsg {
     ExportRun(serde_json::Map<String, Value>),
     /// Render with Plug-in (Bridge.cpp processRun): the body NativeExport's runProcess takes, answered like an export.
     ProcessRun(serde_json::Map<String, Value>),
+    /// A text file beside an export (Session info.txt): `project`, `folder` (in Bounced Files), `name`, `text`, `req`
+    /// -> `exportNoted {req}`.
+    ExportNote(serde_json::Map<String, Value>),
     ExportCancel { job: i64 },
     /// Show in Finder: the file the token names, or with `folder` the folder it's in.
     ExportReveal { token: String, folder: bool },
+    /// Files an export wrote that weren't kept (a clip warning's): gone, with an emptied stems folder.
+    ExportDiscard { tokens: Vec<String> },
     NativeFocus { tracks: Vec<String> },
     NativeMono { on: bool },
+    /// Input monitoring: interface input pair `pair` plays into Main at track `track`'s fader; track -1 is off.
+    NativeMonitor { track: i64, pair: i64 },
     NativeLoudReset,
 }
 
@@ -714,6 +810,10 @@ mod hw_tests {
         let m = ServerMsg::parse(r#"{"t":"hwStatus","devices":[{"id":"a","name":"Mac","ins":2,"outs":2},{"id":"b","name":"UAD","ins":8,"outs":8}],"picked":"b","open":false,"mac":"x","midi":[]}"#).unwrap();
         assert_eq!(m.input_pairs(), Some(4));
         assert_eq!(ClientMsg::HwStatus.to_text(), r#"{"t":"hwStatus"}"#);
+        assert_eq!(ClientMsg::Hw { track: "t".into(), key: "k".into(), op: Some("port".into()), port: Some("IAC".into()) }.to_text(), r#"{"t":"hw","track":"t","key":"k","op":"port","port":"IAC"}"#);
+        assert_eq!(ClientMsg::Hw { track: "t".into(), key: "k".into(), op: None, port: None }.to_text(), r#"{"t":"hw","track":"t","key":"k"}"#);
+        assert!(matches!(ServerMsg::parse(r#"{"t":"hw","track":"t","key":"k","here":false,"mac":"Studio","instrument":true,"port":""}"#).unwrap(), ServerMsg::Hw { here: false, instrument: true, .. }));
+        assert!(matches!(ServerMsg::parse(r#"{"t":"hwPing","track":"t","key":"k","ok":true,"frames":96}"#).unwrap(), ServerMsg::HwPing { ok: true, frames, .. } if frames == 96.0));
         assert_eq!(ClientMsg::AppState { req: 2 }.to_text(), r#"{"t":"appState","req":2}"#);
         assert_eq!(ClientMsg::AppStateSet { key: "k".into(), value: None, req: 3 }.to_text(), r#"{"t":"appStateSet","key":"k","value":null,"req":3}"#);
         assert_eq!(ClientMsg::SignInBack { url: "togeda-bridge://auth?code=1".into() }.to_text(), r#"{"t":"signInBack","url":"togeda-bridge://auth?code=1"}"#);
@@ -743,6 +843,10 @@ mod hw_tests {
         assert_eq!(ClientMsg::HwPick { id: String::new() }.to_text(), r#"{"t":"hwPick","id":""}"#);
         assert_eq!(ClientMsg::SetFormat { format: "VST3".into(), on: false }.to_text(), r#"{"t":"setFormat","format":"VST3","on":false}"#);
         assert_eq!(ClientMsg::RemovePlace { place: "p1".into() }.to_text(), r#"{"t":"removePlace","place":"p1"}"#);
+        assert_eq!(ClientMsg::List { req: 1, place: "p1".into(), path: "Kicks".into() }.to_text(), r#"{"t":"list","req":1,"place":"p1","path":"Kicks"}"#);
+        assert_eq!(ClientMsg::Read { req: 2, place: "p1".into(), path: "a.wav".into(), offset: 0.0 }.to_text(), r#"{"t":"read","req":2,"place":"p1","path":"a.wav","offset":0.0}"#);
+        assert_eq!(ClientMsg::NativePreview { req: 3, hash: Some("ab".into()), place: None, path: None, delay: 0.0 }.to_text(), r#"{"t":"nativePreview","req":3,"hash":"ab","delay":0.0}"#);
+        assert_eq!(ClientMsg::NativePreviewStop.to_text(), r#"{"t":"nativePreviewStop"}"#);
         let m = ServerMsg::parse(r#"{"t":"settings","formats":["AU","VST3"],"hidden":["VST3"],"inFront":true}"#).unwrap();
         assert_eq!(m, ServerMsg::Settings { formats: vec!["AU".into(), "VST3".into()], hidden: vec!["VST3".into()], in_front: true });
         assert_eq!(ClientMsg::MidiOn.to_text(), r#"{"t":"midiOn"}"#);
@@ -752,7 +856,9 @@ mod hw_tests {
         let mut m = serde_json::Map::new();
         m.insert("req".into(), 4.into());
         assert_eq!(ClientMsg::ExportRun(m.clone()).to_text(), r#"{"t":"exportRun","req":4}"#);
-        assert_eq!(ClientMsg::ProcessRun(m).to_text(), r#"{"t":"processRun","req":4}"#);
+        assert_eq!(ClientMsg::ProcessRun(m.clone()).to_text(), r#"{"t":"processRun","req":4}"#);
+        assert_eq!(ClientMsg::ExportNote(m).to_text(), r#"{"t":"exportNote","req":4}"#);
+        assert_eq!(ClientMsg::SongPicture { req: 5, project: "p".into(), name: "Ep3.mov".into() }.to_text(), r#"{"t":"songPicture","req":5,"project":"p","name":"Ep3.mov"}"#);
     }
     #[test]
     fn recording_messages() {

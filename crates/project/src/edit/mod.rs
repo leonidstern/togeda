@@ -10,6 +10,7 @@
 //! comments alone (only matters with Time tracks or a picture).
 pub mod undo;
 pub mod clips;
+pub mod loopclip;
 mod collab;
 pub mod agent;
 pub mod agent_edits;
@@ -17,6 +18,7 @@ pub mod notes;
 pub mod roll;
 pub mod auto;
 mod time;
+pub use time::map_hash;
 pub mod script;
 mod tracks;
 mod session;
@@ -37,6 +39,9 @@ pub mod fx;
 pub mod restore;
 pub mod presets;
 mod offers;
+mod verbs;
+pub mod conform;
+pub mod picture;
 
 use crate::read::{read_song, read_song_with, Dirty, Inputs, ReadCache};
 use crate::tempo::{TempoMap, WarpMap, PPQ};
@@ -54,7 +59,7 @@ pub use scene2::notes_in_range;
 pub use session::{launch_q_label, notes_in, NewSlotClip, SlotFields, LAUNCH_Q};
 pub use undo::{Done, Step};
 pub use fx::{NewFx, RackFields};
-pub use offers::OfferAudio;
+pub use offers::{OfferAudio, Was};
 
 pub const MAIN_OUT: &str = "master";
 pub const MAX_RETURNS: usize = 4;

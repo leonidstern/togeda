@@ -27,6 +27,27 @@ pub enum DocEvent {
     OpenPin(String),
     /// A menu's Add Comment… or Ask Agent…: the Chat's box takes the keyboard for `Doc::draft`.
     Compose,
+    /// Bring Back Tracks… on this version (its menu, the Preview banner): the shell shows the tracks to pick.
+    BringBack(String),
+    /// The Chat's New Comment pop-up picked a place; the timeline knows the selection and the playhead.
+    NewComment(editor_core::chat::Where),
+    /// Listen on an agent's card: loop these bars (ticks) and play.
+    Listen { s: f64, e: f64 },
+    /// The Clip View's Version row: Edit Settings… (`edit`) or Delete Version on version `k` of a clip; the timeline
+    /// renders the versions again through the app.
+    Version { clip: String, k: usize, edit: bool },
+    /// Update Kit on a kit card: the timeline prints the kit's source tracks again through the app.
+    UpdateKit(String),
+    /// A header's "+" under its inserts (or Swap… in an insert's menu): the device chain opens its plug-in picker on
+    /// the selected track, to add at the end or to swap that slot (`Some(key)`); the detail view shows Track View.
+    PickPlugin(Option<String>),
+    /// A plug-in from the browser dropped on a track header: the selected track gets it at `index` of its chain.
+    AddPlugin { id: String, index: usize },
+    /// Show in Track View (an insert's menu): the detail view shows the selected track's devices.
+    TrackView,
+    /// The Clip View's Warp turned on for a clip with no tempo of its own (`auto` false), or its Auto-Warp (true):
+    /// the timeline reads the audio or its beats through the app (timeline_warp.rs).
+    Warp { clip: String, auto: bool },
 }
 
 /// A comment being written on one place (a menu's Add Comment… or Ask Agent…; the page's `collab.commentOn`): its
@@ -61,6 +82,8 @@ pub struct Doc {
     /// The version this person is previewing (Versions › Preview): the timeline draws it and the engine plays it,
     /// read-only; the doc, the file and everyone else stay as they are. Back or Restore ends it.
     pub preview: Option<editor_core::versions::Preview>,
+    /// Render with Plug-in's open panel: the clip through the picked plug-in, on a track only this window hears.
+    pub proc_preview: Option<editor_core::process::Preview>,
     /// The name of the last step written, undone or redone (the timeline's status line).
     pub last_step: Option<String>,
     /// Selected time (ranges.rs): the timeline draws it, the info bar types it, the menus act on it.
@@ -71,19 +94,50 @@ pub struct Doc {
     pub draft: Option<Draft>,
     /// Asks sent from the Plan row that Claude may still be working on (the row glows over their bars).
     pub plan_asks: Vec<editor_core::plan_row::PlanAsk>,
+    /// When this person last read each comment (the New line, the unread count, Mark All Read); kept per project.
+    pub reads: editor_core::chat::Reads,
+    /// The project's reviews as the api last gave them (reviewers' comments come back into the Chat; side.rs).
+    pub review_data: Vec<sync::api::TeamReview>,
+    /// Pick a Spot (the C key): the timeline's next click or drag becomes the comment's place.
+    pub pick_spot: bool,
+    /// Ask Agent runs, edits' places and what plays held back (agent_state.rs).
+    pub agent: super::agent_state::AgentState,
+    /// Who is who in the room, for Undo's "Kept a newer change by Ben".
+    pub peers: editor_core::presence::PeerNames,
+    /// Versions' mixes and Download Originals (online.rs).
+    pub online: crate::online::OnlineState,
 }
 
 impl EventEmitter<DocEvent> for Doc {}
 
 impl Doc {
-    pub fn new(edit: EditDoc, user: String) -> Doc {
+    pub fn new(mut edit: EditDoc, user: String) -> Doc {
         let song = edit.song();
-        Doc { edit, song, user, selected_track: None, selected_clips: Default::default(), track_sel: vec![], hidden: BTreeSet::new(), kept_edits: BTreeSet::new(), hear_before: None, preview: None, last_step: None, range: None, insert: None, draft: None, plan_asks: vec![] }
+        let peers = editor_core::presence::PeerNames::default();
+        let names = peers.clone();
+        edit.ed.undo.peer_name = Box::new(move |p| names.name(p));
+        let reads = editor_core::chat::Reads::load(&Self::reads_key(&edit));
+        Doc { edit, song, reads, review_data: vec![], pick_spot: false, user, selected_track: None, selected_clips: Default::default(), track_sel: vec![], hidden: BTreeSet::new(), kept_edits: BTreeSet::new(), hear_before: None, preview: None, proc_preview: None, last_step: None, range: None, insert: None, draft: None, plan_asks: vec![], agent: Default::default(), peers, online: Default::default() }
     }
     /// Opens a project folder or a .togeda.
     pub fn open(path: &Path, user: &str) -> anyhow::Result<Doc> {
         let file = crate::session::find_togeda(path)?;
         Ok(Doc::new(EditDoc::open(&file, user)?, user.to_string()))
+    }
+    fn reads_key(edit: &EditDoc) -> String { edit.project_id().map_or_else(|| edit.name.clone(), str::to_string) }
+    /// Comments with something new for this person.
+    pub fn unread(&self) -> usize { editor_core::chat::unread_count(&self.chat_threads(), &self.reads, &self.user) }
+    /// What the Chat lists: the project's comments and the reviewers' that came back (reviewback.rs).
+    pub fn chat_threads(&self) -> Vec<project::types::Thread> {
+        let own = self.edit.ed.threads();
+        if self.review_data.is_empty() { return own; }
+        editor_core::reviewback::merged(own, editor_core::reviewback::threads(&self.song, &self.review_data))
+    }
+    /// Everything so far is read (the Chat opened, or Mark All Read).
+    pub fn mark_all_read(&mut self, cx: &mut Context<Self>) {
+        self.reads.mark_all(crate::panels::now_ms());
+        self.reads.save(&Self::reads_key(&self.edit));
+        cx.notify();
     }
     pub fn editor(&self) -> &Editor { &self.edit.ed }
     pub fn path(&self) -> &Path { &self.edit.path }
@@ -101,6 +155,7 @@ impl Doc {
         let r = self.edit.ed.tx(name, f);
         self.edit.dirty = true;
         self.last_step = Some(name.to_string());
+        editor_core::trace::log("edit", name); // the feedback trace keeps each named step
         self.changed(cx);
         r
     }
@@ -110,18 +165,28 @@ impl Doc {
         if self.edit.dirty { self.changed(cx); }
         r
     }
-    /// Cmd+Z: undoes your last step; returns its name.
+    /// Cmd+Z: undoes your last step; returns its name. The status line says when a collaborator's newer change stayed.
     pub fn undo(&mut self, cx: &mut Context<Self>) -> Option<String> {
-        let n = self.edit.undo()?;
-        self.last_step = Some(format!("Undo {n}"));
+        let u = self.edit.undo_done()?;
+        self.last_step = Some(editor_core::edit::undo_line(false, &u));
+        editor_core::trace::log("undo", u.name.as_str());
         self.changed(cx);
-        Some(n)
+        Some(u.name)
     }
     pub fn redo(&mut self, cx: &mut Context<Self>) -> Option<String> {
-        let n = self.edit.redo()?;
-        self.last_step = Some(format!("Redo {n}"));
+        let u = self.edit.redo_done()?;
+        self.last_step = Some(editor_core::edit::undo_line(true, &u));
+        editor_core::trace::log("redo", u.name.as_str());
         self.changed(cx);
-        Some(n)
+        Some(u.name)
+    }
+    /// Notes typed: the project's shared text takes the change as one splice (Undo skips it); everyone's panels follow.
+    pub fn write_notes(&mut self, next: &str, cx: &mut Context<Self>) {
+        if self.preview.is_some() { return; }
+        if editor_core::notes::write(&mut self.edit.ed, next) {
+            self.edit.dirty = true;
+            self.changed(cx);
+        }
     }
     /// The relay brought in edits: re-read and save them to the file too.
     pub fn edit_remote_changed(&mut self) {
@@ -136,9 +201,12 @@ impl Doc {
     /// None when nothing is being compared (or the run is gone).
     pub fn heard_without(&self) -> Option<(Rc<Song>, project::Project)> {
         let id = self.hear_before.as_ref()?;
-        let e = agent_edits(&self.edit.ed.doc).into_iter().find(|e| &e.id == id)?;
+        // A card of several runs (one ask) lists their ids with commas: the project without all of them.
+        let mut es: Vec<AgentEdit> = agent_edits(&self.edit.ed.doc).into_iter().filter(|e| id.split(',').any(|i| i == e.id)).collect();
+        if es.is_empty() { return None; }
+        es.sort_by(|a, b| b.order.cmp(&a.order));
         let mut ed = Editor::new(self.edit.ed.doc.fork(), None, "before", project::edit::Env::real());
-        ed.revert_agent_edit(&e).ok()?;
+        for e in &es { ed.revert_agent_edit(e).ok()?; }
         ed.doc.commit();
         let song = ed.song();
         let mut tl = song.timeline();
@@ -148,7 +216,24 @@ impl Doc {
     /// What the engine plays: the project, or the project without the run being compared.
     pub fn heard(&self) -> (Rc<Song>, project::Project) {
         if let Some(p) = &self.preview { return (p.song.clone(), p.tl.clone()); }
-        self.heard_without().unwrap_or_else(|| (self.song.clone(), self.edit.timeline()))
+        if let Some(h) = self.heard_without() { return h; }
+        // Render with Plug-in's preview track (heard here only).
+        if let Some(p) = &self.proc_preview {
+            let base = self.apply_held(&self.song).unwrap_or_else(|| self.song.clone());
+            if let Some(song) = editor_core::process::preview_song(&base, p) {
+                let song = Rc::new(song);
+                let mut tl = song.timeline();
+                tl.name = self.edit.name.clone();
+                return (song, tl);
+            }
+        }
+        // New tracks and plug-ins play held back while their agent is still at work (for this person only).
+        if let Some(song) = self.apply_held(&self.song) {
+            let mut tl = song.timeline();
+            tl.name = self.edit.name.clone();
+            return (song, tl);
+        }
+        (self.song.clone(), self.edit.timeline())
     }
     /// What the timeline draws: the version being previewed, else the project.
     pub fn shown(&self) -> (Rc<Song>, project::Project) {
@@ -183,8 +268,17 @@ impl Doc {
     /// An agent saved the file: merge what it holds into the open song and tell everyone.
     pub fn bring_in(&mut self, cx: &mut Context<Self>) -> anyhow::Result<bool> {
         let r = self.edit.bring_in()?;
-        if r { self.last_step = Some("Brought in an agent's edits".into()); self.changed(cx); }
+        self.brought_in(r, cx);
         Ok(r)
+    }
+    /// The same for a file revision already read (an agent's edit that waited for its bar).
+    pub fn bring_in_parts(&mut self, parts: &project::Parts, cx: &mut Context<Self>) -> anyhow::Result<bool> {
+        let r = self.edit.bring_in_parts(parts)?;
+        self.brought_in(r, cx);
+        Ok(r)
+    }
+    fn brought_in(&mut self, r: bool, cx: &mut Context<Self>) {
+        if r { self.last_step = Some("Brought in an agent's edits".into()); self.changed(cx); self.note_agent_edits(cx); }
     }
     pub fn changed(&mut self, cx: &mut Context<Self>) {
         self.song = self.edit.song();
@@ -223,6 +317,11 @@ impl Doc {
         self.draft = Some(d);
         cx.emit(DocEvent::Compose);
         cx.notify();
+    }
+    /// Render with Plug-in's preview track changes (a plug-in picked, Preview on or off, the panel closed): the engine
+    /// hears it with the next send.
+    pub fn set_proc_preview(&mut self, p: Option<editor_core::process::Preview>, cx: &mut Context<Self>) {
+        if self.proc_preview != p { self.proc_preview = p; self.changed(cx); }
     }
     pub fn set_insert(&mut self, i: Option<crate::ranges::Insert>, cx: &mut Context<Self>) {
         if self.insert != i { self.insert = i; cx.notify(); }
@@ -269,14 +368,34 @@ pub struct ProjectEntry {
 #[derive(Default)]
 pub struct Library {
     pub projects: Vec<ProjectEntry>,
+    /// This person's pins and Trash for `projects` (Pin to Top, Move to Trash).
+    pub marks: editor_core::projects::Marks,
     pub plugins: Vec<PluginDesc>,
     pub scanning: bool,
     pub places: Vec<Place>,
     /// Is the Togeda app connected (plug-ins, Places and playback come from it)?
     pub app: bool,
+    /// Places' folders open in the browser and what the app listed in them (by `browse::folder_key`).
+    pub place_open: std::collections::BTreeSet<String>,
+    pub place_lists: std::collections::HashMap<String, editor_core::browse::Listing>,
+    /// My Library: the account's files, once asked for.
+    pub my_library: MyLibrary,
 }
 
+/// My Library's list (web main.tsx `library`): not asked yet, on its way, here, or why not.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub enum MyLibrary { #[default] NotLoaded, Loading, Got(Vec<editor_core::browse::LibraryFile>), Failed(String) }
+
 impl Library {
+    /// A fresh library of this Mac's projects (the Projects list and its marks).
+    pub fn with_projects() -> Library {
+        Library { projects: Library::scan_projects(&Library::projects_root()), marks: editor_core::projects::Marks::load(), ..Default::default() }
+    }
+    /// Reads the projects folder and this person's marks again (after New Project, Rename, Trash...).
+    pub fn reload_projects(&mut self) {
+        self.projects = Library::scan_projects(&Library::projects_root());
+        self.marks = editor_core::projects::Marks::load();
+    }
     /// ~/Music/Togeda on a Mac (Music\Togeda on Windows later).
     pub fn projects_root() -> PathBuf {
         let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();

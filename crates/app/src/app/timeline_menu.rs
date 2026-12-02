@@ -1,7 +1,7 @@
 //! The timeline's right-click menus (M1 of the native parity audit; web main.tsx `canvasMenu`, `rulerMenu`,
 //! `trackMenu`): on a clip, inside selected time, on an empty lane, on the ruler and on a track's header. Each lists
 //! what can be done there now, in Pro Tools' order, and ends with Add Comment… and Ask Agent… on that place.
-//! Comments go to the Chat's box (`Doc::compose`); an ask starts with @Claude, as in a browser.
+//! Comments go to the Chat's box (`Doc::compose`); an ask is sent to the agent with the comment (`Doc::ask_agent`).
 use super::{Timeline, HEADER_W, RULER_H};
 use gpui::{AnyElement, App, Context, Pixels, Point, WeakEntity, Window, anchored, deferred, div, prelude::*};
 use crate::commands::key_label;
@@ -18,7 +18,8 @@ use serde_json::json;
 pub enum Ctx {
     Clip { id: String, tick: f64 },
     Range { tick: f64 },
-    Lane { tick: f64, track: Option<String> },
+    /// `auto`: the automation lane there (node, target, name, its selected range), for Add Comment to … Automation….
+    Lane { tick: f64, track: Option<String>, auto: Option<crate::lanes::LaneSpot> },
     /// A take lane (timeline_takes.rs).
     Take { track: String, lane: String, tick: f64 },
     Ruler { tick: f64 },
@@ -29,6 +30,8 @@ pub enum Ctx {
     Plan { tick: f64, x: f32, y: f32 },
     /// Main's row header: its automation mode (volume lane).
     Main,
+    /// An insert line on a header (timeline_inserts.rs): its track and unit.
+    Insert { track: String, unit: String },
 }
 
 pub struct CtxMenu { pub at: Point<Pixels>, pub what: Ctx }
@@ -79,12 +82,15 @@ impl Timeline {
     pub(crate) fn context_down(&mut self, x: f32, y: f32, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) -> bool {
         if self.in_main(y) && x >= HEADER_W { return false; } // Main's lane has no menu yet
         let lanes_x = self.view.lanes_x();
-        let beat = |t: &Timeline| edit::snap((t.view.x_beats + (x - lanes_x) as f64 / t.view.ppb).max(0.0), edit::grid_step(t.view.ppb));
+        let beat = |t: &Timeline| edit::snap((t.view.x_beats + (x - lanes_x) as f64 / t.view.ppb).max(0.0), t.grid_step());
         // A take lane's menu is its track's (Show Takes, Copy to Main).
         let track = (y >= self.view.top()).then(|| self.data.rows.track_at(y - self.view.top() + self.view.y_px)).flatten().and_then(|r| self.data.project.tracks.get(r)).map(|t| t.id.clone());
         let take = (x >= lanes_x).then(|| self.lane_at(y)).flatten();
         if !self.in_tempo(y) { self.tempo_sel = None; }
-        let what = if self.in_main(y) {
+        let what = if let Some((track, unit)) = self.insert_for_menu(x, y, cx) {
+            if let Some(doc) = self.doc.clone() { let t = track.clone(); doc.update(cx, |d, cx| d.select_track(Some(t), cx)); }
+            Ctx::Insert { track, unit }
+        } else if self.in_main(y) {
             Ctx::Main
         } else if let Some((track, lane)) = take {
             if let Some(doc) = self.doc.clone() { let t = track.clone(); doc.update(cx, |d, cx| d.select_track(Some(t), cx)); }
@@ -118,7 +124,7 @@ impl Timeline {
                     Ctx::Clip { id: h.id, tick }
                 }
                 _ if in_range => Ctx::Range { tick },
-                _ => Ctx::Lane { tick, track },
+                _ => Ctx::Lane { tick, track, auto: self.lane_call(cx, |l, e, _, _| l.comment_on(e, x, y)).flatten() },
             }
         } else {
             return false;
@@ -156,7 +162,9 @@ impl Timeline {
             Some(e) => format!("{} to {}", at(s), at(e)),
             None => at(s),
         };
-        let has_clip = !self.clipboard.is_empty();
+        // Paste takes clips copied here, or audio files copied in the Finder.
+        let finder = cx.read_from_clipboard().is_some_and(|c| c.entries().iter().any(|e| matches!(e, gpui::ClipboardEntry::ExternalPaths(_))));
+        let has_clip = !self.clipboard.is_empty() || finder;
         let here = |tick: f64| -> Vec<MenuItem> {
             let n = song.markers.len();
             vec![
@@ -180,6 +188,7 @@ impl Timeline {
                     MenuItem::Divider,
                     keyed(MenuItem::new("Consolidate", act(&me, |t, cx| t.consolidate(cx))), "Consolidate"),
                     process_item(&me),
+                    MenuItem::new("Spot to Original Time Stamp", act(&me, |t, cx| t.spot_to_stamp(cx))).disabled(!editor_core::clip_edit::any_stamped(&song, &song.clips.iter().filter(|x| x.id == c.id || ids.contains(&x.id)).map(|x| &**x).collect::<Vec<_>>())),
                     MenuItem::Divider,
                 ];
                 // Pro Tools' Fades and Clip Gain (the page's clip menu): fades at the press, the gain nudges and reset.
@@ -198,6 +207,9 @@ impl Timeline {
                 items.push(MenuItem::sub("Clip Gain", vec![
                     keyed(MenuItem::new("Clip Gain Up 1 dB", act(&me, |t, cx| t.gain_step(1.0, cx))), "Clip Gain Up 1 dB"),
                     keyed(MenuItem::new("Clip Gain Down 1 dB", act(&me, |t, cx| t.gain_step(-1.0, cx))), "Clip Gain Down 1 dB"),
+                    MenuItem::Divider,
+                    { let i2 = id.clone(); MenuItem::new("Add Gain Point Here", act(&me, move |t, cx| t.add_gain_point(&i2, at, cx))).disabled(midi) },
+                    { let g2 = ids.clone(); MenuItem::new("Clear Gain Points", act(&me, move |t, cx| t.clear_gain_points(&g2, cx))).disabled(song.clips.iter().filter(|c| ids.contains(&c.id)).all(|c| c.gp.is_empty())) },
                     MenuItem::Divider,
                     MenuItem::new("Reset Clip Gain", act(&me, move |t, cx| {
                         t.write("Reset Clip Gain", cx, |e| for id in &g { e.set_clip(id, project::edit::ClipFields { gain_db: Some(0.0), ..Default::default() }); });
@@ -251,7 +263,7 @@ impl Timeline {
                 ]);
                 items
             }
-            Ctx::Lane { tick, track } => {
+            Ctx::Lane { tick, track, auto } => {
                 let (t0, tr) = (*tick, track.clone());
                 let mut items = vec![
                     // Here, not at the insert line: no Cmd+V beside it (that key pastes at the insert line).
@@ -261,10 +273,19 @@ impl Timeline {
                     MenuItem::Divider,
                 ];
                 items.extend(here(*tick));
-                items.extend(comment("Add Comment Here…", json!({ "k": "time", "s": tick.round(), "e": null, "track": track }), format!("At {}", bars(*tick, None))));
+                match auto {
+                    // On the automation lane under the pointer (web laneMenu): its selected range, else here.
+                    Some((node, target, name, range)) => {
+                        let (s, e) = range.map_or((tick.round(), None), |(s, e)| (s.round(), Some(e.round())));
+                        let anchor = json!({ "k": "time", "s": s, "e": e, "track": node, "piece": { "k": "lane", "target": target, "name": name } });
+                        items.extend(comment(&format!("Add Comment to {name} Automation…"), anchor, format!("On {name} automation, {}", bars(s, e))));
+                    }
+                    None => items.extend(comment("Add Comment Here…", json!({ "k": "time", "s": tick.round(), "e": null, "track": track }), format!("At {}", bars(*tick, None)))),
+                }
                 // Another automation lane in a row of its own under the track (web: Show Pan in Own Lane).
                 if let Some(t) = track.as_deref().filter(|_| self.lanes.read(cx).show) {
                     items.extend([MenuItem::Divider, self.lanes.read(cx).own_sub(&self.lanes, &song, t)]);
+                    items.extend(self.lanes.read(cx).plugin_sub(&self.lanes, &song, t, &self.fx_lanes(&song, t)));
                 }
                 items.extend([
                     MenuItem::Divider,
@@ -285,6 +306,7 @@ impl Timeline {
             }
             Ctx::Tempo { tick, x, y } => self.tempo_items(*tick, *x, *y, cx),
             Ctx::Plan { tick, x, y } => self.plan_items(*tick, *x, *y, cx),
+            Ctx::Insert { track, unit } => self.insert_menu(track, unit, cx),
             Ctx::Main => {
                 // Main's volume lane: Off and Read are shared, Touch and Latch are mine (Pro Tools' modes).
                 let Some(node) = song.main.as_ref().map(|m| m.id.clone()) else { return vec![] };
@@ -333,7 +355,7 @@ impl Timeline {
                     MenuItem::new("Select Clips on Track", act(&me, move |tl, cx| tl.select_track_clips(&id, cx))),
                 ]);
                 // Record Enable (main.tsx track menu): this person's, one track at a time; not while a take records.
-                if project::edit::holds_clips(Some(&t)) && !t.midi {
+                if crate::header::can_arm(&t) {
                     let (id, on) = (t.id.clone(), self.mix.read(cx).armed.as_deref() == Some(t.id.as_str()));
                     items.push(MenuItem::new("Record Enable", act(&me, move |tl, cx| {
                         let to = (!on).then(|| id.clone());
@@ -361,7 +383,7 @@ impl Timeline {
                     }));
                 }
                 items.push(MenuItem::Divider);
-                items.extend(comment("Add Comment to Track…", json!({ "k": "time", "s": 0, "e": null, "track": t.id }), format!("On {}", t.name)));
+                items.extend(comment("Add Comment to Track…", json!({ "k": "time", "s": 0, "e": null, "track": t.id, "piece": { "k": "track" } }), format!("On {}", t.name)));
                 items
             }
         }
@@ -390,6 +412,13 @@ impl Timeline {
             if midi { e.add_midi_track(&name, None, after.as_deref()) } else { e.add_track(&name, None, after.as_deref()) }
         });
         if let Some(id) = id { doc.update(cx, |d, cx| d.select_track(Some(id), cx)); }
+    }
+    /// New Return Track (Cmd+Option+R, Session View's + Return): at most four returns.
+    pub(crate) fn new_return(&mut self, cx: &mut Context<Self>) {
+        if self.doc.as_ref().is_some_and(|d| d.read(cx).song.returns.len() >= project::edit::MAX_RETURNS) {
+            return self.status(format!("A project has at most {} return tracks.", project::edit::MAX_RETURNS));
+        }
+        self.write("New Return Track", cx, |e| e.add_return("Return"));
     }
     fn select_track_clips(&mut self, id: &str, cx: &mut Context<Self>) {
         let ids: Vec<String> = self.data.project.tracks.iter().filter(|t| t.id == id).flat_map(|t| t.clips.iter().map(|c| c.id.clone())).collect();

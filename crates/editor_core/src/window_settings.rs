@@ -24,8 +24,15 @@ pub struct Read { pub track: String, pub key: String, pub plugin: String, pub da
 #[derive(Default, Debug)]
 pub struct Windows {
     open: BTreeSet<(String, String)>,
+    /// Slots the app said changed (`dirty`: a knob turned in the plug-in's own window): read on the next poll.
+    dirty: BTreeSet<(String, String)>,
     reads: Vec<Read>,
+    /// Slots that surf presets (surf.rs): what they report is a sound being tried, not the project's.
+    surfing: BTreeSet<(String, String)>,
 }
+
+/// A print's copy (`render:`) or Render with Plug-in's preview (`preview:`): its settings aren't the project's.
+fn not_the_projects(track: &str) -> bool { track.starts_with("render:") || track.starts_with("preview:") }
 
 impl Windows {
     /// Folds one message in; what to send the app back (a closed window's last read).
@@ -38,20 +45,30 @@ impl Windows {
                     return vec![ClientMsg::State { track: track.clone(), key: key.clone(), req: None }];
                 }
             }
+            ServerMsg::Dirty { track, key } if !not_the_projects(track) => { self.dirty.insert((track.clone(), key.clone())); }
             // Our own asks carry no `req`; a print's or preset's reply is somebody else's.
-            ServerMsg::State { track, key, plugin, data, params, req: None } if !track.starts_with("render:") => {
+            ServerMsg::State { track, key, plugin, data, params, req: None } if !not_the_projects(track) && !self.surfing.contains(&(track.clone(), key.clone())) => {
                 self.reads.push(Read { track: track.clone(), key: key.clone(), plugin: plugin.clone(), data: data.clone(), params: params.clone() });
             }
             _ => {}
         }
         vec![]
     }
-    /// Every 3 s: the settings of each open window.
-    pub fn poll(&self) -> Vec<ClientMsg> {
-        self.open.iter().map(|(t, k)| ClientMsg::State { track: t.clone(), key: k.clone(), req: None }).collect()
+    /// A slot starts or ends surfing: its window's reads are left alone meanwhile (and those waiting are dropped).
+    pub fn set_surfing(&mut self, track: &str, key: &str, on: bool) {
+        let k = (track.to_string(), key.to_string());
+        if on { self.reads.retain(|r| (&r.track, &r.key) != (&k.0, &k.1)); self.surfing.insert(k); } else { self.surfing.remove(&k); }
+    }
+    /// Every 3 s: the settings of each open window, and of each slot the app said changed since (not while surfing).
+    pub fn poll(&mut self) -> Vec<ClientMsg> {
+        let dirty = std::mem::take(&mut self.dirty);
+        self.open.iter().chain(dirty.iter().filter(|k| !self.open.contains(*k))).filter(|k| !self.surfing.contains(*k)).map(|(t, k)| ClientMsg::State { track: t.clone(), key: k.clone(), req: None }).collect::<Vec<_>>()
     }
     /// The reads that came, oldest first.
-    pub fn drain(&mut self) -> Vec<Read> { std::mem::take(&mut self.reads) }
+    pub fn drain(&mut self) -> Vec<Read> {
+        let surfing = &self.surfing;
+        std::mem::take(&mut self.reads).into_iter().filter(|r| !surfing.contains(&(r.track.clone(), r.key.clone()))).collect()
+    }
 }
 
 /// What a read changes in the project.
@@ -173,6 +190,16 @@ mod tests {
     fn no() -> (BTreeMap<String, Vec<u8>>, BTreeSet<String>, BTreeMap<String, i64>) { Default::default() }
 
     #[test]
+    fn a_dirty_slot_is_read_on_the_next_poll_even_with_no_window_open() {
+        let mut w = Windows::default();
+        assert!(w.take(&ServerMsg::Dirty { track: "t".into(), key: "k".into() }).is_empty());
+        assert!(w.take(&ServerMsg::Dirty { track: "render:1".into(), key: "k".into() }).is_empty(), "a print's copy is not the project's");
+        let ask = w.poll();
+        assert_eq!(ask.len(), 1);
+        assert!(w.poll().is_empty(), "asked once");
+    }
+
+    #[test]
     fn a_read_of_what_the_slot_holds_writes_nothing() {
         let (st, laned, steps) = no();
         let mut s = slot("PatchName=\"Rhodes\"");
@@ -252,5 +279,19 @@ mod tests {
         let asks = w.take(&msg(json!({"t": "editor", "track": "t", "key": "k", "open": false})));
         assert!(matches!(&asks[..], [ClientMsg::State { req: None, .. }]));
         assert!(w.poll().is_empty());
+    }
+
+    #[test]
+    fn a_surfing_slots_window_reads_are_left_alone() {
+        let msg = |v: serde_json::Value| -> ServerMsg { serde_json::from_value(v).unwrap() };
+        let mut w = Windows::default();
+        w.take(&msg(json!({"t": "editor", "track": "t", "key": "k", "open": true})));
+        w.take(&msg(json!({"t": "state", "track": "t", "key": "k", "plugin": "AU:x", "data": "YQ==", "params": []})));
+        w.set_surfing("t", "k", true);
+        assert!(w.poll().is_empty(), "not asked while it surfs");
+        w.take(&msg(json!({"t": "state", "track": "t", "key": "k", "plugin": "AU:x", "data": "Yg==", "params": []})));
+        assert!(w.drain().is_empty(), "what it reports is a sound being tried, waiting reads too");
+        w.set_surfing("t", "k", false);
+        assert_eq!(w.poll().len(), 1);
     }
 }

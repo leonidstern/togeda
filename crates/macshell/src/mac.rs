@@ -34,6 +34,7 @@ mod sys {
         pub fn togeda_shell_check_for_updates() -> i32;
         pub fn togeda_shell_menus_set();
         pub fn togeda_shell_bring_all_to_front();
+        pub fn togeda_shell_keep_on_top(title: *const c_char);
         pub fn togeda_shell_open_at_login() -> i32;
         pub fn togeda_shell_set_open_at_login(on: i32) -> i32;
     }
@@ -339,6 +340,18 @@ pub fn bring_all_to_front() {
     unsafe {
         sys::togeda_shell_bring_all_to_front()
     }
+}
+
+/// The window titled `title` stays above other apps' windows too, also while Togeda isn't in front (Keep Picture on
+/// Top: GPUI's floating windows are panels, which hide when the app is behind).
+pub fn keep_on_top(title: &str) {
+    #[cfg(target_os = "macos")]
+    unsafe {
+        let t = c(title);
+        sys::togeda_shell_keep_on_top(t.as_ptr())
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = title;
 }
 
 /// Open at Login (the system's login items): Some(on), or None where the Mac can't (before macOS 13, or no Mac).

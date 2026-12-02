@@ -30,11 +30,31 @@ pub struct Hardware {
     pub round_trip: Option<f64>,
     /// Calibrate measured it (else the app estimates it).
     pub measured: bool,
+    /// The MIDI output ports a Hardware Instrument can pick.
+    pub midi: Vec<String>,
 }
 
 /// Calibrate (the Audio menu's Recording section) while it runs and how the last one ended.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub enum Calibration { #[default] Idle, Running, Failed(String) }
+
+/// One line of the dropout list: where (the playhead's frame at the app's rate), why (0 the Mac was busy, 1 plug-ins
+/// late, 2 the disk), how many it stands for and when the last was heard (ms).
+#[derive(Clone, Debug, PartialEq)]
+pub struct DropLine { pub frame: f64, pub cause: usize, pub n: u64, pub at_ms: u64 }
+
+/// Where the play strip marks dropouts (web canvas.ts `drops`, Ardour's xrun markers): each line's beat through
+/// `beat_of` (the app's frame to the song's beat), in order, one mark per spot.
+pub fn drop_marks(log: &[DropLine], beat_of: impl Fn(f64) -> f64) -> Vec<f64> {
+    let mut v: Vec<f64> = log.iter().map(|l| beat_of(l.frame)).filter(|b| b.is_finite() && *b >= 0.0).collect();
+    v.sort_by(f64::total_cmp);
+    v.dedup_by(|a, b| (*a - *b).abs() < 1e-6);
+    v
+}
+
+/// Dropouts of one cause this close together are one line.
+pub const DROP_MERGE_MS: u64 = 3000;
+const DROP_LOG_MAX: usize = 200;
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct AudioStatus {
@@ -44,6 +64,8 @@ pub struct AudioStatus {
     pub out: Option<NativeOutInfo>,
     /// Dropouts heard while playing since the project opened (or Clear): the Mac's overloads, plug-ins late, disk.
     pub drops: [u64; 3],
+    /// Each dropout heard while playing, oldest first: where on the timeline, and why (Ardour's xrun markers).
+    pub drop_log: Vec<DropLine>,
     pub plugins: usize,
     pub scanning: bool,
     pub midi_ins: Vec<MidiPort>,
@@ -55,9 +77,38 @@ pub struct AudioStatus {
     /// Settings › Places: the folders listed under Places, and whether this app can show a folder dialog.
     pub places: Vec<applink::msg::Place>,
     pub can_add_place: bool,
+    /// The app's upload queue (`uploads`): every project's files still going up and those done.
+    pub uploads: Vec<Upload>,
     /// Counts every change, so a view redraws only when something it shows moved.
     pub stamp: u64,
 }
+
+/// One file of the app's upload queue (native/services/Uploads.h `UploadJob`).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Upload { pub project: String, pub hash: String, pub state: String, pub sent: f64, pub size: f64 }
+impl Upload {
+    fn of(v: &serde_json::Value) -> Upload {
+        let s = |k: &str| v.get(k).and_then(serde_json::Value::as_str).unwrap_or("").to_string();
+        let n = |k: &str| v.get(k).and_then(serde_json::Value::as_f64).unwrap_or(0.0).max(0.0);
+        Upload { project: s("project"), hash: s("hash"), state: s("state"), sent: n("sent"), size: n("size") }
+    }
+}
+
+/// The info bar's upload line for a project (web InfoBar.tsx `AudioLoadInfo`): "Uploading 2 files, 40%" while any of
+/// its files waits or goes up, the share being the bytes sent of theirs.
+pub fn upload_line(items: &[Upload], project: &str) -> Option<String> {
+    let going: Vec<&Upload> = items.iter().filter(|u| u.project == project && matches!(u.state.as_str(), "waiting" | "sending")).collect();
+    if going.is_empty() { return None; }
+    let (sent, size) = going.iter().fold((0.0, 0.0), |(a, b), u| (a + u.sent.min(u.size), b + u.size));
+    let pct = if size > 0.0 { (sent / size * 100.0).round() } else { 0.0 };
+    Some(format!("Uploading {}, {pct}%", files(going.len())))
+}
+
+/// The info bar's line while the project's audio comes in (web "Loading audio: 3 of 12 files"): None once all is here.
+pub fn loading_line(here: usize, total: usize) -> Option<String> {
+    (here < total).then(|| format!("Loading audio: {here} of {}", files(total)))
+}
+fn files(n: usize) -> String { if n == 1 { "1 file".into() } else { format!("{n} files") } }
 
 /// The formats this computer hosts, those the picker leaves out, and plug-in windows kept in front.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -76,10 +127,12 @@ impl AudioStatus {
                 self.out = Some(out.clone());
                 c
             }
-            ServerMsg::NativeState { drops: Some(d), .. } => {
+            ServerMsg::NativeState { pos, drops: Some(d), .. } => {
                 let add = [d.over, d.plugins, d.disk].map(|v| v.max(0.0).round() as u64);
                 if add.iter().all(|&n| n == 0) { return false; }
                 for (a, b) in self.drops.iter_mut().zip(add) { *a += b; }
+                let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
+                for (cause, n) in add.into_iter().enumerate() { self.log_drop(*pos, cause, n, at); }
                 true
             }
             ServerMsg::Plugins { list, scanning, .. } => {
@@ -95,9 +148,9 @@ impl AudioStatus {
                 self.midi_outs = outs.clone();
                 c
             }
-            ServerMsg::HwStatus { devices, picked, open, device, error, round_trip, measured } => {
+            ServerMsg::HwStatus { devices, picked, open, device, error, round_trip, measured, midi, .. } => {
                 let hw = Hardware { devices: devices.clone(), picked: picked.clone(), open: *open, device: device.clone(), error: error.clone(),
-                    round_trip: *round_trip, measured: *measured };
+                    round_trip: *round_trip, measured: *measured, midi: midi.clone() };
                 let c = self.hardware.as_ref() != Some(&hw);
                 self.hardware = Some(hw);
                 c
@@ -113,6 +166,12 @@ impl AudioStatus {
                 let c = &self.places != list || self.can_add_place != add;
                 self.places = list.clone();
                 self.can_add_place = add;
+                c
+            }
+            ServerMsg::Unknown(v) if v.get("t").and_then(serde_json::Value::as_str) == Some("uploads") => {
+                let items: Vec<Upload> = v.get("items").and_then(serde_json::Value::as_array).map(|a| a.iter().map(Upload::of).collect()).unwrap_or_default();
+                let c = items != self.uploads;
+                self.uploads = items;
                 c
             }
             _ => false,
@@ -138,7 +197,17 @@ impl AudioStatus {
         self.hardware.as_ref().and_then(|h| h.device.as_ref()).is_some_and(|d| d.ins > 0 && d.outs > 0)
     }
     pub fn drop_total(&self) -> u64 { self.drops.iter().sum() }
+    /// Notes `n` dropouts of `cause` at the playhead `frame`: one line with the last of the same cause heard a moment ago.
+    pub fn log_drop(&mut self, frame: f64, cause: usize, n: u64, at_ms: u64) {
+        if n == 0 { return; }
+        if let Some(l) = self.drop_log.iter_mut().rev().find(|l| l.cause == cause) {
+            if at_ms.saturating_sub(l.at_ms) < DROP_MERGE_MS { l.n += n; l.at_ms = at_ms; return; }
+        }
+        self.drop_log.push(DropLine { frame, cause, n, at_ms });
+        if self.drop_log.len() > DROP_LOG_MAX { self.drop_log.remove(0); }
+    }
     pub fn clear_drops(&mut self) {
+        self.drop_log.clear();
         self.drops = [0; 3];
         self.stamp += 1;
     }
@@ -174,6 +243,15 @@ pub fn drop_kinds(s: &AudioStatus) -> Vec<String> {
     if disk > 0 { out.push(format!("Audio wasn't read from disk in time {disk} time{}.", if disk == 1 { "" } else { "s" })); }
     out
 }
+/// Main's loudness in one line (web MainChecks.tsx): "−14.2 short · −15.1 int LUFS · −1.0 TP"; −∞ before there is any.
+pub fn loud_line(l: [f64; 4]) -> String {
+    let f = |v: f64| if v.is_finite() && v > -120.0 { format!("{v:.1}").replace('-', "\u{2212}") } else { "\u{2212}\u{221e}".to_string() };
+    format!("{} short \u{b7} {} int LUFS \u{b7} {} TP", f(l[1]), f(l[2]), f(l[3]))
+}
+/// What a dropout line says.
+pub fn drop_words(cause: usize) -> &'static str {
+    match cause { 0 => "The computer was too busy to keep up", 1 => "Plug-ins came back late", _ => "Audio wasn't read from disk in time" }
+}
 /// The Hardware Interface choices: Automatic, each interface, and the picked one when it isn't connected.
 pub fn hardware_options(hw: &Hardware) -> Vec<(String, String)> {
     let mut o = vec![(String::new(), "Automatic".to_string())];
@@ -207,8 +285,48 @@ pub fn hardware_line(hw: &Hardware) -> String {
 mod tests {
     use super::*;
 
+    #[test]
+    fn the_info_bar_counts_uploads_and_audio_still_loading() {
+        let mut st = AudioStatus::default();
+        let msg = ServerMsg::Unknown(serde_json::json!({ "t": "uploads", "items": [
+            { "project": "p", "hash": "a", "state": "sending", "sent": 300, "size": 1000 },
+            { "project": "p", "hash": "b", "state": "waiting", "sent": 0, "size": 0 },
+            { "project": "p", "hash": "c", "state": "done", "sent": 50, "size": 50 },
+            { "project": "q", "hash": "d", "state": "sending", "sent": 0, "size": 9000 } ] }));
+        assert!(st.take(&msg));
+        assert!(!st.take(&msg), "the same list again changes nothing");
+        assert_eq!(upload_line(&st.uploads, "p").as_deref(), Some("Uploading 2 files, 30%"));
+        assert_eq!(upload_line(&st.uploads, "q").as_deref(), Some("Uploading 1 file, 0%"));
+        assert_eq!(upload_line(&st.uploads, "z"), None);
+        assert_eq!(loading_line(3, 12).as_deref(), Some("Loading audio: 3 of 12 files"));
+        assert_eq!(loading_line(0, 1).as_deref(), Some("Loading audio: 0 of 1 file"));
+        assert_eq!(loading_line(12, 12), None);
+    }
+
     fn out(buffer: i64) -> NativeOutInfo {
         NativeOutInfo { buffer, min: 64, max: 2048, rate: 48000.0, device_ms: 4.5, device: "MacBook Pro Speakers".into(), can_exclusive: None, exclusive: None, note: None }
+    }
+
+    #[test]
+    fn the_loudness_line_reads_short_term_integrated_and_true_peak() {
+        assert_eq!(loud_line([f64::NEG_INFINITY; 4]), "\u{2212}\u{221e} short \u{b7} \u{2212}\u{221e} int LUFS \u{b7} \u{2212}\u{221e} TP");
+        assert_eq!(loud_line([-10.0, -14.24, -15.06, -1.0]), "\u{2212}14.2 short \u{b7} \u{2212}15.1 int LUFS \u{b7} \u{2212}1.0 TP");
+    }
+
+    #[test]
+    fn dropouts_are_listed_with_where_and_why_and_neighbors_merge() {
+        let mut s = AudioStatus::default();
+        let heard = |frame: f64, over: u64| ServerMsg::parse(&format!(r#"{{"t":"nativeState","playing":true,"pos":{frame},"peaks":[],"drops":{{"over":{over},"plugins":0,"disk":0}}}}"#)).unwrap();
+        s.take(&heard(48000.0, 1));
+        s.take(&heard(96000.0, 2));
+        assert_eq!(s.drop_log.len(), 1, "two a moment apart are one line");
+        assert_eq!((s.drop_log[0].frame, s.drop_log[0].n, s.drop_log[0].cause), (48000.0, 3, 0));
+        s.log_drop(480000.0, 2, 1, s.drop_log[0].at_ms + DROP_MERGE_MS + 1);
+        s.log_drop(500000.0, 0, 1, s.drop_log[0].at_ms + DROP_MERGE_MS + 5);
+        assert_eq!(s.drop_log.iter().map(|l| l.cause).collect::<Vec<_>>(), vec![0, 2, 0], "another cause, or later, is its own line");
+        assert_eq!(drop_words(1), "Plug-ins came back late");
+        s.clear_drops();
+        assert!(s.drop_log.is_empty() && s.drop_total() == 0);
     }
 
     #[test]
@@ -261,4 +379,11 @@ mod tests {
         assert_eq!(khz(44100.0), "44.1 kHz");
         assert_eq!(khz(48000.0), "48 kHz");
     }
+    #[test]
+    fn dropouts_mark_the_play_strip_once_per_spot() {
+        let l = |frame: f64, cause: usize| DropLine { frame, cause, n: 1, at_ms: 0 };
+        let log = [l(96000.0, 1), l(48000.0, 0), l(48000.0, 2), l(-10.0, 0)];
+        assert_eq!(drop_marks(&log, |f| f / 24000.0), vec![2.0, 4.0]);
+    }
+
 }

@@ -1,7 +1,7 @@
 //! Painting the lanes: the line over a track's clips (a dark halo under it so it reads on any track color), the points
-//! as small squares (picked ones in the accent, the one under the pointer larger), and the picker chip in the header.
+//! as dots (picked ones white with an accent ring, the one under the pointer larger), and the picker chip in the header.
 //! `Frame` is what the timeline hands the painter each frame: only the rows in view.
-use super::geo::{own_buttons, picker_rect, polyline, Geo, OwnBtn, MAIN};
+use super::geo::{mode_rect, own_buttons, picker_rect, polyline, Geo, OwnBtn, MAIN};
 use super::values::to_frac;
 use crate::kit::theme;
 use crate::kit::toggle::{boxed, text, text_w};
@@ -11,8 +11,8 @@ use std::collections::BTreeSet;
 
 /// Point squares are skipped when more than this many are in view (a recorded ride): the line is enough.
 const MAX_MARKERS: usize = 400;
-const MARK: f32 = 4.0; // half a point's side
-const MARK_HOT: f32 = 5.5;
+const MARK: f32 = 3.5; // a point's radius (canvas.ts: dots)
+const MARK_HOT: f32 = 4.5;
 
 #[derive(Clone, Debug, Default)]
 pub struct RowFrame {
@@ -29,6 +29,8 @@ pub struct RowFrame {
     pub static_v: f64,
     pub sel: BTreeSet<String>,
     pub hover: Option<String>,
+    /// The lane's time selection (ticks), drawn as a light band.
+    pub range: Option<(f64, f64)>,
 }
 #[derive(Clone, Debug, Default)]
 pub struct Frame {
@@ -65,6 +67,11 @@ pub fn paint(window: &mut Window, f: &Frame, geo: &Geo, area: (f32, f32, f32, f3
             (false, Some(k), _) => { og = geo.own(r.ti, k); &og }
             _ => geo,
         };
+        if let Some((s, e)) = r.range {
+            let (top, bottom) = geo.range(r.ti);
+            let (x0, x1) = ((ax + geo.x_of(s)).max(ax), (ax + geo.x_of(e)).min(ax + aw));
+            if x1 > x0 { boxed(window, bounds(x0, ay + top, x1 - x0, bottom - top), theme::ca(theme::SEL_TIME, 0.22), Some(theme::ca(theme::SEL_TIME, 0.5))); }
+        }
         let (line, halo) = if r.read { (theme::c(theme::FG), theme::ca(theme::EDGE, 0.5)) } else { (theme::c(theme::FG_3), theme::ca(theme::EDGE, 0.3)) };
         let at = |l: Vec<(f32, f32)>| -> Vec<(f32, f32)> { l.into_iter().map(|(x, y)| (ax + x, ay + y)).collect() };
         let l = at(polyline(geo, r.ti, &r.pts, &r.target, r.static_v, 0.0, aw));
@@ -75,28 +82,39 @@ pub fn paint(window: &mut Window, f: &Frame, geo: &Geo, area: (f32, f32, f32, f3
         for p in in_view {
             let (x, y) = (ax + geo.x_of(p.tick), ay + geo.y_of(r.ti, to_frac(&r.target, p.v)));
             let s = if r.hover.as_deref() == Some(p.id.as_str()) { MARK_HOT } else { MARK };
-            let fill = if r.sel.contains(&p.id) { theme::ACCENT } else if r.read { theme::FG } else { theme::FG_3 };
-            boxed(window, bounds(x - s, y - s, s * 2.0, s * 2.0), theme::c(fill), Some(theme::ca(theme::EDGE, 0.6)));
+            // A dot in the line's color; a picked one white with an accent ring (canvas.ts).
+            let sel = r.sel.contains(&p.id);
+            let s = if sel { MARK_HOT } else { s };
+            let fill = if sel { theme::c(theme::WHITE) } else { line };
+            window.paint_quad(gpui::quad(bounds(x - s, y - s, s * 2.0, s * 2.0), gpui::Corners::all(theme::round(s * 2.0)), fill,
+                gpui::Edges::all(px(if sel { theme::RING_W } else { 0.0 })), theme::c(theme::ACCENT), gpui::BorderStyle::Solid));
         }
     }
 }
 
-/// The picker chip in a header whose top-left is (x, y): the lane's name and a small arrow.
-pub fn picker(window: &mut Window, cx: &mut App, r: &RowFrame, x: f32, y: f32) {
-    let (cx0, cy0, w, h) = picker_rect(x, y);
-    boxed(window, bounds(cx0, cy0, w, h), theme::c(theme::FILL_3_SOLID), None);
-    let color = theme::c(if r.read { theme::FG } else { theme::FG_3 });
-    let room = w - 22.0;
-    let mut label = r.label.clone();
-    while label.chars().count() > 1 && text_w(window, &label, theme::T_XS, false) > room { label.pop(); }
-    text(window, cx, &label, cx0 + 6.0, cy0 + (h - theme::T_XS - 4.0) / 2.0, theme::T_XS, color, TextAlign::Left, false);
-    let (tx, ty) = (cx0 + w - 12.0, cy0 + h / 2.0 - 1.5);
-    let mut pb = PathBuilder::fill();
-    pb.move_to(point(px(tx), px(ty)));
-    pb.line_to(point(px(tx + 6.0), px(ty)));
-    pb.line_to(point(px(tx + 3.0), px(ty + 4.0)));
-    pb.close();
-    if let Ok(p) = pb.build() { window.paint_path(p, theme::c(theme::FG_2)); }
+/// The two pickers in a header whose top-left is (x, y) (moved down past a tall name): the lane's name and the mode
+/// ("Read", or Touch and Latch in red while they record), each with a small arrow (Headers.tsx AutoControls).
+pub fn picker(window: &mut Window, cx: &mut App, r: &RowFrame, mode: &str, x: f32, y: f32) {
+    let rec = mode == "Touch" || mode == "Latch";
+    let mode = if r.read { mode } else { "Off" };
+    for (rect, label, color) in [
+        (picker_rect(x, y), r.label.as_str(), if r.read { theme::FG } else { theme::FG_3 }),
+        (mode_rect(x, y), mode, if rec && r.read { theme::DANGER } else { theme::FG }),
+    ] {
+        let (cx0, cy0, w, h) = rect;
+        boxed(window, bounds(cx0, cy0, w, h), theme::c(theme::FILL_3_SOLID), None);
+        let room = w - 20.0;
+        let mut label = label.to_string();
+        while label.chars().count() > 1 && text_w(window, &label, theme::T_XS, false) > room { label.pop(); }
+        text(window, cx, &label, cx0 + 6.0, cy0 + (h - theme::T_XS - 4.0) / 2.0, theme::T_XS, theme::c(color), TextAlign::Left, false);
+        let (tx, ty) = (cx0 + w - 11.0, cy0 + h / 2.0 - 1.5);
+        let mut pb = PathBuilder::fill();
+        pb.move_to(point(px(tx), px(ty)));
+        pb.line_to(point(px(tx + 6.0), px(ty)));
+        pb.line_to(point(px(tx + 3.0), px(ty + 4.0)));
+        pb.close();
+        if let Ok(p) = pb.build() { window.paint_path(p, theme::c(theme::FG_2)); }
+    }
 }
 
 /// The header of a lane in its own row (top-left (x, y), `h` tall): its color strip, name, and Read, Off and Hide.

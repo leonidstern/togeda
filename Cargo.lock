@@ -6270,14 +6270,19 @@ dependencies = [
  "async-trait",
  "axum",
  "base64 0.22.1",
+ "image",
+ "libc",
  "loro",
+ "roxmltree 0.21.2",
  "serde_json",
+ "sha2",
  "tempfile",
  "togeda-applink",
  "togeda-project",
  "togeda-snapshot",
  "togeda-sync",
  "tokio",
+ "zip",
 ]
 
 [[package]]

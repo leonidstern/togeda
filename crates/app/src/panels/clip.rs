@@ -1,6 +1,8 @@
 //! Clip View for an audio clip (web ui/Bottom.tsx `ClipProps`, Live's Clip View): in the Detail View's place while an
 //! audio clip is selected. Left: Name, Start and End with Set (the playhead), Length, Gain with Bitwig's −6 −1 +1 +6,
-//! Fade In and Fade Out in ms with one shape, and Mute. Right: Live's Warp button, its mode and Seg. BPM with ÷2 ×2.
+//! Fade In and Fade Out in ms with one shape, and Mute. Right: Live's Warp button, its mode and Seg. BPM with ÷2 ×2;
+//! while warped, its speed, Transpose (not in Re-Pitch, where the pitch follows the speed), Formants (Complex), the
+//! markers with Remove All, and Auto-Warp (timeline_warp.rs finds the beats).
 //! Typed values go in on Return; Esc puts the clip's value back. Each change is one named Undo step.
 use super::state::Doc;
 use crate::clipprops::{self as cp, Shape};
@@ -18,8 +20,8 @@ const FIELD_W: f32 = 84.0; // a position field holds "999.4.4.240"
 const NUM_W: f32 = 56.0; // a number field
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum F { Name, Start, End, Length, Gain, FadeIn, FadeOut, Bpm }
-const ALL: [F; 8] = [F::Name, F::Start, F::End, F::Length, F::Gain, F::FadeIn, F::FadeOut, F::Bpm];
+enum F { Name, Start, End, Length, Gain, FadeIn, FadeOut, Bpm, Transpose }
+const ALL: [F; 9] = [F::Name, F::Start, F::End, F::Length, F::Gain, F::FadeIn, F::FadeOut, F::Bpm, F::Transpose];
 
 pub struct ClipPanel {
     doc: Entity<Doc>,
@@ -28,7 +30,9 @@ pub struct ClipPanel {
     wave: Entity<super::clip_wave::WavePane>,
     fields: Vec<(F, Entity<TextField>)>,
     /// What the fields last showed, so a change elsewhere (a drag, Undo) refreshes them.
-    shown: Option<(String, cp::Texts, String)>,
+    shown: Option<(String, cp::Texts, String, String)>,
+    /// Why a version couldn't play (shown under the Version pop-up).
+    note: Option<String>,
     _subs: Vec<Subscription>,
 }
 
@@ -45,7 +49,7 @@ impl ClipPanel {
             }));
         }
         let wave = cx.new(|cx| super::clip_wave::WavePane::new(doc.clone(), cx));
-        ClipPanel { doc, mix, clip: None, wave, fields, shown: None, _subs: subs }
+        ClipPanel { doc, mix, clip: None, wave, fields, shown: None, note: None, _subs: subs }
     }
     /// The clip Clip View shows (the shell's pick: the first selected audio clip).
     pub fn set_clip(&mut self, id: Option<String>, cx: &mut Context<Self>) {
@@ -68,6 +72,59 @@ impl ClipPanel {
     fn playhead(&self, cx: &gpui::App) -> f64 {
         let song = self.doc.read(cx).song.clone();
         song.tempo.as_ref().map_or(0.0, |m| m.tick_at(self.mix.read(cx).transport.pos))
+    }
+
+    /// Hear option `id` of the clip's offered sounds (only this person does), or put its own back.
+    fn try_option(&mut self, clip: &str, id: Option<&str>, cx: &mut Context<Self>) {
+        self.mix.update(cx, |m, cx| m.set_try(clip, id, cx));
+        cx.notify();
+    }
+    /// ‹ ›: the next or previous option from the one that plays, as a try.
+    fn step_option(&mut self, c: &Clip, dir: i32, cx: &mut Context<Self>) {
+        let song = self.doc.read(cx).song.clone();
+        let place = crate::offers::Place::Clip(c.id.clone());
+        let list = crate::offers::offers_at(&song, &place);
+        let on = self.mix.read(cx).trying(&c.id).map(str::to_string).or_else(|| crate::offers::on_at(&song, &place));
+        let at = list.iter().position(|x| Some(&x.id) == on.as_ref()).unwrap_or(0);
+        if let Some(x) = list.get(crate::offers::step_index(list.len(), at, dir)) { self.try_option(&c.id, Some(&x.id.clone()), cx); }
+    }
+    /// Keep: the option that plays goes into the project as one Undo step (its level, its length and place as they are).
+    fn keep_option(&mut self, c: &Clip, cx: &mut Context<Self>) {
+        let Some(id) = self.mix.read(cx).trying(&c.id).map(str::to_string) else { return };
+        let song = self.doc.read(cx).song.clone();
+        let place = crate::offers::Place::Clip(c.id.clone());
+        let Some(name) = crate::offers::offers_at(&song, &place).into_iter().find(|o| o.id == id).map(|o| o.name) else { return };
+        self.write(&format!("Keep Sound “{name}”"), cx, move |e| { crate::offers::use_offer(e, &song, &place, &id); });
+        self.try_option(&c.id, None, cx);
+    }
+    /// The sound line: ‹ name ▾ › with "2 of 4", and Keep and Back while another sound than the clip's plays.
+    fn sound_line(&self, c: &Clip, me: &gpui::WeakEntity<Self>, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+        let song = self.doc.read(cx).song.clone();
+        let place = crate::offers::Place::Clip(c.id.clone());
+        let list = crate::offers::offers_at(&song, &place);
+        if list.len() < 2 { return None; }
+        let trying = self.mix.read(cx).trying(&c.id).map(str::to_string);
+        let on = trying.clone().or_else(|| crate::offers::on_at(&song, &place)).unwrap_or_else(|| list[0].id.clone());
+        let at = list.iter().position(|x| x.id == on).unwrap_or(0);
+        let (m1, m2, m3, m4, m5) = (me.clone(), me.clone(), me.clone(), me.clone(), me.clone());
+        let mut sel = Select::new("clip-sound", SharedString::from(on.clone())).width(WARP_W - 100.0);
+        for x in &list { sel = sel.option(SharedString::from(x.id.clone()), SharedString::from(x.name.clone())); }
+        let sel = sel.on_change(move |v, _, cx| { let id = v.to_string(); m1.update(cx, |p, cx| if let Some(c) = p.current(cx) { p.try_option(&c.id, Some(&id), cx) }).ok(); });
+        let why = list[at].why.clone().filter(|w| !w.is_empty());
+        let step = |id: &'static str, glyph: &'static str, dir: i32, me: gpui::WeakEntity<Self>| Push::new(id, glyph).small()
+            .on_click(move |_: &gpui::ClickEvent, _: &mut Window, cx: &mut gpui::App| { me.update(cx, |p, cx| if let Some(c) = p.current(cx) { p.step_option(&c, dir, cx) }).ok(); });
+        Some(div().flex().flex_col().gap(theme::sp(1.))
+            .child(row().child(label("Sound"))
+                .child(step("sound-prev", "‹", -1, m2)).child(sel).child(step("sound-next", "›", 1, m3)))
+            .child(row().child(label("")).child(unit(&format!("{} of {}", at + 1, list.len()))).when_some(why, |d, w| d.child(unit(&format!("· {w}")))))
+            .when(trying.is_some(), |d| d.child(row().child(label(""))
+                .child(Push::new("sound-keep", "Keep").small().tone(Tone::Main).on_click(move |_: &gpui::ClickEvent, _: &mut Window, cx: &mut gpui::App| {
+                    m4.update(cx, |p, cx| if let Some(c) = p.current(cx) { p.keep_option(&c, cx) }).ok();
+                }))
+                .child(Push::new("sound-back", "Back").small().on_click(move |_: &gpui::ClickEvent, _: &mut Window, cx: &mut gpui::App| {
+                    m5.update(cx, |p, cx| if let Some(c) = p.current(cx) { p.try_option(&c.id, None, cx) }).ok();
+                }))))
+            .into_any_element())
     }
 
     /// A typed value goes in as one Undo step; nothing changes when it can't be read or is the same.
@@ -94,17 +151,44 @@ impl ClipPanel {
                 if next != now { self.write("Change Fades", cx, move |e| e.set_clip(&c.id, ClipFields { fades: Some(next.value()), ..Default::default() })); }
             },
             F::Bpm => if let Some(b) = cp::parse_num(s) { self.seg_bpm(&c, b, cx) },
+            F::Transpose => if let Some(st) = cp::parse_num(s) {
+                let st = st.round().clamp(-48.0, 48.0);
+                let mut w = c.warp.clone().unwrap_or_else(warp_off);
+                if st != w.transpose { w.transpose = st; let id = c.id.clone(); self.write("Transpose", cx, move |e| e.set_warp(&id, &w, None)); }
+            },
         }
     }
     fn write(&mut self, name: &str, cx: &mut Context<Self>, f: impl FnOnce(&mut project::edit::Editor)) {
         self.doc.update(cx, |d, cx| d.write(name, cx, f));
     }
+    /// Plays version `n` of the clip's renders (0: the original); a clip that would reach past it says so in the status.
+    fn play_version(&mut self, n: usize, cx: &mut Context<Self>) {
+        let Some(c) = self.current(cx) else { return };
+        let song = self.doc.read(cx).song.clone();
+        let frames = |_: &str| None; // the original always covers the clip
+        let res = std::cell::RefCell::new(Ok(()));
+        let id = c.id.clone();
+        self.write(if n == 0 { "Play Original" } else { "Play Version" }, cx, |e| *res.borrow_mut() = editor_core::process::play_version(e, &song, &id, n, &frames));
+        self.note = res.into_inner().err();
+        cx.notify();
+    }
+    /// Delete Unused Versions: the versions above the one playing go, on every copy (one Undo step).
+    fn remove_unused(&mut self, c: &Clip, cx: &mut Context<Self>) {
+        let song = self.doc.read(cx).song.clone();
+        let res = std::cell::RefCell::new(Ok(()));
+        let id = c.id.clone();
+        self.write("Delete Unused Versions", cx, |e| *res.borrow_mut() = editor_core::process::remove_unused(e, &song, &id));
+        self.note = res.into_inner().err();
+        cx.notify();
+    }
     fn trim_start(&mut self, c: &Clip, to: f64, cx: &mut Context<Self>) {
         let song = self.doc.read(cx).song.clone();
+        if c.lock { return; } // Lock Clip: no trimming
         if let Some(span) = cp::trim_start(&song, c, to) { let id = c.id.clone(); self.write("Trim Clip Start", cx, move |e| e.set_span(&id, span, true)); }
     }
     fn trim_end(&mut self, c: &Clip, ticks: f64, cx: &mut Context<Self>) {
         let song = self.doc.read(cx).song.clone();
+        if c.lock { return; } // Lock Clip: no trimming
         if let Some(span) = cp::trim_to(&song, c, ticks, cp::frames_of(&song, c)) { let id = c.id.clone(); self.write("Trim Clip End", cx, move |e| e.set_span(&id, span, true)); }
     }
     fn gain(&mut self, c: &Clip, db: f64, name: &str, cx: &mut Context<Self>) {
@@ -113,28 +197,81 @@ impl ClipPanel {
         self.write(name, cx, move |e| e.set_clip(&id, ClipFields { gain_db: Some(db), ..Default::default() }));
     }
     fn seg_bpm(&mut self, c: &Clip, b: f64, cx: &mut Context<Self>) {
-        let w = c.warp.clone().unwrap_or(Warp { on: false, mode: "complex".into(), transpose: 0.0, formants: false });
+        let w = c.warp.clone().unwrap_or_else(warp_off);
         let id = c.id.clone();
         self.write("Seg. BPM", cx, move |e| e.set_warp(&id, &w, Some(b)));
+    }
+
+    /// A warped clip's rows (web Bottom.tsx): Speed, Transpose, Formants, Markers with Remove All, Beats' Auto-Warp.
+    fn warp_rows(&self, c: &Clip, song: &project::Song, me: &gpui::WeakEntity<Self>) -> Vec<gpui::AnyElement> {
+        let w = c.warp.clone().unwrap_or_else(warp_off);
+        let speed = cp::speed(song, c);
+        let mut out = vec![row().child(label("Speed")).child(unit(&if c.wm.is_empty() { format!("{speed:.2}×") } else { "Along its markers".to_string() })).into_any_element()];
+        out.push(if w.mode == "repitch" {
+            row().child(label("Transpose")).child(unit("Follows the speed")).into_any_element()
+        } else {
+            row().child(label("Transpose")).child(boxed(self.field(F::Transpose), NUM_W)).child(unit("st")).into_any_element()
+        });
+        if w.mode == "complex" {
+            let m = me.clone();
+            out.push(row().child(label("Formants"))
+                .child(Push::new("warp-formants", if w.formants { "Kept" } else { "Off" }).small().tone(if w.formants { Tone::Lit } else { Tone::Plain })
+                    .on_click(move |_: &gpui::ClickEvent, _: &mut Window, cx: &mut gpui::App| {
+                        m.update(cx, |p, cx| if let Some(c) = p.current(cx) {
+                            let mut w = c.warp.clone().unwrap_or_else(warp_off);
+                            w.formants = !w.formants;
+                            let id = c.id.clone();
+                            p.write(if w.formants { "Keep Formants" } else { "Formants Off" }, cx, move |e| e.set_warp(&id, &w, None));
+                        }).ok();
+                    }))
+                .into_any_element());
+        }
+        let (m1, m2) = (me.clone(), me.clone());
+        let n = c.wm.len();
+        out.push(row().child(label("Markers")).child(unit(&if n == 0 { "None".to_string() } else { n.to_string() }))
+            .when(n > 0, |d| d.child(Push::new("warp-straighten", "Remove All").small().on_click(move |_: &gpui::ClickEvent, _: &mut Window, cx: &mut gpui::App| {
+                m1.update(cx, |p, cx| if let Some(c) = p.current(cx) {
+                    let song = p.doc.read(cx).song.clone();
+                    let src = c.blob.as_ref().and_then(|h| song.files.iter().find(|f| &f.hash == h)).map(|f| f.frames);
+                    let id = c.id.clone();
+                    p.write("Clear Warp Markers", cx, move |e| e.set_warp_markers(&id, &[], src));
+                }).ok();
+            })))
+            .into_any_element());
+        out.push(row().child(label("Beats"))
+            .child(Push::new("warp-auto", "Auto-Warp").small().disabled(c.blob.is_none()).on_click(move |_: &gpui::ClickEvent, _: &mut Window, cx: &mut gpui::App| {
+                m2.update(cx, |p, cx| if let Some(c) = p.current(cx) {
+                    let clip = c.id.clone();
+                    p.doc.update(cx, |_, cx| cx.emit(crate::panels::state::DocEvent::Warp { clip, auto: true }));
+                }).ok();
+            }))
+            .into_any_element());
+        out
     }
 
     /// Puts the clip's values in the fields when they changed elsewhere; a field being typed in keeps its text.
     fn refresh(&mut self, c: &Clip, window: &Window, cx: &mut Context<Self>) {
         let song = self.doc.read(cx).song.clone();
         let t = cp::texts(&song, c, cp::frames_of(&song, c));
-        if self.shown.as_ref().is_some_and(|(id, x, n)| id == &c.id && x == &t && n == &c.name) { return; }
+        let tr = transpose_text(c);
+        if self.shown.as_ref().is_some_and(|(id, x, n, st)| id == &c.id && x == &t && n == &c.name && st == &tr) { return; }
         let first = self.shown.as_ref().is_none_or(|(id, ..)| id != &c.id);
         for (f, e) in self.fields.clone() {
             if !first && e.read(cx).focus_handle(cx).is_focused(window) && self.shown.is_some() { continue; }
             let s = match f {
                 F::Name => c.name.clone(), F::Start => t.start.clone(), F::End => t.end.clone(), F::Length => t.length.clone(),
                 F::Gain => t.gain.clone(), F::FadeIn => t.fin.clone(), F::FadeOut => t.fout.clone(), F::Bpm => t.bpm.clone(),
+                F::Transpose => tr.clone(),
             };
             e.update(cx, |x, cx| x.set_text(s, cx));
         }
-        self.shown = Some((c.id.clone(), t, c.name.clone()));
+        self.shown = Some((c.id.clone(), t, c.name.clone(), tr));
     }
 }
+
+fn warp_off() -> Warp { Warp { on: false, mode: "complex".into(), transpose: 0.0, formants: false } }
+/// Transpose as its field shows it: whole semitones.
+fn transpose_text(c: &Clip) -> String { format!("{}", c.warp.as_ref().map_or(0.0, |w| w.transpose).round()) }
 
 fn label(s: &str) -> impl IntoElement {
     div().w(px(LABEL_W)).flex_none().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_3)).child(s.to_string())
@@ -148,11 +285,9 @@ impl Render for ClipPanel {
         let base = div()
             .id("clip-view")
             .flex()
-            .h(px(super::devices::HEIGHT))
+            .h_full()
             .w_full()
             .bg(theme::c(theme::PAGE))
-            .border_t_1()
-            .border_color(theme::c(theme::EDGE))
             .text_color(theme::c(theme::FG))
             .text_size(px(theme::T_SM));
         let Some(c) = self.current(cx) else { return base.into_any_element() };
@@ -203,16 +338,16 @@ impl Render for ClipPanel {
             .on_change(move |v, _, cx| {
                 let m = v.to_string();
                 me4.update(cx, |p, cx| if let Some(c) = p.current(cx) {
-                    let mut w = c.warp.clone().unwrap_or(Warp { on: false, mode: "complex".into(), transpose: 0.0, formants: false });
+                    let mut w = c.warp.clone().unwrap_or_else(warp_off);
                     w.mode = m;
                     let id = c.id.clone();
                     p.write("Warp Mode", cx, move |e| e.set_warp(&id, &w, None));
                 }).ok();
             });
+        let sound = self.sound_line(&c, &me, cx);
         let bpm = c.wb.unwrap_or_else(|| song.tempo.as_ref().map_or(120.0, |m| m.bpm_at(c.span.s)));
         let left = div()
             .flex().flex_col().gap(theme::sp(1.)).w(px(COL_W)).flex_none().p(theme::sp(2.5))
-            .child(row().child(label("Name")).child(div().flex_1().child(self.field(F::Name))))
             .child(row().child(label("Start")).child(boxed(self.field(F::Start), FIELD_W))
                 .child(Push::new("start-set", "Set").small().on_click(on(&me, Box::new(move |p, c, cx| p.trim_start(c, playhead, cx))))))
             .child(row().child(label("End")).child(boxed(self.field(F::End), FIELD_W))
@@ -226,22 +361,51 @@ impl Render for ClipPanel {
             .child(row().child(label("Fade Out")).child(boxed(self.field(F::FadeOut), NUM_W)).child(unit("ms")).child(shape_sel))
             .child(row().child(label("")).child(mute));
         let right = div()
+            .id("clip-warp-col").overflow_y_scroll().h_full()
             .flex().flex_col().gap(theme::sp(1.)).w(px(WARP_W)).flex_none().p(theme::sp(2.5))
             .border_l_1().border_color(theme::c(theme::FILL_2))
+            .children(sound)
             .child(row()
                 .child(Push::new("clip-warp", "Warp").small().tone(if warp_on { Tone::Lit } else { Tone::Plain }).disabled(!has_audio)
                     .on_click(on(&me, Box::new(move |p, c, cx| {
-                        let mut w = c.warp.clone().unwrap_or(Warp { on: false, mode: "complex".into(), transpose: 0.0, formants: false });
+                        let mut w = c.warp.clone().unwrap_or_else(warp_off);
                         w.on = !w.on;
-                        let wb = if c.wb.is_none() { Some(bpm) } else { None };
+                        // No tempo of its own yet: the timeline guesses a loop's or finds a song's beats.
+                        if w.on && c.wb.is_none() {
+                            let clip = c.id.clone();
+                            p.doc.update(cx, |_, cx| cx.emit(crate::panels::state::DocEvent::Warp { clip, auto: false }));
+                            return;
+                        }
                         let id = c.id.clone();
-                        p.write(if w.on { "Warp On" } else { "Warp Off" }, cx, move |e| e.set_warp(&id, &w, wb));
+                        p.write(if w.on { "Warp On" } else { "Warp Off" }, cx, move |e| e.set_warp(&id, &w, None));
                     }))))
                 .child(mode_sel))
             .child(row().child(label("Seg. BPM")).child(boxed(self.field(F::Bpm), NUM_W))
                 .child(Push::new("bpm-half", "÷2").small().disabled(!has_audio || bpm / 2.0 < 20.0).on_click(on(&me, Box::new(move |p, c, cx| p.seg_bpm(c, bpm / 2.0, cx)))))
                 .child(Push::new("bpm-double", "×2").small().disabled(!has_audio || bpm * 2.0 > 999.0).on_click(on(&me, Box::new(move |p, c, cx| p.seg_bpm(c, bpm * 2.0, cx))))))
-            .when(!warp_on, |d| d.child(div().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).child("Plays at its own speed.")));
+            .when(warp_on, |d| d.children(self.warp_rows(&c, &song, &me)))
+            .when(!warp_on, |d| d.child(div().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).child(
+                if c.wb.is_none() && song.files.iter().find(|f| Some(&f.hash) == c.blob.as_ref()).is_some_and(|f| f.frames / song.rate.max(1.0) > editor_core::warp_plan::LOOP_SECONDS) {
+                    "Plays at its own speed. Press Warp to find its beats and follow the project tempo."
+                } else { "Plays at its own speed." })));
+        // Render with Plug-in's versions: Original and each render; picking one plays it (one Undo step).
+        let unused = editor_core::process::unused(&c);
+        let on_unused = on(&me, Box::new(move |p, c, cx| p.remove_unused(c, cx)));
+        let right = right.children(editor_core::process::versions(&c).map(|(names, on)| {
+            let me5 = me.clone();
+            let mut sel = Select::new("clip-version", SharedString::from(on.to_string())).width(NUM_W * 4.0);
+            for (i, n) in names.iter().enumerate() { sel = sel.option(i.to_string(), n.clone()); }
+            div().flex().flex_col().gap(theme::sp(1.))
+                .child(row().child(label("Version")).child(sel.on_change(move |v, _, cx| {
+                    let Ok(n) = v.parse::<usize>() else { return };
+                    me5.update(cx, |p, cx| p.play_version(n, cx)).ok();
+                })))
+                .child(row().flex_wrap()
+                    .child(Push::new("clip-version-edit", "Edit Settings…").small().disabled(on == 0).on_click(on_version(&me, on, true)))
+                    .child(Push::new("clip-version-delete", "Delete Version").small().disabled(on == 0).on_click(on_version(&me, on, false)))
+                    .child(Push::new("clip-version-unused", "Delete Unused Versions").small().disabled(unused == 0).on_click(on_unused)))
+                .children(self.note.clone().map(|n| div().text_size(px(theme::T_XS)).text_color(theme::c(theme::WARNING)).child(n)))
+        }));
         base.child(left).child(self.wave.clone()).child(right).into_any_element()
     }
 }
@@ -249,4 +413,15 @@ impl Render for ClipPanel {
 /// The audio clip Clip View shows: the first selected clip that isn't MIDI.
 pub fn first_audio_clip(song: &project::Song, ids: &[String]) -> Option<String> {
     ids.iter().find(|id| song.clips.iter().any(|c| &c.id == *id && !c.midi && c.notes.is_none())).cloned()
+}
+
+/// Edit Settings… or Delete Version on version `k`: the timeline renders it through the app.
+fn on_version(me: &gpui::WeakEntity<ClipPanel>, k: usize, edit: bool) -> impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App) + 'static {
+    let me = me.clone();
+    move |_, _, cx| {
+        let _ = me.update(cx, |p, cx| {
+            let Some(c) = p.current(cx) else { return };
+            p.doc.update(cx, |_, cx| cx.emit(crate::panels::state::DocEvent::Version { clip: c.id.clone(), k, edit }));
+        });
+    }
 }

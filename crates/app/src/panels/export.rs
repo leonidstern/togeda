@@ -3,7 +3,13 @@
 //! left, each with one grey line saying what it does; the file name and the files on the right (stems: a tick per
 //! track, All, None, Selected Tracks); the summary and Export at the foot. Export hands the options to the root
 //! view, which asks the Togeda app to render (the app writes into the project's Bounced Files).
-//! Not yet here: Video and To Share, the clipped-file step, quick copies, progress (the root's).
+//! After the app renders, a file that would clip in 16 or 24-bit asks first (Export Clipped, Turn Down and Export,
+//! Export as 32-bit Float); a stems folder gets Session info.txt (editor_core session_info) with the project's Notes,
+//! and the mix can go into Project Audio. Quick copies are asked before it runs (panels/quickwait.rs).
+//! Video is To Share (editor_core to_share): a smaller .mp4 of the project's picture with the mix as its sound, made by
+//! the Togeda app with AVFoundation on a Mac from the original in the project folder's Picture, with the timecode
+//! burned in as the picture's overlay (bottom, medium), into Bounced Files; elsewhere the sheet says it is made in the
+//! Mac app. Not yet here: For the Editor (the picture copied as it is).
 use super::state::Doc;
 use crate::kit::{sheet, theme, Checkbox, FieldEvent, Push, Seg, TextField, Tone};
 use gpui::{App, Context, Entity, EventEmitter, SharedString, Subscription, Window, div, prelude::*, px};
@@ -11,7 +17,7 @@ use project::Song;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 /// DAWproject export is the agents' only (`togeda export --dawproject`, Leo 2026-12-01); import stays.
-pub enum Kind { Stems, Mix, Aaf }
+pub enum Kind { Stems, Mix, Aaf, Video }
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Range { Song, Loop, Selection }
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -33,7 +39,13 @@ pub struct ExportOpts {
     /// Empty: the automatic name.
     pub name: String,
     pub tracks: Vec<String>,
+    /// Add the mix to Project Audio once it's made (remembered per person, as the web's saved options).
     pub add_mix: bool,
+    /// To Share (Kind::Video): 1080 or 720 lines, and the timecode burned into every frame.
+    pub lines: u32,
+    pub burn_in: bool,
+    /// Turn Down and Export: a pass's key ("mix" or a track id) and the dB it's lowered by.
+    pub gain_db: Vec<(String, f64)>,
 }
 
 impl ExportOpts {
@@ -49,15 +61,24 @@ impl ExportOpts {
             prints: vec![],
             tail: match self.tail { Tail::None => 0.0, Tail::Two => 2.0 * 48000.0, Tail::Silent => crate::export_job::TAIL_MAX_SECONDS * 48000.0 },
             until_silent: self.tail == Tail::Silent,
+            gain_db: self.gain_db.clone(),
         }
+    }
+    /// To Share's options; `range` in ticks (the loop or selection), None for the whole picture.
+    pub fn share(&self, range: Option<(f64, f64)>) -> editor_core::to_share::Opts {
+        editor_core::to_share::Opts { lines: self.lines, burn_in: self.burn_in, range, name: self.name.clone() }
     }
     pub fn new(song: &Song) -> Self {
         ExportOpts {
             kind: Kind::Stems, range: Range::Song, tail: Tail::Silent, for_mixing: true, printed: true, format: Format::Int24,
-            rate: 48000, m4a: false, name: String::new(), tracks: stem_tracks(song).into_iter().map(|(id, _)| id).collect(), add_mix: false,
+            rate: 48000, m4a: false, name: String::new(), tracks: stem_tracks(song).into_iter().map(|(id, _)| id).collect(),
+            add_mix: editor_core::prefs::get_bool(ADD_MIX).unwrap_or(false), gain_db: vec![], lines: 1080, burn_in: true,
         }
     }
 }
+
+/// The per-person setting behind Add the mix to Project Audio.
+pub const ADD_MIX: &str = "export.addMix";
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum ExportEvent { Run(ExportOpts), Cancel }
@@ -72,6 +93,7 @@ pub fn kind_line(k: Kind, format: Format) -> &'static str {
     match k {
         Kind::Stems => "A folder in Bounced Files: a WAV per track, all the same length, plus the reference mix.",
         Kind::Mix => if format == Format::Int16 { "One stereo WAV. No limiter, no normalizing; 16-bit is dithered." } else { "One stereo WAV. No limiter, no normalizing, no dither." },
+        Kind::Video => "A smaller .mp4 of the picture with the mix as its sound, for a director or client.",
         Kind::Aaf => "One .aaf file for Pro Tools, Media Composer, Premiere Pro and Resolve: each track's clips with their audio inside, clip gain, fades and crossfades, volume and pan, and markers. Tracks go dry: plug-ins and sends stay here.",
     }
 }
@@ -92,9 +114,13 @@ pub fn format_line(f: Format) -> &'static str {
 }
 
 /// The name the export gets when none is typed: the app's own ("Song - mix.wav", "Song - 120bpm - 48k24 - stems").
-pub fn auto_name(project: &str, song: &Song, o: &ExportOpts) -> String {
+pub fn auto_name(project: &str, song: &Song, o: &ExportOpts, range: Option<(f64, f64)>) -> String {
     match o.kind {
         Kind::Aaf => project.to_string(),
+        Kind::Video => match editor_core::to_share::picture_of(song) {
+            Ok(p) => editor_core::to_share::out_name(song, project, &p, &editor_core::to_share::Opts { name: String::new(), ..o.share(range) }),
+            Err(_) => format!("{project}.mp4"),
+        },
         _ => crate::export_job::auto_name(song, &o.job(project, None)),
     }
 }
@@ -105,15 +131,17 @@ pub struct ExportSheet {
     name: Entity<TextField>,
     has_loop: bool,
     has_selection: bool,
+    /// The Togeda app can write To Share (the Mac's AVFoundation); else the sheet says where it is made.
+    can_video: bool,
     _subs: Vec<Subscription>,
 }
 
 impl EventEmitter<ExportEvent> for ExportSheet {}
 
 impl ExportSheet {
-    pub fn new(doc: Entity<Doc>, has_loop: bool, has_selection: bool, cx: &mut Context<Self>) -> Self {
+    pub fn new(doc: Entity<Doc>, has_loop: bool, has_selection: bool, can_video: bool, cx: &mut Context<Self>) -> Self {
         let opts = ExportOpts::new(&doc.read(cx).song);
-        let auto = auto_name(doc.read(cx).name(), &doc.read(cx).song, &opts);
+        let auto = auto_name(doc.read(cx).name(), &doc.read(cx).song, &opts, None);
         let name = cx.new(|cx| TextField::new(auto, cx));
         let subs = vec![cx.subscribe(&name, |this: &mut Self, _, ev: &FieldEvent, cx| {
             match ev {
@@ -123,15 +151,27 @@ impl ExportSheet {
             }
             cx.notify();
         })];
-        ExportSheet { doc, opts, name, has_loop, has_selection, _subs: subs }
+        ExportSheet { doc, opts, name, has_loop, has_selection, can_video, _subs: subs }
+    }
+    /// The selection's ticks when the range is Selection (To Share's frames and file name follow it).
+    fn range_ticks(&self, cx: &Context<Self>) -> Option<(f64, f64)> {
+        if self.opts.range != Range::Selection { return None; }
+        self.doc.read(cx).range.as_ref().map(|r| (r.s, r.e))
+    }
+    /// Why Video can't run now: no encoder here, no picture, or a range outside it.
+    fn video_blocked(&self, cx: &Context<Self>) -> Option<String> {
+        if self.opts.kind != Kind::Video { return None; }
+        if !self.can_video { return Some("To Share is made in the Togeda app on a Mac.".into()); }
+        editor_core::to_share::blocked(&self.doc.read(cx).song, &self.opts.share(self.range_ticks(cx)))
     }
     fn run(&mut self, cx: &mut Context<Self>) {
         if self.opts.kind == Kind::Stems && self.opts.tracks.is_empty() { return; }
+        if self.video_blocked(cx).is_some() { return; }
         cx.emit(ExportEvent::Run(self.opts.clone()));
     }
     fn set(&mut self, f: impl FnOnce(&mut ExportOpts), cx: &mut Context<Self>) {
         f(&mut self.opts);
-        let auto = auto_name(self.doc.read(cx).name(), &self.doc.read(cx).song, &self.opts);
+        let auto = auto_name(self.doc.read(cx).name(), &self.doc.read(cx).song, &self.opts, self.range_ticks(cx));
         self.name.update(cx, |n, cx| { n.placeholder = auto.into(); cx.notify(); });
         cx.notify();
     }
@@ -156,15 +196,21 @@ impl Render for ExportSheet {
         let fx = song.tracks.iter().chain(song.returns.iter()).chain(song.main.iter()).any(|t| !t.fx.is_empty());
         let as_file = matches!(o.kind, Kind::Aaf);
         let stems = o.kind == Kind::Stems;
+        let video = o.kind == Kind::Video;
+        let blocked = self.video_blocked(cx);
+        let share_range = self.range_ticks(cx);
         let lw = 64.0;
-        let kind_v = match o.kind { Kind::Stems => "stems", Kind::Mix => "mix", Kind::Aaf => "aaf" };
+        let kind_v = match o.kind { Kind::Stems => "stems", Kind::Mix => "mix", Kind::Aaf => "aaf", Kind::Video => "video" };
         let mut left = div().flex().flex_col().gap(theme::sp(2.)).flex_1().min_w_0();
         left = left.child(sheet::field_row("Export", lw,
-            // AAF is the web's until the app writes it.
-            self.seg("kind", kind_v, &[("stems", "Stems"), ("mix", "Mix")], cx, |o, v| {
-                o.kind = match v { "mix" => Kind::Mix, "aaf" => Kind::Aaf, _ => Kind::Stems };
+            self.seg("kind", kind_v, &[("stems", "Stems"), ("mix", "Mix"), ("aaf", "AAF"), ("video", "Video")], cx, |o, v| {
+                o.kind = match v { "mix" => Kind::Mix, "aaf" => Kind::Aaf, "video" => Kind::Video, _ => Kind::Stems };
             }),
-            Some(kind_line(o.kind, o.format).into())));
+            Some(if video { editor_core::to_share::line(&song, &o.share(share_range)) } else { kind_line(o.kind, o.format).into() }.into())));
+        // Why To Share can't be made now (a short line in the warning color).
+        if let Some(why) = blocked.clone() {
+            left = left.child(div().text_size(px(theme::T_XS)).text_color(theme::c(theme::WARNING)).child(why));
+        }
         if !as_file {
             let range_v = match o.range { Range::Song => "song", Range::Loop => "loop", Range::Selection => "selection" };
             let mut items: Vec<(&'static str, &'static str)> = vec![("song", "Whole Project")];
@@ -173,7 +219,7 @@ impl Render for ExportSheet {
             left = left.child(sheet::field_row("Range", lw, self.seg("range", range_v, &items, cx, |o, v| {
                 o.range = match v { "loop" => Range::Loop, "selection" => Range::Selection, _ => Range::Song };
             }), None));
-            if fx {
+            if fx && !video {
                 let tail_v = match o.tail { Tail::None => "none", Tail::Two => "2s", Tail::Silent => "silent" };
                 left = left.child(sheet::field_row("Tail", lw, self.seg("tail", tail_v, &[("none", "None"), ("2s", "2 s"), ("silent", "Until Silent")], cx, |o, v| {
                     o.tail = match v { "none" => Tail::None, "2s" => Tail::Two, _ => Tail::Silent };
@@ -190,18 +236,27 @@ impl Render for ExportSheet {
                 o.printed = v == "printed";
             }), Some(if o.printed { "Through the Togeda app first, as fast as the plug-ins go." } else { "Every file is dry, as if the plug-ins were off." }.into())));
         }
+        if video {
+            left = left.child(sheet::field_row("Size", lw, self.seg("lines", if o.lines == 720 { "720" } else { "1080" }, &[("1080", "1080 lines"), ("720", "720 lines")], cx, |o, v| {
+                o.lines = if v == "720" { 720 } else { 1080 };
+            }), Some("Never more than the original has. The sound is the Main mix, stereo, AAC 256 kbps.".into())));
+            let view = cx.entity().downgrade();
+            left = left.child(sheet::field_row("Timecode", lw, Checkbox::new("burn", "Burn in timecode", o.burn_in).on_toggle(move |on, _, cx| {
+                view.update(cx, |this, cx| this.set(|o| o.burn_in = on, cx)).ok();
+            }), Some(if o.burn_in { "White on a dark box at the bottom of every frame, so reviewers can name the exact frame." } else { "A clean picture, nothing drawn on it." }.into())));
+        }
         let fmt_v = match o.format { Format::Int24 => "int24", Format::Int16 => "int16", Format::Float32 => "float32" };
         let fmt_items: &[(&'static str, &'static str)] = match o.kind {
             Kind::Aaf => &[("int24", "24-bit WAV")],
             _ => &[("int24", "24-bit"), ("int16", "16-bit"), ("float32", "32-bit Float")],
         };
-        left = left.child(sheet::field_row("Format", lw, self.seg("format", fmt_v, fmt_items, cx, |o, v| {
+        if !video { left = left.child(sheet::field_row("Format", lw, self.seg("format", fmt_v, fmt_items, cx, |o, v| {
             o.format = match v { "int16" => Format::Int16, "float32" => Format::Float32, _ => Format::Int24 };
         }), Some(match o.kind {
             Kind::Aaf => "48 kHz, the project rate, a mono file per channel inside the .aaf, as Pro Tools keeps them.".to_string(),
             _ => format_line(o.format).to_string(),
-        })));
-        if !as_file {
+        }))); }
+        if !as_file && !video {
             left = left.child(sheet::field_row("Rate", lw, self.seg("rate", if o.rate == 44100 { "44100" } else { "48000" }, &[("48000", "48 kHz"), ("44100", "44.1 kHz")], cx, |o, v| {
                 o.rate = if v == "44100" { 44100 } else { 48000 };
             }), Some(if o.rate == 48000 { "The project rate, no resampling." } else { "Resampled from 48 kHz, flat to 20 kHz. For CD and music services that ask for 44.1 kHz." }.into())));
@@ -215,7 +270,11 @@ impl Render for ExportSheet {
         let all = stem_tracks(&song);
         let picked = o.tracks.len();
         let out_name = match o.kind {
-            Kind::Aaf => format!("{}.aaf", if o.name.trim().is_empty() { auto_name(&project_name, &song, &o) } else { o.name.trim().to_string() }),
+            Kind::Aaf => format!("{}.aaf", if o.name.trim().is_empty() { auto_name(&project_name, &song, &o, None) } else { o.name.trim().to_string() }),
+            Kind::Video => match editor_core::to_share::picture_of(&song) {
+                Ok(p) => editor_core::to_share::out_name(&song, &project_name, &p, &o.share(share_range)),
+                Err(_) => format!("{project_name}.mp4"),
+            },
             _ => crate::export_job::out_name(&song, &o.job(&project_name, None)),
         };
         // A track's plug-ins as the web's plugLine: printed, or "Left out: …"; bypassed ones named as off.
@@ -289,24 +348,37 @@ impl Render for ExportSheet {
             let line = match o.kind {
                 Kind::Mix => Some(if printing { format!("Every track's plug-ins; {main_line}") } else { "Plug-ins left out".into() }),
                 Kind::Aaf => Some("Every track's clips and audio, fades, clip gain, volume and pan".into()),
+                Kind::Video => Some(if printing { format!("Every track's plug-ins; {main_line}") } else { "Plug-ins left out".into() }),
                 Kind::Stems => None,
             };
-            files = files.child(file_row(out_name.clone(), match o.kind { Kind::Mix => "Stereo", Kind::Aaf => "AAF", Kind::Stems => "" }.into(), line));
+            let meta = match (o.kind, editor_core::to_share::picture_of(&song)) {
+                (Kind::Mix, _) => "Stereo".to_string(),
+                (Kind::Aaf, _) => "AAF".to_string(),
+                (Kind::Video, Ok(p)) => { let (w, h) = editor_core::to_share::share_size(p.w, p.h, o.lines); format!("{w}x{h}") }
+                _ => String::new(),
+            };
+            files = files.child(file_row(out_name.clone(), meta, line));
         }
         let right = div().flex().flex_col().gap(theme::sp(1.5)).flex_1().min_w_0()
             .child(div().text_size(px(theme::T_SM)).text_color(theme::c(theme::FG_2)).child("File name"))
             .child(self.name.clone())
             .child(files)
-;
+            .when(stems, |d| d.child(div().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_3)).child(if song.notes.trim().is_empty() {
+                "Notes for the engineer go in the Notes tab in Comments; Session info.txt includes them."
+            } else { "Session info.txt includes the project's Notes (the Notes tab in Comments)." })));
 
-        let n_files = if stems { picked + 1 } else { 1 } + usize::from(o.m4a && !as_file);
-        let can_go = !(stems && o.tracks.is_empty());
+        let n_files = if stems { picked + 1 } else { 1 } + usize::from(o.m4a && !as_file && !video);
+        let can_go = !(stems && o.tracks.is_empty()) && blocked.is_none();
         sheet::sheet("Export", 780.0,
             div().flex().flex_col().gap(theme::sp(3.))
                 .child(div().flex().gap(theme::sp(3.5)).child(left).child(right))
                 .child(
                     div().flex().items_center().gap(theme::sp(2.))
-                        .child(div().flex_1())
+                        .child(div().flex_1().min_w_0().when(!as_file && !video, |d| d.child(Checkbox::new("add-mix", "Add the mix to Project Audio", o.add_mix)
+                            .on_toggle({ let view = cx.entity().downgrade(); move |on, _, cx| {
+                                editor_core::prefs::set(ADD_MIX, serde_json::Value::Bool(on));
+                                view.update(cx, |this, cx| this.set(|o| o.add_mix = on, cx)).ok();
+                            } }))))
                         .child(Push::new("cancel", "Cancel").on_click(cx.listener(|_, _, _, cx| cx.emit(ExportEvent::Cancel))))
                         .child(Push::new("go", if as_file { "Export".to_string() } else { format!("Export {n_files} File{}", if n_files == 1 { "" } else { "s" }) }).tone(Tone::Main).disabled(!can_go).on_click(cx.listener(|this, _, _, cx| this.run(cx)))),
                 ),
@@ -316,17 +388,31 @@ impl Render for ExportSheet {
 
 /// The export while the app renders it, then how it ended (the web dialog's progress and done steps).
 #[derive(Clone, Debug, PartialEq)]
-pub enum Status { Running(f64), Done { line: String, token: Option<String> }, Measured(Vec<(&'static str, String)>), Failed(String) }
+pub enum Status {
+    Running(f64),
+    Done { line: String, token: Option<String> },
+    /// A 16 or 24-bit file would clip: the title, a line per file and what the answers do (the files wait in Bounced
+    /// Files until Export Clipped keeps them; the other two answers make them again).
+    Clipped { title: String, lines: Vec<String>, note: String, float: bool },
+    Measured(Vec<(&'static str, String)>),
+    Failed(String),
+}
 
 #[derive(Clone, Debug, PartialEq)]
-pub enum StatusEvent { Cancel, Close, Reveal(String) }
+pub enum StatusEvent { Cancel, Close, Reveal(String), KeepClipped, TurnDown, Float }
 
 /// An export (or Measure Loudness, `measure`) the app is making: its progress and how it ended.
-pub struct ExportStatus { pub status: Status, measure: bool, focus: gpui::FocusHandle }
+pub struct ExportStatus {
+    pub status: Status,
+    /// A clipping export waiting for its answer: what was asked, the job and what the app wrote.
+    pub held: Option<(ExportOpts, crate::export_job::Job, crate::export_job::Done, Vec<String>)>,
+    measure: bool,
+    focus: gpui::FocusHandle,
+}
 impl EventEmitter<StatusEvent> for ExportStatus {}
 
 impl ExportStatus {
-    pub fn new(measure: bool, cx: &mut Context<Self>) -> Self { ExportStatus { status: Status::Running(0.0), measure, focus: cx.focus_handle() } }
+    pub fn new(measure: bool, cx: &mut Context<Self>) -> Self { ExportStatus { status: Status::Running(0.0), held: None, measure, focus: cx.focus_handle() } }
     pub fn focus_handle(&self) -> &gpui::FocusHandle { &self.focus }
     pub fn set(&mut self, s: Status, cx: &mut Context<Self>) { if self.status != s { self.status = s; cx.notify(); } }
 }
@@ -345,6 +431,15 @@ impl Render for ExportStatus {
                 .child(foot
                     .when_some(token, |d, t| d.child(Push::new("reveal", "Show in Finder").on_click(cx.listener(move |_, _, _, cx| cx.emit(StatusEvent::Reveal(t.clone()))))))
                     .child(Push::new("done", "Done").tone(Tone::Main).on_click(cx.listener(|_, _, _, cx| cx.emit(StatusEvent::Close))))),
+            Status::Clipped { title, lines, note, float } => div().flex().flex_col().gap(theme::sp(2.5))
+                .child(div().flex().flex_col().gap(theme::sp(1.)).text_color(theme::c(theme::WARNING))
+                    .child(div().font_weight(gpui::FontWeight::MEDIUM).child(title))
+                    .children(lines.into_iter().map(|l| div().child(l))))
+                .child(div().text_color(theme::c(theme::FG_2)).child(note))
+                .child(foot.flex_wrap()
+                    .child(Push::new("keep-clipped", "Export Clipped").on_click(cx.listener(|_, _, _, cx| cx.emit(StatusEvent::KeepClipped))))
+                    .child(Push::new("turn-down", "Turn Down and Export").on_click(cx.listener(|_, _, _, cx| cx.emit(StatusEvent::TurnDown))))
+                    .when(float, |d| d.child(Push::new("float", "Export as 32-bit Float").tone(Tone::Main).on_click(cx.listener(|_, _, _, cx| cx.emit(StatusEvent::Float)))))),
             Status::Measured(rows) => div().flex().flex_col().gap(theme::sp(2.5))
                 .child(div().flex().flex_col().gap(theme::sp(1.)).children(rows.into_iter().map(|(k, v)| div().flex().gap(theme::sp(3.))
                     .child(div().w(theme::sp(28.)).flex_none().text_color(theme::c(theme::FG_2)).child(k)).child(v))))
@@ -359,6 +454,7 @@ impl Render for ExportStatus {
             (Status::Failed(_), false) => "Export Stopped",
             (Status::Failed(_), true) => "Measure Stopped",
             (Status::Done { .. }, _) => "Exported",
+            (Status::Clipped { .. }, _) => "Export Would Clip",
             (Status::Measured(_), _) => "Loudness",
         };
         div().size_full().track_focus(&self.focus)

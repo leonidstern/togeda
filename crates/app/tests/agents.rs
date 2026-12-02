@@ -34,12 +34,12 @@ fn agent_edit_comes_in_and_own_edit_survives() {
 }
 
 #[test]
-fn heartbeat_says_window_without_inbox() {
+fn heartbeat_says_window_with_inbox() {
     let tmp = tempfile::tempdir().unwrap();
     let f = fixture::make_project(tmp.path(), "Beat").unwrap();
     agents::heartbeat(&f.togeda, true);
     let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(f.togeda.parent().unwrap().join(".togeda-window")).unwrap()).unwrap();
-    assert_eq!(v["inbox"], false);
+    assert_eq!(v["inbox"], true);
     assert_eq!(v["dirty"], true);
     assert_eq!(v["pid"].as_u64().unwrap() as u32, std::process::id());
     agents::heartbeat_end(&f.togeda);
@@ -103,4 +103,68 @@ fn before_hears_the_project_without_the_agents_run_and_leaves_the_doc_alone() {
     let (_, without) = doc.heard_without().expect("the project before the run");
     assert_eq!(without.clip_count(), n, "the engine hears both clips");
     assert_eq!(doc.edit.timeline().clip_count(), n - 2, "the person's own project is unchanged");
+}
+
+#[test]
+fn a_run_is_waited_for_stopped_and_timed_out() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::time::Duration;
+    let sh = |c: &str| { let mut x = std::process::Command::new("/bin/sh"); x.args(["-c", c]); x };
+    let no = AtomicBool::new(false);
+    assert_eq!(agents::run_command(sh("exit 3"), &no, Duration::from_secs(5)).code, Some(3));
+    assert_eq!(agents::run_command(std::process::Command::new("/nonexistent/xyz"), &no, Duration::from_secs(5)).code, Some(127));
+    let slow = agents::run_command(sh("sleep 5"), &no, Duration::from_millis(300));
+    assert!(slow.timed_out && slow.code.is_none());
+    let stop = AtomicBool::new(true);
+    let r = agents::run_command(sh("sleep 5"), &stop, Duration::from_secs(5));
+    assert!(r.stopped);
+    stop.store(false, Ordering::SeqCst);
+}
+
+#[test]
+fn an_edit_knows_its_bars_its_new_tracks_and_plays_them_held_back_while_the_agent_works() {
+    use editor_core::agent_places::{edit_adds, edit_places};
+    use gpui_timeline::panels::Doc;
+    use project::edit::agent_edits::agent_edits;
+    let tmp = tempfile::tempdir().unwrap();
+    let f = fixture::make_project(tmp.path(), "Places").unwrap();
+    let window = EditDoc::open_with(&f.togeda, "me", Env::fixed(1_700_000_000_000.0)).unwrap();
+    let mut agent = EditDoc::open_with(&f.togeda, "agent", Env::fixed(1_700_000_001_000.0)).unwrap();
+    let clip = agent.song().clips[0].clone();
+    let _name = agent.ed.doc.subscribe_pre_commit(Box::new(|p| { p.modifier.set_message("Claude: batch of 2: mix Drums --volume -3; track Pad"); true }));
+    agent.move_clips(&[clip.id.clone()], 4.0, 0, false);
+    let track = agent.ed.tx("New track", |e| e.add_track("Pad", None, None));
+    agent.save().unwrap();
+    let mut doc = Doc::new(window, "me".into());
+    assert!(doc.edit.bring_in().unwrap());
+    doc.changed_quiet();
+    let e = agent_edits(&doc.edit.ed.doc).remove(0);
+    let places = edit_places(&doc.edit.ed, &e);
+    assert!(places.iter().any(|p| p.track == clip.span.t && p.e > p.s && !p.whole), "{places:?}");
+    let (tracks, _) = edit_adds(&doc.edit.ed, &e);
+    assert!(tracks.contains(&track), "{tracks:?} vs {track}");
+    let said = editor_core::agent_say::say_edit(&e.what, Some(&doc.song));
+    assert!(said.say.contains("volume"), "{}", said.say);
+
+    // Held: new things play muted for this person only, while the agent's runs keep coming.
+    doc.held_for_test("Claude");
+    let (heard, _) = doc.heard();
+    assert!(heard.tracks.iter().find(|t| t.id == track).unwrap().mute, "the new track plays muted");
+    assert!(!doc.song.tracks.iter().find(|t| t.id == track).unwrap().mute, "the project itself is untouched");
+}
+
+/// Makes a project with an agent's edits in it for looking at the Chat by hand: `AGENT_SHOT_DIR=… cargo test … -- --ignored`.
+#[test]
+#[ignore]
+fn make_a_project_with_agent_edits_for_the_screenshot() {
+    let Some(dir) = std::env::var_os("AGENT_SHOT_DIR") else { return };
+    let f = fixture::make_project(std::path::Path::new(&dir), "Agents").unwrap();
+    let mut agent = EditDoc::open_with(&f.togeda, "agent", Env::fixed(1_700_000_001_000.0)).unwrap();
+    let clip = agent.song().clips[0].id.clone();
+    let track = agent.song().tracks[0].name.clone();
+    let name = format!("Claude: batch of 2: mix {track} --volume -6; track Pad");
+    let _n = agent.ed.doc.subscribe_pre_commit(Box::new(move |p| { p.modifier.set_message(&name); true }));
+    agent.move_clips(&[clip], 8.0, 0, false);
+    agent.ed.tx("New track", |e| e.add_track("Pad", None, None));
+    agent.save().unwrap();
 }

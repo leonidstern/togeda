@@ -123,7 +123,7 @@ fn col_of(song: &Song, t: &project::types::Track, label: String, name: String, r
     let input = match t.input.as_deref() { None => "None".to_string(), Some("mic") => "Microphone".into(), Some(i) if i.starts_with("hw:") => format!("In {}", i[3..].parse::<usize>().map_or("1-2".into(), |n| format!("{}-{}", n * 2 + 1, n * 2 + 2))), Some(i) => name_of(i).unwrap_or_else(|| "None".into()) };
     ColView {
         id: t.id.clone(), name, label, color: project::PALETTE[t.color.rem_euclid(12) as usize], ret,
-        holds_clips: !ret && !t.group && !t.vca, mute: t.mute, safe: t.safe, off: t.off, vca: t.vca, midi: t.midi,
+        holds_clips: !ret && !t.group && !t.vca, can_arm: !ret && !t.group && !t.vca && !t.midi && t.kind == "audio", mute: t.mute, safe: t.safe, off: t.off, vca: t.vca, midi: t.midi,
         volume: mix.volume(song, &t.id), pan: mix.pan(song, &t.id),
         sends: song.returns.iter().map(|r| mix.send(song, &t.id, &r.id)).collect(),
         input: if t.midi { "MIDI".into() } else { input }, output,
@@ -254,6 +254,7 @@ impl SessionView {
             selected: self.sel.iter().cloned().collect(),
             focus, drop: self.drop, overriding: mix.launcher.overriding(),
             launch_q: song.session.launch_q.clone(), editable: self.editable(cx),
+            armed: mix.armed.clone(), mono: mix.mono, bypass: mix.bypass,
             t: self.opened.elapsed().as_secs_f32(),
             cols, scenes, clips, play,
         }
@@ -312,6 +313,16 @@ impl SessionView {
         let cols = self.cols(cx);
         let m = ev.modifiers;
         let dbl = ev.click_count >= 2;
+        if crate::midimap_link::on() {
+            let key = match it.hit {
+                Hit::StopAll => Some("stopall".to_string()),
+                Hit::Scene(i) if x < it.r.x + 22.0 => song.session.scenes.get(i).map(|s| format!("scene:{}", s.id)),
+                Hit::Slot(c, Some(si)) => cols.get(c).zip(song.session.scenes.get(si)).map(|(c, s)| format!("clip:{}:{}", c.id, s.id)),
+                _ => None,
+            };
+            if let Some(k) = key { crate::midimap_link::arm(k); self.info = "MIDI Map: now move a control on your controller.".into(); cx.notify(); return; }
+            if !matches!(it.hit, Hit::Strip(..)) { return; }
+        }
         match it.hit {
             Hit::Head(c) if dbl => {
                 let name = song.tracks.iter().chain(song.returns.iter()).find(|t| t.id == cols[c].id).map(|t| t.name.clone()).unwrap_or_default();
@@ -411,8 +422,21 @@ impl SessionView {
         let io = col.as_ref().is_some_and(|c| !c.ret && !c.vca);
         let sends = if io { song.returns.len() } else { 0 };
         let pan_on = col.as_ref().is_some_and(|c| !c.vca);
-        let parts = strip_parts(r, compact, col.is_some(), io, sends, pan_on);
+        let parts = strip_parts(r, compact, col.is_some(), io, sends, pan_on, col.as_ref().is_some_and(|c| c.can_arm));
         let Some((b, part)) = parts.into_iter().find(|(b, _)| b.contains(x, y)) else { return };
+        // MIDI Map mode: a click arms the control for a controller instead of using it.
+        if crate::midimap_link::on() {
+            let key = match part {
+                Part::Volume | Part::Fader => Some(format!("vol:{id}")),
+                Part::Pan => Some(format!("pan:{id}")),
+                Part::Send(i) => song.returns.get(i).map(|r| format!("send:{id}:{}", r.id)),
+                Part::Activator => col.as_ref().map(|_| format!("mute:{id}")),
+                Part::Solo => col.as_ref().map(|_| format!("solo:{id}")),
+                _ => None,
+            };
+            if let Some(k) = key { crate::midimap_link::arm(k); self.info = "MIDI Map: now move a control on your controller.".into(); cx.notify(); }
+            return;
+        }
         let mix = self.mix.read(cx);
         let reset = dbl || m.alt;
         match part {
@@ -473,6 +497,14 @@ impl SessionView {
                 self.menu = Some(IoMenu { what, at: (b.x + o.0, b.y + b.h + o.1 + 2.0), w: b.w.max(140.0) });
             }
             Part::Name => {}
+            Part::Arm => {
+                let on = mix.armed.as_deref() == Some(id.as_str());
+                self.mix.update(cx, |m, cx| m.set_armed((!on).then(|| id.clone()), cx));
+                let name = col.map(|c| c.name).unwrap_or_default();
+                self.info = format!("{name} is {}.", if on { "disarmed" } else { "armed: Record records on it (one track at a time)" });
+            }
+            Part::Mono => self.mix.update(cx, |m, cx| m.toggle_mono(cx)),
+            Part::Bypass => self.mix.update(cx, |m, cx| m.toggle_bypass(cx)),
         }
     }
 
@@ -619,6 +651,10 @@ impl SessionView {
             items.push(MenuItem::new("Delete Scene", move |_: &mut Window, cx: &mut gpui::App| {
                 d.update(cx, |d, cx| { d.write("Delete Scene", cx, |e| e.delete_scenes(&[s.clone()])); });
             }).disabled(!editable));
+            let name = self.song(cx).session.scenes.iter().find(|x| x.id == sc).map_or(String::new(), |x| x.name.clone());
+            let (anchor, place) = editor_core::chat::piece_anchor("scene", &sc, "", &name);
+            items.push(MenuItem::Divider);
+            items.extend(crate::panels::side::comment_items(&doc, "Add Comment to Scene…", anchor, place));
         }
         items
     }
@@ -655,6 +691,13 @@ impl SessionView {
         let editable = self.editable(cx);
         let tick = self.playhead_tick(cx);
         let me = cx.entity().downgrade();
+        let slot = {
+            let song = doc.read(cx).song.clone();
+            song.session.clips.iter().find(|c| c.id == clip).map(|c| {
+                let sc = song.session.scenes.iter().find(|s| s.id == c.scene).map_or("", |s| s.name.as_str()).to_string();
+                editor_core::chat::piece_anchor("slot", &c.track, &c.scene, &sc)
+            })
+        };
         let mut items = vec![MenuItem::new("Rename Clip…", move |window: &mut Window, cx: &mut gpui::App| {
             let _ = me.update(cx, |v, cx| v.rename_focused(window, cx));
         }).disabled(!editable)];
@@ -673,6 +716,10 @@ impl SessionView {
         items.push(MenuItem::new("Delete Clip", move |_: &mut Window, cx: &mut gpui::App| {
             d.update(cx, |d, cx| { d.write("Delete Clip", cx, |e| e.delete_slot_clips(&[c.clone()], true)); });
         }).disabled(!editable));
+        if let Some((anchor, place)) = slot {
+            items.push(MenuItem::Divider);
+            items.extend(crate::panels::side::comment_items(&doc, "Add Comment to Slot…", anchor, place));
+        }
         items
     }
 

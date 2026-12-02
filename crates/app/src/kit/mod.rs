@@ -4,6 +4,7 @@
 pub mod button;
 pub mod check;
 pub mod field;
+pub mod icon;
 pub mod menu;
 pub mod row;
 pub mod seg;

@@ -20,10 +20,13 @@ mod native_menus;
 mod draw;
 mod rss;
 mod timeline;
+pub(crate) mod trace_hooks;
 mod shell;
 mod loader;
 mod open;
 mod run;
+mod proj_shell;
+mod tabs;
 
 pub use run::run;
 use timeline::*;
@@ -88,14 +91,16 @@ pub struct Data {
     pub end_beats: f64,
     /// Name bars taller than one line (a MIDI clip's wrapped name), by clip id, as last painted; the hit test reads them.
     pub heads: Mutex<HashMap<String, f32>>,
-    /// Where each track header's chips start (after its name and takes chip), from the header's left, as last painted.
-    pub chips_x: Mutex<HashMap<String, f32>>,
+    /// Each header as last painted (its name, chips and lines), by track id and Main's `MAIN_ID`: the hit tests read it.
+    pub painted: Mutex<HashMap<String, crate::header::Painted>>,
     /// The rows from top to bottom: each track, then its take lanes when they show (editor_core::rows).
     pub rows: Arc<crate::rows::Rows>,
     /// Automation lanes in their own rows under each track, as laid out in `rows`.
     pub autos: Vec<usize>,
     /// Each track's number of inserts (Main's under `MAIN_ID`), which sets its header's height (`inserts::counts`).
     pub fx: HashMap<String, usize>,
+    /// "2 of 4" on a clip's name bar when other sounds are offered for it (sound options), by clip id.
+    pub tags: HashMap<String, String>,
 }
 
 /// What the painter adds over the project: the selection and where a drag would drop.
@@ -116,18 +121,41 @@ pub struct Overlay {
     pub launcher: Option<LauncherOv>,
     /// The automation lanes in view (lanes/).
     pub lanes: lanes::Frame,
-    /// Each track's insert lines in its header (timeline_header.rs).
+    /// Each track's inserts in its header with what the app reports of them, and the lines after them (Output, mix
+    /// group, Input, Protected by); the painter fits them to the header (timeline_inserts.rs).
     pub inserts: HashMap<String, Vec<crate::inserts::Line>>,
+    pub tails: HashMap<String, Vec<crate::inserts::Line>>,
+    /// Each track's output level (left, right) on the fader's scale, for the meter at its header's right.
+    pub meters: HashMap<String, (f32, f32)>,
+    /// Each track's automation mode as its header's picker says it ("Read", "Touch", "Latch"), Main's under `MAIN_ID`.
+    pub modes: HashMap<String, String>,
+    /// Automation shows (the corner's Automation button is lit); the project has a picture (no "+ Video").
+    pub auto_show: bool,
+    pub video: bool,
+    /// Where a dragged insert or card would drop: the header's key in `inserts` (Main's `MAIN_ID`) and the place.
+    pub ins_drop: Option<(String, usize)>,
     /// Main's output level (left, right) on the fader's scale, for the meter in its header.
     pub main_meter: (f32, f32),
+    /// Main's Mono and Bypass checks, lit while on (mixer::Mix, for me only).
+    pub checks: (bool, bool),
+    /// Main's loudness while the app plays: momentary, short-term, integrated LUFS and true peak (None without the app).
+    pub loud: Option<[f64; 4]>,
     /// The picture's cut marks, in beats (yellow lines in the ruler).
     pub cuts: Vec<f64>,
+    /// Dropouts heard while playing, in beats (yellow marks in the play strip; the Audio panel lists them).
+    pub drops: Vec<f64>,
     /// Selected time: start and end in beats, the rows it covers.
     pub range: Option<(f64, f64, Vec<usize>)>,
     /// The insert line: beat and row.
     pub insert: Option<(f64, usize)>,
     /// A fade handle being dragged: the clip, which fade, its length in beats.
     pub fade: Option<(String, bool, f64)>,
+    /// A fade's curve diamond being dragged: the clip, which fade, the shape it would get.
+    pub bend: Option<(String, bool, project::Shape)>,
+    /// A header dragged to a new place: the y (in the rows) of the line that shows where it lands.
+    pub reorder: Option<f32>,
+    /// A take dragged: its track, the take lane it would sit on (None: the track's row), start and length in beats.
+    pub take_ghost: Option<(usize, Option<usize>, f64, f64)>,
     /// The clip under the pointer: it shows its fade handles, as the selected clips do.
     pub hover: Option<String>,
     /// Selected time on a take lane: track row, lane, start and end in beats.
@@ -144,6 +172,12 @@ pub struct Overlay {
     pub tempo: Option<TempoOv>,
     /// Comment pins (timeline_pins.rs).
     pub pins: Vec<PinOv>,
+    /// Others' playheads while they play: beat and color (thin lines in their color).
+    pub people: Vec<(f64, u32)>,
+    /// Agents' cursors (where an agent's last run changed things): beat, track row (None: off the tracks shown) and name.
+    pub agents: Vec<(f64, Option<usize>, String)>,
+    /// Render with Plug-in's Preview: the clip's track row and where it plays (beats), a line over the clip.
+    pub proc_at: Option<(usize, f64)>,
     /// The Plan row under the tempo track while it shows.
     pub plan: Option<PlanOv>,
 }
@@ -155,9 +189,9 @@ pub struct PinOv { pub thread: String, pub row: Option<usize>, pub beat: f64, pu
 /// A dot's radius, px.
 pub const PIN_R: f32 = 5.0;
 
-/// A volume or pan knob held on a track header: the track, which knob, its value (0..1) and the pointer's y at the start.
+/// A volume or pan box held on a track header: the track, which box, its value (dB or pan) and the pointer's y at the start.
 #[derive(Clone)]
-struct KnobDrag { id: String, pan: bool, v0: f32, y0: f32, moved: bool }
+struct KnobDrag { id: String, pan: bool, v0: f64, y0: f32, moved: bool }
 
 /// A press in the clip launcher: a scene head or a cell; a drag past the launcher puts its clips on the timeline.
 #[derive(Clone)]
@@ -174,6 +208,12 @@ struct Drag {
     grab_start: f64,
     grab_len: f64,
     ids: Vec<String>,
+    /// Control+Cmd (Ctrl+Shift off a Mac): slip inside the clip, stretch on an edge.
+    mode: editor_core::edit::Mode,
+    /// Shift is down (a fade diamond bends finer).
+    fine: bool,
+    /// The view's left when the drag began: scrolling by the edge counts as the pointer moving on.
+    x0_beats: f64,
 }
 
 #[derive(Clone, Copy)]
@@ -224,6 +264,18 @@ struct Shared {
     sig: Mutex<(u32, u32)>,
     /// This person's loop: sent once the app connects (timeline_loop.rs).
     looped: Mutex<crate::looping::Loop>,
+    /// Ends the app thread's link (`start_app`) when dropped.
+    link: Mutex<Option<tokio::sync::oneshot::Sender<()>>>,
+    /// While connecting: the project's sound files the app has read, of how many (the info bar's loading line).
+    loading: Mutex<(usize, usize)>,
+}
+
+impl Shared {
+    /// A tab sent behind lets go of the engine: its connection ends, the engine plays the front tab's project.
+    fn unlink(&self) {
+        drop(self.link.lock().unwrap().take());
+        *self.live.lock().unwrap() = None;
+    }
 }
 
 /// The engine's snapshots go out in the order they were made, from whichever thread: each takes a turn when it is

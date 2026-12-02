@@ -18,7 +18,7 @@ pub mod paint;
 pub use editor_core::roll::prefs;
 pub use editor_core::roll::view;
 
-use crate::kit::{theme, Menu, MenuItem, Push, Seg, Tone};
+use crate::kit::{theme, Checkbox, Menu, MenuItem, Push, Select, Seg, Tone};
 use crate::kit::field::{FieldEvent, TextField};
 use gpui::Focusable;
 use editor_core::roll::inspect::{self, Bars, Field, FIELDS};
@@ -57,6 +57,8 @@ pub struct ClipData {
     pub clip: (f64, f64),
     pub bar: f64,
     pub scale: Option<Scale>,
+    /// The project's grooves (Quantize's Groove menu).
+    pub grooves: Vec<Groove>,
     /// Controller lanes: lane id → points [source tick, 0..1].
     pub cc: BTreeMap<String, Vec<(f64, f64)>>,
 }
@@ -79,6 +81,7 @@ pub fn clip_data(song: &Song, id: &str) -> Option<ClipData> {
         clip: (c.span.s, c.span.s + len),
         bar: ticks_per_bar(song.sig.0, song.sig.1),
         scale: song.scale.as_ref().map(|s| (s.root.round() as i64, s.mode.clone())),
+        grooves: song.grooves.iter().filter_map(Groove::read).collect(),
         cc: c.cc.clone().unwrap_or_default(),
     })
 }
@@ -116,6 +119,8 @@ pub struct RollView {
     /// The notes a drag in progress shows in place of the model's (copies and new notes have ids `copy:…` / `new:…`).
     draft: Vec<Note>,
     draw: bool,
+    /// The Quantize settings row is open.
+    q_open: bool,
     /// The length of the last note given one (a new note takes it, as Live).
     last_len: f64,
     /// What the toolbar's line says about the last thing done.
@@ -124,6 +129,8 @@ pub struct RollView {
     cc_draft: Option<(String, Vec<(f64, f64)>)>,
     /// A lane menu open: for lane `Some(i)` (its name) or the bar's More (None), where (window px).
     menu: Option<(Option<usize>, (f32, f32))>,
+    /// The notes' right-click menu (Add Comment…, Ask Agent… on the picked notes), where (window px).
+    notes_menu: Option<(f32, f32)>,
     /// The Notes inspector's fields (Bitwig's): the selected notes' values, typed.
     fields: Vec<(Field, Entity<TextField>)>,
     /// Where the canvas was last painted: its origin in window px and the geometry of that frame.
@@ -143,7 +150,7 @@ impl RollView {
         }
         RollView {
             doc, focus: cx.focus_handle(), clip: None, sel: BTreeSet::new(), prefs: Prefs::default(), view: Rc::new(RefCell::new(View::default())),
-            drag: None, draft: vec![], draw: false, last_len: 0.0, info: String::new(), cc_draft: None, menu: None, fields, placed: Rc::new(RefCell::new(((0.0, 0.0), Geom::default()))),
+            drag: None, draft: vec![], draw: false, q_open: false, last_len: 0.0, info: String::new(), cc_draft: None, menu: None, notes_menu: None, fields, placed: Rc::new(RefCell::new(((0.0, 0.0), Geom::default()))),
         }
     }
     /// The same with the person's saved settings (the window's own; tests and shots use `new`).
@@ -249,15 +256,37 @@ impl RollView {
         if picked.is_empty() { return; }
         // the grid counts from the clip's bar line: source ticks whose timeline tick is a multiple of a bar
         let origin = (-d.shift).rem_euclid(d.bar);
-        let q = quantize(&picked, Quantize::to_grid(self.step()), origin);
-        let changed: Vec<Note> = q.into_iter().zip(&picked).filter(|(a, b)| a.t != b.t || a.d != b.d).map(|(a, _)| a).collect();
-        if changed.is_empty() { self.info = "Quantize: already on the grid".into(); return; }
+        let q = self.prefs.q.apply(&picked, self.step(), &d.grooves, origin);
+        let changed: Vec<Note> = q.into_iter().zip(&picked).filter(|(a, b)| a.t != b.t || a.d != b.d || a.v != b.v).map(|(a, _)| a).collect();
+        if changed.is_empty() { self.info = "Quantize: nothing moved".into(); return; }
         let n = changed.len();
         self.write("Quantize Notes", changed, vec![], cx);
         self.info = format!("Quantized {n} note{}", if n == 1 { "" } else { "s" });
     }
 
     // ---------- the mouse ----------
+
+    /// A right press on the grid: the note under it is picked (unless it already is), then the notes' menu opens.
+    fn right_down(&mut self, ev: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        window.focus(&self.focus, cx);
+        let Some(d) = self.data(cx) else { return };
+        let g = self.geom_now();
+        let (x, y) = self.local(ev.position);
+        if !matches!(g.region(x, y), Region::Grid) { return; }
+        if let Some((i, _)) = g.hit_note(&self.shown(&d), x, y) {
+            let id = self.shown(&d)[i].id.clone();
+            if !self.sel.contains(&id) { self.sel = BTreeSet::from([id]); }
+        }
+        self.notes_menu = Some((f32::from(ev.position.x), f32::from(ev.position.y)));
+        cx.notify();
+    }
+    /// The notes' menu (PianoRoll.tsx's): Add Comment… and Ask Agent… on exactly the picked notes, else on the clip.
+    fn notes_menu_items(&self, d: &ClipData) -> Vec<MenuItem> {
+        let ids: Vec<String> = self.sel.iter().cloned().collect();
+        let (anchor, place) = editor_core::chat::notes_anchor(&d.id, &d.name, &ids, d.clip.1 - d.clip.0);
+        let label = match ids.len() { 0 => "Add Comment to Clip…", 1 => "Add Comment to Note…", _ => "Add Comment to Notes…" };
+        crate::panels::side::comment_items(&self.doc, label, anchor, place)
+    }
 
     fn mouse_down(&mut self, ev: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         window.focus(&self.focus, cx);
@@ -552,7 +581,10 @@ impl RollView {
             "z" if cmd => {
                 let redo = m.shift;
                 let n = self.doc.update(cx, |d, cx| if redo { d.redo(cx) } else { d.undo(cx) });
-                self.info = n.map_or_else(|| format!("Nothing to {}", if redo { "redo" } else { "undo" }), |n| format!("{} {n}", if redo { "Redo" } else { "Undo" }));
+                self.info = match n {
+                    Some(_) => self.doc.read(cx).last_step.clone().unwrap_or_default(),
+                    None => format!("Nothing to {}", if redo { "redo" } else { "undo" }),
+                };
             }
             "a" if cmd => self.sel = d.notes.iter().map(|n| n.id.clone()).collect(),
             "u" if cmd => self.quantize(cx),
@@ -685,10 +717,7 @@ impl RollView {
         let info = if self.info.is_empty() { format!("{} notes", d.notes.len()) } else { self.info.clone() };
         let sel_n = self.sel.len();
         let me2 = me.clone();
-        let me3 = me.clone();
         let me4 = me.clone();
-        let expanded = self.prefs.expanded;
-        let expand_key = crate::commands::key_label("Expand Clip View").unwrap_or_default();
         div()
             .flex()
             .flex_none()
@@ -703,29 +732,92 @@ impl RollView {
             .border_b_1()
             .border_color(theme::c(theme::EDGE))
             .text_size(px(theme::T_SM))
-            .child(div().flex_none().text_size(px(theme::T_BASE)).child(if d.track.is_empty() { d.name.clone() } else { format!("{} · {}", d.track, d.name) }))
             .child(Seg::new("roll-tool", if self.draw { "draw" } else { "select" }).item("select", "Select").item("draw", "Draw").on_change(set(|t, v| t.draw = v == "draw")))
             .child(grid.on_change(set(|t, v| { t.prefs.grid = v.to_string(); t.keep(); })))
             .child(fold.on_change(set(|t, v| { t.prefs.fold = match v { "notes" => Fold::Notes, "scale" => Fold::Scale, _ => Fold::All }; t.keep(); })))
+            .child(self.scale_pick(d, cx))
             .children(has_scale.then(|| {
                 Push::new("roll-key", "Snap to Key").tone(if snap_key { Tone::Lit } else { Tone::Plain }).on_click(move |_, _, cx| {
                     let _ = me2.update(cx, |t, cx| { t.prefs.snap_key = !t.prefs.snap_key; t.keep(); cx.notify(); });
                 })
             }))
-            .child(Push::new("roll-quantize", "Quantize").on_click(move |_, _, cx| { let _ = me3.update(cx, |t, cx| { t.quantize(cx); cx.notify(); }); }))
+            .child(Push::new("roll-quantize-set", "Quantize…").tone(if self.q_open { Tone::Lit } else { Tone::Plain }).on_click(move |_, _, cx| {
+                let _ = me4.update(cx, |t, cx| { t.q_open = !t.q_open; cx.notify(); });
+            }))
+            .children(self.q_open.then(|| self.quantize_settings(d, cx)))
             .child(div().flex_1())
             .child(div().flex_none().text_color(theme::c(theme::FG_2)).child(if sel_n > 0 { format!("{info} · {sel_n} selected") } else { info }))
-            .child(
-                Push::new("roll-expand", format!("{} {expand_key}", if expanded { "Collapse" } else { "Expand" }))
-                    .tone(if expanded { Tone::Main } else { Tone::Plain })
-                    .on_click(move |_, window, cx| {
-                        // The window's command, so the shell also scrolls the strip to the clip's track; alone, just the setting.
-                        if window.is_action_available(&crate::commands::ExpandClipView, cx) { window.dispatch_action(Box::new(crate::commands::ExpandClipView), cx); }
-                        else { let _ = me4.update(cx, |t, cx| t.toggle_expanded(cx)); }
-                    }),
-            )
     }
 }
+
+impl RollView {
+    /// The project's Scale: its root and mode (midiTools.ts SCALES), or None. One undo step; it's the project's, so
+    /// Fold's Scale, Snap to Key and agents see it too.
+    fn scale_pick(&self, d: &ClipData, cx: &mut Context<Self>) -> gpui::Div {
+        let me = cx.entity().downgrade();
+        let cur = d.scale.clone();
+        let root = cur.as_ref().map_or("none".to_string(), |s| s.0.rem_euclid(12).to_string());
+        let mut roots = Select::new("roll-scale-root", root).width(72.).option("none", "No Scale");
+        for (i, r) in SCALE_ROOTS.iter().enumerate() { roots = roots.option(i.to_string(), *r); }
+        let (me1, cur1) = (me.clone(), cur.clone());
+        let roots = roots.on_change(move |v, _, cx| {
+            let v = v.to_string();
+            let mode = cur1.as_ref().map_or("major".to_string(), |s| s.1.clone());
+            let _ = me1.update(cx, |t, cx| t.set_scale(v.parse::<i64>().ok().map(|r| (r, mode)), cx));
+        });
+        let mut row = div().flex().items_center().gap(theme::sp(1.)).child(div().text_color(theme::c(theme::FG_2)).child("Scale")).child(roots);
+        if let Some(s) = cur {
+            let mut modes = Select::new("roll-scale-mode", s.1.clone()).width(140.);
+            for (id, l) in SCALE_MODES { modes = modes.option(id, l); }
+            let root = s.0;
+            row = row.child(modes.on_change(move |v, _, cx| { let m = v.to_string(); let _ = me.update(cx, |t, cx| t.set_scale(Some((root, m)), cx)); }));
+        }
+        row
+    }
+    fn set_scale(&mut self, s: Option<(i64, String)>, cx: &mut Context<Self>) {
+        self.doc.update(cx, |d, cx| d.write("Scale", cx, |e| e.set_scale(s.as_ref().map(|(r, m)| (*r, m.as_str())))));
+        self.info = s.as_ref().map_or("No scale".to_string(), |s| format!("Scale: {}", scale_name(s)));
+        // Fold's Scale means nothing without one
+        if s.is_none() && self.prefs.fold == Fold::Scale { self.prefs.fold = Fold::All; self.keep(); }
+        cx.notify();
+    }
+    /// The Quantize panel's row (midiTools.ts tool settings): Groove, Feel, Strength, Swing and Ends, then Apply.
+    fn quantize_settings(&self, d: &ClipData, cx: &mut Context<Self>) -> gpui::Div {
+        let me = cx.entity().downgrade();
+        let q = self.prefs.q.clone();
+        let pct = |id: &'static str, cur: f64, f: fn(&mut QSet, f64)| {
+            let me = me.clone();
+            let mut s = Select::new(id, format!("{}", (cur * 100.0).round() as i64)).width(64.);
+            for p in (0..=100).step_by(10) { s = s.option(p.to_string(), format!("{p} %")); }
+            s.on_change(move |v, _, cx| {
+                let x = v.parse::<f64>().unwrap_or(0.0) / 100.0;
+                let _ = me.update(cx, |t, cx| { f(&mut t.prefs.q, x); t.keep(); cx.notify(); });
+            })
+        };
+        let label = |t: &'static str| div().text_color(theme::c(theme::FG_2)).child(t);
+        let mut groove = Select::new("roll-q-groove", ops::groove_option(&q.groove)).width(140.).option("grid", "None (the grid)");
+        for g in &d.grooves { groove = groove.option(ops::groove_option(&Some(g.name.clone())), g.name.clone()); }
+        let (me1, me2, me3) = (me.clone(), me.clone(), me.clone());
+        let on_groove = groove.on_change(move |v, _, cx| {
+            let g = ops::groove_pick(v.as_ref());
+            let _ = me1.update(cx, |t, cx| { t.prefs.q.groove = g; t.keep(); cx.notify(); });
+        });
+        let straight = q.groove.as_ref().is_none_or(|n| !d.grooves.iter().any(|g| &g.name == n));
+        div().flex().flex_wrap().items_center().gap(theme::sp(1.5))
+            .child(label("Groove")).child(on_groove)
+            .children((!straight).then(|| label("Feel")))
+            .children((!straight).then(|| pct("roll-q-feel", q.feel, |q, x| q.feel = x)))
+            .child(label("Strength")).child(pct("roll-q-strength", q.strength, |q, x| q.strength = x))
+            .children(straight.then(|| label("Swing")))
+            .children(straight.then(|| pct("roll-q-swing", q.swing, |q, x| q.swing = x)))
+            .child(Checkbox::new("roll-q-ends", "Move Ends", q.ends).on_toggle(move |on, _, cx| {
+                let _ = me2.update(cx, |t, cx| { t.prefs.q.ends = on; t.keep(); cx.notify(); });
+            }))
+            .child(Push::new("roll-q-apply", if self.sel.is_empty() { "Apply to All Notes".to_string() } else { format!("Apply to {} Note{}", self.sel.len(), if self.sel.len() == 1 { "" } else { "s" }) })
+                .tone(Tone::Main).on_click(move |_, _, cx| { let _ = me3.update(cx, |t, cx| { t.quantize(cx); cx.notify(); }); }))
+    }
+}
+
 
 /// A toolbar control's change handler: runs `f` on the roll and redraws.
 fn bind(me: gpui::WeakEntity<RollView>, f: fn(&mut RollView, &str)) -> impl Fn(&gpui::SharedString, &mut Window, &mut gpui::App) + 'static {
@@ -755,6 +847,12 @@ impl Render for RollView {
             let close = move |_: &mut Window, cx: &mut gpui::App| { let _ = me.update(cx, |t, cx| { t.menu = None; cx.notify(); }); };
             deferred(anchored().position(point(px(pos.0), px(pos.1))).child(div().occlude().child(Menu::new("roll-lane-menu", items).min_w(180.).on_close(close))))
         });
+        let notes_menu = self.notes_menu.map(|pos| {
+            let items = self.notes_menu_items(&d);
+            let me = cx.entity().downgrade();
+            let close = move |_: &mut Window, cx: &mut gpui::App| { let _ = me.update(cx, |t, cx| { t.notes_menu = None; cx.notify(); }); };
+            deferred(anchored().position(point(px(pos.0), px(pos.1))).child(div().occlude().child(Menu::new("roll-notes-menu", items).min_w(200.).on_close(close))))
+        });
         let (sel, ghosts) = (self.sel.clone(), vec![]);
         let boxed = match &self.drag { Some(Drag::Box { x0, y0, x1, y1, .. }) => Some((*x0, *y0, *x1, *y1)), _ => None };
         let placed = self.placed.clone();
@@ -779,6 +877,7 @@ impl Render for RollView {
                     .h_full()
                     .relative()
                     .on_mouse_down(MouseButton::Left, cx.listener(Self::mouse_down))
+                    .on_mouse_down(MouseButton::Right, cx.listener(Self::right_down))
                     .on_scroll(cx.listener(|this, ev: &ScrollEvent, _, cx| this.scroll(ev, cx)))
                     .child(
                         canvas(
@@ -800,6 +899,7 @@ impl Render for RollView {
                     .child(lane_bar),
             ))
             .children(menu)
+            .children(notes_menu)
             .into_any_element()
     }
 }

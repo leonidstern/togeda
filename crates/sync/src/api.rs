@@ -29,6 +29,52 @@ pub struct Api {
 
 // ---------- types ----------
 
+#[derive(Debug, Clone, Deserialize, PartialEq, Default)]
+pub struct TeamReviews {
+    #[serde(default)]
+    pub reviews: Vec<TeamReview>,
+}
+
+/// One review of `GET /v1/projects/{id}/reviews` (the parts the editor reads).
+#[derive(Debug, Clone, Deserialize, PartialEq, Default)]
+#[serde(default)]
+pub struct TeamReview {
+    pub id: String,
+    pub n: i64,
+    pub label: Option<String>,
+    /// The named version the review was made on (None for a project that only has its mix here).
+    pub version: Option<String>,
+    pub reviewers: Vec<TeamReviewer>,
+    pub comments: Vec<TeamComment>,
+}
+
+#[derive(Debug, Clone, Deserialize, PartialEq, Default)]
+#[serde(default)]
+pub struct TeamReviewer {
+    pub id: String,
+    pub name: String,
+}
+
+/// A comment of a review: a reviewer's (`reviewer` set) or the team's answer (`author` set). `at` and `until` are
+/// seconds into the mix; `spot` is a pin on the picture's frame.
+#[derive(Debug, Clone, Deserialize, PartialEq, Default)]
+#[serde(default)]
+pub struct TeamComment {
+    pub id: String,
+    pub parent: Option<String>,
+    pub reviewer: Option<String>,
+    pub author: Option<String>,
+    pub at: Option<f64>,
+    pub until: Option<f64>,
+    pub body: String,
+    pub internal: bool,
+    pub spot: Option<Value>,
+    pub voice: Option<Value>,
+    pub done: bool,
+    /// Seconds since the epoch.
+    pub created: f64,
+}
+
 #[derive(Debug, Clone, Deserialize, PartialEq)]
 pub struct Me {
     pub id: String,
@@ -245,10 +291,48 @@ pub struct BlobStatus {
     pub size: Option<i64>,
 }
 
+/// One file of the caller's library (`GET /v1/library`): audio they brought into any of their projects, and the
+/// project it first came in (while they can still open it).
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct LibraryFile {
+    pub hash: String,
+    pub name: String,
+    pub size: i64,
+    #[serde(default)]
+    pub seconds: Option<f64>,
+    #[serde(default)]
+    pub project: Option<String>,
+    #[serde(default)]
+    pub project_name: Option<String>,
+    /// When it came in (ms since 1970).
+    pub added: f64,
+}
+
 #[derive(Debug, Clone, Deserialize, PartialEq)]
 pub struct DownloadTokens {
     pub expires: u64,
     pub tokens: HashMap<String, String>,
+}
+
+/// One person's link of a review: `token` (and the short `code` the pretty address uses).
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+pub struct ReviewPerson {
+    pub id: String,
+    pub name: String,
+    pub token: String,
+    #[serde(default)]
+    pub code: Option<String>,
+}
+
+/// The answer to `POST /v1/projects/{id}/reviews`.
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+pub struct ReviewCreated {
+    pub id: String,
+    pub n: i64,
+    #[serde(default)]
+    pub version: Option<String>,
+    pub reviewers: Vec<ReviewPerson>,
 }
 
 /// Which doc a snapshot is of.
@@ -364,6 +448,16 @@ impl Api {
 
     pub async fn me(&self) -> Result<Me> {
         self.json(Method::GET, "/v1/me", None, None).await
+    }
+
+    /// The caller's library, newest first (My Library in the browser).
+    pub async fn library(&self) -> Result<Vec<LibraryFile>> {
+        #[derive(Deserialize)]
+        struct R {
+            files: Vec<LibraryFile>,
+        }
+        let r: R = self.json(Method::GET, "/v1/library", None, None).await?;
+        Ok(r.files)
     }
 
     // ----- projects -----
@@ -505,6 +599,62 @@ impl Api {
     /// One-hour download tokens for hashes verified in the project.
     pub async fn download_tokens(&self, project: &str, hashes: &[String]) -> Result<DownloadTokens> {
         self.json(Method::POST, "/v1/blobs/tokens", Some(serde_json::json!({ "project": project, "hashes": hashes })), Some(project)).await
+    }
+
+    /// Plug-in settings kept for the project, by hash (the raw bytes the api holds).
+    pub async fn fx_state(&self, project: &str, hash: &str) -> Result<Vec<u8>> {
+        let r = self.call(Method::GET, &format!("/v1/projects/{project}/fx-states/{hash}"), None, None, Some(project), &[]).await?;
+        Ok(r.bytes().await?.to_vec())
+    }
+
+    /// Stop Sharing (owner only): the api drops the members, invites, link users and the link, turns reviewers off and
+    /// trashes the project, or with `delete` has the next cleanup delete it.
+    pub async fn stop_sharing(&self, id: &str, delete: bool) -> Result<()> {
+        self.nothing(Method::POST, &format!("/v1/projects/{id}/stop-sharing"), Some(serde_json::json!({ "delete": delete })), Some(id)).await
+    }
+
+    // ----- reviews (services/api/src/reviews.rs, links.rs) -----
+
+    /// Send for Review: `POST /v1/projects/{id}/reviews` (`body` as reviews.rs `NewReview`). For a project that is not
+    /// review-only the api saves a named version too and puts the mix on it.
+    pub async fn create_review(&self, project: &str, body: &Value) -> Result<ReviewCreated> {
+        self.json(Method::POST, &format!("/v1/projects/{project}/reviews"), Some(body.clone()), Some(project)).await
+    }
+
+    /// The review's cover picture (a JPEG or PNG, at most 1 MB).
+    pub async fn put_review_cover(&self, project: &str, review: &str, bytes: Vec<u8>) -> Result<()> {
+        self.call(Method::PUT, &format!("/v1/projects/{project}/reviews/{review}/cover"), None, Some(bytes), Some(project), &[]).await.map(|_| ())
+    }
+
+    /// `GET /v1/projects/{id}/reviews`: the project's reviews (newest first, at most 50) with their people and every
+    /// comment, as people who can comment see them (replies.ts `reviewsReply`; no emails or links unless an editor).
+    pub async fn reviews(&self, project: &str) -> Result<Vec<TeamReview>> {
+        let r: TeamReviews = self.json(Method::GET, &format!("/v1/projects/{project}/reviews"), None, Some(project)).await?;
+        Ok(r.reviews)
+    }
+
+    /// `POST /v1/projects/{id}/reviews/{review}/comments`: the team's answer to a reviewer's comment (`parent` is that
+    /// comment's id). `internal` keeps it from the reviewers.
+    pub async fn reply_to_review(&self, project: &str, review: &str, parent: &str, body: &str) -> Result<String> {
+        let v: Value = self.json(Method::POST, &format!("/v1/projects/{project}/reviews/{review}/comments"), Some(serde_json::json!({ "parent": parent, "body": body })), Some(project)).await?;
+        Ok(v.get("id").and_then(Value::as_str).unwrap_or_default().to_string())
+    }
+
+    /// `PUT /v1/projects/{id}/versions/{v}/mix`: a named version's mix (B4).
+    pub async fn put_version_mix(&self, project: &str, version: &str, body: &Value) -> Result<()> {
+        self.nothing(Method::PUT, &format!("/v1/projects/{project}/versions/{version}/mix"), Some(body.clone()), Some(project)).await
+    }
+
+    /// `GET /v1/projects/{id}/mix[?version=]`: the newest mix of a review or a named version, or that version's (B4);
+    /// None when there is none.
+    pub async fn mix(&self, project: &str, version: Option<&str>) -> Result<Option<Value>> {
+        #[derive(Deserialize)]
+        struct R {
+            mix: Option<Value>,
+        }
+        let q = version.map(|v| format!("?version={v}")).unwrap_or_default();
+        let r: R = self.json(Method::GET, &format!("/v1/projects/{project}/mix{q}"), None, Some(project)).await?;
+        Ok(r.mix.filter(|m| !m.is_null()))
     }
 
     /// Any call by path, for what the typed ones don't cover yet (the outbox sends through this).

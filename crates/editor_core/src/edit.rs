@@ -3,10 +3,11 @@
 //! (`project::Project`, what is drawn); `EditDoc` wraps `project::edit::Editor` (named undo steps, per-user undo) and saves
 //! back to the `.togeda`. Behavior follows web/src/arrange: the clip's name bar moves it, its edges trim, a click selects.
 use anyhow::Result;
-use project::edit::{src_to_ticks, ticks_to_src, Editor, Env, Move};
+use project::edit::{Editor, Env, Move};
 use project::types::{Song, Span};
 use project::{Project, PPQ};
 use crate::rows::{Rows, Slot};
+pub use crate::drag_modes::Mode;
 use std::collections::{BTreeMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -20,15 +21,33 @@ pub const NAME_LINE: f32 = 13.0;
 /// A clip's name bar for a name in `lines` lines.
 pub fn name_head(lines: usize) -> f32 { NAME_H + lines.saturating_sub(1) as f32 * NAME_LINE }
 pub const EDGE_PX: f32 = 6.0;
+/// The loop corner's width at the right end of an audio clip's name bar, in px, and the narrowest clip that has one
+/// (canvas.ts LOOP_GRAB, LOOP_MIN).
+pub const LOOP_GRAB: f32 = 17.0;
+pub const LOOP_MIN: f32 = 48.0;
 /// How near a fade handle, in px, a press grabs it (canvas.ts FADE_GRAB).
 pub const FADE_GRAB: f32 = 7.0;
 /// A fade handle's center under the clip's name bar (canvas.ts `handleY`): `head` is the name bar's height.
 pub fn fade_handle_y(head: f32) -> f32 { 1.0 + head + 4.0 }
+/// A drag held within this many px of the timeline's left or right edge scrolls it (web edgeScroll, Ardour's autoscroll).
+pub const EDGE_SCROLL_PX: f32 = 24.0;
+/// How many px the view scrolls each frame for a pointer at `x` in a lane area from `left` to `right` px (negative:
+/// left; 0: not near an edge). Faster the further out the pointer is; the left edge stops at the start (`can_left`).
+pub fn edge_scroll(x: f32, left: f32, right: f32, can_left: bool) -> f32 {
+    let over = if x > right - EDGE_SCROLL_PX { x - (right - EDGE_SCROLL_PX) } else if x < left + EDGE_SCROLL_PX && can_left { x - (left + EDGE_SCROLL_PX) } else { 0.0 };
+    if over == 0.0 { 0.0 } else { over.signum() * (2.0 + over.abs() * 0.75).min(48.0) }
+}
+/// How near a fade's curve diamond, in px, a press grabs it.
+pub const DIAMOND_GRAB: f32 = 5.0;
+/// A fade curve's diamond between `a` and `b` (px): halfway along it, kept 6 px clear of the waveform's top and bottom.
+pub fn diamond_at(a: f32, b: f32, shape: &project::Shape, top: f32, bottom: f32) -> (f32, f32) {
+    crate::gain_env::diamond(a, b, shape, top, bottom)
+}
 /// Shortest clip a trim leaves, in beats.
 pub const MIN_LEN: f64 = 1.0 / 16.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Zone { Name, Body, EdgeL, EdgeR, FadeIn, FadeOut }
+pub enum Zone { Name, Body, EdgeL, EdgeR, FadeIn, FadeOut, CurveIn, CurveOut, /** The loop corner at a name bar's right end: drag to repeat the clip. */ Loop }
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Hit { pub track: usize, pub clip: usize, pub id: String, pub zone: Zone }
@@ -58,9 +77,19 @@ pub fn hit_with(tl: &Project, x: f32, y: f32, x_beats: f64, y_px: f32, ppb: f64,
             let (hin, hout) = (x0 + (*fin * ppb) as f32, x0 + w - (*fout * ppb) as f32);
             if near(hin) { return Some(Hit { track: ti, clip: ci, id: c.id.clone(), zone: Zone::FadeIn }); }
             if near(hout) { return Some(Hit { track: ti, clip: ci, id: c.id.clone(), zone: Zone::FadeOut }); }
+            // The curve's diamond, in the middle of a fade at least 16 px long.
+            let (top, bottom) = (1.0 + head(&c.id), track_h - 3.0);
+            for (a, b, shape, zone) in [(x0, hin, &c.fades.as_ref().unwrap().1[0], Zone::CurveIn), (hout, x0 + w, &c.fades.as_ref().unwrap().1[1], Zone::CurveOut)] {
+                if b - a < 16.0 { continue; }
+                let (dx, dy) = diamond_at(a, b, shape, top, bottom);
+                if (x - dx).abs() <= DIAMOND_GRAB && (ty - dy).abs() <= DIAMOND_GRAB { return Some(Hit { track: ti, clip: ci, id: c.id.clone(), zone }); }
+            }
         }
         let edge = EDGE_PX.min(w / 3.0);
-        let zone = if x < x0 + edge { Zone::EdgeL } else if x > x0 + w - edge { Zone::EdgeR } else if ty < 1.0 + head(&c.id) { Zone::Name } else { Zone::Body };
+        let in_name = ty < 1.0 + head(&c.id);
+        // The loop corner: an audio clip with room for it, left of the trim edge.
+        let loopable = c.hash.is_some() && !t.midi && w >= LOOP_MIN;
+        let zone = if x < x0 + edge { Zone::EdgeL } else if x > x0 + w - edge { Zone::EdgeR } else if loopable && in_name && x > x0 + w - LOOP_GRAB { Zone::Loop } else if in_name { Zone::Name } else { Zone::Body };
         return Some(Hit { track: ti, clip: ci, id: c.id.clone(), zone });
     }
     None
@@ -130,6 +159,11 @@ pub struct DragSpec {
     /// Marks an edge snaps to when it comes within `mark_tol` beats (the picture's cut marks, with Snap on).
     pub marks: Vec<f64>,
     pub mark_tol: f64,
+    /// Slip or stretch (Control+Cmd, Ctrl+Shift off a Mac) instead of a move or trim.
+    pub mode: Mode,
+    /// How far the pointer went down, in px (a fade diamond bends by it), and whether it is Shift (finer).
+    pub raw_dy: f32,
+    pub fine: bool,
 }
 
 /// How near a cut mark, in pixels, a dragged edge snaps to it.
@@ -147,10 +181,48 @@ pub enum Plan {
     Trim { left: bool, edge: f64 },
     /// The grabbed clip's fade in or out, its new length in beats (never past the other fade).
     Fade { fade_in: bool, beats: f64 },
+    /// A fade's curve diamond dragged: the new shape.
+    Bend { fade_in: bool, shape: project::Shape },
+    /// Slip: the audio slides `dbeats` under the clips (the selected ones).
+    Slip { dbeats: f64 },
+    /// Stretch (TCE Trim): the new start or end of the grabbed clip, its audio warped to fit.
+    Stretch { left: bool, edge: f64 },
+    /// Rolling edit: the edge the grabbed clip and its neighbor share, in beats.
+    Roll { left: bool, edge: f64 },
+    /// The loop corner: the clip repeats end to end up to this beat.
+    Repeat { end: f64 },
 }
 
 pub fn plan(tl: &Project, d: &DragSpec) -> Plan {
+    match (d.mode, d.zone) {
+        (Mode::Slip, _) => return Plan::Slip { dbeats: d.raw_beats },
+        (Mode::Roll, Zone::EdgeL | Zone::EdgeR) => {
+            let left = d.zone == Zone::EdgeL;
+            let mut edge = plan_trim(d.grab_start, d.grab_len, d.zone, d.raw_beats, d.step);
+            // The neighbor keeps a sliver too.
+            if let Some(n) = roll_neighbor(tl, &d.grab_id, d.grab_start, d.grab_len, left) {
+                edge = if left { edge.max(n.start_beats + MIN_LEN) } else { edge.min(n.start_beats + n.len_beats - MIN_LEN) };
+            }
+            return Plan::Roll { left, edge };
+        }
+        (Mode::StretchL | Mode::StretchR, _) => {
+            let left = d.mode == Mode::StretchL;
+            let raw = if left { d.grab_start } else { d.grab_start + d.grab_len } + d.raw_beats;
+            let edge = match near_mark(raw, &d.marks, d.mark_tol) {
+                Some(m) => plan_trim(d.grab_start, d.grab_len, if left { Zone::EdgeL } else { Zone::EdgeR }, m - (raw - d.raw_beats), None),
+                None => plan_trim(d.grab_start, d.grab_len, if left { Zone::EdgeL } else { Zone::EdgeR }, d.raw_beats, d.step),
+            };
+            return Plan::Stretch { left, edge };
+        }
+        _ => {}
+    }
     match d.zone {
+        Zone::CurveIn | Zone::CurveOut => {
+            let fade_in = d.zone == Zone::CurveIn;
+            let c = tl.tracks.iter().flat_map(|t| &t.clips).find(|c| c.id == d.grab_id);
+            let now = c.and_then(|c| c.fades.as_ref().map(|f| f.1[if fade_in { 0 } else { 1 }].clone())).unwrap_or(project::Shape::Lin);
+            Plan::Bend { fade_in, shape: crate::gain_env::bend_shape(&now, d.raw_dy, d.fine) }
+        }
         Zone::FadeIn | Zone::FadeOut => {
             let fade_in = d.zone == Zone::FadeIn;
             let c = tl.tracks.iter().flat_map(|t| &t.clips).find(|c| c.id == d.grab_id);
@@ -159,6 +231,7 @@ pub fn plan(tl: &Project, d: &DragSpec) -> Plan {
             let beats = (now + if fade_in { d.raw_beats } else { -d.raw_beats }).clamp(0.0, (d.grab_len - other).max(0.0));
             Plan::Fade { fade_in, beats }
         }
+        Zone::Loop => Plan::Repeat { end: crate::clip_edit::repeat_end(d.grab_start, d.grab_len, d.raw_beats, d.step) },
         Zone::EdgeL | Zone::EdgeR => {
             let left = d.zone == Zone::EdgeL;
             let raw = if left { d.grab_start } else { d.grab_start + d.grab_len } + d.raw_beats;
@@ -182,6 +255,12 @@ pub fn plan(tl: &Project, d: &DragSpec) -> Plan {
     }
 }
 
+/// The clip whose end meets the grabbed clip's start (`left`) or whose start meets its end, on the same track.
+pub fn roll_neighbor<'a>(tl: &'a Project, id: &str, start: f64, len: f64, left: bool) -> Option<&'a project::Clip> {
+    let t = tl.tracks.iter().find(|t| t.clips.iter().any(|c| c.id == id))?;
+    t.clips.iter().find(|c| c.id != id && !c.lock && (if left { c.start_beats + c.len_beats - start } else { c.start_beats - (start + len) }).abs() < 1e-4)
+}
+
 /// Where the dragged clips would land: (track row, start, length) in beats.
 pub fn ghosts(tl: &Project, d: &DragSpec, p: &Plan) -> Vec<(usize, f64, f64)> {
     let mut out = vec![];
@@ -190,8 +269,13 @@ pub fn ghosts(tl: &Project, d: &DragSpec, p: &Plan) -> Vec<(usize, f64, f64)> {
         for c in &t.clips {
             match p {
                 Plan::Move { dbeats, dtracks } if ids.contains(c.id.as_str()) => out.push(((ti as isize + dtracks) as usize, c.start_beats + dbeats, c.len_beats)),
-                Plan::Trim { left: true, edge } if c.id == d.grab_id => out.push((ti, *edge, c.start_beats + c.len_beats - edge)),
-                Plan::Trim { left: false, edge } if c.id == d.grab_id => out.push((ti, c.start_beats, edge - c.start_beats)),
+                Plan::Roll { left, edge } if c.id == d.grab_id => out.push(if *left { (ti, *edge, c.start_beats + c.len_beats - edge) } else { (ti, c.start_beats, edge - c.start_beats) }),
+                Plan::Roll { left, edge } if roll_neighbor(tl, &d.grab_id, d.grab_start, d.grab_len, *left).is_some_and(|n| n.id == c.id) => {
+                    out.push(if *left { (ti, c.start_beats, edge - c.start_beats) } else { (ti, *edge, c.start_beats + c.len_beats - edge) })
+                }
+                Plan::Repeat { end } if c.id == d.grab_id => out.extend(crate::clip_edit::repeat_places(c.start_beats, c.len_beats, *end).into_iter().map(|(s, l)| (ti, s, l))),
+                Plan::Trim { left: true, edge } | Plan::Stretch { left: true, edge } if c.id == d.grab_id => out.push((ti, *edge, c.start_beats + c.len_beats - edge)),
+                Plan::Trim { left: false, edge } | Plan::Stretch { left: false, edge } if c.id == d.grab_id => out.push((ti, c.start_beats, edge - c.start_beats)),
                 _ => {}
             }
         }
@@ -258,6 +342,25 @@ pub fn stamp(file: &Path) -> Stamp {
     Some((m.modified().ok()?, m.len()))
 }
 
+/// What an Undo or Redo did: the step's name, the newer values of others it left alone and who they were by.
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct Undone { pub name: String, pub kept: usize, pub by: Vec<String> }
+
+/// "Anna", "Anna and Ben", "Anna, Ben and Cy" (main.tsx listNames).
+pub fn list_names(names: &[String]) -> String {
+    match names.len() { 0..=2 => names.join(" and "), n => format!("{} and {}", names[..n - 1].join(", "), names[n - 1]) }
+}
+
+/// The line for an Undo or Redo: "Undo Split", and when a collaborator's newer change stayed, "Undo Split. Kept a
+/// newer change by Ben." (main.tsx undo toast).
+pub fn undo_line(redo: bool, u: &Undone) -> String {
+    let head = format!("{} {}", if redo { "Redo" } else { "Undo" }, u.name).trim_end().to_string();
+    if u.kept == 0 { return head; }
+    let what = if u.kept == 1 { "a newer change".to_string() } else { format!("{} newer changes", u.kept) };
+    let who = if u.by.is_empty() { "a collaborator".to_string() } else { list_names(&u.by) };
+    format!("{head}. Kept {what} by {who}.")
+}
+
 /// A save to finish off the window's thread: `EditDoc::save_job` takes it (the small update since the last save),
 /// `run` builds the file and writes it. A newer job holds everything an older one did.
 pub struct SaveJob {
@@ -302,6 +405,8 @@ impl EditDoc {
     pub fn song(&self) -> Rc<Song> { self.ed.song() }
     /// The project's id, when the file has one.
     pub fn project_id(&self) -> Option<&str> { self.project.as_deref() }
+    /// Gives the file another project id (Stop Sharing: the project is local again under a new id). Saved with the next save.
+    pub fn set_project_id(&mut self, id: String) { self.project = Some(id); self.dirty = true; }
     /// The plug-in settings the file keeps, by SHA-256.
     pub fn plugin_states(&self) -> &BTreeMap<String, Vec<u8>> { &self.plugins }
     /// Keeps more plug-in settings (Import Tracks brings the ones its plug-ins point at); those already here stay.
@@ -324,7 +429,9 @@ impl EditDoc {
         let tl = self.timeline();
         let dt = Self::tick_of(dbeats);
         let mut moves = vec![];
-        let picked: HashSet<&str> = sel.iter().map(String::as_str).collect();
+        // Lock Clip: a locked clip stays; an Option-copy of it still works (clipverbs::movable).
+        let free = if copy { sel.to_vec() } else { crate::clipverbs::movable(&song, sel).0 };
+        let picked: HashSet<&str> = free.iter().map(String::as_str).collect();
         let rows: std::collections::HashMap<&str, usize> = tl.tracks.iter().enumerate().map(|(i, t)| (t.id.as_str(), i)).collect();
         for c in &song.clips {
             if !picked.contains(c.id.as_str()) { continue; }
@@ -334,7 +441,16 @@ impl EditDoc {
             moves.push(Move { id: c.id.clone(), span: Span { t: tl.tracks[to as usize].id.clone(), s: (c.span.s + dt).max(0.0), ..c.span.clone() }, lane: None });
         }
         if moves.is_empty() || (dt == 0.0 && dtracks == 0 && !copy) { return sel.to_vec(); }
-        let r = self.ed.tx(if copy { "Copy Clips" } else { "Move Clips" }, |e| e.place_clips(moves, copy));
+        // Automation Follows Edit: the volume and pan lines of the clips that are really placed move with them (a move onto
+        // a protected track or one the clip doesn't fit is refused and takes nothing along).
+        let follow = crate::follow::on();
+        let r = self.ed.tx(if copy { "Copy Clips" } else { "Move Clips" }, |e| {
+            let moves = e.accepted_moves(moves, copy);
+            let parts = if follow { crate::follow::parts(&e.song(), &moves) } else { vec![] };
+            let r = e.place_clips(moves, copy);
+            crate::follow::apply(e, &parts, copy, &r);
+            r
+        });
         self.dirty = true;
         r
     }
@@ -343,26 +459,8 @@ impl EditDoc {
     pub fn trim(&mut self, id: &str, left: bool, edge_beats: f64) -> bool {
         let song = self.song();
         let Some(c) = song.clips.iter().find(|c| c.id == id) else { return false };
-        let edge = Self::tick_of(edge_beats);
-        let new = if left {
-            let dt = edge - c.span.s;
-            if dt == 0.0 { return false; }
-            let sgn = dt.signum();
-            let mut cut = sgn * ticks_to_src(&song, c, dt.abs(), c.span.o);
-            if c.span.o + cut < 0.0 { cut = -c.span.o; } // not before the sound's start
-            if cut >= c.span.n { return false; }
-            let ticks = if cut == 0.0 { 0.0 } else { cut.signum() * src_to_ticks(&song, c, cut.abs(), c.span.o) };
-            Span { t: c.span.t.clone(), s: c.span.s + ticks, o: c.span.o + cut, n: c.span.n - cut }
-        } else {
-            let len = edge - c.span.s;
-            if len <= 0.0 { return false; }
-            let mut n = ticks_to_src(&song, c, len, c.span.o);
-            if let (Some(h), false) = (&c.blob, c.midi) { // not past the sound's end
-                if let Some(f) = song.files.iter().find(|f| &f.hash == h) { n = n.min((f.frames - c.span.o).max(1.0)); }
-            }
-            if n == c.span.n { return false; }
-            Span { n: n.round(), ..c.span.clone() }
-        };
+        if c.lock { return false; } // Lock Clip: no trimming
+        let Some(new) = crate::clip_edit::trimmed_span(&song, c, left, Self::tick_of(edge_beats)) else { return false };
         self.ed.tx("Trim Clip", |e| e.set_span(id, new, true));
         self.dirty = true;
         true
@@ -385,26 +483,35 @@ impl EditDoc {
         r
     }
     /// Cmd+Z: the name of the step undone.
-    pub fn undo(&mut self) -> Option<String> {
+    pub fn undo(&mut self) -> Option<String> { self.undo_done().map(|u| u.name) }
+    pub fn redo(&mut self) -> Option<String> { self.redo_done().map(|u| u.name) }
+    /// Cmd+Z with what it kept: values a collaborator changed since the step stay as they are.
+    pub fn undo_done(&mut self) -> Option<Undone> {
         let d = self.ed.undo()?;
         self.dirty = true;
-        Some(d.name.unwrap_or_default())
+        Some(Undone { name: d.name.unwrap_or_default(), kept: d.kept, by: d.by })
     }
-    pub fn redo(&mut self) -> Option<String> {
+    pub fn redo_done(&mut self) -> Option<Undone> {
         let d = self.ed.redo()?;
         self.dirty = true;
-        Some(d.name.unwrap_or_default())
+        Some(Undone { name: d.name.unwrap_or_default(), kept: d.kept, by: d.by })
     }
 
     /// Imports what another writer (an agent's `togeda` run) saved into the file since: merges, never replaces.
     /// True when the song or the comments gained edits.
     pub fn bring_in(&mut self) -> Result<bool> {
         let parts = project::read_parts(&self.path)?;
+        self.bring_in_parts(&parts)
+    }
+    /// The same for a file already read (the revision a waiting agent edit was judged by).
+    pub fn bring_in_parts(&mut self, parts: &project::Parts) -> Result<bool> {
         let before = (self.ed.doc.oplog_vv(), self.ed.comments.as_ref().map(|c| c.oplog_vv()));
         self.ed.doc.import(&parts.song).map_err(|e| anyhow::anyhow!("song.loro: {e}"))?;
         if let (Some(c), Some(b)) = (&self.ed.comments, &parts.comments) { c.import(b).map_err(|e| anyhow::anyhow!("comments.loro: {e}"))?; }
         let after = (self.ed.doc.oplog_vv(), self.ed.comments.as_ref().map(|c| c.oplog_vv()));
         let changed = before != after;
+        // The plug-in settings its new slots point at come along, so the next save keeps them.
+        if parts.plugins.keys().any(|h| !self.plugins.contains_key(h)) { self.add_plugin_states(parts.plugins.clone()); }
         if changed { self.ed.remote_changed(); self.dirty = true; }
         Ok(changed)
     }
@@ -449,7 +556,7 @@ mod tests {
     use super::*;
     use project::{Clip, Track};
 
-    fn clip(id: &str, s: f64, l: f64) -> Clip { Clip { id: id.into(), name: id.into(), start_beats: s, len_beats: l, hash: None, notes: vec![], color: None, mute: false, fades: None } }
+    fn clip(id: &str, s: f64, l: f64) -> Clip { Clip { id: id.into(), name: id.into(), start_beats: s, len_beats: l, hash: None, notes: vec![], color: None, mute: false, lock: false, fades: None, gain: vec![] } }
     fn tl() -> Project {
         Project { name: "t".into(), bpm: 120.0, tracks: vec![
             Track { id: "a".into(), name: "A".into(), color: 0, midi: false, lanes: vec![], comp: vec![], clips: vec![clip("a1", 0.0, 8.0), clip("a2", 8.0, 4.0)] },
@@ -494,10 +601,46 @@ mod tests {
         assert_eq!(hit(&t, 78.0, y, 0.0, 0.0, 10.0, &crate::rows::Rows::uniform(t.tracks.len(), 64.0)).unwrap().zone, Zone::FadeOut, "a fade of 0 sits on the edge");
         assert_eq!(hit(&t, 78.0, 40.0, 0.0, 0.0, 10.0, &crate::rows::Rows::uniform(t.tracks.len(), 64.0)).unwrap().zone, Zone::EdgeR, "lower down, the edge trims");
         let c = &t.tracks[0].clips[0];
-        let spec = |zone, raw| DragSpec { zone, ids: vec![], grab_id: "a1".into(), grab_start: c.start_beats, grab_len: c.len_beats, raw_beats: raw, raw_tracks: 0, step: None, marks: vec![], mark_tol: 0.0 };
+        let spec = |zone, raw| DragSpec { zone, ids: vec![], grab_id: "a1".into(), grab_start: c.start_beats, grab_len: c.len_beats, raw_beats: raw, raw_tracks: 0, step: None, marks: vec![], mark_tol: 0.0, mode: Mode::Move, raw_dy: 0.0, fine: false };
         assert_eq!(plan(&t, &spec(Zone::FadeIn, 2.0)), Plan::Fade { fade_in: true, beats: 3.0 });
         assert_eq!(plan(&t, &spec(Zone::FadeOut, -100.0)), Plan::Fade { fade_in: false, beats: c.len_beats - 1.0 }, "never past the fade in");
         assert_eq!(plan(&t, &spec(Zone::FadeIn, -5.0)), Plan::Fade { fade_in: true, beats: 0.0 });
+    }
+
+    #[test]
+    fn diamond_bends_and_slip_stretch_plans() {
+        let mut t = tl();
+        // a1: 8 beats at 10 px a beat, a 4-beat fade in (40 px): its diamond is 20 px in, mid-height.
+        t.tracks[0].clips[0].fades = Some(([4.0, 0.0], [project::Shape::Lin, project::Shape::Lin]));
+        let r = crate::rows::Rows::uniform(t.tracks.len(), 64.0);
+        let (dx, dy) = diamond_at(1.0, 41.0, &project::Shape::Lin, 1.0 + NAME_H, 64.0 - 3.0);
+        let h = hit(&t, dx, dy, 0.0, 0.0, 10.0, &r).unwrap();
+        assert_eq!(h.zone, Zone::CurveIn);
+        let c = &t.tracks[0].clips[0];
+        let mut d = DragSpec { zone: Zone::CurveIn, ids: vec![], grab_id: "a1".into(), grab_start: c.start_beats, grab_len: c.len_beats, raw_beats: 0.0, raw_tracks: 0, step: None, marks: vec![], mark_tol: 0.0, mode: Mode::Move, raw_dy: -30.0, fine: false };
+        assert_eq!(plan(&t, &d), Plan::Bend { fade_in: true, shape: project::Shape::Bend(0.5) });
+        d.raw_dy = 1.0;
+        assert_eq!(plan(&t, &d), Plan::Bend { fade_in: true, shape: project::Shape::Lin }, "near straight is straight");
+        d.zone = Zone::Body;
+        d.mode = Mode::Slip;
+        d.raw_beats = 1.5;
+        assert_eq!(plan(&t, &d), Plan::Slip { dbeats: 1.5 });
+        d.mode = Mode::StretchR;
+        d.step = Some(1.0);
+        assert_eq!(plan(&t, &d), Plan::Stretch { left: false, edge: 10.0 });
+        d.mode = Mode::StretchL;
+        d.raw_beats = -100.0;
+        assert_eq!(plan(&t, &d), Plan::Stretch { left: true, edge: 0.0 });
+    }
+
+    #[test]
+    fn a_drag_at_the_edge_scrolls_faster_the_further_out() {
+        assert_eq!(edge_scroll(500.0, 100.0, 1000.0, true), 0.0);
+        let a = edge_scroll(990.0, 100.0, 1000.0, true);
+        let b = edge_scroll(1100.0, 100.0, 1000.0, true);
+        assert!(a > 0.0 && b > a && b == 48.0, "{a} {b}");
+        assert!(edge_scroll(110.0, 100.0, 1000.0, true) < 0.0);
+        assert_eq!(edge_scroll(110.0, 100.0, 1000.0, false), 0.0, "already at the start");
     }
 
     #[test]
@@ -520,7 +663,7 @@ mod tests {
     fn a_drag_of_everything_is_cheap() {
         let t = project::synthetic(100, 50);
         let ids: Vec<String> = t.tracks.iter().flat_map(|t| t.clips.iter().map(|c| c.id.clone())).collect();
-        let d = DragSpec { zone: Zone::Name, ids, grab_id: "c0-0".into(), grab_start: t.tracks[0].clips[0].start_beats, grab_len: 4.0, raw_beats: 3.2, raw_tracks: 0, step: Some(1.0), marks: vec![], mark_tol: 0.0 };
+        let d = DragSpec { zone: Zone::Name, ids, grab_id: "c0-0".into(), grab_start: t.tracks[0].clips[0].start_beats, grab_len: 4.0, raw_beats: 3.2, raw_tracks: 0, step: Some(1.0), marks: vec![], mark_tol: 0.0, mode: Mode::Move, raw_dy: 0.0, fine: false };
         let t0 = std::time::Instant::now();
         let p = plan(&t, &d);
         let g = ghosts(&t, &d, &p);
@@ -599,7 +742,7 @@ mod tests {
     #[test]
     fn edges_snap_to_cut_marks_before_the_grid() {
         let tl = Project { name: String::new(), bpm: 120.0, tracks: vec![] };
-        let mut d = DragSpec { zone: Zone::Name, ids: vec![], grab_id: "c".into(), grab_start: 4.0, grab_len: 2.0, raw_beats: 1.3, raw_tracks: 0, step: Some(1.0), marks: vec![5.4, 20.0], mark_tol: 0.25 };
+        let mut d = DragSpec { zone: Zone::Name, ids: vec![], grab_id: "c".into(), grab_start: 4.0, grab_len: 2.0, raw_beats: 1.3, raw_tracks: 0, step: Some(1.0), marks: vec![5.4, 20.0], mark_tol: 0.25, mode: Mode::Move, raw_dy: 0.0, fine: false };
         // Move: the start lands at 5.3, next to the cut at 5.4, so it goes there (not to the grid's 5).
         assert_eq!(near_mark(5.3, &d.marks, d.mark_tol), Some(5.4));
         d.ids = vec![];
@@ -615,7 +758,7 @@ mod tests {
     #[test]
     fn plans_and_ghosts() {
         let t = tl();
-        let mut d = DragSpec { zone: Zone::Name, ids: vec!["a1".into(), "b1".into()], grab_id: "a1".into(), grab_start: 0.0, grab_len: 8.0, raw_beats: 2.4, raw_tracks: 0, step: Some(1.0), marks: vec![], mark_tol: 0.0 };
+        let mut d = DragSpec { zone: Zone::Name, ids: vec!["a1".into(), "b1".into()], grab_id: "a1".into(), grab_start: 0.0, grab_len: 8.0, raw_beats: 2.4, raw_tracks: 0, step: Some(1.0), marks: vec![], mark_tol: 0.0, mode: Mode::Move, raw_dy: 0.0, fine: false };
         let p = plan(&t, &d);
         assert_eq!(p, Plan::Move { dbeats: 2.0, dtracks: 0 });
         assert_eq!(ghosts(&t, &d, &p), vec![(0, 2.0, 8.0), (1, 4.0, 4.0)]);

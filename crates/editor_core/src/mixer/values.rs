@@ -22,6 +22,33 @@ pub fn fmt_vol(db: f64) -> String {
 pub fn fmt_pan(p: f64) -> String {
     if p.abs() < 0.005 { "C".into() } else { format!("{}{}", if p < 0.0 { "L" } else { "R" }, (p.abs() * 50.0).round()) }
 }
+/// A typed volume: "-6", "−6.0", "-6 dB", "-inf" (off). None when it isn't a number (Session.tsx parseVol).
+pub fn parse_vol(s: &str) -> Option<f64> {
+    let t = s.trim().replace('−', "-");
+    let t = t.trim_end_matches(['b', 'B', 'd', 'D']).trim();
+    if t.contains('∞') || t.trim_start_matches('-').eq_ignore_ascii_case("inf") { return Some(VOL_MIN); }
+    t.parse::<f64>().ok().filter(|n| n.is_finite()).map(|n| n.clamp(VOL_MIN, VOL_MAX))
+}
+/// A typed pan: "C", "0", "L20", "20L", "R 10" (Session.tsx parsePan).
+pub fn parse_pan(s: &str) -> Option<f64> {
+    let t = s.trim().to_uppercase().replace(' ', "");
+    if t == "C" || t == "0" { return Some(0.0); }
+    let (side, n) = match t.strip_prefix('L').or_else(|| t.strip_suffix('L')) {
+        Some(n) => (-1.0, n),
+        None => (1.0, t.strip_prefix('R').or_else(|| t.strip_suffix('R'))?),
+    };
+    n.parse::<u32>().ok().map(|n| (side * n as f64 / 50.0).clamp(-1.0, 1.0))
+}
+/// The volume and pan boxes' drags and wheel (ScrubField): a pixel up moves the volume 0.5 dB (Shift 0.1) and the pan
+/// 0.01; a wheel notch 1 dB (Shift 0.1) or 0.04 (Shift 0.02).
+pub fn scrub(pan: bool, v0: f64, dy_up: f64, fine: bool) -> f64 {
+    if pan { (v0 + dy_up * if fine { 0.005 } else { 0.01 }).clamp(-1.0, 1.0) } else { (v0 + dy_up * if fine { 0.1 } else { 0.5 }).clamp(VOL_MIN, VOL_MAX) }
+}
+pub fn notch(pan: bool, v0: f64, up: bool, fine: bool) -> f64 {
+    let d = if pan { if fine { 0.02 } else { 0.04 } } else if fine { 0.1 } else { 1.0 };
+    let v = v0 + if up { d } else { -d };
+    if pan { v.clamp(-1.0, 1.0) } else { ((v * 10.0).round() / 10.0).clamp(VOL_MIN, VOL_MAX) }
+}
 /// Send knob travel 0..1 is the fader law's -inf..0 dB part.
 pub fn send_to_knob(db: f64) -> f64 { db_to_pos(db.min(0.0)) / 0.8 }
 pub fn knob_to_send(v: f64) -> f64 { if v <= 0.001 { SEND_OFF_DB } else { pos_to_db(v.min(1.0) * 0.8) } }
@@ -45,5 +72,16 @@ mod tests {
         assert_eq!(knob_to_send(0.0), SEND_OFF_DB);
         assert!((knob_to_send(send_to_knob(-10.0)) + 10.0).abs() < 1e-9);
         assert_eq!(return_letter(1), "B");
+        assert_eq!(parse_vol("−6.0"), Some(-6.0));
+        assert_eq!(parse_vol("-3 dB"), Some(-3.0));
+        assert_eq!(parse_vol("-inf"), Some(-60.0));
+        assert_eq!(parse_vol("loud"), None);
+        assert_eq!(parse_pan("L25"), Some(-0.5));
+        assert_eq!(parse_pan("50r"), Some(1.0));
+        assert_eq!(parse_pan("c"), Some(0.0));
+        assert_eq!(parse_pan("x"), None);
+        assert_eq!(scrub(false, 0.0, 10.0, false), 5.0);
+        assert_eq!(scrub(true, 0.0, -200.0, false), -1.0);
+        assert_eq!(notch(false, -6.0, true, false), -5.0);
     }
 }

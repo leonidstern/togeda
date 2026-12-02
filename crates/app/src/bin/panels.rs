@@ -119,6 +119,11 @@ fn demo_doc(folder: PathBuf) -> anyhow::Result<Doc> {
             ed.map_macro(t, &r, 1, "f", "gain", 0.5, true);
             ed.set_macro_name(t, &r, 1, Some("Tone"));
         }
+        // A drum kit Togeda made: five pads, the snare muted, an offered sound on the kick.
+        ed.add_fx(t, &NewFx { key: "kit".into(), plugin: "au:AUSampler".into(), name: "Drums Kit".into(), vendor: "Apple".into(), format: "au".into(), inst: true }, true);
+        let z = |key: i64, h: &str, g: f64| project::edit::kit::Zone { key, hash: h.repeat(64), gain_db: g };
+        if let Ok(st) = project::edit::kit::state(&[z(36, "a", 0.0), z(38, "b", -3.0), z(42, "c", -6.0), z(46, "d", 0.0), z(49, "e", -1.5)]) { ed.set_kit(t, "kit", &st, true); }
+        ed.set_pad_switch(t, "kit", 38, false, true);
         d.changed_quiet();
         d.selected_track = Some(t.clone());
     }
@@ -150,6 +155,7 @@ fn demo_library(root: &std::path::Path) -> Library {
     };
     Library {
         projects: Library::scan_projects(root),
+        marks: Default::default(),
         plugins: vec![
             pl("1", "AUNBandEQ", "Apple", "au"), PluginDesc { category: "Instrument".into(), ..pl("7", "DLSMusicDevice", "Apple", "au") }, pl("2", "AUDelay", "Apple", "au"), pl("3", "Limiter", "Apple", "au"),
             pl("4", "Pro-Q 3", "FabFilter", "vst3"), pl("5", "Pro-C 2", "FabFilter", "vst3"), pl("6", "Omnisphere", "Spectrasonics", "au"),
@@ -157,6 +163,7 @@ fn demo_library(root: &std::path::Path) -> Library {
         scanning: false,
         places: vec![Place { id: "p1".into(), name: "Samples".into() }, Place { id: "p2".into(), name: "Field recordings".into() }],
         app: true,
+        ..Default::default()
     }
 }
 
@@ -217,7 +224,7 @@ fn main() -> anyhow::Result<()> {
             ]));
             let _ = (Section::Projects, devices::HEIGHT);
             let sheet: Option<gpui::AnyView> = match sheet.as_str() {
-                "export" => Some(cx.new(|cx| ExportSheet::new(doc.clone(), true, false, cx)).into()),
+                "export" => Some(cx.new(|cx| ExportSheet::new(doc.clone(), true, false, false, cx)).into()),
                 "settings" => Some(cx.new(|cx| SettingsSheet::new(doc.clone(), true, cx)).into()),
                 _ => None,
             };

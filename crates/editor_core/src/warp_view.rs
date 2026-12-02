@@ -35,6 +35,53 @@ impl Geo {
     pub fn frame_at(&self, map: &WarpMap, x: f32) -> f64 { map.frame(self.beat_at(x)) }
 }
 
+/// Clip View zoomed in (web ClipEditor `view`, `zoomAt`; Leo 2026-11-08, picks Z1, Z2, Z4): the part of the clip the
+/// pane shows, as a beat and a length in the clip's own beats. None shows the whole clip.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct View { pub b0: f64, pub beats: f64 }
+
+/// Pixels of a ruler drag (up or down) that zoom 2x (web RULER_ZOOM_PX).
+pub const RULER_ZOOM_PX: f32 = 80.0;
+
+impl Geo {
+    /// The pane showing `view` of the clip (`self` is the whole clip), else the whole clip.
+    pub fn within(self, view: Option<View>) -> Geo {
+        match view { Some(v) => Geo { w: self.w, b0: v.b0, beats: v.beats }, None => self }
+    }
+}
+
+/// `b0` for `beats` kept inside the whole clip and no shorter than `least` beats (about 4 px a sample); None when
+/// it comes to the whole clip again.
+pub fn view(whole: &Geo, b0: f64, beats: f64, least: f64) -> Option<View> {
+    let len = beats.clamp(least.min(whole.beats), whole.beats);
+    if len >= whole.beats - 1e-9 { return None; }
+    let start = (b0 + (beats - len) / 2.0).clamp(whole.b0, whole.b0 + whole.beats - len);
+    Some(View { b0: start, beats: len })
+}
+
+/// Zooms by `k` (over 1: in) keeping the beat under pane px `x` where it is (Cmd+scroll, a pinch, the ruler drag).
+pub fn zoom_at(whole: &Geo, now: &Geo, x: f32, k: f64, least: f64) -> Option<View> {
+    let at = now.beat_at(x);
+    let len = now.beats / k.max(1e-6);
+    let start = at - x as f64 / now.w.max(1.0) as f64 * len;
+    view(whole, start, len, least)
+}
+
+/// Moves a zoomed view along by `dx` px (scroll); the whole clip stays whole.
+pub fn scroll_by(whole: &Geo, now: &Geo, dx: f32, least: f64) -> Option<View> {
+    if now.beats >= whole.beats - 1e-9 { return None; }
+    view(whole, now.b0 + dx as f64 / now.ppb(), now.beats, least)
+}
+
+/// The ruler dragged from (x0, y0) to (x, y) on a view that was `from`: down zooms in, up out, around where the drag
+/// began; sideways moves the view with the pointer (Live).
+pub fn ruler_drag(whole: &Geo, from: &Geo, x0: f32, y0: f32, x: f32, y: f32, least: f64) -> Option<View> {
+    let k = 2f64.powf(((y - y0) / RULER_ZOOM_PX) as f64);
+    let at = from.beat_at(x0);
+    let len = from.beats / k;
+    view(whole, at - x as f64 / from.w.max(1.0) as f64 * len, len, least)
+}
+
 /// The marker whose line is within `GRAB_PX` of `x` (the nearest one).
 pub fn hit_marker(xs: &[f32], x: f32) -> Option<usize> { nearest(xs, x).filter(|&i| (xs[i] - x).abs() <= GRAB_PX) }
 
@@ -109,12 +156,40 @@ pub fn added(wm: &[WarpMarker], map: &WarpMap, span: &Span, f: f64, src_frames: 
     Some(next)
 }
 
+/// The clip pane's ruler: where each bar line inside a clip from tick `s` to `e` falls in a pane `w` px wide (the
+/// clip fills it edge to edge), with the bar's number. Every `k`-th bar when they would sit under `min_px` apart.
+pub fn bar_marks(map: &project::tempo::TempoMap, s: f64, e: f64, w: f32, min_px: f32) -> Vec<(f32, i64)> {
+    if e <= s || w <= 0.0 { return vec![]; }
+    let first = map.bar_at(s).ceil().max(0.0);
+    let (b_end, mut out) = (map.bar_at(e), vec![]);
+    let per_bar = w as f64 * map.ticks_per_bar_at(s) / (e - s);
+    let step = ((min_px as f64 / per_bar.max(1e-6)).ceil().max(1.0)) as i64;
+    let mut b = first;
+    while b < b_end - 1e-9 && out.len() < 400 {
+        let x = ((map.tick_of_bar(b) - s) / (e - s) * w as f64) as f32;
+        out.push((x, b as i64 + 1));
+        b += step as f64;
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     const RATE: f64 = 48000.0;
     fn span() -> Span { Span { t: "t".into(), s: 0.0, o: 0.0, n: 4.0 * 24000.0 } } // 4 beats at 120 BPM
     fn m(f: f64, b: f64) -> WarpMarker { WarpMarker { f, b } }
+
+    #[test]
+    fn the_ruler_numbers_the_bars_inside_the_clip() {
+        let map = project::tempo::TempoMap::new(120.0, &[], RATE, (4, 4), &[]);
+        let bar = project::PPQ * 4.0;
+        let marks = bar_marks(&map, bar, bar * 5.0, 400.0, 20.0);
+        assert_eq!(marks.iter().map(|m| m.1).collect::<Vec<_>>(), vec![2, 3, 4, 5]);
+        assert_eq!(marks[1].0, 100.0);
+        // close bars thin out
+        assert!(bar_marks(&map, 0.0, bar * 40.0, 200.0, 20.0).len() < 20);
+    }
 
     #[test]
     fn geo_maps_the_clip_across_the_pane() {
@@ -218,5 +293,28 @@ mod tests {
         // 30 frames past the start is 0.00125 beats: neither marker could ever move.
         assert!(added(&[], &map, &span(), 30.0, 4.0 * 24000.0).is_none());
         assert!(added(&[], &map, &span(), 24000.0, 4.0 * 24000.0).is_some());
+    }
+
+    #[test]
+    fn the_clip_view_zooms_at_the_pointer_and_scrolls_inside_the_clip() {
+        let map = WarpMap::new(&[], 120.0, RATE);
+        let whole = Geo::of(&map, &span(), 400.0); // 4 beats
+        // 2x in at the middle: beats 1 to 3.
+        let v = zoom_at(&whole, &whole, 200.0, 2.0, 0.01).unwrap();
+        assert!((v.b0 - 1.0).abs() < 1e-9 && (v.beats - 2.0).abs() < 1e-9, "{v:?}");
+        let g = whole.within(Some(v));
+        assert!((g.beat_at(200.0) - 2.0).abs() < 1e-9, "the beat under the pointer stays");
+        // Out past the whole clip: whole again.
+        assert_eq!(zoom_at(&whole, &g, 200.0, 0.25, 0.01), None);
+        // Scrolling stops at the clip's ends.
+        let s = scroll_by(&whole, &g, 1000.0, 0.01).unwrap();
+        assert!((s.b0 - 2.0).abs() < 1e-9, "{s:?}");
+        assert_eq!(scroll_by(&whole, &whole, 50.0, 0.01), None, "the whole clip doesn't scroll");
+        // Never closer than `least`.
+        let v = zoom_at(&whole, &whole, 0.0, 1000.0, 0.5).unwrap();
+        assert!((v.beats - 0.5).abs() < 1e-9 && v.b0 == 0.0);
+        // The ruler: 80 px down is 2x in around where the drag began.
+        let v = ruler_drag(&whole, &whole, 100.0, 5.0, 100.0, 85.0, 0.01).unwrap();
+        assert!((v.beats - 2.0).abs() < 1e-9 && (v.b0 - 0.5).abs() < 1e-9, "{v:?}");
     }
 }

@@ -44,6 +44,19 @@ fn undo_keeps_a_collaborators_newer_change() {
 }
 
 #[test]
+fn undo_says_who_changed_it_since() {
+    let mut a = open(1);
+    let mut b = open(2);
+    let t = a.song().tracks[0].id.clone();
+    a.undo.peer_name = Box::new(|p| (p == "2").then(|| "Ben".to_string()));
+    a.tx("Rename Track", |e| rename(e, &t, "A"));
+    rename(&mut b, &t, "B");
+    a.import(&b.export_snapshot()).unwrap();
+    let d = a.undo().unwrap();
+    assert_eq!((d.kept >= 1, d.by.clone()), (true, vec!["Ben".to_string()]));
+}
+
+#[test]
 fn undo_takes_back_only_own_steps() {
     let mut a = open(1);
     let mut b = open(2);
@@ -145,4 +158,21 @@ fn a_range_comes_out_and_goes_back_in_elsewhere() {
     let made = ed.paste_clips(pieces.into_iter().map(|p| { let sp = Span { s: to, ..p.span.clone() }; (p, sp) }).collect());
     assert_eq!(made.len(), 1);
     assert_eq!(ed.range_pieces(&[t], to, to + 960.0).len(), 1, "pasted where asked");
+}
+
+#[test]
+fn shuffle_delete_and_insert_work_on_the_picked_tracks_only() {
+    let mut ed = open(1);
+    let song = ed.song();
+    let c = song.clips.iter().find(|c| c.blob.is_some() && c.lane.is_none()).unwrap().clone();
+    let other: Vec<_> = song.clips.iter().filter(|x| x.span.t != c.span.t && x.lane.is_none()).map(|x| (x.id.clone(), x.span.s)).collect();
+    let later: Vec<_> = song.clips.iter().filter(|x| x.span.t == c.span.t && x.lane.is_none() && x.span.s >= c.span.s + 960.0).map(|x| (x.id.clone(), x.span.s)).collect();
+    ed.delete_time_on(&[c.span.t.clone()], c.span.s, c.span.s + 960.0);
+    let now = ed.song();
+    for (id, s) in &other { assert_eq!(now.clips.iter().find(|x| &x.id == id).unwrap().span.s, *s, "another track keeps its clips in place"); }
+    for (id, s) in &later { assert_eq!(now.clips.iter().find(|x| &x.id == id).unwrap().span.s, s - 960.0, "this track's later clips move up"); }
+    ed.insert_time_on(&[c.span.t.clone()], c.span.s, 960.0);
+    let back = ed.song();
+    for (id, s) in &later { assert_eq!(back.clips.iter().find(|x| &x.id == id).unwrap().span.s, *s, "and move out again"); }
+    for (id, s) in &other { assert_eq!(back.clips.iter().find(|x| &x.id == id).unwrap().span.s, *s); }
 }

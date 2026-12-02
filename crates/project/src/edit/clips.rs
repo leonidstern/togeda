@@ -337,14 +337,20 @@ impl Editor {
     fn fits_at(song: &Song, clip: &str, track: &str, copy: bool) -> bool {
         match song.clips.iter().find(|c| c.id == clip) { None => true, Some(c) => (!copy && c.span.t == track) || fits_track(c, find_track(song, track)) }
     }
-    /// Moves clips (or copies them with `copy`), clearing what lies under them in their lanes. Returns the ids placed.
-    pub fn place_clips(&mut self, moves: Vec<Move>, copy: bool) -> Vec<String> {
+    /// The moves `place_clips` would take: not from or onto a protected track, onto a track the clip fits. In order, so
+    /// the ids `place_clips` returns line up with them (a copy's new ids included).
+    pub fn accepted_moves(&mut self, moves: Vec<Move>, copy: bool) -> Vec<Move> {
         let song = self.song();
         let mut ok = vec![];
         for m in moves {
             let a = copy || !self.free(&[m.id.clone()]).is_empty();
             if a && !self.shut(&m.span.t) && Self::fits_at(&song, &m.id, &m.span.t, copy) { ok.push(m); }
         }
+        ok
+    }
+    /// Moves clips (or copies them with `copy`), clearing what lies under them in their lanes. Returns the ids placed.
+    pub fn place_clips(&mut self, moves: Vec<Move>, copy: bool) -> Vec<String> {
+        let ok = self.accepted_moves(moves, copy);
         if !copy { let ids: Vec<String> = ok.iter().map(|m| m.id.clone()).collect(); self.keep_takes(&ids); }
         let song = self.song(); // keep_takes may have added clips
         let mut work = Work::new(&song.clips);
@@ -430,15 +436,18 @@ impl Editor {
     pub(super) fn work_values(work: &Work<'_>) -> Vec<std::sync::Arc<Clip>> { work.clips.iter().flatten().cloned().collect() }
 
     /// Pieces as new clips at their spans, what lay under them cleared, one commit (model.ts pasteClips).
-    pub(crate) fn paste_pieces(&mut self, items: Vec<(Clip, Span)>) -> Vec<String> {
+    pub(crate) fn paste_pieces(&mut self, items: Vec<(Clip, Span)>) -> Vec<String> { self.paste_pieces_in(items, false) }
+    /// The same; with `keep_lanes` a take lane's clip goes back into its lane, else everything lands in the arrangement.
+    pub(crate) fn paste_pieces_in(&mut self, items: Vec<(Clip, Span)>, keep_lanes: bool) -> Vec<String> {
         let song = self.song();
         let items: Vec<(Clip, Span)> = items.into_iter().filter(|(c, sp)| !self.shut(&sp.t) && fits_track(c, find_track(&song, &sp.t))).collect();
         let mut work = Work::new(&song.clips);
         let mut placed = vec![];
         for (c, span) in items {
-            let id = self.add_clip(NewClip { track: span.t.clone(), tick: span.s, blob: c.blob.clone(), frames: span.n, name: c.name.clone(), offset: span.o, lane: None, ch: c.ch }, false);
+            let lane = if keep_lanes { c.lane.clone().filter(|l| !l.is_empty()) } else { None };
+            let id = self.add_clip(NewClip { track: span.t.clone(), tick: span.s, blob: c.blob.clone(), frames: span.n, name: c.name.clone(), offset: span.o, lane: lane.clone(), ch: c.ch }, false);
             self.copy_sound(&id, &c, true);
-            work.set(Clip { id: id.clone(), span: span.clone(), lane: None, lg: None, ..c });
+            work.set(Clip { id: id.clone(), span: span.clone(), lane, lg: None, ..c });
             placed.push(id);
         }
         let keep: HashSet<String> = placed.iter().cloned().collect();
@@ -500,6 +509,14 @@ impl Editor {
             if let Some(x) = mute { if x { m.insert("mute", true).unwrap(); } else { m.delete("mute").unwrap(); } }
             if let Some(x) = lock { if x { m.insert("lock", true).unwrap(); } else { m.delete("lock").unwrap(); } }
             if let Some(x) = color { match x { None => m.delete("color").unwrap(), Some(c) => m.insert("color", LoroValue::I64(c)).unwrap() } }
+        }
+        self.commit();
+    }
+    /// Spot to Original Time Stamp: the clips keep their time when the tempo changes (an AAF's clips are placed in time).
+    pub fn set_clip_spot(&mut self, ids: &[String], spot: bool) {
+        for id in self.free(ids) {
+            let Some(m) = self.clip(&id) else { continue };
+            if spot { m.insert("spot", true).unwrap(); } else { m.delete("spot").unwrap(); }
         }
         self.commit();
     }

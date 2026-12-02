@@ -37,7 +37,7 @@ pub(super) fn data_of(project: Project, offsets: HashMap<String, f64>, synth: bo
         .flat_map(|t| t.clips.iter().map(|c| c.start_beats + c.len_beats))
         .fold(16.0, f64::max);
     let rows = Arc::new(rows_of(&project, takes, autos, fx));
-    Data { project, peaks, samples: Arc::default(), offsets, synth, max_len, end_beats, heads: Mutex::new(HashMap::new()), chips_x: Mutex::default(), rows, autos: autos.to_vec(), fx: fx.clone() }
+    Data { project, peaks, samples: Arc::default(), offsets, synth, max_len, end_beats, heads: Mutex::new(HashMap::new()), painted: Mutex::default(), rows, autos: autos.to_vec(), fx: fx.clone(), tags: HashMap::new() }
 }
 
 /// The rows of `project` with the take lanes of the tracks in `takes` showing and `autos` automation lanes in their own
@@ -45,8 +45,8 @@ pub(super) fn data_of(project: Project, offsets: HashMap<String, f64>, synth: bo
 /// `MAIN_ID`), which sets how tall its header is (`inserts::height`).
 pub(super) fn rows_of(project: &Project, takes: &HashSet<String>, autos: &[usize], fx: &HashMap<String, usize>) -> crate::rows::Rows {
     let lanes = project.tracks.iter().map(|t| if takes.contains(&t.id) { t.lanes.len() } else { 0 });
-    let heights = project.tracks.iter().map(|t| crate::inserts::height(TRACK_H, fx.get(&t.id).copied().unwrap_or(0)));
-    let main = crate::inserts::height(TRACK_H, fx.get(crate::mixer::MAIN_ID).copied().unwrap_or(0));
+    let heights = project.tracks.iter().map(|t| editor_core::track_layout::height_of(&t.id).unwrap_or_else(|| crate::inserts::height(TRACK_H, fx.get(&t.id).copied().unwrap_or(1), false)));
+    let main = crate::inserts::height(TRACK_H, fx.get(crate::mixer::MAIN_ID).copied().unwrap_or(1), true);
     let n = project.tracks.len(); // `autos` is each track's count, then Main's last (`Lanes::own_counts`)
     crate::rows::Rows::with_heights(TRACK_H, heights, crate::rows::LANE_H, lanes, crate::rows::AUTO_H, autos.iter().take(n).copied()).with_main(main).with_main_autos(autos.get(n).copied().unwrap_or(0))
 }
@@ -93,29 +93,40 @@ pub(super) fn load(spec: &str, media: Option<PathBuf>) -> anyhow::Result<(Data, 
             }
         }
     }
-    let data = data_of(opened.tl.clone(), opened.offsets.clone(), false, Arc::new(Mutex::new(peaks)), &HashSet::new(), &[], &crate::inserts::counts(&opened.song));
+    let mut data = data_of(opened.tl.clone(), opened.offsets.clone(), false, Arc::new(Mutex::new(peaks)), &HashSet::new(), &[], &crate::inserts::counts(&opened.song));
+    data.tags = crate::offers::tags(&opened.song);
     Ok((data, Some(opened), t_open, t0.elapsed() - t_open))
 }
 
-/// The app thread: connects, keeps the sounds, sends the snapshot; the window picks the result up from `shared`.
+/// The app thread: connects, keeps the sounds, sends the snapshot; the window picks the result up from `shared`. The
+/// link ends when `Shared::unlink` is called (a tab sent behind: only the front tab is connected to the engine).
 pub(super) fn start_app(opened: Opened, data: Arc<Data>, shared: Arc<Shared>, app_data: PathBuf) {
     *shared.sig.lock().unwrap() = opened.song.sig;
     *shared.status.lock().unwrap() = "Connecting to the Togeda app...".into();
+    let (end_tx, mut end_rx) = tokio::sync::oneshot::channel::<()>();
+    *shared.link.lock().unwrap() = Some(end_tx);
     std::thread::spawn(move || {
         let rt = tokio::runtime::Builder::new_multi_thread().enable_all().worker_threads(2).build().unwrap();
         rt.block_on(async move {
-            match session::connect(&opened, &app_data, crate::audio::saved_buffer()).await {
-                Ok(live) => {
-                    let msg = format!("Connected: {} sounds, snapshot {} bytes", live.imported, live.snapshot_bytes);
-                    *data.peaks.lock().unwrap() = live.peaks.clone();
-                    let l = *shared.looped.lock().unwrap();
-                    if l.has() { let _ = live.set_loop(l); }
-                    *shared.live.lock().unwrap() = Some(Arc::new(live));
-                    *shared.status.lock().unwrap() = msg;
-                }
-                Err(e) => *shared.status.lock().unwrap() = format!("No app: {e}"),
+            let counts = shared.clone();
+            let counting = move |here: usize, total: usize| *counts.loading.lock().unwrap() = (here, total);
+            let connecting = session::connect_counting(&opened, &app_data, crate::audio::saved_buffer(), &counting);
+            tokio::select! {
+                _ = &mut end_rx => return,
+                got = connecting => match got {
+                    Ok(live) => {
+                        let msg = format!("Connected: {} sounds, snapshot {} bytes", live.imported, live.snapshot_bytes);
+                        *data.peaks.lock().unwrap() = live.peaks.clone();
+                        let l = *shared.looped.lock().unwrap();
+                        if l.has() { let _ = live.set_loop(l); }
+                        *shared.live.lock().unwrap() = Some(Arc::new(live));
+                        *shared.status.lock().unwrap() = msg;
+                    }
+                    Err(e) => *shared.status.lock().unwrap() = format!("No app: {e}"),
+                },
             }
-            std::future::pending::<()>().await;
+            let _ = end_rx.await;
+            *shared.live.lock().unwrap() = None;
         });
     });
 }

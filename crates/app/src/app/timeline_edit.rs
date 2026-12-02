@@ -12,20 +12,23 @@ use project::PPQ;
 
 /// A press that may become selected time: where it began (beats, track row, pointer) and whether it moved yet.
 #[derive(Clone)]
-pub struct RangeDrag { pub beat0: f64, pub row0: usize, pub x0: f32, pub y0: f32, pub moved: bool, pub free: bool }
+pub struct RangeDrag { pub beat0: f64, pub row0: usize, pub x0: f32, pub y0: f32, pub moved: bool, pub free: bool,
+    /// A flag on the ruler moves one end only: the tracks stay (first row, last row).
+    pub keep: Option<(usize, usize)> }
 
 impl Timeline {
     pub(crate) fn rows(&self) -> Vec<String> { self.data.project.tracks.iter().map(|t| t.id.clone()).collect() }
-    fn beat_at(&self, x: f32) -> f64 { self.view.x_beats + (x - self.view.lanes_x()) as f64 / self.view.ppb }
+    pub(crate) fn beat_at(&self, x: f32) -> f64 { self.view.x_beats + (x - self.view.lanes_x()) as f64 / self.view.ppb }
     fn row_at(&self, y: f32) -> usize {
         let r = self.data.rows.track_at((y - self.view.top() + self.view.y_px).max(0.0)).unwrap_or(0);
         r.min(self.data.project.tracks.len().saturating_sub(1))
     }
-    fn snap_beat(&self, b: f64, free: bool) -> f64 { if free { b.max(0.0) } else { edit::snap(b.max(0.0), edit::grid_step(self.view.ppb)) } }
+    pub(crate) fn snap_beat(&self, b: f64, free: bool) -> f64 { if free { b.max(0.0) } else { edit::snap(b.max(0.0), self.grid_step()) } }
     pub(crate) fn range(&self, cx: &gpui::App) -> Option<TimeRange> { self.doc.as_ref()?.read(cx).range.clone() }
     pub(crate) fn insert(&self, cx: &gpui::App) -> Option<Insert> { self.doc.as_ref()?.read(cx).insert.clone() }
     pub(crate) fn set_marks(&mut self, r: Option<TimeRange>, i: Option<Insert>, cx: &mut Context<Self>) {
         if let Some(doc) = self.doc.clone() { doc.update(cx, |d, cx| { d.set_range(r, cx); d.set_insert(i, cx); }); }
+        self.sync_menus(cx); // Paste and Fill, Time ▸ grey or light with the selected time
     }
 
     /// A press on an empty lane or a clip's body (canvas x, y): selected time starts here. Shift grows the selected
@@ -48,12 +51,12 @@ impl Timeline {
                 _ => None,
             };
             if let Some((b, r)) = anchor {
-                self.range_drag = Some(RangeDrag { beat0: b, row0: r, x0: x, y0: y, moved: true, free });
+                self.range_drag = Some(RangeDrag { beat0: b, row0: r, x0: x, y0: y, moved: true, free, keep: None });
                 self.range_move(x, y, cx);
                 return;
             }
         }
-        self.range_drag = Some(RangeDrag { beat0: beat, row0: row, x0: x, y0: y, moved: false, free });
+        self.range_drag = Some(RangeDrag { beat0: beat, row0: row, x0: x, y0: y, moved: false, free, keep: None });
     }
 
     /// The pointer moved with a press held: the selected time follows it, and selects the clips it touches.
@@ -64,7 +67,7 @@ impl Timeline {
         let d = d.clone();
         let rows = self.rows();
         let b = self.snap_beat(self.beat_at(x), d.free);
-        let r = TimeRange { s: d.beat0.min(b) * PPQ, e: d.beat0.max(b) * PPQ, tracks: ranges::tracks_between(&rows, d.row0, self.row_at(y)) };
+        let r = TimeRange { s: d.beat0.min(b) * PPQ, e: d.beat0.max(b) * PPQ, tracks: match d.keep { Some((a, b)) => ranges::tracks_between(&rows, a, b), None => ranges::tracks_between(&rows, d.row0, self.row_at(y)) } };
         let Some(doc) = self.doc.clone() else { return };
         // Straight down without a grid step: no time yet, so no clips either (Delete would take them whole).
         let picked = if r.e > r.s { ranges::clips_in(&doc.read(cx).song, &r) } else { vec![] };
@@ -121,14 +124,19 @@ impl Timeline {
             None => Clipboard::of_clips(&d.song, &rows, self.sel.ids()),
         };
         let n = self.clipboard.items.len();
+        if n > 0 { cx.write_to_clipboard(gpui::ClipboardItem::new_string("togeda-clips".into())); } // the last copy wins over Finder files
         self.status(if n == 0 { "Copy: select clips or time first".to_string() } else { format!("Copied {n} clip{}", if n == 1 { "" } else { "s" }) });
+        self.sync_menus(cx);
     }
     pub(crate) fn cut(&mut self, cx: &mut Context<Self>) {
         let range = self.range(cx);
         let ids = self.sel.ids().to_vec();
         if range.is_none() && ids.is_empty() { return self.status("Cut: select clips or time first"); }
         let rows = self.rows();
-        if let Some(cb) = self.write("Cut", cx, |e| ranges::cut(e, &rows, range.as_ref(), &ids)) { self.clipboard = cb; }
+        if let Some(cb) = self.write("Cut", cx, |e| ranges::cut(e, &rows, range.as_ref(), &ids)) {
+            if !cb.is_empty() { cx.write_to_clipboard(gpui::ClipboardItem::new_string("togeda-clips".into())); }
+            self.clipboard = cb;
+        }
         if range.is_none() { self.sel.clear(); self.share_sel(cx); }
     }
     /// Where Paste goes: a range's start on its first track, else the insert line, else the playhead on the
@@ -147,6 +155,10 @@ impl Timeline {
         Some((self.position() * PPQ, row))
     }
     pub(crate) fn paste(&mut self, cx: &mut Context<Self>) {
+        // Files copied in the Finder win while they are the last copy (a copy here puts its own marker on the clipboard).
+        if let Some(files) = cx.read_from_clipboard().and_then(|c| c.entries().iter().find_map(|e| match e { gpui::ClipboardEntry::ExternalPaths(p) => Some(p.paths().to_vec()), _ => None })) {
+            return self.paste_files(files, cx);
+        }
         if self.clipboard.is_empty() { return self.status("Paste: copy clips or time first"); }
         let Some((tick, row)) = self.paste_at(cx) else { return self.status("Paste: the selected time's track was removed") };
         let (cb, rows) = (self.clipboard.clone(), self.rows());
@@ -174,15 +186,20 @@ impl Timeline {
             self.share_sel(cx);
         }
     }
-    /// The arrows: the selected clips one grid step, or the playhead when none are selected.
+    /// The arrows: the selected clips one Nudge (the toolbar's amount: the grid, a note value or a time), or the
+    /// playhead when none are selected (by the grid, it lands on grid lines).
     pub(crate) fn nudge(&mut self, dir: f64, cx: &mut Context<Self>) {
-        let step = edit::grid_step(self.view.ppb);
+        let step = self.nudge_beats();
         let ids = self.sel.ids().to_vec();
         if ids.is_empty() {
-            let at = edit::snap(self.position(), step) + dir * step;
+            let at = if self.tb.nudge.on_grid() { edit::snap(self.position(), step) + dir * step } else { self.position() + dir * step };
             self.relocate(at.max(0.0));
             return;
         }
+        // Lock Clip: locked clips don't nudge.
+        let (ids, locked) = match self.doc.as_ref() { Some(d) => editor_core::clipverbs::movable(&d.read(cx).song, &ids), None => (ids, 0) };
+        if locked > 0 { self.status(editor_core::clipverbs::locked_words(locked)); }
+        if ids.is_empty() { return; }
         self.edit(if dir < 0.0 { "Nudge Left" } else { "Nudge Right" }, cx, |e| e.move_clips(&ids, dir * step, 0, false));
     }
     pub(crate) fn delete_time(&mut self, cx: &mut Context<Self>) {
@@ -218,6 +235,21 @@ impl Timeline {
         true
     }
     /// Where the playhead is now (heard while playing).
+    /// Where playback is, for an agent's edit that waits for its bar (None when stopped or without the app).
+    pub(in crate::app) fn playing_now(&self, cx: &gpui::App) -> Option<editor_core::folder_edits::Playing> {
+        if !self.want_playing { return None; }
+        let l = self.live()?;
+        let song = self.song_now(cx)?;
+        let map = song.tempo.clone()?;
+        let t = l.transport();
+        if !t.playing { return None; }
+        let lp = *self.shared.looped.lock().unwrap();
+        Some(editor_core::folder_edits::Playing {
+            now: l.beat_of_frame(t.pos) * PPQ, map,
+            sections: song.markers.iter().map(|m| m.tick).collect(),
+            looped: (lp.on && lp.has()).then_some((lp.s * PPQ, lp.e * PPQ)),
+        })
+    }
     pub(crate) fn position(&self) -> f64 { if self.want_playing { self.view.playhead } else { self.stopped_at } }
 
     /// The overlay's selected time (start and end in beats, rows) and insert line (beat, row).
@@ -283,5 +315,20 @@ impl Timeline {
         if edits.is_empty() { return self.status("Clip Gain: select clips first"); }
         self.write("Clip Gain", cx, |e| for (id, g) in &edits { e.set_clip(id, project::edit::ClipFields { gain_db: Some(*g), ..Default::default() }); });
     }
+    /// Add Gain Point (the clip menu): a point on the clip's gain line at timeline tick `at`, where the line already is.
+    pub(crate) fn add_gain_point(&mut self, id: &str, at: f64, cx: &mut Context<Self>) {
+        let Some(doc) = self.doc.clone() else { return };
+        let song = doc.read(cx).song.clone();
+        let Some(c) = song.clips.iter().find(|c| c.id == id) else { return };
+        let f = editor_core::gain_env::frame_at_tick(&song, c, at);
+        match editor_core::gain_env::added(c.gain_db, &c.gp, f) {
+            Some(gp) => { let id = id.to_string(); self.write("Add Gain Point", cx, |e| e.set_clip(&id, project::edit::ClipFields { gp: Some(gp), ..Default::default() })); }
+            None => self.status("A clip keeps at most 1,000 gain points"),
+        }
+    }
+    /// Clear Gain Points: the picked clips' gain lines go flat again (their Clip Gain stays).
+    pub(crate) fn clear_gain_points(&mut self, ids: &[String], cx: &mut Context<Self>) {
+        let ids = ids.to_vec();
+        self.write("Clear Gain Points", cx, |e| for id in &ids { e.set_clip(id, project::edit::ClipFields { gp: Some(vec![]), ..Default::default() }); });
+    }
 }
-

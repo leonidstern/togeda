@@ -31,6 +31,21 @@ impl Timeline {
         if keep { if let Some(k) = self.loop_key(cx) { crate::prefs::set(&k, l.to_json()); } }
         cx.notify();
     }
+    /// Listen on an agent's card: the bars it changed (ticks) loop and play from their start.
+    pub(in crate::app) fn listen_bars(&mut self, s: f64, e: f64, cx: &mut Context<Self>) {
+        let (s, e) = (s / PPQ, e / PPQ);
+        self.set_loop(Loop { on: true, s, e }, false, cx);
+        self.show(s);
+        self.play_from = None;
+        self.stopped_at = s;
+        self.view.playhead = s;
+        if self.want_playing {
+            if let Some(l) = self.live() { let sig = *self.shared.sig.lock().unwrap(); let _ = l.play_from(s, sig); }
+        } else {
+            self.toggle_play();
+        }
+        cx.notify();
+    }
     /// A window opened from another alternative of the project: the same playhead, view and loop, playing if it played.
     pub(in crate::app) fn apply_spot(&mut self, s: &editor_core::alternatives::Spot, cx: &mut Context<Self>) {
         self.view.x_beats = s.x_beats;
@@ -53,24 +68,24 @@ impl Timeline {
     /// I and O: at the insert line while stopped, the playhead while playing.
     pub(super) fn loop_edge(&mut self, start: bool, cx: &mut Context<Self>) {
         let at = if self.want_playing { self.view.playhead } else { self.insert(cx).map(|i| i.tick / PPQ).unwrap_or_else(|| self.position()) };
-        let at = edit::snap(at, edit::grid_step(self.view.ppb) / 4.0); // whole sixteenths at least, as the web's rounding
+        let at = edit::snap(at, self.grid_step() / 4.0); // whole sixteenths at least, as the web's rounding
         if let Some(l) = self.looped.edge(start, at, self.bar()) { self.set_loop(l, true, cx); }
     }
     /// A press at `x` (canvas) in the play strip.
     pub(super) fn loop_down(&mut self, x: f32) {
         let lx = self.view.lanes_x();
         let beat = (self.view.x_beats + (x - lx) as f64 / self.view.ppb).max(0.0);
-        let snapped = edit::snap(beat, edit::grid_step(self.view.ppb));
+        let snapped = edit::snap(beat, self.grid_step());
         let (xb, ppb) = (self.view.x_beats, self.view.ppb);
         let grab = looping::grab(self.looped, x, beat, snapped, |b| lx + ((b - xb) * ppb) as f32);
         self.loop_drag = Some(LoopDrag { grab, loop0: self.looped, at: Instant::now(), x0: x, moved: false });
     }
     pub(super) fn loop_move(&mut self, x: f32, cx: &mut Context<Self>) {
+        let step = self.grid_step();
         let Some(d) = self.loop_drag.as_mut() else { return };
         // A new loop waits for a hold or a real move, so a quick click still plays from there.
         if matches!(d.grab, Grab::New { .. }) && !d.moved && (x - d.x0).abs() < 3.0 && d.at.elapsed().as_millis() < looping::HOLD_MS { return; }
         let beat = self.view.x_beats + (x - self.view.lanes_x()) as f64 / self.view.ppb;
-        let step = edit::grid_step(self.view.ppb);
         let (grab, loop0) = (d.grab, d.loop0);
         if let Some(l) = looping::drag(loop0, grab, beat, |b| edit::snap(b, step)) {
             d.moved = true;
@@ -82,7 +97,7 @@ impl Timeline {
         let Some(d) = self.loop_drag.take() else { return };
         if d.moved { let l = self.looped; self.set_loop(l, true, cx); return; }
         let beat = (self.view.x_beats + (d.x0 - self.view.lanes_x()) as f64 / self.view.ppb).max(0.0);
-        self.relocate(edit::snap(beat, edit::grid_step(self.view.ppb)));
+        self.relocate(edit::snap(beat, self.grid_step()));
         if !self.want_playing { self.toggle_play(); }
     }
     /// The play strip: from the bar numbers' foot to the ruler's.

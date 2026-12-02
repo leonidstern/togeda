@@ -16,8 +16,10 @@ pub const BOX_PAD: f32 = 6.0;
 pub const GRAB: f32 = 8.0;
 /// A press this close to the line is on it.
 pub const ONLINE: f32 = 5.0;
-/// The picker chip in a track header (from the header's left and the row's top): x, y, w, h.
-pub const PICKER: (f32, f32, f32, f32) = (168.0, 44.0, 84.0, 18.0);
+/// The pickers in a track header while automation shows (Headers.tsx AutoControls, from the header's left and the
+/// row's top, on the line under the name; the inserts move down one): what the lane automates, and the mode.
+pub const PICKER: (f32, f32, f32, f32) = (crate::header::BODY_X, 24.0, 72.0, 18.0);
+pub const MODE: (f32, f32, f32, f32) = (crate::header::BODY_X + 73.0, 24.0, 66.0, 18.0);
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Geo {
@@ -118,8 +120,11 @@ pub fn own_buttons(x: f32, y: f32) -> [(OwnBtn, (f32, f32, f32, f32)); 3] {
     [(OwnBtn::Read, (x + 112.0, y + 13.0, 42.0, 18.0)), (OwnBtn::Off, (x + 158.0, y + 13.0, 32.0, 18.0)), (OwnBtn::Hide, (x + 194.0, y + 13.0, 38.0, 18.0))]
 }
 
-/// The picker chip's rectangle for a header whose top-left is (x, y).
+/// The picker chip's rectangle for a header whose top-left is (x, y) (`y` already moved down for a name taller than one
+/// line, or Main's loudness line).
 pub fn picker_rect(x: f32, y: f32) -> (f32, f32, f32, f32) { (x + PICKER.0, y + PICKER.1, PICKER.2, PICKER.3) }
+/// The mode chip's, beside it.
+pub fn mode_rect(x: f32, y: f32) -> (f32, f32, f32, f32) { (x + MODE.0, y + MODE.1, MODE.2, MODE.3) }
 pub fn in_rect(r: (f32, f32, f32, f32), x: f32, y: f32) -> bool { x >= r.0 && x < r.0 + r.2 && y >= r.1 && y < r.1 + r.3 }
 
 #[cfg(test)]
@@ -222,6 +227,8 @@ mod tests {
     #[test]
     fn the_picker_sits_in_the_header() {
         let r = picker_rect(0.0, 128.0);
-        assert!(in_rect(r, 200.0, 180.0) && !in_rect(r, 100.0, 180.0));
+        assert!(in_rect(r, 30.0, 160.0) && !in_rect(r, 200.0, 160.0));
+        let m = mode_rect(0.0, 128.0);
+        assert!(m.0 > r.0 + r.2 && m.0 + m.2 <= crate::header::BODY_R, "both under the name, left of the boxes");
     }
 }

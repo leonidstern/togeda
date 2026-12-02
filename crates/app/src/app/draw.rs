@@ -5,7 +5,7 @@ use gpui::{
     App, Bounds, ContentMask, Corners, Edges, Font, Hsla, Pixels, TextAlign, TextRun, Window, fill,
     point, px, quad, size, transparent_black, BorderStyle,
 };
-use crate::kit::theme::{self, T_BASE, T_SM, T_XS};
+use crate::kit::theme::{self, T_SM, T_XS};
 use crate::{lanes, samples};
 use crate::edit::{name_head, NAME_H, NAME_LINE};
 use std::sync::Mutex;
@@ -22,6 +22,8 @@ pub fn hex(h: impl theme::Tok) -> Hsla {
 
 #[path = "draw_plan.rs"]
 mod draw_plan;
+#[path = "draw_header.rs"]
+mod draw_header;
 
 /// Mix two 0xRRGGBB colors, t = 0 is a, t = 1 is b.
 fn mix(a: u32, b: u32, t: f32) -> Hsla {
@@ -181,6 +183,12 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
                 }
                 let (x0, x1) = (e0.max(ax as f64 - 8.0) as f32, e1.min((ax + aw) as f64 + 8.0) as f32);
                 paint_clip(data, &peaks, t.color, t.midi, c, x0, y + 1.0, x1 - x0, th(i) - 2.0, ax, aw, v.ppb, left, false, window, cx);
+                if !c.gain.is_empty() {
+                    let head = data.heads.lock().unwrap().get(&c.id).copied().unwrap_or(NAME_H);
+                    let cx0 = ex(c.start_beats) as f32;
+                    let pts: Vec<(f32, f64)> = c.gain.iter().map(|(b, db)| (cx0 + (*b * v.ppb) as f32, *db)).collect();
+                    paint_gain(window, (x0, x1), y + 1.0 + head, y + th(i) - 3.0, &pts);
+                }
                 if let Some(f) = &c.fades {
                     // The fade being dragged shows its new length; handles on the selected clips and the one pointed at.
                     let mut len = f.0;
@@ -188,7 +196,10 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
                     let handles = ov.sel.contains(&c.id) || ov.hover.as_deref() == Some(c.id.as_str()) || ov.fade.as_ref().is_some_and(|d| d.0 == c.id);
                     let head = data.heads.lock().unwrap().get(&c.id).copied().unwrap_or(NAME_H);
                     let (cx0, cx1) = (ex(c.start_beats) as f32, ex(c.start_beats + c.len_beats) as f32);
-                    paint_fades(window, (cx0, cx1), (x0, x1), y + 1.0 + head, y + th(i) - 3.0, len.map(|b| (b * v.ppb) as f32), &f.1, handles, c.color.unwrap_or(t.color), head);
+                    let mut shapes = f.1.clone();
+                    if let Some((_, fade_in, shape)) = ov.bend.as_ref().filter(|d| d.0 == c.id) { shapes[if *fade_in { 0 } else { 1 }] = shape.clone(); }
+                    let handles = handles || ov.bend.as_ref().is_some_and(|d| d.0 == c.id);
+                    paint_fades(window, (cx0, cx1), (x0, x1), y + 1.0 + head, y + th(i) - 3.0, len.map(|b| (b * v.ppb) as f32), &shapes, handles, handles, c.color.unwrap_or(t.color), head);
                 }
             }
             // Its take lanes when they show: each take dim, the parts the track plays from it lit (canvas.ts highlights).
@@ -200,11 +211,36 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
                     if e1 - e0 < 0.5 { continue; }
                     let (x0, x1) = (e0.max(ax as f64 - 8.0) as f32, e1.min((ax + aw) as f64 + 8.0) as f32);
                     let (cy, ch) = (ly + 1.0, rows.lane_h() - 2.0);
-                    paint_clip(data, &peaks, t.color, t.midi, c, x0, cy, x1 - x0, ch, ax, aw, v.ppb, left, true, window, cx);
-                    let color = c.color.unwrap_or(t.color);
+                    // The parts the track plays, with one "Used" tag per stretch however many pieces it is made of.
+                    let mut used: Vec<(f64, f64)> = vec![];
                     for u in t.comp.iter().filter(|u| u.lane == lane.id && u.clip == c.id) {
-                        let (u0, u1) = (x_of(u.start_beats).max(x0), x_of(u.start_beats + u.len_beats).min(x1));
+                        match used.last_mut() { Some(l) if (u.start_beats - l.1).abs() < 1e-6 => l.1 = u.start_beats + u.len_beats, _ => used.push((u.start_beats, u.start_beats + u.len_beats)) }
+                    }
+                    // A take the track plays from shows its "Used" tags instead of its name (canvas.ts).
+                    let unnamed;
+                    let shown = if used.is_empty() { c } else { unnamed = project::Clip { name: String::new(), ..c.clone() }; &unnamed };
+                    paint_clip(data, &peaks, t.color, t.midi, shown, x0, cy, x1 - x0, ch, ax, aw, v.ppb, left, true, window, cx);
+                    let color = c.color.unwrap_or(t.color);
+                    // The take's fades and their corner handles (a take edits like a clip: a corner drag fades it).
+                    {
+                        let mut len = c.fades.as_ref().map_or([0.0, 0.0], |f| f.0);
+                        if let Some((_, fade_in, beats)) = ov.fade.as_ref().filter(|d| d.0 == c.id) { len[if *fade_in { 0 } else { 1 }] = *beats; }
+                        let shapes = c.fades.as_ref().map_or([project::Shape::Lin, project::Shape::Lin], |f| f.1.clone());
+                        let head = NAME_H;
+                        let (cx0, cx1) = (ex(c.start_beats) as f32, ex(c.start_beats + c.len_beats) as f32);
+                        paint_fades(window, (cx0, cx1), (x0, x1), ly + 1.0 + head, ly + rows.lane_h() - 3.0, len.map(|b| (b * v.ppb) as f32), &shapes, true, false, color, head); // a take's fades bend by their corners only: a diamond there couldn't be grabbed
+                    }
+                    for (a, b) in used {
+                        let (u0, u1) = (x_of(a).max(x0), x_of(b).min(x1));
                         if u1 > u0 { window.paint_quad(fill(rect(u0, cy, u1 - u0, ch), Hsla { a: 0.3, ..hex(color) })); }
+                        // A dark chip with a green dot (canvas.ts highlights): "● Used".
+                        let hx = x_of(a).max(x0) + 4.0;
+                        let tw = text_width(window, "Used", theme::T_MICRO) + 20.0;
+                        if u1 - u0 >= tw + 8.0 {
+                            window.paint_quad(quad(rect(hx, cy + 2.0, tw, 15.0), Corners::all(px(theme::R2)), Hsla { a: 0.85, ..hex(theme::PAGE) }, Edges::default(), transparent_black(), BorderStyle::default()));
+                            window.paint_quad(quad(rect(hx + 5.0, cy + 6.5, 6.0, 6.0), Corners::all(theme::round(6.0)), hex(theme::LEVEL), Edges::default(), transparent_black(), BorderStyle::default()));
+                            text(window, cx, "Used", hx + 15.0, cy + 2.0 + (15.0 - theme::T_MICRO - 4.0) / 2.0, theme::T_MICRO, hex(theme::FG));
+                        }
                     }
                 }
             }
@@ -216,7 +252,7 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
                 let (e0, e1) = (ex(k.start_beats) + 1.0, ex(k.start_beats + k.len_beats));
                 if e1 - e0 < 0.5 { continue; }
                 let (x0, x1) = (e0.max(ax as f64 - 8.0) as f32, e1.min((ax + aw) as f64 + 8.0) as f32);
-                let c = project::Clip { id: k.key.clone(), name: k.name.clone(), start_beats: k.start_beats, len_beats: k.len_beats, hash: take.hash.clone(), notes: vec![], color: take.color, mute: take.mute, fades: None };
+                let c = project::Clip { id: k.key.clone(), name: k.name.clone(), start_beats: k.start_beats, len_beats: k.len_beats, hash: take.hash.clone(), notes: vec![], color: take.color, mute: take.mute, lock: false, fades: None, gain: vec![] };
                 paint_clip(data, &peaks, t.color, t.midi, &c, x0, y + 1.0, x1 - x0, th(i) - 2.0, ax, aw, v.ppb, left, false, window, cx);
             }
         }
@@ -294,6 +330,16 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
             window.paint_quad(fill(rect(gx, y + 1.0, gw, th(ti) - 2.0), Hsla { a: 0.25, ..accent }));
             outline(window, gx, y + 1.0, gw, th(ti) - 2.0, accent);
         }
+        if let Some((ti, k, start, len)) = ov.take_ghost.filter(|g| (first..last).contains(&g.0)) {
+            let (gy, gh) = match k { Some(k) => (ay + rows.lane_top(ti, k) - v.y_px + 1.0, rows.lane_h() - 2.0), None => (top(ti) + 1.0, th(ti) - 2.0) };
+            let (gx, gw) = (x_of(start) + 1.0, (len * v.ppb) as f32 - 1.0);
+            window.paint_quad(fill(rect(gx, gy, gw, gh), Hsla { a: 0.25, ..accent }));
+            outline(window, gx, gy, gw, gh, accent);
+        }
+        if let Some(ry) = ov.reorder {
+            let y = ay + ry - v.y_px;
+            window.paint_quad(fill(rect(ox, y - 1.0, HEADER_W + (aw + v.launch_w), 2.0), accent));
+        }
         lanes::paint::paint(window, &ov.lanes, &lanes::Geo::new(v.x_beats, v.y_px, v.ppb, data.rows.clone()), (ax, ay, aw, ah), false); // automation lanes over the clips
         // Each section starts with a faint line down the tracks, in its color (canvas.ts drawOverlay).
         {
@@ -311,6 +357,11 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
             for x in [x_of(ov.looped.s).round(), x_of(ov.looped.e).round() - 1.0] {
                 window.paint_quad(fill(rect(x, ay, 1.0, (bottom - ay).max(0.0)), Hsla { a: 0.9, ..hex(theme::EDGE) }));
             }
+        }
+        // Others' playheads: thin lines in their color.
+        for &(beat, rgb) in &ov.people {
+            let x = x_of(beat);
+            if x >= ax && x <= ax + aw { window.paint_quad(fill(rect(x, ay, 1.0, ah), hex(rgb))); }
         }
         // Playhead
         let px_ = x_of(v.playhead);
@@ -339,6 +390,18 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
             let (x0, x1) = (x_of(*s0).max(ax - 1.0), x_of(*e0).min(ax + aw + 1.0));
             window.paint_quad(fill(rect(x0, oy + BARS_END - 9.0, (x1 - x0).max(1.0), 8.0), Hsla { a: 0.5, ..hex(theme::SEL_TIME) }));
         }
+        if let Some((s0, e0, _)) = &ov.range {
+            // The ends of the selected time as small blue flags at the top of the bar numbers; they drag (Pro Tools' markers).
+            for (t, dir) in [(*s0, 1.0f32), (*e0, -1.0)] {
+                let x = x_of(t).round() - if dir < 0.0 { 1.0 } else { 0.0 };
+                if x < ax - 8.0 || x > ax + aw + 8.0 { continue; }
+                window.paint_quad(fill(rect(x, oy + crate::looping::MARKERS_H, 1.0, BARS_END - crate::looping::MARKERS_H), hex(theme::ACCENT)));
+                for k in 0..7 { // the triangle at the top, a row at a time
+                    let w = 7.0 - k as f32;
+                    window.paint_quad(fill(rect(if dir > 0.0 { x } else { x + 1.0 - w }, oy + crate::looping::MARKERS_H + k as f32, w, 1.0), hex(theme::ACCENT)));
+                }
+            }
+        }
         if ov.looped.has() {
             paint_brace(window, cx, &ov.looped, x_of(ov.looped.s), x_of(ov.looped.e), oy);
         }
@@ -361,6 +424,17 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
         for &c in ov.cuts.iter().filter(|c| **c >= left && **c <= right) {
             window.paint_quad(fill(rect(x_of(c).round() - 1.0, oy, 2.0, RULER_H - 1.0), hex(theme::WARNING)));
         }
+        // Dropouts (canvas.ts): a yellow line down the play strip with a small peak at its foot, to play the spot again.
+        for &d in ov.drops.iter().filter(|d| **d >= left && **d <= right) {
+            let x = x_of(d).round();
+            window.paint_quad(fill(rect(x, oy + crate::looping::BARS_END, 1.0, RULER_H - 1.0 - crate::looping::BARS_END), hex(theme::WARNING)));
+            let mut pb = gpui::PathBuilder::fill();
+            pb.move_to(gpui::point(px(x - 3.0), px(oy + RULER_H - 1.0)));
+            pb.line_to(gpui::point(px(x + 4.0), px(oy + RULER_H - 1.0)));
+            pb.line_to(gpui::point(px(x + 0.5), px(oy + RULER_H - 6.0)));
+            pb.close();
+            if let Ok(p) = pb.build() { window.paint_path(p, hex(theme::WARNING)); }
+        }
         let px_ = x_of(v.playhead);
         window.paint_quad(fill(rect(px_ - 3.0, oy + RULER_H - 6.0, 7.0, 5.0), hex(theme::FG)));
     });
@@ -370,52 +444,19 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
         for i in first..last {
             let t = &tracks[i];
             let y = top(i);
-            window.paint_quad(fill(rect(ox, y, HEADER_W, th(i)), hex(theme::FILL_2_SOLID)));
-            window.paint_quad(fill(rect(ox, y, 3.0, th(i)), hex(t.color)));
+            let head = ov.heads.get(&t.id).cloned().unwrap_or_default();
+            let (vol, pan) = ov.mix.get(&t.id).copied().unwrap_or((0.0, 0.0));
+            let none: Vec<crate::inserts::Line> = vec![];
+            let auto = ov.lanes.row(i).map(|r| (r, ov.modes.get(&t.id).map_or("Read", String::as_str)));
+            let hin = draw_header::HeadIn {
+                head: &head, vol, pan, meter: ov.meters.get(&t.id).copied().unwrap_or((0.0, 0.0)),
+                inserts: ov.inserts.get(&t.id).unwrap_or(&none), tail: ov.tails.get(&t.id).unwrap_or(&none),
+                auto, drop: ov.ins_drop.as_ref().filter(|(k, _)| k == &t.id).map(|(_, p)| *p), takes_open: rows.lanes_of(i) > 0,
+            };
+            let painted = draw_header::paint_track(window, cx, t, &hin, ox, y, th(i));
             window.paint_quad(fill(rect(ox, y + th(i) - 1.0, HEADER_W, 1.0), hex(theme::EDGE)));
             window.paint_quad(fill(rect(ox + HEADER_W - 1.0, y, 1.0, th(i)), hex(theme::EDGE)));
-            // A track with takes: the fold arrow before its name (Show Takes), how many after it (Headers.tsx).
-            let name_x = if t.lanes.is_empty() { ox + 12.0 } else { ox + 22.0 };
-            let head = ov.heads.get(&t.id);
-            text(window, cx, &t.name, name_x, y + 8.0, T_BASE, hex(if head.is_some_and(|h| h.off) { theme::FG_3 } else { theme::FG }));
-            let mut chips_x = name_x + text_width(window, &t.name, T_BASE) + 6.0; // the chips after the name
-            if !t.lanes.is_empty() {
-                chevron(window, ox + 12.0, y + 16.0, rows.lanes_of(i) > 0, hex(theme::FG_2));
-                let n = t.lanes.len();
-                let chip = format!("{n} take{}", if n == 1 { "" } else { "s" });
-                let cw = text_width(window, &chip, T_XS) + 8.0;
-                window.paint_quad(quad(rect(chips_x, y + 9.0, cw, 15.0), Corners::all(px(theme::R1)), hex(theme::FILL_3_SOLID), Edges::default(), transparent_black(), BorderStyle::default()));
-                text(window, cx, &chip, chips_x + 4.0, y + 10.0, T_XS, hex(theme::FG));
-                chips_x += cw + 4.0;
-            }
-            data.chips_x.lock().unwrap().insert(t.id.clone(), chips_x - ox);
-            if t.midi {
-                text(window, cx, "MIDI", ox + HEADER_W - 88.0, y + 10.0, T_XS, hex(theme::FG_2));
-            }
-            // Volume and pan: the mixer's knobs (Leo 2026-11-30: knobs, not sliders), with their values beside them.
-            if let Some(&(db, pan)) = ov.mix.get(&t.id) {
-                let (kv, kp) = header_knobs(ox, y);
-                let b = |r: (f32, f32, f32, f32)| Bounds { origin: point(px(r.0), px(r.1)), size: size(px(r.2), px(r.3)) };
-                crate::kit::knob::paint(window, b(kv), crate::mixer::values::db_to_pos(db) as f32, 0.0, false);
-                text(window, cx, &crate::mixer::values::fmt_vol(db), kv.0 + kv.2 + 4.0, kv.1 + 4.0, T_XS, hex(theme::FG_2));
-                crate::kit::knob::paint(window, b(kp), ((pan + 1.0) / 2.0) as f32, 0.5, false);
-                text(window, cx, &crate::mixer::values::fmt_pan(pan), kp.0 + kp.2 + 4.0, kp.1 + 4.0, T_XS, hex(theme::FG_2));
-            }
-            if let Some(r) = ov.lanes.row(i) { lanes::paint::picker(window, cx, r, ox, y); } // which automation lane the track shows
-            if let Some(h) = head { paint_head(window, cx, h, ox, y, th(i), chips_x - ox); }
-            if let Some(l) = ov.inserts.get(&t.id) { super::timeline::timeline_inserts::paint_inserts(window, cx, l, false, ox, y); }
-            for (k, label) in ["M", "S"].iter().enumerate() {
-                let bx = ox + HEADER_W - 52.0 + 24.0 * k as f32;
-                window.paint_quad(quad(
-                    rect(bx, y + 8.0, 20.0, 18.0),
-                    Corners::all(px(theme::R2)),
-                    hex(theme::FILL_3_SOLID),
-                    Edges::default(),
-                    transparent_black(),
-                    BorderStyle::default(),
-                ));
-                text(window, cx, label, bx + 6.0, y + 10.0, T_XS, hex(theme::FG));
-            }
+            data.painted.lock().unwrap().insert(t.id.clone(), painted);
             for (k, lane) in t.lanes.iter().enumerate().take(rows.lanes_of(i)) {
                 // A take lane's header: who recorded it in their color's dot, its name and theirs.
                 let ly = ay + rows.lane_top(i, k) - v.y_px;
@@ -452,23 +493,20 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
     // Main's header (Headers.tsx MasterRow): a white strip, its name, the volume knob.
     window.with_content_mask(Some(ContentMask { bounds: rect(ox, main_y - 1.0, HEADER_W, main_block + 1.0) }), |window| {
         let y = main_y;
-        window.paint_quad(fill(rect(ox, y, HEADER_W, main_h), hex(theme::FILL_1_SOLID)));
-        window.paint_quad(fill(rect(ox, y, 3.0, main_h), hex(theme::FG)));
+        let none: Vec<crate::inserts::Line> = vec![];
+        let head = crate::header::Head::default();
+        let auto = ov.lanes.row(lanes::geo::MAIN).map(|r| (r, ov.modes.get(crate::mixer::MAIN_ID).map_or("Read", String::as_str)));
+        let hin = draw_header::HeadIn {
+            head: &head, vol: ov.mix.get(crate::mixer::MAIN_ID).map_or(0.0, |m| m.0), pan: 0.0, meter: ov.main_meter,
+            inserts: ov.inserts.get(crate::mixer::MAIN_ID).unwrap_or(&none), tail: &none, auto,
+            drop: ov.ins_drop.as_ref().filter(|(k, _)| k == crate::mixer::MAIN_ID).map(|(_, p)| *p), takes_open: false,
+        };
+        let painted = draw_header::paint_main(window, cx, &hin, ov.checks, ov.loud, ox, y, main_h);
+        data.painted.lock().unwrap().insert(crate::mixer::MAIN_ID.to_string(), painted);
         window.paint_quad(fill(rect(ox, y + main_h - 1.0, HEADER_W, 1.0), hex(theme::EDGE)));
         window.paint_quad(fill(rect(ox + HEADER_W - 1.0, y, 1.0, main_h), hex(theme::EDGE)));
         if ah_tr < ah { window.paint_quad(fill(rect(ox, y - 1.0, HEADER_W, 1.0), hex(theme::EDGE))); }
-        text(window, cx, "Main", ox + 12.0, y + 8.0, T_BASE, hex(theme::FG));
-        if let Some(&(db, _)) = ov.mix.get(crate::mixer::MAIN_ID) {
-            let (kv, _) = header_knobs(ox, y);
-            let b = Bounds { origin: point(px(kv.0), px(kv.1)), size: size(px(kv.2), px(kv.3)) };
-            crate::kit::knob::paint(window, b, crate::mixer::values::db_to_pos(db) as f32, 0.0, false);
-            text(window, cx, &crate::mixer::values::fmt_vol(db), kv.0 + kv.2 + 4.0, kv.1 + 4.0, T_XS, hex(theme::FG_2));
-        }
-        // Its inserts, one per line as a track's, and its output level (the engine's, as the Session View's strip shows it).
-        if let Some(l) = ov.inserts.get(crate::mixer::MAIN_ID) { super::timeline::timeline_inserts::paint_inserts(window, cx, l, false, ox, y); }
-        crate::kit::meter::paint(window, rect(ox + HEADER_W - 22.0, y + 8.0, 10.0, 48.0), ov.main_meter);
         // Its automation: the lane's picker, and the lanes in their own rows under it (name, Read, Off, Hide).
-        if let Some(r) = ov.lanes.row(lanes::geo::MAIN) { lanes::paint::picker(window, cx, r, ox, y); }
         for r in ov.lanes.rows.iter().filter(|r| r.ti == lanes::geo::MAIN && r.own.is_some()) {
             let ly = y + rows.main_auto_top(r.own.unwrap_or(0));
             lanes::paint::own_header(window, cx, r, ox, ly, HEADER_W, rows.auto_h(), hex(theme::FG));
@@ -480,7 +518,7 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
     window.paint_quad(fill(rect(ox, oy, HEADER_W, RULER_H), hex(theme::FILL_1_SOLID)));
     window.paint_quad(fill(rect(ox + HEADER_W - 1.0, oy, 1.0, RULER_H), hex(theme::EDGE)));
     window.paint_quad(fill(rect(ox, oy + RULER_H - 1.0, HEADER_W, 1.0), hex(theme::EDGE)));
-    if !ov.launcher.as_ref().is_some_and(|l| l.back) { super::timeline::timeline_inserts::paint_corner(window, cx, tracks.len(), ox, oy); }
+    if !ov.launcher.as_ref().is_some_and(|l| l.back) { super::timeline::timeline_inserts::paint_corner(window, cx, tracks.len(), ov.auto_show, ov.video, ox, oy); }
     if let Some(l) = &ov.launcher {
         if l.back {
             // Back to Arrangement over the headers (Launcher.tsx), in amber like Live's.
@@ -509,6 +547,23 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
             let col = Hsla { a: if d.resolved { 0.4 } else { 1.0 }, ..hex(d.color) };
             let ring = if d.open { Edges::all(theme::sp(0.5)) } else { Edges::default() };
             window.paint_quad(quad(rect(x, y, PIN_R * 2.0, PIN_R * 2.0), Corners::all(theme::round(PIN_R * 2.0)), col, ring, hex(theme::WHITE), BorderStyle::default()));
+        }
+        // Render with Plug-in's Preview: a line over the clip where it plays.
+        if let Some((r, beat)) = ov.proc_at && (first..last).contains(&r) {
+            let x = x_of(beat).round();
+            if x >= ax && x <= ax + aw { window.paint_quad(fill(rect(x, top(r), theme::LINE_W, th(r)), hex(theme::WARNING))); }
+        }
+        // Agents' cursors: a line in the agent's color down its track's row, its initial on a tag at the top.
+        for (beat, row, name) in &ov.agents {
+            let x = x_of(*beat).round();
+            if x + AGENT_TAG < ax || x > ax + aw { continue; }
+            let col = hex(person_color(name));
+            let (y, hgt) = match row { Some(r) if (first..last).contains(r) => (top(*r), th(*r)), Some(_) => continue, None => (ay, ah_tr) };
+            window.paint_quad(fill(rect(x, y, theme::LINE_W, hgt), col));
+            window.paint_quad(quad(rect(x, y, AGENT_TAG, AGENT_TAG), Corners::all(theme::round(2.0)), col, Edges::default(), transparent_black(), BorderStyle::default()));
+            let initial = editor_core::pins::initial(name);
+            let tw = text_width(window, &initial, theme::T_MICRO);
+            text(window, cx, &initial, x + (AGENT_TAG - tw) * 0.5, y + (AGENT_TAG - theme::T_MICRO - 4.0) * 0.5, theme::T_MICRO, hex(theme::WHITE));
         }
     });
 
@@ -593,25 +648,6 @@ fn paint_tempo(window: &mut Window, cx: &mut App, t: &super::TempoOv, v: View, o
 }
 
 /// A header's chips after its name (Protected by, Inactive, Time), Record Enable's button and an inactive track's faded controls.
-fn paint_head(window: &mut Window, cx: &mut App, h: &crate::header::Head, ox: f32, y: f32, th: f32, chips_x: f32) {
-    let tags = h.tags();
-    for ((_, label), (_, cx0, w)) in tags.iter().zip(crate::header::chips(&tags, chips_x)) {
-        window.paint_quad(quad(rect(ox + cx0, y + crate::header::CHIP_DY.0, w, crate::header::CHIP_DY.1), Corners::all(px(theme::R1)), hex(theme::FILL_3_SOLID), Edges::default(), transparent_black(), BorderStyle::default()));
-        text(window, cx, label, ox + cx0 + 4.0, y + crate::header::CHIP_DY.0 + 1.0, T_XS, hex(theme::FG_2));
-    }
-    if h.can_arm {
-        let a = crate::header::ARM;
-        window.paint_quad(quad(rect(ox + a.0, y + a.1, a.2, a.3), Corners::all(px(theme::R2)), hex(if h.armed { theme::DANGER } else { theme::FILL_3_SOLID }), Edges::default(), transparent_black(), BorderStyle::default()));
-        window.paint_quad(quad(rect(ox + a.0 + a.2 / 2.0 - 4.0, y + a.1 + a.3 / 2.0 - 4.0, 8.0, 8.0), Corners::all(theme::round(8.0)), hex(if h.armed { theme::FG } else { theme::DANGER }), Edges::default(), transparent_black(), BorderStyle::default()));
-    }
-    if h.off {
-        // Pro Tools' Make Inactive: the knobs and M and S fade (the web's 40%).
-        let veil = hex(theme::FILL_2_SOLID).opacity(0.6);
-        window.paint_quad(fill(rect(ox + 4.0, y + 32.0, HEADER_W - 8.0, th - 34.0), veil));
-        window.paint_quad(fill(rect(ox + HEADER_W - 56.0, y + 6.0, 52.0, 22.0), veil));
-    }
-}
-
 /// The clip launcher between the headers and the lanes: scene heads in the ruler row, a strip per track and scene.
 #[allow(clippy::too_many_arguments)]
 fn paint_launcher(l: &LauncherOv, tracks: &[project::Track], rows: &crate::rows::Rows, v: View, ox: f32, oy: f32, ah: f32, first: usize, last: usize, window: &mut Window, cx: &mut App) {
@@ -667,6 +703,8 @@ fn paint_launcher(l: &LauncherOv, tracks: &[project::Track], rows: &crate::rows:
     });
     window.paint_quad(fill(rect(lx + lw - 1.0, oy, 1.0, v.top() + ah), hex(theme::EDGE)));
 }
+/// An agent cursor's tag: a square with the agent's initial.
+const AGENT_TAG: f32 = theme::H_CTL_XS - 4.0;
 /// A person's color by name (palette.ts personColor: a hash of the name into the colors people take).
 fn person_color(name: &str) -> u32 {
     let h = name.encode_utf16().fold(0u32, |h, u| h.wrapping_mul(31).wrapping_add(u as u32));
@@ -777,12 +815,6 @@ fn wrap2(window: &mut Window, s: &str, size: f32, w: f32) -> Vec<String> {
     vec![s.to_string()]
 }
 
-/// Where a track header's volume and pan knobs sit, for a header whose top-left is (x, y): (x, y, w, h) each.
-/// The time/x mapping's neighbor for the header: timeline.rs hit-tests with the same boxes.
-pub fn header_knobs(x: f32, y: f32) -> ((f32, f32, f32, f32), (f32, f32, f32, f32)) {
-    ((x + 10.0, y + 34.0, 22.0, 22.0), (x + 96.0, y + 34.0, 22.0, 22.0))
-}
-
 #[allow(clippy::too_many_arguments)]
 fn paint_clip(
     data: &Data,
@@ -812,7 +844,7 @@ fn paint_clip(
     // timeline"; no "…"), at most as many as leave half the clip for the notes. The hit test reads the same height.
     let names = if cw > 28.0 && vx1 > vx0 {
         let most = if midi { (((ch * 0.5 - NAME_H) / NAME_LINE).floor() as usize + 1).max(1) } else { 1 };
-        wrap_lines(window, &c.name, T_XS, (vx1 - vx0 - 8.0).max(1.0), most)
+        wrap_lines(window, &clip_label(c), T_XS, (vx1 - vx0 - 8.0).max(1.0), most)
     } else { vec![] };
     let head = name_head(names.len());
     {
@@ -838,6 +870,19 @@ fn paint_clip(
         for (k, line) in names.iter().enumerate() {
             let ink = if dim { theme::FG } else if lum < 120.0 { theme::WHITE } else { theme::PAGE };
             text(window, cx, line, vx0 + 4.0, y0 + 1.0 + k as f32 * NAME_LINE, T_XS, hex(ink));
+        }
+        // "2 of 4" at the name bar's right end while other sounds are offered for the clip (sound options).
+        if let Some(tag) = data.tags.get(&c.id).filter(|_| !names.is_empty()) {
+            let w = text_width(window, tag, T_XS);
+            let name_w = names.iter().map(|l| text_width(window, l, T_XS)).fold(0.0, f32::max);
+            let ink = if dim { theme::FG } else if lum < 120.0 { theme::WHITE } else { theme::PAGE };
+            if vx1 - vx0 > name_w + w + 16.0 { text(window, cx, tag, vx1 - w - 4.0, y0 + 1.0, T_XS, Hsla { a: 0.7, ..hex(ink) }); }
+        }
+        // The loop corner (Logic's loop pointer): always drawn, so it can be found without hovering.
+        let x1 = x0 + cw;
+        if !dim && !midi && c.hash.is_some() && cw >= editor_core::edit::LOOP_MIN && x1 <= ax + aw && !names.is_empty() {
+            let ink = if lum < 120.0 { theme::WHITE } else { theme::PAGE };
+            paint_loop_corner(window, x1, y0, ink);
         }
         let by = y0 + head;
         let bh = ch - head;
@@ -868,6 +913,7 @@ fn paint_clip(
         }
         // Audio: columns every 2 px from the peaks; deep in (past the finest peak), every px from the samples.
         let beat0 = left + (vx0 - ax) as f64 / ppb64 - c.start_beats; // beats from the clip's start, in f64
+        let wz = crate::navgrab::wave_zoom(); // Waveform Zoom: taller waves, the same sound
         let amp = bh * 0.5 - 2.0;
         let real = c.hash.as_ref().and_then(|h| peaks.get(h).map(|pk| (h, pk)));
         if let Some((h, pk)) = real {
@@ -883,7 +929,9 @@ fn paint_clip(
                 let got = data.samples.lock().unwrap().range(h, a, b);
                 if let Some((off, d)) = got {
                     let cols = samples::columns(&d, off, f0, fpd, n);
-                    paint_samples(window, &cols, vx0, 1.0 / dpr, mid, amp, samples::curve(fpd), color, dark);
+                    let taller: Vec<_>; // Waveform Zoom: the values taller, clamped in the clip by paint_samples
+                    let cols = if wz != 1.0 { taller = cols.iter().map(|c| c.map(|(a, b)| (a * wz, b * wz))).collect(); &taller } else { &cols };
+                    paint_samples(window, cols, vx0, 1.0 / dpr, mid, amp, samples::curve(fpd), color, dark);
                     return;
                 }
                 // Not here yet: the finest peaks, stretched, until they are.
@@ -904,8 +952,8 @@ fn paint_clip(
                 None => synth_col(seed, beat0 + (k as f64 * step as f64) / ppb64),
             };
             let x = vx0 + k as f32 * step;
-            let top = mid - mx * amp;
-            let bot = mid - mn * amp;
+            let top = mid - crate::navgrab::wave_draw(mx, wz) * amp;
+            let bot = mid - crate::navgrab::wave_draw(mn, wz) * amp;
             window.paint_quad(fill(rect(x, top, step - 0.5, (bot - top).max(1.0)), dark));
         }
     });
@@ -913,11 +961,44 @@ fn paint_clip(
     if c.mute { window.paint_quad(quad(clip, Corners::all(px(theme::R2)), Hsla { a: 0.6, ..hex(theme::PAGE) }, Edges::default(), transparent_black(), BorderStyle::default())); }
 }
 
+/// A clip's gain line over its waveform when it has points: dashed, flat before the first and after the last, a small
+/// square on each point. dB runs from the waveform's bottom (the scale's floor) to its top, as in Clip View.
+fn paint_gain(window: &mut Window, seen: (f32, f32), top: f32, bottom: f32, pts: &[(f32, f64)]) {
+    let y = |db: f64| editor_core::gain_env::y_of(db, top, bottom).round();
+    let (Some(first), Some(last)) = (pts.first(), pts.last()) else { return };
+    let mut line: Vec<(f32, f32)> = vec![(seen.0, y(first.1))];
+    line.extend(pts.iter().map(|p| (p.0, y(p.1))));
+    line.push((seen.1, y(last.1)));
+    let ink = Hsla { a: 0.8, ..hex(theme::WHITE) };
+    window.with_content_mask(Some(ContentMask { bounds: rect(seen.0, top, (seen.1 - seen.0).max(0.0), (bottom - top).max(0.0)) }), |window| {
+        for w in line.windows(2) {
+            let ((x1, y1), (x2, y2)) = (w[0], w[1]);
+            let len = ((x2 - x1).powi(2) + (y2 - y1).powi(2)).sqrt();
+            // Only the part on screen: a clip can be millions of px wide when zoomed deep.
+            let dx = x2 - x1;
+            let (t0, t1) = if dx.abs() < 1e-3 { (0.0, 1.0) } else { let (a, b) = ((seen.0 - x1) / dx, (seen.1 - x1) / dx); (a.min(b).clamp(0.0, 1.0), a.max(b).clamp(0.0, 1.0)) };
+            // An integer dash index, so every pass advances even when positions are huge (f32 `d += 7` stalls past 2^27).
+            let (k0, k1) = ((t0 as f64 * len as f64 / 7.0).floor() as i64, (t1 as f64 * len as f64 / 7.0).ceil() as i64);
+            for k in k0..k1.min(k0 + 4000) {
+                let d = (k as f64 * 7.0) as f32;
+                let (a, b) = (d / len, (d + 4.0).min(len) / len);
+                let mut p = gpui::PathBuilder::stroke(px(theme::LINE_W));
+                p.move_to(point(px(x1 + (x2 - x1) * a), px(y1 + (y2 - y1) * a)));
+                p.line_to(point(px(x1 + (x2 - x1) * b), px(y1 + (y2 - y1) * b)));
+                if let Ok(p) = p.build() { window.paint_path(p, ink); }
+            }
+        }
+        for p in pts {
+            window.paint_quad(fill(rect(p.0 - 2.0, y(p.1) - 2.0, 5.0, 5.0), ink));
+        }
+    });
+}
+
 /// A clip's fades over its waveform (canvas.ts drawFades): the part a fade quiets shaded, its curve as a line, and
 /// with `handles` the small squares on the waveform's top corners (Live's, in the clip's color inside a dark edge).
 /// `edge` is the clip's real left and right in px (its fades are measured from them), `seen` what is drawn of it.
 #[allow(clippy::too_many_arguments)]
-fn paint_fades(window: &mut Window, edge: (f32, f32), seen: (f32, f32), top: f32, bottom: f32, len: [f32; 2], shapes: &[project::Shape; 2], handles: bool, color: u32, head: f32) {
+fn paint_fades(window: &mut Window, edge: (f32, f32), seen: (f32, f32), top: f32, bottom: f32, len: [f32; 2], shapes: &[project::Shape; 2], handles: bool, diamonds: bool, color: u32, head: f32) {
     let (x0, x1) = edge;
     let w = x1 - x0;
     let fin = len[0].min(w).max(0.0);
@@ -947,6 +1028,22 @@ fn paint_fades(window: &mut Window, edge: (f32, f32), seen: (f32, f32), top: f32
         if hx < seen.0 - 4.0 || hx > seen.1 + 4.0 { continue; }
         window.paint_quad(fill(rect(hx - 3.0, hy - 3.0, 6.0, 6.0), hex(theme::EDGE)));
         window.paint_quad(fill(rect(hx - 2.0, hy - 2.0, 4.0, 4.0), hex(color)));
+    }
+    // The curve's diamonds: drag up or down to bend a fade (a double-click straightens it).
+    if !diamonds { return; }
+    for (a, b, shape) in [(x0, x0 + fin, &shapes[0]), (x1 - fout, x1, &shapes[1])] {
+        if b - a < 16.0 { continue; }
+        let (dx, dy) = crate::edit::diamond_at(a, b, shape, top, bottom);
+        if dx < seen.0 || dx > seen.1 { continue; }
+        for (r, col) in [(4.0, hex(theme::EDGE)), (3.0, hex(color))] {
+            let mut p = gpui::PathBuilder::fill();
+            p.move_to(point(px(dx), px(dy - r)));
+            p.line_to(point(px(dx + r), px(dy)));
+            p.line_to(point(px(dx), px(dy + r)));
+            p.line_to(point(px(dx - r), px(dy)));
+            p.close();
+            if let Ok(p) = p.build() { window.paint_path(p, col); }
+        }
     }
 }
 
@@ -1000,4 +1097,31 @@ fn paint_samples(window: &mut Window, cols: &[Option<(f32, f32)>], x: f32, step:
             if let Ok(p) = band.build() { window.paint_path(p, dark); }
         }
     }
+}
+
+/// The loop corner at a name bar's right end (canvas.ts drawLoopCorner): a hairline and a circular arrow, 1 px lines.
+fn paint_loop_corner(window: &mut Window, x1: f32, y0: f32, ink: theme::Col) {
+    use editor_core::edit::LOOP_GRAB;
+    window.paint_quad(fill(rect(x1 - LOOP_GRAB, y0 + 3.0, theme::LINE_W, NAME_H - 6.0), Hsla { a: 0.25, ..hex(ink) }));
+    let (cx, cy, r) = (x1 - LOOP_GRAB / 2.0, y0 + NAME_H / 2.0, 3.5f32);
+    let at = |deg: f32, rr: f32| { let a = deg.to_radians(); gpui::point(px(cx + rr * a.cos()), px(cy + rr * a.sin())) };
+    let color = Hsla { a: 0.85, ..hex(ink) };
+    let mut pb = gpui::PathBuilder::stroke(px(theme::LINE_W));
+    pb.move_to(at(-40.0, r));
+    for i in 1..=12 { pb.line_to(at(-40.0 + i as f32 * 25.0, r)); }
+    if let Ok(p) = pb.build() { window.paint_path(p, color); }
+    // The arrow's head at the arc's end (260°), pointing along it.
+    let a = 260f32.to_radians();
+    let (ex, ey, tx, ty, nx, ny) = (cx + r * a.cos(), cy + r * a.sin(), -a.sin(), a.cos(), a.cos(), a.sin());
+    let mut pb = gpui::PathBuilder::fill();
+    pb.move_to(gpui::point(px(ex + tx * 2.5), px(ey + ty * 2.5)));
+    pb.line_to(gpui::point(px(ex + nx * 2.0), px(ey + ny * 2.0)));
+    pb.line_to(gpui::point(px(ex - nx * 2.0), px(ey - ny * 2.0)));
+    pb.close();
+    if let Ok(p) = pb.build() { window.paint_path(p, color); }
+}
+
+/// A clip's name as its name bar shows it: "Locked · Muted · Name" (main.tsx's clip label).
+fn clip_label(c: &project::Clip) -> String {
+    format!("{}{}{}", if c.lock { "Locked · " } else { "" }, if c.mute { "Muted · " } else { "" }, c.name)
 }

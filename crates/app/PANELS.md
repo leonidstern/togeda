@@ -54,7 +54,7 @@ under it in the middle, Comments and History (300 px; Chat, Notes, Versions, Und
 project (`synthetic:`, `--bench`) shows the timeline alone. The timeline paints into whatever box it gets and reads
 its canvas's place for the mouse (`Timeline::area`), so panels can move around it. Each panel is built from the doc:
 `BrowserPanel::new(doc, lib, cx)`, `SidePanel::new(doc, Kind::Comments, cx)`, `DevicePanel::new(doc, cx)`,
-`TabRow::new(tabs)`, `ExportSheet::new(doc, has_loop, has_selection, cx)`, `SettingsSheet::new(doc, can_edit, cx)`.
+`TabRow::new(tabs)`, `ExportSheet::new(doc, has_loop, has_selection, can_video, cx)`, `SettingsSheet::new(doc, can_edit, cx)`.
 Call `kit::init(cx)` once at start (text field keys). Panels answer with events the root handles:
 `DocEvent::Show { tick }`, `BrowserEvent` (open a project, add a file or plug-in, open a Place), `TabEvent` (select,
 close, new), `ExportEvent::Run(opts)` (ask the app to render) and `SettingsEvent::Close`. Not wired in the window yet:

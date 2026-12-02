@@ -13,8 +13,9 @@
 //! - `record` (pure, editor_core): Touch and Latch recording; the Mix owns the recorder and each track's mode, the lane
 //!   picker's menu sets it (Read, Touch, Latch), volume and pan drags feed it, `mixer::flush_auto` writes finished passes.
 //! Other lanes open in rows of their own under the track (picker or right-click: Show in Own Lane; `Lanes::own`, per person).
-//! Not here yet: plug-in parameter moves reaching the recorder (the logic is ready: `Recorder::held`), a time selection
-//! on a lane (Write to Selection, range drags), Option-drag freehand drawing.
+//! A drag in empty lane space selects a time range (Delete clears the points in it; Write Current Value to Selection in the
+//! picker menu), Option-drag draws freehand, Show Plug-in Lane lists any parameter of the track's plug-ins.
+//! Not here yet: sliding or raising a time selection's points (Ardour's inside drag).
 pub use editor_core::lanes::geo;
 pub mod ops;
 pub mod paint;
@@ -26,4 +27,4 @@ pub use editor_core::lanes::values;
 pub use geo::Geo;
 pub use paint::{Frame, RowFrame};
 pub use plan::LaneEdit;
-pub use state::{Env, Lanes, Mods};
+pub use state::{Env, FxLanes, LaneSpot, Lanes, Mods};

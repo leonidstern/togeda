@@ -259,6 +259,20 @@ pub fn without_local(text: Option<&str>, project: &str) -> Option<String> {
     list.retain(|p| p.get("id").and_then(Value::as_str) != Some(project));
     (list.len() != n).then(|| Value::Array(list).to_string())
 }
+/// The projects list with `project` listed as a project on this Mac (localProjects.ts addLocalProject): Stop Sharing
+/// made it local again. `at`: milliseconds since the epoch. One already listed under the id is replaced.
+pub fn with_local(text: Option<&str>, project: &str, name: &str, at: f64) -> String {
+    let mut list: Vec<Value> = text.and_then(|t| serde_json::from_str(t).ok()).unwrap_or_default();
+    list.retain(|p| p.get("id").and_then(Value::as_str) != Some(project));
+    list.push(json!({ "id": project, "name": name, "at": at }));
+    Value::Array(list).to_string()
+}
+/// `SHARED_KEY`'s value without `project` (it has no online copy any more). None: it wasn't there.
+pub fn without_shared(text: Option<&str>, project: &str) -> Option<String> {
+    let mut v: Value = serde_json::from_str(text?).ok().filter(Value::is_object)?;
+    v.as_object_mut()?.remove(project)?;
+    Some(v.to_string())
+}
 /// The online copy of `project`, if its clean copy was shared from here (`text`: the value under `SHARED_KEY`).
 pub fn shared_as(text: Option<&str>, project: &str) -> Option<String> {
     let v: Value = serde_json::from_str(text?).ok()?;
@@ -273,10 +287,10 @@ pub fn with_shared(text: Option<&str>, project: &str, online: &str) -> String {
 
 // ---------- what Put Online would send (shareCopy.ts sharePlan) ----------
 
-fn is_hash(s: &str) -> bool { s.len() == 64 && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) }
+pub(crate) fn is_hash(s: &str) -> bool { s.len() == 64 && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) }
 
 /// Every 64-hex string under one of `keys`, anywhere in a plain value.
-fn hashes_under(v: &Value, keys: &[&str], out: &mut BTreeSet<String>) {
+pub(crate) fn hashes_under(v: &Value, keys: &[&str], out: &mut BTreeSet<String>) {
     match v {
         Value::Array(a) => a.iter().for_each(|x| hashes_under(x, keys, out)),
         Value::Object(o) => {
@@ -291,7 +305,7 @@ fn hashes_under(v: &Value, keys: &[&str], out: &mut BTreeSet<String>) {
     }
 }
 
-fn js_truthy(v: Option<&Value>) -> bool {
+pub(crate) fn js_truthy(v: Option<&Value>) -> bool {
     match v { None | Some(Value::Null) => false, Some(Value::Bool(b)) => *b, Some(Value::Number(n)) => n.as_f64().is_some_and(|f| f != 0.0), Some(Value::String(s)) => !s.is_empty(), _ => true }
 }
 
@@ -755,7 +769,7 @@ pub enum PutError {
 }
 
 impl PutError {
-    fn of(e: sync::Error) -> PutError {
+    pub(crate) fn of(e: sync::Error) -> PutError {
         match e {
             sync::Error::Http { status, message } if status != 401 && status < 500 => PutError::Refused(message),
             sync::Error::NeedReload => PutError::Failed("This Togeda is older than its services. Update Togeda, then share.".into()),
