@@ -29,7 +29,18 @@ pub(in crate::app) fn paint_corner(window: &mut Window, cx: &mut App, tracks: us
             continue;
         }
         let lit = *a == Add::Automation && auto_show;
-        boxed(window, r, if lit { theme::ACCENT } else { theme::FILL_3_SOLID }, false);
+        boxed(window, r, if lit { theme::FILL_4_SOLID } else { theme::FILL_3_SOLID }, false);
+        if *a == Add::Automation {
+            // The icon (A4): a 1 px line through three points, two of them marked, as the icon set draws.
+            let (gx, gy) = (r.0 + (r.2 - 16.0) / 2.0, r.1 + (r.3 - 16.0) / 2.0);
+            let ink = hex(if lit { theme::WHITE } else { theme::FG_2 });
+            let pts = [(2.0f32, 12.0f32), (6.0, 6.0), (10.0, 9.0), (14.0, 3.0)];
+            let mut pb = gpui::PathBuilder::stroke(gpui::px(theme::LINE_W));
+            for (k, (x, y)) in pts.iter().enumerate() { let p = gpui::point(gpui::px(gx + x), gpui::px(gy + y)); if k == 0 { pb.move_to(p) } else { pb.line_to(p) } }
+            if let Ok(p) = pb.build() { window.paint_path(p, ink); }
+            for (x, y) in &pts[1..3] { window.paint_quad(gpui::fill(gpui::Bounds::new(gpui::point(gpui::px(gx + x - 1.0), gpui::px(gy + y - 1.0)), gpui::size(gpui::px(2.0), gpui::px(2.0))), ink)); }
+            continue;
+        }
         let w = text_width(window, label, T_XS);
         text(window, cx, label, r.0 + (r.2 - w) / 2.0, r.1 + (r.3 - T_XS - 4.0) / 2.0, T_XS, hex(if lit { theme::WHITE } else { theme::FG }));
     }

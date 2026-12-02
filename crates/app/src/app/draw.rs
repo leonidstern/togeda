@@ -1204,8 +1204,9 @@ fn paint_fades(window: &mut Window, edge: (f32, f32), seen: (f32, f32), top: f32
     let hy = top - head + crate::edit::fade_handle_y(head) - 1.0;
     for hx in [x0 + fin, x1 - fout] {
         if hx < seen.0 - 4.0 || hx > seen.1 + 4.0 { continue; }
-        window.paint_quad(fill(rect(hx - 3.0, hy - 3.0, 6.0, 6.0), hex(theme::EDGE)));
-        window.paint_quad(fill(rect(hx - 2.0, hy - 2.0, 4.0, 4.0), hex(color)));
+        // Live's lime square with a dark edge (F5), its centre where the fade meets the body's top edge.
+        window.paint_quad(fill(rect(hx - 4.0, hy - 4.0, 8.0, 8.0), hex(theme::EDGE)));
+        window.paint_quad(fill(rect(hx - 3.0, hy - 3.0, 6.0, 6.0), hex(theme::FADE_HANDLE)));
     }
     // The curve's diamonds: drag up or down to bend a fade (a double-click straightens it).
     if !diamonds { return; }

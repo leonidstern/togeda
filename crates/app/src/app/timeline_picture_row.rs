@@ -205,6 +205,7 @@ impl Timeline {
             match pr::part_at(x, y - RULER_H, HEADER_W, cw, &lines) {
                 Some(Part::Cut) => self.pop_menu(true, at, window, cx),
                 Some(Part::Name) => self.pop_menu(false, at, window, cx),
+                Some(Part::Rate) => self.pop_rates(at, window, cx),
                 Some(Part::Show) => self.toggle_picture(cx),
                 Some(Part::Lock) => self.toggle_picture_lock(cx),
                 Some(Part::Offset) => window.dispatch_action(Box::new(commands::PictureOffset), cx),
@@ -238,6 +239,7 @@ impl Timeline {
             return match pr::part_at(x, y - RULER_H, HEADER_W, cw, &lines) {
                 Some(Part::Cut) => "The cut playing. Earlier cuts stay here with their cut marks.".into(),
                 Some(Part::Name) => "The picture track's menu".into(),
+                Some(Part::Rate) => if self.facts(cx).is_some_and(|f| f.locked) { "The picture's frame rate (locked)".into() } else { "The picture's frame rate: click to change it".into() },
                 Some(Part::Show) => "The picture window (Option+V)".into(),
                 Some(Part::Lock) => if self.facts(cx).is_some_and(|f| f.locked) { "Locked for everyone: Spot Video, Frame Rate, new cuts and removing the track wait until it's unlocked".into() } else { "Lock the picture for everyone, so it can't be moved or re-timed by mistake".into() },
                 Some(Part::Offset) => "Your picture offset in frames. Positive shows the picture later, for a screen that runs early. Only for you.".into(),
@@ -263,6 +265,31 @@ impl Timeline {
             self.ctx_menu = Some(super::timeline_menu::CtxMenu { at, what: super::timeline_menu::Ctx::Picture { cut } });
         }
         cx.notify();
+    }
+
+    /// The rate line's menu: the frame rates, the picture's checked. Linux and tests draw the track's menu, which has
+    /// them under Frame Rate.
+    fn pop_rates(&mut self, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+        if crate::kit::menu::native(cx) {
+            let items = self.rate_items(cx);
+            crate::kit::menu::pop(items, at, window, cx, |_, _| {});
+        } else {
+            self.ctx_menu = Some(super::timeline_menu::CtxMenu { at, what: super::timeline_menu::Ctx::Picture { cut: false } });
+        }
+        cx.notify();
+    }
+
+    /// The frame rates (the toolbar's Frame Rate field until 2026-12-02), the picture's checked.
+    pub(super) fn rate_items(&self, cx: &Context<Self>) -> Vec<MenuItem> {
+        use editor_core::panels::timecode::{RATES, rate_id};
+        let Some(f) = self.facts(cx) else { return vec![] };
+        let now = rate_id(f.rate);
+        RATES.iter().map(|(id, label, r)| {
+            let me = cx.entity().downgrade();
+            let r = (r.fps, r.df);
+            MenuItem::new(*label, move |_, cx| { me.update(cx, |t, cx| { t.write("Frame Rate", cx, |e| e.set_video_rate(r)); cx.notify(); }).ok(); })
+                .checked(*id == now).disabled(f.locked)
+        }).collect()
     }
 
     /// The cut chip's menu: each cut (the playing one checked) and Add New Cut….
@@ -309,6 +336,7 @@ impl Timeline {
             MenuItem::new("Go to Previous Cut Mark", move |_, cx| { m4.update(cx, |t, cx| t.go_to_cut(false, cx)).ok(); }).key("⌥⇧,"),
             MenuItem::Divider,
             MenuItem::sub("Picture Cut", self.cut_items(cx)),
+            MenuItem::sub("Frame Rate", self.rate_items(cx)),
             MenuItem::new("Compare with Earlier Cut and Conform…", dispatch(|| Box::new(commands::CompareCuts))).disabled(self.picture_cuts(cx).len() < 2),
             MenuItem::new("Spot Video…", dispatch(|| Box::new(commands::SpotVideo))).disabled(locked),
             MenuItem::new("Lock Picture", dispatch(|| Box::new(commands::LockPicture))).checked(locked),

@@ -90,6 +90,8 @@ fn parts() -> Vec<Part> {
         ] },
         Part { name: "Automation", about: "A track's first lane over its own clips (A), volume and pan lines.", cells: vec![
             cell("Lanes shown", TRACKS, &["do:FitProject", "key:a", "move:700,820"]).setup(auto_setup),
+            cell("Button above the headers, off", (280.0, 90.0, 262.0, 56.0), &["move:700,820"]),
+            cell("Button above the headers, lit", (280.0, 90.0, 262.0, 56.0), &["key:a", "move:700,820"]),
         ] },
         Part { name: "Selection and lines", about: "Selected time over each track color, selected tracks, the insert line.", cells: vec![
             cell("Range over Bass and Keys", TRACKS, &["drag:1000,260,1200,330"]),

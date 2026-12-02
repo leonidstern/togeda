@@ -83,8 +83,8 @@ them, and exports ignore them.
 ## Automation
 
 **Make your mix move.** Automation changes a track's volume or pan, or
-Main's volume, over time. Press **A**, or click **Automation** above the
-track headers. Each track's automation line shows over its own clips, and
+Main's volume, over time. Press **A**, or click the **Automation** icon (a line through points) above
+the track headers; it lights while automation shows. Each track's automation line shows over its own clips, and
 Main's on Main, as in Live and Logic. No track changes height and nothing
 moves.
 

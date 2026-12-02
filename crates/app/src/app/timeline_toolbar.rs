@@ -407,20 +407,19 @@ impl Timeline {
                 .on_click(cx.listener(|this, _, _, cx| this.loop_selection(cx))));
             if fold < 4 { lp = lp.child(self.loop_field(Field::LoopLen, cx)); }
             centre = centre.child(lp);
-            // The LCD (web `.lcd`): the position big, BPM and the signature, on the page's black in one box.
-            let sep = || gpui::div().flex_none().w(px(1.)).h(theme::sp(4.)).bg(theme::c(theme::FILL_2)); // ds-ok: a 1 px divider
+            // The displays as Live's (Leo 2026-12-02, D4 on the lab's toolbar options): no black box, small fields side by
+            // side on the toolbar, the tempo and the signature, then the position a step apart.
+            let chip = |id: &'static str| gpui::div().id(id).flex_none().flex().items_center().h(px(theme::H_CTL_SM)).px(theme::sp(2.)).rounded(px(theme::R2)).bg(theme::c(theme::FILL_2));
             centre = centre.child(
-                gpui::div().id("lcd").flex_none().flex().items_center().h(px(theme::H_CTL)).px(theme::sp(1.)).rounded(px(theme::R2))
-                    .bg(theme::c(theme::PAGE)).border_1().border_color(theme::c(theme::FILL_2))
-                    .child(self.lcd_field(Field::Position, if fold < 6 { 92.0 } else { 72.0 }, theme::T_TITLE, "Position: click to type a bar or a time and go there · bars.beats.sixteenths (Option+G)", cx))
-                    .child(sep())
-                    .child(info::tip(gpui::div().id("bpm-cap").flex_none().flex().items_baseline().gap(theme::sp(1.)).px(theme::sp(2.))
-                        .child(self.lcd_field(Field::Bpm, 54.0, theme::T_BASE, "Tempo: click to type BPM", cx))
+                gpui::div().id("lcd").flex_none().flex().items_center().gap(theme::sp(1.))
+                    .child(info::tip(chip("bpm-cap").gap(theme::sp(1.))
+                        .child(self.lcd_field(Field::Bpm, 40.0, theme::T_BASE, "Tempo: click to type BPM", cx))
                         // The word opens the field too (Live: the whole box is the tempo).
                         .child(gpui::div().id("bpm-word").text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).cursor_text().child("BPM")
                             .on_click(cx.listener(|this, _, window, cx| this.tb_open(Field::Bpm, window, cx)))), "Tempo in BPM: click to type it"))
-                    .child(sep())
-                    .child(gpui::div().flex_none().px(theme::sp(1.5)).child(self.lcd_field(Field::Sig, 44.0, theme::T_BASE, "Time signature: click to type, as 7/8", cx))),
+                    .child(chip("sig-cap").child(self.lcd_field(Field::Sig, 36.0, theme::T_BASE, "Time signature: click to type, as 7/8", cx)))
+                    .child(gpui::div().flex_none().w(theme::sp(2.)))
+                    .child(chip("pos-cap").child(self.lcd_field(Field::Position, if fold < 6 { 64.0 } else { 52.0 }, theme::T_BASE, "Position: click to type a bar or a time and go there · bars.beats.sixteenths (Option+G)", cx))),
             );
             if picture {
                 if let Some(tc) = self.picture_tc(cx) {
@@ -434,19 +433,7 @@ impl Timeline {
 
         // ---- right
         let mut right = gpui::div().flex_1().flex_basis(gpui::relative(0.)).min_w_0().overflow_hidden().flex().items_center().justify_end().gap(gap);
-        if has_doc && picture {
-            if let Some(f) = self.facts(cx) {
-                let me = cx.entity().downgrade();
-                let mut sel = kit::Select::new("frame-rate", editor_core::panels::timecode::rate_id(f.rate)).small().fit().width(80.0).disabled(f.locked);
-                for (id, label, _) in editor_core::panels::timecode::RATES { sel = sel.option(id, label); }
-                right = right.child(sel.on_change(move |v, _, cx| {
-                    if let Some((_, _, r)) = editor_core::panels::timecode::RATES.iter().find(|(id, _, _)| *id == v.as_ref()) {
-                        let r = (r.fps, r.df);
-                        me.update(cx, |t, cx| { t.write("Frame Rate", cx, |e| e.set_video_rate(r)); cx.notify(); }).ok();
-                    }
-                }));
-            }
-        }
+        // The frame rate is the picture header's rate line (Leo 2026-12-02), not a toolbar field.
         if has_doc && fold < 6 { right = right.child(self.people_chips(fold >= 2, cx)); }
         if has_doc {
             let unread = self.doc.as_ref().map_or(0, |d| d.read(cx).unread());
@@ -524,7 +511,7 @@ impl Timeline {
         if let Some((_, field)) = self.tb.edit.as_ref().filter(|(o, _)| *o == f) { return div_w(w).font_features(theme::tnum()).child(field.clone()).into_any_element(); }
         let text = self.tb_text(f, cx);
         let text = if f == Field::Bpm { text.trim_end_matches(" BPM").to_string() } else { text };
-        let d = gpui::div().id(("tb-field", idx)).flex_none().flex().items_center().min_w(px(w)).h(theme::sp(6.))
+        let d = gpui::div().id(("tb-field", idx)).flex_none().flex().items_center().min_w(px(w)).h_full()
             .text_size(px(size)).font_weight(gpui::FontWeight::MEDIUM).font_features(theme::tnum()).whitespace_nowrap().cursor_text()
             // The signature as "4 / 4", the slash in the secondary grey (web ToolbarSig).
             .map(|d| match (f, text.split_once('/')) {

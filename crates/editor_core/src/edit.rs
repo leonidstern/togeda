@@ -28,7 +28,9 @@ pub const LOOP_MIN: f32 = 48.0;
 /// How near a fade handle, in px, a press grabs it (canvas.ts FADE_GRAB).
 pub const FADE_GRAB: f32 = 7.0;
 /// A fade handle's center under the clip's name bar (canvas.ts `handleY`): `head` is the name bar's height.
-pub fn fade_handle_y(head: f32) -> f32 { 1.0 + head + 4.0 }
+/// A fade handle's centre: on the body's top edge, under the name bar (Leo 2026-12-02, F5: "like corner of square on
+/// edge of line"), half over the name bar and half over the waveform.
+pub fn fade_handle_y(head: f32) -> f32 { 1.0 + head }
 /// A drag held within this many px of the timeline's left or right edge scrolls it (web edgeScroll, Ardour's autoscroll).
 pub const EDGE_SCROLL_PX: f32 = 24.0;
 /// How many px the view scrolls each frame for a pointer at `x` in a lane area from `left` to `right` px (negative:

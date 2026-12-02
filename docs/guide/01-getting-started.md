@@ -169,9 +169,10 @@ shared with you show once you sign in.
 
 - **Toolbar** (top):
   - On the left: the project name, **Snap** and **Nudge**.
-  - In the middle: Play, Stop, the loop, the position, the tempo and the
-    time signature. A film project also shows the timecode.
-  - On the right: the frame rate (film projects), who else is here, and the
+  - In the middle: Play, Stop, the loop, then the tempo, the time signature
+    and the position as small fields, as in Live. A film project also shows
+    the timecode.
+  - On the right: who else is here, and the
     icons for **Comments**, **Version History**, **Share**, **Export** and
     **Import**. Point at an icon, and the info bar names it.
   - In a narrow window, the icons on the right move into a **More** menu. In

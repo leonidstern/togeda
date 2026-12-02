@@ -85,6 +85,7 @@
   --color-fill-4-solid: #656567; /* a chosen segment on its track */
   --color-accent: #0a84ff; /* on or selected, nothing else */
   --color-level: #30d158; /* meters */
+  --color-fade-handle: #8cff5a; /* fade handles, Live's lime (Leo 2026-10-28; F5, 2026-12-02) */
   --color-warning: #ffd60a; /* problems, and a compressor's squash meter (Leo 2026-12-01: orange dropped) */
   --color-danger: #ff453a; /* problems; End, Leave, Delete */
   --color-ruler-tick: #8e8e8f; /* the ruler, lighter than the lanes as in Live (Leo 2026-10-28) */
