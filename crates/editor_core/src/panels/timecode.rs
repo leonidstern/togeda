@@ -71,14 +71,14 @@ pub fn tc_to_frames(text: &str, r: Rate) -> Option<f64> {
 pub const FRAME_SLACK: f64 = 1e-3;
 /// The picture's frame (from its first) heard at song second `t`, its first frame at song second `at`.
 pub fn frame_at(at: f64, r: Rate, t: f64) -> f64 { ((t - at) * r.fps + FRAME_SLACK).floor() }
-/// The song second where frame `f` of the picture starts.
-pub fn time_of_frame(at: f64, r: Rate, f: f64) -> f64 { at + f / r.fps }
 /// The timecode at song second `t` of a picture whose first frame (timecode `tc`, in frames) plays at `at`.
 pub fn tc_at(tc: f64, at: f64, r: Rate, t: f64) -> String { frames_to_tc((tc + frame_at(at, r, t)).max(0.0), r) }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// The song second where frame `f` of the picture starts.
+    fn time_of_frame(at: f64, r: Rate, f: f64) -> f64 { at + f / r.fps }
     #[test]
     fn round_trips() {
         let r25 = RATES[2].2;

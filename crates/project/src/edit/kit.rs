@@ -609,7 +609,7 @@ pub fn b64_decode(s: &str) -> Option<Vec<u8>> {
 
 /// An XML property list value, as plist.ts reads it (data and dates kept as nothing).
 #[derive(Clone, Debug)]
-enum Pv { S(String), I(f64), R(f64), B(bool), D(Vec<(String, Pv)>), A(Vec<Pv>), Other }
+enum Pv { S(String), I(f64), R(f64), B, D(Vec<(String, Pv)>), A(Vec<Pv>), Other }
 type Tok = (bool, String, bool, String);
 
 fn plist_text(toks: &[Tok], i: &mut usize) -> Option<String> {
@@ -649,8 +649,7 @@ fn plist_value(toks: &[Tok], i: &mut usize) -> Option<Pv> {
         "string" => Some(Pv::S(plist_text(toks, i)?)),
         "integer" => Some(Pv::I(plist_text(toks, i)?.trim().parse::<f64>().unwrap_or(f64::NAN))),
         "real" => Some(Pv::R(plist_text(toks, i)?.trim().parse::<f64>().unwrap_or(f64::NAN))),
-        "true" => { *i += 1; Some(Pv::B(true)) }
-        "false" => { *i += 1; Some(Pv::B(false)) }
+        "true" | "false" => { *i += 1; Some(Pv::B) }
         "data" | "date" => { plist_text(toks, i)?; Some(Pv::Other) }
         _ => None,
     }

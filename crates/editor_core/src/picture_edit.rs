@@ -236,12 +236,6 @@ impl Person {
     pub fn save(&self) { crate::prefs::set(KEY, self.to_json()); }
 }
 
-/// The picture window's sizes (Quarter, Half, Actual, Double): a share of the picture's own width.
-pub const SIZES: [(&str, f64); 4] = [("Quarter Size", 0.25), ("Half Size", 0.5), ("Actual Size", 1.0), ("Double Size", 2.0)];
-/// The docked picture's height for a size: the picture's own height times the scale, kept between 120 px and what's
-/// left of the window (`room`).
-pub fn dock_height(pic_h: u32, scale: f64, room: f32) -> f32 { ((pic_h as f64 * scale) as f32).clamp(120.0, room.max(120.0)) }
-
 #[cfg(test)]
 mod tests {
     #[test]
@@ -341,8 +335,6 @@ mod tests {
         p.scale = Some(0.5);
         assert_eq!(Person::from_json(&p.to_json()), p);
         assert_eq!(Person::from_json(&json!({ "offset": 99999 })).offset, 0.0);
-        assert_eq!(dock_height(1080, 0.25, 800.0), 270.0);
-        assert_eq!(dock_height(1080, 2.0, 800.0), 800.0);
     }
 
     #[test]

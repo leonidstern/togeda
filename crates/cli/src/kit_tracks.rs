@@ -14,14 +14,14 @@ pub fn track_hits(s: &Song, id: &str) -> Vec<TrackHit> {
     let mut out = vec![];
     for c in s.clips.iter().filter(|c| c.span.t == id && c.lane.is_none() && c.notes.is_some() && !c.mute) {
         let (o, b) = (c.span.o / f, c.span.o / f + c.span.n / f);
-        for n in played_in(c, o, b) { if n.off { continue; } out.push(TrackHit { tick: c.span.s + n.t.max(o) - o, end: c.span.s + (n.t + n.d).min(b) - o, p: n.p, v: n.v }); }
+        for n in played_in(c, o, b) { if n.off { continue; } out.push(TrackHit { tick: c.span.s + n.t.max(o) - o, end: c.span.s + (n.t + n.d).min(b) - o, p: n.p }); }
     }
     out.sort_by(|a, b| a.tick.partial_cmp(&b.tick).unwrap().then(a.p.cmp(&b.p)));
     out
 }
 /// A source track's note as heard: song ticks, pitch and velocity.
 #[derive(Clone, Debug)]
-pub struct TrackHit { pub tick: f64, pub end: f64, pub p: i64, pub v: i64 }
+pub struct TrackHit { pub tick: f64, pub end: f64, pub p: i64 }
 pub fn instrument_of(t: &Track) -> bool {
     let Some(s) = t.fx.first() else { return false };
     t.midi && s.inst && !(t.off || s.bypass || s.rack.as_ref().is_some_and(|r| t.racks.iter().any(|x| &x.id == r && x.bypass)))

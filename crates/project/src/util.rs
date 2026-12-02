@@ -65,7 +65,6 @@ pub fn or_sha(v: Option<&V>) -> Option<String> {
     schema::is_sha(&s).then_some(s)
 }
 pub fn peer() -> &'static crate::peer::Peer { &PEER }
-pub fn vnum(v: &Value) -> Option<f64> { v.as_f64() }
 pub fn utf16_prefix(s: &str, n: usize) -> String {
     if s.encode_utf16().count() <= n { return s.to_string(); }
     let units: Vec<u16> = s.encode_utf16().take(n).collect();

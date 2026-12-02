@@ -370,7 +370,6 @@ impl Editor {
         self.fresh();
         Ok(())
     }
-    pub fn export_updates(&self, from: &loro::VersionVector) -> Vec<u8> { self.doc.export(loro::ExportMode::updates(from)).unwrap_or_default() }
     pub fn export_snapshot(&self) -> Vec<u8> { self.doc.commit(); self.doc.export(loro::ExportMode::Snapshot).unwrap_or_default() }
 
     // ---------- tree and maps ----------
@@ -409,7 +408,6 @@ impl Editor {
         go(self, self.tree().roots(), 0)
     }
     pub(crate) fn index_of(&self, n: TreeID) -> usize { self.siblings(n).iter().position(|x| *x == n).unwrap_or(0) }
-    pub fn tree_id_string(t: TreeID) -> String { t.to_string() }
 
     // ---------- protection (Protect Track) ----------
 

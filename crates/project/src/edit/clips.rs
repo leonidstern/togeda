@@ -616,45 +616,6 @@ impl Editor {
         self.doc.get_map("files").insert(hash, lobj(p)).unwrap();
         if commit { self.commit(); }
     }
-    /// A file's stored value as it is, with `folder` and `deleted` as given (model.ts rawFile).
-    fn file_value(f: &ProjectFile, folder: Option<&str>, deleted: bool) -> LoroValue {
-        let mut p = vec![("name", LoroValue::from(f.name.as_str())), ("frames", lnum(f.frames)), ("folder", folder.map_or(LoroValue::Null, LoroValue::from)), ("by", LoroValue::from(f.by.as_str())), ("at", lnum(f.at))];
-        if let Some(s) = f.stamp { p.push(("stamp", lnum(s))); }
-        if deleted { p.push(("deleted", LoroValue::Bool(true))); }
-        lobj(p)
-    }
-    /// Moves files into a folder (None: the top level) for everyone (model.ts moveFiles).
-    pub fn move_files(&mut self, hashes: &[String], folder: Option<&str>) {
-        let song = self.song();
-        for h in hashes {
-            if let Some(f) = song.files.iter().find(|x| &x.hash == h).filter(|f| f.folder.as_deref() != folder) {
-                self.doc.get_map("files").insert(h, Self::file_value(f, folder, false)).unwrap();
-            }
-        }
-        self.commit();
-    }
-    /// A new folder in Project Audio, after the others (model.ts addFolder). Returns its id.
-    pub fn add_folder(&mut self, name: &str) -> String {
-        let id = self.new_id();
-        let pos = self.song().folders.iter().map(|f| f.pos + 1.0).fold(0.0, f64::max);
-        self.doc.get_map("folders").insert(&id, lobj(vec![("name", LoroValue::from(name)), ("pos", lnum(pos))])).unwrap();
-        self.commit();
-        id
-    }
-    pub fn rename_folder(&mut self, id: &str, name: &str) {
-        let Some(f) = self.song().folders.iter().find(|x| x.id == id).cloned() else { return };
-        self.doc.get_map("folders").insert(id, lobj(vec![("name", LoroValue::from(name)), ("pos", lnum(f.pos))])).unwrap();
-        self.commit();
-    }
-    /// Removes a folder; its files go back to the top level (model.ts deleteFolder).
-    pub fn delete_folder(&mut self, id: &str) {
-        let song = self.song();
-        for f in song.files.iter().filter(|f| f.folder.as_deref() == Some(id)) {
-            self.doc.get_map("files").insert(&f.hash, Self::file_value(f, None, f.deleted)).unwrap();
-        }
-        self.doc.get_map("folders").delete(id).unwrap();
-        self.commit();
-    }
     /// Takes files out of the list for everyone.
     pub fn delete_files(&mut self, hashes: &[String]) {
         let song = self.song();

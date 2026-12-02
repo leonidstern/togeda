@@ -441,7 +441,6 @@ fn music(rest: &[String], agent: &str, dry: bool, as_json: bool, wrap: Wrap) -> 
 /// A number or null in a template string, as JavaScript writes it.
 fn jn(j: Option<&J>) -> String { match j { Some(J::Num(x)) => num(*x), Some(J::Null) | None => "null".into(), Some(J::Str(t)) => t.clone(), _ => String::new() } }
 
-#[allow(dead_code)]
 fn _unused(_: Out) {}
 
 // ---------- patterns ----------
