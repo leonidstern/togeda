@@ -268,8 +268,16 @@ impl Timeline {
         let t = pulse_clock().elapsed().as_secs_f32() % PULSE_S / PULSE_S;
         1.0 - 0.45 * (0.5 - 0.5 * (t * std::f32::consts::TAU).cos())
     }
-    /// Whether the insert line pulses now: there is one and nothing plays.
-    pub(crate) fn insert_pulses(&self, cx: &gpui::App) -> bool { !self.want_playing && self.insert(cx).is_some() }
+    /// Whether the insert line pulses now: there is one, nothing plays and it is inside the lanes' width (scrolled
+    /// away, it doesn't keep the timeline redrawing; the next render after scrolling back starts it again).
+    pub(crate) fn insert_pulses(&self, cx: &gpui::App) -> bool {
+        if self.want_playing { return false; }
+        let Some(i) = self.insert(cx) else { return false };
+        let (_, _, aw, _) = self.area.get();
+        if aw <= 0.0 { return true; }
+        let x = self.view.lanes_x() + ((i.tick / PPQ - self.view.x_beats) * self.view.ppb) as f32;
+        x >= self.view.lanes_x() - 1.0 && x <= aw + 1.0
+    }
     /// While an insert line shows and nothing plays, the timeline redraws about 20 times a second for its pulse
     /// (playing redraws every frame anyway).
     pub(crate) fn insert_keep_pulsing(&mut self, cx: &mut Context<Self>) {

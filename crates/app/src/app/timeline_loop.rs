@@ -166,6 +166,8 @@ impl Timeline {
         self.view.ppb = s.ppb;
         self.view.playhead = s.playhead;
         self.stopped_at = s.playhead;
+        // The other window's place wins over this alternative's saved Play start.
+        self.play_from = None;
         if let Some(l) = Loop::from_json(&s.looped) { self.set_loop(l, true, cx); }
         self.autoplay = s.playing;
     }
