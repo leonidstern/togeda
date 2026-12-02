@@ -194,6 +194,9 @@ fn new_project(a: &Args, agent: &str) -> Result<String> {
         let from = from.clone().unwrap_or_else(|| "true".into());
         let src = open(&from)?;
         let sg = src.ed.song();
+        // (a rack on a return or Main isn't copied: refused rather than its plug-ins coming loose)
+        let racked = sg.returns.iter().find(|t| !t.racks.is_empty()).map(|t| t.name.clone()).or_else(|| sg.main.as_ref().filter(|m| !m.racks.is_empty()).map(|_| "Main".to_string()));
+        if let Some(name) = racked { bail!("new --from: {name} has a rack, which a template doesn't copy yet (ungroup it in the template first)"); }
         // Plug-ins on returns and Main come with their settings (a track's own are copyTracksFrom's: not ported).
         let copy_fx = |ed: &mut Editor, from: &togeda_project::types::Track, to: &str| {
             for f in &from.fx {

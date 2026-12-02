@@ -48,6 +48,8 @@ pub fn alt(rest: &[String], as_json: bool, wrap: Wrap) -> Result<String> {
     if path.is_empty() { bail!("usage: togeda alt <project> [list | new \"<name>\" | rename \"<name>\" \"<new name>\"]"); }
     let file = song_file_of(&path)?;
     let main = main_dir_of(main_file_of(&path)?.parent().unwrap_or(Path::new("")));
+    // (new and rename write into the project's folder: a run asked from a comment checks it first, as a save does)
+    if op == "new" || op == "rename" { crate::project::writable(&main_file_of(&path)?, &basename(&main))?; }
     match op.as_str() {
         "list" => {
             let all = alternatives_in(&main);

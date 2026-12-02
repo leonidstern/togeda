@@ -299,7 +299,7 @@ fn stock_sounds(o: &crate::project::Open) -> Result<Vec<Stock>> {
             crate::render::bounce_song(o, &sg, &crate::render::BounceOpts { out: Some(stem.clone()), track: Some(t.name.clone()), from: Some(crate::view::bar(&sg, from)), to: Some(crate::view::bar(&sg, to)), from_tick: Some(from), to_tick: Some(to), tail: 0.0, tail_given: true, dry: true, ..Default::default() })?;
             let mut files = vec![stem.clone()];
             files.extend(lib.iter().cloned());
-            let mut feats = crate::ops_hear::features_for(&files)?;
+            let mut feats = crate::ops_hear::features_for(&files, Some(&stem))?;
             let Some(i) = feats.iter().position(|x| x.0 == stem) else { continue };
             let me = feats.remove(i).1;
             let ranked = crate::ops_hear::rank(&me, &feats, "all");

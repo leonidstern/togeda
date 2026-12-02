@@ -303,6 +303,9 @@ impl Editor {
                     a.fades = Some(f);
                 }
                 for w in &b.wm { m.insert(&format!("wm:{}", w.f), lnum(w.b)).unwrap(); }
+                // (the working copy keeps the markers now stored, so a third piece's join measures with them)
+                let keys: Vec<(String, f64)> = a.wm.iter().filter(|w| !b.wm.iter().any(|x| x.f == w.f)).chain(b.wm.iter()).map(|w| (format!("wm:{}", w.f), w.b)).collect();
+                a.wm = crate::tempo::read_markers(keys.iter().map(|(k, v)| (k.as_str(), *v)));
                 if let Some(bm) = self.clip(&b.id) { bm.insert("deleted", lobj(vec![("by", LoroValue::from(user.as_str())), ("at", lnum(self.now()))])).unwrap(); }
                 joined += 1;
                 i += 1;

@@ -1295,7 +1295,7 @@ const script = [
       B(["{P}", "--track", "kick"]), B(["{P}", "--stems"]), B(["{P}", "{R}/pstems", "--stems", "--from", "1", "--to", "3", "--json"]), B(["{P}", "--dry"]), B(["{P}", "--app"], { hdump: false }), B(["{P}", "--app", "--track", "kick"], { hdump: false }), B(["{P}", "--app", "--dry"]), B(["{P}", "--app", "--from", "2"], { env: { ...env, TOGEDA_PACKAGED: "1" }, hdump: false }), // the Togeda app is driven through togeda-agent.mjs (fails the same on both without the app)
       B(["{P}", "--track", "Sub Bass"]),
       ...(() => {
-        const P = (args, o = {}) => W("process", args, { env: { ...env, TOGEDA_PARITY_NOW: "1700000000", NODE_OPTIONS: `--require ${join(HERE, "freeze-date.cjs")}` }, rdump: false, ...o });
+        const P = (args, o = {}) => W("process", args, { env: { ...env, TOGEDA_PARITY_NOW: "1700000000", NODE_OPTIONS: `--require ${JSON.stringify(join(HERE, "freeze-date.cjs"))}` }, rdump: false, ...o });
         return [
           P(["{P}", "#{pad}", T]), P(["{P}", "#{pad}", T, "--param", "gain=0.25"]), P(["{P}", "#{snare}", "--like", "kick/1", "--json"]),
           P(["{P}", "#{kick1}", "#{kick2}", T]), P(["{P}", T]), P(["{P}", "#{pad}"]), P(["{P}", "#{keys}", T]), P(["{P}", "#{pad}", T, "--param", "x"]),
@@ -1493,7 +1493,7 @@ const script = [
       set(["send", "{P}", "kick", "A", "-6"]), set(["send", "{P}", "snare", "B", "-12", "--pre"]), set(["group", "{P}", "Drums", "kick,snare"]),
       set(["warp", "{P}", "#{pad}", "on", "--bpm", "100"]), set(["auto", "{P}", "pad", "vol", "1=0", "3=-9", "6=-60"]), set(["auto", "{P}", "snare", "pan", "2=-1", "4=1"]),
       set(["mix", "{P}", "pad", "--volume", "-7.3", "--pan", "0.37"]), set(["gain", "{P}", "#{pad}", "-3.7"]),
-      D(["{R}/rich.dawproject"], { zip: "rich.dawproject" }), D(["{R}/rich.dawproject", "--json"], { zip: "rich.dawproject" }),
+      D(["{R}/rich.dawproject"], { zip: "rich.dawproject" }), D(["{R}/rich-json.dawproject", "--json"], { zip: "rich-json.dawproject" }),
       D([]), D([], { tree: true }), D(["{R}/nosuchdir/x.dawproject"]), D(["{R}"]),
       S("export", ["export", "{P}"]), S("export", ["export", "{P}", "--nope"]),
     ];
@@ -1623,7 +1623,9 @@ for (const [i, step] of script.entries()) {
       if (!existsSync(fa) || !existsSync(fb)) fails.push(`zip ${step.zip}: ${existsSync(fa)} / ${existsSync(fb)}`); else { const [ea, eb] = [entries(fa), entries(fb)]; if (ea !== eb) fails.push(`zip entries differ:\n${firstDiff(ea, eb)}`); }
     }
 
-    if (step.cmp) { const [fa, fb] = [join(A.root, step.cmp), join(B.root, step.cmp)]; if (!existsSync(fa) || !existsSync(fb)) fails.push(`file ${step.cmp}: ${existsSync(fa)} / ${existsSync(fb)}`); else if (readFileSync(fa, "utf8").replace(/"at": "\d{4}-[^"]*"/g, "\"at\": <T>") !== readFileSync(fb, "utf8").replace(/"at": "\d{4}-[^"]*"/g, "\"at\": <T>")) fails.push(`file ${step.cmp} differs`); }
+    // A written file: a JSON store as text with its time stamps masked, anything else (MIDI, video) byte for byte.
+    const same = (fa, fb) => step.cmp.endsWith(".json") ? readFileSync(fa, "utf8").replace(/"at": "\d{4}-[^"]*"/g, "\"at\": <T>") === readFileSync(fb, "utf8").replace(/"at": "\d{4}-[^"]*"/g, "\"at\": <T>") : !Buffer.compare(readFileSync(fa), readFileSync(fb));
+    if (step.cmp) { const [fa, fb] = [join(A.root, step.cmp), join(B.root, step.cmp)]; if (!existsSync(fa) || !existsSync(fb)) fails.push(`file ${step.cmp}: ${existsSync(fa)} / ${existsSync(fb)}`); else if (!same(fa, fb)) fails.push(`file ${step.cmp} differs`); }
     for (const [k, re] of Object.entries(step.cap ?? {})) { const ma = re.exec(ra.out), mb = re.exec(rb.out); if (ma) A.vars[k] = ma[1]; if (mb) B.vars[k] = mb[1]; }
   }
   if (step.newDir && ra.code === 0 && rb.code === 0) {

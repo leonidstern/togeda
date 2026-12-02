@@ -60,7 +60,8 @@ pub(crate) fn profile_third(p: &Value) -> Result<Option<(Vec<f64>, usize)>> {
             if f.exists() { serde_json::from_str(&std::fs::read_to_string(&f)?).ok() } else { None }
         } else if std::path::Path::new(file).exists() { Some(render_json(&["music", file])?) } else { None };
         if let Some(db) = mu.as_ref().and_then(|m| m["ear"]["third"]["db"].as_array()) {
-            if db.len() == THIRD_HZ.len() { rows.push(db.iter().map(|x| x.as_f64().unwrap_or(f64::NAN)).collect()); }
+            // (a row with a band missing, null for a silent one, would spoil that band's average: left out)
+            if db.len() == THIRD_HZ.len() && db.iter().all(|x| x.as_f64().is_some_and(f64::is_finite)) { rows.push(db.iter().map(|x| x.as_f64().unwrap_or(f64::NAN)).collect()); }
         }
     }
     if rows.is_empty() { return Ok(None); }

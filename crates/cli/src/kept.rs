@@ -51,7 +51,9 @@ pub fn warm_pending() -> bool { !WARM_SOON.lock().unwrap_or_else(|e| e.into_inne
 /// Keeps the project for the next command (under a serve; anywhere else it is just dropped by the caller).
 pub fn put(o: Open) {
     if !SERVING.load(Ordering::Relaxed) { return; }
-    let at = stamp(&o.file);
+    // The file as this project last read or saved it, not as it is now: a write by someone else since (the window,
+    // another togeda) makes the next command open the file again instead of taking this copy as current.
+    let Some(at) = o.read else { return };
     let mut k = KEPT.lock().unwrap_or_else(|e| e.into_inner());
     k.retain(|(f, _, _)| *f != o.file);
     if k.len() >= MAX { k.remove(0); }

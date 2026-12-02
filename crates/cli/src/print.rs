@@ -268,10 +268,12 @@ pub fn fx_automation(s: &Song, node: &str) -> Vec<(String, Vec<(String, J)>)> {
 }
 
 /// The chain as the page sends it for a render (bridge render chains: every block processed).
-pub fn slots_of(o: &Open, s: &Song, t: &Track, upto: Option<usize>) -> Result<Vec<J>> {
+/// `upto` (analyze --at): only the slots up to it play, each as the project has it; with its `force` the slot `upto`
+/// itself plays even when it's off in the project.
+pub fn slots_of(o: &Open, s: &Song, t: &Track, upto: Option<(usize, bool)>) -> Result<Vec<J>> {
     let auto = fx_automation(s, &t.id);
     t.fx.iter().enumerate().map(|(i, sl)| {
-        let bypass = match upto { Some(u) => i > u || (i < u && fx_off(t, sl)), None => fx_off(t, sl) };
+        let bypass = match upto { Some((u, force)) => i > u || ((i < u || !force) && fx_off(t, sl)), None => fx_off(t, sl) };
         let a = auto.iter().find(|e| e.0 == sl.key).map_or(J::Obj(vec![]), |e| J::Obj(e.1.clone()));
         let params = J::Obj(js_key_order(sl.params.keys()).into_iter().map(|k| (k.clone(), J::Num(sl.params[k]))).collect());
         Ok(obj(vec![("key", s_(&sl.key)), ("plugin", s_(&sl.plugin)), ("bypass", J::Bool(bypass)), ("by", s_(&sl.by)), ("params", params), ("auto", a),

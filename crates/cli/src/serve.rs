@@ -260,12 +260,16 @@ fn warm_one(file: &std::path::Path) {
     let Ok(o) = crate::project::open_with(&file.to_string_lossy(), false) else { return };
     let key = crate::render::playing_plugins(&o.ed.song(), None).join("\n");
     if key.is_empty() || crate::host::host_bin().is_none() { return; }
-    {
-        let mut w = WARMED.lock().unwrap_or_else(|e| e.into_inner());
-        match w.iter_mut().find(|e| e.0 == file) { Some(e) if e.1 == key => return, Some(e) => e.1 = key.clone(), None => w.push((file.to_path_buf(), key)) }
-    }
+    if WARMED.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|e| e.0 == file && e.1 == key) { return; }
     match crate::ops_render::warm_text(&o) {
-        Ok(w) => { println!("{}: {w}", o.name); let _ = std::io::stdout().flush(); }
+        Ok(w) => {
+            // (only a warm-up that printed counts: one that failed or found the host taken is tried again next time)
+            if w.starts_with("warm:") {
+                let mut ws = WARMED.lock().unwrap_or_else(|e| e.into_inner());
+                match ws.iter_mut().find(|e| e.0 == file) { Some(e) => e.1 = key, None => ws.push((file.to_path_buf(), key)) }
+            }
+            println!("{}: {w}", o.name); let _ = std::io::stdout().flush();
+        }
         Err(e) => eprintln!("{}: warm-up failed: {e}", o.name),
     }
 }
@@ -294,6 +298,11 @@ pub fn serve_cmd(rest: &[String]) -> Result<()> {
     unsafe { libc::signal(libc::SIGTERM, on_signal as *const () as usize); libc::signal(libc::SIGINT, on_signal as *const () as usize); }
     // The bundle it runs and the settings it runs with: launchers on the same bundle and settings hand their commands over.
     let me = obj(vec![("port", n(at as f64)), ("pid", n(std::process::id() as f64)), ("bundle", s(b.0.clone())), ("mtime", n(b.1)), ("env", s(env_key())), ("auto", J::Bool(auto)), ("key", s(key.clone()))]).compact();
+    // A relative plug-in host is the one in the folder serve started in: a warm-up runs beside a request that has moved
+    // into its launcher's folder. (after the note's settings, which launchers compare as they were given)
+    if let Ok(h) = std::env::var("TOGEDA_PLUGIN_HOST") {
+        if !h.is_empty() && std::path::Path::new(&h).is_relative() { std::env::set_var("TOGEDA_PLUGIN_HOST", crate::util::resolve(&h)); }
+    }
     // Readable by the person only (it holds the key); chmod too, for a note an older serve left readable.
     // (written to a new file that is 0600 from the start, then moved over the old note: the key is never in a readable file)
     let note = |f: &PathBuf| -> Result<()> {

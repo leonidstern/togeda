@@ -601,7 +601,8 @@ fn stat_of(f: &str) -> Option<(f64, f64)> {
     Some((m.len() as f64, m.mtime() as f64 * 1000.0 + m.mtime_nsec() as f64 / 1e6))
 }
 /// similar.ts featuresFor: fingerprints from ~/.togeda/similar/features-5.json or `togeda-render features`, in parallel.
-pub(crate) fn features_for(files: &[String]) -> Result<Vec<(String, Value)>> {
+/// `temp`: a file made for this command only (a bounce), read but not kept in the cache.
+pub(crate) fn features_for(files: &[String], temp: Option<&str>) -> Result<Vec<(String, Value)>> {
     let dir = keep_dir().join("similar");
     let cache_file = dir.join("features-5.json");
     let cache: serde_json::Map<String, Value> = match std::fs::read_to_string(&cache_file) {
@@ -640,8 +641,9 @@ pub(crate) fn features_for(files: &[String]) -> Result<Vec<(String, Value)>> {
                 let spawned = ran.is_ok();
                 let feat = ran.ok().and_then(|o| serde_json::from_slice::<Value>(&o.stdout).ok()).filter(|j| j.is_object() && !j.get("error").is_some_and(|e| !e.is_null() && e != &Value::Bool(false) && e != &Value::from("")));
                 let mut d = done.lock().unwrap();
-                // (kept only when the renderer ran and the file stayed the one it read)
-                if let (true, Some((size, mtime)), true) = (spawned, stat_of(f), before == stat_of(f)) { d.2.insert(f.clone(), serde_json::json!({ "size": size, "mtime": mtime, "f": feat })); }
+                // (kept only when the renderer ran and the file stayed the one it read; `temp`, a bounce made for this
+                // command and gone after it, isn't kept)
+                if let (true, Some((size, mtime)), true, false) = (spawned, stat_of(f), before == stat_of(f), temp == Some(f.as_str())) { d.2.insert(f.clone(), serde_json::json!({ "size": size, "mtime": mtime, "f": feat })); }
                 d.1.push((f.clone(), feat));
                 d.0 += 1;
                 if all > 50 && d.0.is_multiple_of(50) { eprint!("\rreading {}/{} files…{}", d.0, all, if d.0 == all { "\n" } else { "" }); }
@@ -703,6 +705,8 @@ fn similar(rest: &[String], as_json: bool) -> Result<String> {
     let reference = a.pos.first().map(|p| home(p));
     let Some(mut reference) = reference.filter(|p| p.exists()) else { bail!("usage: togeda similar <audio file | project> [--in <folder>] [--by timbre|rhythm|harmony] [--max n]") };
     let mut rs = reference.to_string_lossy().to_string();
+    // (what --json names as the reference: the project given, not its bounce, which is gone when the command ends)
+    let given = rs.clone();
     let mut tidy_tmp: Option<Tidy> = None;
     // A project: its mix as it plays now (bounced dry, so no plug-in host is needed), against the library.
     if rs.ends_with(".togeda") || (reference.is_dir() && std::fs::read_dir(&reference).is_ok_and(|r| r.flatten().any(|e| e.file_name().to_string_lossy().ends_with(".togeda")))) {
@@ -721,7 +725,7 @@ fn similar(rest: &[String], as_json: bool) -> Result<String> {
     let files: Vec<String> = audio_under(&roots, 20000).into_iter().filter(|f| *f != rs).collect();
     let t0 = std::time::Instant::now();
     let all: Vec<String> = std::iter::once(rs.clone()).chain(files).collect();
-    let mut feats = features_for(&all)?;
+    let mut feats = features_for(&all, tidy_tmp.as_ref().map(|_| rs.as_str()))?;
     let Some(rf) = feats.iter().find(|x| x.0 == rs).map(|x| x.1.clone()) else { bail!("can't read {rs}") };
     feats.retain(|x| x.0 != rs);
     let by = a.str("by").unwrap_or_else(|| "all".into());
@@ -731,7 +735,7 @@ fn similar(rest: &[String], as_json: bool) -> Result<String> {
     let upto = if max.is_nan() { 0 } else if max < 0.0 { (ranked.len() as f64 + max.trunc()).max(0.0) as usize } else { (max.trunc() as usize).min(ranked.len()) };
     let ranked = &ranked[..upto];
     if as_json {
-        return Ok(obj(vec![("reference", s(rs.clone())), ("compared", n(feats.len() as f64)), ("by", s(by.clone())),
+        return Ok(obj(vec![("reference", s(given)), ("compared", n(feats.len() as f64)), ("by", s(by.clone())),
             ("closest", arr(ranked.iter().map(|(f, d, ps)| obj(vec![("file", s(f.clone())), ("distance", n(*d)), ("parts", J::Obj(ps.iter().map(|(k, v)| (k.to_string(), n(*v))).collect()))])).collect()))]).pretty());
     }
     let h = home_dir();
@@ -995,7 +999,7 @@ fn sounds(rest: &[String], agent: &str, dry: bool, as_json: bool, wrap: Wrap) ->
         let r = home(like);
         let rs = r.to_string_lossy().to_string();
         let all: Vec<String> = std::iter::once(rs.clone()).chain(list.iter().map(|x| x.path.clone())).collect();
-        let mut feats = features_for(&all)?;
+        let mut feats = features_for(&all, None)?;
         let Some(rf) = feats.iter().find(|x| x.0 == rs).map(|x| x.1.clone()) else { bail!("--like: can't read {like}") };
         feats.retain(|x| x.0 != rs);
         let by = a.str("by").unwrap_or_else(|| "all".into());

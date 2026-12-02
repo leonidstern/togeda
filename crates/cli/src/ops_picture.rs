@@ -127,6 +127,8 @@ pub fn picture(rest: &[String], agent: &str, as_json: bool, dry: bool) -> Result
                 o.ed.doc.commit();
                 drop(_names);
                 if !dry {
+                    // (a run asked from a comment checks the project before its file goes in, as the save would)
+                    crate::project::writable(&o.file, &o.name)?;
                     copy_in(&file, &o.dir.join("Picture").join(&base), false)?;
                     save(&mut o)?;
                 }
@@ -185,6 +187,8 @@ pub fn picture(rest: &[String], agent: &str, as_json: bool, dry: bool) -> Result
             o.ed.doc.commit();
             drop(names);
             // The file first, then the song: a window that takes the song in finds the file there.
+            // (a run asked from a comment checks the project before its file goes in, as the save would)
+            if !dry { crate::project::writable(&o.file, &o.name)?; }
             if !dry && a.has("attach") { copy_in(&file, &o.dir.join("Picture").join(&base), true)?; }
             if !dry { save(&mut o)?; }
         }

@@ -125,26 +125,39 @@ plug-in host only through `RENDER`, `PICTURE` and `HOST` in run.mjs. The manual 
 
 ## Not yet ported
 
-Still Node only: the parts listed under each command below (kit pads in `offer`, `new --from` with plug-ins on a template's
-tracks, serve keeping warmed chains loaded, and `fx patch --like --audition`). `bounce --app` is ported but only runs with the Mac app.
+Still Node only. Each stops with a plain message, most with "isn't ported to the Rust CLI yet (use the Node togeda)":
 
-Render commands ported (they run `togeda-render` as a subprocess, `TOGEDA_RENDER` names it): `bounce`, `heal`, `cut`,
-`normalize`, `reverse`, `consolidate`, `export --m4a`. The snapshot handed to the tool is built by `togeda-snapshot` from the
-full reader and matches the Node CLI byte for byte (parity compares it through a fake render tool). A chain with plug-ins
+- `fx … patch --like … --audition` (it plays the candidates through the plug-in host; `--like` without it is ported);
+- `check --mix` (hearing a bounce against the score plan) and `score --cues picture`;
+- `fx map|tweak` (they measure every control through the host) and a drum kit slot's settings (`togeda-audio:` sounds
+  put in; a kit's own state is written by `kit`, which is ported);
+- `library fx-vibes|sound-map|map-all|omni-units` (they play every sound through the host and measure it; they say
+  "togeda library map <plug-in> first" as Node does, else refuse) and `library freesound <words>` (the search);
+- `offer` on a track with a kit (its pads);
+- `new --from` with plug-ins or take lanes on a template's tracks, or a rack on its returns or Main;
+- `serve` keeping plug-in chains loaded between bounces (an idle serve does warm a project it saw into the print cache).
+
+Render commands (they run `togeda-render` as a subprocess, `TOGEDA_RENDER` names it): `bounce`, `heal`, `cut`,
+`normalize`, `reverse`, `consolidate`, `export --m4a` and `export --dawproject` (dawproject.rs; the 10 ** (db / 20)
+gains use V8's own pow, `togeda_snapshot::pow::js_pow`, bit for bit; plug-in settings files are not covered by parity
+here, as the fixture has no plug-ins). The snapshot handed to the tool is built by `togeda-snapshot` from the full
+reader and matches the Node CLI byte for byte (parity compares it through a fake render tool). A chain with plug-ins
 that play is printed through the plug-in host (src/print.rs: routing levels side by side, the print cache at
-`Bounced Files/.render/print-cache` keyed like Node's), so `bounce`, `consolidate` and `commit` work with plug-ins; parity runs
-them against a stand-in host (parity/fake-host.mjs). Printing with the Togeda app (`bounce --app`) isn't ported. `export --dawproject` is ported (dawproject.rs; the 10 ** (db / 20) gains use V8's own pow, `togeda_snapshot::pow::js_pow`, bit for bit; plug-in settings files are not covered by parity here, as the fixture has no plug-ins). `conform` (the picture tool) is not ported.
-
-them against a stand-in host (parity/fake-host.mjs). `bounce --app` drives the Togeda app through web/scripts/agent/togeda-agent.mjs (node, as Node does); parity covers its refusals (no app here), not a real export. `export --dawproject` and `conform` (the picture tool) are not ported.
+`Bounced Files/.render/print-cache` keyed like Node's), so `bounce`, `consolidate` and `commit` work with plug-ins;
+parity runs them against a stand-in host (parity/fake-host.mjs). `bounce --app` drives the Togeda app through
+web/scripts/agent/togeda-agent.mjs (node, as Node does); parity covers its refusals (no app here), not a real export.
+`process` (src/process.rs: Render with Plug-in, the print cache keyed like Node's, a 32-bit float WAV with a bext chunk)
+and `warm` run against the stand-in host, with `parity/freeze-date.cjs` and `TOGEDA_PARITY_NOW` fixing the WAV's time
+stamp on both sides.
 
 `loop` is ported, `--in <folder> --save <folder>` (the loop library of WAVs) too. `spectrum`, `level`, `masking`, `ab`,
-`analyze` (plain, `--vs` and `--at`, the last through the plug-in host: parity against the stand-in host), `compare` and `match` are ported (`ops_measure.rs`, `ops_freq.rs`, `ops_compare.rs`,
-`spectrum.rs`); each asks togeda-render through the one function `readbounce::bounce` (the same snapshot path as `bounce`).
-`compare --deep` is ported (`ops_compare_deep.rs`: sections, arrangement, groove, low end, harmony and the ear, against the first
-reference). `compare --taste` is ported too (a `taste check` inside the compare). `match` is Mac only (AUNBandEQ; `--cut` needs the plug-in list,
-untested here), and any of these on a project whose plug-ins play (the plug-in host prints them; `--dry` leaves them out).
-`masking` ends with "guessRole is not defined" on a project with a role-less track, as the Node CLI does today (it calls a
-helper that was removed); the Rust CLI says the same until Node's is fixed.
+`analyze` (plain, `--vs` and `--at`, the last through the plug-in host: parity against the stand-in host), `compare`
+(`--taste` too: a `taste check` inside the compare) and `match` are ported (`ops_measure.rs`, `ops_freq.rs`, `ops_compare.rs`, `spectrum.rs`); each asks
+togeda-render through the one function `readbounce::bounce` (the same snapshot path as `bounce`). `compare --deep` is
+ported (`ops_compare_deep.rs`: sections, arrangement, groove, low end, harmony and the ear, against the first
+reference). `match` is Mac only (AUNBandEQ; `--cut` needs the plug-in list, untested here). `masking` ends with
+"guessRole is not defined" on a project with a role-less track, as the Node CLI does today (it calls a helper that was
+removed); the Rust CLI says the same until Node's is fixed.
 
 MIDI tools ported: `cc`, `scale`, `transform` (all tools, `feel` too: drummers' takes, lean or saved parts), `bars`, `grid`,
 `harmony`, `copy-bars`, `midi-import`, `midi-export`, `role`, `alias` (notes are written through
@@ -154,7 +167,7 @@ Plans ported: `plan` (all of it), `score` (the plan, cues, `--cue-track` and `--
 groups by a part's `group` or by name family at 8+ loose tracks; not `--cues picture`),
 `brief`, `time`. `score --json` lists a stored map's keys in the Rust Loro binding's order, which differs from the JS
 binding's (same keys and values; the harness compares them sorted). `check` without `--mix` (the brief's rules, the
-score plan's chords, cues and energy, the parts, the notes together); `--mix` hears a bounce and isn't ported.
+score plan's chords, cues and energy, the parts, the notes together).
 `vary` (generative/vary.ts with its seeded random numbers, the same notes for the same seed), `groove save|list|remove`
 (saved parts in `$TOGEDA_PATTERNS` or ~/.togeda/patterns/saved, the same bytes; the harness compares the folders),
 `pattern` (a drummer's take from groove-midi, e-gmd or lean, or a saved part, into a clip, onto the project's own drum
@@ -162,14 +175,12 @@ tracks; credits in the Notes and Credits.txt), `tidy` (`--dry`, the groups, and 
 through the plug-in host and togeda-render, as `kit --tracks`). A score file's keys are read
 in JSON.parse's order (`json::JsKeys`), not serde_json's sorted one: parts, cues and bar overrides keep the file's order.
 
-`offer` (src/ops_offer.rs): `--list`, `--keep` and `--clear` for a clip and for a plug-in's list, and new audio options for a
-clip from files or `--cut <file>@<from>-<to>` with `--no-match` (the same options, `orig` entry and document). Level matching, warped clips, mp3 (through
-`togeda-render probe`/`decode`), Freesound ids (src/freesound.rs, the person's key; credits to Credits.txt) and Main's plug-ins
-work. Refused with "isn't ported to the Rust CLI yet": kit pads.
-
-clip from files or `--cut <file>@<from>-<to>`, with each option's level matched to the clip's (`loudDb`) and a warped clip's
-option tempo measured (`togeda-render beats`), or `--no-match`. Refused with "isn't ported to the Rust CLI yet": Freesound
-ids, a plug-in's `--patch`, kit pads and Main's plug-ins.
+`offer` (src/ops_offer.rs): `--list`, `--keep` and `--clear` for a clip and for a plug-in's list. For a clip: new audio
+options from files, Freesound ids (src/freesound.rs, the person's key; credits to Credits.txt) or
+`--cut <file>@<from>-<to>`, each option's level matched to the clip's (`loudDb`) and a warped clip's option tempo
+measured (`togeda-render beats`), or `--no-match`; mp3 goes through `togeda-render probe`/`decode`. For a plug-in (on a
+track, a return or Main): `--now`, `--state <file>`, `--preset <name>` (through the host), `--patch <name>` (a
+Spectrasonics library file, on a copy of the project) and `--keep`. Not kit pads (above).
 
 Plug-ins (src/ops_fx.rs, src/host.rs): `plugins [<search>]` (AU from `togeda-render au`, VST3 and CLAP from the app's scan
 caches in `TOGEDA_APP_DATA`) and `fx` with list, `add` (by name or id, `--at`, instruments only on MIDI tracks), `rack`,
@@ -180,27 +191,14 @@ chain/params/set/state/presets/loadPreset, the one-Omnisphere-at-a-time turn of 
 parameter names, `param` in the plug-in's units (-16dB, 4:1, a word), `show` with the plug-in's own text and its
 `~/.togeda/cache/fx-texts` cache, `presets`/`preset`. The live host can't run in the Linux container: those paths are
 ported and their pure parts unit-tested (frames, base64, unit parsing, preset names), the parity steps that need it run
-only with `TOGEDA_PARITY_HOST`. Not ported (refused with "isn't ported to the Rust CLI yet"): `fx map|tweak` (they measure every control through the
-host), a drum kit slot's settings (`togeda-audio:` sounds put in), `warm`, `process`,
-(the kit prints go through the same host, tested against the stand-in).
-`offer` for a plug-in: `--now`, `--state <file>`, `--preset <name>` (through the host), `--patch <name>` (a Spectrasonics library file, on a copy of the project) and
-`--keep`; not kit pads.
+only with `TOGEDA_PARITY_HOST` (the kit prints go through the same host, tested against the stand-in).
 
 Libraries (src/library.rs, src/omni.rs): `library` with map (host presets only with the host, then the readers for
 Spectrasonics and FabFilter files; Arturia's SQLite index isn't read), search, find, filters, sounds, fx-sounds, export,
 import, forget and `freesound --key`, and `fx … patch|fxrack|effect|omni` (Spectrasonics library files read from their
 `.db` tables, put into the plug-in's saved state with `plutil`, large states by hash through `set_fx_state_hash`), and
-`fx preset` against a mapped library. Not ported: `library fx-vibes|sound-map|map-all|omni-units` (they play every sound
-through the host and measure it; they say "togeda library map <plug-in> first" as Node does, else refuse), Freesound
-search, `patch --like --audition`. Parity: library steps run against made-up `.db` files under a fixture HOME; the steps that load a
-patch into a live plug-in run with `TOGEDA_PARITY_HOST`.
-
-only with `TOGEDA_PARITY_HOST`. Not ported (refused with "isn't ported to the Rust CLI yet"): `fx patch|fxrack|effect|omni|map|tweak`
-(Omnisphere's library files and parameter map), a drum kit slot's settings (`togeda-audio:` sounds put in)
-(a kit's own state is written by `kit`, which is ported).
-`process` (src/process.rs: Render with Plug-in, the print cache keyed like Node's, a 32-bit float WAV with a bext chunk) and `warm` are ported;
-parity runs them against the stand-in host, with `parity/freeze-date.cjs` and `TOGEDA_PARITY_NOW` fixing the WAV's time stamp on both sides.
-`offer` for a plug-in: `--now`, `--state <file>`, `--preset <name>` (through the host) and `--keep`; not `--patch`, kit pads, Freesound.
+`fx preset` against a mapped library. Parity: library steps run against made-up `.db` files under a fixture HOME; the
+steps that load a patch into a live plug-in run with `TOGEDA_PARITY_HOST`.
 
 `watch` (src/live.rs): `watch <project> [--once] [--timeout s] [--json]` (the file's changes with who made them) and `--window`
 (the window's .togeda-events.jsonl, one line per event, local times). `serve` (src/serve.rs): the same local server as
@@ -208,16 +206,13 @@ the Node one, with its guardrails kept exactly (a 0600 note with the key, X-Toge
 another Host, 503 while stopping, `x-togeda-exit` on a 400, one command at a time, `--auto --idle <min>` ends by itself when
 idle, rebuilt or replaced). Every other command first hands itself to a live serve of this same binary (path and time in
 `~/.togeda/serve-<hash>.json`, same settings: `TOGEDA_*`/`DAW_*` except the passed ones) and, finding none, starts one in the
-background (`TOGEDA_AUTOSERVE=0` and `TOGEDA_NO_SERVE=1` stop that), as client.mjs does for Node. Not ported of serve:
-projects kept open between requests (a Rust open is a few ms, so each request opens its project). `serve` and `tui` refuse a run with TOGEDA_GUARD set (see the guard below). Tests: tests/serve_watch.rs
-
-chains (needs `warm`). `serve` and `tui` refuse a run with TOGEDA_GUARD set. Tests: tests/serve_watch.rs
-
 background (`TOGEDA_AUTOSERVE=0` and `TOGEDA_NO_SERVE=1` stop that), as client.mjs does for Node. Projects stay open
-between requests as in Node (src/kept.rs: a project's single-project commands reuse the opened documents while its file's
-time and size are as the last command left them; a failed run, `--dry-run` or unsaved edits drop it; at most 8). Not ported of
-serve: chains kept loaded between bounces (an idle serve does warm a project it saw into the print cache, `TOGEDA_NO_WARM=1` leaves it out; prints take turns in one process). `serve` and `tui` refuse a run with TOGEDA_GUARD set. Tests: tests/serve_watch.rs
-starts the Node CLI beside the Rust one (TOGEDA_NODE names its togeda.mjs) and compares watch's lines and serve's answers.
+between requests as in Node (src/kept.rs: a project's single-project commands reuse the opened document while its file's
+time and size are as that document last read or saved it; a failed run, `--dry-run` or unsaved edits drop it; at most 8).
+An idle serve warms a project it saw into the print cache once its plug-ins change (`TOGEDA_NO_WARM=1` leaves it out; a
+warm-up that failed or found the host taken is tried again next time); prints take turns in one process. `serve` and
+`tui` refuse a run with TOGEDA_GUARD set (see the guard below). Tests: tests/serve_watch.rs starts the Node CLI beside
+the Rust one (TOGEDA_NODE names its togeda.mjs) and compares watch's lines and serve's answers.
 
 `tui` (src/tui.rs): all five views (Arrangement, Mix, Comments, Notes through `grid`, Plug-ins through `plugins` and `fx`),
 help, play and pause (Space bounces the mix through `bounce`, then plays it from the first bar in view with afplay, as Node
@@ -232,31 +227,24 @@ parity run's stand-in render tool and an afplay that waits), Keep/Revert and the
 and `taste add | list | show | remove | check | decide | learn | words | rank`, the profiles, `decisions.jsonl` and `words.json` in
 `TOGEDA_TASTE_DIR` (else ~/.togeda/taste), and the links' kept numbers and daily cap (`links/links.json`). A file is read by
 `togeda-render music` (cached in `music-5/` by path, size and time), a project is bounced dry, read by `togeda-render ear` on its own
-bar lines and by `music` for chords and swing (`hearProject`). Links are only ever played and only with `--on-request`; the
-rules around playing are ported (the gate, a kept track measured again from its kept numbers, the per-site cap, the failure
-lines when `TOGEDA_LISTEN_OFF` is set or togeda-listen isn't there). The vibe read (src/vibe.rs, vibe.ts: space, character, felt
-tempo, layers, harmony colour, motion, story, the browser's words) is ported: `taste add` and played links store it in each song,
-`taste check` says the story and vibe lines, and `fx … patch --like`, `auto --like` and `compare --taste` read it. `auto --shape`
-(duck, ramp, sine, triangle, saw, square) is ported with it (`Editor::edit_auto_range` writes the written range and settles the
-lane's older ones, as `editAuto` does). `fx patch --like … --audition` plays candidates through the plug-in host and is not
-ported; `--like` without it and `--list` are. Not ported, each stops with a plain message:
-- playing a link (togeda-listen's hidden muted player) and reading an album's or playlist's track list;
-- (`taste learn` measures a decision's bars before and after it, and `taste rank <project> #clip --a … --b …` ranks takes on a MIDI
-  clip: both ported; the features come from the dry bounce's ear, which needs no vibe read);
-
-- (links are played now: togeda-listen runs as a subprocess as in Node, up to 5 players, an album's or playlist's track list through `--list`, Ctrl+C stops them; it is only tried against the stand-in `parity/fake-listen.sh`, never the real Mac tool);
-- `taste learn` measuring a decision (the edit's places and the project before and after it; decisions already measured and
-  the "nothing new" answer work), and `taste rank <project> #clip --a … --b …` (takes on a MIDI clip; other `.togeda` files rank);
-- a project with a playing instrument in `listen` / `taste check` (printing needs the plug-in host: `bounce` says so).
-Tests: parity steps `listen`, `taste` and `words` use `parity/fake-render-ear.mjs` (a made-up `ear` and, with `FAKE_EAR=1`, `music`
-with an ear of 6 to 35 bars).
-
-Next in line: `words` hearing the project (needs `bounce` and the ear analysis), `offer`'s level matching.
+bar lines and by `music` for chords and swing (`hearProject`). Links are only ever played and only with `--on-request`:
+togeda-listen runs as a subprocess as in Node (up to 5 players, an album's or playlist's track list through `--list`,
+Ctrl+C stops them), with the gate, a kept track measured again from its kept numbers, the per-site cap and the failure
+lines when `TOGEDA_LISTEN_OFF` is set or togeda-listen isn't there. `taste learn` measures a decision's bars before and
+after it (decisions already measured and the "nothing new" answer too), and `taste rank <project> #clip --a … --b …`
+ranks takes on a MIDI clip (other `.togeda` files rank); their features come from the dry bounce's ear. The vibe read
+(src/vibe.rs, vibe.ts: space, character, felt tempo, layers, harmony colour, motion, story, the browser's words) is
+ported: `taste add` and played links store it in each song, `taste check` says the story and vibe lines, and
+`fx … patch --like`, `auto --like` and `compare --taste` read it. `auto --shape` (duck, ramp, sine, triangle, saw,
+square) comes with it (`Editor::edit_auto_range` writes the range and settles the lane's older ones, as `editAuto` does). A project with a playing instrument in `listen` / `taste check` needs the plug-in host (`bounce` says so).
+Tests: parity steps `listen`, `taste` and `words` use `parity/fake-render-ear.mjs` (a made-up `ear` and, with
+`FAKE_EAR=1`, `music` with an ear of 6 to 35 bars); link playing is only tried against the stand-in
+`parity/fake-listen.sh`, never the real Mac tool.
 
 Inside the ported commands:
 
-- `new --from` copies plug-ins on returns and Main (settings, bypass, state) but refuses a source with plug-ins on its tracks
-  or take lanes, which it doesn't copy yet (tempo, signature, returns, tracks, groups, mixer,
+- `new --from` copies plug-ins on returns and Main (settings, bypass, state) but refuses a source with plug-ins on its tracks,
+  take lanes or a rack on a return or Main, which it doesn't copy yet (Node refuses the racks too; tempo, signature, returns, tracks, groups, mixer,
   routing, sends and the automation lanes' start values do);
 - `import` of mp3 and other non-WAV files goes through `togeda-render probe` (length only);
 - `scene from-sections` on tracks with take lanes; `section ... duplicate|delete|move|copy` and `scene` need no

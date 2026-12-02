@@ -379,7 +379,8 @@ impl W<'_> {
     fn play(&mut self, t: &Track, c: &Clip, s: f64, e: f64) {
         let sg = self.sg;
         let skip = edit::ticks_to_src(sg, c, s - c.span.s, c.span.o);
-        let length = (c.span.n - skip).min(edit::ticks_to_src(sg, c, e - s, c.span.o));
+        // (from where the piece starts: a warped clip's speed there, not at the clip's start)
+        let length = (c.span.n - skip).min(edit::ticks_to_src(sg, c, e - s, c.span.o + skip));
         let Some(blob) = c.blob.as_ref().filter(|b| length > 0.0 && !b.is_empty()) else { return };
         let Some(file) = self.file_for(blob, c.ch, c.gain_db, &c.name, &c.gp) else { self.missing.push(format!("{} on {}", if c.name.is_empty() { "Clip" } else { &c.name }, t.name)); return };
         let offset = c.span.o + skip;
@@ -624,6 +625,7 @@ pub fn export_dawproject(o: &Open, out: Option<&str>) -> Result<String> {
     for (hash, path) in audio_files(o) { pcm.insert(hash, decode_f32(&path)?); }
     let made = write_dawproject(o, &o.name, &pcm)?;
     let path = match out.filter(|p| !p.is_empty()) { Some(p) => crate::util::resolve(p), None => o.dir.join("Bounced Files").join(format!("{}.dawproject", o.name)) };
+    if let Some(d) = path.parent() { std::fs::create_dir_all(d)?; }
     std::fs::write(&path, &made.zip).map_err(|e| {
         let (code, text) = match e.raw_os_error() { Some(2) => ("ENOENT", "no such file or directory"), Some(13) => ("EACCES", "permission denied"), Some(21) => ("EISDIR", "illegal operation on a directory"), _ => return anyhow::anyhow!("{e}") };
         anyhow::anyhow!("{code}: {text}, open '{}'", path.display())

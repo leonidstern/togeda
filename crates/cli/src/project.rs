@@ -75,6 +75,8 @@ pub fn open(path: &str) -> Result<Open> { open_with(path, true) }
 pub fn open_with(path: &str, fresh: bool) -> Result<Open> {
     let file = song_file_of(path)?;
     if fresh { freshen(&file); }
+    // (stamped before the read: a file replaced during it reads as changed later, never the other way round)
+    let read = Some(stamp(&file));
     let parts = read_parts(&file)?;
     let doc = LoroDoc::new();
     doc.import(&parts.song).map_err(|e| anyhow!("song.loro: {e}"))?;
@@ -90,7 +92,6 @@ pub fn open_with(path: &str, fresh: bool) -> Result<Open> {
     if basename(&own) == "Agents" && own.parent().is_some_and(|p| basename(p) == "Backups") { own = own.parent().unwrap().parent().unwrap().to_path_buf(); }
     else if basename(&own) == "Backups" { own = own.parent().unwrap().to_path_buf(); }
     let dir = if own.parent().is_some_and(|p| basename(p) == "Alternatives") { own.parent().unwrap().parent().unwrap().to_path_buf() } else { own.clone() };
-    let read = Some(stamp(&file));
     Ok(Open {
         file, dir, own, ed, project: parts.project.clone().unwrap_or_else(uuid), name, plugins: parts.plugins, versions: parts.versions,
         read, agent: "agent".into(), what: String::new(), read_only: false, comments_changed: false, parts_changed: false,
@@ -212,14 +213,20 @@ fn keep_newest(dir: &Path, n: usize) { for (f, _) in togeda_files_newest(dir).in
 
 static BACKUP_SEQ: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
+/// A run asked from a comment writes only the asked project (guard.rs rec 3): checked by every save, and before a
+/// command writes anything else into a project's folder (a picture's file, an alternative).
+pub fn writable(file: &Path, name: &str) -> Result<()> {
+    if let Some(g) = crate::guard::guard_of() {
+        if !crate::guard::can_write(&g, file, &crate::guard::linked()) { bail!("This run was asked from a comment, so it changes only the asked project: {name} is read-only here (a project link in the person's own ask opens it for changes)."); }
+    }
+    Ok(())
+}
+
 /// Writes the project back: a backup of what was there first (Backups/Agents, the newest 20; Backups/, one every
 /// 5 minutes, the newest 10), then the new file in one move.
 pub fn save(o: &mut Open) -> Result<()> {
     let _lock = with_lock(&o.file)?;
-    // A run asked from a comment writes only the asked project (guard.rs rec 3).
-    if let Some(g) = crate::guard::guard_of() {
-        if !crate::guard::can_write(&g, &o.file, &crate::guard::linked()) { bail!("This run was asked from a comment, so it changes only the asked project: {} is read-only here (a project link in the person's own ask opens it for changes).", o.name); }
-    }
+    writable(&o.file, &o.name)?;
     // Someone wrote the file since this run read it (another agent, the window): their edits merge in (it's a CRDT).
     if o.file.exists() && o.read.is_some_and(|r| r != stamp(&o.file)) {
         let disk = read_parts(&o.file)?;

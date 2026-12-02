@@ -297,9 +297,10 @@ fn analyze_at(o: &Open, spec: &str, from_s: Option<&str>, to_s: Option<&str>) ->
         let at_tick = map.tick_at(at_f);
         let (bpm, sig) = (map.bpm_at(at_tick), map.sig_at(at_tick));
         let turn = t.fx.iter().any(|x| crate::host::takes_turns(&x.plugin, &x.name, &x.vendor));
-        let mut through = |upto: usize, out: &std::path::Path| -> Result<()> {
+        // (`force`: the plug-in looked at plays even when it's off; the ones before it play as the project has them)
+        let mut through = |upto: usize, force: bool, out: &std::path::Path| -> Result<()> {
             if host.is_none() { host = Some(crate::host::Host::open(turn)?); }
-            let slots = slots_of(o, &sg, t, Some(upto))?;
+            let slots = slots_of(o, &sg, t, Some((upto, force)))?;
             // print_one deletes its input and events when done: each pass gets its own copies.
             let ev = dir.join(format!("ev{idx}.bin"));
             let (in_copy, ev_copy) = (dir.join(format!("tap-in-{upto}.f32")), dir.join(format!("tap-ev-{upto}.bin")));
@@ -315,13 +316,14 @@ fn analyze_at(o: &Open, spec: &str, from_s: Option<&str>, to_s: Option<&str>) ->
             let x: Vec<f32> = buf.chunks_exact(4).map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect();
             let n = frames as usize;
             if x.len() < n * 2 { bail!("Invalid typed array length: {}", n * 2); }
-            wav24(wav, &x[skip.min(n)..n], &x[n + skip.min(n)..n * 2])?;
+            // (float: a plug-in that goes past full scale is measured as it plays, not clipped)
+            wav_f32(wav, &x[skip.min(n)..n], &x[n + skip.min(n)..n * 2])?;
             look_at_file(&wav.to_string_lossy())
         };
         // Before: the chain up to the plug-in (the input itself for the first one); after: with it.
-        let pre = if k > 0 { let p = dir.join("tap-before.f32"); through(k - 1, &p)?; p } else { input.clone() };
+        let pre = if k > 0 { let p = dir.join("tap-before.f32"); through(k - 1, false, &p)?; p } else { input.clone() };
         let post = dir.join("tap-after.f32");
-        through(k, &post)?;
+        through(k, true, &post)?;
         let a1 = look(&pre, &dir.join("tap-before.wav"))?;
         let a2 = look(&post, &dir.join("tap-after.wav"))?;
         let bar_at = |f: f64| bar(&sg, map.tick_at(f));
@@ -392,6 +394,17 @@ pub fn wav24(path: &std::path::Path, l: &[f32], r: &[f32]) -> Result<()> {
     Ok(())
 }
 
+/// A WAV (32-bit float stereo, 48 kHz) from planar samples: nothing past full scale is clipped.
+pub fn wav_f32(path: &std::path::Path, l: &[f32], r: &[f32]) -> Result<()> {
+    let n = l.len();
+    let mut b: Vec<u8> = Vec::with_capacity(44 + n * 8);
+    b.extend(b"RIFF"); b.extend(((36 + n * 8) as u32).to_le_bytes()); b.extend(b"WAVEfmt "); b.extend(16u32.to_le_bytes()); b.extend(3u16.to_le_bytes()); b.extend(2u16.to_le_bytes());
+    b.extend(48000u32.to_le_bytes()); b.extend((48000u32 * 8).to_le_bytes()); b.extend(8u16.to_le_bytes()); b.extend(32u16.to_le_bytes()); b.extend(b"data"); b.extend(((n * 8) as u32).to_le_bytes());
+    for i in 0..n { b.extend(l[i].to_le_bytes()); b.extend(r[i].to_le_bytes()); }
+    std::fs::write(path, b).map_err(|e| if e.kind() == std::io::ErrorKind::NotFound { anyhow::anyhow!("ENOENT: no such file or directory, open '{}'", path.display()) } else { anyhow::anyhow!("{e}") })?;
+    Ok(())
+}
+
 type Stereo = (Vec<f32>, Vec<f32>);
 fn read_stereo(f: &std::path::Path) -> Result<Stereo> {
     let ch = crate::hits::decode_f32(f)?;
@@ -409,7 +422,8 @@ fn loudest(x: &Stereo, len: usize) -> Stereo {
     let (mut best, mut best_e) = (0usize, -1.0f64);
     let mut run2: f64 = e.iter().take(w).sum();
     let mut i = 0;
-    while i + w <= e.len() { if i > 0 { run2 += e[i + w - 1] - e[i - 1]; } if run2 > best_e { best_e = run2; best = i; } i += 1; }
+    // (only starts where the whole stretch fits: a loud last block can't cut it short)
+    while i + w <= e.len() && (i == 0 || i * step + len <= x.0.len()) { if i > 0 { run2 += e[i + w - 1] - e[i - 1]; } if run2 > best_e { best_e = run2; best = i; } i += 1; }
     let at = best * step;
     let end = (at + len).min(x.0.len());
     (x.0[at.min(x.0.len())..end].to_vec(), x.1[at.min(x.1.len())..end.min(x.1.len())].to_vec())
@@ -440,7 +454,9 @@ fn ab_op(o: &mut Open, a: &Args) -> Result<Out> {
             Ok(v["lufs"].as_f64().unwrap_or(f64::NAN))
         };
         let (la, lb) = (lufs_of(&aa, "a.wav")?, lufs_of(&bb, "b.wav")?);
-        let (ga, gb) = (10f64.powf((-16.0 - la) / 20.0), 10f64.powf((-16.0 - lb) / 20.0));
+        // (a stretch too quiet to measure stays as it is: its loudness says null)
+        let gain = |l: f64| if l.is_finite() { 10f64.powf((-16.0 - l) / 20.0) } else { 1.0 };
+        let (ga, gb) = (gain(la), gain(lb));
         let scale = |x: &Stereo, g: f64| -> Stereo { (x.0.iter().map(|v| (*v as f64 * g) as f32).collect(), x.1.iter().map(|v| (*v as f64 * g) as f32).collect()) };
         let (as_, bs) = (scale(&aa, ga), scale(&bb, gb));
         let gap = 24000usize;
@@ -455,7 +471,8 @@ fn ab_op(o: &mut Open, a: &Args) -> Result<Out> {
         let out = match a.flags.get("out") { Some(v) if v.as_deref() != Some("") => resolve(v.as_deref().unwrap_or("true")), _ => out_dir.join(format!("{} - AB with {}.wav", o.name, stem_of_ref)) };
         wav24(&out, &lo, &ro)?;
         let out_s = out.to_string_lossy().to_string();
-        let apart = |suffix: &str| match out_s.strip_suffix(".wav") { Some(h) => format!("{h}{suffix}"), None => out_s.clone() };
+        // (A and B beside it: " - A.wav" in place of ".wav", else after the whole name, never the sequence's own path)
+        let apart = |suffix: &str| match out_s.strip_suffix(".wav") { Some(h) => format!("{h}{suffix}"), None => format!("{out_s}{suffix}") };
         wav24(std::path::Path::new(&apart(" - A.wav")), &as_.0, &as_.1)?;
         wav24(std::path::Path::new(&apart(" - B.wav")), &bs.0, &bs.1)?;
         let clip = [&as_.0, &as_.1, &bs.0, &bs.1].iter().flat_map(|x| x.iter()).fold(0f64, |m, v| m.max((*v as f64).abs()));

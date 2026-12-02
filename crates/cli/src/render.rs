@@ -343,14 +343,18 @@ fn bounce_in_app(o: &Open, b: &BounceOpts) -> Result<J> {
     std::fs::create_dir_all(&dir)?;
     let un = Command::new("unzip").args(["-o", "-q", &file, "-d", &dir.to_string_lossy()]).output().map_err(|e| anyhow!("spawnSync unzip ENOENT: {e}"))?;
     if !un.status.success() { bail!("Command failed: unzip -o -q {file} -d {}\n{}", dir.display(), String::from_utf8_lossy(&un.stderr)); }
+    // This export's stems: the archive's own list (an earlier export's files in the folder aren't its).
+    let listed = Command::new("unzip").args(["-Z1", &file]).output().map_err(|e| anyhow!("spawnSync unzip ENOENT: {e}"))?;
+    if !listed.status.success() { bail!("Command failed: unzip -Z1 {file}\n{}", String::from_utf8_lossy(&listed.stderr)); }
     let _ = std::fs::remove_dir_all(&tmp);
-    let mut files: Vec<String> = std::fs::read_dir(&dir)?.filter_map(|e| e.ok()).map(|e| e.file_name().to_string_lossy().to_string()).filter(|n| n.ends_with(".wav")).collect();
+    let mut files: Vec<String> = String::from_utf8_lossy(&listed.stdout).lines().filter(|n| n.ends_with(".wav") && !n.contains('/')).map(String::from).collect();
     files.sort();
     if let Some(tn) = &b.track {
         let t = find_track(&sg, tn)?;
         let plain = |n: &str| { let d = n.trim_start_matches(|c: char| c.is_ascii_digit()); let d = if d.len() < n.len() && d.starts_with(' ') { &d[1..] } else { n }; d.strip_suffix(".wav").unwrap_or(d).to_string() };
         let Some(hit) = files.iter().find(|n| plain(n) == t.name) else { bail!("no stem for {} in the export ({})", t.name, files.join(", ")) };
         let to = resolve(&b.out.clone().unwrap_or_else(|| o.dir.join("Bounced Files").join(format!("{} - {}.wav", o.name, t.name)).to_string_lossy().into()));
+        if let Some(d) = to.parent() { std::fs::create_dir_all(d)?; }
         std::fs::copy(dir.join(hit), &to)?;
         return Ok(J::Obj(vec![("track".into(), J::Str(t.name.clone())), ("file".into(), J::Str(to.to_string_lossy().into())), plugins]));
     }
