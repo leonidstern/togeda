@@ -170,6 +170,7 @@ impl DevicePanel {
                         .on_a11y_action(gpui::AccessibleAction::Increment, { let (me, t, s, k) = (cx.entity().downgrade(), t.id.clone(), slot.clone(), k.clone()); move |_: Option<&gpui::accesskit::ActionData>, _: &mut Window, cx: &mut gpui::App| { me.update(cx, |p, cx| p.knob_key(&t, &s, &k, crate::kit::access::Nudge::Up, false, cx)).ok(); } })
                         .on_a11y_action(gpui::AccessibleAction::Decrement, { let (me, t, s, k) = (cx.entity().downgrade(), t.id.clone(), slot.clone(), k.clone()); move |_: Option<&gpui::accesskit::ActionData>, _: &mut Window, cx: &mut gpui::App| { me.update(cx, |p, cx| p.knob_key(&t, &s, &k, crate::kit::access::Nudge::Down, false, cx)).ok(); } }))
                     .size(px(KNOB_BOX)).flex().items_center().justify_center().flex_none()
+                    .when(running || mapping, |d| d.cursor(gpui::CursorStyle::ResizeUpDown)) // drag up or down
                     .child(gpui::canvas(|_, _, _| (), move |b, _, window, _| knob::paint(window, b, v, 0.0, !can)).size(px(KNOB_SIZE)))
                     .when(running || mapping, |d| d.on_mouse_down(MouseButton::Left, cx.listener(move |p, ev: &MouseDownEvent, _, cx| {
                         cx.stop_propagation();

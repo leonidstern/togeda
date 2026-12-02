@@ -55,6 +55,10 @@ impl Section {
 }
 
 /// One line of the list, built from the song and the library (plain data, so it can be tested without a window).
+/// What the open kit menu (Linux, tests) is for.
+#[derive(Clone)]
+enum MenuOn { Project(std::path::PathBuf), Track(String) }
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Item {
     pub key: String,
@@ -442,7 +446,7 @@ pub struct BrowserPanel {
     /// Projects Cmd or Shift-clicked, for Move to Trash on several; a plain click clears them.
     picked: Vec<std::path::PathBuf>,
     /// The open right-click menu where the kit draws it (not the Mac's own): where, and on which project.
-    menu: Option<(gpui::Point<gpui::Pixels>, std::path::PathBuf)>,
+    menu: Option<(gpui::Point<gpui::Pixels>, MenuOn)>,
     /// A section dragged over another in the list: that one's id and whether the drop goes below it.
     sec_over: Option<(String, bool)>,
     /// The app (previews, Places' folders, the account for My Library), when connected.
@@ -779,7 +783,7 @@ impl BrowserPanel {
             crate::kit::menu::pop(items, at, window, cx, |_, _| {});
         } else {
             // Linux and the tests draw the kit's own menu (`menu_layer`).
-            self.menu = Some((at, f.clone()));
+            self.menu = Some((at, MenuOn::Project(f.clone())));
         }
     }
 
@@ -833,10 +837,33 @@ impl BrowserPanel {
     }
 
     /// The open right-click menu as an element (None when closed).
+    /// A track row's menu (Browser.tsx trackItems `menu`): the Mac's own in the Mac app, the kit's elsewhere.
+    fn track_menu(&mut self, id: &str, at: gpui::Point<gpui::Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+        if crate::kit::menu::native(cx) {
+            let items = self.track_menu_items(id, cx);
+            crate::kit::menu::pop(items, at, window, cx, |_, _| {});
+        } else {
+            self.menu = Some((at, MenuOn::Track(id.to_string())));
+            cx.notify();
+        }
+    }
+    fn track_menu_items(&mut self, id: &str, cx: &mut Context<Self>) -> Vec<crate::kit::menu::MenuItem> {
+        use crate::kit::menu::MenuItem;
+        let (hidden, any) = { let d = self.doc.read(cx); (d.hidden.contains(id), !d.hidden.is_empty()) };
+        let doc = self.doc.clone();
+        let run = |f: Box<dyn Fn(&mut Doc, &mut Context<Doc>)>| { let doc = doc.clone(); move |_: &mut Window, cx: &mut App| doc.update(cx, |d, cx| f(d, cx)) };
+        let (a, b) = (id.to_string(), id.to_string());
+        vec![
+            MenuItem::new(if hidden { "Show Track" } else { "Hide Track" }, run(Box::new(move |d, cx| d.hide_tracks(std::slice::from_ref(&a), !hidden, cx)))),
+            MenuItem::new("Show Only This Track", run(Box::new(move |d, cx| d.show_only(std::slice::from_ref(&b), cx)))),
+            MenuItem::new("Show All Tracks", run(Box::new(|d, cx| { let all: Vec<String> = d.hidden.iter().cloned().collect(); d.hide_tracks(&all, false, cx); }))).disabled(!any),
+        ]
+    }
+
     fn menu_layer(&mut self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
         use gpui::{anchored, deferred};
-        let (at, f) = self.menu.clone()?;
-        let items = self.project_menu_items(&f, cx);
+        let (at, on) = self.menu.clone()?;
+        let items = match &on { MenuOn::Project(f) => self.project_menu_items(f, cx), MenuOn::Track(id) => self.track_menu_items(id, cx) };
         let me = cx.entity().downgrade();
         let close = move |_: &mut Window, cx: &mut App| { me.update(cx, |t, cx| { t.menu = None; cx.notify(); }).ok(); };
         Some(deferred(anchored().position(at).child(div().occlude().child(crate::kit::menu::Menu::new("projects-menu", items).min_w(200.).on_close(close)))).with_priority(1).into_any_element())
@@ -880,13 +907,17 @@ impl BrowserPanel {
                 .when(self.signed_in, |r| r.child(Push::new("sign-out", "Sign Out").small().on_click(cx.listener(|this, _, _, cx| this.sign_out(cx)))))
                 .into_any_element(),
             Section::Tracks => {
-                let any_hidden = !self.doc.read(cx).hidden.is_empty();
-                let doc = self.doc.clone();
+                let (any_hidden, any_sel) = { let d = self.doc.read(cx); (!d.hidden.is_empty(), !d.selected_tracks().is_empty()) };
+                let (doc, doc2) = (self.doc.clone(), self.doc.clone());
                 row.child(
                     Push::new("tracks-show-all", "Show All").small().disabled(!any_hidden).on_click(move |_, _, cx| {
-                        doc.update(cx, |d, cx| { d.hidden.clear(); editor_core::track_layout::keep_hidden(d.edit.project_id(), &d.edit.path, &d.hidden); cx.notify(); });
+                        doc.update(cx, |d, cx| { let all: Vec<String> = d.hidden.iter().cloned().collect(); d.hide_tracks(&all, false, cx); });
                     }),
                 )
+                // Every track but the selected ones (and the groups they sit in) hides, for this person.
+                .child(Push::new("tracks-show-sel", "Only Selected").small().disabled(!any_sel).on_click(move |_, _, cx| {
+                    doc2.update(cx, |d, cx| { let keep = d.selected_tracks(); d.show_only(&keep, cx); });
+                }))
                 .into_any_element()
             }
             Section::Recordings => row.child(
@@ -1075,6 +1106,16 @@ impl Render for BrowserPanel {
                                 What::PlaceFile { .. } | What::LibFile(_) => r = r.glyph("∿"),
                                 _ => {}
                             }
+                            // A track's tickbox: shown or hidden, for this person only (Browser.tsx `shown`).
+                            if let What::Track(id) = &it.what {
+                                let (v7, id, on) = (view.clone(), id.clone(), !it.dim);
+                                r = r.leading(div().flex_none().on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                                    .child(crate::kit::Checkbox::new(SharedString::from(format!("show-{id}")), "", on)
+                                        .info(format!("{}: untick to hide it, for you only", it.title))
+                                        .on_toggle(move |on, _, cx| { let id = id.clone(); v7.update(cx, |this, cx| this.doc.update(cx, |d, cx| d.hide_tracks(&[id], !on, cx))).ok(); })));
+                            }
+                            let track_id = if let What::Track(id) = &it.what { Some(id.clone()) } else { None };
+                            let v8 = view.clone();
                             let short = tall && it.sub.is_none();
                             let (v1, v2, v3, a, b, c) = (view.clone(), view.clone(), view.clone(), it.clone(), it.clone(), it.clone());
                             // A plug-in drags onto the device chain (Add Plug-in at the drop).
@@ -1128,6 +1169,11 @@ impl Render for BrowserPanel {
                                 // The drop mark: 1 px of the accent above or below the row.
                                 .when_some(mark, |d, after| d.relative().child(div().absolute().left_0().right_0().h(px(theme::LINE_W)).bg(theme::c(theme::ACCENT))
                                     .when(after, |m| m.bottom_0()).when(!after, |m| m.top_0())))
+                                // A track's menu: Hide or Show Track, Show Only This Track, Show All Tracks.
+                                .when_some(track_id, |d, id| d.on_mouse_down(gpui::MouseButton::Right, move |ev, window, cx| {
+                                    let (id, at) = (id.clone(), ev.position);
+                                    v8.update(cx, |this, cx| this.track_menu(&id, at, window, cx)).ok();
+                                }))
                                 // A project's own menu (right-click), Mac menu in the Mac app.
                                 .when(is_project, |d| d.on_mouse_down(gpui::MouseButton::Right, move |ev, window, cx| {
                                     v3.update(cx, |this, cx| { this.selected = Some(c.key.clone()); this.project_menu(&c, ev.position, window, cx); cx.notify(); }).ok();

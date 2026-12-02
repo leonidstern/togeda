@@ -35,6 +35,7 @@ pub(super) fn make_project(p: ProjectIn, window: &mut Window, cx: &mut App) -> E
                     }
                     DocEvent::Go { tick } => this.go_to(tick / project::PPQ, cx),
                     DocEvent::RevealTrack(id) => { this.show_track(id); cx.notify(); }
+                    DocEvent::Hidden => { this.relayout(cx); cx.notify(); }
                     DocEvent::OpenPin(id) => this.open_pin(id, cx),
                     DocEvent::Selected(_) | DocEvent::ClipsSelected => this.sync_menus(cx),
                     DocEvent::Compose | DocEvent::BringBack(_) | DocEvent::PickPlugin { .. } | DocEvent::AddPlugin { .. } | DocEvent::TrackView => {}
@@ -128,6 +129,8 @@ pub(super) fn make_project(p: ProjectIn, window: &mut Window, cx: &mut App) -> E
             play_from: None,
             ctx_menu: None,
             hover_clip: None,
+            cursor: gpui::CursorStyle::Arrow,
+            hidden_mine: Default::default(),
             looped: Default::default(),
             loop_sent: None,
             launch_jump: None,

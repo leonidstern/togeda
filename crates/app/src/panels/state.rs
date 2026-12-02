@@ -27,6 +27,8 @@ pub enum DocEvent {
     Go { tick: f64 },
     /// A track clicked in the browser's Tracks: the timeline scrolls to it (Browser.tsx showTrack).
     RevealTrack(String),
+    /// Tracks were hidden or shown for this person (the Tracks list's tickboxes, `Doc::hide_tracks`): rows again.
+    Hidden,
     /// A pinned message in the Chat (or Next Comment) asks the timeline to open that comment's card on its pin.
     OpenPin(String),
     /// A menu's Add Comment… or Ask Agent…: the Chat's box takes the keyboard for `Doc::draft`.
@@ -388,6 +390,24 @@ impl Doc {
         cx.notify();
     }
     /// Every selected track, in the order they were picked.
+    /// Hides or shows tracks for this person only (Browser.tsx `hideTracks`): kept per project for the next open.
+    pub fn hide_tracks(&mut self, ids: &[String], hide: bool, cx: &mut Context<Self>) {
+        for id in ids { if hide { self.hidden.insert(id.clone()); } else { self.hidden.remove(id); } }
+        editor_core::track_layout::keep_hidden(self.edit.project_id(), &self.edit.path, &self.hidden);
+        cx.emit(DocEvent::Hidden);
+        cx.notify();
+    }
+    /// Every track but `keep` and the groups they sit in hides, for this person (Show Only This Track, Only Selected).
+    pub fn show_only(&mut self, keep: &[String], cx: &mut Context<Self>) {
+        let mut kept: BTreeSet<String> = keep.iter().cloned().collect();
+        for t in self.song.tracks.iter().filter(|t| keep.contains(&t.id)) {
+            let mut up = t.parent.clone();
+            while let Some(p) = up.take() { if !kept.insert(p.clone()) { break; } up = self.song.tracks.iter().find(|x| x.id == p).and_then(|x| x.parent.clone()); }
+        }
+        let (hide, show): (Vec<String>, Vec<String>) = self.song.tracks.iter().map(|t| t.id.clone()).partition(|id| !kept.contains(id));
+        for id in &show { self.hidden.remove(id); }
+        self.hide_tracks(&hide, true, cx);
+    }
     pub fn selected_tracks(&self) -> Vec<String> {
         if !self.track_sel.is_empty() { self.track_sel.clone() } else { self.selected_track.iter().cloned().collect() }
     }

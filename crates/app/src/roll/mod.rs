@@ -145,6 +145,8 @@ pub struct RollView {
     pub info: String,
     /// The hover words last put in the info bar, so leaving the roll clears only its own.
     said: String,
+    /// The pointer's look over the roll (PianoRoll.tsx onMove): what a press there would do, or what the drag does.
+    cursor: gpui::CursorStyle,
     /// A controller lane as a drag has it (lane id, points).
     cc_draft: Option<(String, Vec<(f64, f64)>)>,
     /// A lane menu open: for lane `Some(i)` (its name) or the bar's More (None), where (window px).
@@ -181,7 +183,7 @@ impl RollView {
         crate::drags::watch(cx, |r: &RollView, _| r.drag.is_some(), |r, _| { r.drag = None; r.draft.clear(); r.cc_draft = None; });
         RollView {
             doc, focus: cx.focus_handle(), clip: None, sel: BTreeSet::new(), prefs: Prefs::default(), view: Rc::new(RefCell::new(View::default())),
-            drag: None, draft: vec![], draw: false, tab: Tab::Settings, cfields, cshown: None, mix: None, last_len: 0.0, info: String::new(), said: String::new(), cc_draft: None, menu: None, notes_menu: None, fields, placed: Rc::new(RefCell::new(((0.0, 0.0), Geom::default()))),
+            drag: None, draft: vec![], draw: false, tab: Tab::Settings, cfields, cshown: None, mix: None, last_len: 0.0, info: String::new(), said: String::new(), cursor: gpui::CursorStyle::Arrow, cc_draft: None, menu: None, notes_menu: None, fields, placed: Rc::new(RefCell::new(((0.0, 0.0), Geom::default()))),
         }
     }
     /// The mix, whose playhead the Settings tab's Set takes.
@@ -503,7 +505,12 @@ impl RollView {
     }
 
     fn mouse_move(&mut self, ev: &MouseMoveEvent, _: &mut Window, cx: &mut Context<Self>) {
-        if self.drag.is_none() && ev.pressed_button.is_none() { let (x, y) = self.local(ev.position); return self.hover(x, y, cx); }
+        if self.drag.is_none() && ev.pressed_button.is_none() {
+            let (x, y) = self.local(ev.position);
+            self.set_cursor(self.cursor_at(x, y, ev.modifiers.alt, cx), cx);
+            return self.hover(x, y, cx);
+        }
+        if let Some(c) = self.drag_cursor() { self.set_cursor(c, cx); }
         if self.drag.is_none() || ev.pressed_button != Some(MouseButton::Left) { return; }
         let (x, y) = self.local(ev.position);
         self.mouse_drag(x, y, ev.modifiers, cx);
@@ -611,7 +618,10 @@ impl RollView {
         }
     }
 
-    fn mouse_up(&mut self, _: &MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) {
+    fn mouse_up(&mut self, ev: &MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) {
+        let (x, y) = self.local(ev.position);
+        let after = self.cursor_at(x, y, ev.modifiers.alt, cx);
+        self.set_cursor(after, cx);
         let Some(drag) = self.drag.take() else { return };
         crate::info::drag(cx, "");
         let draft = std::mem::take(&mut self.draft);
@@ -1153,7 +1163,9 @@ impl Render for RollView {
                     .min_w_0()
                     .h_full()
                     .relative()
+                    .cursor(self.cursor)
                     .on_mouse_down(MouseButton::Left, cx.listener(Self::mouse_down))
+                    .on_mouse_down(MouseButton::Left, cx.listener(|this, _: &MouseDownEvent, _, cx| if let Some(c) = this.drag_cursor() { this.set_cursor(c, cx) }))
                     .on_mouse_down(MouseButton::Right, cx.listener(Self::right_down))
                     .on_scroll(cx.listener(|this, ev: &ScrollEvent, _, cx| this.scroll(ev, cx)))
                     .on_pinch(cx.listener(|this, ev: &gpui::PinchEvent, _, cx| this.pinch(ev, cx)))
@@ -1183,4 +1195,42 @@ impl Render for RollView {
             .children(notes_menu)
             .into_any_element()
     }
+}
+
+impl RollView {
+    /// What a press at (x, y) would do (PianoRoll.tsx onMove): Draw mode's crosshair over the grid, a note's ends
+    /// resize, its body moves (Option copies), the keys play, the ruler zooms, the bar over the lanes sizes them.
+    fn cursor_at(&self, x: f32, y: f32, alt: bool, cx: &mut Context<Self>) -> gpui::CursorStyle {
+        use gpui::CursorStyle as C;
+        let Some(d) = self.data(cx) else { return C::Arrow };
+        let g = self.geom_now();
+        match g.region(x, y) {
+            Region::Grid => match g.hit_note(&self.shown(&d), x, y) {
+                Some((_, Part::Len | Part::Start)) => C::ResizeLeftRight,
+                Some(_) if alt => C::DragCopy,
+                Some(_) => C::OpenHand,
+                None if self.draw => C::Crosshair,
+                None => C::Arrow,
+            },
+            Region::Keys => C::PointingHand,
+            Region::Ruler => C::ResizeUpDown,
+            Region::LaneBar => C::ResizeRow,
+            _ => C::Arrow,
+        }
+    }
+    /// The drag's own cursor while it runs.
+    fn drag_cursor(&self) -> Option<gpui::CursorStyle> {
+        use gpui::CursorStyle as C;
+        Some(match self.drag.as_ref()? {
+            Drag::Notes { part: Part::Len | Part::Start, .. } => C::ResizeLeftRight,
+            Drag::Notes { copy: true, .. } => C::DragCopy,
+            Drag::Notes { .. } => C::ClosedHand,
+            Drag::Size { .. } => C::ResizeRow,
+            Drag::Field { .. } | Drag::Stem { .. } => C::ResizeUpDown,
+            Drag::Paint { .. } | Drag::CcDraw { .. } => C::Crosshair,
+            Drag::CcPoint { .. } => C::ClosedHand,
+            _ => return None,
+        })
+    }
+    fn set_cursor(&mut self, c: gpui::CursorStyle, cx: &mut Context<Self>) { if c != self.cursor { self.cursor = c; cx.notify(); } }
 }

@@ -91,6 +91,8 @@ pub struct SessionView {
     said: String,
     /// The info bar's words this view last put there for what the pointer is over.
     hover: String,
+    /// The pointer's look: what a press there would do, or what the drag does.
+    cursor: gpui::CursorStyle,
     opened: Instant,
     menu: Option<IoMenu>,
     /// A rename in progress: what, where (view px) and its text field.
@@ -147,7 +149,7 @@ impl SessionView {
         crate::drags::watch(cx, |s: &SessionView, _| s.drag.is_some(), SessionView::cancel_drag);
         SessionView {
             doc, mix, focus: cx.focus_handle(), scroll: (0.0, 0.0), mixer_h: crate::prefs::get_f64("sessionMixer").map_or(MIXER_DEFAULT, |h| (h as f32).max(MIXER_MIN)), sel: vec![], slot: None,
-            drag: None, drop: None, placed: Rc::new(RefCell::new((Layout::default(), (0.0, 0.0)))), info: String::new(), said: String::new(), hover: String::new(),
+            drag: None, drop: None, placed: Rc::new(RefCell::new((Layout::default(), (0.0, 0.0)))), info: String::new(), said: String::new(), hover: String::new(), cursor: gpui::CursorStyle::Arrow,
             opened: Instant::now(),
             menu: None,
             naming: None,
@@ -988,6 +990,8 @@ impl SessionView {
 
     fn mouse_move(&mut self, ev: &MouseMoveEvent, _: &mut Window, cx: &mut Context<Self>) {
         let (x, y) = self.local(ev.position);
+        let c = self.cursor_at(x, y, ev.modifiers.alt, cx);
+        if c != self.cursor { self.cursor = c; cx.notify(); }
         let Some(d) = self.drag.clone() else {
             let w = self.hover_words(x, y, cx);
             if w != self.hover { crate::info::dom(cx, &w); self.hover = w; }
@@ -1038,6 +1042,8 @@ impl SessionView {
 
     fn mouse_up(&mut self, ev: &MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) {
         let Some(d) = self.drag.take() else { return };
+        let (x, y) = self.local(ev.position);
+        self.cursor = self.cursor_at(x, y, ev.modifiers.alt, cx);
         crate::info::drag(cx, "");
         if matches!(d, Drag::Grip { .. }) { crate::prefs::set("sessionMixer", (self.mixer_h as f64).into()); } // per person (daw.sessionMixer)
         match d {
@@ -1289,7 +1295,13 @@ impl Render for SessionView {
             .bg(theme::c(theme::PAGE))
             .text_color(theme::c(theme::FG))
             .on_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| this.key(ev, window, cx)))
+            .cursor(self.cursor)
             .on_mouse_down(MouseButton::Left, cx.listener(Self::mouse_down))
+            .on_mouse_down(MouseButton::Left, cx.listener(|this, ev: &MouseDownEvent, _, cx| {
+                let (x, y) = this.local(ev.position);
+                let c = this.cursor_at(x, y, ev.modifiers.alt, cx);
+                if c != this.cursor { this.cursor = c; cx.notify(); }
+            }))
             .on_mouse_down(MouseButton::Right, cx.listener(Self::right_down))
             .on_mouse_move(cx.listener(Self::mouse_move))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::mouse_up))
@@ -1319,3 +1331,33 @@ impl Render for SessionView {
 }
 
 impl EventEmitter<SessionEvent> for SessionView {}
+
+impl SessionView {
+    /// The cursor (Live's): faders, knobs and sends drag up or down, the mixer's top edge sizes it, a clip moves
+    /// (Option copies), buttons and slots press; a drag keeps its own cursor wherever the pointer goes.
+    fn cursor_at(&self, x: f32, y: f32, alt: bool, cx: &gpui::App) -> gpui::CursorStyle {
+        use gpui::CursorStyle as C;
+        match &self.drag {
+            Some(Drag::Value { .. }) => return C::ResizeUpDown,
+            Some(Drag::Grip { .. }) => return C::ResizeRow,
+            Some(Drag::Clip { moved: true, .. }) => return if alt { C::DragCopy } else { C::ClosedHand },
+            _ => {}
+        }
+        let Some(it) = self.hit_at(x, y) else { return C::Arrow };
+        match it.hit {
+            Hit::Grip => C::ResizeRow,
+            Hit::Strip(c, compact) => {
+                let cols = self.cols(cx);
+                let col = c.and_then(|c| cols.get(c));
+                let io = col.is_some_and(|c| !c.ret && !c.vca);
+                let sends = if io { self.song(cx).returns.len() } else { 0 };
+                let parts = strip_parts(it.r, compact, col.is_some(), io, sends, col.is_some_and(|c| !c.vca), col.is_some_and(|c| c.can_arm));
+                match parts.into_iter().find(|(b, _)| b.contains(x, y)).map(|(_, p)| p) {
+                    Some(Part::Volume | Part::Pan | Part::Send(_) | Part::Fader) => C::ResizeUpDown,
+                    _ => C::Arrow,
+                }
+            }
+            _ => C::Arrow,
+        }
+    }
+}
