@@ -831,7 +831,7 @@ impl Shell {
         }).detach();
     }
     /// Tab: the Session View in the timeline's place, and back.
-    fn toggle_session(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(in crate::app) fn toggle_session(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(doc) = self.doc.clone() else { return };
         let mix = self.mix.clone();
         let peaks = self.timeline.read(cx).data.peaks.clone();

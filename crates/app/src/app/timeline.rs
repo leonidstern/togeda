@@ -124,6 +124,8 @@ pub(super) struct Timeline {
     pub(in crate::app) browser_open: bool,
     pub(in crate::app) side_open: Option<&'static str>,
     pub(in crate::app) in_session: bool,
+    /// The project was left in Session View last time (its view prefs): the shell opens it there.
+    pub(in crate::app) open_in_session: bool,
     pub(super) data: Arc<Data>,
     pub(super) shared: Arc<Shared>,
     pub(super) focus: FocusHandle,

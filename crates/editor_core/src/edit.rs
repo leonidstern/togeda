@@ -422,7 +422,12 @@ pub fn stamp(file: &Path) -> Stamp {
 
 /// What an Undo or Redo did: the step's name, the newer values of others it left alone and who they were by.
 #[derive(Clone, Debug, PartialEq, Default)]
-pub struct Undone { pub name: String, pub kept: usize, pub by: Vec<String> }
+pub struct Undone {
+    pub name: String, pub kept: usize, pub by: Vec<String>,
+    /// The selection to bring back (Ardour, Leo 2026-10-29): Undo the one from before the step, Redo the one from when
+    /// it was undone; whatever the window handed `set_selection` (Null: none kept).
+    pub sel: serde_json::Value,
+}
 
 /// "Anna", "Anna and Ben", "Anna, Ben and Cy" (main.tsx listNames).
 pub fn list_names(names: &[String]) -> String {
@@ -625,6 +630,9 @@ impl EditDoc {
         if !r.is_empty() { self.dirty = true; }
         r
     }
+    /// What is selected now (any JSON: the window's clips and tracks), handed back by the Undo or Redo of the steps
+    /// made from here.
+    pub fn set_selection(&self, sel: serde_json::Value) { self.ed.undo.set_selection(sel) }
     /// Cmd+Z: the name of the step undone.
     pub fn undo(&mut self) -> Option<String> { self.undo_done().map(|u| u.name) }
     pub fn redo(&mut self) -> Option<String> { self.redo_done().map(|u| u.name) }
@@ -632,12 +640,12 @@ impl EditDoc {
     pub fn undo_done(&mut self) -> Option<Undone> {
         let d = self.ed.undo()?;
         self.dirty = true;
-        Some(Undone { name: d.name.unwrap_or_default(), kept: d.kept, by: d.by })
+        Some(Undone { name: d.name.unwrap_or_default(), kept: d.kept, by: d.by, sel: d.sel })
     }
     pub fn redo_done(&mut self) -> Option<Undone> {
         let d = self.ed.redo()?;
         self.dirty = true;
-        Some(Undone { name: d.name.unwrap_or_default(), kept: d.kept, by: d.by })
+        Some(Undone { name: d.name.unwrap_or_default(), kept: d.kept, by: d.by, sel: d.sel })
     }
 
     /// Imports what another writer (an agent's `togeda` run) saved into the file since: merges, never replaces.
@@ -1136,6 +1144,20 @@ mod tests {
                 assert_eq!(shape(&doc), saved);
             }
         }
+    }
+
+    #[test]
+    fn undo_brings_back_the_selection_from_before_and_redo_the_one_from_when_it_was_undone() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = crate::fixture::make_project(dir.path(), "Sel").unwrap().togeda;
+        let mut doc = EditDoc::open(&file, "u").unwrap();
+        doc.set_selection(serde_json::json!({"clips": ["a"]}));
+        doc.ed.tx("Add Track", |e| { e.add_track("T", None, None); });
+        doc.set_selection(serde_json::json!({"clips": ["b"]}));
+        let u = doc.undo_done().unwrap();
+        assert_eq!(u.sel, serde_json::json!({"clips": ["a"]}));
+        doc.set_selection(serde_json::json!({"clips": ["c"]}));
+        assert_eq!(doc.redo_done().unwrap().sel, serde_json::json!({"clips": ["b"]}), "the selection when it was undone");
     }
 
     #[test]

@@ -64,6 +64,7 @@ impl Timeline {
     /// most 1.5 s for the app's answers) and written, so nothing set there since the last poll is lost. The caller
     /// saves.
     pub(in crate::app) fn keep_before_unlink(&mut self, cx: &mut Context<Self>) {
+        self.keep_view_now(cx);
         self.midi_settle_now(cx);
         let Some(live) = self.live() else { return };
         live.last_reads(Duration::from_millis(1500));

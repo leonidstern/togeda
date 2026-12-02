@@ -185,6 +185,7 @@ impl Doc {
     pub fn undo(&mut self, cx: &mut Context<Self>) -> Option<String> {
         if self.read_only { return None; }
         let u = self.edit.undo_done()?;
+        self.bring_back_selection(&u.sel, cx);
         self.last_step = Some(editor_core::edit::undo_line(false, &u));
         editor_core::trace::log("undo", u.name.as_str());
         self.changed(cx);
@@ -193,6 +194,7 @@ impl Doc {
     pub fn redo(&mut self, cx: &mut Context<Self>) -> Option<String> {
         if self.read_only { return None; }
         let u = self.edit.redo_done()?;
+        self.bring_back_selection(&u.sel, cx);
         self.last_step = Some(editor_core::edit::undo_line(true, &u));
         editor_core::trace::log("redo", u.name.as_str());
         self.changed(cx);
@@ -311,9 +313,28 @@ impl Doc {
     pub fn select_clips(&mut self, sel: crate::edit::Selection, cx: &mut Context<Self>) {
         if self.selected_clips.ids() != sel.ids() {
             self.selected_clips = sel;
+            self.note_selection();
             cx.emit(DocEvent::ClipsSelected);
             cx.notify();
         }
+    }
+    /// The selection as Undo keeps it with each step (`EditDoc::set_selection`): clips and tracks.
+    fn note_selection(&self) {
+        self.edit.set_selection(serde_json::json!({ "clips": self.selected_clips.ids(), "track": self.selected_track, "tracks": self.track_sel }));
+    }
+    /// After Undo or Redo: the selection from before the step (Redo: from when it was undone), what of it still exists.
+    fn bring_back_selection(&mut self, sel: &serde_json::Value, cx: &mut Context<Self>) {
+        if !sel.is_object() { return; }
+        let song = self.edit.song();
+        let strs = |k: &str| sel.get(k).and_then(|v| v.as_array()).map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect::<Vec<_>>()).unwrap_or_default();
+        let clips: Vec<String> = strs("clips").into_iter().filter(|id| song.clips.iter().any(|c| &c.id == id)).collect();
+        let has_track = |id: &str| song.tracks.iter().chain(song.returns.iter()).chain(song.main.iter()).any(|t| t.id == id);
+        let tracks: Vec<String> = strs("tracks").into_iter().filter(|id| has_track(id)).collect();
+        let track = sel.get("track").and_then(|v| v.as_str()).filter(|id| has_track(id)).map(str::to_string);
+        let mut s = crate::edit::Selection::default();
+        s.replace(clips);
+        self.select_clips(s, cx);
+        if tracks.len() > 1 { self.select_tracks(tracks, cx) } else { self.select_track(track, cx) }
     }
     /// Selected time, or none; a range has room (its end after its start) and at least one track.
     pub fn set_range(&mut self, r: Option<crate::ranges::TimeRange>, cx: &mut Context<Self>) {
@@ -349,6 +370,7 @@ impl Doc {
         if !self.track_sel.is_empty() { self.track_sel.clear(); cx.notify(); }
         if self.selected_track != id {
             self.selected_track = id.clone();
+            self.note_selection();
             cx.emit(DocEvent::Selected(id));
             cx.notify();
         }
@@ -362,6 +384,7 @@ impl Doc {
             self.selected_track = Some(first.clone());
             cx.emit(DocEvent::Selected(Some(first)));
         }
+        self.note_selection();
         cx.notify();
     }
     /// Every selected track, in the order they were picked.

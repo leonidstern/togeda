@@ -27,8 +27,9 @@ impl Timeline {
         let l = self.project_pref_get("loop", cx).and_then(|v| Loop::from_json(&v)).unwrap_or_default();
         self.set_loop(l, false, cx);
     }
-    /// This person's view of this project last time (prefs `view:id:<id>`: scroll, zoom, scroll down, the playhead;
-    /// older builds and the old window's `daw.view.<project>` kept `view:<file>`, read once, editor_core::migrate).
+    /// This person's view of this project last time (prefs `view:id:<id>`: scroll, zoom, scroll down, the playhead,
+    /// Session View, the selected clips and track, the armed track; older builds and the old window's
+    /// `daw.view.<project>` kept `view:<file>`, read once, editor_core::migrate).
     pub(crate) fn load_view(&mut self, cx: &mut Context<Self>) {
         let Some(v) = self.project_pref_get("view", cx) else { return };
         let f = |k: &str| v.get(k).and_then(|x| x.as_f64()).filter(|x| x.is_finite() && *x >= 0.0);
@@ -36,33 +37,61 @@ impl Timeline {
         if let Some(y) = f("y") { self.view.y_px = y as f32; }
         if let Some(p) = f("ppb").filter(|p| *p > 0.0) { self.view.ppb = p; }
         if let Some(p) = f("playhead") { self.view.playhead = p; self.stopped_at = p; }
+        self.open_in_session = v.get("session").and_then(|x| x.as_bool()).unwrap_or(false);
+        let Some(doc) = self.doc.clone() else { return };
+        let song = doc.read(cx).song.clone();
+        let has_track = |id: &str| song.tracks.iter().chain(song.returns.iter()).chain(song.main.iter()).any(|t| t.id == id);
+        let clips: Vec<String> = v.get("clips").and_then(|x| x.as_array()).map(|a| a.iter().filter_map(|x| x.as_str()).filter(|id| song.clips.iter().any(|c| c.id == *id)).map(str::to_string).collect()).unwrap_or_default();
+        let track = v.get("track").and_then(|x| x.as_str()).filter(|id| has_track(id)).map(str::to_string);
+        let armed = v.get("armed").and_then(|x| x.as_str()).filter(|id| song.tracks.iter().any(|t| t.id == *id)).map(str::to_string);
+        if !clips.is_empty() { self.sel.replace(clips); self.share_sel(cx); }
+        if track.is_some() { doc.update(cx, |d, cx| d.select_track(track, cx)); }
+        if armed.is_some() { self.mix.update(cx, |m, cx| m.set_armed(armed, cx)); }
     }
-    /// Keeps the view for the next open: at most every 1.5 s while it moves, and once more after it stops.
+    /// The view as it is kept (`load_view` reads it back).
+    fn view_json(&self, cx: &gpui::App) -> serde_json::Value {
+        let v = &self.view;
+        let track = self.doc.as_ref().and_then(|d| d.read(cx).selected_track.clone());
+        let armed = self.mix.read(cx).armed.clone();
+        serde_json::json!({ "x": v.x_beats, "y": v.y_px, "ppb": v.ppb, "playhead": v.playhead, "session": self.in_session,
+            "clips": self.sel.ids(), "track": track, "armed": armed })
+    }
+    /// Keeps the view now (the tab goes behind or closes, Togeda quits; the old page saved it on pagehide).
+    pub(in crate::app) fn keep_view_now(&self, cx: &gpui::App) {
+        if let Some(key) = self.project_pref("view", cx) { crate::prefs::set(&key, self.view_json(cx)); }
+    }
+    /// Keeps the view for the next open: at most every 1.5 s while it moves (10 s while playing, when it follows the
+    /// playhead), and once more after it stops.
     pub(super) fn keep_view(&mut self, cx: &mut Context<Self>) {
         // Per file: the view last written, when, and whether a look-again is on its way.
-        type Kept = std::collections::HashMap<String, ([u64; 4], Instant, bool)>;
+        type Kept = std::collections::HashMap<String, ([u64; 5], Instant, bool)>;
         thread_local! { static KEPT: std::cell::RefCell<Kept> = Default::default(); }
-        // While playing the view follows the playhead: kept once it stops.
-        if self.want_playing { return; }
         let Some(key) = self.project_pref("view", cx) else { return };
+        let every = if self.want_playing { 10.0 } else { 1.5 };
         let v = &self.view;
         let at = v.playhead;
-        let now = [v.x_beats.to_bits(), (v.y_px as f64).to_bits(), v.ppb.to_bits(), at.to_bits()];
+        let picks = {
+            use std::hash::{Hash, Hasher};
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            (self.in_session, self.sel.ids(), self.doc.as_ref().map(|d| d.read(cx).selected_track.clone()), self.mix.read(cx).armed.clone()).hash(&mut h);
+            h.finish()
+        };
+        let now = [v.x_beats.to_bits(), (v.y_px as f64).to_bits(), v.ppb.to_bits(), at.to_bits(), picks];
         // 0: nothing to do, 1: write now, 2: too soon, look again once the 1.5 s are up (so the last move is kept too).
         let due = KEPT.with(|k| {
             let mut k = k.borrow_mut();
             let e = k.entry(key.clone()).or_insert((now, Instant::now(), false));
             if e.0 == now { return 0; }
-            if e.1.elapsed().as_secs_f64() >= 1.5 { *e = (now, Instant::now(), false); return 1; }
+            if e.1.elapsed().as_secs_f64() >= every { *e = (now, Instant::now(), false); return 1; }
             if e.2 { return 0; }
             e.2 = true;
             2
         });
         if due == 1 {
-            crate::prefs::set(&key, serde_json::json!({ "x": v.x_beats, "y": v.y_px, "ppb": v.ppb, "playhead": at }));
+            crate::prefs::set(&key, self.view_json(cx));
         } else if due == 2 {
             cx.spawn(async move |this, cx| {
-                cx.background_executor().timer(std::time::Duration::from_millis(1600)).await;
+                cx.background_executor().timer(std::time::Duration::from_secs_f64(every + 0.1)).await;
                 KEPT.with(|k| if let Some(e) = k.borrow_mut().get_mut(&key) { e.2 = false; });
                 let _ = this.update(cx, |_, cx| cx.notify());
             }).detach();

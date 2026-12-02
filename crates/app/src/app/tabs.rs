@@ -92,12 +92,12 @@ pub(super) fn close_path(cx: &mut App, path: PathBuf) {
     });
 }
 
-/// Before the window closes or Togeda quits: each linked tab's plug-in windows and controllers go into its project
-/// (`Timeline::keep_before_unlink`); the caller saves.
+/// Before the window closes or Togeda quits: each loaded tab's view is kept and its plug-in windows and controllers
+/// go into its project (`Timeline::keep_before_unlink`; nothing to read in a tab not linked); the caller saves.
+#[cfg(feature = "native")]
 pub(super) fn keep_before_close(cx: &mut App) {
     let Some(tabs) = cx.try_global::<Handle>().and_then(|h| h.tabs.upgrade()) else { return };
-    let timelines: Vec<_> = tabs.read(cx).tabs.iter().filter_map(|t| t.body.as_ref())
-        .filter(|b| b.shared.live.lock().unwrap().is_some()).map(|b| b.shell.read(cx).timeline()).collect();
+    let timelines: Vec<_> = tabs.read(cx).tabs.iter().filter_map(|t| t.body.as_ref()).map(|b| b.shell.read(cx).timeline()).collect();
     for t in timelines { t.update(cx, |t, cx| t.keep_before_unlink(cx)); }
 }
 
@@ -489,7 +489,8 @@ impl Tabs {
             b.shell.read(cx).timeline().update(cx, |t, cx| if t.rec.is_some() || t.midi_rec.is_some() || t.want_playing { t.play_stop(cx) });
         }
         // What was still running ends with the window: its tabs let go of the engine.
-        for b in self.tabs.iter().filter_map(|t| t.body.as_ref()).filter(|b| busy(b, cx)) { Self::keep_and_unlink(b, cx); }
+        let busy_tabs: Vec<usize> = (0..self.tabs.len()).filter(|&i| self.tabs[i].body.as_ref().is_some_and(|b| busy(b, cx))).collect();
+        for i in busy_tabs { if let Some(b) = &self.tabs[i].body { Self::keep_and_unlink(b, cx); } }
         #[cfg(feature = "native")]
         { super::native::close_window(cx); let _ = window; }
         #[cfg(not(feature = "native"))]
