@@ -10,6 +10,8 @@
 mod pages;
 mod waves;
 mod ruler_opts;
+mod line_opts;
+mod bar_opts;
 
 use crate::kit::{self, theme};
 use gpui::{AnyElement, Context, Entity, FontWeight, IntoElement, Render, SharedString, Window, div, prelude::*, px};

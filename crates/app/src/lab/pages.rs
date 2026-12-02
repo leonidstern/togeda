@@ -46,6 +46,10 @@ pub static PAGES: &[Page] = &[
         about: "Proposals to pick from: zoom scales and ink colors for the waveforms, drawn from the same made-up sounds. Z1 and C1 are today's.", draw: super::waves::waveform_options },
     Page { name: "Ruler options", group: Group::Timeline, covers: &[], keys: "",
         about: "Proposals to pick from: how the ruler marks its bar numbers (N1-N6) and how the picture's cut marks are drawn (K1-K6). N1 and K1 are today's.", draw: super::ruler_opts::ruler_options },
+    Page { name: "Line options", group: Group::Timeline, covers: &[], keys: "",
+        about: "Proposals to pick from: fades (F), clip gain and automation lines (G) and the tempo track's line (T), each with today's look first.", draw: super::line_opts::line_options },
+    Page { name: "Toolbar options", group: Group::Timeline, covers: &[], keys: "",
+        about: "Proposals to pick from: the toolbar's displays (D) and an icon for Automation (A). D1 and A1 are today's.", draw: super::bar_opts::toolbar_options },
 ];
 
 fn ink() -> gpui::Hsla { theme::c(theme::FG_2) }

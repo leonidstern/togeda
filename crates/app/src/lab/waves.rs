@@ -13,7 +13,7 @@ const BEATS: f64 = 8.0;
 
 /// The made-up sounds, by name: what each clip plays.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Sound { Drums, Bass, Keys, Vocal, Pad, Quiet, Loud }
+pub(super) enum Sound { Drums, Bass, Keys, Vocal, Pad, Quiet, Loud }
 
 const SOUNDS: [(Sound, &str); 7] = [
     (Sound::Drums, "Drums"), (Sound::Bass, "Bass"), (Sound::Keys, "Keys"), (Sound::Vocal, "Vocal"), (Sound::Pad, "Pad"),
@@ -167,10 +167,10 @@ pub fn waveforms(lab: &mut Lab, _: &mut Window, _: &mut Context<Lab>) -> AnyElem
 
 /// How tall a column is drawn from its peak (and RMS, both 0..1 of full scale).
 #[derive(Clone, Copy)]
-enum Zoom { Linear(f32), Db, Norm, Rect, RectDb }
+pub(super) enum Zoom { Linear(f32), Db, Norm, Rect, RectDb }
 /// How the waveform is inked on the clip.
 #[derive(Clone, Copy)]
-enum Ink {
+pub(super) enum Ink {
     /// The clip in its color, the waves the color mixed toward black by this much (today: 0.55).
     Dark(f32),
     /// As Dark, with the RMS inside the peak darker still (Logic).
@@ -183,7 +183,7 @@ enum Ink {
     InverseRms,
 }
 
-fn mix_col(a: u32, b: u32, t: f32) -> gpui::Hsla {
+pub(super) fn mix_col(a: u32, b: u32, t: f32) -> gpui::Hsla {
     let ch = |s: u32| ((a >> s) & 255) as f32 * (1.0 - t) + ((b >> s) & 255) as f32 * t;
     theme::c((ch(16) as u32) << 16 | (ch(8) as u32) << 8 | ch(0) as u32)
 }
@@ -208,7 +208,7 @@ fn columns_in(s: Sound, w: f32, a: f32, b: f32) -> Vec<(f32, f32, f32)> {
 
 fn db(v: f32) -> f32 { if v <= 0.0 { 0.0 } else { ((20.0 * v.log10() + 48.0) / 48.0).clamp(0.0, 1.0) } }
 
-fn paint_try(s: Sound, color: u32, zoom: Zoom, ink: Ink, b: gpui::Bounds<gpui::Pixels>, window: &mut Window) { paint_try_in(s, color, zoom, ink, (0.0, 1.0), b, window) }
+pub(super) fn paint_try(s: Sound, color: u32, zoom: Zoom, ink: Ink, b: gpui::Bounds<gpui::Pixels>, window: &mut Window) { paint_try_in(s, color, zoom, ink, (0.0, 1.0), b, window) }
 
 fn paint_try_in(s: Sound, color: u32, zoom: Zoom, ink: Ink, span: (f32, f32), b: gpui::Bounds<gpui::Pixels>, window: &mut Window) {
     use gpui::{Corners, Edges, BorderStyle, fill, quad, transparent_black, point, size};

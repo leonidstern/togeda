@@ -489,16 +489,42 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
             let (a, b) = (x_of(s0).round(), x_of(e0).round());
             window.paint_quad(fill(rect(a, oy + RULER_H - 3.0, (b - a).max(1.0), 2.0), hex(theme::DANGER)));
         }
-        // Bar numbers as Live draws them (canvas.ts): a numbered place gets a short hooked tick, the other bars a notch
-        // at the bottom; beats and sixteenths get numbers only when the zoom has room for them.
-        for m in crate::ruler::marks(left, right, v.ppb, data.project.bpm, BEATS_PER_BAR) {
+        // Bar numbers as Live writes them (Leo 2026-12-02, R7 on the lab's ruler options): a numbered place gets a line
+        // the numbers' strip high and its number beside it, small (N5), bars bright and beats (1.2, 1.3) quieter; other
+        // bars a short notch at the foot. Beats and sixteenths get numbers only when the zoom has room for them.
+        let marks = crate::ruler::marks(left, right, v.ppb, data.project.bpm, BEATS_PER_BAR);
+        for m in &marks {
             let x = x_of(m.beat).round();
             if let Some(label) = &m.label {
-                window.paint_quad(fill(rect(x, oy + BARS_END - 8.0, 1.0, 8.0), hex(theme::RULER_TICK)));
-                window.paint_quad(fill(rect(x, oy + BARS_END - 8.0, 3.0, 1.0), hex(theme::RULER_TICK)));
-                text(window, cx, label, x + 5.0, oy + BARS_END - 15.0, theme::T_SM, hex(theme::RULER_TEXT));
-            } else if m.tick == crate::ruler::Tick::Bar {
-                window.paint_quad(fill(rect(x, oy + BARS_END - 2.0, 1.0, 2.0), hex(theme::RULER_TICK)));
+                let bar = m.tick == crate::ruler::Tick::Bar;
+                window.paint_quad(fill(rect(x, oy + MARKERS_H, 1.0, BARS_END - MARKERS_H), hex(if bar { theme::RULER_TICK } else { theme::FILL_2_SOLID })));
+                // The number only (the time goes to the time ruler under it).
+                let label = label.split(' ').next().unwrap_or(label);
+                text(window, cx, label, x + 4.0, oy + MARKERS_H + 2.0, theme::T_XS, hex(if bar { theme::RULER_TEXT } else { theme::FG_2 }));
+            } else {
+                let h = if m.tick == crate::ruler::Tick::Bar { 6.0 } else { 3.0 };
+                window.paint_quad(fill(rect(x, oy + BARS_END - h, 1.0, h), hex(theme::FILL_2_SOLID)));
+            }
+        }
+        // Live's time ruler in the play strip (R8): minutes and seconds from the project's start along the tempo map,
+        // a label every 1, 2, 5, 10, 30 or 60 s as the zoom leaves room. A picture's timecode takes the strip instead.
+        if ov.picture.is_none() {
+            let secs = |beat: f64| secs_at(ov.tempo.as_ref(), data.project.bpm, beat);
+            let (s0, s1) = (secs(left.max(0.0)), secs(right.max(0.0)));
+            let px_per_s = if s1 > s0 { aw as f64 / (s1 - s0) } else { 0.0 };
+            if let Some(every) = [1.0f64, 2.0, 5.0, 10.0, 30.0, 60.0, 300.0].into_iter().find(|e| e * px_per_s >= 52.0) {
+                let mut t = (s0 / every).floor() * every;
+                let mut beat = beat_at_secs(ov.tempo.as_ref(), data.project.bpm, t);
+                while beat <= right {
+                    let x = x_of(beat).round();
+                    if x >= ax - 40.0 {
+                        window.paint_quad(fill(rect(x, oy + RULER_H - 5.0, 1.0, 4.0), hex(theme::RULER_TICK)));
+                        let ts = t.round() as i64;
+                        text(window, cx, &format!("{}:{:02}", ts / 60, ts % 60), x + 3.0, oy + BARS_END + 1.0, theme::T_XS, hex(theme::FG_3));
+                    }
+                    t += every;
+                    beat = beat_at_secs(ov.tempo.as_ref(), data.project.bpm, t);
+                }
             }
         }
         paint_sections(window, cx, &ov.sections, &ov.pills, |b| x_of(b), ax, aw, oy);
@@ -1302,4 +1328,32 @@ pub fn paint_lab_clip(c: &project::Clip, color: u32, midi: bool, peaks: Option<p
     if let Some(f) = &c.fades {
         paint_fades(window, (ax, x1), (x0, x1), y + head, y + h - 1.0, f.0.map(|b| (b * ppb) as f32), &f.1, handles, handles, c.color.unwrap_or(color), head);
     }
+}
+
+/// Seconds from the project's start to `beat` along the tempo track's changes (steps and straight ramps; none: `bpm`).
+/// No allocation: the ruler draws it every frame.
+fn secs_at(t: Option<&super::TempoOv>, bpm: f64, beat: f64) -> f64 {
+    let Some(t) = t else { return beat * 60.0 / bpm.max(1.0) };
+    let (mut at, mut b, mut secs) = (0.0f64, t.bpm0.max(1.0), 0.0f64);
+    for &(tick, to, ramp, _, _) in &t.pts {
+        let next = tick / project::PPQ;
+        if next >= beat { return secs + seg_secs(beat - at, b, if ramp { b + (to - b) * ((beat - at) / (next - at).max(1e-9)) } else { b }); }
+        secs += seg_secs(next - at, b, if ramp { to } else { b });
+        at = next;
+        b = to.max(1.0);
+    }
+    secs + (beat - at) * 60.0 / b
+}
+/// Seconds over `len` beats while the tempo goes straight from `a` to `b` BPM.
+fn seg_secs(len: f64, a: f64, b: f64) -> f64 {
+    if len <= 0.0 { return 0.0; }
+    if (b - a).abs() < 1e-6 { return len * 60.0 / a; }
+    len * 60.0 / (b - a) * (b / a).ln()
+}
+/// The beat at `secs` (the inverse of `secs_at`, by halving: a few dozen steps, a label's worth of work).
+fn beat_at_secs(t: Option<&super::TempoOv>, bpm: f64, secs: f64) -> f64 {
+    if t.is_none() { return secs * bpm.max(1.0) / 60.0; }
+    let (mut lo, mut hi) = (0.0f64, secs * 400.0 / 60.0 + 1.0);
+    for _ in 0..40 { let mid = (lo + hi) / 2.0; if secs_at(t, bpm, mid) < secs { lo = mid } else { hi = mid } }
+    (lo + hi) / 2.0
 }

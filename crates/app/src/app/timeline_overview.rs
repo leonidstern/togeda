@@ -157,6 +157,14 @@ fn paint(p: &Picture, strip: &Rc<Cell<(f32, f32)>>, b: Bounds<Pixels>, window: &
     window.paint_quad(fill(rect(a, oy, bw, h), theme::c(theme::FILL_2)));
     window.paint_quad(gpui::outline(rect(a + 1.0, oy + 1.0, (bw - 2.0).max(2.0), h - 2.0), theme::c(theme::ACCENT), gpui::BorderStyle::default()));
     window.paint_quad(gpui::outline(rect(a, oy, bw, h), theme::c(theme::ACCENT), gpui::BorderStyle::default()));
-    // The playhead.
-    window.paint_quad(fill(rect(x(p.playhead), oy, 1.0, h), theme::c(theme::FG)));
+    // The playhead over the box, with a small cap as the ruler's (Leo 2026-12-02, "need cursor when zooming", picked
+    // "Playhead in the overview"): kept a pixel inside the strip so the box's edge never hides it at the project's start.
+    let ph = x(p.playhead).clamp(ox + 1.0, ox + w - 2.0);
+    window.paint_quad(fill(rect(ph, oy, 1.0, h), theme::c(theme::FG)));
+    let mut cap = gpui::PathBuilder::fill();
+    cap.move_to(gpui::point(px(ph - 3.5), px(oy)));
+    cap.line_to(gpui::point(px(ph + 4.5), px(oy)));
+    cap.line_to(gpui::point(px(ph + 0.5), px(oy + 5.0)));
+    cap.close();
+    if let Ok(path) = cap.build() { window.paint_path(path, theme::c(theme::FG)); }
 }
