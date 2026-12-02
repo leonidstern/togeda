@@ -12,7 +12,9 @@ use project::PPQ;
 
 /// A press that may become selected time: where it began (beats, track row, pointer) and whether it moved yet.
 #[derive(Clone)]
-pub struct RangeDrag { pub beat0: f64, pub row0: usize, pub x0: f32, pub y0: f32, pub moved: bool, pub free: bool }
+pub struct RangeDrag { pub beat0: f64, pub row0: usize, pub x0: f32, pub y0: f32, pub moved: bool, pub free: bool,
+    /// A flag on the ruler moves one end only: the tracks stay (first row, last row).
+    pub keep: Option<(usize, usize)> }
 
 impl Timeline {
     pub(crate) fn rows(&self) -> Vec<String> { self.data.project.tracks.iter().map(|t| t.id.clone()).collect() }
@@ -49,12 +51,12 @@ impl Timeline {
                 _ => None,
             };
             if let Some((b, r)) = anchor {
-                self.range_drag = Some(RangeDrag { beat0: b, row0: r, x0: x, y0: y, moved: true, free });
+                self.range_drag = Some(RangeDrag { beat0: b, row0: r, x0: x, y0: y, moved: true, free, keep: None });
                 self.range_move(x, y, cx);
                 return;
             }
         }
-        self.range_drag = Some(RangeDrag { beat0: beat, row0: row, x0: x, y0: y, moved: false, free });
+        self.range_drag = Some(RangeDrag { beat0: beat, row0: row, x0: x, y0: y, moved: false, free, keep: None });
     }
 
     /// The pointer moved with a press held: the selected time follows it, and selects the clips it touches.
@@ -65,7 +67,7 @@ impl Timeline {
         let d = d.clone();
         let rows = self.rows();
         let b = self.snap_beat(self.beat_at(x), d.free);
-        let r = TimeRange { s: d.beat0.min(b) * PPQ, e: d.beat0.max(b) * PPQ, tracks: ranges::tracks_between(&rows, d.row0, self.row_at(y)) };
+        let r = TimeRange { s: d.beat0.min(b) * PPQ, e: d.beat0.max(b) * PPQ, tracks: match d.keep { Some((a, b)) => ranges::tracks_between(&rows, a, b), None => ranges::tracks_between(&rows, d.row0, self.row_at(y)) } };
         let Some(doc) = self.doc.clone() else { return };
         // Straight down without a grid step: no time yet, so no clips either (Delete would take them whole).
         let picked = if r.e > r.s { ranges::clips_in(&doc.read(cx).song, &r) } else { vec![] };

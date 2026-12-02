@@ -42,6 +42,7 @@ pub(super) fn make_project(p: ProjectIn, window: &mut Window, cx: &mut App) -> E
             })
             .collect();
         subs.push(cx.observe(&lanes, |_, _, cx| cx.notify()));
+        subs.push(Timeline::space_hand(cx)); // Space-drag grabs the view (timeline_nav.rs)
         Timeline {
             view: View { x_beats: 0.0, y_px: 0.0, ppb: 12.0, playhead: 0.0, launch_w: 0.0, band_h: 0.0 },
             bench: bench.then(|| bench::Bench::new(spec.clone())),

@@ -386,6 +386,7 @@ impl Timeline {
         let clips = self.verb_clips(cx);
         let mut st = crate::commands::MenuState { undo: undos.last().map(|s| s.name.clone()), redo: redos.first().map(|s| s.name.clone()), ..Default::default() };
         if editor_core::follow::on() { st.checked.push("Automation Follows Edit"); }
+        if self.tb.nav.stop_returns { st.checked.push("Stop Returns to Play Start"); }
         if doc.read(cx).song.picture.locked { st.checked.push("Lock Picture"); }
         if self.picture.as_ref().map_or_else(|| editor_core::picture_edit::Person::load().overlay.on, |p| p.read(cx).person().overlay.on) { st.checked.push("Timecode Overlay"); }
         if !clips.is_empty() {

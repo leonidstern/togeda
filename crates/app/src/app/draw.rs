@@ -378,6 +378,18 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
             let (x0, x1) = (x_of(*s0).max(ax - 1.0), x_of(*e0).min(ax + aw + 1.0));
             window.paint_quad(fill(rect(x0, oy + BARS_END - 9.0, (x1 - x0).max(1.0), 8.0), Hsla { a: 0.5, ..hex(theme::SEL_TIME) }));
         }
+        if let Some((s0, e0, _)) = &ov.range {
+            // The ends of the selected time as small blue flags at the top of the bar numbers; they drag (Pro Tools' markers).
+            for (t, dir) in [(*s0, 1.0f32), (*e0, -1.0)] {
+                let x = x_of(t).round() - if dir < 0.0 { 1.0 } else { 0.0 };
+                if x < ax - 8.0 || x > ax + aw + 8.0 { continue; }
+                window.paint_quad(fill(rect(x, oy + crate::looping::MARKERS_H, 1.0, BARS_END - crate::looping::MARKERS_H), hex(theme::ACCENT)));
+                for k in 0..7 { // the triangle at the top, a row at a time
+                    let w = 7.0 - k as f32;
+                    window.paint_quad(fill(rect(if dir > 0.0 { x } else { x + 1.0 - w }, oy + crate::looping::MARKERS_H + k as f32, w, 1.0), hex(theme::ACCENT)));
+                }
+            }
+        }
         if ov.looped.has() {
             paint_brace(window, cx, &ov.looped, x_of(ov.looped.s), x_of(ov.looped.e), oy);
         }
@@ -924,6 +936,7 @@ fn paint_clip(
         }
         // Audio: columns every 2 px from the peaks; deep in (past the finest peak), every px from the samples.
         let beat0 = left + (vx0 - ax) as f64 / ppb64 - c.start_beats; // beats from the clip's start, in f64
+        let wz = crate::navgrab::wave_zoom(); // Waveform Zoom: taller waves, the same sound
         let amp = bh * 0.5 - 2.0;
         let real = c.hash.as_ref().and_then(|h| peaks.get(h).map(|pk| (h, pk)));
         if let Some((h, pk)) = real {
@@ -939,7 +952,9 @@ fn paint_clip(
                 let got = data.samples.lock().unwrap().range(h, a, b);
                 if let Some((off, d)) = got {
                     let cols = samples::columns(&d, off, f0, fpd, n);
-                    paint_samples(window, &cols, vx0, 1.0 / dpr, mid, amp, samples::curve(fpd), color, dark);
+                    let taller: Vec<_>; // Waveform Zoom: the values taller, clamped in the clip by paint_samples
+                    let cols = if wz != 1.0 { taller = cols.iter().map(|c| c.map(|(a, b)| (a * wz, b * wz))).collect(); &taller } else { &cols };
+                    paint_samples(window, cols, vx0, 1.0 / dpr, mid, amp, samples::curve(fpd), color, dark);
                     return;
                 }
                 // Not here yet: the finest peaks, stretched, until they are.
@@ -960,8 +975,8 @@ fn paint_clip(
                 None => synth_col(seed, beat0 + (k as f64 * step as f64) / ppb64),
             };
             let x = vx0 + k as f32 * step;
-            let top = mid - mx * amp;
-            let bot = mid - mn * amp;
+            let top = mid - crate::navgrab::wave_draw(mx, wz) * amp;
+            let bot = mid - crate::navgrab::wave_draw(mn, wz) * amp;
             window.paint_quad(fill(rect(x, top, step - 0.5, (bot - top).max(1.0)), dark));
         }
     });
