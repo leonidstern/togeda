@@ -191,8 +191,9 @@ Or bounce and read the numbers:
 3. Compare before and after: a change you meant to be heard should move the
    numbers (a muted track, a fader, a plug-in). Same numbers: check
    automation, which wins over the fader while it has points.
-4. Per track: `--track <name>` or `--stems` (For Mixing; `--heard` for As
-   Heard) and read each one's loudness.
+4. Per track: `--track <name>` or `--stems` (For Mixing: pre-fader and
+   centered; `--heard` for As Heard, with faders and pan) and read each one's
+   loudness. With `--alt`, files are named "<project> (<alternative>)".
 5. `missing` in the result lists files the project uses that aren't in its
    Audio Files.
 

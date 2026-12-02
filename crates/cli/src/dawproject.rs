@@ -624,7 +624,7 @@ pub fn export_dawproject(o: &Open, out: Option<&str>) -> Result<String> {
     let mut pcm: Pcm = HashMap::new();
     for (hash, path) in audio_files(o) { pcm.insert(hash, decode_f32(&path)?); }
     let made = write_dawproject(o, &o.name, &pcm)?;
-    let path = match out.filter(|p| !p.is_empty()) { Some(p) => crate::util::resolve(p), None => o.dir.join("Bounced Files").join(format!("{}.dawproject", o.name)) };
+    let path = match out.filter(|p| !p.is_empty()) { Some(p) => crate::util::resolve(p), None => o.dir.join("Bounced Files").join(format!("{}.dawproject", o.out_name())) };
     if let Some(d) = path.parent() { std::fs::create_dir_all(d)?; }
     std::fs::write(&path, &made.zip).map_err(|e| {
         let (code, text) = match e.raw_os_error() { Some(2) => ("ENOENT", "no such file or directory"), Some(13) => ("EACCES", "permission denied"), Some(21) => ("EISDIR", "illegal operation on a directory"), _ => return anyhow::anyhow!("{e}") };
