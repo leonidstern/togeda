@@ -226,6 +226,7 @@ impl Shell {
             crate::panels::audio::AudioEvent::Track(id) => this.timeline.update(cx, |t, cx| { t.show_track(id); cx.notify(); }),
             crate::panels::audio::AudioEvent::Monitor => this.timeline.update(cx, |t, cx| t.sync_monitor(cx)),
             crate::panels::audio::AudioEvent::Jump(frame) => this.timeline.update(cx, |t, cx| t.jump_to_frame(*frame, cx)),
+            crate::panels::audio::AudioEvent::Safe(on) => { this.timeline.update(cx, |t, cx| t.set_safe(*on, cx)); cx.notify(); }
         }).detach();
         window.focus(&menu.read(cx).focus_handle().clone(), cx);
         self.audio = Some(menu);
@@ -750,6 +751,7 @@ impl Render for Shell {
                     .flex()
                     .flex_col()
                     .children(self.doc.as_ref().and_then(|d| crate::panels::versions::banner(d, cx)))
+                    .children(self.safe_bar(cx))
                     .child(self.preview_guard(div().flex_1().min_h_0().relative().child(main), cx))
                     .when(!detail_hidden, |d| d.child(
                         div().flex_none().h(px(detail_h)).flex().flex_col()
@@ -769,5 +771,26 @@ impl Render for Shell {
             .children(floating)
             .children(self.sheet.clone().map(|v| div().absolute().inset_0().occlude().child(v)))
             .children(loading)
+    }
+}
+
+impl Shell {
+    /// Safe mode's question (web ui/SafeBar.tsx): the project opened with its plug-ins off after two crashes in a row.
+    fn safe_bar(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+        use crate::kit::{Push, Tone};
+        let live = self.timeline.read(cx).live()?;
+        let ask = live.safe_ask.lock().unwrap().clone()?;
+        let track = ask.track.as_ref().and_then(|id| self.doc.as_ref().and_then(|d| project::edit::find_track(&d.read(cx).song, id).map(|t| t.name.clone())));
+        let (l1, tl) = (live.clone(), self.timeline.clone());
+        Some(div().id("safe-bar").flex().flex_none().items_center().gap(theme::sp(2.)).min_h(px(theme::H_BAR)).px(theme::sp(3.)).py(theme::sp(1.))
+            .bg(theme::c(theme::FILL_2)).border_b_1().border_color(theme::c(theme::EDGE))
+            .text_size(px(theme::T_BASE)).text_color(theme::c(theme::FG))
+            .child(div().flex_1().min_w_0().child(editor_core::safe::bar_text(&ask, track.as_deref())))
+            .child(Push::new("safe-keep", "Keep Off").small().on_click(move |_, _, cx| { l1.keep_safe(); cx.refresh_windows(); }))
+            .child(Push::new("safe-load", "Load Plug-ins").small().tone(Tone::Main).on_click(move |_, _, cx| {
+                tl.update(cx, |t, cx| t.set_safe(false, cx));
+                cx.refresh_windows();
+            }))
+            .into_any_element())
     }
 }

@@ -348,7 +348,7 @@ impl Timeline {
                     MenuItem::new("Select Clips on Track", act(&me, move |tl, cx| tl.select_track_clips(&id, cx))),
                 ]);
                 // Record Enable (main.tsx track menu): this person's, one track at a time; not while a take records.
-                if project::edit::holds_clips(Some(&t)) && !t.midi {
+                if crate::header::can_arm(&t) {
                     let (id, on) = (t.id.clone(), self.mix.read(cx).armed.as_deref() == Some(t.id.as_str()));
                     items.push(MenuItem::new("Record Enable", act(&me, move |tl, cx| {
                         let to = (!on).then(|| id.clone());

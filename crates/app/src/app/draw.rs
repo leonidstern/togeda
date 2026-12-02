@@ -412,6 +412,17 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
         for &c in ov.cuts.iter().filter(|c| **c >= left && **c <= right) {
             window.paint_quad(fill(rect(x_of(c).round() - 1.0, oy, 2.0, RULER_H - 1.0), hex(theme::WARNING)));
         }
+        // Dropouts (canvas.ts): a yellow line down the play strip with a small peak at its foot, to play the spot again.
+        for &d in ov.drops.iter().filter(|d| **d >= left && **d <= right) {
+            let x = x_of(d).round();
+            window.paint_quad(fill(rect(x, oy + crate::looping::BARS_END, 1.0, RULER_H - 1.0 - crate::looping::BARS_END), hex(theme::WARNING)));
+            let mut pb = gpui::PathBuilder::fill();
+            pb.move_to(gpui::point(px(x - 3.0), px(oy + RULER_H - 1.0)));
+            pb.line_to(gpui::point(px(x + 4.0), px(oy + RULER_H - 1.0)));
+            pb.line_to(gpui::point(px(x + 0.5), px(oy + RULER_H - 6.0)));
+            pb.close();
+            if let Ok(p) = pb.build() { window.paint_path(p, hex(theme::WARNING)); }
+        }
         let px_ = x_of(v.playhead);
         window.paint_quad(fill(rect(px_ - 3.0, oy + RULER_H - 6.0, 7.0, 5.0), hex(theme::FG)));
     });
@@ -441,7 +452,9 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
             }
             data.chips_x.lock().unwrap().insert(t.id.clone(), chips_x - ox);
             if t.midi {
-                text(window, cx, "MIDI", ox + HEADER_W - 88.0, y + 10.0, T_XS, hex(theme::FG_2));
+                // Left of Record Enable (MIDI tracks arm too), so the two never overlap.
+                let mw = text_width(window, "MIDI", T_XS);
+                text(window, cx, "MIDI", ox + crate::header::ARM.0 - 6.0 - mw, y + 10.0, T_XS, hex(theme::FG_2));
             }
             // Volume and pan: the mixer's knobs (Leo 2026-11-30: knobs, not sliders), with their values beside them.
             if let Some(&(db, pan)) = ov.mix.get(&t.id) {

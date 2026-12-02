@@ -276,4 +276,12 @@ impl Timeline {
         }
         let _ = l.set_monitor(track, pair);
     }
+
+    /// Safe mode on or off (Audio panel, the safe bar): the plug-in chains and the snapshot go to the app again.
+    pub(in crate::app) fn set_safe(&mut self, on: bool, cx: &mut Context<Self>) {
+        let (Some(l), Some(doc)) = (self.live(), self.doc.clone()) else { return };
+        let (song, tl) = doc.read(cx).heard();
+        if let Err(e) = l.set_safe(on, &song, &tl) { *self.shared.status.lock().unwrap() = format!("Safe mode not sent: {e}"); }
+        cx.notify();
+    }
 }

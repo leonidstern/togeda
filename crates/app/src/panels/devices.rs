@@ -32,6 +32,7 @@ const CARD_W: f32 = 196.0; // ds-ok: a device card, as the web's 3 knob columns
 const PICKER_W: f32 = 240.0; // ds-ok: the web's picker card
 const ADD_W: f32 = 180.0; // ds-ok: the web's Add Plug-in card
 const FOLDED_W: f32 = 22.0; // ds-ok: a folded device, Live's strip
+const RACK_VIEW_W: f32 = 60.0; // ds-ok: a rack's view column (Macros, Devices, Map)
 /// The picker lists at most this many plug-ins that match.
 const LIST_MAX: usize = 60;
 /// A card shows this many knobs when Configure picked none (two rows of four, TrackView.tsx KNOBS).
@@ -220,7 +221,7 @@ pub struct DevicePanel {
     pub(super) surf: super::surf::SurfUi,
     /// A kit's pad grid (panels/kit.rs).
     pub(super) kit: super::kit::KitUi,
-    _subs: Vec<Subscription>,
+    pub(super) _subs: Vec<Subscription>,
 }
 
 impl DevicePanel {
@@ -231,7 +232,7 @@ impl DevicePanel {
             cx.observe(&doc, |this, doc, cx| {
                 // Another track: its own selection, no picker left open.
                 let t = doc.read(cx).selected_track.clone();
-                if t != this.sel_track { if let Some(old) = this.sel_track.clone() { this.surf_settle(&old, cx); } this.sel_track = t; this.sel.clear(); this.pick = None; this.naming = None; }
+                if t != this.sel_track { if let Some(old) = this.sel_track.clone() { this.surf_settle(&old, cx); } this.sel_track = t; this.sel.clear(); this.pick = None; this.naming = None; this.presets.map = None; }
                 cx.notify()
             }),
             cx.subscribe(&search, |this: &mut Self, _, ev: &FieldEvent, cx| {
@@ -282,6 +283,7 @@ impl DevicePanel {
         let live = self.live.as_ref()?;
         let Some(live) = live(cx) else { let (l, b) = chains::badge(false, false, None); return Some((l, b, false)) };
         let c = live.chains.lock().unwrap();
+        if c.safe { return Some((chains::SAFE_BADGE.into(), true, false)); }
         let unlinked = c.unlinked.contains(track);
         let st = c.slot(track, key);
         let (l, b) = chains::badge(true, unlinked, st);
@@ -334,6 +336,8 @@ impl DevicePanel {
         (pick_knobs(all, s.look.knobs.as_deref()), running, total)
     }
     fn knob_down(&mut self, track: &str, s: &FxSlot, k: &KnobView, y: f32, alt: bool, cx: &mut Context<Self>) {
+        // A rack's Map mode: a click maps the knob to the chosen macro (or unmaps it) instead of turning it.
+        if let Some(t) = self.track(cx).filter(|t| t.id == track) && self.map_click(&t, &s.key, &k.id, k.v as f64, cx) { return; }
         // MIDI Map mode: a click arms the knob for a controller instead of turning it.
         if crate::midimap_link::on() {
             if !k.id.is_empty() { crate::midimap_link::arm(editor_core::midimap_targets::param_key(track, &s.key, &k.id)); }
@@ -700,6 +704,10 @@ impl DevicePanel {
     /// The knobs of a plug-in's card in a grid, four across; None when it shows none (the word under it says why).
     fn knob_grid(&self, t: &Track, card: &Card, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
         let Card::Slot { key, .. } = card else { return None };
+        self.slot_knobs(t, key, cx)
+    }
+    /// One plug-in's knobs, four across (a card's, or a rack's plug-in while its devices show).
+    pub(super) fn slot_knobs(&self, t: &Track, key: &String, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
         let slot = t.fx.iter().find(|x| &x.key == key)?;
         let (knobs, running, _) = self.knobs_of(&t.id, slot, cx);
         if knobs.is_empty() {
@@ -722,7 +730,8 @@ impl DevicePanel {
             let text = match (turning, k.steps) { (Some(_), _) => self.knob_text(t, key, k.i, cx).unwrap_or(k.text.clone()), _ => k.text.clone() };
             div().flex().flex_col().items_center().gap(px(theme::LINE_W)).w(px(cell)).text_size(px(theme::T_MICRO)).text_center()
                 .child(face)
-                .child(div().w_full().text_color(theme::c(theme::FG_2)).child(k.name.clone()))
+                .child(div().w_full().text_color(theme::c(match self.macro_of(t, key, &k.id) { Some((_, true)) => theme::ACCENT, Some(_) => theme::FG, None => theme::FG_2 }))
+                    .child(match self.macro_of(t, key, &k.id) { Some((n, _)) => format!("{} · M{}", k.name, n + 1), None => k.name.clone() }))
                 .child(div().w_full().text_color(theme::c(theme::FG_3)).child(text))
         }).collect::<Vec<_>>();
         Some(div().flex().flex_wrap().gap_y(theme::sp(1.5)).children(cells).into_any_element())
@@ -919,25 +928,34 @@ impl Render for DevicePanel {
                     .into_any_element() }
                 Card::Rack { id, inner, on, .. } => {
                     let naming = self.naming.as_ref().filter(|(r, _)| r == id).map(|(_, f)| f.clone());
-                    shell(div().id(SharedString::from(format!("fx-{unit}"))))
-                        .flex().flex_col().flex_none().w(px(CARD_W)).h_full().rounded(px(theme::R2)).bg(theme::c(theme::FILL_2))
-                        .border_1().border_color(if picked { theme::c(theme::ACCENT) } else { theme::c(theme::EDGE) })
-                        .child(self.title(&tid, c, picked, cx))
-                        .child(self.preset_line(&t, id, cx))
-                        .children(naming.map(|f| div().p(theme::sp(1.)).child(f)))
-                        .child(div().flex().flex_col().gap(theme::sp(0.5)).p(theme::sp(2.)).when(!on, |d| d.opacity(0.55)).children(
-                            inner.iter().map(|(k, n, son)| {
-                                let (k2, n2, son) = (k.clone(), n.clone(), *son);
-                                div().flex().items_center().gap(theme::sp(1.)).text_size(px(theme::T_XS))
+                    let devices = t.racks.iter().find(|r| &r.id == id).is_none_or(|r| r.show_devices);
+                    let card = shell(div().id(SharedString::from(format!("fx-{unit}"))));
+                    let column = self.view_column(&t, id, cx);
+                    let list = devices.then(|| div().flex().flex_col().gap(theme::sp(1.)).p(theme::sp(2.)).when(!on, |d| d.opacity(0.55)).children(
+                        inner.iter().map(|(k, n, son)| {
+                            let (k2, n2, son) = (k.clone(), n.clone(), *son);
+                            div().flex().flex_col().gap(theme::sp(1.))
+                                .child(div().flex().items_center().gap(theme::sp(1.)).text_size(px(theme::T_XS))
                                     .child(switch(format!("fx-on-{k}"), son, n).on_click(cx.listener(move |p, _, _, cx| {
                                         cx.stop_propagation();
                                         let (k, what) = (k2.clone(), format!("Turn {} {}", if son { "Off" } else { "On" }, n2));
                                         p.write(&what, cx, |e, t| e.set_fx_bypass(t, &k, son));
                                     })))
-                                    .child(div().flex_1().min_w_0().child(n.clone()))
-                            }),
-                        ))
-                        .child(self.macros_block(&t, id, cx))
+                                    .child(div().flex_1().min_w_0().child(n.clone())))
+                                .children(self.slot_knobs(&t, k, cx))
+                        }).collect::<Vec<_>>(),
+                    ));
+                    card
+                        .flex().flex_col().flex_none().w(px(CARD_W + RACK_VIEW_W)).h_full().rounded(px(theme::R2)).bg(theme::c(theme::FILL_2))
+                        .border_1().border_color(if picked { theme::c(theme::ACCENT) } else { theme::c(theme::EDGE) })
+                        .child(self.title(&tid, c, picked, cx))
+                        .child(self.preset_line(&t, id, cx))
+                        .children(naming.map(|f| div().p(theme::sp(1.)).child(f)))
+                        .child(div().flex().flex_1().min_h_0()
+                            .child(column)
+                            .child(div().id(SharedString::from(format!("fx-rack-body-{id}"))).flex().flex_col().flex_1().min_w_0().overflow_y_scroll()
+                                .children(list)
+                                .child(self.macros_block(&t, id, cx))))
                         .into_any_element()
                 }
             };

@@ -17,7 +17,9 @@ pub enum AudioEvent { Close, /// A dropout in the list was clicked: the playhead
     /// Input Monitoring was switched (the pref is written, the window tells the app).
     Monitor,
     /// A line of the Heaviest list: go to that track.
-    Track(String) }
+    Track(String),
+    /// Safe mode was switched in the menu: the window sends the chains and the snapshot again.
+    Safe(bool) }
 
 /// How the menu reaches the app's connection (the window's; None until it connected, or with --no-app).
 pub type LiveOf = Rc<dyn Fn(&App) -> Option<Arc<Live>>>;
@@ -184,6 +186,16 @@ impl Render for AudioMenu {
             .child(div().flex_1().text_color(theme::c(theme::FG_2)).child(if !live { "The plug-in host isn't running.".to_string() }
                 else if st.scanning { format!("{} found, looking for more", st.plugins) } else { format!("{} found", st.plugins) }))
             .when(live, |d| d.child(Push::new("audio-rescan", "Rescan").small().on_click(cx.listener(|m, _, _, cx| m.with_live(cx, |l| l.rescan())))))));
+        // Safe mode (plug-ins off for this project) and sleeping on silence.
+        if live {
+            let safe = (self.live)(cx).is_some_and(|l| l.safe());
+            let (v, v2) = (view.clone(), view.clone());
+            body = body.child(div().flex().flex_col().gap(theme::sp(1.5))
+                .child(Checkbox::new("audio-safe", "Safe mode: plug-ins off for this project", safe)
+                    .on_toggle(move |on, _, cx| { v.update(cx, |_, cx| { cx.emit(AudioEvent::Safe(on)); cx.notify(); }).ok(); }))
+                .child(Checkbox::new("audio-sleep", "Sleep silent plug-ins", crate::session::sleep_silent())
+                    .on_toggle(move |on, _, cx| { v2.update(cx, |m, cx| { m.with_live(cx, |l| l.set_sleep(on)); cx.notify(); }).ok(); })));
+        }
         // Heaviest: the plug-ins taking the most of one core while playing; a click goes to the track.
         let top = self.heavy.as_ref().map(|h| h(cx)).unwrap_or_default();
         if !top.is_empty() {

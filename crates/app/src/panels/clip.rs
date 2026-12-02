@@ -165,6 +165,15 @@ impl ClipPanel {
         self.note = res.into_inner().err();
         cx.notify();
     }
+    /// Delete Unused Versions: the versions above the one playing go, on every copy (one Undo step).
+    fn remove_unused(&mut self, c: &Clip, cx: &mut Context<Self>) {
+        let song = self.doc.read(cx).song.clone();
+        let res = std::cell::RefCell::new(Ok(()));
+        let id = c.id.clone();
+        self.write("Delete Unused Versions", cx, |e| *res.borrow_mut() = editor_core::process::remove_unused(e, &song, &id));
+        self.note = res.into_inner().err();
+        cx.notify();
+    }
     fn trim_start(&mut self, c: &Clip, to: f64, cx: &mut Context<Self>) {
         let song = self.doc.read(cx).song.clone();
         if c.lock { return; } // Lock Clip: no trimming
@@ -310,6 +319,8 @@ impl Render for ClipPanel {
                 .child(Push::new("bpm-double", "×2").small().disabled(!has_audio || bpm * 2.0 > 999.0).on_click(on(&me, Box::new(move |p, c, cx| p.seg_bpm(c, bpm * 2.0, cx))))))
             .when(!warp_on, |d| d.child(div().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).child("Plays at its own speed.")));
         // Render with Plug-in's versions: Original and each render; picking one plays it (one Undo step).
+        let unused = editor_core::process::unused(&c);
+        let on_unused = on(&me, Box::new(move |p, c, cx| p.remove_unused(c, cx)));
         let right = right.children(editor_core::process::versions(&c).map(|(names, on)| {
             let me5 = me.clone();
             let mut sel = Select::new("clip-version", SharedString::from(on.to_string())).width(NUM_W * 4.0);
@@ -319,6 +330,10 @@ impl Render for ClipPanel {
                     let Ok(n) = v.parse::<usize>() else { return };
                     me5.update(cx, |p, cx| p.play_version(n, cx)).ok();
                 })))
+                .child(row().flex_wrap()
+                    .child(Push::new("clip-version-edit", "Edit Settings…").small().disabled(on == 0).on_click(on_version(&me, on, true)))
+                    .child(Push::new("clip-version-delete", "Delete Version").small().disabled(on == 0).on_click(on_version(&me, on, false)))
+                    .child(Push::new("clip-version-unused", "Delete Unused Versions").small().disabled(unused == 0).on_click(on_unused)))
                 .children(self.note.clone().map(|n| div().text_size(px(theme::T_XS)).text_color(theme::c(theme::WARNING)).child(n)))
         }));
         base.child(left).child(self.wave.clone()).child(right).into_any_element()
@@ -328,4 +343,15 @@ impl Render for ClipPanel {
 /// The audio clip Clip View shows: the first selected clip that isn't MIDI.
 pub fn first_audio_clip(song: &project::Song, ids: &[String]) -> Option<String> {
     ids.iter().find(|id| song.clips.iter().any(|c| &c.id == *id && !c.midi && c.notes.is_none())).cloned()
+}
+
+/// Edit Settings… or Delete Version on version `k`: the timeline renders it through the app.
+fn on_version(me: &gpui::WeakEntity<ClipPanel>, k: usize, edit: bool) -> impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App) + 'static {
+    let me = me.clone();
+    move |_, _, cx| {
+        let _ = me.update(cx, |p, cx| {
+            let Some(c) = p.current(cx) else { return };
+            p.doc.update(cx, |_, cx| cx.emit(crate::panels::state::DocEvent::Version { clip: c.id.clone(), k, edit }));
+        });
+    }
 }

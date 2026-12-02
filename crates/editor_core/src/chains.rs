@@ -32,6 +32,8 @@ pub struct Chains {
     next_print: u64,
     /// Bypass (Main's check, for me only): the snapshot carries no links, so every plug-in is skipped.
     pub bypass: bool,
+    /// Safe mode (web client.ts `safe`): this project plays without its plug-ins and the app loads none.
+    pub safe: bool,
     /// Parameters a held knob is recording (track, slot key, parameter id): their lanes are left out of the chain's
     /// `auto` so the lane lets go while the hand is on the knob (web bridge.holdFx / syncAuto).
     held: BTreeSet<(String, String, String)>,
@@ -90,6 +92,9 @@ fn fx_automation_held(song: &Song, node: &str, held: &BTreeSet<(String, String, 
 
 /// What a plug-in's card says under its title (TrackView.tsx `badge`), and whether it is a problem.
 /// `app`: the Togeda app is connected; `unlinked`: the track's chain has no engine link.
+/// A card's line while safe mode keeps the project's plug-ins off (TrackView.tsx badge).
+pub const SAFE_BADGE: &str = "Plays without it: plug-ins are off for this project (safe mode, in the Audio menu)";
+
 pub fn badge(app: bool, unlinked: bool, status: Option<&SlotStatus>) -> (String, bool) {
     if !app { return ("Plays without it: the Togeda app isn't connected".into(), true); }
     if unlinked { return (format!("Plays without it: Togeda runs plug-ins on {LINKS} tracks at most"), true); }
@@ -122,7 +127,7 @@ impl Chains {
     /// settings by hash).
     pub fn plan(&mut self, song: &Song, states: &BTreeMap<String, Vec<u8>>, project: &str, project_name: &str, rate: f64) -> Vec<ClientMsg> {
         self.main = song.main.as_ref().map(|m| m.id.clone());
-        let fx = ranked(song);
+        let fx = if self.safe { vec![] } else { ranked(song) };
         let has: BTreeSet<&str> = fx.iter().take(LINKS as usize).map(|t| t.id.as_str()).collect();
         self.links.retain(|id, _| has.contains(id.as_str()));
         let used: BTreeSet<u32> = self.links.values().copied().collect();
@@ -184,6 +189,15 @@ impl Chains {
             .filter(|(t, _)| self.status.get(*t).is_some_and(|s| s.iter().any(|x| x.status == "ok" || x.status == "stopped")))
             .map(|(t, k)| (t.clone(), *k))
             .collect()
+    }
+
+    /// A slot the app is still loading: (track id, plug-in name), for the crash marker (safe.rs).
+    pub fn loading(&self) -> Option<(String, String)> {
+        self.status.iter().find_map(|(t, v)| v.iter().find(|x| x.status == "loading").map(|x| (t.clone(), x.name.clone().unwrap_or_else(|| x.plugin.clone()))))
+    }
+    /// Every chain sent has an answer and none is loading any more.
+    pub fn all_loaded(&self) -> bool {
+        self.sent.keys().all(|t| self.status.contains_key(t)) && self.loading().is_none()
     }
 
     /// What the app says of one slot.
