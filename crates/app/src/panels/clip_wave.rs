@@ -176,7 +176,7 @@ impl WavePane {
         let sp = &c.clip.span;
         let t = sp.s + project::edit::src_to_ticks(&song, &c.clip, g.frame_at(&map, x) - sp.o, sp.o);
         let step = editor_core::edit::grid_step(g.ppb()) * project::PPQ;
-        let t = if free || !(step > 0.0) { t } else { (t / step).round() * step };
+        let t = if free || step.is_nan() || step <= 0.0 { t } else { (t / step).round() * step };
         t.clamp(sp.s, cp::end_tick(&song, &c.clip))
     }
     fn sweep_to(&mut self, c: &Ctx, x: f32, free: bool, cx: &mut Context<Self>) {

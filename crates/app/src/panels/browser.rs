@@ -741,7 +741,7 @@ impl Render for BrowserPanel {
                                             let over = b.contains(&at).then(|| (key.clone(), at.y > b.origin.y + b.size.height / 2.0));
                                             v5.update(cx, |this, cx| {
                                                 let was_ours = this.sec_over.as_ref().is_some_and(|o| o.0 == key);
-                                                if over.is_some() || was_ours { if this.sec_over != over { this.sec_over = over; cx.notify(); } }
+                                                if (over.is_some() || was_ours) && this.sec_over != over { this.sec_over = over; cx.notify(); }
                                             }).ok();
                                         })
                                         .on_drop(move |d: &SectionDrag, window, cx| {

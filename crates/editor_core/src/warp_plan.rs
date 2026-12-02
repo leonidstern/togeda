@@ -45,14 +45,14 @@ pub fn bpm_from_name(name: &str) -> Option<f64> {
         if at > 0 && (b[at - 1].is_ascii_digit() || b[at - 1] == b'.') { continue; }
         if let Some((v, end)) = number(at) {
             let i = gap(end);
-            if b[i..].starts_with(b"bpm") && !b.get(i + 3).is_some_and(|c| c.is_ascii_lowercase()) { if let Some(v) = ok(v) { return Some(v); } }
+            if b[i..].starts_with(b"bpm") && !b.get(i + 3).is_some_and(|c| c.is_ascii_lowercase()) && let Some(v) = ok(v) { return Some(v); }
         }
     }
     // The number after it.
     let mut from = 0;
     while let Some(p) = b[from..].windows(3).position(|w| w == b"bpm") {
         let i = gap(from + p + 3);
-        if let Some((v, end)) = number(i) { if !b.get(end).is_some_and(|c| c.is_ascii_digit()) { if let Some(v) = ok(v) { return Some(v); } } }
+        if let Some((v, end)) = number(i) && !b.get(end).is_some_and(|c| c.is_ascii_digit()) && let Some(v) = ok(v) { return Some(v); }
         from += p + 3;
     }
     None
@@ -104,7 +104,7 @@ pub fn bpm_from_loop(ch: &[Vec<f32>], rate: f64) -> Option<f64> {
     let mean = env.iter().sum::<f32>() / n as f32;
     let z: Vec<f64> = env.iter().map(|x| (x - mean) as f64).collect();
     let energy: f64 = z.iter().map(|x| x * x).sum();
-    if !(energy > 0.0) { return None; }
+    if energy.is_nan() || energy <= 0.0 { return None; }
     // Circular autocorrelation: a loop wraps around. Lags in hops, fractional.
     let ac = |lag: f64| {
         let (l0, f) = (lag.floor() as usize, lag - lag.floor());
@@ -219,8 +219,8 @@ pub fn auto_warp(grid: &Beats, confidence: f64, span: &Span, map: &TempoMap, rat
     // move Start (it moved an in-time loop to 1.4.3).
     let mut down = g.downbeat;
     let bar_start = |t: f64| map.tick_of_bar(map.bar_at(t + 1e-9).floor());
-    if let Some(near) = g.beats.iter().position(|f| (f - span.o).abs() < rate * 0.03) {
-        if (bar_start(span.s) - span.s).abs() < 1e-6 { down = near % 4; }
+    if let Some(near) = g.beats.iter().position(|f| (f - span.o).abs() < rate * 0.03) && (bar_start(span.s) - span.s).abs() < 1e-6 {
+        down = near % 4;
     }
     let bars: Vec<f64> = g.beats.iter().skip(down).step_by(4).copied().collect();
     let first = *bars.first()?;
