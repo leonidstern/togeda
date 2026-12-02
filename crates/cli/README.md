@@ -125,8 +125,8 @@ plug-in host only through `RENDER`, `PICTURE` and `HOST` in run.mjs. The manual 
 
 ## Not yet ported
 
-Still Node only: the parts listed under each command below (the vibe read, `compare --taste`, `analyze --at`, `bounce --app`, kit pads in `offer`,
-`new --from` with plug-ins on returns or Main, serve's warm-up).
+Still Node only: the parts listed under each command below (the vibe read, `compare --taste`, kit pads in `offer`, `new --from` with
+plug-ins on a template's tracks, and serve keeping warmed chains loaded). `bounce --app` is ported but only runs with the Mac app.
 
 Render commands ported (they run `togeda-render` as a subprocess, `TOGEDA_RENDER` names it): `bounce`, `heal`, `cut`,
 `normalize`, `reverse`, `consolidate`, `export --m4a`. The snapshot handed to the tool is built by `togeda-snapshot` from the
