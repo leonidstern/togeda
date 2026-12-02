@@ -797,7 +797,7 @@ impl Timeline {
         self.data = Arc::new(data);
         self.refresh_pins(cx);
         *self.shared.status.lock().unwrap() = match saved_here {
-            Some(Err(e)) => format!("{what}: not saved: {e}"),
+            Some(Err(e)) => format!("{what}: {}", edit::save_problem(&e)),
             _ => what,
         };
         self.run_behind(cx);
@@ -838,7 +838,7 @@ impl Timeline {
                 Ok(true) => { d.edit.saved_behind(&job); Ok(()) }
                 _ => d.edit.save(),
             });
-            if let Err(e) = r { problems.push(format!("{what}: not saved: {e}")); }
+            if let Err(e) = r { problems.push(format!("{what}: {}", edit::save_problem(&e))); }
         }
         if let Some(Err(e)) = sent { problems.push(format!("Playback didn't get the change: {e}")); }
         if !problems.is_empty() { *self.shared.status.lock().unwrap() = problems.join(" · "); }
@@ -1567,7 +1567,7 @@ impl Render for Timeline {
             .on_action(cx.listener(|this, _: &commands::Save, _, cx| {
                 if let Some(doc) = this.doc.clone() {
                     let r = doc.update(cx, |d, _| d.edit.save());
-                    *this.shared.status.lock().unwrap() = match r { Ok(()) => "Saved".into(), Err(e) => format!("Not saved: {e}") };
+                    *this.shared.status.lock().unwrap() = match r { Ok(()) => "Saved".into(), Err(e) => edit::save_problem(&e) };
                 }
                 cx.notify();
             }))
