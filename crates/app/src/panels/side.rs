@@ -612,6 +612,8 @@ impl Render for SidePanel {
             Tab::Versions => self.versions.clone().into_any_element(),
             Tab::Undo => self.undo(cx),
         };
+        // The ··· menu: the Mac's own in the Mac app (shown after this frame).
+        if crate::kit::menu::native(cx) && let Some(at) = self.more.take() { let items = self.more_items(cx); crate::kit::menu::pop_after(items, at, 0., window, cx); }
         let more = self.more.map(|at| {
             let items = self.more_items(cx);
             let this = cx.entity().downgrade();

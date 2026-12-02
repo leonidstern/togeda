@@ -1343,6 +1343,9 @@ follow, add one line here in the same PR.
   Track and Section Color are one row of color squares in the menu itself, no submenu and no names (`MenuItem::colors`).
   Drop-downs (kit Select: Snap, Nudge, Export's pickers and the rest) are NSMenus too (Leo 2026-12-02, "1"): under the
   button, at least its width, a check on the pick (`menu::pop_wide`).
+  Every other menu too (Leo 2026-12-02, "why not native"): one kept in a field and drawn on render goes through
+  `menu::pop_after` in the Mac app (a test fails a drawn `Menu` without it); the plug-in picker and a card's sound list
+  stay drawn panels (search field, arrows audition). A menu's Add Comment… / Ask Agent… opens the Chat even when closed.
 - Qt ideas for the native editor (Leo 2026-12-01, "do recs" on the Qt page = 1-6, then "check 8 and 9 too"): an edit's
   save and engine snapshot run off the window's thread, newest only (`Timeline::run_behind`, `EditDoc::save_job`;
   2, the incremental read, is `ReadCache`); one clip selection shared through the Doc; the browser, Chat and device

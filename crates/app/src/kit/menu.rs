@@ -301,6 +301,16 @@ pub fn pop_wide(items: Vec<MenuItem>, at: Point<Pixels>, min_w: f32, window: &mu
     .detach();
 }
 
+/// For a menu its owner keeps in a field and draws on render (a ··· menu, a lane's or a routing drop-down): in the Mac
+/// app the owner empties the field and calls this instead of drawing, and the rows show as the Mac's own menu right
+/// after this frame, at `at` (window points), at least `min_w` wide (a drop-down's button width; 0 for a right-click).
+pub fn pop_after(items: Vec<MenuItem>, at: (f32, f32), min_w: f32, window: &mut Window, cx: &mut App) {
+    let handle = window.window_handle();
+    cx.defer(move |cx| {
+        let _ = handle.update(cx, |_, w, cx| pop_wide(items, gpui::point(px(at.0), px(at.1)), min_w, w, cx, |_, _| {}));
+    });
+}
+
 /// One line per row (after an optional `W\t<least width>`): `I\t<checked>\t<disabled>\t<modifier mask>\t<key equivalent>\t<label>`, `-` a divider,
 /// `H\t<label>` a heading, `S\t<label>` … `E` a submenu, `C\t<label>\t<rrggbb or ->:<on>,…` a row of color squares
 /// (one number per square). Items are numbered in order, as `acts`.
@@ -386,5 +396,26 @@ mod tests {
         assert!(find(&items, "Set All Tracks to Bars").is_none(), "a submenu's row needs its path");
         assert!(find(&items, "Timebase").is_none(), "a submenu is not a row to run");
         assert_eq!(labels(&items), ["Rename Track…", "Timebase › Set All Tracks to Bars (grey)", "Ask Agent…"]);
+    }
+
+    /// Every menu drawn with our `Menu` has the Mac's own in the Mac app too (Leo 2026-12-02, "why not native"): a file
+    /// that builds one also asks `native` (and pops the Mac's) or hands its rows to `pop_after` (the lane picker's go through
+    /// `menu_rows` to the timeline).
+    #[test]
+    fn every_drawn_menu_has_the_macs_own_beside_it() {
+        fn walk(d: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+            for e in std::fs::read_dir(d).unwrap().flatten() {
+                let p = e.path();
+                if p.is_dir() { walk(&p, out) } else if p.extension().is_some_and(|x| x == "rs") { out.push(p) }
+            }
+        }
+        let mut files = vec![];
+        walk(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut files);
+        let missing: Vec<String> = files.iter().filter_map(|f| {
+            let s = std::fs::read_to_string(f).ok()?;
+            if f.ends_with("kit/menu.rs") || f.ends_with("view_tests.rs") { return None; }
+            (s.contains("Menu::new(\"") && !s.contains("menu::native(") && !s.contains("pop_after(") && !s.contains("fn menu_rows(")).then(|| f.display().to_string())
+        }).collect();
+        assert!(missing.is_empty(), "drawn menus with no Mac menu: {missing:?}");
     }
 }

@@ -617,6 +617,11 @@ impl DevicePanel {
     /// What floats over the chain: the rack preset menu or a macro's, and the sheet over the whole window.
     pub(super) fn preset_overlay(&mut self, t: &Track, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let mut out = vec![];
+        // The Mac's own menu in the Mac app (shown after this frame); ours elsewhere.
+        if crate::kit::menu::native(cx) && let Some((m, at)) = self.presets.menu.take() {
+            let items = match &m { PMenu::Rack(r) => self.rack_preset_menu(t, r, cx), PMenu::Macro(r, n) => self.macro_menu(t, r, *n, cx) };
+            crate::kit::menu::pop_after(items, at, 0., window, cx);
+        }
         if let Some((m, at)) = self.presets.menu.clone() {
             let items = match &m { PMenu::Rack(r) => self.rack_preset_menu(t, r, cx), PMenu::Macro(r, n) => self.macro_menu(t, r, *n, cx) };
             let this = cx.entity().downgrade();
