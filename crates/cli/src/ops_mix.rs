@@ -413,9 +413,127 @@ fn notes(o: &mut Open, a: &Args) -> Result<Out> {
 
 // ---------- automation and warp ----------
 
+/// The flags of `auto --shape` (autoShape's `f`), as the text they were given as.
+struct ShapeArgs { shape: String, from: Option<String>, to: Option<String>, every: Option<String>, low: Option<String>, high: Option<String>, depth: Option<String>, start: Option<String>, end: Option<String> }
+
+/// Ready-made automation shapes over `--from..--to` (bars), in one edit, replacing what the lane had there.
+fn auto_shape(o: &mut Open, node: &str, target: &str, f: &ShapeArgs) -> Result<()> {
+    let (from, to) = match (&f.from, &f.to) { (Some(x), Some(y)) if !x.is_empty() && !y.is_empty() => (x.clone(), y.clone()), _ => bail!("--shape needs --from <bar> --to <bar>") };
+    let sg = song(o);
+    let (s, e) = (tick(&sg, &from)?, tick(&sg, &to)?);
+    if e <= s { bail!("--to comes after --from"); }
+    let slot = target.strip_prefix("fx:").and_then(|r| r.split_once(':'));
+    let tr = all_tracks(&sg).into_iter().chain(sg.main.iter()).find(|x| x.id == node).cloned();
+    let now = if target == "vol" { tr.as_ref().map_or(0.0, |x| x.volume_db) } else if target == "pan" { tr.as_ref().map_or(0.0, |x| x.pan) }
+        else if let Some((sl, pa)) = slot { tr.as_ref().and_then(|x| x.fx.iter().find(|y| y.key == sl)).and_then(|y| y.params.get(pa)).copied().unwrap_or(0.5) } else { 0.0 };
+    let depth = match &f.depth { Some(d) => num_of(d, "depth")?, None => if target == "vol" { 8.0 } else if target == "pan" { 1.0 } else { 0.5 } };
+    let high = match &f.high { Some(h) => num_of(h, "high")?, None => now };
+    let low = match &f.low { Some(l) => num_of(l, "low")?, None => if target == "vol" || target == "pan" { now - depth } else { 0f64.max(now - depth) } };
+    let tpb = togeda_project::tempo::ticks_per_bar(sg.sig.0, sg.sig.1);
+    let every = {
+        let w = f.every.clone().unwrap_or_else(|| if f.shape == "duck" { "1/4".into() } else { "1".into() });
+        let parts: Vec<f64> = w.split('/').map(js_number).collect();
+        let (a0, b0) = (parts[0], parts.get(1).copied());
+        if !(a0 > 0.0) || b0.is_some_and(|b| !(b > 0.0)) { bail!("--every: a note length like 1/4, 1/8, 1 (a bar) or 2 (bars), not {w}"); }
+        match b0 { Some(b) => (a0 / b) * PPQ * 4.0, None => a0 * tpb }
+    };
+    let mut pts: Vec<(f64, f64)> = vec![];
+    let mut at = |t: f64, v: f64| { if t >= s && t <= e { pts.push((js_round(t), v)); } };
+    match f.shape.as_str() {
+        "ramp" => {
+            let a0 = match &f.start { Some(x) => num_of(x, "start")?, None => low };
+            let z = match &f.end { Some(x) => num_of(x, "end")?, None => high };
+            at(s, a0); at(e, z);
+        }
+        "duck" => {
+            let mut t = s;
+            while t < e { at(t, low); at(t + every * 0.25, low + (high - low) * 0.7); at(t + every * 0.6, high); t += every; }
+            at(e, high);
+        }
+        "sine" | "triangle" | "saw" | "square" => {
+            let mut t = s;
+            while t < e {
+                let end = e.min(t + every) - 1.0;
+                match f.shape.as_str() {
+                    "saw" => { at(t, low); at(end, high); }
+                    "square" => { at(t, high); at(t + every / 2.0 - 1.0, high); at(t + every / 2.0, low); at(end, low); }
+                    "triangle" => { at(t, low); at(t + every / 2.0, high); }
+                    _ => for k in 0..8 { at(t + (k as f64 / 8.0) * every, low + (high - low) * (0.5 - 0.5 * (2.0 * std::f64::consts::PI * k as f64 / 8.0).cos())); },
+                }
+                t += every;
+            }
+            at(e, low);
+        }
+        _ => bail!("--shape duck, ramp, sine, triangle, saw or square"),
+    }
+    pts.sort_by(|x, y| x.0.partial_cmp(&y.0).unwrap_or(std::cmp::Ordering::Equal));
+    let remove: Vec<String> = sg.auto_lanes.iter().find(|l| l.node == node && l.target == target).map_or(vec![], |l| l.pts.iter().filter(|p| p.tick >= s && p.tick <= e).map(|p| p.id.clone()).collect());
+    let put: Vec<AutoPut> = pts.iter().enumerate().map(|(i, p)| AutoPut { id: None, tick: p.0, v: p.1, sub: Some(if i > 0 && pts[i - 1].0 == p.0 { 1.0 } else { 0.0 }) }).collect();
+    drop(sg);
+    if !o.ed.edit_auto_range(node, target, &remove, &put, Some((s, e))) { bail!("the track is protected, or too many points"); }
+    Ok(())
+}
+
+/// `auto <p> <track> --like <profile>`: swells into the sections at its rate, a pan drift when it moves in pan, the level
+/// along its energy curve, a tremolo at its rate; medians over the profile's songs; says what it wrote.
+fn auto_like(o: &mut Open, node: &str, tr: &togeda_project::types::Track, name: &str) -> Result<String> {
+    use crate::taste::js;
+    let Some(p) = crate::taste_profile::load_profile(name)? else { bail!("no taste profile \"{name}\"") };
+    let mo: Vec<J> = p.songs.iter().filter_map(|x| x.vibe.as_ref().and_then(|v| v.get("motion")).cloned()).filter(|m| !matches!(m, J::Null)).collect();
+    if mo.is_empty() { bail!("{} has no motion read yet: taste add its songs again", p.name); }
+    let med = |g: &dyn Fn(&J) -> Option<f64>| -> Option<f64> {
+        let mut v: Vec<f64> = mo.iter().filter_map(g).collect();
+        v.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+        if v.is_empty() { None } else { Some(v[v.len() / 2]) }
+    };
+    let sv = |k: &'static str| move |m: &J| -> Option<f64> { match m.get(k).and_then(|x| x.get("v")) { Some(J::Num(n)) => Some(*n), _ => None } };
+    let sg = song(o);
+    let tm = sg.tempo.as_ref().expect("tempo map");
+    let end_tick = sg.clips.iter().filter(|c| !c.mute && c.lane.is_none()).fold(0.0, |a: f64, c| a.max(c.end_tick));
+    let end = 1f64.max(tm.bar_at(end_tick).ceil());
+    let mut said: Vec<String> = vec![];
+    let swells = med(&sv("swells")).unwrap_or(0.0);
+    let pans = med(&sv("panMoves")).unwrap_or(0.0);
+    let lfo = med(&|m: &J| match m.get("lfo").and_then(|x| x.get("v")).and_then(|x| x.get("hz")) { Some(J::Num(n)) => Some(*n), _ => None });
+    let mut starts: Vec<f64> = sg.markers.iter().map(|k| tm.bar_at(k.tick).floor() + 1.0).filter(|b| *b > 2.0).collect();
+    starts.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    let bpm = sg.bpm;
+    drop(sg);
+    let n_swell = js_round(swells * end / 16.0);
+    let sh = |from: String, to: String, every: Option<String>, low: String, high: String, shape: &str| ShapeArgs { shape: shape.to_string(), from: Some(from), to: Some(to), every, low: Some(low), high: Some(high), depth: None, start: None, end: None };
+    for b in starts.iter().take(n_swell.max(0.0) as usize) { auto_shape(o, node, "vol", &sh(js(*b - 2.0), js(*b), None, "-12".into(), "0".into(), "ramp"))?; }
+    if n_swell != 0.0 { said.push(format!("{} swell{} into sections (theirs: {} in 16 bars)", js(n_swell.min(starts.len() as f64)), if n_swell == 1.0 { "" } else { "s" }, js(swells))); }
+    if pans >= 1.0 {
+        let d = 0.4f64.min(0.1 * pans);
+        auto_shape(o, node, "pan", &sh("1".into(), js(end + 1.0), Some("8".into()), js(-d), js(d), "sine"))?;
+        said.push(format!("a pan drift of ±{} every 8 bars (theirs: {} pan moves in 16 bars)", js(js_round(d * 100.0) / 100.0), js(pans)));
+    }
+    // The arc: the track's level follows the reference's energy curve over the song, 0 to -8 dB, a point every window.
+    let st = p.songs.iter().filter_map(|x| x.vibe.as_ref().and_then(|v| v.get("story"))).find(|x| matches!(x, J::Obj(_)));
+    if let Some(J::Arr(energy)) = st.and_then(|x| x.get("energy")) {
+        if energy.len() >= 3 {
+            let sg = song(o);
+            let mut put = vec![];
+            for (i, e) in energy.iter().enumerate() {
+                let ev = if let J::Num(x) = e { *x } else { f64::NAN };
+                put.push(AutoPut { id: None, tick: tick(&sg, &js(js_round(i as f64 / energy.len() as f64 * end) + 1.0))?, v: js_round((-8.0 + 8.0 * ev) * 10.0) / 10.0, sub: None });
+            }
+            drop(sg);
+            o.ed.edit_auto_range(node, "vol", &[], &put, None);
+            said.push(format!("its level along {}'s energy ({} points, \u{2212}8 to 0 dB)", p.name, energy.len()));
+        }
+    }
+    if let Some(l) = lfo.filter(|l| *l != 0.0) {
+        let beats = (1.0f64 / 16.0).max(js_round(((bpm / 60.0) / l) * 16.0) / 16.0);
+        auto_shape(o, node, "vol", &sh("1".into(), js(end + 1.0), Some(js(beats)), "-6".into(), "0".into(), "sine"))?;
+        said.push(format!("a tremolo at {} Hz (every {} beats)", js(l), js(beats)));
+    }
+    Ok(if !said.is_empty() { format!("{}, like {}'s motion: {}", tr.name, p.name, said.join("; ")) }
+        else { format!("{} hardly moves ({} of its bars): nothing written", p.name, js(med(&sv("moving")).unwrap_or(0.0))) })
+}
+
 fn round3_(v: f64) -> f64 { js_round(v * 1000.0) / 1000.0 }
 fn auto(o: &mut Open, a: &Args) -> Result<Out> {
-    if a.has("shape") || a.has("like") { bail!("auto --shape and --like aren't ported to the Rust CLI yet (points and lists are)"); }
     let tname = a.pos.first().map_or("", |x| x);
     let sg = song(o);
     let is_main = tname.to_lowercase() == "main";
@@ -424,6 +542,11 @@ fn auto(o: &mut Open, a: &Args) -> Result<Out> {
         let sg = song(o);
         sg.auto_lanes.iter().find(|l| l.node == node && l.target == target).map_or(String::new(), |l| l.pts.iter().map(|p| format!("{}={}", bar(&sg, p.tick), num(round3_(p.v)))).collect::<Vec<_>>().join(" "))
     };
+    // --like <profile>: moves shaped by the profile's motion numbers, not copied.
+    if let Some(Some(like)) = a.flags.get("like") {
+        drop(sg);
+        return t(auto_like(o, &node, &tr, like)?);
+    }
     let Some(spec) = a.pos.get(1) else {
         o.read_only = true;
         let l: Vec<String> = sg.auto_lanes.iter().filter(|l| l.node == node && !l.pts.is_empty()).map(|l| {
@@ -440,6 +563,13 @@ fn auto(o: &mut Open, a: &Args) -> Result<Out> {
         else if !spec.contains('/') { bail!("auto: vol, pan or <plug-in>/<parameter> (like \"1/gain\"); {}'s plug-ins: {}", tr.name, if tr.fx.is_empty() { "none".to_string() } else { tr.fx.iter().enumerate().map(|(i, f)| format!("{} {}", i + 1, f.name)).collect::<Vec<_>>().join(", ") }); }
         else { bail!("auto: plug-in parameter lanes by name aren't ported to the Rust CLI yet (use vol or pan, or fx:<slot key>:<param>)") };
     let show = |o: &Open| { let l = line_of(o, &target); if l.is_empty() { "no points".to_string() } else { l } };
+    if a.has("shape") {
+        let fl = |k: &str| -> Option<String> { match a.flags.get(k) { Some(Some(v)) => Some(v.clone()), Some(None) => Some("true".to_string()), None => None } };
+        drop(sg);
+        let f = ShapeArgs { shape: fl("shape").unwrap_or_default(), from: fl("from"), to: fl("to"), every: fl("every"), low: fl("low"), high: fl("high"), depth: fl("depth"), start: fl("start"), end: fl("end") };
+        auto_shape(o, &node, &target, &f)?;
+        return t(show(o));
+    }
     if pts.is_empty() && !a.has("clear") { o.read_only = true; return t(show(o)); }
     let from = match a.str("from") { Some(x) => tick(&sg, &x)?, None => f64::NEG_INFINITY };
     let to = match a.str("to") { Some(x) => tick(&sg, &x)?, None => f64::INFINITY };

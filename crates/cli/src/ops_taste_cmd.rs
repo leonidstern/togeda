@@ -109,7 +109,7 @@ fn audio_in(root: &Path, max: usize) -> Vec<String> {
     out
 }
 
-fn vibe_none(_h: &Heard) -> Option<J> { None }
+fn vibe_of_heard(h: &Heard) -> Option<J> { h.vibe.as_ref().map(crate::vibe::vibe_json) }
 
 fn add(a: &Args, pos: &[String], as_json: bool, out: &dyn Fn(J, String) -> String) -> Result<String> {
     let (Some(name), true) = (pos.first(), pos.len() > 1) else { bail!("taste add <name> <files | folders | links…>") };
@@ -136,11 +136,10 @@ fn add(a: &Args, pos: &[String], as_json: bool, out: &dyn Fn(J, String) -> Strin
                 let r: std::result::Result<SongP, String> = (|| -> Result<std::result::Result<SongP, String>> {
                     let path = PathBuf::from(f);
                     let mu = music_of(&path)?;
-                    need_no_vibe(&mu.ear)?;
                     let h = heard_file(&strip_ext(&basename(&path)), &mu);
                     if mu.ear.bars.len() < 8 { return Ok(Err(format!("{}: under 8 bars, not a song", basename(&path)))); }
                     let bpc = if h.pitched { bars_per_chord(&mu.chords, mu.key.first().map(String::as_str)) } else { None };
-                    Ok(Ok(SongP::make(f, &h.name, &measure(&h, bpc), vibe_none(&h), &iso(now_ms()), "file")))
+                    Ok(Ok(SongP::make(f, &h.name, &measure(&h, bpc), vibe_of_heard(&h), &iso(now_ms()), "file")))
                 })().unwrap_or_else(|e| Err(format!("{}: {e}", basename(Path::new(f)))));
                 measured.lock().unwrap()[i] = Some(r);
                 let d = done.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
@@ -392,16 +391,17 @@ fn play_queue(links: &[String], store: &mut J, players: f64, cap: f64, max: f64,
             if let (Some(k), false, true) = (&kept, refresh, ear_file.exists()) {
                 let text = std::fs::read_to_string(&ear_file)?;
                 let mu = Music::from_value(&serde_json::from_str::<Value>(&text).map_err(|e| anyhow!("{e}"))?);
-                need_no_vibe(&mu.ear)?;
                 let title = jstr(k.get("title"));
                 let h = heard_file(&title, &mu);
                 let bpc = if h.pitched { bars_per_chord(&mu.chords, mu.key.first().map(String::as_str)) } else { None };
                 let ms = measure(&h, bpc);
-                // store.songs[key] = { ...kept, ...again }: title, url, measures replaced; no vibe
+                // store.songs[key] = { ...kept, ...again }: title, url, measures and vibe replaced (no vibe read: none)
                 let J::Obj(mut e) = k.clone() else { bail!("links.json: a kept song isn't an object") };
-                set(&mut e, "title", s(title.clone())); set(&mut e, "url", s(turl.clone())); set(&mut e, "measures", ms.to_j()); e.retain(|x| x.0 != "vibe");
+                let vj = vibe_of_heard(&h);
+                set(&mut e, "title", s(title.clone())); set(&mut e, "url", s(turl.clone())); set(&mut e, "measures", ms.to_j());
+                match &vj { Some(v) => set(&mut e, "vibe", v.clone()), None => e.retain(|x| x.0 != "vibe") }
                 set(obj_get(store, "songs"), &key, J::Obj(e));
-                put.push(SongP::make(&turl, &title, &ms, None, &iso(now_ms()), "link"));
+                put.push(SongP::make(&turl, &title, &ms, vj, &iso(now_ms()), "link"));
                 how.push(format!("{title}: measured again from its kept numbers (played {})", jstr(k.get("at")).chars().take(10).collect::<String>()));
                 continue;
             }
@@ -471,21 +471,24 @@ fn play_queue(links: &[String], store: &mut J, players: f64, cap: f64, max: f64,
                 match r {
                     Ok(h) => {
                         let mu = Music::from_value(&h.music);
-                        let res = need_no_vibe(&mu.ear).map(|_| {
+                        let res: Result<_> = Ok({
                             let hf = heard_file(&h.title, &mu);
                             let bpc = if hf.pitched { bars_per_chord(&mu.chords, mu.key.first().map(String::as_str)) } else { None };
-                            measure(&hf, bpc)
+                            (measure(&hf, bpc), vibe_of_heard(&hf))
                         });
                         match res {
-                            Ok(measures) => {
+                            Ok((measures, vj)) => {
                                 let at = iso(now_ms());
-                                set(obj_get(&mut g.store, "songs"), &t.key, obj(vec![("title", s(h.title.clone())), ("url", s(t.url.clone())), ("measures", measures.to_j()), ("at", s(at)), ("via", s("played"))]));
+                                let mut row = vec![("title", s(h.title.clone())), ("url", s(t.url.clone())), ("measures", measures.to_j())];
+                                if let Some(v) = &vj { row.push(("vibe", v.clone())); }
+                                row.extend([("at", s(at)), ("via", s("played"))]);
+                                set(obj_get(&mut g.store, "songs"), &t.key, obj(row));
                                 // Music's numbers (beats, chords, the ear: no audio) kept, so a new measure needs no second play.
                                 let f = link_music_file(&t.key);
                                 if let Some(d) = f.parent() { let _ = std::fs::create_dir_all(d); }
                                 let _ = std::fs::write(&f, h.raw.compact());
                                 save_links(&g.store);
-                                g.put.push(SongP::make(&t.url, &h.title, &measures, None, &iso(now_ms()), "link"));
+                                g.put.push(SongP::make(&t.url, &h.title, &measures, vj, &iso(now_ms()), "link"));
                                 g.how.push(format!("{}: played silently, whole", h.title));
                                 say(&format!("{}: sound ✓ form ✓", h.title));
                             }
@@ -526,7 +529,7 @@ fn play_queue(links: &[String], store: &mut J, players: f64, cap: f64, max: f64,
 // ---------- check ----------
 
 /// A profile's vibe words: the ones at least half its songs have (or the one song's), most shared first.
-fn profile_words(p: &Profile) -> Option<J> {
+pub fn profile_words(p: &Profile) -> Option<J> {
     let vs: Vec<&J> = p.songs.iter().filter_map(|x| x.vibe.as_ref().and_then(|v| v.get("words"))).filter(|w| !matches!(w, J::Null)).collect();
     if vs.is_empty() { return None; }
     let pick = |k: &str| -> J {
@@ -540,7 +543,7 @@ fn profile_words(p: &Profile) -> Option<J> {
 }
 
 /// taste check, and compare --taste: the project's measures against a profile.
-fn taste_check(target: &str, name: &str) -> Result<(J, String)> {
+pub fn taste_check(target: &str, name: &str) -> Result<(J, String)> {
     let Some(p) = load_profile(name)? else { bail!("no taste profile \"{name}\" (taste list; taste add {name} <files>)") };
     if p.songs.is_empty() { bail!("{name} has no songs yet"); }
     let h = hear_any(target, true)?;
@@ -551,10 +554,30 @@ fn taste_check(target: &str, name: &str) -> Result<(J, String)> {
     let r = check(&ms, &p, &CheckOpts { project: heard.project.as_deref(), transitions_of: Some(&tr), monotony_of: Some(&mono), drum_track: heard.drum_track.as_deref() });
     let theirs = profile_words(&p);
     let mut j = r.to_j();
-    j.push(("vibe".into(), J::Null));
-    j.push(("theirVibe".into(), theirs.unwrap_or(J::Null)));
+    let mine = heard.vibe.as_ref().map(|v| &v.words);
+    j.push(("vibe".into(), mine.map_or(J::Null, crate::vibe::words_j)));
+    j.push(("theirVibe".into(), theirs.clone().unwrap_or(J::Null)));
     let mut text = vec![format!("{} against {} ({} song{}):", heard.name, p.name, p.songs.len(), plural(p.songs.len()))];
     if let Some(note) = &r.note { text.push(format!("  ({note})")); }
+    // The story: yours and theirs in a line, and the gaps between the curves' shapes; the vibe in the browser's words.
+    let their_story = p.songs.iter().filter_map(|x| x.vibe.as_ref().and_then(|v| v.get("story"))).find(|x| !matches!(x, J::Null));
+    let my_story = heard.vibe.as_ref().and_then(|v| v.story.as_ref());
+    let story_lines: Vec<String> = match (my_story, their_story) {
+        (Some(ms_), Some(ts)) => {
+            let mut l = vec![format!("  story: yours {}", ms_.line), format!("         {}: {}", p.name, jstr(ts.get("line")))];
+            if let Some(tv) = crate::vibe::StoryView::from_j(ts) { l.extend(crate::vibe::story_gaps(&crate::vibe::StoryView::of(ms_), &tv).into_iter().map(|g| format!("  story: {g}"))); }
+            l
+        }
+        _ => vec![],
+    };
+    if let (Some(mw), Some(tw)) = (mine, &theirs) {
+        text.extend(story_lines);
+        let tw = crate::vibe::words_from_j(tw);
+        text.push(format!("  vibe: yours {}; {} {}", crate::vibe::vibe_line(mw), p.name, crate::vibe::vibe_line(&tw)));
+        let have: Vec<&String> = mw.mood.iter().chain(&mw.timbre).chain(&mw.genre).collect();
+        let miss: Vec<&String> = tw.mood.iter().chain(&tw.timbre).chain(&tw.genre).filter(|w| !have.contains(w)).collect();
+        if !miss.is_empty() { text.push(format!("  missing from yours: {}", miss.iter().map(|x| x.as_str()).collect::<Vec<_>>().join(", "))); }
+    }
     text.extend(r.outside.iter().map(|l| format!("  {l}")));
     if !r.suggested.is_empty() { text.push(String::new()); text.push("to try (not run):".into()); text.extend(r.suggested.iter().map(|l| format!("  {l}"))); }
     Ok((J::Obj(j), text.join("\n")))

@@ -2,7 +2,7 @@
 //! `togeda listen` and `togeda taste` (togeda.ts "The taste ear" and "Taste profiles, decisions, ranking"): a file or
 //! a project as heard (togeda-render `music`, `ear`), listening notes, monotony and transitions, named taste profiles
 //! in ~/.togeda/taste, decisions and the fit learned from them. The measuring itself is taste.rs and taste_profile.rs.
-//! Not ported: the vibe read (vibe.rs), instruments printed by the plug-in host.
+//! Not ported: instruments printed by the plug-in host.
 use crate::args::Args;
 use crate::json::*;
 use crate::ops_midi::{fnum, home};
@@ -24,11 +24,6 @@ pub fn global(cmd: &str, rest: &[String], agent: &str, as_json: bool) -> Option<
 fn say(w: &str) { eprintln!("{w}"); }
 const RATE: f64 = 48000.0;
 
-/// The vibe read isn't ported: a music read with the space part would carry it into what is written.
-pub fn need_no_vibe(ear: &Ear) -> Result<()> {
-    if ear.has_space() { bail!("the vibe read (space, sound character, story) isn't ported to the Rust CLI yet: use the Node togeda for this on real audio"); }
-    Ok(())
-}
 
 // ---------- music, cached ----------
 
@@ -134,7 +129,6 @@ pub fn hear_project(o: &crate::project::Open, s: &Song, full: bool, given: Optio
         let lines = bar_lines(s, end);
         let line_text = lines.iter().map(|x| num(*x)).collect::<Vec<_>>().join(",");
         let ear = Ear::from_value(&crate::hits::render_json(&["ear", &mix, "--bars", &line_text])?);
-        if need_vibe { need_no_vibe(&ear)?; }
         let mu: Music = match given {
             Some(g) => g.clone(),
             None if full => Music::from_value(&crate::hits::render_json(&["music", &mix])?),
@@ -252,7 +246,8 @@ pub fn hear_project(o: &crate::project::Open, s: &Song, full: bool, given: Optio
             tracks: Some(tracks), register: Some(register),
             tonic: if full { tonic_of(mu.key.first().map(String::as_str)) } else { None },
             audio_parts: s.clips.iter().any(|c| c.notes.is_none() && !c.mute && c.lane.is_none()),
-            vibe: None,
+            // The vibe read on the mix (its own space read rides on the project's ear).
+            vibe: if full && ear.has_space() { let mut mm = mu.clone(); mm.ear = ear.clone(); crate::vibe::vibe_of(&mm) } else { None },
         };
         Ok(ProjectHeard { heard, lufs, music: if full { Some(mu) } else { None } })
     })();
@@ -275,7 +270,6 @@ pub fn hear_any(path: &str, need_vibe: bool) -> Result<Hearing> {
     }
     if !p.exists() { bail!("no file or project at {path}"); }
     let mu = music_of(&p)?;
-    if need_vibe { need_no_vibe(&mu.ear)?; }
     let h = heard_file(&strip_ext(&basename(&p)), &mu);
     let bpc = if h.pitched { bars_per_chord(&mu.chords, mu.key.first().map(String::as_str)) } else { None };
     Ok(Hearing { heard: h, bars_per_chord: bpc, lufs: None, open: None })

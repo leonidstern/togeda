@@ -178,6 +178,19 @@ fn omni_hex(v: f64) -> String {
 fn omni_value(h: &str) -> f64 { f32::from_bits(h.bytes().fold(0u32, |a, c| a.wrapping_mul(16).wrapping_add((c as char).to_digit(16).unwrap_or(0)))) as f64 }
 fn r3(x: f64) -> f64 { js_round(x * 1000.0) / 1000.0 }
 
+/// Where a part's patches are, by its role (Omnisphere's categories).
+fn part_categories(role: &str) -> Option<Vec<&'static str>> {
+    Some(match role {
+        "chords" => vec!["Strings", "Pads + Strings", "Pads", "Keyboards", "Bowed Colors"], "pad" => vec!["Pads", "Pads + Strings", "Textures", "Textures Playable", "Vox Humana"],
+        "bass" => vec!["Bass Sounds", "Synth Bass", "Strings"], "lead" => vec!["Picked + Plucked", "Bell Tones", "Keyboards", "Winds", "Bells and Vibes", "Guitars"],
+        "drums" => vec!["Drums + Perc", "Percussive Organic", "Percussive Tonal", "Electro Perc"],
+        "drone" => vec!["Textures", "Textures Soundscape", "Pads", "Noisescapes"], "texture" => vec!["Textures", "Noisescapes", "Textures Soundscape", "Textures Playable"],
+        "sub" => vec!["Bass Sounds", "Synth Bass"], "motif" => vec!["Picked + Plucked", "Bell Tones", "Bells and Vibes", "Keyboards"], "impact" => vec!["Hits + Bits", "Hits and Bits", "Transition Effects", "Effects"],
+        "kick" => vec!["Drums + Perc", "Percussive Organic", "Electro Perc"], "rim" => vec!["Drums + Perc", "Percussive Organic", "Percussive Tonal"], "top" => vec!["Drums + Perc", "Percussive Organic", "Electro Perc"],
+        _ => return None,
+    })
+}
+
 /// `fx <p> <track> patch <n> [<name>] [--search words] [--category … --mood … …] [--list n] [--part 1-8]`.
 pub fn patch(o: &mut Open, tid: &str, tr: &Track, s: &FxSlot, name: &str, a: &Args) -> Result<String> {
     let product = ["Omnisphere", "Keyscape", "Trilian"].iter().find(|p| s.name.to_lowercase().contains(&p.to_lowercase())).copied();
@@ -195,7 +208,56 @@ pub fn patch(o: &mut Open, tid: &str, tr: &Track, s: &FxSlot, name: &str, a: &Ar
         why = format!(" (the sound map's best for \"{m}\")");
     }
     let part = part_n(a)?;
-    if matches!(a.flags.get("like"), Some(Some(_))) { bail!("fx patch --like isn't ported to the Rust CLI yet (it reads a taste profile's vibe words; use the Node togeda)"); }
+    if let Some(Some(like)) = a.flags.get("like") {
+        // --like <profile>: the profile's vibe words, in the part's categories (the track's role unless --role is given).
+        let Some(p) = crate::taste_profile::load_profile(like)? else { bail!("no taste profile \"{like}\"") };
+        let Some(wj) = crate::ops_taste_cmd::profile_words(&p) else { bail!("{} has no vibe read yet: taste add its songs again (links with --refresh)", p.name) };
+        let words = crate::vibe::words_from_j(&wj);
+        let Some(lib) = mapped_library(product)? else { bail!("togeda library map {product} first") };
+        let role = match a.flags.get("role") { Some(Some(r)) => r.clone(), Some(None) => "true".to_string(), None => tr.role.clone().or_else(|| crate::ops_mix::guess_role(&tr.name).map(str::to_string)).unwrap_or_else(|| "chords".to_string()) };
+        let gate = crate::ops_freq::gate_of(&tr.name, &role);
+        let cats = part_categories(&gate).or_else(|| part_categories(&role)).unwrap_or_else(|| part_categories("chords").unwrap());
+        // A role's own words in a patch's name come first, then the vibe.
+        let hint = |g: &str, n: &str| -> bool {
+            let n = n.to_lowercase();
+            let any = |w: &[&str]| w.iter().any(|x| n.contains(x));
+            let word = |w: &str| n.match_indices(w).any(|(i, _)| { let b = n.as_bytes(); (i == 0 || !(b[i - 1].is_ascii_alphanumeric() || b[i - 1] == b'_')) });
+            match g {
+                "top" => any(&["shak", "hat", "tick", "maraca", "cabasa", "tamb", "seed", "rattle"]),
+                "rim" => word("rim") || any(&["clack", "stick", "click", "snap", "knock", "wood"]),
+                "kick" => any(&["kick", "taiko", "strike", "boom", "thud", "low drum", "bass drum"]),
+                "impact" => word("hit") || any(&["impact", "boom", "slam", "stab", "thump"]),
+                "sub" => word("sub") || any(&["808", "sine", "low end"]),
+                "drone" => any(&["drone", "hum", "organ", "bowed"]),
+                "texture" => any(&["texture", "noise", "air", "wind", "grain", "dust", "scape"]),
+                _ => false,
+            }
+        };
+        let entries: Vec<Entry> = lib.entries.iter().filter(|e| e.kind.as_deref() != Some("multi")).cloned().collect();
+        let ranked0 = lib_rank(&entries, &cats, &words);
+        let hinted = matches!(gate.as_str(), "top" | "rim" | "kick" | "impact" | "sub" | "drone" | "texture");
+        let ranked: Vec<(Entry, f64, Vec<String>)> = if hinted {
+            ranked0.iter().filter(|x| hint(&gate, &x.0.name)).cloned().chain(ranked0.iter().filter(|x| !hint(&gate, &x.0.name)).cloned()).collect()
+        } else { ranked0 };
+        if a.has("list") {
+            o.read_only = true;
+            let n = if matches!(a.flags.get("list"), Some(None)) { 20.0 } else { flag_num(a, "list")? };
+            let mut out = vec![format!("{}'s vibe: {}; {}: {}", p.name, crate::vibe::vibe_line(&words), role, cats.join(", "))];
+            out.extend(take_n(&ranked, n).iter().enumerate().map(|(i, x)| format!("{} {}  ({})", i + 1, entry_line(&x.0), x.2.join(", "))));
+            out.push(format!("{} found", ranked.len()));
+            return Ok(out.join("\n"));
+        }
+        if a.has("audition") { bail!("fx patch --like … --audition plays each candidate through the plug-in host and isn't ported to the Rust CLI yet"); }
+        let best = ranked.first().map_or(0.0, |x| x.1);
+        let top: Vec<&(Entry, f64, Vec<String>)> = ranked.iter().filter(|x| x.1 >= best - 0.5).take(8).collect();
+        if top.is_empty() { bail!("no {product} {role} patch with {}'s words ({})", p.name, crate::vibe::vibe_line(&words)); }
+        let seed = if a.has("seed") { flag_num(a, "seed")? } else { 0.0 };
+        let k = seed % top.len() as f64;
+        if k < 0.0 || k.fract() != 0.0 || k.is_nan() { bail!("Cannot read properties of undefined (reading 'e')"); }
+        let pk = top[k as usize];
+        pick = pk.0.name.clone();
+        why = format!(" (for {}'s {}, as {})", p.name, pk.2.join(", "), role);
+    }
     let list_on = match a.flags.get("list") { None => false, Some(None) => true, Some(Some(v)) => !v.is_empty() };
     if why.is_empty() && (name.is_empty() || !filters.is_empty() || !search.is_empty() || list_on) {
         let Some(lib) = mapped_library(product)? else { bail!("togeda library map {product} first (filters and search use the map)") };

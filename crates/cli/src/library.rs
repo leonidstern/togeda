@@ -210,6 +210,30 @@ pub fn lib_find(entries: &[Entry], filters: &[(String, Vec<String>)], words: &[S
     scored.into_iter().map(|x| x.0.clone()).collect()
 }
 
+/// Sounds that suit a vibe (`libRank`): in one of `categories`, ranked by how many of the vibe's words their tags carry
+/// (moods count most, then timbres, then genres), each with the words it matched.
+pub fn lib_rank(entries: &[Entry], categories: &[&str], words: &crate::vibe::Words) -> Vec<(Entry, f64, Vec<String>)> {
+    let cats: Vec<String> = categories.iter().map(|c| c.to_lowercase()).collect();
+    let mut out: Vec<(Entry, f64, Vec<String>)> = vec![];
+    for e in entries {
+        let f = facets(e);
+        let cat: Vec<String> = fget(&f, "category").iter().map(|x| x.to_lowercase()).collect();
+        if !cats.is_empty() && !cat.iter().any(|c| cats.contains(c)) { continue; }
+        let has = |k: &str, w: &str| fget(&f, k).iter().any(|x| x.to_lowercase() == w.to_lowercase());
+        let mut matched: Vec<String> = vec![];
+        let mut score = 0.0;
+        for (k, wt, list) in [("mood", 2.0, &words.mood), ("timbre", 1.5, &words.timbre), ("genre", 1.0, &words.genre)] {
+            for w in list { if has(k, w) { score += wt; matched.push(w.clone()); } }
+        }
+        if words.timbre.iter().any(|x| x == "Pure") {
+            for w in ["Scraped", "Gritty", "Distorted", "Noisy", "Lo-Fi", "Crunchy", "Dissonant", "Overdriven", "Buzzy", "Chaotic"] { if has("timbre", w) { score -= 1.5; } }
+        }
+        if score > 0.0 { out.push((e.clone(), score, matched)); }
+    }
+    out.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal).then(utf16_len(&a.0.name).cmp(&utf16_len(&b.0.name))));
+    out
+}
+
 /// Each filter's values and how many sounds have them, most first (insertion order kept for ties).
 pub fn lib_facet_values(entries: &[Entry]) -> Vec<(String, Vec<(String, usize)>)> {
     let mut out: Vec<(String, Vec<(String, usize)>)> = vec![];

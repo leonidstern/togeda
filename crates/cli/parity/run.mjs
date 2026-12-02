@@ -581,7 +581,7 @@ const script = [
   ...(() => {
     const t = { TOGEDA_RENDER: RENDER, TOGEDA_TASTE_DIR: "{R}/taste", FAKE_EAR: "1", HOME: "{R}/home" };
     const t2 = { ...t, TOGEDA_TASTE_DIR: "{R}/taste2" };
-    const files = (s) => { mkdirSync(join(s.root, "ear"), { recursive: true }); for (const n of ["Alpha.wav", "Beta Song.wav", "short one.wav", "bad one.wav", "quiet intro.wav"]) copyFileSync(join(audio, "kick.wav"), join(s.root, "ear", n)); };
+    const files = (s) => { mkdirSync(join(s.root, "ear"), { recursive: true }); for (const n of ["Alpha.wav", "Beta Song.wav", "short one.wav", "bad one.wav", "quiet intro.wav", "dark wet dorian drone.wav", "hard wob.wav", "long form.wav"]) copyFileSync(join(audio, "kick.wav"), join(s.root, "ear", n)); };
     const solo = (s) => { mkdirSync(join(s.root, "solo"), { recursive: true }); copyFileSync(join(audio, "kick.wav"), join(s.root, "solo", "Gamma.wav")); mkdirSync(join(s.root, "badonly"), { recursive: true }); copyFileSync(join(audio, "kick.wav"), join(s.root, "badonly", "bad two.wav")); };
     // twelve decisions (a fit needs ten), some asked with words
     const rows = (s) => {
@@ -621,7 +621,22 @@ const script = [
       T(["show", "Mine"]),
       T(["add", "Solo", "{R}/solo/Gamma.wav"], { prep: solo }),
       T(["check", "{R}/ear/Alpha.wav", "Solo"]), T(["check", "{R}/ear/Beta Song.wav", "Mine", "--json"]), T(["check", "{R}/ear/quiet intro.wav", "Mine"]),
-      T(["check", "{P}", "Mine"]), T(["check", "{P}", "Mine", "--json"]), T(["check", "{P}/Fixture.togeda", "Mine"]), T(["check", "{R}/ear/nosuch.wav", "Mine"]), T(["check", "{R}/ear/Alpha.wav", "Nope"]),
+      T(["check", "{R}/ear/dark wet dorian drone.wav", "Mine"]), T(["check", "{R}/ear/hard wob.wav", "Mine", "--json"]), T(["check", "{R}/ear/long form.wav", "Mine"]),
+      T(["check", "{P}", "Mine"]), T(["check", "{P}", "Mine", "--json"]), T(["check", "{P}/Fixture.togeda", "Mine"]), S("compare", ["compare", "{P}", "--taste", "Mine"], { env: t, prep: files }), S("compare", ["compare", "{P}", "--taste", "Mine", "--json"], { env: t, prep: files }),
+      S("compare", ["compare", "{P}", "--taste", "Nope"], { env: t, prep: files }), S("compare", ["compare", "{P}", "--taste"], { env: t, prep: files }),
+      S("compare", ["compare", "{P}", "{A}/kick.wav", "--taste", "Mine"], { env: { ...t, FAKE_DECODE: "measure" }, prep: files }),
+      S("auto", ["auto", "{P}", "kick", "--like", "Mine"], { env: t, prep: files, write: true }), S("auto", ["auto", "{P}", "snare", "--like", "Mine"], { env: t, prep: files, write: true }),
+      S("auto", ["auto", "{P}", "main", "--like", "Mine"], { env: t, prep: files, write: true }), S("auto", ["auto", "{P}", "kick", "--like", "Nope"], { env: t, prep: files, write: true }),
+      S("auto", ["auto", "{P}", "kick", "--like", "Empty"], { env: t, prep: prof("Empty"), write: true }),
+      S("auto", ["auto", "{P}", "kick", "vol", "--shape", "ramp", "--from", "2", "--to", "6", "--start", "-12", "--end", "0"], { env: t, write: true }),
+      S("auto", ["auto", "{P}", "kick", "vol", "--shape", "duck", "--from", "1", "--to", "3", "--depth", "10"], { env: t, write: true }),
+      S("auto", ["auto", "{P}", "snare", "pan", "--shape", "sine", "--from", "1", "--to", "5", "--every", "2"], { env: t, write: true }),
+      S("auto", ["auto", "{P}", "snare", "pan", "--shape", "square", "--from", "1", "--to", "3", "--every", "1/2", "--low", "-1", "--high", "1"], { env: t, write: true }),
+      S("auto", ["auto", "{P}", "snare", "vol", "--shape", "triangle", "--from", "1", "--to", "4"], { env: t, write: true }), S("auto", ["auto", "{P}", "snare", "vol", "--shape", "saw", "--from", "2", "--to", "3", "--every", "1/8"], { env: t, write: true }),
+      S("auto", ["auto", "{P}", "kick", "vol", "--shape", "ramp"], { env: t, write: true }), S("auto", ["auto", "{P}", "kick", "vol", "--shape", "ramp", "--from", "5", "--to", "2"], { env: t, write: true }),
+      S("auto", ["auto", "{P}", "kick", "vol", "--shape", "wobble", "--from", "1", "--to", "2"], { env: t, write: true }), S("auto", ["auto", "{P}", "kick", "vol", "--shape", "sine", "--from", "1", "--to", "2", "--every", "0"], { env: t, write: true }),
+      S("auto", ["auto", "{P}", "kick", "vol", "--shape", "sine", "--from", "1", "--to", "2", "--depth", "x"], { env: t, write: true }),
+      T(["check", "{R}/ear/nosuch.wav", "Mine"]), T(["check", "{R}/ear/Alpha.wav", "Nope"]),
       T(["check", "{R}/ear/Alpha.wav", "Empty"], { prep: prof("Empty") }),
       T(["add", "Bad", "{R}/badonly"], { prep: solo }), T(["add", "Bad", "{R}/badonly/bad two.wav", "{R}/ear/short one.wav"]),
       // links: only on request, and only played; without a player each fails by its reason, a kept one is measured again
@@ -1222,10 +1237,15 @@ const script = [
     };
     const env = { HOME: "{R}/home", TOGEDA_LIBRARIES: "{R}/libs", TOGEDA_APP_DATA: "{R}/appdata", TOGEDA_PATTERNS: "{R}/none" };
     const Lb = (args, o = {}) => S("library", ["library", ...args], { env, prep, ...o });
+    // a taste profile with a vibe read (what `taste add` keeps): dark, warm, ambient
+    const vprofile = (s) => { mkdirSync(join(s.root, "vtaste"), { recursive: true }); writeFileSync(join(s.root, "vtaste", "Vibes.json"), JSON.stringify({ name: "Vibes", made: "2026-11-01T00:00:00.000Z", songs: [{ file: "a.wav", title: "A", measures: {}, added: "x", via: "file", vibe: { words: { mood: ["Dark"], timbre: ["Warm"], genre: ["Ambient"] } } }] })); };
     const hostFx = HOST ? [
       S("library", ["fx", "{P}", "kick", "add", "Omnisphere"], { env, prep, write: true }),
       S("library", ["fx", "{P}", "kick", "patch", "Warm Glass"], { env, prep, write: true }),
       S("library", ["fx", "{P}", "kick", "patch", "Dark Choir", "--part", "2"], { env, prep, write: true }),
+      S("library", ["fx", "{P}", "kick", "patch", "--like", "Vibes", "--list"], { env: { ...env, TOGEDA_TASTE_DIR: "{R}/vtaste" }, prep: (s) => { prep(s); vprofile(s); }, write: true }),
+      S("library", ["fx", "{P}", "kick", "patch", "--like", "Vibes"], { env: { ...env, TOGEDA_TASTE_DIR: "{R}/vtaste" }, prep: (s) => { prep(s); vprofile(s); }, write: true }),
+      S("library", ["fx", "{P}", "kick", "patch", "--like", "Nope"], { env: { ...env, TOGEDA_TASTE_DIR: "{R}/vtaste" }, prep, write: true }),
       S("library", ["fx", "{P}", "kick", "fxrack", "Big Room"], { env, prep, write: true }),
       S("library", ["fx", "{P}", "kick", "effect", "Ambience", "--to", "1"], { env, prep, write: true }),
       S("library", ["fx", "{P}", "kick", "omni"], { env, prep }),
