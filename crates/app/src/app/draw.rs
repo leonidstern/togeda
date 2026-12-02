@@ -1122,16 +1122,29 @@ fn paint_clip(
             pk.columns_at(g.first as f64 * fpc, fpc, g.n)
         });
         let seed = fnv(&c.id);
-        for k in 0..g.n {
-            let (mn, mx) = match &cols {
-                Some(cols) => cols[k],
-                None if !data.synth => (-0.02, 0.02), // a sound the app doesn't have (yet): a flat line
-                None => synth_col(seed, (g.first + k as i64) as f64 * step as f64 / ppb64 - skip),
+        let col = |k: usize| match &cols {
+            Some(cols) => cols[k],
+            None if !data.synth => (-0.02, 0.02), // a sound the app doesn't have (yet): a flat line
+            None => synth_col(seed, (g.first + k as i64) as f64 * step as f64 / ppb64 - skip),
+        };
+        // The peaks as one filled shape (Leo 2026-12-02, W3 on the lab's waveform options, "i like filled"): the top
+        // edge left to right, the bottom back, each column the mean of it and its neighbours so the edge reads smooth,
+        // at least a pixel thick so silence stays a line.
+        if g.n > 0 {
+            let edge = |k: usize, top: bool| {
+                let (a, z) = (k.saturating_sub(1), (k + 1).min(g.n - 1));
+                let v = |i: usize| { let (mn, mx) = col(i); crate::navgrab::wave_draw(if top { mx } else { mn }, wz) };
+                let m = (v(a) + v(k) + v(z)) / 3.0;
+                let y = mid - m * amp;
+                if top { y.min(mid - 0.5) } else { y.max(mid + 0.5) }
             };
-            let x = g.x(k) as f32;
-            let top = mid - crate::navgrab::wave_draw(mx, wz) * amp;
-            let bot = mid - crate::navgrab::wave_draw(mn, wz) * amp;
-            window.paint_quad(fill(rect(x, top, step - 0.5, (bot - top).max(1.0)), dark));
+            let x = |k: usize| g.x(k) as f32 + step * 0.5;
+            let mut pb = gpui::PathBuilder::fill();
+            pb.move_to(point(px(x(0)), px(edge(0, true))));
+            for k in 1..g.n { pb.line_to(point(px(x(k)), px(edge(k, true)))); }
+            for k in (0..g.n).rev() { pb.line_to(point(px(x(k)), px(edge(k, false)))); }
+            pb.close();
+            if let Ok(p) = pb.build() { window.paint_path(p, dark); }
         }
     });
     // Clip Mute: faded as the web's (alpha 0.4 over the track).

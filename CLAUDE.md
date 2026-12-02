@@ -927,7 +927,8 @@ follow, add one line here in the same PR.
   over, a name too long wrapping to more name-bar lines (MIDI clips; the hit test reads `DrawClip.head`), and a 1 px
   gap at every clip's start so touching clips read apart (audio too). Audio clips keep look D.
 - Waveforms like Logic (outer peak + inner RMS); clips solid in track color
-  with a darker waveform. A peak rim under 4 px round the RMS isn't drawn
+  with a darker waveform. Native app (Leo 2026-12-02, W3 on the lab, "i like filled"): the peaks as one filled,
+  smoothed shape, not 2 px bars. A peak rim under 4 px round the RMS isn't drawn
   (the RMS fills to the peak; Leo 2026-10-29 "drop" the grey outline).
 - Solo server use (Leo 2026-10-29, "ok" on options 1-4): alone in a project
   a browser sends no presence, sends edits together every 2 s, and a tab
