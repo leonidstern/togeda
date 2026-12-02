@@ -31,6 +31,8 @@ pub struct Shooter {
     shell: gpui::WindowHandle<super::shell::Shell>,
     /// The last `frame` step's cost, read by `expect:frame.*`.
     frame: Vec<(&'static str, String)>,
+    /// `--test`: `state` and `frame` steps print nothing, so each script is one line.
+    pub quiet: bool,
 }
 
 impl Shooter {
@@ -54,7 +56,7 @@ impl Shooter {
             proj_shell::make_project(proj_shell::ProjectIn { spec, data, doc, shared, bench: false, seconds: None, autoplay: false }, window, cx)
         })?;
         cx.run_until_parked();
-        Ok(Self { cx, win: win.into(), shell: win, frame: Vec::new() })
+        Ok(Self { cx, win: win.into(), shell: win, frame: Vec::new(), quiet: false })
     }
 
     /// Keystrokes as GPUI writes them, space-separated: "cmd-e", "tab", "cmd-shift-z".
@@ -182,8 +184,8 @@ impl Shooter {
     /// `shot:name`); a shot is saved under `out`. Returns whether it was a shot.
     pub fn step(&mut self, step: &str, out: &std::path::Path) -> anyhow::Result<bool> {
         match step {
-            "state" => { for (k, v) in self.state()? { println!("{k}: {v}"); } return Ok(false); }
-            "frame" => { let f = self.frame()?; println!("{}", f.iter().map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>().join(" ")); return Ok(false); }
+            "state" => { let g = self.state()?; if !self.quiet { for (k, v) in g { println!("{k}: {v}"); } } return Ok(false); }
+            "frame" => { let f = self.frame()?; if !self.quiet { println!("{}", f.iter().map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>().join(" ")); } return Ok(false); }
             _ => {}
         }
         let (k, v) = step.split_once(':').ok_or_else(|| anyhow::anyhow!("step {step}: write kind:value"))?;
@@ -295,6 +297,7 @@ fn run_tests(files: &[String]) -> anyhow::Result<()> {
             let spec = match path.parent().map(|d| d.join(&sc.spec)) { Some(p) if p.exists() => p.to_string_lossy().into_owned(), _ => sc.spec.clone() };
             let out = path.with_extension("shots");
             let mut s = Shooter::open(&spec, sc.w, sc.h)?;
+            s.quiet = true;
             for (line, st) in &sc.steps {
                 s.step(st, &out).map_err(|e| anyhow::anyhow!("line {line}: {e}"))?;
             }
