@@ -241,6 +241,10 @@ struct Srv {
     have: Mutex<Option<String>>,
     /// A hash sent as a multipart upload.
     multipart: Mutex<Option<String>>,
+    /// Plug-in settings kept per project: (project, hash) -> bytes.
+    fx: Mutex<HashMap<(String, String), Vec<u8>>>,
+    /// Hashes the server lists in `POST /v1/blobs/status`, with their state.
+    status: Mutex<HashMap<String, String>>,
 }
 
 async fn handle(State(s): State<Arc<Srv>>, req: Request) -> Response {
@@ -285,6 +289,20 @@ async fn handle(State(s): State<Arc<Srv>>, req: Request) -> Response {
             ok(json!({ "files": files }))
         }
         (Method::POST, ["v1", "blobs", _, "complete"]) => if token_ok { (StatusCode::ACCEPTED, axum::Json(json!({ "state": "verifying" }))).into_response() } else { err(403, "that upload token isn't good") },
+        (Method::POST, ["v1", "blobs", "status"]) => {
+            let st = s.status.lock().unwrap();
+            let blobs: serde_json::Map<String, Value> = body["hashes"].as_array().unwrap().iter().filter_map(|h| { let h = h.as_str()?; st.get(h).map(|state| (h.to_string(), json!({ "state": state, "size": 4 }))) }).collect();
+            ok(json!({ "blobs": blobs }))
+        }
+        (Method::PUT, ["v1", "projects", p, "fx-states", h]) => {
+            if project::audio::sha256_hex(&bytes) != *h { return err(400, "hash mismatch"); }
+            s.fx.lock().unwrap().insert((p.to_string(), h.to_string()), bytes);
+            StatusCode::NO_CONTENT.into_response()
+        }
+        (Method::GET, ["v1", "projects", p, "fx-states", h]) => match s.fx.lock().unwrap().get(&(p.to_string(), h.to_string())) {
+            Some(b) => b.clone().into_response(),
+            None => err(404, "no such settings"),
+        },
         (Method::POST, ["v1", "projects", _, "versions"]) => ok(json!({ "id": body["id"] })),
         (Method::POST, ["v1", "projects", _, "members"]) => ok(json!({ "status": if body["email"] == "ben@dev.local" { "added" } else { "invited" } })),
         (Method::PUT, ["v1", "projects", _, "link"]) => StatusCode::NO_CONTENT.into_response(),
@@ -315,7 +333,7 @@ async fn stack() -> (Net, Arc<Srv>, Arc<Rooms>) {
 
 fn opts(history: bool, keep: Vec<String>) -> PutOpts {
     let version = |id: &str, kind: &str, deleted| project::types::LocalVersion { id: id.into(), kind: kind.into(), name: Some("Mix 1".into()), at: 5.0, by: "anna".into(), vv: "00".into(), deleted, ed: None };
-    PutOpts { project: P.into(), name: "Night Drive".into(), history, keep, versions: vec![version("v1", "named", false), version("v2", "auto", false), version("v3", "named", true)], new_id: NEW.into() }
+    PutOpts { project: P.into(), name: "Night Drive".into(), history, keep, versions: vec![version("v1", "named", false), version("v2", "auto", false), version("v3", "named", true)], new_id: NEW.into(), states: Default::default() }
 }
 
 fn calls(s: &Srv, method: &str, starts: &str) -> Vec<(String, Value)> {
@@ -481,4 +499,86 @@ async fn a_window_in_its_room_sends_earlier_sessions_and_takes_others_edits() {
     ben_doc.commit();
     ben.flush(Duration::from_secs(5)).await.unwrap();
     tokio::time::timeout(Duration::from_secs(5), async { while deep(&doc)["meta"]["name"] != json!("Night Drive II") { tokio::time::sleep(Duration::from_millis(20)).await; } }).await.unwrap();
+}
+
+// ---------- an online project's audio and plug-in settings (media_sync) ----------
+
+/// A project with Drums holding one insert whose settings are `bytes` (kept by hash, as the page does).
+fn song_with_insert(bytes: &[u8]) -> (project::Song, String) {
+    let dir = tempfile::tempdir().unwrap();
+    let (doc, _, _) = song(dir.path());
+    let hash = project::audio::sha256_hex(bytes);
+    let drums = doc.get_tree("structure").roots().into_iter().find(|t| doc.get_tree("structure").get_meta(*t).ok().and_then(|m| m.get("name")).is_some_and(|n| n.into_value().ok().and_then(|v| v.into_string().ok()).is_some_and(|n| *n == *"Drums"))).unwrap();
+    let fx = doc.get_tree("structure").get_meta(drums).unwrap().insert_container("fx:k1", LoroMap::new()).unwrap();
+    fx.insert("plugin", "AU:omni").unwrap();
+    fx.insert("sh", hash.as_str()).unwrap();
+    doc.commit();
+    let mut ed = project::edit::Editor::new(doc, None, "anna", project::edit::Env::real());
+    (ed.song().as_ref().clone(), hash)
+}
+
+#[test]
+fn settings_the_inserts_use_are_listed_by_what_this_mac_holds_and_the_window_sent() {
+    let (song, hash) = song_with_insert(b"omni state");
+    let mut have = std::collections::BTreeMap::new();
+    assert_eq!(crate::media_sync::used_states(&song), vec![hash.clone()]);
+    assert_eq!(crate::media_sync::missing_states(&song, &have), vec![hash.clone()], "a remote edit's settings come down");
+    assert!(crate::media_sync::unsent_states(&song, &have, &Default::default()).is_empty());
+    have.insert(hash.clone(), b"omni state".to_vec());
+    assert!(crate::media_sync::missing_states(&song, &have).is_empty());
+    assert_eq!(crate::media_sync::unsent_states(&song, &have, &Default::default()), vec![hash.clone()]);
+    assert!(crate::media_sync::unsent_states(&song, &have, &HashSet::from([hash])).is_empty());
+}
+
+#[tokio::test]
+async fn audio_added_after_going_online_is_claimed_and_sent_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_, index, [kick, bass, _, _]) = song(dir.path());
+    let (net, srv, _rooms) = stack().await;
+    // The server knows kick (ready); bass is new.
+    srv.status.lock().unwrap().insert(kick.clone(), "ready".into());
+    let used = vec![kick.clone(), bass.clone()];
+    let status = net.api.blob_status(P, &used).await.unwrap();
+    let need = crate::media_sync::to_upload(&used, &status);
+    assert_eq!(need, vec![bass.clone()]);
+    let up = crate::media_sync::upload_files(&net, P, &need, &index).await;
+    assert_eq!(up.done, vec![bass.clone()]);
+    assert!(up.left.is_empty());
+    let claimed = &calls(&srv, "POST", "/v1/blobs/check")[0].1;
+    assert_eq!((claimed["project"].clone(), claimed["files"].as_array().unwrap().len()), (json!(P), 1));
+    assert_eq!(srv.staged.lock().unwrap().get(&format!("up-{}", &bass[..8])).map(Vec::as_slice), Some(&b"bass"[..]));
+    assert_eq!(calls(&srv, "POST", &format!("/v1/blobs/{bass}/complete")).len(), 1);
+    // A file that isn't in Audio Files is left, nothing is claimed for it.
+    let gone = hash('e');
+    let up = crate::media_sync::upload_files(&net, P, std::slice::from_ref(&gone), &index).await;
+    assert_eq!((up.done.len(), up.left), (0, vec![gone]));
+    assert_eq!(calls(&srv, "POST", "/v1/blobs/check").len(), 1);
+}
+
+#[tokio::test]
+async fn settings_go_up_and_come_down_by_their_hash() {
+    let (net, srv, _rooms) = stack().await;
+    let h = project::audio::sha256_hex(b"omni state");
+    let sent = crate::media_sync::put_states(&net, P, vec![(h.clone(), b"omni state".to_vec()), (hash('f'), b"not that hash".to_vec())]).await;
+    assert_eq!(sent, vec![h.clone()], "bytes that don't match their hash are refused by the server");
+    assert_eq!(calls(&srv, "PUT", &format!("/v1/projects/{P}/fx-states/")).len(), 2);
+    let got = crate::media_sync::fetch_states(&net, P, &[h.clone(), hash('9')]).await;
+    assert_eq!(got, vec![(h, b"omni state".to_vec())]);
+}
+
+#[tokio::test]
+async fn put_online_sends_the_settings_its_inserts_use() {
+    let dir = tempfile::tempdir().unwrap();
+    let (doc, index, _) = song(dir.path());
+    let (h, h2) = (project::audio::sha256_hex(b"omni state"), project::audio::sha256_hex(b"unused"));
+    doc.get_map("meta").insert("insertSettings", h.as_str()).unwrap(); // the doc names it
+    doc.commit();
+    let (net, srv, _rooms) = stack().await;
+    let plan = plan(&doc, 0, &index).unwrap();
+    let mut o = opts(true, vec![]);
+    o.states = [(h.clone(), b"omni state".to_vec()), (h2, b"unused".to_vec())].into();
+    put_online(&net, &doc, None, &plan, &o, |_| {}).await.unwrap();
+    let puts = calls(&srv, "PUT", &format!("/v1/projects/{P}/fx-states/"));
+    assert_eq!(puts.iter().map(|(p, _)| p.rsplit('/').next().unwrap().to_string()).collect::<Vec<_>>(), vec![h.clone()]);
+    assert_eq!(srv.fx.lock().unwrap().get(&(P.to_string(), h)).map(Vec::as_slice), Some(&b"omni state"[..]));
 }

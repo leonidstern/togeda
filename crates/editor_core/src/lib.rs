@@ -88,6 +88,7 @@ pub mod window_inbox;
 pub mod review;
 pub mod reviewback;
 pub mod version_mix;
+pub mod media_sync;
 pub mod originals;
 pub mod share;
 pub mod to_share;

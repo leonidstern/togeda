@@ -66,6 +66,19 @@ pub fn weigh(missing: &[String], status: &HashMap<String, BlobStatus>, said_yes:
     if hashes.is_empty() { Weighed::Nothing } else if said_yes || bytes <= ASK_ABOVE { Weighed::Go(hashes) } else { Weighed::Ask { hashes, bytes } }
 }
 
+/// The hashes of `missing` the status doesn't show ready yet (still uploading or verifying for whoever sent them, or
+/// not listed): they are asked about again at the next look, since a file Ben just imported isn't downloadable until
+/// the server has checked it (the relay's BLOB frame says when).
+pub fn still_missing(missing: &[String], status: &HashMap<String, BlobStatus>) -> Vec<String> {
+    missing.iter().filter(|h| status.get(*h).is_none_or(|s| s.state != "ready")).cloned().collect()
+}
+
+/// What a look remembers of the set it weighed (`seen`): the set itself once every file of it is ready (the decision
+/// to bring or ask is made and isn't made again), else None so the next look asks again.
+pub fn remember(missing: &[String], status: &HashMap<String, BlobStatus>) -> Option<Vec<String>> {
+    still_missing(missing, status).is_empty().then(|| missing.to_vec())
+}
+
 /// The name a file comes down under in Audio Files: its name in the project (made safe for a file name), else the
 /// start of its hash.
 pub fn clean_name(name: &str, hash: &str) -> String {
@@ -128,6 +141,19 @@ mod tests {
         assert_eq!(weigh(&hs, &m, true), Weighed::Go(vec!["a".into(), "b".into()]));
         assert_eq!(weigh(&hs[..1], &m, false), Weighed::Go(vec!["a".into()]));
         assert_eq!(weigh(&["c".to_string(), "d".to_string()], &m, false), Weighed::Nothing);
+    }
+
+    #[test]
+    fn a_file_not_ready_is_asked_about_again_at_the_next_look() {
+        let hs: Vec<String> = ["a", "b", "c"].iter().map(|s| s.to_string()).collect();
+        let first: HashMap<String, BlobStatus> = HashMap::from([("a".to_string(), st("ready", Some(5))), ("b".to_string(), st("uploading", None))]);
+        assert_eq!(still_missing(&hs, &first), vec!["b".to_string(), "c".to_string()]);
+        assert_eq!(remember(&hs, &first), None, "the set is not settled while some file isn't ready");
+        // Later the same set is all ready: it is remembered, and weighing it brings all three.
+        let later: HashMap<String, BlobStatus> = hs.iter().map(|h| (h.clone(), st("ready", Some(5)))).collect();
+        assert!(still_missing(&hs, &later).is_empty());
+        assert_eq!(remember(&hs, &later), Some(hs.clone()));
+        assert_eq!(weigh(&hs, &later, false), Weighed::Go(hs.clone()));
     }
 
     #[test]
