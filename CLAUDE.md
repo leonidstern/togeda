@@ -75,8 +75,8 @@ follow, add one line here in the same PR.
   mockups for UI), then wait for his go before writing code.
 - **Docs move with the UI.** Every PR that adds, removes or changes something
   a user sees also updates `docs/guide/*.md` and re-shoots the affected
-  `docs/guide/images/*.png` in the same PR (`web/scripts/guide-shots.mjs` on
-  the local stack, see docs/dev/setup.md). Removed features come out of the
+  `docs/guide/images/*.png` in the same PR (the native editor's `guide-shots`,
+  offscreen, see docs/dev/native.md "Guide pictures"). Removed features come out of the
   guide. The guide is public at togeda.app/docs and deploys from main.
 - **Guide videos move with the UI too** (Leo 2026-10-29): silent 2x 60 fps loops
   in `docs/guide/videos/` showing collaboration and film/TV work (together,
