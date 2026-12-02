@@ -87,6 +87,7 @@ pub mod timefmt;
 pub mod trace;
 pub mod toolbar;
 pub mod warp_view;
+pub mod warp_plan;
 pub mod versions;
 pub mod trackcopy;
 pub mod lanes {
