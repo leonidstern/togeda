@@ -66,6 +66,7 @@ pub(super) fn make_project(p: ProjectIn, window: &mut Window, cx: &mut App) -> E
             area: Rc::new(Cell::new((0.0, TOOLBAR_H, 0.0, 0.0))),
             chrome_move: Rc::default(),
             in_shell: false,
+            buttons_here: false,
             browser_open: true,
             side_open: None,
             in_session: false,

@@ -296,7 +296,7 @@ impl Timeline {
         let w = f32::from(window.viewport_size().width);
         // The playhead from the transport: the Session View hides the timeline, whose render refreshes it.
         if self.want_playing { if let Some(l) = self.live() { self.view.playhead = l.beat_of_frame(l.heard_frame()); } }
-        let pad_l = if !window.is_fullscreen() && !self.in_shell { CHROME_W } else { 0.0 };
+        let pad_l = if !window.is_fullscreen() && (!self.in_shell || self.buttons_here) { CHROME_W } else { 0.0 };
         let has_doc = self.doc.is_some();
         let picture = self.doc.as_ref().is_some_and(|d| d.read(cx).song.picture.video.is_some());
         // What goes, in order, while the bar doesn't fit (Toolbar.tsx SNAP_AT, AVATARS_AT, …): the old app measured

@@ -119,6 +119,8 @@ pub(super) struct Timeline {
     pub(super) chrome_move: Rc<Cell<bool>>,
     /// Inside the window's columns (the sidebar's top holds the window buttons), not alone in the window.
     pub(super) in_shell: bool,
+    /// The window buttons sit in the toolbar's own row (a window with no tab bar, such as `--bench`): keep their room.
+    pub(super) buttons_here: bool,
     /// What the shell shows around the timeline, for the toolbar's lit buttons: the browser, the side panel's tab
     /// ("chat" or "versions", None while it is closed) and the Session View.
     pub(in crate::app) browser_open: bool,

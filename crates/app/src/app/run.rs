@@ -163,6 +163,10 @@ pub fn run() -> anyhow::Result<()> {
                 #[cfg(feature = "native")]
                 native_menus::set_editor_menus(cx, std::sync::Arc::new(commands::menus));
                 let shell = proj_shell::make_project(proj_shell::ProjectIn { spec: spec.clone(), data: data.clone(), doc, shared: shared.clone(), bench, seconds, autoplay }, window, cx);
+                if tab_file.is_none() {
+                    // No tab bar: the window buttons sit in the toolbar's row (traffic_light_position above).
+                    shell.read(cx).timeline().update(cx, |t, _| t.buttons_here = true);
+                }
                 #[cfg(feature = "native")]
                 native::set_open(opened_path.clone(), shell.read(cx).doc(), cx); // the save question and Open know it
                 #[cfg(feature = "native")]
