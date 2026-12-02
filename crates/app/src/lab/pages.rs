@@ -42,6 +42,10 @@ pub static PAGES: &[Page] = &[
         about: "With the Mac's Keyboard Navigation on, Tab reaches every control and a 1 px accent ring shows on it; a mouse press never takes the keyboard.", draw: focus },
     Page { name: "Waveforms", group: Group::Timeline, covers: &[], keys: "",
         about: "Clips as the arrangement paints them (app/draw.rs), from made-up sounds at 120 BPM: the track colors, a clip's states and track heights.", draw: super::waves::waveforms },
+    Page { name: "Waveform options", group: Group::Timeline, covers: &[], keys: "",
+        about: "Proposals to pick from: zoom scales and ink colors for the waveforms, drawn from the same made-up sounds. Z1 and C1 are today's.", draw: super::waves::waveform_options },
+    Page { name: "Ruler options", group: Group::Timeline, covers: &[], keys: "",
+        about: "Proposals to pick from: how the ruler marks its bar numbers (N1-N6) and how the picture's cut marks are drawn (K1-K6). N1 and K1 are today's.", draw: super::ruler_opts::ruler_options },
 ];
 
 fn ink() -> gpui::Hsla { theme::c(theme::FG_2) }

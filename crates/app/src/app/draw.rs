@@ -57,7 +57,7 @@ pub(super) fn text_width(window: &mut Window, s: &str, sz: f32) -> f32 {
     f32::from(window.text_system().shape_line(s.to_string().into(), px(sz), &[run], None).width)
 }
 
-pub(super) fn text(window: &mut Window, cx: &mut App, s: &str, x: f32, y: f32, sz: f32, color: Hsla) {
+pub(crate) fn text(window: &mut Window, cx: &mut App, s: &str, x: f32, y: f32, sz: f32, color: Hsla) {
     if s.is_empty() {
         return;
     }
@@ -1252,7 +1252,7 @@ fn paint_samples(window: &mut Window, cols: &[Option<(f32, f32)>], x: f32, step:
 }
 
 /// The loop corner at a name bar's right end (canvas.ts drawLoopCorner): a hairline and a circular arrow, 1 px lines.
-fn paint_loop_corner(window: &mut Window, x1: f32, y0: f32, ink: theme::Col) {
+pub(crate) fn paint_loop_corner(window: &mut Window, x1: f32, y0: f32, ink: theme::Col) {
     use editor_core::edit::LOOP_GRAB;
     window.paint_quad(fill(rect(x1 - LOOP_GRAB, y0 + 3.0, theme::LINE_W, NAME_H - 6.0), Hsla { a: 0.25, ..hex(ink) }));
     let (cx, cy, r) = (x1 - LOOP_GRAB / 2.0, y0 + NAME_H / 2.0, 3.5f32);

@@ -9,6 +9,7 @@
 //! each cell's words ("Push · Main · Off") for `--words` and for agents that check without pixels.
 mod pages;
 mod waves;
+mod ruler_opts;
 
 use crate::kit::{self, theme};
 use gpui::{AnyElement, Context, Entity, FontWeight, IntoElement, Render, SharedString, Window, div, prelude::*, px};

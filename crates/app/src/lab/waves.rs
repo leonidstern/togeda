@@ -160,3 +160,228 @@ pub fn waveforms(lab: &mut Lab, _: &mut Window, _: &mut Context<Lab>) -> AnyElem
         .child(section("Track heights", hs))
         .into_any_element()
 }
+
+// ---------- Options (Leo 2026-12-02, a pin on the Waveforms page: "propose different zoom options and another
+// contrast+colors for waveforms, give several swatches so i can pick"). A try drawn here from the same made-up
+// sounds, not the arrangement's painter: Z1 and C1 are what it draws today, the rest are proposals.
+
+/// How tall a column is drawn from its peak (and RMS, both 0..1 of full scale).
+#[derive(Clone, Copy)]
+enum Zoom { Linear(f32), Db, Norm, Rect, RectDb }
+/// How the waveform is inked on the clip.
+#[derive(Clone, Copy)]
+enum Ink {
+    /// The clip in its color, the waves the color mixed toward black by this much (today: 0.55).
+    Dark(f32),
+    /// As Dark, with the RMS inside the peak darker still (Logic).
+    Rms(f32, f32),
+    /// The page's dark grey for every wave, whatever the color.
+    Page,
+    /// A dark body (the color toward the page by 0.7, as MIDI clips), the waves in the color itself.
+    Inverse,
+    /// A dark body, the waves light (the color toward white by 0.4), the RMS in the color.
+    InverseRms,
+}
+
+fn mix_col(a: u32, b: u32, t: f32) -> gpui::Hsla {
+    let ch = |s: u32| ((a >> s) & 255) as f32 * (1.0 - t) + ((b >> s) & 255) as f32 * t;
+    theme::c((ch(16) as u32) << 16 | (ch(8) as u32) << 8 | ch(0) as u32)
+}
+
+/// Columns 2 px wide over `w`: (peak low, peak high, RMS) of the sound's samples under each.
+fn columns(s: Sound, w: f32) -> Vec<(f32, f32, f32)> { columns_in(s, w, 0.0, 1.0) }
+
+/// As `columns`, over the part of the sound from `a` to `b` (shares of its length): a zoomed-in view.
+fn columns_in(s: Sound, w: f32, a: f32, b: f32) -> Vec<(f32, f32, f32)> {
+    static SIG: OnceLock<Vec<(Sound, Vec<f32>)>> = OnceLock::new();
+    let all = SIG.get_or_init(|| SOUNDS.iter().map(|(s, _)| (*s, signal(*s))).collect());
+    let x = &all.iter().find(|(k, _)| *k == s).unwrap().1;
+    let x = &x[(a * x.len() as f32) as usize..(b * x.len() as f32) as usize];
+    let n = (w / 2.0).floor().max(1.0) as usize;
+    let per = x.len() / n;
+    x.chunks(per.max(1)).take(n).map(|c| {
+        let (lo, hi) = c.iter().fold((0f32, 0f32), |(l, h), v| (l.min(*v), h.max(*v)));
+        let rms = (c.iter().map(|v| v * v).sum::<f32>() / c.len() as f32).sqrt();
+        (lo.clamp(-1.0, 1.0), hi.clamp(-1.0, 1.0), rms.min(1.0))
+    }).collect()
+}
+
+fn db(v: f32) -> f32 { if v <= 0.0 { 0.0 } else { ((20.0 * v.log10() + 48.0) / 48.0).clamp(0.0, 1.0) } }
+
+fn paint_try(s: Sound, color: u32, zoom: Zoom, ink: Ink, b: gpui::Bounds<gpui::Pixels>, window: &mut Window) { paint_try_in(s, color, zoom, ink, (0.0, 1.0), b, window) }
+
+fn paint_try_in(s: Sound, color: u32, zoom: Zoom, ink: Ink, span: (f32, f32), b: gpui::Bounds<gpui::Pixels>, window: &mut Window) {
+    use gpui::{Corners, Edges, BorderStyle, fill, quad, transparent_black, point, size};
+    let (x0, y0, w, h) = (f32::from(b.origin.x) + 1.0, f32::from(b.origin.y), f32::from(b.size.width) - 1.0, f32::from(b.size.height));
+    let r = |x: f32, y: f32, w: f32, h: f32| gpui::Bounds::new(point(px(x), px(y)), size(px(w), px(h)));
+    let dark_body = matches!(ink, Ink::Inverse | Ink::InverseRms);
+    let body = if dark_body { mix_col(color, theme::PAGE.rgb, 0.7) } else { theme::c(color) };
+    window.paint_quad(quad(r(x0, y0, w, h), Corners::all(px(theme::R2)), body, Edges::default(), transparent_black(), BorderStyle::default()));
+    let head = editor_core::edit::NAME_H;
+    window.paint_quad(fill(r(x0, y0, w, head), theme::c(color)));
+    let (peak_ink, rms_ink) = match ink {
+        Ink::Dark(t) => (mix_col(color, theme::EDGE.rgb, t), None),
+        Ink::Rms(t, u) => (mix_col(color, theme::EDGE.rgb, t), Some(mix_col(color, theme::EDGE.rgb, u))),
+        Ink::Page => (theme::c(theme::PAGE), None),
+        Ink::Inverse => (theme::c(color), None),
+        Ink::InverseRms => (mix_col(color, theme::WHITE.rgb, 0.4), Some(theme::c(color))),
+    };
+    let (by, bh) = (y0 + head, h - head);
+    let mid = by + bh * 0.5;
+    let amp = bh * 0.5 - 2.0;
+    let bottom = by + bh - 2.0;
+    for (k, (lo, hi, rms)) in columns_in(s, w, span.0, span.1).into_iter().enumerate() {
+        let x = x0 + k as f32 * 2.0;
+        let pk = lo.abs().max(hi);
+        // (top, bottom) of the peak and of the RMS, in px.
+        let (p, q) = match zoom {
+            Zoom::Linear(z) => ((mid - (hi * z).clamp(-1.0, 1.0) * amp, mid - (lo * z).clamp(-1.0, 1.0) * amp), (mid - (rms * z).min(1.0) * amp, mid + (rms * z).min(1.0) * amp)),
+            Zoom::Db => ((mid - db(hi.max(0.0)) * amp, mid + db(-lo.min(0.0)) * amp), (mid - db(rms) * amp, mid + db(rms) * amp)),
+            Zoom::Norm => { let g = 1.0 / peak_of(s); ((mid - (hi * g).min(1.0) * amp, mid - (lo * g).max(-1.0) * amp), (mid - (rms * g).min(1.0) * amp, mid + (rms * g).min(1.0) * amp)) }
+            Zoom::Rect => ((bottom - pk * (bh - 4.0), bottom), (bottom - rms * (bh - 4.0), bottom)),
+            Zoom::RectDb => ((bottom - db(pk) * (bh - 4.0), bottom), (bottom - db(rms) * (bh - 4.0), bottom)),
+        };
+        window.paint_quad(fill(r(x, p.0, 1.5, (p.1 - p.0).max(1.0)), peak_ink));
+        if let Some(ri) = rms_ink { window.paint_quad(fill(r(x, q.0, 1.5, (q.1 - q.0).max(1.0)), ri)); }
+    }
+}
+
+fn peak_of(s: Sound) -> f32 {
+    columns(s, 2000.0).iter().fold(0.01f32, |m, (lo, hi, _)| m.max(lo.abs()).max(*hi))
+}
+
+/// One option's row: its name, then Drums, Bass, Vocal and the quiet room mic in four track colors.
+fn try_row(lab: &mut Lab, group: &str, label: &str, zoom: Zoom, ink: Ink) -> AnyElement {
+    say(lab, format!("Waveform options · {group} · {label}"));
+    let track = |k: usize| theme::TRACK[project::KEPT[k % project::KEPT.len()] as usize];
+    let h = theme::H_TRACK - 2.0;
+    let w = theme::H_TRACK * 2.6;
+    let mut r = div().flex().items_center().gap(theme::sp(2.)).border_b_1().border_color(theme::c(theme::FILL_2)).py(theme::sp(0.5))
+        .child(div().w(px(theme::H_TRACK * 2.5)).flex_none().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).child(label.to_string()));
+    for (k, (s, name)) in [(Sound::Drums, "Drums"), (Sound::Bass, "Bass"), (Sound::Vocal, "Vocal"), (Sound::Quiet, "Room mic")].into_iter().enumerate() {
+        let color = track([0, 1, 3, 4][k]);
+        r = r.child(div().relative().w(px(w)).h(px(h)).flex_none()
+            .child(canvas(|_, _, _| (), move |b, _, window, _| paint_try(s, color, zoom, ink, b, window)).size_full())
+            .child(div().absolute().top(theme::sp(0.5)).left(theme::sp(2.5)).text_size(px(theme::T_XS)).text_color(theme::c(theme::PAGE)).child(name)));
+    }
+    r.into_any_element()
+}
+
+pub fn waveform_options(lab: &mut Lab, _: &mut Window, _: &mut Context<Lab>) -> AnyElement {
+    let now = Ink::Dark(0.55);
+    let zooms = div().flex().flex_col()
+        .child(try_row(lab, "Zoom", "Z1 · now: real height", Zoom::Linear(1.0), now))
+        .child(try_row(lab, "Zoom", "Z2 · Waveform Zoom ×2", Zoom::Linear(2.0), now))
+        .child(try_row(lab, "Zoom", "Z3 · dB scale, −48 dB floor (Pro Tools Log)", Zoom::Db, now))
+        .child(try_row(lab, "Zoom", "Z4 · each clip to its own peak (Logic, Normalize)", Zoom::Norm, now))
+        .child(try_row(lab, "Zoom", "Z5 · rectified, from the bottom (Pro Tools)", Zoom::Rect, now))
+        .child(try_row(lab, "Zoom", "Z6 · rectified in dB", Zoom::RectDb, now));
+    let inks = div().flex().flex_col()
+        .child(try_row(lab, "Color", "C1 · now: color 55 % to black", Zoom::Linear(1.0), now))
+        .child(try_row(lab, "Color", "C2 · stronger: 75 % to black", Zoom::Linear(1.0), Ink::Dark(0.75)))
+        .child(try_row(lab, "Color", "C3 · softer: 35 % to black", Zoom::Linear(1.0), Ink::Dark(0.35)))
+        .child(try_row(lab, "Color", "C4 · peak + RMS inside (Logic)", Zoom::Linear(1.0), Ink::Rms(0.4, 0.75)))
+        .child(try_row(lab, "Color", "C5 · page grey on every color", Zoom::Linear(1.0), Ink::Page))
+        .child(try_row(lab, "Color", "C6 · dark clip, waves in the color", Zoom::Linear(1.0), Ink::Inverse))
+        .child(try_row(lab, "Color", "C7 · dark clip, light peak + RMS in the color", Zoom::Linear(1.0), Ink::InverseRms));
+    let both = div().flex().flex_col()
+        .child(try_row(lab, "Together", "Z3 + C4", Zoom::Db, Ink::Rms(0.4, 0.75)))
+        .child(try_row(lab, "Together", "Z3 + C7", Zoom::Db, Ink::InverseRms))
+        .child(try_row(lab, "Together", "Z5 + C4", Zoom::Rect, Ink::Rms(0.4, 0.75)));
+    // At the timeline's zooms (Leo, a pin on the Audio clips part: "show options on different zooms how to draw
+    // waveform"): the whole project, the default zoom and one beat close up.
+    let styles: [(&str, Zoom, Ink); 4] = [("Now (Z1 + C1)", Zoom::Linear(1.0), now), ("Z3 + C4", Zoom::Db, Ink::Rms(0.4, 0.75)),
+        ("Z5 + C4", Zoom::Rect, Ink::Rms(0.4, 0.75)), ("Z3 + C7", Zoom::Db, Ink::InverseRms)];
+    let mut widths = div().flex().flex_col();
+    for (label, zoom, ink) in styles { widths = widths.child(zoom_row(lab, label, zoom, ink)); }
+    div().flex().flex_col()
+        .child(section("Zoom: how tall a sound is drawn (same colors as now)", zooms))
+        .child(section("Contrast and colors (real height)", inks))
+        .child(section("Some together", both))
+        .child(section("At the timeline's zooms: whole project · default · one beat close up (Drums, then Vocal)", widths))
+        .child(section("The loop corner at a clip's end (Bass): L1 is today's", loop_corners(lab)))
+        .into_any_element()
+}
+
+/// A style at three widths of the timeline: the whole project (a clip of 8 beats in 64 px), the default zoom (in
+/// 170 px) and one beat close up (in 210 px), for the Drums and the Vocal.
+fn zoom_row(lab: &mut Lab, label: &str, zoom: Zoom, ink: Ink) -> AnyElement {
+    say(lab, format!("Waveform options · At zooms · {label}"));
+    let track = |k: usize| theme::TRACK[project::KEPT[k % project::KEPT.len()] as usize];
+    let h = theme::H_TRACK - 2.0;
+    let mut r = div().flex().items_center().gap(theme::sp(2.)).border_b_1().border_color(theme::c(theme::FILL_2)).py(theme::sp(0.5))
+        .child(div().w(px(theme::H_TRACK * 2.0)).flex_none().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).child(label.to_string()));
+    for (s, k) in [(Sound::Drums, 0usize), (Sound::Vocal, 3)] {
+        let color = track(k);
+        for (w, span) in [(64.0f32, (0.0f32, 1.0f32)), (170.0, (0.0, 1.0)), (210.0, (0.25, 0.375))] {
+            r = r.child(div().w(px(w)).h(px(h)).flex_none()
+                .child(canvas(|_, _, _| (), move |b, _, window, _| paint_try_in(s, color, zoom, ink, span, b, window)).size_full()));
+        }
+    }
+    r.into_any_element()
+}
+
+/// Ways to mark where a clip can be looped from (its top-right corner), on the Bass.
+#[derive(Clone, Copy)]
+enum Corner { Now, None, Notch, Tick, Selected, Dotted }
+
+fn loop_corners(lab: &mut Lab) -> AnyElement {
+    let opts = [
+        (Corner::Now, "L1 · now: a bar and the loop arrow"),
+        (Corner::None, "L2 · nothing drawn: the pointer and info bar show it at the corner"),
+        (Corner::Notch, "L3 · a small notch cut in the corner (Logic's loop pointer)"),
+        (Corner::Tick, "L4 · the bar only, no arrow"),
+        (Corner::Selected, "L5 · the arrow only on a selected clip"),
+        (Corner::Dotted, "L6 · a dotted line down the clip's end"),
+    ];
+    let mut col = div().flex().flex_col();
+    for (c, label) in opts {
+        say(lab, format!("Waveform options · Loop corner · {label}"));
+        let color = theme::TRACK[project::KEPT[1] as usize];
+        let h = theme::H_TRACK - 2.0;
+        let mut r = div().flex().items_center().gap(theme::sp(2.)).border_b_1().border_color(theme::c(theme::FILL_2)).py(theme::sp(0.5))
+            .child(div().w(px(theme::H_TRACK * 4.0)).flex_none().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).child(label));
+        for selected in [false, true] {
+            if !selected && matches!(c, Corner::Now | Corner::None | Corner::Notch | Corner::Tick | Corner::Dotted) {}
+            r = r.child(div().relative().w(px(theme::H_TRACK * 3.75)).h(px(h)).flex_none()
+                .child(canvas(|_, _, _| (), move |b, _, window, _| paint_corner(c, color, selected, b, window)).size_full())
+                .child(div().absolute().top(theme::sp(0.5)).left(theme::sp(2.5)).text_size(px(theme::T_XS)).text_color(theme::c(theme::PAGE)).child(if selected { "Bass (selected)" } else { "Bass" })));
+        }
+        col = col.child(r);
+    }
+    col.into_any_element()
+}
+
+fn paint_corner(c: Corner, color: u32, selected: bool, b: gpui::Bounds<gpui::Pixels>, window: &mut Window) {
+    use gpui::{fill, point, size};
+    paint_try(Sound::Bass, color, Zoom::Linear(1.0), Ink::Dark(0.55), b, window);
+    let (x0, y0, w, h) = (f32::from(b.origin.x) + 1.0, f32::from(b.origin.y), f32::from(b.size.width) - 1.0, f32::from(b.size.height));
+    let x1 = x0 + w;
+    let head = editor_core::edit::NAME_H;
+    let r = |x: f32, y: f32, w: f32, h: f32| gpui::Bounds::new(point(px(x), px(y)), size(px(w), px(h)));
+    if selected {
+        // The selected clip's outline, as the arrangement draws it.
+        for (x, y, ww, hh) in [(x0, y0, w, 1.0), (x0, y0 + h - 1.0, w, 1.0), (x0, y0, 1.0, h), (x1 - 1.0, y0, 1.0, h)] {
+            window.paint_quad(fill(r(x, y, ww, hh), theme::c(theme::WHITE)));
+        }
+    }
+    let ink = theme::PAGE;
+    match c {
+        Corner::Now => crate::app::paint_loop_corner(window, x1, y0, ink),
+        Corner::None => {}
+        Corner::Notch => {
+            let mut pb = gpui::PathBuilder::fill();
+            pb.move_to(point(px(x1 - 7.0), px(y0)));
+            pb.line_to(point(px(x1), px(y0)));
+            pb.line_to(point(px(x1), px(y0 + 7.0)));
+            pb.close();
+            if let Ok(p) = pb.build() { window.paint_path(p, theme::c(ink)); }
+        }
+        Corner::Tick => window.paint_quad(fill(r(x1 - editor_core::edit::LOOP_GRAB, y0 + 3.0, theme::LINE_W, head - 6.0), theme::ca(ink, 0.5))),
+        Corner::Selected => if selected { crate::app::paint_loop_corner(window, x1, y0, ink) },
+        Corner::Dotted => {
+            let mut y = y0 + 2.0;
+            while y < y0 + h - 2.0 { window.paint_quad(fill(r(x1 - 2.0, y, 1.0, 2.0), theme::ca(ink, 0.6))); y += 4.0; }
+        }
+    }
+}

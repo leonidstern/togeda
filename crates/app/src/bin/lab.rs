@@ -107,7 +107,7 @@ fn offscreen(dir: Option<PathBuf>, words: bool, only: Option<String>, parts: boo
         }
     }
     if !found && parts.is_empty() { anyhow::bail!("no page named {}", only.unwrap_or_default()); }
-    if let Some(d) = &dir { std::fs::write(d.join("index.html"), html(&gallery, &parts))?; }
+    if let Some(d) = &dir { std::fs::write(d.join("index.html"), html(&gallery, &parts, dir.as_deref()))?; }
     Ok(())
 }
 
@@ -125,7 +125,7 @@ fn trim(img: image::RgbaImage) -> image::RgbaImage {
 fn esc(s: &str) -> String { s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;") }
 
 /// A plain page of the pictures, readable on a phone, each with its words folded under it.
-fn html(pages: &[(&gpui_timeline::lab::Page, String, Vec<String>)], parts: &[gpui_timeline::app::PartPage]) -> String {
+fn html(pages: &[(&gpui_timeline::lab::Page, String, Vec<String>)], parts: &[gpui_timeline::app::PartPage], dir: Option<&std::path::Path>) -> String {
     use kit::theme::{self, Col};
     // The page's colors are the tokens, written as CSS.
     let css = |c: Col| format!("#{:06x}{:02x}", c.rgb, (c.a * 255.0).round() as u8);
@@ -133,9 +133,9 @@ fn html(pages: &[(&gpui_timeline::lab::Page, String, Vec<String>)], parts: &[gpu
     let mut s = format!(r#"<meta charset="utf-8"><title>Togeda component lab</title><meta name="viewport" content="width=device-width,initial-scale=1"><style>
 body{{margin:0;background:{page};color:{fg};font:15px/1.45 -apple-system,BlinkMacSystemFont,Inter,sans-serif}}
 main{{max-width:1280px;margin:0 auto;padding:24px 16px 64px}}h1{{font-weight:500;font-size:24px;margin:0 0 4px}}h2{{font-weight:500;font-size:17px;margin:32px 0 4px}}
-p,summary{{color:{fg2};margin:4px 0}}img{{width:100%;height:auto;border:1px solid {edge};border-radius:2px;display:block;margin-top:8px}}
+p,summary{{color:{fg2};margin:4px 0}}img{{max-width:100%;height:auto;border:1px solid {edge};border-radius:2px;display:block;margin-top:8px}}
 nav{{display:flex;flex-wrap:wrap;gap:6px 12px;margin:12px 0}}a{{color:{accent};text-decoration:none}}code{{font:12px ui-monospace,Menlo,monospace;color:{fg3}}}
-ul{{color:{fg2};font-size:13px;columns:2 260px}}</style><main><h1>Component lab</h1>
+ul{{color:{fg2};font-size:13px;columns:2 260px}}.cells{{display:flex;flex-wrap:wrap;gap:8px 24px;align-items:flex-start}}.cell{{max-width:100%}}.cell h3{{font-weight:500;font-size:14px;margin:12px 0 0}}.cell ul{{columns:1}}</style><main><h1>Component lab</h1>
 <p>Every design-system control of the native app, drawn offscreen by <code>lab --shots</code>. Hover and press are live in the <code>lab</code> window.</p><nav>"#);
     for (p, f, _) in pages { s += &format!(r##"<a href="#{}">{}</a>"##, f.trim_end_matches(".png"), esc(p.name)); }
     for p in parts { s += &format!(r##"<a href="#part-{}">{}</a>"##, slug(p.name), esc(p.name)); }
@@ -153,10 +153,15 @@ ul{{color:{fg2};font-size:13px;columns:2 260px}}</style><main><h1>Component lab<
     }
     for p in parts {
         s += &format!(r#"<h2 id="part-{}">{}</h2><p>{}</p>"#, slug(p.name), esc(p.name), esc(p.about));
+        // Each state at its own size (the pictures are 2x), side by side as they fit (Leo 2026-12-02, "these screens to
+        // big fit it pls on page").
+        s += r#"<div class="cells">"#;
         for (label, f, words) in &p.cells {
-            s += &format!(r#"<h3>{}</h3><img src="{f}" alt="{} · {}">"#, esc(label), esc(p.name), esc(label));
-            s += &format!("<details><summary>What the window says</summary><ul>{}</ul></details>", words.iter().map(|w| format!("<li>{}</li>", esc(w))).collect::<String>());
+            let wh = dir.and_then(|d| image::image_dimensions(d.join(f)).ok()).map(|(w, h)| format!(r#" width="{}" height="{}""#, w / 2, h / 2)).unwrap_or_default();
+            s += &format!(r#"<div class="cell"><h3>{}</h3><img{wh} src="{f}" alt="{} · {}">"#, esc(label), esc(p.name), esc(label));
+            s += &format!("<details><summary>What the window says</summary><ul>{}</ul></details></div>", words.iter().map(|w| format!("<li>{}</li>", esc(w))).collect::<String>());
         }
+        s += "</div>";
     }
     s + "</main>"
 }
