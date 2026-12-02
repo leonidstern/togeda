@@ -42,6 +42,11 @@ impl Timeline {
         tl::set_heights(&ids, Some(h), false);
         self.relayout(cx);
     }
+    /// Esc while sizing: the tracks go back to the height they had.
+    pub(super) fn height_cancel(&mut self, cx: &mut Context<Self>) {
+        let Some(d) = self.height_drag.take() else { return };
+        if d.moved { tl::set_heights(&d.ids, Some(d.h0), false); self.relayout(cx); }
+    }
     pub(super) fn height_up(&mut self) {
         if let Some(d) = self.height_drag.take().filter(|d| d.moved) { tl::set_heights(&d.ids, Some(d.last), true); }
     }

@@ -42,6 +42,9 @@ mod timeline_clipedit;
 // The menu bar's own verbs: Paste and Fill, Time ▸, Move to Playhead, aliases, Find Track…, Buffer Size ▸...
 #[path = "timeline_menubar.rs"]
 mod timeline_menubar;
+// What the commands' checks read (editor_core::canrun) and the timeline's drags for crate::drags.
+#[path = "timeline_canrun.rs"]
+mod timeline_canrun;
 use timeline_verbs::TrackCmd;
 // Recording a take on the armed track.
 #[path = "timeline_record.rs"]
@@ -1302,6 +1305,7 @@ impl Timeline {
         if let Some(f) = self.take_fade() { ov.fade = Some(f); }
         ov.hover = self.hover_clip.clone();
         ov.people = self.people_playheads();
+        ov.others = self.people_ov(cx);
         ov.agents = self.agent_cursors(cx);
         ov.proc_at = self.process_preview_at(cx);
         ov.reorder = self.reorder_line();

@@ -284,6 +284,20 @@ pub fn ghosts(tl: &Project, d: &DragSpec, p: &Plan) -> Vec<(usize, f64, f64)> {
     out
 }
 
+/// Where the grabbed clip itself would land, for others to see (web main.tsx `setPresence({ drag })`): its track row,
+/// start and length in beats, and whether it only moves (its source stays as it is) rather than trims or stretches.
+/// None for drags that don't place the clip (fades, slips, repeats).
+pub fn grabbed(tl: &Project, d: &DragSpec, p: &Plan) -> Option<(usize, f64, f64, bool)> {
+    let (ti, c) = tl.tracks.iter().enumerate().find_map(|(ti, t)| t.clips.iter().find(|c| c.id == d.grab_id).map(|c| (ti, c)))?;
+    let (s, e) = (c.start_beats, c.start_beats + c.len_beats);
+    Some(match *p {
+        Plan::Move { dbeats, dtracks } => ((ti as isize + dtracks).max(0) as usize, s + dbeats, c.len_beats, true),
+        Plan::Roll { left: true, edge } | Plan::Trim { left: true, edge } | Plan::Stretch { left: true, edge } => (ti, edge, e - edge, false),
+        Plan::Roll { left: false, edge } | Plan::Trim { left: false, edge } | Plan::Stretch { left: false, edge } => (ti, s, edge - s, false),
+        _ => return None,
+    })
+}
+
 /// The selected clips: in the order they were picked (the first is the lead), with a set beside the list so asking
 /// "is this clip selected" never walks it (a drag asks for every clip on every pointer move). Views share `set()`.
 #[derive(Debug, Clone, Default)]
@@ -767,15 +781,19 @@ mod tests {
         let p = plan(&t, &d);
         assert_eq!(p, Plan::Move { dbeats: 2.0, dtracks: 0 });
         assert_eq!(ghosts(&t, &d, &p), vec![(0, 2.0, 8.0), (1, 4.0, 4.0)]);
+        assert_eq!(grabbed(&t, &d, &p), Some((0, 2.0, 8.0, true)), "others see the grabbed clip only");
         d.zone = Zone::EdgeL;
         d.raw_beats = 3.1;
         let p = plan(&t, &d);
         assert_eq!(p, Plan::Trim { left: true, edge: 3.0 });
         assert_eq!(ghosts(&t, &d, &p), vec![(0, 3.0, 5.0)]);
+        assert_eq!(grabbed(&t, &d, &p), Some((0, 3.0, 5.0, false)));
         d.zone = Zone::EdgeR;
         d.raw_beats = -3.0;
         let p = plan(&t, &d);
         assert_eq!(ghosts(&t, &d, &p), vec![(0, 0.0, 5.0)]);
+        assert_eq!(grabbed(&t, &d, &p), Some((0, 0.0, 5.0, false)));
+        assert_eq!(grabbed(&t, &d, &Plan::Slip { dbeats: 1.0 }), None);
     }
 
     #[test]

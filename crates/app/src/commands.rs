@@ -796,6 +796,7 @@ pub fn init(cx: &mut App) {
     }
     cx.bind_keys(keys);
     watch_keypad(set, cx);
+    crate::drags::init(cx); // Esc cancels a drag; no other key runs in its middle
 }
 
 /// The numeric keypad (Pro Tools' Transport keypad, Logic's keypad): a Mac reports its keys with the main keys'

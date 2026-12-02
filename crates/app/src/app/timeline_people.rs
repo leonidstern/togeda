@@ -1,9 +1,12 @@
 //! Collaborators in the toolbar and on the timeline, and Follow (web Toolbar.tsx `PersonMenu`, main.tsx `followStep`;
 //! the rules are `editor_core::presence`). Each person in the room is an avatar in their color; its menu has Follow
-//! or Stop Following and Go to Playhead. Their playheads are thin lines in their color while they play.
+//! or Stop Following and Go to Playhead. Their playheads are thin lines in their color while they play; their
+//! pointers (an arrow with their name), the clips they selected (a ring with their name), their selected time and a
+//! clip they drag (a dashed ghost) show in their color too (web main.tsx `scenePeople`, canvas.ts PUX-41).
 use super::*;
 use crate::kit::menu::{Menu, MenuItem};
-use crate::presence::{Act, Follow, Mine, Person};
+use crate::presence::{Act, Drag as DragOut, Follow, Mine, Person};
+use crate::rows::Slot;
 use gpui::{anchored, deferred, point, ClickEvent, Pixels, Point};
 
 /// Who else is here, who this window follows, and the open avatar menu.
@@ -15,19 +18,97 @@ pub(in crate::app) struct Crowd {
     set_view: Option<(f64, f64)>,
     arm: bool,
     menu: Option<(Point<Pixels>, String)>,
+    /// The Session View once opened: what it shows of me there, and where it draws the others.
+    pub session: Option<gpui::WeakEntity<crate::session_view::SessionView>>,
 }
 
+
 impl Timeline {
-    /// What this window sends of itself (collab.rs asks about every 40 ms).
-    pub(crate) fn mine(&self) -> Mine {
-        Mine { play: self.want_playing.then_some(self.view.playhead), view: self.view_range(), sel: self.sel.ids().to_vec() }
+    /// What this window sends of itself (collab.rs asks about every 40 ms): the playhead, the view, the selection,
+    /// the pointer over the tracks and a clip drag in progress; in Session View its selection and focused slot.
+    pub(crate) fn mine(&self, cx: &App) -> Mine {
+        let doc = self.doc.as_ref().map(|d| d.read(cx));
+        let mut m = Mine {
+            play: self.want_playing.then_some(self.view.playhead),
+            view: self.view_range(),
+            sel: self.sel.ids().to_vec(),
+            session: self.in_session,
+            range: self.range(cx).map(|r| (r.s / project::PPQ, r.e / project::PPQ, r.tracks)),
+            track: doc.and_then(|d| d.selected_track.clone()),
+            ..Default::default()
+        };
+        if self.in_session {
+            if let Some(v) = self.crowd.session.as_ref().and_then(|v| v.upgrade()) {
+                (m.slot, m.sel) = v.read(cx).here();
+            }
+            return m;
+        }
+        m.cursor = self.pointer.and_then(|(x, y)| {
+            let (ax, ay) = (x - self.view.lanes_x(), y - self.view.top());
+            if ax < 0.0 || ay < 0.0 || self.in_main(y) { return None; }
+            let beat = self.view.x_beats + ax as f64 / self.view.ppb;
+            let tracks = &self.data.project.tracks;
+            let key = match self.data.rows.at(ay + self.view.y_px)? {
+                Slot::Lane(t, k) => format!("{}/{}", tracks.get(t)?.id, tracks.get(t)?.lanes.get(k)?.id),
+                s => tracks.get(s.track())?.id.clone(),
+            };
+            Some((beat.max(0.0), key))
+        });
+        if let (Some(d), Some(doc)) = (self.drag.as_ref().filter(|d| d.moved && (d.mode != editor_core::edit::Mode::Move || !matches!(d.hit.zone, Zone::Body))), doc) {
+            let spec = self.spec(d, cx);
+            let p = edit::plan(&self.data.project, &spec);
+            m.drag = edit::grabbed(&self.data.project, &spec, &p).and_then(|(ti, s, len, moved)| {
+                DragOut::of(&doc.song, &d.hit.id, &self.data.project.tracks.get(ti)?.id, s, len, moved)
+            });
+        }
+        m
     }
 
-    /// The room changed: keep the list and let following look at it.
+    /// The room changed: keep the list and let following look at it; the Session View draws them too.
     pub(crate) fn set_people(&mut self, people: Vec<Person>, cx: &mut Context<Self>) {
+        if let Some(v) = self.crowd.session.as_ref().and_then(|v| v.upgrade()) {
+            let p = people.clone();
+            v.update(cx, |v, cx| v.set_people(p, cx));
+        }
         self.crowd.people = people;
         self.follow_step();
         cx.notify();
+    }
+
+    /// The others on the timeline (those in the arrangement; a person in Session View shows only their playhead).
+    pub(in crate::app) fn people_ov(&self, cx: &App) -> super::PeopleOv {
+        let mut ov = super::PeopleOv::default();
+        if self.crowd.people.is_empty() { return ov; }
+        let tracks = &self.data.project.tracks;
+        let row_of = |id: &str| tracks.iter().position(|t| t.id == id);
+        let song = self.doc.as_ref().map(|d| d.read(cx).song.clone());
+        for p in self.crowd.people.iter().filter(|p| !p.session) {
+            let color = project::PALETTE[p.color % project::PALETTE.len()];
+            if let Some((beat, t, lane)) = p.cursor_row()
+                && let Some(i) = row_of(t).filter(|i| !self.data.rows.hidden(*i))
+            {
+                let k = lane.and_then(|l| tracks[i].lanes.iter().position(|x| x.id == l)).filter(|k| *k < self.data.rows.lanes_of(i));
+                let y = match k {
+                    Some(k) => self.data.rows.lane_top(i, k) + self.data.rows.lane_h() / 2.0,
+                    None => self.data.rows.top(i) + self.data.rows.track_h_of(i) / 2.0,
+                };
+                ov.cursors.push((beat, y - 4.0, color, p.user.clone()));
+            }
+            if let (Some(d), Some(song)) = (&p.drag, &song)
+                && let (Some(i), Some(end)) = (row_of(&d.track), d.end_beats(song))
+                && end > d.s
+            {
+                ov.ghosts.push((i, d.s, end - d.s, color));
+            }
+            if let Some((s, e, ts)) = &p.range {
+                let rows: Vec<usize> = ts.iter().filter_map(|t| row_of(t)).collect();
+                if !rows.is_empty() { ov.ranges.push((*s, *e, rows, color)); }
+            }
+            for id in &p.sel {
+                if !self.sel.contains(id) { ov.sel.entry(id.clone()).or_insert((color, p.user.clone())); }
+            }
+        }
+        ov
     }
 
     /// Their play, stops, jumps and view move this window's playhead and view.

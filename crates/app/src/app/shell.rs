@@ -216,7 +216,7 @@ impl Shell {
             let (tl, sh) = (timeline.clone(), timeline.read(cx).shared.clone());
             let (mine, crowd) = (tl.downgrade(), tl.downgrade());
             let presence = crate::collab::Presence {
-                mine: Box::new(move |cx| mine.read_with(cx, |t, _| t.mine()).ok()),
+                mine: Box::new(move |cx| mine.read_with(cx, |t, cx| t.mine(cx)).ok()),
                 crowd: Box::new(move |cx, people| { crowd.update(cx, |t, cx| t.set_people(people, cx)).ok(); }),
             };
             crate::collab::follow(d, move |cx| tl.read(cx).live(), cx, move |_, line| *sh.status.lock().unwrap() = line, presence);
@@ -824,6 +824,9 @@ impl Shell {
                 // Its status words show in the window's status line, as the timeline's do.
                 crate::session_view::SessionEvent::Said(m) => tl.update(cx, |t, cx| { t.status(m.clone()); cx.notify(); }),
             }).detach();
+            let (weak, people) = (v.downgrade(), self.timeline.read(cx).crowd.people.clone());
+            v.update(cx, |v, cx| v.set_people(people, cx)); // others' slots and selections
+            self.timeline.update(cx, |t, _| t.crowd.session = Some(weak));
             self.session = Some(v);
         }
         let view = self.session.clone().unwrap();
@@ -931,7 +934,7 @@ impl Render for Shell {
             }
         };
         let Some((browser, devices, side)) = self.panels.clone() else {
-            return super::trace_hooks::capture(div().size_full().relative().flex().flex_col()
+            return super::trace_hooks::capture(super::trace_hooks::gate(div(), self.timeline.downgrade()).size_full().relative().flex().flex_col()
                 .key_context("Editor"))
                 .on_action(cx.listener(|this, _: &commands::ShowAudio, window, cx| this.toggle_audio(window, cx)))
                 .on_action(cx.listener(|this, _: &commands::SaveVersion, window, cx| {
@@ -971,7 +974,7 @@ impl Render for Shell {
         let clip_view = self.clip_view.clone().filter(|v| { v.update(cx, |v, cx| v.set_clip(audio.clone(), cx)); audio.is_some() && show_clip });
         let detail_hidden = self.detail.as_ref().is_some_and(|b| b.read(cx).hidden());
         let detail_h = if expanded && show_clip && open.is_some() { (f32::from(window.viewport_size().height) - 280.).max(crate::panels::devices::HEIGHT) } else { crate::panels::devices::HEIGHT };
-        super::trace_hooks::capture(div()
+        super::trace_hooks::capture(super::trace_hooks::gate(div(), self.timeline.downgrade())
             .size_full()
             // The window's commands; the timeline answers Play, Undo and Redo itself while it has the keyboard.
             .key_context("Editor"))

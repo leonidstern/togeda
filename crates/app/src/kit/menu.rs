@@ -48,6 +48,15 @@ impl MenuItem {
     }
 }
 
+/// Greys each row whose words `off` names (a command that can't run now), in submenus too; a row grey already stays.
+pub fn grey(items: Vec<MenuItem>, off: &dyn Fn(&str) -> bool) -> Vec<MenuItem> {
+    items.into_iter().map(|it| match it {
+        MenuItem::Item { label, key, checked, disabled, act } => { let disabled = disabled || off(&label); MenuItem::Item { label, key, checked, disabled, act } }
+        MenuItem::Sub { label, items } => MenuItem::Sub { label, items: grey(items, off) },
+        other => other,
+    }).collect()
+}
+
 #[derive(IntoElement)]
 pub struct Menu {
     id: ElementId,
