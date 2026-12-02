@@ -322,6 +322,9 @@ impl Shell {
         self.audio = Some(menu);
         cx.notify();
     }
+    /// The open Audio menu (shots set its status).
+    #[cfg(feature = "shots")]
+    pub(crate) fn audio_menu(&self) -> Option<Entity<crate::panels::audio::AudioMenu>> { self.audio.clone() }
     /// What floats over the window: the Audio menu above the info bar's right end, with a layer that closes it on a
     /// click anywhere else.
     fn floating(&self, cx: &mut Context<Self>) -> Option<gpui::Div> {

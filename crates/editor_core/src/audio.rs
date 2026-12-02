@@ -347,11 +347,11 @@ pub fn calibrate_hint(interface: bool) -> &'static str {
     if interface { "To calibrate, cable Out 1-2 to In 1-2 and turn your speakers down." }
     else { "To calibrate, turn your speakers up or cable the output to the input." }
 }
-/// The line under the Hardware Interface.
-pub fn hardware_line(hw: &Hardware) -> String {
+/// The line under the Hardware Interface; it runs at the engine's `rate`.
+pub fn hardware_line(hw: &Hardware, rate: f64) -> String {
     if let Some(e) = &hw.error { return e.clone(); }
     match (&hw.device, hw.open) {
-        (Some(d), true) => format!("{} is open at 48 kHz, buffer {}.", d.name, d.buffer.unwrap_or(0)),
+        (Some(d), true) => format!("{} is open at {}, buffer {}.", d.name, khz(rate), d.buffer.unwrap_or(0)),
         _ if hw.devices.is_empty() => "No interface connected.".into(),
         _ => "Opens with a Hardware Insert or Instrument.".into(),
     }
@@ -509,7 +509,9 @@ mod tests {
         let hw = Hardware { devices: vec![HwDevice { id: "u".into(), name: "UAD".into(), ins: 8, outs: 8, buffer: None }], picked: "gone".into(), ..Default::default() };
         let o = hardware_options(&hw);
         assert_eq!(o.iter().map(|(_, l)| l.as_str()).collect::<Vec<_>>(), ["Automatic", "UAD (8 in, 8 out)", "Not connected"]);
-        assert_eq!(hardware_line(&hw), "Opens with a Hardware Insert or Instrument.");
+        assert_eq!(hardware_line(&hw, 48000.0), "Opens with a Hardware Insert or Instrument.");
+        let open = Hardware { device: Some(HwDevice { id: "u".into(), name: "UAD".into(), ins: 8, outs: 8, buffer: Some(256) }), open: true, ..hw.clone() };
+        assert_eq!(hardware_line(&open, 96000.0), "UAD is open at 96 kHz, buffer 256.");
         assert_eq!(khz(44100.0), "44.1 kHz");
         assert_eq!(khz(48000.0), "48 kHz");
     }
