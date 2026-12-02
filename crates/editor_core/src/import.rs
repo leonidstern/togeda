@@ -8,7 +8,9 @@ use std::path::{Path, PathBuf};
 #[derive(Clone, Debug)]
 pub struct Sound { pub hash: String, pub frames: f64, pub name: String,
     /// The WAV's BWF time stamp (`bext` time reference over its rate): seconds since midnight at its first sample.
-    pub stamp: Option<f64> }
+    pub stamp: Option<f64>,
+    /// The tempo in a WAV's ACID chunk (Acidized loops), for warp on import (`warp_plan::bpm_from_acid`).
+    pub acid: Option<f64> }
 
 /// A WAV's BWF time stamp (EBU Tech 3285 `bext` chunk: the time reference is 64 bits at byte 338 of the chunk, over the
 /// `fmt` rate): seconds since midnight at its first sample, or None for a file without one (web bwf.ts stampFromFile).
@@ -91,7 +93,7 @@ pub fn wav_frames(b: &[u8]) -> Option<(f64, f64)> { project::audio::wav_info(b, 
 pub fn local(path: &Path, bytes: &[u8], song_rate: f64) -> Result<Sound> {
     let (frames, rate) = wav_frames(bytes).ok_or_else(|| anyhow!("{} needs the Togeda app to read it (only WAV without it)", name_of(path)))?;
     if frames <= 0.0 { return Err(anyhow!("{} has no audio", name_of(path))); }
-    Ok(Sound { hash: sha256(bytes), frames: (frames * song_rate / rate).round(), name: name_of(path), stamp: stamp_of(bytes) })
+    Ok(Sound { hash: sha256(bytes), frames: (frames * song_rate / rate).round(), name: name_of(path), stamp: stamp_of(bytes), acid: crate::warp_plan::bpm_from_acid(bytes) })
 }
 
 /// What `place_audio` made.

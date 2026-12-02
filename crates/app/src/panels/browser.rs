@@ -4,7 +4,9 @@
 //! files by folder, Unused filter), Tracks (show or hide each for me), Sections, Plug-ins (the app's scan) and Places
 //! (the app's pinned folders). Typing in search shows every section's matches with counts.
 //! Recordings (jams from the Session app and takes recorded here) and the five plug-in Collections sit with them.
-//! Not yet here: My Library (the account's files), the preview bar and drags onto the timeline.
+//! A Project Audio file drags onto the timeline (a track at the drop time, timeline_import.rs); a section drags above
+//! or below another in the Sections list to move its time there, Option-drag to copy it (timeline_sections.rs).
+//! Not yet here: My Library (the account's files), a Place's files and the preview bar.
 use super::state::{Doc, Library, ProjectEntry};
 use crate::kit::{theme, FieldEvent, GroupRow, ListRow, Push, Seg, TextField};
 use gpui::{
@@ -257,6 +259,13 @@ fn count(section: Section, song: &Song, lib: &Library) -> usize {
     }
 }
 
+/// A Project Audio file being dragged onto the timeline.
+#[derive(Clone, Debug)]
+pub struct FileDrag { pub hash: String, pub name: String }
+/// A section being dragged in the Sections list (its marker's id).
+#[derive(Clone, Debug)]
+pub struct SectionDrag { pub key: String, pub name: String }
+
 /// What a menu row does to the panel.
 type Act = Box<dyn Fn(&mut BrowserPanel, &mut Context<BrowserPanel>)>;
 
@@ -281,6 +290,8 @@ pub enum BrowserEvent {
     LockProject(std::path::PathBuf, bool),
     ImportTracksFrom(std::path::PathBuf),
     Combine(Vec<std::path::PathBuf>),
+    /// Section `key` dropped above (`after` false) or below section `onto` in the Sections list; `copy`: Option held.
+    MoveSection { key: String, onto: String, after: bool, copy: bool },
 }
 
 impl gpui::EventEmitter<BrowserEvent> for BrowserPanel {}
@@ -301,6 +312,8 @@ pub struct BrowserPanel {
     picked: Vec<std::path::PathBuf>,
     /// The open right-click menu where the kit draws it (not the Mac's own): where, and on which project.
     menu: Option<(gpui::Point<gpui::Pixels>, std::path::PathBuf)>,
+    /// A section dragged over another in the list: that one's id and whether the drop goes below it.
+    sec_over: Option<(String, bool)>,
     _subs: Vec<Subscription>,
 }
 
@@ -322,7 +335,7 @@ impl BrowserPanel {
                 cx.notify();
             }),
         ];
-        BrowserPanel { doc, lib, search, query: String::new(), section: Section::Project, selected: None, unused_only: false, rec: Rec::All, coll: None, colls: editor_core::collections::Collections::load(), picked: vec![], menu: None, _subs: subs }
+        BrowserPanel { doc, lib, search, query: String::new(), section: Section::Project, selected: None, unused_only: false, rec: Rec::All, coll: None, colls: editor_core::collections::Collections::load(), picked: vec![], menu: None, sec_over: None, _subs: subs }
     }
     pub fn library(&self) -> Entity<Library> { self.lib.clone() }
     pub fn section(&self) -> Section { self.section }
@@ -589,6 +602,7 @@ impl Render for BrowserPanel {
         let n_plugins = self.lib.read(cx).plugins.len();
         let selected = self.selected.clone();
         let picked = self.picked.clone();
+        let sec_over = self.sec_over.clone();
         let view = cx.entity().downgrade();
         let empty = rows.is_empty();
         let menu = self.menu_layer(cx);
@@ -659,6 +673,10 @@ impl Render for BrowserPanel {
                     .child(div().flex_1().text_size(px(theme::T_XS)).font_weight(FontWeight::MEDIUM).text_color(theme::c(theme::FG_2)).child(head))
                     .when(!searching && self.coll.is_none(), |d| d.child(self.head_buttons(cx))),
             )
+            .when(!searching && self.coll.is_none() && self.section == Section::Sections && !empty, |d| {
+                d.child(div().px(theme::sp(3.)).pb(theme::sp(1.5)).flex_none().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2))
+                    .child("Click a section to go there. Drag one above or below another to move it with every track's clips and automation; Option-drag to copy it."))
+            })
             .when(!searching && self.coll.is_none() && self.section == Section::Plugins, |d| {
                 d.child(
                     div().flex().items_center().gap(theme::sp(2.)).px(theme::sp(3.)).pb(theme::sp(1.5)).flex_none().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2))
@@ -696,6 +714,12 @@ impl Render for BrowserPanel {
                             let (v1, v2, v3, a, b, c) = (view.clone(), view.clone(), view.clone(), it.clone(), it.clone(), it.clone());
                             // A plug-in drags onto the device chain (Add Plug-in at the drop).
                             let drag = match &it.what { What::Plugin(id) => Some(super::devices::PluginDrag { id: id.clone(), name: it.title.to_string() }), _ => None };
+                            // A Project Audio file drags onto the timeline.
+                            let file = match &it.what { What::File(h) => Some(FileDrag { hash: h.clone(), name: it.title.to_string() }), _ => None };
+                            // A section drags above or below another (its key is the marker's id).
+                            let sec = match &it.what { What::Section(_) => it.key.strip_prefix("s:").map(|k| SectionDrag { key: k.to_string(), name: it.title.to_string() }), _ => None };
+                            let mark = sec.as_ref().and_then(|s| sec_over.as_ref().filter(|o| o.0 == s.key).map(|o| o.1));
+                            let (v5, v6) = (view.clone(), view.clone());
                             let plugin_id = if let What::Plugin(id) = &it.what { Some(id.clone()) } else { None };
                             let v4 = view.clone();
                             div()
@@ -706,6 +730,33 @@ impl Render for BrowserPanel {
                                     v4.update(cx, |this, cx| this.collections_menu(&id, at, window, cx)).ok();
                                 }))
                                 .when_some(drag, |d, p| d.on_drag(p, |p: &super::devices::PluginDrag, _, _, cx| cx.new(|_| super::devices::DragGhost(p.name.clone()))))
+                                .when_some(file, |d, f| d.on_drag(f, |f: &FileDrag, _, _, cx| cx.new(|_| super::devices::DragGhost(f.name.clone()))))
+                                .when_some(sec, |d, s| {
+                                    let key = s.key.clone();
+                                    let k2 = key.clone();
+                                    d.on_drag(s, |s: &SectionDrag, _, _, cx| cx.new(|_| super::devices::DragGhost(s.name.clone())))
+                                        // Over a row: the drop goes above it in its top half, below it in its bottom half.
+                                        .on_drag_move::<SectionDrag>(move |ev, _, cx| {
+                                            let (b, at) = (ev.bounds, ev.event.position);
+                                            let over = b.contains(&at).then(|| (key.clone(), at.y > b.origin.y + b.size.height / 2.0));
+                                            v5.update(cx, |this, cx| {
+                                                let was_ours = this.sec_over.as_ref().is_some_and(|o| o.0 == key);
+                                                if over.is_some() || was_ours { if this.sec_over != over { this.sec_over = over; cx.notify(); } }
+                                            }).ok();
+                                        })
+                                        .on_drop(move |d: &SectionDrag, window, cx| {
+                                            let copy = window.modifiers().alt;
+                                            let (onto, from) = (k2.clone(), d.key.clone());
+                                            v6.update(cx, |this, cx| {
+                                                let after = this.sec_over.take().filter(|o| o.0 == onto).is_some_and(|o| o.1);
+                                                cx.emit(BrowserEvent::MoveSection { key: from, onto, after, copy });
+                                                cx.notify();
+                                            }).ok();
+                                        })
+                                })
+                                // The drop mark: 1 px of the accent above or below the row.
+                                .when_some(mark, |d, after| d.relative().child(div().absolute().left_0().right_0().h(px(theme::LINE_W)).bg(theme::c(theme::ACCENT))
+                                    .when(after, |m| m.bottom_0()).when(!after, |m| m.top_0())))
                                 // A project's own menu (right-click), Mac menu in the Mac app.
                                 .when(is_project, |d| d.on_mouse_down(gpui::MouseButton::Right, move |ev, window, cx| {
                                     v3.update(cx, |this, cx| { this.selected = Some(c.key.clone()); this.project_menu(&c, ev.position, window, cx); cx.notify(); }).ok();

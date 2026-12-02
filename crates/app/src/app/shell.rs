@@ -90,6 +90,8 @@ impl Shell {
                     }
                     // A file of Project Audio: on the selected track at the playhead, else a new track.
                     B::AddFile(hash) => tl2.update(cx, |t, cx| t.add_project_file(hash, cx)),
+                    // A section dragged in the Sections list: its time moves (or is copied) there.
+                    B::MoveSection { key, onto, after, copy } => tl2.update(cx, |t, cx| t.drop_section(key, onto, *after, *copy, cx)),
                     B::OpenPlace(_) => tl2.update(cx, |t, _| t.status("Browsing a Place's files isn't built yet: drag audio from the Finder onto a track.")),
                     // Projects: the sheets and the window need `window`, which the active window has.
                     B::OpenProject(_) | B::NewProject | B::RenameProject(_) | B::RevealProject(_) | B::TrashProjects(_) | B::DeleteProjects(_)

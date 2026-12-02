@@ -544,6 +544,15 @@ impl Live {
             Ok(out)
         }).await.map_err(|e| anyhow!("analysis stopped: {e}"))?
     }
+    /// A file's beats as the app's tracker finds them in the whole file (Auto-Warp; Analyze.cpp findBeats): frames at
+    /// 48 kHz, the tempo, the beat that starts the first bar, and how sure it is.
+    pub async fn beats(self: Arc<Self>, hash: String) -> Result<(crate::warp_plan::Beats, f64)> {
+        let me = self.clone();
+        self.handle.clone().spawn(async move {
+            let a = me.client.analyze(&me.project, &hash, "beats", None).await.with_context(|| format!("beats of {hash}"))?;
+            Ok((crate::warp_plan::Beats { beats: a.at, bpm: a.bpm, downbeat: a.downbeat }, a.confidence))
+        }).await.map_err(|e| anyhow!("finding the beats stopped: {e}"))?
+    }
     /// The level of every `cutting::LEVEL_BLOCK` frames of these files (one channel, or all), found in the app once.
     pub async fn levels(self: Arc<Self>, files: Vec<(String, Option<i32>)>) -> Result<HashMap<(String, Option<i32>), Arc<Vec<f32>>>> {
         let me = self.clone();

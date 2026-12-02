@@ -155,6 +155,20 @@ name, Mute Clip, Lock Clip, Protect Track and the Timebase pair carry check mark
 and Clip Color and Track Color are submenus of the twelve names. Not built: Close Gaps (Leo removed Remove Gaps and
 Quantize Clip Starts; Close Gaps stays with the other Time ▸ items), Spot, Trim by dragging past the window edge.
 
+Warping by the audio's own tempo is `crates/editor_core/src/warp_plan.rs` (web tempo.ts and main.tsx `warpLoop`,
+`autoWarp`, `autoWarpSong`): a tempo from the file's name, its ACID chunk or a loop's length (a found tempo is whole;
+8 bars at 87.5 warp at 88 with a marker at each end), and Auto-Warp's marker on every bar from the app's beats
+(`Live::beats`, Analyze.cpp findBeats, octave-settled toward the project's tempo). `app/timeline_warp.rs` reads the
+audio or beats and writes each plan as one Undo step: loops up to 30 s warp right after an import or a drop from
+Project Audio (their own "Warp" step), Clip View's Warp on a clip with no tempo yet guesses (a song: Auto-Warp), and
+Auto-Warp is in Clip View's Beats row and the waveform's menu. Clip View shows Speed, Transpose (not in Re-Pitch),
+Formants (Complex) and the markers with Remove All while warped; the render job carries transpose and formants to the
+engine (`snapshot::warp`). The waveform zooms (Cmd or Option+scroll, a drag on the bar numbers, double-click for the
+whole clip), scrolls, and a drag across it selects time on the clip (`warp_view::View`, `zoom_at`, `ruler_drag`).
+A Project Audio file drags from the browser onto a track at the drop's grid line (`browser::FileDrag`,
+`Timeline::drop_project_file`, a 1 px accent drop mark). Not here: My Library and a Place's files (the browser doesn't
+list them yet).
+
 ## Loop Playback
 
 The loop is this person's own, in beats (`crates/editor_core/src/looping.rs`: L, I and O, the play strip's grabs and
@@ -175,6 +189,8 @@ double-click renames it in place (or adds one on an empty spot, named in turn, u
 1 to 9, and the ruler's right-click menu adds Play from, Loop, Rename, Section Color, Lock to Time, Duplicate, Move
 Earlier/Later, Delete Section Marker and Delete Section and Its Time (`project::edit` `copy_song_range`,
 `delete_song_range`). Clip, Track and Section Color are a row of color squares in the menu itself, no names (`MenuItem::colors`; on a Mac a view in the NSMenu, `Popup.swift` ColorRow).
+The browser's Sections list drags a section above or below another to move its time there, Option-drag copies it
+(`sections::drop_to`, `Timeline::drop_section`; a 1 px accent line marks the drop).
 
 ## Overview
 

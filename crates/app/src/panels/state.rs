@@ -38,6 +38,9 @@ pub enum DocEvent {
     Version { clip: String, k: usize, edit: bool },
     /// Update Kit on a kit card: the timeline prints the kit's source tracks again through the app.
     UpdateKit(String),
+    /// The Clip View's Warp turned on for a clip with no tempo of its own (`auto` false), or its Auto-Warp (true):
+    /// the timeline reads the audio or its beats through the app (timeline_warp.rs).
+    Warp { clip: String, auto: bool },
 }
 
 /// A comment being written on one place (a menu's Add Comment… or Ask Agent…; the page's `collab.commentOn`): its
