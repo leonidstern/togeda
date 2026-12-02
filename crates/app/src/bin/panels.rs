@@ -227,9 +227,9 @@ fn main() -> anyhow::Result<()> {
             });
             let devices = cx.new(|cx| DevicePanel::new(doc.clone(), cx).with_library(lib.clone(), cx));
             let tabs = cx.new(|_| TabRow::new(vec![
-                TabInfo { name, asleep: false, playing: true },
-                TabInfo { name: "07 Heart Coherence (Claude cut)".into(), asleep: false, playing: false },
-                TabInfo { name: "Field recordings".into(), asleep: true, playing: false },
+                TabInfo { name, asleep: false, playing: true, changed: false },
+                TabInfo { name: "07 Heart Coherence (Claude cut)".into(), asleep: false, playing: false, changed: true },
+                TabInfo { name: "Field recordings".into(), asleep: true, playing: false, changed: false },
             ]));
             let _ = (Section::Projects, devices::HEIGHT);
             let sheet: Option<gpui::AnyView> = match sheet.as_str() {

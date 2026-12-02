@@ -79,6 +79,8 @@ pub struct Doc {
     pub track_sel: Vec<String>,
     /// Tracks this person hid (the Tracks list), never shared.
     pub hidden: BTreeSet<String>,
+    /// Collaborators' edits read in so far (a tab behind shows a dot once this grows: web tabBar `changed`).
+    pub remote_edits: u64,
     /// Agent edits this person kept (their cards go away); per session.
     pub kept_edits: BTreeSet<String>,
     /// The agent edit this person hears the project without (Before), for them only: the engine gets that
@@ -126,7 +128,7 @@ impl Doc {
         let threads: Vec<String> = edit.ed.threads().into_iter().map(|t| t.id).collect();
         editor_core::migrate::run_after_open(&edit.path, &edit.ed.doc, &threads);
         let hidden = editor_core::track_layout::hidden_of(&edit.path);
-        Doc { edit, song, reads, review_data: vec![], pick_spot: false, user, selected_track: None, selected_clips: Default::default(), track_sel: vec![], hidden, kept_edits: BTreeSet::new(), hear_before: None, preview: None, proc_preview: None, last_step: None, range: None, insert: None, draft: None, plan_asks: vec![], agent: Default::default(), peers, online: Default::default() }
+        Doc { edit, song, reads, review_data: vec![], pick_spot: false, user, selected_track: None, selected_clips: Default::default(), track_sel: vec![], hidden, remote_edits: 0, kept_edits: BTreeSet::new(), hear_before: None, preview: None, proc_preview: None, last_step: None, range: None, insert: None, draft: None, plan_asks: vec![], agent: Default::default(), peers, online: Default::default() }
     }
     /// Opens a project folder or a .togeda.
     pub fn open(path: &Path, user: &str) -> anyhow::Result<Doc> {
@@ -199,6 +201,7 @@ impl Doc {
     }
     /// The relay brought in edits: re-read and save them to the file too.
     pub fn edit_remote_changed(&mut self) {
+        self.remote_edits += 1;
         self.edit.ed.remote_changed();
         self.edit.dirty = true;
     }
