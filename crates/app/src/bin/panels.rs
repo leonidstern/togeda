@@ -1,5 +1,5 @@
 //! The GPUI panels around a stand-in for the timeline, on a made-up project: for trying the panels and for the
-//! guide's screenshots until the root view mounts them. The plug-ins, Places and the device chain's plug-ins are made
+//! guide's screenshots until the root view mounts them. The plug-ins and the device chain's plug-ins are made
 //! up here (no app connected); everything else is the project's own data read and written through the editor.
 //! Usage: panels [project folder | file.togeda] [--seconds N] [--side chat|notes|versions|undo] [--section NAME]
 //!               [--sheet export|settings]
@@ -71,7 +71,7 @@ impl Render for Root {
 fn demo_doc(folder: PathBuf) -> anyhow::Result<Doc> {
     let mut d = Doc::open(&folder, "leo")?;
     let tracks: Vec<String> = d.song.tracks.iter().map(|t| t.id.clone()).collect();
-    // The fixture's two sounds are on the timeline; two more are only in the project (Unused).
+    // The fixture's two sounds are on the timeline; two more are only in the project.
     let mut used: Vec<String> = d.song.clips.iter().filter_map(|c| c.blob.clone()).collect();
     used.sort();
     used.dedup();
@@ -156,7 +156,7 @@ fn demo_doc(folder: PathBuf) -> anyhow::Result<Doc> {
 }
 
 fn demo_library(root: &std::path::Path) -> Library {
-    use applink::msg::{Place, PluginDesc};
+    use applink::msg::PluginDesc;
     let pl = |id: &str, name: &str, vendor: &str, fmt: &str| PluginDesc {
         id: id.into(), format: fmt.into(), name: name.into(), vendor: vendor.into(), version: "1".into(), category: "Effect".into(), tags: None,
     };
@@ -168,7 +168,6 @@ fn demo_library(root: &std::path::Path) -> Library {
             PluginDesc { tags: Some("EQ".into()), ..pl("4", "Pro-Q 3", "FabFilter", "vst3") }, pl("vst3:ValhallaRoom", "ValhallaRoom", "Valhalla DSP", "vst3"), pl("5", "Pro-C 2", "FabFilter", "vst3"), pl("6", "Omnisphere", "Spectrasonics", "au"),
         ],
         scanning: false,
-        places: vec![Place { id: "p1".into(), name: "Samples".into() }, Place { id: "p2".into(), name: "Field recordings".into() }],
         app: true,
         ..Default::default()
     }
@@ -178,7 +177,7 @@ fn main() -> anyhow::Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let mut seconds = None;
     let mut side = "chat".to_string();
-    let mut section = "Project Audio".to_string();
+    let mut section = "Plug-ins".to_string();
     let mut sheet = String::new();
     let mut spec = None;
     let mut it = args.iter();

@@ -466,7 +466,7 @@ pub fn save_problem(e: &anyhow::Error) -> String {
     let text = format!("{e:#}");
     let full = io.is_some_and(|io| io.kind() == ErrorKind::StorageFull || io.raw_os_error() == Some(28))
         || text.contains("No space left") || text.to_lowercase().contains("quota");
-    if full { return "Not saved: the disk is full. Delete unused files in Project Audio, or free disk space".into(); }
+    if full { return "Not saved: the disk is full. Free some disk space".into(); }
     if io.is_some_and(|io| io.kind() == ErrorKind::PermissionDenied || io.kind() == ErrorKind::ReadOnlyFilesystem || io.raw_os_error() == Some(30)) {
         return "Not saved: Togeda can't write in the project's folder. Check its permissions in the Finder".into();
     }

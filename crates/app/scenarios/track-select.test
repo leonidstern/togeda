@@ -11,3 +11,6 @@ cmd:380,160  # Drums in: the next Shift-click spans from it
 expect:selected_tracks=Bass, Vocals, Guitar, Drums
 shift:380,290  # Keys: Drums to Keys
 expect:selected_tracks=Keys, Bass, Drums
+click:380,290  # Keys, already picked: the selection stays (for a drag), and Keys is where a range starts
+shift:380,160  # Drums: Keys to Drums, not from the last one Cmd-clicked
+expect:selected_tracks=Drums, Bass, Keys

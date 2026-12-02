@@ -122,9 +122,6 @@ pub struct AudioStatus {
     pub hardware: Option<Hardware>,
     /// Settings › Plug-ins: None until the app answered `settings`.
     pub settings: Option<PluginSettings>,
-    /// Settings › Places: the folders listed under Places, and whether this app can show a folder dialog.
-    pub places: Vec<applink::msg::Place>,
-    pub can_add_place: bool,
     /// The app's upload queue (`uploads`): every project's files still going up and those done.
     pub uploads: Vec<Upload>,
     /// Why Native isn't playing, from the app's last engine error (output gone, device refused); cleared when an
@@ -243,13 +240,6 @@ impl AudioStatus {
                 let st = PluginSettings { formats: formats.clone(), hidden: hidden.clone(), in_front: *in_front };
                 let c = self.settings.as_ref() != Some(&st);
                 self.settings = Some(st);
-                c
-            }
-            ServerMsg::Places { list, can_add, .. } => {
-                let add = can_add.unwrap_or(false);
-                let c = &self.places != list || self.can_add_place != add;
-                self.places = list.clone();
-                self.can_add_place = add;
                 c
             }
             ServerMsg::Unknown(v) if v.get("t").and_then(serde_json::Value::as_str) == Some("uploads") => {

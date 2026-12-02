@@ -1,8 +1,8 @@
 //! What the panels and the timeline read and change. `Doc` is the open project: its `EditDoc` (the `Editor` with
 //! writes and undo by name, the file it saves to) and the `Song` read after each write, plus the person's own view state (selected track, hidden tracks). `Library` is what the
-//! computer and the Togeda app offer: Mac projects in ~/Music/Togeda, the app's plug-ins and Places. The root view
+//! computer and the Togeda app offer: Mac projects in ~/Music/Togeda, the app's plug-ins. The root view
 //! owns one of each as a GPUI entity and feeds `Library` from the app link; panels observe them.
-use applink::msg::{Place, PluginDesc};
+use applink::msg::PluginDesc;
 use gpui::{Context, EventEmitter};
 use crate::edit::EditDoc;
 use project::edit::agent_edits::AgentEdit;
@@ -51,8 +51,9 @@ pub enum DocEvent {
     /// selected track, to add at the end or to swap that slot (`swap`), as a pop-up under that line (`at`, in the
     /// window, as Inserts.tsx's Popover), or in Track View when there is no line to open it at.
     PickPlugin { swap: Option<String>, at: Option<(f32, f32)> },
-    /// A plug-in from the browser dropped on a track header: the selected track gets it at `index` of its chain.
-    AddPlugin { id: String, index: usize },
+    /// A plug-in from the browser dropped on a track header: the selected track gets it at `index` of its chain, with
+    /// `sound` loaded once it plays when it came from inside a plug-in's row (Library, Its Presets).
+    AddPlugin { id: String, index: usize, sound: Option<editor_core::surf::Item> },
     /// Show in Track View (an insert's menu): the detail view shows the selected track's devices.
     TrackView,
     /// The Clip View's Warp turned on for a clip with no tempo of its own (`auto` false), or its Auto-Warp (true):
@@ -163,7 +164,12 @@ impl Doc {
         // What the old window kept for this project in it (MIDI mappings, Ask Agent sessions) comes over once.
         let threads: Vec<String> = edit.ed.threads().into_iter().map(|t| t.id).collect();
         editor_core::migrate::run_after_open(&edit.path, &edit.ed.doc, &threads);
-        let hidden = editor_core::track_layout::hidden_of(edit.project_id(), &edit.path);
+        // Hidden tracks came from the browser's Tracks list, which is gone (Leo 2026-12-02): nothing could show them
+        // again, so a project that kept some opens with every track and forgets them.
+        let hidden = BTreeSet::new();
+        if !editor_core::track_layout::hidden_of(edit.project_id(), &edit.path).is_empty() {
+            editor_core::track_layout::keep_hidden(edit.project_id(), &edit.path, &hidden);
+        }
         Doc { edit, song, reads, review_data: vec![], pick_spot: false, user, selected_track: None, device_pick: None, selected_clips: Default::default(), track_sel: vec![], hidden, remote_edits: 0, kept_edits: BTreeSet::new(), hear_before: None, preview: None, proc_preview: None, last_step: None, range: None, insert: None, draft: None, agent: Default::default(), peers, online: Default::default(), read_only: false, narrow: None, chats: Default::default() }
     }
     /// Opens a project folder or a .togeda.
@@ -424,27 +430,6 @@ impl Doc {
         cx.notify();
     }
     /// Every selected track, in the order they were picked.
-    /// Hides or shows tracks for this person only (Browser.tsx `hideTracks`): kept per project for the next open.
-    pub fn hide_tracks(&mut self, ids: &[String], hide: bool, cx: &mut Context<Self>) {
-        for id in ids { if hide { self.hidden.insert(id.clone()); } else { self.hidden.remove(id); } }
-        self.hidden_changed(Vec::new(), cx);
-    }
-    fn hidden_changed(&mut self, open: Vec<String>, cx: &mut Context<Self>) {
-        editor_core::track_layout::keep_hidden(self.edit.project_id(), &self.edit.path, &self.hidden);
-        cx.emit(DocEvent::Hidden { open });
-        cx.notify();
-    }
-    /// Every track but `keep` and the groups they sit in hides, for this person (Show Only This Track, Only Selected).
-    pub fn show_only(&mut self, keep: &[String], cx: &mut Context<Self>) {
-        let mut kept: BTreeSet<String> = keep.iter().cloned().collect();
-        for t in self.song.tracks.iter().filter(|t| keep.contains(&t.id)) {
-            let mut up = t.parent.clone();
-            while let Some(p) = up.take() { if !kept.insert(p.clone()) { break; } up = self.song.tracks.iter().find(|x| x.id == p).and_then(|x| x.parent.clone()); }
-        }
-        let open: Vec<String> = self.song.tracks.iter().filter(|t| t.group && kept.contains(&t.id)).map(|t| t.id.clone()).collect();
-        self.hidden = self.song.tracks.iter().map(|t| t.id.clone()).filter(|id| !kept.contains(id)).collect();
-        self.hidden_changed(open, cx); // the groups kept open, so what they hold shows
-    }
     pub fn selected_tracks(&self) -> Vec<String> {
         if !self.track_sel.is_empty() { self.track_sel.clone() } else { self.selected_track.iter().cloned().collect() }
     }
@@ -471,12 +456,8 @@ pub struct Library {
     pub marks: editor_core::projects::Marks,
     pub plugins: Vec<PluginDesc>,
     pub scanning: bool,
-    pub places: Vec<Place>,
-    /// Is the Togeda app connected (plug-ins, Places and playback come from it)?
+    /// Is the Togeda app connected (plug-ins and playback come from it)?
     pub app: bool,
-    /// Places' folders open in the browser and what the app listed in them (by `browse::folder_key`).
-    pub place_open: std::collections::BTreeSet<String>,
-    pub place_lists: std::collections::HashMap<String, editor_core::browse::Listing>,
     /// My Library: the account's files, once asked for.
     pub my_library: MyLibrary,
 }

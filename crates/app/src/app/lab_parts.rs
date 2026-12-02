@@ -60,9 +60,6 @@ fn parts() -> Vec<Part> {
         Part { name: "Tempo track", about: "Under the ruler once the project has a change: a ramp into the Chorus, a step down, two bars of 7/8.", cells: vec![
             cell("Ramp, step and 7/8", (280.0, 52.0, 1160.0, 190.0), &["do:FitProject"]).setup(tempo_setup),
         ] },
-        Part { name: "Plan row", about: "The person's intent for Claude: vibe words, marks, the tension line, a locked stretch.", cells: vec![
-            cell("Words, marks, a lock", (280.0, 52.0, 1160.0, 230.0), &["do:FitProject"]).setup(plan_setup),
-        ] },
         Part { name: "Track header", about: "Name, record, number, S, inserts, volume and pan, in each state a track takes.", cells: vec![
             cell("Rest", HEADERS, &["move:700,820"]),
             cell("Drums selected", HEADERS, &["click:315,158", "move:700,820"]),

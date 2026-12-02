@@ -13,6 +13,8 @@ use std::time::Instant;
 
 /// (paint start, paint duration in ms) of every frame; read by the bench.
 pub static FRAMES: Mutex<Vec<(Instant, f64)>> = Mutex::new(Vec::new());
+/// At most this many frames are kept (a bench's run is far shorter).
+const FRAMES_KEPT: usize = 1 << 16;
 pub static FIRST_FRAME: Mutex<Option<f64>> = Mutex::new(None);
 
 /// A theme color (`kit::theme`) as GPUI wants it.
@@ -741,7 +743,12 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
     });
 
     let dt = t_start.elapsed().as_secs_f64() * 1e3;
-    FRAMES.lock().unwrap().push((t_start, dt));
+    {
+        // A bench reads the newest frames; an app left open (the insert line pulses while stopped) keeps only those.
+        let mut f = FRAMES.lock().unwrap();
+        if f.len() >= FRAMES_KEPT { f.drain(..FRAMES_KEPT / 2); }
+        f.push((t_start, dt));
+    }
     let mut ff = FIRST_FRAME.lock().unwrap();
     if ff.is_none() {
         *ff = Some(LAUNCH.get().map_or(0.0, |l| l.elapsed().as_secs_f64() * 1e3));
@@ -1064,7 +1071,24 @@ fn paint_clip(
     if let Some((s0, e0)) = sel.filter(|_| !dim) {
         let bx = |b: f64| (ax as f64 + (b - left) * ppb64) as f32;
         let (a, b) = (bx(s0.max(c.start_beats)).max(vx0), bx(e0.min(c.start_beats + c.len_beats)).min(vx1));
-        if b > a { window.paint_quad(fill(rect(a, y0 + head, b - a, ch - head), hex(theme::SEL_TIME))); }
+        if b > a {
+            window.paint_quad(fill(rect(a, y0 + head, b - a, ch - head), hex(theme::SEL_TIME)));
+            // The grid through it, dark as on the web (canvas.ts drawSelTime: bars 30 %, beats 14 %), under the waves.
+            let bar_px = (ppb64 * BEATS_PER_BAR) as f32;
+            let bar_step = if bar_px >= 8.0 { 1.0 } else { (8.0 / bar_px).ceil() as f64 };
+            let step = if ppb64 >= 18.0 { 1.0 } else { BEATS_PER_BAR * bar_step };
+            // Only the part on screen: a long clip's selection mustn't walk every beat each paint.
+            let beat_at = |x: f32| left + (x - ax) as f64 / ppb64;
+            let mut g = (beat_at(a) / step).ceil() * step;
+            while g < beat_at(b) {
+                let x = bx(g);
+                if x > a + 1.0 && x < b {
+                    let major = (g % (BEATS_PER_BAR * bar_step)).abs() < 1e-9;
+                    window.paint_quad(fill(rect(x, y0 + head, 1.0, ch - head), Hsla { a: if major { 0.3 } else { 0.14 }, ..hex(theme::PAGE) }));
+                }
+                g += step;
+            }
+        }
     }
     window.with_content_mask(Some(ContentMask { bounds: clip }), |window| {
         // One label color on every track color (Leo 2026-12-01: the colors that needed white text are retired).
