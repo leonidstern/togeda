@@ -59,8 +59,10 @@ impl LoopsRead {
 
 /// The loops in a file (or in frames [from, to) of it, a clip's span), best first.
 pub fn loops_in(path: &Path, from: Option<f64>, to: Option<f64>, lengths: Option<Vec<usize>>, xf_ms: f64, bpb: usize) -> Result<LoopsRead> {
-    let (mu, mu_text) = crate::hits::render_json_text(&["music", &path.to_string_lossy()])?;
-    let on = render_json(&["onsets", &path.to_string_lossy()])?;
+    // Node reads these with the async execFile, whose "Command failed: …" always has a line for the stderr, empty or not.
+    let lined = |e: anyhow::Error| { let m = e.to_string(); if m.starts_with("Command failed: ") && !m.contains('\n') { anyhow::anyhow!("{m}\n") } else { e } };
+    let (mu, mu_text) = crate::hits::render_json_text(&["music", &path.to_string_lossy()]).map_err(lined)?;
+    let on = render_json(&["onsets", &path.to_string_lossy()]).map_err(lined)?;
     let nums = |v: &Value| -> Option<Vec<f64>> { v.as_array().map(|a| a.iter().filter_map(|x| x.as_f64()).collect()) };
     let Some(bars) = nums(&mu["barStarts"]) else { bail!("loop: this togeda-render is older than togeda: cmake --build build-bridge --target togeda-render (docs/dev/agents.md)") };
     if !mu["barsAreBeats"].as_bool().unwrap_or(false) || bars.len() < 2 { bail!("{}: free time (no steady beat found in it), so no bars to loop", basename(path)); }

@@ -458,7 +458,9 @@ impl Editor {
         };
         // Also above every other clip's stamp (deleted ones too, and other kinds) and this run's last: this CLI makes clips far
         // faster than the page does (a few a millisecond), and two clips with one stamp are read in the order of their random ids.
-        let ct = ct.max(self.max_ct() + 1.0).max(self.last_ct.get() + 1.0);
+        // (only while the stamps aren't ahead of this clock: a test's fixed clock keeps the TypeScript model's stamps)
+        let top = self.max_ct();
+        let ct = if top <= now { ct.max(top + 1.0).max(self.last_ct.get() + 1.0) } else { ct };
         self.last_ct.set(ct);
         self.slot_ct.set(Some(ct));
         ct

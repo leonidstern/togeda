@@ -44,6 +44,7 @@ const server = net.createServer((sock) => {
       const c = chains.get(m.track);
       chains.delete(m.track);
     } else if (m.t === "state") send({ t: "state", track: m.track, key: m.key, data: "", params: [] });
+    else if (m.t === "presets") send({ t: "presets", track: m.track, key: m.key, list: [] });
     else if (m.t === "setState") send({ t: "stateSet", track: m.track, key: m.key, ok: true, latency: 0 });
   };
   const bin = (b) => {

@@ -58,6 +58,7 @@ function norm(text, dirs) {
   const ids = new Map();
   let t = text;
   for (const d of dirs) t = t.split(d).join("<DIR>");
+  t = t.replace(/(togeda-render) (?:music|onsets) (\S*bad\.mp3)/g, "$1 <music|onsets> $2"); /* Node reads music and onsets side by side: whichever fails first */
   t = t.replace(/togeda-listen-(\d+-[0-9a-f-]{8,}|[A-Za-z0-9]{6})\//g, "togeda-listen-<T>/");
   t = t.replace(/ kept \(\d+\.\d s\)/g, " kept (<t> s)").replace(/ in the print cache \(\d+(\.\d+)? s\)/g, " in the print cache (<t> s)");
   t = t.replace(ID, (m, a, b, c, d, e, f) => {
@@ -1238,7 +1239,8 @@ const script = [
       writeFileSync(join(s.root, "appdata", "settings.json"), JSON.stringify({ hiddenFormats: [] }));
     };
     const env = { HOME: "{R}/home", TOGEDA_LIBRARIES: "{R}/libs", TOGEDA_APP_DATA: "{R}/appdata", TOGEDA_PATTERNS: "{R}/none" };
-    const Lb = (args, o = {}) => S("library", ["library", ...args], { env, prep, ...o });
+    // (library map asks a plug-in host for presets: the stand-in, since the Mac's real host can hang on the scan's made-up OMNI)
+    const Lb = (args, o = {}) => S("library", ["library", ...args], { env: { ...env, TOGEDA_PLUGIN_HOST: join(HERE, "fake-host.sh") }, prep, ...o });
     // a taste profile with a vibe read (what `taste add` keeps): dark, warm, ambient
     const vprofile = (s) => { mkdirSync(join(s.root, "vtaste"), { recursive: true }); writeFileSync(join(s.root, "vtaste", "Vibes.json"), JSON.stringify({ name: "Vibes", made: "2026-11-01T00:00:00.000Z", songs: [{ file: "a.wav", title: "A", measures: {}, added: "x", via: "file", vibe: { words: { mood: ["Dark"], timbre: ["Warm"], genre: ["Ambient"] } } }] })); };
     const hostFx = HOST ? [
@@ -1620,7 +1622,7 @@ for (const [i, step] of script.entries()) {
     } else fails.push(...compare(step, ra, rb, [dirsOf(A), dirsOf(B)]));
     if (step.zip) {
       // A stored zip's entries: names, order and bytes (the time stamps differ).
-      const entries = (f) => { const b = readFileSync(f); const out = []; let at = 0; while (b.readUInt32LE(at) === 0x04034b50) { const size = b.readUInt32LE(at + 18), nl = b.readUInt16LE(at + 26), el = b.readUInt16LE(at + 28); out.push([b.subarray(at + 30, at + 30 + nl).toString(), createHash("sha256").update(b.subarray(at + 30 + nl + el, at + 30 + nl + el + size)).digest("hex")]); at += 30 + nl + el + size; } return out.map((e) => e.join(" ")).join("\n"); };
+      const entries = (f) => { const b = readFileSync(f); const out = []; let at = 0; while (b.readUInt32LE(at) === 0x04034b50) { const size = b.readUInt32LE(at + 18), nl = b.readUInt16LE(at + 26), el = b.readUInt16LE(at + 28); /* a plug-in's state file is named by its slot's random key (each side made its own): masked in names and in the XML */ const nm = b.subarray(at + 30, at + 30 + nl).toString(), data = b.subarray(at + 30 + nl + el, at + 30 + nl + el + size); out.push([nm.replace(/ [0-9a-f]{16}(\.[\w-]+)$/, " <KEY>$1"), createHash("sha256").update(nm.endsWith(".xml") ? Buffer.from(data.toString("latin1").replace(/(plugins\/[^"<]*?) [0-9a-f]{16}\./g, "$1 <KEY>."), "latin1") : data).digest("hex")]); at += 30 + nl + el + size; } return out.map((e) => e.join(" ")).join("\n"); };
       const [fa, fb] = [join(A.root, step.zip), join(B.root, step.zip)];
       if (!existsSync(fa) || !existsSync(fb)) fails.push(`zip ${step.zip}: ${existsSync(fa)} / ${existsSync(fb)}`); else { const [ea, eb] = [entries(fa), entries(fb)]; if (ea !== eb) fails.push(`zip entries differ:\n${firstDiff(ea, eb)}`); }
     }
