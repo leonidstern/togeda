@@ -54,7 +54,7 @@ curl -s 127.0.0.1:47870 -H "X-Togeda-Key: $K" -d '["mix", "~/Music/Togeda/Beat",
 curl -s 127.0.0.1:47870 -H "X-Togeda-Key: $K" -d '{"args": ["batch", "/Users/me/Music/Togeda/Beat", "-"], "stdin": "tempo 96\nsection 9 Hook"}'
 ```
 
-**Error codes, phase, schema** (Leo 2026-11-30, the Plan row's CLI follow-up):
+**Error codes, phase, schema** (Leo 2026-11-30, the plan's CLI follow-up):
 a failed `--json` command answers `{ok: false, command, error, code}` and every
 failed run exits with the code's number (usage 2, not_found 3, locked 4, busy 5,
 failed 1; `web/scripts/headless/errors.ts`). A command throws `CliError(code, …)`
@@ -291,7 +291,7 @@ where it sat (`--no-check` skips it). Hits come from findHits
 percussive layer of a harmonic-percussive split finds (sharp rises over both
 the loudest and the quietest of the 27 ms before). `togeda loop`'s chroma keeps
 only what each bin has over its neighbours' median (the tonal part). Tests:
-web/scripts/sampler-test.mjs (state, pads), drum-sort-test.mjs (names,
+web/scripts/sampler-test.mjs (state, pads), crates/project/tests/drum_sort.rs (names,
 alike pads, velocities, crossfades), cutting-test's kit section,
 engine media_test (layers, soft hats), and hits-bench:
 made-up drums with known hits and names, and your own multitracks listed in
@@ -426,24 +426,28 @@ Its Revert takes the whole build back. Runs after that are an edit each (Leo
 Bars are written as the page writes them (5, 5.1.1); tracks by name, number
 or id; clips by `#id`.
 
-**The Plan** (Leo 2026-11-30, the Plan row, then "do recs" on teaching words):
-the window's Plan row keeps the person's intent in meta `scorePlan` beside the
-score plan (`web/src/arrange/plan.ts`): tension marks (`energy`), vibe words per
-section (`vibes`, by marker id), `marks` by bar, `phrase`, `locks`, `heard` and
-`examples`. `togeda plan` reads and writes it (`scripts/headless/plan.ts`); the
-briefs and SKILL.md tell agents to read it first. A write command whose run
-changes a clip reaching into a locked bar, or an automation point inside one, is
-refused with nothing saved (`lockGuard`, `lockedPrint`); `plan --lock` locks,
-only the window unlocks. `check --mix <wav>` writes `heard`: each bar's dB +
-hits/s ÷ 2 put on the plan's own tension scale, and each mark heard when its
-bar changes from the one before (1.5 dB, 1 hit/s, 3 % bright). Words: bars the
-person marks This Is What <word> Means (`examples`) are measured by `togeda
-words` into the taste folder's words.json (features as `taste learn`'s, the
-region's own) and sections whose vibe has that word are held to them; the Notes'
-Words list (`notesWords`: a "Words" line, then "word: meaning" lines) goes into
-`togeda plan`; `taste learn` keeps each decision's ask words (the edit's thread's
-comment, `askWords`) and `taste words` says what kept and reverted edits for each
-changed.
+**The plan** (Leo 2026-11-30; section notes 2026-12-02, "do recs"): the person
+writes a note for agents on each section, after "@" in its name ("Verse @dark,
+sparse"; marker key `about`), and can lock a section from Claude (marker key
+`noAgent`). `togeda plan` lists each section with its note and lock beside the
+score plan in meta `scorePlan` (tension marks `energy`, `heard`, `examples`);
+`togeda section list` shows them too. The briefs, the Ask Agent prompt and
+SKILL.md tell agents to read it first and keep to each note. A write command
+whose run changes a clip reaching into a locked section's bars, or an automation
+point inside one, is refused with nothing saved (`lock_guard`,
+`locks::song_locks`, `locked_print`); `plan --lock <section>` and `section <p>
+<name> lock` lock, only the window unlocks. `plan --note "Verse=…"` and
+`section <p> Verse note …` write a note, only when the person asks. The Plan
+row's vibe words, marks, phrase and bar locks are gone: an older project's are
+folded into notes, comments and section locks when the app opens it.
+`check --mix <wav>` writes `heard`: each bar's dB + hits/s ÷ 2 put on the plan's
+own tension scale. Words: bars marked as what a word means (`examples`, `plan
+--means`) are measured by `togeda words` into the taste folder's words.json and
+sections whose note has that word are held to them; the Notes' Words list
+(`notesWords`: a "Words" line, then "word: meaning" lines) goes into `togeda
+plan`; `taste learn` keeps each decision's ask words (the edit's thread's
+comment, `askWords`) and `taste words` says what kept and reverted edits for
+each changed.
 
 The bounce is the same audio as the app's Export: sample for sample on a
 mix without plug-ins, warped clips included (their renders made with
@@ -525,7 +529,7 @@ tracks' notes as a step grid (a row per pitch, `X`/`x`/`o` starts by loudness,
 Several agents may run `togeda` on one project at once: each write takes a
 lock file next to the .togeda (`.togeda.lock`, taken over after 60 s) and
 merges in whatever another run saved since it read the file, so no run's
-edits are lost (scripts/midi-torture-test.mjs checks 16 at once).
+edits are lost.
 `togeda cc <project> <#clip> [<lane> --points '[[beat, value], …]' | <lane> --clear]`
 reads or writes a MIDI clip's controller lanes (pitch bend −1..1 with 0 the
 middle, the rest 0..127; lanes by name, `mod`, `sustain`, `cc74`…), beats

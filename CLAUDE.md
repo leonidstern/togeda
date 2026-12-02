@@ -82,8 +82,8 @@ follow, add one line here in the same PR.
   in `docs/guide/videos/` showing collaboration and film/TV work (together,
   comment, review, history, picture, cut, spot, stamps, aaf, deliver,
   loudness, comping, album, tracks). A PR that changes
-  what one shows re-records it with `web/scripts/guide-videos.mjs <clip>`;
-  its header maps each clip to the UI it shows. Keep each under ~500 KB.
+  what one shows re-records it; the web recorder (`guide-videos.mjs`) went with the web editor (2026-12-02),
+  so they wait for a native recorder. Keep each under ~500 KB.
 - **UI and screenshot tests are local only**. Don't add GitHub Actions jobs for them. Actions minutes are
   limited: avoid pushes that start CI nobody needs.
 - Smallest Actions use (Leo 2026-11-29, "cut it to smallest possible", "and
@@ -107,7 +107,7 @@ follow, add one line here in the same PR.
   job's database and ports come from `.github/runner/slot.sh` (per copy, never fixed), and the long manual jobs
   (GPUI bench, GPUI editor on a Mac) ask for `togeda-mac-heavy`, which only copy 1 carries.
 - **Heavy tests run on Leo's computer** (Leo 2026-10-29): CI's smoke job
-  keeps only smoke, sync-e2e and media-e2e; the other browser e2e tests
+  keeps only smoke and sync-e2e; the other browser e2e tests
   run with `web/scripts/local-tests.sh`, optionally nightly. A new e2e test
   goes into that script, not ci.yml. The web editor's own browser tests, benches and the 43 browser scenarios
   were deleted (Leo 2026-12-01, "recs" on the web removal page, step 5; 2026-12-02): what stays in `web/scripts`
@@ -151,9 +151,8 @@ follow, add one line here in the same PR.
   PR, or by hand from Actions), never on every push.
 - **Don't re-raise parked or dropped ideas** (list below) unless he does.
 - Shortcuts: Pro Tools first, Live where Pro Tools has none or the browser
-  keeps the key. Three key sets: Pro Tools, Live, Logic. Every new key goes through `web/scripts/keys-test.mjs`
-  (checks all key sets) and is added to `web/src/arrange/ui/Shortcuts.tsx` and
-  `docs/guide/11-shortcuts.md` together.
+  keeps the key. Three key sets: Pro Tools, Live, Logic. Every new key goes into the native command table (`crates/app/src/commands.rs`, whose tests check every key set)
+  and `docs/guide/11-shortcuts.md` together.
 - Pro Tools key set clashes go the Pro Tools way (Leo 2026-10-29): Option+R
   is Repeat (Render with Plug-in on Option+Shift+P; other sets keep Option+R
   for Render) and Cmd+Option+F is Find Track (Crossfade on F). Stop leaves
@@ -212,6 +211,9 @@ follow, add one line here in the same PR.
   tokens in `web/src/theme.css`.
 - **Font weights Regular (400) to Medium (500) only.** Never semibold/bold
   or CSS weight 600+.
+- **Inter everywhere** (Leo 2026-12-02, "i like chromium inter best", over SF Pro Display): the native app bundles it
+  on every system and every window root sets `theme::font_family()` (a root without it falls back to the system font:
+  DejaVu on Linux, SF on a Mac); the web's `--font-sans` is Inter.
 - Icons are 1 px line drawings (`svg.icon.stroke`).
 - **Colors**: dark theme, Apple-style greys and accent (#0a84ff = selected/on;
   blue means on or selected, nothing else). Track colors are Leo's palette
@@ -225,6 +227,9 @@ follow, add one line here in the same PR.
   All colors are tokens in theme.css (palette.ts reads the same CSS vars).
   Buttons on track headers and strips are the button fill (`fill-3`, was `ctl`),
   never `fill-2`: a selected header is `fill-2` and hid the S box (Leo 2026-10-29).
+- The arrow cursor on buttons and controls, as on a Mac (Leo 2026-12-02, recs of the UI map); the pointing hand
+  only on links. A muted or Inactive track's clips fade like a muted clip; selected time is solid light blue
+  inside clips, under the waveform.
 - Drop marks are 1 px of the accent color. Fade handles are Live-size, lime
   #8cff5a. Selected time is light blue with the grid through it. Hover is a
   very subtle brightness change. Scrollbars 4 px, square.
@@ -341,8 +346,8 @@ follow, add one line here in the same PR.
   stays linked; `togeda alias`), Spread tool (velocity or chance: width,
   shift, scatter).
   Torture tests (Leo 2026-11-28, "write some torture tests and run them
-  headless"): `web/scripts/midi-torture-test.mjs` (local-tests, about 40 s;
-  `--quick`, `--seed`, `--rounds`). What it found and what follows from it:
+  headless"): `crates/project/tests/midi_torture.rs` (cargo test, about 4 s
+  in release; `TORTURE_SEED`, `TORTURE_ROUNDS`; note tools in crates/cli/src/midi.rs). What it found and what follows from it:
   an alias group plays its lead's notes (smallest clip id) and every edit
   goes through the lead, so two people's edits can't leave copies apart;
   notes are at most 1,024 bars long; Split skips a cut that rounds to a
@@ -409,8 +414,8 @@ follow, add one line here in the same PR.
   (Live), a click on a key selects that pitch's notes (a drag down the keys a range), a bar over the lanes with
   Velocity, Chance, Pitch Bend, Mod Wheel and More (at most two lanes; its free part sizes them), the selected
   notes' Pitch, Start, Length, Velocity and Chance typed or dragged in the Notes tab (Bitwig's Inspector), and
-  Expand (Option+Shift+E, View › Expand Clip View): the Clip View takes the tracks' room. Row height, lanes and
-  Expand are per person (localStorage `togeda.roll`, arrange/rollPrefs.ts).
+  Expand (Option+Shift+E; in the native app replaced by dragging the Detail View's edge, 2026-12-02). Row height
+  and lanes are per person (localStorage `togeda.roll`, arrange/rollPrefs.ts; roll.json in the app).
   MIDI recording and Capture (pick 1): controllers through the app reach the
   armed MIDI track (else the selected one) twice: the app hands them to its
   chain's first plug-in with the next block (`midiThru`, Chain::liveMidi),
@@ -470,8 +475,8 @@ follow, add one line here in the same PR.
   `GET /v1/projects/{id}/mix` in an <audio>, pins, sections, the editor's Chat/Pins/Notes/Versions panel; no track
   audio loads), Open in Togeda is `togeda-bridge://open/p/<id>`. Edit in Browser was removed (Leo 2026-11-30, "1,2" on
   the Wasm picks): no URL parameter or stored key opens the editor in a browser, and the listen view's MediaPipeline
-  has no media worker or media.wasm (`noWorker`). A dev user on localhost keeps the editor, for the e2e tests only
-  (move them to a window harness later); `?listen` shows the view there. B1 built (Leo "merge all dont wait for me"): the window is always Native, no
+  has no media worker or media.wasm (`noWorker`). The web editor is deleted (Leo 2026-12-02, web removal
+  step 6): a project link opens the listen view for everyone, dev users too. B1 built (Leo "merge all dont wait for me"): the window is always Native, no
   Playback Engine switch; the Wasm engine plays only when Native can't start (Audio menu: why, Try Native) and while
   a microphone take or Calibrate borrows it (`borrowBrowser` in main.tsx). B3 built on the page: a browser never
   reaches the app (`PLUGINS_HERE` in arrange/bridge/name.ts: the window, or a dev user for the e2e tests), so no
@@ -483,7 +488,7 @@ follow, add one line here in the same PR.
   and a review's mix goes on its version on the server; `GET …/mix` is the newest of both (`?version=` one), and
   the listen view's Versions have Listen. Auto versions and a browser's editor make none (Q2). B5: the browser
   engine gets fixes only, no features.
-  The listen view is its own entry since 2026-12-01 (Leo "do recs", option 8 of the native map): `listen/main.tsx`, chosen by `arrange/boot.ts` through `listen/decide.ts`; the editor (`arrange/main.tsx`, CanvasKit) never loads in a browser and has no listen branches (docs/dev/architecture.md "The listen page").
+  The listen view is its own entry since 2026-12-01 (Leo "do recs", option 8 of the native map): `listen/main.tsx`, loaded by `listen/boot.ts`; since step 6 (2026-12-02) `web/src/arrange` keeps only what the listen and review pages read (model, collab, comments, undo) and CanvasKit is gone (docs/dev/architecture.md "The listen page").
   Not picked (need his word): B6 new projects only in the app, B7 hiding studio tools in browsers, B8 docs leading
   with Download.
 - **No master limiter** and nothing applied to stems or mix by default.
@@ -729,7 +734,8 @@ follow, add one line here in the same PR.
   and `/r/<song-name>-v<n>/<code>` (16-letter code, only the code counts; old
   links keep working). Chat previews show a card the sharer's page draws
   (arrangement or mix waveform, never a picture frame), served by the Pages
-  Functions in `edge/pages`.
+  Functions in `edge/pages`. The web editor drew those cards; since it went (2026-12-02) no new
+  ones are made until the Togeda app draws them (cards made before still show).
 - Picture tools (Leo 2026-10-29, "go with recs" on the Pro Tools picture
   comparison): Add New Cut compares the cuts frame by frame and offers
   Conform (moves clips, automation, sections, comments per shot, one undo; no
@@ -910,8 +916,10 @@ follow, add one line here in the same PR.
   chain with gear runs inside the interface's own I/O cycle, so the insert's
   latency is just the round trip (Delay from Ping, else Calibrate's or an
   estimate of two cycles); Browser keeps the ~0.1 s pipe on top.
-- Detail View (Clip/Track View) is a fixed 304 px, with no resize
-  (Leo 2026-10-28); Expand (pick 72, 2026-11-29) is the one exception.
+- Detail View (Clip/Track View) starts at 304 px and its top edge drags it taller or shorter, as Live's (Leo
+  2026-12-02, "piano roll expanding by dragging", "not by button"): no Expand button or key; a double-click on the
+  edge fills the room and back; the height is the person's, per project (prefs `detailH:<project>`, the last one
+  for a new project), clamped to 140 px and the window less 280 (editor_core/detail.rs `clamp_height`).
 - The plug-in picker keeps favorites only: no Recent or By Type lists
   (Leo 2026-10-29).
 - Plug-ins: Togeda Bridge only *runs* plug-ins (AU via Apple APIs, VST3 on
@@ -999,8 +1007,8 @@ follow, add one line here in the same PR.
   times in a row" is !again), visibility from computed styles (faint, faded, squeezed,
   covered), timing (`lag` per key or click with wait/run/paint and the script, `stutter`
   in drags, `slow` with its script; !lag) and the draw sense (what each canvas drew in a
-  sampled frame: shapes by kind, color and box, words by row; Canvas 2D by itself, the
-  timeline's CanvasKit through `traceCanvasKit`; words other than numbers hidden unless
+  sampled frame: shapes by kind, color and box, words by row; Canvas 2D (the CanvasKit hook went
+  with the web editor); words other than numbers hidden unless
   names are ticked). Still no pixels. Fable's recs (Leo 2026-11-13, "lets try and test recs", options 1, 3, 4, 7 of the
   Fable 5.2 review): `faint-drawn` / `hidden-drawn` layout problems for canvas words and
   one to three thin shapes in their background's color, and for words or shapes covered by
@@ -1314,7 +1322,7 @@ follow, add one line here in the same PR.
   left out), and a window's settings read also brings the slot's kept `p:` values to what the plug-in
   reports (model.ts `syncParams`, lanes excepted), so a patch loaded in a plug-in's own window prints,
   bounces and reopens as heard. The M4A copy writes its own AudioSpecificConfig (WebKit's encoder hands
-  an esds) and an edit list for the encoder's priming (measured once, 2112 on Apple); scripts/m4a-test.mjs.
+  an esds) and an edit list for the encoder's priming (measured once, 2112 on Apple);
 - Exports made in the app (Leo 2026-11-30, "can export be native", then "do 1 and 3"): in the Togeda window
   a mix and stems render in the app's process (the page's snapshot and passes, prints tapped, the engine's export
   code, same samples) straight into the project's Bounced Files with Show in Finder, and To Share is made with
@@ -1346,7 +1354,7 @@ follow, add one line here in the same PR.
   removed everywhere (the engine builds natively only, no emsdk, no `web/public/engine`, `pnpm dev` is plain `vite`);
   browsers are listen-and-comment only and the e2e tests go through the window path with daw-bridge-headless. Windows
   keeps no engine until it gets a native window.
-  CanvasKit and loro-crdt stay Wasm (timeline drawing and the data layer; a native Loro would make every editor read
+  loro-crdt stays Wasm in the pages (the data layer; CanvasKit went with the web editor; a native Loro would make every editor read
   a round trip: Leo kept it, 2026-11-30). GPUI spike (spike/gpui, "lets try"): a native editor is only measured, not
   decided.
 - The Mac shell (Leo 2026-12-01, "rewrite", "do recs" 1-7, "do it" on 9, "use apple macos app gudelines"): one
@@ -1372,6 +1380,14 @@ follow, add one line here in the same PR.
   Every other menu too (Leo 2026-12-02, "why not native"): one kept in a field and drawn on render goes through
   `menu::pop_after` in the Mac app (a test fails a drawn `Menu` without it); the plug-in picker and a card's sound list
   stay drawn panels (search field, arrows audition). A menu's Add Comment… / Ask Agent… opens the Chat even when closed.
+- Menu bar trim (Leo 2026-12-02, "do recs" 1-8 on the menu bar trim page 2YVqaGEetErfNuNuNdGuut): keys that move,
+  select or zoom keep their keys and Keyboard Shortcuts line but have no menu bar line (`commands::OFF_BAR`, as Logic
+  and Pro Tools), and neither do items whose home is the Share sheet, Projects list, Chat menu, picture window menu or
+  track header menu; File › Import ▸ and Alternatives ▸, Clip's Separate Clip ▸, Slice to MIDI Track ▸, Alias ▸ and
+  Spot ▸ (items named without the submenu's words, `sub_label`); Mono, Bypass All Plug-ins and Reopen with Plug-ins Off
+  in Audio; Find Missing Audio… only while audio is missing (`MenuState::hidden`). Not taken: one Show Chat (9), no
+  Clip menu (10), a Navigate menu (11), hiding what can't run (12). A new command with only a moving/selecting key
+  goes in OFF_BAR.
 - Qt ideas for the native editor (Leo 2026-12-01, "do recs" on the Qt page = 1-6, then "check 8 and 9 too"): an edit's
   save and engine snapshot run off the window's thread, newest only (`Timeline::run_behind`, `EditDoc::save_job`;
   2, the incremental read, is `ReadCache`); one clip selection shared through the Doc; the browser, Chat and device
@@ -1379,28 +1395,13 @@ follow, add one line here in the same PR.
   the guide says, not S); kit controls carry VoiceOver roles; view tests click real views with no screen
   (src/view_tests.rs). Kept waveform drawings (9) only if frames measure over budget on the Mac. Checked and not
   needed, don't raise again: a spatial index, virtualized lists, undo merge, an animation framework, a render thread.
-- The Plan row (Leo 2026-11-30, recs 1-5 after the critics, "show me built version", then "do recs" 1-3 on
-  teaching words): one row under the ruler with the person's intent in words for Claude to write to (meta
-  `scorePlan`, arrange/plan.ts, planEdit.ts): sections' vibe words, marks on phrase lines (orange "not heard"),
-  one tension line (dashed: what `check --mix` heard), Phrase 4/8/16/32, Locked from Claude (`togeda` refuses
-  an agent's run there), select bars → Ask Claude about Bars… (a typed line; quick words dropped, Leo "no need"), This Is What a Word Means… (menu item removed, Leo "remove this"; `togeda plan --means` keeps it)
-  (`togeda words`), a Words list in Notes, ask words kept with Keep/Revert (`taste words`); `togeda plan`.
-  Words and intent only: no parameter mapping, vector lanes or XY pads (Leo: "automation ruined idea"), no
-  who-plays ticks; chords only where the plan moves (not universal for electronic music).
-  The line means what the person picks (Leo 2026-11-30, "do recs" 7 with 1-4): Tension, Density or
-  Brightness (Space and Novelty dropped, "can be less?") (`line` in scorePlan, `LINES` in plan.ts; header Line menu, `togeda plan --line`); `check --mix` hears
-  that measure and checks the score plan's energy only for Tension. Marks are pins with words only when they fit
-  (pick A), a click opens one; the row's bottom edge is a track's line (Leo: "normal track line").
-  Critics' recs 1-10 (Leo 2026-11-30, "with recs before after"): the line in Claude's color, its value while
-  dragging; the Ask sheet lists the plan for those bars; vibe words wrap (row 100 px); locks shaded across tracks,
-  padlock in the markers strip; phrase lines from each section's start (`phraseFloorIn`); phase "fall" (not
-  "drop"); Shift marks any bar; the line and last section end at the song.
-  Simpler row B (Leo 2026-11-30, "it's still confusing all", then "go b"): Tension only (Density and Brightness and
-  the Line picker gone; `LINES` keeps tension, `lines.<kind>` code stays), no Phrase picker (snaps to sections), no
-  Define items (the Words list is written in Notes), header just "Plan" and the key, no scale words, "build" label,
-  orange miss shading or word examples on the row; the heard line shows only until the next edit. Don't re-add.
-  CLI follow-up (Leo 2026-11-30, "continue"): each section's `phase` in `togeda plan`, error codes on every failed
-  run (`--json` `code`, exit 2 usage, 3 not_found, 4 locked, 5 busy, 1 failed; errors.ts), `togeda schema plan|error`.
+- Section notes for agents (Leo 2026-12-02, "maybe instead of plan put @descriptions for agents", then "do recs" 1-6):
+  no Plan row. What the person types after "@" in a section's name ("Verse @dark, sparse") is its note for agents
+  (marker key `about`; the name stays "Verse"), shown in full in a band under the ruler and in the Sections list, edited
+  there or with Edit Togeda Note… (the band and menu call them Togeda Notes, Leo 2026-12-02); Lock from Claude is in the section's menu (marker `noAgent`, `locks::song_locks`).
+  `togeda plan`, `section list`, the briefs and every Ask Agent run read the notes; agents write notes only when asked.
+  An older project's vibe words, marks and bar locks fold into notes, comments and section locks on open
+  (`Editor::fold_plan`). Tension, phrase lines, marks and Ask Claude about Bars are gone: don't re-add.
 - Version control for Mac projects (Leo 2026-11-30, "do recs" 1-6 on the version control page, after 44 look-alike
   folders in ~/Music/Togeda): one project, one folder. A variant is an **alternative** (Logic's word) inside it
   (`<Main>/Alternatives/<name>/`, its sounds in the Main's Audio Files; local project `altOf`; arrange/alternatives.ts):
@@ -1508,15 +1509,15 @@ auto-numbered split names, and pencil waveform repair.
 - Pages are not cross-origin isolated (Leo 2026-12-01, "recs" on the web removal page, step 2): no
   `Cross-Origin-Embedder-Policy` from Pages, the share-link Function or the dev server, since only the Wasm engine
   needed SharedArrayBuffer. COOP `same-origin` and CORP `same-origin` stay (the old app's AppServer is deleted).
-- The old web-view Mac app is deleted (Leo 2026-12-01, "recs" on the web removal page, step 3): releases are the native app; `togeda-agent` and the app e2e tests went with it; the web build still writes `app-files.json` and `app-csp.txt` for installed old copies until the web editor is removed.
+- The old web-view Mac app is deleted (Leo 2026-12-01, "recs" on the web removal page, step 3): releases are the native app; `togeda-agent` and the app e2e tests went with it; the web build stopped writing `app-files.json` and `app-csp.txt` with the web editor (2026-12-02).
 - Chrome needs Local Network Access ("Apps on device") granted for a page
   to reach Bridge on 127.0.0.1: since B3 only the local stack's dev users do.
 
 ## Engineering notes
 
 - Stack: C++20 engine, native only (the Togeda app; tests and media-jobs; no Wasm build
-  since 2026-11-30), CanvasKit timeline drawn from TS, React + React Aria + Tailwind 4
-  for panels (timeline and engine stay outside React), Loro CRDT docs synced
+  since 2026-11-30), the native GPUI editor; the web pages (listen, review,
+  waitlist) are React + React Aria + Tailwind 4, Loro CRDT docs synced
   through the Rust relay, Postgres schema `daw`, Zod 4 Mini only at trust
   boundaries (DAWproject/AAF import, Bridge messages, API replies, peer
   edits). Effect-TS is not used.
@@ -1538,6 +1539,13 @@ auto-numbered split names, and pencil waveform repair.
   `cargo test` needs no Node (Leo 2026-12-01, "do recs" 9 and 11 of the native map); `cargo xtask` lists the chores.
   docs/dev/native.md.
 - Screenshots of the native editor (Leo 2026-12-02, "can u use it now for tests etc?"): `shots` (feature `shots`, src/app/shots.rs) draws it offscreen through GPUI's headless renderer with steps (keys, commands, clicks), ~9 ms a shot on a Mac, no window or permission; prefer it over Xvfb + `import` or `screencapture` (docs/dev/native.md "Shots with no screen"). Check words before pixels (Leo 2026-12-02, "ok" on LoopUI's test ideas): `state`, `expect:`, `frame` (work per frame) and `shots --test` scripts; a new thing a step changes goes into `Shell::glance`.
+- Direct calls between editor and engine (Leo 2026-12-02, web removal step 7, the shell plan's 9c): the editor
+  reaches the engine in its own process through `togeda_engine_connect` (togeda_engine.h), the same messages as the
+  WebSocket with no socket, port or pairing (applink `conn.rs`, docs/dev/native.md); the loopback WebSocket stays only
+  for headless hosts, tools and an editor whose own engine couldn't start.
+- No Node parity checks (Leo 2026-12-02, web removal step 7): the TypeScript model's answers are frozen in
+  `crates/fixtures` and `crates/snapshot/parity/out`, and the Rust tests compare with those; there is no TypeScript
+  editor left to run against.
 - Never stretch or scan plug-ins on a real-time or main thread.
 - Code rules from Vercel's UI SDK (Leo 2026-12-02, G1 and G2 of the Vercel UI page HU5BLoKhwHvfSMhevBEU1P): a fix comes with
   a test that fails without it (one behavior per test, titled as a sentence, waiting on real conditions, never a
@@ -1584,9 +1592,9 @@ auto-numbered split names, and pencil waveform repair.
   rim one device pixel wide (vertex alpha, drawn with BlendMode.Modulate;
   Leo 2026-10-29 "smoother edges").
 - The engine gets the song as one ESN1 snapshot (ENG-123): a new field goes
-  in `web/src/arrange/snapshot.ts` and `native/rt/snapshot_io.cpp` together
+  in `crates/snapshot` and `native/rt/snapshot_io.cpp` together
   (layout in `native/include/daw/snapshot_io.h`), then
-  `TOGEDA_WRITE_FIXTURE=1 cargo test -p togeda-snapshot --test fixture` refreshes the shared fixture (the old `web/scripts/snapshot-test.mjs` no longer matches it).
+  `TOGEDA_WRITE_FIXTURE=1 cargo test -p togeda-snapshot --test fixture` refreshes the shared fixture.
   Engine.fill only reads (it runs in `model.reading()`).
 - Comments are read through `collab.threads()`, which keeps its list until
   the comments doc, the song or the reviews change (`pinTicks()` for the
@@ -1616,7 +1624,7 @@ auto-numbered split names, and pencil waveform repair.
   with `daw-media check-proxy`; `client_proxies` ties it to its original
   in that project only (never global by hash, never adopted elsewhere);
   `/v1/blobs/status` names it as `quick` and collaborators play it until
-  the original is ready. Test: `web/scripts/quick-copy-e2e.mjs`.
+  the original is ready.
   You always see it (Leo 2026-11-10, quick-copy marker "do recs" 1-3, any
   proxy, not only the Mac's): a clip playing one says "Quick copy" at its
   name bar's right end (`media.quick`); the info bar counts them ("Quick
@@ -1633,7 +1641,7 @@ auto-numbered split names, and pencil waveform repair.
   app can't (not in the folder yet, an older app). The app uploads only to
   the addresses in `kUploadHosts` (native/services/Bridge.cpp): a new api or
   media domain goes there too. Tests:
-  `native/tests/uploads-test.cpp`, `web/scripts/app-upload-e2e.mjs`.
+  `native/tests/uploads-test.cpp`.
 - Stop Sharing, Lock, Download Originals (cloud upload picks 7-9): Stop
   Sharing (`web/src/arrange/stopSharing.ts`, owner, Togeda window) brings
   every original, voice note and plug-in setting down first, makes a new
@@ -1648,7 +1656,7 @@ auto-numbered split names, and pencil waveform repair.
   refuses songUpload and songQuick for it). The window holds a shared
   project's originals when more than 2 GB aren't here (`askAbove` in
   MediaPipeline, sizes from `/v1/blobs/status`) until Download Originals;
-  test `web/scripts/stop-sharing-e2e.mjs`.
+  the api's side is tested in `crates/sync/tests/stack.rs`.
 - React and React Aria stay for the panels (Leo 2026-11-30, "do recs" on the
   React review: no Preact, Svelte, Solid or web components rewrite; the
   timeline, piano roll and meters already draw outside React). Panels keep
@@ -1662,7 +1670,7 @@ auto-numbered split names, and pencil waveform repair.
 - Reading a project in Rust (crates/project): `Editor::song()` re-reads only the roots and clips Loro's events named
   (`read::ReadCache`, `Dirty`), clips are `Arc<Clip>` shared between reads, and a save exports only the changes since
   the last one into a kept copy of the file (`FileSnapshot`; a snapshot export of the live doc keeps a file's worth of
-  memory each time). A new thing a clip's read depends on goes into `CtxKey`; run tests and parity with
+  memory each time). A new thing a clip's read depends on goes into `CtxKey`; run tests with
   `TOGEDA_VERIFY_READ=1`. One edit of 5,000 clips: 85 → 18 ms (`bench --edit`). A tempo change re-times the kept clips' ends
   instead of reading them again (75 → 7 ms, `bench --tempo`); an edit that knows which roots its pending writes touched
   reads through `song_after`; `Work` (an edit's clips by id) borrows the song's ids and lists a lane only when asked.

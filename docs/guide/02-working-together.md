@@ -277,46 +277,33 @@ open comments:
 
 Every stems export also lists the open comments in `Session info.txt`.
 
-## The Plan
+## Togeda Notes
 
-**Say what the song should do. Claude writes it.** The Plan row under the
-ruler holds what you want, in your own words: how each section should feel,
-what changes where, and how the song rises and falls. Claude reads it
-before every ask and keeps to it, and after each bounce it shows you where
-the mix did what you planned and where it didn't.
+**Tell Claude what each section is for.** Type a note right in a section's
+name, after **@**: "Verse @dark, sparse, hats from bar 9". The section stays
+"Verse" everywhere, in exports and Pro Tools markers too, and the note sits
+under the ruler in full, in the **Togeda Notes** band. Claude reads every note before every ask and keeps to
+it.
 
-![The Plan row](images/plan-row.png)
+![Togeda Notes on the sections](images/section-notes.png)
 
-To show the Plan row, choose **View › Show Plan**. It shows by itself once a
-project has a plan. Everything in it starts on a section's phrase lines.
+To write a note:
 
-- **Vibe words:** double-click a section's name in the row and type a few
-  words, such as "dark, dry, close". They show in purple beside it.
-- **What changes where:** double-click on a phrase line and write it, such as
-  "hats in". Hold Shift to put it on that very bar, such as a fill on bar 16.
-  Each one is a small pin; its words show beside it when they fit
-  before the next pin, and a click on the pin opens them. After a check, a
-  change the mix didn't make turns orange and says **not heard**.
-- **Tension:** one line from calm to intense. Drag a point up or down, or
-  sideways onto another phrase line. Hold Shift for fine steps or any bar.
-  Double-click adds a point and Option-click removes one. After Claude checks
-  a bounce, a dashed line shows what the mix did, until your next edit.
+1. Double-click a section in the ruler (or choose **Rename Section…** from its
+   menu).
+2. Type its name, then **@** and the note, and press Return.
 
-**Ask about exactly those bars.** Drag across the row to select bars, then
-right-click.
+Typing the name again without **@** keeps the note. "@" alone changes only the
+note, and "Verse @" with nothing after it takes the note away. To change a
+longer note, double-click it under the ruler, or choose **Edit Togeda
+Note…** from the section's menu. The **Sections** list shows each note under
+its section's name.
 
-![The Plan row's menu](images/plan-menu.png)
+**Keep Claude out of a section.** Choose **Lock from Claude** in the section's
+right-click menu. It says **Locked from Claude** under the ruler, it's shaded
+down every track, and Claude's edits there are refused. Only you unlock it.
 
-- **Ask Claude about Bars…** opens a line where you type what you want
-  there, under what the plan already says for those bars.
-  In the Togeda app the ask goes straight to Claude. While Claude works, the
-  bars glow in its color and show where the edit will land. In a browser,
-  the ask is a comment for **@Claude**.
-- **Lock Bars… from Claude** keeps Claude out of those bars. They're shaded
-  down every track, with a padlock above the ruler. Claude's edits there are
-  refused, and only you unlock them.
-
-![Ask Claude about bars](images/plan-ask.png)
+![A section's menu](images/section-menu.png)
 
 **Teach it your words.** "Dark" or "more energy" means something different to
 everyone, so show Claude what it means to you.

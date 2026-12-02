@@ -624,7 +624,7 @@ pub fn export_dawproject(o: &Open, out: Option<&str>) -> Result<String> {
     let mut pcm: Pcm = HashMap::new();
     for (hash, path) in audio_files(o) { pcm.insert(hash, decode_f32(&path)?); }
     let made = write_dawproject(o, &o.name, &pcm)?;
-    let path = match out.filter(|p| !p.is_empty()) { Some(p) => crate::util::resolve(p), None => o.dir.join("Bounced Files").join(format!("{}.dawproject", o.name)) };
+    let path = match out.filter(|p| !p.is_empty()) { Some(p) => crate::util::resolve(p), None => o.dir.join("Bounced Files").join(format!("{}.dawproject", o.out_name())) };
     if let Some(d) = path.parent() { std::fs::create_dir_all(d)?; }
     std::fs::write(&path, &made.zip).map_err(|e| {
         let (code, text) = match e.raw_os_error() { Some(2) => ("ENOENT", "no such file or directory"), Some(13) => ("EACCES", "permission denied"), Some(21) => ("EISDIR", "illegal operation on a directory"), _ => return anyhow::anyhow!("{e}") };
@@ -632,4 +632,86 @@ pub fn export_dawproject(o: &Open, out: Option<&str>) -> Result<String> {
     })?;
     Ok(j::obj(vec![("file", j::s(path.to_string_lossy().to_string())), ("audioFiles", j::n(made.files as f64)), ("plugins", j::n(made.plugins as f64)), ("automationLanes", j::n(made.lanes as f64)),
         ("report", j::arr(made.report.into_iter().map(j::s).collect()))]).pretty())
+}
+
+#[cfg(test)]
+mod tests {
+    // An exported .dawproject read back by the app's own import (was the export cases of web/scripts/dawproject-test.mjs).
+    use serde_json::Value;
+
+    fn run(a: &[&str]) -> String { crate::run(a.iter().map(|s| s.to_string()).collect()).unwrap_or_else(|e| panic!("togeda {a:?}: {e}")) }
+    fn wav(path: &std::path::Path, frames: u32) {
+        let mut b = b"RIFF".to_vec();
+        b.extend((36 + frames * 2).to_le_bytes()); b.extend(b"WAVEfmt "); b.extend(16u32.to_le_bytes()); b.extend(1u16.to_le_bytes()); b.extend(1u16.to_le_bytes());
+        b.extend(48000u32.to_le_bytes()); b.extend(96000u32.to_le_bytes()); b.extend(2u16.to_le_bytes()); b.extend(16u16.to_le_bytes());
+        b.extend(b"data"); b.extend((frames * 2).to_le_bytes());
+        for i in 0..frames { b.extend((((i as f64 / 10.0).sin() * 8000.0) as i16).to_le_bytes()); }
+        std::fs::write(path, b).unwrap();
+    }
+    /// The project as JSON, ids swapped for names so two projects compare.
+    fn shape(p: &str) -> Value {
+        let mut j: Value = serde_json::from_str(&run(&["json", p])).unwrap();
+        let names: Vec<(String, String)> = ["tracks", "returns"].iter().flat_map(|k| j[k].as_array().cloned().unwrap_or_default())
+            .map(|t| (t["id"].as_str().unwrap_or("").to_string(), t["name"].as_str().unwrap_or("").to_string())).collect();
+        let name_of = |id: &Value| id.as_str().and_then(|i| names.iter().find(|n| n.0 == i)).map_or(Value::Null, |n| Value::from(n.1.clone()));
+        for k in ["tracks", "returns"] {
+            for t in j[k].as_array_mut().unwrap() {
+                t["id"] = Value::Null;
+                t["out"] = name_of(&t["out"]);
+                for c in t["clips"].as_array_mut().unwrap() { c["id"] = Value::Null; }
+            }
+        }
+        serde_json::json!({ "bpm": j["bpm"], "sig": j["sig"], "tracks": j["tracks"], "returns": j["returns"], "main": j["main"]["volumeDb"] })
+    }
+
+    #[test]
+    fn a_project_goes_out_as_dawproject_and_comes_back_the_same() {
+        let dir = tempfile_dir();
+        let p = dir.join("P").join("Song");
+        let p = p.to_str().unwrap();
+        let hit = dir.join("hit.wav");
+        wav(&hit, 48000);
+        run(&["new", p]);
+        run(&["import", p, hit.to_str().unwrap(), "--track", "Audio 1", "--at", "3"]);
+        run(&["return", p]);
+        run(&["send", p, "Audio 1", "A", "-6", "--pre"]);
+        run(&["track", p, "Bus"]);
+        run(&["route", p, "Audio 1", "--output", "Bus"]);
+        run(&["auto", p, "Audio 1", "vol", "1=0", "5=-12"]);
+        run(&["tempo", p, "9=90", "17=~140", "--sig", "3=7/8"]);
+        run(&["group", p, "Drums", "Bus"]);
+        run(&["mix", p, "Audio 1", "--volume", "-3", "--pan", "0.25"]);
+        // export --dawproject, with the audio read here (CI has no togeda-render to decode it).
+        let o = crate::project::open(p).unwrap();
+        let pcm: super::Pcm = super::audio_files(&o).into_iter().map(|(h, f)| {
+            let b = std::fs::read(f).unwrap();
+            (h, vec![b[44..].chunks_exact(2).map(|x| i16::from_le_bytes([x[0], x[1]]) as f32 / 32768.0).collect()])
+        }).collect();
+        let made = super::write_dawproject(&o, "Song", &pcm).unwrap();
+        assert_eq!((made.files, made.lanes), (1, 1));
+        let file = dir.join("Song.dawproject");
+        std::fs::write(&file, &made.zip).unwrap();
+        let file = file.to_str().unwrap();
+
+        let back = editor_core::dawproject::import_new(std::path::Path::new(file), &dir.join("Back")).unwrap();
+        let q = back.file.parent().unwrap().to_str().unwrap().to_string();
+        assert_eq!((back.tempo_changes, back.sig_changes, back.groups, back.returns), (2, 1, 1, 1), "{}", back.line());
+        let (mut a, mut b) = (shape(&q), shape(p));
+        // A dB ramp goes out as linear gain with fader-law points every 2 beats, so it comes back as those points
+        // on the same line: 0 dB at bar 1 to -12 at bar 5 is -1.5 dB a half bar.
+        let vol = a["tracks"][0]["automation"]["vol"].take();
+        let line: Vec<String> = ["1.1.1=0", "1.3.1=-1.5", "2.1.1=-3", "2.3.1=-4.5", "3.1.1=-6", "3.3.1=-7.5", "4.1.1=-9", "4.5.1=-10.5", "5.2.1=-12"].map(String::from).into();
+        assert_eq!(vol, serde_json::json!(line), "the volume ramp on its line");
+        b["tracks"][0]["automation"]["vol"].take();
+        assert_eq!(a, b, "tracks, clips, Output, group, mix and returns come back");
+        assert_eq!(run(&["tempo", &q]), run(&["tempo", p]), "the same tempo map");
+        assert_eq!(run(&["send", &q, "Audio 1"]), run(&["send", p, "Audio 1"]), "the same sends");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn tempfile_dir() -> std::path::PathBuf {
+        let d = std::env::temp_dir().join(format!("togeda-dawproject-{}-{}", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
 }

@@ -1,4 +1,4 @@
-//! Send for Review (web ShareDialog.tsx ReviewTab, arrange/main.tsx `sendReviewIn`/`makeMix`, localProjects.ts
+//! Send for Review (web ShareDialog.tsx ReviewTab, the deleted arrange/main.tsx `sendReviewIn`/`makeMix`, localProjects.ts
 //! `reviewOnly`, review/doc.ts `reviewInfo`, arrange/video-worker.ts `reviewMix`; api: services/api/src/reviews.rs,
 //! links.rs): the mix is made by the app (a WAV in Bounced Files and its AAC copy), read here for its levels and its
 //! sync piece, uploaded as a `video`-kind file of the project, and a review is made on it with the people's links.

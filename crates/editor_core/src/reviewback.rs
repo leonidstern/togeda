@@ -135,15 +135,6 @@ pub fn answering(threads: &[Thread], me: &str) -> Option<(String, String, (Strin
     Some((t.id.clone(), author.to_string(), target(t)?))
 }
 
-/// An answer sent from the project joins its thread at once, before the next read from the api brings the real one.
-pub fn with_answer(list: &mut [Thread], thread: &str, id: &str, author: &str, body: &str, at: f64) {
-    if let Some(t) = list.iter_mut().find(|t| t.id == thread) {
-        if !t.replies.iter().any(|r| r.id == id) {
-            t.replies.push(Reply { id: id.into(), author: author.into(), at, body: body.into(), mentions: vec![], voice: None, orig: None, choices: None, recommend: None });
-        }
-    }
-}
-
 /// The reviewers' names by id, for a status line ("Ben and 2 others").
 pub fn names(reviews: &[TeamReview]) -> HashMap<String, String> {
     reviews.iter().flat_map(|r| r.reviewers.iter().map(|p| (p.id.clone(), p.name.clone()))).collect()
@@ -262,8 +253,7 @@ mod tests {
         let (id, who, (rid, cid)) = answering(&t, "Anna").unwrap();
         assert_eq!((id.as_str(), who.as_str(), rid.as_str(), cid.as_str()), ("rv:c1", "Ben", "r1", "c1"));
         assert!(answering(&t, "Ben").is_none(), "your own message isn't answered");
-        with_answer(&mut t, "rv:c1", "c2", "Anna", "Done", 200_000.0);
-        with_answer(&mut t, "rv:c1", "c2", "Anna", "Done", 200_000.0);
+        t[0].replies.push(Reply { id: "c2".into(), author: "Anna".into(), at: 200_000.0, body: "Done".into(), mentions: vec![], voice: None, orig: None, choices: None, recommend: None });
         assert_eq!(t[0].replies.len(), 1);
         assert!(answering(&t, "Anna").is_none(), "answered: the newest message is yours");
         let own_newest = vec![Thread { at: 900_000.0, ..t[0].clone() }];

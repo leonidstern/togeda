@@ -1,8 +1,21 @@
 # togeda-applink
 
-The Rust client of the Togeda app's local WebSocket (M1c of the GPUI migration). The GPUI editor keeps its
-project in its own process and asks the C++ app (`native/`) only for what is native: playback, meters, media,
-plug-ins, exports.
+The Rust client of the Togeda engine (`native/`). The GPUI editor keeps its project in its own process and asks the
+engine only for what is native: playback, meters, media, plug-ins, exports.
+
+## Two ways to the engine
+
+- **Direct** (`conn.rs`, step 9c of the Mac shell plan): the engine runs in the editor's process, and
+  `togeda_engine_connect` (native/include/togeda_engine.h) hands the same messages over with no socket, port or
+  pairing. The app registers an `Opener` with `conn::set_local` once its engine started (crates/app
+  `app/native.rs`); `conn::expect_local` before that makes `Dialer::find` wait for it instead of reading a link
+  file. A direct main connection is let in as the window at once (`hello`, then `ready` without a `mac`); the media
+  connection is a plain one and says its key, as over a socket.
+- **Socket**: a Togeda running beside the editor (its own engine couldn't start), the tests' and tools' headless
+  hosts. Below.
+
+`Client::open(data_dir, within)` takes whichever `Dialer::find` gives; `Client::connect_with` and
+`Media::connect_with` take a `Dialer`. Test of the direct way: crates/engine `tests/applink.rs`.
 
 ```
 cargo build --release
@@ -12,7 +25,7 @@ DAW_BRIDGE_HEADLESS=/path/to/daw-bridge-headless cargo test --release
 Without `DAW_BRIDGE_HEADLESS` the integration test says SKIPPED and passes. The binary must be built from a
 tree with `Bridge::publishAppLink` and `MediaStore` (branch `editor-m1-applink`).
 
-## Connecting: who is the window?
+## Over the socket: who is the window?
 
 The app lets only one origin play, open songs, keep media or upload: `options_.appOrigin` (`http://127.0.0.1:47801`, the address the old
 web view was served from), and a connection from it must also hold the window's pairing (id and token; `auth` is
@@ -33,6 +46,7 @@ For the GPUI app to run with a window, the app must be started with an `appOrigi
 
 ## Layout
 
+- `conn.rs` `Dialer` (direct or socket) and `Conn`, one connection either way as a stream and sink of messages.
 - `link.rs` the link file, HMAC and nonce.
 - `msg.rs` typed messages: `ServerMsg` (app to client; an unknown kind or shape is `Unknown(raw)`, never lost;
   JSON `null` numbers are 0 as in messages.ts) and `ClientMsg`.
@@ -40,7 +54,7 @@ For the GPUI app to run with a window, the app must be started with an `appOrigi
   `media_key`, `song_open`, and the native engine: `native_on`, `native_buffer`, `song(bytes, sources, links,
   renders)`, `play`, `stop`, `locate`, `set_loop`, `live`. Position and meters arrive as
   `ServerMsg::NativeState` (about 20 a second); `transport()` holds the newest.
-- `media.rs` `Media`: the media socket, a port of `web/src/media/app.ts` (binary frames `[u32 id][u32 0] +
+- `media.rs` `Media`: the media connection, a port of `web/src/media/app.ts` (binary frames `[u32 id][u32 0] +
   bytes`, 4 MB pieces, each flushed before the next, which bounds what is unsent where the page checks
   `bufferedAmount`): `import`, `hash`, `take`, `warp`, `pcm`, `peaks`, `meta`, `original`, `store_peaks`,
   `store_proxy`, `cal_signal`, `calibrate`.

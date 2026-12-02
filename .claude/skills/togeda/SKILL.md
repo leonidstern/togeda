@@ -41,14 +41,14 @@ headless on their Mac with one tool, this command line, and no web tools.
   Omnisphere's sound and effects: `fx <p> <track> patch|fxrack|effect <n> …`. Run it and quote its numbers; never answer from a
   guess, and never say togeda can't do something before `togeda help` and
   trying the command.
-- **The plan first.** `plan .` is the person's intent from the Plan row:
-  each section's vibe words and its tension (and phase), what changes at which bar, what
-  their words mean (Notes › Words), and bars locked from you (a run that
-  changes them is refused). Asks from the Plan row name their bars. Keep to
-  it; after a bounce, `check . --mix <wav>` writes what the mix did back to
-  the row. `words .` measures bars they marked "This Is What <word> Means"
-  and holds sections with that word to them; `taste words` says what Keep
-  and Revert taught per word asked.
+- **The plan first.** `plan .` is the person's intent: each section's bars and
+  their note for you (what they typed after @ in its name, "Verse @dark,
+  sparse"), its tension (and phase), what their words mean (Notes › Words),
+  and sections locked from you (a run that changes them is refused). Keep to
+  each section's note; write notes only when asked (`section . Verse note …`).
+  After a bounce, `check . --mix <wav>` writes what the mix did. `words .`
+  measures bars kept as what a word means and holds sections with that word to
+  them; `taste words` says what Keep and Revert taught per word asked.
 - **References:** a link the person gave or asked about: `taste add "<name>"
   <link> --on-request` fetches and measures it (their ask counts). A file:
   `music <file>`, `compare . <file> --deep`.
@@ -111,12 +111,12 @@ headless on their Mac with one tool, this command line, and no web tools.
 |---|---|
 | Audio in | `import <p> drums.wav bass.wav` (a track each, bar 1) · `--track Bass --at 9` |
 | Tracks | `track <p> "Lead Vox"` · `return <p>` · `rename <p> Bass "Sub Bass"` · `delete <p> Bass` |
-| Mix | `mix <p> Bass --volume -4 --pan 0.2 --mute off` · `mix <p> main --volume -1` · sends: `return <p>`, then `send <p> Vocals A -12` (`--pre`, `off`; `send <p> Vocals` lists them) |
+| Mix | `mix <p> Bass --volume -4 --pan 0.2 --mute off` · `mix <p> Kick --active on` (Make Inactive / Active) · `mix <p> main --volume -1` · sends: `return <p>`, then `send <p> Vocals A -12` (`--pre`, `off`; `send <p> Vocals` lists them) |
 | Clips | `move <p> '#id' --at 9 --track Keys` · `copy <p> '#id' --at 17` · `split <p> '#id' --at 5,9,13` · `split <p> Drums --hits` (at every hit; `--every 1/16` on the grid; `--from 9 --to 17`) · `hits <p> Drums` (where they are, to `--add`/`--remove` some) · `trim <p> '#id' --start 5 --end 9` (in or out) · `trim <p> '#id' --slip 12` (ms) · `heal <p> Drums` · `cut <p> Vox --from 9 --to 11 --close` · `normalize <p> '#id' --peak -1` · `reverse <p> '#id'` · `consolidate <p> Vox --from 9 --to 17` · `kit <p> Drums --hits` (a drum kit in AUSampler on a new MIDI track: hits named Kick/Snare/Hat… on GM keys, alike hits one pad at their own velocities, `--alike 1` a pad a hit; on a Mac it checks the kit against the audio: timing, level, null; `--every 1/16` chops in order; no flag: a named pad a clip) · `gain <p> '#id' -3` · `fade <p> '#id' --in 0.01 --out 2` · `delete <p> '#id'` |
 | Warp | `warp <p> '#id' on --bpm 92` (the clip follows the project's tempo) · `--mode repitch` · `--transpose -2` |
 | Plug-ins | `plugins eq` (what's on this Mac) · `fx <p> Vocals add "Pro-Q 3"` (reads its parameters) · `fx <p> Vocals show 1` (names and values) · `fx <p> Vocals presets 1 hall` · `fx <p> Vocals preset 1 "Large Hall"` (its own presets) · `fx <p> Vocals` (list) · `bypass 1 on` · `move 2 1` · `param 1 threshold -16dB` (its units: dB, 4:1, ms, a word; or 0-1; prints what the plug-in shows) · `remove 1` |
 | Automation | `auto <p> Bass vol 1=0 9=-6 17=0` · `auto <p> Keys pan 1=-1 5=1` · `auto <p> Bass vol --clear --from 9 --to 17` · any plug-in parameter (0 to 1): `auto <p> Vocals "Pro-Q 3/Gain" 1=0.2 9=0.8` or `"1/gain"` · `auto <p> Bass` (every lane it has) · shapes over bars: `--shape duck --from 9 --to 17` (sidechain pump each beat, `--every 1/8`, `--depth 6`), `--shape ramp --start 0.1 --end 0.9` (a riser, a filter opening), `--shape sine --every 1/2 --low 0.2 --high 0.8` (also triangle, saw, square) |
-| Song | `tempo <p> 96` · `tempo <p> 9=128 17=~90 --sig 13=7/8` (steps, a ramp into bar 17, a signature change; `tempo <p>` lists the map, `--clear`) · `time <p> insert --at 9 --bars 2` (or `--seconds 2.5`) · `time <p> delete --from 9 --to 11` (every track, comments too) · `comments <p> --mid notes.mid` (markers for Pro Tools' memory locations; `--csv` a spreadsheet) · `section <p> 9 Chorus` · `section <p> list` · `section <p> Chorus duplicate` · `section <p> 2 move --to end` (or `--to Verse`, a bar) · `section <p> Bridge copy --to 33` · `section <p> Intro delete` (every track's clips and automation go with it) · `section <p> 2 rename Drop` · `section <p> Tail remove` · `section <p> Logo at 5` (the marker only, the music stays) · `history <p>` |
+| Song | `tempo <p> 96` · `tempo <p> 9=128 17=~90 --sig 13=7/8` (steps, a ramp into bar 17, a signature change; `tempo <p>` lists the map, `--clear`) · `time <p> insert --at 9 --bars 2` (or `--seconds 2.5`) · `time <p> delete --from 9 --to 11` (every track, comments too) · `comments <p> --mid notes.mid` (markers for Pro Tools' memory locations; `--csv` a spreadsheet) · `section <p> 9 Chorus` (`"Chorus @bright, full"`: after @ is its note for agents) · `section <p> list` (with notes and locks) · `section <p> Chorus duplicate` · `section <p> 2 move --to end` (or `--to Verse`, a bar) · `section <p> Bridge copy --to 33` · `section <p> Intro delete` (every track's clips and automation go with it) · `section <p> 2 rename Drop` · `section <p> Tail remove` · `section <p> Logo at 5` (the marker only, the music stays) · `history <p>` |
 | Versions and alternatives | `version <p> "Before drums"` (a named version, kept in the .togeda) · `versions <p>` · `alt <p>` (the alternatives) · `alt <p> new "Darker cut"` · `alt <p> rename "Darker cut" "Dark"` · any command with `--alt "Darker cut"` works on that alternative (`--alt main` the Main) · `fold <p> "../Song v2" --dry` (a copy folded in as an alternative: run `--dry` first and show the person; then without it, the copy's folder goes to the Trash) |
 | Routing | `route <p> Bass --output Drums` (a group, a return or `main`; no flag says where it plays) · `group <p> Drums Kick,Snare` (a summing group; `--ungroup Drums`) · `vca <p> Band Drums,Bass` · `mix-group <p> Rhythm Kick,Bass` (linked volume, mute, solo; `--delete Rhythm`) · `tidy <p> [--dry]` (many similar tracks: one-shots into one AUSampler kit, the rest into closed groups by name, Whoosh A-D → Whooshes) · `kit <p> --tracks "UI Tap,UI Row" --name "UI Kit"` (MIDI tracks printed and cut at their notes into pads, sources kept inactive; `kit <p> "UI Kit" --pad Tap=-3`, `--mute Tap`, `--solo Row`, `--update`) · `commit <p> Vocals` (Commit Track: printed through its plug-ins onto "Vocals Committed", the original muted) · `fx <p> Drums rack 2 3 --name Glue`, then `fx <p> Drums macro Glue 1 0.4 --map 2/threshold --min 0.2 --max 0.8 --name Squash` (a rack's macro mapped and turned) |
 | Clip edits | `strip <p> Dialog --db -45` (Strip Silence; `--separate` cuts only) · `quantize-audio <p> Kick Snare --lead Kick --grid 1/16 --strength 80` (Beat Detective; `--warp` for warp markers; `--add 5.2.3 --remove 6.1.1` fixes hits, as `hits` lists them) · `fade <p> '#id' --in 0.01 --out 0.5 --shape slow` · `fade <p> Dialog --xf 10 --place center` (crossfades where clips meet) · `process <p> '#id' --like Vocals/2` (Render with Plug-in: a track's plug-in with its settings, as a Clip FX step) |
@@ -146,7 +146,7 @@ headless on their Mac with one tool, this command line, and no web tools.
 Every command takes `--dry-run` (says what it would change, saves nothing)
 and `--json` (one answer: `{ok, command, result, changes}`, or
 `{ok: false, error, code}`). Branch on the code, never the words: `usage` (exit
-2), `not_found` (3), `locked` (4: bars locked in the Plan row, nothing saved;
+2), `not_found` (3), `locked` (4: a section locked from Claude, nothing saved;
 work around them), `busy` (5: try again shortly), `failed` (1). `togeda schema
 plan` and `togeda schema error` give the JSON Schema of those answers. Each
 section in `plan` has a `phase` from the tension: build, peak, lift, fall, low
@@ -191,8 +191,9 @@ Or bounce and read the numbers:
 3. Compare before and after: a change you meant to be heard should move the
    numbers (a muted track, a fader, a plug-in). Same numbers: check
    automation, which wins over the fader while it has points.
-4. Per track: `--track <name>` or `--stems` (For Mixing; `--heard` for As
-   Heard) and read each one's loudness.
+4. Per track: `--track <name>` or `--stems` (For Mixing: pre-fader and
+   centered; `--heard` for As Heard, with faders and pan) and read each one's
+   loudness. With `--alt`, files are named "<project> (<alternative>)".
 5. `missing` in the result lists files the project uses that aren't in its
    Audio Files.
 

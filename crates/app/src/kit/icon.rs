@@ -34,11 +34,20 @@ impl Icon {
     }
 }
 
-/// Serves `icons/<name>-<size>.svg` to GPUI's `svg()` (Application::with_assets).
+/// Serves `icons/<name>-<size>.svg` to GPUI's `svg()` (Application::with_assets), and Inter to GPUI's SVG text.
 pub struct Assets;
+
+/// GPUI's SVG renderer adds the fonts it finds at these two paths (Zed's own fonts) to the system's; fontdb names a
+/// face from its own data, so serving Inter Regular and Medium there gives SVG text (glyph::paint_vertical) Inter on a
+/// Mac too, where Inter isn't installed, with no change to GPUI.
+const SVG_FONTS: [(&str, &[u8]); 2] = [
+    ("fonts/ibm-plex-sans/IBMPlexSans-Regular.ttf", include_bytes!("../../fonts/Inter-Regular.ttf")),
+    ("fonts/lilex/Lilex-Regular.ttf", include_bytes!("../../fonts/Inter-Medium.otf")),
+];
 
 impl AssetSource for Assets {
     fn load(&self, path: &str) -> anyhow::Result<Option<Cow<'static, [u8]>>> {
+        if let Some((_, data)) = SVG_FONTS.iter().find(|(p, _)| *p == path) { return Ok(Some(Cow::Borrowed(data))); }
         let name = path.strip_prefix("icons/").and_then(|p| p.strip_suffix(".svg"));
         Ok(name.and_then(|n| svgs::SVGS.iter().find(|(k, _)| *k == n)).map(|(_, s)| Cow::Borrowed(s.as_bytes())))
     }
@@ -72,7 +81,6 @@ pub fn button_said(id: impl Into<gpui::ElementId>, icon: Icon, name: &'static st
         .when(on, |d| d.bg(theme::c(theme::FILL_4)))
         .when(danger, |d| d.bg(theme::c(theme::DANGER)))
         .hover(|s| s.bg(theme::ca(theme::WHITE, 0.06)))
-        .cursor_pointer()
         .child(glyph(icon, 16).text_color(color))
 }
 

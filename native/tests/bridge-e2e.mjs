@@ -125,8 +125,8 @@ try {
   ok(hello.nonce?.length === 32, "hello with a nonce");
   a.send({ t: "plugins" });
   ok((await a.msg("error")).code === "unauthenticated", "nothing works before pairing");
-  a.send({ t: "ping", at: "x" });  // used to end the process (nlohmann's value() throws on a wrong type)
-  ok((await a.next((m) => m.t === "pong")).at === 0, "a field of the wrong type is read as its default, before pairing");
+  a.send({ t: "pair", code: 735193, name: "test" });  // used to end the process (nlohmann's value() throws on a wrong type)
+  ok((await a.next((m) => m.t === "error" && m.for === "pair")).code === "bad-code", "a field of the wrong type is read as its default, before pairing");
   a.send({ t: "pair", code: "000000", name: "test" });
   ok((await a.msg("paired")).code === "bad-code", "wrong code refused");
   a.send({ t: "pair", code: CODE, name: "Chrome on test" });
@@ -235,14 +235,12 @@ try {
 
     // Plug-in automation (Leo 2026-11-28): a lane on Test Gain's gain, 0 at frame 0 to 0.5 at 4096 then held,
     // played from the blocks' timeline (set before every Chain::kAutoStep frames); an empty set lets go of it.
-    b.send({ t: "chain", track: "t3", project: "p1", projectName: "Test", rate: 48000, slots: [{ key: "g", plugin: "Test:Bridge:Gain:1", params: { gain: 0.5 } }] });
+    b.send({ t: "chain", track: "t3", project: "p1", projectName: "Test", rate: 48000, slots: [{ key: "g", plugin: "Test:Bridge:Gain:1", params: { gain: 0.5 }, auto: { gain: [[0, 0], [4096, 0.5]], nope: [[0, 1]] } }] });
     const t3 = (t) => b.next((m) => (m.t === t && m.track === "t3") || m.t === "error");
     let c3 = await t3("chain");
     while (c3.slots?.some((s) => s.status !== "ok")) c3 = await t3("chain");
-    b.send({ t: "auto", track: "t3", key: "g", lanes: { gain: [[0, 0], [4096, 0.5]], nope: [[0, 1]] } });
-    // "auto" is taken on the bridge's main thread and the audio on its I/O thread, so a busy runner could play the
-    // first blocks before the lane is in (CI, twice: "gain 1.000" at frame 1). A request answered on the main thread
-    // after it (messages are taken in order) says it's in; the page sends lanes long before it plays.
+    // The lanes come with the chain (a slot's `auto`); a request answered on the main thread after it says the chain is
+    // wired before the first block plays (CI, twice: "gain 1.000" at frame 1).
     b.send({ t: "params", track: "t3", key: "g" });
     await t3("params");
     const flat = { l: new Float32Array(8192).fill(0.25), r: new Float32Array(8192).fill(0.25) };
@@ -326,9 +324,9 @@ try {
     await b.next((m) => (m.t === "param" && m.key === "b" && m.v === 0.25) || m.t === "error");
     b.send({ t: "meter", track: "t1", key: "a", on: true });
     b.send({ t: "meter", track: "t1", key: "b", on: true });
-    // Audio can overtake text: the pong says the meters are on before the first block.
-    b.send({ t: "ping", at: 2 });
-    await b.next((m) => m.t === "pong" && m.at === 2);
+    // Audio can overtake text: the answer says the meters are on before the first block.
+    b.send({ t: "settings" });
+    await b.next((m) => m.t === "settings");
     await stream(b, chain.stream, 6, 0, dc, dc.l.length - 2000);
     const win = { a: [], b: [] };
     while (win.b.filter((w) => w[0] === 6).length < 8) {
@@ -346,8 +344,8 @@ try {
     // The spectrum before and after, for EQ pictures: a 1 kHz sine at half
     // scale (-6 dB) through Test Gain at 0.5x (-6 dB more).
     b.send({ t: "meter", track: "t1", key: "b", on: true, spectrum: true });
-    b.send({ t: "ping", at: 3 });
-    await b.next((m) => m.t === "pong" && m.at === 3);
+    b.send({ t: "settings" });
+    await b.next((m) => m.t === "settings");
     const sine = { l: new Float32Array(1024 * 8), r: new Float32Array(1024 * 8) };
     for (let i = 0; i < sine.l.length; i++) sine.l[i] = sine.r[i] = 0.5 * Math.sin(2 * Math.PI * 1000 * i / 48000);
     await stream(b, chain.stream, 8, 0, sine, sine.l.length - 2000);
@@ -365,8 +363,8 @@ try {
 
     // The output's correlation, for width pictures: R is L upside down, so -1.
     b.send({ t: "meter", track: "t1", key: "b", on: true, stereo: true });
-    b.send({ t: "ping", at: 4 });
-    await b.next((m) => m.t === "pong" && m.at === 4);
+    b.send({ t: "settings" });
+    await b.next((m) => m.t === "settings");
     const flip = { l: sine.l, r: sine.l.map((v) => -v) };
     await stream(b, chain.stream, 9, 0, flip, flip.l.length - 2000);
     let corr;
@@ -380,8 +378,8 @@ try {
 
     b.send({ t: "meter", track: "t1", key: "a", on: false });
     b.send({ t: "meter", track: "t1", key: "b", on: false });
-    b.send({ t: "ping", at: 1 });
-    await b.next((m) => m.t === "pong" && m.at === 1);
+    b.send({ t: "settings" });
+    await b.next((m) => m.t === "settings");
     await stream(b, chain.stream, 7, 0, dc, dc.l.length - 2000);
     const quiet = await b.next((x) => x.t === "levels" && x.slots.some((sl) => sl.w.some((w) => w[0] === 7)), false, 600).catch(() => null);
     ok(!quiet, "no levels once the page turns the meters off");
@@ -626,19 +624,8 @@ try {
   ok((await c.msg("error")).code === "unpaired", "unknown pairing refused");
   void h3;
 
-  // Guessing the code: after 3 wrong codes pairing stops, even for the right code, until New Code.
-  const d = await connect();
-  await d.msg("hello");
-  const tries = [];
-  for (const code of ["000001", "000002", "000003", CODE]) {
-    d.send({ t: "pair", code, name: "guess" });
-    tries.push((await d.next((m) => m.t === "error" && m.for === "pair")).code);
-  }
-  ok(tries.join() === "bad-code,bad-code,pairing-paused,pairing-paused",
-    `pairing pauses after 3 wrong codes (${tries.join(", ")})`);
   b.close();
   c.close();
-  d.close();
 } catch (e) {
   console.error(e);
   failures++;

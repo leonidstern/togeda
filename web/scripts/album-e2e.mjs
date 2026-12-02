@@ -1,38 +1,30 @@
-// Albums end to end (Leo 2026-11-08, song and album reviews, options 7, 8,
-// 10, 11, 12). Anna sends two songs for review, groups them into an album in
-// the Projects panel (New Album, Add to, Move Up) and sends the album from
-// its menu: each song uses the mix already sent. Priya's one link plays the
-// songs in order with the gap between, a comment on a song lands in that
-// song's project (named with the album), and an album comment comes back to
-// Anna's album window, where she replies. A phone gets the list; a link
-// turned off ends. Album sharing (Leo 2026-11-09): Night Drive has no mix of
-// its own yet, so the album window's Send Mix… sends one from its Share and
-// ‹ Back returns (A2); Share's Review tab offers the album (A1); Invite
-// People… invites Ben to both projects (A5).
-// Starts and kills its own relay (:8106), media-jobs (:8107) and the media
-// edge (wrangler dev, local R2); expects the api with MEDIA_TOKEN_SECRET and
-// the web app built with VITE_MEDIA_URL=http://localhost:8787 (or MEDIA_PORT).
-// Usage: RELAY_BIN=services/target/debug/relay MEDIA_JOBS_BIN=services/target/debug/media-jobs DAW_MEDIA=build/daw-media \
+// Albums end to end (Leo 2026-11-08, song and album reviews, options 7, 8, 10, 11, 12). Two songs are sent for
+// review the way the Togeda app sends them (stack-review.mjs), and the album is made and sent through the api (the
+// web editor's Projects panel and album window went with it). Priya's one link plays the songs in order with the gap
+// between, a comment on a song lands in that song's project (named with the album), and an album comment reaches the
+// team, whose reply reaches Priya. A phone gets the list; a link turned off ends.
+// Starts and kills its own media-jobs (:8107) and the media edge (wrangler dev, local R2); expects the api with
+// MEDIA_TOKEN_SECRET and MEDIA_EDGE_URL, and the web app built with VITE_MEDIA_URL=http://localhost:8787 (or MEDIA_PORT).
+// Usage: MEDIA_JOBS_BIN=services/target/debug/media-jobs DAW_MEDIA=build/daw-media \
 //        DATABASE_URL=... MEDIA_TOKEN_SECRET=... node web/scripts/album-e2e.mjs http://localhost:4173/ [screenshot dir]
 
 import { spawn } from "node:child_process";
-import { randomUUID } from "node:crypto";
 import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
+import { COVER, sendReview } from "./stack-review.mjs";
 
 const MEDIA_PORT = process.env.MEDIA_PORT ?? "8787";
 const APP = process.argv[2];
 const SHOTS = process.argv[3];
-const { RELAY_BIN, MEDIA_JOBS_BIN, DATABASE_URL, MEDIA_TOKEN_SECRET } = process.env;
-if (!APP || !RELAY_BIN || !MEDIA_JOBS_BIN || !DATABASE_URL || !MEDIA_TOKEN_SECRET) {
-  throw new Error("usage: RELAY_BIN=... MEDIA_JOBS_BIN=... DATABASE_URL=... MEDIA_TOKEN_SECRET=... album-e2e.mjs <app url> [shots dir]");
+const { MEDIA_JOBS_BIN, DATABASE_URL, MEDIA_TOKEN_SECRET } = process.env;
+if (!APP || !MEDIA_JOBS_BIN || !DATABASE_URL || !MEDIA_TOKEN_SECRET) {
+  throw new Error("usage: MEDIA_JOBS_BIN=... DATABASE_URL=... MEDIA_TOKEN_SECRET=... album-e2e.mjs <app url> [shots dir]");
 }
 const PROTOCOL = readFileSync(new URL("../src/protocol.ts", import.meta.url), "utf8").match(/PROTOCOL = (\d+)/)[1];
-const RELAY_PORT = "8106", EDGE = `http://localhost:${MEDIA_PORT}`, API = process.env.API_URL ?? "http://localhost:8081";
-const COVER = fileURLToPath(new URL("./fixtures/cover.jpg", import.meta.url));
+const EDGE = `http://localhost:${MEDIA_PORT}`, API = process.env.API_URL ?? "http://localhost:8081";
 const dir = mkdtempSync(join(tmpdir(), "album-"));
 let failed = 0;
 const ok = (name, cond, detail = "") => {
@@ -52,7 +44,6 @@ async function waitFor(url, ms = 60000) {
   }
   throw new Error(`${url} did not come up`);
 }
-start(RELAY_BIN, [], { PORT: RELAY_PORT, SUPABASE_URL: "" });
 start("pnpm", ["exec", "wrangler", "dev", "--local", "--port", MEDIA_PORT, "--persist-to", join(dir, "r2"),
   "--var", `APP_ORIGIN:${new URL(APP).origin}`, "--var", `MEDIA_TOKEN_SECRET:${MEDIA_TOKEN_SECRET}`], {}, resolve(fileURLToPath(new URL("../../edge/media", import.meta.url))));
 start(MEDIA_JOBS_BIN, [], { PORT: "8107", MEDIA_EDGE_URL: EDGE, DAW_MEDIA: process.env.DAW_MEDIA ?? "daw-media" });
@@ -71,85 +62,26 @@ async function page(url, size = { width: 1440, height: 860 }, who = "") {
   return p;
 }
 
-// Two songs; Static Hearts is sent for review on its own first (the album uses that mix).
-const songs = [randomUUID(), randomUUID()];
-const names = ["Static Hearts", "Night Drive"];
-let anna;
-for (const [i, id] of songs.entries()) {
-  anna = await page(`${APP}arrange.html?project=${id}&dev_user=anna&relay=ws://localhost:${RELAY_PORT}/v1`, { width: 1680, height: 900 }, `anna-${i}`);
-  await anna.waitForFunction(() => window.__arrange?.status().text === "Saved", null, { timeout: 20000 });
-  await anna.click("#demo");
-  await anna.waitForFunction(() => __arrange.scene().clips.filter((c) => !c.pending).length >= 6, null, { timeout: 30000 });
-  await api("anna", `/v1/projects/${id}`, "PATCH", { name: names[i] });
-  if (i === 1) break; // Night Drive's mix comes from the album window (A2)
-  await anna.click("#share");
-  await anna.click("[role=dialog] [data-group=share-tab] [data-pick=review]");
-  await anna.fill("[role=dialog] [name=reviewer-name-0]", "Tom");
-  await anna.fill("[role=dialog] [name=review-label]", i ? "Final Mix" : "Mix 2");
-  await anna.click("[role=dialog] [data-send]");
-  ok(`${names[i]} is sent for review on its own`, await until(anna, () => !!document.querySelector("[role=dialog] [data-review-sent]"), null, 180000));
-  await anna.keyboard.press("Escape");
-  await anna.close();
-}
+// Two songs sent for review the app's way: Static Hearts to Tom first, Night Drive with no reviewers of its own (a
+// mix for the album).
+const net = { api: API, edge: EDGE, app: APP };
+const one = sendReview("anna", net, ["--name", "Static Hearts", "--label", "Mix 2", "--people", "Tom <tom@example.com>"]);
+const two = sendReview("anna", net, ["--name", "Night Drive", "--label", "Final Mix"]);
+const songs = [one.project, two.project];
+ok("each song is sent for review", one.n === 1 && two.n === 1 && two.links.length === 0, JSON.stringify(two));
 
-// Night Drive is open: New Album puts it in; Static Hearts is added from its menu, then moved up.
-await anna.click('#browser [data-section="projects"]');
-await anna.click("[data-item='al:new']");
-await anna.fill("#ask [name=answer]", "Night Drive EP");
-await sleep(400); // the question ignores answers in its first 300 ms (ui/ask.tsx)
-await anna.press("#ask [name=answer]", "Enter");
-let album = null; // this run's Night Drive (by its song id): earlier runs leave their own "Night Drive EP"
-for (let i = 0; i < 40 && !album; i++) { album = (await api("anna", "/v1/albums")).albums.find((a) => a.songs.some((s) => s.id === songs[1])); if (!album) await sleep(250); }
-ok("New Album makes the album with the song open in it", album?.songs.map((s) => s.name).join() === "Night Drive", JSON.stringify(album));
-await anna.waitForSelector(`[data-item='al:${album.id}']`);
-await anna.waitForSelector(`[data-item='p:${songs[0]}']`);
-await anna.click(`[data-item='p:${songs[0]}']`, { button: "right" });
-await anna.getByRole("menuitem", { name: "Add to Night Drive EP", exact: true }).click();
-await until(anna, (id) => /2 projects/.test(document.querySelector(`[data-item='al:${id}']`)?.textContent ?? ""), album.id);
-await anna.click(`[data-item='al:${album.id}'] button`);
-await anna.waitForSelector(`[data-item='als:${album.id}:${songs[0]}']`);
-await anna.click(`[data-item='als:${album.id}:${songs[0]}']`, { button: "right" });
-await anna.getByRole("menuitem", { name: "Move Up", exact: true }).click();
-await sleep(800);
-album = (await api("anna", "/v1/albums")).albums.find((a) => a.id === album.id);
-ok("Add to and Move Up set the order", album.songs.map((s) => s.name).join() === "Static Hearts,Night Drive", album.songs.map((s) => s.name).join());
-if (SHOTS) await anna.locator("#browser").screenshot({ path: `${SHOTS}/album-panel.png` });
+// The album: made with Night Drive, Static Hearts added, then moved up.
+const made = await api("anna", "/v1/albums", "POST", { name: "Night Drive EP", songs: [songs[1]] });
+await api("anna", `/v1/albums/${made.id}`, "PATCH", { songs: [songs[1], songs[0]] });
+await api("anna", `/v1/albums/${made.id}`, "PATCH", { songs: [songs[0], songs[1]] });
+const album = (await api("anna", "/v1/albums")).albums.find((a) => a.id === made.id);
+ok("the album keeps its songs in order", album?.songs.map((s) => s.name).join() === "Static Hearts,Night Drive", JSON.stringify(album));
 
-// A1: Share's Review tab in Night Drive offers the album, which opens its window.
-await anna.click("#share");
-await anna.click("[role=dialog] [data-group=share-tab] [data-pick=review]");
-await anna.waitForSelector("[role=dialog] [data-review-what]");
-ok("Share's Review offers the album this project is on", /Night Drive EP \(Album, 2\)/.test(await anna.textContent("[role=dialog] [data-review-what]")));
-if (SHOTS) await anna.locator("[role=dialog]").screenshot({ path: `${SHOTS}/share-album.png` });
-await anna.click(`[role=dialog] [data-review-what] [data-pick='${album.id}']`);
-await anna.waitForSelector("#album-sheet [data-album-row='0'] [data-name='album-mix-0']", { timeout: 15000 });
-// A2: Night Drive has no mix yet: Send Mix… sends one from its Share, with no reviewers of its own.
-await anna.waitForSelector("#album-sheet [data-album-row='1'] [data-send-mix]");
-ok("a project with no mix has Send Mix…, and Send counts what goes", (await anna.textContent("#album-sheet [data-album-send]")) === "Send 1 of 2");
-await anna.click("#album-sheet [data-album-row='1'] [data-send-mix]");
-await anna.waitForSelector("[role=dialog] [data-review-form]");
-ok("Share opens to send a mix for the album, with no reviewer rows",
-  /for “Night Drive EP”/.test(await anna.textContent("[role=dialog] [data-review-form]")) && await anna.locator("[role=dialog] [name=reviewer-name-0]").count() === 0);
-await anna.fill("[role=dialog] [name=review-label]", "Final Mix");
-if (SHOTS) await anna.locator("[role=dialog]").screenshot({ path: `${SHOTS}/album-mix.png` });
-await anna.click("[role=dialog] [data-send]");
-ok("the mix is made", await until(anna, () => !!document.querySelector("[role=dialog] [data-review-sent]"), null, 180000));
-if (SHOTS) await anna.locator("[role=dialog]").screenshot({ path: `${SHOTS}/album-mix-sent.png` });
-await anna.click("[role=dialog] [data-back-to-album]");
-
-// The album window again: each song with the mix sent from it, a gap, a cover, Priya.
-await anna.waitForSelector("#album-sheet [data-album-row='1'] [data-name='album-mix-1']", { timeout: 15000 });
-ok("each song shows the mix sent from it", (await anna.textContent("#album-sheet [data-album-row='0']")).includes("Mix v1 · Mix 2")
-  && (await anna.textContent("#album-sheet [data-album-row='1']")).includes("Mix v1 · Final Mix") && (await anna.textContent("#album-sheet [data-album-send]")) === "Send Album");
-const [cf] = await Promise.all([anna.waitForEvent("filechooser"), anna.click("#album-sheet [data-album-cover]")]);
-await cf.setFiles(COVER);
-await anna.waitForSelector("#album-sheet [data-album-cover-thumb]");
-await anna.click("#album-sheet [data-name='album-gap-0']");
-await anna.getByRole("option", { name: "Gap 1 s", exact: true }).click();
-await anna.fill("#album-sheet [name=album-reviewer-0]", "Priya");
-if (SHOTS) await anna.locator("#album-sheet").screenshot({ path: `${SHOTS}/album-send.png` });
-await anna.click("#album-sheet [data-album-send]");
-ok("the album is sent: Priya is listed with Copy Link", await until(anna, () => !!document.querySelector("#album-sheet [data-album-sent='1'] [data-copy-album]"), null, 20000));
+// Sent to Priya: each song's mix, a 1 s gap after the first, a cover.
+const ar = await api("anna", `/v1/albums/${album.id}/reviews`, "POST", { name: "Night Drive EP",
+  songs: [{ review: one.review, gap: 1 }, { review: two.review, gap: 2 }], reviewers: [{ name: "Priya", email: "" }] });
+const cover = await fetch(`${API}/v1/albums/${album.id}/reviews/${ar.id}/cover`, { method: "PUT", headers: { "X-Daw": PROTOCOL, "X-Dev-User": "anna" }, body: readFileSync(COVER) });
+ok("the album's cover is kept", cover.ok, String(cover.status));
 const sent = (await api("anna", `/v1/albums/${album.id}/reviews`)).reviews[0];
 ok("one link, two songs in order, the 1 s gap, a cover", sent.songs.map((s) => `${s.name}:${s.gap}`).join() === "Static Hearts:1,Night Drive:2" && sent.cover && sent.reviewers.length === 1, JSON.stringify(sent.songs));
 const code = sent.reviewers[0].code;
@@ -181,37 +113,14 @@ const nd = (await api("anna", `/v1/projects/${songs[1]}/reviews`)).reviews[0];
 const c = nd.comments.find((x) => x.body === "The kick is lost in the chorus.");
 const who = nd.reviewers.find((p) => p.id === c?.reviewer);
 ok("the song comment is a review comment of that song, from the album", !!c && who?.album === "Night Drive EP" && who?.name === "Priya", JSON.stringify(who));
-await anna.locator("#album-sheet").getByRole("button", { name: "Done", exact: true }).click();
-await anna.click(`[data-item='al:${album.id}']`, { button: "right" });
-await anna.getByRole("menuitem", { name: "Send Album for Review…", exact: true }).click();
-ok("Anna sees the album comment in the album window", await until(anna, () => /Night Drive is the single/.test(document.querySelector("#album-sheet [data-album-team-comments]")?.textContent ?? ""), null, 15000));
-await anna.click("#album-sheet [data-album-team-comments] button:has-text('Reply')");
-await anna.fill("#album-sheet [aria-label=Reply]", "Good call, swapping them.");
-await anna.click("#album-sheet [data-album-team-reply]");
-ok("Anna's reply reaches Priya", await until(priya, () => /swapping them/.test(document.querySelector("#album-comments")?.textContent ?? ""), null, 30000));
-if (SHOTS) await anna.locator("#album-sheet").screenshot({ path: `${SHOTS}/album-sent.png` });
-await anna.locator("#album-sheet").getByRole("button", { name: "Done", exact: true }).click();
-
-// A5: Invite People… on the album invites Ben to both projects at once.
-await api("ben", "/v1/projects");
-await anna.click(`[data-item='al:${album.id}']`, { button: "right" });
-await anna.getByRole("menuitem", { name: "Invite People…", exact: true }).click();
-await anna.fill("#album-invite [name=album-invite-email]", "ben@dev.local");
-await anna.click("#album-invite [data-album-invite]");
-await anna.waitForSelector("#album-invite [data-album-invited]");
-if (SHOTS) await anna.locator("#album-invite").screenshot({ path: `${SHOTS}/album-invite.png` });
-const inBoth = await Promise.all(songs.map(async (id) => {
-  const i = await api("anna", `/v1/projects/${id}`);
-  return [...(i.people ?? []), ...(i.invites ?? [])].some((m) => m.email === "ben@dev.local" && m.role === "editor");
-}));
-ok("Ben is in both projects as Can edit", inBoth.every(Boolean), JSON.stringify(inBoth));
-await anna.locator("#album-invite").getByRole("button", { name: "Done", exact: true }).click();
-// The song's own Share window doesn't list Priya's hidden song link, it names the album.
-await anna.reload();
-await anna.waitForFunction(() => window.__arrange?.status().text === "Saved", null, { timeout: 20000 });
-await anna.click("#comments-toggle");
-await anna.waitForFunction(() => window.__arrange.collab()?.reviews.length > 0, null, { timeout: 10000 });
-ok("the team's panel names the album", await until(anna, () => [...document.querySelectorAll("[data-chat-thread^='rv:']")].some((x) => /Night Drive EP/.test(x.textContent)), null, 15000));
+const ac = (await api("anna", `/v1/albums/${album.id}/reviews`)).reviews[0].comments ?? [];
+const asked = ac.find((x) => /Night Drive is the single/.test(x.body));
+ok("the team gets the album comment", !!asked, JSON.stringify(ac));
+await api("anna", `/v1/albums/${album.id}/reviews/${sent.id}/comments`, "POST", { parent: asked?.id, body: "Good call, swapping them." });
+await priya.reload();
+await priya.waitForSelector("#album #review-song", { timeout: 20000 });
+await priya.click("[data-album-tab=comments]");
+ok("the team's reply reaches Priya", await until(priya, () => /swapping them/.test(document.querySelector("#album-comments")?.textContent ?? ""), null, 30000));
 
 // A phone: the list, then a song with ‹ back.
 const phone = await page(`${APP}a/night-drive-ep/${code}`, { width: 390, height: 844 }, "priya-phone");

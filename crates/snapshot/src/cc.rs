@@ -23,7 +23,7 @@ pub fn cc_shown(id: &str, v: f64) -> String {
     if id == "pb" { format!("{}", js_round((v - 0.5) * 200.0)) } else { format!("{}", js_round(v * 127.0)) }
 }
 
-fn js_round(x: f64) -> f64 { (x + 0.5).floor() }
+use togeda_project::util::js_round;
 
 /// A lane's value at a source tick.
 pub fn cc_at(pts: &[(f64, f64)], t: f64) -> f64 {

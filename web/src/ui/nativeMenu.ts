@@ -10,5 +10,3 @@ export function blockNativeMenu() {
   });
 }
 
-/** True for a text field, where the browser's own menu stays. */
-export const inTextField = (el: EventTarget | null) => !!(el as HTMLElement | null)?.closest?.(TEXT);

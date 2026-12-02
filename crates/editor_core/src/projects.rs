@@ -5,7 +5,7 @@
 //! project to Trash only marks it (its folder stays where it is); Delete Immediately moves its folder into the
 //! root's hidden `.Trash` (nothing is erased, Finder can put it back), so no scan lists it again.
 use anyhow::{anyhow, bail, Context, Result};
-use loro::{LoroDoc, LoroValue, TreeParentId};
+use loro::LoroDoc;
 use project::edit::{Editor, Env};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -15,35 +15,6 @@ pub const DEFAULT_NAME: &str = "Untitled";
 
 /// A folder name for a project name: no slashes or colons, trimmed.
 pub fn folder_name(name: &str) -> String { crate::trackcopy::folder_name(name) }
-
-/// A new project's first change: Main and "Audio 1" (localProjects.ts startSong).
-pub(crate) fn genesis(doc: &LoroDoc, name: &str) -> Result<()> {
-    let meta = doc.get_map("meta");
-    meta.insert("schema", LoroValue::I64(1))?;
-    meta.insert("ppq", LoroValue::I64(960))?;
-    meta.insert("rate", LoroValue::I64(48000))?;
-    meta.insert("bpm", LoroValue::I64(120))?;
-    meta.insert("sig", LoroValue::from(vec![LoroValue::I64(4), LoroValue::I64(4)]))?;
-    let tree = doc.get_tree("structure");
-    let master = tree.create(TreeParentId::Root)?;
-    let m = tree.get_meta(master)?;
-    m.insert("kind", "master")?;
-    m.insert("name", "Master")?; // the code's name for Main
-    meta.insert("masterId", master.to_string())?;
-    let track = tree.create(TreeParentId::Root)?;
-    let d = tree.get_meta(track)?;
-    d.insert("kind", "audio")?;
-    d.insert("name", "Audio 1")?;
-    d.insert("color", LoroValue::I64(0))?;
-    d.insert("volumeDb", LoroValue::I64(0))?;
-    d.insert("pan", LoroValue::I64(0))?;
-    d.insert("mute", false)?;
-    doc.set_next_commit_origin("sys:genesis");
-    doc.commit();
-    meta.insert("name", name)?;
-    doc.commit();
-    Ok(())
-}
 
 /// A name no folder in `root` has: "Untitled", then "Untitled 2"...
 pub fn free_name(root: &Path, want: &str) -> String {
@@ -67,7 +38,7 @@ pub fn create(root: &Path, name: Option<&str>) -> Result<PathBuf> {
     };
     for sub in ["Audio Files", "Bounced Files", "Backups"] { std::fs::create_dir_all(dir.join(sub))?; }
     let doc = LoroDoc::new();
-    genesis(&doc, &name)?;
+    project::edit::genesis(&doc, &name, true)?;
     let file = dir.join(format!("{}.togeda", dir.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default()));
     let mut ed = Editor::new(doc, None, "", Env::real());
     ed.commit();

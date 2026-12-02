@@ -1,4 +1,4 @@
-# A project page: /p/<id> shows the arranger (the address stays as it is).
+# A project page: /p/<id> shows the listen view (the address stays as it is).
 /p/*  /arrange  200
 # A reviewer's link: /r/<token> shows the review page.
 /r/*  /review  200

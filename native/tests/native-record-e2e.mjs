@@ -128,8 +128,9 @@ async function run() {
     await app.msg("ready");
 
     const wav = clicks(6), sum = crypto.createHash("sha256").update(wav).digest("hex");
-    await ask(app, { t: "songOpen", project: "p1", name: "Takes" });
-    await ask(app, { t: "songWrite", project: "p1", kind: "audio", hash: sum, name: "Clicks.wav", offset: 0, size: wav.length, data: wav.toString("base64") });
+    const opened = await ask(app, { t: "songOpen", project: "p1", name: "Takes" });
+    fs.writeFileSync(path.join(opened.folder, "Audio Files", "Clicks.wav"), wav);  // as the app's own import does
+    await ask(app, { t: "songOpen", project: "p1", name: "Takes" });  // takes the file in by its hash
     app.send({ t: "nativeOn", project: "p1", rate: RATE });
     ok((await app.msg("native")).on === true, "Native turns on");
     app.send({ t: "nativeSong", snap: snapshot([[0, 0, 6 * RATE]]).toString("base64"), sources: [[0, sum]] });

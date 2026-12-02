@@ -233,3 +233,34 @@ async fn a_take_over_loop_playback_makes_a_lane_per_pass() {
     let t = song.tracks.iter().find(|t| t.id == vox).unwrap();
     assert_eq!(project::edit::Editor::comp_pieces(&song, t, None).len(), 1, "the last whole pass plays");
 }
+
+/// A tempo change while a loop plays doesn't freeze the app (Leo 2026-12-02, "changed bpm and it crushed project": the
+/// relocate locked the tempo map twice) and keeps playing.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_tempo_change_while_a_loop_plays_keeps_playing() {
+    let Some(bin) = std::env::var("DAW_BRIDGE_HEADLESS").ok().map(PathBuf::from) else {
+        eprintln!("SKIPPED: set DAW_BRIDGE_HEADLESS to a daw-bridge-headless built from this branch");
+        return;
+    };
+    let app = start(&bin);
+    let tmp = tempfile::tempdir().unwrap();
+    let f = fixture::make_project(tmp.path(), "Tempo").unwrap();
+    let op = session::open(&f.folder).unwrap();
+    let live = std::sync::Arc::new(session::connect(&op, &app.data, 256).await.unwrap());
+    let mut doc = gpui_timeline::edit::EditDoc::open(&f.togeda, "u1").unwrap();
+    live.set_loop(gpui_timeline::looping::Loop { on: true, s: 0.0, e: 4.0 }).unwrap();
+    live.play_from(0.0).unwrap();
+    tokio::time::sleep(Duration::from_millis(700)).await;
+    assert!(live.transport().playing, "plays before the edit");
+    doc.ed.tx("Tempo", |e| e.set_tempo(138.0, 0.0));
+    let (song, tl) = ((*doc.song()).clone(), doc.timeline());
+    let l = live.clone();
+    // On a thread of its own, so a hang fails the test instead of holding it.
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || { let _ = tx.send(l.resend(&song, &tl).map(|_| ())); });
+    rx.recv_timeout(Duration::from_secs(5)).expect("the tempo change doesn't hang").unwrap();
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(live.transport().playing, "still playing after the tempo change");
+    assert!(live.heard_frame() < live.frame_of_beat(4.0) as f64, "still inside the loop");
+    live.stop().unwrap();
+}

@@ -13,6 +13,9 @@
       "entry": [
         "*.html",
         "src/*/main.{ts,tsx}",
+        "src/listen/boot.ts",
+        "src/check.ts",
+        "src/signedIn.ts",
         "scripts/**/*.{mjs,ts}",
         "sw/*.js"
       ],

@@ -5,10 +5,7 @@
 
 import { playSlab, stillMeter, TURNS, type SlabLook } from "../../ui/slabMotion.js";
 
-// The Slab in a box with room beside it for the peak marks: viewBox -4 0 28 20, so the slab runs
-// from 22% to 80% of the box's height.
-export const BOX = "-4 0 28 20";
-export const W = 104, H = (W * 20) / 28;
+export const W = 104;
 // The loader's colors: the unlit Slab in the segment grey, lit white, cuts (the line between the
 // channels, the speaker's arch) in the background's color.
 const LOOK: SlabLook = { dim: { class: "fill-fill-2" }, lit: { class: "fill-white" }, cut: { class: "fill-page" }, px: 28 / W, peaks: true };

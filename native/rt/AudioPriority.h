@@ -80,7 +80,6 @@ private:
     int policyFailures_ = 0;
     double triedPeriod_ = 0;
     void* workgroup_ = nullptr;
-    void* mmcss_ = nullptr;  // Windows: the thread's MMCSS "Pro Audio" task, as the output's own
     alignas(8) unsigned char token_[64] = {};  // os_workgroup_join_token_s
 };
 

@@ -1,4 +1,4 @@
-//! The arrangement's rows from top to bottom (web/src/arrange/main.tsx sceneNow `rows`): each track's row, then, when
+//! The arrangement's rows from top to bottom (as the deleted web editor's arrange/main.tsx sceneNow `rows` did): each track's row, then, when
 //! its takes show, one row per take lane under it, then one row per automation lane shown in its own row. Heights are in px; y is from the top of the first row, before the
 //! view's scroll. Pure: no window. A row kind or a height of its own (automation lanes under a track, track heights)
 //! goes in here, so drawing and hit tests stay one layout.

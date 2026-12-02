@@ -97,7 +97,7 @@ fn blobs_of(ed: &Editor) -> Vec<String> {
 /// An empty project named `name` with no tracks yet (the template's go in).
 fn fresh(name: &str) -> Result<Editor> {
     let doc = LoroDoc::new();
-    crate::projects::genesis(&doc, name)?;
+    project::edit::genesis(&doc, name, true)?;
     Ok(Editor::new(doc, None, "", Env::real()))
 }
 

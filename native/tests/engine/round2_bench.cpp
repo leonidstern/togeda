@@ -10,6 +10,7 @@
 //   round2_bench decode [seconds]                    WAV 16/24 and FLAC, 44.1 and 48 kHz, decoded as the native engine does; peaks; proxy; FLAC encode
 //   round2_bench lanes  [links] [seconds]            BridgeStreams::prepare with plug-in lanes (a fake bridge answers), Main's lane too
 #include <algorithm>
+#include "../test-wav.h"
 #include <chrono>
 #include <cmath>
 #include <cstdint>
@@ -458,13 +459,8 @@ int stream(int streams, double seconds) {
 std::vector<uint8_t> wavFile(const std::vector<float>& inter, int rate, int channels, int bits) {
     const size_t n = inter.size();
     const int bytesPer = bits / 8;
-    std::vector<uint8_t> out(44 + n * size_t(bytesPer));
-    const auto u32 = [&](size_t o, uint32_t v) { std::memcpy(out.data() + o, &v, 4); };
-    const auto u16 = [&](size_t o, uint16_t v) { std::memcpy(out.data() + o, &v, 2); };
-    std::memcpy(out.data(), "RIFF", 4), u32(4, uint32_t(out.size() - 8)), std::memcpy(out.data() + 8, "WAVEfmt ", 8), u32(16, 16);
-    u16(20, 1), u16(22, uint16_t(channels)), u32(24, uint32_t(rate)), u32(28, uint32_t(rate * channels * bytesPer));
-    u16(32, uint16_t(channels * bytesPer)), u16(34, uint16_t(bits)), std::memcpy(out.data() + 36, "data", 4), u32(40, uint32_t(n * size_t(bytesPer)));
-    uint8_t* p = out.data() + 44;
+    std::vector<uint8_t> body(n * size_t(bytesPer));
+    uint8_t* p = body.data();
     for (size_t i = 0; i < n; ++i) {
         const double v = std::clamp(double(inter[i]), -1.0, 1.0);
         if (bits == 16) {
@@ -476,7 +472,7 @@ std::vector<uint8_t> wavFile(const std::vector<float>& inter, int rate, int chan
         }
         p += bytesPer;
     }
-    return out;
+    return twav::bytes(rate, channels, bits, false, body.data(), body.size());
 }
 
 // As NativeEngine::decode: 4096-frame reads appended, resampled to 48 kHz, then planar.

@@ -463,7 +463,7 @@ impl Timeline {
                     .on_click(|_, window, cx| window.dispatch_action(Box::new(commands::Share), cx)));
             if fold < 3 || !more {
                 strip = strip
-                    .child(commands::keys_said(icon::seg_button_said("export", Icon::Export, "Export", None, theme::FG, "Export (Cmd+Shift+R): the mix, stems, an AAF or video."), "Export…")
+                    .child(commands::keys_said(icon::seg_button_said("export", Icon::Export, "Export", None, theme::FG, format!("Export{}: the mix, stems, an AAF or video.", commands::key_label("Export…").map_or(String::new(), |k| format!(" ({k})")))), "Export…")
                         .on_click(|_, window, cx| window.dispatch_action(Box::new(commands::Export), cx)))
                     .child(icon::seg_button_said("import", Icon::Import, "Import", None, theme::FG, "Import: audio files, a whole project from another DAW as a .dawproject file, or a video editor's sequence as an .aaf file.")
                         .on_click(|_, window, cx| window.dispatch_action(Box::new(commands::ImportAudio), cx)));
@@ -540,11 +540,7 @@ impl Timeline {
     /// The picture's timecode at the playhead (web ToolbarTimecode).
     fn picture_tc(&self, cx: &gpui::App) -> Option<String> {
         let f = self.facts(cx)?;
-        let m = f.song.tempo.clone()?;
-        let rate = if f.song.rate > 0.0 { f.song.rate } else { 48000.0 };
-        let secs = |t: f64| crate::timefmt::secs(&m, rate, t);
-        let frames = f.tc + (secs(self.position() * PPQ) - secs(f.at)) * f.rate.fps;
-        Some(editor_core::panels::timecode::frames_to_tc(frames.max(0.0), f.rate))
+        Some(editor_core::picture_edit::tc_at_beat(&f.song, f.rate, f.tc, self.position()))
     }
 }
 

@@ -64,6 +64,19 @@ impl From<sqlx::Error> for ApiError {
 
 type Result<T> = std::result::Result<T, ApiError>;
 
+/// A SHA-256 as 64 lower-case hex digits (presets' and plug-in settings' keys).
+pub(crate) fn check_hash(hash: &str) -> Result<()> {
+    let ok = hash.len() == 64
+        && hash
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b));
+    if ok {
+        Ok(())
+    } else {
+        Err(ApiError(StatusCode::BAD_REQUEST, "bad hash"))
+    }
+}
+
 fn is_hash(s: &str) -> bool {
     s.len() == 64
         && s.bytes()

@@ -9,6 +9,8 @@
 #include <string>
 #include <vector>
 
+#include "test-wav.h"
+
 #ifndef M_PI
 #define M_PI 3.14159265358979323846
 #endif
@@ -119,23 +121,15 @@ struct Song {
 // A 16-bit or float WAV of `ch` channels at `rate`: a sine of `hz` on every channel (each channel a little
 // quieter than the last), `frames` long.
 inline std::vector<uint8_t> sineWav(int rate, int ch, int64_t frames, double hz, bool asFloat = false, double amp = 0.5) {
-    Bytes w;
     const int bytesPer = asFloat ? 4 : 2;
-    const uint32_t data = uint32_t(frames * ch * bytesPer);
-    w.b = {'R', 'I', 'F', 'F'};
-    w.put(uint32_t(36 + data));
-    for (char c : std::string("WAVEfmt ")) w.put(c);
-    w.put(uint32_t(16)), w.put(uint16_t(asFloat ? 3 : 1)), w.put(uint16_t(ch)), w.put(uint32_t(rate));
-    w.put(uint32_t(rate * ch * bytesPer)), w.put(uint16_t(ch * bytesPer)), w.put(uint16_t(bytesPer * 8));
-    for (char c : std::string("data")) w.put(c);
-    w.put(data);
+    Bytes w;
     for (int64_t i = 0; i < frames; ++i)
         for (int c = 0; c < ch; ++c) {
             const double v = amp * (1.0 - 0.1 * c) * std::sin(2 * M_PI * hz * double(i) / rate);
             if (asFloat) w.put(float(v));
             else w.put(int16_t(std::lround(v * 32767)));
         }
-    return w.b;
+    return twav::bytes(rate, ch, bytesPer * 8, asFloat, w.b.data(), w.b.size());
 }
 
 inline bool writeBytes(const std::string& path, const std::vector<uint8_t>& b) {

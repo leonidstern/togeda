@@ -351,6 +351,7 @@ title bar:
     **Ask Agent Here…** asks an agent about it. **Pin a Spot** is the same as **Pin**.
   - **Timecode Overlay** turns the timecode over the picture on or off, and
     **Overlay Style** sets how it looks (below).
+  - **Keep Picture on Top** keeps the window over other apps' windows too.
   - **Dock in Detail View** or **Float Picture Window**, and **Hide Picture
     Window**.
 - **Pin** comments on a spot of the frame (below).
