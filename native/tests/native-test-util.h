@@ -8,6 +8,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -144,5 +145,52 @@ private:
     const bridge::MidiEvent* ev_ = nullptr;
     int nev_ = 0;
 };
+
+}  // namespace ntest
+
+namespace ntest {
+
+// A WAV file Togeda wrote (16/24-bit PCM or 32-bit float), as planar floats.
+struct Wav {
+    int channels = 0, rate = 0, bits = 0, format = 0;
+    std::vector<std::vector<float>> ch;
+    int64_t frames() const { return ch.empty() ? 0 : int64_t(ch[0].size()); }
+};
+inline bool readWav(const bridge::fs::path& p, Wav& w) {
+    FILE* f = std::fopen(p.string().c_str(), "rb");
+    if (!f) return false;
+    std::vector<uint8_t> b;
+    uint8_t buf[65536];
+    for (size_t n; (n = std::fread(buf, 1, sizeof buf, f)) > 0;) b.insert(b.end(), buf, buf + n);
+    std::fclose(f);
+    if (b.size() < 12 || std::memcmp(b.data(), "RIFF", 4) || std::memcmp(b.data() + 8, "WAVE", 4)) return false;
+    const auto u16 = [&](size_t o) { return uint32_t(b[o]) | uint32_t(b[o + 1]) << 8; };
+    const auto u32 = [&](size_t o) { return u16(o) | u16(o + 2) << 16; };
+    for (size_t at = 12; at + 8 <= b.size();) {
+        const uint32_t n = u32(at + 4);
+        const size_t body = at + 8;
+        if (body + n > b.size()) return false;
+        if (!std::memcmp(b.data() + at, "fmt ", 4)) {
+            w.format = int(u16(body));
+            if (w.format == 0xFFFE) w.format = int(u16(body + 24));
+            w.channels = int(u16(body + 2)), w.rate = int(u32(body + 4)), w.bits = int(u16(body + 14));
+        } else if (!std::memcmp(b.data() + at, "data", 4) && w.channels > 0 && w.bits >= 8) {
+            const size_t bpf = size_t(w.channels * w.bits / 8);
+            const size_t frames = n / bpf;
+            w.ch.assign(size_t(w.channels), std::vector<float>(frames));
+            for (size_t i = 0; i < frames; ++i)
+                for (int c = 0; c < w.channels; ++c) {
+                    const uint8_t* q = b.data() + body + i * bpf + size_t(c * w.bits / 8);
+                    float v = 0;
+                    if (w.format == 3) std::memcpy(&v, q, 4);
+                    else if (w.bits == 24) v = float(int32_t(uint32_t(q[0]) << 8 | uint32_t(q[1]) << 16 | uint32_t(q[2]) << 24) >> 8) / 8388608.0f;
+                    else if (w.bits == 16) v = float(int16_t(uint16_t(q[0] | q[1] << 8))) / 32768.0f;
+                    w.ch[size_t(c)][i] = v;
+                }
+        }
+        at = body + n + (n & 1);
+    }
+    return w.channels > 0 && !w.ch.empty();
+}
 
 }  // namespace ntest
