@@ -606,8 +606,8 @@ bar. It belongs to this computer, as in Ableton Live, not to the project:
   converts.
 - Exports and Commit Track take the engine's rate; pick the file's rate in
   Export.
-- Recording from your interface, the microphone and outboard gear need
-  48 kHz for now.
+- Your interface, the microphone and outboard gear run at it too. Calibrate
+  once for each rate you use: Togeda keeps the round trip per rate.
 
 The Audio menu shows the latency it makes, the output device, and the
 dropouts the app heard while playing: the computer running out of time,

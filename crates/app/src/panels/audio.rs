@@ -205,13 +205,15 @@ impl Render for AudioMenu {
             }
         }
         // Recording: takes move back by the round trip Calibrate measured (the app keeps it per interface and buffer).
-        if let Some(out) = &st.out {
+        // The interface runs at the engine's rate, so its round trip is in the engine's frames.
+        let engine_rate = (self.live)(cx).map(|l| l.rate).unwrap_or(audio::saved_rate()) as f64;
+        if st.out.is_some() {
             let running = st.calibration == audio::Calibration::Running;
             let blocked = (self.live)(cx).is_some_and(|l| l.calibrate_blocked());
             let interface = st.calibrates_interface();
             let mut rec = section("Recording").child(div().flex().items_center().gap(theme::sp(2.))
                 .child(div().flex_1().text_color(theme::c(theme::FG_2))
-                    .child(st.hardware.as_ref().and_then(|h| audio::takes_line(h, out.rate)).unwrap_or_default()))
+                    .child(st.hardware.as_ref().and_then(|h| audio::takes_line(h, engine_rate)).unwrap_or_default()))
                 .child(Push::new("audio-calibrate", if running { "Calibrating…" } else { "Calibrate" }).small().disabled(running || !live || blocked)
                     .on_click(cx.listener(|m, _, _, cx| {
                         m.with_live(cx, |l| l.calibrate());
@@ -287,7 +289,7 @@ impl Render for AudioMenu {
                 let id = id.to_string();
                 v.update(cx, |m, cx| m.with_live(cx, |l| l.hw_pick(&id))).ok();
             });
-            let words = audio::hardware_line(hw);
+            let words = audio::hardware_line(hw, engine_rate);
             body = body.child(section("Hardware Interface").child(sel)
                 .child(if hw.error.is_some() { warn(words) } else { line(words) }));
         }

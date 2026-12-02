@@ -1604,6 +1604,9 @@ bool Bridge::handleNative(const SessionPtr& sp, const std::string& t, const json
             return f.empty() ? media_->quickCopy(hash) : f;  // only its quick copy here: that plays meanwhile
         }, options_.dataDir / "Native Cache", rate);  // long files play from their decoded copy there
         nativeOut_ = NativeOut::make(options_.nativeNullOut, rate);
+        // The interface and the microphone run at the engine's rate too (a change reopens them).
+        if (hardware_) hardware_->setRate(rate);
+        if (mic_) mic_->setRate(rate);
         nativeOut_->setBuffer(int(std::clamp(num(msg, "buffer", NativeOut::kDefaultBuffer), 16.0, 8192.0)));
         nativeOut_->setExclusive(flag(msg, "exclusive"));
         std::string error;
@@ -1734,11 +1737,6 @@ bool Bridge::handleNative(const SessionPtr& sp, const std::string& t, const json
     if (t == "nativeRec") {
         const int track = int(whole(msg, "track", -1, -1, 1 << 20)), pair = int(whole(msg, "pair", -1, -1, 1 << 20));
         std::string error;
-        // The interface and the microphone run at 48 kHz for now (HardwareHub::kRate): a take from them at another
-        // engine rate would land at the wrong speed. A track's output records at any rate.
-        const bool fromInput = flag(msg, "mic") || track < 0;
-        if (fromInput && native_->rate() != HardwareHub::kRate)
-            return fail("native", "Recording from an input needs the engine at 48 kHz for now (Audio menu, Engine Rate)."), true;
         // The microphone (rec 18): the Mac's input, its first channel the take (the page keeps it mono).
         if (flag(msg, "mic")) {
             if (!mic_) return fail("native", "This version of the app can't record the microphone."), true;
@@ -1771,8 +1769,6 @@ bool Bridge::handleNative(const SessionPtr& sp, const std::string& t, const json
     if (t == "nativeTakeDone") return nativeTake_ = NativeEngine::Take{}, true;
     if (t == "nativeMonitor") {  // input monitoring (rec 8): pair into Main at track's fader; track -1: off
         const int track = int(whole(msg, "track", -1, -1, 1 << 20)), pair = int(whole(msg, "pair", -1, -1, 1 << 20));
-        if (track >= 0 && native_->rate() != HardwareHub::kRate)
-            return fail("native", "Input monitoring needs the engine at 48 kHz for now (Audio menu, Engine Rate).");
         native_->monitor(track, pair, track >= 0 ? hardware_ : nullptr);
         return true;
     }
@@ -1831,7 +1827,7 @@ bool Bridge::handleNative(const SessionPtr& sp, const std::string& t, const json
             for (int i = 0; i < 150 && !mic->running(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(10));
             if (!mic->running()) error = "The microphone didn't open.";
             else {
-                constexpr int kRate = HardwareHub::kRate, quiet = kRate / 20, span = kRate;
+                const int kRate = mic->rate(), quiet = kRate / 20, span = kRate;
                 std::this_thread::sleep_for(std::chrono::milliseconds(100));  // a little of the room first
                 auto heard = std::make_shared<std::atomic<uint64_t>>(0);
                 onMain([this, heard] {

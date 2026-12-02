@@ -1460,8 +1460,8 @@ auto-numbered split names, and pencil waveform repair.
 - Engine Rate (Leo 2026-12-02, "do it this way" after "live not per project and logic?"): Ableton's way, a setting of
   this Mac (Audio menu and Audio › Engine Rate: 44.1/48/88.2/96 kHz, pref `engineRate`), not of the project; the native
   engine, plug-ins and output run at it, files are decoded and resampled to it, the editor scales song frames to it
-  (build_snapshot), exports' bodies stay in 48 kHz frames and Bridge scales them; interface inputs, mic and gear
-  need 48 kHz for now (HardwareHub).
+  (build_snapshot), exports' bodies stay in 48 kHz frames and Bridge scales them; the interface (inputs, gear) and
+  the mic run at it too (HardwareHub::setRate reopens them; round trips kept per interface, buffer and rate).
 - Vector code (Leo 2026-12-02, "5,7,9", "and 8", "do recs" on the NEON and Accelerate pages): playback and export stay
   bit-identical, so their NEON kernels (`native/include/daw/simd.h`: min/max, peaks, 24-bit conversion) give the plain
   loops' values exactly and tests compare them; analysis may round differently (`daw/vecmath.h`: vForce logs and

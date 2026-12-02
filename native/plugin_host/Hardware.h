@@ -66,7 +66,7 @@
 
 namespace bridge {
 
-// The audio interface, open for input and output together at 48 kHz.
+// The audio interface, open for input and output together at the engine's rate (setRate before start).
 class AudioDuplex {
 public:
     struct Device {
@@ -91,6 +91,12 @@ public:
     };
     virtual Info info() const = 0;
     virtual double hostRate() const = 0;
+    // The sample rate the next start() asks the device for (44.1, 48, 88.2 or 96 kHz).
+    void setRate(int rate) { rate_.store(rate, std::memory_order_relaxed); }
+    int rate() const { return rate_.load(std::memory_order_relaxed); }
+
+protected:
+    std::atomic<int> rate_{48000};
 };
 
 // Core Audio on a Mac (HardwareMac.cpp); null elsewhere.
@@ -125,8 +131,8 @@ LoopGear makeLoopGear(int delay);
 // and comes back on each channel, by io frame, and the MIDI to the gear.
 class HardwareHub final : public Cycler {
 public:
-    static constexpr int kRate = 48000;
-    static constexpr int kRing = 1 << 16;    // frames kept per channel each way (1.37 s)
+    static constexpr int kDefaultRate = 48000;
+    static constexpr int kRing = 1 << 17;    // frames kept per channel each way (1.37 s at 96 kHz)
     static constexpr int kChannels = 32;     // channels used each way: pairs 1-2 to 31-32
     static constexpr int kPairs = kChannels / 2;
 
@@ -151,6 +157,10 @@ public:
     void onChanged(std::function<void()> fn);
 
     // ---- Hardware plug-ins (any thread unless said) ----
+    // The rate the interface runs at: the engine's (Engine Rate, Leo 2026-12-02). Another rate reopens it.
+    void setRate(int rate);
+    int rate() const DAW_NONBLOCKING { return rate_.load(std::memory_order_relaxed); }
+
     void retain();   // the interface stays open while any plug-in holds it
     void release();
     bool running() const DAW_NONBLOCKING override { return running_.load(std::memory_order_acquire); }
@@ -233,6 +243,7 @@ private:
     std::function<void()> changed_;
 
     std::atomic<bool> running_{false};
+    std::atomic<int> rate_{kDefaultRate};
     std::atomic<int64_t> io_{0};
     std::atomic<int> generation_{0};
     std::atomic<int> buffer_{256};
@@ -242,8 +253,8 @@ private:
     std::atomic<uint32_t> anchorSeq_{0};
     std::atomic<int64_t> anchorFrame_{0};
     std::atomic<uint64_t> anchorHost_{0};
-    std::atomic<double> anchorPerFrame_{1e9 / kRate};  // hostPerFrame_ as of that cycle
-    std::atomic<double> hostPerFrame_{1e9 / kRate};    // the keeper sets it for the interface it opens
+    std::atomic<double> anchorPerFrame_{1e9 / kDefaultRate};  // hostPerFrame_ as of that cycle
+    std::atomic<double> hostPerFrame_{1e9 / kDefaultRate};    // the keeper sets it for the interface it opens
 
     std::unique_ptr<std::atomic<float>[]> out_, in_;  // kChannels * kRing each
 
@@ -260,6 +271,7 @@ private:
     std::map<std::string, int> roundTrips_;  // by "<interface id>|<buffer>", saved
     std::atomic<int> trip_{2 * 256 + 96};
     void tripChanged();  // trip_ again from roundTrips_ (mutex_ held), listeners told after
+    std::string tripKey(const std::string& id, int buffer) const;  // roundTrips_'s key
     void tellListeners();
     int tripBuffer_ = 0;  // mutex_: the buffer size trip_ is for
     std::map<int, std::function<void()>> listeners_;  // under listenMutex_
