@@ -1576,13 +1576,16 @@ bool Bridge::handleNative(const SessionPtr& sp, const std::string& t, const json
         if (project.empty() || safeName(project, "") != project) return fail("native", "That isn't a project Togeda knows.");
         nativeOff();
         nativeProject_ = project;
+        // The engine's rate (Leo 2026-12-02, Ableton's way): the person's Audio menu pick, not the project's.
+        const double askedRate = num(msg, "rate", NativeEngine::kDefaultRate);
+        const int rate = NativeEngine::validRate(askedRate) ? int(askedRate) : NativeEngine::kDefaultRate;
         native_ = std::make_unique<NativeEngine>([this](const std::string& hash) {
             fs::path f = songs_ ? songs_->audioFile(nativeProject_, hash) : fs::path();
             if (!f.empty() || !media_) return f;
             f = media_->original(hash);  // not in Audio Files yet: the window's own copy
             return f.empty() ? media_->quickCopy(hash) : f;  // only its quick copy here: that plays meanwhile
-        }, options_.dataDir / "Native Cache");  // long files play from their decoded copy there
-        nativeOut_ = NativeOut::make(options_.nativeNullOut);
+        }, options_.dataDir / "Native Cache", rate);  // long files play from their decoded copy there
+        nativeOut_ = NativeOut::make(options_.nativeNullOut, rate);
         nativeOut_->setBuffer(int(std::clamp(num(msg, "buffer", NativeOut::kDefaultBuffer), 16.0, 8192.0)));
         nativeOut_->setExclusive(flag(msg, "exclusive"));
         std::string error;
@@ -1616,11 +1619,11 @@ bool Bridge::handleNative(const SessionPtr& sp, const std::string& t, const json
         nativeOver_ = nativeOut_->overloads();
         nativeLate_ = native_->dropouts();
         (void)daw::Player::takeDiskMisses();
-        return send(s, {{"t", "native"}, {"on", true}, {"rate", NativeEngine::kRate}, {"out", nativeOutJson()}}), true;
+        return send(s, {{"t", "native"}, {"on", true}, {"rate", native_->rate()}, {"out", nativeOutJson()}}), true;
     }
     if (t == "nativeOff") {
         if (nativeConn_ == s.conn->id) nativeOff();
-        return send(s, {{"t", "native"}, {"on", false}, {"rate", NativeEngine::kRate}}), true;
+        return send(s, {{"t", "native"}, {"on", false}, {"rate", NativeEngine::kDefaultRate}}), true;
     }
     if (!native_ || nativeConn_ != s.conn->id) return fail("native", "Native playback isn't on.");
     if (t == "nativeBuffer") {
@@ -1686,6 +1689,11 @@ bool Bridge::handleNative(const SessionPtr& sp, const std::string& t, const json
     if (t == "nativeRec") {
         const int track = int(whole(msg, "track", -1, -1, 1 << 20)), pair = int(whole(msg, "pair", -1, -1, 1 << 20));
         std::string error;
+        // The interface and the microphone run at 48 kHz for now (HardwareHub::kRate): a take from them at another
+        // engine rate would land at the wrong speed. A track's output records at any rate.
+        const bool fromInput = flag(msg, "mic") || track < 0;
+        if (fromInput && native_->rate() != HardwareHub::kRate)
+            return fail("native", "Recording from an input needs the engine at 48 kHz for now (Audio menu, Engine Rate)."), true;
         // The microphone (rec 18): the Mac's input, its first channel the take (the page keeps it mono).
         if (flag(msg, "mic")) {
             if (!mic_) return fail("native", "This version of the app can't record the microphone."), true;
@@ -1718,6 +1726,8 @@ bool Bridge::handleNative(const SessionPtr& sp, const std::string& t, const json
     if (t == "nativeTakeDone") return nativeTake_ = NativeEngine::Take{}, true;
     if (t == "nativeMonitor") {  // input monitoring (rec 8): pair into Main at track's fader; track -1: off
         const int track = int(whole(msg, "track", -1, -1, 1 << 20)), pair = int(whole(msg, "pair", -1, -1, 1 << 20));
+        if (track >= 0 && native_->rate() != HardwareHub::kRate)
+            return fail("native", "Input monitoring needs the engine at 48 kHz for now (Audio menu, Engine Rate).");
         native_->monitor(track, pair, track >= 0 ? hardware_ : nullptr);
         return true;
     }
@@ -1743,11 +1753,12 @@ bool Bridge::handleNative(const SessionPtr& sp, const std::string& t, const json
             if (!file.empty() && (fs::is_directory(file) || !isAudioFile(file))) file.clear();
         }
         if (file.empty()) return refuse(kAppStart + " can't find that file.");
-        const int64_t delay = int64_t(std::clamp(num(msg, "delay", 0), 0.0, double(NativeEngine::kRate) * 10));
+        const int64_t delay = int64_t(std::clamp(num(msg, "delay", 0), 0.0, double(native_ ? native_->rate() : NativeEngine::kDefaultRate) * 10));
         std::weak_ptr<Session> weak = sp;
-        std::thread([weak, onMain = onMain_, file, delay, req, this] {
+        const int previewRate = native_ ? native_->rate() : NativeEngine::kDefaultRate;
+        std::thread([weak, onMain = onMain_, file, delay, req, previewRate, this] {
             std::string error;
-            auto p = NativeEngine::decodePreview(file, error);
+            auto p = NativeEngine::decodePreview(file, previewRate, error);
             if (p) p->delay = delay;
             onMain([this, weak, p, error, req] {
                 auto s2 = weak.lock();
@@ -1756,7 +1767,7 @@ bool Bridge::handleNative(const SessionPtr& sp, const std::string& t, const json
                     return send(*s2, {{"t", "error"}, {"code", "preview"}, {"for", "nativePreview"}, {"message", p ? "Native playback isn't on." : kAppStart + " can't play that file (" + error + ")."}, {"req", req}});
                 const double frames = double(p->l.size());
                 native_->preview(p);
-                send(*s2, {{"t", "nativePreview"}, {"req", req}, {"frames", frames}, {"rate", NativeEngine::kRate}});
+                send(*s2, {{"t", "nativePreview"}, {"req", req}, {"frames", frames}, {"rate", native_->rate()}});
             });
         }).detach();
         return true;
@@ -3307,9 +3318,6 @@ bool Bridge::handleExport(const SessionPtr& sp, const std::string& t, const json
     // A file not copied into the folder yet: the page's own export has it (it says so, and goes on in the page).
     if (!missing.empty())
         return send(s, {{"t", "exportDone"}, {"req", req}, {"job", 0}, {"error", "missing"}, {"missing", missing}, {"files", json::array()}}), true;
-    job->start = whole(msg, "start", 0, 0, kMaxFrames53);
-    job->end = whole(msg, "end", 0, 0, kMaxFrames53);
-    job->tail = whole(msg, "tail", 0, 0, 60 * 48000);
     job->untilSilent = flag(msg, "untilSilent");
     job->bpm = std::clamp(finite(num(msg, "bpm", 120), 120), 1.0, 999.0);
     job->sigNum = int(whole(msg, "num", 4, 1, 64));
@@ -3317,7 +3325,24 @@ bool Bridge::handleExport(const SessionPtr& sp, const std::string& t, const json
     job->heard = flag(msg, "heard");
     job->masterGain = float(std::clamp(finite(num(msg, "master", 1), 1), 0.0, 16.0));
     job->format = int(whole(msg, "format", 0, 0, 2));
-    job->rate = whole(msg, "rate", 48000, 0, 48000) == 44100 ? 44100 : 48000;
+    // The snapshot's frames and the chains are at the engine's rate (the window says which, else the engine's now);
+    // the files at the rate asked for, converted when it differs.
+    {
+        const double er = num(msg, "engineRate", native_ ? native_->rate() : NativeEngine::kDefaultRate);
+        job->engineRate = NativeEngine::validRate(er) ? int(er) : NativeEngine::kDefaultRate;
+        const double r = num(msg, "rate", job->engineRate);
+        job->rate = NativeEngine::validRate(r) ? int(r) : job->engineRate;
+    }
+    // Range and tail come in timeline frames at 48 kHz (the page's and the editor's export bodies); the engine plays
+    // them at its own rate.
+    {
+        const auto at = [&](const char* k, int64_t hi) {
+            return int64_t(std::llround(double(whole(msg, k, 0, 0, hi)) * job->engineRate / 48000.0));
+        };
+        job->start = at("start", kMaxFrames53 / 2);
+        job->end = at("end", kMaxFrames53 / 2);
+        job->tail = at("tail", 60 * 48000);
+    }
     job->bext = flag(msg, "bext");
     job->stampAt = std::max(0.0, finite(num(msg, "stampAt", 0), 0));
     if (msg.contains("prints") && msg["prints"].is_array())
@@ -3451,7 +3476,7 @@ bool Bridge::handleExport(const SessionPtr& sp, const std::string& t, const json
         }
         if (video->count <= 0) return fail("bad-request", "The stretch of picture is empty.");
         if (toAudio || measureOnly) return fail("bad-request", "A video doesn't go into Audio Files.");
-        job->format = 1, job->rate = 48000, job->bext = false, job->tail = 0;
+        job->format = 1, job->rate = 48000, job->bext = false, job->tail = 0;  // the video's sound is 48 kHz (ShareVideo)
         job->passes.resize(1);
         job->passes[0].key = "mix";
         job->passes[0].name = "mix.wav";

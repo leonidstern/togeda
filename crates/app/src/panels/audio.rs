@@ -3,7 +3,7 @@
 //! while playing and why, the output device, a warning for a slow (Bluetooth) output; then Plug-ins (how many found,
 //! Rescan), the Hardware Interface outboard gear plays through, and the MIDI controllers (Use, Feedback). Short
 //! settings text (Leo 2026-11-10): numbers and settings, a line only where something needs doing.
-use crate::audio::{self, AudioStatus, BUFFER_SIZES, HIGH_LATENCY_MS};
+use crate::audio::{self, AudioStatus, BUFFER_SIZES, ENGINE_RATES, HIGH_LATENCY_MS};
 use crate::kit::{theme, Checkbox, Push, Seg, Select};
 use crate::session::Live;
 use gpui::{App, Context, EventEmitter, FocusHandle, FontWeight, KeyDownEvent, SharedString, Window, div, prelude::*, px};
@@ -19,7 +19,9 @@ pub enum AudioEvent { Close, /// A dropout in the list was clicked: the playhead
     /// A line of the Heaviest list: go to that track.
     Track(String),
     /// Safe mode was switched in the menu: the window sends the chains and the snapshot again.
-    Safe(bool) }
+    Safe(bool),
+    /// Engine Rate picked (Hz): the pref is written, the window starts the engine again at it.
+    Rate(u32) }
 
 /// How the menu reaches the app's connection (the window's; None until it connected, or with --no-app).
 pub type LiveOf = Rc<dyn Fn(&App) -> Option<Arc<Live>>>;
@@ -157,7 +159,22 @@ impl Render for AudioMenu {
                     v.update(cx, |m, cx| m.with_live(cx, |l| l.set_buffer(n))).ok();
                 });
                 let total = audio::output_ms(out);
+                // Engine Rate (Leo 2026-12-02, Ableton's way): this Mac's, not the project's. The engine starts again.
+                let running = (self.live)(cx).map(|l| l.rate).unwrap_or(audio::saved_rate());
+                let mut rates = Seg::new("audio-rate", running.to_string()).fill();
+                for r in ENGINE_RATES { rates = rates.item(r.to_string(), audio::khz(r as f64)); }
+                let rates = rates.on_change(cx.listener(|_, s: &SharedString, _, cx| {
+                    let Ok(r) = s.parse::<u32>() else { return };
+                    cx.emit(AudioEvent::Rate(r));
+                }));
                 body = body
+                    .child(div().flex().flex_col().gap(theme::sp(1.5))
+                        .child(div().flex().items_center().gap(theme::sp(2.))
+                            .child(div().flex_1().font_weight(FontWeight::MEDIUM).child("Engine Rate"))
+                            .child(div().text_color(theme::c(theme::FG_2)).child(audio::khz(running as f64))))
+                        .child(rates)
+                        .when(out.rate > 0.0 && (out.rate - running as f64).abs() > 0.5, |d| d.child(line(format!("{} runs at {}: macOS converts.",
+                            if out.device.is_empty() { "This output" } else { out.device.as_str() }, audio::khz(out.rate))))))
                     .child(div().flex().flex_col().gap(theme::sp(1.5))
                         .child(div().flex().items_center().gap(theme::sp(2.))
                             .child(div().flex_1().font_weight(FontWeight::MEDIUM).child("Buffer Size"))

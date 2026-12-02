@@ -222,6 +222,18 @@ impl Timeline {
         }
         cx.notify();
     }
+    /// Engine Rate (Audio menu, Audio › Engine Rate; Leo 2026-12-02, Ableton's way): kept per Mac; the engine starts
+    /// again at it, and the project's snapshot, sounds and plug-ins follow.
+    pub(in crate::app) fn set_engine_rate(&mut self, rate: u32, cx: &mut Context<Self>) {
+        if !crate::audio::ENGINE_RATES.contains(&rate) { return; }
+        if self.live().is_some_and(|l| l.rate == rate) { return; }
+        crate::audio::save_rate(rate);
+        if let Some(d) = &self.doc { let _ = d.update(cx, |d, _| d.edit.flush()); }
+        let k = crate::audio::khz(rate as f64);
+        if self.shared.relink(self.data.clone()) { self.tell(format!("Engine rate {k}: starting the engine again")); }
+        else { self.tell(format!("Engine rate {k}: the engine starts at it")); }
+        cx.notify();
+    }
     /// Audio › Rescan Plug-ins.
     pub(super) fn rescan_menu(&mut self, cx: &mut Context<Self>) {
         match self.live() {

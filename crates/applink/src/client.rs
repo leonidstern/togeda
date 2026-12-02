@@ -357,8 +357,12 @@ impl Client {
 
     /// Starts the output for `project` (`buffer`: frames per cycle, 256 when `None`).
     pub async fn native_on(&self, project: &str, buffer: Option<u32>, exclusive: bool) -> Result<(i64, Option<NativeOutInfo>)> {
+        self.native_on_at(project, buffer, exclusive, None).await
+    }
+    /// `native_on` with the engine at `rate` (the answer's rate is the one it runs at).
+    pub async fn native_on_at(&self, project: &str, buffer: Option<u32>, exclusive: bool, rate: Option<u32>) -> Result<(i64, Option<NativeOutInfo>)> {
         let mut rx = self.events();
-        self.send(&ClientMsg::NativeOn { project: project.into(), buffer, exclusive })?;
+        self.send(&ClientMsg::NativeOn { project: project.into(), buffer, exclusive, rate })?;
         Client::wait_for(&mut rx, "nativeOn", Duration::from_secs(15), |m| match m {
             ServerMsg::Native { on: true, rate, out } => Some((*rate, out.clone())),
             _ => None,
