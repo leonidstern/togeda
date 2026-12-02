@@ -54,7 +54,7 @@ togeda reply <project> <comment id> <words> [--done] [--progress <what you're on
 togeda return <project>                                               a new return track (up to 4)
 togeda rename <project> <track|#clip> <new name>                      renames a track, a clip (#id) or, with --project, the project
 togeda delete <project> <track|#clip…>                                deletes a track or clips (#id)
-togeda mix <project> <track|main> [--volume dB] [--pan -1..1] [--mute on|off] a track's (or Main's) fader, pan and mute
+togeda mix <project> <track|main> [--volume dB] [--pan -1..1] [--mute on|off] [--active on|off] a track's (or Main's) fader, pan and mute; --active off makes a track inactive (Make Inactive: no playback, plug-ins or solo), on makes it active again
 togeda move <project> <#clip…> [--at <bar>] [--track <track>]         moves clips to a bar and/or another track
 togeda copy <project> <#clip> --at <bar> [--track <track>]            a copy of a clip at a bar (and track)
 togeda split <project> <#clip|track…> (--at <bar>[,<bar>…] | --hits [--sensitivity 50] [--lead <track>] [--add <bar,…>] [--remove <bar,…>] | --every 1/16|1/8t|beat|bar) [--from <bar> --to <bar>] Split and Pro Tools' Separate Clip: at bars, --hits at every hit in each track's own audio (Separate at Transients; --lead: one track's hits on all, so a kit stays in phase; --add/--remove fix hits by hand, as Quantize Audio's preview), or --every grid line counted from each bar (Separate on Grid); nothing moves, a track means all its clips, --from/--to only inside those bars
