@@ -200,7 +200,7 @@ pub fn merge_versions(a: &[LocalVersion], b: &[LocalVersion]) -> Vec<LocalVersio
 // ---------- save ----------
 
 fn togeda_files_newest(dir: &Path) -> Vec<(String, f64)> {
-    let mut v: Vec<(String, f64)> = fs::read_dir(dir).map(|r| r.filter_map(|e| e.ok()).map(|e| e.file_name().to_string_lossy().to_string()).filter(|n| n.ends_with(".togeda"))
+    let mut v: Vec<(String, f64)> = fs::read_dir(dir).map(|r| r.filter_map(|e| e.ok()).map(|e| e.file_name().to_string_lossy().to_string()).filter(|n| n.ends_with(".togeda") && !togeda_project::check::is_kept_copy(n))
         .map(|n| { let t = stamp(&dir.join(&n)).0; (n, t) }).collect()).unwrap_or_default();
     v.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
     v
