@@ -1,0 +1,48 @@
+//! Projects kept open by `togeda serve` (togeda.ts openKept): a serve opens a project once and opens it again only when
+//! its file changed on disk since (the window wrote it, another togeda), so repeated commands skip reading the
+//! zip, importing the Loro documents and reading the song. A failed run, a `--dry-run` and a command that left
+//! unsaved edits in the document drop the project: the next command opens the file again.
+use crate::project::{freshen, open_with, stamp, Open};
+use crate::util::SERVING;
+use anyhow::Result;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::Ordering;
+use std::sync::Mutex;
+
+/// An opened project. A serve runs one command at a time (its queue), so a project is only ever touched by one thread
+/// at once, though a request's thread isn't always the one that kept it.
+struct Slot(Open);
+unsafe impl Send for Slot {}
+
+/// Projects a serve keeps at most (the oldest go first when it has more).
+const MAX: usize = 8;
+static KEPT: Mutex<Vec<(PathBuf, (f64, i64), Slot)>> = Mutex::new(Vec::new());
+
+/// The project to run on: the one kept for `file` when the file is as it was left, else the file opened again.
+pub fn take(path: &str, file: &Path) -> Result<Open> {
+    if !SERVING.load(Ordering::Relaxed) { return open_with(path, true); }
+    freshen(file);
+    let now = stamp(file);
+    let kept = { let mut k = KEPT.lock().unwrap_or_else(|e| e.into_inner()); k.iter().position(|(f, _, _)| f == file).map(|i| k.remove(i)) };
+    if let Some((_, at, Slot(mut o))) = kept {
+        if at == now {
+            // what the last run carried over
+            o.read = Some(now);
+            o.read_only = false; o.comments_changed = false; o.parts_changed = false;
+            o.ed.refused = None;
+            return Ok(o);
+        }
+    }
+    open_with(path, false)
+}
+
+/// Keeps the project for the next command (under a serve; anywhere else it is just dropped by the caller).
+pub fn put(o: Open) {
+    if !SERVING.load(Ordering::Relaxed) { return; }
+    let at = stamp(&o.file);
+    let mut k = KEPT.lock().unwrap_or_else(|e| e.into_inner());
+    k.retain(|(f, _, _)| *f != o.file);
+    if k.len() >= MAX { k.remove(0); }
+    k.push((o.file.clone(), at, Slot(o)));
+}

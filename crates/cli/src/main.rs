@@ -15,6 +15,8 @@ mod jsonparse;
 mod live;
 mod serve;
 mod tui;
+mod kept;
+mod edit_places;
 mod kit_tracks;
 mod patterns;
 mod patterns_fetch;
@@ -222,6 +224,10 @@ fn new_project(a: &Args, agent: &str) -> Result<String> {
 /// An opened project, left to the OS when the process ends after its command (it is freed piece by piece otherwise),
 /// but freed when `togeda serve` runs the command: that process goes on.
 struct Hold(std::mem::ManuallyDrop<Open>);
+impl Hold {
+    /// The project itself, to be kept (a Hold is only for leaving it to the OS).
+    fn take(self) -> Open { let o = unsafe { std::ptr::read(&*self.0) }; std::mem::forget(self); o }
+}
 impl std::ops::Deref for Hold { type Target = Open; fn deref(&self) -> &Open { &self.0 } }
 impl std::ops::DerefMut for Hold { fn deref_mut(&mut self) -> &mut Open { &mut self.0 } }
 impl Drop for Hold { fn drop(&mut self) { if SERVING.load(Ordering::Relaxed) { unsafe { std::mem::ManuallyDrop::drop(&mut self.0) } } } }
@@ -292,7 +298,7 @@ pub(crate) fn run(mut argv: Vec<String>) -> Result<String> {
     let file = song_file_of(&path)?;
     let _run = if op.write { Some(run_lock(&file)?) } else { None };
     // The process ends after this command: leave the opened project to the OS instead of freeing it piece by piece.
-    let mut o = Hold(std::mem::ManuallyDrop::new(open(&path)?));
+    let mut o = Hold(std::mem::ManuallyDrop::new(kept::take(&path, &file)?));
     o.agent = agent.clone();
     o.what = what_of(&cmd, &rest.iter().filter(|x| **x != path).cloned().collect::<Vec<_>>());
     o.ed.doc.set_record_timestamp(true);
@@ -319,8 +325,11 @@ pub(crate) fn run(mut argv: Vec<String>) -> Result<String> {
         if o.ed.doc.oplog_vv() == before && !o.comments_changed && !o.parts_changed { bail!("nothing changed (a protected track, or the same value)"); }
         save(&mut o)?;
     }
-    if as_json && cmd == "info" { let sg = o.ed.song(); return Ok(wrap(data(&o, &sg), chg.as_ref())); }
-    Ok(if !as_json && !dry { r.plain() } else { wrap(r.to_j(), chg.as_ref()) })
+    let out = if as_json && cmd == "info" { let sg = o.ed.song(); wrap(data(&o, &sg), chg.as_ref()) }
+        else if !as_json && !dry { r.plain() } else { wrap(r.to_j(), chg.as_ref()) };
+    // Under a serve the project stays open for the next command: saved, or not changed at all.
+    if !dry && ((op.write && !o.read_only) || o.ed.doc.oplog_vv() == before) { kept::put(o.take()); }
+    Ok(out)
 }
 
 /// `words()` of togeda.ts: a line split like a shell does (quotes, backslashes).

@@ -211,14 +211,23 @@ projects kept open between requests (a Rust open is a few ms, so each request op
 chains (needs `warm`, which isn't ported). `serve` and `tui` refuse a run with TOGEDA_GUARD set (see the guard below). Tests: tests/serve_watch.rs
 
 chains (needs `warm`). `serve` and `tui` refuse a run with TOGEDA_GUARD set. Tests: tests/serve_watch.rs
+
+background (`TOGEDA_AUTOSERVE=0` and `TOGEDA_NO_SERVE=1` stop that), as client.mjs does for Node. Projects stay open
+between requests as in Node (src/kept.rs: a project's single-project commands reuse the opened documents while its file's
+time and size are as the last command left them; a failed run, `--dry-run` or unsaved edits drop it; at most 8). Not ported of
+serve: the warm-up of plug-in chains (needs `warm`, which isn't ported). `serve` and `tui` refuse a run with TOGEDA_GUARD set. Tests: tests/serve_watch.rs
 starts the Node CLI beside the Rust one (TOGEDA_NODE names its togeda.mjs) and compares watch's lines and serve's answers.
 
-`tui` (src/tui.rs): the Arrangement, Mix and Comments views, help, mute/fader/pan keys, comment/reply/ask Claude, redraw when the
-file changes; plain ANSI over libc termios (no UI library, so deny.toml and `cargo xtask licenses` are untouched). tests/tui_pty.rs
-runs it and the Node one in a pseudo-terminal and compares the last frame byte for byte. Not ported of tui: the Notes and
-Plug-ins views, play and bounce (they need `grid`, `plugins`, `fx`, `bounce`), Keep/Revert (`taste decide`) and the purple tint of
-the bars an open agent edit changed (`editPlaces`); those keys say so on the message line, and Tab goes round the three views
-that exist.
+`tui` (src/tui.rs): all five views (Arrangement, Mix, Comments, Notes through `grid`, Plug-ins through `plugins` and `fx`),
+help, play and pause (Space bounces the mix through `bounce`, then plays it from the first bar in view with afplay, as Node
+does; ←→ jump 4 bars, s stops), mute/fader/pan keys, comment/reply/ask Claude, Keep/Revert (`taste decide`, src/taste_decide.rs:
+also usable as a command), the purple tint on the bars an open agent edit changed (src/edit_places.rs, agentEdits.ts
+`editPlaces`), redraw when the file changes; plain ANSI over libc termios (no UI library, so deny.toml and
+`cargo xtask licenses` are untouched). tests/tui_pty.rs runs it and the Node one in a pseudo-terminal and compares the last
+frame byte for byte, for each view, plug-in parameters (a slot written into the file, there being no plug-in host), play (the
+parity run's stand-in render tool and an afplay that waits), Keep/Revert and the tint. `b` (bounce and measure) calls
+`analyze`, which is ported on another branch; until it lands there the key shows the "no command" error. The rest of
+`taste` (profiles, learn, rank) isn't ported; `taste decide` is.
 
 Next in line: `words` hearing the project (needs `bounce` and the ear analysis), the rest of `tui`.
 
@@ -240,6 +249,8 @@ lines when `TOGEDA_LISTEN_OFF` is set or togeda-listen isn't there). Not ported,
 - a project with a playing instrument in `listen` / `taste check` (printing needs the plug-in host: `bounce` says so).
 Tests: parity steps `listen`, `taste` and `words` use `parity/fake-render-ear.mjs` (a made-up `ear` and, with `FAKE_EAR=1`, `music`
 with an ear of 6 to 35 bars).
+
+Next in line: `words` hearing the project (needs `bounce` and the ear analysis), `offer`'s level matching.
 
 Inside the ported commands:
 

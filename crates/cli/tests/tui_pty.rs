@@ -1,6 +1,7 @@
 //! `togeda tui` in a pseudo-terminal (100 x 30): the Rust one and, where it runs here, the Node one (TOGEDA_NODE names
 //! its togeda.mjs) are fed the same keys over the same project, and the last frame each drew is compared byte for byte.
-//! Notes, Plug-ins, play and bounce are not ported (their keys say so), so the keys here keep to the other views.
+//! The five views, play (togeda-render is the parity run's stand-in and afplay a script that sleeps), Keep/Revert and the
+//! tint of an open agent edit are each compared; `b` (bounce and measure) needs `analyze`, which is not in this tree.
 use std::io::Read;
 use std::os::fd::FromRawFd;
 use std::os::unix::process::CommandExt;
@@ -54,6 +55,13 @@ fn frame(cmd: &str, pre: &[String], dir: &Path, keys: &[&str]) -> String {
     let ws = libc::winsize { ws_row: 30, ws_col: 100, ws_xpixel: 0, ws_ypixel: 0 };
     assert_eq!(unsafe { libc::openpty(&mut master, &mut slave, std::ptr::null_mut(), std::ptr::null(), &ws) }, 0);
     let mut c = Command::new(cmd);
+    // A stand-in togeda-render, and an afplay that only waits (the bounce is real, the sound is not).
+    let bin = dir.parent().unwrap().join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    std::fs::write(bin.join("afplay"), "#!/bin/sh\nexec sleep 30\n").unwrap();
+    std::fs::set_permissions(bin.join("afplay"), std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    let render = Path::new(env!("CARGO_MANIFEST_DIR")).join("parity/fake-render.sh");
+    c.env("PATH", format!("{}:{}", bin.display(), std::env::var("PATH").unwrap_or_default())).env("TOGEDA_RENDER", render);
     c.args(pre).arg("tui").arg(dir).env("HOME", &home).env("TERM", "xterm-256color").env("COLORTERM", "truecolor").env("TOGEDA_NO_WINDOW", "1").env("TOGEDA_AUTOSERVE", "0").env("TOGEDA_NO_SERVE", "1").env_remove("NO_COLOR").env_remove("TOGEDA_GUARD");
     unsafe {
         c.stdin(Stdio::from_raw_fd(libc::dup(slave))).stdout(Stdio::from_raw_fd(libc::dup(slave))).stderr(Stdio::from_raw_fd(libc::dup(slave)));
@@ -80,12 +88,37 @@ fn frame(cmd: &str, pre: &[String], dir: &Path, keys: &[&str]) -> String {
     text[start..end].to_string()
 }
 
-fn compare(name: &str, keys: &[&str]) -> String {
+/// A plug-in on the first track with a few parameters (there is no plug-in host here): its slot and parameter list written
+/// straight into the project's file.
+fn add_plugin(dir: &Path) {
+    use togeda_project::edit::{fx::{FxParam, NewFx}, Editor, Env};
+    let file = std::fs::read_dir(dir).unwrap().filter_map(|e| e.ok()).map(|e| e.path()).find(|p| p.extension().is_some_and(|x| x == "togeda")).unwrap();
+    let parts = togeda_project::file::read_parts(&file).unwrap();
+    let mut ed = Editor::open(&file, "agent", Env::real()).unwrap();
+    let bass = ed.song().tracks[0].id.clone();
+    ed.add_fx(&bass, &NewFx { key: "p1".into(), plugin: "Test:Eq:1".into(), name: "Test EQ".into(), vendor: "Togeda".into(), format: "AU".into(), inst: false }, true);
+    let ps = |v: &[(&str, &str, &str, &str)]| v.iter().map(|(id, n, u, t)| FxParam { id: id.to_string(), name: n.to_string(), unit: u.to_string(), text: t.to_string(), steps: 0, v: 0.5 }).collect::<Vec<_>>();
+    ed.set_fx_state(&bass, "p1", "Test:Eq:1", "state", &ps(&[("0", "Low Gain", "dB", "-3.5"), ("1", "Mid Freq", "Hz", "1200"), ("2", "Output", "", "0 dB"), ("3", "Bypass", "", "Off")]));
+    ed.set_fx_param(&bass, "p1", "0", 0.25, true);
+    ed.save(&file, parts.project.as_deref(), parts.name.as_deref().unwrap_or("Frame"), 1.0, parts.plugins, parts.versions).unwrap();
+}
+/// An agent's edit: Claude writes a two-bar MIDI clip on Keys (bars 5-6), as a named run.
+fn agent_edit(dir: &Path) {
+    let d = dir.to_str().unwrap();
+    togeda(&["midi", d, "Keys", "--at", "5", "--bars", "2", "--notes", r#"[{"pitch":"D3","at":0,"length":1},{"pitch":"F3","at":4,"length":2}]"#, "--agent", "Claude"]);
+}
+
+fn compare(name: &str, keys: &[&str]) -> String { compare_with(name, keys, &|_| {}) }
+fn compare_with(name: &str, keys: &[&str], prep: &dyn Fn(&Path)) -> String {
     let root = scratch(name);
-    let rust = frame(RS, &[], &project(&root, "rs"), keys);
+    let rs = project(&root, "rs");
+    prep(&rs);
+    let rust = frame(RS, &[], &rs, keys);
     if let Some(node) = node_cli() {
-        let n = frame("node", &[node.to_string_lossy().to_string()], &project(&root, "js"), keys);
-        assert_eq!(rust.replace('\x1b', "ESC"), n.replace('\x1b', "ESC"), "{name}: frames differ");
+        let js = project(&root, "js");
+        prep(&js);
+        let n = frame("node", &[node.to_string_lossy().to_string()], &js, keys);
+        if rust != n { panic!("{name}: frames differ\n--- rust\n{}\n--- node\n{}\n--- raw rust\n{}\n--- raw node\n{}", plain(&rust), plain(&n), rust.replace('\x1b', "ESC"), n.replace('\x1b', "ESC")); }
     } else { eprintln!("(no Node togeda here: the Rust frame is checked alone)"); }
     rust
 }
@@ -127,4 +160,66 @@ fn arrangement_keys() {
 #[test]
 fn comment_typed_in_the_arrangement() {
     compare("typed", &["c", "hi there"]);
+}
+
+#[test]
+fn notes_view() {
+    // on an audio track, then a MIDI track, a bar on, back, and from the arrangement with enter
+    let a = compare("notes-audio", &["4"]);
+    assert!(plain(&a).contains("Pick a MIDI track"));
+    let n = compare("notes-midi", &["\x1b[B", "\x1b[B", "4"]);
+    assert!(plain(&n).contains("Keys"), "{}", plain(&n));
+    compare("notes-bar", &["\x1b[B", "\x1b[B", "4", "\x1b[C", "\x1b[C", "\x1b[D"]);
+    compare("notes-enter", &["\x1b[B", "\x1b[B", "\r"]);
+    compare("notes-tab", &["\t", "\t", "\t"]);
+}
+
+#[test]
+fn plugins_view() {
+    let e = compare("fx-empty", &["5"]);
+    assert!(plain(&e).contains("No plug-ins"));
+    compare("fx-find", &["5", "a", "eq"]);
+    compare("fx-find-cancel", &["5", "a", "x", "\x1b"]);
+    let add = |d: &Path| add_plugin(d);
+    let f = compare_with("fx-chain", &["5"], &add);
+    assert!(plain(&f).contains("Test EQ"), "{}", plain(&f));
+    compare_with("fx-params", &["5", "\r"], &add);
+    compare_with("fx-param-down", &["5", "\r", "\x1b[B", "\x1b[B"], &add);
+    compare_with("fx-param-filter", &["5", "\r", "/", "fre"], &add);
+    compare_with("fx-param-filter-done", &["5", "\r", "/", "fre", "\r"], &add);
+    compare_with("fx-param-back", &["5", "\r", "\x1b"], &add);
+    compare_with("fx-param-value", &["5", "\r", "\r"], &add);
+    compare_with("fx-bypass", &["5", " "], &add);
+    compare_with("fx-track", &["5", "\x1b[C"], &add);
+    compare_with("fx-mix", &["2"], &add);
+}
+
+#[test]
+fn play_and_pause() {
+    // the bounce is the stand-in render tool's, the player an afplay that waits
+    let p = compare("play", &[" "]);
+    assert!(plain(&p).contains("▶ bar 1"), "{}", plain(&p));
+    let q = compare("play-pause", &[" ", " "]);
+    assert!(plain(&q).contains("❚❚ bar 1"), "{}", plain(&q));
+    compare("play-stop", &[" ", "s"]);
+    compare("play-jump", &[" ", "\x1b[C"]);
+    compare("play-jump-back", &[" ", "\x1b[C", "\x1b[D"]);
+}
+
+#[test]
+fn keep_and_revert() {
+    // (the commands made from here are "you"'s runs too: Keep takes the last one)
+    let none = compare("keep-you", &["3", "k"]);
+    assert!(plain(&none).contains("kept you: "), "{}", plain(&none));
+    // a second Keep takes the one before, and a third has nothing left once every run is decided
+    compare("keep-twice", &["3", "k", "k"]);
+    compare_with("keep", &["3", "k"], &agent_edit);
+    compare_with("revert", &["r"], &agent_edit);
+}
+
+#[test]
+fn agent_edit_tint() {
+    let f = compare_with("tint", &[], &agent_edit);
+    assert!(f.contains("48;2;58;47;107"), "the purple ground: {f}");
+    compare_with("tint-mix", &["2"], &agent_edit);
 }

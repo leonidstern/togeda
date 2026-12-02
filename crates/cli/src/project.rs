@@ -70,9 +70,11 @@ pub fn main_file_of(path: &str) -> Result<PathBuf> {
     bail!("no project at {path} (a project folder or a .togeda file)")
 }
 
-pub fn open(path: &str) -> Result<Open> {
+pub fn open(path: &str) -> Result<Open> { open_with(path, true) }
+/// `open`; `fresh` false when the caller has just asked the window to write (a project kept open by a serve).
+pub fn open_with(path: &str, fresh: bool) -> Result<Open> {
     let file = song_file_of(path)?;
-    freshen(&file);
+    if fresh { freshen(&file); }
     let parts = read_parts(&file)?;
     let doc = LoroDoc::new();
     doc.import(&parts.song).map_err(|e| anyhow!("song.loro: {e}"))?;
@@ -131,7 +133,7 @@ pub fn ask_window_full(dir: &Path, ask: &Ask, wait_ms: u64) -> Result<togeda_pro
 }
 /// `freshen`: the window writes the song now when it has it open, so this run reads the person's latest; and says
 /// once, loudly, when its page is too old to.
-fn freshen(file: &Path) {
+pub fn freshen(file: &Path) {
     let Some(dir) = file.parent() else { return };
     // Nothing unsaved in the window (its heartbeat says so): the file is what it has, no need to ask.
     if window_has(dir) && heartbeat(dir).is_none_or(|h| h["dirty"].as_bool() != Some(false)) {
