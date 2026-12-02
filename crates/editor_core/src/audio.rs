@@ -100,6 +100,8 @@ pub struct AudioStatus {
     pub notes: Vec<String>,
     /// Files the app said it doesn't have, so each is said once.
     pub said_missing: Vec<String>,
+    /// Of those, the ones not said yet: one line for all of them at `take_notes` (states come 20 times a second).
+    pub missing_new: usize,
     /// Counts every change, so a view redraws only when something it shows moved.
     pub stamp: u64,
 }
@@ -231,11 +233,16 @@ impl AudioStatus {
     pub fn note_missing(&mut self, hashes: &[String]) {
         let fresh: Vec<&String> = hashes.iter().filter(|h| !self.said_missing.contains(h)).collect();
         if fresh.is_empty() { return; }
-        self.notes.push(missing_line(fresh.len()));
+        self.missing_new += fresh.len();
         self.said_missing.extend(fresh.into_iter().cloned());
     }
-    /// The lines waiting for the info bar, oldest first.
-    pub fn take_notes(&mut self) -> Vec<String> { std::mem::take(&mut self.notes) }
+    /// The lines waiting for the info bar, oldest first, each said once (the same error again, files counted together).
+    pub fn take_notes(&mut self) -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        for l in std::mem::take(&mut self.notes) { if !out.contains(&l) { out.push(l); } }
+        if self.missing_new > 0 { out.push(missing_line(std::mem::take(&mut self.missing_new))); }
+        out
+    }
     /// Calibrate starts (false when one already runs).
     pub fn calibrate_begin(&mut self) -> bool {
         if self.calibration == Calibration::Running { return false; }
@@ -400,6 +407,11 @@ mod tests {
         assert_eq!(st.take_notes(), vec!["A file of this project isn't in its folder yet, so it plays silent in Native. Togeda copies them there within a minute.".to_string()]);
         st.take(&state(&["h1", "h2", "h3"]));
         assert_eq!(st.take_notes(), vec!["2 files of this project aren't in its folder yet, so they play silent in Native. Togeda copies them there within a minute.".to_string()]);
+        // Files coming in one state at a time, and an error said again after another: one line each.
+        for h in ["h4", "h5", "h6", "h7"] { st.take(&state(&[h])); }
+        st.notes.extend(["Gone".to_string(), "Back".to_string(), "Gone".to_string()]);
+        assert_eq!(st.take_notes(), vec!["Gone".to_string(), "Back".to_string(),
+            "4 files of this project aren't in its folder yet, so they play silent in Native. Togeda copies them there within a minute.".to_string()]);
     }
 
     #[test]

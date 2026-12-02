@@ -2430,6 +2430,10 @@ bool Bridge::handleSongs(const SessionPtr& sp, const std::string& t, const json&
         // An alternative (Leo 2026-11-30, version control recs): kept in its song's folder, Alternatives/<name>/.
         const fs::path dir = songs_->open(project, str(msg, "name", 500), error, str(msg, "altOf", 100));
         if (dir.empty()) return fail("song-folder", error);
+        // Sounds put in Audio Files by someone else (a project `togeda new` made, an agent's import): known by their
+        // hash before the engine looks for them, else they play silent as "not in its folder yet". The native window
+        // sends no songCheck, which did this for the web page.
+        songs_->adoptAudio(project);
         if (const auto o = openSongs_.find(s.conn->id); o != openSongs_.end() && o->second.project != project) songEnd(s.conn->id);
         openSongs_[s.conn->id] = OpenSong{project};  // inbox said again by its next songCheck; dirty until the page says it wrote
         // Opened in place: this page writes beside its file (exports, prints, the heartbeat), even when another tab

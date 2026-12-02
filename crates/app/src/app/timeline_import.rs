@@ -171,11 +171,11 @@ impl Timeline {
                         this.show_track(&first);
                     }
                     lines.push(pi::done_line(&inc, &done));
-                    this.status(lines.join(" "));
+                    this.status(said_once(&lines));
                     cx.notify();
                 });
             }
-            let _ = this.update(cx, |this, cx| { this.status(lines.join(" ")); cx.notify(); });
+            let _ = this.update(cx, |this, cx| { this.status(said_once(&lines)); cx.notify(); });
             IMPORTING.store(false, Ordering::SeqCst);
         }).detach();
     }
@@ -445,6 +445,13 @@ pub(super) async fn ingest(paths: &[PathBuf], folder: &std::path::Path, rate: f6
 }
 
 /// The line for files that didn't come in: "Couldn't add 2 files: a.wav: …; b.m4a: …".
+/// Lines for the status, a line said again left out (several files failing the same way said it once each).
+fn said_once(lines: &[String]) -> String {
+    let mut out: Vec<&str> = Vec::new();
+    for l in lines { if !out.contains(&l.as_str()) { out.push(l); } }
+    out.join(" ")
+}
+
 pub(super) fn fails_line(fails: &[String]) -> String {
     if fails.is_empty() { return String::new(); }
     format!("Couldn't add {} file{}: {}.", fails.len(), if fails.len() == 1 { "" } else { "s" }, fails.join("; "))
