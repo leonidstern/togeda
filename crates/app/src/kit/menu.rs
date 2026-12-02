@@ -48,6 +48,27 @@ impl MenuItem {
     }
 }
 
+/// The row a path names ("Ask Agent…", or "Timebase › Set All Tracks to Bars" into a submenu), with whether it is
+/// greyed and what it does: shots' `pick:` runs a menu's row the way a click on it (ours or the Mac's) does.
+pub fn find(items: &[MenuItem], path: &str) -> Option<(bool, Rc<dyn Fn(&mut Window, &mut App)>)> {
+    let (head, rest) = match path.split_once('›') { Some((a, b)) => (a.trim(), Some(b.trim())), None => (path.trim(), None) };
+    items.iter().find_map(|it| match (it, rest) {
+        (MenuItem::Item { label, disabled, act, .. }, None) if label.as_ref() == head => Some((*disabled, act.clone())),
+        (MenuItem::Sub { label, items }, Some(r)) if label.as_ref() == head => find(items, r),
+        _ => None,
+    })
+}
+
+/// The rows' words, a submenu's as "Sub › Row", a greyed row with " (grey)" after it (shots' `state`).
+pub fn labels(items: &[MenuItem]) -> Vec<String> {
+    items.iter().flat_map(|it| match it {
+        MenuItem::Item { label, disabled, .. } => vec![if *disabled { format!("{label} (grey)") } else { label.to_string() }],
+        MenuItem::Sub { label, items } => labels(items).into_iter().map(|l| format!("{label} › {l}")).collect(),
+        MenuItem::Colors { label, .. } => vec![label.to_string()],
+        _ => vec![],
+    }).collect()
+}
+
 /// Greys each row whose words `off` names (a command that can't run now), in submenus too; a row grey already stays.
 pub fn grey(items: Vec<MenuItem>, off: &dyn Fn(&str) -> bool) -> Vec<MenuItem> {
     items.into_iter().map(|it| match it {
@@ -350,5 +371,20 @@ mod tests {
         assert_eq!(spec, "I\t0\t0\t0\t\tSplit Here\n-\nS\tFades\nI\t1\t0\t0\td\tFade In\nE\nI\t0\t1\t1048576\tv\tPaste\nC\tTrack Color\t-:1,f18701:0\n");
         assert_eq!(acts.len(), 5, "a color row takes a number per square");
         assert_eq!(key_equivalent("Option+Shift+←"), ((1 << 19) | (1 << 17), "\u{f702}".into()));
+    }
+
+    #[test]
+    fn a_path_finds_a_row_in_a_submenu_and_labels_name_every_row() {
+        let items = vec![
+            MenuItem::new("Rename Track…", |_, _| {}),
+            MenuItem::sub("Timebase", vec![MenuItem::new("Set All Tracks to Bars", |_, _| {}).disabled(true)]),
+            MenuItem::Divider,
+            MenuItem::new("Ask Agent…", |_, _| {}),
+        ];
+        assert!(find(&items, "Ask Agent…").is_some_and(|(grey, _)| !grey));
+        assert!(find(&items, "Timebase › Set All Tracks to Bars").is_some_and(|(grey, _)| grey));
+        assert!(find(&items, "Set All Tracks to Bars").is_none(), "a submenu's row needs its path");
+        assert!(find(&items, "Timebase").is_none(), "a submenu is not a row to run");
+        assert_eq!(labels(&items), ["Rename Track…", "Timebase › Set All Tracks to Bars (grey)", "Ask Agent…"]);
     }
 }

@@ -12,6 +12,9 @@ BIN="$ROOT/target/release"
 [ "${NO_BUILD:-0}" = 1 ] || cargo build --release -q --manifest-path "$ROOT/Cargo.toml" -p gpui-timeline --features shots --bin shots --bin mkproject
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
+# A fresh home: per-person settings (the side panel left open, a loop) don't leak in from earlier runs or the Mac's.
+export HOME="$TMP/home"
+mkdir -p "$HOME"
 "$BIN/mkproject" "$TMP/made" --demo >/dev/null
 if [ $# -gt 0 ]; then FILES=("$@"); else FILES=("$HERE"/*.test); fi
 fails=0

@@ -255,6 +255,8 @@ impl SidePanel {
             opened_at: super::now_ms(), back: Default::default(), _subs: subs }
     }
     pub fn kind(&self) -> Kind { self.kind }
+    /// The Chat box's words (shots' `chat_box`).
+    pub fn box_text(&self, cx: &App) -> String { self.field.read(cx).text().to_string() }
     /// File › Save Version…: the Versions tab with its name field focused.
     pub fn save_version(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.show("versions", cx);

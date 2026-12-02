@@ -63,7 +63,7 @@ impl Timeline {
         self.process_open(None, cx);
     }
     /// Whether the floating panel shows.
-    pub(super) fn process_shown(&self) -> bool { self.process.as_ref().is_some_and(|p| p.shown) }
+    pub(in crate::app) fn process_shown(&self) -> bool { self.process.as_ref().is_some_and(|p| p.shown) }
     /// Another panel opens or Esc: the panel goes; a pick the column holds stays (Edit Settings' doesn't).
     pub(super) fn process_hide(&mut self, cx: &mut Context<Self>) {
         match self.process.as_mut() {
