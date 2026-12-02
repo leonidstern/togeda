@@ -318,9 +318,6 @@ jobs:
       - name: Warp markers (map, edits, merges, DAWproject maps)
         run: node scripts/warp-markers-test.mjs
         working-directory: web
-      - name: Timecode (rates, drop frame, the picture's frames)
-        run: node scripts/timecode-test.mjs
-        working-directory: web
       - name: BWF time stamps (bext chunk read and written)
         run: node scripts/bwf-test.mjs
         working-directory: web

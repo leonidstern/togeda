@@ -251,8 +251,7 @@ impl Timeline {
         let Some(f) = self.facts(cx) else { return String::new() };
         let beat = (self.view.x_beats + (x - self.view.lanes_x()) as f64 / self.view.ppb).max(0.0);
         let secs = pm::secs_of_beat(&f.song, beat);
-        let frame = ((secs - f.at) * f.rate.fps).floor();
-        format!("Picture {}: click to see this frame · right-click for the picture track's menu", crate::panels::timecode::frames_to_tc((f.tc + frame).max(0.0), f.rate))
+        format!("Picture {}: click to see this frame · right-click for the picture track's menu", crate::panels::timecode::tc_at(f.tc, f.at, f.rate, secs))
     }
 
     fn pop_menu(&mut self, cut: bool, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {

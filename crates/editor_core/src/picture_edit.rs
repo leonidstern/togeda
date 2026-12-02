@@ -5,6 +5,13 @@ use crate::panels::timecode::{frames_to_tc, nominal, tc_to_frames, Rate, RATES};
 use project::tempo::TempoMap;
 use serde_json::{json, Value};
 
+/// The picture's timecode with the song at `beat` (web ToolbarTimecode): the picture's first frame, timecode `tc` (in
+/// frames), plays at the song's `videoAt` seconds.
+pub fn tc_at_beat(song: &project::Song, rate: Rate, tc: f64, beat: f64) -> String {
+    let secs = match &song.tempo { Some(m) => m.frame_at(beat * project::PPQ) / song.rate.max(1.0), None => beat * 60.0 / song.bpm.max(1.0) };
+    crate::panels::timecode::tc_at(tc, song.picture.at, rate, secs)
+}
+
 /// The listed rate nearest `fps` (23.976 for 23.98, 25 for 25.0...), drop frame only where it can be.
 pub fn nearest_rate(fps: f64, df: bool) -> Rate {
     let mut best = RATES[1].2;
@@ -229,6 +236,17 @@ pub fn dock_height(pic_h: u32, scale: f64, room: f32) -> f32 { ((pic_h as f64 * 
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_toolbars_timecode_counts_from_where_the_picture_starts_in_seconds() {
+        let mut ed = project::edit::Editor::new(loro::LoroDoc::new(), None, "anna", project::edit::Env::fixed(1_700_000_000_000.0));
+        ed.set_meta("videoAt", Some(&serde_json::json!(2.0)));
+        let song = ed.song();
+        let r = super::RATES[2].2; // 25 fps, 120 BPM: a beat is half a second
+        assert_eq!(super::tc_at_beat(&song, r, 25.0 * 3600.0, 4.0), "01:00:00:00", "the picture starts 2 s in");
+        assert_eq!(super::tc_at_beat(&song, r, 25.0 * 3600.0, 6.0), "01:00:01:00");
+        assert_eq!(super::tc_at_beat(&song, r, 25.0 * 3600.0, 4.0 + 1.5 / 12.5), "01:00:00:01", "half way through a frame is that frame");
+    }
+
     use super::*;
 
     const R24: Rate = Rate { fps: 24.0, df: false };
