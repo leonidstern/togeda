@@ -7,7 +7,7 @@ use crate::looping::{BARS_END, MARKERS_H};
 use gpui::{AnyElement, App, BorderStyle, Bounds, Context, Corners, Edges, Hsla, IntoElement, ParentElement, Pixels, Styled, Window, canvas, div, fill, point, px, quad, size, transparent_black};
 
 #[derive(Clone, Copy, PartialEq)]
-enum Head { Now, Thin, Accent, Glow, Live, Logic, Tracks }
+enum Head { Now, Thin, Accent, Glow, Live, Logic, Tracks, Tri(u8) }
 
 fn r(x: f32, y: f32, w: f32, h: f32) -> Bounds<Pixels> { Bounds::new(point(px(x), px(y)), size(px(w.max(0.0)), px(h.max(0.0)))) }
 fn block(window: &mut Window, x: f32, y: f32, w: f32, h: f32, c: Hsla) { window.paint_quad(fill(r(x, y, w, h), c)); }
@@ -61,6 +61,32 @@ fn paint_head(look: Head, window: &mut Window, x: f32, ruler: (f32, f32), cap: f
         Head::Logic => {
             // Logic: a thin line with a small flag at the top of the ruler.
             window.paint_quad(quad(r(x - 4.0, cap, 9.0, 11.0), Corners::all(px(theme::R1)), white, Edges::default(), transparent_black(), BorderStyle::default())); // ds-ok: the flag, 9 x 11
+            block(window, x, cap, 1.0, foot - cap, white);
+            block(window, x, lt, 1.0, lb - lt, fg);
+        }
+        // PH1 with another head (Leo 2026-12-02, "i like this one but explore more options on triangle").
+        Head::Tri(k) => {
+            match k {
+                1 => tri(window, x, cap, 7.0, 5.0, white), // ds-ok: small, 7 x 5
+                2 => tri(window, x, cap, 14.0, 6.0, white), // ds-ok: wide and flat, 14 x 6
+                3 => tri(window, x, cap, 8.0, 11.0, white), // ds-ok: narrow and tall, 8 x 11
+                4 => {
+                    // a pentagon: a square head with a point (Pro Tools' and Logic's playhead caps)
+                    block(window, x - 4.0, cap, 9.0, 5.0, white); // ds-ok: the head's square part, 9 x 5
+                    tri(window, x, cap + 5.0, 9.0, 4.0, white); // ds-ok: its point, 4 tall
+                }
+                5 => {
+                    // outlined: the edge only, the line through it
+                    let mid = x + 0.5; // ds-ok: the line's center
+                    let mut pb = gpui::PathBuilder::stroke(px(theme::LINE_W));
+                    pb.move_to(point(px(mid - 5.0), px(cap + 0.5))); // ds-ok: today's 10 x 7
+                    pb.line_to(point(px(mid + 5.0), px(cap + 0.5)));
+                    pb.line_to(point(px(mid), px(cap + 7.0)));
+                    pb.close();
+                    if let Ok(p) = pb.build() { window.paint_path(p, white); }
+                }
+                _ => tri(window, x, foot - 8.0, 10.0, 7.0, white), // ds-ok: today's, moved down to the play strip's foot
+            }
             block(window, x, cap, 1.0, foot - cap, white);
             block(window, x, lt, 1.0, lb - lt, fg);
         }
@@ -149,5 +175,15 @@ pub fn playhead_options(lab: &mut Lab, _: &mut Window, _: &mut Context<Lab>) -> 
         .child(opt(lab, "PH5 · Live's: no line in the ruler, a triangle at its foot, the line in the lanes (rec)", Head::Live))
         .child(opt(lab, "PH6 · Logic's: a thin line with a small flag at the top of the ruler", Head::Logic))
         .child(opt(lab, "PH7 · the line in the track's color: darkened over its clips, as is over the roll; white in the ruler", Head::Tracks));
-    div().flex().flex_col().child(section("The playhead over the arrangement (left) and the P2 piano roll (right)", col)).into_any_element()
+    let heads = div().flex().flex_col()
+        .child(opt(lab, "T1 · now: 10 x 7", Head::Now))
+        .child(opt(lab, "T2 · smaller, 7 x 5", Head::Tri(1)))
+        .child(opt(lab, "T3 · wide and flat, 14 x 6", Head::Tri(2)))
+        .child(opt(lab, "T4 · narrow and tall, 8 x 11", Head::Tri(3)))
+        .child(opt(lab, "T5 · a pentagon: a square head with a point (rec)", Head::Tri(4)))
+        .child(opt(lab, "T6 · outlined", Head::Tri(5)))
+        .child(opt(lab, "T7 · today's, at the play strip's foot instead of its top", Head::Tri(6)));
+    div().flex().flex_col()
+        .child(section("PH1's head: triangle shapes", heads))
+        .child(section("The playhead over the arrangement (left) and the P2 piano roll (right)", col)).into_any_element()
 }
