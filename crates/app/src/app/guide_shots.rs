@@ -238,7 +238,9 @@ pub fn guide_shots() -> Result<()> {
         let path = out.join(format!("{}.png", s.name));
         let img = match (s.at, full) {
             (Some((x, y)), false) => {
-                let (w, h) = png_size(&path).filter(|_| s.crop.0 == 0).unwrap_or(s.crop);
+                // The size of the picture there, else of the guide's own (an empty --out, as the Mac run's).
+                let guide = Path::new("docs/guide/images").join(format!("{}.png", s.name));
+                let (w, h) = png_size(&path).or_else(|| png_size(&guide)).filter(|_| s.crop.0 == 0).unwrap_or(s.crop);
                 let (x, y) = ((x * 2.0) as u32, (y * 2.0) as u32);
                 let (w, h) = (w.min(img.width().saturating_sub(x)), h.min(img.height().saturating_sub(y)));
                 image::imageops::crop_imm(&img, x, y, w, h).to_image()
