@@ -3,7 +3,7 @@
 //! Drawn here in the kit's tokens; D1 and A1 are today's.
 use super::{Lab, say, section};
 use crate::kit::{icon::{self, Icon}, theme};
-use gpui::{AnyElement, Context, Div, IntoElement, ParentElement, Styled, Window, canvas, div, fill, point, px, size};
+use gpui::{AnyElement, Context, Div, IntoElement, ParentElement, Styled, Window, canvas, div, fill, point, px, size, prelude::FluentBuilder};
 
 fn well() -> Div { div().flex().items_center().h(px(theme::H_CTL)).px(theme::sp(3.)).gap(theme::sp(3.)).rounded(px(theme::R2)).bg(theme::ca(theme::EDGE, 0.5)) }
 fn big(s: &str) -> Div { div().text_size(px(theme::T_TITLE)).text_color(theme::c(theme::FG)).child(s.to_string()) }
@@ -31,6 +31,47 @@ fn auto_glyph() -> AnyElement {
         if let Ok(p) = pb.build() { window.paint_path(p, ink); }
         for (px_, py) in &pts[1..3] { window.paint_quad(fill(gpui::Bounds::new(point(px(x + px_ - 1.0), px(y + py - 1.0)), size(theme::sp(0.5), theme::sp(0.5))), ink)); }
     }).size(theme::sp(4.)).flex_none().into_any_element()
+}
+
+/// Loop icon drawings to pick from (Leo 2026-12-02, "still weird and small"): 1 px lines in a 20 pt box.
+#[derive(Clone, Copy)]
+enum LoopIcon { Cycle, Brace, Circle, Rect }
+fn loop_glyph(k: LoopIcon, ink: theme::Col) -> AnyElement {
+    canvas(|_, _, _| (), move |b, _, window, _| {
+        let (x, y) = (f32::from(b.origin.x), f32::from(b.origin.y));
+        let c = theme::c(ink);
+        let line = |window: &mut Window, pts: &[(f32, f32)]| {
+            let mut pb = gpui::PathBuilder::stroke(px(theme::LINE_W));
+            for (i, (a, bb)) in pts.iter().enumerate() { let p = point(px(x + a), px(y + bb)); if i == 0 { pb.move_to(p) } else { pb.line_to(p) } }
+            if let Ok(p) = pb.build() { window.paint_path(p, c); }
+        };
+        let arc = |cx: f32, cy: f32, r: f32, a0: f32, a1: f32| -> Vec<(f32, f32)> { (0..=16).map(|i| { let a = a0 + (a1 - a0) * i as f32 / 16.0; (cx + r * a.cos(), cy + r * a.sin()) }).collect() };
+        match k {
+            // Logic's Cycle: one closed loop, an arrowhead riding its top.
+            LoopIcon::Cycle => {
+                let mut p = arc(6.5, 10.0, 4.5, std::f32::consts::FRAC_PI_2, 1.5 * std::f32::consts::PI);
+                p.extend(arc(13.5, 10.0, 4.5, -std::f32::consts::FRAC_PI_2, std::f32::consts::FRAC_PI_2));
+                p.push(p[0]);
+                line(window, &p);
+                line(window, &[(9.0, 3.5), (11.0, 5.5), (9.0, 7.5)]);
+            }
+            // The loop brace: the ruler's loop bar, a line with its ends turned down.
+            LoopIcon::Brace => { line(window, &[(2.5, 13.0), (2.5, 7.0), (17.5, 7.0), (17.5, 13.0)]); line(window, &[(6.0, 10.5), (14.0, 10.5)]); }
+            // Two arrows chasing round a circle.
+            LoopIcon::Circle => {
+                use std::f32::consts::PI;
+                line(window, &arc(10.0, 10.0, 6.0, -PI * 0.9, -PI * 0.1));
+                line(window, &arc(10.0, 10.0, 6.0, PI * 0.1, PI * 0.9));
+                line(window, &[(13.8, 2.2), (15.6, 5.1), (12.4, 5.6)]);
+                line(window, &[(6.2, 17.8), (4.4, 14.9), (7.6, 14.4)]);
+            }
+            // Today's two arrows, drawn larger (16 pt wide) and taller.
+            LoopIcon::Rect => {
+                line(window, &[(3.0, 10.0), (3.0, 8.0), (4.5, 5.5), (15.5, 5.5), (13.0, 3.0)]);
+                line(window, &[(17.0, 10.0), (17.0, 12.0), (15.5, 14.5), (4.5, 14.5), (7.0, 17.0)]);
+            }
+        }
+    }).size(theme::sp(5.)).flex_none().into_any_element()
 }
 
 fn chip(s: &str) -> Div { div().flex().items_center().gap(theme::sp(1.)).h(px(theme::H_CTL_SM)).px(theme::sp(2.)).rounded(px(theme::R2)).bg(theme::c(theme::FILL_2)).text_size(px(theme::T_SM)).text_color(theme::c(theme::FG)).child(s.to_string()) }
@@ -87,7 +128,21 @@ pub fn toolbar_options(lab: &mut Lab, _: &mut Window, _: &mut Context<Lab>) -> A
     t = t.child(row(lab, "Transport", "C3 · Play green, Stop grey, Record red", div().flex().items_center().gap(theme::sp(2.)).child(colored(theme::LEVEL, theme::FG_2, theme::DANGER))));
     t = t.child(row(lab, "Transport", "C4 · all grey until on: Play lit green while playing, Record red while recording (Live)", div().flex().items_center().gap(theme::sp(2.))
         .child(colored(theme::FG_2, theme::FG_2, theme::FG_2)).child(small("stopped")).child(colored(theme::LEVEL, theme::FG_2, theme::FG_2)).child(small("playing"))));
+    // The loop button's icon, off and on (lit in the accent as the app lights it).
+    let lp = |g: &dyn Fn(theme::Col) -> AnyElement| {
+        let one = |on: bool| seg("lpi").child(item("1.1.1", 56.0)).child(div().flex().items_center().justify_center().w(px(36.0)).h(theme::sp(6.)).rounded(px(theme::R1)).when(on, |d| d.bg(theme::c(theme::ACCENT))).child(g(if on { theme::WHITE } else { theme::FG }))).child(item("4.0.0", 56.0));
+        div().flex().items_center().gap(theme::sp(4.)).child(one(false)).child(small("off")).child(one(true)).child(small("on"))
+    };
+    let app = |size: u8| move |c: theme::Col| icon::glyph(Icon::Loop, size).text_color(theme::c(c)).into_any_element();
+    let mut l = div().flex().flex_col();
+    l = l.child(row(lab, "Loop icon", "L1 · now: the icon set's two arrows at 16", lp(&app(16))));
+    l = l.child(row(lab, "Loop icon", "L2 · today's arrows redrawn taller, the full 20 pt", lp(&|c| loop_glyph(LoopIcon::Rect, c))));
+    l = l.child(row(lab, "Loop icon", "L3 · one closed loop with an arrow (Logic's Cycle)", lp(&|c| loop_glyph(LoopIcon::Cycle, c))));
+    l = l.child(row(lab, "Loop icon", "L4 · two arrows round a circle", lp(&|c| loop_glyph(LoopIcon::Circle, c))));
+    l = l.child(row(lab, "Loop icon", "L5 · the ruler's loop brace", lp(&|c| loop_glyph(LoopIcon::Brace, c))));
+    l = l.child(row(lab, "Loop icon", "L6 · the word Loop", lp(&|c| div().text_size(px(theme::T_SM)).text_color(theme::c(c)).child("Loop").into_any_element())));
     div().flex().flex_col()
+        .child(section("The loop button's icon", l))
         .child(section("The toolbar's middle, lined up", m))
         .child(section("The transport's colors", t))
         .child(section("The displays (counter, tempo, signature)", d))
