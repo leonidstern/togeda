@@ -128,6 +128,21 @@ int main() {
         for (float x : l) { finite = finite && std::isfinite(x); most = std::max(most, std::fabs(x)); }
         check(finite && most <= 4.0f, "a device that blows up stays finite and under +12 dBFS");
     }
+    {
+        // A delay time that is NaN or infinite (0/0, 1/0) reads as one sample: no crash, finite output.
+        for (const char* time : {"k0 k0 /", "k1 k0 /", "k0 k1 - k0 /"}) {
+            const std::string prog = std::string("TDV1\nname Odd\nnode delay 100\nin 0 i\nin 1 ") + time +
+                                     "\nin 2 k0\noutput 0\n";
+            auto p = makeDevice(prog, 48000, 128, err);
+            check(p != nullptr, "a delay with a computed time loads");
+            if (!p) continue;
+            std::vector<float> l(4800, 0.5f), r(4800, 0.5f);
+            run(*p, l, r);
+            bool finite = true;
+            for (float x : l) finite = finite && std::isfinite(x);
+            check(finite, "a NaN or infinite delay time stays finite");
+        }
+    }
     std::printf(failures ? "%d failed\n" : "all passed\n", failures);
     return failures ? 1 : 0;
 }

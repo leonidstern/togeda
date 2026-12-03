@@ -259,6 +259,23 @@ mod tests {
         assert!(parse(&"(".repeat(100)).is_err());
     }
     #[test]
+    fn deep_chains_under_the_token_limit_are_refused_or_read_safely() {
+        // Right-leaning chains (`^`, unary `+`, `-`, `!`) deeper than 64 stop with a reason, not a stack overflow.
+        assert_eq!(parse(&vec!["2"; 70].join(" ^ ")).unwrap_err(), "too deeply nested");
+        assert_eq!(parse(&format!("{}1", "+".repeat(70))).unwrap_err(), "too deeply nested");
+        assert_eq!(parse(&format!("{}1", "-".repeat(70))).unwrap_err(), "too deeply nested");
+        // A left-leaning chain near the parser's token limit reads and names; past the VM's 256 parts rpn says so.
+        let long = vec!["x"; 250].join(" + ");
+        let a = parse(&long).unwrap();
+        let mut seen = Vec::new();
+        names(&a, &mut seen);
+        assert!(seen.iter().all(|n| n == "x") && !seen.is_empty());
+        assert!(rpn(&a, &|_| Some("i".into())).unwrap_err().starts_with("too long"));
+        let (t, d) = rpn(&parse(&vec!["x"; 128].join(" + ")).unwrap(), &|_| Some("i".into())).unwrap();
+        assert_eq!(t.len(), 255);
+        assert_eq!(d, 2);
+    }
+    #[test]
     fn rpn_counts_its_stack() {
         let (t, d) = rpn(&parse("a * (b + 1)").unwrap(), &|n| Some(format!("p{}", if n == "a" { 0 } else { 1 }))).unwrap();
         assert_eq!(t.join(" "), "p0 p1 k1 + *");
