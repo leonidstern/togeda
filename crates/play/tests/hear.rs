@@ -10,6 +10,13 @@ use std::time::{Duration, Instant};
 
 struct Player { child: Child, stdin: ChildStdin, lines: mpsc::Receiver<String> }
 
+/// A test that fails before `quit` never leaves a player running.
+impl Drop for Player {
+    fn drop(&mut self) {
+        if matches!(self.child.try_wait(), Ok(None)) { let _ = self.child.kill(); let _ = self.child.wait(); }
+    }
+}
+
 impl Player {
     fn start(project: &Path, wav: &Path, data: &Path, extra: &[&str]) -> Player {
         let mut child = Command::new(env!("CARGO_BIN_EXE_togeda-play"))
@@ -50,7 +57,7 @@ impl Player {
         self.say("quit");
         let end = Instant::now() + Duration::from_secs(20);
         while Instant::now() < end {
-            if self.child.try_wait().unwrap().is_some() { return; }
+            if let Some(st) = self.child.try_wait().unwrap() { assert!(st.success(), "togeda-play quit with {st}"); return; }
             std::thread::sleep(Duration::from_millis(50));
         }
         let _ = self.child.kill();
