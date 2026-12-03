@@ -44,7 +44,7 @@ impl DevicePanel {
         let field = cx.new(|cx| TextField::new(ph, cx).light());
         self._subs.push(cx.subscribe(&field, |this: &mut Self, _, ev: &FieldEvent, cx| match ev {
             FieldEvent::Submit(_) => this.build_blank(cx),
-            FieldEvent::Cancel => { if this.blank.as_ref().is_some_and(|b| !b.running) { this.blank = None; cx.notify(); } }
+            FieldEvent::Cancel => { this.blank = None; cx.notify(); }
             FieldEvent::Changed(_) => cx.notify(),
         }));
         self.blank = Some(Blank { track: t.id.clone(), midi: t.midi, field, thread: None, running: false, before: editor_core::devices::keys_on(&t), said: None, focus: true, scroll: gpui::ScrollHandle::new(), seen: 0 });
@@ -119,7 +119,8 @@ impl DevicePanel {
         let d = self.doc.read(cx);
         if let Some(t) = d.chat_threads().into_iter().find(|t| &t.id == th) {
             let me = |a: &str| project::comments::is_me(a, &d.user);
-            v.push(Line { mine: me(&t.author), words: editor_core::devices::asked_words(&t.body).to_string() });
+            let name = self.any_track(&b.track, cx).map(|t| t.name).unwrap_or_default();
+            v.push(Line { mine: me(&t.author), words: editor_core::devices::asked_words(&t.body, &name, b.midi).to_string() });
             v.extend(t.replies.iter().map(|r| Line { mine: me(&r.author), words: r.body.clone() }));
         }
         v
@@ -161,8 +162,8 @@ impl DevicePanel {
             .rounded(px(theme::R2)).bg(theme::c(if l.mine { theme::FILL_3 } else { theme::FILL_2 })).text_color(theme::c(theme::FG))
             .when(l.mine, |d| d.self_end()).when(!l.mine, |d| d.self_start())
             .child(words(l.words.clone().into()));
-        let close = crate::panels::devices::arrow("blank-close", crate::kit::icon::Icon::Close, 0.0, "Remove the blank device", running)
-            .on_click(cx.listener(|p, _, _, cx| { cx.stop_propagation(); if p.blank.as_ref().is_some_and(|b| !b.running) { p.blank = None; cx.notify(); } }));
+        let close = crate::panels::devices::arrow("blank-close", crate::kit::icon::Icon::Close, 0.0, "Close: the card goes (Claude goes on, its messages stay in the Chat)", false)
+            .on_click(cx.listener(|p, _, _, cx| { cx.stop_propagation(); p.blank = None; cx.notify(); }));
         let title = crate::info::tip(div().id("blank-title"), "New Device: a chat with Claude, who builds the device on this track")
             .flex().flex_none().items_center().gap(theme::sp(1.)).min_h(theme::sp(5.)).pl(theme::sp(1.5)).pr(theme::sp(0.5)).bg(theme::c(theme::FILL_2))
             .child(div().flex_1().min_w_0().text_size(px(theme::T_XS)).line_height(px(LEAD_XS)).font_weight(FontWeight::MEDIUM).child("New Device"))

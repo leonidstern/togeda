@@ -1304,6 +1304,11 @@ mod tests {
         doc.update(cx, |d, cx| { d.write("Add Device", cx, |e| e.add_fx(&t, &NewFx { key: "dv".into(), plugin: editor_core::devices::PLUGIN_ID.into(), name: "Ducker".into(), vendor: "Claude".into(), format: "Togeda".into(), inst: false }, true)); });
         panel.update(cx, |p, cx| p.settle_blank(cx));
         assert!(panel.read_with(cx, |p, _| p.blank.is_none()), "the device's own card stands there now");
+        // Esc closes the card while Claude builds; Claude goes on, so New Device still waits.
+        panel.update(cx, |p, cx| { p.new_device(cx).unwrap(); let b = p.blank.as_mut().unwrap(); b.thread = Some("c1".into()); b.running = true; });
+        let f = panel.read_with(cx, |p, _| p.blank.as_ref().unwrap().field.clone());
+        f.update(cx, |_, cx| cx.emit(FieldEvent::Cancel));
+        assert!(panel.read_with(cx, |p, _| p.blank.is_none()));
         // The card went but Claude still works on that ask: no second New Device until it ends.
         panel.update(cx, |p, _| p.building = Some("c1".into()));
         assert!(panel.update(cx, |p, cx| p.new_device(cx)).is_err());
@@ -1349,7 +1354,8 @@ mod tests {
         panel.update(cx, |p, cx| p.new_device(cx)).unwrap();
         let lines = panel.read_with(cx, |p, cx| p.blank_lines(cx));
         assert_eq!(lines, vec![super::blank::Line { mine: false, words: editor_core::devices::greeting(false).into() }]);
-        let body = editor_core::devices::build_ask("Audio 1", false, "a delay that ducks");
+        let name = doc.read_with(cx, |d, _| d.song.tracks.iter().find(|t| t.id == track).map(|t| t.name.clone()).unwrap());
+        let body = editor_core::devices::build_ask(&name, false, "a delay that ducks");
         let th = doc.update(cx, |d, _| {
             let id = d.edit.ed.add_comment(&serde_json::json!({ "k": "time", "s": 0, "e": null, "track": track, "piece": { "k": "track" } }), &body, &[], None).unwrap();
             d.edit.ed.reply(&id, "and a Wobble knob", &[]);
