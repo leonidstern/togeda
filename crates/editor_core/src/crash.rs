@@ -124,7 +124,11 @@ pub fn newer_copy(file: &Path) -> Option<PathBuf> {
     };
     let roots = { let mut r = vec![]; let tips: Vec<loro::ID> = ours.oplog_frontiers().iter().collect(); let _ = ours.travel_change_ancestors(&tips, &mut |c| { if c.deps.is_empty() { r.push(c.id); } std::ops::ControlFlow::Continue(()) }); r };
     let same = crate::edit::same_project(&roots, &parts.song) || parts.song.is_empty();
-    (same && (ours.oplog_vv() != had || comments_new)).then_some(copy)
+    // A version saved, renamed or deleted while the file was held lives only in the copy too.
+    let json = |v: &Vec<project::types::LocalVersion>| serde_json::to_value(v).ok();
+    let had_versions = crate::versions::drop_autos(parts.versions.clone());
+    let versions_new = json(&crate::versions::merge(had_versions.clone(), theirs.versions)) != json(&had_versions);
+    (same && (ours.oplog_vv() != had || comments_new || versions_new)).then_some(copy)
 }
 
 /// Offers waiting for the window, by project file: its recovery copy (`at_open` sets them).

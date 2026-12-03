@@ -28,6 +28,8 @@ impl Auto {
         let mut done = Done::default();
         if now - self.last_backup >= BACKUP_EVERY_MS {
             let st = crate::edit::stamp(&doc.path);
+            // Opened again (a launch, a tab waking): the newest backup may already hold this saved file.
+            if self.backed.is_none() && st.is_some() && newest_backup_of(&doc.path) { self.backed = Some(st); }
             if st.is_some() && self.backed != Some(st) {
                 if let Ok(p) = backup(&doc.path, &doc.name, now) {
                     self.last_backup = now;
@@ -38,6 +40,16 @@ impl Auto {
         }
         done
     }
+}
+
+/// The newest timed backup in the project's Backups was written from the file as it is now.
+fn newest_backup_of(file: &Path) -> bool {
+    let Some(dir) = file.parent().map(|d| d.join("Backups")) else { return false };
+    let Ok(rd) = std::fs::read_dir(&dir) else { return false };
+    let newest = rd.flatten()
+        .filter(|e| e.path().extension().is_some_and(|x| x == "togeda") && !project::check::is_kept_copy(&e.file_name().to_string_lossy()))
+        .filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path()))).max();
+    newest.and_then(|(_, p)| project::backup::source_at(&p)) == Some(project::backup::modified_ms(file))
 }
 
 /// "2026-12-01 14:05:09" in this Mac's time zone (file names can't hold colons: "14.05.09").
