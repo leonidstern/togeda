@@ -624,6 +624,9 @@ public:
         nq_ = 0, owed_ = 0, nHeld_ = 0, arpStep_ = -1, arpAt_ = 0, nMade_ = 0, madeBase_ = 0;
         for (auto& pl : in_) pl.on = false, pl.n = 0;
         std::memset(sounding_, 0, sizeof sounding_);
+        // A seq plays the step it lands on again, from no key played; same-pitch joins start over.
+        seqStep_ = LONG_MIN, seqNote_ = 60, seqVel_ = 100;
+        std::memset(startAt_, 0, sizeof startAt_);
     }
 
     // A new program takes the notes still held, so a new version while a chord is down keeps sounding.

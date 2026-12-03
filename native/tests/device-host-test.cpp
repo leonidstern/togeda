@@ -483,6 +483,12 @@ int main() {
             auto q = makeDevice(seq, 48000, 128, err);
             got = q ? made(*q, 48000, {msg(0, 0x90, 60, 100)}, false) : std::vector<MidiEvent>{};
             check(q && got.empty(), "a seq is quiet while the song is stopped, and a played key doesn't sound");
+            // A reset (the song jumps back to where it was) plays the step it lands on again.
+            auto r = makeDevice(seq, 48000, 128, err);
+            if (r) (void)made(*r, 128, {}, true);
+            if (r) r->reset();
+            got = r ? made(*r, 128, {}, true) : std::vector<MidiEvent>{};
+            check(r && has(got, 0, 0x90, 48, 64), "after a reset a seq plays the step it lands on again");
         }
         // A flood of notes into a MIDI device that repeats each 16 times: no crash, and every note it starts ends.
         {
