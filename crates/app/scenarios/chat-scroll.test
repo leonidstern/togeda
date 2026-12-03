@@ -7,9 +7,10 @@ frame
 expect:side=chat
 expect:scroll_x=0.00
 scroll:1300,400,0,-400
+expect:scroll_y=0
 scroll:1300,400,0,400
+expect:scroll_y=0
 scroll:1300,400,-600,0
 expect:scroll_x=0.00
-expect:scroll_y=0
 scroll:600,400,-600,0
 expect:scroll_x>0
