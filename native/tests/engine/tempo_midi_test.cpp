@@ -157,6 +157,21 @@ void tempoTests() {
         }
         check(agree && once && exact && ref.size() == 130 * 40 / 60 + 1,
               "EB-TM5: at 130 BPM the beat frames are rounded the same way at 128, 64, 37 and 1000 frames");
+        // A beat a hair (0.001 frame) before a block's edge is on that frame: heard once, at frame 25600, at any block size.
+        {
+            const double bpm = 60.0 * kRate / 25599.999;  // beat 1 at frame 25599.999, the edge of block 200
+            bool onceEdge = true;
+            for (const int block : {128, 64, 37, 1}) {
+                const auto hs = hitsOf(nullptr, bpm, 4, 4, 30000, block);
+                onceEdge = onceEdge && hs.size() == 2 && hs[1].f == 25600;
+            }
+            check(onceEdge, "EB-TM5: a beat just before a block edge is heard once, on the same frame at any block size");
+            // Beats that land a hair before whole frames (every 5th eighth at this tempo in 3/8).
+            const auto ref = hitsOf(nullptr, 74.154942762, 3, 8, 48000 * 8, 128);
+            bool agreeFine = hitsOf(nullptr, 74.154942762, 3, 8, 48000 * 8, 1) == ref, distinct = true;
+            for (std::size_t k = 1; k < ref.size(); ++k) distinct = distinct && ref[k].f - ref[k - 1].f > 19000;
+            check(agreeFine && distinct, "EB-TM5: beats just before whole frames are heard once, the same at 1 and 128 frames");
+        }
         // 6/8 counts eighths: a hit every eighth, accent on every sixth.
         const auto h68 = hitsOf(nullptr, 120, 6, 8, 96000, 128);
         bool g68 = h68.size() == 8 && true;

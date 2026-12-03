@@ -37,14 +37,18 @@ int clickHits(int64_t from, int frames, const TempoMap* map, double bpm, int num
         // The first beat at or after q (a beat a hair before it, from rounding, still counts as on it).
         const double k = std::ceil((q - bs) / beat - 1e-7);
         const double at = bs + k * beat;
-        if (at >= q1 - 1e-12) break;
+        // One tolerance for the search above, this edge and the frame below: a beat within kOn of a frame is on that
+        // frame, so a beat a hair before the block's end belongs to the next block, which finds it on its first
+        // frame (heard once, the same frame at any block size: EB-TM5).
+        const double kOn = 1e-7 * beat;
+        if (at >= q1 - kOn) break;
         const int idx = int(std::lround(k));
         // The last frame of the block at or before the beat, from the map itself: a tempo step inside the block
         // would put a straight line through it frames off (EB-TM5, engine-behavior.md). About 11 looks a block.
         int lo = 0, hi = frames - 1;
         while (lo < hi) {
             const int mid = (lo + hi + 1) / 2;
-            if (quarterOf(double(from + mid), map, bpm, rate) <= at + 1e-9) lo = mid;
+            if (quarterOf(double(from + mid), map, bpm, rate) <= at + kOn) lo = mid;
             else hi = mid - 1;
         }
         const int off = lo;

@@ -4,6 +4,7 @@
 // and skips records it doesn't know.
 #include "daw/snapshot_io.h"
 
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <fstream>
@@ -100,6 +101,20 @@ int main(int argc, char** argv) {
     std::memcpy(b.data() + 9, &huge, 4);  // the begin record's length
     daw::Snapshot t;
     check(!read(b, t), "a record longer than the bytes is refused");
+
+    // A frame that isn't a number or is past what an int64 holds: the record is refused, never cast (undefined).
+    for (const double v : {std::nan(""), 1e30, -1e30, HUGE_VAL}) {
+        std::vector<uint8_t> c = {'E', 'S', 'N', '1', 1, 0, 0, 0, 1, 8, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0};
+        const uint8_t head[] = {13, 15, 0, 0, 0, 0, 0, 0, 0};  // ctrl, 15 bytes, track 0
+        c.insert(c.end(), std::begin(head), std::end(head));
+        uint8_t f[8];
+        std::memcpy(f, &v, 8);
+        c.insert(c.end(), std::begin(f), std::end(f));
+        const uint8_t rest[] = {0xB0, 1, 64};
+        c.insert(c.end(), std::begin(rest), std::end(rest));
+        daw::Snapshot u;
+        check(!read(c, u) && u.ctrls.empty(), "a NaN, infinite or out-of-range frame is refused, not cast");
+    }
 
     // A record of a later version is skipped, and a longer record of a known
     // op keeps the fields it knows.

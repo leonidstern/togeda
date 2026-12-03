@@ -682,6 +682,14 @@ void prepareRouting(Snapshot& s) {
             for (std::size_t w = 0; w < u.size(); ++w) u[w] |= s.upstream[std::size_t(t)][w];
             set(u, t);
         }
+    s.liveUpstream = s.upstream;
+    for (int t : s.order)
+        for (const auto* edges : {&to[std::size_t(t)], &liveOrder[std::size_t(t)]})
+            for (int d : *edges) {
+                TrackSet& u = s.liveUpstream[std::size_t(d)];
+                for (std::size_t w = 0; w < u.size(); ++w) u[w] |= s.liveUpstream[std::size_t(t)][w];
+                set(u, t);
+            }
 
     // Solo paths: a soloed track, the tracks it plays into, and the tracks that play into it.
     s.soloPath.assign(std::size_t(n), 0);
@@ -723,7 +731,10 @@ void Player::route(const Snapshot& s, int64_t pos, int frames, const float* cons
     const bool mix = target < 0;
     const float alpha = 1.0f - std::exp(-float(frames) / kSmoothFrames);
     const int n = std::min(int(s.tracks.size()), int(s.receives.size()));  // 0 before prepare()
-    auto wanted = [&](int t) { return mix || t == target || s.feeds(t, target); };
+    // With smoothing or live drags, a send at zero in the snapshot can still be heard (dragged up, or fading out):
+    // its track feeds a return's input too (renderInput for the return's plug-ins).
+    const bool liveSends = sm || lv;
+    auto wanted = [&](int t) { return mix || t == target || (liveSends ? s.feedsLive(t, target) : s.feeds(t, target)); };
     // Tracks with a buffer to play into: receivers, and returns a live send could reach.
     auto buffered = [&](int t) {
         return s.receives[std::size_t(t)] || (std::size_t(t) < s.liveRecv.size() && s.liveRecv[std::size_t(t)]);

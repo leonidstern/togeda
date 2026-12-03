@@ -213,6 +213,7 @@ struct Snapshot {
     std::vector<uint8_t> soloPath;   // soloed, or on a soloed track's Audio To path (either way)
     std::vector<uint8_t> soloFeed;   // plays (Audio To) into a track that sends to a soloed return
     std::vector<TrackSet> upstream;  // every track whose audio reaches this one's input
+    std::vector<TrackSet> liveUpstream;  // upstream, plus tracks reaching it through a send at zero (a live drag)
     int retTrack[kMaxReturns] = {-1, -1, -1, -1};  // the track index of each return
     bool soloTracks = false;         // an audio track is soloed
     bool soloReturns = false;        // a return is soloed
@@ -220,6 +221,11 @@ struct Snapshot {
     bool feeds(int from, int to) const {
         return to >= 0 && std::size_t(to) < upstream.size() && from >= 0 && from < kMaxTracks &&
                (upstream[std::size_t(to)][std::size_t(from) / 64] >> (from % 64) & 1);
+    }
+    // feeds(), or through a send that is zero in this snapshot but can be dragged up live (or still fades out).
+    bool feedsLive(int from, int to) const {
+        return to >= 0 && std::size_t(to) < liveUpstream.size() && from >= 0 && from < kMaxTracks &&
+               (liveUpstream[std::size_t(to)][std::size_t(from) / 64] >> (from % 64) & 1);
     }
 };
 

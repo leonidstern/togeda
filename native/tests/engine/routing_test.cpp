@@ -409,6 +409,28 @@ int main() {
     }
 
     check(rt::allocs == 0, "EB-R9 the audio path (process) allocates nothing");
+    {  // EB-R8: a send at zero in the snapshot dragged up live reaches a return's plug-ins (renderInput) as it
+       // reaches a return without plug-ins (the mix).
+        Mix m;
+        m.track(0.5f);
+        const int a = m.ret(0);
+        m.s.seq = 7;
+        m.s.prepare();
+        daw::LiveControls lv;
+        lv.set(0, 2, 1.0f, 7);  // track 0's send to return A, dragged from 0 to 1
+        daw::RouteBuffers rb;
+        std::vector<daw::TrackSmooth> smIn(daw::kMaxTracks), smMix(daw::kMaxTracks);
+        float l[128], r[128], peaks[2];
+        float in = 0, mixed = 0;
+        for (int b = 0; b < 20; ++b) {
+            RT(daw::Player::renderInput(m.s, a, b * 128, l, r, 128, rb, nullptr, smIn.data(), &lv));
+            in = std::max(in, l[127]);
+            RT(daw::Player::renderMix(m.s, b * 128, l, r, 128, rb, nullptr, peaks, smMix.data(), &lv));
+            mixed = std::max(mixed, peaks[a]);
+        }
+        check(near(mixed, 0.5f, 1e-4f) && near(in, 0.5f, 1e-4f),
+              "EB-R8 a send dragged up live from zero is heard in its return's plug-in input, as in the mix");
+    }
     if (failures || knownBugs) std::fprintf(stderr, "%d failed, %d known bugs\n", failures, knownBugs);
     else std::puts("routing_test: all passed");
     return failures ? 1 : 0;
