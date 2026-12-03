@@ -141,9 +141,11 @@ Duration, Transpose).
 - XF-9: invert: pitches mirrored between the lowest and highest; times stay.
 - XF-10: stretch: starts and lengths times `--factor` (default 2, 1/64-64) from the first note.
 - XF-11: length: every note `--length` beats long (default 1/16).
-- XF-12: transpose: `--semitones n` (default 12). With a project scale, notes stay in it (Live's scale-aware
-  transpose), as `scale`'s help promises. A note that would leave 0-127 makes the run refuse, never squash notes
-  onto 0 or 127.
+- XF-12: transpose: `--semitones n` (default 12) moves every note by plain semitones, scale or not. `--in-scale
+  [--steps n]` (default an octave of the scale's notes) moves each note by notes of the project's scale; a note off
+  the scale first goes to the nearest scale note below, then steps. `--in-scale` with no project scale is a usage
+  error saying to set one with `togeda scale`; `--steps` without `--in-scale` and `--in-scale` with `--semitones` are
+  usage errors too. A note that would leave 0-127 makes the run refuse (usage), never squash notes onto 0 or 127.
 - XF-13: thin: removes notes more than 1/8 of a grid step off `--grid` (default 1/8), in `--bars a-b` (default all).
 - XF-14: hold: joins a repeated pitch into the note before it when the gap is at most `--gap` beats (default 0.5);
   prints how many joined.
@@ -366,7 +368,6 @@ Like: Live Drum Rack from slices / Logic Quick Sampler; Togeda's Combine N Track
 - MIDI-8: a second `midi` at the same bar stacks a second clip on the same lane.
 - MIDI-9/BARS-3: notes past the clip's end are accepted and never play (`bars 1-4 --add` at beat 12 went into a
   clip ending at bar 3).
-- XF-12: transpose ignores the project scale (a note that would leave 0-127 is refused now).
 - COPYB-2: `--tool hold`, `thin` and `strokes` are still refused as "no tool" (transpose works).
 - CHECK-5: `check --mix` isn't ported ("isn't ported to the Rust CLI yet").
 - KITT-3: on Linux with the stand-in render, `kit <p> "One Kit"` says "0 pads", names pads "Kit Bass 2" three times

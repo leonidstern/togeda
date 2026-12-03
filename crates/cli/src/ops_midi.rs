@@ -34,8 +34,8 @@ fn on_midi_track(s: &Song, c: &Clip) -> Result<()> {
 pub const OPS4: &[Op] = &[
     Op { name: "cc", usage: "cc <project> <#clip> [<lane> --points json | <lane> --clear]", write: true,
         help: "a MIDI clip's controller lanes (pitch bend, mod wheel, sustain, CC 0-119, pressure): read (no lane), or a lane's points [[beat, value], …] (pitch bend −1..1, the rest 0..127), straight lines between; the track's instrument plays them", run: cc },
-    Op { name: "scale", usage: "scale <project> <\"A minor\" | none>", write: true, help: "the project's key and scale: the piano roll shows it, transposing stays in it", run: scale },
-    Op { name: "transform", usage: "transform <project> <#clip | track> <quantize|velocity|spread|feel|fit|humanize|reverse|invert|stretch|length|transpose|thin|hold|strokes> [--take <drummer take or saved part> --amount 0-1 --as kick|snare|hat|all] [--semitones n] [thin: --grid 1/8 --bars a-b] [hold: --gap beats] [strokes: --grid 1/16 --push 100 --pull 62 --lean 0,6,2,9 (ms) --breathe 4 --rest 2 --ghost 0.8 --fill] [--of velocity|chance --width % --shift n --scatter n] [--ids a,b] [--grid 1/16] [--strength 0-1] [--swing 0-1] [--groove <name> --feel 0-1] [--ends] [--amount beats] [--factor n] [--length beats] [--from v] [--to v]",
+    Op { name: "scale", usage: "scale <project> <\"A minor\" | none>", write: true, help: "the project's key and scale: the piano roll shows it; transform … transpose --in-scale moves notes along it", run: scale },
+    Op { name: "transform", usage: "transform <project> <#clip | track> <quantize|velocity|spread|feel|fit|humanize|reverse|invert|stretch|length|transpose|thin|hold|strokes> [--take <drummer take or saved part> --amount 0-1 --as kick|snare|hat|all] [--semitones n | --in-scale --steps n] [thin: --grid 1/8 --bars a-b] [hold: --gap beats] [strokes: --grid 1/16 --push 100 --pull 62 --lean 0,6,2,9 (ms) --breathe 4 --rest 2 --ghost 0.8 --fill] [--of velocity|chance --width % --shift n --scatter n] [--ids a,b] [--grid 1/16] [--strength 0-1] [--swing 0-1] [--groove <name> --feel 0-1] [--ends] [--amount beats] [--factor n] [--length beats] [--from v] [--to v]",
         write: true, help: "a note tool on a MIDI clip's notes (all, or --ids), as the piano roll's; feel: a real drummer's (or a saved part's) timing and accents per 16th on what you wrote, re-centred on the grid (--take, --amount, --as for a one-sound track)", run: transform_op },
     Op { name: "bars", usage: "bars <project> <track> <5-8> [--clear] [--add json | --replace json | --file notes.json]", write: true,
         help: "a MIDI track's notes in some bars: read (no flags), add, clear or replace (at: beats from the first bar)", run: bars },
@@ -214,21 +214,33 @@ fn transform_op(o: &mut Open, a: &Args) -> Result<Out> {
     let s_on = |k: usize| if k == 1 { "" } else { "s" };
     match tool.as_str() {
         "transpose" => {
-            let st = js_round(fnum(a, "semitones", "semitones")?.unwrap_or(12.0));
+            let in_scale = a.has("in-scale");
+            if a.has("steps") && !in_scale { return Err(crate::util::usage("--steps needs --in-scale (it counts notes of the scale; --semitones moves by semitones)")); }
+            let scale = if in_scale {
+                if a.has("semitones") { return Err(crate::util::usage("--in-scale moves by --steps, not --semitones")); }
+                Some(song_scale(&song(o)).ok_or_else(|| crate::util::usage("--in-scale needs a project scale: set one with togeda scale <project> \"A minor\""))?)
+            } else { None };
+            let st = match &scale {
+                Some(sc) => js_round(fnum(a, "steps", "steps")?.unwrap_or(scale_len(sc) as f64)),
+                None => js_round(fnum(a, "semitones", "semitones")?.unwrap_or(12.0)),
+            };
+            let moved = |p: i64| -> Option<f64> { match &scale { Some(sc) => scale_step(sc, p, st as i64).map(|x| x as f64), None => { let q = p as f64 + st; (0.0..=127.0).contains(&q).then_some(q) } } };
             // A note that would leave 0-127 makes the run refuse, nothing saved (XF-12).
             for id in &ids {
-                if clip_of(o, id).notes.iter().flatten().any(|x| picked(x) && !x.lk && !(0.0..=127.0).contains(&(x.p as f64 + st))) { return Err(crate::util::usage(format!("--semitones {}: a note would leave 0-127 (C-2 to G8)", num(st)))); }
+                if clip_of(o, id).notes.iter().flatten().any(|x| picked(x) && !x.lk && moved(x.p).is_none()) {
+                    return Err(crate::util::usage(if scale.is_some() { format!("--steps {}: a note would leave 0-127 (C-2 to G8)", num(st)) } else { format!("--semitones {}: a note would leave 0-127 (C-2 to G8)", num(st)) }));
+                }
             }
             let mut k = 0;
             for id in &ids {
                 let c = clip_of(o, id);
                 let ns: Vec<&Note> = c.notes.as_ref().unwrap().iter().filter(|x| picked(x) && !x.lk).collect();
                 // The notes keep their ids (comments on a note stay with it): GEN-10.
-                let put: Vec<NoteEdit> = ns.iter().map(|x| { let mut e = NoteEdit::of(x); e.p = (x.p as f64 + st).clamp(0.0, 127.0); e }).collect();
+                let put: Vec<NoteEdit> = ns.iter().map(|x| { let mut e = NoteEdit::of(x); e.p = moved(x.p).unwrap(); e }).collect();
                 o.ed.edit_notes_full(id, &put, &[], false, true);
                 k += ns.len();
             }
-            t(format!("transpose {}{}: {k} notes on {} clip{}", if st > 0.0 { "+" } else { "" }, num(st), ids.len(), s_on(ids.len())))
+            t(format!("transpose {}{}{}: {k} notes on {} clip{}", if st > 0.0 { "+" } else { "" }, num(st), if scale.is_some() { " scale steps" } else { "" }, ids.len(), s_on(ids.len())))
         }
         "hold" => {
             let gap = js_round(fnum(a, "gap", "gap")?.unwrap_or(0.5) * PPQ);

@@ -210,20 +210,39 @@ fn transpose_moves_every_note_a_whole_number_of_semitones() {
     assert_eq!(pitches(&p, &c), ["D4", "F#4", "G#4", "D#4"], "default is an octave up");
 }
 
-// XF-12 (gap)
+// XF-12
 #[test]
-#[ignore = "gap XF-12: transpose ignores the project scale (another agent fixes it); the --semitones 200 half is refused now"]
-fn transpose_stays_in_the_scale_and_refuses_to_leave_0_127() {
+fn transpose_in_scale_moves_by_scale_steps_and_plain_transpose_stays_in_semitones() {
     let h = Home::new("xf12b");
     let p = h.project();
-    let (c, id) = keys(&p, r#"[{"pitch":"C3","at":0,"length":1},{"pitch":"E3","at":1,"length":1}]"#);
+    let (c, id) = keys(&p, r#"[{"pitch":"C3","at":0,"length":1},{"pitch":"E3","at":1,"length":1},{"pitch":"C#3","at":2,"length":1}]"#);
     p.good("scale", &["C major"]);
     p.good("transform", &[&id, "transpose", "--semitones", "1"]);
-    assert!(p.notes(&c).iter().all(|n| [0, 2, 4, 5, 7, 9, 11].contains(&(n["note"].as_i64().unwrap() % 12))), "{:?}", pitches(&p, &c));
-    let before = p.bytes();
-    let o = p.run("transform", &[&id, "transpose", "--semitones", "200"]);
-    assert!(!o.ok(), "must refuse");
-    assert_eq!(p.bytes(), before);
+    assert_eq!(pitches(&p, &c), ["C#3", "F3", "D3"], "plain transpose is semitones, in the scale or not");
+    p.good("transform", &[&id, "transpose", "--semitones", "-1"]);
+    let o = p.good("transform", &[&id, "transpose", "--in-scale", "--steps", "1"]);
+    assert!(o.starts_with("transpose +1 scale steps: 3 notes on 1 clip"), "{o}");
+    assert_eq!(pitches(&p, &c), ["D3", "F3", "D3"], "C+1=D, E+1=F, C# goes down to C then up to D");
+    p.good("transform", &[&id, "transpose", "--in-scale"]);
+    assert_eq!(pitches(&p, &c), ["D4", "F4", "D4"], "default is an octave of scale steps");
+    p.good("transform", &[&id, "transpose", "--in-scale", "--steps", "-8"]);
+    assert_eq!(pitches(&p, &c), ["C3", "E3", "C3"]);
+}
+
+// XF-12
+#[test]
+fn transpose_in_scale_needs_a_project_scale_and_refuses_leaving_0_127() {
+    let h = Home::new("xf12d");
+    let p = h.project();
+    let (_, id) = keys(&p, OFF);
+    let o = p.run("transform", &[&id, "transpose", "--in-scale"]);
+    assert_eq!(o.code, 2, "no scale: usage");
+    assert!(o.err.contains("togeda scale"), "{}", o.err);
+    assert_eq!(p.run("transform", &[&id, "transpose", "--steps", "2"]).code, 2, "--steps alone is a usage error");
+    p.good("scale", &["C major"]);
+    let before2 = p.bytes();
+    assert_eq!(p.run("transform", &[&id, "transpose", "--in-scale", "--steps", "100"]).code, 2);
+    assert_eq!(p.bytes(), before2);
 }
 
 // XF-12
