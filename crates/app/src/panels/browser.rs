@@ -677,6 +677,13 @@ impl BrowserPanel {
         self.coll = Some(show);
         cx.notify();
     }
+    /// Lab pictures: words typed in the search field.
+    #[cfg(feature = "shots")]
+    pub fn search_for_picture(&mut self, q: &str, cx: &mut Context<Self>) {
+        self.query = q.to_string();
+        self.search.update(cx, |f, cx| f.set_text(q, cx));
+        cx.notify();
+    }
     /// For a picture: the row titled `title` selected, as a click leaves it.
     pub fn select_for_picture(&mut self, title: &str, cx: &mut Context<Self>) {
         self.selected = self.rows(cx).into_iter().find(|r| r.group.is_none() && r.title == title).map(|r| r.key);

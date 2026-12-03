@@ -238,7 +238,7 @@ fn none(_: &mut Prep) -> Result<()> { Ok(()) }
 /// The `guide-shots` binary.
 pub fn guide_shots() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let (mut out, mut only, mut full, mut list) = (PathBuf::from("docs/guide/images"), None::<Vec<String>>, false, false);
+    let (mut out, mut only, mut full, mut list, mut lab) = (PathBuf::from("docs/guide/images"), None::<Vec<String>>, false, false, false);
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
@@ -246,13 +246,15 @@ pub fn guide_shots() -> Result<()> {
             "--only" => only = it.next().map(|s| s.split(',').map(str::to_string).collect()),
             "--full" => full = true,
             "--list" => list = true,
+            // The browser's states for a labit page, not the guide's pictures.
+            "--lab" => lab = true,
             _ => {
                 println!("guide-shots [--out docs/guide/images] [--only name,name] [--full] [--list]");
                 return Ok(());
             }
         }
     }
-    let shots = shots();
+    let shots = if lab { lab_shots() } else { shots() };
     if list {
         for s in &shots { println!("{}.png  {}", s.name, s.what); }
         println!("togeda-settings.png  Togeda Settings on its Plug-ins tab (its own window)");
@@ -280,7 +282,7 @@ pub fn guide_shots() -> Result<()> {
         done += 1;
         println!("{}.png {}x{} {} ms", s.name, img.width(), img.height(), t0.elapsed().as_millis());
     }
-    if only.as_ref().is_none_or(|o| o.iter().any(|n| n == "togeda-settings")) {
+    if !lab && only.as_ref().is_none_or(|o| o.iter().any(|n| n == "togeda-settings")) {
         settings_picture(&out)?;
         done += 1;
     }
@@ -600,6 +602,31 @@ fn rack_fold_setup(p: &mut Prep) -> Result<()> {
 
 fn group_closed_setup(p: &mut Prep) -> Result<()> {
     p.edit("anna", |d, ids| { d.ed.group_tracks(&[ids.track("Drums"), ids.track("Bass")], "Rhythm", true); })
+}
+
+/// Every state of the browser panel (`--lab`), for a page that outlines it.
+fn lab_shots() -> Vec<Shot> {
+    let b = |name: &'static str, what: &'static str, after: fn(&mut Shooter, &Ids) -> Result<()>| {
+        shot(name, what, Some((0.0, 52.0)), &["move:700,820"]).crop(560, 1600).after(after)
+    };
+    use crate::panels::browser::Section as S;
+    vec![
+        b("b01-plugins-closed", "Plug-ins: every maker's folder closed", |sh, _| some_plugins(sh)),
+        b("b02-plugins-open", "Plug-ins: two folders open", |sh, _| { some_plugins(sh)?; sh.with_browser(|b, cx| { b.toggle_group("v:FabFilter", cx); b.toggle_group("v:Soundtoys", cx); }) }),
+        b("b03-plugins-selected", "Plug-ins: a plug-in selected", |sh, _| { some_plugins(sh)?; sh.with_browser(|b, cx| { b.toggle_group("v:FabFilter", cx); b.select_for_picture("Pro-Q 4", cx); }) }),
+        b("b04-filter", "Plug-ins: Kind › Audio Effects as a chip", browser_plugins),
+        b("b05-search", "Plug-ins: search \"pro\" (results open)", |sh, _| { some_plugins(sh)?; sh.with_browser(|b, cx| b.search_for_picture("pro", cx)) }),
+        b("b06-search-none", "Plug-ins: a search with nothing found", |sh, _| { some_plugins(sh)?; sh.with_browser(|b, cx| b.search_for_picture("zzz", cx)) }),
+        b("b07-inside", "Inside a plug-in: Diva's preset files", browser_sounds),
+        b("b08-inside-empty", "Inside a plug-in with no preset files", |sh, _| { some_plugins(sh)?; sh.with_browser(|b, cx| { b.show_for_picture(None, Some(("vst3:proc2", vec![])), cx); b.open_inside("vst3:proc2", cx); }) }),
+        b("b09-collection", "A collection: Favorites", collections_browser),
+        b("b10-collection-empty", "An empty collection", |sh, _| { some_plugins(sh)?; sh.with_browser(|b, cx| b.collections_for_picture(&[("u-he", "Diva", 1)], 4, cx)) }),
+        b("b11-scanning", "Plug-ins while the scan runs", |sh, _| { some_plugins(sh)?; sh.with_browser(|b, cx| { b.library().update(cx, |l, cx| { l.plugins.truncate(6); l.scanning = true; cx.notify(); }); }) }),
+        b("b12-no-plugins", "Plug-ins: none found yet", |sh, _| { some_plugins(sh)?; sh.with_browser(|b, cx| { b.library().update(cx, |l, cx| { l.plugins.clear(); cx.notify(); }); }) }),
+        b("b13-library", "My Library", |sh, _| sh.with_browser(|b, cx| b.set_section(S::Library, cx))),
+        shot("b14-projects", "Projects", Some((0.0, 50.0)), &["move:700,820"]).crop(560, 1600).setup(projects_setup).after(show_projects),
+        shot("b15-sections", "Sections, the Chorus selected", Some((0.0, 50.0)), &["move:700,820"]).crop(560, 1600).setup(sections_setup).after(show_sections),
+    ]
 }
 
 fn shots() -> Vec<Shot> {

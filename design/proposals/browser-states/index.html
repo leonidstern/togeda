@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Browser panel states</title>
+<style>
+:root{--page:#1c1c1e;--panel:#232325;--f1:rgba(255,255,255,.04);--f2:rgba(255,255,255,.08);--f3:rgba(255,255,255,.12);--t1:rgba(255,255,255,.88);--t2:rgba(255,255,255,.6);--t3:rgba(255,255,255,.36);--acc:#0a84ff;--edge:#111}
+*{box-sizing:border-box}
+body{margin:0;background:var(--page);color:var(--t1);font:14px/1.45 Inter,-apple-system,system-ui,sans-serif;font-weight:400}
+main{max-width:1240px;margin:0 auto;padding:24px 16px 64px}
+h1{font-size:24px;font-weight:500;margin:0 0 4px}h2{font-size:18px;font-weight:500;margin:40px 0 4px}
+p.lead{color:var(--t2);margin:0 0 16px;max-width:760px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:16px}
+figure{margin:0;background:var(--panel);border-radius:2px;overflow:hidden}
+figure img{display:block;width:100%;height:auto}
+figcaption{padding:8px 10px;font-size:13px;color:var(--t2)}figcaption b{color:var(--t1);font-weight:500}
+ul.more{color:var(--t2);max-width:760px;padding-left:18px}ul.more b{color:var(--t1);font-weight:500}
+/* mocks */
+.mocks{display:grid;grid-template-columns:repeat(auto-fill,minmax(290px,1fr));gap:20px}
+.opt{background:var(--panel);border-radius:2px;padding:12px}
+.opt h3{font-size:15px;font-weight:500;margin:0 0 2px}.opt .rec{color:var(--acc);font-size:12px;font-weight:500;margin-left:6px}
+.opt p{color:var(--t2);font-size:13px;margin:4px 0 10px}
+.opt .saves{font-size:12px;color:var(--t3);margin-top:8px}
+.b{width:280px;height:420px;background:#232325;border:1px solid var(--edge);font-size:12px;display:flex;flex-direction:column;overflow:hidden;margin:0 auto}
+.srch{height:24px;margin:6px;background:var(--f3);border-radius:2px;color:var(--t3);display:flex;align-items:center;padding:0 8px;gap:6px;flex:none}
+.srch .fl{margin-left:auto;color:var(--t2);font-size:11px}
+.body{display:flex;flex:1;min-height:0}
+.side{border-right:1px solid rgba(0,0,0,.5);padding:4px 0;flex:none}
+.list{flex:1;padding:4px 0;min-width:0}
+.hd{color:var(--t3);font-size:10px;padding:6px 8px 2px}
+.r{height:18px;display:flex;align-items:center;padding:0 8px;gap:6px;white-space:nowrap}
+.r.sel{background:var(--f3);font-weight:500}.r .n{margin-left:auto;color:var(--t3);font-size:10px}
+.r .tw{color:var(--t3);font-size:8px;width:8px}.r.in{padding-left:22px}
+.sq{width:8px;height:8px;border-radius:1px;flex:none}
+.chip{display:inline-flex;height:18px;align-items:center;padding:0 6px;background:var(--f3);border-radius:2px;font-size:11px;color:var(--t2);margin:2px 0 4px 8px}
+.dots{display:flex;gap:4px;padding:4px 8px}.dots .sq{width:16px;height:16px;display:flex;align-items:center;justify-content:center;font-size:9px;color:#1c1c1e}
+.dots .sq.on{outline:1px solid var(--acc);outline-offset:1px}
+.pick{height:22px;margin:6px 6px 0;display:flex;align-items:center;gap:6px;padding:0 6px;background:var(--f2);border-radius:2px;flex:none}
+.pick .v{margin-left:auto;color:var(--t3);font-size:10px}
+.tabs{display:flex;gap:2px;padding:6px 6px 0;flex:none}.tabs span{height:20px;display:flex;align-items:center;padding:0 6px;border-radius:2px;color:var(--t2);font-size:11px}.tabs span.on{background:var(--f3);color:var(--t1)}
+.c1{background:#b5523b}.c2{background:#c28a4a}.c3{background:#b8a03a}.c4{background:#5e8f4e}.c5{background:#3f6fa8}
+</style></head><body><main>
+<h1>Browser panel</h1>
+<p class="lead">Every state of the browser as the native app draws it today (branch of PR #669, drawn offscreen from the real editor), then numbered options to make it more compact. Pin on a picture or an option to comment or pick.</p>
+
+<h2>Now: every state</h2>
+<p class="lead">The panel is 280 pt: the sidebar of names (Sources, Collections) on the left, the list on the right.</p>
+<div class="grid">
+<figure><img src="b01-plugins-closed.png" alt=""><figcaption><b>1. Plug-ins.</b> Every maker's folder closed (how it opens).</figcaption></figure>
+<figure><img src="b02-plugins-open.png" alt=""><figcaption><b>2. Folders open.</b> A click on a maker opens it.</figcaption></figure>
+<figure><img src="b03-plugins-selected.png" alt=""><figcaption><b>3. Plug-in selected.</b> › opens its sounds.</figcaption></figure>
+<figure><img src="b04-filter.png" alt=""><figcaption><b>4. Filter set.</b> Kind › Audio Effects as a chip with ×, + Filter beside it.</figcaption></figure>
+<figure><img src="b05-search.png" alt=""><figcaption><b>5. Search.</b> Results open, the sidebar counts what matches.</figcaption></figure>
+<figure><img src="b06-search-none.png" alt=""><figcaption><b>6. Nothing found.</b></figcaption></figure>
+<figure><img src="b07-inside.png" alt=""><figcaption><b>7. Inside a plug-in.</b> ‹ Diva, its sound sources (Its Presets ▾), preset files with folders.</figcaption></figure>
+<figure><img src="b08-inside-empty.png" alt=""><figcaption><b>8. Inside, no presets.</b> Points to the card's sound line.</figcaption></figure>
+<figure><img src="b09-collection.png" alt=""><figcaption><b>9. A collection.</b> Favorites with its members, color bar on each.</figcaption></figure>
+<figure><img src="b10-collection-empty.png" alt=""><figcaption><b>10. Empty collection.</b></figcaption></figure>
+<figure><img src="b11-scanning.png" alt=""><figcaption><b>11. Scanning.</b> Count reads "5…" while the scan runs.</figcaption></figure>
+<figure><img src="b12-no-plugins.png" alt=""><figcaption><b>12. No plug-ins yet.</b></figcaption></figure>
+<figure><img src="b14-projects.png" alt=""><figcaption><b>13. Projects.</b> New Project, My Projects open, one line a project.</figcaption></figure>
+<figure><img src="b15-sections.png" alt=""><figcaption><b>14. Sections.</b> Color bar, bar number, the Chorus selected.</figcaption></figure>
+<figure><img src="b13-library.png" alt=""><figcaption><b>15. My Library.</b> Not connected here (Reload Library); the preview bar at the foot.</figcaption></figure>
+</div>
+<p class="lead" style="margin-top:16px">Not pictured (Mac menus or live input):</p>
+<ul class="more">
+<li><b>Right-click menus</b> are Mac menus: Rescan Plug-ins on Plug-ins, Rename Collection… on a collection, collection colors and Add Comment… on a plug-in.</li>
+<li><b>Renaming a collection</b>: the name becomes a field in place (double-click or F2).</li>
+<li><b>Dragging</b> a plug-in, preset or project out of the list onto a lane or header.</li>
+<li><b>Racks</b>: a closed Racks folder at the top of Plug-ins once you have saved some.</li>
+<li><b>Hidden browser</b>: the info bar's button hides the whole panel.</li>
+</ul>
+
+<h2>Compact versions</h2>
+<p class="lead">Each mock is the same 280 pt panel with the same plug-ins. Options 1 to 3 are different layouts, so pick one of them. Options 4 and 5 can go with any of them. <span style="color:var(--acc)">Recommended: 2, 4, 5.</span></p>
+<div class="mocks">
+
+<div class="opt"><h3>Now</h3><p>For comparison: a 90 pt sidebar, two headings, ten names, and the list gets 190 pt.</p>
+<div class="b"><div class="srch">⌕ Search</div><div class="body">
+<div class="side" style="width:90px"><div class="hd">Sources</div><div class="r">Projects</div><div class="r">Sections<span class="n">5</span></div><div class="r">My Library</div><div class="r sel">Plug-ins<span class="n">19</span></div><div class="hd">Collections</div><div class="r"><span class="sq c1"></span>Favorites</div><div class="r"><span class="sq c2"></span>Orange</div><div class="r"><span class="sq c3"></span>Yellow</div><div class="r"><span class="sq c4"></span>Green</div><div class="r"><span class="sq c5"></span>Blue</div></div>
+<div class="list"><span class="chip">+ Filter</span><div class="r"><span class="tw">▸</span>Apple<span class="n">3</span></div><div class="r"><span class="tw">▾</span>FabFilter<span class="n">3</span></div><div class="r in">Pro-C 2</div><div class="r in">Pro-L 2</div><div class="r in">Pro-Q 4</div><div class="r"><span class="tw">▸</span>Modartt<span class="n">1</span></div><div class="r"><span class="tw">▸</span>Plugin Alliance<span class="n">1</span></div><div class="r"><span class="tw">▸</span>Soundtoys<span class="n">2</span></div><div class="r"><span class="tw">▸</span>Spectrasonics<span class="n">2</span></div><div class="r"><span class="tw">▸</span>Valhalla DSP<span class="n">2</span></div></div>
+</div></div></div>
+
+<div class="opt"><h3>1. Source picker on top</h3><p>No sidebar. One pick row above search ("Plug-ins ▾" opens Projects, Sections, My Library, Plug-ins and the collections). The list gets the full 280 pt.</p>
+<div class="b"><div class="pick">Plug-ins<span class="v">19 ▾</span></div><div class="srch">⌕ Search</div><div class="body"><div class="list"><span class="chip">+ Filter</span><div class="r"><span class="tw">▸</span>Apple<span class="n">3</span></div><div class="r"><span class="tw">▾</span>FabFilter<span class="n">3</span></div><div class="r in">Pro-C 2</div><div class="r in">Pro-L 2</div><div class="r in">Pro-Q 4</div><div class="r"><span class="tw">▸</span>Modartt<span class="n">1</span></div><div class="r"><span class="tw">▸</span>Plugin Alliance<span class="n">1</span></div><div class="r"><span class="tw">▸</span>Soundtoys<span class="n">2</span></div><div class="r"><span class="tw">▸</span>Spectrasonics<span class="n">2</span></div><div class="r"><span class="tw">▸</span>Valhalla DSP<span class="n">2</span></div><div class="r"><span class="tw">▸</span>Waves<span class="n">2</span></div><div class="r"><span class="tw">▸</span>iZotope<span class="n">2</span></div><div class="r"><span class="tw">▸</span>u-he<span class="n">1</span></div></div></div></div>
+<div class="saves">List +90 pt wide. Switching takes two clicks instead of one.</div></div>
+
+<div class="opt"><h3>2. Slim sidebar <span class="rec">Recommended</span></h3><p>The sidebar keeps the four source names, without headings or counts (64 pt). The collections become five color squares under them, each holding its count. The list gets 216 pt.</p>
+<div class="b"><div class="srch">⌕ Search</div><div class="body">
+<div class="side" style="width:64px"><div class="r">Projects</div><div class="r">Sections</div><div class="r">Library</div><div class="r sel">Plug-ins</div><div class="dots" style="flex-wrap:wrap;padding-top:8px"><span class="sq c1">3</span><span class="sq c2">1</span><span class="sq c3"></span><span class="sq c4">1</span><span class="sq c5"></span></div></div>
+<div class="list"><span class="chip">+ Filter</span><div class="r"><span class="tw">▸</span>Apple<span class="n">3</span></div><div class="r"><span class="tw">▾</span>FabFilter<span class="n">3</span></div><div class="r in">Pro-C 2</div><div class="r in">Pro-L 2</div><div class="r in">Pro-Q 4</div><div class="r"><span class="tw">▸</span>Modartt<span class="n">1</span></div><div class="r"><span class="tw">▸</span>Plugin Alliance<span class="n">1</span></div><div class="r"><span class="tw">▸</span>Soundtoys<span class="n">2</span></div><div class="r"><span class="tw">▸</span>Spectrasonics<span class="n">2</span></div><div class="r"><span class="tw">▸</span>Valhalla DSP<span class="n">2</span></div></div>
+</div></div>
+<div class="saves">List +26 pt wide, sidebar 10 rows → 6. A collection's name shows over the list when it's open, and in the info bar.</div></div>
+
+<div class="opt"><h3>3. Tabs over the list</h3><p>Sources as a row of short tabs above search, with the collections as squares at its end. No sidebar.</p>
+<div class="b"><div class="tabs"><span>Projects</span><span>Sections</span><span>Library</span><span class="on">Plug-ins</span></div><div class="dots" style="padding:4px 6px 0"><span class="sq c1">3</span><span class="sq c2">1</span><span class="sq c3"></span><span class="sq c4">1</span><span class="sq c5"></span></div><div class="srch">⌕ Search</div><div class="body"><div class="list"><span class="chip">+ Filter</span><div class="r"><span class="tw">▸</span>Apple<span class="n">3</span></div><div class="r"><span class="tw">▾</span>FabFilter<span class="n">3</span></div><div class="r in">Pro-C 2</div><div class="r in">Pro-L 2</div><div class="r in">Pro-Q 4</div><div class="r"><span class="tw">▸</span>Modartt<span class="n">1</span></div><div class="r"><span class="tw">▸</span>Plugin Alliance<span class="n">1</span></div><div class="r"><span class="tw">▸</span>Soundtoys<span class="n">2</span></div><div class="r"><span class="tw">▸</span>Spectrasonics<span class="n">2</span></div><div class="r"><span class="tw">▸</span>Valhalla DSP<span class="n">2</span></div><div class="r"><span class="tw">▸</span>Waves<span class="n">2</span></div></div></div></div>
+<div class="saves">The list gets the full width but two rows less height. It's close to the Bitwig row you replaced, so it's not recommended.</div></div>
+
+<div class="opt"><h3>4. Filter inside search <span class="rec">Recommended</span></h3><p>+ Filter moves into the search field's right end, and chips sit there too while there's room. Goes with any layout.</p>
+<div class="b"><div class="srch">⌕ Search<span class="fl">Audio Effects × · + Filter</span></div><div class="body">
+<div class="side" style="width:64px"><div class="r">Projects</div><div class="r">Sections</div><div class="r">Library</div><div class="r sel">Plug-ins</div><div class="dots" style="flex-wrap:wrap;padding-top:8px"><span class="sq c1">3</span><span class="sq c2">1</span><span class="sq c3"></span><span class="sq c4">1</span><span class="sq c5"></span></div></div>
+<div class="list"><div class="r"><span class="tw">▸</span>Apple<span class="n">3</span></div><div class="r"><span class="tw">▾</span>FabFilter<span class="n">3</span></div><div class="r in">Pro-C 2</div><div class="r in">Pro-L 2</div><div class="r in">Pro-Q 4</div><div class="r"><span class="tw">▸</span>Modartt<span class="n">1</span></div><div class="r"><span class="tw">▸</span>Plugin Alliance<span class="n">1</span></div><div class="r"><span class="tw">▸</span>Soundtoys<span class="n">2</span></div><div class="r"><span class="tw">▸</span>Spectrasonics<span class="n">2</span></div><div class="r"><span class="tw">▸</span>Valhalla DSP<span class="n">2</span></div><div class="r"><span class="tw">▸</span>Waves<span class="n">2</span></div></div>
+</div></div>
+<div class="saves">One row more for the list on every source.</div></div>
+
+<div class="opt"><h3>5. No counts on makers <span class="rec">Recommended</span></h3><p>Makers' folders lose their number (it shows when the folder opens). The list reads as names only.</p>
+<div class="b"><div class="srch">⌕ Search<span class="fl">+ Filter</span></div><div class="body">
+<div class="side" style="width:64px"><div class="r">Projects</div><div class="r">Sections</div><div class="r">Library</div><div class="r sel">Plug-ins</div><div class="dots" style="flex-wrap:wrap;padding-top:8px"><span class="sq c1">3</span><span class="sq c2">1</span><span class="sq c3"></span><span class="sq c4">1</span><span class="sq c5"></span></div></div>
+<div class="list"><div class="r"><span class="tw">▸</span>Apple</div><div class="r"><span class="tw">▾</span>FabFilter<span class="n">3</span></div><div class="r in">Pro-C 2</div><div class="r in">Pro-L 2</div><div class="r in">Pro-Q 4</div><div class="r"><span class="tw">▸</span>Modartt</div><div class="r"><span class="tw">▸</span>Plugin Alliance</div><div class="r"><span class="tw">▸</span>Soundtoys</div><div class="r"><span class="tw">▸</span>Spectrasonics</div><div class="r"><span class="tw">▸</span>Valhalla DSP</div><div class="r"><span class="tw">▸</span>Waves</div><div class="r"><span class="tw">▸</span>iZotope</div></div>
+</div></div>
+<div class="saves">Less to read. Long maker names wrap less often.</div></div>
+
+</div>
+</main></body></html>
