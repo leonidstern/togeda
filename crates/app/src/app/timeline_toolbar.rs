@@ -591,6 +591,12 @@ impl Timeline {
 }
 
 impl Timeline {
+    /// The message line over the Session View, which draws no timeline: the same toast, from the same status.
+    pub(in crate::app) fn session_toast(&mut self, window: &gpui::Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let status = self.shared.status.lock().unwrap().clone();
+        self.toast_element(&status, window, cx)
+    }
+
     fn show_toast(&mut self, text: String, cx: &mut Context<Self>) {
         self.tb.toast_n += 1;
         let n = self.tb.toast_n;

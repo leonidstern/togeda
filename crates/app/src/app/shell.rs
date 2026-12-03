@@ -1108,6 +1108,9 @@ impl Render for Shell {
                 .child(super::trace_hooks::senses());
         };
         // The timeline isn't drawn while the Session View shows: feed the mix its transport and meters from here.
+        let session_toast = if self.in_session && self.session.is_some() {
+            self.timeline.update(cx, |t, cx| t.session_toast(window, cx))
+        } else { None };
         let main: gpui::AnyView = match (&self.session, self.in_session) {
             (Some(v), true) => {
                 self.timeline.update(cx, |t, cx| t.feed_mix(true, cx));
@@ -1158,9 +1161,10 @@ impl Render for Shell {
                 this.say(cx, "Plug-ins are off for this session. Load them again in the Audio menu.");
                 cx.notify();
             }))
-            .on_action(cx.listener(|this, _: &commands::Save, _, cx| this.timeline.update(cx, |t, cx| t.save(cx))))
+            // Not under a sheet: the sheet is in front of the project (as the timeline's own keys, which a sheet's focus left).
+            .on_action(cx.listener(|this, _: &commands::Save, _, cx| if this.sheet.is_none() { this.timeline.update(cx, |t, cx| t.save(cx)) }))
             // R / F9 record in Session View too (the Record button always did), where the timeline has no keyboard.
-            .on_action(cx.listener(|this, _: &commands::Record, _, cx| this.timeline.update(cx, |t, cx| { t.record(cx); cx.notify() })))
+            .on_action(cx.listener(|this, _: &commands::Record, _, cx| if this.sheet.is_none() { this.timeline.update(cx, |t, cx| { t.record(cx); cx.notify() }) }))
             .on_action(cx.listener(|this, _: &commands::Undo, _, cx| this.timeline.update(cx, |t, cx| t.undo(false, cx))))
             .on_action(cx.listener(|this, _: &commands::Redo, _, cx| this.timeline.update(cx, |t, cx| t.undo(true, cx))))
             .on_action(cx.listener(|this, _: &commands::ShowAudio, window, cx| this.toggle_audio(window, cx)))
@@ -1270,6 +1274,8 @@ impl Render for Shell {
                         // At least the ruler and one track, and room for a clip beside the headers.
                         .child(super::trace_hooks::region(if self.in_session { "#session" } else { "#timeline" }, theme::W_HEADER + 120.0, theme::H_RULER + 40.0))
                         .child(main)
+                        // Session View's messages ("Scene 2 launched.", a refused Save) show in the same toast.
+                        .children(session_toast)
                         // The Chat and History float over the timeline's right edge (Leo 2026-12-02, "Float over the
                         // timeline"): the tracks keep their width, so opening the Chat never looks like a zoom.
                         .when(self.side_open.is_some(), |d| d.child(div().absolute().top_0().right_0().bottom_0().w(px(theme::W_SIDE)).bg(theme::c(theme::PAGE))
@@ -1436,6 +1442,8 @@ impl Shell {
             ("info", cx.try_global::<crate::info::Info>().map_or(String::new(), |i| i.text().to_string())),
             // The status line a step left (shown as the message at the bottom), so a menu item that only explains is seen.
             ("status", tl.shared.status.lock().unwrap().clone()),
+            // The message the toast shows now (drawn by the timeline, or over the Session View), empty when none.
+            ("toast", tl.tb.toast.as_ref().map_or(String::new(), |t| t.0.clone())),
             // Explicit save: "edited" while the project has edits since its last Save (the info bar's Edited), else "saved".
             ("saved", tl.doc.as_ref().map_or("", |d| if d.read(cx).unsaved() { "edited" } else { "saved" }).to_string()),
             // A floating tool open over the timeline: Render with Plug-in, Quantize Audio, Strip Silence.

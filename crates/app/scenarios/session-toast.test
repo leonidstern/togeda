@@ -1,0 +1,8 @@
+# Session View shows the message line too: its messages ("Scene 2 launched.", a refused Save, Record's) went to the
+# status but only the timeline drew the toast, so in Session View nothing showed.
+open: Demo Song
+size: 1440x900
+do:ToggleSessionView
+expect:toast=
+key:r
+expect:toast~Recording

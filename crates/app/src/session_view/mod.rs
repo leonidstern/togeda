@@ -492,10 +492,13 @@ impl SessionView {
             }
             Hit::Strip(c, compact) => self.strip_down(&song, &cols, c, compact, it.r, x, y, m, dbl, cx),
             Hit::HScroll(t) => {
+                // The window may have widened since the last scroll: start from an offset that fits now.
+                let max = self.placed.borrow().0.max_scroll.0;
+                self.scroll.0 = self.scroll.0.clamp(0.0, max);
                 // A press beside the thumb brings the thumb's middle there first, then it drags from there.
                 if !t.contains(x, y) {
-                    let l = self.placed.borrow().0.clone();
-                    self.scroll.0 = scroll_for_thumb(&l, self.scroll.0, x - (t.x + t.w / 2.0));
+                    let s = scroll_for_thumb(&self.placed.borrow().0, self.scroll.0, x - (t.x + t.w / 2.0));
+                    self.scroll.0 = s;
                 }
                 self.drag = Some(Drag::Scroll { x0: x, s0: self.scroll.0 });
             }
@@ -1039,8 +1042,8 @@ impl SessionView {
             Drag::Grip { y0, h0 } => { self.mixer_h = (h0 + (y0 - y)).max(MIXER_MIN); }
             Drag::Scroll { x0, s0 } => {
                 // From the press's layout: the thumb's room doesn't change while it moves.
-                let l = self.placed.borrow().0.clone();
-                self.scroll.0 = scroll_for_thumb(&l, s0, x - x0);
+                let s = scroll_for_thumb(&self.placed.borrow().0, s0, x - x0);
+                self.scroll.0 = s;
             }
             Drag::Clip { id, x0, y0, moved } => {
                 let moved = moved || (x - x0).abs() + (y - y0).abs() > 4.0;
