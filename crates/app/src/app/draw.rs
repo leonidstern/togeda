@@ -147,7 +147,9 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
             if rows.hidden(i) { continue; } // inside a closed group
             let y = top(i);
             // A lighter grey canvas, as Logic's (Leo 2026-12-02, C6 on the lab: "try this").
-            window.paint_quad(fill(rect(ax, y, aw, th(i)), hex(theme::FILL_2_TWICE_SOLID)));
+            // The selected track's lane a step lighter too, with its header (Live's).
+            let lit = ov.heads.get(&tracks[i].id).is_some_and(|h| h.sel);
+            window.paint_quad(fill(rect(ax, y, aw, th(i)), hex(if lit { theme::FILL_3_SOLID } else { theme::FILL_2_TWICE_SOLID })));
         }
         // Zebra, as Bitwig's (Leo 2026-12-02, C6 "but maybe make zebra lines"): every other bar a step lighter, on the
         // tracks, following the grid's bar step when zoomed far out.

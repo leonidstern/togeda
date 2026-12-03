@@ -1426,7 +1426,7 @@ impl Timeline {
     }
     /// A fade diamond double-clicked: straight again.
     fn straighten_fade(&mut self, id: &str, fade_in: bool, cx: &mut Context<Self>) { self.set_fade_shape(id, fade_in, project::Shape::Lin, cx) }
-    fn overlay(&self, cx: &App) -> Overlay {
+    pub(super) fn overlay(&self, cx: &App) -> Overlay {
         let mut ov = Overlay { sel: self.sel.set(), looped: self.looped, brace: self.brace_picked, punch: self.punch_ov(), sections: self.sections_ov(cx), pills: self.pills.clone(), tempo: self.tempo_ov(cx), notes: self.notes_ov(cx), ..Default::default() };
         (ov.range, ov.insert) = self.marks_ov(cx);
         ov.song = self.doc.as_ref().map(|d| d.read(cx).song.clone());
@@ -1452,6 +1452,7 @@ impl Timeline {
             let song = doc.read(cx).song.clone();
             let m = self.mix.read(cx);
             ov.heads = self.data.project.tracks.iter().map(|t| (t.id.clone(), self.head_of(&t.id, cx))).collect();
+            for id in doc.read(cx).selected_tracks() { if let Some(h) = ov.heads.get_mut(&id) { h.sel = true; } }
             ov.mix = self.data.project.tracks.iter().map(|t| (t.id.clone(), (m.volume(&song, &t.id), m.pan(&song, &t.id)))).collect();
             ov.mix.insert(mixer::MAIN_ID.into(), (m.volume(&song, mixer::MAIN_ID), 0.0));
             ov.meters = self.data.project.tracks.iter().filter_map(|t| m.meters.get(&t.id).map(|(l, r)| (t.id.clone(), (crate::kit::meter::level(*l), crate::kit::meter::level(*r))))).collect();

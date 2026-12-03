@@ -182,7 +182,8 @@ pub(super) fn chat_button(window: &mut Window, _cx: &mut App, r: (f32, f32, f32,
 #[allow(clippy::too_many_arguments)]
 pub(super) fn paint_track(window: &mut Window, cx: &mut App, t: &project::Track, i: &HeadIn, ox: f32, y: f32, h: f32) -> Painted {
     let head = i.head;
-    window.paint_quad(fill(rect(ox, y, HEADER_W, h), hex(theme::FILL_2_SOLID)));
+    // Selected: a step lighter, as Live's (Leo 2026-12-03, "selecting track should be more visible").
+    window.paint_quad(fill(rect(ox, y, HEADER_W, h), hex(if head.sel { theme::FILL_2_TWICE_SOLID } else { theme::FILL_2_SOLID })));
     // Members sit indented under their group, a line in each group's color down their left (Logic's stacks).
     for (k, c) in head.groups.iter().enumerate() {
         window.paint_quad(fill(rect(ox + k as f32 * 12.0 + 4.0, y, 1.0, h), hex(*c)));
@@ -203,7 +204,8 @@ pub(super) fn paint_track(window: &mut Window, cx: &mut App, t: &project::Track,
     let dim = head.mute || head.off;
     let lead = if font_lines.len() > 1 { hd::NAME_LEAD } else { hd::NAME_DY.1 };
     for (k, l) in font_lines.iter().enumerate() {
-        text_m(window, cx, l, ox + name_x, y + hd::NAME_DY.0 + 1.0 + k as f32 * lead.min(hd::NAME_LEAD), T_SM, hex(if dim { theme::FG_3 } else { theme::FG }));
+        let ink = if dim { theme::FG_3 } else { theme::FG };
+        text_m(window, cx, l, ox + name_x, y + hd::NAME_DY.0 + 1.0 + k as f32 * lead.min(hd::NAME_LEAD), T_SM, hex(ink));
     }
     let last_w = font_lines.last().map_or(0.0, |l| width_m(window, l, T_SM));
     let name_w = font_lines.iter().map(|l| width_m(window, l, T_SM)).fold(0.0, f32::max);

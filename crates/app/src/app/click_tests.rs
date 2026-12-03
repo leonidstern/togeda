@@ -289,3 +289,16 @@ fn a_track_headers_menu_deletes_and_duplicates_the_track(cx: &mut TestAppContext
     assert_eq!(after.len(), before.len(), "{after:?}");
     assert!(!doc.read_with(cx, |d, _| d.song.tracks.iter().any(|x| x.id == id)), "the track is gone");
 }
+
+/// A selected track's header (and lane) is drawn lit: the painter is told which one (Leo 2026-12-03, "selecting track
+/// should be more visible").
+#[gpui::test]
+fn the_selected_track_is_lit_and_only_it(cx: &mut TestAppContext) {
+    let (t, doc, cx, _dir) = open(cx);
+    let ids: Vec<String> = t.read_with(cx, |t, _| t.data.project.tracks.iter().map(|x| x.id.clone()).collect());
+    doc.update(cx, |d, cx| d.select_track(Some(ids[1].clone()), cx));
+    cx.run_until_parked();
+    let lit: Vec<bool> = t.read_with(cx, |t, cx| { let ov = t.overlay(cx); ids.iter().map(|id| ov.heads[id].sel).collect() });
+    assert!(lit[1], "{lit:?}");
+    assert_eq!(lit.iter().filter(|x| **x).count(), 1, "{lit:?}");
+}

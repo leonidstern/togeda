@@ -65,6 +65,9 @@ pub struct Head {
     pub label: String, pub mute: bool,
     /// Soloed, for me only.
     pub solo: bool,
+    /// Selected, for me only: the header and its lane a step lighter (Leo 2026-12-03, "selecting track should be more
+    /// visible").
+    pub sel: bool,
 }
 
 /// Whether a track's header and menu offer Record Enable: any track that takes clips, MIDI tracks too (pick 1: an
