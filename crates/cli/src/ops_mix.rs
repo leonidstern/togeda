@@ -38,7 +38,7 @@ pub const OPS2: &[Op] = &[
     Op { name: "midi-track", usage: "midi-track <project> <name> [--after <track>] [--role drums|bass|chords|lead|pad|none]", write: true,
         help: "a new MIDI track (notes play a test tone for now); its role from --role, else from its name", run: midi_track },
     Op { name: "midi", usage: "midi <project> <track> --at <bar> [--bars n] [--notes json | --file notes.json] [--name n] [--loop beats]", write: true,
-        help: "a MIDI clip with notes (pitch C3 = middle C, at and length in beats from its start); --loop repeats its first beats to its end", run: midi },
+        help: "a MIDI clip with notes (pitch C3 = middle C, at and length in beats from its start); --loop repeats its first beats to its end; refused where a MIDI clip already is (add notes to that one)", run: midi },
     Op { name: "notes", usage: "notes <project> <#clip> [--ids id,id] [--add json | --file notes.json] [--remove id,id] [--clear]", write: true,
         help: "a MIDI clip's notes: read (no flags; --ids: only those, as a comment on notes names them), add, remove or replace (--clear --add)", run: notes },
     Op { name: "auto", usage: "auto <project> <track|main> [vol|pan|<plug-in>/<parameter>] [<bar>=<value>[!]…] [--clear] [--from <bar> --to <bar>] [--shape duck|ramp|sine|triangle|saw|square --from <bar> --to <bar> [--every 1/4] [--low v --high v | --depth v] [--start v --end v]]", write: true,
@@ -374,6 +374,8 @@ fn midi_track(o: &mut Open, a: &Args) -> Result<Out> {
     t(format!("MIDI track {}{}  {id}", tr.map_or("undefined", |x| x.name.as_str()), tr.and_then(|x| x.role.as_ref()).map_or(String::new(), |r| format!(" ({r})"))))
 }
 
+/// A tick as a bar number ("5", "9.5"), not bars.beats.ticks.
+fn whole_bar(s: &togeda_project::Song, t: f64) -> String { num(js_round((s.tempo.as_ref().unwrap().bar_at(t) + 1.0) * 100.0) / 100.0) }
 fn midi(o: &mut Open, a: &Args) -> Result<Out> {
     let sg = song(o);
     let tr = find_track(&sg, &a.pos.join(" "))?.clone();
@@ -384,6 +386,10 @@ fn midi(o: &mut Open, a: &Args) -> Result<Out> {
     if !(bars > 0.0) { return Err(crate::util::usage(format!("bars {}: more than 0", num(bars)))); }
     // Bars of the signature in force, through any change (MIDI-2).
     let ticks = { let m = sg.tempo.as_ref().unwrap(); m.tick_of_bar(m.bar_at(at) + bars) - at };
+    // A new clip never stacks on one already there (MIDI-8): refuse and point at the clip to add notes to.
+    if let Some(c) = sg.clips.iter().filter(|c| c.midi && c.span.t == tr.id && c.lane.is_none() && c.span.s < at + ticks && c.end_tick > at).min_by(|x, y| x.span.s.partial_cmp(&y.span.s).unwrap()) {
+        bail!("{} already has a MIDI clip there: #{} \"{}\" (bars {}-{}): add notes to it with togeda notes <project> #{} --add …", tr.name, c.id, c.name, whole_bar(&sg, c.span.s), whole_bar(&sg, c.end_tick), c.id);
+    }
     drop(sg);
     let name = a.str("name");
     let Some(id) = o.ed.add_midi_clip(&tr.id, at, ticks, Some(name.as_deref().unwrap_or("MIDI")), &[], None, true) else { bail!("{} is protected", tr.name) };

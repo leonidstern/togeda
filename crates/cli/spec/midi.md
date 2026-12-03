@@ -67,8 +67,9 @@ Like: Pro Tools Create MIDI Clip / Logic Create MIDI Region / Live Insert MIDI C
   repeats and a note past the loop is not heard. `--loop 0` or less is usage (2).
 - MIDI-6: on an audio track: "<track> is an audio track: MIDI clips go on MIDI tracks (togeda midi-track)", 1.
 - MIDI-7: `--bars 0` or less is usage (2). An unknown track is not_found (3). A missing `--file` is not_found (3).
-- MIDI-8: a new clip over an existing clip on the same track replaces what it covers (Pro Tools and Live), never
-  leaves two clips stacked on one lane.
+- MIDI-8: a new clip where a MIDI clip already starts or overlaps on that track's lane is refused (1, nothing saved),
+  naming the clip: `Bass already has a MIDI clip there: #c12 "Bass 1" (bars 5-9): add notes to it with togeda notes
+  <project> #c12 --add …`. Touching clips (one starts where the other ends) are fine; no clip is ever stacked.
 - MIDI-9: a note starting at or after the clip's end is refused or warned about (it would never play).
 - MIDI-10: `--dry-run` prints `+ <track>: clip <name> at <bar> #<id>` and saves nothing.
 
@@ -365,7 +366,6 @@ Like: Live Drum Rack from slices / Logic Quick Sampler; Togeda's Combine N Track
 
 ## Gaps
 
-- MIDI-8: a second `midi` at the same bar stacks a second clip on the same lane.
 - MIDI-9/BARS-3: notes past the clip's end are accepted and never play (`bars 1-4 --add` at beat 12 went into a
   clip ending at bar 3).
 - COPYB-2: `--tool hold`, `thin` and `strokes` are still refused as "no tool" (transpose works).

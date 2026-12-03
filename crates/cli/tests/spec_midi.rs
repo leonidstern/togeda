@@ -552,19 +552,25 @@ fn midi_bars_zero_is_a_usage_error() {
     p.refused("midi", &["Keys", "--at", "1", "--bars", "0"], 2);
 }
 
-// MIDI-8 (gap)
+// MIDI-8
 #[test]
-#[ignore = "gap MIDI-8: a second midi at the same bar stacks a second clip on the same lane"]
-fn a_new_clip_over_an_existing_one_replaces_what_it_covers() {
+fn a_new_clip_over_an_existing_one_is_refused_naming_it_and_saves_nothing() {
     let h = Home::new("midi8");
     let p = h.project();
     p.midi_track("Keys");
-    p.good("midi", &["Keys", "--at", "1", "--name", "One"]);
-    p.good("midi", &["Keys", "--at", "1", "--name", "Two"]);
-    let t = p.track("Keys");
-    let clips = t["clips"].as_array().unwrap();
-    assert_eq!(clips.len(), 1, "{clips:?}");
-    assert_eq!(clips[0]["name"], "Two");
+    p.good("midi", &["Keys", "--at", "5", "--bars", "4", "--name", "One"]);
+    let c = p.clips("Keys")[0].clone();
+    let before = p.bytes();
+    for at in ["5", "7", "3"] {
+        let o = p.run("midi", &["Keys", "--at", at, "--bars", if at == "3" { "3" } else { "1" }, "--name", "Two"]);
+        assert_eq!(o.code, 1, "{at}: {}", o.both());
+        let m = o.both();
+        assert!(m.contains("Keys already has a MIDI clip there") && m.contains(&format!("#{c}")) && m.contains("\"One\"") && m.contains("bars 5-9") && m.contains(&format!("togeda notes <project> #{c} --add")), "{m}");
+    }
+    assert_eq!(p.bytes(), before);
+    p.good("midi", &["Keys", "--at", "9", "--name", "Next"]);
+    p.good("midi", &["Keys", "--at", "1", "--bars", "4", "--name", "Before"]);
+    assert_eq!(p.track("Keys")["clips"].as_array().unwrap().len(), 3, "touching clips are fine");
 }
 
 // MIDI-9 (gap)
