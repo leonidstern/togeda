@@ -216,6 +216,7 @@ pub fn hits_of(file: &str) -> Result<[f64; 3]> {
 struct Stem { name: String, ch: Vec<Vec<f32>>, rate: f64 }
 
 pub fn masking_op(o: &mut Open, a: &Args) -> Result<Out> {
+    if a.has("dry") { crate::render::DRY.store(true, std::sync::atomic::Ordering::Relaxed); }
     o.read_only = true;
     let tmp = std::env::temp_dir().join(format!("togeda-masking-{}", &uuid().replace('-', "")[..6]));
     std::fs::create_dir_all(&tmp)?;

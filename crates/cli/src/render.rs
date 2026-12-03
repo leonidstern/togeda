@@ -12,6 +12,10 @@ use crate::view::*;
 use anyhow::{anyhow, bail, Result};
 use std::collections::HashMap;
 use std::path::PathBuf;
+
+/// `--dry` on a measuring command (analyze, masking, spectrum; print less P3): its bounces leave plug-ins out.
+pub static DRY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+pub fn dry() -> bool { DRY.load(std::sync::atomic::Ordering::Relaxed) }
 use std::process::Command;
 use togeda_project::edit::{length_ticks, map_hash, Editor};
 use togeda_project::types::{Clip, Song, Track};
@@ -152,7 +156,7 @@ pub fn bounce(o: &Open, b: &BounceOpts) -> Result<J> { bounce_song(o, &o.ed.song
 /// `bounce` of a project's song as given (Consolidate bounces a copy with the track at unity).
 pub fn bounce_song(o: &Open, s: &Song, b: &BounceOpts) -> Result<J> {
     // Plug-ins that play are printed by the headless plug-in host (rec 7, fast). --dry leaves them out.
-    let use_prints = !b.dry && !playing_plugins(s, b.print_only.as_deref()).is_empty();
+    let use_prints = !b.dry && !dry() && !playing_plugins(s, b.print_only.as_deref()).is_empty();
     if use_prints && crate::host::host_bin().is_none() { bail!("this bounce prints plug-ins, which needs the headless plug-in host (daw-bridge-headless): build it, or bounce with --dry"); }
     let bin = render_tool()?;
     let tmp = prep_render(o, s)?;
@@ -215,7 +219,7 @@ pub fn bounce_song(o: &Open, s: &Song, b: &BounceOpts) -> Result<J> {
             named.push(J::Obj(row));
         }
         let mut notes: Vec<J> = vec![];
-        if b.dry && !playing_plugins(s, None).is_empty() { notes.push(s_("plug-ins left out (--dry)")); }
+        if (b.dry || dry()) && !playing_plugins(s, None).is_empty() { notes.push(s_("plug-ins left out (--dry)")); }
         if !picked.is_empty() && !b.heard { notes.push(s_(STEMS_FOR_MIXING)); }
         let how: Vec<(String, J)> = if pr.is_some() { vec![("plugins".into(), s_("printed (plug-in host)")), ("printed".into(), J::Arr(playing_plugins(s, None).iter().map(|x| s_(x)).collect()))] } else { vec![] };
         let tail = |mut v: Vec<(String, J)>| { v.extend(how.clone()); if !notes.is_empty() { v.push(("notes".into(), J::Arr(notes.clone()))); } J::Obj(v) };

@@ -26,6 +26,15 @@ Togeda's cache (`analyze`, `listen`, `compare` do that themselves); write a
 WAV of your own only outside the project (`$TMPDIR`), and bounce into Bounced
 Files only what the person asked to keep. `togeda clean <p>` lists what can go.
 
+**Look before you listen.** Printing plug-ins is the slow part. Checks of notes,
+chords, structure and the plan (`check` without `--mix`, `notes`, `plan`,
+`diff`, `info`) print nothing: use them first. When you listen, give the bars you
+changed (`--from`/`--to`); after a whole bounce, any range is cut from its
+prints, so measure several things then, before your next edit. `--dry` on
+`analyze`, `masking` and `spectrum` measures without plug-ins (levels and
+balance of the arrangement). Each print run says on stderr what it printed and
+what came from the cache.
+
 Run `togeda <command> …`: the Togeda app sets the command up when it starts
 (`~/.togeda/bin/togeda`; add that folder to your PATH or call it by its path),
 and `npm install -g @leonidstern/togeda` gives it on Linux and on Macs without
