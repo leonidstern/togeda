@@ -1679,6 +1679,7 @@ impl Render for Timeline {
         let pin_card = self.pin_card_element(cx);
         let strip_panel = self.strip_panel((vw, vh), cx).or_else(|| self.quant_panel((vw, vh), cx)).or_else(|| self.process_panel((vw, vh), cx)).or_else(|| self.fades_panel((vw, vh), cx)).or_else(|| self.ask_panel((vw, vh), cx));
         let view = self.view;
+        let foot = (ov.tempo.clone(), self.data.project.bpm);
         // Alone in the window (a made-up project) the timeline draws its own toolbar; in the shell the shell puts it
         // over the whole window (ToolbarView).
         let toolbar = (!self.in_shell).then(|| self.toolbar(window, cx));
@@ -2264,6 +2265,8 @@ impl Render for Timeline {
                     // VoiceOver's view of the painted headers: names, Mute, Solo, Record Enable, volume and pan.
                     .children(head_a11y),
             )
+            // Live's time ruler at the foot of the tracks, under Main (draw::paint_time_foot).
+            .child(canvas(|_, _, _| (), move |bounds, _, window, cx| draw::paint_time_foot(foot.0.as_ref(), foot.1, view, bounds, window, cx)).w_full().h(px(theme::H_CTL_XS)).flex_none())
             .children(strip_panel)
             .children(toast)
             .children(pin_card)

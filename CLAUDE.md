@@ -278,6 +278,9 @@ follow, add one line here in the same PR.
   zebra'd too; debossed dividers (`hgroove`/`vgroove`) under track headers, between headers and lanes, under the toolbar,
   on Main's top and the roll's key column, while the ruler's foot, the Detail View's top and the browser's edge stay
   solid (D1-D8); the overview shows what you see by darkening the rest, no blue box (O5) (Leo 2026-12-02).
+- The time ruler (minutes and seconds) runs along the foot of the tracks under Main, as in Live (Leo 2026-12-03, "maybe
+  time timeline indicators to the bottom?"; `draw::paint_time_foot`); the ruler's play strip keeps the loop brace and a
+  picture's timecode.
 - Main's row (and its automation lanes) stays at the bottom of Arrangement
   View when the tracks don't all fit; with few tracks it sits under the last
   one (Leo 2026-10-28).

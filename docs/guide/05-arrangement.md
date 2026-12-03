@@ -52,14 +52,16 @@ tracks share a line, so every track still shows.
   Double-click to fit the whole project. A click moves the playhead there.
   With a range selected, small blue flags mark its start and end. Drag one
   to move that end.
-- **Play strip** (bottom): the time ruler, minutes and seconds from the
-  project's start along its tempo, as in Live (a film project shows the
-  picture's timecode here instead). Click to play from there. To draw a new loop,
+- **Play strip** (bottom): a film project shows the picture's timecode
+  here. Click to play from there. To draw a new loop,
   press and hold for a moment, then drag, so a slip while clicking doesn't
   make one. The loop brace sits here. Drag its ends or its middle. It's
   light blue when the loop is on and gray when it's off. While it's on, a
   dark line runs down the tracks at each end. **L** loops the selected clips,
   or turns the loop on and off.
+
+Under the tracks, as in Live, the **time ruler** counts minutes and seconds
+from the project's start along its tempo.
 
 The bar numbers and the play strip are lighter than the tracks, as in Live:
 each number sits beside a line, and beats read 1.2, 1.3, 1.4.
