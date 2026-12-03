@@ -382,6 +382,9 @@ endif()
 add_executable(togeda-render tools/togeda-render.cpp plugin_host/DeviceHost.cpp)  # user devices: `device` (issue #631)
 target_link_libraries(togeda-render PRIVATE daw_core daw_media)
 target_include_directories(togeda-render PRIVATE media plugin_host wire)  # Decode.h, DeviceHost.h
+# A device test's tempo out of range is refused at once (a huge one made a zero beat and hung).
+add_test(NAME render_device_bpm COMMAND togeda-render device /dev/null --bpm 3000000)
+set_tests_properties(render_device_bpm PROPERTIES PASS_REGULAR_EXPRESSION "bpm must be 1 to 999" TIMEOUT 10 LABELS engine)
 # Small (rec 9): unused code left out at link time, symbols stripped; still -O3 (renders as fast as before).
 if(APPLE)
   target_link_options(togeda-render PRIVATE -Wl,-dead_strip -Wl,-x -Wl,-S)
