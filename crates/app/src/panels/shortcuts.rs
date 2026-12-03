@@ -2,6 +2,7 @@
 //! same table the keyboard and the menu bar use (commands.rs), in the key set the person picks, then the
 //! mouse gestures. Picking a set puts the keyboard and the menus on it at once and remembers it. Menus are the groups (File, Edit, Clip, Track, View, Transport, Audio); a command with no key in
 //! the set isn't listed. 
+use crate::kit::ScrollBar;
 use crate::commands::{shortcut_sections, KeySet};
 use crate::kit::{sheet, theme, Push, Seg, Tone};
 use gpui::{App, Context, EventEmitter, FocusHandle, KeyDownEvent, SharedString, Window, div, prelude::*, px};
@@ -60,7 +61,7 @@ impl Render for ShortcutsSheet {
             .child(div().text_color(theme::c(theme::FG_2)).child(mac_symbols(editor_core::shortcuts::set_note(self.set.code()))))
             .child(div().id("shortcuts-list").max_h(theme::sp(150.)).overflow_y_scroll().flex().flex_col().gap(theme::sp(5.))
                 .child(div().flex().gap(theme::sp(8.)).children(cols.into_iter().map(|c| div().flex().flex_col().flex_1().min_w_0().gap(theme::sp(5.)).children(c))))
-                .child(mouse))
+                .child(mouse).scroll_bar(format!("shortcuts-list-{}", cx.entity_id())))
             .child(div().flex().justify_end().child(Push::new("shortcuts-done", "Done").tone(Tone::Main).on_click(cx.listener(|_, _, _, cx| cx.emit(ShortcutsEvent::Close)))));
         div().size_full().track_focus(&self.focus)
             .on_key_down(cx.listener(|_, ev: &KeyDownEvent, _, cx| if ev.keystroke.key == "escape" { cx.emit(ShortcutsEvent::Close) }))

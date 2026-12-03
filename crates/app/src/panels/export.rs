@@ -11,6 +11,7 @@
 //! project folder's Picture as it is, sample for sample (editor_core movwrite). To Share: a smaller .mp4 made by the
 //! Togeda app with AVFoundation on a Mac, the timecode burned in where and as big as this person's timecode overlay;
 //! a cut list's is drawn by the app into a .mov. Both checked against a loudness target afterwards.
+use crate::kit::ScrollBar;
 use super::state::Doc;
 use crate::kit::{sheet, theme, Checkbox, FieldEvent, Push, Seg, TextField, Tone};
 use gpui::{App, Context, Entity, EventEmitter, SharedString, Subscription, Window, div, prelude::*, px};
@@ -587,7 +588,7 @@ impl Render for ExportSheet {
             div().flex().flex_col().px(theme::sp(2.)).py(theme::sp(1.)).mt(theme::sp(0.5)).rounded(px(theme::R1)).bg(theme::c(theme::FILL_1))
                 .child(div().flex().items_center().gap(theme::sp(2.))
                     .child(div().flex_1().min_w_0().text_size(px(theme::T_SM)).child(name))
-                    .child(div().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_3)).child(meta)))
+                    .child(div().flex_none().whitespace_nowrap().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_3)).child(meta)))
                 .when_some(line, |d, l| d.child(div().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_3)).child(l)))
         };
         // Lighter panels P-g (Leo 2026-12-03): no dark well; each file a fill-1 row, 2 px apart with no line, as H6's
@@ -625,11 +626,11 @@ impl Render for ExportSheet {
                 files = files.child(
                     div().flex().flex_col().px(theme::sp(2.)).py(theme::sp(0.5)).mt(theme::sp(0.5)).rounded(px(theme::R1)).bg(theme::c(theme::FILL_1)).child(
                     div().flex().items_center().gap(theme::sp(2.))
-                        .child(div().flex_1().child(Checkbox::new(("stem", i), file_names.get(id).cloned().unwrap_or_else(|| format!("{:02} {name}.wav", i + 1)), on).on_toggle(move |v, _, cx| {
+                        .child(div().flex_1().min_w_0().child(Checkbox::new(("stem", i), file_names.get(id).cloned().unwrap_or_else(|| format!("{:02} {name}.wav", i + 1)), on).on_toggle(move |v, _, cx| {
                             let id = id2.clone();
                             view.update(cx, |t, cx| t.set(|o| { if v { if !o.tracks.contains(&id) { o.tracks.push(id) } } else { o.tracks.retain(|x| x != &id) } }, cx)).ok();
                         })))
-                        .child(div().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_3)).child(meta)))
+                        .child(div().flex_none().whitespace_nowrap().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_3)).child(meta)))
                     .when_some(line, |d, l| d.child(div().pl(theme::sp(6.)).text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_3)).child(l))),
                 );
             }
@@ -652,7 +653,7 @@ impl Render for ExportSheet {
         let right = div().flex().flex_col().gap(theme::sp(1.5)).flex_1().min_w_0()
             .child(div().text_size(px(theme::T_SM)).text_color(theme::c(theme::FG_2)).child("File name"))
             .child(self.name.clone())
-            .child(files)
+            .child(files.scroll_bar(format!("export-files-{}", cx.entity_id())))
             .when(stems, |d| d.child(div().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_3)).child(if song.notes.trim().is_empty() {
                 "Notes for the engineer go in the Notes tab in Comments; Session info.txt includes them."
             } else { "Session info.txt includes the project's Notes (the Notes tab in Comments)." })));
