@@ -75,10 +75,11 @@ build_one() {
   [ -d "$HELPER" ] && [ -d "$PLUGINS" ] || { echo "helper apps not found in $cmake_build" >&2; exit 1; }
   echo "== The togeda command and its tools"
   cmake --build "$cmake_build" --target togeda-render daw-bridge-headless togeda-picture
-  if [ -n "$triple" ]; then cargo build --release -p togeda-cli --target "$triple"; else cargo build --release -p togeda-cli; fi
+  # The command's own profile (Cargo.toml [profile.cli]): no debug info, stripped, whole-program LTO.
+  if [ -n "$triple" ]; then cargo build --profile cli -p togeda-cli --target "$triple"; else cargo build --profile cli -p togeda-cli; fi
   CLI_DIR=$rel/bundle-cli
   rm -rf "$CLI_DIR" && mkdir -p "$CLI_DIR"
-  cp "$rel/togeda" "$CLI_DIR/"
+  cp "${rel%/release}/cli/togeda" "$CLI_DIR/"
   local t f
   for t in $CLI_TOOLS; do
     f=$(find "$cmake_build" -maxdepth 2 -type f -name "$t" | head -1)

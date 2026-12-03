@@ -9,7 +9,7 @@
 //   node crates/cli/npm/pack.mjs <version> [--out <dir>] --bin <platform>=<dir with its built programs>…
 //
 // Platforms: darwin-arm64 (Apple Silicon only, Leo "no need intel"), linux-x64, linux-arm64. A --bin folder holds
-// `togeda` (cargo build --release -p togeda-cli) and togeda-render; the plug-in host and togeda-picture when built.
+// `togeda` (cargo build --profile cli -p togeda-cli) and togeda-render; the plug-in host and togeda-picture when built.
 import { execFileSync } from "node:child_process";
 import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";

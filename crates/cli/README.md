@@ -5,7 +5,8 @@ project folder or `.togeda`, edits it and saves it. No Node, no Wasm: `info` on 
 about 90 ms. It is the only `togeda`: the Togeda app carries it (`Contents/Helpers/cli`, `~/.togeda/bin/togeda`) and
 the npm package `@leonidstern/togeda` ships it (`npm/pack.mjs`, docs/dev/agents.md).
 
-    cargo build --release -p togeda-cli   # target/release/togeda
+    cargo build --release -p togeda-cli   # target/release/togeda (quick to build)
+    cargo build --profile cli -p togeda-cli   # target/cli/togeda: what ships, small (stripped, full LTO)
     cargo test -p togeda-cli
 
 It was ported from the Node CLI (`web/scripts/headless/togeda.ts`, deleted 2026-12-02 with `web/generative`, its tests
