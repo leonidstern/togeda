@@ -85,7 +85,7 @@ pub const H_CTL_SM: f32 = 22.0;
 pub const H_CTL: f32 = 28.0;
 pub const H_BAR: f32 = 40.0;
 pub const H_TOOLBAR: f32 = 52.0;
-pub const H_RULER: f32 = 56.0;
+pub const H_RULER: f32 = 36.0;
 pub const H_TRACK: f32 = 64.0;
 
 // 1 px for small parts (20 px tall and under), 2 px for controls, menus, sheets and clips; round only for avatars,

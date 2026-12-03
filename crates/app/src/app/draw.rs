@@ -199,9 +199,7 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
         }
         for i in first..last {
             if rows.hidden(i) { continue; } // inside a closed group
-            let y = top(i);
-            // The line between tracks: a device pixel, half strength (Leo 2026-12-02, "black one is too harsh").
-            // Debossed too (Leo 2026-12-02, "maybe dembossed line instead of black one"): dark, then light under it.
+            // Take and automation lanes' lines (the line between tracks is `row_line`, drawn after the clips).
             for k in 0..rows.lanes_of(i) {
                 let ly = ay + rows.lane_top(i, k) - v.y_px;
                 window.paint_quad(fill(rect(ax, ly + rows.lane_h() - 1.0, aw, 1.0), hex(theme::EDGE)));
@@ -373,7 +371,8 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
             let lit = tracks[i].clips.iter().any(|c| ov.sel.contains(&c.id) && b >= c.start_beats && b < c.start_beats + c.len_beats);
             window.paint_quad(fill(rect(x_of(b), y, 1.0, th(i) - 1.0), Hsla { a: ov.insert_alpha, ..if lit { hex(theme::PAGE) } else { hex(theme::INSERT) } }));
         }
-        // The line between tracks, once, over the lanes and the clips alike, so it runs unbroken along the row.
+        // The line between tracks (Leo 2026-12-02: a device pixel at half strength, "black one is too harsh", then
+        // debossed), once, over the lanes and the clips alike, so it runs unbroken along the row.
         for i in first..last {
             if rows.hidden(i) { continue; }
             row_line(window, ax, aw, top(i) + th(i), hair);
@@ -491,12 +490,8 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
     window.with_content_mask(Some(ContentMask { bounds: rect(ax, oy, aw, RULER_H) }), |window| {
         use crate::looping::{BARS_END, MARKERS_H};
         window.paint_quad(fill(rect(ax, oy + MARKERS_H, aw, BARS_END - MARKERS_H), hex(theme::FILL_3_SOLID)));
-        // The play strip under the bar numbers (canvas.ts): the loop brace, and a click plays from there.
-        window.paint_quad(fill(rect(ax, oy + BARS_END, aw, RULER_H - BARS_END), hex(theme::FILL_2_TWICE_SOLID)));
+        // No play strip under it any more: the bar row carries the loop brace (Leo 2026-12-03, one row like the time ruler).
         let marks = ruler_marks(ov, left, right, v.ppb, data.project.bpm);
-        for m in marks.iter().filter(|m| m.tick == crate::ruler::Tick::Bar) {
-            window.paint_quad(fill(rect(x_of(m.beat).round(), oy + BARS_END, 1.0, RULER_H - BARS_END), hex(theme::FILL_2_SOLID)));
-        }
         window.paint_quad(fill(rect(ax, oy + RULER_H - 1.0, aw, 1.0), hex(theme::EDGE)));
         if let Some((s0, e0, _)) = &ov.range {
             // The selected time on the bar numbers, as the web's ruler shows it.
@@ -516,7 +511,7 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
             }
         }
         if ov.looped.has() {
-            paint_brace(window, cx, &ov.looped, ov.brace, x_of(ov.looped.s), x_of(ov.looped.e), oy);
+            paint_brace(window, &ov.looped, ov.brace, x_of(ov.looped.s), x_of(ov.looped.e), oy);
         }
         // The punch range: a red bar along the ruler's bottom edge.
         if let Some((s0, e0)) = ov.punch {
@@ -547,7 +542,7 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
         // Dropouts (canvas.ts): a yellow line down the play strip with a small peak at its foot, to play the spot again.
         for &d in ov.drops.iter().filter(|d| **d >= left && **d <= right) {
             let x = x_of(d).round();
-            window.paint_quad(fill(rect(x, oy + crate::looping::BARS_END, 1.0, RULER_H - 1.0 - crate::looping::BARS_END), hex(theme::WARNING)));
+            window.paint_quad(fill(rect(x, oy + MARKERS_H, 1.0, RULER_H - 1.0 - MARKERS_H), hex(theme::WARNING)));
             let mut pb = gpui::PathBuilder::fill();
             pb.move_to(gpui::point(px(x - 3.0), px(oy + RULER_H - 1.0)));
             pb.line_to(gpui::point(px(x + 4.0), px(oy + RULER_H - 1.0)));
@@ -902,12 +897,13 @@ fn padlock(window: &mut Window, x: f32, y: f32, c: Hsla) {
     outline(window, x + 1.5, y + 0.5, 4.0, 4.0, c);
 }
 /// The loop brace in the play strip (canvas.ts, Live's): light blue while the loop plays, grey while off, a dark
-/// outline, a hollow triangle at each end and its length in words when it fits.
-fn paint_brace(window: &mut Window, cx: &mut App, l: &crate::looping::Loop, picked: bool, a: f32, b: f32, oy: f32) {
-    use crate::looping::BARS_END;
-    let (top, h) = (oy + BARS_END + 3.0, RULER_H - BARS_END - 7.0);
+/// outline and a hollow triangle at each end (its length is the bar numbers under it).
+fn paint_brace(window: &mut Window, l: &crate::looping::Loop, picked: bool, a: f32, b: f32, oy: f32) {
+    // Over the bar row, behind its numbers (Logic's cycle area): see-through so the numbers read through it.
+    use crate::looping::MARKERS_H;
+    let (top, h) = (oy + MARKERS_H + 1.0, RULER_H - MARKERS_H - 2.0);
     let (a, b) = (a.round(), b.round());
-    window.paint_quad(fill(rect(a, top, b - a, h), hex(if l.on { theme::SEL_TIME } else { theme::FILL_4_SOLID })));
+    window.paint_quad(fill(rect(a, top, b - a, h), if l.on { Hsla { a: 0.45, ..hex(theme::SEL_TIME) } } else { Hsla { a: 0.5, ..hex(theme::FILL_4_SOLID) } }));
     outline(window, a, top, b - a, h, hex(if picked { theme::ACCENT } else { theme::EDGE }));
     if b - a >= 2.0 * h {
         let t = h - 4.0;
@@ -919,11 +915,6 @@ fn paint_brace(window: &mut Window, cx: &mut App, l: &crate::looping::Loop, pick
             pb.close();
             if let Ok(p) = pb.build() { window.paint_path(p, hex(theme::EDGE)); }
         }
-    }
-    let label = l.label(BEATS_PER_BAR);
-    let lw = text_width(window, &label, theme::T_MICRO);
-    if b - a > lw + 4.0 * h {
-        text(window, cx, &label, (a + b - lw) / 2.0, top - 2.0, theme::T_MICRO, hex(if l.on { theme::PAGE } else { theme::RULER_TEXT }));
     }
 }
 use crate::kit::toggle::tri;

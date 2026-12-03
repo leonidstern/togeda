@@ -259,7 +259,7 @@ to the sound from before.
 | Select a pitch's notes (piano roll) | Click its key (Shift adds); drag down the keys for a range |
 | Scroll sideways | Shift+scroll |
 | Zoom the waveforms | Option+Shift+scroll |
-| Set the loop | Hold on the play strip, then drag |
+| Set the loop | Hold on the bar numbers' bottom edge, then drag |
 | Reorder tracks | Drag a track header |
 | Resize the selected tracks | Option+Shift+drag a track's bottom edge |
 | Mute or solo every track | Option+click M or S |

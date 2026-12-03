@@ -48,28 +48,27 @@ tracks share a line, so every track still shows.
   panel shows them in order. Click one to go there, or drag it above or below
   another to move it in the project. **Option**-drag copies it there instead.
   Drop it on its own lower half for a copy right after it.
-- **Bar numbers**: drag up or down to zoom, and sideways to scroll.
-  Double-click to fit the whole project. A click moves the playhead there.
-  With a range selected, small blue flags mark its start and end. Drag one
-  to move that end.
-- **Play strip** (bottom): a film project shows the picture's timecode
-  here. Click to play from there. To draw a new loop,
-  press and hold for a moment, then drag, so a slip while clicking doesn't
-  make one. The loop brace sits here. Drag its ends or its middle. It's
-  light blue when the loop is on and gray when it's off. While it's on, a
-  dark line runs down the tracks at each end. **L** loops the selected clips,
-  or turns the loop on and off.
+- **Bar numbers**, one row as tall as the time ruler: drag up or down to
+  zoom, and sideways to scroll. Double-click to fit the whole project. A
+  click moves the playhead there. With a range selected, small blue flags
+  mark its start and end. Drag one to move that end.
+- **The loop brace** lies over the bar numbers. Drag its ends or its middle.
+  It's light blue when the loop is on and gray when it's off. While it's on,
+  a dark line runs down the tracks at each end. To draw a new loop, press
+  along the row's bottom edge, hold for a moment, then drag, so a slip while
+  clicking doesn't make one. **L** loops the selected clips, or turns the
+  loop on and off. A film project shows the picture's timecode in this row
+  too.
 
 Under the tracks, as in Live, the **time ruler** counts minutes and seconds
 from the project's start along its tempo.
 
-The bar numbers and the play strip are lighter than the tracks, as in Live:
+The bar numbers are lighter than the tracks, as in Live:
 each number sits beside a line, and beats read 1.2, 1.3, 1.4.
 When zoomed out, every few bars are numbered; zoomed in,
 the beats and then the sixteenths get numbers too, as bars.beats.sixteenths
 (**3.2**, **3.2.3**). However far you zoom, the place at the left edge stays
-on the ruler, so it always says where you are. The play strip carries the
-grid's lines, darker at each bar.
+on the ruler, so it always says where you are.
 
 Selected clips and selected time are light blue, as in Live: a selected
 clip's body turns light blue under its name bar, and a range lights the time

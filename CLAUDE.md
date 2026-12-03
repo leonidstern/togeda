@@ -279,8 +279,10 @@ follow, add one line here in the same PR.
   on Main's top and the roll's key column, while the ruler's foot, the Detail View's top and the browser's edge stay
   solid (D1-D8); the overview shows what you see by darkening the rest, no blue box (O5) (Leo 2026-12-02).
 - The time ruler (minutes and seconds) runs along the foot of the tracks under Main, as in Live (Leo 2026-12-03, "maybe
-  time timeline indicators to the bottom?"; `draw::paint_time_foot`); the ruler's play strip keeps the loop brace and a
-  picture's timecode.
+  time timeline indicators to the bottom?"; `draw::paint_time_foot`); the top ruler is
+  two rows (Leo 2026-12-03, "make top ruler same size as time ruler", one 18 px row): sections, then the bar numbers
+  with the loop brace over them (a drag along the row's bottom 6 px draws a new loop, `looping::LOOP_BAND`), the
+  punch range, dropouts and a picture's timecode; no play strip.
 - Main's row (and its automation lanes) stays at the bottom of Arrangement
   View when the tracks don't all fit; with few tracks it sits under the last
   one (Leo 2026-10-28).
@@ -745,7 +747,7 @@ follow, add one line here in the same PR.
 - Picture mode in the native app (Leo 2026-12-02, "check picture mode from protools doc and what we built in web
   version ... why u dont migrate it right"): the native editor follows the web's picture mode one for one, not a
   picture docked above the timeline: the picture track's row at the top of the band under the ruler (header, filmstrip
-  from the first frame, cut marks; click shows the frame), the picture's timecode on the ruler's play strip, a floating
+  from the first frame, cut marks; click shows the frame), the picture's timecode on the ruler's bar row, a floating
   window over the timeline (title drags, edges size, double-click fills; Dock in the Detail View, Float), and the frame
   at a dragged clip edge (docs/dev/native.md "Picture").
 - Picture pins and formats (Leo 2026-11-29, "do recs" 1-6, 8, 9, 11, 12,
