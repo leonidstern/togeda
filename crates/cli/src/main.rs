@@ -127,7 +127,7 @@ const GLOBAL_LINES: &[&str] = &[
     r#"togeda watch <project> [--once] [--timeout s] [--json]   what changes as it happens: your edits in the window and agents' runs"#,
     r#"togeda watch <project> --window [--once] [--timeout s] [--json]   the Togeda window live: the person's edits, comments, play, stop, the bar playing, selection"#,
     r#"togeda tui <project>   the project in the terminal: arrangement, mix, comments with the agent (ask Claude, pick its choices, keep or revert, listen, Before/After); / asks Claude about the track, notes or plug-in under the cursor; Space plays live through togeda-play on a Mac; live as the window or an agent edits"#,
-    r#"togeda play <project> [--from <bar>] [--solo <track>] [--json]   plays the project live to the Mac's output through the app's engine and plug-ins, no window and no bounce (togeda-play, in the Togeda app); an edit is heard from the next bar; type play [<bar>], stop, solo <track>|-, quit"#,
+    r#"togeda play <project> [--from <bar>] [--solo <track>] [--json]   plays the project live to the Mac's output through the app's engine and plug-ins, no window and no bounce (togeda-play, in the npm CLI for Mac; with the app, play there); an edit is heard from the next bar; type play [<bar>], stop, solo <track>|-, quit"#,
     r#"togeda serve [--port <n>] [--idle <minutes>]   keeps projects open: POST ["<command>", "<project>", …] as JSON to it (curl), a few ms a command; the first togeda command starts one by itself (TOGEDA_AUTOSERVE=0 doesn't), which ends after 30 idle minutes"#,
 ];
 pub fn help_lines() -> Vec<String> {
