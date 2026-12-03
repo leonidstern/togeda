@@ -52,6 +52,10 @@ pub fn paint(f: &Frame, b: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
     let area = rb(ox, oy, KEYS, RULER, g.grid_w(), gb - RULER);
     window.with_content_mask(Some(ContentMask { bounds: area }), |window| {
         let (x0, x1) = (KEYS, g.w);
+        let hair = 1.0 / window.scale_factor().max(1.0);
+        // The arrangement's lane grey under the grid (Leo 2026-12-03, "for piano roll use same colors maybe and grid
+        // look like as arrangement"); outside the clip stays darker below.
+        block(window, ox, oy, x0, RULER, x1 - x0, gb - RULER, theme::c(theme::FILL_2_TWICE_SOLID));
         // rows: black keys a step darker; with a scale, what's outside it
         let last = (g.top + g.rows() + 1).min(g.list.len());
         for i in g.top..last {
@@ -59,10 +63,11 @@ pub fn paint(f: &Frame, b: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
             let y = RULER + (i - g.top) as f32 * g.row;
             // P2 (Leo 2026-12-02): a faint line under every row; with a scale, what's outside it darker.
             if f.scale.is_some() && !in_scale(f.scale.as_ref(), p) { block(window, ox, oy, x0, y, x1 - x0, g.row, theme::c(theme::SUNK)); }
-            block(window, ox, oy, x0, y + g.row - 1.0, x1 - x0, 1.0, theme::c(theme::FILL_1));
-            // C rows have a line above, the scale's root row one under it
-            if p.rem_euclid(12) == 0 { block(window, ox, oy, x0, y + g.row - 1.0, x1 - x0, 1.0, theme::c(theme::FILL_2)); }
-            if f.scale.as_ref().is_some_and(|s| p.rem_euclid(12) == s.0.rem_euclid(12)) { block(window, ox, oy, x0, y + g.row - 1.0, x1 - x0, 1.0, theme::c(theme::FILL_3)); }
+            // Debossed as the arrangement's track lines: a dark hair, a light one under it; stronger under each C and
+            // the scale's root.
+            let strong = p.rem_euclid(12) == 0 || f.scale.as_ref().is_some_and(|s| p.rem_euclid(12) == s.0.rem_euclid(12));
+            block(window, ox, oy, x0, y + g.row - 2.0 * hair, x1 - x0, hair, theme::ca(theme::EDGE, if strong { 0.5 } else { 0.2 }));
+            block(window, ox, oy, x0, y + g.row - hair, x1 - x0, hair, theme::ca(theme::WHITE, if strong { 0.06 } else { 0.03 }));
         }
         // outside the clip
         let (cs, ce) = (g.x(f.clip.0).clamp(KEYS, g.w), g.x(f.clip.1).clamp(KEYS, g.w));
@@ -214,23 +219,32 @@ fn vlines(f: &Frame, window: &mut Window, ox: f32, oy: f32, y0: f32, y1: f32) {
         while (k as f64) * f.bar <= z {
             if k.rem_euclid(2) == 1 {
                 let (x0, x1) = (g.x(k as f64 * f.bar).max(KEYS), g.x((k + 1) as f64 * f.bar));
-                if x1 > x0 { block(window, ox, oy, x0, y0, x1 - x0, y1 - y0, theme::ca(theme::WHITE, 0.035)); }
+                if x1 > x0 { block(window, ox, oy, x0, y0, x1 - x0, y1 - y0, theme::ca(theme::WHITE, 0.03)); }
             }
             k += 1;
         }
     }
-    let mut each = |step: f64, col: Hsla| {
+    // As the arrangement's grid: bars debossed (a dark hair, a light one after it), beats and steps one faint dark
+    // hair, all on device pixels; each kind skips the places a stronger one takes.
+    let d = window.scale_factor().max(1.0);
+    let hair = 1.0 / d;
+    let snap = |x: f32| ((x + ox) * d).round() / d - ox;
+    let mut each = |step: f64, dark: f32, light: f32, skip: f64| {
         if step * g.ppt < 6.0 { return; }
         let mut t = (a / step).floor() * step;
         while t <= z {
-            let x = g.x(t);
-            if x >= KEYS { block(window, ox, oy, x, y0, 1.0, y1 - y0, col); }
+            let x = snap(g.x(t));
+            let under = skip > 0.0 && skip * g.ppt >= 6.0 && (t / skip - (t / skip).round()).abs() < 1e-9;
+            if x >= KEYS && !under {
+                block(window, ox, oy, x, y0, hair, y1 - y0, theme::ca(theme::EDGE, dark));
+                if light > 0.0 { block(window, ox, oy, x + hair, y0, hair, y1 - y0, theme::ca(theme::WHITE, light)); }
+            }
             t += step;
         }
     };
-    each(f.step, theme::c(theme::FILL_1));
-    each(PPQ_BEAT, theme::c(theme::FILL_2));
-    each(f.bar, theme::c(theme::FILL_4));
+    each(f.step, 0.04, 0.0, PPQ_BEAT);
+    each(PPQ_BEAT, 0.08, 0.0, f.bar);
+    each(f.bar, 0.3, 0.06, 0.0);
 }
 const PPQ_BEAT: f64 = project::PPQ;
 
@@ -240,8 +254,13 @@ fn note(f: &Frame, n: &Note, ghost: bool, window: &mut Window, cx: &mut App, ox:
     let (x0, x1) = (g.x(n.t + g.shift), g.x(n.t + n.d + g.shift));
     if x1 < KEYS || x0 > g.w || y + g.row < RULER || y > g.grid_bottom() { return; }
     let on = f.sel.contains(&n.id);
-    let w = (x1 - x0 - 1.0).max(2.0);
-    let bounds = rb(ox, oy, x0 + 0.5, y + 1.0, w, g.row - 2.0);
+    // On device pixels, a hair in from each end, so a note on a grid line sits beside it, as on the timeline.
+    let d = window.scale_factor().max(1.0);
+    let hair = 1.0 / d;
+    let snap = |x: f32| ((x + ox) * d).round() / d - ox;
+    let nx = snap(x0) + hair;
+    let w = (snap(x1) - hair - nx).max(2.0);
+    let bounds = rb(ox, oy, nx, y + 1.0, w, g.row - 2.0);
     if ghost {
         toggle::boxed(window, bounds, theme::ca(theme::WHITE, 0.0), Some(theme::c(theme::WHITE)));
         return;

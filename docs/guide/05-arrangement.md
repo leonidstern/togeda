@@ -835,7 +835,7 @@ underneath. Agents can write notes too, through the same project file, and
 you refine them here.
 
 **See the part at a glance.** On the timeline a MIDI clip is its track's
-color with its notes in white, spread over the clip's height, so a kick
+color with its notes dark, like a waveform, spread over the clip's height, so a kick
 pattern, a bass line and a chord part read apart before you open them. A small notch in the clip's top edge marks each place its loop starts
 over, and a name too long for the clip wraps onto a second line instead of
 being cut. Selected time turns light blue with the notes dark, as on audio

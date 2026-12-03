@@ -1117,7 +1117,6 @@ fn paint_clip(
         // over a stretch with no notes, or a looping audio clip's).
         let x_at = |beat: f64| ax as f64 + (c.start_beats + beat - left) * ppb64;
         if !dim {
-            let ink = theme::WHITE;
             for &r in &c.repeats {
                 // Live's loop mark: a small notch cut down into the clip's top edge where the loop starts over, the
                 // body left alone (Leo 2026-12-03, "show live loop marks").
@@ -1145,7 +1144,9 @@ fn paint_clip(
             let rh = ((bottom - top) / rows).min(8.0);
             let first = top + (bottom - top - rows * rh) / 2.0;
             let nh = if rows > 1.0 && rh >= 3.0 { rh - 1.0 } else { rh.max(0.5) };
-            let bright = if dim { Hsla { a: 0.4, ..hex(theme::PAGE) } } else { hex(theme::WHITE) }; // white notes on the track color (M2d)
+            // Notes in the waveform's ink, dark on the track color, so audio and MIDI clips read alike (Leo 2026-12-03, "and black
+            // midi notes on arrangement maybe?"; was white, M2d).
+            let bright = if dim { Hsla { a: 0.4, ..hex(theme::PAGE) } } else { dark };
             for &(p, s, l) in c.notes.iter() {
                 // Both ends in f64, kept near the screen before they become f32 (deep in, a note can be huge).
                 let n0 = x_at(s);
