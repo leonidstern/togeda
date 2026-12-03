@@ -17,9 +17,14 @@ pub const LANE_MIN: f32 = 30.0;
 pub const LANE_DEFAULT: f32 = 52.0;
 /// Rows a white key's name shows from (every white key named from this row height; below it only the Cs).
 pub const NAME_ROW: f32 = 14.0;
-/// A note's name shows on it only where the note (a row less a pixel above and below) holds `text` px of type with
-/// 2 px round it, and is `w` px wide (Leo 2026-12-03, "notes now full pill size font": a name as tall as its note).
-pub fn note_name_fits(row: f32, w: f32, text: f32) -> bool { row - 2.0 >= text + 4.0 && w > 34.0 }
+/// The size a note's name is drawn at: the largest of `sizes` (largest first) whose capitals fit the note (a row less a
+/// pixel above and below) with a pixel above and below them and whose name fits its width; none where nothing fits (Leo
+/// 2026-12-03: "notes now full pill size font", then "i dont see notes": names at every default row, small and inset).
+pub fn note_name_size(row: f32, w: f32, sizes: &[f32]) -> Option<f32> {
+    sizes.iter().copied().find(|&s| CAP * s + 2.0 <= row - 2.0 && w >= 3.0 * s + 6.0)
+}
+/// Inter's capital height as a share of its size.
+const CAP: f32 = 0.727;
 /// Nearest stem a click in the lane takes, px.
 pub const STEM_NEAR: f32 = 5.0;
 
@@ -197,12 +202,16 @@ pub fn clamp_lane(l: f32, h: f32, row: f32, n: usize) -> f32 {
 #[cfg(test)]
 mod tests {
     #[test]
-    fn a_note_name_needs_room_round_it() {
-        use super::note_name_fits;
-        assert!(!note_name_fits(super::ROW_DEFAULT, 80.0, 10.0), "the default row's notes are too short for a name");
-        assert!(!note_name_fits(14.0, 80.0, 10.0), "a name filling its note's height");
-        assert!(note_name_fits(16.0, 80.0, 10.0));
-        assert!(!note_name_fits(24.0, 30.0, 10.0), "too narrow");
+    fn a_note_name_shows_at_the_default_row_and_never_fills_its_note() {
+        use super::note_name_size;
+        let sizes = [10.0, 8.0];
+        assert_eq!(note_name_size(super::ROW_DEFAULT, 80.0, &sizes), Some(8.0), "the default row's notes show a small name");
+        assert_eq!(note_name_size(14.0, 80.0, &sizes), Some(10.0));
+        assert_eq!(note_name_size(super::ROW_MIN, 80.0, &sizes), None, "too short for any name");
+        assert_eq!(note_name_size(24.0, 20.0, &sizes), None, "too narrow");
+        for row in [8.0, 10.0, 12.0, 14.0, 24.0] {
+            if let Some(s) = note_name_size(row, 80.0, &sizes) { assert!(0.727 * s + 2.0 <= row - 2.0, "{row}: room round it"); }
+        }
     }
 
     use super::*;

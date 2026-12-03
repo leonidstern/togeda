@@ -280,9 +280,9 @@ fn note(f: &Frame, n: &Note, ghost: bool, window: &mut Window, cx: &mut App, ox:
     // Locked for agents: a 1 px frame, so it reads as held.
     if n.lk { toggle::boxed(window, rb(ox, oy, x0 + 1.0, y + 1.5, (x1 - x0 - 2.0).max(1.0), g.row - 3.0), theme::ca(theme::WHITE, 0.0), Some(theme::c(if on { theme::WHITE } else { theme::FG }))); }
     // Its pitch on it where it fits with room round it, never as tall as the note.
-    if editor_core::roll::layout::note_name_fits(g.row, x1 - x0, theme::T_MICRO) {
+    if let Some(sz) = editor_core::roll::layout::note_name_size(g.row, x1 - x0, &[theme::T_MICRO, theme::T_NANO]) {
         let ink = theme::c(theme::PAGE);
-        label(window, cx, ox, oy, &note_name(n.p), x0.max(KEYS) + 4.0, y, g.row, theme::T_MICRO, ink, TextAlign::Left);
+        label(window, cx, ox, oy, &note_name(n.p), x0.max(KEYS) + 3.0, y, g.row, sz, ink, TextAlign::Left);
     }
 }
 

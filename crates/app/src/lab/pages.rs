@@ -136,7 +136,7 @@ fn colors(lab: &mut Lab, _: &mut Window, _: &mut Context<Lab>) -> AnyElement {
 fn type_sizes(lab: &mut Lab, _: &mut Window, _: &mut Context<Lab>) -> AnyElement {
     use theme::*;
     let mut t = div().flex().flex_col().gap(theme::sp(2.));
-    for (name, sz) in [("display", T_DISPLAY), ("title", T_TITLE), ("base", T_BASE), ("sm", T_SM), ("xs", T_XS), ("micro", T_MICRO)] {
+    for (name, sz) in [("display", T_DISPLAY), ("title", T_TITLE), ("base", T_BASE), ("sm", T_SM), ("xs", T_XS), ("micro", T_MICRO), ("nano", T_NANO)] {
         for (wn, w) in [("Regular", FontWeight::NORMAL), ("Medium", FontWeight::MEDIUM)] {
             say(lab, format!("Type · {name} {sz} px · {wn}"));
             t = t.child(div().flex().items_baseline().gap(theme::sp(3.))
