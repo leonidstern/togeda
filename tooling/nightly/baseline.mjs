@@ -8,7 +8,7 @@
 // History files are named <UTC date>-<short sha>.json. --keep adds this night's perf.json to the history and
 // deletes all but the newest 30. LIMIT (percent, default 20) passes through to perf-compare.
 import { spawnSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -25,10 +25,16 @@ let now;
 try { now = read(file); } catch (e) { console.error(`cannot read ${file}: ${e.message}`); process.exit(1); }
 
 const dir = dirname(file);
-const names = existsSync(history) ? readdirSync(history).filter((n) => /^\d{4}-\d\d-\d\d-.+\.json$/.test(n)).sort() : [];
+// One night a date (the newest name wins); a file that doesn't read is skipped with a note, so one damaged night
+// never stops the baseline and ages out by itself.
+const byDate = new Map();
+if (existsSync(history)) for (const n of readdirSync(history).filter((n) => /^\d{4}-\d\d-\d\d-.+\.json$/.test(n)).sort()) byDate.set(n.slice(0, 10), n);
 const out = [];
-let docs = [];
-try { docs = names.slice(-7).map((n) => read(join(history, n))); } catch (e) { console.error(`cannot read history: ${e.message}`); process.exit(1); }
+const names = [], docs = [];
+for (const n of [...byDate.values()].reverse()) {
+  if (docs.length === 7) break;
+  try { docs.unshift(read(join(history, n))); names.unshift(n); } catch (e) { out.push(`Skipped unreadable history file ${n}: ${e.message}`); }
+}
 
 if (!docs.length) {
   out.push("No history yet: no baseline to compare with.");
@@ -41,7 +47,7 @@ if (!docs.length) {
     metrics[k] = { v: Math.round(median(vs) * 100) / 100, unit, better, noise };
   }
   const last = docs.at(-1);
-  writeFileSync(join(dir, "baseline.json"), JSON.stringify({ date: last.date, commit: `median of ${docs.length} nights`, branch: "", sections: { baseline: { metrics, detail: { nights: names.slice(-7) } } } }, null, 1));
+  writeFileSync(join(dir, "baseline.json"), JSON.stringify({ date: last.date, commit: `median of ${docs.length} nights`, branch: "", sections: { baseline: { metrics, detail: { nights: names } } } }, null, 1));
   const compare = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "web", "scripts", "perf-compare.mjs");
   const r = spawnSync(process.execPath, [compare, file, join(dir, "baseline.json")], { encoding: "utf8", env: process.env });
   out.push((r.stdout ?? "").trimEnd());
@@ -55,9 +61,13 @@ if (process.env.GITHUB_ACTIONS) for (const l of text.split("\n")) if (l.includes
 if (keep) {
   mkdirSync(history, { recursive: true });
   const date = (now.date ?? new Date().toISOString()).slice(0, 10), sha = now.commit || "unknown";
-  // One file a date (the newest run wins), so a second run the same day never counts as another night.
-  for (const n of readdirSync(history)) if (n.startsWith(`${date}-`)) unlinkSync(join(history, n));
-  copyFileSync(file, join(history, `${date}-${sha}.json`));
+  // One file a date (the newest run wins), so a second run the same day never counts as another night. The new
+  // night is written under a temporary name and renamed into place before the day's older file goes, so an
+  // interruption never loses both, and an input that is itself in the history is read before anything is deleted.
+  const name = `${date}-${sha}.json`, tmp = join(history, `.${name}.tmp`);
+  writeFileSync(tmp, readFileSync(file));
+  renameSync(tmp, join(history, name));
+  for (const n of readdirSync(history)) if (n.startsWith(`${date}-`) && n !== name) unlinkSync(join(history, n));
   const kept = readdirSync(history).filter((n) => /^\d{4}-\d\d-\d\d-.+\.json$/.test(n)).sort();
   for (const n of kept.slice(0, -30)) unlinkSync(join(history, n));
 }
