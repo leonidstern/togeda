@@ -897,11 +897,13 @@ In the piano roll:
   Frame or Off. Hold **Cmd** to place them freely.
 - **Cmd+scroll** or pinch to zoom, scroll to move through the pitches, and
   **Shift+scroll** to move along the clip. Drag **down or up on the ruler**
-  to zoom in or out around that spot, and sideways to scroll, as in Live. A
-  click on the ruler still moves the playhead.
+  to zoom in or out around that spot, and sideways to scroll, as in Live.
+  **=** and **−** zoom in and out too. Zoomed out, the bar numbers go every
+  2, 4 or 8 bars so they never crowd. A click on the ruler still moves the
+  playhead.
 
 **Room for every note.** Make the rows taller or shorter: drag **sideways on
-the keys**, or **Option+scroll** over the roll. Rows go from 6 to 24 pixels,
+the keys**, or **Option+scroll** over the roll. Rows start at 20 pixels and go from 6 to 48,
 and from 14 pixels up every white key shows its name. For more of the roll,
 **drag the Detail View's top edge** (the line above its Clip | Track bar) up,
 as in Live; drag it down for more tracks. Double-click the edge and the

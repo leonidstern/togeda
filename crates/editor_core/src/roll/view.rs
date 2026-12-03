@@ -55,12 +55,36 @@ pub fn zoom_at(v0: f64, ppt: f64, x: f32, factor: f64) -> (f64, f64) {
     ((at - (x - KEYS) as f64 / ppt2).max(0.0), ppt2)
 }
 
+/// How many bars apart the ruler's numbers (`min_px` 36) or the bar lines (`min_px` 12) go when a bar is `bar_px`
+/// wide (Live): 1, 2, 4, 8 … so zoomed out they never crowd.
+pub fn bars_every(bar_px: f64, min_px: f64) -> i64 {
+    let mut n = 1i64;
+    while (bar_px * n as f64) < min_px && n < 1 << 16 { n *= 2; }
+    n
+}
+/// The ruler's numbers and the bar lines, `min_px` apart at least.
+pub const LABEL_PX: f64 = 36.0;
+pub const LINE_PX: f64 = 12.0;
+
+/// + and − (Live's zoom keys): in or out a key's step (1.5x, as the timeline's keys) around the grid's middle.
+pub const ZOOM_KEY: f64 = 1.5;
+
 /// The wheel with Option held: a row height one px a notch-ish step taller or shorter.
 pub fn row_after(row: f32, dy: f32) -> f32 { clamp_row(row - dy / 20.0) }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn zoomed_out_the_bar_numbers_go_2_4_8_bars_apart_and_never_crowd() {
+        assert_eq!(bars_every(80.0, LABEL_PX), 1);
+        assert_eq!(bars_every(20.0, LABEL_PX), 2);
+        assert_eq!(bars_every(12.0, LABEL_PX), 4, "a bar 12 px wide (the widest zoom): every 4th bar");
+        assert_eq!(bars_every(3.0, LABEL_PX), 16);
+        assert_eq!(bars_every(12.0, LINE_PX), 1);
+        assert_eq!(bars_every(0.0, LINE_PX), 1 << 16, "never loops forever");
+    }
 
     #[test]
     fn z_fits_the_notes_with_room_each_side() {
@@ -118,6 +142,6 @@ mod tests {
     fn option_scroll_changes_rows() {
         assert_eq!(row_after(10.0, -40.0), 12.0);
         assert_eq!(row_after(10.0, 400.0), 6.0);
-        assert_eq!(row_after(23.0, -400.0), 24.0);
+        assert_eq!(row_after(47.0, -400.0), 48.0);
     }
 }

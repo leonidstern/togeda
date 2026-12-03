@@ -480,7 +480,7 @@ follow, add one line here in the same PR.
   Native piano roll look (Leo 2026-12-02, P2 and L10 on the component lab; notes N-b; 2026-12-03 its grid as the arrangement's: lane grey, debossed bar and row lines, zebra): notes in the track's color with square corners,
   soft rounded keys, the velocity lane a filled curve with dots; the clip's fields on one line above the roll (Live 12),
   Notes and Tools as buttons that open the old panel beside it.
-  Piano roll layout (Leo 2026-11-29, "do recs" 71-76 on the Live/Bitwig page): rows 6-24 px (Option+scroll
+  Piano roll layout (Leo 2026-11-29, "do recs" 71-76 on the Live/Bitwig page): rows 6-48 px, 20 to start (Leo 2026-12-03, "notes also mega small need bigger maybe 2x": older roll.json rows doubled; zoomed out the ruler's numbers and bar lines go every 2, 4, 8 bars, = and − zoom) (Option+scroll
   or a sideways drag on the keys; every white key named from 14 px), a drag down or up on the roll's ruler zooms
   (Live), a click on a key selects that pitch's notes (a drag down the keys a range), a bar over the lanes with
   Velocity, Chance, Pitch Bend, Mod Wheel and More (one lane at a time since Leo 2026-12-02, "one at a time picked at top"; its free part sizes it), the selected

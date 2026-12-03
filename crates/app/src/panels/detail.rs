@@ -176,17 +176,18 @@ impl Render for DetailBar {
                 } else { bar = bar.child(words("No track selected")); }
             }
         }
-        bar = bar.child(div().flex_1());
         let ev = |e: BarEvent| { let me = me.clone(); move |_: &gpui::ClickEvent, _: &mut Window, cx: &mut gpui::App| { let _ = me.update(cx, |_, cx| cx.emit(e)); } };
+        // The right-hand buttons wrap as one group and stay at the right (a narrow window), never split over two rows.
+        let mut right = div().flex().flex_none().items_center().gap(theme::sp(3.)).ml_auto();
         if let (View::Clip, Some(c)) = (self.view, &clip) {
             let m = me.clone();
-            bar = bar
+            right = right
                 .child(Push::new("detail-mute", if c.mute { "Muted" } else { "Mute" }).small().tone(if c.mute { Tone::Lit } else { Tone::Plain })
                     .on_click(move |_, _, cx| { let _ = m.update(cx, |b, cx| b.mute(cx)); }))
                 // As the web's bar: Mute and Reverse boxed, Zoom to Clip a plain word (their keys are in the menus).
                 .child(Push::new("detail-reverse", "Reverse").small().disabled(c.notes.is_some()).on_click(ev(BarEvent::Reverse)))
                 .child(Push::new("detail-zoom", "Zoom to Clip").quiet().on_click(ev(BarEvent::Zoom)));
         }
-        bar.child(Push::new("detail-hide", format!("Hide{}", key("Show or Hide Detail View"))).quiet().on_click(ev(BarEvent::Hide)))
+        bar.child(right.child(Push::new("detail-hide", format!("Hide{}", key("Show or Hide Detail View"))).quiet().on_click(ev(BarEvent::Hide))))
     }
 }
