@@ -2,10 +2,6 @@
 //! centred in its 16 or 20 px box with its optical nudge, a 1 px line (`line`) or filled. Served to GPUI's `svg()` by
 //! `kit::icon::Assets` as `icons/<name>-<size>.svg`. Generated once; edit the drawings here.
 pub const SVGS: &[(&str, &str)] = &[
-    ("swap-16", r##"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16"><g transform="translate(2 2)" fill="none" stroke="#000" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"><path d="M10.5 5A4.6 4.6 0 0 0 2.3 3.6M1.5 7a4.6 4.6 0 0 0 8.2 1.4M2.3 1v2.6h2.6M9.7 11V8.4H7.1"/></g></svg>"##),
-    ("info-16", r##"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16"><g transform="translate(2 2)" fill="none" stroke="#000" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="5"/><path d="M6 3.5v3M6 8.5v0.2"/></g></svg>"##),
-    ("save-16", r##"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16"><g transform="translate(1 1.25)" fill="none" stroke="#000" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"><path d="M7 1v7.5M4 5.5l3 3 3-3M1.5 9v3.5h11V9"/></g></svg>"##),
-    ("plus-16", r##"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16"><g transform="translate(0 0)" fill="none" stroke="#000" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2v12M2 8h12"/></g></svg>"##),
     ("play-16", r##"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16"><g transform="translate(2.71 2)" fill="#000"><path d="M1.5 1.2c0-.6.6-.9 1.1-.6l7.6 4.8c.5.3.5.9 0 1.2L2.6 11.4c-.5.3-1.1 0-1.1-.6z" /></g></svg>"##),
     ("play-20", r##"<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 20 20"><g transform="translate(4.71 4)" fill="#000"><path d="M1.5 1.2c0-.6.6-.9 1.1-.6l7.6 4.8c.5.3.5.9 0 1.2L2.6 11.4c-.5.3-1.1 0-1.1-.6z" /></g></svg>"##),
     ("playSm-16", r##"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16"><g transform="translate(4 3.5)" fill="#000"><path d="M1.5 0.8l6 3.7-6 3.7z" /></g></svg>"##),
