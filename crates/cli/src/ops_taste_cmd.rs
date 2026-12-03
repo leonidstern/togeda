@@ -1,4 +1,4 @@
-#![allow(dead_code, clippy::unnecessary_sort_by, clippy::manual_map, clippy::manual_is_multiple_of, clippy::manual_memcpy, clippy::unnecessary_unwrap)]
+#![allow(clippy::unnecessary_sort_by, clippy::manual_map, clippy::manual_is_multiple_of, clippy::manual_memcpy, clippy::unnecessary_unwrap)]
 //! `togeda taste …` (togeda.ts `taste`, `tasteCheck`, `tasteDecide`, `learnDecisions`, `tasteRank`, `playQueue`):
 //! profiles (add, list, show, remove, check), decisions (decide, learn), what the words learned (words) and rank.
 //! Not ported: measuring an
@@ -549,7 +549,7 @@ pub fn profile_words(p: &Profile) -> Option<J> {
 pub fn taste_check(target: &str, name: &str) -> Result<(J, String)> {
     let Some(p) = load_profile(name)? else { bail!("no taste profile \"{name}\" (taste list; taste add {name} <files>)") };
     if p.songs.is_empty() { bail!("{name} has no songs yet"); }
-    let h = hear_any(target, true)?;
+    let h = hear_any(target)?;
     let heard = &h.heard;
     let ms = measure(heard, h.bars_per_chord);
     let tr = transitions(heard);
@@ -697,7 +697,7 @@ fn feat_j(x: &Feat) -> J { J::Obj(FEATURES.iter().enumerate().map(|(i, f)| (f.to
 fn features_at(o: &crate::project::Open, a: f64, z: f64, notes: f64) -> Result<Feat> {
     let sg = o.ed.song();
     if crate::render::song_end(&sg) <= 0.0 { return Ok(region_features(&Ear::default(), a, z, -70.0, notes, &[])); }
-    let h = hear_project(o, &sg, false, None, false)?;
+    let h = hear_project(o, &sg, false, None)?;
     Ok(region_features(&h.heard.ear, a, z, h.lufs.unwrap_or(-70.0), notes, &transitions(&h.heard)))
 }
 /// How many notes differ between two states, over all MIDI clips.

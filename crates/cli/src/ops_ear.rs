@@ -311,7 +311,7 @@ fn words(o: &mut Open, _a: &Args) -> Result<Out> {
             else { "no words shown by example yet: togeda plan <project> --means \"dark=1-8\" keeps bars as one".to_string() });
     }
     // Hearing the project: a dry bounce, togeda-render ear on its bars, the features of each region.
-    let h = crate::ops_taste::hear_project(o, &sg, false, None, false)?;
+    let h = crate::ops_taste::hear_project(o, &sg, false, None)?;
     let tr = transitions(&h.heard);
     let at = |a: f64, z: f64| region_features(&h.heard.ear, a, z, h.lufs.unwrap_or(-70.0), 0.0, &tr);
     let added: Vec<WordExample> = fresh.iter().map(|w| WordExample::make(&w.word, &o.project, w.from, w.to, &at(w.from, w.to), crate::util::now_ms())).collect();

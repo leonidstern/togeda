@@ -234,7 +234,7 @@ pub fn compare_deep(o: &Open, reference: &Path) -> Result<(J, Vec<String>)> {
     // 6. The ear.
     let sg = o.ed.song();
     let mu = Music::from_value(&mm);
-    let mine = crate::ops_taste::hear_project(o, &sg, true, Some(&mu), false)?.heard;
+    let mine = crate::ops_taste::hear_project(o, &sg, true, Some(&mu))?.heard;
     let theirs = heard_file(&basename(reference), &Music::from_value(&rm));
     let (mt, rt) = (transition_summary(&transitions(&mine)), transition_summary(&transitions(&theirs)));
     let (m_mono, r_mono) = (monotony(&mine), monotony(&theirs));

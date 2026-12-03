@@ -128,7 +128,8 @@ Like: Pro Tools' and Logic's Key Commands lists; here the command list.
   `<project>`, `--alt`, `--agent`, `--dry-run`, `--json`, the exit codes and `--icon`. Exit 0.
 - HELP-2: `togeda help <command>` prints `togeda <usage>` and its help on the next line, indented two spaces.
 - HELP-3: `togeda help <unknown>` prints `no command "<w>": togeda help lists them all` and exits 2.
-- HELP-4: Every line `help` prints is in src/data/help.txt (the brief's copy), except `togeda color`.
+- HELP-4: `help` lists every command `togeda` runs, the global ones too (tui, play, serve, library, taste…), so
+  `togeda help <command>` answers for each; `agent-brief --full` lists the same lines (both come from the command tables).
 
 ## new
 

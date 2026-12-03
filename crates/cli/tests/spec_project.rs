@@ -681,12 +681,15 @@ fn help_for_an_unknown_command_exits_2() {
 
 // HELP-4
 #[test]
-fn every_help_line_is_in_the_brief_copy_except_color() {
+fn help_lists_every_global_command_and_the_brief_has_the_same_lines() {
     let sb = Sb::new("help4");
-    let copy = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/data/help.txt")).unwrap();
-    let known: std::collections::HashSet<&str> = copy.lines().collect();
+    for w in ["help", "similar", "sounds", "listen", "taste", "music", "picture", "patterns", "library", "watch", "tui", "play", "serve"] {
+        let r = sb.run(&["help", w]).ok();
+        assert!(r.out.starts_with(&format!("togeda {w}")), "help {w}: {}", r.all());
+    }
+    let full = sb.run(&["agent-brief", "--full"]).ok().out;
     for l in sb.run(&["help"]).ok().out.lines().filter(|l| l.starts_with("togeda ") && !l.starts_with("togeda color ")) {
-        assert!(known.contains(l), "not in data/help.txt: {l}");
+        assert!(full.contains(l), "not in the brief: {l}");
     }
 }
 

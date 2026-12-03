@@ -1,4 +1,4 @@
-#![allow(dead_code, clippy::unnecessary_sort_by, clippy::manual_map, clippy::manual_is_multiple_of, clippy::manual_memcpy, clippy::unnecessary_unwrap)]
+#![allow(clippy::unnecessary_sort_by, clippy::manual_map, clippy::manual_is_multiple_of, clippy::manual_memcpy, clippy::unnecessary_unwrap)]
 //! `togeda listen` and `togeda taste` (togeda.ts "The taste ear" and "Taste profiles, decisions, ranking"): a file or
 //! a project as heard (togeda-render `music`, `ear`), listening notes, monotony and transitions, named taste profiles
 //! in ~/.togeda/taste, decisions and the fit learned from them. The measuring itself is taste.rs and taste_profile.rs.
@@ -108,7 +108,7 @@ pub fn bar_lines(s: &Song, end: f64) -> Vec<f64> {
     out
 }
 
-pub struct ProjectHeard { pub heard: Heard, pub lufs: Option<f64>, pub music: Option<Music> }
+pub struct ProjectHeard { pub heard: Heard, pub lufs: Option<f64> }
 
 fn temp_dir(what: &str) -> Result<PathBuf> {
     let d = std::env::temp_dir().join(format!("{what}{}-{}", std::process::id(), crate::util::now_ms() as u64));
@@ -117,7 +117,7 @@ fn temp_dir(what: &str) -> Result<PathBuf> {
 }
 
 /// togeda.ts hearProject: the mix bounced dry, the ear on the project's own bars, music for chords and swing.
-pub fn hear_project(o: &crate::project::Open, s: &Song, full: bool, given: Option<&Music>, need_vibe: bool) -> Result<ProjectHeard> {
+pub fn hear_project(o: &crate::project::Open, s: &Song, full: bool, given: Option<&Music>) -> Result<ProjectHeard> {
     let end = song_end_frames(s);
     if end <= 0.0 { bail!("nothing to hear: the project has no clips"); }
     let dir = temp_dir("togeda-ear-")?;
@@ -238,7 +238,7 @@ pub fn hear_project(o: &crate::project::Open, s: &Song, full: bool, given: Optio
             mu.chords.get(idx as usize).cloned().unwrap_or_else(|| "N".into())
         }).collect();
         let heard = Heard {
-            name: o.name.clone(), project_kind: true, bpm: s.bpm, ear: ear.clone(), sections, chords, swing: mu.swing,
+            name: o.name.clone(), project_kind: true, ear: ear.clone(), sections, chords, swing: mu.swing,
             pitched: mean(&ear.bars.iter().map(|x| x.flat).collect::<Vec<_>>()) < 0.25, playing: Some(playing), repeats: Some(repeats),
             project: Some(o.own.to_string_lossy().to_string()), drum_track,
             top: if full { mu.top.as_ref().map(|t| t.iter().map(|x| Note { pitch: x.pitch, at: x.at + (mu.first_bar_at * mu.bpm) / 60.0, length: x.length }).collect()) } else { None },
@@ -249,30 +249,30 @@ pub fn hear_project(o: &crate::project::Open, s: &Song, full: bool, given: Optio
             // The vibe read on the mix (its own space read rides on the project's ear).
             vibe: if full && ear.has_space() { let mut mm = mu.clone(); mm.ear = ear.clone(); crate::vibe::vibe_of(&mm) } else { None },
         };
-        Ok(ProjectHeard { heard, lufs, music: if full { Some(mu) } else { None } })
+        Ok(ProjectHeard { heard, lufs })
     })();
     let _ = std::fs::remove_dir_all(&dir);
     r
 }
 
-pub struct Hearing { pub heard: Heard, pub bars_per_chord: Option<f64>, pub lufs: Option<f64>, pub open: Option<crate::project::Open> }
+pub struct Hearing { pub heard: Heard, pub bars_per_chord: Option<f64>, pub open: Option<crate::project::Open> }
 
 /// A file or a project as heard, with its harmony's bars per chord (for taste measures).
-pub fn hear_any(path: &str, need_vibe: bool) -> Result<Hearing> {
+pub fn hear_any(path: &str) -> Result<Hearing> {
     let p = home(path);
     let is_project = p.exists() && (p.to_string_lossy().ends_with(".togeda") || (p.is_dir() && std::fs::read_dir(&p).map(|rd| rd.flatten().any(|e| e.file_name().to_string_lossy().ends_with(".togeda"))).unwrap_or(false)));
     if is_project {
         let o = crate::project::open(&p.to_string_lossy())?;
         let sg = o.ed.song();
-        let h = hear_project(&o, &sg, true, None, need_vibe)?;
+        let h = hear_project(&o, &sg, true, None)?;
         let bpc = if h.heard.pitched { bars_per_chord(&h.heard.chords, Some(&guess_key(&h.heard.chords))) } else { None };
-        return Ok(Hearing { heard: h.heard, bars_per_chord: bpc, lufs: h.lufs, open: Some(o) });
+        return Ok(Hearing { heard: h.heard, bars_per_chord: bpc, open: Some(o) });
     }
     if !p.exists() { bail!("no file or project at {path}"); }
     let mu = music_of(&p)?;
     let h = heard_file(&strip_ext(&basename(&p)), &mu);
     let bpc = if h.pitched { bars_per_chord(&mu.chords, mu.key.first().map(String::as_str)) } else { None };
-    Ok(Hearing { heard: h, bars_per_chord: bpc, lufs: None, open: None })
+    Ok(Hearing { heard: h, bars_per_chord: bpc, open: None })
 }
 /// `name.replace(/\.[^.]+$/, "")`.
 pub fn strip_ext(n: &str) -> String { match n.rfind('.') { Some(i) if i + 1 < n.len() => n[..i].to_string(), _ => n.to_string() } }
@@ -320,7 +320,7 @@ fn listen_cmd(rest: &[String], as_json: bool) -> Result<String> {
     let a = Args::parse(rest);
     let Some(path) = a.pos.first() else { bail!("listen <project | audio file> [--every 4|8] [--stock]") };
     let every = match fnum(&a, "every", "every")? { Some(e) if a.flags.get("every").is_some_and(|v| v.as_deref() != Some("")) => e.max(1.0), _ => 8.0 };
-    let h = hear_any(path, false)?;
+    let h = hear_any(path)?;
     let stocks = if a.has("stock") { match &h.open { Some(o) => stock_sounds(o)?, None => vec![] } } else { vec![] };
     let heard = &h.heard;
     let home_dir = std::env::var("HOME").unwrap_or_default();

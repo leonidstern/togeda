@@ -1,4 +1,4 @@
-#![allow(dead_code, clippy::unnecessary_sort_by, clippy::manual_map, clippy::manual_is_multiple_of, clippy::manual_memcpy, clippy::unnecessary_unwrap)]
+#![allow(clippy::unnecessary_sort_by, clippy::manual_map, clippy::manual_is_multiple_of, clippy::manual_memcpy, clippy::unnecessary_unwrap)]
 //! Taste profiles, the model learned from Keep and Revert and the words (taste.ts, second half): ranges, `check`,
 //! `showProfile`, the decisions file, the logistic fit and the taught words.
 use togeda_project::util::plural_s as plural;
@@ -450,11 +450,11 @@ pub fn words_learned(rows: &[Decision]) -> Vec<WordLearned> {
 }
 
 #[derive(Clone, Debug)]
-pub struct WordExample { pub word: String, pub project: String, pub from: f64, pub to: f64, pub x: Feat, pub at: f64, pub j: J }
+pub struct WordExample { pub word: String, pub project: String, pub from: f64, pub to: f64, pub x: Feat, pub j: J }
 impl WordExample {
     pub fn make(word: &str, project: &str, from: f64, to: f64, x: &Feat, at: f64) -> WordExample {
         let j = obj(vec![("word", s(word)), ("project", s(project)), ("from", n(from)), ("to", n(to)), ("x", J::Obj(FEATURES.iter().enumerate().map(|(i, f)| (f.to_string(), n(x[i]))).collect())), ("at", n(at))]);
-        WordExample { word: word.into(), project: project.into(), from, to, x: *x, at, j }
+        WordExample { word: word.into(), project: project.into(), from, to, x: *x, j }
     }
 }
 pub fn words_file() -> PathBuf { taste_dir().join("words.json") }
@@ -465,7 +465,7 @@ pub fn word_examples() -> Vec<WordExample> {
         let f = |k: &str| match e.get(k) { Some(J::Num(x)) => *x, _ => f64::NAN };
         let mut x = [f64::NAN; 10];
         for (i, k) in FEATURES.iter().enumerate() { if let Some(J::Num(v)) = e.get("x").and_then(|o| o.get(k)) { x[i] = *v; } }
-        WordExample { word: st("word"), project: st("project"), from: f("from"), to: f("to"), x, at: f("at"), j: e.clone() }
+        WordExample { word: st("word"), project: st("project"), from: f("from"), to: f("to"), x, j: e.clone() }
     }).collect()
 }
 pub fn save_word_examples(list: &[WordExample]) -> anyhow::Result<()> {

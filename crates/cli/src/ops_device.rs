@@ -9,7 +9,7 @@ use crate::project::Open;
 use crate::util::*;
 use crate::view::{find_track, track_by_id};
 use anyhow::{anyhow, bail, Context, Result};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use togeda_device::{self as device, Device};
 use togeda_project::edit::{FxParam, NewFx};
 use togeda_project::types::{FxSlot, Track};
@@ -191,8 +191,6 @@ pub fn global(rest: &[String]) -> Option<Result<String>> {
         }
     })())
 }
-
-pub fn is_device_file(p: &Path) -> bool { p.extension().is_some_and(|x| x == "togeda-device") }
 
 pub const OPS_DEVICE: &[Op] = &[
     Op { name: "device", usage: "device <project> <track|main> add <file|name> [--at n] | edit <n> <file> | show <n> | export <n> <file>;  device check <file> [--program] | blocks | test <file> [--in <audio>] [--out <wav>] [--bpm n] | save <file> | list",

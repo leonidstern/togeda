@@ -4,7 +4,7 @@ use togeda_project::edit::notes2::NoteEdit;
 use togeda_project::tempo::PPQ;
 use togeda_project::types::{Clip, Note, Song};
 use crate::util::js_round;
-use anyhow::{bail, Result};
+use anyhow::Result;
 
 // ---------- ticks on the timeline ----------
 

@@ -22,7 +22,6 @@ use togeda_project::types::{Clip, Song, Track};
 use togeda_snapshot::input::*;
 
 #[derive(Default, Clone)]
-#[allow(dead_code)]
 pub struct BounceOpts {
     pub out: Option<String>,
     pub tail: f64,

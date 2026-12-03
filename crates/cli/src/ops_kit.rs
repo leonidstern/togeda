@@ -230,7 +230,7 @@ fn kit_of_tracks(o: &mut Open, kit_id: &str, a: &Args) -> Result<Out> {
 /// A kit against the audio it came from: the kit's track bounced silently and each hit's own audio laid where it sat,
 /// compared for timing (each hit's best lag within 15 ms), level (its first 30 ms) and the null of the whole.
 struct CheckHit { tick: f64, pad: String, ms: f64, db: f64 }
-pub fn check_lines(o: &Open, hits: &[CheckHit], kit: &[f32], rf: &[f32], shared: bool) -> Vec<String> {
+fn check_lines(o: &Open, hits: &[CheckHit], kit: &[f32], rf: &[f32], shared: bool) -> Vec<String> {
     let (mut rk, mut kk, mut rr) = (0f64, 0f64, 0f64);
     for i in 0..rf.len() { rk += rf[i] as f64 * kit[i] as f64; kk += kit[i] as f64 * kit[i] as f64; rr += rf[i] as f64 * rf[i] as f64; }
     if !(kk > 0.0) { return vec!["  check: the kit bounced silent (AUSampler couldn't read its pads?)".into()]; }
@@ -262,7 +262,7 @@ fn rms(x: &[f32], a: f64, b: f64) -> f64 {
     (q / f64::max(1.0, b - a)).sqrt()
 }
 /// The lag and level of each hit against the audio it came from.
-pub fn check_hits(rf: &[f32], kit: &[f32], at: &[f64], notes: &[(f64, String)]) -> Vec<CheckHit> {
+fn check_hits(rf: &[f32], kit: &[f32], at: &[f64], notes: &[(f64, String)]) -> Vec<CheckHit> {
     let (w, l) = (js_round(RATE * 0.03) as i64, js_round(RATE * 0.015) as i64);
     let get = |x: &[f32], i: i64| if i < 0 { 0.0 } else { x.get(i as usize).map_or(0.0, |v| *v as f64) };
     notes.iter().enumerate().map(|(i, (tick, pad))| {
