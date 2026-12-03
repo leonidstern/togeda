@@ -348,9 +348,19 @@ fn rows(lab: &mut Lab, _: &mut Window, _: &mut Context<Lab>) -> AnyElement {
         .child(ListRow::new("p4", "Pro-Q 4").right("FabFilter").pill().tall(true))
         .child(ListRow::new("p5", "Kick 01.wav").glyph("∿").pill().dim(true));
     for w in ["Pill · color bar · second line", "Pill · selected · blue bar", "Pill · right words", "Pill · no color · tall", "Pill · glyph · dim"] { say(lab, format!("List rows · {w}")); }
+    // Live's dense lines (Leo 2026-12-03, "list should be much smaller"): the browser's rows since then.
+    let compact = div().w(px(theme::W_BROWSER - crate::panels::browser::W_SIDEBAR)).flex().flex_col().p(theme::sp(1.)).bg(theme::c(theme::FILL_1))
+        .child(GroupRow::new("c-g", "FabFilter", true).compact().count("3"))
+        .child(ListRow::new("c1", "Pro-Q 4").compact().indent(1).color(theme::TRACK[0]))
+        .child(ListRow::new("c2", "Pro-C 2").compact().indent(1).selected(true))
+        .child(ListRow::new("c3", "Decapitator").compact().indent(1).right("VST3"))
+        .child(ListRow::new("c4", "Verse").compact().right("Bar 5").sub("dark, sparse").color(theme::TRACK[2]))
+        .child(ListRow::new("c5", "Kick 01").compact().glyph("∿").right("0:01.2").dim(true));
+    for w in ["Compact · group", "Compact · color bar", "Compact · selected", "Compact · right words", "Compact · second line", "Compact · glyph · dim"] { say(lab, format!("List rows · {w}")); }
     div().flex().flex_col().gap(theme::sp(4.))
         .child(section("The kit's plain rows", list))
-        .child(section("The browser panel's rows (pill, R5)", pills))
+        .child(section("The browser panel's rows (compact, Live)", compact))
+        .child(section("Pills (R5, the browser's until 2026-12-03)", pills))
         .into_any_element()
 }
 
