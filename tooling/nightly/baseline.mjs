@@ -55,6 +55,8 @@ if (process.env.GITHUB_ACTIONS) for (const l of text.split("\n")) if (l.includes
 if (keep) {
   mkdirSync(history, { recursive: true });
   const date = (now.date ?? new Date().toISOString()).slice(0, 10), sha = now.commit || "unknown";
+  // One file a date (the newest run wins), so a second run the same day never counts as another night.
+  for (const n of readdirSync(history)) if (n.startsWith(`${date}-`)) unlinkSync(join(history, n));
   copyFileSync(file, join(history, `${date}-${sha}.json`));
   const kept = readdirSync(history).filter((n) => /^\d{4}-\d\d-\d\d-.+\.json$/.test(n)).sort();
   for (const n of kept.slice(0, -30)) unlinkSync(join(history, n));

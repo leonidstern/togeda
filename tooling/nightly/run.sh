@@ -51,7 +51,7 @@ native() {
   cmake -S native -B build-nightly -G Ninja -DCMAKE_BUILD_TYPE=Release \
     && cmake --build build-nightly \
     && NATIVE_BUILT=1 \
-    && ctest --test-dir build-nightly --output-on-failure --timeout 600  # serial: the bridge tests share ports
+    && ctest --test-dir build-nightly --output-on-failure --timeout 600 --parallel 1  # serial: the bridge tests share ports
 }
 perf() {
   export PERF_JSON=$OUT/perf.json
@@ -65,7 +65,9 @@ perf() {
   fi
   local keep=()
   [ "${NIGHTLY_KEEP:-}" = 1 ] && [ $TESTS_FAILED = 0 ] && keep=(--keep)
-  [ -f "$PERF_JSON" ] && node tooling/nightly/baseline.mjs "$PERF_JSON" "$HISTORY" ${keep[@]+"${keep[@]}"}  # macOS bash 3.2: an empty array is "unbound" under set -u
+  if [ -f "$PERF_JSON" ]; then  # macOS bash 3.2: an empty array is "unbound" under set -u
+    node tooling/nightly/baseline.mjs "$PERF_JSON" "$HISTORY" ${keep[@]+"${keep[@]}"} || rc=1
+  fi
   return $rc
 }
 

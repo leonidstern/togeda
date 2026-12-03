@@ -37,10 +37,13 @@ jobs:
         with: { ref: "${{ env.REF }}" }
       # The last tested commit of main lives on the runner, beside the numbers' history (~/.togeda-nightly).
       - id: changed
+        env:
+          FORCE: ${{ inputs.force }}
         run: |
           sha=$(git rev-parse HEAD)
           last=$(cat "$HOME/.togeda-nightly/last-sha" 2>/dev/null || true)
-          if [ "$GITHUB_EVENT_NAME" = schedule ] && [ "$sha" = "$last" ]; then
+          # A scheduled run, or a manual one on main without force, skips a commit already tested.
+          if [ "$sha" = "$last" ] && { [ "$GITHUB_EVENT_NAME" = schedule ] || { [ "$REF" = main ] && [ "$FORCE" != true ]; }; }; then
             echo "main is still $sha: nothing new to test tonight." | tee -a "$GITHUB_STEP_SUMMARY"
             echo "run=false" >> "$GITHUB_OUTPUT"
           else
@@ -60,11 +63,13 @@ jobs:
         with:
           key: nightly-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
       - if: steps.changed.outputs.run == 'true'
+        id: tests
         name: Tests and numbers
         env:
           NIGHTLY_KEEP: ${{ env.REF == 'main' && '1' || '0' }}
         run: tooling/nightly/run.sh nightly-results
-      - if: always() && steps.changed.outputs.run == 'true' && env.REF == 'main'
+      # Only once the tests ran (pass or fail): a run that broke while setting up is tried again the next night.
+      - if: always() && (steps.tests.outcome == 'success' || steps.tests.outcome == 'failure') && env.REF == 'main'
         run: mkdir -p "$HOME/.togeda-nightly" && git rev-parse HEAD > "$HOME/.togeda-nightly/last-sha"
       - if: always() && steps.changed.outputs.run == 'true'
         uses: actions/upload-artifact@v4

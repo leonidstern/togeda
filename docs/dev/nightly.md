@@ -4,8 +4,8 @@
 
 `.github/workflows/nightly.yml` runs at 02:30 UTC on the Mac Studio's heavy runner copy (`togeda-mac-heavy`), so it
 costs no Actions minutes and never holds up a pull request. A night when main didn't change is skipped; Actions ›
-Nightly › Run workflow runs it by hand (any branch, `force` to repeat a tested commit). It takes about 30-45 minutes
-warm. The run is red when a test fails; a slowdown is a warning in its summary, never a failure. The results folder
+Nightly › Run workflow runs it by hand (any branch, `force` to repeat a tested commit). It takes about 9 minutes
+warm (more after a change that rebuilds `native/`). The run is red when a test fails; a slowdown is a warning in its summary, never a failure. The results folder
 is the run's artifact for a day.
 
 The same script runs on any computer:
@@ -57,8 +57,8 @@ flagged, however big in percent.
 
 ## The baseline
 
-Main's numbers are kept on the runner in `~/.togeda-nightly/history/<date>-<sha>.json` (the newest 30, only from
-nights whose tests all passed). Each night `baseline.mjs` takes every number's median over the last 7 nights, writes
+Main's numbers are kept on the runner in `~/.togeda-nightly/history/<date>-<sha>.json` (one a date, the newest 30, only
+from nights whose tests all passed). Each night `baseline.mjs` takes every number's median over the last 7 nights, writes
 `baseline.json` and compares with `perf-compare.mjs`: more than 20% worse (`LIMIT`) and more than its noise floor is a
 `WORSE` line and a warning annotation. The median keeps one noisy night from raising a flag, or from hiding a slow one.
 A slowdown that is meant (a better but slower algorithm) leaves the baseline by itself after four nights.
