@@ -58,6 +58,47 @@ fn first_head(t: &Entity<Timeline>, cx: &mut VisualTestContext) -> (String, f32,
 }
 
 #[gpui::test]
+fn a_long_track_name_stays_on_one_line_and_moves_nothing(cx: &mut TestAppContext) {
+    let (t, _doc, cx, _dir) = open(cx);
+    let (id, x, y) = first_head(&t, cx);
+    let painted = |t: &Entity<Timeline>, cx: &mut VisualTestContext| t.read_with(cx, |t, _| t.data.painted.lock().unwrap().get(&id).cloned()).expect("the header was painted");
+    let mut rename = |to: &str, cx: &mut VisualTestContext| {
+        let name_x = painted(&t, cx).name.0;
+        dbl(cx, x + name_x + 4.0, y + 10.0);
+        cx.simulate_keystrokes("cmd-a");
+        cx.simulate_input(to);
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+    };
+    // Selected by the first rename (its automation pickers show), then compared long against short.
+    rename("Kick", cx);
+    rename("Open Hat 41233412213131 2312 with a very long name indeed", cx);
+    let after = painted(&t, cx);
+    rename("Kick", cx);
+    let before = painted(&t, cx);
+    assert_eq!(after.name.2, crate::header::NAME_DY.1, "the name is one line high");
+    assert_eq!(after.y0, before.y0, "the inserts start where they did");
+    assert_eq!(after.chips.iter().map(|c| c.2).collect::<Vec<_>>(), before.chips.iter().map(|c| c.2).collect::<Vec<_>>(), "the chips stay on their line");
+    assert!(after.name.0 + after.name.1 <= crate::header::CHAT.0, "the cut name ends before the chat button");
+}
+
+#[gpui::test]
+fn the_header_output_chooser_opens_the_output_menu_and_a_tall_track_shows_input(cx: &mut TestAppContext) {
+    let (t, _doc, cx, _dir) = open(cx);
+    let (id, x, y) = first_head(&t, cx);
+    let io = |t: &Entity<Timeline>, cx: &mut VisualTestContext| t.read_with(cx, |t, _| t.data.painted.lock().unwrap().get(&id).map(|p| p.io)).expect("the header was painted");
+    let out = io(&t, cx).out.expect("a 64 px track shows Output");
+    assert_eq!(io(&t, cx).inp, None, "Input only on a tall track");
+    click(cx, x + 40.0, y + out + 9.0, 1);
+    let opened = t.read_with(cx, |t, _| t.ctx_menu.as_ref().map(|m| m.what.clone()));
+    assert!(matches!(opened, Some(super::timeline_menu::Ctx::Io { input: false, .. })), "the Output menu opened: {opened:?}");
+    t.update(cx, |t, cx| { t.ctx_menu = None; editor_core::track_layout::set_heights(std::slice::from_ref(&id), Some(120.0), false); t.relayout(cx); });
+    cx.run_until_parked();
+    assert!(io(&t, cx).inp.is_some(), "made taller, it shows Input");
+    editor_core::track_layout::set_heights(std::slice::from_ref(&id), None, false);
+}
+
+#[gpui::test]
 fn a_double_click_on_a_track_name_renames_it_with_the_keys(cx: &mut TestAppContext) {
     let (t, doc, cx, _dir) = open(cx);
     let (id, x, y) = first_head(&t, cx);

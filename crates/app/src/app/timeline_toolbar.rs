@@ -85,7 +85,7 @@ impl Timeline {
     pub(super) fn drag_step(&self, cmd: bool) -> Option<f64> { self.tb.grid.drag_step(cmd, self.view.ppb, BEATS_PER_BAR) }
     /// One Nudge in beats.
     pub(super) fn nudge_beats(&self) -> f64 { self.tb.nudge.beats(self.grid_or_auto(), self.data.project.bpm) }
-    fn set_grid(&mut self, g: Grid, cx: &mut Context<Self>) {
+    pub(super) fn set_grid(&mut self, g: Grid, cx: &mut Context<Self>) {
         self.tb.grid = g;
         crate::prefs::set("snap", g.to_json());
         self.status(if g.on { format!("Snap: grid {}", g.label()) } else { "Snap off".to_string() });
@@ -498,11 +498,11 @@ impl Timeline {
     fn loop_field(&self, f: Field, cx: &mut Context<Self>) -> AnyElement {
         let (idx, words) = if f == Field::LoopStart { (3usize, "Loop Start: where the loop begins, in bars.beats.sixteenths. Click to type. Set Loop Start I · Set Loop End O") }
             else { (4, "Loop Length: how long the loop is, in bars.beats.sixteenths. Click to type. Set Loop Start I · Set Loop End O") };
-        if let Some((_, field)) = self.tb.edit.as_ref().filter(|(o, _)| *o == f) { return div_w(50.0).font_features(theme::tnum()).child(field.clone()).into_any_element(); }
+        if let Some((_, field)) = self.tb.edit.as_ref().filter(|(o, _)| *o == f) { return div_w(50.0).child(field.clone()).into_any_element(); }
         let text = self.tb_text(f, cx);
         info::tip(
             gpui::div().id(("tb-field", idx)).flex_none().flex().items_center().justify_center().w(px(50.)).h(theme::sp(6.)).rounded(px(theme::R1)) // ds-ok: the web loop field is 50 px
-                .text_size(px(theme::T_SM)).font_weight(gpui::FontWeight::MEDIUM).font_features(theme::tnum()).whitespace_nowrap().cursor_text()
+                .text_size(px(theme::T_SM)).font_weight(gpui::FontWeight::MEDIUM).whitespace_nowrap().cursor_text()
                 .text_color(theme::c(if self.looped.on { theme::FG } else { theme::FG_2 })).child(text)
                 .on_click(cx.listener(move |this, _, window, cx| this.tb_open(f, window, cx))),
             words,
@@ -512,11 +512,11 @@ impl Timeline {
     /// A display in the LCD box: transparent on the page's black, Medium, click to type.
     fn lcd_field(&self, f: Field, w: f32, size: f32, words: &'static str, cx: &mut Context<Self>) -> AnyElement {
         let idx: usize = match f { Field::Position => 0, Field::Bpm => 1, _ => 2 };
-        if let Some((_, field)) = self.tb.edit.as_ref().filter(|(o, _)| *o == f) { return div_w(w).font_features(theme::tnum()).child(field.clone()).into_any_element(); }
+        if let Some((_, field)) = self.tb.edit.as_ref().filter(|(o, _)| *o == f) { return div_w(w).child(field.clone()).into_any_element(); }
         let text = self.tb_text(f, cx);
         let text = if f == Field::Bpm { text.trim_end_matches(" BPM").to_string() } else { text };
         let d = gpui::div().id(("tb-field", idx)).flex_none().flex().items_center().min_w(px(w)).h_full()
-            .text_size(px(size)).font_weight(gpui::FontWeight::MEDIUM).font_features(theme::tnum()).whitespace_nowrap().cursor_text()
+            .text_size(px(size)).font_weight(gpui::FontWeight::MEDIUM).whitespace_nowrap().cursor_text()
             // The signature as "4 / 4", the slash in the secondary grey (web ToolbarSig).
             .map(|d| match (f, text.split_once('/')) {
                 (Field::Sig, Some((n, den))) => d.gap(theme::sp(1.)).child(n.to_string())

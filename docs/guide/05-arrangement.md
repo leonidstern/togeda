@@ -11,12 +11,12 @@ down to single samples.
 ## The overview
 
 **See the whole project at a glance.** The strip above the ruler shows the whole project: a thin line per track with
-its clips, the sections, the loop along the top, comment pins along the
-bottom and the playhead. With more tracks than the strip has lines, nearby
-tracks share a line, so every track still shows.
+its clips, the sections, the loop along the top and comment pins along the
+bottom. With more tracks than the strip has lines, nearby tracks share a
+line, so every track still shows.
 
-- The **blue box** is what you see below. Drag it to scroll; it keeps its
-  size. Drag one of its ends to set the zoom.
+- The **lit part** is what you see below; the rest is darker. Drag it to
+  scroll; it keeps its size. Drag one of its ends to set the zoom.
 - **Click** anywhere outside it to go there. **Double-click** zooms the
   window, as a double-click on the toolbar does.
 - **Cmd+Option+O** (Windows: **Ctrl+Alt+O**) hides or shows it.
@@ -55,9 +55,10 @@ tracks share a line, so every track still shows.
   zoom, and sideways to scroll. Double-click to fit the whole project. A
   click moves the playhead there. With a range selected, small blue flags
   mark its start and end. Drag one to move that end.
-- **The loop brace** lies over the bar numbers. Drag its ends or its middle.
-  It's light blue when the loop is on and gray when it's off. While it's on,
-  a dark line runs down the tracks at each end. To draw a new loop, press
+- **The loop brace** is the thin bar along the foot of the bar numbers, so
+  the numbers stay readable. Drag its ends or its middle. It's light blue
+  when the loop is on and gray when it's off. While it's on, a dark line
+  runs down the tracks at each end. To draw a new loop, press
   along the row's bottom edge, hold for a moment, then drag, so a slip while
   clicking doesn't make one. **L** loops the selected clips, or turns the
   loop on and off. A film project shows the picture's timecode in this row
@@ -73,10 +74,10 @@ the beats and then the sixteenths get numbers too, as bars.beats.sixteenths
 (**3.2**, **3.2.3**). However far you zoom, the place at the left edge stays
 on the ruler, so it always says where you are.
 
-Selected clips and selected time are light blue, as in Live: a selected
-clip's body turns light blue under its name bar, and a range lights the time
-it covers on each track, clips and empty space alike, with the grid showing
-through.
+Selected time is light blue, as in Live: a range lights the time it covers
+on each track, whole clips and empty space alike, with the grid showing
+through and a thin blue line at each end. A selected clip turns a step
+lighter.
 
 **Click to edit, not to jump.** Only these rows, and a picture track's
 filmstrip, move the playhead. A click on the tracks selects instead. It
@@ -263,6 +264,10 @@ signature changes along.
   turns Snap on or off and **Option+5** switches between the adaptive grid
   and the last fixed one. The **Snap** pop-up in the toolbar has every grid,
   adaptive and triplets too. With Live keys these are **Cmd+1** to **Cmd+5**.
+  As in Live, the right-click menu of a clip, a range or an empty lane ends
+  with the grid: **Snap to Grid**, **Adaptive Grid**, **Fixed Grid** (8, 4
+  and 2 Bars, 1 Bar, then 1/2 to 1/32), **Narrow Grid**, **Widen Grid** and
+  **Triplet Grid**.
 - **Snap off for a moment**: hold **Cmd** while you drag and the drag ignores
   the grid; with Snap off, **Cmd** brings it back for that drag. **Option**
   copies a clip once you've moved it a few pixels, so a small slip on a click
@@ -585,6 +590,14 @@ track. A MIDI track's header says **MIDI**.
   settings, racks, sends, Input and Output, automation, volume, pan and
   color. **Cmd+D** with a track selected and no clips or time selected
   duplicates the track too, as in Live.
+- **Compact headers, laid out like Live's.** Each header has the name on one line, with the chat
+  button at its end. Under it is **Out**, where the track plays, then the plug-ins on one line. On the
+  right is Live's grid: the track number, **S** and the red dot (**Record Enable**), with volume and pan
+  under them. Click **Out** to pick another track or Main. A long name ends in "…", and the info bar
+  shows it in full.
+- **Make a track taller for more.** From about one and a third times the standard height, a track shows **In**
+  (what it records) under **Out**, then every plug-in on a line of its own. Headers never grow by themselves:
+  the height you give a track is the height it keeps.
 - On the right of each header: the track number turns the track on and off
   (mute), **S** solos it, and the two boxes under them set volume and pan.
   Drag them or scroll over them (**Shift** for 0.1 dB steps), click to type an
@@ -619,9 +632,11 @@ track. A MIDI track's header says **MIDI**.
   again. Hidden tracks still play.
 - **Main** is the last row. When there are more tracks than fit, Main stays
   at the bottom of the view, and the tracks scroll behind it. Scrolled all
-  the way down, it sits under the last track again.
+  the way down, it sits under the last track again. As in Live, its header
+  keeps the same height and doesn't list plug-ins: click it, and its
+  plug-ins show in Track View below.
 
-![Track headers with inserts](images/inserts.png)
+![Track headers: Drums made taller shows In and each plug-in](images/inserts.png)
 
 ### Timebase: Bars or Time
 
@@ -646,9 +661,9 @@ project.
 
 ### Inserts
 
-**Your whole chain, right on the track.** Under the track name are the track's plug-ins, one per line, in the order
-they play, as in the Pro Tools Edit window. After them comes where the track
-plays to, such as **→ Keys Bus**, when it isn't Main.
+**Your whole chain, right on the track.** Under **Out** are the track's plug-ins, in the order they play. At the
+standard height they share one line, and **+2** means two more are in Track View. On a taller track each one gets its
+own line, as in the Pro Tools Edit window.
 
 - The square turns a plug-in on and off. Filled is on, and an outline with a
   grey name is off. **Missing** or **Failed** in yellow means it isn't running for
@@ -676,10 +691,9 @@ plays to, such as **→ Keys Bus**, when it isn't Main.
   add one at the end. Plug-ins in your [collections](03-togeda-app.md#collections)
   come first. You can also drag one in from the browser's **Plug-ins**
   section.
-- A track grows to show all its inserts and the **+** under them. Once you
-  drag its height yourself it keeps your size, and if the inserts no longer
-  fit, the last line says how many more and opens Track View. Double-click
-  the bottom edge to let it size itself again.
+- Drag a track's bottom edge down to see all its inserts and the **+** under
+  them. When they don't fit, the last line says how many more there are and opens Track View.
+  Double-click the bottom edge to go back to the standard height.
 - A rack takes one line, with the number of plug-ins in it.
 
 ## Recording
@@ -754,8 +768,8 @@ latency on the recording track and on Main switch off while a take records,
 so what you play comes straight back. They come back when you stop. The
 Audio menu names the ones it switched off; instruments always stay on.
 
-**Pick what a track records.** A track's **Input**, in its right-click menu
-or on its strip in Session View, is one of:
+**Pick what a track records.** A track's **Input** is on its header when the track is tall enough, and in its
+right-click menu or on its strip in Session View. It is one of:
 
 - **None**: the start for every track. It records nothing.
 - **Microphone**: your computer's input, in mono.

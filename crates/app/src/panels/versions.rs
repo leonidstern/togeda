@@ -32,6 +32,8 @@ pub struct VersionsPanel {
     menu: Option<(String, (f32, f32))>,
     /// Focus the name field on the next draw (Save Version…, Rename…), so typing never reaches the timeline's keys.
     want_focus: bool,
+    /// A Delete or Restore question's keyboard (Esc cancels, Return answers), taken while it shows.
+    confirm_focus: gpui::FocusHandle,
     _subs: Vec<Subscription>,
 }
 
@@ -65,7 +67,7 @@ impl VersionsPanel {
                 FieldEvent::Changed(_) => {}
             }),
         ];
-        VersionsPanel { doc, ask: None, field, menu: None, want_focus: false, _subs: subs }
+        VersionsPanel { doc, ask: None, field, menu: None, want_focus: false, confirm_focus: cx.focus_handle(), _subs: subs }
     }
 
     fn version(&self, id: &str, cx: &App) -> Option<LocalVersion> { self.doc.read(cx).versions().find(|v| v.id == id).cloned() }
@@ -156,7 +158,7 @@ impl VersionsPanel {
         ]
     }
 
-    fn asking(&self, ask: &Ask, cx: &mut Context<Self>) -> gpui::AnyElement {
+    fn asking(&self, ask: &Ask, vp: gpui::Size<gpui::Pixels>, cx: &mut Context<Self>) -> gpui::AnyElement {
         // Lighter panels P-f (Leo 2026-12-03): the line under the strip debossed, not black.
         let strip = div().flex().flex_col().gap(theme::sp(1.5)).flex_none().p(theme::sp(2.)).border_b_1().border_color(crate::kit::groove::clear())
             .child(crate::kit::groove::edge(crate::kit::groove::Side::Bottom)).text_size(px(theme::T_BASE));
@@ -172,18 +174,29 @@ impl VersionsPanel {
                         .child(Push::new("ver-ok", ok).small().tone(Tone::Main).on_click(cx.listener(|p, _, _, cx| { let t = p.field.read(cx).text().to_string(); p.answer_name(t, cx) }))))
                     .into_any_element()
             }
-            Ask::Delete(id) => strip
-                .child(div().font_weight(FontWeight::MEDIUM).child("Delete Version?"))
-                .child(div().text_color(theme::c(theme::FG_2)).child(format!("Delete {}? This can't be undone. The project itself doesn't change.", named(id))))
-                .child(div().flex().gap(theme::sp(1.5)).justify_end().child(cancel)
-                    .child(Push::new("ver-do", "Delete").small().tone(Tone::Danger).on_click(cx.listener(|p, _, _, cx| p.confirmed(cx)))))
-                .into_any_element(),
-            Ask::Restore(id) => strip
-                .child(div().font_weight(FontWeight::MEDIUM).child(format!("Restore {}?", named(id))))
-                .child(div().text_color(theme::c(theme::FG_2)).child("The project changes back to it. You can undo it."))
-                .child(div().flex().gap(theme::sp(1.5)).justify_end().child(cancel)
-                    .child(Push::new("ver-do", "Restore").small().tone(Tone::Main).on_click(cx.listener(|p, _, _, cx| p.confirmed(cx)))))
-                .into_any_element(),
+            // Confirmations are the shared sheet, in the window's middle (Leo 2026-12-03, "confirmation modals … should
+            // be in central screen"), not a strip at the panel's top.
+            Ask::Delete(_) | Ask::Restore(_) => {
+                let (title, message, ok, tone) = match ask {
+                    Ask::Delete(id) => (format!("Delete {}?", named(id)), "This can't be undone. The project itself doesn't change.".to_string(), "Delete", Tone::Danger),
+                    Ask::Restore(id) => (format!("Restore {}?", named(id)), "The project changes back to it. You can undo it.".to_string(), "Restore", Tone::Main),
+                    _ => unreachable!(),
+                };
+                let cancel = Push::new("ver-cancel", "Cancel").on_click(cx.listener(|p, _, _, cx| { p.ask = None; cx.notify(); }));
+                let body = div().flex().flex_col().gap(theme::sp(2.5))
+                    .child(div().text_size(px(theme::T_SM)).text_color(theme::c(theme::FG_2)).child(message))
+                    .child(div().flex().gap(theme::sp(2.)).justify_end().child(cancel)
+                        .child(Push::new("ver-do", ok).tone(tone).on_click(cx.listener(|p, _, _, cx| p.confirmed(cx)))));
+                deferred(anchored().position(gpui::Point::default()).child(
+                    div().occlude().relative().w(vp.width).h(vp.height).font_weight(FontWeight::NORMAL)
+                        .track_focus(&self.confirm_focus)
+                        .on_key_down(cx.listener(|p, ev: &gpui::KeyDownEvent, _, cx| match ev.keystroke.key.as_str() {
+                            "escape" => { p.ask = None; cx.notify(); }
+                            "enter" => p.confirmed(cx),
+                            _ => {}
+                        }))
+                        .child(crate::kit::sheet::sheet(title, 400.0, body)))).with_priority(2).into_any_element()
+            }
         }
     }
 }
@@ -248,7 +261,12 @@ impl Render for VersionsPanel {
             let o = &self.doc.read(cx).online;
             (o.mixes.clone(), o.listen.clone(), o.making.as_ref().map(|m| m.lock().unwrap().clone()))
         };
-        let ask = self.ask.clone().map(|a| self.asking(&a, cx));
+        let vp = window.viewport_size();
+        if matches!(self.ask, Some(Ask::Delete(_) | Ask::Restore(_))) && !self.confirm_focus.is_focused(window) {
+            let f = self.confirm_focus.clone();
+            cx.defer_in(window, move |_, window, cx| window.focus(&f, cx));
+        }
+        let ask = self.ask.clone().map(|a| self.asking(&a, vp, cx));
         // A card per version (web Collab.tsx Versions): its name, when and who, then Listen (a mix to hear), Preview,
         // Restore and ··· (Bring Back Tracks…, Rename Version…, Delete Version…).
         let rows = list.into_iter().enumerate().map(|(i, v)| {

@@ -20,13 +20,14 @@ pub struct Push {
     full: bool,
     text: bool,
     quiet: bool,
+    shrink: bool,
     info: Option<SharedString>,
     on_click: Option<OnClick>,
 }
 
 impl Push {
     pub fn new(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Self {
-        Push { id: id.into(), label: label.into(), tone: Tone::Plain, small: false, disabled: false, pending: false, full: false, text: false, quiet: false, info: None, on_click: None }
+        Push { id: id.into(), label: label.into(), tone: Tone::Plain, small: false, disabled: false, pending: false, full: false, text: false, quiet: false, shrink: false, info: None, on_click: None }
     }
     /// What the info bar says while the pointer is over it (else its word).
     pub fn info(mut self, w: impl Into<SharedString>) -> Self { self.info = Some(w.into()); self }
@@ -44,6 +45,9 @@ impl Push {
     pub fn quiet(mut self) -> Self { self.quiet = true; self.small = true; self }
     /// Takes the row's width.
     pub fn full(mut self) -> Self { self.full = true; self }
+    /// Gives way when the row is short: its word on one line, cut at the end with "…" (a word with a name in it, such
+    /// as Ask Claude about <track>; Leo 2026-12-03). The info bar and VoiceOver still have the whole word.
+    pub fn shrink(mut self) -> Self { self.shrink = true; self }
     pub fn on_click(mut self, f: impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static) -> Self {
         // The feedback trace keeps which control was pressed (its id, never its words).
         let id = self.id.to_string();
@@ -103,7 +107,8 @@ impl RenderOnce for Push {
             .text_size(px(if self.small { theme::T_SM } else { theme::T_BASE }))
             .font_weight(FontWeight::NORMAL)
             .when(self.full, |d| d.w_full())
-            .child(self.label);
+            .when(self.shrink, |d| d.flex_shrink(1.).min_w_0().overflow_hidden())
+            .child(if self.shrink { div().min_w_0().truncate().child(self.label).into_any_element() } else { self.label.into_any_element() });
         if self.disabled {
             return el.opacity(0.4);
         }
