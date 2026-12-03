@@ -9,7 +9,7 @@ pub static PAGES: &[Page] = &[
     Page { name: "Colors", group: Group::Foundations, covers: &["theme"], keys: "",
         about: "Every color token from design/tokens.json: hard surfaces, soft fills over the page, text, status, the timeline's own, and the track colors with their dark label.", draw: colors },
     Page { name: "Type and sizes", group: Group::Foundations, covers: &["theme"], keys: "",
-        about: "One font, six sizes, Regular and Medium only; control heights, corners, spacing steps and the two shadows.", draw: type_sizes },
+        about: "One font, six sizes, Regular and Medium only, tabular digits and the true minus; control heights, corners, spacing steps and the two shadows.", draw: type_sizes },
     Page { name: "Icons", group: Group::Foundations, covers: &["icon", "glyph"], keys: "",
         about: "The icon set (1 px line drawings, filled for the transport) and the small glyphs of cards, plain, lit and grey.", draw: icons },
     Page { name: "Push", group: Group::Kit, covers: &["button"], keys: "Space or Return presses it once Tab reached it; Return presses a sheet's Main",
@@ -38,6 +38,8 @@ pub static PAGES: &[Page] = &[
         about: "The activator (the track's number: lit while it plays, grey when muted) and S (solo for this person, a ring when Solo Safe).", draw: toggles },
     Page { name: "Wait", group: Group::Kit, covers: &["wait"], keys: "",
         about: "Work in progress: nothing for the first 150 ms, then a line runs along the bottom edge and stays at least 400 ms.", draw: wait },
+    Page { name: "Scroll bar", group: Group::Kit, covers: &["scroll"], keys: "",
+        about: "A list's 4 px square bar at its right edge, only when the list holds more than it shows: how much shows and where.", draw: scroll_bar },
     Page { name: "Focus ring", group: Group::Kit, covers: &["focus"], keys: "Tab and Shift+Tab move, Space or Return press",
         about: "With the Mac's Keyboard Navigation on, Tab reaches every control and a 1 px accent ring shows on it; a mouse press never takes the keyboard.", draw: focus },
     Page { name: "Waveforms", group: Group::Timeline, covers: &[], keys: "",
@@ -150,9 +152,9 @@ fn type_sizes(lab: &mut Lab, _: &mut Window, _: &mut Context<Lab>) -> AnyElement
         }
     }
     let nums = div().flex().flex_col().gap(theme::sp(1.)).text_size(px(T_BASE))
-        .child(div().child("Proportional  111.11  −6.0 dB  120 BPM"))
-        .child(div().font_features(theme::tnum()).child("Tabular        111.11  −6.0 dB  120 BPM"))
-        .child(div().font_features(theme::tnum()).child("Tabular        888.88  −0.1 dB  088 BPM"));
+        .child(div().font_features(gpui::FontFeatures::default()).child("Proportional  111.11  −6.0 dB  120 BPM  (not used)")) // ds-ok: the proportional digits the lab compares with
+        .child(div().child("Tabular        111.11  −6.0 dB  120 BPM"))
+        .child(div().child("Tabular        888.88  +0.1 dB  088 BPM"));
     let mut heights = div().flex().items_end().gap(theme::sp(3.));
     for (n, h) in [("ctl-xs", H_CTL_XS), ("ctl-sm", H_CTL_SM), ("ctl", H_CTL), ("bar", H_BAR), ("toolbar", H_TOOLBAR), ("ruler", H_RULER), ("track", H_TRACK)] {
         say(lab, format!("Sizes · height {n} · {h} px"));
@@ -172,7 +174,7 @@ fn type_sizes(lab: &mut Lab, _: &mut Window, _: &mut Context<Lab>) -> AnyElement
         .child(div().w(px(H_TRACK * 2.0)).h(px(H_TRACK)).rounded(px(R2)).bg(theme::c(FLOAT)).border_1().border_color(theme::ca(WHITE, 0.08)).shadow(theme::shadow_sheet()).p(theme::sp(2.)).child(small("sheet: dialogs")));
     div().flex().flex_col()
         .child(section(&format!("Type: {}", theme::font_family()), t))
-        .child(section("Numbers that change use tabular digits", nums))
+        .child(section("Every number uses tabular digits and a true minus sign", nums))
         .child(section("Heights", heights))
         .child(section("Corners", corners))
         .child(section("Spacing (4 px a step)", steps))
@@ -275,7 +277,9 @@ fn seg(lab: &mut Lab, _: &mut Window, cx: &mut Context<Lab>) -> AnyElement {
         .row("One off", vec![Seg::new("s-off", "song").item("song", "Project").item("sel", "Selection").item_off("loop", "Loop", true).into_any_element()])
         .done();
     say(lab, "Seg · Fill · Full width");
-    let fill = div().w(px(theme::W_SIDE)).child(Seg::new("s-fill", "48").item("44.1", "44.1 kHz").item("48", "48 kHz").fill());
+    let fill = div().w(px(theme::W_SIDE)).flex().flex_col().gap(theme::sp(2.))
+        .child(Seg::new("s-fill", "48").item("44.1", "44.1 kHz").item("48", "48 kHz").fill())
+        .child(Seg::new("s-fill4", "48").item("44.1", "44.1 kHz").item("48", "48 kHz").item("88.2", "88.2 kHz").item("96", "96 kHz").fill());
     div().flex().flex_col().child(section("Picked, sizes, an item that can't be picked", g)).child(section("Filling its column (Export)", fill)).into_any_element()
 }
 
@@ -348,9 +352,19 @@ fn rows(lab: &mut Lab, _: &mut Window, _: &mut Context<Lab>) -> AnyElement {
         .child(ListRow::new("p4", "Pro-Q 4").right("FabFilter").pill().tall(true))
         .child(ListRow::new("p5", "Kick 01.wav").glyph("∿").pill().dim(true));
     for w in ["Pill · color bar · second line", "Pill · selected · blue bar", "Pill · right words", "Pill · no color · tall", "Pill · glyph · dim"] { say(lab, format!("List rows · {w}")); }
+    // Live's dense lines (Leo 2026-12-03, "list should be much smaller"): the browser's rows since then.
+    let compact = div().w(px(theme::W_BROWSER - crate::panels::browser::W_SIDEBAR)).flex().flex_col().p(theme::sp(1.)).bg(theme::c(theme::FILL_1))
+        .child(GroupRow::new("c-g", "FabFilter", true).compact().count("3"))
+        .child(ListRow::new("c1", "Pro-Q 4").compact().indent(1).color(theme::TRACK[0]))
+        .child(ListRow::new("c2", "Pro-C 2").compact().indent(1).selected(true))
+        .child(ListRow::new("c3", "Decapitator").compact().indent(1).right("VST3"))
+        .child(ListRow::new("c4", "Verse").compact().right("Bar 5").sub("dark, sparse").color(theme::TRACK[2]))
+        .child(ListRow::new("c5", "Kick 01").compact().glyph("∿").right("0:01.2").dim(true));
+    for w in ["Compact · group", "Compact · color bar", "Compact · selected", "Compact · right words", "Compact · second line", "Compact · glyph · dim"] { say(lab, format!("List rows · {w}")); }
     div().flex().flex_col().gap(theme::sp(4.))
         .child(section("The kit's plain rows", list))
-        .child(section("The browser panel's rows (pill, R5)", pills))
+        .child(section("The browser panel's rows (compact, Live)", compact))
+        .child(section("Pills (R5, the browser's until 2026-12-03)", pills))
         .into_any_element()
 }
 
@@ -434,6 +448,19 @@ fn wait(lab: &mut Lab, window: &mut Window, _: &mut Context<Lab>) -> AnyElement 
     div().flex().flex_col()
         .child(section(&format!("A button's work in progress (nothing for {} ms, then at least {} ms)", kit::wait::SHOW_AFTER.as_millis(), kit::wait::STAY_AT_LEAST.as_millis()), g))
         .child(section("The line under any part", bar))
+        .into_any_element()
+}
+
+fn scroll_bar(lab: &mut Lab, _: &mut Window, _: &mut Context<Lab>) -> AnyElement {
+    use kit::ScrollBar;
+    say(lab, "Scroll bar · 4 px · only when it overflows");
+    let list = |id: &'static str, n: usize| {
+        let rows = (1..=n).map(|i| kit::ListRow::new(gpui::SharedString::from(format!("{id}-{i}")), format!("{i:02} Track {i}.wav")).into_any_element());
+        div().id(id).flex().flex_col().w(px(theme::W_SIDE)).max_h(theme::sp(40.)).overflow_y_scroll().bg(theme::c(theme::FILL_1)).children(rows).scroll_bar(id)
+    };
+    div().flex().flex_col()
+        .child(section("More than it shows", list("sb-long", 14)))
+        .child(section("All of it shows: no bar", list("sb-short", 3)))
         .into_any_element()
 }
 

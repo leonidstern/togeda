@@ -93,15 +93,17 @@ pub fn paint(f: &Frame, b: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
     block(window, ox, oy, 0.0, 0.0, g.w, RULER, theme::c(theme::FILL_1_SOLID));
     block(window, ox, oy, 0.0, RULER - 1.0, g.w, 1.0, theme::c(theme::EDGE));
     window.with_content_mask(Some(ContentMask { bounds: rb(ox, oy, KEYS, 0.0, g.grid_w(), RULER) }), |window| {
-        let first = (g.tick(KEYS) / f.bar).floor() as i64;
-        let mut k = first;
+        // Zoomed out, the numbers go every 2, 4, 8 … bars and the ticks with the bar lines (Live), never crowding.
+        let bar_px = f.bar * g.ppt;
+        let (every, ticks) = (editor_core::roll::view::bars_every(bar_px, editor_core::roll::view::LABEL_PX), editor_core::roll::view::bars_every(bar_px, editor_core::roll::view::LINE_PX));
+        let mut k = ((g.tick(KEYS) / f.bar).floor() as i64).div_euclid(ticks) * ticks;
         loop {
             let t = k as f64 * f.bar;
             let x = g.x(t);
             if x > g.w { break; }
             block(window, ox, oy, x, RULER * 0.5, 1.0, RULER * 0.5, theme::c(theme::RULER_TICK));
-            if k >= 0 { label(window, cx, ox, oy, &format!("{}", k + 1), x + 4.0, 0.0, RULER * 0.6, theme::T_XS, theme::c(theme::RULER_TEXT), TextAlign::Left); }
-            k += 1;
+            if k >= 0 && k.rem_euclid(every) == 0 { label(window, cx, ox, oy, &format!("{}", k + 1), x + 4.0, 0.0, RULER * 0.6, theme::T_XS, theme::c(theme::RULER_TEXT), TextAlign::Left); }
+            k += ticks;
         }
     });
 
@@ -219,12 +221,14 @@ fn row_spans(y0: f32, row: f32, n: usize, hair: f32, y1: f32) -> Vec<(f32, f32)>
 fn vlines(f: &Frame, window: &mut Window, ox: f32, oy: f32, y0: f32, y1: f32, rows: bool) {
     let g = &f.geom;
     let (a, z) = (g.tick(KEYS), g.tick(g.w));
-    // Zebra, as the arrangement (Leo 2026-12-02, "maybe also grid as zebra"): every other bar a step lighter.
-    if f.bar * g.ppt >= 6.0 {
-        let mut k = (a / f.bar).floor() as i64;
-        while (k as f64) * f.bar <= z {
+    // Zebra, as the arrangement (Leo 2026-12-02, "maybe also grid as zebra"): every other bar a step lighter; zoomed
+    // out, every other group of the bars the lines show (2, 4, 8 … bars), so it never turns to stripes.
+    let group = f.bar * editor_core::roll::view::bars_every(f.bar * g.ppt, editor_core::roll::view::LINE_PX) as f64;
+    {
+        let mut k = (a / group).floor() as i64;
+        while (k as f64) * group <= z {
             if k.rem_euclid(2) == 1 {
-                let (x0, x1) = (g.x(k as f64 * f.bar).max(KEYS), g.x((k + 1) as f64 * f.bar));
+                let (x0, x1) = (g.x(k as f64 * group).max(KEYS), g.x((k + 1) as f64 * group));
                 if x1 > x0 { block(window, ox, oy, x0, y0, x1 - x0, y1 - y0, theme::ca(theme::WHITE, 0.03)); }
             }
             k += 1;
@@ -237,7 +241,7 @@ fn vlines(f: &Frame, window: &mut Window, ox: f32, oy: f32, y0: f32, y1: f32, ro
     let snap = |x: f32| ((x + ox) * d).round() / d - ox;
     let spans = if rows { row_spans(RULER, g.row, (g.top + g.rows() + 1).min(g.list.len()).saturating_sub(g.top), hair, y1) } else { vec![(y0, y1 - y0)] };
     let mut each = |step: f64, dark: f32, skip: f64| {
-        if step * g.ppt < 6.0 { return; }
+        if step * g.ppt < 6.0 && step < group { return; }
         let mut t = (a / step).floor() * step;
         while t <= z {
             let x = snap(g.x(t));
@@ -250,7 +254,7 @@ fn vlines(f: &Frame, window: &mut Window, ox: f32, oy: f32, y0: f32, y1: f32, ro
     };
     each(f.step, 0.04, PPQ_BEAT);
     each(PPQ_BEAT, 0.08, f.bar);
-    each(f.bar, 0.3, 0.0);
+    each(group, 0.3, 0.0);
 }
 const PPQ_BEAT: f64 = project::PPQ;
 

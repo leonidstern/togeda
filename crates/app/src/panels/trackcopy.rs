@@ -2,6 +2,7 @@
 //! picked in the Finder, with a tick each, and where their time goes) and Save as New Project…'s sheet (a name, and
 //! the selected time when there is one). Both only collect the choice and say it in an event; the shell does the
 //! work (shell/trackcopy.rs: the files, the engine, one Undo step) with `editor_core::trackcopy`.
+use crate::kit::ScrollBar;
 use crate::kit::{sheet, theme, Checkbox, FieldEvent, Push, Seg, TextField, Tone};
 use editor_core::trackcopy::{Place, Row, SavePlan, Source};
 use gpui::{App, Context, Entity, EventEmitter, FocusHandle, SharedString, Subscription, Window, div, prelude::*, px};
@@ -74,7 +75,7 @@ impl Render for TrackPickSheet {
             .on_key_down(cx.listener(|_, ev: &gpui::KeyDownEvent, _, cx| if ev.keystroke.key == "escape" { cx.emit(PickEvent::Cancel) }))
             .child(sheet::sheet(title, 420.0,
                 div().flex().flex_col().gap(theme::sp(2.5))
-                    .child(list)
+                    .child(list.scroll_bar("pick-rows"))
                     .when(!back, |d| d.child(sheet::field_row("Place", 40.0, place, None)))
                     .child(div().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).child(if back {
                         "They come back at their own time as new tracks. A track that is still here comes back beside it with the version's name."

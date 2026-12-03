@@ -29,12 +29,12 @@ pub fn run() -> anyhow::Result<()> {
         if let Some(last) = editor_core::crash::start(&app_data) { eprintln!("the last launch didn't quit cleanly: {} projects open, playing {:?}", last.open.len(), last.playing); }
     }
     // The `togeda` command for agents: ~/.togeda/bin/togeda runs this app's own copy (editor_core::cli_shim). Togeda Dev
-    // writes it only when none works, so it never takes the command from the installed app.
+    // and Togeda Edge write it only when none works, so it never takes the command from the installed app.
     if !no_app {
         std::thread::spawn(|| {
             let Ok(exe) = std::env::current_exe() else { return };
             let (Some(cli), Some(home)) = (editor_core::cli_shim::bundled(&exe), std::env::var_os("HOME")) else { return };
-            let dev = exe.ancestors().nth(3).and_then(|a| a.file_stem()).is_some_and(|n| n.to_string_lossy().ends_with(" Dev"));
+            let dev = exe.ancestors().nth(3).and_then(|a| a.file_stem()).is_some_and(|n| { let n = n.to_string_lossy(); n.ends_with(" Dev") || n.ends_with(" Edge") });
             if let Err(e) = editor_core::cli_shim::install(Path::new(&home), &cli, !dev) { eprintln!("the togeda command wasn't set up: {e}"); }
         });
     }

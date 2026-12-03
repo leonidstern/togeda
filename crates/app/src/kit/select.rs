@@ -110,7 +110,7 @@ impl RenderOnce for Select {
                 d.h(px(theme::H_CTL_XS)).gap(px(4.)).pl(px(4.)).pr(px(2.)).rounded(px(theme::R1)).text_size(px(theme::T_MICRO))
             } else {
                 // web: h-ctl rounded-2 gap-1.5 pl-2 pr-1, the value Medium
-                d.h(px(theme::H_CTL)).gap(px(6.)).pl(px(8.)).pr(px(4.)).rounded(px(theme::R2)).text_size(px(theme::T_BASE))
+                d.h(px(theme::H_CTL)).gap(px(4.)).pl(px(6.)).pr(px(2.)).rounded(px(theme::R2)).text_size(px(theme::T_XS))
             })
             .bg(theme::c(theme::FILL_3))
             .text_color(theme::c(theme::FG))
@@ -131,7 +131,7 @@ impl RenderOnce for Select {
                             .child(
                                 Menu::new("select-menu", items)
                                     .min_w(self.width)
-                                    .text_size(if self.small { theme::T_MICRO } else { theme::T_BASE })
+                                    .text_size(if self.small { theme::T_MICRO } else { theme::T_XS })
                                     .on_close(move |w, cx| c2(w, cx)),
                             ),
                     ),

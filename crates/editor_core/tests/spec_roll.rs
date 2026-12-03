@@ -468,15 +468,17 @@ fn roll_7_quantizing_the_ends_too_never_makes_a_note_zero_or_negative_long() {
 
 // EDT-ROLL-8
 #[test]
-fn roll_8_a_row_is_always_6_to_24_px_whatever_the_wheel_or_a_saved_file_says() {
+fn roll_8_a_row_is_always_6_to_48_px_whatever_the_wheel_or_a_saved_file_says() {
     assert_eq!(clamp_row(1.0), ROW_MIN);
     assert_eq!(clamp_row(500.0), ROW_MAX);
     assert_eq!(clamp_row(10.4), 10.0);
-    assert_eq!((ROW_MIN, ROW_MAX), (6.0, 24.0));
+    assert_eq!((ROW_MIN, ROW_MAX), (6.0, 48.0));
     assert_eq!(row_after(10.0, 400.0), 6.0);
-    assert_eq!(row_after(23.0, -400.0), 24.0);
-    assert_eq!(Prefs::parse(r#"{"row": 100}"#).row, Prefs::default().row, "an out of range saved row falls back");
-    assert_eq!(Prefs::parse(r#"{"row": 12}"#).row, 12.0);
+    assert_eq!(row_after(47.0, -400.0), 48.0);
+    assert_eq!(Prefs::parse(r#"{"row": 100, "rowScale": 2}"#).row, Prefs::default().row, "an out of range saved row falls back");
+    assert_eq!(Prefs::parse(r#"{"row": 12, "rowScale": 2}"#).row, 12.0);
+    assert_eq!(Prefs::parse(r#"{"row": 12}"#).row, 24.0, "a file from before rows doubled shows them twice as tall");
+    assert_eq!(Prefs::parse(&Prefs { row: 30.0, ..Prefs::default() }.to_json()).row, 30.0, "a saved row reads back as it was");
     assert_eq!(Prefs::parse("not json").row, Prefs::default().row);
 }
 

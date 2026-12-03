@@ -157,7 +157,7 @@ pub fn drag_words(song: &Song, plan: &crate::edit::Plan, n: usize, copy: bool) -
         crate::edit::Plan::Trim { left, edge } => format!("Trimming the {} to {} · Cmd: off the grid", if *left { "start" } else { "end" }, timefmt::pos(map, edge * PPQ)),
         crate::edit::Plan::Bend { fade_in, shape } => {
             let b = crate::gain_env::bend_value(shape);
-            format!("Fade {} curve: {} · Shift: finer · double-click: straight", if *fade_in { "in" } else { "out" }, if b == 0.0 { "straight".to_string() } else { format!("{} start ({}{:.2})", if b > 0.0 { "fast" } else { "slow" }, if b > 0.0 { "+" } else { "" }, b) })
+            format!("Fade {} curve: {} · Shift: finer · double-click: straight", if *fade_in { "in" } else { "out" }, if b == 0.0 { "straight".to_string() } else { format!("{} start ({})", if b > 0.0 { "fast" } else { "slow" }, editor_core::typo::signed(b, 2)) })
         }
         crate::edit::Plan::Slip { dbeats } => format!("Audio {} by {} inside the clip: its edges and fades stay", if *dbeats >= 0.0 { "later" } else { "earlier" }, timefmt::length(map, 0.0, (dbeats.abs() * PPQ).round())),
         crate::edit::Plan::Roll { left, edge } => format!("Rolling the edit to {}: the clip {} follows · Cmd: off the grid", timefmt::pos(map, edge * PPQ), if *left { "before it" } else { "after it" }),

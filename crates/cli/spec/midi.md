@@ -347,6 +347,8 @@ Like: Live 12 Generators/Transformations (Recombine, Span) on one clip / Logic D
 
 - BOUNCE-1: `bounce` hands togeda-render the snapshot the app builds for the same project
   (`togeda_snapshot::song::input`), byte for byte: notes as played (chance, repeats), a kit's muted pads, the mix.
+- BOUNCE-2: `--stems` writes no stem for a muted or Inactive track, nor for a track inside a muted or Inactive
+  group, as Export (`project::silence::no_stem`); `--track` still bounces a muted track asked for by name.
 
 ## pattern
 
@@ -428,6 +430,7 @@ or the clip's `nl`), saved, then the binary run on it. "fake-render": TOGEDA_REN
 | VARY-1..2, VARY-4 | integration | drum clip, fixed --seed |
 | VARY-3 | integration | locked notes fixture |
 | BOUNCE-1 | integration | a MIDI clip with a chance note; the stand-in togeda-render keeps the snapshot (FAKE_RENDER_DUMP) |
+| BOUNCE-2 | unit | editor_core export tests `muted_and_inactive_tracks_get_no_stem_and_no_print` |
 | PAT-1..3 | integration | a saved part from GROOVE-1; a project with Kick/Snare/Hat tracks |
 | PAT-4, PAT-5 | integration | a fake take file in TOGEDA_PATTERNS (gmd-… JSON) |
 | KITT-1, KITT-2, KITT-4..6 | integration | fake-render; two MIDI tracks of one-shots |

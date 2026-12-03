@@ -143,13 +143,14 @@ pub const T_BASE: f32 = 13.0;
 pub const T_TITLE: f32 = 15.0;
 pub const T_DISPLAY: f32 = 22.0;
 
-// On the 4 px grid. Controls h-ctl-xs to h-ctl; a segmented control is h-ctl outside with items 2 px in (24); bars
-// are the panel tops; the ruler and the bars level with it; the timeline's rows. Main's row is a track row, a take
-// lane is ctl, a list row with a second line is bar (Leo 2026-12-01: same values, one name; sizes used in one place
-// live there).
-pub const H_CTL_XS: f32 = 18.0;
-pub const H_CTL_SM: f32 = 22.0;
-pub const H_CTL: f32 = 28.0;
+// On the 2 px grid. Controls h-ctl-xs to h-ctl, compact as in Live (Leo 2026-12-03, "shrink inputs like live": 20
+// px, their words 11 px, small ones 10); a segmented control is h-ctl outside with items 2 px in (16); bars are the
+// panel tops; the ruler and the bars level with it; the timeline's rows. Main's row is a track row, a take lane is
+// ctl, a list row with a second line is bar (Leo 2026-12-01: same values, one name; sizes used in one place live
+// there).
+pub const H_CTL_XS: f32 = 14.0;
+pub const H_CTL_SM: f32 = 16.0;
+pub const H_CTL: f32 = 20.0;
 pub const H_BAR: f32 = 40.0;
 pub const H_TOOLBAR: f32 = 52.0;
 pub const H_RULER: f32 = 36.0;
@@ -174,8 +175,9 @@ pub use project::PALETTE as PERSON;
 
 // Type: one font, six sizes, two weights (Regular and Medium), the web's line height.
 /// The UI font (Leo 2026-12-02, "i like chromium inter best", over SF Pro Display): Inter on every system, bundled
-/// (fonts/; the web ships the same Inter). `load_fonts` loads it once at start.
-pub const FONT_INTER: &str = "Inter";
+/// (fonts/; the web ships the same Inter). `load_fonts` loads it once at start. Its family is "Togeda Inter" (fonts/
+/// tabular-digits.py: its tnum only touches digits and signs), so an Inter installed on the computer never stands in.
+pub const FONT_INTER: &str = "Togeda Inter";
 const FONT_FALLBACK: &str = FONT_INTER;
 static FONT_FAMILY: std::sync::OnceLock<&'static str> = std::sync::OnceLock::new();
 /// The family every text uses: the root's `font_family(theme::font_family())` and `ui_font()` for painted text.
@@ -184,22 +186,29 @@ pub fn font_family() -> &'static str {
 }
 /// Body line height, as theme.css `body { font: 13px/1.35 }` (GPUI's own default is 1.618).
 pub const LEADING: f32 = 1.35;
-/// The UI font for painted text (canvas, toggles).
+/// The UI font for painted text (canvas, toggles), with the app's number features (`features()`).
 pub fn ui_font() -> Font {
-    font(font_family())
+    let mut f = font(font_family());
+    f.features = features();
+    f
 }
-/// Inter's tabular digits (`tnum`): every digit the same width, so a changing number (the counter, dB, pan, BPM)
-/// doesn't shake. Shared, so asking for it each frame allocates nothing.
-pub fn tnum() -> gpui::FontFeatures {
+/// The app's OpenType features, on every text (Leo 2026-12-03, "use tabular numbers, do apple tricks for fonts and
+/// numbers"): Inter's tabular digits (`tnum`), so every digit is the same width and a changing or stacked number (the
+/// counter, dB, pan, BPM, track numbers, counts, times) keeps its place, as Apple's SF does for changing numbers.
+/// Inter's own contextual alternates stay on (`calt`: a colon between digits sits at their middle, "1:02"). Shared,
+/// so asking for it each frame allocates nothing. Numbers' signs are true minus signs (`editor_core::typo::minus`).
+pub fn features() -> gpui::FontFeatures {
     static T: std::sync::LazyLock<gpui::FontFeatures> = std::sync::LazyLock::new(|| gpui::FontFeatures(std::sync::Arc::new(vec![("tnum".into(), 1)])));
     T.clone()
 }
-/// The UI font with tabular digits, for painted numbers.
-pub fn ui_font_tnum() -> Font {
-    let mut f = ui_font();
-    f.features = tnum();
-    f
+/// A window's root text: Inter and the app's number features (`features()`). Every window root sets it (the check
+/// fails a `font_family(` anywhere else), so a text inherits them wherever it is.
+pub trait UiType: gpui::Styled + Sized {
+    fn ui_type(self) -> Self {
+        self.font_family(font_family()).font_features(features())
+    }
 }
+impl<E: gpui::Styled> UiType for E {}
 /// Loads the bundled Inter and picks the family. kit::init calls it.
 pub fn load_fonts(cx: &mut App) {
     cx.text_system()

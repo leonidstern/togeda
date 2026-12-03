@@ -83,6 +83,22 @@ fn a_long_track_name_stays_on_one_line_and_moves_nothing(cx: &mut TestAppContext
 }
 
 #[gpui::test]
+fn the_header_output_chooser_opens_the_output_menu_and_a_tall_track_shows_input(cx: &mut TestAppContext) {
+    let (t, _doc, cx, _dir) = open(cx);
+    let (id, x, y) = first_head(&t, cx);
+    let io = |t: &Entity<Timeline>, cx: &mut VisualTestContext| t.read_with(cx, |t, _| t.data.painted.lock().unwrap().get(&id).map(|p| p.io)).expect("the header was painted");
+    let out = io(&t, cx).out.expect("a 64 px track shows Output");
+    assert_eq!(io(&t, cx).inp, None, "Input only on a tall track");
+    click(cx, x + 40.0, y + out + 9.0, 1);
+    let opened = t.read_with(cx, |t, _| t.ctx_menu.as_ref().map(|m| m.what.clone()));
+    assert!(matches!(opened, Some(super::timeline_menu::Ctx::Io { input: false, .. })), "the Output menu opened: {opened:?}");
+    t.update(cx, |t, cx| { t.ctx_menu = None; editor_core::track_layout::set_heights(std::slice::from_ref(&id), Some(120.0), false); t.relayout(cx); });
+    cx.run_until_parked();
+    assert!(io(&t, cx).inp.is_some(), "made taller, it shows Input");
+    editor_core::track_layout::set_heights(std::slice::from_ref(&id), None, false);
+}
+
+#[gpui::test]
 fn a_double_click_on_a_track_name_renames_it_with_the_keys(cx: &mut TestAppContext) {
     let (t, doc, cx, _dir) = open(cx);
     let (id, x, y) = first_head(&t, cx);

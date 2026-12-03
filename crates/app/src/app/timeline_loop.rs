@@ -281,16 +281,12 @@ impl Timeline {
         self.show(at);
         cx.notify();
     }
-    /// The play strip: from the bar numbers' foot to the ruler's.
-    /// The loop's part of the bar row: the brace (its ends and body) anywhere in the row, and the row's foot for a new
-    /// loop; the rest of the row is the bar numbers'.
+    /// The loop's part of the bar row: its foot, where the brace lies as a thin strip under the bar numbers (Leo
+    /// 2026-12-03, "loop slightly below", "smaller and filled"). Its ends and body drag there, and a drag on it where
+    /// there is no brace draws a new loop; the numbers above it are the playhead's.
     pub(super) fn in_play_strip(&self, x: f32, y: f32) -> bool {
         let lx = self.view.lanes_x();
-        if !(looping::MARKERS_H..RULER_H).contains(&y) || x < lx { return false; }
-        if y >= RULER_H - looping::LOOP_BAND { return true; }
-        let (xb, ppb) = (self.view.x_beats, self.view.ppb);
-        let beat = (xb + (x - lx) as f64 / ppb).max(0.0);
-        !matches!(looping::grab(self.looped, x, beat, beat, |b| lx + ((b - xb) * ppb) as f32), looping::Grab::New { .. })
+        (RULER_H - looping::LOOP_BAND..RULER_H).contains(&y) && x >= lx
     }
 }
 

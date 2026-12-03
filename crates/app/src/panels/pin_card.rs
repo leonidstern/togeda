@@ -2,6 +2,7 @@
 //! comment is, its messages as the Chat draws them, a reply box with Reply, Resolve (or Reopen) and Close. The
 //! timeline opens one at a time over the pin's dot (a click on the dot, Next and Previous Comment, a pinned message
 //! in the Chat). Not yet here: voice notes, Ask Agent and agent edit lists.
+use crate::kit::ScrollBar;
 use super::side::{chat, message};
 use super::state::Doc;
 use crate::kit::{theme, FieldEvent, Push, TextField, Tone};
@@ -100,7 +101,7 @@ impl Render for PinCard {
             )
             .child(
                 div().id("pin-msgs").flex().flex_col().gap(theme::sp(2.)).max_h(theme::sp(80.)).overflow_y_scroll()
-                    .children(msgs.iter().enumerate().map(|(i, m)| message(i, m, &me))),
+                    .children(msgs.iter().enumerate().map(|(i, m)| message(i, m, &me))).scroll_bar(format!("pin-msgs-{}", cx.entity_id())),
             )
             .child(self.field.clone())
             .child(

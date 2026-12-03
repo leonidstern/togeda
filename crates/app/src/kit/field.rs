@@ -90,7 +90,7 @@ pub struct TextField {
     pub breaks: Breaks,
     /// Typed in place of the words it renames (None: the form's well).
     pub inline: Option<Inline>,
-    /// A number: tabular digits, so typed digits don't shift the ones beside them.
+    /// A number (a time, dB, BPM): no placeholder. Its digits are tabular, as every text's (theme::features).
     pub digits: bool,
     /// Where its words are kept when the sheet closes unsent (Esc, Cancel): the next one starts with them.
     draft: Option<&'static str>,
@@ -109,6 +109,9 @@ pub struct TextField {
     marked_range: Option<Range<usize>>,
     last_layout: Option<ShapedLine>,
     last_bounds: Option<Bounds<Pixels>>,
+    /// How far the line is scrolled left so the insertion point stays in the box (text longer than the field);
+    /// 0 while the field isn't typed in, so it shows its start.
+    scroll: Pixels,
     is_selecting: bool,
 }
 
@@ -333,7 +336,7 @@ impl TextField {
         if position.y > bounds.bottom() {
             return self.content.len();
         }
-        line.closest_index_for_x(position.x - bounds.left())
+        line.closest_index_for_x(position.x - bounds.left() + self.scroll)
     }
 
     fn select_to(&mut self, offset: usize, window: &Window, cx: &mut Context<Self>) {
@@ -562,11 +565,11 @@ impl EntityInputHandler for TextField {
         let range = self.range_from_utf16(&range_utf16);
         Some(Bounds::from_corners(
             point(
-                bounds.left() + last_layout.x_for_index(range.start),
+                bounds.left() + last_layout.x_for_index(range.start) - self.scroll,
                 bounds.top(),
             ),
             point(
-                bounds.left() + last_layout.x_for_index(range.end),
+                bounds.left() + last_layout.x_for_index(range.end) - self.scroll,
                 bounds.bottom(),
             ),
         ))
@@ -596,7 +599,7 @@ impl EntityInputHandler for TextField {
         if last_layout.text != self.content {
             return None;
         }
-        let utf8_index = last_layout.closest_index_for_x(line_point.x);
+        let utf8_index = last_layout.closest_index_for_x(line_point.x + self.scroll);
         Some(self.offset_to_utf16(utf8_index))
     }
 }
@@ -700,7 +703,11 @@ impl Element for TextElement {
             .text_system()
             .shape_line(display_text, font_size, &runs, None);
 
-        let cursor_pos = line.x_for_index(cursor);
+        // Longer than the box: scroll so the insertion point stays inside it (the Mac's one-line field), else none.
+        let focused = input.focus_handle.is_focused(window);
+        let scroll = scroll_for(line.width, bounds.size.width, line.x_for_index(cursor), input.scroll, focused);
+        let cursor_pos = line.x_for_index(cursor) - scroll;
+        let sel_x = |i: usize| line.x_for_index(i) - scroll;
         let (selection, cursor) = if selected_range.is_empty() {
             (
                 None,
@@ -717,11 +724,11 @@ impl Element for TextElement {
                 Some(fill(
                     Bounds::from_corners(
                         point(
-                            bounds.left() + line.x_for_index(selected_range.start),
+                            bounds.left() + sel_x(selected_range.start),
                             bounds.top(),
                         ),
                         point(
-                            bounds.left() + line.x_for_index(selected_range.end),
+                            bounds.left() + sel_x(selected_range.end),
                             bounds.bottom(),
                         ),
                     ),
@@ -730,6 +737,7 @@ impl Element for TextElement {
                 None,
             )
         };
+        self.input.update(cx, |input, _| input.scroll = scroll);
         PrepaintState {
             line: Some(line),
             cursor,
@@ -753,25 +761,28 @@ impl Element for TextElement {
             ElementInputHandler::new(bounds, self.input.clone()),
             cx,
         );
-        if let Some(selection) = prepaint.selection.take() {
-            window.paint_quad(selection)
-        }
         let line = prepaint.line.take().unwrap();
-        line.paint(
-            bounds.origin,
-            window.line_height(),
-            gpui::TextAlign::Left,
-            None,
-            window,
-            cx,
-        )
-        .unwrap();
-
-        if focus_handle.is_focused(window)
-            && let Some(cursor) = prepaint.cursor.take()
-        {
-            window.paint_quad(cursor);
-        }
+        let scroll = self.input.read(cx).scroll;
+        // Nothing past the box: a long name never draws over what sits beside the field.
+        window.with_content_mask(Some(gpui::ContentMask { bounds }), |window| {
+            if let Some(selection) = prepaint.selection.take() {
+                window.paint_quad(selection)
+            }
+            line.paint(
+                point(bounds.origin.x - scroll, bounds.origin.y),
+                window.line_height(),
+                gpui::TextAlign::Left,
+                None,
+                window,
+                cx,
+            )
+            .unwrap();
+            if focus_handle.is_focused(window)
+                && let Some(cursor) = prepaint.cursor.take()
+            {
+                window.paint_quad(cursor);
+            }
+        });
 
         self.input.update(cx, |input, _cx| {
             input.last_layout = Some(line);
@@ -804,6 +815,7 @@ impl TextField {
             marked_range: None,
             last_layout: None,
             last_bounds: None,
+            scroll: px(0.),
             is_selecting: false,
         }
     }
@@ -820,7 +832,7 @@ impl TextField {
     fn keep(&self) {
         if let Some(k) = self.draft { DRAFTS.with(|d| { d.borrow_mut().insert(k, self.content.to_string()); }); }
     }
-    /// A field for a number (a time, dB, BPM): tabular digits and no placeholder.
+    /// A field for a number (a time, dB, BPM): no placeholder.
     pub fn number(cx: &mut Context<Self>) -> Self { let mut t = Self::new("", cx); t.digits = true; t }
     /// `light` set: a field in a lighter panel.
     pub fn light(mut self) -> Self { self.light = true; self }
@@ -879,6 +891,17 @@ thread_local! {
 }
 /// The kept words under `key` were sent: the next field starts empty.
 pub fn forget_draft(key: &'static str) { DRAFTS.with(|d| { d.borrow_mut().remove(key); }); }
+
+/// How far a one-line field's text is scrolled left: none when it fits or isn't typed in; else as little as keeps
+/// the insertion point (`at`, from the line's start) inside the box, never past the line's end (`was`: the last one).
+pub fn scroll_for(line_w: Pixels, box_w: Pixels, at: Pixels, was: Pixels, focused: bool) -> Pixels {
+    let room = box_w - px(1.); // the insertion point is 1 px wide
+    if !focused || line_w <= room { return px(0.); }
+    let mut s = was;
+    if at - s > room { s = at - room; }
+    if at < s { s = at; }
+    s.max(px(0.)).min(line_w - room)
+}
 
 /// Where Option+← lands: the start of the word before `at` (or of the word `at` is inside).
 pub fn word_before(s: &str, at: usize) -> usize {
@@ -1014,12 +1037,11 @@ impl Render for TextField {
             .border_color(if self.bare { gpui::transparent_black() } else if self.error.is_some() { theme::c(theme::DANGER) } else if focused { theme::c(theme::ACCENT) }
                 else if self.light { gpui::transparent_black() } else { theme::c(theme::FILL_2) })
             .text_color(theme::c(theme::FG))
-            .when(self.digits, |d| d.font_features(theme::tnum()))
             .map(|d| match self.inline {
                 // In place: the words keep their size and place (1 px edge + 2 px in), the box hugs their line.
                 Some(i) => d.h(px(i.h)).px(px(2.)).text_size(px(i.text)).line_height(px((i.text + 2.).min(i.h - 2.)))
                     .when(i.medium, |d| d.font_weight(gpui::FontWeight::MEDIUM)),
-                None => d.h(px(theme::H_CTL)).px(px(8.)).text_size(px(theme::T_BASE)).line_height(px(18.)),
+                None => d.h(px(theme::H_CTL)).px(px(6.)).text_size(px(theme::T_XS)).line_height(px(14.)),
             })
             .when_some(self.lead.clone(), |d, g| d.gap(px(6.)).child(div().flex_none().text_color(theme::c(theme::FG_3)).child(g)))
             .when_some(self.lead_icon, |d, i| d.gap(px(6.)).child(super::icon::glyph(i, 16).text_color(theme::c(theme::FG_2))))
@@ -1036,6 +1058,15 @@ impl Focusable for TextField {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_long_line_scrolls_to_keep_the_insertion_point_in_the_box() {
+        let (line, room) = (px(300.), px(100.));
+        assert_eq!(scroll_for(px(80.), room, px(80.), px(0.), true), px(0.), "fits: no scroll");
+        assert_eq!(scroll_for(line, room, px(300.), px(0.), false), px(0.), "not typed in: shows its start");
+        assert_eq!(scroll_for(line, room, px(300.), px(0.), true), px(201.), "at the end: the end shows");
+        assert_eq!(scroll_for(line, room, px(150.), px(201.), true), px(150.), "back left: just enough");
+        assert_eq!(scroll_for(line, room, px(180.), px(150.), true), px(150.), "inside the box: stays");
+    }
     #[test]
     fn option_arrows_step_by_words() {
         let s = "Lead Vox (dbl)";

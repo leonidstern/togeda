@@ -87,6 +87,9 @@ pub struct Doc {
     pub device_pick: Option<(String, String)>,
     /// The clips this person selected on the timeline: one selection for the timeline and every panel.
     pub selected_clips: crate::edit::Selection,
+    /// The Session View clip this person selected (Live: in Session View the Detail View shows it): a MIDI slot clip
+    /// opens in the piano roll. Apart from `selected_clips`, so timeline edits never take a slot clip.
+    pub slot_clip: Option<String>,
     /// More than one selected track (Cmd- or Shift-click on headers or column heads; the page's `st.trackSel`): empty
     /// when one or none is. Edits that go to every selected track read `selected_tracks()`.
     pub track_sel: Vec<String>,
@@ -183,7 +186,7 @@ impl Doc {
         if !editor_core::track_layout::hidden_of(edit.project_id(), &edit.path).is_empty() {
             editor_core::track_layout::keep_hidden(edit.project_id(), &edit.path, &hidden);
         }
-        Doc { edit, song, reads, review_data: vec![], pick_spot: false, carry: None, user, selected_track: None, device_pick: None, selected_clips: Default::default(), track_sel: vec![], hidden, remote_edits: 0, kept_edits: BTreeSet::new(), hear_before: None, preview: None, proc_preview: None, last_step: None, range: None, insert: None, draft: None, agent: Default::default(), online: Default::default(), read_only: false, narrow: None, chats: Default::default(), threads: Default::default(), unread: Default::default() }
+        Doc { edit, song, reads, review_data: vec![], pick_spot: false, carry: None, user, selected_track: None, device_pick: None, selected_clips: Default::default(), slot_clip: None, track_sel: vec![], hidden, remote_edits: 0, kept_edits: BTreeSet::new(), hear_before: None, preview: None, proc_preview: None, last_step: None, range: None, insert: None, draft: None, agent: Default::default(), online: Default::default(), read_only: false, narrow: None, chats: Default::default(), threads: Default::default(), unread: Default::default() }
     }
     /// Opens a project folder or a .togeda.
     pub fn open(path: &Path, user: &str) -> anyhow::Result<Doc> {
@@ -482,6 +485,10 @@ impl Doc {
         }
         self.note_selection();
         cx.notify();
+    }
+    /// The Session View's selected clip (None: no slot clip selected).
+    pub fn select_slot_clip(&mut self, id: Option<String>, cx: &mut Context<Self>) {
+        if self.slot_clip != id { self.slot_clip = id; cx.notify(); }
     }
     /// Every selected track, in the order they were picked.
     pub fn selected_tracks(&self) -> Vec<String> {

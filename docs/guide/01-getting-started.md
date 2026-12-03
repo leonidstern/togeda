@@ -114,12 +114,12 @@ The first time you sign in in a browser, Togeda opens a project called
 
 ## Your projects
 
-**All your projects, one click away.** They're in **Projects**, at the top of the browser on the left.
-Projects has three lists: **My Projects**, **Shared with Me** and **Trash**.
+**All your projects, one click away.** Click **Projects** in the browser's left column.
+Projects has up to three lists: **Pinned**, **My Projects** and **Trash**.
 
-Under each name, a project says when it was last edited. In the Togeda app,
-a project that is only on your Mac says **Only on this computer**. Projects
-shared with you show once you sign in.
+Each project is one line: its name, and on the right **Open** for the one
+you have open, else how long ago it was last edited (**2 h**, **3 d**).
+Alternatives sit under their project, marked **Alt**.
 
 ![The Projects section](images/projects.png)
 
@@ -179,10 +179,9 @@ shared with you show once you sign in.
   - In a narrow window, the icons on the right move into a **More** menu. In
     a browser, **More** also holds the menus that the Mac app has in its
     menu bar.
-- **Browser** (left): a row of icons on top for Projects, Sections, My
-  Library and Plug-ins, with your five plug-in Collections as colored squares
-  at its end, then the search. Drag a file or a plug-in from here onto a
-  track. See [Find plug-ins and sounds](03-togeda-app.md#find-plug-ins-and-sounds).
+- **Browser** (left): the search on top, then a column of names, Projects,
+  Sections, My Library and Plug-ins, and your five plug-in Collections, with
+  the list beside it. Drag a file or a plug-in from here onto a track. See [Find plug-ins and sounds](03-togeda-app.md#find-plug-ins-and-sounds).
 - **Arrangement** (middle): tracks and clips on a timeline. Press **Tab**
   to switch to [Session View](06-session-view.md), which is also the mixer,
   and Tab again to come back. **Cmd+=**, Pro Tools' Mix window key, works too.

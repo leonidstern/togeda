@@ -17,10 +17,13 @@
 #
 # Usage: crates/app/macos/bundle.sh [--dev] [--universal] [--out DIR]
 #   --dev   "Togeda Dev" (com.leonidstern.dawbridge.dev, no updates): runs beside an installed Togeda.app.
-#           Set DAW_BRIDGE_PORT too, since the installed one holds 47800.
+#           Its engine takes port 47810 (the installed one holds 47800; DAW_BRIDGE_PORT picks another).
+#   --edge  "Togeda Edge" (com.leonidstern.dawbridge.edge, no updates, port 47820): the latest main, which edge.yml
+#           builds and installs on the Mac Studio after each merge, beside the installed Togeda.app.
 #   --universal   arm64 and x86_64 in one app (the release: installed copies on Intel Macs update to it too).
 #           Builds the app, the engine and the helpers once per architecture and joins them with lipo.
 # Env: BUILD (bundle version, default 0), SIGN_ID (codesign identity for a release: hardened runtime and timestamp; else this Mac's Apple Development or Developer ID identity, else ad hoc),
+#      SIGN_KEYCHAIN (the keychain SIGN_ID is in, when it isn't on the user's search list), COMMIT (written as TogedaCommit),
 #      FEED and ED_KEY (Sparkle; the release values come from bridge.yml).
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -35,6 +38,7 @@ UNIVERSAL=0
 while [ $# -gt 0 ]; do
   case $1 in
     --dev) DEV=1; NAME="Togeda Dev"; BUNDLE_ID=com.leonidstern.dawbridge.dev ;;
+    --edge) DEV=1; NAME="Togeda Edge"; BUNDLE_ID=com.leonidstern.dawbridge.edge ;;
     --universal) UNIVERSAL=1 ;;
     --out) OUT=$2; shift ;;
     *) echo "unknown option $1" >&2; exit 2 ;;
@@ -126,6 +130,7 @@ cp "$ROOT/crates/app/macos/AppIcon.icns" "$C/Resources/"
 mkdir -p "$C/Resources/fonts" && cp "$ROOT"/crates/app/fonts/Inter-* "$C/Resources/fonts/"
 sed -e "s|@BUNDLE_ID@|$BUNDLE_ID|" -e "s|@NAME@|$NAME|g" -e "s|@VERSION@|$VERSION|" -e "s|@BUILD@|$BUILD|" \
     -e "s|@FEED@|$FEED|" -e "s|@ED_KEY@|$ED_KEY|" "$APP_DIR/macos/Info.plist.in" > "$C/Info.plist"
+if [ -n "${COMMIT:-}" ]; then plutil -insert TogedaCommit -string "$COMMIT" "$C/Info.plist"; fi
 plutil -lint "$C/Info.plist" >/dev/null
 
 if [ $UNIVERSAL = 1 ]; then
@@ -157,6 +162,7 @@ fi
 echo "== Signing (${LOCAL_ID:--})"
 SIGN=(codesign --force --timestamp=none --sign "${LOCAL_ID:--}")
 if [ -n "${SIGN_ID:-}" ]; then SIGN=(codesign --force --timestamp --options runtime --sign "$SIGN_ID"); fi
+if [ -n "${SIGN_KEYCHAIN:-}" ]; then SIGN+=(--keychain "$SIGN_KEYCHAIN"); fi
 ENT="$ROOT/crates/app/macos/DawBridge.entitlements"
 if [ -d "$C/Frameworks/Sparkle.framework" ]; then "${SIGN[@]}" "$C/Frameworks/Sparkle.framework"; fi
 "${SIGN[@]}" "$C/Frameworks/libtogeda_engine.dylib"
