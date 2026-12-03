@@ -241,8 +241,9 @@ impl DevicePanel {
         let cl = looked.then(|| self.card_look(t, s, &all, running, cx));
         let metered = running && !s.kit;
         let width = match &cl {
-            // A name longer than a two-unit title bar holds keeps the card three units wide (names wrap between words).
-            Some(cl) => card_w((cl.r.w as usize).max(if all.is_empty() || shown_name(s).chars().count() > 8 { 3 } else { 1 }), metered),
+            // A name longer than a two-unit title bar holds keeps the card three units wide (names wrap between words);
+            // so does a user device, whose version line, Change with Claude, Sidechain and Map rows need the room.
+            Some(cl) => card_w((cl.r.w as usize).max(if all.is_empty() || shown_name(s).chars().count() > 8 || s.plugin == editor_core::devices::PLUGIN_ID { 3 } else { 1 }), metered),
             None if s.kit && !configuring => crate::panels::kit::card_width(s).unwrap_or(card_w(9, false)),
             None => card_w(look.cols, metered),
         };
