@@ -47,14 +47,16 @@
   --shadow-sheet: 0 20px 60px rgba(0, 0, 0, 0.6), inset 0 0 0 1px rgba(255, 255, 255, 0.08);
   --shadow-sheet-near: 0 2px 6px rgba(0, 0, 0, 0.35);
 
-  /* On the 4 px grid. Controls h-ctl-xs to h-ctl; a segmented control is h-ctl
-     outside with items 2 px in (24); bars are the panel tops; the ruler and the
-     bars level with it; the timeline's rows. Main's row is a track row, a take
-     lane is ctl, a list row with a second line is bar (Leo 2026-12-01: same
-     values, one name; sizes used in one place live there). */
-  --spacing-ctl-xs: 18px;
-  --spacing-ctl-sm: 22px;
-  --spacing-ctl: 28px;
+  /* On the 2 px grid. Controls h-ctl-xs to h-ctl, compact as in Live (Leo
+     2026-12-03, "shrink inputs like live": 20 px, their words 11 px, small ones
+     10); a segmented control is h-ctl outside with items 2 px in (16); bars are
+     the panel tops; the ruler and the bars level with it; the timeline's rows.
+     Main's row is a track row, a take lane is ctl, a list row with a second
+     line is bar (Leo 2026-12-01: same values, one name; sizes used in one place
+     live there). */
+  --spacing-ctl-xs: 14px;
+  --spacing-ctl-sm: 16px;
+  --spacing-ctl: 20px;
   --spacing-bar: 40px;
   --spacing-toolbar: 52px;
   --spacing-ruler: 36px;
