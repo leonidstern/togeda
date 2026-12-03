@@ -319,7 +319,7 @@ out = { kind = "mix", dry = "in", wet = "sat * db(-duck * env * 4)" }
 - `togeda device check <file>` names the line of a mistake and any knob or block nothing reads (a block neither
   `out` nor a mod or display hears: it costs CPU for nothing; a MIDI device's rules, arp and seq are never flagged). `togeda device test
   <file>` says what it played (an effect: a sweep, then noise bursts, or `--in <audio>`; an instrument or MIDI
-  device: a fixed phrase, C3 = 60) and gives level, DC, how long it rings (to -60 dBFS), CPU, and what to check
+  device: a fixed phrase, C3 = 60) and gives level, DC, how long it rings (to -60 dBFS; it listens past its longest delay or record, so a 20 s tap is heard), CPU, and what to check
   against the ask: the dip under the sidechain (a kick on every beat, or `--side <audio>`), each `[mods]`
   output's range and cycle in beats, each display's range, a MIDI device's notes (start, pitch, velocity,
   length). `--set depth=12 --set mode=Tape` tries other knob settings, `--bpm` another tempo, `--out x.wav`

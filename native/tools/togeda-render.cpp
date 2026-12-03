@@ -2036,6 +2036,7 @@ static int deviceTest(int argc, char** argv) {
     }
     std::string in, out, side;
     double bpm = 120, askedRate = 0;  // --sr, else the input's own rate, else 48 kHz
+    double listen = 0;  // --listen: seconds after the input it hears at least (its longest delay or record and ring)
     bool hearsSide = false;  // the device reads `sidechain` (the CLI knows from its file)
     bool empty = false;      // no test phrase: a MIDI device's seq on an empty track
     for (int i = 3; i < argc; ++i) {
@@ -2048,6 +2049,7 @@ static int deviceTest(int argc, char** argv) {
         else if (k == "--out") out = argv[++i];
         else if (k == "--bpm") bpm = std::atof(argv[++i]);
         else if (k == "--sr") askedRate = std::atof(argv[++i]);
+        else if (k == "--listen") listen = std::atof(argv[++i]);
     }
     if (!(bpm >= 1 && bpm <= 999)) return std::printf("{\"error\":\"--bpm must be 1 to 999\"}\n"), 2;
     if (askedRate != 0 && !(askedRate >= 8000 && askedRate <= 384000)) return std::printf("{\"error\":\"--sr must be 8000 to 384000\"}\n"), 2;
@@ -2114,8 +2116,9 @@ static int deviceTest(int argc, char** argv) {
     if (!side.empty() && !decodeAny(side, sideAudio, int(rate))) return std::printf("{\"error\":\"the sidechain is not audio\"}\n"), 2;
     if (sideAudio.frames > l.size()) l.resize(sideAudio.frames, 0.0f), r.resize(sideAudio.frames, 0.0f);
     signalEnd = l.size();
-    // Its tail plus 4 s, so a long release or ring is heard out (a note that never stops shows as still sounding).
-    const size_t tail = size_t((dev->tailSeconds() + 4) * rate);
+    // Its tail (or --listen, up to 130 s) plus 4 s, so a long release, ring or tap is heard out (a note that never
+    // stops shows as still sounding).
+    const size_t tail = size_t((std::max(dev->tailSeconds(), std::isfinite(listen) ? std::min(listen, 130.0) : 0.0) + 4) * rate);
     l.resize(signalEnd + tail, 0.0f);
     r.resize(signalEnd + tail, 0.0f);
     // The sidechain: the given audio, else a kick (a 60 Hz thump, 120 ms) on every beat, over the whole test.

@@ -953,6 +953,15 @@ impl Device {
         for d in &self.displays { if let Some(a) = &d.value { expr::calls(a, &mut calls); } }
         calls.iter().any(|c| c == "cc") || self.read_names().iter().any(|n| PLAY_NAMES.contains(&n.as_str()))
     }
+    /// How long `device test` listens after the input ends: its tail, or its longest delay (`max_ms`) or record
+    /// (`seconds`, a live grain's reach) and 2 s for it to ring out, whichever is longer (the tail stops at 10 s).
+    pub fn listen_seconds(&self) -> f64 {
+        self.blocks.iter().filter_map(|b| match b.kind.as_str() {
+            "delay" => b.option.parse::<f64>().ok().map(|ms| ms / 1000.0 + 2.0),
+            "record" => b.option.parse::<f64>().ok().map(|s| s + 2.0),
+            _ => None,
+        }).fold(self.tail, f64::max)
+    }
     /// Knobs nothing reads: they would do nothing on the card (`check` says so).
     pub fn unused_params(&self) -> Vec<String> {
         let names = self.read_names();
@@ -1577,6 +1586,9 @@ out = { kind = \"mix\", dry = \"sq\", wet = \"verb * mix + voices_out * 0\" }\n"
         // An instrument's voices feed its post stage; a live grain plays its record.
         let p = read("name = \"P\"\nkind = \"instrument\"\n[blocks]\nout = { kind = \"osc\", freq = \"freq\" }\nidle = { kind = \"lfo\" }\n[post]\nr = { kind = \"record\", seconds = 2, rec = 1 }\ng = { kind = \"grain\", source = \"r\" }\nout = { kind = \"mix\", dry = \"in\", wet = \"g\" }\n").unwrap();
         assert_eq!(p.unused_blocks(), vec!["idle".to_string()]);
+        // A 20 s tap is heard out, past the 10 s tail.
+        let tap = read("name = \"T\"\n[blocks]\nout = { kind = \"delay\", max_ms = 20000, time = 20000 }\n").unwrap();
+        assert_eq!((tap.tail, tap.listen_seconds()), (10.0, 22.0));
         // A MIDI device's rules, arp and seq are what it plays: never unread.
         let q = read("name = \"Q\"\nkind = \"midi\"\n[[notes]]\n[[notes]]\npitch = \"note + 7\"\n[seq]\n").unwrap();
         assert!(q.unused_blocks().is_empty(), "{:?}", q.unused_blocks());

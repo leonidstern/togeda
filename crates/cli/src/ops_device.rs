@@ -301,6 +301,9 @@ pub fn global(rest: &[String]) -> Option<Result<String>> {
                 { use std::io::Write; std::fs::OpenOptions::new().write(true).create_new(true).open(&tmp)?.write_all(d.program(Some(&values)).as_bytes())?; }
                 let mut args: Vec<String> = vec!["device".into(), tmp.to_string_lossy().into()];
                 if d.hears_sidechain() { args.push("--hears-side".into()); }
+                // Long enough to hear its longest delay or record come round (a 20 s tap with no feedback).
+                args.push("--listen".into());
+                args.push(format!("{}", d.listen_seconds()));
                 // A seq plays on its own: on an empty track, unless --phrase plays it keys too.
                 let empty = d.blocks.iter().any(|b| b.kind == "seq") && !a.has("phrase");
                 if empty { args.push("--empty".into()); }
@@ -373,7 +376,7 @@ pub fn global(rest: &[String]) -> Option<Result<String>> {
                 }
                 if !a.order.iter().any(|(k, _)| k == "set") { } else { said.push(format!("knobs: {}", d.params.iter().zip(&values).map(|(p, v)| format!("{} {}", p.id, p.text(p.plain(*v)))).collect::<Vec<_>>().join(", "))); }
                 Ok(format!("{}\n{}\npeak {:.1} dBFS, RMS {:.1} dBFS, DC {:.4}, rings {:.2} s after {} (to -60 dBFS, heard up to {:.0} s after), CPU {:.2} % of a core (here{}){}{}",
-                    summary(&d), said.join("\n"), f("peakDb"), f("rmsDb"), f("dc"), f("ringsSeconds"), if inst { "the last note" } else { "the input" }, d.tail + 4.0, f("cpuPercent"),
+                    summary(&d), said.join("\n"), f("peakDb"), f("rmsDb"), f("dc"), f("ringsSeconds"), if inst { "the last note" } else { "the input" }, d.listen_seconds() + 4.0, f("cpuPercent"),
                     // An instrument's estimate counts every voice: what it measured a voice, times its voices.
                     if inst && f("cpuAllVoicesPercent") > 0.0 { format!("; about {:.2} % with all {} voices sounding", f("cpuAllVoicesPercent"), d.voices) } else { String::new() },
                     if notes.is_empty() { String::new() } else { format!("\n{}", notes.iter().map(|n| format!("! {n}")).collect::<Vec<_>>().join("\n")) },
