@@ -42,6 +42,22 @@ fn nice(w: &str) -> String {
 /// The maker as the list groups it.
 pub fn vendor_of(p: &PluginDesc) -> String { if p.vendor.is_empty() { "Other".into() } else { p.vendor.clone() } }
 
+/// A plug-in's maker and name, the same for its AU, VST3 and CLAP.
+pub fn twin_key(p: &PluginDesc) -> (String, String) { (vendor_of(p).to_lowercase(), p.name.trim().to_lowercase()) }
+
+/// The plug-ins with an Audio Unit's missing tags taken from its VST3 or CLAP twin, so Category finds the plug-in
+/// whichever format its line shows.
+pub fn share_tags(plugins: &[PluginDesc]) -> Vec<PluginDesc> {
+    let tags: std::collections::HashMap<(String, String), String> = plugins.iter()
+        .filter_map(|p| p.tags.as_ref().filter(|t| !t.is_empty()).map(|t| (twin_key(p), t.clone())))
+        .collect();
+    plugins.iter().map(|p| {
+        let mut p = p.clone();
+        if p.tags.as_deref().unwrap_or("").is_empty() && let Some(t) = tags.get(&twin_key(&p)) { p.tags = Some(t.clone()); }
+        p
+    }).collect()
+}
+
 /// Which filter.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Which { Kind, Vendor, Category, Format }
@@ -89,7 +105,8 @@ impl Filters {
     /// Filter `w`'s choices with how many plug-ins each would show alongside the other picks, by name (Kind in its
     /// own order). A filter with nothing to choose (Audio Units have no categories) gives none.
     pub fn options(&self, plugins: &[PluginDesc], w: Which) -> Vec<(String, usize)> {
-        let mut counts: std::collections::BTreeMap<String, usize> = Default::default();
+        // A plug-in here in two formats counts once (the list shows it on one line).
+        let mut seen: std::collections::BTreeMap<String, std::collections::BTreeSet<(String, String)>> = Default::default();
         for p in plugins.iter().filter(|p| self.keeps_but(p, Some(w))) {
             let names = match w {
                 Which::Kind => vec![kind_of(p).label().to_string()],
@@ -97,9 +114,9 @@ impl Filters {
                 Which::Category => categories(p),
                 Which::Format => vec![p.format.to_uppercase()],
             };
-            for n in names { *counts.entry(n).or_default() += 1; }
+            for n in names { seen.entry(n).or_default().insert(twin_key(p)); }
         }
-        let mut v: Vec<(String, usize)> = counts.into_iter().collect();
+        let mut v: Vec<(String, usize)> = seen.into_iter().map(|(n, s)| (n, s.len())).collect();
         if w == Which::Kind { v.sort_by_key(|(n, _)| (n != Kind::Instrument.label()) as u8); }
         v
     }
@@ -179,9 +196,9 @@ mod tests {
             pd("Diva", "u-he", "vst3", "Instrument", Some("Instrument|Synth")),
         ];
         let mut f = Filters::default();
-        assert_eq!(f.options(&all, Which::Kind), vec![("Instruments".to_string(), 1), ("Audio Effects".to_string(), 3)]);
+        assert_eq!(f.options(&all, Which::Kind), vec![("Instruments".to_string(), 1), ("Audio Effects".to_string(), 2)], "Pro-Q 4 counts once");
         f.set(Which::Kind, Some("Audio Effects"));
-        assert_eq!(f.options(&all, Which::Vendor), vec![("FabFilter".to_string(), 3)], "u-he makes no effect here");
+        assert_eq!(f.options(&all, Which::Vendor), vec![("FabFilter".to_string(), 2)], "u-he makes no effect here");
         f.set(Which::Format, Some("VST3"));
         assert_eq!(f.shown(Which::Format).as_deref(), Some("VST3"));
         assert_eq!(all.iter().filter(|p| f.keeps(p)).count(), 2);
@@ -191,6 +208,16 @@ mod tests {
         f.clear(Which::Format);
         f.clear(Which::Kind);
         assert!(!f.any());
+    }
+
+    #[test]
+    fn an_audio_unit_takes_its_twins_categories() {
+        let all = share_tags(&[pd("Pro-Q 4", "FabFilter", "au", "Effect", None), pd("Pro-Q 4", "FabFilter", "vst3", "Effect", Some("Fx|EQ")), pd("AUDelay", "Apple", "au", "Effect", None)]);
+        assert_eq!(categories(&all[0]), vec!["EQ"]);
+        assert!(categories(&all[2]).is_empty(), "no twin, no words");
+        let mut f = Filters::default();
+        f.set(Which::Category, Some("EQ"));
+        assert_eq!(all.iter().filter(|p| f.keeps(p)).map(|p| p.format.as_str()).collect::<Vec<_>>(), vec!["au", "vst3"]);
     }
 
     #[test]

@@ -258,6 +258,10 @@ follow, add one line here in the same PR.
 - **Inter everywhere** (Leo 2026-12-02, "i like chromium inter best", over SF Pro Display): the native app bundles it
   on every system and every window root sets `theme::font_family()` (a root without it falls back to the system font:
   DejaVu on Linux, SF on a Mac); the web's `--font-sans` is Inter.
+- Numbers (Leo 2026-12-03, "use tabular numbers, do apple tricks for fonts and numbers"): Inter's tabular digits on
+  every text (`theme::features()`, roots `.ui_type()`; the bundled font is "Togeda Inter", its tnum narrowed to digits
+  and signs by crates/app/fonts/tabular-digits.py), signs as the true minus − (`editor_core::typo`); ds-check fails
+  a root's own font_family/font_features and format's `{:+}`.
 - Icons are 1 px line drawings (`svg.icon.stroke`).
 - **Colors**: dark theme, Apple-style greys and accent (#0a84ff = selected/on;
   blue means on or selected, nothing else). Track colors are the earthy, muted
@@ -278,10 +282,19 @@ follow, add one line here in the same PR.
   and the roll's fields (fill-3 fields, no black lines, debossed dividers via `kit::groove`); Session View not (P-d).
 - A selected track is lit as in Live: its header (fill-2 twice) and its lane (fill-3) a step lighter (Leo 2026-12-03,
   "selecting track should be more visible", look 1).
-  Browser rows are R5 (Leo 2026-12-03, "r5" on the lab's browser row options): separated pills, `kit::ListRow::pill()`,
-  a step (sp 1) apart, fill-2 at rest, fill-3 selected (title Medium), the pointer a subtle lift, a 2 px bar in the row's
-  color down the left (a section's color, a plug-in's first Collection; blue when selected); lines that only say
-  something (What::Note) stay plain. Other lists keep the plain ListRow.
+  Browser layout (Leo 2026-12-03, the Bitwig sketch on the labit browser page: "keep this one but reimagine font size
+  to be smaller like in live (everywhere to fit)"; replacing the Live sidebar of names, which replaced the Bitwig icon
+  row): Bitwig's source icons on top (Projects, Sections, My Library, Plug-ins; the five Collections as color squares at
+  the row's end, right-click Rescan Plug-ins / Rename Collection…, the name field in the head line), the search under
+  it, a head line naming what the list shows (with New Project / Reload Library); plug-in lists get Bitwig's filter
+  column (Kind, Category, Maker, Format: All and each choice counted, one count a plug-in in two formats; an AU takes
+  its twin's Category) beside one line a plug-in by name (its AU, else VST3, else CLAP) with the maker on the right
+  where both fit (`LINE_CHARS`, no word broken), and a selected plug-in's maker, kind, categories and formats at the
+  foot; Racks and a collection's Presets closed until clicked, no makers' folders or filter chips; rows of their own
+  height (`gpui::list`); the preview bar only in My Library and on a selected file of it. Every word in the browser is
+  11 px (Live's size): `kit::ListRow::compact()` rows 18 px, 11 px words, fill-3 selected (Medium), the 2 px color bar
+  kept; the search stays 28 pt and the source icons 16 px in 28 pt (Leo 2026-12-03, "icons weird and too small", "this
+  also too small" on the search).
 - The arrow cursor on buttons and controls, as on a Mac (Leo 2026-12-02, recs of the UI map); the pointing hand
   only on links. A muted or Inactive track's clips fade like a muted clip; selected time is solid light blue
   inside clips, name bar included, under the waveform, its ends a 1 px accent line (Leo 2026-12-03, "selection is wrong").
