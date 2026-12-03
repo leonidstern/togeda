@@ -60,7 +60,8 @@ pub fn alt(rest: &[String], as_json: bool, wrap: Wrap) -> Result<String> {
     }
     match op.as_str() {
         "list" => {
-            let all = alternatives_in(&main);
+            let mut all = alternatives_in(&main);
+            all.sort_by(|a, b| a.name.cmp(&b.name));
             if as_json { return Ok(wrap(arr(all.iter().map(|x| obj(vec![("name", s(x.name.clone())), ("file", s(x.file.display().to_string())), ("project", x.note.as_ref().map_or(J::Null, |n| s(n.project.clone())))])).collect()), None)); }
             let mut lines = vec![format!("Main  {}", main_file_of(&main.display().to_string())?.display())];
             lines.extend(all.iter().map(|x| format!("{}  {}", x.name, x.file.display())));
@@ -69,6 +70,11 @@ pub fn alt(rest: &[String], as_json: bool, wrap: Wrap) -> Result<String> {
         }
         "new" => {
             if names.is_empty() { bail!("usage: togeda alt <project> new \"<name>\""); }
+            if crate::frames::DRY.load(std::sync::atomic::Ordering::Relaxed) {
+                let name = togeda_project::alt::free_name(&main, &names.join(" "));
+                if !as_json { return Ok(format!("would make the alternative \"{name}\" (nothing made)")); }
+                return Ok(wrap(obj(vec![("name", s(name))]), None));
+            }
             let (name, f) = new_alternative(&file, &names.join(" "))?;
             Ok(wrap(if as_json { obj(vec![("name", s(name)), ("file", s(f.display().to_string()))]) } else { s(format!("made the alternative \"{name}\" ({}); work in it with --alt {}", f.display(), js_str(&name))) }, None))
         }
@@ -77,7 +83,7 @@ pub fn alt(rest: &[String], as_json: bool, wrap: Wrap) -> Result<String> {
             let name = rename_alternative(&main_file_of(&path)?, &names[0], &names[1..].join(" "), &|d| window_has(d))?;
             Ok(wrap(if as_json { obj(vec![("name", s(name))]) } else { s(format!("renamed to \"{name}\"")) }, None))
         }
-        _ => bail!("togeda alt: list, new or rename, not \"{op}\""),
+        _ => return Err(crate::util::usage(format!("usage: togeda alt: list, new or rename, not \"{op}\""))),
     }
 }
 
@@ -85,7 +91,9 @@ pub fn alt(rest: &[String], as_json: bool, wrap: Wrap) -> Result<String> {
 pub fn fold_cmd(rest: &[String], as_json: bool, wrap: Wrap) -> Result<String> {
     let a = Args::parse(rest);
     if a.pos.len() < 2 { bail!("usage: togeda fold <main project> <other project>… [--dry]"); }
-    let dry = truthy(&a, "dry");
+    let dry = truthy(&a, "dry") || crate::frames::DRY.load(std::sync::atomic::Ordering::Relaxed);
+    // A name that isn't there is not_found, never the project in the current folder.
+    for p in &a.pos { if !resolve(p).exists() { return Err(crate::ops_project::CliError("not_found", format!("no project at {p}")).into()); } }
     let others: Vec<PathBuf> = a.pos[1..].iter().map(|p| resolve(p)).collect();
     let steps = fold(&resolve(&a.pos[0]), &others, dry, &|d| window_has(d))?;
     if as_json {

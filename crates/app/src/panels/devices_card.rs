@@ -406,8 +406,8 @@ impl DevicePanel {
         let rack = matches!(card, Card::Rack { .. });
         let (c1, c2, c3) = (card.clone(), card.clone(), card.clone());
         let name = card.name().to_string();
-        let lines = glyph::wrap(&name, STRIP_ROOM, |s| text_w(window, s, theme::T_XS, true));
-        let more = preset.as_ref().map(|p| glyph::wrap(&format!("· {p}"), STRIP_ROOM, |s| text_w(window, s, theme::T_XS, false))).unwrap_or_default();
+        let lines = glyph::wrap(&name, STRIP_ROOM, usize::MAX, false, |s| text_w(window, s, theme::T_XS, true));
+        let more = preset.as_ref().map(|p| glyph::wrap(&format!("· {p}"), STRIP_ROOM, usize::MAX, false, |s| text_w(window, s, theme::T_XS, false))).unwrap_or_default();
         let n = (lines.len() + more.len()).max(1) as f32;
         let w = (STRIP_LEAD * n + 6.0).max(STRIP_W);
         let on = card.on();

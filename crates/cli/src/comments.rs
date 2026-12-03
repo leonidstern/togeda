@@ -25,21 +25,32 @@ fn nearest_rate(fps: f64, df: bool) -> togeda_video::timecode::Rate {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Spot { pub frame: i64, pub video_seconds: f64, pub timecode: String, pub x: f64, pub y: f64, pub w: f64, pub h: f64, pub boxed: bool }
 
-pub fn spot_of(s: &Song, a: &Value) -> Option<Spot> {
-    if a["k"] != "time" || a["piece"]["k"] != "spot" { return None; }
-    let v = s.picture.video.as_ref().filter(|v| v.is_object())?;
-    let r = match s.picture.rate.as_ref().and_then(Value::as_array) {
+/// The picture's rate for this project (the listed rate nearest to its own, 23.976 when it has none).
+fn picture_rate(s: &Song) -> togeda_video::timecode::Rate {
+    match s.picture.rate.as_ref().and_then(Value::as_array) {
         Some(x) => nearest_rate(x.first().and_then(Value::as_f64).unwrap_or(24.0), x.get(1).and_then(Value::as_bool).unwrap_or(false)),
         None => togeda_video::timecode::Rate { fps: RATES[0].0, df: false },
-    };
+    }
+}
+
+/// The picture's frame (from its first) and timecode at a project tick, or None without a picture.
+pub fn picture_at(s: &Song, tick: f64) -> Option<(i64, String)> {
+    let v = s.picture.video.as_ref().filter(|v| v.is_object())?;
+    let r = picture_rate(s);
     let map = s.tempo.as_ref()?;
-    let sec = map.frame_at(f(a, "s").unwrap_or(0.0)) / s.rate - s.picture.at.max(0.0);
+    let sec = map.frame_at(tick) / s.rate - s.picture.at.max(0.0);
     let frame = ((sec * r.fps + 1e-6).floor() as i64).max(0);
+    let tc = togeda_project::edit::js_round(f(v, "tc").unwrap_or(0.0)) as i64;
+    Some((frame, togeda_video::timecode::frames_to_tc(tc + frame, r)))
+}
+
+pub fn spot_of(s: &Song, a: &Value) -> Option<Spot> {
+    if a["k"] != "time" || a["piece"]["k"] != "spot" { return None; }
+    let (frame, timecode) = picture_at(s, f(a, "s").unwrap_or(0.0))?;
+    let r = picture_rate(s);
     let p = &a["piece"];
     let (x, y, w, h) = (f(p, "x").unwrap_or(0.0), f(p, "y").unwrap_or(0.0), f(p, "w").unwrap_or(0.0), f(p, "h").unwrap_or(0.0));
-    let tc = togeda_project::edit::js_round(f(v, "tc").unwrap_or(0.0)) as i64;
-    Some(Spot { frame, video_seconds: togeda_project::edit::js_round((frame as f64 + 0.5) / r.fps * 1e4) / 1e4,
-        timecode: togeda_video::timecode::frames_to_tc(tc + frame, r), x, y, w, h, boxed: w > 0.0 || h > 0.0 })
+    Some(Spot { frame, video_seconds: togeda_project::edit::js_round((frame as f64 + 0.5) / r.fps * 1e4) / 1e4, timecode, x, y, w, h, boxed: w > 0.0 || h > 0.0 })
 }
 
 /// `underPin`: what a pin on a cut list's frame points at (None for a picture that isn't one).
@@ -78,7 +89,8 @@ fn where_(s: &Song, a: &Value) -> Where {
         Some("time") => {
             let t = a["track"].as_str().and_then(|id| track_by_id(s, id)).map(|t| t.name.clone());
             let (st, en) = (f(a, "s").unwrap_or(0.0), f(a, "e"));
-            let text = format!("{}{}", t.as_ref().map_or(String::new(), |t| format!("{t}, ")), match en { Some(e) => format!("{} to {}", bar(s, st), bar(s, e)), None => bar(s, st) });
+            let gone = t.is_none() && a["track"].as_str().is_some_and(|id| !id.is_empty());
+            let text = format!("{}{}", t.as_ref().map_or(if gone { "(deleted track), ".to_string() } else { String::new() }, |t| format!("{t}, ")), match en { Some(e) => format!("{} to {}", bar(s, st), bar(s, e)), None => bar(s, st) });
             Where { track: t, from: Some(bar(s, st)), to: en.map(|e| bar(s, e)), text }
         }
         _ => Where { track: None, from: None, to: None, text: "the whole project".into() },
@@ -168,7 +180,7 @@ pub fn list_comments(s: &Song, doc: Option<&loro::LoroDoc>, all: bool, for_name:
         let replies: Vec<(f64, J)> = r.replies.iter().map(|x| {
             let mut o = vec![("id", J::Str(x.id.clone())), ("author", J::Str(x.author.clone())), ("at", n(x.at)), ("body", J::Str(x.body.clone()))];
             if let Some(ch) = x.choices.as_ref().and_then(|c| c.as_array()) {
-                o.push(("choices", arr(ch.iter().enumerate().map(|(i, c)| J::Str(format!("{}: {}{}", (b'A' + i as u8) as char, c["label"].as_str().unwrap_or(""), if x.recommend == Some(i as i64) { " (recommended)" } else { "" }))).collect())));
+                o.push(("choices", arr(ch.iter().enumerate().map(|(i, c)| J::Str(format!("{}: {}{}{}", (b'A' + i as u8) as char, c["label"].as_str().unwrap_or(""), c["hint"].as_str().filter(|h| !h.is_empty()).map_or(String::new(), |h| format!(" - {h}")), if x.recommend == Some(i as i64) { " (recommended)" } else { "" }))).collect())));
             }
             (x.at, obj(o))
         }).collect();

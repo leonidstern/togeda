@@ -1288,6 +1288,14 @@ follow, add one line here in the same PR.
   does routing (route, group, vca, mix-group), the tempo map (steps, ramps,
   signatures), Commit Track, Delete Time / Insert Silence and Conform to a new
   cut (`togeda-picture --prints`).
+- CLI behavior picks (Leo 2026-12-03, "do recs" on the 8 picks of the CLI specs, crates/cli/spec): values out of range are
+  refused with a usage error naming the range, never clamped; track names stay unique ("Kick 2", renaming onto a taken
+  name refused), returns are Return A-D, a taken mix group name is refused; a track name matches in any case when no
+  exact match; `transform … transpose --in-scale` moves by scale steps; a second `midi` clip where one is refuses and
+  names it; notes written past a MIDI clip's end lengthen it to the next bar (refused when the next clip is in the way);
+  agents edit and delete their own comments (`comment --edit/--delete`) and `reply --reopen`; `auto` takes
+  `<plug-in>/<parameter>`, `comments --csv/--mid` work with a picture, `check --mix` and other unbuilt parts say
+  "isn't built yet".
 - UI trim round 2 (Leo 2026-11-29, "do recs" 1-3 and 8-12 on the UI trim
   page, after critics): the Cubase, Studio One and REAPER key sets, Rack Rand
   and the roll's Velocity Shaper and Spread are gone (a saved set reads as
@@ -1313,7 +1321,7 @@ follow, add one line here in the same PR.
 - togeda on npm (Leo 2026-11-28, "2 a, 3 same as on labit"): the package
   `@leonidstern/togeda` (command `togeda`) holds only the built CLI (the Rust build since 2026-12-02, `crates/cli/npm/pack.mjs`) and the Mac and Linux tools, in the public repo
   leonidstern/togeda-cli under labit's licence (PolyForm Small Business);
-  this repo stays private (docs/dev/agents.md). Publishing waits for Leo.
+  this repo stays private (docs/dev/agents.md). Publishing waits for Leo. Platforms: Mac Apple Silicon and Linux x64 only (Leo 2026-12-03, "drop it": no Linux arm64).
 - Agent guardrails (Leo 2026-11-30, "do recs" 1-6; MCP not taken, the CLI stays): serve needs the key in its 0600
   note and refuses web pages (Origin, Host); Ask Agent and tui run Claude Code sealed (no user settings or MCP,
   dontAsk, only togeda and reads in the folder); a run asked from a comment (`TOGEDA_GUARD`, `TOGEDA_ASK`) writes
@@ -1751,6 +1759,9 @@ auto-numbered split names, and pencil waveform repair.
   reads through `song_after`; `Work` (an edit's clips by id) borrows the song's ids and lists a lane only when asked.
   The `togeda` CLI's allocator is mimalloc (Leo 2026-12-01, "CLI only" after the Mac numbers: `info` 30 → 23 ms, same
   memory); the editor keeps the system allocator (it would hold about 20 MB more for 1 ms an edit): don't raise again.
+  The shipped `togeda` (npm, the app's Helpers/cli) builds with `--profile cli` (Leo 2026-12-03, "optimize it make it
+  smaller"): no debug info, stripped, fat LTO, size-optimized except Loro and the project read: 133 MB (16.6 stripped) → 12.6 MB
+  on Linux x64, reads as fast.
 - The web view goes from the Mac app (Leo 2026-12-01, "removing webview"): what the page keeps between launches
   (projects on this Mac, the sign-in session, per-person settings) goes through `appState` (web/src/appState.ts),
   never `localStorage` directly; in the Mac window the app keeps it in app-state.json (bridge services/AppState.h) for

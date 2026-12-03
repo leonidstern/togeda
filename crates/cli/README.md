@@ -5,7 +5,8 @@ project folder or `.togeda`, edits it and saves it. No Node, no Wasm: `info` on 
 about 90 ms. It is the only `togeda`: the Togeda app carries it (`Contents/Helpers/cli`, `~/.togeda/bin/togeda`) and
 the npm package `@leonidstern/togeda` ships it (`npm/pack.mjs`, docs/dev/agents.md).
 
-    cargo build --release -p togeda-cli   # target/release/togeda
+    cargo build --release -p togeda-cli   # target/release/togeda (quick to build)
+    cargo build --profile cli -p togeda-cli   # target/cli/togeda: what ships, small (stripped, full LTO)
     cargo test -p togeda-cli
 
 It was ported from the Node CLI (`web/scripts/headless/togeda.ts`, deleted 2026-12-02 with `web/generative`, its tests
@@ -116,10 +117,10 @@ Writes behave as in `togeda.ts`:
 
 ## Not yet ported
 
-Still Node only. Each stops with a plain message, most with "isn't ported to the Rust CLI yet (use the Node togeda)":
+Not built yet. Each stops with a plain message that says "<what> isn't built yet":
 
 - `fx … patch --like … --audition` (it plays the candidates through the plug-in host; `--like` without it is ported);
-- `check --mix` (hearing a bounce against the score plan) and `score --cues picture`;
+- `check --mix` (hearing a bounce; refused in every case) and `score --cues picture`;
 - `fx map|tweak` (they measure every control through the host) and a drum kit slot's settings (`togeda-audio:` sounds
   put in; a kit's own state is written by `kit`, which is ported);
 - `library fx-vibes|sound-map|map-all|omni-units` (they play every sound through the host and measure it; they say

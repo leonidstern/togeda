@@ -6,9 +6,7 @@
     "key",
     "bpm",
     "phrase",
-    "line",
     "sections",
-    "tension",
     "marks",
     "locked",
     "words",
@@ -35,30 +33,6 @@
       ],
       "description": "bars a phrase (older projects; always 16 now)"
     },
-    "line": {
-      "type": "object",
-      "required": [
-        "kind",
-        "low",
-        "high"
-      ],
-      "description": "what the plan's one line means; tension, phase and heard all follow it",
-      "properties": {
-        "kind": {
-          "enum": [
-            "tension"
-          ]
-        },
-        "low": {
-          "type": "string",
-          "description": "what 0 means"
-        },
-        "high": {
-          "type": "string",
-          "description": "what 10 means"
-        }
-      }
-    },
     "sections": {
       "type": "array",
       "items": {
@@ -67,9 +41,7 @@
           "name",
           "bars",
           "note",
-          "locked",
-          "tension",
-          "phase"
+          "locked"
         ],
         "properties": {
           "name": {
@@ -90,34 +62,9 @@
           "locked": {
             "type": "boolean",
             "description": "locked from Claude: a run that changes its bars fails with code locked"
-          },
-          "tension": {
-            "type": [
-              "number",
-              "null"
-            ],
-            "minimum": 0,
-            "maximum": 10,
-            "description": "the line's mean over the section (tension, or what line.kind says)"
-          },
-          "phase": {
-            "enum": [
-              "build",
-              "peak",
-              "lift",
-              "fall",
-              "low",
-              "steady",
-              null
-            ],
-            "description": "build: a build runs through it; peak: at the plan's highest; lift/fall: 2 or more above/below the section before; low: at the plan's lowest; steady: none of these; null without tension"
           }
         }
       }
-    },
-    "tension": {
-      "type": "string",
-      "description": "the line's marks as written: bar=level or bars=build, space-separated"
     },
     "marks": {
       "type": "array",

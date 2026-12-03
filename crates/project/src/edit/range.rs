@@ -19,6 +19,9 @@ impl Editor {
     pub fn has_written_auto(&self) -> bool { self.doc.get_map("autoWr").keys().next().is_some() }
 
     /// True (and `refused` noted) when any track is protected: song-wide time edits wait until none is.
+    /// Song-wide time edits (Insert Silence, Delete Time, section copies, Conform) wait while any track or the tempo
+    /// track is protected: they move every track's material and the tempo map.
+    pub fn time_shut(&mut self) -> bool { self.any_shut() || self.shut("tempo") }
     pub(super) fn any_shut(&mut self) -> bool {
         let ids: Vec<String> = self.song().tracks.iter().map(|t| t.id.clone()).collect();
         ids.iter().any(|id| self.shut(id))
@@ -94,7 +97,7 @@ impl Editor {
 
     /// Insert Silence: `len` ticks of nothing at tick `s` in the whole song. One commit.
     pub fn insert_time(&mut self, s: f64, len: f64) {
-        if self.any_shut() { return; }
+        if self.time_shut() { return; }
         let len = js_round(len);
         if len <= 0.0 { return; }
         self.settle_auto_all();
@@ -112,13 +115,79 @@ impl Editor {
         for m in &song.markers { if m.tick >= s { self.shift_by(&m.id, len); } }
         self.shift_comments(&|t| if t >= s { t + len } else { t }, None);
         self.shift_comps(&|t| if t >= s { t + len } else { t }, None);
+        self.shift_tempo_map(&song, s, None, len);
         self.commit();
+    }
+
+    /// Tempo and signature changes after an edit point move with the time (Pro Tools): later music keeps its tempo.
+    /// `len` is the ticks put in at `s` (positive) or taken out of `[s, e)` (negative, with `e`). A change inside a
+    /// deleted range goes; the last one of them stays at `s` when none sits at `e`, so the tempo there is kept.
+    fn shift_tempo_map(&mut self, song: &Song, s: f64, e: Option<f64>, len: f64) {
+        let map = map_of(song);
+        let from = e.unwrap_or(s);
+        let tm = self.doc.get_map("tempo");
+        let at_e = map.points.iter().any(|p| p.tick == from);
+        let last_in = e.and_then(|_| map.points.iter().filter(|p| p.tick >= s && p.tick < from).last().map(|p| p.id.clone()));
+        // A deletion from the very start can't leave a point at tick 0: the project's tempo becomes the one in force at `e`.
+        let from_start = e.is_some() && s < 1.0;
+        // A ramp across the edit: ramps are stored as the point they end on, so keeping the music's tempo takes a
+        // point at `s` that ends the ramp before the cut, then a step 1 tick later to the tempo the music had 1 tick
+        // after `e`, from which the rest of the ramp runs on with its own slope. Exact except for that one tick.
+        let n_s = map.points.iter().find(|p| p.tick >= s);
+        let n_e = map.points.iter().find(|p| p.tick >= from);
+        let ramped = !from_start && (n_s.is_some_and(|p| p.ramp) || (e.is_some() && n_e.is_some_and(|p| p.ramp)));
+        let insert_ramped = e.is_none() && (n_s.is_some_and(|p| p.ramp) || map.points.iter().find(|p| p.tick > s).is_some_and(|p| p.ramp));
+        if ramped || insert_ramped {
+            let (t_s, t_e) = (map.bpm_at(s), map.bpm_at(from + 1.0));
+            let put = |tm: &loro::LoroMap, id: String, tick: f64, bpm: f64, ramp: bool| { tm.insert(&id, llist(vec![lnum(tick), lnum(js_round(bpm * 100.0) / 100.0), LoroValue::I64(ramp as i64)])).unwrap(); };
+            let flag_s = n_s.is_some_and(|p| p.ramp);
+            for p in &map.points {
+                let at_s = p.tick == s;
+                if p.tick >= s && (p.tick < from || (p.tick == from && e.is_some()) || (e.is_none() && at_s)) { let _ = tm.delete(&p.id); }
+                else if p.tick >= from { tm.insert(&p.id, llist(vec![lnum(p.tick + len), lnum(p.bpm), LoroValue::I64(p.ramp as i64)])).unwrap(); }
+            }
+            if flag_s { let id = self.new_id(); put(&tm, id, s, t_s, true); }
+            else if e.is_none() { let id = self.new_id(); put(&tm, id, s, t_s, false); }
+            let step = if e.is_some() { s + 1.0 } else { s + len };
+            let crowded = map.points.iter().any(|p| p.tick > from && p.tick + len <= step);
+            if !crowded { let id = self.new_id(); put(&tm, id, step, if e.is_some() { t_e } else { t_s }, false); }
+        } else {
+        for p in &map.points {
+            let v = |tick: f64| llist(vec![lnum(tick), lnum(p.bpm), LoroValue::I64(p.ramp as i64)]);
+            if p.tick >= from {
+                if from_start && p.tick == from { let _ = tm.delete(&p.id); } else { tm.insert(&p.id, v(p.tick + len)).unwrap(); }
+            }
+            else if e.is_some() && p.tick >= s {
+                if !from_start && !at_e && last_in.as_deref() == Some(p.id.as_str()) { tm.insert(&p.id, v(s)).unwrap(); } else { let _ = tm.delete(&p.id); }
+            }
+        }
+        }
+        if from_start { self.doc.get_map("meta").insert("bpm", lnum(map.bpm_at(from))).unwrap(); }
+        // Bars moved: the bars the meter map holds between the edit's ends (an insert sits in one meter).
+        let nb = match e { Some(e) => js_round(-(map.bar_at(e) - map.bar_at(s))), None => js_round(len / map.ticks_per_bar_at(s)) };
+        let sm = self.doc.get_map("sigs");
+        let at_e = map.sigs.iter().any(|x| map.tick_of_bar(x.bar) == from);
+        let last_in = e.and_then(|_| map.sigs.iter().filter(|x| { let t = map.tick_of_bar(x.bar); t >= s && t < from }).last().map(|x| x.id.clone()));
+        for x in &map.sigs {
+            let t = map.tick_of_bar(x.bar);
+            let v = |bar: f64| llist(vec![lnum(bar.max(1.0)), lnum(x.n as f64), LoroValue::I64(x.d as i64)]);
+            if t >= from {
+                if from_start && t == from { let _ = sm.delete(&x.id); } else { sm.insert(&x.id, v(x.bar + nb)).unwrap(); }
+            }
+            else if e.is_some() && t >= s {
+                if !from_start && !at_e && last_in.as_deref() == Some(x.id.as_str()) { sm.insert(&x.id, v(map.bar_at(s).ceil())).unwrap(); } else { let _ = sm.delete(&x.id); }
+            }
+        }
+        if from_start {
+            let sg = map.sig_starts().into_iter().filter(|g| g.1 <= from).last().map_or(map.sig0, |g| (g.2, g.3));
+            self.doc.get_map("meta").insert("sig", llist(vec![lnum(sg.0 as f64), LoroValue::I64(sg.1 as i64)])).unwrap();
+        }
     }
 
     /// Delete Time: takes ticks [s, e) out of the whole song. Audio in it goes from every track and take lane;
     /// clips, automation points, sections and time comments after it move up. One commit.
     pub fn delete_time(&mut self, s: f64, e: f64) {
-        if self.any_shut() { return; }
+        if self.time_shut() { return; }
         let len = js_round(e - s);
         if len <= 0.0 { return; }
         self.settle_auto_all();
@@ -144,6 +213,7 @@ impl Editor {
         let f = |t: f64| if t >= e { t - len } else if t > s { s } else { t };
         self.shift_comments(&f, None);
         self.shift_comps(&f, None);
+        self.shift_tempo_map(&song, s, Some(e), -len);
         self.commit();
     }
 
@@ -222,7 +292,7 @@ impl Editor {
     }
     /// Copy Section, with the take lanes' clips too when `takes` (Conform moves a shot's takes with it).
     pub(super) fn copy_range(&mut self, s: f64, e: f64, to: f64, marker: Option<&Marker>, takes: bool) -> Option<String> {
-        if self.any_shut() { return None; }
+        if self.time_shut() { return None; }
         let len = js_round(e - s);
         if len <= 0.0 { return None; }
         self.settle_auto_all();
@@ -253,7 +323,7 @@ impl Editor {
 
     /// Delete Section: the marker and its time from the whole song. One commit.
     pub fn delete_song_range(&mut self, marker: Option<&str>, s: f64, e: f64) {
-        if self.any_shut() || js_round(e - s) <= 0.0 { return; }
+        if self.time_shut() || js_round(e - s) <= 0.0 { return; }
         if let Some(id) = marker { let _ = self.doc.get_map("markers").delete(id); self.touch(); }
         self.delete_time(s, e);
     }

@@ -18,7 +18,7 @@ const PLUGIN_FOLDER: &str = "Claude";
 
 fn song(o: &Open) -> std::rc::Rc<Song> { o.ed.song() }
 fn text(s: String) -> Result<Out> { Ok(Out::Text(s)) }
-fn nope(what: &str) -> anyhow::Error { anyhow!("offer: {what} isn't ported to the Rust CLI yet (use the Node togeda)") }
+fn nope(what: &str) -> anyhow::Error { anyhow!("offer: {what} isn't built yet") }
 
 enum Place { Clip(String), Fx { track: String, key: String } }
 
@@ -126,12 +126,14 @@ pub fn offer(o: &mut Open, a: &Args) -> Result<Out> {
     let r = a.pos.first().cloned().unwrap_or_default();
     let sg = song(o);
     let Some(place) = find_place(&sg, &r)? else {
-        bail!("offer: no place \"{r}\": a clip (#id or #name), <track>/<plug-in> (number or name) or <kit track>/<pad> (name or key)");
+        return Err(crate::ops_project::CliError("not_found", format!("offer: no place \"{r}\": a clip (#id or #name), <track>/<plug-in> (number or name) or <kit track>/<pad> (name or key)")).into());
     };
     let w = where_of(&sg, &place);
+    let offered = !list_at(&sg, &place).is_empty();
     drop(sg);
     if a.has("list") { o.read_only = true; return text(shown(&song(o), &place)); }
     if a.has("clear") {
+        if !offered { bail!("nothing changed ({w} has no sounds to try)"); }
         if !write(o, &place, None) { bail!("{w} can't be changed (protected or locked)"); }
         return text(format!("{w}: sounds to try cleared (what plays stays)"));
     }
@@ -142,7 +144,7 @@ pub fn offer(o: &mut Open, a: &Args) -> Result<Out> {
         let x = if digits { want.parse::<usize>().ok().and_then(|n| n.checked_sub(1)).and_then(|i| l.get(i)) }
             else { l.iter().find(|y| y["name"].as_str().unwrap_or("").to_lowercase() == want.to_lowercase()) };
         let Some(x) = x.cloned() else {
-            bail!("{w}: no sound \"{want}\"; {}", if l.is_empty() { "none offered".to_string() } else { l.iter().enumerate().map(|(i, y)| format!("{} {}", i + 1, y["name"].as_str().unwrap_or(""))).collect::<Vec<_>>().join(", ") });
+            return Err(crate::ops_project::CliError("not_found", format!("{w}: no sound \"{want}\"; {}", if l.is_empty() { "none offered".to_string() } else { l.iter().enumerate().map(|(i, y)| format!("{} {}", i + 1, y["name"].as_str().unwrap_or(""))).collect::<Vec<_>>().join(", ") })).into());
         };
         if let Place::Fx { track, key } = &place { return keep_fx(o, &w, track, key, &x, &sg); }
         let Place::Clip(id) = &place else { return Err(nope("keeping a sound")) };
@@ -177,7 +179,7 @@ pub fn offer(o: &mut Open, a: &Args) -> Result<Out> {
     let at = o.ed.now();
     let bars: Option<(f64, f64)> = match a.flags.get("bars") {
         Some(Some(v)) => {
-            let bad = || anyhow!("--bars <from>-<to>, like 17-24");
+            let bad = || crate::util::usage("--bars <from>-<to>, like 17-24");
             let d = |x: &str| (!x.is_empty() && x.bytes().all(|c| c.is_ascii_digit())).then(|| x.parse::<f64>().unwrap());
             let (b0, b1) = match v.split_once('-') { Some((x, y)) => (d(x).ok_or_else(bad)?, d(y).ok_or_else(bad)?), None => { let x = d(v).ok_or_else(bad)?; (x, x) } };
             let sg = song(o);
@@ -220,21 +222,24 @@ pub fn offer(o: &mut Open, a: &Args) -> Result<Out> {
             }
             for (_, v) in &flags {
                 let v = v.clone().unwrap_or_else(|| "true".into());
-                let bad = || anyhow!("--cut {v}: <file>@<from seconds>-<to seconds>, like take3.wav@12.5-14.5");
+                let bad = || crate::util::usage(format!("--cut {v}: <file>@<from seconds>-<to seconds>, like take3.wav@12.5-14.5"));
                 let (file, rest) = v.rsplit_once('@').ok_or_else(bad)?;
                 let secs = |x: &str| { let (i, f) = x.split_once('.').map_or((x, None), |(i, f)| (i, Some(f))); !i.is_empty() && i.bytes().all(|b| b.is_ascii_digit()) && f.map_or(true, |f| !f.is_empty() && f.bytes().all(|b| b.is_ascii_digit())) };
                 let (from, to) = rest.split_once('-').filter(|(x, y)| secs(x) && secs(y)).ok_or_else(bad)?;
                 if file.is_empty() { return Err(bad()); }
                 let path = resolve(file);
                 if !path.exists() { bail!("no file {file}"); }
+                // A cut past the file's end is refused, not shortened (OFR-4).
+                let have = crate::hits::pcm_of(&path)?.first().map_or(0, |c| c.len()) as f64 / RATE;
+                if to.parse::<f64>().unwrap() > have + 0.001 { return Err(crate::util::usage(format!("--cut {v}: {} is {} s long, so the cut ends by {} s", basename(&path), num(js_round(have * 1000.0) / 1000.0), num(js_round(have * 1000.0) / 1000.0)))); }
                 srcs.push(Src { path: path.to_string_lossy().to_string(), name: format!("{} {from}-{to} s", strip_ext(&basename(&path))), from: from.parse::<f64>().unwrap(), to: Some(to.parse::<f64>().unwrap()), credit: None, bpm: None });
             }
-            if srcs.is_empty() { bail!("offer: which sounds? files, freesound:<id>, or --cut <file>@<from>-<to>"); }
+            if srcs.is_empty() { return Err(crate::util::usage("offer: which sounds? files, freesound:<id>, or --cut <file>@<from>-<to>")); }
             let sg = song(o);
             let c = clip_of(&sg, id).ok_or_else(|| anyhow!("{w} couldn't go in"))?;
             let (onid, cur) = (on_at(&sg, &place), list_at(&sg, &place));
             drop(sg);
-            if c.notes.is_some() { bail!("{} is a MIDI clip: offer sounds for its instrument (<track>/<plug-in>), not audio", c.name); }
+            if c.notes.is_some() { return Err(crate::util::usage(format!("{} is a MIDI clip: offer sounds for its instrument (<track>/<plug-in>), not audio", c.name))); }
             // Levels are against the original: what plays now measured, plus its own offset from the original.
             let matching = !a.has("no-match");
             let on_db = cur.iter().find(|x| x["id"].as_str() == onid.as_deref()).and_then(|x| x["db"].as_f64()).unwrap_or(0.0);

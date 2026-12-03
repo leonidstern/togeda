@@ -136,7 +136,7 @@ pub fn kit_from_tracks(o: &mut Open, ids: &[String], name: &str, one_shots: bool
     }
     let hashes = pad_hashes(o, name, &made.layout.pads.iter().enumerate().map(|(i, p)| (p.name.clone(), made.audio[i].clone())).collect::<Vec<_>>())?;
     let (first_id, first_color) = { let sg = song(o); let t = sg.tracks.iter().find(|t| t.id == prints[0].track).ok_or_else(|| anyhow!("no track"))?; (t.id.clone(), t.color) };
-    let (track, key, clip) = o.ed.place_kit(&made.layout, &hashes, name, Some(&first_id), false, Some(first_color)).map_err(|e| anyhow!("{e}"))?;
+    let (track, key, clip) = o.ed.place_kit(&made.layout, &hashes, &crate::util::free_track_name(&song(o), name), Some(&first_id), false, Some(first_color)).map_err(|e| anyhow!("{e}"))?;
     let group = keep_sources(o, &track, &key, &made.from, &hashes)?;
     let used: Vec<String> = prints.iter().map(|p| tname(o, &p.track)).collect();
     let np = made.layout.pads.len();
@@ -404,7 +404,7 @@ pub fn kit(o: &mut Open, a: &Args) -> Result<Out> {
     })();
     let _ = std::fs::remove_dir_all(&tmp);
     let hashes = hashes?;
-    let made = o.ed.place_kit(&layout, &hashes, &name, Some(&first.span.t), true, None).map_err(|e| anyhow!("{e}"))?;
+    let made = o.ed.place_kit(&layout, &hashes, &crate::util::free_track_name(&song(o), &name), Some(&first.span.t), true, None).map_err(|e| anyhow!("{e}"))?;
     let what = kit::pads_text(&layout);
     let nn = layout.notes.len();
     let mut out = vec![format!("{name}: {} pad{}{} in AUSampler {}, {nn} note{} in #{} where the audio was (now muted)", layout.pads.len(), plural(layout.pads.len()),

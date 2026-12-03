@@ -13,9 +13,9 @@ expect:clips=7
 click:900,219
 do:Copy
 click:1100,300  # Keys at bar 12: the insert line
-expect:insert=46.75 on Keys
+expect:insert=46.00 on Keys  # snapped to the adaptive grid
 do:Paste
 expect:last_step=Paste
 expect:clips=8
 expect:selected_clip_names=Bass
-expect:selected_clip_starts=46.75
+expect:selected_clip_starts=46.00

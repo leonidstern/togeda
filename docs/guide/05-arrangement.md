@@ -368,11 +368,11 @@ The edit keys on a range:
 length on any track, and use:
 
 - **Delete Time** (**Cmd+Shift+Delete**): takes that time out of every track.
-  Everything after it, with its automation, sections and comments, moves up
-  to close the gap.
+  Everything after it, with its automation, sections, comments and tempo
+  changes, moves up to close the gap.
 - **Insert Silence** (**Cmd+I**): adds that much empty time at the start of
   the range on every track. Clips across it are split, and everything from
-  there moves later, comments too.
+  there moves later, comments and tempo changes too.
 
 Both are in a range's right-click menu and undo in one step. The range stays
 selected after the undo. The loop moves with the project. Comments stay where

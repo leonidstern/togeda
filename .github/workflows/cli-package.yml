@@ -1,7 +1,7 @@
 # The npm package `@leonidstern/togeda`, command `togeda` (Leo 2026-11-28, "github and npm for headless
 # togeda"; picks 2a, 4a, 5a, labit's licence, then "linux build for ci machines or claude cloud"): a tag
 # cli-vX.Y.Z builds the Rust command (crates/cli; Leo 2026-12-02, "Both") and its tools for the Mac (Apple Silicon,
-# signed, notarized) and Linux (x64 and arm64), packs the main package (a launcher) and a package per platform
+# signed, notarized) and Linux x64 (Leo 2026-12-03, "drop it": no arm64), packs the main package (a launcher) and a package per platform
 # (npm installs only this computer's; Leo "go"), tries them installed, hands it to the public repo
 # leonidstern/togeda-cli (with a release vX.Y.Z) and publishes it to npm with NPM_TOKEN. This repo stays private:
 # the public one gets only the built package (crates/cli/npm/pack.mjs). "Run workflow" with a version builds and
@@ -30,14 +30,13 @@ jobs:
       matrix:
         include:
           - { platform: linux-x64, runner: ubuntu-22.04 }
-          - { platform: linux-arm64, runner: ubuntu-22.04-arm }
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v4
       - run: sudo apt-get install -y ninja-build
       - run: cmake -S native -B build -G Ninja -DCMAKE_BUILD_TYPE=Release && cmake --build build --target togeda-render daw-bridge-headless
-      - run: cargo build --release -p togeda-cli
-      - run: mkdir -p out && cp build/togeda-render build/daw-bridge-headless target/release/togeda out/ && strip out/togeda
+      - run: cargo build --profile cli -p togeda-cli
+      - run: mkdir -p out && cp build/togeda-render build/daw-bridge-headless target/cli/togeda out/
       - uses: actions/upload-artifact@v4
         with:
           name: tools-${{ matrix.platform }}
@@ -69,7 +68,7 @@ jobs:
           rustup target add aarch64-apple-darwin
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
       - name: The command
-        run: cargo build --release -p togeda-cli --target aarch64-apple-darwin && cp target/aarch64-apple-darwin/release/togeda build/togeda && strip build/togeda
+        run: cargo build --profile cli -p togeda-cli --target aarch64-apple-darwin && cp target/aarch64-apple-darwin/cli/togeda build/togeda
       - name: Sign with Developer ID and notarize
         env:
           MACOS_CERT_P12: ${{ secrets.MACOS_CERT_P12 }}
@@ -108,14 +107,10 @@ jobs:
         with:
           name: tools-linux-x64
           path: linux-x64
-      - uses: actions/download-artifact@v4
-        with:
-          name: tools-linux-arm64
-          path: linux-arm64
       - name: Pack
         run: >-
           node crates/cli/npm/pack.mjs "$VERSION" --out "$RUNNER_TEMP/togeda-cli"
-          --bin darwin-arm64=build --bin linux-x64=linux-x64 --bin linux-arm64=linux-arm64
+          --bin darwin-arm64=build --bin linux-x64=linux-x64
       - name: Try it installed on the Mac, outside the repo
         run: |
           mkdir -p "$RUNNER_TEMP/tgz"
@@ -138,7 +133,7 @@ jobs:
     needs: package
     strategy:
       matrix:
-        runner: [ubuntu-22.04, ubuntu-22.04-arm, ubuntu-24.04]
+        runner: [ubuntu-22.04, ubuntu-24.04]
     runs-on: ${{ matrix.runner }}
     steps:
       - name: The version
@@ -152,8 +147,7 @@ jobs:
           path: pkg
       - name: Install (this machine's tools package and the main one), then make, bounce and analyze a project
         run: |
-          A=$([ "$(uname -m)" = aarch64 ] && echo arm64 || echo x64)
-          npm i -g --prefix "$RUNNER_TEMP/try" "pkg/tgz/leonidstern-togeda-linux-$A-$VERSION.tgz" "pkg/tgz/leonidstern-togeda-$VERSION.tgz"
+          npm i -g --prefix "$RUNNER_TEMP/try" "pkg/tgz/leonidstern-togeda-linux-x64-$VERSION.tgz" "pkg/tgz/leonidstern-togeda-$VERSION.tgz"
           T="$RUNNER_TEMP/try/bin/togeda"
           "$T" new "$RUNNER_TEMP/P" && "$T" midi-track "$RUNNER_TEMP/P" Bass && "$T" midi "$RUNNER_TEMP/P" Bass --at 1 --bars 2 --notes '[{"pitch":"A1","at":0,"length":1},{"pitch":"E2","at":2,"length":1}]' && "$T" bounce "$RUNNER_TEMP/P" && "$T" analyze "$RUNNER_TEMP/P" | head -5
           "$T" guide | head -3

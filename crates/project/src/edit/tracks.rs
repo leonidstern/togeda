@@ -157,6 +157,10 @@ impl Editor {
     pub fn delete_track(&mut self, id: &str) {
         if self.shut(id) { return; }
         let Some(n) = self.node(id) else { return };
+        // A deleted VCA leaves its members at their own faders.
+        for m in self.song().tracks.iter().filter(|t| t.vca_of.as_deref() == Some(id)) {
+            if let Some(mn) = self.node(&m.id) { self.data(mn).insert("vcaOf", LoroValue::Null).unwrap(); }
+        }
         let at = self.now();
         self.data(n).insert("deleted", lobj(vec![("by", LoroValue::from(self.user.as_str())), ("at", lnum(at))])).unwrap();
         self.commit();

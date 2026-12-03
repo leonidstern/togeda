@@ -69,31 +69,8 @@ fn fit(window: &mut Window, s: &str, sz: f32, medium: bool, w: f32) -> String {
 /// Full text (Leo: no cut names): words onto at most `max` lines of width `w`, breaking between words; a single word
 /// wider than a line breaks inside it. Only text past the last line is lost, which needs a name of 40+ letters.
 pub fn wrap(window: &mut Window, s: &str, sz: f32, medium: bool, w: f32, max: usize) -> Vec<String> {
-    let mut lines: Vec<String> = vec![];
-    let mut cur = String::new();
-    for word in s.split_whitespace() {
-        let try_ = if cur.is_empty() { word.to_string() } else { format!("{cur} {word}") };
-        if toggle::text_w(window, &try_, sz, medium) <= w { cur = try_; continue; }
-        if !cur.is_empty() { lines.push(std::mem::take(&mut cur)); }
-        // A word wider than the line: as many letters as fit, the rest on the next line.
-        let mut rest = word.to_string();
-        while toggle::text_w(window, &rest, sz, medium) > w && rest.chars().count() > 1 {
-            let mut head = String::new();
-            for ch in rest.chars() {
-                let mut t = head.clone(); t.push(ch);
-                if toggle::text_w(window, &t, sz, medium) > w && !head.is_empty() { break; }
-                head = t;
-            }
-            rest = rest[head.len()..].to_string();
-            lines.push(head);
-        }
-        cur = rest;
-    }
-    if !cur.is_empty() { lines.push(cur); }
-    if lines.len() > max {
-        let tail = lines.split_off(max - 1).join(" ");
-        lines.push(fit(window, &tail, sz, medium, w));
-    }
+    let mut lines = crate::kit::glyph::wrap(s, w, max, true, |t| toggle::text_w(window, t, sz, medium));
+    if let Some(last) = lines.last_mut() { *last = fit(window, last, sz, medium, w); }
     lines
 }
 /// Line height for text of size `sz`.

@@ -1,6 +1,7 @@
 //! Commands that read a clip's audio and cut it: `hits` (the hits Separate at Transients finds), `strip` (Strip
 //! Silence) and `quantize-audio` (Beat Detective). Same words as togeda.ts; the hits come from togeda-render
 //! `onsets` (see hits.rs), the levels from the file's samples.
+use crate::json::{arr, obj, J};
 use togeda_project::util::plural_s as plural;
 use crate::args::Args;
 use crate::hits::{audio_paths, pcm_of, RATE};
@@ -51,6 +52,7 @@ fn hits(o: &mut Open, a: &Args) -> Result<Out> {
     let merge = crate::hits::ticks_for(&sg, s0, RATE * 0.03);
     let map = map_of(&sg);
     let mut out: Vec<String> = vec![];
+    let mut rows: Vec<J> = vec![]; // (--json: {"hits":[{track, bar, seconds, db}]}, HITS-2)
     for tr in lead.as_ref().map_or(tracks.clone(), |l| vec![l.clone()]) {
         let ts = cutting::cuts(&hits, Some(&tr), sens, merge, s0, e);
         let name = togeda_project::edit::find_track(&sg, &tr).map_or("undefined".to_string(), |x| x.name.clone());
@@ -58,8 +60,10 @@ fn hits(o: &mut Open, a: &Args) -> Result<Out> {
         for x in ts {
             let db = hits.iter().find(|y| y.track == tr && (y.tick - x).abs() < 2.0).map(|y| y.db);
             out.push(format!("  {}  {} s{}", bar(&sg, x), to_fixed(map.frame_at(x) / RATE, 3), db.map_or(String::new(), |d| format!("  {} dB", num(r1(d))))));
+            rows.push(obj(vec![("track", J::Str(name.clone())), ("bar", J::Str(bar(&sg, x))), ("seconds", J::Num(js_round(map.frame_at(x) / RATE * 1000.0) / 1000.0)), ("db", db.map_or(J::Null, |d| J::Num(r1(d))))]));
         }
     }
+    if crate::json_out() { return Ok(Out::Json(obj(vec![("hits", arr(rows))]))); }
     t(out.join("\n"))
 }
 
@@ -139,7 +143,7 @@ fn strip_op(o: &mut Open, a: &Args) -> Result<Out> {
     let list = ids.iter().map(|i| format!("#{i}")).collect::<Vec<_>>().join(" ");
     t(if separate { format!("separated {before} clip{} into {}: {list}", plural(before), ids.len()) }
         else if cut > 0.0 { format!("stripped {} s of silence (under {} dB): {} clip{} left: {list}", to_fixed(cut / rate, 1), num(set.db), ids.len(), plural(ids.len())) }
-        else { format!("nothing under {} dB to strip", num(set.db)) })
+        else { return crate::util::nothing_because(format!("nothing under {} dB to strip", num(set.db))) })
 }
 
 // ---------- quantize-audio ----------
@@ -155,15 +159,15 @@ fn quantize_audio(o: &mut Open, a: &Args) -> Result<Out> {
     if clips.is_empty() { bail!("quantize-audio: no audio clips on those tracks"); }
     let s = match a.str("from") { Some(v) => tick(&sg, &v)?, None => clips.iter().fold(f64::INFINITY, |m, c| m.min(c.span.s)) };
     let e = match a.str("to") { Some(v) => tick(&sg, &v)?, None => clips.iter().fold(f64::NEG_INFINITY, |m, c| m.max(c.span.s + length_ticks(&sg, c))) };
-    if e <= s { bail!("quantize-audio: --to must be after --from"); }
+    if e <= s { return Err(crate::util::usage("quantize-audio: --to must be after --from")); }
     let pct = |f: &str, d: f64| -> Result<f64> { match a.str(f) { Some(v) => Ok(num_of(&v, f)?.clamp(0.0, 100.0) / 100.0), None => Ok(d) } };
     let gtext = a.str("grid").unwrap_or_else(|| "1/16".into());
     let g = gtext.to_lowercase();
     let q = g.strip_prefix("1/").and_then(|r| { let (d, tr) = match r.strip_suffix('t') { Some(d) => (d, true), None => (r, false) }; if !d.is_empty() && d.bytes().all(|b| b.is_ascii_digit()) { Some((d.parse::<f64>().unwrap(), tr)) } else { None } });
-    let Some((den, trip)) = q else { bail!("--grid {}: 1/4, 1/8, 1/16, 1/32 or a triplet like 1/16t", gtext) };
+    let Some((den, trip)) = q else { return Err(crate::util::usage(format!("--grid {}: 1/4, 1/8, 1/16, 1/32 or a triplet like 1/16t", gtext))) };
     // (1/0 or 1/99999999: no grid at all, not a very wide or a zero-width one)
     let grid_ticks = js_round(PPQ * 4.0 / den * if trip { 2.0 / 3.0 } else { 1.0 });
-    if !(grid_ticks.is_finite() && grid_ticks >= 1.0) { bail!("--grid {}: 1/4, 1/8, 1/16, 1/32 or a triplet like 1/16t", gtext) }
+    if !(grid_ticks.is_finite() && grid_ticks >= 1.0) { return Err(crate::util::usage(format!("--grid {}: 1/4, 1/8, 1/16, 1/32 or a triplet like 1/16t", gtext))) }
     let lead = match a.str("lead") { Some(l) => Some(find_track(&sg, &l)?.id.clone()), None => None };
     let v = quantize::Settings {
         method: if a.has("warp") { quantize::Method::Warp } else { quantize::Method::Slices }, lead,
@@ -213,7 +217,8 @@ fn quantize_audio(o: &mut Open, a: &Args) -> Result<Out> {
     } else {
         // Each cut a little ahead of its hit, so no attack is cut into (as the page does).
         let pre = crate::hits::ticks_for(&sg, s, RATE * 0.002);
-        let shifted: Vec<quantize::Move> = mv.iter().map(|x| quantize::Move { from: x.from - pre, to: x.to - pre }).collect();
+        // (a hit at the range's own edge stays there: the outer edges don't move, QA-2)
+        let shifted: Vec<quantize::Move> = mv.iter().map(|x| quantize::Move { from: x.from - pre, to: x.to - pre }).filter(|x| x.from > s && x.to > s && x.from < e && x.to < e).collect();
         o.ed.slice_audio(&ids, s, e, &shifted, v.fill, js_round(v.xfade_ms / 1000.0 * RATE));
     }
     let n = mv.iter().filter(|x| x.to != x.from).count();
