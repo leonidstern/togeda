@@ -28,6 +28,7 @@
 #include <mutex>
 #include <sstream>
 
+#include "DeviceHost.h"
 #include "Bridge.h"
 #include "Hardware.h"
 #include "RemoteHost.h"
@@ -105,6 +106,7 @@ std::unique_ptr<bridge::Host> makeHostFor(const std::string& format, const bridg
     if (format == "CLAP") return makeClapHost(dataDir, dirsFrom("DAW_BRIDGE_CLAP_PATH"), post);
 #endif
     if (format == "Test") return makeTestHost();
+    if (format == "Togeda") return makeDeviceHost();  // user devices (issue #631)
     return nullptr;
 }
 
@@ -232,6 +234,7 @@ int main(int argc, char** argv) {
     if (formats.find("clap") != std::string::npos) add("CLAP");
 #endif
     if (formats.find("test") != std::string::npos) add("Test");
+    add("Togeda");  // user devices (issue #631): no files to open, so always
     if (env("DAW_BRIDGE_MIDI") == "test") b->setMidi(makeTestMidi());  // "Togeda Test Controller" (Midi.h)
     // Outboard gear (Hardware.h): DAW_BRIDGE_HW=loop:<frames> is the test
     // interface whose outputs come back into its inputs that many frames later.

@@ -118,7 +118,10 @@ impl Shell {
                 match ev {
                     B::AddPlugin(id) => {
                         let p = lib.read(cx).plugins.iter().find(|p| &p.id == id).cloned();
-                        if let Some(p) = p { dv.update(cx, |d, cx| { let _ = d.add(&p, cx); }); }
+                        if let Some(p) = p {
+                            // A My Devices file gone or broken since the list was read says why on the status line.
+                            if let Err(e) = dv.update(cx, |d, cx| d.add(&p, cx)) { *tl2.read(cx).shared.status.lock().unwrap() = e; }
+                        }
                     }
                     // A plug-in with a sound from inside its row: the sound goes in once the plug-in plays.
                     B::AddPluginSound { id, sound } => {
@@ -905,13 +908,23 @@ impl Shell {
     fn feed_plugins(timeline: Entity<Timeline>, lib: Entity<Library>, cx: &mut Context<Self>) {
         let (timeline, lib) = (timeline.downgrade(), lib.downgrade());
         cx.spawn(async move |this, cx| {
-            let mut seen = 0;
+            let mut seen: (u64, Option<(Option<std::time::SystemTime>, std::time::SystemTime)>) = (0, None);
             loop {
                 cx.background_executor().timer(Duration::from_millis(500)).await;
                 let Ok(list) = timeline.read_with(cx, |t, _| t.live().map(|l| l.plugins.lock().unwrap().clone())) else { return };
-                let Some(list) = list.filter(|l| l.count != seen) else { continue };
-                seen = list.count;
-                if lib.update(cx, |l, cx| { l.plugins = list.list; l.scanning = list.scanning; l.app = true; cx.notify() }).is_err() { return; }
+                // My Devices (issue #631) sit beside the installed plug-ins, read again with each new list and
+                // whenever a file comes into or leaves their folder (its modified time).
+                let dir = editor_core::devices::dir();
+                // The folder's time and each device file's (a file finished in place changes only its own).
+                let stamp = dir.as_ref().and_then(|d| std::fs::read_dir(d).ok()).map(|rd| {
+                    rd.flatten().filter(|e| e.path().extension().is_some_and(|x| x == "togeda-device"))
+                        .filter_map(|e| e.metadata().and_then(|m| m.modified()).ok()).max()
+                }).zip(dir.as_ref().and_then(|d| std::fs::metadata(d).and_then(|m| m.modified()).ok()));
+                let Some(list) = list.filter(|l| (l.count, stamp) != seen) else { continue };
+                seen = (list.count, stamp);
+                let mut all = list.list;
+                if let Some(d) = dir { all.extend(editor_core::devices::as_plugins(&d)); }
+                if lib.update(cx, |l, cx| { l.plugins = all; l.scanning = list.scanning; l.app = true; cx.notify() }).is_err() { return; }
                 let _ = this.update(cx, |_, cx| cx.notify()); // the missing plug-ins bar reads the new list
             }
         }).detach();

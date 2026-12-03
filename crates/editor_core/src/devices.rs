@@ -1,0 +1,92 @@
+//! My Devices in the editor (issue #631, DEV-6, DEV-7): the person's device files in ~/Music/Togeda/Devices offered
+//! in the plug-in browser beside installed plug-ins, and what a slot needs to play one (its program as the slot's
+//! settings, its knobs as the slot's parameters). Reading and checking a file is crates/device.
+use std::path::{Path, PathBuf};
+use togeda_device::{self as device, Device};
+use project::edit::FxParam;
+
+/// Ids of My Devices in the browser: `Togeda:Device:<file name>`; the slot itself keeps `Togeda:Device`.
+pub const MINE: &str = "Togeda:Device:";
+pub use togeda_device::PLUGIN_ID;
+
+pub fn dir() -> Option<PathBuf> {
+    Some(PathBuf::from(std::env::var_os("HOME")?).join("Music").join("Togeda").join("Devices"))
+}
+
+/// A device file's text, if it is no bigger than the format allows (a huge or endless file is never read whole).
+fn read_file(p: &Path) -> Option<String> {
+    use std::io::Read;
+    // Regular files only: a pipe or device in the folder would block the list.
+    if !std::fs::metadata(p).ok()?.is_file() { return None; }
+    let mut s = String::new();
+    std::fs::File::open(p).ok()?.take(device::MAX_FILE as u64 + 1).read_to_string(&mut s).ok()?;
+    (s.len() <= device::MAX_FILE).then_some(s)
+}
+
+/// The device files in `dir` that check out, by name.
+pub fn list_in(dir: &Path) -> Vec<(String, Device)> {
+    let mut out: Vec<(String, Device)> = std::fs::read_dir(dir).ok().into_iter().flatten().flatten().map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|x| x == "togeda-device"))
+        .filter_map(|p| {
+            let stem = p.file_stem()?.to_string_lossy().to_string();
+            let d = device::read(&read_file(&p)?).ok()?;
+            Some((stem, d))
+        }).collect();
+    out.sort_by(|a, b| a.1.name.to_lowercase().cmp(&b.1.name.to_lowercase()));
+    out
+}
+
+/// My Devices as entries of the plug-in list.
+pub fn as_plugins(dir: &Path) -> Vec<applink::msg::PluginDesc> {
+    list_in(dir).into_iter().map(|(stem, d)| applink::msg::PluginDesc {
+        id: format!("{MINE}{stem}"), format: "Togeda".into(), name: d.name.clone(),
+        vendor: if d.by.is_empty() { "My Devices".into() } else { d.by.clone() }, version: d.version.to_string(),
+        category: "Effect".into(), tags: Some("Device".into()),
+    }).collect()
+}
+
+/// The device a browser entry stands for, read again from its file.
+pub fn of_entry(dir: &Path, id: &str) -> Option<Device> {
+    let stem = id.strip_prefix(MINE)?;
+    if stem.contains(['/', '\\']) { return None; }
+    device::read(&read_file(&dir.join(format!("{stem}.togeda-device")))?).ok()
+}
+
+/// What a slot keeps for `d`: its settings (base64 of the program, defaults in) and its parameters.
+pub fn slot_settings(d: &Device) -> (String, Vec<FxParam>) {
+    use base64::Engine;
+    let values = d.defaults();
+    let program = d.program(Some(&values));
+    let params = d.params.iter().zip(&values).map(|(p, v)| FxParam {
+        id: p.id.clone(), name: p.label.clone(), unit: p.unit.clone(), text: p.text(p.plain(*v)), steps: if p.steps > 1 { p.steps } else { 0 }, v: *v,
+    }).collect();
+    (base64::engine::general_purpose::STANDARD.encode(program.as_bytes()), params)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn my_devices_are_offered_as_effects_and_bad_files_are_left_out() {
+        let tmp = tempfile::tempdir().unwrap();
+        std::fs::write(tmp.path().join("Wide.togeda-device"), "name = \"Wide\"\nby = \"Claude\"\n[params]\nwidth = { range = [0, 1], default = 0.5 }\n[blocks]\nout = { kind = \"pan\", pan = \"width - 0.5\" }\n").unwrap();
+        std::fs::write(tmp.path().join("Broken.togeda-device"), "name = \"Broken\"\n").unwrap();
+        let l = as_plugins(tmp.path());
+        assert_eq!(l.len(), 1);
+        assert_eq!((l[0].id.as_str(), l[0].name.as_str(), l[0].vendor.as_str(), l[0].format.as_str()), ("Togeda:Device:Wide", "Wide", "Claude", "Togeda"));
+        let d = of_entry(tmp.path(), &l[0].id).unwrap();
+        let (state, params) = slot_settings(&d);
+        assert_eq!(params[0].text, "0.50");
+        use base64::Engine;
+        let program = String::from_utf8(base64::engine::general_purpose::STANDARD.decode(state).unwrap()).unwrap();
+        assert!(program.starts_with("TDV1\nname Wide\n") && program.contains("\nvalues 0.5\nsource\n"));
+        assert!(of_entry(tmp.path(), "Togeda:Device:../x").is_none());
+        // A file past the format's size is left out without being read whole.
+        std::fs::write(tmp.path().join("Huge.togeda-device"), "#".repeat(togeda_device::MAX_FILE + 10)).unwrap();
+        assert_eq!(as_plugins(tmp.path()).len(), 1);
+        assert!(of_entry(tmp.path(), "Togeda:Device:Huge").is_none());
+        // A folder named like a device file is not read.
+        std::fs::create_dir(tmp.path().join("Dir.togeda-device")).unwrap();
+        assert_eq!(as_plugins(tmp.path()).len(), 1);
+    }
+}

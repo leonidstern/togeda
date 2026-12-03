@@ -70,6 +70,8 @@
 #include "daw/vecmath.h"
 
 #include "Decode.h"
+#include "DeviceHost.h"
+#include "daw/wav.h"
 
 #ifndef M_PI  // MSVC defines it only with _USE_MATH_DEFINES
 #define M_PI 3.14159265358979323846
@@ -1988,11 +1990,114 @@ std::string analyzeMix(const daw::Snapshot& raw, long long from, long long frame
 
 }  // namespace
 
+// togeda-render device <program> [--in <audio>] [--out <out.wav>] [--bpm n]: a user device (issue #631) heard
+// before it goes to anyone (`togeda device test`). Its program text (crates/device) plays a test set (a sine sweep,
+// noise bursts, then silence for its tail) or the given audio at 48 kHz, and the numbers come back as JSON: level,
+// DC, clipping, how long it rings, and its CPU.
+static int deviceTest(int argc, char** argv) {
+    std::string program;
+    {
+        std::ifstream f(argv[2], std::ios::binary);
+        if (!f) return std::printf("{\"error\":\"can't read the program\"}\n"), 2;
+        std::ostringstream ss;
+        ss << f.rdbuf();
+        program = ss.str();
+    }
+    std::string in, out;
+    double bpm = 120;
+    for (int i = 3; i + 1 < argc; ++i) {
+        const std::string k = argv[i];
+        if (k == "--in") in = argv[++i];
+        else if (k == "--out") out = argv[++i];
+        else if (k == "--bpm") bpm = std::atof(argv[++i]);
+    }
+    const double rate = 48000;
+    const int block = 256;
+    std::string error;
+    auto dev = bridge::makeDevice(program, rate, block, error);
+    if (!dev) {
+        std::string e;
+        for (char c : error) { if (c == '"' || c == '\\') e += '\\'; e += c < 32 ? ' ' : c; }
+        return std::printf("{\"error\":\"%s\"}\n", e.c_str()), 0;  // the CLI reads the reason
+    }
+    std::vector<float> l, r;
+    size_t signalEnd = 0;
+    if (!in.empty()) {
+        Decoded d;
+        if (!decodeAny(in, d)) return std::printf("{\"error\":\"not audio\"}\n"), 2;
+        l.assign(d.planar.begin(), d.planar.begin() + d.frames);
+        if (d.channels > 1) r.assign(d.planar.begin() + d.frames, d.planar.begin() + 2 * d.frames); else r = l;
+    } else {
+        // 2 s sweep 20 Hz to 20 kHz at -12 dBFS, 0.5 s silence, four 100 ms noise bursts 150 ms apart.
+        const double amp = std::pow(10.0, -12.0 / 20.0);
+        const size_t sweep = size_t(2 * rate);
+        double ph = 0;
+        uint32_t seed = 12345;
+        for (size_t i = 0; i < sweep; ++i) {
+            const double f = 20 * std::pow(1000.0, double(i) / sweep);
+            ph += 2 * M_PI * f / rate;
+            l.push_back(float(amp * std::sin(ph)));
+        }
+        l.resize(l.size() + size_t(0.5 * rate), 0.0f);
+        for (int b = 0; b < 4; ++b) {
+            for (size_t i = 0; i < size_t(0.1 * rate); ++i) {
+                seed ^= seed << 13; seed ^= seed >> 17; seed ^= seed << 5;
+                l.push_back(float(amp * (double(seed) / 2147483648.0 - 1.0)));
+            }
+            l.resize(l.size() + size_t(0.15 * rate), 0.0f);
+        }
+        r = l;
+    }
+    signalEnd = l.size();
+    const size_t tail = size_t((dev->tailSeconds() + 1) * rate);
+    l.resize(signalEnd + tail, 0.0f);
+    r.resize(signalEnd + tail, 0.0f);
+    bridge::BlockTime t;
+    t.rate = rate;
+    t.bpm = bpm > 0 ? bpm : 120;
+    t.playing = true;
+    const auto t0 = std::chrono::steady_clock::now();
+    for (size_t at = 0; at < l.size(); at += block) {
+        const int n = int(std::min(size_t(block), l.size() - at));
+        t.sample = double(at);
+        dev->process(l.data() + at, r.data() + at, n, t);
+    }
+    const double ns = double(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count());
+    double peak = 0, sum = 0, dc = 0;
+    size_t loud = 0;
+    for (size_t i = 0; i < l.size(); ++i) {
+        const double a = std::max(std::fabs(l[i]), std::fabs(r[i]));
+        peak = std::max(peak, a);
+        sum += 0.5 * (double(l[i]) * l[i] + double(r[i]) * r[i]);
+        dc += 0.5 * (l[i] + r[i]);
+        if (a >= 0.999) ++loud;
+    }
+    // How long it rings after the input ends: the last sample above -60 dBFS.
+    size_t last = signalEnd;
+    for (size_t i = signalEnd; i < l.size(); ++i) if (std::max(std::fabs(l[i]), std::fabs(r[i])) > 0.001) last = i;
+    const auto db = [](double x) { return x > 1e-10 ? 20 * std::log10(x) : -200.0; };
+    std::printf("{\"peakDb\":%.2f,\"rmsDb\":%.2f,\"dc\":%.5f,\"overZero\":%zu,\"ringsSeconds\":%.2f,\"cpuPercent\":%.3f,\"seconds\":%.2f}\n",
+                db(peak), db(std::sqrt(sum / double(l.size()))), dc / double(l.size()), loud, double(last - signalEnd) / rate,
+                ns / (double(l.size()) / rate * 1e9) * 100, double(l.size()) / rate);
+    if (!out.empty()) {
+        std::vector<float> inter(l.size() * 2);
+        for (size_t i = 0; i < l.size(); ++i) { inter[2 * i] = l[i]; inter[2 * i + 1] = r[i]; }
+        uint8_t h[daw::wav::kStreamHeader];
+        daw::wav::streamHeader(h, true, 2, int(rate), 32, inter.size() * 4);
+        std::FILE* o = std::fopen(out.c_str(), "wb");
+        if (!o) return 2;
+        const bool ok = std::fwrite(h, 1, sizeof h, o) == sizeof h && std::fwrite(inter.data(), 4, inter.size(), o) == inter.size();
+        if (std::fclose(o) != 0 || !ok) { std::fprintf(stderr, "couldn't write %s\n", out.c_str()); return 2; }
+    }
+    return 0;
+}
+
 int main(int argc, char** argv) {
     // The beat finder's FFT frames on all cores (the same beats as one thread finds).
     daw::media::setParallelFor([](size_t n, const std::function<void(size_t)>& fn) { parallelFor(n, fn, 1); });
     if (argc == 3 && std::string(argv[1]) == "probe") return probe(argv[2]);
     if (argc == 2 && std::string(argv[1]) == "au") return listAu();
+    if (argc >= 3 && std::string(argv[1]) == "device") return deviceTest(argc, argv);
     if (argc >= 3 && std::string(argv[1]) == "analyze-wav") {
         // A bounced file's numbers (the app's print with plug-ins): as --analyze, without the tracks.
         struct Sec { long long start, end; std::string name; };

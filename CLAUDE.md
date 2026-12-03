@@ -1359,6 +1359,12 @@ follow, add one line here in the same PR.
   with a count on every track header and the picture's (blue number when one is new) or Show Chat for … in the header
   menu; narrowed, a message goes on that track and Ask Agent reads "Ask Claude about Drums"; the Chat opens from
   "Chat · N new" in the info bar, the toolbar has no Comments icon (Show Comments keeps its key).
+- User devices (Leo 2026-12-03, "ok start it" on issue #631, option 1 of page XzMTf5dCbMuSpFq9feQuta): Max for Live style
+  effects a person describes and an agent writes as a `.togeda-device` file (TOML: knobs, Togeda's own blocks, one-sample
+  exprs; crates/device reads, checks and compiles it), played by the built-in format `Togeda` (plug-in id `Togeda:Device`,
+  native/plugin_host/DeviceHost.cpp: a stack VM, no JIT, nothing that locks, allocates, opens files or loops, output held
+  at +12 dBFS). Its program is the slot's settings, so it lives in the project; My Devices is ~/Music/Togeda/Devices.
+  `togeda device`. Stages: effects now, then instruments, then MIDI devices. Not Faust (LGPL), Cmajor (GPL), Wasm or JSFX.
 - Plug-in automation (Leo 2026-11-28, "1"): any plug-in parameter has a
   lane (target `fx:<slot>:<param>`, 0..1), opened from the lane's
   right-click Show Plug-in Lane, played by the plug-in host every 128

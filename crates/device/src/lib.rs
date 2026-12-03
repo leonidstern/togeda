@@ -1,0 +1,515 @@
+//! User devices (issue #631, DEV-1..4): a `.togeda-device` file (TOML) is read, checked and compiled into the
+//! program text the engine's `Togeda` plug-in format runs (native/plugin_host/DeviceHost.cpp). The program is the
+//! plug-in's saved settings, so a device travels inside the project like any plug-in state (`plugins/<sha256>`).
+//!
+//! Program text, one item a line (the engine checks it all again, since a project can come from anywhere):
+//! ```text
+//! TDV1
+//! name <text>              by <text>          version <n>         tail <seconds>
+//! param <id> <min> <max> <default> <lin|log> <steps> <unit|-> <label…>
+//! choice <text>            (a choice of the param above)
+//! node <kind> <option>     (option: a filter's type, an lfo's shape, a delay's longest time in ms…; `-` none)
+//! in <slot> <rpn…>         (an input of the node above)
+//! output <node>
+//! values <v0> <v1> …       (normalised; only in saved settings)
+//! source                   (the rest is the device file itself)
+//! ```
+
+pub mod expr;
+
+use std::collections::{BTreeMap, BTreeSet};
+use toml::Value;
+
+/// The plug-in id every device has; what it does is in its settings.
+pub const PLUGIN_ID: &str = "Togeda:Device";
+pub const FORMAT: i64 = 1;
+pub const MAX_BLOCKS: usize = 64;
+pub const MAX_PARAMS: usize = 32;
+pub const MAX_FILE: usize = 64 * 1024;
+/// CPU budget, in rough nanoseconds per stereo sample: 5 % of one core at 48 kHz.
+pub const BUDGET_NS: f64 = 0.05 * 1e9 / 48_000.0;
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Param {
+    pub id: String,
+    pub label: String,
+    pub unit: String,
+    pub min: f64,
+    pub max: f64,
+    pub default: f64,
+    pub log: bool,
+    pub steps: i64,
+    pub choices: Vec<String>,
+}
+
+impl Param {
+    pub fn norm(&self, plain: f64) -> f64 {
+        let x = plain.clamp(self.min.min(self.max), self.max.max(self.min));
+        if self.max == self.min { return 0.0; }
+        if self.log { (x / self.min).ln() / (self.max / self.min).ln() } else { (x - self.min) / (self.max - self.min) }
+    }
+    pub fn plain(&self, n: f64) -> f64 {
+        let n = n.clamp(0.0, 1.0);
+        let v = if self.log { self.min * (self.max / self.min).powf(n) } else { self.min + n * (self.max - self.min) };
+        if self.steps > 1 { let s = (self.max - self.min) / (self.steps - 1) as f64; self.min + ((v - self.min) / s).round() * s } else { v }
+    }
+    pub fn text(&self, plain: f64) -> String {
+        if !self.choices.is_empty() { return self.choices.get(plain.round().max(0.0) as usize).cloned().unwrap_or_default(); }
+        let a = plain.abs();
+        let n = if a >= 100.0 || self.steps > 1 { format!("{plain:.0}") } else if a >= 10.0 { format!("{plain:.1}") } else { format!("{plain:.2}") };
+        if self.unit.is_empty() { n } else { format!("{n} {}", self.unit) }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Block { pub name: String, pub kind: String, pub option: String, pub inputs: Vec<(String, expr::Ast)> }
+
+#[derive(Clone, Debug)]
+pub struct Device {
+    pub name: String,
+    pub kind: String,
+    pub version: i64,
+    pub by: String,
+    pub about: String,
+    pub params: Vec<Param>,
+    pub groups: Vec<(String, Vec<String>)>,
+    /// In the order they run.
+    pub blocks: Vec<Block>,
+    pub output: usize,
+    pub tail: f64,
+    pub cost_ns: f64,
+    pub source: String,
+}
+
+/// A block kind: its option (name, allowed values, default) and its inputs with their defaults.
+struct Kind { name: &'static str, option: Option<(&'static str, &'static [&'static str], &'static str)>, inputs: &'static [(&'static str, &'static str)], cost: f64, about: &'static str }
+
+const MS: &[&str] = &[];
+const KINDS: &[Kind] = &[
+    Kind { name: "gain", option: None, inputs: &[("input", "in"), ("db", "0")], cost: 1.0, about: "input × db(db)" },
+    Kind { name: "mix", option: None, inputs: &[("dry", "0"), ("wet", "0")], cost: 1.0, about: "dry + wet" },
+    Kind { name: "pan", option: None, inputs: &[("input", "in"), ("pan", "0")], cost: 4.0, about: "equal-power pan, -1 left .. 1 right" },
+    Kind { name: "filter", option: Some(("type", &["lp", "hp", "bp", "notch", "peak", "lowshelf", "highshelf"], "lp")), inputs: &[("input", "in"), ("cutoff", "1000"), ("q", "0.707"), ("db", "0")], cost: 18.0, about: "state-variable filter, cutoff in Hz, db for peak and shelves" },
+    Kind { name: "delay", option: Some(("max_ms", MS, "1000")), inputs: &[("input", "in"), ("time", "250"), ("feedback", "0")], cost: 6.0, about: "delay, time in ms (max_ms up to 4000); the only block that may feed back into itself" },
+    Kind { name: "allpass", option: Some(("max_ms", MS, "100")), inputs: &[("input", "in"), ("time", "10"), ("g", "0.5")], cost: 6.0, about: "Schroeder allpass, time in ms (max_ms up to 1000)" },
+    Kind { name: "comb", option: Some(("max_ms", MS, "100")), inputs: &[("input", "in"), ("time", "10"), ("feedback", "0.5"), ("damp", "0")], cost: 7.0, about: "feedback comb with damping, time in ms (max_ms up to 1000)" },
+    Kind { name: "lfo", option: Some(("shape", &["sine", "tri", "saw", "square", "random"], "sine")), inputs: &[("rate", "1"), ("beats", "0"), ("phase", "0")], cost: 6.0, about: "-1..1; rate in Hz, or one cycle every `beats` quarter notes when beats > 0" },
+    Kind { name: "env", option: None, inputs: &[("gate", "0"), ("attack", "10"), ("decay", "100"), ("sustain", "0.7"), ("release", "200")], cost: 4.0, about: "ADSR 0..1 while gate > 0.5, times in ms" },
+    Kind { name: "follower", option: None, inputs: &[("input", "in"), ("attack", "5"), ("release", "100")], cost: 4.0, about: "level 0..1 of the input (both channels), times in ms" },
+    Kind { name: "saturate", option: Some(("type", &["soft", "hard", "tube"], "soft")), inputs: &[("input", "in"), ("drive", "0")], cost: 8.0, about: "drive in dB" },
+    Kind { name: "compress", option: None, inputs: &[("input", "in"), ("key", "in"), ("threshold", "-18"), ("ratio", "4"), ("attack", "10"), ("release", "100"), ("makeup", "0")], cost: 16.0, about: "compressor, key is what it listens to (dB, ms)" },
+    Kind { name: "sh", option: None, inputs: &[("input", "in"), ("trigger", "0")], cost: 2.0, about: "sample and hold on each rise of trigger above 0.5" },
+    Kind { name: "slew", option: None, inputs: &[("input", "in"), ("ms", "10")], cost: 3.0, about: "smooths changes over ms" },
+    Kind { name: "noise", option: None, inputs: &[], cost: 3.0, about: "white noise -1..1" },
+];
+const EXPR_NS: f64 = 1.5;
+
+/// One line per block kind, for `togeda device blocks` and the skill.
+pub fn kinds_help() -> String {
+    KINDS.iter().map(|k| {
+        let opt = k.option.map(|(n, vals, d)| if vals.is_empty() { format!(" {n}={d}") } else { format!(" {n}={}", vals.join("|")) }).unwrap_or_default();
+        let ins = k.inputs.iter().map(|(n, d)| format!("{n}={d}")).collect::<Vec<_>>().join(" ");
+        format!("{:<9}{opt} {ins}  # {}", k.name, k.about)
+    }).collect::<Vec<_>>().join("\n")
+}
+
+fn line_of(src: &str, key: &str) -> Option<usize> {
+    src.lines().position(|l| {
+        let t = l.trim_start();
+        let t = t.strip_prefix('[').map(|x| x.trim_start_matches("blocks.").trim_start_matches("params.")).unwrap_or(t);
+        t.strip_prefix(key).is_some_and(|r| r.starts_with([' ', '=', ']', '\t']))
+    }).map(|n| n + 1)
+}
+
+fn at(src: &str, key: &str, msg: String) -> String {
+    match line_of(src, key) { Some(n) => format!("line {n}: {msg}"), None => msg }
+}
+
+fn num(v: &Value) -> Option<f64> { v.as_float().or_else(|| v.as_integer().map(|i| i as f64)) }
+fn ok_name(n: &str) -> bool { n.chars().next().is_some_and(|c| c.is_ascii_lowercase()) && n.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_') }
+const RESERVED: &[&str] = &["in", "sidechain", "sr", "beat", "pi", "out"];
+
+fn title(id: &str) -> String {
+    id.split('_').filter(|w| !w.is_empty()).map(|w| { let mut c = w.chars(); c.next().map(|f| f.to_ascii_uppercase().to_string() + c.as_str()).unwrap_or_default() }).collect::<Vec<_>>().join(" ")
+}
+
+/// Reads and checks a device file (DEV-1, DEV-4). The error names the line where it can.
+pub fn read(src: &str) -> Result<Device, String> {
+    if src.len() > MAX_FILE { return Err(format!("the file is {} KB, at most 64", src.len() / 1024)); }
+    let doc: toml::Table = src.parse().map_err(|e: toml::de::Error| {
+        let line = e.span().map(|s| src[..s.start.min(src.len())].lines().count().max(1));
+        match line { Some(n) => format!("line {n}: {}", e.message()), None => e.message().to_string() }
+    })?;
+    for k in doc.keys() {
+        if !["format", "name", "kind", "version", "by", "about", "params", "groups", "blocks"].contains(&k.as_str()) {
+            return Err(at(src, k, format!("unknown key `{k}`")));
+        }
+    }
+    let format = doc.get("format").and_then(Value::as_integer).unwrap_or(FORMAT);
+    if format > FORMAT { return Err("this device needs a newer Togeda: update Togeda to open it".into()); }
+    let s = |k: &str| doc.get(k).and_then(Value::as_str).map(str::to_string);
+    let name = s("name").filter(|n| !n.trim().is_empty()).ok_or("the device has no `name`")?;
+    if name.chars().count() > 64 { return Err(at(src, "name", "the name is longer than 64 letters".into())); }
+    let kind = match doc.get("kind") {
+        None => "effect".to_string(),
+        Some(v) => v.as_str().map(str::to_string).ok_or_else(|| at(src, "kind", "kind is a word: effect".into()))?,
+    };
+    match kind.as_str() {
+        "effect" => {}
+        "instrument" | "midi" => return Err(at(src, "kind", format!("`{kind}` devices aren't here yet: only effects for now"))),
+        k => return Err(at(src, "kind", format!("unknown kind `{k}` (effect, instrument or midi)"))),
+    }
+    let version = match doc.get("version") {
+        None => 1,
+        Some(v) => v.as_integer().filter(|n| (1..=1_000_000_000).contains(n)).ok_or_else(|| at(src, "version", "version is a whole number from 1".into()))?,
+    };
+    let one_line = |x: String| x.replace(['\n', '\r'], " ");
+
+    // Params.
+    let mut params = Vec::new();
+    if let Some(t) = doc.get("params") {
+        let t = t.as_table().ok_or_else(|| at(src, "params", "`params` must be a table".into()))?;
+        for (id, v) in t {
+            let e = |m: String| at(src, id, format!("param `{id}`: {m}"));
+            if !ok_name(id) || RESERVED.contains(&id.as_str()) { return Err(e("names are lowercase letters, digits and _, and not in, sidechain, sr, beat, pi or out".into())); }
+            let p = v.as_table().ok_or_else(|| e("must be a table, like { range = [0, 1], default = 0.5 }".into()))?;
+            for k in p.keys() {
+                if !["range", "default", "unit", "curve", "step", "choices", "label"].contains(&k.as_str()) { return Err(e(format!("unknown key `{k}`"))); }
+            }
+            let label = p.get("label").and_then(Value::as_str).map(|l| one_line(l.to_string())).unwrap_or_else(|| title(id));
+            let unit = p.get("unit").and_then(Value::as_str).unwrap_or("").to_string();
+            if unit.contains(char::is_whitespace) || unit.len() > 8 { return Err(e("unit is one short word (ms, Hz, dB, %)".into())); }
+            let param = if let Some(c) = p.get("choices") {
+                let c: Vec<String> = c.as_array().ok_or_else(|| e("choices is a list of words".into()))?.iter().map(|x| x.as_str().map(|s| one_line(s.to_string()))).collect::<Option<_>>().ok_or_else(|| e("choices is a list of words".into()))?;
+                if c.len() < 2 || c.len() > 16 { return Err(e("2 to 16 choices".into())); }
+                let d = match p.get("default") {
+                    None => 0.0,
+                    Some(Value::String(s)) => c.iter().position(|x| x == s).ok_or_else(|| e(format!("default `{s}` isn't one of the choices")))? as f64,
+                    Some(v) => num(v).map(f64::round).filter(|n| *n >= 0.0 && *n < c.len() as f64).ok_or_else(|| e("default is one of the choices".into()))?,
+                };
+                Param { id: id.clone(), label, unit: String::new(), min: 0.0, max: (c.len() - 1) as f64, default: d, log: false, steps: c.len() as i64, choices: c }
+            } else {
+                let r = p.get("range").and_then(Value::as_array).filter(|a| a.len() == 2).and_then(|a| Some((num(&a[0])?, num(&a[1])?)))
+                    .ok_or_else(|| e("needs range = [low, high]".into()))?;
+                if !(r.0 < r.1) || !r.0.is_finite() || !r.1.is_finite() { return Err(e("range's low must be below its high".into())); }
+                let log = match p.get("curve").and_then(Value::as_str).unwrap_or("lin") { "lin" => false, "log" => true, c => return Err(e(format!("curve is lin or log, not `{c}`"))) };
+                if log && r.0 <= 0.0 { return Err(e("a log curve needs a range above 0".into())); }
+                let steps = match p.get("step").and_then(num) {
+                    Some(st) if st > 0.0 && st.is_finite() => { let n = ((r.1 - r.0) / st).round(); if n.is_finite() && n < 1024.0 { n as i64 + 1 } else { 0 } }
+                    Some(_) => return Err(e("step must be a number above 0".into())),
+                    None => 0,
+                };
+                let d = p.get("default").and_then(num).unwrap_or(r.0);
+                if !d.is_finite() || d < r.0 || d > r.1 { return Err(e(format!("default {d} is outside its range"))); }
+                Param { id: id.clone(), label, unit, min: r.0, max: r.1, default: d, log, steps, choices: vec![] }
+            };
+            params.push(param);
+        }
+    }
+    if params.len() > MAX_PARAMS { return Err(format!("{} params, at most {MAX_PARAMS}", params.len())); }
+
+    // Groups.
+    let mut groups = Vec::new();
+    if let Some(g) = doc.get("groups") {
+        let g = g.as_table().ok_or_else(|| at(src, "groups", "`groups` must be a table of name = [params]".into()))?;
+        for (gname, list) in g {
+            let ids: Vec<String> = list.as_array().and_then(|a| a.iter().map(|x| x.as_str().map(str::to_string)).collect::<Option<_>>())
+                .ok_or_else(|| at(src, gname, format!("group `{gname}` is a list of param names, like [\"time\", \"mix\"]")))?;
+            if let Some(bad) = ids.iter().find(|i| !params.iter().any(|p| &p.id == *i)) { return Err(at(src, gname, format!("group `{gname}`: no param `{bad}`"))); }
+            groups.push((gname.clone(), ids));
+        }
+    }
+
+    // Blocks.
+    let bt = doc.get("blocks").and_then(Value::as_table).ok_or("the device has no `[blocks]`")?;
+    if bt.len() > MAX_BLOCKS { return Err(format!("{} blocks, at most {MAX_BLOCKS}", bt.len())); }
+    let mut blocks: Vec<Block> = Vec::new();
+    let pnames: BTreeSet<&str> = params.iter().map(|p| p.id.as_str()).collect();
+    for (bname, v) in bt {
+        let e = |m: String| at(src, bname, format!("block `{bname}`: {m}"));
+        if !ok_name(bname) || (RESERVED.contains(&bname.as_str()) && bname != "out") { return Err(e("names are lowercase letters, digits and _, and not in, sidechain, sr, beat or pi".into())); }
+        if pnames.contains(bname.as_str()) { return Err(e("a param has the same name".into())); }
+        let b = v.as_table().ok_or_else(|| e("must be a table, like { kind = \"gain\", db = -6 }".into()))?;
+        let kname = b.get("kind").and_then(Value::as_str).ok_or_else(|| e("needs a kind".into()))?;
+        let k = KINDS.iter().find(|k| k.name == kname).ok_or_else(|| {
+            let near = KINDS.iter().map(|k| k.name).min_by_key(|n| lev(n, kname)).unwrap_or("gain");
+            e(format!("unknown block `{kname}` (did you mean `{near}`?)"))
+        })?;
+        let mut option = "-".to_string();
+        if let Some((oname, vals, d)) = k.option {
+            let v = b.get(oname);
+            option = if vals.is_empty() {
+                let lim = if kname == "delay" { 4000.0 } else { 1000.0 };
+                let n = v.map(|v| num(v).ok_or_else(|| e(format!("{oname} is a number")))).transpose()?.unwrap_or_else(|| d.parse().unwrap());
+                if !(1.0..=lim).contains(&n) { return Err(e(format!("{oname} is 1 to {lim}"))); }
+                format!("{n}")
+            } else {
+                let s = v.map(|v| v.as_str().map(str::to_string).ok_or_else(|| e(format!("{oname} is one of {}", vals.join(", "))))).transpose()?.unwrap_or_else(|| d.to_string());
+                if !vals.contains(&s.as_str()) { return Err(e(format!("{oname} is one of {}, not `{s}`", vals.join(", ")))); }
+                s
+            };
+        }
+        for key in b.keys() {
+            if key != "kind" && k.option.is_none_or(|(o, _, _)| o != key) && !k.inputs.iter().any(|(n, _)| n == key) {
+                let all: Vec<&str> = k.inputs.iter().map(|(n, _)| *n).chain(k.option.map(|o| o.0)).collect();
+                return Err(e(format!("`{kname}` has no `{key}` (it takes {})", if all.is_empty() { "nothing".to_string() } else { all.join(", ") })));
+            }
+        }
+        let mut inputs = Vec::new();
+        for (iname, d) in k.inputs {
+            let text = match b.get(*iname) {
+                None => d.to_string(),
+                Some(Value::String(s)) => s.clone(),
+                Some(Value::Boolean(x)) => if *x { "1".into() } else { "0".into() },
+                Some(v) => num(v).map(|n| format!("{n}")).ok_or_else(|| e(format!("{iname} is a number or an expr in quotes")))?,
+            };
+            let ast = expr::parse(&text).map_err(|m| e(format!("{iname}: {m}")))?;
+            inputs.push((iname.to_string(), ast));
+        }
+        blocks.push(Block { name: bname.clone(), kind: kname.to_string(), option, inputs });
+    }
+    let Some(out_i) = blocks.iter().position(|b| b.name == "out") else { return Err("the device needs a block called `out`: what it plays".into()) };
+
+    // Names in exprs, and the order blocks run in: a block runs after the blocks it reads, except a delay's inputs
+    // (a delay plays what it was given before, so feedback through a delay is fine).
+    let bidx: BTreeMap<&str, usize> = blocks.iter().enumerate().map(|(i, b)| (b.name.as_str(), i)).collect();
+    let mut deps: Vec<BTreeSet<usize>> = vec![BTreeSet::new(); blocks.len()];
+    for (i, b) in blocks.iter().enumerate() {
+        for (iname, a) in &b.inputs {
+            let mut ns = Vec::new();
+            expr::names(a, &mut ns);
+            for n in ns {
+                if pnames.contains(n.as_str()) || ["in", "sidechain", "sr", "beat", "pi"].contains(&n.as_str()) { continue; }
+                let Some(&j) = bidx.get(n.as_str()) else {
+                    return Err(at(src, &b.name, format!("block `{}`: {iname}: unknown name `{n}`", b.name)));
+                };
+                if b.kind != "delay" { deps[i].insert(j); }
+            }
+        }
+    }
+    let mut order = Vec::new();
+    let mut state = vec![0u8; blocks.len()]; // 0 new, 1 visiting, 2 done
+    fn visit(i: usize, deps: &[BTreeSet<usize>], st: &mut [u8], order: &mut Vec<usize>, path: &mut Vec<usize>) -> Result<(), Vec<usize>> {
+        if st[i] == 2 { return Ok(()); }
+        if st[i] == 1 { let from = path.iter().position(|x| *x == i).unwrap_or(0); return Err(path[from..].to_vec()); }
+        st[i] = 1; path.push(i);
+        for &j in &deps[i] { visit(j, deps, st, order, path)?; }
+        path.pop(); st[i] = 2; order.push(i);
+        Ok(())
+    }
+    for i in 0..blocks.len() {
+        if let Err(cycle) = visit(i, &deps, &mut state, &mut order, &mut Vec::new()) {
+            let names: Vec<&str> = cycle.iter().map(|&c| blocks[c].name.as_str()).collect();
+            return Err(at(src, names[0], format!("blocks {} feed each other with no delay between them", names.join(" → "))));
+        }
+    }
+    let blocks: Vec<Block> = order.iter().map(|&i| blocks[i].clone()).collect();
+    let output = order.iter().position(|&i| i == out_i).unwrap();
+
+    // CPU estimate (DEV-4).
+    let mut cost = 0.0;
+    for b in &blocks {
+        cost += 2.0 * KINDS.iter().find(|k| k.name == b.kind).unwrap().cost;
+        for (_, a) in &b.inputs { cost += 2.0 * EXPR_NS * nodes(a) as f64; }
+    }
+    if cost > BUDGET_NS { return Err(format!("too heavy: about {:.0} % of a core at 48 kHz (at most 5 %): fewer blocks or shorter exprs", cost / BUDGET_NS * 5.0)); }
+
+    // The VM's limits (stack, length), per input, so `program` can't fail later.
+    {
+        let pidx: BTreeMap<&str, usize> = params.iter().enumerate().map(|(i, p)| (p.id.as_str(), i)).collect();
+        let bidx: BTreeMap<&str, usize> = blocks.iter().enumerate().map(|(i, b)| (b.name.as_str(), i)).collect();
+        let name = |n: &str| namer(n, &pidx, &bidx);
+        for b in &blocks {
+            for (iname, a) in &b.inputs {
+                expr::rpn(a, &name).map_err(|m| at(src, &b.name, format!("block `{}`: {iname}: {m}", b.name)))?;
+            }
+        }
+    }
+
+    let tail = blocks.iter().filter(|b| ["delay", "comb", "allpass"].contains(&b.kind.as_str())).map(|b| b.option.parse::<f64>().unwrap_or(0.0) / 1000.0 + 2.0).fold(0.0, f64::max).min(10.0);
+    Ok(Device {
+        name: one_line(name), kind, version, by: one_line(s("by").unwrap_or_default()), about: one_line(s("about").unwrap_or_default()),
+        params, groups, blocks, output, tail, cost_ns: cost, source: src.to_string(),
+    })
+}
+
+fn namer(n: &str, pidx: &BTreeMap<&str, usize>, bidx: &BTreeMap<&str, usize>) -> Option<String> {
+    match n { "in" => Some("i".into()), "sidechain" => Some("s".into()), "sr" => Some("sr".into()), "beat" => Some("beat".into()),
+        n => pidx.get(n).map(|i| format!("p{i}")).or_else(|| bidx.get(n).map(|i| format!("n{i}"))) }
+}
+
+fn nodes(a: &expr::Ast) -> usize {
+    use expr::Ast::*;
+    match a { Num(_) | Name(_) => 1, Neg(x) | Not(x) => 1 + nodes(x), Bin(_, l, r) => 1 + nodes(l) + nodes(r), Sel(c, x, y) => 1 + nodes(c) + nodes(x) + nodes(y), Call(_, xs) => 1 + xs.iter().map(nodes).sum::<usize>() }
+}
+
+fn lev(a: &str, b: &str) -> usize {
+    let b: Vec<char> = b.chars().collect();
+    let mut prev: Vec<usize> = (0..=b.len()).collect();
+    for (i, ca) in a.chars().enumerate() {
+        let mut cur = vec![i + 1];
+        for (j, cb) in b.iter().enumerate() { cur.push((prev[j] + usize::from(ca != *cb)).min(prev[j + 1] + 1).min(cur[j] + 1)); }
+        prev = cur;
+    }
+    prev[b.len()]
+}
+
+impl Device {
+    /// The program text (see the module's notes), with `values` (normalised, one per param) when given.
+    pub fn program(&self, values: Option<&[f64]>) -> String {
+        let pidx: BTreeMap<&str, usize> = self.params.iter().enumerate().map(|(i, p)| (p.id.as_str(), i)).collect();
+        let bidx: BTreeMap<&str, usize> = self.blocks.iter().enumerate().map(|(i, b)| (b.name.as_str(), i)).collect();
+        let name = |n: &str| namer(n, &pidx, &bidx);
+        let mut o = format!("TDV1\nname {}\nby {}\nversion {}\ntail {}\n", self.name, self.by, self.version, self.tail);
+        for p in &self.params {
+            o += &format!("param {} {} {} {} {} {} {} {}\n", p.id, p.min, p.max, p.default, if p.log { "log" } else { "lin" }, p.steps, if p.unit.is_empty() { "-" } else { &p.unit }, p.label);
+            for c in &p.choices { o += &format!("choice {c}\n"); }
+        }
+        for b in &self.blocks {
+            o += &format!("node {} {}\n", b.kind, b.option);
+            for (slot, (_, a)) in b.inputs.iter().enumerate() {
+                let (t, _) = expr::rpn(a, &name).expect("checked by read");
+                o += &format!("in {slot} {}\n", t.join(" "));
+            }
+        }
+        o += &format!("output {}\n", self.output);
+        if let Some(v) = values { o += &format!("values {}\n", v.iter().map(|x| format!("{x}")).collect::<Vec<_>>().join(" ")); }
+        o += "source\n";
+        o += &self.source;
+        o
+    }
+    /// The defaults, normalised.
+    pub fn defaults(&self) -> Vec<f64> { self.params.iter().map(|p| p.norm(p.default)).collect() }
+}
+
+/// The device file inside saved settings (what follows `source`).
+pub fn source_of(program: &str) -> Option<&str> {
+    let i = program.find("\nsource\n")?;
+    Some(&program[i + 8..])
+}
+/// The normalised values in saved settings, if the engine wrote them.
+pub fn values_of(program: &str) -> Option<Vec<f64>> {
+    let end = program.find("\nsource\n").unwrap_or(program.len());
+    program[..end].lines().find_map(|l| l.strip_prefix("values ")).map(|v| v.split_whitespace().filter_map(|x| x.parse().ok()).collect())
+}
+
+/// The device file with its `version` set to `v`: the parsed root key, so quoted keys and lines inside multi-line
+/// strings can't fool it, with the rest of the file kept as written.
+pub fn with_version(src: &str, v: i64) -> String {
+    match src.parse::<toml_edit::DocumentMut>() {
+        Ok(mut doc) => {
+            match doc.get_mut("version").and_then(|i| i.as_value_mut()) {
+                // Keep the old value's spacing and comment (`version = 1 # release`).
+                Some(old) => { let decor = old.decor().clone(); *old = v.into(); *old.decor_mut() = decor; }
+                None => doc["version"] = toml_edit::value(v),
+            }
+            doc.to_string()
+        }
+        Err(_) => src.to_string(), // read() reports what's wrong with it
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    pub const DUCK: &str = r#"name = "Ducking Delay"
+version = 3
+by = "Claude"
+[params]
+time   = { range = [10, 1000], unit = "ms", default = 375, curve = "log" }
+wobble = { range = [0, 1], default = 0.2 }
+duck   = { range = [0, 24], unit = "dB", default = 9 }
+mode   = { choices = ["Clean", "Tape"], default = "Clean" }
+[blocks]
+out = { kind = "mix", dry = "in", wet = "sat * db(-duck * env)" }
+lfo = { kind = "lfo", shape = "sine", rate = 0.3 }
+dly = { kind = "delay", max_ms = 2000, time = "time * (1 + wobble * 0.02 * lfo)", feedback = "0.35 + 0.1 * out" }
+sat = { kind = "saturate", input = "dly", drive = "mode == 1 ? 6 : 0" }
+env = { kind = "follower", input = "sidechain", attack = 5, release = 120 }
+"#;
+
+    #[test]
+    fn a_device_compiles_in_running_order() {
+        let d = read(DUCK).unwrap();
+        let order: Vec<&str> = d.blocks.iter().map(|b| b.name.as_str()).collect();
+        let pos = |n: &str| order.iter().position(|x| *x == n).unwrap();
+        assert!(pos("sat") > pos("dly") && pos("out") > pos("env") && pos("out") > pos("sat"));
+        assert_eq!(d.output, pos("out"));
+        let p = d.program(Some(&d.defaults()));
+        assert!(p.starts_with("TDV1\nname Ducking Delay\nby Claude\nversion 3\ntail 4\n"));
+        assert!(p.contains("param time 10 1000 375 log 0 ms Time\n"));
+        assert!(p.contains("param mode 0 1 0 lin 2 - Mode\nchoice Clean\nchoice Tape\n"));
+        assert_eq!(source_of(&p), Some(DUCK));
+        assert_eq!(values_of(&p).unwrap().len(), 4);
+    }
+
+    #[test]
+    fn feedback_through_a_delay_is_fine_but_not_elsewhere() {
+        let bad = "name = \"Loop\"\n[blocks]\na = { kind = \"gain\", input = \"b\" }\nb = { kind = \"gain\", input = \"a\" }\nout = { kind = \"mix\", dry = \"b\" }\n";
+        let e = read(bad).unwrap_err();
+        assert!(e.contains("feed each other") && e.starts_with("line 3:"), "{e}");
+    }
+
+    #[test]
+    fn mistakes_name_the_line() {
+        let e = read("name = \"X\"\n[blocks]\nout = { kind = \"revrb\" }\n").unwrap_err();
+        assert_eq!(e, "line 3: block `out`: unknown block `revrb` (did you mean `delay`?)");
+        let e = read("name = \"X\"\n[blocks]\nout = { kind = \"gain\", db = \"vol\" }\n").unwrap_err();
+        assert_eq!(e, "line 3: block `out`: db: unknown name `vol`");
+        let e = read("name = \"X\"\n[blocks]\nout = { kind = \"gain\", speed = 2 }\n").unwrap_err();
+        assert!(e.contains("`gain` has no `speed` (it takes input, db)"), "{e}");
+        assert!(read("name = \"X\"\n[blocks]\nx = { kind = \"gain\" }\n").unwrap_err().contains("called `out`"));
+        assert!(read("name = \"X\"\nkind = \"instrument\"\n[blocks]\nout = { kind = \"gain\" }\n").unwrap_err().contains("only effects"));
+        assert!(read("format = 9\nname = \"X\"\n").unwrap_err().contains("newer Togeda"));
+    }
+
+    #[test]
+    fn too_heavy_devices_are_refused() {
+        let mut s = "name = \"Heavy\"\n[blocks]\nout = { kind = \"gain\", input = \"f0\" }\n".to_string();
+        for i in 0..60 { s += &format!("f{i} = {{ kind = \"filter\", input = \"{}\" }}\n", if i == 59 { "in".into() } else { format!("f{}", i + 1) }); }
+        assert!(read(&s).unwrap_err().contains("too heavy"));
+    }
+
+    #[test]
+    fn params_map_both_ways() {
+        let d = read(DUCK).unwrap();
+        let t = &d.params[0];
+        assert!((t.plain(t.norm(375.0)) - 375.0).abs() < 1e-9);
+        assert_eq!(t.text(375.0), "375 ms");
+        assert_eq!(d.params[3].text(1.0), "Tape");
+    }
+
+    #[test]
+    fn version_is_written_in() {
+        assert_eq!(with_version("name = \"A\"\nversion = 2\n", 3), "name = \"A\"\nversion = 3\n");
+        assert_eq!(with_version("version = 1 # release\nname = \"A\"\n", 2), "version = 2 # release\nname = \"A\"\n");
+        assert_eq!(read(&with_version("name = \"A\"\n[blocks]\nout = { kind = \"gain\" }\n", 2)).unwrap().version, 2);
+        assert_eq!(read(&with_version("\"version\" = 1\nname = \"A\"\n[blocks]\nout = { kind = \"gain\" }\n", 2)).unwrap().version, 2);
+        let tricky = "name = \"\"\"A\nversion = 1\n\"\"\"\n[blocks]\nout = { kind = \"gain\" }\n";
+        let d = read(&with_version(tricky, 2)).unwrap();
+        assert_eq!((d.version, d.name.as_str()), (2, "A version = 1 "), "the line inside the name is left alone");
+        let multi = "name = \"\"\"A\nB\"\"\"\n[blocks]\nout = { kind = \"gain\" }\n";
+        assert_eq!(read(&with_version(multi, 4)).unwrap().version, 4);
+    }
+    #[test]
+    fn a_file_past_the_vms_limits_or_with_bad_numbers_is_refused_by_read() {
+        let dev = |blocks: &str| format!("name = \"X\"\n[params]\nmix = {{ range = [0, 1] }}\n[blocks]\n{blocks}\n");
+        let nested = (0..33).map(|_| "(in+").collect::<String>() + "in" + &")".repeat(33);
+        let e = read(&dev(&format!("out = {{ kind = \"gain\", input = \"{nested}\" }}"))).unwrap_err();
+        assert!(e.contains("block `out`: input"), "{e}");
+        let flat = vec!["in"; 140].join("+");
+        let e = read(&dev(&format!("out = {{ kind = \"gain\", input = \"{flat}\" }}"))).unwrap_err();
+        assert!(e.contains("too long") || e.contains("too heavy"), "{e}");
+        let pow = vec!["2"; 300].join("^");
+        assert!(read(&dev(&format!("out = {{ kind = \"gain\", input = \"{pow}\" }}"))).is_err());
+        assert!(read(&dev("out = { kind = \"gain\", input = \"in * 1e400\" }")).is_err());
+        let bad_default = "name = \"X\"\n[params]\nm = { choices = [\"A\", \"B\"], default = 1.6 }\n[blocks]\nout = { kind = \"gain\" }\n";
+        assert!(read(bad_default).is_err(), "1.6 rounds to 2, past the last choice");
+        let tiny_step = "name = \"X\"\n[params]\nm = { range = [0, 1], step = 1e-30 }\n[blocks]\nout = { kind = \"gain\" }\n";
+        assert_eq!(read(tiny_step).unwrap().params[0].steps, 0);
+        assert!(read("name = \"X\"\nversion = 2147483648\n[blocks]\nout = { kind = \"gain\" }\n").is_err());
+        assert!(read("name = \"X\"\nkind = true\n[blocks]\nout = { kind = \"gain\" }\n").is_err());
+        assert!(read("name = \"X\"\n[params]\nm = { range = [0, 1] }\n[groups]\ng = [\"m\", 7]\n[blocks]\nout = { kind = \"gain\" }\n").is_err());
+    }
+
+}

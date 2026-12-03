@@ -245,6 +245,38 @@ well under a second for a few chains. `--dry` leaves them out.
   `fx … omni 1 link` then `auto` on the linked lane. Don't add another plug-in to do what Omnisphere does.
 - Drums too, when the person asks for Omnisphere: its percussion patches, a track per sound.
 
+## Devices you build (user devices)
+
+When the person asks for an effect no plug-in they have does ("a delay that ducks under the kick"), write a
+device: a `.togeda-device` file (TOML) of Togeda's own blocks plus one-sample math. It runs as the plug-in
+`Togeda:Device` and lives inside the project, so collaborators hear it with nothing to install. Effects only
+for now (no instruments or MIDI devices yet).
+
+```toml
+name = "Ducking Delay"
+by = "Claude"
+[params]                       # the knobs, in this order
+time   = { range = [10, 1000], unit = "ms", default = 375, curve = "log" }
+duck   = { range = [0, 24], unit = "dB", default = 9 }
+mode   = { choices = ["Clean", "Tape"], default = "Clean" }
+[blocks]                       # any order; `out` is what it plays
+dly = { kind = "delay", max_ms = 2000, time = "time", feedback = 0.4 }
+env = { kind = "follower", input = "in", attack = 5, release = 200 }
+sat = { kind = "saturate", input = "dly", drive = "mode == 1 ? 6 : 0" }
+out = { kind = "mix", dry = "in", wet = "sat * db(-duck * env * 4)" }
+```
+
+- `togeda device blocks` lists the blocks, their inputs and the expr functions. Inputs are numbers or exprs
+  in quotes reading params, blocks, `in`, `sidechain` (silence for now), `sr`, `beat`.
+- Only a `delay` may feed back into the blocks before it; any other loop is refused.
+- `togeda device check <file>` names the line of a mistake; `togeda device test <file> [--in <audio>]`
+  plays it and gives level, DC, how long it rings and its CPU. Run test after every change and fix what it
+  flags before you add it.
+- `togeda device <p> <track> add <file>` adds it (one commit); `edit <n> <file>` replaces it with the next
+  version (knobs of the same name keep their settings); `show <n>` prints its file. `togeda device save
+  <file>` puts it in the person's My Devices (only when asked); `device list` lists them.
+- Keep it light: at most 64 blocks and 32 knobs, and a CPU budget of 5 % of a core.
+
 ## Be careful
 
 - Every write saves at once (the file before your run goes to

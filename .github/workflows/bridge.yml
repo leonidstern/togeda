@@ -65,6 +65,7 @@ jobs:
       - run: build/take-file-test
       - run: build/wav-test
       - run: build/chain-safety-test
+      - run: build/device-host-test
       - run: native/tests/build-vst3-sample.sh "$RUNNER_TEMP/vst3"
       - run: node native/tests/bridge-e2e.mjs build/daw-bridge-headless vst3,clap,test
         env:
