@@ -9,10 +9,11 @@ A new project in the Togeda app is yours alone, on your Mac. When you're
 ready, choose **Share › Put Online and Share**. See
 [Share](01-getting-started.md#share).
 
-Then every change you make goes online as you make it, and people with the
-link hear the newest version. Offline for a while? Your changes wait on your
-computer and go online when you're back. The info bar shows how many are
-still to go.
+Then your changes go online a few seconds after you stop, and at once when
+you save a version or send a review, so people with the link hear the newest
+version. Their comments come into your Chat within seconds. Offline for a
+while? Your changes wait on your computer and go online when you're back.
+The info bar says **Online copy up to date**, **Sending…** or **Offline**.
 
 ## Who can do what
 
@@ -475,8 +476,9 @@ review.
 opens the History panel, and its **Versions** tab lists them. People who
 can only listen or comment see just this list.
 
-- A version is saved two minutes after people stop editing, with who
-  edited and when.
+- The Togeda app saves automatic versions on your Mac as you work. Online,
+  the list has the versions you name and the ones your reviews were sent
+  from.
 - **Save Version…** saves a named version now. In the Togeda app it also
   makes the version's mix and uploads it, so everyone can listen to it in a
   browser. The toolbar shows how far it is.
@@ -488,8 +490,8 @@ can only listen or comment see just this list.
 ![Ben deleted the Keys; Anna restores the version saved before](videos/history.mp4)
 
 Named versions are kept as long as the project exists. Automatic versions
-from the last 30 days are all kept. Before that, the last one of each day
-stays.
+saved online before December 2026 stay too: from the last 30 days all of
+them, before that the last one of each day.
 
 A version's **···** menu has **Rename…** and **Delete Version…**, for
 the project's owner. An automatic version you rename counts as named, so

@@ -48,8 +48,7 @@ One Cargo workspace at the root (`Cargo.toml`, one `Cargo.lock`, one `rust-toolc
 | `crates/editor_core` | `togeda-editor-core` | The editor without GPUI: opening a project for the engine, clip edits and save jobs, selected time, lane, piano roll and Session View geometry, mixer values, timecode | project, applink, snapshot |
 | `crates/project` | `togeda-project` | Reads and edits a `.togeda` (Loro) in plain Rust, same rules as `web/src/arrange/model.ts` | none of ours |
 | `crates/snapshot` | `togeda-snapshot` | Writes the engine's ESN1 snapshot from a project | project, applink |
-| `crates/wire` | `togeda-wire` | The relay protocol defined once: PROTOCOL, frame types, refusal reasons, frame layout; no dependencies; also a path dependency of `services/` (its Dockerfile copies it) | none |
-| `crates/sync` | `togeda-sync` | Sync with the relay and the api | wire |
+| `crates/sync` | `togeda-sync` | The api client: a project's docs over plain calls (`docs.rs` push/pull), versions, uploads, the outbox; `PROTOCOL` (`consts.rs`) | none of ours |
 | `crates/applink` | `togeda-applink` | Client of the engine: direct connections in this process, or its loopback WebSocket | none of ours |
 | `crates/cli` | `togeda-cli` | The Rust `togeda` command line (binary `togeda`) | project |
 | `crates/video` | `togeda-video` | Picture decoding with AVFoundation, frame cache, a fake source for tests | none of ours |
@@ -120,7 +119,7 @@ In the editor (`crates/app/src/picture.rs`, `picture_mount.rs`), as the guide's 
 - **Pins**: **Pin**, then a click on a spot or a drag over a box, then the comment (Enter or **Comment**; Esc or
   **Cancel** drops it). It's a time comment at the playhead with the `spot` piece, as `collab.ts` `commentOnPicture`
   writes it. Pins show on their frame, numbered as in the Chat, a dot while playing; drag your own to move it
-  (`Editor::move_spot`: only the author, as the relay allows). Pins are read again only when the doc changes. Not here
+  (`Editor::move_spot`: only the author, as the api's comment rules allow). Pins are read again only when the doc changes. Not here
   yet: sizing a box from its edges, the faded pin through the rest of its shot, and opening a pin's card from it.
 
 ## Waveforms and deep zoom
@@ -337,7 +336,7 @@ tracks have no meter in the timeline header). Main's automation lanes are built 
 - **Only on this computer** (the api doesn't know the project's id): **Put Online and Share**. By default a clean
   copy goes up under a new id (`clean_song`: the project as it is now, only the audio it plays, a Not sent list
   with **Choose Files…**); **Include history** puts the project itself online with its named versions. The api
-  makes the project, the docs go up through the relay (`crates/sync` `RelayClient`), each audio file is claimed
+  makes the project, the docs go up through the api (`sync::docs::push`, in pieces), each audio file is claimed
   (`blobs/check`), sent to the media edge (`sync::Edge`) and completed. A clean copy is noted in the app's state
   (`togeda.sharedCopies`), so Share opens its people and link from then on. Then the window moves to the copy, as
   the web does (`crates/editor_core/src/share_copy.rs`, web `shareCopy.ts`): `put_online` hands back the copy's docs
@@ -358,7 +357,7 @@ tracks have no meter in the timeline header). Main's automation lanes are built 
   vector). The run asks the window for what it uses now and repeats until nothing new came in, saves the file once
   to prove it takes writes, calls `POST /v1/projects/{id}/stop-sharing {delete}`, and only then gives the open
   project a new id in the same file and folder (history, comments and versions stay; the window keeps playing it,
-  and leaves its relay rooms). A failure before the server answers leaves the online project as it was and the
+  and stops sending to the online copy). A failure before the server answers leaves the online project as it was and the
   sheet's line says what failed; files that can't come down are named and **Stop Sharing Anyway** goes on without
   them. The app's projects list names the project again (`with_local`). Not done: the app's own id-to-folder index
   (song-folders.json) isn't told about the new id, and it isn't offered from the "(before sharing)" project, whose
@@ -368,17 +367,19 @@ tracks have no meter in the timeline header). Main's automation lanes are built 
   only the new id is written, with a last look for files a collaborator added meanwhile. A close request with no clear
   answer is checked against the server (404/410: closed) and else reported as unknown, never as unchanged.
 
-The services are the one environment's; `TOGEDA_API_URL`, `TOGEDA_RELAY_URL`, `TOGEDA_MEDIA_URL`,
+The services are the one environment's; `TOGEDA_API_URL`, `TOGEDA_MEDIA_URL`,
 `TOGEDA_WEB_ORIGIN`, `TOGEDA_SUPABASE_URL` and `TOGEDA_SUPABASE_KEY` name a local stack, and `TOGEDA_DEV_USER` is
-its sign-in (no browser). Tests use a local fake api and edge and `sync::fake::FakeRelay`, never a real service.
-Working together (`crates/app/src/collab.rs`): once the app is connected, a window whose project is online under its
-own id (it went up with its history, or opened as an online project) and that the signed-in person can open joins its
-two rooms, the project's and the comments' (`share::rooms`), on the app connection's runtime. Edits flow both ways
-(a remote one re-reads the song, tells every panel and saves the file), edits from earlier sessions of the window on
-this Mac go up as the person's (`share::own_peers`, web adoptPeers), the status line says "Saved", "Saving 2
-changes…" or "Offline", and Put Online and Share asks the window to check again
-(`collab::recheck`). The window sends no presence of its own and shows nobody else's (Leo 2026-12-03: nobody else edits
-a project); the relay's join presence (`{user}`) stays for its alone/batching rules until the relay goes.
+its sign-in (no browser). Tests use a local fake api and edge with `sync::fake_docs::FakeDocs` behind the docs routes,
+never a real service.
+The online copy (`crates/app/src/push.rs`; no relay since 2026-12-03): once the app is connected, a window whose
+project is online under its own id (it went up with its history, or opened as an online project) and that the
+signed-in person can open (`share::online_here`) keeps that copy current over plain api calls on the app connection's
+runtime. The first look asks by version vector (what came meanwhile, and where the server stands); then the owner's
+edits go up 10 s after the last one (at most once every 30 s), at once after a `push::recheck` (Put Online, a named
+version, Send for Review, Bring In) and when the window closes; the person's comments within 2 s; and both docs are
+asked for every 15 s in front, 60 s behind (comments from the listen page, the owner's edits from another Mac; what
+comes in re-reads the song, tells every panel and saves the file). Anyone but the owner sees the project View only.
+The status line says "Online copy up to date", "Sending…" or "Offline".
 Not here yet: voice notes and plug-in settings don't go up, and uploads run in the editor
 (not the app's upload queue). Make New Link is the web's still.
 

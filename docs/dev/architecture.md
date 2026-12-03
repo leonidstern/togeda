@@ -5,12 +5,11 @@
 | `native/` | All the C++ in one CMake tree, a library per folder (see [bridge.md](bridge.md)): `rt` the audio engine, `media`, `io`, `plugin_host`, `services`, `wire`, `base`, `capi` (the GPUI app's C interface), `helpers`, `tools`, `tests` | C++20, Objective-C++, CMake |
 | `native/media`, `native/tools/daw_media.cpp` | Media library (decode, SHA-256, peaks, Opus proxies, FLAC takes, latency calibration): in the Togeda app's media connection, `daw-media` for media-jobs | C++20; dr_libs (MIT-0), libopus and libFLAC (BSD) |
 | `crates/` | The native Mac editor and its tools: the GPUI editor, the project reader and writer, the Rust `togeda` command line, the engine and Swift shell glue; one Cargo workspace at the root, see [native.md](native.md) | Rust, Swift |
-| `services/relay` | Sync relay: WebSocket rooms (section 6 of collab-data) | Rust |
-| `services/api` | REST API, runs `db/migrations` at start-up | Rust |
+| `services/api` | REST API, runs `db/migrations` at start-up; a project's docs (`docs.rs`) | Rust |
 | `services/media-jobs` | Upload verification, peaks, Opus proxies (runs `daw-media`); daily storage cleanup (trash after 30 days, unused blobs, stale uploads) | Rust |
-| `services/common` | Shared start-up code (logging, `/healthz`, shutdown) | Rust |
+| `services/common` | Shared start-up code (logging, `/healthz`, shutdown), sign-in, the docs' history and packing (`history.rs`) and comment rules (`comments.rs`) | Rust |
 | `web/` | The pages browsers open: listen, review, album, waitlist, sign-in (React with React Aria, styled with Tailwind 4; colours in `src/theme.css`) | TypeScript, Vite |
-| `edge/media/` | The only door to R2: token-checked downloads (CD-83), uploads to staging (CD-78), internal routes for media-jobs, the relay and the api | TypeScript, Cloudflare Worker |
+| `edge/media/` | The only door to R2: token-checked downloads (CD-83), uploads to staging (CD-78), internal routes for media-jobs and the api | TypeScript, Cloudflare Worker |
 | `edge/pages/` | Pages Functions for the web app: a pasted `/p/…` or `/r/…` link gets preview tags (project name, who shared it, the card the sharer's page drew, `web/src/shareCard.ts`) from the api (`services/api/src/links.rs`) | TypeScript, Cloudflare Pages Functions |
 | `web/src/arrange/` | What the listen and review pages read of a project: `model.ts` (the shared document), `collab.ts` (comments), `ui/` (the Chat panel, menus, toasts) | TypeScript |
 | `web/src/media/` | The listen and review pages' media client: the mix stream, voice notes and their uploads | TypeScript |
@@ -33,32 +32,42 @@ A project link (`/p/<id>`) is served by `arrange.html`, which loads `listen/boot
 `listen/main.tsx` (page `listen/App.tsx`, bar and stage `listen/Listen.tsx`, the mix's `<audio>` in
 `listen/player.ts`). The web editor, its timeline (CanvasKit), engine client and bridge client are deleted
 (2026-12-02): making happens in the Togeda app. The view shares the model, `collab.ts`, `ui/Collab.tsx` and
-`sync/client.ts` (Loro) with the review pages; the comments' panel reads `LISTEN` from `listen/player.ts` for a
+`listen/docs.ts` (Loro over api calls) with the review pages; the comments' panel reads `LISTEN` from `listen/player.ts` for a
 version's Listen.
 
-## Collaboration
+## Sharing: a project's docs over api calls
 
-A project is one Loro document (CRDT). Each browser edits its own copy and
-sends changes through the relay (`services/relay`), which keeps the document
-in Postgres and passes changes to everyone in the room. Presence (cursors,
-playheads) goes through the same socket. A browser alone in a project sends
-no presence (joining says it once, and it all goes out when someone comes),
-sends its edits together at most every 2 s, and a tab hidden for 10 minutes
-with everything saved closes its sockets until it's shown, so the relay can
-unload the room (`web/src/sync/client.ts`). Plug-in slots, racks, Session View
-slots and warp markers are stored as flat keys so that edits by two people at
-once merge instead of overwriting each other.
+A project is two Loro documents (CRDT): the project and its comments. Since
+2026-12-03 there is no relay and nobody else edits a project (Leo: sharing is
+for listening and reviewing). The owner's Mac sends the project doc; anyone
+who may comment sends their comments; everyone reads both by asking now and
+then (`services/api/src/docs.rs`, Rust client `crates/sync/src/docs.rs`, page
+`web/src/listen/docs.ts`):
 
-The relay passes each change on as soon as it has checked it, and writes it
-to Postgres behind that: one writer task puts everything in flight (all rooms,
-and every change a busy room took meanwhile) into one statement. The sender's
-ack, and so its "Saved", comes only after the write; until then the change
-stays in its IndexedDB and goes again after a reconnect. Presence never waits
-for a write, and history packing runs off the room's task. Moves in a
-plug-in's own window (12-20 a second) are committed and stored locally as
-they come, but go out to the relay together at most every 250 ms, the last
-one 250 ms after the last move (`SyncClient.sendSlowly`, `bridge/panel.ts`
-saveParam).
+- `POST /v1/projects/{id}/docs/{project|comments}/updates`: one Loro update
+  (at most 1 MB; bigger histories go in pieces). The project doc only from
+  its owner, the comments doc from anyone who comments, under the comment
+  rules (CD-90, `services/common/src/comments.rs`). It must start where the
+  server's copy ends (else 409 `{error: "missing", vv}`: send from there),
+  a peer belongs to the first user who sent it (CD-55), and it is written to
+  `update_log` under the project's advisory lock before the answer
+  `{seq, vv}`.
+- `GET …/updates?after=<seq>`: the rows after a seq (304 when none,
+  `{reset: true}` when they were packed away), or `?vv=<hex>`: what a doc at
+  that version vector lacks, with the server's version vector.
+- `GET /v1/projects/{id}/snapshot` says its seq in `X-Seq`, where a page's
+  asking starts.
+
+The Mac app (`crates/app/src/push.rs`) sends the owner's edits 10 s after the
+last one (at most once every 30 s), at once after Put Online, a named version,
+Send for Review or Bring In, and when the window closes; its own comments
+within 2 s; and asks for both docs every 15 s in front, 60 s behind. The
+status line says "Online copy up to date", "Sending…" or "Offline". The listen
+page asks every 15 s while in front and sends its comments within half a
+second. Docs stay open in the api's memory for a while and are caught up from
+the rows after their seq before each use. Plug-in slots, racks, Session View
+slots and warp markers are stored as flat keys, so edits from two of the
+owner's Macs merge.
 
 Delete Time and Insert Silence don't rewrite positions: they add to a root
 counter `dt:<id>` per clip, section and automation point, and a position is
@@ -71,24 +80,26 @@ the next edit of that lane deletes them.
 ### Keeping the database small
 
 - **Packed history (CD-58).** Every change is written to `update_log`.
-  After 1,000 changes, 10 minutes after the first new one, or when the room
-  closes, the relay writes the whole document with its history to R2
+  Once 1,000 rows are past the newest snapshot, the api (on a task of its own,
+  `common::history::pack`) writes the whole document with its history to R2
   (`doc/<project>/<doc>/<seq>`, through the edge's internal routes), reads it
   back, opens it in a fresh document and checks it holds every change, and
-  only then records it in `snapshots`, under the room's lease. Two
+  only then records it in `snapshots`, under the project's advisory lock
+  (nothing happens when another pack recorded a newer one meanwhile). Two
   generations stay, as Ardour keeps a .bak: the new snapshot, the one before
   it and every row after that one; older snapshots and rows go in the same
-  transaction. A room (and a version preview in the api) opens the newest
-  snapshot plus the rows after it; when that snapshot won't open, it opens
-  the one before plus its rows, logs "FELL BACK", and the room packs a good
-  one at once (`services/common/src/history.rs`). 1,200 small edits are
+  transaction. The api opens the newest snapshot plus the rows after it;
+  when that snapshot won't open, it opens the one before plus its rows and
+  logs "FELL BACK", and the next pack writes a good one
+  (`services/common/src/history.rs`). 1,200 small edits are
   about 290 KB as rows and 17 KB packed.
 - **Versions** are positions in that history: `versions.vv` is the version
-  vector at the version (CD-69). The relay sets it for auto versions; named
-  versions from the api get it when the history is packed (both take the same
-  advisory lock). A preview loads the snapshot and checks out at `vv`.
-  Packing also thins auto versions older than 30 days to the last one per day
-  (CD-74); named and restore versions stay.
+  vector at the version (CD-69). A named version gets it from the open
+  document under the project's lock (a version saved offline brings its own);
+  versions from before that get it when the history is packed. A preview loads
+  the snapshot and checks out at `vv`. There are no server auto versions since
+  2026-12-03 (Leo, pick 1a: the app keeps its own); packing still thins old
+  ones to the last one per day after 30 days (CD-74).
 - **Plug-in settings** are stored in R2 by SHA-256 (`fx/<project>/<hash>`,
   `PUT|GET /v1/projects/{id}/fx-states/{hash}`), and a slot keeps only the
   hash (`sh`). Offline, or without the bucket (local dev), the blob goes
@@ -132,8 +143,8 @@ again only when the audio already sent can't follow it.
    after a reload. `POST /v1/blobs/{hash}/complete` queues verification.
 3. media-jobs streams the staged copy, checks the hash, runs `daw-media` for
    format and peaks (`peaks-v1`), copies the original to its content key,
-   and notifies; the relay sends a `BLOB` frame to every room that uses the
-   hash. The 160 kbps Opus proxy (`opus-v1`) only helps other computers load
+   and marks the blob ready; the app and pages see it at their next
+   `/v1/blobs/status`. The 160 kbps Opus proxy (`opus-v1`) only helps other computers load
    fast, so it is made only for a file of a shared project (another member
    or a share link that's on; `project_shared` in db/migrations/0017):
    with the peaks when the project is already shared, else when it becomes

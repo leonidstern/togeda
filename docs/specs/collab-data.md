@@ -104,6 +104,9 @@ Verified (loro.dev undo docs, 2026-10-26; confirmed by the critique): Loro's Und
 
 ## 5. Presence and cursors
 
+> Superseded 2026-12-03 (Leo: sharing is for listening and reviewing, nobody else edits a project): no presence,
+> cursors or follow. CD-44 to CD-49 are history.
+
 - CD-44. Presence uses Loro's EphemeralStore (exists in loro-crdt 1.5.9; behaviour under load unverified). One entry per connected tab. Nothing in presence is written to the CRDT. AC: after a 10-minute session with cursors moving, history contains no presence data.
 - CD-45. Presence entry (msgpack, under 300 bytes typical): `user`, `peer`, `colorIdx` (0-11), `role`, `area`, `cursor`, `sel` (up to 64 object IDs, else `{count, first}`), `view` (`[startTick, endTick, topTrackId]`), `playhead` (`[tick, playing]`), `drag` (`{target, value}`), `rec` (`[{track, startTick, lenTicks}]` while recording, sent at 4 Hz, PUX-88), `idle` ("active", "idle", "away"). `cursor` depends on `area`: "arr" `[tick, trackId]`; "piano" `[clipId, tick, pitch]` (the clip ID lets PUX-41 show cursors only in the same clip); "mixer" `[trackId, y 0-1]`; "device" `[deviceId, paramId or null]`; "session" `[trackId, sceneId]`. AC: (a) cursors and selections land on the same object for a collaborator at another zoom level or mixer width; (b) B sees A's recording placeholder within 1 s of A starting (PUX-88).
 - CD-46. Send rate: only changed fields, at most 30 updates per second, a heartbeat at least every 10 s. Entries expire 30 s after their last update. AC: cursor updates arrive at 20 or more per second with under 200 ms delay on a 50 ms RTT link (PUX-41); a killed tab's cursor disappears within 30 s.
@@ -112,6 +115,11 @@ Verified (loro.dev undo docs, 2026-10-26; confirmed by the critique): Loro's Und
 - CD-49. Drag previews (`drag`): receivers apply the value to their engine as a temporary value and drop it on release or after 1 s without update. AC: B hears A's fader move while A drags; after release, the committed value applies (ENG-112).
 
 ## 6. Sync protocol and relay
+
+> Superseded 2026-12-03: the relay is gone. A project's two docs go over plain api calls (services/api/src/docs.rs,
+> docs/dev/architecture.md "Sharing"): the owner sends the project doc, commenters send comments, everyone polls.
+> CD-50 to CD-60 are history; CD-54 (written before acked), CD-55 (a peer belongs to its first user), CD-56 (an update
+> starts where the server's copy ends) and CD-58 (packed history) still hold in the api.
 
 - CD-50. Transport: one WebSocket per tab to `wss://sync.<domain>/v1`, binary frames, several docs per connection. Wire framing follows loro-protocol (MIT; 256 KiB max message, fragments for larger updates; its servers are described as minimal), with our own relay and auth in Rust. If the framing proves unfit in the first spike, we keep the message types on our own framing (Q6). AC: protocol conformance tests pass against our relay.
 - CD-51. Message types:

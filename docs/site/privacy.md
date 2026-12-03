@@ -121,8 +121,9 @@ device's IP address.
 - **Account**: until you ask us to delete it.
 - **Projects and files**: until the owner deletes the project. Projects in
   Trash are kept until the owner restores them or asks us to delete them.
-- **Version history**: automatic versions older than 30 days are thinned to
-  one per day; named versions stay with the project.
+- **Version history**: versions you name stay with the project. Automatic
+  versions are made only on your Mac; ones stored online before December 2026
+  are thinned to one per day after 30 days.
 - **Invites**: expire after 14 days.
 - **Waitlist**: until you are let in and for as long as you have access, or
   until you ask us to remove you.

@@ -5,12 +5,12 @@ One region (EU) and free subdomains until we pick a domain.
 | Part | Host | URL |
 |---|---|---|
 | web app | Cloudflare Pages, project `browser-daw-staging` | https://browser-daw-staging.pages.dev |
-| api, relay, media-jobs | Railway project `daw-staging`, one service each | `*.up.railway.app` (printed by the deploy) |
+| api, media-jobs | Railway project `daw-staging`, one service each | `*.up.railway.app` (printed by the deploy) |
 | media edge | Cloudflare Worker `daw-staging-media` | `*.workers.dev` |
 | Postgres and sign-in | Supabase project `daw-staging` | |
 | audio | Cloudflare R2 bucket `daw-staging-audio` | via the media edge only |
 
-Supabase Realtime is not used: sync goes through our relay.
+Supabase Realtime is not used: a project's docs go over the api (no relay since 2026-12-03).
 
 ## One-time setup (Leo)
 
@@ -28,8 +28,8 @@ Supabase Realtime is not used: sync goes through our relay.
      its Client ID and Client Secret into Supabase → Authentication →
      Sign In / Providers → Google. The secret stays in Supabase.
 2. Railway: create project `daw-staging` and a project token (Project
-   settings → Tokens). The deploy creates the services `relay`, `api` and
-   `media-jobs`; if that fails, create three empty services with those names.
+   settings → Tokens). The deploy creates the services `api` and
+   `media-jobs`; if that fails, create two empty services with those names.
 3. Cloudflare: create R2 bucket `daw-staging-audio` (location hint: Western
    Europe), an R2 API token (Object Read & Write on that bucket), and an
    account API token with Cloudflare Pages Edit, Workers Scripts Edit and
@@ -62,8 +62,8 @@ deploy workflow skips with a notice instead of failing.
 1. Sets Railway service variables from the GitHub secrets, then builds and
    deploys each service from `services/Dockerfile` (`railway up`, configs in
    `deploy/railway/`). The api applies `db/migrations` at start-up.
-2. Builds the web app with the api and relay
-   URLs baked in, and deploys it to Pages. `web/public/_headers` sets
+2. Builds the web app with the api's
+   URL baked in, and deploys it to Pages. `web/public/_headers` sets
    COOP `same-origin` and COEP `require-corp` on every response (CD-93).
 3. Deploys the media edge worker with its token key. Its URL is
    `https://daw-staging-media.stern-54b.workers.dev`; if the account's

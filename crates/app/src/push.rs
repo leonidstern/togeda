@@ -42,6 +42,15 @@ pub fn recheck(cx: &App) {
     }
 }
 
+/// The project was saved (or a version named, a review sent): what waits goes up now. The hook for an explicit Save
+/// (claude/explicit-save's `EditDoc::write_locked`, the app's Cmd+S): call it there and the owner's edits go up on
+/// Save (with `PUSH_ON_QUIET` off).
+pub fn push_now(cx: &App) { recheck(cx) }
+
+/// Whether the owner's edits also go up on their own, 10 s after the last one (today's behaviour). An explicit Save sets
+/// this false and calls `push_now` on each save, so only saved states go online.
+pub static PUSH_ON_QUIET: AtomicBool = AtomicBool::new(true);
+
 /// A flag set by each `recheck` (online.rs looks again then too).
 pub fn watch_rechecks(cx: &mut App) -> Arc<AtomicBool> {
     let again = Arc::new(AtomicBool::new(false));
@@ -228,7 +237,7 @@ async fn run(doc: WeakEntity<Doc>, project: String, o: Online, again: &AtomicBoo
         let front = cx.update(|cx| visible(cx));
         let every = if front { POLL_FRONT } else { POLL_BEHIND };
         let ask = asked.is_none_or(|a| a.elapsed() >= every) || now_asked;
-        let send_song = owner && due(st.unsent(&song), st.sent.map(|s| s.elapsed()), now_asked);
+        let send_song = owner && if PUSH_ON_QUIET.load(Ordering::Relaxed) { due(st.unsent(&song), st.sent.map(|s| s.elapsed()), now_asked) } else { now_asked && st.unsent(&song).is_some() };
         let send_notes = comments_ok && notes.as_ref().is_some_and(|n| nt.unsent(n).is_some_and(|q| q >= COMMENTS || now_asked));
         if ask || send_song || send_notes {
             if send_song || send_notes { cx.update(|cx| say(cx, SENDING.into())); }
