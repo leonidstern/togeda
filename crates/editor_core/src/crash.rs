@@ -131,27 +131,54 @@ pub fn newer_copy(file: &Path) -> Option<PathBuf> {
 static OFFERS: Mutex<Vec<(PathBuf, PathBuf)>> = Mutex::new(Vec::new());
 
 /// At open: after a launch that didn't quit cleanly with this project open, its recovery copy is offered when it
-/// holds newer edits.
+/// holds newer edits. The copy moves into Backups first (`<name> (from crash <date time>).togeda`): the window's own
+/// hidden copy is written at the same place after every edit and goes on Save, so left there the edits from before
+/// the crash were written over or deleted before Recover read them.
 pub fn at_open(file: &Path) {
+    at_open_at(file, now_ms());
+}
+fn at_open_at(file: &Path, now: f64) {
     if !take_open(file) { return; }
-    if let Some(copy) = newer_copy(file) { OFFERS.lock().unwrap().push((file.to_path_buf(), copy)); }
+    let Some(copy) = newer_copy(file) else { return };
+    let kept = backups_of(file).join(format!("{} (from crash {}).togeda", stem_of(file), crate::autosave::stamp_text(now)));
+    let moved = kept.parent().is_some_and(|d| std::fs::create_dir_all(d).is_ok()) && std::fs::rename(&copy, &kept).is_ok();
+    // Can't move it (a read-only folder): the window writes nothing there either, so it is offered where it is.
+    OFFERS.lock().unwrap().push((file.to_path_buf(), if moved { kept } else { copy }));
 }
 
-/// The recovery copy offered for `file`, if any.
-pub fn offer(file: &Path) -> Option<PathBuf> { OFFERS.lock().unwrap().iter().find(|(f, _)| f == file).map(|(_, c)| c.clone()) }
+fn now_ms() -> f64 { std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64() * 1000.0) }
+fn stem_of(file: &Path) -> String { file.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default() }
+fn backups_of(file: &Path) -> PathBuf { file.parent().unwrap_or(Path::new(".")).join("Backups") }
+
+/// The recovery copy offered for `file`, if any. An offer whose copy is gone (moved or deleted by hand) is dropped.
+pub fn offer(file: &Path) -> Option<PathBuf> {
+    let mut o = OFFERS.lock().unwrap();
+    o.retain(|(_, c)| c.exists());
+    o.iter().find(|(f, _)| f == file).map(|(_, c)| c.clone())
+}
 
 /// Recover or Open Last Saved was picked: the offer goes. Open Last Saved moves the copy into Backups under a name
 /// that says so (`<name> (not recovered <date time>).togeda`), so it isn't offered again and the next edit doesn't
 /// write over it.
+/// Recover is called with `recovered` only once the window's own hidden copy holds the edits brought in; the crash
+/// copy then goes.
 pub fn answered(file: &Path, recovered: bool, now: f64) {
     let copy = { let mut o = OFFERS.lock().unwrap(); let c = o.iter().find(|(f, _)| f == file).map(|(_, c)| c.clone()); o.retain(|(f, _)| f != file); c };
-    if recovered { return; }
     let Some(copy) = copy else { return };
-    let base = file.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
-    let dir = file.parent().unwrap_or(Path::new(".")).join("Backups");
+    if recovered {
+        // Only a copy moved into Backups: one still beside the file is the window's own hidden copy now.
+        if copy != crate::edit::unsaved_path(file) { let _ = std::fs::remove_file(&copy); }
+        return;
+    }
+    let dir = backups_of(file);
     let _ = std::fs::create_dir_all(&dir);
-    let _ = std::fs::rename(&copy, dir.join(format!("{base} (not recovered {}).togeda", crate::autosave::stamp_text(now))));
+    let _ = std::fs::rename(&copy, dir.join(format!("{} (not recovered {}).togeda", stem_of(file), crate::autosave::stamp_text(now))));
 }
+
+/// Recover couldn't read the copy: the offer goes, and the bar says this instead of a file error.
+pub fn failed(file: &Path) { OFFERS.lock().unwrap().retain(|(f, _)| f != file); }
+pub const RECOVER_GONE: &str = "Couldn't recover the edits: their copy is no longer there. The project is as it was last saved.";
+pub const RECOVER_FAILED: &str = "Couldn't recover the edits. Their copy is kept in the project's Backups folder.";
 
 /// The bar's words.
 pub const RECOVER_TEXT: &str = "Togeda quit unexpectedly. This project has edits from after its last save.";
@@ -199,9 +226,18 @@ mod tests {
         let copy = crate::edit::unsaved_path(&f);
         reset_for_test(Some(Marker { pid: 1, open: vec![f.clone()], playing: None }));
         at_open(&f);
-        assert_eq!(offer(&f), Some(copy.clone()));
+        let kept = offer(&f).expect("offered");
+        assert!(kept.starts_with(f.parent().unwrap().join("Backups")) && kept.to_string_lossy().contains(" (from crash "), "{kept:?}");
+        assert!(!copy.exists() && project::check::is_kept_copy(&kept.file_name().unwrap().to_string_lossy()), "moved out of the window's way, never pruned");
+        // The window's own hidden copy (an edit, then Save) no longer touches the edits from before the crash.
+        let mut window = crate::edit::EditDoc::open(&f, "t").unwrap();
+        window.ed.tx("Add Section", |e| { e.add_marker(1920.0, "Bridge"); });
+        window.dirty = true;
+        window.keep().unwrap();
+        window.save().unwrap();
+        assert_eq!(offer(&f), Some(kept.clone()));
         answered(&f, false, 1.8e12);
-        assert!(offer(&f).is_none() && !copy.exists());
+        assert!(offer(&f).is_none() && !kept.exists());
         assert!(std::fs::read_dir(f.parent().unwrap().join("Backups")).unwrap().any(|e| e.unwrap().file_name().to_string_lossy().contains("(not recovered ")));
         // Recover brings the edits in (as Bring In does), then nothing newer is left.
         doc.dirty = true;
@@ -210,12 +246,23 @@ mod tests {
         reset_for_test(Some(Marker { pid: 1, open: vec![f.clone()], playing: None }));
         at_open(&f);
         let mut fresh = crate::edit::EditDoc::open(&f, "t").unwrap();
-        assert_eq!(fresh.song().markers.len(), 0);
-        crate::bringin::bring_in(&mut fresh, &offer(&f).unwrap()).unwrap();
+        assert_eq!(fresh.song().markers.len(), 1, "the Bridge saved above");
+        let kept = offer(&f).unwrap();
+        crate::bringin::bring_in(&mut fresh, &kept).unwrap();
+        fresh.keep_unsaved().unwrap();
         answered(&f, true, 1.8e12);
+        assert!(!kept.exists() && copy.exists(), "the crash copy goes once the window's own copy holds the edits");
         fresh.save().unwrap();
-        assert_eq!(fresh.song().markers.len(), 1);
+        assert_eq!(fresh.song().markers.len(), 2);
         assert!(newer_copy(&f).is_none(), "{copy:?} holds nothing newer now");
+        // A copy that is gone by the time the bar asks isn't offered.
+        doc.ed.tx("Add Section", |e| { e.add_marker(2880.0, "Outro"); });
+        doc.dirty = true;
+        doc.keep().unwrap();
+        reset_for_test(Some(Marker { pid: 1, open: vec![f.clone()], playing: None }));
+        at_open(&f);
+        std::fs::remove_file(offer(&f).unwrap()).unwrap();
+        assert!(offer(&f).is_none());
         // Without a crash nothing is offered.
         reset_for_test(None);
         doc.ed.tx("Add Section", |e| { e.add_marker(960.0, "Chorus"); });
