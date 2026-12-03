@@ -152,7 +152,16 @@ clap_process_status process(const clap_plugin_t* p, const clap_process_t* pr) {
     return CLAP_PROCESS_CONTINUE;
 }
 
+// TEST_CLAP_EMPTY_EXTENSIONS: a tail and a latency with no functions in them, as Pro-Q 3's CLAP gives a tail
+// (clap-host-test: the host must not call them).
+const clap_plugin_tail_t kEmptyTail = {nullptr};
+const clap_plugin_latency_t kEmptyLatency = {nullptr};
+
 const void* extension(const clap_plugin_t*, const char* id) {
+    if (std::getenv("TEST_CLAP_EMPTY_EXTENSIONS")) {
+        if (!std::strcmp(id, CLAP_EXT_TAIL)) return &kEmptyTail;
+        if (!std::strcmp(id, CLAP_EXT_LATENCY)) return &kEmptyLatency;
+    }
     if (!std::strcmp(id, CLAP_EXT_AUDIO_PORTS)) return &kPorts;
     if (!std::strcmp(id, CLAP_EXT_PARAMS)) return &kParams;
     if (!std::strcmp(id, CLAP_EXT_STATE)) return &kState;

@@ -45,7 +45,6 @@ fn parts() -> Vec<Part> {
             cell("Stopped", TOOLBAR, &[]),
             cell("Loop on", TOOLBAR, &["do:LoopPlayback"]),
             cell("Snap off", TOOLBAR, &["do:SnapToggle"]),
-            cell("Ben in the room", TOOLBAR, &[]).live(ben),
         ] },
         Part { name: "Displays", about: "Position, loop, the main counter, tempo and signature.", cells: vec![
             cell("Bars", DISPLAYS, &[]),
@@ -66,7 +65,6 @@ fn parts() -> Vec<Part> {
             cell("Drums muted", HEADERS, &["click:315,158", "do:MuteTrack", "move:700,820"]),
             cell("Drums soloed", HEADERS, &["click:315,158", "do:SoloTrack", "move:700,820"]),
             cell("Drums inactive", HEADERS, &["click:315,158", "do:MakeInactive", "move:700,820"]),
-            cell("Drums protected", HEADERS, &["click:315,158", "do:ProtectTrack", "move:700,820"]),
             cell("Group, open", HEADERS, &["click:315,158", "shift:310,240", "do:GroupTracks", "move:700,820"]),
             cell("Group, closed", HEADERS, &["move:700,820"]).setup(group_closed_setup),
             cell("Mix group and VCA", HEADERS, &["move:700,820"]).setup(mix_setup),
@@ -120,7 +118,6 @@ fn parts() -> Vec<Part> {
             cell("Its card open", (540.0, 100.0, 900.0, 480.0), &["do:ShowComments", "click:809,236", "move:700,820"]).setup(comments_setup),
         ] },
         Part { name: "People", about: "Others in the project: their pointer with their name, their avatar in the toolbar.", cells: vec![
-            cell("Ben's pointer on the Vocals", LANES, &[]).live(ben),
         ] },
         Part { name: "Picture", about: "The picture track's row under the ruler: header, filmstrip, cut marks; the floating window.", cells: vec![
             cell("Picture row", (280.0, 52.0, 1160.0, 300.0), &["settle:1500", "move:700,820"]).setup(picture_setup),
@@ -165,13 +162,13 @@ fn panels() -> Vec<Part> {
             cell("Vocals: a rack", DETAIL, &["click:27,25", "click:55,387", "move:1100,400"]).setup(rack_setup),
             cell("Vocals: a plug-in folded in the rack", DETAIL, &["click:27,25", "click:55,387", "move:1100,400"]).setup(rack_fold_setup),
         ] },
-        Part { name: "Plug-in card looks", about: "Plug-in card system (Leo 2026-12-03, CF with CD and CE, AA, AD, AE): the body on its unit grid from the card's look, the Look line, search, Ask Agent for a Look and Edit Look.", cells: vec![
+        Part { name: "Plug-in card looks", about: "Plug-in card system (Leo 2026-12-03, CF with CD and CE, AA, AD, AE): the body on its unit grid from the card's look, the Look menu from the foot, search, Ask Agent for a Look and Edit Look.", cells: vec![
             cell("An EQ in Auto", LOOKS, &["move:1100,400"]).setup(eq_setup).after(pick_drums),
             cell("A card with a Mine look", LOOKS, &["move:1100,400"]).setup(mine_setup).after(mine_look),
             cell("Ask Agent for a Look: the prompt", LOOKS, &["move:1100,400"]).setup(comp_setup).after(ask_prompt),
             cell("Claude's look: Back or Keep", LOOKS, &["move:1100,400"]).setup(comp_setup).after(claude_look),
             cell("Edit Look", LOOKS, &["move:1100,400"]).setup(mine_setup).after(edit_look),
-            cell("The Look line's list", (280.0, 300.0, 1160.0, 530.0), &["move:1100,400"]).setup(mine_setup).after(look_list),
+            cell("The Look menu from the foot", LOOKS, &["move:1100,400"]).setup(mine_setup).after(look_list),
             cell("A big synth with search", LOOKS, &["move:1100,400"]).setup(synth_setup).after(synth_search),
             cell("A big synth's pages", LOOKS, &["move:1100,400"]).setup(synth_setup).after(pick_bass),
         ] },
@@ -421,7 +418,7 @@ pub(super) fn look_list(sh: &mut Shooter, ids: &Ids) -> Result<()> {
                 let _ = editor_core::look::save_named(&d, &editor_core::look::key_of("guide.bassx1", "CLA-76"), &l);
             }
         }
-        p.looks.pop = Some((crate::panels::devices::looks::Pop::Line(t.clone(), "bassx1".into()), (560.0, 400.0)));
+        p.looks.pop = Some((crate::panels::devices::looks::Pop::Look(t.clone(), "bassx1".into()), (567.0, 518.0)));
         cx.notify();
     })
 }

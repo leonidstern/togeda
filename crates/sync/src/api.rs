@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::auth::Credentials;
-use crate::wire::PROTOCOL;
+use crate::consts::PROTOCOL;
 use crate::{Error, Result};
 
 #[derive(Clone)]
@@ -131,12 +131,6 @@ pub struct Person {
 }
 
 #[derive(Debug, Clone, Deserialize, PartialEq)]
-pub struct Invite {
-    pub email: String,
-    pub role: String,
-}
-
-#[derive(Debug, Clone, Deserialize, PartialEq)]
 pub struct LinkInfo {
     pub mode: String,
     #[serde(default)]
@@ -156,9 +150,6 @@ pub struct ProjectInfo {
     pub me: Option<String>,
     #[serde(default)]
     pub people: Vec<Person>,
-    /// Editors only.
-    #[serde(default)]
-    pub invites: Option<Vec<Invite>>,
     #[serde(default)]
     pub link: Option<LinkInfo>,
 }
@@ -379,6 +370,19 @@ impl Api {
         project: Option<&str>,
         extra: &[(&str, String)],
     ) -> Result<reqwest::Response> {
+        check(self.call_raw(method, path, body, bytes, project, extra).await?).await
+    }
+
+    /// `call` without turning an error status into an error.
+    async fn call_raw(
+        &self,
+        method: Method,
+        path: &str,
+        body: Option<Value>,
+        bytes: Option<Vec<u8>>,
+        project: Option<&str>,
+        extra: &[(&str, String)],
+    ) -> Result<reqwest::Response> {
         let mut token = match (&self.creds.tokens, &self.creds.dev_user) {
             (Some(t), _) => Some(t.token().await?).filter(|t| !t.is_empty()),
             _ => None,
@@ -425,13 +429,27 @@ impl Api {
                     }
                 }
                 if last || r.status().as_u16() < 500 {
-                    return check(r).await;
+                    return Ok(r);
                 }
             }
             let wait = self.retries[i];
             i += 1;
             tokio::time::sleep(wait.mul_f64(0.8 + 0.4 * rand::random::<f64>())).await;
         }
+    }
+
+    /// Bytes in, the status and text out: a 409 is an answer here (docs.rs), other error statuses are errors.
+    pub(crate) async fn call_bytes(&self, method: Method, path: &str, bytes: Vec<u8>, project: &str) -> Result<(u16, String)> {
+        let r = self.call_raw(method, path, None, Some(bytes), Some(project), &[]).await?;
+        let status = r.status().as_u16();
+        let r = if status == 409 { r } else { check(r).await? };
+        Ok((status, r.text().await?))
+    }
+
+    /// A GET's text (a 304 is `Error::Http` 304).
+    pub(crate) async fn get_text(&self, path: &str, project: &str) -> Result<String> {
+        let r = self.call(Method::GET, path, None, None, Some(project), &[]).await?;
+        Ok(r.text().await?)
     }
 
     async fn json<T: serde::de::DeserializeOwned>(&self, method: Method, path: &str, body: Option<Value>, project: Option<&str>) -> Result<T> {
@@ -479,19 +497,7 @@ impl Api {
         self.json(Method::POST, "/v1/projects", Some(serde_json::to_value(new).unwrap()), None).await
     }
 
-    /// Invites `email` as "editor" or "commenter": "added" (they have an
-    /// account and can open it now) or "invited" (they join when they sign in
-    /// with that address).
-    pub async fn invite(&self, id: &str, email: &str, role: &str) -> Result<String> {
-        #[derive(Deserialize)]
-        struct R {
-            status: String,
-        }
-        let r: R = self.json(Method::POST, &format!("/v1/projects/{id}/members"), Some(serde_json::json!({ "email": email, "role": role })), Some(id)).await?;
-        Ok(r.status)
-    }
-
-    /// The project link's mode: "off", "view", "comment" or "edit" (owner only).
+    /// The project link's mode: "off", "view" or "comment" (owner only; an old link's "edit" only lets people comment).
     pub async fn set_link_mode(&self, id: &str, mode: &str) -> Result<()> {
         self.nothing(Method::PUT, &format!("/v1/projects/{id}/link"), Some(serde_json::json!({ "mode": mode })), Some(id)).await
     }

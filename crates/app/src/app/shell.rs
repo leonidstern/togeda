@@ -236,17 +236,13 @@ impl Shell {
         }
         // Consolidate, Commit Track and Render with Plug-in check for quick copies through the window.
         cx.subscribe(&timeline, |this, _, ask: &super::timeline::OriginalsAsk, cx| this.timeline_originals(ask, cx)).detach();
-        // An online project's window joins its rooms once the app is connected (and again after Put Online).
+        // An online project's window keeps its online copy current once the app is connected (and again after Put Online).
         if let Some(d) = &doc {
             let (tl, sh) = (timeline.clone(), timeline.read(cx).shared.clone());
-            let (mine, crowd, front) = (tl.downgrade(), tl.downgrade(), tl.downgrade());
-            let presence = crate::collab::Presence {
-                mine: Box::new(move |cx| mine.read_with(cx, |t, cx| t.mine(cx)).ok()),
-                crowd: Box::new(move |cx, people| { crowd.update(cx, |t, cx| t.set_people(people, cx)).ok(); }),
-                // In front: the app is the active one and this tab is linked to the engine (only the front tab is).
-                visible: Box::new(move |cx| cx.active_window().is_some() && front.read_with(cx, |t, _| t.live().is_some()).unwrap_or(false)),
-            };
-            crate::collab::follow(d, move |cx| tl.read(cx).live(), cx, move |_, line| *sh.status.lock().unwrap() = line, presence);
+            let front = tl.downgrade();
+            // In front: the app is the active one and this tab is linked to the engine (only the front tab is).
+            let visible = move |cx: &App| cx.active_window().is_some() && front.read_with(cx, |t, _| t.live().is_some()).unwrap_or(false);
+            crate::push::follow(d, move |cx| tl.read(cx).live(), cx, move |_, line| *sh.status.lock().unwrap() = line, visible);
             // Reviewers' comments, versions' mixes and Download Originals (online.rs).
             let (t1, t2, sh) = (timeline.clone(), timeline.downgrade(), timeline.read(cx).shared.clone());
             crate::online::follow(d, crate::online::Hooks {
@@ -495,7 +491,7 @@ impl Shell {
             is_resizable: false,
             ..Default::default()
         };
-        let opened = cx.open_window(opts, move |window, cx| {
+        let opened = cx.open_window(crate::kit::theme::p3_window(opts), move |window, cx| {
             let v = cx.new(|cx| AppSettings::new(live, system, cx));
             window.focus(&v.read(cx).focus_handle().clone(), cx);
             let me = window.window_handle();
@@ -945,9 +941,6 @@ impl Shell {
                 // Its status words show in the window's status line, as the timeline's do.
                 crate::session_view::SessionEvent::Said(m) => tl.update(cx, |t, cx| { t.status(m.clone()); cx.notify(); }),
             }).detach();
-            let (weak, people) = (v.downgrade(), self.timeline.read(cx).crowd.people.clone());
-            v.update(cx, |v, cx| v.set_people(people, cx)); // others' slots and selections
-            self.timeline.update(cx, |t, _| t.crowd.session = Some(weak));
             self.session = Some(v);
         }
         let view = self.session.clone().unwrap();
@@ -1425,6 +1418,8 @@ impl Shell {
             ("info", cx.try_global::<crate::info::Info>().map_or(String::new(), |i| i.text().to_string())),
             // The status line a step left (shown as the message at the bottom), so a menu item that only explains is seen.
             ("status", tl.shared.status.lock().unwrap().clone()),
+            // Explicit save: "edited" while the project has edits since its last Save (the info bar's Edited), else "saved".
+            ("saved", tl.doc.as_ref().map_or("", |d| if d.read(cx).unsaved() { "edited" } else { "saved" }).to_string()),
             // A floating tool open over the timeline: Render with Plug-in, Quantize Audio, Strip Silence.
             ("panel", if tl.process_shown() { "render with plug-in" } else if tl.quant.is_some() { "quantize audio" } else if tl.strip.is_some() { "strip silence" } else { "" }.to_string()),
         ];
@@ -1452,7 +1447,6 @@ impl Shell {
             g.push(("track_names", names(&|_| true)));
             g.push(("muted_tracks", names(&|t| t.mute)));
             g.push(("hidden_tracks", names(&|t| d.hidden.contains(&t.id)))); // for this person (the Tracks list)
-            g.push(("protected_tracks", names(&|t| t.protect.is_some())));
             g.push(("group_tracks", names(&|t| t.group)));
             g.push(("vca_tracks", names(&|t| t.vca)));
             g.push(("mix_groups", s.mix_groups.iter().map(|m| m.name.clone()).collect::<Vec<_>>().join(", ")));

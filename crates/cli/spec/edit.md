@@ -23,10 +23,10 @@ hits, quantize-audio, time, tempo, section, scene, warp, mix, send, auto, export
 - COM-7: On any error nothing is saved: the .togeda's bytes are unchanged, even when earlier items of a list
   already succeeded in memory (`move #good #bad --at 3`).
 - COM-8: Exit codes: 2 usage (a missing or malformed argument or flag value), 3 not_found, 4 locked, 1 failed (a
-  well-formed request the project can't take: an edge past the file's end, a protected track).
+  well-formed request the project can't take: an edge past the file's end).
 - COM-9: A write that changes nothing exits 1 and saves nothing. The message gives the command's own reason when
-  it has one (`nothing to heal: …`, `tone2 in Verse was empty`), else `nothing changed (a protected track, or the
-  same value)`.
+  it has one (`nothing to heal: …`, `tone2 in Verse was empty`), else `nothing changed (the same
+  value)`.
 - COM-10: `--dry-run` prints `would change:` and one line per change (`+ …`, `- …`, `~ what: a → b`), or `would
   change nothing`, and writes nothing: not the .togeda, not Backups, not Audio Files.
 - COM-11: `--json` prints `{"ok":true,"command":…,"result":…,"changes":[…]}` (`"dryRun":true` with --dry-run);
@@ -72,11 +72,11 @@ Like: Pro Tools Grid/Slip drag and Duplicate/Paste at a position; Live drag in A
 - MOVE-4: Neither `--at` nor `--track` is a usage error, exit 2.
 - MOVE-5: Moving to where it already is changes nothing (COM-9).
 - MOVE-6: A clip moved onto others replaces what it covers (IMP-9).
-- MOVE-7: A clip with Lock Clip, or on a protected track, doesn't move: exit 1, nothing saved.
+- MOVE-7: A clip with Lock Clip doesn't move: exit 1, nothing saved.
 - COPY-1: `copy <p> #c --at <bar> [--track <t>]` adds a copy with the same file, offset, length, gain, fades and
   warp; the original stays; prints `<name> copied to <track> at <bar>  #<new id>`.
 - COPY-2: A missing `--at` is a usage error, exit 2.
-- COPY-3: Kind and protection as MOVE-2 and MOVE-7 (`<track> is protected`). Overlaps as MOVE-6.
+- COPY-3: Kind as MOVE-2. Overlaps as MOVE-6.
 
 ## split
 
@@ -147,8 +147,7 @@ Like: Pro Tools Clip Gain and the Fades dialog (Cmd+F, Batch Fades).
   tracks, automation and sections untouched; prints `cleared 2.1.1 to 3.1.1 on Audio 1`. Like: Pro Tools Clear.
 - CUT-2: `--close` also moves those tracks' later clips earlier by the length (Pro Tools' Shuffle delete);
   automation stays (Automation Follows Edit is off by default); prints `deleted and closed the gap …`.
-- CUT-3: Missing `--from`/`--to`, or `--to` not after `--from`, is a usage error. A protected track fails
-  `<name>: protected`. An empty range changes nothing (COM-9).
+- CUT-3: Missing `--from`/`--to`, or `--to` not after `--from`, is a usage error. An empty range changes nothing (COM-9).
 
 ## reverse, consolidate, normalize
 
@@ -164,7 +163,7 @@ Like: Pro Tools Clip Gain and the Fades dialog (Cmd+F, Batch Fades).
   Consolidate Clip (Option+Shift+3), Live Consolidate (Cmd+J).
 - CONS-2: Clips across the range edges keep their outside parts. Prints `<track>: N clips from <a> to <b> → #<id>
   (Audio Files/<file>)`.
-- CONS-3: MIDI, group and VCA tracks, tracks with takes, protected tracks and tracks with no audio clips fail
+- CONS-3: MIDI, group and VCA tracks, tracks with takes and tracks with no audio clips fail
   with a sentence naming the track.
 - NORM-1: `normalize <p> <#clip|track…>` sets each clip's gain so its peak (over the part it plays, with its gain
   line) reaches `--peak` (default -1 dBFS); prints `<name>  clip gain +11.0 dB (peaks at -1 dBFS)`. Like: Pro Tools
@@ -210,9 +209,9 @@ Like: Pro Tools Insert Time / Cut Time (Event › Time Operations); Live Insert 
 - TIME-3: `time <p> delete --from a --to b` takes [a, b) out: audio in it goes from every track and take lane,
   automation points in it go, later clips, points, sections and comments move earlier. A section starting inside
   moves to a, unless one starts at a already. Prints `deleted 3.1.1 to 5.1.1`.
-- TIME-4: Tempo and signature changes after the point move with the time, so the music after it keeps its tempo. Inside a ramp, the tempo at every kept beat stays as it was (a ramp across a cut gets a point at the cut and a step to the tempo at its end, one tick later). A meter change after a range that isn't whole bars lands on the nearest bar line, as meter changes live on bar lines (a half bar out leaves it where it is, a half bar in moves it a bar later). A protected tempo track refuses Delete and Insert (TIME-6).
+- TIME-4: Tempo and signature changes after the point move with the time, so the music after it keeps its tempo. Inside a ramp, the tempo at every kept beat stays as it was (a ramp across a cut gets a point at the cut and a step to the tempo at its end, one tick later). A meter change after a range that isn't whole bars lands on the nearest bar line, as meter changes live on bar lines (a half bar out leaves it where it is, a half bar in moves it a bar later).
 - TIME-5: Missing `--bars`/`--seconds`, `--to` not after `--from`, or another verb is a usage error, exit 2.
-- TIME-6: With any track protected nothing changes (COM-9); bars locked from Claude, exit 4.
+- TIME-6: Bars locked from Claude refuse it, exit 4.
 
 ## tempo
 
@@ -386,7 +385,7 @@ bounce). Unit tests call `crate::run` or the Editor in `src/` tests. Read result
 | IMP-9, MOVE-6, COPY-3 | integration | clip at 1-5; import/move/copy a 1-bar clip to 3; check the first clip is cut |
 | IMP-10 | integration | `import --dry-run`; Audio Files unchanged |
 | MOVE-1..MOVE-5, COPY-1, COPY-2 | integration | two clips at 1 and 7; a second track |
-| MOVE-7 | unit | clip locked through Editor `set_clip_look(lock)`; track protected through the doc |
+| MOVE-7 | unit | clip locked through Editor `set_clip_look(lock)` |
 | SPLIT-1..SPLIT-6, SPLIT-8 | integration | 8 s clip; `--at`, lists, track refs, `--every bar|beat|1/16t`, `--from/--to` |
 | SPLIT-7 | integration (fake) | clicks WAV; `--hits`, `--lead`, `--add`, `--remove`, `--sensitivity 0` |
 | TRIM-1..TRIM-7 | integration | 8 s clip at bar 3; start/end in and out, slips both ways, past the file |
@@ -404,7 +403,6 @@ bounce). Unit tests call `crate::run` or the Editor in `src/` tests. Read result
 | QA-1..QA-5 | integration (fake) | clicks WAV on two tracks; `--grid 1/8`, `--warp`, `--no-fill`, `--lead`; outer edges |
 | TIME-1..TIME-3, TIME-5 | integration | clips across and after the point, automation, sections, a comment |
 | TIME-4 | integration, unit | tempo change at 7, insert 2 bars at 3; `tempo` lists it at 9; ramps and half-bar meter moves in crates/project/tests/range_tempo.rs |
-| TIME-6 | unit | a protected track through the doc |
 | TEMPO-1..TEMPO-5, TEMPO-7, TEMPO-9 | integration | `tempo` set, list, steps, ramps, sigs, clear, bad values |
 | TEMPO-6 | integration | `9=140`, then `--sig 5=7/8`; list shows bar 9 |
 | TEMPO-8, WARP-6 | integration | unwarped and warped clip at bar 2; tempo 60; `info` bars |

@@ -72,7 +72,7 @@ final class CodePage: NSObject, WKNavigationDelegate {
                 var data = Data(count: w * h * 4)
                 let drew: Bool = data.withUnsafeMutableBytes { raw in
                     guard let ctx = CGContext(data: raw.baseAddress, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
-                                              space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
+                                              space: CGColorSpace(name: codePictureP3 ? CGColorSpace.displayP3 : CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
                     ctx.interpolationQuality = .high
                     ctx.draw(cg, in: CGRect(x: 0, y: 0, width: w, height: h))
                     return true
@@ -92,6 +92,11 @@ final class CodePage: NSObject, WKNavigationDelegate {
 }
 
 private final class FrameBox { var data: Data? }
+
+/// Frames in Display P3 for windows color-managed in Display P3 (the app's, togeda_shell_code_display_p3); else sRGB.
+var codePictureP3 = false
+@_cdecl("togeda_shell_code_display_p3")
+public func togeda_shell_code_display_p3(_ on: Int32) { codePictureP3 = on != 0 }
 
 /// Opens a code picture (main thread): `kind` "svg" or "html", the page's text, the runtime's script, its own size.
 @_cdecl("togeda_shell_code_open")

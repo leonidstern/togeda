@@ -137,7 +137,7 @@ impl Timeline {
         let Some(d) = self.reorder.take().filter(|d| d.moved) else { return };
         let Some(before) = tl::move_to(&self.ids(), d.from, d.slot) else { return };
         let id = d.id;
-        self.write_say("Move Track", cx, |e| e.move_track(&id, before.as_deref()));
+        self.write("Move Track", cx, |e| e.move_track(&id, before.as_deref()));
     }
 
     }

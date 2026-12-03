@@ -129,7 +129,6 @@ pub(super) fn make_project(p: ProjectIn, window: &mut Window, cx: &mut App) -> E
             float: Default::default(),
             pins: vec![],
             pin_open: None,
-            crowd: Default::default(),
             pointer: None,
             clipboard: Default::default(),
             play_from: None,
@@ -172,6 +171,7 @@ pub(super) fn make_project(p: ProjectIn, window: &mut Window, cx: &mut App) -> E
             ask: Box::new(move |cx, q| c.update(cx, |t, cx| t.agent_ask(q, cx)).unwrap_or_else(|_| Err("the window closed".into()))),
             glance: Box::new(move |cx| g.upgrade().and_then(|t| t.read(cx).agent_glance(cx))),
             before_flush: Box::new(move |cx| { let _ = k.update(cx, |t, cx| t.keep_before_unlink(cx)); }),
+            edited: Box::new(super::edited_dot),
         });
     }
     // Opened from another alternative of the project: the same spot (editor_core::alternatives::Spot).

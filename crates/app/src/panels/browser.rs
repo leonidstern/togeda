@@ -236,6 +236,8 @@ pub fn items(section: Section, song: &Song, open_name: &str, lib: &Library, now:
                     it.right = Some(format!("Bar {bar}"));
                     // Its note for agents ("Verse @…") and a lock from Claude, in full under the name.
                     let m = song.markers.iter().find(|m| m.id == x.key);
+                    // R5: the section's color as the row's bar, as on the ruler (timeline_sections.rs).
+                    it.color = m.and_then(|m| m.color).map(|c| project::PALETTE[(c as i64).rem_euclid(12) as usize]);
                     let note = crate::sections::note_text(m.and_then(|m| m.about.as_deref()), m.is_some_and(|m| m.no_agent));
                     if !note.is_empty() { it.sub = Some(note); }
                     it
@@ -612,6 +614,11 @@ impl BrowserPanel {
     pub fn show_for_picture(&mut self, filter: Option<(Which, &str)>, files: Option<(&str, Vec<pf::PresetFile>)>, cx: &mut Context<Self>) {
         if let Some((w, v)) = filter { self.filters.set(w, Some(v)); }
         if let Some((id, f)) = files { self.files.insert(id.to_string(), std::rc::Rc::new(f)); }
+        cx.notify();
+    }
+    /// For a picture: the row titled `title` selected, as a click leaves it.
+    pub fn select_for_picture(&mut self, title: &str, cx: &mut Context<Self>) {
+        self.selected = self.rows(cx).into_iter().find(|r| r.group.is_none() && r.title == title).map(|r| r.key);
         cx.notify();
     }
     pub fn close_inside(&mut self, cx: &mut Context<Self>) {
@@ -1038,11 +1045,13 @@ impl Render for BrowserPanel {
                         .map(|i| {
                             let it = rows[i].clone();
                             if let Some(g) = &it.group {
-                                return div().px(theme::sp(2.)).when(tall, |d| d.h(px(theme::H_BAR)).flex().flex_col().justify_end()).child(GroupRow::new(i, g.clone(), true).count(it.right.clone().unwrap_or_default())).into_any_element();
+                                // R5: a step under every item, headers too, so uniform_list's one height fits them all.
+                                return div().px(theme::sp(2.)).pb(theme::sp(1.)).child(div().when(tall, |d| d.h(px(theme::H_BAR)).flex().flex_col().justify_end()).child(GroupRow::new(i, g.clone(), true).count(it.right.clone().unwrap_or_default()))).into_any_element();
                             }
                             let is_project = matches!(it.what, What::Project(_));
                             let is_picked = matches!(&it.what, What::Project(f) if picked.contains(f));
-                            let mut r = ListRow::new(i, it.title.clone()).indent(it.indent).dim(it.dim).selected(is_picked || selected.as_deref() == Some(it.key.as_str()));
+                            // R5 pills for every row that does something; a line that only says something stays plain.
+                            let mut r = ListRow::new(i, it.title.clone()).when(!matches!(it.what, What::Note), |r| r.pill()).indent(it.indent).dim(it.dim).selected(is_picked || selected.as_deref() == Some(it.key.as_str()));
                             if let Some(s) = &it.sub { r = r.sub(s.clone()); }
                             if let Some(s) = &it.right { if !s.is_empty() { r = r.right(s.clone()); } }
                             if let Some(c) = it.color { r = r.color(c); }
@@ -1057,7 +1066,8 @@ impl Render for BrowserPanel {
                             }
                             // My Library's files read as sounds.
                             if matches!(it.what, What::LibFile(_)) { r = r.glyph("∿"); }
-                            let short = tall && it.sub.is_none();
+                            // uniform_list measures one row for all: a one-line pill keeps a two-line row's height.
+                            r = r.tall(tall && it.sub.is_none());
                             let (v1, v2, v3, a, b, c) = (view.clone(), view.clone(), view.clone(), it.clone(), it.clone(), it.clone());
                             // A plug-in drags onto the device chain (Add Plug-in at the drop).
                             let drag = match &it.what {
@@ -1077,9 +1087,9 @@ impl Render for BrowserPanel {
                             let plugin_id = if let What::Plugin(id) = &it.what { Some(id.clone()) } else { None };
                             let v4 = view.clone();
                             crate::info::tip(div().id(i), it.info())
+                                // R5 (Leo 2026-12-03): separated pills, a step apart.
                                 .px(theme::sp(2.))
-                                // uniform_list measures one row for all: a one-line row keeps a two-line row's height.
-                                .when(short, |d| d.h(px(theme::H_BAR)).pt(theme::sp(1.5)))
+                                .pb(theme::sp(1.))
                                 .when_some(plugin_id, |d, id| d.on_mouse_down(gpui::MouseButton::Right, move |ev, window, cx| {
                                     let (id, at) = (id.clone(), ev.position);
                                     v4.update(cx, |this, cx| this.collections_menu(&id, at, window, cx)).ok();

@@ -309,7 +309,7 @@ fn transform_notes(o: &mut Open, id: &str, tool: &str, set: &Set, ids: Option<&[
     drop(sg);
     let done = o.ed.edit_notes_full(id, &put, &[], false, true);
     if done.locked > 0 && done.ids.is_some() { eprintln!("{} locked note{} left as {} (locked for agents)", done.locked, if done.locked == 1 { "" } else { "s" }, if done.locked == 1 { "it is" } else { "they are" }); }
-    match done.ids { Some(v) => Ok(v.len()), None => bail!("{}", if c.nl { format!("{} is locked for agents", c.name) } else { "the track is protected".into() }) }
+    match done.ids { Some(v) => Ok(v.len()), None => bail!("{}", if c.nl { format!("{} is locked for agents", c.name) } else { "the clip isn't a MIDI clip on a MIDI track".into() }) }
 }
 
 fn strokes(o: &mut Open, a: &Args, ids: &[String]) -> Result<Out> {
@@ -429,7 +429,7 @@ pub fn edit_bars(o: &mut Open, track: &str, bars: &str, clear: bool, add: &[Valu
     }
     if !add.is_empty() {
         if clips.is_empty() {
-            let Some(id) = o.ed.add_midi_clip(track, a, b - a, Some("MIDI"), &[], None, true) else { bail!("{} is protected", tr.name) };
+            let Some(id) = o.ed.add_midi_clip(track, a, b - a, Some("MIDI"), &[], None, true) else { bail!("couldn\'t add a MIDI clip on {}", tr.name) };
             clips = vec![song(o).clips.iter().find(|c| c.id == id).map(|c| (**c).clone()).unwrap()];
         }
         let first = bars.split('-').next().unwrap_or("");
@@ -674,7 +674,7 @@ fn midi_import(o: &mut Open, a: &Args) -> Result<Out> {
         let ticks = bar.max((end / bar).ceil() * bar);
         let notes: Vec<(i64, f64, f64, i64)> = part.notes.iter().map(|n| (n.p, js_round(n.t * PPQ), js_round(n.d * PPQ).max(1.0), n.v)).collect();
         let cname = if part.name.is_empty() { name.clone() } else { part.name.clone() };
-        let Some(id) = o.ed.add_midi_clip(&tr, at, ticks, Some(if cname.is_empty() { "MIDI" } else { &cname }), &notes, None, false) else { bail!("{} is protected", onto.as_ref().map_or(tr.as_str(), |t| t.name.as_str())) };
+        let Some(id) = o.ed.add_midi_clip(&tr, at, ticks, Some(if cname.is_empty() { "MIDI" } else { &cname }), &notes, None, false) else { bail!("couldn\'t add a MIDI clip on {}", onto.as_ref().map_or(tr.as_str(), |t| t.name.as_str())) };
         out.push((id, tr, part.notes.len()));
     }
     o.ed.commit();

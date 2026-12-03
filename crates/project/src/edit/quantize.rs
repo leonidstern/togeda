@@ -72,7 +72,7 @@ impl Editor {
     /// moved by its distance; where pieces of one clip now meet, an overlap is trimmed, a gap filled from earlier
     /// audio (`fill`) and the cut crossfaded over `xf` frames. Returns the clips made.
     pub fn slice_audio(&mut self, tracks: &[String], s: f64, e: f64, mv: &[Move], fill: bool, xf: f64) -> Vec<String> {
-        let tracks = self.open_tracks(tracks);
+        let tracks = tracks.to_vec();
         let mut bounds = vec![(s, 0.0)];
         bounds.extend(mv.iter().filter(|m| m.from > s && m.from < e).map(|m| (m.from, m.to - m.from)));
         bounds.push((e, 0.0));
@@ -166,7 +166,6 @@ impl Editor {
     /// Replaces a warped clip's markers (model.ts setWarpMarkers, warpEdit): the clip keeps the same beats of its
     /// audio in view; only the keys that change are written.
     pub fn set_warp_markers(&mut self, id: &str, next: &[WarpMarker], src_frames: Option<f64>) {
-        if self.free(&[id.to_string()]).is_empty() { return; }
         self.keep_takes(&[id.to_string()]);
         let song = self.song();
         let Some(c) = song.clips.iter().find(|c| c.id == id).cloned() else { return };

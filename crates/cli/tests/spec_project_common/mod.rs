@@ -37,7 +37,7 @@ impl Sb {
     pub fn path(&self, rel: &str) -> PathBuf { self.root.join(rel) }
     pub fn command(&self, args: &[&str], env: &[(&str, &str)]) -> Command {
         let mut c = Command::new(BIN);
-        c.args(args).current_dir(self.root.join("cwd")).env("HOME", &self.root).env("TOGEDA_NO_WINDOW", "1").env("TOGEDA_AUTOSERVE", "0").env("TOGEDA_NO_SERVE", "1").env("TOGEDA_AGENT", "you");
+        c.args(args).current_dir(self.root.join("cwd")).env("HOME", &self.root).env("TOGEDA_NO_WINDOW", "1").env("TOGEDA_AUTOSERVE", "0").env("TOGEDA_PLUGIN_FORMATS", "test").env("TOGEDA_NO_SERVE", "1").env("TOGEDA_AGENT", "you");
         for k in ["TOGEDA_THREAD", "TOGEDA_AGENT_ICON", "TOGEDA_BRIEF", "TOGEDA_SONGS", "DAW_BRIDGE_SONGS", "DAW_BRIDGE_DATA", "TOGEDA_APP_DATA", "TOGEDA_GUARD", "TOGEDA_ASK"] { c.env_remove(k); }
         for (k, v) in env { c.env(k, v); }
         c

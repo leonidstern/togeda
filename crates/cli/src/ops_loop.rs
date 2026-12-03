@@ -169,7 +169,7 @@ fn loop_op(o: &mut Open, a: &Args) -> Result<Out> {
     let tr = match track.clone() { Some(x) => x, None => { let n = crate::util::free_track_name(&song(o), &format!("{} Loop", c.name)); o.ed.add_track(&n, None, None) } };
     let sg = song(o);
     if !togeda_project::edit::Editor::fits_at(&sg, &c.id, &tr, true) { bail!("{} can't hold {}", track_by_id(&sg, &tr).map_or("That track".to_string(), |x| x.name.clone()), c.name); }
-    let Some(id) = o.ed.copy_clip(&c.id, Span { t: tr.clone(), s: at, o: pick.s, n: pick.e - pick.s }) else { bail!("{} is protected", track_by_id(&sg, &tr).map_or("undefined".to_string(), |x| x.name.clone())) };
+    let Some(id) = o.ed.copy_clip(&c.id, Span { t: tr.clone(), s: at, o: pick.s, n: pick.e - pick.s }) else { bail!("{} didn't take the copy", track_by_id(&sg, &tr).map_or("undefined".to_string(), |x| x.name.clone())) };
     drop(sg);
     o.ed.set_fades(&[(id.clone(), json!([0, 0, "eqp", "eqp"]), None, None)]);
     o.ed.set_clip(&id, ClipFields { name: Some(format!("{} Loop", c.name)), ..Default::default() });

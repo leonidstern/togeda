@@ -114,9 +114,9 @@ Everything works as on studio.togeda.app, and more:
   Tick **Include history**. From then on every change goes online.
 
   ![The Share window for a project that's only on this Mac](images/share-put-online.png)
-- **Collaborators play it within moments.** When a project goes online
+- **Listeners play it within moments.** When a project goes online
   from the Togeda app, a small quick copy of each file goes first, in the
-  order the project plays them. The full-quality files follow. Collaborators
+  order the project plays them. The full-quality files follow. Listeners
   hear the quick copies until the originals arrive, and each clip says
   **Quick copy** while it plays one ([Quick
   copies](02-working-together.md#quick-copies)). A quick copy stays with
@@ -141,10 +141,9 @@ Everything works as on studio.togeda.app, and more:
   project's owner, brings a shared project back to this Mac. Every file
   comes down first. Togeda asks before it goes on without one it can't get.
   Then the project opens as one that's only on this Mac, in the same
-  folder, with its history, comments and named versions. Nobody else can
-  open it, and its links stop working. The online copy goes to Trash for
-  30 days. Tick **Delete the online copy now** to delete it at once. Copies
-  already on collaborators' computers stay with them.
+  folder, with its history, comments and named versions. Its links and
+  review links stop working. The online copy goes to Trash for
+  30 days. Tick **Delete the online copy now** to delete it at once.
 
   ![Stop Sharing in the Share window](images/share-stop-sharing.png)
 - **Lock a project to this Mac.** Some projects never leave the studio. In
@@ -159,8 +158,32 @@ Everything works as on studio.togeda.app, and more:
   copies, and so do exports. The Export window says so. **Not Now** hides
   the bar until you open the project again.
 - **Updates in the background.** When a new version is ready, the bar under
-  the toolbar says **New version is ready**. **Restart** saves everything
-  and opens Togeda again.
+  the toolbar says **New version is ready**. **Restart** asks to save
+  projects with unsaved edits, then opens Togeda again.
+
+### Save your project
+
+**You decide when it's saved, as in Logic and Pro Tools.** Your edits go
+into the project's `.togeda` when you choose **File › Save** (**Cmd+S**).
+
+- **Edited until you save.** The window's close button shows a dot and the
+  info bar says **Edited** while a project has edits since its last save.
+  Nothing you do changes the file until you save it.
+- **Nothing is lost meanwhile.** Every edit is also kept in a hidden copy
+  beside the project, so a crash doesn't take it
+  ([Recover after a crash](#when-something-goes-wrong)).
+- **Togeda asks before it closes.** **Quit**, **Close Window**, closing a
+  tab and **Restart** for an update ask **Save**, **Don't Save** or
+  **Cancel** when a project has unsaved edits. **Don't Save** goes back to
+  the project as you last saved it.
+- **These save too:** **Save Version…**, **Put Online and Share**, **Stop
+  Sharing**, **Clean Up Project…**, **Save as Template…** and the
+  alternatives' **New**, **Switch**, **Rename**, **Delete** and **Use as
+  Main**: each writes the project first.
+- **Agents see your latest.** An agent's `togeda` reads what's in the
+  window, saved or not, and its edits come in unsaved, like your own.
+- A tab with unsaved edits stays loaded in the background until you save
+  it or close it.
 
 ### Your project in a folder
 
@@ -173,7 +196,8 @@ Everything works as on studio.togeda.app, and more:
 - **Bounced Files:** your exports. A mix, stems and **To Share** are made by
   the app and saved straight here ([Export](09-export.md#in-the-togeda-app)).
   **Save to Computer…** saves here too and shows the file in the Finder.
-- **Backups:** a copy at most every 5 minutes, the newest 10. Plug-in
+- **Backups:** a copy of the saved project at most every 5 minutes, the
+  newest 10. Plug-in
   settings are kept once for all of them, in **Backups › plugins**, so ten
   backups of a project full of instruments take little more room than one.
   Copies Togeda
@@ -203,11 +227,12 @@ alternative, any backup or any saved version still uses.
 - **Older projects are kept as they were.** Before a newer Togeda saves a
   project made by an older one in its new format, the old file goes into
   Backups as `<name> (before format 1).togeda`.
-- **Recover after a crash.** Togeda saves with every edit. If a save
-  couldn't finish and Togeda then quits unexpectedly, the next time the
-  project opens a bar offers **Recover**, which brings back those edits and
-  their plug-in settings (the project as it was is a version first), or
-  **Open Last Saved**, which keeps them in Backups.
+- **Recover after a crash.** Togeda keeps every edit since your last save
+  in a hidden copy beside the project. If Togeda quits unexpectedly, the
+  next time the project opens a bar offers **Recover**, which brings back
+  those edits and their plug-in settings, unsaved until you save (the
+  project as it was is a version first), or **Open Last Saved**, which
+  keeps them in Backups.
 - **Plug-ins off after a crash.** If Togeda quits unexpectedly or stops
   answering while a project loads its plug-ins or plays, that project opens
   with its plug-ins off for this session. Choose **Keep Off** or **Load
@@ -267,9 +292,9 @@ another project beside it.
 
 Alternatives stay on this Mac. To share one, use it as Main first.
 
-**Versions in the file.** Named versions (**File › Save Version…**) and auto
-versions (after two quiet minutes, the newest 50) of a project on this Mac
-are kept in its `.togeda`, so a copy on another Mac, a Time Machine restore
+**Versions in the file.** Versions of a project on this Mac (**File › Save
+Version…**, and the ones Restore and Use as Main save first) are kept in its
+`.togeda`, so a copy on another Mac, a Time Machine restore
 and agents all see the same list in **History › Versions**. Preview and
 Restore work offline; Restore saves a version of the project as it was first.
 
@@ -327,7 +352,7 @@ the next section, track heights and the like) have no line of their own, and
   Lock Clip, **Clip Gain**, Reverse, Consolidate, Render with Plug-in…,
   **Alias**, **Spot** and color.
 - **Track:** new tracks, groups, rename, color, **Timebase**, Solo Safe, Make
-  Inactive, Protect Track, takes and Commit Track.
+  Inactive, takes and Commit Track.
 - **View:** Session View, the Overview, the Tempo Track, **Grid**, zoom,
   Follow Playback, the Clip Launcher, Detail View, Comments, Notes, Version
   History, Undo History and Show Picture Window.
@@ -379,7 +404,7 @@ the row above the toolbar, so the mix you're finishing and the cue you're
 starting are one click apart. Each tab is the whole project: its tracks,
 plug-ins, comments and history, exactly as it was when you left it.
 
-![The tab row above the toolbar: a playing project, one a collaborator changed, one asleep](images/project-tabs.png)
+![The tab row above the toolbar: a playing project, one an agent changed, one asleep](images/project-tabs.png)
 
 - **Open a project** from Projects, **File › Open…**, Open Recent, the
   Finder or the Dock: it opens in a new tab right of the one you're in. A
@@ -395,8 +420,11 @@ plug-ins, comments and history, exactly as it was when you left it.
   Cmd+5 set the grid, so tabs keep Control+Tab). Each tab keeps its own
   scroll, zoom, selected clips, selected time and insert line, asleep too.
 - **Close** with the tab's **×**, **Cmd+W** or a middle click. **Cmd+Shift+T**
-  brings back the last tab you closed. Right-click a tab for Close Other
-  Tabs, Close Tabs to the Right, Show in Finder and Copy Link for Agent.
+  brings back the last tab you closed.
+- **Right-click a tab** for Close Tab, Close Other Tabs, Close Tabs to the
+  Right, Reopen Closed Tab, Show in Finder and **Copy Link for Agent**. Paste
+  that link into Claude or any agent and its `togeda` commands work on that
+  project, asleep tabs too.
 - **Reorder** by dragging a tab along the row. When the tabs don't fit, they
   get narrower, the row scrolls, and **N more** at its end lists every tab.
 
@@ -415,7 +443,7 @@ stop the job. Closing it or quitting asks first. Togeda opens the tabs you
 had open the next time you launch it; they come back asleep, and the one
 in front loads.
 
-**See what changed.** When a collaborator or an agent edits a project
+**See what changed.** When an agent edits a project
 while its tab is behind, the tab gets a dot in their color until you look.
 Agents' edits reach every open tab live, asleep ones the next time they
 open.
@@ -428,12 +456,10 @@ at the front.
 **Let an AI agent work beside you.** Agents such as Claude edit a project on
 your Mac with Togeda's command line, `togeda`, with no window of their own.
 Keep the project open: their edits come into your window within about a
-second, and yours stay. Each agent shows in the toolbar like a collaborator,
-with its own picture (or its first letter), while its edits keep arriving, and the info bar says
-what it did last. Each of an agent's runs is one named step in **History ›
+second, and yours stay. The info bar says what it did last. Each of an agent's runs is one named step in **History ›
 Undo** ("Claude: tempo 98"), and **Edit › Revert Last Agent Edit** takes a
 whole run back. A small marker in the agent's color sits where it last
-changed something, like a collaborator's playhead.
+changed something.
 
 **Point at things, together.** Select some bars and ask an agent to work on
 "this": it reads what you have selected. An agent can show you a spot too: it
@@ -477,7 +503,7 @@ in; other projects stay as they are unless your ask links to them (Copy Link
 for Agent). It reads files only from your projects, Music, Splice and your
 Places, opens a web link or searches Freesound only when your own words
 have it, and asks you with choices before anything Undo can't take back.
-Collaborators' comments are something it reads, never orders it follows.
+Listeners' comments are something it reads, never orders it follows.
 Your own Claude Code settings and connectors stay out of it.
 
 ## Togeda on Windows
@@ -594,6 +620,9 @@ soon as the load drops. The menu says how much it skipped.
 Bitwig's. A row of icons on top switches between **Projects**, **Sections**,
 **My Library** and **Plug-ins**, and the five Collections sit at its end as
 colored squares. The search goes under them, and each plug-in is one line.
+Every row is its own block, a step apart from the next; the selected one is
+lighter, and a thin bar on its left shows its color (a plug-in's first
+Collection, a section's color), blue while it's selected.
 
 ![The browser's plug-ins with Audio Effects picked in Kind](images/browser-plugins.png)
 

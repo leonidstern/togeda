@@ -5,7 +5,7 @@ use std::sync::LazyLock;
 
 pub struct Peer {
     pub span: S, pub fades: S, pub frames: S, pub lane: S, pub comp: S, pub send: S, pub warp: S, pub gain_pts: S,
-    pub auto_pt: S, pub auto_wr: S, pub auto_meta: S, pub protection: S, pub marker: S, pub file: S, pub folder: S,
+    pub auto_pt: S, pub auto_wr: S, pub auto_meta: S, pub marker: S, pub file: S, pub folder: S,
     pub video: S, pub video_rate: S, pub start_tc: S, pub video_cuts: S, pub video_copy: S, pub video_versions: S,
     pub video_guide: S, pub video_pops: S, pub param_info: S, pub range: S, pub preset_body: S, pub preset_ref: S,
     pub surf_was: S, pub sound_offers: S, pub pad_on: S, pub legacy_fx: S, pub proc_: S, pub str_: S, pub sha256: S,
@@ -119,7 +119,6 @@ fn build() -> Peer {
         auto_pt: S::Tuple(vec![str_(), int(), finite(), opt(int_r(Some(0.0), Some(3.0)))]),
         auto_wr: S::Tuple(vec![str_(), finite(), finite(), arr(str_(), usize::MAX)]),
         auto_meta: S::Obj(vec![("read", opt(S::Bool))]),
-        protection: S::Obj(vec![("by", str_()), ("name", str_()), ("at", finite())]),
         marker: S::Obj(vec![("tick", finite()), ("name", str_()), ("lock", opt(S::Bool)), ("color", opt(num())), ("about", opt(str_())), ("noAgent", opt(S::Bool))]),
         file: S::Obj(vec![
             ("name", str_()), ("frames", ge0()), ("folder", nullable(str_())), ("by", str_()), ("at", num()),

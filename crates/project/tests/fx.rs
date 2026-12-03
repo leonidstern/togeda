@@ -184,16 +184,6 @@ fn two_people_reorder_and_bypass_merge() {
 }
 
 #[test]
-fn a_protected_track_refuses() {
-    let mut ed = open(1);
-    ed.set_protected(&[VOX.to_string()], true, "Anna");
-    assert!(!ed.add_fx(VOX, &plug("x", false), true));
-    ed.set_fx_bypass(VOX, "51eq", true);
-    assert!(!track(&ed, VOX).fx[0].bypass);
-    assert!(ed.refused.is_some());
-}
-
-#[test]
 fn a_knob_drag_is_one_undo_step() {
     let mut ed = open(1);
     // The live part of a drag changes nothing in the project; the end writes the value once.
@@ -404,6 +394,22 @@ fn two_settings_blobs_leave_one_hash_on_both_sides() {
     assert_eq!(sa.state_hash, sb.state_hash, "both sides agree");
     assert!(sa.state_hash == Some(h1.clone()) || sa.state_hash == Some(h2.clone()), "one of the two wins: {:?}", sa.state_hash);
     assert!(sa.state.is_none() && sb.state.is_none());
+}
+
+#[test]
+fn an_old_projects_look_in_project_is_ignored_and_dropped_on_the_next_look_write() {
+    // Use Look in Project was removed (Leo 2026-12-03): a slot that still has `lookFile` opens fine, the key is read
+    // as nothing (not even `extra`, so copies don't carry it) and the slot's next Configure write takes it out.
+    let mut ed = open(1);
+    let d = ed.doc.get_tree("structure").get_meta(loro::TreeID::try_from(VOX).unwrap()).unwrap();
+    let m = match d.get("fx:51lim") { Some(loro::ValueOrContainer::Container(loro::Container::Map(m))) => m, _ => panic!("slot map") };
+    m.insert("lookFile", "name = \"Old\"\nsize = [2, 3]\n").unwrap();
+    ed.doc.commit();
+    let s = slot(&ed, "51lim").unwrap();
+    assert!(!s.extra.contains_key("lookFile"));
+    ed.set_fx_look(VOX, "51lim", None, Some(Some(&["p1".to_string()])));
+    assert!(m.get("lookFile").is_none(), "dropped on the next look write");
+    assert_eq!(slot(&ed, "51lim").unwrap().look.knobs, Some(vec!["p1".to_string()]));
 }
 
 #[test]

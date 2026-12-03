@@ -311,7 +311,7 @@ impl DevicePanel {
         self.live = Some(live);
         self
     }
-    /// Each plug-in's status line under its title: (line, a problem, stopped so Reload shows). None: no app.
+    /// Each plug-in's status line under its title: (line, a problem, stopped or didn't load, so Reload shows). None: no app.
     fn badge(&self, track: &str, key: &str, cx: &gpui::App) -> Option<(String, bool, bool)> {
         let live = self.live.as_ref()?;
         let Some(live) = live(cx) else { let (l, b) = chains::badge(false, false, None); return Some((l, b, false)) };
@@ -320,7 +320,8 @@ impl DevicePanel {
         let unlinked = c.unlinked.contains(track);
         let st = c.slot(track, key);
         let (l, b) = chains::badge(true, unlinked, st);
-        Some((l, b, !unlinked && st.is_some_and(|s| s.status == "stopped")))
+        // A plug-in that didn't load gets Reload too (Leo 2026-12-03: Pro-Q 3's "process ended" card had no way back).
+        Some((l, b, !unlinked && st.is_some_and(|s| s.status == "stopped" || s.status == "failed")))
     }
     fn reload(&self, track: &str, key: &str, cx: &gpui::App) {
         if let Some(live) = self.live.as_ref().and_then(|f| f(cx)) {
@@ -809,7 +810,7 @@ impl DevicePanel {
         cx.notify();
     }
 
-    fn menu_items(&self, unit: &str, cx: &mut Context<Self>) -> Vec<MenuItem> {
+    fn menu_items(&mut self, unit: &str, cx: &mut Context<Self>) -> Vec<MenuItem> {
         let Some(t) = self.track(cx) else { return vec![] };
         // The card's Sidechain button: only the list of tracks.
         if let Some(key) = unit.strip_prefix(SIDE_MENU) {
@@ -965,7 +966,7 @@ impl DevicePanel {
     /// Wraps a unit (a card, a strip, a rack, a rack's card) with what every unit does: a drop lands before it, a press
     /// selects it (Shift adds).
     fn unit_shell(&self, unit: &str, el: gpui::AnyElement, cx: &mut Context<Self>) -> gpui::AnyElement {
-        let (u1, u2, u3) = (unit.to_string(), unit.to_string(), unit.to_string());
+        let (u1, u2, u3, u4) = (unit.to_string(), unit.to_string(), unit.to_string(), unit.to_string());
         div().id(SharedString::from(format!("fx-{unit}"))).flex().flex_none().h_full()
             .drag_over::<FxDrag>(|s, _, _, _| s.border_l_1().border_color(theme::c(theme::ACCENT)))
             .drag_over::<PluginDrag>(|s, _, _, _| s.border_l_1().border_color(theme::c(theme::ACCENT)))
@@ -975,6 +976,12 @@ impl DevicePanel {
                 // A plug-in inside a rack selects itself, not its rack too.
                 cx.stop_propagation();
                 p.select(&u2, ev.modifiers.shift || ev.modifiers.platform, w, cx)
+            }))
+            // Right-click: the same menu as ···, Look › in it (Leo 2026-12-03).
+            .on_mouse_down(MouseButton::Right, cx.listener(move |p, ev: &MouseDownEvent, _, cx| {
+                cx.stop_propagation();
+                p.menu = Some((u4.clone(), (f32::from(ev.position.x), f32::from(ev.position.y))));
+                cx.notify();
             }))
             .child(el)
             .into_any_element()

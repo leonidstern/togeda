@@ -1,7 +1,7 @@
 //! A track's inserts in its header (web ui/Inserts.tsx, Pro Tools' Edit window): one line per plug-in or rack, in the
 //! order they play, each with its on/off square and its full name, under the name line and left of the number, S and
 //! the volume and pan boxes. Then "+ Add Plug-in" (or "+" under plug-ins), and the lines saying where the sound goes
-//! next (Output, a feedback loop, the mix group, the VCA, Input, Protected by). The header grows to fit its plug-ins
+//! next (Output, a feedback loop, the mix group, the VCA, Input). The header grows to fit its plug-ins
 //! and those lines (web main.tsx `autoHeight`); a header made shorter shows "N more in Track View" (`fit`).
 //! Geometry is relative to the header's top-left.
 use project::types::{Song, Track};
@@ -37,7 +37,7 @@ pub enum Kind { Insert, More, Plus, Tail }
 /// One drawn line: an insert (a rack's key starts with `rack:`), the "+" line (`plus`), "N more" or a tail line.
 /// `tag` is what the app says at an insert's right end (Inserts.tsx): its latency in ms, or a rack's plug-in count, or
 /// a status word (`warn`) when the plug-in isn't running. A tail line's `warn` is red (a feedback loop), `off` grey (a
-/// mix group that is off); its `unit` names what it is (`to`, `loop`, `mix`, `vca`, `from`, `protect`).
+/// mix group that is off); its `unit` names what it is (`to`, `loop`, `mix`, `vca`, `from`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Line { pub unit: String, pub name: String, pub off: bool, pub rack: bool, pub plus: bool, pub tag: Option<String>, pub warn: bool, pub kind: Kind,
     /// How many line rows it takes: 2 when its name is too wide for one (it wraps, never cut: design rule 7).
@@ -110,7 +110,7 @@ pub fn lines(t: &Track) -> Vec<Line> {
 }
 
 /// The lines after the inserts (Headers.tsx `tail`), in the web's order: where it plays when that isn't Main (a member
-/// playing into its own group needs none), a feedback loop, its mix group, its VCA, what it records from, Protected by.
+/// playing into its own group needs none), a feedback loop, its mix group, its VCA, what it records from.
 pub fn tail(song: &Song, t: &Track) -> Vec<Line> {
     let mut v = vec![];
     let name_of = |id: &str| song.tracks.iter().chain(&song.returns).find(|x| x.id == id).map(|x| x.name.clone());
@@ -128,7 +128,6 @@ pub fn tail(song: &Song, t: &Track) -> Vec<Line> {
         v.push(Line::new(Kind::Tail, "vca", format!("VCA: {}", vca.name)));
     }
     if let Some(from) = input_name(song, t) { v.push(Line::new(Kind::Tail, "from", format!("← {from}"))); }
-    if let Some(by) = t.protect.as_ref().and_then(|p| p["name"].as_str()) { v.push(Line::new(Kind::Tail, "protect", format!("Protected by {by}"))); }
     v
 }
 /// What a track records from, as its tail line names it: an interface pair, the microphone, or another track.

@@ -165,16 +165,12 @@ fn share_without_the_app_says_so_and_escape_closes_it(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(view.read_with(cx, |v, _| v.seen()), (false, vec![], None));
 
-    // Online: the people, the invite row and the link draw; Invite with no address says what's missing.
+    // Online: the link draws (an old edit link shows as a comment link); there is no invite row or member list.
     let info: sync::api::ProjectInfo = serde_json::from_value(serde_json::json!({
         "id": "11111111-1111-4111-8111-111111111111", "name": "Night Drive", "owner": "u1", "role": "owner", "me": "u1",
         "people": [{ "id": "u1", "name": "Anna", "email": "anna@dev.local", "role": "owner" }],
-        "invites": [{ "email": "ben@dev.local", "role": "editor" }],
         "link": { "mode": "edit", "token": "t", "code": "AbCdEfGh12345678" } })).unwrap();
     view.update_in(cx, |v, _, cx| v.stand(Err((info.id.clone(), info)), cx));
-    cx.run_until_parked();
-    view.update_in(cx, |v, _, cx| v.invite(cx));
-    assert_eq!(view.read_with(cx, |v, _| v.seen().2).as_deref(), Some("Enter an email address."));
     cx.run_until_parked();
 
     // Stop Sharing: from the project before sharing it says it can't; for the online project's owner the confirm shows.
@@ -182,7 +178,7 @@ fn share_without_the_app_says_so_and_escape_closes_it(cx: &mut TestAppContext) {
     let (confirming, line) = view.read_with(cx, |v, _| v.stop_seen());
     assert!(!confirming && line.is_some_and(|l| l.contains("only on this Mac")));
     let mut info: sync::api::ProjectInfo = serde_json::from_value(serde_json::json!({
-        "id": "", "name": "Night Drive", "owner": "u1", "role": "owner", "me": "u1", "people": [], "invites": [], "link": null })).unwrap();
+        "id": "", "name": "Night Drive", "owner": "u1", "role": "owner", "me": "u1", "people": [], "link": null })).unwrap();
     let here = view.read_with(cx, |v, cx| v.here(cx));
     info.id = here.clone();
     view.update_in(cx, |v, _, cx| v.stand(Err((here.clone(), info.clone())), cx));

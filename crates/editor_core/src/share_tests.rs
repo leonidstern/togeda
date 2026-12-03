@@ -1,13 +1,12 @@
-//! Share against a local server that answers as services/api and the media edge do, and crates/sync's in-process
-//! relay. Nothing here reaches a real service.
+//! Share against a local server that answers as services/api (its docs routes through crates/sync's `FakeDocs`) and
+//! the media edge do. Nothing here reaches a real service.
 use super::*;
 use axum::body::to_bytes;
 use axum::extract::{Request, State};
 use axum::http::{Method, StatusCode};
 use axum::response::{IntoResponse, Response};
 use std::sync::Mutex;
-use sync::fake::FakeRelay;
-use sync::{ConnectRequest, Connection};
+use sync::fake_docs::FakeDocs;
 
 const P: &str = "11111111-1111-4111-8111-111111111111";
 const NEW: &str = "22222222-2222-4222-8222-222222222222";
@@ -87,22 +86,12 @@ fn links_are_named_after_the_project() {
     assert_eq!(link_url(web, P, "Night Drive", &link(Some("AbCdEfGh12345678"), Some("t"))).unwrap(), "https://studio.togeda.app/p/night-drive/AbCdEfGh12345678");
     assert_eq!(link_url(web, P, "Night Drive", &link(None, Some("tok"))).unwrap(), format!("{web}/p/{P}?link=tok"));
     assert_eq!(link_url(web, P, "Night Drive", &link(None, None)), None);
-    assert_eq!(invite_url(web, P), format!("{web}/p/{P}"));
-    assert_eq!(invite_email("  ben@example.com "), Ok("ben@example.com".into()));
-    assert_eq!(invite_email("ben"), Err("Enter an email address.".into()));
-    assert_eq!(
-        invited_line("ben@example.com", "added"),
-        "ben@example.com can open the project now. Send them this link:"
-    );
-    assert_eq!(
-        invited_line("ben@example.com", "invited"),
-        "Invited ben@example.com. They join when they sign in with that address. Send them this link:"
-    );
+    assert_eq!((link_mode("edit"), link_mode("view")), ("comment", "view"), "an old edit link shows as what it is now");
 }
 
 #[test]
 fn the_session_is_read_from_the_apps_state_and_never_printed() {
-    let site = Site { api: String::new(), relay: String::new(), media: String::new(), web: "https://studio.togeda.app".into(), supabase: "https://abcdefgh.supabase.co".into(), supabase_key: "k".into(), dev_user: None };
+    let site = Site { api: String::new(), media: String::new(), web: "https://studio.togeda.app".into(), supabase: "https://abcdefgh.supabase.co".into(), supabase_key: "k".into(), dev_user: None };
     assert_eq!(site.session_key().as_deref(), Some("sb-abcdefgh-auth-token"));
     assert_eq!(site.landing(), "https://studio.togeda.app/signed-in");
     let kept = json!({ "access_token": "SECRET-ACCESS", "refresh_token": "SECRET-REFRESH", "expires_at": 2000, "user": { "email": "anna@example.com", "user_metadata": { "full_name": "Anna" } } }).to_string();
@@ -336,12 +325,19 @@ struct Srv {
     fx: Mutex<HashMap<(String, String), Vec<u8>>>,
     /// Hashes the server lists in `POST /v1/blobs/status`, with their state.
     status: Mutex<HashMap<String, String>>,
+    /// The projects' docs as the api keeps them.
+    docs: FakeDocs,
 }
 
 async fn handle(State(s): State<Arc<Srv>>, req: Request) -> Response {
     let (method, path) = (req.method().clone(), req.uri().path().to_string());
     let headers = req.headers().clone();
+    let query = req.uri().query().unwrap_or("").to_string();
     let bytes = to_bytes(req.into_body(), 64 << 20).await.unwrap().to_vec();
+    let user = headers.get("x-dev-user").and_then(|v| v.to_str().ok()).unwrap_or("");
+    if let Some((st, b)) = s.docs.answer(method.as_str(), &path, &query, user, &bytes) {
+        return (StatusCode::from_u16(st).unwrap(), [("content-type", "application/json")], b).into_response();
+    }
     let body: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
     s.log.lock().unwrap().push((method.to_string(), path.clone(), body.clone()));
     let err = |code: u16, msg: &str| (StatusCode::from_u16(code).unwrap(), axum::Json(json!({ "error": msg }))).into_response();
@@ -395,31 +391,20 @@ async fn handle(State(s): State<Arc<Srv>>, req: Request) -> Response {
             None => err(404, "no such settings"),
         },
         (Method::POST, ["v1", "projects", _, "versions"]) => ok(json!({ "id": body["id"] })),
-        (Method::POST, ["v1", "projects", _, "members"]) => ok(json!({ "status": if body["email"] == "ben@dev.local" { "added" } else { "invited" } })),
         (Method::PUT, ["v1", "projects", _, "link"]) => StatusCode::NO_CONTENT.into_response(),
         _ => err(404, "no such route"),
     }
 }
 
-/// The song's room and the comments' room of one project.
-struct Rooms { song: FakeRelay, comments: FakeRelay }
-#[async_trait::async_trait]
-impl Transport for Rooms {
-    async fn connect(&self, req: &ConnectRequest) -> sync::Result<Box<dyn Connection>> {
-        if req.url.contains("doc=comments") { self.comments.connect(req).await } else { self.song.connect(req).await }
-    }
-}
-
-async fn stack() -> (Net, Arc<Srv>, Arc<Rooms>) {
+async fn stack() -> (Net, Arc<Srv>, FakeDocs) {
     let s = Arc::new(Srv::default());
     let app = axum::Router::new().fallback(handle).with_state(s.clone());
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
     tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-    let rooms = Arc::new(Rooms { song: FakeRelay::new(), comments: FakeRelay::new() });
-    let creds = Credentials::dev("anna");
-    let net = Net { api: Api::new(url.clone(), creds.clone()).without_backoff(), edge: Edge::new(url), relay: "ws://fake/v1".into(), origin: None, credentials: creds, transport: rooms.clone(), wait: Duration::from_secs(10) };
-    (net, s, rooms)
+    let net = Net { api: Api::new(url.clone(), Credentials::dev("anna")).without_backoff(), edge: Edge::new(url) };
+    let docs = s.docs.clone();
+    (net, s, docs)
 }
 
 fn opts(history: bool, keep: Vec<String>) -> PutOpts {
@@ -450,21 +435,15 @@ async fn put_online_sends_a_clean_copy_with_the_audio_it_plays() {
     assert_eq!(online.line(), "The project is online.");
     // The api made a new project under the copy's id, made by the client.
     assert_eq!(calls(&srv, "POST", "/v1/projects"), vec![("/v1/projects".to_string(), json!({ "name": "Night Drive", "id": NEW, "genesis": "client" }))]);
-    // The relay has the copy: its tracks and live clips, none of the project's own history.
-    let up = deep(&rooms.song.doc());
+    // The api has the copy: its tracks and live clips, none of the project's own history.
+    let up = deep(&rooms.doc(NEW, "project"));
     assert_eq!(up["clips"].as_object().unwrap().len(), 2);
     assert_eq!(up["meta"]["name"], json!("Night Drive"));
-    assert!(rooms.song.doc().oplog_vv().get(&7).is_none());
-    assert!(
-        rooms
-            .song
-            .requests()
-            .iter()
-            .all(|u| u.contains("project=22222222"))
-    );
+    assert!(rooms.doc(NEW, "project").oplog_vv().get(&7).is_none());
+    assert!(rooms.calls.lock().unwrap().iter().all(|u| u.contains(&format!("/v1/projects/{NEW}/docs/"))));
     // Its comments went up as the sharer's.
-    assert_eq!(deep(&rooms.comments.doc())["comments"]["k1"]["author"], json!("anna"));
-    assert_eq!(deep(&rooms.comments.doc())["comments"]["k1"]["orig"]["id"], json!("ben"));
+    assert_eq!(deep(&rooms.doc(NEW, "comments"))["comments"]["k1"]["author"], json!("anna"));
+    assert_eq!(deep(&rooms.doc(NEW, "comments"))["comments"]["k1"]["orig"]["id"], json!("ben"));
     // Only the audio it plays was claimed for the new project, staged whole and completed with the upload's token.
     let claimed = &calls(&srv, "POST", "/v1/blobs/check")[0].1;
     assert_eq!(claimed["project"], json!(NEW));
@@ -500,8 +479,8 @@ async fn a_ticked_file_goes_too_and_one_the_server_has_is_not_sent_again() {
     assert_eq!(online.sent, 3);
     let staged = srv.staged.lock().unwrap().clone();
     assert!(staged.contains_key(&format!("up-{}", &spare[..8])) && !staged.contains_key(&format!("up-{}", &kick[..8])));
-    assert!(deep(&rooms.song.doc())["files"].get(&spare).is_some());
-    assert_eq!(rooms.comments.joins(), 0);
+    assert!(deep(&rooms.doc(NEW, "project"))["files"].get(&spare).is_some());
+    assert_eq!(rooms.rows(NEW, "comments"), 0);
 }
 
 #[tokio::test]
@@ -525,8 +504,8 @@ async fn include_history_puts_the_project_itself_online() {
     assert!(online.copy.song.is_none(), "with history the project itself went up");
     assert_eq!(online.line(), "The project is online. 1 audio file didn't go up: bass.wav.");
     assert_eq!(calls(&srv, "POST", "/v1/projects")[0].1, json!({ "name": "Night Drive", "id": P, "genesis": "client" }));
-    assert_eq!(rooms.song.doc().oplog_vv(), doc.oplog_vv());
-    assert_eq!(deep(&rooms.song.doc()), deep(&doc));
+    assert_eq!(rooms.doc(P, "project").oplog_vv(), doc.oplog_vv());
+    assert_eq!(deep(&rooms.doc(P, "project")), deep(&doc));
     let claimed = &calls(&srv, "POST", "/v1/blobs/check")[0].1;
     assert!(
         !claimed["files"]
@@ -555,7 +534,7 @@ async fn the_waitlist_and_no_connection_say_so_and_send_nothing() {
         e.text(),
         "You're on the waitlist, so projects can't go online yet. This one stays on this computer, and you can keep working on it."
     );
-    assert_eq!(rooms.song.joins(), 0);
+    assert!(rooms.calls.lock().unwrap().is_empty());
     assert!(srv.staged.lock().unwrap().is_empty());
     // Nobody listening: offline.
     net.api = Api::new("http://127.0.0.1:9", Credentials::dev("anna")).without_backoff();
@@ -572,53 +551,10 @@ async fn the_waitlist_and_no_connection_say_so_and_send_nothing() {
 }
 
 #[tokio::test]
-async fn invite_and_the_link_mode_reach_the_api() {
+async fn the_link_mode_reaches_the_api() {
     let (net, srv, _) = stack().await;
-    assert_eq!(net.api.invite(P, "ben@dev.local", "editor").await.unwrap(), "added");
-    assert_eq!(net.api.invite(P, "cleo@dev.local", "commenter").await.unwrap(), "invited");
     net.api.set_link_mode(P, "view").await.unwrap();
-    assert_eq!(calls(&srv, "POST", &format!("/v1/projects/{P}/members"))[1].1, json!({ "email": "cleo@dev.local", "role": "commenter" }));
     assert_eq!(calls(&srv, "PUT", &format!("/v1/projects/{P}/link"))[0].1, json!({ "mode": "view" }));
-}
-
-#[test]
-fn rooms_carry_the_person_and_the_web_origin() {
-    let site = Site { api: String::new(), relay: "wss://relay.example/v1".into(), media: String::new(), web: "https://studio.togeda.app".into(), supabase: String::new(), supabase_key: String::new(), dev_user: None };
-    let song = room(&site, P, DocKind::Project, Credentials::dev("anna"), "Anna");
-    assert_eq!((song.project.as_str(), song.relay_url.as_str(), song.origin.as_deref()), (P, "wss://relay.example/v1", Some("https://studio.togeda.app")));
-    assert_eq!(song.presence, json!({ "user": "Anna" }));
-    let notes = room(&site, P, DocKind::Comments, Credentials::dev("anna"), "Anna");
-    assert!(notes.doc == DocKind::Comments && notes.presence == json!({}));
-}
-
-/// The window in its room: what earlier sessions on this Mac wrote goes up as the person's, and a collaborator's edit
-/// comes into the window's doc.
-#[tokio::test]
-async fn a_window_in_its_room_sends_earlier_sessions_and_takes_others_edits() {
-    let relay = FakeRelay::new();
-    let doc = LoroDoc::new();
-    doc.set_peer_id(7).unwrap(); // an earlier session of the window
-    doc.get_map("meta").insert("name", "Night Drive").unwrap();
-    doc.commit();
-    doc.set_peer_id(8).unwrap(); // this one
-    doc.get_map("meta").insert("bpm", 98).unwrap();
-    doc.commit();
-    let site = Site { api: String::new(), relay: "ws://fake/v1".into(), media: String::new(), web: "https://studio.togeda.app".into(), supabase: String::new(), supabase_key: String::new(), dev_user: None };
-    let mut o = room(&site, P, DocKind::Project, Credentials::dev("anna"), "Anna");
-    o.adopted_peers = own_peers(&doc);
-    assert_eq!(o.adopted_peers, vec![7]);
-    let window = RelayClient::spawn(doc.clone(), o, Arc::new(relay.clone()));
-    window.flush(Duration::from_secs(5)).await.unwrap();
-    assert_eq!(deep(&relay.doc())["meta"], json!({ "name": "Night Drive", "bpm": 98 }));
-
-    // Ben, in the browser, renames the project.
-    let ben_doc = LoroDoc::new();
-    let ben = RelayClient::spawn(ben_doc.clone(), RelayOptions::new(P, "ws://fake/v1", Credentials::dev("ben")), Arc::new(relay.clone()));
-    tokio::time::timeout(Duration::from_secs(5), async { while deep(&ben_doc)["meta"]["bpm"] != json!(98) { tokio::time::sleep(Duration::from_millis(20)).await; } }).await.unwrap();
-    ben_doc.get_map("meta").insert("name", "Night Drive II").unwrap();
-    ben_doc.commit();
-    ben.flush(Duration::from_secs(5)).await.unwrap();
-    tokio::time::timeout(Duration::from_secs(5), async { while deep(&doc)["meta"]["name"] != json!("Night Drive II") { tokio::time::sleep(Duration::from_millis(20)).await; } }).await.unwrap();
 }
 
 // ---------- an online project's audio and plug-in settings (media_sync) ----------
@@ -633,7 +569,7 @@ fn song_with_insert(bytes: &[u8]) -> (project::Song, String) {
     fx.insert("plugin", "AU:omni").unwrap();
     fx.insert("sh", hash.as_str()).unwrap();
     doc.commit();
-    let mut ed = project::edit::Editor::new(doc, None, "anna", project::edit::Env::real());
+    let ed = project::edit::Editor::new(doc, None, "anna", project::edit::Env::real());
     (ed.song().as_ref().clone(), hash)
 }
 
@@ -714,40 +650,6 @@ fn kv_peers_reads_the_old_windows_peer_lists() {
     assert!(kv_peers(dir.path(), "../x").is_empty());
 }
 
-/// CD-55: a collaborator's ops in the doc are not adopted as the person's. Ben's peer owns its edits on the relay;
-/// Anna's doc holds them (a file merge), and her client sends only her own peers (the recorded ones).
-#[tokio::test]
-async fn a_window_adopts_only_its_own_recorded_peers_not_a_collaborators() {
-    let relay = FakeRelay::new();
-    let site = Site { api: String::new(), relay: "ws://fake/v1".into(), media: String::new(), web: "https://studio.togeda.app".into(), supabase: String::new(), supabase_key: String::new(), dev_user: None };
-    let ben_doc = LoroDoc::new();
-    ben_doc.set_peer_id(50).unwrap();
-    ben_doc.get_map("meta").insert("name", "Night Drive").unwrap();
-    ben_doc.commit();
-    let ben = RelayClient::spawn(ben_doc.clone(), RelayOptions::new(P, "ws://fake/v1", Credentials::dev("ben")), Arc::new(relay.clone()));
-    ben.flush(Duration::from_secs(5)).await.unwrap();
-
-    let doc = LoroDoc::new();
-    doc.set_peer_id(7).unwrap(); // an earlier session of Anna's, recorded
-    doc.get_map("meta").insert("bpm", 98).unwrap();
-    doc.commit();
-    doc.import(&ben_doc.export(loro::ExportMode::all_updates()).unwrap()).unwrap(); // Ben's edits, from a file
-    doc.set_peer_id(8).unwrap(); // this session
-    doc.get_map("meta").insert("swing", 10).unwrap();
-    doc.commit();
-    let data = tempfile::tempdir().unwrap();
-    record_own_peer(data.path(), P, 7).unwrap();
-    record_own_peer(data.path(), P, 8).unwrap();
-    assert_eq!(own_peers(&doc).len(), 2, "every peer but this one: Ben's too");
-    let mut o = room(&site, P, DocKind::Project, Credentials::dev("anna"), "Anna");
-    o.adopted_peers = own_peers_in(&doc, data.path(), P);
-    assert_eq!(o.adopted_peers, vec![7]);
-    let anna = RelayClient::spawn(doc.clone(), o, Arc::new(relay.clone()));
-    anna.flush(Duration::from_secs(5)).await.unwrap();
-    assert_eq!(anna.status().problem, None);
-    assert_eq!(deep(&relay.doc())["meta"]["bpm"], json!(98));
-}
-
 #[test]
 fn recording_a_peer_keeps_the_other_keys_and_adds_it_once() {
     let dir = tempfile::tempdir().unwrap();
@@ -781,17 +683,17 @@ async fn history_put_online_claims_the_comments_for_the_sharer() {
     let (net, _srv, rooms) = stack().await;
     let plan = plan(&doc, 1, &index).unwrap();
     put_online(&net, &doc, Some(&comments), &plan, &opts(true, vec![]), |_| {}).await.unwrap();
-    let up = deep(&rooms.comments.doc());
+    let up = deep(&rooms.doc(P, "comments"));
     assert_eq!((up["comments"]["k1"]["author"].as_str(), up["comments"]["k2"]["author"].as_str()), (Some("anna"), Some("anna")));
 }
 
 #[tokio::test]
-async fn history_put_online_says_when_the_relay_turns_comments_down() {
+async fn history_put_online_says_when_the_api_turns_comments_down() {
     let dir = tempfile::tempdir().unwrap();
     let (doc, index, _) = song(dir.path());
     let comments = LoroDoc::new();
     let m = comments.get_map("comments").insert_container("k1", LoroMap::new()).unwrap();
-    m.insert("author", "ben").unwrap(); // someone else's: the relay takes it only from Ben
+    m.insert("author", "ben").unwrap(); // someone else's: the api takes it only from Ben
     comments.commit();
     let (net, _srv, _rooms) = stack().await;
     let plan = plan(&doc, 1, &index).unwrap();

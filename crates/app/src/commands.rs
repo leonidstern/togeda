@@ -17,7 +17,8 @@ actions!(
         GoToStart,
         Undo,
         Redo,
-        /// Togeda saves by itself; this writes the file now.
+        /// File › Save (Cmd+S): the only way the person's edits reach the project's .togeda (explicit save, Leo
+        /// 2026-12-03, as Logic and Pro Tools); between Saves they are kept in a hidden copy beside it.
         Save,
         /// Splits the selected clips (or every clip under the playhead) at the playhead.
         Split,
@@ -311,7 +312,6 @@ actions!(
         TrackColor0, TrackColor1, TrackColor2, TrackColor3, TrackColor4, TrackColor5, TrackColor6, TrackColor7, TrackColor8, TrackColor9, TrackColor10, TrackColor11,
         TimebaseBars,
         TimebaseTime,
-        ProtectTrack,
         MakeInactive,
         DuplicateTrack,
         DeleteTrack,
@@ -573,7 +573,6 @@ table! { $;
     Command { name: "Timebase: Time", menu: "Track", place: Place::Timeline, keys: same(&[]), action: || Box::new(TimebaseTime), line: false },
     Command { name: "Set All Tracks to Bars", menu: "Track", place: Place::Timeline, keys: same(&[]), action: || Box::new(AllTracksBars), line: false },
     Command { name: "Set All Tracks to Time", menu: "Track", place: Place::Timeline, keys: same(&[]), action: || Box::new(AllTracksTime), line: false },
-    Command { name: "Protect Track", menu: "Track", place: Place::Timeline, keys: same(&[]), action: || Box::new(ProtectTrack), line: false },
     Command { name: "Make Inactive", menu: "Track", place: Place::Timeline, keys: same(&[]), action: || Box::new(MakeInactive), line: false },
     Command { name: "New Audio Track", menu: "Track", place: Place::Timeline, keys: [&["cmd-alt-t"], &["cmd-alt-t"], &["cmd-alt-a"]], action: || Box::new(NewAudioTrack), line: true },
     Command { name: "New MIDI Track", menu: "Track", place: Place::Timeline, keys: same(&["cmd-alt-shift-t"]), action: || Box::new(NewMidiTrack), line: false },
@@ -982,7 +981,7 @@ fn watch_keypad(set: KeySet, cx: &mut App) {
 }
 
 /// What the bar shows besides the table: the Undo and Redo steps' names ("Undo Split"), the check marks of property
-/// items (Mute Clip, Lock Clip, Protect Track, the track's Timebase) and the verb pairs' words (Make Inactive/Active).
+/// items (Mute Clip, Lock Clip, the track's Timebase) and the verb pairs' words (Make Inactive/Active).
 /// Commands of the Edit, Clip and Track menus that only look or select and so still run for a person who may only
 /// comment (the old `viewer` flag on a command).
 const VIEW_SAFE: &[&str] = &[
@@ -1403,9 +1402,8 @@ mod tests {
             "New Project", // the Mac menu bar's own (native_menus.rs)
             "Go to Tab", // Cmd+1 to Cmd+8, bound beside the table
         ];
-        // Bound keys the guide needn't name: the Mac's forward delete (Fn+Delete) does what Delete does, and Cmd+S only
-        // says Togeda saves by itself (PUX-2).
-        const UNLISTED: [&str; 2] = ["Forward Delete", "Cmd+S"];
+        // Bound keys the guide needn't name: the Mac's forward delete (Fn+Delete) does what Delete does.
+        const UNLISTED: [&str; 1] = ["Forward Delete"];
         let guide = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/guide/11-shortcuts.md")).unwrap();
         let bound = |set: KeySet| -> Vec<(String, &'static str)> {
             let mut v: Vec<(String, &'static str)> = COMMANDS.iter().flat_map(|c| c.keys_in(set).iter().map(move |k| (norm(&label(k)), c.name))).collect();

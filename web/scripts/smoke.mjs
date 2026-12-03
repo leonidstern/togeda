@@ -1,5 +1,5 @@
 // Staging smoke test: opens the check page (/check.html) in headless Chromium and fails
-// unless the api and relay answer.
+// unless the api answers.
 // Usage: node web/scripts/smoke.mjs https://browser-daw-staging.pages.dev
 import { chromium } from "playwright";
 
@@ -11,7 +11,7 @@ const page = await browser.newPage();
 page.on("pageerror", (e) => console.log(`pageerror: ${e}`));
 await page.goto(new URL("check.html", url.endsWith("/") ? url : `${url}/`).href);
 await page.waitForFunction(
-  () => [...document.querySelectorAll('[data-check="api"], [data-check="relay"]')].every((li) => li.dataset.ok),
+  () => [...document.querySelectorAll('[data-check="api"]')].every((li) => li.dataset.ok),
   null,
   { timeout: 20000 },
 );

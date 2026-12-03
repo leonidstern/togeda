@@ -39,7 +39,7 @@ impl Editor {
 
     /// A MIDI clip in a slot of a MIDI track: `notes` in source ticks from 0, `ticks` long, looping over `len`.
     pub fn add_slot_midi(&mut self, track: &str, scene: &str, ticks: f64, name: &str, notes: &[Note], len: Option<f64>, commit: bool) -> Option<String> {
-        if !self.slot_fits(true, track) || self.shut(track) || !(ticks > 0.0) { return None; }
+        if !self.slot_fits(true, track) || !(ticks > 0.0) { return None; }
         let fpt = self.midi_frames_per_tick();
         let frames = js_round(ticks * fpt).max(1.0);
         let id = self.new_id();
@@ -71,7 +71,7 @@ impl Editor {
         for id in ids {
             let Some(c) = song.session.clips.iter().find(|x| &x.id == id).cloned() else { continue };
             let t = c.track.clone();
-            if !self.slot_fits(c.midi, &t) || self.shut(&t) { continue; }
+            if !self.slot_fits(c.midi, &t) { continue; }
             let len = c.len.max(1.0);
             if let Some(ns) = &c.notes {
                 let fpt = self.midi_frames_per_tick();
@@ -106,11 +106,11 @@ impl Editor {
     /// An arrangement clip into a Session slot (Live: a clip dragged from the Arrangement into Session View), sounding the
     /// same: its audio, gain and warp, or its notes from where it starts, one clip long and looping. A clip already in
     /// that slot is replaced. Returns the new Session clip, None when the slot can't hold it (a MIDI clip on an audio
-    /// track, a protected track). One commit.
+    /// track). One commit.
     pub fn arrangement_to_slot(&mut self, id: &str, track: &str, scene: &str) -> Option<String> {
         let song = self.song();
         let c = song.clips.iter().find(|c| c.id == id)?.clone();
-        if !self.slot_fits(c.midi, track) || self.shut(track) { return None; }
+        if !self.slot_fits(c.midi, track) { return None; }
         let len = (c.end_tick - c.span.s).max(1.0).round();
         if let Some(old) = self.slot_at(track, scene) { self.delete_slot_clips(&[old.id], false); }
         let made = if c.midi {

@@ -318,7 +318,6 @@ impl Timeline {
         // More; 4: no loop fields; 6: no people, a narrower position.
         let wide = w >= 1360.0;
         let name_w = (self.data.project.name.chars().count() as f32 * 7.5).clamp(72.0, 320.0);
-        let people = self.crowd.people.len().min(5) as f32;
         // Without a system menu for More (Linux), Import and Export stay in the strip.
         let more = kit::menu::native(cx);
         let need = |fold: usize| {
@@ -326,8 +325,7 @@ impl Timeline {
             let centre = 116.0 + if fold < 4 { 148.0 } else { 44.0 } + 250.0 + if picture { 130.0 } else { 0.0 } + 16.0;
             let half = (w - pad_l - 24.0 - centre) / 2.0;
             let left = 32.0 + 72.0f32.max(name_w.min(half - 130.0)) + if fold < 1 { 200.0 } else if fold < 2 { 140.0 } else { 70.0 } + 24.0;
-            let ppl = if fold >= 6 || people == 0.0 { 0.0 } else if fold >= 2 { 24.0 } else { people * 18.0 + 6.0 };
-            let right = ppl + if fold < 3 || !more { 196.0 } else { 120.0 + 50.0 } + if picture { 90.0 } else { 0.0 } + 16.0;
+            let right = if fold < 3 || !more { 196.0 } else { 120.0 + 50.0 } + if picture { 90.0 } else { 0.0 } + 16.0;
             left.max(right) <= half
         };
         let fold = [0usize, 1, 2, 3, 4, 6].into_iter().find(|f| need(*f)).unwrap_or(6);
@@ -441,14 +439,13 @@ impl Timeline {
         // ---- right
         let mut right = gpui::div().flex_1().flex_basis(gpui::relative(0.)).min_w_0().overflow_hidden().flex().items_center().justify_end().gap(gap);
         // The frame rate is the picture header's rate line (Leo 2026-12-02), not a toolbar field.
-        if has_doc && fold < 6 { right = right.child(self.people_chips(fold >= 2, cx)); }
         if has_doc {
             // The Chat's way in is the info bar's "Chat" (Leo 2026-12-02, rec 9): no Comments icon here.
             let panel = self.side_open;
             let mut strip = icon::seg("project-strip")
                 .child(commands::keys_said(icon::seg_button_said("history-toggle", Icon::History, "History", (panel == Some("versions")).then_some(theme::FILL_4), theme::FG, "History (Option+H): your undo steps, and every saved version."), "Show Version History")
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(ToolbarEvent::Side("versions")))))
-                .child(icon::seg_button_said("share", Icon::Share, "Share", None, theme::FG, "Share: invite people, set who can edit, or send the mix for review.")
+                .child(icon::seg_button_said("share", Icon::Share, "Share", None, theme::FG, "Share: put the project online for listening, or send the mix for review.")
                     .on_click(|_, window, cx| window.dispatch_action(Box::new(commands::Share), cx)));
             if fold < 3 || !more {
                 strip = strip

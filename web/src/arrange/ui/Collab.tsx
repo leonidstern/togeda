@@ -499,7 +499,7 @@ function Notes({ c }: { c: Collab }) {
           onChange={(e) => { const v = e.target.value; c.typeNotes(text, v); setText(v); }}
           onKeyDown={(e) => e.stopPropagation()}
           className={cx(fieldClass.replace("h-ctl ", ""), "flex-1 min-h-0 w-full resize-none px-2 py-1.5 leading-[1.45] overflow-y-auto")} />
-        <p className={cx(small, "m-0")}>{edit ? "Everyone in the project sees this as you type. Stems exports put it in Session info.txt." : "Only people who can edit the project change these notes."}</p>
+        <p className={cx(small, "m-0")}>{edit ? "Stems exports put it in Session info.txt." : "Only the project's owner changes these notes."}</p>
       </div>
     </>
   );

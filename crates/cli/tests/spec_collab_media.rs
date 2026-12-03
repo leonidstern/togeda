@@ -443,7 +443,7 @@ fn picture_finds_togeda_picture_beside_togeda() {
     std::fs::set_permissions(bin.join("togeda-picture"), std::fs::Permissions::from_mode(0o755)).unwrap();
     let mov = std::path::Path::new(&e.root).join("a.mov");
     std::fs::write(&mov, b"not a movie").unwrap();
-    let _ = std::process::Command::new(bin.join("togeda")).args(["picture", &mov.to_string_lossy()]).env_remove("TOGEDA_PICTURE").env("TOGEDA_NO_SERVE", "1").output().unwrap();
+    let _ = std::process::Command::new(bin.join("togeda")).args(["picture", &mov.to_string_lossy()]).env_remove("TOGEDA_PICTURE").env("TOGEDA_NO_SERVE", "1").env("TOGEDA_PLUGIN_FORMATS", "test").output().unwrap();
     assert!(mark.exists(), "togeda-picture beside togeda ran");
 }
 

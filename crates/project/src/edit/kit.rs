@@ -728,7 +728,6 @@ pub fn state_with_level(state: &str, key: i64, db: f64) -> Option<(String, f64)>
 impl Editor {
     /// model.ts setKitSources: where each pad came from (`kitFrom`, a row a pad).
     pub fn set_kit_sources(&mut self, track: &str, list: &[KitSource], commit: bool) {
-        if self.shut(track) { return; }
         let Some(n) = self.node(track) else { return };
         let rows: Vec<LoroValue> = list.iter().map(|k| llist(vec![lnum(k.key as f64), LoroValue::from(k.track.as_str()), lnum(js_round(k.tick)), lnum(js_round(k.frames)),
             lnum(js_round(k.gain_db * 10.0) / 10.0), LoroValue::from(crate::util::utf16_prefix(&k.name, 64).as_str()), LoroValue::from(k.hash.as_str())])).collect();
@@ -745,7 +744,6 @@ impl Editor {
     }
     /// model.ts setPadSwitch: mutes or solos a kit's pad (`key`, a note), or takes that off. False when nothing changed.
     pub fn set_pad_switch(&mut self, track: &str, slot: &str, key: i64, solo: bool, on: bool) -> bool {
-        if self.shut(track) { return false; }
         let Some(m) = self.fx_node(track).and_then(|d| Self::fx_map(&d, slot)) else { return false };
         if !matches!(getv(&m, "kit"), Some(LoroValue::Bool(true))) { return false; }
         let field = if solo { "padSolo" } else { "padMute" };

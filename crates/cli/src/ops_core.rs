@@ -373,11 +373,10 @@ fn copy(o: &mut Open, a: &Args) -> Result<Out> {
     let s = tick(&sg, &at)?;
     drop(sg);
     // The copy replaces what lies under it, as Paste does (COPY-3).
-    let protected = o.ed.shut(&tid);
-    let id = if protected { None } else { o.ed.place_clips(vec![togeda_project::edit::Move { id: c.id.clone(), span: Span { t: tid.clone(), s, ..c.span.clone() }, lane: None }], true).into_iter().next() };
+    let id = o.ed.place_clips(vec![togeda_project::edit::Move { id: c.id.clone(), span: Span { t: tid.clone(), s, ..c.span.clone() }, lane: None }], true).into_iter().next();
     let sg = song(o);
     let tname = track_by_id(&sg, &tid).map_or("undefined".to_string(), |x| x.name.clone());
-    let id = id.ok_or_else(|| anyhow!("{tname} is protected"))?;
+    let id = id.ok_or_else(|| anyhow!("{tname} didn't take the copy"))?;
     t(format!("{} copied to {tname} at {at}  #{id}", c.name))
 }
 

@@ -223,7 +223,7 @@ fn device_op(o: &mut Open, a: &Args) -> Result<Out> {
                 if from_id.is_some() && !d.hears_sidechain() { bail!("{} doesn't read `sidechain`: use it in a block or expr first", d.name); }
             }
             if dry() { return t(format!("would set {}'s sidechain to {}", s.name, from_id.as_ref().map_or("none", |f| f.1.as_str()))); }
-            if !o.ed.set_fx_side(&tid, &s.key, from_id.as_ref().map(|f| f.0.as_str()), true) { bail!("couldn't set it (a protected track?)"); }
+            if !o.ed.set_fx_side(&tid, &s.key, from_id.as_ref().map(|f| f.0.as_str()), true) { bail!("couldn't set it"); }
             t(match from_id { Some((_, n)) => format!("{} on {} hears {n} as its sidechain", s.name, tr.name), None => format!("{} on {} hears no sidechain", s.name, tr.name) })
         }
         "show" | "export" => {

@@ -4,13 +4,22 @@
 //! 2026-10-29, option 15): the previous snapshot and every row after it stay
 //! until the next pack has been checked. So when the newest snapshot won't
 //! open, the previous one plus its rows still give the whole doc, and the
-//! fallback is logged loudly. Used by the relay's rooms and the api's
-//! version previews.
+//! fallback is logged loudly. Used by the api: its docs (docs.rs), version
+//! previews and packing (`pack`).
 
-use loro::{LoroDoc, VersionVector};
+use loro::{ExportMode, LoroDoc, VersionVector};
 use sqlx::PgPool;
 
-use crate::store::Store;
+use crate::store::{doc_path, Store};
+
+/// CD-58: a doc's history is packed into the bucket once this many update
+/// rows are past its newest snapshot (the api's default; tests ask sooner).
+pub const PACK_ROWS: i64 = 1000;
+/// The largest snapshot the media edge takes in one upload (edge index.ts
+/// PROJECT_FILE_MAX). A bigger history stays in update_log.
+const PACK_MAX_BYTES: usize = 95 << 20;
+/// CD-74: auto versions older than this thin to the last one per day.
+const THIN_AFTER_DAYS: i32 = 30;
 
 pub struct Opened {
     pub doc: LoroDoc,
@@ -196,10 +205,206 @@ pub fn check(bytes: &[u8], want: &VersionVector) -> Result<(), String> {
     Ok(())
 }
 
+/// CD-58: packs a doc (`project` or `comments`) with its full history into the
+/// bucket. Exports, uploads, reads back and opens the snapshot in a fresh doc
+/// before recording it (Ardour's write-then-check). Then the rows up to the
+/// previous good snapshot and anything older go; that snapshot and the rows
+/// after it stay until the next pack succeeds. Versions that only know their
+/// update row get their version vector first (`place_versions`). Returns the
+/// new snapshot's seq, or None when there was nothing new to pack.
+///
+/// Writers (api docs.rs) and version reads take the project's advisory lock
+/// (4243); the pack records under it, and does nothing when another pack
+/// recorded a newer snapshot since it opened the history.
+pub async fn pack(
+    db: &PgPool,
+    store: &Store,
+    project: &str,
+    doc: &str,
+) -> Result<Option<i64>, String> {
+    let opened = open(db, Some(store), project, doc, i64::MAX).await?;
+    let seq = opened.last_row.max(opened.newest);
+    // Nothing new, unless the newest snapshot wouldn't open.
+    if seq == opened.base && opened.base == opened.newest {
+        return Ok(None);
+    }
+    let key = doc_path(project, doc, seq);
+    let vv = opened.doc.oplog_vv();
+    let loaded = opened.doc;
+    let bytes = tokio::task::spawn_blocking(move || loaded.export(ExportMode::Snapshot))
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())?;
+    if bytes.len() > PACK_MAX_BYTES {
+        return Err(format!(
+            "history is {} MB, over the upload limit",
+            bytes.len() >> 20
+        ));
+    }
+    store.put(&key, bytes.clone()).await?;
+    let stored = store
+        .get(&key)
+        .await?
+        .ok_or("the stored snapshot is missing")?;
+    if stored != bytes {
+        return Err("the stored snapshot reads back different".into());
+    }
+    drop(bytes);
+    let want = vv.clone();
+    tokio::task::spawn_blocking(move || check(&stored, &want))
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| format!("the new snapshot {e}: kept the old one"))?;
+    let err = |e: sqlx::Error| e.to_string();
+    let mut tx = db.begin().await.map_err(err)?;
+    sqlx::query("select pg_advisory_xact_lock(4243, hashtext($1))")
+        .bind(project)
+        .execute(&mut *tx)
+        .await
+        .map_err(err)?;
+    let top: i64 = sqlx::query_scalar(
+        "select coalesce(max(seq), 0) from snapshots where project = $1::uuid and doc = $2::doc_kind",
+    )
+    .bind(project)
+    .bind(doc)
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(err)?;
+    if top != opened.newest {
+        // Another pack went first; the file uploaded here is only a spare.
+        return Ok(None);
+    }
+    if doc == "project" {
+        place_versions(&mut tx, project, seq).await?;
+        // CD-74: named and restore versions stay; auto versions past 30
+        // days keep the last one per day (the list showed only those).
+        sqlx::query(
+            "delete from versions v where v.project = $1::uuid and v.kind = 'auto'
+               and v.created_at < now() - make_interval(days => $2)
+               and v.id not in (select distinct on (date_trunc('day', created_at)) id from versions
+                                where project = $1::uuid and kind = 'auto'
+                                order by date_trunc('day', created_at), created_at desc)",
+        )
+        .bind(project)
+        .bind(THIN_AFTER_DAYS)
+        .execute(&mut *tx)
+        .await
+        .map_err(err)?;
+    }
+    sqlx::query(
+        "insert into snapshots (project, doc, seq, object_key, vv) values ($1::uuid, $2::doc_kind, $3, $4, $5)
+         on conflict (project, doc, seq) do update set object_key = excluded.object_key, vv = excluded.vv",
+    )
+    .bind(project)
+    .bind(doc)
+    .bind(seq)
+    .bind(&key)
+    .bind(vv.encode())
+    .execute(&mut *tx)
+    .await
+    .map_err(err)?;
+    // Two generations stay: this one and the last good one (and the rows
+    // after it). Older ones, and any that wouldn't open, go.
+    let old: Vec<String> = sqlx::query_scalar(
+        "delete from snapshots where project = $1::uuid and doc = $2::doc_kind and seq <> $3 and seq <> $4
+         returning object_key",
+    )
+    .bind(project)
+    .bind(doc)
+    .bind(seq)
+    .bind(opened.base)
+    .fetch_all(&mut *tx)
+    .await
+    .map_err(err)?;
+    sqlx::query(
+        "delete from update_log where project = $1::uuid and doc = $2::doc_kind and seq <= $3",
+    )
+    .bind(project)
+    .bind(doc)
+    .bind(opened.base)
+    .execute(&mut *tx)
+    .await
+    .map_err(err)?;
+    tx.commit().await.map_err(err)?;
+    for k in old.iter().filter(|k| **k != key) {
+        if let Err(e) = store.delete(k).await {
+            tracing::warn!(project, "spare snapshot {k}: {e}");
+        }
+    }
+    tracing::info!(project, doc, seq, "history packed");
+    Ok(Some(seq))
+}
+
+/// Gives versions that only know their update row (versions from before the
+/// api placed them, CD-69) their version vector, from the rows about to be
+/// trimmed: everything in the last snapshot plus each row up to the
+/// version's.
+async fn place_versions(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    project: &str,
+    upto: i64,
+) -> Result<(), String> {
+    let err = |e: sqlx::Error| e.to_string();
+    let pending: Vec<(String, i64)> = sqlx::query_as(
+        "select id::text, seq from versions where project = $1::uuid and vv is null and seq <= $2 order by seq",
+    )
+    .bind(project)
+    .bind(upto)
+    .fetch_all(&mut **tx)
+    .await
+    .map_err(err)?;
+    let Some(last) = pending.last().map(|(_, s)| *s) else {
+        return Ok(());
+    };
+    let base: Option<(i64, Vec<u8>)> = sqlx::query_as(
+        "select seq, vv from snapshots where project = $1::uuid and doc = 'project' order by seq desc limit 1",
+    )
+    .bind(project)
+    .fetch_optional(&mut **tx)
+    .await
+    .map_err(err)?;
+    let (after, mut vv) = match base {
+        Some((s, b)) => (s, VersionVector::decode(&b).map_err(|e| e.to_string())?),
+        None => (0, VersionVector::default()),
+    };
+    // The rows before that snapshot stay one generation; it holds them.
+    let rows: Vec<(i64, Vec<u8>)> = sqlx::query_as(
+        "select seq, bytes from update_log where project = $1::uuid and doc = 'project' and seq > $3 and seq <= $2
+         order by seq",
+    )
+    .bind(project)
+    .bind(last)
+    .bind(after)
+    .fetch_all(&mut **tx)
+    .await
+    .map_err(err)?;
+    let mut placed = Vec::with_capacity(pending.len());
+    let mut i = 0;
+    for (seq, bytes) in &rows {
+        while i < pending.len() && pending[i].1 < *seq {
+            placed.push((pending[i].0.clone(), vv.encode()));
+            i += 1;
+        }
+        let meta = LoroDoc::decode_import_blob_meta(bytes, false).map_err(|e| e.to_string())?;
+        vv.merge(&meta.partial_end_vv);
+    }
+    for (id, _) in &pending[i..] {
+        placed.push((id.clone(), vv.encode()));
+    }
+    for (id, v) in placed {
+        sqlx::query("update versions set vv = $2 where id = $1::uuid")
+            .bind(&id)
+            .bind(v)
+            .execute(&mut **tx)
+            .await
+            .map_err(err)?;
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use loro::ExportMode;
 
     #[test]
     fn rows_that_wait_for_missing_edits_are_found() {

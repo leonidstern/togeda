@@ -84,10 +84,7 @@ impl Timeline {
         if (f.at - r.at).abs() > 1e-9 { return Err("The picture was spotted to another time since the comparison. Compare the cuts again, then conform.".into()); }
         if f.locked { return Err("The picture is locked: choose Lock Picture in File › Picture to unlock it first.".into()); }
         let (c, at) = (r.comparison.clone(), f.at);
-        // A protected track holds every song-wide time edit: Conform refuses as a whole and says who protected it.
-        if let Some(Some(refused)) = self.write(&format!("Conform to {}", r.to_label), cx, |e| if e.conform(&c, r.fps, at) { None } else { e.refused.take() }) {
-            return Err(format!("{} Conform changes every track, so it waits too.", crate::header::refused_said(&refused.track, &refused.by)));
-        }
+        self.write(&format!("Conform to {}", r.to_label), cx, |e| e.conform(&c, r.fps, at));
         let n = r.changes.len();
         self.status(format!("Conformed to {}: {n} change{} from {}. One Undo puts everything back.", r.to_label, if n == 1 { "" } else { "s" }, r.from_label));
         cx.notify();

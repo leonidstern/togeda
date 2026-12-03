@@ -95,12 +95,15 @@ fn contrast(a: u32, b: u32) -> f32 {
 }
 
 fn swatch(lab: &mut Lab, name: &'static str, col: theme::Col, what: &'static str) -> AnyElement {
-    say(lab, format!("Colors · {name} · {}", if col.a < 1.0 { format!("{} {:.0} %", if col.rgb == 0 { "black" } else { "white" }, col.a * 100.0) } else { format!("#{:06x}", col.rgb) }));
+    let ok = theme::OKLCH.iter().find(|o| o.0 == name).map(|o| if o.2.is_empty() { format!(" · {}", o.1) } else { format!(" · {} · P3 {}", o.1, o.2) }).unwrap_or_default();
+    say(lab, format!("Colors · {name} · {}{ok}", if col.a < 1.0 { format!("{} {:.0} %", if col.rgb == 0 { "black" } else { "white" }, col.a * 100.0) } else { format!("#{:06x}", col.rgb) }));
     div().flex().flex_col().gap(theme::sp(1.)).w(px(theme::H_TRACK * 2.0))
         .child(div().h(px(theme::H_BAR)).rounded(px(theme::R2)).bg(theme::c(theme::PAGE)).border_1().border_color(theme::c(theme::EDGE))
             .child(div().size_full().rounded(px(theme::R2)).bg(theme::c(col))))
         .child(div().text_size(px(theme::T_SM)).child(name))
         .child(small(if col.a < 1.0 { format!("{} {:.0} %", if col.rgb == 0 { "black" } else { "white" }, col.a * 100.0) } else { format!("#{:06x}", col.rgb) }))
+        .children(theme::OKLCH.iter().find(|o| o.0 == name).map(|o| small(o.1)))
+        .children(theme::OKLCH.iter().find(|o| o.0 == name && !o.2.is_empty()).map(|o| small(format!("P3 screens: {}", o.2))))
         .child(small(what))
         .into_any_element()
 }
@@ -112,7 +115,7 @@ fn colors(lab: &mut Lab, _: &mut Window, _: &mut Context<Lab>) -> AnyElement {
         ("Soft fills, over the page", &[("fill-1", FILL_1, "browser, take lanes, ruler"), ("fill-2", FILL_2, "toolbar, headers, a selected row"), ("fill-3", FILL_3, "buttons"), ("fill-4", FILL_4, "a picked segment, a lit toggle"), ("sunk", SUNK, "meters, Main's lane")]),
         ("Text", &[("fg", FG, "words"), ("fg-2", FG_2, "secondary words"), ("fg-3", FG_3, "tertiary, placeholders")]),
         ("Status", &[("accent", ACCENT, "on or selected, nothing else"), ("level", LEVEL, "meters"), ("warning", WARNING, "problems, squash"), ("danger", DANGER, "problems; Delete, End")]),
-        ("Timeline", &[("ruler-tick", RULER_TICK, "the ruler"), ("ruler-text", RULER_TEXT, "the ruler's numbers"), ("sel-time", SEL_TIME, "selected time"), ("insert", INSERT, "the insert line")]),
+        ("Timeline", &[("ruler-tick", RULER_TICK, "the ruler"), ("ruler-text", RULER_TEXT, "the ruler's numbers"), ("sel-time", SEL_TIME, "selected time"), ("insert", INSERT, "the insert line"), ("fade-handle", FADE_HANDLE, "fade handles")]),
         ("Solid twins, for what is drawn over content", &[("sunk-solid", SUNK_SOLID, ""), ("fill-1-solid", FILL_1_SOLID, ""), ("fill-2-solid", FILL_2_SOLID, ""), ("fill-2-twice", FILL_2_TWICE_SOLID, "a segment track on a panel"), ("fill-3-solid", FILL_3_SOLID, "a button on a panel"), ("fill-4-solid", FILL_4_SOLID, "a picked segment on its track")]),
     ];
     let mut out = div().flex().flex_col();
@@ -337,7 +340,18 @@ fn rows(lab: &mut Lab, _: &mut Window, _: &mut Context<Lab>) -> AnyElement {
         .child(ListRow::new("r4", "07 Heart Coherence (Claude cut), the version Anna sent back").color(theme::TRACK[1]))
         .child(GroupRow::new("g-closed", "Trash", false).count("2"));
     for w in ["Group · open · 4", "Row · selected · second line", "Row · right words", "Row · indented · dim", "Row · color · long title wraps", "Group · closed · 2"] { say(lab, format!("List rows · {w}")); }
-    section("The browser panel's rows", list)
+    // R5 (Leo 2026-12-03): the browser's pills, a step apart; point at one for its lift.
+    let pills = div().w(px(theme::W_BROWSER)).flex().flex_col().gap(theme::sp(1.)).p(theme::sp(2.)).bg(theme::c(theme::FILL_1))
+        .child(ListRow::new("p1", "Demo Song").sub("Edited now").color(theme::TRACK[0]).pill())
+        .child(ListRow::new("p2", "Wedding Edit").sub("Edited now").color(theme::TRACK[6]).pill().selected(true))
+        .child(ListRow::new("p3", "Chorus").right("Bar 13").color(theme::TRACK[2]).pill())
+        .child(ListRow::new("p4", "Pro-Q 4").right("FabFilter").pill().tall(true))
+        .child(ListRow::new("p5", "Kick 01.wav").glyph("∿").pill().dim(true));
+    for w in ["Pill · color bar · second line", "Pill · selected · blue bar", "Pill · right words", "Pill · no color · tall", "Pill · glyph · dim"] { say(lab, format!("List rows · {w}")); }
+    div().flex().flex_col().gap(theme::sp(4.))
+        .child(section("The kit's plain rows", list))
+        .child(section("The browser panel's rows (pill, R5)", pills))
+        .into_any_element()
 }
 
 fn sheet(lab: &mut Lab, _: &mut Window, _: &mut Context<Lab>) -> AnyElement {

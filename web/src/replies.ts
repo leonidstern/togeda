@@ -1,4 +1,4 @@
-// What the api (services/api) and the relay send back, checked before the
+// What the api (services/api) sends back, checked before the
 // page uses it (Leo 2026-10-27: Zod at the browser's trust boundaries). A
 // reply that doesn't match fails like a network error instead of leaving
 // undefined values around the page.
@@ -40,7 +40,6 @@ export const feedbackReply = z.object({
 export const projectInfoReply = z.object({
   id: z.string(), name: text, owner: z.string(), role, me: z.nullable(z.string()),
   people: z.array(z.object({ id: z.string(), name: text, email: text, role: z.string() })),
-  invites: z.optional(z.array(z.object({ email: z.string(), role: z.string() }))),
   link: z.optional(z.object({ mode: z.enum(["off", "view", "comment", "edit"]), token: z.nullable(z.string()), code: z.optional(z.nullable(z.string())) })),
 });
 
@@ -67,7 +66,6 @@ export const projectsReply = z.object({
 export const commentReadsReply = z.object({ reads: z.record(z.string(), z.number()) });
 
 export const createdReply = z.object({ id: z.string() });
-export const inviteReply = z.object({ status: z.string() });
 export const appCodeReply = z.object({ code: z.string() });
 
 /** Per file: the server has it, won't take it, or an upload session for the media edge. */

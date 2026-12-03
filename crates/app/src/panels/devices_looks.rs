@@ -4,15 +4,15 @@
 //! tries, the project's look, Mine, the device's, Auto) and fills what's gone; this draws the slots and owns:
 //! - the title bar's search on big plug-ins (find any parameter, pin it) and the page line;
 //! - Ask Agent for a Look… (the body turns into a prompt; Claude writes a look file, checked, played at once with Back
-//!   and Keep at the foot) and Use Look in Project;
+//!   and Keep at the foot);
 //! - Edit Look (the grid shows, slots drag and resize on a quarter unit, a tray of what isn't on the card and what a
 //!   slot can be, a line to ask Claude for a change, Revert and Done);
-//! - the Look line under the sound line, surfing looks as the sound line surfs presets (only this person sees a step
-//!   until Keep).
+//! - the Look menu (the foot's "Look: …", and Look › in the card's ··· and right-click menus): Auto, this project's,
+//!   Mine (a pick plays as a try until Keep), Edit Look, Save Look….
 use super::card::{self, pin_dot, tiny, tiny_said, Fit, COL_W};
 use super::*;
 use crate::kit::icon::{self, Icon};
-use editor_core::look::{self as lk, Kind, Look, Offer, ParamData, Placed, Resolved, Source};
+use editor_core::look::{self as lk, Kind, Look, ParamData, Placed, Resolved, Source};
 use editor_core::picture::{self as pic, Picture};
 use std::cell::Cell;
 use std::collections::BTreeMap;
@@ -26,7 +26,7 @@ pub const U: f32 = COL_W;
 pub fn body_h() -> f32 { lk::BODY_H as f32 * U }
 type Me = (String, String);
 
-/// A look this person tries (AA's Claude look, a step on the Look line): None is Auto.
+/// A look this person tries (AA's Claude look, a pick in the Look menu): None is Auto.
 #[derive(Clone, Debug)]
 pub struct Trying { pub look: Option<Look>, pub source: Source, pub label: String }
 
@@ -39,10 +39,10 @@ pub struct Editing { pub track: String, pub key: String, pub draft: Look, pub st
 /// The title bar's search on a card.
 pub struct Searching { pub track: String, pub key: String, pub field: Entity<TextField>, pub query: String }
 
-/// A drop-down of the looks: the Look line's list, a menu slot's steps (the knob's index in the card's list), the
+/// A drop-down of the looks: the Look menu (from the foot's "Look: …"), a menu slot's steps (the knob's index in the card's list), the
 /// page line's pages.
 #[derive(Clone, Debug)]
-pub enum Pop { Line(String, String), Steps(String, String, i64), Pages(String, String) }
+pub enum Pop { Look(String, String), Steps(String, String, i64), Pages(String, String) }
 
 /// A drag in a card: a slot moved or sized in Edit Look, or an XY's dot.
 pub enum Drag {
@@ -58,7 +58,7 @@ pub struct LookUi {
     pub edit: Option<Editing>,
     pub search: Option<Searching>,
     pub page: BTreeMap<Me, usize>,
-    /// Save Look…: the name field on the Look line.
+    /// Save Look…: the name field in the card's foot.
     pub naming: Option<(Me, Entity<TextField>)>,
     pub said: BTreeMap<Me, String>,
     pub pop: Option<(Pop, (f32, f32))>,
@@ -67,8 +67,6 @@ pub struct LookUi {
     mine: BTreeMap<String, Option<Look>>,
     /// A device slot's file (its look, groups, choices), by its settings.
     devs: BTreeMap<u64, Option<Rc<Device>>>,
-    /// Shared With Me per plug-in key: None while it is being read.
-    shared: BTreeMap<String, Option<Vec<Offer>>>,
 }
 
 impl LookUi {
@@ -81,8 +79,9 @@ pub struct CardLook { pub params: Vec<ParamData>, pub r: Resolved, pub pic: Opti
 
 fn hash(b: &[u8]) -> u64 { use std::hash::{Hash, Hasher}; let mut h = std::collections::hash_map::DefaultHasher::new(); b.hash(&mut h); h.finish() }
 
-/// The words a card's foot says while a look is tried or edited.
-pub enum FootLook { Says(String), Trying(String), Edit }
+/// The words a card's foot says while a look is tried, edited or named.
+#[derive(Clone)]
+pub enum FootLook { Says(String), Trying(String), Edit, Naming(Entity<TextField>) }
 
 impl DevicePanel {
     fn me(t: &str, k: &str) -> Me { (t.to_string(), k.to_string()) }
@@ -134,7 +133,6 @@ impl DevicePanel {
             trying => {
                 let layers = lk::Layers {
                     trying: trying.and_then(|x| x.look.map(|l| (l, x.source))),
-                    project: s.look.file.as_deref().and_then(|f| lk::parse(f).ok()),
                     mine: self.mine_of(&key),
                     device: self.device_of(s, cx).and_then(|d| d.look.clone()),
                 };
@@ -144,7 +142,7 @@ impl DevicePanel {
         CardLook { params, r, pic: old.pic, band: old.band }
     }
 
-    /// What the card shows now, as a look file (Use Look in Project, Save Look…, Edit Look's start).
+    /// What the card shows now, as a look file (Save Look…, Edit Look's start).
     fn shown_look(&mut self, track: &str, key: &str, cx: &gpui::App) -> Option<(FxSlot, Vec<ParamData>, Look)> {
         let (t, s) = self.slot_of(track, key, cx)?;
         let (all, running, _) = self.knobs_of_all(&t.id, &s, cx);
@@ -593,8 +591,7 @@ impl DevicePanel {
             let _ = this.update(cx, |p, cx| {
                 p.looks.running.remove(&me);
                 match lk::result(&desk, &params, kit) {
-                    Ok(mut l) => {
-                        l.by = Some("Claude".into());
+                    Ok(l) => {
                         match p.looks.edit.as_mut().filter(|e| (e.track.clone(), e.key.clone()) == me) {
                             Some(e) => { e.draft = l; e.picked = None; }
                             None => { p.looks.trying.insert(me.clone(), Trying { look: Some(l), source: Source::Claude, label: "Claude's look".into() }); }
@@ -621,7 +618,6 @@ impl DevicePanel {
         self.looks.mine.remove(&k);
         let line = match r {
             Err(e) => format!("Couldn't keep the look: {e}"),
-            Ok(()) if s.look.file.is_some() => "Kept as Mine. This card shows the project's look: ··· › Use Look in Project shares yours.".into(),
             Ok(()) => format!("{} kept as your look for {}", tr.label, shown_name(&s)),
         };
         self.doc.update(cx, |d, cx| { d.last_step = Some(line); cx.notify() });
@@ -629,21 +625,6 @@ impl DevicePanel {
     }
     pub(super) fn look_back(&mut self, track: &str, key: &str, cx: &mut Context<Self>) {
         self.looks.trying.remove(&Self::me(track, key));
-        cx.notify();
-    }
-    /// Use Look in Project: the look shown goes into the slot for everyone (one Undo step); again takes it out.
-    pub(super) fn use_in_project(&mut self, track: &str, key: &str, on: bool, cx: &mut Context<Self>) {
-        let user = self.doc.read(cx).edit.ed.user.clone();
-        let file = if on {
-            let Some((_, _, mut l)) = self.shown_look(track, key, cx) else { return };
-            if l.by.is_none() { l.by = Some(user); }
-            Some(lk::to_toml(&l))
-        } else { None };
-        let Some((_, s)) = self.slot_of(track, key, cx) else { return };
-        self.looks.trying.remove(&Self::me(track, key));
-        let (t, k) = (track.to_string(), key.to_string());
-        let what = format!("{}: {}", shown_name(&s), if on { "Use Look in Project" } else { "Stop Using Look in Project" });
-        self.doc.update(cx, |d, cx| d.write(&what, cx, |e| e.set_fx_look_file(&t, &k, file.as_deref())));
         cx.notify();
     }
 
@@ -805,85 +786,27 @@ impl DevicePanel {
         cx.notify();
     }
 
-    // ---------- the Look line (AE) ----------
+    // ---------- the Look menu (AE) ----------
 
-    /// What the Look line steps through: Auto, the project's looks, Mine and saved ones, Shared With Me.
-    fn offers(&mut self, s: &FxSlot, cx: &mut Context<Self>) -> Vec<(String, &'static str, Option<Look>)> {
+    /// What the Look menu offers: Auto, then Mine and the saved ones.
+    fn offers(&mut self, s: &FxSlot) -> Vec<(String, &'static str, Option<Look>)> {
         let key = lk::key_of(&s.plugin, &s.name);
         let mut v: Vec<(String, &'static str, Option<Look>)> = vec![("Auto".into(), "", None)];
-        let song = self.doc.read(cx).song.clone();
-        for o in lk::in_project(&song, &|x| lk::key_of(&x.plugin, &x.name) == key) { v.push((o.label, "In This Project", Some(o.look))); }
         let saved = lk::dir().map(|d| lk::saved(&d, &key)).unwrap_or_default();
         if let Some(m) = self.mine_of(&key) && !saved.iter().any(|x| lk::to_toml(x) == lk::to_toml(&m)) { v.push((m.name.clone().unwrap_or_else(|| "Mine".into()), "Mine", Some(m))); }
         for l in saved { v.push((l.name.clone().unwrap_or_else(|| "Look".into()), "Mine", Some(l))); }
-        match self.looks.shared.get(&key) {
-            Some(Some(list)) => for o in list { v.push((o.label.clone(), "Shared With Me", Some(o.look.clone()))); },
-            Some(None) => {}
-            None => self.load_shared(s, cx),
-        }
         v
     }
-    /// Shared With Me is read off the window's thread, once per plug-in.
-    fn load_shared(&mut self, s: &FxSlot, cx: &mut Context<Self>) {
-        let key = lk::key_of(&s.plugin, &s.name);
-        self.looks.shared.insert(key.clone(), None);
-        let Some(root) = std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join("Music").join("Togeda")) else { return };
-        let (plugin, name) = (s.plugin.clone(), s.name.clone());
-        let (skip, me) = { let d = self.doc.read(cx); (d.path().to_path_buf(), d.edit.ed.user.clone()) };
-        cx.spawn(async move |this, cx| {
-            let list = cx.background_executor().spawn(async move { lk::shared_in(&root, &skip, &plugin, &name, &me) }).await;
-            let _ = this.update(cx, |p, cx| { p.looks.shared.insert(key, Some(list)); cx.notify() });
-        }).detach();
-    }
 
-    fn look_step(&mut self, track: &str, key: &str, dir: i64, cx: &mut Context<Self>) {
-        let Some((_, s)) = self.slot_of(track, key, cx) else { return };
-        let list = self.offers(&s, cx);
-        let me = Self::me(track, key);
-        let now = self.looks.trying.get(&me).map(|t| t.label.clone());
-        let at = now.and_then(|n| list.iter().position(|x| x.0 == n)).map_or(if dir > 0 { 0 } else { 0 }, |i| (i as i64 + dir).rem_euclid(list.len() as i64) as usize);
-        let at = if self.looks.trying.contains_key(&me) { at } else if dir > 0 { 1.min(list.len() - 1) } else { list.len() - 1 };
-        let (label, _, look) = list[at].clone();
-        self.look_try(track, key, label, look, cx);
-    }
     pub(crate) fn look_try(&mut self, track: &str, key: &str, label: String, look: Option<Look>, cx: &mut Context<Self>) {
         self.looks.trying.insert(Self::me(track, key), Trying { source: Source::Trying(label.clone()), label, look });
         cx.notify();
     }
 
-    /// The Look line under the sound line (AE): ‹ Look: name ▾ › and, while a look is tried, Keep and Back.
-    pub(super) fn look_line(&mut self, t: &Track, s: &FxSlot, cl: &CardLook, cx: &mut Context<Self>) -> gpui::AnyElement {
-        let me = Self::me(&t.id, &s.key);
-        if let Some(f) = self.looks.naming.as_ref().filter(|n| n.0 == me).map(|n| n.1.clone()) {
-            return div().flex().flex_none().items_center().gap(theme::sp(1.)).min_h(theme::sp(5.)).px(theme::sp(1.)).bg(theme::c(theme::FILL_1))
-                .child(words("Save Look", theme::FG_3).flex_none()).child(div().flex_1().min_w_0().child(f)).into_any_element();
-        }
-        let trying = self.looks.trying.get(&me).cloned();
-        let name = trying.as_ref().map(|x| x.label.clone()).unwrap_or_else(|| match &cl.r.source {
-            // Just the name: the foot says where it comes from ("Look: Mine"), so the line stays one line on a narrow card.
-            Source::Auto => "Auto".into(), src => cl.r.name.clone().unwrap_or_else(|| src.word()),
-        });
-        let (t1, k1) = (t.id.clone(), s.key.clone());
-        let (t2, k2) = (t.id.clone(), s.key.clone());
-        let (t3, k3) = (t.id.clone(), s.key.clone());
-        div().relative().flex().flex_wrap().flex_none().items_center().gap_x(theme::sp(0.5)).pr(theme::sp(0.5)).min_h(theme::sp(5.)).bg(theme::c(theme::FILL_1))
-            .child(card::arrow(format!("look-prev-{}", s.key), Icon::Chevron, 90.0, &format!("Previous look for {}", shown_name(s)), false)
-                .on_click(cx.listener(move |p, _, _, cx| { cx.stop_propagation(); p.look_step(&t1, &k1, -1, cx) })))
-            .child(crate::info::tip(div().id(SharedString::from(format!("look-name-{}", s.key))), if trying.is_some() { "A look only you see: Keep makes it yours, Back goes back".to_string() } else { format!("Looks for {}: click to list them (Auto, this project's, yours, shared with you); ‹ and › step through them", shown_name(s)) })
-                .role(gpui::Role::Button).aria_label(SharedString::from(format!("Looks: {name}")))
-                .flex().flex_1().min_w_0().min_h(theme::sp(5.)).items_center().gap(theme::sp(1.)).px(theme::sp(1.))
-                .when(trying.is_some(), |d| d.bg(theme::ca(theme::WHITE, 0.08))).hover(|st| st.bg(theme::ca(theme::WHITE, 0.06)))
-                .child(words("Look", theme::FG_3).flex_none())
-                .child(div().flex_1().min_w_0().py(px(theme::LINE_W)).text_size(px(theme::T_XS)).line_height(px(super::LEAD_XS)).text_color(theme::c(theme::FG)).child(name.clone()))
-                .child(icon::glyph(Icon::Chevron, 16).flex_none().text_color(theme::c(theme::FG_2)))
-                .on_mouse_down(MouseButton::Left, cx.listener(move |p, ev: &MouseDownEvent, _, cx| {
-                    cx.stop_propagation();
-                    p.looks.pop = Some((Pop::Line(t2.clone(), k2.clone()), (f32::from(ev.position.x), f32::from(ev.position.y))));
-                    cx.notify();
-                })))
-            .child(card::arrow(format!("look-next-{}", s.key), Icon::Chevron, -90.0, &format!("Next look for {}", shown_name(s)), false)
-                .on_click(cx.listener(move |p, _, _, cx| { cx.stop_propagation(); p.look_step(&t3, &k3, 1, cx) })))
-            .into_any_element()
+    /// Opens the Look menu at a point (the foot's "Look: …").
+    pub(super) fn open_look_menu(&mut self, track: &str, key: &str, at: (f32, f32), cx: &mut Context<Self>) {
+        self.looks.pop = Some((Pop::Look(track.to_string(), key.to_string()), at));
+        cx.notify();
     }
 
     pub(super) fn open_naming(&mut self, track: &str, key: &str, window: &mut Window, cx: &mut Context<Self>) {
@@ -916,31 +839,11 @@ impl DevicePanel {
         self.doc.update(cx, |d, cx| { d.last_step = Some(line); cx.notify() });
     }
 
-    /// The items of an open drop-down (the Look line, a menu slot, the page line).
+    /// The items of an open drop-down (the Look menu, a menu slot, the page line).
     fn pop_items(&mut self, pop: &Pop, cx: &mut Context<Self>) -> Vec<MenuItem> {
         let this = cx.entity().downgrade();
         match pop.clone() {
-            Pop::Line(track, key) => {
-                let Some((_, s)) = self.slot_of(&track, &key, cx) else { return vec![] };
-                let me = Self::me(&track, &key);
-                let now = self.looks.trying.get(&me).map(|t| t.label.clone());
-                let list = self.offers(&s, cx);
-                let loading = self.looks.shared.get(&lk::key_of(&s.plugin, &s.name)).is_some_and(|x| x.is_none());
-                let mut v = vec![];
-                let mut group = "";
-                for (label, g, look) in list {
-                    if g != group { group = g; if !g.is_empty() { v.push(MenuItem::Heading(g.into())); } }
-                    let (this, t, k, l2, look) = (this.clone(), track.clone(), key.clone(), label.clone(), look.clone());
-                    v.push(MenuItem::new(label.clone(), move |_, cx| { let _ = this.update(cx, |p, cx| { p.looks.pop = None; p.look_try(&t, &k, l2.clone(), look.clone(), cx) }); }).checked(now.as_deref() == Some(label.as_str())));
-                }
-                if group != "Shared With Me" { v.push(MenuItem::Heading("Shared With Me".into())); v.push(MenuItem::new(if loading { "Looking in your projects…" } else { "None yet" }, |_, _| {}).disabled(true)); }
-                v.push(MenuItem::Divider);
-                let (th, t, k) = (this.clone(), track.clone(), key.clone());
-                v.push(MenuItem::new("Ask for a Look…", move |w, cx| { let _ = th.update(cx, |p, cx| { p.looks.pop = None; p.open_ask(&t, &k, w, cx) }); }));
-                let (th, t, k) = (this.clone(), track.clone(), key.clone());
-                v.push(MenuItem::new("Save Look…", move |w, cx| { let _ = th.update(cx, |p, cx| { p.looks.pop = None; p.open_naming(&t, &k, w, cx) }); }));
-                v
-            }
+            Pop::Look(track, key) => self.look_menu(&track, &key, cx),
             Pop::Steps(track, key, i) => {
                 let Some((t, s)) = self.slot_of(&track, &key, cx) else { return vec![] };
                 let (all, _, _) = self.knobs_of_all(&t.id, &s, cx);
@@ -983,35 +886,93 @@ impl DevicePanel {
         Some(deferred(anchored().position(point(px(at.0), px(at.1))).snap_to_window_with_margin(theme::sp(2.)).child(div().occlude().child(Menu::new("fx-look-menu", items).min_w(U * 3.).on_close(close)))).with_priority(2).into_any_element())
     }
 
-    /// The ··· menu's look items for a plug-in's card.
-    pub(super) fn look_items(&self, s: &FxSlot, cx: &mut Context<Self>) -> Vec<MenuItem> {
+    /// The Look menu (Leo 2026-12-03, "look can be hidden into context menu", "or in footer look:mine"): Auto, the
+    /// offers under their heading with a check on the one shown, then Edit Look, Ask Agent for a Look… and Save Look….
+    /// The foot's "Look: …" opens it; the card's ··· and right-click menus hold it as Look ›.
+    pub(super) fn look_menu(&mut self, track: &str, key: &str, cx: &mut Context<Self>) -> Vec<MenuItem> {
+        let Some((t, s)) = self.slot_of(track, key, cx) else { return vec![] };
         let this = cx.entity().downgrade();
-        let tid = self.track(cx).map(|t| t.id).unwrap_or_default();
-        let key = s.key.clone();
-        let item = |label: &str, f: fn(&mut DevicePanel, &str, &str, &mut Window, &mut Context<DevicePanel>)| {
-            let (this, t, k) = (this.clone(), tid.clone(), key.clone());
-            MenuItem::new(label.to_string(), move |w, cx| { let _ = this.update(cx, |p, cx| { p.menu = None; f(p, &t, &k, w, cx) }); })
+        let me = Self::me(track, key);
+        let pkey = lk::key_of(&s.plugin, &s.name);
+        let list = self.offers(&s);
+        // The one shown: the look tried, else the card's layer (Auto, Mine) matched by its file.
+        let now: Option<usize> = match self.looks.trying.get(&me) {
+            Some(tr) => list.iter().position(|x| x.0 == tr.label),
+            None => {
+                let (all, running, _) = self.knobs_of_all(&t.id, &s, cx);
+                let shown = match self.card_look(&t, &s, &all, running, cx).r.source {
+                    Source::Auto => None,
+                    Source::Mine => self.mine_of(&pkey).map(|l| lk::to_toml(&l)),
+                    _ => Some(String::new()),
+                };
+                match shown {
+                    None => Some(0),
+                    Some(f) => list.iter().position(|x| x.2.as_ref().is_some_and(|l| !f.is_empty() && lk::to_toml(l) == f)),
+                }
+            }
         };
-        let mut v = vec![MenuItem::Divider, item("Ask Agent for a Look…", |p, t, k, w, cx| p.open_ask(t, k, w, cx)), item("Edit Look", |p, t, k, _, cx| p.open_edit(t, k, cx))];
-        v.push(if s.look.file.is_some() { item("Stop Using Look in Project", |p, t, k, _, cx| p.use_in_project(t, k, false, cx)) } else { item("Use Look in Project", |p, t, k, _, cx| p.use_in_project(t, k, true, cx)) });
+        let mut v = vec![];
+        let mut group = "";
+        for (i, (label, g, look)) in list.into_iter().enumerate() {
+            if g != group { group = g; if !g.is_empty() { v.push(MenuItem::Heading(g.into())); } }
+            let (this, t, k, l2) = (this.clone(), track.to_string(), key.to_string(), label.clone());
+            v.push(MenuItem::new(label, move |_, cx| { let _ = this.update(cx, |p, cx| { p.menu = None; p.looks.pop = None; p.look_try(&t, &k, l2.clone(), look.clone(), cx) }); }).checked(now == Some(i)));
+        }
+        v.push(MenuItem::Divider);
+        let item = |label: &str, f: fn(&mut DevicePanel, &str, &str, &mut Window, &mut Context<DevicePanel>)| {
+            let (this, t, k) = (this.clone(), track.to_string(), key.to_string());
+            MenuItem::new(label.to_string(), move |w, cx| { let _ = this.update(cx, |p, cx| { p.menu = None; p.looks.pop = None; f(p, &t, &k, w, cx) }); })
+        };
+        v.push(item("Edit Look", |p, t, k, _, cx| p.open_edit(t, k, cx)));
+        v.push(item("Ask Agent for a Look…", |p, t, k, w, cx| p.open_ask(t, k, w, cx)));
+        v.push(item("Save Look…", |p, t, k, w, cx| p.open_naming(t, k, w, cx)));
         v
     }
 
-    /// The foot's look part: the source, or the tried look's Back and Keep, or Edit Look's Revert and Done.
+    /// The card's ··· and right-click menus: the Look menu as Look ›.
+    pub(super) fn look_items(&mut self, s: &FxSlot, cx: &mut Context<Self>) -> Vec<MenuItem> {
+        let tid = self.track(cx).map(|t| t.id).unwrap_or_default();
+        vec![MenuItem::Divider, MenuItem::sub("Look", self.look_menu(&tid, &s.key, cx))]
+    }
+
+    /// The foot's look part: the source, or the tried look's Back and Keep, Edit Look's Revert and Done, or Save Look's
+    /// name field.
     pub(super) fn foot_look(&self, t: &Track, s: &FxSlot, cl: &CardLook) -> FootLook {
         let me = Self::me(&t.id, &s.key);
+        if let Some(f) = self.looks.naming.as_ref().filter(|n| n.0 == me).map(|n| n.1.clone()) { return FootLook::Naming(f); }
         if self.looks.edit.as_ref().is_some_and(|e| e.track == t.id && e.key == s.key) { return FootLook::Edit; }
         if let Some(tr) = self.looks.trying.get(&me) { return FootLook::Trying(tr.label.clone()); }
         FootLook::Says(cl.r.foot())
+    }
+    /// The foot's "Look: …" as a button that opens the Look menu (Leo 2026-12-03, "or in footer look:mine"). A tried
+    /// look shows its sparkle first; on a narrow card (under 4 units) only the sparkle and the arrow, the name in the tip.
+    pub(super) fn look_button(&self, t: &Track, s: &FxSlot, label: &str, tried: bool, narrow: bool, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let (tid, key) = (t.id.clone(), s.key.clone());
+        let tip = if tried { format!("{label}: a look you're trying (Keep makes it yours, Back goes back); click for the Look menu") }
+            else { format!("{label}: click for the Look menu (Auto, yours; Edit Look, Ask Agent for a Look…, Save Look…)") };
+        crate::info::tip(div().id(SharedString::from(format!("look-menu-{}", s.key))), tip)
+            .role(gpui::Role::Button).aria_label(SharedString::from(format!("Look menu: {label}")))
+            .flex().flex_shrink(1.).min_w_0().overflow_hidden().items_center().gap(theme::sp(0.5)).h(px(theme::H_CTL_XS)).px(theme::sp(0.5)).rounded(px(theme::R1))
+            .text_size(px(theme::T_XS)).text_color(theme::c(if tried { theme::FG_2 } else { theme::FG_3 })).whitespace_nowrap()
+            .hover(|st| st.bg(theme::ca(theme::WHITE, 0.06)).text_color(theme::c(theme::FG)))
+            .when(tried, |d| d.child(icon::glyph(Icon::Sparkle, 16).text_color(theme::c(theme::FG_2))))
+            .when(!(tried && narrow), |d| d.child(label.to_string()))
+            .child(icon::glyph(Icon::Chevron, 16).text_color(theme::c(theme::FG_2)))
+            .on_mouse_down(MouseButton::Left, cx.listener(move |p, ev: &MouseDownEvent, _, cx| {
+                cx.stop_propagation();
+                p.open_look_menu(&tid, &key, (f32::from(ev.position.x), f32::from(ev.position.y)), cx);
+            }))
+            .into_any_element()
     }
     pub(super) fn foot_look_el(&self, t: &Track, s: &FxSlot, f: FootLook, narrow: bool, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
         let (t1, k1, t2, k2) = (t.id.clone(), s.key.clone(), t.id.clone(), s.key.clone());
         match f {
             FootLook::Says(_) => None,
-            // Under 4 units the Look line names the look; the foot keeps Back and Keep.
+            FootLook::Naming(field) => Some(div().flex().flex_1().min_w_0().items_center().gap(theme::sp(1.))
+                .child(words("Save Look", theme::FG_3).flex_none()).child(div().flex_1().min_w_0().child(field)).into_any_element()),
+            // The tried look's name opens the Look menu too (the next one is a click away); Back and Keep beside it.
             FootLook::Trying(label) => Some(div().flex().flex_1().min_w_0().items_center().gap(theme::sp(1.))
-                .child(icon::glyph(Icon::Sparkle, 16).flex_none().text_color(theme::c(theme::FG_2)))
-                .when(!narrow, |d| d.child(words(&label, theme::FG_2).min_w_0()))
+                .child(self.look_button(t, s, &label, true, narrow, cx))
                 .child(div().flex_1())
                 .child(tiny_said(format!("look-back-{}", s.key), "Back", false, false, "Back: the card's look from before; nothing was kept").on_click(cx.listener(move |p, _, _, cx| { cx.stop_propagation(); p.look_back(&t1, &k1, cx) })))
                 .child(tiny_said(format!("look-keep-{}", s.key), "Keep", true, false, "Keep: this look becomes yours for this plug-in, in every project").on_click(cx.listener(move |p, _, _, cx| { cx.stop_propagation(); p.look_keep(&t2, &k2, cx) })))

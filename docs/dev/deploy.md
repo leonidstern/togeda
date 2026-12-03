@@ -21,12 +21,13 @@ file every 5 minutes and when the tab comes back, and show a bar with
 on their own.
 
 When a change means an open page can no longer work with the new services,
-bump `PROTOCOL` in both `crates/wire/src/lib.rs` and `web/src/protocol.ts`.
-Older pages are then turned away (the relay closes with 4426, the api answers
-426 to their `X-Daw` header) and the bar says **Reload to keep working**.
-Services deploy before the web app, so for those few minutes a reload still
-gets the old page; the bar comes back until the new one is live. Pages keep
-unsent edits in IndexedDB, so nothing is lost.
+bump `PROTOCOL` in `services/common/src/lib.rs`, `crates/sync/src/consts.rs`
+and `web/src/protocol.ts` together. Older pages are then turned away (the api
+answers 426 to their `X-Daw` header) and the bar says **Reload to keep
+working**; an older Mac app gets the same 426 and says to update Togeda, so a
+bump needs a Bridge release right after the merge. Services deploy before the
+web app, so for those few minutes a reload still gets the old page; the bar
+comes back until the new one is live.
 
 ## Where things live
 
@@ -35,7 +36,7 @@ unsent edits in IndexedDB, so nothing is lost.
 | https://studio.togeda.app | The app (also at https://browser-daw-staging.pages.dev) | Pages project `browser-daw-staging` (custom domain). The repo variable `STAGING_WEB_ORIGIN` tells the services which address to allow |
 | https://togeda.app/docs | The user guide | Pages project `togeda-site` |
 | https://bridge.togeda.app | Togeda app downloads and update feeds | Pages project `togeda-bridge` (custom domain; https://togeda-bridge.pages.dev must keep working for older installs) |
-| `*.up.railway.app` | api, relay, media-jobs | Railway project `daw-staging` |
+| `*.up.railway.app` | api, media-jobs | Railway project `daw-staging` |
 | `daw-staging-media.stern-54b.workers.dev` | Media edge (the only way to R2) | Cloudflare Worker |
 | | Postgres and sign-in (Google) | Supabase project `daw-staging` (EU) |
 

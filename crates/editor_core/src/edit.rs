@@ -363,15 +363,26 @@ pub struct EditDoc {
     pub name: String,
     project: Option<String>,
     plugins: Arc<BTreeMap<String, Vec<u8>>>,
-    /// Named and auto versions kept in the .togeda (versions.json), newest last; deleted ones are kept with `deleted`.
+    /// Versions kept in the .togeda (versions.json), newest last; deleted ones are kept with `deleted`; an older file's
+    /// auto versions are dropped when it is read (no auto versions since Leo 2026-12-03).
     pub versions: Vec<project::types::LocalVersion>,
     /// The app's data folder, when this window records its peers there (`set_peer_record`).
     peer_dir: Option<PathBuf>,
     /// (doc, peer) pairs already written to the record.
     peers_done: std::cell::RefCell<HashSet<(String, loro::PeerID)>>,
+    /// Edits not yet in the hidden copy of unsaved edits (`unsaved_path`); the window writes it after every edit.
     pub dirty: bool,
-    /// A save was handed to another thread (`save_job`) and the file may not hold it yet.
+    /// That write was handed to another thread (`save_job`) and the copy may not hold it yet.
     pub behind: bool,
+    /// The song's and comments' versions the file held at the last Save (or when it opened): anything newer is
+    /// unsaved (explicit save, Leo 2026-12-03: the file changes only on File › Save, as in Logic and Pro Tools).
+    saved_vv: (loro::VersionVector, loro::VersionVector),
+    /// Saves done since the project opened: the online copy goes up after each (crates/app push.rs watches it).
+    pub saves_done: u64,
+    /// A part of the file outside the two docs changed since the last Save (versions, plug-in settings, the id).
+    pub parts_changed: bool,
+    /// Held while the hidden copy is written (the window's thread or a job): one writer, newest wins (`saves`).
+    copy_lock: Arc<Mutex<()>>,
     /// The file as this window last wrote or read it (time and size): anything else on disk is another writer's.
     wrote: Arc<Mutex<Stamp>>,
     /// Counts this window's saves from the doc: a job made before one of them would write an older song over it.
@@ -437,7 +448,16 @@ pub fn used_plugins_keeping(doc: &loro::LoroDoc, song: &project::Song, all: &BTr
     all.iter().filter(|(h, _)| kept(h) || versions.contains(h.as_str())).map(|(h, b)| (h.clone(), b.clone())).collect()
 }
 
-/// Where a project's edits go while its file is held (`EditDoc::held`): `Backups/<name> (recovered).togeda`.
+/// The hidden copy of a project's edits since its last Save, beside its file: `.<file name>.unsaved` (not a .togeda,
+/// so nothing that lists projects or backups takes it). Written after every edit, removed by Save and Don't Save;
+/// after a crash the next launch offers it (crash.rs), and agents read it while the window has unsaved edits.
+pub fn unsaved_path(file: &Path) -> PathBuf {
+    let name = file.file_name().map_or_else(|| "project.togeda".to_string(), |n| n.to_string_lossy().to_string());
+    file.parent().unwrap_or(Path::new(".")).join(format!(".{name}.unsaved"))
+}
+
+/// Where a project's edits are set aside when its file is held (`EditDoc::held`) and the person goes on without
+/// saving: `Backups/<name> (recovered).togeda`, kept for good.
 pub fn recovery_path(file: &Path, name: &str) -> PathBuf {
     file.parent().unwrap_or(Path::new(".")).join("Backups").join(format!("{} (recovered).togeda", crate::trackcopy::folder_name(name)))
 }
@@ -452,25 +472,19 @@ pub fn stamp(file: &Path) -> Stamp {
 /// What an Undo or Redo did: the step's name, the newer values of others it left alone and who they were by.
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct Undone {
-    pub name: String, pub kept: usize, pub by: Vec<String>,
+    pub name: String, pub kept: usize,
     /// The selection to bring back (Ardour, Leo 2026-10-29): Undo the one from before the step, Redo the one from when
     /// it was undone; whatever the window handed `set_selection` (Null: none kept).
     pub sel: serde_json::Value,
 }
 
-/// "Anna", "Anna and Ben", "Anna, Ben and Cy" (main.tsx listNames).
-pub fn list_names(names: &[String]) -> String {
-    match names.len() { 0..=2 => names.join(" and "), n => format!("{} and {}", names[..n - 1].join(", "), names[n - 1]) }
-}
-
-/// The line for an Undo or Redo: "Undo Split", and when a collaborator's newer change stayed, "Undo Split. Kept a
-/// newer change by Ben." (main.tsx undo toast).
+/// The line for an Undo or Redo: "Undo Split", and when a newer change (an agent's) stayed, "Undo Split. Kept a newer
+/// change."
 pub fn undo_line(redo: bool, u: &Undone) -> String {
     let head = format!("{} {}", if redo { "Redo" } else { "Undo" }, u.name).trim_end().to_string();
     if u.kept == 0 { return head; }
     let what = if u.kept == 1 { "a newer change".to_string() } else { format!("{} newer changes", u.kept) };
-    let who = if u.by.is_empty() { "a collaborator".to_string() } else { list_names(&u.by) };
-    format!("{head}. Kept {what} by {who}.")
+    format!("{head}. Kept {what}.")
 }
 
 /// Why a save failed and what to do, in the person's words (the old window named the cause and the fix, never the raw
@@ -493,8 +507,8 @@ pub fn save_problem(e: &anyhow::Error) -> String {
     format!("Not saved: {text}")
 }
 
-/// A save to finish off the window's thread: `EditDoc::save_job` takes it (the small update since the last save),
-/// `run` builds the file and writes it. A newer job holds everything an older one did.
+/// A write of the hidden copy of unsaved edits to finish off the window's thread: `EditDoc::save_job` takes it (the
+/// small update since the last write), `run` builds the copy and writes it. A newer job holds everything an older one did.
 pub struct SaveJob {
     save: project::edit::SaveBehind,
     path: PathBuf,
@@ -503,7 +517,7 @@ pub struct SaveJob {
     at: f64,
     plugins: Arc<BTreeMap<String, Vec<u8>>>,
     versions: Vec<project::types::LocalVersion>,
-    wrote: Arc<Mutex<Stamp>>,
+    lock: Arc<Mutex<()>>,
     saves: Arc<AtomicU64>,
     /// `saves` when the job was made.
     seen: u64,
@@ -511,19 +525,14 @@ pub struct SaveJob {
 impl SaveJob {
     /// The song's version this save holds.
     pub fn version(&self) -> &loro::VersionVector { self.save.version() }
-    /// Writes the file; a busy lock is the error `project::file::LockBusy` (nothing waits). False when another writer (an agent) changed it since this window's last write, or this
-    /// window saved from the doc after the job was made (the file may hold newer edits than the job): the window
-    /// then saves from the doc, which brings those edits in first.
+    /// Writes the hidden copy. False when a write from the doc (a keep, a Save, Don't Save) came after the job was
+    /// made: that one holds as much or more, so nothing is written.
     pub fn run(&self) -> Result<bool> {
-        // Never waits: this runs for the window, and an agent's run can hold the lock while it waits for the window.
-        let _lock = crate::lock::try_lock(&self.path)?;
-        let mut wrote = self.wrote.lock().unwrap();
-        if self.saves.load(Ordering::SeqCst) != self.seen || stamp(&self.path) != *wrote { return Ok(false); }
-        let tmp = self.path.with_extension("togeda.tmp");
+        let _g = self.lock.lock().unwrap();
+        if self.saves.load(Ordering::SeqCst) != self.seen { return Ok(false); }
+        let tmp = self.path.with_extension("unsaved-tmp");
         self.save.write(&tmp, self.project.as_deref(), &self.name, self.at, (*self.plugins).clone(), self.versions.clone())?;
         std::fs::rename(&tmp, &self.path)?;
-        project::file::sync_dir(&self.path);
-        *wrote = stamp(&self.path);
         Ok(true)
     }
 }
@@ -538,27 +547,28 @@ impl EditDoc {
         let parts = project::read_parts(path)?;
         let mut ed = Editor::open(path, user, env)?;
         let read_only = project::file::read_only(path);
+        // What the file holds, before anything below changes the doc (a fold is an edit like any other: unsaved).
+        let saved_vv = (ed.doc.oplog_vv(), ed.comments.as_ref().map(|c| c.oplog_vv()).unwrap_or_default());
         // An older project's Plan row becomes section notes, comments and section locks, once (Leo 2026-12-02).
         let folded = read_only.is_none() && ed.fold_plan();
         let roots = roots_of(&ed.doc);
         let stem = path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
-        Ok(EditDoc { ed, path: path.to_path_buf(), name: parts.name.clone().unwrap_or(stem), project: parts.project, plugins: Arc::new(parts.plugins), versions: parts.versions, peer_dir: None, peers_done: Default::default(), dirty: folded, behind: false, wrote: Arc::new(Mutex::new(stamp(path))), saves: Arc::default(), roots, held: None, was: vec![], version_plugins: Default::default(), recovered: None, read_only })
+        Ok(EditDoc { ed, path: path.to_path_buf(), name: parts.name.clone().unwrap_or(stem), project: parts.project, plugins: Arc::new(parts.plugins), versions: crate::versions::drop_autos(parts.versions), peer_dir: None, peers_done: Default::default(), dirty: folded, behind: false, wrote: Arc::new(Mutex::new(stamp(path))), saves: Arc::default(), roots, held: None, was: vec![], version_plugins: Default::default(), recovered: None, read_only, saved_vv, saves_done: 0, parts_changed: false, copy_lock: Arc::default() })
     }
     pub fn song(&self) -> Rc<Song> { self.ed.song() }
     /// Records this session's peers (the song's and the comments') as this computer's in `data_dir`'s doc store, now
-    /// and with every save (`share::record_own_peer`): later sessions and the relay count their edits as the person's.
+    /// and with every save (`share::record_own_peer`): later sessions count their edits as the person's (undo).
     /// A project with no record yet (opened before this existed) takes the peers its file holds as this computer's:
     /// they were written here, before any collaborator's edits came in.
     pub fn set_peer_record(&mut self, data_dir: PathBuf) {
         if let Some(id) = &self.project && !data_dir.join("Docs").join(id).join("kv.json").exists() {
             // Agents' runs (their commits carry "<agent>: <what>") aren't this computer's.
             let agents: HashSet<u64> = project::edit::agent_edits::agent_edits(&self.ed.doc).iter().flat_map(|e| e.pieces.iter().map(|p| p.peer)).collect();
-            for p in sync::relay::peers_of(&self.ed.doc).into_iter().filter(|p| !agents.contains(p)) { let _ = crate::share::record_own_peer(&data_dir, id, p); }
-            if let Some(c) = &self.ed.comments { for p in sync::relay::peers_of(c) { let _ = crate::share::record_own_peer(&data_dir, &format!("{id}-comments"), p); } }
+            for p in crate::share::peers_of(&self.ed.doc).into_iter().filter(|p| !agents.contains(p)) { let _ = crate::share::record_own_peer(&data_dir, id, p); }
+            if let Some(c) = &self.ed.comments { for p in crate::share::peers_of(c) { let _ = crate::share::record_own_peer(&data_dir, &format!("{id}-comments"), p); } }
         }
         self.peer_dir = Some(data_dir);
         self.record_peers();
-        self.ed.undo.own_peers = self.own_peer_set();
     }
     fn record_peers(&self) {
         let (Some(dir), Some(id)) = (&self.peer_dir, &self.project) else { return };
@@ -586,6 +596,7 @@ impl EditDoc {
         if let Some(old) = self.project.take() && old != id { self.was.push(old); }
         self.project = Some(id);
         self.dirty = true;
+        self.parts_changed = true;
     }
     /// The plug-in settings the file keeps, by SHA-256.
     pub fn plugin_states(&self) -> &BTreeMap<String, Vec<u8>> { &self.plugins }
@@ -601,7 +612,7 @@ impl EditDoc {
         let before = m.len();
         m.retain(|h, _| !hashes.contains(h));
         let gone = before - m.len();
-        if gone > 0 { self.dirty = true; self.flush()?; }
+        if gone > 0 { self.dirty = true; self.parts_changed = true; self.flush()?; }
         Ok(gone)
     }
     /// The timeline view, redrawn from the model.
@@ -632,7 +643,7 @@ impl EditDoc {
         }
         if moves.is_empty() || (dt == 0.0 && dtracks == 0 && !copy) { return sel.to_vec(); }
         // Automation Follows Edit: the volume and pan lines of the clips that are really placed move with them (a move onto
-        // a protected track or one the clip doesn't fit is refused and takes nothing along).
+        // a track the clip doesn't fit is refused and takes nothing along).
         let follow = crate::follow::on();
         let r = self.ed.tx(if copy { "Copy Clips" } else { "Move Clips" }, |e| {
             let moves = e.accepted_moves(moves, copy);
@@ -716,12 +727,12 @@ impl EditDoc {
     pub fn undo_done(&mut self) -> Option<Undone> {
         let d = self.ed.undo()?;
         self.dirty = true;
-        Some(Undone { name: d.name.unwrap_or_default(), kept: d.kept, by: d.by, sel: d.sel })
+        Some(Undone { name: d.name.unwrap_or_default(), kept: d.kept, sel: d.sel })
     }
     pub fn redo_done(&mut self) -> Option<Undone> {
         let d = self.ed.redo()?;
         self.dirty = true;
-        Some(Undone { name: d.name.unwrap_or_default(), kept: d.kept, by: d.by, sel: d.sel })
+        Some(Undone { name: d.name.unwrap_or_default(), kept: d.kept, sel: d.sel })
     }
 
     /// Imports what another writer (an agent's `togeda` run) saved into the file since: merges, never replaces.
@@ -811,36 +822,37 @@ impl EditDoc {
         let key = |l: &[project::types::LocalVersion]| serde_json::to_string(l).unwrap_or_default();
         let was = key(&self.versions);
         self.versions = crate::versions::merge(std::mem::take(&mut self.versions), parts.versions.clone());
-        key(&self.versions) != was
+        let changed = key(&self.versions) != was;
+        self.parts_changed |= changed;
+        changed
     }
 
-    /// Writes the `.togeda` (the file next to it is replaced only once the new one is whole).
+    /// File › Save (Cmd+S) and the other explicit writes: the `.togeda` takes everything the window has (the file
+    /// next to it is replaced only once the new one is whole), and the hidden copy of unsaved edits goes.
     pub fn save(&mut self) -> Result<()> {
         if let Some(why) = &self.read_only { return Err(ReadOnly(why.clone()).into()); }
         // One writer at a time (agents' `togeda` takes the same lock), and what an agent saved meanwhile comes in first.
         let lock = crate::lock::lock(&self.path)?;
         self.save_locked(lock)
     }
-    /// The same save for the window's thread: never waits for the lock. Ok(false) when an agent holds it (nothing
-    /// was written, `dirty` stays: try again soon).
+    /// The same Save for the window's thread: never waits for the lock. Ok(false) when an agent holds it (nothing
+    /// was written: try again in a moment).
     pub fn try_save(&mut self) -> Result<bool> {
-        // Read-only: nothing to try again (no lock, no recovery copy); the edits wait for Save a Copy….
-        if self.read_only.is_some() { self.dirty = true; return Ok(true); }
+        if let Some(why) = &self.read_only { return Err(ReadOnly(why.clone()).into()); }
         match crate::lock::try_lock(&self.path) {
             Ok(lock) => self.save_locked(lock).map(|()| true),
-            Err(e) if e.downcast_ref::<project::file::LockBusy>().is_some() => { self.dirty = true; Ok(false) }
+            Err(e) if e.downcast_ref::<project::file::LockBusy>().is_some() => Ok(false),
             Err(e) => Err(e),
         }
     }
     fn save_locked(&mut self, _lock: project::file::FileLock) -> Result<()> {
-        self.saves.fetch_add(1, Ordering::SeqCst); // under the lock: a job checks it there
+        self.saves.fetch_add(1, Ordering::SeqCst); // a job made before this save never writes the copy after it
         let r = self.write_locked();
         if r.is_err() {
-            // Not in the file: tried again (the window's watcher, the next edit, Quit's question).
-            self.dirty = true;
-            {
-                // The file is another project's, or couldn't be written: the edits go into a recovery copy, so a crash
-                // loses nothing (the next launch offers Recover: crash.rs).
+            // Not in the file: the edits stay in the hidden copy (a crash loses nothing) and the project stays unsaved.
+            let _ = self.keep_now();
+            if self.held.is_some() {
+                // The file is another project's or unreadable: a copy the person keeps, in Backups.
                 return match self.save_recovery() {
                     Ok(p) => r.with_context(|| format!("your edits are kept in Backups/{}", p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default())),
                     Err(_) => r,
@@ -858,12 +870,31 @@ impl EditDoc {
         project::file::sync_dir(&self.path);
         *self.wrote.lock().unwrap() = stamp(&self.path);
         self.record_peers();
+        self.mark_saved();
+        Ok(())
+    }
+    /// The file holds everything now: nothing is unsaved, and the hidden copy goes.
+    fn mark_saved(&mut self) {
+        self.saved_vv = (self.ed.doc.oplog_vv(), self.ed.comments.as_ref().map(|c| c.oplog_vv()).unwrap_or_default());
+        self.saves_done += 1;
+        self.parts_changed = false;
         self.dirty = false;
         self.behind = false;
         self.recovered = None;
-        Ok(())
+        let _g = self.copy_lock.lock().unwrap();
+        let _ = std::fs::remove_file(unsaved_path(&self.path));
     }
-    /// The project as it is now into `recovery_path` (the file at its path is held: another project's or unreadable).
+    /// The song as the file holds it (its version vector at the last Save, or when it opened): all the online copy
+    /// takes (push.rs never sends unsaved edits).
+    pub fn saved_song_vv(&self) -> loro::VersionVector { self.saved_vv.0.clone() }
+    /// Edits since the last Save (or since it opened): the window's edited dot, and the save question on Quit, Close
+    /// and Restart. Agents' edits brought in count too.
+    pub fn unsaved(&self) -> bool {
+        self.parts_changed
+            || self.ed.doc.oplog_vv() != self.saved_vv.0
+            || self.ed.comments.as_ref().map(|c| c.oplog_vv()).unwrap_or_default() != self.saved_vv.1
+    }
+    /// The project into a file the person keeps in Backups (`recovery_path`), when its own file is held.
     pub fn save_recovery(&mut self) -> Result<PathBuf> {
         let to = recovery_path(&self.path, &self.name);
         if let Some(d) = to.parent() { std::fs::create_dir_all(d)?; }
@@ -874,6 +905,45 @@ impl EditDoc {
         project::file::sync_dir(&to);
         self.recovered = Some(to.clone());
         Ok(to)
+    }
+    /// The edits since the last Save into the hidden copy beside the file (`unsaved_path`), when some aren't there
+    /// yet; the file itself never changes here. Read-only projects write nothing.
+    pub fn keep(&mut self) -> Result<()> {
+        if self.read_only.is_some() || !(self.dirty || self.behind) { return Ok(()); }
+        self.keep_now()
+    }
+    fn keep_now(&mut self) -> Result<()> {
+        if self.read_only.is_some() { return Ok(()); }
+        let _g = self.copy_lock.lock().unwrap();
+        self.saves.fetch_add(1, Ordering::SeqCst); // under the copy's lock: a job checks it there
+        let to = unsaved_path(&self.path);
+        if !self.unsaved() {
+            // Undone back to what the file holds: nothing to keep.
+            let _ = std::fs::remove_file(&to);
+        } else {
+            let tmp = to.with_extension("unsaved-tmp");
+            let at = self.ed.now();
+            self.ed.save(&tmp, self.project.as_deref(), &self.name, at, self.kept_plugins(), self.versions.clone())?;
+            std::fs::rename(&tmp, &to)?;
+        }
+        self.dirty = false;
+        self.behind = false;
+        Ok(())
+    }
+    /// Don't Save: the edits since the last Save are dropped with the window's doc, and their hidden copy goes.
+    pub fn discard(&mut self) {
+        let _g = self.copy_lock.lock().unwrap();
+        self.saves.fetch_add(1, Ordering::SeqCst);
+        let _ = std::fs::remove_file(unsaved_path(&self.path));
+        self.dirty = false;
+        self.behind = false;
+    }
+    /// An agent's read (`togeda`'s flush ask): the hidden copy holds every edit the window has now. Some(copy) when
+    /// the project has unsaved edits (the agent reads that copy), None when the file holds everything.
+    pub fn copy_for_agents(&mut self) -> Result<Option<PathBuf>> {
+        if !self.unsaved() || self.read_only.is_some() { return Ok(None); }
+        self.keep_now()?;
+        Ok(Some(unsaved_path(&self.path)))
     }
     /// The settings the file keeps: those in use and those a version names.
     fn kept_plugins(&self) -> BTreeMap<String, Vec<u8>> {
@@ -893,27 +963,24 @@ impl EditDoc {
         }
         out
     }
-    /// The same save for another thread to finish (`SaveJob::run`), so an edit never waits for the disk. None when
-    /// it can't be made beside the doc: save here then.
+    /// The same write of the hidden copy for another thread to finish (`SaveJob::run`), so an edit never waits for
+    /// the disk. None when it can't be made beside the doc: `keep` here then.
     pub fn save_job(&mut self) -> Option<SaveJob> {
-        if self.held.is_some() || self.read_only.is_some() { return None; }
+        if self.read_only.is_some() { return None; }
         self.record_peers();
         let save = self.ed.save_behind()?;
         self.dirty = false;
         self.behind = true;
-        Some(SaveJob { save, path: self.path.clone(), project: self.project.clone(), name: self.name.clone(), at: self.ed.now(), plugins: Arc::new(self.kept_plugins()), versions: self.versions.clone(), wrote: self.wrote.clone(), saves: self.saves.clone(), seen: self.saves.load(Ordering::SeqCst) })
+        Some(SaveJob { save, path: unsaved_path(&self.path), project: self.project.clone(), name: self.name.clone(), at: self.ed.now(), plugins: Arc::new(self.kept_plugins()), versions: self.versions.clone(), lock: self.copy_lock.clone(), saves: self.saves.clone(), seen: self.saves.load(Ordering::SeqCst) })
     }
-    /// A job ran: the file holds the doc when nothing was written since the job was taken.
+    /// A job ran: the copy holds the doc when nothing was written since the job was taken.
     pub fn saved_behind(&mut self, job: &SaveJob) {
         if self.ed.version() == *job.version() { self.behind = false; }
     }
-    /// Before the window closes or quits: whatever a job hasn't written yet is written now.
+    /// Before an action that reads or moves the file (Clean Up, alternatives, Save as Template, Put Online): Save,
+    /// when anything is unsaved.
     pub fn flush(&mut self) -> Result<()> {
-        if self.behind || self.dirty { self.save() } else { Ok(()) }
-    }
-    /// The same for the window's thread: never waits for the lock. Ok(false) when an agent holds it (`dirty` stays).
-    pub fn try_flush(&mut self) -> Result<bool> {
-        if self.behind || self.dirty { self.try_save() } else { Ok(true) }
+        if self.unsaved() { self.save() } else { Ok(()) }
     }
     /// The file on disk is the one this window last wrote or read (the agents' watcher skips it).
     pub fn wrote_it(&self) -> bool { stamp(&self.path) == *self.wrote.lock().unwrap() }
@@ -1073,7 +1140,8 @@ mod tests {
         let before = doc.timeline().tracks[0].clips.len();
         doc.delete(&ids);
         assert!(doc.save_job().is_none(), "no save job");
-        assert!(doc.try_save().unwrap() && doc.dirty, "the window's save does nothing and isn't retried as a problem");
+        assert!(doc.keep().is_ok() && !unsaved_path(&file).exists(), "nothing is written beside it either");
+        assert!(doc.try_save().unwrap_err().downcast_ref::<ReadOnly>().is_some(), "Cmd+S says why");
         let e = doc.save().unwrap_err();
         assert!(e.downcast_ref::<ReadOnly>().is_some() && format!("{e}").contains("Save a Copy"), "{e}");
         assert_eq!(std::fs::read(&file).unwrap(), bytes, "the file is as it was");
@@ -1092,18 +1160,23 @@ mod tests {
         std::fs::set_permissions(&file, p).unwrap();
     }
 
-    /// A save handed to another thread writes the same project the doc holds; the newest job alone is enough; and
-    /// a file another writer changed is left to the save from the doc.
+    /// Explicit save (Leo 2026-12-03): edits go into the hidden copy beside the file (a job on another thread, the
+    /// newest only), never into the file; Save writes the file and the copy goes; Don't Save drops the copy.
     #[test]
-    fn a_save_job_writes_the_file_on_another_thread() {
+    fn edits_go_into_the_hidden_copy_and_only_save_writes_the_file() {
         let dir = tempfile::tempdir().unwrap();
         let file = crate::fixture::make_project(dir.path(), "Save Job").unwrap().togeda;
+        let bytes = std::fs::read(&file).unwrap();
+        let copy = unsaved_path(&file);
+        assert_eq!(copy.file_name().unwrap().to_string_lossy(), ".Save Job.togeda.unsaved", "hidden, and not a .togeda");
         let mut doc = EditDoc::open(&file, "u1").unwrap();
+        assert!(!doc.unsaved(), "nothing yet");
         let ids: Vec<String> = doc.timeline().tracks[0].clips.iter().take(2).map(|c| c.id.clone()).collect();
         let before = doc.timeline().tracks[0].clips.len();
 
         doc.delete(&ids[..1]);
-        let old = doc.save_job().expect("a doc opened from a file saves beside it");
+        assert!(doc.unsaved());
+        let old = doc.save_job().expect("a doc opened from a file builds on it");
         doc.delete(&ids[1..]);
         let new = doc.save_job().unwrap();
         assert!(doc.behind && !doc.dirty);
@@ -1111,28 +1184,61 @@ mod tests {
         drop(old);
         let new = std::thread::spawn(move || { assert!(new.run().unwrap()); new }).join().unwrap();
         doc.saved_behind(&new);
-        assert!(!doc.behind && doc.wrote_it());
-        assert_eq!(EditDoc::open(&file, "u2").unwrap().timeline().tracks[0].clips.len(), before - 2);
+        assert!(!doc.behind && doc.unsaved());
+        assert_eq!(std::fs::read(&file).unwrap(), bytes, "the file is as it was saved");
+        assert_eq!(EditDoc::open(&copy, "u2").unwrap().timeline().tracks[0].clips.len(), before - 2, "the copy has both edits");
 
-        // Another writer touches the file: the job steps back, the save from the doc brings it in and writes.
-        let other = dir.path().join("copy.togeda");
-        std::fs::copy(&file, &other).unwrap();
-        std::thread::sleep(std::time::Duration::from_millis(20));
-        std::fs::copy(&other, &file).unwrap();
-        std::fs::OpenOptions::new().append(true).open(&file).unwrap().set_modified(std::time::SystemTime::now() + std::time::Duration::from_secs(5)).unwrap();
-        doc.undo();
-        let job = doc.save_job().unwrap();
-        assert!(!job.run().unwrap(), "the file isn't the one this window wrote");
-        doc.flush().unwrap();
-        assert!(!doc.behind);
-        assert_eq!(EditDoc::open(&file, "u3").unwrap().timeline().tracks[0].clips.len(), before - 1);
-
-        // A job made before a later edit and a save from the doc must not write the older song over it.
+        // A job made before a write from the doc never writes its older project over it.
         let stale = doc.save_job().unwrap();
+        doc.undo();
+        doc.keep().unwrap();
+        assert!(!stale.run().unwrap(), "a newer write ran after the job was made");
+        assert_eq!(EditDoc::open(&copy, "u3").unwrap().timeline().tracks[0].clips.len(), before - 1);
+
+        // Save writes the file; the copy goes. (An Undo is new history in the doc: still an edit to save.)
+        doc.undo();
+        assert!(doc.unsaved());
         doc.redo();
+        doc.keep().unwrap();
+        assert!(copy.exists());
         doc.save().unwrap();
-        assert!(!stale.run().unwrap(), "a save from the doc ran after the job was made");
-        assert_eq!(EditDoc::open(&file, "u4").unwrap().timeline().tracks[0].clips.len(), before - 2);
+        assert!(!doc.unsaved() && !copy.exists() && doc.wrote_it());
+        assert_eq!(EditDoc::open(&file, "u4").unwrap().timeline().tracks[0].clips.len(), before - 1);
+
+        // Don't Save: the copy goes, the file keeps the last Save.
+        let saved = std::fs::read(&file).unwrap();
+        doc.redo();
+        doc.keep().unwrap();
+        assert!(copy.exists());
+        let late = doc.save_job().unwrap();
+        doc.discard();
+        assert!(!copy.exists() && !late.run().unwrap(), "a job still on its way doesn't bring it back");
+        assert!(!copy.exists());
+        assert_eq!(std::fs::read(&file).unwrap(), saved);
+    }
+
+    /// Agents read what the window has: with unsaved edits it writes the hidden copy and names it; the person's
+    /// edits stay unsaved. Their edits brought in make the project unsaved like any edit.
+    #[test]
+    fn agents_read_the_unsaved_copy_and_their_edits_are_unsaved() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = crate::projects::create(dir.path(), Some("Agents")).unwrap();
+        let mut doc = EditDoc::open(&file, "u").unwrap();
+        assert_eq!(doc.copy_for_agents().unwrap(), None, "the file holds it all");
+        doc.ed.tx("Add Track", |e| { e.add_track("Bass", None, None); });
+        let copy = doc.copy_for_agents().unwrap().expect("unsaved edits");
+        assert!(doc.unsaved(), "still unsaved");
+        assert!(EditDoc::open(&copy, "agent").unwrap().song().tracks.iter().any(|t| t.name == "Bass"));
+        assert!(!EditDoc::open(&file, "agent").unwrap().song().tracks.iter().any(|t| t.name == "Bass"));
+        doc.save().unwrap();
+        // An agent's edit (the CLI's file, as the inbox hands it) comes in: unsaved until Save.
+        let mut agent = EditDoc::open(&file, "agent").unwrap();
+        agent.ed.tx("agent: Add Track", |e| { e.add_track("Keys", None, None); });
+        agent.save_copy(dir.path()).unwrap();
+        let parts = project::read_parts(&dir.path().join("Agents 2").join("Agents 2.togeda")).unwrap();
+        assert!(!doc.unsaved());
+        assert!(doc.bring_in_parts(&parts).unwrap());
+        assert!(doc.unsaved(), "an agent's edit is unsaved like any edit");
     }
 
     #[test]
@@ -1194,7 +1300,8 @@ mod tests {
         doc.dirty = true;
         let e = doc.try_save().unwrap_err();
         assert!(format!("{e:#}").contains("(recovered).togeda"), "{e:#}");
-        assert!(doc.dirty, "still not in the project's file");
+        assert!(doc.unsaved(), "still not in the project's file");
+        assert!(unsaved_path(&file).exists(), "and in the hidden copy");
         let rec = doc.recovered.clone().unwrap();
         assert_eq!(rec, recovery_path(&file, &doc.name));
         let back = EditDoc::open(&rec, "u").unwrap();
@@ -1212,13 +1319,15 @@ mod tests {
         assert!(doc.ed.comments.is_none());
         doc.ed.add_comment(&serde_json::json!({"k": "song"}), "first", &[], None).unwrap();
         doc.dirty = true;
+        assert!(doc.unsaved(), "a comment is an edit");
         let job = doc.save_job().expect("a job, though the comments doc is new");
         assert!(job.run().unwrap());
         doc.saved_behind(&job);
         assert!(!doc.behind);
-        assert!(project::read_parts(&file).unwrap().comments.is_some(), "the comment is in the file");
-        let again = EditDoc::open(&file, "u2").unwrap();
-        assert_eq!(again.ed.threads().len(), 1);
+        assert!(project::read_parts(&unsaved_path(&file)).unwrap().comments.is_some(), "the comment is in the copy");
+        assert_eq!(EditDoc::open(&unsaved_path(&file), "u2").unwrap().ed.threads().len(), 1);
+        doc.save().unwrap();
+        assert_eq!(EditDoc::open(&file, "u2").unwrap().ed.threads().len(), 1, "and in the file once saved");
     }
 
     /// What an edit, Undo or Redo can change, compared as values: tracks, their clips' places and lengths, sections.
@@ -1312,7 +1421,7 @@ mod tests {
     }
 
     #[test]
-    fn a_failed_save_stays_dirty_and_try_flush_never_waits() {
+    fn cmd_s_never_waits_for_an_agent_and_stays_unsaved() {
         let dir = tempfile::tempdir().unwrap();
         let file = crate::projects::create(dir.path(), Some("Retry")).unwrap();
         let mut doc = EditDoc::open(&file, "u").unwrap();
@@ -1320,11 +1429,11 @@ mod tests {
         doc.dirty = true;
         let _agents = project::file::lock(&file, |_, _| "busy".into()).unwrap();
         let t = std::time::Instant::now();
-        assert!(!doc.try_flush().unwrap());
-        assert!(doc.dirty && t.elapsed() < std::time::Duration::from_secs(2));
+        assert!(!doc.try_save().unwrap());
+        assert!(doc.unsaved() && t.elapsed() < std::time::Duration::from_secs(2));
         drop(_agents);
-        assert!(doc.try_flush().unwrap() && !doc.dirty);
-        assert!(doc.try_flush().unwrap(), "nothing to write");
+        assert!(doc.try_save().unwrap() && !doc.unsaved() && !doc.dirty);
+        assert!(doc.flush().is_ok(), "nothing to write");
     }
 
     #[test]
@@ -1342,7 +1451,7 @@ mod tests {
         let e = format!("{e:#}");
         assert!(e.contains("a different project") && e.contains("stopped saving") && e.contains("(recovered).togeda"), "{e}");
         assert_eq!(std::fs::read(&file).unwrap(), theirs, "the file is left as it is");
-        assert!(doc.held().is_some() && doc.save_job().is_none());
+        assert!(doc.held().is_some());
         assert_eq!(doc.song().tracks.len(), tracks, "nothing of it merged in");
         // An unreadable file is held too.
         std::fs::write(&file, b"not a zip").unwrap();
@@ -1360,12 +1469,13 @@ mod tests {
         let job = doc.save_job().unwrap();
         let agents = project::file::lock(&file, |_, _| "busy".into()).unwrap();
         let t = std::time::Instant::now();
-        assert!(job.run().unwrap_err().downcast_ref::<project::file::LockBusy>().is_some());
-        doc.dirty = true;
+        // The hidden copy is the window's alone: an agent's lock on the file never holds it up.
+        assert!(job.run().unwrap());
+        doc.saved_behind(&job);
         assert!(!doc.try_save().unwrap(), "busy, nothing written");
-        assert!(doc.dirty && t.elapsed() < std::time::Duration::from_secs(2), "took {:?}", t.elapsed());
+        assert!(doc.unsaved() && t.elapsed() < std::time::Duration::from_secs(2), "took {:?}", t.elapsed());
         drop(agents);
-        assert!(doc.try_save().unwrap() && !doc.dirty);
+        assert!(doc.try_save().unwrap() && !doc.unsaved());
         assert_eq!(EditDoc::open(&file, "u2").unwrap().song().tracks.len(), doc.song().tracks.len());
     }
 

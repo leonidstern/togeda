@@ -262,11 +262,9 @@ impl DevicePanel {
         } else { title };
         let device = s.plugin == editor_core::devices::PLUGIN_ID;
         let sound = if device { Some(self.device_line(t, s, cx)) } else { (!gear && !s.kit).then(|| self.sound_line(t, s, cx)) };
-        // AE: the Look line under the sound line.
-        let look_line = cl.as_ref().map(|c| self.look_line(t, s, c, cx));
         let (t2, k2) = (t.id.clone(), s.key.clone());
         let stopped_words = format!("{} stopped working ({text}). The track plays without it, in time. Reload makes it again from the project's settings.", shown_name(s));
-        let badge = (!text.is_empty()).then(|| crate::info::tip(div().id(SharedString::from(format!("fx-badge-{}", s.key))), if stopped { stopped_words } else { text.clone() }).flex().flex_none().items_center().gap(theme::sp(1.)).px(theme::sp(1.5)).py(theme::sp(0.5))
+        let badge = (!text.is_empty()).then(|| crate::info::tip(div().id(SharedString::from(format!("fx-badge-{}", s.key))), if stopped && text.starts_with("Stopped") { stopped_words } else { text.clone() }).flex().flex_none().items_center().gap(theme::sp(1.)).px(theme::sp(1.5)).py(theme::sp(0.5))
             .text_size(px(theme::T_XS)).line_height(px(crate::panels::devices::LEAD_XS))
             .map(|d| if bad { d.bg(theme::ca(theme::WARNING, 0.14)).text_color(theme::c(theme::WARNING)) } else { d.bg(theme::ca(theme::WHITE, 0.06)).text_color(theme::c(theme::FG_2)) })
             .child(icon::glyph(Icon::Info, 16).text_color(theme::c(if bad { theme::WARNING } else { theme::FG_2 })))
@@ -276,7 +274,7 @@ impl DevicePanel {
                 .on_click(cx.listener(move |p, _, _, cx| { cx.stop_propagation(); p.reload(&t2, &k2, cx) })))));
         let said = self.looks.said.get(&(t.id.clone(), s.key.clone())).cloned().filter(|_| self.looks.edit.as_ref().is_none_or(|e| e.key != s.key));
         // The body: gear's controls, a kit's pads, Configure, or the look's slots on the unit grid.
-        // A look's body keeps 2 pt over its 3 units (the title, sound and Look lines and the foot take the rest).
+        // A look's body keeps 2 pt over its 3 units (the title and sound lines and the foot take the rest; the Look menu sits in the foot, Leo 2026-12-03).
         let mut body = div().id(SharedString::from(format!("fx-body-{}", s.key))).flex().flex_col().flex_1().min_w_0().px(theme::sp(1.5)).map(|d| if cl.is_some() { d.pt(theme::sp(0.5)) } else { d.py(theme::sp(1.5)) })
             // No card scrolls (Leo 2026-12-02): knobs, picture and pads are sized to fit; only Configure's list of every
             // parameter can be longer than the card.
@@ -292,7 +290,7 @@ impl DevicePanel {
         } else if let Some(cl) = &cl {
             if all.is_empty() && self.looks.ask.as_ref().is_none_or(|a| a.key != s.key) && !self.looks.running.contains_key(&(t.id.clone(), s.key.clone())) {
                 let has_state = s.state.is_some() || s.state_hash.is_some();
-                let word = if running { "Loading parameters…".to_string() } else if has_state { format!("Settings saved in the project by {}.", s.by) } else { "No saved settings yet.".into() };
+                let word = if running { "Loading parameters…".to_string() } else if has_state { "Settings saved in the project.".to_string() } else { "No saved settings yet.".into() };
                 body = body.child(div().text_size(px(theme::T_XS)).line_height(px(15.0)).text_color(theme::c(theme::FG_3)).child(word)); // ds-ok: the web's own leading and offsets here
             } else {
                 body = body.child(self.look_body(t, s, &all, cl, running, cx));
@@ -309,10 +307,8 @@ impl DevicePanel {
         div().id(SharedString::from(format!("fx-card-{}", s.key))).flex().flex_col().flex_none().w(px(width)).h_full().overflow_hidden()
             .bg(theme::c(theme::FILL_2))
             .when(bad, |d| d.border_1().border_color(theme::ca(theme::WARNING, 0.6)))
-            .when(picked, |d| d.border_1().border_color(theme::c(theme::ACCENT)))
             .child(title)
             .children(sound)
-            .children(look_line)
             .children(badge)
             .children(said.map(|w| div().px(theme::sp(1.5)).py(theme::sp(0.5)).text_size(px(theme::T_XS)).text_color(theme::c(theme::WARNING)).child(w)))
             .child(inner)
@@ -444,11 +440,17 @@ impl DevicePanel {
     #[allow(clippy::too_many_arguments)]
     fn foot_bar(&self, t: &Track, s: &FxSlot, running: bool, total: usize, gear: bool, look: Option<looks::FootLook>, narrow: bool, cx: &mut Context<Self>) -> impl IntoElement {
         let text = self.foot(&t.id, &s.key, total, !s.bypass, cx);
-        let text = if !text.is_empty() || running { text } else if s.info.is_some() { format!("Saved by {}", s.by) } else if s.state.is_some() || s.state_hash.is_some() { "Saved settings".into() } else { String::new() };
+        let text = if !text.is_empty() || running { text } else if s.info.is_some() || s.state.is_some() || s.state_hash.is_some() { "Saved settings".into() } else { String::new() };
         let says = match &look { Some(looks::FootLook::Says(l)) => Some(l.clone()), _ => None };
-        let text = match says { Some(l) if text.is_empty() || !running => l, Some(l) => format!("{l} · {text}"), None => text };
+        // "Look: …" is a button that opens the Look menu (a kit's has none); latency and CPU follow it while it plays.
+        let (button, text) = match says {
+            Some(l) if !s.kit => (Some(self.look_button(t, s, &l, false, narrow, cx)), if text.is_empty() || !running { String::new() } else { format!("· {text}") }),
+            Some(l) if text.is_empty() || !running => (None, l),
+            Some(l) => (None, format!("{l} · {text}")),
+            None => (None, text),
+        };
         let (tid, k2) = (t.id.clone(), s.key.clone());
-        let busy = look.as_ref().and_then(|l| self.foot_look_el(t, s, match l { looks::FootLook::Says(x) => looks::FootLook::Says(x.clone()), looks::FootLook::Trying(x) => looks::FootLook::Trying(x.clone()), looks::FootLook::Edit => looks::FootLook::Edit }, narrow, cx));
+        let busy = look.as_ref().and_then(|l| self.foot_look_el(t, s, l.clone(), narrow, cx));
         let window_button = if narrow {
             arrow(format!("fx-window-{}", s.key), Icon::Plug, 0.0, "Plug-in Window: open the plug-in's own window", !running).h(px(theme::H_CTL_XS)).w(px(theme::H_CTL_XS)).rounded(px(theme::R1)).bg(theme::c(theme::FILL_3))
         } else { tiny(format!("fx-window-{}", s.key), "Plug-in Window", false, !running) };
@@ -459,7 +461,8 @@ impl DevicePanel {
                 .when(running, |d| d.on_click(cx.listener(move |p, _, _, cx| { cx.stop_propagation(); p.open_window(&tid, &k2, cx) })))))
             .map(|d| match busy {
                 Some(b) => d.child(b),
-                None => d.child(div().flex_1()).child(div().min_w_0().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_3)).whitespace_nowrap().overflow_hidden().child(text)),
+                None => d.child(div().flex_1()).children(button)
+                    .when(!text.is_empty(), |d| d.child(div().min_w_0().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_3)).whitespace_nowrap().overflow_hidden().child(text))),
             })
     }
 

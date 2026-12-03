@@ -294,7 +294,7 @@ impl Render for InfoBar {
             Some(d) => {
                 let d = d.read(cx);
                 let sel = match &d.range { Some(r) => time_selection(&d.song, r.s, r.e), None => selection(&d.song, d.selected_clips.ids()) };
-                (sel, Some(if d.edit.read_only().is_some() { "Read-only: edits aren’t saved. File › Save a Copy…" } else if d.edit.held().is_some() { "Not saved: another project’s file is in the way" } else if d.dirty() { "Saving…" } else { "Saved" }))
+                (sel, Some(if d.edit.read_only().is_some() { "Read-only: edits aren’t saved. File › Save a Copy…" } else if d.edit.held().is_some() { "Not saved: another project’s file is in the way" } else if d.unsaved() { "Edited" } else { "Saved" }))
             }
             None => (None, None),
         };
@@ -331,7 +331,7 @@ impl Render for InfoBar {
                     .children(err.map(|e| div().text_color(theme::c(theme::WARNING)).child(e))),
             ))
             .when(!uploading.is_empty(), |d| d.child(tip(div().id("info-upload").flex_none().whitespace_nowrap().child(uploading),
-                "Your audio is still uploading: collaborators can't hear it until it's up. Keep Togeda open until it's done.")))
+                "Your audio is still uploading: people listening can't hear it until it's up. Keep Togeda open until it's done.")))
             .when(!loading.is_empty(), |d| d.child(tip(div().id("info-loading").flex_none().whitespace_nowrap().child(loading),
                 "The project's audio still coming in: Togeda reads each sound in Audio Files before it plays.")))
             // The Chat's way in (Leo 2026-12-02, rec 9 of the agent chat page: moved from the toolbar): "Chat", and how

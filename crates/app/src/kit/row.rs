@@ -1,6 +1,8 @@
 //! List rows for the panels' lists (browser sections, Projects, versions, plug-ins): ListRow is one item, 28 px, or
 //! 40 px with a second line; GroupRow is a header with a disclosure chevron and a count. Long names wrap to a
-//! second line (no "…" with a tooltip: Leo's no-hover rule).
+//! second line (no "…" with a tooltip: Leo's no-hover rule). `pill()` is the browser's look (R5, Leo 2026-12-03, "r5" on
+//! the lab's browser row options): each row its own fill-2 block (selected fill-3, the pointer a subtle lift), a thin
+//! bar in its color down the left edge (blue when selected), the list spacing them a step apart.
 use super::{OnClick, theme};
 use gpui::{AnyElement, App, ElementId, FontWeight, SharedString, Window, div, prelude::*, px};
 use std::rc::Rc;
@@ -21,15 +23,22 @@ pub struct ListRow {
     on_click: Option<OnClick>,
     on_double: Option<OnClick>,
     pos: Option<(usize, usize)>,
+    pill: bool,
+    tall: bool,
 }
 
 impl ListRow {
     pub fn new(id: impl Into<ElementId>, title: impl Into<SharedString>) -> Self {
         ListRow { id: id.into(), title: title.into(), sub: None, right: None, color: None, glyph: None, indent: 0,
-            selected: false, dim: false, leading: vec![], trailing: vec![], on_click: None, on_double: None, pos: None }
+            selected: false, dim: false, leading: vec![], trailing: vec![], on_click: None, on_double: None, pos: None,
+            pill: false, tall: false }
     }
     /// Its place in the list, `i` from 0 of `n` (VoiceOver says "3 of 12", UI SDK's aria-posinset).
     pub fn pos(mut self, i: usize, n: usize) -> Self { self.pos = Some((i, n)); self }
+    /// The browser's separated pill look (R5): fill-2 block, color bar on the left, selected fill-3 and a blue bar.
+    pub fn pill(mut self) -> Self { self.pill = true; self }
+    /// Keep a two-line row's height with one line (a list that draws every row at one height).
+    pub fn tall(mut self, t: bool) -> Self { self.tall = t; self }
     pub fn sub(mut self, s: impl Into<SharedString>) -> Self { self.sub = Some(s.into()); self }
     /// Short text on the right: a length, a time, a count.
     pub fn right(mut self, s: impl Into<SharedString>) -> Self { self.right = Some(s.into()); self }
@@ -70,16 +79,29 @@ impl RenderOnce for ListRow {
             .flex_none()
             .items_center()
             .gap(px(8.))
-            .min_h(px(if self.sub.is_some() { theme::H_BAR } else { theme::H_ROW }))
-            .py(px(2.))
-            .pl(px(8. + 14. * self.indent as f32))
-            .pr(px(8.))
+            .min_h(px(if self.sub.is_some() || self.tall { theme::H_BAR } else { theme::H_ROW }))
             .rounded(px(theme::R2))
-            .when(self.selected, |d| d.bg(theme::c(theme::FILL_2)))
-            .when(!self.selected, |d| d.hover(|s| s.bg(theme::ca(theme::WHITE, 0.04))))
+            .when(!self.pill, |d| {
+                d.py(px(2.))
+                    .pl(px(8. + 14. * self.indent as f32))
+                    .pr(px(8.))
+                    .when(self.selected, |d| d.bg(theme::c(theme::FILL_2)))
+                    .when(!self.selected, |d| d.hover(|s| s.bg(theme::ca(theme::WHITE, 0.04))))
+            })
+            // R5: the block, its fill by state, its color as a thin bar (blue when selected); text where a bar's row puts it.
+            .when(self.pill, |d| {
+                let lift = theme::ca(theme::WHITE, theme::FILL_2.a + 0.03); // one subtle step over fill-2
+                d.ml(px(14. * self.indent as f32))
+                    .pr(px(8.))
+                    .pl(px(if self.color.is_some() { 0. } else { 10. }))
+                    .bg(theme::c(if self.selected { theme::FILL_3 } else { theme::FILL_2 }))
+                    .when(!self.selected, |d| d.hover(move |s| s.bg(lift)))
+                    .when_some(self.color, |d, c| d.child(div().w(px(2.)).flex_none().self_stretch()
+                        .bg(if self.selected { theme::c(theme::ACCENT) } else { theme::c(c) })))
+            })
             .children(self.leading)
             .when(self.dim, |d| d.opacity(0.5))
-            .when_some(self.color, |d, c| d.child(div().flex_none().size(px(10.)).rounded(px(theme::R1)).bg(theme::c(c))))
+            .when_some(self.color.filter(|_| !self.pill), |d, c| d.child(div().flex_none().size(px(10.)).rounded(px(theme::R1)).bg(theme::c(c))))
             .when_some(self.glyph, |d, g| {
                 d.child(div().flex_none().min_w(px(14.)).text_color(theme::c(theme::FG_2)).text_size(px(theme::T_SM)).child(g))
             })
@@ -89,7 +111,9 @@ impl RenderOnce for ListRow {
                     .flex_col()
                     .flex_1()
                     .min_w_0()
-                    .child(div().text_size(px(theme::T_BASE)).text_color(theme::c(theme::FG)).child(self.title))
+                    .when(self.pill, |d| d.pl(px(6.)))
+                    .child(div().text_size(px(theme::T_BASE)).text_color(theme::c(theme::FG))
+                        .when(self.pill && self.selected, |d| d.font_weight(FontWeight::MEDIUM)).child(self.title))
                     .when_some(self.sub, |d, s| d.child(div().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_2)).child(s))),
             )
             .when_some(self.right, |d, r| {

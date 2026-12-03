@@ -83,13 +83,19 @@ pub fn main_file_of(path: &str) -> Result<PathBuf> {
 }
 
 pub fn open(path: &str) -> Result<Open> { open_with(path, true) }
-/// `open`; `fresh` false when the caller has just asked the window to write (a project kept open by a serve).
+/// `open`; `fresh` false when the caller has just asked the window (a project kept open by a serve).
 pub fn open_with(path: &str, fresh: bool) -> Result<Open> {
     let file = song_file_of(path)?;
-    if fresh { freshen(&file); }
+    let copy = if fresh { freshen(&file) } else { None };
+    open_from(path, copy)
+}
+/// `open`, reading `copy` (the window's unsaved edits, from `freshen`) in place of the file when given: the project
+/// is still the file's (its path, its folder, where a save goes).
+pub fn open_from(path: &str, copy: Option<PathBuf>) -> Result<Open> {
+    let file = song_file_of(path)?;
     // (stamped before the read: a file replaced during it reads as changed later, never the other way round)
     let read = Some(stamp(&file));
-    let parts = read_parts(&file)?;
+    let parts = match &copy { Some(c) => read_parts(c).or_else(|_| read_parts(&file))?, None => read_parts(&file)? };
     let doc = LoroDoc::new();
     doc.import(&parts.song).map_err(|e| anyhow!("song.loro: {e}"))?;
     let comments = match &parts.comments { Some(b) => { let c = LoroDoc::new(); c.import(b).map_err(|e| anyhow!("comments.loro: {e}"))?; Some(c) } None => None };
@@ -105,7 +111,7 @@ pub fn open_with(path: &str, fresh: bool) -> Result<Open> {
     else if basename(&own) == "Backups" { own = own.parent().unwrap().to_path_buf(); }
     let dir = if own.parent().is_some_and(|p| basename(p) == "Alternatives") { own.parent().unwrap().parent().unwrap().to_path_buf() } else { own.clone() };
     Ok(Open {
-        file, dir, own, ed, project: parts.project.clone().unwrap_or_else(uuid), name, plugins: parts.plugins, versions: parts.versions,
+        file, dir, own, ed, project: parts.project.clone().unwrap_or_else(uuid), name, plugins: parts.plugins, versions: parts.versions.into_iter().filter(|v| v.kind != "auto").collect(),
         read, agent: "agent".into(), what: String::new(), read_only: false, comments_changed: false, parts_changed: false,
     })
 }
@@ -144,21 +150,31 @@ pub fn ask_window_full(dir: &Path, ask: &Ask, wait_ms: u64) -> Result<togeda_pro
     let (ext, bytes): (&str, &[u8]) = match ask { Ask::Flush => ("flush", b""), Ask::Ask(t) => ("ask", t.as_bytes()), Ask::Song(b) => ("togeda", b) };
     togeda_project::inbox::ask(dir, &id, ext, bytes, wait_ms, || window_has(dir))
 }
-/// `freshen`: the window writes the song now when it has it open, so this run reads the person's latest; and says
-/// once, loudly, when its page is too old to.
-pub fn freshen(file: &Path) {
-    let Some(dir) = file.parent() else { return };
+/// `freshen`: asks the window for what it has now when it has the project open, so this run reads the person's
+/// latest; and says once, loudly, when its page is too old to. The window's file changes only on Save (explicit save,
+/// Leo 2026-12-03): with unsaved edits it writes them into a hidden copy beside the file and answers
+/// "unsaved <copy>": the copy to read (returned here). None: the file holds everything.
+pub fn freshen(file: &Path) -> Option<PathBuf> {
+    let dir = file.parent()?;
+    let mut copy = None;
     // Nothing unsaved in the window (its heartbeat says so): the file is what it has, no need to ask.
     if window_has(dir) && heartbeat(dir).is_none_or(|h| h["dirty"].as_bool() != Some(false)) {
         let answer = ask_window(dir, &Ask::Flush, 3000).ok().flatten();
         // No answer from a heartbeat without "inbox" (Togeda 0.1.313 with the window's older page): write as before.
         if answer.is_none() && heartbeat(dir).is_none_or(|h| h.get("inbox").is_none()) { if let Ok(mut p) = PROBED.lock() { p.push((dir.to_path_buf(), WinState::Old)); } }
+        copy = answer.as_deref().and_then(unsaved_copy);
     }
     static WARNED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
     if !WARNED.load(std::sync::atomic::Ordering::Relaxed) && window_state(dir) == Some(WinState::Old) {
         WARNED.store(true, std::sync::atomic::Ordering::Relaxed);
         eprintln!("WARNING: Togeda has this project open but its window runs an older page, so its unsaved edits and plug-in changes aren't in the file this reads. In Togeda, click Restart on the \"New version is ready\" bar (or quit and reopen it), then run this again.");
     }
+    copy
+}
+/// The copy a flush answer names ("unsaved <path>"), when it is there.
+pub fn unsaved_copy(answer: &str) -> Option<PathBuf> {
+    let p = PathBuf::from(answer.strip_prefix("unsaved ")?.trim_end());
+    p.is_file().then_some(p)
 }
 
 // ---------- locks ----------
@@ -236,7 +252,8 @@ pub fn run_lock(file: &Path) -> Result<FileLock> {
 
 // ---------- versions ----------
 
-/// Two lists as one: each version once, the newer rename or delete winning; the newest 50 auto versions kept.
+/// Two lists as one: each version once, the newer rename or delete winning; auto versions (older files') are dropped
+/// (no auto versions since Leo 2026-12-03, editor_core::versions::merge).
 pub fn merge_versions(a: &[LocalVersion], b: &[LocalVersion]) -> Vec<LocalVersion> {
     let mut order: Vec<String> = vec![];
     let mut out: BTreeMap<String, LocalVersion> = BTreeMap::new();
@@ -251,9 +268,8 @@ pub fn merge_versions(a: &[LocalVersion], b: &[LocalVersion]) -> Vec<LocalVersio
     }
     let mut list: Vec<LocalVersion> = order.iter().map(|id| out[id].clone()).collect();
     list.sort_by(|x, y| x.at.partial_cmp(&y.at).unwrap_or(std::cmp::Ordering::Equal));
-    let autos: Vec<&LocalVersion> = list.iter().filter(|v| v.kind == "auto" && !v.deleted).collect();
-    let drop: std::collections::HashSet<String> = autos.iter().take(autos.len().saturating_sub(50)).map(|v| v.id.clone()).collect();
-    list.into_iter().filter(|v| !drop.contains(&v.id)).collect()
+    list.retain(|v| v.kind != "auto");
+    list
 }
 
 // ---------- save ----------
@@ -343,6 +359,24 @@ pub fn save(o: &mut Open) -> Result<()> {
     fs::rename(&tmp, &o.file)?;
     o.read = Some(stamp(&o.file));
     Ok(())
+}
+
+#[cfg(test)]
+mod window_copy_tests {
+    use super::*;
+    /// Explicit save: a flush answer names the window's hidden copy of unsaved edits; "ok" (or a copy that isn't
+    /// there) means the file is what the window has.
+    #[test]
+    fn a_flush_answer_names_the_copy_to_read() {
+        let dir = std::env::temp_dir().join(format!("togeda-copy-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let copy = dir.join(".Song.togeda.unsaved");
+        assert_eq!(unsaved_copy(&format!("unsaved {}", copy.display())), None, "not there");
+        fs::write(&copy, b"x").unwrap();
+        assert_eq!(unsaved_copy(&format!("unsaved {}\n", copy.display())), Some(copy));
+        assert_eq!(unsaved_copy("ok"), None);
+        let _ = fs::remove_dir_all(&dir);
+    }
 }
 
 #[cfg(test)]
