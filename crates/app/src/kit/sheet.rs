@@ -1,5 +1,7 @@
 //! A sheet: a dialog over the window (the web kit's Sheet). The window behind dims; the sheet is `panel` grey with
-//! 2 px corners and the sheet shadow, its title in Title size Medium. Esc and buttons are the owner's.
+//! 2 px corners and the sheet shadow, its title in Title size Medium. Esc and buttons are the owner's. Every sheet sits
+//! in the middle of the window (Leo 2026-12-03, "confirmation modals … should be in central screen"), never at the top
+//! or where the click was: a confirmation is this sheet, not a strip or a panel of its own.
 use super::theme;
 use gpui::{AnyElement, Div, FontWeight, SharedString, div, prelude::*, px};
 
@@ -10,9 +12,9 @@ pub fn sheet(title: impl Into<SharedString>, w: f32, body: impl IntoElement) -> 
         .absolute()
         .inset_0()
         .flex()
-        .items_start()
+        .items_center()
         .justify_center()
-        .pt(px(64.))
+        .py(px(16.))
         .bg(theme::ca(theme::EDGE, 0.45))
         .child(
             div()
@@ -24,6 +26,8 @@ pub fn sheet(title: impl Into<SharedString>, w: f32, body: impl IntoElement) -> 
                 .gap(px(10.))
                 .w(px(w))
                 .max_w_full()
+                // A window shorter than the sheet keeps its title on screen and scrolls the rest.
+                .max_h_full()
                 .mx(px(16.))
                 .px(px(16.))
                 .pt(px(14.))
@@ -37,7 +41,7 @@ pub fn sheet(title: impl Into<SharedString>, w: f32, body: impl IntoElement) -> 
                 .text_size(px(theme::T_BASE))
                 .child(crate::app::trace_hooks::region("#sheet", 0.0, 0.0)) // where it was drawn, for the feedback trace
                 .child(div().text_size(px(theme::T_TITLE)).font_weight(FontWeight::MEDIUM).child(title))
-                .child(body),
+                .child(div().id("sheet-body").flex().flex_col().min_h_0().overflow_y_scroll().child(body)),
         )
 }
 
