@@ -4,6 +4,7 @@ mod args;
 mod comments;
 mod dawproject;
 mod ops_device;
+mod ops_look;
 mod export;
 mod frames;
 mod hist;
@@ -116,6 +117,7 @@ fn help_lines() -> Vec<String> {
     l.push(ops_alt::ALT_LINE.into());
     l.push(ops_alt::FOLD_LINE.into());
     l.push(PLUGINS_LINE.into());
+    l.push(ops_look::LOOK_LINE.into());
     l.push(ops_alt::FIND_AUDIO_LINE.into());
     l.extend(OPS.iter().chain(ops_mix::OPS2.iter()).chain(ops_edit::OPS3.iter()).chain(ops_project::OPS_PROJECT.iter()).chain(ops_midi::OPS4.iter()).chain(ops_music::OPS5.iter()).chain(ops_ear::OPS_EAR.iter()).chain(ops_fx::OPS_FX.iter()).chain(ops_render::OPS_RENDER.iter()).chain(ops_audio::OPS_AUDIO.iter()).chain(ops_loop::OPS_LOOP.iter()).chain(ops_spectrum::OPS_SPECTRUM.iter()).chain(ops_measure::OPS_MEASURE.iter()).chain(process::OPS_PROCESS.iter()).chain(ops_video::OPS_VIDEO.iter()).chain(ops_conform::OPS_CONFORM.iter()).chain(ops_kit::OPS_KIT.iter()).chain(ops_device::OPS_DEVICE.iter()).filter(|o| o.name != "color").map(|o| format!("togeda {:<62} {}", o.usage, o.help)));
     l.push("togeda batch <project> [<file> | - | --lines '<line>\\n<line>…']   many commands in one open and save: lines of \"<command> <args…>\" without the project".into());
@@ -233,6 +235,7 @@ pub(crate) fn run(mut argv: Vec<String>) -> Result<String> {
     if cmd == "plugins" { return Ok(ops_fx::plugins(&rest)); }
     if cmd == "library" { return library::library(&rest, as_json, &agent); }
     if cmd == "device" { if let Some(r) = ops_device::global(&rest) { return r; } }
+    if cmd == "look" { return ops_look::global(&rest).unwrap_or_else(|| Err(anyhow::anyhow!("usage: {}", ops_look::LOOK_LINE))); }
     if cmd == "alt" { return ops_alt::alt(&rest, as_json, &wrap); }
     if cmd == "fold" { return ops_alt::fold_cmd(&rest, as_json, &wrap); }
     if cmd == "find-audio" { return ops_alt::find_audio_cmd(&rest, as_json, &wrap); }
