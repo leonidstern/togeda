@@ -15,7 +15,7 @@ use togeda_snapshot::warp::js_num;
 const SEND_OFF_DB: f64 = -200.0;
 const DEFAULT_FADE_FRAMES: f64 = 192.0;
 const VOL_STEPS: f64 = 8.0;
-const TRACK: [&str; 12] = ["#f18701", "#7678ed", "#f7b801", "#3d348b", "#f35b04", "#2ec4b6", "#e05780", "#4ea8de", "#e9c46a", "#9d4edd", "#b8b8ff", "#8d99ae"];
+const TRACK: [&str; 12] = ["#d9a066", "#c97b63", "#c8b04a", "#c97b63", "#9fbe7a", "#7ab8aa", "#7fafd0", "#aa9cd4", "#d49bc0", "#c97b63", "#e4c493", "#b3b3b3"];
 
 // ---------- XML ----------
 

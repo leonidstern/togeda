@@ -13,7 +13,7 @@ work. This folder's parts:
 | `src/panels/devices.rs` | The selected track's device chain (read only for now) | `TrackView.tsx` |
 | `src/panels/tabs.rs` | Project tab row | `web/src/tabBar.ts` |
 | `src/panels/export.rs` | Export sheet (Stems, Mix, DAWproject, AAF) | `ExportDialog.tsx` |
-| `src/panels/settings.rs`, `timecode.rs` | Project Settings (Start Timecode, Frame Rate) | `ProjectSettings.tsx`, `timecode.ts` |
+| `src/panels/settings.rs`, `timecode.rs` | Set Start Timecode (was Project Settings) | `ProjectSettings.tsx`, `timecode.ts` |
 
 Ownership in `kit/`: `knob.rs`, `meter.rs` and `toggle.rs` (M/S boxes) are the mixer work's; the rest is this one's.
 Add a module with one appended line in `kit/mod.rs`.

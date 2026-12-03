@@ -240,6 +240,8 @@ impl DevicePanel {
         let search = cx.new(|cx| { let mut f = TextField::new("Search plug-ins", cx); f.lead = Some("⌕".into()); f });
         let presets = PresetUi::new(cx);
         let mut subs = vec![
+            // MIDI Map Mode's tints and mappings on the knobs.
+            cx.observe_global::<crate::midimap_link::Marks>(|_, cx| cx.notify()),
             cx.observe(&doc, |this, doc, cx| {
                 // Another track: its own selection, no picker left open.
                 let t = doc.read(cx).selected_track.clone();

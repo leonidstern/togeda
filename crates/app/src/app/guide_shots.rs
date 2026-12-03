@@ -13,6 +13,10 @@ use anyhow::Result;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
+
+#[path = "lab_parts.rs"]
+mod lab_parts;
+pub use lab_parts::{PartPage, lab_parts};
 use editor_core::demo;
 use image::{codecs::png, ImageEncoder, RgbaImage};
 use project::edit::NewFx;
@@ -173,6 +177,61 @@ fn png_size(path: &Path) -> Option<(u32, u32)> {
     Some((u32::from_be_bytes(b[16..20].try_into().ok()?), u32::from_be_bytes(b[20..24].try_into().ok()?)))
 }
 
+/// A home of its own (no person's settings, panels or recent projects in the pictures) and Night Drive made once:
+/// each picture opens a fresh copy of it. The folder goes when this is dropped.
+pub(crate) struct Work {
+    work: PathBuf,
+    base: PathBuf,
+    peaks: HashMap<String, Peaks>,
+}
+impl Work {
+    pub(crate) fn new(tag: &str) -> Result<Work> {
+        let work = std::env::temp_dir().join(format!("togeda-{tag}-shots-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&work);
+        std::fs::create_dir_all(work.join("home"))?;
+        // SAFETY: before any other thread starts (the editor and its readers start later).
+        unsafe {
+            std::env::set_var("HOME", work.join("home"));
+            // The picture shots' frames (no AVFoundation here): 40 s of 1080p at 23.976.
+            if std::env::var_os("TOGEDA_FAKE_PICTURE").is_none() { std::env::set_var("TOGEDA_FAKE_PICTURE", "1920x1080@23.976x959"); }
+            std::env::set_var("XDG_DATA_HOME", work.join("home/.local/share"));
+            std::env::set_var("XDG_CONFIG_HOME", work.join("home/.config"));
+        }
+        let (base, peaks) = night_drive(&work.join("base"))?;
+        Ok(Work { work, base, peaks })
+    }
+
+    /// One picture's whole window, and what the window says (`Shooter::state`).
+    fn take(&self, s: &Shot) -> Result<(RgbaImage, Vec<(&'static str, String)>)> {
+        let work = &self.work;
+        // What the last picture's window kept (the browser hidden, a panel open) doesn't carry over.
+        let _ = std::fs::remove_dir_all(work.join("home"));
+        std::fs::create_dir_all(work.join("home"))?;
+        let dir = work.join("shots").join(s.name).join("Night Drive");
+        let _ = std::fs::remove_dir_all(&dir);
+        copy_dir(self.base.parent().unwrap(), &dir)?;
+        let file = dir.join(self.base.file_name().unwrap());
+        (s.setup)(&mut Prep { file: file.clone() })?;
+        let mut sh = Shooter::open_as(&file.to_string_lossy(), s.size.0, s.size.1, "anna")?;
+        let got: Vec<(String, Option<Peaks>)> = self.peaks.iter().map(|(h, p)| (h.clone(), Some(p.clone()))).collect();
+        sh.with_timeline(move |t, cx| t.took_files(got, cx))?;
+        sh.settle(50);
+        let ids = Ids::of(&EditDoc::open_with(&file, "anna", project::edit::Env::real())?);
+        (s.live)(&mut sh, &ids)?;
+        for st in s.steps { sh.step(st, work)?; }
+        (s.after)(&mut sh, &ids)?;
+        sh.settle(50);
+        // A message at the bottom (the saves' "Edit") isn't part of what a picture shows unless it asks for one.
+        if !s.toast { sh.with_timeline(|t, cx| { t.tb.toast = None; t.tb.toast_next.clear(); cx.notify(); })?; }
+        let img = sh.shot()?;
+        let said = sh.state()?;
+        Ok((img, said))
+    }
+}
+impl Drop for Work {
+    fn drop(&mut self) { let _ = std::fs::remove_dir_all(&self.work); }
+}
+
 fn none(_: &mut Prep) -> Result<()> { Ok(()) }
 
 /// The `guide-shots` binary.
@@ -198,43 +257,12 @@ pub fn guide_shots() -> Result<()> {
         println!("togeda-settings.png  Togeda Settings on its Plug-ins tab (its own window)");
         return Ok(());
     }
-    // A home of its own: no person's settings, panels or recent projects in the pictures.
-    let work = std::env::temp_dir().join(format!("togeda-guide-shots-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&work);
-    std::fs::create_dir_all(work.join("home"))?;
-    // SAFETY: before any other thread starts (the editor and its readers start below).
-    unsafe {
-        std::env::set_var("HOME", work.join("home"));
-        // The picture shots' frames (no AVFoundation here): 40 s of 1080p at 23.976.
-        if std::env::var_os("TOGEDA_FAKE_PICTURE").is_none() { std::env::set_var("TOGEDA_FAKE_PICTURE", "1920x1080@23.976x959"); }
-        std::env::set_var("XDG_DATA_HOME", work.join("home/.local/share"));
-        std::env::set_var("XDG_CONFIG_HOME", work.join("home/.config"));
-    }
-    let (base, peaks) = night_drive(&work.join("base"))?;
-    let base_dir = base.parent().unwrap().to_path_buf();
+    let w = Work::new("guide")?;
     std::fs::create_dir_all(&out)?;
     let mut done = 0;
     for s in shots.iter().filter(|s| only.as_ref().is_none_or(|o| o.iter().any(|n| n == s.name))) {
         let t0 = Instant::now();
-        // What the last picture's window kept (the browser hidden, a panel open) doesn't carry over.
-        let _ = std::fs::remove_dir_all(work.join("home"));
-        std::fs::create_dir_all(work.join("home"))?;
-        let dir = work.join("shots").join(s.name).join("Night Drive");
-        copy_dir(&base_dir, &dir)?;
-        let file = dir.join(base.file_name().unwrap());
-        (s.setup)(&mut Prep { file: file.clone() })?;
-        let mut sh = Shooter::open_as(&file.to_string_lossy(), s.size.0, s.size.1, "anna")?;
-        let got: Vec<(String, Option<Peaks>)> = peaks.iter().map(|(h, p)| (h.clone(), Some(p.clone()))).collect();
-        sh.with_timeline(move |t, cx| t.took_files(got, cx))?;
-        sh.settle(50);
-        let ids = Ids::of(&EditDoc::open_with(&file, "anna", project::edit::Env::real())?);
-        (s.live)(&mut sh, &ids)?;
-        for st in s.steps { sh.step(st, &work)?; }
-        (s.after)(&mut sh, &ids)?;
-        sh.settle(50);
-        // A message at the bottom (the saves' "Edit") isn't part of what a picture shows unless it asks for one.
-        if !s.toast { sh.with_timeline(|t, cx| { t.tb.toast = None; t.tb.toast_next.clear(); cx.notify(); })?; }
-        let img = sh.shot()?;
+        let (img, _) = w.take(s)?;
         let path = out.join(format!("{}.png", s.name));
         let img = match (s.at, full) {
             (Some((x, y)), false) => {
@@ -255,7 +283,7 @@ pub fn guide_shots() -> Result<()> {
         settings_picture(&out)?;
         done += 1;
     }
-    let _ = std::fs::remove_dir_all(&work);
+    drop(w);
     println!("{done} pictures in {}", out.display());
     Ok(())
 }
@@ -308,17 +336,34 @@ fn audio_tab(sh: &mut Shooter, tab: crate::panels::audio::Tab) -> Result<()> {
 }
 fn audio_out(sh: &mut Shooter, _: &Ids) -> Result<()> { audio_tab(sh, crate::panels::audio::Tab::Output) }
 fn audio_in(sh: &mut Shooter, _: &Ids) -> Result<()> { audio_tab(sh, crate::panels::audio::Tab::Input) }
-/// The MIDI menu on a tab, two controllers connected.
-fn midi_tab(sh: &mut Shooter, tab: super::timeline::MidiTab) -> Result<()> {
-    sh.with_timeline(move |t, cx| { t.midimap.shown_status = Some(mac_status()); t.midi_menu_show(tab, cx); })?;
+/// The MIDI menu, two controllers connected.
+fn midi_menu(sh: &mut Shooter) -> Result<()> {
+    sh.with_timeline(move |t, cx| { t.midimap.shown_status = Some(mac_status()); t.midi_menu_show(cx); })?;
     Ok(())
 }
 fn midi_controllers(sh: &mut Shooter, _: &Ids) -> Result<()> {
-    midi_tab(sh, super::timeline::MidiTab::Controllers)?;
+    midi_menu(sh)?;
     sh.with_timeline(|t, _| t.midimap.lit = vec!["Launchkey Mini MK3".into()])?;  // a key just played: its dot lights
     Ok(())
 }
-fn midi_map(sh: &mut Shooter, _: &Ids) -> Result<()> { midi_tab(sh, super::timeline::MidiTab::Map) }
+/// MIDI Map Mode (Cmd+M) with four mappings: Play on a pad, Main's and the Bass's volume on faders, the Drums' pan on
+/// a knob, and the Keys' volume picked, waiting for a controller. Shown only, never saved to this Mac's mappings.
+fn midi_map(sh: &mut Shooter, ids: &Ids) -> Result<()> {
+    use editor_core::midimap::{Kind, KnobMode, Mapping, Src, Takeover};
+    let id = |n: &str| ids.tracks.iter().find(|t| t.0 == n).map(|t| t.1.clone()).unwrap_or_default();
+    let (drums, bass, keys) = (id("Drums"), id("Bass"), id("Keys"));
+    sh.with_timeline(move |t, cx| {
+        t.midimap.shown_status = Some(mac_status());
+        let m = |i: &str, port: &str, kind, n, target: String| Mapping { id: i.into(), src: Src { port: port.into(), kind, ch: 0, n, hi: false }, target, min: 0.0, max: 1.0, takeover: Takeover::Pickup, knob: KnobMode::Auto };
+        t.midi_map_shown(vec![
+            m("a", "Launchkey Mini MK3", Kind::Note, 36, "play".into()),
+            m("b", "X-Touch One", Kind::Cc, 7, "vol:master".into()),
+            m("c", "Launchkey Mini MK3", Kind::Cc, 21, format!("pan:{drums}")),
+            Mapping { max: 0.8, ..m("d", "Launchkey Mini MK3", Kind::Cc, 22, format!("vol:{bass}")) },
+        ], "c", &format!("vol:{keys}"), cx);
+    })?;
+    Ok(())
+}
 
 /// A Mac's plug-ins in the browser, for the browser's pictures.
 fn some_plugins(sh: &mut Shooter) -> Result<()> {
@@ -556,7 +601,6 @@ fn shots() -> Vec<Shot> {
         shot("feedback", "Send Feedback", Some((480.0, 72.0)), &["do:SendFeedback"]).crop(960, 888),
         shot("update-bar", "The update bar", Some((0.0, 8.0)), &["update:ready"]),
         shot("app-alternatives", "The Alternatives window with Main and Claude cut", Some((508.0, 70.0)), &["do:Alternatives"]).crop(848, 400).setup(|p| p.edit("anna", |d, _| { let _ = editor_core::alternatives::create(d, "Claude cut"); })),
-        shot("project-settings", "Project Settings", Some((490.0, 66.0)), &["do:ProjectSettings"]).crop(900, 548),
         shot("overview", "The overview", Some((540.0, 52.0)), &[]).crop(1800, 76),
         shot("fades-dialog", "The Fades dialog", Some((950.0, 150.0)), &["click:900,240", "do:FadesDialog"]),
         shot("quantize-audio", "Quantize Audio on the Drums", None, &["click:700,180", "do:QuantizeAudio"]),
@@ -571,7 +615,7 @@ fn shots() -> Vec<Shot> {
         shot("process-clip", "The Clip FX column in the Clip View", None, &["click:900,240", "move:1100,700"]),
         shot("export-plugins", "Export: Plug-ins Printed or Left Out", Some((330.0, 62.0)), &["click:700,180", "do:Export", "move:700,820"]),
         shot("aaf-export", "Export as AAF", Some((330.0, 62.0)), &["click:700,180", "do:Export", "click:663,127", "move:700,820"]),
-        shot("midi-map", "MIDI Map mode: the MIDI menu's Map tab", None, &[]).live(midi_map),
+        shot("midi-map", "MIDI Map Mode: the controls tinted, the Mapping Browser in the browser's place", None, &["move:700,820"]).live(midi_map),
         shot("midi-menu", "The MIDI menu: two controllers with Use and Feedback, the Launchkey sending", Some((1006.0, 664.0)), &[]).live(midi_controllers).crop(852, 340),
         shot("clip-launcher", "The clip launcher beside the timeline", Some((280.0, 60.0)), &["do:ShowClipLauncher"]).setup(session_setup),
         shot("rack", "Track View of the Vocals with a rack", Some((0.0, 533.0)), &["click:27,25", "click:55,387"]).setup(rack_setup),

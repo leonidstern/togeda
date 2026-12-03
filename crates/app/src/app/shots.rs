@@ -157,7 +157,16 @@ impl Shooter {
         Ok(r)
     }
 
-    /// Work on the open Audio menu (a status the steps can't reach: there is no Togeda app); an error when it's closed.
+    /// Runs `f` on the window's Shell with its window (the lab's sheets that need data no step can make).
+    pub(crate) fn with_shell<R>(&mut self, f: impl FnOnce(&mut Shell, &mut gpui::Window, &mut gpui::Context<Shell>) -> R) -> anyhow::Result<R> {
+        let r = self.cx.update_window(self.win, |root, window, cx| {
+            let shell = root.downcast::<Shell>().map_err(|_| anyhow::anyhow!("no editor in the window"))?;
+            Ok::<R, anyhow::Error>(shell.update(cx, |s, cx| f(s, window, cx)))
+        })??;
+        self.cx.run_until_parked();
+        Ok(r)
+    }
+    /// Work on the window's browser panel (a Mac's plug-ins and sounds for the guide's pictures).
     pub(crate) fn with_browser<R>(&mut self, f: impl FnOnce(&mut crate::panels::browser::BrowserPanel, &mut gpui::Context<crate::panels::browser::BrowserPanel>) -> R) -> anyhow::Result<R> {
         let r = self.cx.update_window(self.win, |root, _, cx| {
             let shell = root.downcast::<Shell>().map_err(|_| anyhow::anyhow!("no editor in the window"))?;
@@ -167,6 +176,7 @@ impl Shooter {
         self.cx.run_until_parked();
         Ok(r)
     }
+    /// Work on the open Audio menu (a status the steps can't reach: there is no Togeda app); an error when it's closed.
     pub(crate) fn with_audio_menu<R>(&mut self, f: impl FnOnce(&mut crate::panels::audio::AudioMenu, &mut gpui::Context<crate::panels::audio::AudioMenu>) -> R) -> anyhow::Result<R> {
         let r = self.cx.update_window(self.win, |root, _, cx| {
             let shell = root.downcast::<Shell>().map_err(|_| anyhow::anyhow!("no editor in the window"))?;

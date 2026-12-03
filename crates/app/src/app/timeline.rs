@@ -62,7 +62,6 @@ mod timeline_midi_rec;
 // MIDI Map mode: controllers mapped to faders, buttons and plug-in knobs.
 #[path = "timeline_midimap.rs"]
 pub(crate) mod timeline_midimap;
-pub(crate) use timeline_midimap::MidiTab;
 // Controller surfaces: a controller's own layout from its file (the o11's built in).
 #[path = "timeline_surface.rs"]
 mod timeline_surface;
@@ -1439,6 +1438,8 @@ impl Timeline {
         ov.tails = self.tails_ov(cx);
         ov.video = self.has_video(cx);
         ov.auto_show = self.lanes.read(cx).show;
+        if let Some(d) = &self.doc { ov.chats = d.read(cx).chat_counts(); }
+        ov.map = self.midimap.map.on.then(|| self.midimap.marks.clone()); // MIDI Map Mode's tints on the headers
         ov.ins_drop = self.ins_over.as_ref().map(|o| (o.key.clone(), o.place));
         ov.checks = { let m = self.mix.read(cx); (m.mono, m.bypass) };
         ov.loud = self.live().map(|l| l.loudness());
@@ -1499,9 +1500,18 @@ impl Timeline {
     fn zoom_at_pointer(&mut self, x: f32, f: f64) {
         let mx = (x - self.view.lanes_x()).max(0.0) as f64;
         self.stop_following();
-        let at = self.view.x_beats + mx / self.view.ppb;
-        self.view.ppb = (self.view.ppb * f).clamp(MIN_PPB, crate::samples::max_ppb(self.data.project.bpm));
-        self.view.x_beats = at - mx / self.view.ppb;
+        let end = self.end_beats();
+        let at = crate::nav::anchor_on_project(self.view.x_beats + mx / self.view.ppb, end);
+        let max = crate::samples::max_ppb(self.data.project.bpm);
+        let ppb = (self.view.ppb * f).clamp(MIN_PPB, max);
+        let width = (self.area.get().2 - self.view.lanes_x()).max(1.0) as f64;
+        let ax = (at - self.view.x_beats) * self.view.ppb; // where the anchor sits on screen
+        let z = crate::nav::limit(crate::nav::Zoom { x_beats: at - ax / ppb, ppb }, end, width, MIN_PPB, max);
+        (self.view.x_beats, self.view.ppb) = (z.x_beats, z.ppb);
+    }
+    /// The project's last clip end, in beats.
+    pub(super) fn end_beats(&self) -> f64 {
+        self.data.project.tracks.iter().flat_map(|t| t.clips.iter()).map(|c| c.start_beats + c.len_beats).fold(0.0, f64::max)
     }
     /// Shows or hides a track's take lanes (its header's arrow, U, the header's menu): the rows are laid out again.
     pub(super) fn toggle_takes(&mut self, id: &str, cx: &mut Context<Self>) {
@@ -1567,8 +1577,11 @@ impl Timeline {
     fn clamp(&mut self, h: f32) {
         let max_y = crate::rows::main_scroll_max(self.total_h(), (h - self.view.top()).max(0.0), self.data.rows.main_block_h());
         self.view.y_px = self.view.y_px.clamp(0.0, max_y);
-        self.view.x_beats = self.view.x_beats.max(-BEATS_PER_BAR);
         self.view.ppb = self.view.ppb.clamp(MIN_PPB, crate::samples::max_ppb(self.data.project.bpm));
+        // Scrolling stops half a screen before the project's end (Z2).
+        let span = ((self.area.get().2 - self.view.lanes_x()).max(1.0) as f64) / self.view.ppb;
+        let last = (self.end_beats().max(16.0) - span * 0.5).max(0.0);
+        self.view.x_beats = self.view.x_beats.max(-BEATS_PER_BAR).min(last);
     }
 }
 
@@ -1903,7 +1916,8 @@ impl Render for Timeline {
             .on_action(cx.listener(|this, _: &commands::ShorterSelectedTracks, _, cx| { this.tracks_taller(0.8, true, cx); cx.notify() }))
             .on_action(cx.listener(|this, _: &commands::Deselect, _, cx| { if this.cancel_render() {} else if this.midi_map_escape(cx) {} else if this.cancel_pick(cx) {} else if this.ask.is_some() { this.ask_close(cx) } else if this.strip.is_some() { this.strip_close(cx) } else if this.quant.is_some() { this.quant_close(cx) } else if this.process_shown() { this.process_hide(cx) } else if this.fades.is_some() { this.fades_close(cx) } else if this.pin_open.is_some() { this.close_pin(cx) } else { this.deselect(cx) } cx.notify() }))
             .on_action(cx.listener(|this, _: &commands::Delete, _, cx| {
-                // Selected automation points go first, then the selected clips.
+                // Map mode: the Mapping Browser's selected row. Then selected automation points, then the selected clips.
+                if this.midi_map_delete_row(cx) { cx.notify(); return; }
                 if !this.tempo_delete_selected(cx) && !this.clear_take(cx)
                     && this.lane_call(cx, |l, _, d, lc| l.key("delete", lanes::Mods { shift: false, alt: false, cmd: false }, d, lc)) != Some(true)
                     && !this.clear_range(cx)

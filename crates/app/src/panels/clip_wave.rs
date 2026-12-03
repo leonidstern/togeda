@@ -709,6 +709,7 @@ fn paint(f: &Frame, b: Bounds<Pixels>, window: &mut Window, cx: &mut gpui::App) 
             // the audio somewhere new each frame (the shimmer).
             let anchor = g.x_of_beat(whole.b0) as f64;
             let cg = editor_core::samples::Grid::new(anchor, 0.0, w as f64, COL_STEP as f64, window.scale_factor() as f64);
+            let mut cols: Vec<(f32, f32, f32)> = Vec::with_capacity(cg.n);
             for i in 0..cg.n {
                 let x = cg.x(i) as f32;
                 if x >= w { break; }
@@ -724,8 +725,24 @@ fn paint(f: &Frame, b: Bounds<Pixels>, window: &mut Window, cx: &mut gpui::App) 
                 let (lo, hi) = (a.min(z).max(0.0), a.max(z).max(0.0));
                 let (mn, mx) = pk.columns_at(lo * k, ((hi - lo) * k).max(1.0), 1)[0];
                 let (mn, mx) = ((mn * gain).max(-1.0), (mx * gain).min(1.0));
-                let xl = x.max(0.0); // the first column may start a little left of the pane
-                quad(window, xl, mid - mx * amp, x + COL_STEP - 0.5 - xl, ((mx - mn) * amp).max(1.0), gpui::Hsla { a: 0.85, ..ink });
+                cols.push((x.max(0.0) + COL_STEP * 0.5, mn, mx)); // the first column may start a little left of the pane
+            }
+            // One filled, smoothed shape as on the timeline (Leo 2026-12-02, W3, "update waveforms everywhere"): the top
+            // edge left to right, the bottom back, each column the mean of it and its neighbours, at least a pixel thick.
+            if !cols.is_empty() {
+                let n = cols.len();
+                let edge = |k: usize, top: bool| {
+                    let v = |i: usize| if top { cols[i].2 } else { cols[i].1 };
+                    let m = (v(k.saturating_sub(1)) + v(k) + v((k + 1).min(n - 1))) / 3.0;
+                    let y = mid - m * amp;
+                    if top { y.min(mid - 0.5) } else { y.max(mid + 0.5) }
+                };
+                let mut pb = gpui::PathBuilder::fill();
+                pb.move_to(gpui::point(px(ox + cols[0].0), px(oy + edge(0, true))));
+                for k in 1..n { pb.line_to(gpui::point(px(ox + cols[k].0), px(oy + edge(k, true)))); }
+                for k in (0..n).rev() { pb.line_to(gpui::point(px(ox + cols[k].0), px(oy + edge(k, false)))); }
+                pb.close();
+                if let Ok(p) = pb.build() { window.paint_path(p, gpui::Hsla { a: 0.85, ..ink }); }
             }
         }
         // Peaks still loading (or no audio): the clip's color as it is, with the words, as the web drew it.

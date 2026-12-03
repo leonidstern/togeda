@@ -295,7 +295,7 @@ macro_rules! every_action {
     AddVideo, NewCut, CompareCuts, SpotVideo, PictureOffset, PictureTimecode, LockPicture, AddPops, CheckPops, CutSections, GuideAudio,
     PlayableCopy, VideoFromLink, SharePicture, StopSharingPicture, DeletePicture, ShowPictureWindow, PictureFullScreen, PictureOverlay, PictureOnTop, PictureQuarter, PictureHalf, PictureActual,
     PictureDouble,
-    ProjectSettings, SaveVersion, ImportTracks, ImportAudio, SaveAsNewProject, SaveAsTemplate, SaveACopy, FindMissingAudio, ShowInFinder, ReopenPluginsOff, CloseWindow,
+    SetStartTimecode, SaveVersion, ImportTracks, ImportAudio, SaveAsNewProject, SaveAsTemplate, SaveACopy, FindMissingAudio, ShowInFinder, ReopenPluginsOff, CloseWindow,
     Alternatives, NewAlternative, UseAsMain, BringTracksToMain, LockToThisMac, UnlockFromThisMac,
     CopyLinkForAgent, RenameAlternative, DeleteAlternative, Consolidate, RenderWithPlugin, NewMidiTrack,
     NewReturnTrack, Panic, ClickToggle, CountoffToggle, PunchInOut, LowLatencyMonitoring, MonoCheck, BypassAll, MeasureLoudness, AppSettings, ShowAudio, ShowMidi, SnapToggle,
@@ -382,7 +382,7 @@ pub fn sheet_name(v: &gpui::AnyView) -> &'static str {
     use crate::panels::{export::ExportSheet, settings::SettingsSheet, share::ShareSheet, feedback::FeedbackSheet};
     if v.clone().downcast::<ShareSheet>().is_ok() { "Share" }
     else if v.clone().downcast::<ExportSheet>().is_ok() { "Export" }
-    else if v.clone().downcast::<SettingsSheet>().is_ok() { "Project Settings" }
+    else if v.clone().downcast::<SettingsSheet>().is_ok() { "Start Timecode" }
     else if v.clone().downcast::<FeedbackSheet>().is_ok() { "Send Feedback" }
     else if v.clone().downcast::<crate::panels::picture_ask::AskSheet>().is_ok() { "Picture" }
     else if v.clone().downcast::<crate::panels::review::ReviewSheet>().is_ok() { "Send for Review" }

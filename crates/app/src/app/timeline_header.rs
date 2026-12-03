@@ -160,15 +160,28 @@ impl Timeline {
         let id = t.id.clone();
         let top = self.row_top(row);
         let h = self.data.rows.track_h_of(row);
-        match self.head_hit(&self.head_of(&id, cx), &id, x, y - top, h) {
+        let hit = self.head_hit(&self.head_of(&id, cx), &id, x, y - top, h);
+        // MIDI Map Mode: the number, S, volume and pan pick themselves for a controller instead of working.
+        let key = match hit { Some(Hit::Vol) => Some("vol"), Some(Hit::Pan) => Some("pan"), Some(Hit::Mute) => Some("mute"), Some(Hit::Solo) => Some("solo"), _ => None };
+        if let Some(k) = key.filter(|_| self.midimap.map.on) { return self.midi_map_pick(&format!("{k}:{id}"), cx); }
+        match hit {
             Some(Hit::Vol) => { self.box_down(&id, false, y, dbl, alt, cx); true }
             Some(Hit::Pan) => { self.box_down(&id, true, y, dbl, alt, cx); true }
             Some(Hit::Arm) => { self.arm_track(&id, cx); true }
+            Some(Hit::Chat) => { self.chat_for(&id, cx); true }
             Some(Hit::Mute) => { self.mute_track(&id, alt, cx); true }
             Some(Hit::Solo) => { self.solo_track(&id, alt, cmd, cx); true }
             Some(Hit::Name) if dbl => { self.rename_track(&id, window, cx); true }
             _ => false,
         }
+    }
+
+    /// A header's chat button or Show Chat for …: the Chat opens narrowed to the track (rec 1, 3, 4, 6).
+    pub(crate) fn chat_for(&mut self, id: &str, cx: &mut Context<Self>) {
+        let Some(doc) = self.doc.clone() else { return };
+        let name = doc.read(cx).song.tracks.iter().find(|t| t.id == id).map(|t| t.name.clone()).unwrap_or_default();
+        let id = id.to_string();
+        doc.update(cx, |d, cx| d.show_chat_for(id, name, cx));
     }
 
     /// The track's number (Live's activator): mutes or unmutes it for everyone, with the selected tracks and the mix

@@ -18,6 +18,8 @@ mod native;
 #[cfg(feature = "native")]
 pub(crate) mod native_menus;
 mod draw;
+pub use draw::{paint_lab_clip, with_lab_look};
+pub(crate) use draw::{paint_loop_corner, text as lab_text, vgroove};
 mod rss;
 pub(crate) mod timeline;
 pub(crate) mod trace_hooks;
@@ -43,7 +45,7 @@ pub use shots::shots;
 #[cfg(feature = "shots")]
 mod guide_shots;
 #[cfg(feature = "shots")]
-pub use guide_shots::guide_shots;
+pub use guide_shots::{PartPage, guide_shots, lab_parts};
 use timeline::*;
 use shell::*;
 use open::*;
@@ -137,6 +139,10 @@ pub struct Overlay {
     pub mix: HashMap<String, (f64, f64)>,
     /// Each track header's chips and Record Enable (timeline_header.rs).
     pub heads: HashMap<String, crate::header::Head>,
+    /// Each track's (and the picture's) chat: its messages and whether one is new to this person (`Doc::chat_counts`).
+    pub chats: std::rc::Rc<HashMap<String, (usize, bool)>>,
+    /// MIDI Map Mode while it is on: the headers' controls tinted, the picked one outlined, mapped ones' words.
+    pub map: Option<std::rc::Rc<crate::midimap_link::Marks>>,
     pub launcher: Option<LauncherOv>,
     /// The automation lanes in view (lanes/).
     pub lanes: lanes::Frame,
