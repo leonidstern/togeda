@@ -105,7 +105,8 @@ pub fn grid_step(ppb: f64) -> f64 {
 pub fn snap(beat: f64, step: f64) -> f64 { (beat / step).round() * step }
 
 /// The track range and fit for a move: (delta in beats, delta in tracks). `grab` is the grabbed clip's start in beats,
-/// `raw` how far the pointer moved. Snaps the grabbed clip's new start to `step` (None: free), keeps every moved clip at
+/// `raw` how far the pointer moved. Moves by whole `step`s (None: free), so a clip on the grid lands on it and a clip off
+/// the grid keeps its distance from it (Pro Tools' Relative Grid, guide "Clips", EDT-GRID-7); keeps every moved clip at
 /// or after 0, and gives up the track shift when a MIDI clip would land on an audio track or the other way round.
 pub fn plan_move(tl: &Project, sel: &[String], grab: f64, raw_beats: f64, raw_tracks: isize, step: Option<f64>) -> (f64, isize) {
     let mut starts = vec![];
@@ -117,7 +118,8 @@ pub fn plan_move(tl: &Project, sel: &[String], grab: f64, raw_beats: f64, raw_tr
         }
     }
     if starts.is_empty() { return (0.0, 0); }
-    let mut d = match step { Some(s) => snap(grab + raw_beats, s) - grab, None => raw_beats };
+    let _ = grab;
+    let mut d = match step { Some(s) => snap(raw_beats, s), None => raw_beats };
     let first = starts.iter().cloned().fold(f64::INFINITY, f64::min);
     if first + d < 0.0 { d = -first; }
     let n = tl.tracks.len() as isize;
