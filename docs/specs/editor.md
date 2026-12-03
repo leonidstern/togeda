@@ -142,9 +142,12 @@ Reference: Live's MIDI editor (Note Stretch, Fold, Multi-Clip), Logic Piano Roll
 - **ROLL-8** Rows are 6 to 24 px; time zoom keeps the tick under the pointer still.
 - **ROLL-9** Controller lanes: one lane shows at a time, picked in the bar over it (Leo 2026-12-02); a stroke
   replaces the points under it, values clamp to 0..1.
-- **ROLL-10** A click on a key, a press on a note, a new note and a note dragged to another pitch sound that pitch
-  for a moment on the clip's track's instrument, playing or stopped (Live). Tested in crates/app's view_tests
+- **ROLL-10** With Preview on (Live's switch, Bitwig's Audition; on by default, the person's for every MIDI track),
+  a click on a key, a press on a note, a new note and a note moved to another pitch (drag or ↑ ↓) sound that pitch
+  for a moment on the clip's track's instrument, playing or stopped. Tested in crates/app's view_tests
   (`a_click_on_a_key_or_a_note_in_the_piano_roll_sounds_it`).
+- **ROLL-11** Z zooms to the selected notes (else all of them) and X goes back (Live). Tested in view_tests
+  (`z_zooms_the_piano_roll_to_the_notes_and_x_goes_back`).
 
 ## TRACK: Tracks and headers
 

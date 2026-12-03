@@ -876,9 +876,11 @@ In the piano roll:
   adds them to the selection, and a drag down or up the keys selects a range
   of pitches.
 - **Double-click** the grid to add a note one grid step long, and
-  **double-click a note** to delete it. Clicking a note, adding one or
-  dragging one to another pitch plays it on the track's instrument, so you
-  hear what you change.
+  **double-click a note** to delete it.
+- **Preview** in the bar above the roll (on to start) plays what you touch on
+  the track's instrument: a key you click, a note you click or add, and a
+  note you move to another pitch with the mouse or **↑ ↓**. Turn it off to
+  edit in silence; it stays as you left it for every MIDI track.
 - **Drag a note** to move it in time and pitch. Drag its **right edge** to
   change its length, or its **left edge** to move its start. **Option**-drag
   copies it.

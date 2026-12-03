@@ -417,7 +417,7 @@ fn a_view_only_project_refuses_edits(cx: &mut TestAppContext) {
     assert!(!off.contains(&"Copy") && !off.contains(&"Select All"));
 }
 
-/// A click on a key or on a note in the piano roll is heard on the clip's track (Live), as the web roll did.
+/// A click on a key or on a note in the piano roll, and ↑ ↓, are heard on the clip's track while Preview is on (Live).
 #[gpui::test]
 fn a_click_on_a_key_or_a_note_in_the_piano_roll_sounds_it(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
@@ -443,4 +443,35 @@ fn a_click_on_a_key_or_a_note_in_the_piano_roll_sounds_it(cx: &mut TestAppContex
     let (x, y) = (g.x(project::PPQ * 2.0 + g.shift), g.y(60).expect("the note's row is in view") + g.row / 2.0);
     cx.simulate_click(point(px(origin.0 + x), px(origin.1 + y)), Modifiers::default()); // ds-ok: a test's own layout
     assert_eq!(roll.read_with(cx, |r, _| r.heard().cloned()), Some((track.clone(), 60)), "the note's pitch");
+    // ↑ moves the selected note a semitone, heard at its new pitch (Live).
+    cx.simulate_keystrokes("up");
+    assert_eq!(roll.read_with(cx, |r, _| r.heard().cloned()), Some((track.clone(), 61)), "↑ is heard");
+    // Preview off: nothing sounds.
+    roll.update(cx, |r, _| r.set_preview(false));
+    cx.simulate_click(point(px(origin.0 + 10.), px(origin.1 + editor_core::roll::layout::RULER + g.row / 2.0)), Modifiers::default()); // ds-ok: a test's own layout
+    assert_eq!(roll.read_with(cx, |r, _| r.heard().cloned()), Some((track.clone(), 61)), "Preview off: the key isn't heard");
+}
+
+/// Z zooms the piano roll to the selected notes and X goes back (Live; the guide's shortcut list names both).
+#[gpui::test]
+fn z_zooms_the_piano_roll_to_the_notes_and_x_goes_back(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let file = crate::fixture::make_project(dir.path(), "Zoom").unwrap().togeda;
+    let doc = cx.new(|_| crate::panels::Doc::open(&file, "ben").unwrap());
+    let mut clip = None;
+    doc.update(cx, |d, cx| d.write("Add MIDI Clip", cx, |e| {
+        let track = e.add_midi_track("Keys", None, None);
+        clip = e.add_midi_clip(&track, 0.0, 16.0 * project::PPQ * 4.0, None, &[(60, 0.0, project::PPQ, 90)], None, false);
+    }));
+    let (roll, cx) = cx.add_window_view(|_, cx| crate::roll::RollView::new(doc.clone(), cx));
+    roll.update(cx, |r, cx| r.set_clip(clip.clone(), cx));
+    cx.run_until_parked();
+    let (origin, _) = roll.read_with(cx, |r, _| r.placed_for_tests());
+    cx.simulate_click(point(px(origin.0 + 300.), px(origin.1 + 5.)), Modifiers::default()); // the ruler: focus, nothing else // ds-ok: a test's own layout
+    let before = roll.read_with(cx, |r, _| r.view_x_for_tests()).expect("fitted to the clip");
+    cx.simulate_keystrokes("z");
+    let zoomed = roll.read_with(cx, |r, _| r.view_x_for_tests()).unwrap();
+    assert!(zoomed.1 > before.1 * 4.0, "one beat fills the roll ({before:?} -> {zoomed:?})");
+    cx.simulate_keystrokes("x");
+    assert_eq!(roll.read_with(cx, |r, _| r.view_x_for_tests()), Some(before), "X is the view before");
 }

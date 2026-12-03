@@ -28,10 +28,10 @@ const ok = (cond, what) => {
 };
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "bridge-export-"));
-const data = path.join(tmp, "data"), songs = path.join(tmp, "Music", "Togeda");
+const data = path.join(tmp, "data"), songs = path.join(tmp, "Music", "Togeda"), cache = path.join(tmp, "Caches");
 fs.mkdirSync(data, { recursive: true });
 const proc = spawn(bin, [], {
-  env: { ...process.env, DAW_BRIDGE_DATA: data, DAW_BRIDGE_PORT: String(PORT), DAW_BRIDGE_CODE: CODE, DAW_BRIDGE_ORIGINS: BROWSER,
+  env: { ...process.env, DAW_BRIDGE_DATA: data, TOGEDA_CACHE: cache, DAW_BRIDGE_PORT: String(PORT), DAW_BRIDGE_CODE: CODE, DAW_BRIDGE_ORIGINS: BROWSER,
     DAW_BRIDGE_APP_ORIGIN: APP, DAW_BRIDGE_SONGS: songs, DAW_BRIDGE_FORMATS: "test", DAW_BRIDGE_TEST_VIDEO: "1", DAW_BRIDGE_TEST_PICTURE: "1" },
   stdio: ["ignore", "pipe", "pipe"],
 });
@@ -289,9 +289,10 @@ try {
   const odd = await ask(app, { t: "pictureRead", project: "px", picture: "f".repeat(24), read: "cuts" });
   ok(odd.t === "error", "a picture not offered is refused");
 
-  // Print cache on disk (rec 12): a print with its chain's key is kept in the project folder's Print Cache and
+  // Print cache on disk (rec 12): a print with its chain's key is kept in the cache folder (Prints) and
   // used again while the key and what goes in are the same (a changed chain gets a new key from the page).
-  const cacheDir = path.join(folder, "Print Cache");
+  // Prints live in the computer's cache folder, never the project's (lean folders, TOGEDA_CACHE here).
+  const cacheDir = path.join(cache, "Prints");
   fs.rmSync(cacheDir, { recursive: true, force: true });
   const KEY = "a".repeat(64);
   const mixOnce = async (extra) => {
@@ -305,7 +306,7 @@ try {
   const k1 = await mixOnce({ prints: [[0, "render:1:t1", KEY]] });
   const kept = fs.existsSync(cacheDir) ? fs.readdirSync(cacheDir).filter((n) => n.endsWith(".f32")) : [];
   ok(!k1.d.error && kept.length === 1 && fs.statSync(path.join(cacheDir, kept[0])).size === 2 * RATE * 8,
-    `a print is kept in the project's Print Cache (${k1.d.error ?? kept.join(", ")})`);
+    `a print is kept in the cache folder's Prints (${k1.d.error ?? kept.join(", ")})`);
   // The same key on a louder chain: the kept print plays, so the mix is as before.
   app.send({ t: "chain", track: "render:3:t1", project: "px", projectName: "Export Test", rate: 48000,
     slots: [{ key: "g", plugin: "Test:Bridge:Gain:1", params: { gain: 1 } }] });
