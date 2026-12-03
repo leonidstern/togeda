@@ -764,7 +764,8 @@ public:
     void adoptNotes(Runtime& o) DAW_NONBLOCKING {
         if (!prog->midi || !o.prog->midi) return;
         for (int i = 0; i < o.nq_; ++i) if (nq_ < kQueue) q_[nq_++] = o.q_[i];
-        for (int i = 0; i < 128; ++i) in_[i] = o.in_[i];
+        owed_ = 0;
+        for (int i = 0; i < 128; ++i) in_[i] = o.in_[i], owed_ += in_[i].on ? in_[i].n : 0;
         nHeld_ = o.nHeld_;
         for (int i = 0; i < nHeld_; ++i) held_[i] = o.held_[i];
         now_ = o.now_;
@@ -790,10 +791,12 @@ private:
     int arpAt_ = 0;         // where the arp is in its order
     MidiEvent made_[kMaxEvents];
     int nMade_ = 0, madeBase_ = 0;
+    int owed_ = 0;                    // offs the held keys will need (their notes' count)
     uint8_t sounding_[16][128] = {};  // notes made and not yet ended, per channel and pitch
 
+    // The offs owed to held keys keep their room: anything else goes in only past it, so a key's release always fits.
     void schedule(double at, uint8_t st, uint8_t d1, uint8_t d2) DAW_NONBLOCKING {
-        if (nq_ >= kQueue) return;
+        if (nq_ >= kQueue || ((st & 0xF0) != 0x80 && nq_ + owed_ >= kQueue)) return;
         int i = nq_++;
         while (i > 0 && q_[i - 1].at > at) { q_[i] = q_[i - 1]; --i; }  // in time order; equal times keep theirs
         q_[i] = {at, st, d1, d2};
@@ -825,17 +828,18 @@ private:
                 const double own = beats(evalExpr(r.in[4], v, 0), bpm);
                 // Room for its note-off too, else the note isn't sent (an on with no off would hang).
                 const bool timed = own > 0 || len > 0;
-                if (nq_ + (timed ? 2 : 1) > kQueue || (!timed && pl->n >= kPerNote)) continue;
+                if (nq_ + owed_ + (timed ? 2 : 1) > kQueue || (!timed && pl->n >= kPerNote)) continue;
                 schedule(at + d, uint8_t(0x90 | ch), uint8_t(np), uint8_t(nv));
                 if (own > 0) schedule(at + d + std::max(1.0, own), uint8_t(0x80 | ch), uint8_t(np), 0);
                 else if (len > 0) schedule(at + d + len, uint8_t(0x80 | ch), uint8_t(np), 0);
-                else { pl->pitch[pl->n] = uint8_t(np); pl->delay[pl->n] = d; ++pl->n; }
+                else { pl->pitch[pl->n] = uint8_t(np); pl->delay[pl->n] = d; ++pl->n; ++owed_; }
             }
         }
     }
     void release(int pitch, double at) DAW_NONBLOCKING {
         Played& pl = in_[pitch];
         if (!pl.on) return;
+        owed_ -= pl.n;
         for (int i = 0; i < pl.n; ++i) schedule(at + pl.delay[i], uint8_t(0x80 | pl.ch), pl.pitch[i], 0);
         pl.on = false;
         pl.n = 0;
@@ -912,7 +916,8 @@ private:
         int done = 0;
         // Notes on one pitch that overlap (an echo over its note, repeats): the second starts it again and only the
         // last note-off ends it, so no note is cut by another's end.
-        while (done < nq_ && q_[done].at < now_ + frames) {
+        // A full block's worth made: the rest waits for the next block (nothing is dropped, the counts stay true).
+        while (done < nq_ && q_[done].at < now_ + frames && nMade_ + 2 <= kMaxEvents) {
             const Sched& q = q_[done++];
             const int32_t f = int32_t(madeBase_ + std::max(0, int(q.at - now_)));
             const int type = q.st & 0xF0;

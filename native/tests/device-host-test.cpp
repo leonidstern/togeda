@@ -497,6 +497,24 @@ int main() {
             for (const auto& e : got) ons += (e.status & 0xf0) == 0x90 && e.data1 != 30, offs += (e.status & 0xf0) == 0x80;
             check(p && ons > 500 && offs == ons, (std::string("a full queue takes a note only with room for its off (") + std::to_string(ons) + " on, " + std::to_string(offs) + " off)").c_str());
         }
+        // Keys held while their notes wait 64 beats: the queue fills with ons, and every key's release still gets in,
+        // so no pitch is left on at the end.
+        {
+            const std::string later =  // 16 notes a key, 64 beats later, as long as the key is held
+                "TDV1\nname Wait\nkind midi\nnode rule 16\nin 0 vn vk +\nin 1 vv\nin 2 k64\nin 3 k1\nin 4 k0\nsource\n";
+            auto p = makeDevice(later, 48000, 128, err);
+            std::vector<MidiEvent> in;
+            for (int i = 0; i < 64; ++i) in.push_back(msg(i * 128, 0x90, 36 + i, 100));           // 1,024 notes asked for
+            for (int i = 0; i < 64; ++i) in.push_back(msg(20000 + i * 128, 0x80, 36 + i, 0));     // all let go before any is due
+            auto got = p ? made(*p, 48000 * 34, in) : std::vector<MidiEvent>{};
+            int on[128] = {}, ons = 0, left = 0;
+            for (const auto& e : got) {
+                const bool isOn = (e.status & 0xf0) == 0x90 && e.data2 > 0;
+                on[e.data1 & 0x7f] = isOn, ons += isOn;
+            }
+            for (int v : on) left += v;
+            check(p && ons > 300 && left == 0, (std::string("held keys' releases always fit in a full queue (") + std::to_string(ons) + " on, " + std::to_string(left) + " left on)").c_str());
+        }
     }
     {  // ---- a modulator with no blocks at all, only a controller ----
         auto p = makeDevice("TDV1\nname Wheel\nkind modulator\nmod wheel k1 cc\nsource\n", 48000, 512, err);
