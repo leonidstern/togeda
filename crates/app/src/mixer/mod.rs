@@ -546,6 +546,21 @@ mod tests {
     }
 }
 
+/// What a track's Output or Input drop-down says: Main or the track it plays into; None, Microphone, "In 1-2" or the
+/// track it records from (the words of `io_menu`'s checked row).
+pub fn io_word(song: &Song, id: &str, input: bool) -> String {
+    let name_of = |to: &str| song.tracks.iter().chain(song.returns.iter()).find(|t| t.id == to).map(|t| t.name.clone());
+    if !input { return route_to(song, id).and_then(|to| name_of(&to)).unwrap_or_else(|| "Main".into()); }
+    match track(song, id).and_then(|t| t.input.clone()) {
+        None => "None".into(),
+        Some(i) if i == "mic" => "Microphone".into(),
+        Some(i) => match i.strip_prefix("hw:").and_then(|n| n.parse::<u32>().ok()) {
+            Some(p) => format!("In {}-{}", p * 2 + 1, p * 2 + 2),
+            None => name_of(&i).unwrap_or_else(|| "None".into()),
+        },
+    }
+}
+
 /// The tracks a track's Input or Output menu lists: every other track, but a VCA is no audio source, so it is not an Input.
 pub fn io_tracks(song: &Song, id: &str, input: bool) -> Vec<(String, String)> {
     song.tracks.iter().chain(song.returns.iter()).filter(|t| t.id != id && !(input && t.vca)).map(|t| (t.id.clone(), t.name.clone())).collect()

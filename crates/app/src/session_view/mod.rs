@@ -70,6 +70,8 @@ pub enum SessionEvent {
     Files { paths: Vec<std::path::PathBuf>, track: String, scene: Option<String> },
     /// What the view says about the last thing done ("Scene 2 launched.", "Bass is armed …"), for the status line.
     Said(String),
+    /// A new MIDI clip was made in a slot: show it in the Detail View (Live opens its Clip View).
+    ShowClip,
 }
 
 pub struct SessionView {
@@ -457,6 +459,11 @@ impl SessionView {
             Hit::MainHead => {
                 if self.mix.read(cx).launcher.overriding() { self.mix.update(cx, |m, cx| m.back_to_arrangement(cx)); }
             }
+            // Live: a double-click on an empty slot of a MIDI track makes an empty one-bar MIDI clip there.
+            Hit::Slot(c, Some(si)) if dbl && cols[c].midi && cols[c].holds_clips && !song.session.slots.contains_key(&format!("{}/{}", cols[c].id, song.session.scenes[si].id)) => {
+                let (t, sc) = (cols[c].id.clone(), song.session.scenes[si].id.clone());
+                self.insert_midi_clip(&t, &sc, cx);
+            }
             Hit::Slot(c, Some(si)) if dbl && y < it.r.y + 16.0 => {
                 let key = format!("{}/{}", cols[c].id, song.session.scenes[si].id);
                 if let Some(k) = song.session.slots.get(&key).and_then(|id| song.session.clips.iter().find(|k| &k.id == id)) {
@@ -489,6 +496,7 @@ impl SessionView {
             }
             Hit::Strip(c, compact) => self.strip_down(&song, &cols, c, compact, it.r, x, y, m, dbl, cx),
         }
+        self.open_selected(cx);
         cx.notify();
     }
 
@@ -627,7 +635,7 @@ impl SessionView {
             Pop::Output(t) => (false, t.clone()),
             Pop::Scene(sc) => return self.scene_items(sc.clone(), cx),
             Pop::Clip(c) => return self.clip_items(c.clone(), cx),
-            Pop::Slot(_, sc) => return self.slot_items(sc.clone(), cx),
+            Pop::Slot(t, sc) => return self.slot_items(t.clone(), sc.clone(), cx),
             Pop::Track(t) => return self.track_items(t.clone(), cx),
         };
         let song = self.song(cx);
@@ -770,13 +778,22 @@ impl SessionView {
     }
 
     /// An empty slot's menu (sessionActions.ts clipMenu): a scene goes in above it, or at the end.
-    fn slot_items(&self, scene: String, cx: &mut Context<Self>) -> Vec<MenuItem> {
+    fn slot_items(&self, track: String, scene: String, cx: &mut Context<Self>) -> Vec<MenuItem> {
         let doc = self.doc.clone();
         let editable = self.editable(cx);
+        let mut items = vec![];
+        if self.cols(cx).iter().any(|c| c.id == track && c.midi && c.holds_clips) {
+            let me = cx.entity().downgrade();
+            let sc = scene.clone();
+            items.push(MenuItem::new("Insert MIDI Clip", move |_: &mut Window, cx: &mut gpui::App| {
+                let _ = me.update(cx, |v, cx| v.insert_midi_clip(&track, &sc, cx));
+            }).command_key("Insert MIDI Clip").disabled(!editable));
+            items.push(MenuItem::Divider);
+        }
         let d = doc.clone();
-        let mut items = vec![MenuItem::new("Insert Scene Here", move |_: &mut Window, cx: &mut gpui::App| {
+        items.push(MenuItem::new("Insert Scene Here", move |_: &mut Window, cx: &mut gpui::App| {
             d.update(cx, |d, cx| { d.write("Insert Scene", cx, |e| { let at = e.song().session.scenes.iter().position(|x| x.id == scene); e.add_scene("", at, true) }); });
-        }).disabled(!editable)];
+        }).disabled(!editable));
         let d = doc.clone();
         items.push(MenuItem::new("Add Scene", move |_: &mut Window, cx: &mut gpui::App| {
             d.update(cx, |d, cx| { d.write("Add Scene", cx, |e| e.add_scene("", None, true)); });
@@ -1224,7 +1241,40 @@ impl SessionView {
             }
             _ => return,
         }
+        self.open_selected(cx);
         cx.notify();
+    }
+
+    /// The selected clip goes to the Detail View (Live: in Session View it shows the selected slot's clip); an empty
+    /// slot or none shows the track.
+    fn open_selected(&mut self, cx: &mut Context<Self>) {
+        let id = (self.sel.len() == 1).then(|| self.sel[0].clone());
+        self.doc.update(cx, |d, cx| d.select_slot_clip(id, cx));
+    }
+
+    /// Insert MIDI Clip in a slot (Live's double-click on an empty MIDI slot, Cmd+Shift+M): an empty one-bar MIDI clip,
+    /// selected and open in the piano roll.
+    pub fn insert_midi_clip(&mut self, track: &str, scene: &str, cx: &mut Context<Self>) {
+        if !self.editable(cx) { return; }
+        let song = self.song(cx);
+        let bar = project::tempo::ticks_per_bar(song.sig.0, song.sig.1);
+        let (t, sc) = (track.to_string(), scene.to_string());
+        let id = self.doc.update(cx, |d, cx| d.write("Insert MIDI Clip", cx, move |e| e.add_slot_midi(&t, &sc, bar, "MIDI", &[], None, true)));
+        let Some(id) = id else { self.info = "A MIDI clip goes in a MIDI track's slot.".into(); cx.notify(); return };
+        self.slot = Some((track.to_string(), scene.to_string()));
+        self.sel = vec![id];
+        self.open_selected(cx);
+        self.info = "Insert MIDI Clip".into();
+        cx.emit(SessionEvent::ShowClip);
+        cx.notify();
+    }
+    /// Cmd+Shift+M in Session View: a MIDI clip in the selected slot when it's an empty one on a MIDI track.
+    fn insert_midi_here(&mut self, cx: &mut Context<Self>) {
+        let song = self.song(cx);
+        let Some((t, sc)) = self.slot.clone() else { self.info = "Select an empty slot on a MIDI track first.".into(); cx.notify(); return };
+        let midi = self.cols(cx).iter().any(|c| c.id == t && c.midi && c.holds_clips);
+        if !midi || song.session.slots.contains_key(&format!("{t}/{sc}")) { self.info = "Select an empty slot on a MIDI track first.".into(); cx.notify(); return; }
+        self.insert_midi_clip(&t, &sc, cx);
     }
 }
 
@@ -1366,6 +1416,7 @@ impl Render for SessionView {
             .bg(theme::c(theme::PAGE))
             .text_color(theme::c(theme::FG))
             .on_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| this.key(ev, window, cx)))
+            .on_action(cx.listener(|this, _: &crate::commands::InsertMidiClip, _, cx| this.insert_midi_here(cx)))
             .cursor(self.cursor)
             // GPUI runs later listeners first: this one runs after the press, so a drag's cursor shows at once.
             .on_mouse_down(MouseButton::Left, cx.listener(|this, ev: &MouseDownEvent, _, cx| {

@@ -85,7 +85,7 @@ impl Timeline {
     pub(super) fn drag_step(&self, cmd: bool) -> Option<f64> { self.tb.grid.drag_step(cmd, self.view.ppb, BEATS_PER_BAR) }
     /// One Nudge in beats.
     pub(super) fn nudge_beats(&self) -> f64 { self.tb.nudge.beats(self.grid_or_auto(), self.data.project.bpm) }
-    fn set_grid(&mut self, g: Grid, cx: &mut Context<Self>) {
+    pub(super) fn set_grid(&mut self, g: Grid, cx: &mut Context<Self>) {
         self.tb.grid = g;
         crate::prefs::set("snap", g.to_json());
         self.status(if g.on { format!("Snap: grid {}", g.label()) } else { "Snap off".to_string() });
