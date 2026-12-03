@@ -55,10 +55,12 @@ impl Timeline {
     /// A note from the computer keyboard, as a controller's: heard on the track the controllers play (armed, else
     /// selected), and kept for Record and Capture MIDI.
     /// Lets go of every computer-keyboard note still down (the window went behind: their key-ups go to another app).
-    pub(crate) fn qwerty_let_go(&mut self, cx: &mut Context<Self>) {
-        let Some(q) = self.qwerty.as_mut() else { return };
-        if q.idle() { return; }
+    /// True when some were down.
+    pub(crate) fn qwerty_let_go(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(q) = self.qwerty.as_mut() else { return false };
+        if q.idle() { return false; }
         for d in q.release_all() { self.qwerty_play(d, cx); }
+        true
     }
 
     fn qwerty_play(&mut self, d: [u8; 3], cx: &mut Context<Self>) {

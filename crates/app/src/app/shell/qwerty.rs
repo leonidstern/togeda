@@ -18,7 +18,9 @@ impl Shell {
             if ev.context_stack.iter().any(|c| c.contains("TextField")) { return; }
             let Some(shell) = me.upgrade() else { return };
             // The interceptor hears every window: only this project's window plays this project's keyboard.
-            if shell.read(cx).win.is_some_and(|w| w != window.window_handle()) { return; }
+            // A project tab behind the front one in the same window doesn't play either.
+            let s = shell.read(cx);
+            if s.behind || s.win.is_some_and(|w| w != window.window_handle()) { return; }
             let key = k.key.clone();
             let took = shell.update(cx, |s: &mut Shell, cx| s.qwerty_down(&key, cx));
             if took { cx.stop_propagation(); }
@@ -39,6 +41,13 @@ impl Shell {
         if self.timeline.update(cx, |t, cx| t.qwerty_up(key, cx)).is_none() { return; }
         let idle = self.timeline.read(cx).qwerty.as_ref().is_none_or(|q| q.idle());
         if idle { if let Some(roll) = self.roll.clone() { roll.update(cx, |r, cx| r.step_on(cx)); } }
+    }
+
+    /// Lets go of every key still down (the window or tab went behind, so their key-ups go elsewhere), and a step
+    /// chord they held moves step input on as their key-ups would have.
+    pub(in crate::app) fn qwerty_let_go(&mut self, cx: &mut Context<Self>) {
+        if !self.timeline.update(cx, |t, cx| t.qwerty_let_go(cx)) { return; }
+        if let Some(roll) = self.roll.clone() { roll.update(cx, |r, cx| r.step_on(cx)); }
     }
 
     #[cfg(test)]

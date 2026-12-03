@@ -10,6 +10,12 @@ impl Render for Host {
 
 /// The fixture's project in a shell: its timeline, its doc and the test window.
 pub(super) fn open(cx: &mut TestAppContext) -> (Entity<Timeline>, Entity<Doc>, &mut VisualTestContext, tempfile::TempDir) {
+    let (_, t, d, cx, dir) = open_shell(cx);
+    (t, d, cx, dir)
+}
+
+/// The same, with its shell.
+fn open_shell(cx: &mut TestAppContext) -> (Entity<Shell>, Entity<Timeline>, Entity<Doc>, &mut VisualTestContext, tempfile::TempDir) {
     let dir = tempfile::tempdir().unwrap();
     let file = crate::fixture::make_project(dir.path(), "Night Drive").unwrap().togeda;
     // Each test's project gets its own id: this person's view of a project (selected time, scroll) is kept in the
@@ -31,7 +37,7 @@ pub(super) fn open(cx: &mut TestAppContext) -> (Entity<Timeline>, Entity<Doc>, &
     cx.run_until_parked();
     let shell = host.read_with(cx, |h, _| h.shell.clone());
     let (t, d) = shell.read_with(cx, |s, _| (s.timeline(), s.doc().unwrap()));
-    (t, d, cx, dir)
+    (shell, t, d, cx, dir)
 }
 
 /// A press and release at window (x, y), `n` the click count (2 for a double-click's second).
@@ -156,4 +162,19 @@ fn show_menu_opens_the_selected_clips_menu_when_it_is_scrolled_away(cx: &mut Tes
     let (what, picked) = t.read_with(cx, |t, cx| (t.ctx_menu.as_ref().map(|m| m.what.clone()), t.picked_clips(cx)));
     assert!(matches!(what, Some(super::timeline::timeline_menu::Ctx::Clip { id: ref m, .. }) if *m == id), "{what:?}");
     assert_eq!(picked, vec![id]);
+}
+
+/// A project tab sent behind another in the same window lets go of its Computer MIDI Keyboard's notes, and its
+/// keyboard leaves the keys to the tab in front (CodeRabbit on #644).
+#[gpui::test]
+fn a_tab_behind_lets_go_of_its_keyboard_notes_and_leaves_the_keys(cx: &mut TestAppContext) {
+    let (shell, t, _doc, cx, _dir) = open_shell(cx);
+    t.update(cx, |t, cx| t.toggle_qwerty(cx));
+    cx.simulate_keystrokes("a");
+    assert!(t.read_with(cx, |t, _| !t.qwerty.as_ref().unwrap().idle()), "A is down");
+    // Sent behind (tabs.rs send_behind).
+    shell.update(cx, |s, cx| { s.qwerty_let_go(cx); s.behind = true; });
+    assert!(t.read_with(cx, |t, _| t.qwerty.as_ref().unwrap().idle()), "its note let go");
+    cx.simulate_keystrokes("s");
+    assert!(t.read_with(cx, |t, _| t.qwerty.as_ref().unwrap().idle()), "a tab behind plays nothing");
 }
