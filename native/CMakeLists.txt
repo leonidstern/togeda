@@ -298,9 +298,14 @@ target_link_libraries(daw_base PUBLIC mbedcrypto daw_media)
 # wire/: the local WebSocket server (Protocol.h is the block layout plug-in helpers share).
 daw_native_library(daw_wire wire/Server.cpp)
 target_link_libraries(daw_wire PUBLIC daw_base)
-# io/: MIDI and the sound output (Core Audio on a Mac, none elsewhere).
+# io/: MIDI and the sound output (Core Audio on a Mac, ALSA on Linux, the null clock elsewhere).
 daw_native_library(daw_io io/Midi.cpp io/NativeOut.cpp io/KeepAwake.cpp)
 target_link_libraries(daw_io PUBLIC daw_realtime)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  # Sound on Linux through ALSA (PipeWire and PulseAudio too), libasound opened at run time: no build dependency.
+  target_sources(daw_io PRIVATE io/NativeOutAlsa.cpp)
+  target_link_libraries(daw_io PUBLIC ${CMAKE_DL_LIBS})
+endif()
 if(APPLE)
   target_link_libraries(daw_io PUBLIC "-framework IOKit" "-framework CoreFoundation")  # sleep and wake (NativeOut, recs 24)
 endif()
