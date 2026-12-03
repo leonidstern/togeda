@@ -242,7 +242,8 @@ impl DevicePanel {
         let metered = running && !s.kit;
         let width = match &cl {
             // A name longer than a two-unit title bar holds keeps the card three units wide (names wrap between words).
-            Some(cl) => card_w((cl.r.w as usize).max(if all.is_empty() || shown_name(s).chars().count() > 8 { 3 } else { 1 }), metered),
+            // A user device is three units at least: its version line, Change with Claude and what its outputs move.
+            Some(cl) => card_w((cl.r.w as usize).max(if all.is_empty() || shown_name(s).chars().count() > 8 || s.plugin == editor_core::devices::PLUGIN_ID { 3 } else { 1 }), metered),
             None if s.kit && !configuring => crate::panels::kit::card_width(s).unwrap_or(card_w(9, false)),
             None => card_w(look.cols, metered),
         };
@@ -332,8 +333,8 @@ impl DevicePanel {
     fn device_line(&mut self, t: &Track, s: &FxSlot, cx: &mut Context<Self>) -> gpui::AnyElement {
         let info = self.device_info(s, cx);
         let words = match &info {
-            Some(i) if i.by.is_empty() => format!("Device · v{}", i.version),
-            Some(i) => format!("Device · v{} · by {}", i.version, i.by),
+            Some(i) if i.by.is_empty() => format!("v{}", i.version),
+            Some(i) => format!("v{} · by {}", i.version, i.by),
             None => "Device · its file isn't saved here".into(),
         };
         let about = info.as_ref().map(|i| i.about.clone()).filter(|a| !a.is_empty());
@@ -346,7 +347,7 @@ impl DevicePanel {
             let label = format!("Sidechain: {}", named.as_deref().unwrap_or("None"));
             let k = s.key.clone();
             tiny_said(format!("dev-side-{}", s.key), &label, named.is_some(), false,
-                    format!("The track {name} hears as its sidechain, before that track's plug-ins: click to pick one"))
+                    format!("The track {name} hears as its sidechain, before that track's plug-ins, fader and mute: click to pick one"))
                 .on_click(cx.listener(move |p, e: &gpui::ClickEvent, _, cx| {
                     cx.stop_propagation();
                     let at = e.position();
@@ -354,42 +355,44 @@ impl DevicePanel {
                     cx.notify();
                 }))
         });
-        let maps_row = self.mod_rows(t, s, info.as_ref().map(|i| i.outputs.clone()).unwrap_or_default(), cx);
+        let (map_buttons, map_lines) = self.mod_rows(t, s, info.as_ref().map(|i| i.outputs.clone()).unwrap_or_default(), cx);
         let (anchor, place) = editor_core::chat::piece_anchor("fx", &s.key, "", &format!("{name} · {}", t.name));
         let anchor = { let mut a = anchor; a["piece"]["name"] = serde_json::Value::from(name.clone()); a };
         let doc = self.doc.clone();
         div().flex().flex_col().flex_none().border_b_1().border_color(theme::c(theme::EDGE)).bg(theme::ca(theme::WHITE, 0.04))
             .child(div().flex().flex_wrap().items_center().gap(theme::sp(1.)).px(theme::sp(1.5)).min_h(theme::sp(5.))
-                .child(div().flex_1().min_w_0().text_size(px(theme::T_XS)).line_height(px(crate::panels::devices::LEAD_XS)).text_color(theme::c(theme::FG_2)).child(words))
+                // The version line keeps to one line; the buttons after it wrap under it when the card is narrow.
+                .child(div().flex_none().whitespace_nowrap().text_size(px(theme::T_XS)).line_height(px(crate::panels::devices::LEAD_XS)).text_color(theme::c(theme::FG_2)).child(words))
                 .child(tiny_said(format!("dev-change-{}", s.key), "Change with Claude", false, false,
                         format!("Change {name} with Claude: say what it should do and Claude writes a new version of its file"))
                     .on_click(move |_, _, cx| { cx.stop_propagation(); doc.update(cx, |d, cx| d.compose(crate::panels::state::Draft { anchor: anchor.clone(), place: place.clone(), ask: true }, cx)) }))
-                .children(side))
+                .children(side)
+                .children(map_buttons))
             .children(about.map(|a| div().px(theme::sp(1.5)).pb(theme::sp(1.)).text_size(px(theme::T_XS)).line_height(px(crate::panels::devices::LEAD_XS)).text_color(theme::c(theme::FG_3)).child(a)))
-            .children(maps_row)
+            .children(map_lines)
             .into_any_element()
     }
 
     /// A device's modulation outputs (DEV-13): a Map button for each (lit while its Map mode is on: a click on another
-    /// plug-in's knob maps it), then a line for every knob it moves, with its depth (− and + by 10 %) and Remove.
-    fn mod_rows(&mut self, t: &Track, s: &FxSlot, outputs: Vec<String>, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
-        if outputs.is_empty() { return None; }
+    /// plug-in's knob maps it), for the version line's row; then a line for every knob it moves, with its depth (− and +
+    /// by 10 %) and Remove.
+    fn mod_rows(&mut self, t: &Track, s: &FxSlot, outputs: Vec<String>, cx: &mut Context<Self>) -> (Vec<gpui::AnyElement>, Option<gpui::AnyElement>) {
+        if outputs.is_empty() { return (Vec::new(), None); }
         let maps = project::edit::mod_maps(s);
         let small = |d: gpui::Div| d.text_size(px(theme::T_XS)).line_height(px(crate::panels::devices::LEAD_XS));
         let mut col = div().flex().flex_col().gap(theme::sp(0.5)).px(theme::sp(1.5)).pb(theme::sp(1.));
-        let mut row = div().flex().flex_wrap().items_center().gap(theme::sp(1.));
+        let mut buttons = Vec::new();
         for o in outputs {
             let lit = self.mod_map.as_ref().is_some_and(|(mt, k, x)| *mt == t.id && *k == s.key && *x == o);
             let (tid, key, out) = (t.id.clone(), s.key.clone(), o.clone());
-            row = row.child(tiny_said(format!("dev-map-{}-{o}", s.key), &format!("Map {o}"), lit, false,
+            buttons.push(tiny_said(format!("dev-map-{}-{o}", s.key), &format!("Map {o}"), lit, false,
                     if lit { format!("Map mode: click a knob of another plug-in on {} for {o} to move it; click here to stop", t.name) } else { format!("Map {o}: then click the knobs it should move") })
                 .on_click(cx.listener(move |p, _, _, cx| {
                     cx.stop_propagation();
                     p.mod_map = if lit { None } else { Some((tid.clone(), key.clone(), out.clone())) };
                     cx.notify();
-                })));
+                })).into_any_element());
         }
-        col = col.child(row);
         for (i, m) in maps.iter().enumerate() {
             let Some(to) = t.fx.iter().find(|x| x.key == m.slot) else { continue };
             let pname = to.info.as_ref().and_then(|v| v.as_array()).and_then(|a| a.iter().find(|p| p["id"].as_str() == Some(m.param.as_str()))).and_then(|p| p["name"].as_str()).unwrap_or(&m.param).to_string();
@@ -407,7 +410,7 @@ impl DevicePanel {
                 .child(tiny_said(format!("dev-mod-rm-{}-{i}", s.key), "Remove", false, false, format!("{} stops moving {pname}", m.output))
                     .on_click(cx.listener(move |p, _, _, cx| { cx.stop_propagation(); let (k, m) = (key.clone(), m2.clone()); p.write("Unmap", cx, |e, tid| { e.set_fx_mod(tid, &k, &m.output, &m.slot, &m.param, None, true); }); }))));
         }
-        Some(col.into_any_element())
+        (buttons, (!maps.is_empty()).then(|| col.into_any_element()))
     }
 
     /// The knobs in rows of `look.cols` (6 px between rows; a picture's 4 px under it).

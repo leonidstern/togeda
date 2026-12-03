@@ -18,7 +18,7 @@ fn desk(dir: &Path) -> Result<(String, bool, Vec<ParamData>)> {
         id: s(p, "id"), name: s(p, "name"), unit: s(p, "unit"), steps: p.get("steps").and_then(|x| x.as_i64()).unwrap_or(0),
         range: p.get("range").and_then(|r| r.as_array()).and_then(|r| Some((r.first()?.as_f64()?, r.get(1)?.as_f64()?))),
         choices: p.get("choices").and_then(|c| c.as_array()).map(|c| c.iter().filter_map(|x| x.as_str().map(str::to_string)).collect()).unwrap_or_default(),
-        group: p.get("group").and_then(|g| g.as_str()).map(str::to_string),
+        group: p.get("group").and_then(|g| g.as_str()).map(str::to_string), button: p.get("button").and_then(|b| b.as_bool()).unwrap_or(false),
     }).collect();
     Ok((s(&j, "name"), j.get("kit").and_then(|k| k.as_bool()).unwrap_or(false), params))
 }

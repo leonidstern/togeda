@@ -383,6 +383,20 @@ endif()
 add_executable(togeda-render tools/togeda-render.cpp plugin_host/DeviceHost.cpp)  # user devices: `device` (issue #631)
 target_link_libraries(togeda-render PRIVATE daw_core daw_media)
 target_include_directories(togeda-render PRIVATE media plugin_host wire)  # Decode.h, DeviceHost.h
+# A device test's tempo out of range is refused at once (a huge one made a zero beat and hung).
+file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/render-device-bpm.tdv
+  "TDV1\nname Ten\nversion 1\ntail 0\nnode delay 100\nin 0 i\nin 1 k10\nin 2 k0\noutput 0\nsource\n")
+add_test(NAME render_device_bpm COMMAND togeda-render device ${CMAKE_CURRENT_BINARY_DIR}/render-device-bpm.tdv --bpm 3000000)
+set_tests_properties(render_device_bpm PROPERTIES PASS_REGULAR_EXPRESSION "bpm must be 1 to 999" TIMEOUT 10 LABELS engine)
+# A device that plays its sidechain: the test's kicks stop with the input, so nothing rings in the tail.
+file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/render-device-key.tdv
+  "TDV1\nname Key\nversion 1\ntail 0\nnode delay 100\nin 0 s\nin 1 k0\nin 2 k0\noutput 0\nsource\n")
+add_test(NAME render_device_side_tail COMMAND togeda-render device ${CMAKE_CURRENT_BINARY_DIR}/render-device-key.tdv --hears-side --bpm 123)
+set_tests_properties(render_device_side_tail PROPERTIES PASS_REGULAR_EXPRESSION "\"ringsSeconds\":0\\.00,\"sounding\":false" TIMEOUT 30 LABELS engine)
+# A given sidechain longer than the input plays out in full before the tail (12 s of it, then the 4 s tail).
+add_test(NAME render_device_side_long COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/tests/device-side-long.py
+  $<TARGET_FILE:togeda-render> ${CMAKE_CURRENT_BINARY_DIR}/render-device-key.tdv)
+set_tests_properties(render_device_side_long PROPERTIES PASS_REGULAR_EXPRESSION "\"seconds\":16\\.00" TIMEOUT 60 LABELS engine)
 # Small (rec 9): unused code left out at link time, symbols stripped; still -O3 (renders as fast as before).
 if(APPLE)
   target_link_options(togeda-render PRIVATE -Wl,-dead_strip -Wl,-x -Wl,-S)

@@ -71,8 +71,9 @@ pub fn foot_text(asleep: bool, latency: f64, cpu: Option<f64>, count: usize) -> 
 }
 
 /// A knob being turned: where it started, and the value it has now.
+/// `held`: a device's momentary button, 1 while the mouse holds it and back to where it was on release (no Undo step).
 #[derive(Clone, Debug)]
-struct KnobDrag { track: String, key: String, plugin: String, name: String, id: String, i: i64, steps: i64, v0: f32, y0: f32, v: f32, rec: bool }
+struct KnobDrag { track: String, key: String, plugin: String, name: String, id: String, i: i64, steps: i64, v0: f32, y0: f32, v: f32, rec: bool, held: bool }
 
 /// A card in the chain: one plug-in, or a rack with its plug-ins.
 #[derive(Clone, Debug, PartialEq)]
@@ -406,7 +407,7 @@ impl DevicePanel {
         self.knob_end(cx);
     }
     fn drag_of(&self, track: &str, s: &FxSlot, k: &KnobView, y: f32) -> KnobDrag {
-        KnobDrag { track: track.into(), key: s.key.clone(), plugin: shown_name(s), name: k.name.clone(), id: k.id.clone(), i: k.i, steps: k.steps, v0: k.v, y0: y, v: k.v, rec: false }
+        KnobDrag { track: track.into(), key: s.key.clone(), plugin: shown_name(s), name: k.name.clone(), id: k.id.clone(), i: k.i, steps: k.steps, v0: k.v, y0: y, v: k.v, rec: false, held: false }
     }
     /// The knob goes to `v` (stepped when the parameter has steps): the plug-in plays it now; the project keeps it at the end.
     fn knob_to(&mut self, v: f32, cx: &mut Context<Self>) {
@@ -451,13 +452,25 @@ impl DevicePanel {
         };
         if changed { let _ = live.resend_chains(&self.doc.read(cx).song); }
     }
+    /// A device's momentary button pressed: 1 now (the plug-in plays it; Touch and Latch record it), until the mouse lets go.
+    pub(super) fn button_down(&mut self, track: &str, s: &FxSlot, k: &KnobView, cx: &mut Context<Self>) {
+        if crate::midimap_link::on() {
+            if !k.id.is_empty() { crate::midimap_link::arm(editor_core::midimap_targets::param_key(track, &s.key, &k.id)); }
+            return;
+        }
+        self.knob = Some(KnobDrag { held: true, ..self.drag_of(track, s, k, 0.0) });
+        self.knob_to(1.0, cx);
+    }
     fn knob_move(&mut self, ev: &gpui::MouseMoveEvent, cx: &mut Context<Self>) {
         let Some(d) = &self.knob else { return };
+        if d.held { return; }
         let v = knob::drag(d.v0, d.y0 - f32::from(ev.position.y), ev.modifiers.shift);
         self.knob_to(v, cx);
     }
     /// A drag ends: what it ended on is one Undo step ("Gain 6.0 dB" in the plug-in's name).
     fn knob_end(&mut self, cx: &mut Context<Self>) {
+        // A button lets go where it was (0): the plug-in hears the release, the project keeps 0, no Undo step.
+        if let Some(v0) = self.knob.as_ref().filter(|d| d.held).map(|d| d.v0) { self.knob_to(v0, cx); }
         crate::info::drag(cx, "");
         let Some(d) = self.knob.take() else { return };
         cx.notify();
@@ -1213,6 +1226,24 @@ mod tests {
         let ids: Vec<String> = pick_knobs(all.clone(), Some(&picked)).into_iter().map(|k| k.id).collect();
         assert_eq!(ids, ["p9", "p2"]);
         assert_eq!(pick_knobs(all, Some(&["gone".to_string()])).len(), 8, "nothing found: the first eight");
+    }
+
+    /// A device's momentary button: 1 while the mouse holds it, back to 0 when it lets go, and no Undo step either way.
+    #[gpui::test]
+    fn a_button_is_on_only_while_held_and_writes_no_step(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let file = editor_core::fixture::make_project(dir.path(), "Button").unwrap().togeda;
+        let doc = cx.new(|_| super::super::Doc::open(&file, "ben").unwrap());
+        let panel = cx.new(|cx| DevicePanel::new(doc.clone(), cx));
+        let s = FxSlot { key: "dev1".into(), plugin: "Togeda:Device".into(), name: "Looper".into(), ..Default::default() };
+        let k = KnobView { i: 0, id: "fire".into(), name: "Fire".into(), v: 0.0, text: "Off".into(), steps: 2, def: Some(0.0) };
+        panel.update(cx, |p, cx| p.button_down("t1", &s, &k, cx));
+        assert_eq!(panel.read_with(cx, |p, _| p.knob.as_ref().map(|d| (d.held, d.v))), Some((true, 1.0)), "held: 1");
+        panel.update(cx, |p, cx| p.knob_move(&gpui::MouseMoveEvent { position: gpui::point(gpui::px(0.0), gpui::px(-300.0)), ..Default::default() }, cx));
+        assert_eq!(panel.read_with(cx, |p, _| p.knob.as_ref().map(|d| d.v)), Some(1.0), "a drag doesn't turn a button");
+        panel.update(cx, |p, cx| p.knob_end(cx));
+        assert!(panel.read_with(cx, |p, _| p.knob.is_none()));
+        assert_eq!(doc.read_with(cx, |d, _| d.last_step.clone()), None, "a press is no Undo step");
     }
 
     #[test]

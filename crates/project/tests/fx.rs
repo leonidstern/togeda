@@ -493,3 +493,14 @@ fn a_device_hears_another_track_as_its_sidechain_and_the_chain_agrees() {
     assert!(ed.set_fx_side(VOX, "51eq", None, true));
     assert!(side_of(&track(&ed, VOX)).is_none() && track(&ed, VOX).fx.iter().all(|s| fx_side(s).is_none()), "none on one is none on all");
 }
+
+#[test]
+fn a_user_device_in_a_bypassed_rack_does_not_take_a_midi_tracks_notes() {
+    use togeda_project::edit::device_hears_notes;
+    use togeda_project::types::{FxRack, FxSlot};
+    let dev = FxSlot { plugin: "Togeda:Device".into(), rack: Some("r1".into()), ..Default::default() };
+    let mut t = Track { midi: true, fx: vec![dev], racks: vec![FxRack { id: "r1".into(), name: "Rack".into(), bypass: false, folded: false, show_macros: false, show_devices: false, macro_count: 0, macros: vec![], preset: None, extra: Default::default() }], ..Default::default() };
+    assert!(device_hears_notes(&t), "a playing device hears the notes");
+    t.racks[0].bypass = true;
+    assert!(!device_hears_notes(&t), "its rack bypassed, the track keeps the test tone");
+}

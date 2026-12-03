@@ -107,6 +107,7 @@ class Knob final : public Plugin {
 public:
     std::atomic<float> value{0.25f};
     std::atomic<int> sets{0};
+    std::atomic<bool> readable{true};  // false: its host can't say where the knob is
     int latency() override { return 0; }
     double tailSeconds() override { return 0; }
     void reset() override {}
@@ -114,7 +115,7 @@ public:
     std::vector<ParamInfo> params() override { ParamInfo p; p.index = 0; p.id = "freq"; p.value = value; return {p}; }
     void setParam(int, float v) override { value = v; }
     void automate(int, float v) override { value = v, sets++; }
-    bool paramValue(int, float& v, std::string&) override { v = value; return true; }
+    bool paramValue(int, float& v, std::string&) override { v = value; return readable; }
     std::vector<uint8_t> state() override { return {}; }
     bool setState(const std::vector<uint8_t>&) override { return true; }
     bool hasEditor() override { return false; }
@@ -383,6 +384,17 @@ int main() {
         c.setMods({{"Half", "wobble", "Knob", "freq", -1.0f, 0.8f}});
         (void)through(c, 2);
         expect(std::fabs(knob->value.load() - 0.3f) < 1e-5f, "a base from the project and a negative depth (" + std::to_string(knob->value.load()) + ")");
+        c.setMods({{"Half", "wobble", "Knob", "freq", 0.4f, 0.25f}, {"Half", "wobble", "Knob", "freq", 0.2f, 0.25f}});
+        (void)through(c, 2);
+        expect(std::fabs(knob->value.load() - 0.55f) < 1e-5f, "two links on one knob add up (" + std::to_string(knob->value.load()) + ")");
+        c.setMods({}), (void)through(c, 2), c.setMods({});  // fresh links: no earlier base to keep
+        knob->value = 0.9f, knob->readable = false;  // the first link's base can't be read: the second link's base serves both
+        c.setMods({{"Half", "wobble", "Knob", "freq", 0.4f, NAN}, {"Half", "wobble", "Knob", "freq", 0.2f, 0.25f}});
+        (void)through(c, 2);
+        knob->readable = true;
+        expect(std::fabs(knob->value.load() - 0.55f) < 1e-5f, "an unreadable first base takes a later link's (" + std::to_string(knob->value.load()) + ")");
+        c.setMods({{"Half", "wobble", "Knob", "freq", -1.0f, 0.8f}});
+        (void)through(c, 2);
         c.setSlots({k});
         (void)through(c, 40);
         expect(std::fabs(knob->value.load() - 0.8f) < 1e-5f, "the device taken out, the knob goes back");

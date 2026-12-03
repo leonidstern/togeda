@@ -26,7 +26,7 @@ pub const MAX_TOKENS: usize = 256;
 pub const MAX_STACK: usize = 32;
 
 #[derive(Clone, Debug, PartialEq)]
-enum Tok { Num(f64), Name(String), Op(&'static str), LParen, RParen, Comma, Question, Colon }
+enum Tok { Num(f64), Name(String), Op(&'static str), LParen, RParen, LBracket, RBracket, Comma, Question, Colon }
 
 const OPS: &[&str] = &["&&", "||", "<=", ">=", "==", "!=", "+", "-", "*", "/", "%", "^", "<", ">", "!"];
 
@@ -61,6 +61,8 @@ fn lex(s: &str) -> Result<Vec<Tok>, String> {
         match c {
             '(' => { out.push(Tok::LParen); i += 1; continue; }
             ')' => { out.push(Tok::RParen); i += 1; continue; }
+            '[' => { out.push(Tok::LBracket); i += 1; continue; }
+            ']' => { out.push(Tok::RBracket); i += 1; continue; }
             ',' => { out.push(Tok::Comma); i += 1; continue; }
             '?' => { out.push(Tok::Question); i += 1; continue; }
             ':' => { out.push(Tok::Colon); i += 1; continue; }
@@ -135,6 +137,11 @@ impl P {
                     let Some((_, want)) = FUNCS.iter().find(|(f, _)| *f == n) else { return Err(format!("unknown function `{n}`")) };
                     if args.len() != *want { return Err(format!("`{n}` takes {want} value{}, got {}", if *want == 1 { "" } else { "s" }, args.len())); }
                     Ok(Ast::Call(n, args))
+                } else if self.eat(&Tok::LBracket) {
+                    // A table's value: `steps[k]` (the index wraps around the table). A call named `@steps`.
+                    let i = self.ternary()?;
+                    if !self.eat(&Tok::RBracket) { return Err(format!("`{n}[`: missing `]`")); }
+                    Ok(Ast::Call(format!("@{n}"), vec![i]))
                 } else { Ok(Ast::Name(n)) }
             }
             Some(Tok::LParen) => { self.i += 1; let a = self.ternary()?; if !self.eat(&Tok::RParen) { return Err("missing `)`".into()); } Ok(a) }
@@ -146,7 +153,7 @@ impl P {
 
 fn show(t: &Tok) -> String {
     match t { Tok::Num(n) => format!("{n}"), Tok::Name(n) => format!("`{n}`"), Tok::Op(o) => format!("`{o}`"), Tok::LParen => "`(`".into(),
-        Tok::RParen => "`)`".into(), Tok::Comma => "`,`".into(), Tok::Question => "`?`".into(), Tok::Colon => "`:`".into() }
+        Tok::RParen => "`)`".into(), Tok::LBracket => "`[`".into(), Tok::RBracket => "`]`".into(), Tok::Comma => "`,`".into(), Tok::Question => "`?`".into(), Tok::Colon => "`:`".into() }
 }
 
 pub fn parse(s: &str) -> Result<Ast, String> {
@@ -161,6 +168,21 @@ pub fn parse(s: &str) -> Result<Ast, String> {
 }
 
 /// Every name an expr reads.
+/// The expr with every name in `defs` replaced by its expr (DEV defs: named parts, inlined; each use counts).
+pub fn inline(a: &Ast, defs: &[(String, Ast)]) -> Ast {
+    use Ast::*;
+    if defs.is_empty() { return a.clone(); }
+    match a {
+        Num(_) => a.clone(),
+        Name(n) => defs.iter().find(|d| &d.0 == n).map_or_else(|| a.clone(), |d| d.1.clone()),
+        Neg(x) => Neg(Box::new(inline(x, defs))),
+        Not(x) => Not(Box::new(inline(x, defs))),
+        Bin(o, l, r) => Bin(o, Box::new(inline(l, defs)), Box::new(inline(r, defs))),
+        Sel(c, x, y) => Sel(Box::new(inline(c, defs)), Box::new(inline(x, defs)), Box::new(inline(y, defs))),
+        Call(f, xs) => Call(f.clone(), xs.iter().map(|x| inline(x, defs)).collect()),
+    }
+}
+
 pub fn names(a: &Ast, out: &mut Vec<String>) {
     match a {
         Ast::Num(_) => {}
@@ -202,7 +224,12 @@ pub fn rpn(a: &Ast, name: &dyn Fn(&str) -> Option<String>) -> Result<(Vec<String
                 *d -= 1;
             }
             Ast::Sel(c, x, y) => { go(c, name, out, d, max)?; go(x, name, out, d, max)?; go(y, name, out, d, max)?; out.push("sel".into()); *d -= 2; }
-            Ast::Call(f, xs) => { for x in xs { go(x, name, out, d, max)?; } out.push(f.clone()); *d -= xs.len() - 1; }
+            Ast::Call(f, xs) => {
+                for x in xs { go(x, name, out, d, max)?; }
+                // A table read: the table's token from `name` (`t2`).
+                out.push(if let Some(t) = f.strip_prefix('@') { name(f).ok_or_else(|| format!("no table `{t}` (a [tables] list)"))? } else { f.clone() });
+                *d -= xs.len() - 1;
+            }
         }
         Ok(())
     }
@@ -285,6 +312,17 @@ mod tests {
         let (t, d) = rpn(&parse(&vec!["x"; 128].join(" + ")).unwrap(), &|_| Some("i".into())).unwrap();
         assert_eq!(t.len(), 255);
         assert_eq!(d, 2);
+    }
+    #[test]
+    fn a_table_is_read_by_index() {
+        let a = parse("steps[k + 1] * 2").unwrap();
+        let mut c = Vec::new();
+        calls(&a, &mut c);
+        assert_eq!(c, vec!["@steps".to_string()]);
+        let (t, _) = rpn(&a, &|n| match n { "@steps" => Some("t0".into()), "k" => Some("vk".into()), _ => None }).unwrap();
+        assert_eq!(t.join(" "), "vk k1 + t0 k2 *");
+        assert!(rpn(&a, &|n| if n == "k" { Some("vk".into()) } else { None }).unwrap_err().contains("no table `steps`"));
+        assert!(parse("steps[k").unwrap_err().contains("missing `]`"));
     }
     #[test]
     fn rpn_counts_its_stack() {

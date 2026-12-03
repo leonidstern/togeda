@@ -429,15 +429,26 @@ bool processSlot(Slot& s, float* left, float* right, int frames, const BlockTime
         }
         // Moved by a device (DEV-13): its own value plus depth × the output at this step; the output of a device
         // that didn't run this block or the last one is 0.
+        // Several outputs on one knob add up (two LFOs on a cutoff); the first link to it sets it.
         const int step = at / Chain::kAutoStep;
-        for (auto& m : s.modsIn) {
-            float base = m.base;
+        for (size_t i = 0; i < s.modsIn.size(); ++i) {
+            auto& m = s.modsIn[i];
+            bool before = false;
+            for (size_t j = 0; j < i; ++j) before = before || s.modsIn[j].index == m.index;
+            if (before) continue;
+            float base = m.base;  // the first readable base among the knob's links
+            for (size_t j = i + 1; j < s.modsIn.size() && !std::isfinite(base); ++j)
+                if (s.modsIn[j].index == m.index) base = s.modsIn[j].base;
             for (const auto& a : s.automation)
                 if (a.index == m.index) base = laneValue(a.pts, bt.sample);
             if (!std::isfinite(base)) continue;
-            float x = 0;
-            if (m.from && m.from->modSteps > 0 && m.from->ranAt + 1 >= block) x = m.from->modVals[m.mod][std::min(step, m.from->modSteps - 1)];
-            const float v = std::clamp(base + m.depth * x, 0.0f, 1.0f);
+            float sum = 0;
+            for (size_t j = i; j < s.modsIn.size(); ++j) {
+                const auto& o = s.modsIn[j];
+                if (o.index != m.index) continue;
+                if (o.from && o.from->modSteps > 0 && o.from->ranAt + 1 >= block) sum += o.depth * o.from->modVals[o.mod][std::min(step, o.from->modSteps - 1)];
+            }
+            const float v = std::clamp(base + sum, 0.0f, 1.0f);
             if (v != m.last) s.plugin->automate(m.index, v), m.last = v;
         }
         int k = 0;

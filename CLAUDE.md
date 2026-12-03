@@ -1335,7 +1335,7 @@ follow, add one line here in the same PR.
   <track>/<plug-in>` and `analyze --vs`; a slim `agent-brief` (`--full`
   keeps the old). Live meters in `watch --window` (8) not taken.
 - Headless speed round 3 (Leo 2026-11-29, "recs" then "add", options 1-4): `togeda` starts its own serve
-  (`--auto --idle 30`, only for the same settings; `TOGEDA_AUTOSERVE=0`), serve warms a project's plug-ins when it
+  (`--auto --idle 30`, only for the same settings; `TOGEDA_AUTOSERVE=0`; never for `device check`/`test`/`blocks`), serve warms a project's plug-ins when it
   first opens it (`togeda warm`), one Omnisphere host at a time through `hostQueue.ts` (the sound map's
   host-wanted files, `host.busy`), and `music --bars` (docs/dev/agents.md).
 - Where `togeda` comes from (Leo 2026-12-02, "Both" on the card, web removal step 4): the Togeda app carries the Rust

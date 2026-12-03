@@ -290,14 +290,28 @@ sat = { kind = "saturate", input = "dly", drive = "mode == 1 ? 6 : 0" }
 out = { kind = "mix", dry = "in", wet = "sat * db(-duck * env * 4)" }
 ```
 
-- `togeda device blocks` lists the blocks, their inputs and the expr functions. Inputs are numbers or exprs
-  in quotes reading params, blocks, `in`, `sidechain`, `sr`, `beat`, `cc(n)`. `history` and `counter` blocks
-  build your own filters and step sequencers; `record` loops what it took.
-- **Sidechain.** A device that reads `sidechain` hears another track (after its fader, before its own
-  plug-ins): `togeda device <p> <track> sidechain <n> Kick` (`none` turns it off). Its card has a Sidechain
+- `togeda device blocks` lists the blocks, their inputs and the expr functions. Every input (a unison's
+  voices and detune, an lfo's beats too) is a number or an expr in quotes reading params, blocks, `in`,
+  `sidechain`, `sr`, `beat`, `bpm` (the tempo: a synced delay is `time = "60000 / bpm / 2"`), `cc(n)`. A
+  choice knob reads as its index from 0 (`mode == 1` is "Tape"); it has 2 to 64 choices (every note value fits:
+  `["1/4", "1/8", "1/16 T"]`), a menu on the card. A momentary button is `fire = { button = true }`: 1 while
+  the person holds it on the card (or automation holds it), else 0 (a looper's Capture, a stutter's Hold). `history` and `counter` blocks build your own
+  filters and step sequencers; `record` loops what it took. To cut lows hard, chain two `hp` filters (an `lp`
+  taken away from the signal leaves most of them). To test a switch that should flip mid-signal, try a copy
+  reading `beat` instead (a sample's `loop = "beat > 2 ? 1 : 0"`).
+- **Named parts.** `[defs] spread = "detune * (1 + velocity)"` names a part any expr reads by name (in blocks,
+  mods, displays, rules, the seq, other defs): it is put in where it is read, so a long formula is written once
+  and several rules or blocks share it. Each use still counts toward that expr's 256 parts.
+- **Sidechain.** A device that reads `sidechain` hears another track's clips, before its plug-ins, fader and
+  mute (as a key input in Live or Pro Tools: a muted "ghost" kick still ducks, its fader doesn't change how much): `togeda device <p> <track> sidechain <n> Kick` (`none` turns it off). Its card has a Sidechain
   button for the person. Use `compress` with `key = "sidechain"` or a `follower` on `sidechain` for ducking.
 - **Samples and tables.** `[samples] hit = "hit.wav"` (WAV beside the device file, kept inside the project)
   plays through `sample`, `grain` and `wavetable`; `[tables] steps = [0, 3, 7, 12]` through `table`.
+- **Live granular.** `grain` with `source = "<a record block>"` instead of a sample plays what that record takes,
+  live: `pos` is how far behind its write head (0..1 of its seconds), grains (up to 16 overlapping) keep clear of
+  the head, and the record goes round keeping its last seconds. `rec = 1` is a granular delay, `rec = 0` freezes:
+  `buf = { kind = "record", seconds = 4, input = "in", rec = "freeze == 0" }`, `g = { kind = "grain", source =
+  "buf", pos = 0.05, size = 90, density = 60 }`. Many grains with little spray sound smooth; few or sprayed, grainy.
 - **Modulation.** `[mods] wobble = "lfo1"` (-1..1, every 128 samples) moves other plug-ins' knobs: `device
   <p> <track> map <n> wobble "Pro-Q 3/Gain" --depth 0.5`, `unmap`. A `kind = "modulator"` device passes its
   sound through and only has `[mods]` (no `out`); it hears the track's notes (`note`, `velocity`, `gate`,
@@ -305,19 +319,44 @@ out = { kind = "mix", dry = "in", wet = "sat * db(-duck * env * 4)" }
 - **Displays.** `[display] gr = { kind = "meter", value = "env", range = [0, 1] }`, `scope` the same, `xy =
   { kind = "xy", x = "cutoff", y = "res" }` (a pad moving two knobs). Effects and modulators only.
 - Only a `delay` may feed back into the blocks before it; any other loop is refused.
-- `togeda device check <file>` names the line of a mistake; `togeda device test <file> [--in <audio>]`
-  plays it and gives level, DC, how long it rings and its CPU. Run test after every change and fix what it
-  flags before you add it.
+- `togeda device check <file>` names the line of a mistake and any knob or block nothing reads (a block neither
+  `out` nor a mod or display hears: it costs CPU for nothing; a MIDI device's rules, arp and seq are never flagged). `togeda device test
+  <file>` says what it played (an effect: a sweep, then noise bursts, or `--in <audio>`; an instrument or MIDI
+  device: a fixed phrase, C3 = 60) and gives level, DC, how long it rings (to -60 dBFS; it listens past its longest delay or record, so a 20 s tap is heard), CPU, and what to check
+  against the ask: the dip under the sidechain (a kick on every beat, or `--side <audio>`), each `[mods]`
+  output's range and cycle in beats (it hears a device with mods for 80 beats; "moves but doesn't repeat" for a step or random), each display's range, a MIDI device's notes (start, pitch, velocity,
+  length). `--set depth=12 --set mode=Tape` tries other knob settings, `--bpm` another tempo, `--out x.wav`
+  writes what it played (32-bit float, at the `--in` file's rate, else 48 kHz; `--sr 96000` plays it at another; a MIDI device's notes as
+  `.mid` or JSON). Run test after every change and fix every `!` line before you add it. Neither check nor test opens a project or starts a background serve.
+- Stereo: every block runs once per channel with `in` that channel's input. `left` and `right` read the
+  input's two sides from either channel, `channel` is 0 on the left and 1 on the right: mid/side is `mid =
+  (left + right) / 2`, `side = (left - right) / 2`, back out `mid + side * (1 - 2 * channel)`; a widener can
+  give a delay `time = "channel * 12"`.
+- An `lfo`'s shape is fixed in the file; for a Shape knob mix two lfos with `?:`. `table` steps on the song's
+  grid (`at = "beat * 4"`), not from the key press.
 - `togeda device <p> <track> add <file>` adds it (one commit); `edit <n> <file>` replaces it with the next
   version (knobs of the same name keep their settings); `show <n>` prints its file. `togeda device save
   <file>` puts it in the person's My Devices (only when asked); `device list` lists them.
 - Keep it light: at most 64 blocks and 32 knobs, and a CPU budget of 5 % of a core (20 % for an
-  instrument, all voices together).
+  instrument, all voices together). A `delay` holds up to 20000 ms (`max_ms`), a `record` up to 120 s; all of a
+  device's buffers (every voice's) stay under 64 MB at 48 kHz, taken when it loads; `check` says how much. Maths on knobs,
+  numbers, `sr` and `bpm` only (and a `gain` or `mix` of such) is worked out once a block, not each sample: write
+  `time = "60000 / bpm * mtof(note_knob) / 440"` freely; what reads `in`, a block or a note runs each sample (and once
+  for each channel when it reads `in`, `sidechain`, `channel` or a block). `check`'s CPU is that estimate (an osc, lfo or fm costs about
+  what a filter does: ten partials a voice times six voices is most of an instrument's 20 %); `test`'s is
+  measured (an instrument's also with all its voices sounding, which is what the estimate counts) and says `!` when
+  that is over the budget the estimate let through.
 - An instrument has `kind = "instrument"` and `voices` (1-16, default 8); it goes first on a MIDI track and
   plays the track's notes. Each voice runs the blocks for one note and reads `note`, `freq`, `velocity` and
   `gate` (1 while held, the sustain pedal too), and from an MPE controller `pressure` and `slide` (0..1),
-  `voice` and `voices`; end the sound with an `env` on `gate`. The `osc` block is the
+  `voice` and `voices`; end the sound with an `env` on `gate` (a voice is free again once gate is 0 and it is
+  quiet, so a bell may ring on without one, as long as it dies away). Voices add up: the test's 10-note chord
+  peaks about 10 dB over one note, so scale `out` for chords. The `osc` block is the
   oscillator (sine, tri, saw, square). `device test` plays it a phrase and flags a note that never stops.
+- **Post stage.** A reverb, delay, compressor or saturator on the whole instrument goes in `[post]`: blocks that run
+  once on the voices' sum (`in`, or `voices_out`), after them, and whose `out` is what the instrument plays. Its
+  tail rings on after every voice is free (in `[blocks]` it runs per voice and stops with the voice), and its CPU
+  counts once, not once a voice. It reads params and its own blocks, not a voice's names or blocks.
 
 ```toml
 name = "Soft Square"
@@ -329,16 +368,40 @@ bright = { range = [200, 8000], unit = "Hz", default = 1800, curve = "log" }
 osc = { kind = "osc", shape = "square", freq = "freq", pw = 0.4 }
 amp = { kind = "env", gate = "gate", attack = 8, release = 300 }
 flt = { kind = "filter", input = "osc", cutoff = "bright * (0.4 + velocity)" }
-out = { kind = "gain", input = "flt * amp * 0.2" }
+dc  = { kind = "filter", type = "hp", input = "flt", cutoff = 20 }   # a pulse that isn't 0.5 carries DC
+out = { kind = "gain", input = "dc * amp * 0.08" }                  # voices add up: room for a chord
+[post]                                                               # once, on all the voices
+glue = { kind = "compress", input = "in", threshold = -20, ratio = 3 }
+echo = { kind = "delay", max_ms = 1000, input = "glue", time = "60000 / bpm * 0.75", feedback = 0.35 }
+out  = { kind = "mix", dry = "glue", wet = "echo * 0.3" }
 ```
 
 - A MIDI device (`kind = "midi"`) changes the notes before the instrument: chords, echoes, transposing,
   humanizing, chance, arpeggios. It has no blocks: each `[[notes]]` rule turns every played note into notes
-  (`pitch`, `velocity` 0..1, `delay` in beats, `repeat` with `k` = 0.., `when` a condition), reading `note`,
-  `velocity`, `k`, `rand` (0..1, new each time), `beat` and the knobs; each made note ends as long after its
-  start as the played note did. `[arp]` plays held notes one at a time (`order` up, down, updown, played,
+  (`pitch`, `velocity` 0..1, `delay` in beats, `length` in beats, `repeat` 1-64 with `k` = 0.., `when` a
+  condition; all rules' repeats add up to at most 256 notes of one played note; `hold = true`: its notes not
+  started yet when the key is let go never start, so repeats stop on release; `on = "release"`: it plays when the
+  key is let go, each note as long as the key was held unless it has a `length`), reading `note`, `velocity`, `k`, `rand` (0..1, new each time), `beat`, `bpm` and the knobs; a made note
+  lasts its `length`, or with none (0) ends as long after its start as the played note did. `[arp]` (alone, or after rules) plays held notes one at a time (`order` up, down, updown, played,
   random; `rate` in beats, `octaves`, `gate` 0..1 of a step). It goes on a MIDI track, before the instrument.
-  `device test` reports what its test phrase became and any note that never ends.
+  Rules read `[tables]` by index: `chords = [0, 4, 7, 11]` then `pitch = "note + chords[k]"` (the index wraps).
+  **Memory between notes**: `[state] last = 60` (up to 16, each a number) is read by name in every rule and the
+  seq; a rule's `set = { last = "pitch", n = "n + 1" }` writes them after each note it makes (`pitch` there is that
+  note; all of a rule's sets read the states as they were before it). They start at their values when the device
+  loads and on a reset (the song jumping), and keep theirs across `edit`. Voice leading: `pitch = "note + (abs(note +
+  4 - last) < abs(note - 8 - last) ? 4 : -8)"`, then `set = { last = "pitch" }`.
+  A `[seq]` is a step sequencer on the song's time that needs no notes in (it plays on an empty MIDI track while the
+  song plays): `rate` in beats a step, `steps` before it starts over (default 16), and per step `pitch`,
+  `velocity` 0..1, `length` in beats (0: half a step) and `when` (a rest or a Run knob: `when = "run == 1 &&
+  gates[step] > 0"`), reading `step` (0..steps-1), `note` and `velocity` of the last key played (C3 and 100 until
+  one is: keys only transpose it, they don't sound), `rand`, the knobs and tables. Each step goes through the
+  `[[notes]]` rules as an arp step does (ratchets: a rule with `repeat`); a rule reads the seq's `step` too (an
+  arp's: how many steps it played), so a second line can play on other steps: `when = "step % 4 == 2"`.
+  `device test` plays a seq on an empty track (`--phrase` adds the test phrase).
+  `device test` reports what its test phrase became and any note that never ends: the first 40 notes and how many
+  more (`--all` lists every one; `--out notes.mid` or `--out notes.json` writes them all). Made notes on one pitch that
+  overlap: a later one starts it again and only the last end stops it; two within 20 ms of each other (a chord's
+  note on the played key, bounces landing together) join into one note lasting to the later end.
 
 ```toml
 name = "Strum Up"
@@ -350,8 +413,29 @@ spread = { range = [0, 0.1], unit = "beats", default = 0.03 }
 pitch = "note + (k == 0 ? 7 : 12)"
 velocity = "velocity * 0.8"
 delay = "(k + 1) * spread"
+length = 1                       # rings a beat, however short the key press
 repeat = 2
 when = "rand < 0.9"
+```
+
+```toml
+name = "Eight Steps"
+kind = "midi"
+[params]
+run = { choices = ["Stop", "Run"], default = "Run" }
+[tables]
+notes = [0, 3, 7, 10, 12, 10, 7, 3]
+gates = [1, 1, 0, 1, 1, 0, 1, 1]
+[seq]                            # plays while the song does, no keys needed
+rate = 0.25                      # a sixteenth a step
+steps = 8
+pitch = "36 + notes[step]"
+velocity = 0.8
+when = "run == 1 && gates[step] > 0"
+[[notes]]                        # every step a short ratchet of two
+delay = "k * 0.125"
+length = 0.1
+repeat = 2
 ```
 
 ## Be careful
