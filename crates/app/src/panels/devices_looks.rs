@@ -325,9 +325,11 @@ impl DevicePanel {
         div().size_full().flex().items_center().px(theme::sp(0.5)).when(!running, |d| d.opacity(0.6))
             .child(crate::info::tip(div().id(SharedString::from(format!("fx-field-{}-{}", s.key, k.i))), format!("{} {text}: drag up or down (Shift: fine) · double-click: its default", k.name))
                 .role(gpui::Role::Slider).aria_label(SharedString::from(format!("{} {text}", k.name)))
-                .w_full().h(px(theme::H_CTL_SM)).flex().items_center().justify_between().gap(theme::sp(1.)).px(theme::sp(1.)).rounded(px(theme::R2)).bg(theme::c(theme::FILL_3))
+                .w_full().min_h(px(theme::H_CTL_SM)).flex().items_center().justify_between().gap(theme::sp(1.)).px(theme::sp(1.)).rounded(px(theme::R2)).bg(theme::c(theme::FILL_3))
                 .when(turning, |d| d.bg(theme::c(theme::FILL_4)))
-                .child(words(&name, theme::FG_3).min_w_0())
+                // A long name wraps to a second line between words rather than being cut ("Filter A Cutoff" in the
+                // search's two-unit cells): no truncation (Leo's UI rules).
+                .child(wrapped(&name, theme::FG_3))
                 .child(words(&text, theme::FG).flex_none())
                 .when(running, |d| d.cursor(gpui::CursorStyle::ResizeUpDown).on_mouse_down(MouseButton::Left, cx.listener(move |p, ev: &MouseDownEvent, _, cx| {
                     cx.stop_propagation();
@@ -999,6 +1001,11 @@ pub fn display_of(p: &Picture, band: Option<usize>) -> lk::Display {
 }
 
 /// Words in one line, 11 pt.
+/// A name that wraps to two lines between words when its place is narrow, never cut.
+fn wrapped(s: &str, c: theme::Col) -> gpui::Div {
+    div().min_w_0().text_size(px(theme::T_XS)).line_height(px(super::LEAD_XS)).text_color(theme::c(c)).line_clamp(2).child(s.to_string())
+}
+
 fn words(s: &str, c: theme::Col) -> gpui::Div {
     div().text_size(px(theme::T_XS)).line_height(px(super::LEAD_XS)).text_color(theme::c(c)).whitespace_nowrap().overflow_hidden().child(s.to_string())
 }

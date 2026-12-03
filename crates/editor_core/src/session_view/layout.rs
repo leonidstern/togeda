@@ -16,7 +16,9 @@ pub const STOP_H: f32 = 29.0; // the Stop row: 3 above, 26 tall
 pub const GRIP_H: f32 = 5.0;
 pub const MIXER_MIN: f32 = 84.0;
 pub const MIXER_DEFAULT: f32 = 300.0;
-pub const COMPACT_BELOW: f32 = 214.0;
+/// The tall strip needs this much mixer: Input and Output, sends, peak and volume, pan, the activator, S and Record
+/// Enable stacked (see `strip_parts`). Shorter, the strips turn compact rather than draw pan over the volume box.
+pub const COMPACT_BELOW: f32 = STRIP_PAD_TOP + STRIP_PAD_BOTTOM + FULL_STRIP_H;
 pub const STRIP_PAD_TOP: f32 = 3.0;
 pub const STRIP_PAD_BOTTOM: f32 = 8.0;
 
@@ -200,6 +202,9 @@ pub enum Part {
 
 pub const IO_H: f32 = 47.0; // Input and Output, one above the other
 pub const SENDS_H: f32 = 34.0;
+/// A tall strip's least height: 6 above, Input and Output, sends, peak and volume (44), pan with its words (42 with
+/// the gap above), the activator (26), S (22) and Record Enable (26), 8 below.
+pub const FULL_STRIP_H: f32 = 6.0 + IO_H + 6.0 + SENDS_H + 6.0 + 44.0 + 4.0 + 42.0 + 26.0 + 22.0 + 26.0 + 8.0;
 
 /// The parts of a strip `r` with `sends` returns; `track`: false for Main, `pan`: false for a VCA.
 pub fn strip_parts(r: R, compact: bool, track: bool, io: bool, sends: usize, pan: bool, arm: bool) -> Vec<(R, Part)> {
@@ -248,7 +253,11 @@ pub fn strip_parts(r: R, compact: bool, track: bool, io: bool, sends: usize, pan
     // From the bottom up: S, the activator (or Main's name), pan.
     let mut b = bottom;
     if track {
-        if arm { b -= 22.0; out.push((R::new(inner.x, b, colw, 22.0), Part::Arm)); b -= 4.0; }
+        // A strip with no Record Enable (a return, a VCA, a group) keeps its room, so pan, the activator and S sit on
+        // the same rows as every track's (Live).
+        b -= 22.0;
+        if arm { out.push((R::new(inner.x, b, colw, 22.0), Part::Arm)); }
+        b -= 4.0;
         b -= 22.0; out.push((R::new(inner.x, b, colw, 22.0), Part::Solo));
         b -= 26.0; out.push((R::new(inner.x, b, colw, 22.0), Part::Activator));
     } else {
@@ -308,5 +317,42 @@ mod tests {
         }
         let p = strip_parts(R::new(0.0, 0.0, COL, 120.0), true, true, true, 4, true, true);
         assert!(p.iter().any(|(_, x)| *x == Part::Activator));
+    }
+
+    #[test]
+    fn a_tall_strip_never_draws_one_part_over_another() {
+        // Every mixer height that keeps the tall strip, with the most a strip holds: nothing overlaps (pan used to sit
+        // on the volume box between 214 and 282 points of mixer).
+        let mut h = COMPACT_BELOW;
+        while h < 400.0 {
+            let r = R::new(0.0, 0.0, COL, h - STRIP_PAD_TOP - STRIP_PAD_BOTTOM);
+            let p: Vec<_> = strip_parts(r, false, true, true, 4, true, true).into_iter().filter(|(_, x)| !matches!(x, Part::Fader | Part::SendPre(_))).collect();
+            for (i, (a, pa)) in p.iter().enumerate() {
+                // Pan's words hang 12 under its knob.
+                let ah = if *pa == Part::Pan { a.h + 12.0 } else { a.h };
+                for (b, pb) in &p[i + 1..] {
+                    let bh = if *pb == Part::Pan { b.h + 12.0 } else { b.h };
+                    let apart = a.x + a.w <= b.x || b.x + b.w <= a.x || a.y + ah <= b.y || b.y + bh <= a.y;
+                    assert!(apart, "{pa:?} {a:?} over {pb:?} {b:?} at mixer {h}");
+                }
+            }
+            for want in [Part::Peak, Part::Volume, Part::Pan, Part::Activator, Part::Solo, Part::Arm] {
+                assert!(p.iter().any(|(_, x)| *x == want), "{want:?} missing at mixer {h}");
+            }
+            h += 1.0;
+        }
+        let l = layout(&Input { w: 1000.0, h: 700.0, cols: &cols(3), scenes: 2, add_return: false, scroll: (0.0, 0.0), mixer_h: COMPACT_BELOW - 1.0 });
+        assert!(l.compact);
+    }
+
+    #[test]
+    fn a_return_lines_its_rows_up_with_the_tracks() {
+        let r = R::new(0.0, 0.0, COL, 289.0);
+        let track = strip_parts(r, false, true, true, 2, true, true);
+        let ret = strip_parts(r, false, true, false, 0, true, false);
+        for part in [Part::Pan, Part::Activator, Part::Solo, Part::Peak, Part::Volume, Part::Fader] {
+            let at = |p: &[(R, Part)]| p.iter().find(|(_, x)| *x == part).map(|(b, _)| b.y);
+            assert_eq!(at(&track), at(&ret), "{part:?}");
+        }
     }
 }

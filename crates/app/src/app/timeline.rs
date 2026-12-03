@@ -334,6 +334,20 @@ pub(super) struct OriginalsAsk {
 impl gpui::EventEmitter<OriginalsAsk> for Timeline {}
 
 impl Timeline {
+    /// File › Save: the only way the .togeda changes with the person's edits (Leo 2026-12-03); never waits for an
+    /// agent's run on this thread. The window runs it in Session View too (Shell), where the timeline has no keyboard.
+    pub(in crate::app) fn save(&mut self, cx: &mut Context<Self>) {
+        if let Some(doc) = self.doc.clone() {
+            let r = doc.update(cx, |d, _| d.edit.try_save());
+            *self.shared.status.lock().unwrap() = match r {
+                Ok(true) => "Saved".into(),
+                Ok(false) => "Not saved yet: an agent is writing this project. Try again in a moment.".into(),
+                Err(e) => edit::save_problem(&e),
+            };
+            super::edited_dot(cx);
+        }
+        cx.notify();
+    }
     fn scenes(&self, cx: &App) -> Vec<(String, String)> {
         self.doc.as_ref().map(|d| d.read(cx).song.session.scenes.iter().map(|s| (s.id.clone(), s.name.clone())).collect()).unwrap_or_default()
     }
@@ -1784,20 +1798,7 @@ impl Render for Timeline {
             .on_action(cx.listener(|this, _: &commands::ShowClipLauncher, _, cx| this.toggle_launcher(cx)))
             .on_action(cx.listener(|this, _: &commands::Undo, _, cx| { this.undo(false, cx); cx.notify() }))
             .on_action(cx.listener(|this, _: &commands::Redo, _, cx| { this.undo(true, cx); cx.notify() }))
-            .on_action(cx.listener(|this, _: &commands::Save, _, cx| {
-                // File › Save: the only way the .togeda changes with the person's edits (Leo 2026-12-03); never
-                // waits for an agent's run on this thread.
-                if let Some(doc) = this.doc.clone() {
-                    let r = doc.update(cx, |d, _| d.edit.try_save());
-                    *this.shared.status.lock().unwrap() = match r {
-                        Ok(true) => "Saved".into(),
-                        Ok(false) => "Not saved yet: an agent is writing this project. Try again in a moment.".into(),
-                        Err(e) => edit::save_problem(&e),
-                    };
-                    super::edited_dot(cx);
-                }
-                cx.notify();
-            }))
+            .on_action(cx.listener(|this, _: &commands::Save, _, cx| this.save(cx)))
             .on_action(cx.listener(|this, _: &commands::NextCut, _, cx| { this.go_to_cut(true, cx); cx.notify() }))
             .on_action(cx.listener(|this, _: &commands::NextComment, _, cx| this.step_comment(true, cx)))
             .on_action(cx.listener(|this, _: &commands::PreviousComment, _, cx| this.step_comment(false, cx)))

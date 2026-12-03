@@ -1,0 +1,11 @@
+# Save works in Session View too (it was a timeline-only command: Cmd+S and File › Save did nothing there).
+open: Demo Song
+size: 1440x900
+do:ToggleSessionView
+do:NewReturnTrack
+expect:saved=edited
+key:cmd-s
+expect:saved=saved
+do:NewReturnTrack
+do:Save
+expect:saved=saved

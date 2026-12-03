@@ -1158,6 +1158,7 @@ impl Render for Shell {
                 this.say(cx, "Plug-ins are off for this session. Load them again in the Audio menu.");
                 cx.notify();
             }))
+            .on_action(cx.listener(|this, _: &commands::Save, _, cx| this.timeline.update(cx, |t, cx| t.save(cx))))
             .on_action(cx.listener(|this, _: &commands::Undo, _, cx| this.timeline.update(cx, |t, cx| t.undo(false, cx))))
             .on_action(cx.listener(|this, _: &commands::Redo, _, cx| this.timeline.update(cx, |t, cx| t.undo(true, cx))))
             .on_action(cx.listener(|this, _: &commands::ShowAudio, window, cx| this.toggle_audio(window, cx)))

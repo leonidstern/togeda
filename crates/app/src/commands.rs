@@ -464,7 +464,7 @@ macro_rules! table {
 }
 
 table! { $;
-    Command { name: "Save", menu: "File", place: Place::Timeline, keys: same(&["cmd-s"]), action: || Box::new(Save), line: false },
+    Command { name: "Save", menu: "File", place: Place::Editor, keys: same(&["cmd-s"]), action: || Box::new(Save), line: false },
     // Pro Tools' Bounce Mix, Live's Export Audio/Video, Logic's Bounce (docs/guide/11-shortcuts.md).
     Command { name: "Export…", menu: "File", place: Place::Editor, keys: [&["cmd-alt-b"], &["cmd-shift-e"], &["cmd-b"]], action: || Box::new(Export), line: true },
     // No key in any set, as the web's Share.

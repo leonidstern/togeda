@@ -260,6 +260,9 @@ fn fold_chevron(window: &mut Window, b: R, closed: bool, ox: f32, oy: f32) {
     if let Ok(p) = pb.build() { window.paint_path(p, theme::c(theme::FG_2)); }
 }
 
+/// Where a tall strip's meter bars go inside its well: 2 in at the sides, the fader's whole travel up and down.
+pub fn meter_bars(m: R) -> R { m.inset(2.0, 0.0, 2.0, 0.0) }
+
 const MARKS: [f64; 9] = [6.0, 0.0, -6.0, -12.0, -18.0, -24.0, -36.0, -48.0, -60.0];
 
 fn paint_strip(f: &Frame, _l: &Layout, c: Option<usize>, compact: bool, r: R, ox: f32, oy: f32, window: &mut Window, cx: &mut App) {
@@ -329,10 +332,11 @@ fn paint_strip(f: &Frame, _l: &Layout, c: Option<usize>, compact: bool, r: R, ox
                     continue;
                 }
                 let t = fader_track(b);
-                // The meter at the track's right, in its well, then the thumb over it; dB marks to the right.
+                // The meter at the track's right, in its well, then the thumb over it; dB marks to the right. The bars span
+                // the fader's travel exactly (the well reaches 2 past each end), so a level meets its mark.
                 let m = R::new(t.x + t.w - 12.0, t.y, 12.0, t.h);
-                window.paint_quad(fill(rb(m, ox, oy), theme::c(theme::SUNK)));
-                meter::paint(window, rb(m.inset(2.0, 2.0, 2.0, 2.0), ox, oy), (meter.0, meter.1));
+                window.paint_quad(fill(rb(R::new(m.x, m.y - 2.0, m.w, m.h + 4.0), ox, oy), theme::c(theme::SUNK)));
+                meter::paint(window, rb(meter_bars(m), ox, oy), (meter.0, meter.1));
                 let y = t.y + t.h * (1.0 - db_to_pos(vol) as f32);
                 let mut pb = PathBuilder::fill();
                 pb.move_to(point(px(t.x + ox), px(y + oy - 6.0)));
@@ -348,6 +352,26 @@ fn paint_strip(f: &Frame, _l: &Layout, c: Option<usize>, compact: bool, r: R, ox
                     toggle::text(window, cx, &format!("{}", db.abs() as i64), mx + 6.0 + ox, my + oy - 7.0, theme::T_MICRO, theme::c(theme::FG_2), TextAlign::Left, false);
                 }
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_meter_at_0_db_reaches_the_0_mark() {
+        // The fader's marks are drawn over its travel `t`; the bars must use the same span, else a level sits a point or
+        // two off its mark (they were inset 2 at the top and bottom).
+        let t = fader_track(R::new(0.0, 100.0, 60.0, 170.0));
+        let m = R::new(t.x + t.w - 12.0, t.y, 12.0, t.h);
+        let bars = meter_bars(m);
+        for db in MARKS {
+            let mark = t.y + t.h * (1.0 - crate::mixer::values::db_to_pos(db) as f32);
+            let lit = crate::kit::meter::level(10f64.powf(db / 20.0));
+            let top = bars.y + bars.h * (1.0 - lit);
+            assert!((top - mark).abs() < 0.01 || db <= -60.0, "{db} dB: bar at {top}, mark at {mark}");
         }
     }
 }

@@ -357,12 +357,15 @@ impl Timeline {
         if has_doc && session { // Session View always offers Launch Quantize (web toolbar)
             if let Some(doc) = self.doc.clone() {
                 let lq = doc.read(cx).song.session.launch_q.clone();
-                let mut sel = kit::Select::new("launch-q", lq).fit().width(84.0).prefix("Launch");
+                // The same small control as Snap and Nudge (it stood taller than them and got squeezed and cut when the
+                // window was narrow): never shrinks, and its caption goes first, as theirs do.
+                let mut sel = kit::Select::new("launch-q", lq).small().fit().width(64.0);
+                if fold < 1 { sel = sel.prefix("Launch"); }
                 for q in project::edit::LAUNCH_Q { sel = sel.option(q, project::edit::launch_q_label(q)); }
-                left = left.child(sel.on_change(move |v, _, cx| {
+                left = left.child(info::tip(gpui::div().id("launch-tip").flex_none().child(sel.on_change(move |v, _, cx| {
                     let v = v.to_string();
                     doc.update(cx, |d, cx| { d.write("Launch Quantize", cx, |e| e.set_launch_q(&v)); });
-                }));
+                })), "Launch Quantize: when a launched clip or scene starts"));
             }
         }
         if has_doc && !session {
