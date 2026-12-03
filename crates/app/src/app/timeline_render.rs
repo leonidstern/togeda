@@ -13,7 +13,7 @@ pub(super) async fn print_copy(live: &Arc<Live>, song: &project::Song, track: &s
         match live.print_ready(&id) {
             Some(Ok(())) => return Ok(id),
             Some(Err(e)) => { live.unload_print(&id); return Err(e); }
-            None if since.elapsed() > std::time::Duration::from_secs(120) => { live.unload_print(&id); return Err("The Togeda app took too long to load the plug-ins.".into()); }
+            None if since.elapsed() > std::time::Duration::from_secs(120) => { live.unload_print(&id); return Err("The plug-ins took too long to load.".into()); }
             None => cx.background_executor().timer(std::time::Duration::from_millis(50)).await,
         }
     }
@@ -55,7 +55,7 @@ impl Timeline {
         let Some(doc) = self.doc.clone() else { return };
         let shared = self.shared.clone();
         let say = |m: String| *shared.status.lock().unwrap() = m;
-        let Some(live) = self.live() else { return say("Consolidate needs the Togeda app, which isn't connected.".into()) };
+        let Some(live) = self.live() else { return say(crate::panels::audio::needs_engine("Consolidate")) };
         let tl = song.timeline();
         let built = crate::session::build_snapshot(&song, &tl, live.rate, &live.frames.lock().unwrap());
         let ids = crate::session::snapshot_track_ids(&song, &tl);
@@ -128,7 +128,7 @@ impl Timeline {
         if !editor_core::hardware::split_gear(&song, jobs.iter().map(|j| j.id.clone()).collect()).0.is_empty() {
             return say(editor_core::hardware::GEAR_NOT_IN_APP.into());
         }
-        let Some(live) = self.live() else { return say("Commit Track needs the Togeda app: it runs the plug-ins.".into()) };
+        let Some(live) = self.live() else { return say(crate::panels::audio::needs_engine("Commit Track")) };
         let tl = song.timeline();
         let built = crate::session::build_snapshot(&song, &tl, live.rate, &live.frames.lock().unwrap());
         let order = crate::session::snapshot_track_ids(&song, &tl);

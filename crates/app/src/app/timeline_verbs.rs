@@ -211,7 +211,7 @@ impl Timeline {
     // ---------- Normalize, Reverse (read the clip's audio through the app) ----------
 
     fn normalize_now(&mut self, target: f64, each: bool, cx: &mut Context<Self>) {
-        let Some(live) = self.live() else { return self.tell("Normalize reads the audio's level in the Togeda app, which isn't connected") };
+        let Some(live) = self.live() else { return self.tell(crate::panels::audio::needs_engine("Normalize")) };
         let clips: Vec<Clip> = self.verb_clips(cx).into_iter().filter(|c| c.blob.is_some() && c.notes.is_none()).collect();
         if clips.is_empty() { return self.tell("Select clips first: Normalize sets their clip gain so they peak at a level you type"); }
         let keys: Vec<(String, Option<i32>)> = clips.iter().map(|c| (c.blob.clone().unwrap_or_default(), c.ch.map(|x| x as i32))).collect::<std::collections::BTreeSet<_>>().into_iter().collect();
@@ -234,7 +234,7 @@ impl Timeline {
     /// Reverse (Option+Shift+R): each clip plays its audio backwards from a new file, with two seconds of handles either
     /// side so it can still be trimmed. Clips on the same file share one reversed copy.
     pub(crate) fn reverse_clips(&mut self, cx: &mut Context<Self>) {
-        let Some(live) = self.live() else { return self.tell("Reverse writes a new file in the Togeda app, which isn't connected") };
+        let Some(live) = self.live() else { return self.tell(crate::panels::audio::needs_engine("Reverse")) };
         let Some(song) = self.song_now(cx) else { return };
         let clips: Vec<Clip> = self.verb_clips(cx).into_iter().filter(|c| c.blob.is_some() && c.notes.is_none() && c.lane.is_none()).collect();
         if clips.is_empty() { return self.tell("Select a clip to reverse"); }

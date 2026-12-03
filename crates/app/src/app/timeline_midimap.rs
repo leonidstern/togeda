@@ -413,7 +413,7 @@ impl Timeline {
         let learning = self.midimap.map.learning.clone();
         let status = match &learning {
             Some(k) => format!("Move a knob, fader or button for {}.", view.label(k).unwrap_or_else(|| k.clone())),
-            None if !has => "Controllers come in through the Togeda app. It isn't running.".to_string(),
+            None if !has => crate::panels::audio::needs_engine("Controllers"),
             None if !st.midi_ins.iter().any(|p| p.open) => "No MIDI controller found.".to_string(),
             None => "Click a control, then move one on your controller.".to_string(),
         };

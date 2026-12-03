@@ -1395,6 +1395,9 @@ follow, add one line here in the same PR.
   `@leonidstern/togeda` (command `togeda`) holds only the built CLI (the Rust build since 2026-12-02, `crates/cli/npm/pack.mjs`) and the Mac and Linux tools, in the public repo
   leonidstern/togeda-cli under labit's licence (PolyForm Small Business);
   this repo stays private (docs/dev/agents.md). Publishing waits for Leo. Platforms: Mac Apple Silicon and Linux x64 only (Leo 2026-12-03, "drop it": no Linux arm64).
+- `togeda tui`'s arrangement fills the window (Leo 2026-12-03, "arrangement fills narrow", then "Stretch bars to fill"): bars
+  stretch up to 16 columns each, beats dotted on the ruler, MIDI notes per column with held notes as ─; a song too long for
+  one column a bar scrolls as before.
 - Agent guardrails (Leo 2026-11-30, "do recs" 1-6; MCP not taken, the CLI stays): serve needs the key in its 0600
   note and refuses web pages (Origin, Host); Ask Agent and tui run Claude Code sealed (no user settings or MCP,
   dontAsk, only togeda and reads in the folder); a run asked from a comment (`TOGEDA_GUARD`, `TOGEDA_ASK`) writes
@@ -1664,6 +1667,16 @@ follow, add one line here in the same PR.
   under it, Kind/Vendor/Category/Format filters on the plug-in list (editor_core plugin_filters.rs), one line a result;
   a plug-in's › lists its sounds in the list (Library, Its Presets: preset files on disk, Mine), ‹ goes back, and a drag
   or double-click adds the plug-in with that sound (`AddPlugin.sound`, surf.rs `add_with_sound`).
+- All of a plug-in's presets in the browser (Leo 2026-12-03, "show all plug-in presets in the browser"): Its Presets
+  lists the plug-in's built-in ones first (AU factory presets, VST3 programs; "Built-in"), kept for the computer in
+  builtin-presets.json beside the shared scans whenever something asks a plug-in for its presets, else read once from
+  the plug-in opened on its own as a print copy; then its files, makers' own formats included
+  (native plugin_host/VendorPresets.cpp, editor_core plugin_filters `vendor_files`, same names and folders): FabFilter
+  .ffp (its floats written over in its settings' FFBS/FabF block), Valhalla .vpreset (parameters by name, 0..1), SSL
+  preset XML (parameters by name, values found through the plug-in's text; the older Drumstrip kind 0..1 by JUCE's
+  hashed ids), Eventide .tide (its JSON written into the plug-in's settings' JSON) and UADx preset JSON (the chunk's
+  floats from byte 40, one per parameter in order; Leo 2026-12-03, "check em"). Not read: Soundtoys .toy, Softube
+  .spt, Kontakt .nkp, Arturia's database, Melda (closed formats).
 - Opus proxies only for shared projects (Leo 2026-10-29, solo server use
   option 4): uploads always get peaks; the proxy is made once a project with
   the file has another member or a share link on (reviews don't count),

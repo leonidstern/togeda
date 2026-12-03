@@ -732,7 +732,7 @@ fn new_makes_the_folder_with_its_subfolders_and_one_audio_track() {
     assert_eq!(meta["madeBy"], "you");
     let h = sb.history(&d);
     assert_eq!(h.len(), 1, "{h:?}");
-    assert!(h[0].contains("(no time)") && h[0].ends_with("you: new Cool"), "{h:?}");
+    assert!(!h[0].contains("(no time)") && h[0].ends_with("you: new Cool"), "the new commit carries its time: {h:?}");
     assert_ne!(sb.info(&d)["project"], sb.info(&sb.p("Plain"))["project"], "each project has its own id");
 }
 
@@ -1064,16 +1064,16 @@ fn versions_with_none_says_how_to_save_one() {
 
 // HIST-1, HIST-3
 #[test]
-fn history_lists_named_commits_newest_first_and_the_new_commit_has_no_time() {
+fn history_lists_named_commits_newest_first_and_the_new_commit_has_its_time() {
     let sb = Sb::new("hist1");
     let p = sb.new_project("p");
     let first = sb.run(&["history", &p]).ok().out;
-    assert!(first.trim().starts_with("(no time)") && first.contains("you: new p"), "{first}");
+    assert!(first.trim().starts_with("20") && first.contains("you: new p"), "{first}");
     sb.run(&["track", &p, "A"]).ok();
     sb.run(&["track", &p, "B"]).ok();
     let l = sb.history(&p);
     assert_eq!(l.len(), 3);
-    assert!(l[0].ends_with("you: track B") && l[1].ends_with("you: track A") && l[2].starts_with("(no time)"), "{l:?}");
+    assert!(l[0].ends_with("you: track B") && l[1].ends_with("you: track A") && l[2].ends_with("you: new p"), "{l:?}");
     let b = l[0].as_bytes();
     assert!(b[4] == b'-' && b[10] == b' ' && b[13] == b':' && b[16] == b':', "YYYY-MM-DD HH:MM:SS: {}", l[0]);
 }

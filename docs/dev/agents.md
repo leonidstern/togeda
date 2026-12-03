@@ -1451,7 +1451,10 @@ the newest six agent edits' bars tinted, not edits by "you"), mix (fader,
 pan, plug-ins, LUFS and peak from `b`, which runs analyze), comments (the
 thread, an agent's progress line, its choices picked with 1-6, `c` comment,
 enter reply, `a` asks Claude Code headless as the app's Ask Agent does, `k`
-keep and `r` revert the last agent edit via `taste decide`). MIDI tracks show notes per bar against their busiest bar (▁ ▃ ▅ █), and a
+keep and `r` revert the last agent edit via `taste decide`). The arrangement's bars stretch to fill the window (at most 16 columns a bar,
+beats dotted on the ruler once a bar has a column for each; a song too long for that keeps one column a bar and scrolls; Leo
+2026-12-03, "arrangement fills narrow"). MIDI tracks show notes starting in each column against their busiest column (▁ ▃ ▅ █)
+and held notes as ─, and a
 Notes view (4, or Enter on a MIDI track) draws `togeda grid` for the bars in
 view: kit lanes or pitches, velocity as shade. A Plug-ins view (5) lists the
 selected track's chain with each plug-in's main settings by name (space bypass,
