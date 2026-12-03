@@ -185,14 +185,15 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
         for (b, bar) in bars.bar_lines(left, right) {
             if bar.rem_euclid(bar_step) != 0 { continue; }
             let x = snap(x_of(b));
-            // Debossed (Leo 2026-12-02, "can this line be like dembossed?"): a dark hairline with a light one after it.
-            window.paint_quad(fill(rect(x, ay, hair, ah), theme::ca(theme::EDGE, 0.3)));
-            window.paint_quad(fill(rect(x + hair, ay, hair, ah), theme::ca(theme::WHITE, 0.06)));
+            // Debossed (Leo 2026-12-02, "can this line be like dembossed?"), and shared: the dark half before the bar's
+            // place, the light half after it (Leo 2026-12-03, "half line one part one another so it would look seamless").
+            window.paint_quad(fill(rect(x - hair, ay, hair, ah), theme::ca(theme::EDGE, 0.3)));
+            window.paint_quad(fill(rect(x, ay, hair, ah), theme::ca(theme::WHITE, 0.06)));
         }
         if ppb >= 18.0 {
             for (b, _, in_bar, step) in bars.beats(left.floor(), right) {
                 if in_bar != 0 && ppb as f64 * step >= 18.0 {
-                    window.paint_quad(fill(rect(x_of(b), ay, hair, ah), theme::ca(theme::EDGE, 0.06)));
+                    window.paint_quad(fill(rect(snap(x_of(b)) - hair, ay, hair, ah), theme::ca(theme::EDGE, 0.06)));
                 }
             }
         }
@@ -201,8 +202,6 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
             let y = top(i);
             // The line between tracks: a device pixel, half strength (Leo 2026-12-02, "black one is too harsh").
             // Debossed too (Leo 2026-12-02, "maybe dembossed line instead of black one"): dark, then light under it.
-            window.paint_quad(fill(rect(ax, y + th(i) - 2.0 * hair, aw, hair), theme::ca(theme::EDGE, 0.5)));
-            window.paint_quad(fill(rect(ax, y + th(i) - hair, aw, hair), theme::ca(theme::WHITE, 0.06)));
             for k in 0..rows.lanes_of(i) {
                 let ly = ay + rows.lane_top(i, k) - v.y_px;
                 window.paint_quad(fill(rect(ax, ly + rows.lane_h() - 1.0, aw, 1.0), hex(theme::EDGE)));
@@ -227,12 +226,12 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
                         if e1 - e0 < 0.5 { continue; }
                         let (x0, x1) = (e0.max(ax as f64 - 8.0) as f32, e1.min((ax + aw) as f64 + 8.0) as f32);
                         paint_clip(data, &peaks, m.color, m.midi, c, x0, y, x1 - x0, th(i), ax, aw, v.ppb, left, &bars, true, true, quiet(&m.id), None, window, cx);
-                        shared_edges(window, (e0, x0, x1), y, th(i), ax, dpr_px);
+                        clip_start(window, e0, y, th(i), ax, dpr_px, None);
                     }
                 }
             }
             let from = t.clips.partition_point(|c| c.start_beats + data.max_len[i] < left);
-            for c in &t.clips[from..] {
+            for (k, c) in t.clips[from..].iter().enumerate() {
                 if c.start_beats > right {
                     break;
                 }
@@ -247,7 +246,10 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
                 paint_clip(data, &peaks, if ov.sel.contains(&c.id) { picked_color(t.color) } else { t.color }, t.midi, c, x0, y, x1 - x0, th(i), ax, aw, v.ppb, left, &bars, false, false, quiet(&t.id), sel_on(i), window, cx);
                 // The grid's own line over clips at the clip's start and along its bottom, so clips and rows read as one
                 // grid (Leo 2026-12-03, "like between clips can be shared?", then "shared line in too and bottom too?").
-                shared_edges(window, (e0, x0, x1), y, th(i), ax, dpr_px);
+                let joined = (from + k).checked_sub(1).is_some_and(|p| (t.clips[p].start_beats + t.clips[p].len_beats - c.start_beats).abs() < 1e-6);
+                let on_bar = bars.bar_lines(c.start_beats - 1e-6, c.start_beats + 1e-6).iter().any(|(_, b)| b.rem_euclid(bar_step) == 0);
+                // The dark half: the clip before's grid line when they touch, the lane's own bar line when it's there.
+                clip_start(window, e0, y, th(i), ax, dpr_px, if joined { Some(0.18) } else if on_bar { None } else { Some(0.3) });
                 if !c.gain.is_empty() {
                     let head = data.heads.lock().unwrap().get(&c.id).copied().unwrap_or(NAME_H);
                     let cx0 = ex(c.start_beats) as f32;
@@ -370,6 +372,11 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
             // Over a selected clip (light blue) the line is dark, as the grid lines there are (web placeMark `lit`).
             let lit = tracks[i].clips.iter().any(|c| ov.sel.contains(&c.id) && b >= c.start_beats && b < c.start_beats + c.len_beats);
             window.paint_quad(fill(rect(x_of(b), y, 1.0, th(i) - 1.0), Hsla { a: ov.insert_alpha, ..if lit { hex(theme::PAGE) } else { hex(theme::INSERT) } }));
+        }
+        // The line between tracks, once, over the lanes and the clips alike, so it runs unbroken along the row.
+        for i in first..last {
+            if rows.hidden(i) { continue; }
+            row_line(window, ax, aw, top(i) + th(i), hair);
         }
         // A selected clip is drawn a step lighter (S2), no outline; the drag's ghosts.
         let accent = hex(theme::ACCENT);
@@ -935,18 +942,21 @@ fn wrap2(window: &mut Window, s: &str, size: f32, w: f32) -> Vec<String> {
 #[allow(clippy::too_many_arguments)]
 /// A note's x and width in a timeline clip: on device pixels, a hair in from each end, so a note that starts or ends on
 /// a grid or loop line (drawn a hair wide on that pixel) sits beside it, never under it.
-/// A clip's start and bottom edges in the grid's look over clips (a dark device pixel, a light one after it): the
-/// start on its grid line, the bottom on the row line's place, so it meets the empty lane's line exactly.
-fn shared_edges(window: &mut Window, (e0, x0, x1): (f64, f32, f32), y: f32, h: f32, ax: f32, dpr: f64) {
+/// A clip's start edge, shared as the grid's lines are: the dark half on the side before it (the lane's or the clip
+/// before's), the light half on the clip.
+fn clip_start(window: &mut Window, e0: f64, y: f32, h: f32, ax: f32, dpr: f64, dark: Option<f32>) {
+    if e0 < ax as f64 { return; }
     let hair = (1.0 / dpr) as f32;
-    let (dark, light) = (theme::ca(theme::EDGE, 0.18), theme::ca(theme::WHITE, 0.12));
-    if e0 >= ax as f64 {
-        let sx = ((e0 * dpr).round() / dpr) as f32;
-        window.paint_quad(fill(rect(sx, y, hair, h - 2.0 * hair), dark));
-        window.paint_quad(fill(rect(sx + hair, y, hair, h - 2.0 * hair), light));
-    }
-    window.paint_quad(fill(rect(x0, y + h - 2.0 * hair, x1 - x0, hair), dark));
-    window.paint_quad(fill(rect(x0, y + h - hair, x1 - x0, hair), light));
+    let sx = ((e0 * dpr).round() / dpr) as f32;
+    if let Some(a) = dark { window.paint_quad(fill(rect(sx - hair, y, hair, h - hair), theme::ca(theme::EDGE, a))); }
+    window.paint_quad(fill(rect(sx, y, hair, h - hair), theme::ca(theme::WHITE, 0.12)));
+}
+
+/// The line between rows, shared: the dark half the upper row's last device pixel, the light half the next row's
+/// first, the same over clips and empty lanes.
+fn row_line(window: &mut Window, x: f32, w: f32, at: f32, hair: f32) {
+    window.paint_quad(fill(rect(x, at - hair, w, hair), theme::ca(theme::EDGE, 0.5)));
+    window.paint_quad(fill(rect(x, at, w, hair), theme::ca(theme::WHITE, 0.06)));
 }
 
 fn note_px(n0: f64, n1: f64, dpr: f32) -> (f32, f32) {
@@ -1055,13 +1065,13 @@ fn paint_clip(
         for (b, bar) in bars.bar_lines(s0, e0) {
             // Debossed like the grid in the empty lanes: a dark hair, a light one after it.
             if bar.rem_euclid(bar_step) != 0 || b >= e0 || b <= c.start_beats + 1e-9 { continue; }
-            window.paint_quad(fill(rect(bx(b), y0, hair, ch), theme::ca(theme::EDGE, 0.18)));
-            window.paint_quad(fill(rect(bx(b) + hair, y0, hair, ch), theme::ca(theme::WHITE, 0.12)));
+            window.paint_quad(fill(rect(bx(b) - hair, y0, hair, ch), theme::ca(theme::EDGE, 0.18)));
+            window.paint_quad(fill(rect(bx(b), y0, hair, ch), theme::ca(theme::WHITE, 0.12)));
         }
         if ppb64 >= 18.0 {
             for (b, _, in_bar, step) in bars.beats(s0.floor(), e0) {
                 if in_bar != 0 && ppb64 * step >= 18.0 && b < e0 && b > c.start_beats + 1e-9 {
-                    window.paint_quad(fill(rect(bx(b), y0, hair, ch), theme::ca(theme::EDGE, 0.08)));
+                    window.paint_quad(fill(rect(bx(b) - hair, y0, hair, ch), theme::ca(theme::EDGE, 0.08)));
                 }
             }
         }

@@ -981,7 +981,7 @@ follow, add one line here in the same PR.
   body (rows up to 8 px), notes as strong as their velocity, Live's notch in the clip's top edge where the loop (`ml`) starts
   over (Leo 2026-12-03; was a dotted line with notches), a name too long wrapping to more name-bar lines (MIDI clips; the hit test reads `DrawClip.head`). Clips fill
   their grid cells exactly (Leo 2026-12-03, "fit perfectly in the grid", "check all alignments"): square, no gaps, no
-  lines round them, the grid's own debossed line at each clip's start and along its bottom, meeting the row line (Leo 2026-12-03, "i dont like that alignment", "shared line in too and bottom too?");
+  lines round them, every debossed line shared by what it divides: the dark half on the side before or above it, the light half after or below it (grid lines, the row line, a clip's start; the roll's too), the row line the same over clips and lanes (Leo 2026-12-03, "i dont like that alignment", "half line one part one another so it would look seamless");
   notes sit a device pixel beside grid lines, in the waveform's ink; the grid over clips is debossed and under the waveform and
   notes; nothing under Main where it meets the Detail View's edge. Audio clips keep look D.
 - Waveforms like Logic (outer peak + inner RMS); clips solid in track color

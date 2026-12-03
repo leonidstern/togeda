@@ -66,8 +66,8 @@ pub fn paint(f: &Frame, b: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
             // Debossed as the arrangement's track lines: a dark hair, a light one under it; stronger under each C and
             // the scale's root.
             let strong = p.rem_euclid(12) == 0 || f.scale.as_ref().is_some_and(|s| p.rem_euclid(12) == s.0.rem_euclid(12));
-            block(window, ox, oy, x0, y + g.row - 2.0 * hair, x1 - x0, hair, theme::ca(theme::EDGE, if strong { 0.5 } else { 0.2 }));
-            block(window, ox, oy, x0, y + g.row - hair, x1 - x0, hair, theme::ca(theme::WHITE, if strong { 0.06 } else { 0.03 }));
+            block(window, ox, oy, x0, y + g.row - hair, x1 - x0, hair, theme::ca(theme::EDGE, if strong { 0.5 } else { 0.2 }));
+            block(window, ox, oy, x0, y + g.row, x1 - x0, hair, theme::ca(theme::WHITE, if strong { 0.06 } else { 0.03 }));
         }
         // outside the clip
         let (cs, ce) = (g.x(f.clip.0).clamp(KEYS, g.w), g.x(f.clip.1).clamp(KEYS, g.w));
@@ -235,8 +235,9 @@ fn vlines(f: &Frame, window: &mut Window, ox: f32, oy: f32, y0: f32, y1: f32) {
             let x = snap(g.x(t));
             let under = skip > 0.0 && skip * g.ppt >= 6.0 && (t / skip - (t / skip).round()).abs() < 1e-9;
             if x >= KEYS && !under {
-                block(window, ox, oy, x, y0, hair, y1 - y0, theme::ca(theme::EDGE, dark));
-                if light > 0.0 { block(window, ox, oy, x + hair, y0, hair, y1 - y0, theme::ca(theme::WHITE, light)); }
+                // Shared as the arrangement's: the dark half before the place, the light half after it.
+                block(window, ox, oy, x - hair, y0, hair, y1 - y0, theme::ca(theme::EDGE, dark));
+                if light > 0.0 { block(window, ox, oy, x, y0, hair, y1 - y0, theme::ca(theme::WHITE, light)); }
             }
             t += step;
         }
