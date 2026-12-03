@@ -521,6 +521,15 @@ int main() {
             if (r) r->reset();
             got = r ? made(*r, 128, {}, true) : std::vector<MidiEvent>{};
             check(r && has(got, 0, 0x90, 48, 64), "after a reset a seq plays the step it lands on again");
+            // A rule reads the seq's step (`vt`): on step 2 of 4 it adds an octave.
+            const std::string stepRule =
+                "TDV1\nname Steps\nkind midi\nnode rule 1\nin 0 vn vt k2 == k12 * +\nin 1 vv\nin 2 k0\nin 3 k1\nin 4 k0\n"
+                "node seq -\nin 0 k0.25\nin 1 k4\nin 2 k48\nin 3 k0.5\nin 4 k0\nin 5 k1\nsource\n";
+            auto sr = makeDevice(stepRule, 48000, 128, err);
+            got = sr ? made(*sr, 30000, {}, true) : std::vector<MidiEvent>{};
+            check(sr && has(got, 0, 0x90, 48, 64) && has(got, 6000, 0x90, 48, 64) && has(got, 12000, 0x90, 60, 64) && has(got, 18000, 0x90, 48, 64) && has(got, 24000, 0x90, 48, 64),
+                  (std::string("a rule reads the seq's step (") + (sr ? "" : err) + ")").c_str());
+            check(!makeDevice("TDV1\nname S\nnode gain -\nin 0 i vt *\nin 1 k0\noutput 0\nsource\n", 48000, 128, err), "only a MIDI device reads a seq's step");
         }
         // A flood of notes into a MIDI device that repeats each 16 times: no crash, and every note it starts ends.
         {

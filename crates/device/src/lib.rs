@@ -689,6 +689,8 @@ pub const MAX_MODS: usize = 8;
 /// Names a MIDI device's exprs read for each played note: its pitch (MIDI number), velocity (0..1), which repeat
 /// of a rule this is (0..), a fresh random number (0..1) and the song position in quarter notes.
 pub const NOTE_NAMES: &[&str] = &["note", "velocity", "k", "rand"];
+/// What a rule reads besides NOTE_NAMES: the seq's step (an arp's, 0 with neither).
+pub const RULE_NAMES: &[&str] = &["note", "velocity", "k", "rand", "step"];
 /// Rules a MIDI device may have, and repeats a rule may make.
 pub const MAX_RULES: usize = 16;
 pub const MAX_REPEATS: i64 = 64;
@@ -761,7 +763,7 @@ fn midi_rules(src: &str, doc: &toml::Table, params: &[Param], tables: &[(String,
         let mut inputs = Vec::new();
         for (key, d) in [("pitch", "note"), ("velocity", "velocity"), ("delay", "0"), ("when", "1"), ("length", "0")] {
             let t = text(r.get(key), d, key).map_err(|m| at(src, key, m))?;
-            inputs.push(input(key, t, NOTE_NAMES, key)?);
+            inputs.push(input(key, t, RULE_NAMES, key)?);
         }
         let option = format!("{repeat}{}{}", if hold { "h" } else { "" }, if release { "r" } else { "" });
         blocks.push(Block { name: format!("notes{}", blocks.len() + 1), kind: "rule".into(), option, inputs });
@@ -818,10 +820,11 @@ fn namer(n: &str, pidx: &BTreeMap<&str, usize>, bidx: &BTreeMap<&str, usize>) ->
         n => pidx.get(n).map(|i| format!("p{i}")).or_else(|| bidx.get(n).map(|i| format!("n{i}"))) }
 }
 
-/// A MIDI device's names: a table read (`@steps` as `t0`), `step` (a seq's, its repeat slot), else as `namer`.
+/// A MIDI device's names: a table read (`@steps` as `t0`), `step` (the seq's step, `vt`; the arp's in a rule), else as
+/// `namer`.
 fn midi_namer(n: &str, pidx: &BTreeMap<&str, usize>, bidx: &BTreeMap<&str, usize>, tables: &[(String, Vec<f64>)]) -> Option<String> {
     if let Some(t) = n.strip_prefix('@') { return tables.iter().position(|x| x.0 == t).map(|i| format!("t{i}")); }
-    if n == "step" && !pidx.contains_key(n) { return Some("vk".into()); }
+    if n == "step" && !pidx.contains_key(n) { return Some("vt".into()); }
     namer(n, pidx, bidx)
 }
 
@@ -1299,10 +1302,12 @@ rate = 0.25
             [seq]\nrate = 0.5\nsteps = 3\npitch = \"36 + notes[step]\"\nwhen = \"run == 1 && gates[step] > 0\"\n[[notes]]\npitch = \"note + notes[k]\"\nrepeat = 2\n").unwrap();
         let sp = seq.program(None);
         assert!(sp.contains("table notes 0 3 7\ntable gates 1 0 1\n"), "{sp}");
-        assert!(sp.contains("node rule 2\nin 0 vn vk t0 +\n") && sp.contains("node seq -\nin 0 k0.5\nin 1 k3\nin 2 k36 vk t0 +\nin 3 vv\nin 4 k0\nin 5 p0 k1 == vk t1 k0 > and\n"), "{sp}");
+        assert!(sp.contains("node rule 2\nin 0 vn vk t0 +\n") && sp.contains("node seq -\nin 0 k0.5\nin 1 k3\nin 2 k36 vt t0 +\nin 3 vv\nin 4 k0\nin 5 p0 k1 == vt t1 k0 > and\n"), "{sp}");
         assert!(read("name = \"X\"\nkind = \"midi\"\n[seq]\npitch = \"notes[step]\"\n").unwrap_err().contains("no table `notes`"));
         assert!(read("name = \"X\"\nkind = \"midi\"\n[tables]\nt = [1]\n[[notes]]\npitch = \"t\"\n").unwrap_err().contains("read it as t[i]"));
-        assert!(read("name = \"X\"\nkind = \"midi\"\n[[notes]]\npitch = \"step\"\n").unwrap_err().contains("unknown name `step`"));
+        // A rule reads the seq's step (the arp's, or 0 with neither).
+        let st = read("name = \"X\"\nkind = \"midi\"\n[[notes]]\npitch = \"note + (step == 2 ? 12 : 0)\"\n[seq]\npitch = \"48 + step\"\n").unwrap().program(None);
+        assert!(st.contains("in 0 vn vt k2 == k12 k0 sel +\n") && st.contains("in 2 k48 vt +\n"), "{st}");
         assert!(read("name = \"X\"\nkind = \"midi\"\n[seq]\n[arp]\n").unwrap_err().contains("not both"));
         assert!(read("name = \"X\"\n[tables]\nt = [1]\n[blocks]\nout = { kind = \"gain\", input = \"in * t[0]\" }\n").unwrap_err().contains("a `table` block steps through it"));
         // Up to 64 repeats a rule, 256 notes of one played note in all.

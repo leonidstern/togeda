@@ -386,7 +386,8 @@ out  = { kind = "mix", dry = "glue", wet = "echo * 0.3" }
   `velocity` 0..1, `length` in beats (0: half a step) and `when` (a rest or a Run knob: `when = "run == 1 &&
   gates[step] > 0"`), reading `step` (0..steps-1), `note` and `velocity` of the last key played (C3 and 100 until
   one is: keys only transpose it, they don't sound), `rand`, the knobs and tables. Each step goes through the
-  `[[notes]]` rules as an arp step does (ratchets: a rule with `repeat`; a rule finds its step from `beat`).
+  `[[notes]]` rules as an arp step does (ratchets: a rule with `repeat`); a rule reads the seq's `step` too (an
+  arp's: how many steps it played), so a second line can play on other steps: `when = "step % 4 == 2"`.
   `device test` plays a seq on an empty track (`--phrase` adds the test phrase).
   `device test` reports what its test phrase became and any note that never ends: the first 40 notes and how many
   more (`--all` lists every one; `--out notes.mid` or `--out notes.json` writes them all). Made notes on one pitch that

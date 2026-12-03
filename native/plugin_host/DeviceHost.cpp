@@ -70,7 +70,7 @@ bool playsSample(int k) { return k == kSample || k == kGrain || k == kWavetable;
 constexpr int kGrains = 16, kTableCycle = 2048;
 
 enum Op : uint8_t {
-    oConst, oParam, oNode, oIn, oSide, oSr, oBeat, oInL, oInR, oChan, oBpm, oNote, oFreq, oVel, oGate, oPress, oSlide, oVoice, oVoices, oK, oRand,  // push
+    oConst, oParam, oNode, oIn, oSide, oSr, oBeat, oInL, oInR, oChan, oBpm, oNote, oFreq, oVel, oGate, oPress, oSlide, oVoice, oVoices, oK, oRand, oStep,  // push (oStep: a MIDI device's seq or arp step)
     oCached,  // push: a part of the expr that reads only knobs, numbers, sr and bpm, worked out once a block (Program::pre)
     oNeg, oNot, oSin, oCos, oTan, oTanh, oExp, oLog, oLog2, oSqrt, oAbs, oFloor, oCeil, oFract,  // one in
     oDb, oToDb, oMtof, oFtom, oSign, oCc, oTab,  // oTab: a table's value at an index (t.i the table; MIDI devices)
@@ -511,6 +511,7 @@ bool parse(const std::string& text, Program& p, std::string& err) {
                 else if (t == "vc") tok = {oVoices};
                 else if (t == "vk") tok = {oK};
                 else if (t == "vr") tok = {oRand};
+                else if (t == "vt") tok = {oStep};
                 else if (t[0] == 't' && t.size() > 1 && std::isdigit(uint8_t(t[1])) && num(t.substr(1), v) && v >= 0 && v < 16) tok = {oTab, uint16_t(v), 0};
                 else {
                     bool found = false;
@@ -560,15 +561,15 @@ bool parse(const std::string& text, Program& p, std::string& err) {
         if (int(n.in.size()) != kKindInfo[n.kind].inputs) { line = kKindInfo[n.kind].name; return fail("wrong number of inputs"); }
         for (const auto& e : n.in)
             for (const auto& t : e)
-                if ((t.op == oParam && t.i >= p.params.size()) || (t.op == oNode && t.i >= p.nodes.size()) || (t.op == oTab && (t.i >= p.tables.size() || !p.midi))) { line = kKindInfo[n.kind].name; return fail("name out of range"); }
+                if ((t.op == oParam && t.i >= p.params.size()) || (t.op == oNode && t.i >= p.nodes.size()) || (t.op == oTab && (t.i >= p.tables.size() || !p.midi)) || (t.op == oStep && !p.midi)) { line = kKindInfo[n.kind].name; return fail("name out of range"); }
     }
     for (const auto& e : p.mods)
         for (const auto& t : e)
-            if ((t.op == oParam && t.i >= p.params.size()) || (t.op == oNode && t.i >= p.nodes.size()) || t.op == oTab || (t.op >= oNote && t.op <= oRand && !(p.modulator && t.op <= oSlide))) { line = "mod"; return fail("name out of range"); }
+            if ((t.op == oParam && t.i >= p.params.size()) || (t.op == oNode && t.i >= p.nodes.size()) || t.op == oTab || t.op == oStep || (t.op >= oNote && t.op <= oRand && !(p.modulator && t.op <= oSlide))) { line = "mod"; return fail("name out of range"); }
     for (const auto& d : p.shows) {
         if ((d.x >= 0 && size_t(d.x) >= p.params.size()) || (d.y >= 0 && size_t(d.y) >= p.params.size())) { line = "show"; return fail("name out of range"); }
         for (const auto& t : d.e)
-            if ((t.op == oParam && t.i >= p.params.size()) || (t.op == oNode && t.i >= p.nodes.size()) || (t.op >= oNote && t.op <= oRand && !(p.modulator && t.op <= oSlide))) { line = "show"; return fail("name out of range"); }
+            if ((t.op == oParam && t.i >= p.params.size()) || (t.op == oNode && t.i >= p.nodes.size()) || t.op == oStep || (t.op >= oNote && t.op <= oRand && !(p.modulator && t.op <= oSlide))) { line = "show"; return fail("name out of range"); }
     }
     if (!p.shows.empty() && (p.instrument || p.midi)) { line = "show"; return fail("displays are an effect's or a modulator's"); }
     if (!p.mods.empty() && (p.instrument || p.midi)) { line = "mod"; return fail("mods are an effect's or a modulator's"); }
@@ -657,6 +658,7 @@ struct Vals {
     double voice = 0, voices = 0;                  // which voice this is, how many sound (DEV-18)
     const double* cc = nullptr;                    // the controllers heard last, 0..1 (DEV-18)
     double k = 0, rnd = 0;                         // a MIDI device's rule: which repeat, a random number
+    double step = 0;                               // a MIDI device's seq step (or arp step) now
     const std::vector<std::pair<std::string, std::vector<double>>>* tabs = nullptr;  // a MIDI device's tables
     double bpm = 120;                              // the song's tempo here
     const double* cache = nullptr;                 // Program::pre's values this sample (oCached)
@@ -687,6 +689,7 @@ inline double evalExpr(const Expr& e, const Vals& v, int c) DAW_NONBLOCKING {
             case oVoices: st[sp++] = v.voices; break;
             case oK: st[sp++] = v.k; break;
             case oRand: st[sp++] = v.rnd; break;
+            case oStep: st[sp++] = v.step; break;
             case oCached: st[sp++] = v.cache[t.i]; break;
             default: {
                 const int a = arity(t.op);
@@ -1230,6 +1233,7 @@ private:
                 else if (arp->option == "down") i = len - 1 - arpAt_ % len;
                 else if (arp->option == "updown" && len > 1) { const int c = arpAt_ % (2 * len - 2); i = c < len ? c : 2 * len - 2 - c; }
                 else i = arpAt_ % len;
+                v.step = double(arpAt_);
                 ++arpAt_;
                 const Held& h = sorted[i % nHeld_];
                 const int pitch = std::min(127, h.pitch + 12 * (i / nHeld_));
@@ -1249,7 +1253,7 @@ private:
                 if (step == seqStep_) continue;
                 seqStep_ = step;
                 const long n = std::clamp(std::lround(evalExpr(seq->in[1], v, 0)), 1L, 256L);
-                v.k = double(((step % n) + n) % n);
+                v.k = v.step = double(((step % n) + n) % n);  // `vk` too: a seq's step before `vt`
                 v.note = seqNote_;
                 v.vel = seqVel_ / 127.0;
                 v.rnd = rnd01();
