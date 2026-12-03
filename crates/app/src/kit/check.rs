@@ -42,7 +42,7 @@ impl RenderOnce for Checkbox {
             .items_center()
             .gap(px(8.))
             .min_h(px(theme::H_CTL_SM))
-            .text_size(px(theme::T_BASE))
+            .text_size(px(theme::T_XS))
             .text_color(theme::c(theme::FG))
             .child(
                 div()
@@ -59,7 +59,8 @@ impl RenderOnce for Checkbox {
                     .text_color(theme::c(theme::WHITE))
                     .when(on, |d| d.child("✓")),
             )
-            .child(self.label)
+            // A long label wraps between words instead of pushing what sits beside the box out of its row.
+            .child(div().flex_1().min_w_0().child(self.label))
             .when_some(self.on_toggle, |d, f| d.on_click(move |_, w, cx| f(!on, w, cx)))
     }
 }

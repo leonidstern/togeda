@@ -165,7 +165,9 @@ impl Render for DetailBar {
                         self.shown = Some((c.id.clone(), c.name.clone()));
                     }
                 }
-                bar = bar.child(dot(col)).child(div().w(theme::sp(40.)).flex_none().child(self.name.clone()))
+                // As wide as the name (no cut-off words where the bar has room), 160 to 480 px; a longer one scrolls.
+                let name_w = editor_core::detail::name_field_w(c.name.chars().count());
+                bar = bar.child(dot(col)).child(div().w(px(name_w)).min_w(theme::sp(40.)).flex_shrink(1.).child(self.name.clone()))
                     .child(words(format!("on {}", track.map_or("?".to_string(), |t| t.name))));
             }
             (View::Clip, None) => bar = bar.child(words("No clip selected")),

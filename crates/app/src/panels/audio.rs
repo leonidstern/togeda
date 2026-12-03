@@ -5,6 +5,7 @@
 //! many found with Rescan, Safe mode, sleeping, the project's missing ones, the heaviest). MIDI has its own menu of the
 //! same look (MIDI in the info bar, `pop` and `tab_row` here). Short settings text (Leo 2026-11-10): numbers and
 //! settings, a line only where something needs doing.
+use crate::kit::ScrollBar;
 use crate::audio::{self, AudioStatus, BUFFER_SIZES, ENGINE_RATES, HIGH_LATENCY_MS};
 use crate::kit::{theme, Checkbox, Push, Seg, Select};
 use crate::session::Live;
@@ -206,7 +207,7 @@ impl AudioMenu {
                 .child(div().flex_none().text_color(theme::c(theme::FG_2)).child(format!("{bar}.{}", in_bar.floor() as i64)))
                 .child(div().min_w_0().child(audio::drop_text(l))));
         }
-        list
+        list.scroll_bar("drop-rows")
     }
 }
 
@@ -441,6 +442,6 @@ impl Render for AudioMenu {
             .on_key_down(cx.listener(|_, ev: &KeyDownEvent, _, cx| if ev.keystroke.key == "escape" { cx.emit(AudioEvent::Close) }))
             .child(tabs)
             .children(top)
-            .child(div().id("audio-page").flex_1().min_h_0().overflow_y_scroll().child(page))
+            .child(div().id("audio-page").flex_1().min_h_0().overflow_y_scroll().child(page).scroll_bar("audio-page"))
     }
 }
