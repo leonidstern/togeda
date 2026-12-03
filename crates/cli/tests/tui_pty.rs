@@ -130,7 +130,9 @@ fn compare_with(name: &str, keys: &[&str], prep: &dyn Fn(&Path)) -> String {
     let rs = project(&root, "rs");
     prep(&rs);
     let rust = frame(RS, &[], &rs, keys);
-    if let Some(node) = node_cli() {
+    // (the Arrangement stretches its bars since 2026-12-03 and the old Node one doesn't: its frames are checked alone)
+    let arrangement = rust.contains("\x1b[7m 1 Arrangement ");
+    if let Some(node) = node_cli().filter(|_| !arrangement) {
         let js = project(&root, "js");
         prep(&js);
         let n = frame("node", &[node.to_string_lossy().to_string()], &js, keys);
@@ -154,7 +156,24 @@ fn arrangement_frame() {
     let f = compare("arr", &[]);
     let p = plain(&f);
     assert!(p.contains("togeda · Frame · 120 BPM · 4/4"), "{p}");
-    assert!(p.contains("Bass") && p.contains("Keys") && p.contains("│I│Ve"), "{p}");
+    assert!(p.contains("Bass") && p.contains("Keys") && p.contains("│Intro") && p.contains("│Verse"), "{p}");
+}
+
+/// A short song's bars stretch across the window (16 columns a bar at most) with its beats on the ruler; a song too long
+/// for that keeps one column a bar and scrolls.
+#[test]
+fn arrangement_fills_the_width() {
+    // 4 bars in 100 columns: 64 columns for the bars, 16 a bar
+    let p = plain(&compare("fill", &[]));
+    let ruler = p.lines().find(|l| l.starts_with(" bar")).unwrap_or_default().to_string();
+    assert!(ruler.starts_with(" bar       1   ·   ·   ·   2   ·   ·   ·   3   ·   ·   ·   4   ·   ·   ·"), "{p}");
+    // a note starts in a column (█) and is held through the next ones (─)
+    let keys = p.lines().find(|l| l.starts_with(" Keys")).unwrap_or_default();
+    assert!(keys.starts_with(" Keys      █───····"), "{p}");
+    // 200 bars: one column a bar, numbers every 4 bars
+    let long = compare_with("fill-long", &[], &|d: &Path| { togeda(&["midi", d.to_str().unwrap(), "Keys", "--at", "199", "--bars", "2", "--notes", r#"[{"pitch":"C3","at":0,"length":1}]"#]); });
+    let lp = plain(&long);
+    assert!(lp.lines().any(|l| l.starts_with(" bar       1   5   9   13  17")), "{lp}");
 }
 
 #[test]
