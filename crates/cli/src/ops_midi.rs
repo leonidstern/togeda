@@ -174,7 +174,7 @@ fn settings(o: &Open, a: &Args) -> Result<Set> {
     s.length = fnum(a, "length", "length")?.map(|x| js_round(x * 960.0));
     if let Some(gn) = a.str("groove") {
         let sg = song(o);
-        let gs: Vec<Groove> = sg.grooves.iter().filter_map(read_groove).collect();
+        let gs: Vec<Groove> = sg.grooves.iter().filter_map(Groove::read).collect();
         match gs.iter().find(|g| g.name == gn) {
             Some(g) => s.groove = Some(g.clone()),
             None => { let names = gs.iter().map(|g| g.name.clone()).collect::<Vec<_>>().join(", "); bail!("no groove \"{gn}\": {}", if names.is_empty() { "none yet (togeda music <file> --groove-to <project>)".to_string() } else { names }) }
@@ -188,12 +188,6 @@ fn settings(o: &Open, a: &Args) -> Result<Set> {
     s.shift = fnum(a, "shift", "shift")?;
     s.scatter = fnum(a, "scatter", "scatter")?;
     Ok(s)
-}
-/// midiTools.ts readGroove.
-fn read_groove(v: &Value) -> Option<Groove> {
-    let name = v.get("name")?.as_str()?.to_string();
-    let list = |k: &str| -> Option<Vec<f64>> { let a = v.get(k)?.as_array()?; if a.len() != 16 { return None; } a.iter().map(|x| x.as_f64().filter(|f| f.is_finite())).collect() };
-    Some(Groove { name, offsets: list("offsets")?.into_iter().map(|x| x.clamp(-0.5, 0.5)).collect(), accents: list("accents")?.into_iter().map(|x| x.clamp(0.0, 1.0)).collect() })
 }
 
 fn transform_op(o: &mut Open, a: &Args) -> Result<Out> {

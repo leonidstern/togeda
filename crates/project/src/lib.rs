@@ -19,6 +19,7 @@ pub mod inbox;
 pub mod inuse;
 pub mod link;
 pub mod locks;
+pub mod music;
 pub mod peer;
 pub mod read;
 pub mod schema;

@@ -136,6 +136,9 @@ Duration, Transpose).
   third of a step; `--ends` also quantizes note ends; lengths stay otherwise.
 - XF-3: quantize `--groove <name> --feel 0-1` moves notes to the kept groove's 16 offsets and pulls velocities
   toward its accents; an unknown groove is not_found (3) and lists the kept ones.
+- XF-19: quantize (grid or groove) lands exactly where the piano roll's Quantize does (one shared
+  `project::music`): a note half a step from a grid line goes away from the bar line it counts from, and `--ends`
+  with a groove moves each end to its own 16th's place in the groove.
 - XF-4: velocity: a ramp from `--from` (40) to `--to` (120) across the notes' starts (Logic Crescendo).
 - XF-5: spread: velocities around their middle by `--width` % (100 keeps them), `--shift`, `--scatter`
   (seeded per note id); `--of chance` does the same to chance in % (100 % clears it).
@@ -407,7 +410,7 @@ or the clip's `nl`), saved, then the binary run on it. "fake-render": TOGEDA_REN
 | CC-1..6 | integration | MIDI clip; an audio clip |
 | SCALE-1..5 | integration | new project |
 | XF-1..15, XF-17, XF-18 | integration | 1-bar clip with known off-grid notes; scale set for XF-6, XF-12 |
-| XF-2..15 values | unit | `midi::transform` on fixed notes (pure, no project) |
+| XF-2..15, XF-19 values | unit | `midi::transform` on fixed notes (pure, no project) |
 | XF-3 | integration | meta `grooves` written by unit fixture (or `music --groove-to`, mac-only) |
 | XF-16 | integration | `groove save` first (TOGEDA_PATTERNS in temp) |
 | BARS-1..6 | integration | MIDI track, a 2-bar clip |
