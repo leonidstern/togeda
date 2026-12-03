@@ -1456,9 +1456,9 @@ parameters.
 agent in tracks, midi or fx"): `togeda-play` (crates/play) is the app's engine and plug-in host with no window: it opens
 the project as the window does (`editor_core::session`), plays to the Mac's output, watches the .togeda every 300 ms and
 sends the engine the new snapshot (an agent's edit is heard from the next bar), and takes `play [<bar>]`, `stop`,
-`solo <track>|-`, `song <file>|-`, `quit` on stdin (JSON lines with `--json`). It ships in the app's Helpers/cli and
-finds the engine in Contents/Frameworks and the plug-in helper in Helpers. The npm Mac package carries it too, with
-libtogeda_engine.dylib beside it (plug-ins then run in its own process unless /Applications/Togeda.app has the helper).
+`solo <track>|-`, `song <file>|-`, `quit` on stdin (JSON lines with `--json`). It ships only in the npm Mac package,
+with libtogeda_engine.dylib beside it (plug-ins run in its own process unless /Applications/Togeda.app has the helper);
+the Togeda app doesn't carry it (Leo 2026-12-03: CLI users play with togeda-play, app users in the app).
 `togeda play <project>` runs it in a terminal. In `togeda tui` (crates/cli/src/player.rs) Space starts it once and
 plays at once; S solos the selected track; in Comments `l` plays from the first bar the last undecided agent edit
 changed, `[` plays Before (that edit reverted into a temp copy, `song <file>`) and `]` After, `k`/`r` decide and go
