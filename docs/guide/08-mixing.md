@@ -581,21 +581,21 @@ A card shows the first look it finds: the one shared in the project, then
 yours, then the one a device brings in its file, then Auto. Pins stay on top of
 any look.
 
-**Surf looks like presets.** The **Look** line under the sound line steps
-through looks the way the sound line steps through sounds.
+**Pick a look from the foot.** Click **Look:** in the card's foot ("Look: Mine")
+to list its looks.
 
-![The Look line's list](images/card-look-line.png)
+![The card's looks](images/card-look-line.png)
 
-- **‹** and **›** show the previous and next look. The name opens the list:
-  **Auto**, **In This Project**, **Mine** and **Shared With Me** (looks others
-  put in your projects).
-- Only you see a look you step to. **Keep** makes it yours for this plug-in, in
+- The list has **Auto**, **In This Project**, **Mine** and **Shared With Me**
+  (looks others put in your projects), then **Ask for a Look…**, **Save Look…**
+  and **Edit Look**.
+- Only you see a look you pick. **Keep** makes it yours for this plug-in, in
   every project. **Back** goes back.
 - **Save Look…** names the look on the card and keeps it in your looks.
 - Your looks are files in Music/Togeda/Looks, one per plug-in.
 
 **Ask for the card you want.** Pick **Ask Agent for a Look…** in a card's
-**···** menu (or **Ask for a Look…** in the Look list) and say what you want:
+**···** menu (or **Ask for a Look…** in the foot's list) and say what you want:
 "a big Peak Reduction knob with the meter beside it". Claude builds the look
 from your words and the plug-in's parameters, and the card shows it at once.
 

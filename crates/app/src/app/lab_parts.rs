@@ -171,7 +171,7 @@ fn panels() -> Vec<Part> {
             cell("Ask Agent for a Look: the prompt", LOOKS, &["move:1100,400"]).setup(comp_setup).after(ask_prompt),
             cell("Claude's look: Back or Keep", LOOKS, &["move:1100,400"]).setup(comp_setup).after(claude_look),
             cell("Edit Look", LOOKS, &["move:1100,400"]).setup(mine_setup).after(edit_look),
-            cell("The Look line's list", (280.0, 300.0, 1160.0, 530.0), &["move:1100,400"]).setup(mine_setup).after(look_list),
+            cell("The looks' list from the foot", (280.0, 300.0, 1160.0, 530.0), &["move:1100,400"]).setup(mine_setup).after(look_list),
             cell("A big synth with search", LOOKS, &["move:1100,400"]).setup(synth_setup).after(synth_search),
             cell("A big synth's pages", LOOKS, &["move:1100,400"]).setup(synth_setup).after(pick_bass),
         ] },
@@ -421,7 +421,7 @@ pub(super) fn look_list(sh: &mut Shooter, ids: &Ids) -> Result<()> {
                 let _ = editor_core::look::save_named(&d, &editor_core::look::key_of("guide.bassx1", "CLA-76"), &l);
             }
         }
-        p.looks.pop = Some((crate::panels::devices::looks::Pop::Line(t.clone(), "bassx1".into()), (560.0, 400.0)));
+        p.looks.pop = Some((crate::panels::devices::looks::Pop::Line(t.clone(), "bassx1".into()), (640.0, 520.0)));
         cx.notify();
     })
 }

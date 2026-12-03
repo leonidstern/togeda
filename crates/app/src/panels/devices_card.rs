@@ -257,8 +257,8 @@ impl DevicePanel {
                 .on_click(cx.listener(move |p, _, w, cx| { cx.stop_propagation(); p.open_search(&tid, &key, w, cx) })))
         } else { title };
         let sound = (!gear && !s.kit).then(|| self.sound_line(t, s, cx));
-        // AE: the Look line under the sound line.
-        let look_line = cl.as_ref().map(|c| self.look_line(t, s, c, cx));
+        // Save Look…'s name field (the looks' list opens from the foot).
+        let look_line = self.look_line(t, s);
         let (t2, k2) = (t.id.clone(), s.key.clone());
         let stopped_words = format!("{} stopped working ({text}). The track plays without it, in time. Reload makes it again from the project's settings.", shown_name(s));
         let badge = (!text.is_empty()).then(|| crate::info::tip(div().id(SharedString::from(format!("fx-badge-{}", s.key))), if stopped { stopped_words } else { text.clone() }).flex().flex_none().items_center().gap(theme::sp(1.)).px(theme::sp(1.5)).py(theme::sp(0.5))
@@ -344,7 +344,7 @@ impl DevicePanel {
         let text = self.foot(&t.id, &s.key, total, !s.bypass, cx);
         let text = if !text.is_empty() || running { text } else if s.info.is_some() { format!("Saved by {}", s.by) } else if s.state.is_some() || s.state_hash.is_some() { "Saved settings".into() } else { String::new() };
         let says = match &look { Some(looks::FootLook::Says(l)) => Some(l.clone()), _ => None };
-        let text = match says { Some(l) if text.is_empty() || !running => l, Some(l) => format!("{l} · {text}"), None => text };
+        let text = match says.clone() { Some(l) if text.is_empty() || !running => l, Some(l) => format!("{l} · {text}"), None => text };
         let (tid, k2) = (t.id.clone(), s.key.clone());
         let busy = look.as_ref().and_then(|l| self.foot_look_el(t, s, match l { looks::FootLook::Says(x) => looks::FootLook::Says(x.clone()), looks::FootLook::Trying(x) => looks::FootLook::Trying(x.clone()), looks::FootLook::Edit => looks::FootLook::Edit }, narrow, cx));
         let window_button = if narrow {
@@ -357,6 +357,20 @@ impl DevicePanel {
                 .when(running, |d| d.on_click(cx.listener(move |p, _, _, cx| { cx.stop_propagation(); p.open_window(&tid, &k2, cx) })))))
             .map(|d| match busy {
                 Some(b) => d.child(b),
+                // "Look: Mine" opens the card's looks (Leo 2026-12-03, "or in footer look:mine").
+                None if says.is_some() && !s.kit => {
+                    let (t3, k3) = (t.id.clone(), s.key.clone());
+                    d.child(div().flex_1()).child(crate::info::tip(div().id(SharedString::from(format!("fx-looks-{}", s.key))), format!("Looks for {}: Auto, this project's, yours, shared with you; Ask for a Look…, Save Look…, Edit Look", shown_name(s)))
+                        .role(gpui::Role::Button).aria_label(SharedString::from(format!("Looks for {}", shown_name(s))))
+                        .flex().min_w_0().items_center().gap(theme::sp(0.5)).h(px(theme::H_CTL_XS)).px(theme::sp(1.)).rounded(px(theme::R1)).hover(|st| st.bg(theme::ca(theme::WHITE, 0.06)))
+                        .child(div().min_w_0().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_3)).whitespace_nowrap().overflow_hidden().child(text))
+                        .child(icon::glyph(Icon::Chevron, 16).flex_none().text_color(theme::c(theme::FG_3)))
+                        .on_mouse_down(gpui::MouseButton::Left, cx.listener(move |p, ev: &gpui::MouseDownEvent, _, cx| {
+                            cx.stop_propagation();
+                            p.looks.pop = Some((looks::Pop::Line(t3.clone(), k3.clone()), (f32::from(ev.position.x), f32::from(ev.position.y))));
+                            cx.notify();
+                        })))
+                }
                 None => d.child(div().flex_1()).child(div().min_w_0().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_3)).whitespace_nowrap().overflow_hidden().child(text)),
             })
     }

@@ -817,54 +817,18 @@ impl DevicePanel {
         }).detach();
     }
 
-    fn look_step(&mut self, track: &str, key: &str, dir: i64, cx: &mut Context<Self>) {
-        let Some((_, s)) = self.slot_of(track, key, cx) else { return };
-        let list = self.offers(&s, cx);
-        let me = Self::me(track, key);
-        let now = self.looks.trying.get(&me).map(|t| t.label.clone());
-        let at = now.and_then(|n| list.iter().position(|x| x.0 == n)).map_or(if dir > 0 { 0 } else { 0 }, |i| (i as i64 + dir).rem_euclid(list.len() as i64) as usize);
-        let at = if self.looks.trying.contains_key(&me) { at } else if dir > 0 { 1.min(list.len() - 1) } else { list.len() - 1 };
-        let (label, _, look) = list[at].clone();
-        self.look_try(track, key, label, look, cx);
-    }
     pub(crate) fn look_try(&mut self, track: &str, key: &str, label: String, look: Option<Look>, cx: &mut Context<Self>) {
         self.looks.trying.insert(Self::me(track, key), Trying { source: Source::Trying(label.clone()), label, look });
         cx.notify();
     }
 
-    /// The Look line under the sound line (AE): ‹ Look: name ▾ › and, while a look is tried, Keep and Back.
-    pub(super) fn look_line(&mut self, t: &Track, s: &FxSlot, cl: &CardLook, cx: &mut Context<Self>) -> gpui::AnyElement {
+    /// Save Look…'s name field under the sound line (Leo 2026-12-03, "no need look navigator": no Look line; looks
+    /// are listed from the foot's "Look: …" and the ··· menu).
+    pub(super) fn look_line(&mut self, t: &Track, s: &FxSlot) -> Option<gpui::AnyElement> {
         let me = Self::me(&t.id, &s.key);
-        if let Some(f) = self.looks.naming.as_ref().filter(|n| n.0 == me).map(|n| n.1.clone()) {
-            return div().flex().flex_none().items_center().gap(theme::sp(1.)).min_h(theme::sp(5.)).px(theme::sp(1.)).bg(theme::c(theme::FILL_1))
-                .child(words("Save Look", theme::FG_3).flex_none()).child(div().flex_1().min_w_0().child(f)).into_any_element();
-        }
-        let trying = self.looks.trying.get(&me).cloned();
-        let name = trying.as_ref().map(|x| x.label.clone()).unwrap_or_else(|| match &cl.r.source {
-            // Just the name: the foot says where it comes from ("Look: Mine"), so the line stays one line on a narrow card.
-            Source::Auto => "Auto".into(), src => cl.r.name.clone().unwrap_or_else(|| src.word()),
-        });
-        let (t1, k1) = (t.id.clone(), s.key.clone());
-        let (t2, k2) = (t.id.clone(), s.key.clone());
-        let (t3, k3) = (t.id.clone(), s.key.clone());
-        div().relative().flex().flex_wrap().flex_none().items_center().gap_x(theme::sp(0.5)).pr(theme::sp(0.5)).min_h(theme::sp(5.)).bg(theme::c(theme::FILL_1))
-            .child(card::arrow(format!("look-prev-{}", s.key), Icon::Chevron, 90.0, &format!("Previous look for {}", shown_name(s)), false)
-                .on_click(cx.listener(move |p, _, _, cx| { cx.stop_propagation(); p.look_step(&t1, &k1, -1, cx) })))
-            .child(crate::info::tip(div().id(SharedString::from(format!("look-name-{}", s.key))), if trying.is_some() { "A look only you see: Keep makes it yours, Back goes back".to_string() } else { format!("Looks for {}: click to list them (Auto, this project's, yours, shared with you); ‹ and › step through them", shown_name(s)) })
-                .role(gpui::Role::Button).aria_label(SharedString::from(format!("Looks: {name}")))
-                .flex().flex_1().min_w_0().min_h(theme::sp(5.)).items_center().gap(theme::sp(1.)).px(theme::sp(1.))
-                .when(trying.is_some(), |d| d.bg(theme::ca(theme::WHITE, 0.08))).hover(|st| st.bg(theme::ca(theme::WHITE, 0.06)))
-                .child(words("Look", theme::FG_3).flex_none())
-                .child(div().flex_1().min_w_0().py(px(theme::LINE_W)).text_size(px(theme::T_XS)).line_height(px(super::LEAD_XS)).text_color(theme::c(theme::FG)).child(name.clone()))
-                .child(icon::glyph(Icon::Chevron, 16).flex_none().text_color(theme::c(theme::FG_2)))
-                .on_mouse_down(MouseButton::Left, cx.listener(move |p, ev: &MouseDownEvent, _, cx| {
-                    cx.stop_propagation();
-                    p.looks.pop = Some((Pop::Line(t2.clone(), k2.clone()), (f32::from(ev.position.x), f32::from(ev.position.y))));
-                    cx.notify();
-                })))
-            .child(card::arrow(format!("look-next-{}", s.key), Icon::Chevron, -90.0, &format!("Next look for {}", shown_name(s)), false)
-                .on_click(cx.listener(move |p, _, _, cx| { cx.stop_propagation(); p.look_step(&t3, &k3, 1, cx) })))
-            .into_any_element()
+        let f = self.looks.naming.as_ref().filter(|n| n.0 == me).map(|n| n.1.clone())?;
+        Some(div().flex().flex_none().items_center().gap(theme::sp(1.)).min_h(theme::sp(5.)).px(theme::sp(1.)).bg(theme::c(theme::FILL_1))
+            .child(words("Save Look", theme::FG_3).flex_none()).child(div().flex_1().min_w_0().child(f)).into_any_element())
     }
 
     pub(super) fn open_naming(&mut self, track: &str, key: &str, window: &mut Window, cx: &mut Context<Self>) {
@@ -920,6 +884,8 @@ impl DevicePanel {
                 v.push(MenuItem::new("Ask for a Look…", move |w, cx| { let _ = th.update(cx, |p, cx| { p.looks.pop = None; p.open_ask(&t, &k, w, cx) }); }));
                 let (th, t, k) = (this.clone(), track.clone(), key.clone());
                 v.push(MenuItem::new("Save Look…", move |w, cx| { let _ = th.update(cx, |p, cx| { p.looks.pop = None; p.open_naming(&t, &k, w, cx) }); }));
+                let (th, t, k) = (this.clone(), track.clone(), key.clone());
+                v.push(MenuItem::new("Edit Look", move |_, cx| { let _ = th.update(cx, |p, cx| { p.looks.pop = None; p.open_edit(&t, &k, cx) }); }));
                 v
             }
             Pop::Steps(track, key, i) => {
@@ -989,7 +955,7 @@ impl DevicePanel {
         let (t1, k1, t2, k2) = (t.id.clone(), s.key.clone(), t.id.clone(), s.key.clone());
         match f {
             FootLook::Says(_) => None,
-            // Under 4 units the Look line names the look; the foot keeps Back and Keep.
+            // Under 4 units the foot keeps only Back and Keep.
             FootLook::Trying(label) => Some(div().flex().flex_1().min_w_0().items_center().gap(theme::sp(1.))
                 .child(icon::glyph(Icon::Sparkle, 16).flex_none().text_color(theme::c(theme::FG_2)))
                 .when(!narrow, |d| d.child(words(&label, theme::FG_2).min_w_0()))

@@ -1379,6 +1379,7 @@ follow, add one line here in the same PR.
   A card's body is a look on a unit grid (a knob cell, 56 pt; 3 units tall, 1-6 wide, ¼-unit snap) with kit controls only;
   layers: this person's try, Project (slot `lookFile`), Mine (~/Music/Togeda/Looks/<plug-in key>.toml), Device (`[look]`), Auto;
   Configure's knobs are the pins. editor_core::look, togeda_device::look, panels/devices_looks.rs, `togeda look`.
+  No Look line or ‹ › stepping (Leo 2026-12-03, "no need look navigator", "or in footer look:mine"): the foot's "Look: …" opens the looks' list.
 - Plug-in automation (Leo 2026-11-28, "1"): any plug-in parameter has a
   lane (target `fx:<slot>:<param>`, 0..1), opened from the lane's
   right-click Show Plug-in Lane, played by the plug-in host every 128
