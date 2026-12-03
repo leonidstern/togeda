@@ -495,6 +495,8 @@ pub async fn connect_counting(op: &Opened, data_dir: &Path, buffer: u32, loading
                         m.add_from(&port, crate::midi::Played { at: now - a, pos, d });
                     }
                 }
+                // An app with no hardware hub (the headless one) answers hwStatus with "unsupported": no interface, not an error.
+                ServerMsg::Error { for_: Some(f), code: Some(c), .. } if f.starts_with("hw") && c == "unsupported" => {}
                 ServerMsg::Error { code, message, .. } => e2.lock().unwrap().push(format!("{code:?}: {message:?}")),
                 ref hw @ ServerMsg::HwStatus { .. } => p2.store(hw.input_pairs().unwrap_or(0), std::sync::atomic::Ordering::Relaxed),
                 ServerMsg::Plugins { list, hidden, scanning } => {
