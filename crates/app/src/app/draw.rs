@@ -1027,20 +1027,17 @@ fn paint_clip(
         if b > a {
             window.paint_quad(fill(rect(a, y0 + head, b - a, ch - head), hex(theme::SEL_TIME)));
             // The grid through it, dark as on the web (canvas.ts drawSelTime: bars 30 %, beats 14 %), under the waves.
-            let bar_px = (ppb64 * BEATS_PER_BAR) as f32;
-            let bar_step = if bar_px >= 8.0 { 1.0 } else { (8.0 / bar_px).ceil() as f64 };
-            let step = if ppb64 >= 18.0 { 1.0 } else { BEATS_PER_BAR * bar_step };
-            // Only the part on screen: a long clip's selection mustn't walk every beat each paint.
+            // By the project's signatures, as the lanes' grid.
             let beat_at = |x: f32| left + (x - ax) as f64 / ppb64;
-            let mut g = (beat_at(a) / step).ceil() * step;
-            while g < beat_at(b) {
+            let (g0, g1) = (beat_at(a), beat_at(b));
+            let shortest = bars.runs.iter().map(|r| r.len).fold(f64::INFINITY, f64::min);
+            let bar_step = if ppb64 * shortest >= 8.0 { 1 } else { (8.0 / (ppb64 * shortest)).ceil() as i64 };
+            let line = |window: &mut Window, g: f64, alpha: f32| {
                 let x = bx(g);
-                if x > a + 1.0 && x < b {
-                    let major = (g % (BEATS_PER_BAR * bar_step)).abs() < 1e-9;
-                    window.paint_quad(fill(rect(x, y0 + head, 1.0, ch - head), Hsla { a: if major { 0.3 } else { 0.14 }, ..hex(theme::PAGE) }));
-                }
-                g += step;
-            }
+                if x > a + 1.0 && x < b { window.paint_quad(fill(rect(x, y0 + head, 1.0, ch - head), Hsla { a: alpha, ..hex(theme::PAGE) })); }
+            };
+            for (g, bar) in bars.bar_lines(g0, g1) { if bar.rem_euclid(bar_step) == 0 { line(window, g, 0.3); } }
+            if ppb64 >= 18.0 { for (g, _, in_bar, _) in bars.beats(g0.floor(), g1) { if in_bar != 0 { line(window, g, 0.14); } } }
         }
     }
     // The grid again, faint across the clip and under its waveform and notes (Leo 2026-12-02, "dont see there zoomed
