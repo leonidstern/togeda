@@ -345,6 +345,13 @@ pub fn in_units(v: &str) -> bool {
 
 struct Shown { name: String, v: f64, text: String, asked: Option<String> }
 
+/// The values tried to find a value by its words: every step of a stepped parameter (a choice knob's 64 names all
+/// read), else 21 points across.
+fn probe_points(steps: i64) -> Vec<f64> {
+    let n = if (2..=128).contains(&steps) { steps - 1 } else { 20 };
+    (0..=n).map(|i| i as f64 / n as f64).collect()
+}
+
 /// togeda.ts `setParamShown`: a parameter set through the plug-in host so its own text comes back.
 fn set_param_shown(o: &mut Open, tid: &str, tname: &str, s: &FxSlot, want: &str, value: &str) -> Result<Option<Shown>> {
     if host::host_bin().is_none() || s.plugin.starts_with("Hardware:") { return Ok(None); }
@@ -378,10 +385,13 @@ fn set_param_shown(o: &mut Open, tid: &str, tname: &str, s: &FxSlot, want: &str,
                 tried.push((r.0, r.1, n));
                 Ok(tried.len() - 1)
             };
-            for i in 0..=20 { at(&mut h, i as f64 / 20.0, &mut tried)?; }
+            for v in probe_points(par.get("steps").and_then(Value::as_i64).unwrap_or(0)) { at(&mut h, v, &mut tried)?; }
             let named = tried.iter().find(|x| x.1.trim().to_lowercase() == word).or_else(|| tried.iter().find(|x| x.1.to_lowercase().contains(&word))).cloned();
+            let exact = tried.iter().find(|x| x.1.trim().to_lowercase() == word).cloned();
             let has_digit = word.chars().any(|c| c.is_ascii_digit());
-            if goal.is_none() || (named.is_some() && !has_digit) {
+            // A step named exactly as asked ("1/16 T", "Tape") wins over reading the words as a number.
+            if let Some(x) = exact { best = set(&mut h, x.0)?; }
+            else if goal.is_none() || (named.is_some() && !has_digit) {
                 let Some(nm) = named else { bail!("{} never shows \"{value}\" (it goes {} to {})", sv(&par, "name"), tried[0].1, tried[tried.len() - 1].1) };
                 best = set(&mut h, nm.0)?;
             } else {
@@ -667,6 +677,13 @@ pub const OPS_FX: &[Op] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_value_by_its_name_tries_every_choice_of_a_64_choice_knob() {
+        let p = probe_points(64);
+        assert_eq!((p.len(), p[0], p[63]), (64, 0.0, 1.0));
+        assert!((p[17] - 17.0 / 63.0).abs() < 1e-12, "step 18 of 64 is tried exactly");
+        assert_eq!(probe_points(0).len(), 21, "a knob without steps: 21 points across");
+    }
     #[test]
     fn spectrasonics_is_always_the_au_first() {
         let hidden = vec!["AU".to_string()];

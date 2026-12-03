@@ -746,10 +746,10 @@ impl DevicePanel {
         let p = &params[i];
         // Into the picked slot when it holds a parameter and fits this one; else a free place for its own control.
         if let Some(sl) = e.picked.and_then(|j| e.draft.slots.get_mut(j)).filter(|sl| sl.kind.needs_param() && sl.kind != Kind::Xy) {
-            if !sl.kind.fits(p.steps) { sl.kind = lk::auto_kind(p.steps); sl.at[2] = sl.at[2].clamp(sl.kind.info().w.0, sl.kind.info().w.1); sl.at[3] = sl.kind.info().h.0; }
+            if !sl.kind.fits(p.steps) { sl.kind = lk::auto_kind_of(p); sl.at[2] = sl.at[2].clamp(sl.kind.info().w.0, sl.kind.info().w.1); sl.at[3] = sl.kind.info().h.0; }
             sl.param = Some(p.id.clone());
         } else {
-            let k = lk::auto_kind(p.steps);
+            let k = lk::auto_kind_of(p);
             let (w, h) = k.size();
             let placed = lk::apply(&params, &e.draft, false);
             let spot = (0..=((lk::BODY_H - h) / lk::SNAP) as i64).flat_map(|y| (0..=((e.draft.w - w) / lk::SNAP).max(0.0) as i64).map(move |x| [x as f64 * lk::SNAP, y as f64 * lk::SNAP, w, h]))

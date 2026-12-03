@@ -293,7 +293,8 @@ out = { kind = "mix", dry = "in", wet = "sat * db(-duck * env * 4)" }
 - `togeda device blocks` lists the blocks, their inputs and the expr functions. Every input (a unison's
   voices and detune, an lfo's beats too) is a number or an expr in quotes reading params, blocks, `in`,
   `sidechain`, `sr`, `beat`, `bpm` (the tempo: a synced delay is `time = "60000 / bpm / 2"`), `cc(n)`. A
-  choice knob reads as its index from 0 (`mode == 1` is "Tape"). `history` and `counter` blocks build your own
+  choice knob reads as its index from 0 (`mode == 1` is "Tape"); it has 2 to 64 choices (every note value fits:
+  `["1/4", "1/8", "1/16 T"]`), a menu on the card. `history` and `counter` blocks build your own
   filters and step sequencers; `record` loops what it took. To cut lows hard, chain two `hp` filters (an `lp`
   taken away from the signal leaves most of them). To test a switch that should flip mid-signal, try a copy
   reading `beat` instead (a sample's `loop = "beat > 2 ? 1 : 0"`).

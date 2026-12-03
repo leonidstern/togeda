@@ -190,6 +190,10 @@ pub struct Display { pub word: String, pub knobs: Vec<String>, pub band: Option<
 pub fn auto_kind(steps: i64) -> Kind {
     match steps { 2 => Kind::Toggle, 3 => Kind::TwoStep, 4..=16 => Kind::Menu, _ => Kind::Knob }
 }
+/// The same for a parameter as a look sees it: a device's choice knob is a menu up to 64 choices (its names, not a knob).
+pub fn auto_kind_of(p: &ParamData) -> Kind {
+    if !p.choices.is_empty() && (4..=togeda_device::MAX_CHOICES as i64).contains(&p.steps) { Kind::Menu } else { auto_kind(p.steps) }
+}
 fn auto_w(k: Kind) -> f64 { if matches!(k, Kind::TwoStep | Kind::Menu) { 2.0 } else { 1.0 } }
 
 /// A group's key from a name: its first word, or two when the second is a number or one letter ("Band 2", "Osc A").
@@ -227,7 +231,7 @@ fn pack(params: &[ParamData], items: &[(usize, Option<String>)], heading: Option
     let mut out = vec![];
     let mut y = y0;
     if let Some(h) = heading { out.push(Placed::words(Kind::Heading, [0.0, y, w, 0.25], h)); y += 0.25; }
-    let (knobs, smalls): (Vec<_>, Vec<_>) = items.iter().partition(|(i, _)| auto_kind(params[*i].steps) == Kind::Knob);
+    let (knobs, smalls): (Vec<_>, Vec<_>) = items.iter().partition(|(i, _)| auto_kind_of(&params[*i]) == Kind::Knob);
     for row in knobs.chunks(w.max(1.0) as usize) {
         for (n, (i, l)) in row.iter().enumerate() { out.push(Placed { label: l.clone(), ..Placed::of(Kind::Knob, [n as f64, y, 1.0, 1.0], Some(*i)) }); }
         y += 1.0;
@@ -235,7 +239,7 @@ fn pack(params: &[ParamData], items: &[(usize, Option<String>)], heading: Option
     let mut x = 0.0;
     let mut row_open = false;
     for (i, l) in smalls {
-        let k = auto_kind(params[*i].steps);
+        let k = auto_kind_of(&params[*i]);
         let kw = auto_w(k).min(w);
         if x + kw > w + 1e-9 { x = 0.0; y += 0.5; }
         out.push(Placed { label: l.clone(), ..Placed::of(k, [x, y, kw, 0.5], Some(*i)) });
@@ -277,7 +281,7 @@ pub fn auto(params: &[ParamData], pins: &[String], display: Option<&Display>) ->
         let want: Vec<usize> = d.knobs.iter().filter_map(|k| find(params, k)).filter(|i| !pinned.contains(i)).collect();
         let mut x = 0.0;
         for i in want.iter().take(w as usize) {
-            let k = auto_kind(params[*i].steps);
+            let k = auto_kind_of(&params[*i]);
             let (kw, kh) = if k == Kind::Knob { (1.0, 1.0) } else { (1.0, 0.5) };
             slots.push(Placed { label: Some(crate::picture::short_name(&params[*i].name)), ..Placed::of(k, [x, y + if kh < 1.0 { 0.25 } else { 0.0 }, kw, kh], Some(*i)) });
             x += 1.0;
@@ -503,7 +507,7 @@ pub fn prompt(name: &str, words: &str, params: &[ParamData], base: Option<&Look>
         let mut l = format!("{} | {}", p.id, p.name);
         if !p.unit.is_empty() { l += &format!(" | {}", p.unit); }
         if p.steps > 0 { l += &format!(" | {} steps", p.steps); }
-        if !p.choices.is_empty() { l += &format!(" | {}", p.choices.join("/")); }
+        if !p.choices.is_empty() { l += &format!(" | {}", togeda_device::choices_text(&p.choices)); }
         if let Some(g) = &p.group { l += &format!(" | group {g}"); }
         l
     }).collect();
@@ -577,6 +581,17 @@ mod tests {
         // "Band 2 Gain" groups by "Band 2".
         assert_eq!(prefix("Band 2 Gain").as_deref(), Some("Band 2"));
         assert_eq!(prefix("Gain"), None);
+    }
+
+    #[test]
+    fn a_choice_knob_of_up_to_64_is_a_menu_and_a_plain_stepped_knob_stays_a_knob() {
+        let mut rate = p("rate", "Rate", 40);
+        rate.choices = (0..40).map(|i| format!("1/{i}")).collect();
+        let ps = vec![rate, p("semi", "Semitones", 25)];
+        let r = auto(&ps, &[], None);
+        assert_eq!(r.slots.iter().find(|s| s.param == Some(0)).unwrap().kind, Kind::Menu);
+        assert_eq!(r.slots.iter().find(|s| s.param == Some(1)).unwrap().kind, Kind::Knob);
+        assert!(Kind::Menu.fits(64) && !Kind::Menu.fits(65));
     }
 
     #[test]

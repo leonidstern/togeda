@@ -45,7 +45,7 @@ namespace {
 
 constexpr int kMaxRepeats = 64, kRuleNotes = 256;  // a MIDI device's rule's repeats; notes of one played note in all
 constexpr int kRuleHold = 1, kRuleRelease = 2;       // a rule's flags (NodeDesc::sub)
-constexpr int kMaxParams = 32, kMaxNodes = 64, kMaxSlots = 9, kMaxTokens = 256, kStack = 32, kMaxVoices = 16;
+constexpr int kMaxParams = 32, kMaxChoices = 64, kMaxNodes = 64, kMaxSlots = 9, kMaxTokens = 256, kStack = 32, kMaxVoices = 16;
 constexpr double kOutLimit = 4.0;  // +12 dBFS: a device never plays louder
 constexpr double kPi = 3.14159265358979323846;
 
@@ -279,7 +279,7 @@ bool parse(const std::string& text, Program& p, std::string& err) {
             if (p.params.size() >= size_t(kMaxParams)) return fail("too many params");
             p.params.push_back(std::move(d));
         } else if (key == "choice") {
-            if (p.params.empty() || p.params.back().choices.size() >= 16) return fail("choice without a param");
+            if (p.params.empty() || p.params.back().choices.size() >= size_t(kMaxChoices)) return fail("a choice without a param, or more than 64");
             p.params.back().choices.push_back(rest(is));
         } else if (key == "node") {
             std::string k, opt;

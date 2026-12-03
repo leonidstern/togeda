@@ -34,6 +34,8 @@ pub const PLUGIN_ID: &str = "Togeda:Device";
 pub const FORMAT: i64 = 1;
 pub const MAX_BLOCKS: usize = 64;
 pub const MAX_PARAMS: usize = 32;
+/// Choices a choice knob may have (a menu on the card): 64, enough for every note value with dots and triplets.
+pub const MAX_CHOICES: usize = 64;
 pub const MAX_FILE: usize = 64 * 1024;
 /// CPU budget, in rough nanoseconds per stereo sample: 5 % of one core at 48 kHz.
 pub const BUDGET_NS: f64 = 0.05 * 1e9 / 48_000.0;
@@ -180,6 +182,14 @@ pub fn kinds_help() -> String {
     }).collect::<Vec<_>>().join("\n")
 }
 
+/// A choice knob's choices as one line of words: `/` between them, ` | ` when a name has a slash of its own ("1/16 T"),
+/// and past 12 the first six, the last and how many.
+pub fn choices_text(c: &[String]) -> String {
+    let sep = if c.iter().any(|x| x.contains('/')) { " | " } else { "/" };
+    if c.len() <= 12 { return c.join(sep); }
+    format!("{}{sep}…{sep}{} ({} choices)", c[..6].join(sep), c[c.len() - 1], c.len())
+}
+
 fn line_of(src: &str, key: &str) -> Option<usize> {
     src.lines().position(|l| {
         let t = l.trim_start();
@@ -270,7 +280,7 @@ pub fn read(src: &str) -> Result<Device, String> {
             if unit.contains(char::is_whitespace) || unit.len() > 8 { return Err(e("unit is one short word (ms, Hz, dB, %)".into())); }
             let param = if let Some(c) = p.get("choices") {
                 let c: Vec<String> = c.as_array().ok_or_else(|| e("choices is a list of words".into()))?.iter().map(|x| x.as_str().map(|s| one_line(s.to_string()))).collect::<Option<_>>().ok_or_else(|| e("choices is a list of words".into()))?;
-                if c.len() < 2 || c.len() > 16 { return Err(e("2 to 16 choices".into())); }
+                if c.len() < 2 || c.len() > MAX_CHOICES { return Err(e(format!("2 to {MAX_CHOICES} choices"))); }
                 let d = match p.get("default") {
                     None => 0.0,
                     Some(Value::String(s)) => c.iter().position(|x| x == s).ok_or_else(|| e(format!("default `{s}` isn't one of the choices")))? as f64,
@@ -1351,6 +1361,24 @@ out = { kind = \"mix\", dry = \"sq\", wet = \"verb * mix + voices_out * 0\" }\n"
         assert!(read("name = \"X\"\n[blocks]\nout = { kind = \"gain\", db = \"cc(1)\" }\n").unwrap_err().contains("only in an instrument or a modulator"));
         assert!(read("name = \"X\"\nkind = \"modulator\"\n[mods]\na = \"voice\"\n").is_err());
         assert!(read("name = \"X\"\n[blocks]\na = { kind = \"gain\", input = \"out\" }\nout = { kind = \"gain\", input = \"a\" }\n").unwrap_err().contains("no delay or history"));
+    }
+    #[test]
+    fn a_choice_knob_takes_up_to_64_choices() {
+        let names: Vec<String> = (0..64).map(|i| format!("\"{}/{} T\"", 1, i + 1)).collect();
+        let src = |n: usize| format!("name = \"X\"\n[params]\nrate = {{ choices = [{}] }}\n[blocks]\nout = {{ kind = \"gain\", db = \"rate\" }}\n", names[..n].join(", "));
+        let d = read(&src(64)).unwrap();
+        assert_eq!((d.params[0].steps, d.params[0].max), (64, 63.0));
+        assert_eq!(d.params[0].text(63.0), "1/64 T");
+        assert_eq!(d.program(None).matches("\nchoice ").count(), 64);
+        let mut more = names.clone();
+        more.push("\"one more\"".into());
+        let e = read(&format!("name = \"X\"\n[params]\nrate = {{ choices = [{}] }}\n[blocks]\nout = {{ kind = \"gain\", db = \"rate\" }}\n", more.join(", "))).unwrap_err();
+        assert!(e.contains("2 to 64 choices"), "{e}");
+        // Names with a slash read apart in a list.
+        assert_eq!(choices_text(&["Free".into(), "Sync".into()]), "Free/Sync");
+        assert_eq!(choices_text(&["1/4".into(), "1/8".into(), "1/16 T".into()]), "1/4 | 1/8 | 1/16 T");
+        let many: Vec<String> = (1..=40).map(|i| format!("S{i}")).collect();
+        assert_eq!(choices_text(&many), "S1/S2/S3/S4/S5/S6/…/S40 (40 choices)");
     }
     #[test]
     fn a_knob_nothing_reads_is_named() {

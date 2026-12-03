@@ -40,7 +40,7 @@ fn check_at(src: &str, file: &Path, old: Option<&str>) -> Result<Device> { devic
 fn count(n: usize, what: &str) -> String { format!("{n} {what}{}", if n == 1 { "" } else { "s" }) }
 
 fn summary(d: &Device) -> String {
-    let knobs = d.params.iter().map(|p| if p.choices.is_empty() { format!("{} {}", p.label, p.text(p.default)) } else { format!("{} {}", p.label, p.choices.join("/")) }).collect::<Vec<_>>();
+    let knobs = d.params.iter().map(|p| if p.choices.is_empty() { format!("{} {}", p.label, p.text(p.default)) } else { format!("{} {}", p.label, device::choices_text(&p.choices)) }).collect::<Vec<_>>();
     let knobs = if knobs.is_empty() { "none".into() } else { knobs.join(", ") };
     if d.kind == "midi" {
         let rules = d.blocks.iter().filter(|b| b.kind == "rule").count();
@@ -479,6 +479,12 @@ mod tests {
         assert_eq!(j["notes"].as_array().unwrap().len(), 100);
         assert_eq!(j["notes"][1]["startBeats"].as_f64(), Some(1.0));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+    #[test]
+    fn choice_names_with_a_slash_read_apart_in_check() {
+        let d = device::read("name = \"X\"\n[params]\nrate = { choices = [\"1/4\", \"1/8\", \"1/16 T\"] }\nmode = { choices = [\"Free\", \"Sync\"] }\n[blocks]\nout = { kind = \"gain\", db = \"rate + mode\" }\n").unwrap();
+        let s = summary(&d);
+        assert!(s.contains("Rate 1/4 | 1/8 | 1/16 T, Mode Free/Sync"), "{s}");
     }
     #[test]
     fn test_words_name_notes_beats_and_counts() {

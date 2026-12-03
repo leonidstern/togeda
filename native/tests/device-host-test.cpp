@@ -1002,6 +1002,22 @@ int main() {
         std::printf("  (zero crossings in 0.4 s: speed 1 %d, speed 2 %d)\n", cg, cu);
         check(cg > 0 && cu > cg * 17 / 10 && cu < cg * 23 / 10 && wobble(up, 24000, 43200) < 1.6, "grains at speed 2 play an octave up without catching the head");
     }
+    {  // ---- a choice knob of 64 choices: each reads as its name, "1/16 T" too ----
+        std::string prog = "TDV1\nname C\nparam rate 0 63 0 lin 64 - Rate\n", e4;
+        for (int i = 0; i < 64; ++i) prog += "choice 1/" + std::to_string(i + 1) + " T\n";
+        prog += "node gain -\nin 0 i\nin 1 p0\noutput 0\nsource\n";
+        auto p = makeDevice(prog, 48000, 128, e4);
+        check(p != nullptr, (std::string("a choice knob of 64 choices loads") + (e4.empty() ? "" : ": " + e4)).c_str());
+        if (p) {
+            p->setParam(0, 1.0f);
+            float v = 0;
+            std::string text;
+            p->paramValue(0, v, text);
+            check(text == "1/64 T" && p->params()[0].steps == 64, "its last choice reads as its name");
+        }
+        check(!makeDevice("TDV1\nparam m 0 1 0 lin 2 - M\n" + [] { std::string c; for (int i = 0; i < 65; ++i) c += "choice x\n"; return c; }() + "source\n", 48000, 128, e4),
+              "65 choices are refused");
+    }
     std::printf(failures ? "%d failed\n" : "all passed\n", failures);
     return failures ? 1 : 0;
 }

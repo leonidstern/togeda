@@ -40,7 +40,7 @@ pub const KINDS: &[KindInfo] = &[
     KindInfo { kind: Kind::LargeKnob, word: "large-knob", label: "Large Knob", w: (2.0, 2.0), h: (2.0, 2.0), holds: "any parameter, 2 x 2" },
     KindInfo { kind: Kind::Toggle, word: "toggle", label: "Toggle", w: (1.0, 2.0), h: (0.5, 0.5), holds: "a parameter with 2 steps" },
     KindInfo { kind: Kind::TwoStep, word: "two-step", label: "Two-Step", w: (1.0, 2.0), h: (0.5, 0.5), holds: "a parameter with 2 or 3 steps" },
-    KindInfo { kind: Kind::Menu, word: "menu", label: "Menu", w: (1.0, 2.0), h: (0.5, 0.5), holds: "a parameter with 2 to 16 steps" },
+    KindInfo { kind: Kind::Menu, word: "menu", label: "Menu", w: (1.0, 2.0), h: (0.5, 0.5), holds: "a parameter with 2 to 16 steps, or a choice knob of up to 64" },
     KindInfo { kind: Kind::Field, word: "field", label: "Field", w: (1.0, 2.0), h: (0.5, 0.5), holds: "any parameter: its name and value, drag to change" },
     KindInfo { kind: Kind::Meter, word: "meter", label: "Meter", w: (1.0, 1.0), h: (2.0, 3.0), holds: "any parameter as a level; squash = true hangs it from the top (gain reduction)" },
     KindInfo { kind: Kind::Xy, word: "xy", label: "XY", w: (2.0, 2.0), h: (2.0, 2.0), holds: "two parameters without steps: param across, param_y up" },
@@ -65,7 +65,7 @@ impl Kind {
         match self {
             Kind::Toggle => steps == 2,
             Kind::TwoStep => steps == 2 || steps == 3,
-            Kind::Menu => (2..=16).contains(&steps),
+            Kind::Menu => (2..=crate::MAX_CHOICES as i64).contains(&steps),
             Kind::Xy => steps == 0 || steps > 16,
             _ => true,
         }
@@ -280,7 +280,7 @@ pub fn format_help() -> String {
 name = \"<what the Look line calls it>\"\nsize = [<units across 1-6>, 3]\n[[slot]]  (one per control)\nat = [x, y, w, h]  (units; w and h may be left out for the control's own size)\ncontrol = \"<kind>\"\nparam = \"<parameter id>\"\n\
 Kinds (w x h in units, what they hold):\n");
     for k in KINDS { o += &format!("  {:<11} {} x {}  {}\n", k.word, span(k.w), span(k.h), k.holds); }
-    o += "Rules: slots don't overlap and stay inside the card; a parameter is named by its id; steps decide what fits (2: toggle, 3: two-step, 4-16: menu, the rest knobs, fields, meters); \
+    o += "Rules: slots don't overlap and stay inside the card; a parameter is named by its id; steps decide what fits (2: toggle, 3: two-step, 4-16 or a choice knob: menu, the rest knobs, fields, meters); \
 an xy takes param and param_y; a heading takes text; a meter may take squash = true; nothing else can be drawn.\n";
     o
 }
