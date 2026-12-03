@@ -113,36 +113,25 @@ pub fn build_snapshot_with(song: &Song, tl: &Project, rate: u32, frames: &HashMa
 
 /// What the snapshot is built from (`build_snapshot_with` without the last step).
 pub fn snapshot_input(song: &Song, tl: &Project, rate: u32, frames: &HashMap<String, f64>, patch: impl FnOnce(&mut snapshot::SnapshotInput)) -> snapshot::SnapshotInput {
-    let mut input = snapshot::adapter::from_project(tl, rate as f64, &|h| frames.get(h).copied());
-    input.note_seed = 1; // Engine.noteSeed starts at 1; the live session rerolls it on each play
     let by_id: HashMap<&str, &project::types::Track> = song.tracks.iter().map(|t| (t.id.as_str(), t)).collect();
-    for t in &mut input.tracks {
-        if let Some(s) = by_id.get(t.id.as_str()) {
-            t.volume_db = s.volume_db;
-            t.pan = s.pan;
-            t.mute = s.mute;
-            t.off = s.off;
-            t.safe = s.safe;
-            // An instrument first on a MIDI track plays the notes (and hears the lanes), not the test tone.
-            t.instrument = s.midi && s.fx.first().is_some_and(|f| f.inst && !crate::chains::fx_off(s, f));
-            // A kit's muted pads (and, with a solo on, every pad not soloed) make no sound (model.ts `quietPads`).
-            t.quiet_pitches = s.fx.iter().find(|f| f.kit && !f.bypass).map(crate::kitpads::quiet_pitches).unwrap_or_default();
-        }
-    }
-    mix_of(song, &mut input);
-    // The sounds an agent offered for clips: their lengths are known, so one can be heard without a rebuild.
-    for h in crate::offers::files_of(song) {
-        if let Some(f) = frames.get(&h) { input.files.entry(h).or_insert(*f); }
-    }
-    // The tempo map: clips, notes and automation land on its frames, and warped clips render through it.
-    if let Some(m) = &song.tempo { input.bpm = m.bpm0; input.tempo = m.points.clone(); }
-    snapshot::autos::apply(song, &mut input); // volume and pan lanes in Read (lanes/)
     let scale = rate as f64 / song.rate.max(1.0);
     let fpt = (60.0 / 120.0 / project::PPQ) * rate as f64;
     let fpt_song = (60.0 / 120.0 / project::PPQ) * song.rate;
     let by_clip: HashMap<&str, &project::types::Clip> = song.clips.iter().map(|c| (c.id.as_str(), &**c)).collect();
-    for c in &mut input.clips {
-        let Some(sc) = by_clip.get(c.id.as_str()) else { continue };
+    // One pass: each track and clip row is made from the timeline view and finished from the full reader as it goes.
+    let mut input = snapshot::adapter::from_project_with(tl, rate as f64, &|h| frames.get(h).copied(), &mut |t| {
+        let Some(s) = by_id.get(t.id.as_str()) else { return };
+        t.volume_db = s.volume_db;
+        t.pan = s.pan;
+        t.mute = s.mute;
+        t.off = s.off;
+        t.safe = s.safe;
+        // An instrument first on a MIDI track plays the notes (and hears the lanes), not the test tone.
+        t.instrument = s.midi && s.fx.first().is_some_and(|f| f.inst && !crate::chains::fx_off(s, f));
+        // A kit's muted pads (and, with a solo on, every pad not soloed) make no sound (model.ts `quietPads`).
+        t.quiet_pitches = s.fx.iter().find(|f| f.kit && !f.bypass).map(crate::kitpads::quiet_pitches).unwrap_or_default();
+    }, &mut |c| {
+        let Some(sc) = by_clip.get(c.id.as_str()) else { return };
         c.span.o = (sc.span.o * scale).round();
         c.span.n = (sc.span.n * scale).round();
         c.gain_db = sc.gain_db;
@@ -180,7 +169,16 @@ pub fn snapshot_input(song: &Song, tl: &Project, rate: u32, frames: &HashMap<Str
             c.cc_lanes = sc.cc.clone();
             c.ml = sc.ml;
         }
+    });
+    input.note_seed = 1; // Engine.noteSeed starts at 1; the live session rerolls it on each play
+    mix_of(song, &mut input);
+    // The sounds an agent offered for clips: their lengths are known, so one can be heard without a rebuild.
+    for h in crate::offers::files_of(song) {
+        if let Some(f) = frames.get(&h) { input.files.entry(h).or_insert(*f); }
     }
+    // The tempo map: clips, notes and automation land on its frames, and warped clips render through it.
+    if let Some(m) = &song.tempo { input.bpm = m.bpm0; input.tempo = m.points.clone(); }
+    snapshot::autos::apply(song, &mut input); // volume and pan lanes in Read (lanes/)
     // Takes play through the comp, at the model's own ticks (the timeline's beats are rounded).
     input.comps = song.tracks.iter().filter(|t| !t.lanes.is_empty()).flat_map(|t| {
         project::edit::Editor::comp_pieces(song, t, None).into_iter().map(|(c, s, e)| snapshot::input::CompIn { track: t.id.clone(), clip: c.id.clone(), s, e })
@@ -253,8 +251,6 @@ pub struct Live {
     pub unknown_files: Vec<String>,
     /// Files in Audio Files the app couldn't read ("<file>: <why>"), skipped so the project still opens.
     pub unreadable: Vec<String>,
-    /// What the snapshot writer says it can't carry yet (kept for display).
-    pub gaps: Vec<String>,
     pub snapshot_bytes: usize,
     /// Frames of each sound by hash (at the device's rate), kept to rebuild the snapshot after an edit; files
     /// dropped in later are added (`import`).
@@ -558,7 +554,6 @@ pub async fn connect_counting(op: &Opened, data_dir: &Path, buffer: u32, loading
         imported,
         unknown_files,
         unreadable,
-        gaps: built.gaps.clone(),
         snapshot_bytes: built.bytes.len(),
         frames: Mutex::new(frames),
         meters,

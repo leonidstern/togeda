@@ -17,7 +17,7 @@ The root view owns both and does three things:
    to the app (`nativeLive`, linear, the snapshot track's index); the doc write comes on release and resends.
 
 Launch pieces are made 90 s ahead; `set_transport` emits `MixEvent::Launch` again when they run low, so step 3 keeps
-them coming. Launched MIDI clips play their notes (`LaunchPiece::notes`); warped ones are listed in `Built::gaps` for now.
+them coming. Launched MIDI clips play their notes (`LaunchPiece::notes`); warped ones play their renders.
 
 The snapshot carries the whole mix (`session::build_snapshot_with`): group and VCA tracks, returns, sends, each
 track's Output and Main's volume, so sends and returns sound in Native.
