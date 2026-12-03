@@ -237,6 +237,9 @@ follow, add one line here in the same PR.
   "…" plus a tooltip where space allows (wrap to two lines instead, breaking
   between words). Tooltips may exist as extras, nothing may depend on them.
   The info bar at the bottom explains what is under the pointer.
+  Names never reflow a layout (Leo 2026-12-03, "do not change panel bc of text cut text, look how live and others
+  solve it"): a track or plug-in name in a header, a name in a button (Ask Claude about …) or a box's words stay on one line
+  ending in "…" as in Live, Bitwig and Logic; the info bar names the track whole (design-system.md rule 7).
 - **No native browser controls**: no `<select>`, visible checkbox/radio
   inputs, `<progress>`, resizable `<textarea>` or browser right-click menu.
   Use the kit in `web/src/ui/kit.tsx` (Select, Checkbox, Radio, Push, Tool,
@@ -286,6 +289,9 @@ follow, add one line here in the same PR.
   #8cff5a. Selected time is light blue with the grid through it. Hover is a
   very subtle brightness change. Scrollbars 4 px, square.
 - Pop-ups are at least as wide as their button, same font size.
+- Sheets and confirmations sit in the middle of the window (Leo 2026-12-03, "confirmation modals … should be in central
+  screen pls not in top or from where"): every one is `kit::sheet` (Versions' Delete and Restore too), a sheet taller
+  than the window keeps its title and scrolls.
 - Short settings text (Leo 2026-11-10, "suppose user know details"): menus and popovers
   like the Audio menu show settings and numbers, and a line only where something needs doing
   (a short warning); explanations live in the guide.

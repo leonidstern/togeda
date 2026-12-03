@@ -586,7 +586,7 @@ impl SidePanel {
             .into_any_element()
     }
 
-    /// The Chat's box at the panel's foot (web ChatBox): the words wrap in a two-line box, a pin button for Pin a
+    /// The Chat's box at the panel's foot (web ChatBox): the words wrap in a two-line box (its empty words on one line), a pin button for Pin a
     /// Comment…, then Send and Ask Agent (Answer Claude while the agent's answer is the newest message).
     fn composer(&self, ask_label: Option<String>, review_ask: Option<String>, review_note: Option<SharedString>, window: &mut Window, cx: &mut Context<Self>) -> gpui::AnyElement {
         use crate::kit::icon::{button_said, Icon};
@@ -610,15 +610,16 @@ impl SidePanel {
                 .cursor_text()
                 .on_click(move |_, window, cx| { let h = field.read(cx).focus_handle(cx); window.focus(&h, cx); })
                 .child(self.field.clone())
-                // The box's words, wrapped, while it is empty (a one-line field would cut them).
-                .when(empty, |d| d.child(div().absolute().top_0().left_0().right_0().px(theme::sp(2.)).py(theme::sp(1.5)).text_size(px(theme::T_BASE)).text_color(theme::c(theme::FG_3)).child(words))))
-            .child(div().flex().items_center().gap(theme::sp(1.5))
+                // The box's words while it is empty, on one line cut with "…": a long track name never makes them a
+                // second line (Leo 2026-12-03, "same here").
+                .when(empty, |d| d.child(div().absolute().top_0().left_0().right_0().px(theme::sp(2.)).py(theme::sp(1.5)).text_size(px(theme::T_BASE)).text_color(theme::c(theme::FG_3)).truncate().child(words))))
+            .child(div().flex().items_center().gap(theme::sp(1.5)).min_w_0()
                 .child(button_said("pin", Icon::Pin, "Pin a Comment…", self.picker, false, "Pin a Comment…: on the selection, a clip or the playhead")
                     .on_click(cx.listener(|this, _, _, cx| { this.picker = !this.picker; cx.notify(); })))
                 .child(div().flex_1())
                 .child(Push::new("send", "Send").small().info("Send: posts it in the Chat").tone(if ask_label.is_some() || review_ask.is_some() { Tone::Plain } else { Tone::Main }).disabled(empty).on_click(cx.listener(|this, _, _, cx| this.send(false, cx))))
-                .when_some(ask_label, |d, l| d.child(Push::new("ask-agent", l.clone()).small().info(if l.starts_with("Answer") { format!("{l}: sends it to the agent, who goes on where it was") } else { "Ask Agent: sends it and starts Claude Code on this project to answer (its edits come in here, to Revert or Keep)".into() }).tone(if review_ask.is_some() { Tone::Plain } else { Tone::Main }).disabled(empty).on_click(cx.listener(|this, _, _, cx| this.send(true, cx)))))
-                .when_some(review_ask, |d, l| d.child(Push::new("answer-review", l).small().tone(Tone::Main).disabled(empty || self.review_sending()).on_click(cx.listener(|this, _, _, cx| this.answer_review(cx))))))
+                .when_some(ask_label, |d, l| d.child(Push::new("ask-agent", l.clone()).small().shrink().info(if l.starts_with("Answer") { format!("{l}: sends it to the agent, who goes on where it was") } else { "Ask Agent: sends it and starts Claude Code on this project to answer (its edits come in here, to Revert or Keep)".into() }).tone(if review_ask.is_some() { Tone::Plain } else { Tone::Main }).disabled(empty).on_click(cx.listener(|this, _, _, cx| this.send(true, cx)))))
+                .when_some(review_ask, |d, l| d.child(Push::new("answer-review", l).small().shrink().tone(Tone::Main).disabled(empty || self.review_sending()).on_click(cx.listener(|this, _, _, cx| this.answer_review(cx))))))
             .into_any_element()
     }
 }
@@ -635,8 +636,9 @@ impl SidePanel {
         let doc = self.doc.clone();
         Some(div().flex().items_center().gap(theme::sp(1.5)).mx(theme::sp(2.5)).mb(theme::sp(1.)).px(theme::sp(2.)).h(px(theme::H_CTL_SM)).flex_none()
             .rounded(px(theme::R2)).bg(theme::c(theme::FILL_2)).text_size(px(theme::T_XS))
-            .child(div().font_weight(FontWeight::MEDIUM).text_color(theme::c(theme::FG)).child(format!("Only {name}")))
-            .child(div().flex_1().text_color(theme::c(theme::FG_2)).child(format!("{shown} of {total}")))
+            .child(div().min_w_0().flex_shrink(1.).truncate().font_weight(FontWeight::MEDIUM).text_color(theme::c(theme::FG)).child(format!("Only {name}")))
+            .child(div().flex_none().whitespace_nowrap().text_color(theme::c(theme::FG_2)).child(format!("{shown} of {total}")))
+            .child(div().flex_1())
             .child(crate::info::tip(div().id("narrow-off").px(theme::sp(1.)).rounded(px(theme::R1)).text_color(theme::c(theme::FG)).hover(|s| s.bg(theme::c(theme::FILL_3))).child("×"), "Show the whole project's Chat again")
                 .on_click(move |_, _, cx| doc.update(cx, |d, cx| { d.narrow = None; cx.notify(); })))
             .into_any_element())
