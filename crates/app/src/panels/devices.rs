@@ -310,7 +310,7 @@ impl DevicePanel {
         self.live = Some(live);
         self
     }
-    /// Each plug-in's status line under its title: (line, a problem, stopped so Reload shows). None: no app.
+    /// Each plug-in's status line under its title: (line, a problem, stopped or didn't load, so Reload shows). None: no app.
     fn badge(&self, track: &str, key: &str, cx: &gpui::App) -> Option<(String, bool, bool)> {
         let live = self.live.as_ref()?;
         let Some(live) = live(cx) else { let (l, b) = chains::badge(false, false, None); return Some((l, b, false)) };
@@ -319,7 +319,8 @@ impl DevicePanel {
         let unlinked = c.unlinked.contains(track);
         let st = c.slot(track, key);
         let (l, b) = chains::badge(true, unlinked, st);
-        Some((l, b, !unlinked && st.is_some_and(|s| s.status == "stopped")))
+        // A plug-in that didn't load gets Reload too (Leo 2026-12-03: Pro-Q 3's "process ended" card had no way back).
+        Some((l, b, !unlinked && st.is_some_and(|s| s.status == "stopped" || s.status == "failed")))
     }
     fn reload(&self, track: &str, key: &str, cx: &gpui::App) {
         if let Some(live) = self.live.as_ref().and_then(|f| f(cx)) {

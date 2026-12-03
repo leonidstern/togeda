@@ -23,12 +23,12 @@ fn node_cli() -> Option<PathBuf> {
     let p = PathBuf::from(std::env::var("TOGEDA_NODE").ok()?);
     if !p.exists() { return None; }
     let h = scratch("probe");
-    let ok = Command::new("node").arg(&p).arg("help").env("HOME", &h).env("TOGEDA_AUTOSERVE", "0").env("TOGEDA_NO_SERVE", "1").output().is_ok_and(|o| o.status.success());
+    let ok = Command::new("node").arg(&p).arg("help").env("HOME", &h).env("TOGEDA_AUTOSERVE", "0").env("TOGEDA_PLUGIN_FORMATS", "test").env("TOGEDA_NO_SERVE", "1").output().is_ok_and(|o| o.status.success());
     let _ = std::fs::remove_dir_all(&h);
     ok.then_some(p)
 }
 fn togeda(args: &[&str]) -> String {
-    let r = Command::new(RS).args(args).env("TOGEDA_NO_WINDOW", "1").env("TOGEDA_AUTOSERVE", "0").env("TOGEDA_AGENT", "you").output().unwrap();
+    let r = Command::new(RS).args(args).env("TOGEDA_NO_WINDOW", "1").env("TOGEDA_AUTOSERVE", "0").env("TOGEDA_PLUGIN_FORMATS", "test").env("TOGEDA_AGENT", "you").output().unwrap();
     assert!(r.status.success(), "{args:?}: {}", String::from_utf8_lossy(&r.stderr));
     String::from_utf8_lossy(&r.stdout).to_string()
 }
@@ -66,7 +66,7 @@ fn frame_env(cmd: &str, pre: &[String], dir: &Path, keys: &[&str], env: &[(&str,
     std::fs::set_permissions(bin.join("afplay"), std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
     let render = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fake-render/fake-render.sh");
     c.env("PATH", format!("{}:{}", bin.display(), std::env::var("PATH").unwrap_or_default())).env("TOGEDA_RENDER", render).env("TOGEDA_PLAY", "0"); // (the bounce path: no live player here)
-    c.args(pre).arg("tui").arg(dir).env("HOME", &home).env("TERM", "xterm-256color").env("COLORTERM", "truecolor").env("TOGEDA_NO_WINDOW", "1").env("TOGEDA_AUTOSERVE", "0").env("TOGEDA_NO_SERVE", "1").env_remove("NO_COLOR").env_remove("TOGEDA_GUARD");
+    c.args(pre).arg("tui").arg(dir).env("HOME", &home).env("TERM", "xterm-256color").env("COLORTERM", "truecolor").env("TOGEDA_NO_WINDOW", "1").env("TOGEDA_AUTOSERVE", "0").env("TOGEDA_PLUGIN_FORMATS", "test").env("TOGEDA_NO_SERVE", "1").env_remove("NO_COLOR").env_remove("TOGEDA_GUARD");
     for (k, v) in env { c.env(k, v); }
     unsafe {
         c.stdin(Stdio::from_raw_fd(libc::dup(slave))).stdout(Stdio::from_raw_fd(libc::dup(slave))).stderr(Stdio::from_raw_fd(libc::dup(slave)));
@@ -264,7 +264,7 @@ fn live_player_and_ask_here() {
     assert!(lines.iter().any(|l| l.starts_with("song ") && l.ends_with("-before.togeda")), "{said}");
     assert!(lines.contains(&"song -"), "{said}");
     assert!(plain(&f).contains("asked Claude") || plain(&f).contains("Claude answered"), "{}", plain(&f));
-    let c = Command::new(RS).args(["comments", dir.to_str().unwrap()]).env("TOGEDA_AUTOSERVE", "0").env("TOGEDA_NO_SERVE", "1").output().unwrap();
+    let c = Command::new(RS).args(["comments", dir.to_str().unwrap()]).env("TOGEDA_AUTOSERVE", "0").env("TOGEDA_PLUGIN_FORMATS", "test").env("TOGEDA_NO_SERVE", "1").output().unwrap();
     let c = String::from_utf8_lossy(&c.stdout);
     assert!(c.contains("too loud?") && c.contains("Audio 1"), "{c}");
 }

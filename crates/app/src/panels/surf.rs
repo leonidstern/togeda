@@ -171,7 +171,7 @@ impl DevicePanel {
                 }
             }).await;
             let _ = this.update(cx, |p, cx| {
-                let next = match got { Ok(Ok(l)) => Listed::Ready(l), Ok(Err(e)) => Listed::Failed(e.to_string()), Err(e) => Listed::Failed(e.to_string()) };
+                let next = match got { Ok(Ok(l)) => Listed::Ready(l), Ok(Err(e)) => Listed::Failed(list_failed(&e.to_string())), Err(e) => Listed::Failed(list_failed(&e.to_string())) };
                 if matches!(next, Listed::Failed(_)) { p.surf.lists.remove(&key); if let Listed::Failed(w) = &next { p.surf.says.insert((String::new(), key.clone()), w.clone()); } } else { p.surf.lists.insert(key.clone(), next); }
                 if let Some((t, k, dir)) = p.surf.pending.take() { p.surf_step(&t, &k, dir, cx); }
                 cx.notify();
@@ -468,7 +468,7 @@ impl DevicePanel {
             .when(empty && items.is_some(), |d| d.child(div().px(theme::sp(1.)).text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_3))
                 .child(if !words.is_empty() { "Nothing matches." } else if o.src == Src::Mine { "No presets of yours for it yet." } else { "It lists none." })));
         let panel = div().id("surf-panel").occlude().flex().flex_col().gap(theme::sp(1.)).p(theme::sp(1.)).w(px(PANEL_W)).rounded(px(theme::R2))
-            .bg(theme::c(theme::FILL_2)).border_1().border_color(theme::c(theme::EDGE)).text_size(px(theme::T_XS))
+            .bg(theme::c(theme::FLOAT))  // a hard surface: the card's knobs showed through fill-2 (Leo 2026-12-03).border_1().border_color(theme::c(theme::EDGE)).text_size(px(theme::T_XS))
             .on_mouse_down_out(move |_, _, cx| { let _ = this_a.update(cx, |p, cx| p.surf_close(true, cx)); })
             .child(self.surf.search.clone())
             .when(sources.len() > 1, |d| d.child({
@@ -487,5 +487,28 @@ impl DevicePanel {
             })
             .child(list);
         Some(deferred(anchored().position(point(px(o.at.0), px(o.at.1 + 14.0))).child(panel)).into_any_element())
+    }
+}
+
+/// A list the app couldn't give, in words: a plug-in that isn't running (it didn't load, or stopped) has no slot for
+/// the app to ask, which read "the app said no slot:" (Leo 2026-12-03).
+fn list_failed(e: &str) -> String {
+    let code = e.strip_prefix("the app said ").and_then(|r| r.split_once(':')).map(|(c, _)| c.trim().replace('-', " "));
+    match code.as_deref() {
+        Some("no slot") | Some("no chain") => "It isn't running, so its presets can't be read: Reload it on its card first.".into(),
+        _ => match e.strip_prefix("the app said ").and_then(|r| r.split_once(": ")).map(|(_, m)| m.trim()) {
+            Some(m) if !m.is_empty() => m.to_string(),
+            _ => "Its presets couldn't be read.".into(),
+        },
+    }
+}
+
+#[cfg(test)]
+mod list_failed_tests {
+    #[test]
+    fn a_plug_in_with_no_slot_says_to_reload_it_not_the_apps_code() {
+        let w = super::list_failed("the app said no slot: ");
+        assert!(w.starts_with("It isn't running") && !w.contains("said"), "{w}");
+        assert_eq!(super::list_failed("the app said busy: The plug-in is busy."), "The plug-in is busy.");
     }
 }

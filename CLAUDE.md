@@ -1425,6 +1425,10 @@ follow, add one line here in the same PR.
   record them (a parameter with a lane; the lane lets go while held, Leo
   "do recs"). `togeda auto` writes them; `fx add`/`show` read parameter
   names from the headless plug-in host.
+- Plug-ins that didn't load (Leo 2026-12-03, SSL "Fatal Error" stacks from agents' test runs): kept for the computer
+  in `load-failed.json` beside the shared scans (both in the real home, whatever HOME says); headless hosts,
+  `togeda-play` and tests never open one again, the app tries once for all its slots, a working load or Rescan clears
+  it; a card that didn't load has Reload. Agents' and CLI tests' runs use `TOGEDA_PLUGIN_FORMATS=test`.
 - iLok pop-ups (Leo 2026-11-28): plug-in scans are shared by every Togeda on
   the computer (`plugin_host/Scan.cpp` shared cache, docs/dev/bridge.md), so agents,
   the headless host and tests never open a plug-in the app already read;

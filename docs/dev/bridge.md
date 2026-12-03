@@ -64,6 +64,28 @@ opened every plug-in again and iLok ran its checks for each protected one.
 asks for real ones, and helpers (scan and plug-in) end when the bridge that
 started them is gone, even with their main thread stuck in a licence window.
 
+The shared files are in the person's real home (from the user database, not
+`$HOME`; Leo 2026-12-03): tests and agents' runs give their commands a
+made-up HOME, which used to mean a cache of their own and a fresh scan that
+opened every plug-in, each SSL plug-in's activation failing with a "Fatal
+Error" dialog. Runs with a shortened timeout still skip what the others found
+crashing or hanging.
+
+Plug-ins that didn't load (`RemoteHost.cpp`, same day): a load that failed in
+a helper (the plug-in's error, not started in time, its process ended) is kept
+by id in `load-failed.json` beside the shared scans (`DAW_BRIDGE_LOAD_FAILED`:
+another file, or "off"). With nobody at the app (`setPluginsAttended(false)`:
+the headless host, `togeda-play`, tests) it fails at once with a line saying
+so and is never opened again; the app (the engine on the Mac main queue) tries
+it again, once for all the slots that want it at that moment, so one failure
+is one message, and a load that works or a Rescan takes it off the list. A
+card whose plug-in didn't load offers Reload, like one that stopped. The CLI's
+tests run with `TOGEDA_PLUGIN_FORMATS=test`.
+
+CLAP extensions are checked before use: one with a function missing counts as
+none (Pro-Q 3's CLAP gives a tail with no `get`, which crashed its helper as it
+loaded; `clap-host-test`).
+
 At launch (speed fix, 2026-11-30) a project's plug-ins don't wait for the
 scan: the last scan's list is kept in the data folder's `plugin-list.json`
 (each plug-in's `Host::recipe`, so VST3 and CLAP can be made without their

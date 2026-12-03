@@ -10,6 +10,7 @@
 #include <sstream>
 #include <thread>
 
+#include <pwd.h>
 #include <unistd.h>
 
 #ifdef DAW_BRIDGE_VST3
@@ -45,16 +46,7 @@ int timeoutMs() {
 fs::path sharedCacheFile(const std::string& format) {
     std::string name = format;
     std::transform(name.begin(), name.end(), name.begin(), [](unsigned char c) { return char(std::tolower(c)); });
-    name += "-scan.json";
-    if (const char* v = std::getenv("DAW_BRIDGE_SCAN_SHARED"); v && *v)
-        return std::string(v) == "off" ? fs::path() : fs::u8path(v).parent_path() / name;
-#if defined(__APPLE__)
-    if (const char* h = std::getenv("HOME"); h && *h) return fs::u8path(h) / "Library" / "Caches" / "Togeda" / name;
-#else
-    if (const char* x = std::getenv("XDG_CACHE_HOME"); x && *x) return fs::u8path(x) / "togeda" / name;
-    if (const char* h = std::getenv("HOME"); h && *h) return fs::u8path(h) / ".cache" / "togeda" / name;
-#endif
-    return {};
+    return sharedCachePath(name + "-scan.json");
 }
 
 json readJson(const fs::path& p) {
@@ -74,6 +66,29 @@ std::set<std::string> stringSet(const json& cache, const char* key) {
     return out;
 }
 }  // namespace
+
+// The person's own home, from the user database, not $HOME (Leo 2026-12-03, SSL's "Fatal Error" pop-ups): tests and
+// agents' runs give their commands a made-up HOME, and with it a cache of their own, so every one of them opened every
+// plug-in again (each SSL plug-in's activation failing with a dialog). Plug-ins are installed for the computer, so
+// what they did is kept for the computer.
+static fs::path realHome() {
+    if (const passwd* pw = getpwuid(getuid()); pw && pw->pw_dir && *pw->pw_dir) return fs::u8path(pw->pw_dir);
+    if (const char* h = std::getenv("HOME"); h && *h) return fs::u8path(h);
+    return {};
+}
+
+fs::path sharedCachePath(const std::string& name) {
+    if (const char* v = std::getenv("DAW_BRIDGE_SCAN_SHARED"); v && *v)
+        return std::string(v) == "off" ? fs::path() : fs::u8path(v).parent_path() / name;
+    const fs::path home = realHome();
+    if (home.empty()) return {};
+#if defined(__APPLE__)
+    return home / "Library" / "Caches" / "Togeda" / name;
+#else
+    if (const char* x = std::getenv("XDG_CACHE_HOME"); x && *x) return fs::u8path(x) / "togeda" / name;
+    return home / ".cache" / "togeda" / name;
+#endif
+}
 
 // The app's helper when there is one (macOS: Contents/Helpers/Togeda
 // Helper.app, never in the Dock; helpers/Helper.cpp), otherwise this executable.
@@ -104,9 +119,10 @@ ScanResult scanInHelpers(const ScanSpec& spec, const std::vector<std::string>& p
     const fs::path sharedFile = sharedCacheFile(spec.format);
     const json sharedCache = sharedFile.empty() ? json::object() : readJson(sharedFile);
     const json shared = sharedCache.contains(spec.key) && sharedCache[spec.key].is_object() ? sharedCache[spec.key] : json::object();
-    // Tests that shorten the timeout don't say what hangs for everyone.
+    // Tests that shorten the timeout don't say what hangs for everyone, but they do skip what crashed or hung for
+    // the others: opening it again is what showed a licence window (or SSL's "Fatal Error") once more.
     const bool shareSkips = !std::getenv("DAW_BRIDGE_SCAN_TIMEOUT_MS");
-    if (!spec.retry && shareSkips) {
+    if (!spec.retry) {
         for (const auto& b : stringSet(sharedCache, "blocked")) blocked.insert(b);
         for (const auto& h : stringSet(sharedCache, "hung")) hung.insert(h);
     }

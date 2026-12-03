@@ -445,6 +445,14 @@ if(TOGEDA_TESTS)
   # The nightly runs every registered test with ctest (docs/dev/nightly.md). Not registered: plugin-reopen-test
   # (opens every installed plug-in: iLok pop-ups) and the benches.
   add_test(NAME remote-host-test COMMAND remote-host-test)
+  if(TARGET test-clap-delay)
+    # A CLAP whose extensions hold no functions (Pro-Q 3's tail) loads and plays; the host never calls them.
+    add_executable(clap-host-test tests/clap-host-test.cpp)
+    target_link_libraries(clap-host-test PRIVATE daw_plugin_host)
+    add_dependencies(clap-host-test test-clap-delay)
+    add_test(NAME clap-host-test COMMAND clap-host-test ${CMAKE_BINARY_DIR}/test-clap)
+    set_tests_properties(clap-host-test PROPERTIES LABELS bridge)
+  endif()
   add_test(NAME chain-safety-test COMMAND chain-safety-test)
   add_test(NAME device-host-test COMMAND device-host-test)
   set_tests_properties(remote-host-test chain-safety-test device-host-test PROPERTIES LABELS bridge)
