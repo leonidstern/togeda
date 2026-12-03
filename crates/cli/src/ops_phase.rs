@@ -86,7 +86,7 @@ pub fn read_pair(a: &[f32], b: &[f32], max_lag: usize) -> Pair {
     let mut sum = vec![0.0; 2 * lag + 1];
     // b's energy under a at each lag (the same samples the numerator uses), so every lag is normalized on its own
     let mut ebk = vec![0.0; 2 * lag + 1];
-    let (mut ea, mut eb) = (0.0, 0.0);
+    let mut ea = 0.0;
     for (_, s) in &starts {
         let e = (s + block).min(n);
         let (bs, be) = wide(*s, e);
@@ -95,7 +95,7 @@ pub fn read_pair(a: &[f32], b: &[f32], max_lag: usize) -> Pair {
         let shift = lag - (s - bs);
         for i in *s..e { ar[i - s] = a[i] as f64; }
         for i in bs..be { br[i - bs + shift] = b[i] as f64; }
-        ea += energy(&a[*s..e]); eb += energy(&b[*s..e.min(b.len())]);
+        ea += energy(&a[*s..e]);
         for (j, x) in ebk.iter_mut().enumerate() {
             let k = j as i64 - lag as i64;
             let (from, to) = ((*s as i64 + k).max(0) as usize, ((e as i64 + k).max(0) as usize).min(b.len()));
@@ -108,7 +108,8 @@ pub fn read_pair(a: &[f32], b: &[f32], max_lag: usize) -> Pair {
         fft(&mut cr, &mut ci, true);
         for (j, x) in sum.iter_mut().enumerate() { *x += cr[j]; }
     }
-    if ea <= 1e-12 || eb <= 1e-12 { return Pair { r0, lag: 0, r_best: r0 }; }
+    // b may be silent at 0 and still play at some lag: only no energy at every lag reads as nothing
+    if ea <= 1e-12 || ebk.iter().all(|x| *x <= 1e-12) { return Pair { r0, lag: 0, r_best: r0 }; }
     let r = |j: usize| if ebk[j] <= 1e-12 { 0.0 } else { (sum[j] / (ea * ebk[j]).sqrt()).clamp(-1.0, 1.0) };
     let (j, best) = (0..sum.len()).fold((lag, 0.0f64), |m, j| { let v = r(j); if v.abs() > m.1.abs() { (j, v) } else { m } });
     Pair { r0, lag: j as i64 - lag as i64, r_best: best }
@@ -319,6 +320,12 @@ mod tests {
         let p = read_pair(&a, &b, 480);
         // (one sample matches one sample at either lag: what counts is that it reads as a correlation, not 100)
         assert!(p.r_best.abs() <= 1.0, "{p:?}");
+    }
+    #[test]
+    fn single_samples_across_a_block_edge_are_found_at_their_lag() {
+        let (mut a, mut b) = (vec![0.0f32; 32768], vec![0.0f32; 32768]);
+        a[16380] = 1.0; b[16476] = 1.0;
+        assert_eq!(read_pair(&a, &b, 480).lag, 96);
     }
     #[test]
     fn summed_to_silence_is_a_loss() { assert!(sum_loss_db(1.0, 1.0, -1.0, 1.0) < -100.0); }
