@@ -598,10 +598,13 @@ impl SidePanel {
             (None, None) => "Message the project… Type @ to name someone.".to_string(),
         };
         let field = self.field.clone();
-        div().id("chat-box").flex().flex_col().gap(theme::sp(1.5)).px(theme::sp(2.5)).py(theme::sp(2.)).flex_none().border_t_1().border_color(theme::c(theme::EDGE))
+        // Lighter panels P-f (Leo 2026-12-03): the line over the box debossed, the field fill-3 with no frame at rest
+        // (its accent ring while typed in stays).
+        div().id("chat-box").flex().flex_col().gap(theme::sp(1.5)).px(theme::sp(2.5)).py(theme::sp(2.)).flex_none().border_t_1().border_color(crate::kit::groove::clear())
+            .child(crate::kit::groove::edge(crate::kit::groove::Side::Top))
             .when_some(review_note, |d, n| d.child(div().text_size(px(theme::T_XS)).text_color(theme::c(theme::DANGER)).child(n)))
-            .child(div().id("chat-field").relative().min_h(theme::sp(12.)).rounded(px(theme::R2)).bg(theme::c(theme::PAGE)).border_1()
-                .border_color(theme::c(if focused { theme::ACCENT } else { theme::FILL_2 }))
+            .child(div().id("chat-field").relative().min_h(theme::sp(12.)).rounded(px(theme::R2)).bg(theme::c(theme::FILL_3)).border_1()
+                .border_color(if focused { theme::c(theme::ACCENT) } else { crate::kit::groove::clear() })
                 .cursor_text()
                 .on_click(move |_, window, cx| { let h = field.read(cx).focus_handle(cx); window.focus(&h, cx); })
                 .child(self.field.clone())

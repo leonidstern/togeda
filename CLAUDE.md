@@ -252,6 +252,8 @@ follow, add one line here in the same PR.
   Track headers are H6 (Leo 2026-12-02, "too much black lines in track header"): plug-ins on light fill-1 rows with
   no border, "+" / "+ Add Plug-in" as words, 0.0 and C in the S button's grey (fill-3) with no frame, no black lines
   inside the header (debossed under each track and down the right edge); Main's the same.
+  The lighter panels recipe (Leo 2026-12-03, "do it"): Clip View, plug-in cards, mixer strips, browser, Chat box, Export
+  and the roll's fields (fill-3 fields, no black lines, debossed dividers via `kit::groove`); Session View not (P-d).
 - The arrow cursor on buttons and controls, as on a Mac (Leo 2026-12-02, recs of the UI map); the pointing hand
   only on links. A muted or Inactive track's clips fade like a muted clip; selected time is solid light blue
   inside clips, under the waveform.

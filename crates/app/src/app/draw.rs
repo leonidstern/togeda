@@ -44,16 +44,8 @@ fn picked_color(c: u32) -> u32 {
 
 /// A debossed line in a 1 pt slot (Leo 2026-12-02, D1-D8 on the lab): a dark device pixel, then a light one below
 /// (`hgroove`) or to the right (`vgroove`).
-pub(crate) fn hgroove(window: &mut Window, x: f32, y: f32, w: f32) {
-    let hair = 1.0 / window.scale_factor();
-    window.paint_quad(fill(rect(x, y + 1.0 - 2.0 * hair, w, hair), theme::ca(theme::EDGE, 0.5)));
-    window.paint_quad(fill(rect(x, y + 1.0 - hair, w, hair), theme::ca(theme::WHITE, 0.06)));
-}
-pub(crate) fn vgroove(window: &mut Window, x: f32, y: f32, h: f32) {
-    let hair = 1.0 / window.scale_factor();
-    window.paint_quad(fill(rect(x + 1.0 - 2.0 * hair, y, hair, h), theme::ca(theme::EDGE, 0.5)));
-    window.paint_quad(fill(rect(x + 1.0 - hair, y, hair, h), theme::ca(theme::WHITE, 0.06)));
-}
+pub(crate) fn hgroove(window: &mut Window, x: f32, y: f32, w: f32) { crate::kit::groove::h(window, x, y, w) }
+pub(crate) fn vgroove(window: &mut Window, x: f32, y: f32, h: f32) { crate::kit::groove::v(window, x, y, h) }
 
 /// A 1.5 px frame.
 fn outline(window: &mut Window, x: f32, y: f32, w: f32, h: f32, c: Hsla) {

@@ -60,7 +60,7 @@ pub static PAGES: &[Page] = &[
         about: "The arrangement's canvas (lanes, lines, grid) to pick from, behind the same clips. C1 is today's.", draw: super::canvas_opts::canvas_options },
     Page { name: "MIDI Map options", group: Group::Timeline, covers: &[], keys: "",
         about: "The MIDI menu's Map tab packed tighter, to pick from. MP1 is today's, MP6 Live's MIDI Map Mode.", draw: super::map_opts::map_options },
-    Page { name: "Debossed lines", group: Group::Timeline, covers: &[], keys: "",
+    Page { name: "Debossed lines", group: Group::Timeline, covers: &["groove"], keys: "",
         about: "Where the editor's solid black lines could be debossed like the line between tracks: each place now, then debossed, each beside a 6x magnifier.", draw: super::line_deboss::line_deboss },
     Page { name: "Clip selection options", group: Group::Timeline, covers: &[], keys: "",
         about: "Ways to draw a selected clip, to pick from: an audio and a MIDI clip selected beside the same clips not selected. S1 is today's.", draw: super::select_opts::select_options },

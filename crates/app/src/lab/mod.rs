@@ -83,6 +83,8 @@ impl Lab {
             ("Selected", field(cx, "Vocal take 3", |t, cx| t.select_whole(cx))),
             ("Refused", field(cx, "Bass/", |t, cx| t.set_error(Some("A name can't have /".into()), cx))),
             ("Number", cx.new(|cx| { let mut t = kit::TextField::number(cx); t.set_text("120", cx); t })),
+            // A lighter panel's field (Clip View, Export, the roll; Leo 2026-12-03): fill-3, no frame at rest.
+            ("Light", field(cx, "Vocal take 3", |t, _| t.light = true)),
             ("Long", field(cx, "Bring Back Tracks from Before Anna's notes, version 3", |_, _| {})),
         ];
         cx.observe_global::<crate::info::Info>(|_, cx| cx.notify()).detach();

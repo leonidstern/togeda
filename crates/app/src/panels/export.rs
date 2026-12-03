@@ -236,10 +236,10 @@ impl ExportSheet {
             if let Some(v) = editor_core::prefs::get_project(LAST, e.project_id(), &e.path) { opts.recall(&v, looped.is_some(), has_selection, can_video); }
         }
         let auto = auto_name(doc.read(cx).name(), &doc.read(cx).song, &opts, None);
-        let name = cx.new(|cx| TextField::new(auto, cx));
+        let name = cx.new(|cx| TextField::new(auto, cx).light());
         // Bars starts as the whole project's bars.
         let last = ((editor_core::export::bar_at(&doc.read(cx).song, editor_core::export::song_end_tick(&doc.read(cx).song)) - 1e-9).ceil() as i64).max(1);
-        let bar_field = |n: i64, cx: &mut Context<Self>| cx.new(|cx| { let mut f = TextField::number(cx); f.set_text(n.to_string(), cx); f });
+        let bar_field = |n: i64, cx: &mut Context<Self>| cx.new(|cx| { let mut f = TextField::number(cx).light(); f.set_text(n.to_string(), cx); f });
         let bar_fields = (bar_field(1, cx), bar_field(last, cx));
         let mut subs = vec![cx.subscribe(&name, |this: &mut Self, _, ev: &FieldEvent, cx| {
             match ev {
@@ -443,7 +443,7 @@ fn video_card(song: &Song, o: &ExportOpts, range: Option<(f64, f64)>) -> gpui::D
         }
         _ => {}
     }
-    let mut grid = div().flex().flex_col().gap(theme::sp(1.)).px(theme::sp(2.)).py(theme::sp(1.5)).border_t_1().border_color(theme::c(theme::FILL_1)).text_size(px(theme::T_SM));
+    let mut grid = div().flex().flex_col().gap(theme::sp(1.)).px(theme::sp(2.)).py(theme::sp(1.5)).mt(theme::sp(0.5)).rounded(px(theme::R1)).bg(theme::c(theme::FILL_1)).text_size(px(theme::T_SM)); // P-g: a fill-1 row as the files'
     for (k, v) in rows {
         grid = grid.child(div().flex().gap(theme::sp(2.)).child(div().w(theme::sp(16.)).flex_none().text_color(theme::c(theme::FG_2)).child(k)).child(div().flex_1().min_w_0().child(v)));
     }
@@ -584,13 +584,15 @@ impl Render for ExportSheet {
         };
         let any_fx = song.tracks.iter().chain(song.returns.iter()).chain(song.main.iter()).any(|t| !t.fx.is_empty());
         let file_row = |name: String, meta: String, line: Option<String>| {
-            div().flex().flex_col().px(theme::sp(2.)).py(theme::sp(1.)).border_t_1().border_color(theme::c(theme::FILL_1))
+            div().flex().flex_col().px(theme::sp(2.)).py(theme::sp(1.)).mt(theme::sp(0.5)).rounded(px(theme::R1)).bg(theme::c(theme::FILL_1))
                 .child(div().flex().items_center().gap(theme::sp(2.))
                     .child(div().flex_1().min_w_0().text_size(px(theme::T_SM)).child(name))
                     .child(div().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_3)).child(meta)))
                 .when_some(line, |d, l| d.child(div().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_3)).child(l)))
         };
-        let mut files = div().id("export-files").flex().flex_col().rounded(px(theme::R2)).bg(theme::c(theme::PAGE)).max_h(theme::sp(67.)).overflow_y_scroll();
+        // Lighter panels P-g (Leo 2026-12-03): no dark well; each file a fill-1 row, 2 px apart with no line, as H6's
+        // plug-in rows (was lines of fill-1 between them in the page's dark).
+        let mut files = div().id("export-files").flex().flex_col().max_h(theme::sp(67.)).overflow_y_scroll();
         if stems {
             let (v1, v2, v3) = (cx.entity().downgrade(), cx.entity().downgrade(), cx.entity().downgrade());
             let ids: Vec<String> = all.iter().map(|(id, _)| id.clone()).collect();
@@ -621,7 +623,7 @@ impl Render for ExportSheet {
                     .into_iter().flatten().collect::<Vec<_>>().join(" · ");
                 let line = if any_fx { t.map(|t| plug_line(t)) } else { None };
                 files = files.child(
-                    div().flex().flex_col().px(theme::sp(2.)).py(theme::sp(0.5)).border_t_1().border_color(theme::c(theme::FILL_1)).child(
+                    div().flex().flex_col().px(theme::sp(2.)).py(theme::sp(0.5)).mt(theme::sp(0.5)).rounded(px(theme::R1)).bg(theme::c(theme::FILL_1)).child(
                     div().flex().items_center().gap(theme::sp(2.))
                         .child(div().flex_1().child(Checkbox::new(("stem", i), file_names.get(id).cloned().unwrap_or_else(|| format!("{:02} {name}.wav", i + 1)), on).on_toggle(move |v, _, cx| {
                             let id = id2.clone();

@@ -4,7 +4,7 @@
 //! person) and how tall it is (this person's, per project: its top edge drags); the shell mounts what it chooses under it. Reverse is for audio clips (greyed on a MIDI clip).
 use super::state::Doc;
 use crate::commands::key_label;
-use crate::kit::{theme, FieldEvent, Push, Seg, TextField, Tone};
+use crate::kit::{groove, theme, FieldEvent, Push, Seg, TextField, Tone};
 use editor_core::detail::{follow, Picks, View};
 use gpui::{Context, Entity, EventEmitter, Focusable, SharedString, Subscription, Window, div, prelude::*, px};
 use project::edit::ClipFields;
@@ -30,7 +30,7 @@ impl EventEmitter<BarEvent> for DetailBar {}
 
 impl DetailBar {
     pub fn new(doc: Entity<Doc>, cx: &mut Context<Self>) -> Self {
-        let name = cx.new(|cx| TextField::new("", cx));
+        let name = cx.new(|cx| TextField::new("", cx).light());
         let subs = vec![
             cx.observe(&doc, |_, _, cx| cx.notify()),
             cx.subscribe(&name, |this: &mut Self, _, ev: &FieldEvent, cx| match ev {
@@ -144,7 +144,9 @@ impl Render for DetailBar {
         };
         let mut bar = div()
             .flex().flex_none().items_center().gap(theme::sp(3.)).px(theme::sp(3.)).min_h(px(theme::H_BAR))
-            .bg(theme::c(theme::FILL_2)).border_t_1().border_b_1().border_color(theme::c(theme::EDGE))
+            // Lighter panels P-a (Leo 2026-12-03): the line under the bar debossed; its top stays solid (D-picks).
+            .bg(theme::c(theme::FILL_2)).border_t_1().border_b_1().border_color(groove::clear())
+            .child(groove::edges(&[groove::Side::Bottom], Some(groove::Side::Top)))
             .text_size(px(theme::T_SM)).flex_wrap()
             .child(seg);
         match (self.view, &clip) {
