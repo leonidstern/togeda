@@ -42,7 +42,6 @@ pub mod picture_cuts;
 pub mod picture_conform;
 pub mod picture_edit;
 pub mod pins;
-pub mod presence;
 pub mod projects;
 pub mod process;
 pub mod hardware;

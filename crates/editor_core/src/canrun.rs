@@ -2,7 +2,7 @@
 //! menu bar and the right-click menus, by the command's name in the editor's table (crates/app/src/commands.rs).
 //! Nothing runs in the middle of a drag but Esc, which cancels the drag (N4, F3); in Session View the arrangement's
 //! own commands wait; the rest need what they act on: a clip, selected time, a track, the picture, a copy, a step to
-//! undo. Clip edits wait too when every clip they would change sits on a protected track (Model.shut).
+//! undo.
 
 /// What the commands' checks read: the window keeps it from the project, the selection and the view.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -24,8 +24,6 @@ pub struct Now {
     pub aliased: bool,
     /// One of the picked clips has an original time stamp.
     pub stamped: bool,
-    /// Every picked clip sits on a protected track.
-    pub picked_protected: bool,
     /// Selected time (longer than nothing), an insert line.
     pub range: bool,
     pub insert: bool,
@@ -58,7 +56,6 @@ pub struct TrackNow {
     pub group: bool,
     pub vca: bool,
     pub ret: bool,
-    pub protected: bool,
     /// An audio or MIDI track (not a group, VCA or return): it holds clips.
     pub holds_clips: bool,
 }
@@ -91,15 +88,6 @@ pub const ARRANGE_ONLY: &[&str] = &[
     "Shorter Selected Tracks", "Move Selected Tracks Up", "Move Selected Tracks Down",
 ];
 
-/// Clip edits that change the picked clips: they wait when all of them sit on protected tracks.
-const CLIP_EDITS: &[&str] = &[
-    "Cut", "Heal", "Crossfade", "Fades…", "Strip Silence…", "Quantize Audio…", "Delete Fades", "Remove Crossfade", "Lock Clip",
-    "Mute Clip", "Normalize…", "Reverse", "Consolidate", "Trim to Selection", "Trim Start to Insert Line", "Trim End to Insert Line",
-    "Trim End to Next Clip", "Trim Start to Previous Clip", "Clip Gain Up 1 dB", "Clip Gain Down 1 dB", "Reset Clip Gain",
-    "Rename Clip…", "Separate Clip at Transients", "Separate Clip on Grid", "Close Gaps", "Move Clip Start to Playhead",
-    "Move Clip End to Playhead", "Render with Plug-in…", "Spot Clip…", "Spot to Original Time Stamp", "Nudge Left", "Nudge Right",
-];
-
 /// Every name the rules below check (a test holds them to the table's names, so a renamed item can't lose its check).
 pub const RULED: &[&str] = &[
     "Undo", "Redo", "Paste", "Paste and Fill", "Cut", "Copy", "Repeat…", "Heal", "Crossfade", "Fades…", "Strip Silence…",
@@ -111,7 +99,7 @@ pub const RULED: &[&str] = &[
     "Spot to Original Time Stamp", "Duplicate", "Trim to Selection", "Delete Time", "Insert Silence",
     "Insert Silence on These Tracks", "Delete and Close Gap", "Trim Start to Insert Line", "Trim End to Insert Line",
     "Copy Selection to Main", "Delete", "Rename Track…", "Solo", "Move Selected Tracks Up", "Move Selected Tracks Down",
-    "Delete Track", "Mute", "Solo Safe", "Make Inactive", "Timebase: Bars", "Timebase: Time", "Protect Track",
+    "Delete Track", "Mute", "Solo Safe", "Make Inactive", "Timebase: Bars", "Timebase: Time",
     "Duplicate Track", "Commit Track", "Ungroup Tracks", "Group Tracks", "Taller Selected Tracks", "Shorter Selected Tracks",
     "New Return Track", "Revert Last Agent Edit", "Reset Waveform Zoom", "Use as Main", "Bring Tracks to Main…",
     "Rename Alternative…", "Delete Alternative…", "Move Left One Frame", "Move Right One Frame", "Next Cut Mark",
@@ -122,14 +110,13 @@ pub const RULED: &[&str] = &[
     "Add Guide Audio from Video", "Share Picture Copy…", "Stop Sharing the Picture…",
 ];
 
-/// Every command name this module names (its rules, Session View's and the clip edits'), for the table's test.
-pub fn names() -> impl Iterator<Item = &'static str> { RULED.iter().chain(ARRANGE_ONLY).chain(CLIP_EDITS).copied() }
+/// Every command name this module names (its rules and Session View's), for the table's test.
+pub fn names() -> impl Iterator<Item = &'static str> { RULED.iter().chain(ARRANGE_ONLY).copied() }
 
 /// Whether the command named `name` (its menu item's words in the table) can run now. A name with no rule runs.
 pub fn can_run(name: &str, n: &Now) -> bool {
     if n.dragging { return false; } // no undo or edits in the middle of a drag (N4)
     if n.session_view && ARRANGE_ONLY.contains(&name) { return false; }
-    if n.picked_protected && n.picked > 0 && CLIP_EDITS.contains(&name) { return false; }
     let sel = n.clips > 0 || n.range; // web hasSel
     let track = n.track.as_ref();
     let pic = n.picture.as_ref();
@@ -157,16 +144,14 @@ pub fn can_run(name: &str, n: &Now) -> bool {
         "Trim to Selection" | "Delete Time" | "Insert Silence" | "Insert Silence on These Tracks" | "Delete and Close Gap" => n.range,
         "Trim Start to Insert Line" | "Trim End to Insert Line" => n.clips > 0 || n.insert,
         "Copy Selection to Main" => n.take_sel,
-        // Clips all on protected tracks stay; a take, a tempo change or points still go.
-        "Delete" => n.take_sel || n.other_sel || (sel && !(n.picked_protected && n.picked > 0)),
+        "Delete" => n.take_sel || n.other_sel || sel,
         // The Track menu acts on the selected track.
         "Rename Track…" | "Solo" | "Move Selected Tracks Up" | "Move Selected Tracks Down" | "Delete Track" => track.is_some(),
-        "Mute" => track.is_some_and(|t| !t.protected),
+        "Mute" => track.is_some(),
         "Solo Safe" | "Make Inactive" => track.is_some_and(|t| !t.vca),
         "Timebase: Bars" | "Timebase: Time" => track.is_some_and(|t| !t.ret && !t.vca),
-        "Protect Track" => track.is_some_and(|t| !t.group && !t.vca),
         "Duplicate Track" => track.is_some_and(|t| !t.group && !t.vca),
-        "Commit Track" => track.is_some_and(|t| t.holds_clips && !t.protected),
+        "Commit Track" => track.is_some_and(|t| t.holds_clips),
         "Ungroup Tracks" => track.is_some_and(|t| t.group),
         "Group Tracks" => n.groupable > 0,
         "Taller Selected Tracks" | "Shorter Selected Tracks" => n.tracks_selected > 0 || track.is_some(),
@@ -232,7 +217,7 @@ mod tests {
             ("Rename Track…", &empty, false), ("Ungroup Tracks", &busy(), false), ("Ungroup Tracks", &group, true),
             ("Group Tracks", &empty, false), ("Group Tracks", &busy(), true),
             ("Duplicate Track", &group, false), ("Commit Track", &busy(), true), ("Commit Track", &group, false),
-            ("Make Inactive", &vca, false), ("Timebase: Time", &vca, false), ("Protect Track", &group, false), ("Solo", &vca, true),
+            ("Make Inactive", &vca, false), ("Timebase: Time", &vca, false), ("Solo", &vca, true),
             ("New Return Track", &Now { returns: 4, ..Default::default() }, false), ("New Return Track", &empty, true),
             ("Revert Last Agent Edit", &empty, false), ("Reset Waveform Zoom", &empty, false),
             ("Use as Main", &empty, false), ("Rename Alternative…", &Now { alternative: true, ..Default::default() }, true),
@@ -261,17 +246,6 @@ mod tests {
         let s = Now { session_view: true, ..busy() };
         for name in ["Cut", "Paste", "Nudge Left", "Zoom In", "Select All"] { assert!(!can_run(name, &s), "{name}"); }
         for name in ["Undo", "Play or Stop", "Rename Track…", "Session View"] { assert!(can_run(name, &s), "{name}"); }
-    }
-
-    #[test]
-    fn clip_edits_wait_on_a_protected_track_but_copying_does_not() {
-        let p = Now { picked_protected: true, ..busy() };
-        assert!(!can_run("Heal", &p));
-        assert!(!can_run("Cut", &p));
-        assert!(can_run("Copy", &p));
-        assert!(!can_run("Delete", &p));
-        assert!(can_run("Delete", &Now { other_sel: true, ..p.clone() }), "selected automation points still go");
-        assert!(!can_run("Mute", &Now { track: Some(TrackNow { protected: true, ..Default::default() }), ..Default::default() }));
     }
 
     #[test]

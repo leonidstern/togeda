@@ -87,17 +87,7 @@ fn links_are_named_after_the_project() {
     assert_eq!(link_url(web, P, "Night Drive", &link(Some("AbCdEfGh12345678"), Some("t"))).unwrap(), "https://studio.togeda.app/p/night-drive/AbCdEfGh12345678");
     assert_eq!(link_url(web, P, "Night Drive", &link(None, Some("tok"))).unwrap(), format!("{web}/p/{P}?link=tok"));
     assert_eq!(link_url(web, P, "Night Drive", &link(None, None)), None);
-    assert_eq!(invite_url(web, P), format!("{web}/p/{P}"));
-    assert_eq!(invite_email("  ben@example.com "), Ok("ben@example.com".into()));
-    assert_eq!(invite_email("ben"), Err("Enter an email address.".into()));
-    assert_eq!(
-        invited_line("ben@example.com", "added"),
-        "ben@example.com can open the project now. Send them this link:"
-    );
-    assert_eq!(
-        invited_line("ben@example.com", "invited"),
-        "Invited ben@example.com. They join when they sign in with that address. Send them this link:"
-    );
+    assert_eq!((link_mode("edit"), link_mode("view")), ("comment", "view"), "an old edit link shows as what it is now");
 }
 
 #[test]
@@ -395,7 +385,6 @@ async fn handle(State(s): State<Arc<Srv>>, req: Request) -> Response {
             None => err(404, "no such settings"),
         },
         (Method::POST, ["v1", "projects", _, "versions"]) => ok(json!({ "id": body["id"] })),
-        (Method::POST, ["v1", "projects", _, "members"]) => ok(json!({ "status": if body["email"] == "ben@dev.local" { "added" } else { "invited" } })),
         (Method::PUT, ["v1", "projects", _, "link"]) => StatusCode::NO_CONTENT.into_response(),
         _ => err(404, "no such route"),
     }
@@ -572,12 +561,9 @@ async fn the_waitlist_and_no_connection_say_so_and_send_nothing() {
 }
 
 #[tokio::test]
-async fn invite_and_the_link_mode_reach_the_api() {
+async fn the_link_mode_reaches_the_api() {
     let (net, srv, _) = stack().await;
-    assert_eq!(net.api.invite(P, "ben@dev.local", "editor").await.unwrap(), "added");
-    assert_eq!(net.api.invite(P, "cleo@dev.local", "commenter").await.unwrap(), "invited");
     net.api.set_link_mode(P, "view").await.unwrap();
-    assert_eq!(calls(&srv, "POST", &format!("/v1/projects/{P}/members"))[1].1, json!({ "email": "cleo@dev.local", "role": "commenter" }));
     assert_eq!(calls(&srv, "PUT", &format!("/v1/projects/{P}/link"))[0].1, json!({ "mode": "view" }));
 }
 

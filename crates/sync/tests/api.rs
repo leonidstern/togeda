@@ -81,7 +81,6 @@ async fn handle(State(s): State<Arc<S>>, req: Request) -> Response {
         (Method::GET, p) if p == format!("/v1/projects/{P}") => ok(json!({
             "id": P, "name": "Demo Song", "owner": "u1", "role": "editor", "me": "u1",
             "people": [{ "id": "u1", "name": "Anna", "email": "anna@dev.local", "role": "owner" }],
-            "invites": [{ "email": "ben@dev.local", "role": "editor" }],
             "link": { "mode": "off", "token": null, "code": null } })),
         (Method::PATCH, p) if p == format!("/v1/projects/{P}") => StatusCode::NO_CONTENT.into_response(),
         (Method::GET, p) if p == format!("/v1/projects/{P}/versions") => ok(json!({ "versions": [
@@ -159,7 +158,6 @@ async fn the_calls_the_editor_needs_first() {
 
     let info = api.project(P).await.unwrap();
     assert_eq!(info.role, "editor");
-    assert_eq!(info.invites.unwrap()[0].email, "ben@dev.local");
     assert_eq!(info.link.unwrap().mode, "off");
 
     // A project the editor makes offline first brings its own id.
