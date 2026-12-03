@@ -140,7 +140,8 @@ Reference: Live's MIDI editor (Note Stretch, Fold, Multi-Clip), Logic Piano Roll
 - **ROLL-7** Quantize moves note starts toward the grid by Strength (100% = on the grid, 0% = unchanged) and keeps
   lengths; swing delays every second step.
 - **ROLL-8** Rows are 6 to 24 px; time zoom keeps the tick under the pointer still.
-- **ROLL-9** Controller lanes: a stroke replaces the points under it, values clamp to 0..1.
+- **ROLL-9** Controller lanes: one lane shows at a time, picked in the bar over it (Leo 2026-12-02); a stroke
+  replaces the points under it, values clamp to 0..1.
 
 ## TRACK: Tracks and headers
 
@@ -149,7 +150,7 @@ Live group tracks.
 
 - **TRACK-1** A new track goes right after the selected one, named "Audio N" / "MIDI N" with the next free N.
 - **TRACK-2** Duplicate Track adds a copy right under it with clips, plug-ins, sends, automation, volume, pan and
-  color. The guide names the copy "Bass.dup1" (Pro Tools); the native app names it "Bass 2" (open: guide or code).
+  color. The copy is named as the Finder names one: "Bass copy", then "Bass copy 2" (Leo 2026-12-03).
 - **TRACK-3** Deleting tracks is one undo step; Undo brings them back in the same places.
 - **TRACK-4** Moving tracks up or down one place keeps their order relative to each other.
 - **TRACK-5** Track height is clamped to the allowed range; dragging a header drops it between rows.
@@ -199,8 +200,7 @@ Fixed in the same PR:
 - **ROLL-1** A double-click in the later half of a grid cell put the note in the next cell (nearest line). It now goes
   in the cell under the pointer, as in Live and Logic.
 
-Open for Leo:
-- **TRACK-2** Duplicate Track names the copy "Bass 2"; the guide and Pro Tools say "Bass.dup1".
+Decided by Leo afterwards (2026-12-03): **TRACK-2** a duplicate is named as the Finder names a copy ("Bass copy").
 
 Spec corrected to the code (deliberate): GRID-2 (Bar to 1/4), CLIP-14 (Seg. BPM), MIX-1/2/3 (text, clamping), MIX-9
 (loops refused by the menu, flagged on read), ROLL-1..8 and TEMPO-1/6 details.
