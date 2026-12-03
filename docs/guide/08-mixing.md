@@ -391,6 +391,18 @@ Wobble knob"), and Claude builds it as a **device**: an effect made of
 Togeda's own building blocks, with the knobs it needs. It plays like any
 plug-in, and you turn its knobs on its card.
 
+![A blank device on a track, ready to describe](images/device-new.png)
+
+To build a device:
+
+1. In the browser's **Plug-ins**, pick **Devices** under **Kind**.
+2. Double-click **New Device…**, or drag it onto a track. A blank **New
+   Device** card goes at the end of the track's chain.
+3. Type what it should do and press **Build** (or Return). The card says
+   Claude is building it, and the ask shows in the Chat on that track.
+4. When Claude is done, the device's own card takes the blank card's place.
+   Press **×** or Esc to take a blank card away before you build.
+
 - A device lives inside the project. Everyone you share with hears it, with
   nothing to install.
 - Ask for a change and Claude makes the next version. Your knob settings stay,
@@ -400,9 +412,9 @@ plug-in, and you turn its knobs on its card.
 - A device that came in with someone's project can go in your own library:
   **Save to My Devices** in its card's **···** menu. A newer version you
   already keep is never replaced by an older one.
-- Devices you keep go in **My Devices** (Music/Togeda/Devices), listed in the
-  browser's **Plug-ins** with the vendor you or Claude gave them. Drag one onto
-  a track like any plug-in.
+- Devices you keep go in **My Devices** (Music/Togeda/Devices), listed under
+  **Devices** in the browser's **Plug-ins** with the maker you or Claude gave
+  them. Drag one onto a track like any plug-in.
 - A device can't open files, reach the network or play louder than +12 dBFS,
   so a device someone sends you is safe to try.
 - Ask for a sound and Claude builds an **instrument** device: it goes first

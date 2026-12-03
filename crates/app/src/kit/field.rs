@@ -605,7 +605,12 @@ struct TextElement {
     input: Entity<TextField>,
 }
 
+/// How far a one-line field's words slide left so the caret stays in view (a Mac text field scrolls to its caret):
+/// none while the caret fits in `width`.
+pub fn caret_shift(caret_x: f32, width: f32) -> f32 { (caret_x + 1.0 - width).max(0.0) }
+
 struct PrepaintState {
+    shift: Pixels,
     line: Option<ShapedLine>,
     cursor: Option<PaintQuad>,
     selection: Option<PaintQuad>,
@@ -700,6 +705,9 @@ impl Element for TextElement {
             .text_system()
             .shape_line(display_text, font_size, &runs, None);
 
+        // Words longer than the field slide left with the caret, and the field clips them.
+        let shift = if content_is_empty(&input.content) { px(0.) } else { px(caret_shift(f32::from(line.x_for_index(cursor)), f32::from(bounds.size.width))) };
+        let bounds = Bounds::new(point(bounds.left() - shift, bounds.top()), bounds.size);
         let cursor_pos = line.x_for_index(cursor);
         let (selection, cursor) = if selected_range.is_empty() {
             (
@@ -731,6 +739,7 @@ impl Element for TextElement {
             )
         };
         PrepaintState {
+            shift,
             line: Some(line),
             cursor,
             selection,
@@ -754,18 +763,22 @@ impl Element for TextElement {
             cx,
         );
         if let Some(selection) = prepaint.selection.take() {
-            window.paint_quad(selection)
+            window.with_content_mask(Some(gpui::ContentMask { bounds }), |window| window.paint_quad(selection));
         }
         let line = prepaint.line.take().unwrap();
-        line.paint(
-            bounds.origin,
-            window.line_height(),
-            gpui::TextAlign::Left,
-            None,
-            window,
-            cx,
-        )
-        .unwrap();
+        let shift = prepaint.shift;
+        let slid = Bounds::new(point(bounds.left() - shift, bounds.top()), bounds.size);
+        window.with_content_mask(Some(gpui::ContentMask { bounds }), |window| {
+            line.paint(
+                slid.origin,
+                window.line_height(),
+                gpui::TextAlign::Left,
+                None,
+                window,
+                cx,
+            )
+            .unwrap();
+        });
 
         if focus_handle.is_focused(window)
             && let Some(cursor) = prepaint.cursor.take()
@@ -773,9 +786,10 @@ impl Element for TextElement {
             window.paint_quad(cursor);
         }
 
+        // Clicks read places on the slid words.
         self.input.update(cx, |input, _cx| {
             input.last_layout = Some(line);
-            input.last_bounds = Some(bounds);
+            input.last_bounds = Some(slid);
         });
     }
 }
@@ -881,6 +895,8 @@ thread_local! {
 pub fn forget_draft(key: &'static str) { DRAFTS.with(|d| { d.borrow_mut().remove(key); }); }
 
 /// Where Option+← lands: the start of the word before `at` (or of the word `at` is inside).
+fn content_is_empty(s: &SharedString) -> bool { s.is_empty() }
+
 pub fn word_before(s: &str, at: usize) -> usize {
     s.split_word_bound_indices().filter(|(i, w)| *i < at && w.chars().any(char::is_alphanumeric)).map(|(i, _)| i).last().unwrap_or(0)
 }
@@ -1034,6 +1050,12 @@ impl Focusable for TextField {
 
 #[cfg(test)]
 mod tests {
+    use super::caret_shift;
+    #[test]
+    fn long_words_slide_left_so_the_caret_stays_in_view() {
+        assert_eq!(caret_shift(40.0, 200.0), 0.0, "fits: no slide");
+        assert_eq!(caret_shift(250.0, 200.0), 51.0, "the caret's pixel is the last one shown");
+    }
     use super::*;
     #[test]
     fn option_arrows_step_by_words() {

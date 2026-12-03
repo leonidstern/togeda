@@ -8,6 +8,23 @@ use project::edit::FxParam;
 /// Ids of My Devices in the browser: `Togeda:Device:<file name>`; the slot itself keeps `Togeda:Device`.
 pub const MINE: &str = "Togeda:Device:";
 pub use togeda_device::PLUGIN_ID;
+/// The browser's New Device… line (Leo 2026-12-03, recs 1 and 2 of the device onboarding page): not a file, a blank
+/// card on the track that asks Claude to build one.
+pub const NEW: &str = "Togeda:NewDevice";
+
+/// What a blank card's field asks for (an effect, or a sound on a MIDI track) and the line under it.
+pub fn blank_words(midi: bool) -> (&'static str, &'static str) {
+    if midi { ("Describe the sound…", "e.g. a glassy pad that swells with velocity") } else { ("Describe the effect…", "e.g. a delay that ducks under the vocal") }
+}
+
+/// The Chat message a blank card's Build sends: the person's words, said as a device to build on this track.
+pub fn build_ask(track: &str, midi: bool, words: &str) -> String {
+    let what = if midi { "an instrument device" } else { "a device" };
+    format!("Build {what} on {track}: {}", words.trim())
+}
+
+/// The device slots on a track (a blank card goes once one more is there than when it asked).
+pub fn count_on(t: &project::types::Track) -> usize { t.fx.iter().filter(|s| s.plugin == PLUGIN_ID).count() }
 
 pub fn dir() -> Option<PathBuf> {
     Some(PathBuf::from(std::env::var_os("HOME")?).join("Music").join("Togeda").join("Devices"))
@@ -115,6 +132,13 @@ pub fn save_to_library(state: &str) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_blank_card_asks_for_an_effect_or_on_a_midi_track_a_sound() {
+        assert_eq!(blank_words(false).0, "Describe the effect…");
+        assert_eq!(blank_words(true).0, "Describe the sound…");
+        assert_eq!(build_ask("Vocal", false, " a delay that ducks "), "Build a device on Vocal: a delay that ducks");
+        assert_eq!(build_ask("Keys", true, "a glassy pad"), "Build an instrument device on Keys: a glassy pad");
+    }
     #[test]
     fn my_devices_are_offered_as_effects_and_bad_files_are_left_out() {
         let tmp = tempfile::tempdir().unwrap();
