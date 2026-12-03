@@ -1175,14 +1175,20 @@ export class ArrangeCanvas {
       const at = Math.max(x0, 0) + 5, room = x1 - at - 6;
       p.setColor(hex(ck, C.text)); this.text(c, s.name, at, b.secs - 1, room, this.smallFont);
       const nw = this.width(s.name, this.smallFont);
-      if (s.vibe && room - nw > 24) { p.setColor(hex(ck, C.vibe)); this.text(c, `· ${s.vibe}`, at + nw + 4, b.secs - 1, room - nw - 4, this.smallFont); }
+      // Vibe words whole or not at all (no "…"; the text bar reads them).
+      if (s.vibe && this.width(`· ${s.vibe}`, this.smallFont) <= room - nw - 4) { p.setColor(hex(ck, C.vibe)); this.text(c, `· ${s.vibe}`, at + nw + 4, b.secs - 1, Infinity, this.smallFont); }
     }
+    // Marks as pins (Leo 2026-11-30, "comments maybe better with some pins", "could be cluttered"): a dot on its bar,
+    // orange when the mix missed it; its words beside it only where they fit whole before the next pin (the text bar
+    // reads any mark under the pointer).
     t.marks.forEach((m, i) => {
       const x = X(m.tick), next = t.marks[i + 1] ? X(t.marks[i + 1].tick) : w;
-      if (next < 0 || x > w) return;
-      p.setColor(hex(ck, m.miss ? C.orange : C.text3)); c.drawRect(ck.XYWHRect(Math.round(x), b.secs + 2, 1, 12), p);
-      p.setColor(hex(ck, m.miss ? C.orange : C.text2));
-      this.text(c, m.miss ? `${m.text} · not heard` : m.text, x + 4, b.marks - 1, next - x - 10, this.smallFont);
+      if (next < 0 || x > w + 4) return;
+      const col = m.miss ? C.orange : C.text2, cy = b.marks - 5;
+      p.setColor(hex(ck, col)); c.drawCircle(Math.round(x) + 0.5, cy, 3, p);
+      const words = m.miss ? `${m.text} · not heard` : m.text, room = next - x - 14;
+      const say = this.width(words, this.smallFont) <= room ? words : m.miss && this.width(m.text, this.smallFont) <= room ? m.text : "";
+      if (say) this.text(c, say, x + 6, b.marks - 1, Infinity, this.smallFont);
     });
     // Examples of words: a 2 px line along the bottom with "means <word>" at its start.
     for (const x of t.examples) {

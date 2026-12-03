@@ -208,6 +208,6 @@ export function lockedPrint(m: Model, locks: PlanLock[]): string {
   const ranges = locks.map((l) => lockTicks(m, l)), map = m.tempoMap();
   const inside = (s: number, e: number) => ranges.some((r) => s < r.e && e > r.s);
   const clips = m.clips().filter((c) => inside(c.span.s, m.clipEnd(c, map))).map((c) => JSON.stringify(c)).sort();
-  const auto = [...m.autoLanes()].map(([k, l]) => `${k}:${l.pts.filter((p) => inside(p.tick, p.tick + 1)).map((p) => `${p.tick}=${p.v}/${p.sub}`).join(",")}`).sort();
+  const auto = [...m.autoLanes()].flatMap(([k, l]) => { const pts = l.pts.filter((p) => inside(p.tick, p.tick + 1)); return pts.length ? [`${k}:${pts.map((p) => `${p.tick}=${p.v}/${p.sub}`).join(",")}`] : []; }).sort();
   return `${clips.join("\n")}\n${auto.join("\n")}`;
 }
