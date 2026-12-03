@@ -2,8 +2,10 @@
 //
 // Two tabs (Leo 2026-10-28, design A+ after the Frame.io review,
 // https://claude.ai/artifact/D56zDREQ4JyRXtn6Rmz8V1):
-// - People: who is in the project (Can edit, Can comment) and the project
-//   link (off, or anyone with it can listen, comment or edit).
+// - Link: the project link (off, or anyone with it can listen or comment).
+//   Nobody else edits a project (Leo 2026-12-03): no invites, roles or
+//   member list; an old edit link shows as a comment link (the api gives it
+//   the commenter role).
 // - Review: send a mix to people outside the project. Each reviewer gets
 //   their own link to one version: the project page in review mode with the
 //   picture and the printed mix only (../review/). A new version bounces Main
@@ -16,7 +18,7 @@ import { Button, Switch } from "react-aria-components";
 import { whenAt } from "./arrange/when";
 import type { TeamReview } from "./arrange/collab";
 import { api, ApiError, type ProjectInfo } from "./account";
-import { inviteReply, projectInfoReply } from "./replies";
+import { projectInfoReply } from "./replies";
 import { personColor } from "./palette";
 import { Avatar, cx, fieldClass, Push, Seg, segItemSm, segOn, Select, Sheet, sheetBody, sheetH2, sheetH3 } from "./ui/kit";
 import { askConfirm } from "./ui/ask";
@@ -25,10 +27,7 @@ import { squareCover } from "./shareCard";
 import { WEB_ORIGIN } from "./links";
 import { agentLink, agentLinkText } from "./agentLink";
 
-// "Can view" is no longer given to people (Leo 2026-10-28): people in the project comment, people outside it review.
-const ROLES = ["editor", "commenter"] as const;
-const ROLE_NAME: Record<string, string> = { owner: "Owner", editor: "Can edit", commenter: "Can comment", viewer: "Can view", link: "Via link" };
-const LINK_NAME = { off: "Off: only people you invite", view: "Anyone with the link can listen", comment: "Anyone with the link can comment", edit: "Anyone with the link can edit" };
+const LINK_NAME = { off: "Off", view: "Anyone with the link can listen", comment: "Anyone with the link can comment" };
 
 /** The project's link: named after the song (./links.ts), or the older form while the api has no code. */
 export function linkUrl(project: string, name: string, link: { token: string | null; code?: string | null }): string {
@@ -37,9 +36,6 @@ export function linkUrl(project: string, name: string, link: { token: string | n
 /** A reviewer's link: named after the song and version, or the older form. */
 export const reviewUrl = (name: string, n: number, p: { token?: string; code?: string }) =>
   p.code ? reviewLink(name, n, p.code) : `${WEB_ORIGIN}/r/${p.token ?? ""}`;
-/** The project's own address: it opens the project only for people in it or invited to it (no token, grants nothing). */
-export const inviteUrl = (project: string) => `${WEB_ORIGIN}/p/${project}`;
-
 export const muted = "text-fg-2 text-xs";
 export const note = "text-xs text-fg-3";
 export const label = "w-[96px] flex-none text-fg-2 text-sm";
@@ -90,23 +86,6 @@ function Pick({ name, value, options, onChange, disabled }: {
           onPress={() => onChange(o.id)}>{o.label}</Button>
       ))}
     </Seg>
-  );
-}
-
-function Person({ color, initial, name, sub, subClass, children }: {
-  color: string; initial: string; name: string; sub: string; subClass?: string; children?: React.ReactNode;
-}) {
-  return (
-    <div className="person flex gap-2.5 items-center py-1">
-      {initial === "@"
-        ? <span className="avatar size-6 rounded-full inline-grid place-items-center text-xs font-medium flex-none bg-fill-3 text-fg">@</span>
-        : <Avatar name={initial} color={color} />}
-      <span className="flex-1 min-w-0 flex flex-col">
-        <span className="break-words">{name}</span>
-        <small className={cx(muted, "break-words", subClass)}>{sub}</small>
-      </span>
-      {children}
-    </div>
   );
 }
 
@@ -164,7 +143,7 @@ export function ShareDialog({ project, isOpen, onOpenChange, onChange, initial, 
   const tabs = review && (
     <>
       <Pick name="share-tab" value={tab} onChange={(t) => review.setTab(t as "people" | "review")}
-        options={[{ id: "people", label: "People" }, { id: "review", label: "Review" }]} />
+        options={[{ id: "people", label: "Link" }, { id: "review", label: "Review" }]} />
       {/* A1 (Leo 2026-11-09): an album this project is on is sent from here too. */}
       {tab === "review" && !forAlbum && review.albums.length > 0 && !review.job && !review.sent && (
         <div className="flex gap-2 items-center" data-review-what>
@@ -187,7 +166,7 @@ export function ShareDialog({ project, isOpen, onOpenChange, onChange, initial, 
       {!info && (
         <div className={sheetBody}>
           <h2 className={sheetH2}>Share</h2>
-          <p className={muted}>Loading people and link…</p>
+          <p className={muted}>Loading the link…</p>
           <div className="foot flex justify-end"><Push slot="close">Cancel</Push></div>
         </div>
       )}
@@ -197,7 +176,7 @@ export function ShareDialog({ project, isOpen, onOpenChange, onChange, initial, 
           {tabs}
           {tab === "review" && review
             ? <ReviewTab review={review} name={info.name} close={() => setOpen(false)} />
-            : <PeopleTab project={project} info={info} card={card} reload={async () => { await load(); onChange?.(); }} />}
+            : <LinkTab project={project} info={info} card={card} reload={async () => { await load(); onChange?.(); }} />}
           {tab === "people" && <AgentLinkRow project={project} name={info.name} />}
           {foot}
         </div>
@@ -225,18 +204,12 @@ function AgentLinkRow({ project, name }: { project: string; name: string }) {
   );
 }
 
-// ---------- People ----------
+// ---------- Link ----------
 
-function PeopleTab({ project, info, reload, card }: { project: string; info: ProjectInfo; reload: () => Promise<void>; card?: () => void }) {
+function LinkTab({ project, info, reload, card }: { project: string; info: ProjectInfo; reload: () => Promise<void>; card?: () => void }) {
   const [msg, setMsg] = useState<{ where: string; text: string; err: boolean } | null>(null);
-  const [email, setEmail] = useState("");
-  const [role, setRole] = useState("editor");
-  const [removing, setRemoving] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
-  const [copiedAt, setCopiedAt] = useState("");
-  const [invited, setInvited] = useState("");
   const owner = info.role === "owner";
-  const canInvite = owner || info.role === "editor";
   const link = info.link;
   const at = (where: string) => (msg?.where === where ? msg : null);
   // The link's preview card is drawn while the link shows, so it's there before anyone pastes it.
@@ -252,90 +225,18 @@ function PeopleTab({ project, info, reload, card }: { project: string; info: Pro
     }
     setMsg({ where, text: ok, err: false });
     // The change is saved; a failed refresh must not ask the person to repeat the write.
-    try { await reload(); } catch { setMsg({ where, text: "The change was saved, but the list couldn't refresh. Close and reopen Share to see it.", err: true }); }
+    try { await reload(); } catch { setMsg({ where, text: "The change was saved, but the link couldn't refresh. Close and reopen Share to see it.", err: true }); }
     return true;
-  }
-
-  function copy(at: string) {
-    void navigator.clipboard?.writeText(inviteUrl(project)).then(() => { setCopiedAt(at); setTimeout(() => setCopiedAt(""), 1500); }, () => {});
-  }
-
-  async function invite() {
-    const to = email.trim();
-    if (!to.includes("@")) { setMsg({ where: "invite", text: "Enter an email address.", err: true }); return; }
-    let status = "";
-    const done = await act("invite", async () => {
-      status = (await api(`/v1/projects/${project}/members`, { method: "POST", body: { email: to, role }, project, schema: inviteReply })).status;
-    });
-    if (done) {
-      setMsg({ where: "invite", text: status === "added" ? `${to} can open the project now. Send them this link:` : `Invited ${to}. They join when they sign in with that address. Send them this link:`, err: false });
-      setInvited(to);
-      setEmail("");
-    }
   }
 
   return (
     <>
-      {canInvite && (
-        <div>
-          <h3 className={sheetH3}>Invite to project</h3>
-          <form className="flex gap-2 items-center" onSubmit={(e) => { e.preventDefault(); void invite(); }}>
-            <input className={cx(fieldClass, "flex-1")} name="email" type="email" placeholder="Email address" aria-label="Email" autoComplete="off"
-              value={email} onChange={(e) => setEmail(e.target.value)} />
-            <Select name="invite-role" data-name="invite-role" label="Role" value={role} onChange={setRole}
-              options={ROLES.map((r) => ({ id: r, label: ROLE_NAME[r] }))} />
-            <Push primary type="submit" data-invite>Invite</Push>
-          </form>
-          <Msg m={at("invite")} />
-          {invited && at("invite") && !at("invite")!.err && (
-            <div className="flex gap-2 mt-1.5 items-center" data-invite-link>
-              <p className="linkbox m-0 flex-1 text-sm text-fg break-all select-all">{inviteUrl(project)}</p>
-              <Push small primary data-copy-invite onPress={() => copy("invite")}>{copiedAt === "invite" ? "Copied" : "Copy Link"}</Push>
-            </div>
-          )}
-        </div>
-      )}
-      <div>
-        <h3 className={sheetH3}>People in this project</h3>
-        {info.people.map((p) => removing === p.id
-          ? (
-            <div key={p.id} className="person py-1 flex flex-col gap-1.5" data-removing={p.id}>
-              <span className="text-sm">Remove {p.name}? They lose access to the project. They may keep a copy of what they already opened.</span>
-              <span className="flex gap-2 justify-end">
-                <Push small onPress={() => setRemoving(null)}>Keep</Push>
-                <Push small danger data-remove-ok={p.id}
-                  onPress={() => { setRemoving(null); void act("people", () => api(`/v1/projects/${project}/members/${p.id}`, { method: "DELETE", project }), `${p.name} was removed.`); }}>Remove</Push>
-              </span>
-            </div>
-          )
-          : (
-            <Person key={p.id} color={personColor(p.name)} initial={p.name} name={`${p.name}${p.id === info.me ? " (you)" : ""}`} sub={p.email}>
-              {p.role === "owner" || p.role === "link" || !owner
-                ? <span className={muted}>{ROLE_NAME[p.role] ?? p.role}</span>
-                : <>
-                  <Select name={`role:${p.id}`} data-name={`role:${p.id}`} label="Role" value={p.role}
-                    onChange={(r) => void act("people", () => api(`/v1/projects/${project}/members/${p.id}`, { method: "PATCH", body: { role: r }, project }), "Role changed.")}
-                    options={ROLES.map((r) => ({ id: r, label: ROLE_NAME[r] }))} />
-                  <Push small aria-label={`Remove ${p.name}`} data-remove={p.id} onPress={() => setRemoving(p.id)}>Remove</Push>
-                </>}
-            </Person>
-          ))}
-        {(info.invites ?? []).map((i) => (
-          <Person key={i.email} color="" initial="@" name={i.email} sub={`Invited · ${ROLE_NAME[i.role] ?? i.role} · joins when they sign in with this email`}>
-            {canInvite && <Push small data-copy-invite-row={i.email} onPress={() => copy(i.email)}>{copiedAt === i.email ? "Copied" : "Copy Link"}</Push>}
-            {canInvite && <Push small data-uninvite={i.email}
-              onPress={() => void act("people", () => api(`/v1/projects/${project}/invites/${encodeURIComponent(i.email)}`, { method: "DELETE", project }), "Invite canceled.")}>Cancel Invite</Push>}
-          </Person>
-        ))}
-        <Msg m={at("people")} />
-      </div>
       {link && (
         <div>
           <h3 className={sheetH3}>Project link</h3>
-          <Select className="w-fit max-w-full" name="link" data-name="link" label="Project link" value={link.mode} isDisabled={!owner}
+          <Select className="w-fit max-w-full" name="link" data-name="link" label="Project link" value={link.mode === "edit" ? "comment" : link.mode} isDisabled={!owner}
             onChange={(v) => void act("link", () => api(`/v1/projects/${project}/link`, { method: "PUT", body: { mode: v }, project }), "")}
             options={(Object.keys(LINK_NAME) as (keyof typeof LINK_NAME)[]).map((m) => ({ id: m, label: LINK_NAME[m] }))} />
-          {link.mode === "edit" && <p className="m-0 mt-1.5 text-sm text-danger" data-link-warning>Anyone who gets this link can change the project.</p>}
           {link.token && <>
             <p className="linkbox m-0 mt-2 text-sm text-fg break-all select-all" data-link-url>{linkUrl(project, info.name, link)}</p>
             <div className="flex gap-2 mt-1.5 items-center">

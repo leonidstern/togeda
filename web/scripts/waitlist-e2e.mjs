@@ -1,6 +1,6 @@
 // The waitlist end to end (services/api/src/waitlist.rs): the signed-out home
 // page (Continue with Google only), the gate on new projects, "You're on the
-// waitlist", invites letting people in, the admins' Waitlist page, and
+// waitlist", Let In and Remove, the admins' Waitlist page, and
 // feedback as the Togeda app sends it, with its trace (issue #218: the stored
 // context, Show What They Did) and an older voice note, read there. Starts and kills its own api on
 // :8091 with the waitlist on and anna as admin; the page's own api (the CI
@@ -53,16 +53,14 @@ try {
   ok("admin: always allowed", (await call("anna", "/v1/me")).body?.admin === true);
   ok("no joining without Google: the email form is gone", (await call(null, "/v1/waitlist", "POST", { email: `form-${run}@example.com` })).status === 405);
 
-  // 2. An admin's project invite lets that email in; a guest's doesn't.
+  // 2. An admin lets an email in; Remove takes it back. (No project invites: nobody else edits a project, 2026-12-03.)
   const made = await call("anna", "/v1/projects", "POST", { name: "Waitlist test" });
-  await call("anna", `/v1/projects/${made.body.id}/members`, "POST", { email: `${erik}@dev.local`, role: "editor" });
-  ok("invite from an allowed person lets them in", (await call(erik, "/v1/me")).body?.allowed === true);
-  await call("anna", `/v1/projects/${made.body.id}/members`, "POST", { email: `${dora}@dev.local`, role: "editor" });
+  await call("anna", "/v1/waitlist/let-in", "POST", { email: `${erik}@dev.local` });
+  ok("Let In lets them make projects", (await call(erik, "/v1/me")).body?.allowed === true);
+  await call("anna", "/v1/waitlist/let-in", "POST", { email: `${dora}@dev.local` });
   await call("anna", "/v1/waitlist/remove", "POST", { email: `${dora}@dev.local` });
   ok("Remove takes back new projects", (await call(dora, "/v1/me")).body?.allowed === false);
-  ok("...but shared projects stay open", (await call(dora, `/v1/projects/${made.body.id}`)).status === 200);
-  await call(dora, `/v1/projects/${made.body.id}/members`, "POST", { email: `guest-${run}@example.com`, role: "editor" });
-  ok("a guest's invite doesn't let people in", !(await listed(`guest-${run}@example.com`))?.letInAt);
+  ok("the project invite route is gone", (await call("anna", `/v1/projects/${made.body.id}/members`, "POST", { email: `guest-${run}@example.com`, role: "editor" })).status === 405);
 
   // 3. The pages.
   const browser = await chromium.launch();

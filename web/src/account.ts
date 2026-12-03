@@ -185,7 +185,6 @@ export type Person = { id: string; name: string; email: string; role: string };
 export type ProjectInfo = {
   id: string; name: string; owner: string; role: "owner" | "editor" | "commenter" | "viewer";
   me: string | null; people: Person[];
-  invites?: { email: string; role: string }[];
   link?: { mode: "off" | "view" | "comment" | "edit"; token: string | null; code?: string | null };
 };
 
