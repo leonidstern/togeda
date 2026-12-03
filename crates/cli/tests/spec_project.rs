@@ -426,7 +426,6 @@ fn a_section_that_is_deleted_moved_or_shortened_cannot_shrink_a_lock() {
 
 // G-30
 #[test]
-#[ignore = "gap G-30: deleting a track whose clips sit in locked bars is not refused"]
 fn deleting_a_track_with_a_clip_in_locked_bars_is_refused() {
     let sb = Sb::new("g30");
     let (p, _) = locked_project(&sb);
@@ -720,7 +719,6 @@ fn new_makes_the_folder_with_its_subfolders_and_one_audio_track() {
 
 // NEW-3
 #[test]
-#[ignore = "gap NEW-3: `new --json` prints plain text, not the envelope"]
 fn new_with_json_answers_the_envelope_with_the_projects_json() {
     let sb = Sb::new("new3");
     let r = sb.run(&["new", &sb.p("p"), "--json"]).ok();
@@ -745,7 +743,6 @@ fn new_in_a_folder_that_has_a_project_fails_and_writes_nothing() {
 
 // NEW-5
 #[test]
-#[ignore = "gap NEW-5: `new` without a folder makes a project in the current folder"]
 fn new_without_a_folder_is_usage() {
     let sb = Sb::new("new5");
     sb.run(&["new"]).code(2);
@@ -821,7 +818,6 @@ fn new_from_copies_tracks_returns_mix_and_tempo_but_no_clips() {
 
 // NEW-8
 #[test]
-#[ignore = "gap NEW-8: `new --from` reorders tracks (a group moves above Audio 1) and drops VCAs"]
 fn new_from_keeps_track_order_groups_and_vcas() {
     let sb = Sb::new("new8b");
     let src = sb.new_project("src");
@@ -1075,7 +1071,6 @@ fn history_all_adds_unnamed_edits_and_a_window_made_project_has_no_named_edits()
 
 // HIST-4
 #[test]
-#[ignore = "gap HIST-4: `history --json` result is one string, not a list"]
 fn history_with_json_is_a_list_of_at_and_name_newest_first() {
     let sb = Sb::new("hist4");
     let p = sb.new_project("p");

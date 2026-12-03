@@ -129,9 +129,11 @@ pub fn offer(o: &mut Open, a: &Args) -> Result<Out> {
         return Err(crate::ops_project::CliError("not_found", format!("offer: no place \"{r}\": a clip (#id or #name), <track>/<plug-in> (number or name) or <kit track>/<pad> (name or key)")).into());
     };
     let w = where_of(&sg, &place);
+    let offered = !list_at(&sg, &place).is_empty();
     drop(sg);
     if a.has("list") { o.read_only = true; return text(shown(&song(o), &place)); }
     if a.has("clear") {
+        if !offered { bail!("nothing changed ({w} has no sounds to try)"); }
         if !write(o, &place, None) { bail!("{w} can't be changed (protected or locked)"); }
         return text(format!("{w}: sounds to try cleared (what plays stays)"));
     }

@@ -45,7 +45,6 @@ fn picture_reads_an_html_page_from_its_data_attributes() {
 }
 
 // PIC-1, PIC-3
-#[ignore = "gap PIC-1 (G22): a .cut file's line says \"HTML page\""]
 #[test]
 fn picture_names_a_cut_list_as_a_cut_list() {
     let e = Env::new("pic1c");
@@ -138,7 +137,6 @@ fn attach_copies_the_picture_into_the_project_in_one_commit_and_the_same_name_up
 }
 
 // PIC-7
-#[ignore = "gap PIC-7 (G23): --markers is ignored for code pictures (no sections, exit 0)"]
 #[test]
 fn markers_add_a_section_at_the_start_and_at_each_cut() {
     let e = Env::new("pic7");
@@ -221,7 +219,6 @@ fn file_stores_a_cut_list_as_the_picture_and_keeps_the_old_one_in_looks() {
 }
 
 // VID-1
-#[ignore = "gap VID-1 (G25): \"1 shots\", \"1 layers\", \"(1 keys)\" instead of singular"]
 #[test]
 fn counts_of_one_are_singular() {
     let e = Env::new("vid1b");
@@ -445,11 +442,11 @@ fn check_reports_short_text_and_says_the_frame_checks_run_on_a_mac() {
 }
 
 // VID-13
-#[ignore = "gap VID-13 (G26): video check doesn't flag missing shot files or overlapping shots"]
 #[test]
 fn check_names_shots_whose_file_is_missing_and_shots_that_overlap() {
     let (e, p, _) = cut_project("vid13b");
-    e.must(&["video", &p, "fit", "1", "2", "5"]);
+    // (`fit` moves the later shots along; a shot put at 3 s with no crossfade really overlaps shot 1's 0-4 s)
+    e.must(&["video", &p, "set", "shot", "2", "at=3"]);
     let o = e.must(&["video", &p, "check"]);
     assert!(o.out.contains("a.mov") && o.out.to_lowercase().contains("missing"), "{}", o.out);
     assert!(o.out.to_lowercase().contains("overlap"), "{}", o.out);

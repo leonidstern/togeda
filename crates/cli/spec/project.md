@@ -82,8 +82,7 @@ Sections locked from Claude
   saved". Nothing is saved.
 - G-29: What counts: any clip reaching into locked bars (all its fields), automation points inside them, and the
   locks themselves (a section moved, shortened or deleted can't shrink a lock).
-- G-30: Deleting a track whose clips reach into locked bars is a change in those bars and is refused. (Gap: the
-  track's clips stay in the doc with `deleted` on the track, so the print doesn't change and the delete passes.)
+- G-30: Deleting a track whose clips reach into locked bars is a change in those bars and is refused.
 - G-31: Writes outside locked bars go through (a new track, a clip at bar 5 when bars 1-2 are locked).
 - G-32: `section <s> unlock` always fails locked (exit 4): only the person unlocks, in the window.
 - G-33: Inside `batch`, each line is checked the same way; a refused line fails the whole batch, nothing saved.
@@ -140,9 +139,9 @@ Like: Pro Tools' Create New Session / Logic's New Project; `--from` is Pro Tools
   folder's name. It prints `info` (NEW-3). Exit 0.
 - NEW-2: The project gets a new id, meta `madeBy` = the agent, and one commit `<agent>: new <name>`.
 - NEW-3: Plain output is `info` of the new project. With `--json` it is the envelope with the project's `json` as
-  result. (Gap: prints plain text under --json.)
+  result.
 - NEW-4: A folder that already holds a .togeda fails: "<folder> already has a project", exit 1, nothing written.
-- NEW-5: `new` without a folder is usage (exit 2). (Gap: makes a project in the current folder.)
+- NEW-5: `new` without a folder is usage (exit 2).
 - NEW-6: A folder name that looks like a variant of a sibling project ("p 2" beside "p", "Song (Claude cut)" beside
   "Song") is refused, exit 1, naming `togeda alt "<that project>" new "<suffix>"` and `togeda version`. Nothing is
   written. `--force` makes it anyway.
@@ -150,7 +149,6 @@ Like: Pro Tools' Create New Session / Logic's New Project; `--from` is Pro Tools
 - NEW-8: `--from <project>` copies the template part: tracks, groups, returns, VCAs, their order, plug-ins and
   settings, sends, Output, faders, pans, Main, tempo and signature; no clips, audio files or automation past the
   start. `--sections` brings the sections. The new project has its own id and a fresh history (one commit).
-  (Gap: track order changes, a group moves above "Audio 1", and VCAs are dropped.)
 - NEW-9: `--from` a missing project is not_found and leaves nothing behind. (Gap: the empty folder stays.)
 - NEW-10: `new --dry-run` creates nothing and prints what it would make. (Gap: makes the project.)
 
@@ -197,7 +195,7 @@ Like: Pro Tools' Undo History window / Logic's Undo History.
   shows `(no time)` (the `new` commit). Each run appears once.
 - HIST-2: `--all` adds unnamed edits as `(edit)` (the window's own).
 - HIST-3: No named edits: `no named edits`.
-- HIST-4: `--json` gives `result` as `[{at, name}]` newest first. (Gap: result is one string.)
+- HIST-4: `--json` gives `result` as `[{at, name}]` newest first.
 
 ## diff
 
@@ -250,8 +248,7 @@ Like: Logic's "Import Alternatives"; Togeda's Combine into One Project.
 - SCH-1: `schema plan|error|video` prints that JSON Schema. No word is usage (exit 2); an unknown word is not_found
   (exit 3) and names the known ones.
 - SCH-2: The error schema's `code` enum is usage, not_found, locked, busy, failed with their exit numbers, and its
-  words match this product: locked is "bars the person locked from Claude on their sections". (Gap: it says "in the
-  Plan row", which was removed.)
+  words match this product: locked is "bars the person locked from Claude on their sections".
 
 ## guide
 
@@ -332,7 +329,7 @@ Like: Pro Tools' double-click on a track name / Logic's Rename Track.
 - REN-1: `rename <project> <track|#clip> <new name>` renames a track (`track <new>`) or clip (`clip <new>`).
 - REN-2: `rename <project> <new name> --project` sets the project's name (meta name, `project <new>`); the folder
   and file keep their names.
-- REN-3: Without a new name: usage (exit 2). (Gap: renames to "".)
+- REN-3: Without a new name: usage (exit 2).
 - REN-4: Same name: "nothing changed", exit 1. A taken track name gets a number (TRK-2).
 - REN-5: Tracks are found by id, exact name, then 1-based number among tracks; then by a name that matches in
   any case when only one does. (Gap: names are case-sensitive; sections aren't.)
@@ -345,7 +342,7 @@ Like: Pro Tools' Delete Track / Logic's Delete Track; `#clip` is Clear.
   prints `track <name> deleted`. Its clips no longer play or show.
 - DEL-2: `delete <project> #id …` removes those clips: `<n> clip(s) deleted`.
 - DEL-3: A clip (or a track with a clip) holding notes locked for agents is refused, nothing deleted.
-- DEL-4: No target: usage (exit 2). (Gap: `find_track("")` can match a track named "" and delete it.)
+- DEL-4: No target: usage (exit 2).
 - DEL-5: See G-30 for locked bars.
 
 ## color
@@ -358,7 +355,7 @@ Like: Pro Tools' Delete Track / Logic's Delete Track; `#clip` is Clear.
 Like: Live's Return tracks (A-D); Pro Tools' Aux Input fed by a bus.
 
 - RET-1: `return <project>` adds a return track, prints `return added`. At most 4.
-- RET-2: A 5th fails with "4 returns already (the most)", exit 1. (Gap: "nothing changed (a protected track…)".)
+- RET-2: A 5th fails with "4 returns already (the most)", exit 1.
 - RET-3: Each return gets its own name ("Return A" … "Return D", or the first free letter), so `send` and `route`
   can name one. (Gap: all are "Return".)
 
@@ -367,13 +364,11 @@ Like: Live's Return tracks (A-D); Pro Tools' Aux Input fed by a bus.
 Like: Pro Tools' track Output selector; Togeda says Output (Pro Tools' word).
 
 - ROUTE-1: `route <project> <track>` prints `<track> → <where it plays>`: Main, a track, a return or its group. A
-  group's member says its group. (Gap: says Main for a member of a group.)
+  group's member says its group.
 - ROUTE-2: `--output <track|group|return|main>` sets it and prints the new line. Returns also by letter A-D, as
   `send` takes them. (Gap: letters not taken.)
-- ROUTE-3: Into itself: refused. A return or a VCA has no Output to set: refused, exit 1. (Gap: a VCA's Output is
-  set.)
-- ROUTE-4: A loop (Kick → Snare while Snare → Kick, or into its own group's member) is refused, nothing saved. (Gap:
-  accepted.)
+- ROUTE-3: Into itself: refused. A return or a VCA has no Output to set: refused, exit 1.
+- ROUTE-4: A loop (Kick → Snare while Snare → Kick, or into its own group's member) is refused, nothing saved.
 - ROUTE-5: Unknown target: not_found. Same Output again: nothing changed (exit 1).
 
 ## group
@@ -426,24 +421,12 @@ Like: Logic's "Create Track Stack" on many tracks at once, plus Togeda's Combine
 
 ## Gaps
 
-- NEW-3: `new --json` prints plain text, not the envelope.
-- NEW-5: `new` without a folder makes a project in the current folder.
-- NEW-8: `new --from` reorders tracks (a group moves above Audio 1) and drops VCAs.
-- REN-3: `rename <p> <track>` with no new name renames the track to "".
-- DEL-4: `delete <p>` with no target deletes a track whose name is "".
 - TRK-2, REN-4: duplicate track names are made; by-name commands then hit the first.
 - REN-5: track names are case-sensitive ("kick" not found) while section names aren't.
-- G-30: deleting a track whose clips sit in bars locked from Claude is not refused.
-- RET-2: a 5th return fails with "nothing changed (a protected track, or the same value)".
 - RET-3: every return is named "Return", so names can't tell them apart.
-- ROUTE-1: a group member's route says "→ Main" though it plays into its group.
 - ROUTE-2: `route --output` doesn't take return letters A-D as `send` does.
-- ROUTE-3: a VCA's Output can be set (`route <p> <vca> --output Bass`), though a VCA carries no audio.
-- ROUTE-4: feedback loops (Kick → Snare → Kick) are accepted.
 - MG-3: `mix-group` with a taken name makes a second group of that name.
-- HIST-4: `history --json` result is one string, not a list.
-- BATCH-6: a batch whose writes change nothing exits 0.
-- SCH-2: the error schema still says locks are "in the Plan row" (removed 2026-12-02).
+
 ## Test plan
 
 All integration tests run the built binary (`env!("CARGO_BIN_EXE_togeda")`) in a temp HOME with the env above.

@@ -148,9 +148,10 @@ fn what_of(cmd: &str, args: &[String]) -> String {
     std::iter::once(cmd.to_string()).chain(args.iter().map(|x| if x.chars().any(char::is_whitespace) && !x.contains(['"', '\'']) { format!("\"{x}\"") } else { x.clone() })).collect::<Vec<_>>().join(" ")
 }
 
-fn new_project(a: &Args, agent: &str) -> Result<String> {
+fn new_project(a: &Args, agent: &str, as_json: bool, wrap: &dyn Fn(J, Option<&Vec<Change>>) -> String) -> Result<String> {
     use togeda_project::edit::{Editor, Env};
-    let dir = resolve(a.pos.first().map_or("", |s| s));
+    if a.pos.is_empty() { bail!("usage: togeda new <folder> [--name <name>] [--from <project> [--sections]]"); }
+    let dir = resolve(&a.pos[0]);
     let name = a.str("name").unwrap_or_else(|| basename(&dir));
     if dir.is_dir() && std::fs::read_dir(&dir)?.filter_map(|e| e.ok()).any(|e| e.file_name().to_string_lossy().ends_with(".togeda")) { bail!("{} already has a project", dir.display()); }
     ops_alt::new_checks(&dir, a)?;
@@ -180,6 +181,7 @@ fn new_project(a: &Args, agent: &str) -> Result<String> {
     save(&mut o)?;
     drop(sub);
     let s = o.ed.song();
+    if as_json { return Ok(wrap(data(&o, &s), None)); }
     Ok(info(&o, &s))
 }
 
@@ -230,7 +232,7 @@ pub(crate) fn run(mut argv: Vec<String>) -> Result<String> {
         Out::Json(v.clone()).plain_of(&v)
     };
     if cmd == "help" { return help(&rest); }
-    if cmd == "new" { return new_project(&Args::parse(&rest), &agent); }
+    if cmd == "new" { return new_project(&Args::parse(&rest), &agent, as_json, &wrap); }
     if cmd == "plugins" { return Ok(ops_fx::plugins(&rest)); }
     if cmd == "library" { return library::library(&rest, as_json, &agent); }
     if cmd == "alt" { return ops_alt::alt(&rest, as_json, &wrap); }
@@ -383,7 +385,9 @@ fn batch(rest: &[String], agent: &str, as_json: bool, dry: bool, icon: &Option<S
     o.ed.doc.commit();
     let chg = match &look { Some(l) => { let sg = o.ed.song(); Some(changes(l, &looking(&o, &sg))) } None => None };
     if dry { return Ok(wrap(arr(results.into_iter().map(J::Str).collect()), chg.as_ref())); }
-    if o.ed.doc.oplog_vv() != before { save(&mut o)?; }
+    let wrote = lines.iter().any(|l| words(l).first().and_then(|c| find_op(c)).is_some_and(|op| op.write));
+    if o.ed.doc.oplog_vv() != before || o.comments_changed || o.parts_changed { save(&mut o)?; }
+    else if wrote && !o.read_only { bail!("nothing changed (a protected track, or the same value)"); }
     Ok(if as_json { wrap(arr(results.into_iter().map(J::Str).collect()), chg.as_ref()) } else { results.join("\n") })
 }
 

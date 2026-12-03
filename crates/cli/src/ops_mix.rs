@@ -47,7 +47,12 @@ pub const OPS2: &[Op] = &[
         help: "Warp on a clip (it follows the project's tempo from its own --bpm), its mode and transpose", run: warp },
 ];
 
-fn return_op(o: &mut Open, _: &Args) -> Result<Out> { o.ed.add_return("Return"); t("return added") }
+fn return_op(o: &mut Open, _: &Args) -> Result<Out> {
+    let n = song(o).returns.len();
+    if n >= 4 { bail!("{n} returns already (the most)"); }
+    o.ed.add_return("Return");
+    t("return added")
+}
 
 fn gain(o: &mut Open, a: &Args) -> Result<Out> {
     let mut pos = a.pos.clone();
@@ -96,14 +101,26 @@ fn route(o: &mut Open, a: &Args) -> Result<Out> {
     let where_ = |o: &Open, id: &str| -> String {
         let sg = song(o);
         let x = track_by_id(&sg, id).unwrap();
-        let to = x.out.as_deref().and_then(|out| sg.tracks.iter().chain(sg.returns.iter()).find(|y| y.id == out));
+        let to = x.out.as_deref().and_then(|out| sg.tracks.iter().chain(sg.returns.iter()).find(|y| y.id == out))
+            .or_else(|| x.parent.as_deref().filter(|_| x.out.as_deref().is_none_or(str::is_empty)).and_then(|p| sg.tracks.iter().find(|y| y.id == p)));
         to.map_or("Main".into(), |y| y.name.clone())
     };
     drop(sg);
     let Some(want) = a.str("output") else { o.read_only = true; return t(format!("{} → {}", tr.name, where_(o, &tr.id))); };
     let to = if want.to_lowercase() == "main" { None } else { Some(find_track(&song(o), &want)?.id.clone()) };
     if to.as_deref() == Some(tr.id.as_str()) { bail!("{} can't play into itself", tr.name); }
-    if tr.kind != "audio" { bail!("{} has no Output to set", tr.name); }
+    if tr.kind != "audio" || tr.vca { bail!("{} has no Output to set", tr.name); }
+    if let Some(to) = to.as_deref() {
+        // Where each track plays: its Output, else its group. A way back to this track is a feedback loop.
+        let sg = song(o);
+        let next = |id: &str| sg.tracks.iter().find(|y| y.id == id).and_then(|y| y.out.clone().filter(|x| !x.is_empty()).or_else(|| y.parent.clone()));
+        let (mut at, mut k) = (Some(to.to_string()), 0);
+        while let Some(cur) = at {
+            if cur == tr.id || k > 64 { bail!("{} → {} would be a feedback loop ({} plays back into {})", tr.name, track_by_id(&sg, to).map_or("it", |x| x.name.as_str()), track_by_id(&sg, to).map_or("it", |x| x.name.as_str()), tr.name); }
+            at = next(&cur);
+            k += 1;
+        }
+    }
     o.ed.set_audio_to(&tr.id, to.as_deref());
     t(format!("{} → {}", tr.name, where_(o, &tr.id)))
 }
@@ -117,6 +134,11 @@ fn group(o: &mut Open, a: &Args) -> Result<Out> {
     }
     let (Some(name), Some(list)) = (a.pos.first(), a.pos.get(1)) else { return Err(crate::util::usage("usage: togeda group <project> <name> <track,track…>")) };
     let ids = track_list(o, list)?;
+    {
+        let sg = song(o);
+        let bad: Vec<String> = ids.iter().filter_map(|id| track_by_id(&sg, id)).filter(|x| x.vca || sg.returns.iter().any(|r| r.id == x.id)).map(|x| format!("{} ({})", x.name, if x.vca { "a VCA" } else { "a return" })).collect();
+        if !bad.is_empty() { bail!("VCAs and returns can't be grouped: {}", bad.join(", ")); }
+    }
     let Some(_) = o.ed.group_tracks(&ids, name, false) else { bail!("couldn't group them (VCAs and returns can't be grouped; groups nest at most a few levels deep)") };
     let sg = song(o);
     t(format!("group {name}: {}", sg.tracks.iter().filter(|x| ids.contains(&x.id)).map(|x| x.name.clone()).collect::<Vec<_>>().join(", ")))
@@ -153,6 +175,7 @@ fn mix_group(o: &mut Open, a: &Args) -> Result<Out> {
 
 fn comment(o: &mut Open, a: &Args) -> Result<Out> {
     let words = a.pos.join(" ");
+    if a.has("to") && !a.has("at") { return Err(crate::util::usage("comment --to <bar>: and --at <bar>, where the range starts")); }
     let sg = song(o);
     let anchor: Value = if let Some(n) = a.str("notes") {
         let (rf, list) = match n.split_once(':') { Some((r, l)) => (r.to_string(), Some(l.to_string())), None => (n.clone(), None) };
@@ -181,9 +204,14 @@ fn comment(o: &mut Open, a: &Args) -> Result<Out> {
         let Some(at) = a.str("at") else { return Err(crate::util::usage("comment --spot: and --at <bar>, the frame it's on")) };
         json!({"k": "time", "s": tick(&sg, &at)?, "e": null, "track": null, "piece": {"k": "spot", "x": n[0], "y": n[1], "w": n.get(2).copied().unwrap_or(0.0), "h": n.get(3).copied().unwrap_or(0.0)}})
     } else if let Some(at) = a.str("at") {
+        if let Some(to) = a.str("to") {
+            if tick(&sg, &to)? <= tick(&sg, &at)? { return Err(crate::util::usage(format!("comment --to {to}: a range ends after where it starts (--at {at})"))); }
+        }
         let e = match a.str("to") { Some(x) => json!(tick(&sg, &x)?), None => Value::Null };
         let tr = match a.str("track") { Some(x) => json!(find_track(&sg, &x)?.id), None => Value::Null };
         json!({"k": "time", "s": tick(&sg, &at)?, "e": e, "track": tr})
+    } else if let Some(x) = a.str("track") {
+        json!({"k": "time", "s": 0, "e": null, "track": find_track(&sg, &x)?.id, "piece": {"k": "track"}})
     } else { json!({"k": "song"}) };
     drop(sg);
     let by = by(a, o);
@@ -196,6 +224,7 @@ fn reply(o: &mut Open, a: &Args) -> Result<Out> {
     let (id, words) = (a.pos.first().cloned().unwrap_or_else(|| "undefined".into()), a.pos.iter().skip(1).cloned().collect::<Vec<_>>());
     let by = by(a, o);
     if let Some(Some(p)) = a.flags.get("progress") {
+        if !words.is_empty() { return Err(crate::util::usage(format!("reply --progress: the line is one value (\"{p}\"); these words aren't a reply: {}", words.join(" ")))); }
         let r = o.ed.agent_progress(&by, &id, p)?;
         o.comments_changed = true;
         return t(r);
@@ -210,7 +239,7 @@ fn reply(o: &mut Open, a: &Args) -> Result<Out> {
         }
     }
     let rec = a.flags.get("recommend").and_then(|v| v.clone()).map(|r| r.trim().to_string()).unwrap_or_default();
-    let recommend: Option<i64> = if rec.is_empty() { None } else if rec.len() == 1 && rec.chars().all(|c| matches!(c, 'A'..='F' | 'a'..='f')) { Some((rec.to_ascii_uppercase().as_bytes()[0] - b'A') as i64) } else { Some(choices.iter().position(|c| c.0 == rec).map_or(-1, |i| i as i64)) };
+    let recommend: Option<i64> = if rec.is_empty() { None } else if rec.len() == 1 && rec.chars().all(|c| matches!(c, 'A'..='F' | 'a'..='f')) { Some((rec.to_ascii_uppercase().as_bytes()[0] - b'A') as i64) } else { Some(choices.iter().position(|c| c.0 == rec || togeda_project::edit::agent::clean_choice(&c.0) == rec).map_or(-1, |i| i as i64)) };
     if let Some(r) = recommend { if r < 0 || r as usize >= choices.len() { return Err(crate::util::usage(format!("reply: --recommend {rec} isn't one of the choices"))); } }
     let tail = ["done", "resolve"].iter().filter_map(|k| a.flags.get(*k).and_then(|v| v.clone())).next().unwrap_or_default();
     let said = words.iter().cloned().chain(std::iter::once(tail)).filter(|x| !x.is_empty()).collect::<Vec<_>>().join(" ");

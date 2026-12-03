@@ -96,10 +96,11 @@ pub fn picture(rest: &[String], agent: &str, as_json: bool, dry: bool) -> Result
         if let Some(to) = a.str("to") {
             let mut o = open(&to)?;
             for c in cuts.iter_mut() { c.2 = Some(bar_at(&o, c.1 * RATE)); }
-            if a.has("attach") {
+            if a.has("attach") || a.has("markers") {
                 o.agent = agent.to_string(); o.what = format!("picture {base}");
                 let what = o.what.clone();
                 let _names = name_commits(&mut o, agent, &what);
+                if a.has("attach") {
                 let now = o.ed.song().picture.video.clone().filter(|v| v.is_object());
                 let name: String = String::from_utf16_lossy(&base.encode_utf16().take(255).collect::<Vec<u16>>());
                 let size = utf16_len(&text);
@@ -124,12 +125,20 @@ pub fn picture(rest: &[String], agent: &str, as_json: bool, dry: bool) -> Result
                         attached = Some(format!("the project's picture now{}", if now.is_some() { " (a new cut; the one before stays in Picture Cut)" } else { "" }));
                     }
                 }
+                }
+                if a.has("markers") {
+                    o.ed.add_marker(0.0, "Shot 1");
+                    for c in &cuts {
+                        let tick = o.ed.song().tempo.as_ref().expect("tempo map").tick_at(c.1 * RATE);
+                        o.ed.add_marker(tick, &format!("Shot {}", c.0));
+                    }
+                }
                 o.ed.doc.commit();
                 drop(_names);
                 if !dry {
                     // (a run asked from a comment checks the project before its file goes in, as the save would)
                     crate::project::writable(&o.file, &o.name)?;
-                    copy_in(&file, &o.dir.join("Picture").join(&base), false)?;
+                    if a.has("attach") { copy_in(&file, &o.dir.join("Picture").join(&base), false)?; }
                     save(&mut o)?;
                 }
             }
@@ -141,7 +150,7 @@ pub fn picture(rest: &[String], agent: &str, as_json: bool, dry: bool) -> Result
             if let Some(t) = &attached { v.push(("attached", s(t))); }
             return Ok(envelope("picture", as_json, dry, obj(v)));
         }
-        let mut lines = vec![format!("{base}  {}  {size}  {} fps  {} s", if r.kind == "svg" { "SVG animation" } else { "HTML page" }, num(rate.fps), num(r.dur))];
+        let mut lines = vec![format!("{base}  {}  {size}  {} fps  {} s", match r.kind { "svg" => "SVG animation", "cut" => "cut list", _ => "HTML page" }, num(rate.fps), num(r.dur))];
         for c in &cuts { lines.push(format!("cut to shot {} at {} s{}", c.0, num(c.1), c.2.as_ref().map_or(String::new(), |b| format!("  bar {b}")))); }
         if let Some(t) = &attached { lines.push(format!("attached: {t}")); }
         return Ok(lines.join("\n"));

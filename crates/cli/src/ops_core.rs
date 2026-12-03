@@ -96,7 +96,7 @@ fn comments(o: &mut Open, a: &Args) -> Result<Out> {
     if let Some(to) = a.str("csv").or_else(|| a.str("mid")) {
         let (bytes, n) = crate::export::export_comments(&s, o.ed.comments.as_ref(), a.has("mid"), a.has("all"))?;
         let file = resolve(&to);
-        fs::write(&file, bytes)?;
+        fs::write(&file, bytes).map_err(|e| if e.kind() == std::io::ErrorKind::NotFound { anyhow!("no folder to write {} in", file.display()) } else { e.into() })?;
         return t(format!("{} → {}", if n == 1 { "1 comment".to_string() } else { format!("{n} comments") }, file.display()));
     }
     let list = list_comments(&s, o.ed.comments.as_ref(), a.has("all"), a.str("for").as_deref());
@@ -123,7 +123,11 @@ fn history(o: &mut Open, a: &Args) -> Result<Out> {
     let mut rows: Vec<(i64, u32, String, u64)> = hist::all_changes(&o.ed.doc).into_iter().filter(|c| c.msg.is_some() || a.has("all")).map(|c| (c.ts, c.lamport, c.msg.unwrap_or_else(|| "(edit)".into()), c.peer)).collect();
     rows.sort_by(|x, y| y.0.cmp(&x.0).then(y.1.cmp(&x.1)));
     let mut seen = std::collections::HashSet::new();
-    let lines: Vec<String> = rows.into_iter().filter(|r| seen.insert(format!("{}|{}|{}", r.3, r.0, r.2))).take(50)
+    let rows: Vec<(i64, u32, String, u64)> = rows.into_iter().filter(|r| seen.insert(format!("{}|{}|{}", r.3, r.0, r.2))).take(50).collect();
+    if crate::json_out() {
+        return Ok(Out::Json(arr(rows.iter().map(|r| obj(vec![("at", if r.0 != 0 { s(iso(r.0 as f64 * 1000.0)) } else { J::Null }), ("name", s(r.2.clone()))])).collect())));
+    }
+    let lines: Vec<String> = rows.into_iter()
         .map(|r| format!("{}  {}", if r.0 != 0 { iso(r.0 as f64 * 1000.0).replacen('T', " ", 1)[..19].to_string() } else { "(no time)          ".into() }, r.2)).collect();
     t(if lines.is_empty() { "no named edits".to_string() } else { lines.join("\n") })
 }
@@ -206,6 +210,7 @@ fn track_add(o: &mut Open, a: &Args) -> Result<Out> {
 fn rename(o: &mut Open, a: &Args) -> Result<Out> {
     let what = a.pos.first().cloned().ok_or_else(|| anyhow!("usage: togeda rename <project> <track|#clip> <new name>"))?;
     let to = a.pos[1..].join(" ");
+    if a.pos.len() < 2 && !a.has("project") { return Err(crate::util::usage("usage: togeda rename <project> <track|#clip> <new name>")); }
     if a.has("project") {
         o.ed.doc.get_map("meta").insert("name", what.as_str())?;
         o.ed.commit();
@@ -239,8 +244,10 @@ fn delete(o: &mut Open, a: &Args) -> Result<Out> {
         o.ed.soft_delete(&clips);
         return t(format!("{} clip(s) deleted", clips.len()));
     }
+    if a.pos.is_empty() { return Err(crate::util::usage("usage: togeda delete <project> <track|#clip…>")); }
     let sg = song(o);
     let tr = find_track(&sg, &a.pos.join(" "))?;
+    crate::ops_project::track_in_locks(o, &tr.id)?;
     let own: Vec<String> = sg.clips.iter().filter(|c| c.span.t == tr.id).map(|c| c.id.clone()).collect();
     if !is_held(o, &own).is_empty() { bail!("{} has notes locked for agents, so it stays", tr.name); }
     let (id, name) = (tr.id.clone(), tr.name.clone());

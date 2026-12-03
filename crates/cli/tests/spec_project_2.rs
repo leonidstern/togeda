@@ -39,7 +39,6 @@ fn alt_lists_main_and_the_alternatives_sorted_or_says_there_are_none() {
 
 // ALT-1
 #[test]
-#[ignore = "gap NEW: `alt` lists the alternatives newest first, not sorted by name"]
 fn alt_lists_the_alternatives_sorted_by_name() {
     let sb = Sb::new("alt1b");
     let p = sb.new_project("p");
@@ -78,7 +77,6 @@ fn alt_new_copies_the_main_with_history_and_versions_and_a_note() {
 
 // ALT-2
 #[test]
-#[ignore = "gap NEW: `alt new` doesn't copy the Main's saved versions"]
 fn alt_new_copies_the_mains_versions() {
     let sb = Sb::new("alt2b");
     let p = sb.new_project("p");
@@ -264,7 +262,6 @@ fn the_error_schema_code_enum_has_the_five_codes_in_order() {
 
 // SCH-2
 #[test]
-#[ignore = "gap SCH-2: the error schema still says locks are \"in the Plan row\""]
 fn the_error_schema_does_not_mention_the_removed_plan_row() {
     let sb = Sb::new("sch2b");
     let out = sb.run(&["schema", "error"]).ok().out;
@@ -465,7 +462,6 @@ fn a_batch_of_reads_saves_nothing() {
 
 // BATCH-6
 #[test]
-#[ignore = "gap BATCH-6: a batch whose writes change nothing exits 0"]
 fn a_batch_whose_writes_change_nothing_fails_like_a_single_command() {
     let sb = Sb::new("batch6");
     let p = sb.new_project("p");
@@ -663,7 +659,6 @@ fn rename_with_project_sets_the_projects_name_and_keeps_folder_and_file() {
 
 // REN-3
 #[test]
-#[ignore = "gap REN-3: `rename <p> <track>` with no new name renames the track to an empty name"]
 fn rename_without_a_new_name_is_usage() {
     let sb = Sb::new("ren3");
     let p = sb.new_project("p");
@@ -766,7 +761,6 @@ fn delete_refuses_a_clip_or_a_track_holding_notes_locked_for_agents() {
 
 // DEL-4
 #[test]
-#[ignore = "gap DEL-4: `delete <p>` with no target looks for a track named \"\" and says not_found (exit 3), not usage"]
 fn delete_without_a_target_is_usage() {
     let sb = Sb::new("del4");
     let p = sb.new_project("p");
@@ -806,7 +800,6 @@ fn return_adds_a_return_track_up_to_four() {
 
 // RET-2
 #[test]
-#[ignore = "gap RET-2: a 5th return fails with \"nothing changed (a protected track, or the same value)\""]
 fn a_fifth_return_says_four_is_the_most() {
     let sb = Sb::new("ret2");
     let p = sb.new_project("p");
@@ -859,7 +852,6 @@ fn route_prints_where_a_track_plays_and_output_sets_it() {
 
 // ROUTE-1
 #[test]
-#[ignore = "gap ROUTE-1: a group member's route says \"→ Main\" though it plays into its group"]
 fn a_group_members_route_says_its_group() {
     let sb = Sb::new("route1b");
     let p = routed(&sb);
@@ -894,7 +886,6 @@ fn a_track_cannot_play_into_itself_and_a_return_has_no_output_to_set() {
 
 // ROUTE-3
 #[test]
-#[ignore = "gap ROUTE-3: a VCA's Output can be set"]
 fn a_vcas_output_cannot_be_set() {
     let sb = Sb::new("route3b");
     let p = routed(&sb);
@@ -904,7 +895,6 @@ fn a_vcas_output_cannot_be_set() {
 
 // ROUTE-4
 #[test]
-#[ignore = "gap ROUTE-4: feedback loops (Kick → Snare → Kick) are accepted"]
 fn a_routing_loop_is_refused_and_nothing_is_saved() {
     let sb = Sb::new("route4");
     let p = routed(&sb);
@@ -980,7 +970,6 @@ fn group_without_a_name_or_list_is_usage() {
 
 // GRP-4
 #[test]
-#[ignore = "gap NEW: a return in a group's list is not refused with exit 1 (not_found alone, or ignored next to real tracks)"]
 fn a_return_cannot_be_grouped() {
     let sb = Sb::new("grp4");
     let p = routed(&sb);
@@ -993,7 +982,6 @@ fn a_return_cannot_be_grouped() {
 
 // GRP-4
 #[test]
-#[ignore = "gap NEW: a VCA can be put in a group (`group G Bus,Snare` succeeds)"]
 fn a_vca_cannot_be_grouped() {
     let sb = Sb::new("grp4b");
     let p = routed(&sb);
@@ -1044,7 +1032,6 @@ fn vca_without_its_words_is_usage() {
 
 // VCA-3
 #[test]
-#[ignore = "gap NEW: deleting a VCA leaves its members' `vcaOf` pointing at it"]
 fn deleting_a_vca_leaves_members_at_their_faders_and_no_vca_of() {
     let sb = Sb::new("vca3");
     let p = routed(&sb);

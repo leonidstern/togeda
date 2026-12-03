@@ -61,20 +61,7 @@ impl Editor {
         let replies = match t.get("replies") { Some(ValueOrContainer::Container(Container::Map(r))) => r, _ => t.insert_container("replies", LoroMap::new())? };
         let mut v = vec![("author", LoroValue::from(format!("agent:{by}"))), ("at", lnum(at)), ("body", LoroValue::from(text)), ("mentions", llist(vec![])), ("deleted", LoroValue::Null)];
         if !choices.is_empty() {
-            let clean = |l: &str| -> String {
-                // /^\s*(?:[A-Fa-f]|[1-6])\s*[:.)]\s+/
-                let t = l.trim_start();
-                let mut cs = t.chars();
-                if let Some(c) = cs.next() {
-                    if matches!(c, 'A'..='F' | 'a'..='f' | '1'..='6') {
-                        let rest = cs.as_str().trim_start();
-                        if let Some(r) = rest.strip_prefix([':', '.', ')']) {
-                            if r.starts_with(char::is_whitespace) { return utf16_prefix(r.trim_start(), 200); }
-                        }
-                    }
-                }
-                utf16_prefix(l, 200)
-            };
+            let clean = |l: &str| clean_choice(l);
             v.push(("choices", llist(choices.iter().map(|(l, h)| {
                 let mut p = vec![("label", LoroValue::from(clean(l)))];
                 if let Some(h) = h.as_ref().filter(|h| !h.is_empty()) { p.push(("hint", LoroValue::from(utf16_prefix(h, 120)))); }
@@ -84,6 +71,8 @@ impl Editor {
         }
         replies.insert(&rid, lobj(v))?;
         t.insert("progress", LoroValue::Null)?;
+        // A question is for the person to see: a resolved thread opens again.
+        if !choices.is_empty() { t.insert("resolved", LoroValue::Null)?; }
         if resolve { t.insert("resolved", lobj(vec![("by", LoroValue::from(format!("agent:{by}"))), ("at", lnum(self.now()))]))?; }
         self.comments.as_ref().unwrap().commit();
         Ok(format!("replied to {id}{}", if resolve { " and resolved it".to_string() } else if !choices.is_empty() { format!(", asking {} choices", choices.len()) } else { String::new() }))
@@ -135,4 +124,20 @@ impl Editor {
         for t in song.tracks.iter().filter(|t| t.mix.as_deref() == Some(id)) { if let Some(n) = self.node(&t.id) { self.data(n).insert("mix", LoroValue::Null).unwrap(); } }
         self.commit();
     }
+}
+
+/// A choice's label without a letter or number prefix ("A: Left", "b) Right", "3. Mid"), cut at 200 units.
+/// /^\s*(?:[A-Fa-f]|[1-6])\s*[:.)]\s+/
+pub fn clean_choice(l: &str) -> String {
+    let t = l.trim_start();
+    let mut cs = t.chars();
+    if let Some(c) = cs.next() {
+        if matches!(c, 'A'..='F' | 'a'..='f' | '1'..='6') {
+            let rest = cs.as_str().trim_start();
+            if let Some(r) = rest.strip_prefix([':', '.', ')']) {
+                if r.starts_with(char::is_whitespace) { return utf16_prefix(r.trim_start(), 200); }
+            }
+        }
+    }
+    utf16_prefix(l, 200)
 }

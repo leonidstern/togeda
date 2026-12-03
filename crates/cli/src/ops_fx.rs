@@ -180,13 +180,29 @@ pub fn slot_state(o: &Open, s: &FxSlot) -> Result<Option<String>> {
     Ok(st)
 }
 
+/// The rack's name a slot is in.
+fn rack_name(t: &Track, f: &FxSlot) -> Option<String> {
+    f.rack.as_ref().map(|id| t.racks.iter().find(|r| r.id == *id).map_or("Rack".to_string(), |r| r.name.clone()))
+}
+
 /// The same with settings held by hash read from the file (what `lines()` does through `storedState`).
 fn lines_of(o: &Open, t: &Track) -> String {
     let l: Vec<String> = t.fx.iter().enumerate().map(|(i, f)| {
         let pr = preset_name(stored_state(o, f).as_deref());
-        format!("{} {}{}  {} {}{}  [{}]", i + 1, f.name, pr.map_or(String::new(), |p| format!(": {p}")), f.vendor, f.format, if f.bypass { "  bypassed" } else { "" }, f.key)
+        format!("{} {}{}  {} {}{}{}{}  [{}]", i + 1, f.name, pr.map_or(String::new(), |p| format!(": {p}")), f.vendor, f.format, if f.bypass { "  bypassed" } else { "" },
+            if f.inst { "  instrument" } else { "" }, rack_name(t, f).map_or(String::new(), |r| format!("  in rack {r}")), f.key)
     }).collect();
     if l.is_empty() { format!("{} has no plug-ins", t.name) } else { l.join("\n") }
+}
+
+/// The list as `fx` answers: its lines, or under --json one object per slot.
+fn list_out(o: &Open, t: &Track) -> Out {
+    if !crate::json_out() { return Out::Text(lines_of(o, t)); }
+    Out::Json(crate::json::arr(t.fx.iter().enumerate().map(|(i, f)| crate::json::obj(vec![
+        ("n", crate::json::n((i + 1) as f64)), ("key", crate::json::s(f.key.clone())), ("name", crate::json::s(f.name.clone())), ("vendor", crate::json::s(f.vendor.clone())),
+        ("format", crate::json::s(f.format.clone())), ("bypass", crate::json::J::Bool(f.bypass)), ("rack", rack_name(t, f).map_or(crate::json::J::Null, crate::json::J::Str)),
+        ("instrument", crate::json::J::Bool(f.inst)), ("preset", preset_name(stored_state(o, f).as_deref()).map_or(crate::json::J::Null, crate::json::J::Str)),
+    ])).collect()))
 }
 
 // ---------- through the plug-in host ----------
@@ -473,7 +489,7 @@ fn fx_op(o: &mut Open, a: &Args) -> Result<Out> {
     drop(sg);
     let tid = tr.id.clone();
     let cur = |o: &Open| -> Track { let s = song(o); track_by_id(&s, &tid).cloned().unwrap_or_else(|| tr.clone()) };
-    let Some(action) = action else { o.read_only = true; return t(lines_of(o, &cur(o))); };
+    let Some(action) = action else { o.read_only = true; return Ok(list_out(o, &cur(o))); };
     match action.as_str() {
         "add" => {
             let p = find_plugin(&args.join(" "))?;
@@ -488,7 +504,7 @@ fn fx_op(o: &mut Open, a: &Args) -> Result<Out> {
             }
             // Its parameters' names and settings, from the plug-in itself, as the app saves them.
             let _ = learn_params(o, &tid, Some(&[key]), None);
-            return t(lines_of(o, &cur(o)));
+            return Ok(list_out(o, &cur(o)));
         }
         "rack" => {
             let keys: Vec<String> = args.iter().map(|r| slot(&cur(o), r).map(|s| s.key.clone())).collect::<Result<_>>()?;
@@ -512,7 +528,10 @@ fn fx_op(o: &mut Open, a: &Args) -> Result<Out> {
     if learned { s = slot(&cur(o), &s.key)?.clone(); }
     match action.as_str() {
         "remove" => o.ed.remove_units(&tid, &[s.key.clone()]),
-        "bypass" => o.ed.set_fx_bypass(&tid, &s.key, args.get(1).map(String::as_str) != Some("off")),
+        "bypass" => {
+            let on = match args.get(1).map(String::as_str) { Some("on") => true, Some("off") => false, _ => return Err(crate::util::usage("bypass <n> on|off")) };
+            o.ed.set_fx_bypass(&tid, &s.key, on)
+        }
         "move" => { let n = num_of(args.get(1).map_or("undefined", |x| x), "to")?; o.ed.place_fx(&tid, &s.key, (n - 1.0).max(0.0) as usize, false); o.ed.commit(); }
         "param" => {
             let want = args.get(1).cloned().unwrap_or_default();
@@ -538,7 +557,7 @@ fn fx_op(o: &mut Open, a: &Args) -> Result<Out> {
         }
         _ => return Err(crate::util::usage(format!("fx action \"{action}\": usage: togeda fx <project> <track> [add|remove|…]"))),
     }
-    t(lines_of(o, &cur(o)))
+    Ok(list_out(o, &cur(o)))
 }
 
 fn show(o: &mut Open, tid: &str, tr: &Track, s: &FxSlot, learned: bool) -> Result<Out> {

@@ -22,6 +22,17 @@ pub fn lock_guard(o: &Open) -> Option<LockGuard> {
     let before = togeda_project::locks::locked_print(&s, &locks);
     Some(LockGuard { locks, before })
 }
+/// A track's clips that sit in bars locked from Claude: deleting the track would take them out.
+pub fn track_in_locks(o: &Open, track: &str) -> Result<()> {
+    let s = o.ed.song();
+    let locks = togeda_project::locks::song_locks(&s);
+    let Some(map) = s.tempo.as_ref().filter(|_| !locks.is_empty()) else { return Ok(()) };
+    let ranges: Vec<(f64, f64)> = locks.iter().map(|&(f, t)| (map.tick_of_bar((f - 1) as f64), map.tick_of_bar(t as f64))).collect();
+    if s.clips.iter().any(|c| c.span.t == track && ranges.iter().any(|r| c.span.s < r.1 && c.end_tick > r.0)) {
+        return Err(CliError("locked", "that track has clips in bars locked from Claude (Lock from Claude on their sections): leave it (edit around them, or ask the person to unlock them); nothing saved".into()).into());
+    }
+    Ok(())
+}
 impl LockGuard {
     pub fn check(&self, o: &Open) -> Result<()> {
         let after = o.ed.song();

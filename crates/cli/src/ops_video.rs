@@ -175,7 +175,7 @@ fn layer_line(l: &J, i: usize) -> String {
         _ => fx_kinds(),
     };
     let mut extra: Vec<String> = vec![];
-    if let Some(ks) = jarr(l, "keys").filter(|k| !k.is_empty()) { extra.push(format!("{} keys", ks.len())); }
+    if let Some(ks) = jarr(l, "keys").filter(|k| !k.is_empty()) { extra.push(format!("{} key{}", ks.len(), if ks.len() == 1 { "" } else { "s" })); }
     if jarr(l, "fx").is_some_and(|f| !f.is_empty()) && k != "adjust" { extra.push(format!("fx {}", fx_kinds())); }
     if let Some(b) = jstr(l, "blend") { extra.push(format!("blend {b}")); }
     if let Some(m) = l.get("mask") { extra.push(format!("mask {}", jstr(m, "shape").unwrap_or(""))); }
@@ -193,7 +193,7 @@ fn shot_line(p: &Placed) -> String {
 }
 fn show(c: &Cur) -> String {
     let placed = place_shots(&c.list);
-    let mut out = vec![format!("{}  {}x{}  {} fps  {}  {} shots, {} layers{}", c.name, num(c.list.w), num(c.list.h), num(c.list.fps), sec(cut_length(&c.list, &placed)), placed.len(), c.list.layers.len(),
+    let mut out = vec![format!("{}  {}x{}  {} fps  {}  {} shot{}, {} layer{}{}", c.name, num(c.list.w), num(c.list.h), num(c.list.fps), sec(cut_length(&c.list, &placed)), placed.len(), if placed.len() == 1 { "" } else { "s" }, c.list.layers.len(), if c.list.layers.len() == 1 { "" } else { "s" },
         c.list.env.as_ref().map_or(String::new(), |e| format!(", envelopes {}", e.iter().map(|x| x.0.clone()).collect::<Vec<_>>().join(", "))))];
     out.extend(placed.iter().map(shot_line));
     out.extend(c.list.layers.iter().enumerate().map(|(i, l)| layer_line(l, i)));
@@ -373,6 +373,16 @@ fn check(o: &Open, c: &Cur, out: &mut Vec<String>) -> Result<()> {
         }
         let words = text.chars().fold((1usize, false), |(k, ws), ch| { let w2 = ch.is_whitespace(); (if w2 && !ws { k + 1 } else { k }, w2) }).0;
         if to - from < 1.2f64.max(words as f64 * 0.25) { out.push(format!("layer {}: on screen {} s, short for {} words", i + 1, num(r3(to - from)), words)); }
+    }
+    let pic = o.dir.join("Picture");
+    for p in &placed {
+        if !p.shot.src.is_empty() && !pic.join(&p.shot.src).exists() { out.push(format!("shot {}: {} is missing from Picture/", p.i + 1, p.shot.src)); }
+    }
+    for (k, b) in placed.iter().enumerate() {
+        for a in &placed[..k] {
+            let over = a.end.min(b.end) - a.start.max(b.start);
+            if over > b.xf.max(a.xf) + 0.5 * fd { out.push(format!("shots {} and {} overlap for {} s ({} s-{} s)", a.i + 1, b.i + 1, num(r3(over)), num(r3(a.start.max(b.start))), num(r3(a.end.min(b.end))))); }
+        }
     }
     if placed.is_empty() { return Ok(()); }
     if tool().is_none() { out.push("(black frames, flashes and text on the picture not checked: togeda-picture runs on a Mac)".into()); return Ok(()); }

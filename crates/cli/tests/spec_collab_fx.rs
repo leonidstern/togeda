@@ -26,7 +26,6 @@ fn fx_lists_slots_with_name_vendor_key_and_bypass_or_says_there_are_none() {
 }
 
 // FX-1
-#[ignore = "gap FX-1 (G16): fx --json returns the text list, not a structure"]
 #[test]
 fn fx_json_returns_a_list_of_slot_objects() {
     let e = Env::new("fx1b");
@@ -36,13 +35,13 @@ fn fx_json_returns_a_list_of_slot_objects() {
     let s = &r[0];
     assert_eq!(s["n"], 1);
     assert_eq!(s["name"], "Test Gain");
-    assert_eq!(s["vendor"], "DAW Bridge Test");
+    assert_eq!(s["vendor"], "DAW Bridge");
+    assert_eq!(s["format"], "Test", "the text line's \"DAW Bridge Test\" is vendor then format");
     assert_eq!(s["bypass"], false);
     assert!(s["key"].is_string() && s.get("rack").is_some() && s.get("instrument").is_some() && s.get("preset").is_some() && s.get("format").is_some(), "{s}");
 }
 
 // FX-1
-#[ignore = "gap FX-1 (G28): an instrument slot isn't marked as one in the list"]
 #[test]
 fn an_instrument_slot_is_marked_in_the_list() {
     let e = Env::new("fx1c");
@@ -59,8 +58,8 @@ fn add_puts_a_plug_in_last_or_at_a_place_and_move_reorders_and_a_far_place_goes_
     let e = Env::new("fx2");
     let p = e.project("P");
     e.must(&["fx", &p, "Audio 1", "add", GAIN]);
-    let first = e.must(&["--json", "fx", &p, "Audio 1"]).result().as_str().unwrap().to_string();
-    let key1 = first.rsplit('[').next().unwrap().to_string();
+    let first = e.must(&["--json", "fx", &p, "Audio 1"]).result()[0]["key"].as_str().unwrap().to_string();
+    let key1 = format!("{first}]");
     let o = e.must(&["fx", &p, "Audio 1", "add", GAIN, "--at", "1"]);
     let l = lines(&o);
     assert_eq!(l.len(), 2, "add prints the list");
@@ -130,7 +129,6 @@ fn bypass_on_and_off_switch_a_slot_and_the_same_state_again_changes_nothing() {
 }
 
 // FX-5
-#[ignore = "gap FX-5 (G14): bypass <n> <anything but off> bypasses; bypass <n> alone bypasses too"]
 #[test]
 fn bypass_with_any_other_word_or_none_is_a_usage_error_and_changes_nothing() {
     let e = Env::new("fx5b");
@@ -223,7 +221,6 @@ fn rack_with_no_slots_is_a_usage_error() {
 }
 
 // FX-9
-#[ignore = "gap FX-9 (G17): neither fx nor json shows which plug-ins are in a rack"]
 #[test]
 fn fx_shows_rack_membership() {
     let e = Env::new("fx9c");
@@ -477,7 +474,6 @@ fn clear_removes_the_options_and_what_plays_stays() {
 }
 
 // OFR-10
-#[ignore = "gap OFR-10 (G21): --clear with nothing offered still saves and says cleared"]
 #[test]
 fn clear_with_nothing_to_clear_fails_as_nothing_changed() {
     let (e, p, clip) = fixture("ofr10b");

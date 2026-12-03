@@ -96,7 +96,7 @@ fn midi(s: &Song, list: &[Th]) -> Vec<u8> {
     for (_, tick, n, d) in map.sig_starts() { events.push((js_round(tick), meta(0x58, &[n as u8, (d as f64).log2().round() as u8, 24, 8]))); }
     for (i, t) in list.iter().enumerate() {
         let end = end_of(s, &t.anchor);
-        let range = match end { Some(e) => format!(" (to {})", bar(s, e)), None => if t.anchor["k"] == "song" { " (whole song)".into() } else { String::new() } };
+        let range = match end { Some(e) => format!(" (to {})", bar(s, e)), None => if t.anchor["k"] == "song" { " (whole project)".into() } else { String::new() } };
         let full = format!("{} {}: {}", i + 1, name_of(&t.author), one_line(&spoken(&t.body, t.voice_s)));
         // slice(0, 120) counts UTF-16 units
         let (mut cut, mut units) = (String::new(), 0);

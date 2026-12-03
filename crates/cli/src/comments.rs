@@ -78,7 +78,8 @@ fn where_(s: &Song, a: &Value) -> Where {
         Some("time") => {
             let t = a["track"].as_str().and_then(|id| track_by_id(s, id)).map(|t| t.name.clone());
             let (st, en) = (f(a, "s").unwrap_or(0.0), f(a, "e"));
-            let text = format!("{}{}", t.as_ref().map_or(String::new(), |t| format!("{t}, ")), match en { Some(e) => format!("{} to {}", bar(s, st), bar(s, e)), None => bar(s, st) });
+            let gone = t.is_none() && a["track"].as_str().is_some_and(|id| !id.is_empty());
+            let text = format!("{}{}", t.as_ref().map_or(if gone { "(deleted track), ".to_string() } else { String::new() }, |t| format!("{t}, ")), match en { Some(e) => format!("{} to {}", bar(s, st), bar(s, e)), None => bar(s, st) });
             Where { track: t, from: Some(bar(s, st)), to: en.map(|e| bar(s, e)), text }
         }
         _ => Where { track: None, from: None, to: None, text: "the whole project".into() },
@@ -168,7 +169,7 @@ pub fn list_comments(s: &Song, doc: Option<&loro::LoroDoc>, all: bool, for_name:
         let replies: Vec<(f64, J)> = r.replies.iter().map(|x| {
             let mut o = vec![("id", J::Str(x.id.clone())), ("author", J::Str(x.author.clone())), ("at", n(x.at)), ("body", J::Str(x.body.clone()))];
             if let Some(ch) = x.choices.as_ref().and_then(|c| c.as_array()) {
-                o.push(("choices", arr(ch.iter().enumerate().map(|(i, c)| J::Str(format!("{}: {}{}", (b'A' + i as u8) as char, c["label"].as_str().unwrap_or(""), if x.recommend == Some(i as i64) { " (recommended)" } else { "" }))).collect())));
+                o.push(("choices", arr(ch.iter().enumerate().map(|(i, c)| J::Str(format!("{}: {}{}{}", (b'A' + i as u8) as char, c["label"].as_str().unwrap_or(""), c["hint"].as_str().filter(|h| !h.is_empty()).map_or(String::new(), |h| format!(" - {h}")), if x.recommend == Some(i as i64) { " (recommended)" } else { "" }))).collect())));
             }
             (x.at, obj(o))
         }).collect();

@@ -153,7 +153,7 @@ options": at most 8 a place, plays only for the person until Keep.
 
 Like: Pro Tools inserts (A-J) with bypass and the Plug-in window; Live's Audio Effect Rack with 8 macros.
 
-- FX-1: `fx P <track|main>` lists slots: "<n> <name>[: <preset>]  <vendor> <format>[  bypassed]  [<key>]", or
+- FX-1: `fx P <track|main>` lists slots: "<n> <name>[: <preset>]  <vendor> <format>[  bypassed][  instrument][  in rack <name>]  [<key>]", or
   "<track> has no plug-ins". A read. With --json, result is a list of {n, key, name, vendor, format, bypass, rack,
   instrument, preset}.
 - FX-2: `add <plug-in>` adds it last (`--at n` at that place) and prints the list. Without the plug-in host the
@@ -264,29 +264,11 @@ Like: Logic's Smart Tempo and Live's tempo detection on a reference, plus Logic'
 
 ## Gaps
 
-- G1 CMA-3: `--track` without `--at` makes a whole-project comment, not a whole-track one.
-- G2 CMA-4: `--to` without `--at` is ignored silently (whole-project comment).
-- G3 CMA-5: `--to` before `--at` is accepted, a reversed range.
 - G7 CMT-15: --csv and --mid refuse any project with a picture ("not ported to the Rust CLI yet").
-- G8 CMT-14: --mid's project-wide markers say "(whole song)", not "(whole project)".
-- G9 RPL-8: a question with choices on a resolved thread leaves it resolved, so the person may not see it.
-- G10 RPL-6: --recommend by label fails when the choice had a letter prefix ("C: Mid" + --recommend Mid).
-- G11 RPL-5: `comments` drops choice hints.
-- G12 RPL-3: words given with --progress are dropped silently.
-- G13 CMT-10: a comment on a deleted track lists track null and doesn't say the track is gone.
-- G14 FX-5: `bypass <n> <anything but off>` bypasses; `bypass <n>` alone bypasses too.
 - G15 FX-7: `param` clamps values outside 0-1 silently (2 becomes 1).
-- G16 FX-1: `fx --json` returns the text list, not a structure.
-- G17 FX-9: neither `fx` nor `json` shows which plug-ins are in a rack.
 - G18 FX-13, OFR-15: `fx map/tweak` and offer's unported paths say "use the Node togeda", deleted 2026-12-02.
 - G20 OFR-4: --cut past the file's end is accepted (1-99 s of an 8 s file).
-- G21 OFR-10: --clear with nothing offered still saves and says "cleared".
-- G22 PIC-1: a .cut file's line says "HTML page".
-- G23 PIC-7: --markers is ignored for code pictures (no sections, exit 0).
-- G25 VID-1: "1 shots", "1 layers", "(1 keys)".
-- G26 VID-13: video check doesn't flag missing shot files or overlapping shots.
 - G27 HEAR-8: sounds takes tempo and key from the file's name unless --tempo (CLAUDE.md: the audio wins).
-- G28 FX-1: an instrument slot isn't marked as one in the list.
 
 Missing against Frame.io (not bugs, need Leo's word): an agent can't edit or delete its own comment, reopen a
 resolved thread, or filter by author or date.

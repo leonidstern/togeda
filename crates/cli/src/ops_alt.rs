@@ -60,7 +60,8 @@ pub fn alt(rest: &[String], as_json: bool, wrap: Wrap) -> Result<String> {
     }
     match op.as_str() {
         "list" => {
-            let all = alternatives_in(&main);
+            let mut all = alternatives_in(&main);
+            all.sort_by(|a, b| a.name.cmp(&b.name));
             if as_json { return Ok(wrap(arr(all.iter().map(|x| obj(vec![("name", s(x.name.clone())), ("file", s(x.file.display().to_string())), ("project", x.note.as_ref().map_or(J::Null, |n| s(n.project.clone())))])).collect()), None)); }
             let mut lines = vec![format!("Main  {}", main_file_of(&main.display().to_string())?.display())];
             lines.extend(all.iter().map(|x| format!("{}  {}", x.name, x.file.display())));

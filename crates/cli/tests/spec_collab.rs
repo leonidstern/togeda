@@ -56,7 +56,6 @@ fn comments_are_listed_oldest_first_with_where_texts_for_a_moment_a_range_and_a_
 }
 
 // CMA-3
-#[ignore = "gap CMA-3 (G1): --track without --at makes a whole-project comment, not a whole-track one"]
 #[test]
 fn comment_on_a_track_alone_is_a_whole_track_comment() {
     let e = Env::new("cma3");
@@ -65,11 +64,10 @@ fn comment_on_a_track_alone_is_a_whole_track_comment() {
     let c = &e.comments(&p)[0];
     assert_eq!(c["where"]["track"], "Audio 1");
     assert_eq!(c["piece"], "the whole track Audio 1");
-    assert_eq!(c["read"], "togeda fx . Audio 1; togeda auto . Audio 1");
+    assert_eq!(c["read"], "togeda fx . \"Audio 1\"; togeda auto . \"Audio 1\"", "a name with a space is quoted so the line runs as written");
 }
 
 // CMA-4
-#[ignore = "gap CMA-4 (G2): --to without --at is ignored silently"]
 #[test]
 fn comment_with_to_but_no_at_is_a_usage_error() {
     let e = Env::new("cma4");
@@ -81,7 +79,6 @@ fn comment_with_to_but_no_at_is_a_usage_error() {
 }
 
 // CMA-5
-#[ignore = "gap CMA-5 (G3): --to before --at is accepted, a reversed range"]
 #[test]
 fn comment_with_to_at_or_before_at_is_a_usage_error() {
     let e = Env::new("cma5");
@@ -254,7 +251,6 @@ fn comment_on_a_plug_in_has_usage_and_not_found_exit_codes() {
 }
 
 // CMT-10
-#[ignore = "gap CMT-10 (G13): a comment on a deleted track lists track null and doesn't say the track is gone"]
 #[test]
 fn a_comment_on_a_deleted_track_stays_listed_and_says_so() {
     let e = Env::new("cmt10");
@@ -508,7 +504,6 @@ fn mid_export_is_a_format_0_file_at_960_ppq_with_a_marker_per_thread() {
 }
 
 // CMT-14
-#[ignore = "gap CMT-14 (G8): --mid's project-wide markers say \"(whole song)\", not \"(whole project)\""]
 #[test]
 fn mid_export_marks_project_wide_comments_as_whole_project() {
     let e = Env::new("cmt14b");
@@ -546,7 +541,6 @@ fn csv_or_mid_into_a_folder_that_does_not_exist_exits_3() {
 }
 
 // CMT-16
-#[ignore = "gap NEW: --csv or --mid to a missing folder says only \"No such file or directory (os error 2)\", not the path"]
 #[test]
 fn csv_into_a_missing_folder_names_the_path() {
     let e = Env::new("cmt16b");
@@ -637,7 +631,7 @@ fn json_writes_answer_ok_command_result_and_changes() {
     let j = o.json();
     assert_eq!(j["ok"], true);
     assert_eq!(j["command"], "fx");
-    assert!(j["result"].is_string());
+    assert!(j["result"].is_array(), "the slot list (FX-1)");
     assert_eq!(o.changes(), ["+ Audio 1: plug-in Test Gain"]);
     let o = e.must(&["--json", "fx", &p, "Audio 1", "bypass", "1", "on"]);
     assert_eq!(o.changes(), ["~ Audio 1: Test Gain bypass: false → true"]);
@@ -747,7 +741,6 @@ fn progress_text_is_cut_at_300_units() {
 }
 
 // RPL-3
-#[ignore = "gap RPL-3 (G12): words given with --progress are dropped silently"]
 #[test]
 fn words_given_with_progress_are_refused() {
     let e = Env::new("rpl3c");
@@ -782,7 +775,6 @@ fn recommend_by_a_label_that_has_no_letter_prefix_works() {
 }
 
 // RPL-6
-#[ignore = "gap RPL-6 (G10): --recommend by label fails when the choice had a letter prefix"]
 #[test]
 fn recommend_by_label_matches_a_choice_written_with_a_letter_prefix() {
     let e = Env::new("rpl6b");
@@ -794,7 +786,6 @@ fn recommend_by_label_matches_a_choice_written_with_a_letter_prefix() {
 }
 
 // RPL-5
-#[ignore = "gap RPL-5 (G11): comments drops choice hints"]
 #[test]
 fn a_hint_belongs_to_the_choice_before_it_and_comments_shows_it() {
     let e = Env::new("rpl5");
@@ -839,7 +830,6 @@ fn six_choices_are_accepted() {
 }
 
 // RPL-8
-#[ignore = "gap RPL-8 (G9): a question on a resolved thread leaves it resolved"]
 #[test]
 fn a_question_on_a_resolved_thread_opens_it_again() {
     let e = Env::new("rpl8");
