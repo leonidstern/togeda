@@ -340,10 +340,6 @@ impl Doc {
         self.last_step = Some(if before { "Hearing the project before the edit".into() } else { "Hearing the project with the edit".into() });
         self.changed(cx);
     }
-    pub fn keep_edit(&mut self, id: &str, cx: &mut Context<Self>) {
-        self.kept_edits.insert(id.to_string());
-        cx.notify();
-    }
     /// Revert: takes the agent's run back as one undo step; a value changed since stays.
     pub fn revert_edit(&mut self, id: &str, cx: &mut Context<Self>) -> Option<String> {
         let e = self.edit.agent_edits().into_iter().find(|e| e.id == id)?;

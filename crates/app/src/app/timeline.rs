@@ -147,8 +147,6 @@ pub(super) struct Timeline {
     pub(super) stopped_at: f64,
     pub(super) want_playing: bool,
     pub(super) view: View,
-    pub(super) bench: Option<bench::Bench>,
-    pub(super) quit_at: Option<Instant>,
     pub(super) autoplay: bool,
     /// The project being edited (None for a made-up one), shared with the panels; its selection and the drag in progress.
     pub(super) doc: Option<Entity<Doc>>,
@@ -1605,22 +1603,6 @@ impl Render for Timeline {
         // The canvas's size: the window's until it is painted inside the shell.
         let (_, _, aw, ah) = self.area.get();
         let ch = if aw > 0.0 { ah } else { vh - TOOLBAR_H };
-
-        if let Some(b) = self.bench.as_mut() {
-            if let Some(v) = b.step(&self.data, vw, vh) {
-                self.view = v;
-            } else {
-                b.finish(&self.data);
-                cx.quit();
-            }
-            self.clamp(ch);
-            window.request_animation_frame();
-        } else if let Some(q) = self.quit_at {
-            if Instant::now() >= q {
-                cx.quit();
-            }
-            window.request_animation_frame();
-        }
 
         self.notes.tempo_h = if self.tempo_shown(cx) { crate::tempo_track::H } else { 0.0 };
         self.notes.lines = self.notes_lines(window, cx);

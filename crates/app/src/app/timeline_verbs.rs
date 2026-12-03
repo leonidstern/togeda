@@ -3,6 +3,7 @@
 //! Normalize…, Reverse, Mute Clip, Lock Clip, Rename Clip…, Reset Clip Gain. The plans are editor_core::clipverbs; each
 //! verb here writes its plan as one named Undo step and says what it did in the status line. Repeat, Normalize and Rename
 //! ask one value in a small floating panel (`Ask`). Reverse and Normalize read the clip's audio through the app.
+use project::util::plural;
 use super::timeline_float::small;
 use super::Timeline;
 use crate::kit::{theme, FieldEvent, Push, TextField, Tone};
@@ -33,7 +34,6 @@ const PANEL_W: f32 = 300.0;
 const PANEL_H: f32 = 150.0;
 const PREF_PEAK: &str = "normalizePeak";
 
-fn plural(n: usize, one: &str) -> String { format!("{n} {one}{}", if n == 1 { "" } else { "s" }) }
 
 impl Timeline {
     pub(super) fn tell(&self, m: impl Into<String>) { *self.shared.status.lock().unwrap() = m.into(); }

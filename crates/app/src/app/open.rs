@@ -63,7 +63,7 @@ pub(super) fn rows_of(project: &Project, takes: &HashSet<String>, autos: &[usize
 }
 
 /// The project the window shows: a made-up one, or a real one through the full reader. `opened` is kept for the app.
-pub(super) fn load(spec: &str, media: Option<PathBuf>) -> anyhow::Result<(Data, Option<Opened>, Duration, Duration)> {
+pub(super) fn load(spec: &str) -> anyhow::Result<(Data, Option<Opened>, Duration, Duration)> {
     let t0 = Instant::now();
     if let Some(dims) = spec.strip_prefix("synthetic:") {
         let (t, c) = dims
@@ -72,21 +72,7 @@ pub(super) fn load(spec: &str, media: Option<PathBuf>) -> anyhow::Result<(Data, 
             .ok_or_else(|| anyhow::anyhow!("synthetic:TRACKSxCLIPS, e.g. synthetic:100x50"))?;
         let project = project::synthetic(t, c);
         let t_open = t0.elapsed();
-        let mut peaks = HashMap::new();
-        if let Some(root) = media.as_deref() {
-            for t in &project.tracks {
-                for c in &t.clips {
-                    if let Some(h) = &c.hash {
-                        if !peaks.contains_key(h) {
-                            if let Some(pk) = project::peaks(root, h) {
-                                peaks.insert(h.clone(), pk);
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        return Ok((data_of(project, HashMap::new(), true, Arc::new(Mutex::new(peaks)), &HashSet::new(), &HashSet::new(), &Default::default(), &[], &HashMap::new()), None, t_open, t0.elapsed() - t_open));
+        return Ok((data_of(project, HashMap::new(), true, Arc::new(Mutex::new(HashMap::new())), &HashSet::new(), &HashSet::new(), &Default::default(), &[], &HashMap::new()), None, t_open, t0.elapsed() - t_open));
     }
     let p = Path::new(spec);
     // A damaged file is repaired (its original kept in Backups) and an older format copied before it converts.
@@ -96,20 +82,8 @@ pub(super) fn load(spec: &str, media: Option<PathBuf>) -> anyhow::Result<(Data, 
     if let Some(line) = session::find_togeda(p).ok().and_then(|f| editor_core::migrate::on_open(&f)) { eprintln!("{line}"); }
     let opened = session::open(p)?;
     let t_open = t0.elapsed();
-    // Peaks from a media folder (a spike's cache) when asked; the app's own arrive after connecting.
-    let mut peaks = HashMap::new();
-    if let Some(root) = media.as_deref() {
-        for t in &opened.tl.tracks {
-            for c in &t.clips {
-                if let Some(h) = &c.hash {
-                    if let Some(pk) = project::peaks(root, h) {
-                        peaks.insert(h.clone(), pk);
-                    }
-                }
-            }
-        }
-    }
-    let mut data = data_of(opened.tl.clone(), opened.offsets.clone(), false, Arc::new(Mutex::new(peaks)), &HashSet::new(), &made_closed(&opened.tl), &Default::default(), &[], &crate::inserts::counts(&opened.song));
+    // The app's own peaks arrive after connecting.
+    let mut data = data_of(opened.tl.clone(), opened.offsets.clone(), false, Arc::new(Mutex::new(HashMap::new())), &HashSet::new(), &made_closed(&opened.tl), &Default::default(), &[], &crate::inserts::counts(&opened.song));
     data.tags = crate::offers::tags(&opened.song);
     Ok((data, Some(opened), t_open, t0.elapsed() - t_open))
 }
@@ -170,25 +144,5 @@ pub(super) fn start_app(opened: Opened, data: Arc<Data>, shared: Arc<Shared>, ap
             *shared.live.lock().unwrap() = None;
         });
     });
-}
-
-/// `--check`: no window. Connect, play, print the position and meters, stop. Exit 1 when nothing moved.
-pub(super) fn check(path: &str, app_data: &Path, seconds: f64) -> anyhow::Result<()> {
-    let opened = session::open(Path::new(path))?;
-    println!("opened {}: {} tracks, {} clips", opened.song.name, opened.tl.tracks.len(), opened.tl.clip_count());
-    let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build()?;
-    rt.block_on(async {
-        let live = session::connect(&opened, app_data, 256).await?;
-        println!("connected: {} sounds, {} with peaks, snapshot {} bytes, gaps: {}", live.imported, live.peaks.len(), live.snapshot_bytes, live.gaps.len());
-        live.play_from(0.0)?;
-        tokio::time::sleep(Duration::from_secs_f64(seconds)).await;
-        let (t, m) = (live.transport(), live.meters.lock().unwrap().clone());
-        live.stop()?;
-        println!("position {:.2} beats (frame {}), playing {}, peaks {:?}", live.beat_of_frame(t.pos), t.pos, t.playing, m);
-        if t.pos <= 0.0 || m.iter().all(|&p| p <= 0.0) {
-            anyhow::bail!("nothing moved or nothing sounded");
-        }
-        anyhow::Ok(())
-    })
 }
 

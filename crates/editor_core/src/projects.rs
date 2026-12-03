@@ -19,7 +19,7 @@ pub fn folder_name(name: &str) -> String { crate::trackcopy::folder_name(name) }
 /// A name no folder in `root` has: "Untitled", then "Untitled 2"...
 pub fn free_name(root: &Path, want: &str) -> String {
     let base = folder_name(want);
-    (1..).map(|k| if k == 1 { base.clone() } else { format!("{base} {k}") }).find(|n| !root.join(n).exists()).expect("a free name")
+    project::util::free_dir(root, &base).file_name().map_or(base, |n| n.to_string_lossy().into_owned())
 }
 
 /// File › New Project: a new project in `root`. `name` None is "Untitled" (" 2" and on when taken); a typed name that

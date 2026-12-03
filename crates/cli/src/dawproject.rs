@@ -1,6 +1,7 @@
 //! `export --dawproject`: the project as a DAWproject file, written the way web/src/arrange/dawproject/write.ts writes
 //! it (and zipwrite.ts: a stored ZIP), so both CLIs give the same entries. Where a line says "as the TypeScript", the
 //! order of operations is kept: ids come from one counter, handed out in the order the page's code evaluates them.
+use togeda_project::util::plural;
 use crate::hits::decode_f32;
 use crate::project::Open;
 use anyhow::{bail, Result};
@@ -9,7 +10,6 @@ use togeda_project::audio::sha256_hex;
 use togeda_project::edit::{self, Editor};
 use togeda_project::tempo::{TempoMap, WarpMap, PPQ};
 use togeda_project::types::{Clip, FxSlot, SessionClip, Song, Track, Warp};
-use togeda_snapshot::pow::js_pow;
 use togeda_snapshot::warp::js_num;
 
 const SEND_OFF_DB: f64 = -200.0;
@@ -42,10 +42,9 @@ fn tag(name: &str, a: Attrs, body: Option<&str>) -> String {
     match body { None => s.push_str("/>"), Some(b) => { s.push('>'); s.push_str(b); s.push_str(&format!("</{name}>")); } }
     s
 }
-fn gain(db: f64) -> f64 { if db <= SEND_OFF_DB { 0.0 } else { js_pow(10.0, db / 20.0) } }
+fn gain(db: f64) -> f64 { if db <= SEND_OFF_DB { 0.0 } else { 10f64.powf(db / 20.0) } }
 fn db_to_pos(db: f64) -> f64 { if db <= -60.0 { 0.0 } else if db >= 0.0 { 0.8 + (db.min(6.0) / 6.0) * 0.2 } else { 0.8 * (1.0 + db / 60.0) } }
 fn pos_to_db(p: f64) -> f64 { if p <= 0.001 { -60.0 } else if p >= 0.8 { ((p - 0.8) / 0.2) * 6.0 } else { (p / 0.8 - 1.0) * 60.0 } }
-fn plural(k: usize, one: &str) -> String { format!("{k} {one}{}", if k == 1 { "" } else { "s" }) }
 /// `Math.round`.
 fn round(x: f64) -> f64 { if !x.is_finite() { return x; } let r = x.floor(); if x - r >= 0.5 { r + 1.0 } else { r } }
 fn track_color(c: i64) -> Option<A> { st(TRACK[(((c % 12) + 12) % 12) as usize]) }
@@ -641,12 +640,8 @@ mod tests {
 
     fn run(a: &[&str]) -> String { crate::run(a.iter().map(|s| s.to_string()).collect()).unwrap_or_else(|e| panic!("togeda {a:?}: {e}")) }
     fn wav(path: &std::path::Path, frames: u32) {
-        let mut b = b"RIFF".to_vec();
-        b.extend((36 + frames * 2).to_le_bytes()); b.extend(b"WAVEfmt "); b.extend(16u32.to_le_bytes()); b.extend(1u16.to_le_bytes()); b.extend(1u16.to_le_bytes());
-        b.extend(48000u32.to_le_bytes()); b.extend(96000u32.to_le_bytes()); b.extend(2u16.to_le_bytes()); b.extend(16u16.to_le_bytes());
-        b.extend(b"data"); b.extend((frames * 2).to_le_bytes());
-        for i in 0..frames { b.extend((((i as f64 / 10.0).sin() * 8000.0) as i16).to_le_bytes()); }
-        std::fs::write(path, b).unwrap();
+        let sample = |i: usize| (((i as f64 / 10.0).sin() * 8000.0) as i16).to_le_bytes();
+        std::fs::write(path, togeda_project::audio::pcm_wav(1, 48000, 16, frames, &[], |i| sample(i / 2)[i % 2])).unwrap();
     }
     /// The project as JSON, ids swapped for names so two projects compare.
     fn shape(p: &str) -> Value {

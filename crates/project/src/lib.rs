@@ -18,7 +18,9 @@ pub mod locks;
 pub mod peer;
 pub mod read;
 pub mod schema;
+pub mod smf;
 pub mod tempo;
+pub mod timecode;
 pub mod types;
 pub mod util;
 
@@ -26,7 +28,6 @@ pub use file::{open_song, read_parts, Parts};
 pub use types::Song;
 
 use anyhow::Result;
-use loro::LoroDoc;
 use std::path::Path;
 
 pub const PPQ: f64 = tempo::PPQ; // ticks per beat (web/src/arrange/quantize.ts)
@@ -224,11 +225,6 @@ impl Song {
     }
 }
 
-/// Reads the timeline view out of an already loaded song doc.
-pub fn read_doc(doc: &LoroDoc, name: String) -> Result<Project> {
-    let song = read::read_song(read::Inputs { doc, project_id: None, name_hint: name, comments: None, versions: vec![], plugins: Default::default() });
-    Ok(song.timeline())
-}
 
 /// Opens a `.togeda` (the zip with `song.loro`, or a first-version bare snapshot) as the timeline view.
 pub fn open(path: &Path) -> Result<Project> {

@@ -56,7 +56,7 @@ impl Shooter {
             kit::init(cx);
             crate::info::Info::init(cx);
             commands::init(cx);
-            proj_shell::make_project(proj_shell::ProjectIn { spec, data, doc, shared, bench: false, seconds: None, autoplay: false }, window, cx)
+            proj_shell::make_project(proj_shell::ProjectIn { data, doc, shared }, window, cx)
         })?;
         cx.run_until_parked();
         Ok(Self { cx, win: win.into(), shell: win, frame: Vec::new(), quiet: false })

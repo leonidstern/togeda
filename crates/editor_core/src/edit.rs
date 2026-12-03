@@ -421,12 +421,6 @@ pub fn same_project(roots: &[loro::ID], song: &[u8]) -> bool {
     roots.iter().any(|r| meta.partial_end_vv.get(&r.peer).is_some_and(|&n| n > r.counter))
 }
 
-/// The plug-in settings the project uses: those its tracks', returns' and Main's inserts point at. The file keeps
-/// only these (songFolder.ts writes `trackCopyNeeds(all).states`): older settings a plug-in window or surfing passed
-/// through stay in memory, so Undo still reaches them, and never grow the file.
-pub fn used_plugins(doc: &loro::LoroDoc, song: &project::Song, all: &BTreeMap<String, Vec<u8>>) -> BTreeMap<String, Vec<u8>> {
-    used_plugins_keeping(doc, song, all, Default::default)
-}
 
 /// The same, also keeping the settings `versions` names (read only when some setting would be dropped): the settings
 /// a version's plug-ins had, so Preview, Restore Version and Bring Back Tracks find them after the project reopens.
@@ -739,14 +733,12 @@ impl EditDoc {
     pub fn held(&self) -> Option<&str> { self.held.as_deref() }
     /// Why the project's file can't be written where it is (None: it can).
     pub fn read_only(&self) -> Option<&str> { self.read_only.as_deref() }
-    /// Tests: a project opened as if its place were read-only.
-    pub fn set_read_only(&mut self, why: Option<String>) { self.read_only = why; }
     /// Save a Copy… (deeper recs 9): the project with its whole history, versions and plug-in settings into a new
     /// folder `<root>/<name>` (" 2" and on when it exists), with every file of its Audio Files copied beside it. The
     /// copy is the same project (one project, one folder: Projects lists it there). Returns the copy's .togeda.
     pub fn save_copy(&mut self, root: &Path) -> Result<PathBuf> {
         let base = crate::trackcopy::folder_name(&self.name);
-        let folder = (1..).map(|k| root.join(if k == 1 { base.clone() } else { format!("{base} {k}") })).find(|p| !p.exists()).expect("a free name");
+        let folder = project::util::free_dir(root, &base);
         let made = (|| -> Result<PathBuf> {
             for sub in ["Audio Files", "Bounced Files", "Backups"] { std::fs::create_dir_all(folder.join(sub))?; }
             let file = folder.join(format!("{}.togeda", folder.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default()));

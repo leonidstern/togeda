@@ -211,9 +211,6 @@ impl RollView {
     pub fn focus_handle(&self) -> &FocusHandle { &self.focus }
     pub fn clip(&self) -> Option<&str> { self.clip.as_deref() }
     pub fn prefs(&self) -> &Prefs { &self.prefs }
-    pub fn set_fold(&mut self, f: Fold) { self.prefs.fold = f; }
-    /// The lanes under the grid (shots and tests; the person's come from their settings).
-    pub fn set_lanes(&mut self, l: Vec<Shown>) { self.prefs.lanes = l; }
     /// Selects the given notes (shots and tests).
     pub fn select(&mut self, ids: impl IntoIterator<Item = String>) { self.sel = ids.into_iter().collect(); }
     pub fn selected(&self) -> &BTreeSet<String> { &self.sel }

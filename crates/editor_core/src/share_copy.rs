@@ -5,6 +5,7 @@
 use crate::edit::EditDoc;
 use crate::share::{played_audio, Clean};
 use crate::trackcopy::{audio_dirs, copy_files};
+use project::util::free_dir;
 use anyhow::{anyhow, Result};
 use project::edit::{Editor, Env};
 use serde_json::{json, Value};
@@ -44,9 +45,6 @@ impl Placed {
     }
 }
 
-fn free_dir(root: &Path, base: &str) -> PathBuf {
-    (1..).map(|k| root.join(if k == 1 { base.to_string() } else { format!("{base} {k}") })).find(|p| !p.exists()).expect("a free name")
-}
 
 /// The copy written aside (`stage`), ready to take the project's place (`swap`).
 #[derive(Debug)]

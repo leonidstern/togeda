@@ -1,4 +1,4 @@
-# The GPUI editor's benches on the Mac Studio (Leo 2026-12-01, "run"): native Loro opening a big project, and the GPUI timeline's frame times on a real GPU. Manual only, on the self-hosted Mac.
+# The GPUI editor's benches on the Mac Studio (Leo 2026-12-01, "run"): native Loro opening a big project (frame times: `shots --bench`, perf-native.mjs). Manual only, on the self-hosted Mac.
 name: GPUI bench
 
 on:
@@ -37,18 +37,6 @@ jobs:
         run: |
           cargo build --release --bin bench
           ../../target/release/bench "$(cat ../../big-path.txt)" 10 2>&1 | tee ../../open-native.txt
-      - name: GPUI timeline
-        # Needs a window and a GPU: under the hidden CI user there may be no window server, so each run gets 90 s
-        # and the step never fails the job (the open numbers above still upload). "no frames" in timeline.txt says so.
-        continue-on-error: true
-        timeout-minutes: 10
-        working-directory: crates/app
-        run: |
-          cargo build --release
-          for i in 1 2 3; do
-            perl -e 'alarm 90; exec @ARGV' ../../target/release/gpui-timeline --bench "$(cat ../../big-path.txt)" 2>&1 | tee -a ../../timeline.txt
-            echo "run $i exit ${PIPESTATUS[0]} (142 = no frames in 90 s: no window server for this user)" | tee -a ../../timeline.txt
-          done
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: gpui-bench, path: "*.txt", retention-days: 1 }
