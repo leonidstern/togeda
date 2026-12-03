@@ -467,7 +467,7 @@ impl DevicePanel {
             .when(items.is_none() && failed.is_none(), |d| d.child(div().px(theme::sp(1.)).text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_3)).child(format!("Reading {}…", o.src.label().to_lowercase()))))
             .children(failed.map(|f| div().px(theme::sp(1.)).text_size(px(theme::T_XS)).text_color(theme::c(theme::WARNING)).child(f)))
             .when(empty && items.is_some(), |d| d.child(div().px(theme::sp(1.)).text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_3))
-                .child(if !words.is_empty() { "Nothing matches." } else if o.src == Src::Mine { "No presets of yours for it yet." } else { "It lists none." }))).scroll_bar("surf-list");
+                .child(if !words.is_empty() { "Nothing matches." } else if o.src == Src::Mine { "No presets of yours for it yet." } else { "It lists none." }))).scroll_bar(format!("surf-list-{}", cx.entity_id()));
         let panel = div().id("surf-panel").occlude().flex().flex_col().gap(theme::sp(1.)).p(theme::sp(1.)).w(px(PANEL_W)).rounded(px(theme::R2))
             // A hard surface: the card's knobs showed through fill-2 (Leo 2026-12-03).
             .bg(theme::c(theme::FLOAT)).border_1().border_color(theme::c(theme::EDGE)).text_size(px(theme::T_XS))

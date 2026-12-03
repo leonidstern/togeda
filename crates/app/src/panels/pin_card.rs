@@ -101,7 +101,7 @@ impl Render for PinCard {
             )
             .child(
                 div().id("pin-msgs").flex().flex_col().gap(theme::sp(2.)).max_h(theme::sp(80.)).overflow_y_scroll()
-                    .children(msgs.iter().enumerate().map(|(i, m)| message(i, m, &me))).scroll_bar("pin-msgs"),
+                    .children(msgs.iter().enumerate().map(|(i, m)| message(i, m, &me))).scroll_bar(format!("pin-msgs-{}", cx.entity_id())),
             )
             .child(self.field.clone())
             .child(

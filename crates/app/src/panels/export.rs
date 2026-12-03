@@ -653,7 +653,7 @@ impl Render for ExportSheet {
         let right = div().flex().flex_col().gap(theme::sp(1.5)).flex_1().min_w_0()
             .child(div().text_size(px(theme::T_SM)).text_color(theme::c(theme::FG_2)).child("File name"))
             .child(self.name.clone())
-            .child(files.scroll_bar("export-files"))
+            .child(files.scroll_bar(format!("export-files-{}", cx.entity_id())))
             .when(stems, |d| d.child(div().text_size(px(theme::T_XS)).text_color(theme::c(theme::FG_3)).child(if song.notes.trim().is_empty() {
                 "Notes for the engineer go in the Notes tab in Comments; Session info.txt includes them."
             } else { "Session info.txt includes the project's Notes (the Notes tab in Comments)." })));

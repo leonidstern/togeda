@@ -419,7 +419,7 @@ impl ShareSheet {
                             }).ok();
                         }));
                     }
-                    body = body.child(list.scroll_bar("share-files"));
+                    body = body.child(list.scroll_bar(format!("share-files-{}", cx.entity_id())));
                 }
             }
             let missing = if clean { plan.missing().len() } else { plan.all().iter().filter(|f| f.path.is_none()).count() };

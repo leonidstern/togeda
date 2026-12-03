@@ -183,7 +183,7 @@ impl FeedbackSheet {
             }
         }
         d.when_some(self.shown.clone(), |d, s| d.child(div().id("feedback-preview").max_h(theme::sp(50.)).overflow_y_scroll().p(theme::sp(2.)).rounded(px(theme::R2))
-                .bg(theme::c(theme::PAGE)).text_size(px(theme::T_XS)).child(s).scroll_bar("feedback-preview")))
+                .bg(theme::c(theme::PAGE)).text_size(px(theme::T_XS)).child(s).scroll_bar(format!("feedback-preview-{}", cx.entity_id()))))
     }
 
     /// Whether the optional ticks show (for tests).
