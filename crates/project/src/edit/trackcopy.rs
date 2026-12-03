@@ -37,7 +37,7 @@ pub const DUPLICATE: &str = " copy";
 fn copy_root<'a>(name: &'a str, suffix: &str) -> (&'a str, usize) {
     if suffix != DUPLICATE { return (name, 0); }
     let (base, n) = match name.rsplit_once(' ') {
-        Some((b, n)) if !n.is_empty() && n.len() <= 6 && n.bytes().all(|c| c.is_ascii_digit()) => (b, n.parse().unwrap_or(1)),
+        Some((b, n)) if !n.is_empty() && n.len() <= 9 && n.bytes().all(|c| c.is_ascii_digit()) => (b, n.parse().unwrap_or(1)),
         _ => (name, 1),
     };
     match base.strip_suffix(DUPLICATE).filter(|r| !r.is_empty()) { Some(r) => (r, n), None => (name, 0) }
@@ -147,10 +147,13 @@ impl Editor {
             // The whole suffix and a number always fit in 64 characters: the root gives way.
             let (root, from) = copy_root(name, &o.suffix);
             // Numbering goes on from the copy's own number: a copy of "Bass copy 2" is "Bass copy 3" or later.
+            // The number is never cut, so every candidate differs and the search ends.
             let label = |i: usize| {
-                let tail = if i == 1 { o.suffix.clone() } else { format!("{} {i}", o.suffix) };
-                let keep = 64usize.saturating_sub(tail.chars().count()).max(8);
-                root.chars().take(keep).chain(tail.chars()).take(64).collect::<String>()
+                let num = if i == 1 { String::new() } else { format!(" {i}") };
+                let room = 64usize.saturating_sub(num.chars().count());
+                let keep = room.saturating_sub(o.suffix.chars().count()).max(8);
+                let body: String = root.chars().take(keep).chain(o.suffix.chars()).take(room).collect();
+                body + &num
             };
             let mut i = from + 1;
             while names.contains(&label(i)) { i += 1; }
