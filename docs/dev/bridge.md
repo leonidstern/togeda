@@ -570,9 +570,9 @@ Now in `crates/macshell` (Quit question, recent projects, hang watchdog) and the
   libraries and their licences.
 - **The window's place** is kept per screen setup (autosave name from the
   screens' sizes).
-- **After the page's process ends** (memory, a crash) the same song opens
-  again and the page says so once ("Togeda's page stopped and opened again.
-  Your edits are saved.").
+- **After a crash or forced quit** (`editor_core/src/crash.rs`: `running.json` marks a launch until a clean quit) a
+  project with edits newer than its last save offers Recover (its recovery copy, brought in) or Open Last Saved, and
+  the project that was loading plug-ins or playing opens in safe mode for the session.
 - **Hang watchdog**: a heartbeat from the main thread (4×/s) and from the
   audio output (each I/O cycle, `audio_priority::beat()`); either silent for
   4 s writes a line to `<data>/hangs.log` (kept under 64 KB), for Send
