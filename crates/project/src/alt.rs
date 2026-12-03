@@ -158,7 +158,7 @@ fn free_path(dir: &Path, name: &str) -> PathBuf {
     p
 }
 /// Into the Trash (the Mac's, else a .Trash beside the projects), never deleted.
-fn to_trash(path: &Path) -> Result<PathBuf> {
+pub fn to_trash(path: &Path) -> Result<PathBuf> {
     let bin = if cfg!(target_os = "macos") { PathBuf::from(std::env::var("HOME").unwrap_or_default()).join(".Trash") } else { path.parent().unwrap_or(Path::new("")).join(".Trash") };
     fs::create_dir_all(&bin)?;
     let to = free_path(&bin, &base(path));
@@ -223,6 +223,17 @@ pub fn fold(main_path: &Path, others: &[PathBuf], dry: bool, open: &dyn Fn(&Path
         fs::create_dir_all(&alt)?;
         fs::rename(&file, alt.join(format!("{name}.togeda")))?;
         if d.join("Backups").exists() { fs::rename(d.join("Backups"), alt.join("Backups"))?; } else { fs::create_dir(alt.join("Backups"))?; }
+        // Its backups' plug-in settings were in its own store: they join the Main's, which an alternative's backups read.
+        let old_store = alt.join("Backups").join("plugins");
+        if old_store.is_dir() {
+            let store = main.join("Backups").join("plugins");
+            fs::create_dir_all(&store)?;
+            for e in fs::read_dir(&old_store)?.flatten() {
+                let to = store.join(e.file_name());
+                if to.exists() { fs::remove_file(e.path())?; } else { fs::rename(e.path(), &to)?; }
+            }
+            fs::remove_dir(&old_store)?;
+        }
         write_note(&alt, &AltNote { project: pid, alt_of: main_id.clone(), name: name.clone() })?;
         fs::create_dir_all(&audio_dir)?;
         for n in &sounds {
@@ -383,4 +394,35 @@ pub fn look_alikes(list: &[Item]) -> Vec<Family> {
     }
     out.sort_by_key(|f| std::cmp::Reverse(f.others.len()));
     out
+}
+
+#[cfg(test)]
+mod fold_tests {
+    use super::*;
+    use crate::file::{write_parts, Parts};
+
+    /// A folded project's backups read their plug-in settings from the Main's store afterwards.
+    #[test]
+    #[cfg(not(target_os = "macos"))] // (the Trash is a sibling folder here, ~/.Trash on a Mac)
+    fn a_folded_projects_backup_keeps_its_plug_in_settings() {
+        let d = std::env::temp_dir().join(format!("togeda-fold-store-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        let one = |dir: &str, id: &str, state: &[u8]| {
+            let f = d.join(dir).join(format!("{dir}.togeda"));
+            fs::create_dir_all(f.parent().unwrap()).unwrap();
+            let plugins: std::collections::BTreeMap<String, Vec<u8>> = [(crate::audio::sha256_hex(state), state.to_vec())].into();
+            write_parts(&f, &Parts { song: { let doc = loro::LoroDoc::new(); doc.get_map("meta").insert("name", dir).unwrap(); doc.commit(); doc.export(loro::ExportMode::Snapshot).unwrap() }, project: Some(id.into()), name: Some(dir.into()), plugins: plugins.clone(), ..Default::default() }, 0.0).unwrap();
+            (f, plugins)
+        };
+        let (main, _) = one("Song", "11111111-1111-4111-8111-111111111111", b"main setting");
+        let (other, plugins) = one("Song v2", "22222222-2222-4222-8222-222222222222", b"other setting");
+        let backup = d.join("Song v2/Backups/Song v2 old.togeda");
+        crate::backup::write(&other, &backup).unwrap();
+        fold(&main, &[other.parent().unwrap().to_path_buf()], false, &|_| false).unwrap();
+        let moved = d.join("Song/Alternatives/v2/Backups/Song v2 old.togeda");
+        assert!(moved.exists(), "{:?}", fs::read_dir(d.join("Song/Alternatives")).unwrap().map(|e| e.unwrap().path()).collect::<Vec<_>>());
+        assert_eq!(read_parts(&moved).unwrap().plugins, plugins);
+        assert!(!d.join("Song/Alternatives/v2/Backups/plugins").exists());
+        let _ = fs::remove_dir_all(&d);
+    }
 }

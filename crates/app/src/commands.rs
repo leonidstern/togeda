@@ -160,6 +160,9 @@ actions!(
         /// File › Find Missing Audio…: the Finder picks a folder; files missing from Audio Files are found in it by
         /// their bytes and copied in (deeper recs 10).
         FindMissingAudio,
+        /// File › Clean Up Project…: what the folder holds that nothing needs (old caches, unused audio, plug-in
+        /// settings nothing names, bounces unticked), the ticked ones to the Trash (project::clean).
+        CleanUpProject,
         /// File › Save as Template…: the project's tracks, returns, plug-ins and their settings, without clips unless
         /// asked, in Music › Togeda › Templates (editor_core::templates).
         SaveAsTemplate,
@@ -477,6 +480,7 @@ table! { $;
     Command { name: "Save as New Project…", menu: "File", place: Place::Editor, keys: same(&[]), action: || Box::new(SaveAsNewProject), line: false },
     Command { name: "Save a Copy…", menu: "File", place: Place::Editor, keys: same(&[]), action: || Box::new(SaveACopy), line: false },
     Command { name: "Find Missing Audio…", menu: "File", place: Place::Editor, keys: same(&[]), action: || Box::new(FindMissingAudio), line: false },
+    Command { name: "Clean Up Project…", menu: "File", place: Place::Editor, keys: same(&[]), action: || Box::new(CleanUpProject), line: false },
     Command { name: "Save as Template…", menu: "File", place: Place::Editor, keys: same(&[]), action: || Box::new(SaveAsTemplate), line: false },
     Command { name: "Show in Finder", menu: "File", place: Place::Editor, keys: same(&[]), action: || Box::new(ShowInFinder), line: false },
     Command { name: "Close Tab", menu: "File", place: Place::Editor, keys: same(&["cmd-w"]), action: || Box::new(CloseTab), line: true },

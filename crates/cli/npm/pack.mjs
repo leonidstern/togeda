@@ -9,7 +9,8 @@
 //   node crates/cli/npm/pack.mjs <version> [--out <dir>] --bin <platform>=<dir with its built programs>…
 //
 // Platforms: darwin-arm64 (Apple Silicon only, Leo "no need intel") and linux-x64 (no arm64 Linux, Leo 2026-12-03 "drop it"). A --bin folder holds
-// `togeda` (cargo build --profile cli -p togeda-cli) and togeda-render; the plug-in host and togeda-picture when built.
+// `togeda` (cargo build --profile cli -p togeda-cli) and togeda-render; the plug-in host and togeda-picture when built,
+// and on a Mac the live player togeda-play with the engine library beside it (Leo 2026-12-03, "add it").
 import { execFileSync } from "node:child_process";
 import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -43,11 +44,15 @@ const THIRD = `# Third-party libraries\n\n\`togeda\` is built with these open-so
 for (const [platform, dir] of bins) {
   const pkg = join(platformsOut, platform);
   mkdirSync(join(pkg, "bin"), { recursive: true });
-  for (const [name, need] of [["togeda", true], ["togeda-render", true], ["daw-bridge-headless", false], ["togeda-picture", false]]) {
+  const mac = platform.startsWith("darwin");
+  const macOnly = ["togeda-picture", "togeda-play", "libtogeda_engine.dylib"];
+  const names = [["togeda", true], ["togeda-render", true], ["daw-bridge-headless", false], ["togeda-picture", false], ...(mac ? [["togeda-play", false], ["libtogeda_engine.dylib", false]] : [])];
+  if (mac && existsSync(join(dir, "togeda-play")) !== existsSync(join(dir, "libtogeda_engine.dylib"))) throw new Error(`${platform}: togeda-play and libtogeda_engine.dylib go together`);
+  for (const [name, need] of names) {
     const from = join(dir, name);
     if (!existsSync(from)) {
       if (need) throw new Error(`no ${from}`);
-      if (platform.startsWith("darwin") || name !== "togeda-picture") console.warn(`${platform}: left out ${name} (not built)`);
+      if (mac || !macOnly.includes(name)) console.warn(`${platform}: left out ${name} (not built)`);
       continue;
     }
     copyFileSync(from, join(pkg, "bin", name));

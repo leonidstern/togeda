@@ -29,7 +29,7 @@ fn project_files(dir: &Path, out: &mut Vec<PathBuf>) -> Result<()> {
 }
 
 /// The 64-hex runs in `text` (sound hashes), lower-cased.
-fn hashes_in(text: &[u8], out: &mut HashSet<String>) {
+pub(crate) fn hashes_in(text: &[u8], out: &mut HashSet<String>) {
     let mut i = 0;
     while i < text.len() {
         let n = text[i..].iter().take_while(|b| b.is_ascii_hexdigit()).count();

@@ -29,10 +29,10 @@ pub const OPS_MEASURE: &[Op] = &[
     Op { name: "level", usage: "level <project> [--target -20] [--tracks Bass,Keys]", write: true,
         help: "gain staging: each track's fader so it plays at the target LUFS in the mix (not tracks with volume automation)",
         run: level_op },
-    Op { name: "masking", usage: "masking <project> [--from <bar>] [--to <bar>] [--like <profile>] [--deltas] [--max 3]", write: false,
+    Op { name: "masking", usage: "masking <project> [--from <bar>] [--to <bar>] [--like <profile>] [--deltas] [--max 3] [--dry]", write: false,
         help: "every track as a stem: its 1/3-octave spectrum alone and worst second, which parts share each band and hide which (dB buried), the top clashes with fixes (a cut, a register move, another patch), the mix against a profile; --deltas: the mix without each track (level, low share, hits a second by band)",
         run: crate::ops_freq::masking_op },
-    Op { name: "analyze", usage: "analyze <project> [--from <bar>] [--to <bar>] [--at <track>/<plug-in> | --vs [last|<runs>|<10m>|<backup.togeda>]]", write: false,
+    Op { name: "analyze", usage: "analyze <project> [--from <bar>] [--to <bar>] [--at <track>/<plug-in> | --vs [last|<runs>|<10m>|<backup.togeda>]] [--dry]", write: false,
         help: "the mix in numbers: loudness (and per section), peaks, clipping, low/mid/high balance, silence, mono, each track's share; --at: what one plug-in does here (its chain before and with it, in words); --vs: what changed audibly since the last run (or n runs, an age, a backup), with the edits",
         run: analyze_op },
 ];
@@ -85,8 +85,8 @@ pub fn analyze(o: &Open, from: Option<&str>, to: Option<&str>) -> Result<J> {
     let mut a = dry.clone();
     let mut printed = false;
     let playing = !playing_plugins(&sg, None).is_empty();
-    if playing {
-        let out = o.dir.join("Bounced Files").join(".render").join("analyze.wav");
+    if playing && !crate::render::dry() {
+        let out = togeda_project::cache::project(&o.dir).join("analyze.wav");
         let r = readbounce::bounce("analyze", o, &Req { out: out.clone(), tail: 0.0, from: from.map(String::from), to: to.map(String::from), ..Default::default() })?;
         let file = sf(&r, &["file"]);
         // The print starts at `from`: its sections counted from there, then put back on the project's time.
@@ -94,7 +94,10 @@ pub fn analyze(o: &Open, from: Option<&str>, to: Option<&str>) -> Result<J> {
         let mut args: Vec<String> = vec!["analyze-wav".into(), file];
         args.extend(sec_args(&shifted));
         let refs: Vec<&str> = args.iter().map(String::as_str).collect();
-        let (_, text) = render_json_text(&refs)?;
+        let got = render_json_text(&refs);
+        // Scratch: the print was only for these numbers.
+        let _ = std::fs::remove_file(&out);
+        let (_, text) = got?;
         let mut w = parse_ordered(&text).ok_or_else(|| anyhow!("Unexpected end of JSON input"))?;
         if let J::Obj(m) = &mut w {
             for (k, v) in m.iter_mut() {
@@ -226,7 +229,9 @@ pub fn before_open(o: &Open, spec: &str) -> Result<Option<Open>> {
 
 fn analyze_op(o: &mut Open, a: &Args) -> Result<Out> {
     o.read_only = true;
+    if a.has("dry") { crate::render::DRY.store(true, std::sync::atomic::Ordering::Relaxed); }
     if a.has("at") && a.has("vs") { bail!("analyze: --at or --vs, not both"); }
+    if a.has("at") && a.has("dry") { bail!("analyze: --at prints that plug-in, so not with --dry"); }
     if let Some(Some(spec)) = a.flags.get("at") {
         if spec.rfind('/').is_none_or(|i| i == 0) { bail!("--at {spec}: <track>/<plug-in>, like Vocals/2 or \"Vocals/Pro-Q 3\""); }
         render_tool()?;

@@ -338,7 +338,7 @@ sound-groups-test.
 edits too, versioning, smart undo"): every commit of a run is named
 "<agent>: <command>" (a batch: "<agent>: batch of N: …"), with its time;
 `togeda history` lists them. Before each run the file is copied to
-`Backups/Agents/` (the newest 20); `Backups/` stays the app's (one every 5
+`Backups/Agents/` (the newest 5); `Backups/` stays the app's (one every 5
 minutes, the newest 10, the CLI keeps to it). The open window saves no version
 for an agent's run (Leo 2026-11-28, "drop"): each run is one named step in
 History › Undo, and Edit's Revert Last Agent Edit takes it back.
@@ -1347,9 +1347,9 @@ Args keep every flag in order (`order`) for the repeated --choice/--hint.
 2. Under `serve` the plug-in host stays up between bounces (`warmHost`,
    ended with the server; a host that died is started again next time).
    A bounce after an edit: about 1.0 → 0.75 s on 5 chains of Apple AUs.
-3. Print cache: a chain's print is kept in Bounced Files/.render/print-cache
+3. Print cache: a chain's print is kept in the computer's cache folder (`cache::prints()`, shared with the app)
    by its input samples and everything about the chain (plug-ins, settings,
-   state, automation, bypass, start, tempo), newest 2 GB; only chains whose
+   state, automation, bypass, start, tempo), newest 4 GB; only chains whose
    input or plug-ins changed print again, and the host isn't started when
    none do. A bounce with nothing changed: 0.99 → 0.45 s; output identical
    to a fresh print (`TOGEDA_FRESH_PRINTS=1`). MIDI tracks on the test tone
@@ -1434,6 +1434,21 @@ the mix from the first bar in view through afplay (bounced with plug-ins,
 kept until the project changes) with a playhead; Space pauses, ←→ jump 4
 bars, s stops. In Plug-ins `a` finds plug-ins as you type and `/` filters
 parameters.
+
+**The live player** (Leo 2026-12-03, "s1, s2 and add chat there", "user should have ability to quickly speak with
+agent in tracks, midi or fx"): `togeda-play` (crates/play) is the app's engine and plug-in host with no window: it opens
+the project as the window does (`editor_core::session`), plays to the Mac's output, watches the .togeda every 300 ms and
+sends the engine the new snapshot (an agent's edit is heard from the next bar), and takes `play [<bar>]`, `stop`,
+`solo <track>|-`, `song <file>|-`, `quit` on stdin (JSON lines with `--json`). It ships in the app's Helpers/cli and
+finds the engine in Contents/Frameworks and the plug-in helper in Helpers. The npm Mac package carries it too, with
+libtogeda_engine.dylib beside it (plug-ins then run in its own process unless /Applications/Togeda.app has the helper).
+`togeda play <project>` runs it in a terminal. In `togeda tui` (crates/cli/src/player.rs) Space starts it once and
+plays at once; S solos the selected track; in Comments `l` plays from the first bar the last undecided agent edit
+changed, `[` plays Before (that edit reverted into a temp copy, `song <file>`) and `]` After, `k`/`r` decide and go
+back to After. `/` in the arrangement, mix, notes or plug-ins asks Claude about what is under the cursor: a comment
+by you on the track's bars in view, the MIDI clip at the notes view's bar (`--notes`) or the plug-in (`--fx`), then
+the same Ask Agent run as `a`. Without togeda-play (Linux, `TOGEDA_PLAY=0`) Space bounces as before and plays with
+afplay or aplay. Tests: tests/tui_pty.rs `live_player_and_ask_here` (a script stands in for togeda-play).
 
 **On npm** (Leo 2026-11-28, "github and npm for headless togeda", picks 2a
 and labit's licence): `crates/cli/npm/pack.mjs <version> --bin <platform>=<dir>` writes the

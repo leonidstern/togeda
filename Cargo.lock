@@ -6326,10 +6326,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "togeda-play"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "serde_json",
+ "togeda-applink",
+ "togeda-editor-core",
+ "togeda-engine",
+ "togeda-project",
+ "tokio",
+]
+
+[[package]]
 name = "togeda-project"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "flate2",
  "getrandom 0.2.16",
  "libc",
  "loro",

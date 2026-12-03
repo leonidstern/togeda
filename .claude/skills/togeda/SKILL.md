@@ -17,6 +17,24 @@ or as variant scenes, and save a version first when you're about to change a
 lot (`togeda version <p> "Before drums"`). `new` refuses a name that looks
 like an existing project's copy.
 
+**Keep the project folder lean.** It holds only the person's things: the
+`.togeda`, Audio Files, Bounced Files, Backups, Alternatives, Picture. Bring
+audio in only with `togeda import` (it keeps a sound once, and a one-shot in a
+long silent WAV only as its sound); never copy files into Audio Files or into
+folders of your own there. Prints for listening, analysis and A/B go to
+Togeda's cache (`analyze`, `listen`, `compare` do that themselves); write a
+WAV of your own only outside the project (`$TMPDIR`), and bounce into Bounced
+Files only what the person asked to keep. `togeda clean <p>` lists what can go.
+
+**Look before you listen.** Printing plug-ins is the slow part. Checks of notes,
+chords, structure and the plan (`check` without `--mix`, `notes`, `plan`,
+`diff`, `info`) print nothing: use them first. When you listen, give the bars you
+changed (`--from`/`--to`); after a whole bounce, any range is cut from its
+prints, so measure several things then, before your next edit. `--dry` on
+`analyze`, `masking` and `spectrum` measures without plug-ins (levels and
+balance of the arrangement). Each print run says on stderr what it printed and
+what came from the cache.
+
 Run `togeda <command> …`: the Togeda app sets the command up when it starts
 (`~/.togeda/bin/togeda`; add that folder to your PATH or call it by its path),
 and `npm install -g @leonidstern/togeda` gives it on Linux and on Macs without
@@ -34,6 +52,9 @@ Togeda app once; a share link (`/p/<name>/<code>`) isn't a project link.
 
 When the person asks you from a comment in the app (or `togeda tui`), you run
 headless on their Mac with one tool, this command line, and no web tools.
+- **They may be listening while you work.** `togeda tui` plays the project
+  live and each save is heard from the next bar: change the piece the comment
+  is on (its track, notes or plug-in) in small saved steps, not one big run.
 - **Tools first.** Every question about the song has a command that measures
   it: `listen`, `analyze`, `music`, `compare --deep`, `taste check`,
   `fx <p> <track> show <n>` (a plug-in's settings: reverb size, delay time,

@@ -854,8 +854,8 @@ page checks and a fallback to the page's own way:
   exportRun's `prints` carry it as `[index, chain, key]`, processRun as `key`.
   NativeExport.cpp `cachedPrint` hashes the chain's whole input first (its
   timeline frame, length, tempo, signature, samples and notes, `print-v1`)
-  and keeps the planar print as `<project>/Print Cache/<sha256>.f32`, newest
-  2 GB (`trimPrintCache`; a `.part` left by a crash goes after a day). A
+  and keeps the planar print as `<cache>/Prints/<sha256>.f32` (`printCacheDir()`: `~/Library/Caches/Togeda`,
+  shared by every project and the `togeda` CLI; lean folders rec 1, 2026-12-03), newest 4 GB (`trimPrintCache`; a `.part` left by a crash goes after a day). A
   linked Print Cache is never used. `togeda.freshPrints` in localStorage
   sends no keys.
 - **Measure Loudness** (13): `exportRun {…, to: "measure"}` (`exportMeasure`)

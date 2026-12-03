@@ -49,7 +49,9 @@ fn project(root: &Path, tag: &str) -> PathBuf {
 }
 
 /// Runs a tui in a terminal of 100 x 30, sends the keys (pausing after each), quits, and gives the last frame.
-fn frame(cmd: &str, pre: &[String], dir: &Path, keys: &[&str]) -> String {
+fn frame(cmd: &str, pre: &[String], dir: &Path, keys: &[&str]) -> String { frame_env(cmd, pre, dir, keys, &[]) }
+/// `frame` with more environment (after the defaults).
+fn frame_env(cmd: &str, pre: &[String], dir: &Path, keys: &[&str], env: &[(&str, String)]) -> String {
     let home = dir.parent().unwrap().join("home");
     std::fs::create_dir_all(&home).unwrap();
     let (mut master, mut slave) = (0, 0);
@@ -63,8 +65,9 @@ fn frame(cmd: &str, pre: &[String], dir: &Path, keys: &[&str]) -> String {
     std::fs::write(bin.join("afplay"), "#!/bin/sh\nexec sleep 30\n").unwrap();
     std::fs::set_permissions(bin.join("afplay"), std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
     let render = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fake-render/fake-render.sh");
-    c.env("PATH", format!("{}:{}", bin.display(), std::env::var("PATH").unwrap_or_default())).env("TOGEDA_RENDER", render);
+    c.env("PATH", format!("{}:{}", bin.display(), std::env::var("PATH").unwrap_or_default())).env("TOGEDA_RENDER", render).env("TOGEDA_PLAY", "0"); // (the bounce path: no live player here)
     c.args(pre).arg("tui").arg(dir).env("HOME", &home).env("TERM", "xterm-256color").env("COLORTERM", "truecolor").env("TOGEDA_NO_WINDOW", "1").env("TOGEDA_AUTOSERVE", "0").env("TOGEDA_NO_SERVE", "1").env_remove("NO_COLOR").env_remove("TOGEDA_GUARD");
+    for (k, v) in env { c.env(k, v); }
     unsafe {
         c.stdin(Stdio::from_raw_fd(libc::dup(slave))).stdout(Stdio::from_raw_fd(libc::dup(slave))).stderr(Stdio::from_raw_fd(libc::dup(slave)));
         c.pre_exec(|| { libc::setsid(); libc::ioctl(0, libc::TIOCSCTTY as _, 0); Ok(()) });
@@ -235,4 +238,33 @@ fn agent_edit_tint() {
     let f = compare_with("tint", &[], &agent_edit);
     assert!(f.contains("48;2;58;47;107"), "the purple ground: {f}");
     compare_with("tint-mix", &["2"], &agent_edit);
+}
+
+/// Space plays through the live player (togeda-play; here a script that answers as it does and logs what it's told),
+/// S solos the track, l listens to the agent's edit, [ and ] switch Before and After, / asks Claude about the track.
+#[test]
+fn live_player_and_ask_here() {
+    let root = scratch("live");
+    let dir = project(&root, "rs");
+    agent_edit(&dir);
+    let bin = root.join("live-bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let log = root.join("player.log");
+    let player = bin.join("togeda-play");
+    std::fs::write(&player, format!("#!/bin/sh\necho '{{\"t\":\"ready\",\"name\":\"Frame\",\"bars\":8}}'\nwhile read l; do echo \"$l\" >> '{}'; case \"$l\" in play*) echo '{{\"t\":\"pos\",\"bar\":1.5,\"playing\":true}}';; quit) exit 0;; esac; done\n", log.display())).unwrap();
+    std::fs::write(bin.join("claude"), "#!/bin/sh\nexit 0\n").unwrap();
+    for f in ["togeda-play", "claude"] { std::fs::set_permissions(bin.join(f), std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap(); }
+    let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap_or_default());
+    let f = frame_env(RS, &[], &dir, &[" ", "S", "3", "l", "[", "]", "1", "/", "too loud?", "\r"], &[("TOGEDA_PLAY", player.display().to_string()), ("PATH", path)]);
+    let said = std::fs::read_to_string(&log).unwrap_or_default();
+    let lines: Vec<&str> = said.lines().collect();
+    assert_eq!(lines.first(), Some(&"play 1"), "{said}");
+    assert!(lines.contains(&"solo Audio 1"), "{said}");
+    assert!(lines.iter().any(|l| l.starts_with("play 5")), "l plays from the edit's first bar: {said}");
+    assert!(lines.iter().any(|l| l.starts_with("song ") && l.ends_with("-before.togeda")), "{said}");
+    assert!(lines.contains(&"song -"), "{said}");
+    assert!(plain(&f).contains("asked Claude") || plain(&f).contains("Claude answered"), "{}", plain(&f));
+    let c = Command::new(RS).args(["comments", dir.to_str().unwrap()]).env("TOGEDA_AUTOSERVE", "0").env("TOGEDA_NO_SERVE", "1").output().unwrap();
+    let c = String::from_utf8_lossy(&c.stdout);
+    assert!(c.contains("too loud?") && c.contains("Audio 1"), "{c}");
 }

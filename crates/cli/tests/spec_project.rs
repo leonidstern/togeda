@@ -287,14 +287,15 @@ fn a_write_that_changes_nothing_fails_and_saves_no_backup() {
 
 // G-18, G-19
 #[test]
-fn backups_agents_keeps_the_newest_20_and_backups_gets_one_copy_in_five_minutes() {
+fn backups_agents_keeps_the_newest_5_and_backups_gets_one_copy_in_five_minutes() {
     let sb = Sb::new("g18");
     let p = sb.new_project("p");
-    for i in 0..22 { sb.run(&["track", &p, &format!("x{i}")]).ok(); }
+    for i in 0..7 { sb.run(&["track", &p, &format!("x{i}")]).ok(); }
     let agents: Vec<String> = std::fs::read_dir(sb.path("p/Backups/Agents")).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
-    assert_eq!(agents.len(), 20, "{agents:?}");
+    assert_eq!(agents.len(), 5, "{agents:?}");
     assert!(agents.iter().all(|n| n.starts_with("p ") && n.contains(" before you track x") && n.ends_with(".togeda")), "{agents:?}");
     assert!(!agents.iter().any(|n| n.ends_with("before you track x0.togeda")), "the oldest are gone");
+    assert!(!agents.iter().any(|n| n.ends_with("before you track x1.togeda")), "the oldest are gone");
     let copies: Vec<_> = std::fs::read_dir(sb.path("p/Backups")).unwrap().flatten().filter(|e| e.path().is_file()).collect();
     assert_eq!(copies.len(), 1, "one copy within five minutes");
 }

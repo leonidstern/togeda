@@ -29,7 +29,7 @@ pub const OPS: &[Op] = &[
         help: "saves a named version of the project as it is now (History in the window lists it; Restore goes back to it). Save one before a risky change instead of copying the project", run: version },
     Op { name: "versions", usage: "versions <project>", write: false, help: "the project's saved versions, newest first (named, auto, restore), as History lists them", run: versions },
     Op { name: "json", usage: "json <project>", write: false, help: "the project as JSON", run: json_op },
-    Op { name: "import", usage: "import <project> <files…> [--track <name|n|new>] [--at <bar>]", write: true, help: "audio into Audio Files and onto a track (default: a new track per file, at bar 1)", run: import },
+    Op { name: "import", usage: "import <project> <files…> [--track <name|n|new>] [--at <bar>] [--whole]", write: true, help: "audio into Audio Files and onto a track (default: a new track per file, at bar 1; a one-shot in a long silent WAV keeps only its sound, placed where it sounds, unless --whole)", run: import },
     Op { name: "track", usage: "track <project> <name> [--after <track>]", write: true, help: "a new audio track (a taken name gets the next free number: Kick, Kick 2)", run: track_add },
     Op { name: "comments", usage: "comments <project> [--all] [--for <agent>] [--csv <file> | --mid <file> | --frames <dir>]",
         write: false, help: "open comments (--all: resolved too) with their place: track and bars, and a pin on the picture's frame and spot; --csv or --mid writes them as Export Comments does (a spreadsheet, or markers for Pro Tools' memory locations, Logic and Cubase); --frames saves each pinned frame with its pin drawn on it (Mac), to look at what a comment means", run: comments },
@@ -169,7 +169,10 @@ pub fn add_audio(o: &mut Open, path: &str) -> Result<Added> {
     let same = |q: &std::path::Path| fs::read(q).map(|b| b == bytes).unwrap_or(false);
     let mut i = 2;
     while target.exists() && !same(&target) { target = dir.join(format!("{name} {i}{ext}")); i += 1; }
-    if !dry && !target.exists() { fs::copy(&p, &target)?; }
+    // The same sound already kept under another name: used as it is, never kept twice.
+    let elsewhere = || fs::read_dir(&dir).into_iter().flatten().flatten().map(|e| e.path())
+        .any(|q| q.metadata().is_ok_and(|m| m.len() == bytes.len() as u64) && same(&q));
+    if !dry && !target.exists() && !elsewhere() { fs::copy(&p, &target)?; }
     if have.is_none() { o.ed.add_file(&hash, &name, frames, None, true); }
     Ok(Added { hash, name: have.map_or(name, |h| h.name), frames })
 }
@@ -184,7 +187,29 @@ fn import(o: &mut Open, a: &Args) -> Result<Out> {
     }
     let mut made: Vec<String> = vec![];
     for f in &a.pos {
-        let file = add_audio(o, f)?;
+        // A one-shot in a long silent WAV keeps only its sound, placed where it sounds (lean folders rec 5);
+        // --whole keeps the file as it is.
+        let mut at = at;
+        let trimmed = if a.has("whole") { None } else { fs::read(resolve(f)).ok().and_then(|b| {
+            let rate = togeda_project::audio::wav_info(&b, true)?.1;
+            let (cut, lead) = togeda_project::audio::trim_wav(&b, 0.5)?;
+            let dir = togeda_project::cache::project(&o.dir).join("trim");
+            fs::create_dir_all(&dir).ok()?;
+            let tmp = dir.join(format!("{}-{}", std::process::id(), basename(&resolve(f))));
+            fs::write(&tmp, cut).ok()?;
+            Some((tmp, lead as f64 * 48000.0 / rate))
+        }) };
+        let file = match &trimmed {
+            Some((tmp, lead)) => {
+                let sg = song(o);
+                let map = crate::midi::map(&sg);
+                at = map.tick_at(map.frame_at(at) + lead);
+                let r = add_audio(o, &tmp.to_string_lossy());
+                let _ = fs::remove_file(tmp);
+                r?
+            }
+            None => add_audio(o, f)?,
+        };
         let tid = match a.str("track").filter(|x| x != "new") {
             Some(r) => find_track(&song(o), &r)?.id.clone(),
             None => { let n = crate::util::free_track_name(&song(o), &file.name); o.ed.add_track(&n, None, None) }
@@ -565,4 +590,39 @@ fn section(o: &mut Open, a: &Args) -> Result<Out> {
     let sg = song(o);
     let lst: Vec<String> = sg.sections.iter().filter(|x| x.key != "all" && x.key != "start").enumerate().map(|(i, x)| format!("{} {}  bar {}", i + 1, x.name, bar(&sg, x.start))).collect();
     t(format!("{} {}\n{}", match op.as_str() { "duplicate" => "duplicated", "delete" => "deleted", "move" => "moved", _ => "copied" }, sec.name, lst.join("\n")))
+}
+
+#[cfg(test)]
+mod lean_tests {
+    fn run(a: &[&str]) -> String { crate::run(a.iter().map(|s| s.to_string()).collect()).unwrap_or_else(|e| panic!("togeda {a:?}: {e}")) }
+
+    #[test]
+    fn a_one_shot_in_a_long_silent_wav_comes_in_short_and_where_it_sounds() {
+        let dir = std::env::temp_dir().join(format!("togeda-lean-import-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("Song");
+        let p = p.to_str().unwrap();
+        // 20 s of stereo silence with a 0.1 s click at 5 s, and the same file under another name.
+        let rate = 48_000usize;
+        let wav = togeda_project::audio::pcm_wav(2, rate as u32, 16, (20 * rate) as u32, &[], |i| if (5 * rate..5 * rate + rate / 10).contains(&(i / 4)) { 0x40 } else { 0 });
+        std::fs::write(dir.join("Click.wav"), &wav).unwrap();
+        std::fs::write(dir.join("Click copy.wav"), &wav).unwrap();
+        run(&["new", p]);
+        run(&["import", p, dir.join("Click.wav").to_str().unwrap()]);
+        run(&["import", p, dir.join("Click copy.wav").to_str().unwrap()]);
+        let kept: Vec<_> = std::fs::read_dir(dir.join("Song/Audio Files")).unwrap().map(|e| e.unwrap().path()).collect();
+        assert_eq!(kept.len(), 1, "the same sound once: {kept:?}");
+        assert!(std::fs::metadata(&kept[0]).unwrap().len() < 200_000, "only the click and its tail");
+        let o = crate::project::open(p).unwrap();
+        let sg = o.ed.song();
+        let map = sg.tempo.as_ref().unwrap();
+        for c in &sg.clips {
+            let at = map.frame_at(c.span.s) / 48_000.0;
+            assert!((at - 4.99).abs() < 0.001, "{} starts at {at} s, where the click sounds", c.name);
+        }
+        run(&["import", p, dir.join("Click.wav").to_str().unwrap(), "--whole"]);
+        assert_eq!(std::fs::read_dir(dir.join("Song/Audio Files")).unwrap().count(), 2, "--whole keeps the file as it is");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
