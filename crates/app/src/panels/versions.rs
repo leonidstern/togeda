@@ -91,6 +91,16 @@ impl VersionsPanel {
         let Some(ask) = self.ask.clone() else { return };
         let r = self.doc.update(cx, |d, cx| {
             let r = match &ask { Ask::Save => logic::save_named(&mut d.edit, &name), Ask::Rename(id) => logic::rename(&mut d.edit, id, &name), _ => return None };
+            // Save Version is a Save too: the project and its new version go into the file (explicit save, Leo
+            // 2026-12-03); a file an agent holds just now keeps it unsaved, said on the status line.
+            let r = match r {
+                Ok(line) if ask == Ask::Save => match d.edit.try_save() {
+                    Ok(true) => Ok(line),
+                    Ok(false) => Ok(format!("{line} Not saved yet: an agent is writing this project.")),
+                    Err(e) => Ok(format!("{line} {}", editor_core::edit::save_problem(&e))),
+                },
+                r => r,
+            };
             // A named version of an online project gets its mix for listening (online.rs).
             if ask == Ask::Save && r.is_ok()
                 && let Some(v) = d.versions().filter(|v| v.kind == "named").max_by(|a, b| a.at.total_cmp(&b.at)) { let id = v.id.clone(); d.online.saved(id); }

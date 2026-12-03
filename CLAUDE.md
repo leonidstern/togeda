@@ -874,8 +874,8 @@ follow, add one line here in the same PR.
   keys (pageCommand: skips a key from the window); other keys are grey text,
   so a letter never takes typing. Edit's Undo (named: "Undo Split"),
   Cut/Copy/Paste/Select All go to Togeda unless a text field or a plug-in
-  window has the keyboard. Cmd+H is the Mac's Hide; Cmd+S still only says
-  Togeda saves by itself (PUX-2).
+  window has the keyboard. Cmd+H is the Mac's Hide; Cmd+S is File › Save
+  (explicit save, Leo 2026-12-03; replaces PUX-2's "saves by itself").
 - Project tabs (Leo 2026-11-30, "i think we need tabs like in figma for projects", picks "a1, no home",
   then "d recs" = recs 7, 9, 10, 11, 14): in the Mac window a tab row above the toolbar (window buttons at
   its left), one tab per open project (Figma's file), no Home tab; each tab is its own web view and page
@@ -1092,7 +1092,7 @@ follow, add one line here in the same PR.
   Sync with the open window (Leo 2026-11-28, "do recs" 1-3): while the window
   has a project open, the app keeps a heartbeat in its folder
   (`.togeda-window`) and `togeda` asks the window through `.togeda-inbox/`:
-  to save first (so agents read unsaved edits) and to take its edits (the
+  for its unsaved edits first (since explicit save: written to the hidden copy, which the run reads) and to take its edits (the
   window is the song file's only writer). Settings changed in a plug-in's own
   window count (read on close and every 3 s while open); a preset picked there
   is a named edit ("Rhodes: Omnisphere preset → Humble Rhodes") and diff, info
@@ -1507,9 +1507,18 @@ follow, add one line here in the same PR.
   <date>).togeda" before the repaired file is written; a file of an older `format` is copied as "<name> (before format
   N).togeda" first; Backups' pruning never drops these (`is_kept_copy`). `running.json` in the app's data folder marks
   a launch until a clean quit (editor_core/crash.rs): after a crash or forced quit, a project with newer edits in its
-  recovery copy (written whenever a save fails) offers Recover (Bring In) / Open Last Saved, and the project that was
+  hidden copy of unsaved edits (`.<file>.unsaved`, below) offers Recover (Bring In) / Open Last Saved, and the project that was
   loading plug-ins or playing opens in safe mode for the session (File › Reopen with Plug-ins Off by hand). Anything
   that deletes from Audio Files goes through `project::inuse::unused_audio` (Main, alternatives, backups, whole history).
+- Explicit save (Leo 2026-12-03, "do recs" Q1a): the Mac window saves like Logic and Pro Tools. The .togeda changes
+  only on File › Save (Cmd+S) and explicit writes (Save Version, Put Online, Stop Sharing, Clean Up, Save as Template,
+  the alternatives' actions; Bring In and Recover are unsaved edits); every edit goes into a hidden copy beside it,
+  `.<file name>.unsaved` (`edit::unsaved_path`, written off the window's thread; crash recovery offers it). Edits since
+  the last Save (`EditDoc::unsaved`: the docs' versions against the saved ones, plus versions/settings/id) show as the
+  window's edited dot and "Edited" in the info bar, and Quit, Close Window, closing a tab and Restart ask Apple's
+  Save / Don't Save / Cancel (Don't Save drops the copy). Agents read the window's unsaved edits from that copy
+  (flush answers `unsaved <path>`, docs/dev/agents.md) and their edits come in unsaved; a tab with unsaved edits never
+  sleeps; Backups copy the saved file; the engine starts from the window's doc, not the file.
 - Lean project folders (Leo 2026-12-03, "recs" 1-7 and 12 on the lean folders page): a project folder holds only
   what is the person's. Plug-in prints and render scratch live in the computer's cache folder (`project::cache`:
   ~/Library/Caches/Togeda, `TOGEDA_CACHE` first; prints shared by the app and `togeda`, newest 4 GB), never in the

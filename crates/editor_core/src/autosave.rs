@@ -51,7 +51,8 @@ impl Auto {
             versions::put_version(doc, v);
             done.version = true;
         }
-        if !doc.dirty && !doc.behind && now - self.last_backup >= BACKUP_EVERY_MS {
+        // The file changes only on Save (its unsaved edits are in a hidden copy beside it): a backup copies what was saved.
+        if now - self.last_backup >= BACKUP_EVERY_MS {
             let st = crate::edit::stamp(&doc.path);
             if st.is_some() && self.backed != Some(st) {
                 if let Ok(p) = backup(&doc.path, &doc.name, now) {
@@ -151,9 +152,7 @@ mod tests {
         doc.save().unwrap();
         assert!(a.tick(&mut doc, t0 + 1000.0).backup.is_none());
         // (The auto version the quiet minutes made is saved by the window like an edit.)
-        let _ = a.tick(&mut doc, t0 + BACKUP_EVERY_MS);
-        if doc.dirty { doc.save().unwrap(); }
-        assert!(a.tick(&mut doc, t0 + BACKUP_EVERY_MS + 2000.0).backup.is_some());
+        assert!(a.tick(&mut doc, t0 + BACKUP_EVERY_MS).backup.is_some(), "the saved file changed: backed up");
         // Many: only the newest 10 stay.
         let dir = doc.path.parent().unwrap().join("Backups");
         for i in 0..14 {
@@ -170,10 +169,13 @@ mod tests {
     }
 
     #[test]
-    fn a_dirty_project_waits_for_its_save_before_a_backup() {
+    fn a_backup_copies_the_saved_file_not_unsaved_edits() {
         let (_d, mut doc) = open();
+        doc.ed.tx("Add Section", |e| { e.add_marker(0.0, "Verse"); });
         doc.dirty = true;
+        doc.keep().unwrap();
         let mut a = Auto::default();
-        assert!(a.tick(&mut doc, 1_800_000_000_000.0).backup.is_none());
+        let b = a.tick(&mut doc, 1_800_000_000_000.0).backup.expect("the saved file is whole");
+        assert!(EditDoc::open(&b, "t").unwrap().song().markers.is_empty(), "the edit isn't saved yet");
     }
 }

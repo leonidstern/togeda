@@ -193,7 +193,8 @@ shared with you show once you sign in.
   View, **Clip FX** renders a plug-in onto the clip (**Option+Shift+P**, or
   **Option+R** with the other key sets).
 - **Info bar** (bottom edge): tells you what the thing under the pointer
-  does, and whether your changes are saved. Press **?** to hide or show it.
+  does, and whether your changes are saved (**Edited** until you choose
+  **File › Save**, **Cmd+S**). Press **?** to hide or show it.
   - With a time selection or selected clips, it shows their start, end,
     length and duration, as Live does. With a picture track, it also shows
     the timecode.

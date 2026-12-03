@@ -355,7 +355,10 @@ impl Doc {
         self.changed(cx);
         Some(line)
     }
+    /// Edits not yet in the hidden copy of unsaved edits (it is written after every edit).
     pub fn dirty(&self) -> bool { self.edit.dirty || self.edit.behind }
+    /// Edits since the last Save: the window's edited dot and the save question (explicit save, Leo 2026-12-03).
+    pub fn unsaved(&self) -> bool { self.edit.unsaved() }
     /// An agent saved the file: merge what it holds into the open song and tell everyone.
     pub fn bring_in(&mut self, cx: &mut Context<Self>) -> anyhow::Result<bool> {
         let r = self.edit.bring_in()?;

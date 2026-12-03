@@ -45,6 +45,8 @@ pub struct Opened {
     pub id: String,
     /// Where each arrangement clip's audio starts inside its file, in beats of the project tempo.
     pub offsets: HashMap<String, f64>,
+    /// The plug-in settings to start the chains with when they aren't the file's (the window's unsaved ones).
+    pub plugins: Option<std::collections::BTreeMap<String, Vec<u8>>>,
 }
 
 /// A `.togeda` file, or a project folder holding one (the Backups folder is not looked at).
@@ -78,7 +80,18 @@ pub fn open(p: &Path) -> Result<Opened> {
     let stem = path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "project".into());
     let id = song.project_id.clone().unwrap_or(stem);
     let offsets = offsets_of(&song);
-    Ok(Opened { song, tl, path, folder, id, offsets })
+    Ok(Opened { song, tl, path, folder, id, offsets, plugins: None })
+}
+
+/// The same for the project as the window holds it (unsaved edits included: the file changes only on Save), so the
+/// engine plays what the person sees when a tab comes to the front or the engine starts again.
+pub fn opened_from(path: &Path, song: Song, plugins: std::collections::BTreeMap<String, Vec<u8>>) -> Opened {
+    let tl = song.timeline();
+    let folder = path.parent().map(Path::to_path_buf).unwrap_or_default();
+    let stem = path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "project".into());
+    let id = song.project_id.clone().unwrap_or(stem);
+    let offsets = offsets_of(&song);
+    Opened { song, tl, path: path.to_path_buf(), folder, id, offsets, plugins: Some(plugins) }
 }
 
 /// Where each arrangement clip's audio starts inside its file, in beats of the project tempo.
@@ -419,7 +432,7 @@ pub async fn connect_counting(op: &Opened, data_dir: &Path, buffer: u32, loading
     let rate = rate as u32;
     for f in frames.values_mut() { *f *= rate as f64; }  // seconds until now: the engine's frames
 
-    let states = Arc::new(project::read_parts(&op.path).map(|p| p.plugins).unwrap_or_default());
+    let states = Arc::new(match &op.plugins { Some(p) => p.clone(), None => project::read_parts(&op.path).map(|p| p.plugins).unwrap_or_default() });
     let chains = Arc::new(Mutex::new(Chains::default()));
     // Safe mode (safe.rs): the app ended twice in a row while this project's plug-ins loaded.
     let safe_ask = crate::safe::on_open(&op.id);

@@ -230,9 +230,9 @@ impl Timeline {
         crate::audio::save_rate(rate);
         // The plug-ins restart with what the project holds: what their windows hold since the last read goes in first.
         self.keep_before_unlink(cx);
-        if let Some(d) = &self.doc { let _ = d.update(cx, |d, _| d.edit.try_flush()); }
+        let now = self.doc.as_ref().map(|d| super::opened_now(d.read(cx)));
         let k = crate::audio::khz(rate as f64);
-        if self.shared.relink(self.data.clone()) { self.tell(format!("Engine rate {k}: starting the engine again")); }
+        if self.shared.relink(self.data.clone(), now) { self.tell(format!("Engine rate {k}: starting the engine again")); }
         else { self.tell(format!("Engine rate {k}: the engine starts at it")); }
         cx.notify();
     }

@@ -53,6 +53,7 @@ fn put(doc: &mut EditDoc, v: LocalVersion) {
     let list = std::mem::take(&mut doc.versions);
     doc.versions = merge(list, vec![v]);
     doc.dirty = true; // versions.json is written with the file
+    doc.parts_changed = true;
 }
 fn find(doc: &EditDoc, id: &str) -> Result<LocalVersion, String> {
     doc.versions.iter().find(|v| v.id == id && !v.deleted).cloned().ok_or_else(|| "That version is gone.".to_string())

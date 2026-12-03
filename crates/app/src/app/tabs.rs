@@ -108,6 +108,9 @@ pub(super) fn open_files(cx: &App) -> Vec<PathBuf> {
     (0..t.tabs.len()).map(|i| t.file_of(i, cx)).collect()
 }
 
+/// A tab's project has edits since its last Save.
+fn unsaved(b: &Body, cx: &App) -> bool { b.doc.as_ref().is_some_and(|d| d.read(cx).unsaved()) }
+
 /// A tab's job running now: an export, Commit Track, Render with Plug-in, a kit or an import (not playback).
 fn busy(b: &Body, cx: &App) -> bool {
     b.shell.read(cx).exporting() || !b.shared.running_jobs().is_empty()
@@ -319,7 +322,8 @@ impl Tabs {
     }
 
     fn states(&self, cx: &App) -> Vec<TabState> {
-        self.tabs.iter().map(|t| TabState { loaded: t.body.is_some(), busy: t.body.as_ref().is_some_and(|b| busy(b, cx)), used: t.used }).collect()
+        // A tab with unsaved edits never sleeps (its edits live in its doc until Save or Don't Save).
+        self.tabs.iter().map(|t| TabState { loaded: t.body.is_some(), busy: t.body.as_ref().is_some_and(|b| busy(b, cx) || unsaved(b, cx)), used: t.used }).collect()
     }
 
     fn activate(&mut self, i: usize, window: &mut Window, cx: &mut Context<Self>) {
@@ -379,8 +383,9 @@ impl Tabs {
     /// The tab in front connects to the engine, which then plays its project (the project as it is now).
     fn connect(&self, b: &Body, file: &Path, cx: &mut Context<Self>) {
         if !self.link || b.shared.link.lock().unwrap().is_some() { return; }
-        if let Some(d) = &b.doc { let _ = d.update(cx, |d, _| d.edit.try_flush()); }
-        match session::open(file) {
+        // The project as the tab holds it, unsaved edits included (the file changes only on Save).
+        let now = match &b.doc { Some(d) => Ok(super::opened_now(d.read(cx))), None => session::open(file) };
+        match now {
             Ok(o) => start_app(o, b.data.clone(), b.shared.clone(), self.app_data.clone()),
             Err(e) => *b.shared.status.lock().unwrap() = format!("No app: {e}"),
         }
@@ -397,9 +402,8 @@ impl Tabs {
                 b.shell.read(cx).timeline().read(cx).keep_view_now(cx); // its view and selection, for when it wakes
                 if b.shared.live.lock().unwrap().is_some() { Self::keep_and_unlink(b, cx); }
             }
-            // Never waits for the agents' lock here: a busy file keeps the tab awake, with its unsaved edits.
-            let saved = self.tabs[i].body.as_ref().and_then(|b| b.doc.as_ref()).is_none_or(|d| matches!(d.update(cx, |d, _| d.edit.try_flush()), Ok(true)));
-            if !saved { continue; } // it keeps its unsaved edits: not asleep
+            // Edits since its last Save keep a tab awake (the save question covers loaded tabs only).
+            if self.tabs[i].body.as_ref().is_some_and(|b| unsaved(b, cx)) { continue; }
             self.tabs[i].file = self.file_of(i, cx);
             self.tabs[i].name = name_of(&self.tabs[i].file);
             if let Some(b) = self.tabs[i].body.take() { b.shared.unlink(); }
@@ -407,7 +411,7 @@ impl Tabs {
         cx.notify();
     }
 
-    pub(super) fn close(&mut self, i: usize, window: &mut Window, cx: &mut Context<Self>) { self.close_tab(i, false, window, cx) }
+    pub(super) fn close(&mut self, i: usize, window: &mut Window, cx: &mut Context<Self>) { self.close_tab(i, false, false, window, cx) }
 
     /// What a tab's running jobs would lose, in Quit's words.
     fn job_words(&self, i: usize, cx: &App) -> Vec<String> {
@@ -437,22 +441,52 @@ impl Tabs {
         b.shared.unlink();
     }
 
-    /// `forced`: the person already said yes to stopping what runs in the tab.
-    fn close_tab(&mut self, i: usize, forced: bool, window: &mut Window, cx: &mut Context<Self>) {
+    /// Apple's save question for one tab's project; `then` gets true for Save, false for Don't Save (Cancel: nothing).
+    fn ask_save(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>, then: impl FnOnce(&mut Tabs, bool, &mut Window, &mut Context<Tabs>) + 'static) {
+        #[cfg(feature = "native")]
+        {
+            let (tx, rx) = tokio::sync::oneshot::channel::<macshell::mac::SaveAnswer>();
+            macshell::mac::ask_save(name, move |a| { let _ = tx.send(a); });
+            cx.spawn_in(window, async move |this, cx| {
+                let save = match rx.await { Ok(macshell::mac::SaveAnswer::Save) => true, Ok(macshell::mac::SaveAnswer::DontSave) => false, _ => return };
+                let _ = this.update_in(cx, |t, window, cx| then(t, save, window, cx));
+            }).detach();
+        }
+        // No Mac to ask: Save.
+        #[cfg(not(feature = "native"))]
+        { let _ = name; then(self, true, window, cx); }
+    }
+
+    /// `forced`: the person already said yes to stopping what runs in the tab; `answered`: to the save question.
+    fn close_tab(&mut self, i: usize, forced: bool, answered: bool, window: &mut Window, cx: &mut Context<Self>) {
         if i >= self.tabs.len() { return; }
         if self.tabs.len() == 1 { return self.close_window(window, cx); }
         if let Some(b) = &self.tabs[i].body {
             if !forced && busy(b, cx) {
                 let (words, file) = (self.job_words(i, cx), self.file_of(i, cx));
                 return self.ask_stopping(words, "Close this tab?", "Close", window, cx, move |t, window, cx| {
-                    if let Some(i) = t.find(&file, cx) { t.close_tab(i, true, window, cx) }
+                    if let Some(i) = t.find(&file, cx) { t.close_tab(i, true, false, window, cx) }
                 });
             }
             b.shell.read(cx).timeline().update(cx, |t, cx| t.keep_before_unlink(cx));
-            match b.doc.as_ref().map(|d| d.update(cx, |d, _| d.edit.try_flush())) {
-                Some(Err(e)) => return self.say(cx, format!("Couldn't save the project first: {}", editor_core::edit::save_problem(&e))),
-                Some(Ok(false)) => return self.say(cx, "Not closed yet: an agent is writing this project. Try again in a moment."),
-                _ => {}
+            // Edits since its last Save: Apple's question first (Save, Don't Save, Cancel).
+            if !answered && unsaved(b, cx) {
+                let (file, name) = (self.file_of(i, cx), b.doc.as_ref().map(|d| d.read(cx).edit.name.clone()).unwrap_or_default());
+                return self.ask_save(&name, window, cx, move |t, save, window, cx| {
+                    let Some(i) = t.find(&file, cx) else { return };
+                    let Some(d) = t.tabs[i].body.as_ref().and_then(|b| b.doc.clone()) else { return };
+                    if save {
+                        match d.update(cx, |d, _| d.edit.try_save()) {
+                            Err(e) => return t.say(cx, editor_core::edit::save_problem(&e)),
+                            Ok(false) => return t.say(cx, "Not saved yet: an agent is writing this project. Try again in a moment."),
+                            Ok(true) => {}
+                        }
+                    } else {
+                        d.update(cx, |d, _| d.edit.discard());
+                    }
+                    t.close_tab(i, true, true, window, cx);
+                    super::edited_dot(cx);
+                });
             }
             Self::stop_and_unlink(b, cx);
         }
