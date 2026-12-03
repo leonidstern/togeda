@@ -1,6 +1,7 @@
 //! web/generative's pattern sources and helpers (index.ts, groove.ts, lean.ts, saved.ts, score.ts): the drummers'
 //! takes and the parts saved by hand as patterns to place, their feel laid on other notes, chords voiced, and drum
 //! notes routed onto a project's own one-sound drum tracks. Material played by people only; no generators.
+use crate::util::{r3};
 use crate::gen::{data_dir, saved_patterns, NoteIn};
 use crate::plan::{chord_classes, Harm};
 use crate::util::js_round;
@@ -8,7 +9,6 @@ use anyhow::{bail, Result};
 use serde_json::Value;
 
 fn pc(n: i64) -> i64 { n.rem_euclid(12) }
-fn r3(x: f64) -> f64 { js_round(x * 1000.0) / 1000.0 }
 fn read_json(p: &std::path::Path) -> Option<Value> { std::fs::read_to_string(p).ok().and_then(|t| serde_json::from_str(&t).ok()) }
 
 /// A pattern as its source keeps it (common.ts Pattern), with the source it came from.
@@ -51,7 +51,7 @@ pub fn all_patterns() -> Vec<Pattern> {
 fn saved_pattern(name: &str) -> Option<Pattern> { let l = name.to_lowercase(); saved().into_iter().find(|p| p.name().to_lowercase() == l) }
 
 /// Roland TD-11 (the sets' kit) to General MIDI.
-fn td11(p: i64) -> i64 { match p { 22 => 42, 26 => 46, 40 => 38, 58 => 41, 59 => 51, 55 | 57 | 52 => 49, 53 => 51, 47 => 45, 50 => 48, 43 => 41, x => x } }
+pub fn td11(p: i64) -> i64 { match p { 22 => 42, 26 => 46, 40 => 38, 58 => 41, 59 => 51, 55 | 57 | 52 => 49, 53 => 51, 47 => 45, 50 => 48, 43 => 41, x => x } }
 fn take_notes(p: &Pattern) -> Result<Vec<crate::midi::SmfNote>> {
     let Some(f) = p.file() else { return Ok(vec![]) };
     let b = std::fs::read(f).map_err(|e| anyhow::anyhow!("{f}: {e}"))?;

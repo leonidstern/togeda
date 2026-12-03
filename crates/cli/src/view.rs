@@ -96,16 +96,8 @@ pub fn kind_clash(c: &Clip, t: Option<&Track>) -> String {
     }
 }
 
-const ROOTS: [&str; 12] = ["C", "C♯", "D", "E♭", "E", "F", "F♯", "G", "A♭", "A", "B♭", "B"];
-fn scale_label(mode: &str) -> String {
-    match mode {
-        "major" => "Major", "minor" => "Minor", "dorian" => "Dorian", "phrygian" => "Phrygian", "lydian" => "Lydian", "mixolydian" => "Mixolydian",
-        "locrian" => "Locrian", "harmonic" => "Harmonic Minor", "melodic" => "Melodic Minor", "major-pent" => "Major Pentatonic",
-        "minor-pent" => "Minor Pentatonic", "blues" => "Blues", m => m,
-    }.to_string()
-}
 pub fn scale_name(s: &Song) -> Option<String> {
-    s.scale.as_ref().map(|sc| format!("{} {}", ROOTS.get(sc.root as usize).copied().unwrap_or("undefined"), scale_label(&sc.mode)))
+    s.scale.as_ref().map(|sc| format!("{} {}", togeda_project::music::ROOTS.get(sc.root as usize).copied().unwrap_or("undefined"), togeda_project::music::scale_label(&sc.mode)))
 }
 
 // ---------- data() ----------

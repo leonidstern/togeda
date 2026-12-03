@@ -329,26 +329,7 @@ pub fn tempo_note(song: &Song, s: f64, e: f64) -> String {
 /// What the files say, and the export after them, when the tempo or signature changes in the range.
 pub const TEMPO_CHANGES: &str = "The tempo changes in this range, so the files carry no tempo.";
 
-/// Seconds since midnight at the project's start, for the files' BWF stamp (model.ts startSeconds): with a picture,
-/// its first frame's timecode less where it plays in the project, else the Start Timecode (File › Set Start Timecode…).
-/// Rates are the listed ones (29.97 is 30000/1001: timecode there runs slow, as Pro Tools counts it), wrapped at a day.
-pub fn start_seconds(song: &Song) -> f64 {
-    let nearest = |want: f64| {
-        let rates = [24000.0 / 1001.0, 24.0, 25.0, 30000.0 / 1001.0, 30.0, 48.0, 50.0, 60000.0 / 1001.0, 60.0];
-        rates.into_iter().fold(24.0, |best: f64, r: f64| if (r - want).abs() < (best - want).abs() - 1e-9 { r } else { best })
-    };
-    let (frames, fps) = if let Some(v) = &song.picture.video {
-        let fps = crate::picture_edit::picture_rate(&song.picture).fps;
-        (v.get("tc").and_then(Value::as_f64).unwrap_or(0.0) - song.picture.at.max(0.0) * fps, fps)
-    } else {
-        match song.picture.start_tc.as_ref().or_else(|| song.meta_extra.get("startTc")).and_then(Value::as_array) {
-            Some(a) if !a.is_empty() => (a[0].as_f64().unwrap_or(0.0), nearest(a.get(1).and_then(Value::as_f64).unwrap_or(25.0))),
-            _ => (0.0, 25.0),
-        }
-    };
-    let day = fps.round() * 86400.0;
-    (((frames % day) + day) % day) / fps
-}
+pub use project::import::start_seconds;
 
 /// A file the app wrote, as `exportDone` names it.
 #[derive(Clone, Debug, PartialEq)]

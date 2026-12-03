@@ -147,13 +147,13 @@ pub fn clean_cmd(rest: &[String], as_json: bool, wrap: Wrap) -> Result<String> {
     use togeda_project::clean::{size_words, survey, trash, unused_settings, Kind};
     let a = Args::parse(rest);
     let Some(p) = a.pos.first() else { bail!("usage: togeda clean <project> [--trash] [--bounces]") };
-    let mut o = crate::project::open(p)?;
+    // (`--dry-run` lists and moves nothing, as everywhere)
+    let go = truthy(&a, "trash") && !crate::frames::DRY.load(std::sync::atomic::Ordering::Relaxed);
+    let mut o = if go { crate::project::Writing::unnamed(p)? } else { crate::project::Writing::read(p)? };
     // An alternative's folder is <Main>/Alternatives/<name>: Clean Up looks at the Main's whole folder.
     let main = match o.dir.parent() { Some(alts) if alts.file_name().is_some_and(|n| n == "Alternatives") => alts.parent().unwrap_or(&o.dir).to_path_buf(), _ => o.dir.clone() };
     let mut items = survey(&main)?;
     if truthy(&a, "bounces") { for i in items.iter_mut().filter(|i| i.kind == Kind::Bounce) { i.ticked = true; } }
-    // (`--dry-run` lists and moves nothing, as everywhere)
-    let go = truthy(&a, "trash") && !crate::frames::DRY.load(std::sync::atomic::Ordering::Relaxed);
     let mut said = vec![];
     if go {
         crate::project::writable(&o.file, &o.name)?;
@@ -171,7 +171,7 @@ pub fn clean_cmd(rest: &[String], as_json: bool, wrap: Wrap) -> Result<String> {
             o.plugins.retain(|h, _| !drop.contains(h));
             o.parts_changed = true;
             o.what = "Clean Up Project".into();
-            crate::project::save(&mut o)?;
+            o.save(false)?;
             said.push(format!("dropped {} plug-in settings nothing used", drop.len()));
         }
         for i in items.iter().filter(|i| i.kind == Kind::UnusedSettings && i.path != o.file) {

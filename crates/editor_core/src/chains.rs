@@ -159,10 +159,7 @@ pub fn badge(app: bool, unlinked: bool, status: Option<&SlotStatus>) -> (String,
     }
 }
 
-/// The slot plays as if bypassed: the track is inactive, the slot is off, or its rack is.
-pub fn fx_off(t: &Track, s: &FxSlot) -> bool {
-    t.off || s.bypass || s.rack.as_ref().is_some_and(|r| t.racks.iter().any(|x| &x.id == r && x.bypass))
-}
+pub use project::types::fx_off;
 
 /// The tracks that can hold plug-ins, in the order they take links.
 fn ranked(song: &Song) -> Vec<&Track> {
