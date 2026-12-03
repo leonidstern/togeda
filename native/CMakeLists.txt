@@ -460,7 +460,7 @@ if(TOGEDA_TESTS)
   # The nightly runs every registered test with ctest (docs/dev/nightly.md). Not registered: plugin-reopen-test
   # (opens every installed plug-in: iLok pop-ups) and the benches.
   add_test(NAME remote-host-test COMMAND remote-host-test)
-  # Makers' own preset files (FabFilter, Valhalla, SSL) found, read and loaded.
+  # Makers' own preset files (FabFilter, Valhalla, SSL, Eventide, UADx) found, read and loaded.
   add_executable(vendor-presets-test tests/vendor-presets-test.cpp)
   target_link_libraries(vendor-presets-test PRIVATE daw_plugin_host)
   add_test(NAME vendor-presets-test COMMAND vendor-presets-test)

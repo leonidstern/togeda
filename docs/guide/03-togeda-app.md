@@ -645,8 +645,8 @@ plug-in's first Collection, a section's color), blue while it's selected.
 - **A plug-in's sounds:** click **›** at the end of a plug-in's line. The list
   shows its sounds, from **Library** (Omnisphere, Keyscape and Trilian patches
   from your own Spectrasonics library), **Its Presets** (the presets built into it, marked Built-in, then
-  its preset files: every format you have, the ones Logic saves, and FabFilter's, Valhalla's and SSL's own
-  preset files where they keep them) and **Mine** (your saved presets): pick
+  its preset files: every format you have, the ones Logic saves, and FabFilter's, Valhalla's, SSL's, Eventide's
+  and UADx's own preset files where they keep them) and **Mine** (your saved presets): pick
   one at the top right. The search finds sounds inside it. **‹** before the
   plug-in's name goes back.
 - **Add a plug-in with a sound:** drag the sound onto a track or into Track

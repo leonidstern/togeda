@@ -10,6 +10,7 @@
 #include <fstream>
 #include <string>
 
+#include "Util.h"
 #include "VendorPresets.h"
 
 namespace fs = std::filesystem;
@@ -158,6 +159,89 @@ int main() {
     check(t0 == "2.8 dB", ("Threshold 2.8 dB (" + t0 + ")").c_str());
     check(t1 == "3.00:1", ("Ratio 3:1 (" + t1 + ")").c_str());
     check(t2 == "1 ms", ("Attack 1 ms, a step (" + t2 + ")").c_str());
+
+
+    // SSL's older kind (Drumstrip): root named as the plug-in, values 0..1, ids the plug-in hashes into its numbers.
+    put(root / "Application Support/Solid State Logic/PlugIns/Presets/Drumstrip/Snare - Crushed.xml",
+        "<?xml version=\"1.0\"?>\n<Drumstrip><Parameters input=\"0.25\" gateOn=\"1\" bypass=\"0\"/></Drumstrip>");
+    auto ds = vendorPresetFiles(r, "Solid State Logic", "SSL Native Drumstrip");
+    check(ds.size() == 1 && ds[0].name == "Snare - Crushed", "SSL's older presets by their root's name");
+    check(vendorPresetFiles(r, "Solid State Logic", "SSL Native Bus Compressor 2").size() == 2, "not another SSL plug-in's");
+    check(juceParamHash("input") == 100358090u && (juceParamHash("gateOn") & 0x7fffffffu) == 894455818u, "JUCE's parameter numbers (top bit off, as SSL gives them)");
+    check(readVendorPreset(ds[0].path, v) && v.normalised && v.params.size() == 2, "older SSL preset read: values 0..1, no bypass");
+    struct Strip : Fake {
+        std::vector<ParamInfo> params() override {
+            std::vector<ParamInfo> out(2);
+            out[0] = {0, "100358090", "Input Gain", "dB", v[0]};
+            out[1] = {1, "894455818", "Gate On", "", v[1]};
+            return out;
+        }
+    } strip;
+    check(applyVendorPreset(strip, v) && strip.v[0] == 0.25f && strip.v[1] == 1.0f, "loaded by the hashed numbers");
+
+    // Eventide: ~/Music/Eventide/<plug-in>/Presets/<bank>/*.tide, the plug-in's settings' JSON.
+    put(root / "Music/Eventide/UltraReverb/Presets/Halls/1 - Large Hall.tide",
+        "{\n  \"preset_name\": \"1 - Large Hall\",\n  \"mmix\": 0.35,\n  \"rdcy\": 12.25,\n  \"type\": 4\n}");
+    put(root / "Music/Eventide/UltraTap/Presets/x.tide", "{}");
+    auto et = vendorPresetFiles(r, "Eventide", "UltraReverb");
+    check(et.size() == 1 && et[0].name == "1 - Large Hall" && et[0].folder == "Halls", "Eventide presets in Music/Eventide");
+    check(readVendorPreset(et[0].path, v) && !v.tideJson.empty(), ".tide read");
+    // Its VST3 settings: DBV3, VstW + JUCE's 160-byte bank, the JSON, JUCE's private data.
+    const auto eventideState = [](const std::string& json) {
+        std::vector<uint8_t> comp = {'V', 's', 't', 'W', 0, 0, 0, 8, 0, 0, 0, 1, 0, 0, 0, 0};
+        std::vector<uint8_t> bank(160, 0);
+        std::memcpy(bank.data(), "CcnK", 4);
+        const uint32_t n = uint32_t(json.size()), bs = 160 - 8 + n;
+        for (int k = 0; k < 4; ++k) bank[4 + size_t(k)] = uint8_t(bs >> (24 - 8 * k)), bank[156 + size_t(k)] = uint8_t(n >> (24 - 8 * k));
+        comp.insert(comp.end(), bank.begin(), bank.end());
+        comp.insert(comp.end(), json.begin(), json.end());
+        const std::string tail = "JUCEPrivateData";
+        comp.insert(comp.end(), tail.begin(), tail.end());
+        std::vector<uint8_t> st = {'D', 'B', 'V', '3'};
+        const uint32_t c = uint32_t(comp.size()), z = 0;
+        st.insert(st.end(), reinterpret_cast<const uint8_t*>(&c), reinterpret_cast<const uint8_t*>(&c) + 4);
+        st.insert(st.end(), comp.begin(), comp.end());
+        st.insert(st.end(), reinterpret_cast<const uint8_t*>(&z), reinterpret_cast<const uint8_t*>(&z) + 4);
+        return st;
+    };
+    const auto be = [](const std::vector<uint8_t>& b, size_t i) { return uint32_t(b[i]) << 24 | uint32_t(b[i + 1]) << 16 | uint32_t(b[i + 2]) << 8 | uint32_t(b[i + 3]); };
+    Fake verb;
+    verb.st = eventideState("{\"pluginID\": \"Revb\", \"mmix\": 0.5, \"rdcy\": 4.0, \"type\": 1, \"diff\": 0.85}");
+    const size_t was = verb.st.size();
+    check(applyVendorPreset(verb, v), ".tide loaded into the settings");
+    std::string js(verb.st.begin() + 8 + 176, verb.st.end() - 4 - 15);
+    check(verb.st.size() == was && js.find("\"mmix\":0.35") != std::string::npos && js.find("\"rdcy\":12.25") != std::string::npos &&
+              js.find("\"type\":4") != std::string::npos && js.find("\"diff\":0.85") != std::string::npos && js.find("\"pluginID\":\"Revb\"") != std::string::npos &&
+              js.find("preset_name") == std::string::npos,
+          "the .tide's values in, the settings' own keys kept, padded to its size");
+    Fake tight;
+    tight.st = eventideState("{\"mmix\":1,\"rdcy\":2}");
+    check(applyVendorPreset(tight, v), "a longer JSON grows the settings");
+    std::string tj(tight.st.begin() + 8 + 176, tight.st.end() - 4 - 15);
+    uint32_t compLen;
+    std::memcpy(&compLen, tight.st.data() + 4, 4);
+    check(tj == "{\"mmix\":0.35,\"rdcy\":12.25}" && be(tight.st, 8 + 172) == tj.size() && be(tight.st, 8 + 20) == 152 + tj.size() &&
+              compLen == 176 + tj.size() + 15,
+          "and DBV3's and JUCE's sizes with it");
+    Fake noJson;
+    noJson.st = {1, 2, 3};
+    check(!applyVendorPreset(noJson, v), "settings without JSON are left alone");
+
+    // UADx: <Library>/Application Support/Universal Audio/Plug-Ins/<id>.lunacomponent/…/presets/*.json.
+    std::string chunk(40, '\0');
+    chunk[0] = 1;
+    const float pv[3] = {0.25f, 0.5f, 1.0f};
+    chunk.append(reinterpret_cast<const char*>(pv), 12);
+    const std::string b64 = base64Encode(reinterpret_cast<const uint8_t*>(chunk.data()), chunk.size());
+    const fs::path ua = root / "Application Support/Universal Audio/Plug-Ins";
+    put(ua / "uaudio_pultec_eqp-1a.lunacomponent/algo.bundle/Contents/Resources/presets/Acoustic Gtr.json",
+        "{\"plugin_id\": \"uaudio_pultec_eqp-1a\", \"chunk\": \"" + b64 + "\"}");
+    put(ua / "uaudio_pultec.lunacomponent/algo.bundle/Contents/Resources/presets/Other.json", "{}");
+    auto up = vendorPresetFiles(r, "Universal Audio (UADx)", "UADx Pultec EQP-1A EQ");
+    check(up.size() == 1 && up[0].name == "Acoustic Gtr", "UADx presets by the longest bundle id the name starts with");
+    check(readVendorPreset(up[0].path, v) && v.byOrder.size() == 3 && v.byOrder[1] == 0.5f, "UADx preset read: one value per parameter");
+    Fake eq;
+    check(applyVendorPreset(eq, v) && eq.v[0] == 0.25f && eq.v[1] == 0.5f && eq.v[2] == 1.0f, "loaded in the parameters' order");
 
     double x;
     check(numberOfText("\xe2\x88\x92" "6.0 dB", x) && x == -6.0, "the true minus");

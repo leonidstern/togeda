@@ -176,16 +176,17 @@ pub fn preset_files(p: &PluginDesc) -> Vec<PresetFile> { preset_files_in(&preset
 /// Where makers keep presets in their own formats (native plugin_host/VendorPresets.cpp `vendorRoots`): a test's folder
 /// (`TOGEDA_VENDOR_PRESETS`), else the user's and the computer's.
 #[derive(Clone, Debug, Default)]
-pub struct VendorRoots { pub documents: Vec<PathBuf>, pub support: Vec<PathBuf>, pub presets: Vec<PathBuf> }
+pub struct VendorRoots { pub documents: Vec<PathBuf>, pub support: Vec<PathBuf>, pub presets: Vec<PathBuf>, pub music: Vec<PathBuf> }
 pub fn vendor_roots() -> VendorRoots {
     if let Some(t) = std::env::var_os("TOGEDA_VENDOR_PRESETS").filter(|v| !v.is_empty()).map(PathBuf::from) {
-        return VendorRoots { documents: vec![t.join("Documents")], support: vec![t.join("Application Support")], presets: vec![t.join("Presets")] };
+        return VendorRoots { documents: vec![t.join("Documents")], support: vec![t.join("Application Support")], presets: vec![t.join("Presets")], music: vec![t.join("Music")] };
     }
     let mut r = VendorRoots::default();
     if let Some(home) = std::env::var_os("HOME").map(PathBuf::from) {
         r.documents.push(home.join("Documents"));
         r.support.push(home.join("Library/Application Support"));
         r.presets.push(home.join("Library/Audio/Presets"));
+        r.music.push(home.join("Music"));
     }
     if cfg!(target_os = "macos") { r.support.push("/Library/Application Support".into()); r.presets.push("/Library/Audio/Presets".into()); }
     r
@@ -213,6 +214,27 @@ fn walk_ext(dir: &Path, ext: &str, limit: usize, out: &mut Vec<PresetFile>, keep
     }
     go(dir, dir, ext, 0, limit, out, keep);
 }
+/// A plug-in's name without its maker's word in front ("Eventide UltraTap" = "ultratap").
+fn without_word(name: &str, word: &str) -> String {
+    let k = key_of(name);
+    match k.strip_prefix(word) { Some(r) if !r.is_empty() => r.to_string(), _ => k }
+}
+/// UADx's folder of a plug-in's presets: the .lunacomponent whose id ("uaudio_pultec_eqp-1a") is the longest the
+/// plug-in's name ("UADx Pultec EQP-1A EQ") starts with.
+fn ua_component(roots: &VendorRoots, name: &str) -> Option<PathBuf> {
+    let want = without_word(name, "uadx");
+    let mut best: Option<(usize, PathBuf)> = None;
+    for b in &roots.support {
+        let Ok(rd) = std::fs::read_dir(b.join("Universal Audio/Plug-Ins")) else { continue };
+        for e in rd.flatten() {
+            let p = e.path();
+            if !p.extension().is_some_and(|x| x.to_string_lossy().eq_ignore_ascii_case("lunacomponent")) { continue; }
+            let id = without_word(&p.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default(), "uaudio");
+            if id.len() >= 3 && want.starts_with(&id) && best.as_ref().is_none_or(|(n, _)| id.len() > *n) { best = Some((id.len(), p)); }
+        }
+    }
+    best.map(|(_, p)| p)
+}
 fn dirs_starting(base: &Path, word: &str) -> Vec<PathBuf> {
     let Ok(rd) = std::fs::read_dir(base) else { return vec![] };
     let mut v: Vec<PathBuf> = rd.flatten().map(|e| e.path()).filter(|p| p.file_name().is_some_and(|n| n.to_string_lossy().to_lowercase().starts_with(word))).collect();
@@ -223,7 +245,8 @@ fn dirs_starting(base: &Path, word: &str) -> Vec<PathBuf> {
 /// A plug-in's preset files in its maker's own format (Leo 2026-12-03, "show all plug-in presets in the browser"):
 /// FabFilter's .ffp in ~/Documents/FabFilter/Presets/<plug-in>, Valhalla's .vpreset in Application Support's
 /// "Valhalla DSP, LLC"/<plug-in>/Presets (Room's in Audio/Presets), SSL's preset XML in Application Support's
-/// Solid State Logic/PlugIns/Presets by its PluginName. The same files, names and folders as the app lists after the
+/// Solid State Logic/PlugIns/Presets by its PluginName (or, the older kind, its root's name), Eventide's .tide in
+/// ~/Music/Eventide/<plug-in>/Presets, UADx's JSON in its .lunacomponent's presets. The same files, names and folders as the app lists after the
 /// plug-in's own (native plugin_host/VendorPresets.cpp), so a pick is found there by name; the app loads them.
 pub fn vendor_files_in(roots: &VendorRoots, vendor: &str, name: &str, limit: usize) -> Vec<PresetFile> {
     let mut out = vec![];
@@ -239,7 +262,13 @@ pub fn vendor_files_in(roots: &VendorRoots, vendor: &str, name: &str, limit: usi
         let ours = |p: &Path| {
             let head: Vec<u8> = std::fs::read(p).map(|b| b.into_iter().take(600).collect()).unwrap_or_default();
             let head = String::from_utf8_lossy(&head);
-            head.split("PluginName=\"").nth(1).and_then(|r| r.split('"').next()).is_some_and(|n| same_name(n, name))
+            if head.contains("<SSL_PRESET") {
+                return head.split("PluginName=\"").nth(1).and_then(|r| r.split('"').next()).is_some_and(|n| same_name(n, name));
+            }
+            // The older kind (Drumstrip): the root named as the plug-in, its values in <Parameters>.
+            let root = head.split('<').find(|t| !t.starts_with('?') && !t.starts_with('!') && !t.is_empty()).unwrap_or("");
+            let root = root.split(|c: char| c.is_whitespace() || c == '/' || c == '>').next().unwrap_or("");
+            head.contains("<Parameters") && same_name(root, name)
         };
         for b in &roots.support {
             let Ok(rd) = std::fs::read_dir(b.join("Solid State Logic/PlugIns/Presets")) else { continue };
@@ -247,6 +276,16 @@ pub fn vendor_files_in(roots: &VendorRoots, vendor: &str, name: &str, limit: usi
             dirs.sort();
             for d in dirs { walk_ext(&d, "xml", limit, &mut out, &ours); }
         }
+    } else if v.contains("eventide") {
+        let want = without_word(name, "eventide");
+        for m in &roots.music {
+            let Ok(rd) = std::fs::read_dir(m.join("Eventide")) else { continue };
+            let mut dirs: Vec<PathBuf> = rd.flatten().map(|e| e.path()).filter(|p| p.file_name().is_some_and(|n| without_word(&n.to_string_lossy(), "eventide") == want)).collect();
+            dirs.sort();
+            for d in dirs { walk_ext(&d.join("Presets"), "tide", limit, &mut out, &all); }
+        }
+    } else if v.contains("universal audio") || v.contains("uadx") {
+        if let Some(c) = ua_component(roots, name) { walk_ext(&c.join("algo.bundle/Contents/Resources/presets"), "json", limit, &mut out, &all); }
     }
     out.sort_by(|a, b| (&a.folder, &a.name).cmp(&(&b.folder, &b.name)));
     out.truncate(limit);
@@ -351,12 +390,21 @@ mod tests {
         put("Application Support/Solid State Logic/PlugIns/Presets/BusComp2/Bass - Warm Comp.xml", "<SSL_PRESET PluginName=\"SSL Native Bus Compressor 2\">");
         put("Application Support/Solid State Logic/PlugIns/Presets/BusComp2/Producer Presets/Andy/Glue.xml", "<SSL_PRESET PluginName=\"SSL Native Bus Compressor 2\">");
         put("Application Support/Solid State Logic/PlugIns/Presets/ChannelStrip2/Vox.xml", "<SSL_PRESET PluginName=\"SSL Native Channel Strip 2\">");
-        let r = VendorRoots { documents: vec![dir.path().join("Documents")], support: vec![dir.path().join("Application Support")], presets: vec![dir.path().join("Presets")] };
+        put("Application Support/Solid State Logic/PlugIns/Presets/Drumstrip/Snare.xml", "<?xml version=\"1.0\"?>\n<Drumstrip><Parameters input=\"0.5\"/></Drumstrip>");
+        put("Music/Eventide/UltraReverb/Presets/Halls/1 - Large Hall.tide", "{}");
+        put("Music/Eventide/UltraTap/Presets/x.tide", "{}");
+        let ua = "Application Support/Universal Audio/Plug-Ins";
+        put(&format!("{ua}/uaudio_pultec_eqp-1a.lunacomponent/algo.bundle/Contents/Resources/presets/Acoustic Gtr.json"), "{}");
+        put(&format!("{ua}/uaudio_pultec.lunacomponent/algo.bundle/Contents/Resources/presets/Other.json"), "{}");
+        let r = VendorRoots { documents: vec![dir.path().join("Documents")], support: vec![dir.path().join("Application Support")], presets: vec![dir.path().join("Presets")], music: vec![dir.path().join("Music")] };
         let names = |v: Vec<PresetFile>| v.into_iter().map(|f| (f.folder, f.name)).collect::<Vec<_>>();
         assert_eq!(names(vendor_files_in(&r, "FabFilter", "Pro-Q 3", 100)), [("".into(), "Vocal".into()), ("Mastering".into(), "Air".into())]);
         assert_eq!(names(vendor_files_in(&r, "Valhalla DSP, LLC", "ValhallaVintageVerb", 100)), [("Factory/Halls".to_string(), "300 Large Hall".to_string())]);
         assert_eq!(vendor_files_in(&r, "Valhalla DSP", "ValhallaRoom", 100).len(), 1, "Room's in Audio/Presets");
         assert_eq!(names(vendor_files_in(&r, "Solid State Logic", "SSL Native Bus Compressor 2", 100)), [("".into(), "Bass - Warm Comp".into()), ("Producer Presets/Andy".into(), "Glue".into())], "by PluginName, not its folder's short name");
+        assert_eq!(names(vendor_files_in(&r, "Solid State Logic", "SSL Native Drumstrip", 100)), [("".into(), "Snare".into())], "the older kind by its root");
+        assert_eq!(names(vendor_files_in(&r, "Eventide", "UltraReverb", 100)), [("Halls".into(), "1 - Large Hall".into())]);
+        assert_eq!(names(vendor_files_in(&r, "Universal Audio (UADx)", "UADx Pultec EQP-1A EQ", 100)), [("".into(), "Acoustic Gtr".into())], "the longest bundle id");
         assert!(vendor_files_in(&r, "Apple", "AUDelay", 100).is_empty());
     }
 

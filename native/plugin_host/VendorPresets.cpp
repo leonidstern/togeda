@@ -132,6 +132,134 @@ bool sameName(std::string a, std::string b) {
     return !a.empty() && a == b;
 }
 
+
+// JSON, as far as presets need it: an object's top-level members, values kept as written.
+constexpr size_t npos = std::string::npos;
+size_t skipWs(const std::string& s, size_t i) {
+    while (i < s.size() && std::isspace(static_cast<unsigned char>(s[i]))) ++i;
+    return i;
+}
+size_t skipString(const std::string& s, size_t i) {  // s[i] is the opening quote
+    for (++i; i < s.size(); ++i) {
+        if (s[i] == '\\') ++i;
+        else if (s[i] == '"') return i + 1;
+    }
+    return npos;
+}
+size_t skipValue(const std::string& s, size_t i) {
+    i = skipWs(s, i);
+    if (i >= s.size()) return npos;
+    if (s[i] == '"') return skipString(s, i);
+    if (s[i] == '{' || s[i] == '[') {
+        int depth = 0;
+        for (; i < s.size(); ++i) {
+            if (s[i] == '"') {
+                if ((i = skipString(s, i)) == npos) return npos;
+                --i;
+            } else if (s[i] == '{' || s[i] == '[') {
+                ++depth;
+            } else if ((s[i] == '}' || s[i] == ']') && --depth == 0) {
+                return i + 1;
+            }
+        }
+        return npos;
+    }
+    const size_t b = i;
+    while (i < s.size() && !std::strchr(",}] \t\r\n", s[i])) ++i;
+    return i > b ? i : npos;
+}
+struct JsonMember {
+    std::string key;    // as written, escapes kept
+    std::string value;  // as written
+};
+std::optional<std::vector<JsonMember>> jsonMembers(const std::string& s, size_t from, size_t* end = nullptr) {
+    if (from == npos) return std::nullopt;
+    size_t i = skipWs(s, from);
+    if (i >= s.size() || s[i] != '{') return std::nullopt;
+    std::vector<JsonMember> out;
+    i = skipWs(s, i + 1);
+    if (i < s.size() && s[i] == '}') {
+        if (end) *end = i + 1;
+        return out;
+    }
+    for (;;) {
+        i = skipWs(s, i);
+        if (i >= s.size() || s[i] != '"') return std::nullopt;
+        const size_t k = skipString(s, i);
+        if (k == npos) return std::nullopt;
+        std::string key = s.substr(i + 1, k - i - 2);
+        i = skipWs(s, k);
+        if (i >= s.size() || s[i] != ':') return std::nullopt;
+        const size_t vs = skipWs(s, i + 1), ve = skipValue(s, vs);
+        if (ve == npos) return std::nullopt;
+        out.push_back({std::move(key), s.substr(vs, ve - vs)});
+        i = skipWs(s, ve);
+        if (i < s.size() && s[i] == ',') {
+            ++i;
+            continue;
+        }
+        if (i < s.size() && s[i] == '}') {
+            if (end) *end = i + 1;
+            return out;
+        }
+        return std::nullopt;
+    }
+}
+// A JSON value with the white space outside its strings left out.
+std::string compactJson(const std::string& v) {
+    std::string o;
+    for (size_t i = 0; i < v.size(); ++i) {
+        if (v[i] == '"') {
+            const size_t e = skipString(v, i);
+            if (e == npos) return v;
+            o.append(v, i, e - i);
+            i = e - 1;
+        } else if (!std::isspace(static_cast<unsigned char>(v[i]))) {
+            o += v[i];
+        }
+    }
+    return o;
+}
+// A member's string value, its escaped slashes undone (base64 in a UADx preset).
+std::optional<std::string> jsonString(const std::vector<JsonMember>& ms, const std::string& key) {
+    for (const auto& m : ms) {
+        if (m.key != key || m.value.size() < 2 || m.value.front() != '"') continue;
+        std::string o;
+        for (size_t i = 1; i + 1 < m.value.size(); ++i) {
+            if (m.value[i] == '\\' && i + 2 < m.value.size()) ++i;
+            o += m.value[i];
+        }
+        return o;
+    }
+    return std::nullopt;
+}
+
+// A plug-in's name without its maker's word in front ("Eventide UltraTap" = "UltraTap", "UADx Pultec" = "Pultec").
+std::string withoutWord(const std::string& name, const char* word) {
+    std::string k = paramKey(name);
+    const size_t n = std::strlen(word);
+    if (k.size() > n && k.compare(0, n, word) == 0) k.erase(0, n);
+    return k;
+}
+
+// UADx keeps a plug-in's presets in <Library>/Application Support/Universal Audio/Plug-Ins/<id>.lunacomponent, its id
+// the plug-in's bundle name ("uaudio_pultec_eqp-1a"), not its name ("UADx Pultec EQP-1A EQ"): the longest id the
+// name starts with.
+fs::path uaComponent(const VendorRoots& roots, const std::string& name) {
+    const std::string want = withoutWord(name, "uadx");
+    fs::path best;
+    size_t bestLen = 0;
+    for (const auto& base : roots.support) {
+        std::error_code ec;
+        for (fs::directory_iterator it(base / "Universal Audio" / "Plug-Ins", fs::directory_options::skip_permission_denied, ec), end;
+             !ec && it != end; it.increment(ec)) {
+            if (lower(u8(it->path().extension())) != ".lunacomponent") continue;
+            const std::string id = withoutWord(u8(it->path().stem()), "uaudio");
+            if (id.size() >= 3 && id.size() > bestLen && want.compare(0, id.size(), id) == 0) best = it->path(), bestLen = id.size();
+        }
+    }
+    return best;
+}
 }  // namespace
 
 std::string paramKey(const std::string& s) {
@@ -147,12 +275,14 @@ VendorRoots vendorRoots() {
         r.documents = {t / "Documents"};
         r.support = {t / "Application Support"};
         r.presets = {t / "Presets"};
+        r.music = {t / "Music"};
         return r;
     }
     if (const fs::path home = envPath("HOME"); !home.empty()) {
         r.documents.push_back(home / "Documents");
         r.support.push_back(home / "Library/Application Support");
         r.presets.push_back(home / "Library/Audio/Presets");
+        r.music.push_back(home / "Music");
     }
 #if defined(__APPLE__)
     r.support.push_back("/Library/Application Support");
@@ -190,12 +320,29 @@ std::vector<VendorFile> vendorPresetFiles(const VendorRoots& roots, const std::s
             for (fs::directory_iterator it(dir, fs::directory_options::skip_permission_denied, ec), end; !ec && it != end; it.increment(ec)) {
                 if (!it->is_directory(ec)) continue;
                 walk(it->path(), {".xml"}, limit, out, [&](const fs::path& p) {
-                    std::string head = readFile(p).substr(0, 600);
-                    const auto pn = attr(firstTag(head), "PluginName");
-                    return pn && sameName(*pn, name);
+                    const std::string head = readFile(p).substr(0, 600), tag = firstTag(head);
+                    if (tag.rfind("<SSL_PRESET", 0) == 0) {
+                        const auto pn = attr(tag, "PluginName");
+                        return pn && sameName(*pn, name);
+                    }
+                    // The older kind (Drumstrip): the root named as the plug-in, its values in <Parameters>.
+                    const size_t e = tag.find_first_of(" \t\r\n/>", 1);
+                    return e != npos && sameName(tag.substr(1, e - 1), name) && head.find("<Parameters") != npos;
                 });
             }
         }
+    } else if (isMaker(vendor, "eventide")) {
+        // ~/Music/Eventide/<plug-in>/Presets/<bank>/*.tide.
+        const std::string want = withoutWord(name, "eventide");
+        for (const auto& m : roots.music) {
+            std::error_code ec;
+            for (fs::directory_iterator it(m / "Eventide", fs::directory_options::skip_permission_denied, ec), end; !ec && it != end; it.increment(ec))
+                if (!want.empty() && withoutWord(u8(it->path().filename()), "eventide") == want) walk(it->path() / "Presets", {".tide"}, limit, out);
+        }
+    } else if (isMaker(vendor, "universal audio") || isMaker(vendor, "uadx")) {
+        // <Library>/Application Support/Universal Audio/Plug-Ins/<id>.lunacomponent/algo.bundle/Contents/Resources/presets.
+        if (const fs::path c = uaComponent(roots, name); !c.empty())
+            walk(c / "algo.bundle" / "Contents" / "Resources" / "presets", {".json"}, limit, out);
     }
     std::sort(out.begin(), out.end(), [](const VendorFile& a, const VendorFile& b) {
         return a.folder != b.folder ? a.folder < b.folder : a.name < b.name;
@@ -233,8 +380,19 @@ bool readVendorPreset(const fs::path& file, VendorPreset& out) {
         return !out.params.empty();
     }
     if (ext == ".xml") {
+        // SSL's older kind (Drumstrip): <Drumstrip><Parameters input="0.5" gateOn="1" …/>, values 0..1 by the ids the
+        // plug-in hashes into its parameters' numbers (juceParamHash). `bypass` is no parameter.
+        if (firstTag(data).rfind("<SSL_PRESET", 0) != 0) {
+            const size_t at = data.find("<Parameters");
+            if (at == npos) return false;
+            for (const auto& [k, v] : attrs(firstTag(data, at))) {
+                double x;
+                if (k != "bypass" && parseNumber(v, x)) out.params.emplace_back(k, x);
+            }
+            out.normalised = true;
+            return !out.params.empty();
+        }
         // <SSL_PRESET …><PROCESSOR_STATE><PARAM id="Threshold" value="2.8"/>…: values in the plug-in's units.
-        if (firstTag(data).rfind("<SSL_PRESET", 0) != 0) return false;
         for (size_t at = data.find("<PARAM"); at != std::string::npos; at = data.find("<PARAM", at + 6)) {
             const size_t end = data.find('>', at);
             if (end == std::string::npos) break;
@@ -245,6 +403,25 @@ bool readVendorPreset(const fs::path& file, VendorPreset& out) {
         }
         out.normalised = false;
         return !out.params.empty();
+    }
+    if (ext == ".tide") {
+        // {"preset_name": …, "mmix": 50.27, …}: the plug-in's own settings' JSON (state capture, 2026-12-03).
+        const auto ms = jsonMembers(data, data.find('{'));
+        if (!ms || ms->empty()) return false;
+        out.tideJson = data;
+        return true;
+    }
+    if (ext == ".json") {
+        // UADx: {"plugin_id": "uaudio_…", "chunk": base64 of u32 version, zeros, then from byte 40 one float per
+        // parameter, 0..1 in the plug-in's order} (all 62 Pultec presets, 2026-12-03).
+        const auto ms = jsonMembers(data, data.find('{'));
+        if (!ms) return false;
+        const auto id = jsonString(*ms, "plugin_id"), chunk = jsonString(*ms, "chunk");
+        std::vector<uint8_t> b;
+        if (!id || !chunk || !base64Decode(*chunk, b) || b.size() < 44) return false;
+        out.byOrder.resize((b.size() - 40) / 4);
+        std::memcpy(out.byOrder.data(), b.data() + 40, out.byOrder.size() * 4);
+        return true;
     }
     return false;
 }
@@ -355,10 +532,77 @@ bool ffpIntoState(std::vector<uint8_t>& state, const VendorPreset& v) {
     return false;
 }
 
+
+uint32_t juceParamHash(const std::string& id) {
+    uint32_t h = 0;
+    for (unsigned char c : id) h = h * 31u + c;
+    return h;
+}
+
+bool tideIntoState(std::vector<uint8_t>& state, const std::string& tide) {
+    // Eventide's VST3 settings (state capture, 2026-12-03): Togeda's DBV3 wrapper, JUCE's "VstW" header and bank
+    // (160 bytes, big-endian sizes), the JSON, then JUCE's private data. The JSON holds every key of a .tide but its
+    // name and lock, plus a few of its own.
+    const auto preset = jsonMembers(tide, tide.find('{'));
+    if (!preset || preset->empty()) return false;
+    const std::string s(state.begin(), state.end());
+    for (size_t at = s.find('{'); at != npos; at = s.find('{', at + 1)) {
+        size_t end = 0;
+        const auto now = jsonMembers(s, at, &end);
+        if (!now || now->size() < 2) continue;
+        std::string out = "{";
+        int same = 0;
+        for (const auto& m : *now) {
+            const auto it = std::find_if(preset->begin(), preset->end(), [&](const JsonMember& p) { return p.key == m.key; });
+            if (it != preset->end()) ++same;
+            if (out.size() > 1) out += ',';
+            out += '"' + m.key + "\":" + compactJson(it != preset->end() ? it->value : m.value);
+        }
+        out += '}';
+        if (same == 0) continue;
+        const size_t old = end - at;
+        if (out.size() <= old) {
+            out.insert(out.size() - 1, old - out.size(), ' ');
+            std::memcpy(state.data() + at, out.data(), old);
+            return true;
+        }
+        // Longer: grow it and the sizes that hold it.
+        const size_t grow = out.size() - old;
+        const size_t vw = s.rfind("VstW", at);
+        if (vw == npos || vw + 176 > at || s.compare(vw + 16, 4, "CcnK") != 0) return false;
+        const auto be = [&](size_t i) { return uint32_t(state[i]) << 24 | uint32_t(state[i + 1]) << 16 | uint32_t(state[i + 2]) << 8 | uint32_t(state[i + 3]); };
+        const auto setBe = [&](size_t i, uint32_t x) { for (int k = 0; k < 4; ++k) state[i + size_t(k)] = uint8_t(x >> (24 - 8 * k)); };
+        if (vw + 176 + be(vw + 172) < end) return false;
+        if (s.compare(0, 4, "DBV3") == 0) {
+            uint32_t n = 0;
+            std::memcpy(&n, state.data() + 4, 4);
+            if (8 + size_t(n) < end) return false;
+            n += uint32_t(grow);
+            std::memcpy(state.data() + 4, &n, 4);
+        }
+        setBe(vw + 20, be(vw + 20) + uint32_t(grow));
+        setBe(vw + 172, be(vw + 172) + uint32_t(grow));
+        state.erase(state.begin() + long(at), state.begin() + long(end));
+        state.insert(state.begin() + long(at), out.begin(), out.end());
+        return true;
+    }
+    return false;
+}
+
 bool applyVendorPreset(Plugin& p, const VendorPreset& v) {
     if (!v.ffValues.empty()) {
         auto st = p.state();
         return ffpIntoState(st, v) && p.setState(st);
+    }
+    if (!v.tideJson.empty()) {
+        auto st = p.state();
+        return tideIntoState(st, v.tideJson) && p.setState(st);
+    }
+    if (!v.byOrder.empty()) {
+        const auto all = p.params();
+        const size_t n = std::min(all.size(), v.byOrder.size());
+        for (size_t i = 0; i < n; ++i) p.setParam(all[i].index, std::clamp(v.byOrder[i], 0.0f, 1.0f));
+        return n > 0;
     }
     if (v.params.empty()) return false;
     // Valhalla's parameter names are its preset's attributes and take its 0..1 values as they are (state capture,
@@ -368,10 +612,18 @@ bool applyVendorPreset(Plugin& p, const VendorPreset& v) {
         const auto it = std::find_if(all.begin(), all.end(), [&](const ParamInfo& pi) { return paramKey(pi.id) == key; });
         return it != all.end() ? it : std::find_if(all.begin(), all.end(), [&](const ParamInfo& pi) { return paramKey(pi.name) == key; });
     };
+    // A JUCE plug-in's VST3 numbers are its text ids hashed (SSL Drumstrip: "input" is 100358090), often
+    // with the top bit off ("gateOn" is 894455818).
+    const auto byHash = [&](const std::string& id) {
+        const uint32_t h = juceParamHash(id);
+        const std::string a = std::to_string(h), b = std::to_string(h & 0x7fffffffu), c = std::to_string(int32_t(h));
+        return std::find_if(all.begin(), all.end(), [&](const ParamInfo& pi) { return pi.id == a || pi.id == b || pi.id == c; });
+    };
     int set = 0;
     for (const auto& [k, x] : v.params) {
         const std::string key = paramKey(k);
         auto byName = find(key);
+        if (byName == all.end()) byName = byHash(k);
         if (byName == all.end() && key.find("high") != std::string::npos) byName = find(std::string(key).replace(key.find("high"), 4, "hi"));
         if (byName == all.end()) continue;
         if (v.normalised) {

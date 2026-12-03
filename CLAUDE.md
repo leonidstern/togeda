@@ -1655,10 +1655,11 @@ follow, add one line here in the same PR.
   builtin-presets.json beside the shared scans whenever something asks a plug-in for its presets, else read once from
   the plug-in opened on its own as a print copy; then its files, makers' own formats included
   (native plugin_host/VendorPresets.cpp, editor_core plugin_filters `vendor_files`, same names and folders): FabFilter
-  .ffp (its floats written over in its settings' FFBS/FabF block), Valhalla .vpreset (parameters by name, 0..1) and SSL
-  preset XML (parameters by name, values found through the plug-in's text). Not read: Soundtoys .toy, Softube .spt,
-  Kontakt .nkp, Arturia's database, Melda (closed formats); Eventide .tide and UADx .json wait for a check that doesn't
-  open iLok plug-ins.
+  .ffp (its floats written over in its settings' FFBS/FabF block), Valhalla .vpreset (parameters by name, 0..1), SSL
+  preset XML (parameters by name, values found through the plug-in's text; the older Drumstrip kind 0..1 by JUCE's
+  hashed ids), Eventide .tide (its JSON written into the plug-in's settings' JSON) and UADx preset JSON (the chunk's
+  floats from byte 40, one per parameter in order; Leo 2026-12-03, "check em"). Not read: Soundtoys .toy, Softube
+  .spt, Kontakt .nkp, Arturia's database, Melda (closed formats).
 - Opus proxies only for shared projects (Leo 2026-10-29, solo server use
   option 4): uploads always get peaks; the proxy is made once a project with
   the file has another member or a share link on (reviews don't count),

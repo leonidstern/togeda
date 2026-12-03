@@ -342,7 +342,7 @@ no gap, while the project plays. Only you hear them until you keep one.
 
 - **‹** and **›** play the previous and next sound. The name opens the list.
 - The list shows **Its Presets** (the plug-in's own presets and preset files,
-  FabFilter's, Valhalla's and SSL's own files included)
+  FabFilter's, Valhalla's, SSL's, Eventide's and UADx's own files included)
   and **Mine** (your presets for it). Omnisphere, Keyscape and Trilian in the
   Togeda app on a Mac also show **Library**: every patch in your own library,
   by folder, read straight from its files.
