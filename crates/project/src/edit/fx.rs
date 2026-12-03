@@ -12,9 +12,9 @@ pub fn is_note_fx(s: &FxSlot) -> bool { s.extra.get("notefx").and_then(|v| v.as_
 
 /// A MIDI track's notes go to its chain, not the engine's test tone, when a user device there hears them (a MIDI
 /// device or a modulator on a track with no instrument, Leo 2026-12-03: as Live, such a track is silent but the
-/// device plays its part). The plug-in id is user devices' (`Togeda:Device`).
+/// device plays its part); one bypassed, or in a bypassed rack, doesn't count. The plug-in id is user devices' (`Togeda:Device`).
 pub fn device_hears_notes(t: &crate::types::Track) -> bool {
-    t.midi && !t.off && t.fx.iter().any(|s| s.plugin == "Togeda:Device" && !s.bypass)
+    t.midi && t.fx.iter().any(|s| s.plugin == "Togeda:Device" && !crate::types::fx_off(t, s))
 }
 
 /// The track a slot hears as its sidechain (user devices: key `sc`, a track or return id), if any.
