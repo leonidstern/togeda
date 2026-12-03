@@ -72,10 +72,15 @@ fn scan_local(b: &[u8]) -> Vec<(String, Vec<u8>, bool)> {
         if b[i..i + 4] != [0x50, 0x4b, 3, 4] { i += 1; continue; }
         let (flags, method, crc, size, nlen, xlen) = (u16(i + 6), u16(i + 8), u32(i + 14), u32(i + 18) as usize, u16(i + 26), u16(i + 28));
         let start = i + 30 + nlen + xlen;
-        if method != 0 || flags & 8 != 0 || start + size > b.len() { i += 4; continue; }
+        // Stored, or Deflated (files since lean folders rec 4, 2026-12-03).
+        if !(method == 0 || method == 8) || flags & 8 != 0 || start + size > b.len() { i += 4; continue; }
         let name = String::from_utf8_lossy(&b[i + 30..i + 30 + nlen]).to_string();
-        let data = b[start..start + size].to_vec();
-        let ok = crc32(&data) == crc;
+        let raw = &b[start..start + size];
+        let data = if method == 0 { Some(raw.to_vec()) } else {
+            let mut out = vec![];
+            std::io::Read::read_to_end(&mut flate2::read::DeflateDecoder::new(raw), &mut out).ok().map(|_| out)
+        };
+        let (data, ok) = match data { Some(d) => { let ok = crc32(&d) == crc; (d, ok) } None => (vec![], false) };
         out.push((name, data, ok));
         i = start + size;
     }
@@ -133,6 +138,7 @@ pub fn salvage(path: &Path) -> Result<Salvaged> {
                 }
                 s.parts.project = i.get("project").and_then(Value::as_str).filter(|x| x.len() == 36 && x.bytes().all(|c| c.is_ascii_hexdigit() || c == b'-')).map(str::to_lowercase);
                 s.parts.name = i.get("name").and_then(Value::as_str).map(|x| utf16_prefix(x, 200));
+                crate::backup::fill_shared(path, &i, &mut s.parts.plugins);
             }
             // An index that fails its check is damage; one that reads but says nothing useful is an old file's.
             None => s.found.index_bad = true,

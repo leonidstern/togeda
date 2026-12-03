@@ -65,9 +65,9 @@ Everything works as on studio.togeda.app, and more:
   Consolidate, Render with Plug-in and **Measure Loudness…** are made by the
   app on every core. So are Auto-Warp's beats, the hits for **Separate Clip ›
   At Transients** and Quantize Audio, and Strip Silence's levels.
-  Each plug-in print is kept in the project's **Print Cache** folder, so a
-  track you haven't changed isn't printed again for the next export, commit
-  or measurement, even after a restart.
+  Each plug-in print is kept in the Mac's cache folder, shared by all your
+  projects, so a track you haven't changed isn't printed again for the next
+  export, commit or measurement, even after a restart.
 - **Any sound file the Mac plays.** M4A, AAC, Apple Lossless and CAF files
   come in too: the app turns them into FLAC with Apple's decoders as you
   import them.
@@ -173,14 +173,19 @@ Everything works as on studio.togeda.app, and more:
 - **Bounced Files:** your exports. A mix, stems and **To Share** are made by
   the app and saved straight here ([Export](09-export.md#in-the-togeda-app)).
   **Save to Computer…** saves here too and shows the file in the Finder.
-- **Print Cache:** plug-in prints the app keeps, the newest 2 GB. Delete
-  the folder any time; prints are made again when needed.
-- **Backups:** a copy at most every 5 minutes, the newest 10. Copies Togeda
+- **Backups:** a copy at most every 5 minutes, the newest 10. Plug-in
+  settings are kept once for all of them, in **Backups › plugins**, so ten
+  backups of a project full of instruments take little more room than one.
+  Copies Togeda
   keeps for you stay for good: a damaged file before its repair, a file from
   before a newer Togeda converted it, and edits recovered or not after a
   crash.
 - **Alternatives:** each alternative of the project in its own folder, with
   its own `.togeda` and Backups. Its sounds go in the project's Audio Files.
+
+Nothing in the folder is a cache: plug-in prints and other scratch live in
+the Mac's own cache folder (**Library › Caches › Togeda**, newest 4 GB), so
+the folder holds only what's yours and the `.togeda` itself is compressed.
 
 Time Machine backs it all up. **Show in Finder**, in the open project's menu
 in Projects, opens the folder. Renaming the project renames its folder.
@@ -226,6 +231,13 @@ alternative, any backup or any saved version still uses.
   its name, so a renamed file is found too, copies each match into the
   project's **Audio Files** and says how many it found. Agents do the same
   with `togeda find-audio <project> <folder>`.
+- **Clean up the folder.** Choose **File › Clean Up Project…** to see what
+  the folder holds that nothing needs, with sizes: caches an older Togeda
+  kept in it, sounds no version or backup of the project uses, and plug-in
+  settings nothing in its history names, all ticked; your bounces are
+  listed too, unticked. **Move to Trash** moves the ticked ones to the
+  Trash, where you can still get them back. Agents list the same with
+  `togeda clean <project>`.
 - **The Mac stays awake.** While Togeda plays, records or exports, your Mac
   doesn't go to sleep. The display can still dim; when it all stops, the Mac
   sleeps as you set it.
@@ -306,7 +318,8 @@ the next section, track heights and the like) have no line of their own, and
   Review…, Set Start Timecode…, Show in Finder, **Alternatives**, **Picture**
   (the picture track's tools), Close Tab, Close Window and Reopen Closed Tab.
   **Find Missing Audio…** shows up here while some of the project's audio
-  isn't in its Audio Files.
+  isn't in its Audio Files, and **Clean Up Project…** lists what the folder
+  holds that nothing needs.
 - **Edit:** Undo and Redo, named for the step (**Undo Split**), cut, copy,
   paste, split, heal, **Trim Clip**, **Fades**, Delete Time, Insert Silence,
   **Time**, Select All, Select All After Insert Line and Measure Loudness….

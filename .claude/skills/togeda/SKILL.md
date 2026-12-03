@@ -17,6 +17,15 @@ or as variant scenes, and save a version first when you're about to change a
 lot (`togeda version <p> "Before drums"`). `new` refuses a name that looks
 like an existing project's copy.
 
+**Keep the project folder lean.** It holds only the person's things: the
+`.togeda`, Audio Files, Bounced Files, Backups, Alternatives, Picture. Bring
+audio in only with `togeda import` (it keeps a sound once, and a one-shot in a
+long silent WAV only as its sound); never copy files into Audio Files or into
+folders of your own there. Prints for listening, analysis and A/B go to
+Togeda's cache (`analyze`, `listen`, `compare` do that themselves); write a
+WAV of your own only outside the project (`$TMPDIR`), and bounce into Bounced
+Files only what the person asked to keep. `togeda clean <p>` lists what can go.
+
 Run `togeda <command> …`: the Togeda app sets the command up when it starts
 (`~/.togeda/bin/togeda`; add that folder to your PATH or call it by its path),
 and `npm install -g @leonidstern/togeda` gives it on Linux and on Macs without

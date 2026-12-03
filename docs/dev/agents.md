@@ -338,7 +338,7 @@ sound-groups-test.
 edits too, versioning, smart undo"): every commit of a run is named
 "<agent>: <command>" (a batch: "<agent>: batch of N: …"), with its time;
 `togeda history` lists them. Before each run the file is copied to
-`Backups/Agents/` (the newest 20); `Backups/` stays the app's (one every 5
+`Backups/Agents/` (the newest 5); `Backups/` stays the app's (one every 5
 minutes, the newest 10, the CLI keeps to it). The open window saves no version
 for an agent's run (Leo 2026-11-28, "drop"): each run is one named step in
 History › Undo, and Edit's Revert Last Agent Edit takes it back.
@@ -1344,9 +1344,9 @@ Args keep every flag in order (`order`) for the repeated --choice/--hint.
 2. Under `serve` the plug-in host stays up between bounces (`warmHost`,
    ended with the server; a host that died is started again next time).
    A bounce after an edit: about 1.0 → 0.75 s on 5 chains of Apple AUs.
-3. Print cache: a chain's print is kept in Bounced Files/.render/print-cache
+3. Print cache: a chain's print is kept in the computer's cache folder (`cache::prints()`, shared with the app)
    by its input samples and everything about the chain (plug-ins, settings,
-   state, automation, bypass, start, tempo), newest 2 GB; only chains whose
+   state, automation, bypass, start, tempo), newest 4 GB; only chains whose
    input or plug-ins changed print again, and the host isn't started when
    none do. A bounce with nothing changed: 0.99 → 0.45 s; output identical
    to a fresh print (`TOGEDA_FRESH_PRINTS=1`). MIDI tracks on the test tone

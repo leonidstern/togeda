@@ -4,9 +4,12 @@
 //! the small timeline view the GPUI spike draws, built from a `Song`.
 //! Parity with the TypeScript model: `parity/README` in crates/project/README.md.
 pub mod alt;
+pub mod cache;
 pub mod audio;
+pub mod backup;
 pub mod canon;
 pub mod check;
+pub mod clean;
 pub mod comments;
 pub mod edit;
 pub mod file;

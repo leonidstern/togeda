@@ -132,6 +132,47 @@ pub fn find_audio_cmd(rest: &[String], as_json: bool, wrap: Wrap) -> Result<Stri
     Ok(lines.join("\n"))
 }
 
+pub const CLEAN_LINE: &str = "togeda clean <project> [--trash] [--bounces]   what the project's folder holds that nothing needs, with sizes (Clean Up Project): old caches, unused audio, plug-in settings nothing uses, and bounces; --trash moves the ticked ones to the Trash and drops the settings (--bounces: the bounces too). Agents: list only, and show the person";
+
+/// togeda clean <project> [--trash] [--bounces] (lean folders recs 7 and 12, the app's File › Clean Up Project…).
+pub fn clean_cmd(rest: &[String], as_json: bool, wrap: Wrap) -> Result<String> {
+    use togeda_project::clean::{size_words, survey, trash, unused_settings, Kind};
+    let a = Args::parse(rest);
+    let Some(p) = a.pos.first() else { bail!("usage: togeda clean <project> [--trash] [--bounces]") };
+    let mut o = crate::project::open(p)?;
+    // An alternative's folder is <Main>/Alternatives/<name>: Clean Up looks at the Main's whole folder.
+    let main = match o.dir.parent() { Some(alts) if alts.file_name().is_some_and(|n| n == "Alternatives") => alts.parent().unwrap_or(&o.dir).to_path_buf(), _ => o.dir.clone() };
+    let mut items = survey(&main)?;
+    if truthy(&a, "bounces") { for i in items.iter_mut().filter(|i| i.kind == Kind::Bounce) { i.ticked = true; } }
+    let go = truthy(&a, "trash");
+    let mut said = vec![];
+    if go {
+        crate::project::writable(&o.file, &o.name)?;
+        for g in trash(&items)? { said.push(format!("to the Trash: {}", g.strip_prefix(&main).unwrap_or(&g).display())); }
+        if items.iter().any(|i| i.kind == Kind::UnusedSettings && i.path == o.file) {
+            let parts = togeda_project::read_parts(&o.file)?;
+            let drop = unused_settings(&parts)?;
+            o.plugins.retain(|h, _| !drop.contains(h));
+            o.parts_changed = true;
+            o.what = "Clean Up Project".into();
+            crate::project::save(&mut o)?;
+            said.push(format!("dropped {} plug-in settings nothing used", drop.len()));
+        }
+        for i in items.iter().filter(|i| i.kind == Kind::UnusedSettings && i.path != o.file) {
+            said.push(format!("{}: run clean with --alt for that alternative", i.what));
+        }
+    }
+    if as_json {
+        return Ok(wrap(obj(vec![("items", arr(items.iter().map(|i| obj(vec![("what", s(i.what.clone())), ("bytes", n(i.bytes as f64)), ("ticked", J::Bool(i.ticked)), ("path", s(i.path.display().to_string()))])).collect())), ("done", arr(said.iter().cloned().map(s).collect()))]), None));
+    }
+    if items.is_empty() { return Ok("Nothing to clean up: everything in the folder is used.".into()); }
+    let total: u64 = items.iter().filter(|i| i.ticked).map(|i| i.bytes).sum();
+    let mut lines = vec![format!("{} to clean up ({} ticked):", basename(&main), size_words(total))];
+    lines.extend(items.iter().map(|i| format!("  [{}] {} ({})", if i.ticked { "x" } else { " " }, i.what, size_words(i.bytes))));
+    if go { lines.extend(said); } else { lines.push("Nothing moved. --trash moves the ticked ones to the Trash.".into()); }
+    Ok(lines.join("\n"))
+}
+
 // ---------- new ----------
 
 /// `new`'s checks after "already has a project": a name like an existing project's, and a folder the Togeda app keeps

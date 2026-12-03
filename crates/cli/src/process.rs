@@ -142,7 +142,7 @@ fn process(o: &mut Open, a: &Args) -> Result<Out> {
     let mut done: Vec<String> = vec![];
     let mut said: Vec<String> = vec![];
     let mut host: Option<Host> = None;
-    let cache = o.dir.join("Bounced Files").join(".render").join("print-cache");
+    let cache = togeda_project::cache::prints();
     let r = (|| -> Result<()> {
         for rf in &refs {
             let sg = song(o);

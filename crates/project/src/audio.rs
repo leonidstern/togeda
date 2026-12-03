@@ -56,6 +56,58 @@ pub fn wav_info(b: &[u8], strict: bool) -> Option<(f64, f64)> {
     None
 }
 
+/// A WAV cut to its sound (Leo 2026-12-03, lean folders rec 5): a one-shot that sits in a song-long file of silence
+/// keeps only from its first sample over -80 dBFS (less 10 ms) to its last (plus `tail` seconds). The samples are
+/// copied as they are (16, 24, 32-bit PCM or 32-bit float), in a plain RIFF of `fmt ` and `data`. None when the cut
+/// would keep more than half the file or save under 1 MB: then the file stays as it is.
+/// Returns the new bytes and the frames cut from the start (at the file's own rate).
+pub fn trim_wav(b: &[u8], tail: f64) -> Option<(Vec<u8>, u64)> {
+    if b.len() < 12 || &b[0..4] != b"RIFF" || &b[8..12] != b"WAVE" { return None; }
+    let u16 = |o: usize| u16::from_le_bytes([b[o], b[o + 1]]) as usize;
+    let u32 = |o: usize| u32::from_le_bytes([b[o], b[o + 1], b[o + 2], b[o + 3]]) as usize;
+    let (mut at, mut fmt, mut data) = (12usize, None, None);
+    while at + 8 <= b.len() {
+        let (id, size) = (&b[at..at + 4], u32(at + 4));
+        let body = at + 8;
+        if id == b"fmt " && size >= 16 && body + size <= b.len() { fmt = Some((body, size)); }
+        if id == b"data" { data = Some((body, size.min(b.len() - body))); break; }
+        at = body + size + (size & 1);
+    }
+    let ((fb, fsize), (db, dsize)) = (fmt?, data?);
+    let mut format = u16(fb);
+    if format == 0xfffe && fsize >= 26 { format = u16(fb + 24); }
+    let (ch, rate, align, bits) = (u16(fb + 2), u32(fb + 4), u16(fb + 12), u16(fb + 14));
+    if ch == 0 || rate == 0 || align != ch * bits.div_ceil(8) { return None; }
+    let level = |o: usize| -> f64 {
+        match (format, bits) {
+            (1, 16) => i16::from_le_bytes([b[o], b[o + 1]]) as f64 / 32768.0,
+            (1, 24) => (i32::from_le_bytes([0, b[o], b[o + 1], b[o + 2]]) >> 8) as f64 / 8_388_608.0,
+            (1, 32) => i32::from_le_bytes([b[o], b[o + 1], b[o + 2], b[o + 3]]) as f64 / 2_147_483_648.0,
+            (3, 32) => f32::from_le_bytes([b[o], b[o + 1], b[o + 2], b[o + 3]]) as f64,
+            _ => f64::NAN,
+        }
+    };
+    if level(db).is_nan() { return None; }
+    let frames = dsize / align;
+    let sounds = |f: usize| (0..ch).any(|c| level(db + f * align + c * (bits / 8)).abs() > 1e-4);
+    let first = (0..frames).find(|&f| sounds(f))?;
+    let last = (0..frames).rev().find(|&f| sounds(f))?;
+    let from = first.saturating_sub(rate / 100);
+    let to = (last + 1 + (tail * rate as f64) as usize).min(frames);
+    let kept = (to - from) * align;
+    if kept * 2 > dsize || dsize - kept < 1 << 20 { return None; }
+    let mut out = b"RIFF\0\0\0\0WAVEfmt ".to_vec();
+    out.extend((fsize as u32).to_le_bytes());
+    out.extend(&b[fb..fb + fsize]);
+    if fsize & 1 == 1 { out.push(0); }
+    out.extend(b"data");
+    out.extend((kept as u32).to_le_bytes());
+    out.extend(&b[db + from * align..db + to * align]);
+    let riff = (out.len() - 8) as u32;
+    out[4..8].copy_from_slice(&riff.to_le_bytes());
+    Some((out, from as u64))
+}
+
 /// A PCM WAV for tests: `frames` frames of `channels` at `rate`, `extra` chunks (id, body) between
 /// `fmt ` and `data`, every data byte `fill(byte index)`.
 pub fn pcm_wav(channels: u16, rate: u32, bits: u16, frames: u32, extra: &[(&[u8; 4], Vec<u8>)], fill: impl Fn(usize) -> u8) -> Vec<u8> {
@@ -101,5 +153,26 @@ mod tests {
     #[test]
     fn sha256_of_abc() {
         assert_eq!(sha256_hex(b"abc"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+    }
+
+    #[test]
+    fn a_one_shot_in_a_long_silent_file_is_cut_to_its_sound() {
+        // 20 s of 16-bit stereo silence with a 0.1 s click at 5 s.
+        let rate = 48_000usize;
+        let b = pcm_wav(2, rate as u32, 16, (20 * rate) as u32, &[], |i| { let f = i / 4; if (5 * rate..5 * rate + rate / 10).contains(&f) { 0x40 } else { 0 } });
+        let (cut, lead) = trim_wav(&b, 0.5).expect("cut");
+        assert_eq!(lead as usize, 5 * rate - rate / 100, "10 ms before the click");
+        let (frames, r) = wav_info(&cut, true).unwrap();
+        assert_eq!(r as usize, rate);
+        assert_eq!(frames as usize, rate / 100 + rate / 10 + rate / 2, "the click, 10 ms before and 0.5 s after");
+        assert_eq!(&cut[44 + 4 * (rate / 100)..44 + 4 * (rate / 100) + 4], &[0x40; 4], "the samples are the same");
+    }
+
+    #[test]
+    fn a_full_file_or_a_small_saving_stays_as_it_is() {
+        let loud = pcm_wav(2, 48_000, 16, 480_000, &[], |_| 0x40);
+        assert!(trim_wav(&loud, 0.5).is_none());
+        let short = pcm_wav(1, 48_000, 16, 48_000, &[], |i| if i < 100 { 0x40 } else { 0 });
+        assert!(trim_wav(&short, 0.5).is_none(), "under 1 MB saved");
     }
 }

@@ -158,7 +158,7 @@ fn free_path(dir: &Path, name: &str) -> PathBuf {
     p
 }
 /// Into the Trash (the Mac's, else a .Trash beside the projects), never deleted.
-fn to_trash(path: &Path) -> Result<PathBuf> {
+pub fn to_trash(path: &Path) -> Result<PathBuf> {
     let bin = if cfg!(target_os = "macos") { PathBuf::from(std::env::var("HOME").unwrap_or_default()).join(".Trash") } else { path.parent().unwrap_or(Path::new("")).join(".Trash") };
     fs::create_dir_all(&bin)?;
     let to = free_path(&bin, &base(path));

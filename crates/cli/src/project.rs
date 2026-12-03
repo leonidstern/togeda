@@ -16,7 +16,8 @@ use togeda_project::{
 };
 
 pub const BACKUP_EVERY_MS: f64 = 5.0 * 60_000.0;
-pub const AGENT_BACKUPS: usize = 20;
+/// Agent copies kept per project (lean folders rec 3, was 20): every run is also a named step in History.
+pub const AGENT_BACKUPS: usize = 5;
 pub const NAME_MAX: usize = 1200;
 
 pub struct Open {
@@ -233,7 +234,7 @@ pub fn writable(file: &Path, name: &str) -> Result<()> {
     Ok(())
 }
 
-/// Writes the project back: a backup of what was there first (Backups/Agents, the newest 20; Backups/, one every
+/// Writes the project back: a backup of what was there first (Backups/Agents, the newest 5; Backups/, one every
 /// 5 minutes, the newest 10), then the new file in one move.
 pub fn save(o: &mut Open) -> Result<()> {
     let lock = with_lock(&o.file)?;
@@ -263,14 +264,16 @@ pub fn save(o: &mut Open) -> Result<()> {
         let agents = o.own.join("Backups").join("Agents");
         fs::create_dir_all(&agents)?;
         let s = stem(&o.file);
-        fs::copy(&o.file, agents.join(format!("{s} {stamp_text} before {label}.togeda")))?;
+        let copy = agents.join(format!("{s} {stamp_text} before {label}.togeda"));
+        togeda_project::backup::write(&o.file, &copy)?;
         keep_newest(&agents, AGENT_BACKUPS);
         let backups = o.own.join("Backups");
         let newest = togeda_files_newest(&backups).first().map_or(0.0, |x| x.1);
         if now_ms() - newest >= BACKUP_EVERY_MS {
-            fs::copy(&o.file, backups.join(format!("{s} {stamp_text}.togeda")))?;
+            togeda_project::backup::write(&o.file, &backups.join(format!("{s} {stamp_text}.togeda")))?;
             keep_newest(&backups, 10);
         }
+        togeda_project::backup::prune_store(&copy);
     }
     let in_backups = o.file.parent().is_some_and(|p| matches!(basename(p).as_str(), "Backups" | "Agents"));
     let tmp = PathBuf::from(format!("{}.{}.part", o.file.display(), std::process::id()));

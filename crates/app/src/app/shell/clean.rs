@@ -1,0 +1,67 @@
+//! File › Clean Up Project… (Leo 2026-12-03, lean folders recs 7 and 12; Pro Tools' Remove Unused): the folder's old
+//! caches, unused audio, plug-in settings nothing names and bounces, with sizes; the ticked ones go to the Trash and
+//! the settings leave the open file at once. `togeda clean` lists the same.
+use super::*;
+use crate::panels::alternatives::{AltEvent, AltSheet, Shape};
+use project::clean::{self, Kind};
+
+impl Shell {
+    pub(super) fn clean_up_project(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(doc) = self.doc.clone() else { return };
+        if let Err(e) = doc.update(cx, |d, _| d.edit.flush()) { return self.say(cx, format!("Couldn't save the project first: {e}")); }
+        let file = doc.read(cx).edit.path.clone();
+        let main = clean_root(&file);
+        // Another file's settings (an alternative's) wait for that file's own window.
+        let items: Vec<clean::Item> = match clean::survey(&main) {
+            Ok(v) => v.into_iter().filter(|i| i.kind != Kind::UnusedSettings || i.path == file).collect(),
+            Err(e) => return self.say(cx, format!("Couldn't look through the project's folder: {e}")),
+        };
+        if items.is_empty() { return self.say(cx, "Nothing to clean up: everything in the project's folder is used."); }
+        let total: u64 = items.iter().map(|i| i.bytes).sum();
+        let ticks = items.iter().map(|i| (format!("{} ({})", i.what, clean::size_words(i.bytes)), i.ticked)).collect();
+        let shape = Shape::Ask {
+            title: "Clean Up Project".into(),
+            message: format!("{} the project doesn't need. Ticked items go to the Trash; bounces are yours, tick them to remove them.", clean::size_words(total)),
+            ok: "Move to Trash".into(),
+            danger: false,
+        };
+        let v = cx.new(|cx| AltSheet::new(shape, cx).with_ticks_set(ticks));
+        cx.subscribe_in(&v, window, move |this, v, ev: &AltEvent, window, cx| match ev {
+            AltEvent::Cancel => this.close_sheet(window, cx),
+            AltEvent::Yes => {
+                let mut items = items.clone();
+                for (n, i) in items.iter_mut().enumerate() { i.ticked = v.read(cx).ticked(n); }
+                let mut said = vec![];
+                match clean::trash(&items) {
+                    Ok(gone) if !gone.is_empty() => said.push(format!("Moved {} to the Trash", gone.len())),
+                    Ok(_) => {}
+                    Err(e) => return v.update(cx, |s, cx| s.set_error(&format!("Couldn't move to the Trash: {e}"), cx)),
+                }
+                if items.iter().any(|i| i.ticked && i.kind == Kind::UnusedSettings) {
+                    let drop = project::read_parts(&file).and_then(|p| clean::unused_settings(&p)).unwrap_or_default();
+                    match doc.update(cx, |d, _| d.edit.drop_plugin_states(&drop)) {
+                        Ok(n) if n > 0 => said.push(format!("dropped {n} plug-in settings nothing used")),
+                        Ok(_) => {}
+                        Err(e) => return v.update(cx, |s, cx| s.set_error(&format!("Couldn't save the project: {e}"), cx)),
+                    }
+                }
+                let freed: u64 = items.iter().filter(|i| i.ticked).map(|i| i.bytes).sum();
+                this.say(cx, if said.is_empty() { "Nothing was ticked: nothing moved.".to_string() } else { format!("{}: {} freed.", said.join(", "), clean::size_words(freed)) });
+                this.close_sheet(window, cx);
+            }
+            _ => {}
+        }).detach();
+        window.focus(&v.read(cx).focus_handle().clone(), cx);
+        self.set_sheet(v.into(), cx);
+        cx.notify();
+    }
+}
+
+/// The Main's folder of the project file `file` (an alternative's is `<Main>/Alternatives/<name>/<name>.togeda`).
+fn clean_root(file: &Path) -> PathBuf {
+    let dir = file.parent().unwrap_or(Path::new(".")).to_path_buf();
+    match dir.parent() {
+        Some(alts) if alts.file_name().is_some_and(|n| n == "Alternatives") => alts.parent().unwrap_or(&dir).to_path_buf(),
+        _ => dir,
+    }
+}

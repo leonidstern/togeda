@@ -269,7 +269,7 @@ fn export(o: &mut Open, a: &Args) -> Result<Out> {
     o.read_only = true;
     if a.has("m4a") {
         if !cfg!(target_os = "macos") { bail!("export --m4a uses the Mac's own AAC encoder (afconvert); on this computer bounce a WAV instead"); }
-        let wav = o.dir.join("Bounced Files").join(".render").join("for-m4a.wav");
+        let wav = togeda_project::cache::project(&o.dir).join("for-m4a.wav");
         let (from, to) = range_of(a);
         let r = bounce(o, &BounceOpts { out: Some(wav.to_string_lossy().into()), tail: 0.0, tail_given: false, from: from.filter(|x| !x.is_empty()), to: to.filter(|x| !x.is_empty()), ..Default::default() })?;
         let out = match a.pos.first() { Some(p) => resolve(p), None => o.dir.join("Bounced Files").join(format!("{} - mix.m4a", o.out_name())) };

@@ -294,14 +294,8 @@ pub fn key_of(j: &Job) -> Result<String> {
 
 pub fn fresh_prints() -> bool { std::env::var_os("TOGEDA_FRESH_PRINTS").is_some_and(|v| !v.is_empty()) }
 
-/// The cache keeps its newest prints up to 2 GB.
-pub fn trim_cache(cache: &Path) {
-    let Ok(rd) = std::fs::read_dir(cache) else { return };
-    let mut all: Vec<(PathBuf, std::time::SystemTime, u64)> = rd.filter_map(|e| e.ok()).filter_map(|e| { let m = e.metadata().ok()?; Some((e.path(), m.modified().ok()?, m.len())) }).collect();
-    all.sort_by(|a, b| b.1.cmp(&a.1));
-    let mut sum = 0u64;
-    for (p, _, b) in all { sum += b; if sum > 2 * 1024 * 1024 * 1024 { let _ = std::fs::remove_file(p); } }
-}
+/// The shared print cache keeps its newest prints up to `cache::PRINTS_MAX` (every project's together).
+pub fn trim_cache(cache: &Path) { togeda_project::cache::trim(cache, togeda_project::cache::PRINTS_MAX); }
 
 /// What happens when the Omnisphere host is taken: a warm-up stops, nothing printed (togeda.ts `HostTaken`).
 #[derive(Debug)]
@@ -341,7 +335,7 @@ fn print_now(o: &Open, s: &Song, from: f64, to: f64, main: bool, only: Option<&[
     let mut jobs: Vec<(i64, &Track)> = order_list.iter().filter_map(|&i| all.get(i as usize).map(|t| (i, *t))).filter(|(_, t)| plays(t) && only.is_none_or(|ids| ids.contains(&t.id))).collect();
     if main { if let Some(m) = s.main.as_ref().filter(|m| plays(m)) { jobs.push((-1, m)); } }
 
-    let cache = o.dir.join("Bounced Files").join(".render").join("print-cache");
+    let cache = togeda_project::cache::prints();
     let fresh = fresh_prints();
     let run = uuid()[..8].to_string();
     let at_tick = map.tick_at(at);

@@ -106,12 +106,12 @@ pub fn render_tool() -> Result<PathBuf> {
 
 fn js_int(x: f64) -> String { num(js_round(x)) }
 
-/// `prepRender`: Bounced Files/.render/run-XXXX with the snapshot and its sources.
+/// `prepRender`: run-XXXX in the project's cache folder (`cache::project`, never the project folder) with the snapshot and its sources.
 pub fn prep_render(o: &Open, s: &Song) -> Result<PathBuf> {
     let built = togeda_snapshot::build(&snapshot_input(s));
     let files = audio_paths(o);
     let recipe: HashMap<&str, &togeda_snapshot::warp::RenderSpec> = built.renders.iter().map(|r| (r.key.as_str(), r)).collect();
-    let base = o.dir.join("Bounced Files").join(".render");
+    let base = togeda_project::cache::project(&o.dir);
     std::fs::create_dir_all(&base)?;
     let tmp = loop {
         let d = base.join(format!("run-{}", &uuid().replace('-', "")[..6]));
