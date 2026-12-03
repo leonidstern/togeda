@@ -125,7 +125,7 @@ bool parse(const std::string& text, Program& p, std::string& err) {
         if (key != "values") body += line + "\n";
         if (key == "name") p.name = rest(is);
         else if (key == "by") p.by = rest(is);
-        else if (key == "version") { double v = 1; std::string s; is >> s; if (num(s, v)) p.version = int(v); }
+        else if (key == "version") { double v = 1; std::string s; is >> s; if (num(s, v) && v >= 1 && v <= 1e9) p.version = int(v); }
         else if (key == "tail") { std::string s; is >> s; double v = 0; if (num(s, v)) p.tail = std::clamp(v, 0.0, 10.0); }
         else if (key == "param") {
             ParamDesc d;
@@ -160,6 +160,9 @@ bool parse(const std::string& text, Program& p, std::string& err) {
             if (p.nodes.empty()) return fail("input without a block");
             std::string slot;
             is >> slot;
+            // Inputs come in slot order (the compiler writes them so); anything else is a broken program.
+            double sv = -1;
+            if (!num(slot, sv) || sv != double(p.nodes.back().in.size())) return fail("inputs out of order");
             Expr e;
             std::string t;
             int depth = 0, most = 0;
@@ -191,7 +194,7 @@ bool parse(const std::string& text, Program& p, std::string& err) {
             std::string s;
             is >> s;
             double v = -1;
-            if (!num(s, v)) return fail("bad output");
+            if (!num(s, v) || v < 0 || v >= 1024) return fail("bad output");
             p.output = int(v);
         } else if (key == "values") {
             std::string s;
@@ -215,7 +218,7 @@ bool parse(const std::string& text, Program& p, std::string& err) {
 // One sample of an expr for one channel. A stack the parser checked: never deeper than kStack.
 struct Vals {
     const double* params;
-    const double (*nodes)[2];
+    const std::array<double, 2>* nodes;
     double in[2], side[2], sr, beat;
 };
 inline double evalExpr(const Expr& e, const Vals& v, int c) DAW_NONBLOCKING {
@@ -329,6 +332,7 @@ public:
             s.level = s.gr = s.held = 0;
             s.stage = 0;
             s.last[0] = s.last[1] = 0;
+            s.prevTrig = 0;
         }
         for (auto& o : out_) o = {0, 0};
     }
@@ -345,8 +349,7 @@ public:
         }
         const double q0 = quartersOf(t), qps = t.bpm / 60.0 / t.rate;
         const size_t nn = p.nodes.size();
-        Vals v{smooth_, reinterpret_cast<const double (*)[2]>(out_.data()), {0, 0}, {0, 0}, sr_, 0};
-        static_assert(sizeof(std::array<double, 2>) == sizeof(double[2]), "node outputs are read as double[2]");
+        Vals v{smooth_, out_.data(), {0, 0}, {0, 0}, sr_, 0};
         double inv[kMaxSlots][2];
         for (int s = 0; s < frames; ++s) {
             for (size_t i = 0; i < np; ++i) {
@@ -362,14 +365,18 @@ public:
                 NodeState& ns = st_[n];
                 for (int c = 0; c < 2; ++c) out_[n][c] = read(ns, c, ns.last[c]);
             }
-            for (size_t n = 0; n < nn; ++n) {
-                const NodeDesc& nd = p.nodes[n];
-                const int k = int(nd.in.size());
-                for (int j = 0; j < k; ++j) {
-                    inv[j][0] = evalExpr(nd.in[j], v, 0);
-                    inv[j][1] = evalExpr(nd.in[j], v, 1);
+            // Delays take their input last, once every block has this sample, whatever order they were written in.
+            for (int pass = 0; pass < 2; ++pass) {
+                for (size_t n = 0; n < nn; ++n) {
+                    const NodeDesc& nd = p.nodes[n];
+                    if ((nd.kind == kDelay) != (pass == 1)) continue;
+                    const int k = int(nd.in.size());
+                    for (int j = 0; j < k; ++j) {
+                        inv[j][0] = evalExpr(nd.in[j], v, 0);
+                        inv[j][1] = evalExpr(nd.in[j], v, 1);
+                    }
+                    run(nd, st_[n], inv, out_[n]);
                 }
-                run(nd, st_[n], inv, out_[n]);
             }
             double l = out_[size_t(p.output)][0], r = out_[size_t(p.output)][1];
             if (!std::isfinite(l)) l = 0;
@@ -392,7 +399,8 @@ private:
     double read(const NodeState& ns, int c, double ms) const DAW_NONBLOCKING {
         const auto& b = ns.buf[c];
         const double len = double(b.size());
-        const double d = std::clamp(ms * 0.001 * sr_, 1.0, len - 2);
+        const double want = ms * 0.001 * sr_;
+        const double d = std::isfinite(want) ? std::clamp(want, 1.0, len - 2) : 1.0;  // NaN would make the index undefined
         double pos = ns.w - d;
         while (pos < 0) pos += len;
         const size_t i0 = size_t(pos) % b.size(), i1 = (i0 + 1) % b.size();
@@ -550,7 +558,11 @@ private:
                 break;
             case kSlew: {
                 const double coef = msCoef(in[1][0], sr_);
-                for (int c = 0; c < 2; ++c) { s.last[c] = in[0][c] + (s.last[c] - in[0][c]) * coef; out[c] = s.last[c]; }
+                for (int c = 0; c < 2; ++c) {
+                    const double y = in[0][c] + (s.last[c] - in[0][c]) * coef;
+                    s.last[c] = std::isfinite(y) ? std::clamp(y, -kOutLimit * 4, kOutLimit * 4) : 0.0;
+                    out[c] = s.last[c];
+                }
                 break;
             }
             case kNoise:
@@ -619,17 +631,22 @@ public:
             }
         }
         int clipped = 0;
-        if (old_) {
+        const int len = std::max(1, int(rate_ * 0.02));
+        // Faded out but not handed off yet (the main thread hasn't freed the last one): it no longer plays.
+        if (old_ && fade_ >= len && retire(old_)) old_ = nullptr;
+        if (old_ && fade_ < len) {
             std::copy(left, left + frames, dryL_.begin());
             std::copy(right, right + frames, dryR_.begin());
             old_->process(dryL_.data(), dryR_.data(), tmpL_.data(), tmpR_.data(), frames, t, clipped);
             cur_->process(dryL_.data(), dryR_.data(), left, right, frames, t, clipped);
-            const int len = std::max(1, int(rate_ * 0.02));
             for (int s = 0; s < frames; ++s) {
                 const double x = std::min(1.0, double(fade_ + s) / len);
                 const double a = std::cos(x * kPi * 0.5), b = std::sin(x * kPi * 0.5);  // equal power
-                left[s] = float(tmpL_[size_t(s)] * a + left[s] * b);
-                right[s] = float(tmpR_[size_t(s)] * a + right[s] * b);
+                // The sum of two outputs at the limit can pass it: hold the mix to the limit too.
+                const double l = tmpL_[size_t(s)] * a + left[s] * b, r = tmpR_[size_t(s)] * a + right[s] * b;
+                if (std::fabs(l) > kOutLimit || std::fabs(r) > kOutLimit) ++clipped;
+                left[s] = float(std::clamp(l, -kOutLimit, kOutLimit));
+                right[s] = float(std::clamp(r, -kOutLimit, kOutLimit));
             }
             fade_ += frames;
             if (fade_ >= len && retire(old_)) old_ = nullptr;
@@ -640,6 +657,7 @@ public:
         return true;
     }
     std::vector<ParamInfo> params() override {
+        collect();
         std::vector<ParamInfo> out;
         const Program& p = *latest_->prog;
         for (size_t i = 0; i < p.params.size(); ++i) {
@@ -657,6 +675,7 @@ public:
         return out;
     }
     void setParam(int index, float v) override {
+        collect();  // main thread: frees a faded-out runtime so the next one can be handed off
         if (index < 0 || size_t(index) >= latest_->prog->params.size()) return;
         latest_->vals[size_t(index)].store(std::clamp(v, 0.0f, 1.0f));
         if (onParamChanged) onParamChanged(index);

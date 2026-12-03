@@ -64,15 +64,19 @@ fn put(o: &mut Open, tid: &str, key: &str, d: &Device, values: Option<&[f64]>) -
     o.ed.set_fx_state(tid, key, device::PLUGIN_ID, &base64(program.as_bytes()), &params)
 }
 
-/// Values for a new version: a knob with the same name and kind keeps its setting.
-fn carried(old: &str, d: &Device) -> Vec<f64> {
+/// Values for a new version: a knob with the same name and kind keeps its setting, as the slot has it now (a knob
+/// turned since the program was written), else as the program last saved it.
+fn carried(old: &str, d: &Device, now: &std::collections::BTreeMap<String, f64>) -> Vec<f64> {
     let Some(src) = device::source_of(old) else { return d.defaults() };
     let Ok(was) = device::read(src) else { return d.defaults() };
     let vals = device::values_of(old).unwrap_or_else(|| was.defaults());
     d.params.iter().map(|p| {
-        was.params.iter().zip(&vals).find(|(q, _)| q.id == p.id && q.choices.len() == p.choices.len()).map_or(p.norm(p.default), |(q, v)| p.norm(q.plain(*v)))
+        was.params.iter().zip(&vals).find(|(q, _)| q.id == p.id && q.choices.len() == p.choices.len())
+            .map_or(p.norm(p.default), |(q, v)| p.norm(q.plain(now.get(&q.id).copied().filter(|x| x.is_finite()).unwrap_or(*v).clamp(0.0, 1.0))))
     }).collect()
 }
+
+fn dry() -> bool { crate::frames::DRY.load(std::sync::atomic::Ordering::Relaxed) }
 
 fn device_op(o: &mut Open, a: &Args) -> Result<Out> {
     let tname = a.pos.first().cloned().unwrap_or_default();
@@ -105,7 +109,7 @@ fn device_op(o: &mut Open, a: &Args) -> Result<Out> {
             // Every saved change is a new version (DEV-7).
             let v = check(&src)?.version.max(was.as_ref().map_or(0, |w| w.version + 1));
             let d = check(&device::with_version(&src, v))?;
-            let vals = carried(&old, &d);
+            let vals = carried(&old, &d, &s.params);
             if !put(o, &tid, &s.key, &d, Some(&vals)) { bail!("the device is too large to keep in the project"); }
             if s.name != d.name { o.ed.rename_fx(&tid, &s.key, &d.name); }
             t(format!("{} on {} is now v{}: {}", d.name, tr.name, d.version, summary(&d)))
@@ -117,8 +121,9 @@ fn device_op(o: &mut Open, a: &Args) -> Result<Out> {
             let src = device::source_of(&p).ok_or_else(|| anyhow!("{} has no device file saved", s.name))?.to_string();
             if action == "export" {
                 let to = args.get(1).ok_or_else(|| anyhow!("device <project> <track> export <n> <file>"))?;
-                std::fs::write(to, &src)?;
                 o.read_only = true;
+                if dry() { return t(format!("would write {to}")); }
+                std::fs::write(to, &src)?;
                 return t(format!("wrote {to}"));
             }
             t(src)
@@ -153,9 +158,10 @@ pub fn global(rest: &[String]) -> Option<Result<String>> {
                 let (from, src) = read_file(a.pos.first().map_or("", |x| x))?;
                 let d = check(&src)?;
                 let dir = library_dir();
-                std::fs::create_dir_all(&dir)?;
+                if !dry() { std::fs::create_dir_all(&dir)?; }
                 let name: String = d.name.chars().map(|c| if "/\\:*?\"<>|".contains(c) { '-' } else { c }).collect();
                 let to = dir.join(format!("{name}.togeda-device"));
+                if dry() { return Ok(format!("would save to My Devices: {}", to.display())); }
                 if to.canonicalize().ok() != from.canonicalize().ok() { std::fs::write(&to, &src)?; }
                 Ok(format!("saved to My Devices: {}", to.display()))
             }
@@ -165,7 +171,7 @@ pub fn global(rest: &[String]) -> Option<Result<String>> {
                 let tmp = std::env::temp_dir().join(format!("togeda-device-{}.tdv", std::process::id()));
                 std::fs::write(&tmp, d.program(None))?;
                 let mut args: Vec<String> = vec!["device".into(), tmp.to_string_lossy().into()];
-                for k in ["in", "out", "bpm"] { if let Some(v) = a.str(k) { args.push(format!("--{k}")); args.push(v); } }
+                for k in ["in", "out", "bpm"] { if k == "out" && dry() { continue; } if let Some(v) = a.str(k) { args.push(format!("--{k}")); args.push(v); } }
                 let r = crate::hits::render_json(&args.iter().map(String::as_str).collect::<Vec<_>>());
                 let _ = std::fs::remove_file(&tmp);
                 let v = r?;
@@ -204,8 +210,11 @@ mod tests {
         vals[1] = 0.9;
         let old = v1.program(Some(&vals));
         let v2 = device::read("name = \"D\"\n[params]\nmix = { range = [0, 1], default = 0.5 }\nfeedback = { range = [0, 1], default = 0.3 }\n[blocks]\nout = { kind = \"gain\" }\n").unwrap();
-        let got = carried(&old, &v2);
+        let got = carried(&old, &v2, &Default::default());
         assert!((got[0] - 0.9).abs() < 1e-9, "mix kept: {got:?}");
         assert!((got[1] - 0.3).abs() < 1e-9, "a new knob starts at its default");
+        // A knob turned since the program was written (the slot's value) wins over the program's.
+        let now = [("mix".to_string(), 0.25)].into_iter().collect();
+        assert!((carried(&old, &v2, &now)[0] - 0.25).abs() < 1e-9);
     }
 }

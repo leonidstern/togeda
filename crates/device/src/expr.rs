@@ -47,7 +47,9 @@ fn lex(s: &str) -> Result<Vec<Tok>, String> {
                 if i < b.len() && b[i].is_ascii_digit() { while i < b.len() && b[i].is_ascii_digit() { i += 1; } } else { i = save; }
             }
             let t = &s[st..i];
-            out.push(Tok::Num(t.parse().map_err(|_| format!("`{t}` isn't a number"))?));
+            let n: f64 = t.parse().map_err(|_| format!("`{t}` isn't a number"))?;
+            if !n.is_finite() { return Err(format!("`{t}` is too big")); }
+            out.push(Tok::Num(n));
             continue;
         }
         if c.is_ascii_alphabetic() || c == '_' {
@@ -101,7 +103,9 @@ impl P {
                 "+" | "-" => (5, false), "*" | "/" | "%" => (6, false), "^" => (8, true), _ => break };
             if p < min { break; }
             self.i += 1;
+            self.deeper()?;
             let r = self.bin(if right { p } else { p + 1 })?;
+            self.depth -= 1;
             l = Ast::Bin(o, Box::new(l), Box::new(r));
         }
         Ok(l)
@@ -109,7 +113,7 @@ impl P {
     fn unary(&mut self) -> Result<Ast, String> {
         match self.op() {
             Some("-") => { self.i += 1; self.deeper()?; let a = self.unary()?; self.depth -= 1; Ok(Ast::Neg(Box::new(a))) }
-            Some("+") => { self.i += 1; self.unary() }
+            Some("+") => { self.i += 1; self.deeper()?; let a = self.unary()?; self.depth -= 1; Ok(a) }
             Some("!") => { self.i += 1; self.deeper()?; let a = self.unary()?; self.depth -= 1; Ok(Ast::Not(Box::new(a))) }
             _ => self.atom(),
         }
@@ -147,7 +151,10 @@ fn show(t: &Tok) -> String {
 
 pub fn parse(s: &str) -> Result<Ast, String> {
     if s.trim().is_empty() { return Err("empty".into()); }
-    let mut p = P { t: lex(s)?, i: 0, depth: 0 };
+    let t = lex(s)?;
+    // A chain like a+b+c… builds a tree as deep as it is long; the VM takes at most MAX_TOKENS anyway.
+    if t.len() > MAX_TOKENS * 2 { return Err(format!("too long (at most {MAX_TOKENS} parts)")); }
+    let mut p = P { t, i: 0, depth: 0 };
     let a = p.ternary()?;
     if let Some(t) = p.peek() { return Err(format!("unexpected {} after the end", show(t))); }
     Ok(a)

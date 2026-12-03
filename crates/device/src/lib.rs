@@ -150,7 +150,10 @@ pub fn read(src: &str) -> Result<Device, String> {
     let s = |k: &str| doc.get(k).and_then(Value::as_str).map(str::to_string);
     let name = s("name").filter(|n| !n.trim().is_empty()).ok_or("the device has no `name`")?;
     if name.chars().count() > 64 { return Err(at(src, "name", "the name is longer than 64 letters".into())); }
-    let kind = s("kind").unwrap_or_else(|| "effect".into());
+    let kind = match doc.get("kind") {
+        None => "effect".to_string(),
+        Some(v) => v.as_str().map(str::to_string).ok_or_else(|| at(src, "kind", "kind is a word: effect".into()))?,
+    };
     match kind.as_str() {
         "effect" => {}
         "instrument" | "midi" => return Err(at(src, "kind", format!("`{kind}` devices aren't here yet: only effects for now"))),
@@ -179,7 +182,7 @@ pub fn read(src: &str) -> Result<Device, String> {
                 let d = match p.get("default") {
                     None => 0.0,
                     Some(Value::String(s)) => c.iter().position(|x| x == s).ok_or_else(|| e(format!("default `{s}` isn't one of the choices")))? as f64,
-                    Some(v) => num(v).filter(|n| *n >= 0.0 && (*n as usize) < c.len()).ok_or_else(|| e("default is one of the choices".into()))?.round(),
+                    Some(v) => num(v).map(f64::round).filter(|n| *n >= 0.0 && *n < c.len() as f64).ok_or_else(|| e("default is one of the choices".into()))?,
                 };
                 Param { id: id.clone(), label, unit: String::new(), min: 0.0, max: (c.len() - 1) as f64, default: d, log: false, steps: c.len() as i64, choices: c }
             } else {
@@ -189,12 +192,12 @@ pub fn read(src: &str) -> Result<Device, String> {
                 let log = match p.get("curve").and_then(Value::as_str).unwrap_or("lin") { "lin" => false, "log" => true, c => return Err(e(format!("curve is lin or log, not `{c}`"))) };
                 if log && r.0 <= 0.0 { return Err(e("a log curve needs a range above 0".into())); }
                 let steps = match p.get("step").and_then(num) {
-                    Some(st) if st > 0.0 => { let n = ((r.1 - r.0) / st).round() as i64 + 1; if n > 1024 { 0 } else { n } }
-                    Some(_) => return Err(e("step must be above 0".into())),
+                    Some(st) if st > 0.0 && st.is_finite() => { let n = ((r.1 - r.0) / st).round(); if n.is_finite() && n < 1024.0 { n as i64 + 1 } else { 0 } }
+                    Some(_) => return Err(e("step must be a number above 0".into())),
                     None => 0,
                 };
                 let d = p.get("default").and_then(num).unwrap_or(r.0);
-                if d < r.0 || d > r.1 { return Err(e(format!("default {d} is outside its range"))); }
+                if !d.is_finite() || d < r.0 || d > r.1 { return Err(e(format!("default {d} is outside its range"))); }
                 Param { id: id.clone(), label, unit, min: r.0, max: r.1, default: d, log, steps, choices: vec![] }
             };
             params.push(param);
@@ -207,7 +210,8 @@ pub fn read(src: &str) -> Result<Device, String> {
     if let Some(g) = doc.get("groups") {
         let g = g.as_table().ok_or_else(|| at(src, "groups", "`groups` must be a table of name = [params]".into()))?;
         for (gname, list) in g {
-            let ids: Vec<String> = list.as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect()).unwrap_or_default();
+            let ids: Vec<String> = list.as_array().and_then(|a| a.iter().map(|x| x.as_str().map(str::to_string)).collect::<Option<_>>())
+                .ok_or_else(|| at(src, gname, format!("group `{gname}` is a list of param names, like [\"time\", \"mix\"]")))?;
             if let Some(bad) = ids.iter().find(|i| !params.iter().any(|p| &p.id == *i)) { return Err(at(src, gname, format!("group `{gname}`: no param `{bad}`"))); }
             groups.push((gname.clone(), ids));
         }
@@ -307,11 +311,28 @@ pub fn read(src: &str) -> Result<Device, String> {
     }
     if cost > BUDGET_NS { return Err(format!("too heavy: about {:.0} % of a core at 48 kHz (at most 5 %): fewer blocks or shorter exprs", cost / BUDGET_NS * 5.0)); }
 
+    // The VM's limits (stack, length), per input, so `program` can't fail later.
+    {
+        let pidx: BTreeMap<&str, usize> = params.iter().enumerate().map(|(i, p)| (p.id.as_str(), i)).collect();
+        let bidx: BTreeMap<&str, usize> = blocks.iter().enumerate().map(|(i, b)| (b.name.as_str(), i)).collect();
+        let name = |n: &str| namer(n, &pidx, &bidx);
+        for b in &blocks {
+            for (iname, a) in &b.inputs {
+                expr::rpn(a, &name).map_err(|m| at(src, &b.name, format!("block `{}`: {iname}: {m}", b.name)))?;
+            }
+        }
+    }
+
     let tail = blocks.iter().filter(|b| ["delay", "comb", "allpass"].contains(&b.kind.as_str())).map(|b| b.option.parse::<f64>().unwrap_or(0.0) / 1000.0 + 2.0).fold(0.0, f64::max).min(10.0);
     Ok(Device {
         name: one_line(name), kind, version, by: one_line(s("by").unwrap_or_default()), about: one_line(s("about").unwrap_or_default()),
         params, groups, blocks, output, tail, cost_ns: cost, source: src.to_string(),
     })
+}
+
+fn namer(n: &str, pidx: &BTreeMap<&str, usize>, bidx: &BTreeMap<&str, usize>) -> Option<String> {
+    match n { "in" => Some("i".into()), "sidechain" => Some("s".into()), "sr" => Some("sr".into()), "beat" => Some("beat".into()),
+        n => pidx.get(n).map(|i| format!("p{i}")).or_else(|| bidx.get(n).map(|i| format!("n{i}"))) }
 }
 
 fn nodes(a: &expr::Ast) -> usize {
@@ -335,10 +356,7 @@ impl Device {
     pub fn program(&self, values: Option<&[f64]>) -> String {
         let pidx: BTreeMap<&str, usize> = self.params.iter().enumerate().map(|(i, p)| (p.id.as_str(), i)).collect();
         let bidx: BTreeMap<&str, usize> = self.blocks.iter().enumerate().map(|(i, b)| (b.name.as_str(), i)).collect();
-        let name = |n: &str| -> Option<String> {
-            match n { "in" => Some("i".into()), "sidechain" => Some("s".into()), "sr" => Some("sr".into()), "beat" => Some("beat".into()),
-                n => pidx.get(n).map(|i| format!("p{i}")).or_else(|| bidx.get(n).map(|i| format!("n{i}"))) }
-        };
+        let name = |n: &str| namer(n, &pidx, &bidx);
         let mut o = format!("TDV1\nname {}\nby {}\nversion {}\ntail {}\n", self.name, self.by, self.version, self.tail);
         for p in &self.params {
             o += &format!("param {} {} {} {} {} {} {} {}\n", p.id, p.min, p.max, p.default, if p.log { "log" } else { "lin" }, p.steps, if p.unit.is_empty() { "-" } else { &p.unit }, p.label);
@@ -372,15 +390,19 @@ pub fn values_of(program: &str) -> Option<Vec<f64>> {
     program[..end].lines().find_map(|l| l.strip_prefix("values ")).map(|v| v.split_whitespace().filter_map(|x| x.parse().ok()).collect())
 }
 
-/// The device file with its `version` set to `v` (written in, or added after `name`).
+/// The device file with its `version` set to `v`: the root key's line rewritten (bare or quoted), else a line added
+/// at the very top, where a root key is always valid TOML.
 pub fn with_version(src: &str, v: i64) -> String {
-    let mut done = false;
-    let mut out: Vec<String> = src.lines().map(|l| {
-        if !done && l.trim_start().starts_with("version") && l.contains('=') { done = true; format!("version = {v}") } else { l.to_string() }
-    }).collect();
-    if !done {
-        let at = out.iter().position(|l| l.trim_start().starts_with("name")).map_or(0, |i| i + 1);
-        out.insert(at, format!("version = {v}"));
+    let is_version = |l: &str| {
+        let t = l.trim_start();
+        ["version", "\"version\"", "'version'"].iter().any(|k| t.strip_prefix(k).is_some_and(|r| r.trim_start().starts_with('=')))
+    };
+    let mut out: Vec<String> = src.lines().map(str::to_string).collect();
+    // Only keys before the first table belong to the root (callers read the result again).
+    let root_end = out.iter().position(|l| l.trim_start().starts_with('[')).unwrap_or(out.len());
+    match out[..root_end].iter().position(|l| is_version(l)) {
+        Some(i) => out[i] = format!("version = {v}"),
+        None => out.insert(0, format!("version = {v}")),
     }
     out.join("\n") + if src.ends_with('\n') { "\n" } else { "" }
 }
@@ -458,6 +480,29 @@ env = { kind = "follower", input = "sidechain", attack = 5, release = 120 }
     #[test]
     fn version_is_written_in() {
         assert_eq!(with_version("name = \"A\"\nversion = 2\n", 3), "name = \"A\"\nversion = 3\n");
-        assert_eq!(with_version("name = \"A\"\n", 2), "name = \"A\"\nversion = 2\n");
+        assert_eq!(with_version("name = \"A\"\n", 2), "version = 2\nname = \"A\"\n");
+        assert_eq!(with_version("\"version\" = 1\nname = \"A\"\n", 2), "version = 2\nname = \"A\"\n");
+        let multi = "name = \"\"\"A\nB\"\"\"\n[blocks]\nout = { kind = \"gain\" }\n";
+        assert_eq!(read(&with_version(multi, 4)).unwrap().version, 4);
     }
+    #[test]
+    fn a_file_past_the_vms_limits_or_with_bad_numbers_is_refused_by_read() {
+        let dev = |blocks: &str| format!("name = \"X\"\n[params]\nmix = {{ range = [0, 1] }}\n[blocks]\n{blocks}\n");
+        let nested = (0..33).map(|_| "(in+").collect::<String>() + "in" + &")".repeat(33);
+        let e = read(&dev(&format!("out = {{ kind = \"gain\", input = \"{nested}\" }}"))).unwrap_err();
+        assert!(e.contains("block `out`: input"), "{e}");
+        let flat = vec!["in"; 140].join("+");
+        let e = read(&dev(&format!("out = {{ kind = \"gain\", input = \"{flat}\" }}"))).unwrap_err();
+        assert!(e.contains("too long") || e.contains("too heavy"), "{e}");
+        let pow = vec!["2"; 300].join("^");
+        assert!(read(&dev(&format!("out = {{ kind = \"gain\", input = \"{pow}\" }}"))).is_err());
+        assert!(read(&dev("out = { kind = \"gain\", input = \"in * 1e400\" }")).is_err());
+        let bad_default = "name = \"X\"\n[params]\nm = { choices = [\"A\", \"B\"], default = 1.6 }\n[blocks]\nout = { kind = \"gain\" }\n";
+        assert!(read(bad_default).is_err(), "1.6 rounds to 2, past the last choice");
+        let tiny_step = "name = \"X\"\n[params]\nm = { range = [0, 1], step = 1e-30 }\n[blocks]\nout = { kind = \"gain\" }\n";
+        assert_eq!(read(tiny_step).unwrap().params[0].steps, 0);
+        assert!(read("name = \"X\"\nkind = true\n[blocks]\nout = { kind = \"gain\" }\n").is_err());
+        assert!(read("name = \"X\"\n[params]\nm = { range = [0, 1] }\n[groups]\ng = [\"m\", 7]\n[blocks]\nout = { kind = \"gain\" }\n").is_err());
+    }
+
 }

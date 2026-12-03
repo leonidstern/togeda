@@ -2086,9 +2086,8 @@ static int deviceTest(int argc, char** argv) {
         daw::wav::streamHeader(h, true, 2, int(rate), 32, inter.size() * 4);
         std::FILE* o = std::fopen(out.c_str(), "wb");
         if (!o) return 2;
-        std::fwrite(h, 1, sizeof h, o);
-        std::fwrite(inter.data(), 4, inter.size(), o);
-        std::fclose(o);
+        const bool ok = std::fwrite(h, 1, sizeof h, o) == sizeof h && std::fwrite(inter.data(), 4, inter.size(), o) == inter.size();
+        if (std::fclose(o) != 0 || !ok) { std::fprintf(stderr, "couldn't write %s\n", out.c_str()); return 2; }
     }
     return 0;
 }
