@@ -218,7 +218,8 @@ Like: Pro Tools Insert Time / Cut Time (Event › Time Operations); Live Insert 
 
 Like: Pro Tools Tempo ruler (Bars|Beats events), Logic tempo track.
 
-- TEMPO-1: `tempo <p> 100` sets bar 1's tempo; decimals stay as typed (`99.5`); prints `100 BPM`.
+- TEMPO-1: `tempo <p> 100` sets bar 1's tempo; decimals stay as typed (`99.5`); prints `100 BPM`. The tempo it has
+  already is `the tempo is already 120 BPM: nothing changed`, exit 1 (COM-9).
 - TEMPO-2: A tempo outside 20..999 is refused with that range, exit 2 (not clamped).
 - TEMPO-3: `tempo <p>` lists: `bar 1: 120 BPM, 4/4`, each change `<bar>: 140 BPM` or `<bar>: ramps to 90 BPM`,
   then each signature `bar 9: 3/4`. Read-only, no commit.

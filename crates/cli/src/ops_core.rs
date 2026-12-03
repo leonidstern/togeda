@@ -476,7 +476,10 @@ fn tempo(o: &mut Open, a: &Args) -> Result<Out> {
         l.join("\n")
     };
     if a.pos.len() == 1 && plain_number(&a.pos[0]) && !a.has("clear") {
-        o.ed.set_tempo(a.pos[0].parse()?, 0.0);
+        // The tempo it has already: no write, its own reason (COM-9: still exit 1, as every write that changes nothing).
+        let bpm: f64 = a.pos[0].parse()?;
+        if song(o).bpm == bpm { return crate::util::nothing_because(format!("the tempo is already {} BPM: nothing changed", num(bpm))); }
+        o.ed.set_tempo(bpm, 0.0);
         return t(format!("{} BPM", num(song(o).bpm)));
     }
     let sigs: Vec<String> = a.str("sig").map(|s| s.split(',').filter(|x| !x.is_empty()).map(str::to_string).collect()).unwrap_or_default();

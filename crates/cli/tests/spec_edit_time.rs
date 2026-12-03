@@ -143,6 +143,16 @@ fn tempo_sets_bar_ones_tempo_and_keeps_decimals_as_typed() {
     assert!(e.go("tempo", &["99.5"]).out.contains("99.5 BPM"));
     assert!(e.go("tempo", &[]).out.starts_with("bar 1: 99.5 BPM, 4/4"));
 }
+// TEMPO-1, COM-9: the tempo it has already is a write that changes nothing: exit 1, nothing saved, and it says why.
+#[test]
+fn the_same_tempo_again_says_so_and_saves_nothing() {
+    let e = Env::new("tempo1same");
+    let before = e.bytes();
+    let r = e.t("tempo", &["120"]);
+    assert_eq!(r.code, 1, "{}", r.all());
+    assert!(r.all().contains("the tempo is already 120 BPM: nothing changed"), "{}", r.all());
+    assert_eq!(before, e.bytes());
+}
 // TEMPO-2
 #[test]
 fn a_tempo_outside_20_to_999_is_refused_not_clamped() {
