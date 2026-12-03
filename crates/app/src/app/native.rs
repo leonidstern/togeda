@@ -94,6 +94,16 @@ pub fn set_all_docs(docs: Vec<Entity<Doc>>, cx: &mut App) {
     cx.set_global(OpenProject { path, doc, all: docs });
 }
 
+/// The edited dot as last set (0 off, 1 on, 2 not set yet).
+static EDITED: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(2);
+
+/// The window's edited dot (macOS's document edited state): on while any open project has edits since its last Save
+/// (explicit save, Leo 2026-12-03). Set only when it changes.
+pub fn sync_edited(cx: &App) {
+    let on = cx.try_global::<OpenProject>().is_some_and(|o| o.all.iter().any(|d| d.read(cx).unsaved()));
+    if EDITED.swap(on as u8, Ordering::Relaxed) != on as u8 { mac::set_edited(on); }
+}
+
 /// Set once the person answered the save question for a project that's closing, so Quit doesn't ask again.
 static ANSWERED: AtomicBool = AtomicBool::new(false);
 /// Set once Restart handed the update to Sparkle: the quit it asks for goes ahead without another question.
@@ -347,7 +357,8 @@ fn handle(r: Req, tx: &Tx, engine: &Arc<Mutex<Option<togeda_engine::Engine>>>, c
         Req::Saved(answer, then) => match answer {
             mac::SaveAnswer::Save => {
                 let docs = cx.try_global::<OpenProject>().map(|o| o.all.clone()).unwrap_or_default();
-                let saved = docs.into_iter().try_for_each(|d| d.update(cx, |d, _| if d.edit.dirty { d.edit.save() } else { Ok(()) }));
+                let saved = docs.into_iter().try_for_each(|d| d.update(cx, |d, _| if d.edit.unsaved() { d.edit.save() } else { Ok(()) }));
+                sync_edited(cx);
                 match saved {
                     Ok(()) => finish(then, engine, cx),
                     Err(e) => {
@@ -373,7 +384,14 @@ fn handle(r: Req, tx: &Tx, engine: &Arc<Mutex<Option<togeda_engine::Engine>>>, c
                     }
                 }
             }
-            mac::SaveAnswer::DontSave => finish(then, engine, cx),
+            // Don't Save: the edits since each project's last Save go with the window, their hidden copies too (a
+            // held project's edits stay in Backups, set aside by the question above).
+            mac::SaveAnswer::DontSave => {
+                for d in cx.try_global::<OpenProject>().map(|o| o.all.clone()).unwrap_or_default() {
+                    d.update(cx, |d, _| d.edit.discard());
+                }
+                finish(then, engine, cx)
+            }
             mac::SaveAnswer::Cancel => {
                 if matches!(then, Then::Quit) {
                     mac::reply_quit(false);
@@ -387,14 +405,14 @@ fn handle(r: Req, tx: &Tx, engine: &Arc<Mutex<Option<togeda_engine::Engine>>>, c
 fn docs_recovered(cx: &mut App) -> Option<PathBuf> {
     let docs = cx.try_global::<OpenProject>().map(|o| o.all.clone()).unwrap_or_default();
     docs.into_iter().find_map(|d| d.update(cx, |d, _| {
-        if d.edit.held().is_none() || !d.edit.dirty { return None; }
+        if d.edit.held().is_none() || !d.edit.unsaved() { return None; }
         d.edit.save_recovery().ok()
     }))
 }
 
 fn project_name(cx: &App) -> String {
     cx.try_global::<OpenProject>()
-        .and_then(|o| o.all.iter().find(|d| d.read(cx).edit.dirty).or(o.doc.as_ref()))
+        .and_then(|o| o.all.iter().find(|d| d.read(cx).unsaved()).or(o.doc.as_ref()))
         .map(|d| d.read(cx).edit.name.clone())
         .unwrap_or_else(|| "Untitled".into())
 }
@@ -411,13 +429,8 @@ fn is_open(path: &Path, cx: &App) -> bool {
 fn close_then(then: Then, tx: &Tx, engine: &Arc<Mutex<Option<togeda_engine::Engine>>>, cx: &mut App) {
     // What plug-in windows and controllers hold since their last read goes into the projects first.
     super::tabs::keep_before_close(cx);
-    // An edit's save may still be on its way to the disk (it is written off the window's thread): write it now,
-    // never waiting for the agents' lock on this thread. If that fails (or an agent holds the file) the project
-    // stays unsaved and the question below comes.
-    for d in cx.try_global::<OpenProject>().map(|o| o.all.clone()).unwrap_or_default() {
-        d.update(cx, |d, _| { if (d.edit.behind || d.edit.dirty) && !matches!(d.edit.try_flush(), Ok(true)) { d.edit.dirty = true; } });
-    }
-    let dirty = cx.try_global::<OpenProject>().is_some_and(|o| o.all.iter().any(|d| d.read(cx).edit.dirty));
+    // Edits since a project's last Save (the file changes only on Save): Apple's question, Save / Don't Save / Cancel.
+    let dirty = cx.try_global::<OpenProject>().is_some_and(|o| o.all.iter().any(|d| d.read(cx).unsaved()));
     if !dirty {
         return finish(then, engine, cx);
     }

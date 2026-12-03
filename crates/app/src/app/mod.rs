@@ -33,6 +33,19 @@ mod presence_tests;
 mod canrun_tests;
 
 pub use run::run;
+
+/// The window's edited dot follows the open projects: on while any has edits since its last Save.
+pub(crate) fn edited_dot(cx: &mut App) {
+    #[cfg(feature = "native")]
+    native::sync_edited(cx);
+    #[cfg(not(feature = "native"))]
+    let _ = cx;
+}
+
+/// The project as a doc holds it, for the engine (unsaved edits included).
+pub(crate) fn opened_now(doc: &crate::panels::Doc) -> editor_core::session::Opened {
+    editor_core::session::opened_from(&doc.edit.path, (*doc.edit.song()).clone(), doc.edit.plugin_states().clone())
+}
 #[cfg(feature = "shots")]
 mod shots;
 #[cfg(feature = "shots")]
@@ -345,11 +358,12 @@ impl Shared {
     }
 
     /// Connects again to what it last connected (Engine Rate: the engine starts again at the new rate, and the
-    /// project's snapshot, sounds and plug-ins follow it). Only a tab that is linked now.
-    fn relink(self: &Arc<Self>, data: Arc<Data>) -> bool {
+    /// project's snapshot, sounds and plug-ins follow it). Only a tab that is linked now. `now`: the project as the
+    /// window holds it (its unsaved edits: the file changes only on Save); else the file is read.
+    fn relink(self: &Arc<Self>, data: Arc<Data>, now: Option<editor_core::session::Opened>) -> bool {
         let Some((file, app_data)) = self.linked.lock().unwrap().clone() else { return false };
         if self.link.lock().unwrap().is_none() { return false; }
-        let Ok(o) = editor_core::session::open(&file) else { return false };
+        let o = match now { Some(o) => o, None => match editor_core::session::open(&file) { Ok(o) => o, Err(_) => return false } };
         self.unlink();
         open::start_app(o, data, self.clone(), app_data);
         true

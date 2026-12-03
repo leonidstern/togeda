@@ -19,6 +19,7 @@ private func str(_ p: UnsafePointer<CChar>?) -> String { p.map { String(cString:
 private final class Shell {
     static var launchedAtLogin = false
     static var activity: NSObjectProtocol?
+    static var edited = false  // a project has edits since its last Save: the window's edited dot
     static var busyActivity: NSObjectProtocol?  // while playing, recording or exporting: the Mac stays awake
     static var shouldQuit: (TGVoid, TGCtx)?
     static var quitAsking = false
@@ -92,6 +93,17 @@ public func togeda_shell_set_busy(_ busy: Int32) {
     } else if let a = Shell.busyActivity {
         ProcessInfo.processInfo.endActivity(a)
         Shell.busyActivity = nil
+    }
+}
+
+/// The editor window's edited dot (the close button's dot, as for any unsaved Mac document): on while a project has
+/// edits since its last Save. Every titled window of Togeda's own that isn't a panel takes it.
+@_cdecl("togeda_shell_set_edited")
+public func togeda_shell_set_edited(_ on: Int32) {
+    Shell.edited = on != 0
+    guard let app = NSApp as NSApplication?, Thread.isMainThread else { return }  // no app yet (tests)
+    for w in app.windows where !(w is NSPanel) && w.styleMask.contains(.titled) && w.styleMask.contains(.closable) {
+        w.isDocumentEdited = Shell.edited
     }
 }
 

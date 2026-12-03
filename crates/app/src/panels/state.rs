@@ -231,7 +231,7 @@ impl Doc {
     pub fn path(&self) -> &Path { &self.edit.path }
     /// The project's name (the file's, as the Projects list shows it).
     pub fn name(&self) -> &str { &self.edit.name }
-    /// Named and auto versions, newest last, without deleted ones.
+    /// The project's versions, newest last, without deleted ones.
     pub fn versions(&self) -> impl DoubleEndedIterator<Item = &LocalVersion> { self.edit.versions.iter().filter(|v| !v.deleted) }
     /// Runs one named undo step and tells everyone the song changed.
     pub fn write<R>(&mut self, name: &str, cx: &mut Context<Self>, f: impl FnOnce(&mut Editor) -> R) -> R {
@@ -355,7 +355,10 @@ impl Doc {
         self.changed(cx);
         Some(line)
     }
+    /// Edits not yet in the hidden copy of unsaved edits (it is written after every edit).
     pub fn dirty(&self) -> bool { self.edit.dirty || self.edit.behind }
+    /// Edits since the last Save: the window's edited dot and the save question (explicit save, Leo 2026-12-03).
+    pub fn unsaved(&self) -> bool { self.edit.unsaved() }
     /// An agent saved the file: merge what it holds into the open song and tell everyone.
     pub fn bring_in(&mut self, cx: &mut Context<Self>) -> anyhow::Result<bool> {
         let r = self.edit.bring_in()?;

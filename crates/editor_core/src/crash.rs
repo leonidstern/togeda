@@ -1,9 +1,9 @@
 //! Whether the last launch ended cleanly (Leo 2026-12-02, recs 4 and 5): `running.json` in the app's data folder while
 //! Togeda runs, removed by a clean quit. It names the projects open and the one playing, so a launch after a crash or
 //! a hang (Togeda forced to quit leaves the file too) knows:
-//! * which project may have edits newer than its last save: those are in its recovery copy,
-//!   `Backups/<name> (recovered).togeda` (`EditDoc::save_recovery`, written whenever a save fails), and Recover brings
-//!   them in the way Bring In does (a version first, then a merge; plug-in settings included);
+//! * which project may have edits newer than its last Save: those are in its hidden copy of unsaved edits,
+//!   `.<file name>.unsaved` beside it (`edit::unsaved_path`, written after every edit), and Recover brings them in the
+//!   way Bring In does (a version first, then a merge; plug-in settings included), unsaved until the person saves;
 //! * which project played when it ended: it opens with its plug-ins off for this session (safe.rs asks).
 //! Nothing here is written into a project.
 use serde_json::{json, Value};
@@ -110,8 +110,7 @@ pub fn take_open(file: &Path) -> bool {
 /// The recovery copy of `file` when it holds edits of this project that the file doesn't (Recover offers it).
 pub fn newer_copy(file: &Path) -> Option<PathBuf> {
     let parts = project::read_parts(file).ok()?;
-    let stem = file.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
-    let copy = crate::edit::recovery_path(file, parts.name.as_deref().unwrap_or(&stem));
+    let copy = crate::edit::unsaved_path(file);
     let theirs = project::read_parts(&copy).ok()?;
     if parts.project.is_some() && theirs.project.is_some() && parts.project != theirs.project { return None; }
     let ours = loro::LoroDoc::new();
@@ -141,15 +140,17 @@ pub fn at_open(file: &Path) {
 /// The recovery copy offered for `file`, if any.
 pub fn offer(file: &Path) -> Option<PathBuf> { OFFERS.lock().unwrap().iter().find(|(f, _)| f == file).map(|(_, c)| c.clone()) }
 
-/// Recover or Open Last Saved was picked: the offer goes. Open Last Saved keeps the copy in Backups under a name that
-/// says so (`<name> (not recovered <date time>).togeda`), so it isn't offered again.
+/// Recover or Open Last Saved was picked: the offer goes. Open Last Saved moves the copy into Backups under a name
+/// that says so (`<name> (not recovered <date time>).togeda`), so it isn't offered again and the next edit doesn't
+/// write over it.
 pub fn answered(file: &Path, recovered: bool, now: f64) {
     let copy = { let mut o = OFFERS.lock().unwrap(); let c = o.iter().find(|(f, _)| f == file).map(|(_, c)| c.clone()); o.retain(|(f, _)| f != file); c };
     if recovered { return; }
     let Some(copy) = copy else { return };
-    let stem = copy.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
-    let base = stem.strip_suffix(" (recovered)").unwrap_or(&stem);
-    let _ = std::fs::rename(&copy, copy.with_file_name(format!("{base} (not recovered {}).togeda", crate::autosave::stamp_text(now))));
+    let base = file.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+    let dir = file.parent().unwrap_or(Path::new(".")).join("Backups");
+    let _ = std::fs::create_dir_all(&dir);
+    let _ = std::fs::rename(&copy, dir.join(format!("{base} (not recovered {}).togeda", crate::autosave::stamp_text(now))));
 }
 
 /// The bar's words.
@@ -193,7 +194,9 @@ mod tests {
         let f = crate::fixture::make_project(dir.path(), "Night Drive").unwrap().togeda;
         let mut doc = crate::edit::EditDoc::open(&f, "t").unwrap();
         doc.ed.tx("Add Section", |e| { e.add_marker(0.0, "Verse"); });
-        let copy = doc.save_recovery().unwrap();
+        doc.dirty = true;
+        doc.keep().unwrap();
+        let copy = crate::edit::unsaved_path(&f);
         reset_for_test(Some(Marker { pid: 1, open: vec![f.clone()], playing: None }));
         at_open(&f);
         assert_eq!(offer(&f), Some(copy.clone()));
@@ -201,7 +204,9 @@ mod tests {
         assert!(offer(&f).is_none() && !copy.exists());
         assert!(std::fs::read_dir(f.parent().unwrap().join("Backups")).unwrap().any(|e| e.unwrap().file_name().to_string_lossy().contains("(not recovered ")));
         // Recover brings the edits in (as Bring In does), then nothing newer is left.
-        let copy = doc.save_recovery().unwrap();
+        doc.dirty = true;
+        doc.keep().unwrap();
+        let copy = crate::edit::unsaved_path(&f);
         reset_for_test(Some(Marker { pid: 1, open: vec![f.clone()], playing: None }));
         at_open(&f);
         let mut fresh = crate::edit::EditDoc::open(&f, "t").unwrap();
@@ -214,7 +219,8 @@ mod tests {
         // Without a crash nothing is offered.
         reset_for_test(None);
         doc.ed.tx("Add Section", |e| { e.add_marker(960.0, "Chorus"); });
-        doc.save_recovery().unwrap();
+        doc.dirty = true;
+        doc.keep().unwrap();
         at_open(&f);
         assert!(offer(&f).is_none());
     }

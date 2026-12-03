@@ -1,8 +1,9 @@
 //! Versions of a project on this Mac (web/src/arrange/localVersions.ts and collab.ts saveVersion, renameVersion,
-//! deleteVersion, restoreHere): named and auto versions are marks in the project's own history (`LocalVersion::vv`),
+//! deleteVersion, restoreHere): versions are marks in the project's own history (`LocalVersion::vv`),
 //! kept in the .togeda's versions.json. Preview reads the project at a mark; Restore writes that state forward as
 //! one undo step "Restore Version" (history is never rewound) after saving a "Before restoring" version of now;
-//! Rename counts an auto version as named; Delete leaves a mark (`deleted`) so a copy of the file brought in later
+//! There are no auto versions (Leo 2026-12-03, "drop": the person saves, Save Version names one); a file's old
+//! "auto" entries are dropped when it is read (`merge`, `drop_autos`). Delete leaves a mark (`deleted`) so a copy of the file brought in later
 //! doesn't bring it back. Every function returns the sentence the web shows in its toast.
 use crate::edit::EditDoc;
 use project::edit::restore::vv_hex;
@@ -11,8 +12,7 @@ use project::types::{LocalVersion, Song};
 use project::Project;
 use std::rc::Rc;
 
-/// The newest this many auto versions stay; older ones are dropped for good (named ones always stay).
-pub const AUTO_KEEP: usize = 50;
+
 /// A version's name in a sentence: “Name”, else "the version from <when>".
 pub fn label(v: &LocalVersion, when: &str) -> String {
     match v.name.as_deref().filter(|n| !n.is_empty()) { Some(n) => format!("“{n}”"), None => format!("the version from {when}") }
@@ -24,11 +24,9 @@ pub fn new_version(ed: &mut Editor, kind: &str, name: Option<String>) -> LocalVe
     LocalVersion { id: ed.new_id(), kind: kind.into(), name, at: ed.now(), by: ed.user.clone(), vv: vv_hex(&ed.doc), deleted: false, ed: None }
 }
 
-/// The newest `AUTO_KEEP` auto versions (`prune`).
-pub fn prune(list: Vec<LocalVersion>) -> Vec<LocalVersion> {
-    let autos: Vec<&str> = list.iter().filter(|v| v.kind == "auto" && !v.deleted).map(|v| v.id.as_str()).collect();
-    let drop: Vec<String> = autos[..autos.len().saturating_sub(AUTO_KEEP)].iter().map(|s| s.to_string()).collect();
-    list.into_iter().filter(|v| !drop.contains(&v.id)).collect()
+/// A list without auto versions (older Togedas made one after quiet minutes; they're gone from the list and the file).
+pub fn drop_autos(list: Vec<LocalVersion>) -> Vec<LocalVersion> {
+    list.into_iter().filter(|v| v.kind != "auto").collect()
 }
 
 /// Two lists as one: each version once, the newer rename or delete winning (`mergeVersions`).
@@ -44,7 +42,7 @@ pub fn merge(a: Vec<LocalVersion>, b: Vec<LocalVersion>) -> Vec<LocalVersion> {
         }
     }
     out.sort_by(|x, y| x.at.partial_cmp(&y.at).unwrap_or(std::cmp::Ordering::Equal));
-    prune(out)
+    drop_autos(out)
 }
 
 /// Adds a version to the project's list (versions.json is written with the file).
@@ -53,6 +51,7 @@ fn put(doc: &mut EditDoc, v: LocalVersion) {
     let list = std::mem::take(&mut doc.versions);
     doc.versions = merge(list, vec![v]);
     doc.dirty = true; // versions.json is written with the file
+    doc.parts_changed = true;
 }
 fn find(doc: &EditDoc, id: &str) -> Result<LocalVersion, String> {
     doc.versions.iter().find(|v| v.id == id && !v.deleted).cloned().ok_or_else(|| "That version is gone.".to_string())
@@ -67,12 +66,11 @@ pub fn save_named(doc: &mut EditDoc, name: &str) -> Result<String, String> {
     Ok(format!("Saved version “{name}”."))
 }
 
-/// Rename Version…: an auto version that gets a name is kept for good, like a named one.
+/// Rename Version….
 pub fn rename(doc: &mut EditDoc, id: &str, name: &str) -> Result<String, String> {
     let name: String = name.trim().chars().take(200).collect();
     if name.is_empty() { return Err("A version needs a name.".into()); }
     let mut v = find(doc, id)?;
-    if v.kind == "auto" { v.kind = "named".into(); }
     v.name = Some(name.clone());
     v.ed = Some(doc.ed.now());
     put(doc, v);
@@ -137,30 +135,42 @@ mod tests {
         let (_d, mut doc) = open();
         assert!(save_named(&mut doc, "  ").is_err());
         assert_eq!(save_named(&mut doc, "Mix 1").unwrap(), "Saved version “Mix 1”.");
-        let auto = new_version(&mut doc.ed, "auto", None);
-        let aid = auto.id.clone();
-        put(&mut doc, auto);
+        save_named(&mut doc, "Mix 2").unwrap();
+        let aid = doc.versions.last().unwrap().id.clone();
         assert_eq!(rename(&mut doc, &aid, "Keeper").unwrap(), "Renamed to “Keeper”.");
         let v = doc.versions.iter().find(|v| v.id == aid).unwrap();
-        assert_eq!((v.kind.as_str(), v.name.as_deref()), ("named", Some("Keeper")), "an auto version renamed counts as named");
+        assert_eq!((v.kind.as_str(), v.name.as_deref()), ("named", Some("Keeper")));
         assert_eq!(delete(&mut doc, &aid, "today").unwrap(), "Deleted “Keeper”.");
         assert!(doc.versions.iter().any(|v| v.id == aid && v.deleted), "the mark stays");
         assert_eq!(doc.versions.iter().filter(|v| !v.deleted).count(), 1);
         assert!(rename(&mut doc, &aid, "x").is_err(), "a deleted version can't be renamed");
         // A copy of the file brought in later with the old, undeleted entry doesn't bring it back.
-        let old = LocalVersion { id: aid.clone(), kind: "auto".into(), name: None, at: 1.0, by: "t".into(), vv: String::new(), deleted: false, ed: None };
+        let old = LocalVersion { id: aid.clone(), kind: "named".into(), name: Some("Mix 2".into()), at: 1.0, by: "t".into(), vv: String::new(), deleted: false, ed: None };
         let merged = merge(doc.versions.clone(), vec![old]);
         assert!(merged.iter().find(|v| v.id == aid).unwrap().deleted);
     }
 
+    /// No auto versions (Leo 2026-12-03, "drop"): an older file's are gone from the list when it is read, and the next
+    /// Save writes the file without them; named, restore and review versions stay.
     #[test]
-    fn auto_versions_keep_the_newest_fifty() {
+    fn an_older_files_auto_versions_are_dropped() {
         let mk = |i: usize, kind: &str| LocalVersion { id: format!("v{i}"), kind: kind.into(), at: i as f64, ..Default::default() };
-        let mut l: Vec<_> = (0..60).map(|i| mk(i, "auto")).collect();
-        l.push(mk(100, "named"));
-        let p = prune(l);
-        assert_eq!(p.iter().filter(|v| v.kind == "auto").count(), AUTO_KEEP);
-        assert!(p.iter().any(|v| v.kind == "named") && p.iter().all(|v| v.id != "v0"));
+        let mut l: Vec<_> = (0..5).map(|i| mk(i, "auto")).collect();
+        l.extend([mk(10, "named"), mk(11, "restore")]);
+        assert_eq!(merge(l.clone(), vec![]).iter().map(|v| v.id.as_str()).collect::<Vec<_>>(), ["v10", "v11"]);
+
+        let (_d, mut doc) = open();
+        doc.versions = l;
+        doc.parts_changed = true;
+        doc.save().unwrap();
+        let again = EditDoc::open(&doc.path, "t").unwrap();
+        assert_eq!(again.versions.iter().filter(|v| v.kind == "auto").count(), 0);
+        assert_eq!(again.versions.len(), 2);
+        // Read straight from a file that still has them: dropped too.
+        let mut parts = project::read_parts(&doc.path).unwrap();
+        parts.versions.push(mk(20, "auto"));
+        project::file::write_parts(&doc.path, &parts, 1.0).unwrap();
+        assert_eq!(EditDoc::open(&doc.path, "t").unwrap().versions.len(), 2);
     }
 
     #[test]

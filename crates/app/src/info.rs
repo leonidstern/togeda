@@ -294,7 +294,7 @@ impl Render for InfoBar {
             Some(d) => {
                 let d = d.read(cx);
                 let sel = match &d.range { Some(r) => time_selection(&d.song, r.s, r.e), None => selection(&d.song, d.selected_clips.ids()) };
-                (sel, Some(if d.edit.read_only().is_some() { "Read-only: edits aren’t saved. File › Save a Copy…" } else if d.edit.held().is_some() { "Not saved: another project’s file is in the way" } else if d.dirty() { "Saving…" } else { "Saved" }))
+                (sel, Some(if d.edit.read_only().is_some() { "Read-only: edits aren’t saved. File › Save a Copy…" } else if d.edit.held().is_some() { "Not saved: another project’s file is in the way" } else if d.unsaved() { "Edited" } else { "Saved" }))
             }
             None => (None, None),
         };

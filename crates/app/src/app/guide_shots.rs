@@ -432,7 +432,7 @@ fn notes_setup(p: &mut Prep) -> Result<()> {
 
 fn version_setup(p: &mut Prep) -> Result<()> {
     p.edit("anna", |d, _| {
-        let v = editor_core::versions::new_version(&mut d.ed, "auto", None);
+        let v = editor_core::versions::new_version(&mut d.ed, "named", Some("Rough mix".into()));
         d.versions.push(v);
         let v = editor_core::versions::new_version(&mut d.ed, "named", Some("Mix for Carl".into()));
         d.versions.push(v);
