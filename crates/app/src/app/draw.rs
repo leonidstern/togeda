@@ -174,6 +174,10 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
             let (x0, x1) = (x_of(*s0).max(ax - 1.0), x_of(*e0).min(ax + aw + 1.0));
             for &i in picked.iter().filter(|i| (first..last).contains(*i) && !rows.hidden(**i)) {
                 window.paint_quad(fill(rect(x0, top(i), (x1 - x0).max(1.0), th(i) - 1.0), hex(theme::SEL_TIME)));
+                // Its ends a 1 px accent line, so they read on a light track color too (clips draw theirs).
+                for x in [x_of(*s0).round(), x_of(*e0).round() - 1.0] {
+                    window.paint_quad(fill(rect(x, top(i), 1.0, th(i) - 1.0), hex(theme::ACCENT)));
+                }
             }
         }
         // Grid: bar lines (and beat lines when there is room) by the project's signatures, one device pixel wide.
@@ -464,14 +468,6 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
                 }
             }
         }
-        if ov.looped.has() {
-            paint_brace(window, &ov.looped, ov.brace, x_of(ov.looped.s), x_of(ov.looped.e), oy);
-        }
-        // The punch range: a red bar along the ruler's bottom edge.
-        if let Some((s0, e0)) = ov.punch {
-            let (a, b) = (x_of(s0).round(), x_of(e0).round());
-            window.paint_quad(fill(rect(a, oy + RULER_H - 3.0, (b - a).max(1.0), 2.0), hex(theme::DANGER)));
-        }
         // Bar numbers as Live writes them (Leo 2026-12-02, R7 on the lab's ruler options): a numbered place gets a line
         // the numbers' strip high and its number beside it, small (N5), bars bright and beats (1.2, 1.3) quieter; other
         // bars a short notch at the foot. Beats and sixteenths get numbers only when the zoom has room for them.
@@ -487,6 +483,15 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
                 let h = if m.tick == crate::ruler::Tick::Bar { 6.0 } else { 3.0 };
                 window.paint_quad(fill(rect(x, oy + BARS_END - h, 1.0, h), hex(theme::FILL_2_SOLID)));
             }
+        }
+        // The loop brace over the bar lines' feet, under the numbers (drawn after the lines so they don't cut it).
+        if ov.looped.has() {
+            paint_brace(window, &ov.looped, ov.brace, x_of(ov.looped.s), x_of(ov.looped.e), oy);
+        }
+        // The punch range: a red bar along the ruler's bottom edge.
+        if let Some((s0, e0)) = ov.punch {
+            let (a, b) = (x_of(s0).round(), x_of(e0).round());
+            window.paint_quad(fill(rect(a, oy + RULER_H - 3.0, (b - a).max(1.0), 2.0), hex(theme::DANGER)));
         }
         // The time ruler is at the foot of the tracks now (`paint_time_foot`); a picture's timecode stays here.
         paint_sections(window, cx, &ov.sections, &ov.pills, |b| x_of(b), ax, aw, oy);
@@ -644,14 +649,14 @@ pub fn paint_all(data: &Data, v: View, ov: &Overlay, bounds: Bounds<Pixels>, win
     // the picture, tempo and notes bands, the tracks and Main.
     window.with_content_mask(Some(ContentMask { bounds: rect(ax, oy, aw, h) }), |window| {
         let px_ = on_px(x_of(v.playhead));
-        let top = oy + crate::looping::MARKERS_H;
+        let head_y = oy + crate::looping::MARKERS_H;
         let mut pb = gpui::PathBuilder::fill();
-        pb.move_to(gpui::point(px(px_ - 3.0), px(top)));
-        pb.line_to(gpui::point(px(px_ + 4.0), px(top)));
-        pb.line_to(gpui::point(px(px_ + 0.5), px(top + 5.0)));
+        pb.move_to(gpui::point(px(px_ - 3.0), px(head_y)));
+        pb.line_to(gpui::point(px(px_ + 4.0), px(head_y)));
+        pb.line_to(gpui::point(px(px_ + 0.5), px(head_y + 5.0)));
         pb.close();
         if let Ok(p) = pb.build() { window.paint_path(p, hex(theme::WHITE)); }
-        window.paint_quad(fill(rect(px_, top, 1.0, (ay + ah - top).max(0.0)), hex(theme::WHITE)));
+        window.paint_quad(fill(rect(px_, head_y, 1.0, (ay + ah - head_y).max(0.0)), hex(theme::WHITE)));
     });
 
     let dt = t_start.elapsed().as_secs_f64() * 1e3;
@@ -845,27 +850,17 @@ fn padlock(window: &mut Window, x: f32, y: f32, c: Hsla) {
     window.paint_quad(fill(rect(x, y + 4.0, 7.0, 5.0), c));
     outline(window, x + 1.5, y + 0.5, 4.0, 4.0, c);
 }
-/// The loop brace in the play strip (canvas.ts, Live's): light blue while the loop plays, grey while off, a dark
-/// outline and a hollow triangle at each end (its length is the bar numbers under it).
+/// The loop brace (Live's): a thin filled strip along the bar row's foot, under the bar numbers so they stay readable
+/// (Leo 2026-12-03, "maybe loop slightly below not on top of timeline", "smaller and filled"): light blue while the
+/// loop plays, grey while off, the accent while it is picked for the arrows. Its length is the bar numbers over it.
 fn paint_brace(window: &mut Window, l: &crate::looping::Loop, picked: bool, a: f32, b: f32, oy: f32) {
-    // Over the bar row, behind its numbers (Logic's cycle area): see-through so the numbers read through it.
-    use crate::looping::MARKERS_H;
-    let (top, h) = (oy + MARKERS_H + 1.0, RULER_H - MARKERS_H - 2.0);
+    let (top, h) = (oy + RULER_H - 1.0 - LOOP_STRIP_H, LOOP_STRIP_H);
     let (a, b) = (a.round(), b.round());
-    window.paint_quad(fill(rect(a, top, b - a, h), if l.on { Hsla { a: 0.45, ..hex(theme::SEL_TIME) } } else { Hsla { a: 0.5, ..hex(theme::FILL_4_SOLID) } }));
-    outline(window, a, top, b - a, h, hex(if picked { theme::ACCENT } else { theme::EDGE }));
-    if b - a >= 2.0 * h {
-        let t = h - 4.0;
-        for (x0, dir) in [(a + 2.0, 1.0f32), (b - 2.0, -1.0)] {
-            let mut pb = gpui::PathBuilder::stroke(px(theme::LINE_W));
-            pb.move_to(point(px(x0), px(top + 2.0)));
-            pb.line_to(point(px(x0 + dir * t * 0.7), px(top + 2.0 + t / 2.0)));
-            pb.line_to(point(px(x0), px(top + 2.0 + t)));
-            pb.close();
-            if let Ok(p) = pb.build() { window.paint_path(p, hex(theme::EDGE)); }
-        }
-    }
+    let color = if picked { theme::ACCENT } else if l.on { theme::SEL_TIME } else { theme::FILL_4_SOLID };
+    window.paint_quad(fill(rect(a, top, (b - a).max(1.0), h), hex(color)));
 }
+/// The loop brace's height: below the bar numbers' glyphs, inside the row's foot where a drag draws a new loop.
+pub(crate) const LOOP_STRIP_H: f32 = 4.0;
 use crate::kit::toggle::tri;
 /// `s` in lines of at most `w` px, broken between words, at most `most` lines (the last takes the rest; a single word
 /// wider than `w` stays whole and the clip's edge cuts it). Never no line: an empty name is one empty line.
@@ -953,6 +948,9 @@ fn paint_clip(
     let vx1 = (x0 + cw).min(ax + aw);
     // A MIDI clip's name too long for its name bar wraps to more name-bar lines (CLAUDE.md "MIDI clips on the
     // timeline"; no "…"), at most as many as leave half the clip for the notes. The hit test reads the same height.
+    // The loop corner's words (LC6: ∞, or ×N on a looped clip) at the name bar's right end, when the clip shows its end.
+    let loop_mark = (!dim && !midi && c.hash.is_some() && cw >= editor_core::edit::LOOP_MIN && x0 + cw <= ax + aw)
+        .then(|| if c.repeats.is_empty() { "∞".to_string() } else { format!("×{}", c.repeats.len() + 1) });
     let names = if cw > 28.0 && vx1 > vx0 {
         let most = if midi { (((ch * 0.5 - NAME_H) / NAME_LINE).floor() as usize + 1).max(1) } else { 1 };
         wrap_lines(window, &clip_label(c), T_MICRO, (vx1 - vx0 - 8.0).max(1.0), most)
@@ -977,13 +975,19 @@ fn paint_clip(
     if vx1 <= vx0 {
         return;
     }
-    // Selected time inside the clip: its body solid light blue below the name bar, the waves and notes on top
-    // (canvas.ts drawSelTime; Leo 2026-10-28, "selected time is light blue with the grid through it").
+    // Selected time inside the clip: the whole clip's height solid light blue, name bar too, the waves and notes on
+    // top (Leo 2026-10-28, "selected time is light blue with the grid through it"; 2026-12-03, "selection is wrong i
+    // think": it left the name bar out and its ends didn't show on a light clip), its ends a 1 px accent line.
     if let Some((s0, e0)) = sel.filter(|_| !dim) {
         let bx = |b: f64| (ax as f64 + (b - left) * ppb64) as f32;
         let (a, b) = (bx(s0.max(c.start_beats)).max(vx0), bx(e0.min(c.start_beats + c.len_beats)).min(vx1));
         if b > a {
-            window.paint_quad(fill(rect(a, y0 + head, b - a, ch - head), hex(theme::SEL_TIME)));
+            window.paint_quad(fill(rect(a, y0, b - a, ch), hex(theme::SEL_TIME)));
+            for (edge, x) in [(s0, bx(s0).round()), (e0, bx(e0).round() - 1.0)] {
+                if edge > c.start_beats && edge < c.start_beats + c.len_beats && x >= vx0 && x < vx1 {
+                    window.paint_quad(fill(rect(x, y0, 1.0, ch), hex(theme::ACCENT)));
+                }
+            }
             // The grid through it, dark as on the web (canvas.ts drawSelTime: bars 30 %, beats 14 %), under the waves.
             // By the project's signatures, as the lanes' grid.
             let beat_at = |x: f32| left + (x - ax) as f64 / ppb64;
@@ -1040,12 +1044,14 @@ fn paint_clip(
         }
         // The loop corner (Logic's loop pointer): always drawn, so it can be found without hovering.
         let x1 = x0 + cw;
-        if !dim && !midi && c.hash.is_some() && cw >= editor_core::edit::LOOP_MIN && x1 <= ax + aw && !names.is_empty() {
+        // Only where the name leaves room for it: on a short clip the name wins and the two never print over each
+        // other (the corner still drags the loop out).
+        let name_w = names.first().map_or(0.0, |l| text_width(window, l, T_MICRO));
+        let mark = loop_mark.as_ref().filter(|_| !names.is_empty()).map(|w| (w, text_width(window, w, T_MICRO)));
+        if let Some((words, w)) = mark.filter(|(_, w)| vx0 + 4.0 + name_w + 4.0 + w + 4.0 <= x0 + cw) {
             // LC6 (Leo 2026-12-02 on the lab): ∞ on a clip that can loop, the count (×2) on a looped one, in the name's
             // ink a little stronger; the corner still drags the loop out.
-            let words = if c.repeats.is_empty() { "∞".to_string() } else { format!("×{}", c.repeats.len() + 1) };
-            let w = text_width(window, &words, T_MICRO);
-            text(window, cx, &words, x1 - w - 4.0, y0 + 2.0, T_MICRO, Hsla { a: 0.6, ..hex(ink) });
+            text(window, cx, words, x1 - w - 4.0, y0 + 2.0, T_MICRO, Hsla { a: 0.6, ..hex(ink) });
         }
         let by = y0 + head;
         let bh = ch - head;

@@ -297,7 +297,12 @@ follow, add one line here in the same PR.
   also too small" on the search).
 - The arrow cursor on buttons and controls, as on a Mac (Leo 2026-12-02, recs of the UI map); the pointing hand
   only on links. A muted or Inactive track's clips fade like a muted clip; selected time is solid light blue
-  inside clips, under the waveform.
+  inside clips, name bar included, under the waveform, its ends a 1 px accent line (Leo 2026-12-03, "selection is wrong").
+  Main's header is Live's: no plug-in lines, one fixed height, a click shows its chain in Track View (Leo 2026-12-03,
+  "do same as live do"). The overview has no playhead (Leo 2026-12-03).
+  The timeline's right-click menus (clip, range, lane) end with Live's grid section (Leo 2026-12-03, "we need grid
+  settings"): Snap to Grid, Adaptive Grid ▸, Fixed Grid ▸ (8/4/2 Bars, `Div::Bars`, outside Narrow/Widen's walk), Narrow,
+  Widen, Triplet.
 - Drop marks are 1 px of the accent color. Fade handles are Live-size, lime
   #8cff5a. Selected time is light blue with the grid through it. Hover is a
   very subtle brightness change. Scrollbars 4 px, square.
@@ -325,7 +330,7 @@ follow, add one line here in the same PR.
 - The time ruler (minutes and seconds) runs along the foot of the tracks under Main, as in Live (Leo 2026-12-03, "maybe
   time timeline indicators to the bottom?"; `draw::paint_time_foot`); the top ruler is
   two rows (Leo 2026-12-03, "make top ruler same size as time ruler", one 18 px row): sections, then the bar numbers
-  with the loop brace over them (a drag along the row's bottom 6 px draws a new loop, `looping::LOOP_BAND`), the
+  with the loop brace as a thin filled strip under them (Leo 2026-12-03, "loop slightly below", "smaller and filled": 4 px along the row's foot, grabbed and drawn in its bottom 6 px, `looping::LOOP_BAND`; the numbers above are the playhead's), the
   punch range, dropouts and a picture's timecode; no play strip.
 - Main's row (and its automation lanes) stays at the bottom of Arrangement
   View when the tracks don't all fit; with few tracks it sits under the last
