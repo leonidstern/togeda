@@ -10,6 +10,7 @@
 // - The round trip per block, in and out of process (median and worst).
 //
 //   remote-host-test [blocks]
+#include <unistd.h>
 #include <algorithm>
 #include <chrono>
 #include <cmath>
