@@ -329,15 +329,29 @@ std::vector<VendorFile> vendorPresetFiles(const VendorRoots& roots, const std::s
             std::error_code ec;
             for (fs::directory_iterator it(dir, fs::directory_options::skip_permission_denied, ec), end; !ec && it != end; it.increment(ec)) {
                 if (!it->is_directory(ec)) continue;
-                walk(it->path(), {".xml"}, limit, out, [&](const fs::path& p) {
-                    const std::string head = readHead(p, 600), tag = firstTag(head);
+                // Whose file it is, from its start: 1 the plug-in's, 0 not, -1 the start didn't say yet.
+                const auto whose = [&](const std::string& head, bool whole) {
+                    const std::string tag = firstTag(head);
+                    if (tag.empty()) return whole ? 0 : -1;
                     if (tag.rfind("<SSL_PRESET", 0) == 0) {
                         const auto pn = attr(tag, "PluginName");
-                        return pn && sameName(*pn, name);
+                        return pn && sameName(*pn, name) ? 1 : 0;
                     }
                     // The older kind (Drumstrip): the root named as the plug-in, its values in <Parameters>.
                     const size_t e = tag.find_first_of(" \t\r\n/>", 1);
-                    return e != npos && sameName(tag.substr(1, e - 1), name) && head.find("<Parameters") != npos;
+                    if (e == npos || !sameName(tag.substr(1, e - 1), name)) return 0;
+                    if (head.find("<Parameters") != npos) return 1;
+                    return whole ? 0 : -1;
+                };
+                walk(it->path(), {".xml"}, limit, out, [&](const fs::path& p) {
+                    // Most say it in their first 600 bytes; a long comment or header gets one more read of 64 KB.
+                    std::string head = readHead(p, 600);
+                    int w = whose(head, head.size() < 600);
+                    if (w < 0) {
+                        head = readHead(p, 64 * 1024);
+                        w = whose(head, true);
+                    }
+                    return w == 1;
                 });
             }
         }

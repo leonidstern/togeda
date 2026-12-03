@@ -177,7 +177,12 @@ int main() {
     auto ds = vendorPresetFiles(r, "Solid State Logic", "SSL Native Drumstrip");
     check(ds.size() == 1 && ds[0].name == "Snare - Crushed", "SSL's older presets by their root's name");
     NEED(ds, 1)
-    check(vendorPresetFiles(r, "Solid State Logic", "SSL Native Bus Compressor 2").size() == 2, "not another SSL plug-in's");
+    put(root / "Application Support/Solid State Logic/PlugIns/Presets/Drumstrip/Long Note.xml",
+        "<?xml version=\"1.0\"?>\n<!-- " + std::string(700, 'x') + " -->\n<Drumstrip><Parameters input=\"0.5\"/></Drumstrip>");
+    put(root / "Application Support/Solid State Logic/PlugIns/Presets/BusComp2/Long Head.xml",
+        "<!-- " + std::string(700, 'x') + " -->" + ssl);
+    check(vendorPresetFiles(r, "Solid State Logic", "SSL Native Drumstrip").size() == 2, "an SSL preset past a long comment is still listed");
+    check(vendorPresetFiles(r, "Solid State Logic", "SSL Native Bus Compressor 2").size() == 3, "not another SSL plug-in's");
     check(juceParamHash("input") == 100358090u && (juceParamHash("gateOn") & 0x7fffffffu) == 894455818u, "JUCE's parameter numbers (top bit off, as SSL gives them)");
     check(readVendorPreset(ds[0].path, v) && v.normalised && v.params.size() == 2, "older SSL preset read: values 0..1, no bypass");
     struct Strip : Fake {
