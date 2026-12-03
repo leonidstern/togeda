@@ -6331,6 +6331,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "serde_json",
+ "tempfile",
  "togeda-applink",
  "togeda-editor-core",
  "togeda-engine",

@@ -43,7 +43,9 @@ test_step() { step "$@" && TESTS_FAILED=1; return 0; }
 rust() {
   local pkgs=(-p togeda-project -p togeda-editor-core -p togeda-snapshot -p togeda-sync -p togeda-applink -p togeda-cli -p togeda-video)
   [ $DARWIN = 1 ] && pkgs+=(-p togeda-macshell)
-  cargo test --locked "${pkgs[@]}"
+  cargo test --locked "${pkgs[@]}" || return 1
+  # The small player heard through TOGEDA_OUT_WAV (no sound card needed), test plug-ins only.
+  TOGEDA_PLUGIN_FORMATS=test DAW_BRIDGE_FORMATS=test cargo test --locked -p togeda-play
 }
 gpui() { cargo test --locked -p gpui-timeline --lib --tests; }
 torture() { TORTURE_ROUNDS=${TORTURE_ROUNDS:-6000} cargo test --locked --release -p togeda-project --test midi_torture; }

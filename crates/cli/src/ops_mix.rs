@@ -491,7 +491,12 @@ pub(crate) fn put_notes(o: &mut Open, id: &str, add: &[Value], remove: &[String]
     let put: Vec<NotePut> = add.iter().enumerate().map(|(i, n)| to_note(n, i, o_ticks)).collect::<Result<_>>()?;
     let extent = put.iter().fold(None, |a: Option<(f64, f64)>, n| Some(a.map_or((n.t, n.t + n.d), |(s, e)| (s.max(n.t), e.max(n.t + n.d)))));
     let rm: Vec<String> = if clear { have.iter().map(|n| n.id.clone()).collect() } else { remove.to_vec() };
-    let (cname, tname, nl) = (c.name.clone(), tr.map(|t| t.name.clone()), c.nl);
+    // An alias group is held by any member locked for agents (ALIAS-6): name that one.
+    let held = if c.nl { Some(c) } else { c.alias.as_ref().and_then(|a| sg.clips.iter().find(|x| x.alias.as_ref() == Some(a) && x.nl)) };
+    let (cname, tname, nl) = match held {
+        Some(h) => (h.name.clone(), find_track(&sg, &h.span.t).ok().map(|t| t.name.clone()), true),
+        None => (c.name.clone(), tr.map(|t| t.name.clone()), false),
+    };
     drop(sg);
     let put: Vec<togeda_project::edit::notes2::NoteEdit> = put.into_iter().map(|n| togeda_project::edit::notes2::NoteEdit { id: None, p: n.p, t: n.t, d: n.d, v: n.v, lk: None, c: Some(n.c), r: Some(n.r), off: None, op: Some(n.op) }).collect();
     let done = o.ed.edit_notes_full(id, &put, &rm, false, true);
