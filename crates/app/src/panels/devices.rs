@@ -833,6 +833,8 @@ impl DevicePanel {
             "g" if cmd && k.modifiers.shift => { let u = self.sel.clone(); self.ungroup(u, cx) }
             "g" if cmd => { let u = self.sel.clone(); self.group(u, cx) }
             "escape" if self.looks.search.is_some() || self.looks.ask.is_some() => { self.looks.search = None; self.looks.ask = None; }
+            // Esc closes a device chat first (its × too), whether its field or a device has the keyboard.
+            "escape" if self.blank.is_some() => { self.blank = None; }
             "escape" => { self.sel.clear(); self.pick = None; }
             _ => return,
         }
@@ -1445,6 +1447,27 @@ mod tests {
         panel.update(cx, |p, cx| { let b = p.blank.as_mut().unwrap(); b.thread = Some(th); b.running = true; cx.notify(); });
         cx.run_until_parked();
         assert_eq!(panel.read_with(cx, |p, _| p.blank.as_ref().map(|b| (b.running, b.drawn_running))), Some((false, false)));
+    }
+
+    /// Esc closes a change chat even after a click on a device took the keyboard from its field (CodeRabbit on PR 689).
+    #[gpui::test]
+    fn esc_closes_the_change_chat_from_the_devices(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let file = editor_core::fixture::make_project(dir.path(), "Esc").unwrap().togeda;
+        let doc = cx.new(|_| super::super::Doc::open(&file, "anna").unwrap());
+        let track = doc.read_with(cx, |d, _| d.song.tracks.iter().find(|t| t.kind == "audio").map(|t| t.id.clone()).unwrap());
+        doc.update(cx, |d, cx| {
+            d.edit.ed.add_fx(&track, &project::edit::NewFx { key: "dev1".into(), plugin: editor_core::devices::PLUGIN_ID.into(), name: "Tape Wobble".into(), ..Default::default() }, true);
+            d.changed_quiet();
+            d.select_track(Some(track.clone()), cx);
+        });
+        let (panel, cx) = cx.add_window_view(|_, cx| DevicePanel::new(doc.clone(), cx));
+        panel.update(cx, |p, cx| p.change_device(&track, "dev1", cx)).unwrap();
+        cx.run_until_parked();
+        // A device was clicked: the panel has the keyboard, not the chat's field.
+        cx.update(|window, cx| { let h = panel.read(cx).focus.clone(); window.focus(&h, cx); });
+        cx.simulate_keystrokes("escape");
+        assert!(panel.read_with(cx, |p, _| p.blank.is_none()), "Esc closes the chat");
     }
 
     #[test]
