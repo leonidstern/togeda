@@ -8,11 +8,13 @@
 //! name <text>              by <text>          version <n>         tail <seconds>
 //! kind instrument          voices <n>         (instruments only: notes in, as many voices as it plays at once)
 //! kind midi                                    (MIDI devices: `rule` and `arp` nodes, no `output`)
+//! kind modulator                               (passes its sound through: only `mod` outputs, no `output`)
 //! param <id> <min> <max> <default> <lin|log> <steps> <unit|-> <label…>
 //! choice <text>            (a choice of the param above)
 //! node <kind> <option>     (option: a filter's type, an lfo's shape, a delay's longest time in ms…; `-` none)
 //! in <slot> <rpn…>         (an input of the node above)
 //! output <node>
+//! mod <name> <rpn…>        (a modulation output, -1..1, read every 128 samples: it moves knobs it is mapped to)
 //! values <v0> <v1> …       (normalised; only in saved settings)
 //! source                   (the rest is the device file itself)
 //! ```
@@ -81,6 +83,8 @@ pub struct Device {
     /// In the order they run.
     pub blocks: Vec<Block>,
     pub output: usize,
+    /// Modulation outputs (DEV-13): name and expr, -1..1, mapped to other plug-ins' knobs on the track.
+    pub mods: Vec<(String, expr::Ast)>,
     pub tail: f64,
     pub cost_ns: f64,
     pub source: String,
@@ -152,7 +156,7 @@ pub fn read(src: &str) -> Result<Device, String> {
         match line { Some(n) => format!("line {n}: {}", e.message()), None => e.message().to_string() }
     })?;
     for k in doc.keys() {
-        if !["format", "name", "kind", "voices", "version", "by", "about", "params", "groups", "blocks", "notes", "arp"].contains(&k.as_str()) {
+        if !["format", "name", "kind", "voices", "version", "by", "about", "params", "groups", "blocks", "notes", "arp", "mods"].contains(&k.as_str()) {
             return Err(at(src, k, format!("unknown key `{k}`")));
         }
     }
@@ -166,8 +170,8 @@ pub fn read(src: &str) -> Result<Device, String> {
         Some(v) => v.as_str().map(str::to_string).ok_or_else(|| at(src, "kind", "kind is a word: effect or instrument".into()))?,
     };
     match kind.as_str() {
-        "effect" | "instrument" | "midi" => {}
-        k => return Err(at(src, "kind", format!("unknown kind `{k}` (effect, instrument or midi)"))),
+        "effect" | "instrument" | "midi" | "modulator" => {}
+        k => return Err(at(src, "kind", format!("unknown kind `{k}` (effect, instrument, midi or modulator)"))),
     }
     let inst = kind == "instrument";
     let voices = match doc.get("voices") {
@@ -176,6 +180,8 @@ pub fn read(src: &str) -> Result<Device, String> {
         Some(v) => v.as_integer().filter(|n| (1..=MAX_VOICES).contains(n)).ok_or_else(|| at(src, "voices", format!("voices is a whole number from 1 to {MAX_VOICES}")))? as usize,
     };
     let midi = kind == "midi";
+    let modulator = kind == "modulator";
+    if (inst || midi) && doc.contains_key("mods") { return Err(at(src, "mods", "`[mods]` are an effect's or a modulator's".into())); }
     let taken = |n: &str| RESERVED.contains(&n) || (inst && VOICE_NAMES.contains(&n)) || (midi && NOTE_NAMES.contains(&n));
     let version = match doc.get("version") {
         None => 1,
@@ -243,13 +249,18 @@ pub fn read(src: &str) -> Result<Device, String> {
         let (blocks, cost) = midi_rules(src, &doc, &params)?;
         return Ok(Device {
             name: one_line(name), kind, voices: 1, version, by: one_line(s("by").unwrap_or_default()), about: one_line(s("about").unwrap_or_default()),
-            params, groups, output: blocks.len(), blocks, tail: 0.0, cost_ns: cost, source: src.to_string(),
+            params, groups, output: blocks.len(), blocks, mods: vec![], tail: 0.0, cost_ns: cost, source: src.to_string(),
         });
     }
     if doc.contains_key("notes") || doc.contains_key("arp") { return Err(at(src, "notes", "`[[notes]]` and `[arp]` are a MIDI device's (kind = \"midi\")".into())); }
 
     // Blocks.
-    let bt = doc.get("blocks").and_then(Value::as_table).ok_or("the device has no `[blocks]`")?;
+    let empty = toml::Table::new();
+    let bt = match doc.get("blocks") {
+        Some(b) => b.as_table().ok_or_else(|| at(src, "blocks", "`blocks` must be a table".into()))?,
+        None if modulator => &empty,
+        None => return Err("the device has no `[blocks]`".into()),
+    };
     if bt.len() > MAX_BLOCKS { return Err(format!("{} blocks, at most {MAX_BLOCKS}", bt.len())); }
     let mut blocks: Vec<Block> = Vec::new();
     let pnames: BTreeSet<&str> = params.iter().map(|p| p.id.as_str()).collect();
@@ -296,7 +307,9 @@ pub fn read(src: &str) -> Result<Device, String> {
         }
         blocks.push(Block { name: bname.clone(), kind: kname.to_string(), option, inputs });
     }
-    let Some(out_i) = blocks.iter().position(|b| b.name == "out") else { return Err("the device needs a block called `out`: what it plays".into()) };
+    let out_i = blocks.iter().position(|b| b.name == "out");
+    if modulator && out_i.is_some() { return Err(at(src, "out", "a modulator passes its sound through: it has no `out` block".into())); }
+    if !modulator && out_i.is_none() { return Err("the device needs a block called `out`: what it plays".into()); }
 
     // Names in exprs, and the order blocks run in: a block runs after the blocks it reads, except a delay's inputs
     // (a delay plays what it was given before, so feedback through a delay is fine).
@@ -336,7 +349,28 @@ pub fn read(src: &str) -> Result<Device, String> {
         }
     }
     let blocks: Vec<Block> = order.iter().map(|&i| blocks[i].clone()).collect();
-    let output = order.iter().position(|&i| i == out_i).unwrap();
+    let output = out_i.map(|o| order.iter().position(|&i| i == o).unwrap()).unwrap_or(blocks.len());
+
+    // Modulation outputs (DEV-13): read after the blocks, every 128 samples.
+    let mut mods = Vec::new();
+    if let Some(m) = doc.get("mods") {
+        let m = m.as_table().ok_or_else(|| at(src, "mods", "`mods` is a table of name = \"expr\"".into()))?;
+        for (mname, v) in m {
+            let e = |x: String| at(src, mname, format!("mod `{mname}`: {x}"));
+            if !ok_name(mname) { return Err(e("names are lowercase letters, digits and _".into())); }
+            let text = match v { Value::String(s) => s.clone(), v => num(v).map(|n| format!("{n}")).ok_or_else(|| e("is a number or an expr in quotes".into()))? };
+            let ast = expr::parse(&text).map_err(e)?;
+            let mut ns = Vec::new();
+            expr::names(&ast, &mut ns);
+            for n in ns {
+                if pnames.contains(n.as_str()) || bidx.contains_key(n.as_str()) || ["in", "sidechain", "sr", "beat", "pi"].contains(&n.as_str()) { continue; }
+                return Err(e(format!("unknown name `{n}`")));
+            }
+            mods.push((mname.clone(), ast));
+        }
+    }
+    if mods.len() > MAX_MODS { return Err(at(src, "mods", format!("{} mods, at most {MAX_MODS}", mods.len()))); }
+    if modulator && mods.is_empty() { return Err("a modulator needs `[mods]`: what it moves knobs with".into()); }
 
     // CPU estimate (DEV-4).
     let mut cost = 0.0;
@@ -344,6 +378,7 @@ pub fn read(src: &str) -> Result<Device, String> {
         cost += 2.0 * KINDS.iter().find(|k| k.name == b.kind).unwrap().cost;
         for (_, a) in &b.inputs { cost += 2.0 * EXPR_NS * nodes(a) as f64; }
     }
+    for (_, a) in &mods { cost += EXPR_NS * nodes(a) as f64 / 128.0; }
     // An instrument runs the graph once a voice and stands in for a whole synth: four times an effect's share.
     cost *= voices as f64;
     let (budget, most) = if inst { (BUDGET_NS * 4.0, 20.0) } else { (BUDGET_NS, 5.0) };
@@ -362,14 +397,18 @@ pub fn read(src: &str) -> Result<Device, String> {
                 expr::rpn(a, &name).map_err(|m| at(src, &b.name, format!("block `{}`: {iname}: {m}", b.name)))?;
             }
         }
+        for (mname, a) in &mods { expr::rpn(a, &name).map_err(|m| at(src, mname, format!("mod `{mname}`: {m}")))?; }
     }
 
     let tail = blocks.iter().filter(|b| ["delay", "comb", "allpass"].contains(&b.kind.as_str())).map(|b| b.option.parse::<f64>().unwrap_or(0.0) / 1000.0 + 2.0).fold(0.0, f64::max).min(10.0);
     Ok(Device {
         name: one_line(name), kind, voices, version, by: one_line(s("by").unwrap_or_default()), about: one_line(s("about").unwrap_or_default()),
-        params, groups, blocks, output, tail, cost_ns: cost, source: src.to_string(),
+        params, groups, blocks, output, mods, tail, cost_ns: cost, source: src.to_string(),
     })
 }
+
+/// Modulation outputs a device may have.
+pub const MAX_MODS: usize = 8;
 
 /// Names a MIDI device's exprs read for each played note: its pitch (MIDI number), velocity (0..1), which repeat
 /// of a rule this is (0..), a fresh random number (0..1) and the song position in quarter notes.
@@ -470,7 +509,7 @@ impl Device {
         let name = |n: &str| namer(n, &pidx, &bidx);
         let mut o = format!("TDV1\nname {}\nby {}\nversion {}\ntail {}\n", self.name, self.by, self.version, self.tail);
         if self.kind == "instrument" { o += &format!("kind instrument\nvoices {}\n", self.voices); }
-        if self.kind == "midi" { o += "kind midi\n"; }
+        if self.kind == "midi" || self.kind == "modulator" { o += &format!("kind {}\n", self.kind); }
         for p in &self.params {
             o += &format!("param {} {} {} {} {} {} {} {}\n", p.id, p.min, p.max, p.default, if p.log { "log" } else { "lin" }, p.steps, if p.unit.is_empty() { "-" } else { &p.unit }, p.label);
             for c in &p.choices { o += &format!("choice {c}\n"); }
@@ -482,7 +521,11 @@ impl Device {
                 o += &format!("in {slot} {}\n", t.join(" "));
             }
         }
-        if self.kind != "midi" { o += &format!("output {}\n", self.output); }
+        if self.output < self.blocks.len() && self.kind != "midi" { o += &format!("output {}\n", self.output); }
+        for (mname, a) in &self.mods {
+            let (t, _) = expr::rpn(a, &name).expect("checked by read");
+            o += &format!("mod {mname} {}\n", t.join(" "));
+        }
         if let Some(v) = values { o += &format!("values {}\n", v.iter().map(|x| format!("{x}")).collect::<Vec<_>>().join(" ")); }
         o += "source\n";
         o += &self.source;
@@ -647,6 +690,23 @@ when = "rand < 0.9"
 order = "updown"
 rate = 0.25
 "#;
+
+    #[test]
+    fn a_modulator_passes_its_sound_and_writes_mod_outputs() {
+        let src = "name = \"Wobble\"\nkind = \"modulator\"\n[params]\nrate = { range = [0.1, 10], default = 2 }\n[blocks]\nl = { kind = \"lfo\", rate = \"rate\" }\n[mods]\nwobble = \"l\"\nslow = \"sin(beat * pi / 8)\"\n";
+        let d = read(src).unwrap();
+        assert_eq!(d.mods.len(), 2);
+        let p = d.program(None);
+        assert!(p.contains("kind modulator\n") && !p.contains("\noutput "), "{p}");
+        assert!(p.contains("\nmod slow ") && p.contains("\nmod wobble n0\n"), "{p}");
+        assert!(read("name = \"X\"\nkind = \"modulator\"\n").unwrap_err().contains("needs `[mods]`"));
+        assert!(read("name = \"X\"\nkind = \"modulator\"\n[blocks]\nout = { kind = \"gain\" }\n[mods]\na = 0\n").unwrap_err().contains("no `out`"));
+        assert!(read("name = \"X\"\n[blocks]\nout = { kind = \"gain\" }\n[mods]\na = \"nope\"\n").unwrap_err().contains("unknown name `nope`"));
+        // An effect may have mods too: its own sound and knobs it moves elsewhere.
+        let fx = read("name = \"X\"\n[blocks]\nenv = { kind = \"follower\" }\nout = { kind = \"gain\" }\n[mods]\nlevel = \"env\"\n").unwrap();
+        assert!(fx.program(None).contains("\noutput "));
+        assert!(read("name = \"X\"\nkind = \"instrument\"\n[blocks]\nout = { kind = \"osc\" }\n[mods]\na = 0\n").is_err());
+    }
 
     #[test]
     fn a_midi_device_turns_each_note_into_rules() {

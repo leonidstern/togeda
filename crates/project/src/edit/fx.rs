@@ -10,6 +10,21 @@ use std::collections::BTreeMap;
 /// A MIDI device (user devices, DEV-12): the slot's `notefx` key.
 pub fn is_note_fx(s: &FxSlot) -> bool { s.extra.get("notefx").and_then(|v| v.as_bool()) == Some(true) }
 
+/// One knob a device's modulation output moves (user devices, DEV-13): the source slot's key
+/// `mod:<output>:<slot>:<param id>` = depth (-1..1). The knob turns to its own value plus depth × the output (-1..1).
+#[derive(Clone, Debug, PartialEq)]
+pub struct ModMap { pub output: String, pub slot: String, pub param: String, pub depth: f64 }
+
+/// A slot's modulation maps, in key order.
+pub fn mod_maps(s: &FxSlot) -> Vec<ModMap> {
+    s.extra.iter().filter_map(|(k, v)| {
+        let (output, rest) = k.strip_prefix("mod:")?.split_once(':')?;
+        let (slot, param) = rest.split_once(':')?;
+        let depth = v.as_f64()?;
+        (!output.is_empty() && !slot.is_empty() && !param.is_empty()).then(|| ModMap { output: output.into(), slot: slot.into(), param: param.into(), depth: depth.clamp(-1.0, 1.0) })
+    }).collect()
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct NewFx { pub key: String, pub plugin: String, pub name: String, pub vendor: String, pub format: String, pub inst: bool }
 
@@ -127,6 +142,28 @@ impl Editor {
         if commit { self.commit(); } else { self.touch(); }
         true
     }
+    /// Maps (or with `depth` None, unmaps) a device's modulation output `output` to a knob of another slot on the same
+    /// track (DEV-13). A slot can't move its own knobs.
+    pub fn set_fx_mod(&mut self, track: &str, key: &str, output: &str, slot: &str, param: &str, depth: Option<f64>, commit: bool) -> bool {
+        if self.shut(track) || key == slot || output.contains(':') || slot.contains(':') || output.is_empty() || param.is_empty() { return false; }
+        let Some(d) = self.fx_node(track) else { return false };
+        let Some(m) = Self::fx_map(&d, key) else { return false };
+        if depth.is_some() && Self::fx_map(&d, slot).is_none() { return false; }
+        let k = format!("mod:{output}:{slot}:{param}");
+        match depth {
+            Some(v) => { m.insert(&k, lnum(v.clamp(-1.0, 1.0))).unwrap(); }
+            None => { if m.get(&k).is_none() { return false; } m.delete(&k).unwrap(); }
+        }
+        if commit { self.commit(); } else { self.touch(); }
+        true
+    }
+    /// Parameters a device moves (DEV-13): like a lane's, their kept values stay what the person set, never what the
+    /// modulation turned them to.
+    fn modded_params(&self, track: &str, key: &str) -> std::collections::HashSet<String> {
+        let s = self.song();
+        let Some(t) = s.tracks.iter().chain(s.returns.iter()).chain(s.main.iter()).find(|t| t.id == track) else { return Default::default() };
+        t.fx.iter().flat_map(mod_maps).filter(|m| m.slot == key).map(|m| m.param).collect()
+    }
     /// MIDI devices play first, in their order, then everything else in its order: a drag or a new instrument never
     /// leaves one after the instrument it plays into.
     pub(crate) fn settle_note_fx(d: &LoroMap) {
@@ -233,6 +270,16 @@ impl Editor {
             m.insert("pos", lnum(end + 1.0 + n as f64)).unwrap();
             if let Some(r) = &new_rack { m.insert("rack", r.as_str()).unwrap(); }
             fresh.push((s.key.clone(), nk));
+        }
+        // A device's modulation maps follow the slots copied with it; a map to a slot left behind goes.
+        for (_, nk) in &fresh {
+            let Some(m) = Self::fx_map(&dst, nk) else { continue };
+            for k in m.keys().map(|k| k.to_string()).filter(|k| k.starts_with("mod:")).collect::<Vec<_>>() {
+                let Some(ValueOrContainer::Value(v)) = m.get(&k) else { continue };
+                m.delete(&k).unwrap();
+                let parts = k["mod:".len()..].split_once(':').and_then(|(o, r)| r.split_once(':').map(|(sl, p)| (o, sl, p)));
+                if let Some((o, sl, p)) = parts { if let Some((_, n)) = fresh.iter().find(|(old, _)| old == sl) { m.insert(&format!("mod:{o}:{n}:{p}"), v).unwrap(); } }
+            }
         }
         if let (Some(r), Some(nr)) = (rack_id, &new_rack) {
             if let Some(old) = Self::rack_map(&src, r) {
@@ -392,7 +439,8 @@ impl Editor {
     /// big to keep inline.
     pub fn set_fx_state(&mut self, track: &str, key: &str, plugin: &str, state: &str, params: &[FxParam]) -> bool {
         if self.shut(track) { return true; }
-        let laned = self.laned_params(track, key);
+        let mut laned = self.laned_params(track, key);
+        laned.extend(self.modded_params(track, key));
         let Some(m) = self.fx_node(track).and_then(|d| Self::fx_map(&d, key)) else { return true };
         if getstr(&m, "plugin").as_deref() != Some(plugin) { return true; }
         let kit = truthy(getv(&m, "kit"));
@@ -415,7 +463,8 @@ impl Editor {
     /// older inline blob is dropped (model.ts setFxStateHash).
     pub fn set_fx_state_hash(&mut self, track: &str, key: &str, plugin: &str, hash: &str, params: &[FxParam]) {
         if self.shut(track) { return; }
-        let laned = self.laned_params(track, key);
+        let mut laned = self.laned_params(track, key);
+        laned.extend(self.modded_params(track, key));
         let Some(m) = self.fx_node(track).and_then(|d| Self::fx_map(&d, key)) else { return };
         if getstr(&m, "plugin").as_deref() != Some(plugin) { return; }
         let info = fx_info(params);

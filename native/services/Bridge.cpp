@@ -718,7 +718,13 @@ std::string Bridge::chainPrintKey(const json& spec) {
         what["slots"].push_back({{"plugin", plugin}, {"version", d->version}, {"bypass", sl.value("bypass", false)},
                                  {"state", sl.contains("state") ? sl["state"] : json()}, {"params", sl.contains("params") ? sl["params"] : json()},
                                  {"auto", sl.contains("auto") ? sl["auto"] : json()}});
+        if (sl.contains("mods") && sl["mods"].is_array() && !sl["mods"].empty()) what["slots"].back()["mods"] = sl["mods"];
     }
+    // A device's modulation (DEV-13) names slots by key: only then do keys count, so other chains' keys stay as they were.
+    bool mods = false;
+    for (const auto& sl : what["slots"]) mods = mods || sl.contains("mods");
+    if (mods)
+        for (size_t i = 0; i < what["slots"].size(); ++i) what["slots"][i]["key"] = str(spec["slots"][i], "key", 100);
     return sha256Hex("print-chain|" + what.dump());  // objects dump with their keys sorted
 }
 
@@ -3815,6 +3821,19 @@ void Bridge::applyChain(const SessionPtr& sp, const std::string& track) {
         it = wanted ? std::next(it) : ts.ready.erase(it);
     }
     ts.chain->setSlots(std::move(next));
+    // Devices' modulation (DEV-13): each slot's `mods`, [{output, to, param, depth, base}].
+    std::vector<Chain::ModLink> links;
+    for (const auto& sl : slots) {
+        if (!sl.is_object() || !sl.contains("mods") || !sl["mods"].is_array()) continue;
+        for (const auto& m : sl["mods"]) {
+            if (!m.is_object() || links.size() >= 256) continue;
+            Chain::ModLink l{str(sl, "key", 100), str(m, "output", 40), str(m, "to", 100), str(m, "param", 200)};
+            l.depth = m.contains("depth") && m["depth"].is_number() ? std::clamp(m["depth"].get<float>(), -1.0f, 1.0f) : 0.0f;
+            if (m.contains("base") && m["base"].is_number()) l.base = std::clamp(m["base"].get<float>(), 0.0f, 1.0f);
+            links.push_back(std::move(l));
+        }
+    }
+    ts.chain->setMods(std::move(links));
     send(s, {{"t", "chain"}, {"track", track}, {"stream", ts.chain->stream()}, {"latency", ts.chain->latency()},
              {"realign", true}, {"lead", ts.chain->lead()}, {"slots", statuses}});
     if (platform_.changed) platform_.changed();

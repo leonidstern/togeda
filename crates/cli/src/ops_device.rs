@@ -43,9 +43,10 @@ fn summary(d: &Device) -> String {
         let arp = d.blocks.iter().find(|b| b.kind == "arp").map_or(String::new(), |b| format!(", an arp ({})", b.option));
         return format!("{} v{}: MIDI device, {rules} note rules{arp}, {} knobs ({knobs})", d.name, d.version, d.params.len());
     }
-    let voices = if d.kind == "instrument" { format!("instrument, {} voices, ", d.voices) } else { String::new() };
+    let voices = match d.kind.as_str() { "instrument" => format!("instrument, {} voices, ", d.voices), "modulator" => "modulator (its sound passes through), ".into(), _ => String::new() };
+    let outs = if d.mods.is_empty() { String::new() } else { format!(", outputs {} (togeda device … map)", d.mods.iter().map(|m| m.0.as_str()).collect::<Vec<_>>().join(", ")) };
     format!("{} v{}: {voices}{} blocks, {} knobs ({knobs}), about {:.1} % of a core at 48 kHz", d.name, d.version, d.blocks.len(), d.params.len(),
-        d.cost_ns / device::BUDGET_NS * 5.0)
+        d.cost_ns / device::BUDGET_NS * 5.0) + &outs
 }
 
 /// What the slot's settings say: the program text (with the engine's values once it has written them).
@@ -138,6 +139,40 @@ fn device_op(o: &mut Open, a: &Args) -> Result<Out> {
             let (to, said) = device::save_to(&library_dir(), &src).map_err(|e| anyhow!("{e}"))?;
             t(format!("{said}: {}", to.display()))
         }
+        "map" | "unmap" => {
+            // A device's modulation output moves a knob of another plug-in on the track (DEV-13).
+            let tr_now = cur(o);
+            let s = device_slot(&tr_now, args.first().map_or("", |x| x))?.clone();
+            let p = program_of(o, &s).ok_or_else(|| anyhow!("{} has no device file saved yet", s.name))?;
+            let d = device::source_of(&p).and_then(|x| device::read(x).ok()).ok_or_else(|| anyhow!("{} has no device file saved", s.name))?;
+            let usage = || anyhow!("device <project> <track> {action} <n> <output> <plug-in>/<parameter>{}", if action == "map" { " [--depth -1..1]" } else { "" });
+            let maps = togeda_project::edit::mod_maps(&s);
+            if action == "unmap" && args.len() < 2 {
+                for m in &maps { o.ed.set_fx_mod(&tid, &s.key, &m.output, &m.slot, &m.param, None, false); }
+                o.ed.commit();
+                return t(format!("{} moves no knobs now", s.name));
+            }
+            let output = args.get(1).ok_or_else(usage)?;
+            if !d.mods.iter().any(|(n, _)| n == output) {
+                bail!("{} has no output {output}; its outputs: {}", d.name, if d.mods.is_empty() { "none (add [mods] to its file)".to_string() } else { d.mods.iter().map(|m| m.0.clone()).collect::<Vec<_>>().join(", ") });
+            }
+            let (pl, param) = args.get(2).and_then(|x| x.rsplit_once('/')).ok_or_else(usage)?;
+            let to = crate::ops_fx::slot(&tr_now, pl)?.clone();
+            if to.key == s.key { bail!("a device can't move its own knobs"); }
+            let infos: Vec<(String, String)> = to.info.as_ref().and_then(|i| i.as_array()).map(|a| a.iter().map(|p| (p["id"].as_str().unwrap_or("").to_string(), p["name"].as_str().unwrap_or("").to_string())).collect()).unwrap_or_default();
+            let id = infos.iter().find(|(i, n)| i == param || n.eq_ignore_ascii_case(param)).map(|(i, _)| i.clone())
+                .or_else(|| to.params.contains_key(param).then(|| param.to_string()))
+                .ok_or_else(|| anyhow!("{} has no parameter {param}{}", to.name, if infos.is_empty() { " (run `togeda fx … show` once so its parameters are read)".to_string() } else { format!("; it has: {}", infos.iter().take(24).map(|x| x.1.clone()).collect::<Vec<_>>().join(", ")) }))?;
+            let name = infos.iter().find(|(i, _)| *i == id).map_or(id.clone(), |x| x.1.clone());
+            if action == "unmap" {
+                if !o.ed.set_fx_mod(&tid, &s.key, output, &to.key, &id, None, true) { bail!("{output} doesn't move {}/{name}", to.name); }
+                return t(format!("{} {output} no longer moves {}/{name}", s.name, to.name));
+            }
+            let depth = match a.str("depth") { Some(v) => num_of(&v, "depth")?, None => 0.5 };
+            if !(-1.0..=1.0).contains(&depth) { bail!("--depth goes from -1 to 1"); }
+            if !o.ed.set_fx_mod(&tid, &s.key, output, &to.key, &id, Some(depth), true) { bail!("couldn't map it"); }
+            t(format!("{} {output} moves {}/{name} by {depth:+} of its range", s.name, to.name))
+        }
         "show" | "export" => {
             o.read_only = action == "show";
             let s = device_slot(&cur(o), args.first().map_or("", |x| x))?.clone();
@@ -227,9 +262,9 @@ pub fn global(rest: &[String]) -> Option<Result<String>> {
 pub fn is_device_file(p: &Path) -> bool { p.extension().is_some_and(|x| x == "togeda-device") }
 
 pub const OPS_DEVICE: &[Op] = &[
-    Op { name: "device", usage: "device <project> <track|main> add <file|name> [--at n] | edit <n> <file> | show <n> | export <n> <file> | save <n>;  device check <file> [--program] | blocks | test <file> [--in <audio>] [--out <wav>] [--bpm n] | save <file> | list",
+    Op { name: "device", usage: "device <project> <track|main> add <file|name> [--at n] | edit <n> <file> | show <n> | export <n> <file> | save <n> | map <n> <output> <plug-in>/<parameter> [--depth v] | unmap <n> [<output> <plug-in>/<parameter>];  device check <file> [--program] | blocks | test <file> [--in <audio>] [--out <wav>] [--bpm n] | save <file> | list",
         write: true,
-        help: "user devices (Max for Live style effects, instruments and MIDI devices written as a .togeda-device file: Togeda's blocks plus one-sample math, knobs from its params): add one to a track (kept in the project), replace it with a new version (knobs keep their settings), print its file, save it to My Devices; without a project: check a file, list the blocks and expr functions, hear it (`test`: level, DC, ring, CPU; an instrument plays a test phrase; --out writes what it played), save it to My Devices, list My Devices",
+        help: "user devices (Max for Live style effects, instruments, MIDI devices and modulators written as a .togeda-device file: Togeda's blocks plus one-sample math, knobs from its params): add one to a track (kept in the project), replace it with a new version (knobs keep their settings), print its file, save it to My Devices, map a device's modulation output to another plug-in's knob on the track (--depth -1..1 of its range, around the knob's own value; unmap); without a project: check a file, list the blocks and expr functions, hear it (`test`: level, DC, ring, CPU; an instrument plays a test phrase; --out writes what it played), save it to My Devices, list My Devices",
         run: device_op },
 ];
 

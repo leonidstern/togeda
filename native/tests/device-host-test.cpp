@@ -272,6 +272,32 @@ int main() {
             check(after == 0, "the arp stops when the keys are let go");
         }
     }
+    {  // ---- a modulator: its sound passes, its outputs come a step every 128 frames (DEV-13) ----
+        const std::string m =
+            "TDV1\nname Wob\nkind modulator\nnode lfo saw\nin 0 k93.75\nin 1 k0\nin 2 k0\n"
+            "mod saw n0\nmod big n0 k4 *\nsource\n";
+        auto p = makeDevice(m, 48000, 512, err);
+        check(p && p->mods() == 2 && p->modIndex("big") == 1 && p->modIndex("nope") < 0, "a modulator loads with its outputs");
+        if (p) {
+            std::vector<float> l(512, 0.3f), r(512, -0.3f);
+            BlockTime t;
+            t.rate = 48000;
+            p->process(l.data(), r.data(), 512, t);
+            float out[kMaxMods * kModSteps] = {};
+            const int n = p->modOut(out, kMaxMods, kModSteps);
+            check(n == 4 && l[511] == 0.3f && r[0] == -0.3f, "four steps for 512 frames, the sound untouched");
+            // A saw at 93.75 Hz rises over 512 frames: each step higher than the last; the second output clamps at 1.
+            check(out[1] > out[0] && out[2] > out[1] && out[3] > out[2], "the steps follow the lfo");
+            check(out[kModSteps + 3] == 1.0f && std::fabs(out[kModSteps] - std::clamp(out[0] * 4, -1.0f, 1.0f)) < 1e-6f, "outputs are clamped to -1..1");
+            check(p->modOut(out, kMaxMods, kModSteps) == 0, "a step is handed over once");
+            std::vector<float> a(128), b(128);
+            for (int i = 0; i < 4; ++i) p->process(a.data() + 0, b.data(), 128, t);
+            check(p->modOut(out, kMaxMods, kModSteps) == 4, "blocks cut in 128-frame parts add up");
+        }
+        check(!makeDevice("TDV1\nkind modulator\nnode lfo sine\nin 0 k1\nin 1 k0\nin 2 k0\nsource\n", 48000, 512, err), "a modulator with no mods is refused");
+        check(!makeDevice("TDV1\nkind instrument\nnode osc sine\nin 0 vf\nin 1 k0.5\nin 2 k0\noutput 0\nmod a k1\nsource\n", 48000, 512, err), "an instrument with mods is refused");
+        check(!makeDevice("TDV1\nnode gain -\nin 0 i\nin 1 k0\noutput 0\nmod a vn\nsource\n", 48000, 512, err), "a mod can't read a note");
+    }
     std::printf(failures ? "%d failed\n" : "all passed\n", failures);
     return failures ? 1 : 0;
 }

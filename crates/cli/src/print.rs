@@ -274,8 +274,17 @@ pub fn slots_of(o: &Open, s: &Song, t: &Track, upto: Option<(usize, bool)>) -> R
         let bypass = match upto { Some((u, force)) => i > u || ((i < u || !force) && fx_off(t, sl)), None => fx_off(t, sl) };
         let a = auto.iter().find(|e| e.0 == sl.key).map_or(J::Obj(vec![]), |e| J::Obj(e.1.clone()));
         let params = J::Obj(js_key_order(sl.params.keys()).into_iter().map(|k| (k.clone(), J::Num(sl.params[k]))).collect());
-        Ok(obj(vec![("key", s_(&sl.key)), ("plugin", s_(&sl.plugin)), ("bypass", J::Bool(bypass)), ("by", s_(&sl.by)), ("params", params), ("auto", a),
-            ("state", crate::ops_fx::slot_state(o, sl)?.map_or(J::Null, J::Str))]))
+        let mut fields = vec![("key", s_(&sl.key)), ("plugin", s_(&sl.plugin)), ("bypass", J::Bool(bypass)), ("by", s_(&sl.by)), ("params", params), ("auto", a),
+            ("state", crate::ops_fx::slot_state(o, sl)?.map_or(J::Null, J::Str))];
+        // A device's modulation (DEV-13), as the editor sends it (chains.rs `mods_of`); left out when none.
+        let mods: Vec<J> = togeda_project::edit::mod_maps(sl).into_iter().filter_map(|m| {
+            let to = t.fx.iter().find(|x| x.key == m.slot)?;
+            let mut f = vec![("output", s_(&m.output)), ("to", s_(&m.slot)), ("param", s_(&m.param)), ("depth", J::Num(m.depth))];
+            if let Some(b) = to.params.get(&m.param) { f.push(("base", J::Num(*b))); }
+            Some(obj(f))
+        }).collect();
+        if !mods.is_empty() { fields.push(("mods", J::Arr(mods))); }
+        Ok(obj(fields))
     }).collect()
 }
 fn s_(t: &str) -> J { J::Str(t.into()) }

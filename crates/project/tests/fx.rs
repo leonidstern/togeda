@@ -54,6 +54,26 @@ fn midi_devices_play_first_and_stay_ahead_of_the_instrument() {
 }
 
 #[test]
+fn a_device_moves_knobs_it_is_mapped_to_and_their_kept_values_stay() {
+    // DEV-13: `mod:<output>:<slot>:<param>` on the device's slot; a read of the moved plug-in never keeps a moved value.
+    use togeda_project::edit::{mod_maps, FxParam, ModMap};
+    let mut ed = open(1);
+    ed.set_fx_param(VOX, "51eq", "freq", 0.25, true);
+    assert!(ed.set_fx_mod(VOX, "51comp", "wobble", "51eq", "freq", Some(0.5), true));
+    assert!(!ed.set_fx_mod(VOX, "51comp", "wobble", "51comp", "ratio", Some(0.5), true), "not its own knobs");
+    assert!(!ed.set_fx_mod(VOX, "51comp", "wobble", "nope", "freq", Some(0.5), true));
+    ed.set_fx_mod(VOX, "51comp", "wobble", "51eq", "freq", Some(3.0), true);
+    let comp = track(&ed, VOX).fx.into_iter().find(|s| s.key == "51comp").unwrap();
+    assert_eq!(mod_maps(&comp), vec![ModMap { output: "wobble".into(), slot: "51eq".into(), param: "freq".into(), depth: 1.0 }]);
+    let eq = track(&ed, VOX).fx.into_iter().find(|s| s.key == "51eq").unwrap();
+    let moved = [FxParam { id: "freq".into(), v: 0.9, ..Default::default() }];
+    ed.set_fx_state(VOX, "51eq", &eq.plugin, "", &moved);
+    assert_eq!(track(&ed, VOX).fx.iter().find(|s| s.key == "51eq").unwrap().params.get("freq"), Some(&0.25));
+    assert!(ed.set_fx_mod(VOX, "51comp", "wobble", "51eq", "freq", None, true));
+    assert!(mod_maps(&track(&ed, VOX).fx.into_iter().find(|s| s.key == "51comp").unwrap()).is_empty());
+}
+
+#[test]
 fn bypass_fold_and_param() {
     let mut ed = open(1);
     ed.set_fx_bypass(VOX, "51comp", true);

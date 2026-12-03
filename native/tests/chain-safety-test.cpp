@@ -6,6 +6,7 @@
 //   blocks in a row ("Stopped working"); one that leaves its output unwritten plays silence.
 // - Chain::slowest names the slot that took longest over one block, then starts again.
 // - A MIDI device first in the chain plays into the instrument after it (DEV-12); off, the notes pass it as played.
+// - A device's modulation moves another slot's knob from its own value; off or unlinked, the knob goes back (DEV-13).
 //
 //   chain-safety-test
 #include <atomic>
@@ -94,6 +95,26 @@ public:
     std::vector<ParamInfo> params() override { return {}; }
     void setParam(int, float) override {}
     bool paramValue(int, float&, std::string&) override { return false; }
+    std::vector<uint8_t> state() override { return {}; }
+    bool setState(const std::vector<uint8_t>&) override { return true; }
+    bool hasEditor() override { return false; }
+    void openEditor(const std::string&) override {}
+    void closeEditor() override {}
+};
+
+// A plug-in with one knob, `freq`, that keeps what the chain set it to.
+class Knob final : public Plugin {
+public:
+    std::atomic<float> value{0.25f};
+    std::atomic<int> sets{0};
+    int latency() override { return 0; }
+    double tailSeconds() override { return 0; }
+    void reset() override {}
+    bool process(float*, float*, int, const BlockTime&) override { return true; }
+    std::vector<ParamInfo> params() override { ParamInfo p; p.index = 0; p.id = "freq"; p.value = value; return {p}; }
+    void setParam(int, float v) override { value = v; }
+    void automate(int, float v) override { value = v, sets++; }
+    bool paramValue(int, float& v, std::string&) override { v = value; return true; }
     std::vector<uint8_t> state() override { return {}; }
     bool setState(const std::vector<uint8_t>&) override { return true; }
     bool hasEditor() override { return false; }
@@ -261,6 +282,42 @@ int main() {
         c.liveMidi(on2, 3);
         (void)through(c, 2);
         expect(synth->notes.load() == 2 && synth->pitchSum.load() == 72 + 62, "a MIDI device turned off lets the notes past as played");
+    }
+    // ---- a device's modulation moves another slot's knob (DEV-13) ----
+    {
+        const std::string half = "TDV1\nname Half\nby test\nversion 1\ntail 0\nkind modulator\nmod wobble k0.5\nsource\nname = \"Half\"\n";
+        std::string err;
+        std::shared_ptr<Plugin> dev = makeDevice(half, 48000, 512, err);
+        expect(dev && dev->mods() == 1 && dev->modIndex("wobble") == 0, "a modulator has its outputs (" + err + ")");
+        Chain c(6, 48000, [](std::vector<uint8_t>) {});
+        auto d = std::make_shared<Slot>();
+        d->key = d->pluginId = d->name = "Half";
+        d->plugin = dev;
+        auto knob = std::make_shared<Knob>();
+        auto k = std::make_shared<Slot>();
+        k->key = k->pluginId = k->name = "Knob";
+        k->plugin = knob;
+        c.setSlots({k, d});  // the knob comes first: it hears the device's last block
+        c.setMods({{"Half", "wobble", "Knob", "freq", 0.4f, NAN}});
+        c.refreshLatency();
+        const Run r = through(c, 4);
+        expect(std::fabs(knob->value.load() - 0.45f) < 1e-5f, "the knob turns to its own value plus depth x output (" + std::to_string(knob->value.load()) + ")");
+        expect(r.out.size() == 4 * 128 && std::fabs(r.out.back() - 0.5f) < 1e-6f, "a modulator passes its sound through");
+        d->bypass = true;
+        for (int i = 0; i < 40; ++i) (void)through(c, 1);
+        expect(std::fabs(knob->value.load() - 0.25f) < 1e-5f, "a modulator turned off leaves the knob at its own value");
+        d->bypass = false;
+        for (int i = 0; i < 40; ++i) (void)through(c, 1);
+        expect(std::fabs(knob->value.load() - 0.45f) < 1e-5f, "on again, it moves it again");
+        c.setMods({});
+        (void)through(c, 2);
+        expect(std::fabs(knob->value.load() - 0.25f) < 1e-5f, "unlinked, the knob goes back to its own value");
+        c.setMods({{"Half", "wobble", "Knob", "freq", -1.0f, 0.8f}});
+        (void)through(c, 2);
+        expect(std::fabs(knob->value.load() - 0.3f) < 1e-5f, "a base from the project and a negative depth (" + std::to_string(knob->value.load()) + ")");
+        c.setSlots({k});
+        (void)through(c, 40);
+        expect(std::fabs(knob->value.load() - 0.8f) < 1e-5f, "the device taken out, the knob goes back");
     }
     // ---- which plug-in a dropout names ----
     {

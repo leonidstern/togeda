@@ -90,6 +90,9 @@ struct Program {
     int output = -1;  // -1: nothing (passes the input through)
     bool instrument = false;  // notes in: the graph runs once a voice (DEV-11)
     bool midi = false;        // notes in, notes out: `rule` and `arp` nodes (DEV-12)
+    bool modulator = false;   // passes its sound through; only its `mod` outputs (DEV-13)
+    std::vector<std::string> modNames;  // modulation outputs (DEV-13), -1..1 every kModStep frames
+    std::vector<Expr> mods;
     int voices = 1;
     std::vector<double> values;
 };
@@ -134,6 +137,7 @@ bool parse(const std::string& text, Program& p, std::string& err) {
             const std::string k = rest(is);
             if (k == "instrument") { p.instrument = true; if (p.voices < 2) p.voices = 8; }
             else if (k == "midi") p.midi = true;
+            else if (k == "modulator") p.modulator = true;
             else return fail("unknown kind");
         }
         else if (key == "voices") { std::string s; is >> s; double v = 0; if (!num(s, v) || v < 1 || v > kMaxVoices || v != std::floor(v)) return fail("bad voices"); p.voices = int(v); }
@@ -167,13 +171,17 @@ bool parse(const std::string& text, Program& p, std::string& err) {
             if (n.kind == kDelay) n.optNum = std::clamp(n.optNum, 1.0, 4000.0);
             if (n.kind == kAllpass || n.kind == kComb) n.optNum = std::clamp(n.optNum, 1.0, 1000.0);
             p.nodes.push_back(std::move(n));
-        } else if (key == "in") {
-            if (p.nodes.empty()) return fail("input without a block");
+        } else if (key == "in" || key == "mod") {
             std::string slot;
             is >> slot;
-            // Inputs come in slot order (the compiler writes them so); anything else is a broken program.
-            double sv = -1;
-            if (!num(slot, sv) || sv != double(p.nodes.back().in.size())) return fail("inputs out of order");
+            if (key == "in") {
+                if (p.nodes.empty()) return fail("input without a block");
+                // Inputs come in slot order (the compiler writes them so); anything else is a broken program.
+                double sv = -1;
+                if (!num(slot, sv) || sv != double(p.nodes.back().in.size())) return fail("inputs out of order");
+            } else {
+                if (slot.empty() || slot.size() > 40 || p.mods.size() >= size_t(kMaxMods)) return fail("bad mod");
+            }
             Expr e;
             std::string t;
             int depth = 0, most = 0;
@@ -205,6 +213,11 @@ bool parse(const std::string& text, Program& p, std::string& err) {
                 e.push_back(tok);
             }
             if (depth != 1 || most > kStack || e.size() > size_t(kMaxTokens)) return fail("bad expr");
+            if (key == "mod") {
+                p.modNames.push_back(slot);
+                p.mods.push_back(std::move(e));
+                continue;
+            }
             if (p.nodes.back().in.size() >= size_t(kMaxSlots)) return fail("too many inputs");
             p.nodes.back().in.push_back(std::move(e));
         } else if (key == "output") {
@@ -227,12 +240,17 @@ bool parse(const std::string& text, Program& p, std::string& err) {
             for (const auto& t : e)
                 if ((t.op == oParam && t.i >= p.params.size()) || (t.op == oNode && t.i >= p.nodes.size())) { line = kKindInfo[n.kind].name; return fail("name out of range"); }
     }
+    for (const auto& e : p.mods)
+        for (const auto& t : e)
+            if ((t.op == oParam && t.i >= p.params.size()) || (t.op == oNode && t.i >= p.nodes.size()) || (t.op >= oNote && t.op <= oRand)) { line = "mod"; return fail("name out of range"); }
+    if (!p.mods.empty() && (p.instrument || p.midi)) { line = "mod"; return fail("mods are an effect's or a modulator's"); }
+    if (p.modulator && (p.mods.empty() || p.output >= 0)) { line = "mod"; return fail("a modulator has mods and no output"); }
     for (const auto& n : p.nodes)
         if ((n.kind == kRule || n.kind == kArp) != p.midi) { line = kKindInfo[n.kind].name; return fail(p.midi ? "a MIDI device has only rules and an arp" : "rules are a MIDI device's"); }
     if (p.midi) {
         if (p.output >= 0) { line = "output"; return fail("a MIDI device has no output"); }
         if (p.nodes.empty() || p.nodes.size() > 17) { line = "rule"; return fail("a MIDI device needs 1 to 16 rules"); }
-    } else if (p.output >= int(p.nodes.size()) || (p.output < 0 && !p.nodes.empty())) { line = "output"; return fail("no output"); }
+    } else if (p.output >= int(p.nodes.size()) || (p.output < 0 && !p.nodes.empty() && !p.modulator)) { line = "output"; return fail("no output"); }
     if (!p.instrument) p.voices = 1;
     p.body = body;
     return true;
@@ -398,7 +416,7 @@ public:
         const size_t np = p.params.size();
         double target[kMaxParams];
         for (size_t i = 0; i < np; ++i) target[i] = p.params[i].plain(vals[i].load(std::memory_order_relaxed));
-        if (p.output < 0) {
+        if (p.output < 0 && !p.modulator) {
             for (int s = 0; s < frames; ++s) { outL[s] = inL[s]; outR[s] = inR[s]; }
             if (p.midi) notes(frames, t, ev, nev, target);
             return;
@@ -419,8 +437,17 @@ public:
             if (!p.instrument) {
                 v.nodes = out_[0].data();
                 const auto& o = step(p, v, st_[0], out_[0]);
-                l = o[0];
-                r = o[1];
+                l = p.modulator ? inL[s] : o[0];
+                r = p.modulator ? inR[s] : o[1];
+                // A step's modulation is read at its first sample, after the blocks (DEV-13).
+                if (!p.mods.empty() && s % kModStep == 0) {
+                    const int k = std::min(nStep_, kModSteps - 1);
+                    for (size_t m = 0; m < p.mods.size(); ++m) {
+                        const double x = evalExpr(p.mods[m], v, 0);
+                        modVals_[m][k] = float(std::isfinite(x) ? std::clamp(x, -1.0, 1.0) : 0.0);
+                    }
+                    nStep_ = k + 1;
+                }
             } else {
                 ++clock_;
                 for (size_t k = 0; k < vox_.size(); ++k) {
@@ -457,6 +484,16 @@ public:
     int sounding() const {
         int n = 0;
         for (const Voice& x : vox_) n += x.on;
+        return n;
+    }
+
+    // The modulation steps made since the last call (DEV-13): out[m * maxSteps + k] for output m, step k. Returns the
+    // steps; at most maxSteps (a longer run keeps its last ones' place, the newest value in the last).
+    int takeMods(float* out, int nMods, int maxSteps) DAW_NONBLOCKING {
+        const int n = std::min(nStep_, maxSteps), nm = std::min(nMods, int(prog->mods.size()));
+        for (int m = 0; m < nm; ++m)
+            for (int k = 0; k < n; ++k) out[m * maxSteps + k] = modVals_[m][k];
+        nStep_ = 0;
         return n;
     }
 
@@ -626,6 +663,8 @@ private:
     std::vector<std::vector<NodeState>> st_;                 // a voice's blocks (one voice for an effect)
     std::vector<std::vector<std::array<double, 2>>> out_;
     std::vector<Voice> vox_;
+    float modVals_[kMaxMods][kModSteps] = {};
+    int nStep_ = 0;
     bool sustain_ = false;
     double bend_ = 0;  // semitones, ±2
     uint64_t clock_ = 0;
@@ -947,6 +986,7 @@ public:
         latest_ = r;
         instrument_.store(p->instrument);
         midi_.store(p->midi);
+        mods_.store(int(p->mods.size()));
         return true;
     }
 
@@ -960,7 +1000,14 @@ public:
     int sounding() const { return cur_->sounding(); }
     bool midiEffect() const override { return midi_.load(std::memory_order_relaxed); }
     int midiOut(MidiEvent* out, int max) DAW_NONBLOCKING override { return cur_->takeMade(out, max); }
-    bool maySleep() const override { return !midi_.load(std::memory_order_relaxed); }
+    bool maySleep() const override { return !midi_.load(std::memory_order_relaxed) && mods_.load(std::memory_order_relaxed) == 0; }
+    int mods() const override { return mods_.load(std::memory_order_relaxed); }
+    int modIndex(const std::string& name) override {
+        const auto& n = latest_->prog->modNames;
+        for (size_t i = 0; i < n.size(); ++i) if (n[i] == name) return int(i);
+        return -1;
+    }
+    int modOut(float* out, int nMods, int maxSteps) DAW_NONBLOCKING override { return cur_->takeMods(out, nMods, maxSteps); }
     double tailSeconds() override { return latest_->prog->tail; }
     void reset() override {
         cur_->reset();
@@ -1084,6 +1131,7 @@ private:
     std::atomic<int> clipped_{0};
     std::atomic<bool> instrument_{false};  // read by the chain's thread too
     std::atomic<bool> midi_{false};
+    std::atomic<int> mods_{0};
     const MidiEvent* ev_ = nullptr;  // this block's notes (the chain's, alive until process() returns)
     int nev_ = 0;
     std::vector<float> tmpL_, tmpR_, dryL_, dryR_;

@@ -179,6 +179,13 @@ public:
     // at most `max`; chain thread, after process().
     virtual bool midiEffect() const { return false; }
     virtual int midiOut(MidiEvent* out, int max) { (void)out, (void)max; return 0; }
+    // Modulation (user devices, DEV-13): a plug-in with outputs that move other plug-ins' knobs on its track. mods()
+    // says how many; modOut hands over each output's values (-1..1), one per kModStep frames processed since the last
+    // call, out[m * maxSteps + k], and returns how many steps (chain thread, after process()); modIndex finds an
+    // output by name (main thread).
+    virtual int mods() const { return 0; }
+    virtual int modOut(float* out, int nMods, int maxSteps) { (void)out, (void)nMods, (void)maxSteps; return 0; }
+    virtual int modIndex(const std::string& name) { (void)name; return -1; }
     virtual int lead() { return 0; }
     // In the native engine (a live chain with a tap), a chain with gear in it
     // is processed inside the audio interface's own I/O cycle, so the gear's
