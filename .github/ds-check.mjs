@@ -39,7 +39,7 @@ const rsRules = [
   ["font: theme::font_family() / theme::ui_font() only (Inter)", /\bfont(_family)?\(\s*"/, (f) => f !== THEME_RS],
   ["type: a window root sets .ui_type() (Inter and tabular digits), never its own font_family", /\.font_family\(/, (f) => f !== THEME_RS],
   ["type: font features come from theme::features() on every text (tabular digits, Leo 2026-12-03)", /\.font_features\(|\bFontFeatures\(/, (f) => f !== THEME_RS],
-  ["number sign: a format's + flag writes a hyphen for minus; use editor_core::typo::signed", /\{[\w.]*:\+/],
+  ["number sign: a format's + flag writes a hyphen for minus; use editor_core::typo::signed", /\{[\w.]*:(.?[<^>])?\+/],
   ["font: no other font named in a string (Inter only, Leo 2026-12-02)", /"[^"\n]*(-apple-system|BlinkMacSystemFont|Helvetica|SF Pro|\.SystemUIFont|DejaVu)/, (f) => f !== THEME_RS],
   ["corner: theme::R1 (small parts), theme::R2 (controls), theme::round(d) (dots, avatars)",
     /(\.rounded|Corners::all)\((?!\s*(px\(\s*(theme::)?R[12]\s*\)|(theme::)?round\())/],
@@ -67,7 +67,7 @@ for (const file of walk(GPUI, (p) => p.endsWith(".rs"))) {
 // Words the editor's logic writes for the screen (crates/editor_core) take the true minus sign too.
 for (const file of walk(join(ROOT, "crates/editor_core/src"), (p) => p.endsWith(".rs"))) {
   const ls = lines(file);
-  ls.forEach((l, i) => { if (!excused(ls, i) && /\{[\w.]*:\+/.test(code(l))) say(file, i + 1, "number sign: a format's + flag writes a hyphen for minus; use typo::signed", l); });
+  ls.forEach((l, i) => { if (!excused(ls, i) && /\{[\w.]*:(.?[<^>])?\+/.test(code(l))) say(file, i + 1, "number sign: a format's + flag writes a hyphen for minus; use typo::signed", l); });
 }
 
 // ---------- the GPUI track palette against theme.css ----------
