@@ -16,6 +16,7 @@
 //! ```
 
 pub mod expr;
+pub mod look;
 
 use std::collections::{BTreeMap, BTreeSet};
 use toml::Value;
@@ -79,6 +80,8 @@ pub struct Device {
     pub tail: f64,
     pub cost_ns: f64,
     pub source: String,
+    /// Its card's look (`[look]`, Leo 2026-12-03 CD), checked against its params.
+    pub look: Option<look::Look>,
 }
 
 /// A block kind: its option (name, allowed values, default) and its inputs with their defaults.
@@ -141,7 +144,7 @@ pub fn read(src: &str) -> Result<Device, String> {
         match line { Some(n) => format!("line {n}: {}", e.message()), None => e.message().to_string() }
     })?;
     for k in doc.keys() {
-        if !["format", "name", "kind", "version", "by", "about", "params", "groups", "blocks"].contains(&k.as_str()) {
+        if !["format", "name", "kind", "version", "by", "about", "params", "groups", "blocks", "look"].contains(&k.as_str()) {
             return Err(at(src, k, format!("unknown key `{k}`")));
         }
     }
@@ -326,11 +329,30 @@ pub fn read(src: &str) -> Result<Device, String> {
         }
     }
 
+    // Its card's look ([look]): a look file's keys, its params only (DEV + CD).
+    let look = match doc.get("look") {
+        None => None,
+        Some(v) => {
+            let t = v.as_table().ok_or_else(|| at(src, "look", "`[look]` is a table: size and [[look.slot]]s".into()))?;
+            let l = look::from_table(t, src).map_err(|m| at(src, "look", format!("look: {m}")))?;
+            look::check(&l, &look_params(&params, &groups), false).map_err(|m| at(src, "look", format!("look: {m}")))?;
+            Some(l)
+        }
+    };
     let tail = blocks.iter().filter(|b| ["delay", "comb", "allpass"].contains(&b.kind.as_str())).map(|b| b.option.parse::<f64>().unwrap_or(0.0) / 1000.0 + 2.0).fold(0.0, f64::max).min(10.0);
     Ok(Device {
         name: one_line(name), kind, version, by: one_line(s("by").unwrap_or_default()), about: one_line(s("about").unwrap_or_default()),
-        params, groups, blocks, output, tail, cost_ns: cost, source: src.to_string(),
+        params, groups, blocks, output, tail, cost_ns: cost, source: src.to_string(), look,
     })
+}
+
+/// A device's params as a look sees them: label, unit, steps, range, choices and group.
+pub fn look_params(params: &[Param], groups: &[(String, Vec<String>)]) -> Vec<look::ParamData> {
+    params.iter().map(|p| look::ParamData {
+        id: p.id.clone(), name: p.label.clone(), unit: p.unit.clone(), steps: if p.steps > 1 { p.steps } else { 0 },
+        range: Some((p.min, p.max)), choices: p.choices.clone(),
+        group: groups.iter().find(|(_, ids)| ids.contains(&p.id)).map(|(g, _)| g.clone()),
+    }).collect()
 }
 
 fn namer(n: &str, pidx: &BTreeMap<&str, usize>, bidx: &BTreeMap<&str, usize>) -> Option<String> {
@@ -512,4 +534,18 @@ env = { kind = "follower", input = "sidechain", attack = 5, release = 120 }
         assert!(read("name = \"X\"\n[params]\nm = { range = [0, 1] }\n[groups]\ng = [\"m\", 7]\n[blocks]\nout = { kind = \"gain\" }\n").is_err());
     }
 
+
+    #[test]
+    fn a_device_carries_its_cards_look() {
+        let with = format!("{DUCK}[look]\nsize = [3, 3]\n[[look.slot]]\nat = [0, 0, 2, 2]\ncontrol = \"large-knob\"\nparam = \"wobble\"\n[[look.slot]]\nat = [2, 0]\ncontrol = \"toggle\"\nparam = \"mode\"\n");
+        let d = read(&with).unwrap();
+        let l = d.look.expect("its look");
+        assert_eq!((l.w, l.slots.len()), (3.0, 2));
+        assert!(read(DUCK).unwrap().look.is_none());
+        // A look naming a param the device hasn't is refused with the device.
+        let bad = with.replace("param = \"wobble\"", "param = \"shimmer\"");
+        assert!(read(&bad).unwrap_err().contains("no parameter `shimmer`"));
+        let p = look_params(&read(DUCK).unwrap().params, &[("Delay".into(), vec!["time".into()])]);
+        assert_eq!((p[0].group.as_deref(), p[3].steps, p[3].choices.len()), (Some("Delay"), 2, 2));
+    }
 }
