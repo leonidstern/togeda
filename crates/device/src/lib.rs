@@ -393,21 +393,13 @@ pub fn values_of(program: &str) -> Option<Vec<f64>> {
     program[..end].lines().find_map(|l| l.strip_prefix("values ")).map(|v| v.split_whitespace().filter_map(|x| x.parse().ok()).collect())
 }
 
-/// The device file with its `version` set to `v`: the root key's line rewritten (bare or quoted), else a line added
-/// at the very top, where a root key is always valid TOML.
+/// The device file with its `version` set to `v`: the parsed root key, so quoted keys and lines inside multi-line
+/// strings can't fool it, with the rest of the file kept as written.
 pub fn with_version(src: &str, v: i64) -> String {
-    let is_version = |l: &str| {
-        let t = l.trim_start();
-        ["version", "\"version\"", "'version'"].iter().any(|k| t.strip_prefix(k).is_some_and(|r| r.trim_start().starts_with('=')))
-    };
-    let mut out: Vec<String> = src.lines().map(str::to_string).collect();
-    // Only keys before the first table belong to the root (callers read the result again).
-    let root_end = out.iter().position(|l| l.trim_start().starts_with('[')).unwrap_or(out.len());
-    match out[..root_end].iter().position(|l| is_version(l)) {
-        Some(i) => out[i] = format!("version = {v}"),
-        None => out.insert(0, format!("version = {v}")),
+    match src.parse::<toml_edit::DocumentMut>() {
+        Ok(mut doc) => { doc["version"] = toml_edit::value(v); doc.to_string() }
+        Err(_) => src.to_string(), // read() reports what's wrong with it
     }
-    out.join("\n") + if src.ends_with('\n') { "\n" } else { "" }
 }
 
 #[cfg(test)]
@@ -483,8 +475,11 @@ env = { kind = "follower", input = "sidechain", attack = 5, release = 120 }
     #[test]
     fn version_is_written_in() {
         assert_eq!(with_version("name = \"A\"\nversion = 2\n", 3), "name = \"A\"\nversion = 3\n");
-        assert_eq!(with_version("name = \"A\"\n", 2), "version = 2\nname = \"A\"\n");
-        assert_eq!(with_version("\"version\" = 1\nname = \"A\"\n", 2), "version = 2\nname = \"A\"\n");
+        assert_eq!(read(&with_version("name = \"A\"\n[blocks]\nout = { kind = \"gain\" }\n", 2)).unwrap().version, 2);
+        assert_eq!(read(&with_version("\"version\" = 1\nname = \"A\"\n[blocks]\nout = { kind = \"gain\" }\n", 2)).unwrap().version, 2);
+        let tricky = "name = \"\"\"A\nversion = 1\n\"\"\"\n[blocks]\nout = { kind = \"gain\" }\n";
+        let d = read(&with_version(tricky, 2)).unwrap();
+        assert_eq!((d.version, d.name.as_str()), (2, "A version = 1 "), "the line inside the name is left alone");
         let multi = "name = \"\"\"A\nB\"\"\"\n[blocks]\nout = { kind = \"gain\" }\n";
         assert_eq!(read(&with_version(multi, 4)).unwrap().version, 4);
     }

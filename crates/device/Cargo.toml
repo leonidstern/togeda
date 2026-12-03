@@ -8,4 +8,5 @@ description = "User devices (issue #631): reads, checks and compiles a .togeda-d
 
 [dependencies]
 toml = { version = "0.8", features = ["preserve_order"] }
+toml_edit = "0.22"
 serde = { version = "1", features = ["derive"] }
