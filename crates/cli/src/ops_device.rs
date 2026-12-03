@@ -55,6 +55,16 @@ fn summary(d: &Device) -> String {
         d.cost_ns / device::BUDGET_NS * 5.0) + &memory(d) + &outs
 }
 
+/// The `!` lines of check: knobs and blocks nothing reads.
+fn unread(d: &Device) -> String {
+    let mut o = String::new();
+    let unused = d.unused_params();
+    if !unused.is_empty() { o += &format!("\n! {} nothing reads: {} (it would do nothing on the card)", if unused.len() == 1 { "a knob" } else { "knobs" }, unused.join(", ")); }
+    let blocks = d.unused_blocks();
+    if !blocks.is_empty() { o += &format!("\n! {} nothing reads: {} (it costs CPU and is never heard: read it in out, a mod or a display, or take it out)", if blocks.len() == 1 { "a block" } else { "blocks" }, blocks.join(", ")); }
+    o
+}
+
 /// Its buffers' memory when they hold any (delays, records): taken when it loads, capped.
 fn memory(d: &Device) -> String {
     let m = d.memory_bytes();
@@ -268,9 +278,7 @@ pub fn global(rest: &[String]) -> Option<Result<String>> {
                 let (file, src) = read_file(a.pos.first().map_or("", |x| x))?;
                 let d = check_at(&src, &file, None)?;
                 if a.has("program") { return Ok(d.program(None)); }
-                let unused = d.unused_params();
-                Ok(format!("ok: {}{}", summary(&d), if unused.is_empty() { String::new() } else {
-                    format!("\n! {} nothing reads: {} (it would do nothing on the card)", if unused.len() == 1 { "a knob" } else { "knobs" }, unused.join(", ")) }))
+                Ok(format!("ok: {}{}", summary(&d), unread(&d)))
             }
             "save" => {
                 let (file, src) = read_file(a.pos.first().map_or("", |x| x))?;
@@ -485,6 +493,12 @@ mod tests {
         assert_eq!(j["notes"].as_array().unwrap().len(), 100);
         assert_eq!(j["notes"][1]["startBeats"].as_f64(), Some(1.0));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+    #[test]
+    fn check_names_knobs_and_blocks_nothing_reads() {
+        let d = device::read("name = \"X\"\n[params]\nk = { range = [0, 1] }\n[blocks]\nspare = { kind = \"filter\" }\nout = { kind = \"gain\" }\n").unwrap();
+        let u = unread(&d);
+        assert!(u.contains("! a knob nothing reads: k") && u.contains("! a block nothing reads: spare (it costs CPU"), "{u}");
     }
     #[test]
     fn check_reports_a_long_delays_memory() {

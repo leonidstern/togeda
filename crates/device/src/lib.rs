@@ -867,6 +867,35 @@ impl Device {
         let names = self.read_names();
         self.params.iter().filter(|p| !names.contains(&p.id)).map(|p| p.id.clone()).collect()
     }
+    /// Blocks nothing reads: neither `out` nor a mod or display reaches them through the blocks it reads, so they
+    /// cost CPU and are never heard (a block read only by such a block too).
+    pub fn unused_blocks(&self) -> Vec<String> {
+        // Names resolve within a stage (an instrument's voice blocks, its `[post]` blocks: both may have an `out`).
+        let post = self.post.min(self.blocks.len());
+        let find = |stage: bool, n: &str| (0..self.blocks.len()).find(|&i| (i >= post) == stage && self.blocks[i].name == n);
+        let mut want: Vec<usize> = vec![];
+        let mut names = vec![];
+        for (_, a) in &self.mods { expr::names(a, &mut names); }
+        for d in &self.displays { if let Some(a) = &d.value { expr::names(a, &mut names); } }
+        want.extend(names.iter().filter_map(|n| find(false, n)));
+        if self.output < self.blocks.len() { want.push(self.output); }
+        // The post stage hears the voices' `out` (as `in`).
+        if post < self.blocks.len() && self.voice_out < post { want.push(self.voice_out); }
+        let mut seen = vec![false; self.blocks.len()];
+        while let Some(i) = want.pop() {
+            if seen[i] { continue; }
+            seen[i] = true;
+            let b = &self.blocks[i];
+            let mut ns = vec![];
+            for (_, a) in &b.inputs { expr::names(a, &mut ns); }
+            // A live grain plays its record block's buffer.
+            if b.kind == "grain" { if let Some(r) = b.option.strip_prefix('@') { ns.push(r.to_string()); } }
+            want.extend(ns.iter().filter_map(|n| find(i >= post, n)));
+        }
+        let mut out: Vec<String> = self.blocks.iter().zip(&seen).filter(|(_, s)| !**s).map(|(b, _)| b.name.clone()).collect();
+        out.sort();
+        out
+    }
     /// The program text (see the module's notes), with `values` (normalised, one per param) when given.
     pub fn program(&self, values: Option<&[f64]>) -> String {
         let pidx: BTreeMap<&str, usize> = self.params.iter().enumerate().map(|(i, p)| (p.id.as_str(), i)).collect();
@@ -1444,6 +1473,16 @@ out = { kind = \"mix\", dry = \"sq\", wet = \"verb * mix + voices_out * 0\" }\n"
         // In an instrument's post stage a record is kept once, not once a voice.
         let post = read("name = \"X\"\nkind = \"instrument\"\nvoices = 16\n[blocks]\nout = { kind = \"osc\", freq = \"freq\" }\n[post]\nr = { kind = \"record\", seconds = 120, rec = 1 }\nout = { kind = \"gain\", input = \"r\" }\n").unwrap();
         assert!((post.memory_bytes() / 1e6 - 46.08).abs() < 0.05, "{}", post.memory_bytes());
+    }
+    #[test]
+    fn a_block_nothing_reads_is_named() {
+        let d = read("name = \"X\"\n[blocks]\nlfo = { kind = \"lfo\" }\nspare = { kind = \"filter\", input = \"in * feed\" }\nfeed = { kind = \"lfo\" }\nh = { kind = \"history\", input = \"out\" }\nenv = { kind = \"follower\" }\nout = { kind = \"gain\", input = \"in * lfo\" }\n[mods]\nlevel = \"env\"\n").unwrap();
+        assert_eq!(d.unused_blocks(), ["feed", "h", "spare"].map(String::from).to_vec(), "a block read only by an unread one, and a history nothing reads");
+        let m = read("name = \"M\"\nkind = \"modulator\"\n[blocks]\na = { kind = \"lfo\" }\nb = { kind = \"lfo\" }\n[mods]\nx = \"a\"\n[display]\nm = { kind = \"meter\", value = \"b\" }\n").unwrap();
+        assert!(m.unused_blocks().is_empty());
+        // An instrument's voices feed its post stage; a live grain plays its record.
+        let p = read("name = \"P\"\nkind = \"instrument\"\n[blocks]\nout = { kind = \"osc\", freq = \"freq\" }\nidle = { kind = \"lfo\" }\n[post]\nr = { kind = \"record\", seconds = 2, rec = 1 }\ng = { kind = \"grain\", source = \"r\" }\nout = { kind = \"mix\", dry = \"in\", wet = \"g\" }\n").unwrap();
+        assert_eq!(p.unused_blocks(), vec!["idle".to_string()]);
     }
     #[test]
     fn a_knob_nothing_reads_is_named() {
