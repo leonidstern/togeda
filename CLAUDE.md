@@ -246,6 +246,10 @@ follow, add one line here in the same PR.
   parts) or 2 px (controls, menus, sheets, cards, clips); round only avatars,
   dots and radios. Tight gaps, compact controls, control heights from the
   tokens in `web/src/theme.css`.
+- OKLCH and P3 (Leo 2026-12-03, "do recs" 1-3 on the OKLCH and P3 page AdEx3G3jLbWKreMiHWafqi): every color in
+  design/tokens.json is `oklch(L% C H)` (design/oklch.mjs makes the same hexes for theme.css/theme.rs); the Mac app's
+  windows are Display P3 (`theme::p3_window`), colors converted exactly, picture frames in P3; only Level, Danger and
+  Fade lime are wide (`{oklch, p3}`). Not taken: warning/accent in P3 (4), track colors in P3 (5), rounded OKLCH (6).
 - **Font weights Regular (400) to Medium (500) only.** Never semibold/bold
   or CSS weight 600+.
 - **Inter everywhere** (Leo 2026-12-02, "i like chromium inter best", over SF Pro Display): the native app bundles it

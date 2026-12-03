@@ -491,7 +491,7 @@ impl Shell {
             is_resizable: false,
             ..Default::default()
         };
-        let opened = cx.open_window(opts, move |window, cx| {
+        let opened = cx.open_window(crate::kit::theme::p3_window(opts), move |window, cx| {
             let v = cx.new(|cx| AppSettings::new(live, system, cx));
             window.focus(&v.read(cx).focus_handle().clone(), cx);
             let me = window.window_handle();

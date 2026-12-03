@@ -44,7 +44,7 @@ fn main() -> anyhow::Result<()> {
         // Tab reaches every control here, as with the Mac's Keyboard Navigation on.
         kit::focus::set_full_keyboard(cx, true);
         let bounds = Bounds::centered(None, size(px(wh.0), px(wh.1)), cx); // ds-ok: window size
-        cx.open_window(WindowOptions { window_bounds: Some(WindowBounds::Windowed(bounds)), ..Default::default() }, move |_, cx| {
+        cx.open_window(kit::theme::p3_window(WindowOptions { window_bounds: Some(WindowBounds::Windowed(bounds)), ..Default::default() }), move |_, cx| {
             cx.new(|cx| { let mut l = Lab::new(cx); if let Some(p) = &page { l.open(p, cx); } l })
         }).unwrap();
         cx.activate(true);

@@ -127,7 +127,8 @@ pub fn run() -> anyhow::Result<()> {
         }
         let title = data.project.name.clone(); // the Window menu's and Mission Control's name
         cx.open_window(
-            WindowOptions {
+            // Color-managed in Display P3, as every Togeda window (kit/theme.rs p3_window).
+            kit::theme::p3_window(WindowOptions {
                 window_bounds: Some(window_bounds),
                 // The toolbar is the title bar (Mac HIG, unified toolbar): the window buttons sit inside it.
                 titlebar: Some(gpui::TitlebarOptions {
@@ -137,7 +138,7 @@ pub fn run() -> anyhow::Result<()> {
                 }),
                 window_min_size: Some(min_window_size()),
                 ..Default::default()
-            },
+            }),
             move |window, cx| {
                 kit::init(cx);
                 crate::info::Info::init(cx);
